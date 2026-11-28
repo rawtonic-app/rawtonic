@@ -539,11 +539,7 @@ impl Tuning {
         let aware = if self.finest_detail_aware { 32.0 } else { 0.0 }
             + 4096.0 * self.range_clamp_steps()
             + if self.range_plain { 65536.0 } else { 0.0 }
-            + if self.exact_luma_base {
-                131072.0
-            } else {
-                0.0
-            }
+            + if self.exact_luma_base { 131072.0 } else { 0.0 }
             + if self.speck_swap > 0.0 {
                 64.0 + 128.0 * (self.speck_swap * 4.0).round().min(15.0)
                     + if self.speck_luma_after_nr {
@@ -3421,7 +3417,10 @@ mod tests {
             },
             v11
         );
-        assert_eq!(v12.finest_guide_code().0, v11.finest_guide_code().0 + 131072.0);
+        assert_eq!(
+            v12.finest_guide_code().0,
+            v11.finest_guide_code().0 + 131072.0
+        );
         assert_eq!(v12.finest_guide_code().1, v11.finest_guide_code().1);
         for version in 1..=11 {
             assert!(!Tuning::for_version(version).exact_luma_base);
