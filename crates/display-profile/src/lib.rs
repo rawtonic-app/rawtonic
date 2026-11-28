@@ -379,6 +379,10 @@ fn same_transform(
         .all(|(a, b)| (0..3).all(|c| (a[c] - b[c]).abs() <= IDENTITY_TOLERANCE)))
 }
 
+// Chromium's kWhitePointTolerance in ComputeDisplaySkColorSpace:
+// https://github.com/chromium/chromium/blob/9120d433b45e13d916ca105edba4f94734981db7/skia/ext/color_profile.cc#L101
+const WEBVIEW_D50_TOLERANCE: f64 = 0.04;
+
 /// The display Chromium on Windows converts images into for the monitor
 /// profile `icc`: its primaries (the matrix's colorants) with the sRGB tone
 /// curve; `None` for a profile without usable primaries (tables only),
@@ -398,7 +402,10 @@ pub fn webview_display(icc: &[u8]) -> Result<Option<ColorProfile>, ProfileError>
         .fold([0.0f64; 3], |w, c| [w[0] + c.x, w[1] + c.y, w[2] + c.z]);
     let d50 = [0.9642, 1.0, 0.8249];
     if colorants.iter().any(|c| c.y <= 0.0)
-        || white.iter().zip(d50).any(|(w, d)| (w - d).abs() > 0.02)
+        || white
+            .iter()
+            .zip(d50)
+            .any(|(w, d)| (w - d).abs() > WEBVIEW_D50_TOLERANCE)
     {
         return Ok(None);
     }
@@ -949,6 +956,23 @@ mod tests {
         let srgb = run(back.as_ref(), &blue.map(|v| v as f32 / 255.0)).unwrap()[0].map(code);
         let clipped = webview_shows(Some(&lenovo), None, srgb);
         assert!(clipped[0] > 30, "{clipped:?} vs {blue:?}");
+    }
+
+    #[test]
+    fn webview_display_accepts_chromiums_d50_tolerance() {
+        for (offset, accepted) in [(0.019, true), (0.03, true), (0.05, false)] {
+            let mut profile = ColorProfile::new_srgb();
+            profile.cicp = None;
+            // Set the matrix's Y row sum to D50's Y plus the offset.
+            profile.red_colorant.y =
+                1.0 + offset - profile.green_colorant.y - profile.blue_colorant.y;
+            let icc = profile.encode().unwrap();
+            assert_eq!(
+                webview_display(&icc).unwrap().is_some(),
+                accepted,
+                "{offset}"
+            );
+        }
     }
 
     #[test]
