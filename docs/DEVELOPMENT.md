@@ -187,7 +187,7 @@ hdiutil detach /path/mnt/fat
 
 ### GPU tests (manual)
 
-The renderer's GPU tests need a GPU adapter, so they are `#[ignore]`d: neither `scripts/check.sh` nor CI runs them. Run them by hand on a machine with a GPU before merging any change to the shaders (`crates/gpu/src/shaders/`), the GPU pipeline or the tone, colour and look code they render:
+The renderer's GPU tests need a GPU adapter, so they are `#[ignore]`d: CI does not run them, and `scripts/check.sh` runs only the artefact gate below (on macOS, or where `RAWTONIC_GPU_TESTS=1`). Run them by hand on a machine with a GPU before merging any change to the shaders (`crates/gpu/src/shaders/`), the GPU pipeline or the tone, colour and look code they render:
 
 ```sh
 cargo test -p rawtonic-gpu --locked -- --ignored gpu_processing::preview_tests
@@ -201,6 +201,18 @@ Many layers: `many_layer_frame_probe` times one preview job stage by stage as th
 RAWTONIC_M6_RAW=/path/photo.NEF RAWTONIC_M6_RECIPES=/path/32-layers.json RAWTONIC_M6_REFS=1 \
   cargo test -p rawtonic-gpu --release --lib --locked many_layer_frame_probe -- --ignored --nocapture
 ```
+
+#### Artefact gate
+
+`artefact_gate` (`crates/gpu/src/artefact_gate_tests.rs`, task ARTG1) renders generated charts through the export path with a new RAW edit's recipe and each local operator at strong but ordinary settings (every Basic and Presence slider at ±50 and ±100, Exposure ±2, Sharpening and noise reduction raised, the common combinations, two mask layers, and each part of the defaults alone), and fails on visible local artefacts a whole-frame ΔE misses: halos, rims and inner outlines at edges (in focus, soft and defocused), coloured outlines, blotches in flat noisy areas, banding and turn-overs in smooth gradients, and hue shifts of flat saturated patches. Thresholds are set from what is invisible at 100 %. Known failures are a ratchet (`EXPECTED`, each with the task or finding that fixes it): they may not get worse, and the test asks you to drop an entry once its row passes — a fix updates the list in the same change. `scripts/check.sh` runs it after the Rust tests on hosts with a native GPU (about 2 min on an M5 Pro; skipped on CI and on `--changed` runs that touch neither the engine nor the GPU crate):
+
+```sh
+cargo test -p rawtonic-gpu --locked --lib -- --ignored artefact_gate
+ARTEFACT_GATE_OUT=gate.json ARTEFACT_GATE_ROWS="highlights -100" ARTEFACT_GATE_DUMP=profiles/ \
+  cargo test -p rawtonic-gpu --locked --lib -- --ignored artefact_gate::artefact_gate --nocapture
+```
+
+`ARTEFACT_GATE_OUT` writes every cell (row, chart, metric, value, limit, where) as JSON, `ARTEFACT_GATE_ROWS` limits the run to rows whose names contain one of the comma-separated words, and `ARTEFACT_GATE_DUMP` writes the step charts' column profiles (CIELAB, edit and reference) as CSV for looking at a cell. The pipeline has no CPU reference, so there is no CPU subset; the metrics themselves are tested without a GPU (`rim_metric_is_zero_for_clean_steps_and_finds_rims` and its neighbours run with the normal tests). Stages before the GPU render other than the edge-fringe pass (demosaicing, highlight reconstruction, lateral CA) are not covered.
 
 Compare full-resolution exports of the changed build against the previous commit as well (`rawtonic export` on copies of public sample RAWs, byte for byte): edits the change should not touch must stay identical.
 

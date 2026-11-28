@@ -104,6 +104,22 @@ rust_tests() {
   cargo nextest run --workspace --locked --no-fail-fast --no-tests=pass -E "$filter"
 }
 
+# The artefact gate (ARTG1, crates/gpu/src/artefact_gate_tests.rs) renders
+# generated charts on the GPU: halos, rims, outlines, blotches, banding and
+# hue shifts of every local operator. It needs a native GPU (macOS: Metal;
+# elsewhere set RAWTONIC_GPU_TESTS=1), so CI skips it.
+artefact_gate_wanted() {
+  [ -z "${CI:-}" ] || return 1
+  [ "$(uname -s)" = Darwin ] || [ "${RAWTONIC_GPU_TESTS:-}" = 1 ] || return 1
+  [ "$CHANGED" = 1 ] && [ -n "$RUST_PKGS" ] || return 0
+  # shellcheck disable=SC2086  # one package per word
+  printf '%s\n' $RUST_PKGS | grep -qx -e rawtonic-gpu -e rawtonic-engine -e rawtonic-rawdecode
+}
+artefact_gate() {
+  cargo test --workspace --locked --lib -- --ignored --exact \
+    gpu_processing::preview_tests::slider_response::artefact_gate::artefact_gate
+}
+
 run "legal: notices shipped with the app" legal
 # A user-facing change needs a CHANGELOG.md entry, or a commit message line
 # `Changelog: none` (scripts/changelog_gate.py); empty on main, so CI passes.
@@ -152,6 +168,13 @@ if [ "$RUST" = 1 ]; then
     printf 'skip %-45s (rustup target add x86_64-pc-windows-gnu)\n' "rust: windows clippy"
   fi
   if [ "$QUICK" = 0 ]; then run "rust: tests" rust_tests; fi
+  if [ "$QUICK" = 0 ]; then
+    if ! artefact_gate_wanted; then
+      printf 'skip %-45s (no native GPU here, or the change touches neither engine nor GPU crate)\n' "rust: artefact gate (GPU)"
+    else
+      run "rust: artefact gate (GPU)" artefact_gate
+    fi
+  fi
 fi
 # The frontend's recipe type is generated from the recipe crate's key
 # registry (crates/recipe/src/ts.rs); fails when src/generated/recipeKeys.ts
