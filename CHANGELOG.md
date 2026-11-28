@@ -11,6 +11,7 @@
 
 ### Fixed
 
+- On Windows, Library thumbnails with a monitor profile chosen in Preferences now account for WebView2's colour conversion on more displays, including displays whose system profiles have a white point slightly farther from D50.
 - The import check shows when a Capture One layer's Shadow was applied at Rawtonic's slider limit. Imported styles also show the limit separately from settings that were left out.
 - Unreadable photos show a short label in the filmstrip with the full error on hover. The Library toolbar keeps the Include subfolders button on the same row at narrower widths.
 
