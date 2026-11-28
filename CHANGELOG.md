@@ -11,6 +11,7 @@
 
 ### Fixed
 
+- The import check shows when a Capture One layer's Shadow was applied at Rawtonic's slider limit. Imported styles also show the limit separately from settings that were left out.
 - Unreadable photos show a short label in the filmstrip with the full error on hover. The Library toolbar keeps the Include subfolders button on the same row at narrower widths.
 
 ## 0.1.0-alpha.22 — 2026-11-28
