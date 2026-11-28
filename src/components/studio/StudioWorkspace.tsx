@@ -6,6 +6,7 @@ import {
   useCallback,
   useMemo,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   type ComponentProps,
@@ -124,6 +125,7 @@ import { PerfProfiler } from '../../hooks/usePerformanceDiagnostics';
 import {
   clearLibrarySelection,
   focusWorkspaceControl,
+  revealLibraryTool,
   reselectForDevelop,
   topEdgeDragsWindow
 } from './workspaceInteractions';
@@ -414,6 +416,13 @@ export default function StudioWorkspace(props: Props) {
     searchRef.current?.focus();
     searchRef.current?.select();
   }, [searchFocusRequest]);
+  const keywordFocusRequest = useUIStore((s) => s.keywordFocusRequest);
+  const lastKeywordFocus = useRef(keywordFocusRequest);
+  useLayoutEffect(() => {
+    if (lastKeywordFocus.current === keywordFocusRequest) return;
+    lastKeywordFocus.current = keywordFocusRequest;
+    revealLibraryTool('Keywords', 'input');
+  }, [keywordFocusRequest]);
   const hint = (action: string) => shortcutHint(action, keybinds, osPlatform);
   /** A label with its keyboard shortcut ("no key" when none is assigned). */
   const withShortcut = (label: string, shortcut: string | null | undefined) =>

@@ -2,7 +2,8 @@
 // Reviewing photographs in the import dialog before they are imported, and
 // memory cards as its source (task IMPD; reference: Capture One's importer
 // keys and card behaviour, notes reference/ux-import-2026-11-08).
-import type { ImportMetadata } from './IngestMetadata';
+import { emptyImportMetadata, type ImportMetadata } from './IngestMetadata';
+import { normalizeKeyword, resolveKeywordEntries } from '../../utils/keywordTree';
 import { COMPANIONS } from './ingestMode';
 
 /** What a key does to the photograph the import grid or large view has. */
@@ -92,6 +93,23 @@ export function withRatings(
   }
   if (!Object.keys(rated).length) return metadata;
   return { ...(metadata ?? {}), ratings: rated } as ImportMetadata;
+}
+
+/** Adds the shoot's keywords to a copy of the chosen preset for this import. */
+export function withImportKeywords(
+  metadata: ImportMetadata | null,
+  text: string,
+  known: readonly string[]
+): ImportMetadata | null {
+  const entered = resolveKeywordEntries(text, known);
+  if (!entered.length) return metadata;
+  const preset = metadata ?? emptyImportMetadata();
+  const keywords = new Map<string, string>();
+  for (const keyword of [...preset.keywords, ...entered]) {
+    const key = normalizeKeyword(keyword).toLowerCase();
+    if (key && !keywords.has(key)) keywords.set(key, keyword);
+  }
+  return { ...preset, keywords: [...keywords.values()] };
 }
 
 /** Mirrors `ingest::cards::Card`. */

@@ -7,6 +7,60 @@ use rawtonic_metadata::Metadata;
 use std::{fs, sync::atomic::AtomicBool};
 
 #[test]
+fn import_dialog_keywords_reach_every_photo_in_copy_and_add() {
+    let d = tempfile::tempdir().unwrap();
+    let sources = ["A.JPG", "C.JPG"].map(|name| {
+        let file = d.path().join(name);
+        fs::write(&file, name.as_bytes()).unwrap();
+        file
+    });
+    let metadata: ImportMetadata = serde_json::from_value(serde_json::json!({
+        "id": "rights",
+        "name": "My rights",
+        "creator": "Photographer",
+        "copyright": "© {year}",
+        "description": "",
+        "iptc": { "usageTerms": "Editorial" },
+        "keywords": ["Editorial", "shoot", "Places|Harbour"],
+        "includeCreatorContact": false,
+        "overwrite": [],
+    }))
+    .unwrap();
+    let session = Library::create(&d.path().join("Session"), "Session", Mode::Session).unwrap();
+    let catalog = Library::create(&d.path().join("Catalog"), "Catalog", Mode::Catalog).unwrap();
+    let cancel = AtomicBool::new(false);
+    let copied = import_batch(
+        &session,
+        &sources,
+        &preset_options(&metadata),
+        &cancel,
+        |_| {},
+    )
+    .unwrap();
+    let added = rawtonic_ingest::batch::add_batch_with_metadata(
+        &catalog,
+        &sources,
+        None,
+        |_| rawtonic_ingest::batch::Medium::Disk,
+        &cancel,
+        Some(&metadata),
+        |_| {},
+    )
+    .unwrap();
+    for (library, results) in [(&session, copied), (&catalog, added)] {
+        assert_eq!(results.len(), sources.len());
+        for result in results {
+            assert!(result.error.is_none() && !result.skipped, "{result:?}");
+            let saved = library.metadata(result.asset_id.as_ref().unwrap()).unwrap();
+            assert_eq!(saved.keywords, metadata.keywords);
+        }
+    }
+    for source in sources {
+        assert!(!source.with_extension("xmp").exists());
+    }
+}
+
+#[test]
 fn preset_is_written_after_publish_keeps_existing_values_and_never_changes_sources() {
     let d = tempfile::tempdir().unwrap();
     let source = d.path().join("source.NEF");

@@ -212,9 +212,7 @@ describe('Keywords tool', () => {
     const tags = Object.fromEntries(useLibraryStore.getState().imageList.map((f) => [f.path, f.tags]));
     expect(tags['/job/Capture/b.arw']).toEqual(['user:Animals|Dogs', 'user:Animals|cats', 'user:places|europe|alps']);
     // Autocomplete offers each path in its display form.
-    const options = [...document.querySelectorAll('#studio-keyword-suggestions option')].map((o) =>
-      o.getAttribute('value')
-    );
+    const options = Array.from((input as HTMLInputElement).list!.options, (option) => option.value);
     expect(options).toContain('Animals > Dogs');
   });
 
