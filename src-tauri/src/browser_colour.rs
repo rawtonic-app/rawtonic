@@ -1,5 +1,7 @@
 //! The monitor profile for what the webview shows on Linux (G23/G62, MCM2;
-//! notes: benchmark-results/mcm2-2026-11-27/REPORT.md).
+//! notes: benchmark-results/mcm2-2026-11-27/REPORT.md), and for the
+//! Library's thumbnails on Windows under a profile chosen in Preferences
+//! (G54, MCM3; notes: benchmark-results/mcm3-2026-11-28/REPORT.md).
 //!
 //! WebKitGTK shows images as device values: nothing between the app and
 //! the display converts them. So the streams of photographs the webview
@@ -12,6 +14,15 @@
 //!   with its own display's transform ([`second_frame`]);
 //! - the Library's thumbnails (grid, filmstrip, Loupe), served through the
 //!   `rawtonic-thumb` scheme instead of the asset protocol ([`serve`]).
+//!
+//! On Windows WebView2 converts every image from sRGB into the system's
+//! monitor profile itself, so frames and thumbnails need nothing there;
+//! only a profile chosen in Preferences instead of the system's is not
+//! applied by it. Then the thumbnails are served through the scheme with
+//! [`set_thumbnails`]' table (`managed_webview_lut`): sRGB → the chosen
+//! profile → back through the system's, so the webview's own conversion
+//! ends at the chosen profile's values. Develop's frames are converted by
+//! the native present pass (`monitor_profile.rs`).
 //!
 //! Without a transform (an sRGB display, no profile, the compositor
 //! colour-managing the window itself) frames are encoded from the
@@ -29,11 +40,10 @@ use rayon::prelude::*;
 
 use crate::state::lock::lock_recover;
 
-/// The scheme Linux thumbnails are served by.
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+/// The scheme thumbnails are served by (Linux, Windows).
+#[cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
 pub const SCHEME: &str = "rawtonic-thumb";
-/// Sent (with the new generation) when the transform changed.
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+/// Sent (with the thumbnails' new generation) when a transform changed.
 pub const CHANGED_EVENT: &str = "monitor-colour-changed";
 /// Quality of a converted thumbnail (the cached one is quality 75).
 const THUMBNAIL_QUALITY: u8 = 95;
@@ -51,7 +61,7 @@ struct Current {
 impl Current {
     /// Installs `lut` (None: no transform); whether it differs from the
     /// one installed (then the generation moves on).
-    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    #[cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
     fn set(&mut self, lut: Option<&DisplayLut>) -> bool {
         if self.lut.as_deref().map(|(l, _)| l) == lut {
             return false;
@@ -76,6 +86,12 @@ static SECOND: RwLock<Current> = RwLock::new(Current {
     generation: 0,
     lut: None,
 });
+/// The Library's thumbnails' (Linux: the main window's; Windows: the
+/// chosen profile's through the system's, see the module notes).
+static THUMBNAILS: RwLock<Current> = RwLock::new(Current {
+    generation: 0,
+    lut: None,
+});
 
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 fn slot(label: &str) -> &'static RwLock<Current> {
@@ -96,13 +112,28 @@ fn second() -> Option<Arc<(DisplayLut, ByteConverter)>> {
 }
 
 /// Installs `lut` for window `label`'s webview streams (None: no
-/// transform); whether it changed.
+/// transform; the main window's thumbnails too); whether it changed.
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub fn set(label: &str, lut: Option<&DisplayLut>) -> bool {
-    slot(label)
+    let frames = slot(label)
+        .write()
+        .unwrap_or_else(|e| e.into_inner())
+        .set(lut);
+    let thumbnails = label != crate::second_window::LABEL && set_thumbnails(lut);
+    frames || thumbnails
+}
+
+/// Installs `lut` for the Library's thumbnails only (None: the cached
+/// files as they are); whether it changed.
+pub fn set_thumbnails(lut: Option<&DisplayLut>) -> bool {
+    THUMBNAILS
         .write()
         .unwrap_or_else(|e| e.into_inner())
         .set(lut)
+}
+
+fn thumbnails() -> (u64, Option<Arc<(DisplayLut, ByteConverter)>>) {
+    THUMBNAILS.read().unwrap_or_else(|e| e.into_inner()).get()
 }
 
 /// Whether the second window converts as the main window does (then it
@@ -119,10 +150,9 @@ pub fn second_frame(image: &image::RgbaImage) -> Cow<'_, image::RgbaImage> {
     frame_with(second().as_deref().map(|(_, c)| c), image)
 }
 
-/// The installed transform's generation.
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+/// The thumbnails' transform's generation (their URLs carry it).
 pub fn generation() -> u64 {
-    current().0
+    thumbnails().0
 }
 
 /// `pixels` (8-bit RGBA rows) converted by `lut`, on all threads.
@@ -195,6 +225,26 @@ pub fn convert_thumbnail(lut: &ByteConverter, jpeg: &[u8]) -> Result<Vec<u8>, St
     crate::preview_jpeg::encode_rgbx_444_as_is(&image, THUMBNAIL_QUALITY)
 }
 
+/// The thumbnail file name `path` names, when it names one by its
+/// spelling alone: a plain name (letters, digits, `_`, `-`, `.`; `….jpg`)
+/// directly in the cache folder `root` (spelled as `root` or
+/// `canonical_root`), as the thumbnail cache writes them
+/// (`<hash>_<size>.jpg`).
+fn cache_file<'a>(
+    root: &std::path::Path,
+    canonical_root: &std::path::Path,
+    path: &'a std::path::Path,
+) -> Option<&'a str> {
+    let parent = path.parent()?;
+    let name = path.file_name()?.to_str()?;
+    let plain = !name.starts_with('.')
+        && name.ends_with(".jpg")
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'));
+    (plain && (parent == root || parent == canonical_root)).then_some(name)
+}
+
 /// The bytes for the thumbnail at `path` in the cache folder `root`: the
 /// file itself without a transform, else its conversion. `None` for a file
 /// outside `root` or one that cannot be read.
@@ -204,20 +254,24 @@ fn thumbnail(
     (generation, lut): (u64, Option<Arc<(DisplayLut, ByteConverter)>>),
 ) -> Option<Arc<Vec<u8>>> {
     use rawtonic_fs::Canonical;
-    let root = root.canonical().ok()?;
-    let path = path.canonical().ok()?;
-    if !path.starts_with(&root) || path.extension().is_none_or(|e| e != "jpg") {
-        return None;
-    }
+    // The request's path is checked by its spelling before anything asks
+    // the file system about it, and the file is opened by name in the
+    // cache folder's handle without following a link (Windows: a reparse
+    // point), its bytes and metadata from that one handle: on Windows
+    // resolving or opening a path can reach a network share.
+    let canonical_root = root.canonical().ok()?;
+    let name = cache_file(root, &canonical_root, path)?;
+    let (file, meta) = rawtonic_fs::anchored::Directory::open(&canonical_root)
+        .and_then(|folder| folder.read(std::ffi::OsStr::new(name)))
+        .ok()?;
     let Some(lut) = lut else {
-        return std::fs::read(&path).ok().map(Arc::new);
+        return Some(Arc::new(file));
     };
-    let meta = std::fs::metadata(&path).ok()?;
+    let path = canonical_root.join(name);
     let key = (path.clone(), meta.len(), meta.modified().ok(), generation);
     if let Some(bytes) = lock_recover(&CONVERTED).get_or_insert_default().get(&key) {
         return Some(bytes);
     }
-    let file = std::fs::read(&path).ok()?;
     let bytes = match convert_thumbnail(&lut.1, &file) {
         Ok(bytes) => Arc::new(bytes),
         Err(error) => {
@@ -241,8 +295,21 @@ fn requested_path(uri: &tauri::http::Uri) -> Option<std::path::PathBuf> {
     Some(std::path::PathBuf::from(path))
 }
 
+/// The request's `Origin` when it is the app's own page (Linux, macOS:
+/// `tauri://localhost`; Windows: `http(s)://tauri.localhost`; the dev
+/// server in debug builds): only it may read the thumbnails' pixels
+/// (colour sampling draws them into a canvas).
+fn app_origin(request: &tauri::http::Request<Vec<u8>>) -> Option<String> {
+    let origin = request.headers().get("Origin")?.to_str().ok()?;
+    let app = matches!(
+        origin,
+        "tauri://localhost" | "http://tauri.localhost" | "https://tauri.localhost"
+    ) || (cfg!(debug_assertions) && origin == "http://localhost:1420");
+    app.then(|| origin.to_string())
+}
+
 /// Serves a thumbnail request off the main thread.
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#[cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
 pub fn serve(
     app: tauri::AppHandle,
     request: tauri::http::Request<Vec<u8>>,
@@ -252,14 +319,20 @@ pub fn serve(
         let root = crate::file_management::resolve_thumbnail_cache_dir(&app).ok();
         let body = root
             .zip(requested_path(request.uri()))
-            .and_then(|(root, path)| thumbnail(&root, &path, current()));
+            .and_then(|(root, path)| thumbnail(&root, &path, thumbnails()));
+        let origin = app_origin(&request);
         let response = match body {
-            Some(body) => tauri::http::Response::builder()
-                .status(200)
-                .header("Content-Type", "image/jpeg")
-                .header("Access-Control-Allow-Origin", "*")
-                .header("X-Content-Type-Options", "nosniff")
-                .body(body.as_ref().clone()),
+            Some(body) => {
+                let mut response = tauri::http::Response::builder()
+                    .status(200)
+                    .header("Content-Type", "image/jpeg")
+                    .header("X-Content-Type-Options", "nosniff")
+                    .header("Vary", "Origin");
+                if let Some(origin) = origin {
+                    response = response.header("Access-Control-Allow-Origin", origin);
+                }
+                response.body(body.as_ref().clone())
+            }
             None => tauri::http::Response::builder()
                 .status(404)
                 .body(Vec::new()),
@@ -330,6 +403,40 @@ mod tests {
         let elsewhere = outside.path().join("x.jpg");
         std::fs::write(&elsewhere, &jpeg).unwrap();
         assert!(thumbnail(root.path(), &elsewhere, installed.get()).is_none());
+        // Refused by its spelling, before the file system is asked: steps
+        // out of the folder, relative names, another root, subfolders.
+        let canonical = rawtonic_fs::canonicalize(root.path()).unwrap();
+        let escape = root
+            .path()
+            .join("..")
+            .join(outside.path().file_name().unwrap())
+            .join("x.jpg");
+        assert!(thumbnail(root.path(), &escape, installed.get()).is_none());
+        for refused in [
+            escape.clone(),
+            std::path::PathBuf::from("abc_small.jpg"),
+            std::path::PathBuf::from("//server/share/abc_small.jpg"),
+            root.path().join("sub").join("abc_small.jpg"),
+            root.path().join("abc small.jpg"),
+            root.path().join("abc_small.png"),
+        ] {
+            assert_eq!(
+                cache_file(root.path(), &canonical, &refused),
+                None,
+                "{refused:?}"
+            );
+        }
+        assert_eq!(
+            cache_file(root.path(), &canonical, &file),
+            Some("abc_small.jpg")
+        );
+        // A link in the cache folder is not followed.
+        #[cfg(unix)]
+        {
+            let link = root.path().join("linked_small.jpg");
+            std::os::unix::fs::symlink(&elsewhere, &link).unwrap();
+            assert!(thumbnail(root.path(), &link, installed.get()).is_none());
+        }
 
         // A wide-gamut monitor: each patch as the table gives it (±1 in
         // the frame; the thumbnail, through a second JPEG encode, within
@@ -369,6 +476,28 @@ mod tests {
             *thumbnail(root.path(), &file, installed.get()).unwrap(),
             jpeg
         );
+    }
+
+    #[test]
+    fn only_the_apps_own_page_may_read_the_pixels() {
+        let request = |origin: Option<&str>| {
+            let mut builder =
+                tauri::http::Request::builder().uri("rawtonic-thumb://localhost/x.jpg");
+            if let Some(origin) = origin {
+                builder = builder.header("Origin", origin);
+            }
+            builder.body(Vec::new()).unwrap()
+        };
+        for own in [
+            "tauri://localhost",
+            "http://tauri.localhost",
+            "https://tauri.localhost",
+        ] {
+            assert_eq!(app_origin(&request(Some(own))).as_deref(), Some(own));
+        }
+        assert_eq!(app_origin(&request(Some("https://example.com"))), None);
+        assert_eq!(app_origin(&request(Some("null"))), None);
+        assert_eq!(app_origin(&request(None)), None);
     }
 
     /// The cost of converting a 4K frame (3840 × 2160) on all threads;
