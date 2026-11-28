@@ -283,10 +283,6 @@ export default function StudioWorkspace(props: Props) {
   const { hideContextMenu, showContextMenu } = useContextMenu();
   const hideMenuRef = useRef(hideContextMenu);
   hideMenuRef.current = hideContextMenu;
-  // Sync settings: the other selected photographs.
-  const syncTargets = useLibraryStore(
-    (s) => s.multiSelectedPaths.filter((path) => path !== selectedImage?.path).length
-  );
   const splitAvailable = useSettingsStore((s) => splitViewAvailable(s.appSettings?.useWgpuRenderer, s.osPlatform));
   // While the next photograph loads the controls keep their look; clicks
   // wait until it is ready.
@@ -466,6 +462,9 @@ export default function StudioWorkspace(props: Props) {
     selectedImage &&
     !libraryFiles.some((f) => f.path === selectedImage.path) &&
     !imageList.some((f) => f.path === selectedImage.path);
+  const developSelection = externalPhoto ? [] : multiSelectedPaths;
+  const canSync = developSelection.some((path) => path !== selectedImage?.path);
+  const pasteTargets = developSelection.length > 0 ? developSelection : selectedImage ? [selectedImage.path] : [];
   const [duplicatePath, setDuplicatePath] = useState<string | null>(null);
   const sessionDirectory = useLibraryStore((s) => s.sessionDirectory);
   useEffect(() => {
@@ -1648,11 +1647,11 @@ export default function StudioWorkspace(props: Props) {
                     ))}
                   </div>
                   <div className="studio-viewer-side is-end">
-                    {multiSelectedPaths.length > 0 && (
+                    {developSelection.length > 0 && (
                       <span className="studio-muted whitespace-nowrap" role="status">
                         {t('studio.workspace.footer.selected', {
-                          count: multiSelectedPaths.length,
-                          n: multiSelectedPaths.length.toLocaleString()
+                          count: developSelection.length,
+                          n: developSelection.length.toLocaleString()
                         })}
                       </span>
                     )}
@@ -1673,7 +1672,7 @@ export default function StudioWorkspace(props: Props) {
                       title={withShortcut(t('studio.workspace.footer.pasteAdjustments'), '⇧⌘V')}
                       aria-label={t('studio.workspace.footer.pasteAdjustments')}
                       disabled={!panelsReady}
-                      onClick={() => readyNow() && onPaste()}
+                      onClick={() => readyNow() && onPaste(pasteTargets)}
                     >
                       <ClipboardPaste size={13} />
                       <span className="optional-label">{t('studio.workspace.footer.paste')}</span>
@@ -1683,12 +1682,12 @@ export default function StudioWorkspace(props: Props) {
                       title={withShortcut(t('studio.workspace.footer.pasteFromPrevious'), '⌥⌘V')}
                       aria-label={t('studio.workspace.footer.pasteFromPrevious')}
                       disabled={!panelsReady || !previousPhoto}
-                      onClick={() => readyNow() && void pasteFromPrevious()}
+                      onClick={() => readyNow() && void pasteFromPrevious(pasteTargets)}
                     >
                       <History size={13} />
                       <span className="optional-label">{t('studio.workspace.footer.previousSettings')}</span>
                     </button>
-                    {syncTargets > 0 && (
+                    {canSync && (
                       <button
                         title={withShortcut(t('studio.workspace.footer.syncSettings'), '⇧⌘S')}
                         aria-label={t('studio.workspace.footer.syncSettings')}
