@@ -155,7 +155,7 @@ it('shows the current Capture shortcut in the tethered camera tooltip', () => {
     expect(capture.title).toBe('Fire the camera (⇧⌘K)');
     act(() => {
       useSettingsStore.setState({
-        appSettings: { keybinds: { tether_capture: ['ctrl', 'KeyJ'] } } as AppSettings,
+        appSettings: { lastRootPath: null, keybinds: { tether_capture: ['ctrl', 'KeyJ'] } } as AppSettings,
         osPlatform: 'windows'
       });
     });
