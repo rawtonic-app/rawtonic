@@ -1,3 +1,4 @@
+import { selectionRange } from '../utils/selectionRange';
 import { quickSettingsCopy } from '../utils/platformLabels';
 import { useSecondWindowStore } from '../store/useSecondWindowStore';
 import { toggleSecondWindow } from './useSecondWindow';
@@ -9,6 +10,7 @@ import { buildComboMap, eventCode, fieldOwnsKey, normalizeCombo } from '../utils
 import { toggleWindowFullScreen } from '../utils/photoFullScreen';
 import { MAX_ZOOM_LEVEL, zoomFrame, zoomToggleTarget } from '../utils/viewerDisplay';
 import { rememberZoomLevel } from '../utils/zoomLevel';
+import { readModuleLayout } from '../utils/panelLayout';
 import { readFilmstripDock } from '../utils/filmstripDock';
 import { runAutoStraighten } from '../utils/autoStraighten';
 import { cropEditCancelled } from '../utils/cropGesture';
@@ -490,7 +492,9 @@ export const useKeyboardShortcuts = ({
       },
       sync_settings: {
         shouldFire: (s) =>
-          s.ui.activeView === 'editor' && !!s.editor.selectedImage?.isReady && s.library.multiSelectedPaths.length > 1,
+          s.ui.activeView === 'editor' &&
+          !!s.editor.selectedImage?.isReady &&
+          s.library.multiSelectedPaths.some((path) => path !== s.editor.selectedImage?.path),
         execute: (e) => {
           e.preventDefault();
           void handleSyncSettings();
@@ -1388,19 +1392,40 @@ export const useKeyboardShortcuts = ({
         }
       },
       {
-        // The grid's arrows; the loupe and full screen use preview_prev/next
-        // (Left/Right) and the zoom keys (Up/Down) as Develop does.
-        match: (e: KeyboardEvent, s: ShortcutState) =>
-          s.ui.activeView === 'library' &&
-          !viewerShown(s.ui) &&
-          ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(eventCode(e)),
+        // The grid's arrows and the filmstrip's Shift+Left/Right share the
+        // Library's anchor and range endpoint. Develop keeps its open photo.
+        match: (e: KeyboardEvent, s: ShortcutState) => {
+          const code = eventCode(e);
+          const horizontal = code === 'ArrowLeft' || code === 'ArrowRight';
+          if (s.ui.activeView === 'library' && !viewerShown(s.ui)) {
+            return horizontal || code === 'ArrowUp' || code === 'ArrowDown';
+          }
+          return (
+            horizontal &&
+            e.shiftKey &&
+            !e.metaKey &&
+            !e.ctrlKey &&
+            !e.altKey &&
+            s.ui.activeView === 'editor' &&
+            !!s.editor.selectedImage &&
+            !s.ui.isFullScreen &&
+            readModuleLayout(s.ui.uiVisibility.modules, 'develop').filmstrip &&
+            !multiViewActive(s)
+          );
+        },
         execute: (e: KeyboardEvent, s: ShortcutState) => {
           e.preventDefault();
-          const activePath = s.library.libraryActivePath;
+          const inDevelop = s.ui.activeView === 'editor';
+          const activePath = s.library.libraryActivePath ?? (inDevelop ? s.editor.selectedImage?.path : null);
           if (!activePath || sortedListRef.current.length === 0) return;
           const currentIndex = sortedListRef.current.findIndex((img) => img.path === activePath);
           if (currentIndex === -1) return;
-          const nextIndex = gridStep(currentIndex, sortedListRef.current.length, eventCode(e), s.ui.gridColumns);
+          const nextIndex = gridStep(
+            currentIndex,
+            sortedListRef.current.length,
+            eventCode(e),
+            inDevelop ? 0 : s.ui.gridColumns
+          );
           if (nextIndex === currentIndex) return;
           const nextImage = sortedListRef.current[nextIndex];
           const extend = e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey;
@@ -1412,11 +1437,13 @@ export const useKeyboardShortcuts = ({
             // (Lightroom, Capture One); the anchor stays, so the range can shrink again.
             const anchorPath = s.library.selectionAnchorPath ?? activePath;
             const anchorIndex = sortedListRef.current.findIndex((img) => img.path === anchorPath);
-            const from = Math.min(anchorIndex === -1 ? currentIndex : anchorIndex, nextIndex);
-            const to = Math.max(anchorIndex === -1 ? currentIndex : anchorIndex, nextIndex);
             s.library.setLibrary({
               libraryActivePath: nextImage.path,
-              multiSelectedPaths: sortedListRef.current.slice(from, to + 1).map((img) => img.path),
+              multiSelectedPaths: selectionRange(
+                sortedListRef.current,
+                anchorIndex === -1 ? currentIndex : anchorIndex,
+                nextIndex
+              ),
               selectionAnchorPath: anchorPath
             });
           } else if (nextImage) {

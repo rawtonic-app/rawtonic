@@ -433,6 +433,7 @@ export default function StudioWorkspace(props: Props) {
   const {
     currentFolderPath,
     activeAlbumId,
+    libraryActivePath,
     multiSelectedPaths,
     searchCriteria,
     filterCriteria,
@@ -444,6 +445,7 @@ export default function StudioWorkspace(props: Props) {
       currentFolderPath: s.currentFolderPath,
       sessionDirectory: s.sessionDirectory,
       activeAlbumId: s.activeAlbumId,
+      libraryActivePath: s.libraryActivePath,
       multiSelectedPaths: s.multiSelectedPaths,
       searchCriteria: s.searchCriteria,
       filterCriteria: s.filterCriteria,
@@ -1041,7 +1043,8 @@ export default function StudioWorkspace(props: Props) {
     onRate,
     onContextMenu,
     requestThumbnails,
-    currentPath: selectedImage?.path
+    currentPath: selectedImage?.path,
+    revealPath: develop && !externalPhoto ? (libraryActivePath ?? undefined) : undefined
   };
   const navigation = (
     <StudioNavigation
@@ -1645,6 +1648,14 @@ export default function StudioWorkspace(props: Props) {
                     ))}
                   </div>
                   <div className="studio-viewer-side is-end">
+                    {multiSelectedPaths.length > 0 && (
+                      <span className="studio-muted whitespace-nowrap" role="status">
+                        {t('studio.workspace.footer.selected', {
+                          count: multiSelectedPaths.length,
+                          n: multiSelectedPaths.length.toLocaleString()
+                        })}
+                      </span>
+                    )}
                     <PointerReadout />
                     <ViewerCaptureInfo />
                     <button
@@ -1662,7 +1673,7 @@ export default function StudioWorkspace(props: Props) {
                       title={withShortcut(t('studio.workspace.footer.pasteAdjustments'), '⇧⌘V')}
                       aria-label={t('studio.workspace.footer.pasteAdjustments')}
                       disabled={!panelsReady}
-                      onClick={() => readyNow() && onPaste(selectedImage ? [selectedImage.path] : [])}
+                      onClick={() => readyNow() && onPaste()}
                     >
                       <ClipboardPaste size={13} />
                       <span className="optional-label">{t('studio.workspace.footer.paste')}</span>
@@ -1672,14 +1683,13 @@ export default function StudioWorkspace(props: Props) {
                       title={withShortcut(t('studio.workspace.footer.pasteFromPrevious'), '⌥⌘V')}
                       aria-label={t('studio.workspace.footer.pasteFromPrevious')}
                       disabled={!panelsReady || !previousPhoto}
-                      onClick={() => readyNow() && void pasteFromPrevious(selectedImage ? [selectedImage.path] : [])}
+                      onClick={() => readyNow() && void pasteFromPrevious()}
                     >
                       <History size={13} />
                       <span className="optional-label">{t('studio.workspace.footer.previousSettings')}</span>
                     </button>
                     {syncTargets > 0 && (
                       <button
-                        className="footer-low"
                         title={withShortcut(t('studio.workspace.footer.syncSettings'), '⇧⌘S')}
                         aria-label={t('studio.workspace.footer.syncSettings')}
                         disabled={!panelsReady}

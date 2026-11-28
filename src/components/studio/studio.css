@@ -7546,7 +7546,7 @@ button.studio-button.is-destructive:hover:not(:disabled) {
 }
 
 /* The footer never lets its groups run over each other: as the viewer
-   narrows, the lower-priority items go first (previous settings and sync,
+   narrows, the lower-priority items go first (previous settings,
    then paste and the counter, then the filename and the divider), the
    rating, flags, Copy, the step arrows and the filmstrip toggle stay. */
 .studio-viewer-footer .studio-rating,

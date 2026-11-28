@@ -774,6 +774,37 @@ describe('arrow keys in the Library grid', () => {
     useUIStore.setState({ gridColumns: 0 });
   });
 
+  it('extends and shrinks the Develop filmstrip range without opening another photo', () => {
+    const paths = ['/p0.jpg', '/p1.jpg', '/p2.jpg', '/p3.jpg'];
+    cleanup();
+    renderHook(() => useKeyboardShortcuts({ ...props, sortedImageList: paths.map((path) => ({ path })) as never[] }));
+    useUIStore.setState({ activeView: 'editor' });
+    useEditorStore.setState({ selectedImage: { path: paths[1], isReady: true } as never });
+    useLibraryStore.setState({
+      libraryActivePath: paths[1],
+      multiSelectedPaths: [paths[1]],
+      selectionAnchorPath: paths[1]
+    });
+    const shift = { shiftKey: true };
+    press('ArrowRight', 'ArrowRight', shift);
+    press('ArrowRight', 'ArrowRight', shift);
+    press('ArrowRight', 'ArrowRight', shift);
+    expect(useLibraryStore.getState()).toMatchObject({
+      libraryActivePath: paths[3],
+      multiSelectedPaths: paths.slice(1),
+      selectionAnchorPath: paths[1]
+    });
+    press('ArrowLeft', 'ArrowLeft', shift);
+    expect(useLibraryStore.getState().multiSelectedPaths).toEqual(paths.slice(1, 3));
+    press('ArrowLeft', 'ArrowLeft', shift);
+    press('ArrowLeft', 'ArrowLeft', shift);
+    expect(useLibraryStore.getState().multiSelectedPaths).toEqual(paths.slice(0, 2));
+    expect(props.handleImageSelect).not.toHaveBeenCalled();
+    expect(useEditorStore.getState().selectedImage?.path).toBe(paths[1]);
+    press('ArrowRight');
+    expect(props.handleImageSelect).toHaveBeenCalledWith(paths[2], true);
+  });
+
   it('does not wrap a Shift range round the ends of the grid', () => {
     const list = Array.from({ length: 10 }, (_, n) => ({ path: `/p${n}.jpg` })) as never[];
     cleanup();

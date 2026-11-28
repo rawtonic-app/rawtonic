@@ -1,3 +1,4 @@
+import { selectionRange } from '../utils/selectionRange';
 import { useCallback } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { notify } from '../activity/notify';
@@ -324,7 +325,6 @@ export function useLibraryActions(handleImageSelect?: (path: string, openInEdito
       event: SelectionModifiers,
       options: {
         onSimpleClick(p: string, isAlreadySelected: boolean): void;
-        updateLibraryActivePath: boolean;
         shiftAnchor: string | null;
       }
     ) => {
@@ -332,7 +332,7 @@ export function useLibraryActions(handleImageSelect?: (path: string, openInEdito
       const { multiSelectedPaths, setLibrary } = libraryState;
       const { ctrlKey, metaKey, shiftKey } = event;
       const isCtrlPressed = ctrlKey || metaKey;
-      const { shiftAnchor, onSimpleClick, updateLibraryActivePath } = options;
+      const { shiftAnchor, onSimpleClick } = options;
 
       const isAlreadySelected = multiSelectedPaths.includes(path);
 
@@ -347,16 +347,13 @@ export function useLibraryActions(handleImageSelect?: (path: string, openInEdito
         const currentIndex = sortedImageList.findIndex((f) => f.path === path);
 
         if (anchorIndex !== -1 && currentIndex !== -1) {
-          const start = Math.min(anchorIndex, currentIndex);
-          const end = Math.max(anchorIndex, currentIndex);
-          const range = sortedImageList.slice(start, end + 1).map((f) => f.path);
+          const range = selectionRange(sortedImageList, anchorIndex, currentIndex);
           const baseSelection = isCtrlPressed ? multiSelectedPaths : [];
           const newSelection = Array.from(new Set([...baseSelection, ...range]));
 
           // The anchor stays where the range started, so a later Shift-click or Shift+arrow
           // moves the far end of the same range (Lightroom, Capture One).
-          setLibrary({ multiSelectedPaths: newSelection, selectionAnchorPath: shiftAnchor });
-          if (updateLibraryActivePath) setLibrary({ libraryActivePath: path });
+          setLibrary({ multiSelectedPaths: newSelection, selectionAnchorPath: shiftAnchor, libraryActivePath: path });
         }
       } else if (isCtrlPressed) {
         const newSelection = new Set(multiSelectedPaths);
@@ -364,14 +361,11 @@ export function useLibraryActions(handleImageSelect?: (path: string, openInEdito
         else newSelection.add(path);
 
         const newSelectionArray = Array.from(newSelection);
-        setLibrary({ multiSelectedPaths: newSelectionArray, selectionAnchorPath: path });
-
-        if (updateLibraryActivePath) {
-          if (newSelectionArray.includes(path)) setLibrary({ libraryActivePath: path });
-          else if (newSelectionArray.length > 0)
-            setLibrary({ libraryActivePath: newSelectionArray[newSelectionArray.length - 1] });
-          else setLibrary({ libraryActivePath: null });
-        }
+        setLibrary({
+          multiSelectedPaths: newSelectionArray,
+          selectionAnchorPath: path,
+          libraryActivePath: newSelection.has(path) ? path : (newSelectionArray.at(-1) ?? null)
+        });
       } else {
         onSimpleClick(path, isAlreadySelected);
       }
@@ -384,7 +378,6 @@ export function useLibraryActions(handleImageSelect?: (path: string, openInEdito
       const { selectionAnchorPath, libraryActivePath, setLibrary } = useLibraryStore.getState();
       handleMultiSelectClick(path, event, {
         shiftAnchor: selectionAnchorPath ?? libraryActivePath,
-        updateLibraryActivePath: true,
         onSimpleClick: (p: string, isAlreadySelected: boolean) => {
           if (isAlreadySelected) {
             setLibrary({ libraryActivePath: p, selectionAnchorPath: p });
@@ -408,13 +401,12 @@ export function useLibraryActions(handleImageSelect?: (path: string, openInEdito
 
       handleMultiSelectClick(path, event, {
         shiftAnchor: selectionAnchorPath ?? (inEditor ? selectedImage.path : libraryActivePath),
-        updateLibraryActivePath: !inEditor,
         onSimpleClick: (p: string, isAlreadySelected: boolean) => {
           if (!isAlreadySelected) {
             setLibrary({ multiSelectedPaths: [p] });
           }
           if (handleImageSelect) handleImageSelect(p);
-          setLibrary({ selectionAnchorPath: p });
+          setLibrary({ selectionAnchorPath: p, libraryActivePath: p });
         }
       });
     },

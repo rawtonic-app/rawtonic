@@ -67,7 +67,7 @@ describe('top edge as title bar', () => {
   });
 });
 describe('filmstrip selection reveal', () => {
-  it('keeps a late selection visible on initial mount and after the folder count changes', () => {
+  it('reveals the range endpoint and keeps it visible after the folder count changes', () => {
     const files = Array.from({ length: 80 }, (_, n) => ({
       path: `/qa/photo-${n}.jpg`,
       rating: 0,
@@ -82,7 +82,7 @@ describe('filmstrip selection reveal', () => {
     })) satisfies ImageFile[];
     const props = {
       film: true,
-      currentPath: files[75].path,
+      currentPath: files[0].path,
       onSelect: vi.fn(),
       onOpen: vi.fn(),
       onRate: vi.fn(),
@@ -91,8 +91,10 @@ describe('filmstrip selection reveal', () => {
     };
     const { rerender } = render(<StudioBrowser {...props} files={files} />);
     const strip = screen.getByRole('listbox');
+    expect(strip.scrollLeft).toBeLessThan(100);
+    rerender(<StudioBrowser {...props} files={files} revealPath={files[75].path} />);
     expect(strip.scrollLeft).toBeGreaterThan(8000);
-    rerender(<StudioBrowser {...props} files={files.slice(0, 79)} />);
+    rerender(<StudioBrowser {...props} files={files.slice(0, 79)} revealPath={files[75].path} />);
     expect(strip.scrollLeft).toBeGreaterThan(8000);
   });
 });
