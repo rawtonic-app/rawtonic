@@ -315,9 +315,10 @@ pub struct WebviewThumbnails {
 /// that display, so its conversion is the identity and every colour the
 /// chosen profile gives reaches the panel, also those outside sRGB in the
 /// system's primaries (MCM3 pre-transformed into untagged sRGB, which
-/// clipped them: WMCM3 red and blue). Measured in Edge on the Lenovo
-/// (WMCM4C, the ten test patches): within ±0 (PNG) / ±1 (JPEG) of
-/// Develop. `None` when the webview's own conversion of the untagged
+/// clipped them: WMCM3 red and blue). Measured with static test images in
+/// Microsoft Edge (WebView2's engine) on one laptop (WMCM4C, ten test
+/// patches): within ±0 (PNG) / ±1 (JPEG) of Develop; the app itself is not
+/// measured there yet. `None` when the webview's own conversion of the untagged
 /// thumbnails already ends at the chosen profile's values (within one
 /// code: the chosen profile is that display).
 pub fn managed_webview_thumbnails(
