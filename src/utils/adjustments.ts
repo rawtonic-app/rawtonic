@@ -726,7 +726,10 @@ export interface Adjustments extends Omit<RecipeKeys, HeldRecipeKey>, Required<P
    * missing = 1 (crop factors without the bodies the 2026-10-18 database
    * update added). */
   diffractionVersion?: number;
-  /** Colour noise reduction filter: 11 = version 10's filter built and
+  /** Colour noise reduction filter: 12 = version 11 with the filtered colour
+   * built on the luminance exactly (saturated colours beyond sRGB keep their
+   * brightness, no blotches or halos; `Tuning::exact_luma_base`);
+   * 11 = version 10's filter built and
    * measured on the GPU (crates/engine/src/color_noise.rs
    * `Tuning::gpu_pyramid`; faster exports, previews and exports alike);
    * 10 = multi-scale, measured per photo
@@ -1490,7 +1493,7 @@ export const RAW_DETAIL_DEFAULTS = {
 
 /** The colour noise reduction new edits start with (notes: reference/detail.md,
  * reference/color-noise-reference.md). */
-export const COLOR_NOISE_VERSION = 11;
+export const COLOR_NOISE_VERSION = 12;
 
 /** The first colour noise version that is the multi-scale filter; versions
  * from it on share its base image (no decode-time chroma clean-up). */

@@ -8842,6 +8842,38 @@ fn ms_speck_chroma(coords_i: vec2<i32>, c0: vec2<f32>, lp0: f32, limit: f32, lum
     return c0;
 }
 
+// The square-root-encoded luminance b whose colour b + d (d: chroma with
+// zero encoded luminance) decodes to linear luminance `luma` (colour noise
+// version 12). The decoded luminance rises monotonically with b and is
+// quadratic between the channels' zero crossings b = -d_i: find the piece
+// holding `luma`, then its root. Exact for colours beyond sRGB, whose
+// channels go negative.
+fn nr_base_for_luma(d: vec3<f32>, luma: f32) -> f32 {
+    let t = -d;
+    var lo = -3.0e38;
+    for (var i: i32 = 0; i < 3; i = i + 1) {
+        if (get_luma(nr_decode(vec3<f32>(t[i]) + d)) <= luma) {
+            lo = max(lo, t[i]);
+        }
+    }
+    let s = select(vec3<f32>(-1.0), vec3<f32>(1.0), t <= vec3<f32>(lo));
+    // On that piece the luminance is a b^2 + 2 bq b + c + luma (|a| >= 0.42
+    // for any signs); the root with a b + bq >= 0 (rising), in the form
+    // without cancellation.
+    let w = LUMA_COEFF * s;
+    let a = w.r + w.g + w.b;
+    let bq = dot(w, d);
+    let c = dot(w, d * d) - luma;
+    let root = sqrt(max(bq * bq - a * c, 0.0));
+    if (bq < 0.0) {
+        return (root - bq) / a;
+    }
+    if (bq + root > 0.0) {
+        return -c / (bq + root);
+    }
+    return -bq / a;
+}
+
 fn apply_color_noise_multiscale(
     center_linear: vec3<f32>,
     coords_i: vec2<i32>,
@@ -8959,6 +8991,13 @@ fn apply_color_noise_multiscale(
     // part of the pixel's own colour.
     let global_a = clamp(adjustments.global.color_noise_reduction, 0.0, 1.0);
     ab = mix(c0, ab, clamp(color_a / max(global_a, 1e-6), 0.0, 1.0));
+    // Version 12 (code bit 131072, color_noise.rs `Tuning::exact_luma_base`):
+    // built on the (noise-reduced) luminance exactly.
+    if ((guide_code & 131072u) != 0u) {
+        let ab_g = -(LUMA_COEFF.r * ab.x + LUMA_COEFF.b * ab.y);
+        let chroma = vec3<f32>(ab_g + ab.x, ab_g, ab_g + ab.y);
+        return nr_decode(vec3<f32>(nr_base_for_luma(chroma, new_luma)) + chroma);
+    }
     // Built on the (noise-reduced) luminance of the result, as the
     // cross-bilateral filter does.
     var base_pl = lp;
