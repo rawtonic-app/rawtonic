@@ -18,11 +18,13 @@
 //! On Windows WebView2 converts every image from sRGB into the system's
 //! monitor profile itself, so frames and thumbnails need nothing there;
 //! only a profile chosen in Preferences instead of the system's is not
-//! applied by it. Then the thumbnails are served through the scheme with
-//! [`set_thumbnails`]' table (`managed_webview_lut`): sRGB → the chosen
-//! profile → back through the system's, so the webview's own conversion
-//! ends at the chosen profile's values. Develop's frames are converted by
-//! the native present pass (`monitor_profile.rs`).
+//! applied by it. Then the thumbnails are served through the scheme as
+//! [`set_thumbnails`] says (`managed_webview_thumbnails`): converted from
+//! sRGB into the chosen profile's monitor values and tagged with the ICC
+//! profile of the display the webview converts into, so its own conversion
+//! leaves those values as they are (MCM4; untagged sRGB clipped the
+//! colours outside sRGB, WMCM3). Develop's frames are converted by the
+//! native present pass (`monitor_profile.rs`).
 //!
 //! Without a transform (an sRGB display, no profile, the compositor
 //! colour-managing the window itself) frames are encoded from the
@@ -56,17 +58,22 @@ struct Current {
     generation: u64,
     /// The table and its 8-bit conversion.
     lut: Option<Arc<(DisplayLut, ByteConverter)>>,
+    /// The ICC profile embedded in served thumbnails (thumbnails only).
+    tag: Option<Arc<Vec<u8>>>,
 }
 
 impl Current {
     /// Installs `lut` (None: no transform); whether it differs from the
     /// one installed (then the generation moves on).
     #[cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
-    fn set(&mut self, lut: Option<&DisplayLut>) -> bool {
-        if self.lut.as_deref().map(|(l, _)| l) == lut {
+    fn set(&mut self, lut: Option<&DisplayLut>, tag: Option<&[u8]>) -> bool {
+        if self.lut.as_deref().map(|(l, _)| l) == lut
+            && self.tag.as_deref().map(Vec::as_slice) == tag
+        {
             return false;
         }
         self.lut = lut.map(|l| Arc::new((l.clone(), l.byte_converter())));
+        self.tag = tag.map(|t| Arc::new(t.to_vec()));
         self.generation += 1;
         true
     }
@@ -74,23 +81,43 @@ impl Current {
     fn get(&self) -> (u64, Option<Arc<(DisplayLut, ByteConverter)>>) {
         (self.generation, self.lut.clone())
     }
+
+    fn served(&self) -> Served {
+        Served {
+            generation: self.generation,
+            lut: self.lut.clone(),
+            tag: self.tag.clone(),
+        }
+    }
+}
+
+/// How thumbnails are served: the generation, the table (None: the cached
+/// values) and the ICC profile to embed (None: untagged).
+#[derive(Clone, Default)]
+struct Served {
+    generation: u64,
+    lut: Option<Arc<(DisplayLut, ByteConverter)>>,
+    tag: Option<Arc<Vec<u8>>>,
 }
 
 /// The main window's transform (its frames, the Library's thumbnails).
 static CURRENT: RwLock<Current> = RwLock::new(Current {
     generation: 0,
     lut: None,
+    tag: None,
 });
 /// The second window's (its frames; it may be on another display).
 static SECOND: RwLock<Current> = RwLock::new(Current {
     generation: 0,
     lut: None,
+    tag: None,
 });
 /// The Library's thumbnails' (Linux: the main window's; Windows: the
 /// chosen profile's through the system's, see the module notes).
 static THUMBNAILS: RwLock<Current> = RwLock::new(Current {
     generation: 0,
     lut: None,
+    tag: None,
 });
 
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
@@ -118,22 +145,26 @@ pub fn set(label: &str, lut: Option<&DisplayLut>) -> bool {
     let frames = slot(label)
         .write()
         .unwrap_or_else(|e| e.into_inner())
-        .set(lut);
-    let thumbnails = label != crate::second_window::LABEL && set_thumbnails(lut);
+        .set(lut, None);
+    let thumbnails = label != crate::second_window::LABEL && set_thumbnails(lut, None);
     frames || thumbnails
 }
 
-/// Installs `lut` for the Library's thumbnails only (None: the cached
-/// files as they are); whether it changed.
-pub fn set_thumbnails(lut: Option<&DisplayLut>) -> bool {
+/// Installs `lut` (None: the cached values as they are) and the ICC
+/// profile `tag` to embed (None: untagged) for the Library's thumbnails
+/// only; whether that changed.
+pub fn set_thumbnails(lut: Option<&DisplayLut>, tag: Option<&[u8]>) -> bool {
     THUMBNAILS
         .write()
         .unwrap_or_else(|e| e.into_inner())
-        .set(lut)
+        .set(lut, tag)
 }
 
-fn thumbnails() -> (u64, Option<Arc<(DisplayLut, ByteConverter)>>) {
-    THUMBNAILS.read().unwrap_or_else(|e| e.into_inner()).get()
+fn thumbnails() -> Served {
+    THUMBNAILS
+        .read()
+        .unwrap_or_else(|e| e.into_inner())
+        .served()
 }
 
 /// Whether the second window converts as the main window does (then it
@@ -152,7 +183,7 @@ pub fn second_frame(image: &image::RgbaImage) -> Cow<'_, image::RgbaImage> {
 
 /// The thumbnails' transform's generation (their URLs carry it).
 pub fn generation() -> u64 {
-    thumbnails().0
+    thumbnails().generation
 }
 
 /// `pixels` (8-bit RGBA rows) converted by `lut`, on all threads.
@@ -216,13 +247,82 @@ impl Converted {
 
 static CONVERTED: Mutex<Option<Converted>> = Mutex::new(None);
 
-/// A cached thumbnail converted by `lut`: decoded, converted, encoded again.
-pub fn convert_thumbnail(lut: &ByteConverter, jpeg: &[u8]) -> Result<Vec<u8>, String> {
-    let mut image = image::load_from_memory_with_format(jpeg, image::ImageFormat::Jpeg)
-        .map_err(|e| e.to_string())?
-        .to_rgba8();
-    convert(lut, &mut image);
-    crate::preview_jpeg::encode_rgbx_444_as_is(&image, THUMBNAIL_QUALITY)
+/// A cached thumbnail as served: converted by `lut` (decoded, converted,
+/// encoded again; None: its own bytes) and with the ICC profile `tag`
+/// embedded (None: as it is).
+pub fn convert_thumbnail(
+    lut: Option<&ByteConverter>,
+    tag: Option<&[u8]>,
+    jpeg: &[u8],
+) -> Result<Vec<u8>, String> {
+    let converted = match lut {
+        Some(lut) => {
+            let mut image = image::load_from_memory_with_format(jpeg, image::ImageFormat::Jpeg)
+                .map_err(|e| e.to_string())?
+                .to_rgba8();
+            convert(lut, &mut image);
+            Cow::Owned(crate::preview_jpeg::encode_rgbx_444_as_is(
+                &image,
+                THUMBNAIL_QUALITY,
+            )?)
+        }
+        None => Cow::Borrowed(jpeg),
+    };
+    match tag {
+        Some(icc) => with_icc_profile(&converted, icc),
+        None => Ok(converted.into_owned()),
+    }
+}
+
+/// The APP2 marker's identifier of an embedded ICC profile.
+const ICC_MARKER: &[u8] = b"ICC_PROFILE\0";
+
+/// `jpeg` with the ICC profile `icc` embedded (one APP2 segment after the
+/// JFIF/Exif segments at its start), any profile it held left out.
+fn with_icc_profile(jpeg: &[u8], icc: &[u8]) -> Result<Vec<u8>, String> {
+    // Marker, length, identifier, chunk number and count, the profile.
+    let length = 2 + ICC_MARKER.len() + 2 + icc.len();
+    let length = u16::try_from(length).map_err(|_| "the ICC profile is too large".to_string())?;
+    if jpeg.get(..2) != Some(&[0xFF, 0xD8]) {
+        return Err("not a JPEG file".into());
+    }
+    let mut out = Vec::with_capacity(jpeg.len() + usize::from(length) + 2);
+    out.extend_from_slice(&jpeg[..2]);
+    let mut at = 2;
+    let mut placed = false;
+    // The segments before the scan: APP0/APP1 stay first, then the profile.
+    while let Some(&[0xFF, marker, hi, lo]) = jpeg
+        .get(at..at + 4)
+        .map(|s| <&[u8; 4]>::try_from(s).unwrap())
+    {
+        if marker == 0xDA || !(0xC0..=0xFE).contains(&marker) {
+            break;
+        }
+        let end = at + 2 + usize::from(u16::from_be_bytes([hi, lo]));
+        let segment = jpeg.get(at..end).ok_or("a damaged JPEG segment")?;
+        if !placed && !matches!(marker, 0xE0 | 0xE1) {
+            push_icc(&mut out, length, icc);
+            placed = true;
+        }
+        let old_profile = marker == 0xE2 && segment[4..].starts_with(ICC_MARKER);
+        if !old_profile {
+            out.extend_from_slice(segment);
+        }
+        at = end;
+    }
+    if !placed {
+        push_icc(&mut out, length, icc);
+    }
+    out.extend_from_slice(&jpeg[at..]);
+    Ok(out)
+}
+
+fn push_icc(out: &mut Vec<u8>, length: u16, icc: &[u8]) {
+    out.extend_from_slice(&[0xFF, 0xE2]);
+    out.extend_from_slice(&length.to_be_bytes());
+    out.extend_from_slice(ICC_MARKER);
+    out.extend_from_slice(&[1, 1]);
+    out.extend_from_slice(icc);
 }
 
 /// The thumbnail file name `path` names, when it names one by its
@@ -251,7 +351,7 @@ fn cache_file<'a>(
 fn thumbnail(
     root: &std::path::Path,
     path: &std::path::Path,
-    (generation, lut): (u64, Option<Arc<(DisplayLut, ByteConverter)>>),
+    served: Served,
 ) -> Option<Arc<Vec<u8>>> {
     use rawtonic_fs::Canonical;
     // The request's path is checked by its spelling before anything asks
@@ -264,15 +364,24 @@ fn thumbnail(
     let (file, meta) = rawtonic_fs::anchored::Directory::open(&canonical_root)
         .and_then(|folder| folder.read(std::ffi::OsStr::new(name)))
         .ok()?;
-    let Some(lut) = lut else {
+    let Served {
+        generation,
+        lut,
+        tag,
+    } = served;
+    if lut.is_none() && tag.is_none() {
         return Some(Arc::new(file));
-    };
+    }
     let path = canonical_root.join(name);
     let key = (path.clone(), meta.len(), meta.modified().ok(), generation);
     if let Some(bytes) = lock_recover(&CONVERTED).get_or_insert_default().get(&key) {
         return Some(bytes);
     }
-    let bytes = match convert_thumbnail(&lut.1, &file) {
+    let bytes = match convert_thumbnail(
+        lut.as_deref().map(|(_, c)| c),
+        tag.as_deref().map(Vec::as_slice),
+        &file,
+    ) {
         Ok(bytes) => Arc::new(bytes),
         Err(error) => {
             log::warn!("Thumbnail {} not converted: {error}", path.display());
@@ -381,28 +490,28 @@ mod tests {
         let mut installed = Current::default();
         let source = patches();
         // No transform: the frame is the very image, the thumbnail the file.
-        assert!(!installed.set(None));
+        assert!(!installed.set(None, None));
         assert!(matches!(frame_with(None, &source), Cow::Borrowed(_)));
         let root = tempfile::tempdir().unwrap();
         let file = root.path().join("abc_small.jpg");
         let jpeg = crate::preview_jpeg::encode_rgbx_444_as_is(&source, 90).unwrap();
         std::fs::write(&file, &jpeg).unwrap();
         assert_eq!(
-            *thumbnail(root.path(), &file, installed.get()).unwrap(),
+            *thumbnail(root.path(), &file, installed.served()).unwrap(),
             jpeg
         );
         assert!(
             thumbnail(
                 root.path(),
                 &root.path().join("missing.jpg"),
-                installed.get()
+                installed.served()
             )
             .is_none()
         );
         let outside = tempfile::tempdir().unwrap();
         let elsewhere = outside.path().join("x.jpg");
         std::fs::write(&elsewhere, &jpeg).unwrap();
-        assert!(thumbnail(root.path(), &elsewhere, installed.get()).is_none());
+        assert!(thumbnail(root.path(), &elsewhere, installed.served()).is_none());
         // Refused by its spelling, before the file system is asked: steps
         // out of the folder, relative names, another root, subfolders.
         let canonical = rawtonic_fs::canonicalize(root.path()).unwrap();
@@ -411,7 +520,7 @@ mod tests {
             .join("..")
             .join(outside.path().file_name().unwrap())
             .join("x.jpg");
-        assert!(thumbnail(root.path(), &escape, installed.get()).is_none());
+        assert!(thumbnail(root.path(), &escape, installed.served()).is_none());
         for refused in [
             escape.clone(),
             std::path::PathBuf::from("abc_small.jpg"),
@@ -435,20 +544,20 @@ mod tests {
         {
             let link = root.path().join("linked_small.jpg");
             std::os::unix::fs::symlink(&elsewhere, &link).unwrap();
-            assert!(thumbnail(root.path(), &link, installed.get()).is_none());
+            assert!(thumbnail(root.path(), &link, installed.served()).is_none());
         }
 
         // A wide-gamut monitor: each patch as the table gives it (±1 in
         // the frame; the thumbnail, through a second JPEG encode, within
         // ±3 of the conversion of the cached file's own pixels).
         let lut = adobe_lut();
-        assert!(installed.set(Some(&lut)));
-        assert!(!installed.set(Some(&lut)));
-        assert_eq!(installed.get().0, 1);
+        assert!(installed.set(Some(&lut), None));
+        assert!(!installed.set(Some(&lut), None));
+        assert_eq!(installed.served().generation, 1);
         let converted = frame_with(Some(&lut.byte_converter()), &source).into_owned();
         let decoded = image::load_from_memory(&jpeg).unwrap().to_rgb8();
         let thumb =
-            image::load_from_memory(&thumbnail(root.path(), &file, installed.get()).unwrap())
+            image::load_from_memory(&thumbnail(root.path(), &file, installed.served()).unwrap())
                 .unwrap()
                 .to_rgb8();
         for patch in 0..10 {
@@ -470,10 +579,84 @@ mod tests {
         // Red really moved (Adobe RGB's red is wider than sRGB's).
         assert!(converted.get_pixel(16, 16).0[0] < 250);
         // Back to sRGB: the file's bytes again, a new generation.
-        assert!(installed.set(None));
-        assert_eq!(installed.get().0, 2);
+        assert!(installed.set(None, None));
+        assert_eq!(installed.served().generation, 2);
         assert_eq!(
-            *thumbnail(root.path(), &file, installed.get()).unwrap(),
+            *thumbnail(root.path(), &file, installed.served()).unwrap(),
+            jpeg
+        );
+    }
+
+    /// The ICC profile a JPEG carries, as a decoder reads it.
+    fn embedded_profile(jpeg: &[u8]) -> Option<Vec<u8>> {
+        use image::ImageDecoder;
+        image::codecs::jpeg::JpegDecoder::new(std::io::Cursor::new(jpeg))
+            .unwrap()
+            .icc_profile()
+            .unwrap()
+    }
+
+    #[test]
+    fn thumbnails_carry_the_tag_they_are_given() {
+        // Windows under a chosen profile (MCM4): the values tagged with the
+        // webview's display, so its conversion keeps them.
+        let source = patches();
+        let root = tempfile::tempdir().unwrap();
+        let file = root.path().join("abc_small.jpg");
+        let jpeg = crate::preview_jpeg::encode_rgbx_444_as_is(&source, 90).unwrap();
+        assert_eq!(embedded_profile(&jpeg), None);
+        std::fs::write(&file, &jpeg).unwrap();
+        let icc = rawtonic_display_profile::webview_display(
+            &moxcms::ColorProfile::new_display_p3().encode().unwrap(),
+        )
+        .unwrap()
+        .unwrap()
+        .encode()
+        .unwrap();
+        let mut installed = Current::default();
+        // A tag alone (the chosen profile's values are sRGB's): the file's
+        // own image data, tagged.
+        assert!(installed.set(None, Some(&icc)));
+        assert!(!installed.set(None, Some(&icc)));
+        let tagged = thumbnail(root.path(), &file, installed.served()).unwrap();
+        assert_eq!(embedded_profile(&tagged).as_deref(), Some(icc.as_slice()));
+        assert_eq!(
+            tagged.len(),
+            jpeg.len() + 2 + 2 + ICC_MARKER.len() + 2 + icc.len()
+        );
+        assert_eq!(
+            image::load_from_memory(&tagged).unwrap().to_rgb8(),
+            image::load_from_memory(&jpeg).unwrap().to_rgb8()
+        );
+        // Table and tag: converted, then tagged; a new generation.
+        let lut = adobe_lut();
+        assert!(installed.set(Some(&lut), Some(&icc)));
+        assert_eq!(installed.served().generation, 2);
+        let served = thumbnail(root.path(), &file, installed.served()).unwrap();
+        assert_eq!(embedded_profile(&served).as_deref(), Some(icc.as_slice()));
+        let plain = convert_thumbnail(Some(&lut.byte_converter()), None, &jpeg).unwrap();
+        assert_eq!(
+            image::load_from_memory(&served).unwrap().to_rgb8(),
+            image::load_from_memory(&plain).unwrap().to_rgb8()
+        );
+        // Tagging again replaces the profile instead of adding one.
+        let other = moxcms::ColorProfile::new_adobe_rgb().encode().unwrap();
+        let retagged = with_icc_profile(&served, &other).unwrap();
+        assert_eq!(embedded_profile(&retagged), Some(other));
+        assert_eq!(
+            retagged
+                .windows(ICC_MARKER.len())
+                .filter(|w| *w == ICC_MARKER)
+                .count(),
+            1
+        );
+        // Refused: not a JPEG, a profile too large for one segment.
+        assert!(with_icc_profile(b"GIF89a", &icc).is_err());
+        assert!(with_icc_profile(&jpeg, &vec![0; 70_000]).is_err());
+        // Back to nothing: the file's bytes.
+        assert!(installed.set(None, None));
+        assert_eq!(
+            *thumbnail(root.path(), &file, installed.served()).unwrap(),
             jpeg
         );
     }
