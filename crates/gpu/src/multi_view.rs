@@ -846,9 +846,9 @@ impl MultiView {
     fn pixelated(&self, path: &str, texture: &CellTexture) -> bool {
         let zoom = self.drawn_zoom(path);
         zoom.is_some_and(|zoom| draws_sharp_pixels(zoom.scale))
-            || texture.pixelated_at.is_some_and(|at| {
-                zoom.is_some_and(|zoom| (zoom.scale - at).abs() <= at * 1e-3)
-            })
+            || texture
+                .pixelated_at
+                .is_some_and(|at| zoom.is_some_and(|zoom| (zoom.scale - at).abs() <= at * 1e-3))
     }
 
     /// Whether `path`'s cell shows its adopted live region (key 0, as sharp
@@ -3063,7 +3063,10 @@ mod tests {
                 "scale {scale}: {edge:?} at {x}"
             );
             // The middle of the cyan centre is cyan either way.
-            assert!(close(pixel(&pixels, 50, 50), [0, 255, 255]), "scale {scale}");
+            assert!(
+                close(pixel(&pixels, 50, 50), [0, 255, 255]),
+                "scale {scale}"
+            );
         }
         // At fit (no zoom) the cell stays filtered: no hard edge to find.
         let mut multi = MultiView::default();
