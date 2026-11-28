@@ -4961,7 +4961,7 @@ mod tests {
         let tone = rawtonic_engine::recipe_versions::ToneVersion::of(
             &json!({"toneVersion": rawtonic_engine::image_processing::TONE_VERSION}),
         );
-        for (shadow, amount) in [("20", 59.0), ("-30", -30.0), ("-40", -45.0), ("50", 92.6)] {
+        for (shadow, amount) in [("20", 59.0), ("-30", -30.0), ("-40", -40.0), ("50", 92.6)] {
             let recipe = c1(shadow);
             assert_eq!(
                 recipe["toneVersion"].as_u64(),
@@ -4976,12 +4976,12 @@ mod tests {
         // Capture One's +20 is about Rawtonic's +48 (version 20's +59).
         assert!((c1("20")["shadows"].as_f64().unwrap() - 47.9).abs() < 0.1);
         assert_eq!(c1("80")["shadows"], json!(100.0));
-        assert_eq!(c1("-70")["shadows"], json!(-100.0));
+        assert_eq!(c1("-80")["shadows"], json!(-100.0));
         let report = |shadow: &str| {
             capture_one_shadows_report(&[("ShadowRecovery".to_string(), shadow.to_string())])
         };
         assert!(report("80").is_some_and(|line| line.contains("+80") && line.contains("+100")));
-        assert!(report("-70").is_some_and(|line| line.contains("-100")));
+        assert!(report("-80").is_some_and(|line| line.contains("-100")));
         assert!(report("60").is_none() && report("-60").is_none());
         let lr = recipe_for_with(
             &Develop::LightroomXmp(

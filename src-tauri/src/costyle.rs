@@ -169,21 +169,24 @@ fn wheel(map: &WheelMap, region: Option<usize>, (hue, sat, light): (f32, f32, f3
 ///   slider atlas's 48 photos equals Capture One's (notes:
 ///   benchmark-results/shg4-2026-11-22); refitting by the whole photo's
 ///   effect gained nothing on held-out photos (impt2-2026-11-28).
-/// - Lowered −10…−40: the value whose effect (each editor's render against
-///   its own neutral, ΔE00 over the photo) comes closest to Capture One
-///   16.9.1's, fitted on 24 atlas photos and closer on 17–20 of the 24
-///   held-out ones (impt2-2026-11-28). Beyond −40 nothing was measured by
-///   that effect: the points follow Capture One's lift of the darkest
-///   quarter at −50 and −100 (the slider atlas), scaled as at −40.
+/// - Lowered −10…−40: the same value. Against Capture One 16.9.1's renders
+///   of 24 held-out atlas photos (each editor's render against its own
+///   neutral, ΔE00 over the photo; Capture One's neutral extrapolated from
+///   its −10 and −20) the effect's median error is 0.23 / 0.48 / 0.69 /
+///   0.89 at −10 / −20 / −30 / −40 (the earlier points: 0.30 / 0.56 / 0.94
+///   / 1.52); the train photos' best values lie within that noise of it
+///   (−40: −45, 0.03 better on train, 0.04 worse held out). Beyond −40
+///   nothing was measured by that effect: the points follow Capture One's
+///   lift of the darkest quarter at −50 and −100 (the slider atlas),
+///   scaled as at −40 (impt2-2026-11-28).
 ///
-/// Capture One's Shadow reaches further at both ends: beyond +61.9 / −62.4
+/// Capture One's Shadow reaches further at both ends: beyond +61.9 / −72.4
 /// it lifts or darkens more than Rawtonic's ±100, which it then gets
 /// (`shadows_beyond_reach`).
-const C1_SHADOWS: [(f64, f64); 12] = [
-    (-62.4, -100.0),
-    (-50.0, -74.2),
-    (-40.0, -45.0),
-    (-30.0, -30.0),
+const C1_SHADOWS: [(f64, f64); 11] = [
+    (-72.4, -100.0),
+    (-50.0, -61.6),
+    (-40.0, -40.0),
     (0.0, 0.0),
     (10.0, 36.2),
     (20.0, 59.0),
@@ -1296,18 +1299,18 @@ mod tests {
         assert_eq!(shadows_amount(20.0), 59.0);
         assert!((shadows_amount(25.0) - 65.5).abs() < 1e-9);
         assert_eq!(shadows_amount(70.0), 100.0);
-        assert_eq!(shadows_amount(-70.0), -100.0);
+        assert_eq!(shadows_amount(-80.0), -100.0);
         assert!(!shadows_beyond_reach(61.9) && shadows_beyond_reach(62.0));
-        assert!(!shadows_beyond_reach(-62.4) && shadows_beyond_reach(-63.0));
+        assert!(!shadows_beyond_reach(-72.4) && shadows_beyond_reach(-73.0));
         let style = |v: &str| format!(r#"<SL><E K="ShadowRecovery" V="{v}"/></SL>"#);
         assert!(untranslated_settings(&style("80")).contains(&"shadowsBeyondReach"));
         assert!(!untranslated_settings(&style("40")).contains(&"shadowsBeyondReach"));
     }
 
-    /// Capture One's lowered Shadow takes the value whose effect comes
-    /// closest to Capture One's (notes: benchmark-results/impt2-2026-11-28):
-    /// −10…−30 one to one, −40 → −45, then along Capture One's measured lift
-    /// (−50 → −74.2) to −100 at −62.4.
+    /// Capture One's lowered Shadow comes over with its measured effect
+    /// (notes: benchmark-results/impt2-2026-11-28): −10…−40 one to one, then
+    /// along Capture One's lift of the darkest quarter (−50 → −61.6) to −100
+    /// at −72.4.
     #[test]
     fn capture_one_lowered_shadow_translates_by_its_measured_effect() {
         use super::{shadows_amount, shadows_beyond_reach};
@@ -1315,9 +1318,9 @@ mod tests {
             (-10.0, -10.0),
             (-20.0, -20.0),
             (-30.0, -30.0),
-            (-40.0, -45.0),
-            (-50.0, -74.2),
-            (-62.4, -100.0),
+            (-40.0, -40.0),
+            (-50.0, -61.6),
+            (-72.4, -100.0),
             (-100.0, -100.0),
         ] {
             assert!(
@@ -1326,8 +1329,8 @@ mod tests {
                 shadows_amount(value)
             );
         }
-        assert!((shadows_amount(-35.0) + 37.5).abs() < 1e-9);
-        assert!(!shadows_beyond_reach(-62.4) && shadows_beyond_reach(-63.0));
+        assert!((shadows_amount(-45.0) + 50.8).abs() < 1e-9);
+        assert!(!shadows_beyond_reach(-72.4) && shadows_beyond_reach(-73.0));
     }
 
     /// Converts every style and settings file listed in `COSTYLE_LIST` (one
