@@ -773,7 +773,7 @@ pub fn translate(develop: &Develop) -> Option<Value> {
 
 fn import_warnings(photo: &Photo) -> Vec<String> {
     let mut layers = match &photo.develop {
-        Develop::CaptureOne(entries) => capture_one_shadows_report(entries)
+        Develop::CaptureOne(entries) => crate::costyle::shadows_limit_report(entries)
             .into_iter()
             .chain(capture_one_lens_report(entries, &photo.path))
             .chain(capture_one_rotation_report(entries, &photo.path))
@@ -2442,19 +2442,6 @@ fn capture_one_color_editor_report(entries: &[(String, String)]) -> Option<Strin
         .find(|(key, _)| key == "ColorCorrections")?;
     crate::costyle::color_editor_is_partial(value)
         .then(|| "Capture One's Color Editor settings could not be fully translated".into())
-}
-
-/// The import report's line for a Capture One Shadow that lifts (or
-/// darkens) further than Rawtonic's Shadows reach (`costyle::shadows_amount`).
-fn capture_one_shadows_report(entries: &[(String, String)]) -> Option<String> {
-    let shadow = capture_one_entry(entries, "ShadowRecovery")?
-        .parse::<f64>()
-        .ok()
-        .filter(|v| crate::costyle::shadows_beyond_reach(*v))?;
-    let end = if shadow > 0.0 { "+100" } else { "-100" };
-    Some(format!(
-        "Capture One's Shadow {shadow:+} reaches further than Rawtonic's Shadows: set to {end}"
-    ))
 }
 
 /// The import report's lines for Capture One's lens settings Rawtonic does
@@ -4978,7 +4965,10 @@ mod tests {
         assert_eq!(c1("80")["shadows"], json!(100.0));
         assert_eq!(c1("-80")["shadows"], json!(-100.0));
         let report = |shadow: &str| {
-            capture_one_shadows_report(&[("ShadowRecovery".to_string(), shadow.to_string())])
+            crate::costyle::shadows_limit_report(&[(
+                "ShadowRecovery".to_string(),
+                shadow.to_string(),
+            )])
         };
         assert!(report("80").is_some_and(|line| line.contains("+80") && line.contains("+100")));
         assert!(report("-80").is_some_and(|line| line.contains("-100")));

@@ -222,6 +222,26 @@ pub fn shadows_beyond_reach(value: f64) -> bool {
     value > C1_SHADOWS[C1_SHADOWS.len() - 1].0 || value < C1_SHADOWS[0].0
 }
 
+/// Import check text for a photo or layer whose Shadow is applied at the limit.
+pub fn shadows_limit_report(entries: &[(String, String)]) -> Option<String> {
+    // Match the style converter: the last entry takes precedence.
+    let (_, value) = entries
+        .iter()
+        .rev()
+        .find(|(key, _)| key == "ShadowRecovery")?;
+    let shadow = value
+        .trim()
+        .parse::<f64>()
+        .ok()
+        .filter(|v| shadows_beyond_reach(*v))?;
+    let end = shadows_amount(shadow);
+    Some(format!(
+        "Capture One's Shadow {shadow:+} reaches further than Rawtonic's Shadows: set to {end:+}"
+    ))
+}
+
+pub const SHADOWS_BEYOND_REACH: &str = "shadowsBeyondReach";
+
 /// Sets a non-zero value, clamped and rounded to two decimals.
 fn put(adjustments: &mut Map<String, Value>, key: &str, value: f64, min: f64, max: f64) {
     if value != 0.0 {
@@ -1261,7 +1281,7 @@ pub fn untranslated_settings(content: &str) -> Vec<&'static str> {
         .and_then(|v| v.trim().parse::<f64>().ok())
         .is_some_and(shadows_beyond_reach)
     {
-        out.push("shadowsBeyondReach");
+        out.push(SHADOWS_BEYOND_REACH);
     }
     if [
         "GeometryKeystoneTiltX",

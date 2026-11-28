@@ -576,10 +576,16 @@ export default function StudioPresets() {
       else notify.success(t('studio.presets.toasts.imported', { count: imported }));
       // What the translation left out, per file, so a look that comes over
       // only partly is not mistaken for a faithful one.
-      if (untranslated.length)
+      const omitted = untranslated
+        .map((file) => ({
+          ...file,
+          settings: file.settings.filter((code) => code !== 'shadowsBeyondReach')
+        }))
+        .filter(({ settings }) => settings.length > 0);
+      if (omitted.length)
         notify.info(
           t('studio.presets.toasts.untranslated', {
-            files: untranslated
+            files: omitted
               .map(
                 ({ fileName, settings, profile }) =>
                   `${fileName}: ${settings
@@ -592,6 +598,14 @@ export default function StudioPresets() {
               )
               .join(' · ')
           }),
+          { autoClose: 12000 }
+        );
+      const limitedShadows = untranslated.filter(({ settings }) => settings.includes('shadowsBeyondReach'));
+      if (limitedShadows.length)
+        notify.info(
+          limitedShadows
+            .map(({ fileName }) => `${fileName}: ${t('studio.presets.untranslated.shadowsBeyondReach')}`)
+            .join(' · '),
           { autoClose: 12000 }
         );
     } catch (error) {

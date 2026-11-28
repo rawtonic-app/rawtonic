@@ -91,6 +91,7 @@ fn adjustments(layer: &Layer) -> (Map<String, Value>, Vec<String>) {
     let style = format!("<SL>{style}</SL>");
     let mut left_out: Vec<String> = crate::costyle::untranslated_settings(&style)
         .into_iter()
+        .filter(|code| *code != crate::costyle::SHADOWS_BEYOND_REACH)
         .map(str::to_string)
         .collect();
     let translated = crate::costyle::convert_costyle_to_preset(&style, "Layer")
@@ -411,6 +412,7 @@ fn convert(layers: &[Layer], encode: bool, through: Through) -> (Vec<Value>, Vec
                 if !left_out.is_empty() {
                     notes.push(format!("settings not applied: {}", left_out.join(", ")));
                 }
+                notes.extend(crate::costyle::shadows_limit_report(&layer.settings));
                 out.push(json!({
                     "id": format!("c1-mask-{}", Uuid::new_v4()),
                     "name": layer.name,
@@ -495,6 +497,25 @@ mod tests {
                 .collect(),
             mask,
             frame: (7360.0, 4912.0),
+        }
+    }
+
+    #[test]
+    fn layer_shadow_beyond_reach_is_reported_as_applied_at_the_limit() {
+        for (shadow, limit) in [("-80", "-100"), ("+80", "+100")] {
+            let layer = layer(Mask::Uniform { value: 255 }, &[("ShadowRecovery", shadow)]);
+            let (out, notes) = layers(std::slice::from_ref(&layer));
+            assert_eq!(
+                out[0][masks::ADJUSTMENTS.name()][tone::SHADOWS.name()].as_f64(),
+                Some(limit.parse().unwrap())
+            );
+            assert_eq!(
+                notes,
+                [format!(
+                    "Capture One layer “L”: Capture One's Shadow {shadow} reaches further than Rawtonic's Shadows: set to {limit}"
+                )]
+            );
+            assert_eq!(report(&[layer]), notes);
         }
     }
 

@@ -216,7 +216,7 @@ describe('importing presets and styles', () => {
               failures: [],
               untranslated: [
                 { fileName: 'Film.xmp', settings: ['profile', 'crop'], profile: 'Vivid Blue' },
-                { fileName: 'Warm matte.costyle', settings: ['filmCurve'] }
+                { fileName: 'Warm matte.costyle', settings: ['filmCurve', 'shadowsBeyondReach'] }
               ]
             }
           : undefined
@@ -226,6 +226,10 @@ describe('importing presets and styles', () => {
     await act(async () => {});
     expect(info).toHaveBeenCalledWith(
       'Not translated — Film.xmp: profile “Vivid Blue”, crop · Warm matte.costyle: film curve',
+      { autoClose: 12000 }
+    );
+    expect(info).toHaveBeenCalledWith(
+      "Warm matte.costyle: Shadow beyond the reach of Rawtonic's Shadows (set to ±100)",
       { autoClose: 12000 }
     );
     info.mockRestore();
