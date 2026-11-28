@@ -1647,8 +1647,8 @@ export default function StudioWorkspace(props: Props) {
                     ))}
                   </div>
                   <div className="studio-viewer-side is-end">
-                    {developSelection.length > 0 && (
-                      <span className="studio-muted whitespace-nowrap" role="status">
+                    {canSync && (
+                      <span className="studio-muted truncate" role="status">
                         {t('studio.workspace.footer.selected', {
                           count: developSelection.length,
                           n: developSelection.length.toLocaleString()

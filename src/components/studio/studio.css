@@ -7548,7 +7548,7 @@ button.studio-button.is-destructive:hover:not(:disabled) {
 /* The footer never lets its groups run over each other: as the viewer
    narrows, the lower-priority items go first (previous settings,
    then paste and the counter, then the filename and the divider), the
-   rating, flags, Copy, the step arrows and the filmstrip toggle stay. */
+   rating, flags, Copy, Sync, the step arrows and the filmstrip toggle stay when space allows. */
 .studio-viewer-footer .studio-rating,
 .studio-viewer-footer .studio-flags {
   flex-shrink: 0;
@@ -7585,6 +7585,13 @@ button.studio-button.is-destructive:hover:not(:disabled) {
   }
 }
 @container viewer-footer (max-width: 440px) {
+  .studio-viewer-footer .studio-viewer-side.is-end {
+    flex: 0 1 auto;
+    min-width: 0;
+  }
+  .studio-viewer-footer .studio-viewer-side.is-end button {
+    flex-shrink: 0;
+  }
   .studio-viewer-footer .studio-viewer-filename,
   .studio-viewer-footer .studio-toolbar-divider {
     display: none;

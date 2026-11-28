@@ -1,4 +1,3 @@
-import { selectionRange } from '../utils/selectionRange';
 import { quickSettingsCopy } from '../utils/platformLabels';
 import { useSecondWindowStore } from '../store/useSecondWindowStore';
 import { toggleSecondWindow } from './useSecondWindow';
@@ -12,6 +11,7 @@ import { MAX_ZOOM_LEVEL, zoomFrame, zoomToggleTarget } from '../utils/viewerDisp
 import { rememberZoomLevel } from '../utils/zoomLevel';
 import { readModuleLayout } from '../utils/panelLayout';
 import { readFilmstripDock } from '../utils/filmstripDock';
+import { selectionRange } from '../utils/selectionRange';
 import { runAutoStraighten } from '../utils/autoStraighten';
 import { cropEditCancelled } from '../utils/cropGesture';
 import { nextClipSides } from '../utils/clippingWarnings';

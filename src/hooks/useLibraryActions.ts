@@ -1,4 +1,3 @@
-import { selectionRange } from '../utils/selectionRange';
 import { useCallback } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { notify } from '../activity/notify';
@@ -12,6 +11,7 @@ import { useSettingsStore } from '../store/useSettingsStore';
 import { computeSortedLibrary } from './useSortedLibrary';
 import { useStackStore } from '../store/useStackStore';
 import { expandGroupedPaths } from '../utils/imageGrouping';
+import { selectionRange } from '../utils/selectionRange';
 import { invokeInOrder } from '../utils/catalogWrites';
 import { submitPhotoWrite } from '../utils/photoWrites';
 import { catalogAction, showCullingChanges, type CullingChange } from '../utils/appUndo';
