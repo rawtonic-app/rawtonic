@@ -57,6 +57,7 @@ import {
   MAX_ZOOM_LEVEL,
   MIN_VIEWER_ZOOM,
   drawsSharpPixels,
+  SHARP_PIXELS_FROM_ZOOM,
   zoomFrame,
   SURROUNDINGS_OPACITY,
   cropModeBox,
@@ -586,7 +587,7 @@ export default function Editor({ onContextMenu, transformWrapperRef }: EditorPro
     return {
       minScale,
       maxScale: Math.max(20, (MAX_ZOOM_LEVEL / dpr) * scaleFor100Percent),
-      pixelatedScale: (2.0 / dpr) * scaleFor100Percent
+      pixelatedScale: (SHARP_PIXELS_FROM_ZOOM / dpr) * scaleFor100Percent
     };
   }, [selectedImage, imageRenderSize, originalSize, targetZoom, adjustments, isCropping]);
 
@@ -2800,6 +2801,7 @@ export default function Editor({ onContextMenu, transformWrapperRef }: EditorPro
                 zoomTarget={zoomTarget}
                 enabled={canRenderSource(selectedImage)}
                 decoded={selectedImage.isDecoded}
+                sharp={drawsSharpPixels(shownView.scale, pixelatedScaleRef.current)}
               />
             )}
           </div>

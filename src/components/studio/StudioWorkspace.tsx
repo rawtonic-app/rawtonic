@@ -406,7 +406,7 @@ export default function StudioWorkspace(props: Props) {
   // (into ⋯) give way as the bar narrows (useFitOneRow).
   const libraryBarRef = useFitOneRow(3);
   const viewerBarRef = useFitOneRow(5);
-  // The loupe's bar only drops its words (it has no ⋯ for more).
+  // The loupe's bar only drops its words (its ⋯ holds just the zoom levels).
   const loupeBarRef = useFitOneRow(1);
   const searchFocusRequest = useUIStore((s) => s.searchFocusRequest);
   useEffect(() => {
@@ -1810,6 +1810,7 @@ export default function StudioWorkspace(props: Props) {
                   >
                     100%
                   </button>
+                  <ViewerOverflowMenu onZoom={onZoom} zoomOnly />
                   <button
                     aria-label={t('studio.workspace.loupe.fullScreen')}
                     title={withShortcut(t('studio.workspace.loupe.fullScreen'), hint('toggle_fullscreen'))}

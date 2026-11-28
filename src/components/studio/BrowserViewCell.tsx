@@ -3,6 +3,7 @@ import { Loader2, TriangleAlert } from 'lucide-react';
 import { useBrowserViewPreview } from '../../hooks/useBrowserViewPreview';
 import { useMultiViewStore } from '../../store/useMultiViewStore';
 import { fitScaleOf, type SharedZoom } from '../../utils/multiView';
+import { drawsSharpPixels, SHARP_PIXELS_FROM_ZOOM } from '../../utils/viewerDisplay';
 
 /** Browser equivalent of a secondary native cell. The GPU develops its
  * stored recipe; pan/zoom changes only CSS while the sharper frame loads. */
@@ -43,7 +44,9 @@ export default function BrowserViewCell({
             width: photoW * scale,
             height: photoH * scale,
             left: width / 2 - (zoom?.center[0] ?? 0.5) * photoW * scale,
-            top: height / 2 - (zoom?.center[1] ?? 0.5) * photoH * scale
+            top: height / 2 - (zoom?.center[1] ?? 0.5) * photoH * scale,
+            // Sharp pixels from 200 %, as the primary's cell (a cell at fit has no zoom).
+            imageRendering: zoom && drawsSharpPixels(zoom.scale, SHARP_PIXELS_FROM_ZOOM) ? 'pixelated' : 'auto'
           }}
         />
       ) : error ? (

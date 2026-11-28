@@ -123,7 +123,8 @@ export default function BrowserSplitImage({
   transform,
   zoomTarget,
   enabled,
-  decoded
+  decoded,
+  sharp = false
 }: {
   path: string;
   adjustments: Adjustments;
@@ -132,6 +133,8 @@ export default function BrowserSplitImage({
   zoomTarget?: number;
   enabled: boolean;
   decoded?: boolean;
+  /** Sharp (nearest) pixels from 200 %, as the after frame (drawsSharpPixels). */
+  sharp?: boolean;
 }) {
   const linux = useSettingsStore((s) => s.osPlatform === 'linux');
   const split = useEditorStore((s) => s.splitView && !s.showOriginal && s.splitOrientation !== 'side-by-side');
@@ -167,6 +170,7 @@ export default function BrowserSplitImage({
           href={backdrop.url}
           {...regionPlacement(null)}
           clipPath={`url(#${id})`}
+          style={{ imageRendering: sharp ? 'pixelated' : 'auto' }}
           data-testid="browser-before-backdrop"
         />
       )}
@@ -176,9 +180,10 @@ export default function BrowserSplitImage({
           {...regionPlacement(frame.region)}
           clipPath={`url(#${id})`}
           style={{
-            imageRendering: drawsOneToOne(frame.pixelWidth, size, transform.scale, window.devicePixelRatio || 1)
-              ? 'pixelated'
-              : 'auto'
+            imageRendering:
+              sharp || drawsOneToOne(frame.pixelWidth, size, transform.scale, window.devicePixelRatio || 1)
+                ? 'pixelated'
+                : 'auto'
           }}
         />
       ) : (

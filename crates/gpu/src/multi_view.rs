@@ -32,6 +32,17 @@ pub struct CellZoom {
     pub center: [f32; 2],
 }
 
+/// From this magnification (device px per photograph px: 200 %) a zoomed
+/// cell samples nearest-neighbour, as the editor's viewer does
+/// (`drawsSharpPixels` in `src/utils/viewerDisplay.ts`, which holds the
+/// rule; a cell at fit has no zoom and stays smooth).
+pub const SHARP_PIXELS_FROM_SCALE: f32 = 2.0;
+
+/// Whether a cell zoomed to `scale` samples nearest-neighbour.
+pub fn draws_sharp_pixels(scale: f32) -> bool {
+    scale >= SHARP_PIXELS_FROM_SCALE - 1e-3
+}
+
 /// What part of its photograph a texture holds: the shown photograph's size
 /// in full-resolution pixels and, for a zoomed region, that region (x, y,
 /// w, h in those pixels); `region` None is the whole photograph.
@@ -833,10 +844,11 @@ impl MultiView {
     /// Whether `texture` of `path`'s cell is sampled nearest-neighbour now:
     /// an adopted live frame shown so, while the cell stays at its zoom.
     fn pixelated(&self, path: &str, texture: &CellTexture) -> bool {
-        texture.pixelated_at.is_some_and(|at| {
-            self.drawn_zoom(path)
-                .is_some_and(|zoom| (zoom.scale - at).abs() <= at * 1e-3)
-        })
+        let zoom = self.drawn_zoom(path);
+        zoom.is_some_and(|zoom| draws_sharp_pixels(zoom.scale))
+            || texture
+                .pixelated_at
+                .is_some_and(|at| zoom.is_some_and(|zoom| (zoom.scale - at).abs() <= at * 1e-3))
     }
 
     /// Whether `path`'s cell shows its adopted live region (key 0, as sharp
@@ -1150,6 +1162,23 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_cell_samples_sharp_pixels_from_200_percent_only() {
+        // The zoom menu's levels (device px per photograph px).
+        for (scale, sharp) in [
+            (0.25, false),
+            (0.5, false),
+            (1.0, false),
+            (1.99, false),
+            (2.0, true),
+            (4.0, true),
+            (8.0, true),
+            (16.0, true),
+        ] {
+            assert_eq!(draws_sharp_pixels(scale), sharp, "{scale}");
+        }
+    }
+
+    #[test]
     fn photographs_are_contained_and_centred_in_their_cell() {
         assert_eq!(
             fit_rect([10.0, 20.0, 400.0, 400.0], 800.0, 400.0),
@@ -1263,7 +1292,7 @@ mod tests {
 
     /// A live frame as the display binds it: its own transform and texture.
     fn live_frame(gpu: &Offscreen, rect: [f32; 4], clip: [f32; 4]) -> wgpu::BindGroup {
-        live_frame_of(gpu, rect, clip, (8, 8), &solid(8, 8, [0, 0, 255]))
+        live_frame_of(gpu, rect, clip, (8, 8), &solid(8, 8, [0, 0, 255]), false)
     }
 
     /// A live frame of `rgba` (`size`) drawn at `rect` within `clip`.
@@ -1273,6 +1302,7 @@ mod tests {
         clip: [f32; 4],
         size: (u32, u32),
         rgba: &[u8],
+        pixelated: bool,
     ) -> wgpu::BindGroup {
         let (width, height) = size;
         let mut primary = MultiView::default();
@@ -1307,7 +1337,7 @@ mod tests {
             window: [SIZE[0] as f32, SIZE[1] as f32],
             image_size: [width as f32, height as f32],
             texture_size: [width as f32, height as f32],
-            pixelated: 0.0,
+            pixelated: f32::from(pixelated),
             rotation: 0.0,
             bg_primary: BG,
             bg_secondary: BG,
@@ -1750,7 +1780,7 @@ mod tests {
             &gpu,
             &layout(zoom),
             Some(PrimaryDraw {
-                bind_group: &live_frame_of(&gpu, geometry.rect, area, (32, 32), &bullseye),
+                bind_group: &live_frame_of(&gpu, geometry.rect, area, (32, 32), &bullseye, true),
                 before: &gpu.empty_before,
                 clip: area,
             }),
@@ -1792,7 +1822,7 @@ mod tests {
             &gpu,
             &layout(None),
             Some(PrimaryDraw {
-                bind_group: &live_frame_of(&gpu, box_rect, clip, (32, 32), &bullseye),
+                bind_group: &live_frame_of(&gpu, box_rect, clip, (32, 32), &bullseye, false),
                 before: &gpu.empty_before,
                 clip,
             }),
@@ -1959,6 +1989,7 @@ mod tests {
             [0.0, 0.0, 200.0, 100.0],
             (200, 80),
             &rgba,
+            false,
         )
     }
 
@@ -2059,7 +2090,7 @@ mod tests {
             })
             .collect();
         let area = [0.0, 0.0, w as f32, h as f32];
-        let live = live_frame_of(&gpu, area, area, (w, h), &noise);
+        let live = live_frame_of(&gpu, area, area, (w, h), &noise, false);
         let p3 = p3_monitor(&gpu);
         let time = |monitor: &super::super::monitor_transform::MonitorBinding| {
             let mut samples = Vec::new();
@@ -2519,7 +2550,9 @@ mod tests {
                 multi.keeps_live_region("primary"),
                 "{label}: no interim over it"
             );
-            let pixelated = label == "lock on";
+            // At 400 % sharp either way (the cell's own rule, and the
+            // adopted live frame's where it was shown so).
+            let pixelated = true;
             assert_eq!(
                 multi.pixelated("primary", &multi.regions["primary"]),
                 pixelated,
@@ -2981,6 +3014,82 @@ mod tests {
             zoomed_region(area, shown, corner, 0.5),
             [0.0, 3700.0, 400.0, 300.0]
         );
+    }
+
+    #[test]
+    #[ignore = "requires a native GPU; a secondary cell samples sharp pixels from 200 %"]
+    fn a_secondary_cell_samples_nearest_from_200_percent_only() {
+        let gpu = offscreen();
+        let bindings = DisplayBindings {
+            layout: &gpu.layout,
+            sampler: &gpu.sampler,
+            empty_overlay: &gpu.empty,
+        };
+        // The 32 x 32 bullseye (cyan on texels 12..20) in a 100 x 100 cell,
+        // zoomed about its centre: the edge between texel 11 (magenta) and
+        // 12 (cyan) lies at x = 50 - 4 * scale. The pixel whose centre is at
+        // texel x 11.75 reads magenta only when sampled nearest-neighbour.
+        for (scale, sharp) in [(1.5, false), (1.99, false), (2.0, true), (4.0, true)] {
+            let mut multi = MultiView::default();
+            multi.set_layout(
+                Some("primary".into()),
+                vec![MultiViewCell {
+                    path: "a".into(),
+                    area: [0.0, 0.0, 100.0, 100.0],
+                }],
+            );
+            multi.upload(
+                &gpu.device,
+                &gpu.queue,
+                &bindings,
+                "a",
+                1,
+                whole(32, 32),
+                CellLayer::Whole,
+                32,
+                32,
+                &bullseye_rgba(),
+            );
+            multi.set_zoom(Some(CellZoom {
+                scale,
+                center: [0.5, 0.5],
+            }));
+            let pixels = present(&gpu, &multi, None);
+            let x = (50.0 - 4.25 * scale - 0.5_f32).round() as u32;
+            let edge = pixel(&pixels, x, 50);
+            assert_eq!(
+                close(edge, [255, 0, 255]),
+                sharp,
+                "scale {scale}: {edge:?} at {x}"
+            );
+            // The middle of the cyan centre is cyan either way.
+            assert!(
+                close(pixel(&pixels, 50, 50), [0, 255, 255]),
+                "scale {scale}"
+            );
+        }
+        // At fit (no zoom) the cell stays filtered: no hard edge to find.
+        let mut multi = MultiView::default();
+        multi.set_layout(
+            Some("primary".into()),
+            vec![MultiViewCell {
+                path: "a".into(),
+                area: [0.0, 0.0, 100.0, 100.0],
+            }],
+        );
+        multi.upload(
+            &gpu.device,
+            &gpu.queue,
+            &bindings,
+            "a",
+            1,
+            whole(32, 32),
+            CellLayer::Whole,
+            32,
+            32,
+            &bullseye_rgba(),
+        );
+        assert!(!multi.pixelated("a", &multi.textures["a"]));
     }
 
     #[test]
