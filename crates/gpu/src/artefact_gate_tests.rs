@@ -565,8 +565,8 @@ fn layer(sub_mask: Value, adjustments: Value) -> Value {
 
 /// The settings grid: (name, recipe changes on the new edit). Each slider
 /// alone at ±50 and ±100 (Exposure ±2 EV, Sharpening and noise reduction
-/// raised from their defaults), then the common combinations and two mask
-/// layers.
+/// raised from their defaults, Defringe at 50 and 100), then the common
+/// combinations and two mask layers.
 fn grid() -> Vec<(String, Value)> {
     let mut rows: Vec<(String, Value)> = vec![("defaults".to_string(), json!({}))];
     // Each part of the defaults alone on the bare chart (rows named
@@ -605,6 +605,8 @@ fn grid() -> Vec<(String, Value)> {
         ("sharpness", [70, 100]),
         ("lumaNoiseReduction", [50, 100]),
         ("colorNoiseReduction", [50, 100]),
+        ("defringePurpleAmount", [50, 100]),
+        ("defringeGreenAmount", [50, 100]),
     ] {
         for amount in amounts {
             rows.push((format!("{slider} {amount}"), json!({ slider: amount })));
