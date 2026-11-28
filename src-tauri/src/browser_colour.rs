@@ -299,11 +299,11 @@ fn with_icc_profile(jpeg: &[u8], icc: &[u8]) -> Result<Vec<u8>, String> {
             break;
         }
         // The length counts its own two bytes.
-        let length = usize::from(u16::from_be_bytes([hi, lo]));
-        if length < 2 {
+        let segment_length = usize::from(u16::from_be_bytes([hi, lo]));
+        if segment_length < 2 {
             return Err("a damaged JPEG segment".into());
         }
-        let end = at + 2 + length;
+        let end = at + 2 + segment_length;
         let segment = jpeg.get(at..end).ok_or("a damaged JPEG segment")?;
         if !placed && !matches!(marker, 0xE0 | 0xE1) {
             push_icc(&mut out, length, icc);
