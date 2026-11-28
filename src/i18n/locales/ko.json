@@ -2427,6 +2427,7 @@
         "dock_filmstrip_left": "필름스트립을 사진 왼쪽에",
         "dock_filmstrip_right": "필름스트립을 사진 오른쪽에",
         "export_previous": "이전 설정으로 내보내기",
+        "focus_keywords": "키워드 입력란으로 이동",
         "focus_search": "검색창에 포커스",
         "import_photos": "사진 가져오기",
         "mask_background": "새 레이어: 배경",

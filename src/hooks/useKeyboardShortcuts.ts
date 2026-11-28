@@ -1099,6 +1099,15 @@ export const useKeyboardShortcuts = ({
           s.ui.requestSearchFocus();
         }
       },
+      focus_keywords: {
+        shouldFire: (s) => s.ui.activeView === 'library',
+        execute: (e, s) => {
+          e.preventDefault();
+          if (s.ui.isFullScreen) s.ui.setUI({ isFullScreen: false });
+          s.ui.showPanels(['left']);
+          s.ui.requestKeywordFocus();
+        }
+      },
       toggle_crop: {
         shouldFire: (s) => s.ui.activeView === 'editor' && !!s.editor.selectedImage,
         execute: (e, s) => {

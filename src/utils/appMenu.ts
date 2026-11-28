@@ -122,6 +122,8 @@ export const MENU_LAYOUT: TopMenu[] = [
   {
     menu: 'photo',
     items: [
+      c('focus_keywords'),
+      'separator',
       {
         submenu: 'rating',
         items: [c('rate_0'), c('rate_1'), c('rate_2'), c('rate_3'), c('rate_4'), c('rate_5')]

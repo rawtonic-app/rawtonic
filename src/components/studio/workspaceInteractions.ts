@@ -14,14 +14,15 @@ export function libraryTool(title: string) {
 }
 
 /** Opens a library tool (Metadata, Folders), scrolls it into view and focuses
- * its header; false when the library tools are not shown. */
-export function revealLibraryTool(title: string) {
+ * the requested control or its header; false when the library tools are not shown. */
+export function revealLibraryTool(title: string, control?: string) {
   const group = libraryTool(title);
   if (!group) return false;
   // The toggle event remembers it open (useToolOpen).
   group.open = true;
-  group.scrollIntoView?.({ block: 'nearest' });
-  group.querySelector<HTMLElement>('summary')?.focus({ preventScroll: true });
+  const target = (control && group.querySelector<HTMLElement>(control)) || group.querySelector('summary');
+  (control ? (target ?? group) : group).scrollIntoView?.({ block: 'nearest' });
+  target?.focus({ preventScroll: true });
   return true;
 }
 

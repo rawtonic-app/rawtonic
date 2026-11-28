@@ -47,7 +47,8 @@ it('generates five overflow submenus from the shared table only on Windows/Linux
 });
 it('offers a rebindable, unambiguous palette shortcut without displacing capture', () => {
   expect(buildComboMap({}).get('ctrl+shift+KeyP')).toEqual(['command_palette']);
-  expect(buildComboMap({}).get('ctrl+KeyK')).toEqual(['tether_capture']);
+  expect(buildComboMap({}).get('ctrl+KeyK')).toEqual(['focus_keywords']);
+  expect(buildComboMap({}).get('ctrl+shift+KeyK')).toEqual(['tether_capture']);
   expect(KEYBIND_DEFINITIONS.find((d) => d.action === 'command_palette')).toBeTruthy();
   expect(buildComboMap({ command_palette: ['ctrl', 'Slash'] }).get('ctrl+Slash')).toEqual(['command_palette']);
 });

@@ -2427,6 +2427,7 @@
         "dock_filmstrip_left": "幻燈片列置於相片左側",
         "dock_filmstrip_right": "幻燈片列置於相片右側",
         "export_previous": "使用上次設定輸出",
+        "focus_keywords": "聚焦關鍵字輸入欄",
         "focus_search": "聚焦搜尋框",
         "import_photos": "讀入照片",
         "mask_background": "新增圖層：背景",
