@@ -163,19 +163,30 @@ fn wheel(map: &WheelMap, region: Option<usize>, (hue, sat, light): (f32, f32, f3
     })
 }
 
-/// Sets a non-zero value, clamped and rounded to two decimals.
 /// Capture One's Shadow (−100…100) → the Shadows amount (tone version 20's
-/// slider value, the unit carried settings use) whose median lift of the
-/// darkest quarter on the slider atlas's 48 photos equals Capture One's
-/// (notes: benchmark-results/shg4-2026-11-22). Capture One's Shadow reaches
-/// further at both ends: beyond +61.9 / −43.2 it lifts or darkens more than
-/// Rawtonic's ±100, which it then gets (`shadows_beyond_reach`).
-const C1_SHADOWS: [(f64, f64); 13] = [
-    (-43.2, -100.0),
-    (-40.0, -85.7),
-    (-30.0, -48.6),
-    (-20.0, -28.1),
-    (-10.0, -13.5),
+/// slider value, the unit carried settings use).
+/// - Raised: the amount whose median lift of the darkest quarter on the
+///   slider atlas's 48 photos equals Capture One's (notes:
+///   benchmark-results/shg4-2026-11-22); refitting by the whole photo's
+///   effect gained nothing on held-out photos (impt2-2026-11-28).
+/// - Lowered −10…−40: the same value. Against Capture One 16.9.1's renders
+///   of 24 held-out atlas photos (each editor's render against its own
+///   neutral, ΔE00 over the photo; Capture One's neutral extrapolated from
+///   its −10 and −20) the effect's median error is 0.23 / 0.48 / 0.69 /
+///   0.89 at −10 / −20 / −30 / −40 (the earlier points: 0.30 / 0.56 / 0.94
+///   / 1.52); the train photos' best values lie within that noise of it
+///   (−40: −45, 0.03 better on train, 0.04 worse held out). Beyond −40
+///   nothing was measured by that effect: the points follow Capture One's
+///   lift of the darkest quarter at −50 and −100 (the slider atlas),
+///   scaled as at −40 (impt2-2026-11-28).
+///
+/// Capture One's Shadow reaches further at both ends: beyond +61.9 / −72.4
+/// it lifts or darkens more than Rawtonic's ±100, which it then gets
+/// (`shadows_beyond_reach`).
+const C1_SHADOWS: [(f64, f64); 11] = [
+    (-72.4, -100.0),
+    (-50.0, -61.6),
+    (-40.0, -40.0),
     (0.0, 0.0),
     (10.0, 36.2),
     (20.0, 59.0),
@@ -211,6 +222,7 @@ pub fn shadows_beyond_reach(value: f64) -> bool {
     value > C1_SHADOWS[C1_SHADOWS.len() - 1].0 || value < C1_SHADOWS[0].0
 }
 
+/// Sets a non-zero value, clamped and rounded to two decimals.
 fn put(adjustments: &mut Map<String, Value>, key: &str, value: f64, min: f64, max: f64) {
     if value != 0.0 {
         let rounded = (value.clamp(min, max) * 100.0).round() / 100.0;
@@ -1268,8 +1280,9 @@ pub fn untranslated_settings(content: &str) -> Vec<&'static str> {
 
 #[cfg(test)]
 mod tests {
-    /// Capture One's Shadow maps onto the Shadows amount with its lift
-    /// (notes: benchmark-results/shg4-2026-11-22): monotone, 0 at 0, ±100
+    /// Capture One's Shadow maps onto the Shadows amount with its measured
+    /// effect (notes: benchmark-results/shg4-2026-11-22, impt2-2026-11-28):
+    /// monotone, 0 at 0, ±100
     /// where Capture One reaches further, and reported there.
     #[test]
     fn capture_one_shadow_maps_onto_the_amount_with_its_lift() {
@@ -1286,12 +1299,38 @@ mod tests {
         assert_eq!(shadows_amount(20.0), 59.0);
         assert!((shadows_amount(25.0) - 65.5).abs() < 1e-9);
         assert_eq!(shadows_amount(70.0), 100.0);
-        assert_eq!(shadows_amount(-50.0), -100.0);
+        assert_eq!(shadows_amount(-80.0), -100.0);
         assert!(!shadows_beyond_reach(61.9) && shadows_beyond_reach(62.0));
-        assert!(!shadows_beyond_reach(-43.2) && shadows_beyond_reach(-44.0));
+        assert!(!shadows_beyond_reach(-72.4) && shadows_beyond_reach(-73.0));
         let style = |v: &str| format!(r#"<SL><E K="ShadowRecovery" V="{v}"/></SL>"#);
         assert!(untranslated_settings(&style("80")).contains(&"shadowsBeyondReach"));
         assert!(!untranslated_settings(&style("40")).contains(&"shadowsBeyondReach"));
+    }
+
+    /// Capture One's lowered Shadow comes over with its measured effect
+    /// (notes: benchmark-results/impt2-2026-11-28): −10…−40 one to one, then
+    /// along Capture One's lift of the darkest quarter (−50 → −61.6) to −100
+    /// at −72.4.
+    #[test]
+    fn capture_one_lowered_shadow_translates_by_its_measured_effect() {
+        use super::{shadows_amount, shadows_beyond_reach};
+        for (value, amount) in [
+            (-10.0, -10.0),
+            (-20.0, -20.0),
+            (-30.0, -30.0),
+            (-40.0, -40.0),
+            (-50.0, -61.6),
+            (-72.4, -100.0),
+            (-100.0, -100.0),
+        ] {
+            assert!(
+                (shadows_amount(value) - amount).abs() < 1e-9,
+                "{value}: {}",
+                shadows_amount(value)
+            );
+        }
+        assert!((shadows_amount(-45.0) + 50.8).abs() < 1e-9);
+        assert!(!shadows_beyond_reach(-72.4) && shadows_beyond_reach(-73.0));
     }
 
     /// Converts every style and settings file listed in `COSTYLE_LIST` (one
