@@ -285,28 +285,48 @@ pub fn display_lut(source: Encoding, icc: &[u8]) -> Result<Option<DisplayLut>, P
     table(|input| run(transform.as_ref(), input))
 }
 
-/// The transform for images a colour-managing webview shows (Windows:
-/// WebView2 converts every untagged image from sRGB into the display it
-/// reads from the system's monitor profile `system`, None: no profile, i.e.
-/// sRGB) when the monitor profile chosen in Preferences, `chosen`, is to be
-/// shown instead (notes: benchmark-results/mcm3-2026-11-28/REPORT.md).
+/// What the Library's thumbnails need so that a colour-managing webview
+/// (Windows: WebView2) shows them as Develop shows the photograph under a
+/// monitor profile chosen in Preferences ([`managed_webview_thumbnails`]).
+#[derive(Debug, Clone, PartialEq)]
+pub struct WebviewThumbnails {
+    /// sRGB → the chosen profile's monitor values, as Develop's native pass
+    /// shows them; `None` when those are the sRGB values themselves.
+    pub lut: Option<DisplayLut>,
+    /// The ICC profile to embed in each thumbnail: the display the webview
+    /// converts into ([`webview_display`] of the system's profile), so that
+    /// its conversion leaves the values as they are. `None` when that
+    /// display is sRGB (no system profile, or one without primaries): the
+    /// webview then shows untagged values as they are.
+    pub tag: Option<Vec<u8>>,
+}
+
+/// The thumbnails for a colour-managing webview (Windows: WebView2
+/// converts every image from its embedded profile, or from sRGB when it has
+/// none, into the display it reads from the system's monitor profile
+/// `system`; None: no profile, i.e. sRGB) when the monitor profile chosen in
+/// Preferences, `chosen`, is to be shown instead (notes:
+/// benchmark-results/mcm3-2026-11-28, mcm4-2026-11-28).
 ///
 /// Chromium takes that display to be the profile's primaries with the sRGB
 /// tone curve, not the profile's own curves
-/// (`ui/display/win/color_profile_reader.cc`: `makeSRGBGamma`). So each
-/// sRGB value goes to the monitor values `chosen` gives it (as Develop's
-/// native pass shows them), then back through [`webview_display`] of
-/// `system` to the sRGB value that this model of the webview turns into
-/// those monitor values: within ±1 for the ten test patches through a
-/// moxcms model of that conversion (the tests); WebView2 itself has not
-/// been measured yet (pending: WMCM3). `None` when that is the image itself. Colours of `chosen` that
-/// lie outside sRGB in the system's primaries (a wide-gamut system
-/// profile) are clipped to sRGB here and cannot be shown as `chosen` gives
-/// them.
-pub fn managed_webview_lut(
+/// (`ui/display/win/color_profile_reader.cc`: `makeSRGBGamma`). The
+/// thumbnails carry the chosen profile's monitor values tagged with that
+/// display, so, where this model of the display holds, its conversion is
+/// the identity and the colours outside sRGB in the system's primaries are
+/// kept (MCM3 pre-transformed into untagged sRGB, which clipped them: WMCM3
+/// red and blue). Not modelled: a table-only system profile with usable
+/// CICP primaries, which Chromium reads first (treated as sRGB here). Measured
+/// only with static test images holding Develop's values in Microsoft Edge
+/// (WebView2's engine) on one laptop (WMCM4C, ten test patches): within ±0
+/// (PNG) / ±1 (JPEG) of Develop; the app's own thumbnails (cache, converted
+/// and encoded again at quality 95) are not measured there yet. `None` when the webview's own conversion of the untagged
+/// thumbnails already ends at the chosen profile's values (within one
+/// code: the chosen profile is that display).
+pub fn managed_webview_thumbnails(
     chosen: &[u8],
     system: Option<&[u8]>,
-) -> Result<Option<DisplayLut>, ProfileError> {
+) -> Result<Option<WebviewThumbnails>, ProfileError> {
     let srgb = ColorProfile::new_srgb();
     let into_chosen = srgb
         .create_transform_f32(
@@ -320,24 +340,43 @@ pub fn managed_webview_lut(
         Some(icc) => webview_display(icc)?,
         None => None,
     };
-    let back = match display {
-        Some(display) => Some(
-            display
-                .create_transform_f32(Layout::Rgb, &srgb, Layout::Rgb, transform_options())
-                .map_err(|e| ProfileError::NotConvertible(e.to_string()))?,
-        ),
-        None => None,
+    let Some(display) = display else {
+        // The webview shows untagged values as they are.
+        return Ok(
+            table(|input| run(into_chosen.as_ref(), input))?.map(|lut| WebviewThumbnails {
+                lut: Some(lut),
+                tag: None,
+            }),
+        );
     };
-    table(|input| {
-        let monitor: Vec<f32> = run(into_chosen.as_ref(), input)?
-            .into_iter()
-            .flatten()
-            .collect();
-        match &back {
-            Some(back) => run(back.as_ref(), &monitor),
-            None => Ok(monitor.as_chunks::<3>().0.to_vec()),
-        }
-    })
+    // Untagged sRGB as the webview shows it against the chosen profile's
+    // values: the same within a code, nothing needs to change.
+    let into_display = srgb
+        .create_transform_f32(Layout::Rgb, &display, Layout::Rgb, transform_options())
+        .map_err(|e| ProfileError::NotConvertible(e.to_string()))?;
+    if same_transform(into_chosen.as_ref(), into_display.as_ref())? {
+        return Ok(None);
+    }
+    let tag = display
+        .encode()
+        .map_err(|e| ProfileError::NotConvertible(e.to_string()))?;
+    Ok(Some(WebviewThumbnails {
+        lut: table(|input| run(into_chosen.as_ref(), input))?,
+        tag: Some(tag),
+    }))
+}
+
+/// Whether `a` and `b` take every grid point of the table to within
+/// [`IDENTITY_TOLERANCE`] of each other.
+fn same_transform(
+    a: &moxcms::TransformF32Executor,
+    b: &moxcms::TransformF32Executor,
+) -> Result<bool, ProfileError> {
+    let grid = grid();
+    let (a, b) = (run(a, &grid)?, run(b, &grid)?);
+    Ok(a.iter()
+        .zip(&b)
+        .all(|(a, b)| (0..3).all(|c| (a[c] - b[c]).abs() <= IDENTITY_TOLERANCE)))
 }
 
 /// The display Chromium on Windows converts images into for the monitor
@@ -413,11 +452,8 @@ fn run(
         .collect())
 }
 
-/// The table of the transform `convert` (RGB triples in, RGB triples out);
-/// `None` when it moves no grid point by more than [`IDENTITY_TOLERANCE`].
-fn table(
-    convert: impl Fn(&[f32]) -> Result<Vec<[f32; 3]>, ProfileError>,
-) -> Result<Option<DisplayLut>, ProfileError> {
+/// The table's grid points, red fastest.
+fn grid() -> Vec<f32> {
     let n = LUT_SIZE as usize;
     let step = 1.0 / (n - 1) as f32;
     let mut grid = Vec::with_capacity(n * n * n * 3);
@@ -428,6 +464,15 @@ fn table(
             }
         }
     }
+    grid
+}
+
+/// The table of the transform `convert` (RGB triples in, RGB triples out);
+/// `None` when it moves no grid point by more than [`IDENTITY_TOLERANCE`].
+fn table(
+    convert: impl Fn(&[f32]) -> Result<Vec<[f32; 3]>, ProfileError>,
+) -> Result<Option<DisplayLut>, ProfileError> {
+    let grid = grid();
     let converted = convert(&grid)?;
     // Relative colorimetric: the frame's white is the monitor's white.
     let white = converted[converted.len() - 1];
@@ -740,152 +785,192 @@ mod tests {
     }
 
     /// What WebView2 shows for the served 8-bit `value` on a monitor with
-    /// the profile `system`: sRGB converted into the profile's primaries
-    /// with the sRGB curve (Chromium's `makeSRGBGamma`), to the nearest code.
-    fn webview_shows(system: &[u8], value: [u8; 3]) -> [u8; 3] {
-        let profile = ColorProfile::new_from_slice(system).unwrap();
+    /// the profile `system` (None: no profile): the image's embedded
+    /// profile `tag` (None: sRGB) converted into the system profile's
+    /// primaries with the sRGB curve (Chromium's `makeSRGBGamma`), to the
+    /// nearest code. Measured in Edge on the Lenovo (WMCM4C): this model
+    /// predicted all 16 test rows.
+    fn webview_shows(system: Option<&[u8]>, tag: Option<&[u8]>, value: [u8; 3]) -> [u8; 3] {
         let mut monitor = ColorProfile::new_srgb();
-        monitor.red_colorant = profile.red_colorant;
-        monitor.green_colorant = profile.green_colorant;
-        monitor.blue_colorant = profile.blue_colorant;
+        if let Some(system) = system {
+            let profile = ColorProfile::new_from_slice(system).unwrap();
+            monitor.red_colorant = profile.red_colorant;
+            monitor.green_colorant = profile.green_colorant;
+            monitor.blue_colorant = profile.blue_colorant;
+        }
         monitor.cicp = None;
-        let transform = ColorProfile::new_srgb()
+        let image = tag.map_or_else(ColorProfile::new_srgb, |icc| {
+            ColorProfile::new_from_slice(icc).unwrap()
+        });
+        let transform = image
             .create_transform_f32(Layout::Rgb, &monitor, Layout::Rgb, transform_options())
             .unwrap();
         let out = run(transform.as_ref(), &value.map(|v| v as f32 / 255.0)).unwrap();
         out[0].map(code)
     }
 
-    /// The table's 8-bit value for sRGB `patch`, as `ByteConverter` serves it.
-    fn served(lut: &DisplayLut, patch: [u8; 3]) -> [u8; 3] {
+    /// The thumbnail's 8-bit value for sRGB `patch`, as `ByteConverter`
+    /// serves it (the patch itself without a table).
+    fn served(thumbnails: &WebviewThumbnails, patch: [u8; 3]) -> [u8; 3] {
         let mut pixel = [patch[0], patch[1], patch[2], 255];
-        lut.byte_converter().convert_rgba8(&mut pixel);
+        if let Some(lut) = &thumbnails.lut {
+            lut.byte_converter().convert_rgba8(&mut pixel);
+        }
         [pixel[0], pixel[1], pixel[2]]
+    }
+
+    /// Every patch as the webview shows the thumbnails, within ±1 of `want`.
+    fn assert_webview_shows(
+        system: Option<&[u8]>,
+        thumbnails: &WebviewThumbnails,
+        patches: &[[u8; 3]],
+        want: impl Fn([u8; 3]) -> [u8; 3],
+    ) {
+        for &patch in patches {
+            let want = want(patch);
+            let shown = webview_shows(system, thumbnails.tag.as_deref(), served(thumbnails, patch));
+            for c in 0..3 {
+                assert!(
+                    (shown[c] as i16 - want[c] as i16).abs() <= 1,
+                    "{patch:?}: {shown:?} vs {want:?}"
+                );
+            }
+        }
+    }
+
+    fn adobe_gamma(v: f64) -> f64 {
+        v.powf(256.0 / 563.0)
     }
 
     #[test]
     fn webview_thumbnails_are_the_image_itself_without_another_profile() {
-        // No override is no table at all (the app never asks); an override
-        // that converts as the webview does with the system's profile (its
-        // own primaries with the sRGB curve) is none either.
+        // No override is no change at all (the app never asks); an
+        // override that converts as the webview does with the system's
+        // profile (its own primaries with the sRGB curve) is none either.
         let srgb = ColorProfile::new_srgb().encode().unwrap();
-        assert_eq!(managed_webview_lut(&srgb, None), Ok(None));
-        assert_eq!(managed_webview_lut(&srgb, Some(&srgb)), Ok(None));
+        assert_eq!(managed_webview_thumbnails(&srgb, None), Ok(None));
+        assert_eq!(managed_webview_thumbnails(&srgb, Some(&srgb)), Ok(None));
         let p3 = ColorProfile::new_display_p3().encode().unwrap();
-        assert_eq!(managed_webview_lut(&p3, Some(&p3)), Ok(None));
+        assert_eq!(managed_webview_thumbnails(&p3, Some(&p3)), Ok(None));
         // A panel profile with sRGB primaries: the webview treats it as sRGB.
-        assert_eq!(managed_webview_lut(&srgb, Some(&gamma_panel())), Ok(None));
+        assert_eq!(
+            managed_webview_thumbnails(&srgb, Some(&gamma_panel())),
+            Ok(None)
+        );
     }
 
     #[test]
     fn webview_thumbnails_get_the_profiles_own_curve() {
         // The system's own profile chosen, with a curve other than sRGB's
         // (Adobe RGB, gamma 2.2): Develop shows its full transform, the
-        // webview its primaries with the sRGB curve, so the table makes up
-        // the difference, greys included.
+        // webview its primaries with the sRGB curve; the tagged values
+        // pass its conversion unchanged, greys included.
         let adobe = ColorProfile::new_adobe_rgb().encode().unwrap();
-        let gamma = |v: f64| v.powf(256.0 / 563.0);
-        let lut = managed_webview_lut(&adobe, Some(&adobe))
+        let thumbnails = managed_webview_thumbnails(&adobe, Some(&adobe))
             .unwrap()
-            .expect("a table");
-        for patch in PATCHES {
-            let want = expected(patch, ADOBE, gamma);
-            let shown = webview_shows(&adobe, served(&lut, patch));
-            for c in 0..3 {
-                assert!(
-                    (shown[c] as i16 - want[c] as i16).abs() <= 1,
-                    "{patch:?}: {shown:?} vs {want:?}"
-                );
-            }
-        }
+            .expect("a change");
+        assert!(thumbnails.lut.is_some() && thumbnails.tag.is_some());
+        assert_webview_shows(Some(&adobe), &thumbnails, &PATCHES, |p| {
+            expected(p, ADOBE, adobe_gamma)
+        });
         // Untreated, the webview's grey would keep sRGB's code.
-        assert_eq!(webview_shows(&adobe, [128, 128, 128]), [128, 128, 128]);
-        assert_eq!(expected([128, 128, 128], ADOBE, gamma), [127, 127, 127]);
+        assert_eq!(
+            webview_shows(Some(&adobe), None, [128, 128, 128]),
+            [128, 128, 128]
+        );
+        assert_eq!(
+            expected([128, 128, 128], ADOBE, adobe_gamma),
+            [127, 127, 127]
+        );
     }
 
     #[test]
     fn webview_thumbnails_show_the_chosen_profiles_values() {
-        // Override Adobe RGB (wide), system a panel profile: after the
-        // webview's sRGB → panel conversion each patch shows the Adobe RGB
-        // value of the exact maths (±1).
+        // Override Adobe RGB (wide), system a panel profile: each patch
+        // shows the Adobe RGB value of the exact maths (±1).
         let adobe = ColorProfile::new_adobe_rgb().encode().unwrap();
-        let gamma = |v: f64| v.powf(256.0 / 563.0);
         let panel = gamma_panel();
-        let lut = managed_webview_lut(&adobe, Some(&panel))
+        let thumbnails = managed_webview_thumbnails(&adobe, Some(&panel))
             .unwrap()
-            .expect("a table");
-        // No profile assigned: the webview shows sRGB values as they are.
-        let unprofiled = managed_webview_lut(&adobe, None).unwrap().expect("a table");
-        for patch in PATCHES {
-            let want = expected(patch, ADOBE, gamma);
-            for (shown, how) in [
-                (webview_shows(&panel, served(&lut, patch)), "panel"),
-                (served(&unprofiled, patch), "no profile"),
-            ] {
-                for c in 0..3 {
-                    assert!(
-                        (shown[c] as i16 - want[c] as i16).abs() <= 1,
-                        "{how} {patch:?}: {shown:?} vs {want:?}"
-                    );
-                }
-            }
-        }
+            .expect("a change");
+        assert_webview_shows(Some(&panel), &thumbnails, &PATCHES, |p| {
+            expected(p, ADOBE, adobe_gamma)
+        });
         // Red really moved.
-        assert!(served(&lut, [255, 0, 0])[0] < 240);
+        assert!(served(&thumbnails, [255, 0, 0])[0] < 240);
+        // No profile assigned: the webview shows untagged values as they
+        // are, so the values go untagged.
+        let unprofiled = managed_webview_thumbnails(&adobe, None)
+            .unwrap()
+            .expect("a change");
+        assert_eq!(unprofiled.tag, None);
+        assert_webview_shows(None, &unprofiled, &PATCHES, |p| {
+            expected(p, ADOBE, adobe_gamma)
+        });
     }
 
     #[test]
-    fn webview_thumbnails_on_a_wide_system_profile_clip_to_srgb() {
-        // System Display P3, override Adobe RGB: colours inside sRGB in
-        // P3's terms are shown as Adobe RGB gives them; saturated ones
-        // that P3 holds outside sRGB come out as far as sRGB reaches.
+    fn webview_thumbnails_keep_colours_outside_srgb() {
+        // A panel whose primaries reach outside sRGB (the colorants of the
+        // Lenovo's system profile in WMCM3/WMCM4C: its red and blue lie
+        // outside sRGB) and a wide system profile (Display P3), each under
+        // Adobe RGB. Pre-transformed into untagged sRGB, the saturated
+        // patches were clipped (WMCM3: blue 46,20,249 for 0,0,250); tagged
+        // with the webview's display, every patch is the chosen profile's.
         let adobe = ColorProfile::new_adobe_rgb().encode().unwrap();
+        let mut lenovo = ColorProfile::new_srgb();
+        let xyz = |x, y, z| moxcms::Xyzd { x, y, z };
+        lenovo.red_colorant = xyz(0.48979, 0.24831, 0.01891);
+        lenovo.green_colorant = xyz(0.35201, 0.70509, 0.11230);
+        lenovo.blue_colorant = xyz(0.12260, 0.04660, 0.69388);
+        lenovo.cicp = None;
+        let lenovo = lenovo.encode().unwrap();
         let p3 = ColorProfile::new_display_p3().encode().unwrap();
-        let gamma = |v: f64| v.powf(256.0 / 563.0);
-        let lut = managed_webview_lut(&adobe, Some(&p3)).unwrap().unwrap();
-        for patch in [
-            [128, 128, 128],
-            [255, 255, 255],
-            [0, 0, 0],
-            [200, 100, 50],
-            [240, 200, 170],
-        ] {
-            let want = expected(patch, ADOBE, gamma);
-            let shown = webview_shows(&p3, served(&lut, patch));
-            for c in 0..3 {
-                assert!(
-                    (shown[c] as i16 - want[c] as i16).abs() <= 1,
-                    "{patch:?}: {shown:?} vs {want:?}"
-                );
-            }
+        for system in [&lenovo, &p3] {
+            let thumbnails = managed_webview_thumbnails(&adobe, Some(system))
+                .unwrap()
+                .expect("a change");
+            assert_webview_shows(Some(system), &thumbnails, &PATCHES, |p| {
+                expected(p, ADOBE, adobe_gamma)
+            });
         }
-        // Adobe RGB's red (219, 0, 0) lies outside sRGB in P3's terms: the
-        // webview shows the clipped colour instead (the limit noted at
-        // `managed_webview_lut`).
-        let red = webview_shows(&p3, served(&lut, [255, 0, 0]));
-        assert!(red[1] > 30 && red[2] > 20, "{red:?}");
+        // The same blue through untagged sRGB, as MCM3 served it: clipped.
+        let blue = expected([0, 0, 255], ADOBE, adobe_gamma);
+        let mut monitor = ColorProfile::new_from_slice(&lenovo).unwrap();
+        monitor.cicp = None;
+        let back = monitor
+            .create_transform_f32(
+                Layout::Rgb,
+                &ColorProfile::new_srgb(),
+                Layout::Rgb,
+                transform_options(),
+            )
+            .unwrap();
+        let srgb = run(back.as_ref(), &blue.map(|v| v as f32 / 255.0)).unwrap()[0].map(code);
+        let clipped = webview_shows(Some(&lenovo), None, srgb);
+        assert!(clipped[0] > 30, "{clipped:?} vs {blue:?}");
     }
 
     #[test]
     fn webview_thumbnails_refuse_unusable_profiles() {
         let adobe = ColorProfile::new_adobe_rgb().encode().unwrap();
         let gray = ColorProfile::new_gray_with_gamma(2.2).encode().unwrap();
-        assert!(managed_webview_lut(b"junk", None).is_err());
-        assert!(managed_webview_lut(&adobe, Some(b"junk")).is_err());
+        assert!(managed_webview_thumbnails(b"junk", None).is_err());
+        assert!(managed_webview_thumbnails(&adobe, Some(b"junk")).is_err());
         assert_eq!(
-            managed_webview_lut(&adobe, Some(&gray)),
+            managed_webview_thumbnails(&adobe, Some(&gray)),
             Err(ProfileError::NotRgb)
         );
         // A system profile without a matrix: the webview takes the display
-        // to be sRGB, so the table is the one for no profile.
+        // to be sRGB, so the thumbnails are the ones for no profile.
         let mut tables = ColorProfile::new_srgb();
         tables.red_colorant = Default::default();
         tables.green_colorant = Default::default();
         tables.blue_colorant = Default::default();
         tables.cicp = None;
         assert_eq!(
-            managed_webview_lut(&adobe, Some(&tables.encode().unwrap())),
-            managed_webview_lut(&adobe, None)
+            managed_webview_thumbnails(&adobe, Some(&tables.encode().unwrap())),
+            managed_webview_thumbnails(&adobe, None)
         );
     }
 

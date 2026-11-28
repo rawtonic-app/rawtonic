@@ -221,9 +221,10 @@ fn resolve(
     }
 }
 
-/// The table for the Library's thumbnails in a webview that converts them
-/// from sRGB into the system's profile itself (Windows, WebView2; notes:
-/// benchmark-results/wqa8-2026-11-28 row 6), for the main window whose
+/// The table and embedded profile for the Library's thumbnails in a
+/// webview that converts them into the system's profile itself (Windows,
+/// WebView2; notes: benchmark-results/wqa8-2026-11-28 row 6, mcm4-2026-11-28),
+/// for the main window whose
 /// [`resolve`]d status is `status`: only while a chosen profile is in use
 /// (else None: the webview's own conversion is the system's, which is what
 /// the window shows). With the system's profile unknown or unusable
@@ -232,7 +233,10 @@ fn webview_thumbnails(
     system: &SystemProfile,
     chosen: Option<&(String, Result<Vec<u8>, String>)>,
     status: &MonitorStatus,
-) -> (Option<rawtonic_display_profile::DisplayLut>, Option<String>) {
+) -> (
+    Option<rawtonic_display_profile::WebviewThumbnails>,
+    Option<String>,
+) {
     // Not in use: none chosen, unreadable or unusable (its own notice), or
     // the system manages the display's colours.
     let Some((_, Ok(icc))) = chosen else {
@@ -259,7 +263,7 @@ fn webview_thumbnails(
         }
         SystemProfile::ManagedBySystem => return (None, None),
     };
-    match rawtonic_display_profile::managed_webview_lut(icc, system_icc) {
+    match rawtonic_display_profile::managed_webview_thumbnails(icc, system_icc) {
         Ok(lut) => (lut, None),
         Err(error) => {
             let name = system_icc
@@ -460,7 +464,10 @@ fn apply(
     // native display (the native renderer off) Develop's preview is the
     // webview's too, shown through the system's profile: so are they.
     if let Some(thumbnails) = thumbnails.map(|t| t.filter(|_| has_native_display(context.as_ref())))
-        && crate::browser_colour::set_thumbnails(thumbnails.as_ref())
+        && crate::browser_colour::set_thumbnails(
+            thumbnails.as_ref().and_then(|t| t.lut.as_ref()),
+            thumbnails.as_ref().and_then(|t| t.tag.as_deref()),
+        )
     {
         log::info!(
             "Library thumbnails: {}",
@@ -802,7 +809,10 @@ mod tests {
     fn thumbnails(
         system: SystemProfile,
         chosen: Option<(String, Result<Vec<u8>, String>)>,
-    ) -> (Option<rawtonic_display_profile::DisplayLut>, Option<String>) {
+    ) -> (
+        Option<rawtonic_display_profile::WebviewThumbnails>,
+        Option<String>,
+    ) {
         let (_, _, status) = resolve(system.clone(), chosen.clone());
         webview_thumbnails(&system, chosen.as_ref(), &status)
     }
@@ -823,7 +833,7 @@ mod tests {
         let (lut, notice) = thumbnails(system(), chosen(&adobe));
         assert_eq!(
             lut,
-            rawtonic_display_profile::managed_webview_lut(&adobe, Some(&p3())).unwrap()
+            rawtonic_display_profile::managed_webview_thumbnails(&adobe, Some(&p3())).unwrap()
         );
         assert!(lut.is_some() && notice.is_none());
         let (lut, _) = thumbnails(SystemProfile::NoneAssigned, chosen(&adobe));
