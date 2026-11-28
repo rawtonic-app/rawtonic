@@ -3467,6 +3467,7 @@ const ImageCanvas = memo(
           zoomTarget={zoomTarget}
           enabled={!isWgpuActive && !isCropping && canRenderSource(selectedImage)}
           decoded={selectedImage.isDecoded}
+          sharp={isMaxZoom}
         />
       </svg>
     );

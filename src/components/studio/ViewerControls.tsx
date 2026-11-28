@@ -133,11 +133,12 @@ export function PointerReadout() {
 
 /**
  * The viewer bar's ⋯ (always shown since VISCALM1): Camera preview, Proof
- * margin, Fit, 100 % and the zoom levels. The bar itself leaves out the zoom
+ * margin, Fit, 100 % and the zoom levels (`zoomOnly`, the loupe's bar: without
+ * the first two). The bar itself leaves out the zoom
  * list and the two toggles while they are off, and Fit and 100 % once it runs
  * short (useFitOneRow's level 4, UX4-07), so none of them becomes unreachable.
  */
-export function ViewerOverflowMenu({ onZoom }: { onZoom: ZoomHandler }) {
+export function ViewerOverflowMenu({ onZoom, zoomOnly = false }: { onZoom: ZoomHandler; zoomOnly?: boolean }) {
   const { t } = useTranslation();
   const { showContextMenu } = useContextMenu();
   const keybinds = useSettingsStore((s) => s.appSettings?.keybinds);
@@ -155,7 +156,7 @@ export function ViewerOverflowMenu({ onZoom }: { onZoom: ZoomHandler }) {
         const { appSettings, handleSettingsChange } = useSettingsStore.getState();
         const camera = cameraPreviewToggleState(editor.selectedImage);
         const margin = appSettings?.viewerProofMargin ?? false;
-        showContextMenu(rect.left, rect.bottom, [
+        const toggles = [
           {
             label: t('studio.workspace.cameraPreview.label'),
             checked: cameraPreviewOnScreen(editor),
@@ -173,14 +174,23 @@ export function ViewerOverflowMenu({ onZoom }: { onZoom: ZoomHandler }) {
               if (current) void handleSettingsChange({ ...current, viewerProofMargin: !margin });
             }
           },
-          { type: OPTION_SEPARATOR },
-          // Fit and 100 % leave the bar one level later (UX4-07).
-          { label: t('studio.workspace.viewer.fitTitle'), shortcut: ',', onClick: () => onZoom(1, true) },
-          {
-            label: t('studio.workspace.viewer.actualPixels'),
-            shortcut: '.',
-            onClick: () => chooseZoomLevel(onZoom, 1)
-          },
+          { type: OPTION_SEPARATOR }
+        ];
+        showContextMenu(rect.left, rect.bottom, [
+          // The loupe has neither the camera preview nor the proof margin.
+          ...(zoomOnly ? [] : toggles),
+          // Fit and 100 % leave the bar one level later (UX4-07); the loupe's
+          // bar keeps its own two buttons.
+          ...(zoomOnly
+            ? []
+            : [
+                { label: t('studio.workspace.viewer.fitTitle'), shortcut: ',', onClick: () => onZoom(1, true) },
+                {
+                  label: t('studio.workspace.viewer.actualPixels'),
+                  shortcut: '.',
+                  onClick: () => chooseZoomLevel(onZoom, 1)
+                }
+              ]),
           {
             label: t('studio.workspace.viewer.zoom'),
             submenu: [

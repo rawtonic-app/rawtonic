@@ -16,7 +16,8 @@ export default function BrowserBeforePane({
   transform,
   zoomTarget,
   enabled,
-  decoded
+  decoded,
+  sharp = false
 }: {
   path: string;
   adjustments: Adjustments;
@@ -25,6 +26,8 @@ export default function BrowserBeforePane({
   zoomTarget?: number;
   enabled: boolean;
   decoded?: boolean;
+  /** Sharp (nearest) pixels, as the after pane draws them from 200 % (drawsSharpPixels). */
+  sharp?: boolean;
 }) {
   const linux = useSettingsStore((s) => s.osPlatform === 'linux');
   const active = linux && enabled && size.width > 0 && size.height > 0;
@@ -67,9 +70,10 @@ export default function BrowserBeforePane({
             {...regionPlacement(frame.region)}
             // As the after pane: a full-size frame at 100 % unfiltered.
             style={{
-              imageRendering: drawsOneToOne(frame.pixelWidth, size, transform.scale, window.devicePixelRatio || 1)
-                ? 'pixelated'
-                : 'auto'
+              imageRendering:
+                sharp || drawsOneToOne(frame.pixelWidth, size, transform.scale, window.devicePixelRatio || 1)
+                  ? 'pixelated'
+                  : 'auto'
             }}
           />
         </svg>

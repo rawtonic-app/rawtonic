@@ -278,6 +278,11 @@ export function zoomFrame(
   return { image, fitted };
 }
 
+/** The magnification (device px per photograph px: 200 %) from which pixels are
+ * drawn sharp. `SHARP_PIXELS_FROM_SCALE` in crates/gpu/src/multi_view.rs holds
+ * the same number for the native multi-view cells. */
+export const SHARP_PIXELS_FROM_ZOOM = 2;
+
 /**
  * Whether the viewer draws the photograph's pixels sharp (nearest): from
  * 200 % (`pixelatedScale`, the transform's scale there) but never at fit,
