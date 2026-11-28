@@ -2186,7 +2186,7 @@
       },
       "capture": "Déclencher",
       "captureFailed": "Échec de la prise : {{error}}",
-      "captureTitle": "Déclencher l’appareil (⌘K / Ctrl+K)",
+      "captureTitle": "Déclencher l’appareil",
       "connect": "Connecter",
       "connecting": "Connexion…",
       "copyNote": "Les photos sont copiées dans <strong>{{target}}</strong> et vérifiées à la prise de vue. Rien n’est supprimé sur la carte mémoire de l’appareil.",

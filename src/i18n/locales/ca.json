@@ -2186,7 +2186,7 @@
       },
       "capture": "Dispara",
       "captureFailed": "La captura ha fallat: {{error}}",
-      "captureTitle": "Dispara la càmera (⌘K / Ctrl+K)",
+      "captureTitle": "Dispara la càmera",
       "connect": "Connecta",
       "connecting": "Connectant…",
       "copyNote": "Les fotos es copien a <strong>{{target}}</strong> i es verifiquen en fer-les. No s’esborra res de la targeta de memòria de la càmera.",

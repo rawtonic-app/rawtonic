@@ -2186,7 +2186,7 @@
       },
       "capture": "Scatta",
       "captureFailed": "Scatto non riuscito: {{error}}",
-      "captureTitle": "Scatta con la fotocamera (⌘K / Ctrl+K)",
+      "captureTitle": "Scatta con la fotocamera",
       "connect": "Collega",
       "connecting": "Collegamento…",
       "copyNote": "Le foto vengono copiate in <strong>{{target}}</strong> e verificate durante lo scatto. Non viene eliminato nulla dalla scheda di memoria della fotocamera.",

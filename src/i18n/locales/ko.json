@@ -2007,7 +2007,7 @@
       },
       "capture": "촬영",
       "captureFailed": "촬영 실패: {{error}}",
-      "captureTitle": "카메라 셔터 누르기(⌘K / Ctrl+K)",
+      "captureTitle": "카메라 셔터 누르기",
       "connect": "연결",
       "connecting": "연결 중…",
       "copyNote": "사진은 촬영할 때 <strong>{{target}}</strong>(으)로 복사되고 확인됩니다. 카메라 메모리 카드의 내용은 삭제되지 않습니다.",

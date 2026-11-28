@@ -2295,7 +2295,7 @@
       },
       "capture": "Снять",
       "captureFailed": "Снимок не удался: {{error}}",
-      "captureTitle": "Спустить затвор (⌘K / Ctrl+K)",
+      "captureTitle": "Спустить затвор",
       "connect": "Подключить",
       "connecting": "Подключение…",
       "copyNote": "Фото копируются в <strong>{{target}}</strong> и проверяются при съёмке. На карте памяти камеры ничего не удаляется.",

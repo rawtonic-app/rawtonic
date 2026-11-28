@@ -20,9 +20,9 @@ export function revealLibraryTool(title: string, control?: string) {
   if (!group) return false;
   // The toggle event remembers it open (useToolOpen).
   group.open = true;
-  const target = (control && group.querySelector<HTMLElement>(control)) || group.querySelector('summary');
-  (control ? (target ?? group) : group).scrollIntoView?.({ block: 'nearest' });
-  target?.focus({ preventScroll: true });
+  const field = control ? group.querySelector<HTMLElement>(control) : null;
+  (field ?? group).scrollIntoView?.({ block: 'nearest' });
+  (field ?? group.querySelector('summary'))?.focus({ preventScroll: true });
   return true;
 }
 

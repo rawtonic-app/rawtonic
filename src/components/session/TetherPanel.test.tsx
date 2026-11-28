@@ -146,6 +146,25 @@ it('fires from the button and the Capture shortcut, shows settings set on the bo
   expect(screen.getByText(/DSC00001.ARW in the library 530 ms/)).toBeTruthy();
 });
 
+it('shows the current Capture shortcut in the tethered camera tooltip', () => {
+  const { appSettings, osPlatform } = useSettingsStore.getState();
+  useSettingsStore.setState({ appSettings: null, osPlatform: 'macos' });
+  render(<Harness initial={STATUS} />);
+  const capture = screen.getByRole<HTMLButtonElement>('button', { name: 'Capture' });
+  try {
+    expect(capture.title).toBe('Fire the camera (⇧⌘K)');
+    act(() => {
+      useSettingsStore.setState({
+        appSettings: { keybinds: { tether_capture: ['ctrl', 'KeyJ'] } } as AppSettings,
+        osPlatform: 'windows'
+      });
+    });
+    expect(capture.title).toBe('Fire the camera (Ctrl+J)');
+  } finally {
+    act(() => useSettingsStore.setState({ appSettings, osPlatform }));
+  }
+});
+
 it('a closed panel of a connected camera still fires on the Capture shortcut', async () => {
   render(<Harness initial={STATUS} hidden />);
   await waitFor(() => expect(isTetherConnected()).toBe(true));

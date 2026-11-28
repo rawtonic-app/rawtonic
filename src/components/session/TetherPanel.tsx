@@ -23,6 +23,7 @@ import './tether.css';
 import { noteTool } from '../contribute/usageStats';
 import { useSettingsStore } from '../../store/useSettingsStore';
 import { useUIStore } from '../../store/useUIStore';
+import { shortcutHint } from '../../utils/keyboardUtils';
 
 /** Mirrors `rawtonic_tether::protocol::CameraInfo`. */
 interface CameraInfo {
@@ -478,6 +479,10 @@ export default function TetherPanel({
   // A camera on an experimental path connects only with the opt-in in
   // Preferences > Tethering: said before the connect, in the user's words.
   const canonOptIn = useSettingsStore((state) => state.appSettings?.tetherExperimentalCanon === true);
+  const captureShortcut = useSettingsStore((state) =>
+    shortcutHint('tether_capture', state.appSettings?.keybinds, state.osPlatform)
+  );
+  const captureTitle = t('session.tether.captureTitle');
   const needsOptIn = selected !== undefined && compatibilityOf(selected.model)?.level === 'experimental' && !canonOptIn;
 
   return (
@@ -598,7 +603,11 @@ export default function TetherPanel({
               type="button"
               className="session-action session-primary tether-capture"
               disabled={!status.camera.canCapture}
-              title={t('session.tether.captureTitle')}
+              title={
+                captureShortcut
+                  ? t('studio.workspace.withShortcut', { label: captureTitle, shortcut: captureShortcut })
+                  : captureTitle
+              }
               onClick={() => void capture()}
             >
               {capturing > 0 ? <LoaderCircle size={15} className="animate-spin" /> : <Aperture size={15} />}

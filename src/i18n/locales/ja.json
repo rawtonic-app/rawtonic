@@ -2007,7 +2007,7 @@
       },
       "capture": "撮影",
       "captureFailed": "撮影に失敗しました：{{error}}",
-      "captureTitle": "カメラのシャッターを切る（⌘K / Ctrl+K）",
+      "captureTitle": "カメラのシャッターを切る",
       "connect": "接続",
       "connecting": "接続しています…",
       "copyNote": "写真は撮影時に <strong>{{target}}</strong> にコピーされ検証されます。カメラのメモリーカード上のものは削除されません。",

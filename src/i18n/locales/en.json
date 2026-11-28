@@ -2076,7 +2076,7 @@
       },
       "capture": "Capture",
       "captureFailed": "Capture failed: {{error}}",
-      "captureTitle": "Fire the camera (⌘K / Ctrl+K)",
+      "captureTitle": "Fire the camera",
       "connect": "Connect",
       "connecting": "Connecting…",
       "copyNote": "Photos are copied to <strong>{{target}}</strong> and verified as they are taken. Nothing on the camera's memory card is deleted.",

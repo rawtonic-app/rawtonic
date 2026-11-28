@@ -2007,7 +2007,7 @@
       },
       "capture": "拍攝",
       "captureFailed": "拍攝失敗：{{error}}",
-      "captureTitle": "觸發相機（⌘K / Ctrl+K）",
+      "captureTitle": "觸發相機",
       "connect": "連線",
       "connecting": "正在連線…",
       "copyNote": "照片在拍攝時複製到 <strong>{{target}}</strong> 並經過校驗。相機記憶卡上的任何內容都不會被刪除。",

@@ -2420,7 +2420,7 @@ export default function SessionWorkspace({ onNavigate, onSelectAlbum, nativeTitl
           {windowControls}
         </div>
       </div>
-      {/* Stays mounted while a camera is connected, so ⌘K, capture
+      {/* Stays mounted while a camera is connected, so the Capture shortcut, capture
           reports and disconnects work with the panel closed. */}
       {(tetherOpen || tether) && session && (
         <TetherPanel
