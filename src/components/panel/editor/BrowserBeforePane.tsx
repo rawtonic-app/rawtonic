@@ -63,7 +63,12 @@ export default function BrowserBeforePane({
           }}
         >
           {frame.region && backdrop && (
-            <image href={backdrop.url} {...regionPlacement(null)} data-testid="browser-before-backdrop" />
+            <image
+              href={backdrop.url}
+              {...regionPlacement(null)}
+              style={{ imageRendering: sharp ? 'pixelated' : 'auto' }}
+              data-testid="browser-before-backdrop"
+            />
           )}
           <image
             href={frame.url}

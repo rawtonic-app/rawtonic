@@ -170,6 +170,7 @@ export default function BrowserSplitImage({
           href={backdrop.url}
           {...regionPlacement(null)}
           clipPath={`url(#${id})`}
+          style={{ imageRendering: sharp ? 'pixelated' : 'auto' }}
           data-testid="browser-before-backdrop"
         />
       )}

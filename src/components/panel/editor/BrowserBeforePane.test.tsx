@@ -68,3 +68,41 @@ it('draws the split before frame sharp when told to', () => {
     unmount();
   }
 });
+
+it('draws the whole-photograph backdrop under a region sharp as the region (a pan uncovers it)', () => {
+  useSettingsStore.setState({ osPlatform: 'linux' });
+  useEditorStore.setState({ splitView: true, showOriginal: false, splitOrientation: 'left-right' });
+  preview.mockImplementation(() => ({ frame: { url: 'blob:before', region: [0, 0, 0.5, 0.5] } }) as never);
+  try {
+    for (const sharp of [false, true]) {
+      const pane = render(
+        <BrowserBeforePane
+          path="/a.dng"
+          adjustments={INITIAL_ADJUSTMENTS}
+          size={size}
+          transform={{ scale: 16, positionX: 0, positionY: 0 }}
+          enabled
+          sharp={sharp}
+        />
+      );
+      expect(pane.getByTestId('browser-before-backdrop').style.imageRendering).toBe(sharp ? 'pixelated' : 'auto');
+      pane.unmount();
+      const split = render(
+        <svg>
+          <BrowserSplitImage
+            path="/a.dng"
+            adjustments={INITIAL_ADJUSTMENTS}
+            size={size}
+            transform={{ scale: 16, positionX: 0, positionY: 0 }}
+            enabled
+            sharp={sharp}
+          />
+        </svg>
+      );
+      expect(split.getByTestId('browser-before-backdrop').style.imageRendering).toBe(sharp ? 'pixelated' : 'auto');
+      split.unmount();
+    }
+  } finally {
+    preview.mockImplementation(() => ({ frame: { url: 'blob:before' } }));
+  }
+});
