@@ -1083,6 +1083,7 @@ fn start(args: Vec<String>) {
             gpu_processing::sample_preview_grey_world,
             editor_preview::generate_preview_for_path,
             multi_view::render_browser_view,
+            multi_view::release_browser_cell_region,
             editor_preview::generate_uncropped_preview,
             startup::get_log_file_path,
             gpu_processing::gpu_start_error,

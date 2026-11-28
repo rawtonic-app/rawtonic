@@ -259,6 +259,7 @@ export enum Invokes {
   SecondWindowFollow = 'second_window_follow',
   SecondWindowFrames = 'second_window_frames',
   RenderBrowserView = 'render_browser_view',
+  ReleaseBrowserCellRegion = 'release_browser_cell_region',
   SetMultiViewZoom = 'set_multi_view_zoom',
   SetMultiViewLive = 'set_multi_view_live',
   BuildPreviews = 'build_previews',

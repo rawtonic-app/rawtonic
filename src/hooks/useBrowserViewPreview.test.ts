@@ -1,7 +1,7 @@
 import { act, cleanup, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { invoke } from '@tauri-apps/api/core';
-import { frameWidth, useBrowserViewPreview } from './useBrowserViewPreview';
+import { frameWidth, parseBrowserView, useBrowserViewPreview } from './useBrowserViewPreview';
 import { Invokes } from '../components/ui/AppProperties';
 
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }));
@@ -45,7 +45,8 @@ it('isolates secondary recipes, ignores a stale photo and releases its own URLs'
     jsAdjustments: null,
     targetResolution: 1024,
     lossless: null,
-    region: null
+    region: null,
+    cell: null
   });
   rerender({ path: '/next.raw' });
   tick();
@@ -133,4 +134,26 @@ it("keeps a region frame at its own place while a pan's new region loads", async
   tick();
   await finish(1);
   expect(result.current.frame).toMatchObject({ url: 'blob:cell-2', region: [0.5, 0.25, 0.5, 0.5] });
+});
+
+it("asks for a zoomed cell's region and places it where the backend says it lies", async () => {
+  const cell = { zoom: { scale: 1, center: [0.5, 0.5] as const }, width: 600, height: 400 };
+  const { result } = renderHook(() => useBrowserViewPreview('/photo.raw', null, 64, '', null, null, cell));
+  tick();
+  expect(invoke).toHaveBeenLastCalledWith(Invokes.RenderBrowserView, expect.objectContaining({ cell }));
+  const buffer = new ArrayBuffer(28);
+  const view = new DataView(buffer);
+  view.setUint32(0, 6000, true);
+  view.setUint32(4, 4000, true);
+  [2700, 1800, 600, 400].forEach((v, i) => view.setFloat32(8 + 4 * i, v, true));
+  await act(async () => {
+    complete[0](buffer);
+  });
+  expect(result.current.frame).toMatchObject({ width: 6000, height: 4000, region: [0.45, 0.45, 0.1, 0.1] });
+});
+
+it('reads a whole frame header without a region', () => {
+  const parsed = parseBrowserView(jpeg(), false);
+  expect(parsed).toEqual({ headerBytes: 8, width: 6000, height: 4000, region: null });
+  expect(() => parseBrowserView(jpeg(), true)).toThrow('Empty browser view');
 });

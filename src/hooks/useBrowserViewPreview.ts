@@ -19,6 +19,15 @@ export interface BrowserViewFrame {
 /** Normalised x, y, width and height of a region of the photograph. */
 export type ViewRegion = readonly [number, number, number, number];
 
+/** A multi-view cell's size (device px) and zoom: from 100 % the backend
+ * develops the region of the photograph the cell shows at full resolution
+ * (as native cells), and says which region that is. */
+export interface BrowserCellRequest {
+  zoom: { scale: number; center: readonly [number, number] };
+  width: number;
+  height: number;
+}
+
 /** The width in a PNG's header or a baseline or progressive JPEG's frame
  * header; 0 if none. */
 export function frameWidth(bytes: Uint8Array): number {
@@ -38,6 +47,29 @@ export function frameWidth(bytes: Uint8Array): number {
   return 0;
 }
 
+/** Profiling builds log each browser view asked for (`[PERF]` in the app
+ * log), the start of a multi-view cell's settle. */
+function reportAsked(path: string, layer: 'whole' | 'region') {
+  if (import.meta.env.VITE_RAWTONIC_PERF !== '1') return;
+  const record = { stage: 'browser_view_asked', layer, path, epoch_ms: Date.now() };
+  void invoke(Invokes.FrontendLog, { level: 'info', message: `[PERF] ${JSON.stringify(record)}` }).catch(() => {});
+}
+
+/** The header of a browser view: the shown photograph's width and height
+ * (u32), for a cell's region (`cell`) followed by the region's x, y, width
+ * and height in the shown photograph's px (f32), as a normalised region. */
+export function parseBrowserView(buffer: ArrayBuffer, cell: boolean) {
+  const headerBytes = cell ? 24 : 8;
+  if (buffer.byteLength <= headerBytes) throw new Error('Empty browser view');
+  const header = new DataView(buffer);
+  const width = header.getUint32(0, true);
+  const height = header.getUint32(4, true);
+  if (!cell || width <= 0 || height <= 0) return { headerBytes, width, height, region: null };
+  const [x, y, w, h] = [8, 12, 16, 20].map((at) => header.getFloat32(at, true));
+  const region: ViewRegion = [x / width, y / height, w / width, h / height];
+  return { headerBytes, width, height, region };
+}
+
 /** An isolated developed frame. Stale completions cannot replace a newer
  * photo/recipe, and every object URL is released when superseded/unmounted. */
 export function useBrowserViewPreview(
@@ -49,10 +81,13 @@ export function useBrowserViewPreview(
    * backend's own choice for the frame's scale. */
   lossless: boolean | null = null,
   /** Only this part of the frame (the editor's region frame at 100 %). */
-  region: ViewRegion | null = null
+  region: ViewRegion | null = null,
+  /** A zoomed cell's region at full resolution instead of a frame. */
+  cell: BrowserCellRequest | null = null
 ) {
   const regionKey = region ? region.join(',') : null;
-  const key = JSON.stringify([path, recipe, resolution, revision, lossless, regionKey]);
+  const cellKey = cell ? JSON.stringify(cell) : null;
+  const key = JSON.stringify([path, recipe, resolution, revision, lossless, regionKey, cellKey]);
   // A region frame of the same content stays (at its own place) while the
   // region it is asked for changes: a pan shows it until the new one arrives.
   const contentKey = JSON.stringify([path, recipe, revision, lossless]);
@@ -63,30 +98,33 @@ export function useBrowserViewPreview(
     if (!path) return;
     let cancelled = false;
     const shown: ViewRegion | null = regionKey ? (regionKey.split(',').map(Number) as unknown as ViewRegion) : null;
+    const asked: BrowserCellRequest | null = cellKey ? (JSON.parse(cellKey) as BrowserCellRequest) : null;
     const timer = setTimeout(() => {
+      reportAsked(path, asked ? 'region' : 'whole');
       void invoke<ArrayBuffer>(Invokes.RenderBrowserView, {
         path,
         jsAdjustments: recipe ? JSON.parse(recipe) : null,
         targetResolution: resolution,
         lossless,
-        region: shown
+        region: shown,
+        cell: asked
       })
         .then((buffer) => {
           if (cancelled) return;
-          if (buffer.byteLength <= 8) throw new Error('Empty browser view');
-          const header = new DataView(buffer);
-          const frame = buffer.slice(8);
+          const parsed = parseBrowserView(buffer, !!asked);
+          const frame = buffer.slice(parsed.headerBytes);
           const url = URL.createObjectURL(new Blob([frame], { type: previewFrameType(frame) }));
           if (urlRef.current) URL.revokeObjectURL(urlRef.current);
           urlRef.current = url;
+          const part = parsed.region ?? shown;
           setFrame({
             key,
             contentKey,
             url,
-            width: header.getUint32(0, true),
-            height: header.getUint32(4, true),
-            pixelWidth: frameWidth(new Uint8Array(frame)) / (shown ? shown[2] : 1),
-            region: shown
+            width: parsed.width,
+            height: parsed.height,
+            pixelWidth: frameWidth(new Uint8Array(frame)) / (part ? part[2] : 1),
+            region: part
           });
         })
         .catch((err: unknown) => {
@@ -97,7 +135,7 @@ export function useBrowserViewPreview(
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [path, recipe, resolution, lossless, regionKey, key, contentKey]);
+  }, [path, recipe, resolution, lossless, regionKey, cellKey, key, contentKey]);
   useEffect(
     () => () => {
       if (urlRef.current) URL.revokeObjectURL(urlRef.current);
