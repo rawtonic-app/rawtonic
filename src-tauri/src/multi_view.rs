@@ -950,8 +950,15 @@ fn lock_recover_bases(
 /// Releases the region base a browser cell of `path` kept (it went back
 /// below 100 % or closed).
 #[tauri::command]
-pub(crate) fn release_browser_cell_region(path: String) {
-    lock_recover_bases(browser_region_bases()).remove(&path);
+pub(crate) async fn release_browser_cell_region(path: String) -> Result<(), String> {
+    // Off the main thread: the lock may wait for a region being developed,
+    // and freeing a base releases up to a few hundred MB.
+    tauri::async_runtime::spawn_blocking(move || {
+        let base = lock_recover_bases(browser_region_bases()).remove(&path);
+        drop(base);
+    })
+    .await
+    .map_err(|e| format!("Release browser cell region failed: {e}"))
 }
 
 /// The bases a browser cell request for `path` at `zoom` keeps: none of
