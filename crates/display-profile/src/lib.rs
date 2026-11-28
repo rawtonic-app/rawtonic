@@ -311,14 +311,16 @@ pub struct WebviewThumbnails {
 /// Chromium takes that display to be the profile's primaries with the sRGB
 /// tone curve, not the profile's own curves
 /// (`ui/display/win/color_profile_reader.cc`: `makeSRGBGamma`). The
-/// thumbnails carry the chosen profile's monitor values tagged with exactly
-/// that display, so its conversion is the identity and every colour the
-/// chosen profile gives reaches the panel, also those outside sRGB in the
-/// system's primaries (MCM3 pre-transformed into untagged sRGB, which
-/// clipped them: WMCM3 red and blue). Measured with static test images in
-/// Microsoft Edge (WebView2's engine) on one laptop (WMCM4C, ten test
-/// patches): within ±0 (PNG) / ±1 (JPEG) of Develop; the app itself is not
-/// measured there yet. `None` when the webview's own conversion of the untagged
+/// thumbnails carry the chosen profile's monitor values tagged with that
+/// display, so, where this model of the display holds, its conversion is
+/// the identity and the colours outside sRGB in the system's primaries are
+/// kept (MCM3 pre-transformed into untagged sRGB, which clipped them: WMCM3
+/// red and blue). Not modelled: a table-only system profile with usable
+/// CICP primaries, which Chromium reads first (treated as sRGB here). Measured
+/// only with static test images holding Develop's values in Microsoft Edge
+/// (WebView2's engine) on one laptop (WMCM4C, ten test patches): within ±0
+/// (PNG) / ±1 (JPEG) of Develop; the app's own thumbnails (cache, converted
+/// and encoded again at quality 95) are not measured there yet. `None` when the webview's own conversion of the untagged
 /// thumbnails already ends at the chosen profile's values (within one
 /// code: the chosen profile is that display).
 pub fn managed_webview_thumbnails(

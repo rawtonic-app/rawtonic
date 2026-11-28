@@ -298,7 +298,12 @@ fn with_icc_profile(jpeg: &[u8], icc: &[u8]) -> Result<Vec<u8>, String> {
         if marker == 0xDA || !(0xC0..=0xFE).contains(&marker) {
             break;
         }
-        let end = at + 2 + usize::from(u16::from_be_bytes([hi, lo]));
+        // The length counts its own two bytes.
+        let length = usize::from(u16::from_be_bytes([hi, lo]));
+        if length < 2 {
+            return Err("a damaged JPEG segment".into());
+        }
+        let end = at + 2 + length;
         let segment = jpeg.get(at..end).ok_or("a damaged JPEG segment")?;
         if !placed && !matches!(marker, 0xE0 | 0xE1) {
             push_icc(&mut out, length, icc);
@@ -653,6 +658,11 @@ mod tests {
         // Refused: not a JPEG, a profile too large for one segment.
         assert!(with_icc_profile(b"GIF89a", &icc).is_err());
         assert!(with_icc_profile(&jpeg, &vec![0; 70_000]).is_err());
+        // A damaged segment length is an error, not a panic.
+        for length in [0u8, 1] {
+            let damaged = [0xFF, 0xD8, 0xFF, 0xE2, 0, length, 0, 0];
+            assert!(with_icc_profile(&damaged, &icc).is_err());
+        }
         // Back to nothing: the file's bytes.
         assert!(installed.set(None, None));
         assert_eq!(
