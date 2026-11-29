@@ -813,7 +813,8 @@ fn file_stamp(source: &Path) -> Option<(u64, u128)> {
 /// colour noise filter (no decode-time chroma clean-up) and, appended only
 /// when set so earlier proxies keep their key, the second or the isolation
 /// dead-photosite test (with or without its texture rules), a frame other than version 0's (`source_frame`),
-/// the unbiased blacks (`BlackLevels::Unbiased`, `UnbiasedBorder`), the ratio
+/// the unbiased blacks (`BlackLevels::Unbiased`, `UnbiasedBorder`,
+/// `UnbiasedWide`), the ratio
 /// highlight rebuild (`HighlightRebuild::Ratios`) and a DNG lens warp of
 /// the camera planes (`WarpPlanes::Camera`).
 fn decoder_key(settings: &AppSettings, variant: DecodeVariant) -> String {
@@ -841,6 +842,7 @@ fn variant_part(variant: DecodeVariant) -> String {
         BlackLevels::Clipped => key,
         BlackLevels::Unbiased => key + ";black=unbiased",
         BlackLevels::UnbiasedBorder => key + ";black=border",
+        BlackLevels::UnbiasedWide => key + ";black=wide",
     };
     let key = if variant.highlights == HighlightRebuild::Ratios {
         key + ";highlights=ratios"
@@ -884,7 +886,9 @@ pub(crate) fn variant_of_key(decoder: &str) -> DecodeVariant {
             .split_once(";frame=")
             .and_then(|(_, frame)| frame.split(';').next()?.parse().ok())
             .unwrap_or(0),
-        black: if decoder.contains(";black=border") {
+        black: if decoder.contains(";black=wide") {
+            BlackLevels::UnbiasedWide
+        } else if decoder.contains(";black=border") {
             BlackLevels::UnbiasedBorder
         } else if decoder.contains(";black=unbiased") {
             BlackLevels::Unbiased
@@ -2458,7 +2462,7 @@ pub(crate) fn write_for_test(source: &Path, image: &DynamicImage, size: u32) {
         multiscale: true,
         dead_test: DeadTest::IsolatedMedian,
         frame: 0,
-        black: BlackLevels::UnbiasedBorder,
+        black: BlackLevels::UnbiasedWide,
         highlights: HighlightRebuild::Ratios,
         warp_planes: WarpPlanes::Output,
     };
@@ -2512,7 +2516,7 @@ pub(crate) mod tests {
         multiscale: true,
         dead_test: DeadTest::IsolatedMedian,
         frame: 0,
-        black: BlackLevels::UnbiasedBorder,
+        black: BlackLevels::UnbiasedWide,
         highlights: HighlightRebuild::Ratios,
         warp_planes: WarpPlanes::Output,
     };
@@ -2933,6 +2937,7 @@ pub(crate) mod tests {
                         BlackLevels::Clipped,
                         BlackLevels::Unbiased,
                         BlackLevels::UnbiasedBorder,
+                        BlackLevels::UnbiasedWide,
                     ] {
                         for highlights in [HighlightRebuild::Offsets, HighlightRebuild::Ratios] {
                             for warp_planes in [WarpPlanes::Output, WarpPlanes::Camera] {
