@@ -9,7 +9,7 @@ import {
   useMetadataBrowserMemory,
   useMetadataBrowserStore
 } from '../../store/useMetadataBrowserStore';
-import { FACET_FIELDS } from '../../utils/librarySearch';
+import { FACET_FIELDS, selectionRules } from '../../utils/librarySearch';
 import { useLibraryStore } from '../../store/useLibraryStore';
 import { useSettingsStore } from '../../store/useSettingsStore';
 import { LibraryViewMode, RawStatus } from '../ui/AppProperties';
@@ -242,16 +242,25 @@ it('lists capture dates by year, month and day, a year chosen in one click, its 
   fireEvent.click(dates.getByLabelText('Show the days of November 2024'));
   const day = dates.getByLabelText('Nov 7, 2024 4');
   expect(day.getAttribute('aria-pressed')).toBe('true');
-  // A day of the chosen year taken back: the year's other months and the
-  // month's other days stay.
+  // A day of the chosen year taken back: the year stays chosen without that
+  // day (days another filter hides stay chosen).
   fireEvent.click(day);
-  expect(chosen()).toEqual(['2024-02', '2024-11-08']);
-  // Choosing it again with its month's other day: the two days stay days.
+  expect(chosen()).toEqual(['2024', '!2024-11-07']);
+  expect(day.getAttribute('aria-pressed')).toBe('false');
+  expect(dates.getByText('November').closest('button')!.getAttribute('aria-pressed')).toBe('true');
+  // Chosen again: the exception goes.
   fireEvent.click(day);
-  expect(chosen()).toEqual(['2024-02', '2024-11-08', '2024-11-07']);
-  // The month chosen holds its days.
+  expect(chosen()).toEqual(['2024']);
+  // The month taken out of the year, one of its days chosen back.
   fireEvent.click(dates.getByText('November'));
-  expect(chosen()).toEqual(['2024-02', '2024-11']);
+  expect(chosen()).toEqual(['2024', '!2024-11']);
+  fireEvent.click(day);
+  expect(chosen()).toEqual(['2024', '!2024-11', '2024-11-07']);
+  // The year taken back: the day chosen on its own stays.
+  fireEvent.click(dates.getByText('2024'));
+  expect(chosen()).toEqual(['2024-11-07']);
+  fireEvent.click(dates.getByText('November'));
+  expect(chosen()).toEqual(['2024-11']);
   // Shift-click over years chooses the years between.
   fireEvent.click(dates.getByText('2025'));
   fireEvent.click(dates.getByText('2023'), { shiftKey: true });
@@ -259,7 +268,7 @@ it('lists capture dates by year, month and day, a year chosen in one click, its 
   await counted();
   // A day chosen asks the catalog for that day.
   fireEvent.click(dates.getByText(/^All/));
-  fireEvent.click(day);
+  fireEvent.click(dates.getByLabelText('Nov 7, 2024 4'));
   await counted();
   const { requests } = mockInvoke.mock.calls.at(-1)![1] as { requests: { field: string; rule: unknown }[] };
   expect(JSON.stringify(requests.find((r) => r.field === 'camera')?.rule)).toContain(
@@ -456,4 +465,67 @@ it('takes a choice back to the counts from before it without counting again', as
   act(() => catalogChanged());
   await counted();
   expect(mockInvoke.mock.calls.length).toBe(calls + 1);
+});
+
+it('keeps a chosen month whole when one of its days is taken back, whatever another filter hides', async () => {
+  // Days of November another camera has are not listed now.
+  mockInvoke.mockResolvedValue({ captureDate: [{ value: '2024-11-07', count: 4 }] });
+  useMetadataBrowserStore.setState({ columns: ['captureDate', 'camera'] });
+  useLibraryStore.getState().setFilterCriteria({ metadata: { captureDate: ['2024-11'], camera: ['X-T4'] } });
+  render(<StudioMetadataFilter />);
+  await counted();
+  const dates = within(screen.getByRole('group', { name: 'Capture date' }));
+  // The chosen month's year opens (nothing chosen is out of sight).
+  fireEvent.click(dates.getByLabelText('Show the days of November 2024'));
+  fireEvent.click(dates.getByLabelText('Nov 7, 2024 4'));
+  act(() =>
+    useLibraryStore
+      .getState()
+      .setFilterCriteria({ metadata: { ...useLibraryStore.getState().filterCriteria.metadata, camera: [] } })
+  );
+  await counted();
+  const { requests } = mockInvoke.mock.calls.at(-1)![1] as { requests: { field: string; rule: unknown }[] };
+  // November without its 7th, not just the days listed while X-T4 was chosen.
+  expect(JSON.stringify(requests.find((r) => r.field === 'camera')?.rule)).toContain(
+    JSON.stringify({
+      combine: 'all',
+      rules: [
+        { field: 'captureDate', op: 'between', value: ['2024-11-01', '2024-11-30'] },
+        { combine: 'none', rules: [{ field: 'captureDate', op: 'is', value: '2024-11-07' }] }
+      ]
+    })
+  );
+});
+
+it('opens the years and months that hold a choice, so a chosen day shows', async () => {
+  mockInvoke.mockResolvedValue({ captureDate: [{ value: '2024-11-07', count: 4 }] });
+  useMetadataBrowserStore.setState({ columns: ['captureDate'] });
+  useLibraryStore.getState().setFilterCriteria({ metadata: { captureDate: ['2024-11-07'] } });
+  render(<StudioMetadataFilter />);
+  await counted();
+  const day = within(screen.getByRole('group', { name: 'Capture date' })).getByLabelText('Nov 7, 2024 4');
+  expect(day.getAttribute('aria-pressed')).toBe('true');
+});
+
+it('shows a long choice as one chip and runs of days as ranges', () => {
+  const days = ['2024-11-01', '2024-11-02', '2024-11-03', '2024-11-05'];
+  useMetadataBrowserStore.setState({ open: false });
+  useLibraryStore.getState().setFilterCriteria({ metadata: { captureDate: days } });
+  render(<StudioMetadataChips />);
+  fireEvent.click(screen.getByLabelText('Take back Capture date: 4 chosen'));
+  expect(useLibraryStore.getState().filterCriteria.metadata).toEqual({ captureDate: [] });
+  expect(selectionRules({ captureDate: days })).toEqual([
+    {
+      combine: 'any',
+      rules: [
+        { field: 'captureDate', op: 'between', value: ['2024-11-01', '2024-11-03'] },
+        { field: 'captureDate', op: 'is', value: '2024-11-05' }
+      ]
+    }
+  ]);
+  // A taken-back day is shown as such.
+  cleanup();
+  useLibraryStore.getState().setFilterCriteria({ metadata: { captureDate: ['2024-11', '!2024-11-07'] } });
+  render(<StudioMetadataChips />);
+  expect(screen.getByText('Capture date: not Nov 7, 2024')).toBeTruthy();
 });

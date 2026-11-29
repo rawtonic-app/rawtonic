@@ -4472,7 +4472,9 @@
         "apertureValue": "f/{{value}}",
         "button": "後設資料",
         "chips": "已選中繼資料",
+        "chosenCount": "{{field}}：已選 {{number}} 項",
         "column": "{{field}} 欄：顯示其他欄位",
+        "excluded": "除 {{value}} 外",
         "fields": {
           "ai": "AI 編輯",
           "aperture": "光圈",

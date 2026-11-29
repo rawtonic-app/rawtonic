@@ -4805,7 +4805,9 @@
         "apertureValue": "f/{{value}}",
         "button": "Métadonnées",
         "chips": "Métadonnées choisies",
+        "chosenCount": "{{field}} : {{number}} choisis",
         "column": "Colonne {{field}} : afficher un autre champ",
+        "excluded": "sauf {{value}}",
         "fields": {
           "ai": "Retouches IA",
           "aperture": "Ouverture",

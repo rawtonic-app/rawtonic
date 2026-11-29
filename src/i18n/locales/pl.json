@@ -5003,7 +5003,9 @@
         "apertureValue": "f/{{value}}",
         "button": "Metadane",
         "chips": "Wybrane metadane",
+        "chosenCount": "{{field}}: wybrano {{number}}",
         "column": "Kolumna {{field}}: pokaż inne pole",
+        "excluded": "bez {{value}}",
         "fields": {
           "ai": "Edycje AI",
           "aperture": "Przysłona",

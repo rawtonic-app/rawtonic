@@ -4472,7 +4472,9 @@
         "apertureValue": "f/{{value}}",
         "button": "メタデータ",
         "chips": "選択したメタデータ",
+        "chosenCount": "{{field}}: {{number}} 件選択",
         "column": "{{field}} 列: 別の項目を表示",
+        "excluded": "{{value}} を除く",
         "fields": {
           "ai": "AI 編集",
           "aperture": "絞り",

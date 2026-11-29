@@ -4805,7 +4805,9 @@
         "apertureValue": "f/{{value}}",
         "button": "Metadati",
         "chips": "Metadati scelti",
+        "chosenCount": "{{field}}: {{number}} scelti",
         "column": "Colonna {{field}}: mostra un altro campo",
+        "excluded": "tranne {{value}}",
         "fields": {
           "ai": "Modifiche IA",
           "aperture": "Diaframma",

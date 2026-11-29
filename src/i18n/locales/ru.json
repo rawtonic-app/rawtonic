@@ -5003,7 +5003,9 @@
         "apertureValue": "f/{{value}}",
         "button": "Метаданные",
         "chips": "Выбранные метаданные",
+        "chosenCount": "{{field}}: выбрано {{number}}",
         "column": "Столбец «{{field}}»: показать другое поле",
+        "excluded": "кроме {{value}}",
         "fields": {
           "ai": "Правки ИИ",
           "aperture": "Диафрагма",

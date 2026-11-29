@@ -4472,7 +4472,9 @@
         "apertureValue": "f/{{value}}",
         "button": "메타데이터",
         "chips": "선택한 메타데이터",
+        "chosenCount": "{{field}}: {{number}}개 선택",
         "column": "{{field}} 열: 다른 항목 표시",
+        "excluded": "{{value}} 제외",
         "fields": {
           "ai": "AI 편집",
           "aperture": "조리개",

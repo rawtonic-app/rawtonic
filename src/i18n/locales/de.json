@@ -4606,7 +4606,9 @@
         "apertureValue": "f/{{value}}",
         "button": "Metadaten",
         "chips": "Gewählte Metadaten",
+        "chosenCount": "{{field}}: {{number}} gewählt",
         "column": "Spalte {{field}}: anderes Feld zeigen",
+        "excluded": "ohne {{value}}",
         "fields": {
           "ai": "KI-Bearbeitungen",
           "aperture": "Blende",

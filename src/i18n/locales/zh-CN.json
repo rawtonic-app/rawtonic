@@ -4472,7 +4472,9 @@
         "apertureValue": "f/{{value}}",
         "button": "元数据",
         "chips": "已选元数据",
+        "chosenCount": "{{field}}：已选 {{number}} 项",
         "column": "{{field}} 列：显示其他字段",
+        "excluded": "除 {{value}} 外",
         "fields": {
           "ai": "AI 编辑",
           "aperture": "光圈",

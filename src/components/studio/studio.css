@@ -6115,6 +6115,9 @@ img.relight-pattern-preview {
   background: var(--studio-shade-bg);
   font-size: 11px;
   flex-shrink: 0;
+  /* At most about three rows; more scroll (long choices are one chip). */
+  max-height: 72px;
+  overflow-y: auto;
 }
 .studio-metadata-chip {
   display: inline-flex;

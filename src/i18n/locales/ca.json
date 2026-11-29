@@ -4805,7 +4805,9 @@
         "apertureValue": "f/{{value}}",
         "button": "Metadades",
         "chips": "Metadades triades",
+        "chosenCount": "{{field}}: {{number}} triats",
         "column": "Columna {{field}}: mostra un altre camp",
+        "excluded": "excepte {{value}}",
         "fields": {
           "ai": "Edicions amb IA",
           "aperture": "Obertura",

@@ -4805,7 +4805,9 @@
         "apertureValue": "f/{{value}}",
         "button": "Metadatos",
         "chips": "Metadatos elegidos",
+        "chosenCount": "{{field}}: {{number}} elegidos",
         "column": "Columna {{field}}: mostrar otro campo",
+        "excluded": "excepto {{value}}",
         "fields": {
           "ai": "Ediciones con IA",
           "aperture": "Apertura",

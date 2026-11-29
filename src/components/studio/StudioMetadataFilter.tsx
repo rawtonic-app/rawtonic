@@ -12,8 +12,14 @@ import { useMetadataBrowserStore } from '../../store/useMetadataBrowserStore';
 import {
   FACET_FIELDS,
   SOURCE_TYPES,
+  EXCEPT,
   cullingRules,
+  dateChosen,
+  dateOf,
+  dateWithin,
   facetRule,
+  isException,
+  normalizeDates,
   libraryFacets,
   rawRules,
   scopeRule,
@@ -29,18 +35,6 @@ const COUNT_DELAY_MS = 120;
 /** A capture date list value naming a whole year (`2024`), not a month
  * or a day (asked of capture dates only: ISO 3200 is no year). */
 export const isYear = (value: string) => /^\d{4}$/.test(value);
-
-/** The month a capture day lies in, the year a month lies in; none for a
- * year or "no date". */
-const dateParent = (value: string): string | null =>
-  value.length === 10 ? value.slice(0, 7) : value.length === 7 ? value.slice(0, 4) : null;
-
-/** The month and year a capture date value lies in, nearest first. */
-export function dateAncestors(value: string): string[] {
-  const ancestors: string[] = [];
-  for (let parent = dateParent(value); parent; parent = dateParent(parent)) ancestors.push(parent);
-  return ancestors;
-}
 
 /** One row of a list: a value, or (capture date) a year over its months
  * over their days. */
@@ -202,6 +196,9 @@ function useBaseRules() {
   }, [folder, albumId, viewMode, text, filter.rating, filter.colors, filter.flag, filter.rawStatus]);
 }
 
+/** More chosen values of one field than this show as one chip. */
+const MAX_CHIPS_PER_FIELD = 3;
+
 /** How many recent counts each column keeps (a choice taken back shows
  * the counts from before it at once). */
 const COUNTS_KEPT = 8;
@@ -325,30 +322,35 @@ export default function StudioMetadataFilter() {
   if (!directory) return null;
   /** A click chooses a value or takes it back; with Shift, every value from
    * the last one clicked to this one is chosen (Lightroom's columns). */
-  const choose = (field: FacetField, value: string, rows: Row[], tree: Map<string, Row>, shift: boolean) => {
+  const choose = (field: FacetField, value: string, rows: Row[], shift: boolean) => {
     const chosen = selection?.[field] ?? [];
     const last = anchor[field];
     const range = shift && last !== undefined ? rangeOf(rows, last, value) : null;
     let next: string[];
-    if (range) next = [...chosen, ...range.filter((v) => !chosen.includes(v))];
-    else if (chosen.includes(value)) next = chosen.filter((v) => v !== value);
-    else {
-      // A month or day of a chosen year or month: the chosen one gives way
-      // to its other parts, down to this one.
-      const ancestors = field === 'captureDate' ? dateAncestors(value) : [];
-      const held = ancestors.findIndex((a) => chosen.includes(a));
-      if (held >= 0) {
-        next = chosen.filter((v) => v !== ancestors[held]);
-        const path = [...ancestors.slice(0, held).reverse(), value];
-        let parent = tree.get(ancestors[held]);
-        for (const step of path) {
-          next.push(...(parent?.children ?? []).map((c) => c.value).filter((v) => v !== step));
-          parent = tree.get(step);
-        }
-      } else next = [...chosen, value];
+    if (field !== 'captureDate') {
+      if (range) next = [...chosen, ...range.filter((v) => !chosen.includes(v))];
+      else if (chosen.includes(value)) next = chosen.filter((v) => v !== value);
+      else next = [...chosen, value];
+    } else if (range) {
+      // Each value of the run not chosen yet: its exception taken back, or
+      // the value chosen.
+      next = [...chosen];
+      for (const v of range.filter((v) => !dateChosen(next, v))) {
+        next = next.includes(`${EXCEPT}${v}`) ? next.filter((e) => e !== `${EXCEPT}${v}`) : [...next, v];
+      }
+    } else {
+      // A value of its own entry goes back to what its year or month says;
+      // otherwise it is chosen, or (within a chosen year or month) taken
+      // out of it, as a whole (what was chosen inside it goes).
+      const own = chosen.find((e) => dateOf(e) === value);
+      if (own !== undefined) next = chosen.filter((e) => e !== own);
+      else
+        next = [
+          ...chosen.filter((e) => !dateWithin(dateOf(e), value)),
+          dateChosen(chosen, value) ? `${EXCEPT}${value}` : value
+        ];
     }
-    // A chosen year or month holds its parts: they are not chosen besides it.
-    if (field === 'captureDate') next = next.filter((v) => !dateAncestors(v).some((a) => next.includes(a)));
+    if (field === 'captureDate') next = normalizeDates(next);
     setAnchor((a) => ({ ...a, [field]: value }));
     setFilter({ metadata: { ...selection, [field]: next } });
   };
@@ -372,17 +374,9 @@ export default function StudioMetadataFilter() {
         const total = values.reduce((n, v) => n + v.count, 0);
         // A chosen value no photograph has any more stays listed (at 0),
         // so it can be taken back.
-        const gone = chosen.filter((c) => !values.some((v) => v.value === c));
+        const gone = chosen.filter((c) => !isException(c) && !values.some((v) => v.value === c));
         const dates =
           field === 'captureDate' ? dateRows([...values, ...gone.map((value) => ({ value, count: 0 }))]) : null;
-        const tree = new Map<string, Row>();
-        const indexRows = (rows: Row[]) => {
-          for (const row of rows) {
-            tree.set(row.value, row);
-            if (row.children) indexRows(row.children);
-          }
-        };
-        if (dates) indexRows(dates);
         const kept = dates ? [] : withKept(field, values, gone);
         // Keywords in tree order, each under its parent (`Animals`, then
         // `Dogs` indented); choosing a parent finds the keywords under it.
@@ -391,12 +385,14 @@ export default function StudioMetadataFilter() {
         const listed: Row[] = dates ?? (keywordRows ? keywordRows.map(({ row }) => row) : kept);
         // Rows as shown: a year's months and a month's days below it while
         // it is open.
+        // A year or month holding a choice of its own opens until closed,
+        // so no chosen month or day filters the grid unseen.
+        const isOpen = (value: string) => open[value] ?? chosen.some((c) => dateWithin(dateOf(c), value));
         const unfold = (rows: Row[]): Row[] =>
-          rows.flatMap((row) => (row.children && open[row.value] ? [row, ...unfold(row.children)] : [row]));
+          rows.flatMap((row) => (row.children && isOpen(row.value) ? [row, ...unfold(row.children)] : [row]));
         const shown = unfold(listed);
         const heading = fieldName(field);
-        const pressed = (value: string) =>
-          chosen.includes(value) || (field === 'captureDate' && dateAncestors(value).some((a) => chosen.includes(a)));
+        const pressed = (value: string) => (dates ? dateChosen(chosen, value) : chosen.includes(value));
         const days = dates ? values.filter((v) => v.value.length === 10 && v.count > 0).length : 0;
         return (
           <div key={field} className="studio-metadata-column" role="group" aria-label={heading}>
@@ -453,20 +449,20 @@ export default function StudioMetadataFilter() {
                     {children && children.length > 0 && (
                       <button
                         className="studio-metadata-disclosure"
-                        aria-expanded={Boolean(open[value])}
-                        aria-label={t(`studio.library.metadataFilter.${open[value] ? 'hide' : 'show'}${parts}`, {
+                        aria-expanded={isOpen(value)}
+                        aria-label={t(`studio.library.metadataFilter.${isOpen(value) ? 'hide' : 'show'}${parts}`, {
                           year: name,
                           month: name
                         })}
-                        onClick={() => setOpen((o) => ({ ...o, [value]: !o[value] }))}
+                        onClick={() => setOpen((o) => ({ ...o, [value]: !isOpen(value) }))}
                       >
-                        {open[value] ? '▾' : '▸'}
+                        {isOpen(value) ? '▾' : '▸'}
                       </button>
                     )}
                     <button
                       aria-pressed={pressed(value)}
                       aria-label={dates && level ? `${name} ${count.toLocaleString()}` : undefined}
-                      onClick={(event) => choose(field, value, shown, tree, event.shiftKey)}
+                      onClick={(event) => choose(field, value, shown, event.shiftKey)}
                       // Shift-click chooses a range; it selects no page text.
                       onMouseDown={(event) => event.shiftKey && event.preventDefault()}
                       className={value === '' ? 'is-none' : undefined}
@@ -512,34 +508,48 @@ export function StudioMetadataChips({ onOpen }: { onOpen?: () => void }) {
   );
   const { open, columns } = useMetadataBrowserStore(useShallow((s) => ({ open: s.open, columns: s.columns })));
   if (!directory) return null;
-  const chips = FACET_FIELDS.filter((field) => !(open && columns.includes(field))).flatMap((field) =>
-    (selection?.[field] ?? []).map((value) => ({ field, value }))
+  const fields = FACET_FIELDS.filter((field) => !(open && columns.includes(field)) && selection?.[field]?.length);
+  if (fields.length === 0) return null;
+  const take = (field: FacetField, values: string[]) =>
+    setFilter({ metadata: { ...selection, [field]: (selection?.[field] ?? []).filter((v) => !values.includes(v)) } });
+  const chip = (key: string, label: string, remove: () => void) => (
+    <span key={key} className="studio-metadata-chip">
+      <button onClick={onOpen} title={t('studio.library.metadataFilter.toggle')}>
+        {label}
+      </button>
+      <button
+        aria-label={t('studio.library.metadataFilter.removeChoice', { value: label })}
+        title={t('studio.library.metadataFilter.removeChoice', { value: label })}
+        onClick={remove}
+      >
+        <X size={10} />
+      </button>
+    </span>
   );
-  if (chips.length === 0) return null;
   return (
     <div className="studio-metadata-chips" role="group" aria-label={t('studio.library.metadataFilter.chips')}>
-      {chips.map(({ field, value }) => {
-        const label = `${t(`studio.library.metadataFilter.fields.${field}`)}: ${
-          field === 'keyword' && value !== '' ? displayKeyword(value) : facetLabel(field, value, t, i18n.language)
-        }`;
-        return (
-          <span key={`${field}\u0000${value}`} className="studio-metadata-chip">
-            <button onClick={onOpen} title={t('studio.library.metadataFilter.toggle')}>
-              {label}
-            </button>
-            <button
-              aria-label={t('studio.library.metadataFilter.removeChoice', { value: label })}
-              title={t('studio.library.metadataFilter.removeChoice', { value: label })}
-              onClick={() =>
-                setFilter({
-                  metadata: { ...selection, [field]: (selection?.[field] ?? []).filter((v) => v !== value) }
-                })
-              }
-            >
-              <X size={10} />
-            </button>
-          </span>
-        );
+      {fields.flatMap((field) => {
+        const entries = selection?.[field] ?? [];
+        const name = t(`studio.library.metadataFilter.fields.${field}`);
+        // A long choice (a run of days) is one chip, so the chips never
+        // crowd out the grid.
+        if (entries.length > MAX_CHIPS_PER_FIELD)
+          return [
+            chip(
+              field,
+              t('studio.library.metadataFilter.chosenCount', { field: name, number: entries.length.toLocaleString() }),
+              () => take(field, entries)
+            )
+          ];
+        return entries.map((entry) => {
+          const value = field === 'captureDate' ? dateOf(entry) : entry;
+          const shown =
+            field === 'keyword' && value !== '' ? displayKeyword(value) : facetLabel(field, value, t, i18n.language);
+          const label = `${name}: ${
+            isException(entry) ? t('studio.library.metadataFilter.excluded', { value: shown }) : shown
+          }`;
+          return chip(`${field}\u0000${entry}`, label, () => take(field, [entry]));
+        });
       })}
     </div>
   );
