@@ -100,10 +100,8 @@ impl<'a> Decoder for TfrDecoder<'a> {
     if self.camera.find_hint("signed15") && whitelevel.as_ref().is_some_and(|white| white.0.first() == Some(&32767)) {
       let file_black = raw.get_entry(TiffCommonTag::BlackLevels).map_or(0, |tag| tag.force_u16(0) as u32);
       let levels = h4d_levels(file_black);
-      if !dummy && levels.offset != 0 {
-        for value in image.pixels_mut() {
-          *value = levels.sample(*value);
-        }
+      if !dummy {
+        levels.convert(image.pixels_mut());
       }
       blacklevel = Some(BlackLevel::new(&[levels.black as u16], 1, 1, 1));
       whitelevel = Some(WhiteLevel::new(vec![levels.white]));
@@ -235,13 +233,21 @@ fn h4d_levels(file_black: u32) -> H4dLevels {
 }
 
 impl H4dLevels {
-  /// A stored sample in these levels' units.
-  fn sample(&self, stored: u16) -> u16 {
+  /// The stored samples in these levels' units, in place (what the decoder runs).
+  fn convert(&self, samples: &mut [u16]) {
     if self.offset == 0 {
-      stored
-    } else {
-      (stored as i16 as i32 + self.offset).clamp(0, u16::MAX as i32) as u16
+      return;
     }
+    for value in samples {
+      *value = (*value as i16 as i32 + self.offset).clamp(0, u16::MAX as i32) as u16;
+    }
+  }
+
+  #[cfg(test)]
+  fn sample(&self, stored: u16) -> u16 {
+    let mut samples = [stored];
+    self.convert(&mut samples);
+    samples[0]
   }
 }
 

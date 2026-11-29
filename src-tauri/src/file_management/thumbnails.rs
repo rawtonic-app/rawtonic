@@ -2036,25 +2036,29 @@ fn preferred_thumbnail_hash<'a>(
 
 /// The keys a tile of `path_str` may have been cached under, newest
 /// first: before renderVersion 22's base colour, before renderVersion 21's source gamut, before the PQ/HLG roll-off, before ORF maker-note previews, before camera identities, with its display copy renewed (the lookup cannot tell), while its proxy still clamped, then before any.
-/// Then the same keys of the previous `ENGINE_VERSION`, current key first:
-/// a tile developed before the last decoder fix is better than none while
-/// the original is unavailable (it is made again once the original is back).
 fn older_tile_keys(path_str: &str, adjustments_bytes: &[u8]) -> Vec<String> {
-    let engine = crate::preview_proxy::ENGINE_VERSION;
-    let mut keys = older_tile_keys_of_engine(path_str, adjustments_bytes, engine);
-    if let Some(previous) = engine.checked_sub(1) {
-        keys.extend(thumbnail_hash_for_engine(
+    older_tile_keys_of_engine(
+        path_str,
+        adjustments_bytes,
+        crate::preview_proxy::ENGINE_VERSION,
+    )
+}
+
+/// The keys a tile of `path_str` may have been cached under by the previous
+/// `ENGINE_VERSION` (before the last decoder fix), its current form first
+/// (`keep_previous_engine_tile`).
+fn previous_engine_tile_keys(path_str: &str, adjustments_bytes: &[u8]) -> Vec<String> {
+    let Some(previous) = crate::preview_proxy::ENGINE_VERSION.checked_sub(1) else {
+        return Vec::new();
+    };
+    thumbnail_hash_for_engine(path_str, adjustments_bytes, previous)
+        .into_iter()
+        .chain(older_tile_keys_of_engine(
             path_str,
             adjustments_bytes,
             previous,
-        ));
-        keys.extend(older_tile_keys_of_engine(
-            path_str,
-            adjustments_bytes,
-            previous,
-        ));
-    }
-    keys
+        ))
+        .collect()
 }
 
 fn older_tile_keys_of_engine(path_str: &str, adjustments_bytes: &[u8], engine: u32) -> Vec<String> {
@@ -2104,6 +2108,33 @@ fn keep_tile_of_unavailable_original(
             && !proxy_lacks_camera_defaults(&rawtonic_engine::develop_defaults::current(), recipe)
             && crate::preview_proxy::stands_for_by_recipe(source, recipe) == Some(true))
     {
+        return new;
+    }
+    old
+}
+
+/// A tile the previous engine developed stays while the original is
+/// unavailable (a blank grid is worse) and is made again once it is back.
+/// Unlike `keep_tile_of_unavailable_original`, a preview proxy does not
+/// replace it: the proxy was decoded by the previous engine too, and a tile
+/// rendered from it under the new key would keep the old pixels after the
+/// original returns.
+fn keep_previous_engine_tile(
+    directory: &Path,
+    source: &Path,
+    new: String,
+    old: impl FnOnce() -> Vec<String>,
+) -> String {
+    if thumbnail_files_exist(directory, &new) {
+        return new;
+    }
+    let Some(old) = old()
+        .into_iter()
+        .find(|old| *old != new && thumbnail_files_exist(directory, old))
+    else {
+        return new;
+    };
+    if crate::preview_proxy::source_available(source) {
         return new;
     }
     old
@@ -2300,6 +2331,10 @@ impl ThumbnailCacheEntry {
             cache_hash,
             || older_tile_keys(path_str, &adjustments_bytes),
         );
+        let cache_hash =
+            keep_previous_engine_tile(thumb_cache_dir, &source_path, cache_hash, || {
+                previous_engine_tile_keys(path_str, &adjustments_bytes)
+            });
         let cache_hash = orf_tile_while_offline(thumb_cache_dir, &source_path, cache_hash, || {
             thumbnail_hash_before_orf_preview(
                 path_str,
@@ -4742,20 +4777,40 @@ mod face_retouch_thumbnail_tests {
         std::fs::write(&raw, b"source unchanged").unwrap();
         let path = raw.to_str().unwrap();
         let edited = serde_json::to_vec(&json!({ "exposure": 0.5 })).unwrap();
+        let previous = crate::preview_proxy::ENGINE_VERSION - 1;
         for recipe in [b"null".as_slice(), edited.as_slice()] {
-            let previous = crate::preview_proxy::ENGINE_VERSION - 1;
             let current = compute_thumbnail_cache_hash(path, recipe).unwrap();
-            let keys = older_tile_keys(path, recipe);
+            let keys = previous_engine_tile_keys(path, recipe);
             let before = thumbnail_hash_for_engine(path, recipe, previous).unwrap();
             assert_ne!(current, before);
-            assert!(keys.contains(&before));
+            assert_eq!(keys.first(), Some(&before));
             if let Some(older) = thumbnail_hash_before_base_colour(path, recipe, previous) {
                 assert!(
                     keys.contains(&older),
                     "the previous engine's older keys too"
                 );
             }
+            assert!(!older_tile_keys(path, recipe).contains(&before));
         }
+
+        // Offline (a proxy may be there): the previous engine's tile is
+        // used; once the original is back, the tile is made again.
+        let cache = temp.path().join("cache");
+        std::fs::create_dir_all(&cache).unwrap();
+        let (old, new) = ("a".repeat(64), "b".repeat(64));
+        for size in ["small", "medium"] {
+            std::fs::write(cache.join(format!("{old}_{size}.jpg")), b"tile").unwrap();
+        }
+        let offline = temp.path().join("offline").join("B0001234.fff");
+        let key = |source: &Path| {
+            keep_previous_engine_tile(&cache, source, new.clone(), || vec![old.clone()])
+        };
+        assert_eq!(key(&offline), old, "kept while the original is unavailable");
+        assert_eq!(key(&raw), new, "made again from the original");
+        for size in ["small", "medium"] {
+            std::fs::write(cache.join(format!("{new}_{size}.jpg")), b"tile").unwrap();
+        }
+        assert_eq!(key(&offline), new, "a tile of the current engine wins");
     }
 
     #[test]
