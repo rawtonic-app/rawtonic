@@ -583,7 +583,6 @@ pub async fn generate_ai_subject_mask(
         &ai_state,
         &js_adjustments,
         "AI object selection",
-        false,
         &|| cancel_flag.is_some_and(|t| t.is_cancelled()),
     )
     .await?;
@@ -1027,7 +1026,6 @@ pub async fn precompute_ai_subject_mask(
                 &ai_state,
                 &js_adjustments,
                 "AI object encoding for the masking tools",
-                true,
                 &cancelled,
             )
             .await?;
@@ -1056,7 +1054,6 @@ pub async fn precompute_ai_subject_mask(
             &ai_state,
             &js_adjustments,
             "AI object encoding for the masking tools",
-            background == Some(true),
             &cancelled,
         )
         .await?;
@@ -2227,15 +2224,12 @@ fn asked_label(kind: AutoMask, origin: Origin) -> &'static str {
 
 /// Reserves the object encoder's load and run for a request of the
 /// photographer (MEM18's measured peak, `ai_ahead::estimated_peak`), None
-/// when the photo's encoding is cached. `ahead`: the encoding the masking
-/// tools ask for ahead of a click starts only when its peak fits (it waits
-/// for room); a click or box starts as before (AIMF2 review r2).
+/// when the photo's encoding is cached.
 async fn admit_object_encoding(
     state: &AppState,
     ai_state: &AiState,
     js_adjustments: &serde_json::Value,
     label: &'static str,
-    ahead: bool,
     cancelled: &impl Fn() -> bool,
 ) -> Result<Option<rawtonic_runtime::memory_budget::Reservation>, CommandError> {
     use rawtonic_runtime::memory_budget::{Class, Request};
@@ -2251,14 +2245,7 @@ async fn admit_object_encoding(
         loaded,
     );
     admit_asked(
-        || {
-            let request = Request::new(Class::Asked, label, need).exclusive();
-            if ahead {
-                request.only_when_it_fits()
-            } else {
-                request
-            }
-        },
+        || Request::new(Class::Asked, label, need).exclusive(),
         cancelled,
         &mut |_| {},
     )
