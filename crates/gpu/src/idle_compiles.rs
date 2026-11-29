@@ -593,7 +593,7 @@ impl IdleCompiles {
     pub(super) fn covering(&self, features: usize) -> Option<usize> {
         let mut queue = self.lock();
         let covers = |job: Option<IdleJob>| match job {
-            Some(IdleJob::Display(job)) if variant_covers(job, features) => Some(job),
+            Some(IdleJob::Display(job)) if job & features == features => Some(job),
             _ => None,
         };
         let now = now_ms().max(1);
@@ -1397,8 +1397,9 @@ mod tests {
             | WHITES_V22_FEATURE
             | ANCHOR_V23_FEATURE;
         assert_eq!(plan, vec![basic | GLOW_FEATURE, basic, features]);
-        // Response 8's detail-cache pass.
+        // Response 8's detail-cache pass, with colour noise version 12's code.
         assert_eq!(sharpen_level(&at_start), 2);
+        assert_eq!(detail_level(&at_start), 2 + DETAIL_V12_SLOT);
     }
 
     /// With the effect passes (under a compile limit, G76/EFX) one variant
@@ -1697,9 +1698,9 @@ mod tests {
         wait("the RAW default variant beside a heavy compile", &|| {
             processor.preview_pipelines[shown].get().is_some()
         });
-        processor.detail_pipeline_for(sharpen_level(&photo));
+        processor.detail_pipeline_slot(detail_level(&photo));
         wait("the detail-cache pass beside a heavy compile", &|| {
-            processor.detail_pipeline[sharpen_level(&photo)]
+            processor.detail_pipeline[detail_level(&photo)]
                 .get()
                 .is_some()
         });
@@ -1869,7 +1870,7 @@ mod tests {
         assert_eq!(shown, RAW_DEFAULT_PREVIEW_FEATURES);
         processor.compile_ahead_for_new_raw(None);
         let idle = &processor.idle_compiles.as_ref().unwrap().0;
-        let detail = [0, sharpen_level(&photo)];
+        let detail = [0, detail_level(&photo)];
         assert_ne!(detail[0], detail[1]);
         let (sender, ahead_run) = std::sync::mpsc::channel();
         let held = |what: &str| {
@@ -1958,9 +1959,11 @@ mod tests {
         set_compile_limit(Some(1));
         let small = super::super::small_slot();
         let processor = GpuProcessor::new(context(), 256, 256).unwrap();
-        let reopened = new_raw_edit(serde_json::json!({ "sharpenVersion": 6 }));
+        // A reopened older edit (sharpening response 6, colour noise 11).
+        let reopened =
+            new_raw_edit(serde_json::json!({ "sharpenVersion": 6, "colorNoiseVersion": 11 }));
         assert_eq!(sharpen_level(&reopened), 0);
-        let new_edit = sharpen_level(&super::super::new_raw_edit(None));
+        let new_edit = detail_level(&super::super::new_raw_edit(None));
         assert_ne!(new_edit, 0);
         processor.compile_ahead_for_new_raw(None);
         std::thread::scope(|scope| {

@@ -789,7 +789,6 @@ fn variant_table_allocates_only_the_pages_in_use() {
         RAW_DEFAULT_PREVIEW_FEATURES,
         RAW_DEFAULT_PREVIEW_FEATURES | TONE_PREVIEW_FEATURE | BLACKS_V16_FEATURE,
         ALL_PREVIEW_FEATURES,
-        ALL_PREVIEW_FEATURES & !EXACT_FEATURES,
         TONE_PREVIEW_FEATURE | VIBRANCE_V2_FEATURE,
     ];
     for features in used {
@@ -809,9 +808,8 @@ fn variant_table_allocates_only_the_pages_in_use() {
         .iter()
         .filter(|page| page.get().is_some())
         .count();
-    assert_eq!(allocated, 5);
-    // The supersets in ascending order, as a scan of every variant finds
-    // them, with the exact bits (`EXACT_FEATURES`) as the features have them.
+    assert_eq!(allocated, 4);
+    // The supersets in ascending order, as a scan of every variant finds them.
     for features in [
         0,
         1,
@@ -824,7 +822,6 @@ fn variant_table_allocates_only_the_pages_in_use() {
     ] {
         let dense: Vec<usize> = (features..PREVIEW_PIPELINE_COUNT)
             .filter(|&superset| superset & features == features)
-            .filter(|&superset| superset & EXACT_FEATURES == features & EXACT_FEATURES)
             .filter_map(|superset| table.get(superset).and_then(|slot| slot.get()).copied())
             .collect();
         let sparse: Vec<usize> = table
@@ -9629,13 +9626,9 @@ fn fallback_variant_matches_specialized_display() {
     let (width, height) = (517, 389);
     let processor = GpuProcessor::new(context.clone(), width, height).unwrap();
     let started = Instant::now();
-    // Both all-features variants (`all_features_for`).
     while processor.preview_pipelines[ALL_PREVIEW_FEATURES]
         .get()
         .is_none()
-        || processor.preview_pipelines[ALL_PREVIEW_FEATURES & !EXACT_FEATURES]
-            .get()
-            .is_none()
     {
         assert!(
             started.elapsed().as_secs() < 60,
@@ -12089,7 +12082,7 @@ fn levels_byte_pair_keeps_the_first_preview_pipeline() {
     let mut adjustments = get_all_adjustments_from_json(&json!({"exposure": 0.5}), true, Some(1));
     adjustments.global.output_space[3] = crate::image_processing::levels_precise_probe(false);
     prepare_preview_pipeline(&processor, preview_features(&adjustments));
-    prepare_preview_pipeline(&processor, all_features_for(preview_features(&adjustments)));
+    prepare_preview_pipeline(&processor, ALL_PREVIEW_FEATURES);
 
     let pin = PreviewPipelinePin::default();
     let shader = ReadbackShader::PreviewPinned(&pin);
@@ -20947,23 +20940,6 @@ fn colour_noise_v12_compiles_only_for_its_recipes() {
         0,
         "a new RAW edit compiles it at start"
     );
-    // A frame without it (an unedited JPEG) neither renders with nor waits
-    // for the RAW default variant (`start_variant_covers`) or a planned one
-    // with it (`IdleCompiles::covering`), and the reverse.
-    assert!(!variant_covers(RAW_DEFAULT_PREVIEW_FEATURES, 0));
-    assert!(!variant_covers(RAW_DEFAULT_PREVIEW_FEATURES, 1 | 16));
-    assert!(variant_covers(
-        RAW_DEFAULT_PREVIEW_FEATURES,
-        16 | COLOR_NR_V12_FEATURE
-    ));
-    assert!(!variant_covers(
-        ALL_PREVIEW_FEATURES & !EXACT_FEATURES,
-        16 | COLOR_NR_V12_FEATURE
-    ));
-    assert!(variant_covers(
-        ALL_PREVIEW_FEATURES & !EXACT_FEATURES,
-        1 | 16
-    ));
 }
 
 /// A saturated blue beyond sRGB (linear sRGB −0.03, −0.005, 0.30: its
@@ -21490,6 +21466,13 @@ fn a_kept_region_source_renders_each_edit_as_a_fresh_upload() {
             .unwrap()
             .flatten();
         adjustments.color_noise_measurement = measured.map(Box::new);
+        // Each edit renders with its own display variant, not a superset
+        // that happens to be compiled first: a superset may round a code
+        // differently (colour noise version 12's code compiled in), and this
+        // compares uploads, not variants.
+        if let Some(state) = processor.lock().unwrap().as_ref() {
+            prepare_preview_pipeline(&state.processor, preview_features(&adjustments));
+        }
         if !whole {
             adjustments.photo_placement = Some(crate::image_processing::PhotoPlacement {
                 photo_width: fw,
