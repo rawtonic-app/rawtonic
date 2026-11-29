@@ -672,6 +672,9 @@ describe('moving to the Trash', () => {
       name: 'a/IMG.CR2',
       other: 'b/IMG.CR2'
     });
+    expect(
+      sharedFileRefusal('/Job A/Capture/IMG.CR2 shares its file with /Job B/Capture/IMG.CR2; nothing was trashed')
+    ).toEqual({ name: 'Job A/Capture/IMG.CR2', other: 'Job B/Capture/IMG.CR2' });
     expect(sharedFileRefusal('Could not delete it')).toBeNull();
   });
 

@@ -35,12 +35,13 @@ impl<'a> DngDecoder<'a> {
   fn pentax_makernote(&self, file: &RawSource) -> Option<IFD> {
     let root = self.tiff.root_ifd();
     let reader = &mut file.reader();
-    // `parse_makernote` reads a fixed header: a shorter value is no maker note.
+    // `parse_makernote` reads a fixed header and slices by it: only a Pentax
+    // header long enough for it is passed on.
     if let Some(exif) = root.get_sub_ifd(ExifTag::ExifOffset)
       && let Some(Entry {
         value: Value::Undefined(note), ..
       }) = exif.get_entry(ExifTag::MakerNotes)
-      && note.len() >= 12
+      && (note.starts_with(b"PENTAX \0") && note.len() >= 12 || note.starts_with(b"AOC\0") && note.len() >= 12)
       && let Ok(Some(makernote)) = exif.parse_makernote(reader, OffsetMode::Absolute, &[])
     {
       return Some(makernote);
@@ -429,7 +430,14 @@ impl<'a> Decoder for DngDecoder<'a> {
       .tiff
       .root_ifd()
       .get_sub_ifd(ExifTag::ExifOffset)
-      .is_some_and(|ifd| ifd.has_entry(ExifTag::LensModel));
+      .and_then(|ifd| ifd.get_entry(ExifTag::LensModel))
+      .is_some_and(|entry| match &entry.value {
+        Value::Ascii(text) => text
+          .strings()
+          .iter()
+          .any(|name| !name.trim_matches(|c: char| c.is_whitespace() || c == '\0').is_empty()),
+        _ => true,
+      });
     let lens = if exif.lens_model.is_none() && !names_lens && matches!(cam.clean_make.to_ascii_uppercase().as_str(), "PENTAX" | "RICOH") {
       self
         .pentax_makernote(file)
@@ -438,7 +446,10 @@ impl<'a> Decoder for DngDecoder<'a> {
     } else {
       None
     };
-    let mdata = RawMetadata::new_with_lens(&cam, exif, lens);
+    // The lens stays out of `exif`: the file's EXIF (and so an export with
+    // its metadata) is what the file states.
+    let mut mdata = RawMetadata::new(&cam, exif);
+    mdata.lens = lens;
     Ok(mdata)
   }
 

@@ -918,11 +918,13 @@ fn candidate_lens_name(candidates: &[rawler::lens::LensDescription]) -> Option<S
     names.all(|name| name == first).then_some(first)
 }
 
-/// The lens the maker-note lens ID leaves as candidates, only when no
-/// lens name was read from the file (the EXIF's own name always wins).
+/// The lens name the file itself states where the EXIF reader did not read
+/// it, else the lens the maker-note lens ID leaves as candidates; only when
+/// no lens name was read (the EXIF's own name always wins).
 fn apply_candidate_lens(capture: &mut Capture, metadata: &rawler::decoders::RawMetadata) {
     if capture.lens.is_none() {
-        capture.lens = candidate_lens_name(&metadata.lens_candidates);
+        capture.lens = clean(metadata.stated_lens_name.as_deref())
+            .or_else(|| candidate_lens_name(&metadata.lens_candidates));
     }
 }
 
@@ -2209,6 +2211,21 @@ pub(crate) mod tests {
         );
     }
 
+    /// A lens name the file states beats the maker-note candidates.
+    #[test]
+    fn a_stated_lens_name_beats_candidates() {
+        let mut metadata = rawler::decoders::RawMetadata::default();
+        metadata.lens_candidates = vec![candidate("Sigma", "30mm f/1.4 EX DC HSM")];
+        metadata.stated_lens_name = Some(" EF-S35mm f/1.8 ".into());
+        let mut capture = Capture::default();
+        apply_candidate_lens(&mut capture, &metadata);
+        assert_eq!(capture.lens.as_deref(), Some("EF-S35mm f/1.8"));
+        metadata.stated_lens_name = None;
+        let mut capture = Capture::default();
+        apply_candidate_lens(&mut capture, &metadata);
+        assert_eq!(capture.lens.as_deref(), Some("Sigma 30mm f/1.4 EX DC HSM"));
+    }
+
     /// Lenses a file names only by the maker note's lens code (raw.pixls.us
     /// CC0 samples 830 and 3332; names agree with exiftool's output on
     /// them, our own tables are rawler's lens database).
@@ -2221,7 +2238,7 @@ pub(crate) mod tests {
         let lens = |name: &str| from_bytes(&fs::read(dir.join(name)).unwrap()).lens;
         assert_eq!(
             lens("Pentax_K-x_12bit__3_2_.DNG").as_deref(),
-            Some("smc PENTAX-DA L 18-55mm F3.5-5.6")
+            Some("Pentax smc PENTAX-DA L 18-55mm F3.5-5.6")
         );
         assert_eq!(
             lens("Canon_EOS_Kiss_M_3_2.CR3").as_deref(),
