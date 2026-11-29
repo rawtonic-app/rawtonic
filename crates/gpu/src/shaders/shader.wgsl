@@ -6842,8 +6842,10 @@ fn apply_band_contrast_log_v3(
 // in bands along its edges whose boundary followed the noise (VAUD1 F1);
 // clipping blurred samples instead (this version's first form) drew halos
 // inside wide bright areas (notes: benchmark-results/clrim1-2026-11-29).
-// The level is the input's (`initial_linear`, as the fields read it), the
-// band the processed pixel's, as before. Both directions.
+// The band is the blurred offsets alone (−D, read at the input's level as
+// the fields were made): the processed pixel is not compared with the
+// input's level, so the sharpening's and noise reduction's own changes are
+// not raised. Both directions.
 // Amounts: version 3's (raising) and version 2's (lowering) × 1.25, the
 // best of × 1 and × 1.25 against Camera Raw on CORP1 val (notes:
 // benchmark-results/clrim1-2026-11-29).
@@ -6852,7 +6854,6 @@ const CLARITY5_GAIN_LOWER: f32 = CLARITY2_GAIN_LOWER * 1.25;
 
 fn apply_band_contrast_log_v5(
     color_linear: vec3<f32>,
-    initial_linear: vec3<f32>,
     coords: vec2<i32>,
     amount: f32,
     exposure_gain: f32
@@ -12764,7 +12765,7 @@ fn main(
             band_amount(t_structure, STRUCTURE_GAIN_RAISE, STRUCTURE_GAIN_LOWER), is_raw, exposure_gain);
     }
     if (PRESENCE_V3 && adjustments.global.clarity_version >= 5u) {
-        locally_contrasted_rgb = apply_band_contrast_log_v5(locally_contrasted_rgb, initial_linear_rgb,
+        locally_contrasted_rgb = apply_band_contrast_log_v5(locally_contrasted_rgb,
             vec2<i32>(id.xy), band_amount(t_clarity, CLARITY5_GAIN_RAISE, CLARITY5_GAIN_LOWER), exposure_gain);
     } else if (PRESENCE_V3 && adjustments.global.clarity_version >= 3u) {
         locally_contrasted_rgb = apply_band_contrast_log_v3(locally_contrasted_rgb, vec2<i32>(id.xy), scale,
