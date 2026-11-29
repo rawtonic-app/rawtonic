@@ -223,8 +223,8 @@ impl ShadowMeans {
         };
         let noise = [0, 1, 2].map(|k| self.noise_model(k));
         // A wider window pools only blocks of about the brightness of the
-        // block's own 3 × 3 window (`SIMILAR`), so it does not reach across
-        // an edge between a lit subject and deep shadow.
+        // block's own 3 × 3 window (`SIMILAR`), which keeps most of a lit
+        // subject beside deep shadow out of a dark block's window.
         let level: Vec<f64> = if radius > 1 {
             (0..by_n * bx_n)
                 .into_par_iter()
