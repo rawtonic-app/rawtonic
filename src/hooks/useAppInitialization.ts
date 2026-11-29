@@ -355,10 +355,13 @@ export const useAppInitialization = ({
   useEffect(() => {
     if (isInitialMount.current || !appSettings) return;
     if (JSON.stringify(appSettings.filterCriteria) === JSON.stringify(filterCriteria)) return;
+    // Sends the filters as they are when it runs (a click taken back within
+    // the pause saves nothing).
     deferSettingsSave(() => {
       const { appSettings: current, handleSettingsChange } = useSettingsStore.getState();
-      if (current && JSON.stringify(current.filterCriteria) !== JSON.stringify(filterCriteria))
-        void handleSettingsChange({ ...current, filterCriteria });
+      const live = useLibraryStore.getState().filterCriteria;
+      if (current && JSON.stringify(current.filterCriteria) !== JSON.stringify(live))
+        void handleSettingsChange({ ...current, filterCriteria: live });
     }, FILTER_SAVE_DELAY_MS);
   }, [filterCriteria, appSettings]);
 

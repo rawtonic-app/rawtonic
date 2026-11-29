@@ -258,3 +258,21 @@ it('asks which photographs the catalog holds when the metadata browser shows, so
   expect(useLibraryStore.getState().catalogMatches?.size).toBe(1);
   useMetadataBrowserStore.setState({ open: false });
 });
+
+it('asks once for a folder opened with a filter active, after its list loaded', async () => {
+  useLibraryStore.setState({
+    filterCriteria: { colors: [], rating: 0, rawStatus: RawStatus.All, metadata: { camera: ['X-T4'] } }
+  });
+  renderHook(() => useCatalogSearch());
+  await settle();
+  mockInvoke.mockClear();
+  // Another folder: its list loads, then arrives.
+  act(() => useLibraryStore.setState({ currentFolderPath: '/job/Selects', imageList: [], isViewLoading: true }));
+  await settle();
+  expect(mockInvoke).not.toHaveBeenCalled();
+  act(() => useLibraryStore.setState({ imageList: [], isViewLoading: false }));
+  await settle();
+  // Its search and its catalog photographs, once each.
+  expect(mockInvoke).toHaveBeenCalledTimes(2);
+  useLibraryStore.setState({ currentFolderPath: null });
+});

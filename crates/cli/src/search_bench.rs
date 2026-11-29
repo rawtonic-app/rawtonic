@@ -500,11 +500,14 @@ pub fn run(photos: u32, iterations: u32, keep: Option<&std::path::Path>) -> Resu
 
     // Roll back only after query measurements: schema 16 has no source
     // types, so rolling back earlier would erase the seeded provenance
-    // and time a source-type search that matches nothing.
+    // and time a source-type search that matches nothing. Not for a kept
+    // library: the rollback drops its source types and marks its capture
+    // facts unread (migrations 22 and 24), which the app would then read
+    // from the tiny files as photographs without EXIF.
     drop(lib);
-    // A library made before AI facts were indexed (schema 16), opened: its
-    // versions are indexed from their recipes, once.
-    let index_old = {
+    if keep.is_none() {
+        // A library made before AI facts were indexed (schema 16), opened:
+        // its versions are indexed from their recipes, once.
         let db =
             rusqlite::Connection::open(directory.join(rawtonic_catalog::layout::SESSION_DATABASE))?;
         db.execute_batch(
@@ -516,19 +519,11 @@ pub fn run(photos: u32, iterations: u32, keep: Option<&std::path::Path>) -> Resu
         drop(db);
         let now = Instant::now();
         drop(Library::open(&directory)?);
-        now.elapsed().as_secs_f64() * 1000.0
-    };
-    results.insert(
-        "index_ai_facts_of_schema_16_library".into(),
-        json!((index_old * 100.0).round() / 100.0),
-    );
-    // A kept library is opened in the app. The upgrade from schema 16 just
-    // timed marks the capture facts unread again (migrations 22 and 24), so
-    // the app's background pass would read the tiny files as photographs
-    // without EXIF and drop the facts set here: they count as read.
-    if keep.is_some() {
-        rusqlite::Connection::open(directory.join(rawtonic_catalog::layout::SESSION_DATABASE))?
-            .execute("UPDATE assets SET facts_read=1", [])?;
+        let index_old = now.elapsed().as_secs_f64() * 1000.0;
+        results.insert(
+            "index_ai_facts_of_schema_16_library".into(),
+            json!((index_old * 100.0).round() / 100.0),
+        );
     }
 
     crate::print(json!({

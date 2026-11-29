@@ -76,7 +76,7 @@ export function useCatalogSearch() {
   const folder = useLibraryStore((s) => s.currentFolderPath);
   const album = useLibraryStore((s) => s.activeAlbumId);
   // Once the shown folder's list has loaded (asked while it loads, it would
-  // be asked again for the loaded list).
+  // be asked again for the loaded list); the search below waits for it too.
   const loading = useLibraryStore((s) => s.isViewLoading);
   useEffect(() => {
     if (directory && browserOpen && !loading) heldIn(directory, imageList, known).catch(() => undefined);
@@ -92,6 +92,8 @@ export function useCatalogSearch() {
       setLibrary({ catalogMatches: null, catalogKnown: null });
       return;
     }
+    // A folder loading lists nothing yet: asked once its list is there.
+    if (loading) return;
     const { listed } = listing();
     const search = (asked: Rule) => searchLibrary(directory, asked, listed);
     let cancelled = false;
@@ -140,7 +142,7 @@ export function useCatalogSearch() {
       clearTimeout(timer);
       stop();
     };
-  }, [directory, text, selection, eyes, suggestion, imageList]);
+  }, [directory, text, selection, eyes, suggestion, imageList, loading]);
 }
 
 /** The shown folder's or album's rule (photographs a listing shows that
