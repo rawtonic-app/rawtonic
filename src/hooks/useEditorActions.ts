@@ -936,15 +936,16 @@ async function showWrittenRecipes(written: string[], shown?: RecipeShown) {
     const meta = await invoke<ImageMetadata>(Invokes.LoadMetadata, { path });
     // As loading makes it (a never-edited one: its defaults, useImageLoader).
     const saved = meta.adjustments ?? null;
-    // The open photo's camera data serve only a recipe that reads them for
-    // the same frame at the same camera versions (`cameraLensRequest`).
+    // The open photo's camera data serve only when they were read (its saved
+    // recipe was never edited: useImageLoader) for the same frame at the same
+    // camera versions (`cameraLensRequest`).
     const sameCameraVersions = (other: unknown) => {
       const [a, b] = [cameraLensRequest(path, other, openedRecipe?.cameraFrame), cameraLensRequest(path, saved)];
       return a.frame === b.frame && a.caVersion === b.caVersion && a.geometryVersion === b.geometryVersion;
     };
     const camera =
       isRaw && neverEdited(saved)
-        ? openedRecipe?.path === path && sameCameraVersions(openedRecipe.saved)
+        ? openedRecipe?.path === path && neverEdited(openedRecipe.saved) && sameCameraVersions(openedRecipe.saved)
           ? openedRecipe.camera
           : await invoke<CameraLens>(Invokes.GetCameraLensProfile, cameraLensRequest(path, saved)).catch(() => null)
         : null;
