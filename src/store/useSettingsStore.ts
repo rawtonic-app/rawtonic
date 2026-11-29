@@ -9,6 +9,9 @@ import { relaunchAfterPhotoSaves } from '../utils/quit';
 
 interface SettingsState {
   appSettings: AppSettings | null;
+  /** Counts the settings saves the backend has written: what it reads
+   * changed (a later save also writes what an earlier failed one held). */
+  settingsWrites: number;
   supportedTypes: SupportedTypes | null;
   osPlatform: string;
 
@@ -46,6 +49,7 @@ export function saveSettings(settings: AppSettings): Promise<void> {
   const settled = save.then(
     () => {
       unsaved = null;
+      useSettingsStore.setState((state) => ({ settingsWrites: state.settingsWrites + 1 }));
     },
     () => {
       unsaved = settings;
@@ -58,7 +62,45 @@ export function saveSettings(settings: AppSettings): Promise<void> {
   return save;
 }
 
+/** Resolves once every queued settings save has settled (at once when none
+ * is under way): what the backend reads from then on is the newest settings. */
+export async function settingsSavesSettled(): Promise<void> {
+  while (inFlight) await inFlight;
+}
+
+/** A settings change held back for a pause (`deferSettingsSave`): sent at
+ * the latest when quitting or relaunching drains the saves. */
+let deferred: { timer: ReturnType<typeof setTimeout>; send: () => void } | null = null;
+
+/**
+ * Sends `send` (a settings change) once `delayMs` pass without another
+ * deferred change, which replaces it; quitting and relaunching send it at
+ * once. For changes made in quick succession (filter clicks) whose save
+ * should not compete with what the click shows.
+ */
+export function deferSettingsSave(send: () => void, delayMs: number) {
+  if (deferred) clearTimeout(deferred.timer);
+  const mine = {
+    send,
+    timer: setTimeout(() => {
+      if (deferred === mine) deferred = null;
+      send();
+    }, delayMs)
+  };
+  deferred = mine;
+}
+
+/** Sends a held-back settings change now. */
+function sendDeferredSave() {
+  const held = deferred;
+  if (!held) return;
+  deferred = null;
+  clearTimeout(held.timer);
+  held.send();
+}
+
 async function drainSettingsSaves(): Promise<string[]> {
+  sendDeferredSave();
   while (inFlight) await inFlight;
   // The last save failed: write its snapshot once more.
   if (unsaved) await saveSettings(unsaved).catch(() => undefined);
@@ -126,6 +168,7 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
     await saving;
   },
   appSettings: null,
+  settingsWrites: 0,
   supportedTypes: null,
   osPlatform: '',
 

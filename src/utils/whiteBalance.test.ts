@@ -54,7 +54,15 @@ it('samples the native preview input before adjustments instead of the embedded 
 
 it('sets a RAW to the Kelvin and tint that neutralise the sample and clears the relative sliders', async () => {
   native([0.18, 0.2, 0.25], { temperature: 6150, tint: 7 });
-  useEditorStore.setState({ adjustments: { ...INITIAL_ADJUSTMENTS, temperature: 40, tint: -20, renderVersion: 23 } });
+  useEditorStore.setState({
+    adjustments: {
+      ...INITIAL_ADJUSTMENTS,
+      temperature: 40,
+      tint: -20,
+      renderVersion: 24,
+      cameraProfile: 'profiles/Studio.dcp'
+    }
+  });
   expect(await whiteBalanceForCurrentPreview(request())).toEqual({
     whiteBalance: 'custom',
     wbTemperature: 6150,
@@ -62,12 +70,12 @@ it('sets a RAW to the Kelvin and tint that neutralise the sample and clears the 
     temperature: 0,
     tint: 0
   });
-  // The recipe's renderVersion decides how Kelvin is solved, so the pick
-  // renders the patch neutral under it.
+  // The recipe's renderVersion and camera profile decide how Kelvin is
+  // solved, so the pick renders the patch neutral under it.
   expect(invoke).toHaveBeenCalledWith(Invokes.WhiteBalanceFromSample, {
     imagePath: '/first.raf',
     rgb: [0.18, 0.2, 0.25],
-    renderVersion: 23
+    recipe: { renderVersion: 24, cameraProfile: 'profiles/Studio.dcp', toneMapper: 'standard' }
   });
 });
 
@@ -78,7 +86,7 @@ it('asks for the solve of recipes without a renderVersion as version 1', async (
   expect(invoke).toHaveBeenCalledWith(Invokes.WhiteBalanceFromSample, {
     imagePath: '/first.raf',
     rgb: [0.18, 0.2, 0.25],
-    renderVersion: null
+    recipe: { renderVersion: null, cameraProfile: null, toneMapper: 'standard' }
   });
 });
 
@@ -202,12 +210,19 @@ describe('Auto white balance', () => {
     vi.mocked(invoke).mockImplementation(async (command: string) =>
       command === Invokes.AutoWhiteBalance ? { temperature: 5400, tint: 12 } : null
     );
-    expect(await autoWhiteBalance({ ...photo(), isRaw: true })).toEqual({
+    expect(
+      await autoWhiteBalance({ ...photo(), isRaw: true }, { renderVersion: 24, cameraProfile: 'profiles/Studio.dcp' })
+    ).toEqual({
       whiteBalance: 'auto',
       wbTemperature: 5400,
       wbTint: 12,
       temperature: 0,
       tint: 0
+    });
+    // Auto's Kelvin is in the matrices that solve the recipe's balance.
+    expect(invoke).toHaveBeenCalledWith(Invokes.AutoWhiteBalance, {
+      path: photo().path,
+      recipe: { renderVersion: 24, cameraProfile: 'profiles/Studio.dcp', toneMapper: null }
     });
     expect(invoke).not.toHaveBeenCalledWith(Invokes.SamplePreviewGreyWorld, expect.anything());
   });

@@ -69,6 +69,24 @@ function sampleRenderedImage(url: string, x: number, y: number): Promise<Rgb | n
 /** The recipe's white balance responses (`temperatureVersion`, `tintVersion`). */
 export type WhiteBalanceVersions = Pick<Partial<Adjustments>, 'temperatureVersion' | 'tintVersion'>;
 
+/** What of a recipe decides how its Kelvin balance is solved (crates/engine
+ * `camera_profile::KelvinRecipe`): its `renderVersion` (23: limited at very
+ * warm magenta settings; 24: with the camera profile's own matrices) and the
+ * camera profile and tone mapper that say whether a profile renders it. */
+export type KelvinRecipe = { renderVersion: number | null; cameraProfile: string | null; toneMapper: string | null };
+
+export function kelvinRecipe(adjustments: {
+  renderVersion?: number;
+  cameraProfile?: string;
+  toneMapper?: string;
+}): KelvinRecipe {
+  return {
+    renderVersion: adjustments.renderVersion ?? null,
+    cameraProfile: adjustments.cameraProfile ?? null,
+    toneMapper: adjustments.toneMapper ?? null
+  };
+}
+
 const clamp100 = (value: number) => Math.max(-100, Math.min(100, value));
 
 /** Temperature and Tint that make linear `rgb` neutral under the shader's
@@ -113,11 +131,12 @@ export function neutralSliders(rgb: Rgb, versions: WhiteBalanceVersions = {}) {
  * `null` while the photo's preview is not ready. */
 export async function autoWhiteBalance(
   image: SelectedImage,
-  versions: WhiteBalanceVersions = {}
+  versions: WhiteBalanceVersions & Parameters<typeof kelvinRecipe>[0] = {}
 ): Promise<Partial<Adjustments> | null> {
   if (image.isRaw) {
     const kelvin = await invoke<{ temperature: number; tint: number } | null>(Invokes.AutoWhiteBalance, {
-      path: image.path
+      path: image.path,
+      recipe: kelvinRecipe(versions)
     });
     if (kelvin) {
       return { whiteBalance: 'auto', wbTemperature: kelvin.temperature, wbTint: kelvin.tint, temperature: 0, tint: 0 };
@@ -160,12 +179,12 @@ export async function whiteBalanceForCurrentPreview(request: PreviewSample): Pro
     // RAWs: the white balance in Kelvin and tint, from the camera's own
     // calibration (Lightroom's eyedropper); the relative sliders go to zero.
     if (request.image.isRaw) {
-      // The recipe's renderVersion says how it solves Kelvin (23: limited at
-      // very warm magenta settings), so the pick renders the patch neutral.
+      // The recipe says how it solves Kelvin (`kelvinRecipe`), so the pick
+      // renders the patch neutral.
       const kelvin = await invoke<{ temperature: number; tint: number } | null>(Invokes.WhiteBalanceFromSample, {
         imagePath: request.image.path,
         rgb: linear,
-        renderVersion: request.adjustments.renderVersion ?? null
+        recipe: kelvinRecipe(request.adjustments)
       }).catch(() => null);
       if (!stillCurrent()) return null;
       if (kelvin && Number.isFinite(kelvin.temperature) && Number.isFinite(kelvin.tint)) {

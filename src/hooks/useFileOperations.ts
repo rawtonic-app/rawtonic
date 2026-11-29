@@ -274,6 +274,22 @@ export interface KeptCopies {
 
 const fileName = (path: string) => path.split(/[\\/]/).pop() ?? path;
 
+/** The two photos of the refusal `rawtonic_fileops::refuse_shared_photos`
+ * gives for a photo that shares its file (a hard link) with another photo of
+ * the library: `<path> shares its file with <path>; nothing was trashed`. */
+export function sharedFileRefusal(err: unknown): { name: string; other: string } | null {
+  const match = /(?:^|: )(.+) shares its file with (.+); nothing was trashed$/s.exec(errorMessage(err));
+  if (!match) return null;
+  // The shortest tails of the two paths that differ (folders tell apart
+  // links of one name).
+  const [one, two] = [match[1], match[2]].map((path) => path.split(/[\\/]/).filter(Boolean));
+  let depth = 1;
+  while (depth < Math.min(one.length, two.length) && one.slice(-depth).join('/') === two.slice(-depth).join('/'))
+    depth++;
+  const named = (parts: string[]) => parts.slice(-depth).join('/');
+  return { name: named(one), other: named(two) };
+}
+
 /** A toast naming the copies a move left, each with Show in Finder and
  * Move to Trash (only for these very copies: the backend refuses any other
  * file; not undoable: it is taken back by dragging it out of the Trash). `onTrashed` runs
@@ -362,6 +378,7 @@ type FileOperationText =
   | 'copyFilesFailed'
   | 'createFolderFailed'
   | 'deleteFailed'
+  | 'deleteSharedFile'
   | 'keptCopyIncomplete'
   | 'keptCopyTrashed'
   | 'keptCopyTrashFailed'
@@ -621,7 +638,8 @@ export function useFileOperations(
         }
       } catch (err) {
         console.error('Failed to delete files:', err);
-        notify.error(ops('deleteFailed', { error: String(err) }));
+        const shared = sharedFileRefusal(err);
+        notify.error(shared ? ops('deleteSharedFile', shared) : ops('deleteFailed', { error: String(err) }));
       }
     },
     [refreshImageList, refreshAllFolderTrees, handleBackToLibrary, sortedImageList, handleImageSelect]

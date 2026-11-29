@@ -46,6 +46,9 @@ fn pipeline_compilation_probe() {
             && (f & ANCHOR_V23_FEATURE == 0
                 || f & SHADOWS_V20_FEATURE != 0
                 || f & HIGHLIGHTS_V14_FEATURE != 0)
+            && (f & HIGHLIGHTS_V24_FEATURE == 0
+                || f & (HIGHLIGHTS_V14_FEATURE | ANCHOR_V23_FEATURE)
+                    == HIGHLIGHTS_V14_FEATURE | ANCHOR_V23_FEATURE)
     }) {
         let start = Instant::now();
         create_preview_pipeline(

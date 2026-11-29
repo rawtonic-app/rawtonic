@@ -4418,7 +4418,7 @@ struct FlareParams {
     _pad: [u32; 2],
 }
 
-const PREVIEW_PIPELINE_COUNT: usize = 1 << 31;
+const PREVIEW_PIPELINE_COUNT: usize = 1 << 35;
 /// The measured noise level above which the luminance noise reduction's
 /// edge-preserving pass fades in (shader.wgsl `LUMA_NR_EDGE_NOISE.x`).
 /// Exports of quieter photos, and of recipes without luminance noise
@@ -4442,7 +4442,10 @@ const LUMA_NR_EDGE_NOISE_START: f32 = 0.005;
 /// version 20 134217728, lowered Whites' offset cap of tone version 22
 /// 268435456, raised Shadows' and lowered Highlights' pixel anchor of tone
 /// version 23 536870912, the base colour table of render version 22
-/// 1073741824.
+/// 1073741824, lowered Highlights' edge fall-back of tone version 24
+/// 2147483648, the exact luminance base of colour noise version 12
+/// 4294967296, the path to white of render version 25 8589934592, Vibrance
+/// of vibrance version 3 17179869184.
 const ALL_PREVIEW_FEATURES: usize = PREVIEW_PIPELINE_COUNT - 1;
 /// Contrast, Shadows, Whites or Blacks on the photo or a layer. With the
 /// relight bit, the costliest code for a cold NVIDIA driver cache to compile:
@@ -4495,6 +4498,13 @@ const HIGHLIGHTS_V14_FEATURE: usize = 32768;
 /// changed older recipes' exports by up to two 16-bit steps in a few pixels
 /// (170 of 280 preservation exports on the Mac mini).
 const VIBRANCE_V2_FEATURE: usize = 65536;
+/// Vibrance of vibrance version 3 (`VIBRANCE_V3`, shader
+/// `apply_creative_color_v3`), compiled only for recipes that use it, beside
+/// `VIBRANCE_V2_FEATURE`: with its code present but idle, Metal compiled
+/// version 2 differently and moved saved version-2 edits' exports by up to
+/// four 16-bit steps in 0.03–0.35 % of their pixels (VIB1, 8 photos × 5
+/// raised settings).
+const VIBRANCE_V3_FEATURE: usize = 1 << 34;
 /// Lowered Blacks of tone version 16 (`BLACKS_V16`, shader
 /// `blacks_v16_black_point`), compiled only for recipes that use it for the
 /// same reason.
@@ -4569,15 +4579,34 @@ const ANCHOR_V23_FEATURE: usize = 536870912;
 /// (`BASE_COLOUR`, shader `apply_base_colour`), compiled only for recipes
 /// that use it, so older recipes' pipelines keep the code they had.
 const BASE_COLOUR_FEATURE: usize = 1073741824;
+/// Lowered Highlights' fall-back to its per-pixel response beside strong
+/// edges of tone version 24 (`HIGHLIGHTS_V24`, shader
+/// `apply_highlights_adjustment_v14`), compiled only for recipes of that
+/// version that lower Highlights, so older recipes' pipelines keep the code
+/// they had.
+const HIGHLIGHTS_V24_FEATURE: usize = 2147483648;
+/// The exact luminance base of colour noise version 12 (`COLOR_NR_V12`,
+/// shader `nr_base_for_luma`), compiled only for recipes that use it, so
+/// older recipes' pipelines keep the code they had: even with the new code
+/// after the old result, Metal compiled the general pipeline of a version
+/// 11 recipe differently (1 code in 4–47 pixels of two preservation
+/// exports, BLUE1).
+const COLOR_NR_V12_FEATURE: usize = 4294967296;
+/// The neutral RAW look's path to white of render version 25
+/// (`PATH_TO_WHITE`, shader `path_to_white`), compiled only for recipes
+/// that use it, so older recipes' pipelines keep the code they had.
+const PATH_TO_WHITE_FEATURE: usize = 8589934592;
 
 /// Slots per page of a [`VariantTable`]: features that differ only in the
 /// low bits (detail, noise reduction, tone, relight, sharpening responses)
 /// share a page. 2^15 pages, as at 2^24 variants with 2^9 slots: the page
 /// array stays the size it was when the effects got a bit each (G76/WCC8)
 /// and when tone version 20's raised Shadows (2^13 slots), version 22's
-/// lowered Whites (2^14), version 23's pixel anchor (2^15) and render
-/// version 22's base colour (2^16) got one.
-const VARIANT_PAGE_BITS: u32 = 16;
+/// lowered Whites (2^14), version 23's pixel anchor (2^15), render
+/// version 22's base colour (2^16), version 24's lowered Highlights
+/// (2^17), colour noise version 12 (2^18), render version 25's path
+/// to white (2^19) and vibrance version 3 (2^20) got one.
+const VARIANT_PAGE_BITS: u32 = 20;
 const VARIANT_PAGE_SLOTS: usize = 1 << VARIANT_PAGE_BITS;
 const VARIANT_PAGES: usize = PREVIEW_PIPELINE_COUNT / VARIANT_PAGE_SLOTS;
 
@@ -4639,7 +4668,12 @@ fn variant_table<T>() -> VariantTable<T> {
 }
 /// A RAW with the default detail settings (Sharpening 40, Color 25) and the
 /// newest sharpening response.
-const RAW_DEFAULT_PREVIEW_FEATURES: usize = 1 | 16 | SHARPEN_V8_FEATURE | BASE_COLOUR_FEATURE;
+const RAW_DEFAULT_PREVIEW_FEATURES: usize = 1
+    | 16
+    | SHARPEN_V8_FEATURE
+    | BASE_COLOUR_FEATURE
+    | COLOR_NR_V12_FEATURE
+    | PATH_TO_WHITE_FEATURE;
 
 /// The display variants compiled after the RAW default one at start: edited
 /// RAWs, other photos often without any detail feature, and the all-enabled
@@ -4847,12 +4881,12 @@ pub struct GpuProcessor {
     /// Compiled off the render worker on first use; `None` if it failed.
     /// By `detail_pipeline_slot` (`SHARPEN_V7`, `SHARPEN_V8`, and for the
     /// sharpening's mask view `SHARPEN_VIEW`).
-    detail_pipeline: [Arc<std::sync::OnceLock<Option<wgpu::ComputePipeline>>>; 5],
-    detail_compilation: [std::sync::OnceLock<()>; 5],
+    detail_pipeline: [Arc<std::sync::OnceLock<Option<wgpu::ComputePipeline>>>; DETAIL_SLOTS],
+    detail_compilation: [std::sync::OnceLock<()>; DETAIL_SLOTS],
     /// The detail-cache passes a frame has asked for or will read
     /// (`detail_pipelines_after_start` compiles them first, as compiles a
     /// frame waits for).
-    detail_wanted: [Arc<Wanted>; 5],
+    detail_wanted: [Arc<Wanted>; DETAIL_SLOTS],
     preview_pipelines: Arc<VariantTable<std::sync::OnceLock<wgpu::ComputePipeline>>>,
     preview_compilation: Arc<VariantTable<std::sync::OnceLock<()>>>,
     /// Display variants that failed validation (never set in `preview_pipelines`).
@@ -5805,11 +5839,11 @@ enum LargeBlur {
 /// scale of the sharpening radius, the chromatic aberration correction and
 /// the photo's base tone curve.
 #[derive(Clone, Copy, PartialEq, Eq)]
-struct DetailKey([u32; 102]);
+struct DetailKey([u32; 103]);
 
 impl DetailKey {
     fn of(global: &crate::image_processing::GlobalAdjustments) -> Self {
-        let mut key = [0u32; 102];
+        let mut key = [0u32; 103];
         // The mask view's cache holds the Masking factor, not colours.
         key[101] = u32::from(global.show_clipping == SHARPEN_VIEW_MASK);
         // Masking of sharpening response 7 reads the photo's base tone curve
@@ -5871,6 +5905,9 @@ impl DetailKey {
             // The isolated-speck step (`lumaNoiseVersion`).
             global.luma_speck.to_bits(),
         ]);
+        // The luminance noise reduction's own noise level
+        // (`lumaNoiseVersion` 3).
+        key[102] = global.luma_nr_noise.to_bits();
         Self(key)
     }
 
@@ -5970,6 +6007,18 @@ fn vibrance_v2(adjustments: &AllAdjustments) -> bool {
                 .any(|m| m.vibrance != 0.0))
 }
 
+/// The Vibrance code the recipe needs, as the index of
+/// `GpuProcessor::range2_pipelines`' Vibrance dimension: 0 (none), 1
+/// (version 2, `VIBRANCE_V2`) or 2 (version 3, `VIBRANCE_V3` too).
+fn vibrance_level(adjustments: &AllAdjustments) -> usize {
+    if !vibrance_v2(adjustments) {
+        return 0;
+    }
+    1 + usize::from(
+        VibranceVersion::from_uniform(adjustments.global.vibrance_version).gamut_limited(),
+    )
+}
+
 /// Whether the recipe lowers Blacks with tone version 16's response, on the
 /// photo or a layer (`BLACKS_V16`).
 fn blacks_v16(adjustments: &AllAdjustments) -> bool {
@@ -6014,6 +6063,14 @@ fn anchor_v23(adjustments: &AllAdjustments) -> bool {
         && (shadows_v20(adjustments) || highlights_v14(adjustments))
 }
 
+/// Whether the recipe lowers Highlights with tone version 24's fall-back
+/// to the per-pixel response beside strong edges, on the photo or a layer
+/// (`HIGHLIGHTS_V24`). Only under the Camera Raw look, as version 14.
+fn highlights_v24(adjustments: &AllAdjustments) -> bool {
+    ToneVersion::from_uniform(adjustments.global.tone_version).highlights_edge_fallback()
+        && highlights_v14(adjustments)
+}
+
 /// Whether the photo renders with the base colour table of render version
 /// 22 (`BASE_COLOUR`): a RAW in the neutral look (shader
 /// `base_colour_active`; engine base_colour.rs).
@@ -6023,6 +6080,28 @@ fn base_colour(adjustments: &AllAdjustments) -> bool {
         && adjustments.global.tonemapper_mode >= 2
         && flags[1] > 0.5
         && (flags[3] - 2.0).abs() < 0.5
+}
+
+/// Whether the photo's colour noise reduction (photo or a layer) runs with
+/// version 12's exact luminance base (`COLOR_NR_V12`): the multi-scale
+/// filter's selector (version − 1, `ColorNoiseVersion::uniform`) is 11 or
+/// more.
+fn color_nr_v12(adjustments: &AllAdjustments) -> bool {
+    let g = &adjustments.global;
+    g.color_noise[0] > 10.5
+        && (g.color_noise_reduction != 0.0
+            || adjustments
+                .mask_adjustments
+                .iter()
+                .take(adjustments.mask_count as usize)
+                .any(|m| m.color_noise_reduction != 0.0))
+}
+
+/// Whether the photo renders with the path to white of render version 25
+/// (`PATH_TO_WHITE`): the base colour's photos with its flag (shader
+/// `path_to_white_active`; engine path_to_white.rs).
+fn path_to_white(adjustments: &AllAdjustments) -> bool {
+    base_colour(adjustments) && adjustments.global.profile_curve[15][1] > 1.5
 }
 
 /// Display levels (EV) of tone version 23's anchors, by slot (shader.wgsl
@@ -6112,9 +6191,13 @@ fn dehaze_v3(adjustments: &AllAdjustments) -> bool {
 /// of version 14 (4), lowered Blacks of version 16 (8), raised Shadows'
 /// level of version 19 (16), raised Shadows' bounds of version 20 (32),
 /// lowered Whites' offset cap of version 22 (64), raised Shadows' and
-/// lowered Highlights' pixel anchor of version 23 (128), and the base
-/// colour table of render version 22 (256: part of the base look's tone
-/// stage).
+/// lowered Highlights' pixel anchor of version 23 (128), the base colour
+/// table of render version 22 (256: part of the base look's tone stage),
+/// lowered Highlights' edge fall-back of version 24 (512) and colour noise
+/// version 12's exact luminance base (1024: kept here so the general path
+/// of such recipes takes a feature pipeline with it, as the base colour
+/// does), and the path to white of render version 25 (2048: the base
+/// look's tone curve).
 fn tone_level(adjustments: &AllAdjustments) -> usize {
     usize::from(whites_v12(adjustments))
         | (usize::from(shadows_v13(adjustments)) << 1)
@@ -6125,10 +6208,13 @@ fn tone_level(adjustments: &AllAdjustments) -> usize {
         | (usize::from(whites_v22(adjustments)) << 6)
         | (usize::from(anchor_v23(adjustments)) << 7)
         | (usize::from(base_colour(adjustments)) << 8)
+        | (usize::from(highlights_v24(adjustments)) << 9)
+        | (usize::from(color_nr_v12(adjustments)) << 10)
+        | (usize::from(path_to_white(adjustments)) << 11)
 }
 
 /// `tone_level`'s values (`Range2Pipelines`, `MIXER_FEATURE_SLOTS`).
-const TONE_LEVELS: usize = 512;
+const TONE_LEVELS: usize = 4096;
 
 /// Whether lowered Whites of tone version 10 reads the small blur's mean log
 /// luminance (shader.wgsl whites_v10_offset), on the photo or a layer.
@@ -6324,7 +6410,7 @@ fn edge_noise_reduction(adjustments: &AllAdjustments) -> bool {
             .iter()
             .take(adjustments.mask_count as usize)
             .any(|m| m.luma_noise_reduction != 0.0);
-    luma && g.noise_level > LUMA_NR_EDGE_NOISE_START
+    luma && g.luma_nr_level() > LUMA_NR_EDGE_NOISE_START
 }
 
 /// Bits: sharpening, highlights, curves, masks, noise reduction. An operation
@@ -6360,12 +6446,15 @@ fn preview_features(adjustments: &AllAdjustments) -> usize {
     let shadows_v13 = shadows_v13(adjustments);
     let highlights_v14 = highlights_v14(adjustments);
     let vibrance_v2 = vibrance_v2(adjustments);
+    let vibrance_v3 = vibrance_level(adjustments) == 2;
     let blacks_v16 = blacks_v16(adjustments);
     let shadows_v19 = shadows_v19(adjustments);
     let shadows_v20 = shadows_v20(adjustments);
     let whites_v22 = whites_v22(adjustments);
     let anchor_v23 = anchor_v23(adjustments);
     let base_colour = base_colour(adjustments);
+    let highlights_v24 = highlights_v24(adjustments);
+    let path_to_white = path_to_white(adjustments);
     let hsl_v2 = hsl_v2(adjustments);
     let presence_v3 = presence_v3(adjustments);
     let dehaze_v2 = dehaze_v2(adjustments);
@@ -6409,12 +6498,20 @@ fn preview_features(adjustments: &AllAdjustments) -> usize {
         | if shadows_v13 { SHADOWS_V13_FEATURE } else { 0 }
         | if highlights_v14 { HIGHLIGHTS_V14_FEATURE } else { 0 }
         | if vibrance_v2 { VIBRANCE_V2_FEATURE } else { 0 }
+        | if vibrance_v3 { VIBRANCE_V3_FEATURE } else { 0 }
         | if blacks_v16 { BLACKS_V16_FEATURE } else { 0 }
         | if shadows_v19 { SHADOWS_V19_FEATURE } else { 0 }
         | if shadows_v20 { SHADOWS_V20_FEATURE } else { 0 }
         | if whites_v22 { WHITES_V22_FEATURE } else { 0 }
         | if anchor_v23 { ANCHOR_V23_FEATURE } else { 0 }
         | if base_colour { BASE_COLOUR_FEATURE } else { 0 }
+        | if highlights_v24 { HIGHLIGHTS_V24_FEATURE } else { 0 }
+        | if color_nr_v12(adjustments) {
+            COLOR_NR_V12_FEATURE
+        } else {
+            0
+        }
+        | if path_to_white { PATH_TO_WHITE_FEATURE } else { 0 }
         | if hsl_v2 { HSL_V2_FEATURE } else { 0 }
         | if presence_v3 { PRESENCE_V3_FEATURE } else { 0 }
         | if dehaze_v2 { DEHAZE_V2_FEATURE } else { 0 }
@@ -6501,9 +6598,31 @@ fn sharpen_v8(adjustments: &AllAdjustments) -> bool {
 /// keeps the two caches apart), with response 8's code for its recipes.
 fn detail_slot_of(adjustments: &AllAdjustments) -> usize {
     if adjustments.global.show_clipping == SHARPEN_VIEW_MASK {
-        3 + usize::from(sharpen_v8(adjustments))
+        3 + usize::from(sharpen_v8(adjustments)) + detail_v12_offset(adjustments)
     } else {
-        sharpen_level(adjustments)
+        detail_level(adjustments)
+    }
+}
+
+/// The detail pass's slot for a recipe's frames and exports
+/// (`GpuProcessor::detail_pipeline_slot`): its sharpening code
+/// (`sharpen_level`), with colour noise version 12's code in the slots from
+/// `DETAIL_V12_SLOT`.
+fn detail_level(adjustments: &AllAdjustments) -> usize {
+    sharpen_level(adjustments) + detail_v12_offset(adjustments)
+}
+
+/// The first detail-pass slot with colour noise version 12's code
+/// (`COLOR_NR_V12`): slots 0–4 without it, 5–9 the same with it.
+const DETAIL_V12_SLOT: usize = 5;
+/// The detail pass's slot count.
+const DETAIL_SLOTS: usize = 2 * DETAIL_V12_SLOT;
+
+fn detail_v12_offset(adjustments: &AllAdjustments) -> usize {
+    if color_nr_v12(adjustments) {
+        DETAIL_V12_SLOT
+    } else {
+        0
     }
 }
 
@@ -6594,8 +6713,12 @@ fn export_display_features(adjustments: &AllAdjustments) -> usize {
 
 /// The variant code of the detail stage alone (shader.wgsl `detail_stage`):
 /// noise reduction with its refinements, sharpening with responses 7 and 8.
-const DETAIL_FEATURES: usize =
-    1 | (1 << 4) | REFINED_NR_PREVIEW_FEATURE | SHARPEN_V7_FEATURE | SHARPEN_V8_FEATURE;
+const DETAIL_FEATURES: usize = 1
+    | (1 << 4)
+    | REFINED_NR_PREVIEW_FEATURE
+    | SHARPEN_V7_FEATURE
+    | SHARPEN_V8_FEATURE
+    | COLOR_NR_V12_FEATURE;
 
 /// Whether an export of `adjustments` computes its detail stage (noise
 /// reduction, sharpening) in the display's detail pass (`detail_main`, per
@@ -6685,11 +6808,17 @@ fn export_variant(
 /// `GpuProcessor::range2_pipelines`, one table per main output on the heap:
 /// inline, the tables of all outputs made `GpuProcessor` too large for a
 /// test thread's stack once the tone levels doubled to 32. The tone levels
-/// are a `Vec` of `TONE_LEVELS` entries (512 since render version 22: more
-/// than an array builds by default, and built on the heap).
+/// are a `Vec` of `TONE_LEVELS` entries (4096 since render version 25),
+/// each allocated on first use (`range2_tone_slots`): eagerly, every
+/// processor held 2,359,296 empty slots though a session uses a few.
 type Range2Pipelines = Vec<Range2OutputPipelines>;
-type Range2OutputPipelines =
-    [Vec<[[[[[std::sync::OnceLock<Option<wgpu::ComputePipeline>>; 2]; 2]; 2]; 4]; 3]>; 2];
+type Range2OutputPipelines = [Vec<std::sync::OnceLock<Box<Range2ToneSlots>>>; 3];
+type Range2ToneSlots = [[[[[std::sync::OnceLock<Option<wgpu::ComputePipeline>>; 2]; 2]; 2]; 4]; 3];
+
+/// The slots of one tone level, allocated on first use.
+fn range2_tone_slots(level: &std::sync::OnceLock<Box<Range2ToneSlots>>) -> &Range2ToneSlots {
+    level.get_or_init(Default::default)
+}
 
 /// `GpuProcessor::range2_pipelines` for colour mixer response 2 or 3 (`HSL_V2`)
 /// Clarity or Structure version 3 (`PRESENCE_V3`), lowered Dehaze of
@@ -6738,13 +6867,13 @@ impl std::ops::Index<usize> for MixerFeaturePipelines {
 
 /// The slots of `MixerFeaturePipelines`, one per index of `Range2Pipelines`.
 const MIXER_FEATURE_SLOTS: usize =
-    MAIN_OUTPUTS * 2 * TONE_LEVELS * 3 * 4 * 2 * 2 * 2 * 2 * 2 * 2 * 2;
+    MAIN_OUTPUTS * 3 * TONE_LEVELS * 3 * 4 * 2 * 2 * 2 * 2 * 2 * 2 * 2;
 
 /// The slot in `MixerFeaturePipelines` of a `Range2Pipelines` index.
 #[allow(clippy::too_many_arguments)]
 fn mixer_feature_slot(
     output: usize,
-    vibrance: bool,
+    vibrance: usize,
     tone: usize,
     sharpen: usize,
     level: usize,
@@ -6756,9 +6885,7 @@ fn mixer_feature_slot(
     dehaze: bool,
     dehaze3: bool,
 ) -> usize {
-    ((((((((((output * 2 + usize::from(vibrance)) * TONE_LEVELS + tone) * 3 + sharpen) * 4
-        + level)
-        * 2
+    ((((((((((output * 3 + vibrance) * TONE_LEVELS + tone) * 3 + sharpen) * 4 + level) * 2
         + usize::from(long))
         * 2
         + usize::from(profile))
@@ -7887,9 +8014,11 @@ fn compile_detail_pipeline(
     layout: &wgpu::PipelineLayout,
     slot: usize,
 ) -> Option<wgpu::ComputePipeline> {
-    let sharpen_v7 = slot == 1 || slot >= 3;
-    let sharpen_v8 = slot == 2 || slot == 4;
-    let mask_view = slot >= 3;
+    let v12 = slot >= DETAIL_V12_SLOT;
+    let code = slot % DETAIL_V12_SLOT;
+    let sharpen_v7 = code == 1 || code >= 3;
+    let sharpen_v8 = code == 2 || code == 4;
+    let mask_view = code >= 3;
     let created = create_compute_pipeline(
         device,
         &wgpu::ComputePipelineDescriptor {
@@ -7902,6 +8031,7 @@ fn compile_detail_pipeline(
                     ("SHARPEN_V7", if sharpen_v7 { 1.0 } else { 0.0 }),
                     ("SHARPEN_V8", if sharpen_v8 { 1.0 } else { 0.0 }),
                     ("SHARPEN_VIEW", if mask_view { 1.0 } else { 0.0 }),
+                    ("COLOR_NR_V12", if v12 { 1.0 } else { 0.0 }),
                 ],
                 ..Default::default()
             },
@@ -8278,6 +8408,7 @@ fn variant_constants(
         ("SHADOWS_V13", ((features >> 14) & 1) as f64),
         ("HIGHLIGHTS_V14", ((features >> 15) & 1) as f64),
         ("VIBRANCE_V2", ((features >> 16) & 1) as f64),
+        ("VIBRANCE_V3", ((features >> 34) & 1) as f64),
         ("BLACKS_V16", ((features >> 18) & 1) as f64),
         ("HSL_V2", ((features >> 17) & 1) as f64),
         ("PRESENCE_V3", ((features >> 19) & 1) as f64),
@@ -8295,6 +8426,9 @@ fn variant_constants(
         ("WHITES_V22", ((features >> 28) & 1) as f64),
         ("ANCHOR_V23", ((features >> 29) & 1) as f64),
         ("BASE_COLOUR", ((features >> 30) & 1) as f64),
+        ("HIGHLIGHTS_V24", ((features >> 31) & 1) as f64),
+        ("COLOR_NR_V12", ((features >> 32) & 1) as f64),
+        ("PATH_TO_WHITE", ((features >> 33) & 1) as f64),
     ];
     if deferred {
         constants.push(("DEFER_OUTPUT", 1.0));
@@ -10635,7 +10769,7 @@ impl GpuProcessor {
         // The measured RAW's first: a frame reads it from the first one on
         // (its noise is measured while it loads), and the window may end
         // before that frame asks for it (the RAW default variant settled).
-        self.detail_pipelines_after_start(&[sharpen_level(adjustments), 0], Arc::clone(&idle.0));
+        self.detail_pipelines_after_start(&[detail_level(adjustments), 0], Arc::clone(&idle.0));
     }
 
     /// What an idle compile needs (`idle_compiles`).
@@ -10899,7 +11033,7 @@ impl GpuProcessor {
             let slot = if hsl || presence || dehaze || dehaze3 {
                 &self.mixer_feature_pipelines[mixer_feature_slot(
                     0,
-                    vibrance_v2(adjustments),
+                    vibrance_level(adjustments),
                     tone_level(adjustments),
                     sharpen_level(adjustments),
                     relight_range_level(adjustments),
@@ -10912,10 +11046,10 @@ impl GpuProcessor {
                     dehaze3,
                 )]
             } else {
-                &self.range2_pipelines[0][usize::from(vibrance_v2(adjustments))]
-                    [tone_level(adjustments)][sharpen_level(adjustments)]
-                    [relight_range_level(adjustments)][usize::from(long)][usize::from(profile)]
-                    [usize::from(edge)]
+                &range2_tone_slots(
+                    &self.range2_pipelines[0][vibrance_level(adjustments)][tone_level(adjustments)],
+                )[sharpen_level(adjustments)][relight_range_level(adjustments)][usize::from(long)]
+                    [usize::from(profile)][usize::from(edge)]
             };
             return match slot.get() {
                 Some(Some(pipeline)) => Some(Ok(pipeline)),
@@ -11105,7 +11239,8 @@ impl GpuProcessor {
     }
 
     /// Slot 0 plain, 1 with response 7's Masking, 2 with response 8, 3 the
-    /// mask view (response 7's code), 4 the mask view with response 8's.
+    /// mask view (response 7's code), 4 the mask view with response 8's;
+    /// 5–9 the same with colour noise version 12's code (`DETAIL_V12_SLOT`).
     fn detail_pipeline_slot(&self, slot: usize) -> Option<&wgpu::ComputePipeline> {
         if self.detail_pipeline[slot].get().is_none() {
             self.detail_wanted[slot].set();
@@ -11199,7 +11334,7 @@ impl GpuProcessor {
         if !export_detail_pass(adjustments) {
             return None;
         }
-        let slot = sharpen_level(adjustments);
+        let slot = detail_level(adjustments);
         self.detail_pipeline[slot]
             .get_or_init(|| {
                 compile_detail_pipeline(
@@ -11672,7 +11807,7 @@ impl GpuProcessor {
         let level = relight_range_level(adjustments);
         let sharpen = sharpen_level(adjustments);
         let tone = tone_level(adjustments);
-        let vibrance = vibrance_v2(adjustments);
+        let vibrance = vibrance_level(adjustments);
         let hsl = hsl_v2(adjustments);
         let presence = presence_v3(adjustments);
         let dehaze = dehaze_v2(adjustments);
@@ -11694,8 +11829,8 @@ impl GpuProcessor {
                 dehaze3,
             )]
         } else {
-            &self.range2_pipelines[output.index()][usize::from(vibrance)][tone][sharpen][level]
-                [usize::from(long)][usize::from(profile)][usize::from(edge)]
+            &range2_tone_slots(&self.range2_pipelines[output.index()][vibrance][tone])[sharpen]
+                [level][usize::from(long)][usize::from(profile)][usize::from(edge)]
         };
         match slot
             .get_or_init(|| {
@@ -11714,13 +11849,17 @@ impl GpuProcessor {
                         ("WHITES_V12", on(tone & 1 != 0)),
                         ("SHADOWS_V13", on(tone & 2 != 0)),
                         ("HIGHLIGHTS_V14", on(tone & 4 != 0)),
-                        ("VIBRANCE_V2", on(vibrance)),
+                        ("VIBRANCE_V2", on(vibrance >= 1)),
+                        ("VIBRANCE_V3", on(vibrance == 2)),
                         ("BLACKS_V16", on(tone & 8 != 0)),
                         ("SHADOWS_V19", on(tone & 16 != 0)),
                         ("SHADOWS_V20", on(tone & 32 != 0)),
                         ("WHITES_V22", on(tone & 64 != 0)),
                         ("ANCHOR_V23", on(tone & 128 != 0)),
                         ("BASE_COLOUR", on(tone & 256 != 0)),
+                        ("HIGHLIGHTS_V24", on(tone & 512 != 0)),
+                        ("COLOR_NR_V12", on(tone & 1024 != 0)),
+                        ("PATH_TO_WHITE", on(tone & 2048 != 0)),
                         ("HSL_V2", on(hsl)),
                         ("PRESENCE_V3", on(presence)),
                         ("DEHAZE_V2", on(dehaze)),
@@ -16640,7 +16779,17 @@ mod hlsl_tests {
         ];
         let mut failures = Vec::new();
         for (name, shader) in &shaders {
-            for features in [4113usize, 1030746175, 1073741823, 0, 1, 0x3fff_ffff] {
+            for features in [
+                4113usize,
+                1030746175,
+                1073741823,
+                0,
+                1,
+                0x3fff_ffff,
+                0xffff_ffff,
+                0x1_ffff_ffff,
+                0x3_ffff_ffff,
+            ] {
                 let constants = [
                     &variant_constants(features, true, true, false, false)[..],
                     &display_effect_constants(features)[..],
