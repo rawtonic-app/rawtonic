@@ -344,7 +344,7 @@
     "shadowSplit": 25,
     "shadows": 0
    },
-   "renderVersion": 25,
+   "renderVersion": 26,
    "rotation": 0,
    "saturation": 0,
    "sectionVisibility": {
@@ -1130,7 +1130,7 @@
     "shadowSplit": 25,
     "shadows": 0
    },
-   "renderVersion": 25,
+   "renderVersion": 26,
    "rotation": 0,
    "saturation": 0,
    "sectionVisibility": {
@@ -2311,7 +2311,7 @@
     "shadowSplit": 25,
     "shadows": 0
    },
-   "renderVersion": 25,
+   "renderVersion": 26,
    "rotation": 0,
    "saturation": 0,
    "sectionVisibility": {
@@ -3365,7 +3365,7 @@
     "shadowSplit": 25,
     "shadows": 0
    },
-   "renderVersion": 25,
+   "renderVersion": 26,
    "rotation": 0,
    "saturation": 0,
    "sectionVisibility": {
@@ -3926,7 +3926,7 @@
     "height": 3000,
     "width": 4000
    },
-   "fringeVersion": 6,
+   "fringeVersion": 7,
    "glowAmount": 0,
    "grainAmount": 0,
    "grainRoughness": 50,
@@ -4154,7 +4154,7 @@
     "shadowSplit": 25,
     "shadows": 0
    },
-   "renderVersion": 25,
+   "renderVersion": 26,
    "rotation": 0,
    "saturation": 0,
    "sectionVisibility": {
@@ -4717,7 +4717,7 @@
     "height": 3000,
     "width": 4000
    },
-   "fringeVersion": 6,
+   "fringeVersion": 7,
    "glowAmount": 0,
    "grainAmount": 0,
    "grainRoughness": 50,
@@ -4945,7 +4945,7 @@
     "shadowSplit": 25,
     "shadows": 0
    },
-   "renderVersion": 25,
+   "renderVersion": 26,
    "rotation": 0,
    "saturation": 0,
    "sectionVisibility": {
@@ -5904,7 +5904,7 @@
     "height": 3000,
     "width": 4000
    },
-   "fringeVersion": 6,
+   "fringeVersion": 7,
    "glowAmount": 0,
    "grainAmount": 0,
    "grainRoughness": 50,
@@ -6133,7 +6133,7 @@
     "shadowSplit": 25,
     "shadows": 0
    },
-   "renderVersion": 25,
+   "renderVersion": 26,
    "rotation": 0,
    "saturation": 0,
    "sectionVisibility": {
@@ -6966,7 +6966,7 @@
     "height": 3000,
     "width": 4000
    },
-   "fringeVersion": 6,
+   "fringeVersion": 7,
    "glowAmount": 0,
    "grainAmount": 0,
    "grainRoughness": 50,
@@ -7194,7 +7194,7 @@
     "shadowSplit": 25,
     "shadows": 0
    },
-   "renderVersion": 25,
+   "renderVersion": 26,
    "rotation": 0,
    "saturation": 0,
    "sectionVisibility": {

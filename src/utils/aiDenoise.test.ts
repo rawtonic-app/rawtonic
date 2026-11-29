@@ -554,6 +554,42 @@ describe('sourceDevelopToApply', () => {
     expect(sourceDevelopToApply(base, { ...v2, renderVersion: 11 }, false)).toBeNull();
   });
 
+  it('develops again when the wide shadow means flip with the render version', () => {
+    const base = {
+      ...multiscaleBase,
+      deadPixelAdjacent: true,
+      unbiasedBlack: true,
+      borderBlack: true,
+      highlightRatios: true
+    };
+    const narrow = { ...base, wideBlack: false };
+    const wide = { ...base, wideBlack: true };
+    expect(sourceDevelopToApply(narrow, { ...v2, renderVersion: 25 }, false)).toBeNull();
+    expect(sourceDevelopToApply(wide, { ...v2, renderVersion: 26 }, false)).toBeNull();
+    // Reset of an older edit (render version 26), and undo back.
+    expect(sourceDevelopToApply(narrow, { ...v2, renderVersion: 26 }, false)).toEqual({
+      aiDenoise: 0,
+      multiscale: true,
+      deadPixelAdjacent: true,
+      unbiasedBlack: true,
+      borderBlack: true,
+      wideBlack: true,
+      highlightRatios: true
+    });
+    expect(sourceDevelopToApply(wide, { ...v2, renderVersion: 25 }, false)).toEqual({
+      aiDenoise: 0,
+      multiscale: true,
+      deadPixelAdjacent: true,
+      unbiasedBlack: true,
+      borderBlack: true,
+      wideBlack: false,
+      highlightRatios: true
+    });
+    // Failed before: not retried; unknown (preview data) waits.
+    expect(sourceDevelopToApply({ ...narrow, wideBlackFailed: true }, { ...v2, renderVersion: 26 }, false)).toBeNull();
+    expect(sourceDevelopToApply(base, { ...v2, renderVersion: 26 }, false)).toBeNull();
+  });
+
   it("develops a DNG again when its lens warp's planes flip with the render version", () => {
     const base = {
       ...multiscaleBase,

@@ -168,7 +168,8 @@ struct Params {
     noise: f32,
     push: f32,
     inv_area: f32,
-    _pad1: f32,
+    /// 1 when the luminance stage keeps each pixel's luminance (version 7).
+    keep_luminance: u32,
     direction: [[f32; 4]; 3],
     side: [[f32; 4]; 3],
     profile: [[f32; 4]; 3],
@@ -452,6 +453,7 @@ fn run(
         blocks_width: blocks_width as u32,
         radius: r as u32,
         inv_area: 1.0 / ((2 * r + 1) * (2 * r + 1)) as f32,
+        keep_luminance: u32::from(plan.keep_luminance),
         ..Default::default()
     };
     if let (Some(axial), Some(d)) = (axial, &distances) {
