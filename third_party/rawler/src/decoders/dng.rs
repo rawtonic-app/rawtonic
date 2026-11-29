@@ -225,6 +225,11 @@ mod rawtonic_transparency_mask_tests {
   }
 
   fn dng(mask: &[u8; 8], with_mask: bool) -> Vec<u8> {
+    dng_with(mask, with_mask, "Rawtonic", None)
+  }
+
+  /// `note`: an Exif IFD whose MakerNote is these bytes.
+  fn dng_with(mask: &[u8; 8], with_mask: bool, make: &str, note: Option<&[u8]>) -> Vec<u8> {
     let pixels: Vec<u8> = (0..8 * 3).flat_map(|_| 40000u16.to_le_bytes()).collect();
     let mut data = vec![b'I', b'I', 42, 0, 0, 0, 0, 0];
     let pixel_at = data.len() as u32;
@@ -236,15 +241,24 @@ mod rawtonic_transparency_mask_tests {
       data.extend_from_slice(&16u16.to_le_bytes());
     }
     let name_at = data.len() as u32;
-    data.extend_from_slice(b"Rawtonic\0");
+    data.extend_from_slice(make.as_bytes());
+    data.push(0);
     let model_at = data.len() as u32;
     data.extend_from_slice(b"Mask Test\0");
     if data.len() % 2 == 1 {
       data.push(0);
     }
+    let note_at = data.len() as u32;
+    if let Some(note) = note {
+      data.extend_from_slice(note);
+      if note.len() % 2 == 1 {
+        data.push(0);
+      }
+    }
     let ifd0 = data.len() as u32;
-    let next0 = ifd0 + 2 + 12 * 16 + 4;
-    let count = 16u16;
+    let next0 = ifd0 + 2 + 12 * 17 + 4;
+    let exif_at = next0 + if with_mask { 2 + 12 * 11 + 4 } else { 0 };
+    let count = 17u16;
     data.extend_from_slice(&count.to_le_bytes());
     entry(&mut data, 254, 4, 1, 0);
     entry(&mut data, 256, 4, 1, 4);
@@ -252,13 +266,14 @@ mod rawtonic_transparency_mask_tests {
     entry(&mut data, 258, 3, 3, bits_at);
     entry(&mut data, 259, 3, 1, 1);
     entry(&mut data, 262, 3, 1, 34892);
-    entry(&mut data, 271, 2, 9, name_at);
+    entry(&mut data, 271, 2, make.len() as u32 + 1, name_at);
     entry(&mut data, 272, 2, 10, model_at);
     entry(&mut data, 273, 4, 1, pixel_at);
     entry(&mut data, 277, 3, 1, 3);
     entry(&mut data, 278, 4, 1, 2);
     entry(&mut data, 279, 4, 1, pixels.len() as u32);
     entry(&mut data, 284, 3, 1, 1);
+    entry(&mut data, 34665, 4, 1, exif_at);
     entry(&mut data, 50706, 1, 4, u32::from_le_bytes([1, 4, 0, 0]));
     entry(&mut data, 50708, 2, 10, model_at);
     entry(&mut data, 50717, 4, 1, 65535);
@@ -277,6 +292,12 @@ mod rawtonic_transparency_mask_tests {
       entry(&mut data, 278, 4, 1, 2);
       entry(&mut data, 279, 4, 1, 8);
       entry(&mut data, 284, 3, 1, 1);
+      data.extend_from_slice(&0u32.to_le_bytes());
+    }
+    if let Some(note) = note {
+      assert_eq!(data.len() as u32, exif_at);
+      data.extend_from_slice(&1u16.to_le_bytes());
+      entry(&mut data, 37500, 7, note.len() as u32, note_at);
       data.extend_from_slice(&0u32.to_le_bytes());
     }
     data[4..8].copy_from_slice(&ifd0.to_le_bytes());
@@ -309,6 +330,19 @@ mod rawtonic_transparency_mask_tests {
     // the same image without a mask is not touched
     let plain = decoded(&dng(&[0; 8], false));
     assert!(plain.iter().all(|&v| v == 40000));
+  }
+
+  /// A damaged Exif MakerNote of a Pentax DNG (a 12-byte note with another
+  /// maker's header, one cut short) never panics reading its metadata.
+  #[test]
+  fn a_short_or_foreign_maker_note_of_a_pentax_dng_is_ignored() {
+    for note in [&b"FUJIFILM\0\0\0\0"[..], b"PENTAX", b"AOC\0", b"SONY DSC \0\0\0", b"x"] {
+      let data = dng_with(&[255; 8], false, "PENTAX", Some(note));
+      let source = RawSource::new_from_slice(&data);
+      let decoder = crate::get_decoder(&source).expect("decoder");
+      let metadata = decoder.raw_metadata(&source, &RawDecodeParams::default()).expect("metadata");
+      assert_eq!(metadata.stated_lens_name, None);
+    }
   }
 }
 
