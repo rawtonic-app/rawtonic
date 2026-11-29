@@ -74,17 +74,11 @@ legal() {
 }
 frontend_build() { npm run -s build >/dev/null; }
 # Every dialog and panel state rendered in Chromium and checked (docs/DEVELOPMENT.md "UI
-# shots"). Exit 2 = no Chromium for Playwright: skipped on a developer machine (the install
-# command is printed), a failure in CI.
+# shots"). Needs the browser: `npx playwright-core install chromium-headless-shell` (a missing
+# browser is a failure, never a silent pass).
 ui_shots() {
-  rc=0
-  node scripts/ui-shots/run.mjs --selftest || rc=$?
-  [ "$rc" = 0 ] && { node scripts/ui-shots/run.mjs --size 1013x607 --lang en,de --jobs 4 || rc=$?; }
-  if [ "$rc" = 2 ] && [ -z "${CI:-}" ]; then
-    echo "SKIPPED: no Chromium for Playwright (npx playwright-core install chromium-headless-shell)"
-    return 0
-  fi
-  return "$rc"
+  node scripts/ui-shots/run.mjs --selftest &&
+    node scripts/ui-shots/run.mjs --out "${TMPDIR:-/tmp}/rawtonic-ui-shots" --size 1013x607 --lang en,de --jobs 4
 }
 # The contribution relay (ADR 0017) is its own npm package; install it only
 # when its lockfile changed since the last install.

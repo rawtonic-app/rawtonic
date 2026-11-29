@@ -54,6 +54,23 @@ const developTabs = () => [
   ).querySelectorAll<HTMLElement>('button')
 ];
 
+/** The session menu (the library's name in the bar), then one of its items. */
+async function sessionMenu(key: string): Promise<void> {
+  await click('button[aria-haspopup=menu]');
+  await click('.rawtonic-menu-item, [role=menuitem]', tr(key));
+  await wait(600);
+}
+
+/** Sets a range input through the browser's own setter, so that React sees the change. */
+async function setRange(position: 'min' | 'max'): Promise<void> {
+  const slider = (await waitFor(() => find('input[type=range]'), 'size slider')) as HTMLInputElement;
+  const value = position === 'min' ? slider.min : slider.max;
+  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(slider, value);
+  slider.dispatchEvent(new Event('input', { bubbles: true }));
+  slider.dispatchEvent(new Event('change', { bubbles: true }));
+  await wait(600);
+}
+
 const PREFERENCE_PAGES = [
   'general',
   'interface',
@@ -97,6 +114,15 @@ export const STATES: UiState[] = [
   state('Session', 'hot-folder', () => clickKey('button', 'session.bar.hotFolder')),
   state('Session', 'tether-panel', () => clickKey('button', 'session.bar.tether')),
   state('Session', 'new-library', () => command('new_session')),
+  state('Session', 'catalog-export', async () => {
+    await selectPhotos(3);
+    await sessionMenu('session.catalogExport.menu');
+  }),
+  state('Session', 'catalog-import', () => sessionMenu('session.catalogImport.menu'), { library: { mode: 'catalog', photos: 48 } }),
+  state('Session', 'library-transfer', () => sessionMenu('session.transfer.transfer')),
+  state('Session', 'library-backup', () => sessionMenu('session.transfer.backup')),
+  state('Session', 'library-restore', () => sessionMenu('session.transfer.restore')),
+  state('Session', 'library-folders', () => sessionMenu('session.folders.menu')),
 
   state(
     'Session',
@@ -112,20 +138,8 @@ export const STATES: UiState[] = [
     await clickKey('button', 'studio.library.metadataFilter.button');
     await wait(500);
   }),
-  state('Library', 'library-grid-compact', async () => {
-    const slider = await waitFor(() => find('input[type=range]'), 'size slider');
-    (slider as HTMLInputElement).value = '0';
-    slider.dispatchEvent(new Event('input', { bubbles: true }));
-    slider.dispatchEvent(new Event('change', { bubbles: true }));
-    await wait(500);
-  }),
-  state('Library', 'library-grid-large', async () => {
-    const slider = await waitFor(() => find('input[type=range]'), 'size slider');
-    (slider as HTMLInputElement).value = String((slider as HTMLInputElement).max);
-    slider.dispatchEvent(new Event('input', { bubbles: true }));
-    slider.dispatchEvent(new Event('change', { bubbles: true }));
-    await wait(500);
-  }),
+  state('Library', 'library-grid-compact', () => setRange('min')),
+  state('Library', 'library-grid-large', () => setRange('max')),
   state('Library', 'library-left-panel-hidden', () => command('toggle_left_panel')),
 
   // ── Notices and the activity centre

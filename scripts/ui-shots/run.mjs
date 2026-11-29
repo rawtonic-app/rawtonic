@@ -3,10 +3,11 @@
 // src/uiShots/) with automatic layout checks. docs/DEVELOPMENT.md "UI shots".
 //
 //   npm run ui:shots -- [--out DIR] [--only ID,ID] [--lang en,de] [--size 1440x900,1013x607]
-//                       [--update-baseline] [--jobs N]
+//                       [--update-baseline] [--no-gate] [--jobs N] [--selftest]
 //
 // Exit 1 when a check fails that is not in scripts/ui-shots/baseline.json (known defects, each
-// with its ledger entry) or a state could not be reached.
+// with a note) or a state could not be reached or crashed; --no-gate fails only for the latter
+// (CI, where fonts differ from the machine the baseline was made on). Exit 2: no Chromium.
 import { createServer } from 'vite';
 import { chromium } from 'playwright-core';
 import fs from 'node:fs';
@@ -31,6 +32,12 @@ const jobs = Number(opt('jobs', '4'));
 const baselinePath = path.join(here, 'baseline.json');
 const baseline = fs.existsSync(baselinePath) ? JSON.parse(fs.readFileSync(baselinePath, 'utf8')) : {};
 
+// Never write into a folder that is not a former output of this script (an --out of "." must not
+// overwrite the repository's own files).
+if (fs.existsSync(out) && fs.readdirSync(out).length && !fs.existsSync(path.join(out, 'result.json'))) {
+  console.error(`ui-shots: ${out} exists, is not empty and holds no result.json of an earlier run; name a new folder with --out`);
+  process.exit(3);
+}
 fs.mkdirSync(out, { recursive: true });
 
 const server = await createServer({ root, server: { port: 0, strictPort: false, forwardConsole: false }, logLevel: 'silent' });
@@ -60,6 +67,7 @@ if (flag('selftest')) {
   // One page with a defect of each kind: the checks must see every one.
   const item = { id: 'selftest', group: 'Selftest', lang: 'de', w: 1013, h: 607 };
   await shoot(item);
+  fs.writeFileSync(path.join(out, 'result.json'), JSON.stringify(results, null, 2));
   const found = new Set(results[0].issues.map((i) => i.check));
   const want = ['text-clipped', 'tiny-target', 'overlap', 'container-overflow', 'viewport-overflow', 'untranslated', 'focus-ring'];
   const missing = want.filter((c) => !found.has(c));
@@ -158,4 +166,4 @@ fs.writeFileSync(path.join(out, 'result.json'), JSON.stringify(results, null, 2)
 console.log(`ui-shots: ${results.length} shots in ${out}; ${bySignature.size} issues (${Object.keys(baseline).length} known), ${broken.length} unreachable states`);
 for (const r of broken) console.log(`  UNREACHABLE ${r.name}: ${r.error}`);
 for (const [, i] of fresh) console.log(`  NEW ${i.check} ${i.where}: ${i.detail}  [${i.states.slice(0, 3).join(', ')}${i.states.length > 3 ? ` +${i.states.length - 3}` : ''}]`);
-process.exit(fresh.length || broken.length ? 1 : 0);
+process.exit(broken.length || (fresh.length && !flag('no-gate')) ? 1 : 0);
