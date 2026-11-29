@@ -284,7 +284,8 @@ export function sharedFileRefusal(err: unknown): { name: string; other: string }
   // links of one name).
   const [one, two] = [match[1], match[2]].map((path) => path.split(/[\\/]/).filter(Boolean));
   let depth = 1;
-  while (depth < Math.min(one.length, two.length) && one.slice(-depth).join('/') === two.slice(-depth).join('/')) depth++;
+  while (depth < Math.min(one.length, two.length) && one.slice(-depth).join('/') === two.slice(-depth).join('/'))
+    depth++;
   const named = (parts: string[]) => parts.slice(-depth).join('/');
   return { name: named(one), other: named(two) };
 }
