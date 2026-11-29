@@ -4624,7 +4624,9 @@ fn apply_highlights_adjustment_v14(
     var brightest_neighbour: f32 = 0.0;
     var flat_weight: f32 = 0.0;
     // Version 24: the spatial weight of the samples within HL_V24_STEP of
-    // the pixel (HL_V24_SPATIAL_SUM away from strong edges).
+    // the pixel (HL_V24_SPATIAL_SUM away from strong edges), counted only
+    // where version 24 lowers Highlights.
+    let v24 = HIGHLIGHTS_V24 && highlights_adj < 0.0 && v2 && adjustments.global.tone_version > 23.5;
     var edge_keep: f32 = 0.0;
 
     for (var i = 0u; i < 12u; i = i + 1u) {
@@ -4649,7 +4651,7 @@ fn apply_highlights_adjustment_v14(
         if (v5) {
             let log_diff = log2(max(s_luma, 1e-6) / pixel_luma);
             w *= exp(-(log_diff * log_diff) * HL_V14_INV_TWO_LOG_RANGE_SQ);
-            if (HIGHLIGHTS_V24) {
+            if (v24) {
                 edge_keep += (1.0 - smoothstep(HL_V24_STEP.x, HL_V24_STEP.y, abs(log_diff))) * spatial_weights[i];
             }
         }
@@ -4671,7 +4673,7 @@ fn apply_highlights_adjustment_v14(
     // four samples HL_V24_SMALL_RADIUS from the pixel (scaled as the ring),
     // weighted as the ring's.
     var local_share: f32 = 1.0;
-    if (HIGHLIGHTS_V24 && highlights_adj < 0.0 && v2 && adjustments.global.tone_version > 23.5) {
+    if (v24) {
         local_share = smoothstep(HL_V24_EDGE_FROM, 1.0, edge_keep / HL_V24_SPATIAL_SUM);
     }
     var small_base: f32 = pixel_luma;

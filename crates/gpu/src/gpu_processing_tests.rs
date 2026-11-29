@@ -895,7 +895,9 @@ fn no_tone_v5(features: usize) -> usize {
 
 #[test]
 fn preview_features_preserve_global_and_local_effects() {
-    for expected in 0..PREVIEW_PIPELINE_COUNT {
+    // Below the highest bit (tone version 24's lowered Highlights, tested on
+    // its own: `highlights_version_24_compiles_only_for_its_recipes`).
+    for expected in 0..HIGHLIGHTS_V24_FEATURE {
         // Refinements matter only with noise reduction.
         if expected & REFINED_NR_PREVIEW_FEATURE != 0 && expected & 16 == 0 {
             continue;
@@ -970,11 +972,6 @@ fn preview_features_preserve_global_and_local_effects() {
         // The base colour table of render version 22 likewise
         // (`base_colour_compiles_only_for_the_neutral_raw_look`).
         if expected & BASE_COLOUR_FEATURE != 0 {
-            continue;
-        }
-        // Lowered Highlights' edge fall-back of version 24 likewise
-        // (`highlights_version_24_compiles_only_for_its_recipes`).
-        if expected & HIGHLIGHTS_V24_FEATURE != 0 {
             continue;
         }
         // Lowered Dehaze of version 2 likewise
@@ -1226,13 +1223,21 @@ fn curve_upload_counts_cannot_exceed_the_uniform_arrays() {
 #[ignore = "requires a native GPU"]
 fn export_processors_compile_no_display_variant_ahead() {
     let context = context();
+    // The started slots of the allocated pages (a scan of all 2^32 variants
+    // would take minutes).
     let started = |processor: &GpuProcessor| {
-        (0..PREVIEW_PIPELINE_COUNT)
-            .filter(|&features| {
-                processor
-                    .preview_compilation
-                    .get(features)
-                    .is_some_and(|slot| slot.get().is_some())
+        processor
+            .preview_compilation
+            .pages
+            .iter()
+            .enumerate()
+            .filter_map(|(page, slots)| slots.get().map(|slots| (page, slots)))
+            .flat_map(|(page, slots)| {
+                slots
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, slot)| slot.get().is_some())
+                    .map(move |(slot, _)| (page << VARIANT_PAGE_BITS) | slot)
             })
             .collect::<Vec<_>>()
     };
