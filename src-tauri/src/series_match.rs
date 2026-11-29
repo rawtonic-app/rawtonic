@@ -202,21 +202,32 @@ fn measure_image(
     Ok((stats, capture, boxes))
 }
 
+/// The camera profile matrices that solve a recipe's Kelvin balance and
+/// its limits (`camera_profile::recipe_kelvin_matrices`).
+type ProfileSolve = (
+    rawtonic_rawdecode::color_calibration::KelvinMatrices,
+    rawtonic_rawdecode::color_calibration::WhiteLimits,
+);
+
+/// The recipe facts of one photo (`recipe_facts`).
+struct RecipeFacts {
+    exposure: f32,
+    /// In the camera's Kelvin, as the lights are measured (the planner
+    /// compares and carries them in one frame).
+    white_balance: Option<WhiteBalance>,
+    /// As the recipe stores it (its profile's Kelvin when one solves it).
+    own_white_balance: Option<WhiteBalance>,
+    render_version: u64,
+    profile: Option<ProfileSolve>,
+}
+
 /// The recipe's exposure, white balance (As Shot resolved) and render
 /// version (which decides its baseline, `BaseLook::baseline_for`) of
-/// `path`, and the camera profile matrices that solve its Kelvin balance
-/// (`camera_profile::recipe_kelvin_matrices`): its white balance and lights
-/// are in their Kelvin, so a proposal written into the recipe renders the
-/// light it was matched to.
-fn recipe_facts(
-    path: &str,
-    tonemapper_override: Option<u32>,
-) -> (
-    f32,
-    Option<WhiteBalance>,
-    u64,
-    Option<rawtonic_rawdecode::color_calibration::KelvinMatrices>,
-) {
+/// `path`. A recipe whose camera profile solves its Kelvin balance
+/// (`renderVersion` 24) stores it in the profile's Kelvin; the planner gets
+/// it in the camera's, the frame of every photo's measured lights, and its
+/// proposal goes back into the profile's (`own_kelvin`).
+fn recipe_facts(path: &str, tonemapper_override: Option<u32>) -> RecipeFacts {
     let (source, sidecar) = parse_virtual_path(path);
     let recipe = crate::exif_processing::load_sidecar(&sidecar).adjustments;
     let exposure = rawtonic_recipe::StoredRef::new(&recipe)
@@ -229,48 +240,58 @@ fn recipe_facts(
         &kelvin,
         tonemapper_override,
         library.as_deref(),
-    );
-    let white_balance = crate::image_processing::recipe_white_balance(&recipe)
-        .or_else(|| match &profile {
-            Some(matrices) => rawtonic_engine::camera_profile::as_shot_white_balance_with(
+    )
+    .map(|matrices| (matrices, kelvin.solve().limits));
+    let as_shot = rawtonic_engine::camera_profile::as_shot_white_balance(&source);
+    let (white_balance, own_white_balance) = match (
+        crate::image_processing::recipe_white_balance(&recipe),
+        &profile,
+    ) {
+        (None, None) => (as_shot, as_shot),
+        (None, Some((matrices, limits))) => (
+            as_shot,
+            rawtonic_engine::camera_profile::as_shot_white_balance_with(
                 &source,
                 Some(matrices),
-                kelvin.solve().limits,
+                *limits,
             ),
-            None => rawtonic_engine::camera_profile::as_shot_white_balance(&source),
-        })
-        .map(|(temperature, tint)| WhiteBalance { temperature, tint });
-    (
+        ),
+        (Some(setting), None) => (Some(setting), Some(setting)),
+        (Some(setting), Some((matrices, limits))) => (
+            rawtonic_engine::camera_profile::profile_setting_in_camera_kelvin(
+                &source, setting, matrices, *limits,
+            ),
+            Some(setting),
+        ),
+    };
+    let balance =
+        |wb: Option<(f64, f64)>| wb.map(|(temperature, tint)| WhiteBalance { temperature, tint });
+    RecipeFacts {
         exposure,
-        white_balance,
-        crate::image_processing::effective_render_version(&recipe),
+        white_balance: balance(white_balance),
+        own_white_balance: balance(own_white_balance),
+        render_version: crate::image_processing::effective_render_version(&recipe),
         profile,
-    )
+    }
 }
 
-/// `stats`' lights (measured with the camera's matrices) in the Kelvin of
-/// `profile`'s matrices (`recipe_facts`); a light without a counterpart
-/// there is dropped (no white balance proposed from it).
-fn lights_in_profile_kelvin(
-    source: &str,
-    mut stats: PhotoStats,
-    profile: &rawtonic_rawdecode::color_calibration::KelvinMatrices,
-) -> PhotoStats {
-    let convert = |light: Option<WhiteBalance>| {
-        light.and_then(|l| {
-            rawtonic_engine::camera_profile::light_in_profile_kelvin(
-                source,
-                (l.temperature, l.tint),
-                profile,
-            )
-            .map(|(temperature, tint)| WhiteBalance { temperature, tint })
-        })
+/// `proposal`'s white balance (camera Kelvin) in the Kelvin of the matrices
+/// that solve the photo's recipe, and its current one as the recipe stores
+/// it; a proposal the profile cannot render is dropped.
+fn own_kelvin(proposal: &mut Proposal, source: &str, facts: &RecipeFacts) {
+    let Some((matrices, limits)) = &facts.profile else {
+        return;
     };
-    stats.light = convert(stats.light);
-    if let Some(skin) = stats.skin.as_mut() {
-        skin.light = convert(skin.light);
-    }
-    stats
+    proposal.current_white_balance = facts.own_white_balance;
+    proposal.white_balance = proposal.white_balance.and_then(|wb| {
+        rawtonic_engine::camera_profile::camera_kelvin_in_profile_setting(
+            source,
+            (wb.temperature, wb.tint),
+            matrices,
+            *limits,
+        )
+        .map(|(temperature, tint)| WhiteBalance { temperature, tint })
+    });
 }
 
 /// Proposals for `paths` against `references` (a subset of them).
@@ -307,7 +328,7 @@ pub async fn analyze_series_match(
             crate::image_processing::resolve_tonemapper_override(&settings, true);
         let total = paths.len();
         let done = AtomicUsize::new(0);
-        let photos: Vec<Option<SeriesPhoto>> = paths
+        let photos: Vec<Option<(SeriesPhoto, (String, RecipeFacts))>> = paths
             .par_iter()
             .map(|path| {
                 if RUN.load(Ordering::SeqCst) != run {
@@ -342,20 +363,16 @@ pub async fn analyze_series_match(
                 };
                 let n = done.fetch_add(1, Ordering::SeqCst) + 1;
                 let _ = app.emit("series-match-progress", Progress { done: n, total });
-                let (exposure, white_balance, render_version, profile) =
-                    recipe_facts(path, tonemapper_override);
+                let facts = recipe_facts(path, tonemapper_override);
+                let (exposure, white_balance, render_version) =
+                    (facts.exposure, facts.white_balance, facts.render_version);
                 let baseline_ev = rawtonic_engine::baseline_exposure::base_look(&key)
                     .baseline_for(render_version);
                 let reference = references.contains(path);
-                Some(match analysed {
+                let photo = match analysed {
                     Ok(a) => SeriesPhoto {
                         path: path.clone(),
-                        stats: Some(match &profile {
-                            Some(matrices) => {
-                                lights_in_profile_kelvin(&key, (*a.stats).clone(), matrices)
-                            }
-                            None => (*a.stats).clone(),
-                        }),
+                        stats: Some((*a.stats).clone()),
                         capture: a.capture,
                         baseline_ev,
                         exposure,
@@ -376,15 +393,29 @@ pub async fn analyze_series_match(
                             error: Some(e),
                         }
                     }
-                })
+                };
+                Some((photo, (key, facts)))
             })
             .collect();
         let cancelled = RUN.load(Ordering::SeqCst) != run || photos.iter().any(Option::is_none);
-        let photos: Vec<SeriesPhoto> = photos.into_iter().flatten().collect();
+        let (photos, facts): (Vec<SeriesPhoto>, HashMap<String, (String, RecipeFacts)>) = photos
+            .into_iter()
+            .flatten()
+            .map(|(photo, facts)| {
+                let path = photo.path.clone();
+                (photo, (path, facts))
+            })
+            .unzip();
         let proposals = if cancelled {
             Vec::new()
         } else {
-            series_match::plan(&photos, options)
+            let mut proposals = series_match::plan(&photos, options);
+            for proposal in &mut proposals {
+                if let Some((source, facts)) = facts.get(&proposal.path) {
+                    own_kelvin(proposal, source, facts);
+                }
+            }
+            proposals
         };
         SeriesMatchResult {
             proposals,

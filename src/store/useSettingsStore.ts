@@ -58,6 +58,12 @@ export function saveSettings(settings: AppSettings): Promise<void> {
   return save;
 }
 
+/** Resolves once every queued settings save has settled (at once when none
+ * is under way): what the backend reads from then on is the newest settings. */
+export async function settingsSavesSettled(): Promise<void> {
+  while (inFlight) await inFlight;
+}
+
 async function drainSettingsSaves(): Promise<string[]> {
   while (inFlight) await inFlight;
   // The last save failed: write its snapshot once more.

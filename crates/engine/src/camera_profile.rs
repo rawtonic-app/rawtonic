@@ -775,16 +775,56 @@ pub fn as_shot_white_balance_with(
     }
 }
 
-/// A light's temperature and tint measured with the camera's matrices
-/// (`white_balance_for_sample` with `WhiteLimits::Unlimited` and no
-/// profile: Auto's and series matching's measure) in the Kelvin of
-/// `profile`'s matrices: the setting with the same multipliers.
-pub fn light_in_profile_kelvin(
+/// A recipe's Temp and Tint solved by `profile`'s matrices with `limits`
+/// in the camera's Kelvin (the unlimited inverse through the camera's
+/// matrices of the multipliers it renders with): the frame in which Auto
+/// and series matching measure lights (`white_balance_for_sample` with
+/// `WhiteLimits::Unlimited` and no profile).
+pub fn profile_setting_in_camera_kelvin(
     image_path: &str,
+    setting: (f64, f64),
+    profile: &KelvinMatrices,
+    limits: WhiteLimits,
+) -> Option<(f64, f64)> {
+    profile_setting_in_camera_kelvin_of(&image_colour(image_path, None)?, setting, profile, limits)
+}
+
+/// `profile_setting_in_camera_kelvin` for the decode's colour `image`.
+pub fn profile_setting_in_camera_kelvin_of(
+    image: &crate::raw_processing::ImageColor,
     (temperature, tint): (f64, f64),
     profile: &KelvinMatrices,
+    limits: WhiteLimits,
 ) -> Option<(f64, f64)> {
-    let image = image_colour(image_path, None)?;
+    let wb = profile.multipliers(None, temperature, tint, 1.0, limits)?;
+    crate::color_calibration::white_balance_setting(
+        &image.calibrations,
+        image.unit_calibration.as_ref(),
+        wb,
+        WhiteLimits::Unlimited,
+    )
+}
+
+/// The inverse of `profile_setting_in_camera_kelvin`: the setting of a
+/// recipe solved by `profile` with `limits` that renders a balance given in
+/// the camera's Kelvin, within the sliders' range
+/// (`KelvinMatrices::setting_in_range`).
+pub fn camera_kelvin_in_profile_setting(
+    image_path: &str,
+    balance: (f64, f64),
+    profile: &KelvinMatrices,
+    limits: WhiteLimits,
+) -> Option<(f64, f64)> {
+    camera_kelvin_in_profile_setting_of(&image_colour(image_path, None)?, balance, profile, limits)
+}
+
+/// `camera_kelvin_in_profile_setting` for the decode's colour `image`.
+pub fn camera_kelvin_in_profile_setting_of(
+    image: &crate::raw_processing::ImageColor,
+    (temperature, tint): (f64, f64),
+    profile: &KelvinMatrices,
+    limits: WhiteLimits,
+) -> Option<(f64, f64)> {
     let wb = crate::color_calibration::white_balance_multipliers(
         &image.calibrations,
         image.unit_calibration.as_ref(),
@@ -793,7 +833,7 @@ pub fn light_in_profile_kelvin(
         1.0,
         WhiteLimits::Unlimited,
     )?;
-    profile.setting(None, wb, WhiteLimits::Unlimited)
+    profile.setting_in_range(None, wb, limits)
 }
 
 /// The photo's colour at a chosen temperature and tint: the decode's
@@ -1793,15 +1833,15 @@ mod tests {
         assert!(camera_worst > 0.3, "{camera_worst}");
     }
 
-    /// A dual-illuminant profile whose two matrices have different scales
-    /// (the tungsten one ×4), solved with its own matrices (`renderVersion`
-    /// 24): the matrix-only path derives from the neutral the white the
-    /// solve balanced, as both blend the normalised matrices (review WBLK2
-    /// r1); the unnormalised blend derived another white across the blend's
-    /// range (greys stay neutral either way, colours adapt from the wrong
-    /// white).
+    /// A dual-illuminant profile whose tungsten matrix is stored ×4 or ×¼,
+    /// solved with its own matrices (`renderVersion` 24): the matrix-only
+    /// render is the same at either scale — every colour, not only grey —
+    /// as render and solve blend the normalised
+    /// matrices (review WBLK2 r1, r2). Blending the stored matrices (as
+    /// `renderVersion` 23 does) derived another white and adapted colours
+    /// from it.
     #[test]
-    fn a_dual_profile_with_unequal_matrix_scales_derives_the_solved_white() {
+    fn a_dual_profile_renders_alike_whatever_its_matrix_scales() {
         let a: Matrix3 = [
             [1.16, -0.6048, 0.0405],
             [-0.3331, 1.0643, 0.3113],
@@ -1812,46 +1852,101 @@ mod tests {
             [-0.4276, 1.2116, 0.2433],
             [-0.0437, 0.1336, 0.5131],
         ];
-        let profile = Profile {
+        let profile = |scale: f64| Profile {
             illuminants: (17, 21),
-            color_matrix: [Some(a.map(|row| row.map(|v| v * 4.0))), Some(d65)],
+            color_matrix: [Some(a.map(|row| row.map(|v| v * scale))), Some(d65)],
             ..Default::default()
         };
-        let own = kelvin_matrices(&profile).unwrap();
-        let xy = |w: [f64; 3]| {
-            let sum = w[0] + w[1] + w[2];
-            (w[0] / sum, w[1] / sum)
+        let (equal, scaled) = (profile(0.25), profile(4.0));
+        let own = kelvin_matrices(&scaled).unwrap();
+        assert_eq!(own, kelvin_matrices(&equal).unwrap());
+        let (mut image, _) = srgb_camera();
+        let largest = |m: &[[f32; 3]; 3], n: &[[f32; 3]; 3]| {
+            (0..3)
+                .flat_map(|r| (0..3).map(move |c| (r, c)))
+                .map(|(r, c)| (m[r][c] - n[r][c]).abs())
+                .fold(0.0f32, f32::max)
         };
-        let (mut normalised, mut unnormalised) = (0.0f64, 0.0f64);
+        let (mut v24, mut v23) = (0.0f32, 0.0f32);
         for t in (3000..=6000).step_by(250) {
             for tint in (-40..=40).step_by(10) {
-                let (t, tint) = (f64::from(t), f64::from(tint));
-                let wb = own
-                    .multipliers(None, t, tint, 1.0, WhiteLimits::DngSdk)
+                image.wb = own
+                    .multipliers(
+                        None,
+                        f64::from(t),
+                        f64::from(tint),
+                        1.0,
+                        WhiteLimits::DngSdk,
+                    )
                     .unwrap();
-                let neutral = [f64::from(wb[1] / wb[0]), 1.0, f64::from(wb[1] / wb[2])];
-                let (x, y) = crate::color_calibration::xy_from_temperature_tint(t, tint);
-                let solved =
-                    xy(crate::dng_color::reached_white([x / y, 1.0, (1.0 - x - y) / y]).unwrap());
-                let w = weight_of_first(&profile, neutral);
-                let derived = |matrices: [Option<Matrix3>; 2]| {
-                    let color = blend(matrices[0], matrices[1], w).unwrap();
-                    xy(transform(&invert(&color).unwrap(), neutral))
-                };
-                let distance = |(a, b): (f64, f64)| (a - solved.0).hypot(b - solved.1);
-                normalised = normalised.max(distance(derived(
-                    profile
-                        .color_matrix
-                        .map(|m| m.map(crate::color_calibration::normalize_color_matrix)),
-                )));
-                unnormalised = unnormalised.max(distance(derived(profile.color_matrix)));
+                let render = |p: &Profile| rendering_with(p, &image, V24).unwrap().matrix;
+                v24 = v24.max(largest(&render(&scaled), &render(&equal)));
+                let stored =
+                    |p: &Profile| rendering(p, &image, WhiteLimits::DngSdk).unwrap().matrix;
+                v23 = v23.max(largest(&stored(&scaled), &stored(&equal)));
             }
         }
-        println!(
-            "derived white vs solved (xy): normalised {normalised:.5}, unnormalised {unnormalised:.5}"
-        );
-        assert!(normalised < 2e-3, "{normalised}");
-        assert!(unnormalised > 10.0 * normalised, "{unnormalised}");
+        println!("largest matrix difference, ×4 vs ×1/4: v24 {v24:.6}, stored blend {v23:.6}");
+        assert!(v24 < 1e-4, "{v24}");
+        assert!(v23 > 1e-2, "{v23}");
+    }
+
+    /// Series matching compares lights in the camera's Kelvin and writes its
+    /// proposal into a recipe whose camera profile solves the balance
+    /// (review WBLK2 r2): a balance carried there renders the multipliers
+    /// it names in the camera's Kelvin, and a profile setting taken into the
+    /// camera's Kelvin and back is itself.
+    #[test]
+    fn a_balance_moves_between_camera_and_profile_kelvin_keeping_its_multipliers() {
+        use rawler::imgop::xyz::Illuminant;
+        let a: [f32; 9] = [
+            1.16, -0.6048, 0.0405, -0.3331, 1.0643, 0.3113, -0.0007, 0.0513, 0.6109,
+        ];
+        let d65: [f32; 9] = [
+            0.9766, -0.2953, -0.1254, -0.4276, 1.2116, 0.2433, -0.0437, 0.1336, 0.5131,
+        ];
+        let (mut image, _) = srgb_camera();
+        image.calibrations =
+            HashMap::from([(Illuminant::A, a.to_vec()), (Illuminant::D65, d65.to_vec())]);
+        let daylight: Matrix3 =
+            std::array::from_fn(|r| std::array::from_fn(|c| d65[r * 3 + c] as f64));
+        let profile = KelvinMatrices::single(daylight).unwrap();
+        let limits = WhiteLimits::DngSdk;
+        for (t, tint) in [
+            (3200.0, 54.0),
+            (3200.0, 10.0),
+            (4500.0, 10.0),
+            (5500.0, 0.0),
+        ] {
+            // A camera-Kelvin proposal into the profiled recipe.
+            let setting =
+                camera_kelvin_in_profile_setting_of(&image, (t, tint), &profile, limits).unwrap();
+            let rendered = profile
+                .multipliers(None, setting.0, setting.1, 1.0, limits)
+                .unwrap();
+            let named = crate::color_calibration::white_balance_multipliers(
+                &image.calibrations,
+                None,
+                t,
+                tint,
+                1.0,
+                WhiteLimits::Unlimited,
+            )
+            .unwrap();
+            for c in [0, 2] {
+                assert!(
+                    (rendered[c] / named[c] - 1.0).abs() < 2e-3,
+                    "{t} K / {tint}: {setting:?} renders {rendered:?}, not {named:?}"
+                );
+            }
+            // And back.
+            let back =
+                profile_setting_in_camera_kelvin_of(&image, setting, &profile, limits).unwrap();
+            assert!(
+                (back.0 - t).abs() < 2.0 && (back.1 - tint).abs() < 0.2,
+                "{t} K / {tint} came back as {back:?}"
+            );
+        }
     }
 
     /// A profile's matrices for the Kelvin solve: both with their

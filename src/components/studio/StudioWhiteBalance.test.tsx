@@ -58,6 +58,7 @@ describe('white balance', () => {
         fallback={<span>relative sliders</span>}
       />
     );
+    await act(async () => {});
     expect(invoke).toHaveBeenLastCalledWith('white_balance_info', {
       imagePath: '/s/a.NEF',
       recipe: { renderVersion: 24, cameraProfile: null, toneMapper: null }
@@ -68,8 +69,13 @@ describe('white balance', () => {
     expect(screen.queryByText('relative sliders')).toBeNull();
   });
 
-  it('reads As Shot again when Preferences change the tone mapper every RAW renders with', async () => {
-    invoke.mockResolvedValue({ temperature: 6150, tint: 7 });
+  it('reads As Shot again once Preferences have saved a changed RAW tone mapper override', async () => {
+    let saved: () => void = () => {};
+    invoke.mockImplementation((command: string) =>
+      command === 'save_settings'
+        ? new Promise<void>((resolve) => (saved = resolve))
+        : Promise.resolve({ temperature: 6150, tint: 7 })
+    );
     render(
       <StudioWhiteBalance
         values={{ renderVersion: 24, cameraProfile: 'profiles/Studio.dcp' }}
@@ -80,19 +86,17 @@ describe('white balance', () => {
       />
     );
     await screen.findByLabelText('White balance temperature value (K)');
-    const calls = invoke.mock.calls.length;
+    const readouts = () => invoke.mock.calls.filter(([command]) => command === 'white_balance_info').length;
+    const before = readouts();
     await act(async () => {
-      useSettingsStore.setState({
-        appSettings: { ...useSettingsStore.getState().appSettings, tonemapperOverrideEnabled: true } as never
-      });
+      void useSettingsStore
+        .getState()
+        .handleSettingsChange({ ...useSettingsStore.getState().appSettings, tonemapperOverrideEnabled: true } as never);
     });
-    expect(invoke.mock.calls.length).toBe(calls + 1);
-    await act(async () => {
-      useSettingsStore.setState({
-        appSettings: { ...useSettingsStore.getState().appSettings, tonemapperOverrideEnabled: false } as never
-      });
-    });
-    expect(invoke.mock.calls.length).toBe(calls + 2);
+    // The backend still holds the old Preferences while the save is under way.
+    expect(readouts()).toBe(before);
+    await act(async () => saved());
+    expect(readouts()).toBe(before + 1);
   });
 
   it('keeps every digit typed into the As Shot temperature field', async () => {

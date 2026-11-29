@@ -4,7 +4,7 @@ import type { WhiteBalanceMode } from '../../utils/adjustments';
 import { KELVIN_SCALE, WHITE_BALANCE_PRESETS, kelvinRecipe } from '../../utils/whiteBalance';
 import { useTranslation } from 'react-i18next';
 import { Invokes } from '../ui/AppProperties';
-import { useSettingsStore } from '../../store/useSettingsStore';
+import { settingsSavesSettled, useSettingsStore } from '../../store/useSettingsStore';
 import { KELVIN_KEYS } from './sliderFeel';
 import AdjustmentControl from './AdjustmentControl';
 
@@ -71,11 +71,17 @@ export default function StudioWhiteBalance({
     // In the Kelvin of the matrices that solve the recipe's balance (a camera
     // profile's own from renderVersion 24), so the sliders start from the
     // value that renders As Shot.
-    invoke<Balance | null>(Invokes.WhiteBalanceInfo, {
-      imagePath,
-      recipe: kelvinRecipe({ renderVersion, cameraProfile, toneMapper })
-    })
-      .then((info) => current && setReadout({ path: imagePath, balance: info ?? null }))
+    // The backend reads the saved Preferences: ask once a changed tone mapper
+    // override is written.
+    settingsSavesSettled()
+      .then(() =>
+        current
+          ? invoke<Balance | null>(Invokes.WhiteBalanceInfo, {
+              imagePath,
+              recipe: kelvinRecipe({ renderVersion, cameraProfile, toneMapper })
+            }).then((info) => current && setReadout({ path: imagePath, balance: info ?? null }))
+          : undefined
+      )
       .catch(() => current && setReadout({ path: imagePath, balance: null }));
     return () => {
       current = false;
