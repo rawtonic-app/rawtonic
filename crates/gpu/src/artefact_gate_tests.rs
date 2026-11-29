@@ -882,6 +882,7 @@ fn raw_mosaic_developed_with(
         (0, 0, sw as usize, sh as usize),
         &rawler::CFA::new("RGGB"),
         4095.0,
+        256.0,
     )
     .map_or([false; 3], |levels| levels.thresholds.map(|t| t.is_some()));
     let bytes = rawtonic_rawdecode::fingerprint::synthetic::mosaic_dng(
@@ -1014,21 +1015,21 @@ fn speckle_chart(offset: f64, seed: u64) -> DynamicImage {
     image
 }
 
-/// Task HLR2 (DECOV1's Samsung WB2000 sun): half of the green photosites
-/// saturate early, each at its own level spread evenly over the last 3.2 %
-/// below the white level (a fixed pattern), while red and blue clip hard.
-/// Near-white glows (rows: neutral, warm white, orange-white light; peaks
-/// 0.5×–8× green's white, columns) in a bright sky of the same light that
-/// rises from 0.6 to 0.96 of the white level top to bottom; as-shot white
-/// balance 2 / 1 / 1.5, so green saturates first. As in the WB2000 file,
-/// the early-saturating samples pile up only about 3× above the sky's
+/// Task HLR2 (DECOV1's Samsung WB2000 sun): green photosites whose response
+/// bends over 3.2 % below the white level (from 0.968 of it they rise a
+/// tenth as fast as the light, reaching white at 1.29 × it), while red and
+/// blue clip hard. Near-white glows (rows: neutral, warm white, orange-white
+/// light; peaks 0.5×–8× green's white, columns) in a bright sky of the same
+/// light that rises from 0.6 to 0.93 of the white level top to bottom;
+/// as-shot white balance 2 / 1 / 1.5, so green saturates first. As in the
+/// WB2000 file, the bent samples pile up only about 3× above the sky's
 /// density below them. Read as recorded, the low greens turned the light
 /// around the clip magenta.
 const SOFT_TINTS: [[f32; 3]; 3] = [[1.0, 1.0, 1.0], [1.0, 0.9, 0.75], [1.0, 0.8, 0.5]];
 const SOFT_LABELS: [&str; 3] = ["neutral light", "warm white light", "orange-white light"];
-const SOFT_SKY: (f64, f64) = (0.6, 0.96);
-const SOFT_SPREAD: (f64, f64) = (0.968, 1.0);
-const SOFT_SHARE: f64 = 0.5;
+const SOFT_SKY: (f64, f64) = (0.6, 0.93);
+const SOFT_KNEE: f64 = 0.968;
+const SOFT_SLOPE: f64 = 0.1;
 const SOFT_CHART: &str = "raw: soft green saturation glows";
 
 fn soft_clip_chart(seed: u64) -> DynamicImage {
@@ -1050,18 +1051,9 @@ fn soft_clip_chart(seed: u64) -> DynamicImage {
             let k = f64::from(GLOW_PEAKS[column as usize]) * (-r2 / (2.0 * sigma * sigma)).exp();
             cameras[row as usize].map(|c| c * (sky + k))
         },
-        |x, y, channel, value| {
-            if channel != 1 {
-                return value;
-            }
-            // A fixed pattern: the photosite's own hash decides.
-            let mut h = (u64::from(x) << 32 | u64::from(y)) ^ 0x51F7_C11A_D0E5_A7E1;
-            h ^= h >> 33;
-            h = h.wrapping_mul(0xC4CE_B9FE_1A85_EC53);
-            h ^= h >> 33;
-            let u = (h >> 11) as f64 / (1u64 << 53) as f64;
-            if u < SOFT_SHARE {
-                value.min(SOFT_SPREAD.0 + (SOFT_SPREAD.1 - SOFT_SPREAD.0) * u / SOFT_SHARE)
+        |_, _, channel, value| {
+            if channel == 1 && value > SOFT_KNEE {
+                SOFT_KNEE + SOFT_SLOPE * (value - SOFT_KNEE)
             } else {
                 value
             }
@@ -1073,7 +1065,7 @@ fn soft_clip_chart(seed: u64) -> DynamicImage {
 }
 
 /// Along each soft-saturation glow's radius, inwards from where the glow
-/// adds 5 % of the white level to the sky: how far a ring's mean reaches into the
+/// adds 2 % of the white level to the sky: how far a ring's mean reaches into the
 /// magenta quarter (its CIELAB chroma there, a* > 0 and b* < 0; 0
 /// elsewhere) beyond the ring where the walk starts — on the edit's own
 /// render. The light keeps its colour on the way to the clip.
@@ -1084,9 +1076,10 @@ fn soft_clip_cells(op: &LabImage, out: &mut Vec<Cell>) {
                 column as u32 * GLOW_CELL.0 + GLOW_CELL.0 / 2,
                 row as u32 * GLOW_CELL.1 + GLOW_CELL.1 / 2,
             );
-            // k exp(-r² / 2σ²) = 0.05: the sky lit a little, unclipped.
+            // k exp(-r² / 2σ²) = 0.02: the sky lit a little, below the
+            // knee all round the ring (sky ≤ 0.93 + 0.02).
             let start =
-                (GLOW_SIGMA as f64 * (2.0 * (20.0 * *peak as f64).ln()).sqrt()).round() as u32;
+                (GLOW_SIGMA as f64 * (2.0 * (50.0 * *peak as f64).ln()).sqrt()).round() as u32;
             let magenta = |p: [f64; 3]| {
                 if p[1] > 0.0 && p[2] < 0.0 {
                     p[1].hypot(p[2])
