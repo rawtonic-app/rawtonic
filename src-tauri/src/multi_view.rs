@@ -4753,15 +4753,16 @@ fn with_live_patch(mut recipe: serde_json::Value, path: &str) -> serde_json::Val
     if let Some(patch) = live.patch.as_ref()
         && live.paths.iter().any(|p| p == path)
     {
-        // In this cell's responses, decided on its saved recipe as the
-        // written paste is (Edit all selected replaces the layers):
-        // `pasted_versions::express_pasted`.
+        // In this cell's responses, decided on its recipe with the
+        // defaults a first edit starts from (`recipe`) as the written paste
+        // is, while it is a first edit as long as nothing is saved (Edit
+        // all selected replaces the layers): `pasted_versions::express_pasted`.
         let mut patch = serde_json::Value::Object(patch.clone());
         let saved = saved_recipe_of(path);
         rawtonic_engine::pasted_versions::express_pasted(
             &mut patch,
             &rawtonic_engine::pasted_versions::PasteTarget {
-                recipe: &saved,
+                recipe: &recipe,
                 is_new: image_processing::is_new_recipe(&saved),
                 is_raw: is_raw_file(parse_virtual_path(path).0),
                 replace_layers: true,
