@@ -13090,7 +13090,7 @@ fn main(
                 composite_rgb_linear = apply_tonal_adjustments_v5(composite_rgb_linear, tonal_blurred, is_raw, t_contrast, t_shadows, t_whites, scene_blacks, exposure_gain);
             }
         } else if (SHADOWS_V13 && adjustments.global.tone_version > 12.5) {
-            composite_rgb_linear = apply_tonal_adjustments_v13(composite_rgb_linear, tonal_blurred, wide_luma, whites_offset, is_raw, t_contrast, t_shadows, t_whites, scene_blacks, exposure_gain);
+            composite_rgb_linear = apply_tonal_adjustments_v13(composite_rgb_linear, tone_blurred, wide_luma, whites_offset, is_raw, t_contrast, t_shadows, t_whites, scene_blacks, exposure_gain);
         } else if (WHITES_V12 && adjustments.global.tone_version > 11.5) {
             composite_rgb_linear = apply_tonal_adjustments_v12(composite_rgb_linear, tone_blurred, wide_luma, whites_offset, is_raw, t_contrast, t_shadows, t_whites, scene_blacks, exposure_gain);
         } else {

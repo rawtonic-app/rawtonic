@@ -296,8 +296,9 @@ pub const PIXEL_ANCHOR_TONE_VERSION: u64 = 23;
 /// keep no rim (`toneVersion` 24).
 pub const HIGHLIGHTS_EDGE_FALLBACK_TONE_VERSION: u64 = 24;
 /// The tone-slider response from which raised Blacks and lowered Whites read
-/// their level beside strong edges from the pixel's own side, so no dark line
-/// or light inner outline forms there (`toneVersion` 25).
+/// their level beside strong edges from the pixel's own side: raised Blacks
+/// draws no dark line there, lowered Whites a much fainter light inner outline
+/// (up to about 1 L* beside soft edges at −100) (`toneVersion` 25).
 pub const EDGE_LEVEL_TONE_VERSION: u64 = 25;
 
 /// `toneVersion` (`image_processing::TONE_VERSION`): 1 when missing, never

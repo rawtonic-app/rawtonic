@@ -16307,6 +16307,44 @@ fn tone_version_25_blacks_and_whites_keep_no_line_beside_strong_edges() {
             assert!(worst <= 1.0, "purple ground beside the bars {worst:.2} L*");
         }
     }
+    // A layer raising Shadows only in a small corner (no effect on the
+    // measured rows) turns on the raised-Shadows code for the whole export;
+    // where the layer is zero the tone stage takes the version-13 branch,
+    // which must read the corrected blur too (review r2).
+    let corner = json!({"id":"m","name":"m","visible":true,"invert":false,"opacity":100,
+        "subMasks":[{"id":"r","type":"radial","visible":true,"invert":false,"opacity":100,
+            "mode":"additive","parameters":{"centerX":40,"centerY":40,"radiusX":30,
+            "radiusY":30,"rotation":0,"feather":0.5}}],
+        "adjustments":{"shadows":60}});
+    let masked = with(&json!({ "blacks": 100, "masks": [corner] }), 25);
+    let adjustments = raw_look_adjustments(&masked, (3, 2.0));
+    assert_ne!(preview_features(&adjustments) & SHADOWS_V13_FEATURE, 0);
+    let bitmaps = generated_profile_masks(&masked, width, height);
+    let (pixels, ..) = processor
+        .run(
+            &bars,
+            width,
+            height,
+            RenderRequest {
+                adjustments,
+                mask_bitmaps: &bitmaps,
+                lut: None,
+                roi: None,
+            },
+            false,
+            RenderOutputPrecision::SixteenBit,
+        )
+        .unwrap();
+    let RenderedPixels::U16(pixels) = pixels else {
+        unreachable!()
+    };
+    let pixels: Vec<[u16; 3]> = pixels.chunks(4).map(|p| [p[0], p[1], p[2]]).collect();
+    let after = line(&profile(&pixels), false);
+    eprintln!("blacks +100 with a Shadows layer elsewhere: line {after:.2} L*");
+    assert!(
+        after <= 1.0,
+        "blacks +100 with a Shadows layer elsewhere: line {after:.2} L*"
+    );
 }
 
 /// Bands 128 px wide: textured shadows (about −5 EV) between bright flat
