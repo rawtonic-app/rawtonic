@@ -287,6 +287,8 @@ fn constants(spec: &Spec) -> naga::back::PipelineConstants {
         ("HIGHLIGHTS_V24", ((f >> 31) & 1) as f64),
         ("COLOR_NR_V12", ((f >> 32) & 1) as f64),
         ("PATH_TO_WHITE", ((f >> 33) & 1) as f64),
+        ("VIBRANCE_V3", ((f >> 34) & 1) as f64),
+        ("HUE_KEEP", ((f >> 35) & 1) as f64),
     ]
     .into_iter()
     .map(|(k, v)| (k.to_string(), v))

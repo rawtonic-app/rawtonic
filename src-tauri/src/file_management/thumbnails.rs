@@ -779,9 +779,17 @@ fn thumbnail_hash_with(
             // The key of a tile from before renderVersion 22's base colour
             // hashed 21 here (`thumbnail_hash_before_base_colour`).
             // Before renderVersion 25's path to white, 24; before 26's
-            // wide shadow means, 25.
+            // wide shadow means, 25. renderVersion 27 changes only raised
+            // Saturation, which the defaults leave at 0 unless the user's
+            // develop defaults set it: without such defaults the tile keeps
+            // 26's key.
             let render_version = if wide_black {
-                rawtonic_engine::image_processing::RENDER_VERSION
+                if with_defaults {
+                    rawtonic_engine::image_processing::RENDER_VERSION
+                } else {
+                    rawtonic_engine::image_processing::RENDER_VERSION
+                        .min(rawtonic_engine::recipe_versions::HUE_KEEP_RENDER_VERSION - 1)
+                }
             } else if path_to_white {
                 rawtonic_engine::image_processing::RENDER_VERSION
                     .min(rawtonic_engine::image_loader::WIDE_BLACK_RENDER_VERSION - 1)

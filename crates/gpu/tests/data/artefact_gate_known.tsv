@@ -506,8 +506,6 @@ ARTG1-HUE	contrast +50	flat patches	hue	LED blue, dark	2.0762
 ARTG1-HUE	contrast -100	flat patches	hue	LED blue, dark	4.6546
 ARTG1-HUE	exposure +2, highlights -100	flat patches	hue	LED blue	2.0067
 ARTG1-HUE	exposure -2	flat patches	hue	LED blue, dark	2.7507
-ARTG1-HUE	saturation +100	flat patches	hue	LED red	4.5829
-ARTG1-HUE	saturation +50	flat patches	hue	LED red	2.1947
 ARTG1-MSK	linear mask, exposure +2	gradients	band	grey to LED blue x 1097-1160	0.6128
 ARTG1-MSK	linear mask, exposure +2	gradients	band	red-magenta-blue sweep x 1097-1160	0.8764
 ARTG1-MSK	linear mask, exposure +2	gradients	band	red-magenta-blue sweep x 1161-1224	0.6491
@@ -533,8 +531,6 @@ ARTG1-RAW	contrast +50	raw: LED blue wall / blur 4	rim	bottom background 464-624
 ARTG1-RAW	contrast +50	raw: LED blue wall / blur 4	rim	bottom background 464-624 right edge	1.3547
 ARTG1-RAW	contrast +50	raw: LED blue wall / blur 4	rim	bottom background 784-984 left edge	1.3649
 ARTG1-RAW	contrast +50	raw: LED blue wall / blur 4	rim	bottom background 784-984 right edge	1.3638
-ARTG1-RAW	saturation +100	raw: LED blue wall / blur 4	outline	top bar/block 100-112 left edge	3.1632
-ARTG1-RAW	saturation +100	raw: LED blue wall / blur 4	outline	top bar/block 100-112 right edge	3.1531
 ARTG1-RAW	saturation +50	raw: LED blue wall / blur 4	outline	bottom background 0-100 right edge	2.1342
 ARTG1-RAW	saturation +50	raw: LED blue wall / blur 4	outline	bottom background 112-252 left edge	2.1276
 ARTG1-RAW	saturation +50	raw: LED blue wall / blur 4	outline	bottom background 112-252 right edge	2.0283
@@ -1215,19 +1211,7 @@ ARTG1-SH	shadows +50	sign letters / blur 1	rim	top background 464-624 right edge
 ARTG1-SH	shadows +50	sign letters / blur 1	rim	top background 784-984 left edge	3.5554
 ARTG1-SH	shadows +50	sign letters / blur 1	rim	top background 784-984 right edge	3.5631
 ARTG1-SHP	default part: sharpening	flat patches	blotch	LED blue, dark	0.5166
-ARTG1-VIB	saturation +50, vibrance +50	flat patches	hue	LED blue, dark	3.7220
-ARTG1-VIB	saturation +50, vibrance +50	flat patches	hue	LED red	2.2950
-ARTG1-VIB	saturation +50, vibrance +50	gradients	band	red-magenta-blue sweep x 1545-1608	0.8529
 ARTG1-VIB	saturation +50, vibrance +50	narrow bright bars, ISO 6400	mottle	top 40 px bar	0.5641
-ARTG1-VIB	saturation +50, vibrance +50	raw: LED blue wall / blur 4	outline	top background 112-252 right edge	2.0373
-ARTG1-VIB	saturation +50, vibrance +50	raw: LED blue wall / blur 4	outline	top background 1384-1620 left edge	2.0586
-ARTG1-VIB	saturation +50, vibrance +50	raw: LED blue wall / blur 4	outline	top background 276-416 left edge	2.0498
-ARTG1-VIB	saturation +50, vibrance +50	raw: LED blue wall / blur 4	outline	top background 276-416 right edge	2.0279
-ARTG1-VIB	saturation +50, vibrance +50	raw: LED blue wall / blur 4	outline	top background 464-624 left edge	2.0588
-ARTG1-VIB	saturation +50, vibrance +50	raw: LED blue wall / blur 4	outline	top background 464-624 right edge	2.0320
-ARTG1-VIB	saturation +50, vibrance +50	raw: LED blue wall / blur 4	outline	top background 784-984 right edge	2.0347
-ARTG1-VIB	saturation +50, vibrance +50	raw: LED blue wall / blur 4	outline	top bar/block 100-112 left edge	3.2455
-ARTG1-VIB	saturation +50, vibrance +50	raw: LED blue wall / blur 4	outline	top bar/block 100-112 right edge	3.2380
 ARTG1-VIB	vibrance +100	LED blue beyond sRGB, ISO 800 / blur 4	rim	bottom background 0-100 right edge	2.9523
 ARTG1-VIB	vibrance +100	LED blue beyond sRGB, ISO 800 / blur 4	rim	bottom background 112-252 left edge	2.9702
 ARTG1-VIB	vibrance +100	LED blue beyond sRGB, ISO 800 / blur 4	rim	bottom background 112-252 right edge	3.1042
@@ -1708,7 +1692,6 @@ HLW1	raw decode (vs the scene)	raw: LED blue wall / blur 4	rim	bottom background
 HLW1	raw decode (vs the scene)	raw: LED blue wall / blur 4	rim	bottom background 464-624 right edge	5.9996
 HLW1	raw decode (vs the scene)	raw: LED blue wall / blur 4	rim	bottom background 784-984 left edge	6.1692
 HLW1	raw decode (vs the scene)	raw: LED blue wall / blur 4	rim	bottom background 784-984 right edge	6.1127
-HLW1	saturation +100	warm light glows	glow_hue	R clipped, peak 8x clip	22.1425
 HLW1	whites -100	raw: warm light glows	glow_hue	raw R clips at 0.5x, peak 0.5x clip	17.7188
 HLW1	whites -100	raw: warm light glows	glow_hue	raw R clips at 0.5x, peak 1x clip	16.8310
 HLW1	whites -100	raw: warm light glows	glow_hue	raw R clips at 0.5x, peak 2x clip	16.7318
@@ -1735,13 +1718,9 @@ VIB1	vibrance +60	LED blue beyond sRGB, ISO 800 / blur 4	rim	bottom background 4
 VIB1	vibrance +60	LED blue beyond sRGB, ISO 800 / blur 4	rim	bottom background 784-984 left edge	1.1045
 VIB1	vibrance +60	LED blue beyond sRGB, ISO 800 / blur 4	rim	bottom background 784-984 right edge	1.2689
 VIB1	vibrance +60	LED blue beyond sRGB, ISO 800 / blur 4	rim	bottom background 1384-1620 left edge	1.2522
-VIB1	saturation +50, vibrance +50	LED blue wall / blur 4	outline	top bar/block 100-112 left edge	2.7781
-VIB1	saturation +50, vibrance +50	LED blue wall / blur 4	outline	top bar/block 100-112 right edge	2.7672
 BLUE1	contrast -50	flat patches	hue	LED blue, dark	2.4114
 BTEAL1	dehaze -100	flat patches	hue	LED blue, dark	2.1041
 BLUE1	dehaze +50	flat patches	hue	LED blue, dark	2.7661
-BLUE1	saturation +50	flat patches	hue	LED blue, dark	2.1378
-BLUE1	saturation +100	flat patches	hue	LED blue, dark	3.3928
 BTEAL1	exposure +2, highlights -100	flat patches	hue	LED blue beyond sRGB	6.0655
 BTEAL1	exposure +2, highlights -100, whites -50	flat patches	hue	LED blue beyond sRGB	5.7269
 BLUE1	exposure +2, highlights -100	gradients	band	red-magenta-blue sweep x 1609-1611	0.5385
@@ -1776,24 +1755,6 @@ DHH1	dehaze +50	raw: LED blue wall / blur 4	outline	top background 464-624 right
 DHH1	dehaze +50	raw: LED blue wall / blur 4	outline	top background 784-984 left edge	2.0643
 DHH1	dehaze +50	raw: LED blue wall / blur 4	outline	top background 784-984 right edge	2.0473
 DHH1	dehaze +50	raw: LED blue wall / blur 4	outline	top background 1384-1620 left edge	2.0569
-VIB1	saturation +50	raw: LED blue wall / blur 4	outline	top background 112-252 right edge	2.2135
-VIB1	saturation +50	raw: LED blue wall / blur 4	outline	top background 276-416 left edge	2.2174
-VIB1	saturation +50	raw: LED blue wall / blur 4	outline	top background 276-416 right edge	2.2075
-VIB1	saturation +50	raw: LED blue wall / blur 4	outline	top background 464-624 left edge	2.2254
-VIB1	saturation +50	raw: LED blue wall / blur 4	outline	top background 464-624 right edge	2.2081
-VIB1	saturation +50	raw: LED blue wall / blur 4	outline	top background 784-984 left edge	2.2289
-VIB1	saturation +50	raw: LED blue wall / blur 4	outline	top background 784-984 right edge	2.2109
-VIB1	saturation +50	raw: LED blue wall / blur 4	outline	top background 1384-1620 left edge	2.2222
-VIB1	saturation +100	raw: LED blue wall / blur 4	rim	top background 0-100 right edge	1.4709
-VIB1	saturation +100	raw: LED blue wall / blur 4	rim	top background 112-252 left edge	1.5126
-VIB1	saturation +100	raw: LED blue wall / blur 4	outline	top background 112-252 right edge	2.0382
-VIB1	saturation +100	raw: LED blue wall / blur 4	outline	top background 276-416 left edge	2.0447
-VIB1	saturation +100	raw: LED blue wall / blur 4	outline	top background 276-416 right edge	2.0267
-VIB1	saturation +100	raw: LED blue wall / blur 4	outline	top background 464-624 left edge	2.0596
-VIB1	saturation +100	raw: LED blue wall / blur 4	outline	top background 464-624 right edge	2.0276
-VIB1	saturation +100	raw: LED blue wall / blur 4	outline	top background 784-984 left edge	2.0667
-VIB1	saturation +100	raw: LED blue wall / blur 4	outline	top background 784-984 right edge	2.0330
-VIB1	saturation +100	raw: LED blue wall / blur 4	outline	top background 1384-1620 left edge	2.0548
 HLH1	exposure +2, highlights -100	raw: LED blue wall / blur 4	rim	top bar/block 100-112 left edge	5.9657
 # FRG7: raised 5.645 -> 6.2722; pass-off 6.36 (HLW1 decode band)
 HLH1	exposure +2, highlights -100	raw: LED blue wall / blur 4	rim	top bar/block 100-112 right edge	6.2722
@@ -1815,17 +1776,6 @@ DHH1	clarity +50, dehaze +50	raw: LED blue wall / blur 4	outline	top background 
 DHH1	clarity +50, dehaze +50	raw: LED blue wall / blur 4	outline	top background 784-984 left edge	2.0682
 DHH1	clarity +50, dehaze +50	raw: LED blue wall / blur 4	outline	top background 784-984 right edge	2.0513
 DHH1	clarity +50, dehaze +50	raw: LED blue wall / blur 4	outline	top background 1384-1620 left edge	2.0607
-VIB1	saturation +50, vibrance +50	raw: LED blue wall / blur 4	rim	top background 0-100 right edge	1.2331
-VIB1	saturation +50, vibrance +50	raw: LED blue wall / blur 4	rim	top background 112-252 left edge	1.2706
-VIB1	saturation +50, vibrance +50	raw: LED blue wall / blur 4	rim	top background 112-252 right edge	1.0621
-VIB1	saturation +50, vibrance +50	raw: LED blue wall / blur 4	rim	top background 276-416 left edge	1.0765
-VIB1	saturation +50, vibrance +50	raw: LED blue wall / blur 4	rim	top background 276-416 right edge	1.0725
-VIB1	saturation +50, vibrance +50	raw: LED blue wall / blur 4	rim	top background 464-624 left edge	1.0856
-BLUE1	saturation +50, vibrance +50	raw: LED blue wall / blur 4	rim	top background 464-624 right edge	1.0691
-VIB1	saturation +50, vibrance +50	raw: LED blue wall / blur 4	rim	top background 784-984 left edge	1.0824
-VIB1	saturation +50, vibrance +50	raw: LED blue wall / blur 4	outline	top background 784-984 left edge	2.0665
-VIB1	saturation +50, vibrance +50	raw: LED blue wall / blur 4	rim	top background 784-984 right edge	1.0721
-VIB1	saturation +50, vibrance +50	raw: LED blue wall / blur 4	rim	top background 1384-1620 left edge	1.0593
 NEST1	clarity +50, dehaze +50	narrow bright bars, ISO 6400	mottle	bottom 80 px bar	0.5068
 NEST1	clarity +50, structure +50	narrow bright bars, ISO 6400	rim	top bar/block 1060-1360 right edge	1.0015
 # FRG7: new at 3.1192; pass-off 3.11 (Clarity's own overshoot at the true edge luminance)

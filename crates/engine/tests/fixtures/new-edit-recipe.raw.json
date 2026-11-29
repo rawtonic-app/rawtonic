@@ -384,7 +384,7 @@
   "sharpenVersion": 9,
   "lumaNoiseVersion": 3,
   "aiDenoiseVersion": 6,
-  "renderVersion": 26,
+  "renderVersion": 27,
   "sourceFrameVersion": 3,
   "grainVersion": 4
 }

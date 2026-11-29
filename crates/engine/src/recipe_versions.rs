@@ -247,7 +247,20 @@ impl RenderVersion {
     pub fn path_to_white(self) -> bool {
         self.0 >= crate::path_to_white::PATH_TO_WHITE_RENDER_VERSION
     }
+
+    /// Raised Saturation keeps the hue of saturated colours
+    /// (`HUE_KEEP_RENDER_VERSION`).
+    pub fn hue_keep(self) -> bool {
+        self.0 >= HUE_KEEP_RENDER_VERSION
+    }
 }
+
+/// The render version from which raised Saturation eases into the working
+/// gamut along its own line instead of running past it and being clipped
+/// per channel there, which turned LED reds orange and dark blues teal
+/// (shader `saturate_in_gamut`; BTEAL2, notes:
+/// benchmark-results/bteal2-2026-11-29).
+pub const HUE_KEEP_RENDER_VERSION: u64 = 27;
 
 /// The tone-slider response from which raised Shadows keep their local
 /// contrast through a wider base (`toneVersion` 6).

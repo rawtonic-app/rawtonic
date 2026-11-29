@@ -31391,3 +31391,192 @@ fn path_to_white_adds_little_to_display_variants() {
         assert!(with > without && with - without < 200, "{without} → {with}");
     }
 }
+
+/// Saturation keeping hue (render version 27, `HUE_KEEP`) compiles only
+/// for recipes of that version that use Saturation or Centre, on the photo
+/// or a layer: older recipes and edits without them keep the pipelines
+/// they had.
+#[test]
+fn hue_keep_compiles_only_for_saturation_of_render_version_27() {
+    let has = |recipe: serde_json::Value, layer: Option<f32>| {
+        let mut adjustments = get_all_adjustments_from_json(&recipe, true, Some(2));
+        if let Some(saturation) = layer {
+            adjustments.mask_count = 1;
+            adjustments.mask_adjustments[0].saturation = saturation;
+        }
+        let on = preview_features(&adjustments) & HUE_KEEP_FEATURE != 0;
+        assert_eq!(on, tone_level(&adjustments) & 4096 != 0);
+        assert_eq!(on, export_features(&adjustments) & HUE_KEEP_FEATURE != 0);
+        on
+    };
+    for changes in [
+        json!({"saturation": 30}),
+        json!({"saturation": -50}),
+        json!({"centré": 40}),
+    ] {
+        let mut recipe = json!({"renderVersion": 27});
+        recipe.as_object_mut().unwrap().extend(changes.as_object().unwrap().clone());
+        assert!(has(recipe.clone(), None), "{recipe}");
+        recipe["renderVersion"] = json!(25);
+        assert!(!has(recipe.clone(), None), "{recipe}");
+    }
+    for other in ["vibrance", "contrast"] {
+        assert!(!has(json!({"renderVersion": 27, (other): 40}), None));
+    }
+    assert!(!has(json!({"renderVersion": 27}), None));
+    assert!(has(json!({"renderVersion": 27}), Some(0.4)));
+    assert!(!has(json!({"renderVersion": 26}), Some(0.5)));
+    // A new edit (Saturation at 0) compiles without it.
+    assert_eq!(preview_features(&new_raw_edit(None)) & HUE_KEEP_FEATURE, 0);
+}
+
+/// Saturation of render version 27 on the GPU against 26: greys, lowered
+/// Saturation, Contrast and edits without Saturation keep their 16-bit
+/// values; an LED red and a spectral blue beyond sRGB keep their hue under
+/// raised Saturation, where version 26's clip at the working gamut turned
+/// them (CIELAB hue of the display output against the photo without the
+/// slider); a blue well inside the gamut saturates as before.
+#[test]
+#[ignore = "requires a native GPU; Saturation's hue keeping of render version 27 against 26"]
+fn saturation_keeps_hue_from_render_version_27() {
+    let context = context();
+    // Linear sRGB scene colours: greys, then a blue, an LED red, a skin
+    // tone and a spectral blue beyond sRGB at three levels.
+    let mut colours: Vec<[f32; 3]> = [0.01f32, 0.05, 0.18, 0.5, 0.9]
+        .iter()
+        .map(|&v| [v; 3])
+        .collect();
+    for level in [0.15f32, 0.4, 0.8] {
+        for c in [
+            [0.02f32, 0.05, 1.0],
+            [1.0, 0.025, 0.0125],
+            [1.0, 0.63, 0.43],
+            [0.077, -0.097, 1.0],
+        ] {
+            colours.push(c.map(|c| c * level));
+        }
+    }
+    let greys = 5;
+    let (width, height) = (colours.len() as u32, 4u32);
+    let processor = GpuProcessor::new(context.clone(), width, height).unwrap();
+    let data: Vec<f16> = (0..height)
+        .flat_map(|_| colours.iter())
+        .flat_map(|c| {
+            [
+                f16::from_f32(c[0]),
+                f16::from_f32(c[1]),
+                f16::from_f32(c[2]),
+                f16::ONE,
+            ]
+        })
+        .collect();
+    let view = context
+        .device
+        .create_texture_with_data(
+            &context.queue,
+            &wgpu::TextureDescriptor {
+                label: Some("Colour patches"),
+                size: wgpu::Extent3d {
+                    width,
+                    height,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rgba16Float,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                view_formats: &[],
+            },
+            TextureDataOrder::MipMajor,
+            bytemuck::cast_slice(&data),
+        )
+        .create_view(&Default::default());
+    let render = |version: u64, changes: serde_json::Value| -> Vec<[u16; 3]> {
+        let mut recipe = json!({"renderVersion": version});
+        recipe.as_object_mut().unwrap().extend(changes.as_object().unwrap().clone());
+        let mut adjustments = get_all_adjustments_from_json(&recipe, true, Some(2));
+        adjustments.global.tonemapper_mode = 3;
+        adjustments.global.profile_curve[15][3] = 2.0;
+        let (pixels, ..) = processor
+            .run(
+                &view,
+                width,
+                height,
+                RenderRequest {
+                    adjustments,
+                    mask_bitmaps: &[],
+                    lut: None,
+                    roi: None,
+                },
+                false,
+                RenderOutputPrecision::SixteenBit,
+            )
+            .unwrap();
+        let RenderedPixels::U16(pixels) = pixels else {
+            unreachable!()
+        };
+        let row = (height / 2 * width * 4) as usize;
+        pixels[row..row + (width * 4) as usize]
+            .chunks(4)
+            .map(|p| [p[0], p[1], p[2]])
+            .collect()
+    };
+    let hue = |rgb: [u16; 3]| {
+        let lin = rgb.map(|e| {
+            let e = e as f32 / 65535.0;
+            if e <= 0.04045 {
+                e / 12.92
+            } else {
+                ((e + 0.055) / 1.055).powf(2.4)
+            }
+        });
+        let x = (0.4124564 * lin[0] + 0.3575761 * lin[1] + 0.1804375 * lin[2]) / 0.95047;
+        let y = 0.2126729 * lin[0] + 0.7151522 * lin[1] + 0.0721750 * lin[2];
+        let z = (0.0193339 * lin[0] + 0.119192 * lin[1] + 0.9503041 * lin[2]) / 1.08883;
+        let f = |t: f32| {
+            if t > 0.008856452 {
+                t.cbrt()
+            } else {
+                t * 7.787037 + 16.0 / 116.0
+            }
+        };
+        let (fx, fy, fz) = (f(x), f(y), f(z));
+        (200.0 * (fy - fz)).atan2(500.0 * (fx - fy)).to_degrees()
+    };
+    let turn = |a: [u16; 3], b: [u16; 3]| (hue(a) - hue(b) + 180.0).rem_euclid(360.0) - 180.0;
+    assert_eq!(render(27, json!({})), render(26, json!({})));
+    for same in [
+        json!({"saturation": -50}),
+        json!({"contrast": 100}),
+        json!({"contrast": -100}),
+    ] {
+        assert_eq!(render(27, same.clone()), render(26, same.clone()), "{same}");
+    }
+    let (raised, raised_old) = (
+        render(27, json!({"saturation": 30})),
+        render(26, json!({"saturation": 30})),
+    );
+    // Inside the working gamut and short of the easing: as before (to the
+    // rounding of the other arithmetic).
+    for (a, b) in raised[greys + 4].iter().zip(&raised_old[greys + 4]) {
+        assert!(a.abs_diff(*b) <= 2, "blue at +30: {a} vs {b}");
+    }
+    for (changes, colour, name) in [
+        (json!({"saturation": 100}), 1, "LED red"),
+        (json!({"saturation": 50}), 1, "LED red"),
+        (json!({"saturation": 100}), 3, "spectral blue"),
+    ] {
+        let (old, new) = (render(26, changes.clone()), render(27, changes.clone()));
+        let (old_base, new_base) = (render(26, json!({})), render(27, json!({})));
+        assert_eq!(&new[..greys], &old[..greys], "greys moved under {changes}");
+        let mut worst = (0.0f32, 0.0f32);
+        for level in 0..3 {
+            let i = greys + 4 * level + colour;
+            let (o, n) = (turn(old[i], old_base[i]), turn(new[i], new_base[i]));
+            eprintln!("{changes} {name} level {level}: turn {o:+.2} → {n:+.2}°");
+            worst = (worst.0.max(o.abs()), worst.1.max(n.abs()));
+        }
+        assert!(worst.1 < worst.0 * 0.5, "{changes} {name}: {worst:?}");
+    }
+}

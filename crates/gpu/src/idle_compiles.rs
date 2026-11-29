@@ -271,6 +271,7 @@ pub(super) fn basic_features(features: usize, adjustments: &AllAdjustments) -> u
             VIBRANCE_V3_FEATURE,
         )
         | bit(g.hsl[0].response > 0.5, HSL_V2_FEATURE)
+        | bit(g.hue_keep != 0, HUE_KEEP_FEATURE)
 }
 
 /// The bits `basic_features` can add: a display variant with none of them
@@ -293,7 +294,8 @@ pub(super) const BASIC_FEATURES: usize = TONE_PREVIEW_FEATURE
     | DEHAZE_V2_FEATURE
     | VIBRANCE_V2_FEATURE
     | VIBRANCE_V3_FEATURE
-    | HSL_V2_FEATURE;
+    | HSL_V2_FEATURE
+    | HUE_KEEP_FEATURE;
 
 /// What the worker compiles with: the processor's display shader, layout
 /// and tables.

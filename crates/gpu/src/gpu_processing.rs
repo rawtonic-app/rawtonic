@@ -4418,7 +4418,7 @@ struct FlareParams {
     _pad: [u32; 2],
 }
 
-const PREVIEW_PIPELINE_COUNT: usize = 1 << 35;
+const PREVIEW_PIPELINE_COUNT: usize = 1 << 36;
 /// The measured noise level above which the luminance noise reduction's
 /// edge-preserving pass fades in (shader.wgsl `LUMA_NR_EDGE_NOISE.x`).
 /// Exports of quieter photos, and of recipes without luminance noise
@@ -4445,7 +4445,8 @@ const LUMA_NR_EDGE_NOISE_START: f32 = 0.005;
 /// 1073741824, lowered Highlights' edge fall-back of tone version 24
 /// 2147483648, the exact luminance base of colour noise version 12
 /// 4294967296, the path to white of render version 25 8589934592, Vibrance
-/// of vibrance version 3 17179869184.
+/// of vibrance version 3 17179869184, Saturation keeping hue of render
+/// version 27 34359738368.
 const ALL_PREVIEW_FEATURES: usize = PREVIEW_PIPELINE_COUNT - 1;
 /// Contrast, Shadows, Whites or Blacks on the photo or a layer. With the
 /// relight bit, the costliest code for a cold NVIDIA driver cache to compile:
@@ -4596,6 +4597,10 @@ const COLOR_NR_V12_FEATURE: usize = 4294967296;
 /// (`PATH_TO_WHITE`, shader `path_to_white`), compiled only for recipes
 /// that use it, so older recipes' pipelines keep the code they had.
 const PATH_TO_WHITE_FEATURE: usize = 8589934592;
+/// Raised Saturation keeping hue of render version 27 (`HUE_KEEP`, shader
+/// `saturate_in_gamut`), compiled only for recipes that use it, so older
+/// recipes' pipelines keep the code they had.
+const HUE_KEEP_FEATURE: usize = 1 << 35;
 
 /// Slots per page of a [`VariantTable`]: features that differ only in the
 /// low bits (detail, noise reduction, tone, relight, sharpening responses)
@@ -4605,8 +4610,9 @@ const PATH_TO_WHITE_FEATURE: usize = 8589934592;
 /// lowered Whites (2^14), version 23's pixel anchor (2^15), render
 /// version 22's base colour (2^16), version 24's lowered Highlights
 /// (2^17), colour noise version 12 (2^18), render version 25's path
-/// to white (2^19) and vibrance version 3 (2^20) got one.
-const VARIANT_PAGE_BITS: u32 = 20;
+/// to white (2^19), vibrance version 3 (2^20) and render version 27's
+/// hue keeping (2^21) got one.
+const VARIANT_PAGE_BITS: u32 = 21;
 const VARIANT_PAGE_SLOTS: usize = 1 << VARIANT_PAGE_BITS;
 const VARIANT_PAGES: usize = PREVIEW_PIPELINE_COUNT / VARIANT_PAGE_SLOTS;
 
@@ -6104,6 +6110,25 @@ fn path_to_white(adjustments: &AllAdjustments) -> bool {
     base_colour(adjustments) && adjustments.global.profile_curve[15][1] > 1.5
 }
 
+/// Whether the photo renders raised Saturation keeping hue (`HUE_KEEP`,
+/// render version 27): its render version's flag with Saturation on the
+/// photo or a layer, or Centre (whose saturation goes through the same
+/// code).
+fn hue_keep(adjustments: &AllAdjustments) -> bool {
+    // BTEAL2 wip switch, removed before shipping.
+    if std::env::var_os("BTEAL_OFF").is_some() {
+        return false;
+    }
+    adjustments.global.hue_keep != 0
+        && (adjustments.global.saturation != 0.0
+            || adjustments.global.centré != 0.0
+            || adjustments
+                .mask_adjustments
+                .iter()
+                .take(adjustments.mask_count as usize)
+                .any(|m| m.saturation != 0.0))
+}
+
 /// Display levels (EV) of tone version 23's anchors, by slot (shader.wgsl
 /// `anchor_v23_level`): SH_V23_FROM, SH_V23_FROM − SH_V23_WIDTH, SH_V20_TO,
 /// HL_V23_FROM, white.
@@ -6196,8 +6221,9 @@ fn dehaze_v3(adjustments: &AllAdjustments) -> bool {
 /// lowered Highlights' edge fall-back of version 24 (512) and colour noise
 /// version 12's exact luminance base (1024: kept here so the general path
 /// of such recipes takes a feature pipeline with it, as the base colour
-/// does), and the path to white of render version 25 (2048: the base
-/// look's tone curve).
+/// does), the path to white of render version 25 (2048: the base
+/// look's tone curve) and render version 27's hue keeping (4096:
+/// Saturation of such recipes).
 fn tone_level(adjustments: &AllAdjustments) -> usize {
     usize::from(whites_v12(adjustments))
         | (usize::from(shadows_v13(adjustments)) << 1)
@@ -6211,10 +6237,11 @@ fn tone_level(adjustments: &AllAdjustments) -> usize {
         | (usize::from(highlights_v24(adjustments)) << 9)
         | (usize::from(color_nr_v12(adjustments)) << 10)
         | (usize::from(path_to_white(adjustments)) << 11)
+        | (usize::from(hue_keep(adjustments)) << 12)
 }
 
 /// `tone_level`'s values (`Range2Pipelines`, `MIXER_FEATURE_SLOTS`).
-const TONE_LEVELS: usize = 4096;
+const TONE_LEVELS: usize = 8192;
 
 /// Whether lowered Whites of tone version 10 reads the small blur's mean log
 /// luminance (shader.wgsl whites_v10_offset), on the photo or a layer.
@@ -6455,6 +6482,7 @@ fn preview_features(adjustments: &AllAdjustments) -> usize {
     let base_colour = base_colour(adjustments);
     let highlights_v24 = highlights_v24(adjustments);
     let path_to_white = path_to_white(adjustments);
+    let hue_keep = hue_keep(adjustments);
     let hsl_v2 = hsl_v2(adjustments);
     let presence_v3 = presence_v3(adjustments);
     let dehaze_v2 = dehaze_v2(adjustments);
@@ -6512,6 +6540,7 @@ fn preview_features(adjustments: &AllAdjustments) -> usize {
             0
         }
         | if path_to_white { PATH_TO_WHITE_FEATURE } else { 0 }
+        | if hue_keep { HUE_KEEP_FEATURE } else { 0 }
         | if hsl_v2 { HSL_V2_FEATURE } else { 0 }
         | if presence_v3 { PRESENCE_V3_FEATURE } else { 0 }
         | if dehaze_v2 { DEHAZE_V2_FEATURE } else { 0 }
@@ -6808,7 +6837,7 @@ fn export_variant(
 /// `GpuProcessor::range2_pipelines`, one table per main output on the heap:
 /// inline, the tables of all outputs made `GpuProcessor` too large for a
 /// test thread's stack once the tone levels doubled to 32. The tone levels
-/// are a `Vec` of `TONE_LEVELS` entries (4096 since render version 25),
+/// are a `Vec` of `TONE_LEVELS` entries (8192 since render version 27),
 /// each allocated on first use (`range2_tone_slots`): eagerly, every
 /// processor held 2,359,296 empty slots though a session uses a few.
 type Range2Pipelines = Vec<Range2OutputPipelines>;
@@ -8429,6 +8458,7 @@ fn variant_constants(
         ("HIGHLIGHTS_V24", ((features >> 31) & 1) as f64),
         ("COLOR_NR_V12", ((features >> 32) & 1) as f64),
         ("PATH_TO_WHITE", ((features >> 33) & 1) as f64),
+        ("HUE_KEEP", ((features >> 35) & 1) as f64),
     ];
     if deferred {
         constants.push(("DEFER_OUTPUT", 1.0));
@@ -8654,22 +8684,11 @@ impl GpuProcessor {
         let device = &context.device;
         const MAX_MASK_BINDINGS: u32 = 1;
 
-        // BTEAL2 probe switch (wip only, removed before shipping).
-        let probe_source;
+        // BTEAL2 wip switch, removed before shipping.
         let file_source = std::env::var("BTEAL_SHADER")
             .ok()
             .map(|p| std::fs::read_to_string(p).unwrap());
         let shader_source = file_source.as_deref().unwrap_or(shader_source);
-        let shader_source = match std::env::var("BTEAL_PROBE") {
-            Ok(v) => {
-                probe_source = shader_source.replace(
-                    "const BTEAL_PROBE: u32 = 7u;",
-                    &format!("const BTEAL_PROBE: u32 = {v}u;"),
-                );
-                probe_source.as_str()
-            }
-            Err(_) => shader_source,
-        };
         let shader_module = create_shader(device, "Image Processing Shader", shader_source)?;
         // Under a compile limit glow and halation render through a terms
         // pass (`effect_passes`); fixed for the processor, whose layouts
@@ -11876,6 +11895,7 @@ impl GpuProcessor {
                         ("HIGHLIGHTS_V24", on(tone & 512 != 0)),
                         ("COLOR_NR_V12", on(tone & 1024 != 0)),
                         ("PATH_TO_WHITE", on(tone & 2048 != 0)),
+                        ("HUE_KEEP", on(tone & 4096 != 0)),
                         ("HSL_V2", on(hsl)),
                         ("PRESENCE_V3", on(presence)),
                         ("DEHAZE_V2", on(dehaze)),

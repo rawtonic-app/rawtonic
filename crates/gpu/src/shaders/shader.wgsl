@@ -116,6 +116,10 @@ override COLOR_NR_V12: bool = false;
 // for recipes that use it, so older recipes' pipelines keep the code they
 // had (gpu_processing.rs `PATH_TO_WHITE_FEATURE`).
 override PATH_TO_WHITE: bool = false;
+// Saturation keeping hue (renderVersion 27, `hue_keep`), compiled only for
+// recipes that use it, so older recipes' pipelines keep the code they had
+// (gpu_processing.rs `HUE_KEEP_FEATURE`).
+override HUE_KEEP: bool = false;
 // The sharpening view (Lightroom's Option-drag on the Sharpening sliders):
 // compiled only into display pipelines made for it (gpu_processing.rs
 // `sharpen_view_pipeline`); exports and other frames never have it, so their
@@ -426,7 +430,10 @@ struct GlobalAdjustments {
     // keeps noise_level.
     luma_nr_noise: f32,
     _luma_noise_blocks: u32,
-    _pad_luma_nr0: u32,
+    // 1: raised Saturation keeps hue (renderVersion 27, recipe_versions.rs
+    // HUE_KEEP_RENDER_VERSION; saturate_in_gamut), read where HUE_KEEP is
+    // compiled in.
+    hue_keep: u32,
     _pad_luma_nr1: u32,
     bw_toning_lut: array<vec4<f32>, 32>,
 }
@@ -3318,20 +3325,9 @@ fn apply_tonal_adjustments_v5(
         // Lightroom's saturation change (×1.76 against ×1.49 at +100), so
         // it is mixed with the same luminance change applied neutrally.
         let safe = max(rgb, vec3<f32>(0.0));
-        var per_channel = cr_contrast(safe, clamp(con, -1.0, 1.0));
-        if (BTEAL_CON == 1u) {
-            per_channel = rgb_tone_rebuild(safe, per_channel);
-        }
-        if (BTEAL_CON == 2u) {
-            let rebuilt = rgb_tone_rebuild(safe, per_channel);
-            per_channel = rebuilt * (get_luma(per_channel) / max(get_luma(rebuilt), 1e-9));
-        }
-        if (BTEAL_CON == 3u) {
-            let rebuilt = prophoto_to_srgb(rgb_tone_rebuild(srgb_to_prophoto(safe), srgb_to_prophoto(per_channel)));
-            per_channel = rebuilt * (get_luma(per_channel) / max(get_luma(rebuilt), 1e-9));
-        }
+        let per_channel = cr_contrast(safe, clamp(con, -1.0, 1.0));
         let neutral = safe * (get_luma(per_channel) / max(get_luma(safe), 1e-6));
-        var contrasted = mix(neutral, per_channel, CR_CONTRAST_CHANNEL_MIX);
+        let contrasted = mix(neutral, per_channel, CR_CONTRAST_CHANNEL_MIX);
         if (any(rgb < vec3<f32>(0.0))) {
             rgb = carry_scene(rgb, safe, contrasted);
         } else {
@@ -3523,20 +3519,9 @@ fn apply_tonal_adjustments(
         // Lightroom's saturation change (×1.76 against ×1.49 at +100), so
         // it is mixed with the same luminance change applied neutrally.
         let safe = max(rgb, vec3<f32>(0.0));
-        var per_channel = cr_contrast(safe, clamp(con, -1.0, 1.0));
-        if (BTEAL_CON == 1u) {
-            per_channel = rgb_tone_rebuild(safe, per_channel);
-        }
-        if (BTEAL_CON == 2u) {
-            let rebuilt = rgb_tone_rebuild(safe, per_channel);
-            per_channel = rebuilt * (get_luma(per_channel) / max(get_luma(rebuilt), 1e-9));
-        }
-        if (BTEAL_CON == 3u) {
-            let rebuilt = prophoto_to_srgb(rgb_tone_rebuild(srgb_to_prophoto(safe), srgb_to_prophoto(per_channel)));
-            per_channel = rebuilt * (get_luma(per_channel) / max(get_luma(rebuilt), 1e-9));
-        }
+        let per_channel = cr_contrast(safe, clamp(con, -1.0, 1.0));
         let neutral = safe * (get_luma(per_channel) / max(get_luma(safe), 1e-6));
-        var contrasted = mix(neutral, per_channel, CR_CONTRAST_CHANNEL_MIX);
+        let contrasted = mix(neutral, per_channel, CR_CONTRAST_CHANNEL_MIX);
         if (any(rgb < vec3<f32>(0.0))) {
             rgb = carry_scene(rgb, safe, contrasted);
         } else {
@@ -3733,20 +3718,9 @@ fn apply_tonal_adjustments_v12(
         // Lightroom's saturation change (×1.76 against ×1.49 at +100), so
         // it is mixed with the same luminance change applied neutrally.
         let safe = max(rgb, vec3<f32>(0.0));
-        var per_channel = cr_contrast(safe, clamp(con, -1.0, 1.0));
-        if (BTEAL_CON == 1u) {
-            per_channel = rgb_tone_rebuild(safe, per_channel);
-        }
-        if (BTEAL_CON == 2u) {
-            let rebuilt = rgb_tone_rebuild(safe, per_channel);
-            per_channel = rebuilt * (get_luma(per_channel) / max(get_luma(rebuilt), 1e-9));
-        }
-        if (BTEAL_CON == 3u) {
-            let rebuilt = prophoto_to_srgb(rgb_tone_rebuild(srgb_to_prophoto(safe), srgb_to_prophoto(per_channel)));
-            per_channel = rebuilt * (get_luma(per_channel) / max(get_luma(rebuilt), 1e-9));
-        }
+        let per_channel = cr_contrast(safe, clamp(con, -1.0, 1.0));
         let neutral = safe * (get_luma(per_channel) / max(get_luma(safe), 1e-6));
-        var contrasted = mix(neutral, per_channel, CR_CONTRAST_CHANNEL_MIX);
+        let contrasted = mix(neutral, per_channel, CR_CONTRAST_CHANNEL_MIX);
         if (any(rgb < vec3<f32>(0.0))) {
             rgb = carry_scene(rgb, safe, contrasted);
         } else {
@@ -3977,20 +3951,9 @@ fn apply_tonal_adjustments_v13(
         // Lightroom's saturation change (×1.76 against ×1.49 at +100), so
         // it is mixed with the same luminance change applied neutrally.
         let safe = max(rgb, vec3<f32>(0.0));
-        var per_channel = cr_contrast(safe, clamp(con, -1.0, 1.0));
-        if (BTEAL_CON == 1u) {
-            per_channel = rgb_tone_rebuild(safe, per_channel);
-        }
-        if (BTEAL_CON == 2u) {
-            let rebuilt = rgb_tone_rebuild(safe, per_channel);
-            per_channel = rebuilt * (get_luma(per_channel) / max(get_luma(rebuilt), 1e-9));
-        }
-        if (BTEAL_CON == 3u) {
-            let rebuilt = prophoto_to_srgb(rgb_tone_rebuild(srgb_to_prophoto(safe), srgb_to_prophoto(per_channel)));
-            per_channel = rebuilt * (get_luma(per_channel) / max(get_luma(rebuilt), 1e-9));
-        }
+        let per_channel = cr_contrast(safe, clamp(con, -1.0, 1.0));
         let neutral = safe * (get_luma(per_channel) / max(get_luma(safe), 1e-6));
-        var contrasted = mix(neutral, per_channel, CR_CONTRAST_CHANNEL_MIX);
+        let contrasted = mix(neutral, per_channel, CR_CONTRAST_CHANNEL_MIX);
         if (any(rgb < vec3<f32>(0.0))) {
             rgb = carry_scene(rgb, safe, contrasted);
         } else {
@@ -4197,20 +4160,9 @@ fn apply_tonal_adjustments_v20(
         // Lightroom's saturation change (×1.76 against ×1.49 at +100), so
         // it is mixed with the same luminance change applied neutrally.
         let safe = max(rgb, vec3<f32>(0.0));
-        var per_channel = cr_contrast(safe, clamp(con, -1.0, 1.0));
-        if (BTEAL_CON == 1u) {
-            per_channel = rgb_tone_rebuild(safe, per_channel);
-        }
-        if (BTEAL_CON == 2u) {
-            let rebuilt = rgb_tone_rebuild(safe, per_channel);
-            per_channel = rebuilt * (get_luma(per_channel) / max(get_luma(rebuilt), 1e-9));
-        }
-        if (BTEAL_CON == 3u) {
-            let rebuilt = prophoto_to_srgb(rgb_tone_rebuild(srgb_to_prophoto(safe), srgb_to_prophoto(per_channel)));
-            per_channel = rebuilt * (get_luma(per_channel) / max(get_luma(rebuilt), 1e-9));
-        }
+        let per_channel = cr_contrast(safe, clamp(con, -1.0, 1.0));
         let neutral = safe * (get_luma(per_channel) / max(get_luma(safe), 1e-6));
-        var contrasted = mix(neutral, per_channel, CR_CONTRAST_CHANNEL_MIX);
+        let contrasted = mix(neutral, per_channel, CR_CONTRAST_CHANNEL_MIX);
         if (any(rgb < vec3<f32>(0.0))) {
             rgb = carry_scene(rgb, safe, contrasted);
         } else {
@@ -5063,10 +5015,10 @@ fn apply_creative_color(color: vec3<f32>, sat: f32, vib: f32) -> vec3<f32> {
     let vib_scale = max(1.0 + vib_factor, 0.0);
     let final_mult = sat_scale * vib_scale;
 
-    let before = processed;
-    processed = mix(vec3<f32>(luma), processed, final_mult);
-    if (BTEAL_SAT >= 1u) {
-        processed = saturate_in_gamut(luma, before, final_mult);
+    if (HUE_KEEP && adjustments.global.hue_keep != 0u) {
+        processed = saturate_in_gamut(luma, processed, final_mult);
+    } else {
+        processed = mix(vec3<f32>(luma), processed, final_mult);
     }
 
     return gamut_floor(processed);
@@ -5272,10 +5224,10 @@ fn apply_creative_color_v2(color: vec3<f32>, sat: f32, vib: f32) -> vec3<f32> {
     }
     var processed = apply_vibrance_v2(color, vib);
     let luma = get_luma(gamut_floor(processed));
-    let before = processed;
-    processed = mix(vec3<f32>(luma), processed, max(1.0 + sat, 0.0));
-    if (BTEAL_SAT >= 1u) {
-        processed = saturate_in_gamut(luma, before, max(1.0 + sat, 0.0));
+    if (HUE_KEEP && adjustments.global.hue_keep != 0u) {
+        processed = saturate_in_gamut(luma, processed, max(1.0 + sat, 0.0));
+    } else {
+        processed = mix(vec3<f32>(luma), processed, max(1.0 + sat, 0.0));
     }
     return gamut_floor(processed);
 }
@@ -5318,10 +5270,10 @@ fn apply_creative_color_v3(color: vec3<f32>, sat: f32, vib: f32) -> vec3<f32> {
     }
     var processed = apply_vibrance_v3(color, vib);
     let luma = get_luma(gamut_floor(processed));
-    let before = processed;
-    processed = mix(vec3<f32>(luma), processed, max(1.0 + sat, 0.0));
-    if (BTEAL_SAT >= 1u) {
-        processed = saturate_in_gamut(luma, before, max(1.0 + sat, 0.0));
+    if (HUE_KEEP && adjustments.global.hue_keep != 0u) {
+        processed = saturate_in_gamut(luma, processed, max(1.0 + sat, 0.0));
+    } else {
+        processed = mix(vec3<f32>(luma), processed, max(1.0 + sat, 0.0));
     }
     return gamut_floor(processed);
 }
@@ -10378,94 +10330,47 @@ fn apply_base_curve(display: vec3<f32>, curve: u32) -> vec3<f32> {
 // by the measured difference per tone level on Rawtonic's own exports.
 const DEFAULT_TONE_CURVE_START_EV: f32 = -12.0;
 const DEFAULT_TONE_CURVE = array<f32, 49>(-12.6791, -12.4256, -12.1734, -11.9225, -11.6728, -11.4243, -11.1769, -10.9307, -10.6855, -10.4413, -10.1982, -9.9560, -9.7147, -9.4743, -9.2347, -8.9960, -8.7580, -8.5290, -8.3113, -8.0961, -7.8747, -7.6383, -7.3780, -7.0836, -6.7571, -6.4083, -6.0468, -5.6825, -5.3250, -4.9658, -4.5939, -4.2154, -3.8364, -3.4631, -3.1015, -2.7578, -2.4380, -2.1334, -1.8352, -1.5494, -1.2821, -1.0392, -0.8270, -0.6413, -0.4743, -0.3264, -0.1980, -0.0893, 0.0000);
-const BTEAL_RAMP: u32 = 1u;
-const BTEAL_CON: u32 = 1u;
-const BTEAL_SAT: u32 = 1u;
-const BTEAL_SAT_KNEE: f32 = 0.5;
-// A per-channel tone result rebuilt the RGB-tone way: the largest and
-// smallest channel keep their own results, the middle one keeps its
-// relative position between them (its hue in this space).
-fn rgb_tone_rebuild(c: vec3<f32>, t: vec3<f32>) -> vec3<f32> {
-    let hi = max(c.r, max(c.g, c.b));
-    let lo = min(c.r, min(c.g, c.b));
-    if (hi <= lo) {
-        return t;
-    }
-    let hi_t = max(t.r, max(t.g, t.b));
-    let lo_t = min(t.r, min(t.g, t.b));
-    return vec3<f32>(lo_t) + (c - vec3<f32>(lo)) * ((hi_t - lo_t) / (hi - lo));
-}
-// Saturation's extrapolation from grey stopped at the working gamut along
-// its own line (clipping the negative channel turned the hue).
-// The black ramp's result (linear ProPhoto) at the Oklab hue of the colour
-// it ramped (its own lightness and chroma), kept inside the working gamut.
-fn ramp_keep_hue(p: vec3<f32>, ramped: vec3<f32>) -> vec3<f32> {
-    let s = linear_srgb_to_oklab(prophoto_to_srgb(p));
-    let lab = linear_srgb_to_oklab(prophoto_to_srgb(ramped));
-    let cs = length(s.yz);
-    let c = length(lab.yz);
-    if (cs < 1.0e-5 || c < 1.0e-6) {
-        return ramped;
-    }
-    let ab = s.yz * (c / cs);
-    var out = srgb_to_prophoto(oklab_to_linear_srgb(vec3<f32>(lab.x, ab)));
-    if (min(out.r, min(out.g, out.b)) < 0.0) {
-        var lo = 0.0;
-        var hi = 1.0;
-        for (var i = 0u; i < 12u; i = i + 1u) {
-            let mid = 0.5 * (lo + hi);
-            let q = srgb_to_prophoto(oklab_to_linear_srgb(vec3<f32>(lab.x, ab * mid)));
-            if (min(q.r, min(q.g, q.b)) < 0.0) {
-                hi = mid;
-            } else {
-                lo = mid;
-            }
-        }
-        out = max(srgb_to_prophoto(oklab_to_linear_srgb(vec3<f32>(lab.x, ab * lo))), vec3<f32>(0.0));
-    }
-    return out;
-}
+// Where raised Saturation starts easing into the working gamut, as a share
+// of the room left to its edge (saturate_in_gamut).
+const SATURATION_EASE: f32 = 0.5;
+
+// Saturation of renderVersion 27 (`hue_keep`, notes:
+// benchmark-results/bteal2-2026-11-29): `k` > 1 extrapolates the
+// colour `c` from its grey (`grey`, its luminance) along its own line as
+// before, but eases into the working gamut (ProPhoto) instead of running
+// past it, where the clip per channel turned LED reds orange and dark
+// blues teal (a hard stop at the edge kept the hue but left a light rim
+// where a capped wall met its less saturated, uncapped blurred edge). The
+// raise is measured in units of the room left to the edge along the line:
+// up to SATURATION_EASE of it as asked, beyond that a rational knee (the
+// gamut easing's form) that approaches the edge. A colour beyond the
+// gamut starts from its floor, so colours on either side of the edge
+// saturate alike. Lowering is unchanged.
 fn saturate_in_gamut(grey: f32, c: vec3<f32>, k: f32) -> vec3<f32> {
-    let out = mix(vec3<f32>(grey), c, k);
-    if (k <= 1.0 || (BTEAL_SAT != 3u && !below_gamut(out))) {
-        return out;
+    if (k <= 1.0) {
+        return mix(vec3<f32>(grey), c, k);
     }
-    if (BTEAL_SAT == 1u && below_gamut(c)) {
-        return out;
-    }
-    // A source beyond the gamut starts from its floor, so colours on either
-    // side of the boundary saturate alike.
     let base = gamut_floor(c);
     let pg = srgb_to_prophoto(vec3<f32>(grey));
     let pc = srgb_to_prophoto(base);
-    var kmax = k;
+    // The scale of `base` from the grey at which a channel reaches 0.
+    var edge = 1.0e9;
     for (var i = 0u; i < 3u; i = i + 1u) {
         let d = pc[i] - pg[i];
         if (d < 0.0) {
-            kmax = min(kmax, pg[i] / -d);
+            edge = min(edge, pg[i] / -d);
         }
     }
-    if (BTEAL_SAT == 3u) {
-        // Soft: the increase the slider asks for, in units of the room left
-        // to the boundary along the line, eased into that room.
-        var kfull = 1.0e9;
-        for (var i = 0u; i < 3u; i = i + 1u) {
-            let d = pc[i] - pg[i];
-            if (d < 0.0) {
-                kfull = min(kfull, pg[i] / -d);
-            }
-        }
-        let u = 1.0 / max(kfull, 1.0);
-        let room = 1.0 - u;
-        let x = (k - 1.0) * u / max(room, 1.0e-6);
-        var h = x;
-        if (x > BTEAL_SAT_KNEE) {
-            let past = x - BTEAL_SAT_KNEE;
-            h = BTEAL_SAT_KNEE + past / (1.0 + past / (1.0 - BTEAL_SAT_KNEE));
-        }
-        return mix(vec3<f32>(grey), base, (u + room * h) * max(kfull, 1.0));
+    edge = max(edge, 1.0);
+    let at = 1.0 / edge;
+    let room = 1.0 - at;
+    let asked = (k - 1.0) * at / max(room, 1.0e-6);
+    var eased = asked;
+    if (asked > SATURATION_EASE) {
+        let past = asked - SATURATION_EASE;
+        eased = SATURATION_EASE + past / (1.0 + past / (1.0 - SATURATION_EASE));
     }
-    return mix(vec3<f32>(grey), base, max(kmax, 1.0));
+    return mix(vec3<f32>(grey), base, (at + room * eased) * edge);
 }
 const CAMERA_RAW_BLACK: f32 = 0.005;
 // Neutral-colour Camera Raw look (flag 2): black ramp scaled with Exposure.
@@ -10806,27 +10711,6 @@ fn camera_raw_tonemap(scene: vec3<f32>) -> vec3<f32> {
     if (camera_raw_scene_black()) {
         let black = camera_raw_scene_black_level();
         ramped = vec3<f32>(camera_raw_scene_black_ramp(p.r, black), camera_raw_scene_black_ramp(p.g, black), camera_raw_scene_black_ramp(p.b, black));
-        let phi = max(p.r, max(p.g, p.b));
-        let plo = min(p.r, min(p.g, p.b));
-        if (BTEAL_RAMP == 1u && phi > plo) {
-            let rh = camera_raw_scene_black_ramp(phi, black);
-            let rl = camera_raw_scene_black_ramp(plo, black);
-            ramped = vec3<f32>(rl) + (p - vec3<f32>(plo)) * ((rh - rl) / (phi - plo));
-        }
-        if (BTEAL_RAMP == 4u && phi > plo) {
-            let rh = camera_raw_scene_black_ramp(phi, black);
-            let rl = camera_raw_scene_black_ramp(plo, black);
-            let rebuilt = vec3<f32>(rl) + (p - vec3<f32>(plo)) * ((rh - rl) / (phi - plo));
-            let q = srgb_to_prophoto(scene);
-            let beyond = min(q.r, min(q.g, q.b));
-            ramped = mix(ramped, rebuilt, smoothstep(-CR_SCENE_TOE_SPAN * black, 0.0, beyond));
-        }
-        if (BTEAL_RAMP == 3u) {
-            ramped = ramp_keep_hue(p, ramped);
-        }
-        if (BTEAL_RAMP == 2u && phi > 0.0) {
-            ramped = p * (camera_raw_scene_black_ramp(phi, black) / phi);
-        }
     }
     // A camera profile's LookTable acts after exposure, before the curve.
     if (adjustments.global.camera_profile.y != 0u && adjustments.global.camera_profile_look.x != 0u) {

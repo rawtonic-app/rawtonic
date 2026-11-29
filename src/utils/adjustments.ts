@@ -1805,7 +1805,7 @@ export const SHARPEN_VERSION = 9;
 export const LUMA_NOISE_VERSION = 3;
 
 /** The render pipeline fixes new edits start with (`renderVersion`). */
-export const RENDER_VERSION = 26;
+export const RENDER_VERSION = 27;
 
 /** The frame new edits develop (`sourceFrameVersion`,
  * crates/rawdecode/src/source_frame.rs `VERSION`). */

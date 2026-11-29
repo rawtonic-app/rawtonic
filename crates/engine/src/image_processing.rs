@@ -4914,7 +4914,11 @@ pub struct GlobalAdjustments {
     /// from the blocks (`LumaNoiseVersion::block_level`). Read on the CPU
     /// only (the shader names it `_luma_noise_blocks`).
     pub luma_noise_blocks: u32,
-    _pad_luma_nr: [u32; 2],
+    /// 1 when the recipe's render version keeps hue under raised Saturation
+    /// (`RenderVersion::hue_keep`, shader `hue_keep`): photo-wide, its
+    /// layers follow it.
+    pub hue_keep: u32,
+    _pad_luma_nr: u32,
     /// B&W Toning as Oklab (dL, da, db) shifts by the grey's Oklab L at
     /// i / (BW_TONING_LUT_SIZE − 1), added after the curves.
     pub bw_toning_lut: [[f32; 4]; crate::bw_toning::BW_TONING_LUT_SIZE],
@@ -6062,7 +6066,8 @@ fn get_global_adjustments_resolved(
         hdr_rolloff: u32::from(!is_raw && versions.render.hdr_rolloff()),
         luma_nr_noise: 0.0,
         luma_noise_blocks: u32::from(versions.luma_noise.block_level()),
-        _pad_luma_nr: [0; 2],
+        hue_keep: u32::from(versions.render.hue_keep()),
+        _pad_luma_nr: 0,
         bw_toning_lut: [[0.0; 4]; crate::bw_toning::BW_TONING_LUT_SIZE],
         relight_surface: [
             (js_adjustments["relightDepthAmount"]
@@ -6624,8 +6629,12 @@ pub const RENDER_VERSION_KEY: &str = "renderVersion";
 /// 13 window (ISO 50-100 frames: up to 1478 of 65535 codes in single
 /// pixels, 64 px means within 0.07 ΔE76); saved recipes of 25 and earlier
 /// keep their decode.
+/// 27 (2026-11-29) lets raised Saturation keep the hue of saturated
+/// colours (`recipe_versions::HUE_KEEP_RENDER_VERSION`): LED reds no longer
+/// turn orange and dark blues teal at the edge of the working gamut;
+/// photos without raised Saturation or Centre develop as 26.
 /// Recipes without the key keep version 1.
-pub const RENDER_VERSION: u64 = 26;
+pub const RENDER_VERSION: u64 = 27;
 
 /// The render version from which the geometry warp places each pixel
 /// directly and computes the lens model, the manual distortion and the
