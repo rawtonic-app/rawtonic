@@ -143,20 +143,79 @@ fn raster_evidence_reader<R: std::io::Read + std::io::Seek>(reader: &mut R) -> R
         return RasterEvidence::Unknown;
     }
     let plain = full.iter().filter(|ifd| area(ifd) == largest).all(|image| {
-        match (
+        let kind = match (
             number(image, Tag::PhotometricInt),
             number(image, Tag::SamplesPerPixel),
         ) {
             (Some(2 | 6), Some(samples)) => samples >= 3,
             (Some(0 | 1), Some(1)) => true,
             _ => false,
-        }
+        };
+        kind && raster_readable(image)
     });
     if plain {
         RasterEvidence::Raster
     } else {
         RasterEvidence::Unknown
     }
+}
+
+/// TIFF compressions that raster writers use (none, LZW, old and new JPEG,
+/// Deflate, PackBits, Adobe Deflate, JPEG 2000, Zstandard, WebP, JPEG XL).
+const RASTER_COMPRESSIONS: [u32; 11] = [1, 5, 6, 7, 8, 32773, 32946, 34712, 50000, 50001, 52546];
+
+/// Whether an image directory describes pixels an image reader can read:
+/// a raster compression, the usual sample depths, and for uncompressed
+/// data at least the bytes its size and depths need. Camera raw data
+/// behind an ordinary-looking directory fails it: Leaf MOS (compression
+/// 99), Sony SRF (14-bit "RGB" whose strip holds 2 bytes per photosite).
+/// Directories without these tags are not judged by them.
+fn raster_readable(image: &rawler::formats::tiff::IFD) -> bool {
+    use TiffCommonTag as Tag;
+    let compression = image
+        .get_entry(Tag::Compression)
+        .map_or(1, |entry| entry.value.force_u32(0));
+    if !RASTER_COMPRESSIONS.contains(&compression) {
+        return false;
+    }
+    let bits: Vec<u64> = image.get_entry(Tag::BitsPerSample).map_or_else(Vec::new, |entry| {
+        (0..entry.value.count())
+            .map(|i| entry.value.force_u64(i))
+            .collect()
+    });
+    if bits.iter().any(|b| ![1, 2, 4, 8, 16, 32, 64].contains(b)) {
+        return false;
+    }
+    if compression != 1 || bits.is_empty() {
+        return true;
+    }
+    let number = |tag: Tag| image.get_entry(tag).map(|entry| entry.value.force_u64(0));
+    let (Some(width), Some(height)) = (number(Tag::ImageWidth), number(Tag::ImageLength)) else {
+        return true;
+    };
+    let samples = number(Tag::SamplesPerPixel).unwrap_or(1).max(1);
+    // One depth written for all samples is allowed.
+    let depths: Vec<u64> = (0..samples)
+        .map(|s| bits.get(s as usize).copied().unwrap_or(bits[0]))
+        .collect();
+    let row = |b: u64| (width * b).div_ceil(8);
+    let planar = image
+        .get_entry(rawler::tags::ExifTag::PlanarConfiguration)
+        .map(|entry| entry.value.force_u32(0));
+    let needed = if planar == Some(2) {
+        depths.iter().map(|&b| row(b)).sum::<u64>() * height
+    } else {
+        row(depths.iter().sum()) * height
+    };
+    let counts = image
+        .get_entry(Tag::StripByteCounts)
+        .or_else(|| image.get_entry(Tag::TileByteCounts));
+    counts.is_none_or(|entry| {
+        (0..entry.value.count())
+            .map(|i| entry.value.force_u64(i))
+            .sum::<u64>()
+            >= needed
+    })
 }
 
 /// Classifies the TIFF at `path` by its content. Files that cannot be read

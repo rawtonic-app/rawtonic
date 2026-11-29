@@ -51,6 +51,35 @@ fn overriding_a_raw_suffix_requires_positive_full_image_evidence() {
             RasterEvidence::Unknown
         );
     }
+    // Camera raw data behind an ordinary-looking full-size directory: a Leaf
+    // MOS (16-bit grey, Leaf's compression 99) and a Sony SRF (14-bit "RGB"
+    // whose strip holds 2 bytes per photosite) stay RAW files.
+    let mos = striped(image(400, 300, 1, 1, 16, 99), 8, 400 * 300 * 2, 300);
+    let srf = striped(image(400, 300, 2, 3, 14, 1), 8, 400 * 300 * 2, 300);
+    let short_rgb = striped(image(400, 300, 2, 3, 8, 1), 8, 400 * 300 * 2, 300);
+    for raw in [mos, srf, short_rgb] {
+        assert_eq!(
+            raster_evidence_inner(&Tiff::pages(vec![raw]).build()),
+            RasterEvidence::Unknown
+        );
+    }
+    // Rasters whose data match their size and depths stay rasters: chunky
+    // and planar, uncompressed and compressed (whose size is not checked).
+    let mut planar = striped(image(400, 300, 2, 3, 16, 1), 8, 400 * 300 * 6, 300);
+    planar.entries.retain(|(tag, _)| *tag != 284);
+    let planar = planar.with(284, Value::Shorts(vec![2]));
+    for raster in [
+        striped(image(400, 300, 2, 3, 8, 1), 8, 400 * 300 * 3, 300),
+        striped(image(401, 300, 1, 1, 1, 1), 8, 51 * 300, 300),
+        striped(image(400, 300, 2, 3, 16, 5), 8, 1000, 300),
+        tiled(image(400, 300, 2, 3, 8, 1), 8, 512 * 512 * 3),
+        planar,
+    ] {
+        assert_eq!(
+            raster_evidence_inner(&Tiff::pages(vec![raster]).build()),
+            RasterEvidence::Raster
+        );
+    }
     assert_eq!(
         raster_evidence_inner(b"II*\0\xff\xff\xff\x7f"),
         RasterEvidence::Unknown
