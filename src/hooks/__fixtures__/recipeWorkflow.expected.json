@@ -233,7 +233,7 @@
     }
    },
    "lumaNoiseReduction": 0,
-   "lumaNoiseVersion": 2,
+   "lumaNoiseVersion": 3,
    "lutData": null,
    "lutIntensity": 100,
    "lutIsSceneReferred": false,
@@ -627,7 +627,7 @@
     }
    },
    "lumaNoiseReduction": 0,
-   "lumaNoiseVersion": 2,
+   "lumaNoiseVersion": 3,
    "lutData": null,
    "lutIntensity": 100,
    "lutIsSceneReferred": false,
@@ -1019,7 +1019,7 @@
     }
    },
    "lumaNoiseReduction": 0,
-   "lumaNoiseVersion": 2,
+   "lumaNoiseVersion": 3,
    "lutData": null,
    "lutIntensity": 100,
    "lutIsSceneReferred": false,
@@ -1412,7 +1412,7 @@
     }
    },
    "lumaNoiseReduction": 0,
-   "lumaNoiseVersion": 2,
+   "lumaNoiseVersion": 3,
    "lutData": null,
    "lutIntensity": 100,
    "lutIsSceneReferred": false,
@@ -1807,7 +1807,7 @@
     }
    },
    "lumaNoiseReduction": 0,
-   "lumaNoiseVersion": 2,
+   "lumaNoiseVersion": 3,
    "lutData": null,
    "lutIntensity": 100,
    "lutIsSceneReferred": false,
@@ -2200,7 +2200,7 @@
     }
    },
    "lumaNoiseReduction": 0,
-   "lumaNoiseVersion": 2,
+   "lumaNoiseVersion": 3,
    "lutData": null,
    "lutIntensity": 100,
    "lutIsSceneReferred": false,
@@ -2605,7 +2605,7 @@
     }
    },
    "lumaNoiseReduction": 0,
-   "lumaNoiseVersion": 2,
+   "lumaNoiseVersion": 3,
    "lutData": null,
    "lutIntensity": 100,
    "lutIsSceneReferred": false,
@@ -3254,7 +3254,7 @@
     }
    },
    "lumaNoiseReduction": 0,
-   "lumaNoiseVersion": 2,
+   "lumaNoiseVersion": 3,
    "lutData": null,
    "lutIntensity": 100,
    "lutIsSceneReferred": false,
@@ -3647,7 +3647,7 @@
     }
    },
    "lumaNoiseReduction": 0,
-   "lumaNoiseVersion": 2,
+   "lumaNoiseVersion": 3,
    "lutData": null,
    "lutIntensity": 100,
    "lutIsSceneReferred": false,
@@ -4043,7 +4043,7 @@
     }
    },
    "lumaNoiseReduction": 15,
-   "lumaNoiseVersion": 2,
+   "lumaNoiseVersion": 3,
    "lutData": null,
    "lutIntensity": 100,
    "lutIsSceneReferred": false,
@@ -4834,7 +4834,7 @@
     }
    },
    "lumaNoiseReduction": 15,
-   "lumaNoiseVersion": 2,
+   "lumaNoiseVersion": 3,
    "lutData": null,
    "lutIntensity": 100,
    "lutIsSceneReferred": false,
@@ -6022,7 +6022,7 @@
     }
    },
    "lumaNoiseReduction": 15,
-   "lumaNoiseVersion": 2,
+   "lumaNoiseVersion": 3,
    "lutData": null,
    "lutIntensity": 100,
    "lutIsSceneReferred": false,
@@ -7083,7 +7083,7 @@
     }
    },
    "lumaNoiseReduction": 15,
-   "lumaNoiseVersion": 2,
+   "lumaNoiseVersion": 3,
    "lutData": null,
    "lutIntensity": 100,
    "lutIsSceneReferred": false,

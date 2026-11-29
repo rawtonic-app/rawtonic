@@ -881,9 +881,11 @@ export interface Adjustments extends Omit<RecipeKeys, HeldRecipeKey>, Required<P
    * Masking at their defaults). Photo-wide (layers follow it). */
   sharpenVersion?: number;
   /** Luminance noise reduction (crates/engine/src/image_processing.rs
-   * `LUMA_NOISE_VERSION`): 2 = noisy photos also lose isolated luminance
-   * specks (single pixels darker or brighter than all their neighbours,
-   * which the sharpening no longer lifts); 1 or missing on recipes that
+   * `LUMA_NOISE_VERSION`): 3 = set by the noise of the photo's flattest
+   * blocks (every pixel) instead of single-pixel samples, so busy frames are
+   * no longer smoothed as if their texture were noise; 2 = noisy photos also
+   * lose isolated luminance specks (single pixels darker or brighter than all
+   * their neighbours, which the sharpening no longer lifts); 1 or missing on recipes that
    * reduced luminance noise before it = the earlier filter (both are the
    * same without luminance noise reduction). Photo-wide (layers follow it). */
   lumaNoiseVersion?: number;
@@ -1778,7 +1780,7 @@ export const COLOR_GRADING_VERSION = 4;
 export const SHARPEN_VERSION = 8;
 
 /** The luminance noise reduction new edits start with (notes: reference/luma-noise-reference.md). */
-export const LUMA_NOISE_VERSION = 2;
+export const LUMA_NOISE_VERSION = 3;
 
 /** The render pipeline fixes new edits start with (`renderVersion`). */
 export const RENDER_VERSION = 23;

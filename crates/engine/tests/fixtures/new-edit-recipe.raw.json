@@ -382,7 +382,7 @@
   "hslVersion": 3,
   "colorGradingVersion": 4,
   "sharpenVersion": 8,
-  "lumaNoiseVersion": 2,
+  "lumaNoiseVersion": 3,
   "aiDenoiseVersion": 6,
   "renderVersion": 23,
   "sourceFrameVersion": 3,

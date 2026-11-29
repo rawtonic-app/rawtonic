@@ -3,7 +3,8 @@
 //! Fields added since are spliced into the recorded bytes at their offset
 //! (`temperature_version`, 0x101 = Temperature and Tint version 1 for these
 //! keyless recipes; `vibrance_version`, `structure_version`,
-//! `dehaze_version` (1 for them), `airlight` with its padding (0) and the
+//! `dehaze_version` (1 for them), `airlight` with its padding (0),
+//! `luma_nr_noise` and `luma_noise_blocks` with their padding (0) and the
 //! B&W Toning table (0) at the end),
 //! so every recorded field must still match.
 use super::{GlobalAdjustments, get_global_adjustments_from_json};
@@ -28,11 +29,13 @@ fn global_adjustments_match_recorded_main_bytes() {
         // the end (2026-11-08), then Structure's version (2026-11-09),
         // Dehaze's in the padding's place (2026-11-10) and the airlight
         // with its padding (2026-11-12; 0 = unknown, no photo here), and
-        // B&W Toning's flag in the padding and its table (2026-11-24; off).
+        // B&W Toning's flag in the padding and its table (2026-11-24; off),
+        // then the luminance noise reduction's own level and its block-level
+        // flag with their padding (2026-11-29; 0 for these keyless recipes).
         let recorded = case["uniformHex"].as_str().unwrap();
         let at = 2 * std::mem::offset_of!(GlobalAdjustments, temperature_version);
         let mut expected_added = String::new();
-        for byte in bytemuck::bytes_of(&[uniforms.vibrance_version, 1, 1, 0, 0, 0, 0]) {
+        for byte in bytemuck::bytes_of(&[uniforms.vibrance_version, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0]) {
             write!(expected_added, "{byte:02x}").unwrap();
         }
         expected_added.push_str(&"00".repeat(16 * crate::bw_toning::BW_TONING_LUT_SIZE));

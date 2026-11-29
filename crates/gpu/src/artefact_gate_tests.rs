@@ -1138,6 +1138,9 @@ struct GateChart {
     /// The decode's noise measurement (`noise_level::measure`), which RAW
     /// exports hand Sharpening 8's noise gate and Luminance NR.
     noise: f32,
+    /// Its block level (`noise_level::measure_blocks`), which Luminance NR
+    /// of `lumaNoiseVersion` 3 takes.
+    block_noise: Option<f32>,
 }
 
 fn charts() -> Vec<GateChart> {
@@ -1152,6 +1155,7 @@ fn charts() -> Vec<GateChart> {
             _ if kind == Kind::Speckle => 0.0,
             _ => panic!("{name}: no noise level measured"),
         };
+        let block_noise = rawtonic_rawdecode::noise_level::measure_blocks(&image);
         let fringed = rawtonic_engine::edge_fringe::apply_for_recipe(
             std::borrow::Cow::Borrowed(&image),
             &json!({ (rawtonic_engine::edge_fringe::VERSION_KEY): rawtonic_engine::edge_fringe::VERSION }),
@@ -1171,6 +1175,7 @@ fn charts() -> Vec<GateChart> {
             key,
             airlight,
             noise,
+            block_noise,
             segments: &STEPS,
         }
     };
@@ -1579,7 +1584,9 @@ fn render_lab(
     adjustments.global.image_key_low = low;
     adjustments.global.image_key_median = median;
     adjustments.global.airlight = chart.airlight.unwrap_or(0.0);
-    adjustments.global.noise_level = chart.noise;
+    adjustments
+        .global
+        .set_noise_levels(chart.noise, chart.block_noise);
     let masks = masks_for(recipe);
     let output = process_and_get_dynamic_image_inner(
         context,
@@ -2231,6 +2238,7 @@ fn artefact_gate() {
                 key: chart.key,
                 airlight: chart.airlight,
                 noise: chart.noise,
+                block_noise: chart.block_noise,
                 segments: chart.segments,
             };
             render_lab(&context, &slot, &twin, &bare())
@@ -2278,6 +2286,7 @@ fn artefact_gate() {
                     key: chart.key,
                     airlight: chart.airlight,
                     noise: chart.noise,
+                    block_noise: chart.block_noise,
                     segments: chart.segments,
                 };
                 part = render_lab(&context, &slot, &twin, &bare());

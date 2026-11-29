@@ -273,6 +273,7 @@ pub struct Proxy {
 fn measures_of(facts: Option<&SourceFacts>) -> Option<DecodeMeasures> {
     facts.map(|facts| DecodeMeasures {
         noise_level: facts.noise_level,
+        block_noise_level: facts.block_noise_level,
         image_key: facts.measured_image_key(),
         airlight: facts.airlight,
     })
@@ -1193,6 +1194,7 @@ impl SourceData {
         let mut facts = source_facts::collect(&path);
         if let Some(measures) = measures {
             facts.noise_level = measures.noise_level;
+            facts.block_noise_level = measures.block_noise_level;
             facts.set_image_key(measures.image_key);
             facts.airlight = measures.airlight;
         }
@@ -4128,6 +4130,7 @@ pub(crate) mod tests {
         rawtonic_rawdecode::image_key::record(&path, [0.2, 0.7, 0.4]);
         let own = DecodeMeasures {
             noise_level: Some(0.01),
+            block_noise_level: Some(0.008),
             image_key: Some([0.1, 0.6, 0.3]),
             airlight: Some(0.4),
         };
