@@ -116,7 +116,9 @@ artefact_gate_wanted() {
   printf '%s\n' $RUST_PKGS | grep -qx -e rawtonic-gpu -e rawtonic-engine -e rawtonic-rawdecode
 }
 artefact_gate() {
-  cargo test --workspace --locked --lib -- --ignored --exact \
+  # The full grid, whatever a diagnostic run left in the shell.
+  env -u ARTEFACT_GATE_ROWS -u ARTEFACT_GATE_OUT -u ARTEFACT_GATE_DUMP \
+    cargo test --workspace --locked --lib -- --ignored --exact \
     gpu_processing::preview_tests::slider_response::artefact_gate::artefact_gate
 }
 

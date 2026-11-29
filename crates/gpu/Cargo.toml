@@ -46,6 +46,8 @@ windows-sys = { version = "0.61", features = ["Win32_System_LibraryLoader"] }
 moxcms = "0.8"
 base64 = { workspace = true }
 rawtonic-engine = { path = "../engine", version = "0.1.0", features = ["test-support"] }
+# The artefact gate's synthetic mosaic DNGs (fingerprint::synthetic).
+rawtonic-rawdecode = { path = "../rawdecode", version = "0.1.0", features = ["test-support"] }
 # compile_probe writes SPIR-V itself (its `spirv` candidates).
 # hlsl-out: the DX12 HLSL of display variants is checked off Windows
 # (display_variant_ir tests; vendor/naga/RAWTONIC_PATCH.md).
