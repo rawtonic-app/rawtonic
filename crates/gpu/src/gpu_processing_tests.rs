@@ -724,6 +724,59 @@ fn anchor_version_23_compiles_only_for_its_recipes() {
 }
 
 #[test]
+fn highlights_version_24_compiles_only_for_its_recipes() {
+    // Version 24 changes the Camera Raw look's lowered Highlights only.
+    let adjustments = |profile: serde_json::Value| {
+        let mut a = get_all_adjustments_from_json(&profile, true, Some(1));
+        a.global.tonemapper_mode = 3;
+        a
+    };
+    let features = |profile: serde_json::Value| {
+        preview_features(&adjustments(profile)) & HIGHLIGHTS_V24_FEATURE
+    };
+    for edit in [
+        json!({"highlights": -30, "toneVersion": 24}),
+        json!({"shadows": 30, "highlights": -30, "whites": -20, "toneVersion": 24}),
+    ] {
+        assert_eq!(features(edit.clone()), HIGHLIGHTS_V24_FEATURE, "{edit}");
+        // Under another look the shader never runs it.
+        for mode in [0, 1, 2, 4] {
+            let mut other = adjustments(edit.clone());
+            other.global.tonemapper_mode = mode;
+            assert_eq!(
+                preview_features(&other) & HIGHLIGHTS_V24_FEATURE,
+                0,
+                "{edit} {mode}"
+            );
+            assert_eq!(tone_level(&other) & 512, 0, "{edit} {mode}");
+        }
+    }
+    let mut layer = local_profile(json!({"highlights": -30}));
+    layer["toneVersion"] = json!(24);
+    assert_eq!(features(layer), HIGHLIGHTS_V24_FEATURE);
+    // Version 23's recipes, raised Highlights, other sliders and the key
+    // alone keep the shader without it: saved edits compile the code they
+    // had.
+    for edit in [
+        json!({"highlights": -30, "toneVersion": 23}),
+        json!({"shadows": 30, "highlights": 30, "toneVersion": 24}),
+        json!({"whites": -30, "blacks": 20, "contrast": 20, "toneVersion": 24}),
+        json!({"toneVersion": 24}),
+    ] {
+        assert_eq!(features(edit.clone()), 0, "{edit}");
+    }
+    // Its feature pipeline is version 23's plus the fall-back.
+    assert_eq!(
+        tone_level(&adjustments(json!({"highlights": -30, "toneVersion": 24}))),
+        4 | 128 | 512
+    );
+    assert_eq!(
+        tone_level(&adjustments(json!({"highlights": -30, "toneVersion": 23}))),
+        4 | 128
+    );
+}
+
+#[test]
 fn shadows_version_19_compiles_only_where_shadows_are_raised() {
     let adjustments =
         |profile: serde_json::Value| get_all_adjustments_from_json(&profile, true, Some(1));
@@ -913,6 +966,11 @@ fn preview_features_preserve_global_and_local_effects() {
         // The base colour table of render version 22 likewise
         // (`base_colour_compiles_only_for_the_neutral_raw_look`).
         if expected & BASE_COLOUR_FEATURE != 0 {
+            continue;
+        }
+        // Lowered Highlights' edge fall-back of version 24 likewise
+        // (`highlights_version_24_compiles_only_for_its_recipes`).
+        if expected & HIGHLIGHTS_V24_FEATURE != 0 {
             continue;
         }
         // Lowered Dehaze of version 2 likewise
@@ -15858,6 +15916,132 @@ fn tone_version_14_highlights_no_light_rim() {
         assert!(
             det_14 > 0.95 * det_13,
             "Highlights -{amount}: texture {det_14:.3} (version 13 {det_13:.3})"
+        );
+    }
+}
+
+/// Lit lettering on a dark ground (HLH1): vertical strokes 20 px wide every
+/// 64 px, their edges soft as a lens draws them (a logistic over about
+/// 3 px) and their level falling 0.6 EV from the middle to the edges, at
+/// four levels (one per band of 270 rows) from −4.5 to −3 EV over a ground
+/// at −7.5 EV. Rendered at Exposure +2, the strokes' edges pass through
+/// the tones lowered Highlights starts to pull. Row 0 of each band holds a
+/// slow ramp instead (the per-pixel response, see the test).
+fn highlights_v24_strokes(width: u32, height: u32) -> Vec<f32> {
+    (0..height)
+        .flat_map(|y| (0..width).map(move |x| (x, y)))
+        .map(|(x, y)| {
+            let band = y / 270;
+            if y % 270 < 24 {
+                // A ramp from −9.5 to 0 EV over the row: neighbours 8 px
+                // apart differ by 0.07 EV.
+                return (2.0f32).powf(-9.5 + 9.5 * x as f32 / (width - 1) as f32);
+            }
+            let level = -4.5 + 0.5 * band as f32;
+            let centre = (x / 64) as f32 * 64.0 + 32.0;
+            let d = (x as f32 + 0.5 - centre).abs();
+            let inside = 1.0 / (1.0 + ((d - 10.0) / 0.75).exp());
+            let falloff = 0.6 * (d / 10.0).min(1.0).powi(2);
+            let bright = (2.0f32).powf(level - falloff);
+            let ground = (2.0f32).powf(-7.5);
+            ground + (bright - ground) * inside
+        })
+        .collect()
+}
+
+#[test]
+#[ignore = "requires a native GPU; lowered Highlights of tone version 24 draws no rim inside lit lettering"]
+fn tone_version_24_highlights_no_rim_in_bright_shapes() {
+    let context = context();
+    // 1080 rows: the base's samples at their reference size.
+    let (width, height) = (1024u32, 1080u32);
+    let _limit = DeviceCompileLimit::set(&context);
+    let processor = GpuProcessor::for_exports(context.clone(), width, height).unwrap();
+    let strokes = grey_texture(
+        &context,
+        width,
+        height,
+        &highlights_v24_strokes(width, height),
+    );
+    let look = (3, 2.0);
+    let render = |recipe: serde_json::Value| {
+        render_raw_look(&processor, &strokes, (width, height), &recipe, look)
+    };
+    let w = width as usize;
+    // Rows 4..20 of a band: the ramp; rows 40..230: the strokes, averaged
+    // over rows into one profile per band.
+    let lstar_row_mean = |img: &[[u16; 3]], band: usize, rows: std::ops::Range<usize>| {
+        let n = rows.len() as f64;
+        (0..w)
+            .map(|x| {
+                rows.clone()
+                    .map(|r| lstar_of_codes(&img[(band * 270 + r) * w + x]))
+                    .sum::<f64>()
+                    / n
+            })
+            .collect::<Vec<f64>>()
+    };
+    // Without lowered Highlights version 24 renders as version 23, and so
+    // does lowered Highlights under the other looks.
+    for recipe in [json!({ "exposure": 2.0 }), json!({ "exposure": 2.0, "highlights": 60, "shadows": 40 })] {
+        let mut v23 = recipe.clone();
+        v23["toneVersion"] = json!(23);
+        let mut v24 = recipe.clone();
+        v24["toneVersion"] = json!(24);
+        assert_same_export(&render(v23), &render(v24), &format!("{recipe}"));
+    }
+    for other in [(2, 2.0), (0, 2.0)] {
+        let recipe = |v: u64| json!({ "exposure": 2.0, "highlights": -100, "toneVersion": v });
+        assert!(
+            render_raw_look(&processor, &strokes, (width, height), &recipe(23), other)
+                == render_raw_look(&processor, &strokes, (width, height), &recipe(24), other),
+            "lowered Highlights under {other:?} differs"
+        );
+    }
+    let neutral = render(json!({ "exposure": 2.0, "toneVersion": 24 }));
+    for amount in [50, 100] {
+        let mut worst = [0.0f64; 2];
+        for (slot, version) in [23u64, 24].into_iter().enumerate() {
+            let edit = render(json!({ "exposure": 2.0, "highlights": -amount, "toneVersion": version }));
+            for band in 0..4 {
+                // The per-pixel response: on the slow ramp the base sits on
+                // the pixel, so neutral L* → edited L* there is the tone
+                // change without any spatial part.
+                let ramp_n = lstar_row_mean(&neutral, band, 4..20);
+                let ramp_e = lstar_row_mean(&edit, band, 4..20);
+                let respond = |l: f64| {
+                    let i = ramp_n.partition_point(|&v| v < l).clamp(1, w - 1);
+                    let t = ((l - ramp_n[i - 1]) / (ramp_n[i] - ramp_n[i - 1]).max(1e-9)).clamp(0.0, 1.0);
+                    ramp_e[i - 1] + t * (ramp_e[i] - ramp_e[i - 1])
+                };
+                let n = lstar_row_mean(&neutral, band, 40..230);
+                let e = lstar_row_mean(&edit, band, 40..230);
+                // Strokes away from the frame's sides: the edited profile's
+                // departure from the per-pixel response, relative to the
+                // stroke's middle, over the stroke's lit part (neutral L* at
+                // least 10 above the ground's).
+                let ground = n[0];
+                for stroke in 2..w / 64 - 2 {
+                    let c = stroke * 64 + 32;
+                    let mid = e[c] - respond(n[c]);
+                    for x in c - 16..c + 16 {
+                        if n[x] > ground + 10.0 {
+                            let halo = (e[x] - respond(n[x]) - mid).abs();
+                            worst[slot] = worst[slot].max(halo);
+                        }
+                    }
+                }
+            }
+        }
+        eprintln!(
+            "Highlights -{amount} at Exposure +2: rim inside lit strokes {:.2} → {:.2} L*",
+            worst[0], worst[1]
+        );
+        assert!(
+            worst[1] <= 1.0,
+            "Highlights -{amount}: rim inside lit strokes {:.2} L* (version 23 {:.2})",
+            worst[1],
+            worst[0]
         );
     }
 }

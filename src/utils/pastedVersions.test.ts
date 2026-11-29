@@ -66,4 +66,10 @@ describe('toneVersionAfterReset', () => {
     expect(toneVersionAfterReset([layer({ shadows: -50, highlights: 40 })], 22, 23)).toBe(23);
     expect(toneVersionAfterReset([layer({ shadows: 50 })], 23, 23)).toBe(23);
   });
+  it("keeps the photo's version where a layer lowers Highlights across version 24", () => {
+    // Version 24's edge fall-back changes lowered Highlights only.
+    expect(toneVersionAfterReset([layer({ highlights: -40 })], 23, 24)).toBe(23);
+    expect(toneVersionAfterReset([layer({ shadows: 50 })], 23, 24)).toBe(24);
+    expect(toneVersionAfterReset([layer({ highlights: 40 })], 23, 24)).toBe(24);
+  });
 });
