@@ -831,9 +831,19 @@ mod tests {
         assert_eq!(thumbnails(system(), chosen(&p3())), (None, None));
         // Another one: the table that ends at its values.
         let (lut, notice) = thumbnails(system(), chosen(&adobe));
+        // The embedded profile's header carries the time it was made (bytes
+        // 24..36, ICC.1 7.2.1): two builds a second apart differ there only.
+        let undated = |mut found: Option<rawtonic_display_profile::WebviewThumbnails>| {
+            if let Some(tag) = found.as_mut().and_then(|t| t.tag.as_mut()) {
+                tag[24..36].fill(0);
+            }
+            found
+        };
         assert_eq!(
-            lut,
-            rawtonic_display_profile::managed_webview_thumbnails(&adobe, Some(&p3())).unwrap()
+            undated(lut.clone()),
+            undated(
+                rawtonic_display_profile::managed_webview_thumbnails(&adobe, Some(&p3())).unwrap()
+            )
         );
         assert!(lut.is_some() && notice.is_none());
         let (lut, _) = thumbnails(SystemProfile::NoneAssigned, chosen(&adobe));
