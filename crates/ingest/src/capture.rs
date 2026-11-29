@@ -918,13 +918,11 @@ fn candidate_lens_name(candidates: &[rawler::lens::LensDescription]) -> Option<S
     names.all(|name| name == first).then_some(first)
 }
 
-/// The lens name the file itself states where the EXIF reader did not read
-/// it, else the lens the maker-note lens ID leaves as candidates; only when
-/// no lens name was read (the EXIF's own name always wins).
+/// The lens the maker-note lens ID leaves as candidates, only when no lens
+/// name was read (the file's own name always wins).
 fn apply_candidate_lens(capture: &mut Capture, metadata: &rawler::decoders::RawMetadata) {
     if capture.lens.is_none() {
-        capture.lens = clean(metadata.stated_lens_name.as_deref())
-            .or_else(|| candidate_lens_name(&metadata.lens_candidates));
+        capture.lens = candidate_lens_name(&metadata.lens_candidates);
     }
 }
 
@@ -962,6 +960,7 @@ fn apply_raw(capture: &mut Capture, metadata: &rawler::decoders::RawMetadata) {
     capture.lens = capture
         .lens
         .take()
+        .or(clean(metadata.stated_lens_name.as_deref()))
         .or(clean(exif.lens_model.as_deref()))
         .or_else(|| {
             metadata
@@ -2209,23 +2208,6 @@ pub(crate) mod tests {
             candidate_lens_name(&[sigma, candidate("Sigma", "50mm f/1.4 EX DG HSM")]),
             None
         );
-    }
-
-    /// A lens name the file states beats the maker-note candidates.
-    #[test]
-    fn a_stated_lens_name_beats_candidates() {
-        let mut metadata = rawler::decoders::RawMetadata {
-            lens_candidates: vec![candidate("Sigma", "30mm f/1.4 EX DC HSM")],
-            stated_lens_name: Some(" EF-S35mm f/1.8 ".into()),
-            ..Default::default()
-        };
-        let mut capture = Capture::default();
-        apply_candidate_lens(&mut capture, &metadata);
-        assert_eq!(capture.lens.as_deref(), Some("EF-S35mm f/1.8"));
-        metadata.stated_lens_name = None;
-        let mut capture = Capture::default();
-        apply_candidate_lens(&mut capture, &metadata);
-        assert_eq!(capture.lens.as_deref(), Some("Sigma 30mm f/1.4 EX DC HSM"));
     }
 
     /// Lenses a file names only by the maker note's lens code (raw.pixls.us

@@ -442,14 +442,14 @@ impl<'a> Decoder for DngDecoder<'a> {
       self
         .pentax_makernote(file)
         .and_then(|makernote| super::pef::pentax_lens_from_makernote(&cam, &makernote))
-        .cloned()
     } else {
       None
     };
-    // The lens stays out of `exif`: the file's EXIF (and so an export with
-    // its metadata) is what the file states.
+    // The lens stays out of `exif` and `lens` (the file's EXIF, an export with
+    // its metadata and lens detection are what the file states): its name is
+    // only offered for the catalog.
     let mut mdata = RawMetadata::new(&cam, exif);
-    mdata.lens = lens;
+    mdata.stated_lens_name = lens.map(|lens| format!("{} {}", lens.lens_make, lens.lens_model));
     Ok(mdata)
   }
 

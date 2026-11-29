@@ -247,9 +247,9 @@ pub struct RawMetadata {
   /// Canon LensType); empty otherwise.
   #[serde(default)]
   pub lens_candidates: Vec<LensDescription>,
-  /// Rawtonic patch (LENSID1): the lens name the file itself states where
-  /// the decoder does not put it into `exif` (Canon CR3's CMT2 LensModel,
-  /// used as a lookup key only).
+  /// Rawtonic patch (LENSID1): the lens name for the catalog where the
+  /// decoder does not put it into `exif` or `lens`: Canon CR3's own CMT2
+  /// LensModel (a lookup key only), a Pentax DNG's maker-note lens.
   #[serde(default)]
   pub stated_lens_name: Option<String>,
   pub unique_image_id: Option<u128>,
