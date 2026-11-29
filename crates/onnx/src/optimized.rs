@@ -197,6 +197,17 @@ impl Entry {
         Ok(Lookup::Graph(self.dir.join(&graph.name)))
     }
 
+    /// Whether a session would save this entry now: it has no manifest yet
+    /// (looked at only, not verified; a damaged entry is found by the
+    /// session's own `lookup`) and no save of it failed in this process.
+    pub(crate) fn pending(&self) -> bool {
+        !self.manifest_path().exists()
+            && !FAILED
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .contains(&self.key)
+    }
+
     /// An entry file name of this key (`K-ID.onnx` or `K-ID.weights`).
     fn is_entry_file(&self, name: &str) -> bool {
         let Some(rest) = name.strip_prefix(&format!("{}-", self.key)) else {
@@ -750,6 +761,31 @@ mod tests {
         assert!(names.iter().all(|n| !n.starts_with('.')), "{names:?}");
         let manifest = fs::read_to_string(entry.manifest_path()).unwrap();
         assert!(manifest.contains(&rawtonic_fs::sha256_hex(b"source model")));
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    /// A model without a manifest is pending until its save is published
+    /// (a quick session's manifest without a graph counts) or a save of it
+    /// failed in this process.
+    #[test]
+    fn an_entry_is_pending_until_published_or_failed() {
+        let dir = scratch("pending");
+        let source = dir.join("model.onnx");
+        fs::write(&source, b"source model").unwrap();
+        let cache = dir.join("cache");
+        let entry = test_entry(&cache, &source, ModelKind::Subject).unwrap();
+        assert!(entry.pending());
+        let save = entry.start_save().unwrap();
+        fs::write(&save.graph_temp, b"graph").unwrap();
+        assert!(entry.pending(), "not before the manifest is published");
+        assert_eq!(save.publish(&entry, false).unwrap(), Kept::No);
+        assert!(!entry.pending());
+        let other = dir.join("other.onnx");
+        fs::write(&other, b"another model").unwrap();
+        let failed = test_entry(&cache, &other, ModelKind::Sky).unwrap();
+        assert!(failed.pending());
+        failed.failed();
+        assert!(!failed.pending());
         let _ = fs::remove_dir_all(dir);
     }
 

@@ -2693,8 +2693,12 @@ pub async fn preload_ai_mask_models(
 /// not masked yet; one at a time. Installed models only, not at macOS's
 /// critical memory level or in Low Power Mode, and only for a model that
 /// has not run here yet (`core_ml_first_run_pending`; always false away
-/// from macOS):
-/// two file checks afterwards. Each model starts only while no export runs
+/// from macOS). Away from macOS the same request prepares the CPU
+/// session's optimized graph of an installed model that has none saved
+/// yet (`onnx_graph_pending`; a fresh install with the models, a new ONNX
+/// Runtime or model file): the load alone builds and saves it, no run
+/// (Subject on the 680M's CPU 8.9 + 1.6 s before the first click's run,
+/// 3.6 s from the saved graph; AIMW1). Two file checks afterwards. Each model starts only while no export runs
 /// and the open photo's decode and frames are quiet (a drag renders them),
 /// then as work made ahead in the memory budget (`ai_ahead::admit`). The
 /// run is on a constant input on a utility-QoS thread (`at_utility_qos`);
@@ -2756,10 +2760,18 @@ pub async fn warm_up_ai_mask_models(
         // load (a cold load takes 4-10 s): the run cannot be paused.
         loop {
             attempt += 1;
-            if !crate::ai_processing::core_ml_first_run_pending(&app_handle, kind == AutoMask::Sky)
-            {
+            let sky = kind == AutoMask::Sky;
+            // Core ML's kernels (macOS), else the CPU session's optimized
+            // graph (elsewhere), which the load alone prepares: no run.
+            let graph_only = !crate::ai_processing::core_ml_first_run_pending(&app_handle, sky);
+            if graph_only && !crate::ai_processing::onnx_graph_pending(&app_handle, sky) {
                 break;
             }
+            let what = if graph_only {
+                "optimized CPU graph"
+            } else {
+                "GPU kernels"
+            };
             // As the masks made ahead (`ai_ahead`): after the decodes, with
             // memory for the model and its run.
             let job = match kind {
@@ -2776,7 +2788,7 @@ pub async fn warm_up_ai_mask_models(
             )
             .await
             {
-                log::info!("AI {name} mask: GPU kernels not built ahead, {why}");
+                log::info!("AI {name} mask: {what} not built ahead, {why}");
                 return Ok(());
             }
             if kind == AutoMask::Subject {
@@ -2791,7 +2803,7 @@ pub async fn warm_up_ai_mask_models(
             {
                 Ok(run) => run,
                 Err(why) => {
-                    log::info!("AI {name} mask: GPU kernels not built ahead, {why:?}");
+                    log::info!("AI {name} mask: {what} not built ahead, {why:?}");
                     return Ok(());
                 }
             };
@@ -2804,8 +2816,17 @@ pub async fn warm_up_ai_mask_models(
                 },
                 &stop,
                 // Right before the run, which cannot be paused.
-                || stop().or_else(|| busy_now(exporting, crate::memory_broker::visible_busy)),
+                || {
+                    if graph_only {
+                        return None;
+                    }
+                    stop().or_else(|| busy_now(exporting, crate::memory_broker::visible_busy))
+                },
                 async |network: Network| {
+                    // The load saved the graph (`rawtonic_onnx::optimized`).
+                    if graph_only {
+                        return Ok(true);
+                    }
                     tauri::async_runtime::spawn_blocking(move || {
                         crate::ai_processing::at_utility_qos(|| network.warm_up())
                     })
@@ -2825,17 +2846,18 @@ pub async fn warm_up_ai_mask_models(
             )
             .await?;
             match outcome {
+                WarmUp::Built { load_ms, .. } if graph_only => {
+                    log::info!("AI {name} mask: {what} built ahead (load {load_ms} ms, no run)")
+                }
                 WarmUp::Built { load_ms, run_ms } => log::info!(
-                    "AI {name} mask: GPU kernels built ahead (load {load_ms} ms, run {run_ms} ms)"
+                    "AI {name} mask: {what} built ahead (load {load_ms} ms, run {run_ms} ms)"
                 ),
                 WarmUp::Stopped(reason) if reason == WARM_UP_BUSY && attempt < WARM_UP_ATTEMPTS => {
-                    log::info!(
-                        "AI {name} mask: GPU kernels not built yet, {reason}; waiting again"
-                    );
+                    log::info!("AI {name} mask: {what} not built yet, {reason}; waiting again");
                     continue;
                 }
                 WarmUp::Stopped(reason) => {
-                    log::info!("AI {name} mask: GPU kernels not built ahead, {reason}");
+                    log::info!("AI {name} mask: {what} not built ahead, {reason}");
                     return Ok(());
                 }
                 WarmUp::Failed(e) => log::warn!("AI {name} mask: building ahead failed: {e}"),

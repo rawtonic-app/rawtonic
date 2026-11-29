@@ -560,6 +560,37 @@ fn gpu_verdict_allows(known: Option<check::Verdict>) -> bool {
     )
 }
 
+/// Whether loading `path` (a `kind` model) now would make a CPU session
+/// that optimizes the graph and saves it (`optimized`): CPU sessions keep
+/// this model's graph, the cache folder is set, none is saved for this
+/// file, runtime and CPU yet, and the model would load on the CPU (no GPU
+/// whose check found it faster; a GPU not checked yet loads it on the CPU
+/// first). On the 680M's CPU the first Subject session took 8.9 s to build
+/// and 1.6 s to save against 3.6 s from the saved graph (G76 WAIW2/WAIW3),
+/// so the app prepares it ahead (AIMW1). Loads ONNX Runtime for the key;
+/// looks at files only, loads no model.
+pub fn optimized_graph_pending(path: &Path, kind: ModelKind) -> bool {
+    let settings = settings();
+    let Some(dir) = settings.optimized_graphs.as_ref() else {
+        return false;
+    };
+    if !kind.keeps_optimized_graph() || !path.is_file() {
+        return false;
+    }
+    let on_cpu = match forced_provider() {
+        Some(provider) => provider == Provider::Cpu,
+        None => {
+            models_run_on_cpu_only()
+                || first_gpu(kind, &settings, None).is_none_or(|device| {
+                    let (known, _) =
+                        check::known(path, kind, &device, settings.checks_file.as_ref());
+                    known != Some(check::Verdict::Faster)
+                })
+        }
+    };
+    on_cpu && optimized::Entry::new(dir, path, kind).is_ok_and(|entry| entry.pending())
+}
+
 /// `RAWTONIC_AI_PROVIDER`, if set to a provider's name.
 pub fn forced_provider() -> Option<Provider> {
     std::env::var("RAWTONIC_AI_PROVIDER")
