@@ -27,6 +27,8 @@ fn schema_40_reads_photographs_without_a_lens_again_and_only_those() {
         "imported.DNG",
         "unread.DNG",
         "emptyimport.DNG",
+        "nolens.DNG",
+        "offline.DNG",
     ];
     let ids: Vec<String> = names
         .iter()
@@ -40,6 +42,8 @@ fn schema_40_reads_photographs_without_a_lens_again_and_only_those() {
     lib.record_facts(&ids[1], &lens(Some("Own lens"))).unwrap();
     lib.record_facts(&ids[2], &lens(None)).unwrap();
     lib.record_facts(&ids[4], &lens(None)).unwrap();
+    lib.record_facts(&ids[5], &lens(None)).unwrap();
+    lib.record_facts(&ids[6], &lens(None)).unwrap();
     drop(lib);
     // A library of schema 39, as the earlier build left it; one photograph
     // carries a lens imported from another catalog (`lens_import`).
@@ -51,6 +55,9 @@ fn schema_40_reads_photographs_without_a_lens_again_and_only_those() {
     .unwrap();
     // A catalog import that recorded no lens stores an empty name: none.
     db.execute("UPDATE assets SET lens_import='' WHERE id=?", [&ids[4]])
+        .unwrap();
+    // A photograph on an archive drive that is offline during the upgrade.
+    db.execute("UPDATE assets SET missing=1 WHERE id=?", [&ids[6]])
         .unwrap();
     db.execute_batch(include_str!("undo_0040.sql")).unwrap();
     drop(db);
@@ -67,7 +74,12 @@ fn schema_40_reads_photographs_without_a_lens_again_and_only_those() {
     // another photograph already has; the backlog is then empty.
     let filled = |path: &Path| {
         let file = path.file_name().unwrap().to_string_lossy().to_string();
-        Some(lens(Some(&format!("Lens of {file}"))))
+        // The file states no lens (nothing a decoder can name).
+        Some(lens(
+            (file != "nolens.DNG" && file != "offline.DNG")
+                .then(|| format!("Lens of {file}"))
+                .as_deref(),
+        ))
     };
     lib.fill_all_facts(&AtomicBool::new(false), &filled)
         .unwrap();
@@ -86,11 +98,34 @@ fn schema_40_reads_photographs_without_a_lens_again_and_only_those() {
         )
         .unwrap();
     assert_eq!(imported.as_deref(), Some("Imported lens"), "kept");
-    assert_eq!(lib.facts_backlog().unwrap(), 0);
+    assert_eq!(after(5).as_deref(), None);
+    assert!(!read(6), "offline photograph waits");
+    assert_eq!(
+        lib.facts_backlog().unwrap(),
+        0,
+        "offline ones are not pending"
+    );
 
-    // Once: a photograph still blank after the pass is not read again by
-    // reopening the library.
+    // Once: a photograph still blank after the pass is read no more, also
+    // after reopening the library.
     drop(lib);
     let lib = Library::open(&job).unwrap();
+    assert_eq!(lib.facts_backlog().unwrap(), 0);
+    assert!(lib.facts(&ids[5]).unwrap().unwrap().1);
+
+    // The offline photograph is read when it is back.
+    rusqlite::Connection::open(job.join("session.sqlite"))
+        .unwrap()
+        .execute("UPDATE assets SET missing=0 WHERE id=?", [&ids[6]])
+        .unwrap();
+    assert_eq!(lib.facts_backlog().unwrap(), 1);
+    lib.fill_all_facts(&AtomicBool::new(false), &|_: &Path| {
+        Some(lens(Some("Back")))
+    })
+    .unwrap();
+    assert_eq!(
+        lib.facts(&ids[6]).unwrap().unwrap().0.lens.as_deref(),
+        Some("Back")
+    );
     assert_eq!(lib.facts_backlog().unwrap(), 0);
 }

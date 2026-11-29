@@ -4,7 +4,9 @@
 -- imported from another catalog, `lens_import`; an empty one is none) are
 -- read again once by the background pass, which replaces only capture facts,
 -- never a rating anyone gave (`facts::write_facts`). A lens already named
--- stays as it is, `lens_import` is not touched. No table changes.
+-- stays as it is, `lens_import` is not touched. Photographs that are offline
+-- now are marked too: the pass reads them once they are back. No table
+-- changes.
 UPDATE assets SET facts_read=0
- WHERE facts_read=1 AND lens='' AND (lens_import IS NULL OR lens_import='') AND missing=0;
+ WHERE facts_read=1 AND lens='' AND (lens_import IS NULL OR lens_import='');
 PRAGMA user_version=40;
