@@ -969,6 +969,17 @@ pub async fn precompute_ai_subject_mask(
         .as_ref()
         .map(|id| AiTaskGuard::new(&ai_state.tasks, id.clone()));
     let cancelled = || _guard.as_ref().is_some_and(|g| g.token.is_cancelled());
+    // Encoded already with the models loaded: nothing to do. `sam_embeddings`
+    // would build the photo's warped image again when the caches let it go,
+    // outside any reservation (review r1).
+    let models_loaded = || {
+        lock_recover(&ai_state.models)
+            .as_ref()
+            .is_some_and(|ai| ai.sam_models.is_some())
+    };
+    if models_loaded() && sam_encoding_cached(&state, &ai_state, &js_adjustments) {
+        return Ok(AheadMask::Ready);
+    }
     // The models' load takes a turn as their run does (`sam_load_turn`).
     let mut load_turn = None;
     // An encoding made ahead's reservation in the memory budget, or one of
@@ -1076,19 +1087,28 @@ pub async fn precompute_ai_subject_mask(
         load_turn = sam_load_turn(&ai_state, true).await;
     }
     let _load_turn = load_turn;
-    // Not made ahead (an object selection shown, without `background`): a
-    // request of the photographer in the memory budget before the encoder
-    // loads, unless one is held already or the encoding is cached.
+    // Not made ahead (an Object layer or Remove's Detect objects active,
+    // without `background`): the same bounded admission before the encoder
+    // loads, unless one is held already or the encoding is cached. Nobody
+    // waits on it either: the click or box on the photo encodes it with its
+    // own admission (`generate_ai_subject_mask`; review r1).
     if _ahead.is_none() && _asked.is_none() {
-        _asked = admit_object_encoding(
-            &app_handle,
-            &state,
-            &ai_state,
-            &js_adjustments,
-            "AI object encoding for the masking tools",
-            &cancelled,
-        )
-        .await?;
+        match admit_tools_encoding(&app_handle, &state, &ai_state, &js_adjustments, &cancelled)
+            .await
+        {
+            ToolsEncoding::Cached => {}
+            ToolsEncoding::Granted(reservation) => _asked = Some(reservation),
+            ToolsEncoding::NoRoom => {
+                log::info!(
+                    "AI object mask: not encoded ahead, no room for its estimate; an object click encodes the photo"
+                );
+                return Ok(AheadMask::Dropped);
+            }
+            ToolsEncoding::Cancelled => {
+                log::info!("AI object mask: not encoded ahead, the task was cancelled");
+                return Ok(AheadMask::Unavailable);
+            }
+        }
     }
     // An encoding ahead of a photo opened downloads nothing, not even the
     // encoder's Core ML program prepared beside the loaded models.
@@ -2307,9 +2327,11 @@ fn object_encoding_peak(model_loaded: bool, pixels: u64, warp_shared: bool) -> u
     encoder.saturating_add(warp)
 }
 
-/// Reserves the object encoder's load and run for a request of the
-/// photographer (MEM18's measured peak, `ai_ahead::estimated_peak`), None
-/// when the photo's encoding is cached.
+/// Reserves the object encoder's load and run for a click or box on the
+/// photo (`object_encoding_need`), None when the photo's encoding is
+/// cached: as a click on Subject before G74/BRK2, never refused (no
+/// memory-wait notice for object layers yet). The encoding computed before
+/// the click takes `admit_tools_encoding`.
 async fn admit_object_encoding(
     app_handle: &tauri::AppHandle,
     state: &AppState,
