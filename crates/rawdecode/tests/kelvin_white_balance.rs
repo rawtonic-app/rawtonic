@@ -369,8 +369,10 @@ fn whole_slider_range_has_no_nan_or_fallback() {
     assert!(problems.is_empty(), "{}", problems.join("\n"));
 }
 
-/// Whites the limits do not reach render exactly as before (saved edits
-/// at ordinary settings keep their pixels whichever way they are solved).
+/// Settings the limits do not reach render exactly as before: cone gains
+/// within 0.1–10, a camera neutral above 0.001 of its largest channel and
+/// multipliers within 12× (beyond that the old solve's daylight fallback,
+/// which this colour path does not run, differs).
 #[test]
 fn whites_within_the_limits_render_as_before() {
     for camera in &CAMERAS {
@@ -434,5 +436,13 @@ fn write_low_kelvin_grid() {
             }
         }
     }
-    std::fs::write(path, csv).unwrap();
+    // A new file only: never truncate or follow an existing name.
+    use std::io::Write;
+    std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&path)
+        .unwrap_or_else(|e| panic!("{path} exists or cannot be created: {e}"))
+        .write_all(csv.as_bytes())
+        .unwrap();
 }

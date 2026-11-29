@@ -301,6 +301,67 @@ pub fn reached_white(white: [f64; 3]) -> Option<[f64; 3]> {
     (reached[1] > 0.0).then(|| reached.map(|v| v / reached[1]))
 }
 
+/// The white `reached_white` turns into `reached` (XYZ, any scale: a
+/// camera neutral keeps only its chromaticity), normalised to Y = 1:
+/// `reached` itself within the limits, else the white whose limited gains
+/// reach it, at the scale whose requested white has Y = 1 (Y grows with the
+/// scale: the Y row of Bradford's inverse is positive). A gain beyond what
+/// the limit reaches (≤ 0.05, ≥ 20) is taken just inside it, the nearest
+/// setting there is.
+pub fn requested_white(reached: [f64; 3]) -> Option<[f64; 3]> {
+    if !(reached[1].is_finite() && reached[1] > 0.0) {
+        return None;
+    }
+    let reached = reached.map(|v| v / reached[1]);
+    let (f, t) = (apply(&BRADFORD, D50), apply(&BRADFORD, reached));
+    if !t.iter().all(|v| v.is_finite()) {
+        return None;
+    }
+    if (0..3).all(|i| (0.1..=10.0).contains(&(t[i] / f[i]))) {
+        return Some(reached);
+    }
+    let to_xyz = invert(&BRADFORD)?;
+    let requested = |scale: f64| {
+        let lms: [f64; 3] = std::array::from_fn(|i| unlimited_gain(scale * t[i] / f[i]) * f[i]);
+        apply(&to_xyz, lms)
+    };
+    let (mut low, mut high) = (1e-3f64.ln(), 1e3f64.ln());
+    for _ in 0..80 {
+        let mid = 0.5 * (low + high);
+        if requested(mid.exp())[1] < 1.0 {
+            low = mid;
+        } else {
+            high = mid;
+        }
+    }
+    let white = requested((0.5 * (low + high)).exp());
+    (white[1] > 0.0).then(|| white.map(|v| v / white[1]))
+}
+
+/// The inverse of `limited_gain` (for `from` > 0).
+fn unlimited_gain(limited: f64) -> f64 {
+    const LOW: f64 = 0.1;
+    const HIGH: f64 = 10.0;
+    const STEP: f64 = 1e-9;
+    if limited < LOW {
+        let above = (limited - LOW / 2.0).max(STEP);
+        LOW + LOW / 2.0 * (above / (LOW / 2.0)).ln()
+    } else if limited > HIGH {
+        let below = (2.0 * HIGH - limited).max(STEP);
+        HIGH - HIGH * (below / HIGH).ln()
+    } else {
+        limited
+    }
+}
+
+/// Whether every Bradford cone response of `white` is positive (its
+/// adaptation gains keep their sign).
+pub fn cone_responses_positive(white: [f64; 3]) -> bool {
+    apply(&BRADFORD, white)
+        .iter()
+        .all(|v| v.is_finite() && *v > 0.0)
+}
+
 /// `bradford` or `bradford_limited` as `limits` asks.
 pub fn bradford_with(from: [f64; 3], to: [f64; 3], limits: WhiteLimits) -> Option<Matrix3> {
     match limits {
