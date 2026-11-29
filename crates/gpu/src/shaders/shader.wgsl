@@ -2722,6 +2722,8 @@ const EDGE_V25_RANGE: f32 = 0.5;
 const EDGE_V25_OWN: f32 = 0.05;
 const EDGE_V25_FLAT: vec2<f32> = vec2<f32>(0.15, 0.35);
 const EDGE_V25_SLOPE_AT: f32 = 2.0;
+// log2 luminance (input space) below which steps are not told apart.
+const EDGE_V25_FLOOR: f32 = -8.0;
 
 // Log2 luminance as the tone stage reads it (negative channels floored), so
 // the side level and the levels it replaces measure a colour beyond sRGB
@@ -2739,6 +2741,9 @@ fn edge_v25_log(c: vec3<f32>) -> f32 {
 fn edge_v25_side(coords: vec2<i32>, tile: vec2<i32>, scale: f32) -> vec2<f32> {
     let dims = vec2<i32>(input_dims()) - vec2<i32>(1);
     let own = edge_v25_log(load_input(clamp(coords, vec2<i32>(0), dims)).rgb);
+    // The step is read above a noise floor: in deep high-ISO shadows the
+    // samples' own noise spans more than the step.
+    let own_step = max(own, EDGE_V25_FLOOR);
     let tdims = vec2<i32>(textureDimensions(tonal_blur_texture)) - vec2<i32>(1);
     let a = max(1, i32(round(EDGE_V25_SLOPE_AT * scale)));
     let t0 = blur_log_luma(textureLoad(tonal_blur_texture, clamp(tile, vec2<i32>(0), tdims), 0).rgb);
@@ -2765,7 +2770,7 @@ fn edge_v25_side(coords: vec2<i32>, tile: vec2<i32>, scale: f32) -> vec2<f32> {
             vec2<i32>(dg, dg), vec2<i32>(-dg, dg), vec2<i32>(dg, -dg), vec2<i32>(-dg, -dg));
         for (var k = 0u; k < 8u; k = k + 1u) {
             let g = edge_v25_log(load_input(clamp(coords + offsets[k], vec2<i32>(0), dims)).rgb);
-            let d = g - own;
+            let d = max(g, EDGE_V25_FLOOR) - own_step;
             let w = (1.0 - smoothstep(step.x, step.y, abs(d))) * sw;
             var gone = sw - w;
             if (ring > 0u) {
