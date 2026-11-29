@@ -6,7 +6,7 @@ import { searchTextFilter, useLibraryStore } from '../store/useLibraryStore';
 import { catalogChanged, onCatalogChange } from '../utils/catalogWrites';
 import { useSettingsStore } from '../store/useSettingsStore';
 import { folderViewMode } from '../utils/subfolderView';
-import { noteFilterStep } from '../utils/filterClickTrace';
+import { noteFilterCount, noteFilterStep } from '../utils/filterClickTrace';
 import { photographPath, scopeRule, searchLibrary, searchRule, type Rule } from '../utils/librarySearch';
 
 /** How long typing pauses before the catalog is asked (a click on a
@@ -71,6 +71,7 @@ export function useCatalogSearch() {
     const rule = directory ? searchRule(text, selection, eyes, suggestion) : null;
     const { setLibrary } = useLibraryStore.getState();
     const typing = typed.current.directory === directory && typed.current.text !== text;
+    noteFilterCount('search_effect_runs');
     typed.current = { directory, text };
     if (!directory || !rule) {
       setLibrary({ catalogMatches: null, catalogKnown: null });
@@ -112,6 +113,7 @@ export function useCatalogSearch() {
     const ask = (delay: number) => {
       clearTimeout(timer);
       timer = setTimeout(() => {
+        noteFilterCount('searches');
         const mine = ++generation;
         const current = () =>
           !cancelled && mine === generation && useLibraryStore.getState().sessionDirectory === directory;
@@ -140,7 +142,10 @@ export function useCatalogSearch() {
     ask(typing ? SEARCH_DELAY_MS : 0);
     // After a catalog change (its kept answer dropped by the listener
     // above, registered first).
-    const stop = onCatalogChange(() => ask(SEARCH_DELAY_MS));
+    const stop = onCatalogChange(() => {
+      noteFilterCount('catalog_changes');
+      ask(SEARCH_DELAY_MS);
+    });
     return () => {
       cancelled = true;
       clearTimeout(timer);

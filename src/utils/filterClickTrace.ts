@@ -49,6 +49,12 @@ export function noteFilterStep(step: string, values?: Record<string, number>) {
   if (values) Object.assign(trace.values, values);
 }
 
+/** Counts `name` once more (within a traced click). */
+export function noteFilterCount(name: string) {
+  if (!performanceDiagnosticsEnabled || !trace) return;
+  trace.values[name] = (trace.values[name] ?? 0) + 1;
+}
+
 /** `step` after the browser painted the frame of this commit (an animation
  * frame, then a task after it). */
 export function noteFilterPaint(step: string) {

@@ -9,7 +9,7 @@ import { onCatalogChange } from '../../utils/catalogWrites';
 import { displayKeyword, keywordLeaf, treeRows } from '../../utils/keywordTree';
 import { folderViewMode } from '../../utils/subfolderView';
 import { useMetadataBrowserStore } from '../../store/useMetadataBrowserStore';
-import { noteFilterClick, noteFilterPaint, noteFilterStep } from '../../utils/filterClickTrace';
+import { noteFilterClick, noteFilterCount, noteFilterPaint, noteFilterStep } from '../../utils/filterClickTrace';
 import {
   FACET_FIELDS,
   SOURCE_TYPES,
@@ -263,10 +263,13 @@ function useColumnCounts(columns: FacetField[]): Facets {
       return;
     }
     const typed = last.current.base !== base || last.current.epoch !== epoch;
+    if (last.current.base !== base) noteFilterCount('facets_base_changes');
+    if (last.current.epoch !== epoch) noteFilterCount('facets_epoch_changes');
     last.current = { base, epoch };
     const timer = setTimeout(
       () => {
         const asked = performance.now();
+        noteFilterCount('facets_asks');
         noteFilterStep('facets_asked', { facets_columns: stale.length });
         libraryFacets(directory, base, selection, listed, stale)
           .then((result) => {
