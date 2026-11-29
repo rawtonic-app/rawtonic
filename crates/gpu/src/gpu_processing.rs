@@ -4418,7 +4418,7 @@ struct FlareParams {
     _pad: [u32; 2],
 }
 
-const PREVIEW_PIPELINE_COUNT: usize = 1 << 32;
+const PREVIEW_PIPELINE_COUNT: usize = 1 << 33;
 /// The measured noise level above which the luminance noise reduction's
 /// edge-preserving pass fades in (shader.wgsl `LUMA_NR_EDGE_NOISE.x`).
 /// Exports of quieter photos, and of recipes without luminance noise
@@ -4442,8 +4442,9 @@ const LUMA_NR_EDGE_NOISE_START: f32 = 0.005;
 /// version 20 134217728, lowered Whites' offset cap of tone version 22
 /// 268435456, raised Shadows' and lowered Highlights' pixel anchor of tone
 /// version 23 536870912, the base colour table of render version 22
-/// 1073741824, the exact luminance base of colour noise version 12
-/// 2147483648.
+/// 1073741824, lowered Highlights' edge fall-back of tone version 24
+/// 2147483648, the exact luminance base of colour noise version 12
+/// 4294967296.
 const ALL_PREVIEW_FEATURES: usize = PREVIEW_PIPELINE_COUNT - 1;
 /// Contrast, Shadows, Whites or Blacks on the photo or a layer. With the
 /// relight bit, the costliest code for a cold NVIDIA driver cache to compile:
@@ -4570,13 +4571,19 @@ const ANCHOR_V23_FEATURE: usize = 536870912;
 /// (`BASE_COLOUR`, shader `apply_base_colour`), compiled only for recipes
 /// that use it, so older recipes' pipelines keep the code they had.
 const BASE_COLOUR_FEATURE: usize = 1073741824;
+/// Lowered Highlights' fall-back to its per-pixel response beside strong
+/// edges of tone version 24 (`HIGHLIGHTS_V24`, shader
+/// `apply_highlights_adjustment_v14`), compiled only for recipes of that
+/// version that lower Highlights, so older recipes' pipelines keep the code
+/// they had.
+const HIGHLIGHTS_V24_FEATURE: usize = 2147483648;
 /// The exact luminance base of colour noise version 12 (`COLOR_NR_V12`,
 /// shader `nr_base_for_luma`), compiled only for recipes that use it, so
 /// older recipes' pipelines keep the code they had: even with the new code
 /// after the old result, Metal compiled the general pipeline of a version
 /// 11 recipe differently (1 code in 4–47 pixels of two preservation
 /// exports, BLUE1).
-const COLOR_NR_V12_FEATURE: usize = 2147483648;
+const COLOR_NR_V12_FEATURE: usize = 4294967296;
 
 /// Slots per page of a [`VariantTable`]: features that differ only in the
 /// low bits (detail, noise reduction, tone, relight, sharpening responses)
@@ -4584,9 +4591,9 @@ const COLOR_NR_V12_FEATURE: usize = 2147483648;
 /// array stays the size it was when the effects got a bit each (G76/WCC8)
 /// and when tone version 20's raised Shadows (2^13 slots), version 22's
 /// lowered Whites (2^14), version 23's pixel anchor (2^15), render
-/// version 22's base colour (2^16) and colour noise version 12 (2^17) got
-/// one.
-const VARIANT_PAGE_BITS: u32 = 17;
+/// version 22's base colour (2^16), version 24's lowered Highlights
+/// (2^17) and colour noise version 12 (2^18) got one.
+const VARIANT_PAGE_BITS: u32 = 18;
 const VARIANT_PAGE_SLOTS: usize = 1 << VARIANT_PAGE_BITS;
 const VARIANT_PAGES: usize = PREVIEW_PIPELINE_COUNT / VARIANT_PAGE_SLOTS;
 
@@ -6024,6 +6031,14 @@ fn anchor_v23(adjustments: &AllAdjustments) -> bool {
         && (shadows_v20(adjustments) || highlights_v14(adjustments))
 }
 
+/// Whether the recipe lowers Highlights with tone version 24's fall-back
+/// to the per-pixel response beside strong edges, on the photo or a layer
+/// (`HIGHLIGHTS_V24`). Only under the Camera Raw look, as version 14.
+fn highlights_v24(adjustments: &AllAdjustments) -> bool {
+    ToneVersion::from_uniform(adjustments.global.tone_version).highlights_edge_fallback()
+        && highlights_v14(adjustments)
+}
+
 /// Whether the photo renders with the base colour table of render version
 /// 22 (`BASE_COLOUR`): a RAW in the neutral look (shader
 /// `base_colour_active`; engine base_colour.rs).
@@ -6137,11 +6152,12 @@ fn dehaze_v3(adjustments: &AllAdjustments) -> bool {
 /// of version 14 (4), lowered Blacks of version 16 (8), raised Shadows'
 /// level of version 19 (16), raised Shadows' bounds of version 20 (32),
 /// lowered Whites' offset cap of version 22 (64), raised Shadows' and
-/// lowered Highlights' pixel anchor of version 23 (128), the base
-/// colour table of render version 22 (256: part of the base look's tone
-/// stage) and colour noise version 12's exact luminance base (512: kept
-/// here so the general path of such recipes takes a feature pipeline with
-/// it, as the base colour does).
+/// lowered Highlights' pixel anchor of version 23 (128), the base colour
+/// table of render version 22 (256: part of the base look's tone stage),
+/// lowered Highlights' edge fall-back of version 24 (512) and colour noise
+/// version 12's exact luminance base (1024: kept here so the general path
+/// of such recipes takes a feature pipeline with it, as the base colour
+/// does).
 fn tone_level(adjustments: &AllAdjustments) -> usize {
     usize::from(whites_v12(adjustments))
         | (usize::from(shadows_v13(adjustments)) << 1)
@@ -6152,11 +6168,12 @@ fn tone_level(adjustments: &AllAdjustments) -> usize {
         | (usize::from(whites_v22(adjustments)) << 6)
         | (usize::from(anchor_v23(adjustments)) << 7)
         | (usize::from(base_colour(adjustments)) << 8)
-        | (usize::from(color_nr_v12(adjustments)) << 9)
+        | (usize::from(highlights_v24(adjustments)) << 9)
+        | (usize::from(color_nr_v12(adjustments)) << 10)
 }
 
 /// `tone_level`'s values (`Range2Pipelines`, `MIXER_FEATURE_SLOTS`).
-const TONE_LEVELS: usize = 1024;
+const TONE_LEVELS: usize = 2048;
 
 /// Whether lowered Whites of tone version 10 reads the small blur's mean log
 /// luminance (shader.wgsl whites_v10_offset), on the photo or a layer.
@@ -6394,6 +6411,7 @@ fn preview_features(adjustments: &AllAdjustments) -> usize {
     let whites_v22 = whites_v22(adjustments);
     let anchor_v23 = anchor_v23(adjustments);
     let base_colour = base_colour(adjustments);
+    let highlights_v24 = highlights_v24(adjustments);
     let hsl_v2 = hsl_v2(adjustments);
     let presence_v3 = presence_v3(adjustments);
     let dehaze_v2 = dehaze_v2(adjustments);
@@ -6443,6 +6461,7 @@ fn preview_features(adjustments: &AllAdjustments) -> usize {
         | if whites_v22 { WHITES_V22_FEATURE } else { 0 }
         | if anchor_v23 { ANCHOR_V23_FEATURE } else { 0 }
         | if base_colour { BASE_COLOUR_FEATURE } else { 0 }
+        | if highlights_v24 { HIGHLIGHTS_V24_FEATURE } else { 0 }
         | if color_nr_v12(adjustments) {
             COLOR_NR_V12_FEATURE
         } else {
@@ -6744,7 +6763,7 @@ fn export_variant(
 /// `GpuProcessor::range2_pipelines`, one table per main output on the heap:
 /// inline, the tables of all outputs made `GpuProcessor` too large for a
 /// test thread's stack once the tone levels doubled to 32. The tone levels
-/// are a `Vec` of `TONE_LEVELS` entries (1024 since colour noise version 12: more
+/// are a `Vec` of `TONE_LEVELS` entries (2048 since colour noise version 12: more
 /// than an array builds by default, and built on the heap).
 type Range2Pipelines = Vec<Range2OutputPipelines>;
 type Range2OutputPipelines =
@@ -8357,7 +8376,8 @@ fn variant_constants(
         ("WHITES_V22", ((features >> 28) & 1) as f64),
         ("ANCHOR_V23", ((features >> 29) & 1) as f64),
         ("BASE_COLOUR", ((features >> 30) & 1) as f64),
-        ("COLOR_NR_V12", ((features >> 31) & 1) as f64),
+        ("HIGHLIGHTS_V24", ((features >> 31) & 1) as f64),
+        ("COLOR_NR_V12", ((features >> 32) & 1) as f64),
     ];
     if deferred {
         constants.push(("DEFER_OUTPUT", 1.0));
@@ -11785,7 +11805,8 @@ impl GpuProcessor {
                         ("WHITES_V22", on(tone & 64 != 0)),
                         ("ANCHOR_V23", on(tone & 128 != 0)),
                         ("BASE_COLOUR", on(tone & 256 != 0)),
-                        ("COLOR_NR_V12", on(tone & 512 != 0)),
+                        ("HIGHLIGHTS_V24", on(tone & 512 != 0)),
+                        ("COLOR_NR_V12", on(tone & 1024 != 0)),
                         ("HSL_V2", on(hsl)),
                         ("PRESENCE_V3", on(presence)),
                         ("DEHAZE_V2", on(dehaze)),

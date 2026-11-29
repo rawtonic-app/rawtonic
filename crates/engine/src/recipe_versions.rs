@@ -269,6 +269,10 @@ pub const WHITES_EDGE_CAP_TONE_VERSION: u64 = 22;
 /// Highlights add a per-pixel anchor term to their gain, so deep shadows and
 /// bright texture keep more local contrast (`toneVersion` 23).
 pub const PIXEL_ANCHOR_TONE_VERSION: u64 = 23;
+/// The tone-slider response from which lowered Highlights fall back to its
+/// per-pixel response beside strong edges, so lit shapes on a dark ground
+/// keep no rim (`toneVersion` 24).
+pub const HIGHLIGHTS_EDGE_FALLBACK_TONE_VERSION: u64 = 24;
 
 /// `toneVersion` (`image_processing::TONE_VERSION`): 1 when missing, never
 /// newer than this renderer knows.
@@ -345,6 +349,12 @@ impl ToneVersion {
     /// their gain (deep-shadow and bright local contrast).
     pub fn pixel_anchor(self) -> bool {
         self.0 >= PIXEL_ANCHOR_TONE_VERSION
+    }
+
+    /// Lowered Highlights fall back to its per-pixel response beside strong
+    /// edges (no rim inside lit shapes).
+    pub fn highlights_edge_fallback(self) -> bool {
+        self.0 >= HIGHLIGHTS_EDGE_FALLBACK_TONE_VERSION
     }
 
     /// The Whites amount (recipe units) the renderer applies for the slider

@@ -8319,9 +8319,18 @@ pub const TONE_VERSION_KEY: &str = "toneVersion";
 /// and the Highlights anchor brightens no flat tone (version 14's restored
 /// texture peaks are lifted as before);
 /// notes: benchmark-results/hsb1-2026-11-24).
+/// 24 (2026-11-29) keeps lowered Highlights from drawing a rim inside lit
+/// shapes on a dark ground: where several of the local base's samples lie
+/// more than 1.5–2.5 EV from the pixel (a strong edge), the pull is taken
+/// over a small base instead of the ring, so a stroke's fall-off towards
+/// its edge is no longer read as detail and amplified (Exposure +2,
+/// Highlights −100 on lit lettering: the band inside the letters 11 → 5 L*
+/// deep, Capture One's 5; synthetic lit strokes: rim 5.1 → 0.1 L*; slider
+/// atlas Highlights −50 / −100 green in every family; notes:
+/// benchmark-results/hlh1-2026-11-28).
 /// New edits record it; recipes without the key keep version 1, the
 /// response they were made with.
-pub const TONE_VERSION: u64 = 23;
+pub const TONE_VERSION: u64 = 24;
 
 /// Whites up to tone version 16: the slider value is the amount.
 pub fn whites_amount_v1(value: f64) -> f64 {
