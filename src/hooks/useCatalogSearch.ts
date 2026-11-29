@@ -75,9 +75,12 @@ export function useCatalogSearch() {
   const browserOpen = useMetadataBrowserStore((s) => s.open);
   const folder = useLibraryStore((s) => s.currentFolderPath);
   const album = useLibraryStore((s) => s.activeAlbumId);
+  // Once the shown folder's list has loaded (asked while it loads, it would
+  // be asked again for the loaded list).
+  const loading = useLibraryStore((s) => s.isViewLoading);
   useEffect(() => {
-    if (directory && browserOpen) heldIn(directory, imageList, known).catch(() => undefined);
-  }, [directory, browserOpen, imageList, folder, album]);
+    if (directory && browserOpen && !loading) heldIn(directory, imageList, known).catch(() => undefined);
+  }, [directory, browserOpen, loading, imageList, folder, album]);
 
   useEffect(() => {
     const rule = directory ? searchRule(text, selection, eyes, suggestion) : null;

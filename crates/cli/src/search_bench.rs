@@ -241,11 +241,13 @@ pub fn run(photos: u32, iterations: u32, keep: Option<&std::path::Path>) -> Resu
     );
     anyhow::ensure!((3..=1000).contains(&iterations), "Use 3–1000 iterations");
     let temp = tempfile::tempdir()?;
-    // A kept library goes into a new folder only: never into one that
-    // holds anything.
+    // A kept library goes into a folder this run creates (claimed with
+    // `create_dir`, which fails when it exists): never into one that holds
+    // anything.
     let directory = match keep {
         Some(folder) => {
-            anyhow::ensure!(!folder.exists(), "{} exists already", folder.display());
+            std::fs::create_dir(folder)
+                .with_context(|| format!("{} must be a new folder", folder.display()))?;
             folder.to_path_buf()
         }
         None => temp.path().join("Bench"),
@@ -260,10 +262,12 @@ pub fn run(photos: u32, iterations: u32, keep: Option<&std::path::Path>) -> Resu
     for i in 0..photos {
         let (name, facts, metadata) = photograph(i, &mut numbers, &words);
         let path = capture.join(&name);
-        if let Some(folder) = path.parent() {
-            std::fs::create_dir_all(folder)?;
-        }
-        std::fs::write(&path, i.to_le_bytes())?;
+        let folder = path.parent().context("A photograph's folder")?;
+        std::fs::create_dir_all(folder)?;
+        // Published without replacing anything (fails if the name exists).
+        let mut temp = tempfile::NamedTempFile::new_in(folder)?;
+        std::io::Write::write_all(&mut temp, &i.to_le_bytes())?;
+        rawtonic_fs::no_clobber::persist(temp, &path)?;
         let contents = Contents {
             metadata: Some(metadata),
             editor_state: Some(edit(&mut numbers)),
@@ -289,13 +293,6 @@ pub fn run(photos: u32, iterations: u32, keep: Option<&std::path::Path>) -> Resu
         )?;
     }
     let build_s = started.elapsed().as_secs_f64();
-    // A kept library is opened in the app: its background pass would read
-    // the tiny files as photographs without EXIF and drop the facts set
-    // here, so they count as read.
-    if keep.is_some() {
-        rusqlite::Connection::open(directory.join("session.sqlite"))?
-            .execute("UPDATE assets SET facts_read=1", [])?;
-    }
 
     // Eleven smart albums of the kinds photographers keep.
     let smart_rules = [
@@ -525,6 +522,14 @@ pub fn run(photos: u32, iterations: u32, keep: Option<&std::path::Path>) -> Resu
         "index_ai_facts_of_schema_16_library".into(),
         json!((index_old * 100.0).round() / 100.0),
     );
+    // A kept library is opened in the app. The upgrade from schema 16 just
+    // timed marks the capture facts unread again (migrations 22 and 24), so
+    // the app's background pass would read the tiny files as photographs
+    // without EXIF and drop the facts set here: they count as read.
+    if keep.is_some() {
+        rusqlite::Connection::open(directory.join(rawtonic_catalog::layout::SESSION_DATABASE))?
+            .execute("UPDATE assets SET facts_read=1", [])?;
+    }
 
     crate::print(json!({
         "platform": std::env::consts::OS,
