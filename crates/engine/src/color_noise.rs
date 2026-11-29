@@ -109,6 +109,13 @@ pub const VERSION_KEY: &str = "colorNoiseVersion";
 /// texture where those scales of the photo are quiet ([`Tuning::quiet`],
 /// [`Tuning::coarse_noise_fall`]); 2 is the same filter before that.
 pub const VERSION: u64 = 12;
+/// The version a saved RAW recipe without colour noise settings renders with
+/// (no `colorNoiseVersion`, no `colorNoiseReduction`, and not a new recipe):
+/// the newest before version 12, so such edits (Library batch edits of
+/// never-opened photos up to 0.1.0-alpha.12, hand-written recipes) keep
+/// their exports. Every recipe the app writes since then names its filter
+/// (`image_processing::new_edit_responses`, `apply_render_default`).
+pub const KEYLESS_EDIT_VERSION: u64 = 11;
 /// The first version that is this filter (on a base image without the
 /// decode-time chroma clean-up; every later version shares that base).
 pub const MULTISCALE_VERSION: u64 = 2;
@@ -3128,6 +3135,13 @@ mod tests {
         assert!(multiscale(&serde_json::Value::Null, true));
         assert!(!multiscale(&json!({}), false));
         assert_eq!(version(&json!({}), true), VERSION);
+        // A saved RAW edit without colour noise settings keeps version 11.
+        assert_eq!(
+            version(&json!({"exposure": 0.5}), true),
+            KEYLESS_EDIT_VERSION
+        );
+        assert!(multiscale(&json!({"exposure": 0.5}), true));
+        assert_eq!(version(&json!({"exposure": 0.5}), false), 1);
         assert_eq!(VERSION, 12);
         // Saved versions stay; unknown newer ones get the newest.
         assert_eq!(version(&json!({"colorNoiseVersion": 2}), true), 2);

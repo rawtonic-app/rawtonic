@@ -270,8 +270,9 @@ fn thumbnail_hash_for_engine(
 
 /// The key a tile was cached under before renderVersion 22 gave the
 /// neutral RAW look its base colour table (2026-11-28), exactly as the
-/// release before computed it: a RAW tile of a new edit without the
-/// `base-colour-v1` tag, and 21 as the never-edited defaults' render
+/// release before (0.1.0-alpha.22) computed it: a RAW tile of a new edit
+/// without the `base-colour-v1` tag (nor `colour-noise-v12`, which came
+/// later the same day), and 21 as the never-edited defaults' render
 /// version. While the original is unavailable, that tile is better than
 /// none. `None` where the key did not change.
 fn thumbnail_hash_before_base_colour(path_str: &str, adjustments_bytes: &[u8]) -> Option<String> {
@@ -286,7 +287,7 @@ fn thumbnail_hash_before_base_colour(path_str: &str, adjustments_bytes: &[u8]) -
         true,
         true,
         false,
-        true,
+        false,
     )?;
     (Some(&before) != compute_thumbnail_cache_hash(path_str, adjustments_bytes).as_ref())
         .then_some(before)
@@ -468,6 +469,17 @@ fn thumbnail_hash_before_hdr_rolloff(path_str: &str, adjustments_bytes: &[u8]) -
     )
 }
 
+/// Whether a RAW recipe develops with the newest colour noise filter
+/// because it leaves the filter to its default (`ColorNoiseVersion::of`).
+fn takes_default_colour_noise(adjustments: Option<&serde_json::Value>) -> bool {
+    let recipe = adjustments.unwrap_or(&serde_json::Value::Null);
+    recipe
+        .get(rawtonic_engine::color_noise::VERSION_KEY)
+        .is_none()
+        && rawtonic_engine::color_noise::version(recipe, true)
+            == rawtonic_engine::color_noise::VERSION
+}
+
 #[allow(clippy::too_many_arguments)]
 fn thumbnail_hash_with(
     path_str: &str,
@@ -575,24 +587,19 @@ fn thumbnail_hash_with(
     {
         hasher.update(b"\0base-colour-v1");
     }
-    // A developed RAW tile whose recipe leaves the colour noise reduction
-    // to its default (none, a Reset's, develop defaults or a saved recipe
-    // without colour noise settings) takes the newest filter: from
+    // A developed RAW tile whose recipe takes the newest colour noise
+    // filter by default (none or a Reset's, with develop defaults or a
+    // preview proxy to develop from) renders with it: from
     // `colorNoiseVersion` 12 (2026-11-28) it builds the filtered colour on
     // the luminance exactly, so such tiles are made again once. A
-    // never-edited RAW without defaults shows the camera's preview and
-    // keeps its key.
+    // never-edited RAW without defaults or a proxy shows the camera's
+    // preview and keeps its key.
     if colour_noise_v12
         && is_raw_file(&source_path)
-        && adjustments.as_ref().is_none_or(|adjustments| {
-            adjustments
-                .get(rawtonic_engine::color_noise::VERSION_KEY)
-                .is_none()
-                && adjustments
-                    .get(rawtonic_recipe::detail::COLOR_NOISE_REDUCTION.name())
-                    .is_none()
-        })
-        && (with_defaults || adjustments.as_ref().is_some_and(|a| !a.is_null()))
+        && takes_default_colour_noise(adjustments.as_ref())
+        && (with_defaults
+            || adjustments.as_ref().is_some_and(|a| !a.is_null())
+            || crate::preview_proxy::proxy_path(&source_path).is_some_and(|p| p.is_file()))
     {
         hasher.update(b"\0colour-noise-v12");
     }
@@ -3111,9 +3118,7 @@ mod share_lookup_tests {
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
             .as_secs();
-        // (It names its colour noise filter: one left to the default also
-        // takes colorNoiseVersion 12's tag.)
-        let saved = br#"{"exposure":1,"colorNoiseVersion":11}"#;
+        let saved = br#"{"exposure":1}"#;
         let mut hasher = blake3::Hasher::new();
         hasher.update(path.as_bytes());
         hasher.update(&modified.to_le_bytes());
@@ -3132,28 +3137,26 @@ mod share_lookup_tests {
             super::thumbnail_hash_before_base_colour(&path, saved),
             Some(hasher.finalize().to_hex().to_string())
         );
-        let lens_set =
-            br#"{"renderVersion":21,"exposure":1,"lensCorrectionMode":"auto","colorNoiseVersion":11}"#;
+        let lens_set = br#"{"renderVersion":21,"exposure":1,"lensCorrectionMode":"auto"}"#;
         assert_eq!(
             super::thumbnail_hash_before_base_colour(&path, lens_set),
             None
         );
     }
 
-    /// A developed RAW tile whose recipe leaves the colour noise reduction to
-    /// its default (a Reset's, a saved recipe without colour noise settings)
-    /// changes its key with `colorNoiseVersion` 12 (`colour-noise-v12`); the
-    /// fallback is the key the release before computed, so a tile cached
-    /// then is found while the original is offline. A recipe that names its
-    /// colour noise filter, a never-edited RAW (the camera's preview) and a
-    /// JPEG keep their keys.
+    /// A developed RAW tile of a new recipe (a Reset's) changes its key with
+    /// `colorNoiseVersion` 12 (`colour-noise-v12`); the fallback is the key
+    /// before it, so a tile cached then is found while the original is
+    /// offline. A saved edit (it keeps version 11 without colour noise
+    /// settings, or names its filter), a never-edited RAW without defaults or
+    /// a proxy (the camera's preview) and a JPEG keep their keys.
     #[test]
     fn a_raw_tile_left_to_the_default_colour_noise_is_made_again_for_version_12() {
         let temp = tempfile::tempdir().unwrap();
         let raw = temp.path().join("IMG_0005.ARW");
         std::fs::write(&raw, b"not read for the key").unwrap();
         let path = raw.to_string_lossy().into_owned();
-        for recipe in [&b"{}"[..], br#"{"exposure":1}"#] {
+        for recipe in [&b"{}"[..], br#"{"sourceFrameVersion":3}"#] {
             let new = super::compute_thumbnail_cache_hash(&path, recipe).unwrap();
             let before = super::thumbnail_hash_before_colour_noise(&path, recipe).unwrap();
             assert_ne!(new, before);
@@ -3161,6 +3164,7 @@ mod share_lookup_tests {
         }
         for kept in [
             &b"null"[..],
+            br#"{"exposure":1}"#,
             br#"{"exposure":1,"colorNoiseReduction":25,"colorNoiseVersion":11}"#,
             br#"{"exposure":1,"colorNoiseReduction":25}"#,
         ] {
@@ -4361,11 +4365,9 @@ mod thumbnail_queue_tests {
             hasher.update(b"\0display-copy-keeps-beyond-srgb-v1\0");
             hasher.finalize().to_hex().to_string()
         };
-        // (Recipes that name their colour noise filter: one left to the
-        // default is made again for colorNoiseVersion 12.)
         for adjustments in [
-            br#"{"lensCorrectionMode":"manual","exposure":1,"colorNoiseVersion":11}"#.as_slice(),
-            br#"{"lensCorrectionMode":"manual","contrast":0,"shadows":0,"whites":0,"blacks":0,"highlights":-40,"colorNoiseVersion":11}"#,
+            br#"{"lensCorrectionMode":"manual","exposure":1}"#.as_slice(),
+            br#"{"lensCorrectionMode":"manual","contrast":0,"shadows":0,"whites":0,"blacks":0,"highlights":-40}"#,
         ] {
             assert_eq!(
                 compute_thumbnail_cache_hash(path_str, adjustments).unwrap(),
@@ -4443,9 +4445,7 @@ mod thumbnail_queue_tests {
                 previous_hash(adjustments)
             );
         }
-        // A saved edit that names its colour noise filter (one left to the
-        // default is made again for colorNoiseVersion 12).
-        let saved = br#"{"exposure":1,"colorNoiseVersion":11}"#.as_slice();
+        let saved = br#"{"exposure":1}"#.as_slice();
         assert_eq!(
             compute_thumbnail_cache_hash(path_str, saved).unwrap(),
             previous_hash(saved)

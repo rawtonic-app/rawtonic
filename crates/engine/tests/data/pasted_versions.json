@@ -850,7 +850,7 @@
   "isRaw": true,
   "expected": {
    "colorNoiseReduction": 30,
-   "colorNoiseVersion": 12
+   "colorNoiseVersion": 11
   }
  },
  {

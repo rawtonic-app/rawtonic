@@ -445,8 +445,10 @@ impl LumaNoiseVersion {
 
 /// `colorNoiseVersion` (`color_noise::VERSION`): never newer than this
 /// renderer knows; without the key 1 (the cross-bilateral filter) for
-/// recipes that set `colorNoiseReduction` and non-RAW photos, the newest
-/// for RAW recipes that leave it to the default.
+/// recipes that set `colorNoiseReduction` and non-RAW photos; for RAW
+/// recipes that leave it to the default the newest when the recipe is new
+/// (`image_processing::is_new_recipe`), `color_noise::KEYLESS_EDIT_VERSION`
+/// for a saved edit.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct ColorNoiseVersion(u64);
 
@@ -463,7 +465,11 @@ impl ColorNoiseVersion {
                         .get(rawtonic_recipe::detail::COLOR_NOISE_REDUCTION.name())
                         .is_none() =>
                 {
-                    crate::color_noise::VERSION
+                    if crate::image_processing::is_new_recipe(recipe) {
+                        crate::color_noise::VERSION
+                    } else {
+                        crate::color_noise::KEYLESS_EDIT_VERSION
+                    }
                 }
                 None => 1,
             },
@@ -1350,7 +1356,14 @@ mod tests {
         assert_eq!(missing.camera_ca.get(), 0);
         assert_eq!(missing.ai_denoise.get(), 1);
         assert_eq!(missing.vibrance.get(), 1);
-        assert_eq!(missing.color_noise.get(), crate::color_noise::VERSION);
+        assert_eq!(
+            missing.color_noise.get(),
+            crate::color_noise::KEYLESS_EDIT_VERSION
+        );
+        assert_eq!(
+            RecipeVersions::of(&json!({}), true).color_noise.get(),
+            crate::color_noise::VERSION
+        );
         assert_eq!(
             RecipeVersions::of(&json!({"exposure": 1}), false)
                 .color_noise

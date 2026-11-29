@@ -4,8 +4,8 @@
 //! (`temperature_version`, 0x101 = Temperature and Tint version 1 for these
 //! keyless recipes; `vibrance_version`, `structure_version`,
 //! `dehaze_version` (1 for them), `airlight` with its padding (0) and the
-//! B&W Toning table (0) at the end; the colour noise selector of RAW recipes
-//! left to the default, `colorNoiseVersion` 12),
+//! B&W Toning table (0) at the end; the colour noise selector of new RAW
+//! recipes, `colorNoiseVersion` 12),
 //! so every recorded field must still match.
 use super::{GlobalAdjustments, get_global_adjustments_from_json};
 use std::fmt::Write as _;
@@ -44,13 +44,15 @@ fn global_adjustments_match_recorded_main_bytes() {
             &recorded[at..],
             expected_added
         );
-        // A RAW recipe that leaves the colour noise reduction to its
+        // A new RAW recipe that leaves the colour noise reduction to its
         // default takes the newest filter: recorded at version 11 (selector
-        // 10), `colorNoiseVersion` 12 since 2026-11-28 (selector 11).
+        // 10), `colorNoiseVersion` 12 since 2026-11-28 (selector 11). A saved
+        // one keeps 11 (`color_noise::KEYLESS_EDIT_VERSION`).
         let recipe = &case["recipe"];
         if case["isRaw"].as_bool().unwrap()
             && recipe.get("colorNoiseReduction").is_none()
             && recipe.get("colorNoiseVersion").is_none()
+            && super::is_new_recipe(recipe)
         {
             let at = 2 * std::mem::offset_of!(GlobalAdjustments, color_noise);
             let mut selector = String::new();

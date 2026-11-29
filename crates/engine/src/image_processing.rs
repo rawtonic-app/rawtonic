@@ -6650,6 +6650,13 @@ pub fn apply_render_default(adjustments: &mut serde_json::Value) {
             SHARPEN_VERSION_KEY.to_string(),
             serde_json::json!(SHARPEN_VERSION),
         );
+        // Once stamped the recipe is no longer new: it names the colour
+        // noise filter a new edit takes (a saved RAW recipe without it keeps
+        // `color_noise::KEYLESS_EDIT_VERSION`).
+        map.insert(
+            crate::color_noise::VERSION_KEY.to_string(),
+            serde_json::json!(crate::color_noise::VERSION),
+        );
         // A Reset's frame stays (`source_frame::reset_recipe`).
         map.entry(crate::source_frame::KEY)
             .or_insert(serde_json::json!(crate::source_frame::VERSION));

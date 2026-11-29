@@ -1495,6 +1495,11 @@ export const RAW_DETAIL_DEFAULTS = {
  * reference/color-noise-reference.md). */
 export const COLOR_NOISE_VERSION = 12;
 
+/** The colour noise filter of a saved RAW recipe without colour noise
+ * settings that is not new (`color_noise::KEYLESS_EDIT_VERSION`): the
+ * newest before 12, so such edits keep their exports. */
+export const KEYLESS_EDIT_COLOR_NOISE_VERSION = 11;
+
 /** The first colour noise version that is the multi-scale filter; versions
  * from it on share its base image (no decode-time chroma clean-up). */
 export const MULTISCALE_COLOR_NOISE_VERSION = 2;
@@ -2589,11 +2594,16 @@ const loadedDehazeVersion = (loaded: Partial<Adjustments>): number => {
 };
 
 /** The colour noise filter of a saved recipe: its own, else the earlier
- * filter when it sets the colour amount, and the current one when it leaves
- * it to the RAW default (as the backend decides, `color_noise::multiscale`). */
+ * filter when it sets the colour amount; when it leaves it to the RAW
+ * default the current one for a new recipe and version 11 for a saved edit
+ * (as the backend decides, `recipe_versions::ColorNoiseVersion`). */
 const loadedColorNoiseVersion = (loaded: Partial<Adjustments>, isRaw: boolean): number | undefined =>
   loaded.colorNoiseVersion ??
-  ((isRaw && loaded.colorNoiseReduction === undefined) || isNewRecipe(loaded) ? COLOR_NOISE_VERSION : undefined);
+  (isNewRecipe(loaded)
+    ? COLOR_NOISE_VERSION
+    : isRaw && loaded.colorNoiseReduction === undefined
+      ? KEYLESS_EDIT_COLOR_NOISE_VERSION
+      : undefined);
 
 /** Whether a recipe develops colour noise with the multi-scale filter, as
  * the backend decides (`color_noise::multiscale`); the base image of such a

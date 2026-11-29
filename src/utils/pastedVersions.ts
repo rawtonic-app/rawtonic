@@ -10,6 +10,7 @@
 import {
   CLARITY_VERSION,
   COLOR_NOISE_VERSION,
+  KEYLESS_EDIT_COLOR_NOISE_VERSION,
   DEFRINGE_VERSION,
   DEHAZE_VERSION,
   HSL_VERSION,
@@ -272,7 +273,10 @@ const keepsMovedLeaves = (own: unknown, pasted: unknown): boolean =>
 const effective = (key: VersionKey, recipe: Values, isRaw: boolean): number => {
   const own = asVersion(recipe[key.key]);
   if (own !== undefined) return Math.min(Math.max(own, 1), key.newest);
-  return key.key === 'colorNoiseVersion' && isRaw && recipe.colorNoiseReduction === undefined ? COLOR_NOISE_VERSION : 1;
+  if (key.key === 'colorNoiseVersion' && isRaw && recipe.colorNoiseReduction === undefined) {
+    return isNewRecipe(recipe as Partial<Adjustments>) ? COLOR_NOISE_VERSION : KEYLESS_EDIT_COLOR_NOISE_VERSION;
+  }
+  return 1;
 };
 
 /** Every response version `recipe` renders with (a missing key's default

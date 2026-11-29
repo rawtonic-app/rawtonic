@@ -6,6 +6,7 @@ import {
   editedCurvesVersion,
   ADJUSTMENT_GROUPS,
   COLOR_NOISE_VERSION,
+  KEYLESS_EDIT_COLOR_NOISE_VERSION,
   COPYABLE_ADJUSTMENT_KEYS,
   INITIAL_ADJUSTMENTS,
   NON_COPYABLE_ADJUSTMENT_KEYS,
@@ -95,8 +96,11 @@ describe('RAW detail defaults', () => {
     expect(normalizeLoadedAdjustments(saved, true).colorNoiseVersion).toBeUndefined();
     expect('colorNoiseVersion' in JSON.parse(JSON.stringify(normalizeLoadedAdjustments(saved, true)))).toBe(false);
     // Left to the RAW default: the current one, as the backend renders it.
+    // A saved edit left to the RAW default keeps version 11; a new recipe
+    // takes the current one.
     const partial = { exposure: 0.5 } as unknown as Adjustments;
-    expect(normalizeLoadedAdjustments(partial, true).colorNoiseVersion).toBe(COLOR_NOISE_VERSION);
+    expect(normalizeLoadedAdjustments(partial, true).colorNoiseVersion).toBe(KEYLESS_EDIT_COLOR_NOISE_VERSION);
+    expect(normalizeLoadedAdjustments({} as Adjustments, true).colorNoiseVersion).toBe(COLOR_NOISE_VERSION);
     expect(normalizeLoadedAdjustments(partial, false).colorNoiseVersion).toBeUndefined();
     // Saved versions stay, also the earlier multi-scale tunings (2–11).
     const versioned = { colorNoiseReduction: 25, colorNoiseVersion: 2 } as unknown as Adjustments;
