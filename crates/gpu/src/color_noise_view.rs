@@ -104,9 +104,16 @@ pub(super) fn shader_source() -> Result<String, String> {
         .lines()
         .find(|line| line.starts_with("const LUMA_COEFF"))
         .ok_or("shader.wgsl has no LUMA_COEFF")?;
+    // Colour noise version 12's switch (a pipeline constant there too).
+    let v12 = MAIN
+        .lines()
+        .find(|line| line.starts_with("override COLOR_NR_V12"))
+        .ok_or("shader.wgsl has no COLOR_NR_V12")?;
     let mut source = String::from(include_str!("shaders/color_noise_view.wgsl"));
     source.push('\n');
     source.push_str(luma);
+    source.push('\n');
+    source.push_str(v12);
     source.push('\n');
     for name in HELPERS {
         source.push('\n');
@@ -121,6 +128,8 @@ struct ViewPipelines {
     device: Arc<wgpu::Device>,
     chroma: ChromaPipelines,
     band: wgpu::ComputePipeline,
+    /// `band` with colour noise version 12's code (`COLOR_NR_V12`).
+    band_v12: wgpu::ComputePipeline,
     /// Stands in for the luminance noise reduction's blur (never read).
     blur: wgpu::TextureView,
 }
@@ -136,18 +145,25 @@ fn pipelines(context: &GpuContext) -> Result<Arc<ViewPipelines>, String> {
     }
     let device = &context.device;
     let module = create_shader(device, "Colour Noise View Shader", &shader_source()?)?;
-    let band = create_compute_pipeline(
-        device,
-        &wgpu::ComputePipelineDescriptor {
-            label: Some("color_noise_view_band"),
-            layout: None,
-            module: &module,
-            entry_point: Some("color_noise_view_band"),
-            compilation_options: Default::default(),
-            cache: None,
-        },
-        CompileWeight::Tiny,
-    )?;
+    let band_with = |v12: bool| {
+        create_compute_pipeline(
+            device,
+            &wgpu::ComputePipelineDescriptor {
+                label: Some("color_noise_view_band"),
+                layout: None,
+                module: &module,
+                entry_point: Some("color_noise_view_band"),
+                compilation_options: wgpu::PipelineCompilationOptions {
+                    constants: &[("COLOR_NR_V12", if v12 { 1.0 } else { 0.0 })],
+                    ..Default::default()
+                },
+                cache: None,
+            },
+            CompileWeight::Tiny,
+        )
+    };
+    let band = band_with(false)?;
+    let band_v12 = band_with(true)?;
     let blur = float_texture(
         context,
         "Colour noise view blur stand-in",
@@ -161,6 +177,7 @@ fn pipelines(context: &GpuContext) -> Result<Arc<ViewPipelines>, String> {
         device: Arc::clone(device),
         chroma: ChromaPipelines::new(device)?,
         band,
+        band_v12,
         blur,
     });
     *slot = Some(Arc::clone(&made));
@@ -443,6 +460,13 @@ pub fn reduced_render_input(
         }
         None => None,
     };
+    // Version 12's exact luminance base where the filter's selector says so
+    // (`gpu_processing::color_nr_v12`).
+    let band = if global.color_noise[0] > 10.5 {
+        &pipelines.band_v12
+    } else {
+        &pipelines.band
+    };
     let output_mode = if chroma.is_some() {
         OUTPUT_FILTERED
     } else {
@@ -509,7 +533,7 @@ pub fn reduced_render_input(
         );
         let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("Colour noise view BG"),
-            layout: &pipelines.band.get_bind_group_layout(0),
+            layout: &band.get_bind_group_layout(0),
             entries: &[
                 wgpu::BindGroupEntry {
                     binding: 0,
@@ -540,7 +564,7 @@ pub fn reduced_render_input(
         let mut encoder = device.create_command_encoder(&Default::default());
         {
             let mut pass = encoder.begin_compute_pass(&Default::default());
-            pass.set_pipeline(&pipelines.band);
+            pass.set_pipeline(band);
             pass.set_bind_group(0, &group, &[]);
             pass.dispatch_workgroups(source_width.div_ceil(16), rows.div_ceil(16), 1);
         }

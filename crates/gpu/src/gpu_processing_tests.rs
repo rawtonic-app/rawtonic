@@ -915,6 +915,11 @@ fn preview_features_preserve_global_and_local_effects() {
         if expected & BASE_COLOUR_FEATURE != 0 {
             continue;
         }
+        // Colour noise version 12's exact luminance base likewise
+        // (`colour_noise_v12_compiles_only_for_its_recipes`).
+        if expected & COLOR_NR_V12_FEATURE != 0 {
+            continue;
+        }
         // Lowered Dehaze of version 2 likewise
         // (`dehaze_version_2_compiles_only_where_dehaze_is_lowered`).
         if expected & (DEHAZE_V2_FEATURE | DEHAZE_V3_FEATURE) != 0 {
@@ -20891,6 +20896,48 @@ fn chroma_noise_frame(width: u32, height: u32) -> DynamicImage {
             (v.sqrt() + 0.02 * noise()).max(0.0).powi(2)
         }))
     }))
+}
+
+/// Colour noise version 12's exact luminance base (`COLOR_NR_V12`) compiles
+/// only into the pipelines of recipes whose colour noise reduction (photo
+/// or a layer) runs with it: their display and export variants, feature
+/// pipelines (tone level 512) and detail-pass slots from `DETAIL_V12_SLOT`.
+/// Version 11 recipes, and version 12 at Color 0, keep the code they had.
+#[test]
+fn colour_noise_v12_compiles_only_for_its_recipes() {
+    let features = |recipe: serde_json::Value| {
+        let adjustments = get_all_adjustments_from_json(&recipe, true, Some(1));
+        (
+            preview_features(&adjustments) & COLOR_NR_V12_FEATURE != 0,
+            export_features(&adjustments) & COLOR_NR_V12_FEATURE != 0,
+            tone_level(&adjustments) & 512 != 0,
+            detail_level(&adjustments) >= DETAIL_V12_SLOT,
+        )
+    };
+    let on = (true, true, true, true);
+    let off = (false, false, false, false);
+    assert_eq!(
+        features(json!({"colorNoiseReduction": 25, "colorNoiseVersion": 12})),
+        on
+    );
+    assert_eq!(
+        features(json!({"colorNoiseReduction": 25, "colorNoiseVersion": 11})),
+        off
+    );
+    assert_eq!(
+        features(json!({"colorNoiseReduction": 0, "colorNoiseVersion": 12})),
+        off
+    );
+    // A layer's colour noise reduction alone.
+    let mut layer = local_profile(json!({"colorNoiseReduction": 30}));
+    layer["colorNoiseReduction"] = json!(0);
+    layer["colorNoiseVersion"] = json!(12);
+    assert_eq!(features(layer), on);
+    assert_ne!(
+        RAW_DEFAULT_PREVIEW_FEATURES & COLOR_NR_V12_FEATURE,
+        0,
+        "a new RAW edit compiles it at start"
+    );
 }
 
 /// A saturated blue beyond sRGB (linear sRGB −0.03, −0.005, 0.30: its

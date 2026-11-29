@@ -98,6 +98,12 @@ override DEHAZE_V3: bool = false;
 // only for recipes that use it, so older recipes' pipelines keep the code
 // they had (gpu_processing.rs `BASE_COLOUR_FEATURE`).
 override BASE_COLOUR: bool = false;
+// Colour noise version 12's exact luminance base (`apply_color_noise_multiscale`,
+// `nr_base_for_luma`), compiled only into pipelines of recipes that use it,
+// so older recipes' pipelines keep the code they had (gpu_processing.rs
+// `COLOR_NR_V12_FEATURE`; Metal compiled even code after the old result
+// into the general pipeline differently, 1 code in up to 47 pixels).
+override COLOR_NR_V12: bool = false;
 // The sharpening view (Lightroom's Option-drag on the Sharpening sliders):
 // compiled only into display pipelines made for it (gpu_processing.rs
 // `sharpen_view_pipeline`); exports and other frames never have it, so their
@@ -8991,13 +8997,6 @@ fn apply_color_noise_multiscale(
     // part of the pixel's own colour.
     let global_a = clamp(adjustments.global.color_noise_reduction, 0.0, 1.0);
     ab = mix(c0, ab, clamp(color_a / max(global_a, 1e-6), 0.0, 1.0));
-    // Version 12 (code bit 131072, color_noise.rs `Tuning::exact_luma_base`):
-    // built on the (noise-reduced) luminance exactly.
-    if ((guide_code & 131072u) != 0u) {
-        let ab_g = -(LUMA_COEFF.r * ab.x + LUMA_COEFF.b * ab.y);
-        let chroma = vec3<f32>(ab_g + ab.x, ab_g, ab_g + ab.y);
-        return nr_decode(vec3<f32>(nr_base_for_luma(chroma, new_luma)) + chroma);
-    }
     // Built on the (noise-reduced) luminance of the result, as the
     // cross-bilateral filter does.
     var base_pl = lp;
@@ -9017,6 +9016,13 @@ fn apply_color_noise_multiscale(
     let l_new = get_luma(rgb_new);
     if (l_new > 1e-6) {
         rgb_new *= new_luma / l_new;
+    }
+    // Version 12 (code bit 131072, color_noise.rs `Tuning::exact_luma_base`):
+    // built on the (noise-reduced) luminance exactly, in place of the above
+    // (left as it was, after it, so older versions compile as they did).
+    if (COLOR_NR_V12 && (guide_code & 131072u) != 0u) {
+        let chroma = vec3<f32>(ab.x, 0.0, ab.y) - vec3<f32>(LUMA_COEFF.r * ab.x + LUMA_COEFF.b * ab.y);
+        return nr_decode(vec3<f32>(nr_base_for_luma(chroma, new_luma)) + chroma);
     }
     return rgb_new;
 }

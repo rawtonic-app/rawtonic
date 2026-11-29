@@ -1187,9 +1187,10 @@ mod tests {
     use super::*;
 
     /// The Basic-panel superset of a new RAW edit (with the base colour
-    /// table of render version 22), with Glow and without.
-    const BASIC_GLOW: usize = 7335999 | BASE_COLOUR_FEATURE;
-    const BASIC: usize = 5238847 | BASE_COLOUR_FEATURE;
+    /// table of render version 22 and colour noise version 12), with Glow
+    /// and without.
+    const BASIC_GLOW: usize = 7335999 | BASE_COLOUR_FEATURE | COLOR_NR_V12_FEATURE;
+    const BASIC: usize = 5238847 | BASE_COLOUR_FEATURE | COLOR_NR_V12_FEATURE;
 
     /// Runs this module's test `name` in a process of its own and returns
     /// `false`, or `true` inside that process (the test then runs). These
@@ -1390,6 +1391,7 @@ mod tests {
         assert_eq!(exact, features);
         let basic = 5238847
             | BASE_COLOUR_FEATURE
+            | COLOR_NR_V12_FEATURE
             | SHADOWS_V19_FEATURE
             | SHADOWS_V20_FEATURE
             | WHITES_V22_FEATURE
@@ -1412,6 +1414,7 @@ mod tests {
         let features = preview_features(&at_start);
         let serving = 5238847
             | BASE_COLOUR_FEATURE
+            | COLOR_NR_V12_FEATURE
             | SHADOWS_V19_FEATURE
             | SHADOWS_V20_FEATURE
             | WHITES_V22_FEATURE
