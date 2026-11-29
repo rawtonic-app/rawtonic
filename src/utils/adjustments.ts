@@ -2625,14 +2625,18 @@ const loadedStructureVersion = (loaded: Partial<Adjustments>): number => {
   return rendersDifferently ? 1 : STRUCTURE_VERSION;
 };
 
-/** The Dehaze response of a saved recipe, as `loadedClarityVersion`. */
+/** The Dehaze response of a saved recipe, as `loadedClarityVersion`; beside
+ * Clarity 2–4 the newest is 3, the response Dehaze 4 renders with there
+ * (the backend's `DehazeVersion::uniform_beside`), so the recipe states it. */
 const loadedDehazeVersion = (loaded: Partial<Adjustments>): number => {
   if (loaded.dehazeVersion !== undefined && loaded.dehazeVersion !== null) {
     return loaded.dehazeVersion;
   }
   const uses = (values: { dehaze?: unknown } | undefined) => ((values?.dehaze as number | undefined) ?? 0) !== 0;
   const rendersDifferently = uses(loaded) || (loaded.masks ?? []).some((mask) => uses(mask?.adjustments));
-  return rendersDifferently ? 1 : DEHAZE_VERSION;
+  if (rendersDifferently) return 1;
+  const clarity = loadedClarityVersion(loaded);
+  return clarity >= 2 && clarity <= 4 ? Math.min(DEHAZE_VERSION, 3) : DEHAZE_VERSION;
 };
 
 /** The colour noise filter of a saved recipe: its own, else the earlier

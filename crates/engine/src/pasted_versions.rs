@@ -272,12 +272,57 @@ fn kept_layers<'a>(pasted: &Value, target: &PasteTarget<'a>) -> Vec<&'a Value> {
         .collect()
 }
 
+/// A key another tool's sliders also render through on some destinations:
+/// Dehaze version 4 reads the level fields that Clarity versions 2–4 leave
+/// no room for, so beside them it renders as version 3
+/// (`DehazeVersion::uniform_beside`). A kept Dehaze 4 keeps the
+/// destination's Clarity key (a pasted Clarity 2–4 would turn it into
+/// version 3), and a kept Clarity 2–4 keeps the destination's Dehaze key (a
+/// pasted Dehaze 4 would render as 3 while stating 4).
+struct Beside {
+    key: &'static str,
+    sliders: &'static [&'static str],
+    when: fn(recipe: &Value) -> bool,
+}
+
+const BESIDE: &[Beside] = &[
+    Beside {
+        key: ip::CLARITY_VERSION_KEY,
+        sliders: &["dehaze"],
+        when: |r| rv::DehazeVersion::of(r).level_field(),
+    },
+    Beside {
+        key: ip::DEHAZE_VERSION_KEY,
+        sliders: &["clarity"],
+        when: |r| {
+            let clarity = rv::ClarityVersion::of(r);
+            clarity.edge_aware() && !clarity.level_field()
+        },
+    },
+];
+
 /// Whether something the paste leaves on the destination renders with `key`.
 fn used_by_kept(key: &VersionKey, pasted: &Value, target: &PasteTarget) -> bool {
     let (global, layer) = match key.users {
         Users::Always => return true,
         Users::Sliders { global, layer } => (global, layer),
     };
+    kept_moves(global, layer, pasted, target)
+        || BESIDE.iter().any(|beside| {
+            beside.key == key.key
+                && (beside.when)(target.recipe)
+                && kept_moves(beside.sliders, beside.sliders, pasted, target)
+        })
+}
+
+/// Whether the destination keeps one of these sliders moved, on the photo
+/// (`global`) or a kept layer (`layer`).
+fn kept_moves(
+    global: &[&str],
+    layer: &[&str],
+    pasted: &Value,
+    target: &PasteTarget,
+) -> bool {
     let global_used =
         global.iter().any(
             |slider| match (target.recipe.get(*slider), pasted.get(*slider)) {

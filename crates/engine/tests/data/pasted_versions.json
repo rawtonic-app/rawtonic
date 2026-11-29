@@ -1022,5 +1022,73 @@
    },
    "colorGradingVersion": 2
   }
+ },
+ {
+  "name": "clarity 3 onto a kept Dehaze 4 keeps the destination's clarity 5 (Dehaze 4 renders as 3 beside Clarity 2-4)",
+  "pasted": {
+   "clarity": 30,
+   "clarityVersion": 3
+  },
+  "destination": {
+   "dehaze": 40,
+   "dehazeVersion": 4,
+   "clarityVersion": 5
+  },
+  "expected": {
+   "clarity": 30,
+   "clarityVersion": 5
+  }
+ },
+ {
+  "name": "clarity 3 onto a kept Dehaze 3 carries its key",
+  "pasted": {
+   "clarity": 30,
+   "clarityVersion": 3
+  },
+  "destination": {
+   "dehaze": 40,
+   "dehazeVersion": 3,
+   "clarityVersion": 5
+  },
+  "expected": {
+   "clarity": 30,
+   "clarityVersion": 3
+  }
+ },
+ {
+  "name": "dehaze 4 beside a kept Clarity 3 keeps the destination's dehaze 3",
+  "pasted": {
+   "dehaze": 40,
+   "dehazeVersion": 4
+  },
+  "destination": {
+   "clarity": 20,
+   "clarityVersion": 3,
+   "dehazeVersion": 3
+  },
+  "expected": {
+   "dehaze": 40,
+   "dehazeVersion": 3
+  }
+ },
+ {
+  "name": "dehaze 4 with clarity 5 replacing a Clarity 3 is carried",
+  "pasted": {
+   "dehaze": 40,
+   "dehazeVersion": 4,
+   "clarity": 10,
+   "clarityVersion": 5
+  },
+  "destination": {
+   "clarity": 20,
+   "clarityVersion": 3,
+   "dehazeVersion": 3
+  },
+  "expected": {
+   "dehaze": 40,
+   "dehazeVersion": 4,
+   "clarity": 10,
+   "clarityVersion": 5
+  }
  }
 ]
