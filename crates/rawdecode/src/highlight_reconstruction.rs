@@ -326,8 +326,8 @@ fn onset_thresholds<T: Copy + Into<f32> + Send + Sync>(
 /// a colour that clips by the rule above.
 fn soft_onset(histogram: &[usize; ONSET_BINS]) -> Option<usize> {
     (ONSET_BINS / 2 + SOFT_BELOW..ONSET_BINS - 1).find(|&start| {
-        let below = histogram[start - SOFT_BELOW..start].iter().sum::<usize>() as f32
-            / SOFT_BELOW as f32;
+        let below =
+            histogram[start - SOFT_BELOW..start].iter().sum::<usize>() as f32 / SOFT_BELOW as f32;
         let run = &histogram[start..ONSET_BINS - 1];
         let total: usize = run.iter().sum();
         let least = run.iter().copied().min().unwrap_or(0);

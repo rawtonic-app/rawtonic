@@ -1043,7 +1043,8 @@ fn soft_clip_chart(seed: u64) -> DynamicImage {
                 column * GLOW_CELL.0 + GLOW_CELL.0 / 2,
                 row * GLOW_CELL.1 + GLOW_CELL.1 / 2,
             );
-            let r2 = (f64::from(x) - f64::from(cx)).powi(2) + (f64::from(y) - f64::from(cy)).powi(2);
+            let r2 =
+                (f64::from(x) - f64::from(cx)).powi(2) + (f64::from(y) - f64::from(cy)).powi(2);
             let sigma = f64::from(GLOW_SIGMA);
             let sky = SOFT_SKY.0 + (SOFT_SKY.1 - SOFT_SKY.0) * f64::from(y) / f64::from(H);
             let k = f64::from(GLOW_PEAKS[column as usize]) * (-r2 / (2.0 * sigma * sigma)).exp();
