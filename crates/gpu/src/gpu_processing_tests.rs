@@ -861,7 +861,12 @@ fn variant_table_allocates_only_the_pages_in_use() {
         .iter()
         .filter(|page| page.get().is_some())
         .count();
-    assert_eq!(allocated, 4);
+    // One page per distinct page of the variants set (3 at 2^19 slots a
+    // page, since render version 24's path to white).
+    let pages: std::collections::BTreeSet<usize> =
+        used.iter().map(|f| f >> VARIANT_PAGE_BITS).collect();
+    assert_eq!(allocated, pages.len());
+    assert_eq!(allocated, 3);
     // The supersets in ascending order, as a scan of every variant finds them.
     for features in [
         0,

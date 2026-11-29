@@ -350,7 +350,7 @@ fn thumbnail_hash_before_colour_noise(
         true,
         true,
         false,
-        false,
+        true,
     )?;
     (Some(&before) != thumbnail_hash_for_engine(path_str, adjustments_bytes, engine).as_ref())
         .then_some(before)
@@ -3391,7 +3391,8 @@ mod share_lookup_tests {
             )
             .unwrap();
             assert_ne!(new, before);
-            assert_eq!(super::older_tile_keys(&path, recipe).first(), Some(&before));
+            // Second: renderVersion 24's path to white came after it.
+            assert_eq!(super::older_tile_keys(&path, recipe).get(1), Some(&before));
         }
         for kept in [
             &b"null"[..],
