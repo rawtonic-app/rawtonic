@@ -140,7 +140,13 @@ export default function BrowserViewCell({
   useEffect(() => {
     if (frame) useMultiViewStore.getState().setCellSizes([{ path, width: frame.width, height: frame.height }]);
   }, [frame, path]);
-  const size = frame ?? sizes;
+  // A region placed by its own frame's size: a live edit that turns or
+  // crops the photograph reaches the region before the whole frame beneath,
+  // which is hidden until it has the same size again.
+  const regionSize = drawn === 'region' && region.frame ? region.frame : null;
+  const size = regionSize ?? frame ?? sizes;
+  const backdrop =
+    frame && (!regionSize || (frame.width === regionSize.width && frame.height === regionSize.height)) ? frame : null;
   const shownRegion = region.frame?.region ?? null;
   const visible = zoom && size ? visibleRegion(zoom, { width, height }, size, dpr) : null;
   const visibleKey = visible?.join(',') ?? '';
@@ -179,15 +185,15 @@ export default function BrowserViewCell({
   const part = drawn === 'region' && region.frame && shownRegion ? shownRegion : null;
   return (
     <div className="studio-mv-browser" style={{ height }} aria-busy={!frame && !error}>
-      {frame ? (
+      {backdrop ? (
         <img
-          src={frame.url}
+          src={backdrop.url}
           alt=""
           draggable={false}
           onLoad={() => reportLoaded(path, 'whole')}
           style={{ width: photoW * scale, height: photoH * scale, left, top, imageRendering }}
         />
-      ) : error ? (
+      ) : frame ? null : error ? (
         <TriangleAlert size={18} role="img" aria-label={error} />
       ) : (
         <Loader2 size={18} className="animate-spin" />

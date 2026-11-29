@@ -79,6 +79,9 @@ describe('Edit all selected', () => {
     edit({ exposure: 0.5 });
     // Live at once: the backend has it, then the cells ask for their frames.
     expect(live()).toEqual([{ exposure: 0.5 }]);
+    // For the other selected photographs only (a pinned reference keeps its own).
+    const sent = vi.mocked(invoke).mock.calls.find(([command]) => command === Invokes.SetMultiViewLive)!;
+    expect((sent[1] as { paths: string[] }).paths).toEqual(['/s/a.CR3', '/s/c.CR3']);
     await act(async () => {});
     expect(useMultiViewStore.getState().liveRevision).toBe(before.liveRevision + 1);
     expect(pasted()).toEqual([]);

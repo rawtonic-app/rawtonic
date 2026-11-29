@@ -189,6 +189,9 @@ struct Worker {
 struct Live {
     /// Copyable recipe keys with the primary's values (absolute, as paste).
     patch: Option<serde_json::Map<String, serde_json::Value>>,
+    /// The photographs the patch is for (the other selected ones): a pinned
+    /// reference or any other cell keeps its own recipe.
+    paths: Vec<String>,
     /// Round-robin position in the display's cells.
     cursor: usize,
     /// Cells checked since the patch last changed and found current (or not
@@ -198,6 +201,7 @@ struct Live {
 
 static LIVE: Mutex<Live> = Mutex::new(Live {
     patch: None,
+    paths: Vec::new(),
     cursor: 0,
     settled: 0,
 });
@@ -918,7 +922,7 @@ pub(crate) async fn render_browser_view(
         // newest recipe.
         // A cell following an edit of Edit all selected that is not
         // written yet: the user watches it change with the primary.
-        let caller = if js_adjustments.is_none() && live_patch_shown() {
+        let caller = if js_adjustments.is_none() && live_patch_shown(&path) {
             gpu_processing::BROWSER_CELL_LIVE_CALLER
         } else {
             CELL_RENDER
@@ -4746,7 +4750,9 @@ fn run_regions(app_handle: &tauri::AppHandle, worker: &RegionWorker, job: Region
 /// its stored recipe with the changes not yet written to it.
 fn with_live_patch(mut recipe: serde_json::Value, path: &str) -> serde_json::Value {
     let live = LIVE.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some(patch) = live.patch.as_ref() {
+    if let Some(patch) = live.patch.as_ref()
+        && live.paths.iter().any(|p| p == path)
+    {
         // In this cell's responses, decided on its saved recipe as the
         // written paste is (Edit all selected replaces the layers):
         // `pasted_versions::express_pasted`.
@@ -4771,28 +4777,19 @@ fn with_live_patch(mut recipe: serde_json::Value, path: &str) -> serde_json::Val
     recipe
 }
 
-/// Edit all selected shows changes not written yet ([`set_live`]).
-fn live_patch_shown() -> bool {
-    LIVE.lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .patch
-        .is_some()
+/// Edit all selected shows changes not written yet to `path`
+/// ([`set_live`]).
+fn live_patch_shown(path: &str) -> bool {
+    let live = LIVE.lock().unwrap_or_else(|e| e.into_inner());
+    live.patch.is_some() && live.paths.iter().any(|p| p == path)
 }
 
 /// `path`'s recipe as a browser cell shows it during Edit all selected:
-/// the changes not written yet over its saved recipe, then the render
-/// defaults, as [`recipe_of`] gives it once they are written (so the
-/// written recipe develops the frame shown live, and is not sent again).
+/// the changes not written yet over its recipe with the render defaults
+/// (a never-edited photograph's first-edit defaults first, as the written
+/// paste gets them), as native cells develop them.
 fn live_recipe_of(path: &str) -> serde_json::Value {
-    let (source_path, _) = parse_virtual_path(path);
-    let mut recipe = with_live_patch(saved_recipe_of(path), path);
-    let _ = rawtonic_export::normalize::normalize(
-        &mut recipe,
-        &rawtonic_export::normalize::RecipeSource::file(&source_path),
-        rawtonic_export::normalize::Bitmaps::None,
-        rawtonic_export::normalize::Defaults::Render,
-    );
-    recipe
+    with_live_patch(recipe_of(path), path)
 }
 
 /// Edit all selected: the primary's changes that are not yet written to the
@@ -4801,17 +4798,19 @@ fn live_recipe_of(path: &str) -> serde_json::Value {
 #[tauri::command]
 pub(crate) fn set_multi_view_live(
     patch: Option<serde_json::Value>,
+    paths: Option<Vec<String>>,
     state: tauri::State<'_, AppState>,
 ) {
-    if set_live(patch) {
+    if set_live(patch, paths.unwrap_or_default()) {
         // The preview worker may be waiting for the primary's next frame,
         // which a typed value never asks for.
         state.preview.preview_jobs.wake();
     }
 }
 
-/// Keeps `patch` as the live changes; returns whether cells have to follow.
-fn set_live(patch: Option<serde_json::Value>) -> bool {
+/// Keeps `patch` as the live changes for `paths`; returns whether cells
+/// have to follow.
+fn set_live(patch: Option<serde_json::Value>, paths: Vec<String>) -> bool {
     let patch = patch.and_then(|patch| match patch {
         serde_json::Value::Object(map) if !map.is_empty() => Some(map),
         _ => None,
@@ -4821,6 +4820,7 @@ fn set_live(patch: Option<serde_json::Value>) -> bool {
     // the cells through `set_multi_view`.
     let pending = patch.is_some();
     live.patch = patch;
+    live.paths = if pending { paths } else { Vec::new() };
     live.settled = 0;
     LIVE_PENDING.store(pending, Ordering::Release);
     pending
@@ -5991,17 +5991,24 @@ mod tests {
     #[test]
     fn live_changes_show_over_the_stored_recipe_until_cleared() {
         let stored = serde_json::json!({"exposure": 0.0, "contrast": 10, "crop": null});
-        set_live(Some(serde_json::json!({"exposure": 1.25})));
+        set_live(
+            Some(serde_json::json!({"exposure": 1.25})),
+            vec!["a.jpg".into()],
+        );
         assert!(live_pending());
         let shown = with_live_patch(stored.clone(), "a.jpg");
         assert_eq!(shown["exposure"], 1.25);
         assert_eq!(shown["contrast"], 10);
+        assert!(live_patch_shown("a.jpg"));
+        // A cell the edit is not for (a pinned reference) keeps its recipe.
+        assert_eq!(with_live_patch(stored.clone(), "reference.jpg"), stored);
+        assert!(!live_patch_shown("reference.jpg"));
         // Written: the stored recipe alone again, nothing left to develop.
-        set_live(None);
+        set_live(None, vec!["a.jpg".into()]);
         assert!(!live_pending());
         assert_eq!(with_live_patch(stored.clone(), "a.jpg"), stored);
         // An empty patch is no patch.
-        set_live(Some(serde_json::json!({})));
+        set_live(Some(serde_json::json!({})), vec!["a.jpg".into()]);
         assert!(!live_pending());
     }
 

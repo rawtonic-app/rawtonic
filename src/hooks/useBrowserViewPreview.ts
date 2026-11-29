@@ -99,6 +99,8 @@ interface Wanted {
   };
   due: boolean;
   started: boolean;
+  /** Asked again without the held frame's token (`have`). */
+  fresh?: boolean;
 }
 
 /** An isolated developed frame. A frame of another photograph, recipe or
@@ -148,7 +150,10 @@ export function useBrowserViewPreview(
     wanted.started = true;
     inflightRef.current = wanted;
     const held = frameRef.current;
-    const have = held && held.contentKey === wanted.hard && held.generation === wanted.generation ? held.token : null;
+    const have =
+      !wanted.fresh && held && held.contentKey === wanted.hard && held.generation === wanted.generation
+        ? held.token
+        : null;
     reportAsked(wanted.args.path, wanted.args.cell ? 'region' : 'whole');
     const settle = () => {
       if (inflightRef.current === wanted) inflightRef.current = null;
@@ -159,7 +164,15 @@ export function useBrowserViewPreview(
         // Another photograph, recipe or codec is asked for now: not shown.
         if (!mountedRef.current || wantedRef.current?.hard !== wanted.hard) return;
         if (wantedRef.current === wanted) setError(null);
-        if (buffer.byteLength === 0) return; // The frame held is this one.
+        if (buffer.byteLength === 0) {
+          // The frame held is this one, unless another arrived meanwhile
+          // (a quick zoom out and back): then it is asked for in full.
+          if (frameRef.current?.token !== have) {
+            wanted.started = false;
+            wanted.fresh = true;
+          }
+          return;
+        }
         const parsed = parseBrowserView(buffer, !!wanted.args.cell);
         const bytes = buffer.slice(parsed.headerBytes);
         const url = URL.createObjectURL(new Blob([bytes], { type: previewFrameType(bytes) }));

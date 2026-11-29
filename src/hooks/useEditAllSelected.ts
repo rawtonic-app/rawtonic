@@ -278,7 +278,8 @@ export function useEditAllSelected(enabled: boolean, selection: string[]) {
       sent = key;
       if (patch) liveOwner = run;
       const sentAt = Date.now();
-      void invoke(Invokes.SetMultiViewLive, { patch })
+      // Only the photographs the edit goes to (not a pinned reference).
+      void invoke(Invokes.SetMultiViewLive, { patch, paths: patch ? others : null })
         ?.then(() => {
           reportLive(sentAt, patch !== null);
           // Linux: the browser cells ask for their frames with it now

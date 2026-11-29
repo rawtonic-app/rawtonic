@@ -227,6 +227,28 @@ describe('a new revision of the same frame (an edit)', () => {
     expect(invoke).toHaveBeenCalledTimes(3);
   });
 
+  it('asks in full when the frame it named was replaced before the answer (a quick zoom out and back)', async () => {
+    const { result, rerender } = renderHook(({ resolution }) => useBrowserViewPreview('/a.raw', null, resolution), {
+      initialProps: { resolution: 1024 }
+    });
+    tick();
+    await finish(0);
+    const first = result.current.frame!;
+    // Another size, then back before it arrives: both are asked.
+    rerender({ resolution: 2048 });
+    tick();
+    rerender({ resolution: 1024 });
+    tick();
+    expect(asked()[2].have).toBe(first.token);
+    // The other size arrives and is shown; then "you hold it" for the first.
+    await finish(1);
+    expect(result.current.frame?.url).not.toBe(first.url);
+    await act(async () => complete[2](new ArrayBuffer(0)));
+    // The frame shown is not the one named: asked again without its token.
+    expect(asked()).toHaveLength(4);
+    expect(asked()[3].have).toBeNull();
+  });
+
   it('develops the frame anew in a new generation (a new display)', async () => {
     const { rerender } = renderHook(
       ({ generation }) => useBrowserViewPreview('/a.raw', null, 1024, '1', null, null, null, { generation }),

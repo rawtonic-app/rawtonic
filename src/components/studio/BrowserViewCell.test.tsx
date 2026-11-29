@@ -7,6 +7,7 @@ import { Invokes } from '../ui/AppProperties';
 const preview = vi.hoisted(() => ({ frame: { url: 'blob:cell', width: 600, height: 400 } }));
 const hook = vi.hoisted(() => ({
   regionError: null as string | null,
+  regionFrame: null as Record<string, unknown> | null,
   resolutions: [] as number[],
   revisions: { region: [] as string[], whole: [] as string[] }
 }));
@@ -15,7 +16,7 @@ vi.mock('../../hooks/useBrowserViewPreview', () => ({
     // The cell's region request carries its cell (7th argument).
     if (args[6]) {
       hook.revisions.region.push(args[3] as string);
-      return { frame: null, error: hook.regionError };
+      return { frame: hook.regionFrame, error: hook.regionError };
     }
     hook.resolutions.push(args[2] as number);
     hook.revisions.whole.push(args[3] as string);
@@ -27,6 +28,7 @@ afterEach(() => {
   cleanup();
   vi.mocked(invoke).mockClear();
   hook.regionError = null;
+  hook.regionFrame = null;
   hook.resolutions = [];
   hook.revisions = { region: [], whole: [] };
 });
@@ -137,4 +139,18 @@ it('releases what it kept on the GPU when it closes, also at Fit', () => {
   expect(released()).toHaveLength(0);
   fit.unmount();
   expect(released()).toEqual([[Invokes.ReleaseBrowserCellRegion, { path: '/a.dng' }]]);
+});
+
+it('places a region by its own size while the whole frame beneath still has another (a live rotation)', () => {
+  // The whole frame (600×400) is from before the edit; the region already turned (400×600).
+  hook.regionFrame = { url: 'blob:region', width: 400, height: 600, region: [0.25, 0.25, 0.5, 0.5] };
+  const { container } = render(
+    <BrowserViewCell path="/a.dng" width={300} height={200} revision="1" zoom={{ scale: 1, center: [0.5, 0.5] }} />
+  );
+  const images = [...container.querySelectorAll('img')];
+  // Only the region: the stale whole frame is not drawn beneath it.
+  expect(images.map((image) => image.getAttribute('src'))).toEqual(['blob:region']);
+  // Half of a 400×600 photo at 100 % (dpr 1): 200×300 CSS px.
+  expect(parseFloat(images[0].style.width)).toBeCloseTo(200);
+  expect(parseFloat(images[0].style.height)).toBeCloseTo(300);
 });
