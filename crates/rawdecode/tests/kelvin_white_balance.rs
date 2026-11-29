@@ -22,7 +22,7 @@ struct Camera {
 /// Standard-light-A and D65 calibrations of the decoder's camera data
 /// (third_party/rawler/data/cameras); the ILCE-7M3 with a per-unit
 /// calibration as its SR2 reference gives one.
-const CAMERAS: [Camera; 5] = [
+const CAMERAS: [Camera; 6] = [
     Camera {
         name: "Sony ZV-E10M2",
         a: [
@@ -60,6 +60,16 @@ const CAMERAS: [Camera; 5] = [
         ],
         d65: [
             0.9766, -0.2953, -0.1254, -0.4276, 1.2116, 0.2433, -0.0437, 0.1336, 0.5131,
+        ],
+        calibration: None,
+    },
+    Camera {
+        name: "Canon EOS-1Ds Mark III",
+        a: [
+            0.6705, -0.1154, -0.0458, -0.6783, 1.4191, 0.2848, -0.0853, 0.1159, 0.749,
+        ],
+        d65: [
+            0.5858, -0.0211, -0.093, -0.8254, 1.6018, 0.2354, -0.1732, 0.1888, 0.7448,
         ],
         calibration: None,
     },
