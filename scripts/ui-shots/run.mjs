@@ -126,11 +126,36 @@ async function shoot(item) {
 }
 
 const queue = [...todo];
+// Vite transforms a module the first time a page asks for it. The states that mount a big part of
+// the app (the Develop tabs) then take longer than a shot may wait when several pages ask at once
+// on a busy machine. One state of each group is therefore loaded first, one after the other, and
+// waited for until the app says it is ready (`__uiShots.ready`); the shots after that meet warm
+// modules and keep their own 20 s limit. A state that does not come up here is left to its shot.
+for (const group of new Set(todo.map((item) => item.group))) {
+  const item = todo.find((candidate) => candidate.group === group);
+  const page = await browser.newPage({ viewport: { width: item.w, height: item.h } });
+  try {
+    await page.goto(`${base}ui-shots.html?state=${encodeURIComponent(item.id)}&lang=${item.lang}`);
+    await page.waitForFunction(() => window.__uiShots?.ready, null, { timeout: 240000 });
+  } catch {
+    // reported by the shot of that state
+  }
+  await page.close();
+}
+
 await Promise.all(
   Array.from({ length: jobs }, async () => {
     for (let item = queue.shift(); item; item = queue.shift()) await shoot(item);
   })
 );
+// A state that only ran out of time while several pages shared a busy machine gets one more try,
+// alone and with the same 20 s limit; a state that is really broken fails again.
+for (const item of todo) {
+  const at = results.findIndex((r) => r.id === item.id && r.lang === item.lang && r.w === item.w && r.h === item.h && r.error?.startsWith('TimeoutError'));
+  if (at < 0) continue;
+  results.splice(at, 1);
+  await shoot(item);
+}
 // A gallery to open in a browser: every shot with its issues (the reviewer's index).
 {
   const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);

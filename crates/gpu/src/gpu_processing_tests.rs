@@ -3191,13 +3191,13 @@ fn pq_hlg_highlights_roll_off_into_white_from_render_version_20() {
 }
 
 #[test]
-#[ignore = "requires a native GPU; compares the cached and inline detail stage of responses 7 and 8"]
-fn cached_detail_of_sharpening_7_and_8_matches_inline_detail_and_follows_the_tone_curve() {
+#[ignore = "requires a native GPU; compares the cached and inline detail stage of responses 7 to 9"]
+fn cached_detail_of_sharpening_7_to_9_matches_inline_detail_and_follows_the_tone_curve() {
     let (width, height) = (1280u32, 853u32);
     let context = context();
-    // Response 7's Masking and response 8 without and with Masking, each in
-    // its detail pipeline (`sharpen_level`).
-    for (version, masking, level) in [(7, 50.0, 1), (8, 0.0, 2), (8, 50.0, 2)] {
+    // Response 7's Masking, response 8 without and with Masking and response
+    // 9 (8's pipeline), each in its detail pipeline (`sharpen_level`).
+    for (version, masking, level) in [(7, 50.0, 1), (8, 0.0, 2), (8, 50.0, 2), (9, 0.0, 2)] {
         let processor = GpuProcessor::new(context.clone(), width, height).unwrap();
         let started = Instant::now();
         while processor.detail_pipeline_for(level).is_none() {
