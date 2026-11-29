@@ -317,7 +317,7 @@ describe('layerListEdgeStep', () => {
   });
 });
 
-describe('reaching for the selections starts the open photo\'s masks ahead (AIMF2)', () => {
+describe("reaching for the selections starts the open photo's masks ahead (AIMF2)", () => {
   afterEach(() => resetAiMaskSession());
   /** The `asked` flag of each Subject run asked for ahead, by photo. */
   const subjectAhead = () =>
@@ -328,7 +328,7 @@ describe('reaching for the selections starts the open photo\'s masks ahead (AIMF
       .map(({ path, asked }) => ({ path, asked }));
   const selections = () => screen.getByRole('button', { name: 'New subject layer' }).parentElement as HTMLElement;
 
-  it('pointing at or focusing the quick bar\'s selections makes them ahead; nothing before', () => {
+  it("pointing at or focusing the quick bar's selections makes them ahead; nothing before", () => {
     render(<StudioLayers />);
     expect(subjectAhead()).toEqual([]);
     // The draw group asks for nothing.

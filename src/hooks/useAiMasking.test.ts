@@ -1597,7 +1597,7 @@ describe('masking models loaded with Develop and dropped again', () => {
     expect(calls('preload_ai_mask_models')).toHaveLength(0);
   });
 
-  it('starts the photo\'s Subject, then Sky and the object encoding, on intent alone (AIMF2)', async () => {
+  it("starts the photo's Subject, then Sky and the object encoding, on intent alone (AIMF2)", async () => {
     invoke.mockResolvedValue(null);
     useUIStore.setState({ activePanel: Panel.Adjustments });
     decodedPhoto('/s/a.NEF');
@@ -1615,7 +1615,7 @@ describe('masking models loaded with Develop and dropped again', () => {
     act(() => decodedPhoto('/s/b.NEF'));
     openMaskingTools();
     await waitFor(() => expect(calls('precompute_ai_subject_mask')).toHaveLength(2));
-    expect((calls('precompute_ai_foreground_mask')[1][1] as { asked: boolean; path: string })).toMatchObject({
+    expect(calls('precompute_ai_foreground_mask')[1][1] as { asked: boolean; path: string }).toMatchObject({
       asked: true,
       path: '/s/b.NEF'
     });
