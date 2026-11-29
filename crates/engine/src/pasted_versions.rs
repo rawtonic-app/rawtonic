@@ -317,12 +317,7 @@ fn used_by_kept(key: &VersionKey, pasted: &Value, target: &PasteTarget) -> bool 
 
 /// Whether the destination keeps one of these sliders moved, on the photo
 /// (`global`) or a kept layer (`layer`).
-fn kept_moves(
-    global: &[&str],
-    layer: &[&str],
-    pasted: &Value,
-    target: &PasteTarget,
-) -> bool {
+fn kept_moves(global: &[&str], layer: &[&str], pasted: &Value, target: &PasteTarget) -> bool {
     let global_used =
         global.iter().any(
             |slider| match (target.recipe.get(*slider), pasted.get(*slider)) {

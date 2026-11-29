@@ -346,7 +346,9 @@ const usedByKept = (key: VersionKey, pasted: Values, recipe: Values, target: Pas
     keptMoves(global, layer, pasted, recipe, target) ||
     BESIDE.some(
       (beside) =>
-        beside.key === key.key && beside.when(recipe) && keptMoves(beside.sliders, beside.sliders, pasted, recipe, target)
+        beside.key === key.key &&
+        beside.when(recipe) &&
+        keptMoves(beside.sliders, beside.sliders, pasted, recipe, target)
     )
   );
 };
