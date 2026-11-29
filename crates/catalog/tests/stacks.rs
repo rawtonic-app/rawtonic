@@ -358,12 +358,15 @@ fn a_library_of_schema_23_reads_sony_burst_numbers_again() {
         make: Some("SONY".into()),
         ..facts("2026-10-30 10:00:00", None, None, None)
     };
+    // With a lens: schema 40 reads photographs without one again.
     let fuji = CaptureFacts {
         make: Some("FUJIFILM".into()),
+        lens: Some("Lens".into()),
         ..facts("2026-10-30 10:00:00", None, None, Some(2))
     };
     let undated = CaptureFacts {
         captured: None,
+        lens: Some("Lens".into()),
         ..sony.clone()
     };
     lib.record_facts(&ids[0], &sony).unwrap();

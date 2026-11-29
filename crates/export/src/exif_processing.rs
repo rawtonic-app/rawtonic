@@ -3375,6 +3375,50 @@ mod tests {
         }
     }
 
+    /// A lens name the catalog infers from the maker note (a Pentax DNG's
+    /// LensRec, a Canon CR3's CMT2 name: `stated_lens_name`, LENSID1) is for
+    /// the Library only: the Keep-Metadata export's fallback, which reads the
+    /// decoder's EXIF where the generic reader finds none, never writes it
+    /// as LensModel or LensMake, and the shown map holds none.
+    #[test]
+    fn catalog_only_lens_name_stays_out_of_the_export() {
+        use super::OutputColorSpace;
+
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("photo.DNG");
+        let bytes = b"no generic EXIF";
+        std::fs::write(&source, bytes).unwrap();
+        let path = source.to_str().unwrap();
+        let map = super::exif_data_with(path, bytes, &|| {
+            Some(RawMetadata {
+                make: "PENTAX".into(),
+                stated_lens_name: Some("Pentax smc PENTAX-DA L 18-55mm F3.5-5.6".into()),
+                ..Default::default()
+            })
+        });
+        assert!(!map.contains_key("LensModel") && !map.contains_key("LensMake"));
+        let metadata = super::export_metadata_with(
+            path,
+            "jpg",
+            OutputColorSpace::Srgb,
+            true,
+            false,
+            false,
+            32,
+            24,
+            false,
+            &|| Some(map.clone()),
+            &|| None,
+        )
+        .unwrap();
+        let mut jpeg = small_jpeg();
+        embed_export_metadata(&mut jpeg, "jpg", &metadata).unwrap();
+        let read = jpeg_exif_tags(&jpeg);
+        for tag in [exif::Tag::LensModel, exif::Tag::LensMake] {
+            assert!(read.get_field(tag, exif::In::PRIMARY).is_none(), "{tag}");
+        }
+    }
+
     /// A little-endian TIFF whose EXIF holds FocalLength 50 mm and, when
     /// given, FocalLengthIn35mmFilm.
     fn tiff_with_focal_length(equivalent: Option<u16>) -> Vec<u8> {
