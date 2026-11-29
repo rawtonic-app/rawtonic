@@ -100,8 +100,10 @@ export function menuCommandEnabled(command: string, chooser = false): boolean {
 }
 
 /** `menuCommandEnabled` for many commands at one moment (the palette asks
- * for every command on each keystroke): the dialog scan of the document and
- * of the UI store runs once, on the first command that needs it. */
+ * for every command on each keystroke): this function's own dialog scan of
+ * the document and of the UI store runs once, on the first command that needs
+ * it. The registered commands' `enabled` callbacks (useKeyboardShortcuts) run
+ * their own held check per command; that remains. */
 export function menuCommandEnabledSnapshot(chooser = false): (command: string) => boolean {
   let held: boolean | undefined;
   return (command) => {

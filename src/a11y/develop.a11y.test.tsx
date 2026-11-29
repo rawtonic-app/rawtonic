@@ -46,7 +46,8 @@ it('Develop: the tool tabs are the ones audited below', () => {
   expect(tabsOf()).toHaveLength(TAB_COUNT);
 });
 
-// Each is one full axe scan of the expanded Develop DOM: about 2 s on an idle host, past 5 s when the host runs at several times its load.
+// Each is one full axe scan of the expanded Develop DOM: 0.7–2 s at host load 5–30 (vitest JSON, FTT1
+// 2026-11-29), so 15 s keeps it clear of the 5 s default when the host runs at several times that load.
 it.each(Array.from({ length: TAB_COUNT }, (_, index) => index))(
   'Develop: tool tab %i, with its groups open, has no new accessibility violations',
   { timeout: 15_000 },

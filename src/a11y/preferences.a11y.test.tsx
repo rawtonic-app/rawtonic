@@ -78,8 +78,8 @@ it('Preferences: the categories are the ones audited below', async () => {
   expect(categoriesOf()).toHaveLength(CATEGORY_COUNT);
 });
 
-// Each is one full axe scan of a page; the Controls page lists every shortcut and takes about 2 s on an
-// idle host, so 5 s is passed when the host runs at several times its load.
+// Each is one full axe scan of a page; the Controls page lists every shortcut. One scan took 0.5–2 s at host
+// load 5–30 (vitest JSON, FTT1 2026-11-29) and passed 5 s at load ≈ 50, so these scans get 15 s.
 it.each(Array.from({ length: CATEGORY_COUNT }, (_, index) => index))(
   'Preferences: category %i has no new accessibility violations',
   { timeout: 15_000 },

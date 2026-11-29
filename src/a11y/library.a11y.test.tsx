@@ -105,8 +105,8 @@ it('Library workspace (grid) has no new accessibility violations', async () => {
   await expectNoNewViolations('library grid', LIBRARY_ALLOWED, { page: true });
 });
 
-// One axe scan of the whole expanded Develop workspace: it cannot be split, takes about 2.5 s on an
-// idle host and so passes 5 s when the host runs at twice its load.
+// One axe scan of the whole expanded Develop workspace: it cannot be split and took 2.6–3.2 s at host load
+// 5–30 (vitest JSON, FTT1 2026-11-29), so it passes 5 s when the host runs at twice that load.
 it(
   'Develop workspace shell (bars, filmstrip, panels) has no new accessibility violations',
   { timeout: 15_000 },

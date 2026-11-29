@@ -60,8 +60,8 @@ export default defineConfig(async () => ({
   test: {
     globals: false,
     // Component tests (.tsx) run in jsdom; plain .ts tests run in node, where a test needs no
-    // window and the environment's ~0.4 s start (several seconds on a loaded host) is not paid
-    // 150 times. A .ts test that needs the DOM says so: `// @vitest-environment jsdom` on its first line.
+    // window and the jsdom environment is not created for each of them (vitest reported 380 creations
+    // taking 510 s over the workers, 41 % of tracked time, at host load 15–25: FTT1 2026-11-29). A .ts test that needs the DOM says so: `// @vitest-environment jsdom` on its first line.
     projects: [
       { extends: true, test: { name: 'logic', environment: 'node', include: ['src/**/*.test.ts'] } },
       { extends: true, test: { name: 'dom', environment: 'jsdom', include: ['src/**/*.test.tsx'] } }
