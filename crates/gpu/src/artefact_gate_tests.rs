@@ -773,16 +773,18 @@ fn raw_developed(scene: &DynamicImage, exposure: impl Fn(u32) -> f64, seed: u64)
         |_, _| 1.0,
         seed,
     )
+    .0
 }
 
 /// [`raw_developed`] of camera values given directly (in units of the
 /// declared white level) at each upright pixel; the photosites saturate at
-/// `saturation(x, y)` (1: the declared white level), after the noise.
+/// `saturation(x, y)` (1: the declared white level), after the noise. Also
+/// the brightest sample written.
 fn raw_mosaic_developed(
     camera: impl Fn(u32, u32) -> [f64; 3],
     saturation: impl Fn(u32, u32) -> f64,
     seed: u64,
-) -> DynamicImage {
+) -> (DynamicImage, u16) {
     // Stored W' = H, H' = W; display (x, y) = stored (y, W - 1 - x).
     let (sw, sh) = (H, W);
     let mut rng = Rng(seed);
@@ -801,6 +803,7 @@ fn raw_mosaic_developed(
             (256.0 + clipped * 3839.0).round() as u16
         })
         .collect();
+    let brightest = samples.iter().copied().max().unwrap_or(0);
     let bytes = rawtonic_rawdecode::fingerprint::synthetic::mosaic_dng(
         sw,
         sh,
@@ -820,7 +823,7 @@ fn raw_mosaic_developed(
         (W, H),
         "the DNG develops upright"
     );
-    image
+    (image, brightest)
 }
 
 /// BLUE1's wall colour in the user's file (linear sRGB, unclipped, beyond
@@ -877,8 +880,12 @@ fn raw_blue_chart(seed: u64) -> (DynamicImage, DynamicImage) {
 
 /// VAUD1's sixth class (task HSPK1): coloured single-pixel speckle in
 /// near-clipped bright areas, where a camera's photosites saturate a few
-/// percent below the white level its file declares (so the decode does not
-/// see them as clipped). Bright flat patches with each channel at 0.97–1.03
+/// percent below the white level its file declares. Two decode paths: with
+/// the white 3 % high the brightest samples (≈ 4048 of 4095) still pass
+/// highlight reconstruction's clip cutoff (`NOMINAL_FRACTION`, 0.98 of the
+/// white level, ≈ 4013), so every channel counts as clipped and is rebuilt;
+/// with it 5 % high they top out at ≈ 3976 and bypass reconstruction
+/// (`speckle_chart` asserts which). Bright flat patches with each channel at 0.97–1.03
 /// × the true saturation (columns); rows: all channels there, green only
 /// (red and blue at 0.7), red and blue only (green at 0.8); the declared
 /// white 3 % (one chart) and 5 % (another) above the true saturation.
@@ -894,10 +901,14 @@ fn speckle_chart_name(offset: f64) -> String {
     )
 }
 
+/// Highlight reconstruction's clip cutoff in 12-bit samples
+/// (`highlight_reconstruction::NOMINAL_FRACTION` × the white level).
+const RECONSTRUCTION_CUTOFF: f64 = 0.98 * 4095.0;
+
 fn speckle_chart(offset: f64, seed: u64) -> DynamicImage {
     // In units of the declared white level.
     let saturation = 1.0 / (1.0 + offset);
-    raw_mosaic_developed(
+    let (image, brightest) = raw_mosaic_developed(
         |x, y| {
             let k = SPECKLE_LEVELS[(x / SPECKLE_CELL.0) as usize] * saturation;
             match y / SPECKLE_CELL.1 {
@@ -917,7 +928,14 @@ fn speckle_chart(offset: f64, seed: u64) -> DynamicImage {
             saturation * (1.0 + SPECKLE_FULL_WELL_SPREAD * (2.0 * u - 1.0) * 3f64.sqrt())
         },
         seed,
-    )
+    );
+    let rebuilt = f64::from(brightest) >= RECONSTRUCTION_CUTOFF;
+    assert_eq!(
+        rebuilt,
+        offset < 0.04,
+        "white {offset} high: brightest sample {brightest} vs reconstruction cutoff {RECONSTRUCTION_CUTOFF}"
+    );
+    image
 }
 
 /// The photosites' spread of saturation (rms, relative).
@@ -937,13 +955,12 @@ fn speckle_cells(op: &LabImage, out: &mut Vec<Cell>) {
             for y in cy - 60..cy + 60 {
                 for x in cx - 60..cx + 60 {
                     let mut median = [0.0; 3];
+                    let mut window = [0.0f64; 25];
                     for (c, m) in median.iter_mut().enumerate() {
-                        let mut v: Vec<f64> = (y - 2..=y + 2)
-                            .flat_map(|yy| (x - 2..=x + 2).map(move |xx| (xx, yy)))
-                            .map(|(xx, yy)| op.at(xx, yy)[c])
-                            .collect();
-                        v.sort_by(f64::total_cmp);
-                        *m = v[12];
+                        for (k, value) in window.iter_mut().enumerate() {
+                            *value = op.at(x + k as u32 % 5 - 2, y + k as u32 / 5 - 2)[c];
+                        }
+                        *m = *window.select_nth_unstable_by(12, f64::total_cmp).1;
                     }
                     let d = delta_e(op.at(x, y), median);
                     largest = largest.max(d);
@@ -2045,6 +2062,8 @@ fn measure(
                 );
             }
         }
+        // A mask row is judged on banding only.
+        Kind::Speckle if row.contains("mask") => {}
         Kind::Speckle => speckle_cells(op, &mut out),
         Kind::Glows => {
             // A raw chart's reference hue is its scene's (unclipped).
@@ -2225,7 +2244,17 @@ fn artefact_gate() {
                 continue;
             }
             let part;
-            let (op, reference) = if name == RAW_DECODE_ROW {
+            let (op, reference) = if name == RAW_DECODE_ROW && chart.kind == Kind::Speckle {
+                // The decode alone: bare, 2 EV down so the flats lie in
+                // the output range (at the default they render near white).
+                part = render_lab(
+                    &context,
+                    &slot,
+                    chart,
+                    &with_changes(&bare(), &json!({"exposure": -2.0})),
+                );
+                (&part, &part)
+            } else if name == RAW_DECODE_ROW {
                 let Some(scene) = chart.scene.as_ref().filter(|_| chart.kind == Kind::Steps) else {
                     continue;
                 };
