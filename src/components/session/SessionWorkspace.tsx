@@ -4,6 +4,8 @@ import { withMovedLibrary, withRecentLibrary } from '../../utils/recentLibraries
 import { validNamingTemplate, validSequenceStart, type NamePreview } from '../../utils/namingTemplates';
 import { INGEST_RESIZE_EDGES, useIngestDialogSize } from './useIngestDialogSize';
 import NamingEditor from '../ui/NamingEditor';
+import KeywordInput from '../ui/KeywordInput';
+import { libraryKeywords } from '../../utils/keywordOps';
 import LibraryTransferDialog, { type TransferPurpose } from './LibraryTransferDialog';
 import CatalogExportDialog from './CatalogExportDialog';
 import CatalogImportDialog from './CatalogImportDialog';
@@ -95,7 +97,15 @@ import { throttleAsync } from '../../utils/throttle';
 import { onPhotoWritesSettled } from '../../utils/photoWrites';
 import { hasRawJpegPairs, preselectIngestMode, type IngestMode } from './ingestMode';
 import { VOLUMES_CHANGED as VOLUMES_CHANGED_EVENT } from '../../utils/offline';
-import { cardInsertAction, cardToEject, companionRaws, onCard, withRatings, type MemoryCard } from './ingestReview';
+import {
+  cardInsertAction,
+  cardToEject,
+  companionRaws,
+  onCard,
+  withImportKeywords,
+  withRatings,
+  type MemoryCard
+} from './ingestReview';
 import { useProcessStore } from '../../store/useProcessStore';
 import { Status } from '../ui/ExportImportProperties';
 import { Trans, useTranslation } from 'react-i18next';
@@ -328,6 +338,7 @@ const CARD_INSERTED_EVENT = 'card-inserted';
  * role (`SESSION_FOLDERS_CHANGED` in file_operations.rs). */
 const SESSION_FOLDERS_CHANGED_EVENT = 'session-folders-changed';
 const EJECT_AFTER_KEY = 'rawtonic.ingestEjectAfter';
+const IMPORT_KEYWORDS_KEY = 'rawtonic.ingestKeywords';
 /** "Eject the card after the import", as last set (off at first). */
 const storedEjectAfter = () => {
   try {
@@ -649,6 +660,8 @@ export default function SessionWorkspace({ onNavigate, onSelectAlbum, nativeTitl
   const scansRunning = useRef(0);
   const [backup, setBackup] = useState<string | null>(null);
   const [importMetadata, setImportMetadata] = useState<ImportMetadata | null>(null);
+  const [importKeywords, setImportKeywords] = useState('');
+  const [knownImportKeywords, setKnownImportKeywords] = useState<string[]>([]);
   // RAW+JPEG pairs come in as one photograph unless this is set.
   const [separateJpeg, setSeparateJpeg] = useState(false);
   const [template, setTemplate] = useState('{orig}');
@@ -1856,11 +1869,30 @@ export default function SessionWorkspace({ onNavigate, onSelectAlbum, nativeTitl
   };
   const openIngest = (paths: string[] = [], next: IngestTarget = NO_TARGET) => {
     setImportMetadata(null);
+    try {
+      setImportKeywords(window.localStorage?.getItem(IMPORT_KEYWORDS_KEY) ?? '');
+    } catch {
+      // Keep the last value in this running app when storage is unavailable.
+    }
     setTarget(next);
     setAddToAlbum(true);
     setForm('ingest');
     void addSources(paths, true);
   };
+  useEffect(() => {
+    const directory = session?.directory;
+    if (form !== 'ingest' || !directory) return;
+    let current = true;
+    void libraryKeywords(directory)
+      .then((values) => {
+        if (current) setKnownImportKeywords(values.map(({ value }) => value));
+      })
+      .catch(() => {});
+    return () => {
+      current = false;
+      setKnownImportKeywords([]);
+    };
+  }, [form, session?.directory]);
   const importExternal = useRef<(paths: string[]) => void>(() => {});
   importExternal.current = (paths) => {
     if (importing) return;
@@ -2015,6 +2047,11 @@ export default function SessionWorkspace({ onNavigate, onSelectAlbum, nativeTitl
     const files = sources.filter((file) => chosen.has(file.path)).map((file) => file.path);
     if (!files.length) return;
     const adding = ingestMode === 'add';
+    try {
+      window.localStorage?.setItem(IMPORT_KEYWORDS_KEY, importKeywords);
+    } catch {
+      // The keywords still apply to this import.
+    }
     setForm(null);
     await runIngest(files, {
       adding,
@@ -2022,7 +2059,7 @@ export default function SessionWorkspace({ onNavigate, onSelectAlbum, nativeTitl
       album: addToAlbum ? target.album : null,
       separateJpeg,
       metadata: withRatings(
-        importMetadata,
+        withImportKeywords(importMetadata, importKeywords, knownImportKeywords),
         ratings,
         files,
         separateJpeg ? undefined : companionRaws(files, useSettingsStore.getState().supportedTypes?.raw ?? FALLBACK_RAW)
@@ -2383,7 +2420,7 @@ export default function SessionWorkspace({ onNavigate, onSelectAlbum, nativeTitl
           {windowControls}
         </div>
       </div>
-      {/* Stays mounted while a camera is connected, so ⌘K, capture
+      {/* Stays mounted while a camera is connected, so the Capture shortcut, capture
           reports and disconnects work with the panel closed. */}
       {(tetherOpen || tether) && session && (
         <TetherPanel
@@ -3162,7 +3199,17 @@ export default function SessionWorkspace({ onNavigate, onSelectAlbum, nativeTitl
                   adding={ingestMode === 'add'}
                   value={importMetadata}
                   onChange={setImportMetadata}
-                />
+                >
+                  <label className="session-field">
+                    <span>{t('studio.metadata.keywords.title')}</span>
+                    <KeywordInput
+                      value={importKeywords}
+                      keywords={knownImportKeywords}
+                      title={t('studio.metadata.keywords.hierarchyHint')}
+                      onChange={(event) => setImportKeywords(event.target.value)}
+                    />
+                  </label>
+                </IngestMetadata>
                 <div className="session-copy-note">
                   <Check size={16} />
                   <span>

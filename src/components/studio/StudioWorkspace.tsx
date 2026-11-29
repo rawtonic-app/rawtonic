@@ -6,6 +6,7 @@ import {
   useCallback,
   useMemo,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   type ComponentProps,
@@ -125,6 +126,7 @@ import { PerfProfiler } from '../../hooks/usePerformanceDiagnostics';
 import {
   clearLibrarySelection,
   focusWorkspaceControl,
+  revealLibraryTool,
   reselectForDevelop,
   topEdgeDragsWindow
 } from './workspaceInteractions';
@@ -282,10 +284,6 @@ export default function StudioWorkspace(props: Props) {
   const { hideContextMenu, showContextMenu } = useContextMenu();
   const hideMenuRef = useRef(hideContextMenu);
   hideMenuRef.current = hideContextMenu;
-  // Sync settings: the other selected photographs.
-  const syncTargets = useLibraryStore(
-    (s) => s.multiSelectedPaths.filter((path) => path !== selectedImage?.path).length
-  );
   const splitAvailable = useSettingsStore((s) => splitViewAvailable(s.appSettings?.useWgpuRenderer, s.osPlatform));
   // While the next photograph loads the controls keep their look; clicks
   // wait until it is ready.
@@ -418,6 +416,13 @@ export default function StudioWorkspace(props: Props) {
     searchRef.current?.focus();
     searchRef.current?.select();
   }, [searchFocusRequest]);
+  const keywordFocusRequest = useUIStore((s) => s.keywordFocusRequest);
+  const lastKeywordFocus = useRef(keywordFocusRequest);
+  useLayoutEffect(() => {
+    if (lastKeywordFocus.current === keywordFocusRequest) return;
+    lastKeywordFocus.current = keywordFocusRequest;
+    revealLibraryTool('Keywords', 'input');
+  }, [keywordFocusRequest]);
   const hint = (action: string) => shortcutHint(action, keybinds, osPlatform);
   /** A label with its keyboard shortcut ("no key" when none is assigned). */
   const withShortcut = (label: string, shortcut: string | null | undefined) =>
@@ -428,6 +433,7 @@ export default function StudioWorkspace(props: Props) {
   const {
     currentFolderPath,
     activeAlbumId,
+    libraryActivePath,
     multiSelectedPaths,
     searchCriteria,
     filterCriteria,
@@ -439,6 +445,7 @@ export default function StudioWorkspace(props: Props) {
       currentFolderPath: s.currentFolderPath,
       sessionDirectory: s.sessionDirectory,
       activeAlbumId: s.activeAlbumId,
+      libraryActivePath: s.libraryActivePath,
       multiSelectedPaths: s.multiSelectedPaths,
       searchCriteria: s.searchCriteria,
       filterCriteria: s.filterCriteria,
@@ -459,6 +466,9 @@ export default function StudioWorkspace(props: Props) {
     selectedImage &&
     !libraryFiles.some((f) => f.path === selectedImage.path) &&
     !imageList.some((f) => f.path === selectedImage.path);
+  const developSelection = externalPhoto ? [] : multiSelectedPaths;
+  const canSync = developSelection.some((path) => path !== selectedImage?.path);
+  const pasteTargets = developSelection.length > 0 ? developSelection : selectedImage ? [selectedImage.path] : [];
   const [duplicatePath, setDuplicatePath] = useState<string | null>(null);
   const sessionDirectory = useLibraryStore((s) => s.sessionDirectory);
   useEffect(() => {
@@ -1036,7 +1046,8 @@ export default function StudioWorkspace(props: Props) {
     onRate,
     onContextMenu,
     requestThumbnails,
-    currentPath: selectedImage?.path
+    currentPath: selectedImage?.path,
+    revealPath: develop && !externalPhoto ? (libraryActivePath ?? undefined) : undefined
   };
   const navigation = (
     <StudioNavigation
@@ -1640,6 +1651,14 @@ export default function StudioWorkspace(props: Props) {
                     ))}
                   </div>
                   <div className="studio-viewer-side is-end">
+                    {canSync && (
+                      <span className="studio-muted truncate" role="status">
+                        {t('studio.workspace.footer.selected', {
+                          count: developSelection.length,
+                          n: developSelection.length.toLocaleString()
+                        })}
+                      </span>
+                    )}
                     <PointerReadout />
                     <ViewerCaptureInfo />
                     <button
@@ -1657,7 +1676,7 @@ export default function StudioWorkspace(props: Props) {
                       title={withShortcut(t('studio.workspace.footer.pasteAdjustments'), '⇧⌘V')}
                       aria-label={t('studio.workspace.footer.pasteAdjustments')}
                       disabled={!panelsReady}
-                      onClick={() => readyNow() && onPaste(selectedImage ? [selectedImage.path] : [])}
+                      onClick={() => readyNow() && onPaste(pasteTargets)}
                     >
                       <ClipboardPaste size={13} />
                       <span className="optional-label">{t('studio.workspace.footer.paste')}</span>
@@ -1667,14 +1686,13 @@ export default function StudioWorkspace(props: Props) {
                       title={withShortcut(t('studio.workspace.footer.pasteFromPrevious'), '⌥⌘V')}
                       aria-label={t('studio.workspace.footer.pasteFromPrevious')}
                       disabled={!panelsReady || !previousPhoto}
-                      onClick={() => readyNow() && void pasteFromPrevious(selectedImage ? [selectedImage.path] : [])}
+                      onClick={() => readyNow() && void pasteFromPrevious(pasteTargets)}
                     >
                       <History size={13} />
                       <span className="optional-label">{t('studio.workspace.footer.previousSettings')}</span>
                     </button>
-                    {syncTargets > 0 && (
+                    {canSync && (
                       <button
-                        className="footer-low"
                         title={withShortcut(t('studio.workspace.footer.syncSettings'), '⇧⌘S')}
                         aria-label={t('studio.workspace.footer.syncSettings')}
                         disabled={!panelsReady}

@@ -4,7 +4,7 @@ import { notify } from '../../activity/notify';
 import i18n from 'i18next';
 import { Invokes } from '../ui/AppProperties';
 
-/** Fires the tethered camera (the Capture shortcut, Capture One's ⌘K). */
+/** Fires the tethered camera via the Capture shortcut or command. */
 export const TETHER_CAPTURE_EVENT = 'rawtonic:tether-capture';
 
 let connected = false;

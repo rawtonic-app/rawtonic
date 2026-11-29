@@ -278,6 +278,8 @@ export interface UIState {
   setPanel: (panel: Panel | null) => void;
   searchFocusRequest: number;
   requestSearchFocus: () => void;
+  keywordFocusRequest: number;
+  requestKeywordFocus: () => void;
   toggleFullScreen: () => void;
   resetWorkspaceLayout: () => WorkspaceState;
 
@@ -541,6 +543,8 @@ export const useUIStore = create<UIState>((set, get) => ({
 
   searchFocusRequest: 0,
   requestSearchFocus: () => set((state) => ({ searchFocusRequest: state.searchFocusRequest + 1 })),
+  keywordFocusRequest: 0,
+  requestKeywordFocus: () => set((state) => ({ keywordFocusRequest: state.keywordFocusRequest + 1 })),
 
   studioToolLayout: storedStudioLayout('layout') === 'split-tools' ? 'split-tools' : 'tools-left',
   setStudioToolLayout: (layout) => {

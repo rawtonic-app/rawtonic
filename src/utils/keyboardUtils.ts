@@ -570,11 +570,17 @@ export const KEYBIND_DEFINITIONS: KeybindDefinition[] = [
     defaultCombo: ['ctrl', 'KeyF'],
     section: 'library'
   },
-  // Capture One's Capture key; only while a camera is tethered.
+  {
+    action: 'focus_keywords',
+    description: 'settings.keybinds.actions.focus_keywords',
+    defaultCombo: ['ctrl', 'KeyK'],
+    section: 'library'
+  },
+  // Only while a camera is tethered.
   {
     action: 'tether_capture',
     description: 'settings.keybinds.actions.tether_capture',
-    defaultCombo: ['ctrl', 'KeyK'],
+    defaultCombo: ['ctrl', 'shift', 'KeyK'],
     section: 'library'
   },
   // Cursor tools take Capture One's keys (user decision, 2026-10-03), in
