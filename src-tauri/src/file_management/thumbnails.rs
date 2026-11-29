@@ -3311,9 +3311,13 @@ mod share_lookup_tests {
     /// renderVersion 26 (the defaults' render version); the fallback is the
     /// key the release before computed (25), tried first. A saved edit with
     /// its lens mode set keeps its key.
+    #[cfg(unix)]
     #[test]
     fn a_raw_new_edit_tile_falls_back_to_render_version_25() {
+        use std::os::unix::fs::PermissionsExt;
         let temp = tempfile::tempdir().unwrap();
+        let cache = temp.path().join("cache");
+        std::fs::create_dir(&cache).unwrap();
         let raw = temp.path().join("IMG_0006.ARW");
         std::fs::write(&raw, b"not read for the key").unwrap();
         let path = raw.to_string_lossy().into_owned();
@@ -3323,6 +3327,24 @@ mod share_lookup_tests {
         let before = super::thumbnail_hash_before_wide_black(&path, reset, engine).unwrap();
         assert_ne!(new, before);
         assert_eq!(super::older_tile_keys(&path, reset).first(), Some(&before));
+        // The previous release's tiles, cached under that key, are found
+        // while the original is unavailable (an evicted cloud file).
+        for size in ["small", "medium"] {
+            std::fs::write(cache.join(format!("{before}_{size}.jpg")), b"tile").unwrap();
+        }
+        std::fs::set_permissions(&raw, std::fs::Permissions::from_mode(0o000)).unwrap();
+        let offline = std::fs::File::open(&raw).is_err();
+        let chosen = super::keep_tile_of_unavailable_original(
+            &cache,
+            &raw,
+            &serde_json::json!({}),
+            new.clone(),
+            || super::older_tile_keys(&path, reset),
+        );
+        std::fs::set_permissions(&raw, std::fs::Permissions::from_mode(0o644)).unwrap();
+        if offline {
+            assert_eq!(chosen, before);
+        }
         let lens_set = br#"{"renderVersion":25,"exposure":1,"lensCorrectionMode":"auto"}"#;
         assert_eq!(
             super::thumbnail_hash_before_wide_black(&path, lens_set, engine),

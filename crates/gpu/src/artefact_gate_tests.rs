@@ -2286,6 +2286,23 @@ fn black_edge_chart(recipe: &Value, seed: u64) -> DynamicImage {
     .0
 }
 
+/// The mean CIELAB colour of `image` over the columns `xs` (all rows but 24
+/// at the top and bottom).
+fn mean_lab(image: &LabImage, xs: std::ops::Range<u32>) -> [f64; 3] {
+    let mut sum = [0.0; 3];
+    let mut n = 0.0;
+    for y in 24..H - 24 {
+        for x in xs.clone() {
+            let p = image.at(x, y);
+            for k in 0..3 {
+                sum[k] += p[k];
+            }
+            n += 1.0;
+        }
+    }
+    sum.map(|v| v / n)
+}
+
 /// The mean CIELAB difference of `b` from `a` over the columns `xs` (all
 /// rows but 24 at the top and bottom).
 fn mean_lab_shift(a: &LabImage, b: &LabImage, xs: std::ops::Range<u32>) -> [f64; 3] {
@@ -2480,9 +2497,11 @@ fn lifted_high_iso_blacks_stay_neutral() {
         }
     }
     // The wider window (renderVersion 26) must leave a bright subject beside
-    // deep shadow as 25 had it: the mean colour of the 160 px next to the
-    // edge on the bright side moves by less than 0.5 (CIELAB, each of L*,
-    // a*, b*).
+    // deep shadow as 25 had it, and add no rim on either side: the mean
+    // colour of the 160 px next to the edge on the bright side, and on each
+    // side a 16 px strip next to the edge relative to the same side's far
+    // part (200-360 px out), move from 25 to 26 by less than 0.5 (CIELAB,
+    // each of L*, a*, b*). The dark side's level itself changes (the fix).
     let renders = [25, rawtonic_engine::image_processing::RENDER_VERSION].map(|version| {
         let base = with_changes(&new_edit(), &json!({ "renderVersion": version }));
         let chart = gate_chart(
@@ -2495,16 +2514,37 @@ fn lifted_high_iso_blacks_stay_neutral() {
             .map(|changes| render_lab(&context, &slot, &chart, &with_changes(&base, &changes)))
     });
     for (i, row) in ["defaults", "shadows +100 / blacks +30"].iter().enumerate() {
-        let bright = mean_lab_shift(&renders[0][i], &renders[1][i], W / 2 - 160..W / 2 - 4);
-        let dark = mean_lab_shift(&renders[0][i], &renders[1][i], W / 2 + 4..W / 2 + 160);
+        let (old, new) = (&renders[0][i], &renders[1][i]);
+        let bright = mean_lab_shift(old, new, W / 2 - 160..W / 2 - 4);
+        // Each version's own rim: a strip next to the edge less the same
+        // side's far part (the scene is flat on each side).
+        let own_rim = |image: &LabImage, near: std::ops::Range<u32>, far: std::ops::Range<u32>| {
+            let (n, f) = (mean_lab(image, near), mean_lab(image, far));
+            [0, 1, 2].map(|k| n[k] - f[k])
+        };
+        let sides = [
+            ("bright", W / 2 - 20..W / 2 - 4, W / 2 - 360..W / 2 - 200),
+            ("dark", W / 2 + 4..W / 2 + 20, W / 2 + 200..W / 2 + 360),
+        ];
         if print {
-            println!(
-                "edge {row}: bright side 26 - 25 L* {:+.3} a* {:+.3} b* {:+.3}; dark side L* {:+.3} a* {:+.3} b* {:+.3}",
-                bright[0], bright[1], bright[2], dark[0], dark[1], dark[2]
-            );
+            println!("edge {row}: 26 - 25 bright side {bright:+.3?}");
         }
         if bright.iter().any(|d| d.abs() >= 0.5) {
-            failures.push(format!("edge {row}: the bright side moved {bright:.3?}"));
+            failures.push(format!("edge {row}: bright side moved {bright:.3?}"));
+        }
+        for (side, near, far) in sides {
+            let (r25, r26) = (
+                own_rim(old, near.clone(), far.clone()),
+                own_rim(new, near, far),
+            );
+            if print {
+                println!("edge {row}: {side} rim (strip - far) 25 {r25:+.3?} 26 {r26:+.3?}");
+            }
+            if (0..3).any(|k| r26[k].abs() > r25[k].abs().max(0.5) + 0.2) {
+                failures.push(format!(
+                    "edge {row}: {side} rim {r26:.3?} beyond 25's {r25:.3?}"
+                ));
+            }
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));

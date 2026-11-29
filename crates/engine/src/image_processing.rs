@@ -6613,7 +6613,11 @@ pub const RENDER_VERSION_KEY: &str = "renderVersion";
 /// of 3 × 3 (`image_loader::WIDE_BLACK_RENDER_VERSION`): lifted high-ISO
 /// blacks show smaller coloured patches and less blue-magenta cast (on two
 /// Sony α7C frames at ISO 204 800 the 8-24 px chroma fell to about a
-/// quarter; some cast and patching remain); other photos develop as 25.
+/// quarter; some cast and patching remain). New edits of any RAW can change
+/// in deep shadows whose signal is below 8 times their noise over the 13 ×
+/// 13 window (ISO 50-100 frames: up to 1478 of 65535 codes in single
+/// pixels, 64 px means within 0.07 ΔE76); saved recipes of 25 and earlier
+/// keep their decode.
 /// Recipes without the key keep version 1.
 pub const RENDER_VERSION: u64 = 26;
 

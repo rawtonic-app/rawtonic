@@ -87,6 +87,11 @@ impl BlackLevels {
 /// quarter as large and its patches lie far beyond the colour noise
 /// reduction's reach. Notes: benchmark-results/blkb1-2026-11-29/.
 pub const WIDE_RADIUS: usize = 6;
+/// A wider window's blocks count when their 3 × 3 window's demosaiced
+/// brightness lies within this factor of the block's own (either way): an
+/// edge to a lit subject (on the test chart 100 times brighter) stays out,
+/// the noise of a flat shadow's brightness (a few percent) never does.
+const SIMILAR: f64 = 2.0;
 
 /// The masked border's level per 2 × 2 position is a few levels uncertain
 /// (column banding). A decoder whose levels spread more than this beyond
@@ -215,6 +220,33 @@ impl ShadowMeans {
             (w * h) as f64
         };
         let noise = [0, 1, 2].map(|k| self.noise_model(k));
+        // A wider window pools only blocks of about the brightness of the
+        // block's own 3 × 3 window (`SIMILAR`), so it does not reach across
+        // an edge between a lit subject and deep shadow.
+        let level: Vec<f64> = if radius > 1 {
+            (0..by_n * bx_n)
+                .into_par_iter()
+                .map(|i| {
+                    let (bx, by) = (i % bx_n, i / bx_n);
+                    let (mut o, mut np) = (0.0, 0.0);
+                    for y in by.saturating_sub(1)..(by + 2).min(by_n) {
+                        for x in bx.saturating_sub(1)..(bx + 2).min(bx_n) {
+                            o += out[y * bx_n + x].iter().sum::<f64>();
+                            np += pixels(x, y);
+                        }
+                    }
+                    o / np.max(1.0)
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let pooled = |centre: usize, other: usize| {
+            radius == 1 || {
+                let (a, b) = (level[centre], level[other]);
+                b >= a / SIMILAR && b <= a * SIMILAR
+            }
+        };
         // Gain per block and channel over its window of blocks.
         let gains: Vec<[f32; 3]> = (0..by_n * bx_n)
             .into_par_iter()
@@ -228,6 +260,9 @@ impl ShadowMeans {
                     let (mut n, mut sum, mut o, mut np) = (0.0, 0.0, 0.0, 0.0);
                     for y in by.saturating_sub(radius)..(by + radius + 1).min(by_n) {
                         for x in bx.saturating_sub(radius)..(bx + radius + 1).min(bx_n) {
+                            if !pooled(i, y * bx_n + x) {
+                                continue;
+                            }
                             let s = self.stats[y * bx_n + x][k];
                             n += s[0];
                             sum += s[1];
