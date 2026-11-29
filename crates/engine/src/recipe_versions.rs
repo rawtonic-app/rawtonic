@@ -1374,6 +1374,196 @@ pub const SUBJECT_VERSION_KEY: &str = "subjectVersion";
 /// The key of a Landscape component's version (`landscapeVersion`).
 pub const LANDSCAPE_VERSION_KEY: &str = "landscapeVersion";
 
+/// When a photo-wide version key (`PHOTO_VERSION_KEYS`) is written.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum NewEdit {
+    /// By every new edit, RAW or not (`image_processing::start_new_edit`,
+    /// the editor's `initialAdjustmentsFor`).
+    All,
+    /// By a RAW's new edit only.
+    Raw,
+    /// Only with its tool's switch, and copied with it (`diffractionVersion`
+    /// with `diffractionCorrection`, `withDiffractionVersion`).
+    WithSwitch,
+}
+
+/// One photo-wide version key of the recipe (VKEY1, docs/RECIPE_SCHEMA.md
+/// "Version keys").
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PhotoVersionKey {
+    pub key: &'static str,
+    /// The version a new edit writes.
+    pub current: u64,
+    pub new_edit: NewEdit,
+    /// The version a saved RAW recipe without the key renders with when it
+    /// has no lens mode either (a Library batch edit or Auto of a
+    /// never-opened photo from before every key was written, a hand-written
+    /// recipe), with settings that leave the key's own default alone (no
+    /// `colorNoiseReduction` for `colorNoiseVersion`). A fixed number: a
+    /// newer version must never change what such a recipe renders.
+    pub keyless_edit: u64,
+}
+
+const fn key(
+    key: &'static str,
+    current: u64,
+    new_edit: NewEdit,
+    keyless_edit: u64,
+) -> PhotoVersionKey {
+    PhotoVersionKey {
+        key,
+        current,
+        new_edit,
+        keyless_edit,
+    }
+}
+
+/// Every photo-wide version key of the recipe: the one list of what a new
+/// edit writes (`image_processing::start_new_edit`, so every batch edit of a
+/// never-opened photo, an import's defaults) and of what a saved recipe
+/// without the key renders. The editor's new edit writes the same
+/// (`initialAdjustmentsFor`; mirrored in
+/// `crates/engine/tests/fixtures/version-keys.json`, checked by
+/// `src/utils/versionKeys.test.ts`). A key added to the recipe without an
+/// entry here fails `every_version_key_of_the_recipe_is_listed`.
+pub const PHOTO_VERSION_KEYS: &[PhotoVersionKey] = &[
+    key(ip::RENDER_VERSION_KEY, ip::RENDER_VERSION, NewEdit::All, 1),
+    key(
+        ip::SHARPEN_VERSION_KEY,
+        ip::SHARPEN_VERSION,
+        NewEdit::All,
+        1,
+    ),
+    key(
+        crate::source_frame::KEY,
+        crate::source_frame::VERSION as u64,
+        NewEdit::All,
+        ORIGINAL_SOURCE_FRAME as u64,
+    ),
+    key(ip::TONE_VERSION_KEY, ip::TONE_VERSION, NewEdit::All, 1),
+    key(
+        ip::CLARITY_VERSION_KEY,
+        ip::CLARITY_VERSION,
+        NewEdit::All,
+        1,
+    ),
+    key(
+        ip::TEMPERATURE_VERSION_KEY,
+        ip::TEMPERATURE_VERSION,
+        NewEdit::All,
+        1,
+    ),
+    key(ip::TINT_VERSION_KEY, ip::TINT_VERSION, NewEdit::All, 1),
+    key(
+        ip::VIBRANCE_VERSION_KEY,
+        ip::VIBRANCE_VERSION,
+        NewEdit::All,
+        1,
+    ),
+    key(
+        ip::STRUCTURE_VERSION_KEY,
+        ip::STRUCTURE_VERSION,
+        NewEdit::All,
+        1,
+    ),
+    key(ip::DEHAZE_VERSION_KEY, ip::DEHAZE_VERSION, NewEdit::All, 1),
+    key(
+        crate::color_noise::VERSION_KEY,
+        crate::color_noise::VERSION,
+        NewEdit::All,
+        crate::color_noise::KEYLESS_EDIT_VERSION,
+    ),
+    key(
+        ip::LUMA_NOISE_VERSION_KEY,
+        ip::LUMA_NOISE_VERSION,
+        NewEdit::All,
+        1,
+    ),
+    key(
+        ip::DEFRINGE_VERSION_KEY,
+        ip::DEFRINGE_VERSION,
+        NewEdit::All,
+        1,
+    ),
+    key(ip::BW_VERSION_KEY, ip::BW_VERSION, NewEdit::All, 1),
+    key(ip::HSL_VERSION_KEY, ip::HSL_VERSION, NewEdit::All, 1),
+    key(
+        ip::COLOR_GRADING_VERSION_KEY,
+        ip::COLOR_GRADING_VERSION,
+        NewEdit::All,
+        1,
+    ),
+    key(ip::GRAIN_VERSION_KEY, ip::GRAIN_VERSION, NewEdit::All, 1),
+    key(
+        crate::lut::LUT_VERSION_KEY,
+        crate::lut::LUT_VERSION,
+        NewEdit::All,
+        1,
+    ),
+    key(
+        AI_DENOISE_VERSION_KEY,
+        crate::image_loader::AI_DENOISE_VERSION as u64,
+        NewEdit::Raw,
+        1,
+    ),
+    key(
+        crate::edge_fringe::VERSION_KEY,
+        crate::edge_fringe::VERSION,
+        NewEdit::Raw,
+        crate::edge_fringe::KEYLESS_EDIT_VERSION,
+    ),
+    key(
+        crate::lateral_ca::VERSION_KEY,
+        crate::lateral_ca::VERSION,
+        NewEdit::Raw,
+        crate::lateral_ca::KEYLESS_EDIT_VERSION,
+    ),
+    key(
+        crate::embedded_lens::CA_VERSION_KEY,
+        crate::embedded_lens::CA_VERSION,
+        NewEdit::Raw,
+        crate::embedded_lens::KEYLESS_EDIT_CA_VERSION,
+    ),
+    key(
+        crate::embedded_lens::GEOMETRY_VERSION_KEY,
+        crate::embedded_lens::GEOMETRY_VERSION,
+        NewEdit::Raw,
+        crate::embedded_lens::KEYLESS_EDIT_GEOMETRY_VERSION,
+    ),
+    key(
+        crate::diffraction::VERSION_KEY,
+        crate::diffraction::VERSION,
+        NewEdit::WithSwitch,
+        1,
+    ),
+];
+
+/// Version keys that belong to a part of the recipe (a mask layer, a
+/// component, a brush line), written with that part; not photo-wide.
+pub const PART_VERSION_KEYS: &[&str] = &[
+    "maskVersion",
+    "autoMaskVersion",
+    "dabVersion",
+    "gradientVersion",
+    "rangeVersion",
+    "subjectVersion",
+    "landscapeVersion",
+];
+
+/// The photo-wide version keys a new edit of a RAW (`is_raw`) or other photo
+/// writes, at their current versions (`PHOTO_VERSION_KEYS`).
+pub fn new_edit_versions(is_raw: bool) -> impl Iterator<Item = &'static PhotoVersionKey> {
+    PHOTO_VERSION_KEYS
+        .iter()
+        .filter(move |entry| match entry.new_edit {
+            NewEdit::All => true,
+            NewEdit::Raw => is_raw,
+            NewEdit::WithSwitch => false,
+        })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1439,6 +1629,238 @@ mod tests {
         assert_eq!(RenderVersion::of(&zero).get(), 1);
         assert_eq!(ToneVersion::of(&zero).get(), 1);
         assert_eq!(AiDenoiseVersion::of(&zero).get(), 1);
+    }
+
+    /// The keys `PHOTO_VERSION_KEYS` and `PART_VERSION_KEYS` list, with the
+    /// editor's mirror (`version-keys.json`, read by
+    /// src/utils/versionKeys.test.ts). `RAWTONIC_UPDATE_VERSION_KEYS=1`
+    /// writes the file after a deliberate change.
+    fn version_keys_json() -> String {
+        let value = json!({
+            "photo": PHOTO_VERSION_KEYS,
+            "parts": PART_VERSION_KEYS,
+        });
+        serde_json::to_string_pretty(&value).unwrap() + "\n"
+    }
+
+    const VERSION_KEYS_FIXTURE: &str = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/version-keys.json"
+    );
+
+    #[test]
+    fn the_editor_mirror_of_the_version_keys_is_current() {
+        let expected = version_keys_json();
+        if std::env::var_os("RAWTONIC_UPDATE_VERSION_KEYS").is_some() {
+            std::fs::write(VERSION_KEYS_FIXTURE, &expected).unwrap();
+        }
+        let actual = std::fs::read_to_string(VERSION_KEYS_FIXTURE).unwrap_or_default();
+        assert!(
+            actual == expected,
+            "tests/fixtures/version-keys.json is stale: run with RAWTONIC_UPDATE_VERSION_KEYS=1"
+        );
+    }
+
+    /// Every `…Version` key the Rust crates that read recipes spell, and
+    /// every one of the editor's `Adjustments`, is listed: a photo-wide key
+    /// in `PHOTO_VERSION_KEYS` (so every new edit, and with it every batch
+    /// edit of a never-opened photo, writes it, and its keyless meaning is
+    /// fixed), a part's in `PART_VERSION_KEYS`.
+    #[test]
+    fn every_version_key_of_the_recipe_is_listed() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let quoted = regex::Regex::new(r#""([a-z][A-Za-z0-9]*Version)""#).unwrap();
+        let field = regex::Regex::new(r"(?m)^\s+([a-z][A-Za-z0-9]*Version)\??:").unwrap();
+        // Spelled with "Version" but not recipe keys.
+        let not_recipe = ["requireSignedVersion"];
+        let mut found = std::collections::BTreeSet::new();
+        for dir in [
+            "crates/recipe/src",
+            "crates/engine/src",
+            "crates/gpu/src",
+            "crates/export/src",
+            "crates/rawdecode/src",
+            "src-tauri/src",
+        ] {
+            for entry in walkdir::WalkDir::new(root.join(dir)) {
+                let entry = entry.unwrap();
+                if entry.path().extension().is_some_and(|e| e == "rs") {
+                    let text = std::fs::read_to_string(entry.path()).unwrap();
+                    found.extend(quoted.captures_iter(&text).map(|c| c[1].to_string()));
+                }
+            }
+        }
+        for file in [
+            "src/utils/adjustments.ts",
+            "src/utils/adjustments.typecheck.ts",
+        ] {
+            let ts = std::fs::read_to_string(root.join(file)).unwrap();
+            found.extend(field.captures_iter(&ts).map(|c| c[1].to_string()));
+            found.extend(quoted.captures_iter(&ts).map(|c| c[1].to_string()));
+            found.extend(
+                regex::Regex::new(r"'([a-z][A-Za-z0-9]*Version)'")
+                    .unwrap()
+                    .captures_iter(&ts)
+                    .map(|c| c[1].to_string()),
+            );
+        }
+        assert!(found.len() > 25, "{found:?}");
+        let unlisted: Vec<_> = found
+            .iter()
+            .filter(|key| {
+                !not_recipe.contains(&key.as_str())
+                    && !PART_VERSION_KEYS.contains(&key.as_str())
+                    && !PHOTO_VERSION_KEYS
+                        .iter()
+                        .any(|entry| entry.key == key.as_str())
+            })
+            .collect();
+        assert!(
+            unlisted.is_empty(),
+            "version keys without an entry in PHOTO_VERSION_KEYS or PART_VERSION_KEYS: {unlisted:?}"
+        );
+        let mut keys: Vec<_> = PHOTO_VERSION_KEYS.iter().map(|entry| entry.key).collect();
+        keys.sort_unstable();
+        keys.dedup();
+        assert_eq!(keys.len(), PHOTO_VERSION_KEYS.len(), "a key listed twice");
+    }
+
+    /// A new edit, RAW or not, writes every photo-wide key its table entry
+    /// says at the current version, and no other version key.
+    #[test]
+    fn a_new_edit_writes_every_version_key_at_its_current_version() {
+        for is_raw in [true, false] {
+            for start in [Value::Null, json!({}), json!({"colorLabel": ""})] {
+                let mut recipe = start.clone();
+                ip::start_new_edit(&mut recipe, is_raw);
+                for entry in PHOTO_VERSION_KEYS {
+                    let written = recipe.get(entry.key).and_then(Value::as_u64);
+                    let wanted = match entry.new_edit {
+                        NewEdit::All => Some(entry.current),
+                        NewEdit::Raw => is_raw.then_some(entry.current),
+                        NewEdit::WithSwitch => None,
+                    };
+                    assert_eq!(
+                        written, wanted,
+                        "{} (RAW {is_raw}, from {start})",
+                        entry.key
+                    );
+                }
+                let versions = recipe
+                    .as_object()
+                    .unwrap()
+                    .keys()
+                    .filter(|key| key.ends_with("Version"))
+                    .count();
+                assert_eq!(versions, new_edit_versions(is_raw).count(), "{recipe}");
+            }
+        }
+    }
+
+    /// What a saved RAW recipe without a key and without a lens mode (a
+    /// batch edit of a never-opened photo from before every key was
+    /// written) renders, key by key: a fixed number per key, here as
+    /// literals, so neither a newer version nor a changed pin can change
+    /// such a saved edit's export unnoticed.
+    #[test]
+    fn a_saved_keyless_recipe_renders_its_pinned_versions() {
+        let saved = json!({"exposure": 0.5});
+        let mut rendered = saved.clone();
+        crate::embedded_lens::apply_default(
+            &mut rendered,
+            std::path::Path::new("/offline/vkey1.NEF"),
+        );
+        let v = RecipeVersions::of(&rendered, true);
+        let (camera_ca, camera_geometry) = crate::embedded_lens::never_edited_versions(
+            &saved,
+            false,
+            crate::embedded_lens::GEOMETRY_VERSION,
+        );
+        let resolved = |key: &str| -> u64 {
+            match key {
+                "renderVersion" => v.render.get(),
+                "sharpenVersion" => v.sharpen.get(),
+                "sourceFrameVersion" => u64::from(v.source_frame),
+                "toneVersion" => v.tone.get(),
+                "clarityVersion" => v.clarity.get(),
+                "temperatureVersion" => v.temperature.get(),
+                "tintVersion" => v.tint.get(),
+                "vibranceVersion" => v.vibrance.get(),
+                "structureVersion" => v.structure.get(),
+                "dehazeVersion" => v.dehaze.get(),
+                "colorNoiseVersion" => v.color_noise.get(),
+                "lumaNoiseVersion" => v.luma_noise.get(),
+                "defringeVersion" => v.defringe.get(),
+                "bwVersion" => v.bw.get(),
+                "hslVersion" => v.hsl.get(),
+                "colorGradingVersion" => v.color_grading.get(),
+                "grainVersion" => v.grain.get(),
+                "lutVersion" => v.lut.get(),
+                "aiDenoiseVersion" => u64::from(v.ai_denoise.get()),
+                "fringeVersion" => v.fringe.get(),
+                "autoCaVersion" => v.auto_ca.get(),
+                "cameraCaVersion" => camera_ca,
+                "cameraGeometryVersion" => camera_geometry,
+                "diffractionVersion" => v.diffraction.get(),
+                other => panic!("{other}: say how a saved recipe without it renders"),
+            }
+        };
+        let pinned: &[(&str, u64)] = &[
+            ("renderVersion", 1),
+            ("sharpenVersion", 1),
+            ("sourceFrameVersion", 0),
+            ("toneVersion", 1),
+            ("clarityVersion", 1),
+            ("temperatureVersion", 1),
+            ("tintVersion", 1),
+            ("vibranceVersion", 1),
+            ("structureVersion", 1),
+            ("dehazeVersion", 1),
+            ("colorNoiseVersion", 11),
+            ("lumaNoiseVersion", 1),
+            ("defringeVersion", 1),
+            ("bwVersion", 1),
+            ("hslVersion", 1),
+            ("colorGradingVersion", 1),
+            ("grainVersion", 1),
+            ("lutVersion", 1),
+            ("aiDenoiseVersion", 1),
+            ("fringeVersion", 6),
+            ("autoCaVersion", 3),
+            ("cameraCaVersion", 1),
+            ("cameraGeometryVersion", 11),
+            ("diffractionVersion", 1),
+        ];
+        assert_eq!(pinned.len(), PHOTO_VERSION_KEYS.len());
+        for entry in PHOTO_VERSION_KEYS {
+            let literal = pinned
+                .iter()
+                .find(|(key, _)| *key == entry.key)
+                .map(|(_, v)| *v);
+            assert_eq!(literal, Some(entry.keyless_edit), "{}: pinned", entry.key);
+            assert_eq!(
+                resolved(entry.key),
+                entry.keyless_edit,
+                "{}: rendered",
+                entry.key
+            );
+        }
+        // A saved recipe that names a version keeps it; the camera's never
+        // below the pin (they rendered at that day's versions before VKEY1,
+        // whatever they named), never above what the photo's data know.
+        let named = json!({"exposure": 0.5, "cameraCaVersion": 0, "cameraGeometryVersion": 10});
+        assert_eq!(
+            crate::embedded_lens::never_edited_versions(&named, false, 11),
+            (1, 11)
+        );
+        assert_eq!(
+            crate::embedded_lens::never_edited_versions(&named, false, 4),
+            (1, 4)
+        );
+        assert_eq!(
+            crate::embedded_lens::never_edited_versions(&json!({}), true, 11),
+            (crate::embedded_lens::CA_VERSION, 11)
+        );
     }
 
     #[test]

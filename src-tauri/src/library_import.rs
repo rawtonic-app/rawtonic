@@ -1677,21 +1677,16 @@ fn recipe_for_with(
         return None;
     }
     let is_raw = crate::formats::is_raw_file(path);
+    // Every version key a new edit writes (`image_processing::start_new_edit`,
+    // `initialAdjustmentsFor` in the editor), the camera's lens versions
+    // included: without the keys an import rendered lowered Highlights
+    // several times darker than the other editor and Clarity, noise
+    // reduction, Defringe and grain with their first responses (notes:
+    // benchmark-results/hl-highlights-2026-11-01, lc3-lr-import-2026-11-01),
+    // and read the camera's lens data at the versions pinned for keyless
+    // edits (VKEY1).
     let mut base = json!({});
-    rawtonic_engine::image_processing::apply_render_default(&mut base);
-    rawtonic_engine::edge_fringe::apply_default(&mut base, true, is_raw);
-    rawtonic_engine::lateral_ca::apply_default(&mut base, true, is_raw);
-    // The tone sliders' and every other tool's response a new edit gets
-    // (`initialAdjustmentsFor` in the editor): without the keys an import
-    // rendered lowered Highlights several times darker than the other editor
-    // and Clarity, noise reduction, Defringe and grain with their first
-    // responses (notes: benchmark-results/hl-highlights-2026-11-01,
-    // lc3-lr-import-2026-11-01).
-    if let Some(map) = base.as_object_mut() {
-        map.extend(rawtonic_engine::image_processing::new_edit_responses(
-            is_raw,
-        ));
-    }
+    rawtonic_engine::image_processing::start_new_edit(&mut base, is_raw);
     if let (Some(map), Some(base)) = (adjustments.as_object_mut(), base.as_object()) {
         for (key, value) in base {
             map.entry(key.clone()).or_insert_with(|| value.clone());
@@ -3452,6 +3447,28 @@ mod tests {
             read_checked_source(&package, Some(&checked.source_fingerprint)).unwrap_err(),
             CATALOG_CHANGED
         );
+    }
+
+    /// An imported edit starts from every photo-wide version key a new edit
+    /// writes (`recipe_versions::PHOTO_VERSION_KEYS`), RAW or not (VKEY1).
+    #[test]
+    fn an_imported_edit_writes_every_version_key_of_a_new_edit() {
+        let develop = Develop::CaptureOne(vec![("Exposure".into(), "0.3".into())]);
+        for path in ["missing/vkey1.NEF", "missing/vkey1.jpg"] {
+            let path = Path::new(path);
+            let is_raw = crate::formats::is_raw_file(path);
+            let (recipe, _) =
+                recipe_for_with(&develop, &[], path, &|_: &Value, _: &Path| None).unwrap();
+            for entry in rawtonic_engine::recipe_versions::new_edit_versions(is_raw) {
+                assert_eq!(
+                    recipe.get(entry.key),
+                    Some(&json!(entry.current)),
+                    "{}: {}",
+                    path.display(),
+                    entry.key
+                );
+            }
+        }
     }
 
     /// Capture One's gradients go through the lens correction of the recipe

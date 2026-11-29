@@ -1,0 +1,157 @@
+{
+  "parts": [
+    "maskVersion",
+    "autoMaskVersion",
+    "dabVersion",
+    "gradientVersion",
+    "rangeVersion",
+    "subjectVersion",
+    "landscapeVersion"
+  ],
+  "photo": [
+    {
+      "current": 25,
+      "key": "renderVersion",
+      "keylessEdit": 1,
+      "newEdit": "all"
+    },
+    {
+      "current": 9,
+      "key": "sharpenVersion",
+      "keylessEdit": 1,
+      "newEdit": "all"
+    },
+    {
+      "current": 3,
+      "key": "sourceFrameVersion",
+      "keylessEdit": 0,
+      "newEdit": "all"
+    },
+    {
+      "current": 24,
+      "key": "toneVersion",
+      "keylessEdit": 1,
+      "newEdit": "all"
+    },
+    {
+      "current": 4,
+      "key": "clarityVersion",
+      "keylessEdit": 1,
+      "newEdit": "all"
+    },
+    {
+      "current": 2,
+      "key": "temperatureVersion",
+      "keylessEdit": 1,
+      "newEdit": "all"
+    },
+    {
+      "current": 2,
+      "key": "tintVersion",
+      "keylessEdit": 1,
+      "newEdit": "all"
+    },
+    {
+      "current": 3,
+      "key": "vibranceVersion",
+      "keylessEdit": 1,
+      "newEdit": "all"
+    },
+    {
+      "current": 3,
+      "key": "structureVersion",
+      "keylessEdit": 1,
+      "newEdit": "all"
+    },
+    {
+      "current": 3,
+      "key": "dehazeVersion",
+      "keylessEdit": 1,
+      "newEdit": "all"
+    },
+    {
+      "current": 12,
+      "key": "colorNoiseVersion",
+      "keylessEdit": 11,
+      "newEdit": "all"
+    },
+    {
+      "current": 3,
+      "key": "lumaNoiseVersion",
+      "keylessEdit": 1,
+      "newEdit": "all"
+    },
+    {
+      "current": 2,
+      "key": "defringeVersion",
+      "keylessEdit": 1,
+      "newEdit": "all"
+    },
+    {
+      "current": 2,
+      "key": "bwVersion",
+      "keylessEdit": 1,
+      "newEdit": "all"
+    },
+    {
+      "current": 3,
+      "key": "hslVersion",
+      "keylessEdit": 1,
+      "newEdit": "all"
+    },
+    {
+      "current": 4,
+      "key": "colorGradingVersion",
+      "keylessEdit": 1,
+      "newEdit": "all"
+    },
+    {
+      "current": 4,
+      "key": "grainVersion",
+      "keylessEdit": 1,
+      "newEdit": "all"
+    },
+    {
+      "current": 2,
+      "key": "lutVersion",
+      "keylessEdit": 1,
+      "newEdit": "all"
+    },
+    {
+      "current": 6,
+      "key": "aiDenoiseVersion",
+      "keylessEdit": 1,
+      "newEdit": "raw"
+    },
+    {
+      "current": 7,
+      "key": "fringeVersion",
+      "keylessEdit": 6,
+      "newEdit": "raw"
+    },
+    {
+      "current": 3,
+      "key": "autoCaVersion",
+      "keylessEdit": 3,
+      "newEdit": "raw"
+    },
+    {
+      "current": 1,
+      "key": "cameraCaVersion",
+      "keylessEdit": 1,
+      "newEdit": "raw"
+    },
+    {
+      "current": 11,
+      "key": "cameraGeometryVersion",
+      "keylessEdit": 11,
+      "newEdit": "raw"
+    },
+    {
+      "current": 3,
+      "key": "diffractionVersion",
+      "keylessEdit": 1,
+      "newEdit": "withSwitch"
+    }
+  ]
+}

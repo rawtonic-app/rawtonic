@@ -1929,6 +1929,15 @@ export const CAMERA_CA_VERSION = 1;
 export const CAMERA_GEOMETRY_VERSION = 11;
 /** The automatic lateral CA new RAW edits start with (notes: reference/lateral-ca.md). */
 export const AUTO_CA_VERSION = 3;
+/** The versions a never-edited RAW's recipe that is not new (a batch edit or
+ * Auto of a never-opened photo: no lens mode) renders with when it names none
+ * (or, for the camera's, an older one): those of 2026-11-29, when VKEY1 pinned
+ * them, so a later version leaves such edits' exports as they are
+ * (`lateral_ca::KEYLESS_EDIT_VERSION`, `embedded_lens::KEYLESS_EDIT_CA_VERSION`,
+ * `KEYLESS_EDIT_GEOMETRY_VERSION`; crates/engine/tests/fixtures/version-keys.json). */
+export const KEYLESS_EDIT_AUTO_CA_VERSION = 3;
+export const KEYLESS_EDIT_CAMERA_CA_VERSION = 1;
+export const KEYLESS_EDIT_CAMERA_GEOMETRY_VERSION = 11;
 
 /** Whether the automatic lateral CA correction is on for a recipe, as the
  * renderer decides (lateral_ca.rs `applies`, `competes`): its switch when

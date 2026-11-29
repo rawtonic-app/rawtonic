@@ -64,10 +64,10 @@ import {
   type SettingsSource
 } from '../components/studio/CopySettingsDialog';
 import {
+  cameraLensRequest,
   editorRecipe,
   neverEdited,
   newSaved,
-  savedSourceFrame,
   withNeverEditedDefaults,
   type CameraLens
 } from '../utils/neverEdited';
@@ -731,10 +731,7 @@ async function settingsSource(from: string): Promise<(SettingsSource & { width?:
       meta?.adjustments,
       isRaw,
       () =>
-        invoke<CameraLens>(Invokes.GetCameraLensProfile, {
-          path: from,
-          frame: savedSourceFrame(meta?.adjustments)
-        }).catch(() => null)
+        invoke<CameraLens>(Invokes.GetCameraLensProfile, cameraLensRequest(from, meta?.adjustments)).catch(() => null)
     );
     return { path: from, adjustments, isRaw, ...size };
   } catch (err) {
@@ -940,9 +937,7 @@ async function showWrittenRecipes(written: string[], shown?: RecipeShown) {
       isRaw && neverEdited(saved)
         ? openedRecipe?.path === path
           ? openedRecipe.camera
-          : await invoke<CameraLens>(Invokes.GetCameraLensProfile, { path, frame: savedSourceFrame(saved) }).catch(
-              () => null
-            )
+          : await invoke<CameraLens>(Invokes.GetCameraLensProfile, cameraLensRequest(path, saved)).catch(() => null)
         : null;
     if (isCurrentEditorImage(path)) {
       const crops = useEditorStore.getState().selectedImage?.cameraCrops;
