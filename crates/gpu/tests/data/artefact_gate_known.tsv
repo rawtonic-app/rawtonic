@@ -1,199 +1,4 @@
 # ARTG1 known failures of artefact_gate (task	row	chart	metric	place	value); notes: benchmark-results/artg1-2026-11-28
-ARTG1-BL	blacks +100	LED red / cyan wall / blur 1	rim	bottom bar/block 100-112 left edge	1.8287
-ARTG1-BL	blacks +100	LED red / cyan wall / blur 1	rim	bottom bar/block 252-276 left edge	1.9020
-ARTG1-BL	blacks +100	LED red / cyan wall / blur 1	rim	bottom bar/block 252-276 right edge	1.8744
-ARTG1-BL	blacks +100	LED red / cyan wall / blur 1	rim	bottom bar/block 416-464 left edge	1.9057
-ARTG1-BL	blacks +100	LED red / cyan wall / blur 1	rim	bottom bar/block 416-464 right edge	1.8773
-ARTG1-BL	blacks +100	LED red / cyan wall / blur 1	rim	bottom bar/block 624-784 left edge	1.9314
-ARTG1-BL	blacks +100	LED red / cyan wall / blur 1	rim	bottom bar/block 624-784 right edge	1.9102
-ARTG1-BL	blacks +100	LED red / cyan wall / blur 1	rim	bottom bar/block 984-1384 left edge	1.9410
-ARTG1-BL	blacks +100	LED red / cyan wall / blur 1	rim	bottom bar/block 984-1384 right edge	1.9685
-ARTG1-BL	blacks +100	LED red / cyan wall / blur 1	rim	top bar/block 100-112 left edge	1.3421
-ARTG1-BL	blacks +100	LED red / cyan wall / blur 1	rim	top bar/block 252-276 left edge	1.3153
-ARTG1-BL	blacks +100	LED red / cyan wall / blur 1	rim	top bar/block 252-276 right edge	1.3239
-ARTG1-BL	blacks +100	LED red / cyan wall / blur 1	rim	top bar/block 416-464 left edge	1.4136
-ARTG1-BL	blacks +100	LED red / cyan wall / blur 1	rim	top bar/block 416-464 right edge	1.3613
-ARTG1-BL	blacks +100	LED red / cyan wall / blur 1	rim	top bar/block 624-784 left edge	1.3554
-ARTG1-BL	blacks +100	LED red / cyan wall / blur 1	rim	top bar/block 624-784 right edge	1.3961
-ARTG1-BL	blacks +100	LED red / cyan wall / blur 1	rim	top bar/block 984-1384 left edge	1.3929
-ARTG1-BL	blacks +100	LED red / cyan wall / blur 1	rim	top bar/block 984-1384 right edge	1.4422
-ARTG1-BL	blacks +100	clipped highlights / blur 1	rim	bottom background 0-100 right edge	5.5991
-ARTG1-BL	blacks +100	clipped highlights / blur 1	rim	bottom background 112-252 left edge	5.6145
-ARTG1-BL	blacks +100	clipped highlights / blur 1	rim	bottom background 112-252 right edge	5.5693
-ARTG1-BL	blacks +100	clipped highlights / blur 1	rim	bottom background 1384-1620 left edge	5.6049
-ARTG1-BL	blacks +100	clipped highlights / blur 1	rim	bottom background 276-416 left edge	5.5946
-ARTG1-BL	blacks +100	clipped highlights / blur 1	rim	bottom background 276-416 right edge	5.6202
-ARTG1-BL	blacks +100	clipped highlights / blur 1	rim	bottom background 464-624 left edge	5.6455
-ARTG1-BL	blacks +100	clipped highlights / blur 1	rim	bottom background 464-624 right edge	5.6108
-ARTG1-BL	blacks +100	clipped highlights / blur 1	rim	bottom background 784-984 left edge	5.5787
-ARTG1-BL	blacks +100	clipped highlights / blur 1	rim	bottom background 784-984 right edge	5.6037
-ARTG1-BL	blacks +100	clipped highlights / blur 1	rim	top background 0-100 right edge	5.0178
-ARTG1-BL	blacks +100	clipped highlights / blur 1	rim	top background 112-252 left edge	5.0204
-ARTG1-BL	blacks +100	clipped highlights / blur 1	rim	top background 112-252 right edge	5.0182
-ARTG1-BL	blacks +100	clipped highlights / blur 1	rim	top background 1384-1620 left edge	5.0222
-ARTG1-BL	blacks +100	clipped highlights / blur 1	rim	top background 276-416 left edge	5.0279
-ARTG1-BL	blacks +100	clipped highlights / blur 1	rim	top background 276-416 right edge	5.0075
-ARTG1-BL	blacks +100	clipped highlights / blur 1	rim	top background 464-624 left edge	5.0238
-ARTG1-BL	blacks +100	clipped highlights / blur 1	rim	top background 464-624 right edge	5.0149
-ARTG1-BL	blacks +100	clipped highlights / blur 1	rim	top background 784-984 left edge	5.0251
-ARTG1-BL	blacks +100	clipped highlights / blur 1	rim	top background 784-984 right edge	5.0238
-ARTG1-BL	blacks +100	fringed edges / blur 1	rim	bottom background 0-100 right edge	1.0538
-ARTG1-BL	blacks +100	fringed edges / blur 1	rim	bottom background 112-252 left edge	1.0090
-ARTG1-BL	blacks +100	fringed edges / blur 1	rim	bottom background 112-252 right edge	1.0519
-ARTG1-BL	blacks +100	fringed edges / blur 1	rim	bottom background 1384-1620 left edge	1.0017
-ARTG1-BL	blacks +100	fringed edges / blur 1	rim	bottom background 276-416 right edge	1.0494
-ARTG1-BL	blacks +100	fringed edges / blur 1	rim	bottom background 464-624 left edge	1.0118
-ARTG1-BL	blacks +100	fringed edges / blur 1	rim	bottom background 464-624 right edge	1.0757
-ARTG1-BL	blacks +100	fringed edges / blur 1	rim	bottom background 784-984 left edge	1.0463
-ARTG1-BL	blacks +100	fringed edges / blur 1	rim	bottom background 784-984 right edge	1.0685
-ARTG1-BL	blacks +100	fringed edges / blur 1	rim	bottom bar/block 984-1384 right edge	1.0367
-ARTG1-BL	blacks +100	fringed edges / blur 1	rim	top background 0-100 right edge	2.1311
-ARTG1-BL	blacks +100	fringed edges / blur 1	rim	top background 112-252 left edge	1.9581
-ARTG1-BL	blacks +100	fringed edges / blur 1	rim	top background 112-252 right edge	2.1382
-ARTG1-BL	blacks +100	fringed edges / blur 1	rim	top background 1384-1620 left edge	1.9711
-ARTG1-BL	blacks +100	fringed edges / blur 1	rim	top background 276-416 left edge	1.9373
-ARTG1-BL	blacks +100	fringed edges / blur 1	rim	top background 276-416 right edge	2.1331
-ARTG1-BL	blacks +100	fringed edges / blur 1	rim	top background 464-624 left edge	1.9581
-ARTG1-BL	blacks +100	fringed edges / blur 1	rim	top background 464-624 right edge	2.1204
-ARTG1-BL	blacks +100	fringed edges / blur 1	rim	top background 784-984 left edge	1.9618
-ARTG1-BL	blacks +100	fringed edges / blur 1	rim	top background 784-984 right edge	2.1421
-ARTG1-BL	blacks +100	grey steps / blur 1	rim	bottom background 0-100 right edge	1.6951
-ARTG1-BL	blacks +100	grey steps / blur 1	rim	bottom background 112-252 left edge	1.7126
-ARTG1-BL	blacks +100	grey steps / blur 1	rim	bottom background 112-252 right edge	1.7121
-ARTG1-BL	blacks +100	grey steps / blur 1	rim	bottom background 1384-1620 left edge	1.6936
-ARTG1-BL	blacks +100	grey steps / blur 1	rim	bottom background 276-416 left edge	1.6968
-ARTG1-BL	blacks +100	grey steps / blur 1	rim	bottom background 276-416 right edge	1.6752
-ARTG1-BL	blacks +100	grey steps / blur 1	rim	bottom background 464-624 left edge	1.6864
-ARTG1-BL	blacks +100	grey steps / blur 1	rim	bottom background 464-624 right edge	1.6676
-ARTG1-BL	blacks +100	grey steps / blur 1	rim	bottom background 784-984 left edge	1.7290
-ARTG1-BL	blacks +100	grey steps / blur 1	rim	bottom background 784-984 right edge	1.7456
-ARTG1-BL	blacks +100	grey steps / blur 1	rim	top background 0-100 right edge	2.6974
-ARTG1-BL	blacks +100	grey steps / blur 1	rim	top background 112-252 left edge	2.6667
-ARTG1-BL	blacks +100	grey steps / blur 1	rim	top background 112-252 right edge	2.7259
-ARTG1-BL	blacks +100	grey steps / blur 1	rim	top background 1384-1620 left edge	2.6664
-ARTG1-BL	blacks +100	grey steps / blur 1	rim	top background 276-416 left edge	2.6982
-ARTG1-BL	blacks +100	grey steps / blur 1	rim	top background 276-416 right edge	2.6540
-ARTG1-BL	blacks +100	grey steps / blur 1	rim	top background 464-624 left edge	2.6913
-ARTG1-BL	blacks +100	grey steps / blur 1	rim	top background 464-624 right edge	2.7010
-ARTG1-BL	blacks +100	grey steps / blur 1	rim	top background 784-984 left edge	2.6756
-ARTG1-BL	blacks +100	grey steps / blur 1	rim	top background 784-984 right edge	2.7183
-ARTG1-BL	blacks +100	sign letters / blur 1	rim	bottom background 0-100 right edge	1.6190
-ARTG1-BL	blacks +100	sign letters / blur 1	rim	bottom background 112-252 left edge	1.6250
-ARTG1-BL	blacks +100	sign letters / blur 1	rim	bottom background 112-252 right edge	1.6123
-ARTG1-BL	blacks +100	sign letters / blur 1	rim	bottom background 1384-1620 left edge	1.6089
-ARTG1-BL	blacks +100	sign letters / blur 1	rim	bottom background 276-416 left edge	1.6852
-ARTG1-BL	blacks +100	sign letters / blur 1	rim	bottom background 276-416 right edge	1.5997
-ARTG1-BL	blacks +100	sign letters / blur 1	rim	bottom background 464-624 left edge	1.6333
-ARTG1-BL	blacks +100	sign letters / blur 1	rim	bottom background 464-624 right edge	1.6166
-ARTG1-BL	blacks +100	sign letters / blur 1	rim	bottom background 784-984 left edge	1.5506
-ARTG1-BL	blacks +100	sign letters / blur 1	rim	bottom background 784-984 right edge	1.6391
-ARTG1-BL	blacks +100	sign letters / blur 1	rim	bottom bar/block 100-112 left edge	2.5255
-ARTG1-BL	blacks +100	sign letters / blur 1	rim	bottom bar/block 100-112 right edge	2.4102
-ARTG1-BL	blacks +100	sign letters / blur 1	rim	bottom bar/block 252-276 left edge	2.5326
-ARTG1-BL	blacks +100	sign letters / blur 1	rim	bottom bar/block 252-276 right edge	2.5662
-ARTG1-BL	blacks +100	sign letters / blur 1	rim	bottom bar/block 416-464 left edge	2.5627
-ARTG1-BL	blacks +100	sign letters / blur 1	rim	bottom bar/block 416-464 right edge	2.5374
-ARTG1-BL	blacks +100	sign letters / blur 1	rim	bottom bar/block 624-784 left edge	2.5402
-ARTG1-BL	blacks +100	sign letters / blur 1	rim	bottom bar/block 624-784 right edge	2.5511
-ARTG1-BL	blacks +100	sign letters / blur 1	rim	bottom bar/block 984-1384 left edge	2.5313
-ARTG1-BL	blacks +100	sign letters / blur 1	rim	bottom bar/block 984-1384 right edge	2.5173
-ARTG1-BL	blacks +100	sign letters / blur 1	rim	top background 0-100 right edge	2.5479
-ARTG1-BL	blacks +100	sign letters / blur 1	rim	top background 112-252 left edge	2.5849
-ARTG1-BL	blacks +100	sign letters / blur 1	rim	top background 112-252 right edge	2.6082
-ARTG1-BL	blacks +100	sign letters / blur 1	rim	top background 1384-1620 left edge	2.5707
-ARTG1-BL	blacks +100	sign letters / blur 1	rim	top background 276-416 left edge	2.5965
-ARTG1-BL	blacks +100	sign letters / blur 1	rim	top background 276-416 right edge	2.5731
-ARTG1-BL	blacks +100	sign letters / blur 1	rim	top background 464-624 left edge	2.5803
-ARTG1-BL	blacks +100	sign letters / blur 1	rim	top background 464-624 right edge	2.6041
-ARTG1-BL	blacks +100	sign letters / blur 1	rim	top background 784-984 left edge	2.6073
-ARTG1-BL	blacks +100	sign letters / blur 1	rim	top background 784-984 right edge	2.6536
-ARTG1-BL	blacks +50	LED red / cyan wall / blur 1	rim	bottom bar/block 100-112 left edge	1.2120
-ARTG1-BL	blacks +50	LED red / cyan wall / blur 1	rim	bottom bar/block 252-276 left edge	1.3095
-ARTG1-BL	blacks +50	LED red / cyan wall / blur 1	rim	bottom bar/block 252-276 right edge	1.2960
-ARTG1-BL	blacks +50	LED red / cyan wall / blur 1	rim	bottom bar/block 416-464 left edge	1.3064
-ARTG1-BL	blacks +50	LED red / cyan wall / blur 1	rim	bottom bar/block 416-464 right edge	1.3016
-ARTG1-BL	blacks +50	LED red / cyan wall / blur 1	rim	bottom bar/block 624-784 left edge	1.3032
-ARTG1-BL	blacks +50	LED red / cyan wall / blur 1	rim	bottom bar/block 624-784 right edge	1.3233
-ARTG1-BL	blacks +50	LED red / cyan wall / blur 1	rim	bottom bar/block 984-1384 left edge	1.3264
-ARTG1-BL	blacks +50	LED red / cyan wall / blur 1	rim	bottom bar/block 984-1384 right edge	1.3278
-ARTG1-BL	blacks +50	LED red / cyan wall / blur 1	rim	top bar/block 252-276 left edge	1.0366
-ARTG1-BL	blacks +50	LED red / cyan wall / blur 1	rim	top bar/block 252-276 right edge	1.0338
-ARTG1-BL	blacks +50	LED red / cyan wall / blur 1	rim	top bar/block 416-464 left edge	1.0689
-ARTG1-BL	blacks +50	LED red / cyan wall / blur 1	rim	top bar/block 416-464 right edge	1.0546
-ARTG1-BL	blacks +50	LED red / cyan wall / blur 1	rim	top bar/block 624-784 left edge	1.0507
-ARTG1-BL	blacks +50	LED red / cyan wall / blur 1	rim	top bar/block 624-784 right edge	1.0568
-ARTG1-BL	blacks +50	LED red / cyan wall / blur 1	rim	top bar/block 984-1384 left edge	1.0547
-ARTG1-BL	blacks +50	LED red / cyan wall / blur 1	rim	top bar/block 984-1384 right edge	1.1210
-ARTG1-BL	blacks +50	clipped highlights / blur 1	rim	bottom background 0-100 right edge	1.9424
-ARTG1-BL	blacks +50	clipped highlights / blur 1	rim	bottom background 112-252 left edge	1.9639
-ARTG1-BL	blacks +50	clipped highlights / blur 1	rim	bottom background 112-252 right edge	1.9199
-ARTG1-BL	blacks +50	clipped highlights / blur 1	rim	bottom background 1384-1620 left edge	1.9667
-ARTG1-BL	blacks +50	clipped highlights / blur 1	rim	bottom background 276-416 left edge	1.9344
-ARTG1-BL	blacks +50	clipped highlights / blur 1	rim	bottom background 276-416 right edge	1.9699
-ARTG1-BL	blacks +50	clipped highlights / blur 1	rim	bottom background 464-624 left edge	1.9905
-ARTG1-BL	blacks +50	clipped highlights / blur 1	rim	bottom background 464-624 right edge	1.9604
-ARTG1-BL	blacks +50	clipped highlights / blur 1	rim	bottom background 784-984 left edge	1.9492
-ARTG1-BL	blacks +50	clipped highlights / blur 1	rim	bottom background 784-984 right edge	1.9542
-ARTG1-BL	blacks +50	clipped highlights / blur 1	rim	top background 0-100 right edge	1.6856
-ARTG1-BL	blacks +50	clipped highlights / blur 1	rim	top background 112-252 left edge	1.6856
-ARTG1-BL	blacks +50	clipped highlights / blur 1	rim	top background 112-252 right edge	1.6843
-ARTG1-BL	blacks +50	clipped highlights / blur 1	rim	top background 1384-1620 left edge	1.6895
-ARTG1-BL	blacks +50	clipped highlights / blur 1	rim	top background 276-416 left edge	1.6930
-ARTG1-BL	blacks +50	clipped highlights / blur 1	rim	top background 276-416 right edge	1.6750
-ARTG1-BL	blacks +50	clipped highlights / blur 1	rim	top background 464-624 left edge	1.6904
-ARTG1-BL	blacks +50	clipped highlights / blur 1	rim	top background 464-624 right edge	1.6817
-ARTG1-BL	blacks +50	clipped highlights / blur 1	rim	top background 784-984 left edge	1.6920
-ARTG1-BL	blacks +50	clipped highlights / blur 1	rim	top background 784-984 right edge	1.6904
-ARTG1-BL	blacks +50	fringed edges / blur 1	rim	top background 0-100 right edge	1.6564
-ARTG1-BL	blacks +50	fringed edges / blur 1	rim	top background 112-252 left edge	1.5305
-ARTG1-BL	blacks +50	fringed edges / blur 1	rim	top background 112-252 right edge	1.6650
-ARTG1-BL	blacks +50	fringed edges / blur 1	rim	top background 1384-1620 left edge	1.5411
-ARTG1-BL	blacks +50	fringed edges / blur 1	rim	top background 276-416 left edge	1.5130
-ARTG1-BL	blacks +50	fringed edges / blur 1	rim	top background 276-416 right edge	1.6579
-ARTG1-BL	blacks +50	fringed edges / blur 1	rim	top background 464-624 left edge	1.5275
-ARTG1-BL	blacks +50	fringed edges / blur 1	rim	top background 464-624 right edge	1.6465
-ARTG1-BL	blacks +50	fringed edges / blur 1	rim	top background 784-984 left edge	1.5334
-ARTG1-BL	blacks +50	fringed edges / blur 1	rim	top background 784-984 right edge	1.6657
-ARTG1-BL	blacks +50	grey steps / blur 1	rim	bottom background 0-100 right edge	1.2044
-ARTG1-BL	blacks +50	grey steps / blur 1	rim	bottom background 112-252 left edge	1.2276
-ARTG1-BL	blacks +50	grey steps / blur 1	rim	bottom background 112-252 right edge	1.2231
-ARTG1-BL	blacks +50	grey steps / blur 1	rim	bottom background 1384-1620 left edge	1.2039
-ARTG1-BL	blacks +50	grey steps / blur 1	rim	bottom background 276-416 left edge	1.2092
-ARTG1-BL	blacks +50	grey steps / blur 1	rim	bottom background 276-416 right edge	1.1891
-ARTG1-BL	blacks +50	grey steps / blur 1	rim	bottom background 464-624 left edge	1.1959
-ARTG1-BL	blacks +50	grey steps / blur 1	rim	bottom background 464-624 right edge	1.1821
-ARTG1-BL	blacks +50	grey steps / blur 1	rim	bottom background 784-984 left edge	1.2377
-ARTG1-BL	blacks +50	grey steps / blur 1	rim	bottom background 784-984 right edge	1.2541
-ARTG1-BL	blacks +50	grey steps / blur 1	rim	top background 0-100 right edge	1.6269
-ARTG1-BL	blacks +50	grey steps / blur 1	rim	top background 112-252 left edge	1.5859
-ARTG1-BL	blacks +50	grey steps / blur 1	rim	top background 112-252 right edge	1.6512
-ARTG1-BL	blacks +50	grey steps / blur 1	rim	top background 1384-1620 left edge	1.5832
-ARTG1-BL	blacks +50	grey steps / blur 1	rim	top background 276-416 left edge	1.6199
-ARTG1-BL	blacks +50	grey steps / blur 1	rim	top background 276-416 right edge	1.5796
-ARTG1-BL	blacks +50	grey steps / blur 1	rim	top background 464-624 left edge	1.6033
-ARTG1-BL	blacks +50	grey steps / blur 1	rim	top background 464-624 right edge	1.6015
-ARTG1-BL	blacks +50	grey steps / blur 1	rim	top background 784-984 left edge	1.6038
-ARTG1-BL	blacks +50	grey steps / blur 1	rim	top background 784-984 right edge	1.6158
-ARTG1-BL	blacks +50	sign letters / blur 1	rim	bottom background 0-100 right edge	1.4224
-ARTG1-BL	blacks +50	sign letters / blur 1	rim	bottom background 112-252 left edge	1.4107
-ARTG1-BL	blacks +50	sign letters / blur 1	rim	bottom background 112-252 right edge	1.4091
-ARTG1-BL	blacks +50	sign letters / blur 1	rim	bottom background 1384-1620 left edge	1.4079
-ARTG1-BL	blacks +50	sign letters / blur 1	rim	bottom background 276-416 left edge	1.4622
-ARTG1-BL	blacks +50	sign letters / blur 1	rim	bottom background 276-416 right edge	1.3985
-ARTG1-BL	blacks +50	sign letters / blur 1	rim	bottom background 464-624 left edge	1.4192
-ARTG1-BL	blacks +50	sign letters / blur 1	rim	bottom background 464-624 right edge	1.4146
-ARTG1-BL	blacks +50	sign letters / blur 1	rim	bottom background 784-984 left edge	1.3731
-ARTG1-BL	blacks +50	sign letters / blur 1	rim	bottom background 784-984 right edge	1.4195
-ARTG1-BL	blacks +50	sign letters / blur 1	rim	top background 0-100 right edge	1.7105
-ARTG1-BL	blacks +50	sign letters / blur 1	rim	top background 112-252 left edge	1.7357
-ARTG1-BL	blacks +50	sign letters / blur 1	rim	top background 112-252 right edge	1.7501
-ARTG1-BL	blacks +50	sign letters / blur 1	rim	top background 1384-1620 left edge	1.7250
-ARTG1-BL	blacks +50	sign letters / blur 1	rim	top background 276-416 left edge	1.7478
-ARTG1-BL	blacks +50	sign letters / blur 1	rim	top background 276-416 right edge	1.7250
-ARTG1-BL	blacks +50	sign letters / blur 1	rim	top background 464-624 left edge	1.7347
-ARTG1-BL	blacks +50	sign letters / blur 1	rim	top background 464-624 right edge	1.7471
-ARTG1-BL	blacks +50	sign letters / blur 1	rim	top background 784-984 left edge	1.7565
-ARTG1-BL	blacks +50	sign letters / blur 1	rim	top background 784-984 right edge	1.7773
 ARTG1-DHZ	clarity +50, dehaze +50	flat patches	hue	LED red	2.2744
 ARTG1-DHZ	clarity +50, dehaze +50	gradients	band	red-magenta-blue sweep x 1545-1608	0.8330
 ARTG1-DHZ	clarity +50, dehaze +50	raw: LED blue wall / blur 4	outline	bottom background 0-100 right edge	3.4746
@@ -1012,64 +817,24 @@ ARTG1-VIB	vibrance +100	raw: LED blue wall / blur 4	outline	bottom background 78
 ARTG1-VIB	vibrance +100	raw: LED blue wall / blur 4	outline	bottom background 784-984 right edge	2.6340
 ARTG1-VIB	vibrance +100	raw: LED blue wall / blur 4	rim	top background 0-100 right edge	1.0547
 ARTG1-VIB	vibrance +100	raw: LED blue wall / blur 4	rim	top background 112-252 left edge	1.0886
-ARTG1-WH	whites -100	clipped highlights / blur 1	rim	bottom bar/block 252-276 left edge	2.1795
-ARTG1-WH	whites -100	clipped highlights / blur 1	rim	bottom bar/block 252-276 right edge	1.9851
-ARTG1-WH	whites -100	clipped highlights / blur 1	rim	bottom bar/block 416-464 left edge	2.6189
-ARTG1-WH	whites -100	clipped highlights / blur 1	rim	bottom bar/block 416-464 right edge	2.6195
-ARTG1-WH	whites -100	clipped highlights / blur 1	rim	bottom bar/block 624-784 left edge	2.6236
-ARTG1-WH	whites -100	clipped highlights / blur 1	rim	bottom bar/block 624-784 right edge	2.6183
-ARTG1-WH	whites -100	clipped highlights / blur 1	rim	bottom bar/block 984-1384 left edge	2.6216
-ARTG1-WH	whites -100	clipped highlights / blur 1	rim	bottom bar/block 984-1384 right edge	2.6232
-ARTG1-WH	whites -100	clipped highlights / blur 1	rim	top bar/block 252-276 left edge	2.1563
-ARTG1-WH	whites -100	clipped highlights / blur 1	rim	top bar/block 252-276 right edge	1.9592
-ARTG1-WH	whites -100	clipped highlights / blur 1	rim	top bar/block 416-464 left edge	2.5851
-ARTG1-WH	whites -100	clipped highlights / blur 1	rim	top bar/block 416-464 right edge	2.5885
-ARTG1-WH	whites -100	clipped highlights / blur 1	rim	top bar/block 624-784 left edge	2.5898
-ARTG1-WH	whites -100	clipped highlights / blur 1	rim	top bar/block 624-784 right edge	2.5879
-ARTG1-WH	whites -100	clipped highlights / blur 1	rim	top bar/block 984-1384 left edge	2.5913
-ARTG1-WH	whites -100	clipped highlights / blur 1	rim	top bar/block 984-1384 right edge	2.5860
-ARTG1-WH	whites -100	clipped highlights / blur 4	rim	bottom bar/block 416-464 left edge	1.5372
-ARTG1-WH	whites -100	clipped highlights / blur 4	rim	bottom bar/block 416-464 right edge	1.5462
-ARTG1-WH	whites -100	clipped highlights / blur 4	rim	bottom bar/block 624-784 left edge	1.5476
-ARTG1-WH	whites -100	clipped highlights / blur 4	rim	bottom bar/block 624-784 right edge	1.5488
-ARTG1-WH	whites -100	clipped highlights / blur 4	rim	bottom bar/block 984-1384 left edge	1.5452
-ARTG1-WH	whites -100	clipped highlights / blur 4	rim	bottom bar/block 984-1384 right edge	1.5527
-ARTG1-WH	whites -100	clipped highlights / blur 4	rim	top bar/block 416-464 left edge	1.6245
-ARTG1-WH	whites -100	clipped highlights / blur 4	rim	top bar/block 416-464 right edge	1.6216
-ARTG1-WH	whites -100	clipped highlights / blur 4	rim	top bar/block 624-784 left edge	1.6023
-ARTG1-WH	whites -100	clipped highlights / blur 4	rim	top bar/block 624-784 right edge	1.6217
-ARTG1-WH	whites -100	clipped highlights / blur 4	rim	top bar/block 984-1384 left edge	1.6236
-ARTG1-WH	whites -100	clipped highlights / blur 4	rim	top bar/block 984-1384 right edge	1.6121
-ARTG1-WH	whites -100	fringed edges / blur 1	rim	top bar/block 252-276 left edge	2.0474
-ARTG1-WH	whites -100	fringed edges / blur 1	rim	top bar/block 252-276 right edge	1.8666
-ARTG1-WH	whites -100	fringed edges / blur 1	rim	top bar/block 416-464 left edge	2.3951
-ARTG1-WH	whites -100	fringed edges / blur 1	rim	top bar/block 416-464 right edge	2.3944
-ARTG1-WH	whites -100	fringed edges / blur 1	rim	top bar/block 624-784 left edge	2.4046
-ARTG1-WH	whites -100	fringed edges / blur 1	rim	top bar/block 624-784 right edge	2.3981
-ARTG1-WH	whites -100	fringed edges / blur 1	rim	top bar/block 984-1384 left edge	2.4067
-ARTG1-WH	whites -100	fringed edges / blur 1	rim	top bar/block 984-1384 right edge	2.4002
-ARTG1-WH	whites -100	sign letters / blur 1	rim	top bar/block 252-276 left edge	1.2448
-ARTG1-WH	whites -100	sign letters / blur 1	rim	top bar/block 416-464 left edge	1.7823
-ARTG1-WH	whites -100	sign letters / blur 1	rim	top bar/block 416-464 right edge	1.7959
-ARTG1-WH	whites -100	sign letters / blur 1	rim	top bar/block 624-784 left edge	1.7824
-ARTG1-WH	whites -100	sign letters / blur 1	rim	top bar/block 624-784 right edge	1.7904
-ARTG1-WH	whites -100	sign letters / blur 1	rim	top bar/block 984-1384 left edge	1.7890
-ARTG1-WH	whites -100	sign letters / blur 1	rim	top bar/block 984-1384 right edge	1.7816
-ARTG1-WH	whites -100	sign letters / blur 4	rim	top bar/block 416-464 left edge	1.2577
-ARTG1-WH	whites -100	sign letters / blur 4	rim	top bar/block 416-464 right edge	1.2430
-ARTG1-WH	whites -100	sign letters / blur 4	rim	top bar/block 624-784 left edge	1.2549
-ARTG1-WH	whites -100	sign letters / blur 4	rim	top bar/block 624-784 right edge	1.2664
-ARTG1-WH	whites -100	sign letters / blur 4	rim	top bar/block 984-1384 left edge	1.2596
-ARTG1-WH	whites -100	sign letters / blur 4	rim	top bar/block 984-1384 right edge	1.2454
-ARTG1-WH	whites -50	fringed edges / blur 1	rim	top bar/block 252-276 left edge	1.1180
-ARTG1-WH	whites -50	fringed edges / blur 1	rim	top bar/block 252-276 right edge	1.0067
-ARTG1-WH	whites -50	fringed edges / blur 1	rim	top bar/block 416-464 left edge	1.3444
-ARTG1-WH	whites -50	fringed edges / blur 1	rim	top bar/block 416-464 right edge	1.3480
-ARTG1-WH	whites -50	fringed edges / blur 1	rim	top bar/block 624-784 left edge	1.3553
-ARTG1-WH	whites -50	fringed edges / blur 1	rim	top bar/block 624-784 right edge	1.3540
-ARTG1-WH	whites -50	fringed edges / blur 1	rim	top bar/block 984-1384 left edge	1.3564
-ARTG1-WH	whites -50	fringed edges / blur 1	rim	top bar/block 984-1384 right edge	1.3569
-ARTG1-WH	exposure +2, highlights -100, whites -50	sign letters / blur 1	rim	bottom bar/block 252-276 left edge	1.0990
+ARTG1-WH	whites -100	clipped highlights / blur 4	rim	bottom bar/block 416-464 left edge	1.1492
+ARTG1-WH	whites -100	clipped highlights / blur 4	rim	bottom bar/block 416-464 right edge	1.1514
+ARTG1-WH	whites -100	clipped highlights / blur 4	rim	bottom bar/block 624-784 left edge	1.1666
+ARTG1-WH	whites -100	clipped highlights / blur 4	rim	bottom bar/block 624-784 right edge	1.1582
+ARTG1-WH	whites -100	clipped highlights / blur 4	rim	bottom bar/block 984-1384 left edge	1.1598
+ARTG1-WH	whites -100	clipped highlights / blur 4	rim	bottom bar/block 984-1384 right edge	1.1706
+ARTG1-WH	whites -100	clipped highlights / blur 4	rim	top bar/block 416-464 left edge	1.2319
+ARTG1-WH	whites -100	clipped highlights / blur 4	rim	top bar/block 416-464 right edge	1.2236
+ARTG1-WH	whites -100	clipped highlights / blur 4	rim	top bar/block 624-784 left edge	1.2241
+ARTG1-WH	whites -100	clipped highlights / blur 4	rim	top bar/block 624-784 right edge	1.2311
+ARTG1-WH	whites -100	clipped highlights / blur 4	rim	top bar/block 984-1384 left edge	1.2314
+ARTG1-WH	whites -100	clipped highlights / blur 4	rim	top bar/block 984-1384 right edge	1.2339
+ARTG1-WH	whites -100	sign letters / blur 4	rim	top bar/block 416-464 left edge	1.0533
+ARTG1-WH	whites -100	sign letters / blur 4	rim	top bar/block 416-464 right edge	1.0571
+ARTG1-WH	whites -100	sign letters / blur 4	rim	top bar/block 624-784 left edge	1.0597
+ARTG1-WH	whites -100	sign letters / blur 4	rim	top bar/block 624-784 right edge	1.0660
+ARTG1-WH	whites -100	sign letters / blur 4	rim	top bar/block 984-1384 left edge	1.0745
+ARTG1-WH	whites -100	sign letters / blur 4	rim	top bar/block 984-1384 right edge	1.0621
 BLUE1	default part: colour NR	flat patches	hue	LED blue, dark	3.1554
 BLUE1	defaults	flat patches	hue	LED blue, dark	2.8854
 HLH1	exposure +2, highlights -100	LED red / cyan wall / blur 12	rim	top bar/block 416-464 left edge	1.1212
@@ -1142,14 +907,6 @@ HLH1	exposure +2, highlights -100, whites -50	clipped highlights / blur 4	rim	to
 HLH1	exposure +2, highlights -100, whites -50	clipped highlights / blur 4	rim	top background 464-624 right edge	1.7526
 HLH1	exposure +2, highlights -100, whites -50	clipped highlights / blur 4	rim	top background 784-984 left edge	1.8154
 HLH1	exposure +2, highlights -100, whites -50	clipped highlights / blur 4	rim	top background 784-984 right edge	1.8124
-HLH1	exposure +2, highlights -100, whites -50	grey steps / blur 1	rim	bottom bar/block 252-276 left edge	2.2739
-HLH1	exposure +2, highlights -100, whites -50	grey steps / blur 1	rim	bottom bar/block 252-276 right edge	2.2240
-HLH1	exposure +2, highlights -100, whites -50	grey steps / blur 1	rim	bottom bar/block 416-464 left edge	2.3616
-HLH1	exposure +2, highlights -100, whites -50	grey steps / blur 1	rim	bottom bar/block 416-464 right edge	2.4886
-HLH1	exposure +2, highlights -100, whites -50	grey steps / blur 1	rim	bottom bar/block 624-784 left edge	2.4062
-HLH1	exposure +2, highlights -100, whites -50	grey steps / blur 1	rim	bottom bar/block 624-784 right edge	2.3589
-HLH1	exposure +2, highlights -100, whites -50	grey steps / blur 1	rim	bottom bar/block 984-1384 left edge	2.4736
-HLH1	exposure +2, highlights -100, whites -50	grey steps / blur 1	rim	bottom bar/block 984-1384 right edge	2.4773
 HLH1	exposure +2, highlights -100, whites -50	grey steps / blur 4	rim	bottom background 0-100 right edge	1.6462
 HLH1	exposure +2, highlights -100, whites -50	grey steps / blur 4	rim	bottom background 112-252 left edge	1.6449
 HLH1	exposure +2, highlights -100, whites -50	grey steps / blur 4	rim	bottom background 112-252 right edge	1.6520
@@ -1161,7 +918,6 @@ HLH1	exposure +2, highlights -100, whites -50	grey steps / blur 4	rim	bottom bac
 HLH1	exposure +2, highlights -100, whites -50	grey steps / blur 4	rim	bottom background 784-984 left edge	1.6570
 HLH1	exposure +2, highlights -100, whites -50	grey steps / blur 4	rim	bottom background 784-984 right edge	1.6433
 HLH1	exposure +2, highlights -100, whites -50	grey steps / blur 4	rim	bottom bar/block 252-276 left edge	1.4199
-HLH1	exposure +2, highlights -100, whites -50	grey steps / blur 4	rim	bottom bar/block 252-276 right edge	1.2503
 HLH1	exposure +2, highlights -100, whites -50	grey steps / blur 4	rim	bottom bar/block 416-464 left edge	2.3914
 HLH1	exposure +2, highlights -100, whites -50	grey steps / blur 4	rim	bottom bar/block 416-464 right edge	2.2498
 HLH1	exposure +2, highlights -100, whites -50	grey steps / blur 4	rim	bottom bar/block 624-784 left edge	2.5878
@@ -1175,12 +931,6 @@ HLH1	exposure +2, highlights -100, whites -50	narrow bright bars, ISO 6400	rim	t
 HLH1	exposure +2, highlights -100, whites -50	narrow bright bars, ISO 6400	rim	top background 440-680 left edge	1.1086
 HLH1	exposure +2, highlights -100, whites -50	narrow bright bars, ISO 6400	rim	top background 440-680 right edge	1.5869
 HLH1	exposure +2, highlights -100, whites -50	narrow bright bars, ISO 6400	rim	top background 760-1060 left edge	1.0353
-HLH1	exposure +2, highlights -100, whites -50	sign letters / blur 1	rim	bottom bar/block 416-464 left edge	1.2802
-HLH1	exposure +2, highlights -100, whites -50	sign letters / blur 1	rim	bottom bar/block 416-464 right edge	1.2967
-HLH1	exposure +2, highlights -100, whites -50	sign letters / blur 1	rim	bottom bar/block 624-784 left edge	1.2775
-HLH1	exposure +2, highlights -100, whites -50	sign letters / blur 1	rim	bottom bar/block 624-784 right edge	1.3310
-HLH1	exposure +2, highlights -100, whites -50	sign letters / blur 1	rim	bottom bar/block 984-1384 left edge	1.2580
-HLH1	exposure +2, highlights -100, whites -50	sign letters / blur 1	rim	bottom bar/block 984-1384 right edge	1.2930
 HLW1	dehaze +100	warm light glows	glow_hue	R clipped, peak 8x clip	27.7110
 HLW1	raw decode (vs the scene)	raw: LED blue wall / blur 4	rim	bottom background 0-100 right edge	6.1181
 HLW1	raw decode (vs the scene)	raw: LED blue wall / blur 4	rim	bottom background 112-252 left edge	6.0944
