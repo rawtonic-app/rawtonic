@@ -4373,6 +4373,7 @@
         "copying": "{{label}}: {{done}} von {{total}} kopiert",
         "createFolderFailed": "Ordner konnte nicht erstellt werden: {{error}}",
         "deleteFailed": "Dateien konnten nicht in den Papierkorb: {{error}}",
+        "deleteSharedFile": "„{{name}}“ und „{{other}}“ sind zwei Namen derselben Datei (ein Hardlink). Rawtonic legt nicht eines von zwei verknüpften Fotos in den Papierkorb: „{{name}}“ bleibt, wo es ist, und nichts wurde verändert.",
         "keptCopies_one": "{{count}} Kopie bleibt auf dem anderen Laufwerk; ihr Original blieb unberührt:",
         "keptCopies_other": "{{count}} Kopien bleiben auf dem anderen Laufwerk; ihre Originale blieben unberührt:",
         "keptCopyIncomplete": "{{name}} (vielleicht unvollständig)",

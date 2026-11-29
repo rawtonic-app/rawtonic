@@ -870,7 +870,8 @@ export interface Adjustments extends Omit<RecipeKeys, HeldRecipeKey>, Required<P
    * the layers' grading renders with the photo's. */
   colorGradingVersion?: number;
   /** Sharpening response (crates/engine/src/image_processing.rs
-   * `SHARPEN_VERSION`): 8 = 7 with a noise gate on RAW photos at every Masking value (what stands no more
+   * `SHARPEN_VERSION`): 9 = 8 with half the dark halo beside highlights rendered at or near white
+   * (whose light half does not show; RAW photos with a measured noise level); 8 = 7 with a noise gate on RAW photos at every Masking value (what stands no more
    * than the photo's measured noise out of its neighbourhood is not sharpened; renders as 7 on non-RAW photos and
    * without a measured noise level); 7 = 6 with Masking reading the neighbourhood as it shows on RAW photos (the photo's noise
    * taken out, bright flat noise no longer kept as texture; renders as 6 without Masking and on non-RAW photos);
@@ -1798,7 +1799,7 @@ export const HSL_VERSION = 3;
 export const COLOR_GRADING_VERSION = 4;
 
 /** The sharpening response new edits start with (notes: reference/detail.md). */
-export const SHARPEN_VERSION = 8;
+export const SHARPEN_VERSION = 9;
 
 /** The luminance noise reduction new edits start with (notes: reference/luma-noise-reference.md). */
 export const LUMA_NOISE_VERSION = 3;

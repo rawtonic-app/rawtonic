@@ -16,6 +16,7 @@ import {
 import CachedThumbnail from '../ui/CachedThumbnail';
 import { startTileDrag } from './tileDrag';
 import { reportLibraryPresentation } from '../../utils/libraryListing';
+import { noteFilterPaint, noteFilterStep } from '../../utils/filterClickTrace';
 import { offlineTitle } from '../../utils/offline';
 import { PhotoEyesBadge } from './StudioEyes';
 import { PhotoCullBadge } from './StudioCulling';
@@ -404,6 +405,11 @@ export default function StudioBrowser({
     if (!isEmptySpace(el, e.target as Element, e.clientX, e.clientY)) return;
     onClearSelection();
   };
+  useEffect(() => {
+    if (film) return;
+    noteFilterStep('grid_commit', { grid_files: files.length });
+    noteFilterPaint('grid_paint');
+  }, [files, film]);
   useEffect(() => {
     if (!performanceDiagnosticsEnabled || film) return;
     const source = useLibraryStore.getState().imageList;

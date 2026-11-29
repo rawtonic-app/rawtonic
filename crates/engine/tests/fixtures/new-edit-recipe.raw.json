@@ -381,7 +381,7 @@
   "bwVersion": 2,
   "hslVersion": 3,
   "colorGradingVersion": 4,
-  "sharpenVersion": 8,
+  "sharpenVersion": 9,
   "lumaNoiseVersion": 3,
   "aiDenoiseVersion": 6,
   "renderVersion": 25,

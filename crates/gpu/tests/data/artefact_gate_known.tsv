@@ -1214,15 +1214,6 @@ ARTG1-SH	shadows +50	sign letters / blur 1	rim	top background 464-624 right edge
 ARTG1-SH	shadows +50	sign letters / blur 1	rim	top background 784-984 left edge	3.5554
 ARTG1-SH	shadows +50	sign letters / blur 1	rim	top background 784-984 right edge	3.5631
 ARTG1-SHP	default part: sharpening	flat patches	blotch	LED blue, dark	0.5166
-ARTG1-SHP	sharpness 100	clipped highlights / blur 1	rim	bottom background 0-100 right edge	3.1263
-ARTG1-SHP	sharpness 100	clipped highlights / blur 1	rim	bottom background 112-252 right edge	3.0298
-ARTG1-SHP	sharpness 100	clipped highlights / blur 1	rim	bottom background 1384-1620 left edge	3.0880
-ARTG1-SHP	sharpness 100	clipped highlights / blur 1	rim	bottom background 276-416 left edge	3.0685
-ARTG1-SHP	sharpness 100	clipped highlights / blur 1	rim	bottom background 276-416 right edge	3.0967
-ARTG1-SHP	sharpness 100	clipped highlights / blur 1	rim	bottom background 464-624 left edge	3.1373
-ARTG1-SHP	sharpness 100	clipped highlights / blur 1	rim	bottom background 464-624 right edge	3.0523
-ARTG1-SHP	sharpness 100	clipped highlights / blur 1	rim	bottom background 784-984 left edge	3.1352
-ARTG1-SHP	sharpness 100	clipped highlights / blur 1	rim	bottom background 784-984 right edge	3.0926
 ARTG1-VIB	saturation +50, vibrance +50	flat patches	hue	LED blue, dark	3.7220
 ARTG1-VIB	saturation +50, vibrance +50	flat patches	hue	LED red	2.2950
 ARTG1-VIB	saturation +50, vibrance +50	gradients	band	red-magenta-blue sweep x 1545-1608	0.8529
