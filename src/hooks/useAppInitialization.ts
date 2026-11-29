@@ -24,6 +24,10 @@ import type { FolderTree } from '../utils/folderTree';
 import { savedViewHeld } from '../utils/restoreView';
 import { useTranslation } from 'react-i18next';
 
+/** How long filter clicks pause before the filters are saved for the next
+ * start. */
+export const FILTER_SAVE_DELAY_MS = 600;
+
 type LibraryState = ReturnType<typeof useLibraryStore.getState>;
 
 /** Library data prepared at launch for Continue Session. */
@@ -344,12 +348,18 @@ export const useAppInitialization = ({
     }
   }, [sortCriteria, appSettings, handleSettingsChange]);
 
+  // The filters are kept for the next start once clicking pauses: a settings
+  // save gives the whole app new settings (it renders again), which must not
+  // hold up the grid a filter click changes (task METW1).
   useEffect(() => {
     if (isInitialMount.current || !appSettings) return;
-    if (JSON.stringify(appSettings.filterCriteria) !== JSON.stringify(filterCriteria)) {
-      handleSettingsChange({ ...appSettings, filterCriteria });
-    }
-  }, [filterCriteria, appSettings, handleSettingsChange]);
+    if (JSON.stringify(appSettings.filterCriteria) === JSON.stringify(filterCriteria)) return;
+    const timer = setTimeout(() => {
+      const { appSettings: current, handleSettingsChange } = useSettingsStore.getState();
+      if (current) void handleSettingsChange({ ...current, filterCriteria });
+    }, FILTER_SAVE_DELAY_MS);
+    return () => clearTimeout(timer);
+  }, [filterCriteria, appSettings]);
 
   useEffect(() => {
     if (isInitialMount.current || !appSettings) return;

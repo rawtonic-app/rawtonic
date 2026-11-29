@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import { listen } from '@tauri-apps/api/event';
 import i18n from 'i18next';
 import { notify } from '../activity/notify';
@@ -9,7 +9,8 @@ import { folderViewMode } from '../utils/subfolderView';
 import { noteFilterStep } from '../utils/filterClickTrace';
 import { photographPath, scopeRule, searchLibrary, searchRule, type Rule } from '../utils/librarySearch';
 
-/** How long typing pauses before the catalog is asked. */
+/** How long typing pauses before the catalog is asked (a click on a
+ * value, a rating or a flag asks at once). */
 export const SEARCH_DELAY_MS = 80;
 /** The background pass recorded capture facts (`library_search::FACTS_RECORDED`). */
 export const FACTS_RECORDED = 'library-facts-recorded';
@@ -57,9 +58,20 @@ export function useCatalogSearch() {
     };
   }, [directory]);
 
+  // Which photographs of the shown folder or album the catalog holds: the
+  // same until the listing or the catalog changes, so a click on a value
+  // does not ask for (and send) them again (50,000 paths in a large
+  // library, task METW1).
+  const known = useRef<{ key: string; list: unknown; answer: Promise<Set<string>> } | null>(null);
+  useEffect(() => onCatalogChange(() => (known.current = null)), []);
+  // Typing pauses before the catalog is asked; a click asks at once.
+  const typed = useRef({ directory, text });
+
   useEffect(() => {
     const rule = directory ? searchRule(text, selection, eyes, suggestion) : null;
     const { setLibrary } = useLibraryStore.getState();
+    const typing = typed.current.directory === directory && typed.current.text !== text;
+    typed.current = { directory, text };
     if (!directory || !rule) {
       setLibrary({ catalogMatches: null, catalogKnown: null });
       return;
@@ -74,6 +86,24 @@ export function useCatalogSearch() {
     // A folder the grid lists (not an album view): answers come in its form.
     const listed = activeAlbumId ? null : currentFolderPath;
     const search = (asked: Rule) => searchLibrary(directory, asked, listed);
+    const knownKey = JSON.stringify([directory, scope, listed]);
+    // Photographs the catalog holds at all (a copy's photograph with it),
+    // asked once per listing and catalog state.
+    const held = () => {
+      const kept = known.current;
+      if (kept && kept.key === knownKey && kept.list === imageList) return kept.answer;
+      const answer = search(scope ?? { combine: 'all', rules: [] }).then((list) => {
+        noteFilterStep('search_known', { search_known: list.length });
+        return new Set(list.flatMap((path) => [path, photographPath(path)]));
+      });
+      const mine = { key: knownKey, list: imageList, answer };
+      known.current = mine;
+      // A failed question is asked again next time.
+      answer.catch(() => {
+        if (known.current === mine) known.current = null;
+      });
+      return answer;
+    };
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     // Only the newest request publishes: an older one answering late (a
@@ -86,21 +116,14 @@ export function useCatalogSearch() {
         const current = () =>
           !cancelled && mine === generation && useLibraryStore.getState().sessionDirectory === directory;
         // Photographs and the virtual copies the rule matches (a copy as
-        // `<photograph>?vc=<copy>`, found by its own metadata), and those
-        // the catalog holds at all (a copy's photograph with it).
+        // `<photograph>?vc=<copy>`, found by its own metadata).
         const asked = performance.now();
         noteFilterStep('search_asked');
-        const matched = (asked: Promise<string[]>) =>
-          asked.then((list) => {
-            noteFilterStep('search_matches', { search_matches: list.length });
-            return new Set(list);
-          });
-        const held = (asked: Promise<string[]>) =>
-          asked.then((list) => {
-            noteFilterStep('search_known', { search_known: list.length });
-            return new Set(list.flatMap((path) => [path, photographPath(path)]));
-          });
-        Promise.all([matched(search(rule)), held(search(scope ?? { combine: 'all', rules: [] }))])
+        const matched = search(rule).then((list) => {
+          noteFilterStep('search_matches', { search_matches: list.length });
+          return new Set(list);
+        });
+        Promise.all([matched, held()])
           .then(([matches, known]) => {
             if (!current()) return;
             noteFilterStep('search_published', { search_ipc_ms: Math.round(performance.now() - asked) });
@@ -114,7 +137,9 @@ export function useCatalogSearch() {
           });
       }, delay);
     };
-    ask(SEARCH_DELAY_MS);
+    ask(typing ? SEARCH_DELAY_MS : 0);
+    // After a catalog change (its kept answer dropped by the listener
+    // above, registered first).
     const stop = onCatalogChange(() => ask(SEARCH_DELAY_MS));
     return () => {
       cancelled = true;

@@ -289,6 +289,13 @@ pub fn run(photos: u32, iterations: u32, keep: Option<&std::path::Path>) -> Resu
         )?;
     }
     let build_s = started.elapsed().as_secs_f64();
+    // A kept library is opened in the app: its background pass would read
+    // the tiny files as photographs without EXIF and drop the facts set
+    // here, so they count as read.
+    if keep.is_some() {
+        rusqlite::Connection::open(directory.join("session.sqlite"))?
+            .execute("UPDATE assets SET facts_read=1", [])?;
+    }
 
     // Eleven smart albums of the kinds photographers keep.
     let smart_rules = [

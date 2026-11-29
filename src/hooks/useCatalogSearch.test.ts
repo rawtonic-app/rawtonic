@@ -22,7 +22,7 @@ vi.mock('@tauri-apps/api/event', () => ({
 }));
 const mockInvoke = vi.mocked(invoke);
 /** Searches asked, leaving out the question which photographs the catalog
- * knows (asked with each search, `catalogKnown`). */
+ * knows (`catalogKnown`, asked once per listing and catalog state). */
 const searches = () =>
   mockInvoke.mock.calls.filter(
     ([, args]) => JSON.stringify((args as { rule: unknown }).rule) !== '{"combine":"all","rules":[]}'
@@ -200,4 +200,41 @@ it('refreshes AI searches after recipe events and removes the listener on close'
   expect(useLibraryStore.getState().catalogMatches?.size).toBe(0);
   unmount();
   expect(listeners.has('library-ai-facts-changed')).toBe(false);
+});
+
+it('asks at once at a click and asks which photographs the catalog holds once per listing (METW1)', async () => {
+  const known = () => mockInvoke.mock.calls.length - searches();
+  renderHook(() => useCatalogSearch());
+  await settle();
+  // A click on a value: asked without the typing pause.
+  act(() => useLibraryStore.getState().setFilterCriteria({ metadata: { camera: ['X-T4'] } }));
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  expect(searches()).toBe(1);
+  expect(known()).toBe(1);
+  expect(useLibraryStore.getState().catalogMatches?.size).toBe(1);
+  // Another click: the catalog's photographs are not asked for again.
+  act(() => useLibraryStore.getState().setFilterCriteria({ metadata: { camera: ['X-T4', 'Z 6'] } }));
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  expect(searches()).toBe(2);
+  expect(known()).toBe(1);
+  // Typing still pauses first.
+  act(() => useLibraryStore.getState().setSearchCriteria({ text: 'bride' }));
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(SEARCH_DELAY_MS - 1);
+  });
+  expect(searches()).toBe(2);
+  await settle();
+  expect(searches()).toBe(3);
+  expect(known()).toBe(1);
+  // After a catalog write or with a new list they are asked again.
+  act(() => catalogChanged());
+  await settle();
+  expect(known()).toBe(2);
+  act(() => useLibraryStore.setState({ imageList: [] }));
+  await settle();
+  expect(known()).toBe(3);
 });
