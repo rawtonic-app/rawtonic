@@ -1,10 +1,23 @@
 import { cleanup, render } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
-import BrowserViewCell from './BrowserViewCell';
+import BrowserViewCell, { cellFrameSource, cellRegionAsk, visibleRegion } from './BrowserViewCell';
 
 const preview = vi.hoisted(() => ({ frame: { url: 'blob:cell', width: 600, height: 400 } }));
-vi.mock('../../hooks/useBrowserViewPreview', () => ({ useBrowserViewPreview: () => preview }));
-afterEach(cleanup);
+const hook = vi.hoisted(() => ({ regionError: null as string | null, resolutions: [] as number[] }));
+vi.mock('../../hooks/useBrowserViewPreview', () => ({
+  useBrowserViewPreview: (...args: unknown[]) => {
+    // The cell's region request carries its cell (7th argument).
+    if (args[6]) return { frame: null, error: hook.regionError };
+    hook.resolutions.push(args[2] as number);
+    return { ...preview, error: null };
+  }
+}));
+vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn(() => Promise.resolve()) }));
+afterEach(() => {
+  cleanup();
+  hook.regionError = null;
+  hook.resolutions = [];
+});
 
 // A cell's zoom is device px per photograph px; its levels are the zoom menu's.
 it.each([
@@ -25,4 +38,61 @@ it.each([
     />
   );
   expect(container.querySelector('img')!.style.imageRendering).toBe(sharp ? 'pixelated' : 'auto');
+});
+
+// From 100 % a cell is drawn from its visible region at full resolution.
+it.each([
+  { zoom: null, source: 'reduced' },
+  { zoom: 0.5, source: 'reduced' },
+  { zoom: 0.66, source: 'reduced' },
+  { zoom: 0.99, source: 'reduced' },
+  { zoom: 0.99995, source: 'region' },
+  { zoom: 1, source: 'region' },
+  { zoom: 4, source: 'region' },
+  { zoom: 16, source: 'region' }
+])('a secondary cell zoomed to $zoom is drawn from the $source frame', ({ zoom, source }) => {
+  expect(cellFrameSource(zoom === null ? null : { scale: zoom, center: [0.5, 0.5] })).toBe(source);
+});
+
+it('takes the visible part of the photograph a cell shows at its zoom', () => {
+  // 300 × 200 CSS px at dpr 2 and 100 %: 600 × 400 of a 6000 × 4000 photograph.
+  const v = visibleRegion(
+    { scale: 1, center: [0.5, 0.5] },
+    { width: 300, height: 200 },
+    { width: 6000, height: 4000 },
+    2
+  );
+  expect(v.map((n) => +n.toFixed(4))).toEqual([0.45, 0.45, 0.1, 0.1]);
+  // At the photograph's edge the part stops there.
+  const e = visibleRegion({ scale: 4, center: [0, 1] }, { width: 300, height: 200 }, { width: 6000, height: 4000 }, 2);
+  expect(e.map((n) => +n.toFixed(4))).toEqual([0, 0.9875, 0.0125, 0.0125]);
+});
+
+it('asks for a new region only when the shown one no longer covers the visible part', () => {
+  const at = (scale: number, x: number) => ({ scale, center: [x, 0.5] as [number, number] });
+  const shown = [0.4, 0.4, 0.2, 0.2] as const;
+  const asked = at(1, 0.5);
+  // A short pan inside the shown region's margin keeps the region asked.
+  expect(cellRegionAsk(asked, at(1, 0.52), shown, [0.47, 0.45, 0.1, 0.1])).toBe(asked);
+  // Past its edge, at another magnification, or before any region: the new zoom.
+  expect(cellRegionAsk(asked, at(1, 0.6), shown, [0.55, 0.45, 0.1, 0.1])).toEqual(at(1, 0.6));
+  expect(cellRegionAsk(asked, at(2, 0.5), shown, [0.475, 0.475, 0.05, 0.05])).toEqual(at(2, 0.5));
+  expect(cellRegionAsk(null, at(1, 0.5), null, [0.45, 0.45, 0.1, 0.1])).toEqual(at(1, 0.5));
+  // Below 100 % and at fit no region.
+  expect(cellRegionAsk(asked, at(0.5, 0.5), shown, [0.4, 0.4, 0.2, 0.2])).toBeNull();
+  expect(cellRegionAsk(asked, null, shown, null)).toBeNull();
+});
+
+it('shows its reduced frame as large as shown when the region cannot be developed', () => {
+  const cell = (scale: number) => (
+    <BrowserViewCell path="/a.dng" width={300} height={200} revision="1" zoom={{ scale, center: [0.5, 0.5] }} />
+  );
+  // Region available: the whole frame beneath it is fit-sized (300 CSS px × dpr 1).
+  const first = render(cell(1));
+  expect(hook.resolutions.at(-1)).toBe(320);
+  first.unmount();
+  // Region failed (original offline, no 1:1 preview): the reduced frame grows with the zoom.
+  hook.regionError = 'No full-resolution source';
+  render(cell(1));
+  expect(hook.resolutions.at(-1)).toBe(640);
 });

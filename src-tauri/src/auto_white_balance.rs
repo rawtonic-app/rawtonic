@@ -26,7 +26,12 @@ const RANGE_TINT: (f64, f64) = (0.0, 30.0);
 /// linear decode.
 pub fn auto_white_balance(path: &str, decode: &DynamicImage) -> Option<(f64, f64)> {
     let neutral = rawtonic_engine::white_balance_estimate::neutral(decode)?;
-    let (kelvin, tint) = crate::camera_profile::white_balance_for_sample(path, neutral)?;
+    // The light's own Kelvin and tint (Auto then corrects part of it).
+    let (kelvin, tint) = crate::camera_profile::white_balance_for_sample(
+        path,
+        neutral,
+        rawtonic_rawdecode::color_calibration::WhiteLimits::Unlimited,
+    )?;
     to_auto(kelvin, tint)
 }
 
@@ -168,8 +173,13 @@ mod tests {
                 exclude.is_none_or(|[x0, y0, x1, y1]| !(x >= x0 && x <= x1 && y >= y0 && y <= y1))
             };
             let neutral = rawtonic_engine::white_balance_estimate::neutral_where(&decode, keep);
-            let grey =
-                neutral.and_then(|rgb| crate::camera_profile::white_balance_for_sample(path, rgb));
+            let grey = neutral.and_then(|rgb| {
+                crate::camera_profile::white_balance_for_sample(
+                    path,
+                    rgb,
+                    rawtonic_rawdecode::color_calibration::WhiteLimits::Unlimited,
+                )
+            });
             println!(
                 "{{\"source\":{path:?},\"as_shot\":{:?},\"neutral\":{grey:?},\"auto\":{:?}}}",
                 crate::camera_profile::as_shot_white_balance(path),
@@ -235,6 +245,7 @@ mod tests {
                     v[1].parse().unwrap(),
                     v[2].parse().unwrap(),
                     1.0,
+                    rawtonic_rawdecode::color_calibration::WhiteLimits::DngSdk,
                 )
             });
             println!(
@@ -255,7 +266,11 @@ mod tests {
         {
             let (path, rgb) = line.split_once('\t').unwrap();
             let v: Vec<f32> = rgb.split(' ').map(|x| x.parse().unwrap()).collect();
-            let wb = crate::camera_profile::white_balance_for_sample(path, [v[0], v[1], v[2]]);
+            let wb = crate::camera_profile::white_balance_for_sample(
+                path,
+                [v[0], v[1], v[2]],
+                rawtonic_rawdecode::color_calibration::WhiteLimits::Unlimited,
+            );
             println!("{:?}", wb);
         }
     }

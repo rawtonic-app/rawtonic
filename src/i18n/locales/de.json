@@ -4981,6 +4981,7 @@
       },
       "modeTitle": "Modus: {{mode}} · zum Ändern klicken",
       "objectFrameChanged": "Das Foto wurde gedreht oder seine Objektiv- bzw. Transformkorrektur geändert, seit diese Auswahl entstand. Klicke ohne Umschalt oder Alt, um neu auszuwählen.",
+      "preparingFirstUse": "KI-Modell wird für diesen Computer vorbereitet (nur beim ersten Mal)…",
       "refine": "Verfeinern",
       "refineAria": "Farbbereich verfeinern",
       "subtractTitle": "Von der Maske dieser Ebene abziehen",

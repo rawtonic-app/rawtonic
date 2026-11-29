@@ -1,5 +1,5 @@
 import { imageFlag } from '../../utils/culling';
-import { buildComboMap, normalizeCombo } from '../../utils/keyboardUtils';
+import { buildComboMap, normalizeCombo, shortcutHint } from '../../utils/keyboardUtils';
 import { withMovedLibrary, withRecentLibrary } from '../../utils/recentLibraries';
 import { validNamingTemplate, validSequenceStart, type NamePreview } from '../../utils/namingTemplates';
 import { INGEST_RESIZE_EDGES, useIngestDialogSize } from './useIngestDialogSize';
@@ -623,6 +623,12 @@ export default function SessionWorkspace({ onNavigate, onSelectAlbum, nativeTitl
   const [savingCaptureMetadata, setSavingCaptureMetadata] = useState(false);
   const [tetherOpen, setTetherOpen] = useState(false);
   const [tether, setTether] = useState<TetherStatus | null>(null);
+  const captureShortcut = useSettingsStore((state) =>
+    shortcutHint('tether_capture', state.appSettings?.keybinds, state.osPlatform)
+  );
+  const tetherTitle = tether
+    ? t('session.bar.tetherConnected', { camera: tether.camera.model })
+    : t('session.bar.tetherTitle', { context: session?.manifest.mode });
   const [includeSubfolders, setIncludeSubfolders] = useState(false);
   // The library whose kept hot folder was asked to resume.
   const resumedFor = useRef<string | null>(null);
@@ -2407,9 +2413,12 @@ export default function SessionWorkspace({ onNavigate, onSelectAlbum, nativeTitl
             disabled={!session}
             aria-pressed={tetherOpen}
             title={
-              tether
-                ? t('session.bar.tetherConnected', { camera: tether.camera.model })
-                : t('session.bar.tetherTitle', { context: session?.manifest.mode })
+              captureShortcut
+                ? `${tetherTitle}\n${t('studio.workspace.withShortcut', {
+                    label: t('settings.keybinds.actions.tether_capture'),
+                    shortcut: captureShortcut
+                  })}`
+                : tetherTitle
             }
             onClick={() => setTetherOpen((open) => !open)}
           >

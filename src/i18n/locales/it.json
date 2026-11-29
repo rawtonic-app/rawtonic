@@ -5188,6 +5188,7 @@
       },
       "modeTitle": "Modalità: {{mode}} · clic per cambiare",
       "objectFrameChanged": "La foto è stata ruotata, o ne è cambiato l'obiettivo o la trasformazione, da quando è stata fatta questa selezione. Fai clic senza Maiusc né Alt per selezionare di nuovo.",
+      "preparingFirstUse": "preparazione del modello IA per questo computer (solo al primo utilizzo)…",
       "refine": "Rifinisci",
       "refineAria": "Rifinisci gamma colore",
       "subtractTitle": "Sottrai dalla maschera di questo livello",

@@ -22,19 +22,24 @@ import {
   noteLandscapeModelReady,
   AI_MASKING_RECENT_MS,
   AI_MASKS_AHEAD_DELAY_MS,
+  AI_MASK_FIRST_USE_END_EVENT,
+  AI_MASK_FIRST_USE_EVENT,
   AI_MASK_MEMORY_WAIT_END_EVENT,
   AI_MASK_MEMORY_WAIT_EVENT,
   AI_MASK_SLOW_MODE_END_EVENT,
   AI_MASK_SLOW_MODE_EVENT,
   AI_MODELS_UNLOADED_EVENT,
+  AI_WARM_UP_AT_LAUNCH_MS,
   AI_WARM_UP_DELAY_MS,
   objectSelectionBusy,
   openMaskingTools,
   pointAtMaskingTools,
   resetAiMaskSession,
   useAiMasking,
-  useAiModelLifecycle
+  useAiModelLifecycle,
+  warmUpAiMaskModelsAtLaunch
 } from './useAiMasking';
+import { computingLabelKey } from '../utils/aiMaskMode';
 import { debouncedSetHistory, useEditorStore } from '../store/useEditorStore';
 import { aiMaskModeKey, useProcessStore } from '../store/useProcessStore';
 import { useUIStore } from '../store/useUIStore';
@@ -219,6 +224,15 @@ describe('automatic AI masks from imported presets', () => {
     act(() => listeners.get(AI_MASK_MEMORY_WAIT_END_EVENT)?.(wait));
     expect(mode()).toBe('slow');
     act(() => listeners.get(AI_MASK_SLOW_MODE_END_EVENT)?.(wait));
+    expect(mode()).toBeUndefined();
+    // The model's first run on this computer (AIMF1): the layer says it
+    // prepares the model, until that run ends.
+    act(() => listeners.get(AI_MASK_FIRST_USE_EVENT)?.(wait));
+    expect(mode()).toBe('firstUse');
+    expect(computingLabelKey(mode())).toBe('studio.masks.preparingFirstUse');
+    act(() => listeners.get(AI_MASK_SLOW_MODE_END_EVENT)?.(wait));
+    expect(mode()).toBe('firstUse');
+    act(() => listeners.get(AI_MASK_FIRST_USE_END_EVENT)?.(wait));
     expect(mode()).toBeUndefined();
     await act(async () => answer({ maskDataBase64: 'data:image/png;base64,AAAA' }));
     await waitFor(() => expect(useProcessStore.getState().activeAiTasks['sub-ai-foreground']).toBeUndefined());
@@ -1563,6 +1577,9 @@ describe('masking models loaded with Develop and dropped again', () => {
   it("builds the models' GPU kernels once in the background for someone who never masked", async () => {
     vi.useFakeTimers();
     invoke.mockResolvedValue(null);
+    // This launch's own request is made (counted in the next test).
+    warmUpAiMaskModelsAtLaunch();
+    invoke.mockClear();
     useUIStore.setState({ activePanel: Panel.Adjustments });
     // Not before the photo is decoded: its frames come first.
     photo('/s/a.NEF');
@@ -1586,9 +1603,30 @@ describe('masking models loaded with Develop and dropped again', () => {
     expect(calls('warm_up_ai_mask_models')).toHaveLength(2);
   });
 
+  it("asks once per launch, in the Library too, then the Library's loupe asks for nothing", async () => {
+    vi.useFakeTimers();
+    invoke.mockResolvedValue(null);
+    renderHook(() => useAiMasking());
+    const library = renderHook(({ develop }) => useAiModelLifecycle(develop), {
+      initialProps: { develop: false }
+    });
+    await act(async () => vi.advanceTimersByTimeAsync(AI_WARM_UP_AT_LAUNCH_MS - 10));
+    expect(calls('warm_up_ai_mask_models')).toHaveLength(0);
+    await act(async () => vi.advanceTimersByTimeAsync(10));
+    expect(calls('warm_up_ai_mask_models')).toHaveLength(1);
+    expect((calls('warm_up_ai_mask_models')[0][1] as { taskId: string }).taskId).toMatch(/^mask-warm-up-/);
+    // Once per launch, however often the workspace mounts.
+    library.unmount();
+    renderHook(() => useAiModelLifecycle(false));
+    await act(async () => vi.advanceTimersByTimeAsync(AI_WARM_UP_AT_LAUNCH_MS * 2));
+    expect(calls('warm_up_ai_mask_models')).toHaveLength(1);
+  });
+
   it("builds nothing in the Library's loupe, only in Develop", async () => {
     vi.useFakeTimers();
     invoke.mockResolvedValue(null);
+    warmUpAiMaskModelsAtLaunch();
+    invoke.mockClear();
     decodedPhoto('/s/a.NEF');
     renderHook(() => useAiMasking());
     const workspace = renderHook(({ develop }) => useAiModelLifecycle(develop), {
@@ -1599,7 +1637,7 @@ describe('masking models loaded with Develop and dropped again', () => {
     workspace.rerender({ develop: true });
     await act(async () => vi.advanceTimersByTimeAsync(AI_WARM_UP_DELAY_MS));
     expect(calls('warm_up_ai_mask_models')).toHaveLength(1);
-    // Back in the Library (which cancels it), the loupe asks for nothing.
+    // Back in the Library (which no longer cancels it, AIMF1), the loupe asks for nothing.
     workspace.rerender({ develop: false });
     act(() => decodedPhoto('/s/b.NEF'));
     await act(async () => vi.advanceTimersByTimeAsync(AI_WARM_UP_DELAY_MS));

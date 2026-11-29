@@ -279,31 +279,38 @@ pub fn unload(ai_state: &AiState, reason: UnloadReason) -> Vec<&'static str> {
 
 /// Background runs the webview started ahead of a click (`useAiMasking`'s
 /// task ids), stopped on memory pressure and when the Library is shown.
-fn cancel_background_runs(ai_state: &AiState) {
+/// Cancels the background runs: with `warm_up` also the warm-up that builds
+/// the models' GPU kernels (`cancelled_for`).
+fn cancel_background_runs(ai_state: &AiState, warm_up: bool) {
     let tasks = lock_recover(&ai_state.tasks);
     for (id, token) in tasks.iter() {
-        if is_background_task(id) {
+        if cancelled_for(id, warm_up) {
             token.cancel();
         }
     }
 }
 
-fn is_background_task(id: &str) -> bool {
-    [
-        "subject-precompute-",
-        "sky-precompute-",
-        "sam-precompute-",
-        "mask-warm-up-",
-    ]
-    .iter()
-    .any(|prefix| id.starts_with(prefix))
+/// Whether the background task `id` is cancelled: the masks computed ahead
+/// for the open photo always; the warm-up that builds the models' GPU
+/// kernels (`warm_up_ai_mask_models`) only with `warm_up` (memory pressure,
+/// an export's turn, a compile a frame waits for), not when the Library
+/// shows: it is asked for at launch, mostly while the Library shows, keeps
+/// no model, and a first Subject click waits 20-30 s for what it builds
+/// when it did not run (AIMF1).
+fn cancelled_for(id: &str, warm_up: bool) -> bool {
+    if id.starts_with("mask-warm-up-") {
+        return warm_up;
+    }
+    ["subject-precompute-", "sky-precompute-", "sam-precompute-"]
+        .iter()
+        .any(|prefix| id.starts_with(prefix))
 }
 
 /// Unloads for `reason`, logs and tells the webview.
 pub fn unload_and_notify(app: &tauri::AppHandle, reason: UnloadReason) -> Vec<&'static str> {
     let ai_state = app.state::<AiState>();
     if reason != UnloadReason::Idle {
-        cancel_background_runs(&ai_state);
+        cancel_background_runs(&ai_state, reason != UnloadReason::Library);
     }
     let footprint_before = footprint_mb();
     let dropped = unload(&ai_state, reason);
@@ -490,7 +497,7 @@ pub async fn export_turn(app: &tauri::AppHandle) -> rawtonic_gpu::memory_turns::
     if !takes_turns() {
         return export();
     }
-    cancel_background_runs(&app.state::<AiState>());
+    cancel_background_runs(&app.state::<AiState>(), true);
     match tauri::async_runtime::spawn_blocking(export).await {
         Ok(turn) => turn,
         Err(_) => export(),
@@ -517,7 +524,7 @@ pub fn release_for_cold_helper_compiles(app: &tauri::AppHandle) {
     // export, so the two overlap as briefly as the runs allow.
     let stopping = app.clone();
     rawtonic_gpu::memory_turns::on_awaited_compile(move || {
-        cancel_background_runs(&stopping.state::<AiState>());
+        cancel_background_runs(&stopping.state::<AiState>(), true);
     });
     let app = app.clone();
     rawtonic_gpu::gpu_processing::set_on_cold_helper_compile(Box::new(move |helper| {
@@ -773,11 +780,16 @@ mod tests {
 
     #[test]
     fn only_runs_started_ahead_are_cancelled() {
-        assert!(is_background_task("subject-precompute-1234"));
-        assert!(is_background_task("sky-precompute-1234"));
-        assert!(is_background_task("sam-precompute-1234"));
-        assert!(is_background_task("mask-warm-up-1234"));
-        assert!(!is_background_task("4f1c2a7e-sub-mask"));
+        for warm_up in [false, true] {
+            assert!(cancelled_for("subject-precompute-1234", warm_up));
+            assert!(cancelled_for("sky-precompute-1234", warm_up));
+            assert!(cancelled_for("sam-precompute-1234", warm_up));
+            assert!(!cancelled_for("4f1c2a7e-sub-mask", warm_up));
+        }
+        // The warm-up goes on when the Library shows (AIMF1), not on
+        // memory pressure or an export's turn.
+        assert!(!cancelled_for("mask-warm-up-1234", false));
+        assert!(cancelled_for("mask-warm-up-1234", true));
     }
 
     #[test]

@@ -99,6 +99,13 @@ export const AI_MASKS_AHEAD_DELAY_MS = 500;
  * kernels are built in the background once a decoded photo has stayed open
  * this long in Develop (`warmUpAiMaskModels`). */
 export const AI_WARM_UP_DELAY_MS = 1000;
+/** Once per launch, this long after the workspace shows (Library or
+ * Develop), the same warm-up is asked for whoever uses the app: on a fresh
+ * install or after a macOS update the first Subject click otherwise waits
+ * 20-30 s for the kernels (AIMF1). The backend starts it after the start's
+ * own shader compile, at the lowest priority, and skips models already
+ * built. */
+export const AI_WARM_UP_AT_LAUNCH_MS = 3000;
 /** The backend drops the masking models after this long without masking use
  * (`ai_lifecycle::IDLE_UNLOAD`). */
 export const AI_MODELS_IDLE_UNLOAD_MS = 5 * 60_000;
@@ -176,6 +183,23 @@ export function noteAiMaskSlowModeEnd(run: AiMaskMemoryWait) {
   if (useProcessStore.getState().aiMaskModes[key] === 'slow') useProcessStore.getState().setAiMaskMode(key, null);
 }
 
+/** `ai_commands::FIRST_USE_EVENT`: a Subject or Sky mask asked for is its
+ * model's first run on this computer, which waits for Core ML to build the
+ * model's GPU kernels (20-30 s on a fresh install when the warm-up has not
+ * built them yet, AIMF1); the layer computing says so until
+ * `FIRST_USE_END_EVENT`. */
+export const AI_MASK_FIRST_USE_EVENT = 'ai-mask-first-use';
+export const AI_MASK_FIRST_USE_END_EVENT = 'ai-mask-first-use-end';
+
+export function noteAiMaskFirstUse(run: AiMaskMemoryWait) {
+  useProcessStore.getState().setAiMaskMode(aiMaskModeKey(run.kind, run.path), 'firstUse');
+}
+
+export function noteAiMaskFirstUseEnd(run: AiMaskMemoryWait) {
+  const key = aiMaskModeKey(run.kind, run.path);
+  if (useProcessStore.getState().aiMaskModes[key] === 'firstUse') useProcessStore.getState().setAiMaskMode(key, null);
+}
+
 /** Why the backend dropped the models (`ai_lifecycle::UnloadReason`). */
 export type AiModelsUnloadReason = 'idle' | 'library' | 'memoryPressure';
 
@@ -188,6 +212,8 @@ let lastUseReported = 0;
  * masking use (then recent use decides) and by an idle or memory-pressure
  * unload; set again when the Library is shown. */
 let firstPhotoOfVisit = true;
+/** This launch asked for the warm-up (`warmUpAiMaskModelsAtLaunch`). */
+let launchWarmUpAsked = false;
 /** This Develop visit asked for the warm-up (`warmUpAiMaskModels`). */
 let warmUpAsked = false;
 /** The visit's first photo started its run at once; if the photo was left
@@ -263,11 +289,23 @@ export function preloadAiMaskModels() {
  * per Develop visit, for someone who has not masked yet: on a fresh install
  * Core ML compiles them on a model's first run (Subject 11-14 s), which the
  * first click would wait for. Installed models only; the backend skips
- * models that have run in this app before, and keeps none loaded. Showing
- * the Library cancels it (`unload_ai_models`). */
+ * models that have run in this app before, and keeps none loaded. It goes
+ * on when the Library shows (AIMF1). */
 export function warmUpAiMaskModels() {
   if (warmUpAsked) return;
   warmUpAsked = true;
+  const taskId = `mask-warm-up-${crypto.randomUUID()}`;
+  invoke(Invokes.WarmUpAiMaskModels, { taskId }).catch((err) =>
+    console.error('Failed to build the mask models ahead:', err)
+  );
+}
+
+/** The launch's warm-up (`AI_WARM_UP_AT_LAUNCH_MS`): once per launch, for
+ * everyone; it goes on in the Library (only memory pressure, an export's
+ * turn or a compile a frame waits for stops it). */
+export function warmUpAiMaskModelsAtLaunch() {
+  if (launchWarmUpAsked) return;
+  launchWarmUpAsked = true;
   const taskId = `mask-warm-up-${crypto.randomUUID()}`;
   invoke(Invokes.WarmUpAiMaskModels, { taskId }).catch((err) =>
     console.error('Failed to build the mask models ahead:', err)
@@ -301,6 +339,7 @@ export function resetAiMaskSession() {
   firstPhotoOfVisit = true;
   firstPhotoStarted = false;
   warmUpAsked = false;
+  launchWarmUpAsked = false;
 }
 
 /**
@@ -429,8 +468,9 @@ export function cancelAiMaskPrecompute() {
 
 /** The models' lifecycle in the workspace: showing the Library unloads them,
  * the backend's own unloads (idle, memory pressure) stop loading them ahead,
- * and Develop builds their GPU kernels once for someone who has not masked
- * (`warmUpAiMaskModels`). */
+ * their GPU kernels are built once in the background after launch
+ * (`warmUpAiMaskModelsAtLaunch`), and asked again in Develop for someone who
+ * has not masked (`warmUpAiMaskModels`; the backend skips what is built). */
 export function useAiModelLifecycle(develop: boolean) {
   const wasDevelop = useRef(develop);
   const photoDecoded = useEditorStore((s) => !!s.selectedImage?.isDecoded);
@@ -440,6 +480,11 @@ export function useAiModelLifecycle(develop: boolean) {
   // GPU kernels are built once in the background, in Develop only (not in
   // the Library's loupe), after the photo's full decode (its frames first)
   // and only on a photo that stays open.
+  // Once per launch, wherever the workspace starts.
+  useEffect(() => {
+    const timer = window.setTimeout(warmUpAiMaskModelsAtLaunch, AI_WARM_UP_AT_LAUNCH_MS);
+    return () => window.clearTimeout(timer);
+  }, []);
   useEffect(() => {
     if (!develop || !photoDecoded || !photoPath) return;
     if (masksPanelOpen || maskingUsedRecently() || maskingToolsUsedBefore()) return;
@@ -477,7 +522,9 @@ export function useAiModelLifecycle(develop: boolean) {
       [AI_MASK_MEMORY_WAIT_EVENT, noteAiMaskMemoryWait],
       [AI_MASK_MEMORY_WAIT_END_EVENT, noteAiMaskMemoryWaitEnd],
       [AI_MASK_SLOW_MODE_EVENT, noteAiMaskSlowMode],
-      [AI_MASK_SLOW_MODE_END_EVENT, noteAiMaskSlowModeEnd]
+      [AI_MASK_SLOW_MODE_END_EVENT, noteAiMaskSlowModeEnd],
+      [AI_MASK_FIRST_USE_EVENT, noteAiMaskFirstUse],
+      [AI_MASK_FIRST_USE_END_EVENT, noteAiMaskFirstUseEnd]
     ] as const) {
       listen<AiMaskMemoryWait>(name, (event) => handle(event.payload))
         .then((unlisten) => {

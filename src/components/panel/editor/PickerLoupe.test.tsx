@@ -139,7 +139,10 @@ it('previews the Kelvin and tint a RAW pick would apply without editing the phot
     normalizedX: 0.5,
     normalizedY: 0.25
   });
-  expect(invoke).toHaveBeenCalledWith(Invokes.WhiteBalanceFromSample, { imagePath: '/a.raw', rgb });
+  expect(invoke).toHaveBeenCalledWith(
+    Invokes.WhiteBalanceFromSample,
+    expect.objectContaining({ imagePath: '/a.raw', rgb })
+  );
   const loupe = await screen.findByTestId('picker-loupe');
   expect(loupe.textContent).toContain('R 50.0');
   expect(loupe.textContent).toContain('6,150 K');

@@ -1,12 +1,81 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
+import { invoke } from '@tauri-apps/api/core';
 import { Loader2, TriangleAlert } from 'lucide-react';
-import { useBrowserViewPreview } from '../../hooks/useBrowserViewPreview';
+import { Invokes } from '../ui/AppProperties';
+import { useBrowserViewPreview, type ViewRegion } from '../../hooks/useBrowserViewPreview';
 import { useMultiViewStore } from '../../store/useMultiViewStore';
 import { fitScaleOf, type SharedZoom } from '../../utils/multiView';
 import { drawsSharpPixels, SHARP_PIXELS_FROM_ZOOM } from '../../utils/viewerDisplay';
 
-/** Browser equivalent of a secondary native cell. The GPU develops its
- * stored recipe; pan/zoom changes only CSS while the sharper frame loads. */
+/** Profiling builds log each frame a cell's image loads (`[PERF]` in the
+ * app log): the multi view's settle measurement. */
+function reportLoaded(path: string, layer: 'whole' | 'region') {
+  if (import.meta.env.VITE_RAWTONIC_PERF !== '1') return;
+  const record = { stage: 'browser_cell_frame', layer, path, epoch_ms: Date.now() };
+  void invoke(Invokes.FrontendLog, { level: 'info', message: `[PERF] ${JSON.stringify(record)}` }).catch(() => {});
+}
+
+/** From this zoom (device px per photograph px) a cell shows the region it
+ * shows developed from the photograph's own pixels, as native cells and the
+ * editor's viewer do; 100 % within the webview's rounding (the backend's
+ * `snapped_scale`). */
+export const CELL_REGION_FROM_ZOOM = 1 - 5e-4;
+
+/** What a secondary cell is drawn from at `zoom`: the visible region at
+ * full resolution from 100 %, else a reduced frame of the whole photograph
+ * (at fit and below 100 % it is as sharp as shown). */
+export function cellFrameSource(zoom: SharedZoom | null): 'region' | 'reduced' {
+  return zoom && zoom.scale >= CELL_REGION_FROM_ZOOM ? 'region' : 'reduced';
+}
+
+/** The part of a photograph of `shown` size (px) a cell of `area` (CSS px)
+ * shows at `zoom`, normalised (as the backend's `zoomed_region` without a
+ * margin). */
+export function visibleRegion(
+  zoom: SharedZoom,
+  area: { width: number; height: number },
+  shown: { width: number; height: number },
+  dpr: number
+): ViewRegion {
+  const w = (area.width * dpr) / zoom.scale / shown.width;
+  const h = (area.height * dpr) / zoom.scale / shown.height;
+  const x1 = Math.max(0, zoom.center[0] - w / 2);
+  const y1 = Math.max(0, zoom.center[1] - h / 2);
+  const x2 = Math.min(1, zoom.center[0] + w / 2);
+  const y2 = Math.min(1, zoom.center[1] + h / 2);
+  return [x1, y1, Math.max(0, x2 - x1), Math.max(0, y2 - y1)];
+}
+
+function covers(outer: ViewRegion, inner: ViewRegion): boolean {
+  const e = 1e-4;
+  return (
+    outer[0] <= inner[0] + e &&
+    outer[1] <= inner[1] + e &&
+    outer[0] + outer[2] >= inner[0] + inner[2] - e &&
+    outer[1] + outer[3] >= inner[1] + inner[3] - e
+  );
+}
+
+/** The zoom a cell's region is asked at: the last one (`asked`) while the
+ * region shown (`shown`) still covers the `visible` part at the same
+ * magnification (a short pan inside its margin), else `zoom` (null: no
+ * region, below 100 %). */
+export function cellRegionAsk(
+  asked: SharedZoom | null,
+  zoom: SharedZoom | null,
+  shown: ViewRegion | null,
+  visible: ViewRegion | null
+): SharedZoom | null {
+  if (cellFrameSource(zoom) !== 'region' || !zoom) return null;
+  if (asked && asked.scale === zoom.scale && shown && visible && covers(shown, visible)) return asked;
+  return zoom;
+}
+
+/** Browser equivalent of a secondary native cell (Linux). The GPU develops
+ * its stored recipe: from 100 % the region the cell shows at full
+ * resolution, through the native cells' region path, over a fit-size frame
+ * of the whole photograph; below, a frame of the whole photograph as large
+ * as shown. Pan/zoom changes only CSS while the sharper frame loads. */
 export default function BrowserViewCell({
   path,
   width,
@@ -22,17 +91,59 @@ export default function BrowserViewCell({
 }) {
   const sizes = useMultiViewStore((s) => s.cellSizes[path]);
   const dpr = window.devicePixelRatio || 1;
-  const edge = sizes && zoom ? Math.max(sizes.width, sizes.height) * zoom.scale : Math.max(width, height) * dpr;
+  const source = cellFrameSource(zoom);
+  const [asked, setAsked] = useState<SharedZoom | null>(null);
+  // Asked first: after an edit the region the cell shows comes before the
+  // whole frame beneath it (one browser view renders at a time, in order).
+  const region = useBrowserViewPreview(
+    asked ? path : null,
+    null,
+    64,
+    revision,
+    null,
+    null,
+    asked ? { zoom: asked, width: width * dpr, height: height * dpr } : null
+  );
+  // Without a full-resolution source (no 1:1 preview, the original offline)
+  // the region cannot be developed: the cell shows its reduced frame as
+  // large as shown, as below 100 %.
+  const drawn = region.error ? 'reduced' : source;
+  const edge =
+    drawn === 'reduced' && sizes && zoom
+      ? Math.max(sizes.width, sizes.height) * zoom.scale
+      : Math.max(width, height) * dpr;
   const resolution = Math.min(4096, Math.max(64, Math.ceil(edge / 64) * 64));
   const { frame, error } = useBrowserViewPreview(path, null, resolution, revision);
   useEffect(() => {
     if (frame) useMultiViewStore.getState().setCellSizes([{ path, width: frame.width, height: frame.height }]);
   }, [frame, path]);
   const size = frame ?? sizes;
+  const shownRegion = region.frame?.region ?? null;
+  const visible = zoom && size ? visibleRegion(zoom, { width, height }, size, dpr) : null;
+  const visibleKey = visible?.join(',') ?? '';
+  const shownKey = shownRegion?.join(',') ?? '';
+  useEffect(() => {
+    setAsked((last) => cellRegionAsk(last, zoom, shownRegion, visible));
+    // Keyed by value: the region and visible arrays are new each render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [zoom?.scale, zoom?.center[0], zoom?.center[1], visibleKey, shownKey]);
+  // The kept full-resolution base is released when the cell leaves 100 %+.
+  const regionOn = asked !== null;
+  useEffect(() => {
+    if (!regionOn) return;
+    return () => {
+      void invoke(Invokes.ReleaseBrowserCellRegion, { path }).catch(() => {});
+    };
+  }, [regionOn, path]);
   const fit = size ? fitScaleOf({ width, height }, size, dpr) : 1;
   const scale = size && zoom ? zoom.scale / fit : 1;
   const photoW = size ? (size.width * fit) / dpr : width;
   const photoH = size ? (size.height * fit) / dpr : height;
+  const left = width / 2 - (zoom?.center[0] ?? 0.5) * photoW * scale;
+  const top = height / 2 - (zoom?.center[1] ?? 0.5) * photoH * scale;
+  // Sharp pixels from 200 %, as the primary's cell (a cell at fit has no zoom).
+  const imageRendering = zoom && drawsSharpPixels(zoom.scale, SHARP_PIXELS_FROM_ZOOM) ? 'pixelated' : 'auto';
+  const part = drawn === 'region' && region.frame && shownRegion ? shownRegion : null;
   return (
     <div className="studio-mv-browser" style={{ height }} aria-busy={!frame && !error}>
       {frame ? (
@@ -40,19 +151,31 @@ export default function BrowserViewCell({
           src={frame.url}
           alt=""
           draggable={false}
-          style={{
-            width: photoW * scale,
-            height: photoH * scale,
-            left: width / 2 - (zoom?.center[0] ?? 0.5) * photoW * scale,
-            top: height / 2 - (zoom?.center[1] ?? 0.5) * photoH * scale,
-            // Sharp pixels from 200 %, as the primary's cell (a cell at fit has no zoom).
-            imageRendering: zoom && drawsSharpPixels(zoom.scale, SHARP_PIXELS_FROM_ZOOM) ? 'pixelated' : 'auto'
-          }}
+          onLoad={() => reportLoaded(path, 'whole')}
+          style={{ width: photoW * scale, height: photoH * scale, left, top, imageRendering }}
         />
       ) : error ? (
         <TriangleAlert size={18} role="img" aria-label={error} />
       ) : (
         <Loader2 size={18} className="animate-spin" />
+      )}
+      {part && region.frame && (
+        <img
+          src={region.frame.url}
+          alt=""
+          draggable={false}
+          data-region="full-resolution"
+          onLoad={() => reportLoaded(path, 'region')}
+          style={{
+            width: part[2] * photoW * scale,
+            height: part[3] * photoH * scale,
+            // On whole device px: at 100 % WebKit then copies the region's
+            // pixels instead of filtering them at a fractional offset (LNX1).
+            left: Math.round((left + part[0] * photoW * scale) * dpr) / dpr,
+            top: Math.round((top + part[1] * photoH * scale) * dpr) / dpr,
+            imageRendering
+          }}
+        />
       )}
     </div>
   );
