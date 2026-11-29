@@ -8401,7 +8401,10 @@ fn apply_sharpen_v8(
 // height). A pixel's darkening is cut by up to SHARPEN_V9_CLIPPED_UNDERSHOOT
 // as the curve's slope weight (`sharpen_v7_tone_weight`) at the brightest
 // pixel of the kernel falls from 0.4 to 0.1 of the weight at the kernel's
-// mean; edges whose light side is shown keep response 8's halo.
+// mean; edges whose light side is shown keep response 8's halo. Like that
+// weight it ignores the Exposure slider (the detail stage stays cached while
+// Exposure moves): a highlight that reaches white only through raised
+// Exposure keeps response 8's halo.
 const SHARPEN_V9_CLIPPED_UNDERSHOOT: f32 = 0.5;
 const SHARPEN_V9_HIDDEN_LO: f32 = 0.1;
 const SHARPEN_V9_HIDDEN_HI: f32 = 0.4;
