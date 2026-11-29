@@ -172,6 +172,28 @@ ship: merged PR #95 as 1a2b3c4 (https://github.com/…/pull/95); worktree kept a
 
 Other outcomes: `ship: opened PR #N (…); not merged (--no-merge)`, `ship: dry run OK; …` (`--dry-run` checks the preconditions and prints the plan without pushing, opening, merging or deleting anything) and `ship: FAILED during <step> (exit N)` with a non-zero exit code. Only an open pull request of the branch is reused (a merged one of the same branch name gets a new pull request). The merge holds a lock in the clone (`rawtonic-ship.lock` in the common git directory), so ships from its worktrees take turns on the shared main checkout; it stops when that checkout has commits that are not on `origin/main`, and undoes its local merge when the push of main is refused. Once main is pushed, a failed clean-up step only warns. `scripts/ship_test.sh` (part of `check.sh`) tests these paths against a throwaway repository with a local bare origin and a stubbed `gh`; `check.sh` also runs `shellcheck` on the scripts when it is installed.
 
+### UI shots
+
+Every dialog and panel state of the interface is rendered to a PNG and checked by machine before a merge (task UISH1: clipped texts, a toolbar wrapping, half-English messages had reached main and were found only by testers). The real React app runs in headless Chromium (Playwright) on the Vite dev server with a mocked Tauri backend (`src/uiShots/`): `mockIpc.ts` answers every command from a table (a command without an answer returns `null` and is listed in `window.__uiShots.unmocked`), `defaultHandlers.ts` and `mockData.ts` give an open 48-photo session or catalog, `states.ts` lists the states and how a person reaches each one (a click, an app command of the menu bar, else the store the control sets). The native display under the Develop canvas is not part of a shot; WebKit (macOS, Linux) and WebView2 (Windows) differ from Chromium in text metrics and form controls, so a shot shows layout, not pixel-exact typography.
+
+```sh
+npm run ui:shots -- [--out DIR] [--only ID,GROUP] [--lang en,de] [--size 1440x900,1013x607] [--jobs 4]
+npm run ui:shots -- --selftest          # a page with one defect of each kind: the checks must find all
+npm run ui:shots -- --update-baseline   # record the open findings (see below)
+npx playwright-core install chromium-headless-shell   # once, when no Chromium is installed
+```
+
+Output (default `$TMPDIR/rawtonic-ui-shots`): `<state>.<lang>.<W>x<H>.png`, `index.html` (a gallery with each shot's findings: open it and look at every picture), `result.json`. Default sizes are 1440×900 and the narrowest supported window, 1013×607 CSS px; languages en and de. A full run (about 140 states × 4) takes 8–10 minutes; `check.sh` runs the self-test and the narrow size in both languages.
+
+Checks per shot (`src/uiShots/checks.ts`; elements behind a modal, menu or other layer are left out):
+- `viewport-overflow`: a control or text outside the window that no scrolling container explains, or the page scrolling sideways;
+- `container-overflow`: text or a control sticking out of its parent; `text-clipped`: text cut off by `overflow: hidden` without an ellipsis (or ellipsized without a `title` to read the rest);
+- `overlap`: two controls of one layer that cover each other; `tiny-target`: a control under 16 × 16 px (a checkbox counts with its label; a link inside a sentence is exempt);
+- `focus-ring`: Tab through the first six controls of the state: each must show an outline or ring;
+- `untranslated` (German): a visible text equal to the English text of a string the German file translates, or English words with no key (loan words the German file spells alike are known).
+
+A failure is a finding that is not in `scripts/ui-shots/baseline.json`, or a state that could not be reached. The baseline holds the findings that were open when the gate was added (`note: "open"`; one entry per `check|element`, whatever the state, size and language): a fixed defect is deleted from it, a new one is fixed or, with the reason in the `note`, recorded. A state that needs a new mock answer shows up as UNREACHABLE; add the answer in `defaultHandlers.ts` rather than skipping the state. A new dialog or panel gets its state in `states.ts` in the same change; text a state injects itself (not interface text) goes into the state's `fixtures` so the translation check skips it.
+
 ### Moves between drives (manual on macOS)
 
 The copy-move tests of `rawtonic-fileops` (ADR 0016) run on two file systems where the machine has a second one at `/dev/shm` (Linux, CI). On macOS, attach disk images (no root needed) and name a folder on one:

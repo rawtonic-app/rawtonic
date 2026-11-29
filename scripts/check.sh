@@ -73,6 +73,19 @@ legal() {
     python3 scripts/third_party_licenses.py --check
 }
 frontend_build() { npm run -s build >/dev/null; }
+# Every dialog and panel state rendered in Chromium and checked (docs/DEVELOPMENT.md "UI
+# shots"). Exit 2 = no Chromium for Playwright: skipped on a developer machine (the install
+# command is printed), a failure in CI.
+ui_shots() {
+  rc=0
+  node scripts/ui-shots/run.mjs --selftest || rc=$?
+  [ "$rc" = 0 ] && { node scripts/ui-shots/run.mjs --size 1013x607 --lang en,de --jobs 4 || rc=$?; }
+  if [ "$rc" = 2 ] && [ -z "${CI:-}" ]; then
+    echo "SKIPPED: no Chromium for Playwright (npx playwright-core install chromium-headless-shell)"
+    return 0
+  fi
+  return "$rc"
+}
 # The contribution relay (ADR 0017) is its own npm package; install it only
 # when its lockfile changed since the last install.
 relay_install() {
@@ -132,6 +145,7 @@ if [ "$FRONTEND" = 1 ]; then
   run "frontend: lint (errors only)" npm run -s lint -- --quiet
   run "frontend: tests" npm test --silent
   run "frontend: i18n" npm run -s i18n:check
+  run "frontend: UI shots" ui_shots
   run "frontend: production build" frontend_build
 fi
 if [ "$RUST" = 1 ]; then
