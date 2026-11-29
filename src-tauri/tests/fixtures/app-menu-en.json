@@ -129,9 +129,10 @@
           "enabled": false,
           "shortcut": {
             "key": "k",
-            "command": true
+            "command": true,
+            "shift": true
           },
-          "shortcutLabel": "⌘K"
+          "shortcutLabel": "⇧⌘K"
         },
         {
           "kind": "item",
@@ -348,6 +349,20 @@
       "kind": "submenu",
       "label": "Photo",
       "items": [
+        {
+          "kind": "item",
+          "id": "cmd:focus_keywords",
+          "label": "Focus Keyword Entry",
+          "enabled": false,
+          "shortcut": {
+            "key": "k",
+            "command": true
+          },
+          "shortcutLabel": "⌘K"
+        },
+        {
+          "kind": "separator"
+        },
         {
           "kind": "submenu",
           "label": "Rating",

@@ -116,6 +116,14 @@ export function typedKeyword(keyword: string): string {
     .join(DISPLAY_SEPARATOR);
 }
 
+/** The entries before the final one, including its leading whitespace.
+ * A datalist replaces the whole input when its suggestion is chosen. */
+export function keywordSuggestionPrefix(text: string): string {
+  const entries = splitOutsideQuotes(text, ',');
+  const last = entries.pop()!;
+  return entries.length ? `${entries.join(',')},${last.match(/^\s*/)?.[0] ?? ''}` : '';
+}
+
 /** Keywords typed into the field: comma-separated, each parsed as a path,
  * without duplicates (ignoring case). */
 export function parseKeywordEntries(text: string): string[][] {

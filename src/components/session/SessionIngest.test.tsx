@@ -1,6 +1,6 @@
 import '../../i18n';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { invoke } from '@tauri-apps/api/core';
 import { notify as toast, type NotifyOptions } from '../../activity/notify';
@@ -128,7 +128,10 @@ beforeEach(() => {
     }
   });
 });
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  localStorage.removeItem('rawtonic.ingestKeywords');
+});
 /** The photographs of the newest import batch (`session_previous_import`). */
 let newestBatch: string[] = [];
 
@@ -166,8 +169,14 @@ describe('Dropping photographs onto the window', () => {
     expect(screen.getByLabelText('Metadata preset')).toBeTruthy();
   });
 
-  it('passes a selected metadata preset with the import and keeps None as the default', async () => {
+  it('merges autocomplete keywords with the selected preset and remembers the entry for the next import', async () => {
     const user = userEvent.setup();
+    const base = vi.mocked(invoke).getMockImplementation()!;
+    vi.mocked(invoke).mockImplementation(async (command, args) => {
+      if (command === 'session_facets') return { keyword: [{ value: 'Places|Harbour', count: 1 }] };
+      if (command === 'session_keywords_declared') return [];
+      return base(command, args);
+    });
     await open();
     useSettingsStore.setState({
       appSettings: {
@@ -180,7 +189,7 @@ describe('Dropping photographs onto the window', () => {
             copyright: '© {year}',
             description: '',
             iptc: { usageTerms: 'Editorial' },
-            keywords: ['harbour'],
+            keywords: ['Editorial'],
             includeCreatorContact: false,
             overwrite: []
           }
@@ -190,6 +199,10 @@ describe('Dropping photographs onto the window', () => {
     drop(['/Volumes/CARD/DCIM']);
     const picker = await screen.findByLabelText('Metadata preset');
     expect((picker as HTMLSelectElement).value).toBe('');
+    const keywords = screen.getByLabelText<HTMLInputElement>('Keywords');
+    fireEvent.change(keywords, { target: { value: 'editorial, shoot, Pla' } });
+    await waitFor(() => expect(keywords.list?.options[0]?.value).toBe('editorial, shoot, Places > Harbour'));
+    fireEvent.change(keywords, { target: { value: keywords.list!.options[0].value } });
     await user.selectOptions(picker, 'rights');
     await user.click(screen.getByRole('button', { name: 'Copy 2 photos' }));
     await waitFor(() => expect(ingestCall()).toBeTruthy());
@@ -197,10 +210,22 @@ describe('Dropping photographs onto the window', () => {
       metadata: {
         creator: 'Photographer',
         copyright: '© {year}',
-        keywords: ['harbour'],
+        keywords: ['Editorial', 'shoot', 'Places|Harbour'],
         includeCreatorContact: false,
         overwrite: []
       }
+    });
+    expect(useSettingsStore.getState().appSettings?.importMetadataPresets?.[0].keywords).toEqual(['Editorial']);
+
+    const importButton = screen.getByRole<HTMLButtonElement>('button', { name: 'Import' });
+    await waitFor(() => expect(importButton.disabled).toBe(false));
+    drop(['/Volumes/CARD/DCIM']);
+    expect(screen.getByLabelText<HTMLInputElement>('Keywords').value).toBe('editorial, shoot, Places > Harbour');
+    expect(screen.getByLabelText<HTMLSelectElement>('Metadata preset').value).toBe('');
+    await user.click(await screen.findByRole('button', { name: 'Copy 2 photos' }));
+    await waitFor(() => {
+      const calls = vi.mocked(invoke).mock.calls.filter(([command]) => command === 'session_ingest');
+      expect(calls[1]?.[1]).toMatchObject({ metadata: { keywords: ['editorial', 'shoot', 'Places|Harbour'] } });
     });
   });
 

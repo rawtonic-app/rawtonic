@@ -36,6 +36,7 @@ import {
   whitesAmountV17
 } from '../utils/adjustments';
 import { revertStyle, withStyleAmount } from '../utils/appliedStyle';
+import { useCopySettingsDialog } from '../components/studio/CopySettingsDialog';
 import { AppSettings, Invokes, Panel } from '../components/ui/AppProperties';
 import { cropModeBox } from '../utils/viewerDisplay';
 import { COMMIT_INTERVAL_MS, registerSliderDraftRenderer } from '../utils/sliderDraft';
@@ -362,6 +363,33 @@ it.each([
   stop();
   expect(useEditorStore.getState().adjustments.exposure).toBe(exposure);
   errorLog.mockRestore();
+});
+
+it('uses the open photo as the Sync source and the rest of the selection as targets', async () => {
+  const paths = ['/first.dng', '/second.dng', '/third.dng'];
+  useLibraryStore.setState({ multiSelectedPaths: paths, libraryActivePath: paths[2] });
+  const { result } = renderHook(useEditorActions);
+  try {
+    await act(async () => result.current.handleSyncSettings());
+    expect(useCopySettingsDialog.getState().request).toMatchObject({
+      mode: 'sync',
+      source: { path: paths[0], adjustments: { exposure: -2 } },
+      targets: paths.slice(1)
+    });
+  } finally {
+    useCopySettingsDialog.getState().close();
+  }
+});
+
+it('pastes onto the selected range even when it excludes the open photograph', async () => {
+  const paths = ['/second.dng', '/third.dng'];
+  useLibraryStore.setState({ multiSelectedPaths: paths, libraryActivePath: paths[1] });
+  const { result } = renderHook(useEditorActions);
+  act(() => result.current.handlePasteAdjustments());
+  await act(async () => {});
+  const call = vi.mocked(invoke).mock.calls.find(([command]) => command === Invokes.ApplyAdjustmentsToPaths);
+  expect(call?.[1]).toMatchObject({ paths });
+  expect(useEditorStore.getState().adjustments.exposure).toBe(-2);
 });
 
 it('names the open photograph to a paste batch it is part of (offered whole after a crash)', async () => {

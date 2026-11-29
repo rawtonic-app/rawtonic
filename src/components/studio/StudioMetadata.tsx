@@ -10,6 +10,7 @@ import { useTranslation } from 'react-i18next';
 import { useLibraryStore } from '../../store/useLibraryStore';
 import { useEditorStore } from '../../store/useEditorStore';
 import { Invokes } from '../ui/AppProperties';
+import KeywordInput from '../ui/KeywordInput';
 import { keywordOf, saveFailure, storedKeyword, useLibraryActions } from '../../hooks/useLibraryActions';
 import { useSettingsStore } from '../../store/useSettingsStore';
 import { expandGroupedPaths } from '../../utils/imageGrouping';
@@ -22,8 +23,7 @@ import {
   displayKeyword,
   keywordLeaf,
   keywordParent,
-  resolveKeywordEntries,
-  typedKeyword
+  resolveKeywordEntries
 } from '../../utils/keywordTree';
 import { catalogChanged, invokeInOrder } from '../../utils/catalogWrites';
 import { submitPhotoWrite } from '../../utils/photoWrites';
@@ -260,9 +260,6 @@ export function StudioKeywords() {
     [imageList]
   );
   const existing = useMemo(() => [...known.map((value) => value.value), ...listedKeywords], [known, listedKeywords]);
-  // Autocomplete shows each keyword's path (`Animals > Dogs`), the most used
-  // first; a name holding `,`, `>` or `<` in quotes, so the choice applies it.
-  const suggestions = useMemo(() => [...new Set(existing.map(typedKeyword))].slice(0, 500), [existing]);
 
   const add = async (text: string) => {
     // `Animals > Dogs`, `Animals|Dogs` and `Dogs < Animals` are one
@@ -383,7 +380,7 @@ export function StudioKeywords() {
               );
             })}
           </div>
-          <input
+          <KeywordInput
             className="studio-metadata-input"
             aria-label={t('studio.metadata.keywords.add')}
             placeholder={
@@ -392,16 +389,11 @@ export function StudioKeywords() {
                 : t('studio.metadata.keywords.add')
             }
             title={t('studio.metadata.keywords.hierarchyHint')}
-            list="studio-keyword-suggestions"
+            keywords={existing}
             value={draft}
             onChange={(e) => setDraft(e.target.value)}
             onKeyDown={onKeyDown}
           />
-          <datalist id="studio-keyword-suggestions">
-            {suggestions.map((keyword) => (
-              <option key={keyword} value={keyword} />
-            ))}
-          </datalist>
         </>
       )}
     </ToolGroup>
