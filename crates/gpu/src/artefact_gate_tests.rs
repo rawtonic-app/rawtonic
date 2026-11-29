@@ -779,12 +779,13 @@ fn raw_developed(scene: &DynamicImage, exposure: impl Fn(u32) -> f64, seed: u64)
 /// [`raw_developed`] of camera values given directly (in units of the
 /// declared white level) at each upright pixel; the photosites saturate at
 /// `saturation(x, y)` (1: the declared white level), after the noise. Also
-/// the brightest sample written.
+/// which colours the decode's clip detector finds clipped in the mosaic
+/// (`highlight_reconstruction::detect_clip_levels`, as the decode calls it).
 fn raw_mosaic_developed(
     camera: impl Fn(u32, u32) -> [f64; 3],
     saturation: impl Fn(u32, u32) -> f64,
     seed: u64,
-) -> (DynamicImage, u16) {
+) -> (DynamicImage, [bool; 3]) {
     // Stored W' = H, H' = W; display (x, y) = stored (y, W - 1 - x).
     let (sw, sh) = (H, W);
     let mut rng = Rng(seed);
@@ -803,7 +804,14 @@ fn raw_mosaic_developed(
             (256.0 + clipped * 3839.0).round() as u16
         })
         .collect();
-    let brightest = samples.iter().copied().max().unwrap_or(0);
+    let clipped = rawtonic_rawdecode::highlight_reconstruction::detect_clip_levels(
+        &samples,
+        sw as usize,
+        (0, 0, sw as usize, sh as usize),
+        &rawler::CFA::new("RGGB"),
+        4095.0,
+    )
+    .map_or([false; 3], |levels| levels.thresholds.map(|t| t.is_some()));
     let bytes = rawtonic_rawdecode::fingerprint::synthetic::mosaic_dng(
         sw,
         sh,
@@ -823,7 +831,7 @@ fn raw_mosaic_developed(
         (W, H),
         "the DNG develops upright"
     );
-    (image, brightest)
+    (image, clipped)
 }
 
 /// BLUE1's wall colour in the user's file (linear sRGB, unclipped, beyond
@@ -885,7 +893,7 @@ fn raw_blue_chart(seed: u64) -> (DynamicImage, DynamicImage) {
 /// highlight reconstruction's clip cutoff (`NOMINAL_FRACTION`, 0.98 of the
 /// white level, ≈ 4013), so every channel counts as clipped and is rebuilt;
 /// with it 5 % high they top out at ≈ 3976 and bypass reconstruction
-/// (`speckle_chart` asserts which). Bright flat patches with each channel at 0.97–1.03
+/// (`speckle_chart` asserts the decode's own detector's per-colour verdict). Bright flat patches with each channel at 0.97–1.03
 /// × the true saturation (columns); rows: all channels there, green only
 /// (red and blue at 0.7), red and blue only (green at 0.8); the declared
 /// white 3 % (one chart) and 5 % (another) above the true saturation.
@@ -901,14 +909,10 @@ fn speckle_chart_name(offset: f64) -> String {
     )
 }
 
-/// Highlight reconstruction's clip cutoff in 12-bit samples
-/// (`highlight_reconstruction::NOMINAL_FRACTION` × the white level).
-const RECONSTRUCTION_CUTOFF: f64 = 0.98 * 4095.0;
-
 fn speckle_chart(offset: f64, seed: u64) -> DynamicImage {
     // In units of the declared white level.
     let saturation = 1.0 / (1.0 + offset);
-    let (image, brightest) = raw_mosaic_developed(
+    let (image, clipped) = raw_mosaic_developed(
         |x, y| {
             let k = SPECKLE_LEVELS[(x / SPECKLE_CELL.0) as usize] * saturation;
             match y / SPECKLE_CELL.1 {
@@ -929,11 +933,11 @@ fn speckle_chart(offset: f64, seed: u64) -> DynamicImage {
         },
         seed,
     );
-    let rebuilt = f64::from(brightest) >= RECONSTRUCTION_CUTOFF;
+    // The path each chart is for: rebuilt in every colour, or not at all.
     assert_eq!(
-        rebuilt,
-        offset < 0.04,
-        "white {offset} high: brightest sample {brightest} vs reconstruction cutoff {RECONSTRUCTION_CUTOFF}"
+        clipped,
+        [offset < 0.04; 3],
+        "white {offset} high: the clip detector finds {clipped:?} clipped"
     );
     image
 }
@@ -1137,13 +1141,17 @@ struct GateChart {
 }
 
 fn charts() -> Vec<GateChart> {
-    let make = |name: String, kind, image: DynamicImage, hash| {
+    let make = |name: String, kind: Kind, image: DynamicImage, hash| {
         let key = rawtonic_rawdecode::image_key::measure(&image);
         let airlight = rawtonic_rawdecode::airlight::measure(&image);
-        // Where the estimator finds no flat noise to measure (the
-        // near-clipped flats) the level is 0, as `apply_base_look` sets it;
-        // the noisy charts are checked to reach Luminance NR's edge pass.
-        let noise = rawtonic_rawdecode::noise_level::measure(&image).unwrap_or(0.0);
+        // The near-clipped flats have no flat noise the estimator can
+        // measure: their level is 0, as `apply_base_look` sets it then;
+        // every other chart must have one.
+        let noise = match rawtonic_rawdecode::noise_level::measure(&image) {
+            Some(level) if level > 0.0 => level,
+            _ if kind == Kind::Speckle => 0.0,
+            _ => panic!("{name}: no noise level measured"),
+        };
         let fringed = rawtonic_engine::edge_fringe::apply_for_recipe(
             std::borrow::Cow::Borrowed(&image),
             &json!({ (rawtonic_engine::edge_fringe::VERSION_KEY): rawtonic_engine::edge_fringe::VERSION }),
