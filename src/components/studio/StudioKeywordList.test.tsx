@@ -384,15 +384,11 @@ it('renders no row at a click on another metadata value or a parent render, its 
       .setFilterCriteria({ metadata: { ...useLibraryStore.getState().filterCriteria.metadata, camera: ['X-T4'] } })
   );
   expect(rowRenders).not.toHaveBeenCalled();
-  // A keyword chosen: the list shows it, and filtering by another keyword
-  // keeps the camera chosen elsewhere.
-  act(() =>
-    useLibraryStore
-      .getState()
-      .setFilterCriteria({ metadata: { ...useLibraryStore.getState().filterCriteria.metadata, keyword: ['Animals'] } })
-  );
-  expect(rowRenders).toHaveBeenCalled();
-  expect(screen.getByText('Animals').closest('[role="treeitem"]')?.getAttribute('aria-selected')).toBe('true');
+  // A keyword clicked while the list still shows its render from before
+  // the camera was chosen: the camera stays chosen, and the list marks
+  // the keyword.
   fireEvent.click(screen.getByText('Fauna'));
   expect(useLibraryStore.getState().filterCriteria.metadata).toMatchObject({ camera: ['X-T4'], keyword: ['Fauna'] });
+  expect(rowRenders).toHaveBeenCalled();
+  expect(screen.getByText('Fauna').closest('[role="treeitem"]')?.getAttribute('aria-selected')).toBe('true');
 });
