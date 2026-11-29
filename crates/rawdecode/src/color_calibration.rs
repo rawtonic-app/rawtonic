@@ -483,18 +483,225 @@ pub fn white_balance_setting(
     wb_coeffs: [f32; 4],
     limits: WhiteLimits,
 ) -> Option<(f64, f64)> {
-    let (calibrations, neutral) = calibrations_and_neutral(color_matrix, wb_coeffs)?;
-    let (low, high) = (calibrations.first()?, calibrations.last()?);
-    let (matrix, _, _) =
-        interpolate_calibrated((low.0, &low.2), (high.0, &high.2), calibration, neutral)?;
-    let camera_to_xyz = invert(&matrix)?;
-    let mut xyz: [f64; 3] =
-        std::array::from_fn(|r| (0..3).map(|c| camera_to_xyz[r][c] * neutral[c]).sum());
-    if limits == WhiteLimits::DngSdk && xyz[1] > 0.0 {
-        xyz = crate::dng_color::requested_white(xyz.map(|v| v / xyz[1]))?;
+    KelvinMatrices::camera(color_matrix)?.setting(calibration, wb_coeffs, limits)
+}
+
+/// The colour matrices that turn a Temp and Tint into white-balance
+/// multipliers and back: a camera's two calibrations, or a camera
+/// profile's one or two colour matrices (the DNG SDK solves a custom
+/// balance with the matrices of the profile that renders it, WBLK2).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct KelvinMatrices {
+    /// The lower- and higher-temperature matrix (XYZ → camera, normalised)
+    /// with their illuminants' temperatures; one matrix is both.
+    low: (f64, Matrix3),
+    high: (f64, Matrix3),
+}
+
+/// The ends of the Temp and Tint sliders (Camera Raw's).
+pub const TEMPERATURE_RANGE: (f64, f64) = (2000.0, 50_000.0);
+pub const TINT_RANGE: (f64, f64) = (-150.0, 150.0);
+
+impl KelvinMatrices {
+    /// A camera's calibrations: two matrices at different temperatures.
+    pub fn camera(color_matrix: &HashMap<Illuminant, FlatColorMatrix>) -> Option<Self> {
+        let (calibrations, _) = calibrations_and_neutral(color_matrix, [1.0, 1.0, 1.0, 1.0])?;
+        let (low, high) = (calibrations.first()?, calibrations.last()?);
+        Some(Self {
+            low: (low.0, low.2),
+            high: (high.0, high.2),
+        })
     }
-    let sum = xyz[0] + xyz[1] + xyz[2];
-    (sum > 0.0).then(|| temperature_tint_from_xy(xyz[0] / sum, xyz[1] / sum))
+
+    /// One colour matrix, used at every temperature.
+    pub fn single(matrix: Matrix3) -> Option<Self> {
+        let matrix = normalize_color_matrix(matrix);
+        invert(&matrix)?;
+        Some(Self {
+            low: (5000.0, matrix),
+            high: (5000.0, matrix),
+        })
+    }
+
+    /// Two colour matrices with their illuminants' temperatures, blended by
+    /// the white's temperature as a camera's are.
+    pub fn pair(a: (f64, Matrix3), b: (f64, Matrix3)) -> Option<Self> {
+        let (low, high) = if a.0 <= b.0 { (a, b) } else { (b, a) };
+        if !(low.0 > 0.0 && high.0 - low.0 >= 1.0) {
+            return None;
+        }
+        let (l, h) = (
+            normalize_color_matrix(low.1),
+            normalize_color_matrix(high.1),
+        );
+        invert(&l)?;
+        invert(&h)?;
+        Some(Self {
+            low: (low.0, l),
+            high: (high.0, h),
+        })
+    }
+
+    /// `white_balance_setting` with these matrices.
+    pub fn setting(
+        &self,
+        calibration: Option<&CameraCalibration>,
+        wb_coeffs: [f32; 4],
+        limits: WhiteLimits,
+    ) -> Option<(f64, f64)> {
+        let wb: [f64; 3] = std::array::from_fn(|i| wb_coeffs[i] as f64);
+        if wb.iter().any(|v| !v.is_finite() || *v <= 0.0) {
+            return None;
+        }
+        let neutral = [wb[1] / wb[0], 1.0, wb[1] / wb[2]];
+        let (low, high) = (&self.low, &self.high);
+        let (matrix, _, _) =
+            interpolate_calibrated((low.0, &low.1), (high.0, &high.1), calibration, neutral)?;
+        let camera_to_xyz = invert(&matrix)?;
+        let mut xyz: [f64; 3] =
+            std::array::from_fn(|r| (0..3).map(|c| camera_to_xyz[r][c] * neutral[c]).sum());
+        if limits == WhiteLimits::DngSdk && xyz[1] > 0.0 {
+            xyz = crate::dng_color::requested_white(xyz.map(|v| v / xyz[1]))?;
+        }
+        let sum = xyz[0] + xyz[1] + xyz[2];
+        (sum > 0.0).then(|| temperature_tint_from_xy(xyz[0] / sum, xyz[1] / sum))
+    }
+
+    /// `setting` within the sliders' range (`TEMPERATURE_RANGE`,
+    /// `TINT_RANGE`; the eyedropper). A setting beyond it becomes the one
+    /// on the range's edge whose multipliers come closest to `wb_coeffs`
+    /// (log red and blue gain), never further than clamping Temp and Tint
+    /// each on its own: deep in the limited zone settings far apart render
+    /// alike, so a picked neutral beyond the Tint end often has an in-range
+    /// setting that keeps it neutral (WBLK1 r3: EOS R5 2550 K / +150 came
+    /// back as 2512 K / +150, red 2 % off).
+    pub fn setting_in_range(
+        &self,
+        calibration: Option<&CameraCalibration>,
+        wb_coeffs: [f32; 4],
+        limits: WhiteLimits,
+    ) -> Option<(f64, f64)> {
+        let (t, tint) = self.setting(calibration, wb_coeffs, limits)?;
+        let inside = |v: f64, (low, high): (f64, f64)| (low..=high).contains(&v);
+        if inside(t, TEMPERATURE_RANGE) && inside(tint, TINT_RANGE) {
+            return Some((t, tint));
+        }
+        let error = |t: f64, tint: f64| {
+            self.multipliers(calibration, t, tint, wb_coeffs[1], limits)
+                .map_or(f64::INFINITY, |m| {
+                    [0, 2]
+                        .iter()
+                        .map(|&c| (f64::from(m[c]) / f64::from(wb_coeffs[c])).ln().powi(2))
+                        .sum()
+                })
+        };
+        // The edge as one closed path: Temp in mired along the Tint ends,
+        // Tint along the Temp ends.
+        let (warm, cool) = (1e6 / TEMPERATURE_RANGE.0, 1e6 / TEMPERATURE_RANGE.1);
+        let along_tint_end: fn(f64, f64) -> (f64, f64) = |mired, tint| (1e6 / mired, tint);
+        let along_temp_end: fn(f64, f64) -> (f64, f64) = |tint, mired| (1e6 / mired, tint);
+        let edges = [
+            (along_tint_end, cool, warm, TINT_RANGE.1),
+            (along_tint_end, cool, warm, TINT_RANGE.0),
+            (along_temp_end, TINT_RANGE.0, TINT_RANGE.1, warm),
+            (along_temp_end, TINT_RANGE.0, TINT_RANGE.1, cool),
+        ];
+        let clamped = (
+            t.clamp(TEMPERATURE_RANGE.0, TEMPERATURE_RANGE.1),
+            tint.clamp(TINT_RANGE.0, TINT_RANGE.1),
+        );
+        let mut best = (error(clamped.0, clamped.1), clamped);
+        const STEPS: usize = 240;
+        for (point, from, to, fixed) in edges {
+            let at = |s: f64| point(s, fixed);
+            let step = (to - from) / STEPS as f64;
+            let mut best_i = 0;
+            let mut best_e = f64::INFINITY;
+            for i in 0..=STEPS {
+                let (t, tint) = at(from + step * i as f64);
+                let e = error(t, tint);
+                if e < best_e {
+                    (best_i, best_e) = (i, e);
+                }
+            }
+            // Golden-section refinement around the best sample.
+            let (mut a, mut b) = (
+                from + step * (best_i as f64 - 1.0).max(0.0),
+                from + step * (best_i as f64 + 1.0).min(STEPS as f64),
+            );
+            const PHI: f64 = 0.618_033_988_749_894_9;
+            for _ in 0..60 {
+                let (c, d) = (b - PHI * (b - a), a + PHI * (b - a));
+                let (pc, pd) = (at(c), at(d));
+                if error(pc.0, pc.1) < error(pd.0, pd.1) {
+                    b = d;
+                } else {
+                    a = c;
+                }
+            }
+            for s in [0.5 * (a + b), from + step * best_i as f64] {
+                let (t, tint) = at(s);
+                let e = error(t, tint);
+                if e < best.0 {
+                    best = (e, (t, tint));
+                }
+            }
+        }
+        let (t, tint) = best.1;
+        Some((
+            t.clamp(TEMPERATURE_RANGE.0, TEMPERATURE_RANGE.1),
+            tint.clamp(TINT_RANGE.0, TINT_RANGE.1),
+        ))
+    }
+
+    /// `white_balance_multipliers` with these matrices.
+    pub fn multipliers(
+        &self,
+        calibration: Option<&CameraCalibration>,
+        temperature: f64,
+        tint: f64,
+        green: f32,
+        limits: WhiteLimits,
+    ) -> Option<[f32; 4]> {
+        let (low, high) = (&self.low, &self.high);
+        let (mut x, mut y) = xy_from_temperature_tint(temperature, tint);
+        let mut white = [x / y, 1.0, (1.0 - x - y) / y];
+        if limits == WhiteLimits::DngSdk {
+            // Balance on the white the limited adaptation reaches: the camera
+            // value the DNG SDK renders as white. The decode renders its
+            // neutral as white, so this keeps it on the SDK's render; its
+            // matrices blend by that white's temperature as the decode's do.
+            white = crate::dng_color::reached_white(white)?;
+            let sum = white[0] + white[1] + white[2];
+            (x, y) = (white[0] / sum, white[1] / sum);
+        }
+        let (t, _) = temperature_tint_from_xy(x, y);
+        let matrix = blend_calibrated(
+            &low.1,
+            &high.1,
+            low_temperature_weight(t, low.0, high.0),
+            calibration,
+        );
+        let mut camera: [f64; 3] =
+            std::array::from_fn(|r| (0..3).map(|c| matrix[r][c] * white[c]).sum());
+        if limits == WhiteLimits::DngSdk {
+            let largest = camera.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+            if !(largest.is_finite() && largest > 0.0) {
+                return None;
+            }
+            camera = camera.map(|v| (v / largest).clamp(0.001, 1.0));
+        }
+        if !camera.iter().all(|v| v.is_finite() && *v > 0.0) {
+            return None;
+        }
+        let g = green as f64;
+        Some([
+            (camera[1] / camera[0] * g) as f32,
+            green,
+            (camera[1] / camera[2] * g) as f32,
+            f32::NAN,
+        ])
+    }
 }
 
 /// How a white balance set in Kelvin and tint is solved (`renderVersion`
@@ -534,45 +741,7 @@ pub fn white_balance_multipliers(
     green: f32,
     limits: WhiteLimits,
 ) -> Option<[f32; 4]> {
-    let (calibrations, _) = calibrations_and_neutral(color_matrix, [1.0, 1.0, 1.0, 1.0])?;
-    let (low, high) = (calibrations.first()?, calibrations.last()?);
-    let (mut x, mut y) = xy_from_temperature_tint(temperature, tint);
-    let mut white = [x / y, 1.0, (1.0 - x - y) / y];
-    if limits == WhiteLimits::DngSdk {
-        // Balance on the white the limited adaptation reaches: the camera
-        // value the DNG SDK renders as white. The decode renders its
-        // neutral as white, so this keeps it on the SDK's render; its
-        // matrices blend by that white's temperature as the decode's do.
-        white = crate::dng_color::reached_white(white)?;
-        let sum = white[0] + white[1] + white[2];
-        (x, y) = (white[0] / sum, white[1] / sum);
-    }
-    let (t, _) = temperature_tint_from_xy(x, y);
-    let matrix = blend_calibrated(
-        &low.2,
-        &high.2,
-        low_temperature_weight(t, low.0, high.0),
-        calibration,
-    );
-    let mut camera: [f64; 3] =
-        std::array::from_fn(|r| (0..3).map(|c| matrix[r][c] * white[c]).sum());
-    if limits == WhiteLimits::DngSdk {
-        let largest = camera.iter().copied().fold(f64::NEG_INFINITY, f64::max);
-        if !(largest.is_finite() && largest > 0.0) {
-            return None;
-        }
-        camera = camera.map(|v| (v / largest).clamp(0.001, 1.0));
-    }
-    if !camera.iter().all(|v| v.is_finite() && *v > 0.0) {
-        return None;
-    }
-    let g = green as f64;
-    Some([
-        (camera[1] / camera[0] * g) as f32,
-        green,
-        (camera[1] / camera[2] * g) as f32,
-        f32::NAN,
-    ])
+    KelvinMatrices::camera(color_matrix)?.multipliers(calibration, temperature, tint, green, limits)
 }
 
 #[cfg(test)]
@@ -831,6 +1000,185 @@ mod tests {
                     "{t} K / {tint} came back as {back:.1} K / {back_tint:.2}"
                 );
             }
+        }
+    }
+
+    // Canon EOS R5 calibrations (the decoder's data).
+    const R5_A: [f32; 9] = [
+        1.16, -0.6048, 0.0405, -0.3331, 1.0643, 0.3113, -0.0007, 0.0513, 0.6109,
+    ];
+    const R5_D65: [f32; 9] = [
+        0.9766, -0.2953, -0.1254, -0.4276, 1.2116, 0.2433, -0.0437, 0.1336, 0.5131,
+    ];
+
+    fn r5() -> HashMap<Illuminant, FlatColorMatrix> {
+        HashMap::from([
+            (Illuminant::A, R5_A.to_vec()),
+            (Illuminant::D65, R5_D65.to_vec()),
+        ])
+    }
+
+    /// Largest red or blue multiplier ratio away from 1.
+    fn multiplier_error(a: [f32; 4], b: [f32; 4]) -> f64 {
+        [0, 2]
+            .iter()
+            .map(|&c| (f64::from(a[c]) / f64::from(b[c]) - 1.0).abs())
+            .fold(0.0, f64::max)
+    }
+
+    /// The eyedropper at the sliders' ends: a colour balanced by a setting
+    /// on or near the range's edge comes back as an in-range setting that
+    /// balances it as well, Temp and Tint limited together (WBLK1 r3: EOS
+    /// R5 2550 K / +150 came back as 2512 K / +150, red 2 % off, when each
+    /// was clamped on its own).
+    #[test]
+    fn the_eyedropper_keeps_a_neutral_at_the_slider_ends() {
+        for matrices in [r5(), sony()] {
+            let kelvin = KelvinMatrices::camera(&matrices).unwrap();
+            for (t, tint) in [
+                (2000.0, 150.0),
+                (2550.0, 150.0),
+                (3000.0, 150.0),
+                (2000.0, -150.0),
+                (2000.0, 100.0),
+                (50_000.0, 150.0),
+                (50_000.0, -150.0),
+                (12_000.0, 150.0),
+            ] {
+                let wb = kelvin
+                    .multipliers(None, t, tint, 1.0, WhiteLimits::DngSdk)
+                    .unwrap();
+                let (pt, ptint) = kelvin
+                    .setting_in_range(None, wb, WhiteLimits::DngSdk)
+                    .unwrap();
+                assert!(
+                    (TEMPERATURE_RANGE.0..=TEMPERATURE_RANGE.1).contains(&pt)
+                        && (TINT_RANGE.0..=TINT_RANGE.1).contains(&ptint),
+                    "{t} K / {tint}: {pt} / {ptint}"
+                );
+                let again = kelvin
+                    .multipliers(None, pt, ptint, 1.0, WhiteLimits::DngSdk)
+                    .unwrap();
+                // The separate clamp of each slider, as before.
+                let (st, stint) = kelvin.setting(None, wb, WhiteLimits::DngSdk).unwrap();
+                let separate = kelvin
+                    .multipliers(
+                        None,
+                        st.clamp(TEMPERATURE_RANGE.0, TEMPERATURE_RANGE.1),
+                        stint.clamp(TINT_RANGE.0, TINT_RANGE.1),
+                        1.0,
+                        WhiteLimits::DngSdk,
+                    )
+                    .unwrap();
+                println!(
+                    "{t} K / {tint:+}: inverse {st:.0} / {stint:+.1}, separate clamp error {:.4}, joint {pt:.0} / {ptint:+.1} error {:.4}",
+                    multiplier_error(separate, wb),
+                    multiplier_error(again, wb)
+                );
+                assert!(
+                    multiplier_error(again, wb) < 2e-3,
+                    "{t} K / {tint}: {pt:.1} K / {ptint:.2} balances {again:?}, not {wb:?}"
+                );
+                assert!(log_error(again, wb) <= log_error(separate, wb) + 1e-12);
+            }
+        }
+    }
+
+    /// Squared log red and blue multiplier ratios (`setting_in_range`'s
+    /// measure of how far a setting is from balancing a pick).
+    fn log_error(a: [f32; 4], b: [f32; 4]) -> f64 {
+        [0, 2]
+            .iter()
+            .map(|&c| (f64::from(a[c]) / f64::from(b[c])).ln().powi(2))
+            .sum()
+    }
+
+    /// A pick beyond what the range reaches lands on the edge setting
+    /// closest to it, never worse than clamping each slider.
+    #[test]
+    fn a_pick_beyond_the_range_takes_the_closest_edge_setting() {
+        let kelvin = KelvinMatrices::camera(&r5()).unwrap();
+        // A very green neutral (beyond Tint −150) and a very warm one.
+        for (t, tint) in [(5000.0, -150.0), (2000.0, 0.0)] {
+            let mut wb = kelvin
+                .multipliers(None, t, tint, 1.0, WhiteLimits::DngSdk)
+                .unwrap();
+            if tint < 0.0 {
+                wb[0] *= 0.8;
+                wb[2] *= 0.8;
+            } else {
+                wb[0] *= 0.7;
+                wb[2] *= 1.6;
+            }
+            let (pt, ptint) = kelvin
+                .setting_in_range(None, wb, WhiteLimits::DngSdk)
+                .unwrap();
+            let (st, stint) = kelvin.setting(None, wb, WhiteLimits::DngSdk).unwrap();
+            let at = |t: f64, tint: f64| {
+                log_error(
+                    kelvin
+                        .multipliers(None, t, tint, 1.0, WhiteLimits::DngSdk)
+                        .unwrap(),
+                    wb,
+                )
+            };
+            let separate = at(
+                st.clamp(TEMPERATURE_RANGE.0, TEMPERATURE_RANGE.1),
+                stint.clamp(TINT_RANGE.0, TINT_RANGE.1),
+            );
+            assert!(at(pt, ptint) <= separate + 1e-9, "{pt} {ptint}");
+            assert!(
+                pt == TEMPERATURE_RANGE.0
+                    || pt == TEMPERATURE_RANGE.1
+                    || ptint == TINT_RANGE.0
+                    || ptint == TINT_RANGE.1,
+                "{pt} {ptint}"
+            );
+        }
+    }
+
+    /// One colour matrix (a single-illuminant camera profile) solves Kelvin
+    /// at every temperature with that matrix, and the inverse round-trips.
+    #[test]
+    fn a_single_matrix_solves_kelvin_and_back() {
+        let m = matrix3(&R5_D65.to_vec()).unwrap();
+        let single = KelvinMatrices::single(m).unwrap();
+        for limits in [WhiteLimits::Unlimited, WhiteLimits::DngSdk] {
+            for (t, tint) in [
+                (2000.0, 0.0),
+                (3200.0, 10.0),
+                (5500.0, -5.0),
+                (9000.0, 20.0),
+            ] {
+                let wb = single.multipliers(None, t, tint, 1.0, limits).unwrap();
+                // The neutral is the white through that one matrix.
+                let (x, y) = xy_from_temperature_tint(t, tint);
+                let white = [x / y, 1.0, (1.0 - x - y) / y];
+                let n = normalize_color_matrix(m);
+                let camera: [f64; 3] =
+                    std::array::from_fn(|r| (0..3).map(|c| n[r][c] * white[c]).sum());
+                assert!(
+                    (f64::from(wb[0]) - camera[1] / camera[0]).abs() < 1e-4
+                        && (f64::from(wb[2]) - camera[1] / camera[2]).abs() < 1e-4,
+                    "{t} {tint}: {wb:?}"
+                );
+                let (back, back_tint) = single.setting(None, wb, limits).unwrap();
+                assert!(
+                    (back - t).abs() / t < 1e-3 && (back_tint - tint).abs() < 0.1,
+                    "{t} K / {tint} came back as {back} / {back_tint}"
+                );
+            }
+        }
+        // The camera's own pair through `KelvinMatrices` is the camera solve.
+        let pair =
+            KelvinMatrices::pair((2850.0, matrix3(&R5_A.to_vec()).unwrap()), (6500.0, m)).unwrap();
+        for (t, tint) in [(2000.0, 30.0), (4000.0, 0.0), (7000.0, -20.0)] {
+            let (a, b) = (
+                pair.multipliers(None, t, tint, 1.0, WhiteLimits::DngSdk)
+                    .unwrap(),
+                white_balance_multipliers(&r5(), None, t, tint, 1.0, WhiteLimits::DngSdk).unwrap(),
+            );
+            assert_eq!(a[..3], b[..3]);
         }
     }
 }

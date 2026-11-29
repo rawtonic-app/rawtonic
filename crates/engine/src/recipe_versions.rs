@@ -225,6 +225,16 @@ impl RenderVersion {
             crate::color_calibration::WhiteLimits::Unlimited
         }
     }
+
+    /// How a white balance set in Kelvin is solved: `white_limits`, and from
+    /// `camera_profile::PROFILE_WHITE_RENDER_VERSION` with the matrices of
+    /// the camera profile that renders the photo.
+    pub fn kelvin_solve(self) -> crate::camera_profile::KelvinSolve {
+        crate::camera_profile::KelvinSolve {
+            limits: self.white_limits(),
+            profile_matrices: self.0 >= crate::camera_profile::PROFILE_WHITE_RENDER_VERSION,
+        }
+    }
 }
 
 /// The tone-slider response from which raised Shadows keep their local

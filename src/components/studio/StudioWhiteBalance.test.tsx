@@ -24,11 +24,39 @@ describe('white balance', () => {
     );
     const temp = await screen.findByLabelText('White balance temperature value (K)');
     expect(invoke).toHaveBeenCalledWith('white_balance_info', {
-      imagePath: '/s/a.NEF'
+      imagePath: '/s/a.NEF',
+      recipe: { renderVersion: null, cameraProfile: null, toneMapper: null }
     });
     expect((temp as HTMLInputElement).value).toBe('6150');
     expect((screen.getByLabelText('White balance tint value') as HTMLInputElement).value).toBe('7');
     expect((screen.getByLabelText('White balance mode') as HTMLSelectElement).value).toBe('asShot');
+  });
+
+  it("reads As Shot in the Kelvin of the recipe's camera profile, and again when it changes", async () => {
+    invoke.mockResolvedValue({ temperature: 6150, tint: 7 });
+    const values = { renderVersion: 24, cameraProfile: 'profiles/Studio.dcp' };
+    const { rerender } = render(
+      <StudioWhiteBalance values={values} imagePath="/s/a.NEF" disabled={false} onAuto={vi.fn()} onChange={vi.fn()} />
+    );
+    await screen.findByLabelText('White balance temperature value (K)');
+    expect(invoke).toHaveBeenCalledWith('white_balance_info', {
+      imagePath: '/s/a.NEF',
+      recipe: { renderVersion: 24, cameraProfile: 'profiles/Studio.dcp', toneMapper: null }
+    });
+    rerender(
+      <StudioWhiteBalance
+        values={{ ...values, cameraProfile: undefined }}
+        imagePath="/s/a.NEF"
+        disabled={false}
+        onAuto={vi.fn()}
+        onChange={vi.fn()}
+      />
+    );
+    await act(async () => {});
+    expect(invoke).toHaveBeenLastCalledWith('white_balance_info', {
+      imagePath: '/s/a.NEF',
+      recipe: { renderVersion: 24, cameraProfile: null, toneMapper: null }
+    });
   });
 
   it('keeps every digit typed into the As Shot temperature field', async () => {

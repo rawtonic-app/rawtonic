@@ -4,14 +4,37 @@ pub use rawtonic_engine::camera_profile::*;
 
 use std::path::Path;
 
+/// The camera profile matrices that solve `recipe`'s Kelvin balance for
+/// the photo at `image_path` (`recipe_kelvin_matrices`), with the
+/// Preferences' tone mapper override the render takes.
+pub(crate) fn kelvin_matrices_for(
+    app_handle: &tauri::AppHandle,
+    image_path: &str,
+    recipe: Option<&KelvinRecipe>,
+) -> Option<rawtonic_rawdecode::color_calibration::KelvinMatrices> {
+    let recipe = recipe?;
+    let library = crate::photo_library::library_of_str(image_path);
+    let tonemapper_override =
+        crate::image_processing::resolve_tonemapper_override_from_handle(app_handle, true);
+    recipe_kelvin_matrices(image_path, recipe, tonemapper_override, library.as_deref())
+}
+
 /// The photo's "As Shot" white balance in Kelvin and tint (`None` for
-/// files without usable calibrations, e.g. JPEGs).
+/// files without usable calibrations, e.g. JPEGs), in the Kelvin of the
+/// open recipe's camera profile when its matrices solve the balance.
 #[tauri::command]
-pub async fn white_balance_info(image_path: String) -> Result<Option<WhiteBalanceInfo>, String> {
+pub async fn white_balance_info(
+    image_path: String,
+    recipe: Option<KelvinRecipe>,
+    app_handle: tauri::AppHandle,
+) -> Result<Option<WhiteBalanceInfo>, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        as_shot_white_balance(&image_path).map(|(temperature, tint)| WhiteBalanceInfo {
-            temperature: temperature.round(),
-            tint: tint.round(),
+        let profile = kelvin_matrices_for(&app_handle, &image_path, recipe.as_ref());
+        as_shot_white_balance_with(&image_path, profile.as_ref()).map(|(temperature, tint)| {
+            WhiteBalanceInfo {
+                temperature: temperature.round(),
+                tint: tint.round(),
+            }
         })
     })
     .await
@@ -19,24 +42,28 @@ pub async fn white_balance_info(image_path: String) -> Result<Option<WhiteBalanc
 }
 
 /// The eyedropper: the Kelvin and tint that render the sampled colour
-/// neutral under the open recipe's `renderVersion` (how it solves Kelvin).
+/// neutral under the open recipe (its `renderVersion` says how it solves
+/// Kelvin, its camera profile with which matrices), within the sliders'
+/// range.
 #[tauri::command]
 pub async fn white_balance_from_sample(
     image_path: String,
     rgb: [f32; 3],
-    render_version: Option<u64>,
+    recipe: Option<KelvinRecipe>,
+    app_handle: tauri::AppHandle,
 ) -> Result<Option<WhiteBalanceInfo>, String> {
     let limits = rawtonic_engine::recipe_versions::RenderVersion::of(
-        &serde_json::json!({ "renderVersion": render_version }),
+        &serde_json::json!({ "renderVersion": recipe.as_ref().and_then(|r| r.render_version) }),
     )
     .white_limits();
     tauri::async_runtime::spawn_blocking(move || {
-        white_balance_for_sample(&image_path, rgb, limits).map(|(temperature, tint)| {
-            WhiteBalanceInfo {
-                temperature: temperature.clamp(2000.0, 50_000.0).round(),
-                tint: tint.clamp(-150.0, 150.0).round(),
-            }
-        })
+        let profile = kelvin_matrices_for(&app_handle, &image_path, recipe.as_ref());
+        eyedropper_white_balance(&image_path, rgb, limits, profile.as_ref()).map(
+            |(temperature, tint)| WhiteBalanceInfo {
+                temperature: temperature.round(),
+                tint: tint.round(),
+            },
+        )
     })
     .await
     .map_err(|e| e.to_string())

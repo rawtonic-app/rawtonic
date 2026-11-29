@@ -1,7 +1,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import { useEffect, useState, type ReactNode } from 'react';
 import type { WhiteBalanceMode } from '../../utils/adjustments';
-import { KELVIN_SCALE, WHITE_BALANCE_PRESETS } from '../../utils/whiteBalance';
+import { KELVIN_SCALE, WHITE_BALANCE_PRESETS, kelvinRecipe } from '../../utils/whiteBalance';
 import { useTranslation } from 'react-i18next';
 import { Invokes } from '../ui/AppProperties';
 import { KELVIN_KEYS } from './sliderFeel';
@@ -11,6 +11,14 @@ export interface WhiteBalanceValues {
   whiteBalance?: WhiteBalanceMode;
   wbTemperature?: number;
   wbTint?: number;
+}
+
+/** The recipe's keys that decide which matrices solve its Kelvin balance
+ * (`kelvinRecipe` in utils/whiteBalance.ts). */
+interface KelvinRecipeValues {
+  renderVersion?: number;
+  cameraProfile?: string;
+  toneMapper?: string;
 }
 
 interface Balance {
@@ -34,7 +42,7 @@ export default function StudioWhiteBalance({
   fallback,
   picker
 }: {
-  values: WhiteBalanceValues;
+  values: WhiteBalanceValues & KelvinRecipeValues;
   imagePath: string | undefined;
   disabled: boolean;
   onChange(patch: WhiteBalanceValues): void;
@@ -47,17 +55,24 @@ export default function StudioWhiteBalance({
 }) {
   const { t } = useTranslation();
   const [asShot, setAsShot] = useState<Balance | null>(null);
+  const { renderVersion, cameraProfile, toneMapper } = values;
   useEffect(() => {
     let current = true;
     setAsShot(null);
     if (!imagePath) return;
-    invoke<Balance | null>(Invokes.WhiteBalanceInfo, { imagePath })
+    // In the Kelvin of the matrices that solve the recipe's balance (a camera
+    // profile's own from renderVersion 24), so the sliders start from the
+    // value that renders As Shot.
+    invoke<Balance | null>(Invokes.WhiteBalanceInfo, {
+      imagePath,
+      recipe: kelvinRecipe({ renderVersion, cameraProfile, toneMapper })
+    })
       .then((info) => current && setAsShot(info ?? null))
       .catch(() => current && setAsShot(null));
     return () => {
       current = false;
     };
-  }, [imagePath]);
+  }, [imagePath, renderVersion, cameraProfile, toneMapper]);
   if (!asShot) return <>{fallback}</>;
 
   const mode = values.whiteBalance ?? 'asShot';

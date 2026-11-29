@@ -2439,8 +2439,27 @@ fn wb_grid(make: &str, model: &str) -> Vec<Vec<Option<[f64; 3]>>> {
     let limits = WhiteLimits::DngSdk;
     let calibrations = rawtonic_rawdecode::camera_matrices::corrected_color_matrix(make, model)
         .unwrap_or_else(|| panic!("{make} {model}: no calibrations"));
-    let shot =
-        white_balance_multipliers(&calibrations, None, 2500.0, 0.0, 1.0, limits).expect("2500 K");
+    let solve = |temperature, tint| {
+        white_balance_multipliers(&calibrations, None, temperature, tint, 1.0, limits)
+    };
+    wb_grid_of(&solve, &|wb, balanced| {
+        let colour = image_color_at(&calibrations, false, BalanceOverride { wb, limits })?;
+        Some(
+            colour
+                .camera_to_srgb
+                .map(|row| (0..3).map(|c| f64::from(row[c]) * balanced[c]).sum::<f64>() as f32),
+        )
+    })
+}
+
+/// The grid of `wb_grid` for any solve (Temp and Tint → multipliers) and
+/// render (multipliers and the white-balanced grey → linear sRGB): a grey
+/// shot under 2500 K light (the solve's neutral there) at scene level 0.18.
+fn wb_grid_of(
+    solve: &dyn Fn(f64, f64) -> Option<[f32; 4]>,
+    render: &dyn Fn([f32; 4], [f64; 3]) -> Option<[f32; 3]>,
+) -> Vec<Vec<Option<[f64; 3]>>> {
+    let shot = solve(2500.0, 0.0).expect("2500 K");
     // The camera's response to a grey under that light.
     let grey = [0, 1, 2].map(|c| 0.18 / f64::from(shot[c]));
     (0..=20)
@@ -2448,26 +2467,102 @@ fn wb_grid(make: &str, model: &str) -> Vec<Vec<Option<[f64; 3]>>> {
             (0..=60)
                 .map(|i| {
                     let (temperature, tint) = (2000.0 + 50.0 * t as f64, -60.0 + 2.0 * i as f64);
-                    let wb = white_balance_multipliers(
-                        &calibrations,
-                        None,
-                        temperature,
-                        tint,
-                        1.0,
-                        limits,
-                    )?;
-                    let colour =
-                        image_color_at(&calibrations, false, BalanceOverride { wb, limits })?;
+                    let wb = solve(temperature, tint)?;
                     let balanced = [0, 1, 2].map(|c| grey[c] * f64::from(wb[c]));
-                    let rgb = colour.camera_to_srgb.map(|row| {
-                        (0..3).map(|c| f64::from(row[c]) * balanced[c]).sum::<f64>() as f32
-                    });
-                    let lab = linear_to_lab(rgb);
+                    let lab = linear_to_lab(render(wb, balanced)?);
                     lab.iter().all(|v| v.is_finite()).then_some(lab)
                 })
                 .collect()
         })
         .collect()
+}
+
+/// WBLK1 r3 (task WBLK2): a camera profile whose one matrix is unlike the
+/// camera's own at low Kelvin (each camera's D65 calibration as a
+/// matrix-only profile; Codex found it on an EOS R5): rendered through the
+/// profile (`camera_profile::rendering`) at the balance a recipe of
+/// `renderVersion` 24 solves with the profile's own matrix. Chart names
+/// "<model> + D65-only profile". The EOS R5's A/D65 matrices are the
+/// decoder's (as in rawdecode's `kelvin_white_balance` test), the Z 6's
+/// `camera_matrices::corrected_color_matrix`.
+const R5_A: [f32; 9] = [
+    1.16, -0.6048, 0.0405, -0.3331, 1.0643, 0.3113, -0.0007, 0.0513, 0.6109,
+];
+const R5_D65: [f32; 9] = [
+    0.9766, -0.2953, -0.1254, -0.4276, 1.2116, 0.2433, -0.0437, 0.1336, 0.5131,
+];
+
+/// The chart name of a D65-only profile chart.
+fn wb_profile_chart(camera: &str) -> String {
+    format!("{camera} + D65-only profile")
+}
+
+fn wb_profile_cameras() -> Vec<(
+    &'static str,
+    std::collections::HashMap<rawler::imgop::xyz::Illuminant, Vec<f32>>,
+)> {
+    use rawler::imgop::xyz::Illuminant;
+    vec![
+        (
+            "Canon EOS R5",
+            std::collections::HashMap::from([
+                (Illuminant::A, R5_A.to_vec()),
+                (Illuminant::D65, R5_D65.to_vec()),
+            ]),
+        ),
+        (
+            "NIKON Z 6",
+            rawtonic_rawdecode::camera_matrices::corrected_color_matrix(
+                "NIKON CORPORATION",
+                "NIKON Z 6",
+            )
+            .expect("Z 6 calibrations"),
+        ),
+    ]
+}
+
+/// The grid of `wb_grid` through a D65-only profile of the camera's own
+/// D65 matrix; `profile_matrices`: the profile's matrix solves the balance
+/// (`renderVersion` 24), else the camera's (23).
+fn wb_profile_grid(
+    calibrations: &std::collections::HashMap<rawler::imgop::xyz::Illuminant, Vec<f32>>,
+    profile_matrices: bool,
+) -> Vec<Vec<Option<[f64; 3]>>> {
+    use rawler::imgop::xyz::Illuminant;
+    use rawtonic_engine::camera_profile::{Profile, kelvin_matrices, rendering};
+    use rawtonic_rawdecode::color_calibration::{WhiteLimits, white_balance_multipliers};
+    use rawtonic_rawdecode::raw_processing::{BalanceOverride, image_color_at};
+    let limits = WhiteLimits::DngSdk;
+    let d65 = &calibrations[&Illuminant::D65];
+    let profile = Profile {
+        illuminants: (21, 0),
+        color_matrix: [
+            Some(std::array::from_fn(|r| {
+                std::array::from_fn(|c| f64::from(d65[r * 3 + c]))
+            })),
+            None,
+        ],
+        ..Default::default()
+    };
+    let own = kelvin_matrices(&profile).expect("profile matrices");
+    let solve = |temperature, tint| {
+        if profile_matrices {
+            own.multipliers(None, temperature, tint, 1.0, limits)
+        } else {
+            white_balance_multipliers(calibrations, None, temperature, tint, 1.0, limits)
+        }
+    };
+    wb_grid_of(&solve, &|wb, balanced| {
+        let colour = image_color_at(calibrations, false, BalanceOverride { wb, limits })?;
+        let to_profile = rendering(&profile, &colour, limits).ok()?.matrix;
+        let decoded = colour
+            .camera_to_srgb
+            .map(|row| (0..3).map(|c| f64::from(row[c]) * balanced[c]).sum::<f64>());
+        Some(
+            to_profile
+                .map(|row| (0..3).map(|c| f64::from(row[c]) * decoded[c]).sum::<f64>() as f32),
+        )
+    })
 }
 
 /// One cell per grid point and step: `wb_fallback` (1 where the point has
@@ -2537,12 +2632,103 @@ fn wb_cells(grid: &[Vec<Option<[f64; 3]>>]) -> Vec<Cell> {
     out
 }
 
+/// Prints, for each D65-only profile chart, the gate's failing cells by
+/// metric (count, worst) with the balance solved by the camera's matrices
+/// (`renderVersion` 23) and by the profile's own (24), and the grey's worst
+/// distance from neutral (a*, b* at the 2500 K point's own balance is 0 by
+/// construction, so the cast is read off each grid point's rendered
+/// neutral: the white the solve balances, rendered). WBLK2 evidence.
+#[test]
+#[ignore = "tool: WBLK2 before/after of the profile charts"]
+fn print_profile_wb_grid_before_after() {
+    use rawtonic_engine::camera_profile::{Profile, kelvin_matrices, rendering};
+    use rawtonic_rawdecode::color_calibration::{WhiteLimits, white_balance_multipliers};
+    use rawtonic_rawdecode::raw_processing::{BalanceOverride, image_color_at};
+    for (name, calibrations) in wb_profile_cameras() {
+        for profile_matrices in [false, true] {
+            let cells = wb_cells(&wb_profile_grid(&calibrations, profile_matrices));
+            let mut line = format!(
+                "{name} + D65-only profile, {} matrices:",
+                if profile_matrices {
+                    "profile"
+                } else {
+                    "camera"
+                }
+            );
+            for (metric, limit) in WB_LIMITS {
+                let failing: Vec<f64> = cells
+                    .iter()
+                    .filter(|c| c.metric == metric && c.value > limit)
+                    .map(|c| c.value)
+                    .collect();
+                let worst = failing.iter().copied().fold(0.0, f64::max);
+                line += &format!(" {metric} {} (worst {worst:.2})", failing.len());
+            }
+            // The solved neutral rendered: how far from grey (max |a*|, |b*|).
+            let d65 = &calibrations[&rawler::imgop::xyz::Illuminant::D65];
+            let profile = Profile {
+                illuminants: (21, 0),
+                color_matrix: [
+                    Some(std::array::from_fn(|r| {
+                        std::array::from_fn(|c| f64::from(d65[r * 3 + c]))
+                    })),
+                    None,
+                ],
+                ..Default::default()
+            };
+            let own = kelvin_matrices(&profile).unwrap();
+            let limits = WhiteLimits::DngSdk;
+            let (mut cast, mut dropped) = (0.0f64, 0);
+            for t in (2000..=3000).step_by(50) {
+                for tint in (-60..=150).step_by(2) {
+                    let (t, tint) = (f64::from(t), f64::from(tint));
+                    let wb = if profile_matrices {
+                        own.multipliers(None, t, tint, 1.0, limits)
+                    } else {
+                        white_balance_multipliers(&calibrations, None, t, tint, 1.0, limits)
+                    };
+                    let Some(wb) = wb else {
+                        dropped += 1;
+                        continue;
+                    };
+                    let Some(colour) =
+                        image_color_at(&calibrations, false, BalanceOverride { wb, limits })
+                    else {
+                        dropped += 1;
+                        continue;
+                    };
+                    let Ok(r) = rendering(&profile, &colour, limits) else {
+                        dropped += 1;
+                        continue;
+                    };
+                    let white = r.matrix.map(|row| 0.18 * row.iter().sum::<f32>());
+                    let lab = linear_to_lab(white);
+                    cast = cast.max(lab[1].abs()).max(lab[2].abs());
+                }
+            }
+            println!(
+                "{line}; neutral 2000–3000 K × Tint −60…+150: worst |a*|,|b*| {cast:.2}, profile dropped at {dropped} points"
+            );
+        }
+    }
+}
+
 #[test]
 fn custom_white_balance_is_smooth_at_low_kelvin() {
     let mut failures = Vec::new();
     let mut known_seen = 0;
-    for (make, model) in WB_CAMERAS {
-        for cell in wb_cells(&wb_grid(make, model)) {
+    let charts = WB_CAMERAS
+        .iter()
+        .map(|(make, model)| (model.to_string(), wb_grid(make, model)))
+        .chain(
+            wb_profile_cameras()
+                .into_iter()
+                .map(|(name, calibrations)| {
+                    (wb_profile_chart(name), wb_profile_grid(&calibrations, true))
+                }),
+        );
+    for (model, grid) in charts {
+        for cell in wb_cells(&grid) {
             let limit = WB_LIMITS.iter().find(|(m, _)| *m == cell.metric).unwrap().1;
             let known = known_wb_failures()
                 .iter()
@@ -2775,9 +2961,13 @@ fn known_failures_name_rows_that_fail() {
             e.place
         );
     }
+    let profile_charts: Vec<String> = wb_profile_cameras()
+        .into_iter()
+        .map(|(name, _)| wb_profile_chart(name))
+        .collect();
     for e in known_wb_failures() {
         assert!(
-            WB_CAMERAS.iter().any(|(_, m)| *m == e.chart),
+            WB_CAMERAS.iter().any(|(_, m)| *m == e.chart) || profile_charts.contains(&e.chart),
             "no camera {}",
             e.chart
         );

@@ -21,7 +21,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 
-use crate::color_calibration::WhiteLimits;
+use crate::color_calibration::{KelvinMatrices, WhiteLimits};
 use crate::color_calibration::{Matrix3, invert};
 use crate::dng_color::apply as transform;
 use crate::dng_color::{D50, bradford_with, diagonal, multiply, normalize_forward_matrix};
@@ -717,12 +717,25 @@ pub fn image_colour_details(image_path: &str) -> Option<(crate::raw_processing::
 
 /// Camera Raw's "As Shot" temperature (K) and tint of a photo.
 pub fn as_shot_white_balance(image_path: &str) -> Option<(f64, f64)> {
+    as_shot_white_balance_with(image_path, None)
+}
+
+/// `as_shot_white_balance` in the Kelvin of `profile`'s matrices when they
+/// solve the recipe's balance (`recipe_kelvin_matrices`), so the sliders
+/// start from the value that renders As Shot.
+pub fn as_shot_white_balance_with(
+    image_path: &str,
+    profile: Option<&KelvinMatrices>,
+) -> Option<(f64, f64)> {
     let image = image_colour(image_path, None)?;
-    crate::color_calibration::white_balance_temperature(
-        &image.calibrations,
-        image.unit_calibration.as_ref(),
-        image.wb,
-    )
+    match profile {
+        Some(matrices) => matrices.setting(None, image.wb, WhiteLimits::Unlimited),
+        None => crate::color_calibration::white_balance_temperature(
+            &image.calibrations,
+            image.unit_calibration.as_ref(),
+            image.wb,
+        ),
+    }
 }
 
 /// The photo's colour at a chosen temperature and tint: the decode's
@@ -733,21 +746,27 @@ struct Balanced {
     matrix: Matrix3,
 }
 
+/// `profile`: the camera profile's own matrices when they solve the
+/// balance (`KelvinSolve::profile_matrices`), else the camera's.
 fn balanced(
     image_path: &str,
     temperature: f64,
     tint: f64,
     limits: WhiteLimits,
+    profile: Option<&KelvinMatrices>,
 ) -> Option<Balanced> {
     let shot = image_colour(image_path, None)?;
-    let wb = crate::color_calibration::white_balance_multipliers(
-        &shot.calibrations,
-        shot.unit_calibration.as_ref(),
-        temperature,
-        tint,
-        shot.wb[1],
-        limits,
-    )?;
+    let wb = match profile {
+        Some(matrices) => matrices.multipliers(None, temperature, tint, shot.wb[1], limits)?,
+        None => crate::color_calibration::white_balance_multipliers(
+            &shot.calibrations,
+            shot.unit_calibration.as_ref(),
+            temperature,
+            tint,
+            shot.wb[1],
+            limits,
+        )?,
+    };
     let new = image_colour(image_path, Some(BalanceOverride { wb, limits }))?;
     let f64m = |m: [[f32; 3]; 3]| -> Matrix3 {
         std::array::from_fn(|r| std::array::from_fn(|c| m[r][c] as f64))
@@ -774,10 +793,13 @@ fn balanced(
     })
 }
 
+/// The prepared profile for `key`, cached. `image`: the decode's colour the
+/// profile renders from, given the parsed profile (its matrices may solve
+/// the balance); `None` leaves the photo without the profile, uncached.
 fn prepare(
     profile_path: &Path,
     image_path: &str,
-    image: &crate::raw_processing::ImageColor,
+    image: impl FnOnce(&Profile) -> Option<crate::raw_processing::ImageColor>,
     limits: WhiteLimits,
     key: &str,
 ) -> Option<Prepared> {
@@ -788,12 +810,19 @@ fn prepare(
     {
         return found.clone();
     }
-    let result = (|| {
-        let profile = parse(&std::fs::read(profile_path).map_err(|e| e.to_string())?)?;
-        let rendering = rendering(&profile, image, limits)?;
-        let entries = table_entries(&rendering);
-        Ok::<_, String>(Arc::new((rendering, entries)))
-    })();
+    let profile = std::fs::read(profile_path)
+        .map_err(|e| e.to_string())
+        .and_then(|bytes| parse(&bytes));
+    let result = match profile {
+        Ok(profile) => {
+            let image = image(&profile)?;
+            rendering(&profile, &image, limits).map(|rendering| {
+                let entries = table_entries(&rendering);
+                Arc::new((rendering, entries))
+            })
+        }
+        Err(error) => Err(error),
+    };
     let prepared = match result {
         Ok(prepared) => Some(prepared),
         Err(error) => {
@@ -814,23 +843,107 @@ fn prepare(
 /// The render version from which a white balance set in Kelvin is solved
 /// with the limits of `WhiteLimits::DngSdk` (`renderVersion` 23, WBLK1).
 pub const LIMITED_WHITE_RENDER_VERSION: u64 = 23;
+/// The render version from which a camera profile's own colour matrices
+/// solve a Kelvin balance it renders (`renderVersion` 24, WBLK2).
+pub const PROFILE_WHITE_RENDER_VERSION: u64 = 24;
 
-/// `GlobalAdjustments::white_balance[3]` for `limits`: 1 for the limited
-/// solve, 0 for the solve of older recipes.
-pub fn white_limits_flag(limits: WhiteLimits) -> f32 {
-    match limits {
-        WhiteLimits::Unlimited => 0.0,
-        WhiteLimits::DngSdk => 1.0,
+/// How a recipe turns its Temp and Tint into white-balance multipliers
+/// (`recipe_versions::RenderVersion::kelvin_solve`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct KelvinSolve {
+    pub limits: WhiteLimits,
+    /// A camera profile that renders the photo solves the balance with its
+    /// own colour matrices, as the DNG SDK does (`dng_color_spec` is built
+    /// from the profile). Before, the camera's matrices solved it and the
+    /// profile re-derived the white through its own matrix: with a matrix
+    /// unlike the camera's (an EOS R5 with a D65-only profile at 2000 K,
+    /// Tint above about +18) that white reached a zero cone response, and
+    /// greys either dropped the profile or turned yellow (WBLK1 r3).
+    pub profile_matrices: bool,
+}
+
+/// `GlobalAdjustments::white_balance[3]` for `solve`: 0 for the solve of
+/// recipes before `renderVersion` 23, 1 for the limited solve, 2 for the
+/// limited solve with a camera profile's own matrices.
+pub fn kelvin_solve_flag(solve: KelvinSolve) -> f32 {
+    match (solve.limits, solve.profile_matrices) {
+        (WhiteLimits::Unlimited, _) => 0.0,
+        (WhiteLimits::DngSdk, false) => 1.0,
+        (WhiteLimits::DngSdk, true) => 2.0,
     }
 }
 
-/// The limits `white_limits_flag` stored.
-fn white_limits_of(flag: f32) -> WhiteLimits {
-    if flag > 0.5 {
-        WhiteLimits::DngSdk
-    } else {
-        WhiteLimits::Unlimited
+/// The solve `kelvin_solve_flag` stored.
+fn kelvin_solve_of(flag: f32) -> KelvinSolve {
+    KelvinSolve {
+        limits: if flag > 0.5 {
+            WhiteLimits::DngSdk
+        } else {
+            WhiteLimits::Unlimited
+        },
+        profile_matrices: flag > 1.5,
     }
+}
+
+/// A camera profile's colour matrices as `KelvinMatrices`: both with their
+/// illuminants' temperatures, else the one `rendering` uses.
+pub fn kelvin_matrices(profile: &Profile) -> Option<KelvinMatrices> {
+    let temperatures = (
+        illuminant_temperature(profile.illuminants.0),
+        illuminant_temperature(profile.illuminants.1),
+    );
+    match (profile.color_matrix, temperatures) {
+        ([Some(m1), Some(m2)], (Some(t1), Some(t2))) if (t1 - t2).abs() >= 1.0 => {
+            KelvinMatrices::pair((t1, m1), (t2, m2))
+        }
+        ([Some(m), _], _) | ([None, Some(m)], _) => KelvinMatrices::single(m),
+        ([None, None], _) => None,
+    }
+}
+
+/// What of a recipe decides which matrices solve its Kelvin balance (the
+/// eyedropper, As Shot readout and Auto ask with the open recipe's).
+#[derive(serde::Deserialize, Debug, Clone, Default, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct KelvinRecipe {
+    pub render_version: Option<u64>,
+    pub camera_profile: Option<String>,
+    pub tone_mapper: Option<String>,
+}
+
+/// The camera profile matrices that solve the Kelvin balance of `recipe`
+/// for the photo at `image_path` (of the library folder `library`): those
+/// of its camera profile when the profile renders the photo (a RAW on the
+/// Camera Raw base look with the Standard tone mapper, as `apply` takes
+/// it) and the recipe's version solves with them; `None` for the camera's.
+/// `tonemapper_override`: the Preferences' tone mapper for every photo
+/// (`image_processing::tonemapper_mode_of`), which the render takes instead
+/// of the recipe's.
+pub fn recipe_kelvin_matrices(
+    image_path: &str,
+    recipe: &KelvinRecipe,
+    tonemapper_override: Option<u32>,
+    library: Option<&Path>,
+) -> Option<KelvinMatrices> {
+    let version = crate::recipe_versions::RenderVersion::of(
+        &serde_json::json!({ "renderVersion": recipe.render_version }),
+    );
+    let standard = crate::image_processing::tonemapper_mode_of("standard");
+    let tone_mapper = tonemapper_override.unwrap_or_else(|| {
+        crate::image_processing::tonemapper_mode_of(
+            recipe.tone_mapper.as_deref().unwrap_or("standard"),
+        )
+    });
+    let image_path = rawtonic_metadata::photo_ref::source_of(image_path);
+    if !version.kelvin_solve().profile_matrices
+        || tone_mapper != standard
+        || !crate::baseline_exposure::base_look(image_path).camera_raw
+    {
+        return None;
+    }
+    let name = recipe.camera_profile.as_deref().filter(|n| !n.is_empty())?;
+    let profile = parse(&std::fs::read(resolve(name, library)?).ok()?).ok()?;
+    kelvin_matrices(&profile)
 }
 
 /// Base look flags (`profile_curve[15].w`) for a profile with its own curve
@@ -848,7 +961,8 @@ pub fn apply(global: &mut GlobalAdjustments, image_path: &str, library: Option<&
         global.white_balance[1] as f64,
         global.white_balance[2] as f64,
     ));
-    let limits = white_limits_of(global.white_balance[3]);
+    let solve = kelvin_solve_of(global.white_balance[3]);
+    let limits = solve.limits;
     global.white_balance = [0.0; 4];
     if global.tonemapper_mode != crate::baseline_exposure::CAMERA_RAW_MODE
         || global.is_raw_image == 0
@@ -856,7 +970,6 @@ pub fn apply(global: &mut GlobalAdjustments, image_path: &str, library: Option<&
     {
         return;
     }
-    let balanced = custom_wb.and_then(|(t, tint)| balanced(image_path, t, tint, limits));
     let profile_path = (key != 0)
         .then(|| {
             names()
@@ -869,7 +982,8 @@ pub fn apply(global: &mut GlobalAdjustments, image_path: &str, library: Option<&
         .and_then(|name| resolve(&name, library));
     let Some(profile_path) = profile_path else {
         // Kelvin white balance without a profile: the camera's own matrices.
-        if let Some(b) = balanced {
+        if let Some(b) = custom_wb.and_then(|(t, tint)| balanced(image_path, t, tint, limits, None))
+        {
             let m: [[f32; 3]; 3] =
                 std::array::from_fn(|r| std::array::from_fn(|c| b.matrix[r][c] as f32));
             global.camera_profile_matrix = crate::image_processing::gpu_mat3_from_rows(m);
@@ -877,12 +991,18 @@ pub fn apply(global: &mut GlobalAdjustments, image_path: &str, library: Option<&
         }
         return;
     };
-    let image = match &balanced {
-        Some(b) => b.image.clone(),
-        None => match image_colour(image_path, None) {
-            Some(image) => image,
-            None => return,
-        },
+    let image = |profile: &Profile| {
+        let matrices = if solve.profile_matrices {
+            Some(kelvin_matrices(profile)?)
+        } else {
+            None
+        };
+        match custom_wb
+            .and_then(|(t, tint)| balanced(image_path, t, tint, limits, matrices.as_ref()))
+        {
+            Some(b) => Some(b.image),
+            None => image_colour(image_path, None),
+        }
     };
     let cache_key = format!(
         "{}\u{1}{image_path}\u{1}{:?}",
@@ -891,11 +1011,11 @@ pub fn apply(global: &mut GlobalAdjustments, image_path: &str, library: Option<&
             (
                 (t * 10.0).round() as i64,
                 (tint * 10.0).round() as i64,
-                limits,
+                solve,
             )
         })
     );
-    let Some(prepared) = prepare(&profile_path, image_path, &image, limits, &cache_key) else {
+    let Some(prepared) = prepare(&profile_path, image_path, image, limits, &cache_key) else {
         return;
     };
     let (rendering, entries) = (&prepared.0, &prepared.1);
@@ -1068,13 +1188,58 @@ pub struct WhiteBalanceInfo {
 /// Temperature and tint that make a sampled colour of the decoded image
 /// (linear, at the camera's balance) neutral when the balance is solved
 /// with `limits` (the recipe's `RenderVersion::white_limits`; the
-/// eyedropper). `WhiteLimits::Unlimited` gives the light's own temperature
+/// eyedropper) and `profile`'s matrices (`recipe_kelvin_matrices`; `None`:
+/// the camera's). `WhiteLimits::Unlimited` gives the light's own temperature
 /// and tint (Auto, series matching), the same within the limits.
 pub fn white_balance_for_sample(
     image_path: &str,
     rgb: [f32; 3],
     limits: WhiteLimits,
+    profile: Option<&KelvinMatrices>,
 ) -> Option<(f64, f64)> {
+    let (image, wb) = sample_multipliers(image_path, rgb)?;
+    match profile {
+        Some(matrices) => matrices.setting(None, wb, limits),
+        None => crate::color_calibration::white_balance_setting(
+            &image.calibrations,
+            image.unit_calibration.as_ref(),
+            wb,
+            limits,
+        ),
+    }
+}
+
+/// The eyedropper: `white_balance_for_sample` within the sliders' range,
+/// Temp and Tint limited together so the picked colour stays as neutral as
+/// the range allows (`KelvinMatrices::setting_in_range`).
+pub fn eyedropper_white_balance(
+    image_path: &str,
+    rgb: [f32; 3],
+    limits: WhiteLimits,
+    profile: Option<&KelvinMatrices>,
+) -> Option<(f64, f64)> {
+    let (image, wb) = sample_multipliers(image_path, rgb)?;
+    let camera;
+    let matrices = match profile {
+        Some(matrices) => matrices,
+        None => {
+            camera = KelvinMatrices::camera(&image.calibrations)?;
+            &camera
+        }
+    };
+    let calibration = profile
+        .is_none()
+        .then_some(image.unit_calibration.as_ref())
+        .flatten();
+    matrices.setting_in_range(calibration, wb, limits)
+}
+
+/// The photo's colour and the multipliers that balance a sampled colour of
+/// its decode (linear, at the camera's balance).
+fn sample_multipliers(
+    image_path: &str,
+    rgb: [f32; 3],
+) -> Option<(crate::raw_processing::ImageColor, [f32; 4])> {
     let image = image_colour(image_path, None)?;
     let m: Matrix3 =
         std::array::from_fn(|r| std::array::from_fn(|c| image.camera_to_srgb[r][c] as f64));
@@ -1090,12 +1255,7 @@ pub fn white_balance_for_sample(
         (raw[1] / raw[2]) as f32,
         f32::NAN,
     ];
-    crate::color_calibration::white_balance_setting(
-        &image.calibrations,
-        image.unit_calibration.as_ref(),
-        wb,
-        limits,
-    )
+    Some((image, wb))
 }
 
 #[cfg(test)]
@@ -1145,7 +1305,7 @@ mod tests {
                 });
                 println!(
                     "  eyedropper on it: {:?}",
-                    white_balance_for_sample(path, rgb, WhiteLimits::DngSdk)
+                    eyedropper_white_balance(path, rgb, WhiteLimits::DngSdk, None)
                 );
             }
         }
@@ -1472,6 +1632,131 @@ mod tests {
             }
             previous = Some(matrix);
         }
+    }
+
+    /// The same foreign single-matrix profile, its Kelvin balance solved
+    /// with its own matrix (`renderVersion` 24, WBLK2): the profile's white
+    /// is the white the limited solve reaches, so a grey stays neutral at
+    /// every Tint to the slider's end and the render moves smoothly. Solved
+    /// with the camera's matrices (`renderVersion` 23) it turned yellow
+    /// (blue ≈ 0.3 of green at +30, WBLK1 r3).
+    #[test]
+    fn a_foreign_single_matrix_profile_solves_kelvin_with_its_own_matrix() {
+        use rawler::imgop::xyz::Illuminant;
+        let a: [f32; 9] = [
+            1.16, -0.6048, 0.0405, -0.3331, 1.0643, 0.3113, -0.0007, 0.0513, 0.6109,
+        ];
+        let d65: [f32; 9] = [
+            0.9766, -0.2953, -0.1254, -0.4276, 1.2116, 0.2433, -0.0437, 0.1336, 0.5131,
+        ];
+        let calibrations =
+            HashMap::from([(Illuminant::A, a.to_vec()), (Illuminant::D65, d65.to_vec())]);
+        let daylight: Matrix3 =
+            std::array::from_fn(|r| std::array::from_fn(|c| d65[r * 3 + c] as f64));
+        let profile = Profile {
+            illuminants: (21, 0),
+            color_matrix: [Some(daylight), None],
+            ..Default::default()
+        };
+        let own = kelvin_matrices(&profile).unwrap();
+        let (mut image, _) = srgb_camera();
+        // How far a grey is from neutral: the rendered white's largest
+        // channel ratio away from 1.
+        let cast = |m: &[[f32; 3]; 3]| {
+            m.iter()
+                .map(|row| (row.iter().sum::<f32>() - 1.0).abs())
+                .fold(0.0, f32::max)
+        };
+        let mut camera_worst = 0.0f32;
+        let mut previous: Option<[[f32; 3]; 3]> = None;
+        for tint in -60..=150 {
+            let tint = tint as f64;
+            image.wb = own
+                .multipliers(None, 2000.0, tint, 1.0, WhiteLimits::DngSdk)
+                .unwrap();
+            let matrix = rendering(&profile, &image, WhiteLimits::DngSdk)
+                .unwrap_or_else(|e| panic!("Tint {tint}: {e}"))
+                .matrix;
+            assert!(cast(&matrix) < 1e-3, "Tint {tint}: {matrix:?}");
+            if let Some(previous) = previous {
+                let step = (0..3)
+                    .flat_map(|r| (0..3).map(move |c| (r, c)))
+                    .map(|(r, c)| (matrix[r][c] - previous[r][c]).abs())
+                    .fold(0.0, f32::max);
+                assert!(step < 0.2, "Tint {tint}: {previous:?} → {matrix:?}");
+            }
+            previous = Some(matrix);
+            // Before: the camera's matrices solve it, the profile re-derives
+            // the white through its own.
+            image.wb = crate::color_calibration::white_balance_multipliers(
+                &calibrations,
+                None,
+                2000.0,
+                tint,
+                1.0,
+                WhiteLimits::DngSdk,
+            )
+            .unwrap();
+            if let Ok(r) = rendering(&profile, &image, WhiteLimits::DngSdk) {
+                camera_worst = camera_worst.max(cast(&r.matrix));
+            }
+        }
+        // The camera's solve leaves the grey far from neutral there.
+        assert!(camera_worst > 0.3, "{camera_worst}");
+    }
+
+    /// A profile's matrices for the Kelvin solve: both with their
+    /// illuminants, else the first (as `rendering` blends them).
+    #[test]
+    fn a_profiles_kelvin_matrices_follow_its_illuminants() {
+        let m1: Matrix3 = [[1.0, 0.1, 0.0], [0.0, 1.0, 0.1], [0.1, 0.0, 1.0]];
+        let m2: Matrix3 = [[0.9, 0.0, 0.1], [0.1, 0.9, 0.0], [0.0, 0.1, 0.9]];
+        let profile = |illuminants, second| Profile {
+            illuminants,
+            color_matrix: [Some(m1), second],
+            ..Default::default()
+        };
+        let pair = kelvin_matrices(&profile((17, 21), Some(m2))).unwrap();
+        let first = KelvinMatrices::single(m1).unwrap();
+        assert_eq!(
+            pair,
+            KelvinMatrices::pair((2856.0, m1), (6504.0, m2)).unwrap()
+        );
+        assert_eq!(kelvin_matrices(&profile((21, 0), None)).unwrap(), first);
+        // Unknown or equal illuminants: the first matrix alone.
+        assert_eq!(
+            kelvin_matrices(&profile((21, 21), Some(m2))).unwrap(),
+            first
+        );
+        assert_eq!(
+            kelvin_matrices(&profile((0, 255), Some(m2))).unwrap(),
+            first
+        );
+    }
+
+    #[test]
+    fn kelvin_solve_flags_round_trip() {
+        for solve in [
+            KelvinSolve::default(),
+            KelvinSolve {
+                limits: WhiteLimits::DngSdk,
+                profile_matrices: false,
+            },
+            KelvinSolve {
+                limits: WhiteLimits::DngSdk,
+                profile_matrices: true,
+            },
+        ] {
+            assert_eq!(kelvin_solve_of(kelvin_solve_flag(solve)), solve);
+        }
+        // `renderVersion` 23 kept the camera's matrices, 24 takes the profile's.
+        let solve = |v: u64| {
+            crate::recipe_versions::RenderVersion::of(&serde_json::json!({ "renderVersion": v }))
+                .kelvin_solve()
+        };
+        assert!(!solve(23).profile_matrices && solve(23).limits == WhiteLimits::DngSdk);
+        assert!(solve(24).profile_matrices);
+        assert_eq!(solve(22), KelvinSolve::default());
     }
 
     #[test]

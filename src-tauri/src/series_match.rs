@@ -182,6 +182,7 @@ fn measure_image(
             &path,
             rgb,
             rawtonic_rawdecode::color_calibration::WhiteLimits::Unlimited,
+            None,
         )
         .map(|(temperature, tint)| WhiteBalance { temperature, tint })
     };
