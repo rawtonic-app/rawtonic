@@ -3,7 +3,7 @@
 // src/uiShots/) with automatic layout checks. docs/DEVELOPMENT.md "UI shots".
 //
 //   npm run ui:shots -- [--out DIR] [--only ID,ID] [--lang en,de] [--size 1440x900,1013x607]
-//                       [--update-baseline] [--no-gate] [--jobs N] [--selftest]
+//                       [--update-baseline] [--no-gate] [--jobs N|auto] [--throttle N] [--selftest]
 //
 // Exit 1 when a check fails that is not in scripts/ui-shots/baseline.json (known defects, each
 // with a note) or a state could not be reached or crashed; --no-gate fails only for the latter
@@ -28,7 +28,15 @@ const out = path.resolve(opt('out', path.join(os.tmpdir(), `rawtonic-ui-shots-${
 const only = opt('only', '')?.split(',').filter(Boolean);
 const langs = opt('lang', 'en,de').split(',');
 const sizes = opt('size', '1440x900,1013x607').split(',').map((s) => s.split('x').map(Number));
-const jobs = Number(opt('jobs', '4'));
+// --jobs N, or "auto" (default): as many pages as there are free cores (cores minus the load of the
+// last minute), at least 1 and at most 4. A page of this app wants about one core while it boots;
+// more pages than free cores only make every one of them slower (UISH2: 4 jobs on a 12-thread host
+// at load 15-38 timed out 6-10 states).
+const jobsOpt = opt('jobs', 'auto');
+const jobs = jobsOpt === 'auto' ? Math.max(1, Math.min(4, Math.floor(os.cpus().length - os.loadavg()[0]))) : Number(jobsOpt);
+// --throttle N: the page's CPU runs N times slower (Chrome DevTools). Reproduces a loaded host for
+// tests of the waiting logic; not used by the gate.
+const throttle = Number(opt('throttle', '1'));
 const baselinePath = path.join(here, 'baseline.json');
 const baseline = fs.existsSync(baselinePath) ? JSON.parse(fs.readFileSync(baselinePath, 'utf8')) : {};
 
@@ -87,15 +95,54 @@ for (const s of states) {
   for (const lang of langs) for (const [w, h] of sizes) todo.push({ ...s, lang, w, h });
 }
 
+// A state's readiness is waited for by progress, not by a fixed time: the limit is `idle` ms
+// without any sign of life of the page (a finished request, a mocked backend call, a change in the
+// size of the DOM), so a slow, busy host that still moves forward is never cut off, and a page that
+// hangs still fails after `idle`. A state that shows an error boundary, or whose boot reported an
+// error, fails at once. `hard` caps the whole wait.
+async function waitReady(page, idle = 20000, hard = 240000) {
+  let requests = 0;
+  page.on('requestfinished', () => requests++);
+  const start = Date.now();
+  let last = '';
+  let lastChange = start;
+  for (;;) {
+    const s = await page.evaluate(() => ({
+      ready: Boolean(window.__uiShots?.ready),
+      crashed: document.querySelector('.error-boundary')?.textContent ?? null,
+      sign: `${window.__uiShots?.calls?.length ?? -1}/${document.getElementsByTagName('*').length}`
+    }));
+    if (s.ready) return;
+    if (s.crashed) throw new Error(`the app crashed in this state: ${s.crashed.slice(0, 160)}`);
+    const sign = `${s.sign}/${requests}`;
+    const now = Date.now();
+    if (sign !== last) {
+      last = sign;
+      lastChange = now;
+    }
+    if (now - lastChange > idle || now - start > hard) {
+      const e = new Error(`TimeoutError: the page showed no progress for ${Math.round((now - lastChange) / 1000)} s`);
+      e.name = 'TimeoutError';
+      throw e;
+    }
+    await page.waitForTimeout(250);
+  }
+}
+
+async function throttled(context, page) {
+  if (throttle > 1) await (await context.newCDPSession(page)).send('Emulation.setCPUThrottlingRate', { rate: throttle });
+}
+
 async function shoot(item) {
   const name = `${item.id}.${item.lang}.${item.w}x${item.h}`;
   const context = await browser.newContext({ viewport: { width: item.w, height: item.h }, deviceScaleFactor: 1 });
   const page = await context.newPage();
+  await throttled(context, page);
   const result = { ...item, name, issues: [], error: null, consoleErrors: [] };
   page.on('pageerror', (e) => result.consoleErrors.push(String(e).slice(0, 200)));
   try {
     await page.goto(`${base}ui-shots.html?state=${encodeURIComponent(item.id)}&lang=${item.lang}`);
-    await page.waitForFunction(() => window.__uiShots?.ready, null, { timeout: 20000 });
+    await waitReady(page);
     await page.waitForTimeout(250);
     result.error = await page.evaluate(() => window.__uiShots.error);
     // An error boundary on screen: the state crashed the app (usually a mock answer it lacks).
@@ -130,17 +177,19 @@ const queue = [...todo];
 // the app (the Develop tabs) then take longer than a shot may wait when several pages ask at once
 // on a busy machine. One state of each group is therefore loaded first, one after the other, and
 // waited for until the app says it is ready (`__uiShots.ready`); the shots after that meet warm
-// modules and keep their own 20 s limit. A state that does not come up here is left to its shot.
+// modules and wait by progress (`waitReady`). A state that does not come up here is left to its shot.
 for (const group of new Set(todo.map((item) => item.group))) {
   const item = todo.find((candidate) => candidate.group === group);
-  const page = await browser.newPage({ viewport: { width: item.w, height: item.h } });
+  const context = await browser.newContext({ viewport: { width: item.w, height: item.h } });
+  const page = await context.newPage();
+  await throttled(context, page);
   try {
     await page.goto(`${base}ui-shots.html?state=${encodeURIComponent(item.id)}&lang=${item.lang}`);
-    await page.waitForFunction(() => window.__uiShots?.ready, null, { timeout: 240000 });
+    await waitReady(page, 60000);
   } catch {
     // reported by the shot of that state
   }
-  await page.close();
+  await context.close();
 }
 
 await Promise.all(
@@ -149,9 +198,9 @@ await Promise.all(
   })
 );
 // A state that only ran out of time while several pages shared a busy machine gets one more try,
-// alone and with the same 20 s limit; a state that is really broken fails again.
+// alone; a state that is really broken fails again.
 for (const item of todo) {
-  const at = results.findIndex((r) => r.id === item.id && r.lang === item.lang && r.w === item.w && r.h === item.h && r.error?.startsWith('TimeoutError'));
+  const at = results.findIndex((r) => r.id === item.id && r.lang === item.lang && r.w === item.w && r.h === item.h && /^TimeoutError|timed out waiting for/.test(r.error ?? ''));
   if (at < 0) continue;
   results.splice(at, 1);
   await shoot(item);

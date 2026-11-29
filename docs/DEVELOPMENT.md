@@ -177,13 +177,15 @@ Other outcomes: `ship: opened PR #N (…); not merged (--no-merge)`, `ship: dry 
 The dialog and panel states listed in `src/uiShots/states.ts` are rendered to a PNG and checked by machine before a merge (task UISH1: clipped texts, a toolbar wrapping, half-English messages had reached main and were found only by testers). The real React app runs in headless Chromium (Playwright) on the Vite dev server with a mocked Tauri backend (`src/uiShots/`): `mockIpc.ts` answers every command from a table (a command without an answer returns `null` and is listed in `window.__uiShots.unmocked`), `defaultHandlers.ts` and `mockData.ts` give an open 48-photo session or catalog, `states.ts` lists the states and how a person reaches each one (a click, an app command of the menu bar, else the store the control sets). The native display under the Develop canvas is not part of a shot; WebKit (macOS, Linux) and WebView2 (Windows) differ from Chromium in text metrics and form controls, so a shot shows layout, not pixel-exact typography.
 
 ```sh
-npm run ui:shots -- [--out DIR] [--only ID,GROUP] [--lang en,de] [--size 1440x900,1013x607] [--jobs 4]
+npm run ui:shots -- [--out DIR] [--only ID,GROUP] [--lang en,de] [--size 1440x900,1013x607] [--jobs N|auto]
 npm run ui:shots -- --selftest          # a page with one defect of each kind: the checks must find all
 npm run ui:shots -- --update-baseline   # record the open findings (see below)
 npx playwright-core install chromium-headless-shell   # once, when no Chromium is installed
 ```
 
 Output (default a new `$TMPDIR/rawtonic-ui-shots-<time>`; `--out` must name a folder that does not exist or is empty): `<state>.<lang>.<W>x<H>.png`, `index.html` (a gallery with each shot's findings: open it and look at every picture), `result.json`. Default sizes are 1440×900 and the narrowest supported window, 1013×607 CSS px; languages en and de. A full run (about 75 states × 4) takes 9–10 minutes; `check.sh` runs the self-test and the narrow size in both languages and needs the browser (a missing one fails the step). CI (Linux) runs the self-test and every state in English with `--no-gate`: a state that crashes or cannot be reached fails there, the layout findings are gated by `check.sh` only (the baseline is made on macOS, whose fonts differ).
+
+`--jobs auto` (default) runs as many pages at once as there are free cores (cores minus the one-minute load, 1–4). A state is waited for by progress, not by a fixed time: it fails after 20 s without a sign of life of the page (finished request, mocked backend call, DOM growth) or at once when an error boundary shows; a state that only timed out gets one more try alone. `--throttle N` slows the page's CPU N times (for testing the waiting logic).
 
 Not covered: dialogs that start from a native file or folder picker (Open, Import from Lightroom, Synchronize Folder), the Develop canvas and its overlays (native display), tool popovers and menus other than the session menu and the photo context menu, Tether with a camera, and the states of long-running jobs (export, import, preview build).
 

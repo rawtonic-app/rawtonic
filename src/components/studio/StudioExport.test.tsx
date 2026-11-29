@@ -12,6 +12,11 @@ import { useSettingsStore } from '../../store/useSettingsStore';
 import { DEFAULT_RECIPE_DRAFT, presetFromDraft } from '../../utils/exportRecipes';
 import type { AppSettings } from '../ui/AppProperties';
 
+// Every test here mounts a big part of the app (jsdom + React): 1-6 s at host load 100 on a fast
+// laptop, several times that on a slow loaded host, where the default 5 s limit failed ship runs
+// without a defect (UISH2). The limit of this file only; most tests need far less, a hang still fails.
+vi.setConfig({ testTimeout: 30_000 });
+
 vi.mock('@tauri-apps/api/core', () => ({
   // The session's Output folder (G38) is where the session keeps it.
   invoke: vi.fn((command: string, args?: { directory?: string }) =>
