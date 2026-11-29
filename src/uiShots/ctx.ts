@@ -12,12 +12,30 @@ import { handlers } from './mockIpc';
 
 export const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-export async function waitFor<T>(find: () => T | null | undefined | false, what: string, timeout = 4000): Promise<T> {
-  const end = Date.now() + timeout;
+/**
+ * Polls `find` until it answers. `timeout` is the time without progress (a changed DOM size or a
+ * new mocked backend call), not a fixed total: a busy host that still moves the page forward is
+ * not cut off, a stuck page fails after `timeout`; `hard` caps the whole wait.
+ */
+export async function waitFor<T>(
+  find: () => T | null | undefined | false,
+  what: string,
+  timeout = 4000,
+  hard = 60000
+): Promise<T> {
+  const start = Date.now();
+  let last = '';
+  let lastChange = start;
   for (;;) {
     const found = find();
     if (found) return found;
-    if (Date.now() > end) throw new Error(`UI shots: timed out waiting for ${what}`);
+    const now = Date.now();
+    const sign = `${document.getElementsByTagName('*').length}/${(window as { __uiShots?: { calls?: unknown[] } }).__uiShots?.calls?.length ?? 0}`;
+    if (sign !== last) {
+      last = sign;
+      lastChange = now;
+    }
+    if (now - lastChange > timeout || now - start > hard) throw new Error(`UI shots: timed out waiting for ${what}`);
     await wait(40);
   }
 }

@@ -400,17 +400,20 @@ mod tests {
         let mut raw = json!({});
         apply_default(&mut raw, std::path::Path::new("/offline/never-opened.NEF"));
         for (key, value) in new_edit.as_object().unwrap() {
-            if key.ends_with("Version")
-                && key != "cameraCaVersion"
-                && key != "cameraGeometryVersion"
-            {
+            if key.ends_with("Version") {
                 assert_eq!(raw.get(key), Some(value), "{key}");
             }
         }
         let mut other = json!({});
         apply_default(&mut other, std::path::Path::new("/offline/scan.png"));
         assert_eq!(other["toneVersion"], new_edit["toneVersion"]);
-        for key in ["aiDenoiseVersion", "fringeVersion", "autoCaVersion"] {
+        for key in [
+            "aiDenoiseVersion",
+            "fringeVersion",
+            "autoCaVersion",
+            "cameraCaVersion",
+            "cameraGeometryVersion",
+        ] {
             assert!(other.get(key).is_none(), "{key}");
         }
     }
