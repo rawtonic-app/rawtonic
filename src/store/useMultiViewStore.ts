@@ -35,6 +35,12 @@ interface MultiViewState {
   /** Native presentation failed (Linux uses browser cells instead). */
   unavailable: boolean;
   recipeRevision: number;
+  /** Edit all selected sent new live changes to the backend (Linux): the
+   * browser cells ask for their frames again. */
+  liveRevision: number;
+  /** The display changed (a new GPU device or monitor transform): every
+   * cell is developed anew, also an unchanged one. */
+  displayRevision: number;
   /** The pinned reference photograph (Capture One's compare variant,
    * ⇧Return): shown first with an orange frame, not part of the selection,
    * kept while the primary steps through the rest; ⌘Return clears it. */
@@ -61,6 +67,10 @@ interface MultiViewState {
   /** Recipes of shown photographs were written (Edit all selected): their
    * cells are developed again without waiting for new thumbnails. */
   recipesSaved(): void;
+  /** Edit all selected's live changes reached the backend (Linux cells). */
+  liveSent(): void;
+  /** The display changed: every cell is developed anew. */
+  displayChanged(): void;
   setReference(reference: string | null): void;
   setZoomLock(zoomLock: boolean): void;
   setCellZoom(path: string, zoom: SharedZoom | null): void;
@@ -78,6 +88,8 @@ export const useMultiViewStore = create<MultiViewState>((set, get) => ({
   editAll: false,
   unavailable: false,
   recipeRevision: 0,
+  liveRevision: 0,
+  displayRevision: 0,
   reference: null,
   zoomLock: stored(ZOOM_LOCK_KEY),
   cellZooms: {},
@@ -93,6 +105,8 @@ export const useMultiViewStore = create<MultiViewState>((set, get) => ({
   setEditAll: (editAll) => set({ editAll }),
   setUnavailable: (unavailable) => set({ unavailable }),
   recipesSaved: () => set((state) => ({ recipeRevision: state.recipeRevision + 1 })),
+  liveSent: () => set((state) => ({ liveRevision: state.liveRevision + 1 })),
+  displayChanged: () => set((state) => ({ displayRevision: state.displayRevision + 1 })),
   setReference: (reference) => set({ reference }),
   setZoomLock: (zoomLock) => {
     remember(ZOOM_LOCK_KEY, zoomLock);

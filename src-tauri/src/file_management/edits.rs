@@ -333,6 +333,27 @@ pub(crate) fn refresh_thumbnails(app_handle: AppHandle, paths: Vec<String>) {
     regenerate_thumbnails(app_handle, paths);
 }
 
+/// The pool that regenerates thumbnails after recipe writes
+/// ([`regenerate_thumbnails`]), not the global one: each of its renders
+/// waits for the GPU processor. On the global pool a few quick writes (Edit
+/// all selected, 4 edits of 3 photographs) took every worker while the
+/// Develop view's render, holding the processor, waited for a global worker
+/// in its own parallel step (`clipped_sides`): the app stopped rendering and
+/// writing (notes: benchmark-results/eda1-2026-11-29). None when it cannot be
+/// built: the thumbnails are made one after another.
+fn regeneration_pool() -> Option<&'static rayon::ThreadPool> {
+    static POOL: std::sync::OnceLock<Option<rayon::ThreadPool>> = std::sync::OnceLock::new();
+    POOL.get_or_init(|| {
+        rayon::ThreadPoolBuilder::new()
+            .thread_name(|i| format!("thumbnail-regen-{i}"))
+            .stack_size(rawtonic_runtime::RENDER_STACK_SIZE)
+            .build()
+            .inspect_err(|e| log::warn!("Thumbnail regeneration pool unavailable: {e}"))
+            .ok()
+    })
+    .as_ref()
+}
+
 /// Regenerates the thumbnails of `paths` in the background, after their
 /// recipes were written (the thumbnail queue already counts them).
 fn regenerate_thumbnails(app_handle: AppHandle, paths: Vec<String>) {
@@ -361,7 +382,7 @@ fn regenerate_thumbnails(app_handle: AppHandle, paths: Vec<String>) {
         )
         .ok();
 
-        paths.par_iter().for_each(|path_str| {
+        let regenerate = |path_str: &String| {
             let result = generate_single_thumbnail_and_cache(
                 path_str,
                 &thumb_cache_dir,
@@ -384,7 +405,11 @@ fn regenerate_thumbnails(app_handle: AppHandle, paths: Vec<String>) {
             }
 
             increment_thumbnail_progress(&app_handle.state::<ThumbnailState>(), &app_handle);
-        });
+        };
+        match regeneration_pool() {
+            Some(pool) => pool.install(|| paths.par_iter().for_each(regenerate)),
+            None => paths.iter().for_each(regenerate),
+        }
     });
 }
 
@@ -4970,6 +4995,37 @@ mod tests {
             first,
             later[later.len() / 2],
         );
+    }
+
+    /// Regenerating thumbnails wait for the GPU processor; while every
+    /// one of them waits, a render holding the processor (the Develop
+    /// view's, from a thread of its own) still gets the global pool for its
+    /// parallel steps.
+    #[test]
+    fn regenerating_thumbnails_leave_the_global_pool_free() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::time::{Duration, Instant};
+        let pool = regeneration_pool().expect("regeneration pool");
+        let held = Arc::new(AtomicBool::new(true));
+        // More waiting renders than either pool has workers.
+        for _ in 0..(pool.current_num_threads() + rayon::current_num_threads()) {
+            let held = held.clone();
+            pool.spawn(move || {
+                let started = Instant::now();
+                while held.load(Ordering::SeqCst) && started.elapsed() < Duration::from_secs(10) {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+            });
+        }
+        let (done, finished) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let sum: u64 = (0..1024u64).into_par_iter().sum();
+            let _ = done.send(sum);
+        });
+        let sum = finished.recv_timeout(Duration::from_secs(5));
+        held.store(false, Ordering::SeqCst);
+        assert_eq!(sum, Ok(523_776));
     }
 
     /// Batch edits take the sidecar turn per photo inside their `par_iter`

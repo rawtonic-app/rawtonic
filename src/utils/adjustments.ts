@@ -1805,7 +1805,7 @@ export const SHARPEN_VERSION = 9;
 export const LUMA_NOISE_VERSION = 3;
 
 /** The render pipeline fixes new edits start with (`renderVersion`). */
-export const RENDER_VERSION = 25;
+export const RENDER_VERSION = 26;
 
 /** The frame new edits develop (`sourceFrameVersion`,
  * crates/rawdecode/src/source_frame.rs `VERSION`). */
@@ -1893,6 +1893,15 @@ export const BORDER_BLACK_RENDER_VERSION = 11;
  * backend decides (`image_loader::decode_variant`). */
 export const borderBlack = (adjustments: Pick<Partial<Adjustments>, 'renderVersion'>): boolean =>
   (adjustments.renderVersion ?? 1) >= BORDER_BLACK_RENDER_VERSION;
+
+/** The render version from which RAW shadows keep their means over 13 × 13
+ * blocks (crates/engine/src/image_loader.rs `WIDE_BLACK_RENDER_VERSION`). */
+export const WIDE_BLACK_RENDER_VERSION = 26;
+
+/** Whether a recipe's RAW is developed with those wide shadow means, as the
+ * backend decides (`image_loader::decode_variant`). */
+export const wideBlack = (adjustments: Pick<Partial<Adjustments>, 'renderVersion'>): boolean =>
+  (adjustments.renderVersion ?? 1) >= WIDE_BLACK_RENDER_VERSION;
 
 /** The render version from which clipped colours inside larger partly
  * clipped areas are rebuilt from colour ratios (crates/engine/src/image_loader.rs

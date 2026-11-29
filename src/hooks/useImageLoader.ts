@@ -446,6 +446,7 @@ export function useImageLoader(cachedEditStateRef: React.RefObject<ImageCacheEnt
             defectsMedian: loadImageResult.defects_median ?? undefined,
             unbiasedBlack: loadImageResult.unbiased_black ?? undefined,
             borderBlack: loadImageResult.border_black ?? undefined,
+            wideBlack: loadImageResult.wide_black ?? undefined,
             highlightRatios: loadImageResult.highlight_ratios ?? undefined,
             cameraPlaneWarp: loadImageResult.camera_plane_warp ?? undefined,
             // Offline: the preview proxy is all there is (no decode follows).

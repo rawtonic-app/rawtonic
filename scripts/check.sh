@@ -126,7 +126,8 @@ artefact_gate() {
   # The full grid, whatever a diagnostic run left in the shell.
   env -u ARTEFACT_GATE_ROWS -u ARTEFACT_GATE_OUT -u ARTEFACT_GATE_DUMP \
     cargo test --workspace --locked --lib -- --ignored --exact \
-    gpu_processing::preview_tests::slider_response::artefact_gate::artefact_gate
+    gpu_processing::preview_tests::slider_response::artefact_gate::artefact_gate \
+    gpu_processing::preview_tests::slider_response::artefact_gate::lifted_high_iso_blacks_stay_neutral
 }
 
 run "legal: notices shipped with the app" legal
