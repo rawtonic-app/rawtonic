@@ -118,7 +118,9 @@ export const STATES: UiState[] = [
     await selectPhotos(3);
     await sessionMenu('session.catalogExport.menu');
   }),
-  state('Session', 'catalog-import', () => sessionMenu('session.catalogImport.menu'), { library: { mode: 'catalog', photos: 48 } }),
+  state('Session', 'catalog-import', () => sessionMenu('session.catalogImport.menu'), {
+    library: { mode: 'catalog', photos: 48 }
+  }),
   state('Session', 'library-transfer', () => sessionMenu('session.transfer.transfer')),
   state('Session', 'library-backup', () => sessionMenu('session.transfer.backup')),
   state('Session', 'library-restore', () => sessionMenu('session.transfer.restore')),
