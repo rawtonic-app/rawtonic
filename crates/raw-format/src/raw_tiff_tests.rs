@@ -57,7 +57,22 @@ fn overriding_a_raw_suffix_requires_positive_full_image_evidence() {
     let mos = striped(image(400, 300, 1, 1, 16, 99), 8, 400 * 300 * 2, 300);
     let srf = striped(image(400, 300, 2, 3, 14, 1), 8, 400 * 300 * 2, 300);
     let short_rgb = striped(image(400, 300, 2, 3, 8, 1), 8, 400 * 300 * 2, 300);
-    for raw in [mos, srf, short_rgb] {
+    // Leaf's own marker routes MOS whatever its compression.
+    let leaf = |compression| {
+        striped(
+            image(400, 300, 1, 1, 16, compression),
+            8,
+            400 * 300 * 2,
+            300,
+        )
+        .with(0x8606, Value::Longs(vec![0]))
+    };
+    // A damaged directory claiming billions of samples per pixel is not
+    // iterated (bounded memory) and proves nothing.
+    let mut huge = striped(image(400, 300, 2, 3, 8, 1), 8, 400 * 300 * 3, 300);
+    huge.entries.retain(|(tag, _)| *tag != 277);
+    let huge = huge.with(277, Value::Longs(vec![4_000_000_000]));
+    for raw in [mos, srf, short_rgb, leaf(1), leaf(7), huge] {
         assert_eq!(
             raster_evidence_inner(&Tiff::pages(vec![raw]).build()),
             RasterEvidence::Unknown

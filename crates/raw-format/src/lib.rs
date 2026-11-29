@@ -110,6 +110,7 @@ fn raster_evidence_reader<R: std::io::Read + std::io::Seek>(reader: &mut R) -> R
         Tag::SonyLength,
         Tag::SonyKey,
         Tag::KodakIFD,
+        Tag::LeafMetadata,
     ];
     if raw_tags.into_iter().any(|tag| !with_tag(tag).is_empty())
         || with_tag(Tag::PhotometricInt).iter().any(|ifd| {
@@ -169,7 +170,8 @@ const RASTER_COMPRESSIONS: [u32; 11] = [1, 5, 6, 7, 8, 32773, 32946, 34712, 5000
 /// data at least the bytes its size and depths need. Camera raw data
 /// behind an ordinary-looking directory fails it: Leaf MOS (compression
 /// 99), Sony SRF (14-bit "RGB" whose strip holds 2 bytes per photosite).
-/// Directories without these tags are not judged by them.
+/// Directories without these tags are not judged by them; sizes are
+/// checked with bounded memory and overflow-checked arithmetic.
 fn raster_readable(image: &rawler::formats::tiff::IFD) -> bool {
     use TiffCommonTag as Tag;
     let compression = image
@@ -178,45 +180,51 @@ fn raster_readable(image: &rawler::formats::tiff::IFD) -> bool {
     if !RASTER_COMPRESSIONS.contains(&compression) {
         return false;
     }
-    let bits: Vec<u64> = image
+    let Some(bits) = image
         .get_entry(Tag::BitsPerSample)
-        .map_or_else(Vec::new, |entry| {
-            (0..entry.value.count())
-                .map(|i| entry.value.force_u64(i))
-                .collect()
-        });
-    if bits.iter().any(|b| ![1, 2, 4, 8, 16, 32, 64].contains(b)) {
+        .map(|entry| &entry.value)
+    else {
+        return true;
+    };
+    let depth = |i: usize| bits.force_u64(i.min(bits.count().saturating_sub(1)));
+    if bits.count() == 0 || (0..bits.count()).any(|i| ![1, 2, 4, 8, 16, 32, 64].contains(&depth(i)))
+    {
         return false;
     }
-    if compression != 1 || bits.is_empty() {
+    if compression != 1 {
         return true;
     }
     let number = |tag: Tag| image.get_entry(tag).map(|entry| entry.value.force_u64(0));
     let (Some(width), Some(height)) = (number(Tag::ImageWidth), number(Tag::ImageLength)) else {
         return true;
     };
+    // Picture TIFFs hold a few colours and extra samples; a directory
+    // claiming more is not taken as one (and is not iterated).
     let samples = number(Tag::SamplesPerPixel).unwrap_or(1).max(1);
-    // One depth written for all samples is allowed.
-    let depths: Vec<u64> = (0..samples)
-        .map(|s| bits.get(s as usize).copied().unwrap_or(bits[0]))
-        .collect();
-    let row = |b: u64| (width * b).div_ceil(8);
+    if samples > 64 {
+        return false;
+    }
+    // One depth written for all samples is allowed (`depth` repeats the last).
+    let row = |b: u64| width.checked_mul(b).map(|v| v.div_ceil(8));
     let planar = image
         .get_entry(rawler::tags::ExifTag::PlanarConfiguration)
         .map(|entry| entry.value.force_u32(0));
     let needed = if planar == Some(2) {
-        depths.iter().map(|&b| row(b)).sum::<u64>() * height
+        (0..samples as usize).try_fold(0u64, |sum, s| sum.checked_add(row(depth(s))?))
     } else {
-        row(depths.iter().sum()) * height
+        row((0..samples as usize).map(depth).sum())
+    }
+    .and_then(|per_row| per_row.checked_mul(height));
+    let Some(needed) = needed else {
+        return false;
     };
     let counts = image
         .get_entry(Tag::StripByteCounts)
         .or_else(|| image.get_entry(Tag::TileByteCounts));
     counts.is_none_or(|entry| {
         (0..entry.value.count())
-            .map(|i| entry.value.force_u64(i))
-            .sum::<u64>()
-            >= needed
+            .try_fold(0u64, |sum, i| sum.checked_add(entry.value.force_u64(i)))
+            .is_none_or(|total| total >= needed)
     })
 }
 
