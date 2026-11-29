@@ -778,3 +778,10 @@ writes DNG only for merges), and the RAF orientation turn for S2Pro/GX680
 - `src/decoders/mrw.rs` (XTSH2): borrow the source bytes for Minolta's
   header and white-balance metadata so a dummy sensor probe can use the
   lazy mapping without copying or reading the complete file.
+
+- `src/decoders/mos.rs` (DECOV1): Leaf MOS orientation from the Leaf
+  metadata packet `ImgProf_rotation_angle` (90 → 6, 180 → 3, 270 → 8, as
+  LibRaw), used when the TIFF has no Orientation tag. An Aptus 22 shot turned
+  a quarter developed on its side against its own preview. Decoder fix
+  without a recipe version key (coordinator decision 2026-11-29, PV4 rule):
+  existing MOS edits turn upright too.

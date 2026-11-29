@@ -72,7 +72,14 @@ impl<'a> Decoder for MosDecoder<'a> {
   }
 
   fn raw_metadata(&self, _file: &RawSource, _params: &RawDecodeParams) -> Result<RawMetadata> {
-    let exif = Exif::new(self.tiff.root_ifd())?;
+    let mut exif = Exif::new(self.tiff.root_ifd())?;
+    // Rawtonic patch (DECOV1): Leaf backs record how the sensor sat in the
+    // Leaf metadata, not in a TIFF Orientation tag; without it a back
+    // turned a quarter developed on its side (Aptus 22 against its own
+    // preview).
+    if exif.orientation.is_none() {
+      exif.orientation = self.leaf_orientation();
+    }
     let mdata = RawMetadata::new(&self.camera, exif);
     Ok(mdata)
   }
@@ -104,6 +111,14 @@ impl<'a> MosDecoder<'a> {
       pos += 1;
     }
     Ok([f32::NAN, f32::NAN, f32::NAN, f32::NAN])
+  }
+
+  /// The EXIF orientation of `ImgProf_rotation_angle` (degrees clockwise
+  /// the image is turned for viewing) in the Leaf metadata, as LibRaw maps
+  /// it: 90 → 6, 180 → 3, 270 → 8.
+  fn leaf_orientation(&self) -> Option<u16> {
+    let meta = self.tiff.get_entry(TiffCommonTag::LeafMetadata)?.get_data();
+    leaf_rotation_orientation(leaf_value(meta, b"ImgProf_rotation_angle")?)
   }
 
   fn xmp_tag(tiff: &GenericTiffReader, tag: &str) -> Result<String> {
@@ -138,5 +153,67 @@ impl<'a> MosDecoder<'a> {
     } else {
       Ok(ljpegout)
     }
+  }
+}
+
+/// The text value of the Leaf metadata packet `name` ("PKTS", version,
+/// 40-byte name, big-endian size, value; LibRaw's parse_mos), up to its NUL.
+fn leaf_value<'m>(meta: &'m [u8], name: &[u8]) -> Option<&'m str> {
+  let mut pos = 0;
+  while let Some(found) = meta.get(pos..)?.windows(4).position(|w| w == b"PKTS") {
+    let start = pos + found;
+    let packet_name = meta.get(start + 8..start + 48)?;
+    let size = u32::from_be_bytes(meta.get(start + 48..start + 52)?.try_into().ok()?) as usize;
+    if packet_name.split(|&b| b == 0).next() == Some(name) {
+      let value = meta.get(start + 52..(start + 52).checked_add(size)?)?;
+      let value = value.split(|&b| b == 0).next()?;
+      return std::str::from_utf8(value).ok();
+    }
+    pos = start + 4;
+  }
+  None
+}
+
+fn leaf_rotation_orientation(angle: &str) -> Option<u16> {
+  match angle.trim().parse::<i32>().ok()?.rem_euclid(360) {
+    0 => Some(1),
+    90 => Some(6),
+    180 => Some(3),
+    270 => Some(8),
+    _ => None,
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::{leaf_rotation_orientation, leaf_value};
+
+  fn packet(name: &str, value: &str) -> Vec<u8> {
+    let mut p = b"PKTS".to_vec();
+    p.extend_from_slice(&1u32.to_be_bytes());
+    let mut n = name.as_bytes().to_vec();
+    n.resize(40, 0);
+    p.extend_from_slice(&n);
+    let mut v = value.as_bytes().to_vec();
+    v.push(0);
+    p.extend_from_slice(&(v.len() as u32).to_be_bytes());
+    p.extend_from_slice(&v);
+    p
+  }
+
+  #[test]
+  fn leaf_rotation_angle_gives_the_orientation() {
+    let mut meta = packet("CaptProf_raw_data_rotation", "0");
+    meta.extend(packet("ImgProf_rotation_angle", "90"));
+    meta.extend(packet("SelObj_orientation", "0"));
+    assert_eq!(leaf_value(&meta, b"ImgProf_rotation_angle"), Some("90"));
+    assert_eq!(leaf_value(&meta, b"ImgProf_rotation"), None);
+    let orientation = |angle| leaf_rotation_orientation(angle);
+    assert_eq!(
+      ["0", "90", "180", "270", "-90", "45", "x"].map(orientation),
+      [Some(1), Some(6), Some(3), Some(8), Some(8), None, None]
+    );
+    // A truncated packet is no value, not a panic.
+    assert_eq!(leaf_value(&meta[..meta.len() - 3], b"SelObj_orientation"), None);
   }
 }
