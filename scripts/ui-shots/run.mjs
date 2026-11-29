@@ -30,8 +30,8 @@ const langs = opt('lang', 'en,de').split(',');
 const sizes = opt('size', '1440x900,1013x607').split(',').map((s) => s.split('x').map(Number));
 // --jobs N, or "auto" (default): a heuristic, not a measured optimum: as many pages as there are
 // free cores (cores minus the load of the last minute), at least 1 and at most 4. Observed (UISH2):
-// 4 pages on a 12-thread host at load 15-38 timed out 6-10 states; the waiting below, not the
-// count, is what keeps a slow page from failing.
+// 4 pages on a 12-thread host at load 15-38 timed out 6-10 states. How much the count and
+// how much the waiting below each contribute is not measured.
 const jobsOpt = opt('jobs', 'auto');
 const jobs = jobsOpt === 'auto' ? Math.max(1, Math.min(4, Math.floor(os.cpus().length - os.loadavg()[0]))) : Number(jobsOpt);
 // --throttle N: the page's CPU runs N times slower (Chrome DevTools). Reproduces a loaded host for
@@ -105,6 +105,7 @@ async function waitReady(page, idle = 20000, hard = 240000) {
   page.on('requestfinished', () => requests++);
   const start = Date.now();
   let last = '';
+  let page_sign = '';
   let lastChange = start;
   for (;;) {
     // Playwright puts no limit on evaluate(): a page whose renderer hangs would block the poll
@@ -115,11 +116,13 @@ async function waitReady(page, idle = 20000, hard = 240000) {
         crashed: document.querySelector('.error-boundary')?.textContent ?? null,
         sign: `${window.__uiShots?.calls?.length ?? -1}/${document.getElementsByTagName('*').length}`
       })),
-      new Promise((resolve) => setTimeout(() => resolve({ ready: false, crashed: null, sign: 'no answer' }), 5000))
+      new Promise((resolve) => setTimeout(() => resolve(null), 5000))
     ]);
-    if (s.ready) return;
-    if (s.crashed) throw new Error(`the app crashed in this state: ${s.crashed.slice(0, 160)}`);
-    const sign = `${s.sign}/${requests}`;
+    if (s?.ready) return;
+    if (s?.crashed) throw new Error(`the app crashed in this state: ${s.crashed.slice(0, 160)}`);
+    // No answer: the page signature stays as it was (no progress), requests count on their own.
+    if (s) page_sign = s.sign;
+    const sign = `${page_sign}/${requests}`;
     const now = Date.now();
     if (sign !== last) {
       last = sign;
