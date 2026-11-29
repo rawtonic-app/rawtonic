@@ -72,7 +72,14 @@ impl<'a> Decoder for MosDecoder<'a> {
   }
 
   fn raw_metadata(&self, _file: &RawSource, _params: &RawDecodeParams) -> Result<RawMetadata> {
-    let exif = Exif::new(self.tiff.root_ifd())?;
+    let mut exif = Exif::new(self.tiff.root_ifd())?;
+    // Rawtonic patch (DECOV1): Leaf backs record how the sensor sat in the
+    // Leaf metadata, not in a TIFF Orientation tag; without it a back
+    // turned a quarter developed on its side (Aptus 22 against its own
+    // preview).
+    if exif.orientation.is_none() {
+      exif.orientation = self.leaf_orientation();
+    }
     let mdata = RawMetadata::new(&self.camera, exif);
     Ok(mdata)
   }
@@ -104,6 +111,15 @@ impl<'a> MosDecoder<'a> {
       pos += 1;
     }
     Ok([f32::NAN, f32::NAN, f32::NAN, f32::NAN])
+  }
+
+  /// The EXIF orientation of the Leaf metadata's turn for viewing:
+  /// `ImgProf_rotation_angle` less the turn the raw data were already stored
+  /// with (`CaptProf_raw_data_rotation`), as LibRaw's `parse_mos` nets them,
+  /// mapped 90 → 6, 180 → 3, 270 → 8.
+  fn leaf_orientation(&self) -> Option<u16> {
+    let meta = self.tiff.get_entry(TiffCommonTag::LeafMetadata)?.get_data();
+    leaf_net_orientation(leaf_value(meta, b"ImgProf_rotation_angle")?, leaf_value(meta, b"CaptProf_raw_data_rotation"))
   }
 
   fn xmp_tag(tiff: &GenericTiffReader, tag: &str) -> Result<String> {
@@ -138,5 +154,87 @@ impl<'a> MosDecoder<'a> {
     } else {
       Ok(ljpegout)
     }
+  }
+}
+
+/// The text value of the Leaf metadata packet `name` ("PKTS", version,
+/// 40-byte name, big-endian size, value; LibRaw's parse_mos), up to its NUL.
+fn leaf_value<'m>(meta: &'m [u8], name: &[u8]) -> Option<&'m str> {
+  let mut pos = 0;
+  while let Some(found) = meta.get(pos..)?.windows(4).position(|w| w == b"PKTS") {
+    let start = pos + found;
+    let packet_name = meta.get(start + 8..start + 48)?;
+    let size = u32::from_be_bytes(meta.get(start + 48..start + 52)?.try_into().ok()?) as usize;
+    if packet_name.split(|&b| b == 0).next() == Some(name) {
+      let value = meta.get(start + 52..(start + 52).checked_add(size)?)?;
+      let value = value.split(|&b| b == 0).next()?;
+      return std::str::from_utf8(value).ok();
+    }
+    pos = start + 4;
+  }
+  None
+}
+
+/// The orientation of a view turn `angle` less the stored turn `raw` (both
+/// degrees; a missing or unreadable stored turn counts as 0).
+fn leaf_net_orientation(angle: &str, raw: Option<&str>) -> Option<u16> {
+  // i64: a damaged value at the ends of i32 cannot overflow the difference.
+  let angle = angle.trim().parse::<i32>().ok()? as i64;
+  let raw = raw.and_then(|r| r.trim().parse::<i32>().ok()).unwrap_or(0) as i64;
+  leaf_rotation_orientation(angle - raw)
+}
+
+fn leaf_rotation_orientation(degrees: i64) -> Option<u16> {
+  match degrees.rem_euclid(360) {
+    0 => Some(1),
+    90 => Some(6),
+    180 => Some(3),
+    270 => Some(8),
+    _ => None,
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::{leaf_net_orientation, leaf_value};
+
+  fn packet(name: &str, value: &str) -> Vec<u8> {
+    let mut p = b"PKTS".to_vec();
+    p.extend_from_slice(&1u32.to_be_bytes());
+    let mut n = name.as_bytes().to_vec();
+    n.resize(40, 0);
+    p.extend_from_slice(&n);
+    let mut v = value.as_bytes().to_vec();
+    v.push(0);
+    p.extend_from_slice(&(v.len() as u32).to_be_bytes());
+    p.extend_from_slice(&v);
+    p
+  }
+
+  #[test]
+  fn leaf_rotation_angle_gives_the_orientation() {
+    let mut meta = packet("CaptProf_raw_data_rotation", "0");
+    meta.extend(packet("ImgProf_rotation_angle", "90"));
+    meta.extend(packet("SelObj_orientation", "0"));
+    assert_eq!(leaf_value(&meta, b"ImgProf_rotation_angle"), Some("90"));
+    assert_eq!(leaf_value(&meta, b"ImgProf_rotation"), None);
+    let orientation = |angle| leaf_net_orientation(angle, Some("0"));
+    assert_eq!(
+      ["0", "90", "180", "270", "-90", "45", "x"].map(orientation),
+      [Some(1), Some(6), Some(3), Some(8), Some(8), None, None]
+    );
+    // Raw data already stored turned: only the rest of the turn is left
+    // (both 90 → upright as stored; 270 view on 90 stored → 180).
+    assert_eq!(leaf_net_orientation("90", Some("90")), Some(1));
+    assert_eq!(leaf_net_orientation("270", Some("90")), Some(3));
+    assert_eq!(leaf_net_orientation("0", Some("90")), Some(8));
+    assert_eq!(leaf_net_orientation("90", None), Some(6));
+    assert_eq!(leaf_net_orientation("90", Some("x")), Some(6));
+    // Damaged extreme values: no overflow, a quarter-turn multiple or nothing.
+    assert_eq!(leaf_net_orientation("-2147483648", Some("2147483647")), None);
+    assert_eq!(leaf_net_orientation("2147483647", Some("-2147483648")), None);
+    assert_eq!(leaf_net_orientation("2147483520", Some("-2147483610")), Some(6));
+    // A truncated packet is no value, not a panic.
+    assert_eq!(leaf_value(&meta[..meta.len() - 3], b"SelObj_orientation"), None);
   }
 }
