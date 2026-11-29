@@ -2723,13 +2723,22 @@ const EDGE_V25_OWN: f32 = 0.05;
 const EDGE_V25_FLAT: vec2<f32> = vec2<f32>(0.15, 0.35);
 const EDGE_V25_SLOPE_AT: f32 = 2.0;
 
+// Log2 luminance as the tone stage reads it (negative channels floored), so
+// the side level and the levels it replaces measure a colour beyond sRGB
+// alike: with the signed luminance a saturated purple beside a bright
+// neutral read darker in the side level than in the tone stage, and raised
+// Blacks brightened a strip of it (review r1).
+fn edge_v25_log(c: vec3<f32>) -> f32 {
+    return log2(max(get_luma(max(c, vec3<f32>(0.0))), 0.0001));
+}
+
 // The side level at `coords` (photo pixel; `tile` the same pixel in the
 // blur textures): x the share of the blurs' level kept (1 away from strong
 // edges), y the side level's log2 luminance (input space). The outer ring stays within 60 px, inside the 128 px the
 // tiles extend beyond their tile (gpu_processing.rs TILE_OVERLAP).
 fn edge_v25_side(coords: vec2<i32>, tile: vec2<i32>, scale: f32) -> vec2<f32> {
     let dims = vec2<i32>(input_dims()) - vec2<i32>(1);
-    let own = blur_log_luma(load_input(clamp(coords, vec2<i32>(0), dims)).rgb);
+    let own = edge_v25_log(load_input(clamp(coords, vec2<i32>(0), dims)).rgb);
     let tdims = vec2<i32>(textureDimensions(tonal_blur_texture)) - vec2<i32>(1);
     let a = max(1, i32(round(EDGE_V25_SLOPE_AT * scale)));
     let t0 = blur_log_luma(textureLoad(tonal_blur_texture, clamp(tile, vec2<i32>(0), tdims), 0).rgb);
@@ -2755,7 +2764,7 @@ fn edge_v25_side(coords: vec2<i32>, tile: vec2<i32>, scale: f32) -> vec2<f32> {
             vec2<i32>(dd, 0), vec2<i32>(-dd, 0), vec2<i32>(0, dd), vec2<i32>(0, -dd),
             vec2<i32>(dg, dg), vec2<i32>(-dg, dg), vec2<i32>(dg, -dg), vec2<i32>(-dg, -dg));
         for (var k = 0u; k < 8u; k = k + 1u) {
-            let g = blur_log_luma(load_input(clamp(coords + offsets[k], vec2<i32>(0), dims)).rgb);
+            let g = edge_v25_log(load_input(clamp(coords + offsets[k], vec2<i32>(0), dims)).rgb);
             let d = g - own;
             let w = (1.0 - smoothstep(step.x, step.y, abs(d))) * sw;
             var gone = sw - w;
@@ -13053,14 +13062,14 @@ fn main(
         if (EDGE_LEVEL_V25 && is_raw == 1u && adjustments.global.tone_version > 24.5 && base_look_is_camera_raw() && (t_blacks > 0.0 || t_whites < 0.0)) {
             let edge_v25 = edge_v25_side(absolute_coord_i, vec2<i32>(id.xy), scale);
             if (t_whites < 0.0 && edge_v25.x < 1.0) {
-                let own = blur_log_luma(load_input(absolute_coord_i).rgb);
+                let own = edge_v25_log(load_input(absolute_coord_i).rgb);
                 whites_offset = mix(own - edge_v25.y, whites_offset, edge_v25.x);
             }
             // Raised Blacks' level is the tonal blur's luminance (the tone
             // stage's `tonal_level`): the blur scaled to the side level, so
             // the stage's functions stay as they are.
             if (t_blacks > 0.0 && edge_v25.x < 1.0) {
-                let level = blur_log_luma(tonal_blurred);
+                let level = edge_v25_log(tonal_blurred);
                 tone_blurred = tonal_blurred * exp2(mix(edge_v25.y, level, edge_v25.x) - level);
             }
         }

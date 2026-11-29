@@ -4606,14 +4606,15 @@ const EDGE_LEVEL_V25_FEATURE: usize = 34359738368;
 /// Slots per page of a [`VariantTable`]: features that differ only in the
 /// low bits (detail, noise reduction, tone, relight, sharpening responses)
 /// share a page. 2^15 pages, as at 2^24 variants with 2^9 slots: the page
-/// array stays the size it was when the effects got a bit each (G76/WCC8)
+/// array stayed the size it was when the effects got a bit each (G76/WCC8)
 /// and when tone version 20's raised Shadows (2^13 slots), version 22's
 /// lowered Whites (2^14), version 23's pixel anchor (2^15), render
 /// version 22's base colour (2^16), version 24's lowered Highlights
 /// (2^17), colour noise version 12 (2^18), render version 25's path
-/// to white (2^19), vibrance version 3 (2^20) and tone version 25's side
-/// level (2^21) got one.
-const VARIANT_PAGE_BITS: u32 = 21;
+/// to white (2^19) and vibrance version 3 (2^20) got one. Tone version
+/// 25's side level doubles the pages instead (2^16 empty `OnceLock`s), so
+/// every allocated page keeps its 2^20 slots (review r1 of SHBW1).
+const VARIANT_PAGE_BITS: u32 = 20;
 const VARIANT_PAGE_SLOTS: usize = 1 << VARIANT_PAGE_BITS;
 const VARIANT_PAGES: usize = PREVIEW_PIPELINE_COUNT / VARIANT_PAGE_SLOTS;
 
