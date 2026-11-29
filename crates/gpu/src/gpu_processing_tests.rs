@@ -15983,7 +15983,10 @@ fn tone_version_24_highlights_no_rim_in_bright_shapes() {
     };
     // Without lowered Highlights version 24 renders as version 23, and so
     // does lowered Highlights under the other looks.
-    for recipe in [json!({ "exposure": 2.0 }), json!({ "exposure": 2.0, "highlights": 60, "shadows": 40 })] {
+    for recipe in [
+        json!({ "exposure": 2.0 }),
+        json!({ "exposure": 2.0, "highlights": 60, "shadows": 40 }),
+    ] {
         let mut v23 = recipe.clone();
         v23["toneVersion"] = json!(23);
         let mut v24 = recipe.clone();
@@ -16002,7 +16005,8 @@ fn tone_version_24_highlights_no_rim_in_bright_shapes() {
     for amount in [50, 100] {
         let mut worst = [0.0f64; 2];
         for (slot, version) in [23u64, 24].into_iter().enumerate() {
-            let edit = render(json!({ "exposure": 2.0, "highlights": -amount, "toneVersion": version }));
+            let edit =
+                render(json!({ "exposure": 2.0, "highlights": -amount, "toneVersion": version }));
             for band in 0..4 {
                 // The per-pixel response: on the slow ramp the base sits on
                 // the pixel, so neutral L* → edited L* there is the tone
@@ -16011,7 +16015,8 @@ fn tone_version_24_highlights_no_rim_in_bright_shapes() {
                 let ramp_e = lstar_row_mean(&edit, band, 4..20);
                 let respond = |l: f64| {
                     let i = ramp_n.partition_point(|&v| v < l).clamp(1, w - 1);
-                    let t = ((l - ramp_n[i - 1]) / (ramp_n[i] - ramp_n[i - 1]).max(1e-9)).clamp(0.0, 1.0);
+                    let t = ((l - ramp_n[i - 1]) / (ramp_n[i] - ramp_n[i - 1]).max(1e-9))
+                        .clamp(0.0, 1.0);
                     ramp_e[i - 1] + t * (ramp_e[i] - ramp_e[i - 1])
                 };
                 let n = lstar_row_mean(&neutral, band, 40..230);
