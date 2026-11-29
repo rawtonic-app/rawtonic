@@ -1,3 +1,4 @@
+use crate::color_calibration::WhiteLimits;
 use crate::orientation::apply_orientation;
 use anyhow::{Result, anyhow};
 use image::{DynamicImage, ImageBuffer, Rgb};
@@ -1647,7 +1648,7 @@ fn prepare_color(
     decoder: &dyn rawler::decoders::Decoder,
     raw_image: &mut RawImage,
     file_bytes: &[u8],
-    wb_override: Option<[f32; 4]>,
+    wb_override: Option<BalanceOverride>,
 ) -> (
     Option<Vec<u8>>,
     std::collections::HashMap<rawler::imgop::xyz::Illuminant, rawler::imgop::xyz::FlatColorMatrix>,
@@ -1684,8 +1685,9 @@ fn prepare_color(
     ) {
         raw_image.wb_coeffs = normalize_wb_to_smallest(wb);
     }
-    if let Some(wb) = wb_override {
-        raw_image.wb_coeffs = wb;
+    let limits = wb_override.map_or(WhiteLimits::Unlimited, |o| o.limits);
+    if let Some(o) = wb_override {
+        raw_image.wb_coeffs = o.wb;
     }
     let forward_matrix =
         is_dng && !replaces_dng && crate::dng_color::apply_dng_color(decoder, raw_image);
@@ -1694,12 +1696,20 @@ fn prepare_color(
     // first (a different one per process for Leica's A + D50 DNGs).
     crate::color_calibration::select_color_matrix(&mut raw_image.color_matrix, raw_image.wb_coeffs);
     if !forward_matrix
-        && let Some(adapted) =
-            crate::dng_color::adapted_color_matrix(&raw_image.color_matrix, raw_image.wb_coeffs)
+        && let Some(adapted) = crate::dng_color::adapted_color_matrix(
+            &raw_image.color_matrix,
+            raw_image.wb_coeffs,
+            limits,
+        )
     {
         raw_image.color_matrix = adapted;
     }
-    fallback_white_balance_from_matrix(raw_image);
+    // The fallback replaces misread camera balances; a balance chosen in
+    // Kelvin beyond 12× between channels (2000 K with Tint +40) is the
+    // user's and stays (`WhiteLimits::DngSdk`).
+    if limits == WhiteLimits::Unlimited {
+        fallback_white_balance_from_matrix(raw_image);
+    }
     // Four-colour sensors (RGBE, CMYG): Camera Raw scales the balance so the
     // largest multiplier is 1, which renders them darker than the smallest-
     // at-1 rule of three-colour files by log2(largest/smallest): F828
@@ -1719,7 +1729,10 @@ pub fn image_color(file_bytes: &[u8]) -> Option<ImageColor> {
 
 /// `image_color` as the decode would render it at other white-balance
 /// multipliers.
-pub fn image_color_with(file_bytes: &[u8], wb_override: Option<[f32; 4]>) -> Option<ImageColor> {
+pub fn image_color_with(
+    file_bytes: &[u8],
+    wb_override: Option<BalanceOverride>,
+) -> Option<ImageColor> {
     image_color_details(file_bytes, wb_override).map(|(colour, _)| colour)
 }
 
@@ -1729,7 +1742,7 @@ pub fn image_color_with(file_bytes: &[u8], wb_override: Option<[f32; 4]>) -> Opt
 /// the file (offline photographs).
 pub fn image_color_details(
     file_bytes: &[u8],
-    wb_override: Option<[f32; 4]>,
+    wb_override: Option<BalanceOverride>,
 ) -> Option<(ImageColor, bool)> {
     let source = RawSource::new_from_slice(file_bytes);
     let decoder = rawler::get_decoder(&source).ok()?;
@@ -1783,22 +1796,24 @@ fn camera_to_srgb_of(
     ))))
 }
 
-/// The colour `image_color_with(bytes, Some(wb))` gives, from what
+/// The colour `image_color_with(bytes, Some(balance))` gives, from what
 /// `image_color_details` returned for the file (its calibrations and
 /// whether they are forward matrices), without the file: the matrix
-/// selection and white adaptation of `prepare_color` at `wb`.
+/// selection and white adaptation of `prepare_color` at the balance.
 pub fn image_color_at(
     calibrations: &std::collections::HashMap<
         rawler::imgop::xyz::Illuminant,
         rawler::imgop::xyz::FlatColorMatrix,
     >,
     forward_matrix: bool,
-    wb: [f32; 4],
+    balance: BalanceOverride,
 ) -> Option<ImageColor> {
+    let wb = balance.wb;
     let mut color_matrix = calibrations.clone();
     crate::color_calibration::select_color_matrix(&mut color_matrix, wb);
     if !forward_matrix
-        && let Some(adapted) = crate::dng_color::adapted_color_matrix(&color_matrix, wb)
+        && let Some(adapted) =
+            crate::dng_color::adapted_color_matrix(&color_matrix, wb, balance.limits)
     {
         color_matrix = adapted;
     }
@@ -1808,6 +1823,14 @@ pub fn image_color_at(
         calibrations: calibrations.clone(),
         unit_calibration: None,
     })
+}
+
+/// White-balance multipliers that replace the camera's (a white balance
+/// set in Kelvin), and how they were solved.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BalanceOverride {
+    pub wb: [f32; 4],
+    pub limits: WhiteLimits,
 }
 
 /// See `image_color`.
@@ -2479,6 +2502,18 @@ mod frame_tests {
             developed_frame(&RawSource::new_from_slice(b"not a raw"), 0),
             None
         );
+    }
+
+    /// A balance set in Kelvin keeps its multipliers beyond 12× between
+    /// channels (2000 K with Tint +40 asks blue ×28): from `renderVersion`
+    /// 23 the misread-balance fallback no longer swaps it for daylight.
+    #[test]
+    fn a_strong_kelvin_balance_is_not_taken_for_a_misread_one() {
+        let dng = crate::fingerprint::synthetic::synthetic_dng();
+        let wb = [1.0, 1.0, 28.0, f32::NAN];
+        let colour = |limits| image_color_with(&dng, Some(BalanceOverride { wb, limits })).unwrap();
+        assert_eq!(colour(WhiteLimits::DngSdk).wb[..3], wb[..3]);
+        assert_ne!(colour(WhiteLimits::Unlimited).wb[..3], wb[..3]);
     }
 
     /// Local camera fixtures only; never check photographs into the repo.

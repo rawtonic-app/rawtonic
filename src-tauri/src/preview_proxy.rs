@@ -141,7 +141,9 @@ const READ_VERSIONS: [u32; 3] = [1, 2, 3];
 /// R50, R50 V, 1D X III) and ColorData version 48 white offsets (2026-11-19).
 /// 62: dithered linearization and curve lookups clamp instead of wrapping at
 /// the table ends (JPEG-to-DNG and ProRAW highlights, small NEF) (2026-11-20).
-pub const ENGINE_VERSION: u32 = 62;
+/// 63: Hasselblad H4D-50 samples above 32767 read as highlights, not as
+/// wrapped negatives (no speckle beside clipped skies) (2026-11-29).
+pub const ENGINE_VERSION: u32 = 63;
 /// What a reduced copy (a Standard proxy, a thumbnail's source) keeps of the
 /// photograph's colours. 1: colours beyond sRGB (the working space's negative
 /// channels) survive the reduction, as the export develops them (2026-11-21;

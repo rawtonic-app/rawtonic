@@ -133,6 +133,12 @@ Converter 18.7 (white/black levels from the DNG's raw IFD, AsShotNeutral):
   Adobe DNG Converter, black = file black + 514, white 32253 above it.
   H-series 3FR files reporting "Hasselblad H3D" use the IFD0 ColorMatrix1
   of the back. 60 MP H4D dE 16.7 → 1.0 to Camera Raw.
+  Only black-subtracted data (BlackLevel 0, the 60 MP back) is signed
+  (HSPK1, 2026-11-29): the H4D-50 (BlackLevel 256) stores unsigned samples
+  whose highlights continue above 32767 to the clip at 65535; read as
+  signed they wrapped to 0 and a bright sky beside its clip demosaiced to
+  magenta/blue/red speckle. It keeps black 256 and white 32253 above it
+  (the same scale as before), the range above stays highlight headroom.
 
 - `src/decoders/cr2.rs`, `data/cameras/canon/{1dm4,1dxm2,40d,50d,5dmk2,5dmk3,5dmk4,5ds,5dsr,60d,6d,6dmk2,70d,7d,7dmk2,80d}.toml`
   (hint `sraw_specular_white`): sRAW/mRAW modes use black 0 and Adobe DNG

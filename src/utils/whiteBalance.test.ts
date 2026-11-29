@@ -53,7 +53,7 @@ it('samples the native preview input before adjustments instead of the embedded 
 
 it('sets a RAW to the Kelvin and tint that neutralise the sample and clears the relative sliders', async () => {
   native([0.18, 0.2, 0.25], { temperature: 6150, tint: 7 });
-  useEditorStore.setState({ adjustments: { ...INITIAL_ADJUSTMENTS, temperature: 40, tint: -20 } });
+  useEditorStore.setState({ adjustments: { ...INITIAL_ADJUSTMENTS, temperature: 40, tint: -20, renderVersion: 23 } });
   expect(await whiteBalanceForCurrentPreview(request())).toEqual({
     whiteBalance: 'custom',
     wbTemperature: 6150,
@@ -61,9 +61,23 @@ it('sets a RAW to the Kelvin and tint that neutralise the sample and clears the 
     temperature: 0,
     tint: 0
   });
+  // The recipe's renderVersion decides how Kelvin is solved, so the pick
+  // renders the patch neutral under it.
   expect(invoke).toHaveBeenCalledWith(Invokes.WhiteBalanceFromSample, {
     imagePath: '/first.raf',
-    rgb: [0.18, 0.2, 0.25]
+    rgb: [0.18, 0.2, 0.25],
+    renderVersion: 23
+  });
+});
+
+it('asks for the solve of recipes without a renderVersion as version 1', async () => {
+  native([0.18, 0.2, 0.25], { temperature: 6150, tint: 7 });
+  useEditorStore.setState({ adjustments: { ...INITIAL_ADJUSTMENTS, renderVersion: undefined } });
+  await whiteBalanceForCurrentPreview(request());
+  expect(invoke).toHaveBeenCalledWith(Invokes.WhiteBalanceFromSample, {
+    imagePath: '/first.raf',
+    rgb: [0.18, 0.2, 0.25],
+    renderVersion: null
   });
 });
 

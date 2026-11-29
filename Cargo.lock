@@ -6064,6 +6064,7 @@ dependencies = [
  "moxcms",
  "naga",
  "pollster",
+ "rawler",
  "rawtonic-display-profile",
  "rawtonic-engine",
  "rawtonic-fs",

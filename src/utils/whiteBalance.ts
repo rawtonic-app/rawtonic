@@ -160,9 +160,12 @@ export async function whiteBalanceForCurrentPreview(request: PreviewSample): Pro
     // RAWs: the white balance in Kelvin and tint, from the camera's own
     // calibration (Lightroom's eyedropper); the relative sliders go to zero.
     if (request.image.isRaw) {
+      // The recipe's renderVersion says how it solves Kelvin (23: limited at
+      // very warm magenta settings), so the pick renders the patch neutral.
       const kelvin = await invoke<{ temperature: number; tint: number } | null>(Invokes.WhiteBalanceFromSample, {
         imagePath: request.image.path,
-        rgb: linear
+        rgb: linear,
+        renderVersion: request.adjustments.renderVersion ?? null
       }).catch(() => null);
       if (!stillCurrent()) return null;
       if (kelvin && Number.isFinite(kelvin.temperature) && Number.isFinite(kelvin.tint)) {
