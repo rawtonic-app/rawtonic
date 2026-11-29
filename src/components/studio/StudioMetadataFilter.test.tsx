@@ -271,7 +271,9 @@ it('takes "no value" as either end of a range of years, months or days', () => {
   const rows = dateRows(
     ['2025-03-01', '2024-05-02', '2024-05-01', '2023-01-09', ''].map((value) => ({ value, count: 1 }))
   );
-  const shown = rows.flatMap((row) => (row.value === '2024' ? [row, ...row.children!, ...row.children![0].children!] : [row]));
+  const shown = rows.flatMap((row) =>
+    row.value === '2024' ? [row, ...row.children!, ...row.children![0].children!] : [row]
+  );
   expect(shown.map((r) => r.value)).toEqual(['2025', '2024', '2024-05', '2024-05-02', '2024-05-01', '2023', '']);
   expect(rangeOf(shown, '2025', '')).toEqual(['2025', '2024', '2023', '']);
   expect(rangeOf(shown, '', '2024')).toEqual(['2024', '2023', '']);
@@ -419,13 +421,39 @@ it('remembers the browser per library: open, columns and choice come back with t
     useMetadataBrowserStore.setState({ open: true, columns: ['captureDate', 'iso'] });
     useLibraryStore.getState().setFilterCriteria({ metadata: { iso: ['800'] } });
   });
-  expect(rememberedBrowser('/job')).toEqual({ open: true, columns: ['captureDate', 'iso'], selection: { iso: ['800'] } });
+  expect(rememberedBrowser('/job')).toEqual({
+    open: true,
+    columns: ['captureDate', 'iso'],
+    selection: { iso: ['800'] }
+  });
   // Another library: its own (here: never opened, so closed and nothing chosen).
   act(() => useLibraryStore.setState({ sessionDirectory: '/other' }));
-  expect(useMetadataBrowserStore.getState()).toMatchObject({ directory: '/other', open: false, columns: DEFAULT_COLUMNS });
+  expect(useMetadataBrowserStore.getState()).toMatchObject({
+    directory: '/other',
+    open: false,
+    columns: DEFAULT_COLUMNS
+  });
   expect(useLibraryStore.getState().filterCriteria.metadata).toEqual({});
   expect(rememberedBrowser('/job').selection).toEqual({ iso: ['800'] });
   act(() => useLibraryStore.setState({ sessionDirectory: '/job' }));
   expect(useMetadataBrowserStore.getState()).toMatchObject({ open: true, columns: ['captureDate', 'iso'] });
   expect(useLibraryStore.getState().filterCriteria.metadata).toEqual({ iso: ['800'] });
+});
+
+it('takes a choice back to the counts from before it without counting again', async () => {
+  render(<StudioMetadataFilter />);
+  await counted();
+  const camera = within(screen.getByRole('group', { name: 'Camera' }));
+  fireEvent.click(camera.getByText('X-T4'));
+  await counted();
+  const calls = mockInvoke.mock.calls.length;
+  fireEvent.click(camera.getByText('X-T4'));
+  await counted();
+  expect(useLibraryStore.getState().filterCriteria.metadata).toEqual({ camera: [] });
+  expect(mockInvoke.mock.calls.length).toBe(calls);
+  expect(within(screen.getByRole('group', { name: 'Aperture' })).getByText('f/2.8')).toBeTruthy();
+  // After a catalog write the earlier counts are not used again.
+  act(() => catalogChanged());
+  await counted();
+  expect(mockInvoke.mock.calls.length).toBe(calls + 1);
 });

@@ -71,9 +71,7 @@ export function rangeOf(rows: Row[], anchor: string, clicked: string): string[] 
   const [low, high] = from < to ? [from, to] : [to, from];
   return rows
     .slice(low, high + 1)
-    .filter(
-      (row) => row.value === anchor || row.value === clicked || (row.value !== '' && (row.depth ?? 0) === depth)
-    )
+    .filter((row) => row.value === anchor || row.value === clicked || (row.value !== '' && (row.depth ?? 0) === depth))
     .map((row) => row.value);
 }
 
@@ -204,11 +202,15 @@ function useBaseRules() {
   }, [folder, albumId, viewMode, text, filter.rating, filter.colors, filter.flag, filter.rawStatus]);
 }
 
+/** How many recent counts each column keeps (a choice taken back shows
+ * the counts from before it at once). */
+const COUNTS_KEPT = 8;
+
 /** Counts each of `columns` within the base rules and the other columns'
- * choices. A column whose rule is the same as at its last count (the
- * column just clicked keeps its counts) is not counted again, until the
- * catalog changes; a click counts at once, typing and catalog writes after
- * a pause. */
+ * choices. A column whose rule was counted recently (the column just
+ * clicked keeps its counts; a choice taken back returns to earlier ones) is
+ * not counted again until the catalog changes; a click counts at once,
+ * typing and catalog writes after a pause. */
 function useColumnCounts(columns: FacetField[]): Facets {
   const { directory, folder, albumId, selection } = useLibraryStore(
     useShallow((s) => ({
@@ -229,24 +231,34 @@ function useColumnCounts(columns: FacetField[]): Facets {
     if (imageList !== firstList.current) setEpoch((n) => n + 1);
   }, [imageList]);
   const [facets, setFacets] = useState<Facets>({});
-  // Per column: what its counts were asked with, and the answer.
-  const counted = useRef(new Map<FacetField, { key: string; values: FacetValue[] }>());
+  // Per column: its recent counts by what they were asked with, oldest
+  // first.
+  const counted = useRef(new Map<FacetField, Map<string, FacetValue[]>>());
   const last = useRef({ base, epoch });
   const listed = albumId ? null : folder;
 
   useEffect(() => {
     if (!directory) return;
     let cancelled = false;
-    const keyOf = (field: FacetField) =>
-      JSON.stringify([directory, listed, epoch, facetRule(field, base, selection)]);
+    const epochKey = JSON.stringify([directory, listed, epoch]);
+    const keyOf = (field: FacetField) => `${epochKey}${JSON.stringify(facetRule(field, base, selection))}`;
+    const known = (field: FacetField) => counted.current.get(field)?.get(keyOf(field));
     const shown = () =>
       Object.fromEntries(
         columns.flatMap((field) => {
-          const known = counted.current.get(field);
-          return known?.key === keyOf(field) ? [[field, known.values]] : [];
+          const values = known(field);
+          return values ? [[field, values]] : [];
         })
       ) as Facets;
-    const stale = columns.filter((field) => counted.current.get(field)?.key !== keyOf(field));
+    const keep = (field: FacetField, values: FacetValue[]) => {
+      const kept = counted.current.get(field) ?? new Map<string, FacetValue[]>();
+      kept.delete(keyOf(field));
+      kept.set(keyOf(field), values);
+      // Counts from before a catalog change never show again.
+      for (const key of kept.keys()) if (kept.size > COUNTS_KEPT || !key.startsWith(epochKey)) kept.delete(key);
+      counted.current.set(field, kept);
+    };
+    const stale = columns.filter((field) => !known(field));
     if (stale.length === 0) {
       setFacets(shown());
       return;
@@ -258,13 +270,13 @@ function useColumnCounts(columns: FacetField[]): Facets {
         libraryFacets(directory, base, selection, listed, stale)
           .then((result) => {
             if (cancelled) return;
-            for (const field of stale) counted.current.set(field, { key: keyOf(field), values: result?.[field] ?? [] });
+            for (const field of stale) keep(field, result?.[field] ?? []);
             setFacets(shown());
           })
           .catch((e) => {
             // No lists rather than another filter's counts.
             if (cancelled) return;
-            for (const field of stale) counted.current.delete(field);
+            for (const field of stale) counted.current.get(field)?.delete(keyOf(field));
             setFacets(shown());
             console.error('Metadata lists failed:', e);
           });
@@ -361,7 +373,8 @@ export default function StudioMetadataFilter() {
         // A chosen value no photograph has any more stays listed (at 0),
         // so it can be taken back.
         const gone = chosen.filter((c) => !values.some((v) => v.value === c));
-        const dates = field === 'captureDate' ? dateRows([...values, ...gone.map((value) => ({ value, count: 0 }))]) : null;
+        const dates =
+          field === 'captureDate' ? dateRows([...values, ...gone.map((value) => ({ value, count: 0 }))]) : null;
         const tree = new Map<string, Row>();
         const indexRows = (rows: Row[]) => {
           for (const row of rows) {
@@ -518,7 +531,9 @@ export function StudioMetadataChips({ onOpen }: { onOpen?: () => void }) {
               aria-label={t('studio.library.metadataFilter.removeChoice', { value: label })}
               title={t('studio.library.metadataFilter.removeChoice', { value: label })}
               onClick={() =>
-                setFilter({ metadata: { ...selection, [field]: (selection?.[field] ?? []).filter((v) => v !== value) } })
+                setFilter({
+                  metadata: { ...selection, [field]: (selection?.[field] ?? []).filter((v) => v !== value) }
+                })
               }
             >
               <X size={10} />

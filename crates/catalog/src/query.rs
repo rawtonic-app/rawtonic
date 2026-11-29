@@ -1670,7 +1670,10 @@ impl KeywordTally {
     fn values(self) -> Vec<FacetValue> {
         let mut folded: Vec<(String, usize)> = self.folded.into_iter().collect();
         folded.sort_by(|(a, x), (b, y)| {
-            self.values[*y].1.cmp(&self.values[*x].1).then_with(|| a.cmp(b))
+            self.values[*y]
+                .1
+                .cmp(&self.values[*x].1)
+                .then_with(|| a.cmp(b))
         });
         folded
             .into_iter()

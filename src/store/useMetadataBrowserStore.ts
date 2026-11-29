@@ -23,7 +23,9 @@ const KEY = 'rawtonic.metadataBrowser';
 function validColumns(columns: unknown): FacetField[] {
   if (!Array.isArray(columns)) return [...DEFAULT_COLUMNS];
   const known: readonly unknown[] = FACET_FIELDS;
-  const valid = columns.filter((field, i): field is FacetField => known.includes(field) && columns.indexOf(field) === i);
+  const valid = columns.filter(
+    (field, i): field is FacetField => known.includes(field) && columns.indexOf(field) === i
+  );
   return valid.length ? valid : [...DEFAULT_COLUMNS];
 }
 
@@ -111,7 +113,11 @@ export function useMetadataBrowserMemory() {
     const save = () => {
       const { directory, open, columns } = useMetadataBrowserStore.getState();
       if (restoring || !directory) return;
-      rememberBrowser(directory, { open, columns, selection: useLibraryStore.getState().filterCriteria.metadata ?? {} });
+      rememberBrowser(directory, {
+        open,
+        columns,
+        selection: useLibraryStore.getState().filterCriteria.metadata ?? {}
+      });
     };
     const browser = useMetadataBrowserStore.subscribe(save);
     const library = useLibraryStore.subscribe((state, previous) => {

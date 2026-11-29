@@ -120,7 +120,9 @@ New Rust workspace crates isolate data and file safety.
   file’s IPTC Digital Source Type); smart albums are `collections` of kind `smart` with their rules, schema 11;
   virtual copies are items of their own (`search_items`, `COPY_ITEMS`: own rating, label, keywords, flag — schema 35
   `versions.flag` — and album membership — schema 36 `collection_assets.copy`, '' for the photograph — plus
-  `Field::VirtualCopy`; value lists count them));
+  `Field::VirtualCopy`; value lists count them; schema 39 indexes the copies, `versions_copies`); value lists give
+  capture dates by day (the Library's metadata browser groups them into years and months) and walk the keyword index
+  once for many matched photographs (`KeywordTally`), looking up each photograph’s keywords for a few);
 - `facts`: capture facts per photograph (`CaptureFacts`, recorded by verified ingest, a background pass reads the rest:
   `src-tauri/src/library_search.rs`, which also holds the search commands; the camera's own rating becomes the
   photograph's while nobody set its metadata; schema 13 read again what the earlier reader missed, schema 14 the undated
