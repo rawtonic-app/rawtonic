@@ -67,7 +67,7 @@
 //! A cell fails above its threshold (`THRESHOLDS`: provisional regression
 //! limits from just-noticeable-difference and quantization estimates, not
 //! a viewing test; the report gives the basis). Known failures are a ratchet
-//! per cell (`EXPECTED`): they may not get worse, every other cell keeps
+//! per cell (`tests/data/artefact_gate_known.tsv`): they may not get worse, every other cell keeps
 //! the normal limit, and the test asks to drop an entry once it passes.
 //!
 //! Run: `cargo test -p rawtonic-gpu --lib -- --ignored artefact_gate`
@@ -122,280 +122,74 @@ fn limit(row: &str, chart: &str, metric: &str) -> f64 {
     }
 }
 
-/// Known failures, a ratchet: (task or finding that fixes it, row, chart,
-/// metric, its value on main when recorded). Such a cell may fail up to the
-/// recorded value (plus `RATCHET_MARGIN`); worse fails, every other cell
-/// keeps the normal limit, and a known cell that now passes fails the test
-/// too (drop its entry then). The task id names who removes the entry.
-/// Recorded 2026-11-28 on main 9c42a0888 (Apple M5 Pro, Metal). HLH1 and
-/// BLUE1 are the user reports this gate was built for; CLRIM1, HLW1 and
-/// NRTX1 fix VAUD1's three classes (Clarity rims and mottle on narrow bright
-/// structures, warm light changing hue on its way to white, texture lost
-/// to noise reduction); the
-/// `ARTG1-…` ids are the gate's own first findings (notes:
-/// benchmark-results/artg1-2026-11-28).
-#[rustfmt::skip] // one known cell per line
-const EXPECTED: &[(&str, &str, &str, &str, f64)] = &[
-    ("ARTG1-BL", "blacks +100", "LED red / cyan wall / blur 1", "rim", 1.968),
-    ("ARTG1-BL", "blacks +100", "clipped highlights / blur 1", "rim", 5.645),
-    ("ARTG1-BL", "blacks +100", "fringed edges / blur 1", "rim", 2.142),
-    ("ARTG1-BL", "blacks +100", "grey steps / blur 1", "rim", 2.726),
-    ("ARTG1-BL", "blacks +100", "sign letters / blur 1", "rim", 2.654),
-    ("ARTG1-BL", "blacks +50", "LED red / cyan wall / blur 1", "rim", 1.328),
-    ("ARTG1-BL", "blacks +50", "clipped highlights / blur 1", "rim", 1.990),
-    ("ARTG1-BL", "blacks +50", "fringed edges / blur 1", "rim", 1.666),
-    ("ARTG1-BL", "blacks +50", "grey steps / blur 1", "rim", 1.651),
-    ("ARTG1-BL", "blacks +50", "sign letters / blur 1", "rim", 1.777),
-    ("ARTG1-DHZ", "clarity +50, dehaze +50", "LED blue wall / blur 12", "outline", 2.084),
-    ("ARTG1-DHZ", "clarity +50, dehaze +50", "LED blue wall / blur 4", "outline", 2.260),
-    ("ARTG1-DHZ", "clarity +50, dehaze +50", "flat patches", "hue", 2.274),
-    ("ARTG1-DHZ", "clarity +50, dehaze +50", "raw: LED blue wall / blur 4", "outline", 3.325),
-    ("ARTG1-DHZ", "dehaze +100", "LED blue wall / blur 1", "rim", 3.515),
-    ("ARTG1-DHZ", "dehaze +100", "clipped highlights / blur 1", "rim", 16.058),
-    ("ARTG1-DHZ", "dehaze +100", "clipped highlights / blur 12", "rim", 5.272),
-    ("ARTG1-DHZ", "dehaze +100", "clipped highlights / blur 4", "rim", 13.250),
-    ("ARTG1-DHZ", "dehaze +100", "flat patches", "hue", 4.616),
-    ("ARTG1-DHZ", "dehaze +100", "fringed edges / blur 1", "rim", 10.111),
-    ("ARTG1-DHZ", "dehaze +100", "gradients", "band", 0.522),
-    ("ARTG1-DHZ", "dehaze +100", "grey steps / blur 1", "rim", 10.750),
-    ("ARTG1-DHZ", "dehaze +100", "grey steps / blur 4", "rim", 6.368),
-    ("ARTG1-DHZ", "dehaze +100", "narrow bright bars, ISO 6400", "mottle", 1.879),
-    ("ARTG1-DHZ", "dehaze +100", "narrow bright bars, ISO 6400", "rim", 8.912),
-    ("ARTG1-DHZ", "dehaze +100", "raw: LED blue wall / blur 4", "outline", 4.390),
-    ("ARTG1-DHZ", "dehaze +100", "raw: LED blue wall / blur 4", "rim", 3.120),
-    ("ARTG1-DHZ", "dehaze +100", "sign letters / blur 1", "rim", 8.231),
-    ("ARTG1-DHZ", "dehaze +100", "sign letters / blur 4", "rim", 4.948),
-    ("ARTG1-DHZ", "dehaze +50", "clipped highlights / blur 1", "rim", 10.347),
-    ("ARTG1-DHZ", "dehaze +50", "clipped highlights / blur 4", "rim", 8.088),
-    ("ARTG1-DHZ", "dehaze +50", "flat patches", "hue", 2.274),
-    ("ARTG1-DHZ", "dehaze +50", "fringed edges / blur 1", "rim", 5.197),
-    ("ARTG1-DHZ", "dehaze +50", "grey steps / blur 1", "rim", 4.945),
-    ("ARTG1-DHZ", "dehaze +50", "narrow bright bars, ISO 6400", "mottle", 0.767),
-    ("ARTG1-DHZ", "dehaze +50", "narrow bright bars, ISO 6400", "rim", 4.230),
-    ("ARTG1-DHZ", "dehaze +50", "raw: LED blue wall / blur 4", "outline", 3.110),
-    ("ARTG1-DHZ", "dehaze +50", "raw: LED blue wall / blur 4", "rim", 3.489),
-    ("ARTG1-DHZ", "dehaze +50", "sign letters / blur 1", "rim", 4.171),
-    ("ARTG1-DHZ", "dehaze -100", "flat patches", "hue", 3.951),
-    ("ARTG1-DHZ", "dehaze -100", "narrow bright bars, ISO 6400", "mottle", 0.784),
-    ("ARTG1-EXP", "exposure +2", "LED blue wall / blur 1", "rim", 1.319),
-    ("ARTG1-EXP", "exposure +2", "narrow bright bars, ISO 6400", "rim", 1.580),
-    ("ARTG1-EXP", "exposure +2", "raw: LED blue wall / blur 4", "rim", 2.503),
-    ("ARTG1-HUE", "contrast +100", "flat patches", "hue", 4.159),
-    ("ARTG1-HUE", "contrast +50", "flat patches", "hue", 2.076),
-    ("ARTG1-HUE", "contrast -100", "flat patches", "hue", 3.677),
-    ("ARTG1-HUE", "exposure +2", "flat patches", "hue", 2.340),
-    ("ARTG1-HUE", "exposure +2, highlights -100", "flat patches", "hue", 2.007),
-    ("ARTG1-HUE", "exposure -2", "flat patches", "hue", 2.751),
-    ("ARTG1-HUE", "saturation +100", "flat patches", "hue", 4.583),
-    ("ARTG1-HUE", "saturation +50", "flat patches", "hue", 2.195),
-    ("ARTG1-MSK", "linear mask, exposure +2", "gradients", "band", 0.715),
-    ("ARTG1-RAW", "contrast +100", "raw: LED blue wall / blur 4", "rim", 2.712),
-    ("ARTG1-RAW", "contrast +50", "raw: LED blue wall / blur 4", "rim", 1.378),
-    ("ARTG1-RAW", "defringePurpleAmount 10 (no edge-fringe pass)", "raw: LED blue wall / blur 4", "rim", 1.455),
-    ("ARTG1-RAW", "defringePurpleAmount 20 (no edge-fringe pass)", "raw: LED blue wall / blur 4", "rim", 1.455),
-    ("ARTG1-RAW", "saturation +100", "raw: LED blue wall / blur 4", "outline", 2.048),
-    ("ARTG1-RAW", "saturation +50", "raw: LED blue wall / blur 4", "outline", 2.134),
-    ("ARTG1-RAW", "saturation -100", "raw: LED blue wall / blur 4", "rim", 1.758),
-    ("ARTG1-RAW", "whites +100", "raw: LED blue wall / blur 4", "rim", 1.239),
-    ("ARTG1-SH", "exposure -2, shadows +100", "LED blue wall / blur 1", "rim", 2.247),
-    ("ARTG1-SH", "exposure -2, shadows +100", "LED red / cyan wall / blur 1", "rim", 10.580),
-    ("ARTG1-SH", "exposure -2, shadows +100", "clipped highlights / blur 1", "rim", 14.675),
-    ("ARTG1-SH", "exposure -2, shadows +100", "fringed edges / blur 1", "rim", 7.205),
-    ("ARTG1-SH", "exposure -2, shadows +100", "grey steps / blur 1", "rim", 11.603),
-    ("ARTG1-SH", "exposure -2, shadows +100", "narrow bright bars, ISO 6400", "rim", 9.407),
-    ("ARTG1-SH", "exposure -2, shadows +100", "sign letters / blur 1", "rim", 10.921),
-    ("ARTG1-SH", "highlights -100, shadows +100", "LED red / cyan wall / blur 1", "rim", 2.334),
-    ("ARTG1-SH", "highlights -100, shadows +100", "clipped highlights / blur 1", "rim", 9.033),
-    ("ARTG1-SH", "highlights -100, shadows +100", "clipped highlights / blur 4", "rim", 1.590),
-    ("ARTG1-SH", "highlights -100, shadows +100", "fringed edges / blur 1", "rim", 7.696),
-    ("ARTG1-SH", "highlights -100, shadows +100", "grey steps / blur 1", "rim", 8.081),
-    ("ARTG1-SH", "highlights -100, shadows +100", "grey steps / blur 4", "rim", 1.283),
-    ("ARTG1-SH", "highlights -100, shadows +100", "narrow bright bars, ISO 6400", "rim", 3.959),
-    ("ARTG1-SH", "highlights -100, shadows +100", "sign letters / blur 1", "rim", 4.058),
-    ("ARTG1-SH", "highlights -100, shadows +100", "sign letters / blur 4", "rim", 1.798),
-    ("ARTG1-SH", "shadows +100", "LED blue wall / blur 1", "rim", 1.637),
-    ("ARTG1-SH", "shadows +100", "LED red / cyan wall / blur 1", "rim", 2.334),
-    ("ARTG1-SH", "shadows +100", "clipped highlights / blur 1", "rim", 9.600),
-    ("ARTG1-SH", "shadows +100", "clipped highlights / blur 4", "rim", 1.254),
-    ("ARTG1-SH", "shadows +100", "fringed edges / blur 1", "rim", 7.690),
-    ("ARTG1-SH", "shadows +100", "grey steps / blur 1", "rim", 8.503),
-    ("ARTG1-SH", "shadows +100", "grey steps / blur 4", "rim", 1.179),
-    ("ARTG1-SH", "shadows +100", "narrow bright bars, ISO 6400", "rim", 3.959),
-    ("ARTG1-SH", "shadows +100", "sign letters / blur 1", "rim", 4.058),
-    ("ARTG1-SH", "shadows +100", "sign letters / blur 4", "rim", 1.797),
-    ("ARTG1-SH", "shadows +50", "LED red / cyan wall / blur 1", "rim", 2.157),
-    ("ARTG1-SH", "shadows +50", "clipped highlights / blur 1", "rim", 3.419),
-    ("ARTG1-SH", "shadows +50", "flat patches", "blotch", 0.515),
-    ("ARTG1-SH", "shadows +50", "fringed edges / blur 1", "rim", 3.962),
-    ("ARTG1-SH", "shadows +50", "grey steps / blur 1", "rim", 3.708),
-    ("ARTG1-SH", "shadows +50", "narrow bright bars, ISO 6400", "rim", 1.995),
-    ("ARTG1-SH", "shadows +50", "sign letters / blur 1", "rim", 3.591),
-    ("ARTG1-SHP", "default part: sharpening", "flat patches", "blotch", 0.517),
-    ("ARTG1-SHP", "sharpness 100", "clipped highlights / blur 1", "rim", 3.137),
-    ("ARTG1-VIB", "saturation +50, vibrance +50", "flat patches", "hue", 2.658),
-    ("ARTG1-VIB", "saturation +50, vibrance +50", "narrow bright bars, ISO 6400", "mottle", 0.565),
-    ("ARTG1-VIB", "saturation +50, vibrance +50", "raw: LED blue wall / blur 4", "outline", 2.133),
-    ("ARTG1-VIB", "vibrance +100", "LED blue beyond sRGB, ISO 800 / blur 4", "blotch", 1.001),
-    ("ARTG1-VIB", "vibrance +100", "LED blue beyond sRGB, ISO 800 / blur 4", "outline", 4.311),
-    ("ARTG1-VIB", "vibrance +100", "LED blue beyond sRGB, ISO 800 / blur 4", "rim", 18.503),
-    ("ARTG1-VIB", "vibrance +100", "LED blue wall / blur 1", "rim", 33.595),
-    ("ARTG1-VIB", "vibrance +100", "LED blue wall / blur 12", "outline", 2.645),
-    ("ARTG1-VIB", "vibrance +100", "LED blue wall / blur 12", "rim", 35.702),
-    ("ARTG1-VIB", "vibrance +100", "LED blue wall / blur 4", "outline", 5.471),
-    ("ARTG1-VIB", "vibrance +100", "LED blue wall / blur 4", "rim", 40.492),
-    ("ARTG1-VIB", "vibrance +100", "flat patches", "blotch", 0.654),
-    ("ARTG1-VIB", "vibrance +100", "flat patches", "hue", 3.476),
-    ("ARTG1-VIB", "vibrance +100", "narrow bright bars, ISO 6400", "mottle", 0.702),
-    ("ARTG1-VIB", "vibrance +100", "raw: LED blue wall / blur 4", "outline", 2.698),
-    ("ARTG1-VIB", "vibrance +100", "sign letters / blur 1", "rim", 1.135),
-    ("ARTG1-WH", "whites -100", "clipped highlights / blur 1", "rim", 2.624),
-    ("ARTG1-WH", "whites -100", "clipped highlights / blur 4", "rim", 1.624),
-    ("ARTG1-WH", "whites -100", "fringed edges / blur 1", "rim", 2.407),
-    ("ARTG1-WH", "whites -100", "sign letters / blur 1", "rim", 1.796),
-    ("ARTG1-WH", "whites -100", "sign letters / blur 4", "rim", 1.266),
-    ("ARTG1-WH", "whites -50", "fringed edges / blur 1", "rim", 1.357),
-    ("BLUE1", "default part: colour NR", "LED blue beyond sRGB, ISO 800 / blur 4", "blotch", 0.917),
-    ("BLUE1", "default part: colour NR", "LED blue beyond sRGB, ISO 800 / blur 4", "rim", 1.032),
-    ("BLUE1", "default part: colour NR", "flat patches", "blotch", 2.171),
-    ("BLUE1", "default part: colour NR", "flat patches", "hue", 4.705),
-    ("BLUE1", "defaults", "flat patches", "hue", 4.597),
-    ("CLRIM1", "clarity +100", "LED red / cyan wall / blur 4", "rim", 3.175),
-    ("CLRIM1", "clarity +100", "fringed edges / blur 1", "rim", 24.253),
-    ("CLRIM1", "clarity +100", "grey steps / blur 1", "rim", 24.006),
-    ("CLRIM1", "clarity +100", "grey steps / blur 4", "rim", 5.344),
-    ("CLRIM1", "clarity +100", "narrow bright bars, ISO 6400", "mottle", 2.808),
-    ("CLRIM1", "clarity +100", "narrow bright bars, ISO 6400", "rim", 25.733),
-    ("CLRIM1", "clarity +100", "sign letters / blur 1", "rim", 23.105),
-    ("CLRIM1", "clarity +100", "sign letters / blur 4", "rim", 6.851),
-    ("CLRIM1", "clarity +50", "fringed edges / blur 1", "rim", 18.289),
-    ("CLRIM1", "clarity +50", "grey steps / blur 1", "rim", 13.782),
-    ("CLRIM1", "clarity +50", "narrow bright bars, ISO 6400", "mottle", 1.408),
-    ("CLRIM1", "clarity +50", "narrow bright bars, ISO 6400", "rim", 12.914),
-    ("CLRIM1", "clarity +50", "sign letters / blur 1", "rim", 17.008),
-    ("CLRIM1", "clarity +50, dehaze +50", "clipped highlights / blur 1", "rim", 11.242),
-    ("CLRIM1", "clarity +50, dehaze +50", "clipped highlights / blur 4", "rim", 8.492),
-    ("CLRIM1", "clarity +50, dehaze +50", "fringed edges / blur 1", "rim", 20.909),
-    ("CLRIM1", "clarity +50, dehaze +50", "grey steps / blur 1", "rim", 17.060),
-    ("CLRIM1", "clarity +50, dehaze +50", "grey steps / blur 4", "rim", 3.150),
-    ("CLRIM1", "clarity +50, dehaze +50", "narrow bright bars, ISO 6400", "mottle", 1.636),
-    ("CLRIM1", "clarity +50, dehaze +50", "narrow bright bars, ISO 6400", "rim", 16.354),
-    ("CLRIM1", "clarity +50, dehaze +50", "raw: LED blue wall / blur 4", "rim", 4.111),
-    ("CLRIM1", "clarity +50, dehaze +50", "sign letters / blur 1", "rim", 17.608),
-    ("CLRIM1", "clarity +50, structure +50", "fringed edges / blur 1", "rim", 17.251),
-    ("CLRIM1", "clarity +50, structure +50", "grey steps / blur 1", "rim", 13.299),
-    ("CLRIM1", "clarity +50, structure +50", "narrow bright bars, ISO 6400", "mottle", 1.509),
-    ("CLRIM1", "clarity +50, structure +50", "narrow bright bars, ISO 6400", "rim", 15.060),
-    ("CLRIM1", "clarity +50, structure +50", "sign letters / blur 1", "rim", 12.557),
-    ("CLRIM1", "clarity -100", "narrow bright bars, ISO 6400", "mottle", 1.286),
-    ("CLRIM1", "exposure +1, clarity +50", "LED red / cyan wall / blur 1", "rim", 3.188),
-    ("CLRIM1", "exposure +1, clarity +50", "LED red / cyan wall / blur 4", "rim", 3.572),
-    ("CLRIM1", "exposure +1, clarity +50", "fringed edges / blur 1", "rim", 8.631),
-    ("CLRIM1", "exposure +1, clarity +50", "grey steps / blur 1", "rim", 9.300),
-    ("CLRIM1", "exposure +1, clarity +50", "narrow bright bars, ISO 6400", "mottle", 0.743),
-    ("CLRIM1", "exposure +1, clarity +50", "narrow bright bars, ISO 6400", "rim", 7.250),
-    ("CLRIM1", "exposure +1, clarity +50", "sign letters / blur 1", "rim", 8.915),
-    ("HLH1", "exposure +1, highlights -100", "fringed edges / blur 1", "rim", 2.717),
-    ("HLH1", "exposure +1, highlights -100", "grey steps / blur 4", "rim", 1.258),
-    ("HLH1", "exposure +2, highlights -100", "LED blue wall / blur 1", "rim", 1.200),
-    ("HLH1", "exposure +2, highlights -100", "LED red / cyan wall / blur 12", "rim", 1.158),
-    ("HLH1", "exposure +2, highlights -100", "LED red / cyan wall / blur 4", "rim", 1.025),
-    ("HLH1", "exposure +2, highlights -100", "clipped highlights / blur 4", "rim", 1.351),
-    ("HLH1", "exposure +2, highlights -100", "gradients", "band", 2.607),
-    ("HLH1", "exposure +2, highlights -100", "grey steps / blur 4", "rim", 1.819),
-    ("HLH1", "exposure +2, highlights -100", "narrow bright bars, ISO 6400", "rim", 1.582),
-    ("HLH1", "exposure +2, highlights -100, whites -50", "LED blue wall / blur 1", "rim", 1.200),
-    ("HLH1", "exposure +2, highlights -100, whites -50", "clipped highlights / blur 4", "rim", 1.853),
-    ("HLH1", "exposure +2, highlights -100, whites -50", "grey steps / blur 1", "rim", 2.489),
-    ("HLH1", "exposure +2, highlights -100, whites -50", "grey steps / blur 4", "rim", 2.588),
-    ("HLH1", "exposure +2, highlights -100, whites -50", "narrow bright bars, ISO 6400", "rim", 1.587),
-    ("HLH1", "exposure +2, highlights -100, whites -50", "sign letters / blur 1", "rim", 1.331),
-    ("HLH1", "highlights -100", "fringed edges / blur 1", "rim", 1.773),
-    ("HLW1", "blacks +100", "raw: warm light glows", "glow_hue", 12.788),
-    ("HLW1", "blacks +50", "raw: warm light glows", "glow_hue", 13.011),
-    ("HLW1", "blacks -100", "raw: warm light glows", "glow_hue", 13.478),
-    ("HLW1", "blacks -50", "raw: warm light glows", "glow_hue", 13.403),
-    ("HLW1", "clarity +100", "raw: warm light glows", "glow_hue", 13.135),
-    ("HLW1", "clarity +50", "raw: warm light glows", "glow_hue", 13.251),
-    ("HLW1", "clarity +50, dehaze +50", "warm light glows", "glow_hue", 11.159),
-    ("HLW1", "clarity +50, structure +50", "raw: warm light glows", "glow_hue", 13.254),
-    ("HLW1", "clarity -100", "raw: warm light glows", "glow_hue", 13.375),
-    ("HLW1", "clarity -50", "raw: warm light glows", "glow_hue", 13.364),
-    ("HLW1", "colorNoiseReduction 100", "raw: warm light glows", "glow_hue", 13.329),
-    ("HLW1", "colorNoiseReduction 50", "raw: warm light glows", "glow_hue", 13.343),
-    ("HLW1", "contrast +100", "raw: warm light glows", "glow_hue", 16.800),
-    ("HLW1", "contrast +100", "warm light glows", "glow_hue", 18.404),
-    ("HLW1", "contrast +50", "raw: warm light glows", "glow_hue", 14.540),
-    ("HLW1", "contrast +50", "warm light glows", "glow_hue", 11.227),
-    ("HLW1", "contrast -100", "raw: warm light glows", "glow_hue", 19.856),
-    ("HLW1", "contrast -50", "raw: warm light glows", "glow_hue", 14.447),
-    ("HLW1", "default part: colour NR", "raw: warm light glows", "glow_hue", 14.017),
-    ("HLW1", "default part: edge-fringe pass", "raw: warm light glows", "glow_hue", 13.743),
-    ("HLW1", "default part: luminance NR", "raw: warm light glows", "glow_hue", 14.460),
-    ("HLW1", "default part: sharpening", "raw: warm light glows", "glow_hue", 14.373),
-    ("HLW1", "defaults", "raw: warm light glows", "glow_hue", 13.352),
-    ("HLW1", "defringeGreenAmount 10 (no edge-fringe pass)", "raw: warm light glows", "glow_hue", 14.015),
-    ("HLW1", "defringeGreenAmount 20 (no edge-fringe pass)", "raw: warm light glows", "glow_hue", 14.015),
-    ("HLW1", "defringePurpleAmount 10 (no edge-fringe pass)", "raw: warm light glows", "glow_hue", 14.015),
-    ("HLW1", "defringePurpleAmount 20 (no edge-fringe pass)", "raw: warm light glows", "glow_hue", 14.015),
-    ("HLW1", "dehaze +100", "raw: warm light glows", "glow_hue", 10.336),
-    ("HLW1", "dehaze +100", "warm light glows", "glow_hue", 27.711),
-    ("HLW1", "dehaze +50", "warm light glows", "glow_hue", 11.283),
-    ("HLW1", "dehaze -100", "warm light glows", "glow_hue", 14.528),
-    ("HLW1", "dehaze -50", "warm light glows", "glow_hue", 10.998),
-    ("HLW1", "exposure +1, highlights -100", "raw: warm light glows", "glow_hue", 10.940),
-    ("HLW1", "exposure +2, highlights -100", "raw: warm light glows", "glow_hue", 10.388),
-    ("HLW1", "exposure +2, highlights -100, whites -50", "raw: warm light glows", "glow_hue", 11.053),
-    ("HLW1", "exposure -2", "raw: warm light glows", "glow_hue", 17.460),
-    ("HLW1", "exposure -2", "warm light glows", "glow_hue", 12.909),
-    ("HLW1", "exposure -2, shadows +100", "raw: warm light glows", "glow_hue", 13.168),
-    ("HLW1", "highlights -50", "raw: warm light glows", "glow_hue", 12.120),
-    ("HLW1", "lumaNoiseReduction 100", "raw: warm light glows", "glow_hue", 13.361),
-    ("HLW1", "lumaNoiseReduction 50", "raw: warm light glows", "glow_hue", 13.354),
-    ("HLW1", "raw decode (vs the scene)", "raw: LED blue wall / blur 4", "rim", 6.282),
-    ("HLW1", "saturation +100", "warm light glows", "glow_hue", 22.142),
-    ("HLW1", "saturation +50, vibrance +50", "raw: warm light glows", "glow_hue", 11.525),
-    ("HLW1", "saturation +50, vibrance +50", "warm light glows", "glow_hue", 13.135),
-    ("HLW1", "saturation -50", "warm light glows", "glow_hue", 17.522),
-    ("HLW1", "shadows +100", "raw: warm light glows", "glow_hue", 12.698),
-    ("HLW1", "shadows +50", "raw: warm light glows", "glow_hue", 12.970),
-    ("HLW1", "shadows -100", "raw: warm light glows", "glow_hue", 14.344),
-    ("HLW1", "shadows -50", "raw: warm light glows", "glow_hue", 13.854),
-    ("HLW1", "sharpness 100", "raw: warm light glows", "glow_hue", 13.353),
-    ("HLW1", "sharpness 70", "raw: warm light glows", "glow_hue", 13.353),
-    ("HLW1", "structure +100", "raw: warm light glows", "glow_hue", 13.355),
-    ("HLW1", "structure +50", "raw: warm light glows", "glow_hue", 13.354),
-    ("HLW1", "structure -100", "raw: warm light glows", "glow_hue", 13.349),
-    ("HLW1", "structure -50", "raw: warm light glows", "glow_hue", 13.350),
-    ("HLW1", "vibrance +100", "raw: warm light glows", "glow_hue", 14.204),
-    ("HLW1", "vibrance +100", "warm light glows", "glow_hue", 10.494),
-    ("HLW1", "vibrance +50", "raw: warm light glows", "glow_hue", 12.328),
-    ("HLW1", "vibrance +60", "raw: warm light glows", "glow_hue", 11.974),
-    ("HLW1", "vibrance -100", "warm light glows", "glow_hue", 11.510),
-    ("HLW1", "vibrance -50", "raw: warm light glows", "glow_hue", 14.062),
-    ("HLW1", "vibrance -50", "warm light glows", "glow_hue", 10.880),
-    ("HLW1", "whites +100", "raw: warm light glows", "glow_hue", 15.514),
-    ("HLW1", "whites +100", "warm light glows", "glow_hue", 15.933),
-    ("HLW1", "whites +50", "raw: warm light glows", "glow_hue", 12.463),
-    ("HLW1", "whites +50", "warm light glows", "glow_hue", 12.578),
-    ("HLW1", "whites +50, blacks -50", "raw: warm light glows", "glow_hue", 12.492),
-    ("HLW1", "whites +50, blacks -50", "warm light glows", "glow_hue", 12.759),
-    ("HLW1", "whites -100", "raw: warm light glows", "glow_hue", 18.034),
-    ("HLW1", "whites -100", "warm light glows", "glow_hue", 20.030),
-    ("HLW1", "whites -50", "raw: warm light glows", "glow_hue", 12.075),
-    ("NRTX1", "lumaNoiseReduction 100", "plaster texture, base ISO", "texture_loss", 0.209),
-    ("NRTX1", "lumaNoiseReduction 50", "plaster texture, base ISO", "texture_loss", 0.205),
-];
+/// Known failures, a ratchet (`tests/data/artefact_gate_known.tsv`): task
+/// or finding that fixes it, row, chart, metric, place, and its value on
+/// main when recorded. Such a cell may fail up to the recorded value (plus
+/// `slack`); worse fails, every other cell and place keeps the normal limit,
+/// and a known cell that now passes fails the test too (drop its line then;
+/// the task id names who does). Recorded 2026-11-28 on main 9c42a0888
+/// (Apple M5 Pro, Metal). HLH1 and BLUE1 are the user reports this gate was
+/// built for; CLRIM1, HLW1, NRTX1 and WBLK1 fix VAUD1's classes (Clarity
+/// rims and mottle on narrow bright structures, warm light changing hue on
+/// its way to white, texture lost to noise reduction, custom white balance
+/// at low Kelvin); the `ARTG1-…` ids are the gate's own first findings
+/// (notes: benchmark-results/artg1-2026-11-28).
+const KNOWN_FILE: &str = include_str!("../tests/data/artefact_gate_known.tsv");
+/// The same for `custom_white_balance_is_smooth_at_low_kelvin`, the chart
+/// column holding the camera model.
+const WB_KNOWN_FILE: &str = include_str!("../tests/data/artefact_gate_wb_known.tsv");
 
-/// Slack over a recorded worst value: other GPUs and backends round a
-/// little differently (relative, absolute; whichever is larger).
-const RATCHET_MARGIN: (f64, f64) = (0.1, 0.2);
+/// A known failure: task, row, chart, metric, place, value.
+struct Known {
+    task: String,
+    row: String,
+    chart: String,
+    metric: String,
+    place: String,
+    value: f64,
+}
 
-type Known = (&'static str, &'static str, &'static str, &'static str, f64);
+/// The lines of a known-failures file (tab-separated; `#` starts a comment).
+fn parse_known(text: &str) -> Vec<Known> {
+    text.lines()
+        .filter(|l| !l.trim().is_empty() && !l.starts_with('#'))
+        .map(|l| {
+            let f: Vec<&str> = l.split('\t').collect();
+            assert_eq!(f.len(), 6, "known failure line: {l}");
+            Known {
+                task: f[0].into(),
+                row: f[1].into(),
+                chart: f[2].into(),
+                metric: f[3].into(),
+                place: f[4].into(),
+                value: f[5].parse().unwrap_or_else(|_| panic!("value in {l}")),
+            }
+        })
+        .collect()
+}
 
-fn expected(row: &str, chart: &str, metric: &str) -> Option<&'static Known> {
-    EXPECTED
+fn known_failures() -> &'static [Known] {
+    static KNOWN: std::sync::OnceLock<Vec<Known>> = std::sync::OnceLock::new();
+    KNOWN.get_or_init(|| parse_known(KNOWN_FILE))
+}
+
+fn known_wb_failures() -> &'static [Known] {
+    static KNOWN: std::sync::OnceLock<Vec<Known>> = std::sync::OnceLock::new();
+    KNOWN.get_or_init(|| parse_known(WB_KNOWN_FILE))
+}
+
+/// Slack over a recorded value, in the metric's own units: 5 % of the
+/// value plus a tenth of the metric's limit. On one host the gate repeats
+/// bit for bit (two full runs on the M5 Pro: every cell identical); the
+/// slack is for other GPUs and backends, which round a little differently.
+fn slack(metric: &str, recorded: f64) -> f64 {
+    0.05 * recorded.abs() + 0.1 * threshold(metric)
+}
+
+fn expected(row: &str, chart: &str, metric: &str, place: &str) -> Option<&'static Known> {
+    known_failures()
         .iter()
-        .find(|e| e.1 == row && e.2 == chart && e.3 == metric)
+        .find(|e| e.row == row && e.chart == chart && e.metric == metric && e.place == place)
 }
 
 // ---- charts ---------------------------------------------------------------
@@ -665,6 +459,7 @@ fn narrow_bar_chart(seed: u64) -> DynamicImage {
 /// gain on the flat block's (so a tool that raises noise evenly is not
 /// charged; one that makes narrow structures mottled is).
 fn mottle_cells(
+    band: &str,
     op: &LabImage,
     reference: &LabImage,
     rows: std::ops::Range<u32>,
@@ -685,7 +480,7 @@ fn mottle_cells(
         let (o, r) = (rms(op, xs.clone()), rms(reference, xs));
         out.push(Cell {
             metric: "mottle",
-            place: format!("{} px bar", b - a),
+            place: format!("{band} {} px bar", b - a),
             value: o - gain * r,
             detail: format!("4px blocks {o:.3} vs {r:.3}, flat gain {gain:.2}"),
         });
@@ -793,8 +588,10 @@ fn glow_cells(op: &LabImage, input: &DynamicImage, labels: &[&str; 3], out: &mut
             let mut worst = (0.0f64, start, 0.0);
             for r in (0..start).rev() {
                 let p = ring(r);
+                // Near-grey rings have no hue to keep; rings inside them
+                // still count (a glow may go grey, then pink at its core).
                 if p[1].hypot(p[2]) < 10.0 {
-                    break;
+                    continue;
                 }
                 let d = turn(p, h0) - turn(input_ring(r), input_h0);
                 if d > worst.0 {
@@ -1391,6 +1188,10 @@ fn bare() -> Value {
     recipe
 }
 
+/// The falloff of new linear and radial gradients (`GRADIENT_VERSION` in
+/// src/utils/maskUtils.ts, checked by `mask_rows_use_the_new_gradient_falloff`).
+const GRADIENT_VERSION: u32 = 2;
+
 /// A mask layer of a new edit with `adjustments`.
 fn layer(sub_mask: Value, adjustments: Value) -> Value {
     json!({"id": "gate", "name": "gate", "visible": true, "invert": false, "opacity": 100,
@@ -1511,7 +1312,7 @@ fn grid() -> Vec<(String, Value)> {
         json!({"masks": [layer(
             json!({"id": "l", "type": "linear", "visible": true, "invert": false, "opacity": 100,
                 "mode": "additive", "parameters": {"startX": 810, "startY": 0, "endX": 810,
-                "endY": 1080, "range": 400}}),
+                "endY": 1080, "range": 400, "gradientVersion": GRADIENT_VERSION}}),
             json!({"exposure": 2.0}),
         )]}),
     ));
@@ -1520,7 +1321,8 @@ fn grid() -> Vec<(String, Value)> {
         json!({"masks": [layer(
             json!({"id": "r", "type": "radial", "visible": true, "invert": false, "opacity": 100,
                 "mode": "additive", "parameters": {"centerX": 810, "centerY": 540,
-                "radiusX": 500, "radiusY": 400, "rotation": 0, "feather": 0.5}}),
+                "radiusX": 500, "radiusY": 400, "rotation": 0, "feather": 0.5,
+                "gradientVersion": GRADIENT_VERSION}}),
             json!({"exposure": -1.5}),
         )]}),
     ));
@@ -2048,7 +1850,14 @@ fn measure(
                     ));
                 }
                 if chart.name == NARROW_BARS_CHART {
-                    mottle_cells(op, reference, band.rows.clone(), tone_row, &mut out);
+                    mottle_cells(
+                        band.name,
+                        op,
+                        reference,
+                        band.rows.clone(),
+                        tone_row,
+                        &mut out,
+                    );
                 }
                 rim_cells(
                     band.name,
@@ -2128,9 +1937,10 @@ fn measure(
 
 // ---- the gate ---------------------------------------------------------------
 
-/// Writes a diagnostic file through a temporary file published without
-/// overwriting (`rawtonic_fs::no_clobber`): an existing file of that name is
-/// an error, never replaced.
+/// Writes a diagnostic file through a synced temporary file published in
+/// one atomic step without overwriting (`rawtonic_fs::no_clobber::
+/// persist_atomic`): an existing file of that name is an error, never
+/// replaced; volumes without exclusive rename are refused.
 fn write_new(path: &std::path::Path, bytes: &[u8]) {
     use std::io::Write as _;
     let mut temp =
@@ -2138,7 +1948,7 @@ fn write_new(path: &std::path::Path, bytes: &[u8]) {
     temp.write_all(bytes)
         .and_then(|()| temp.as_file().sync_all())
         .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-    rawtonic_fs::no_clobber::persist(temp, path)
+    rawtonic_fs::no_clobber::persist_atomic(temp, path)
         .unwrap_or_else(|e| panic!("{}: {e} (the gate never replaces a file)", path.display()));
 }
 
@@ -2197,6 +2007,22 @@ fn artefact_gate() {
     rawtonic_engine::edge_fringe::gpu::register(context.device.clone(), context.queue.clone());
     let slot = GpuProcessorSlot::new(None);
     let charts = charts();
+    // Luminance NR's edge-preserving pass fades in from a measured noise of
+    // 0.005 to 0.008 (shader `LUMA_NR_EDGE_NOISE`): the noisy charts must
+    // switch it on, one of them fully, or the NR rows would not cover it.
+    let noisy = ["flat patches", NARROW_BARS_CHART, BEYOND_BLUE_CHART].map(|name| {
+        let chart = charts.iter().find(|c| c.name == name).unwrap();
+        assert!(
+            chart.noise > 0.005,
+            "{name}: noise level {} leaves Luminance NR's edge pass off",
+            chart.noise
+        );
+        chart.noise
+    });
+    assert!(
+        noisy.iter().any(|n| *n >= 0.008),
+        "no chart turns Luminance NR's edge pass fully on: {noisy:?}"
+    );
     let base = new_edit();
     let rows = grid();
     // Only the rows whose names contain one of these (comma-separated).
@@ -2214,7 +2040,8 @@ fn artefact_gate() {
     let mut failures = Vec::new();
     let mut expected_seen = Vec::new();
     // Known cells measured, and whether they still fail.
-    let mut measured_known: BTreeMap<(String, String, &str), bool> = BTreeMap::new();
+    let mut measured_known: BTreeMap<(String, String, &'static str, String), bool> =
+        BTreeMap::new();
     let mut table = Vec::new();
     for chart in &charts {
         let defaults = render_lab(&context, &slot, chart, &base);
@@ -2300,59 +2127,65 @@ fn artefact_gate() {
             if let Some(problem) = reach_problem(name, chart, op, reference) {
                 failures.push(problem);
             }
-            // The worst cell per metric of this chart.
-            let mut worst: BTreeMap<&str, Cell> = BTreeMap::new();
             // A mask layer changes the photo locally by design: only its
             // gradient's smoothness is an artefact.
             let mask_row = changes.get("masks").is_some();
             let dump = dump_dir.as_deref().map(|dir| (dir, name.as_str()));
+            // Every measured place is judged on its own: a known failure's
+            // allowance holds only where it was recorded.
             for cell in measure(chart, name, op, reference, clean_render.as_ref(), dump) {
                 if mask_row && cell.metric != "band" {
                     continue;
                 }
-                if worst.get(cell.metric).is_none_or(|w| cell.value > w.value) {
-                    worst.insert(cell.metric, cell);
-                }
-            }
-            for cell in worst.into_values() {
                 let limit = limit(name, &chart.name, cell.metric);
                 let fails = cell.value > limit;
-                let expected = expected(name, &chart.name, cell.metric);
+                let expected = expected(name, &chart.name, cell.metric, &cell.place);
                 if expected.is_some() {
-                    measured_known.insert((name.clone(), chart.name.clone(), cell.metric), fails);
+                    measured_known.insert(
+                        (
+                            name.clone(),
+                            chart.name.clone(),
+                            cell.metric,
+                            cell.place.clone(),
+                        ),
+                        fails,
+                    );
                 }
                 let line = format!(
-                    "{name} | {} | {} {:.2} (limit {limit}) at {} — {}",
+                    "{name} | {} | {} {:.3} (limit {limit}) at {} — {}",
                     chart.name, cell.metric, cell.value, cell.place, cell.detail
                 );
                 match (fails, expected) {
-                    (true, Some(e))
-                        if cell.value
-                            <= (e.4 * (1.0 + RATCHET_MARGIN.0)).max(e.4 + RATCHET_MARGIN.1) =>
-                    {
-                        expected_seen.push(format!("[{}] {line}", e.0))
+                    (true, Some(e)) if cell.value <= e.value + slack(cell.metric, e.value) => {
+                        expected_seen.push(format!("[{}] {line}", e.task))
                     }
                     (true, Some(e)) => failures.push(format!(
-                        "worse than the known failure [{}] (recorded {:.2}): {line}",
-                        e.0, e.4
+                        "worse than the known failure [{}] (recorded {:.3}): {line}",
+                        e.task, e.value
                     )),
                     (true, None) => failures.push(line.clone()),
                     (false, _) => {}
                 }
                 table.push(json!({
                     "recipe": name, "chart": chart.name, "metric": cell.metric,
-                    "value": (cell.value * 1000.0).round() / 1000.0, "limit": limit,
-                    "fails": fails, "expected": expected.map(|e| e.0),
+                    "value": cell.value, "limit": limit,
+                    "fails": fails, "expected": expected.map(|e| e.task.clone()),
                     "place": cell.place, "detail": cell.detail,
                 }));
             }
         }
     }
-    for (task, row, chart, metric, _) in EXPECTED {
-        let key = (row.to_string(), chart.to_string(), *metric);
+    for e in known_failures() {
+        let key = (
+            e.row.clone(),
+            e.chart.clone(),
+            e.metric.as_str(),
+            e.place.clone(),
+        );
         if measured_known.get(&key) == Some(&false) {
             failures.push(format!(
-                "known failure [{task}] {row} | {chart} | {metric} passes now: drop its EXPECTED entry"
+                "known failure [{}] {} | {} | {} at {} passes now: drop its line in tests/data/artefact_gate_known.tsv",
+                e.task, e.row, e.chart, e.metric, e.place
             ));
         }
     }
@@ -2397,25 +2230,11 @@ const WB_CAMERAS: [(&str, &str); 4] = [
     ("Canon", "Canon EOS M200"),
     ("FUJIFILM", "GFX100 II"),
 ];
-/// Limits: the largest ΔE76 between neighbouring grid points; a turn of b*
+/// Limits: a step between neighbouring grid points beyond twice its line's
+/// median step (ΔE76); a turn of b*
 /// against rising Kelvin or of a* against rising Tint; grid points without
 /// a balance (no multipliers, or a non-finite colour: the app falls back).
 const WB_LIMITS: [(&str, f64); 3] = [("wb_jump", 2.0), ("wb_turn", 0.5), ("wb_fallback", 0.0)];
-/// Known failures (task, camera model, metric, value on main 9c42a0888).
-#[rustfmt::skip] // one known cell per line
-const WB_EXPECTED: &[(&str, &str, &str, f64)] = &[
-    ("WBLK1", "ILCE-7M4", "wb_jump", 574833.492),
-    ("WBLK1", "ILCE-7M4", "wb_turn", 541548.946),
-    ("WBLK1", "ILCE-7M4", "wb_fallback", 20.0),
-    ("WBLK1", "NIKON Z 6", "wb_jump", 594787.880),
-    ("WBLK1", "NIKON Z 6", "wb_turn", 560349.144),
-    ("WBLK1", "NIKON Z 6", "wb_fallback", 16.0),
-    ("WBLK1", "Canon EOS M200", "wb_jump", 590093.002),
-    ("WBLK1", "Canon EOS M200", "wb_turn", 555925.891),
-    ("WBLK1", "GFX100 II", "wb_jump", 581121.984),
-    ("WBLK1", "GFX100 II", "wb_turn", 547473.466),
-    ("WBLK1", "GFX100 II", "wb_fallback", 17.0),
-];
 
 /// The grey's colour at each grid point (None: no balance).
 fn wb_grid(make: &str, model: &str) -> Vec<Vec<Option<[f64; 3]>>> {
@@ -2446,110 +2265,123 @@ fn wb_grid(make: &str, model: &str) -> Vec<Vec<Option<[f64; 3]>>> {
         .collect()
 }
 
-fn wb_cells(model: &str, grid: &[Vec<Option<[f64; 3]>>]) -> Vec<Cell> {
+/// One cell per grid point and step: `wb_fallback` (1 where the point has
+/// no balance), and for each step to the next Kelvin and the next Tint
+/// `wb_jump` (ΔE76 beyond twice the median step along that Kelvin or Tint
+/// line: at 2000 K one 50 K step moves a grey by about 2 ΔE, which is the
+/// scale, not a jump) and `wb_turn` (b* or a* falling back).
+fn wb_cells(grid: &[Vec<Option<[f64; 3]>>]) -> Vec<Cell> {
     let label = |t: usize, i: usize| format!("{} K / {:+}", 2000 + 50 * t, -60 + 2 * i as i32);
-    let mut fallback = Vec::new();
-    let (mut jump, mut turn) = ((0.0, String::new()), (0.0, String::new()));
+    let step = |t: usize, i: usize, kelvin: bool| -> Option<f64> {
+        let p = grid.get(t)?.get(i).copied().flatten()?;
+        let q = if kelvin {
+            grid.get(t + 1)?.get(i).copied().flatten()?
+        } else {
+            grid[t].get(i + 1).copied().flatten()?
+        };
+        Some(delta_e(p, q))
+    };
+    let median = |mut v: Vec<f64>| {
+        v.sort_by(f64::total_cmp);
+        v.get(v.len() / 2).copied().unwrap_or(0.0)
+    };
+    let (rows, columns) = (grid.len(), grid[0].len());
+    // Per Tint column the median Kelvin step, per Kelvin row the median Tint step.
+    let kelvin_median: Vec<f64> = (0..columns)
+        .map(|i| median((0..rows).filter_map(|t| step(t, i, true)).collect()))
+        .collect();
+    let tint_median: Vec<f64> = (0..rows)
+        .map(|t| median((0..columns).filter_map(|i| step(t, i, false)).collect()))
+        .collect();
+    let mut out = Vec::new();
     for (t, row) in grid.iter().enumerate() {
         for (i, point) in row.iter().enumerate() {
-            let Some(p) = point else {
-                fallback.push(label(t, i));
-                continue;
-            };
+            out.push(Cell {
+                metric: "wb_fallback",
+                place: label(t, i),
+                value: if point.is_none() { 1.0 } else { 0.0 },
+                detail: String::new(),
+            });
+            let Some(p) = point else { continue };
             // Rising Kelvin warms the render (b* up), rising Tint makes it
             // more magenta (a* up).
-            for (next, axis) in [
-                (grid.get(t + 1).and_then(|r| r[i]), 2),
-                (row.get(i + 1).copied().flatten(), 1),
+            for (kelvin, axis, name, typical) in [
+                (true, 2, "Kelvin", kelvin_median[i]),
+                (false, 1, "Tint", tint_median[t]),
             ] {
-                let Some(q) = next else { continue };
-                let d = delta_e(*p, q);
-                if d > jump.0 {
-                    jump = (
-                        d,
-                        format!(
-                            "{} → next {}",
-                            label(t, i),
-                            if axis == 2 { "Kelvin" } else { "Tint" }
-                        ),
-                    );
-                }
-                if p[axis] - q[axis] > turn.0 {
-                    turn = (
-                        p[axis] - q[axis],
-                        format!(
-                            "{} ({} turns back)",
-                            label(t, i),
-                            if axis == 2 { "b*" } else { "a*" }
-                        ),
-                    );
-                }
+                let Some(d) = step(t, i, kelvin) else {
+                    continue;
+                };
+                let q = if kelvin { grid[t + 1][i] } else { row[i + 1] }.unwrap();
+                let place = format!("{} → next {name}", label(t, i));
+                out.push(Cell {
+                    metric: "wb_jump",
+                    place: place.clone(),
+                    value: d - 2.0 * typical,
+                    detail: format!("ΔE {d:.2}, median step {typical:.2}"),
+                });
+                out.push(Cell {
+                    metric: "wb_turn",
+                    place,
+                    value: p[axis] - q[axis],
+                    detail: String::new(),
+                });
             }
         }
     }
-    vec![
-        Cell {
-            metric: "wb_jump",
-            place: model.to_string(),
-            value: jump.0,
-            detail: jump.1,
-        },
-        Cell {
-            metric: "wb_turn",
-            place: model.to_string(),
-            value: turn.0,
-            detail: turn.1,
-        },
-        Cell {
-            metric: "wb_fallback",
-            place: model.to_string(),
-            value: fallback.len() as f64,
-            detail: fallback
-                .iter()
-                .take(6)
-                .cloned()
-                .collect::<Vec<_>>()
-                .join(", "),
-        },
-    ]
+    out
 }
 
 #[test]
 fn custom_white_balance_is_smooth_at_low_kelvin() {
     let mut failures = Vec::new();
-    let mut seen = Vec::new();
+    let mut known_seen = 0;
     for (make, model) in WB_CAMERAS {
-        for cell in wb_cells(model, &wb_grid(make, model)) {
+        for cell in wb_cells(&wb_grid(make, model)) {
             let limit = WB_LIMITS.iter().find(|(m, _)| *m == cell.metric).unwrap().1;
-            let known = WB_EXPECTED
+            let known = known_wb_failures()
                 .iter()
-                .find(|e| e.1 == model && e.2 == cell.metric);
+                .find(|e| e.chart == model && e.metric == cell.metric && e.place == cell.place);
             let line = format!(
-                "{model} | {} {:.3} (limit {limit}) — {}",
-                cell.metric, cell.value, cell.detail
+                "{model} | {} | {} | {:.3} (limit {limit})",
+                cell.metric, cell.place, cell.value
             );
-            println!("{line}");
+            // `WB_GRID_PRINT=1` prints the failing cells as lines of the
+            // known-failures file (task WBLK1).
+            if cell.value > limit && std::env::var("WB_GRID_PRINT").is_ok() {
+                println!(
+                    "WBLK1\t\t{model}\t{}\t{}\t{:.3}",
+                    cell.metric, cell.place, cell.value
+                );
+            }
             match (cell.value > limit, known) {
-                (true, Some(e)) if cell.value <= e.3 * (1.0 + RATCHET_MARGIN.0) + 1e-9 => {
-                    seen.push(format!("[{}] {line}", e.0))
+                (true, Some(e)) if cell.value <= e.value + 0.05 * e.value.abs() + 0.1 * limit => {
+                    known_seen += 1
                 }
                 (true, Some(e)) => failures.push(format!(
                     "worse than the known failure [{}] (recorded {:.3}): {line}",
-                    e.0, e.3
+                    e.task, e.value
                 )),
                 (true, None) => failures.push(line),
                 (false, Some(e)) => failures.push(format!(
-                    "known failure [{}] passes now: drop its WB_EXPECTED entry: {line}",
-                    e.0
+                    "known failure [{}] passes now: drop its line in tests/data/artefact_gate_wb_known.tsv: {line}",
+                    e.task
                 )),
                 (false, None) => {}
             }
         }
     }
+    println!("{known_seen} known failures as recorded");
     assert!(
         failures.is_empty(),
-        "custom white balance at low Kelvin:\n{}",
-        failures.join("\n")
+        "custom white balance at low Kelvin ({} cells):\n{}",
+        failures.len(),
+        failures
+            .iter()
+            .take(60)
+            .cloned()
+            .collect::<Vec<_>>()
+            .join("\n")
     );
 }
 
@@ -2710,23 +2542,121 @@ fn hue_metrics_are_delta_h() {
 #[test]
 fn known_failures_name_rows_that_fail() {
     let rows: Vec<String> = grid().into_iter().map(|(n, _)| n).collect();
-    for (task, recipe, chart, metric, worst) in EXPECTED {
-        assert!(rows.iter().any(|r| r == recipe), "{task}: no row {recipe}");
+    let mut seen = std::collections::HashSet::new();
+    for e in known_failures() {
+        assert!(rows.contains(&e.row), "{}: no row {}", e.task, e.row);
         assert!(
-            THRESHOLDS.iter().any(|(m, _)| m == metric),
-            "{task}: no metric {metric}"
+            THRESHOLDS.iter().any(|(m, _)| *m == e.metric),
+            "{}: no metric {}",
+            e.task,
+            e.metric
         );
         assert!(
-            *worst > limit(recipe, chart, metric),
-            "{task}: {recipe} {chart} {metric} {worst} is no failure"
+            e.value > limit(&e.row, &e.chart, &e.metric),
+            "{}: {} {} {} {} {} is no failure",
+            e.task,
+            e.row,
+            e.chart,
+            e.metric,
+            e.place,
+            e.value
         );
-        assert_eq!(
-            EXPECTED
-                .iter()
-                .filter(|e| e.1 == *recipe && e.2 == *chart && e.3 == *metric)
-                .count(),
-            1,
-            "{recipe} {chart} {metric} is listed twice"
+        assert!(
+            seen.insert((&e.row, &e.chart, &e.metric, &e.place)),
+            "{} {} {} {} is listed twice",
+            e.row,
+            e.chart,
+            e.metric,
+            e.place
         );
     }
+    for e in known_wb_failures() {
+        assert!(
+            WB_CAMERAS.iter().any(|(_, m)| *m == e.chart),
+            "no camera {}",
+            e.chart
+        );
+        assert!(
+            WB_LIMITS.iter().any(|(m, _)| *m == e.metric),
+            "no metric {}",
+            e.metric
+        );
+    }
+}
+
+#[test]
+fn a_quantized_mask_feather_trips_the_banding_check() {
+    // A +20 L* layer over the linear mask's feather (x 410–1210) on a ramp:
+    // smooth, it passes; with its coverage in 12 levels, it bands.
+    let ramp = |x: u32| 30.0 + 0.02 * x as f64;
+    let coverage = |x: u32| ((x as f64 - 410.0) / 800.0).clamp(0.0, 1.0);
+    let smooth = flat_profile(|x| ramp(x) + 20.0 * coverage(x));
+    let stepped = flat_profile(|x| ramp(x) + 20.0 * (coverage(x) * 12.0).round() / 12.0);
+    let reference = flat_profile(ramp);
+    for (profile, fails) in [(&smooth, false), (&stepped, true)] {
+        let mut cells = Vec::new();
+        gradient_cells("t", true, profile, &reference, &mut cells);
+        let band = cells.iter().find(|c| c.metric == "band").unwrap();
+        assert_eq!(band.value > threshold("band"), fails, "{band:?}");
+    }
+}
+
+#[test]
+fn mask_rows_use_the_new_gradient_falloff() {
+    let source = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../src/utils/maskUtils.ts"
+    ))
+    .expect("src/utils/maskUtils.ts");
+    let declared = source
+        .lines()
+        .find_map(|l| l.strip_prefix("export const GRADIENT_VERSION = "))
+        .and_then(|v| v.trim_end_matches(';').trim().parse::<u32>().ok())
+        .expect("GRADIENT_VERSION in maskUtils.ts");
+    assert_eq!(
+        declared, GRADIENT_VERSION,
+        "new gradients' falloff changed: update the gate"
+    );
+    for (name, changes) in grid() {
+        if let Some(layers) = changes.get("masks") {
+            let version = &layers[0]["subMasks"][0]["parameters"]["gradientVersion"];
+            assert_eq!(version, &json!(GRADIENT_VERSION), "{name}");
+        }
+    }
+}
+
+#[test]
+fn glow_metric_sees_a_pink_core_inside_a_grey_ring() {
+    // Cell (unclipped, 0.5x): orange outside, grey from 25 to 40 px, pink
+    // inside; every other cell orange throughout.
+    let orange = [60.0, 30.0, 50.0];
+    let (cx, cy) = (GLOW_CELL.0 / 2, GLOW_CELL.1 / 2);
+    let lab = LabImage(
+        (0..H)
+            .flat_map(|y| (0..W).map(move |x| (x, y)))
+            .map(|(x, y)| {
+                if x >= GLOW_CELL.0 || y >= GLOW_CELL.1 {
+                    return orange;
+                }
+                let r = ((x as f64 - cx as f64).powi(2) + (y as f64 - cy as f64).powi(2)).sqrt();
+                if r < 25.0 {
+                    [80.0, 40.0, -5.0]
+                } else if r < 40.0 {
+                    [70.0, 1.0, 1.0]
+                } else {
+                    orange
+                }
+            })
+            .collect(),
+    );
+    let input = DynamicImage::ImageRgb32F(ImageBuffer::from_pixel(
+        W,
+        H,
+        image::Rgb(GLOW_COLOUR.map(|c| 0.3 * c)),
+    ));
+    let mut cells = Vec::new();
+    glow_cells(&lab, &input, &GLOW_CLIPS, &mut cells);
+    let pink = &cells[0];
+    assert!(pink.value > 45.0, "{pink:?}");
+    assert!(cells[1..].iter().all(|c| c.value.abs() < 1e-9), "{cells:?}");
 }
