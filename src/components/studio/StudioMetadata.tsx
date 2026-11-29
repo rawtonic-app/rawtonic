@@ -5,7 +5,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { open as openInBrowser } from '@tauri-apps/plugin-shell';
 import { Check, X } from 'lucide-react';
 import { notify } from '../../activity/notify';
-import i18n from 'i18next';
+import i18n, { type ParseKeys } from 'i18next';
 import { useTranslation } from 'react-i18next';
 import { useLibraryStore } from '../../store/useLibraryStore';
 import { useEditorStore } from '../../store/useEditorStore';
@@ -766,10 +766,13 @@ export function StudioExif() {
   const [mapFor, setMapFor] = useState<string | null>(null);
   const lat = gpsDegrees(exif.GPSLatitude, exif.GPSLatitudeRef);
   const lon = gpsDegrees(exif.GPSLongitude, exif.GPSLongitudeRef);
+  // The tag's name in the UI language where the app has one (a handful of the common tags),
+  // else the tag name split into words.
+  const label = (key: string) => t(`studio.metadata.exif.tags.${key}` as ParseKeys, { defaultValue: exifLabel(key) });
   const entries = Object.entries(exif)
     .filter(([key, value]) => {
       const text = filter.trim().toLowerCase();
-      return !text || exifLabel(key).toLowerCase().includes(text) || String(value).toLowerCase().includes(text);
+      return !text || label(key).toLowerCase().includes(text) || String(value).toLowerCase().includes(text);
     })
     .sort(([a], [b]) => a.localeCompare(b));
   return (
@@ -820,7 +823,7 @@ export function StudioExif() {
           <dl className="studio-metadata-details studio-exif">
             {entries.map(([key, value]) => (
               <div key={key}>
-                <dt title={key}>{exifLabel(key)}</dt>
+                <dt title={key}>{label(key)}</dt>
                 <dd title={String(value)}>{String(value)}</dd>
               </div>
             ))}

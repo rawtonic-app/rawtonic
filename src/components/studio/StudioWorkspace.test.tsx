@@ -158,17 +158,17 @@ describe('grid keyboard reveal', () => {
     try {
       const { rerender, unmount } = render(<StudioBrowser {...props} files={files} currentPath={files[0].path} />);
       const grid = screen.getByRole('listbox');
-      // 800 px wide at 190 px: 4 per row, rows of round(200 * 0.72) + 57 = 201 px.
+      // 800 px wide at 190 px: 4 per row, rows of round(200 * 0.72) + 62 = 206 px.
       expect(useUIStore.getState().gridColumns).toBe(4);
       expect(grid.scrollTop).toBe(0);
-      // Photo 40 is on row 10 (top 2010): scrolled so its row ends the view.
+      // Photo 40 is on row 10 (top 2060): scrolled so its row ends the view.
       rerender(<StudioBrowser {...props} files={files} currentPath={files[40].path} />);
-      expect(grid.scrollTop).toBe(2010 + 201 - 500);
+      expect(grid.scrollTop).toBe(2060 + 206 - 500);
       // Its tile is mounted now.
       expect(grid.textContent).toContain('photo-40.jpg');
       // Back up to photo 4 (row 1): scrolled so its row starts the view.
       rerender(<StudioBrowser {...props} files={files} currentPath={files[4].path} />);
-      expect(grid.scrollTop).toBe(201);
+      expect(grid.scrollTop).toBe(206);
       // Scrolled away by hand: photos arriving do not pull it back.
       grid.scrollTop = 6000;
       rerender(

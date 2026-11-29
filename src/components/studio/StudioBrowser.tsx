@@ -460,7 +460,7 @@ export default function StudioBrowser({
     ? dockExtent(box.width / columns, dock.names)
     : horizontal
       ? 112
-      : Math.round((box.width / columns) * 0.72) + 57;
+      : Math.round((box.width / columns) * 0.72) + 62;
   const range = visibleRange(files.length, offset, horizontal ? box.width : box.height, extent, columns);
   // The docked grid comes back where it was left (once the box is measured).
   useLayoutEffect(() => {

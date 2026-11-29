@@ -6,6 +6,13 @@
  * - `error` and `warn` go to the activity centre's Needs attention, where
  *   they stay until resolved or dismissed: a failure is never only a toast
  *   that vanishes, and a background failure never opens a dialog.
+ * - An `error` of something the user just did (the default) also shows as a
+ *   toast of about 8 s, so it is seen without opening the activity centre
+ *   (UIFIX1: a failed rename, move or save was visible only as a dot). Work
+ *   that runs on its own (camera events, a search typed ahead) passes
+ *   `background: true` and stays in the centre alone; a warning never
+ *   toasts. The toast has the entry's id, so the same failure again
+ *   renews one toast instead of stacking.
  * - `success` and `info` confirm the user's own action: a short toast
  *   (about 3 s), also logged under Done.
  *
@@ -24,9 +31,13 @@ import {
 
 /** A confirmation's time on screen. */
 export const CONFIRMATION_MS = 3000;
+/** A failure's toast stays longer: there is something to read and act on. */
+export const FAILURE_MS = 8000;
 
 export interface NotifyOptions extends Pick<ToastOptions, 'toastId' | 'autoClose' | 'closeOnClick'> {
   source?: ActivitySource;
+  /** The failure comes from work that runs on its own, not from the user's action: no toast. */
+  background?: boolean;
   /** The plain text of rich content (else read from its elements). */
   title?: string;
   detail?: string;
@@ -76,7 +87,7 @@ function attention(status: 'failure' | 'warning', content: ActivityBody, options
   const same = useActivityStore
     .getState()
     .entries.find((entry) => entry.status === status && entry.source === source && entry.title === title);
-  return useActivityStore.getState().report(status, {
+  const id = useActivityStore.getState().report(status, {
     id: options?.toastId != null ? String(options.toastId) : same?.id,
     source,
     title,
@@ -85,6 +96,13 @@ function attention(status: 'failure' | 'warning', content: ActivityBody, options
     actions: options?.actions,
     paths: options?.paths
   });
+  // Rich content (with buttons) is read in the activity centre; the toast says the one line.
+  if (status === 'failure' && !options?.background)
+    toast.error(title, {
+      toastId: id,
+      autoClose: typeof options?.autoClose === 'number' ? options.autoClose : FAILURE_MS
+    });
+  return id;
 }
 
 function confirmation(kind: 'success' | 'info', content: ActivityBody, options?: NotifyOptions): Id {

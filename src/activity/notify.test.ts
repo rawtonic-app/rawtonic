@@ -1,7 +1,7 @@
 import { createElement } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { toast } from 'react-toastify';
-import { CONFIRMATION_MS, notify, plainText } from './notify';
+import { CONFIRMATION_MS, FAILURE_MS, notify, plainText } from './notify';
 import { resetActivityStore, useActivityStore } from '../store/useActivityStore';
 import '../i18n';
 
@@ -14,15 +14,30 @@ const entries = () => useActivityStore.getState().entries;
 beforeEach(() => resetActivityStore());
 afterEach(() => vi.clearAllMocks());
 
-it('puts a failure under Needs attention and shows no toast for it', () => {
+it('puts a failure under Needs attention and toasts it as well, a warning in the centre only', () => {
   notify.error('Failed to move 2 files: disk full');
   notify.warn('3 XMP files were changed by another program');
   expect(entries().map((e) => [e.status, e.title])).toEqual([
     ['failure', 'Failed to move 2 files: disk full'],
     ['warning', '3 XMP files were changed by another program']
   ]);
-  expect(toast.error).not.toHaveBeenCalled();
+  expect(toast.error).toHaveBeenCalledTimes(1);
+  expect(toast.error).toHaveBeenCalledWith(
+    'Failed to move 2 files: disk full',
+    expect.objectContaining({ autoClose: FAILURE_MS, toastId: entries()[0].id })
+  );
   expect(toast.warn).not.toHaveBeenCalled();
+});
+
+it('toasts nothing for a failure of background work, only the activity centre has it', () => {
+  notify.error('Download of IMG_0001.NEF failed', { source: 'tether', background: true });
+  expect(entries()).toHaveLength(1);
+  expect(toast.error).not.toHaveBeenCalled();
+});
+
+it('toasts a failure of rich content by its one line', () => {
+  notify.error(createElement('div', null, 'Not saved ', createElement('button', null, 'Retry')));
+  expect(toast.error).toHaveBeenCalledWith('Not saved', expect.any(Object));
 });
 
 it('confirms the user’s own action with a short toast, also logged under Done', () => {

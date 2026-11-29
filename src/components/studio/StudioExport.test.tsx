@@ -673,6 +673,8 @@ it("saves a shown recipe's changes to it, so a ticked recipe exports what it sho
   const plan = screen.getByRole('region', { name: 'This export' });
   expect(plan.textContent).toContain('Web');
   expect(plan.textContent).toContain('quality 80');
+  // With recipes listed, Current settings lines up with their names (a tick box's width in).
+  expect(screen.getByRole('button', { name: 'Current settings' }).closest('ul')?.classList).toContain('has-recipes');
   // Showing the recipe and changing it changes the plan at once and the
   // saved recipe shortly after; no separate update step.
   fireEvent.click(screen.getByRole('button', { name: 'Web' }));
@@ -685,6 +687,14 @@ it("saves a shown recipe's changes to it, so a ticked recipe exports what it sho
   // Current settings come back as they were left.
   fireEvent.click(screen.getByRole('button', { name: 'Current settings' }));
   expect((screen.getByLabelText('JPEG quality') as HTMLInputElement).value).toBe('70');
+});
+
+it('puts Current settings flush with the text above when no recipe is saved', () => {
+  useSettingsStore.setState({ appSettings: { exportPresets: [] } as unknown as AppSettings });
+  render(<StudioExport />);
+  expect(screen.getByRole('button', { name: 'Current settings' }).closest('ul')?.classList).not.toContain(
+    'has-recipes'
+  );
 });
 
 it('a JPEG file size limit replaces the quality with auto and shows in the plan', () => {

@@ -12,7 +12,7 @@ export interface Issue {
 const ENGLISH_WORDS =
   /\b(the|and|of|to|with|for|is|are|your|from|this|that|not|you|can|will|has|have|was|were|be|or|in|on)\b/g;
 
-/** The smallest click target (CSS px) of a button, link or field a person has to hit. */
+/** The smallest click target (CSS px) of a button, link or field a person has to hit (the gate; WCAG 2.2 AA asks 24 × 24, see docs/DEVELOPMENT.md). */
 export const MIN_TARGET = 16;
 
 const INTERACTIVE =
@@ -283,5 +283,14 @@ export function focusIndicated(el: Element): boolean {
   const s = getComputedStyle(el);
   const outline = s.outlineStyle !== 'none' && parseFloat(s.outlineWidth) > 0;
   const shadow = s.boxShadow && s.boxShadow !== 'none';
-  return Boolean(outline || shadow);
+  if (outline || shadow) return true;
+  // A field of free text and tokens rings the whole field (`:focus-within` outline), not its inner
+  // input. Only an outline of a near ancestor counts: a dialog's drop shadow is not a focus ring.
+  let p = el.parentElement;
+  for (let depth = 0; p && depth < 3; depth++, p = p.parentElement) {
+    if (!p.matches(':focus-within')) continue;
+    const ps = getComputedStyle(p);
+    if (ps.outlineStyle !== 'none' && parseFloat(ps.outlineWidth) > 0) return true;
+  }
+  return false;
 }

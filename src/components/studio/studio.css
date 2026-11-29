@@ -2030,7 +2030,8 @@
 }
 .studio-rating button {
   padding: 3px !important;
-  min-height: 22px !important;
+  min-width: 24px;
+  min-height: 24px !important;
 }
 .studio-rating button[aria-pressed='true'],
 .studio-photo-rating button[aria-pressed='true'] {
@@ -2280,14 +2281,18 @@
   display: flex;
   align-items: center;
   justify-content: flex-start;
-  margin-top: 3px;
-  gap: 1px;
-  height: 16px;
+  gap: 0;
+  height: 24px;
   flex-shrink: 0;
 }
+/* A target of 24 × 24 px (WCAG 2.2 AA 2.5.8); five fit the narrowest tile (150 px). */
 .studio-photo-rating button {
-  padding: 0 2px;
-  min-height: 16px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  min-height: 24px;
+  padding: 0;
   color: var(--studio-shade-muted);
 }
 .is-filmstrip .studio-photo {
@@ -2536,7 +2541,7 @@
 }
 .studio-library-footer input {
   width: 100px;
-  height: 16px;
+  height: 24px;
   accent-color: var(--studio-accent-fill);
 }
 .studio-navigator {
@@ -2582,7 +2587,11 @@
   min-height: 23px;
 }
 .studio-folder > button:first-child {
-  width: 13px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  min-height: 24px;
 }
 .studio-folder > .is-expanded svg {
   transform: rotate(90deg);
@@ -4796,7 +4805,8 @@ body.is-dragging.is-drop-refused * {
 
 .studio-workspace .studio-clipping-toggle {
   font-size: 9px;
-  min-height: 14px;
+  min-height: 24px;
+  min-width: 24px;
   padding: 0 4px;
   color: var(--studio-shade-muted);
   border: 1px solid transparent;
@@ -4911,8 +4921,9 @@ body.is-dragging.is-drop-refused * {
 .studio-export-recipes li.studio-preset-confirm > span:last-child {
   flex: 1;
 }
-/* Current settings: no tick box, aligned with the recipe names. */
-.studio-export-recipes .studio-export-current {
+/* Current settings: no tick box; with recipes listed it lines up with their
+   names, alone it stands flush with the text above. */
+.studio-export-recipes .has-recipes .studio-export-current {
   margin-left: 21px;
 }
 /* What the settings on the right are (the unsaved ones or a recipe). */
@@ -6666,6 +6677,10 @@ button.studio-button.is-destructive:hover:not(:disabled) {
 .studio-capture-time p {
   margin: 0;
 }
+/* Help text in these dialogs lines up with the controls (the tool panels' padding is for the side). */
+.studio-capture-time .studio-help {
+  padding: 0;
+}
 .studio-capture-time-modes {
   display: flex;
   flex-wrap: wrap;
@@ -6734,6 +6749,72 @@ button.studio-button.is-destructive:hover:not(:disabled) {
   display: flex;
   justify-content: flex-end;
   gap: 8px;
+  margin-top: 4px;
+}
+/* Auto-Stack: label, slider and value on one row, the slider like every other
+   studio slider (adjustment-track); a checkbox with its text, in the dialog's
+   own input colours. */
+.studio-auto-stack-interval {
+  display: grid;
+  grid-template-columns: minmax(0, 11em) minmax(0, 1fr) 7em;
+  align-items: center;
+  gap: 10px;
+}
+.studio-auto-stack-interval output {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  color: var(--studio-shade-muted);
+}
+.studio-auto-stack .adjustment-track {
+  height: 24px;
+}
+.studio-auto-stack-camera {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 24px;
+}
+/* Session Folders (SessionFoldersDialog.tsx): one row per folder, its name at the
+   left, the path with what it means under it, Change… at the right edge. */
+.studio-session-folders-list {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+}
+.studio-session-folder {
+  display: grid;
+  grid-template-columns: 8em minmax(0, 1fr);
+  gap: 4px 12px;
+  align-items: start;
+  padding: 8px 0;
+  border-top: 1px solid var(--studio-shade-raised);
+}
+.studio-session-folder:first-child {
+  border-top: 0;
+}
+.studio-session-folder dt {
+  margin: 0;
+  padding-top: 4px;
+  font-weight: 600;
+}
+.studio-session-folder dd {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 2px 12px;
+  align-items: start;
+  margin: 0;
+  min-width: 0;
+}
+.studio-session-folder dd > span {
+  grid-column: 1;
+  min-width: 0;
+}
+.studio-session-folder dd > .studio-help {
+  padding: 0;
+}
+.studio-session-folder dd > button {
+  grid-column: 2;
+  grid-row: 1 / span 3;
 }
 /* Add Folder… (G39 AF): the chosen folder in full, and the banner over the
    grid of a listed folder whose photographs are not in the catalog yet. */

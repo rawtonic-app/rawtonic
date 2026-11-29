@@ -776,7 +776,11 @@ export function useTauriListeners({
         // Said here, not in the tether panel: also with no panel shown
         // (fullscreen).
         if (error)
-          notify.error(i18n.t('session.tether.importFailed', { file: cameraName, error }), { source: 'tether' });
+          // Downloads run on their own, shot after shot: the activity centre, no toast per file.
+          notify.error(i18n.t('session.tether.importFailed', { file: cameraName, error }), {
+            source: 'tether',
+            background: true
+          });
         showCapture(event.payload, true);
       }),
       listen<{ kind?: string; message: string; request?: number | null; exposure?: number | null }>(

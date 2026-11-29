@@ -123,6 +123,22 @@ describe('ConfirmModal', () => {
     expect(choice.onClose).toHaveBeenCalledTimes(3);
   });
 
+  it('fills exactly one button of a three-button confirm: the confirm, not the secondary choice', () => {
+    render(
+      <ConfirmModal
+        isOpen
+        title="Unsaved"
+        confirmText="Save"
+        secondaryText="Don't save"
+        cancelText="Cancel"
+        onConfirm={vi.fn()}
+        onClose={vi.fn()}
+      />
+    );
+    const filled = screen.getAllByRole('button').filter((b) => b.classList.contains('is-primary'));
+    expect(filled.map((b) => b.textContent)).toEqual(['Save']);
+  });
+
   it('opens above a modal dialog it was asked from, not under it', () => {
     // The Create library dialog is a modal <dialog> (top layer): a
     // confirmation outside it would be drawn under it and inert.
