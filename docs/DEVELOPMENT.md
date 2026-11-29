@@ -212,7 +212,7 @@ ARTEFACT_GATE_OUT=gate.json ARTEFACT_GATE_ROWS="highlights -100" ARTEFACT_GATE_D
   cargo test -p rawtonic-gpu --locked --lib -- --ignored artefact_gate::artefact_gate --nocapture
 ```
 
-`ARTEFACT_GATE_OUT` writes every cell (row, chart, metric, value, limit, where) as JSON, `ARTEFACT_GATE_ROWS` limits the run to rows whose names contain one of the comma-separated words, and `ARTEFACT_GATE_DUMP` writes the step charts' column profiles (CIELAB, edit and reference) as CSV for looking at a cell. The pipeline has no CPU reference, so there is no CPU subset; the metrics themselves are tested without a GPU (`rim_metric_is_zero_for_clean_steps_and_finds_rims` and its neighbours run with the normal tests). Stages before the GPU render other than the edge-fringe pass (demosaicing, highlight reconstruction, lateral CA) are not covered.
+`ARTEFACT_GATE_OUT` writes every cell (row, chart, metric, value, limit, where) as JSON, `ARTEFACT_GATE_ROWS` limits the run to rows whose names contain one of the comma-separated words, and `ARTEFACT_GATE_DUMP` writes the step charts' column profiles (CIELAB, edit and reference) as CSV for looking at a cell. The pipeline has no CPU reference, so there is no CPU subset; the metrics themselves are tested without a GPU (`rim_metric_is_zero_for_clean_steps_and_finds_rims` and its neighbours run with the normal tests). Demosaicing and highlight reconstruction are covered only on the two Bayer (RGGB) DNG charts with one made-up camera; lateral CA, X-Trans and other sensor layouts are not covered.
 
 Compare full-resolution exports of the changed build against the previous commit as well (`rawtonic export` on copies of public sample RAWs, byte for byte): edits the change should not touch must stay identical.
 

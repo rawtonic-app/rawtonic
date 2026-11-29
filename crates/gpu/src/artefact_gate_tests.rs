@@ -1747,6 +1747,9 @@ fn hue_cell(place: String, op: [f64; 3], reference: [f64; 3]) -> Cell {
     }
 }
 
+/// The width of the pieces a gradient's steps are judged in.
+const BAND_PIECE: usize = 64;
+
 fn gradient_cells(
     name: &str,
     monotonic: bool,
@@ -1756,20 +1759,25 @@ fn gradient_cells(
 ) {
     // 8 px clear of the frame.
     let span = 8..W as usize - 8;
-    let max_step = |p: &[[f64; 3]]| {
-        span.clone()
-            .skip(1)
-            .map(|x| (delta_e(p[x], p[x - 1]), x))
-            .fold((0.0, 0), |m, v| if v.0 > m.0 { v } else { m })
-    };
-    let (so, x) = max_step(op);
-    let (sr, _) = max_step(reference);
-    out.push(Cell {
-        metric: "band",
-        place: name.to_string(),
-        value: so - sr,
-        detail: format!("step {so:.3} at x {x} vs {sr:.3}"),
-    });
+    // Each step against the reference's step at the same place, judged in
+    // 64 px pieces (a known step allows nothing elsewhere on the strip).
+    let step = |p: &[[f64; 3]], x: usize| delta_e(p[x], p[x - 1]);
+    for start in (span.start + 1..span.end).step_by(BAND_PIECE) {
+        let end = (start + BAND_PIECE).min(span.end);
+        let (excess, x) = (start..end)
+            .map(|x| (step(op, x) - step(reference, x), x))
+            .fold((f64::MIN, start), |m, v| if v.0 > m.0 { v } else { m });
+        out.push(Cell {
+            metric: "band",
+            place: format!("{name} x {start}-{}", end - 1),
+            value: excess,
+            detail: format!(
+                "step {:.3} at x {x} vs {:.3}",
+                step(op, x),
+                step(reference, x)
+            ),
+        });
+    }
     if monotonic {
         let direction = (reference[span.end - 1][0] - reference[span.start][0]).signum();
         let reversal = |p: &[[f64; 3]]| {
@@ -1795,7 +1803,6 @@ fn gradient_cells(
     }
 }
 
-/// `dump`: a folder and the row's name, to write the step charts' profiles to.
 /// Whether a row changes tone or colour (its noise gain is allowed).
 fn changes_tone(row: &str) -> bool {
     !(row == "defaults"
@@ -1806,7 +1813,8 @@ fn changes_tone(row: &str) -> bool {
         || row.starts_with("defringe"))
 }
 
-/// `clean`: the noise-free twin rendered bare (the plaster).
+/// `clean`: the noise-free twin rendered bare (the plaster); `dump`: a
+/// folder and the row's name, to write the step charts' profiles to.
 fn measure(
     chart: &GateChart,
     row: &str,
@@ -2023,6 +2031,18 @@ fn artefact_gate() {
         noisy.iter().any(|n| *n >= 0.008),
         "no chart turns Luminance NR's edge pass fully on: {noisy:?}"
     );
+    // And the rows that raise it must reach the shader with it on.
+    for (name, changes) in grid()
+        .iter()
+        .filter(|(n, _)| n.starts_with("lumaNoiseReduction"))
+    {
+        let prepared =
+            get_all_adjustments_from_json(&with_changes(&new_edit(), changes), true, None);
+        assert!(
+            prepared.global.luma_noise_reduction > 0.0,
+            "{name}: Luminance NR off"
+        );
+    }
     let base = new_edit();
     let rows = grid();
     // Only the rows whose names contain one of these (comma-separated).
@@ -2182,6 +2202,15 @@ fn artefact_gate() {
             e.metric.as_str(),
             e.place.clone(),
         );
+        let selected = filter
+            .as_ref()
+            .is_none_or(|f| f.split(',').any(|f| e.row.contains(f)));
+        if selected && !measured_known.contains_key(&key) {
+            failures.push(format!(
+                "known failure [{}] {} | {} | {} at {} was not measured (renamed, or no longer emitted): fix its line in tests/data/artefact_gate_known.tsv",
+                e.task, e.row, e.chart, e.metric, e.place
+            ));
+        }
         if measured_known.get(&key) == Some(&false) {
             failures.push(format!(
                 "known failure [{}] {} | {} | {} at {} passes now: drop its line in tests/data/artefact_gate_known.tsv",
@@ -2517,7 +2546,7 @@ fn gradient_metrics_find_steps_and_reversals() {
     for (profile, metric) in [(&stepped, "band"), (&turned, "reversal")] {
         let mut cells = Vec::new();
         gradient_cells("t", true, profile, &ramp, &mut cells);
-        let cell = cells.iter().find(|c| c.metric == metric).unwrap();
+        let cell = worst(&cells, metric);
         assert!(cell.value > threshold(metric), "{cell:?}");
     }
 }
@@ -2586,17 +2615,36 @@ fn known_failures_name_rows_that_fail() {
 
 #[test]
 fn a_quantized_mask_feather_trips_the_banding_check() {
-    // A +20 L* layer over the linear mask's feather (x 410–1210) on a ramp:
-    // smooth, it passes; with its coverage in 12 levels, it bands.
+    // The linear mask row's own coverage (gradientVersion 2, generated as
+    // the app does), lifting a ramp by up to 20 L*: as generated it passes;
+    // quantized to 12 levels it bands.
+    let recipe = grid()
+        .into_iter()
+        .find(|(n, _)| n.starts_with("linear mask"))
+        .map(|(_, changes)| with_changes(&new_edit(), &changes))
+        .unwrap();
+    let mask = masks_for(&recipe).pop().unwrap();
+    let y = GRADIENT_BANDS[0].rows.start;
+    let coverage: Vec<f64> = match mask.wide() {
+        Some(wide) => (0..W)
+            .map(|x| f64::from(wide[(y * W + x) as usize]) / 65535.0)
+            .collect(),
+        None => (0..W)
+            .map(|x| f64::from(mask.get_pixel(x, y).0[0]) / 255.0)
+            .collect(),
+    };
+    assert!(
+        coverage[100] < 0.01 && coverage[1500] > 0.99,
+        "the feather crosses the strip"
+    );
     let ramp = |x: u32| 30.0 + 0.02 * x as f64;
-    let coverage = |x: u32| ((x as f64 - 410.0) / 800.0).clamp(0.0, 1.0);
-    let smooth = flat_profile(|x| ramp(x) + 20.0 * coverage(x));
-    let stepped = flat_profile(|x| ramp(x) + 20.0 * (coverage(x) * 12.0).round() / 12.0);
     let reference = flat_profile(ramp);
+    let smooth = flat_profile(|x| ramp(x) + 20.0 * coverage[x as usize]);
+    let stepped = flat_profile(|x| ramp(x) + 20.0 * (coverage[x as usize] * 12.0).round() / 12.0);
     for (profile, fails) in [(&smooth, false), (&stepped, true)] {
         let mut cells = Vec::new();
         gradient_cells("t", true, profile, &reference, &mut cells);
-        let band = cells.iter().find(|c| c.metric == "band").unwrap();
+        let band = worst(&cells, "band");
         assert_eq!(band.value > threshold("band"), fails, "{band:?}");
     }
 }

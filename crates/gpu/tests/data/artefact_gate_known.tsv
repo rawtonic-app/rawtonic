@@ -208,6 +208,7 @@ ARTG1-DHZ	clarity +50, dehaze +50	LED blue wall / blur 4	outline	top background 
 ARTG1-DHZ	clarity +50, dehaze +50	LED blue wall / blur 4	outline	top background 276-416 left edge	2.2567
 ARTG1-DHZ	clarity +50, dehaze +50	LED blue wall / blur 4	outline	top background 464-624 right edge	2.0122
 ARTG1-DHZ	clarity +50, dehaze +50	flat patches	hue	LED red	2.2744
+ARTG1-DHZ	clarity +50, dehaze +50	gradients	band	red-magenta-blue sweep x 1545-1608	0.8330
 ARTG1-DHZ	clarity +50, dehaze +50	raw: LED blue wall / blur 4	outline	bottom background 0-100 right edge	3.3255
 ARTG1-DHZ	clarity +50, dehaze +50	raw: LED blue wall / blur 4	outline	bottom background 112-252 left edge	3.2939
 ARTG1-DHZ	clarity +50, dehaze +50	raw: LED blue wall / blur 4	outline	bottom background 112-252 right edge	2.8991
@@ -304,7 +305,7 @@ ARTG1-DHZ	dehaze +100	fringed edges / blur 1	rim	top bar/block 624-784 left edge
 ARTG1-DHZ	dehaze +100	fringed edges / blur 1	rim	top bar/block 624-784 right edge	9.3103
 ARTG1-DHZ	dehaze +100	fringed edges / blur 1	rim	top bar/block 984-1384 left edge	9.2615
 ARTG1-DHZ	dehaze +100	fringed edges / blur 1	rim	top bar/block 984-1384 right edge	9.3225
-ARTG1-DHZ	dehaze +100	gradients	band	red-magenta-blue sweep	0.5217
+ARTG1-DHZ	dehaze +100	gradients	band	red-magenta-blue sweep x 1545-1608	1.1822
 ARTG1-DHZ	dehaze +100	grey steps / blur 1	rim	bottom background 0-100 right edge	4.3307
 ARTG1-DHZ	dehaze +100	grey steps / blur 1	rim	bottom background 112-252 left edge	4.3786
 ARTG1-DHZ	dehaze +100	grey steps / blur 1	rim	bottom background 112-252 right edge	5.6733
@@ -446,6 +447,7 @@ ARTG1-DHZ	dehaze +50	fringed edges / blur 1	rim	top bar/block 624-784 left edge	
 ARTG1-DHZ	dehaze +50	fringed edges / blur 1	rim	top bar/block 624-784 right edge	4.3864
 ARTG1-DHZ	dehaze +50	fringed edges / blur 1	rim	top bar/block 984-1384 left edge	4.3614
 ARTG1-DHZ	dehaze +50	fringed edges / blur 1	rim	top bar/block 984-1384 right edge	4.3951
+ARTG1-DHZ	dehaze +50	gradients	band	red-magenta-blue sweep x 1545-1608	0.8287
 ARTG1-DHZ	dehaze +50	grey steps / blur 1	rim	bottom background 112-252 right edge	3.5650
 ARTG1-DHZ	dehaze +50	grey steps / blur 1	rim	bottom background 1384-1620 left edge	3.9837
 ARTG1-DHZ	dehaze +50	grey steps / blur 1	rim	bottom background 276-416 left edge	3.5925
@@ -509,6 +511,7 @@ ARTG1-EXP	exposure +2	LED blue wall / blur 1	rim	top bar/block 624-784 left edge
 ARTG1-EXP	exposure +2	LED blue wall / blur 1	rim	top bar/block 624-784 right edge	1.2202
 ARTG1-EXP	exposure +2	LED blue wall / blur 1	rim	top bar/block 984-1384 left edge	1.3189
 ARTG1-EXP	exposure +2	LED blue wall / blur 1	rim	top bar/block 984-1384 right edge	1.2379
+ARTG1-EXP	exposure +2	gradients	band	red-magenta-blue sweep x 1097-1160	0.5055
 ARTG1-EXP	exposure +2	narrow bright bars, ISO 6400	rim	bottom background 1360-1620 left edge	1.4800
 ARTG1-EXP	exposure +2	narrow bright bars, ISO 6400	rim	bottom background 440-680 right edge	1.2170
 ARTG1-EXP	exposure +2	narrow bright bars, ISO 6400	rim	bottom background 760-1060 right edge	1.3650
@@ -526,6 +529,8 @@ ARTG1-EXP	exposure +2	raw: LED blue wall / blur 4	rim	top background 464-624 lef
 ARTG1-EXP	exposure +2	raw: LED blue wall / blur 4	rim	top background 464-624 right edge	1.5089
 ARTG1-EXP	exposure +2	raw: LED blue wall / blur 4	rim	top background 784-984 left edge	1.3842
 ARTG1-EXP	exposure +2	raw: LED blue wall / blur 4	rim	top background 784-984 right edge	1.4408
+ARTG1-GMT	saturation +100	gradients	band	red-magenta-blue sweep x 1545-1608	1.1091
+ARTG1-GMT	saturation +50	gradients	band	red-magenta-blue sweep x 1545-1608	0.8583
 ARTG1-HUE	contrast +100	flat patches	hue	LED blue, dark	4.1592
 ARTG1-HUE	contrast +50	flat patches	hue	LED blue, dark	2.0762
 ARTG1-HUE	contrast -100	flat patches	hue	LED blue beyond sRGB	3.6769
@@ -535,6 +540,11 @@ ARTG1-HUE	exposure +2, highlights -100	flat patches	hue	LED blue	2.0067
 ARTG1-HUE	exposure -2	flat patches	hue	LED blue, dark	2.7507
 ARTG1-HUE	saturation +100	flat patches	hue	LED red	4.5829
 ARTG1-HUE	saturation +50	flat patches	hue	LED red	2.1947
+ARTG1-MSK	linear mask, exposure +2	gradients	band	grey to LED blue x 1097-1160	0.6128
+ARTG1-MSK	linear mask, exposure +2	gradients	band	red-magenta-blue sweep x 1097-1160	0.8764
+ARTG1-MSK	linear mask, exposure +2	gradients	band	red-magenta-blue sweep x 1161-1224	0.5579
+ARTG1-GMT	shadows -100	gradients	band	red-magenta-blue sweep x 1545-1608	0.6431
+ARTG1-GMT	shadows -50	gradients	band	red-magenta-blue sweep x 1545-1608	0.5772
 ARTG1-RAW	contrast +100	raw: LED blue wall / blur 4	rim	bottom background 0-100 right edge	2.6438
 ARTG1-RAW	contrast +100	raw: LED blue wall / blur 4	rim	bottom background 112-252 left edge	2.6901
 ARTG1-RAW	contrast +100	raw: LED blue wall / blur 4	rim	bottom background 112-252 right edge	2.6978
@@ -1255,6 +1265,7 @@ ARTG1-SHP	sharpness 100	clipped highlights / blur 1	rim	bottom background 784-98
 ARTG1-SHP	sharpness 100	clipped highlights / blur 1	rim	bottom background 784-984 right edge	3.0926
 ARTG1-VIB	saturation +50, vibrance +50	flat patches	hue	LED blue, dark	2.6577
 ARTG1-VIB	saturation +50, vibrance +50	flat patches	hue	LED red	2.3021
+ARTG1-VIB	saturation +50, vibrance +50	gradients	band	red-magenta-blue sweep x 1545-1608	0.9620
 ARTG1-VIB	saturation +50, vibrance +50	narrow bright bars, ISO 6400	mottle	top 40 px bar	0.5648
 ARTG1-VIB	saturation +50, vibrance +50	raw: LED blue wall / blur 4	outline	top bar/block 100-112 left edge	2.1326
 ARTG1-VIB	saturation +50, vibrance +50	raw: LED blue wall / blur 4	outline	top bar/block 100-112 right edge	2.1273
@@ -1458,6 +1469,7 @@ BLUE1	default part: colour NR	LED blue beyond sRGB, ISO 800 / blur 4	rim	bottom 
 BLUE1	default part: colour NR	flat patches	blotch	LED blue beyond sRGB	0.5770
 BLUE1	default part: colour NR	flat patches	blotch	LED blue, dark	2.1708
 BLUE1	default part: colour NR	flat patches	hue	LED blue, dark	4.7046
+BLUE1	default part: colour NR	gradients	band	red-magenta-blue sweep x 1609-1611	0.5108
 BLUE1	defaults	flat patches	hue	LED blue, dark	4.5970
 CLRIM1	clarity +100	LED red / cyan wall / blur 4	rim	bottom bar/block 416-464 left edge	3.1755
 CLRIM1	clarity +100	LED red / cyan wall / blur 4	rim	bottom bar/block 416-464 right edge	3.0613
@@ -1785,8 +1797,13 @@ HLH1	exposure +2, highlights -100	clipped highlights / blur 4	rim	top background
 HLH1	exposure +2, highlights -100	clipped highlights / blur 4	rim	top background 464-624 right edge	1.2526
 HLH1	exposure +2, highlights -100	clipped highlights / blur 4	rim	top background 784-984 left edge	1.3103
 HLH1	exposure +2, highlights -100	clipped highlights / blur 4	rim	top background 784-984 right edge	1.3101
-HLH1	exposure +2, highlights -100	gradients	band	grey to LED blue	1.6622
-HLH1	exposure +2, highlights -100	gradients	band	red-magenta-blue sweep	2.6073
+HLH1	exposure +2, highlights -100	gradients	band	grey to LED blue x 1417-1480	0.9176
+HLH1	exposure +2, highlights -100	gradients	band	grey to LED blue x 1481-1544	1.8243
+HLH1	exposure +2, highlights -100	gradients	band	grey to LED blue x 1545-1608	1.8256
+HLH1	exposure +2, highlights -100	gradients	band	grey to LED blue x 1609-1611	1.3302
+HLH1	exposure +2, highlights -100	gradients	band	red-magenta-blue sweep x 1417-1480	0.7374
+HLH1	exposure +2, highlights -100	gradients	band	red-magenta-blue sweep x 1481-1544	3.1891
+HLH1	exposure +2, highlights -100	gradients	band	red-magenta-blue sweep x 1545-1608	1.9607
 HLH1	exposure +2, highlights -100	grey steps / blur 4	rim	bottom background 0-100 right edge	1.7948
 HLH1	exposure +2, highlights -100	grey steps / blur 4	rim	bottom background 112-252 left edge	1.7849
 HLH1	exposure +2, highlights -100	grey steps / blur 4	rim	bottom background 112-252 right edge	1.7808
