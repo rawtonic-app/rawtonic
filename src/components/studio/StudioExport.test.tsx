@@ -373,7 +373,9 @@ it('exports once per ticked recipe, each with its own settings and place', async
   });
 });
 
-it('remembers the folder chosen for each of several recipes', async () => {
+// Whole-test durations here were 1.0–1.2 s at host load 5–30 (vitest JSON, FTT1 2026-11-29): about 25 form edits (or the whole
+// stylesheet in jsdom) in one test. A one-worker run on a busy host reached 5 s (ship run 3); 15 s is headroom, not a prediction.
+it('remembers the folder chosen for each of several recipes', { timeout: 15_000 }, async () => {
   const { open } = await import('@tauri-apps/plugin-dialog');
   vi.mocked(open).mockResolvedValueOnce('/out/web').mockResolvedValueOnce('/out/print');
   const recipe = (id: string, name: string) =>
@@ -569,7 +571,9 @@ const everyExportSetting = {
   subfolder: 'Web/small'
 };
 
-it('exports with every setting of the former advanced panel', async () => {
+// Whole-test durations here were 1.0–1.2 s at host load 5–30 (vitest JSON, FTT1 2026-11-29): about 25 form edits (or the whole
+// stylesheet in jsdom) in one test. A one-worker run on a busy host reached 5 s (ship run 3); 15 s is headroom, not a prediction.
+it('exports with every setting of the former advanced panel', { timeout: 15_000 }, async () => {
   render(<StudioExport />);
   await fillEverything();
   fireEvent.click(screen.getByRole('button', { name: 'Choose destination & export' }));
@@ -585,7 +589,9 @@ it('exports with every setting of the former advanced panel', async () => {
   );
 });
 
-it('saves every setting in a recipe and exports it again from the recipe', async () => {
+// Whole-test durations here were 1.0–1.2 s at host load 5–30 (vitest JSON, FTT1 2026-11-29): about 25 form edits (or the whole
+// stylesheet in jsdom) in one test. A one-worker run on a busy host reached 5 s (ship run 3); 15 s is headroom, not a prediction.
+it('saves every setting in a recipe and exports it again from the recipe', { timeout: 15_000 }, async () => {
   const handleSettingsChange = vi.fn(async () => {});
   useSettingsStore.setState({
     appSettings: { exportPresets: [] } as unknown as AppSettings,

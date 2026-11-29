@@ -623,7 +623,9 @@ describe('Group reset', () => {
 // jsdom cannot lay out or perform native wheel/scrollbar scrolling. These
 // checks cover the height contract and event cancellation; Windows QA covers
 // the browser's actual scroll range and real mouse input.
-it('bounds the Adjust scroller through flex sizing at every interface scale', () => {
+// Whole-test durations here were 1.0–1.2 s at host load 5–30 (vitest JSON, FTT1 2026-11-29): about 25 form edits (or the whole
+// stylesheet in jsdom) in one test. A one-worker run on a busy host reached 5 s (ship run 3); 15 s is headroom, not a prediction.
+it('bounds the Adjust scroller through flex sizing at every interface scale', { timeout: 15_000 }, () => {
   const css = readFileSync('src/components/studio/studio.css', 'utf8') as string;
   const style = document.createElement('style');
   style.textContent = css;
