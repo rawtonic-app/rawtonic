@@ -103,6 +103,12 @@ override DEHAZE_V3: bool = false;
 // only for recipes that use it, so older recipes' pipelines keep the code
 // they had (gpu_processing.rs `BASE_COLOUR_FEATURE`).
 override BASE_COLOUR: bool = false;
+// Colour noise version 12's exact luminance base (`apply_color_noise_multiscale`,
+// `nr_base_for_luma`), compiled only into pipelines of recipes that use it,
+// so older recipes' pipelines keep the code they had (gpu_processing.rs
+// `COLOR_NR_V12_FEATURE`; Metal compiled even code after the old result
+// into the general pipeline differently, 1 code in up to 47 pixels).
+override COLOR_NR_V12: bool = false;
 // The sharpening view (Lightroom's Option-drag on the Sharpening sliders):
 // compiled only into display pipelines made for it (gpu_processing.rs
 // `sharpen_view_pipeline`); exports and other frames never have it, so their
@@ -8970,6 +8976,38 @@ fn ms_speck_chroma(coords_i: vec2<i32>, c0: vec2<f32>, lp0: f32, limit: f32, lum
     return c0;
 }
 
+// The square-root-encoded luminance b whose colour b + d (d: chroma with
+// zero encoded luminance) decodes to linear luminance `luma` (colour noise
+// version 12). The decoded luminance rises monotonically with b and is
+// quadratic between the channels' zero crossings b = -d_i: find the piece
+// holding `luma`, then its root. Exact for colours beyond sRGB, whose
+// channels go negative.
+fn nr_base_for_luma(d: vec3<f32>, luma: f32) -> f32 {
+    let t = -d;
+    var lo = -3.0e38;
+    for (var i: i32 = 0; i < 3; i = i + 1) {
+        if (get_luma(nr_decode(vec3<f32>(t[i]) + d)) <= luma) {
+            lo = max(lo, t[i]);
+        }
+    }
+    let s = select(vec3<f32>(-1.0), vec3<f32>(1.0), t <= vec3<f32>(lo));
+    // On that piece the luminance is a b^2 + 2 bq b + c + luma (|a| >= 0.42
+    // for any signs); the root with a b + bq >= 0 (rising), in the form
+    // without cancellation.
+    let w = LUMA_COEFF * s;
+    let a = w.r + w.g + w.b;
+    let bq = dot(w, d);
+    let c = dot(w, d * d) - luma;
+    let root = sqrt(max(bq * bq - a * c, 0.0));
+    if (bq < 0.0) {
+        return (root - bq) / a;
+    }
+    if (bq + root > 0.0) {
+        return -c / (bq + root);
+    }
+    return -bq / a;
+}
+
 fn apply_color_noise_multiscale(
     center_linear: vec3<f32>,
     coords_i: vec2<i32>,
@@ -9106,6 +9144,13 @@ fn apply_color_noise_multiscale(
     let l_new = get_luma(rgb_new);
     if (l_new > 1e-6) {
         rgb_new *= new_luma / l_new;
+    }
+    // Version 12 (code bit 131072, color_noise.rs `Tuning::exact_luma_base`):
+    // built on the (noise-reduced) luminance exactly, in place of the above
+    // (left as it was, after it, so older versions compile as they did).
+    if (COLOR_NR_V12 && (guide_code & 131072u) != 0u) {
+        let chroma = vec3<f32>(ab.x, 0.0, ab.y) - vec3<f32>(LUMA_COEFF.r * ab.x + LUMA_COEFF.b * ab.y);
+        return nr_decode(vec3<f32>(nr_base_for_luma(chroma, new_luma)) + chroma);
     }
     return rgb_new;
 }

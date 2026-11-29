@@ -870,6 +870,8 @@ fn variant_table_allocates_only_the_pages_in_use() {
         TONE_PREVIEW_FEATURE,
         BLACKS_V16_FEATURE,
         VIBRANCE_V2_FEATURE | 32,
+        COLOR_NR_V12_FEATURE,
+        COLOR_NR_V12_FEATURE | 16,
     ] {
         // The variants set above, in ascending order: what a scan of every
         // variant would find (2^32 of them since tone version 24's bit).
@@ -972,6 +974,11 @@ fn preview_features_preserve_global_and_local_effects() {
         // The base colour table of render version 22 likewise
         // (`base_colour_compiles_only_for_the_neutral_raw_look`).
         if expected & BASE_COLOUR_FEATURE != 0 {
+            continue;
+        }
+        // Colour noise version 12's exact luminance base likewise
+        // (`colour_noise_v12_compiles_only_for_its_recipes`).
+        if expected & COLOR_NR_V12_FEATURE != 0 {
             continue;
         }
         // Lowered Dehaze of version 2 likewise
@@ -21091,6 +21098,126 @@ fn chroma_noise_frame(width: u32, height: u32) -> DynamicImage {
     }))
 }
 
+/// Colour noise version 12's exact luminance base (`COLOR_NR_V12`) compiles
+/// only into the pipelines of recipes whose colour noise reduction (photo
+/// or a layer) runs with it: their display and export variants, feature
+/// pipelines (tone level 1024) and detail-pass slots from `DETAIL_V12_SLOT`.
+/// Version 11 recipes, and version 12 at Color 0, keep the code they had.
+#[test]
+fn colour_noise_v12_compiles_only_for_its_recipes() {
+    let features = |recipe: serde_json::Value| {
+        let adjustments = get_all_adjustments_from_json(&recipe, true, Some(1));
+        (
+            preview_features(&adjustments) & COLOR_NR_V12_FEATURE != 0,
+            export_features(&adjustments) & COLOR_NR_V12_FEATURE != 0,
+            tone_level(&adjustments) & 1024 != 0,
+            detail_level(&adjustments) >= DETAIL_V12_SLOT,
+        )
+    };
+    let on = (true, true, true, true);
+    let off = (false, false, false, false);
+    assert_eq!(
+        features(json!({"colorNoiseReduction": 25, "colorNoiseVersion": 12})),
+        on
+    );
+    assert_eq!(
+        features(json!({"colorNoiseReduction": 25, "colorNoiseVersion": 11})),
+        off
+    );
+    assert_eq!(
+        features(json!({"colorNoiseReduction": 0, "colorNoiseVersion": 12})),
+        off
+    );
+    // A layer's colour noise reduction alone.
+    let mut layer = local_profile(json!({"colorNoiseReduction": 30}));
+    layer["colorNoiseReduction"] = json!(0);
+    layer["colorNoiseVersion"] = json!(12);
+    assert_eq!(features(layer), on);
+    assert_ne!(
+        RAW_DEFAULT_PREVIEW_FEATURES & COLOR_NR_V12_FEATURE,
+        0,
+        "a new RAW edit compiles it at start"
+    );
+}
+
+/// A saturated blue beyond sRGB (linear sRGB −0.03, −0.005, 0.30: its
+/// square-root-encoded luminance is negative, as on a blue LED wall) with a
+/// dark object in front of it, with noise.
+fn saturated_blue_frame(width: u32, height: u32) -> DynamicImage {
+    let mut state = 7u32;
+    let mut noise = move || {
+        state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        (state >> 8) as f32 / (1u32 << 24) as f32 - 0.5
+    };
+    DynamicImage::ImageRgb32F(ImageBuffer::from_fn(width, height, |x, _| {
+        let base = if x < width / 2 {
+            [-0.03f32, -0.005, 0.30]
+        } else {
+            [0.004, 0.004, 0.004]
+        };
+        image::Rgb(std::array::from_fn(|c| {
+            let e = base[c].signum() * base[c].abs().sqrt() + 0.01 * noise();
+            e * e.abs()
+        }))
+    }))
+}
+
+/// Colour noise version 12 builds the filtered colour on the luminance
+/// exactly: a saturated blue beyond sRGB keeps its colour and evenness
+/// with the luminance noise reduction on, where version 11's clamped ratio
+/// darkened it, scaled its noise into blotches and left a lighter band
+/// along the dark object (BLUE1, notes: benchmark-results/blue1-2026-11-28).
+#[test]
+#[ignore = "requires a native GPU"]
+fn colour_noise_v12_keeps_a_saturated_blue_even() {
+    let context = context();
+    let (w, h) = (768, 512);
+    let image = saturated_blue_frame(w, h);
+    let render = |profile: serde_json::Value| {
+        render_source(&context, &image, profile, RenderOutputPrecision::SixteenBit).into_rgb32f()
+    };
+    let off = render(json!({ "colorNoiseReduction": 0, "lumaNoiseReduction": 0 }));
+    let nr = |version: u64| {
+        render(
+            json!({ "colorNoiseReduction": 25, "lumaNoiseReduction": 15, "colorNoiseVersion": version }),
+        )
+    };
+    let (v11, v12) = (nr(11), nr(12));
+    // Mean and standard deviation of the blue channel over columns `x0..x1`.
+    let stats = |img: &image::Rgb32FImage, x0: u32, x1: u32| {
+        let values: Vec<f64> = (16..h - 16)
+            .flat_map(|y| (x0..x1).map(move |x| (x, y)))
+            .map(|(x, y)| f64::from(img.get_pixel(x, y)[2]))
+            .collect();
+        let mean = values.iter().sum::<f64>() / values.len() as f64;
+        let var = values.iter().map(|v| (v - mean) * (v - mean)).sum::<f64>() / values.len() as f64;
+        (mean, var.sqrt())
+    };
+    let edge = w / 2;
+    let (far_off, sd_off) = stats(&off, 32, edge - 96);
+    let (far11, sd11) = stats(&v11, 32, edge - 96);
+    let (far12, sd12) = stats(&v12, 32, edge - 96);
+    let (band11, _) = stats(&v11, edge - 40, edge - 8);
+    let (band12, _) = stats(&v12, edge - 40, edge - 8);
+    println!(
+        "blue: off {far_off:.4} ± {sd_off:.4}; v11 {far11:.4} ± {sd11:.4}, band {band11:.4}; v12 {far12:.4} ± {sd12:.4}, band {band12:.4}"
+    );
+    // Version 11 darkens the blue (else the test no longer tells; its
+    // blotches need the photo's coarse noise, this frame's is white).
+    assert!(far11 < 0.9 * far_off, "v11 {far11} vs off {far_off}");
+    // Version 12: the colour of the photo without noise reduction, no
+    // noisier than it, and no lighter band next to the dark object.
+    assert!(
+        (far12 / far_off - 1.0).abs() < 0.01,
+        "v12 {far12} vs off {far_off}"
+    );
+    assert!(sd12 <= sd_off, "v12 ± {sd12} vs off ± {sd_off}");
+    assert!(
+        (band12 / far12 - 1.0).abs() < 0.02,
+        "band {band12} vs far {far12}"
+    );
+}
+
 fn render_source(
     context: &GpuContext,
     image: &DynamicImage,
@@ -21537,6 +21664,13 @@ fn a_kept_region_source_renders_each_edit_as_a_fresh_upload() {
             .unwrap()
             .flatten();
         adjustments.color_noise_measurement = measured.map(Box::new);
+        // Each edit renders with its own display variant, not a superset
+        // that happens to be compiled first: a superset may round a code
+        // differently (colour noise version 12's code compiled in), and this
+        // compares uploads, not variants.
+        if let Some(state) = processor.lock().unwrap().as_ref() {
+            prepare_preview_pipeline(&state.processor, preview_features(&adjustments));
+        }
         if !whole {
             adjustments.photo_placement = Some(crate::image_processing::PhotoPlacement {
                 photo_width: fw,
