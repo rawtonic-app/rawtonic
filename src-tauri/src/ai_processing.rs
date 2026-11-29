@@ -2129,6 +2129,27 @@ pub fn core_ml_first_run_pending(app_handle: &tauri::AppHandle, sky: bool) -> bo
     }
 }
 
+/// Whether the Subject (`sky` false) or Sky model's Core ML program has
+/// never run in this app on this macOS build (`FirstRunMarker`), installed
+/// or not: a click that downloads it waits for that first run too. Always
+/// false away from macOS.
+pub fn core_ml_never_run(app_handle: &tauri::AppHandle, sky: bool) -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        let (label, files) = if sky {
+            ("sky", &SKY_CORE_ML_FILES)
+        } else {
+            ("subject", &SUBJECT_CORE_ML_FILES)
+        };
+        first_run_marker(app_handle, label, files).is_some_and(|marker| !marker.is_set())
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (app_handle, sky);
+        false
+    }
+}
+
 /// `core_ml_first_run_pending` for the files of a Core ML program in
 /// `models_dir` (only looked at; the load checks their hashes) and its
 /// marker.

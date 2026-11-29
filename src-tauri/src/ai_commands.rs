@@ -1512,12 +1512,18 @@ async fn auto_mask_attempt(
     // The model's first run on this Mac waits for its GPU kernels (20-30 s
     // on a fresh install when the warm-up has not built them yet, AIMF1):
     // the layer computing says so. Asked for only; Core ML only.
+    // From the start when the click downloads the model: the files, the
+    // program's compile on its first load (5-9 s) and the first run all
+    // come before the mask (review AIMF1 r2).
     let first_run_pending = || {
         origin.is_some()
             && !ai_state
                 .warm_up_fell_back
                 .load(std::sync::atomic::Ordering::Relaxed)
-            && crate::ai_processing::core_ml_first_run_pending(app_handle, kind == AutoMask::Sky)
+            && (crate::ai_processing::core_ml_first_run_pending(app_handle, kind == AutoMask::Sky)
+                || download
+                    && !model_loaded(ai_state, kind)
+                    && crate::ai_processing::core_ml_never_run(app_handle, kind == AutoMask::Sky))
     };
     let mut _first_use =
         first_run_pending().then(|| FirstUse::tell(app_handle, &loaded.path, kind));
@@ -1564,9 +1570,8 @@ async fn auto_mask_attempt(
     let Some(network) = network else {
         return Ok(None);
     };
-    // After a download (the files were not there before the load) the
-    // first run still waits for the kernels; on ONNX Runtime (Core ML
-    // failed) it does not (review AIMF1 r1).
+    // Not on ONNX Runtime (no Core ML program here, or it failed): nothing
+    // waits for Core ML's kernels (review AIMF1 r1).
     if network.on_onnx() {
         _first_use = None;
     } else if _first_use.is_none() && first_run_pending() {
