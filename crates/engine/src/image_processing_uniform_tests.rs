@@ -4,7 +4,8 @@
 //! (`temperature_version`, 0x101 = Temperature and Tint version 1 for these
 //! keyless recipes; `vibrance_version`, `structure_version`,
 //! `dehaze_version` (1 for them), `airlight` with its padding (0) and the
-//! B&W Toning table (0) at the end),
+//! B&W Toning table (0) at the end; the colour noise selector of RAW recipes
+//! left to the default, `colorNoiseVersion` 12),
 //! so every recorded field must still match.
 use super::{GlobalAdjustments, get_global_adjustments_from_json};
 use std::fmt::Write as _;
@@ -36,13 +37,29 @@ fn global_adjustments_match_recorded_main_bytes() {
             write!(expected_added, "{byte:02x}").unwrap();
         }
         expected_added.push_str(&"00".repeat(16 * crate::bw_toning::BW_TONING_LUT_SIZE));
-        let expected = format!(
+        let mut expected = format!(
             "{}{}{}{}",
             &recorded[..at],
             "01010000",
             &recorded[at..],
             expected_added
         );
+        // A RAW recipe that leaves the colour noise reduction to its
+        // default takes the newest filter: recorded at version 11 (selector
+        // 10), `colorNoiseVersion` 12 since 2026-11-28 (selector 11).
+        let recipe = &case["recipe"];
+        if case["isRaw"].as_bool().unwrap()
+            && recipe.get("colorNoiseReduction").is_none()
+            && recipe.get("colorNoiseVersion").is_none()
+        {
+            let at = 2 * std::mem::offset_of!(GlobalAdjustments, color_noise);
+            let mut selector = String::new();
+            for byte in 11.0f32.to_le_bytes() {
+                write!(selector, "{byte:02x}").unwrap();
+            }
+            assert_eq!(&expected[at..at + 8], "00002041", "{}", case["name"]);
+            expected.replace_range(at..at + 8, &selector);
+        }
         assert_eq!(
             actual, expected,
             "{}: uniforms changed from main {}",
