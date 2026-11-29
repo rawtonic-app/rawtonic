@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import '../i18n';
 import { createElement } from 'react';
 import userEvent from '@testing-library/user-event';

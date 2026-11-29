@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // The first start's shader compile as a running task, and Reset graphics
 // settings and retry (G76).

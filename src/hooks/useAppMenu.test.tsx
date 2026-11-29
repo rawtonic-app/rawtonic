@@ -61,8 +61,15 @@ const press = (key: string, modifiers: KeyboardEventInit = {}) =>
 /** The menu item AppKit chose (app_menu.rs sends its command). */
 const choose = (command: string) => act(() => listeners.get(APP_MENU_COMMAND_EVENT)!({ payload: command }));
 
+/** Lets the menu's 100 ms update throttle run: on the fake clock, so the tests do not sit it out. */
+const settle = () =>
+  act(async () => {
+    await vi.advanceTimersByTimeAsync(150);
+  });
+
 let clock = 1_000;
 beforeEach(async () => {
+  vi.useFakeTimers();
   vi.clearAllMocks();
   debouncedSetHistory.cancel();
   useCatalogUndoStore.setState(useCatalogUndoStore.getInitialState());
@@ -77,10 +84,11 @@ beforeEach(async () => {
     useKeyboardShortcuts(props);
   });
   // The menu shows the registered commands' state (first update).
-  await act(() => new Promise((resolve) => setTimeout(resolve, 150)));
+  await settle();
 });
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   vi.restoreAllMocks();
   document.body.innerHTML = '';
 });
@@ -95,7 +103,7 @@ describe('the macOS menu bar', () => {
         .flatMap(([, args]) => (args as { items: { id: string; enabled: boolean; label?: string }[] }).items)
         .filter((item) => item.id === id)
         .at(-1);
-    await act(() => new Promise((resolve) => setTimeout(resolve, 150)));
+    await settle();
     expect(latest('cmd:undo')).toMatchObject({ enabled: false });
     await act(async () =>
       catalogAction('rating', async () => [
@@ -106,17 +114,17 @@ describe('the macOS menu bar', () => {
         }
       ])
     );
-    await act(() => new Promise((resolve) => setTimeout(resolve, 150)));
+    await settle();
     expect(latest('cmd:undo')).toMatchObject({ enabled: true, label: getUndoLabel() });
     vi.mocked(invoke).mockResolvedValueOnce([]);
     await act(async () => undo());
-    await act(() => new Promise((resolve) => setTimeout(resolve, 150)));
+    await settle();
     expect(latest('cmd:undo')).toMatchObject({ enabled: false });
     expect(latest('cmd:redo')).toMatchObject({ enabled: true, label: getRedoLabel() });
     const field = document.createElement('input');
     document.body.append(field);
     act(() => field.focus());
-    await act(() => new Promise((resolve) => setTimeout(resolve, 150)));
+    await settle();
     expect(latest('cmd:redo')).toMatchObject({ enabled: true, label: i18n.t('appMenu.items.redo') });
   });
 
@@ -166,7 +174,7 @@ describe('the macOS menu bar', () => {
   });
 
   it('owes no echo for a key whose item the menu shows disabled', async () => {
-    const wait = () => act(() => new Promise((resolve) => setTimeout(resolve, 150)));
+    const wait = settle;
     useUIStore.setState({ isSettingsOpen: true });
     await wait();
     // AppKit sends nothing for the disabled item…
@@ -238,7 +246,7 @@ describe('the macOS menu bar', () => {
   });
 
   it('updates enabled and checked state, only what changed', async () => {
-    const wait = () => act(() => new Promise((resolve) => setTimeout(resolve, 150)));
+    const wait = settle;
     const updates = () => vi.mocked(invoke).mock.calls.filter(([name]) => name === Invokes.SetAppMenuState);
     // The commands registered after the tree was built.
     await wait();
@@ -263,7 +271,7 @@ describe('the macOS menu bar', () => {
     useEditorStore.setState({ selectedImage: { path: '/qa/photo.dng', isReady: true } as SelectedImage });
     choose('toggle_analytics');
     expect(useEditorStore.getState().isWaveformVisible).toBe(true);
-    const wait = () => act(() => new Promise((resolve) => setTimeout(resolve, 150)));
+    const wait = settle;
     const expectItem = (label: string, checked: boolean) =>
       expect(invoke).toHaveBeenCalledWith(Invokes.SetAppMenuState, {
         items: expect.arrayContaining([{ id: 'cmd:toggle_analytics', label, enabled: true, checked }])
@@ -292,7 +300,7 @@ describe('the macOS menu bar', () => {
   });
 
   it('sends a chosen check item its state again (AppKit flipped its mark)', async () => {
-    const wait = () => act(() => new Promise((resolve) => setTimeout(resolve, 150)));
+    const wait = settle;
     await wait();
     vi.mocked(invoke).mockClear();
     choose('toggle_split_view');
@@ -337,11 +345,11 @@ describe('the macOS menu bar', () => {
     const stop = registerAppCommands({
       'recipe:web': { run: () => {}, menu: { group: 'recipes', label: 'Web JPEG' } }
     });
-    await act(() => new Promise((resolve) => setTimeout(resolve, 150)));
+    await settle();
     const trees = () => vi.mocked(invoke).mock.calls.filter(([name]) => name === Invokes.SetAppMenu);
     expect(JSON.stringify(trees().at(-1))).toContain('Web JPEG');
     stop();
-    await act(() => new Promise((resolve) => setTimeout(resolve, 150)));
+    await settle();
     expect(JSON.stringify(trees().at(-1))).not.toContain('Web JPEG');
   });
 

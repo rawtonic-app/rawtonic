@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { beforeEach, expect, it } from 'vitest';
 import { downloadSize, readSearchMode, sortByMatch, writeSearchMode } from './contentSearch';
 

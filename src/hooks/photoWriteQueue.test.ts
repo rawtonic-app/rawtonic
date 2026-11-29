@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 // Every write of a photograph goes through its one queue (utils/photoWrites):
 // the races of separate save paths that did not know each other.
 import { act, cleanup, renderHook } from '@testing-library/react';

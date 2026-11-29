@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 // A long batch command (Auto adjustments, face retouch) writes its
 // photographs one at a time, and the backend reports each as it finishes:
 // `batch-write-settled` with { batch, path, ok: string | null, also } (the

@@ -50,8 +50,12 @@ function Wired() {
   );
 }
 
-// Nine full axe scans, including the controls list, can exceed 5 s in total on loaded hosts.
-it('Preferences: every category has no new accessibility violations', { timeout: 15_000 }, async () => {
+const categoriesOf = () =>
+  within(screen.getByRole('navigation'))
+    .getAllByRole('button')
+    .filter((b) => b.hasAttribute('aria-pressed'));
+
+const openPreferences = async () => {
   useSettingsStore.setState({ appSettings: SEEDED, osPlatform: 'macos' });
   render(
     <PreferencesDialog>
@@ -63,10 +67,22 @@ it('Preferences: every category has no new accessibility violations', { timeout:
   await act(async () => fireEvent.click(screen.getByRole('button', { name: 'General' })));
   expect(screen.getByRole('button', { name: 'Remove shortcut "web"' })).toBeTruthy();
   expect(screen.getByRole('button', { name: 'Remove tag "harbour"' })).toBeTruthy();
-  const categories = within(screen.getByRole('navigation'))
-    .getAllByRole('button')
-    .filter((b) => b.hasAttribute('aria-pressed'));
-  for (const category of categories) {
+};
+
+// One test per category: nine full axe scans in one test ran past the 5 s limit on a loaded
+// host. A category added later fails the count check.
+const CATEGORY_COUNT = 9;
+
+it('Preferences: the categories are the ones audited below', async () => {
+  await openPreferences();
+  expect(categoriesOf()).toHaveLength(CATEGORY_COUNT);
+});
+
+it.each(Array.from({ length: CATEGORY_COUNT }, (_, index) => index))(
+  'Preferences: category %i has no new accessibility violations',
+  async (index) => {
+    await openPreferences();
+    const category = categoriesOf()[index];
     const name = category.textContent ?? '';
     const changed = category.getAttribute('aria-pressed') !== 'true';
     const previous = document.querySelector('.pref-page');
@@ -84,7 +100,7 @@ it('Preferences: every category has no new accessibility violations', { timeout:
     }
     await expectNoNewViolations(`preferences ${name}`, ALLOWED);
   }
-});
+);
 
 it('names each shortcut button by its action and key, and says when an action has no key', async () => {
   useSettingsStore.setState({ appSettings: { keybinds: {} } as unknown as AppSettings, osPlatform: 'macos' });

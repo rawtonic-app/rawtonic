@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { renderHook, waitFor } from '@testing-library/react';
 import { useActivityStore } from '../store/useActivityStore';
 import { expect, it, vi } from 'vitest';

@@ -58,9 +58,14 @@ export default defineConfig(async () => ({
 
   // Vitest (`npm test`).
   test: {
-    environment: 'jsdom',
-    include: ['src/**/*.test.{ts,tsx}'],
     globals: false,
+    // Component tests (.tsx) run in jsdom; plain .ts tests run in node, where a test needs no
+    // window and the environment's ~0.4 s start (several seconds on a loaded host) is not paid
+    // 150 times. A .ts test that needs the DOM says so: `// @vitest-environment jsdom` on its first line.
+    projects: [
+      { extends: true, test: { name: 'logic', environment: 'node', include: ['src/**/*.test.ts'] } },
+      { extends: true, test: { name: 'dom', environment: 'jsdom', include: ['src/**/*.test.tsx'] } }
+    ],
     // A shell NODE_ENV beats test.env (the line above covers that); this also
     // covers vitest loading the config in another process.
     env: { NODE_ENV: 'test' },

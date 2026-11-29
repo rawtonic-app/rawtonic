@@ -1,5 +1,5 @@
 import '../i18n';
-import { afterEach, beforeEach, it, vi } from 'vitest';
+import { afterEach, beforeEach, it, vi, expect } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import StudioDevelop from '../components/studio/StudioDevelop';
 import { useEditorStore } from '../store/useEditorStore';
@@ -36,20 +36,26 @@ afterEach(() => {
 
 const ALLOWED: Allowed[] = [KNOWN.toolHeader];
 
-// Each tab runs a full axe scan of the expanded Develop DOM, which can exceed 5 s in total on loaded hosts.
-it(
-  'Develop: every tool tab, with its groups open, has no new accessibility violations',
-  { timeout: 15_000 },
-  async () => {
+// One test per tool tab: a full axe scan of the expanded Develop DOM takes seconds, so
+// all tabs in one test ran past the 5 s limit on a loaded host. A tab added later fails the count check.
+const TAB_COUNT = 6;
+const tabsOf = () => within(screen.getByRole('navigation')).getAllByRole('button');
+
+it('Develop: the tool tabs are the ones audited below', () => {
+  render(<StudioDevelop />, { wrapper: ContextMenuProvider });
+  expect(tabsOf()).toHaveLength(TAB_COUNT);
+});
+
+it.each(Array.from({ length: TAB_COUNT }, (_, index) => index))(
+  'Develop: tool tab %i, with its groups open, has no new accessibility violations',
+  async (index) => {
     render(<StudioDevelop />, { wrapper: ContextMenuProvider });
-    const tabs = within(screen.getByRole('navigation')).getAllByRole('button');
-    for (const tab of tabs) {
-      const name = tab.getAttribute('aria-label') ?? tab.textContent ?? '';
-      act(() => fireEvent.click(tab));
-      document.querySelectorAll('details').forEach((group) => {
-        group.open = true;
-      });
-      await expectNoNewViolations(`develop ${name}`, ALLOWED);
-    }
+    const tab = tabsOf()[index];
+    const name = tab.getAttribute('aria-label') ?? tab.textContent ?? '';
+    act(() => fireEvent.click(tab));
+    document.querySelectorAll('details').forEach((group) => {
+      group.open = true;
+    });
+    await expectNoNewViolations(`develop ${name}`, ALLOWED);
   }
 );
