@@ -113,12 +113,13 @@ impl<'a> MosDecoder<'a> {
     Ok([f32::NAN, f32::NAN, f32::NAN, f32::NAN])
   }
 
-  /// The EXIF orientation of `ImgProf_rotation_angle` (degrees clockwise
-  /// the image is turned for viewing) in the Leaf metadata, as LibRaw maps
-  /// it: 90 → 6, 180 → 3, 270 → 8.
+  /// The EXIF orientation of the Leaf metadata's turn for viewing:
+  /// `ImgProf_rotation_angle` less the turn the raw data were already stored
+  /// with (`CaptProf_raw_data_rotation`), as LibRaw's `parse_mos` nets them,
+  /// mapped 90 → 6, 180 → 3, 270 → 8.
   fn leaf_orientation(&self) -> Option<u16> {
     let meta = self.tiff.get_entry(TiffCommonTag::LeafMetadata)?.get_data();
-    leaf_rotation_orientation(leaf_value(meta, b"ImgProf_rotation_angle")?)
+    leaf_net_orientation(leaf_value(meta, b"ImgProf_rotation_angle")?, leaf_value(meta, b"CaptProf_raw_data_rotation"))
   }
 
   fn xmp_tag(tiff: &GenericTiffReader, tag: &str) -> Result<String> {
@@ -174,8 +175,16 @@ fn leaf_value<'m>(meta: &'m [u8], name: &[u8]) -> Option<&'m str> {
   None
 }
 
-fn leaf_rotation_orientation(angle: &str) -> Option<u16> {
-  match angle.trim().parse::<i32>().ok()?.rem_euclid(360) {
+/// The orientation of a view turn `angle` less the stored turn `raw` (both
+/// degrees; a missing or unreadable stored turn counts as 0).
+fn leaf_net_orientation(angle: &str, raw: Option<&str>) -> Option<u16> {
+  let angle = angle.trim().parse::<i32>().ok()?;
+  let raw = raw.and_then(|r| r.trim().parse::<i32>().ok()).unwrap_or(0);
+  leaf_rotation_orientation(angle - raw)
+}
+
+fn leaf_rotation_orientation(degrees: i32) -> Option<u16> {
+  match degrees.rem_euclid(360) {
     0 => Some(1),
     90 => Some(6),
     180 => Some(3),
@@ -186,7 +195,7 @@ fn leaf_rotation_orientation(angle: &str) -> Option<u16> {
 
 #[cfg(test)]
 mod tests {
-  use super::{leaf_rotation_orientation, leaf_value};
+  use super::{leaf_net_orientation, leaf_value};
 
   fn packet(name: &str, value: &str) -> Vec<u8> {
     let mut p = b"PKTS".to_vec();
@@ -208,11 +217,18 @@ mod tests {
     meta.extend(packet("SelObj_orientation", "0"));
     assert_eq!(leaf_value(&meta, b"ImgProf_rotation_angle"), Some("90"));
     assert_eq!(leaf_value(&meta, b"ImgProf_rotation"), None);
-    let orientation = |angle| leaf_rotation_orientation(angle);
+    let orientation = |angle| leaf_net_orientation(angle, Some("0"));
     assert_eq!(
       ["0", "90", "180", "270", "-90", "45", "x"].map(orientation),
       [Some(1), Some(6), Some(3), Some(8), Some(8), None, None]
     );
+    // Raw data already stored turned: only the rest of the turn is left
+    // (both 90 → upright as stored; 270 view on 90 stored → 180).
+    assert_eq!(leaf_net_orientation("90", Some("90")), Some(1));
+    assert_eq!(leaf_net_orientation("270", Some("90")), Some(3));
+    assert_eq!(leaf_net_orientation("0", Some("90")), Some(8));
+    assert_eq!(leaf_net_orientation("90", None), Some(6));
+    assert_eq!(leaf_net_orientation("90", Some("x")), Some(6));
     // A truncated packet is no value, not a panic.
     assert_eq!(leaf_value(&meta[..meta.len() - 3], b"SelObj_orientation"), None);
   }
