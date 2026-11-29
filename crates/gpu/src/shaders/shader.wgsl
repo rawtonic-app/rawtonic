@@ -109,6 +109,10 @@ override BASE_COLOUR: bool = false;
 // `COLOR_NR_V12_FEATURE`; Metal compiled even code after the old result
 // into the general pipeline differently, 1 code in up to 47 pixels).
 override COLOR_NR_V12: bool = false;
+// The path to white of renderVersion 25 (`path_to_white`), compiled only
+// for recipes that use it, so older recipes' pipelines keep the code they
+// had (gpu_processing.rs `PATH_TO_WHITE_FEATURE`).
+override PATH_TO_WHITE: bool = false;
 // The sharpening view (Lightroom's Option-drag on the Sharpening sliders):
 // compiled only into display pipelines made for it (gpu_processing.rs
 // `sharpen_view_pipeline`); exports and other frames never have it, so their
@@ -10159,6 +10163,38 @@ fn apply_camera_profile(c: vec3<f32>) -> vec3<f32> {
     return rgb;
 }
 
+// renderVersion 25's path to white (engine path_to_white.rs): in the
+// neutral look a bright saturated warm colour's middle channel (green, with
+// red the largest) moves up to PTW_STRENGTH of the way to the largest as
+// the largest nears white, so orange light runs orange → yellow → white
+// instead of fading to white at its hue (salmon). It fades in with green's
+// position between the smallest and largest channel (PTW_POSITION), so
+// pure reds keep their hue; blue is never raised, so reds never turn
+// towards magenta; the scene colour's saturation fades it in, so greys
+// stay.
+const PTW_STRENGTH: f32 = 0.5;
+const PTW_FROM: f32 = 0.7;
+const PTW_POSITION: vec2<f32> = vec2<f32>(0.15, 0.35);
+const PTW_SATURATION: vec2<f32> = vec2<f32>(0.175, 0.7);
+
+fn path_to_white_active() -> bool {
+    let flags = adjustments.global.profile_curve[15];
+    return flags.y > 1.5 && abs(flags.w - 2.0) < 0.5;
+}
+
+fn path_to_white(ramped: vec3<f32>, toned: vec3<f32>, hi: f32, lo: f32, hi_t: f32, lo_t: f32) -> vec3<f32> {
+    if (hi <= lo || ramped.r < ramped.g || ramped.g < ramped.b) {
+        return toned;
+    }
+    let position = (ramped.g - lo) / (hi - lo);
+    let saturation = (hi - lo) / hi;
+    let k = PTW_STRENGTH * smoothstep(PTW_FROM, 1.0, hi_t)
+        * smoothstep(PTW_POSITION.x, PTW_POSITION.y, position)
+        * smoothstep(PTW_SATURATION.x, PTW_SATURATION.y, saturation);
+    let raised = position + (1.0 - position) * k;
+    return vec3<f32>(toned.r, lo_t + raised * (hi_t - lo_t), toned.b);
+}
+
 fn camera_raw_tonemap(scene: vec3<f32>) -> vec3<f32> {
     let p = max(srgb_to_prophoto(scene), vec3<f32>(0.0));
     var ramped = vec3<f32>(camera_raw_black_ramp(p.r), camera_raw_black_ramp(p.g), camera_raw_black_ramp(p.b));
@@ -10204,6 +10240,9 @@ fn camera_raw_tonemap(scene: vec3<f32>) -> vec3<f32> {
     var toned = vec3<f32>(hi_t);
     if (hi > lo) {
         toned = lo_t + (ramped - vec3<f32>(lo)) * ((hi_t - lo_t) / (hi - lo));
+    }
+    if (PATH_TO_WHITE && path_to_white_active()) {
+        toned = path_to_white(ramped, toned, hi, lo, hi_t, lo_t);
     }
     var rgb = prophoto_to_srgb(toned);
     // The saturation lift and blue turn stood in for Adobe Standard's

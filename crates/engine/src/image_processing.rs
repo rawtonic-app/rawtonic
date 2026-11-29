@@ -5963,11 +5963,13 @@ fn get_global_adjustments_resolved(
         flare_amount: effects.flare_amount.get() as f32 / SCALES.flares,
         sharpness_threshold: detail.sharpness_threshold.get() as f32 / SCALES.sharpness_threshold,
         // `profile_curve[15][1]`: 1 = the base colour table
-        // (`base_colour`); `BaseLook::apply` keeps it for the neutral RAW
-        // look only.
+        // (`base_colour`), 2 = with the path to white (`path_to_white`);
+        // `BaseLook::apply` keeps it for the neutral RAW look only.
         profile_curve: {
             let mut slots = [[0.0; 4]; 16];
-            if versions.render.base_colour() {
+            if versions.render.path_to_white() {
+                slots[15][1] = crate::path_to_white::FLAG;
+            } else if versions.render.base_colour() {
                 slots[15][1] = 1.0;
             }
             slots
@@ -6603,8 +6605,12 @@ pub const RENDER_VERSION_KEY: &str = "renderVersion";
 /// differs from the camera's keeps greys neutral at very warm magenta
 /// settings instead of dropping the profile or turning them yellow; photos
 /// without a camera profile, or without a Kelvin balance, develop as 23.
+/// 25 (2026-11-29) lets the neutral RAW look's bright saturated warm
+/// colours bend towards yellow on their way to white
+/// (`path_to_white::PATH_TO_WHITE_RENDER_VERSION`); other photos develop
+/// as 24.
 /// Recipes without the key keep version 1.
-pub const RENDER_VERSION: u64 = 24;
+pub const RENDER_VERSION: u64 = 25;
 
 /// The render version from which the geometry warp places each pixel
 /// directly and computes the lens model, the manual distortion and the

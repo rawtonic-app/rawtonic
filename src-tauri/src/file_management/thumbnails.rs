@@ -265,6 +265,7 @@ fn thumbnail_hash_for_engine(
         true,
         true,
         true,
+        true,
     )
 }
 
@@ -291,6 +292,36 @@ fn thumbnail_hash_before_base_colour(
         true,
         true,
         false,
+        false,
+        false,
+    )?;
+    (Some(&before) != thumbnail_hash_for_engine(path_str, adjustments_bytes, engine).as_ref())
+        .then_some(before)
+}
+
+/// The key a tile was cached under before renderVersion 25 gave the
+/// neutral RAW look its path to white (2026-11-29), exactly as the release
+/// before computed it: a RAW tile of a new edit without the
+/// `path-to-white-v1` tag, and 24 as the never-edited defaults' render
+/// version. While the original is unavailable, that tile is better than
+/// none. `None` where the key did not change.
+fn thumbnail_hash_before_path_to_white(
+    path_str: &str,
+    adjustments_bytes: &[u8],
+    engine: u32,
+) -> Option<String> {
+    let before = thumbnail_hash_with(
+        path_str,
+        adjustments_bytes,
+        engine,
+        true,
+        None,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
         false,
     )?;
     (Some(&before) != thumbnail_hash_for_engine(path_str, adjustments_bytes, engine).as_ref())
@@ -319,6 +350,7 @@ fn thumbnail_hash_before_colour_noise(
         true,
         true,
         false,
+        true,
     )?;
     (Some(&before) != thumbnail_hash_for_engine(path_str, adjustments_bytes, engine).as_ref())
         .then_some(before)
@@ -343,6 +375,7 @@ fn thumbnail_hash_before_source_gamut(
         true,
         true,
         false,
+        true,
         true,
         true,
     )?;
@@ -370,6 +403,7 @@ fn thumbnail_hash_before_camera_identity(
         false,
         true,
         true,
+        true,
     )
 }
 
@@ -391,6 +425,7 @@ fn thumbnail_hash_with_display_copy_held(
         false,
         false,
         false,
+        true,
         true,
         true,
     )
@@ -417,6 +452,7 @@ fn thumbnail_hash_with_display_copy_renewed(
         false,
         true,
         true,
+        true,
     )
 }
 
@@ -441,6 +477,7 @@ fn thumbnail_hash_before_refreshes(
         false,
         true,
         true,
+        true,
     )
 }
 
@@ -462,6 +499,7 @@ fn thumbnail_hash_before_orf_preview(
         false,
         false,
         false,
+        true,
         true,
         true,
     )
@@ -493,6 +531,7 @@ fn thumbnail_hash_before_hdr_rolloff(
         false,
         true,
         true,
+        true,
     )
 }
 
@@ -520,6 +559,7 @@ fn thumbnail_hash_with(
     source_gamut: bool,
     base_colour: bool,
     colour_noise_v12: bool,
+    path_to_white: bool,
 ) -> Option<String> {
     let (source_path, _) = parse_virtual_path(path_str);
 
@@ -630,6 +670,17 @@ fn thumbnail_hash_with(
     {
         hasher.update(b"\0colour-noise-v12");
     }
+    // A RAW tile of a new edit gets the path to white of renderVersion 25
+    // (`path_to_white`) after the base colour table: made again once more.
+    if path_to_white
+        && is_raw_file(&source_path)
+        && adjustments
+            .as_ref()
+            .is_none_or(rawtonic_engine::image_processing::is_new_recipe)
+        && (with_defaults || adjustments.as_ref().is_some_and(|a| !a.is_null()))
+    {
+        hasher.update(b"\0path-to-white-v1");
+    }
     if is_raw_file(&source_path) {
         // A never-edited Olympus / OM System RAW's tile was developed from
         // the sensor data until 2026-11-24; it now shows the camera's preview
@@ -685,8 +736,12 @@ fn thumbnail_hash_with(
         {
             // The key of a tile from before renderVersion 22's base colour
             // hashed 21 here (`thumbnail_hash_before_base_colour`).
-            let render_version = if base_colour {
+            // Before renderVersion 25's path to white, 24.
+            let render_version = if path_to_white {
                 rawtonic_engine::image_processing::RENDER_VERSION
+            } else if base_colour {
+                rawtonic_engine::image_processing::RENDER_VERSION
+                    .min(rawtonic_engine::path_to_white::PATH_TO_WHITE_RENDER_VERSION - 1)
             } else {
                 rawtonic_engine::image_processing::RENDER_VERSION
                     .min(rawtonic_engine::base_colour::BASE_COLOUR_RENDER_VERSION - 1)
@@ -2100,7 +2155,7 @@ fn preferred_thumbnail_hash<'a>(
 }
 
 /// The keys a tile of `path_str` may have been cached under, newest
-/// first: before colorNoiseVersion 12, before renderVersion 22's base colour, before renderVersion 21's source gamut, before the PQ/HLG roll-off, before ORF maker-note previews, before camera identities, with its display copy renewed (the lookup cannot tell), while its proxy still clamped, then before any.
+/// first: before renderVersion 25's path to white, before colorNoiseVersion 12, before renderVersion 22's base colour, before renderVersion 21's source gamut, before the PQ/HLG roll-off, before ORF maker-note previews, before camera identities, with its display copy renewed (the lookup cannot tell), while its proxy still clamped, then before any.
 fn older_tile_keys(path_str: &str, adjustments_bytes: &[u8]) -> Vec<String> {
     older_tile_keys_of_engine(
         path_str,
@@ -2128,6 +2183,7 @@ fn previous_engine_tile_keys(path_str: &str, adjustments_bytes: &[u8]) -> Vec<St
 
 fn older_tile_keys_of_engine(path_str: &str, adjustments_bytes: &[u8], engine: u32) -> Vec<String> {
     [
+        thumbnail_hash_before_path_to_white(path_str, adjustments_bytes, engine),
         thumbnail_hash_before_colour_noise(path_str, adjustments_bytes, engine),
         thumbnail_hash_before_base_colour(path_str, adjustments_bytes, engine),
         thumbnail_hash_before_source_gamut(path_str, adjustments_bytes, engine),
@@ -3204,6 +3260,30 @@ mod share_lookup_tests {
         );
     }
 
+    /// A RAW tile of a new edit (a Reset's recipe) changes its key again
+    /// with renderVersion 25 (`path-to-white-v1`); the fallback is the key
+    /// the release before computed (24 as the never-edited defaults'
+    /// render version), tried first. A saved edit with its lens mode set
+    /// keeps its key.
+    #[test]
+    fn a_raw_new_edit_tile_is_made_again_for_render_version_25() {
+        let temp = tempfile::tempdir().unwrap();
+        let raw = temp.path().join("IMG_0005.ARW");
+        std::fs::write(&raw, b"not read for the key").unwrap();
+        let path = raw.to_string_lossy().into_owned();
+        let reset = b"{}";
+        let engine = crate::preview_proxy::ENGINE_VERSION;
+        let new = super::compute_thumbnail_cache_hash(&path, reset).unwrap();
+        let before = super::thumbnail_hash_before_path_to_white(&path, reset, engine).unwrap();
+        assert_ne!(new, before);
+        assert_eq!(super::older_tile_keys(&path, reset).first(), Some(&before));
+        let lens_set = br#"{"renderVersion":24,"exposure":1,"lensCorrectionMode":"auto"}"#;
+        assert_eq!(
+            super::thumbnail_hash_before_path_to_white(&path, lens_set, engine),
+            None
+        );
+    }
+
     /// A RAW tile of a new edit (a Reset's recipe) changes its key with
     /// renderVersion 22 (`base-colour-v1`); the fallback is the key the
     /// release before computed, with 21 as the never-edited defaults'
@@ -3311,7 +3391,8 @@ mod share_lookup_tests {
             )
             .unwrap();
             assert_ne!(new, before);
-            assert_eq!(super::older_tile_keys(&path, recipe).first(), Some(&before));
+            // Second: renderVersion 24's path to white came after it.
+            assert_eq!(super::older_tile_keys(&path, recipe).get(1), Some(&before));
         }
         for kept in [
             &b"null"[..],

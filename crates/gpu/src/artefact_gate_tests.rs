@@ -56,10 +56,12 @@
 //! - `speckle`: on near-clipped raw flats, the pixels more than 10 ΔE76
 //!   from their 5 × 5 median (VAUD1/HSPK1: none).
 //! - `glow_hue`: along each warm glow's radius, inwards from a quarter of
-//!   the clip level, the largest CIELAB hue departure (degrees) while
-//!   C* ≥ 10, beyond the input's own (clipped channels turn the input) — on
-//!   the edit's own render (VAUD1/HLW1: warm light must not turn pink on
-//!   its way to white).
+//!   the clip level, while C* ≥ 10, the largest CIELAB hue turn (degrees)
+//!   towards red and magenta, or past yellow (`GLOW_YELLOW`) towards green,
+//!   beyond the input's own (clipped channels turn the input) — on the
+//!   edit's own render (VAUD1/HLW1/PTW1: warm light must not turn pink on
+//!   its way to white; turning towards yellow is the expected path, as with
+//!   film and per-channel curves).
 //!
 //! A mask layer's row is measured for banding only (it changes the photo
 //! locally by design); the Defringe rows run without the edge-fringe pass
@@ -546,11 +548,54 @@ fn linear_to_lab(c: [f32; 3]) -> [f64; 3] {
     [116.0 * fy - 16.0, 500.0 * (fx - fy), 200.0 * (fy - fz)]
 }
 
+/// The CIELAB hue (degrees) of sRGB yellow (1, 1, 0): a warm glow may turn
+/// towards it on its way to white, not past it towards green.
+const GLOW_YELLOW: f64 = 102.9;
+
+/// How far (degrees) hue `h` lies outside the arc a warm glow starting at
+/// hue `h0` may turn through: from `h0` up to `GLOW_YELLOW` (none when `h0`
+/// is already past it). The shortest circular distance to that arc, so a
+/// turn towards red or magenta and one past yellow towards green, cyan or
+/// blue count the same way and the score is continuous all round.
+fn glow_turn(h: f64, h0: f64) -> f64 {
+    let rel = (h - h0).rem_euclid(360.0);
+    let arc = ((GLOW_YELLOW - h0 + 180.0).rem_euclid(360.0) - 180.0).max(0.0);
+    if rel <= arc {
+        0.0
+    } else {
+        (rel - arc).min(360.0 - rel)
+    }
+}
+
+#[test]
+fn glow_turn_counts_red_and_past_yellow_alike_and_continuously() {
+    // Towards yellow is the expected path.
+    assert_eq!(glow_turn(90.0, 60.0), 0.0);
+    assert_eq!(glow_turn(102.9, 60.0), 0.0);
+    // Towards red, and past yellow towards green.
+    assert!((glow_turn(50.0, 60.0) - 10.0).abs() < 1e-9);
+    assert!((glow_turn(112.9, 60.0) - 10.0).abs() < 1e-9);
+    // A core turned to blue (cool core) is far outside, from either side.
+    assert!(glow_turn(210.0, 60.0) > 100.0);
+    assert!((glow_turn(239.9, 60.0) - glow_turn(240.1, 60.0)).abs() < 0.5);
+    for step in 0..3600 {
+        let h = step as f64 / 10.0;
+        assert!(
+            (glow_turn(h, 60.0) - glow_turn(h + 0.1, 60.0)).abs() <= 0.1 + 1e-9,
+            "{h}"
+        );
+    }
+    // A start already past yellow allows only no turn.
+    assert!((glow_turn(115.0, 110.0) - 5.0).abs() < 1e-9);
+}
+
 /// Along each glow's radius, inwards from where the emitter is at a
-/// quarter of the clip level: the largest CIELAB hue departure (degrees)
-/// from the hue there while C* ≥ 10, beyond the input's own departure at
-/// the same radius (a clipped channel turns the input itself; the GPU path
-/// has no highlight reconstruction) — on the edit's own render.
+/// quarter of the clip level: the largest CIELAB hue turn (degrees) from
+/// the hue there towards red and magenta, or past `GLOW_YELLOW`, while
+/// C* ≥ 10, beyond the input's own at the same radius (a clipped channel
+/// turns the input itself; the GPU path has no highlight reconstruction) —
+/// on the edit's own render. A turn towards yellow is the expected path to
+/// white (PTW1), not a departure.
 fn glow_cells(op: &LabImage, input: &DynamicImage, labels: &[&str; 3], out: &mut Vec<Cell>) {
     let input = input.to_rgb32f();
     let input_at = |x: u32, y: u32| linear_to_lab(input.get_pixel(x, y).0);
@@ -581,8 +626,7 @@ fn glow_cells(op: &LabImage, input: &DynamicImage, labels: &[&str; 3], out: &mut
             let ring = |r: u32| ring_of(&|x, y| op.at(x, y), r);
             let input_ring = |r: u32| ring_of(&input_at, r);
             let hue = |p: [f64; 3]| p[2].atan2(p[1]).to_degrees();
-            let turn =
-                |p: [f64; 3], h0: f64| ((hue(p) - h0 + 180.0).rem_euclid(360.0) - 180.0).abs();
+            let turn = |p: [f64; 3], h0: f64| glow_turn(hue(p), h0);
             // k exp(-r² / 2σ²) = 0.25.
             let start =
                 (GLOW_SIGMA as f64 * (2.0 * (4.0 * *peak as f64).ln()).sqrt()).round() as u32;

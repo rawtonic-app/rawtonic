@@ -235,6 +235,12 @@ impl RenderVersion {
             profile_matrices: self.0 >= crate::camera_profile::PROFILE_WHITE_RENDER_VERSION,
         }
     }
+
+    /// The neutral RAW look's bright warm colours bend towards yellow on
+    /// their way to white (`path_to_white`).
+    pub fn path_to_white(self) -> bool {
+        self.0 >= crate::path_to_white::PATH_TO_WHITE_RENDER_VERSION
+    }
 }
 
 /// The tone-slider response from which raised Shadows keep their local

@@ -861,7 +861,12 @@ fn variant_table_allocates_only_the_pages_in_use() {
         .iter()
         .filter(|page| page.get().is_some())
         .count();
-    assert_eq!(allocated, 4);
+    // One page per distinct page of the variants set (3 at 2^19 slots a
+    // page, since render version 24's path to white).
+    let pages: std::collections::BTreeSet<usize> =
+        used.iter().map(|f| f >> VARIANT_PAGE_BITS).collect();
+    assert_eq!(allocated, pages.len());
+    assert_eq!(allocated, 3);
     // The supersets in ascending order, as a scan of every variant finds them.
     for features in [
         0,
@@ -979,6 +984,11 @@ fn preview_features_preserve_global_and_local_effects() {
         // Colour noise version 12's exact luminance base likewise
         // (`colour_noise_v12_compiles_only_for_its_recipes`).
         if expected & COLOR_NR_V12_FEATURE != 0 {
+            continue;
+        }
+        // The path to white of render version 25 likewise
+        // (`path_to_white_compiles_only_for_the_neutral_raw_look`).
+        if expected & PATH_TO_WHITE_FEATURE != 0 {
             continue;
         }
         // Lowered Dehaze of version 2 likewise
@@ -30612,6 +30622,208 @@ fn base_colour_compiles_only_for_the_neutral_raw_look() {
     );
 }
 
+/// The range-2 fallback table allocates a tone level's slots on first use:
+/// a processor holds one empty cell per tone level instead of every slot
+/// (`Range2ToneSlots`; review of PTW1). Eager slots at this build's 4096
+/// tone levels would be 37,748,736 B; main's 2048 levels held 18,874,368 B.
+#[test]
+fn range2_tone_levels_allocate_on_first_use() {
+    let levels = MAIN_OUTPUTS * 2 * TONE_LEVELS;
+    let eager = levels * std::mem::size_of::<Range2ToneSlots>();
+    let lazy = levels * std::mem::size_of::<std::sync::OnceLock<Box<Range2ToneSlots>>>();
+    let cell = std::sync::OnceLock::new();
+    let start = std::time::Instant::now();
+    let slots = range2_tone_slots(&cell);
+    let first_use = start.elapsed();
+    eprintln!(
+        "range-2 table at {TONE_LEVELS} tone levels: eager {eager} B (main at 2048: {} B), lazy {lazy} B at start, one tone level {} B in {first_use:?}",
+        eager / 2,
+        std::mem::size_of::<Range2ToneSlots>()
+    );
+    assert!(slots[0][0][0][0][0].get().is_none());
+    assert!(std::ptr::eq(slots, range2_tone_slots(&cell)));
+    assert!(lazy * 8 < eager, "{lazy} vs {eager}");
+}
+
+/// The path to white of render version 25 (`PATH_TO_WHITE`) compiles only
+/// where the base colour table does, for recipes of that version: older
+/// recipes, other looks and non-RAWs keep the pipelines they had.
+#[test]
+fn path_to_white_compiles_only_for_the_neutral_raw_look() {
+    let neutral = |recipe: serde_json::Value, raw: bool, flag: f32| {
+        let mut adjustments = get_all_adjustments_from_json(&recipe, raw, Some(2));
+        adjustments.global.tonemapper_mode = 3;
+        adjustments.global.profile_curve[15][3] = flag;
+        adjustments
+    };
+    let has = |adjustments: &AllAdjustments| {
+        let on = preview_features(adjustments) & PATH_TO_WHITE_FEATURE != 0;
+        assert_eq!(on, tone_level(adjustments) & 2048 != 0);
+        assert_eq!(
+            on,
+            export_features(adjustments) & PATH_TO_WHITE_FEATURE != 0
+        );
+        on
+    };
+    assert!(has(&neutral(json!({"renderVersion": 25}), true, 2.0)));
+    assert!(!has(&neutral(json!({}), true, 2.0)));
+    // A recipe of render version 24 keeps the base colour table alone.
+    let v24 = neutral(json!({"renderVersion": 24}), true, 2.0);
+    assert!(!has(&v24));
+    assert_ne!(preview_features(&v24) & BASE_COLOUR_FEATURE, 0);
+    assert!(!has(&neutral(json!({"renderVersion": 25}), false, 2.0)));
+    for flag in [0.0, 1.0, 3.0, 4.0, 5.0] {
+        assert!(
+            !has(&neutral(json!({"renderVersion": 25}), true, flag)),
+            "{flag}"
+        );
+    }
+    let mut agx = neutral(json!({"renderVersion": 25}), true, 2.0);
+    agx.global.tonemapper_mode = 1;
+    assert!(!has(&agx));
+    assert_ne!(
+        preview_features(&new_raw_edit(None)) & PATH_TO_WHITE_FEATURE,
+        0
+    );
+}
+
+/// The path to white on the GPU against render version 24: bright
+/// saturated warm colours turn towards yellow (CIELAB hue rises), reds
+/// never turn towards magenta, and greys, dark or unsaturated colours and
+/// colours outside the warm band keep their 16-bit values.
+#[test]
+#[ignore = "requires a native GPU; path to white against render version 24"]
+fn path_to_white_bends_bright_warm_colours_towards_yellow() {
+    let context = context();
+    // Linear sRGB scene colours: hue 0–360° in 10° steps, saturation and
+    // value grids, scaled up to 4x past white.
+    let mut colours: Vec<[f32; 3]> = Vec::new();
+    for v in [0.05f32, 0.2, 0.5, 1.0, 2.0, 4.0] {
+        for s in [0.0f32, 0.1, 0.4, 0.7, 0.95] {
+            for h in 0..36 {
+                let h = h as f32 / 36.0 * 6.0;
+                let f = |n: f32| {
+                    let k = (n + h) % 6.0;
+                    v * (1.0 - s * (k.min(4.0 - k).clamp(0.0, 1.0)))
+                };
+                colours.push([f(5.0), f(3.0), f(1.0)]);
+            }
+        }
+    }
+    let (width, height) = (colours.len() as u32, 4u32);
+    let processor = GpuProcessor::new(context.clone(), width, height).unwrap();
+    let data: Vec<f16> = (0..height)
+        .flat_map(|_| colours.iter())
+        .flat_map(|c| {
+            [
+                f16::from_f32(c[0]),
+                f16::from_f32(c[1]),
+                f16::from_f32(c[2]),
+                f16::ONE,
+            ]
+        })
+        .collect();
+    let view = context
+        .device
+        .create_texture_with_data(
+            &context.queue,
+            &wgpu::TextureDescriptor {
+                label: Some("Colour patches"),
+                size: wgpu::Extent3d {
+                    width,
+                    height,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rgba16Float,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                view_formats: &[],
+            },
+            TextureDataOrder::MipMajor,
+            bytemuck::cast_slice(&data),
+        )
+        .create_view(&Default::default());
+    let render = |version: u64| -> Vec<[u16; 3]> {
+        let recipe = json!({"renderVersion": version});
+        let mut adjustments = get_all_adjustments_from_json(&recipe, true, Some(2));
+        adjustments.global.tonemapper_mode = 3;
+        adjustments.global.profile_curve[15][3] = 2.0;
+        assert_eq!(path_to_white(&adjustments), version >= 25);
+        let (pixels, ..) = processor
+            .run(
+                &view,
+                width,
+                height,
+                RenderRequest {
+                    adjustments,
+                    mask_bitmaps: &[],
+                    lut: None,
+                    roi: None,
+                },
+                false,
+                RenderOutputPrecision::SixteenBit,
+            )
+            .unwrap();
+        let RenderedPixels::U16(pixels) = pixels else {
+            unreachable!()
+        };
+        let row = (height / 2 * width * 4) as usize;
+        pixels[row..row + (width * 4) as usize]
+            .chunks(4)
+            .map(|p| [p[0], p[1], p[2]])
+            .collect()
+    };
+    let lab = |rgb: [u16; 3]| {
+        let lin = rgb.map(|e| {
+            let e = e as f32 / 65535.0;
+            if e <= 0.04045 {
+                e / 12.92
+            } else {
+                ((e + 0.055) / 1.055).powf(2.4)
+            }
+        });
+        let x = (0.4124564 * lin[0] + 0.3575761 * lin[1] + 0.1804375 * lin[2]) / 0.95047;
+        let y = 0.2126729 * lin[0] + 0.7151522 * lin[1] + 0.0721750 * lin[2];
+        let z = (0.0193339 * lin[0] + 0.119192 * lin[1] + 0.9503041 * lin[2]) / 1.08883;
+        let f = |t: f32| {
+            if t > 0.008856452 {
+                t.cbrt()
+            } else {
+                t * 7.787037 + 16.0 / 116.0
+            }
+        };
+        let (fx, fy, fz) = (f(x), f(y), f(z));
+        [116.0 * fy - 16.0, 500.0 * (fx - fy), 200.0 * (fy - fz)]
+    };
+    let hue = |l: [f32; 3]| l[2].atan2(l[1]).to_degrees().rem_euclid(360.0);
+    let (before, after) = (render(24), render(25));
+    let mut bent = 0;
+    for (i, (b, a)) in before.iter().zip(&after).enumerate() {
+        let scene = colours[i];
+        let (step, s_index, v_index) = (i % 36, (i / 36) % 5, i / 180);
+        // Greys, barely saturated (0.1) and dark (0.05) colours, and
+        // cyan to magenta (150°–330°) keep their values.
+        if s_index <= 1 || v_index == 0 || (15..33).contains(&step) {
+            assert_eq!(a, b, "moved: scene {scene:?}");
+            continue;
+        }
+        let (lb, la) = (lab(*b), lab(*a));
+        if lb[1].hypot(lb[2]) > 5.0 && la[1].hypot(la[2]) > 5.0 {
+            let turn = (hue(la) - hue(lb) + 180.0).rem_euclid(360.0) - 180.0;
+            assert!(
+                turn > -0.05,
+                "towards magenta {turn}: scene {scene:?} {lb:?} {la:?}"
+            );
+            if turn > 2.0 {
+                bent += 1;
+            }
+        }
+    }
+    assert!(bent > 20, "only {bent} colours turned towards yellow");
+}
+
 #[test]
 #[ignore = "requires a native GPU; base colour table against its CPU reference"]
 fn base_colour_matches_its_cpu_reference() {
@@ -30793,8 +31005,31 @@ fn base_colour_adds_little_to_display_variants() {
         crate::display_variant_ir::inlined_size(&module)
     };
     for features in [RAW_DEFAULT_PREVIEW_FEATURES, 7335999 | BASE_COLOUR_FEATURE] {
+        let features = features & !PATH_TO_WHITE_FEATURE;
         let (with, without) = (size(features), size(features & !BASE_COLOUR_FEATURE));
         eprintln!("variant {features}: {without} → {with} inlined expressions");
         assert!(with > without && with - without < 400, "{without} → {with}");
+    }
+}
+
+/// The path to white adds little to what a display variant compiles (the
+/// Radeon 680M's compile budget, G76/WCC): the RAW default variant and the
+/// Basic-panel superset with Glow a new RAW edit compiles first.
+#[test]
+fn path_to_white_adds_little_to_display_variants() {
+    let shader = crate::display_variant_ir::DisplayShader::new(include_str!("shaders/shader.wgsl"));
+    let size = |features: usize| {
+        let module = shader
+            .variant_module(&variant_constants(features, false, true, true, false))
+            .unwrap();
+        crate::display_variant_ir::inlined_size(&module)
+    };
+    for features in [
+        RAW_DEFAULT_PREVIEW_FEATURES,
+        7335999 | BASE_COLOUR_FEATURE | PATH_TO_WHITE_FEATURE,
+    ] {
+        let (with, without) = (size(features), size(features & !PATH_TO_WHITE_FEATURE));
+        eprintln!("variant {features}: {without} → {with} inlined expressions");
+        assert!(with > without && with - without < 200, "{without} → {with}");
     }
 }
