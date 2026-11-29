@@ -38,10 +38,12 @@ const BLOCK_PERCENTILE: f32 = 0.05;
 /// lies 1.645 / sqrt(2 · 1024) below σ.
 const BLOCK_P5_TO_SIGMA: f32 = 1.0 / (1.0 - 1.645 / 45.254_833);
 /// Mean linear luminance (as the square of the mean square-root encoded
-/// one) of the blocks the level prefers: midtones. Shadows carry read
-/// noise beyond the shot noise the encoding evens out, and highlights
-/// less of it.
-const MIDTONES: std::ops::Range<f32> = 0.02..0.5;
+/// one) below which blocks are shadows, which the level leaves out while
+/// there are enough others: they carry read noise beyond the shot noise the
+/// encoding evens out. Brighter blocks all count (a smooth bright sky above
+/// foliage may be a frame's only flat area); their unclipped pixels carry
+/// no more noise in this encoding than the midtones'.
+const SHADOWS_BELOW: f32 = 0.02;
 
 type Cache = Mutex<HashMap<String, f32>>;
 
@@ -159,8 +161,8 @@ pub(crate) fn level(parts: &[Vec<f32>]) -> Option<f32> {
 /// [`measure`]'s) from the flattest blocks: per [`BLOCK`] px block whose
 /// pixels are all between crushed black and clipping, the standard
 /// deviation of every pixel's residual against its four neighbours; the
-/// level is the 5th percentile of the midtone blocks' (of all blocks when
-/// fewer than [`MIN_BLOCKS`] are midtones), corrected for the spread of a
+/// level is the 5th percentile of the blocks' above the shadows (of all
+/// blocks when fewer than [`MIN_BLOCKS`] are), corrected for the spread of a
 /// block's estimate. `None` below [`MIN_BLOCKS`] measurable blocks.
 pub fn measure_blocks(image: &DynamicImage) -> Option<f32> {
     let rgb = match image {
@@ -176,10 +178,10 @@ pub fn measure_blocks(image: &DynamicImage) -> Option<f32> {
         .into_par_iter()
         .map(|by| block_row(data, width, by))
         .collect();
-    let sigmas = |midtones: bool| -> Vec<f32> {
+    let sigmas = |without_shadows: bool| -> Vec<f32> {
         rows.iter()
             .flatten()
-            .filter(|(mid, _)| *mid || !midtones)
+            .filter(|(lit, _)| *lit || !without_shadows)
             .map(|(_, sigma)| *sigma)
             .collect()
     };
@@ -196,7 +198,8 @@ pub fn measure_blocks(image: &DynamicImage) -> Option<f32> {
 }
 
 /// The measurable blocks of block row `by` (image rows from
-/// 1 + `by` · [`BLOCK`]): whether each is a midtone, and its residual σ.
+/// 1 + `by` · [`BLOCK`]): whether each lies above the shadows, and its
+/// residual σ.
 fn block_row(data: &[f32], width: usize, by: usize) -> Vec<(bool, f32)> {
     // Linear and square-root luminance of the block rows and the rows
     // above and below them.
@@ -230,7 +233,7 @@ fn block_row(data: &[f32], width: usize, by: usize) -> Vec<(bool, f32)> {
         let n = (BLOCK * BLOCK) as f64;
         let mean = (level / n) as f32;
         let sigma = (squares / n - (sum / n).powi(2)).max(0.0).sqrt() as f32;
-        blocks.push((MIDTONES.contains(&(mean * mean)), sigma));
+        blocks.push((mean * mean >= SHADOWS_BELOW, sigma));
     }
     blocks
 }
@@ -323,6 +326,25 @@ mod tests {
         let samples = measure(&image).unwrap();
         assert!((blocks - 0.01).abs() < 0.0008, "block level {blocks}");
         assert!(samples > 1.5 * blocks, "{samples} vs {blocks}");
+    }
+
+    #[test]
+    fn a_smooth_bright_sky_above_texture_sets_the_block_level() {
+        // A bright unclipped sky (0.6 linear) over the top fifth, fine
+        // foliage-like texture in the midtones below: the sky is the only
+        // flat area.
+        let mut noise = gaussians(5);
+        let image = DynamicImage::ImageRgb32F(Rgb32FImage::from_fn(512, 512, |x, y| {
+            let encoded = if y < 100 {
+                0.6f32.sqrt() + 0.002 * noise()
+            } else {
+                0.45 + 0.05 * (x as f32 * 2.1).sin() * (y as f32 * 1.7).cos() + 0.002 * noise()
+            };
+            let v = encoded.powi(2);
+            image::Rgb([v, v, v])
+        }));
+        let blocks = measure_blocks(&image).unwrap();
+        assert!((blocks - 0.002).abs() < 0.0003, "block level {blocks}");
     }
 
     #[test]
