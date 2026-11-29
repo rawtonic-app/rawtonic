@@ -10,6 +10,11 @@ import { Panel, type AppSettings, type ImageFile, type SelectedImage } from '../
 import { ContextMenuProvider } from '../context/ContextMenuContext';
 import { expectNoNewViolations, KNOWN, type Allowed } from '../utils/axeAudit.testSupport';
 
+// Every test here mounts a big part of the app (jsdom + React): 1-6 s at host load 100 on a fast
+// laptop, several times that on a slow loaded host, where the default 5 s limit failed ship runs
+// without a defect (UISH2). The limit of this file only; most tests need far less, a hang still fails.
+vi.setConfig({ testTimeout: 30_000 });
+
 // Only the commands these views read answer; everything else resolves to
 // nothing, as an idle backend would (a catch-all answer crashed Develop's
 // white balance tool and the audit scanned its error fallback).

@@ -19431,6 +19431,9 @@ mod relight_reference_tests;
 #[path = "slider_response_tests.rs"]
 mod slider_response;
 
+#[path = "clarity_rim_tests.rs"]
+mod clarity_rim;
+
 #[test]
 #[ignore = "requires native GPU; queued Relight geometry outlives the reuse cache"]
 fn relight_queued_depth_survives_cache_eviction() {
@@ -20454,10 +20457,10 @@ fn renders_over_the_texture_limit_match_whole_renders() {
     println!("{comparisons} windowed renders matched whole renders byte for byte");
 }
 
-/// Clarity version 4's block field from windows whose origins fall inside a
-/// block (`clarity_base`: the grid stays anchored at the photo's origin):
-/// byte for byte the whole render, alone and with Dehaze reading the large
-/// blur's colour.
+/// Clarity version 4's block field (and version 5's level fields) from
+/// windows whose origins fall inside a block (`clarity_base`: the grid stays
+/// anchored at the photo's origin): byte for byte the whole render, alone
+/// and with Dehaze reading the large blur's colour.
 #[test]
 #[ignore = "requires a native GPU; Clarity version 4 over the texture limit from windows"]
 fn clarity_version_4_windows_match_whole_renders() {
@@ -20465,21 +20468,31 @@ fn clarity_version_4_windows_match_whole_renders() {
     // A short side of 2290: radius 85, 2-pixel blocks, an odd margin.
     let (width, height) = (3100, 2290);
     let source = chunk_test_source(width, height);
-    let limited = limited_context(&context, 2600);
-    for profile in [
-        json!({"clarity":70,"clarityVersion":4}),
-        json!({"clarity":-50,"clarityVersion":4,"dehaze":30}),
+    // Version 5's level fields reach three times as far (a larger margin):
+    // a limit that still splits the width.
+    for (limit, profile) in [
+        (2600, json!({"clarity":70,"clarityVersion":4})),
+        (2600, json!({"clarity":-50,"clarityVersion":4,"dehaze":30})),
+        (2900, json!({"clarity":70,"clarityVersion":5})),
+        (2900, json!({"clarity":-50,"clarityVersion":5,"dehaze":30})),
     ] {
+        let limited = limited_context(&context, limit);
         let adjustments = get_all_adjustments_from_json(&profile, true, Some(2));
         let margin = render_window_margin(&adjustments.uniforms, width, height);
-        let step = clarity_base::block_step((40.0f32 * height as f32 / 1080.0).ceil() as u32);
+        // Version 5 reads level fields with their own blocks.
+        let radius = (40.0f32 * height as f32 / 1080.0).ceil() as u32;
+        let step = if profile["clarityVersion"] == 5 {
+            clarity_base::level_block_step(radius * clarity_base::CLARITY_LEVEL_SHAPE.reach)
+        } else {
+            clarity_base::block_step(radius)
+        };
         let whole_photo = Roi {
             x: 0,
             y: 0,
             width,
             height,
         };
-        let windows = plan_render_windows(width, height, whole_photo, 2600, margin).unwrap();
+        let windows = plan_render_windows(width, height, whole_photo, limit, margin).unwrap();
         assert!(
             windows
                 .iter()
@@ -20675,6 +20688,12 @@ fn clarity_version_2_joins_tiles_exactly() {
         (
             3,
             json!({"clarity": -80, "clarityVersion": 4, "dehaze": 30}),
+        ),
+        // Version 5's clipped offsets on the same samples.
+        (3, json!({"clarity": 80, "clarityVersion": 5})),
+        (
+            3,
+            json!({"clarity": -80, "clarityVersion": 5, "dehaze": 30}),
         ),
     ] {
         let mut profile = presence.clone();
@@ -20946,7 +20965,7 @@ fn clarity_version_4_renders_as_version_3() {
 }
 
 #[test]
-#[ignore = "requires a native GPU; Clarity and Structure version 3 against version 2, Clarity 4 against 3: GPU time of a preview render per drag step"]
+#[ignore = "requires a native GPU; Clarity and Structure version 3 against version 2, Clarity 4 against 3 and 5 against 4: GPU time of a preview render per drag step"]
 fn presence_version_3_drag_render_time() {
     // As `tone_version_14_highlights_drag_render_time`, with Clarity or
     // Structure stepped up.
@@ -20963,6 +20982,7 @@ fn presence_version_3_drag_render_time() {
     for (tool, key, first) in [
         ("clarity", "clarityVersion", 2),
         ("clarity", "clarityVersion", 3),
+        ("clarity", "clarityVersion", 4),
         ("structure", "structureVersion", 2),
     ] {
         let mut times: [Vec<f64>; 2] = [Vec::new(), Vec::new()];

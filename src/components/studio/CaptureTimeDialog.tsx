@@ -362,10 +362,14 @@ function CaptureTimeDialog({ paths }: { paths: string[] }) {
           </>
         )}
         <footer>
-          <button type="button" onClick={close}>
+          <button type="button" className="studio-button" onClick={close}>
             {t('captureTime.cancel')}
           </button>
-          <button type="submit" className="is-primary" disabled={blocked || applying || !preview?.library}>
+          <button
+            type="submit"
+            className="studio-button is-primary"
+            disabled={blocked || applying || !preview?.library}
+          >
             {t('captureTime.apply', { count: changes.length })}
           </button>
         </footer>

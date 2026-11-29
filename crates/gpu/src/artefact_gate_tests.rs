@@ -134,11 +134,14 @@ fn limit(row: &str, chart: &str, metric: &str) -> f64 {
 /// and a known cell that now passes fails the test too (drop its line then;
 /// the task id names who does). Recorded 2026-11-28 on main 9c42a0888
 /// (Apple M5 Pro, Metal). HLH1 and BLUE1 are the user reports this gate was
-/// built for; CLRIM1, HLW1, NRTX1 and WBLK1 fix VAUD1's classes (Clarity
-/// rims and mottle on narrow bright structures, warm light changing hue on
-/// its way to white, texture lost to noise reduction, custom white balance
-/// at low Kelvin); the `ARTG1-…` ids are the gate's own first findings
-/// (notes: benchmark-results/artg1-2026-11-28).
+/// built for; HLW1, NRTX1 and WBLK1 fix VAUD1's classes (warm light changing
+/// hue on its way to white, texture lost to noise reduction, custom white
+/// balance at low Kelvin; CLRIM1's Clarity rims and mottle on narrow bright
+/// structures are fixed by Clarity version 5, 2026-11-29); DHH1 holds the
+/// Clarity + Dehaze cells, Dehaze's halo with Clarity's coarse contrast on
+/// top (re-recorded by CLRIM1, notes: benchmark-results/clrim1-2026-11-29);
+/// the `ARTG1-…` ids are the gate's own first findings (notes:
+/// benchmark-results/artg1-2026-11-28).
 const KNOWN_FILE: &str = include_str!("../tests/data/artefact_gate_known.tsv");
 /// The same for `custom_white_balance_is_smooth_at_low_kelvin`, the chart
 /// column holding the camera model.

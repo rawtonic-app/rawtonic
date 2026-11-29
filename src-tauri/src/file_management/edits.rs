@@ -2839,15 +2839,79 @@ mod tests {
                 let b = paste_onto(never_opened);
                 assert_eq!(b["contrast"], -100.0, "{name}");
                 for (key, value) in opened.as_object().unwrap() {
-                    // The camera's lens versions need its data (none offline).
-                    if key.ends_with("Version")
-                        && key != "cameraCaVersion"
-                        && key != "cameraGeometryVersion"
-                    {
+                    if key.ends_with("Version") {
                         assert_eq!(b.get(key), Some(value), "{name}: {key} in {b}");
                     }
                 }
                 assert!(render(a.clone()) == render(b), "{name}: renders differ");
+            }
+        }
+    }
+
+    /// Every batch tool that starts the edit of a never-opened photograph
+    /// (Edit all selected, paste or sync, preset, style, Auto) and an import's
+    /// new edit write every photo-wide version key a new edit writes
+    /// (`recipe_versions::PHOTO_VERSION_KEYS`) at its current version, RAW or
+    /// not, so a later version leaves the saved edit as it is (VKEY1).
+    #[test]
+    fn every_batch_start_of_a_never_opened_photo_writes_every_version_key() {
+        use rawtonic_engine::recipe_versions::new_edit_versions;
+        let edit = serde_json::json!({"contrast": -40.0});
+        let from = |replace_layers| PasteFrom {
+            source: "/offline/opened.NEF".into(),
+            replace_layers,
+            new_edit: None,
+            as_chosen: false,
+        };
+        let style = StyleOp {
+            id: "s".into(),
+            remove: false,
+        };
+        for path in [
+            "/offline/vkey1-never-opened.NEF",
+            "/offline/vkey1-never-opened.jpg",
+        ] {
+            let source = Path::new(path);
+            let is_raw = is_raw_file(source);
+            let paste = |paste: Option<&PasteFrom>, style: Option<&StyleOp>| {
+                pasted_into(
+                    Value::Null,
+                    &None,
+                    path,
+                    source,
+                    &edit,
+                    paste,
+                    style,
+                    None,
+                    None,
+                )
+                .unwrap()
+            };
+            let mut auto = Value::Null;
+            crate::camera_crop::start_edit(&mut auto, source).unwrap();
+            crate::auto_adjust::merge_auto_adjustments(
+                &mut auto,
+                &serde_json::json!({"exposure": 0.3}),
+            );
+            // The import view's new edit, from the bytes read off a card.
+            let (imported, _) = rawtonic_export::normalize::new_edit_from_bytes(source, &[]);
+            let starts = [
+                ("edit all selected", paste(Some(&from(true)), None)),
+                ("paste or sync", paste(Some(&from(false)), None)),
+                ("preset", paste(None, None)),
+                ("style", paste(None, Some(&style))),
+                ("auto", auto),
+                ("import", imported),
+            ];
+            for (name, recipe) in starts {
+                for entry in new_edit_versions(is_raw) {
+                    assert_eq!(
+                        recipe.get(entry.key),
+                        Some(&serde_json::json!(entry.current)),
+                        "{name} ({path}): {}",
+                        entry.key
+                    );
+                }
             }
         }
     }
@@ -3806,8 +3870,9 @@ mod tests {
             br#"{"version":1,"rating":0,"tags":[],"adjustments":null}"#,
         )
         .unwrap();
-        // The editor's map adds what the engine's new edit leaves to the
-        // camera's data (`image_processing::start_new_edit`).
+        // The editor's map only adds what the engine's new edit leaves out
+        // (`image_processing::start_new_edit`); since VKEY1 that names the
+        // camera's lens versions too, so the engine's stay.
         let mut raw = serde_json::Map::new();
         raw.insert("toneVersion".into(), serde_json::json!(2));
         raw.insert("cameraGeometryVersion".into(), serde_json::json!(10));
@@ -3842,7 +3907,10 @@ mod tests {
             rawtonic_engine::image_processing::TONE_VERSION,
             "a new edit's versions"
         );
-        assert_eq!(new["cameraGeometryVersion"], 10);
+        assert_eq!(
+            new["cameraGeometryVersion"],
+            rawtonic_engine::embedded_lens::GEOMETRY_VERSION
+        );
         // In the new edit's tone response, as the open photograph pastes it
         // (useEditorActions.test.ts: "expresses carried Blacks … Reset photo").
         let blacks = new["blacks"].as_f64().unwrap();

@@ -1026,12 +1026,39 @@ function isValidShortcutKey(code: string): boolean {
   return code in symMap;
 }
 
+/** What the keycaps of a national keyboard say where it differs from the English names (a keyboard
+ * sold in Germany prints Entf, Leertaste, Pos1); a key not listed keeps its name. */
+const KEY_NAMES: Record<string, Record<string, string>> = {
+  de: {
+    Space: 'Leertaste',
+    Delete: 'Entf',
+    Home: 'Pos1',
+    End: 'Ende',
+    PageUp: 'Bild ↑',
+    PageDown: 'Bild ↓',
+    Insert: 'Einfg'
+  },
+  fr: { Space: 'Espace', Delete: 'Suppr', Home: 'Début', End: 'Fin', PageUp: 'Page préc.', PageDown: 'Page suiv.' },
+  es: { Space: 'Espacio', Delete: 'Supr', Home: 'Inicio', End: 'Fin', PageUp: 'Re Pág', PageDown: 'Av Pág' },
+  it: { Space: 'Spazio', Delete: 'Canc', End: 'Fine', PageUp: 'Pag ↑', PageDown: 'Pag ↓' },
+  ca: { Space: 'Espai', Delete: 'Supr', Home: 'Inici', End: 'Fi', PageUp: 'Re Pàg', PageDown: 'Av Pàg' },
+  pt: { Space: 'Espaço' },
+  pl: { Space: 'Spacja' },
+  ru: { Space: 'Пробел' },
+  ja: { Space: 'スペース' },
+  ko: { Space: '스페이스' },
+  'zh-CN': { Space: '空格' },
+  'zh-TW': { Space: '空白鍵' }
+};
+
 export function formatKeyCode(key: string, osPlatform: string, withCtrl = false, language = 'en'): string {
   const german = language.split('-')[0] === 'de';
   if (key === 'ctrl') return osPlatform === 'macos' ? '⌘' : german ? 'Strg' : 'Ctrl';
   if (key === 'shift') return german && osPlatform !== 'macos' ? 'Umschalt' : 'Shift';
   if (key === 'alt') return osPlatform === 'macos' ? '⌥' : 'Alt';
   if (key === 'Delete' && osPlatform === 'macos') return '⌫ / Delete / ⌘+⌫';
+  const names = KEY_NAMES[language] ?? KEY_NAMES[language.split('-')[0]];
+  if (names?.[key] && osPlatform !== 'macos') return names[key];
   const label = codeToDisplayLabel(key, withCtrl);
   return label || key;
 }
@@ -1047,16 +1074,16 @@ const MAC_KEYS: Record<string, string> = { Delete: '⌫', Backspace: '⌫' };
 /** A combo as menus and Preferences show it: "⇧⌘G" on macOS (the system's
  * notation), "Ctrl+Shift+G" elsewhere; punctuation as the active keyboard
  * layout types it. */
-export function formatCombo(combo: string[], osPlatform: string): string {
+export function formatCombo(combo: string[], osPlatform: string, language = 'en'): string {
   const key = combo[combo.length - 1];
   const withCtrl = combo.includes('ctrl');
   if (osPlatform === 'macos') {
     const modifiers = MAC_MODIFIERS.filter(([part]) => combo.includes(part))
       .map(([, glyph]) => glyph)
       .join('');
-    return modifiers + (MAC_KEYS[key] ?? formatKeyCode(key, osPlatform, withCtrl));
+    return modifiers + (MAC_KEYS[key] ?? formatKeyCode(key, osPlatform, withCtrl, language));
   }
-  return combo.map((part) => formatKeyCode(part, osPlatform, withCtrl)).join('+');
+  return combo.map((part) => formatKeyCode(part, osPlatform, withCtrl, language)).join('+');
 }
 
 /** The first key of an action for tooltips ("B", "Ctrl+Shift+E", "⇧⌘E"),
@@ -1064,9 +1091,10 @@ export function formatCombo(combo: string[], osPlatform: string): string {
 export function shortcutHint(
   action: string,
   keybinds: Record<string, string[]> | null | undefined,
-  osPlatform: string
+  osPlatform: string,
+  language = 'en'
 ): string | null {
   const def = KEYBIND_DEFINITIONS.find((d) => d.action === action);
   const combo = def && effectiveCombos(def, keybinds)[0];
-  return combo ? formatCombo(combo, osPlatform) : null;
+  return combo ? formatCombo(combo, osPlatform, language) : null;
 }

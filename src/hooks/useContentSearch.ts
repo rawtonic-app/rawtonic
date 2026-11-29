@@ -189,7 +189,10 @@ export function useContentSearch() {
           if (cancelled) return;
           useLibraryStore.getState().setLibrary({ contentRanking: null });
           if (errorCode(error) === 'models_missing') refreshContentStatus(directory).catch(() => {});
-          else notify.error(i18n.t('studio.contentSearch.searchFailed', { error: errorMessage(error) }));
+          else
+            notify.error(i18n.t('studio.contentSearch.searchFailed', { error: errorMessage(error) }), {
+              background: true
+            });
         });
     }, CONTENT_DELAY_MS);
     return () => {
