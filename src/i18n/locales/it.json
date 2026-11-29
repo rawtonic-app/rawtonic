@@ -4554,6 +4554,7 @@
         "copying": "{{label}}: {{done}} di {{total}} copiati",
         "createFolderFailed": "Impossibile creare la cartella: {{error}}",
         "deleteFailed": "Impossibile spostare i file nel cestino: {{error}}",
+        "deleteSharedFile": "«{{name}}» e «{{other}}» sono due nomi dello stesso file (un collegamento fisico). Rawtonic non sposta nel cestino una sola di due foto collegate: «{{name}}» resta dov’è e nulla è stato modificato.",
         "keptCopies_one": "{{count}} copia resta sull'altra unità; il suo originale non è stato toccato:",
         "keptCopies_many": "{{count}} copie restano sull'altra unità; i loro originali non sono stati toccati:",
         "keptCopies_other": "{{count}} copie restano sull'altra unità; i loro originali non sono stati toccati:",

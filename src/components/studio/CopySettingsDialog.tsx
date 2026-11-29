@@ -113,15 +113,20 @@ function CopySettingsDialog({ request }: { request: PickerRequest }) {
     request.onChoose({ keys: keysOf(groups, layerIds.size > 0, responses), layerIds: [...layerIds] });
     close();
   };
-  const keys = (e: KeyboardEvent) => {
-    e.stopPropagation();
-    if (e.key === 'Escape') close();
-  };
   const title =
     request.mode === 'copy'
       ? t('studio.copySettings.copyTitle')
       : t('studio.copySettings.syncTitle', { n: request.targets.length });
   const nothing = groups.size === 0 && layerIds.size === 0 && !responses;
+  const keys = (e: KeyboardEvent) => {
+    e.stopPropagation();
+    if (e.key === 'Escape') close();
+    // Enter confirms, as in every dialog; on a button it is that button's click.
+    else if (e.key === 'Enter' && !nothing && !(e.target instanceof HTMLButtonElement)) {
+      e.preventDefault();
+      choose();
+    }
+  };
   return createPortal(
     <div className="studio-settings studio-smart-album-backdrop" onKeyDown={keys}>
       <div
