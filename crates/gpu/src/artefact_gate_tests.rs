@@ -2362,23 +2362,20 @@ fn black_bands(lab: &LabImage) -> Vec<([f64; 2], f64)> {
 /// Known failures of `lifted_high_iso_blacks_stay_neutral` (a ratchet as
 /// the gate's `EXPECTED`): (task, row, band, metric, recorded value). The
 /// renderVersion 26 decode keeps the bands' means within 2-7 % of neutral;
-/// the green-yellow shift of the 1-2 % bands comes from the render (25
+/// the green shift of the 2 % band comes from the render (25
 /// shows it too), and the chroma band stays above 1.3 times the
 /// reference's in most bands (BLKB1 follow-up, notes:
 /// parity-gaps/BLKB1-lifted-black-colour.md).
 const BLACK_KNOWN: &[(&str, &str, usize, &str, f64)] = &[
-    ("BLKB1", "defaults", 0, "chroma band", 3.22),
-    ("BLKB1", "defaults", 1, "chroma band", 1.98),
-    ("BLKB1", "defaults", 2, "chroma band", 2.17),
-    ("BLKB1", "defaults", 3, "a*", 2.12),
-    ("BLKB1", "defaults", 3, "chroma band", 2.84),
-    ("BLKB1", "shadows +100 / blacks +30", 0, "chroma band", 2.14),
-    ("BLKB1", "shadows +100 / blacks +30", 1, "a*", 1.95),
-    ("BLKB1", "shadows +100 / blacks +30", 2, "a*", 2.55),
-    ("BLKB1", "shadows +100 / blacks +30", 2, "chroma band", 1.41),
-    ("BLKB1", "shadows +100 / blacks +30", 3, "a*", 4.59),
-    ("BLKB1", "shadows +100 / blacks +30", 3, "b*", 1.67),
-    ("BLKB1", "shadows +100 / blacks +30", 3, "chroma band", 2.79),
+    ("BLKB1", "defaults", 0, "chroma band", 3.12),
+    ("BLKB1", "defaults", 1, "chroma band", 1.71),
+    ("BLKB1", "defaults", 2, "chroma band", 1.84),
+    ("BLKB1", "defaults", 3, "a*", 1.56),
+    ("BLKB1", "defaults", 3, "chroma band", 2.39),
+    ("BLKB1", "shadows +100 / blacks +30", 0, "chroma band", 2.08),
+    ("BLKB1", "shadows +100 / blacks +30", 2, "chroma band", 1.49),
+    ("BLKB1", "shadows +100 / blacks +30", 3, "a*", 3.11),
+    ("BLKB1", "shadows +100 / blacks +30", 3, "chroma band", 2.77),
 ];
 
 /// Lifted high-ISO blacks stay neutral and grain-like (BLKB1, VAUD2 F5):
