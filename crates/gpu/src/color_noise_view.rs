@@ -88,8 +88,10 @@ fn function_of<'a>(source: &'a str, name: &str) -> Result<&'a str, String> {
 
 /// The pass's source: its bindings and entry point, the image-processing
 /// shader's colour noise section and the helpers it calls, as they stand
-/// there (so the filtered pixel is the export's).
-pub(super) fn shader_source() -> Result<String, String> {
+/// there (so the filtered pixel is the export's), with colour noise
+/// version 12's switch (`COLOR_NR_V12`, a pipeline constant there) a plain
+/// constant `v12` here: this module keeps having no pipeline constants.
+pub(super) fn shader_source(v12: bool) -> Result<String, String> {
     const MAIN: &str = include_str!("shaders/shader.wgsl");
     const BEGIN: &str = "// --- Multi-scale colour noise reduction";
     const END: &str = "\nfn apply_noise_reduction_default(";
@@ -104,16 +106,15 @@ pub(super) fn shader_source() -> Result<String, String> {
         .lines()
         .find(|line| line.starts_with("const LUMA_COEFF"))
         .ok_or("shader.wgsl has no LUMA_COEFF")?;
-    // Colour noise version 12's switch (a pipeline constant there too).
-    let v12 = MAIN
-        .lines()
-        .find(|line| line.starts_with("override COLOR_NR_V12"))
-        .ok_or("shader.wgsl has no COLOR_NR_V12")?;
+    if !MAIN.contains("\noverride COLOR_NR_V12: bool = false;") {
+        return Err("shader.wgsl has no COLOR_NR_V12".into());
+    }
+    let v12 = format!("const COLOR_NR_V12: bool = {v12};");
     let mut source = String::from(include_str!("shaders/color_noise_view.wgsl"));
     source.push('\n');
     source.push_str(luma);
     source.push('\n');
-    source.push_str(v12);
+    source.push_str(&v12);
     source.push('\n');
     for name in HELPERS {
         source.push('\n');
@@ -144,8 +145,8 @@ fn pipelines(context: &GpuContext) -> Result<Arc<ViewPipelines>, String> {
         return Ok(Arc::clone(p));
     }
     let device = &context.device;
-    let module = create_shader(device, "Colour Noise View Shader", &shader_source()?)?;
-    let band_with = |v12: bool| {
+    let band_with = |v12: bool| -> Result<wgpu::ComputePipeline, String> {
+        let module = create_shader(device, "Colour Noise View Shader", &shader_source(v12)?)?;
         create_compute_pipeline(
             device,
             &wgpu::ComputePipelineDescriptor {
@@ -153,10 +154,7 @@ fn pipelines(context: &GpuContext) -> Result<Arc<ViewPipelines>, String> {
                 layout: None,
                 module: &module,
                 entry_point: Some("color_noise_view_band"),
-                compilation_options: wgpu::PipelineCompilationOptions {
-                    constants: &[("COLOR_NR_V12", if v12 { 1.0 } else { 0.0 })],
-                    ..Default::default()
-                },
+                compilation_options: Default::default(),
                 cache: None,
             },
             CompileWeight::Tiny,

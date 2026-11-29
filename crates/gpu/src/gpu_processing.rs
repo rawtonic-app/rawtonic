@@ -4578,6 +4578,13 @@ const BASE_COLOUR_FEATURE: usize = 1073741824;
 /// exports, BLUE1).
 const COLOR_NR_V12_FEATURE: usize = 2147483648;
 
+/// Feature bits a superset variant must match (`VariantTable::supersets`):
+/// colour noise version 12's code, compiled in, changes version 11
+/// recipes' pixels on Metal (1 code), so their frames never take a variant
+/// with it, nor its recipes one without. Above the page bits.
+const EXACT_FEATURES: usize = COLOR_NR_V12_FEATURE;
+const _: () = assert!(EXACT_FEATURES >> VARIANT_PAGE_BITS << VARIANT_PAGE_BITS == EXACT_FEATURES);
+
 /// Slots per page of a [`VariantTable`]: features that differ only in the
 /// low bits (detail, noise reduction, tone, relight, sharpening responses)
 /// share a page. 2^15 pages, as at 2^24 variants with 2^9 slots: the page
@@ -4610,15 +4617,18 @@ impl<T: Default> VariantTable<T> {
     }
 
     /// The allocated slots whose features include all of `features`, in
-    /// ascending order of their features, from `features` on.
+    /// ascending order of their features, from `features` on; with the
+    /// bits of `EXACT_FEATURES` as `features` has them (compiled in, their
+    /// code changes other recipes' pixels).
     fn supersets(&self, features: usize) -> impl Iterator<Item = &T> {
         let high = features >> VARIANT_PAGE_BITS;
         let low = features & (VARIANT_PAGE_SLOTS - 1);
+        let exact = EXACT_FEATURES >> VARIANT_PAGE_BITS;
         self.pages
             .iter()
             .enumerate()
             .skip(high)
-            .filter(move |&(page, _)| page & high == high)
+            .filter(move |&(page, _)| page & high == high && page & exact == high & exact)
             .filter_map(|(_, page)| page.get())
             .flat_map(move |page| {
                 page.iter()
@@ -4653,12 +4663,20 @@ const RAW_DEFAULT_PREVIEW_FEATURES: usize =
 
 /// The display variants compiled after the RAW default one at start: edited
 /// RAWs, other photos often without any detail feature, and the all-enabled
-/// variant that renders any recipe until its own variant is ready.
-const START_PREVIEW_FEATURES: [usize; 3] = [
+/// variants that render any recipe until its own variant is ready, with and
+/// without colour noise version 12's code (`EXACT_FEATURES`: a recipe takes
+/// only the one that matches it).
+const START_PREVIEW_FEATURES: [usize; 4] = [
     RAW_DEFAULT_PREVIEW_FEATURES | TONE_PREVIEW_FEATURE,
     0,
+    ALL_PREVIEW_FEATURES & !EXACT_FEATURES,
     ALL_PREVIEW_FEATURES,
 ];
+
+/// The all-enabled variant that covers `features` (`START_PREVIEW_FEATURES`).
+fn all_features_for(features: usize) -> usize {
+    (ALL_PREVIEW_FEATURES & !EXACT_FEATURES) | (features & EXACT_FEATURES)
+}
 
 #[derive(Clone)]
 pub struct DisplayFrameIdentity {
@@ -10793,7 +10811,7 @@ impl GpuProcessor {
             .load(std::sync::atomic::Ordering::Relaxed)
         {
             return Ok((
-                self.preview_pipelines[ALL_PREVIEW_FEATURES]
+                self.preview_pipelines[all_features_for(features)]
                     .get()
                     .expect("compile the all-features variant before comparing"),
                 true,

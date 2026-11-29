@@ -789,6 +789,7 @@ fn variant_table_allocates_only_the_pages_in_use() {
         RAW_DEFAULT_PREVIEW_FEATURES,
         RAW_DEFAULT_PREVIEW_FEATURES | TONE_PREVIEW_FEATURE | BLACKS_V16_FEATURE,
         ALL_PREVIEW_FEATURES,
+        ALL_PREVIEW_FEATURES & !EXACT_FEATURES,
         TONE_PREVIEW_FEATURE | VIBRANCE_V2_FEATURE,
     ];
     for features in used {
@@ -808,8 +809,9 @@ fn variant_table_allocates_only_the_pages_in_use() {
         .iter()
         .filter(|page| page.get().is_some())
         .count();
-    assert_eq!(allocated, 4);
-    // The supersets in ascending order, as a scan of every variant finds them.
+    assert_eq!(allocated, 5);
+    // The supersets in ascending order, as a scan of every variant finds
+    // them, with the exact bits (`EXACT_FEATURES`) as the features have them.
     for features in [
         0,
         1,
@@ -817,9 +819,12 @@ fn variant_table_allocates_only_the_pages_in_use() {
         TONE_PREVIEW_FEATURE,
         BLACKS_V16_FEATURE,
         VIBRANCE_V2_FEATURE | 32,
+        COLOR_NR_V12_FEATURE,
+        COLOR_NR_V12_FEATURE | 16,
     ] {
         let dense: Vec<usize> = (features..PREVIEW_PIPELINE_COUNT)
             .filter(|&superset| superset & features == features)
+            .filter(|&superset| superset & EXACT_FEATURES == features & EXACT_FEATURES)
             .filter_map(|superset| table.get(superset).and_then(|slot| slot.get()).copied())
             .collect();
         let sparse: Vec<usize> = table
@@ -9624,9 +9629,13 @@ fn fallback_variant_matches_specialized_display() {
     let (width, height) = (517, 389);
     let processor = GpuProcessor::new(context.clone(), width, height).unwrap();
     let started = Instant::now();
+    // Both all-features variants (`all_features_for`).
     while processor.preview_pipelines[ALL_PREVIEW_FEATURES]
         .get()
         .is_none()
+        || processor.preview_pipelines[ALL_PREVIEW_FEATURES & !EXACT_FEATURES]
+            .get()
+            .is_none()
     {
         assert!(
             started.elapsed().as_secs() < 60,
@@ -12080,7 +12089,7 @@ fn levels_byte_pair_keeps_the_first_preview_pipeline() {
     let mut adjustments = get_all_adjustments_from_json(&json!({"exposure": 0.5}), true, Some(1));
     adjustments.global.output_space[3] = crate::image_processing::levels_precise_probe(false);
     prepare_preview_pipeline(&processor, preview_features(&adjustments));
-    prepare_preview_pipeline(&processor, ALL_PREVIEW_FEATURES);
+    prepare_preview_pipeline(&processor, all_features_for(preview_features(&adjustments)));
 
     let pin = PreviewPipelinePin::default();
     let shader = ReadbackShader::PreviewPinned(&pin);
