@@ -1526,8 +1526,15 @@ fn register_facts(source: &Path, header: &Header) {
             if facts.airlight.is_none() {
                 facts.airlight = newest_measure(source, |facts| facts.airlight);
             }
-            if facts.block_noise_level.is_none() {
-                facts.block_noise_level = newest_measure(source, |facts| facts.block_noise_level);
+            // Only from a preview of the same decode: its sample noise level
+            // (measured on the same pixels) is the same, bit for bit.
+            if facts.block_noise_level.is_none() && facts.noise_level.is_some() {
+                let level = facts.noise_level;
+                facts.block_noise_level = newest_measure(source, |other| {
+                    other
+                        .block_noise_level
+                        .filter(|_| other.noise_level.map(f32::to_bits) == level.map(f32::to_bits))
+                });
             }
             source_facts::register(&path, facts)
         }
@@ -3249,12 +3256,15 @@ pub(crate) mod tests {
         write(&photo, &gradient(80, 60), 40, &settings, NEW_EDIT, None).unwrap();
         write_full(&photo, &gradient(80, 60), &settings, NEW_EDIT, None).unwrap();
         // A rebuilt Standard preview keeps the block level; the 1:1 one is
-        // from before it (facts version 23).
+        // from before it (facts version 23), of the same decode (the same
+        // sample level).
         rewrite_facts(&photo, ProxyKind::Standard, |facts| {
+            facts.noise_level = Some(0.01);
             facts.block_noise_level = Some(0.007)
         });
         rewrite_facts(&photo, ProxyKind::Full, |facts| {
             facts.version = source_facts::VERSION - 1;
+            facts.noise_level = Some(0.01);
             facts.block_noise_level = None;
         });
         let key = photo.to_string_lossy().into_owned();
@@ -3266,6 +3276,14 @@ pub(crate) mod tests {
         source_facts::forget(&key);
         read_kind(&photo, ProxyKind::Full, &settings, None);
         assert_eq!(level(), Some(0.007));
+        // A Standard preview of another decode (another decoder preference:
+        // another sample level) lends the 1:1 preview nothing.
+        rewrite_facts(&photo, ProxyKind::Standard, |facts| {
+            facts.noise_level = Some(0.012)
+        });
+        source_facts::forget(&key);
+        read_kind(&photo, ProxyKind::Full, &settings, None);
+        assert_eq!(level(), None);
         fs::rename(&away, &photo).unwrap();
         prepare_offline(&photo);
     }
