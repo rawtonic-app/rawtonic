@@ -6531,8 +6531,13 @@ pub const RENDER_VERSION_KEY: &str = "renderVersion";
 /// 22 (2026-11-28) gives the neutral RAW look Rawtonic's base colour table
 /// (`base_colour::BASE_COLOUR_RENDER_VERSION`); other photos, RAWs with a
 /// camera profile or their file's own look develop as 21.
+/// 23 (2026-11-29) measures a colour pair's ratio for the highlight rebuild
+/// also beside a third colour that clips
+/// (`image_loader::PAIR_RATIO_RENDER_VERSION`), so a lamp whose red and
+/// green clip keeps its colour instead of turning magenta; RAWs without
+/// such areas develop as 22.
 /// Recipes without the key keep version 1.
-pub const RENDER_VERSION: u64 = 22;
+pub const RENDER_VERSION: u64 = 23;
 
 /// The render version from which the geometry warp places each pixel
 /// directly and computes the lens model, the manual distortion and the

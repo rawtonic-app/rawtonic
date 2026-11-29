@@ -384,6 +384,11 @@ pub const BORDER_BLACK_RENDER_VERSION: u64 = 11;
 /// benchmark-results/hl-partial-clip-2026-10-31/).
 pub const HIGHLIGHT_RENDER_VERSION: u64 = 9;
 
+/// The render version from which a colour pair's ratio is also measured
+/// beside a third colour that clips (`HighlightRebuild::PairRatios`; notes:
+/// benchmark-results/hlw1-2026-11-29/).
+pub const PAIR_RATIO_RENDER_VERSION: u64 = 23;
+
 /// The render version from which a DNG's embedded lens warp moves each
 /// camera plane by its own coefficients (`WarpPlanes::Camera`; notes:
 /// benchmark-results/dpw1-2026-11-20/). Pixels change only on DNGs whose
@@ -459,7 +464,9 @@ pub fn decode_variant_for_frame(adjustments: &Value, source: &str, frame: u32) -
         } else {
             BlackLevels::Clipped
         },
-        highlights: if render.highlight_rebuild() {
+        highlights: if render.pair_ratio_rebuild() {
+            HighlightRebuild::PairRatios
+        } else if render.highlight_rebuild() {
             HighlightRebuild::Ratios
         } else {
             HighlightRebuild::Offsets

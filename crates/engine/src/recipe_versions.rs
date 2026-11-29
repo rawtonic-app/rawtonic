@@ -189,6 +189,12 @@ impl RenderVersion {
         self.0 >= crate::image_loader::HIGHLIGHT_RENDER_VERSION
     }
 
+    /// Colour-pair ratios are also measured beside a third colour that
+    /// clips (`image_loader::HighlightRebuild::PairRatios`).
+    pub fn pair_ratio_rebuild(self) -> bool {
+        self.0 >= crate::image_loader::PAIR_RATIO_RENDER_VERSION
+    }
+
     /// A DNG's embedded lens warp moves each camera plane by its own
     /// coefficients (`image_loader::WarpPlanes::Camera`).
     pub fn camera_plane_warp(self) -> bool {

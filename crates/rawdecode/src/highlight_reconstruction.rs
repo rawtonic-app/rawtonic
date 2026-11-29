@@ -117,6 +117,20 @@ pub enum HighlightRebuild {
     /// Inside larger clipped areas also from colour ratios measured a few
     /// pixels away from the clip (see the module notes).
     Ratios,
+    /// As `Ratios`, but a colour pair's ratio is measured wherever its own
+    /// two colours are recorded and flat, also beside a third colour that
+    /// clips (`renderVersion` 23). `Ratios` took a pair's samples only
+    /// where nothing clipped, so the green/blue ratio of a lamp whose red
+    /// clips came only from its dimmer, bluer surround, and where green
+    /// clipped too the rebuilt core turned magenta (an orange street light
+    /// through frosted glass, notes: benchmark-results/hlw1-2026-11-29/).
+    PairRatios,
+}
+
+impl HighlightRebuild {
+    fn ratios(self) -> bool {
+        matches!(self, Self::Ratios | Self::PairRatios)
+    }
 }
 
 /// Active-area rectangle: left, top, width, height in mosaic pixels.
@@ -352,6 +366,7 @@ fn robust_maxima<T: Copy + Into<f32> + Send + Sync>(
     robust
 }
 
+#[derive(Clone, Copy)]
 struct Window {
     sum: [f32; 3],
     count: [u32; 3],
@@ -459,6 +474,40 @@ impl Mosaic<'_> {
             };
             (inner / outer.max(1e-12) - 1.0).abs() <= RATIO_UNIFORMITY
         })
+    }
+
+    /// `HighlightRebuild::PairRatios`: the log ratios (sign as `pair_index`
+    /// orders the pair) of the unclipped sample of `color` with `value` at
+    /// (`row`, `col`) to each other colour that, like its own, has no
+    /// clipped sample within RADIUS and stays within RATIO_UNIFORMITY of
+    /// its mean one ring further out; a third colour may clip there.
+    fn pair_ratios(
+        &self,
+        row: usize,
+        col: usize,
+        color: usize,
+        value: f32,
+    ) -> impl Iterator<Item = (usize, f32)> {
+        let wide = self.window(row, col, RADIUS, false);
+        let inner = self.window(row, col, CANDIDATE_RADIUS, false);
+        let flat = move |k: usize, level: f32| {
+            let outer = wide.sum[k] / wide.count[k] as f32;
+            (level / outer.max(1e-12) - 1.0).abs() <= RATIO_UNIFORMITY
+        };
+        let usable = wide.count[color] > 0 && wide.clipped[color] == 0 && flat(color, value);
+        (0..3)
+            .filter(move |other| *other != color && usable)
+            .filter_map(move |other| {
+                if wide.clipped[other] != 0 || inner.count[other] == 0 || wide.count[other] == 0 {
+                    return None;
+                }
+                let mean = inner.sum[other] / inner.count[other] as f32;
+                if mean <= 0.0 || value < mean * CANDIDATE_MIN_RATIO || !flat(other, mean) {
+                    return None;
+                }
+                let (pair, sign) = pair_index(color, other);
+                Some((pair, sign * (value / mean).ln()))
+            })
     }
 
     #[inline]
@@ -858,7 +907,8 @@ pub fn reconstruct_clipped_mosaic(
     //    other colours. With `Ratios` also the log ratios of each colour
     //    pair, from bright samples within RATIO_REACH of the clip but not
     //    next to it, in uniform surroundings.
-    let ratios = rebuild == HighlightRebuild::Ratios;
+    let ratios = rebuild.ratios();
+    let pair_ratios = rebuild == HighlightRebuild::PairRatios;
     let grid_cols = width.div_ceil(CELL);
     let grid_rows = height.div_ceil(CELL);
     let mosaic = Mosaic {
@@ -869,13 +919,15 @@ pub fn reconstruct_clipped_mosaic(
         pattern: &pattern,
         wb,
     };
-    let accumulators: Vec<(GridRow, GridRow)> = (0..grid_rows)
+    let accumulators: Vec<(GridRow, GridRow, GridRow)> = (0..grid_rows)
         .into_par_iter()
         .map(|gy| {
             let mut sums = vec![[0.0f32; 3]; grid_cols];
             let mut counts = vec![[0u32; 3]; grid_cols];
             let mut ratio_sums = vec![[0.0f32; 3]; grid_cols];
             let mut ratio_counts = vec![[0u32; 3]; grid_cols];
+            let mut pair_sums = vec![[0.0f32; 3]; grid_cols];
+            let mut pair_counts = vec![[0u32; 3]; grid_cols];
             let row_start = (gy * CELL).max(top);
             let row_end = ((gy + 1) * CELL).min(top + ah).max(row_start);
             let near = if ratios {
@@ -898,8 +950,15 @@ pub fn reconstruct_clipped_mosaic(
                         continue;
                     }
                     let adjacent = mosaic.any_clipped_near(row, col);
-                    let ratio_candidate =
-                        ratios && !adjacent && near[(row - row_start) * width + col] != 0;
+                    let near_clip = ratios && near[(row - row_start) * width + col] != 0;
+                    if pair_ratios && near_clip && !adjacent {
+                        let gx = col / CELL;
+                        for (pair, log_ratio) in mosaic.pair_ratios(row, col, color, value) {
+                            pair_sums[gx][pair] += log_ratio;
+                            pair_counts[gx][pair] += 1;
+                        }
+                    }
+                    let ratio_candidate = near_clip && !adjacent;
                     if !adjacent && !ratio_candidate {
                         continue;
                     }
@@ -926,19 +985,23 @@ pub fn reconstruct_clipped_mosaic(
                     }
                 }
             }
-            ((gy, sums, counts), (gy, ratio_sums, ratio_counts))
+            ((gy, sums, counts), (gy, ratio_sums, ratio_counts), (gy, pair_sums, pair_counts))
         })
         .collect();
     let mut grid_sum = vec![[0.0f32; 3]; grid_cols * grid_rows];
     let mut grid_count = vec![[0u32; 3]; grid_cols * grid_rows];
     let mut ratio_sum = vec![[0.0f32; 3]; grid_cols * grid_rows];
     let mut ratio_count = vec![[0u32; 3]; grid_cols * grid_rows];
-    for ((gy, sums, counts), (_, r_sums, r_counts)) in accumulators {
+    let mut pair_sum = vec![[0.0f32; 3]; grid_cols * grid_rows];
+    let mut pair_count = vec![[0u32; 3]; grid_cols * grid_rows];
+    for ((gy, sums, counts), (_, r_sums, r_counts), (_, p_sums, p_counts)) in accumulators {
         for gx in 0..grid_cols {
             grid_sum[gy * grid_cols + gx] = sums[gx];
             grid_count[gy * grid_cols + gx] = counts[gx];
             ratio_sum[gy * grid_cols + gx] = r_sums[gx];
             ratio_count[gy * grid_cols + gx] = r_counts[gx];
+            pair_sum[gy * grid_cols + gx] = p_sums[gx];
+            pair_count[gy * grid_cols + gx] = p_counts[gx];
         }
     }
     // Each colour's chrominance grid and, with `Ratios`, each colour pair's
@@ -963,14 +1026,19 @@ pub fn reconstruct_clipped_mosaic(
         }
         (mean, sum, measured)
     };
-    let grids: Vec<(f32, Vec<f32>, bool)> = (0..if ratios { 6 } else { 3 })
+    let grid_count_needed = if pair_ratios {
+        9
+    } else if ratios {
+        6
+    } else {
+        3
+    };
+    let grids: Vec<(f32, Vec<f32>, bool)> = (0..grid_count_needed)
         .into_par_iter()
-        .map(|k| {
-            if k < 3 {
-                filled(&grid_sum, &grid_count, k, ratios)
-            } else {
-                filled(&ratio_sum, &ratio_count, k - 3, true)
-            }
+        .map(|k| match k {
+            0..3 => filled(&grid_sum, &grid_count, k, ratios),
+            3..6 => filled(&ratio_sum, &ratio_count, k - 3, true),
+            _ => filled(&pair_sum, &pair_count, k - 6, true),
         })
         .collect();
     let interleave = |grids: &[(f32, Vec<f32>, bool)]| -> Vec<[f32; 3]> {
@@ -982,6 +1050,10 @@ pub fn reconstruct_clipped_mosaic(
     let chrominance = interleave(&grids[..3]);
     let ratio_grid: Option<Vec<[f32; 3]>> = ratios.then(|| interleave(&grids[3..]));
     let ratio_measured: [bool; 3] = std::array::from_fn(|pair| ratios && grids[3 + pair].2);
+    // `PairRatios`: the pair ratios measured also beside a third clipped
+    // colour, used where a second colour clips with the rebuilt one.
+    let pair_grid: Option<Vec<[f32; 3]>> = pair_ratios.then(|| interleave(&grids[6..]));
+    let pair_measured: [bool; 3] = std::array::from_fn(|pair| pair_ratios && grids[6 + pair].2);
 
     // 3. Per clipped sample: the mean of the other colours around it plus
     //    the local chrominance (the opposed estimate), and how far the
@@ -1038,13 +1110,31 @@ pub fn reconstruct_clipped_mosaic(
             for other in [a, b] {
                 let (pair, sign) = pair_index(color, other);
                 let unclipped = w.count[other] - w.clipped[other];
-                if unclipped == 0 || !ratio_measured[pair] {
+                let paired = pair_grid
+                    .as_ref()
+                    .filter(|_| pair_measured[pair] && joint_weight > 0.0)
+                    .map(|grid| chroma_at(grid, grid_cols, grid_rows, row, col, pair));
+                if unclipped == 0 || (!ratio_measured[pair] && paired.is_none()) {
                     continue;
                 }
                 let recorded = unclipped as f32 / w.count[other] as f32;
-                let weight = recorded * recorded * recorded * recorded;
+                let mut weight = recorded * recorded * recorded * recorded;
                 let mean = w.sum_unclipped[other] / unclipped as f32;
-                let log_ratio = chroma_at(ratio_grid, grid_cols, grid_rows, row, col, pair);
+                // Where a second colour clips here too, the ratio measured
+                // beside clipped colours describes the area better than the
+                // one from where nothing clips (`PairRatios`).
+                let log_ratio = match (ratio_measured[pair], paired) {
+                    (true, Some(p)) => {
+                        let o = chroma_at(ratio_grid, grid_cols, grid_rows, row, col, pair);
+                        o + (p - o) * joint_weight
+                    }
+                    (true, None) => chroma_at(ratio_grid, grid_cols, grid_rows, row, col, pair),
+                    (false, Some(p)) => {
+                        weight *= joint_weight;
+                        p
+                    }
+                    (false, None) => unreachable!(),
+                };
                 total += weight * mean * (sign * log_ratio).exp();
                 weights += weight;
             }
@@ -1438,6 +1528,66 @@ mod tests {
             (ratios - offsets).abs() < 1e-4,
             "ratios {ratios}, offsets {offsets}"
         );
+    }
+
+    #[test]
+    fn pair_ratios_measure_a_pair_beside_a_third_clipped_colour() {
+        // A warm lamp behind frosted glass: its light (R 2.2 : G 1 : B 0.3)
+        // over a dim bluish ambient light, brightest in the middle. Red
+        // clips over a wide ring, green too in the core; blue is recorded
+        // everywhere. Away from the clip the ambient light makes the colour
+        // bluer, so a green/blue ratio measured only where nothing clips
+        // (`Ratios`) rebuilds the core's green too low against its blue
+        // (magenta); measured beside the clipped red (`PairRatios`) it
+        // follows the lamp.
+        let (w, h) = (192, 192);
+        let wb = [1.0, 1.0, 1.0];
+        let cfa = rggb();
+        let lamp = [2.2f32, 1.0, 0.3];
+        let ambient = [0.10f32, 0.14, 0.16];
+        let truth = |row: usize, col: usize| -> [f32; 3] {
+            let (dy, dx) = (row as f32 - 96.0, col as f32 - 96.0);
+            let level = 2.4 * (-(dy * dy + dx * dx) / (2.0 * 30.0 * 30.0)).exp();
+            [0, 1, 2].map(|c| lamp[c] * level + ambient[c])
+        };
+        let mut data = vec![0.0f32; w * h];
+        for row in 0..h {
+            for col in 0..w {
+                data[row * w + col] = truth(row, col)[cfa.color_at(row, col)].min(1.0);
+            }
+        }
+        let levels = detect_clip_levels(&data, w, (0, 0, w, h), &cfa, 1.0).expect("clips");
+        let core_green_over_blue = |rebuild| {
+            let mut out = data.clone();
+            reconstruct_clipped_mosaic(
+                &mut out,
+                w,
+                h,
+                (0, 0, w, h),
+                &cfa,
+                [wb[0], wb[1], wb[2], 0.0],
+                &levels,
+                rebuild,
+            )
+            .expect("reconstructed");
+            // Rebuilt green over true blue at the clipped green samples of
+            // the core, against the truth's ratio there.
+            let (mut sum, mut n) = (0.0, 0.0);
+            for row in 86..106 {
+                for col in 86..106 {
+                    if cfa.color_at(row, col) == 1 {
+                        let t = truth(row, col);
+                        sum += (out[row * w + col] / t[2]).ln() - (t[1] / t[2]).ln();
+                        n += 1.0;
+                    }
+                }
+            }
+            sum / n
+        };
+        let ratios = core_green_over_blue(HighlightRebuild::Ratios);
+        let pairs = core_green_over_blue(HighlightRebuild::PairRatios);
+        assert!(ratios < -0.1, "ratios {ratios}");
+        assert!(pairs.abs() < ratios.abs() * 0.5, "pairs {pairs}, ratios {ratios}");
     }
 
     #[test]
