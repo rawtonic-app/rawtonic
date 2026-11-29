@@ -4482,8 +4482,8 @@ fn highlights_v23_target(target_luma: f32, pixel_luma: f32, highlights_adj: f32)
 // response. Chosen on the user's frame and a numpy port of this function,
 // checked on the slider atlas (Highlights −100 / −50 green in every family;
 // bright detail at −100 0.07 lower in the coarsest band, light rim 0.3 L*
-// lower) and on a synthetic lettering test (`tone_version_24_highlights_no_
-// rim_in_bright_shapes`: rim 5.1 → 0.2 L*).
+// lower), on a synthetic lettering test (`tone_version_24_highlights_no_
+// rim_in_bright_shapes`: rim 5.1 → 0.1 L*) and on the artefact gate.
 const HL_V24_EDGE_FROM: f32 = 0.9;
 const HL_V24_STEP: vec2<f32> = vec2<f32>(1.5, 2.5);
 // The ring's spatial weights' sum (4 × 0.85 + 8 × 0.5).
@@ -4512,7 +4512,12 @@ fn highlights_v24_recovered(
     let delta_base = max(base - l_pivot, 0.0);
     let target_base = l_pivot + delta_base / (1.0 + compression_strength * (delta_base * hl_unit / (1.0 + delta_base * hl_unit * shape)));
     let restoration_gain = 1.0 + k * select(0.55, HL_V2_RESTORE, soft_log_detail > 0.0);
-    let recovered = target_base * exp2(soft_log_detail * restoration_gain);
+    // Below its small base a pixel keeps at least its own compressed level:
+    // beside a strong edge the four samples are one-sided (an edge's soft
+    // foot reads as darker than the transition pixel next to it), and
+    // restoring that as dark detail drew a dark line at the foot of bright
+    // bars.
+    let recovered = max(target_base * exp2(soft_log_detail * restoration_gain), min(target_pixel, target_base));
     let peak = max(pixel_luma / max(brightest, 1e-4), 1.0);
     let capped = min(recovered, max(target_pixel * pow(peak, restoration_gain), target_base));
     return mix(recovered, capped, smoothstep(0.15, 0.35, flat_share));
@@ -4690,8 +4695,14 @@ fn apply_highlights_adjustment_v14(
             small_flat += exp(-relative * relative) * HL_V24_SMALL_WEIGHT;
             let diff = abs(s_luma - pixel_luma);
             let log_diff = log2(max(s_luma, 1e-6) / pixel_luma);
+            // Weighted as the ring's samples, and a sample across the strong
+            // edge (as the edge test counts it) drops out: with a quarter of
+            // the weight it pulled the base of the edge's dark side up, a
+            // dark line one or two pixels wide beside bright bars.
             let w = exp(-(diff * diff) * inv_two_range_sq)
-                * exp(-(log_diff * log_diff) * HL_V14_INV_TWO_LOG_RANGE_SQ) * HL_V24_SMALL_WEIGHT;
+                * exp(-(log_diff * log_diff) * HL_V14_INV_TWO_LOG_RANGE_SQ)
+                * (1.0 - smoothstep(HL_V24_STEP.x, HL_V24_STEP.y, abs(log_diff)))
+                * HL_V24_SMALL_WEIGHT;
             small_sum += s_luma * w;
             small_w += w;
         }
