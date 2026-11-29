@@ -240,6 +240,24 @@ ARTEFACT_GATE_OUT=gate.json ARTEFACT_GATE_ROWS="highlights -100" ARTEFACT_GATE_D
 
 Compare full-resolution exports of the changed build against the previous commit as well (`rawtonic export` on copies of public sample RAWs, byte for byte): edits the change should not touch must stay identical.
 
+#### Photo gate (real photos, before merging any image change)
+
+`scripts/photo-gate.sh` (task PGATE1) renders a frozen set of real photographs with the checkout's release CLI and compares each with frozen Camera Raw 18.7 renders of the same file at the same slider values, window by window, against the blessed baseline. It catches what synthetic charts miss: a change that moves skin, foliage or a sunset sky away from the reference in one corner of one photo. **Run it before merging any change that can alter rendered pixels** (engine, decode, GPU, colour, recipe versions); CI cannot run it (no references, no GPU).
+
+- **Set** (`scripts/photo-gate/set.tsv`, `edits.tsv`): 90 validation photos, one per camera model (raw.pixls.us, CC0, fetched by SHA-256 into the reference folder on first use), stratified by Camera Raw's L* p90 (low/mid/high key) and scene tags (light, saturated, backlit, sunset, bright, foliage, detail, dark, high ISO, phone, X-Trans), and the photos where visual audits found defects; 8 edits each (default; Exposure +2 with Highlights −100; Shadows +100 with Blacks +30; Clarity +50 with Dehaze +50; Texture +50 with Sharpening 80; custom white balance at Camera Raw's As Shot ±2000 K; Vibrance +60). Holdout batches (`hold1`…) of photos never used for tuning or audits are scored **once**, at a release (`--holdout --release vX.Y.Z`, logged in `holdout-log.tsv`), then retired; the holdout verdict covers the default renders (median dE00 and parity share against the validation baseline), its edits are reported without a budget.
+- **References** live outside git: `RAWTONIC_PHOTO_GATE_REFS` names a folder with `refs/<id>/<edit>.png` (16-bit sRGB, checked against `edits.tsv`'s SHA-256), `raws/`, the render cache `renders/<CLI hash>/`, `baselines/` and `runs/`. Without it the script prints SKIP (exit 2), which is not a pass. The first run makes a Python venv (3.11–3.13, numpy, OpenCV) in the folder.
+- **Measures** per photo × edit (CIEDE2000): median, mean dE00 of every window of 1/16 of the long edge (overlapping by half), and of Camera Raw's highlights (L* ≥ 90) and shadows (L* ≤ 10) alone; clipping disagreement; the edit's effect along Camera Raw's own change from its default (1 = as strong). Ours is registered to Camera Raw once per baseline (affine, cubic and a smooth residual field; geometry only), so a change is measured on the same pixels as its baseline. Windows where Camera Raw's colour sits on the sRGB boundary are marked *reference clipped*.
+- **Fails** (exit 1) when any window gets more than 2 dE00 further from Camera Raw than in the baseline (reference-clipped windows only warn), a connected area of 100 reference pixels or more moves at least 5 dE00 further from Camera Raw (on dE00 maps smoothed by 1.5 px, so a small local artefact a window mean hides still fails; 25–99 px warn), clipping disagreement of a photo × edit grows by more than 0.5 percentage points, an edit's median effect falls below 0.8 (an edit already below may lose at most 0.05), a render fails, or a stratum has fewer than 3 scored photos. The report (`runs/<time>-val-<commit>/report.md`) ranks the worst windows and spots (worse and better) with crops (this change | baseline | Camera Raw), per-edit medians, signed L* errors per 10-L* band and Camera Raw parity counts (median ≤ 2, every window ≤ 5, clipping ≤ 0.5 %).
+- **Bless** a change that is meant to alter renders (`--bless` on the clean branch; commit `scripts/photo-gate/baseline.json` with it and say in the PR what moved). If the report shows changes your branch did not make, an image change reached main after the last bless: compare your branch `--against` a checkout of its fork point to see your own share, and bless on the rebased branch. Another host first renders the baseline commit once (`--rebuild-baseline`). `--photos a,b` and `--against DIR` (another checkout, e.g. a branch's fork point) are comparisons, never a pass.
+
+```sh
+export RAWTONIC_PHOTO_GATE_REFS=/path/to/photo-gate-refs
+scripts/photo-gate.sh                       # validation set: 20–40 min on an M4 Pro (720 renders; a re-run of the same build only measures)
+scripts/photo-gate.sh --photos c017,c026    # quick look while working (PARTIAL)
+scripts/photo-gate.sh --bless               # make this clean checkout the baseline
+scripts/photo-gate.sh --check-set           # set integrity only (also in check.sh)
+```
+
 ### Benchmarks (hot CPU paths)
 
 Criterion benchmarks guard the CPU paths whose speed users feel; run them A/B against the base before shipping a change that could make any of them slower:
