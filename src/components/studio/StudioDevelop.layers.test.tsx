@@ -359,17 +359,22 @@ describe("layer panel (Capture One's list, Lightroom's components)", () => {
     ];
     menuItems.forEach((item, i) => {
       const before = useEditorStore.getState().adjustments.masks.length;
-      fireEvent.click(within(screen.getByRole('toolbar', { name: 'Quick new layer' })).getAllByRole('button')[i]);
+      // Plain DOM lookups: a role query over the whole Develop tree costs ~0.1 s each, 24 times here.
+      fireEvent.click(document.querySelectorAll('[role="toolbar"][aria-label="Quick new layer"] button')[i]);
       const masks = useEditorStore.getState().adjustments.masks;
       expect(masks).toHaveLength(before + 1);
       expect(useEditorStore.getState().activeMaskContainerId).toBe(masks.at(-1)!.id);
       fireEvent.click(screen.getByRole('button', { name: 'New layer' }));
-      fireEvent.click(within(screen.getAllByRole('menu').at(-1)!).getByRole('menuitem', { name: item }));
+      fireEvent.click(
+        within([...document.querySelectorAll<HTMLElement>('[role="menu"]')].at(-1)!).getByRole('menuitem', {
+          name: item
+        })
+      );
       expect(shape(before)).toEqual(shape(before + 1));
     });
-    // 24 layers made and checked: ~2 s alone, over the 5 s default within
-    // the full parallel run on a 6-core laptop.
-  }, 20_000);
+    // 24 layers made and checked: 3.1 s alone (FTT1 2026-11-29); it timed out at 20 s in a one-worker ship run at
+    // host load ≈ 17, so the limit is 60 s as headroom.
+  }, 60_000);
 
   it('disables the quick row, as the + menu, until the photo is ready', () => {
     withMenu();
