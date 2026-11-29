@@ -2285,21 +2285,6 @@
   height: 24px;
   flex-shrink: 0;
 }
-/* The colour label does not share the row with the stars (five 24 px stars fill the narrowest
-   tile): it sits at the right end of the name line above, which gives way to it. */
-.studio-photo-rating {
-  position: relative;
-}
-.studio-photo-rating .studio-photo-color {
-  position: absolute;
-  right: 0;
-  bottom: 100%;
-  margin: 0 0 1px;
-}
-.studio-photo:has(.studio-photo-rating .studio-photo-color) .studio-photo-name {
-  box-sizing: border-box;
-  padding-right: 44px;
-}
 /* A target of 24 × 24 px (WCAG 2.2 AA 2.5.8); five fit the narrowest tile (150 px). */
 .studio-photo-rating button {
   display: flex;
@@ -2324,10 +2309,17 @@
   background: rgb(var(--studio-shade-overlay-rgb) / 0.749019608);
   color: var(--studio-shade-text);
 }
-.is-filmstrip .studio-photo-color {
+/* The colour label sits on the thumbnail's bottom right, a part of the photo's own button (a click
+   or drag on it is the photo's); five 24 px stars fill the narrowest tile, so it has no room in
+   the star row. The edited mark gives way to it. */
+.studio-photo-color {
   position: absolute;
   right: 4px;
   bottom: 4px;
+  margin: 0;
+}
+.studio-photo:has(.studio-photo-color) .studio-photo-edited {
+  right: 44px;
 }
 /* Unrated stars stay quiet until the pointer is over the tile. */
 .studio-photo:not(:hover) .studio-photo-rating button[aria-pressed='false'] {

@@ -118,15 +118,13 @@ const failureClose = new Map<string, ToastOptions['autoClose']>();
 const failureToast = new Map<string, string>();
 let toastSerial = 0;
 
-/** Shows the failure's one line as a toast: a toast still on screen is renewed (its timer
- * restarts), one the user closed or that expired comes back: the failure happened again. */
+/** Shows the failure's one line as a toast. One still on screen is replaced (a new toast restarts
+ * the timer; react-toastify's own update runs after a delay and could revive a toast the entry
+ * just took away), one the user closed or that expired comes back: it happened again. */
 function toastFailure(id: string, title: string) {
   const autoClose = failureClose.get(id) ?? FAILURE_MS;
   const shown = failureToast.get(id);
-  if (shown && toast.isActive(shown)) {
-    toast.update(shown, { render: title, type: 'error', autoClose, updateId: Date.now() });
-    return;
-  }
+  if (shown && toast.isActive(shown)) toast.dismiss(shown);
   const toastId = `${id}#${++toastSerial}`;
   failureToast.set(id, toastId);
   toast.error(title, { toastId, autoClose });

@@ -99,7 +99,8 @@ export function useCatalogSearch() {
     // Only the newest request publishes: an older one answering late (a
     // search asked before a write) must not replace a newer answer.
     let generation = 0;
-    const ask = (delay: number) => {
+    // `quiet`: typed ahead or refreshed by a catalog change, not asked for by a click of the user.
+    const ask = (delay: number, quiet: boolean) => {
       clearTimeout(timer);
       timer = setTimeout(() => {
         noteFilterCount('searches');
@@ -124,17 +125,18 @@ export function useCatalogSearch() {
             // The old answer is not this filter's: show nothing and say why.
             if (!current()) return;
             setLibrary({ catalogMatches: new Set(), catalogKnown: null });
-            // Typed ahead: a failed search is the centre's to tell, not a toast per keystroke.
-            notify.error(i18n.t('studio.library.searchFailed', { error: String(e) }), { background: true });
+            // Typed ahead or refreshed on its own: the activity centre tells it, not a toast per
+            // keystroke; a click on a filter value gets its failure on screen.
+            notify.error(i18n.t('studio.library.searchFailed', { error: String(e) }), { background: quiet });
           });
       }, delay);
     };
-    ask(typing ? SEARCH_DELAY_MS : 0);
+    ask(typing ? SEARCH_DELAY_MS : 0, typing);
     // After a catalog change (its kept answer dropped by the listener
     // above, registered first).
     const stop = onCatalogChange((event?: Event) => {
       noteFilterCount(`catalog_change:${event?.type ?? ''}`);
-      ask(SEARCH_DELAY_MS);
+      ask(SEARCH_DELAY_MS, true);
     });
     return () => {
       cancelled = true;

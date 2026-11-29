@@ -53,22 +53,25 @@ it('shows a failure again when it happens again: a toast on screen is renewed, a
     toastId: expect.stringMatching(/^undo-1#\d+$/),
     autoClose: false
   });
-  // The retry fails too while the first toast is still up: the same toast, its timer restarted.
+  // The retry fails too while the first toast is still up: it is replaced, its timer restarts.
   vi.mocked(toast.isActive).mockReturnValue(true);
   notify.update('undo-1', { render: 'Undo failed again: file is locked' });
   const firstToast = vi.mocked(toast.error).mock.calls[0][1]?.toastId;
-  expect(toast.update).toHaveBeenCalledWith(
-    firstToast,
-    expect.objectContaining({ render: 'Undo failed again: file is locked', type: 'error', autoClose: false })
-  );
+  expect(toast.dismiss).toHaveBeenCalledWith(firstToast);
+  expect(vi.mocked(toast.error).mock.lastCall?.[0]).toBe('Undo failed again: file is locked');
+  expect(vi.mocked(toast.error).mock.lastCall?.[1]).toEqual({
+    toastId: expect.stringMatching(/^undo-1#\d+$/),
+    autoClose: false
+  });
+  expect(toast.update).not.toHaveBeenCalled();
   // The first toast was closed: the retry's failure comes back as a new toast (a new id, as
   // the faded one may still hold its own for a moment).
   vi.mocked(toast.isActive).mockReturnValue(false);
   notify.update('undo-1', { render: 'Undo failed a third time' });
-  const secondToast = vi.mocked(toast.error).mock.lastCall?.[1]?.toastId;
+  const thirdToast = vi.mocked(toast.error).mock.lastCall?.[1]?.toastId;
   expect(vi.mocked(toast.error).mock.lastCall?.[0]).toBe('Undo failed a third time');
-  expect(secondToast).toMatch(/^undo-1#\d+$/);
-  expect(secondToast).not.toBe(firstToast);
+  expect(thirdToast).toMatch(/^undo-1#\d+$/);
+  expect(thirdToast).not.toBe(firstToast);
 });
 
 it('takes the toast away with its entry: dismissed in the activity centre, resolved or evicted', () => {
