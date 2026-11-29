@@ -191,7 +191,9 @@ describe('Session workspace keyboard flows', () => {
     const tether = await screen.findByRole('button', { name: 'Tether' });
     expect(tether.title).toContain('Ctrl+Shift+K');
     act(() =>
-      useSettingsStore.setState({ appSettings: { keybinds: { tether_capture: ['ctrl', 'KeyJ'] } } as AppSettings })
+      useSettingsStore.setState({
+        appSettings: { lastRootPath: null, keybinds: { tether_capture: ['ctrl', 'KeyJ'] } } as AppSettings
+      })
     );
     expect(tether.title).toContain('Ctrl+J');
   });
