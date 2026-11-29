@@ -189,6 +189,9 @@ struct Worker {
 struct Live {
     /// Copyable recipe keys with the primary's values (absolute, as paste).
     patch: Option<serde_json::Map<String, serde_json::Value>>,
+    /// The photographs the patch is for (the other selected ones): a pinned
+    /// reference or any other cell keeps its own recipe.
+    paths: Vec<String>,
     /// Round-robin position in the display's cells.
     cursor: usize,
     /// Cells checked since the patch last changed and found current (or not
@@ -198,6 +201,7 @@ struct Live {
 
 static LIVE: Mutex<Live> = Mutex::new(Live {
     patch: None,
+    paths: Vec::new(),
     cursor: 0,
     settled: 0,
 });
@@ -884,10 +888,17 @@ fn saved_recipe_of(path: &str) -> serde_json::Value {
 /// Developed browser cells for Linux (and the split's before), using the
 /// same geometry, retouch, local masks and LUT pipeline as native cells.
 /// This never activates a photo or changes the primary preview's recipe.
-/// Header: shown width/height as little-endian u32, followed by a JPEG or
-/// PNG (`preview_jpeg::encode_settled_like`). With `region` (normalised
-/// x, y, width, height of the frame, the editor's region frame at 100 %),
-/// only that part of the frame is encoded, as the after beside it is.
+/// Without `js_adjustments` a cell shows its stored recipe with the Edit
+/// all selected changes not written yet ([`live_recipe_of`]), as native
+/// cells do. Header: shown width/height as little-endian u32 (a cell's
+/// region follows, see [`render_browser_region`]), then the frame's
+/// [`browser_view_token`] as little-endian u64, followed by a JPEG or PNG
+/// (`preview_jpeg::encode_settled_like`). With `region` (normalised x, y,
+/// width, height of the frame, the editor's region frame at 100 %), only
+/// that part of the frame is encoded, as the after beside it is. When the
+/// webview already holds this very frame (`have` is its token), only the
+/// header comes back and nothing is developed: a recipe written as it was
+/// shown live, or a new thumbnail, costs no second render.
 #[allow(clippy::too_many_arguments)]
 #[tauri::command]
 pub(crate) async fn render_browser_view(
@@ -897,6 +908,7 @@ pub(crate) async fn render_browser_view(
     lossless: Option<bool>,
     region: Option<(f32, f32, f32, f32)>,
     cell: Option<BrowserCell>,
+    have: Option<String>,
     app_handle: tauri::AppHandle,
 ) -> Result<tauri::ipc::Response, String> {
     static GATE: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
@@ -906,19 +918,53 @@ pub(crate) async fn render_browser_view(
     let result = tauri::async_runtime::spawn_blocking(move || {
         let gpu = app_handle.state::<crate::state::gpu::GpuState>();
         let context = gpu_processing::get_or_init_gpu_context(&gpu, &app_handle)?;
-        let Some((cell, zoom)) = cell.and_then(|c| Some((c, cell_zoom(c.zoom)?))) else {
+        // Read once the gate is ours: a request that waited shows the
+        // newest recipe.
+        // A cell following an edit of Edit all selected that is not
+        // written yet: the user watches it change with the primary.
+        let caller = if js_adjustments.is_none() && live_patch_shown(&path) {
+            gpu_processing::BROWSER_CELL_LIVE_CALLER
+        } else {
+            CELL_RENDER
+        };
+        let recipe = js_adjustments.unwrap_or_else(|| live_recipe_of(&path));
+        let cell = cell.and_then(|c| Some((c, cell_zoom(c.zoom)?)));
+        let token = browser_view_token(
+            &path,
+            &recipe,
+            target_resolution,
+            lossless,
+            region,
+            cell.map(|(c, _)| c),
+            context.display_space.shader_code(),
+        );
+        if have.as_deref() == Some(token.to_string().as_str()) {
+            return Ok(tauri::ipc::Response::new(Vec::new()));
+        }
+        let Some((cell, zoom)) = cell else {
             return render_browser_whole(
                 &app_handle,
                 &context,
                 path,
-                js_adjustments,
+                recipe,
                 target_resolution,
                 lossless,
                 region,
+                token,
+                caller,
             );
         };
-        let recipe = js_adjustments.unwrap_or_else(|| recipe_of(&path));
-        render_browser_region(&app_handle, &context, &path, recipe, cell, zoom, releases)
+        render_browser_region(
+            &app_handle,
+            &context,
+            &path,
+            recipe,
+            cell,
+            zoom,
+            releases,
+            token,
+            caller,
+        )
     })
     .await
     .map_err(|e| format!("Browser view task failed: {e}"))?;
@@ -935,6 +981,43 @@ pub struct BrowserCell {
     pub zoom: ZoomPayload,
     pub width: f32,
     pub height: f32,
+}
+
+/// What a browser view shows: the photograph (and its file), the recipe it
+/// is developed with, what was asked and the display's colour space. The
+/// same token means the same frame (a webview holding it is not sent it
+/// again); it never starts with 0, so `"0"` is no frame.
+fn browser_view_token(
+    path: &str,
+    recipe: &serde_json::Value,
+    target_resolution: u32,
+    lossless: Option<bool>,
+    region: Option<(f32, f32, f32, f32)>,
+    cell: Option<BrowserCell>,
+    display_space: impl Hash,
+) -> u64 {
+    let mut hash = DefaultHasher::new();
+    path.hash(&mut hash);
+    file_stamp(path).hash(&mut hash);
+    recipe.to_string().hash(&mut hash);
+    target_resolution.hash(&mut hash);
+    lossless.hash(&mut hash);
+    region
+        .map(|(x, y, w, h)| [x, y, w, h].map(f32::to_bits))
+        .hash(&mut hash);
+    cell.map(|c| {
+        [
+            c.zoom.scale,
+            c.zoom.center[0],
+            c.zoom.center[1],
+            c.width,
+            c.height,
+        ]
+        .map(f32::to_bits)
+    })
+    .hash(&mut hash);
+    display_space.hash(&mut hash);
+    hash.finish() | 1
 }
 
 /// The browser cells' region bases (Linux), apart from the native cells'.
@@ -964,8 +1047,8 @@ fn browser_releases_of(path: &str) -> u64 {
         .unwrap_or(0)
 }
 
-/// Releases the region base a browser cell of `path` kept (it went back
-/// below 100 % or closed).
+/// Releases the region base and the GPU source a browser cell of `path`
+/// kept (it went back below 100 % or closed).
 #[tauri::command]
 pub(crate) async fn release_browser_cell_region(path: String) -> Result<(), String> {
     // Off the main thread: the lock may wait for a region being developed,
@@ -977,6 +1060,7 @@ pub(crate) async fn release_browser_cell_region(path: String) -> Result<(), Stri
             .or_default() += 1;
         let base = lock_recover_bases(browser_region_bases()).remove(&path);
         drop(base);
+        release_browser_cell_source(&path);
     })
     .await
     .map_err(|e| format!("Release browser cell region failed: {e}"))
@@ -995,7 +1079,10 @@ fn keep_browser_bases(bases: &mut HashMap<String, RegionBase>, path: &str, zoom:
 /// around it), developed as a native cell's region ([`develop_region`]).
 /// Header: the shown width and height as little-endian u32, then the
 /// region's x, y, width and height (full-resolution px of the shown
-/// photograph) as little-endian f32, followed by the encoded region.
+/// photograph) as little-endian f32, then the frame's token
+/// ([`browser_view_token`]) as little-endian u64, followed by the encoded
+/// region.
+#[allow(clippy::too_many_arguments)]
 fn render_browser_region(
     app_handle: &tauri::AppHandle,
     context: &GpuContext,
@@ -1004,6 +1091,8 @@ fn render_browser_region(
     cell: BrowserCell,
     zoom: CellZoom,
     releases: u64,
+    token: u64,
+    caller: &'static str,
 ) -> Result<tauri::ipc::Response, String> {
     const RELEASED: &str = "Browser cell region released";
     if browser_releases_of(path) != releases {
@@ -1023,7 +1112,7 @@ fn render_browser_region(
         REGION_MARGIN,
         recipe,
         key,
-        CELL_RENDER,
+        caller,
     );
     if browser_releases_of(path) != releases {
         // Released while it was developed: drop the base it kept.
@@ -1043,6 +1132,7 @@ fn render_browser_region(
     for v in [rx, ry, rw, rh] {
         bytes.extend_from_slice(&v.to_le_bytes());
     }
+    bytes.extend_from_slice(&token.to_le_bytes());
     // A region at 100 % and closer travels lossless, as the editor's.
     bytes.extend(crate::preview_jpeg::encode_settled_like(
         &region.rgba,
@@ -1061,14 +1151,17 @@ fn render_browser_region(
 }
 
 /// [`render_browser_view`]'s whole (reduced) frame.
+#[allow(clippy::too_many_arguments)]
 fn render_browser_whole(
     app_handle: &tauri::AppHandle,
     context: &GpuContext,
     path: String,
-    js_adjustments: Option<serde_json::Value>,
+    recipe: serde_json::Value,
     target_resolution: u32,
     lossless: Option<bool>,
     region: Option<(f32, f32, f32, f32)>,
+    token: u64,
+    caller: &'static str,
 ) -> Result<tauri::ipc::Response, String> {
     let worker = worker(app_handle);
     // At most eight prepared cells; browsing a large session must not
@@ -1080,7 +1173,6 @@ fn render_browser_whole(
             memory.facts.clear();
         }
     }
-    let recipe = js_adjustments.unwrap_or_else(|| recipe_of(&path));
     // Up to the photograph's own size (the split's before at 100 %),
     // within the GPU's texture limit as Develop's own frames are.
     let dim = crate::editor_preview::preview_dim_within_limit(
@@ -1120,8 +1212,9 @@ fn render_browser_whole(
             placement: None,
             flare_samples: None,
             roi: None,
-            key: prepared.key,
-            caller: CELL_RENDER,
+            // Its base, not the recipe: a kept source serves the next edit.
+            key: whole_source_id(&prepared),
+            caller,
             space: None,
             probe: None,
         },
@@ -1130,6 +1223,7 @@ fn render_browser_whole(
     let mut bytes = Vec::new();
     bytes.extend_from_slice(&(width.round() as u32).to_le_bytes());
     bytes.extend_from_slice(&(height.round() as u32).to_le_bytes());
+    bytes.extend_from_slice(&token.to_le_bytes());
     // A split's before travels as the after it is compared with
     // (`lossless`), a cell as a settled frame of its scale.
     let rgba = match region
@@ -1790,6 +1884,15 @@ fn region_source_id(path: &str, base: &RegionBase, rect: [u32; 4]) -> u64 {
 /// frame and uploaded again (~340 ms of its 1184x788 frame on a Radeon
 /// 680M; notes: benchmark-results/swc6-2026-11-25).
 fn whole_render(prepared: &Prepared) -> (u64, &'static str) {
+    (
+        whole_source_id(prepared),
+        gpu_processing::SECOND_WINDOW_CALLER,
+    )
+}
+
+/// What identifies the pixels of `prepared`'s whole base: the same for
+/// every recipe developed from it, so a kept upload serves the next edit.
+fn whole_source_id(prepared: &Prepared) -> u64 {
     let base = &prepared.base;
     let mut hash = DefaultHasher::new();
     (
@@ -1803,7 +1906,51 @@ fn whole_render(prepared: &Prepared) -> (u64, &'static str) {
         Arc::as_ptr(&base.image) as usize,
     )
         .hash(&mut hash);
-    (hash.finish(), gpu_processing::SECOND_WINDOW_CALLER)
+    hash.finish()
+}
+
+/// How many browser cells keep their source on the GPU
+/// ([`browser_cell_source`]): the other cells of a 4-up. Each holds the
+/// upload of its base and its pyramids (and the spare the image cache
+/// keeps), up to a few hundred MB together.
+const BROWSER_SOURCES_MAX: usize = 3;
+
+/// Linux's browser cells' sources on the GPU while they follow Edit all
+/// selected live ([`gpu_processing::BROWSER_CELL_LIVE_CALLER`]), most
+/// recently used last: kept from edit to edit of the same cell, as the
+/// second window's ([`SECOND_WINDOW_SOURCE`]). A cell that closes or leaves
+/// 100 % frees its own ([`release_browser_cell_region`]).
+type BrowserSource = Arc<Mutex<Option<gpu_processing::GpuImageCache>>>;
+static BROWSER_SOURCES: Mutex<Vec<(String, BrowserSource)>> = Mutex::new(Vec::new());
+
+/// The kept source of `path`'s browser cell, made when it has none; the
+/// least recently used one beyond [`BROWSER_SOURCES_MAX`] is freed.
+fn browser_cell_source(path: &str) -> BrowserSource {
+    let (source, evicted) = {
+        let mut sources = BROWSER_SOURCES.lock().unwrap_or_else(|e| e.into_inner());
+        let source = match sources.iter().position(|(p, _)| p == path) {
+            Some(at) => sources.remove(at).1,
+            None => Arc::new(Mutex::new(None)),
+        };
+        sources.push((path.to_string(), source.clone()));
+        let evicted = (sources.len() > BROWSER_SOURCES_MAX).then(|| sources.remove(0));
+        (source, evicted)
+    };
+    // Its GPU resources are freed outside the lock.
+    drop(evicted);
+    source
+}
+
+/// Frees the kept source of `path`'s browser cell.
+fn release_browser_cell_source(path: &str) {
+    let released = {
+        let mut sources = BROWSER_SOURCES.lock().unwrap_or_else(|e| e.into_inner());
+        sources
+            .iter()
+            .position(|(p, _)| p == path)
+            .map(|at| sources.remove(at))
+    };
+    drop(released);
 }
 
 /// The cell worker's renders: background renders at the GPU processor,
@@ -1876,10 +2023,15 @@ fn develop_rgba(
     let lut = recipe[effects::LUT_PATH.into_name()]
         .as_str()
         .and_then(|p| crate::lut_processing::get_or_load_lut(&luts, p).ok());
-    // The second window keeps its region's source; the other callers'
-    // background renders take a transient one (`gpu_processing`).
+    // The second window and the live browser cells keep their source; the
+    // other callers' background renders take a transient one
+    // (`gpu_processing`).
+    let cell_source = (input.caller == gpu_processing::BROWSER_CELL_LIVE_CALLER)
+        .then(|| browser_cell_source(input.path));
     let image_cache = if input.caller == gpu_processing::SECOND_WINDOW_CALLER {
         &SECOND_WINDOW_SOURCE
+    } else if let Some(source) = cell_source.as_deref() {
+        source
     } else {
         &develop.gpu_image_cache
     };
@@ -1912,6 +2064,9 @@ fn develop_rgba(
             *SECOND_WINDOW_SOURCE
                 .lock()
                 .unwrap_or_else(|e| e.into_inner()) = None;
+        }
+        if let Some(source) = cell_source.as_deref() {
+            *source.lock().unwrap_or_else(|e| e.into_inner()) = None;
         }
     })?;
     if input.caller == gpu_processing::SECOND_WINDOW_CALLER {
@@ -4595,16 +4750,19 @@ fn run_regions(app_handle: &tauri::AppHandle, worker: &RegionWorker, job: Region
 /// its stored recipe with the changes not yet written to it.
 fn with_live_patch(mut recipe: serde_json::Value, path: &str) -> serde_json::Value {
     let live = LIVE.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some(patch) = live.patch.as_ref() {
-        // In this cell's responses, decided on its saved recipe as the
-        // written paste is (Edit all selected replaces the layers):
-        // `pasted_versions::express_pasted`.
+    if let Some(patch) = live.patch.as_ref()
+        && live.paths.iter().any(|p| p == path)
+    {
+        // In this cell's responses, decided on its recipe with the
+        // defaults a first edit starts from (`recipe`) as the written paste
+        // is, while it is a first edit as long as nothing is saved (Edit
+        // all selected replaces the layers): `pasted_versions::express_pasted`.
         let mut patch = serde_json::Value::Object(patch.clone());
         let saved = saved_recipe_of(path);
         rawtonic_engine::pasted_versions::express_pasted(
             &mut patch,
             &rawtonic_engine::pasted_versions::PasteTarget {
-                recipe: &saved,
+                recipe: &recipe,
                 is_new: image_processing::is_new_recipe(&saved),
                 is_raw: is_raw_file(parse_virtual_path(path).0),
                 replace_layers: true,
@@ -4620,23 +4778,40 @@ fn with_live_patch(mut recipe: serde_json::Value, path: &str) -> serde_json::Val
     recipe
 }
 
+/// Edit all selected shows changes not written yet to `path`
+/// ([`set_live`]).
+fn live_patch_shown(path: &str) -> bool {
+    let live = LIVE.lock().unwrap_or_else(|e| e.into_inner());
+    live.patch.is_some() && live.paths.iter().any(|p| p == path)
+}
+
+/// `path`'s recipe as a browser cell shows it during Edit all selected:
+/// the changes not written yet over its recipe with the render defaults
+/// (a never-edited photograph's first-edit defaults first, as the written
+/// paste gets them), as native cells develop them.
+fn live_recipe_of(path: &str) -> serde_json::Value {
+    with_live_patch(recipe_of(path), path)
+}
+
 /// Edit all selected: the primary's changes that are not yet written to the
 /// other photographs (`None` once they are, or when it ends). The other cells
 /// follow them live, between the primary's frames.
 #[tauri::command]
 pub(crate) fn set_multi_view_live(
     patch: Option<serde_json::Value>,
+    paths: Option<Vec<String>>,
     state: tauri::State<'_, AppState>,
 ) {
-    if set_live(patch) {
+    if set_live(patch, paths.unwrap_or_default()) {
         // The preview worker may be waiting for the primary's next frame,
         // which a typed value never asks for.
         state.preview.preview_jobs.wake();
     }
 }
 
-/// Keeps `patch` as the live changes; returns whether cells have to follow.
-fn set_live(patch: Option<serde_json::Value>) -> bool {
+/// Keeps `patch` as the live changes for `paths`; returns whether cells
+/// have to follow.
+fn set_live(patch: Option<serde_json::Value>, paths: Vec<String>) -> bool {
     let patch = patch.and_then(|patch| match patch {
         serde_json::Value::Object(map) if !map.is_empty() => Some(map),
         _ => None,
@@ -4646,6 +4821,7 @@ fn set_live(patch: Option<serde_json::Value>) -> bool {
     // the cells through `set_multi_view`.
     let pending = patch.is_some();
     live.patch = patch;
+    live.paths = if pending { paths } else { Vec::new() };
     live.settled = 0;
     LIVE_PENDING.store(pending, Ordering::Release);
     pending
@@ -5758,19 +5934,82 @@ mod tests {
     }
 
     #[test]
+    fn browser_cells_keep_a_few_sources_and_free_one_on_release() {
+        let path = |name: &str| format!("/eda1-test/{name}.raw");
+        let a = browser_cell_source(&path("a"));
+        // The next edit of the same cell finds its source.
+        assert!(Arc::ptr_eq(&a, &browser_cell_source(&path("a"))));
+        // A cell that closes frees it.
+        release_browser_cell_source(&path("a"));
+        assert!(!Arc::ptr_eq(&a, &browser_cell_source(&path("a"))));
+        // Beyond the limit the least recently used one goes.
+        let b = browser_cell_source(&path("b"));
+        for i in 0..BROWSER_SOURCES_MAX {
+            browser_cell_source(&path(&format!("c{i}")));
+        }
+        assert!(!Arc::ptr_eq(&b, &browser_cell_source(&path("b"))));
+        for name in ["a", "b", "c0", "c1", "c2"] {
+            release_browser_cell_source(&path(name));
+        }
+    }
+
+    #[test]
+    fn a_browser_view_token_names_exactly_one_frame() {
+        let recipe = serde_json::json!({"exposure": 0.3});
+        let cell = |scale: f32| BrowserCell {
+            zoom: ZoomPayload {
+                scale,
+                center: [0.5, 0.5],
+            },
+            width: 800.0,
+            height: 600.0,
+        };
+        let token = |recipe: &serde_json::Value, resolution, cell, space| {
+            browser_view_token("a.jpg", recipe, resolution, None, None, cell, space)
+        };
+        let base = token(&recipe, 1024, None, 0u32);
+        // The same frame asked again: the same token (sent once).
+        assert_eq!(base, token(&recipe, 1024, None, 0));
+        assert_ne!(base.to_string(), "0");
+        // Anything that changes the frame changes it.
+        assert_ne!(
+            base,
+            token(&serde_json::json!({"exposure": 0.6}), 1024, None, 0)
+        );
+        assert_ne!(base, token(&recipe, 2048, None, 0));
+        assert_ne!(base, token(&recipe, 1024, Some(cell(1.0)), 0));
+        assert_ne!(
+            token(&recipe, 1024, Some(cell(1.0)), 0),
+            token(&recipe, 1024, Some(cell(2.0)), 0)
+        );
+        assert_ne!(base, token(&recipe, 1024, None, 1));
+        assert_ne!(
+            base,
+            browser_view_token("a.jpg", &recipe, 1024, Some(true), None, None, 0u32)
+        );
+    }
+
+    #[test]
     fn live_changes_show_over_the_stored_recipe_until_cleared() {
         let stored = serde_json::json!({"exposure": 0.0, "contrast": 10, "crop": null});
-        set_live(Some(serde_json::json!({"exposure": 1.25})));
+        set_live(
+            Some(serde_json::json!({"exposure": 1.25})),
+            vec!["a.jpg".into()],
+        );
         assert!(live_pending());
         let shown = with_live_patch(stored.clone(), "a.jpg");
         assert_eq!(shown["exposure"], 1.25);
         assert_eq!(shown["contrast"], 10);
+        assert!(live_patch_shown("a.jpg"));
+        // A cell the edit is not for (a pinned reference) keeps its recipe.
+        assert_eq!(with_live_patch(stored.clone(), "reference.jpg"), stored);
+        assert!(!live_patch_shown("reference.jpg"));
         // Written: the stored recipe alone again, nothing left to develop.
-        set_live(None);
+        set_live(None, vec!["a.jpg".into()]);
         assert!(!live_pending());
         assert_eq!(with_live_patch(stored.clone(), "a.jpg"), stored);
         // An empty patch is no patch.
-        set_live(Some(serde_json::json!({})));
+        set_live(Some(serde_json::json!({})), vec!["a.jpg".into()]);
         assert!(!live_pending());
     }
 
