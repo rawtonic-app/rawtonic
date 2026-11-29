@@ -583,6 +583,7 @@ pub async fn generate_ai_subject_mask(
         &ai_state,
         &js_adjustments,
         "AI object selection",
+        false,
         &|| cancel_flag.is_some_and(|t| t.is_cancelled()),
     )
     .await?;
@@ -1026,6 +1027,7 @@ pub async fn precompute_ai_subject_mask(
                 &ai_state,
                 &js_adjustments,
                 "AI object encoding for the masking tools",
+                true,
                 &cancelled,
             )
             .await?;
@@ -1054,6 +1056,7 @@ pub async fn precompute_ai_subject_mask(
             &ai_state,
             &js_adjustments,
             "AI object encoding for the masking tools",
+            background == Some(true),
             &cancelled,
         )
         .await?;
@@ -2224,12 +2227,15 @@ fn asked_label(kind: AutoMask, origin: Origin) -> &'static str {
 
 /// Reserves the object encoder's load and run for a request of the
 /// photographer (MEM18's measured peak, `ai_ahead::estimated_peak`), None
-/// when the photo's encoding is cached.
+/// when the photo's encoding is cached. `ahead`: the encoding the masking
+/// tools ask for ahead of a click starts only when its peak fits (it waits
+/// for room); a click or box starts as before (AIMF2 review r2).
 async fn admit_object_encoding(
     state: &AppState,
     ai_state: &AiState,
     js_adjustments: &serde_json::Value,
     label: &'static str,
+    ahead: bool,
     cancelled: &impl Fn() -> bool,
 ) -> Result<Option<rawtonic_runtime::memory_budget::Reservation>, CommandError> {
     use rawtonic_runtime::memory_budget::{Class, Request};
@@ -2245,7 +2251,14 @@ async fn admit_object_encoding(
         loaded,
     );
     admit_asked(
-        || Request::new(Class::Asked, label, need).exclusive(),
+        || {
+            let request = Request::new(Class::Asked, label, need).exclusive();
+            if ahead {
+                request.only_when_it_fits()
+            } else {
+                request
+            }
+        },
         cancelled,
         &mut |_| {},
     )
@@ -2446,10 +2459,7 @@ async fn precompute(
             }
             Err(why) => {
                 log::info!("AI {} mask: not computed ahead, {why:?}", kind.name());
-                return Ok(match why {
-                    crate::ai_ahead::NotStarted::TimedOut(_) => AheadMask::Dropped,
-                    crate::ai_ahead::NotStarted::GaveUp(_) => AheadMask::Unavailable,
-                });
+                return Ok(ahead_not_started(why));
             }
         }
     }
@@ -2908,7 +2918,23 @@ fn asked_by_now(asked: bool, asked_at: u64, task_id: Option<&str>) -> bool {
 /// Develop visit's models loaded ahead and the kernels' warm-up wait for a
 /// click (AIMF1, AIMF2).
 fn not_ahead_for_energy(asked: bool, low_power: bool) -> Option<&'static str> {
-    (low_power && !asked).then_some("Low Power Mode is on")
+    (low_power && !asked).then_some(LOW_POWER_MODE)
+}
+
+/// `not_ahead_for_energy`'s reason.
+const LOW_POWER_MODE: &str = "Low Power Mode is on";
+
+/// What a mask made ahead that was not started comes to: held too long for
+/// the decodes or memory, or stopped by Low Power Mode while it waited,
+/// `Dropped` (opening the masking tools asks for it again, AIMF2 review
+/// r2); otherwise (the photo changed, the task was cancelled)
+/// `Unavailable`.
+fn ahead_not_started(why: crate::ai_ahead::NotStarted) -> AheadMask {
+    match why {
+        crate::ai_ahead::NotStarted::TimedOut(_)
+        | crate::ai_ahead::NotStarted::GaveUp(LOW_POWER_MODE) => AheadMask::Dropped,
+        crate::ai_ahead::NotStarted::GaveUp(_) => AheadMask::Unavailable,
+    }
 }
 
 /// How often a warm-up waiting for an export or the open photo's frames to
@@ -3745,6 +3771,28 @@ mod tests {
         assert_eq!(
             not_ahead_now(asked, Some(Level::Critical), false),
             Some("the system is short of memory")
+        );
+    }
+
+    /// A mask made ahead that Low Power Mode stopped while it waited is
+    /// dropped, so opening the masking tools on the same photo asks for it
+    /// again; one whose photo changed is not (AIMF2 review r2).
+    #[test]
+    fn low_power_mode_while_waiting_drops_the_mask_for_a_later_request() {
+        use crate::ai_ahead::NotStarted;
+        assert_eq!(
+            ahead_not_started(NotStarted::GaveUp(LOW_POWER_MODE)),
+            AheadMask::Dropped
+        );
+        assert_eq!(
+            ahead_not_started(NotStarted::GaveUp("the photo has changed")),
+            AheadMask::Unavailable
+        );
+        assert_eq!(
+            ahead_not_started(NotStarted::TimedOut(
+                rawtonic_runtime::memory_budget::Wait::Visible
+            )),
+            AheadMask::Dropped
         );
     }
 
