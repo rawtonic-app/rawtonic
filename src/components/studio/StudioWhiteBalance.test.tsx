@@ -96,7 +96,43 @@ describe('white balance', () => {
     // The backend still holds the old Preferences while the save is under way.
     expect(readouts()).toBe(before);
     await act(async () => saved());
-    expect(readouts()).toBe(before + 1);
+    expect(readouts()).toBeGreaterThan(before);
+  });
+
+  it('reads As Shot again when a later save writes an override an earlier failed save held', async () => {
+    let fail = true;
+    invoke.mockImplementation((command: string) =>
+      command === 'save_settings'
+        ? fail
+          ? Promise.reject(new Error('disk full'))
+          : Promise.resolve()
+        : Promise.resolve({ temperature: 6150, tint: 7 })
+    );
+    render(
+      <StudioWhiteBalance
+        values={{ renderVersion: 24, cameraProfile: 'profiles/Studio.dcp' }}
+        imagePath="/s/a.NEF"
+        disabled={false}
+        onAuto={vi.fn()}
+        onChange={vi.fn()}
+      />
+    );
+    await screen.findByLabelText('White balance temperature value (K)');
+    const readouts = () => invoke.mock.calls.filter(([command]) => command === 'white_balance_info').length;
+    const settings = () => useSettingsStore.getState().appSettings;
+    await act(async () => {
+      await useSettingsStore.getState().handleSettingsChange({
+        ...settings(),
+        tonemapperOverrideEnabled: !settings()?.tonemapperOverrideEnabled
+      } as never);
+    });
+    const afterFailure = readouts();
+    // Another preference saved later writes the override too.
+    fail = false;
+    await act(async () => {
+      await useSettingsStore.getState().handleSettingsChange({ ...settings(), interfaceShade: 'dark' } as never);
+    });
+    expect(readouts()).toBe(afterFailure + 1);
   });
 
   it('keeps every digit typed into the As Shot temperature field', async () => {

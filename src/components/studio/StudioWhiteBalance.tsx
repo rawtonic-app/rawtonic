@@ -65,6 +65,10 @@ export default function StudioWhiteBalance({
   const toneMapperOverride = useSettingsStore((s) =>
     s.appSettings?.tonemapperOverrideEnabled ? (s.appSettings.defaultRawTonemapper ?? 'agx') : null
   );
+  // The backend reads the saved Preferences: a save that failed leaves the
+  // old override there until a later save writes it, so read again on every
+  // written save (rare) as well as when the override changes.
+  const settingsWrites = useSettingsStore((s) => s.settingsWrites);
   useEffect(() => {
     let current = true;
     if (!imagePath) return;
@@ -86,7 +90,7 @@ export default function StudioWhiteBalance({
     return () => {
       current = false;
     };
-  }, [imagePath, renderVersion, cameraProfile, toneMapper, toneMapperOverride]);
+  }, [imagePath, renderVersion, cameraProfile, toneMapper, toneMapperOverride, settingsWrites]);
   if (!asShot) return <>{fallback}</>;
 
   const mode = values.whiteBalance ?? 'asShot';

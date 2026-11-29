@@ -775,65 +775,85 @@ pub fn as_shot_white_balance_with(
     }
 }
 
-/// A recipe's Temp and Tint solved by `profile`'s matrices with `limits`
-/// in the camera's Kelvin (the unlimited inverse through the camera's
-/// matrices of the multipliers it renders with): the frame in which Auto
-/// and series matching measure lights (`white_balance_for_sample` with
-/// `WhiteLimits::Unlimited` and no profile).
-pub fn profile_setting_in_camera_kelvin(
+/// A recipe's Temp and Tint, solved with `limits` by `profile`'s matrices
+/// (the camera's for `None`), as the balance it renders in the camera's
+/// Kelvin: the unlimited inverse through the camera's matrices of the
+/// multipliers it renders with, the frame in which Auto and series matching
+/// measure lights (`white_balance_for_sample` with `WhiteLimits::Unlimited`
+/// and no profile). The camera's unlimited solve is that frame itself.
+pub fn recipe_setting_in_camera_kelvin(
     image_path: &str,
     setting: (f64, f64),
-    profile: &KelvinMatrices,
+    profile: Option<&KelvinMatrices>,
     limits: WhiteLimits,
 ) -> Option<(f64, f64)> {
-    profile_setting_in_camera_kelvin_of(&image_colour(image_path, None)?, setting, profile, limits)
+    recipe_setting_in_camera_kelvin_of(&image_colour(image_path, None)?, setting, profile, limits)
 }
 
-/// `profile_setting_in_camera_kelvin` for the decode's colour `image`.
-pub fn profile_setting_in_camera_kelvin_of(
+/// `recipe_setting_in_camera_kelvin` for the decode's colour `image`.
+pub fn recipe_setting_in_camera_kelvin_of(
     image: &crate::raw_processing::ImageColor,
     (temperature, tint): (f64, f64),
-    profile: &KelvinMatrices,
+    profile: Option<&KelvinMatrices>,
     limits: WhiteLimits,
 ) -> Option<(f64, f64)> {
-    let wb = profile.multipliers(None, temperature, tint, 1.0, limits)?;
+    let unit = image.unit_calibration.as_ref();
+    let wb = match profile {
+        None if limits == WhiteLimits::Unlimited => return Some((temperature, tint)),
+        None => crate::color_calibration::white_balance_multipliers(
+            &image.calibrations,
+            unit,
+            temperature,
+            tint,
+            1.0,
+            limits,
+        )?,
+        Some(matrices) => matrices.multipliers(None, temperature, tint, 1.0, limits)?,
+    };
     crate::color_calibration::white_balance_setting(
         &image.calibrations,
-        image.unit_calibration.as_ref(),
+        unit,
         wb,
         WhiteLimits::Unlimited,
     )
 }
 
-/// The inverse of `profile_setting_in_camera_kelvin`: the setting of a
-/// recipe solved by `profile` with `limits` that renders a balance given in
-/// the camera's Kelvin, within the sliders' range
-/// (`KelvinMatrices::setting_in_range`).
-pub fn camera_kelvin_in_profile_setting(
+/// The inverse of `recipe_setting_in_camera_kelvin`: the setting of a
+/// recipe solved with `limits` by `profile`'s matrices (the camera's for
+/// `None`) that renders a balance given in the camera's Kelvin, within the
+/// sliders' range (`KelvinMatrices::setting_in_range`).
+pub fn camera_kelvin_in_recipe_setting(
     image_path: &str,
     balance: (f64, f64),
-    profile: &KelvinMatrices,
+    profile: Option<&KelvinMatrices>,
     limits: WhiteLimits,
 ) -> Option<(f64, f64)> {
-    camera_kelvin_in_profile_setting_of(&image_colour(image_path, None)?, balance, profile, limits)
+    camera_kelvin_in_recipe_setting_of(&image_colour(image_path, None)?, balance, profile, limits)
 }
 
-/// `camera_kelvin_in_profile_setting` for the decode's colour `image`.
-pub fn camera_kelvin_in_profile_setting_of(
+/// `camera_kelvin_in_recipe_setting` for the decode's colour `image`.
+pub fn camera_kelvin_in_recipe_setting_of(
     image: &crate::raw_processing::ImageColor,
     (temperature, tint): (f64, f64),
-    profile: &KelvinMatrices,
+    profile: Option<&KelvinMatrices>,
     limits: WhiteLimits,
 ) -> Option<(f64, f64)> {
+    if profile.is_none() && limits == WhiteLimits::Unlimited {
+        return Some((temperature, tint));
+    }
+    let unit = image.unit_calibration.as_ref();
     let wb = crate::color_calibration::white_balance_multipliers(
         &image.calibrations,
-        image.unit_calibration.as_ref(),
+        unit,
         temperature,
         tint,
         1.0,
         WhiteLimits::Unlimited,
     )?;
-    profile.setting_in_range(None, wb, limits)
+    match profile {
+        Some(matrices) => matrices.setting_in_range(None, wb, limits),
+        None => KelvinMatrices::camera(&image.calibrations)?.setting_in_range(unit, wb, limits),
+    }
 }
 
 /// The photo's colour at a chosen temperature and tint: the decode's
@@ -1920,7 +1940,8 @@ mod tests {
         ] {
             // A camera-Kelvin proposal into the profiled recipe.
             let setting =
-                camera_kelvin_in_profile_setting_of(&image, (t, tint), &profile, limits).unwrap();
+                camera_kelvin_in_recipe_setting_of(&image, (t, tint), Some(&profile), limits)
+                    .unwrap();
             let rendered = profile
                 .multipliers(None, setting.0, setting.1, 1.0, limits)
                 .unwrap();
@@ -1940,13 +1961,32 @@ mod tests {
                 );
             }
             // And back.
-            let back =
-                profile_setting_in_camera_kelvin_of(&image, setting, &profile, limits).unwrap();
+            let back = recipe_setting_in_camera_kelvin_of(&image, setting, Some(&profile), limits)
+                .unwrap();
             assert!(
                 (back.0 - t).abs() < 2.0 && (back.1 - tint).abs() < 0.2,
                 "{t} K / {tint} came back as {back:?}"
             );
         }
+        // A recipe of the camera's limited solve at a warm magenta setting
+        // (review WBLK2 r3: 2300 K / +70, beyond the unlimited solve's
+        // reach) is carried as the balance it renders, which a profiled
+        // recipe takes as its closest setting within the sliders (this
+        // profile needs a Tint beyond +150 for it).
+        let rendered =
+            recipe_setting_in_camera_kelvin_of(&image, (2300.0, 70.0), None, limits).unwrap();
+        let setting =
+            camera_kelvin_in_recipe_setting_of(&image, rendered, Some(&profile), limits).unwrap();
+        assert!(
+            (2000.0..=50_000.0).contains(&setting.0) && (-150.0..=150.0).contains(&setting.1),
+            "{setting:?}"
+        );
+        // The camera's own limited solve round-trips the same way.
+        let own = camera_kelvin_in_recipe_setting_of(&image, rendered, None, limits).unwrap();
+        assert!(
+            (own.0 - 2300.0).abs() < 5.0 && (own.1 - 70.0).abs() < 0.5,
+            "{own:?}"
+        );
     }
 
     /// A profile's matrices for the Kelvin solve: both with their
