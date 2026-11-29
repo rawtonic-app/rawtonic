@@ -157,3 +157,19 @@ it('reads a whole frame header without a region', () => {
   expect(parsed).toEqual({ headerBytes: 8, width: 6000, height: 4000, region: null });
   expect(() => parseBrowserView(jpeg(), true)).toThrow('Empty browser view');
 });
+
+it('clears a failed request once the same request succeeds again', async () => {
+  vi.mocked(invoke).mockImplementationOnce(() => Promise.reject(new Error('offline')));
+  const { result, rerender } = renderHook(({ path }) => useBrowserViewPreview(path, null, 1024), {
+    initialProps: { path: '/a.raw' as string | null }
+  });
+  tick();
+  await act(async () => {});
+  expect(result.current.error).toContain('offline');
+  rerender({ path: null });
+  rerender({ path: '/a.raw' });
+  tick();
+  await finish(0);
+  expect(result.current.error).toBeNull();
+  expect(result.current.frame).not.toBeNull();
+});

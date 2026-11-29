@@ -116,6 +116,8 @@ export function useBrowserViewPreview(
           const url = URL.createObjectURL(new Blob([frame], { type: previewFrameType(frame) }));
           if (urlRef.current) URL.revokeObjectURL(urlRef.current);
           urlRef.current = url;
+          // A retry that succeeds clears the earlier failure of this request.
+          setError(null);
           const part = parsed.region ?? shown;
           setFrame({
             key,

@@ -1024,12 +1024,13 @@ fn render_browser_region(
         recipe,
         key,
         CELL_RENDER,
-    )?;
+    );
     if browser_releases_of(path) != releases {
         // Released while it was developed: drop the base it kept.
         lock_recover_bases(bases).remove(path);
         return Err(RELEASED.into());
     }
+    let region = region?;
     let started = Instant::now();
     let [rx, ry, rw, rh] =
         region
