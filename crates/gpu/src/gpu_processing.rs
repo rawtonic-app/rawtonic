@@ -5822,11 +5822,11 @@ enum LargeBlur {
 /// scale of the sharpening radius, the chromatic aberration correction and
 /// the photo's base tone curve.
 #[derive(Clone, Copy, PartialEq, Eq)]
-struct DetailKey([u32; 102]);
+struct DetailKey([u32; 103]);
 
 impl DetailKey {
     fn of(global: &crate::image_processing::GlobalAdjustments) -> Self {
-        let mut key = [0u32; 102];
+        let mut key = [0u32; 103];
         // The mask view's cache holds the Masking factor, not colours.
         key[101] = u32::from(global.show_clipping == SHARPEN_VIEW_MASK);
         // Masking of sharpening response 7 reads the photo's base tone curve
@@ -5888,6 +5888,9 @@ impl DetailKey {
             // The isolated-speck step (`lumaNoiseVersion`).
             global.luma_speck.to_bits(),
         ]);
+        // The luminance noise reduction's own noise level
+        // (`lumaNoiseVersion` 3).
+        key[102] = global.luma_nr_noise.to_bits();
         Self(key)
     }
 
@@ -6369,7 +6372,7 @@ fn edge_noise_reduction(adjustments: &AllAdjustments) -> bool {
             .iter()
             .take(adjustments.mask_count as usize)
             .any(|m| m.luma_noise_reduction != 0.0);
-    luma && g.noise_level > LUMA_NR_EDGE_NOISE_START
+    luma && g.luma_nr_level() > LUMA_NR_EDGE_NOISE_START
 }
 
 /// Bits: sharpening, highlights, curves, masks, noise reduction. An operation

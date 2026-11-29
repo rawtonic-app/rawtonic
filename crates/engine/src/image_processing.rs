@@ -4901,9 +4901,47 @@ pub struct GlobalAdjustments {
     /// `apply_base_look` then sets `hdr_headroom` for an HDR source. Read
     /// on the CPU only (the shader names it `_hdr_rolloff`).
     pub hdr_rolloff: u32,
+    /// The noise level the luminance noise reduction (with its speck step
+    /// and edge-preserving pass) is set by where above 0, in `noise_level`'s
+    /// units: from `lumaNoiseVersion` 3 on the flattest blocks' level
+    /// (`noise_level::measure_blocks`), set by `apply_base_look`; 0 (older
+    /// versions, or the block level unknown) = `noise_level`
+    /// ([`GlobalAdjustments::luma_nr_level`]). Sharpening and the colour
+    /// noise reduction keep `noise_level`.
+    pub luma_nr_noise: f32,
+    /// 1 when the recipe's luminance noise version takes `luma_nr_noise`
+    /// from the blocks (`LumaNoiseVersion::block_level`). Read on the CPU
+    /// only (the shader names it `_luma_noise_blocks`).
+    pub luma_noise_blocks: u32,
+    _pad_luma_nr: [u32; 2],
     /// B&W Toning as Oklab (dL, da, db) shifts by the grey's Oklab L at
     /// i / (BW_TONING_LUT_SIZE − 1), added after the curves.
     pub bw_toning_lut: [[f32; 4]; crate::bw_toning::BW_TONING_LUT_SIZE],
+}
+
+impl GlobalAdjustments {
+    /// The noise level the luminance noise reduction is set by
+    /// (`luma_nr_noise` where set, else `noise_level`; shader
+    /// `luma_nr_measured` without its default for an unknown level).
+    pub fn luma_nr_level(&self) -> f32 {
+        if self.luma_nr_noise > 0.0 {
+            self.luma_nr_noise
+        } else {
+            self.noise_level
+        }
+    }
+
+    /// Sets the photo's measured noise: the sample level (`noise_level`)
+    /// and, for recipes whose luminance noise version takes it
+    /// (`luma_noise_blocks`), the block level (`luma_nr_noise`; 0 where
+    /// unknown or not taken).
+    pub fn set_noise_levels(&mut self, samples: f32, blocks: Option<f32>) {
+        self.noise_level = samples;
+        self.luma_nr_noise = match blocks {
+            Some(level) if self.luma_noise_blocks != 0 => level,
+            _ => 0.0,
+        };
+    }
 }
 
 // The shader's struct is a multiple of 16 bytes; a different length here
@@ -6019,6 +6057,9 @@ fn get_global_adjustments_resolved(
         bw_toning_active: 0,
         hdr_headroom: 0.0,
         hdr_rolloff: u32::from(!is_raw && versions.render.hdr_rolloff()),
+        luma_nr_noise: 0.0,
+        luma_noise_blocks: u32::from(versions.luma_noise.block_level()),
+        _pad_luma_nr: [0; 2],
         bw_toning_lut: [[0.0; 4]; crate::bw_toning::BW_TONING_LUT_SIZE],
         relight_surface: [
             (js_adjustments["relightDepthAmount"]
@@ -6466,9 +6507,15 @@ pub const LUMA_NOISE_VERSION_KEY: &str = "lumaNoiseVersion";
 /// levels 0.002 and 0.004 and is skipped at or below 0.002, where photos
 /// render exactly as 1 (most base-ISO photos; notes:
 /// reference/luma-noise-reference.md "Isolated luminance specks").
+/// 3 (2026-11-29) sets the filter by the noise of the flattest 32 px blocks
+/// of every pixel (`noise_level::measure_blocks`, `luma_nr_noise`) instead
+/// of the 25th percentile of single-pixel samples, which read one position
+/// of the colour filter (0.65–1.25× the flattest blocks' noise, by camera)
+/// and took fine texture for noise in busy frames (up to 1.8×; notes:
+/// benchmark-results/nest1-2026-11-29). Sharpening keeps the sample level.
 /// Photo-wide: layers' luminance amounts follow it. Recipes without the key
 /// keep version 1.
-pub const LUMA_NOISE_VERSION: u64 = 2;
+pub const LUMA_NOISE_VERSION: u64 = 3;
 
 /// The recipe's luminance noise reduction, 1 when missing, never newer than
 /// this renderer knows.

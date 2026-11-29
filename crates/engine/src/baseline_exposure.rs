@@ -207,17 +207,29 @@ pub fn apply_base_look(
     });
     crate::hdr_source::apply(global, path);
     let registered = || crate::source_facts::registered(path);
-    let (noise_level, image_key, airlight) = match measures {
-        Some(measures) => (measures.noise_level, measures.image_key, measures.airlight),
+    let (noise_level, block_noise_level, image_key, airlight) = match measures {
+        Some(measures) => (
+            measures.noise_level,
+            measures.block_noise_level,
+            measures.image_key,
+            measures.airlight,
+        ),
         None => (
             crate::noise_level::for_path(path),
+            crate::noise_level::blocks_for_path(path),
             crate::image_key::for_path(path),
             crate::airlight::for_path(path),
         ),
     };
-    global.noise_level = noise_level
-        .or_else(|| registered().and_then(|facts| facts.noise_level))
-        .unwrap_or(0.0);
+    // Luminance noise version 3 sets its filter by the flattest blocks'
+    // level; where that is unknown (an offline photo whose preview's facts
+    // predate it, an image too small to measure) by the sample level.
+    global.set_noise_levels(
+        noise_level
+            .or_else(|| registered().and_then(|facts| facts.noise_level))
+            .unwrap_or(0.0),
+        block_noise_level.or_else(|| registered().and_then(|facts| facts.block_noise_level)),
+    );
     let [low, high, median] = image_key
         .or_else(|| registered().and_then(|facts| facts.measured_image_key()))
         .unwrap_or([0.0; 3]);
@@ -1065,6 +1077,7 @@ mod tests {
         crate::image_key::record(path, [0.2, 0.7, 0.4]);
         let own = crate::image_loader::DecodeMeasures {
             noise_level: Some(0.01),
+            block_noise_level: Some(0.008),
             image_key: Some([0.1, 0.6, 0.3]),
             airlight: Some(0.4),
         };
@@ -1091,6 +1104,47 @@ mod tests {
             ),
             (0.03, 0.2, 0.7, 0.4)
         );
+    }
+
+    /// Luminance noise version 3 sets its filter by the decode's block
+    /// level, older versions by the sample level (`luma_nr_noise` 0).
+    #[test]
+    fn luma_noise_version_3_takes_the_block_level() {
+        let path = "/nonexistent/block-level-test.NEF";
+        let own = crate::image_loader::DecodeMeasures {
+            noise_level: Some(0.01),
+            block_noise_level: Some(0.007),
+            ..Default::default()
+        };
+        let render = |recipe: serde_json::Value, measures| {
+            let mut global =
+                crate::image_processing::get_all_adjustments_from_json(&recipe, true, None)
+                    .uniforms
+                    .global;
+            super::apply_base_look(&mut global, path, measures, None);
+            (
+                global.noise_level,
+                global.luma_nr_noise,
+                global.luma_nr_level(),
+            )
+        };
+        let v3 = serde_json::json!({"lumaNoiseVersion": 3});
+        assert_eq!(render(v3.clone(), Some(&own)), (0.01, 0.007, 0.007));
+        assert_eq!(
+            render(serde_json::json!({"lumaNoiseVersion": 2}), Some(&own)),
+            (0.01, 0.0, 0.01)
+        );
+        assert_eq!(render(serde_json::json!({}), Some(&own)), (0.01, 0.0, 0.01));
+        // Unknown block level: the sample level.
+        let no_blocks = crate::image_loader::DecodeMeasures {
+            block_noise_level: None,
+            ..own
+        };
+        assert_eq!(render(v3.clone(), Some(&no_blocks)), (0.01, 0.0, 0.01));
+        // Without a decode: the last full decode's.
+        crate::noise_level::record(path, 0.02);
+        crate::noise_level::record_blocks(path, 0.015);
+        assert_eq!(render(v3, None), (0.02, 0.015, 0.015));
     }
 
     /// A virtual copy (`<photo>?vc=<id>`, the path Develop and the browser

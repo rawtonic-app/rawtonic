@@ -443,6 +443,10 @@ impl SharpenVersion {
 /// (`lumaNoiseVersion` 2).
 pub const SPECK_LUMA_NOISE_VERSION: u64 = 2;
 
+/// The luminance noise reduction set by the noise of the flattest blocks
+/// (`lumaNoiseVersion` 3, `noise_level::measure_blocks`).
+pub const BLOCK_LEVEL_LUMA_NOISE_VERSION: u64 = 3;
+
 /// `lumaNoiseVersion` (`image_processing::LUMA_NOISE_VERSION`): 1 when
 /// missing, never newer than this renderer knows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -460,6 +464,12 @@ impl LumaNoiseVersion {
     /// Isolated luminance specks are taken out.
     pub fn removes_specks(self) -> bool {
         self.0 >= SPECK_LUMA_NOISE_VERSION
+    }
+
+    /// The noise level comes from the flattest blocks of every pixel
+    /// (`noise_level::measure_blocks`) instead of single-pixel samples.
+    pub fn block_level(self) -> bool {
+        self.0 >= BLOCK_LEVEL_LUMA_NOISE_VERSION
     }
 }
 

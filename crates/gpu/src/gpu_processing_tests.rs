@@ -25073,6 +25073,63 @@ fn old_recipes_16_bit_exports_keep_the_legacy_detail_kernels() {
 
 #[test]
 #[ignore = "requires a native GPU adapter"]
+fn the_luminance_noise_reduction_takes_its_own_noise_level() {
+    // `luma_nr_noise` (lumaNoiseVersion 3's block level) sets the luminance
+    // noise reduction where above 0 and leaves the sharpening, which reads
+    // `noise_level`, alone; 0 renders exactly as the sample level (saved
+    // recipes, an unknown block level).
+    let context = context();
+    let (width, height) = (256u32, 192u32);
+    let view = input(&context, width, height, 17);
+    let render = |recipe: &serde_json::Value, samples: f32, blocks: Option<f32>| -> Vec<u16> {
+        let processor = GpuProcessor::new(context.clone(), width, height).unwrap();
+        let mut adjustments = get_all_adjustments_from_json(recipe, true, Some(1));
+        adjustments.global.set_noise_levels(samples, blocks);
+        let (pixels, ..) = processor
+            .run(
+                &view,
+                width,
+                height,
+                RenderRequest {
+                    adjustments,
+                    mask_bitmaps: &[],
+                    lut: None,
+                    roi: None,
+                },
+                false,
+                RenderOutputPrecision::SixteenBit,
+            )
+            .unwrap();
+        match pixels {
+            RenderedPixels::U16(pixels) => pixels,
+            _ => unreachable!(),
+        }
+    };
+    let recipe = |version: u32, luma: u32| {
+        json!({"sharpness": 40, "sharpenVersion": 8, "lumaNoiseReduction": luma,
+            "lumaNoiseVersion": version, "renderVersion": 5})
+    };
+    for samples in [0.004f32, 0.03] {
+        let v2 = render(&recipe(2, 30), samples, None);
+        // Version 2 ignores a block level; version 3 without one, or with
+        // the same, renders as version 2.
+        assert_eq!(v2, render(&recipe(2, 30), samples, Some(0.5 * samples)));
+        assert_eq!(v2, render(&recipe(3, 30), samples, None));
+        assert_eq!(v2, render(&recipe(3, 30), samples, Some(samples)));
+        // A lower block level filters less.
+        assert_ne!(v2, render(&recipe(3, 30), samples, Some(0.5 * samples)));
+        // Without luminance noise reduction the block level changes nothing
+        // (the sharpening keeps the sample level).
+        let unfiltered = render(&recipe(3, 0), samples, None);
+        assert_eq!(
+            unfiltered,
+            render(&recipe(3, 0), samples, Some(0.5 * samples))
+        );
+    }
+}
+
+#[test]
+#[ignore = "requires a native GPU adapter"]
 fn film_grain_is_symmetric_and_reaches_the_shadows() {
     // Nine flat tone bands, film grain at the imported Harsh-like setting
     // (Amount 98, Size 60, Roughness 0; the strongest skew in GRN7). Version

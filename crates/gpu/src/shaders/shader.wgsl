@@ -413,6 +413,14 @@ struct GlobalAdjustments {
     // hdr_source_rolloff); 0 = none.
     hdr_headroom: f32,
     _hdr_rolloff: u32,
+    // The noise level the luminance noise reduction is set by where above
+    // 0 (lumaNoiseVersion 3: the flattest blocks' level, noise_level.rs
+    // measure_blocks), else noise_level (luma_nr_measured). Sharpening
+    // keeps noise_level.
+    luma_nr_noise: f32,
+    _luma_noise_blocks: u32,
+    _pad_luma_nr0: u32,
+    _pad_luma_nr1: u32,
     bw_toning_lut: array<vec4<f32>, 32>,
 }
 
@@ -8595,6 +8603,15 @@ fn luma_nr_residual(a: f32) -> vec2<f32> {
 // 0.5–0.86× the full level at 0.21–0.35 scale), and a reduced band holds
 // coarser scene detail that the filter's local energy test keeps (notes:
 // benchmark-results/tpx-thumb-parity-2026-11-12, TPX2). Exports are unchanged.
+// The photo's noise level the luminance noise reduction is set by:
+// luma_nr_noise where set (lumaNoiseVersion 3: the flattest blocks' level),
+// else the measured noise_level, else the default.
+fn luma_nr_measured() -> f32 {
+    let g = adjustments.global;
+    let level = select(LUMA_NR_DEFAULT_NOISE, g.noise_level, g.noise_level > 0.0);
+    return select(level, g.luma_nr_noise, g.luma_nr_noise > 0.0);
+}
+
 fn luma_nr_sigma(measured: f32) -> f32 {
     return max(measured, 1e-4);
 }
@@ -9197,7 +9214,7 @@ fn apply_noise_reduction_default(
     // Camera Raw's defaults: notes: benchmark-results/noise-reduction-2026-10-07.json.
     if (luma_a > 0.001) {
         let detail = select(1.0, adjustments.global.detail_scale, adjustments.global.detail_scale > 0.0);
-        let measured = select(LUMA_NR_DEFAULT_NOISE, adjustments.global.noise_level, adjustments.global.noise_level > 0.0);
+        let measured = luma_nr_measured();
         let sigma_n = select(luma_nr_sigma(measured), max(measured * clamp(detail, 0.05, 1.0), 1e-4), LEGACY_DETAIL_SCALE);
         let k = luma_nr_threshold(luma_a) * sigma_n;
         let noise = vec2<f32>(
@@ -9443,7 +9460,7 @@ fn apply_noise_reduction_refined(
     // Camera Raw's defaults: notes: benchmark-results/noise-reduction-2026-10-07.json.
     if (luma_a > 0.001) {
         let detail = select(1.0, adjustments.global.detail_scale, adjustments.global.detail_scale > 0.0);
-        let measured = select(LUMA_NR_DEFAULT_NOISE, adjustments.global.noise_level, adjustments.global.noise_level > 0.0);
+        let measured = luma_nr_measured();
         let sigma_n = select(luma_nr_sigma(measured), max(measured * clamp(detail, 0.05, 1.0), 1e-4), LEGACY_DETAIL_SCALE);
         let refine = adjustments.global.noise_detail;
         // Factors only away from the defaults: exp2(0) is not exactly 1 on
