@@ -12,7 +12,14 @@ import { getUndoLabel, undo, useCatalogUndoStore } from '../../utils/appUndo';
 vi.mock('@tauri-apps/api/core', () => ({ isTauri: () => false, invoke: vi.fn() }));
 vi.mock('../../utils/fileDialog', () => ({ openDialog: vi.fn() }));
 vi.mock('react-toastify', () => ({
-  toast: Object.assign(vi.fn(), { success: vi.fn(), info: vi.fn(), error: vi.fn(), dismiss: vi.fn() })
+  toast: Object.assign(vi.fn(), {
+    success: vi.fn(),
+    info: vi.fn(),
+    error: vi.fn(),
+    dismiss: vi.fn(),
+    isActive: vi.fn(() => false),
+    update: vi.fn()
+  })
 }));
 vi.mock('../../utils/quit', () => ({ flushBeforeQuit: vi.fn(), registerQuitFlush: vi.fn(() => vi.fn()) }));
 afterEach(cleanup);
