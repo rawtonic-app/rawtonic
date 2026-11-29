@@ -773,6 +773,9 @@ mod color_grading;
 #[path = "bw_toning_tests.rs"]
 mod bw_toning;
 
+#[path = "artefact_gate_tests.rs"]
+mod artefact_gate;
+
 #[test]
 #[ignore = "requires a native GPU; every global slider's response on generated charts against tests/data/slider_response.json"]
 fn slider_response_matches_the_pinned_measurement() {

@@ -610,7 +610,8 @@ parsers.
 #### `gpu`
 
 `gpu` (the wgpu pipeline, shaders, readback and native display presentation onto a surface the app creates; GPU
-equivalence tests).
+equivalence tests; `artefact_gate_tests.rs`: the artefact gate, every local operator on generated charts checked for
+halos, rims, outlines, blotches, banding and hue shifts, which `scripts/check.sh` runs on hosts with a GPU).
 
 `gpu` (gpu_processing: GpuProcessor, shader variants + WGSL in `crates/gpu/src/shaders/`, readback, WgpuDisplay
 presentation, `GpuContext::headless`, GPU equivalence tests; `clarity_base`: Clarity version 4's block field, made once

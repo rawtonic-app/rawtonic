@@ -187,7 +187,7 @@ hdiutil detach /path/mnt/fat
 
 ### GPU tests (manual)
 
-The renderer's GPU tests need a GPU adapter, so they are `#[ignore]`d: neither `scripts/check.sh` nor CI runs them. Run them by hand on a machine with a GPU before merging any change to the shaders (`crates/gpu/src/shaders/`), the GPU pipeline or the tone, colour and look code they render:
+The renderer's GPU tests need a GPU adapter, so they are `#[ignore]`d: CI does not run them, and `scripts/check.sh` runs only the artefact gate below (on macOS, or where `RAWTONIC_GPU_TESTS=1`). Run them by hand on a machine with a GPU before merging any change to the shaders (`crates/gpu/src/shaders/`), the GPU pipeline or the tone, colour and look code they render:
 
 ```sh
 cargo test -p rawtonic-gpu --locked -- --ignored gpu_processing::preview_tests
@@ -201,6 +201,18 @@ Many layers: `many_layer_frame_probe` times one preview job stage by stage as th
 RAWTONIC_M6_RAW=/path/photo.NEF RAWTONIC_M6_RECIPES=/path/32-layers.json RAWTONIC_M6_REFS=1 \
   cargo test -p rawtonic-gpu --release --lib --locked many_layer_frame_probe -- --ignored --nocapture
 ```
+
+#### Artefact gate
+
+`artefact_gate` (`crates/gpu/src/artefact_gate_tests.rs`, task ARTG1) renders generated charts through the export path with a new RAW edit's recipe and each local operator at strong but ordinary settings (every Basic and Presence slider at ±50 and ±100, Exposure ±2, Sharpening and noise reduction raised, Defringe on generated fringes, the common combinations, two mask layers, and each part of the defaults alone), and fails on visible local artefacts a whole-frame ΔE misses: halos, rims and inner outlines at edges (in focus, soft and defocused), coloured outlines, blotches and mottle in noisy areas, texture lost to noise reduction, banding and turn-overs in smooth gradients, hue shifts of flat saturated patches and of warm light on its way to white. Two charts are Bayer DNGs (`rawdecode::fingerprint::synthetic::mosaic_dng`, white-level clipping and as-shot white balance) developed by the CLI's own decode (`BaseImageOptions::default().for_recipe`, `load_base_image_measured`), so demosaicing and highlight reconstruction are covered there; a `raw decode` row measures such a decode against its scene. The thresholds are provisional regression limits from just-noticeable-difference and quantization estimates (no viewing test yet; the ARTG1 report gives the basis). Known failures are a ratchet per measured place (`crates/gpu/tests/data/artefact_gate_known.tsv`: task or finding that fixes it, row, chart, metric, place, recorded value): such a place may not get worse (slack: 5 % plus a tenth of the metric's limit, for other GPUs; one host repeats bit for bit), every other place keeps the normal limit, and the test asks you to drop a line once it passes — a fix updates the file in the same change. `scripts/check.sh` runs it after the Rust tests on hosts with a native GPU (2–4 min on an M5 Pro; skipped on CI and on `--changed` runs that touch neither the engine, the decode nor the GPU crate). `custom_white_balance_is_smooth_at_low_kelvin` (same file, no GPU, runs with the normal tests and on CI) checks a custom white balance of 2000–3000 K × Tint −60…+60 on four cameras' calibrations, with its own ratchet (`crates/gpu/tests/data/artefact_gate_wb_known.tsv`; `WB_GRID_PRINT=1` prints the current failures as its lines):
+
+```sh
+cargo test -p rawtonic-gpu --locked --lib -- --ignored artefact_gate
+ARTEFACT_GATE_OUT=gate.json ARTEFACT_GATE_ROWS="highlights -100" ARTEFACT_GATE_DUMP=profiles/ \
+  cargo test -p rawtonic-gpu --locked --lib -- --ignored artefact_gate::artefact_gate --nocapture
+```
+
+`ARTEFACT_GATE_OUT` writes every cell (row, chart, metric, value, limit, where) as JSON, `ARTEFACT_GATE_ROWS` limits the run to rows whose names contain one of the comma-separated words, and `ARTEFACT_GATE_DUMP` writes the step charts' column profiles (CIELAB, edit and reference) as CSV for looking at a cell. The pipeline has no CPU reference, so there is no CPU subset; the metrics themselves are tested without a GPU (`rim_metric_is_zero_for_clean_steps_and_finds_rims` and its neighbours run with the normal tests). Demosaicing and highlight reconstruction are covered only on the two Bayer (RGGB) DNG charts with one made-up camera; lateral CA, X-Trans and other sensor layouts are not covered.
 
 Compare full-resolution exports of the changed build against the previous commit as well (`rawtonic export` on copies of public sample RAWs, byte for byte): edits the change should not touch must stay identical.
 
