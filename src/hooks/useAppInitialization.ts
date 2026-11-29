@@ -2,7 +2,7 @@ import { useEffect, useRef } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { useShallow } from 'zustand/react/shallow';
 import { interfaceLanguage } from '../i18n/systemLanguage';
-import { useSettingsStore } from '../store/useSettingsStore';
+import { deferSettingsSave, useSettingsStore } from '../store/useSettingsStore';
 import { useUIStore, reconcileWorkspace } from '../store/useUIStore';
 import { useLibraryStore } from '../store/useLibraryStore';
 import { useEditorStore } from '../store/useEditorStore';
@@ -23,6 +23,10 @@ import {
 import type { FolderTree } from '../utils/folderTree';
 import { savedViewHeld } from '../utils/restoreView';
 import { useTranslation } from 'react-i18next';
+
+/** How long filter clicks pause before the filters are saved for the next
+ * start. */
+export const FILTER_SAVE_DELAY_MS = 600;
 
 type LibraryState = ReturnType<typeof useLibraryStore.getState>;
 
@@ -344,12 +348,22 @@ export const useAppInitialization = ({
     }
   }, [sortCriteria, appSettings, handleSettingsChange]);
 
+  // The filters are kept for the next start once clicking pauses (at the
+  // latest when quitting): a settings save gives the whole app new settings
+  // (it renders again), which must not hold up the grid a filter click
+  // changes (task METW1).
   useEffect(() => {
     if (isInitialMount.current || !appSettings) return;
-    if (JSON.stringify(appSettings.filterCriteria) !== JSON.stringify(filterCriteria)) {
-      handleSettingsChange({ ...appSettings, filterCriteria });
-    }
-  }, [filterCriteria, appSettings, handleSettingsChange]);
+    if (JSON.stringify(appSettings.filterCriteria) === JSON.stringify(filterCriteria)) return;
+    // Sends the filters as they are when it runs (a click taken back within
+    // the pause saves nothing).
+    deferSettingsSave(() => {
+      const { appSettings: current, handleSettingsChange } = useSettingsStore.getState();
+      const live = useLibraryStore.getState().filterCriteria;
+      if (current && JSON.stringify(current.filterCriteria) !== JSON.stringify(live))
+        void handleSettingsChange({ ...current, filterCriteria: live });
+    }, FILTER_SAVE_DELAY_MS);
+  }, [filterCriteria, appSettings]);
 
   useEffect(() => {
     if (isInitialMount.current || !appSettings) return;

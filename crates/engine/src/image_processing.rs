@@ -6615,8 +6615,17 @@ pub const RENDER_VERSION_KEY: &str = "renderVersion";
 /// colours bend towards yellow on their way to white
 /// (`path_to_white::PATH_TO_WHITE_RENDER_VERSION`); other photos develop
 /// as 24.
+/// 26 (2026-11-29) restores RAW shadows' means over 13 × 13 blocks instead
+/// of 3 × 3 (`image_loader::WIDE_BLACK_RENDER_VERSION`): lifted high-ISO
+/// blacks show smaller coloured patches and less blue-magenta cast (on two
+/// Sony α7C frames at ISO 204 800 the 8-24 px chroma fell to about a
+/// quarter; some cast and patching remain). New edits of any RAW can change
+/// in deep shadows whose signal is below 8 times their noise over the 13 ×
+/// 13 window (ISO 50-100 frames: up to 1478 of 65535 codes in single
+/// pixels, 64 px means within 0.07 ΔE76); saved recipes of 25 and earlier
+/// keep their decode.
 /// Recipes without the key keep version 1.
-pub const RENDER_VERSION: u64 = 25;
+pub const RENDER_VERSION: u64 = 26;
 
 /// The render version from which the geometry warp places each pixel
 /// directly and computes the lens model, the manual distortion and the
@@ -6749,24 +6758,25 @@ pub fn apply_render_default(adjustments: &mut serde_json::Value) {
 
 /// Every version a new recipe (`is_new_recipe`) of a RAW (`is_raw`) or
 /// other photo starts with, as the editor's new edit (`initialAdjustmentsFor`):
-/// the render, sharpening and frame versions (`apply_render_default`), the
-/// tool responses (`new_edit_responses`) and a RAW's fringe and lateral CA
-/// passes. A batch edit of a never-opened photo starts from it, so its
-/// first save is the edit opening it first would make; a saved recipe keeps
-/// its own versions. The camera's lens versions follow its data
-/// (`embedded_lens::apply_default`).
+/// every photo-wide version key a new edit writes at its current version
+/// (`recipe_versions::PHOTO_VERSION_KEYS`; a Reset's frame stays,
+/// `apply_render_default`), the camera's lens versions included: they decide
+/// which reading of its data a recipe without a lens mode gets
+/// (`embedded_lens::never_edited_versions`). A batch edit of a never-opened
+/// photo starts from it, so its first save is the edit opening it first
+/// would make and a later version leaves it as it is; a saved recipe keeps
+/// its own versions.
 pub fn start_new_edit(adjustments: &mut serde_json::Value, is_raw: bool) {
     if !is_new_recipe(adjustments) {
         return;
     }
     apply_render_default(adjustments);
     if let Some(map) = adjustments.as_object_mut() {
-        for (key, value) in new_edit_responses(is_raw) {
-            map.entry(key).or_insert(value);
+        for entry in crate::recipe_versions::new_edit_versions(is_raw) {
+            map.entry(entry.key)
+                .or_insert(serde_json::json!(entry.current));
         }
     }
-    crate::edge_fringe::apply_default(adjustments, true, is_raw);
-    crate::lateral_ca::apply_default(adjustments, true, is_raw);
 }
 
 /// The tool responses the editor's new edit of a RAW (`is_raw`) or other
@@ -8216,8 +8226,17 @@ pub const CLARITY_VERSION_KEY: &str = "clarityVersion";
 /// −37 % JPEG / −21 % TIFF 16 export wall time of a 37-RAW CLI batch with
 /// Clarity +15 on an M5 Pro (task CLR4, notes:
 /// benchmark-results/clr4-2026-11-27).
+/// 5 (2026-11-29) measures the band against the pixel's level plus its
+/// surroundings' offsets from that level, each offset softly clipped
+/// (±0.5 EV) and faded out across steps of more than about 1.2 EV before it
+/// is blurred (level fields on version 4's grid, gpu crate `clarity_base`;
+/// σ three times the large blur's, the scale Camera Raw's Clarity acts at),
+/// amounts × 0.95: version 3/4 measured a structure narrower than its rings
+/// (a lit post against a dark room) against the dark, so it brightened by
+/// up to 24 L* at +50, wholly or in noisy bands along its edges (VAUD1 F1;
+/// task CLRIM1, notes: benchmark-results/clrim1-2026-11-29).
 /// Recipes without the key keep version 1.
-pub const CLARITY_VERSION: u64 = 4;
+pub const CLARITY_VERSION: u64 = 5;
 
 /// The recipe's Clarity version, 1 when missing, never newer than this
 /// renderer knows.

@@ -78,7 +78,7 @@ frontend_build() { npm run -s build >/dev/null; }
 # browser is a failure, never a silent pass).
 ui_shots() {
   node scripts/ui-shots/run.mjs --selftest &&
-    node scripts/ui-shots/run.mjs --size 1013x607 --lang en,de --jobs 4
+    node scripts/ui-shots/run.mjs --size 1013x607 --lang en,de
 }
 # The contribution relay (ADR 0017) is its own npm package; install it only
 # when its lockfile changed since the last install.
@@ -126,7 +126,8 @@ artefact_gate() {
   # The full grid, whatever a diagnostic run left in the shell.
   env -u ARTEFACT_GATE_ROWS -u ARTEFACT_GATE_OUT -u ARTEFACT_GATE_DUMP \
     cargo test --workspace --locked --lib -- --ignored --exact \
-    gpu_processing::preview_tests::slider_response::artefact_gate::artefact_gate
+    gpu_processing::preview_tests::slider_response::artefact_gate::artefact_gate \
+    gpu_processing::preview_tests::slider_response::artefact_gate::lifted_high_iso_blacks_stay_neutral
 }
 
 run "legal: notices shipped with the app" legal
@@ -207,6 +208,7 @@ run "scripts: verified review input" python3 scripts/review/test_verified_diff.p
 run "scripts: earlier review round" python3 scripts/review/test_earlier_round.py
 run "scripts: release helpers" python3 scripts/release/test_release.py
 run "scripts: docs screenshot list" python3 scripts/docs-shots/test_shots.py
+run "scripts: photo gate decisions and set" python3 scripts/photo-gate/test_logic.py
 run "scripts: dependency report" node --test scripts/dependency_report.test.mjs
 if command -v shellcheck >/dev/null 2>&1; then
   run "scripts: shellcheck" shellcheck scripts/*.sh scripts/release/*.sh scripts/git-hooks/pre-push

@@ -15,7 +15,7 @@
    "chromaticAberrationBlueYellow": 0,
    "chromaticAberrationRedCyan": 0,
    "clarity": 0,
-   "clarityVersion": 4,
+   "clarityVersion": 5,
    "colorCalibration": {
     "blueHue": 0,
     "blueSaturation": 0,
@@ -344,7 +344,7 @@
     "shadowSplit": 25,
     "shadows": 0
    },
-   "renderVersion": 25,
+   "renderVersion": 26,
    "rotation": 0,
    "saturation": 0,
    "sectionVisibility": {
@@ -409,7 +409,7 @@
    "chromaticAberrationBlueYellow": 0,
    "chromaticAberrationRedCyan": 0,
    "clarity": 0,
-   "clarityVersion": 4,
+   "clarityVersion": 5,
    "colorCalibration": {
     "blueHue": 0,
     "blueSaturation": 0,
@@ -801,7 +801,7 @@
    "chromaticAberrationBlueYellow": 0,
    "chromaticAberrationRedCyan": 0,
    "clarity": 0,
-   "clarityVersion": 4,
+   "clarityVersion": 5,
    "colorCalibration": {
     "blueHue": 0,
     "blueSaturation": 0,
@@ -1130,7 +1130,7 @@
     "shadowSplit": 25,
     "shadows": 0
    },
-   "renderVersion": 25,
+   "renderVersion": 26,
    "rotation": 0,
    "saturation": 0,
    "sectionVisibility": {
@@ -1195,7 +1195,7 @@
    "chromaticAberrationBlueYellow": 0,
    "chromaticAberrationRedCyan": 0,
    "clarity": 0,
-   "clarityVersion": 4,
+   "clarityVersion": 5,
    "colorCalibration": {
     "blueHue": 0,
     "blueSaturation": 0,
@@ -1590,7 +1590,7 @@
    "chromaticAberrationBlueYellow": 0,
    "chromaticAberrationRedCyan": 0,
    "clarity": 0,
-   "clarityVersion": 4,
+   "clarityVersion": 5,
    "colorCalibration": {
     "blueHue": 0,
     "blueSaturation": 0,
@@ -1981,7 +1981,7 @@
    "chromaticAberrationBlueYellow": 0,
    "chromaticAberrationRedCyan": 0,
    "clarity": 0,
-   "clarityVersion": 4,
+   "clarityVersion": 5,
    "colorCalibration": {
     "blueHue": 0,
     "blueSaturation": 0,
@@ -2311,7 +2311,7 @@
     "shadowSplit": 25,
     "shadows": 0
    },
-   "renderVersion": 25,
+   "renderVersion": 26,
    "rotation": 0,
    "saturation": 0,
    "sectionVisibility": {
@@ -2376,7 +2376,7 @@
    "chromaticAberrationBlueYellow": 0,
    "chromaticAberrationRedCyan": 0,
    "clarity": 0,
-   "clarityVersion": 4,
+   "clarityVersion": 5,
    "colorCalibration": {
     "blueHue": 0,
     "blueSaturation": 0,
@@ -3036,7 +3036,7 @@
    "chromaticAberrationBlueYellow": 0,
    "chromaticAberrationRedCyan": 0,
    "clarity": 0,
-   "clarityVersion": 4,
+   "clarityVersion": 5,
    "colorCalibration": {
     "blueHue": 0,
     "blueSaturation": 0,
@@ -3365,7 +3365,7 @@
     "shadowSplit": 25,
     "shadows": 0
    },
-   "renderVersion": 25,
+   "renderVersion": 26,
    "rotation": 0,
    "saturation": 0,
    "sectionVisibility": {
@@ -3430,7 +3430,7 @@
    "chromaticAberrationBlueYellow": 0,
    "chromaticAberrationRedCyan": 0,
    "clarity": 0,
-   "clarityVersion": 4,
+   "clarityVersion": 5,
    "colorCalibration": {
     "blueHue": 0,
     "blueSaturation": 0,
@@ -3824,7 +3824,7 @@
    "chromaticAberrationBlueYellow": 0,
    "chromaticAberrationRedCyan": 0,
    "clarity": 0,
-   "clarityVersion": 4,
+   "clarityVersion": 5,
    "colorCalibration": {
     "blueHue": 0,
     "blueSaturation": 0,
@@ -3926,7 +3926,7 @@
     "height": 3000,
     "width": 4000
    },
-   "fringeVersion": 6,
+   "fringeVersion": 7,
    "glowAmount": 0,
    "grainAmount": 0,
    "grainRoughness": 50,
@@ -4154,7 +4154,7 @@
     "shadowSplit": 25,
     "shadows": 0
    },
-   "renderVersion": 25,
+   "renderVersion": 26,
    "rotation": 0,
    "saturation": 0,
    "sectionVisibility": {
@@ -4221,7 +4221,7 @@
    "chromaticAberrationBlueYellow": 0,
    "chromaticAberrationRedCyan": 0,
    "clarity": 0,
-   "clarityVersion": 4,
+   "clarityVersion": 5,
    "colorCalibration": {
     "blueHue": 0,
     "blueSaturation": 0,
@@ -4615,7 +4615,7 @@
    "chromaticAberrationBlueYellow": 0,
    "chromaticAberrationRedCyan": 0,
    "clarity": 0,
-   "clarityVersion": 4,
+   "clarityVersion": 5,
    "colorCalibration": {
     "blueHue": 0,
     "blueSaturation": 0,
@@ -4717,7 +4717,7 @@
     "height": 3000,
     "width": 4000
    },
-   "fringeVersion": 6,
+   "fringeVersion": 7,
    "glowAmount": 0,
    "grainAmount": 0,
    "grainRoughness": 50,
@@ -4945,7 +4945,7 @@
     "shadowSplit": 25,
     "shadows": 0
    },
-   "renderVersion": 25,
+   "renderVersion": 26,
    "rotation": 0,
    "saturation": 0,
    "sectionVisibility": {
@@ -5012,7 +5012,7 @@
    "chromaticAberrationBlueYellow": 0,
    "chromaticAberrationRedCyan": 0,
    "clarity": 0,
-   "clarityVersion": 4,
+   "clarityVersion": 5,
    "colorCalibration": {
     "blueHue": 0,
     "blueSaturation": 0,
@@ -5409,7 +5409,7 @@
    "chromaticAberrationBlueYellow": 0,
    "chromaticAberrationRedCyan": 0,
    "clarity": 0,
-   "clarityVersion": 4,
+   "clarityVersion": 5,
    "colorCalibration": {
     "blueHue": 0,
     "blueSaturation": 0,
@@ -5802,7 +5802,7 @@
    "chromaticAberrationBlueYellow": 0,
    "chromaticAberrationRedCyan": 0,
    "clarity": 0,
-   "clarityVersion": 4,
+   "clarityVersion": 5,
    "colorCalibration": {
     "blueHue": 0,
     "blueSaturation": 0,
@@ -5904,7 +5904,7 @@
     "height": 3000,
     "width": 4000
    },
-   "fringeVersion": 6,
+   "fringeVersion": 7,
    "glowAmount": 0,
    "grainAmount": 0,
    "grainRoughness": 50,
@@ -6133,7 +6133,7 @@
     "shadowSplit": 25,
     "shadows": 0
    },
-   "renderVersion": 25,
+   "renderVersion": 26,
    "rotation": 0,
    "saturation": 0,
    "sectionVisibility": {
@@ -6200,7 +6200,7 @@
    "chromaticAberrationBlueYellow": 0,
    "chromaticAberrationRedCyan": 0,
    "clarity": 0,
-   "clarityVersion": 4,
+   "clarityVersion": 5,
    "colorCalibration": {
     "blueHue": 0,
     "blueSaturation": 0,
@@ -6864,7 +6864,7 @@
    "chromaticAberrationBlueYellow": 0,
    "chromaticAberrationRedCyan": 0,
    "clarity": 0,
-   "clarityVersion": 4,
+   "clarityVersion": 5,
    "colorCalibration": {
     "blueHue": 0,
     "blueSaturation": 0,
@@ -6966,7 +6966,7 @@
     "height": 3000,
     "width": 4000
    },
-   "fringeVersion": 6,
+   "fringeVersion": 7,
    "glowAmount": 0,
    "grainAmount": 0,
    "grainRoughness": 50,
@@ -7194,7 +7194,7 @@
     "shadowSplit": 25,
     "shadows": 0
    },
-   "renderVersion": 25,
+   "renderVersion": 26,
    "rotation": 0,
    "saturation": 0,
    "sectionVisibility": {
@@ -7261,7 +7261,7 @@
    "chromaticAberrationBlueYellow": 0,
    "chromaticAberrationRedCyan": 0,
    "clarity": 0,
-   "clarityVersion": 4,
+   "clarityVersion": 5,
    "colorCalibration": {
     "blueHue": 0,
     "blueSaturation": 0,

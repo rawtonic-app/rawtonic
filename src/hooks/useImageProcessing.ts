@@ -696,6 +696,7 @@ export function useImageProcessing(
   const developDefectsMedian = sourceDevelop?.defectsMedian;
   const developUnbiasedBlack = sourceDevelop?.unbiasedBlack;
   const developBorderBlack = sourceDevelop?.borderBlack;
+  const developWideBlack = sourceDevelop?.wideBlack;
   const developHighlightRatios = sourceDevelop?.highlightRatios;
   const developCameraPlaneWarp = sourceDevelop?.cameraPlaneWarp;
   // The preferences' revision a develop is for: a change while it runs asks
@@ -721,6 +722,7 @@ export function useImageProcessing(
     const defectsMedian = developDefectsMedian;
     const unbiasedBlack = developUnbiasedBlack;
     const borderBlack = developBorderBlack;
+    const wideBlack = developWideBlack;
     const highlightRatios = developHighlightRatios;
     const cameraPlaneWarp = developCameraPlaneWarp;
     const revision = current.decoderStale ?? 0;
@@ -738,6 +740,7 @@ export function useImageProcessing(
     const changesMedianRule = defectsMedian !== current.defectsMedian;
     const changesBlack = unbiasedBlack !== current.unbiasedBlack;
     const changesBorderBlack = borderBlack !== current.borderBlack;
+    const changesWideBlack = wideBlack !== current.wideBlack;
     const changesHighlights = highlightRatios !== current.highlightRatios;
     const changesWarp = cameraPlaneWarp !== current.cameraPlaneWarp;
     const request = ++sourceDevelopRequestRef.current;
@@ -760,6 +763,7 @@ export function useImageProcessing(
       defectsMedian,
       unbiasedBlack,
       borderBlack,
+      wideBlack,
       highlightRatios,
       cameraPlaneWarp
     })
@@ -791,6 +795,7 @@ export function useImageProcessing(
             ...(defectsMedian === undefined ? {} : { defectsMedian }),
             ...(unbiasedBlack === undefined ? {} : { unbiasedBlack }),
             ...(borderBlack === undefined ? {} : { borderBlack }),
+            ...(wideBlack === undefined ? {} : { wideBlack }),
             ...(highlightRatios === undefined ? {} : { highlightRatios }),
             ...(cameraPlaneWarp === undefined ? {} : { cameraPlaneWarp })
           }
@@ -837,6 +842,7 @@ export function useImageProcessing(
                   ...(!changesAiDenoise && changesMedianRule ? { defectsMedianFailed: defectsMedian } : {}),
                   ...(!changesAiDenoise && changesBlack ? { unbiasedBlackFailed: unbiasedBlack } : {}),
                   ...(!changesAiDenoise && changesBorderBlack ? { borderBlackFailed: borderBlack } : {}),
+                  ...(!changesAiDenoise && changesWideBlack ? { wideBlackFailed: wideBlack } : {}),
                   ...(!changesAiDenoise && changesHighlights ? { highlightRatiosFailed: highlightRatios } : {}),
                   ...(!changesAiDenoise && changesWarp ? { cameraPlaneWarpFailed: cameraPlaneWarp } : {})
                 }
@@ -870,6 +876,7 @@ export function useImageProcessing(
     developDefectsMedian,
     developUnbiasedBlack,
     developBorderBlack,
+    developWideBlack,
     developHighlightRatios,
     developCameraPlaneWarp,
     staleRevision,

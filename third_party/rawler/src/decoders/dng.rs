@@ -1,10 +1,13 @@
 use crate::RawImage;
+use crate::bits::Endian;
 use crate::cfa::PlaneColor;
 use crate::cfa::*;
 use crate::decoders::*;
 use crate::formats::tiff::Entry;
+use crate::formats::tiff::IFD;
 use crate::formats::tiff::Rational;
 use crate::formats::tiff::Value;
+use crate::formats::tiff::ifd::OffsetMode;
 use crate::imgop::Dim2;
 use crate::imgop::Point;
 use crate::imgop::Rect;
@@ -23,6 +26,38 @@ pub struct DngDecoder<'a> {
 impl<'a> DngDecoder<'a> {
   pub fn new(_file: &RawSource, tiff: GenericTiffReader, rawloader: &'a RawLoader) -> Result<DngDecoder<'a>> {
     Ok(DngDecoder { tiff, rawloader })
+  }
+
+  /// Rawtonic patch (LENSID1): a Pentax maker note, from the Exif IFD or, in
+  /// the DNGs the camera writes itself, from the DNGPrivateData tag, which
+  /// holds the maker note as it is in a PEF (its offsets relative to the
+  /// tag's data).
+  fn pentax_makernote(&self, file: &RawSource) -> Option<IFD> {
+    let root = self.tiff.root_ifd();
+    let reader = &mut file.reader();
+    // `parse_makernote` reads a fixed header and slices by it: only a Pentax
+    // header long enough for it is passed on.
+    if let Some(exif) = root.get_sub_ifd(ExifTag::ExifOffset)
+      && let Some(Entry {
+        value: Value::Undefined(note), ..
+      }) = exif.get_entry(ExifTag::MakerNotes)
+      && (note.starts_with(b"PENTAX \0") && note.len() >= 12 || note.starts_with(b"AOC\0") && note.len() >= 12)
+      && let Ok(Some(makernote)) = exif.parse_makernote(reader, OffsetMode::Absolute, &[])
+    {
+      return Some(makernote);
+    }
+    let entry = root.get_entry(DngTag::DNGPrivateData)?;
+    let data = match &entry.value {
+      Value::Byte(data) | Value::Undefined(data) => data,
+      _ => return None,
+    };
+    if data.len() < 10 || &data[..6] != b"PENTAX" {
+      return None;
+    }
+    let endian = if &data[8..10] == b"II" { Endian::Little } else { Endian::Big };
+    let offset = entry.offset()? as u32;
+    // The IFD starts 10 bytes into the data; its offsets count from the data.
+    IFD::new(reader, offset.wrapping_add(10), root.base, offset as i32, endian, &[]).ok()
   }
 
   /// Rawtonic patch (RAWL1): whether the file's lossless JPEG stores category
@@ -175,6 +210,142 @@ mod rawtonic_lossy_jpeg_tests {
   }
 }
 
+/// Rawtonic patch (LENSID1): the DNG 1.6 transparency mask of a Lightroom
+/// panorama, on a hand-built linear DNG (no photograph): 4x2 pixels,
+/// 16-bit RGB, the second IFD NewSubFileType 4 with an 8-bit mask.
+#[cfg(test)]
+mod rawtonic_transparency_mask_tests {
+  use super::*;
+
+  fn entry(out: &mut Vec<u8>, tag: u16, kind: u16, count: u32, value: u32) {
+    out.extend_from_slice(&tag.to_le_bytes());
+    out.extend_from_slice(&kind.to_le_bytes());
+    out.extend_from_slice(&count.to_le_bytes());
+    out.extend_from_slice(&value.to_le_bytes());
+  }
+
+  fn dng(mask: &[u8; 8], with_mask: bool) -> Vec<u8> {
+    dng_with(mask, with_mask, "Rawtonic", None)
+  }
+
+  /// `note`: an Exif IFD whose MakerNote is these bytes.
+  fn dng_with(mask: &[u8; 8], with_mask: bool, make: &str, note: Option<&[u8]>) -> Vec<u8> {
+    let pixels: Vec<u8> = (0..8 * 3).flat_map(|_| 40000u16.to_le_bytes()).collect();
+    let mut data = vec![b'I', b'I', 42, 0, 0, 0, 0, 0];
+    let pixel_at = data.len() as u32;
+    data.extend_from_slice(&pixels);
+    let mask_at = data.len() as u32;
+    data.extend_from_slice(mask);
+    let bits_at = data.len() as u32;
+    for _ in 0..3 {
+      data.extend_from_slice(&16u16.to_le_bytes());
+    }
+    let name_at = data.len() as u32;
+    data.extend_from_slice(make.as_bytes());
+    data.push(0);
+    let model_at = data.len() as u32;
+    data.extend_from_slice(b"Mask Test\0");
+    if data.len() % 2 == 1 {
+      data.push(0);
+    }
+    let note_at = data.len() as u32;
+    if let Some(note) = note {
+      data.extend_from_slice(note);
+      if note.len() % 2 == 1 {
+        data.push(0);
+      }
+    }
+    let ifd0 = data.len() as u32;
+    let next0 = ifd0 + 2 + 12 * 17 + 4;
+    let exif_at = next0 + if with_mask { 2 + 12 * 11 + 4 } else { 0 };
+    let count = 17u16;
+    data.extend_from_slice(&count.to_le_bytes());
+    entry(&mut data, 254, 4, 1, 0);
+    entry(&mut data, 256, 4, 1, 4);
+    entry(&mut data, 257, 4, 1, 2);
+    entry(&mut data, 258, 3, 3, bits_at);
+    entry(&mut data, 259, 3, 1, 1);
+    entry(&mut data, 262, 3, 1, 34892);
+    entry(&mut data, 271, 2, make.len() as u32 + 1, name_at);
+    entry(&mut data, 272, 2, 10, model_at);
+    entry(&mut data, 273, 4, 1, pixel_at);
+    entry(&mut data, 277, 3, 1, 3);
+    entry(&mut data, 278, 4, 1, 2);
+    entry(&mut data, 279, 4, 1, pixels.len() as u32);
+    entry(&mut data, 284, 3, 1, 1);
+    entry(&mut data, 34665, 4, 1, exif_at);
+    entry(&mut data, 50706, 1, 4, u32::from_le_bytes([1, 4, 0, 0]));
+    entry(&mut data, 50708, 2, 10, model_at);
+    entry(&mut data, 50717, 4, 1, 65535);
+    data.extend_from_slice(&(if with_mask { next0 } else { 0 }).to_le_bytes());
+    assert_eq!(data.len() as u32, next0);
+    if with_mask {
+      data.extend_from_slice(&11u16.to_le_bytes());
+      entry(&mut data, 254, 4, 1, 4);
+      entry(&mut data, 256, 4, 1, 4);
+      entry(&mut data, 257, 4, 1, 2);
+      entry(&mut data, 258, 3, 1, 8);
+      entry(&mut data, 259, 3, 1, 1);
+      entry(&mut data, 262, 3, 1, 4);
+      entry(&mut data, 273, 4, 1, mask_at);
+      entry(&mut data, 277, 3, 1, 1);
+      entry(&mut data, 278, 4, 1, 2);
+      entry(&mut data, 279, 4, 1, 8);
+      entry(&mut data, 284, 3, 1, 1);
+      data.extend_from_slice(&0u32.to_le_bytes());
+    }
+    if let Some(note) = note {
+      assert_eq!(data.len() as u32, exif_at);
+      data.extend_from_slice(&1u16.to_le_bytes());
+      entry(&mut data, 37500, 7, note.len() as u32, note_at);
+      data.extend_from_slice(&0u32.to_le_bytes());
+    }
+    data[4..8].copy_from_slice(&ifd0.to_le_bytes());
+    data
+  }
+
+  fn decoded(data: &[u8]) -> Vec<u16> {
+    let image = crate::decode(&RawSource::new_from_slice(data), &RawDecodeParams::default()).expect("decodes");
+    assert_eq!((image.width, image.height, image.cpp), (4, 2, 3));
+    match image.data {
+      RawImageData::Integer(samples) => samples,
+      RawImageData::Float(_) => panic!("integer samples expected"),
+    }
+  }
+
+  #[test]
+  fn transparent_pixels_become_black_and_opaque_ones_stay() {
+    // Mask columns: transparent, the ramp's start (0.1), half, opaque.
+    let samples = decoded(&dng(&[0, 26, 128, 255, 0, 26, 128, 255], true));
+    let pixel = |i: usize| samples[i * 3];
+    // fully transparent: black; at 0.1 and below: black; opaque: unchanged
+    assert_eq!(pixel(0), 0);
+    assert_eq!(pixel(3), 40000);
+    assert_eq!(pixel(4), 0);
+    assert_eq!(pixel(7), 40000);
+    // 26/255 = 0.102: nearly black; 128/255 = 0.502: scaled by (0.502-0.1)/0.8
+    assert!(pixel(1) < 400, "{}", pixel(1));
+    let half = pixel(2) as f32 / 40000.0;
+    assert!((half - 0.5).abs() < 0.02, "{half}");
+    // the same image without a mask is not touched
+    let plain = decoded(&dng(&[0; 8], false));
+    assert!(plain.iter().all(|&v| v == 40000));
+  }
+
+  /// A damaged Exif MakerNote of a Pentax DNG (a 12-byte note with another
+  /// maker's header, one cut short) never panics reading its metadata.
+  #[test]
+  fn a_short_or_foreign_maker_note_of_a_pentax_dng_is_ignored() {
+    for note in [&b"FUJIFILM\0\0\0\0"[..], b"PENTAX", b"AOC\0", b"SONY DSC \0\0\0", b"x"] {
+      let data = dng_with(&[255; 8], false, "PENTAX", Some(note));
+      let source = RawSource::new_from_slice(&data);
+      let decoder = crate::get_decoder(&source).expect("decoder");
+      let metadata = decoder.raw_metadata(&source, &RawDecodeParams::default()).expect("metadata");
+      assert_eq!(metadata.stated_lens_name, None);
+    }
+  }
+}
+
 /// DNG format encapsulation for analyzer
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -276,7 +447,7 @@ impl<'a> Decoder for DngDecoder<'a> {
     FormatDump::Dng(DngFormat { tiff: self.tiff.clone() })
   }
 
-  fn raw_metadata(&self, _file: &RawSource, _params: &RawDecodeParams) -> Result<RawMetadata> {
+  fn raw_metadata(&self, file: &RawSource, _params: &RawDecodeParams) -> Result<RawMetadata> {
     let raw = self.get_raw_ifd()?;
     let width = fetch_tiff_tag!(raw, TiffCommonTag::ImageWidth).force_usize(0);
     let height = fetch_tiff_tag!(raw, TiffCommonTag::ImageLength).force_usize(0);
@@ -287,7 +458,32 @@ impl<'a> Decoder for DngDecoder<'a> {
       cam.clean_model = known_cam.clean_model;
     }
     let exif = Exif::new(self.tiff.root_ifd())?;
-    let mdata = RawMetadata::new(&cam, exif);
+    // Rawtonic patch (LENSID1): a Pentax or Ricoh DNG names its lens only by
+    // the maker note's LensRec code, as its PEF does.
+    let names_lens = self
+      .tiff
+      .root_ifd()
+      .get_sub_ifd(ExifTag::ExifOffset)
+      .and_then(|ifd| ifd.get_entry(ExifTag::LensModel))
+      .is_some_and(|entry| match &entry.value {
+        Value::Ascii(text) => text
+          .strings()
+          .iter()
+          .any(|name| !name.trim_matches(|c: char| c.is_whitespace() || c == '\0').is_empty()),
+        _ => true,
+      });
+    let lens = if exif.lens_model.is_none() && !names_lens && matches!(cam.clean_make.to_ascii_uppercase().as_str(), "PENTAX" | "RICOH") {
+      self
+        .pentax_makernote(file)
+        .and_then(|makernote| super::pef::pentax_lens_from_makernote(&cam, &makernote))
+    } else {
+      None
+    };
+    // The lens stays out of `exif` and `lens` (the file's EXIF, an export with
+    // its metadata and lens detection are what the file states): its name is
+    // only offered for the catalog.
+    let mut mdata = RawMetadata::new(&cam, exif);
+    mdata.stated_lens_name = lens.map(|lens| format!("{} {}", lens.lens_make, lens.lens_model));
     Ok(mdata)
   }
 

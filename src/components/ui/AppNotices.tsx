@@ -19,8 +19,9 @@ function CloseButton({ closeToast }: { closeToast(): void }) {
 }
 
 /** The one place for transient messages: short confirmations of the
- * user's own action (`notify.success`/`info`; failures and warnings go to
- * the activity centre) and, closest to the corner, persistent notices such
+ * user's own action (`notify.success`/`info`), the failure of it
+ * (`notify.error`, also kept in the activity centre, which alone holds
+ * warnings and failures of background work) and, closest to the corner, persistent notices such
  * as the update notice, in one bottom-right column so they stack instead of
  * covering each other. */
 export default function AppNotices({ children }: { children?: ReactNode }) {

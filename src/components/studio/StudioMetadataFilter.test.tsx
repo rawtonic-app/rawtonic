@@ -15,9 +15,17 @@ import { useSettingsStore } from '../../store/useSettingsStore';
 import { LibraryViewMode, RawStatus } from '../ui/AppProperties';
 import { catalogChanged } from '../../utils/catalogWrites';
 import i18n from 'i18next';
+import { treeRows } from '../../utils/keywordTree';
 
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }));
 const mockInvoke = vi.mocked(invoke);
+// The keyword column builds its tree on every render of it (and no other
+// column does): its calls count the keyword column's renders.
+vi.mock('../../utils/keywordTree', async (original) => {
+  const actual = await original<typeof import('../../utils/keywordTree')>();
+  return { ...actual, treeRows: vi.fn(actual.treeRows) };
+});
+const keywordRenders = vi.mocked(treeRows);
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -80,6 +88,8 @@ it("lists each field's values with counts within the shown folder, search and cu
   expect(within(column).getByText('ILCE-7RM4')).toBeTruthy();
   expect(within(column).getByText('120')).toBeTruthy();
   expect(within(column).getByText('Unknown camera')).toBeTruthy();
+  // A long value is ellipsized in the column: the full text is in its title.
+  expect(within(column).getByText('ILCE-7RM4').getAttribute('title')).toBe('ILCE-7RM4');
   expect(within(screen.getByRole('group', { name: 'Aperture' })).getByText('f/2.8')).toBeTruthy();
   expect(within(screen.getByRole('group', { name: 'File type' })).getByText('JPEG')).toBeTruthy();
 });
@@ -555,4 +565,57 @@ it('turns a choice of more than 400 separate days into the span from first to la
   expect(selectionRules({ captureDate: days })).toEqual([
     { field: 'captureDate', op: 'between', value: [days[0], days[500]] }
   ]);
+});
+
+it('renders only the clicked column at a click, the others when their counts change (METW1)', async () => {
+  mockInvoke.mockImplementation(async (_command, args) => {
+    const { requests } = args as { requests: { field: string }[] };
+    // Each answer new arrays, as from the catalog.
+    return Object.fromEntries(
+      requests.map(({ field }) => [
+        field,
+        field === 'camera'
+          ? [
+              { value: 'ILCE-7RM4', count: 120 },
+              { value: 'X-T4', count: 30 }
+            ]
+          : field === 'keyword'
+            ? [{ value: 'bride', count: 9 }]
+            : field === 'captureDate'
+              ? [{ value: '2026-10-07', count: 150 }]
+              : []
+      ])
+    );
+  });
+  useMetadataBrowserStore.setState({ columns: ['captureDate', 'camera', 'lens', 'keyword'] });
+  render(<StudioMetadataFilter />);
+  await counted();
+  keywordRenders.mockClear();
+  // The click: the camera column shows its choice; the keyword column
+  // waits for its new counts.
+  fireEvent.click(within(screen.getByRole('group', { name: 'Camera' })).getByText('X-T4'));
+  expect(
+    within(screen.getByRole('group', { name: 'Camera' }))
+      .getByText('X-T4')
+      .closest('button')
+      ?.getAttribute('aria-pressed')
+  ).toBe('true');
+  expect(keywordRenders).not.toHaveBeenCalled();
+  await counted();
+  // Its counts within the camera came: once.
+  expect(keywordRenders).toHaveBeenCalledTimes(1);
+  // Taken back: the counts from before show at once, the keyword column's
+  // kept list unchanged since then renders once (its list changed back).
+  keywordRenders.mockClear();
+  const asked = mockInvoke.mock.calls.length;
+  fireEvent.click(within(screen.getByRole('group', { name: 'Camera' })).getByText('X-T4'));
+  await counted();
+  expect(mockInvoke.mock.calls.length).toBe(asked);
+  expect(keywordRenders).toHaveBeenCalledTimes(1);
+  // A year opened in the date tree renders no other column.
+  keywordRenders.mockClear();
+  const date = screen.getByRole('group', { name: 'Capture date' });
+  fireEvent.click(within(date).getAllByRole('button', { expanded: false })[0]);
+  expect(within(date).getAllByRole('button', { expanded: true })).toHaveLength(1);
+  expect(keywordRenders).not.toHaveBeenCalled();
 });

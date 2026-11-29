@@ -47,7 +47,7 @@ function menuCommandEnabledForPalette() {
 }
 
 function PaletteDialog({ close }: { close(): void }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const keybinds = useSettingsStore((state) => state.appSettings?.keybinds);
   const platform = useSettingsStore((state) => state.osPlatform);
   const [query, setQuery] = useState('');
@@ -71,7 +71,13 @@ function PaletteDialog({ close }: { close(): void }) {
     return () => stops.forEach((stop) => stop());
   }, [close]);
   const commands = rankCommands(
-    paletteCommands(t as unknown as Translate, keybinds, platform, menuCommandEnabledSnapshot(true)),
+    paletteCommands(
+      t as unknown as Translate,
+      keybinds,
+      platform,
+      menuCommandEnabledSnapshot(true),
+      i18n.resolvedLanguage
+    ),
     query,
     recent
   );
@@ -156,7 +162,7 @@ function PaletteDialog({ close }: { close(): void }) {
               setActive(0);
             }}
             placeholder={t('commandPalette.search')}
-            className="w-full bg-transparent py-2 text-sm outline-none"
+            className="w-full bg-transparent py-2 text-sm"
           />
         </div>
         <div

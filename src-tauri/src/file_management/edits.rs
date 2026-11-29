@@ -333,6 +333,27 @@ pub(crate) fn refresh_thumbnails(app_handle: AppHandle, paths: Vec<String>) {
     regenerate_thumbnails(app_handle, paths);
 }
 
+/// The pool that regenerates thumbnails after recipe writes
+/// ([`regenerate_thumbnails`]), not the global one: each of its renders
+/// waits for the GPU processor. On the global pool a few quick writes (Edit
+/// all selected, 4 edits of 3 photographs) took every worker while the
+/// Develop view's render, holding the processor, waited for a global worker
+/// in its own parallel step (`clipped_sides`): the app stopped rendering and
+/// writing (notes: benchmark-results/eda1-2026-11-29). None when it cannot be
+/// built: the thumbnails are made one after another.
+fn regeneration_pool() -> Option<&'static rayon::ThreadPool> {
+    static POOL: std::sync::OnceLock<Option<rayon::ThreadPool>> = std::sync::OnceLock::new();
+    POOL.get_or_init(|| {
+        rayon::ThreadPoolBuilder::new()
+            .thread_name(|i| format!("thumbnail-regen-{i}"))
+            .stack_size(rawtonic_runtime::RENDER_STACK_SIZE)
+            .build()
+            .inspect_err(|e| log::warn!("Thumbnail regeneration pool unavailable: {e}"))
+            .ok()
+    })
+    .as_ref()
+}
+
 /// Regenerates the thumbnails of `paths` in the background, after their
 /// recipes were written (the thumbnail queue already counts them).
 fn regenerate_thumbnails(app_handle: AppHandle, paths: Vec<String>) {
@@ -361,7 +382,7 @@ fn regenerate_thumbnails(app_handle: AppHandle, paths: Vec<String>) {
         )
         .ok();
 
-        paths.par_iter().for_each(|path_str| {
+        let regenerate = |path_str: &String| {
             let result = generate_single_thumbnail_and_cache(
                 path_str,
                 &thumb_cache_dir,
@@ -384,7 +405,11 @@ fn regenerate_thumbnails(app_handle: AppHandle, paths: Vec<String>) {
             }
 
             increment_thumbnail_progress(&app_handle.state::<ThumbnailState>(), &app_handle);
-        });
+        };
+        match regeneration_pool() {
+            Some(pool) => pool.install(|| paths.par_iter().for_each(regenerate)),
+            None => paths.iter().for_each(regenerate),
+        }
     });
 }
 
@@ -2814,15 +2839,79 @@ mod tests {
                 let b = paste_onto(never_opened);
                 assert_eq!(b["contrast"], -100.0, "{name}");
                 for (key, value) in opened.as_object().unwrap() {
-                    // The camera's lens versions need its data (none offline).
-                    if key.ends_with("Version")
-                        && key != "cameraCaVersion"
-                        && key != "cameraGeometryVersion"
-                    {
+                    if key.ends_with("Version") {
                         assert_eq!(b.get(key), Some(value), "{name}: {key} in {b}");
                     }
                 }
                 assert!(render(a.clone()) == render(b), "{name}: renders differ");
+            }
+        }
+    }
+
+    /// Every batch tool that starts the edit of a never-opened photograph
+    /// (Edit all selected, paste or sync, preset, style, Auto) and an import's
+    /// new edit write every photo-wide version key a new edit writes
+    /// (`recipe_versions::PHOTO_VERSION_KEYS`) at its current version, RAW or
+    /// not, so a later version leaves the saved edit as it is (VKEY1).
+    #[test]
+    fn every_batch_start_of_a_never_opened_photo_writes_every_version_key() {
+        use rawtonic_engine::recipe_versions::new_edit_versions;
+        let edit = serde_json::json!({"contrast": -40.0});
+        let from = |replace_layers| PasteFrom {
+            source: "/offline/opened.NEF".into(),
+            replace_layers,
+            new_edit: None,
+            as_chosen: false,
+        };
+        let style = StyleOp {
+            id: "s".into(),
+            remove: false,
+        };
+        for path in [
+            "/offline/vkey1-never-opened.NEF",
+            "/offline/vkey1-never-opened.jpg",
+        ] {
+            let source = Path::new(path);
+            let is_raw = is_raw_file(source);
+            let paste = |paste: Option<&PasteFrom>, style: Option<&StyleOp>| {
+                pasted_into(
+                    Value::Null,
+                    &None,
+                    path,
+                    source,
+                    &edit,
+                    paste,
+                    style,
+                    None,
+                    None,
+                )
+                .unwrap()
+            };
+            let mut auto = Value::Null;
+            crate::camera_crop::start_edit(&mut auto, source).unwrap();
+            crate::auto_adjust::merge_auto_adjustments(
+                &mut auto,
+                &serde_json::json!({"exposure": 0.3}),
+            );
+            // The import view's new edit, from the bytes read off a card.
+            let (imported, _) = rawtonic_export::normalize::new_edit_from_bytes(source, &[]);
+            let starts = [
+                ("edit all selected", paste(Some(&from(true)), None)),
+                ("paste or sync", paste(Some(&from(false)), None)),
+                ("preset", paste(None, None)),
+                ("style", paste(None, Some(&style))),
+                ("auto", auto),
+                ("import", imported),
+            ];
+            for (name, recipe) in starts {
+                for entry in new_edit_versions(is_raw) {
+                    assert_eq!(
+                        recipe.get(entry.key),
+                        Some(&serde_json::json!(entry.current)),
+                        "{name} ({path}): {}",
+                        entry.key
+                    );
+                }
             }
         }
     }
@@ -3781,8 +3870,9 @@ mod tests {
             br#"{"version":1,"rating":0,"tags":[],"adjustments":null}"#,
         )
         .unwrap();
-        // The editor's map adds what the engine's new edit leaves to the
-        // camera's data (`image_processing::start_new_edit`).
+        // The editor's map only adds what the engine's new edit leaves out
+        // (`image_processing::start_new_edit`); since VKEY1 that names the
+        // camera's lens versions too, so the engine's stay.
         let mut raw = serde_json::Map::new();
         raw.insert("toneVersion".into(), serde_json::json!(2));
         raw.insert("cameraGeometryVersion".into(), serde_json::json!(10));
@@ -3817,7 +3907,10 @@ mod tests {
             rawtonic_engine::image_processing::TONE_VERSION,
             "a new edit's versions"
         );
-        assert_eq!(new["cameraGeometryVersion"], 10);
+        assert_eq!(
+            new["cameraGeometryVersion"],
+            rawtonic_engine::embedded_lens::GEOMETRY_VERSION
+        );
         // In the new edit's tone response, as the open photograph pastes it
         // (useEditorActions.test.ts: "expresses carried Blacks … Reset photo").
         let blacks = new["blacks"].as_f64().unwrap();
@@ -4902,6 +4995,37 @@ mod tests {
             first,
             later[later.len() / 2],
         );
+    }
+
+    /// Regenerating thumbnails wait for the GPU processor; while every
+    /// one of them waits, a render holding the processor (the Develop
+    /// view's, from a thread of its own) still gets the global pool for its
+    /// parallel steps.
+    #[test]
+    fn regenerating_thumbnails_leave_the_global_pool_free() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::time::{Duration, Instant};
+        let pool = regeneration_pool().expect("regeneration pool");
+        let held = Arc::new(AtomicBool::new(true));
+        // More waiting renders than either pool has workers.
+        for _ in 0..(pool.current_num_threads() + rayon::current_num_threads()) {
+            let held = held.clone();
+            pool.spawn(move || {
+                let started = Instant::now();
+                while held.load(Ordering::SeqCst) && started.elapsed() < Duration::from_secs(10) {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+            });
+        }
+        let (done, finished) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let sum: u64 = (0..1024u64).into_par_iter().sum();
+            let _ = done.send(sum);
+        });
+        let sum = finished.recv_timeout(Duration::from_secs(5));
+        held.store(false, Ordering::SeqCst);
+        assert_eq!(sum, Ok(523_776));
     }
 
     /// Batch edits take the sidecar turn per photo inside their `par_iter`
