@@ -82,9 +82,12 @@ pub struct LoadImageResult {
     /// The source was developed with `BlackLevels::Unbiased` or
     /// `UnbiasedBorder` (`renderVersion` 8); None for preview data.
     pub unbiased_black: Option<bool>,
-    /// ... with `BlackLevels::UnbiasedBorder` (`renderVersion` 11); None for
-    /// preview data.
+    /// ... with `BlackLevels::UnbiasedBorder` (`renderVersion` 11) or
+    /// `UnbiasedWide`; None for preview data.
     pub border_black: Option<bool>,
+    /// ... with `BlackLevels::UnbiasedWide` (`renderVersion` 26); None for
+    /// preview data.
+    pub wide_black: Option<bool>,
     /// The source's clipped colours were rebuilt with
     /// `HighlightRebuild::Ratios` (`renderVersion` 9); None for preview data.
     pub highlight_ratios: Option<bool>,
@@ -847,6 +850,7 @@ fn decoded_cache_key_for(
         BlackLevels::Clipped => {}
         BlackLevels::Unbiased => key.push_str("\u{1}black-unbiased"),
         BlackLevels::UnbiasedBorder => key.push_str("\u{1}black-unbiased-border"),
+        BlackLevels::UnbiasedWide => key.push_str("\u{1}black-unbiased-wide"),
     }
     if variant.highlights == HighlightRebuild::Ratios {
         key.push_str("\u{1}highlights-ratios");
@@ -923,7 +927,8 @@ fn quality_name(applied: Option<AiDenoiseSettings>) -> &'static str {
 /// `Isolated`, with `defects_texture` `IsolatedTexture`, with
 /// `defects_black` `IsolatedBlack`, with `defects_cross` `IsolatedCross`,
 /// with `defects_median` `IsolatedMedian`; None: its stored recipe's), black handling (`unbiased_black`: `BlackLevels::Unbiased`,
-/// with `border_black` `UnbiasedBorder`; None: its stored recipe's) and
+/// with `border_black` `UnbiasedBorder`, with `wide_black` `UnbiasedWide`;
+/// None: its stored recipe's) and
 /// highlight rebuild (`highlight_ratios`:
 /// `HighlightRebuild::Ratios`; None: its stored recipe's) and the planes a
 /// DNG lens warp moves (`camera_plane_warp`: `WarpPlanes::Camera`; None: its
@@ -950,6 +955,7 @@ pub async fn apply_ai_denoise(
     defects_median: Option<bool>,
     unbiased_black: Option<bool>,
     border_black: Option<bool>,
+    wide_black: Option<bool>,
     highlight_ratios: Option<bool>,
     camera_plane_warp: Option<bool>,
     state: tauri::State<'_, AppState>,
@@ -1013,11 +1019,16 @@ pub async fn apply_ai_denoise(
         frame: open.and_then(|(frame, _)| frame).unwrap_or(stored.frame),
         black: match (
             unbiased_black.unwrap_or(stored.black.unbiased()),
-            border_black.unwrap_or(stored.black == BlackLevels::UnbiasedBorder),
+            border_black.unwrap_or(matches!(
+                stored.black,
+                BlackLevels::UnbiasedBorder | BlackLevels::UnbiasedWide
+            )),
+            wide_black.unwrap_or(stored.black == BlackLevels::UnbiasedWide),
         ) {
-            (false, _) => BlackLevels::Clipped,
-            (true, false) => BlackLevels::Unbiased,
-            (true, true) => BlackLevels::UnbiasedBorder,
+            (false, _, _) => BlackLevels::Clipped,
+            (true, false, _) => BlackLevels::Unbiased,
+            (true, true, false) => BlackLevels::UnbiasedBorder,
+            (true, true, true) => BlackLevels::UnbiasedWide,
         },
         highlights: match highlight_ratios {
             Some(true) => HighlightRebuild::Ratios,
@@ -1745,7 +1756,11 @@ pub async fn load_image(
             .then(|| new_edit_frame(&source_path_str, variant.frame))
             .flatten(),
         unbiased_black: Some(variant.black.unbiased()),
-        border_black: Some(variant.black == BlackLevels::UnbiasedBorder),
+        border_black: Some(matches!(
+            variant.black,
+            BlackLevels::UnbiasedBorder | BlackLevels::UnbiasedWide
+        )),
+        wide_black: Some(variant.black == BlackLevels::UnbiasedWide),
         highlight_ratios: Some(variant.highlights == HighlightRebuild::Ratios),
         camera_plane_warp: (may_hold_dng_opcodes(&source_path_str)
             && rawtonic_rawdecode::raw_processing::warp_planes_matter_at(std::path::Path::new(
@@ -1967,6 +1982,7 @@ async fn open_offline(
             new_edit_frame: new_edit_frame(&source.to_string_lossy(), proxy_frame),
             unbiased_black: None,
             border_black: None,
+            wide_black: None,
             highlight_ratios: None,
             camera_plane_warp: None,
             developed_from_preview: false,
@@ -2056,6 +2072,7 @@ async fn open_offline(
         new_edit_frame: new_edit_frame(&source.to_string_lossy(), proxy_frame),
         unbiased_black: None,
         border_black: None,
+        wide_black: None,
         highlight_ratios: None,
         camera_plane_warp: None,
         developed_from_preview: false,
@@ -2304,6 +2321,11 @@ mod activation_tests {
             ..border
         };
         assert_ne!(key("/p/A.DNG", camera_planes), key("/p/A.DNG", border));
+        let wide = DecodeVariant {
+            black: BlackLevels::UnbiasedWide,
+            ..border
+        };
+        assert_ne!(key("/p/A.NEF", wide), key("/p/A.NEF", border));
     }
 
     #[test]
@@ -2321,7 +2343,7 @@ mod activation_tests {
                 multiscale: true,
                 dead_test: DeadTest::IsolatedMedian,
                 frame: 0,
-                black: BlackLevels::UnbiasedBorder,
+                black: BlackLevels::UnbiasedWide,
                 highlights: HighlightRebuild::Ratios,
                 warp_planes: WarpPlanes::Output,
             }

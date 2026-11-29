@@ -830,6 +830,28 @@ fn raw_mosaic_developed(
     saturation: impl Fn(u32, u32) -> f64,
     seed: u64,
 ) -> (DynamicImage, [bool; 3]) {
+    raw_mosaic_developed_with(
+        camera,
+        saturation,
+        |value| (2e-5 * value + 1e-7).sqrt(),
+        0.0,
+        &new_edit(),
+        seed,
+    )
+}
+
+/// [`raw_mosaic_developed`] with the noise's spread at a value given, the
+/// samples kept down to `floor` (below 0: the DNG's black pedestal, 256 of
+/// 4095, holds read noise below black, as a sensor's does) and the decode
+/// made for `recipe`.
+fn raw_mosaic_developed_with(
+    camera: impl Fn(u32, u32) -> [f64; 3],
+    saturation: impl Fn(u32, u32) -> f64,
+    spread: impl Fn(f64) -> f64,
+    floor: f64,
+    recipe: &Value,
+    seed: u64,
+) -> (DynamicImage, [bool; 3]) {
     // Stored W' = H, H' = W; display (x, y) = stored (y, W - 1 - x).
     let (sw, sh) = (H, W);
     let mut rng = Rng(seed);
@@ -843,8 +865,8 @@ fn raw_mosaic_developed(
                 _ => 1,
             };
             let value = camera(x, y)[channel];
-            let noisy = value + f64::from(rng.normal()) * (2e-5 * value + 1e-7).sqrt();
-            let clipped = noisy.min(saturation(x, y)).clamp(0.0, 1.0);
+            let noisy = value + f64::from(rng.normal()) * spread(value);
+            let clipped = noisy.min(saturation(x, y)).clamp(floor, 1.0);
             (256.0 + clipped * 3839.0).round() as u16
         })
         .collect();
@@ -865,7 +887,7 @@ fn raw_mosaic_developed(
     );
     let source = "artefact-gate-synthetic.dng";
     let options =
-        rawtonic_engine::image_loader::BaseImageOptions::default().for_recipe(&new_edit(), source);
+        rawtonic_engine::image_loader::BaseImageOptions::default().for_recipe(recipe, source);
     let (image, _) = rawtonic_engine::image_loader::load_base_image_measured(
         &bytes, source, false, &options, None,
     )
@@ -1187,42 +1209,46 @@ struct GateChart {
     block_noise: Option<f32>,
 }
 
-fn charts() -> Vec<GateChart> {
-    let make = |name: String, kind: Kind, image: DynamicImage, hash| {
-        let key = rawtonic_rawdecode::image_key::measure(&image);
-        let airlight = rawtonic_rawdecode::airlight::measure(&image);
-        // The near-clipped flats have no flat noise the estimator can
-        // measure: their level is 0, as `apply_base_look` sets it then;
-        // every other chart must have one.
-        let noise = match rawtonic_rawdecode::noise_level::measure(&image) {
-            Some(level) if level > 0.0 => level,
-            _ if kind == Kind::Speckle => 0.0,
-            _ => panic!("{name}: no noise level measured"),
-        };
-        let block_noise = rawtonic_rawdecode::noise_level::measure_blocks(&image);
-        let fringed = rawtonic_engine::edge_fringe::apply_for_recipe(
-            std::borrow::Cow::Borrowed(&image),
-            &json!({ (rawtonic_engine::edge_fringe::VERSION_KEY): rawtonic_engine::edge_fringe::VERSION }),
-            1.0,
-        )
-        .expect("the edge-fringe pass")
-        .into_owned();
-        GateChart {
-            name,
-            kind,
-            image,
-            fringed,
-            clean: None,
-            scene: None,
-            wall_blotch: false,
-            hash,
-            key,
-            airlight,
-            noise,
-            block_noise,
-            segments: &STEPS,
-        }
+/// A chart with the measures a decode hands its renders (image key,
+/// airlight, noise levels) and its edge-fringe twin.
+fn gate_chart(name: String, kind: Kind, image: DynamicImage, hash: u64) -> GateChart {
+    let key = rawtonic_rawdecode::image_key::measure(&image);
+    let airlight = rawtonic_rawdecode::airlight::measure(&image);
+    // The near-clipped flats have no flat noise the estimator can
+    // measure: their level is 0, as `apply_base_look` sets it then;
+    // every other chart must have one.
+    let noise = match rawtonic_rawdecode::noise_level::measure(&image) {
+        Some(level) if level > 0.0 => level,
+        _ if kind == Kind::Speckle => 0.0,
+        _ => panic!("{name}: no noise level measured"),
     };
+    let block_noise = rawtonic_rawdecode::noise_level::measure_blocks(&image);
+    let fringed = rawtonic_engine::edge_fringe::apply_for_recipe(
+        std::borrow::Cow::Borrowed(&image),
+        &json!({ (rawtonic_engine::edge_fringe::VERSION_KEY): rawtonic_engine::edge_fringe::VERSION }),
+        1.0,
+    )
+    .expect("the edge-fringe pass")
+    .into_owned();
+    GateChart {
+        name,
+        kind,
+        image,
+        fringed,
+        clean: None,
+        scene: None,
+        wall_blotch: false,
+        hash,
+        key,
+        airlight,
+        noise,
+        block_noise,
+        segments: &STEPS,
+    }
+}
+
+fn charts() -> Vec<GateChart> {
+    let make = gate_chart;
     type Pair = ([f32; 3], [f32; 3]);
     // (name, top half, bottom half): background, foreground.
     let steps: [(&str, Pair, Pair); 4] = [
@@ -2202,6 +2228,219 @@ fn reach_problem(
         });
     }
     None
+}
+
+// ---- lifted high-ISO blacks (BLKB1) ----------------------------------------
+
+/// Grey levels (green photosites, fraction of the white level) of the dark
+/// bands of `black_chart`, and the reference band's.
+const BLACK_BANDS: [f64; 4] = [0.002, 0.005, 0.01, 0.02];
+const BLACK_REFERENCE: f64 = 0.10;
+/// Read noise of `black_chart` (fraction of the white level, every
+/// photosite, both signs around black).
+const BLACK_READ_NOISE: f64 = 0.015;
+
+/// VAUD2's F5 pattern (Sony α7C at ISO 204 800 with Shadows and Blacks
+/// raised): a Bayer DNG of five neutral bands, four dark ones at 0.2-2 % of
+/// white and a reference at 10 %, with Gaussian read noise of 1.5 % of white
+/// on every photosite, both signs around black (the DNG's black pedestal
+/// holds the negative half), as-shot balance R 2.0 / B 1.5
+/// (`DNG_NEUTRAL`). Developed for `recipe`; band `i` is rows
+/// `i * H / 5 .. (i + 1) * H / 5`.
+fn black_chart(recipe: &Value, seed: u64) -> DynamicImage {
+    let grey = camera_of([1.0; 3]);
+    let level = |y: u32| {
+        let band = (y * 5 / H) as usize;
+        BLACK_BANDS.get(band).copied().unwrap_or(BLACK_REFERENCE)
+    };
+    raw_mosaic_developed_with(
+        |_, y| grey.map(|c| c / grey[1] * level(y)),
+        |_, _| 1.0,
+        |_| BLACK_READ_NOISE,
+        -256.0 / 3839.0,
+        recipe,
+        seed,
+    )
+    .0
+}
+
+/// Per band of `black_chart` (inner part, 24 px from its edges): the mean
+/// a* and b*, and the rms of the 8-24 px band (box means over 9 px less
+/// those over 25 px) of chroma (a*, b*) over that of L*.
+fn black_bands(lab: &LabImage) -> Vec<([f64; 2], f64)> {
+    let (w, h) = (W as usize, H as usize);
+    let channel = |k: usize| -> Vec<f64> { lab.0.iter().map(|p| p[k]).collect() };
+    let band_pass = |field: Vec<f64>| -> Vec<f64> {
+        let fine = box_blur(&field, w, h, 4);
+        let coarse = box_blur(&field, w, h, 12);
+        fine.iter().zip(&coarse).map(|(f, c)| f - c).collect()
+    };
+    let (l, a, b) = (
+        band_pass(channel(0)),
+        band_pass(channel(1)),
+        band_pass(channel(2)),
+    );
+    (0..5u32)
+        .map(|band| {
+            let (y0, y1) = (band * H / 5 + 24, (band + 1) * H / 5 - 24);
+            let (mut n, mut mean, mut chroma, mut luma) = (0.0, [0.0; 2], 0.0, 0.0);
+            for y in y0..y1 {
+                for x in 24..W - 24 {
+                    let i = (y * W + x) as usize;
+                    let p = lab.0[i];
+                    mean[0] += p[1];
+                    mean[1] += p[2];
+                    chroma += a[i] * a[i] + b[i] * b[i];
+                    luma += l[i] * l[i];
+                    n += 1.0;
+                }
+            }
+            (
+                mean.map(|m| m / n),
+                (chroma / n).sqrt() / (luma / n).sqrt().max(1e-9),
+            )
+        })
+        .collect()
+}
+
+/// Known failures of `lifted_high_iso_blacks_stay_neutral` (a ratchet as
+/// the gate's `EXPECTED`): (task, row, band, metric, recorded value). The
+/// renderVersion 26 decode keeps the bands' means within 2-7 % of neutral;
+/// the green-yellow shift of the 1-2 % bands comes from the render (25
+/// shows it too), and the chroma band stays above 1.3 times the
+/// reference's in most bands (BLKB1 follow-up, notes:
+/// parity-gaps/BLKB1-lifted-black-colour.md).
+const BLACK_KNOWN: &[(&str, &str, usize, &str, f64)] = &[
+    ("BLKB1", "defaults", 0, "chroma band", 3.22),
+    ("BLKB1", "defaults", 1, "chroma band", 1.98),
+    ("BLKB1", "defaults", 2, "chroma band", 2.17),
+    ("BLKB1", "defaults", 3, "a*", 2.12),
+    ("BLKB1", "defaults", 3, "chroma band", 2.84),
+    ("BLKB1", "shadows +100 / blacks +30", 0, "chroma band", 2.14),
+    ("BLKB1", "shadows +100 / blacks +30", 1, "a*", 1.95),
+    ("BLKB1", "shadows +100 / blacks +30", 2, "a*", 2.55),
+    ("BLKB1", "shadows +100 / blacks +30", 2, "chroma band", 1.41),
+    ("BLKB1", "shadows +100 / blacks +30", 3, "a*", 4.59),
+    ("BLKB1", "shadows +100 / blacks +30", 3, "b*", 1.67),
+    ("BLKB1", "shadows +100 / blacks +30", 3, "chroma band", 2.79),
+];
+
+/// Lifted high-ISO blacks stay neutral and grain-like (BLKB1, VAUD2 F5):
+/// on `black_chart`, at the new edit's defaults and with Shadows +100 and
+/// Blacks +30, every dark band's mean |a*| and |b*| stays below 1.5 and its
+/// 8-24 px chroma band (relative to its luminance band) at most 1.3 times
+/// the reference band's: restoring the shadows' means over 3 × 3 blocks
+/// (renderVersion 8-25) followed the noise and broke such shadows into
+/// coloured patches (0.2 % band: 8.5 times the reference's at the
+/// defaults). A place in `BLACK_KNOWN` may fail by up to its recorded value
+/// (5 % plus a tenth of the limit more, for other GPUs) and must be dropped
+/// once it passes. `BLACK_CHART_PRINT=1` also prints renderVersion 25's
+/// values and the decode's band means.
+#[test]
+#[ignore = "requires a native GPU; lifted high-ISO blacks on a generated Bayer DNG (BLKB1)"]
+fn lifted_high_iso_blacks_stay_neutral() {
+    let context = context();
+    let _limit = DeviceCompileLimit::set(&context);
+    rawtonic_engine::edge_fringe::gpu::register(context.device.clone(), context.queue.clone());
+    let slot = GpuProcessorSlot::new(None);
+    let print = std::env::var("BLACK_CHART_PRINT").is_ok();
+    let versions: &[u64] = if print {
+        &[25, rawtonic_engine::image_processing::RENDER_VERSION]
+    } else {
+        &[rawtonic_engine::image_processing::RENDER_VERSION]
+    };
+    let mut failures = Vec::new();
+    for &version in versions {
+        let base = with_changes(&new_edit(), &json!({ "renderVersion": version }));
+        let chart = gate_chart(
+            format!("lifted black, renderVersion {version}"),
+            Kind::Patches,
+            black_chart(&base, 21),
+            0xB1AC_0000 + version,
+        );
+        if print {
+            let rgb = chart.image.to_rgb32f();
+            for band in 0..5u32 {
+                let mut m = [0.0f64; 3];
+                let mut n = 0.0;
+                for y in band * H / 5 + 24..(band + 1) * H / 5 - 24 {
+                    for x in 24..W - 24 {
+                        let p = rgb.get_pixel(x, y).0;
+                        for k in 0..3 {
+                            m[k] += f64::from(p[k]);
+                        }
+                        n += 1.0;
+                    }
+                }
+                let m = m.map(|v| v / n);
+                println!(
+                    "v{version} decode band {band}: linear RGB {:.5} {:.5} {:.5} (R/G {:.3}, B/G {:.3})",
+                    m[0],
+                    m[1],
+                    m[2],
+                    m[0] / m[1],
+                    m[2] / m[1]
+                );
+            }
+        }
+        for (row, changes) in [
+            ("defaults", json!({})),
+            (
+                "shadows +100 / blacks +30",
+                json!({"shadows": 100, "blacks": 30}),
+            ),
+        ] {
+            let bands = black_bands(&render_lab(
+                &context,
+                &slot,
+                &chart,
+                &with_changes(&base, &changes),
+            ));
+            let reference = bands[4].1;
+            if print {
+                println!(
+                    "v{version} {row}, reference band: a* {:+.2} b* {:+.2}",
+                    bands[4].0[0], bands[4].0[1]
+                );
+            }
+            for (i, ([a, b], ratio)) in bands.iter().take(4).enumerate() {
+                let line = format!(
+                    "v{version} {row}, band {:.1} %: a* {a:+.2} b* {b:+.2}, chroma/luma band {ratio:.2} (reference {reference:.2}, {:.2}x)",
+                    100.0 * BLACK_BANDS[i],
+                    ratio / reference
+                );
+                if print {
+                    println!("{line}");
+                }
+                if version != rawtonic_engine::image_processing::RENDER_VERSION {
+                    continue;
+                }
+                for (metric, value, limit) in [
+                    ("a*", a.abs(), 1.5),
+                    ("b*", b.abs(), 1.5),
+                    ("chroma band", ratio / reference, 1.3),
+                ] {
+                    let known = BLACK_KNOWN
+                        .iter()
+                        .find(|k| k.1 == row && k.2 == i && k.3 == metric);
+                    match known {
+                        Some(_) if value < limit => failures.push(format!(
+                            "{line}: {metric} passes now, drop its line in BLACK_KNOWN"
+                        )),
+                        Some(k) if value > k.4 * 1.05 + 0.1 * limit => failures.push(format!(
+                            "{line}: {metric} {value:.2} worse than recorded {:.2} ({})",
+                            k.4, k.0
+                        )),
+                        None if value >= limit => {
+                            failures.push(format!("{line}: {metric} {value:.2} >= {limit}"))
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
 #[test]

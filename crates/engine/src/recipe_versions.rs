@@ -183,6 +183,12 @@ impl RenderVersion {
         self.0 >= crate::image_loader::BORDER_BLACK_RENDER_VERSION
     }
 
+    /// RAW shadows keep their means over 13 × 13 blocks
+    /// (`image_loader::BlackLevels::UnbiasedWide`).
+    pub fn wide_black(self) -> bool {
+        self.0 >= crate::image_loader::WIDE_BLACK_RENDER_VERSION
+    }
+
     /// Clipped colours in larger partly clipped areas are rebuilt
     /// (`image_loader::HighlightRebuild::Ratios`).
     pub fn highlight_rebuild(self) -> bool {

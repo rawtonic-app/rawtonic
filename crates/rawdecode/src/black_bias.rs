@@ -42,6 +42,10 @@ pub enum BlackLevels {
     /// `BORDER_NOISE` levels beyond the border's own spread (`renderVersion`
     /// 11).
     UnbiasedBorder,
+    /// As `UnbiasedBorder`, with the shadows' means restored over
+    /// `WIDE_RADIUS` blocks around each block instead of one (`renderVersion`
+    /// 26).
+    UnbiasedWide,
 }
 
 impl BlackLevels {
@@ -58,10 +62,31 @@ impl BlackLevels {
         match self {
             Self::Clipped => None,
             Self::Unbiased => Some(8.0),
-            Self::UnbiasedBorder => Some(BORDER_NOISE),
+            Self::UnbiasedBorder | Self::UnbiasedWide => Some(BORDER_NOISE),
+        }
+    }
+
+    /// How many blocks around a block its shadow means are restored over
+    /// (`ShadowMeans::restore`).
+    pub fn restore_radius(self) -> usize {
+        match self {
+            Self::UnbiasedWide => WIDE_RADIUS,
+            _ => 1,
         }
     }
 }
+
+/// Blocks around a block over which `BlackLevels::UnbiasedWide` restores the
+/// shadows' means (13 × 13 blocks, 156 photosites). Near black at very high
+/// ISO the signed mean of one colour over 3 × 3 blocks is mostly noise (Sony
+/// A7C at ISO 204800: blue's mean 0.05 of its spread, its standard error
+/// over 324 samples 0.055): each block's gain swung between 0 and several
+/// times the mean, independently per colour, and the restored shadows broke
+/// into red, green and blue patches 10-40 pixels across that the colour
+/// noise reduction spread further. Over 13 × 13 blocks the error is a
+/// quarter as large and its patches lie far beyond the colour noise
+/// reduction's reach. Notes: benchmark-results/blkb1-2026-11-29/.
+pub const WIDE_RADIUS: usize = 6;
 
 /// The masked border's level per 2 × 2 position is a few levels uncertain
 /// (column banding). A decoder whose levels spread more than this beyond
@@ -153,9 +178,16 @@ impl ShadowMeans {
 
     /// Scales the channels of `rgb` (the demosaiced area, `width` × `height`,
     /// the measured units times `scale` per channel) so that their means
-    /// match the samples' (see the module notes). Returns the number of
-    /// pixels changed.
-    pub fn restore(&self, rgb: &mut [[f32; 3]], width: usize, scale: [f32; 3]) -> usize {
+    /// over the `radius` blocks around each block (1: 3 × 3 blocks) match
+    /// the samples' (see the module notes). Returns the number of pixels
+    /// changed.
+    pub fn restore(
+        &self,
+        rgb: &mut [[f32; 3]],
+        width: usize,
+        scale: [f32; 3],
+        radius: usize,
+    ) -> usize {
         let height = rgb.len() / width;
         if self.blocks_x != width.div_ceil(BLOCK) || self.blocks_y != height.div_ceil(BLOCK) {
             return 0;
@@ -183,7 +215,7 @@ impl ShadowMeans {
             (w * h) as f64
         };
         let noise = [0, 1, 2].map(|k| self.noise_model(k));
-        // Gain per block and channel over its 3 × 3 window of blocks.
+        // Gain per block and channel over its window of blocks.
         let gains: Vec<[f32; 3]> = (0..by_n * bx_n)
             .into_par_iter()
             .map(|i| {
@@ -194,8 +226,8 @@ impl ShadowMeans {
                         continue;
                     };
                     let (mut n, mut sum, mut o, mut np) = (0.0, 0.0, 0.0, 0.0);
-                    for y in by.saturating_sub(1)..(by + 2).min(by_n) {
-                        for x in bx.saturating_sub(1)..(bx + 2).min(bx_n) {
+                    for y in by.saturating_sub(radius)..(by + radius + 1).min(by_n) {
+                        for x in bx.saturating_sub(radius)..(bx + radius + 1).min(bx_n) {
                             let s = self.stats[y * bx_n + x][k];
                             n += s[0];
                             sum += s[1];
@@ -451,7 +483,7 @@ mod tests {
                     })
                     .collect();
                 let (mut new, mut old) = (rgb.clone(), rgb);
-                let a = means.restore(&mut new, w2, scale);
+                let a = means.restore(&mut new, w2, scale, 1);
                 let b = super::black_bias_reference::restore(&means, &mut old, w2, scale);
                 assert_eq!(a, b);
                 assert!(
@@ -497,7 +529,7 @@ mod tests {
         let means = ShadowMeans::measure(w, bright.len() / w, |r, c| bright[r * w + c], color);
         let mut rgb: Vec<[f32; 3]> = bright.iter().map(|v| [v.max(0.0); 3]).collect();
         let before = rgb.clone();
-        assert_eq!(means.restore(&mut rgb, w, [1.0; 3]), 0);
+        assert_eq!(means.restore(&mut rgb, w, [1.0; 3], 1), 0);
         assert_eq!(rgb, before);
 
         // From black to 0.004: a "demosaic" that clips at zero lifts the
@@ -506,7 +538,7 @@ mod tests {
         let means = ShadowMeans::measure(w, dark.len() / w, |r, c| dark[r * w + c], color);
         let mut rgb: Vec<[f32; 3]> = dark.iter().map(|v| [v.max(0.0); 3]).collect();
         let before = rgb.clone();
-        assert!(means.restore(&mut rgb, w, [1.0; 3]) > 0);
+        assert!(means.restore(&mut rgb, w, [1.0; 3], 1) > 0);
         let rows = 0..48 * w;
         let mean = |img: &[[f32; 3]]| {
             img[rows.clone()].iter().map(|p| p[1] as f64).sum::<f64>() / rows.len() as f64
@@ -560,7 +592,11 @@ mod tests {
         // Beyond 8 levels both margins take the border (EOS 7D at ISO 12800).
         let seven_d = [2036.0, 2032.0, 2061.0, 2057.0];
         let seven_d_border = [2047.2, 2047.7, 2043.9, 2044.1];
-        for black in [BlackLevels::Unbiased, BlackLevels::UnbiasedBorder] {
+        for black in [
+            BlackLevels::Unbiased,
+            BlackLevels::UnbiasedBorder,
+            BlackLevels::UnbiasedWide,
+        ] {
             assert!(border_replaces(
                 &seven_d,
                 &seven_d_border,

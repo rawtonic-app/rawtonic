@@ -6609,8 +6609,12 @@ pub const RENDER_VERSION_KEY: &str = "renderVersion";
 /// colours bend towards yellow on their way to white
 /// (`path_to_white::PATH_TO_WHITE_RENDER_VERSION`); other photos develop
 /// as 24.
+/// 26 (2026-11-29) restores RAW shadows' means over 13 × 13 blocks instead
+/// of 3 × 3 (`image_loader::WIDE_BLACK_RENDER_VERSION`): lifted high-ISO
+/// blacks no longer break into red, green and blue patches or turn
+/// blue-magenta; other photos develop as 25.
 /// Recipes without the key keep version 1.
-pub const RENDER_VERSION: u64 = 25;
+pub const RENDER_VERSION: u64 = 26;
 
 /// The render version from which the geometry warp places each pixel
 /// directly and computes the lens model, the manual distortion and the
