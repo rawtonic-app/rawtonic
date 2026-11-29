@@ -6,6 +6,7 @@ import { searchTextFilter, useLibraryStore } from '../store/useLibraryStore';
 import { catalogChanged, onCatalogChange } from '../utils/catalogWrites';
 import { useSettingsStore } from '../store/useSettingsStore';
 import { folderViewMode } from '../utils/subfolderView';
+import { noteFilterStep } from '../utils/filterClickTrace';
 import { photographPath, scopeRule, searchLibrary, searchRule, type Rule } from '../utils/librarySearch';
 
 /** How long typing pauses before the catalog is asked. */
@@ -87,12 +88,22 @@ export function useCatalogSearch() {
         // Photographs and the virtual copies the rule matches (a copy as
         // `<photograph>?vc=<copy>`, found by its own metadata), and those
         // the catalog holds at all (a copy's photograph with it).
-        const matched = (asked: Promise<string[]>) => asked.then((list) => new Set(list));
+        const asked = performance.now();
+        noteFilterStep('search_asked');
+        const matched = (asked: Promise<string[]>) =>
+          asked.then((list) => {
+            noteFilterStep('search_matches', { search_matches: list.length });
+            return new Set(list);
+          });
         const held = (asked: Promise<string[]>) =>
-          asked.then((list) => new Set(list.flatMap((path) => [path, photographPath(path)])));
+          asked.then((list) => {
+            noteFilterStep('search_known', { search_known: list.length });
+            return new Set(list.flatMap((path) => [path, photographPath(path)]));
+          });
         Promise.all([matched(search(rule)), held(search(scope ?? { combine: 'all', rules: [] }))])
           .then(([matches, known]) => {
             if (!current()) return;
+            noteFilterStep('search_published', { search_ipc_ms: Math.round(performance.now() - asked) });
             setLibrary({ catalogMatches: matches, catalogKnown: known });
           })
           .catch((e) => {

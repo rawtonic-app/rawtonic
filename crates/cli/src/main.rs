@@ -58,12 +58,16 @@ enum Command {
     /// headers only.
     Facts { library: PathBuf },
     /// Time the library search on a synthetic library of `--photos`
-    /// photographs (tiny files in a temporary folder, removed afterwards).
+    /// photographs (tiny files in a temporary folder, removed afterwards;
+    /// with `--keep FOLDER`, made in that new folder and kept, to open in
+    /// the app).
     SearchBench {
         #[arg(long, default_value_t = 50_000)]
         photos: u32,
         #[arg(long, default_value_t = 20)]
         iterations: u32,
+        #[arg(long)]
+        keep: Option<PathBuf>,
     },
     /// Copy and SHA-256 verify files into Capture. Originals remain untouched.
     Ingest {
@@ -941,7 +945,11 @@ fn run() -> Result<()> {
             )?;
             print(serde_json::json!({ "recorded": recorded, "unread": l.facts_backlog()? }))
         }
-        Command::SearchBench { photos, iterations } => search_bench::run(photos, iterations),
+        Command::SearchBench {
+            photos,
+            iterations,
+            keep,
+        } => search_bench::run(photos, iterations, keep.as_deref()),
         Command::Checksums { library } => {
             let l = Library::open(&library)?;
             let recorded = l.fill_all_checksums(&AtomicBool::new(false))?;

@@ -9,6 +9,7 @@ import { onCatalogChange } from '../../utils/catalogWrites';
 import { displayKeyword, keywordLeaf, treeRows } from '../../utils/keywordTree';
 import { folderViewMode } from '../../utils/subfolderView';
 import { useMetadataBrowserStore } from '../../store/useMetadataBrowserStore';
+import { noteFilterClick, noteFilterPaint, noteFilterStep } from '../../utils/filterClickTrace';
 import {
   FACET_FIELDS,
   SOURCE_TYPES,
@@ -257,6 +258,7 @@ function useColumnCounts(columns: FacetField[]): Facets {
     };
     const stale = columns.filter((field) => !known(field));
     if (stale.length === 0) {
+      noteFilterStep('facets_kept');
       setFacets(shown());
       return;
     }
@@ -264,9 +266,12 @@ function useColumnCounts(columns: FacetField[]): Facets {
     last.current = { base, epoch };
     const timer = setTimeout(
       () => {
+        const asked = performance.now();
+        noteFilterStep('facets_asked', { facets_columns: stale.length });
         libraryFacets(directory, base, selection, listed, stale)
           .then((result) => {
             if (cancelled) return;
+            noteFilterStep('facets_answered', { facets_ipc_ms: Math.round(performance.now() - asked) });
             for (const field of stale) keep(field, result?.[field] ?? []);
             setFacets(shown());
           })
@@ -318,6 +323,10 @@ export default function StudioMetadataFilter() {
   // starts), and the capture years and months shown with their parts.
   const [anchor, setAnchor] = useState<Partial<Record<FacetField, string>>>({});
   const [open, setOpen] = useState<Record<string, boolean>>({});
+  useEffect(() => {
+    noteFilterStep('columns_commit');
+    noteFilterPaint('columns_paint');
+  }, [facets, selection]);
 
   if (!directory) return null;
   /** A click chooses a value or takes it back; with Shift, every value from
@@ -466,7 +475,10 @@ export default function StudioMetadataFilter() {
                     <button
                       aria-pressed={pressed(value)}
                       aria-label={dates && level ? `${name} ${count.toLocaleString()}` : undefined}
-                      onClick={(event) => choose(field, value, shown, event.shiftKey)}
+                      onClick={(event) => {
+                        noteFilterClick(field, event.timeStamp);
+                        choose(field, value, shown, event.shiftKey);
+                      }}
                       // Shift-click chooses a range; it selects no page text.
                       onMouseDown={(event) => event.shiftKey && event.preventDefault()}
                       className={value === '' ? 'is-none' : undefined}

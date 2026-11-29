@@ -234,14 +234,22 @@ fn rule(value: Value) -> Rule {
     serde_json::from_value(value).expect("benchmark rules are valid")
 }
 
-pub fn run(photos: u32, iterations: u32) -> Result<()> {
+pub fn run(photos: u32, iterations: u32, keep: Option<&std::path::Path>) -> Result<()> {
     anyhow::ensure!(
         (1_000..=500_000).contains(&photos),
         "Use 1000–500000 photos"
     );
     anyhow::ensure!((3..=1000).contains(&iterations), "Use 3–1000 iterations");
     let temp = tempfile::tempdir()?;
-    let directory = temp.path().join("Bench");
+    // A kept library goes into a new folder only: never into one that
+    // holds anything.
+    let directory = match keep {
+        Some(folder) => {
+            anyhow::ensure!(!folder.exists(), "{} exists already", folder.display());
+            folder.to_path_buf()
+        }
+        None => temp.path().join("Bench"),
+    };
     let lib = Library::create(&directory, "Search benchmark", Mode::Session)?;
     let capture = directory.join("Capture");
     let words = vocabulary();
