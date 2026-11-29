@@ -19,7 +19,11 @@ vi.mock('react-toastify', () => ({
 
 const entries = () => useActivityStore.getState().entries;
 
-beforeEach(() => resetActivityStore());
+beforeEach(() => {
+  resetActivityStore();
+  // Resetting dismisses the toasts of the last test's entries: not part of this one.
+  vi.clearAllMocks();
+});
 afterEach(() => vi.clearAllMocks());
 
 it('puts a failure under Needs attention and toasts it as well, a warning in the centre only', () => {
@@ -32,7 +36,7 @@ it('puts a failure under Needs attention and toasts it as well, a warning in the
   expect(toast.error).toHaveBeenCalledTimes(1);
   expect(toast.error).toHaveBeenCalledWith(
     'Failed to move 2 files: disk full',
-    expect.objectContaining({ autoClose: FAILURE_MS, toastId: entries()[0].id })
+    expect.objectContaining({ autoClose: FAILURE_MS, toastId: expect.stringContaining(entries()[0].id) })
   );
   expect(toast.warn).not.toHaveBeenCalled();
 });
@@ -45,18 +49,43 @@ it('toasts nothing for a failure of background work, only the activity centre ha
 
 it('shows a failure again when it happens again: a toast on screen is renewed, a closed one returns', () => {
   notify.error('Undo failed: file is locked', { toastId: 'undo-1', autoClose: false });
-  expect(toast.error).toHaveBeenCalledWith('Undo failed: file is locked', { toastId: 'undo-1', autoClose: false });
+  expect(toast.error).toHaveBeenCalledWith('Undo failed: file is locked', {
+    toastId: expect.stringMatching(/^undo-1#\d+$/),
+    autoClose: false
+  });
   // The retry fails too while the first toast is still up: the same toast, its timer restarted.
   vi.mocked(toast.isActive).mockReturnValue(true);
   notify.update('undo-1', { render: 'Undo failed again: file is locked' });
+  const firstToast = vi.mocked(toast.error).mock.calls[0][1]?.toastId;
   expect(toast.update).toHaveBeenCalledWith(
-    'undo-1',
+    firstToast,
     expect.objectContaining({ render: 'Undo failed again: file is locked', type: 'error', autoClose: false })
   );
-  // The first toast was closed: the retry's failure comes back as a new toast.
+  // The first toast was closed: the retry's failure comes back as a new toast (a new id, as
+  // the faded one may still hold its own for a moment).
   vi.mocked(toast.isActive).mockReturnValue(false);
   notify.update('undo-1', { render: 'Undo failed a third time' });
-  expect(toast.error).toHaveBeenLastCalledWith('Undo failed a third time', { toastId: 'undo-1', autoClose: false });
+  const secondToast = vi.mocked(toast.error).mock.lastCall?.[1]?.toastId;
+  expect(vi.mocked(toast.error).mock.lastCall?.[0]).toBe('Undo failed a third time');
+  expect(secondToast).toMatch(/^undo-1#\d+$/);
+  expect(secondToast).not.toBe(firstToast);
+});
+
+it('takes the toast away with its entry: dismissed in the activity centre, resolved or evicted', () => {
+  notify.error('Undo failed: file is locked', { toastId: 'undo-2', autoClose: false });
+  expect(toast.dismiss).not.toHaveBeenCalled();
+  // "Skip failed" / the centre's Dismiss settle the store entry only.
+  useActivityStore.getState().dismiss('undo-2');
+  const toastId = vi.mocked(toast.error).mock.calls[0][1]?.toastId;
+  expect(toast.dismiss).toHaveBeenCalledWith(toastId);
+  // Nothing is kept for it afterwards: a later failure under the id starts over.
+  vi.mocked(toast.dismiss).mockClear();
+  notify.error('Undo failed again', { toastId: 'undo-2' });
+  expect(vi.mocked(toast.error).mock.lastCall?.[1]).toEqual({
+    toastId: expect.stringMatching(/^undo-2#\d+$/),
+    autoClose: FAILURE_MS
+  });
+  expect(vi.mocked(toast.error).mock.lastCall?.[1]?.toastId).not.toBe(toastId);
 });
 
 it('keeps a background failure quiet when it is updated, too', () => {

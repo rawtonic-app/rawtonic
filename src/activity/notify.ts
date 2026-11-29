@@ -11,8 +11,9 @@
  *   (UIFIX1: a failed rename, move or save was visible only as a dot). Work
  *   that runs on its own (camera events, a search typed ahead) passes
  *   `background: true` and stays in the centre alone; a warning never
- *   toasts. The toast has the entry's id, so the same failure again
- *   renews one toast instead of stacking.
+ *   toasts. An entry has at most one failure toast, which the same failure
+ *   again renews instead of stacking and which goes with the entry
+ *   (dismissed, resolved, evicted).
  * - `success` and `info` confirm the user's own action: a short toast
  *   (about 3 s), also logged under Done.
  *
@@ -112,14 +113,41 @@ function attention(status: 'failure' | 'warning', content: ActivityBody, options
 const quietFailures = new Set<string>();
 /** How long each failure's toast stays (`false`: until closed). */
 const failureClose = new Map<string, ToastOptions['autoClose']>();
+/** The toast now showing each failure. Every new toast gets a new id: one that just faded out
+ * still blocks its own id for a moment, and a retry failing then must be seen. */
+const failureToast = new Map<string, string>();
+let toastSerial = 0;
 
 /** Shows the failure's one line as a toast: a toast still on screen is renewed (its timer
  * restarts), one the user closed or that expired comes back: the failure happened again. */
 function toastFailure(id: string, title: string) {
   const autoClose = failureClose.get(id) ?? FAILURE_MS;
-  if (toast.isActive(id)) toast.update(id, { render: title, type: 'error', autoClose, updateId: Date.now() });
-  else toast.error(title, { toastId: id, autoClose });
+  const shown = failureToast.get(id);
+  if (shown && toast.isActive(shown)) {
+    toast.update(shown, { render: title, type: 'error', autoClose, updateId: Date.now() });
+    return;
+  }
+  const toastId = `${id}#${++toastSerial}`;
+  failureToast.set(id, toastId);
+  toast.error(title, { toastId, autoClose });
 }
+
+/** Forgets a failure's toast state; its toast goes too when `close`. */
+function settleFailure(id: string, close: boolean) {
+  const shown = failureToast.get(id);
+  if (close && shown) toast.dismiss(shown);
+  failureToast.delete(id);
+  failureClose.delete(id);
+  quietFailures.delete(id);
+}
+
+// A toast never outlives its activity entry: dismissed, resolved ("Skip failed"), evicted or
+// turned into something else, the entry takes its toast and its bookkeeping with it.
+useActivityStore.subscribe((state) => {
+  if (!failureClose.size && !quietFailures.size) return;
+  const failing = new Set(state.entries.filter((entry) => entry.status === 'failure').map((entry) => entry.id));
+  for (const id of new Set([...failureClose.keys(), ...quietFailures])) if (!failing.has(id)) settleFailure(id, true);
+});
 
 function confirmation(kind: 'success' | 'info', content: ActivityBody, options?: NotifyOptions): Id {
   const plain = typeof content === 'string' || typeof content === 'number';
@@ -147,8 +175,7 @@ export const notify = {
   dismiss(id?: Id) {
     if (id == null) return;
     toast.dismiss(id);
-    quietFailures.delete(String(id));
-    failureClose.delete(String(id));
+    settleFailure(String(id), true);
     useActivityStore.getState().resolve(String(id));
   },
   isActive: (id: Id) => useActivityStore.getState().entries.some((entry) => entry.id === String(id)),

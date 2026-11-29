@@ -23,7 +23,7 @@ vi.mock('@tauri-apps/plugin-dialog', () => ({
   save: vi.fn(() => Promise.resolve('/out/a.jpg'))
 }));
 vi.mock('react-toastify', () => ({
-  toast: { error: vi.fn(), success: vi.fn(), isActive: vi.fn(() => false), update: vi.fn() }
+  toast: { error: vi.fn(), success: vi.fn(), isActive: vi.fn(() => false), update: vi.fn(), dismiss: vi.fn() }
 }));
 
 /** The exports the form queued: one request per recipe, queued together. */
