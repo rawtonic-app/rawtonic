@@ -16158,7 +16158,12 @@ fn tone_version_25_blacks_and_whites_keep_no_line_beside_strong_edges() {
     let w = width as usize;
     let profile = |img: &[[u16; 3]]| {
         (0..w)
-            .map(|x| (100..980).map(|r| lstar_of_codes(&img[r * w + x])).sum::<f64>() / 880.0)
+            .map(|x| {
+                (100..980)
+                    .map(|r| lstar_of_codes(&img[r * w + x]))
+                    .sum::<f64>()
+                    / 880.0
+            })
             .collect::<Vec<f64>>()
     };
     // The largest departure, within 40 px of the bars' edges, of a side's
@@ -16169,7 +16174,13 @@ fn tone_version_25_blacks_and_whites_keep_no_line_beside_strong_edges() {
         let mut worst = 0.0f64;
         for bar in 1..w / 320 - 1 {
             for edge in [bar * 320 + 80, bar * 320 + 240] {
-                let inward = |k: usize| if (edge == bar * 320 + 80) == on_bar { edge + k } else { edge - k };
+                let inward = |k: usize| {
+                    if (edge == bar * 320 + 80) == on_bar {
+                        edge + k
+                    } else {
+                        edge - k
+                    }
+                };
                 let far = (60..80).map(|k| p[inward(k)]).sum::<f64>() / 20.0;
                 for k in 3..40 {
                     let v = p[inward(k)];
@@ -16179,20 +16190,34 @@ fn tone_version_25_blacks_and_whites_keep_no_line_beside_strong_edges() {
         }
         worst
     };
-    for (recipe, on_bar) in [(json!({ "blacks": 100 }), false), (json!({ "whites": -100 }), true)] {
+    for (recipe, on_bar) in [
+        (json!({ "blacks": 100 }), false),
+        (json!({ "whites": -100 }), true),
+    ] {
         let v24 = profile(&render(with(&recipe, 24), (3, 2.0)));
         let v25 = profile(&render(with(&recipe, 25), (3, 2.0)));
         let (before, after) = (line(&v24, on_bar), line(&v25, on_bar));
         eprintln!("{recipe}: line beside the bars' edges {before:.2} → {after:.2} L*");
-        assert!(before > 1.0, "{recipe}: version 24's line {before:.2} L* (the chart no longer shows it)");
+        assert!(
+            before > 1.0,
+            "{recipe}: version 24's line {before:.2} L* (the chart no longer shows it)"
+        );
         // The artefact gate's rim limit.
-        assert!(after <= 1.0, "{recipe}: line {after:.2} L* (version 24 {before:.2})");
+        assert!(
+            after <= 1.0,
+            "{recipe}: line {after:.2} L* (version 24 {before:.2})"
+        );
         // Away from the edges both versions read the blurs' level.
         for x in (0..w).filter(|x| {
             let d = (*x as f64 + 0.5 - ((x / 320) as f64 * 320.0 + 160.0)).abs();
             (d - 80.0).abs() > 30.0
         }) {
-            assert!((v24[x] - v25[x]).abs() < 0.05, "{recipe}: x {x} {:.3} vs {:.3}", v24[x], v25[x]);
+            assert!(
+                (v24[x] - v25[x]).abs() < 0.05,
+                "{recipe}: x {x} {:.3} vs {:.3}",
+                v24[x],
+                v25[x]
+            );
         }
     }
 }

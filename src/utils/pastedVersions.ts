@@ -187,8 +187,7 @@ export function toneVersionAfterReset(masks: { adjustments?: object }[], from: n
       (across(PIXEL_ANCHOR_TONE_VERSION) &&
         ((slider === 'shadows' && value > 0) || (slider === 'highlights' && value < 0))) ||
       (across(HIGHLIGHTS_EDGE_FALLBACK_TONE_VERSION) && slider === 'highlights' && value < 0) ||
-      (across(EDGE_LEVEL_TONE_VERSION) &&
-        ((slider === 'blacks' && value > 0) || (slider === 'whites' && value < 0)));
+      (across(EDGE_LEVEL_TONE_VERSION) && ((slider === 'blacks' && value > 0) || (slider === 'whites' && value < 0)));
     return layerUses(changed) ? from : to;
   }
   return layerUses(() => true) ? from : to;
