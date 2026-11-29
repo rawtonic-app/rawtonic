@@ -53,6 +53,8 @@
 //! - `texture_loss`: on the plaster (noise reduction and default rows),
 //!   1 − the gain of the edit's 2–16 px band-pass on the noise-free
 //!   input's rendered bare (VAUD1/NRTX1: texture kept ≥ 80 %).
+//! - `speckle`: on near-clipped raw flats, the pixels more than 10 ΔE76
+//!   from their 5 × 5 median (VAUD1/HSPK1: none).
 //! - `glow_hue`: along each warm glow's radius, inwards from a quarter of
 //!   the clip level, the largest CIELAB hue departure (degrees) while
 //!   C* ≥ 10, beyond the input's own (clipped channels turn the input) — on
@@ -82,7 +84,7 @@ const W: u32 = 1620;
 const H: u32 = 1080;
 
 /// The metrics' thresholds (ΔE76 or L*).
-const THRESHOLDS: [(&str, f64); 9] = [
+const THRESHOLDS: [(&str, f64); 10] = [
     ("rim", 1.0),
     ("outline", 2.0),
     ("blotch", 0.5),
@@ -92,6 +94,7 @@ const THRESHOLDS: [(&str, f64); 9] = [
     ("hue", 2.0),
     ("glow_hue", 10.0),
     ("texture_loss", 0.2),
+    ("speckle", 0.0),
 ];
 
 fn threshold(metric: &str) -> f64 {
@@ -765,6 +768,24 @@ fn camera_of(v: [f32; 3]) -> [f64; 3] {
 /// developed image is the scene upright.
 fn raw_developed(scene: &DynamicImage, exposure: impl Fn(u32) -> f64, seed: u64) -> DynamicImage {
     let scene = scene.to_rgb32f();
+    raw_mosaic_developed(
+        |x, y| camera_of(scene.get_pixel(x, y).0).map(|c| c * exposure(y)),
+        |_, _| 1.0,
+        seed,
+    )
+    .0
+}
+
+/// [`raw_developed`] of camera values given directly (in units of the
+/// declared white level) at each upright pixel; the photosites saturate at
+/// `saturation(x, y)` (1: the declared white level), after the noise. Also
+/// which colours the decode's clip detector finds clipped in the mosaic
+/// (`highlight_reconstruction::detect_clip_levels`, as the decode calls it).
+fn raw_mosaic_developed(
+    camera: impl Fn(u32, u32) -> [f64; 3],
+    saturation: impl Fn(u32, u32) -> f64,
+    seed: u64,
+) -> (DynamicImage, [bool; 3]) {
     // Stored W' = H, H' = W; display (x, y) = stored (y, W - 1 - x).
     let (sw, sh) = (H, W);
     let mut rng = Rng(seed);
@@ -777,11 +798,20 @@ fn raw_developed(scene: &DynamicImage, exposure: impl Fn(u32) -> f64, seed: u64)
                 (1, 1) => 2,
                 _ => 1,
             };
-            let value = camera_of(scene.get_pixel(x, y).0)[channel] * exposure(y);
+            let value = camera(x, y)[channel];
             let noisy = value + f64::from(rng.normal()) * (2e-5 * value + 1e-7).sqrt();
-            (256.0 + noisy.clamp(0.0, 1.0) * 3839.0).round() as u16
+            let clipped = noisy.min(saturation(x, y)).clamp(0.0, 1.0);
+            (256.0 + clipped * 3839.0).round() as u16
         })
         .collect();
+    let clipped = rawtonic_rawdecode::highlight_reconstruction::detect_clip_levels(
+        &samples,
+        sw as usize,
+        (0, 0, sw as usize, sh as usize),
+        &rawler::CFA::new("RGGB"),
+        4095.0,
+    )
+    .map_or([false; 3], |levels| levels.thresholds.map(|t| t.is_some()));
     let bytes = rawtonic_rawdecode::fingerprint::synthetic::mosaic_dng(
         sw,
         sh,
@@ -801,7 +831,7 @@ fn raw_developed(scene: &DynamicImage, exposure: impl Fn(u32) -> f64, seed: u64)
         (W, H),
         "the DNG develops upright"
     );
-    image
+    (image, clipped)
 }
 
 /// BLUE1's wall colour in the user's file (linear sRGB, unclipped, beyond
@@ -855,6 +885,106 @@ fn raw_blue_chart(seed: u64) -> (DynamicImage, DynamicImage) {
     let exposure = 1.15 / camera_of(bright)[2];
     (raw_developed(&scene, |_| exposure, seed), scene)
 }
+
+/// VAUD1's sixth class (task HSPK1): coloured single-pixel speckle in
+/// near-clipped bright areas, where a camera's photosites saturate a few
+/// percent below the white level its file declares. Two decode paths: with
+/// the white 3 % high the brightest samples (≈ 4048 of 4095) still pass
+/// highlight reconstruction's clip cutoff (`NOMINAL_FRACTION`, 0.98 of the
+/// white level, ≈ 4013), so every channel counts as clipped and is rebuilt;
+/// with it 5 % high they top out at ≈ 3976 and bypass reconstruction
+/// (`speckle_chart` asserts the decode's own detector's per-colour verdict). Bright flat patches with each channel at 0.97–1.03
+/// × the true saturation (columns); rows: all channels there, green only
+/// (red and blue at 0.7), red and blue only (green at 0.8); the declared
+/// white 3 % (one chart) and 5 % (another) above the true saturation.
+const SPECKLE_LEVELS: [f64; 6] = [0.97, 0.99, 1.0, 1.01, 1.02, 1.03];
+const SPECKLE_ROWS: [&str; 3] = ["all channels", "green", "red and blue"];
+const SPECKLE_CELL: (u32, u32) = (W / 6, H / 3);
+const SPECKLE_OFFSETS: [f64; 2] = [0.03, 0.05];
+
+fn speckle_chart_name(offset: f64) -> String {
+    format!(
+        "raw: near-clipped flats, white {:.0} % high",
+        offset * 100.0
+    )
+}
+
+fn speckle_chart(offset: f64, seed: u64) -> DynamicImage {
+    // In units of the declared white level.
+    let saturation = 1.0 / (1.0 + offset);
+    let (image, clipped) = raw_mosaic_developed(
+        |x, y| {
+            let k = SPECKLE_LEVELS[(x / SPECKLE_CELL.0) as usize] * saturation;
+            match y / SPECKLE_CELL.1 {
+                0 => [k; 3],
+                1 => [0.7 * saturation, k, 0.7 * saturation],
+                _ => [k, 0.8 * saturation, k],
+            }
+        },
+        // Photosites saturate a little unevenly (about 1 %, a fixed
+        // pattern), as real sensors do.
+        |x, y| {
+            let mut h = (u64::from(x) << 32 | u64::from(y)) ^ 0x9E37_79B9_7F4A_7C15;
+            h ^= h >> 33;
+            h = h.wrapping_mul(0xFF51_AFD7_ED55_8CCD);
+            h ^= h >> 33;
+            let u = (h >> 11) as f64 / (1u64 << 53) as f64;
+            saturation * (1.0 + SPECKLE_FULL_WELL_SPREAD * (2.0 * u - 1.0) * 3f64.sqrt())
+        },
+        seed,
+    );
+    // The path each chart is for: rebuilt in every colour, or not at all.
+    assert_eq!(
+        clipped,
+        [offset < 0.04; 3],
+        "white {offset} high: the clip detector finds {clipped:?} clipped"
+    );
+    image
+}
+
+/// The photosites' spread of saturation (rms, relative).
+const SPECKLE_FULL_WELL_SPREAD: f64 = 0.01;
+
+/// Speckle: in the centre (120 × 120 px) of each patch, the pixels more
+/// than 10 ΔE76 from their 5 × 5 median (per CIELAB channel); the cell's
+/// value is their count (any one fails), its detail the largest distance.
+fn speckle_cells(op: &LabImage, out: &mut Vec<Cell>) {
+    for (row, label) in SPECKLE_ROWS.iter().enumerate() {
+        for (column, level) in SPECKLE_LEVELS.iter().enumerate() {
+            let (cx, cy) = (
+                column as u32 * SPECKLE_CELL.0 + SPECKLE_CELL.0 / 2,
+                row as u32 * SPECKLE_CELL.1 + SPECKLE_CELL.1 / 2,
+            );
+            let (mut count, mut largest) = (0u32, 0.0f64);
+            for y in cy - 60..cy + 60 {
+                for x in cx - 60..cx + 60 {
+                    let mut median = [0.0; 3];
+                    let mut window = [0.0f64; 25];
+                    for (c, m) in median.iter_mut().enumerate() {
+                        for (k, value) in window.iter_mut().enumerate() {
+                            *value = op.at(x + k as u32 % 5 - 2, y + k as u32 / 5 - 2)[c];
+                        }
+                        *m = *window.select_nth_unstable_by(12, f64::total_cmp).1;
+                    }
+                    let d = delta_e(op.at(x, y), median);
+                    largest = largest.max(d);
+                    if d > SPECKLE_DE {
+                        count += 1;
+                    }
+                }
+            }
+            out.push(Cell {
+                metric: "speckle",
+                place: format!("{label} at {level} x saturation"),
+                value: f64::from(count),
+                detail: format!("largest {largest:.1} ΔE from the 5 × 5 median"),
+            });
+        }
+    }
+}
+
+/// A speckle: a pixel this far (ΔE76) from its 5 × 5 median.
+const SPECKLE_DE: f64 = 10.0;
 
 /// Same, with clipped channels (a sensor's white level, 1.0) after the noise.
 fn clipped_step_chart(seed: u64, sigma: f32) -> DynamicImage {
@@ -984,6 +1114,7 @@ enum Kind {
     Gradients,
     Glows,
     Plaster,
+    Speckle,
 }
 
 struct GateChart {
@@ -1010,12 +1141,17 @@ struct GateChart {
 }
 
 fn charts() -> Vec<GateChart> {
-    let make = |name: String, kind, image: DynamicImage, hash| {
+    let make = |name: String, kind: Kind, image: DynamicImage, hash| {
         let key = rawtonic_rawdecode::image_key::measure(&image);
         let airlight = rawtonic_rawdecode::airlight::measure(&image);
-        let noise = rawtonic_rawdecode::noise_level::measure(&image)
-            .filter(|level| *level > 0.0)
-            .unwrap_or_else(|| panic!("{name}: no noise level measured"));
+        // The near-clipped flats have no flat noise the estimator can
+        // measure: their level is 0, as `apply_base_look` sets it then;
+        // every other chart must have one.
+        let noise = match rawtonic_rawdecode::noise_level::measure(&image) {
+            Some(level) if level > 0.0 => level,
+            _ if kind == Kind::Speckle => 0.0,
+            _ => panic!("{name}: no noise level measured"),
+        };
         let fringed = rawtonic_engine::edge_fringe::apply_for_recipe(
             std::borrow::Cow::Borrowed(&image),
             &json!({ (rawtonic_engine::edge_fringe::VERSION_KEY): rawtonic_engine::edge_fringe::VERSION }),
@@ -1147,6 +1283,14 @@ fn charts() -> Vec<GateChart> {
     raw_blue.wall_blotch = true;
     raw_blue.scene = Some(scene);
     out.push(raw_blue);
+    for (i, offset) in SPECKLE_OFFSETS.iter().enumerate() {
+        out.push(make(
+            speckle_chart_name(*offset),
+            Kind::Speckle,
+            speckle_chart(*offset, 16 + i as u64),
+            0xA27C_1010 + i as u64,
+        ));
+    }
     out.push(make(
         GLOW_CHART.into(),
         Kind::Glows,
@@ -1926,6 +2070,9 @@ fn measure(
                 );
             }
         }
+        // A mask row is judged on banding only.
+        Kind::Speckle if row.contains("mask") => {}
+        Kind::Speckle => speckle_cells(op, &mut out),
         Kind::Glows => {
             // A raw chart's reference hue is its scene's (unclipped).
             let (input, labels) = match &chart.scene {
@@ -2105,7 +2252,17 @@ fn artefact_gate() {
                 continue;
             }
             let part;
-            let (op, reference) = if name == RAW_DECODE_ROW {
+            let (op, reference) = if name == RAW_DECODE_ROW && chart.kind == Kind::Speckle {
+                // The decode alone: bare, 2 EV down so the flats lie in
+                // the output range (at the default they render near white).
+                part = render_lab(
+                    &context,
+                    &slot,
+                    chart,
+                    &with_changes(&bare(), &json!({"exposure": -2.0})),
+                );
+                (&part, &part)
+            } else if name == RAW_DECODE_ROW {
                 let Some(scene) = chart.scene.as_ref().filter(|_| chart.kind == Kind::Steps) else {
                     continue;
                 };
