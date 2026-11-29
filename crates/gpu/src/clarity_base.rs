@@ -78,16 +78,18 @@ pub(super) const CLARITY_LEVEL_SHAPE: LevelShape = LevelShape {
     reach: 3,
 };
 
-/// Reference levels (log2 luminance of the input, EV): from `LEVEL_LO`
-/// every `LEVEL_STEP` (`LEVELS` of them, up to +6 EV); pixels outside take
-/// the nearest. One EV between levels kept rims and halos as low as a
-/// quarter EV in the emulation, at a quarter of the fields.
-const LEVEL_LO: f32 = -18.0;
-const LEVEL_STEP: f32 = 1.0;
-const LEVELS: u32 = 25;
+/// Reference levels (log2(Y + floor) of the input, EV): from `LEVEL_LO`
+/// every `LEVEL_STEP` (`LEVELS` of them, up to +4 EV); pixels outside take
+/// the nearest. A pixel reads the two levels around its own, so ψ's
+/// curvature between them swings the band of a smooth gradient with the
+/// level: ±0.1 EV with 1 or 0.5 EV between levels (0.3–0.4 L* on a
+/// noiseless log ramp at +100, review r1), ±0.01 EV with a quarter.
+const LEVEL_LO: f32 = -14.0;
+const LEVEL_STEP: f32 = 0.25;
+const LEVELS: u32 = 73;
 // clarity_levels.wgsl accumulates the levels in a private array of
-// MAX_LEVELS (32).
-const _: () = assert!(LEVELS >= 2 && LEVELS <= 32);
+// MAX_LEVELS (80).
+const _: () = assert!(LEVELS >= 2 && LEVELS <= 80);
 
 #[repr(C)]
 #[derive(Debug, Copy, Clone, Default, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
@@ -167,7 +169,9 @@ pub(super) struct ClarityBasePasses {
     blur_v: wgpu::ComputePipeline,
     upsample: wgpu::ComputePipeline,
     upsample_params: wgpu::Buffer,
-    levels: LevelPasses,
+    /// Compiled at the first version 5 render, so version 4 never needs
+    /// them (review r1).
+    levels: std::sync::OnceLock<Result<LevelPasses, String>>,
 }
 
 /// The level fields' pipelines (`shaders/clarity_levels.wgsl`).
@@ -255,59 +259,8 @@ const UNIFORM_ENTRY: wgpu::BindGroupLayoutEntry = wgpu::BindGroupLayoutEntry {
     count: None,
 };
 
-impl ClarityBasePasses {
-    pub(super) fn new(device: &wgpu::Device) -> Result<Self, String> {
-        let module = create_shader(
-            device,
-            "Clarity Base Shader",
-            include_str!("shaders/clarity_base.wgsl"),
-        )?;
-        let field_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("Clarity Base Field BGL"),
-            entries: &[
-                texture_entry(0),
-                storage_entry(1, wgpu::TextureFormat::R32Float),
-                UNIFORM_ENTRY,
-                wgpu::BindGroupLayoutEntry {
-                    binding: 5,
-                    visibility: wgpu::ShaderStages::COMPUTE,
-                    ty: wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Storage { read_only: true },
-                        has_dynamic_offset: false,
-                        min_binding_size: None,
-                    },
-                    count: None,
-                },
-            ],
-        });
-        let upsample_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("Clarity Base Upsample BGL"),
-            entries: &[
-                texture_entry(0),
-                UNIFORM_ENTRY,
-                texture_entry(3),
-                storage_entry(4, wgpu::TextureFormat::Rgba16Float),
-            ],
-        });
-        let pipeline = |label: &str, layout: &wgpu::BindGroupLayout, entry: &str| {
-            let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-                label: Some(label),
-                bind_group_layouts: &[Some(layout)],
-                immediate_size: 0,
-            });
-            create_compute_pipeline(
-                device,
-                &wgpu::ComputePipelineDescriptor {
-                    label: Some(label),
-                    layout: Some(&layout),
-                    module: &module,
-                    entry_point: Some(entry),
-                    compilation_options: Default::default(),
-                    cache: None,
-                },
-                CompileWeight::Tiny,
-            )
-        };
+impl LevelPasses {
+    fn new(device: &wgpu::Device) -> Result<Self, String> {
         let level_module = create_shader(
             device,
             "Clarity Levels Shader",
@@ -361,7 +314,7 @@ impl ClarityBasePasses {
                 CompileWeight::Tiny,
             )
         };
-        let levels = LevelPasses {
+        Ok(LevelPasses {
             reduce: level_pipeline("Clarity Levels Reduce", &reduce_bgl, "reduce_levels")?,
             blur_h: level_pipeline("Clarity Levels Blur H", &blur_bgl, "blur_levels_horizontal")?,
             blur_v: level_pipeline("Clarity Levels Blur V", &blur_bgl, "blur_levels_vertical")?,
@@ -373,9 +326,65 @@ impl ClarityBasePasses {
             reduce_bgl,
             blur_bgl,
             upsample_bgl: level_upsample_bgl,
+        })
+    }
+}
+
+impl ClarityBasePasses {
+    pub(super) fn new(device: &wgpu::Device) -> Result<Self, String> {
+        let module = create_shader(
+            device,
+            "Clarity Base Shader",
+            include_str!("shaders/clarity_base.wgsl"),
+        )?;
+        let field_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("Clarity Base Field BGL"),
+            entries: &[
+                texture_entry(0),
+                storage_entry(1, wgpu::TextureFormat::R32Float),
+                UNIFORM_ENTRY,
+                wgpu::BindGroupLayoutEntry {
+                    binding: 5,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Storage { read_only: true },
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+            ],
+        });
+        let upsample_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("Clarity Base Upsample BGL"),
+            entries: &[
+                texture_entry(0),
+                UNIFORM_ENTRY,
+                texture_entry(3),
+                storage_entry(4, wgpu::TextureFormat::Rgba16Float),
+            ],
+        });
+        let pipeline = |label: &str, layout: &wgpu::BindGroupLayout, entry: &str| {
+            let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some(label),
+                bind_group_layouts: &[Some(layout)],
+                immediate_size: 0,
+            });
+            create_compute_pipeline(
+                device,
+                &wgpu::ComputePipelineDescriptor {
+                    label: Some(label),
+                    layout: Some(&layout),
+                    module: &module,
+                    entry_point: Some(entry),
+                    compilation_options: Default::default(),
+                    cache: None,
+                },
+                CompileWeight::Tiny,
+            )
         };
         Ok(Self {
-            levels,
+            levels: std::sync::OnceLock::new(),
             reduce: pipeline("Clarity Base Reduce", &field_bgl, "reduce_log")?,
             blur_h: pipeline("Clarity Base Blur H", &field_bgl, "blur_horizontal")?,
             blur_v: pipeline("Clarity Base Blur V", &field_bgl, "blur_vertical")?,
@@ -389,6 +398,13 @@ impl ClarityBasePasses {
             field_bgl,
             upsample_bgl,
         })
+    }
+
+    fn level_passes(&self, device: &wgpu::Device) -> Result<&LevelPasses, String> {
+        self.levels
+            .get_or_init(|| LevelPasses::new(device))
+            .as_ref()
+            .map_err(Clone::clone)
     }
 
     /// The parameters of the field for the input `window` of the photo
@@ -454,7 +470,7 @@ impl ClarityBasePasses {
         radius: u32,
         srgb: bool,
         levels: Option<LevelShape>,
-    ) -> Field {
+    ) -> Result<Field, String> {
         let params = Self::field_params(window, radius, srgb, levels);
         if levels.is_some() {
             return self.level_field(device, queue, input, params, radius);
@@ -558,11 +574,11 @@ impl ClarityBasePasses {
                 Some(encoder.finish()),
             );
         }
-        Field {
+        Ok(Field {
             view: field,
             params,
             pixel_radius: radius,
-        }
+        })
     }
 
     /// Fills `output` (a tile's large blur, `size` texels from photo pixel
@@ -589,8 +605,9 @@ impl ClarityBasePasses {
         };
         queue.write_buffer(&self.upsample_params, 0, bytemuck::bytes_of(&params));
         let colour_view = colour.unwrap_or(dummy);
-        let (layout, pipeline) = if field.params.levels > 0 {
-            (&self.levels.upsample_bgl, &self.levels.upsample)
+        let level_passes = self.levels.get().and_then(|passes| passes.as_ref().ok());
+        let (layout, pipeline) = if let (true, Some(lp)) = (field.params.levels > 0, level_passes) {
+            (&lp.upsample_bgl, &lp.upsample)
         } else {
             (&self.upsample_bgl, &self.upsample)
         };
@@ -654,7 +671,8 @@ impl ClarityBasePasses {
         input: &wgpu::TextureView,
         params: Params,
         radius: u32,
-    ) -> Field {
+    ) -> Result<Field, String> {
+        let lp = self.level_passes(device)?;
         let layers = params.levels;
         let texture = |label, width: u32, height: u32| {
             device
@@ -720,7 +738,7 @@ impl ClarityBasePasses {
         };
         let reduce = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("Clarity Levels Reduce BG"),
-            layout: &self.levels.reduce_bgl,
+            layout: &lp.reduce_bgl,
             entries: &[
                 wgpu::BindGroupEntry {
                     binding: 0,
@@ -739,16 +757,11 @@ impl ClarityBasePasses {
         // The reduction reads every input pixel once (each thread a block,
         // all levels); each blur pass 2 × radius + 1 blocks per block and
         // level.
-        run(
-            &self.levels.reduce,
-            reduce,
-            (px, py, 1),
-            "clarity levels blocks",
-        );
+        run(&lp.reduce, reduce, (px, py, 1), "clarity levels blocks");
         let blur = |source: &wgpu::TextureView, target: &wgpu::TextureView| {
             device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("Clarity Levels Blur BG"),
-                layout: &self.levels.blur_bgl,
+                layout: &lp.blur_bgl,
                 entries: &[
                     wgpu::BindGroupEntry {
                         binding: 1,
@@ -770,22 +783,22 @@ impl ClarityBasePasses {
             })
         };
         run(
-            &self.levels.blur_h,
+            &lp.blur_h,
             blur(&blocks, &across),
             (bx, py, layers),
             "clarity levels blur",
         );
         run(
-            &self.levels.blur_v,
+            &lp.blur_v,
             blur(&across, &field),
             (bx, by, layers),
             "clarity levels blur",
         );
-        Field {
+        Ok(Field {
             view: field,
             params,
             pixel_radius: radius,
-        }
+        })
     }
 }
 

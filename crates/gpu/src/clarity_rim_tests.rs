@@ -26,7 +26,7 @@
 //! 2.3 × (edge-band variance against the flat's change).
 //!
 //! Run: `cargo test -p rawtonic-gpu -- --ignored clarity_rim`;
-//! `CLARITY_RIM_OUT=<file>` writes the measurement as JSON,
+//! `CLARITY_RIM_OUT=<file>` writes the measurement as JSON to a new file,
 //! `CLARITY_RIM_VERSIONS=4,5` measures those versions only (no assertions).
 
 use super::*;
@@ -464,14 +464,73 @@ fn clarity_rim() {
             }
         }
     }
+    // Smooth gradients stay smooth: a noiseless log ramp (−10 to +1 EV
+    // across the width) changes by a slowly varying amount, never swinging
+    // with the level between the fields' reference levels (review r1: the
+    // first interpolation swung by ±0.08 EV, ±0.7 L* on the slider ramp).
+    {
+        let (w, h) = (1620u32, 1080u32);
+        let ramp = DynamicImage::ImageRgb32F(ImageBuffer::from_fn(w, h, |x, _| {
+            let v = (-10.0 + 11.0 * x as f32 / (w - 1) as f32).exp2();
+            image::Rgb([v, v, v])
+        }));
+        let reference = render_lstar(&context, &slot, &ramp, 0xC1A0_7A70, &new_edit_recipe(), &[]);
+        for amount in [100, -100] {
+            let mut recipe = new_edit_recipe();
+            recipe["clarity"] = json!(amount);
+            recipe["clarityVersion"] = json!(current);
+            let edit = render_lstar(&context, &slot, &ramp, 0xC1A0_7A70, &recipe, &[]);
+            let row = h / 2;
+            let d: Vec<f64> = (0..w)
+                .map(|x| {
+                    f64::from(edit[(row * w + x) as usize] - reference[(row * w + x) as usize])
+                })
+                .collect();
+            // The largest swing of ΔL* about its 61-column running mean,
+            // away from the photo's borders.
+            let swing = (100..w as usize - 100)
+                .map(|x| {
+                    let mean = d[x - 30..=x + 30].iter().sum::<f64>() / 61.0;
+                    (d[x] - mean).abs()
+                })
+                .fold(0.0, f64::max);
+            eprintln!("log ramp clarity {amount:+}: ΔL* swing {swing:.3}");
+            if std::env::var("CLARITY_RAMP_DUMP").is_ok() {
+                eprintln!("ramp {amount:+}: {}", d.iter().step_by(8).map(|v| format!("{v:.2}")).collect::<Vec<_>>().join(" "));
+            }
+            if chosen.is_none() && swing > 0.2 {
+                failures.push(format!(
+                    "log ramp clarity {amount:+}: ΔL* swings by {swing:.3}"
+                ));
+            }
+        }
+    }
     if let Ok(path) = std::env::var("CLARITY_RIM_OUT") {
-        std::fs::write(path, serde_json::to_string_pretty(&report).unwrap()).unwrap();
+        write_new(
+            std::path::Path::new(&path),
+            serde_json::to_string_pretty(&report).unwrap().as_bytes(),
+        );
     }
     assert!(
         failures.is_empty(),
         "Clarity rims or mottle:\n{}",
         failures.join("\n")
     );
+}
+
+/// Writes a diagnostic file through a synced temporary file published in
+/// one atomic step without overwriting (`rawtonic_fs::no_clobber::
+/// persist_atomic`), as the artefact gate does: an existing file of that
+/// name is an error, never replaced.
+fn write_new(path: &std::path::Path, bytes: &[u8]) {
+    use std::io::Write as _;
+    let mut temp =
+        rawtonic_fs::temp::file_for(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    temp.write_all(bytes)
+        .and_then(|()| temp.as_file().sync_all())
+        .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    rawtonic_fs::no_clobber::persist_atomic(temp, path)
+        .unwrap_or_else(|e| panic!("{}: {e} (never replaces a file)", path.display()));
 }
 
 // ---- VAUD2 guards: a clipped lamp disc at night and noise between black

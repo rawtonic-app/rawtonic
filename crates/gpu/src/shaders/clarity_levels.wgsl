@@ -52,7 +52,7 @@ struct LevelParams {
     _pad4: u32,
 }
 
-const MAX_LEVELS: u32 = 32u;
+const MAX_LEVELS: u32 = 80u;
 const F16_MAX = 65504.0;
 
 @group(0) @binding(0) var source: texture_2d<f32>;
@@ -209,7 +209,13 @@ fn upsample_levels(@builtin(global_invocation_id) id: vec3<u32>) {
     let t = clamp((l - params.level_lo) / params.level_step, 0.0, f32(params.levels - 1u));
     let k0 = min(i32(floor(t)), i32(params.levels) - 2);
     let w = t - f32(k0);
-    let d = mix(level_at(p, k0), level_at(p, k0 + 1), w);
+    // Each level's field less what a flat surrounding at the pixel's own
+    // level would give it (ψ(l − g_k)): exact (zero) on flat input, so the
+    // band does not swing with the level between reference levels (it did
+    // by ±0.08 EV, banding smooth skies; review r1).
+    let g0 = params.level_lo + f32(k0) * params.level_step;
+    let g1 = g0 + params.level_step;
+    let d = mix(level_at(p, k0) - level_offset(l - g0), level_at(p, k0 + 1) - level_offset(l - g1), w);
     var colour = vec3<f32>(0.0);
     if ((params.tile_flags & 1u) != 0u) {
         colour = textureLoad(colour_texture, id.xy, 0).rgb;

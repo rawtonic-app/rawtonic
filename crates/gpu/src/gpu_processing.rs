@@ -12931,7 +12931,7 @@ impl GpuProcessor {
                     large_radius,
                     srgb_input,
                     clarity_levels,
-                ),
+                )?,
             };
             cache.clarity_field = Some(field.clone());
             Some(field)
