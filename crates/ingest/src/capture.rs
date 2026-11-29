@@ -458,8 +458,9 @@ fn sparse_capture(pieces: &[(u64, Vec<u8>)]) -> Option<Capture> {
     let buffer = Arc::new(sparse_file(pieces)?);
     let source = rawler::rawsource::RawSource::new_from_shared_vec(buffer.clone());
     let mut capture = Capture::default();
-    if let Some(metadata) = raw_metadata(&source) {
-        apply_raw(&mut capture, &metadata);
+    let metadata = raw_metadata(&source);
+    if let Some(metadata) = &metadata {
+        apply_raw(&mut capture, metadata);
     }
     drop(source);
     if tiff_byte_order(&buffer).is_some() {
@@ -467,6 +468,9 @@ fn sparse_capture(pieces: &[(u64, Vec<u8>)]) -> Option<Capture> {
         if let Ok(exif) = exif::Reader::new().read_raw(buffer) {
             apply_exif(&mut capture, &exif);
         }
+    }
+    if let Some(metadata) = &metadata {
+        apply_candidate_lens(&mut capture, metadata);
     }
     Some(capture)
 }
@@ -736,8 +740,9 @@ fn best_date(capture: &mut Capture, candidates: impl IntoIterator<Item = DateCan
 pub fn from_bytes(bytes: &[u8]) -> Capture {
     let source = rawler::rawsource::RawSource::new_from_slice(bytes);
     let mut capture = Capture::default();
-    if let Some(metadata) = raw_metadata(&source) {
-        apply_raw(&mut capture, &metadata);
+    let metadata = raw_metadata(&source);
+    if let Some(metadata) = &metadata {
+        apply_raw(&mut capture, metadata);
     }
     if let Ok(exif) = exif::Reader::new().read_from_container(&mut std::io::Cursor::new(bytes)) {
         apply_exif(&mut capture, &exif);
@@ -746,6 +751,9 @@ pub fn from_bytes(bytes: &[u8]) -> Capture {
         && let Ok(exif) = exif::Reader::new().read_from_container(&mut std::io::Cursor::new(jpeg))
     {
         apply_exif(&mut capture, &exif);
+    }
+    if let Some(metadata) = &metadata {
+        apply_candidate_lens(&mut capture, metadata);
     }
     if capture.captured.is_none()
         && let Some(captured) = crw_capture_time(bytes)
@@ -910,6 +918,14 @@ fn candidate_lens_name(candidates: &[rawler::lens::LensDescription]) -> Option<S
     names.all(|name| name == first).then_some(first)
 }
 
+/// The lens the maker-note lens ID leaves as candidates, only when no
+/// lens name was read from the file (the EXIF's own name always wins).
+fn apply_candidate_lens(capture: &mut Capture, metadata: &rawler::decoders::RawMetadata) {
+    if capture.lens.is_none() {
+        capture.lens = candidate_lens_name(&metadata.lens_candidates);
+    }
+}
+
 fn apply_raw(capture: &mut Capture, metadata: &rawler::decoders::RawMetadata) {
     let exif = &metadata.exif;
     best_date(
@@ -950,8 +966,7 @@ fn apply_raw(capture: &mut Capture, metadata: &rawler::decoders::RawMetadata) {
                 .lens
                 .as_ref()
                 .and_then(|lens| clean(Some(&format!("{} {}", lens.lens_make, lens.lens_model))))
-        })
-        .or_else(|| candidate_lens_name(&metadata.lens_candidates));
+        });
     capture.iso = capture.iso.or(exif
         .iso_speed_ratings
         .map(u32::from)

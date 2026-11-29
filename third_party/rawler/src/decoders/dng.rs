@@ -35,7 +35,12 @@ impl<'a> DngDecoder<'a> {
   fn pentax_makernote(&self, file: &RawSource) -> Option<IFD> {
     let root = self.tiff.root_ifd();
     let reader = &mut file.reader();
-    if let Some(exif) = root.get_sub_ifd(ExifTag::ExifOffset).filter(|ifd| ifd.has_entry(ExifTag::MakerNotes))
+    // `parse_makernote` reads a fixed header: a shorter value is no maker note.
+    if let Some(exif) = root.get_sub_ifd(ExifTag::ExifOffset)
+      && let Some(Entry {
+        value: Value::Undefined(note), ..
+      }) = exif.get_entry(ExifTag::MakerNotes)
+      && note.len() >= 12
       && let Ok(Some(makernote)) = exif.parse_makernote(reader, OffsetMode::Absolute, &[])
     {
       return Some(makernote);
@@ -420,7 +425,12 @@ impl<'a> Decoder for DngDecoder<'a> {
     let exif = Exif::new(self.tiff.root_ifd())?;
     // Rawtonic patch (LENSID1): a Pentax or Ricoh DNG names its lens only by
     // the maker note's LensRec code, as its PEF does.
-    let lens = if exif.lens_model.is_none() && matches!(cam.clean_make.to_ascii_uppercase().as_str(), "PENTAX" | "RICOH") {
+    let names_lens = self
+      .tiff
+      .root_ifd()
+      .get_sub_ifd(ExifTag::ExifOffset)
+      .is_some_and(|ifd| ifd.has_entry(ExifTag::LensModel));
+    let lens = if exif.lens_model.is_none() && !names_lens && matches!(cam.clean_make.to_ascii_uppercase().as_str(), "PENTAX" | "RICOH") {
       self
         .pentax_makernote(file)
         .and_then(|makernote| super::pef::pentax_lens_from_makernote(&cam, &makernote))

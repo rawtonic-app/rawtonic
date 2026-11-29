@@ -4554,7 +4554,7 @@
         "copying": "{{label}}: {{done}} de {{total}} copiados",
         "createFolderFailed": "Não foi possível criar a pasta: {{error}}",
         "deleteFailed": "Não foi possível mover os arquivos para a lixeira: {{error}}",
-        "deleteSharedFile": "“{{name}}” e “{{other}}” são dois nomes do mesmo ficheiro (um hard link): “{{name}}” não foi movido para o lixo e nada foi alterado. Remova primeiro “{{other}}” da biblioteca (o ficheiro fica) e depois envie “{{name}}” para o lixo.",
+        "deleteSharedFile": "“{{name}}” e “{{other}}” são dois nomes do mesmo ficheiro (um hard link). O Rawtonic não envia para o lixo apenas uma de duas fotos ligadas: “{{name}}” fica onde está e nada foi alterado.",
         "keptCopies_one": "{{count}} cópia fica na outra unidade; o original não foi tocado:",
         "keptCopies_many": "{{count}} cópias ficam na outra unidade; os originais não foram tocados:",
         "keptCopies_other": "{{count}} cópias ficam na outra unidade; os originais não foram tocados:",

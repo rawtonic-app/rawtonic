@@ -279,7 +279,11 @@ const fileName = (path: string) => path.split(/[\\/]/).pop() ?? path;
  * the library: `<path> shares its file with <path>; nothing was trashed`. */
 export function sharedFileRefusal(err: unknown): { name: string; other: string } | null {
   const match = /(?:^|: )(.+) shares its file with (.+); nothing was trashed$/s.exec(errorMessage(err));
-  return match ? { name: fileName(match[1]), other: fileName(match[2]) } : null;
+  if (!match) return null;
+  const [name, other] = [fileName(match[1]), fileName(match[2])];
+  // Two links of one name in different folders: the folder tells them apart.
+  const named = (path: string) => (name === other ? path.split(/[\\/]/).slice(-2).join('/') : fileName(path));
+  return { name: named(match[1]), other: named(match[2]) };
 }
 
 /** A toast naming the copies a move left, each with Show in Finder and

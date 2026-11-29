@@ -668,6 +668,10 @@ describe('moving to the Trash', () => {
     expect(text).not.toContain('nothing was trashed');
     expect(text).not.toContain('/lib/');
     expect(sharedFileRefusal({ code: 'internal', message: refusal })).toEqual({ name: 'A.CR2', other: 'B.CR2' });
+    expect(sharedFileRefusal('/a/IMG.CR2 shares its file with /b/IMG.CR2; nothing was trashed')).toEqual({
+      name: 'a/IMG.CR2',
+      other: 'b/IMG.CR2'
+    });
     expect(sharedFileRefusal('Could not delete it')).toBeNull();
   });
 
