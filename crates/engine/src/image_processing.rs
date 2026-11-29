@@ -8225,8 +8225,17 @@ pub const CLARITY_VERSION_KEY: &str = "clarityVersion";
 /// −37 % JPEG / −21 % TIFF 16 export wall time of a 37-RAW CLI batch with
 /// Clarity +15 on an M5 Pro (task CLR4, notes:
 /// benchmark-results/clr4-2026-11-27).
+/// 5 (2026-11-29) measures the band against the pixel's level plus its
+/// surroundings' offsets from that level, each offset softly clipped
+/// (±0.5 EV) and faded out across steps of more than about 1.2 EV before it
+/// is blurred (level fields on version 4's grid, gpu crate `clarity_base`;
+/// σ three times the large blur's, the scale Camera Raw's Clarity acts at),
+/// amounts × 1.25: version 3/4 measured a structure narrower than its rings
+/// (a lit post against a dark room) against the dark, so it brightened by
+/// up to 24 L* at +50, wholly or in noisy bands along its edges (VAUD1 F1;
+/// task CLRIM1, notes: benchmark-results/clrim1-2026-11-29).
 /// Recipes without the key keep version 1.
-pub const CLARITY_VERSION: u64 = 4;
+pub const CLARITY_VERSION: u64 = 5;
 
 /// The recipe's Clarity version, 1 when missing, never newer than this
 /// renderer knows.

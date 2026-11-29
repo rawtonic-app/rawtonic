@@ -5823,15 +5823,17 @@ struct BlurTile {
 }
 
 /// What a tile's large blur holds: the full-resolution blur (Clarity up to
-/// version 3, Dehaze, Glow), or Clarity version 4's block field in alpha
-/// (`clarity_base`), with the full-resolution colour when Dehaze or Glow
-/// read it.
+/// version 3, Dehaze, Glow), or Clarity version 4's block field (version 5:
+/// its level fields read at each pixel's level) in alpha (`clarity_base`),
+/// with the full-resolution colour when Dehaze or Glow read it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum LargeBlur {
     #[default]
     Full,
     Field,
     FieldAndColour,
+    LevelField,
+    LevelFieldAndColour,
 }
 
 /// Everything the cached detail stage depends on besides the input and the
@@ -6311,6 +6313,13 @@ fn clarity_v4(adjustments: &AllAdjustments) -> bool {
                 .iter()
                 .take(adjustments.mask_count as usize)
                 .any(|m| m.clarity != 0.0))
+}
+
+/// Whether Clarity of version 5 is used on the photo or a layer: its base
+/// comes from the level fields (`clarity_base`).
+fn clarity_level_field(adjustments: &AllAdjustments) -> bool {
+    clarity_v4(adjustments)
+        && ClarityVersion::from_uniform(adjustments.global.clarity_version).level_field()
 }
 
 /// Whether Dehaze or Glow read the large blur's colour, on the photo or a
@@ -12887,8 +12896,12 @@ impl GpuProcessor {
         } else {
             None
         };
+        // Version 5 reads level fields of the same blocks (`clarity_base`).
+        let clarity_levels =
+            clarity_level_field(adjustments).then_some(clarity_base::CLARITY_LEVEL_SHAPE);
         let clarity_field = if let Some(passes) = clarity_passes {
-            let large_radius = (40.0 * scale).ceil().max(1.0) as u32;
+            let large_radius =
+                (40.0 * scale).ceil().max(1.0) as u32 * clarity_levels.map_or(1, |l| l.reach);
             let srgb_input = adjustments.global.is_raw_image != 1;
             let mut cache = blur_cache.lock().unwrap_or_else(|e| e.into_inner());
             if cache.input.as_ref() != Some(input_texture_view) {
@@ -12905,6 +12918,7 @@ impl GpuProcessor {
                             window,
                             large_radius,
                             srgb_input,
+                            clarity_levels,
                         ) =>
                 {
                     field.clone()
@@ -12916,6 +12930,7 @@ impl GpuProcessor {
                     window,
                     large_radius,
                     srgb_input,
+                    clarity_levels,
                 ),
             };
             cache.clarity_field = Some(field.clone());
@@ -12923,10 +12938,12 @@ impl GpuProcessor {
         } else {
             None
         };
-        let wanted_large = match (&clarity_field, large_colour) {
-            (None, _) => LargeBlur::Full,
-            (Some(_), false) => LargeBlur::Field,
-            (Some(_), true) => LargeBlur::FieldAndColour,
+        let wanted_large = match (&clarity_field, large_colour, clarity_levels.is_some()) {
+            (None, _, _) => LargeBlur::Full,
+            (Some(_), false, false) => LargeBlur::Field,
+            (Some(_), true, false) => LargeBlur::FieldAndColour,
+            (Some(_), false, true) => LargeBlur::LevelField,
+            (Some(_), true, true) => LargeBlur::LevelFieldAndColour,
         };
         // The large blur's colour before the field joins it (version 4 with
         // Dehaze or Glow), as large as a tile's input region.
@@ -13092,6 +13109,7 @@ impl GpuProcessor {
                                 device,
                                 queue,
                                 field,
+                                input_texture_view,
                                 (input_x_start, input_y_start),
                                 (input_width, input_height),
                                 colour,
@@ -14458,12 +14476,17 @@ fn render_window_margin(adjustments: &AllAdjustments, width: u32, height: u32) -
     let blur_scale = short_side / 1080.0;
     let shader_scale = (short_side / 1080.0).max(0.1);
     let large_radius = (40.0 * blur_scale).ceil().max(1.0) as u32;
-    // Clarity version 4's block field reads up to two blocks further
-    // (`clarity_base`: block averages and bilinear interpolation).
-    let field = if clarity_v4(adjustments) {
-        2 * clarity_base::block_step(large_radius)
+    // Clarity version 4's block field (version 5: its level fields' blocks)
+    // reads up to two blocks further (`clarity_base`: block averages and
+    // bilinear interpolation).
+    // Version 5's level fields blur over `reach` times the large radius.
+    let (large_radius, field) = if clarity_level_field(adjustments) {
+        let radius = large_radius * clarity_base::CLARITY_LEVEL_SHAPE.reach;
+        (radius, 2 * clarity_base::level_block_step(radius))
+    } else if clarity_v4(adjustments) {
+        (large_radius, 2 * clarity_base::block_step(large_radius))
     } else {
-        0
+        (large_radius, 0)
     };
     let blur = TILE_OVERLAP + large_radius + field;
     // Full-resolution renders have detail scale 0 (1), previews less.

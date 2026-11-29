@@ -6828,6 +6828,44 @@ fn apply_band_contrast_log_v3(
     return mix(color_linear, color_linear * exp2(band * amount), noise_floor);
 }
 
+// Clarity version 5: the band against the pixel's level plus its
+// surroundings' offsets from that level, each softly clipped and fading out
+// across strong steps before it is blurred (gpu crate `clarity_base` level
+// fields, `shaders/clarity_levels.wgsl`; the tile's large blur holds that
+// blurred offset D in alpha, read at the pixel's level in the input). The
+// local mean where the surroundings are near the pixel's level, the
+// pixel's own level where they are far: no structure is measured against
+// the other side of a strong step, whatever its width. Version 3/4's
+// normalised level weights found no sample at the level of a structure
+// narrower than their rings (a lit post or twig against a dark room) and
+// measured it against the dark: up to 24 L* at +50, over its whole width or
+// in bands along its edges whose boundary followed the noise (VAUD1 F1);
+// clipping blurred samples instead (this version's first form) drew halos
+// inside wide bright areas (notes: benchmark-results/clrim1-2026-11-29).
+// The level is the input's (`initial_linear`, as the fields read it), the
+// band the processed pixel's, as before. Both directions.
+// Amounts: version 3's (raising) and version 2's (lowering) × 1.25, the
+// best of × 1 and × 1.25 against Camera Raw on CORP1 val (notes:
+// benchmark-results/clrim1-2026-11-29).
+const CLARITY5_GAIN_RAISE: f32 = CLARITY3_GAIN_RAISE * 1.25;
+const CLARITY5_GAIN_LOWER: f32 = CLARITY2_GAIN_LOWER * 1.25;
+
+fn apply_band_contrast_log_v5(
+    color_linear: vec3<f32>,
+    initial_linear: vec3<f32>,
+    coords: vec2<i32>,
+    amount: f32,
+    exposure_gain: f32
+) -> vec3<f32> {
+    if (amount == 0.0) {
+        return color_linear;
+    }
+    let luma = max(get_luma(color_linear), 0.0001);
+    let band = 2.0 * tanh(-textureLoad(structure_blur_texture, coords, 0).a * 0.5);
+    let noise_floor = smoothstep(0.0, 0.004, luma * exposure_gain);
+    return mix(color_linear, color_linear * exp2(band * amount), noise_floor);
+}
+
 // Structure version 3 (`PRESENCE_V3`, `structure3_base`): the fine band in
 // log luminance against the small blur at the pixel and on a ring of eight
 // points around it (1.5 small-blur sigmas out), each weighted
@@ -12725,7 +12763,10 @@ fn main(
         locally_contrasted_rgb = apply_band_contrast(locally_contrasted_rgb, clarity_blurred,
             band_amount(t_structure, STRUCTURE_GAIN_RAISE, STRUCTURE_GAIN_LOWER), is_raw, exposure_gain);
     }
-    if (PRESENCE_V3 && adjustments.global.clarity_version >= 3u) {
+    if (PRESENCE_V3 && adjustments.global.clarity_version >= 5u) {
+        locally_contrasted_rgb = apply_band_contrast_log_v5(locally_contrasted_rgb, initial_linear_rgb,
+            vec2<i32>(id.xy), band_amount(t_clarity, CLARITY5_GAIN_RAISE, CLARITY5_GAIN_LOWER), exposure_gain);
+    } else if (PRESENCE_V3 && adjustments.global.clarity_version >= 3u) {
         locally_contrasted_rgb = apply_band_contrast_log_v3(locally_contrasted_rgb, vec2<i32>(id.xy), scale,
             band_amount(t_clarity, CLARITY3_GAIN_RAISE, CLARITY2_GAIN_LOWER), exposure_gain);
     } else if (adjustments.global.clarity_version >= 2u) {
