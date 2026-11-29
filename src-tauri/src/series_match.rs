@@ -177,8 +177,13 @@ fn measure_image(
     };
     let face_count = found.as_ref().map_or(0, |(f, _, _)| f.len() as u32);
     let light = |rgb: [f32; 3]| {
-        rawtonic_engine::camera_profile::white_balance_for_sample(&path, rgb)
-            .map(|(temperature, tint)| WhiteBalance { temperature, tint })
+        // The light's own Kelvin and tint, as series matching compares them.
+        rawtonic_engine::camera_profile::white_balance_for_sample(
+            &path,
+            rgb,
+            rawtonic_rawdecode::color_calibration::WhiteLimits::Unlimited,
+        )
+        .map(|(temperature, tint)| WhiteBalance { temperature, tint })
     };
     let skin: Option<series_match::SkinMap> =
         (face_count > 0).then_some((&skin_at as &dyn Fn(f32, f32) -> f32, face_count));

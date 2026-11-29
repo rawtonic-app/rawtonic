@@ -208,7 +208,7 @@ fn photograph(i: u32, numbers: &mut Numbers, words: &[String]) -> (String, Captu
     (name, facts, metadata)
 }
 
-/// Median, 95th percentile and maximum of `iterations` runs of `work`, in
+/// Minimum, median, 95th percentile and maximum of `iterations` runs of `work`, in
 /// milliseconds, and what the last run returned.
 fn time<T, E>(iterations: u32, mut work: impl FnMut() -> Result<T, E>) -> Result<(Value, T)>
 where
@@ -225,7 +225,7 @@ where
     let p95 = timings[((timings.len() - 1) as f64 * 0.95).ceil() as usize];
     let round = |v: f64| (v * 100.0).round() / 100.0;
     Ok((
-        json!({"median": round(timings[timings.len() / 2]), "p95": round(p95), "max": round(*timings.last().unwrap())}),
+        json!({"min": round(timings[0]), "median": round(timings[timings.len() / 2]), "p95": round(p95), "max": round(*timings.last().unwrap())}),
         last.context("No runs")?,
     ))
 }
@@ -267,6 +267,19 @@ pub fn run(photos: u32, iterations: u32) -> Result<()> {
         }
     }
     lib.insert_planned(batch)?;
+    // One virtual copy per 100 photographs (500 of 50,000), with ratings
+    // and keywords of their own: the value lists count copies as items.
+    let ids = lib.search_ids(&Rule::everything())?;
+    for (n, id) in ids.iter().step_by(100).enumerate() {
+        let tags: Vec<String> = (0..n % 4)
+            .map(|k| format!("user:{}", words[(n * 7 + k) % words.len()]))
+            .collect();
+        lib.save_copy_state(
+            id,
+            &format!("b{n:05x}"),
+            &json!({"rating": n % 6, "tags": tags, "adjustments": {}}),
+        )?;
+    }
     let build_s = started.elapsed().as_secs_f64();
 
     // Eleven smart albums of the kinds photographers keep.
@@ -374,6 +387,77 @@ pub fn run(photos: u32, iterations: u32) -> Result<()> {
         lib.facets(&everything, &[rawtonic_catalog::Field::Keyword])
     })?;
     results.insert("facets_keyword_only".into(), keyword_list);
+    // The Library's metadata browser (G35): its default columns (capture
+    // date, camera, lens, keyword) as the app asks for them. Each column
+    // counts within the other columns' choices, so a click re-counts only
+    // the columns whose rule changed (the clicked column keeps its counts,
+    // `StudioMetadataFilter`); `session_facets` counts the columns of one
+    // rule in one scan.
+    use rawtonic_catalog::Field;
+    let browser = |requests: &[(Rule, Vec<Field>)]| -> Result<usize> {
+        let mut values = 0;
+        for (rule, fields) in requests {
+            values += lib
+                .facets(rule, fields)?
+                .values()
+                .map(Vec::len)
+                .sum::<usize>();
+        }
+        Ok(values)
+    };
+    // Opened (or after a catalog write, or the last choice taken back):
+    // every column within the base rules.
+    let columns = vec![
+        Field::CaptureDate,
+        Field::Camera,
+        Field::Lens,
+        Field::Keyword,
+    ];
+    let (opened, _) = time(iterations, || {
+        browser(&[(everything.clone(), columns.clone())])
+    })?;
+    results.insert("browser_columns_open".into(), opened);
+    // A click on a camera: the other three count within it.
+    let camera = json!({"field":"camera","op":"is","value":"ILCE-7RM4"});
+    let (clicked, _) = time(iterations, || {
+        browser(&[(
+            rule(camera.clone()),
+            vec![Field::CaptureDate, Field::Lens, Field::Keyword],
+        )])
+    })?;
+    results.insert("browser_columns_after_camera_click".into(), clicked);
+    // Then a day, with the search box and a rating filter active: the date
+    // column keeps its counts; camera within the day, lens and keyword
+    // within camera and day.
+    let day = json!({"field":"captureDate","op":"is","value":"2023-11-07"});
+    let others = [
+        json!({"field":"text","op":"contains","value":"DSC"}),
+        json!({"field":"rating","op":"ge","value":4}),
+    ];
+    let with = |chosen: &[&Value]| {
+        let mut rules: Vec<Value> = others.to_vec();
+        rules.extend(chosen.iter().map(|v| (*v).clone()));
+        rule(json!({"combine":"all","rules":rules}))
+    };
+    let (narrowed, _) = time(iterations, || {
+        browser(&[
+            (with(&[&day]), vec![Field::Camera]),
+            (with(&[&camera, &day]), vec![Field::Lens, Field::Keyword]),
+        ])
+    })?;
+    results.insert(
+        "browser_columns_after_day_click_with_text_and_rating".into(),
+        narrowed,
+    );
+    // The camera taken back while the day stays: date within the filters,
+    // lens and keyword within the day (camera's own rule is unchanged).
+    let (unchosen, _) = time(iterations, || {
+        browser(&[
+            (with(&[]), vec![Field::CaptureDate]),
+            (with(&[&day]), vec![Field::Lens, Field::Keyword]),
+        ])
+    })?;
+    results.insert("browser_columns_after_camera_taken_back".into(), unchosen);
     let (albums, listed) = time(iterations, || lib.collections())?;
     results.insert("albums_with_11_smart_counts".into(), albums);
     // One metadata write with the keyword index kept by its triggers.
@@ -430,7 +514,7 @@ pub fn run(photos: u32, iterations: u32) -> Result<()> {
     crate::print(json!({
         "platform": std::env::consts::OS,
         "arch": std::env::consts::ARCH,
-        "fixture": format!("synthetic session, {photos} photographs ({} cameras, {} lenses, {} keywords, 100 per folder), SQLite WAL FULL, warm page cache", CAMERAS.len(), LENSES.len(), words.len()),
+        "fixture": format!("synthetic session, {photos} photographs + one virtual copy per 100 ({} cameras, {} lenses, {} keywords, 100 per folder), SQLite WAL FULL, warm page cache", CAMERAS.len(), LENSES.len(), words.len()),
         "build_seconds": (build_s * 10.0).round() / 10.0,
         "iterations": iterations,
         "ms": results,

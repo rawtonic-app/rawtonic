@@ -4786,6 +4786,7 @@
         }
       },
       "metadataFilter": {
+        "addColumn": "Adicionar uma coluna",
         "aiFacts": {
           "aiDenoise": "Redução de ruído com IA",
           "aiMask": "Seleções com IA",
@@ -4803,6 +4804,10 @@
         "all_other": "Todos ({{count}} valores)",
         "apertureValue": "f/{{value}}",
         "button": "Metadados",
+        "chips": "Metadados escolhidos",
+        "chosenCount": "{{field}}: {{number}} escolhidos",
+        "column": "Coluna {{field}}: mostrar outro campo",
+        "excluded": "exceto {{value}}",
         "fields": {
           "ai": "Edições com IA",
           "aperture": "Abertura",
@@ -4825,6 +4830,7 @@
           "tiff": "TIFF"
         },
         "focalValue": "{{value}} mm",
+        "hideDays": "Ocultar os dias de {{month}}",
         "hideMonths": "Ocultar os meses de {{year}}",
         "isoValue": "ISO {{value}}",
         "label": "Filtro de metadados",
@@ -4841,6 +4847,9 @@
           "sourceType": "Não informada"
         },
         "rangeHint": "Clique escolhe um valor, Shift-clique escolhe todos os valores desde o último clicado",
+        "removeChoice": "Retirar {{value}}",
+        "removeColumn": "Remover a coluna {{field}}",
+        "showDays": "Mostrar os dias de {{month}}",
         "showMonths": "Mostrar os meses de {{year}}",
         "sourceTypes": {
           "algorithmicallyEnhanced": "Melhorado por um algoritmo",
@@ -5188,6 +5197,7 @@
       },
       "modeTitle": "Modo: {{mode}} · clique para alterar",
       "objectFrameChanged": "A foto foi girada, ou a correção de lente ou transformação mudou, desde que esta seleção foi feita. Clique sem Shift nem Alt para selecionar de novo.",
+      "preparingFirstUse": "a preparar o modelo de IA para este computador (só na primeira utilização)…",
       "refine": "Refinar",
       "refineAria": "Refinar faixa de cor",
       "subtractTitle": "Subtrair da máscara desta camada",

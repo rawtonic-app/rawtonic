@@ -4983,6 +4983,7 @@
         }
       },
       "metadataFilter": {
+        "addColumn": "Dodaj kolumnę",
         "aiFacts": {
           "aiDenoise": "Odszumianie AI",
           "aiMask": "Zaznaczenia AI",
@@ -5001,6 +5002,10 @@
         "all_other": "Wszystkie ({{count}} wartości)",
         "apertureValue": "f/{{value}}",
         "button": "Metadane",
+        "chips": "Wybrane metadane",
+        "chosenCount": "{{field}}: wybrano {{number}}",
+        "column": "Kolumna {{field}}: pokaż inne pole",
+        "excluded": "bez {{value}}",
         "fields": {
           "ai": "Edycje AI",
           "aperture": "Przysłona",
@@ -5023,6 +5028,7 @@
           "tiff": "TIFF"
         },
         "focalValue": "{{value}} mm",
+        "hideDays": "Ukryj dni: {{month}}",
         "hideMonths": "Ukryj miesiące roku {{year}}",
         "isoValue": "ISO {{value}}",
         "label": "Filtr metadanych",
@@ -5039,6 +5045,9 @@
           "sourceType": "Nie podano"
         },
         "rangeHint": "Kliknięcie wybiera wartość, Shift+kliknięcie wybiera wszystkie wartości od ostatnio klikniętej",
+        "removeChoice": "Cofnij {{value}}",
+        "removeColumn": "Usuń kolumnę {{field}}",
+        "showDays": "Pokaż dni: {{month}}",
         "showMonths": "Pokaż miesiące roku {{year}}",
         "sourceTypes": {
           "algorithmicallyEnhanced": "Ulepszone przez algorytm",
@@ -5394,6 +5403,7 @@
       },
       "modeTitle": "Tryb: {{mode}} · kliknij, aby zmienić",
       "objectFrameChanged": "Od utworzenia tego zaznaczenia zdjęcie zostało obrócone albo zmieniono korekcję obiektywu lub przekształcenie. Kliknij bez Shift ani Alt, aby zaznaczyć ponownie.",
+      "preparingFirstUse": "przygotowywanie modelu AI dla tego komputera (tylko przy pierwszym użyciu)…",
       "refine": "Dopracuj",
       "refineAria": "Dopracuj zakres koloru",
       "subtractTitle": "Odejmij od maski tej warstwy",

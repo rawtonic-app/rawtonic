@@ -83,10 +83,14 @@ fn a_correction_outlives_a_reread_of_the_file_and_reset_gives_it_back() {
     // Search and value lists see the corrected day.
     assert_eq!(names(lib.search(&on_day("2026-10-31")).unwrap()), ["A.ARW"]);
     assert_eq!(names(lib.search(&on_day("2026-10-30")).unwrap()), ["B.ARW"]);
-    let months = lib
+    let days = lib
         .facets(&Rule::everything(), &[Field::CaptureDate])
         .unwrap();
-    assert_eq!(months[&Field::CaptureDate].len(), 1);
+    let days: Vec<_> = days[&Field::CaptureDate]
+        .iter()
+        .map(|v| (v.value.as_str(), v.count))
+        .collect();
+    assert_eq!(days, [("2026-10-31", 1), ("2026-10-30", 1)]);
     // Reset: the file's time again.
     assert!(
         lib.set_capture_times(&[change(&ids[0], Some("2026-10-31 00:30:00"), None)])

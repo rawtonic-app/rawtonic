@@ -91,7 +91,9 @@ export const FACET_FIELDS = [
 ] as const;
 export type FacetField = (typeof FACET_FIELDS)[number];
 /** Values chosen per list ("" = no value: no keyword, unknown camera, …;
- * a capture date is a month `YYYY-MM` or a whole year `YYYY`). */
+ * a capture date is a day `YYYY-MM-DD`, a month `YYYY-MM` or a whole year
+ * `YYYY`, or `!` and one of those taken back out of a chosen year or
+ * month). */
 export type MetadataSelection = Partial<Record<FacetField, string[]>>;
 export interface FacetValue {
   value: string;
@@ -151,10 +153,108 @@ function valueRule(field: FacetField, value: string): Rule {
   if (value === '') return { field, op: 'empty' };
   if (field === 'captureDate' && /^\d{4}$/.test(value))
     return { field, op: 'between', value: [`${value}-01-01`, `${value}-12-31`] };
-  if (field === 'captureDate') return { field, op: 'between', value: [`${value}-01`, monthEnd(value)] };
+  if (field === 'captureDate' && /^\d{4}-\d{2}$/.test(value))
+    return { field, op: 'between', value: [`${value}-01`, monthEnd(value)] };
+  if (field === 'captureDate') return { field, op: 'is', value };
   if (field === 'fileType') return { field, op: 'is', value };
   if (NUMERIC.has(field)) return { field, op: 'is', value: Number(value) };
   return { field, op: 'is', value };
+}
+
+/** A capture date entry taking a part of a chosen year or month back out
+ * (`!2024-11-07` under `2024-11`): the month stays chosen as a whole, so
+ * days another filter hides now stay chosen when it is cleared. */
+export const EXCEPT = '!';
+export const isException = (entry: string) => entry.startsWith(EXCEPT);
+/** The year, month or day an entry names. */
+export const dateOf = (entry: string) => (isException(entry) ? entry.slice(EXCEPT.length) : entry);
+/** Whether capture date `value` lies within `parent` (a year or month), not
+ * being it. */
+export const dateWithin = (value: string, parent: string) =>
+  parent !== '' && value !== parent && value.startsWith(parent);
+
+/** Whether a capture date value is chosen: by the nearest entry over it (or
+ * its own), an exception taking it out of a chosen year or month. */
+export function dateChosen(entries: string[], value: string): boolean {
+  let nearest: string | undefined;
+  for (const entry of entries) {
+    const date = dateOf(entry);
+    if ((date === value || dateWithin(value, date)) && (nearest === undefined || date.length > dateOf(nearest).length))
+      nearest = entry;
+  }
+  return nearest !== undefined && !isException(nearest);
+}
+
+/** The entries that change something: a choice within a chosen year or
+ * month, or an exception outside one, says nothing and is dropped. */
+export function normalizeDates(entries: string[]): string[] {
+  const kept: string[] = [];
+  for (const entry of [...new Set(entries)].sort((a, b) => dateOf(a).length - dateOf(b).length)) {
+    const date = dateOf(entry);
+    const inherited =
+      date !== '' &&
+      dateChosen(
+        kept.filter((k) => dateWithin(date, dateOf(k))),
+        date
+      );
+    if (inherited === isException(entry)) kept.push(entry);
+  }
+  return entries.filter((entry, i) => kept.includes(entry) && entries.indexOf(entry) === i);
+}
+
+/** Runs of days a capture date choice keeps apart (see `dateConditions`). */
+const MAX_DAY_RUNS = 400;
+
+const nextDay = (day: string) => {
+  const date = new Date(`${day}T00:00:00Z`);
+  date.setUTCDate(date.getUTCDate() + 1);
+  return date.toISOString().slice(0, 10);
+};
+
+/** Conditions for sibling entries, runs of consecutive days as one range
+ * (a Shift-click over months of days stays a short rule). */
+function dateConditions(entries: string[], all: string[]): Rule[] {
+  const days = entries.filter((e) => e.length === 10 && !all.some((o) => dateWithin(dateOf(o), e))).sort();
+  const rules: Rule[] = [];
+  for (let i = 0; i < days.length;) {
+    let j = i;
+    while (j + 1 < days.length && days[j + 1] === nextDay(days[j])) j++;
+    rules.push(
+      i === j ? valueRule('captureDate', days[i]) : { field: 'captureDate', op: 'between', value: [days[i], days[j]] }
+    );
+    i = j + 1;
+  }
+  // The catalog takes at most 500 conditions: a choice of more runs of days
+  // than that (a Shift-click over a sparse year) is the span from its first
+  // to its last day, the days between with no photograph in view included.
+  if (rules.length > MAX_DAY_RUNS)
+    rules.splice(0, rules.length, { field: 'captureDate', op: 'between', value: [days[0], days[days.length - 1]] });
+  for (const entry of entries.filter((e) => !days.includes(e))) {
+    const inner = all.filter(
+      (o) =>
+        dateWithin(dateOf(o), entry) &&
+        !all.some((m) => dateWithin(dateOf(o), dateOf(m)) && dateWithin(dateOf(m), entry))
+    );
+    const own = valueRule('captureDate', entry);
+    rules.push(
+      inner.length
+        ? { combine: 'all', rules: [own, { combine: 'none', rules: dateConditions(inner.map(dateOf), all) }] }
+        : own
+    );
+  }
+  return rules;
+}
+
+/** The capture date choice as one condition (null: nothing chosen). */
+function dateRule(entries: string[]): Rule | null {
+  const normal = normalizeDates(entries);
+  const top = normal.filter((e) => !normal.some((o) => dateWithin(dateOf(e), dateOf(o))));
+  const conditions = dateConditions(top.map(dateOf), normal);
+  return conditions.length === 0
+    ? null
+    : conditions.length === 1
+      ? conditions[0]
+      : { combine: 'any', rules: conditions };
 }
 
 /** The chosen values: any value of a list, every list (Lightroom's columns).
@@ -164,6 +264,11 @@ export function selectionRules(selection: MetadataSelection | undefined, except?
   for (const field of FACET_FIELDS) {
     const values = selection?.[field];
     if (field === except || !values?.length) continue;
+    if (field === 'captureDate') {
+      const rule = dateRule(values);
+      if (rule) rules.push(rule);
+      continue;
+    }
     const conditions = values.map((value) => valueRule(field, value));
     rules.push(conditions.length === 1 ? conditions[0] : { combine: 'any', rules: conditions });
   }
@@ -276,14 +381,21 @@ export const searchLibrary = (directory: string, rule: Rule, listed: string | nu
   return invoke<string[]>(Invokes.SessionSearch, { directory, rule, listed });
 };
 
-/** Each list's values with counts within `base` and the other lists' choices. */
+/** The rule a list counts within: `base` and the other lists' choices
+ * (a list's counts leave out its own choice). */
+export const facetRule = (field: FacetField, base: Rule[], selection: MetadataSelection | undefined): Rule =>
+  all([...base, ...selectionRules(selection, field)]);
+
+/** Each list's values with counts within `base` and the other lists'
+ * choices; `fields`: the lists asked for (all by default). */
 export function libraryFacets(
   directory: string,
   base: Rule[],
   selection: MetadataSelection | undefined,
-  listed: string | null = null
+  listed: string | null = null,
+  fields: readonly FacetField[] = FACET_FIELDS
 ) {
-  const requests = FACET_FIELDS.map((field) => ({ field, rule: all([...base, ...selectionRules(selection, field)]) }));
+  const requests = fields.map((field) => ({ field, rule: facetRule(field, base, selection) }));
   return invoke<Facets>(Invokes.SessionFacets, { directory, requests, listed });
 }
 

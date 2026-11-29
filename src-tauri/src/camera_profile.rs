@@ -18,15 +18,24 @@ pub async fn white_balance_info(image_path: String) -> Result<Option<WhiteBalanc
     .map_err(|e| e.to_string())
 }
 
+/// The eyedropper: the Kelvin and tint that render the sampled colour
+/// neutral under the open recipe's `renderVersion` (how it solves Kelvin).
 #[tauri::command]
 pub async fn white_balance_from_sample(
     image_path: String,
     rgb: [f32; 3],
+    render_version: Option<u64>,
 ) -> Result<Option<WhiteBalanceInfo>, String> {
+    let limits = rawtonic_engine::recipe_versions::RenderVersion::of(
+        &serde_json::json!({ "renderVersion": render_version }),
+    )
+    .white_limits();
     tauri::async_runtime::spawn_blocking(move || {
-        white_balance_for_sample(&image_path, rgb).map(|(temperature, tint)| WhiteBalanceInfo {
-            temperature: temperature.clamp(2000.0, 50_000.0).round(),
-            tint: tint.clamp(-150.0, 150.0).round(),
+        white_balance_for_sample(&image_path, rgb, limits).map(|(temperature, tint)| {
+            WhiteBalanceInfo {
+                temperature: temperature.clamp(2000.0, 50_000.0).round(),
+                tint: tint.clamp(-150.0, 150.0).round(),
+            }
         })
     })
     .await

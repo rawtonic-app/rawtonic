@@ -968,12 +968,19 @@ pub async fn precompute_ai_subject_mask(
     // the photographer's (the masking tools), taken before the models load.
     let mut _ahead = None;
     let mut _asked = None;
-    // `background`: asked for by opening a photo, not by the user: only
-    // with a model that is already installed (no download), and while the
-    // system is not short of memory (as `precompute`).
+    // `background`: asked for by opening a photo or the masking tools, not
+    // by a click: only with a model that is already installed (no
+    // download), and while the system is not short of memory (as
+    // `precompute`).
     if background == Some(true) {
-        if crate::memory_pressure::under_pressure() {
-            log::info!("AI object mask: not encoded ahead, the system is short of memory");
+        // Memory: the warning level stops it even when the masking tools
+        // asked for it, unlike Subject and Sky: the encoding's request of
+        // the photographer (`admit_object_encoding`) does not wait for room.
+        let asked_now = asked_by_now(asked == Some(true), asked_at, task_id.as_deref());
+        if let Some(reason) = not_ahead_for_memory(false, crate::memory_pressure::level_now())
+            .or_else(|| not_ahead_for_energy(asked_now, crate::ai_processing::low_power_mode()))
+        {
+            log::info!("AI object mask: not encoded ahead, {reason}");
             return Ok(());
         }
         if cancelled() {
@@ -998,7 +1005,9 @@ pub async fn precompute_ai_subject_mask(
                 if cancelled() {
                     return Some("the task was cancelled");
                 }
-                ahead_photo_skip(current_photo(&state.source).as_deref(), &path)
+                // Low Power Mode turned on while it waited.
+                not_ahead_for_energy(asked(), crate::ai_processing::low_power_mode())
+                    .or_else(|| ahead_photo_skip(current_photo(&state.source).as_deref(), &path))
             })
             .await;
             match admitted {
@@ -1402,9 +1411,36 @@ async fn auto_mask_attempt(
                         })
             };
             let waited_since = std::time::Instant::now();
-            let admitted = admit_asked(request, &gone, &mut tell).await;
+            // The mask cached meanwhile (the masking tools' run of this
+            // photo answered while this click waited for its turn behind
+            // that run's Sky and object encoding, 3.5 s in AIMF1) ends the
+            // wait: the click answers with it.
+            // The mask found is kept: the cache may let it go before this
+            // answers (memory pressure).
+            let found: std::sync::Mutex<Option<Arc<String>>> = std::sync::Mutex::new(None);
+            let ready = || match cached_mask(ai_state, kind, &key) {
+                Some(mask) => {
+                    *lock_recover(&found) = Some(mask);
+                    true
+                }
+                None => false,
+            };
+            let admitted = admit_asked(request, &|| gone() || ready(), &mut tell).await;
             if told {
                 let _ = app_handle.emit(MEMORY_WAIT_END_EVENT, notice.clone());
+            }
+            let found = found.into_inner().unwrap_or_else(|e| e.into_inner());
+            if admitted.is_err()
+                && !cancelled()
+                && let Some(mask) = found
+            {
+                log::info!(
+                    "AI {} mask: answered from the mask computed meanwhile after waiting {} ms for its turn",
+                    kind.name(),
+                    waited_since.elapsed().as_millis()
+                );
+                settle_after_answer(app_handle, &loaded.path, kind, Some(origin), None);
+                return Ok(Some(mask));
             }
             match admitted {
                 Ok(reservation) => {
@@ -1482,6 +1518,24 @@ async fn auto_mask_attempt(
     // The reduced plan takes longer (36–42 s for 51 MP on a Radeon 680M
     // laptop, WBRK2): the layer says why while it computes (G74/BRK3).
     let mut _slow = reduced.then(|| SlowMode::tell(app_handle, &loaded.path, kind));
+    // The model's first run on this Mac waits for its GPU kernels (20-30 s
+    // on a fresh install when the warm-up has not built them yet, AIMF1):
+    // the layer computing says so. Asked for only; Core ML only.
+    // From the start when the click downloads the model: the files, the
+    // program's compile on its first load (5-9 s) and the first run all
+    // come before the mask (review AIMF1 r2).
+    let first_run_pending = || {
+        origin.is_some()
+            && !ai_state
+                .warm_up_fell_back
+                .load(std::sync::atomic::Ordering::Relaxed)
+            && (crate::ai_processing::core_ml_first_run_pending(app_handle, kind == AutoMask::Sky)
+                || download
+                    && !model_loaded(ai_state, kind)
+                    && crate::ai_processing::core_ml_never_run(app_handle, kind == AutoMask::Sky))
+    };
+    let mut _first_use =
+        first_run_pending().then(|| FirstUse::tell(app_handle, &loaded.path, kind));
     let _stage = crate::memory_broker::Stage::new(format!("AI {} mask run", kind.name()));
     // The photo's warped image is made while a model that is not loaded yet
     // loads (Core ML loads on a worker thread): a first click waits for the
@@ -1525,6 +1579,13 @@ async fn auto_mask_attempt(
     let Some(network) = network else {
         return Ok(None);
     };
+    // Not on ONNX Runtime (no Core ML program here, or it failed): nothing
+    // waits for Core ML's kernels (review AIMF1 r1).
+    if network.on_onnx() {
+        _first_use = None;
+    } else if _first_use.is_none() && first_run_pending() {
+        _first_use = Some(FirstUse::tell(app_handle, &loaded.path, kind));
+    }
     // A model loaded for the reduced plan serves a full grant too: the
     // run is as slow then, and says so (review r1).
     if _slow.is_none() && network.runs_reduced_plan() {
@@ -1738,6 +1799,40 @@ impl SlowMode {
 impl Drop for SlowMode {
     fn drop(&mut self) {
         let _ = self.app.emit(SLOW_MODE_END_EVENT, self.notice.clone());
+    }
+}
+
+/// Told when an AI mask run the photographer asked for is its model's first
+/// run on this Mac (`FirstUse`): it waits for Core ML to build the model's
+/// GPU kernels, and the layer computing says so.
+pub(crate) const FIRST_USE_EVENT: &str = "ai-mask-first-use";
+/// Told when that run ends, however it ends, with the same `MemoryWait`.
+pub(crate) const FIRST_USE_END_EVENT: &str = "ai-mask-first-use-end";
+
+/// A model's first run on this Mac while it lives: `FIRST_USE_EVENT`, then
+/// `FIRST_USE_END_EVENT` when it is dropped.
+struct FirstUse {
+    app: tauri::AppHandle,
+    notice: MemoryWait,
+}
+
+impl FirstUse {
+    fn tell(app: &tauri::AppHandle, path: &str, kind: AutoMask) -> Self {
+        let notice = MemoryWait {
+            path: path.to_string(),
+            kind: kind.name(),
+        };
+        let _ = app.emit(FIRST_USE_EVENT, notice.clone());
+        Self {
+            app: app.clone(),
+            notice,
+        }
+    }
+}
+
+impl Drop for FirstUse {
+    fn drop(&mut self) {
+        let _ = self.app.emit(FIRST_USE_END_EVENT, self.notice.clone());
     }
 }
 
@@ -2285,13 +2380,18 @@ async fn precompute(
         );
         return Ok(AheadMask::Unavailable);
     }
+    // Opening the masking tools while this waited for the decode (pointed
+    // at the "+", then clicked) made it a request of the photographer.
+    let asked = asked_by_now(asked, asked_at, task_id.as_deref());
     // Ahead of a click only with memory to spare: a run holds about 1.6 GB
-    // on Core ML (and loads the model if it is not loaded).
-    if crate::memory_pressure::under_pressure() {
-        log::info!(
-            "AI {} mask: not computed ahead, the system is short of memory",
-            kind.name()
-        );
+    // on Core ML (and loads the model if it is not loaded); asked for by
+    // opening the masking tools, as a click would (`not_ahead_now`).
+    if let Some(reason) = not_ahead_now(
+        asked,
+        crate::memory_pressure::level_now(),
+        crate::ai_processing::low_power_mode(),
+    ) {
+        log::info!("AI {} mask: not computed ahead, {reason}", kind.name());
         return Ok(AheadMask::Dropped);
     }
     // Ahead of a click on a new selection: the current Subject version.
@@ -2332,7 +2432,9 @@ async fn precompute(
                 if crate::ai_ahead::asked_since(asked_at, task_id.as_deref()) {
                     return Some(ASKED_MEANWHILE);
                 }
-                ahead_photo_skip(current_photo(&state.source).as_deref(), &path)
+                // Low Power Mode turned on while it waited.
+                not_ahead_for_energy(false, crate::ai_processing::low_power_mode())
+                    .or_else(|| ahead_photo_skip(current_photo(&state.source).as_deref(), &path))
             },
             stop,
         )
@@ -2344,10 +2446,7 @@ async fn precompute(
             }
             Err(why) => {
                 log::info!("AI {} mask: not computed ahead, {why:?}", kind.name());
-                return Ok(match why {
-                    crate::ai_ahead::NotStarted::TimedOut(_) => AheadMask::Dropped,
-                    crate::ai_ahead::NotStarted::GaveUp(_) => AheadMask::Unavailable,
-                });
+                return Ok(ahead_not_started(why));
             }
         }
     }
@@ -2483,6 +2582,11 @@ pub async fn preload_ai_mask_models(
         log::info!("AI masks: models not loaded ahead, the system is short of memory");
         return Ok(());
     }
+    // Never asked for (see below).
+    if let Some(reason) = not_ahead_for_energy(false, crate::ai_processing::low_power_mode()) {
+        log::info!("AI masks: models not loaded ahead, {reason}");
+        return Ok(());
+    }
     // Before any wait: an unload meanwhile (the Library) stops it. Never
     // asked for: opening the masking tools starts the photo's masks, which
     // load the model themselves.
@@ -2516,6 +2620,12 @@ pub async fn preload_ai_mask_models(
             || {
                 if ai_state.lifecycle.generation() != generation {
                     return Some("the models were unloaded");
+                }
+                // Low Power Mode turned on while it waited.
+                if let Some(reason) =
+                    not_ahead_for_energy(false, crate::ai_processing::low_power_mode())
+                {
+                    return Some(reason);
                 }
                 // The photo's mask made ahead loaded it meanwhile.
                 model_loaded(&ai_state, kind).then_some(LOADED_MEANWHILE)
@@ -2575,18 +2685,24 @@ pub async fn preload_ai_mask_models(
 
 /// Builds Core ML's GPU kernels for Subject, then Sky, once per app and
 /// macOS build, so the first click on Subject no longer waits for them: on
-/// a fresh install Metal compiles them on the model's first run (Subject
-/// 11-14 s, Sky 7 s on an M5 Pro; Lightroom's first Subject took 7.9 s).
-/// Asked for when a photo is ready in Develop for someone who has not
-/// masked yet (for others the photo's masks computed ahead do the same).
-/// Installed models only, not under memory pressure, and only for a model
-/// that has not run here yet (`core_ml_first_run_pending`; always false
-/// away from macOS): two file checks afterwards. The run is on a constant
-/// input on a utility-QoS thread (`at_utility_qos`); the model is dropped
-/// afterwards unless the masking tools were used meanwhile. Cancelling
-/// `task_id` (the Library, memory pressure) stops it before a model's run;
-/// Core ML's run itself cannot be stopped, and a click meanwhile waits for
-/// it (it would build the same kernels).
+/// a fresh install Core ML compiles the program on its first load and
+/// Metal its kernels on the first run (Subject 5-9 s + 14-20 s on a Mac
+/// mini M4 Pro, AIMF1; Lightroom's first Subject took ~2 s). Asked for
+/// once per launch (the Library or Develop, after the start's own shader
+/// compile) and again when a photo is ready in Develop for someone who has
+/// not masked yet; one at a time. Installed models only, not at macOS's
+/// critical memory level or in Low Power Mode, and only for a model that
+/// has not run here yet (`core_ml_first_run_pending`; always false away
+/// from macOS):
+/// two file checks afterwards. Each model starts only while no export runs
+/// and the open photo's decode and frames are quiet (a drag renders them),
+/// then as work made ahead in the memory budget (`ai_ahead::admit`). The
+/// run is on a constant input on a utility-QoS thread (`at_utility_qos`);
+/// the model is dropped afterwards unless the masking tools were used
+/// meanwhile. Cancelling `task_id` (memory pressure, an export's turn; not
+/// the Library) stops it before a model's run; Core ML's run itself cannot
+/// be stopped, and a click meanwhile waits for it (it would build the same
+/// kernels) and its layer says so (`FirstUse`).
 #[tauri::command]
 pub async fn warm_up_ai_mask_models(
     task_id: String,
@@ -2600,101 +2716,250 @@ pub async fn warm_up_ai_mask_models(
         return Ok(());
     }
     let guard = AiTaskGuard::new(&ai_state.tasks, task_id);
+    // One at a time: asked at launch and again on a Develop visit. A second
+    // request waits for the first, then builds only what it left (a first
+    // one stopped for memory, AIMF1), as the checks below decide.
+    let _one = WARM_UP_ONE_AT_A_TIME.lock().await;
+    // Memory: the budget's admission below (room for the model's measured
+    // peak, as other work made ahead); macOS's warning level alone does not
+    // stop it. A busy Mac sits there for long stretches with 12-17 GB
+    // available (AIMF1: the warm-up lost, the first click 17 s), and a
+    // pressure event still cancels it (`ai_lifecycle`).
     let stop = || {
         if guard.token.is_cancelled() {
             Some("cancelled")
-        } else if crate::memory_pressure::under_pressure() {
+        } else if crate::memory_pressure::level_now()
+            == Some(crate::memory_pressure::Level::Critical)
+        {
             Some("the system is short of memory")
         } else {
-            None
+            not_ahead_for_energy(false, crate::ai_processing::low_power_mode())
         }
     };
-    // Asked on the first Develop visit, which a cold start's display
-    // variant compile may still hold.
+    // Asked at launch, which a cold start's display variant compile may
+    // still hold.
     tauri::async_runtime::spawn_blocking(crate::gpu_processing::after_first_display_variant)
         .await
         .map_err(|e| e.to_string())?;
     // Once for both models: masking use during Subject's warm-up keeps Sky
     // too.
     let uses = ai_state.lifecycle.uses();
+    let exporting = || {
+        app_handle
+            .state::<crate::state::export::ExportState>()
+            .running()
+    };
     for kind in [AutoMask::Subject, AutoMask::Sky] {
-        if !crate::ai_processing::core_ml_first_run_pending(&app_handle, kind == AutoMask::Sky) {
-            continue;
-        }
-        // As the masks made ahead (`ai_ahead`): after the decodes, with
-        // memory for the model and its run.
-        let job = match kind {
-            AutoMask::Subject => crate::ai_ahead::AheadJob::Subject,
-            AutoMask::Sky => crate::ai_ahead::AheadJob::Sky,
-        };
-        if kind == AutoMask::Subject {
-            crate::ai_processing::settle_superseded_subject(&app_handle, &ai_state);
-        }
-        let need = crate::ai_ahead::estimated_peak(
-            job,
-            rawtonic_onnx::models_run_on_cpu_only(),
-            model_loaded(&ai_state, kind),
-        );
-        let _ahead = match crate::ai_ahead::admit(&app_handle, job, || false, need, &stop).await {
-            Ok(run) => run,
-            Err(why) => {
-                log::info!(
-                    "AI {} mask: GPU kernels not built ahead, {why:?}",
-                    kind.name()
-                );
-                return Ok(());
-            }
-        };
-        let _running = ai_state.lifecycle.run();
-        let outcome = warm_up_model(
-            async {
-                network(&ai_state, &app_handle, kind, false)
-                    .await
-                    .map_err(String::from)
-            },
-            stop,
-            async |network: Network| {
-                tauri::async_runtime::spawn_blocking(move || {
-                    crate::ai_processing::at_utility_qos(|| network.warm_up())
-                })
-                .await
-                .map_err(|e| e.to_string())?
-                .map_err(|e| e.to_string())
-            },
-            |network: &Network| {
-                let mut ai = lock_recover(&ai_state.models);
-                crate::ai_lifecycle::release_after_warm_up(
-                    &ai_state.lifecycle,
-                    &mut ai,
-                    uses,
-                    |ai| release_network(ai, network),
-                );
-            },
-        )
-        .await?;
         let name = kind.name();
-        match outcome {
-            WarmUp::Built { load_ms, run_ms } => log::info!(
-                "AI {name} mask: GPU kernels built ahead (load {load_ms} ms, run {run_ms} ms)"
-            ),
-            WarmUp::Stopped(reason) => {
-                log::info!("AI {name} mask: GPU kernels not built ahead, {reason}");
+        let mut attempt = 0;
+        // Again from the wait when an export or a frame started during the
+        // load (a cold load takes 4-10 s): the run cannot be paused.
+        loop {
+            attempt += 1;
+            if !crate::ai_processing::core_ml_first_run_pending(&app_handle, kind == AutoMask::Sky)
+            {
+                break;
+            }
+            // As the masks made ahead (`ai_ahead`): after the decodes, with
+            // memory for the model and its run.
+            let job = match kind {
+                AutoMask::Subject => crate::ai_ahead::AheadJob::Subject,
+                AutoMask::Sky => crate::ai_ahead::AheadJob::Sky,
+            };
+            // Lowest priority: not beside an export or the open photo's
+            // decode and frames (a drag renders them).
+            if let Err(why) = wait_until_quiet(
+                exporting,
+                crate::memory_broker::visible_busy,
+                &stop,
+                WARM_UP_QUIET_POLL,
+            )
+            .await
+            {
+                log::info!("AI {name} mask: GPU kernels not built ahead, {why}");
                 return Ok(());
             }
-            WarmUp::Failed(e) => log::warn!("AI {name} mask: building ahead failed: {e}"),
-            WarmUp::NotInstalled => {}
-            // Core ML failed and ONNX Runtime was loaded instead: no first
-            // run is recorded, so nothing more is loaded for a warm-up
-            // until the app starts again.
-            WarmUp::NotRun => {
-                ai_state
-                    .warm_up_fell_back
-                    .store(true, std::sync::atomic::Ordering::Relaxed);
-                return Ok(());
+            if kind == AutoMask::Subject {
+                crate::ai_processing::settle_superseded_subject(&app_handle, &ai_state);
             }
+            let need = crate::ai_ahead::estimated_peak(
+                job,
+                rawtonic_onnx::models_run_on_cpu_only(),
+                model_loaded(&ai_state, kind),
+            );
+            let _ahead = match crate::ai_ahead::admit(&app_handle, job, || false, need, &stop).await
+            {
+                Ok(run) => run,
+                Err(why) => {
+                    log::info!("AI {name} mask: GPU kernels not built ahead, {why:?}");
+                    return Ok(());
+                }
+            };
+            let _running = ai_state.lifecycle.run();
+            let outcome = warm_up_model(
+                async {
+                    network(&ai_state, &app_handle, kind, false)
+                        .await
+                        .map_err(String::from)
+                },
+                &stop,
+                // Right before the run, which cannot be paused.
+                || stop().or_else(|| busy_now(exporting, crate::memory_broker::visible_busy)),
+                async |network: Network| {
+                    tauri::async_runtime::spawn_blocking(move || {
+                        crate::ai_processing::at_utility_qos(|| network.warm_up())
+                    })
+                    .await
+                    .map_err(|e| e.to_string())?
+                    .map_err(|e| e.to_string())
+                },
+                |network: &Network| {
+                    let mut ai = lock_recover(&ai_state.models);
+                    crate::ai_lifecycle::release_after_warm_up(
+                        &ai_state.lifecycle,
+                        &mut ai,
+                        uses,
+                        |ai| release_network(ai, network),
+                    );
+                },
+            )
+            .await?;
+            match outcome {
+                WarmUp::Built { load_ms, run_ms } => log::info!(
+                    "AI {name} mask: GPU kernels built ahead (load {load_ms} ms, run {run_ms} ms)"
+                ),
+                WarmUp::Stopped(reason) if reason == WARM_UP_BUSY && attempt < WARM_UP_ATTEMPTS => {
+                    log::info!(
+                        "AI {name} mask: GPU kernels not built yet, {reason}; waiting again"
+                    );
+                    continue;
+                }
+                WarmUp::Stopped(reason) => {
+                    log::info!("AI {name} mask: GPU kernels not built ahead, {reason}");
+                    return Ok(());
+                }
+                WarmUp::Failed(e) => log::warn!("AI {name} mask: building ahead failed: {e}"),
+                WarmUp::NotInstalled => {}
+                // Core ML failed and ONNX Runtime was loaded instead: no
+                // first run is recorded, so nothing more is loaded for a
+                // warm-up until the app starts again.
+                WarmUp::NotRun => {
+                    ai_state
+                        .warm_up_fell_back
+                        .store(true, std::sync::atomic::Ordering::Relaxed);
+                    return Ok(());
+                }
+            }
+            break;
         }
     }
     Ok(())
+}
+
+/// Why AI work ahead of a click does not start now for want of memory
+/// (`level`: `memory_pressure::level_now`): at the critical level never;
+/// at the warning level only what the photographer asked for (`asked`:
+/// opening the masking tools), which then reserves its peak as a click does
+/// (`Origin::Tools`, G74/BRK2). A click is not held back at the warning
+/// level, and a busy Mac sits there for long stretches with GBs available:
+/// opening the Layers tab computed nothing ahead at 8 GB available, and
+/// the Subject click 3 s later took 6.6 s instead of 0.3 s (AIMF2; the
+/// warm-up's own rule, AIMF1).
+fn not_ahead_for_memory(
+    asked: bool,
+    level: Option<crate::memory_pressure::Level>,
+) -> Option<&'static str> {
+    match level {
+        Some(crate::memory_pressure::Level::Critical) => Some("the system is short of memory"),
+        Some(crate::memory_pressure::Level::Warn) if !asked => {
+            Some("the system is short of memory")
+        }
+        _ => None,
+    }
+}
+
+/// Why AI work ahead of a click does not start now: for want of memory,
+/// then for the energy it would spend (`not_ahead_for_memory`,
+/// `not_ahead_for_energy`).
+fn not_ahead_now(
+    asked: bool,
+    level: Option<crate::memory_pressure::Level>,
+    low_power: bool,
+) -> Option<&'static str> {
+    not_ahead_for_memory(asked, level).or_else(|| not_ahead_for_energy(asked, low_power))
+}
+
+/// Whether work made ahead is a request of the photographer by now:
+/// `asked` when it was asked for, or the masking tools were opened since
+/// it arrived (`ai_ahead::asked_since` from `asked_at`, or `task_id`
+/// itself: the "+" pointed at, then clicked while it waited for the
+/// photo's decode).
+fn asked_by_now(asked: bool, asked_at: u64, task_id: Option<&str>) -> bool {
+    asked || crate::ai_ahead::asked_since(asked_at, task_id)
+}
+
+/// Why AI work ahead of a click does not start now for the energy it
+/// would spend: in macOS's Low Power Mode (`low_power`) only what the
+/// photographer asked for (`asked`: opening the masking tools) is computed
+/// ahead; pointing at them, stepping to the next photo after masking, a
+/// Develop visit's models loaded ahead and the kernels' warm-up wait for a
+/// click (AIMF1, AIMF2).
+fn not_ahead_for_energy(asked: bool, low_power: bool) -> Option<&'static str> {
+    (low_power && !asked).then_some(LOW_POWER_MODE)
+}
+
+/// `not_ahead_for_energy`'s reason.
+const LOW_POWER_MODE: &str = "Low Power Mode is on";
+
+/// What a mask made ahead that was not started comes to: held too long for
+/// the decodes or memory, or stopped by Low Power Mode while it waited,
+/// `Dropped` (opening the masking tools asks for it again, AIMF2 review
+/// r2); otherwise (the photo changed, the task was cancelled)
+/// `Unavailable`.
+fn ahead_not_started(why: crate::ai_ahead::NotStarted) -> AheadMask {
+    match why {
+        crate::ai_ahead::NotStarted::TimedOut(_)
+        | crate::ai_ahead::NotStarted::GaveUp(LOW_POWER_MODE) => AheadMask::Dropped,
+        crate::ai_ahead::NotStarted::GaveUp(_) => AheadMask::Unavailable,
+    }
+}
+
+/// How often a warm-up waiting for an export or the open photo's frames to
+/// end looks again.
+const WARM_UP_QUIET_POLL: std::time::Duration = std::time::Duration::from_millis(500);
+
+/// Why a warm-up's run did not start right after its load.
+const WARM_UP_BUSY: &str = "an export or a frame of the open photo started during the load";
+/// Loads of one model a warm-up tries before it gives up for this request.
+const WARM_UP_ATTEMPTS: u32 = 3;
+
+/// `WARM_UP_BUSY` while an export runs or the open photo's decode or frames
+/// are under way.
+fn busy_now(exporting: impl Fn() -> bool, frames: impl Fn() -> bool) -> Option<&'static str> {
+    (exporting() || frames()).then_some(WARM_UP_BUSY)
+}
+
+/// Held by the warm-up that runs (`warm_up_ai_mask_models`).
+static WARM_UP_ONE_AT_A_TIME: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// Waits, looking every `poll`, until neither `exporting` nor `frames` (the
+/// open photo's decode or frames, a drag's included) holds: `Err` with the
+/// reason as soon as `stop` gives one.
+async fn wait_until_quiet(
+    exporting: impl Fn() -> bool,
+    frames: impl Fn() -> bool,
+    stop: impl Fn() -> Option<&'static str>,
+    poll: std::time::Duration,
+) -> Result<(), &'static str> {
+    loop {
+        if let Some(why) = stop() {
+            return Err(why);
+        }
+        if !exporting() && !frames() {
+            return Ok(());
+        }
+        tokio::time::sleep(poll).await;
+    }
 }
 
 /// What `warm_up_model` did with one model.
@@ -2714,12 +2979,13 @@ enum WarmUp {
 }
 
 /// One model's warm-up: `load`, then its `run` unless `stop` gives a
-/// reason before the load or after it (a load takes seconds on a fresh
-/// install). Whatever happens once the model is loaded, `release` gets it
-/// afterwards.
+/// reason before the load or `before_run` after it (a load takes seconds
+/// on a fresh install, and the run cannot be paused). Whatever happens once
+/// the model is loaded, `release` gets it afterwards.
 async fn warm_up_model<M>(
     load: impl Future<Output = Result<Option<M>, String>>,
     stop: impl Fn() -> Option<&'static str>,
+    before_run: impl Fn() -> Option<&'static str>,
     run: impl AsyncFnOnce(M) -> Result<bool, String>,
     release: impl FnOnce(&M),
 ) -> Result<WarmUp, String>
@@ -2734,7 +3000,7 @@ where
         return Ok(WarmUp::NotInstalled);
     };
     let load_ms = start.elapsed().as_millis();
-    let outcome = match stop() {
+    let outcome = match before_run() {
         Some(reason) => WarmUp::Stopped(reason),
         None => match run(model.clone()).await {
             Ok(true) => WarmUp::Built {
@@ -3358,12 +3624,14 @@ mod tests {
         let asked = Cell::new(0);
         let ran = Cell::new(false);
         let released = RefCell::new(Vec::new());
+        let stop = || {
+            asked.set(asked.get() + 1);
+            stops.get(asked.get() - 1).copied().flatten()
+        };
         let outcome = warm_up_model(
             async { Ok(installed.then_some(7u32)) },
-            || {
-                asked.set(asked.get() + 1);
-                stops.get(asked.get() - 1).copied().flatten()
-            },
+            &stop,
+            &stop,
             async |_model: u32| {
                 ran.set(true);
                 run
@@ -3373,6 +3641,171 @@ mod tests {
         .await
         .unwrap();
         (outcome, ran.get(), released.into_inner())
+    }
+
+    /// A warm-up waits while an export runs or the open photo's frames
+    /// render, then starts; a stop reason meanwhile ends the wait (AIMF1).
+    #[tokio::test]
+    async fn a_warm_up_waits_for_exports_and_frames_and_stops_when_told() {
+        let polls = Cell::new(0);
+        let tick = || {
+            polls.set(polls.get() + 1);
+            polls.get()
+        };
+        // Export for two looks, frames for one more, then quiet.
+        let busy = Cell::new(0);
+        let result = wait_until_quiet(
+            || {
+                busy.set(tick());
+                busy.get() <= 2
+            },
+            || busy.get() == 3,
+            || None,
+            std::time::Duration::from_millis(1),
+        )
+        .await;
+        assert_eq!(result, Ok(()));
+        assert_eq!(polls.get(), 4);
+        // Quiet at once: no wait.
+        assert_eq!(
+            wait_until_quiet(
+                || false,
+                || false,
+                || None,
+                std::time::Duration::from_secs(60)
+            )
+            .await,
+            Ok(())
+        );
+        // Stopped while an export runs (Low Power Mode turned on, memory).
+        let looks = Cell::new(0);
+        let result = wait_until_quiet(
+            || true,
+            || false,
+            || {
+                looks.set(looks.get() + 1);
+                (looks.get() > 2).then_some("Low Power Mode is on")
+            },
+            std::time::Duration::from_millis(1),
+        )
+        .await;
+        assert_eq!(result, Err("Low Power Mode is on"));
+    }
+
+    /// An export or a frame that started during the load holds the run
+    /// back (it cannot be paused once it started): the model is released
+    /// and the warm-up waits again.
+    #[tokio::test]
+    async fn a_warm_up_does_not_run_beside_an_export_or_frames_that_started_during_the_load() {
+        assert_eq!(busy_now(|| true, || false), Some(WARM_UP_BUSY));
+        assert_eq!(busy_now(|| false, || true), Some(WARM_UP_BUSY));
+        assert_eq!(busy_now(|| false, || false), None);
+        let ran = Cell::new(false);
+        let released = RefCell::new(Vec::new());
+        let outcome = warm_up_model(
+            async { Ok(Some(7u32)) },
+            || None,
+            || busy_now(|| true, || false),
+            async |_model: u32| {
+                ran.set(true);
+                Ok(true)
+            },
+            |model: &u32| released.borrow_mut().push(*model),
+        )
+        .await
+        .unwrap();
+        assert_eq!(outcome, WarmUp::Stopped(WARM_UP_BUSY));
+        assert!(!ran.get());
+        assert_eq!(released.into_inner(), [7]);
+    }
+
+    /// In Low Power Mode only what the photographer asked for (opening the
+    /// masking tools) is computed ahead; pointing at them, stepping on after
+    /// masking, the models loaded on entering Develop and the warm-up wait
+    /// for a click. Outside it nothing changes (AIMF2).
+    #[test]
+    fn low_power_mode_keeps_only_asked_work_ahead() {
+        assert_eq!(
+            not_ahead_for_energy(false, true),
+            Some("Low Power Mode is on")
+        );
+        assert_eq!(not_ahead_for_energy(true, true), None);
+        assert_eq!(not_ahead_for_energy(false, false), None);
+        assert_eq!(not_ahead_for_energy(true, false), None);
+    }
+
+    /// Pointed at the "+" (made ahead), then clicked while the run waited
+    /// for the photo's decode: the click's request counts at the gate, so
+    /// Low Power Mode and the warning memory level no longer drop it
+    /// (AIMF2 review r1).
+    #[test]
+    fn a_request_asked_for_while_it_waited_passes_the_gate() {
+        use crate::memory_pressure::Level;
+        let task = "subject-precompute-aimf2-hover";
+        let arrived = crate::ai_ahead::asked_count();
+        assert_eq!(
+            not_ahead_now(false, Some(Level::Warn), true),
+            Some("the system is short of memory")
+        );
+        assert_eq!(
+            not_ahead_now(false, None, true),
+            Some("Low Power Mode is on")
+        );
+        crate::ai_ahead::ask_now(Some(task.into()));
+        let asked = asked_by_now(false, arrived, Some(task));
+        assert!(asked);
+        assert_eq!(not_ahead_now(asked, Some(Level::Warn), true), None);
+        assert_eq!(
+            not_ahead_now(asked, Some(Level::Critical), false),
+            Some("the system is short of memory")
+        );
+    }
+
+    /// A mask made ahead that Low Power Mode stopped while it waited is
+    /// dropped, so opening the masking tools on the same photo asks for it
+    /// again; one whose photo changed is not (AIMF2 review r2).
+    #[test]
+    fn low_power_mode_while_waiting_drops_the_mask_for_a_later_request() {
+        use crate::ai_ahead::NotStarted;
+        assert_eq!(
+            ahead_not_started(NotStarted::GaveUp(LOW_POWER_MODE)),
+            AheadMask::Dropped
+        );
+        assert_eq!(
+            ahead_not_started(NotStarted::GaveUp("the photo has changed")),
+            AheadMask::Unavailable
+        );
+        assert_eq!(
+            ahead_not_started(NotStarted::TimedOut(
+                rawtonic_runtime::memory_budget::Wait::Visible
+            )),
+            AheadMask::Dropped
+        );
+    }
+
+    /// Opening the masking tools computes the photo's masks ahead at macOS's
+    /// warning level, as a click would; only the critical level stops it.
+    /// Work nobody asked for still waits at the warning level (AIMF2).
+    #[test]
+    fn the_masking_tools_compute_ahead_at_the_warning_memory_level() {
+        use crate::memory_pressure::Level;
+        let short = Some("the system is short of memory");
+        assert_eq!(not_ahead_for_memory(true, None), None);
+        assert_eq!(not_ahead_for_memory(true, Some(Level::Warn)), None);
+        assert_eq!(not_ahead_for_memory(true, Some(Level::Critical)), short);
+        assert_eq!(not_ahead_for_memory(false, None), None);
+        assert_eq!(not_ahead_for_memory(false, Some(Level::Warn)), short);
+        assert_eq!(not_ahead_for_memory(false, Some(Level::Critical)), short);
+    }
+
+    /// The launch's warm-up and a Develop visit's do not run side by side:
+    /// the second waits for the first.
+    #[tokio::test]
+    async fn one_warm_up_runs_at_a_time() {
+        let first = WARM_UP_ONE_AT_A_TIME.lock().await;
+        assert!(WARM_UP_ONE_AT_A_TIME.try_lock().is_err());
+        drop(first);
+        assert!(WARM_UP_ONE_AT_A_TIME.try_lock().is_ok());
     }
 
     #[tokio::test]

@@ -215,6 +215,16 @@ impl RenderVersion {
     pub fn base_colour(self) -> bool {
         self.0 >= crate::base_colour::BASE_COLOUR_RENDER_VERSION
     }
+
+    /// How a white balance set in Kelvin is solved: with the limits of
+    /// `WhiteLimits::DngSdk` from `camera_profile::LIMITED_WHITE_RENDER_VERSION`.
+    pub fn white_limits(self) -> crate::color_calibration::WhiteLimits {
+        if self.0 >= crate::camera_profile::LIMITED_WHITE_RENDER_VERSION {
+            crate::color_calibration::WhiteLimits::DngSdk
+        } else {
+            crate::color_calibration::WhiteLimits::Unlimited
+        }
+    }
 }
 
 /// The tone-slider response from which raised Shadows keep their local

@@ -236,7 +236,10 @@ impl StoredColour {
     }
 
     /// The colour at the As Shot balance (`wb` None) or at `wb`.
-    pub fn colour(&self, wb: Option<[f32; 4]>) -> Option<crate::raw_processing::ImageColor> {
+    pub fn colour(
+        &self,
+        wb: Option<crate::raw_processing::BalanceOverride>,
+    ) -> Option<crate::raw_processing::ImageColor> {
         let calibrations = self.calibrations();
         let mut colour = match wb {
             None => crate::raw_processing::ImageColor {
@@ -561,7 +564,14 @@ mod tests {
         assert_eq!(restored.wb[..3], colour.wb[..3]);
         assert!(restored.wb[3].is_nan());
         // Another balance: the matrices are selected and adapted for it.
-        assert!(stored.colour(Some([1.4, 1.0, 2.3, 0.0])).is_some());
+        assert!(
+            stored
+                .colour(Some(crate::raw_processing::BalanceOverride {
+                    wb: [1.4, 1.0, 2.3, 0.0],
+                    limits: crate::color_calibration::WhiteLimits::Unlimited,
+                }))
+                .is_some()
+        );
         // Old headers without facts, or with fewer fields, still parse.
         assert_eq!(
             serde_json::from_str::<SourceFacts>(r#"{"version":1}"#).unwrap(),

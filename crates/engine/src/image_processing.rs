@@ -5985,7 +5985,7 @@ fn get_global_adjustments_resolved(
             [0.0; 4]
         },
         white_balance: if color.white_balance_visible {
-            kelvin_white_balance(color.white_balance)
+            kelvin_white_balance(color.white_balance, versions.render.white_limits())
         } else {
             [0.0; 4]
         },
@@ -6289,13 +6289,27 @@ fn pack_color_range(range: &rawtonic_recipe::color::ColorRange) -> [[f32; 4]; 4]
 /// (custom, Auto or a preset); `None` keeps the camera's (As Shot).
 pub fn recipe_white_balance(adjustments: &serde_json::Value) -> Option<(f64, f64)> {
     let color = rawtonic_recipe::color::resolve(StoredRef::new(adjustments));
-    let [on, temperature, tint, _] = kelvin_white_balance(color.white_balance);
+    let [on, temperature, tint, _] = kelvin_white_balance(
+        color.white_balance,
+        crate::color_calibration::WhiteLimits::Unlimited,
+    );
     (on > 0.0).then_some((temperature as f64, tint as f64))
 }
 
-fn kelvin_white_balance(preset: Option<rawtonic_recipe::color::WhiteBalanceSetting>) -> [f32; 4] {
+/// `GlobalAdjustments::white_balance`: on, temperature, tint and how the
+/// balance is solved (`camera_profile::white_limits_of`), read by
+/// `camera_profile::apply` and cleared there.
+fn kelvin_white_balance(
+    preset: Option<rawtonic_recipe::color::WhiteBalanceSetting>,
+    limits: crate::color_calibration::WhiteLimits,
+) -> [f32; 4] {
     preset.map_or([0.0; 4], |wb| {
-        [1.0, wb.temperature.get() as f32, wb.tint.get() as f32, 0.0]
+        [
+            1.0,
+            wb.temperature.get() as f32,
+            wb.tint.get() as f32,
+            crate::camera_profile::white_limits_flag(limits),
+        ]
     })
 }
 
@@ -6531,8 +6545,13 @@ pub const RENDER_VERSION_KEY: &str = "renderVersion";
 /// 22 (2026-11-28) gives the neutral RAW look Rawtonic's base colour table
 /// (`base_colour::BASE_COLOUR_RENDER_VERSION`); other photos, RAWs with a
 /// camera profile or their file's own look develop as 21.
+/// 23 (2026-11-29) solves a white balance set in Kelvin with the limits of
+/// `WhiteLimits::DngSdk` (`camera_profile::LIMITED_WHITE_RENDER_VERSION`):
+/// very warm settings with a magenta Tint (2000 K above about +10) follow
+/// the sliders smoothly instead of turning green, black or blown, or
+/// dropping the balance; other settings and photos develop as 22.
 /// Recipes without the key keep version 1.
-pub const RENDER_VERSION: u64 = 22;
+pub const RENDER_VERSION: u64 = 23;
 
 /// The render version from which the geometry warp places each pixel
 /// directly and computes the lens model, the manual distortion and the
