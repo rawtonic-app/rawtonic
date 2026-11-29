@@ -216,7 +216,7 @@ it('a Shift-click after collapsing a stack ranges from its shown top', async () 
   setStacks(null, []);
 });
 
-it('a Shift-click keeps the range anchor, so a later Shift-click moves the same range', () => {
+it.each(['grid', 'filmstrip'])('a Shift-click in the %s keeps the anchor for the next range', (surface) => {
   useLibraryStore.setState({
     imageList: ['a', 'b', 'c', 'd', 'e'].map((name) => ({
       path: `/job/${name}.ARW`,
@@ -242,10 +242,24 @@ it('a Shift-click keeps the range anchor, so a later Shift-click moves the same 
     imageFlags: {},
     catalogMatches: null
   });
-  const { result } = renderHook(() => useLibraryActions());
+  const opened = { path: '/job/a.ARW' } as never;
+  useEditorStore.setState({ selectedImage: surface === 'filmstrip' ? opened : null });
+  const showPhoto = vi.fn();
+  const { result } = renderHook(() => useLibraryActions(showPhoto));
+  const select =
+    surface === 'filmstrip' ? result.current.handleImageClick : result.current.handleLibraryImageSingleClick;
   const shift = { shiftKey: true, ctrlKey: false, metaKey: false } as never;
-  result.current.handleLibraryImageSingleClick('/job/d.ARW', shift);
+  select('/job/d.ARW', shift);
   expect(useLibraryStore.getState().selectionAnchorPath).toBe('/job/a.ARW');
-  result.current.handleLibraryImageSingleClick('/job/b.ARW', shift);
+  select('/job/b.ARW', shift);
   expect(useLibraryStore.getState().multiSelectedPaths).toEqual(['/job/a.ARW', '/job/b.ARW']);
+  expect(useLibraryStore.getState().libraryActivePath).toBe('/job/b.ARW');
+  const toggle = { shiftKey: false, ctrlKey: false, metaKey: true } as never;
+  select('/job/d.ARW', toggle);
+  expect(useLibraryStore.getState().multiSelectedPaths).toEqual(['/job/a.ARW', '/job/b.ARW', '/job/d.ARW']);
+  select('/job/d.ARW', toggle);
+  expect(useLibraryStore.getState().multiSelectedPaths).toEqual(['/job/a.ARW', '/job/b.ARW']);
+  expect(showPhoto).not.toHaveBeenCalled();
+  if (surface === 'filmstrip') expect(useEditorStore.getState().selectedImage).toBe(opened);
+  useEditorStore.setState({ selectedImage: null });
 });

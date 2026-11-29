@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useId, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { saveSettings, useSettingsStore } from '../../store/useSettingsStore';
 
@@ -19,7 +19,7 @@ export interface ImportMetadataPreset extends ImportMetadata {
   id: string;
   name: string;
 }
-const empty = (): ImportMetadata => ({
+export const emptyImportMetadata = (): ImportMetadata => ({
   creator: '',
   copyright: '',
   description: '',
@@ -44,7 +44,8 @@ export default function IngestMetadata({
   onChange,
   adding = false,
   collapsible = false,
-  onSavingChange
+  onSavingChange,
+  children
 }: {
   adding?: boolean;
   /** A collapsible section of the import dialog's settings column. */
@@ -52,6 +53,7 @@ export default function IngestMetadata({
   value: ImportMetadata | null;
   onChange: (value: ImportMetadata | null) => void;
   onSavingChange?: (saving: boolean) => void;
+  children?: ReactNode;
 }) {
   const { t } = useTranslation();
   const prefix = useId();
@@ -71,14 +73,14 @@ export default function IngestMetadata({
   useEffect(() => {
     if (!value) setSelected('');
   }, [value]);
-  const change = (patch: Partial<ImportMetadata>) => onChange({ ...(value ?? empty()), ...patch });
+  const change = (patch: Partial<ImportMetadata>) => onChange({ ...(value ?? emptyImportMetadata()), ...patch });
   const select = (id: string) => {
     setSelected(id);
     setError(null);
     const preset = presets.find((p) => p.id === id);
     setName(preset?.name ?? '');
     setKeywords(preset?.keywords.join(', ') ?? '');
-    onChange(id === '' ? null : preset ? structuredClone(preset) : empty());
+    onChange(id === '' ? null : preset ? structuredClone(preset) : emptyImportMetadata());
   };
   const persist = async (next: ImportMetadataPreset[], onSaved: () => void) => {
     setSaving(true);
@@ -154,6 +156,7 @@ export default function IngestMetadata({
       ) : (
         <h3 id={`${prefix}-title`}>{t('session.ingest.metadata.title')}</h3>
       )}
+      {children}
       <label className="session-field">
         <span>{t('session.ingest.metadata.preset')}</span>
         <select value={selected} onChange={(e) => select(e.target.value)} disabled={saving}>

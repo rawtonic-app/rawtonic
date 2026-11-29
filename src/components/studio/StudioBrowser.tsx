@@ -263,6 +263,7 @@ export default function StudioBrowser({
   files,
   film = false,
   currentPath,
+  revealPath = currentPath,
   onSelect,
   onOpen,
   onRate,
@@ -286,6 +287,7 @@ export default function StudioBrowser({
    * one starts at the top; photos added or removed keep the place. */
   listing?: string;
   currentPath?: string;
+  revealPath?: string;
   onSelect(path: string, event: MouseEvent): void;
   onOpen(path: string): void;
   onRate(rating: number, paths: string[]): void;
@@ -477,14 +479,14 @@ export default function StudioBrowser({
     requestThumbnails(files.slice(range.start, range.end).map((f) => f.path));
   }, [files, range.start, range.end, requestThumbnails]);
   useEffect(() => {
-    if (!horizontal || !currentPath || !ref.current) return;
-    const index = files.findIndex((f) => f.path === currentPath);
+    if (!horizontal || !revealPath || !ref.current) return;
+    const index = files.findIndex((f) => f.path === revealPath);
     if (index < 0) return;
     const el = ref.current;
     const x = index * extent;
     if (x < el.scrollLeft || x + extent > el.scrollLeft + el.clientWidth)
       el.scrollLeft = Math.max(0, x - (el.clientWidth - extent) / 2);
-  }, [currentPath, horizontal, files, extent, box.width]);
+  }, [revealPath, horizontal, files, extent, box.width]);
   useEffect(() => {
     if (!ref.current || film) return;
     ref.current.scrollTop = 0;
@@ -510,7 +512,7 @@ export default function StudioBrowser({
   useEffect(() => {
     const el = ref.current;
     // The docked grid reveals only once measured (and put back in place).
-    if (horizontal || !currentPath || !el || (isDock && !measured)) return;
+    if (horizontal || !revealPath || !el || (isDock && !measured)) return;
     // Hidden (full screen): nothing can be revealed; do it when it shows again.
     if (isDock && el.clientWidth === 0) {
       revealPending.current = true;
@@ -522,14 +524,14 @@ export default function StudioBrowser({
     }
     revealPending.current = false;
     const { files, extent, columns } = reveal.current;
-    const index = files.findIndex((f) => f.path === currentPath);
+    const index = files.findIndex((f) => f.path === revealPath);
     if (index < 0) return;
     const top = Math.floor(index / columns) * extent;
     if (top < el.scrollTop) el.scrollTop = top;
     else if (top + extent > el.scrollTop + el.clientHeight) el.scrollTop = Math.max(0, top + extent - el.clientHeight);
     else return;
     setOffset(el.scrollTop);
-  }, [currentPath, horizontal, isDock, measured, shown]);
+  }, [revealPath, horizontal, isDock, measured, shown]);
   return (
     <PerfProfiler id={film ? 'filmstrip' : 'grid'}>
       <div

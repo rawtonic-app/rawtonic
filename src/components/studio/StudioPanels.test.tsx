@@ -1,9 +1,11 @@
 import '../../i18n';
 import { invoke } from '@tauri-apps/api/core';
 import { useLibraryStore } from '../../store/useLibraryStore';
-import { registerAppCommands } from '../../utils/appCommands';
+import { registerAppCommands, runAppCommand } from '../../utils/appCommands';
+import { useKeyboardShortcuts } from '../../hooks/useKeyboardShortcuts';
+import { StudioKeywords } from './StudioMetadata';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, renderHook, screen } from '@testing-library/react';
 import StudioWorkspace, { toolsMaxWidth } from './StudioWorkspace';
 import { useEditorStore } from '../../store/useEditorStore';
 import { useUIStore } from '../../store/useUIStore';
@@ -19,13 +21,15 @@ vi.mock('@tauri-apps/api/core', () => ({
   convertFileSrc: (path: string) => path
 }));
 vi.mock('../panel/Editor', () => ({ default: () => null }));
-vi.mock('./StudioDevelop', () => ({
+vi.mock('./StudioDevelop', async (original) => ({
   default: () => null,
-  ToolGroup: () => null
+  ToolGroup: (await original<typeof import('./StudioDevelop')>()).ToolGroup
 }));
 vi.mock('./StudioNavigation', () => ({
   default: ({ develop }: { develop?: boolean }) => (
-    <div data-testid="navigation" data-develop={String(Boolean(develop))} />
+    <div className="studio-navigation" data-testid="navigation" data-develop={String(Boolean(develop))}>
+      {!develop && <StudioKeywords />}
+    </div>
   )
 }));
 
@@ -88,6 +92,49 @@ const workspace = (files: ImageFile[] = []) =>
     />,
     { wrapper: ContextMenuProvider }
   );
+
+it.each(['macos', 'windows', 'linux'] as const)('reveals and focuses Library keywords on %s', (platform) => {
+  useSettingsStore.setState({ osPlatform: platform });
+  useUIStore.setState({ activeView: 'library' });
+  const paths = ['/qa/one.dng', '/qa/two.dng'];
+  const files = paths.map((path) => ({ path }) as ImageFile);
+  useLibraryStore.setState({ multiSelectedPaths: paths });
+  renderHook(() =>
+    useKeyboardShortcuts({
+      sortedImageList: [],
+      handleBackToLibrary: noop,
+      handleDeleteSelected: noop,
+      handleImageSelect: noop,
+      handlePasteFiles: noop,
+      handleZoomChange: noop
+    })
+  );
+  workspace(files);
+  const scroll = vi.fn();
+  const originalScroll = HTMLElement.prototype.scrollIntoView;
+  HTMLElement.prototype.scrollIntoView = scroll;
+  try {
+    act(() => useUIStore.getState().togglePanels('left'));
+    expect(screen.queryByLabelText('Add keywords')).toBeNull();
+    fireEvent.keyDown(window, { key: 'k', code: 'KeyK', metaKey: platform === 'macos', ctrlKey: platform !== 'macos' });
+    const input = screen.getByPlaceholderText('Add to 2 photos');
+    const group = input.closest('details')!;
+    expect(group.open).toBe(true);
+    expect(document.activeElement).toBe(input);
+    expect(scroll).toHaveBeenCalledWith({ block: 'nearest' });
+
+    group.open = false;
+    input.blur();
+    act(() => {
+      expect(runAppCommand('focus_keywords')).toBe(true);
+    });
+    expect(group.open).toBe(true);
+    expect(document.activeElement).toBe(input);
+  } finally {
+    HTMLElement.prototype.scrollIntoView = originalScroll;
+    useLibraryStore.setState({ multiSelectedPaths: [] });
+  }
+});
 
 it('hides everything but the photograph and its tool bar with Shift+Tab, with strips on the edges', () => {
   const { container } = workspace();

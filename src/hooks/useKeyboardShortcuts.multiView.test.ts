@@ -42,6 +42,31 @@ beforeEach(() => {
 afterEach(() => cleanup());
 
 describe('multi view keys', () => {
+  it.each([false, true])('extends the Develop filmstrip through survey activation (repeat=%s)', (repeat) => {
+    const files = [...list, { path: '/s/f.CR3' } as ImageFile];
+    const paths = files.map(({ path }) => path);
+    cleanup();
+    renderHook(() => useKeyboardShortcuts({ ...props, sortedImageList: files }));
+    develop(paths[0], [paths[0]], false);
+    useLibraryStore.setState({ libraryActivePath: paths[0], selectionAnchorPath: paths[0] });
+
+    const releaseRight = () =>
+      window.dispatchEvent(new KeyboardEvent('keyup', { code: 'ArrowRight', key: 'ArrowRight', shiftKey: true }));
+    for (let step = 1; step < paths.length; step++) {
+      press('ArrowRight', { key: 'ArrowRight', shiftKey: true, repeat: repeat && step > 1 });
+      if (!repeat) releaseRight();
+      expect(useLibraryStore.getState().multiSelectedPaths).toEqual(paths.slice(0, step + 1));
+      // MultiViewStage activates after the first additional photo is selected.
+      if (step === 1) useMultiViewStore.getState().setActive(true);
+    }
+    if (repeat) releaseRight();
+    press('ArrowLeft', { key: 'ArrowLeft', shiftKey: true });
+    expect(useLibraryStore.getState().multiSelectedPaths).toEqual(paths.slice(0, -1));
+    expect(useLibraryStore.getState().selectionAnchorPath).toBe(paths[0]);
+    expect(useEditorStore.getState().selectedImage?.path).toBe(paths[0]);
+    expect(props.handleImageSelect).not.toHaveBeenCalled();
+  });
+
   it('opens survey from the Library grid on the active selection', () => {
     useUIStore.setState({ activeView: 'library', libraryLoupe: false });
     useLibraryStore.setState({ libraryActivePath: '/s/b.CR3', multiSelectedPaths: ['/s/b.CR3', '/s/d.CR3'] });

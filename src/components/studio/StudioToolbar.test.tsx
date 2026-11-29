@@ -6,7 +6,7 @@ import { useEditorStore } from '../../store/useEditorStore';
 import { useUIStore } from '../../store/useUIStore';
 import { useLibraryStore } from '../../store/useLibraryStore';
 import { useSettingsStore } from '../../store/useSettingsStore';
-import type { AppSettings, SelectedImage } from '../ui/AppProperties';
+import type { AppSettings, ImageFile, SelectedImage } from '../ui/AppProperties';
 // @ts-expect-error node:fs is untyped in the frontend tsconfig
 import { readFileSync } from 'node:fs';
 
@@ -44,14 +44,22 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-it('sends the open photo to Paste and Reset instead of the click event or old Library selection', () => {
+it.each([
+  { label: 'the open photo when it is outside the Library', paths: [], targets: ['/qa/current.dng'] },
+  {
+    label: 'the selected range in Develop',
+    paths: ['/qa/current.dng', '/qa/other.dng', '/qa/third.dng'],
+    targets: ['/qa/other.dng', '/qa/third.dng']
+  }
+])('pastes onto $label and resets the open photo', ({ paths, targets }) => {
   const paste = vi.fn(),
     reset = vi.fn(),
     copy = vi.fn(),
     noop = vi.fn();
+  if (paths.length > 0) useLibraryStore.setState({ multiSelectedPaths: targets });
   render(
     <StudioWorkspace
-      files={[]}
+      files={paths.map((path) => ({ path }) as ImageFile)}
       flagCounts={{ all: 0, picked: 0, rejected: 0, unflagged: 0 }}
       transformWrapperRef={{ current: null }}
       onSelect={noop}
@@ -75,7 +83,13 @@ it('sends the open photo to Paste and Reset instead of the click event or old Li
   fireEvent.click(screen.getByRole('button', { name: 'Paste adjustments' }));
   fireEvent.click(screen.getByRole('button', { name: 'Copy adjustments' }));
   expect(reset).toHaveBeenCalledExactlyOnceWith(['/qa/current.dng']);
-  expect(paste).toHaveBeenCalledExactlyOnceWith(['/qa/current.dng']);
+  expect(paste).toHaveBeenCalledExactlyOnceWith(targets);
+  if (paths.length > 0) {
+    expect(screen.getByText('2 selected').getAttribute('role')).toBe('status');
+    expect(
+      (screen.getByRole('button', { name: /^Sync adjustments to the selected photos/ }) as HTMLButtonElement).disabled
+    ).toBe(false);
+  }
   expect(copy).toHaveBeenCalledExactlyOnceWith(undefined, { quick: false });
   act(() => useEditorStore.setState((state) => ({ selectedImage: { ...state.selectedImage!, isReady: false } })));
   fireEvent.click(screen.getByRole('button', { name: 'Reset all adjustments' }));
