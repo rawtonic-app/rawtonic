@@ -63,13 +63,17 @@ async function sessionMenu(key: string): Promise<void> {
 
 /** Sets a range input through the browser's own setter, so that React sees the change. */
 async function setRange(position: 'min' | 'max'): Promise<void> {
+  const tileWidth = () => document.querySelector('[role=option]')?.getBoundingClientRect().width ?? 0;
+  const before = tileWidth();
   const slider = (await waitFor(() => find('input[type=range]'), 'size slider')) as HTMLInputElement;
   const value = position === 'min' ? slider.min : slider.max;
   Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(slider, value);
   slider.dispatchEvent(new Event('input', { bubbles: true }));
   slider.dispatchEvent(new Event('change', { bubbles: true }));
   await wait(600);
-  if (!document.querySelector('[role=option]')) throw new Error('UI shots: the grid is gone after the size change');
+  const after = tileWidth();
+  if (position === 'min' ? !(after < before) : !(after > before))
+    throw new Error(`UI shots: the grid did not follow the size slider (tile ${before} → ${after} px)`);
 }
 
 const PREFERENCE_PAGES = [
@@ -130,6 +134,7 @@ export const STATES: UiState[] = [
   state('Session', 'library-transfer', () => sessionMenu('session.transfer.transfer')),
   state('Session', 'library-backup', () => sessionMenu('session.transfer.backup')),
   state('Session', 'library-restore', () => sessionMenu('session.transfer.restore')),
+  state('Session', 'library-sync', () => sessionMenu('session.sync.menuLibrary')),
   state('Session', 'library-folders', () => sessionMenu('session.folders.menu')),
 
   state(

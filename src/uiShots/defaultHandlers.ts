@@ -1,4 +1,5 @@
 import { closedSecondWindow } from '../store/useSecondWindowStore';
+import { samplePlan } from '../utils/folderSync.fixture';
 import { handlers } from './mockIpc';
 import { fakeImages, folderTree, sessionSummary, SESSION_DIR } from './mockData';
 
@@ -119,6 +120,7 @@ export function installDefaultHandlers(
       bytes: 74_300_000 * (args?.paths?.length ?? 0),
       exported: false
     }),
+    folder_sync_scan: () => samplePlan(),
     session_flags: () => ({}),
     session_ingest_jobs: empty,
     stacks_list: empty,

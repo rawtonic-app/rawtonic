@@ -32,13 +32,17 @@ const jobs = Number(opt('jobs', '4'));
 const baselinePath = path.join(here, 'baseline.json');
 const baseline = fs.existsSync(baselinePath) ? JSON.parse(fs.readFileSync(baselinePath, 'utf8')) : {};
 
-// Every run writes into a folder of its own: --out must not exist or must be empty (an --out of "."
-// must not overwrite the repository's files, a second run not the first one's report).
-if (fs.existsSync(out) && fs.readdirSync(out).length) {
-  console.error(`ui-shots: ${out} exists and is not empty; name a new folder with --out`);
+// Every run writes into a folder of its own, reserved by creating it: --out must not exist (an
+// --out of "." must not overwrite the repository's files, a second or parallel run not the first
+// one's report).
+fs.mkdirSync(path.dirname(out), { recursive: true });
+try {
+  fs.mkdirSync(out);
+} catch (error) {
+  if (error.code !== 'EEXIST') throw error;
+  console.error(`ui-shots: ${out} exists; name a new folder with --out`);
   process.exit(3);
 }
-fs.mkdirSync(out, { recursive: true });
 
 const server = await createServer({ root, server: { port: 0, strictPort: false, forwardConsole: false }, logLevel: 'silent' });
 await server.listen();
