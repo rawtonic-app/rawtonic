@@ -25993,6 +25993,69 @@ fn edge_fringe_version_6_wide_windows_on_moderate_noise_match_the_cpu() {
     );
 }
 
+/// `fringeVersion` 7 keeps the luminance stage's pixels at their own
+/// luminance: the GPU computes it as the CPU code does, within float
+/// rounding, on a low-noise (colour lines) and a noisy scene, and it
+/// differs from version 6 there.
+#[test]
+#[ignore = "requires a native GPU"]
+fn edge_fringe_version_7_keeps_luminance_as_the_cpu_does() {
+    use rawtonic_engine::edge_fringe::{Plan, apply, apply_on_gpu_in_tiles, noise_of, plan_of};
+    let context = context();
+    rawtonic_engine::edge_fringe::gpu::register(context.device.clone(), context.queue.clone());
+    let (w, h) = (2048usize, 512usize);
+    for sigma in [0.002f32, 0.05] {
+        let scene = edge_fringe_scene(w as u32, h as u32, sigma).into_raw();
+        let noise = noise_of(&scene, w, h, 3);
+        let plan = plan_of(7, noise, 1.0);
+        assert!(plan.gpu && plan.keep_luminance, "{plan:?}");
+        assert_eq!(
+            plan_of(6, noise, 1.0),
+            Plan {
+                keep_luminance: false,
+                ..plan
+            }
+        );
+        let mut gpu = scene.clone();
+        apply_on_gpu_in_tiles(&mut gpu, w, h, 3, plan, 1024).expect("the GPU pass");
+        let mut cpu = scene.clone();
+        apply(&mut cpu, w, h, 3, Plan { gpu: false, ..plan }).expect("the CPU pass");
+        let mut six = scene.clone();
+        apply_on_gpu_in_tiles(&mut six, w, h, 3, plan_of(6, noise, 1.0), 1024).expect("version 6");
+        let mut six_cpu = scene.clone();
+        let six_plan = Plan {
+            gpu: false,
+            ..plan_of(6, noise, 1.0)
+        };
+        apply(&mut six_cpu, w, h, 3, six_plan).expect("version 6 on the CPU");
+        let changed = scene.iter().zip(&cpu).filter(|(a, b)| a != b).count();
+        let (mean, p999, max, apart) = float_differences(&cpu, &gpu);
+        let (m6, q6, x6, a6) = float_differences(&six_cpu, &six);
+        eprintln!(
+            "sigma {sigma} noise {noise}: changed {changed} of {}, |GPU - CPU| mean {mean:.2e} \
+             p99.9 {p999:.2e} max {max:.2e}, > 1 code {:.4} % (version 6: {m6:.2e} {q6:.2e} \
+             {x6:.2e} {:.4} %)",
+            scene.len(),
+            100.0 * apart,
+            100.0 * a6
+        );
+        assert!(changed > scene.len() / 50, "the scene exercises the pass");
+        assert!(max < 0.02, "largest difference {max:e}");
+        assert!(mean < 2e-6, "mean difference {mean:e}");
+        assert!(p999 < 2e-4, "p99.9 difference {p999:e}");
+        assert!(
+            apart < 0.002,
+            "{:.3} % of values more than one code apart",
+            100.0 * apart
+        );
+        let (six_mean, ..) = float_differences(&six, &gpu);
+        assert!(
+            six_mean > 10.0 * mean,
+            "version 7 differs from version 6 here ({six_mean:e})"
+        );
+    }
+}
+
 /// The edge-fringe pass written straight into a render's input texture
 /// (`upload_fringed_render_source`, task BX7) holds the very texels of
 /// uploading the pass's CPU result cropped to the window: whole frames and

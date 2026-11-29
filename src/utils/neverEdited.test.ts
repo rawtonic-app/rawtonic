@@ -4,6 +4,7 @@ import {
   CAMERA_GEOMETRY_VERSION,
   FRINGE_VERSION,
   INITIAL_ADJUSTMENTS,
+  KEYLESS_EDIT_FRINGE_VERSION,
   SOURCE_FRAME_VERSION,
   type Adjustments
 } from './adjustments';
@@ -28,6 +29,20 @@ it('gives a never-edited RAW its defaults but keeps versions its recipe states',
   );
   expect([pasted.fringeVersion, pasted.autoCaVersion]).toEqual([0, 1]);
   expect(pasted.lensCorrectionMode).toBe('camera');
+});
+
+it('keeps the edge-fringe pass before version 7 for a batch edit without the key', async () => {
+  const batch = { exposure: 1 };
+  const opened = await withNeverEditedDefaults(
+    { ...INITIAL_ADJUSTMENTS, ...batch } as Adjustments,
+    batch,
+    true,
+    async () => null
+  );
+  expect(opened.fringeVersion).toBe(KEYLESS_EDIT_FRINGE_VERSION);
+  // A Reset (empty recipe) is a new edit.
+  const reset = await withNeverEditedDefaults({ ...INITIAL_ADJUSTMENTS }, {}, true, async () => null);
+  expect(reset.fringeVersion).toBe(FRINGE_VERSION);
 });
 
 it('asks for the camera lens data of the frame a saved recipe develops', () => {

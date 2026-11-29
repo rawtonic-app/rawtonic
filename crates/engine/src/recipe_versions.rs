@@ -941,6 +941,8 @@ pub mod fringe {
     pub const GPU: u64 = 5;
     /// 7 × 7 windows also on photos of moderate noise.
     pub const MODERATE_NOISE_WINDOWS: u64 = 6;
+    /// The luminance stage keeps each pixel's luminance.
+    pub const KEEP_LUMINANCE: u64 = 7;
 }
 
 /// `fringeVersion` (`edge_fringe::VERSION`): 0 (no pass) when missing, never
@@ -990,6 +992,10 @@ impl FringeVersion {
 
     pub fn moderate_noise_windows(self) -> bool {
         self.0 >= fringe::MODERATE_NOISE_WINDOWS
+    }
+
+    pub fn keeps_luminance(self) -> bool {
+        self.0 >= fringe::KEEP_LUMINANCE
     }
 }
 
