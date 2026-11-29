@@ -353,7 +353,7 @@
       "adjustments": {
         "saturation": -25,
         "vibrance": -10,
-        "vibranceVersion": 2,
+        "vibranceVersion": 3,
         "contrast": -5
       }
     },
@@ -365,7 +365,7 @@
       "adjustments": {
         "contrast": 15,
         "vibrance": 20,
-        "vibranceVersion": 2,
+        "vibranceVersion": 3,
         "clarity": 10,
         "clarityVersion": 2
       }

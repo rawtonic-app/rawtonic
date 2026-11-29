@@ -60,7 +60,8 @@ use crate::lens_correction::LensDistortionParams;
 /// 23: `camera_lens` at camera geometry version 11 (Fujifilm barrel data
 /// framed inside the recorded frame) and `camera_crop` of a RAF's aspect
 /// ratio set in the camera (RawImageAspectRatio).
-pub const VERSION: u32 = 23;
+/// 24: `block_noise_level` (luminance noise version 3).
+pub const VERSION: u32 = 24;
 
 /// The facts version from which `camera_crop` knows a RAF's aspect ratio.
 pub const RAF_CROP_VERSION: u32 = 23;
@@ -84,6 +85,10 @@ pub struct SourceFacts {
     /// `noise_level::for_path` (measured on the decode).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub noise_level: Option<f32>,
+    /// `noise_level::blocks_for_path` (measured on the decode; version 24
+    /// on).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub block_noise_level: Option<f32>,
     /// `image_key::for_path` (measured on the decode): its 10th and 90th
     /// percentile.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -328,6 +333,8 @@ pub fn collect(path: &str) -> SourceFacts {
         let mut found = found.clone();
         // Measured on the decode, which may have happened since.
         found.noise_level = crate::noise_level::for_path(path).or(found.noise_level);
+        found.block_noise_level =
+            crate::noise_level::blocks_for_path(path).or(found.block_noise_level);
         if let Some(key) = crate::image_key::for_path(path) {
             found.set_image_key(Some(key));
         }
@@ -369,6 +376,7 @@ pub fn collect(path: &str) -> SourceFacts {
         colour: crate::camera_profile::image_colour_details(path)
             .map(|(colour, forward)| StoredColour::new(&colour, forward)),
         noise_level: crate::noise_level::for_path(path),
+        block_noise_level: crate::noise_level::blocks_for_path(path),
         image_key: None,
         image_key_median: None,
         airlight: crate::airlight::for_path(path),
@@ -539,6 +547,7 @@ mod tests {
             base_look: Some(look.into()),
             colour: Some(StoredColour::new(&colour, false)),
             noise_level: Some(0.012),
+            block_noise_level: Some(0.009),
             image_key: Some([0.01, 0.21]),
             image_key_median: Some(0.05),
             airlight: Some(0.3),

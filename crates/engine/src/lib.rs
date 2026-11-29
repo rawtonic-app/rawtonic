@@ -56,6 +56,7 @@ pub mod masks;
 pub mod output_color_space;
 pub mod pasted_versions;
 pub mod patch_fill;
+pub mod path_to_white;
 pub mod point_curve;
 pub mod preview_ranges;
 pub mod proxy_codec;

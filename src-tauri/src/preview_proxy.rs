@@ -273,6 +273,7 @@ pub struct Proxy {
 fn measures_of(facts: Option<&SourceFacts>) -> Option<DecodeMeasures> {
     facts.map(|facts| DecodeMeasures {
         noise_level: facts.noise_level,
+        block_noise_level: facts.block_noise_level,
         image_key: facts.measured_image_key(),
         airlight: facts.airlight,
     })
@@ -1193,6 +1194,7 @@ impl SourceData {
         let mut facts = source_facts::collect(&path);
         if let Some(measures) = measures {
             facts.noise_level = measures.noise_level;
+            facts.block_noise_level = measures.block_noise_level;
             facts.set_image_key(measures.image_key);
             facts.airlight = measures.airlight;
         }
@@ -1519,9 +1521,20 @@ fn register_facts(source: &Path, header: &Header) {
             if let Some(newer) = newest_base_look(source, facts.version) {
                 facts.base_look = Some(newer);
             }
-            // Likewise the airlight (facts version 22, Dehaze version 3).
+            // Likewise the airlight (facts version 22, Dehaze version 3) and
+            // the block noise level (24, luminance noise version 3).
             if facts.airlight.is_none() {
-                facts.airlight = newest_airlight(source);
+                facts.airlight = newest_measure(source, |facts| facts.airlight);
+            }
+            // Only from a preview of the same decode: its sample noise level
+            // (measured on the same pixels) is the same, bit for bit.
+            if facts.block_noise_level.is_none() && facts.noise_level.is_some() {
+                let level = facts.noise_level;
+                facts.block_noise_level = newest_measure(source, |other| {
+                    other
+                        .block_noise_level
+                        .filter(|_| other.noise_level.map(f32::to_bits) == level.map(f32::to_bits))
+                });
             }
             source_facts::register(&path, facts)
         }
@@ -1531,14 +1544,15 @@ fn register_facts(source: &Path, header: &Header) {
     }
 }
 
-/// The airlight the newest facts of `source`'s previews keep, if any.
-fn newest_airlight(source: &Path) -> Option<f32> {
+/// A decode measure (`read`) the newest facts of `source`'s previews that
+/// keep it hold, if any.
+fn newest_measure(source: &Path, read: impl Fn(&SourceFacts) -> Option<f32>) -> Option<f32> {
     [ProxyKind::Full, ProxyKind::Standard]
         .into_iter()
         .filter_map(|kind| read_header(&proxy_path_of(source, kind)?)?.facts)
-        .filter(|facts| facts.airlight.is_some())
-        .max_by_key(|facts| facts.version)?
-        .airlight
+        .filter(|facts| read(facts).is_some())
+        .max_by_key(|facts| facts.version)
+        .and_then(|facts| read(&facts))
 }
 
 /// The base look of the facts of `source`'s previews newer than `version`
@@ -3235,6 +3249,46 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn an_older_full_preview_does_not_drop_the_newer_block_noise_level() {
+        let dir = tempfile::tempdir().unwrap();
+        let photo = session_with_photo(dir.path(), b"raw bytes");
+        let settings = AppSettings::default();
+        write(&photo, &gradient(80, 60), 40, &settings, NEW_EDIT, None).unwrap();
+        write_full(&photo, &gradient(80, 60), &settings, NEW_EDIT, None).unwrap();
+        // A rebuilt Standard preview keeps the block level; the 1:1 one is
+        // from before it (facts version 23), of the same decode (the same
+        // sample level).
+        rewrite_facts(&photo, ProxyKind::Standard, |facts| {
+            facts.noise_level = Some(0.01);
+            facts.block_noise_level = Some(0.007)
+        });
+        rewrite_facts(&photo, ProxyKind::Full, |facts| {
+            facts.version = source_facts::VERSION - 1;
+            facts.noise_level = Some(0.01);
+            facts.block_noise_level = None;
+        });
+        let key = photo.to_string_lossy().into_owned();
+        let away = dir.path().join("away.NEF");
+        fs::rename(&photo, &away).unwrap();
+        let level = || source_facts::registered(&key).and_then(|facts| facts.block_noise_level);
+        prepare_offline(&photo);
+        assert_eq!(level(), Some(0.007));
+        source_facts::forget(&key);
+        read_kind(&photo, ProxyKind::Full, &settings, None);
+        assert_eq!(level(), Some(0.007));
+        // A Standard preview of another decode (another decoder preference:
+        // another sample level) lends the 1:1 preview nothing.
+        rewrite_facts(&photo, ProxyKind::Standard, |facts| {
+            facts.noise_level = Some(0.012)
+        });
+        source_facts::forget(&key);
+        read_kind(&photo, ProxyKind::Full, &settings, None);
+        assert_eq!(level(), None);
+        fs::rename(&away, &photo).unwrap();
+        prepare_offline(&photo);
+    }
+
+    #[test]
     fn offline_photographs_render_with_the_file_facts_their_previews_keep() {
         let dir = tempfile::tempdir().unwrap();
         let photo = session_with_photo(dir.path(), b"raw bytes");
@@ -4128,6 +4182,7 @@ pub(crate) mod tests {
         rawtonic_rawdecode::image_key::record(&path, [0.2, 0.7, 0.4]);
         let own = DecodeMeasures {
             noise_level: Some(0.01),
+            block_noise_level: Some(0.008),
             image_key: Some([0.1, 0.6, 0.3]),
             airlight: Some(0.4),
         };

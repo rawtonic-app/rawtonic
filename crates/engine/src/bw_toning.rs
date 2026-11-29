@@ -463,7 +463,12 @@ mod tests {
         // In colour, without saturation, or with the colour section hidden:
         // the uniforms are those of the same recipe without the key.
         for (with, without) in [
-            (json!({"blackAndWhiteToning": toning}), json!({})),
+            // (A saved recipe, not `{}`: a new one takes the newest colour
+            // noise filter, a saved one without it version 11.)
+            (
+                json!({"blackAndWhiteToning": toning}),
+                json!({"blackAndWhite": false}),
+            ),
             (
                 json!({"blackAndWhite": true, "blackAndWhiteToning": {"paper": 100, "balance": 50}}),
                 json!({"blackAndWhite": true}),
