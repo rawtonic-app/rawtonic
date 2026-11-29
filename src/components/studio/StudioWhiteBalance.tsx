@@ -54,11 +54,13 @@ export default function StudioWhiteBalance({
   picker?: ReactNode;
 }) {
   const { t } = useTranslation();
-  const [asShot, setAsShot] = useState<Balance | null>(null);
+  // The readout with the photo it belongs to: a new photo shows nothing until
+  // its own arrives, a changed profile keeps the last value until then.
+  const [readout, setReadout] = useState<{ path: string; balance: Balance | null } | null>(null);
+  const asShot = readout && readout.path === imagePath ? readout.balance : null;
   const { renderVersion, cameraProfile, toneMapper } = values;
   useEffect(() => {
     let current = true;
-    setAsShot(null);
     if (!imagePath) return;
     // In the Kelvin of the matrices that solve the recipe's balance (a camera
     // profile's own from renderVersion 24), so the sliders start from the
@@ -67,8 +69,8 @@ export default function StudioWhiteBalance({
       imagePath,
       recipe: kelvinRecipe({ renderVersion, cameraProfile, toneMapper })
     })
-      .then((info) => current && setAsShot(info ?? null))
-      .catch(() => current && setAsShot(null));
+      .then((info) => current && setReadout({ path: imagePath, balance: info ?? null }))
+      .catch(() => current && setReadout({ path: imagePath, balance: null }));
     return () => {
       current = false;
     };

@@ -43,6 +43,10 @@ describe('white balance', () => {
       imagePath: '/s/a.NEF',
       recipe: { renderVersion: 24, cameraProfile: 'profiles/Studio.dcp', toneMapper: null }
     });
+    // Until the new readout arrives the sliders stay (no flash of the
+    // relative fallback).
+    let answer: (value: unknown) => void = () => {};
+    invoke.mockReturnValueOnce(new Promise((resolve) => (answer = resolve)));
     rerender(
       <StudioWhiteBalance
         values={{ ...values, cameraProfile: undefined }}
@@ -50,13 +54,17 @@ describe('white balance', () => {
         disabled={false}
         onAuto={vi.fn()}
         onChange={vi.fn()}
+        fallback={<span>relative sliders</span>}
       />
     );
-    await act(async () => {});
     expect(invoke).toHaveBeenLastCalledWith('white_balance_info', {
       imagePath: '/s/a.NEF',
       recipe: { renderVersion: 24, cameraProfile: null, toneMapper: null }
     });
+    expect(screen.queryByText('relative sliders')).toBeNull();
+    expect(screen.getByLabelText('White balance temperature value (K)')).toBeTruthy();
+    await act(async () => answer({ temperature: 5900, tint: 4 }));
+    expect(screen.queryByText('relative sliders')).toBeNull();
   });
 
   it('keeps every digit typed into the As Shot temperature field', async () => {
