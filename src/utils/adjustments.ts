@@ -826,7 +826,11 @@ export interface Adjustments extends Omit<RecipeKeys, HeldRecipeKey>, Required<P
    * is the amount. Photo-wide (layers follow it). */
   structureVersion?: number;
   /** Dehaze response (crates/engine/src/image_processing.rs
-   * `DEHAZE_VERSION`): 3 = as 2, but the veil goes towards the photo's own
+   * `DEHAZE_VERSION`): 4 = as 3, with the local band and the regional haze
+   * measured against the surroundings' clipped offsets from the pixel's level
+   * (Clarity 5's level fields): no dark halo beside clipped white, no rims on
+   * narrow bars (beside Clarity versions 2–4 it renders as 3);
+   * 3 = as 2, but the veil goes towards the photo's own
    * airlight (measured once on the decode; below white on frames without
    * near-white areas) and raising fades its darkening relative to it;
    * 2 = lowering lays a veil as Camera Raw's negative Dehaze does (blacks
@@ -1773,8 +1777,8 @@ export const VIBRANCE_VERSION = 3;
  * benchmark-results/atf9-clarity-texture-halo-2026-11-09). */
 export const STRUCTURE_VERSION = 3;
 /** The Dehaze response new edits start with (notes: benchmark-results/atf1-dehaze-negative-2026-11-10,
- * benchmark-results/dhz3-dehaze-airlight-2026-11-12). */
-export const DEHAZE_VERSION = 3;
+ * benchmark-results/dhz3-dehaze-airlight-2026-11-12, benchmark-results/dhh1-2026-11-29). */
+export const DEHAZE_VERSION = 4;
 
 /** The edge-fringe pass new RAW edits start with (notes: reference/edge-fringes.md):
  * 5 = version 4's pass computed on the GPU; 6 = 7 × 7 windows on moderately noisy photos too;

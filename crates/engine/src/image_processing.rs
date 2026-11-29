@@ -6055,7 +6055,7 @@ fn get_global_adjustments_resolved(
         scene_black: u32::from(versions.render.scene_black()),
         vibrance_version: versions.vibrance.uniform(),
         structure_version: versions.structure.uniform(),
-        dehaze_version: versions.dehaze.uniform(),
+        dehaze_version: versions.dehaze.uniform_beside(versions.clarity),
         airlight: 0.0,
         bw_toning_active: 0,
         hdr_headroom: 0.0,
@@ -8199,8 +8199,13 @@ pub const DEHAZE_VERSION_KEY: &str = "dehazeVersion";
 /// on frames without near-white areas, darkening tones above it) instead of
 /// lifting towards white, and raising fades its darkening relative to it
 /// (task DHZ3, notes: benchmark-results/dhz3-dehaze-airlight-2026-11-12).
+/// 4 (2026-11-29) measures the local band and the regional haze against the
+/// surroundings' clipped offsets from the pixel's level (the level fields of
+/// Clarity version 5) instead of a plain blur, which reached across strong
+/// edges: a dark halo beside clipped white, rims on narrow bars (task DHH1,
+/// notes: benchmark-results/dhh1-2026-11-29).
 /// Recipes without the key keep version 1.
-pub const DEHAZE_VERSION: u64 = 3;
+pub const DEHAZE_VERSION: u64 = 4;
 
 /// The recipe key naming the Clarity response it was made with.
 pub const CLARITY_VERSION_KEY: &str = "clarityVersion";
@@ -9679,6 +9684,37 @@ mod dehaze_version_tests {
                 json!(DEHAZE_VERSION)
             );
         }
+    }
+
+    #[test]
+    fn level_field_dehaze_renders_as_version_3_beside_clarity_2_to_4() {
+        let version = |recipe| {
+            get_all_adjustments_from_json(&recipe, true, None)
+                .global
+                .dehaze_version
+        };
+        // Clarity 5 (or 1, or none) leaves the large blur's alpha to the level
+        // fields Dehaze 4 reads.
+        for clarity in [json!(null), json!(1), json!(5)] {
+            assert_eq!(
+                version(json!({"dehaze": 40, "dehazeVersion": 4, "clarity": 20, "clarityVersion": clarity})),
+                4
+            );
+        }
+        // Clarity 2–4 keep their own data there, moved or not.
+        for clarity in [2, 3, 4] {
+            for amount in [0, 20] {
+                assert_eq!(
+                    version(json!({"dehaze": 40, "dehazeVersion": 4, "clarity": amount, "clarityVersion": clarity})),
+                    3
+                );
+            }
+        }
+        // Older Dehaze versions are not touched.
+        assert_eq!(
+            version(json!({"dehaze": 40, "dehazeVersion": 2, "clarity": 20, "clarityVersion": 3})),
+            2
+        );
     }
 }
 
