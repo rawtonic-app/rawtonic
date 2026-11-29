@@ -49,7 +49,10 @@ export function useCatalogSearch() {
     const stops: (() => void)[] = [];
     let gone = false;
     for (const event of [FACTS_RECORDED, AI_FACTS_CHANGED, EYES_CHANGED, CULLING_CHANGED])
-      listen(event, () => catalogChanged())
+      listen(event, () => {
+        noteFilterCount(`tauri:${event}`);
+        catalogChanged();
+      })
         .then((unlisten) => (gone ? unlisten() : stops.push(unlisten)))
         .catch(() => {});
     return () => {
@@ -142,8 +145,8 @@ export function useCatalogSearch() {
     ask(typing ? SEARCH_DELAY_MS : 0);
     // After a catalog change (its kept answer dropped by the listener
     // above, registered first).
-    const stop = onCatalogChange(() => {
-      noteFilterCount('catalog_changes');
+    const stop = onCatalogChange((event?: Event) => {
+      noteFilterCount(`catalog_change:${event?.type ?? ''}`);
       ask(SEARCH_DELAY_MS);
     });
     return () => {
