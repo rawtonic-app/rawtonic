@@ -178,11 +178,13 @@ fn raster_readable(image: &rawler::formats::tiff::IFD) -> bool {
     if !RASTER_COMPRESSIONS.contains(&compression) {
         return false;
     }
-    let bits: Vec<u64> = image.get_entry(Tag::BitsPerSample).map_or_else(Vec::new, |entry| {
-        (0..entry.value.count())
-            .map(|i| entry.value.force_u64(i))
-            .collect()
-    });
+    let bits: Vec<u64> = image
+        .get_entry(Tag::BitsPerSample)
+        .map_or_else(Vec::new, |entry| {
+            (0..entry.value.count())
+                .map(|i| entry.value.force_u64(i))
+                .collect()
+        });
     if bits.iter().any(|b| ![1, 2, 4, 8, 16, 32, 64].contains(b)) {
         return false;
     }
