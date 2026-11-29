@@ -2138,6 +2138,26 @@ fn measure(
         }
         Kind::Gradients => {
             for (band, monotonic) in GRADIENT_BANDS.iter().zip(GRADIENT_MONOTONIC) {
+                // BTEAL2 probe dump (wip only).
+                if let Ok(dir) = std::env::var("BTEAL_GRAD_DUMP") {
+                    let (o, r) = (op.profile(&band.rows), reference.profile(&band.rows));
+                    let text: String = o
+                        .iter()
+                        .zip(&r)
+                        .enumerate()
+                        .map(|(x, (o, r))| {
+                            format!(
+                                "{x}\t{:.4}\t{:.4}\t{:.4}\t{:.4}\t{:.4}\t{:.4}\n",
+                                o[0], o[1], o[2], r[0], r[1], r[2]
+                            )
+                        })
+                        .collect();
+                    let row_name = row.replace([' ', ',', '/'], "_");
+                    let _ = std::fs::write(
+                        format!("{dir}/{row_name}__{}.tsv", band.name.replace(' ', "_")),
+                        text,
+                    );
+                }
                 gradient_cells(
                     band.name,
                     monotonic,

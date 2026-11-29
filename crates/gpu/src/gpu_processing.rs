@@ -8654,6 +8654,22 @@ impl GpuProcessor {
         let device = &context.device;
         const MAX_MASK_BINDINGS: u32 = 1;
 
+        // BTEAL2 probe switch (wip only, removed before shipping).
+        let probe_source;
+        let file_source = std::env::var("BTEAL_SHADER")
+            .ok()
+            .map(|p| std::fs::read_to_string(p).unwrap());
+        let shader_source = file_source.as_deref().unwrap_or(shader_source);
+        let shader_source = match std::env::var("BTEAL_PROBE") {
+            Ok(v) => {
+                probe_source = shader_source.replace(
+                    "const BTEAL_PROBE: u32 = 7u;",
+                    &format!("const BTEAL_PROBE: u32 = {v}u;"),
+                );
+                probe_source.as_str()
+            }
+            Err(_) => shader_source,
+        };
         let shader_module = create_shader(device, "Image Processing Shader", shader_source)?;
         // Under a compile limit glow and halation render through a terms
         // pass (`effect_passes`); fixed for the processor, whose layouts

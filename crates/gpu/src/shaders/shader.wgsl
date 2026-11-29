@@ -3319,14 +3319,19 @@ fn apply_tonal_adjustments_v5(
         // it is mixed with the same luminance change applied neutrally.
         let safe = max(rgb, vec3<f32>(0.0));
         var per_channel = cr_contrast(safe, clamp(con, -1.0, 1.0));
-        if (BTEAL_PROBE == 7u) {
-            per_channel = mix(per_channel, rgb_tone_rebuild(safe, per_channel), bteal_fade(safe));
+        if (BTEAL_CON == 1u) {
+            per_channel = rgb_tone_rebuild(safe, per_channel);
+        }
+        if (BTEAL_CON == 2u) {
+            let rebuilt = rgb_tone_rebuild(safe, per_channel);
+            per_channel = rebuilt * (get_luma(per_channel) / max(get_luma(rebuilt), 1e-9));
+        }
+        if (BTEAL_CON == 3u) {
+            let rebuilt = prophoto_to_srgb(rgb_tone_rebuild(srgb_to_prophoto(safe), srgb_to_prophoto(per_channel)));
+            per_channel = rebuilt * (get_luma(per_channel) / max(get_luma(rebuilt), 1e-9));
         }
         let neutral = safe * (get_luma(per_channel) / max(get_luma(safe), 1e-6));
         var contrasted = mix(neutral, per_channel, CR_CONTRAST_CHANNEL_MIX);
-        if ((BTEAL_PROBE >= 3u && BTEAL_PROBE < 7u)) {
-            contrasted = mix(contrasted, keep_hue_of(rgb, contrasted), bteal_fade(rgb));
-        }
         if (any(rgb < vec3<f32>(0.0))) {
             rgb = carry_scene(rgb, safe, contrasted);
         } else {
@@ -3519,14 +3524,19 @@ fn apply_tonal_adjustments(
         // it is mixed with the same luminance change applied neutrally.
         let safe = max(rgb, vec3<f32>(0.0));
         var per_channel = cr_contrast(safe, clamp(con, -1.0, 1.0));
-        if (BTEAL_PROBE == 7u) {
-            per_channel = mix(per_channel, rgb_tone_rebuild(safe, per_channel), bteal_fade(safe));
+        if (BTEAL_CON == 1u) {
+            per_channel = rgb_tone_rebuild(safe, per_channel);
+        }
+        if (BTEAL_CON == 2u) {
+            let rebuilt = rgb_tone_rebuild(safe, per_channel);
+            per_channel = rebuilt * (get_luma(per_channel) / max(get_luma(rebuilt), 1e-9));
+        }
+        if (BTEAL_CON == 3u) {
+            let rebuilt = prophoto_to_srgb(rgb_tone_rebuild(srgb_to_prophoto(safe), srgb_to_prophoto(per_channel)));
+            per_channel = rebuilt * (get_luma(per_channel) / max(get_luma(rebuilt), 1e-9));
         }
         let neutral = safe * (get_luma(per_channel) / max(get_luma(safe), 1e-6));
         var contrasted = mix(neutral, per_channel, CR_CONTRAST_CHANNEL_MIX);
-        if ((BTEAL_PROBE >= 3u && BTEAL_PROBE < 7u)) {
-            contrasted = mix(contrasted, keep_hue_of(rgb, contrasted), bteal_fade(rgb));
-        }
         if (any(rgb < vec3<f32>(0.0))) {
             rgb = carry_scene(rgb, safe, contrasted);
         } else {
@@ -3724,14 +3734,19 @@ fn apply_tonal_adjustments_v12(
         // it is mixed with the same luminance change applied neutrally.
         let safe = max(rgb, vec3<f32>(0.0));
         var per_channel = cr_contrast(safe, clamp(con, -1.0, 1.0));
-        if (BTEAL_PROBE == 7u) {
-            per_channel = mix(per_channel, rgb_tone_rebuild(safe, per_channel), bteal_fade(safe));
+        if (BTEAL_CON == 1u) {
+            per_channel = rgb_tone_rebuild(safe, per_channel);
+        }
+        if (BTEAL_CON == 2u) {
+            let rebuilt = rgb_tone_rebuild(safe, per_channel);
+            per_channel = rebuilt * (get_luma(per_channel) / max(get_luma(rebuilt), 1e-9));
+        }
+        if (BTEAL_CON == 3u) {
+            let rebuilt = prophoto_to_srgb(rgb_tone_rebuild(srgb_to_prophoto(safe), srgb_to_prophoto(per_channel)));
+            per_channel = rebuilt * (get_luma(per_channel) / max(get_luma(rebuilt), 1e-9));
         }
         let neutral = safe * (get_luma(per_channel) / max(get_luma(safe), 1e-6));
         var contrasted = mix(neutral, per_channel, CR_CONTRAST_CHANNEL_MIX);
-        if ((BTEAL_PROBE >= 3u && BTEAL_PROBE < 7u)) {
-            contrasted = mix(contrasted, keep_hue_of(rgb, contrasted), bteal_fade(rgb));
-        }
         if (any(rgb < vec3<f32>(0.0))) {
             rgb = carry_scene(rgb, safe, contrasted);
         } else {
@@ -3963,14 +3978,19 @@ fn apply_tonal_adjustments_v13(
         // it is mixed with the same luminance change applied neutrally.
         let safe = max(rgb, vec3<f32>(0.0));
         var per_channel = cr_contrast(safe, clamp(con, -1.0, 1.0));
-        if (BTEAL_PROBE == 7u) {
-            per_channel = mix(per_channel, rgb_tone_rebuild(safe, per_channel), bteal_fade(safe));
+        if (BTEAL_CON == 1u) {
+            per_channel = rgb_tone_rebuild(safe, per_channel);
+        }
+        if (BTEAL_CON == 2u) {
+            let rebuilt = rgb_tone_rebuild(safe, per_channel);
+            per_channel = rebuilt * (get_luma(per_channel) / max(get_luma(rebuilt), 1e-9));
+        }
+        if (BTEAL_CON == 3u) {
+            let rebuilt = prophoto_to_srgb(rgb_tone_rebuild(srgb_to_prophoto(safe), srgb_to_prophoto(per_channel)));
+            per_channel = rebuilt * (get_luma(per_channel) / max(get_luma(rebuilt), 1e-9));
         }
         let neutral = safe * (get_luma(per_channel) / max(get_luma(safe), 1e-6));
         var contrasted = mix(neutral, per_channel, CR_CONTRAST_CHANNEL_MIX);
-        if ((BTEAL_PROBE >= 3u && BTEAL_PROBE < 7u)) {
-            contrasted = mix(contrasted, keep_hue_of(rgb, contrasted), bteal_fade(rgb));
-        }
         if (any(rgb < vec3<f32>(0.0))) {
             rgb = carry_scene(rgb, safe, contrasted);
         } else {
@@ -4178,14 +4198,19 @@ fn apply_tonal_adjustments_v20(
         // it is mixed with the same luminance change applied neutrally.
         let safe = max(rgb, vec3<f32>(0.0));
         var per_channel = cr_contrast(safe, clamp(con, -1.0, 1.0));
-        if (BTEAL_PROBE == 7u) {
-            per_channel = mix(per_channel, rgb_tone_rebuild(safe, per_channel), bteal_fade(safe));
+        if (BTEAL_CON == 1u) {
+            per_channel = rgb_tone_rebuild(safe, per_channel);
+        }
+        if (BTEAL_CON == 2u) {
+            let rebuilt = rgb_tone_rebuild(safe, per_channel);
+            per_channel = rebuilt * (get_luma(per_channel) / max(get_luma(rebuilt), 1e-9));
+        }
+        if (BTEAL_CON == 3u) {
+            let rebuilt = prophoto_to_srgb(rgb_tone_rebuild(srgb_to_prophoto(safe), srgb_to_prophoto(per_channel)));
+            per_channel = rebuilt * (get_luma(per_channel) / max(get_luma(rebuilt), 1e-9));
         }
         let neutral = safe * (get_luma(per_channel) / max(get_luma(safe), 1e-6));
         var contrasted = mix(neutral, per_channel, CR_CONTRAST_CHANNEL_MIX);
-        if ((BTEAL_PROBE >= 3u && BTEAL_PROBE < 7u)) {
-            contrasted = mix(contrasted, keep_hue_of(rgb, contrasted), bteal_fade(rgb));
-        }
         if (any(rgb < vec3<f32>(0.0))) {
             rgb = carry_scene(rgb, safe, contrasted);
         } else {
@@ -5040,11 +5065,8 @@ fn apply_creative_color(color: vec3<f32>, sat: f32, vib: f32) -> vec3<f32> {
 
     let before = processed;
     processed = mix(vec3<f32>(luma), processed, final_mult);
-    if (BTEAL_PROBE == 7u) {
+    if (BTEAL_SAT >= 1u) {
         processed = saturate_in_gamut(luma, before, final_mult);
-    }
-    if ((BTEAL_PROBE >= 3u && BTEAL_PROBE < 7u)) {
-        processed = mix(processed, keep_hue_of(before, processed), bteal_fade(before));
     }
 
     return gamut_floor(processed);
@@ -5252,11 +5274,8 @@ fn apply_creative_color_v2(color: vec3<f32>, sat: f32, vib: f32) -> vec3<f32> {
     let luma = get_luma(gamut_floor(processed));
     let before = processed;
     processed = mix(vec3<f32>(luma), processed, max(1.0 + sat, 0.0));
-    if (BTEAL_PROBE == 7u) {
+    if (BTEAL_SAT >= 1u) {
         processed = saturate_in_gamut(luma, before, max(1.0 + sat, 0.0));
-    }
-    if ((BTEAL_PROBE >= 3u && BTEAL_PROBE < 7u)) {
-        processed = mix(processed, keep_hue_of(before, processed), bteal_fade(before));
     }
     return gamut_floor(processed);
 }
@@ -5299,7 +5318,11 @@ fn apply_creative_color_v3(color: vec3<f32>, sat: f32, vib: f32) -> vec3<f32> {
     }
     var processed = apply_vibrance_v3(color, vib);
     let luma = get_luma(gamut_floor(processed));
+    let before = processed;
     processed = mix(vec3<f32>(luma), processed, max(1.0 + sat, 0.0));
+    if (BTEAL_SAT >= 1u) {
+        processed = saturate_in_gamut(luma, before, max(1.0 + sat, 0.0));
+    }
     return gamut_floor(processed);
 }
 
@@ -10355,9 +10378,10 @@ fn apply_base_curve(display: vec3<f32>, curve: u32) -> vec3<f32> {
 // by the measured difference per tone level on Rawtonic's own exports.
 const DEFAULT_TONE_CURVE_START_EV: f32 = -12.0;
 const DEFAULT_TONE_CURVE = array<f32, 49>(-12.6791, -12.4256, -12.1734, -11.9225, -11.6728, -11.4243, -11.1769, -10.9307, -10.6855, -10.4413, -10.1982, -9.9560, -9.7147, -9.4743, -9.2347, -8.9960, -8.7580, -8.5290, -8.3113, -8.0961, -7.8747, -7.6383, -7.3780, -7.0836, -6.7571, -6.4083, -6.0468, -5.6825, -5.3250, -4.9658, -4.5939, -4.2154, -3.8364, -3.4631, -3.1015, -2.7578, -2.4380, -2.1334, -1.8352, -1.5494, -1.2821, -1.0392, -0.8270, -0.6413, -0.4743, -0.3264, -0.1980, -0.0893, 0.0000);
-const BTEAL_PROBE: u32 = 7u;
-// `colour` with the Oklab hue of `source` (its own lightness and chroma);
-// near-neutral sources (no defined hue) leave it as it is.
+const BTEAL_RAMP: u32 = 1u;
+const BTEAL_CON: u32 = 1u;
+const BTEAL_SAT: u32 = 1u;
+const BTEAL_SAT_KNEE: f32 = 0.5;
 // A per-channel tone result rebuilt the RGB-tone way: the largest and
 // smallest channel keep their own results, the middle one keeps its
 // relative position between them (its hue in this space).
@@ -10373,13 +10397,47 @@ fn rgb_tone_rebuild(c: vec3<f32>, t: vec3<f32>) -> vec3<f32> {
 }
 // Saturation's extrapolation from grey stopped at the working gamut along
 // its own line (clipping the negative channel turned the hue).
+// The black ramp's result (linear ProPhoto) at the Oklab hue of the colour
+// it ramped (its own lightness and chroma), kept inside the working gamut.
+fn ramp_keep_hue(p: vec3<f32>, ramped: vec3<f32>) -> vec3<f32> {
+    let s = linear_srgb_to_oklab(prophoto_to_srgb(p));
+    let lab = linear_srgb_to_oklab(prophoto_to_srgb(ramped));
+    let cs = length(s.yz);
+    let c = length(lab.yz);
+    if (cs < 1.0e-5 || c < 1.0e-6) {
+        return ramped;
+    }
+    let ab = s.yz * (c / cs);
+    var out = srgb_to_prophoto(oklab_to_linear_srgb(vec3<f32>(lab.x, ab)));
+    if (min(out.r, min(out.g, out.b)) < 0.0) {
+        var lo = 0.0;
+        var hi = 1.0;
+        for (var i = 0u; i < 12u; i = i + 1u) {
+            let mid = 0.5 * (lo + hi);
+            let q = srgb_to_prophoto(oklab_to_linear_srgb(vec3<f32>(lab.x, ab * mid)));
+            if (min(q.r, min(q.g, q.b)) < 0.0) {
+                hi = mid;
+            } else {
+                lo = mid;
+            }
+        }
+        out = max(srgb_to_prophoto(oklab_to_linear_srgb(vec3<f32>(lab.x, ab * lo))), vec3<f32>(0.0));
+    }
+    return out;
+}
 fn saturate_in_gamut(grey: f32, c: vec3<f32>, k: f32) -> vec3<f32> {
     let out = mix(vec3<f32>(grey), c, k);
-    if (k <= 1.0 || !below_gamut(out) || below_gamut(c)) {
+    if (k <= 1.0 || (BTEAL_SAT != 3u && !below_gamut(out))) {
         return out;
     }
+    if (BTEAL_SAT == 1u && below_gamut(c)) {
+        return out;
+    }
+    // A source beyond the gamut starts from its floor, so colours on either
+    // side of the boundary saturate alike.
+    let base = gamut_floor(c);
     let pg = srgb_to_prophoto(vec3<f32>(grey));
-    let pc = srgb_to_prophoto(c);
+    let pc = srgb_to_prophoto(base);
     var kmax = k;
     for (var i = 0u; i < 3u; i = i + 1u) {
         let d = pc[i] - pg[i];
@@ -10387,58 +10445,27 @@ fn saturate_in_gamut(grey: f32, c: vec3<f32>, k: f32) -> vec3<f32> {
             kmax = min(kmax, pg[i] / -d);
         }
     }
-    return mix(vec3<f32>(grey), c, max(kmax, 1.0));
-}
-fn bteal_fade(c: vec3<f32>) -> f32 {
-    if (BTEAL_PROBE < 5u) { return 1.0; }
-    if (BTEAL_PROBE == 7u) {
-        let q = srgb_to_prophoto(gamut_floor(c));
-        return 1.0 - smoothstep(0.1, 0.3, max(q.r, max(q.g, q.b)));
-    }
-    let p = srgb_to_prophoto(gamut_floor(c));
-    return 1.0 - smoothstep(0.35, 0.8, max(p.r, max(p.g, p.b)));
-}
-fn keep_hue_of(source: vec3<f32>, colour: vec3<f32>) -> vec3<f32> {
-    // Beyond the working gamut the source has no hue of its own here (its
-    // floor's hue differs pixel by pixel): leave such colours as they were.
-    if (BTEAL_PROBE >= 5u && below_gamut(source)) {
-        return colour;
-    }
-    let s = linear_srgb_to_oklab(gamut_floor(source));
-    let cs = length(s.yz);
-    var lab = linear_srgb_to_oklab(colour);
-    let c = length(lab.yz);
-    if (cs < 1.0e-4 || c < 1.0e-6) {
-        return colour;
-    }
-    let w = smoothstep(0.004, 0.02, cs);
-    let turned = s.yz * (c / cs);
-    let ab = mix(lab.yz, turned, w);
-    var out = oklab_to_linear_srgb(vec3<f32>(lab.x, ab));
-    // Keep it inside the working gamut at its hue: the largest chroma
-    // scale that leaves no ProPhoto channel negative.
-    if (below_gamut(out)) {
-        var lo = 0.0;
-        var hi = 1.0;
-        for (var i = 0u; i < 10u; i = i + 1u) {
-            let mid = 0.5 * (lo + hi);
-            if (below_gamut(oklab_to_linear_srgb(vec3<f32>(lab.x, ab * mid)))) {
-                hi = mid;
-            } else {
-                lo = mid;
+    if (BTEAL_SAT == 3u) {
+        // Soft: the increase the slider asks for, in units of the room left
+        // to the boundary along the line, eased into that room.
+        var kfull = 1.0e9;
+        for (var i = 0u; i < 3u; i = i + 1u) {
+            let d = pc[i] - pg[i];
+            if (d < 0.0) {
+                kfull = min(kfull, pg[i] / -d);
             }
         }
-        out = oklab_to_linear_srgb(vec3<f32>(lab.x, ab * lo));
-    }
-    // The stage's own luminance (Rec. 709 Y), which the tone and colour
-    // stages set; Oklab L alone moves Y for saturated blues.
-    if (BTEAL_PROBE >= 6u) {
-        let y1 = get_luma(out);
-        if (y1 > 1.0e-7) {
-            out = out * (get_luma(max(colour, vec3<f32>(0.0))) / y1);
+        let u = 1.0 / max(kfull, 1.0);
+        let room = 1.0 - u;
+        let x = (k - 1.0) * u / max(room, 1.0e-6);
+        var h = x;
+        if (x > BTEAL_SAT_KNEE) {
+            let past = x - BTEAL_SAT_KNEE;
+            h = BTEAL_SAT_KNEE + past / (1.0 + past / (1.0 - BTEAL_SAT_KNEE));
         }
+        return mix(vec3<f32>(grey), base, (u + room * h) * max(kfull, 1.0));
     }
-    return out;
+    return mix(vec3<f32>(grey), base, max(kmax, 1.0));
 }
 const CAMERA_RAW_BLACK: f32 = 0.005;
 // Neutral-colour Camera Raw look (flag 2): black ramp scaled with Exposure.
@@ -10781,12 +10808,23 @@ fn camera_raw_tonemap(scene: vec3<f32>) -> vec3<f32> {
         ramped = vec3<f32>(camera_raw_scene_black_ramp(p.r, black), camera_raw_scene_black_ramp(p.g, black), camera_raw_scene_black_ramp(p.b, black));
         let phi = max(p.r, max(p.g, p.b));
         let plo = min(p.r, min(p.g, p.b));
-        if ((BTEAL_PROBE == 1u || BTEAL_PROBE == 7u) && phi > plo) {
+        if (BTEAL_RAMP == 1u && phi > plo) {
             let rh = camera_raw_scene_black_ramp(phi, black);
             let rl = camera_raw_scene_black_ramp(plo, black);
             ramped = vec3<f32>(rl) + (p - vec3<f32>(plo)) * ((rh - rl) / (phi - plo));
         }
-        if (BTEAL_PROBE == 2u && phi > 0.0) {
+        if (BTEAL_RAMP == 4u && phi > plo) {
+            let rh = camera_raw_scene_black_ramp(phi, black);
+            let rl = camera_raw_scene_black_ramp(plo, black);
+            let rebuilt = vec3<f32>(rl) + (p - vec3<f32>(plo)) * ((rh - rl) / (phi - plo));
+            let q = srgb_to_prophoto(scene);
+            let beyond = min(q.r, min(q.g, q.b));
+            ramped = mix(ramped, rebuilt, smoothstep(-CR_SCENE_TOE_SPAN * black, 0.0, beyond));
+        }
+        if (BTEAL_RAMP == 3u) {
+            ramped = ramp_keep_hue(p, ramped);
+        }
+        if (BTEAL_RAMP == 2u && phi > 0.0) {
             ramped = p * (camera_raw_scene_black_ramp(phi, black) / phi);
         }
     }
@@ -10833,13 +10871,6 @@ fn camera_raw_tonemap(scene: vec3<f32>) -> vec3<f32> {
         toned = path_to_white(ramped, toned, hi, lo, hi_t, lo_t);
     }
     var rgb = prophoto_to_srgb(toned);
-    if (BTEAL_PROBE == 3u) {
-        rgb = keep_hue_of(scene, rgb);
-    }
-    if (BTEAL_PROBE >= 4u && BTEAL_PROBE < 7u) {
-        let fade = 1.0 - smoothstep(0.35, 0.8, max(toned.r, max(toned.g, toned.b)));
-        rgb = mix(rgb, keep_hue_of(scene, rgb), fade);
-    }
     // The saturation lift and blue turn stood in for Adobe Standard's
     // tables on DJI files (flag 0; base_look no longer selects it). A file's own embedded curve (ProRAW,
     // flag 1) renders at its own saturation; neutral colour (flag 2, all
