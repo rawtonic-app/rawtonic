@@ -4871,7 +4871,8 @@ pub struct GlobalAdjustments {
     /// toe for the shader. Read on the CPU only, like `capture_gain`.
     pub scene_black: u32,
     /// The recipe's Vibrance (`vibrance_version`): 1 the HSV-weighted mix,
-    /// 2 weighted by Oklab hue and chroma (shader `apply_vibrance_v2`).
+    /// 2 weighted by Oklab hue and chroma (shader `apply_vibrance_v2`), 3 as 2
+    /// with raising limited to the working gamut (`vibrance2_gamut_scale`).
     pub vibrance_version: u32,
     /// Keeps the struct as long as the shader's (rounded up to 16 bytes):
     /// the mask adjustments follow it in `AllAdjustments`
@@ -4901,9 +4902,47 @@ pub struct GlobalAdjustments {
     /// `apply_base_look` then sets `hdr_headroom` for an HDR source. Read
     /// on the CPU only (the shader names it `_hdr_rolloff`).
     pub hdr_rolloff: u32,
+    /// The noise level the luminance noise reduction (with its speck step
+    /// and edge-preserving pass) is set by where above 0, in `noise_level`'s
+    /// units: from `lumaNoiseVersion` 3 on the flattest blocks' level
+    /// (`noise_level::measure_blocks`), set by `apply_base_look`; 0 (older
+    /// versions, or the block level unknown) = `noise_level`
+    /// ([`GlobalAdjustments::luma_nr_level`]). Sharpening and the colour
+    /// noise reduction keep `noise_level`.
+    pub luma_nr_noise: f32,
+    /// 1 when the recipe's luminance noise version takes `luma_nr_noise`
+    /// from the blocks (`LumaNoiseVersion::block_level`). Read on the CPU
+    /// only (the shader names it `_luma_noise_blocks`).
+    pub luma_noise_blocks: u32,
+    _pad_luma_nr: [u32; 2],
     /// B&W Toning as Oklab (dL, da, db) shifts by the grey's Oklab L at
     /// i / (BW_TONING_LUT_SIZE − 1), added after the curves.
     pub bw_toning_lut: [[f32; 4]; crate::bw_toning::BW_TONING_LUT_SIZE],
+}
+
+impl GlobalAdjustments {
+    /// The noise level the luminance noise reduction is set by
+    /// (`luma_nr_noise` where set, else `noise_level`; shader
+    /// `luma_nr_measured` without its default for an unknown level).
+    pub fn luma_nr_level(&self) -> f32 {
+        if self.luma_nr_noise > 0.0 {
+            self.luma_nr_noise
+        } else {
+            self.noise_level
+        }
+    }
+
+    /// Sets the photo's measured noise: the sample level (`noise_level`)
+    /// and, for recipes whose luminance noise version takes it
+    /// (`luma_noise_blocks`), the block level (`luma_nr_noise`; 0 where
+    /// unknown or not taken).
+    pub fn set_noise_levels(&mut self, samples: f32, blocks: Option<f32>) {
+        self.noise_level = samples;
+        self.luma_nr_noise = match blocks {
+            Some(level) if self.luma_noise_blocks != 0 => level,
+            _ => 0.0,
+        };
+    }
 }
 
 // The shader's struct is a multiple of 16 bytes; a different length here
@@ -5925,11 +5964,13 @@ fn get_global_adjustments_resolved(
         flare_amount: effects.flare_amount.get() as f32 / SCALES.flares,
         sharpness_threshold: detail.sharpness_threshold.get() as f32 / SCALES.sharpness_threshold,
         // `profile_curve[15][1]`: 1 = the base colour table
-        // (`base_colour`); `BaseLook::apply` keeps it for the neutral RAW
-        // look only.
+        // (`base_colour`), 2 = with the path to white (`path_to_white`);
+        // `BaseLook::apply` keeps it for the neutral RAW look only.
         profile_curve: {
             let mut slots = [[0.0; 4]; 16];
-            if versions.render.base_colour() {
+            if versions.render.path_to_white() {
+                slots[15][1] = crate::path_to_white::FLAG;
+            } else if versions.render.base_colour() {
                 slots[15][1] = 1.0;
             }
             slots
@@ -5985,7 +6026,7 @@ fn get_global_adjustments_resolved(
             [0.0; 4]
         },
         white_balance: if color.white_balance_visible {
-            kelvin_white_balance(color.white_balance, versions.render.white_limits())
+            kelvin_white_balance(color.white_balance, versions.render.kelvin_solve())
         } else {
             [0.0; 4]
         },
@@ -6019,6 +6060,9 @@ fn get_global_adjustments_resolved(
         bw_toning_active: 0,
         hdr_headroom: 0.0,
         hdr_rolloff: u32::from(!is_raw && versions.render.hdr_rolloff()),
+        luma_nr_noise: 0.0,
+        luma_noise_blocks: u32::from(versions.luma_noise.block_level()),
+        _pad_luma_nr: [0; 2],
         bw_toning_lut: [[0.0; 4]; crate::bw_toning::BW_TONING_LUT_SIZE],
         relight_surface: [
             (js_adjustments["relightDepthAmount"]
@@ -6291,24 +6335,24 @@ pub fn recipe_white_balance(adjustments: &serde_json::Value) -> Option<(f64, f64
     let color = rawtonic_recipe::color::resolve(StoredRef::new(adjustments));
     let [on, temperature, tint, _] = kelvin_white_balance(
         color.white_balance,
-        crate::color_calibration::WhiteLimits::Unlimited,
+        crate::camera_profile::KelvinSolve::default(),
     );
     (on > 0.0).then_some((temperature as f64, tint as f64))
 }
 
 /// `GlobalAdjustments::white_balance`: on, temperature, tint and how the
-/// balance is solved (`camera_profile::white_limits_of`), read by
+/// balance is solved (`camera_profile::kelvin_solve_flag`), read by
 /// `camera_profile::apply` and cleared there.
 fn kelvin_white_balance(
     preset: Option<rawtonic_recipe::color::WhiteBalanceSetting>,
-    limits: crate::color_calibration::WhiteLimits,
+    solve: crate::camera_profile::KelvinSolve,
 ) -> [f32; 4] {
     preset.map_or([0.0; 4], |wb| {
         [
             1.0,
             wb.temperature.get() as f32,
             wb.tint.get() as f32,
-            crate::camera_profile::white_limits_flag(limits),
+            crate::camera_profile::kelvin_solve_flag(solve),
         ]
     })
 }
@@ -6466,9 +6510,15 @@ pub const LUMA_NOISE_VERSION_KEY: &str = "lumaNoiseVersion";
 /// levels 0.002 and 0.004 and is skipped at or below 0.002, where photos
 /// render exactly as 1 (most base-ISO photos; notes:
 /// reference/luma-noise-reference.md "Isolated luminance specks").
+/// 3 (2026-11-29) sets the filter by the noise of the flattest 32 px blocks
+/// of every pixel (`noise_level::measure_blocks`, `luma_nr_noise`) instead
+/// of the 25th percentile of single-pixel samples, which read one position
+/// of the colour filter (0.65–1.25× the flattest blocks' noise, by camera)
+/// and took fine texture for noise in busy frames (up to 1.8×; notes:
+/// benchmark-results/nest1-2026-11-29). Sharpening keeps the sample level.
 /// Photo-wide: layers' luminance amounts follow it. Recipes without the key
 /// keep version 1.
-pub const LUMA_NOISE_VERSION: u64 = 2;
+pub const LUMA_NOISE_VERSION: u64 = 3;
 
 /// The recipe's luminance noise reduction, 1 when missing, never newer than
 /// this renderer knows.
@@ -6550,8 +6600,18 @@ pub const RENDER_VERSION_KEY: &str = "renderVersion";
 /// very warm settings with a magenta Tint (2000 K above about +10) follow
 /// the sliders smoothly instead of turning green, black or blown, or
 /// dropping the balance; other settings and photos develop as 22.
+/// 24 (2026-11-29) solves a Kelvin balance with the colour matrices of the
+/// camera profile that renders the photo, as the DNG SDK does
+/// (`camera_profile::PROFILE_WHITE_RENDER_VERSION`): a profile whose matrix
+/// differs from the camera's keeps greys neutral at very warm magenta
+/// settings instead of dropping the profile or turning them yellow; photos
+/// without a camera profile, or without a Kelvin balance, develop as 23.
+/// 25 (2026-11-29) lets the neutral RAW look's bright saturated warm
+/// colours bend towards yellow on their way to white
+/// (`path_to_white::PATH_TO_WHITE_RENDER_VERSION`); other photos develop
+/// as 24.
 /// Recipes without the key keep version 1.
-pub const RENDER_VERSION: u64 = 23;
+pub const RENDER_VERSION: u64 = 25;
 
 /// The render version from which the geometry warp places each pixel
 /// directly and computes the lens model, the manual distortion and the
@@ -6668,6 +6728,13 @@ pub fn apply_render_default(adjustments: &mut serde_json::Value) {
         map.insert(
             SHARPEN_VERSION_KEY.to_string(),
             serde_json::json!(SHARPEN_VERSION),
+        );
+        // Once stamped the recipe is no longer new: it names the colour
+        // noise filter a new edit takes (a saved RAW recipe without it keeps
+        // `color_noise::KEYLESS_EDIT_VERSION`).
+        map.insert(
+            crate::color_noise::VERSION_KEY.to_string(),
+            serde_json::json!(crate::color_noise::VERSION),
         );
         // A Reset's frame stays (`source_frame::reset_recipe`).
         map.entry(crate::source_frame::KEY)
@@ -8185,8 +8252,11 @@ pub const VIBRANCE_VERSION_KEY: &str = "vibranceVersion";
 /// and skin and spares saturated colours; lowering cuts saturated colours
 /// less than muted ones. Fitted on half of the slider atlas's 48 frames,
 /// held out on the other half (notes: parity-gaps/G06-presence.md
-/// "Vibrance"). Recipes without the key keep version 1.
-pub const VIBRANCE_VERSION: u64 = 2;
+/// "Vibrance"); 3 (2026-11-29) stops raising softly at the working gamut
+/// (ProPhoto) instead of running past it, where dark saturated blues turned
+/// near-white at one mixing level and their noise grew ×16 (ARTG1-VIB; notes:
+/// benchmark-results/vib1-2026-11-29). Recipes without the key keep version 1.
+pub const VIBRANCE_VERSION: u64 = 3;
 
 /// The recipe key naming which tone-slider response it was made with.
 pub const TONE_VERSION_KEY: &str = "toneVersion";

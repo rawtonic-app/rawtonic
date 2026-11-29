@@ -1,9 +1,10 @@
 import { invoke } from '@tauri-apps/api/core';
 import { useEffect, useState, type ReactNode } from 'react';
 import type { WhiteBalanceMode } from '../../utils/adjustments';
-import { KELVIN_SCALE, WHITE_BALANCE_PRESETS } from '../../utils/whiteBalance';
+import { KELVIN_SCALE, WHITE_BALANCE_PRESETS, kelvinRecipe } from '../../utils/whiteBalance';
 import { useTranslation } from 'react-i18next';
 import { Invokes } from '../ui/AppProperties';
+import { settingsSavesSettled, useSettingsStore } from '../../store/useSettingsStore';
 import { KELVIN_KEYS } from './sliderFeel';
 import AdjustmentControl from './AdjustmentControl';
 
@@ -11,6 +12,14 @@ export interface WhiteBalanceValues {
   whiteBalance?: WhiteBalanceMode;
   wbTemperature?: number;
   wbTint?: number;
+}
+
+/** The recipe's keys that decide which matrices solve its Kelvin balance
+ * (`kelvinRecipe` in utils/whiteBalance.ts). */
+interface KelvinRecipeValues {
+  renderVersion?: number;
+  cameraProfile?: string;
+  toneMapper?: string;
 }
 
 interface Balance {
@@ -34,7 +43,7 @@ export default function StudioWhiteBalance({
   fallback,
   picker
 }: {
-  values: WhiteBalanceValues;
+  values: WhiteBalanceValues & KelvinRecipeValues;
   imagePath: string | undefined;
   disabled: boolean;
   onChange(patch: WhiteBalanceValues): void;
@@ -46,18 +55,42 @@ export default function StudioWhiteBalance({
   picker?: ReactNode;
 }) {
   const { t } = useTranslation();
-  const [asShot, setAsShot] = useState<Balance | null>(null);
+  // The readout with the photo it belongs to: a new photo shows nothing until
+  // its own arrives, a changed profile keeps the last value until then.
+  const [readout, setReadout] = useState<{ path: string; balance: Balance | null } | null>(null);
+  const asShot = readout && readout.path === imagePath ? readout.balance : null;
+  const { renderVersion, cameraProfile, toneMapper } = values;
+  // Preferences can render every RAW with another tone mapper, which decides
+  // whether a camera profile renders (and so solves) the photo: re-read then.
+  const toneMapperOverride = useSettingsStore((s) =>
+    s.appSettings?.tonemapperOverrideEnabled ? (s.appSettings.defaultRawTonemapper ?? 'agx') : null
+  );
+  // The backend reads the saved Preferences: a save that failed leaves the
+  // old override there until a later save writes it, so read again on every
+  // written save (rare) as well as when the override changes.
+  const settingsWrites = useSettingsStore((s) => s.settingsWrites);
   useEffect(() => {
     let current = true;
-    setAsShot(null);
     if (!imagePath) return;
-    invoke<Balance | null>(Invokes.WhiteBalanceInfo, { imagePath })
-      .then((info) => current && setAsShot(info ?? null))
-      .catch(() => current && setAsShot(null));
+    // In the Kelvin of the matrices that solve the recipe's balance (a camera
+    // profile's own from renderVersion 24), so the sliders start from the
+    // value that renders As Shot.
+    // The backend reads the saved Preferences: ask once a changed tone mapper
+    // override is written.
+    settingsSavesSettled()
+      .then(() =>
+        current
+          ? invoke<Balance | null>(Invokes.WhiteBalanceInfo, {
+              imagePath,
+              recipe: kelvinRecipe({ renderVersion, cameraProfile, toneMapper })
+            }).then((info) => current && setReadout({ path: imagePath, balance: info ?? null }))
+          : undefined
+      )
+      .catch(() => current && setReadout({ path: imagePath, balance: null }));
     return () => {
       current = false;
     };
-  }, [imagePath]);
+  }, [imagePath, renderVersion, cameraProfile, toneMapper, toneMapperOverride, settingsWrites]);
   if (!asShot) return <>{fallback}</>;
 
   const mode = values.whiteBalance ?? 'asShot';

@@ -389,6 +389,27 @@ fn vibrance_version_2_compiles_only_where_vibrance_is_used() {
         Some(1),
     );
     assert!(needs_feature_pipeline(&used));
+    // Version 3 compiles its own code beside version 2's; version 2 never
+    // compiles version 3's (its exports moved with it present).
+    let both = |profile: serde_json::Value| {
+        preview_features(&get_all_adjustments_from_json(&profile, true, Some(1)))
+            & (VIBRANCE_V2_FEATURE | VIBRANCE_V3_FEATURE)
+    };
+    assert_eq!(
+        both(json!({"vibrance": 30, "vibranceVersion": 3})),
+        VIBRANCE_V2_FEATURE | VIBRANCE_V3_FEATURE
+    );
+    assert_eq!(
+        both(json!({"vibrance": 30, "vibranceVersion": 2})),
+        VIBRANCE_V2_FEATURE
+    );
+    assert_eq!(both(json!({"saturation": 30, "vibranceVersion": 3})), 0);
+    let level = |profile: serde_json::Value| {
+        vibrance_level(&get_all_adjustments_from_json(&profile, true, Some(1)))
+    };
+    assert_eq!(level(json!({"vibrance": 30, "vibranceVersion": 3})), 2);
+    assert_eq!(level(json!({"vibrance": 30, "vibranceVersion": 2})), 1);
+    assert_eq!(level(json!({"vibrance": 30})), 0);
 }
 
 #[test]
@@ -861,7 +882,11 @@ fn variant_table_allocates_only_the_pages_in_use() {
         .iter()
         .filter(|page| page.get().is_some())
         .count();
-    assert_eq!(allocated, 4);
+    // One page per distinct page of the variants set (3 at 2^19 slots a
+    // page, since render version 24's path to white).
+    let pages: std::collections::BTreeSet<usize> =
+        used.iter().map(|f| f >> VARIANT_PAGE_BITS).collect();
+    assert_eq!(allocated, pages.len());
     // The supersets in ascending order, as a scan of every variant finds them.
     for features in [
         0,
@@ -870,6 +895,8 @@ fn variant_table_allocates_only_the_pages_in_use() {
         TONE_PREVIEW_FEATURE,
         BLACKS_V16_FEATURE,
         VIBRANCE_V2_FEATURE | 32,
+        COLOR_NR_V12_FEATURE,
+        COLOR_NR_V12_FEATURE | 16,
     ] {
         // The variants set above, in ascending order: what a scan of every
         // variant would find (2^32 of them since tone version 24's bit).
@@ -945,8 +972,9 @@ fn preview_features_preserve_global_and_local_effects() {
         {
             continue;
         }
-        // Vibrance of version 2 is tested on its own (below the loop).
-        if expected & VIBRANCE_V2_FEATURE != 0 {
+        // Vibrance of versions 2 and 3 is tested on its own
+        // (`vibrance_version_2_compiles_only_where_vibrance_is_used`).
+        if expected & (VIBRANCE_V2_FEATURE | VIBRANCE_V3_FEATURE) != 0 {
             continue;
         }
         // Raised Shadows' level of version 19 likewise
@@ -972,6 +1000,16 @@ fn preview_features_preserve_global_and_local_effects() {
         // The base colour table of render version 22 likewise
         // (`base_colour_compiles_only_for_the_neutral_raw_look`).
         if expected & BASE_COLOUR_FEATURE != 0 {
+            continue;
+        }
+        // Colour noise version 12's exact luminance base likewise
+        // (`colour_noise_v12_compiles_only_for_its_recipes`).
+        if expected & COLOR_NR_V12_FEATURE != 0 {
+            continue;
+        }
+        // The path to white of render version 25 likewise
+        // (`path_to_white_compiles_only_for_the_neutral_raw_look`).
+        if expected & PATH_TO_WHITE_FEATURE != 0 {
             continue;
         }
         // Lowered Dehaze of version 2 likewise
@@ -21091,6 +21129,126 @@ fn chroma_noise_frame(width: u32, height: u32) -> DynamicImage {
     }))
 }
 
+/// Colour noise version 12's exact luminance base (`COLOR_NR_V12`) compiles
+/// only into the pipelines of recipes whose colour noise reduction (photo
+/// or a layer) runs with it: their display and export variants, feature
+/// pipelines (tone level 1024) and detail-pass slots from `DETAIL_V12_SLOT`.
+/// Version 11 recipes, and version 12 at Color 0, keep the code they had.
+#[test]
+fn colour_noise_v12_compiles_only_for_its_recipes() {
+    let features = |recipe: serde_json::Value| {
+        let adjustments = get_all_adjustments_from_json(&recipe, true, Some(1));
+        (
+            preview_features(&adjustments) & COLOR_NR_V12_FEATURE != 0,
+            export_features(&adjustments) & COLOR_NR_V12_FEATURE != 0,
+            tone_level(&adjustments) & 1024 != 0,
+            detail_level(&adjustments) >= DETAIL_V12_SLOT,
+        )
+    };
+    let on = (true, true, true, true);
+    let off = (false, false, false, false);
+    assert_eq!(
+        features(json!({"colorNoiseReduction": 25, "colorNoiseVersion": 12})),
+        on
+    );
+    assert_eq!(
+        features(json!({"colorNoiseReduction": 25, "colorNoiseVersion": 11})),
+        off
+    );
+    assert_eq!(
+        features(json!({"colorNoiseReduction": 0, "colorNoiseVersion": 12})),
+        off
+    );
+    // A layer's colour noise reduction alone.
+    let mut layer = local_profile(json!({"colorNoiseReduction": 30}));
+    layer["colorNoiseReduction"] = json!(0);
+    layer["colorNoiseVersion"] = json!(12);
+    assert_eq!(features(layer), on);
+    assert_ne!(
+        RAW_DEFAULT_PREVIEW_FEATURES & COLOR_NR_V12_FEATURE,
+        0,
+        "a new RAW edit compiles it at start"
+    );
+}
+
+/// A saturated blue beyond sRGB (linear sRGB −0.03, −0.005, 0.30: its
+/// square-root-encoded luminance is negative, as on a blue LED wall) with a
+/// dark object in front of it, with noise.
+fn saturated_blue_frame(width: u32, height: u32) -> DynamicImage {
+    let mut state = 7u32;
+    let mut noise = move || {
+        state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        (state >> 8) as f32 / (1u32 << 24) as f32 - 0.5
+    };
+    DynamicImage::ImageRgb32F(ImageBuffer::from_fn(width, height, |x, _| {
+        let base = if x < width / 2 {
+            [-0.03f32, -0.005, 0.30]
+        } else {
+            [0.004, 0.004, 0.004]
+        };
+        image::Rgb(std::array::from_fn(|c| {
+            let e = base[c].signum() * base[c].abs().sqrt() + 0.01 * noise();
+            e * e.abs()
+        }))
+    }))
+}
+
+/// Colour noise version 12 builds the filtered colour on the luminance
+/// exactly: a saturated blue beyond sRGB keeps its colour and evenness
+/// with the luminance noise reduction on, where version 11's clamped ratio
+/// darkened it, scaled its noise into blotches and left a lighter band
+/// along the dark object (BLUE1, notes: benchmark-results/blue1-2026-11-28).
+#[test]
+#[ignore = "requires a native GPU"]
+fn colour_noise_v12_keeps_a_saturated_blue_even() {
+    let context = context();
+    let (w, h) = (768, 512);
+    let image = saturated_blue_frame(w, h);
+    let render = |profile: serde_json::Value| {
+        render_source(&context, &image, profile, RenderOutputPrecision::SixteenBit).into_rgb32f()
+    };
+    let off = render(json!({ "colorNoiseReduction": 0, "lumaNoiseReduction": 0 }));
+    let nr = |version: u64| {
+        render(
+            json!({ "colorNoiseReduction": 25, "lumaNoiseReduction": 15, "colorNoiseVersion": version }),
+        )
+    };
+    let (v11, v12) = (nr(11), nr(12));
+    // Mean and standard deviation of the blue channel over columns `x0..x1`.
+    let stats = |img: &image::Rgb32FImage, x0: u32, x1: u32| {
+        let values: Vec<f64> = (16..h - 16)
+            .flat_map(|y| (x0..x1).map(move |x| (x, y)))
+            .map(|(x, y)| f64::from(img.get_pixel(x, y)[2]))
+            .collect();
+        let mean = values.iter().sum::<f64>() / values.len() as f64;
+        let var = values.iter().map(|v| (v - mean) * (v - mean)).sum::<f64>() / values.len() as f64;
+        (mean, var.sqrt())
+    };
+    let edge = w / 2;
+    let (far_off, sd_off) = stats(&off, 32, edge - 96);
+    let (far11, sd11) = stats(&v11, 32, edge - 96);
+    let (far12, sd12) = stats(&v12, 32, edge - 96);
+    let (band11, _) = stats(&v11, edge - 40, edge - 8);
+    let (band12, _) = stats(&v12, edge - 40, edge - 8);
+    println!(
+        "blue: off {far_off:.4} ± {sd_off:.4}; v11 {far11:.4} ± {sd11:.4}, band {band11:.4}; v12 {far12:.4} ± {sd12:.4}, band {band12:.4}"
+    );
+    // Version 11 darkens the blue (else the test no longer tells; its
+    // blotches need the photo's coarse noise, this frame's is white).
+    assert!(far11 < 0.9 * far_off, "v11 {far11} vs off {far_off}");
+    // Version 12: the colour of the photo without noise reduction, no
+    // noisier than it, and no lighter band next to the dark object.
+    assert!(
+        (far12 / far_off - 1.0).abs() < 0.01,
+        "v12 {far12} vs off {far_off}"
+    );
+    assert!(sd12 <= sd_off, "v12 ± {sd12} vs off ± {sd_off}");
+    assert!(
+        (band12 / far12 - 1.0).abs() < 0.02,
+        "band {band12} vs far {far12}"
+    );
+}
+
 fn render_source(
     context: &GpuContext,
     image: &DynamicImage,
@@ -21537,6 +21695,13 @@ fn a_kept_region_source_renders_each_edit_as_a_fresh_upload() {
             .unwrap()
             .flatten();
         adjustments.color_noise_measurement = measured.map(Box::new);
+        // Each edit renders with its own display variant, not a superset
+        // that happens to be compiled first: a superset may round a code
+        // differently (colour noise version 12's code compiled in), and this
+        // compares uploads, not variants.
+        if let Some(state) = processor.lock().unwrap().as_ref() {
+            prepare_preview_pipeline(&state.processor, preview_features(&adjustments));
+        }
         if !whole {
             adjustments.photo_placement = Some(crate::image_processing::PhotoPlacement {
                 photo_width: fw,
@@ -24939,6 +25104,63 @@ fn old_recipes_16_bit_exports_keep_the_legacy_detail_kernels() {
 
 #[test]
 #[ignore = "requires a native GPU adapter"]
+fn the_luminance_noise_reduction_takes_its_own_noise_level() {
+    // `luma_nr_noise` (lumaNoiseVersion 3's block level) sets the luminance
+    // noise reduction where above 0 and leaves the sharpening, which reads
+    // `noise_level`, alone; 0 renders exactly as the sample level (saved
+    // recipes, an unknown block level).
+    let context = context();
+    let (width, height) = (256u32, 192u32);
+    let view = input(&context, width, height, 17);
+    let render = |recipe: &serde_json::Value, samples: f32, blocks: Option<f32>| -> Vec<u16> {
+        let processor = GpuProcessor::new(context.clone(), width, height).unwrap();
+        let mut adjustments = get_all_adjustments_from_json(recipe, true, Some(1));
+        adjustments.global.set_noise_levels(samples, blocks);
+        let (pixels, ..) = processor
+            .run(
+                &view,
+                width,
+                height,
+                RenderRequest {
+                    adjustments,
+                    mask_bitmaps: &[],
+                    lut: None,
+                    roi: None,
+                },
+                false,
+                RenderOutputPrecision::SixteenBit,
+            )
+            .unwrap();
+        match pixels {
+            RenderedPixels::U16(pixels) => pixels,
+            _ => unreachable!(),
+        }
+    };
+    let recipe = |version: u32, luma: u32| {
+        json!({"sharpness": 40, "sharpenVersion": 8, "lumaNoiseReduction": luma,
+            "lumaNoiseVersion": version, "renderVersion": 5})
+    };
+    for samples in [0.004f32, 0.03] {
+        let v2 = render(&recipe(2, 30), samples, None);
+        // Version 2 ignores a block level; version 3 without one, or with
+        // the same, renders as version 2.
+        assert_eq!(v2, render(&recipe(2, 30), samples, Some(0.5 * samples)));
+        assert_eq!(v2, render(&recipe(3, 30), samples, None));
+        assert_eq!(v2, render(&recipe(3, 30), samples, Some(samples)));
+        // A lower block level filters less.
+        assert_ne!(v2, render(&recipe(3, 30), samples, Some(0.5 * samples)));
+        // Without luminance noise reduction the block level changes nothing
+        // (the sharpening keeps the sample level).
+        let unfiltered = render(&recipe(3, 0), samples, None);
+        assert_eq!(
+            unfiltered,
+            render(&recipe(3, 0), samples, Some(0.5 * samples))
+        );
+    }
+}
+
+#[test]
+#[ignore = "requires a native GPU adapter"]
 fn film_grain_is_symmetric_and_reaches_the_shadows() {
     // Nine flat tone bands, film grain at the imported Harsh-like setting
     // (Amount 98, Size 60, Roughness 0; the strongest skew in GRN7). Version
@@ -27955,11 +28177,285 @@ fn vibrance_version_2_weights_hue_and_chroma() {
     );
 }
 
+/// Vibrance version 3 changes smoothly with the slider near the gamut's edge:
+/// a constant-hue Oklab ray of some cyans leaves ProPhoto and comes back
+/// further out, and a limit found by testing only the ray's far end jumped
+/// from ×1.01 to ×1.34 between +74 and +75, and a colour on the edge turned
+/// black (tanh's ∞/∞ on Metal; VIB1 review). Cyans of Oklab L 0.25–0.50,
+/// C 0.15–0.26, hue 185°–210°, rendered one slider step apart.
+#[test]
+#[ignore = "requires a native GPU; Vibrance version 3 is continuous in the slider near the gamut's edge"]
+fn vibrance_version_3_is_smooth_in_the_slider_near_the_gamut_edge() {
+    let context = context();
+    let oklab_to_linear = |l: f64, c: f64, h: f64| -> [f32; 3] {
+        let (a, b) = (c * h.to_radians().cos(), c * h.to_radians().sin());
+        let l_ = (l + 0.3963377774 * a + 0.2158037573 * b).powi(3);
+        let m_ = (l - 0.1055613458 * a - 0.0638541728 * b).powi(3);
+        let s_ = (l - 0.0894841775 * a - 1.2914855480 * b).powi(3);
+        [
+            (4.0767416621 * l_ - 3.3077115913 * m_ + 0.2309699292 * s_) as f32,
+            (-1.2684380046 * l_ + 2.6097574011 * m_ - 0.3413193965 * s_) as f32,
+            (-0.0041960863 * l_ - 0.7034186147 * m_ + 1.7076147010 * s_) as f32,
+        ]
+    };
+    // 26 hues × 12 chromas × 6 lightnesses, 4 × 4 px cells.
+    let (cols, rows) = (26u32, 72u32);
+    let source = DynamicImage::ImageRgb32F(ImageBuffer::from_fn(cols * 4, rows * 4, |x, y| {
+        let (i, j) = (x / 4, y / 4);
+        let h = 185.0 + f64::from(i);
+        let c = 0.15 + 0.01 * f64::from(j % 12);
+        let l = 0.25 + 0.05 * f64::from(j / 12);
+        image::Rgb(oklab_to_linear(l, c, h))
+    }));
+    let render = |vibrance: i32| {
+        chunk_test_render(
+            &context,
+            &source,
+            &json!({"renderVersion": 3, "vibrance": vibrance, "vibranceVersion": 3}),
+            false,
+            RenderOutputPrecision::SixteenBit,
+            None,
+        )
+        .unwrap()
+        .into_rgb16()
+    };
+    let oklab = |p: &image::Rgb<u16>| -> [f64; 3] {
+        let lin = |v: u16| {
+            let c = f64::from(v) / 65535.0;
+            if c <= 0.04045 {
+                c / 12.92
+            } else {
+                ((c + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        let (r, g, b) = (lin(p[0]), lin(p[1]), lin(p[2]));
+        let l = (0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b).cbrt();
+        let m = (0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b).cbrt();
+        let s = (0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b).cbrt();
+        [
+            0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s,
+            1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s,
+            0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s,
+        ]
+    };
+    let mut previous = render(60);
+    let mut worst = (0.0f64, 0, 0, 0);
+    for vibrance in 61..=90 {
+        let next = render(vibrance);
+        for j in 0..rows {
+            for i in 0..cols {
+                let (a, b) = (
+                    oklab(previous.get_pixel(i * 4 + 2, j * 4 + 2)),
+                    oklab(next.get_pixel(i * 4 + 2, j * 4 + 2)),
+                );
+                let d =
+                    ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt();
+                if d > worst.0 {
+                    worst = (d, vibrance, i, j);
+                }
+            }
+        }
+        previous = next;
+    }
+    println!(
+        "largest step between adjacent Vibrance values: Oklab {:.4} at +{} (cell {}, {})",
+        worst.0, worst.1, worst.2, worst.3
+    );
+    // One slider step moves these colours by well under 0.01 (about one
+    // ΔE); the jump moved them by about 0.07.
+    assert!(
+        worst.0 < 0.01,
+        "Vibrance jumps between adjacent values: {worst:?}"
+    );
+}
+
+/// The shader's Vibrance-3 gamut limit (`vibrance2_gamut_scale`, compiled
+/// on its own with the functions it uses) at Oklab colours `(L, C, hue°,
+/// vibrance 0–1)`: the chroma scale it applies.
+fn vibrance3_limit_scales(context: &GpuContext, colours: &[[f32; 4]]) -> Vec<f32> {
+    let shader = include_str!("shaders/shader.wgsl");
+    let function = |name: &str| -> &str {
+        let start = shader
+            .find(&format!("\nfn {name}("))
+            .unwrap_or_else(|| panic!("{name} is missing"))
+            + 1;
+        &shader[start..start + shader[start..].find("\n}\n").unwrap() + 3]
+    };
+    let constants: String = shader
+        .lines()
+        .filter(|l| l.starts_with("const VIBRANCE2_"))
+        .map(|l| format!("{l}\n"))
+        .collect();
+    let source = format!(
+        "{constants}{}{}{}{}{}{}{}",
+        function("srgb_to_prophoto"),
+        function("oklab_to_linear_srgb"),
+        function("vibrance2_at"),
+        function("vibrance2_in_gamut"),
+        function("vibrance2_turns"),
+        function("vibrance2_gamut_scale"),
+        r#"
+@group(0) @binding(0) var<storage, read> colours: array<vec4<f32>>;
+@group(0) @binding(1) var<storage, read_write> scales: array<f32>;
+@compute @workgroup_size(64, 1, 1)
+fn main(@builtin(global_invocation_id) id: vec3<u32>) {
+    let i = id.x;
+    if (i >= arrayLength(&colours)) {
+        return;
+    }
+    let c = colours[i];
+    let lab = vec3<f32>(c.x, c.y * cos(radians(c.z)), c.y * sin(radians(c.z)));
+    let vib = c.w;
+    let reach = vibrance2_at(VIBRANCE2_CHROMA_REACH, c.z);
+    let spare = exp(-(c.y / reach) * (c.y / reach));
+    let weight = mix(vibrance2_at(VIBRANCE2_RAISE_50, c.z), vibrance2_at(VIBRANCE2_RAISE_100, c.z), clamp(2.0 * vib - 1.0, 0.0, 1.0));
+    scales[i] = vibrance2_gamut_scale(lab, 1.0 + vib * (1.0 + 2.6000 * vib) * weight * spare, oklab_to_linear_srgb(lab));
+}
+"#
+    );
+    let device = &context.device;
+    let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("vibrance 3 limit probe"),
+        source: wgpu::ShaderSource::Wgsl(source.into()),
+    });
+    let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+        label: Some("vibrance 3 limit probe"),
+        layout: None,
+        module: &module,
+        entry_point: Some("main"),
+        compilation_options: Default::default(),
+        cache: None,
+    });
+    let input = rawtonic_rawdecode::gpu_util::create_buffer_init(
+        device,
+        &wgpu::util::BufferInitDescriptor {
+            label: Some("vibrance 3 limit probe colours"),
+            contents: bytemuck::cast_slice(colours),
+            usage: wgpu::BufferUsages::STORAGE,
+        },
+    );
+    let size = (colours.len() * 4) as u64;
+    let output = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("vibrance 3 limit probe scales"),
+        size,
+        usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+        mapped_at_creation: false,
+    });
+    let read = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("vibrance 3 limit probe read"),
+        size,
+        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+        mapped_at_creation: false,
+    });
+    let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("vibrance 3 limit probe"),
+        layout: &pipeline.get_bind_group_layout(0),
+        entries: &[
+            wgpu::BindGroupEntry {
+                binding: 0,
+                resource: input.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 1,
+                resource: output.as_entire_binding(),
+            },
+        ],
+    });
+    let mut encoder = device.create_command_encoder(&Default::default());
+    {
+        let mut pass = encoder.begin_compute_pass(&Default::default());
+        pass.set_pipeline(&pipeline);
+        pass.set_bind_group(0, &bind_group, &[]);
+        pass.dispatch_workgroups((colours.len() as u32).div_ceil(64), 1, 1);
+    }
+    encoder.copy_buffer_to_buffer(&output, 0, &read, 0, size);
+    context.queue.submit([encoder.finish()]);
+    read.slice(..)
+        .map_async(wgpu::MapMode::Read, |result| result.unwrap());
+    device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+    let bytes = read.slice(..).get_mapped_range().unwrap();
+    bytemuck::cast_slice(&bytes).to_vec()
+}
+
+/// Vibrance version 3's gamut limit changes continuously with the colour:
+/// a limit at the ray's first exit from the gamut jumped where the ray just
+/// grazes the edge (Oklab L 0.25, C 0.194, hue 206.05° → 206.06° at +80:
+/// ×1.187 → ×1.469; VIB1 review round 3). Hue swept in 0.001° steps, C in
+/// 0.0002 and L in 0.0002 steps around such cyans, Vibrance +50 to +100;
+/// a step of the input may move the scale by at most 0.01 (the tables
+/// themselves move it by about 0.0001 per step; the jumps were 0.28–0.76).
+#[test]
+#[ignore = "requires a native GPU; Vibrance version 3's gamut limit is continuous in the colour"]
+fn vibrance_version_3_limit_is_continuous_in_the_colour() {
+    let context = context();
+    let vibrances = [0.5f32, 0.6, 0.7, 0.8, 0.9, 1.0];
+    let mut sweeps: Vec<(String, Vec<[f32; 4]>)> = Vec::new();
+    for &v in &vibrances {
+        for &l in &[0.20f32, 0.25, 0.30, 0.40] {
+            for &c in &[0.16f32, 0.19, 0.194, 0.22, 0.25] {
+                sweeps.push((
+                    format!("hue at L {l} C {c} vibrance {v}"),
+                    (0..20_000)
+                        .map(|i| [l, c, 195.0 + 0.001 * i as f32, v])
+                        .collect(),
+                ));
+            }
+        }
+        for &h in &[188.0f32, 195.2, 206.05] {
+            for &l in &[0.25f32, 0.35] {
+                sweeps.push((
+                    format!("chroma at L {l} hue {h} vibrance {v}"),
+                    (0..550)
+                        .map(|i| [l, 0.15 + 0.0002 * i as f32, h, v])
+                        .collect(),
+                ));
+            }
+            for &c in &[0.194f32, 0.22] {
+                sweeps.push((
+                    format!("lightness at C {c} hue {h} vibrance {v}"),
+                    (0..1250)
+                        .map(|i| [0.20 + 0.0002 * i as f32, c, h, v])
+                        .collect(),
+                ));
+            }
+        }
+    }
+    let all: Vec<[f32; 4]> = sweeps.iter().flat_map(|(_, s)| s.iter().copied()).collect();
+    let scales = vibrance3_limit_scales(&context, &all);
+    let mut at = 0;
+    let mut worst = (0.0f32, String::new(), 0);
+    for (name, sweep) in &sweeps {
+        let s = &scales[at..at + sweep.len()];
+        assert!(
+            s.iter().all(|v| v.is_finite() && *v >= 1.0),
+            "{name}: {s:?}"
+        );
+        for i in 1..s.len() {
+            let step = (s[i] - s[i - 1]).abs();
+            if step > worst.0 {
+                worst = (step, name.clone(), i);
+            }
+        }
+        at += sweep.len();
+    }
+    println!("largest change of the limit scale between neighbouring colours: {worst:?}");
+    assert!(worst.0 <= 0.01, "the limit jumps: {worst:?}");
+}
+
 #[test]
 #[ignore = "requires a native GPU; Vibrance version 2 against version 1: GPU time of a preview render per drag step"]
 fn vibrance_version_2_drag_render_time() {
     version_drag_render_times(
         |version, step| json!({ "vibrance": 20 + 3 * step, "vibranceVersion": version }),
+    );
+}
+
+#[test]
+#[ignore = "requires a native GPU; Vibrance version 3 against version 2: GPU time of a preview render per drag step"]
+fn vibrance_version_3_drag_render_time() {
+    drag_render_times_of(
+        [2, 3],
+        |version, step| json!({ "vibrance": 40 + 3 * step, "vibranceVersion": version }),
     );
 }
 
@@ -30421,6 +30917,208 @@ fn base_colour_compiles_only_for_the_neutral_raw_look() {
     );
 }
 
+/// The range-2 fallback table allocates a tone level's slots on first use:
+/// a processor holds one empty cell per tone level instead of every slot
+/// (`Range2ToneSlots`; review of PTW1). Eager slots at this build's 4096
+/// tone levels would be 37,748,736 B; main's 2048 levels held 18,874,368 B.
+#[test]
+fn range2_tone_levels_allocate_on_first_use() {
+    let levels = MAIN_OUTPUTS * 2 * TONE_LEVELS;
+    let eager = levels * std::mem::size_of::<Range2ToneSlots>();
+    let lazy = levels * std::mem::size_of::<std::sync::OnceLock<Box<Range2ToneSlots>>>();
+    let cell = std::sync::OnceLock::new();
+    let start = std::time::Instant::now();
+    let slots = range2_tone_slots(&cell);
+    let first_use = start.elapsed();
+    eprintln!(
+        "range-2 table at {TONE_LEVELS} tone levels: eager {eager} B (main at 2048: {} B), lazy {lazy} B at start, one tone level {} B in {first_use:?}",
+        eager / 2,
+        std::mem::size_of::<Range2ToneSlots>()
+    );
+    assert!(slots[0][0][0][0][0].get().is_none());
+    assert!(std::ptr::eq(slots, range2_tone_slots(&cell)));
+    assert!(lazy * 8 < eager, "{lazy} vs {eager}");
+}
+
+/// The path to white of render version 25 (`PATH_TO_WHITE`) compiles only
+/// where the base colour table does, for recipes of that version: older
+/// recipes, other looks and non-RAWs keep the pipelines they had.
+#[test]
+fn path_to_white_compiles_only_for_the_neutral_raw_look() {
+    let neutral = |recipe: serde_json::Value, raw: bool, flag: f32| {
+        let mut adjustments = get_all_adjustments_from_json(&recipe, raw, Some(2));
+        adjustments.global.tonemapper_mode = 3;
+        adjustments.global.profile_curve[15][3] = flag;
+        adjustments
+    };
+    let has = |adjustments: &AllAdjustments| {
+        let on = preview_features(adjustments) & PATH_TO_WHITE_FEATURE != 0;
+        assert_eq!(on, tone_level(adjustments) & 2048 != 0);
+        assert_eq!(
+            on,
+            export_features(adjustments) & PATH_TO_WHITE_FEATURE != 0
+        );
+        on
+    };
+    assert!(has(&neutral(json!({"renderVersion": 25}), true, 2.0)));
+    assert!(!has(&neutral(json!({}), true, 2.0)));
+    // A recipe of render version 24 keeps the base colour table alone.
+    let v24 = neutral(json!({"renderVersion": 24}), true, 2.0);
+    assert!(!has(&v24));
+    assert_ne!(preview_features(&v24) & BASE_COLOUR_FEATURE, 0);
+    assert!(!has(&neutral(json!({"renderVersion": 25}), false, 2.0)));
+    for flag in [0.0, 1.0, 3.0, 4.0, 5.0] {
+        assert!(
+            !has(&neutral(json!({"renderVersion": 25}), true, flag)),
+            "{flag}"
+        );
+    }
+    let mut agx = neutral(json!({"renderVersion": 25}), true, 2.0);
+    agx.global.tonemapper_mode = 1;
+    assert!(!has(&agx));
+    assert_ne!(
+        preview_features(&new_raw_edit(None)) & PATH_TO_WHITE_FEATURE,
+        0
+    );
+}
+
+/// The path to white on the GPU against render version 24: bright
+/// saturated warm colours turn towards yellow (CIELAB hue rises), reds
+/// never turn towards magenta, and greys, dark or unsaturated colours and
+/// colours outside the warm band keep their 16-bit values.
+#[test]
+#[ignore = "requires a native GPU; path to white against render version 24"]
+fn path_to_white_bends_bright_warm_colours_towards_yellow() {
+    let context = context();
+    // Linear sRGB scene colours: hue 0–360° in 10° steps, saturation and
+    // value grids, scaled up to 4x past white.
+    let mut colours: Vec<[f32; 3]> = Vec::new();
+    for v in [0.05f32, 0.2, 0.5, 1.0, 2.0, 4.0] {
+        for s in [0.0f32, 0.1, 0.4, 0.7, 0.95] {
+            for h in 0..36 {
+                let h = h as f32 / 36.0 * 6.0;
+                let f = |n: f32| {
+                    let k = (n + h) % 6.0;
+                    v * (1.0 - s * (k.min(4.0 - k).clamp(0.0, 1.0)))
+                };
+                colours.push([f(5.0), f(3.0), f(1.0)]);
+            }
+        }
+    }
+    let (width, height) = (colours.len() as u32, 4u32);
+    let processor = GpuProcessor::new(context.clone(), width, height).unwrap();
+    let data: Vec<f16> = (0..height)
+        .flat_map(|_| colours.iter())
+        .flat_map(|c| {
+            [
+                f16::from_f32(c[0]),
+                f16::from_f32(c[1]),
+                f16::from_f32(c[2]),
+                f16::ONE,
+            ]
+        })
+        .collect();
+    let view = context
+        .device
+        .create_texture_with_data(
+            &context.queue,
+            &wgpu::TextureDescriptor {
+                label: Some("Colour patches"),
+                size: wgpu::Extent3d {
+                    width,
+                    height,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rgba16Float,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                view_formats: &[],
+            },
+            TextureDataOrder::MipMajor,
+            bytemuck::cast_slice(&data),
+        )
+        .create_view(&Default::default());
+    let render = |version: u64| -> Vec<[u16; 3]> {
+        let recipe = json!({"renderVersion": version});
+        let mut adjustments = get_all_adjustments_from_json(&recipe, true, Some(2));
+        adjustments.global.tonemapper_mode = 3;
+        adjustments.global.profile_curve[15][3] = 2.0;
+        assert_eq!(path_to_white(&adjustments), version >= 25);
+        let (pixels, ..) = processor
+            .run(
+                &view,
+                width,
+                height,
+                RenderRequest {
+                    adjustments,
+                    mask_bitmaps: &[],
+                    lut: None,
+                    roi: None,
+                },
+                false,
+                RenderOutputPrecision::SixteenBit,
+            )
+            .unwrap();
+        let RenderedPixels::U16(pixels) = pixels else {
+            unreachable!()
+        };
+        let row = (height / 2 * width * 4) as usize;
+        pixels[row..row + (width * 4) as usize]
+            .chunks(4)
+            .map(|p| [p[0], p[1], p[2]])
+            .collect()
+    };
+    let lab = |rgb: [u16; 3]| {
+        let lin = rgb.map(|e| {
+            let e = e as f32 / 65535.0;
+            if e <= 0.04045 {
+                e / 12.92
+            } else {
+                ((e + 0.055) / 1.055).powf(2.4)
+            }
+        });
+        let x = (0.4124564 * lin[0] + 0.3575761 * lin[1] + 0.1804375 * lin[2]) / 0.95047;
+        let y = 0.2126729 * lin[0] + 0.7151522 * lin[1] + 0.0721750 * lin[2];
+        let z = (0.0193339 * lin[0] + 0.119192 * lin[1] + 0.9503041 * lin[2]) / 1.08883;
+        let f = |t: f32| {
+            if t > 0.008856452 {
+                t.cbrt()
+            } else {
+                t * 7.787037 + 16.0 / 116.0
+            }
+        };
+        let (fx, fy, fz) = (f(x), f(y), f(z));
+        [116.0 * fy - 16.0, 500.0 * (fx - fy), 200.0 * (fy - fz)]
+    };
+    let hue = |l: [f32; 3]| l[2].atan2(l[1]).to_degrees().rem_euclid(360.0);
+    let (before, after) = (render(24), render(25));
+    let mut bent = 0;
+    for (i, (b, a)) in before.iter().zip(&after).enumerate() {
+        let scene = colours[i];
+        let (step, s_index, v_index) = (i % 36, (i / 36) % 5, i / 180);
+        // Greys, barely saturated (0.1) and dark (0.05) colours, and
+        // cyan to magenta (150°–330°) keep their values.
+        if s_index <= 1 || v_index == 0 || (15..33).contains(&step) {
+            assert_eq!(a, b, "moved: scene {scene:?}");
+            continue;
+        }
+        let (lb, la) = (lab(*b), lab(*a));
+        if lb[1].hypot(lb[2]) > 5.0 && la[1].hypot(la[2]) > 5.0 {
+            let turn = (hue(la) - hue(lb) + 180.0).rem_euclid(360.0) - 180.0;
+            assert!(
+                turn > -0.05,
+                "towards magenta {turn}: scene {scene:?} {lb:?} {la:?}"
+            );
+            if turn > 2.0 {
+                bent += 1;
+            }
+        }
+    }
+    assert!(bent > 20, "only {bent} colours turned towards yellow");
+}
+
 #[test]
 #[ignore = "requires a native GPU; base colour table against its CPU reference"]
 fn base_colour_matches_its_cpu_reference() {
@@ -30602,8 +31300,31 @@ fn base_colour_adds_little_to_display_variants() {
         crate::display_variant_ir::inlined_size(&module)
     };
     for features in [RAW_DEFAULT_PREVIEW_FEATURES, 7335999 | BASE_COLOUR_FEATURE] {
+        let features = features & !PATH_TO_WHITE_FEATURE;
         let (with, without) = (size(features), size(features & !BASE_COLOUR_FEATURE));
         eprintln!("variant {features}: {without} → {with} inlined expressions");
         assert!(with > without && with - without < 400, "{without} → {with}");
+    }
+}
+
+/// The path to white adds little to what a display variant compiles (the
+/// Radeon 680M's compile budget, G76/WCC): the RAW default variant and the
+/// Basic-panel superset with Glow a new RAW edit compiles first.
+#[test]
+fn path_to_white_adds_little_to_display_variants() {
+    let shader = crate::display_variant_ir::DisplayShader::new(include_str!("shaders/shader.wgsl"));
+    let size = |features: usize| {
+        let module = shader
+            .variant_module(&variant_constants(features, false, true, true, false))
+            .unwrap();
+        crate::display_variant_ir::inlined_size(&module)
+    };
+    for features in [
+        RAW_DEFAULT_PREVIEW_FEATURES,
+        7335999 | BASE_COLOUR_FEATURE | PATH_TO_WHITE_FEATURE,
+    ] {
+        let (with, without) = (size(features), size(features & !PATH_TO_WHITE_FEATURE));
+        eprintln!("variant {features}: {without} → {with} inlined expressions");
+        assert!(with > without && with - without < 200, "{without} → {with}");
     }
 }

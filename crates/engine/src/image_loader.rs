@@ -556,6 +556,9 @@ impl Default for BaseImageOptions {
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct DecodeMeasures {
     pub noise_level: Option<f32>,
+    /// The noise level from the flattest blocks (`noise_level::measure_blocks`)
+    /// for luminance noise version 3.
+    pub block_noise_level: Option<f32>,
     pub image_key: Option<crate::image_key::ImageKey>,
     /// Airlight level (airlight.rs) for lowered Dehaze version 3.
     pub airlight: Option<f32>,
@@ -567,12 +570,18 @@ impl DecodeMeasures {
     pub fn of(image: &DynamicImage) -> Self {
         #[cfg(feature = "performance-profiling")]
         let _stage = crate::performance::PerformanceStage::new("decode_measures");
-        let ((noise_level, airlight), image_key) = rayon::join(
-            || crate::airlight::with_noise_level(image),
+        let (((noise_level, airlight), block_noise_level), image_key) = rayon::join(
+            || {
+                rayon::join(
+                    || crate::airlight::with_noise_level(image),
+                    || crate::noise_level::measure_blocks(image),
+                )
+            },
             || crate::image_key::measure(image),
         );
         Self {
             noise_level,
+            block_noise_level,
             image_key,
             airlight,
         }
@@ -583,6 +592,10 @@ impl DecodeMeasures {
         if let Some(level) = self.noise_level {
             crate::noise_level::record(path, level);
             log::info!("Noise level for '{path}': {level:.5}");
+        }
+        if let Some(level) = self.block_noise_level {
+            crate::noise_level::record_blocks(path, level);
+            log::info!("Block noise level for '{path}': {level:.5}");
         }
         if let Some(key) = self.image_key {
             crate::image_key::record(path, key);

@@ -726,7 +726,10 @@ export interface Adjustments extends Omit<RecipeKeys, HeldRecipeKey>, Required<P
    * missing = 1 (crop factors without the bodies the 2026-10-18 database
    * update added). */
   diffractionVersion?: number;
-  /** Colour noise reduction filter: 11 = version 10's filter built and
+  /** Colour noise reduction filter: 12 = version 11 with the filtered colour
+   * built on the luminance exactly (saturated colours beyond sRGB keep their
+   * brightness, no blotches or halos; `Tuning::exact_luma_base`);
+   * 11 = version 10's filter built and
    * measured on the GPU (crates/engine/src/color_noise.rs
    * `Tuning::gpu_pyramid`; faster exports, previews and exports alike);
    * 10 = multi-scale, measured per photo
@@ -806,7 +809,8 @@ export interface Adjustments extends Omit<RecipeKeys, HeldRecipeKey>, Required<P
   tintVersion?: number;
   /** Vibrance response (crates/engine/src/image_processing.rs
    * `VIBRANCE_VERSION`): 2 = Oklab chroma scaled at constant hue and
-   * luminance, weighted by hue and chroma as Camera Raw's Vibrance is; 1 or
+   * luminance, weighted by hue and chroma as Camera Raw's Vibrance is; 3 =
+   * as 2, raising stopping softly at the working gamut (ProPhoto); 1 or
    * missing on recipes that used Vibrance before it = the HSV-weighted mix.
    * Photo-wide (layers follow it). */
   vibranceVersion?: number;
@@ -881,9 +885,11 @@ export interface Adjustments extends Omit<RecipeKeys, HeldRecipeKey>, Required<P
    * Masking at their defaults). Photo-wide (layers follow it). */
   sharpenVersion?: number;
   /** Luminance noise reduction (crates/engine/src/image_processing.rs
-   * `LUMA_NOISE_VERSION`): 2 = noisy photos also lose isolated luminance
-   * specks (single pixels darker or brighter than all their neighbours,
-   * which the sharpening no longer lifts); 1 or missing on recipes that
+   * `LUMA_NOISE_VERSION`): 3 = set by the noise of the photo's flattest
+   * blocks (every pixel) instead of single-pixel samples, so busy frames are
+   * no longer smoothed as if their texture were noise; 2 = noisy photos also
+   * lose isolated luminance specks (single pixels darker or brighter than all
+   * their neighbours, which the sharpening no longer lifts); 1 or missing on recipes that
    * reduced luminance noise before it = the earlier filter (both are the
    * same without luminance noise reduction). Photo-wide (layers follow it). */
   lumaNoiseVersion?: number;
@@ -1490,7 +1496,12 @@ export const RAW_DETAIL_DEFAULTS = {
 
 /** The colour noise reduction new edits start with (notes: reference/detail.md,
  * reference/color-noise-reference.md). */
-export const COLOR_NOISE_VERSION = 11;
+export const COLOR_NOISE_VERSION = 12;
+
+/** The colour noise filter of a saved RAW recipe without colour noise
+ * settings that is not new (`color_noise::KEYLESS_EDIT_VERSION`): the
+ * newest before 12, so such edits keep their exports. */
+export const KEYLESS_EDIT_COLOR_NOISE_VERSION = 11;
 
 /** The first colour noise version that is the multi-scale filter; versions
  * from it on share its base image (no decode-time chroma clean-up). */
@@ -1752,7 +1763,7 @@ export const TEMPERATURE_VERSION = 2;
 /** The Tint response new edits start with (notes: benchmark-results/atf7-slider-travel-2026-11-08). */
 export const TINT_VERSION = 2;
 /** The Vibrance response new edits start with (notes: parity-gaps/G06-presence.md). */
-export const VIBRANCE_VERSION = 2;
+export const VIBRANCE_VERSION = 3;
 /** The Structure response new edits start with (notes: benchmark-results/atf7-slider-travel-2026-11-08,
  * benchmark-results/atf9-clarity-texture-halo-2026-11-09). */
 export const STRUCTURE_VERSION = 3;
@@ -1784,10 +1795,10 @@ export const COLOR_GRADING_VERSION = 4;
 export const SHARPEN_VERSION = 8;
 
 /** The luminance noise reduction new edits start with (notes: reference/luma-noise-reference.md). */
-export const LUMA_NOISE_VERSION = 2;
+export const LUMA_NOISE_VERSION = 3;
 
 /** The render pipeline fixes new edits start with (`renderVersion`). */
-export const RENDER_VERSION = 23;
+export const RENDER_VERSION = 25;
 
 /** The frame new edits develop (`sourceFrameVersion`,
  * crates/rawdecode/src/source_frame.rs `VERSION`). */
@@ -2592,11 +2603,16 @@ const loadedDehazeVersion = (loaded: Partial<Adjustments>): number => {
 };
 
 /** The colour noise filter of a saved recipe: its own, else the earlier
- * filter when it sets the colour amount, and the current one when it leaves
- * it to the RAW default (as the backend decides, `color_noise::multiscale`). */
+ * filter when it sets the colour amount; when it leaves it to the RAW
+ * default the current one for a new recipe and version 11 for a saved edit
+ * (as the backend decides, `recipe_versions::ColorNoiseVersion`). */
 const loadedColorNoiseVersion = (loaded: Partial<Adjustments>, isRaw: boolean): number | undefined =>
   loaded.colorNoiseVersion ??
-  ((isRaw && loaded.colorNoiseReduction === undefined) || isNewRecipe(loaded) ? COLOR_NOISE_VERSION : undefined);
+  (isNewRecipe(loaded)
+    ? COLOR_NOISE_VERSION
+    : isRaw && loaded.colorNoiseReduction === undefined
+      ? KEYLESS_EDIT_COLOR_NOISE_VERSION
+      : undefined);
 
 /** Whether a recipe develops colour noise with the multi-scale filter, as
  * the backend decides (`color_noise::multiscale`); the base image of such a

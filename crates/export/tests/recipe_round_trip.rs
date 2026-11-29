@@ -50,9 +50,9 @@ const PINNED: &[(&str, bool, u64)] = &[
     ("explicit-nulls", false, 11),
     ("nested-unknown", false, 11),
     // Clamped: a newer build's recipe renders with this build's newest version.
-    ("future-version", false, 23),
+    ("future-version", false, 25),
     ("number-forms", false, 11),
-    ("new-edit", false, 23),
+    ("new-edit", false, 25),
 ];
 
 #[test]

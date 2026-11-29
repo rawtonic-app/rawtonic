@@ -266,6 +266,10 @@ pub(super) fn basic_features(features: usize, adjustments: &AllAdjustments) -> u
             VibranceVersion::from_uniform(g.vibrance_version).oklab(),
             VIBRANCE_V2_FEATURE,
         )
+        | bit(
+            VibranceVersion::from_uniform(g.vibrance_version).gamut_limited(),
+            VIBRANCE_V3_FEATURE,
+        )
         | bit(g.hsl[0].response > 0.5, HSL_V2_FEATURE)
 }
 
@@ -288,6 +292,7 @@ pub(super) const BASIC_FEATURES: usize = TONE_PREVIEW_FEATURE
     | DEHAZE_V3_FEATURE
     | DEHAZE_V2_FEATURE
     | VIBRANCE_V2_FEATURE
+    | VIBRANCE_V3_FEATURE
     | HSL_V2_FEATURE;
 
 /// What the worker compiles with: the processor's display shader, layout
@@ -1192,9 +1197,12 @@ mod tests {
     use super::*;
 
     /// The Basic-panel superset of a new RAW edit (with the base colour
-    /// table of render version 22), with Glow and without.
-    const BASIC_GLOW: usize = 7335999 | BASE_COLOUR_FEATURE;
-    const BASIC: usize = 5238847 | BASE_COLOUR_FEATURE;
+    /// table of render version 22, colour noise version 12 and the path to
+    /// white of render version 25), with Glow and without.
+    const BASIC_GLOW: usize =
+        7335999 | BASE_COLOUR_FEATURE | COLOR_NR_V12_FEATURE | PATH_TO_WHITE_FEATURE;
+    const BASIC: usize =
+        5238847 | BASE_COLOUR_FEATURE | COLOR_NR_V12_FEATURE | PATH_TO_WHITE_FEATURE;
 
     /// Runs this module's test `name` in a process of its own and returns
     /// `false`, or `true` inside that process (the test then runs). These
@@ -1381,7 +1389,8 @@ mod tests {
     /// with its bounds, `SHADOWS_V20_FEATURE`, since version 22 with
     /// lowered Whites' offset cap, `WHITES_V22_FEATURE`, since version 23
     /// with the pixel anchor, `ANCHOR_V23_FEATURE`, since version 24 with
-    /// lowered Highlights' edge fall-back, `HIGHLIGHTS_V24_FEATURE`).
+    /// lowered Highlights' edge fall-back, `HIGHLIGHTS_V24_FEATURE`; since
+    /// vibrance version 3 with its code, `VIBRANCE_V3_FEATURE`).
     #[test]
     fn the_start_plans_what_a_new_raw_edit_plans() {
         // The plan with one main pass (display variants without the effect
@@ -1396,14 +1405,18 @@ mod tests {
         assert_eq!(exact, features);
         let basic = 5238847
             | BASE_COLOUR_FEATURE
+            | COLOR_NR_V12_FEATURE
+            | PATH_TO_WHITE_FEATURE
             | SHADOWS_V19_FEATURE
             | SHADOWS_V20_FEATURE
             | WHITES_V22_FEATURE
             | ANCHOR_V23_FEATURE
-            | HIGHLIGHTS_V24_FEATURE;
+            | HIGHLIGHTS_V24_FEATURE
+            | VIBRANCE_V3_FEATURE;
         assert_eq!(plan, vec![basic | GLOW_FEATURE, basic, features]);
-        // Response 8's detail-cache pass.
+        // Response 8's detail-cache pass, with colour noise version 12's code.
         assert_eq!(sharpen_level(&at_start), 2);
+        assert_eq!(detail_level(&at_start), 2 + DETAIL_V12_SLOT);
     }
 
     /// With the effect passes (under a compile limit, G76/EFX) one variant
@@ -1419,11 +1432,14 @@ mod tests {
         let features = preview_features(&at_start);
         let serving = 5238847
             | BASE_COLOUR_FEATURE
+            | COLOR_NR_V12_FEATURE
+            | PATH_TO_WHITE_FEATURE
             | SHADOWS_V19_FEATURE
             | SHADOWS_V20_FEATURE
             | WHITES_V22_FEATURE
             | ANCHOR_V23_FEATURE
             | HIGHLIGHTS_V24_FEATURE
+            | VIBRANCE_V3_FEATURE
             | GLOW_FEATURE
             | HALATION_FEATURE;
         assert_eq!(
@@ -1477,6 +1493,7 @@ mod tests {
             | PRESENCE_V3_FEATURE
             | DEHAZE_V3_FEATURE
             | VIBRANCE_V2_FEATURE
+            | VIBRANCE_V3_FEATURE
             | HSL_V2_FEATURE;
         assert_eq!(plan, vec![basic]);
         assert_eq!(basic & features, features);
@@ -1703,9 +1720,9 @@ mod tests {
         wait("the RAW default variant beside a heavy compile", &|| {
             processor.preview_pipelines[shown].get().is_some()
         });
-        processor.detail_pipeline_for(sharpen_level(&photo));
+        processor.detail_pipeline_slot(detail_level(&photo));
         wait("the detail-cache pass beside a heavy compile", &|| {
-            processor.detail_pipeline[sharpen_level(&photo)]
+            processor.detail_pipeline[detail_level(&photo)]
                 .get()
                 .is_some()
         });
@@ -1875,7 +1892,7 @@ mod tests {
         assert_eq!(shown, RAW_DEFAULT_PREVIEW_FEATURES);
         processor.compile_ahead_for_new_raw(None);
         let idle = &processor.idle_compiles.as_ref().unwrap().0;
-        let detail = [0, sharpen_level(&photo)];
+        let detail = [0, detail_level(&photo)];
         assert_ne!(detail[0], detail[1]);
         let (sender, ahead_run) = std::sync::mpsc::channel();
         let held = |what: &str| {
@@ -1964,9 +1981,11 @@ mod tests {
         set_compile_limit(Some(1));
         let small = super::super::small_slot();
         let processor = GpuProcessor::new(context(), 256, 256).unwrap();
-        let reopened = new_raw_edit(serde_json::json!({ "sharpenVersion": 6 }));
+        // A reopened older edit (sharpening response 6, colour noise 11).
+        let reopened =
+            new_raw_edit(serde_json::json!({ "sharpenVersion": 6, "colorNoiseVersion": 11 }));
         assert_eq!(sharpen_level(&reopened), 0);
-        let new_edit = sharpen_level(&super::super::new_raw_edit(None));
+        let new_edit = detail_level(&super::super::new_raw_edit(None));
         assert_ne!(new_edit, 0);
         processor.compile_ahead_for_new_raw(None);
         std::thread::scope(|scope| {

@@ -9,6 +9,9 @@ import { relaunchAfterPhotoSaves } from '../utils/quit';
 
 interface SettingsState {
   appSettings: AppSettings | null;
+  /** Counts the settings saves the backend has written: what it reads
+   * changed (a later save also writes what an earlier failed one held). */
+  settingsWrites: number;
   supportedTypes: SupportedTypes | null;
   osPlatform: string;
 
@@ -46,6 +49,7 @@ export function saveSettings(settings: AppSettings): Promise<void> {
   const settled = save.then(
     () => {
       unsaved = null;
+      useSettingsStore.setState((state) => ({ settingsWrites: state.settingsWrites + 1 }));
     },
     () => {
       unsaved = settings;
@@ -56,6 +60,12 @@ export function saveSettings(settings: AppSettings): Promise<void> {
     if (inFlight === settled) inFlight = null;
   });
   return save;
+}
+
+/** Resolves once every queued settings save has settled (at once when none
+ * is under way): what the backend reads from then on is the newest settings. */
+export async function settingsSavesSettled(): Promise<void> {
+  while (inFlight) await inFlight;
 }
 
 async function drainSettingsSaves(): Promise<string[]> {
@@ -126,6 +136,7 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
     await saving;
   },
   appSettings: null,
+  settingsWrites: 0,
   supportedTypes: null,
   osPlatform: '',
 

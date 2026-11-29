@@ -1,0 +1,502 @@
+// Every dialog and panel state of the UI-shots harness. A state is reached the way a person
+// reaches it where that is cheap (a click on the real control, an app command of the menu bar),
+// else by setting the store the control sets. `settings` are the preferences the app starts with.
+import { Panel } from '../components/ui/AppProperties';
+import { notify } from '../activity/notify';
+import { useExportCollisionStore } from '../store/useExportCollisionStore';
+import { useCopySettingsDialog } from '../components/studio/CopySettingsDialog';
+import { INITIAL_ADJUSTMENTS, INITIAL_MASK_CONTAINER } from '../utils/adjustments';
+import { handlers } from './mockIpc';
+import { useUpdateStore } from '../store/useUpdateStore';
+import {
+  openDevelop,
+  click,
+  clickKey,
+  command,
+  openPreferences,
+  rightClick,
+  selectPhotos,
+  stores,
+  tr,
+  typeInto,
+  wait,
+  waitFor,
+  find,
+  press
+} from './ctx';
+import type { MockLibrary } from './defaultHandlers';
+
+export interface UiState {
+  id: string;
+  group: string;
+  settings?: Record<string, unknown>;
+  /** The library the app restores at start (default: a 48-photo session; null: none, first run). */
+  library?: MockLibrary | null;
+  /** English test texts the state injects itself (not interface text): the translation check skips them. */
+  fixtures?: string[];
+  /** Backend answers the app needs from its first request on (set before it starts). */
+  prepare?(): void;
+  setup(): Promise<void>;
+}
+
+const none = async () => {};
+const state = (group: string, id: string, setup: () => Promise<void>, rest: Partial<UiState> = {}): UiState => ({
+  group,
+  id,
+  setup,
+  ...rest
+});
+
+/** The six tool tabs of Develop (Adjust, Color, Detail, Crop, Retouch, Layers). */
+const developTabs = () => [
+  ...(
+    [...document.querySelectorAll('nav')].find((n) => n.querySelectorAll('button').length === 6) ?? document.body
+  ).querySelectorAll<HTMLElement>('button')
+];
+
+/** The session menu (the library's name in the bar), then one of its items. */
+async function sessionMenu(key: string): Promise<void> {
+  await click('button[aria-haspopup=menu]');
+  await click('.rawtonic-menu-item, [role=menuitem]', tr(key));
+  await wait(600);
+}
+
+/** Sets a range input through the browser's own setter, so that React sees the change. */
+async function setRange(position: 'min' | 'max'): Promise<void> {
+  const tileWidth = () => document.querySelector('[role=option]')?.getBoundingClientRect().width ?? 0;
+  const before = tileWidth();
+  const slider = (await waitFor(() => find('input[type=range]'), 'size slider')) as HTMLInputElement;
+  const value = position === 'min' ? slider.min : slider.max;
+  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(slider, value);
+  slider.dispatchEvent(new Event('input', { bubbles: true }));
+  slider.dispatchEvent(new Event('change', { bubbles: true }));
+  await wait(600);
+  const after = tileWidth();
+  if (position === 'min' ? !(after < before) : !(after > before))
+    throw new Error(`UI shots: the grid did not follow the size slider (tile ${before} → ${after} px)`);
+}
+
+const PREFERENCE_PAGES = [
+  'general',
+  'interface',
+  'processing',
+  'developDefaults',
+  'previews',
+  'storage',
+  'tethering',
+  'shortcuts',
+  'about'
+];
+
+export const STATES: UiState[] = [
+  // ── Start
+  state('Start', 'first-run', none, { library: null }),
+  state('Start', 'first-run-tools-right', none, { library: null, settings: { studioToolLayout: 'right' } }),
+
+  // ── Library
+  state('Library', 'library-grid', none),
+  state('Library', 'library-empty-folder', none, { library: { mode: 'session', photos: 0 } }),
+  state('Library', 'library-catalog', none, { library: { mode: 'catalog', photos: 48 } }),
+  state('Library', 'library-selected', () => selectPhotos(1)),
+  state('Library', 'library-multi-selected', () => selectPhotos(5)),
+  state('Library', 'library-search-text', async () => {
+    const input = await waitFor(() => find('input[type=search], input[type=text]'), 'search box');
+    await typeInto(input as HTMLInputElement, 'DSC_100');
+  }),
+  state('Library', 'library-search-no-match', async () => {
+    const input = await waitFor(() => find('input[type=search], input[type=text]'), 'search box');
+    await typeInto(input as HTMLInputElement, 'nothing like this');
+  }),
+  state('Library', 'library-context-menu', async () => {
+    await rightClick(await waitFor(() => find('[role=option]'), 'a photo tile'));
+  }),
+
+  // ── Session bar and library dialogs
+  state('Session', 'session-menu', async () => {
+    await click('button[aria-haspopup=menu]');
+  }),
+  state('Session', 'import-dialog', () => clickKey('button', 'session.bar.ingest')),
+  state('Session', 'hot-folder', () => clickKey('button', 'session.bar.hotFolder')),
+  state('Session', 'tether-panel', () => clickKey('button', 'session.bar.tether')),
+  state('Session', 'new-library', () => command('new_session')),
+  state('Session', 'catalog-export', async () => {
+    await selectPhotos(3);
+    await sessionMenu('session.catalogExport.menu');
+    // The dialog's default once the ownership report is in: the photos' originals are included.
+    await waitFor(
+      () => document.querySelector('input[type=checkbox]:checked'),
+      'the default of Include original files'
+    );
+  }),
+  state('Session', 'catalog-import', () => sessionMenu('session.catalogImport.menu'), {
+    library: { mode: 'catalog', photos: 48 }
+  }),
+  state('Session', 'library-transfer', () => sessionMenu('session.transfer.transfer')),
+  state('Session', 'library-backup', () => sessionMenu('session.transfer.backup')),
+  state('Session', 'library-restore', () => sessionMenu('session.transfer.restore')),
+  state('Session', 'library-sync', () => sessionMenu('session.sync.menuLibrary')),
+  state('Session', 'library-folders', () => sessionMenu('session.folders.menu')),
+
+  state(
+    'Session',
+    'session-menu-catalog',
+    async () => {
+      await click('button[aria-haspopup=menu]');
+    },
+    { library: { mode: 'catalog', photos: 48 } }
+  ),
+
+  // ── Library panels
+  state('Library', 'library-metadata-browser', async () => {
+    await clickKey('button', 'studio.library.metadataFilter.button');
+    await wait(500);
+  }),
+  state('Library', 'library-grid-compact', () => setRange('min')),
+  state('Library', 'library-grid-large', () => setRange('max')),
+  state('Library', 'library-left-panel-hidden', () => command('toggle_left_panel')),
+
+  // ── Notices and the activity centre
+  state('Notices', 'toast-success', async () => {
+    await notify.success('Exported 3 photos to /Users/anna/Pictures/Output', { autoClose: false });
+    await wait(500);
+  }),
+  state(
+    'Notices',
+    'activity-centre',
+    async () => {
+      notify.error('Could not write the sidecar of DSC_1001.nef: the disk is full.', { autoClose: false });
+      notify.info('Preparing previews: 12 of 48', { autoClose: false });
+      await wait(500);
+      await command('show_activity');
+    },
+    { fixtures: ['the disk is full', 'Preparing previews'] }
+  ),
+
+  state(
+    'Notices',
+    'privacy-notice',
+    async () => {
+      await wait(300);
+    },
+    {
+      prepare: () => {
+        handlers.privacy_notice_pending = () => true;
+      }
+    }
+  ),
+  state(
+    'Notices',
+    'update-offer',
+    async () => {
+      useUpdateStore.setState({
+        update: {
+          version: '1.4.0',
+          releaseUrl: 'https://example.invalid/release',
+          appImage: false,
+          downloadUrl: 'https://example.invalid/Rawtonic.dmg',
+          assetName: 'Rawtonic.dmg',
+          assetSize: 96_000_000,
+          notes: '## New\n- Faster grid\n- Fixes',
+          inApp: true,
+          fallback: null
+        },
+        checked: true
+      });
+      await wait(500);
+    },
+    { fixtures: ['1.4.0'] }
+  ),
+  state('Notices', 'update-downloading', async () => {
+    useUpdateStore.setState({
+      update: {
+        version: '1.4.0',
+        releaseUrl: 'https://example.invalid/release',
+        appImage: false,
+        downloadUrl: 'https://example.invalid/Rawtonic.dmg',
+        assetName: 'Rawtonic.dmg',
+        assetSize: 96_000_000,
+        notes: '',
+        inApp: true,
+        fallback: null
+      },
+      installVersion: '1.4.0',
+      install: { phase: 'downloading', downloaded: 41_000_000, total: 96_000_000 },
+      checked: true
+    });
+    await wait(500);
+  }),
+  state('Notices', 'update-failed', async () => {
+    useUpdateStore.setState({
+      update: {
+        version: '1.4.0',
+        releaseUrl: 'https://example.invalid/release',
+        appImage: false,
+        downloadUrl: 'https://example.invalid/Rawtonic.dmg',
+        assetName: 'Rawtonic.dmg',
+        assetSize: 96_000_000,
+        notes: '',
+        inApp: true,
+        fallback: null
+      },
+      installVersion: '1.4.0',
+      install: { phase: 'failed', failure: { kind: 'signature' } as never, during: 'download' },
+      checked: true
+    });
+    await wait(500);
+  }),
+  state('Notices', 'camera-help', async () => {
+    stores.ui.getState().setCameraHelp({ path: '/Demo/Session/Capture/DSC_1000.nef', reason: 'unreadable' });
+    await wait(500);
+  }),
+
+  // ── Modals of the app
+  state(
+    'Modals',
+    'confirm-delete',
+    async () => {
+      stores.ui.getState().setUI({
+        confirmModalState: {
+          isOpen: true,
+          title: 'Delete photos',
+          message: 'Move 3 photos to the Trash folder of this session? You can restore them from there.',
+          confirmText: 'Move to Trash',
+          confirmVariant: 'destructive',
+          cancelText: 'Cancel'
+        }
+      });
+      await wait(400);
+    },
+    { fixtures: ['Delete photos', 'Move 3 photos', 'Move to Trash', 'Cancel'] }
+  ),
+  state(
+    'Modals',
+    'confirm-three-buttons',
+    async () => {
+      stores.ui.getState().setUI({
+        confirmModalState: {
+          isOpen: true,
+          title: 'Unsaved changes',
+          message: 'Settings were changed since the last save.',
+          confirmText: 'Save',
+          secondaryText: "Don't save",
+          cancelText: 'Cancel'
+        }
+      });
+      await wait(400);
+    },
+    { fixtures: ['Unsaved changes', 'Settings were changed', 'Save', 'Cancel'] }
+  ),
+  state('Modals', 'create-folder', async () => {
+    stores.ui.getState().setUI({ isCreateFolderModalOpen: true, folderActionTarget: '/Demo/Session/Capture' });
+    await wait(400);
+  }),
+  state('Modals', 'rename-folder', async () => {
+    stores.ui.getState().setUI({ isRenameFolderModalOpen: true, folderActionTarget: '/Demo/Session/Capture' });
+    await wait(400);
+  }),
+  state('Modals', 'rename-file', async () => {
+    await selectPhotos(1);
+    stores.ui
+      .getState()
+      .setUI({ isRenameFileModalOpen: true, renameTargetPaths: ['/Demo/Session/Capture/DSC_1000.nef'] });
+    await wait(400);
+  }),
+  state('Modals', 'collage', async () => {
+    stores.ui.getState().setUI({
+      collageModalState: {
+        isOpen: true,
+        sourceImages: ['DSC_1000.nef', 'DSC_1001.nef', 'DSC_1002.nef', 'DSC_1003.nef'].map((n) => ({
+          path: `/Demo/Session/Capture/${n}`
+        }))
+      }
+    });
+    await wait(500);
+  }),
+  state('Modals', 'merge-hdr', async () => {
+    stores.ui.getState().setUI({
+      mergeModalState: {
+        error: null,
+        isOpen: true,
+        isProcessing: false,
+        job: null,
+        kind: 'hdr',
+        overlayBase64: null,
+        previewBase64: null,
+        progressMessage: null,
+        report: null,
+        sourcePaths: ['DSC_1000.nef', 'DSC_1001.nef', 'DSC_1002.nef'].map((n) => `/Demo/Session/Capture/${n}`)
+      }
+    });
+    await wait(500);
+  }),
+  state('Modals', 'merge-error', async () => {
+    stores.ui.getState().setUI({
+      mergeModalState: {
+        error: 'The photos cannot be aligned: too little overlap between DSC_1001.nef and DSC_1002.nef.',
+        isOpen: true,
+        isProcessing: false,
+        job: null,
+        kind: 'panorama',
+        overlayBase64: null,
+        previewBase64: null,
+        progressMessage: null,
+        report: null,
+        sourcePaths: ['DSC_1000.nef', 'DSC_1001.nef', 'DSC_1002.nef'].map((n) => `/Demo/Session/Capture/${n}`)
+      }
+    });
+    await wait(500);
+  }),
+  state('Modals', 'negative-conversion', async () => {
+    stores.ui
+      .getState()
+      .setUI({ negativeModalState: { isOpen: true, targetPaths: ['/Demo/Session/Capture/DSC_1000.nef'] } });
+    await wait(500);
+  }),
+  state('Modals', 'export-collision', async () => {
+    void useExportCollisionStore.getState().ask({
+      total: 12,
+      unchangedOwn: { count: 4, names: ['DSC_1000.jpg', 'DSC_1001.jpg'] },
+      changedOwn: { count: 5, names: ['DSC_1002.jpg'] },
+      other: { count: 3, names: ['holiday.jpg'] },
+      originals: 1
+    });
+    await wait(400);
+  }),
+  state('Modals', 'copy-settings', async () => {
+    await selectPhotos(1);
+    useCopySettingsDialog.getState().open({
+      mode: 'copy',
+      source: {
+        path: '/Demo/Session/Capture/DSC_1000.nef',
+        isRaw: true,
+        adjustments: {
+          ...structuredClone(INITIAL_ADJUSTMENTS),
+          exposure: 0.7,
+          contrast: 20,
+          saturation: -10,
+          masks: [{ ...structuredClone(INITIAL_MASK_CONTAINER), id: 'a', name: 'Sky', subMasks: [] }]
+        } as never
+      },
+      targets: [],
+      remembered: [],
+      rememberedLayers: [],
+      onChoose: () => {}
+    });
+    await wait(500);
+  }),
+
+  // ── Develop tabs
+  ...['Adjust', 'Color', 'Detail', 'Crop', 'Retouch', 'Layers'].map((name, index) =>
+    state('Develop', `develop-tab-${name.toLowerCase()}`, async () => {
+      await openDevelop(Panel.Adjustments);
+      const tabs = developTabs();
+      if (!tabs[index]) throw new Error(`no Develop tab ${index}`);
+      tabs[index].click();
+      await wait(600);
+    })
+  ),
+
+  // ── Commands that open a dialog
+  state('Dialogs', 'command-palette', async () => {
+    await command('command_palette');
+  }),
+  state('Dialogs', 'duplicates', () => command('find_duplicates')),
+  state('Dialogs', 'proof-sheet', async () => {
+    await selectPhotos(6);
+    await command('proof_sheet');
+  }),
+  state('Dialogs', 'shift-capture-time', async () => {
+    await selectPhotos(4);
+    await command('shift_capture_time');
+  }),
+  state('Dialogs', 'auto-stack', async () => {
+    await selectPhotos(6);
+    await command('auto_stack');
+  }),
+  state('Dialogs', 'report-problem', () => command('report_problem')),
+  state('Dialogs', 'export-dialog', async () => {
+    await selectPhotos(3);
+    await command('toggle_export');
+  }),
+
+  // ── Develop
+  state('Develop', 'develop-adjust', () => openDevelop(Panel.Adjustments)),
+  state('Develop', 'develop-crop', () => openDevelop(Panel.Crop)),
+  state('Develop', 'develop-masks', () => openDevelop(Panel.Masks)),
+  state('Develop', 'develop-presets', () => openDevelop(Panel.Presets)),
+  state('Develop', 'develop-metadata', () => openDevelop(Panel.Metadata)),
+  state('Develop', 'develop-export', () => openDevelop(Panel.Export)),
+  state(
+    'Develop',
+    'develop-cant-open',
+    async () => {
+      handlers.load_image = () => {
+        throw 'The RAW mode of this camera is not supported yet.';
+      };
+      await openDevelop(Panel.Adjustments, false);
+    },
+    { fixtures: ['not supported yet'] }
+  ),
+
+  state(
+    'Develop',
+    'develop-layers-with-masks',
+    async () => {
+      await openDevelop(Panel.Adjustments);
+      const layers = ['Sky', 'Subject', 'Dodge'].map((name, i) => ({
+        ...structuredClone(INITIAL_MASK_CONTAINER),
+        id: `m${i}`,
+        name,
+        subMasks: []
+      }));
+      const adjustments = stores.editor.getState().adjustments;
+      stores.editor.setState({ adjustments: { ...adjustments, masks: layers } as never });
+      const tabs = developTabs();
+      tabs[5]?.click();
+      await wait(700);
+    },
+    { fixtures: ['Sky', 'Subject', 'Dodge'] }
+  ),
+  state(
+    'Develop',
+    'develop-tools-right',
+    async () => {
+      await openDevelop(Panel.Adjustments);
+    },
+    { settings: { studioToolLayout: 'right' } }
+  ),
+
+  // ── Preferences
+  ...PREFERENCE_PAGES.map((page) => state('Preferences', `prefs-${page}`, () => openPreferences(page)))
+];
+
+void stores;
+void tr;
+void wait;
+void press;
+
+/** Not a state of the app: a page with one defect of each kind, to prove that the checks see them
+ * (`npm run ui:shots -- --selftest`). */
+export const SELFTEST: UiState = {
+  id: 'selftest',
+  group: 'Selftest',
+  library: null,
+  async setup() {
+    const root = document.createElement('div');
+    root.style.cssText =
+      'position:fixed;inset:0;z-index:99999;background:#222;color:#fff;padding:20px;font:14px sans-serif';
+    root.innerHTML = `
+      <div style="width:80px;overflow:hidden;white-space:nowrap">A long text cut off without an ellipsis</div>
+      <button id="st-x" style="width:10px;height:10px;outline:none">x</button>
+      <div style="position:relative;height:30px;margin:10px 0">
+        <button style="position:absolute;left:0;width:120px;height:24px;outline:none">One</button>
+        <button style="position:absolute;left:60px;width:120px;height:24px;outline:none">Two</button>
+      </div>
+      <div style="width:100px;border:1px solid #888"><span style="display:inline-block;width:300px">sticks out of its box</span></div>
+      <div style="position:absolute;right:-60px;top:240px">text that leaves the window</div>
+      <p>Save the file to your disk and open it with the program</p>`;
+    document.body.appendChild(root);
+    document.getElementById('st-x')?.focus();
+    await wait(100);
+  }
+};
