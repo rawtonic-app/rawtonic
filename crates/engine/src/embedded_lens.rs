@@ -2046,6 +2046,38 @@ pub fn params_for_version(
     params
 }
 
+/// The camera CA version a never-edited RAW's recipe that is not new (no
+/// lens mode, but settings: a Library batch edit or Auto of a never-opened
+/// photo) reads the camera's data with when it names none or an older one:
+/// the version such recipes read when VKEY1 (2026-11-29) pinned it. Until
+/// then a recipe without a lens mode read the camera's data at the current
+/// versions whatever it named, so pinning at that day's versions leaves every
+/// saved recipe's export as it was, and a later version leaves them alone.
+pub const KEYLESS_EDIT_CA_VERSION: u64 = 1;
+/// The camera geometry version alike (`KEYLESS_EDIT_CA_VERSION`), never newer
+/// than the photo's data know (`current_geometry_version`).
+pub const KEYLESS_EDIT_GEOMETRY_VERSION: u64 = 11;
+
+/// The camera CA and geometry versions a recipe without a lens mode reads the
+/// camera's data with, `current` the newest geometry its data know
+/// (`current_geometry_version`): a new recipe's (`new`) the current ones; a
+/// saved one's its own keys, at least the pinned versions
+/// (`KEYLESS_EDIT_CA_VERSION`, `KEYLESS_EDIT_GEOMETRY_VERSION`).
+pub fn never_edited_versions(
+    adjustments: &serde_json::Value,
+    new: bool,
+    current: u64,
+) -> (u64, u64) {
+    if new {
+        return (CA_VERSION, current);
+    }
+    (
+        ca_version_of(adjustments).clamp(KEYLESS_EDIT_CA_VERSION, CA_VERSION),
+        // `current` may be below the pin (facts from before it, offline).
+        current.min(geometry_version_of(adjustments).max(KEYLESS_EDIT_GEOMETRY_VERSION)),
+    )
+}
+
 /// Profile corrections are on by default (Capture One): a photo that was never
 /// edited, whose recipe has no lens mode at all, uses the camera's correction
 /// data. Canon EOS R files, whose CR3s carry no readable correction data,
@@ -2057,7 +2089,9 @@ pub fn params_for_version(
 /// and `autoCaVersion` (`lateral_ca::apply_default`), a photo without any
 /// recipe the current `renderVersion` and `sharpenVersion`, and with the
 /// camera's data its current `cameraCaVersion` and `cameraGeometryVersion`
-/// (`current_geometry_version`).
+/// (`current_geometry_version`); a saved recipe without a lens mode (a batch
+/// edit) the versions it names or was pinned at (`never_edited_versions`,
+/// `lateral_ca::KEYLESS_EDIT_VERSION`, `edge_fringe::KEYLESS_EDIT_VERSION`).
 pub fn apply_default(adjustments: &mut serde_json::Value, source: &Path) {
     apply_default_with(adjustments, source, None);
 }
@@ -2093,9 +2127,11 @@ fn apply_default_with(
     crate::image_processing::apply_render_default(adjustments);
     crate::edge_fringe::apply_default(adjustments, new, is_raw);
     // And with the current automatic lateral CA, which decides itself
-    // against the camera's CA data (`lateral_ca::applies`, `competes`).
-    crate::lateral_ca::apply_default(adjustments, true, is_raw);
-    let geometry = bytes.map_or_else(|| current_geometry_version(source), |_| GEOMETRY_VERSION);
+    // against the camera's CA data (`lateral_ca::applies`, `competes`);
+    // a saved partial recipe the one it was pinned at.
+    crate::lateral_ca::apply_never_edited_default(adjustments, new, is_raw);
+    let current = bytes.map_or_else(|| current_geometry_version(source), |_| GEOMETRY_VERSION);
+    let (ca, geometry) = never_edited_versions(adjustments, new, current);
     // The frame it develops (stamped above for a new recipe).
     let frame = bytes.map_or_else(
         || recipe_frame(source, adjustments),
@@ -2107,9 +2143,9 @@ fn apply_default_with(
         },
     );
     let params = bytes.map_or_else(
-        || params_for_version(source, CA_VERSION, geometry, frame),
+        || params_for_version(source, ca, geometry, frame),
         |raw| {
-            read_source(source, raw, CA_VERSION, geometry, frame)
+            read_source(source, raw, ca, geometry, frame)
                 .as_ref()
                 .and_then(to_params)
         },
@@ -2121,10 +2157,11 @@ fn apply_default_with(
         adjustments[lens::CORRECTION_MODE.name()] = serde_json::json!(CAMERA_MODE);
         adjustments[lens::DISTORTION_PARAMS.name()] =
             serde_json::to_value(params).unwrap_or_default();
-        adjustments[CA_VERSION_KEY] = serde_json::json!(CA_VERSION);
-        if geometry > 0 {
-            adjustments[GEOMETRY_VERSION_KEY] = serde_json::json!(geometry);
-        }
+        adjustments[CA_VERSION_KEY] = serde_json::json!(ca);
+        // The geometry the parameters were read with (0: the data from
+        // before the key, as a recipe without it reads them,
+        // `params_for_recipe`), whatever the new edit named.
+        adjustments[GEOMETRY_VERSION_KEY] = serde_json::json!(geometry);
         return;
     }
     // rawler's embedded lens readers can panic on unsupported variants;
@@ -4026,7 +4063,7 @@ mod tests {
         let mut never = serde_json::Value::Null;
         apply_default(&mut never, source);
         assert_eq!(never["lensCorrectionMode"], CAMERA_MODE);
-        assert!(never.get(GEOMETRY_VERSION_KEY).is_none());
+        assert_eq!(geometry_version_of(&never), 0);
         forget(&path);
         // Formats the geometry versions read as before: the old facts answer
         // them (Panasonic's and Fujifilm's up to version 4, which read them

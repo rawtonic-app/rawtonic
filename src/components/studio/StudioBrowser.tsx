@@ -201,7 +201,7 @@ const Tile = memo(function Tile({
               {'★'.repeat(rating)}
             </span>
           )}
-          {film && color && colorLabels[color] && (
+          {color && colorLabels[color] && (
             <span
               className={`studio-photo-color is-${color}`}
               role="img"
@@ -245,16 +245,6 @@ const Tile = memo(function Tile({
               <Star size={film ? 9 : 11} fill={rating >= n ? 'currentColor' : 'none'} />
             </button>
           ))}
-          {color && colorLabels[color] && (
-            <span
-              className={`studio-photo-color is-${color}`}
-              role="img"
-              aria-label={colorLabels[color]}
-              title={colorLabels[color]}
-            >
-              {colorNames[color]}
-            </span>
-          )}
         </div>
       )}
     </div>
@@ -460,7 +450,7 @@ export default function StudioBrowser({
     ? dockExtent(box.width / columns, dock.names)
     : horizontal
       ? 112
-      : Math.round((box.width / columns) * 0.72) + 57;
+      : Math.round((box.width / columns) * 0.72) + 62;
   const range = visibleRange(files.length, offset, horizontal ? box.width : box.height, extent, columns);
   // The docked grid comes back where it was left (once the box is measured).
   useLayoutEffect(() => {

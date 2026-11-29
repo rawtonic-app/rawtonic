@@ -1,6 +1,11 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { installRenderCensus, startRenderCensus, takeRenderCensus } from '../../utils/renderCensus';
 
+// Every test here mounts a big part of the app (jsdom + React): 1-6 s at host load 100 on a fast
+// laptop, several times that on a slow loaded host, where the default 5 s limit failed ship runs
+// without a defect (UISH2). The limit of this file only; most tests need far less, a hang still fails.
+vi.setConfig({ testTimeout: 30_000 });
+
 // Renders per component are counted through React's DevTools hook, which
 // goes in before react-dom loads: everything React is imported below.
 installRenderCensus(globalThis);

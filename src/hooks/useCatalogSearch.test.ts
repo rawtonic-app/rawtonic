@@ -169,7 +169,24 @@ it('shows nothing, and says so, when a search fails after an earlier one worked'
   act(() => useLibraryStore.getState().setSearchCriteria({ text: 'groom' }));
   await settle();
   expect(useLibraryStore.getState().catalogMatches?.size).toBe(0);
-  expect(vi.mocked(toast.error)).toHaveBeenCalledWith(expect.stringContaining('database is locked'));
+  // Typed ahead: told in the activity centre, no toast per keystroke.
+  expect(vi.mocked(toast.error)).toHaveBeenCalledWith(expect.stringContaining('database is locked'), {
+    background: true
+  });
+});
+
+it('toasts a failed search that a click on a filter asked for', async () => {
+  useLibraryStore.setState({ searchCriteria: { text: 'bride', tags: [], mode: 'OR' } });
+  renderHook(() => useCatalogSearch());
+  await settle();
+  mockInvoke.mockRejectedValue('database is locked');
+  vi.mocked(toast.error).mockClear();
+  // The text stays; a click on a camera in the metadata filter changes the selection.
+  act(() => useLibraryStore.getState().setFilterCriteria({ metadata: { camera: ['X-T4'] } }));
+  await settle();
+  expect(vi.mocked(toast.error)).toHaveBeenCalledWith(expect.stringContaining('database is locked'), {
+    background: false
+  });
 });
 
 it('asks for answers in the form of the folder the grid lists', async () => {

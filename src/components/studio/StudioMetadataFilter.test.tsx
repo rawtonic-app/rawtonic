@@ -88,6 +88,8 @@ it("lists each field's values with counts within the shown folder, search and cu
   expect(within(column).getByText('ILCE-7RM4')).toBeTruthy();
   expect(within(column).getByText('120')).toBeTruthy();
   expect(within(column).getByText('Unknown camera')).toBeTruthy();
+  // A long value is ellipsized in the column: the full text is in its title.
+  expect(within(column).getByText('ILCE-7RM4').getAttribute('title')).toBe('ILCE-7RM4');
   expect(within(screen.getByRole('group', { name: 'Aperture' })).getByText('f/2.8')).toBeTruthy();
   expect(within(screen.getByRole('group', { name: 'File type' })).getByText('JPEG')).toBeTruthy();
 });

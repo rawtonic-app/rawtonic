@@ -1,4 +1,5 @@
 import '../../i18n';
+import i18n from 'i18next';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { invoke } from '@tauri-apps/api/core';
@@ -624,6 +625,39 @@ describe('EXIF tool', () => {
     fireEvent.change(screen.getByLabelText('Find EXIF fields'), { target: { value: 'ilce' } });
     expect(screen.queryByText('Exposure Bias Value')).toBeNull();
     expect(screen.getByText('ILCE-7M3')).toBeTruthy();
+  });
+
+  it('names the fields in the UI language, an unlisted tag in words of its own name', async () => {
+    useEditorStore.setState({
+      selectedImage: {
+        path: '/job/Capture/a.arw',
+        exif: { Make: 'NIKON', DateTimeOriginal: '2026:11:20 10:00:00', ExposureBiasValue: '0 EV', MakerNoteThing: '1' }
+      } as never
+    });
+    await act(async () => {
+      await i18n.changeLanguage('de');
+    });
+    try {
+      render(<StudioExif />);
+      expect(screen.getByText('Kamerahersteller')).toBeTruthy();
+      expect(screen.getByText('Aufnahmezeit')).toBeTruthy();
+      expect(screen.getByText('Belichtungskorrektur')).toBeTruthy();
+      expect(screen.getByText('Maker Note Thing')).toBeTruthy();
+      expect(screen.queryByText('DateTimeOriginal')).toBeNull();
+      // The filter also finds a field by the English words and by the raw tag name.
+      fireEvent.change(screen.getByLabelText('EXIF-Felder suchen'), { target: { value: 'exposure bias' } });
+      expect(screen.getByText('Belichtungskorrektur')).toBeTruthy();
+      expect(screen.queryByText('Kamerahersteller')).toBeNull();
+      fireEvent.change(screen.getByLabelText('EXIF-Felder suchen'), { target: { value: 'datetimeorig' } });
+      expect(screen.getByText('Aufnahmezeit')).toBeTruthy();
+      fireEvent.change(screen.getByLabelText('EXIF-Felder suchen'), { target: { value: '' } });
+      // The English tag name stays readable as the tooltip.
+      expect(screen.getByText('Aufnahmezeit').getAttribute('title')).toBe('DateTimeOriginal');
+    } finally {
+      await act(async () => {
+        await i18n.changeLanguage('en');
+      });
+    }
   });
 });
 

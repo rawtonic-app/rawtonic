@@ -107,6 +107,32 @@ pub fn competes(adjustments: &serde_json::Value, own_tca_untouched: bool) -> boo
         && AutoCaVersion::of(adjustments).competes()
 }
 
+/// The estimate a never-edited RAW's recipe that is not new renders with
+/// (a Library batch edit or Auto of a never-opened photo, a hand-written
+/// recipe: no lens mode, no `autoCaVersion`, but settings): the version such
+/// recipes rendered with when VKEY1 (2026-11-29) pinned it, so a later
+/// version leaves their exports as they are (as
+/// `edge_fringe::KEYLESS_EDIT_VERSION`). Every new edit the app writes
+/// names its version (`image_processing::start_new_edit`).
+pub const KEYLESS_EDIT_VERSION: u64 = 3;
+
+/// Gives the recipe of a never-edited RAW (no lens mode) without the key its
+/// estimate: the current version when the recipe was new (`new`, decided
+/// before any version is stamped on it), else [`KEYLESS_EDIT_VERSION`]. A
+/// recipe that names a version keeps it.
+pub fn apply_never_edited_default(adjustments: &mut serde_json::Value, new: bool, is_raw: bool) {
+    if !is_raw || adjustments.get(VERSION_KEY).is_some() {
+        return;
+    }
+    if adjustments.is_null() {
+        *adjustments = serde_json::json!({});
+    }
+    let version = if new { VERSION } else { KEYLESS_EDIT_VERSION };
+    if let Some(map) = adjustments.as_object_mut() {
+        map.insert(VERSION_KEY.to_string(), serde_json::json!(version));
+    }
+}
+
 /// Sets the current version on the recipe of a never-edited RAW (as the
 /// editor does for new edits); recipes that were saved are left as they
 /// are.
@@ -1998,5 +2024,17 @@ mod tests {
         let mut saved = json!({"exposure": 1});
         apply_default(&mut saved, false, true);
         assert_eq!(saved, json!({"exposure": 1}));
+        // A never-edited RAW's recipe with settings but no key (a batch
+        // edit) keeps the estimate it rendered with when it was pinned.
+        let mut partial = json!({"exposure": 1});
+        apply_never_edited_default(&mut partial, false, true);
+        assert_eq!(version_of(&partial), KEYLESS_EDIT_VERSION);
+        assert_eq!(KEYLESS_EDIT_VERSION, 3);
+        let mut new = serde_json::Value::Null;
+        apply_never_edited_default(&mut new, true, true);
+        assert_eq!(version_of(&new), VERSION);
+        let mut stated = json!({"exposure": 1, "autoCaVersion": 1});
+        apply_never_edited_default(&mut stated, false, true);
+        assert_eq!(version_of(&stated), 1);
     }
 }

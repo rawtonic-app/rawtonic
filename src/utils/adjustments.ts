@@ -792,7 +792,11 @@ export interface Adjustments extends Omit<RecipeKeys, HeldRecipeKey>, Required<P
    * (fewer dark halos beside narrow bright edges); 3 = that base also follows
    * the small blur on the pixel's own side (no light halo beside strong dark
    * edges); 4 = version 3's response with its large-scale base from a reduced
-   * grid (faster exports); 1 or missing on recipes
+   * grid (faster exports); 5 = against the surroundings' clipped offsets from
+   * the pixel's level (level fields): no rims or noisy bands on lit posts,
+   * twigs and other narrow structures next to dark; inside wide bright areas
+   * a soft brightening within version 4's (up to 2.8 L* at +100 on the test
+   * charts, version 4 3.8); 1 or missing on recipes
    * that used Clarity before it = the band against a plain blur. Photo-wide
    * (layers follow it). */
   clarityVersion?: number;
@@ -1757,7 +1761,7 @@ export const withCarriedBlacksFor = <T extends Partial<Adjustments>>(
 export const KEYLESS_TONE_VERSION = 5;
 
 /** The Clarity response new edits start with (notes: parity-gaps/G06-presence.md). */
-export const CLARITY_VERSION = 4;
+export const CLARITY_VERSION = 5;
 
 /** The Temperature response new edits start with (notes: parity-gaps/G01-base-profiles.md). */
 export const TEMPERATURE_VERSION = 2;
@@ -1938,6 +1942,15 @@ export const CAMERA_CA_VERSION = 1;
 export const CAMERA_GEOMETRY_VERSION = 11;
 /** The automatic lateral CA new RAW edits start with (notes: reference/lateral-ca.md). */
 export const AUTO_CA_VERSION = 3;
+/** The versions a never-edited RAW's recipe that is not new (a batch edit or
+ * Auto of a never-opened photo: no lens mode) renders with when it names none
+ * (or, for the camera's, an older one): those of 2026-11-29, when VKEY1 pinned
+ * them, so a later version leaves such edits' exports as they are
+ * (`lateral_ca::KEYLESS_EDIT_VERSION`, `embedded_lens::KEYLESS_EDIT_CA_VERSION`,
+ * `KEYLESS_EDIT_GEOMETRY_VERSION`; crates/engine/tests/fixtures/version-keys.json). */
+export const KEYLESS_EDIT_AUTO_CA_VERSION = 3;
+export const KEYLESS_EDIT_CAMERA_CA_VERSION = 1;
+export const KEYLESS_EDIT_CAMERA_GEOMETRY_VERSION = 11;
 
 /** Whether the automatic lateral CA correction is on for a recipe, as the
  * renderer decides (lateral_ca.rs `applies`, `competes`): its switch when

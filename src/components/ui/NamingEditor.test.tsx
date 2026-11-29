@@ -45,6 +45,11 @@ const texts = () => within(field()).getAllByRole('textbox') as HTMLInputElement[
 it('shows tokens as chips with editable free text between them', () => {
   render(<Editor initial="Shoot_{date}-{seq:3}.x" />);
   expect(chipNames()).toEqual(['Date', 'Counter']);
+  // A chip that a narrow column shortens carries its full name (and token) as a tooltip.
+  const dateChip = within(field())
+    .getAllByRole('button')
+    .find((b) => b.classList.contains('naming-chip-label'));
+  expect(dateChip?.getAttribute('title')).toBe('Date ({date})');
   expect(texts().map((t) => t.value)).toEqual(['Shoot_', '-', '.x']);
   fireEvent.change(texts()[1], { target: { value: ' · ' } });
   expect(current).toBe('Shoot_{date} · {seq:3}.x');

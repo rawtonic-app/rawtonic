@@ -1026,7 +1026,11 @@ export default function SessionWorkspace({ onNavigate, onSelectAlbum, nativeTitl
     void listen<HotFolderImported>('hot-folder-imported', (event) => {
       const { error, skipped, source } = event.payload;
       setHotFolder((current) => countHotFolderCapture(current, event.payload));
-      if (error) notify.error(i18n.t('session.toasts.hotFolderFailed', { file: source.split(/[\\/]/).pop(), error }));
+      // A hot folder imports on its own, file after file: the activity centre, not a toast per file.
+      if (error)
+        notify.error(i18n.t('session.toasts.hotFolderFailed', { file: source.split(/[\\/]/).pop(), error }), {
+          background: true
+        });
       else if (!skipped) void refreshRef.current();
     }).then((fn) => {
       if (disposed) fn();

@@ -143,9 +143,14 @@ const READ_VERSIONS: [u32; 3] = [1, 2, 3];
 /// the table ends (JPEG-to-DNG and ProRAW highlights, small NEF) (2026-11-20).
 /// 63: Hasselblad H4D-50 samples above 32767 read as highlights, not as
 /// wrapped negatives (no speckle beside clipped skies) (2026-11-29).
-/// 64: photosites that saturate early, each at its own level just below the
-/// white level, count as clipped (WB2000 magenta sun) (2026-11-29).
-pub const ENGINE_VERSION: u32 = 64;
+/// 64: Leaf MOS orientation from the Leaf metadata (backs turned a quarter
+/// developed on their side) (2026-11-29).
+/// 65: reserved for DECOV1's SRW flag-bit fix (unpacked Samsung SRW samples
+/// above the sensor's depth saturate), not merged yet.
+/// 66: a colour whose response bends over just below the white level, and
+/// falls behind the other colours there, counts as clipped from the bend
+/// (WB2000 magenta sun) (2026-11-29).
+pub const ENGINE_VERSION: u32 = 66;
 /// What a reduced copy (a Standard proxy, a thumbnail's source) keeps of the
 /// photograph's colours. 1: colours beyond sRGB (the working space's negative
 /// channels) survive the reduction, as the export develops them (2026-11-21;

@@ -51,6 +51,53 @@ fn overriding_a_raw_suffix_requires_positive_full_image_evidence() {
             RasterEvidence::Unknown
         );
     }
+    // Camera raw data behind an ordinary-looking full-size directory: a Leaf
+    // MOS (16-bit grey, Leaf's compression 99) and a Sony SRF (14-bit "RGB"
+    // whose strip holds 2 bytes per photosite) stay RAW files.
+    let mos = striped(image(400, 300, 1, 1, 16, 99), 8, 400 * 300 * 2, 300);
+    let srf = striped(image(400, 300, 2, 3, 14, 1), 8, 400 * 300 * 2, 300);
+    let short_rgb = striped(image(400, 300, 2, 3, 8, 1), 8, 400 * 300 * 2, 300);
+    // Leaf's own marker routes MOS whatever its compression.
+    let leaf = |compression| {
+        striped(
+            image(400, 300, 1, 1, 16, compression),
+            8,
+            400 * 300 * 2,
+            300,
+        )
+        .with(0x8606, Value::Longs(vec![0]))
+    };
+    // A damaged directory claiming billions of samples per pixel is not
+    // iterated (bounded memory) and proves nothing.
+    let mut huge = striped(image(400, 300, 2, 3, 8, 1), 8, 400 * 300 * 3, 300);
+    huge.entries.retain(|(tag, _)| *tag != 277);
+    let huge = huge.with(277, Value::Longs(vec![4_000_000_000]));
+    for raw in [mos, srf, short_rgb, leaf(1), leaf(7), huge] {
+        assert_eq!(
+            raster_evidence_inner(&Tiff::pages(vec![raw]).build()),
+            RasterEvidence::Unknown
+        );
+    }
+    // Rasters whose data match their size and depths stay rasters: chunky
+    // and planar, uncompressed and compressed (whose size is not checked).
+    let mut planar = striped(image(400, 300, 2, 3, 16, 1), 8, 400 * 300 * 6, 300);
+    planar.entries.retain(|(tag, _)| *tag != 284);
+    let planar = planar.with(284, Value::Shorts(vec![2]));
+    for raster in [
+        striped(image(400, 300, 2, 3, 8, 1), 8, 400 * 300 * 3, 300),
+        striped(image(401, 300, 1, 1, 1, 1), 8, 51 * 300, 300),
+        // Scans: bilevel CCITT Group 3 and Group 4 fax compression.
+        striped(image(2480, 3508, 0, 1, 1, 3), 8, 40_000, 3508),
+        striped(image(2480, 3508, 0, 1, 1, 4), 8, 40_000, 3508),
+        striped(image(400, 300, 2, 3, 16, 5), 8, 1000, 300),
+        tiled(image(400, 300, 2, 3, 8, 1), 8, 512 * 512 * 3),
+        planar,
+    ] {
+        assert_eq!(
+            raster_evidence_inner(&Tiff::pages(vec![raster]).build()),
+            RasterEvidence::Raster
+        );
+    }
     assert_eq!(
         raster_evidence_inner(b"II*\0\xff\xff\xff\x7f"),
         RasterEvidence::Unknown
