@@ -32,6 +32,8 @@ const CAMERA: TestedCamera = {
   library: '2.5.34',
   transport: 'imageCaptureCore'
 };
+/** The component waits 1 s for late files after a photo step; a mock camera's come within 5 ms. */
+const SETTLE_MS = 100;
 const SETTINGS = [{ key: 'iso', label: 'ISO', value: '160', choices: ['160', '200'], readOnly: false }];
 
 const APP = { version: '9.9.9', os: 'macos', osVersion: '26.0', arch: 'aarch64' };
@@ -118,7 +120,7 @@ const runStep = async (expected: RegExp) => {
 };
 
 it('runs the steps with the camera and reports them without serial number, paths or file names', async () => {
-  render(<TetherCameraTest camera={CAMERA} connectMs={2310} freeCameraCopies onClose={vi.fn()} />);
+  render(<TetherCameraTest settleMs={SETTLE_MS} camera={CAMERA} connectMs={2310} freeCameraCopies onClose={vi.fn()} />);
   await waitFor(() => expect(report()).toContain('- Rawtonic: 9.9.9'));
   expect(report()).toContain('| Connect | pass | 2310 ms |');
   await runStep(/\| Read settings \| pass \| 1 read, 1 changeable; \d+ ms \|/);
@@ -197,7 +199,7 @@ it('runs the steps with the camera and reports them without serial number, paths
 }, 20_000);
 
 it("sends the result only after the review, as the relay's camera-test payload", async () => {
-  render(<TetherCameraTest camera={CAMERA} connectMs={2310} freeCameraCopies onClose={vi.fn()} />);
+  render(<TetherCameraTest settleMs={SETTLE_MS} camera={CAMERA} connectMs={2310} freeCameraCopies onClose={vi.fn()} />);
   await waitFor(() => expect(report()).toContain('- Rawtonic: 9.9.9'));
   fireEvent.click(screen.getByRole('button', { name: 'Skip' }));
   const send = await screen.findByRole('button', { name: 'Send result…' });
@@ -225,7 +227,7 @@ it("sends the result only after the review, as the relay's camera-test payload",
 
 it("without the relay shares the result: GitHub's camera report form, prefilled after showing its text", async () => {
   relay = false;
-  render(<TetherCameraTest camera={CAMERA} connectMs={2310} freeCameraCopies onClose={vi.fn()} />);
+  render(<TetherCameraTest settleMs={SETTLE_MS} camera={CAMERA} connectMs={2310} freeCameraCopies onClose={vi.fn()} />);
   await waitFor(() => expect(report()).toContain('- Rawtonic: 9.9.9'));
   const share = await screen.findByRole('button', { name: 'Share the result…' });
   await waitFor(() => expect((share as HTMLButtonElement).disabled).toBe(false));
@@ -255,7 +257,7 @@ it('fails a shot whose photo did not come in, its message kept out of the report
         }),
       5
     );
-  render(<TetherCameraTest camera={CAMERA} connectMs={null} freeCameraCopies onClose={vi.fn()} />);
+  render(<TetherCameraTest settleMs={SETTLE_MS} camera={CAMERA} connectMs={null} freeCameraCopies onClose={vi.fn()} />);
   expect(report()).toContain('| Connect | pass |  |');
   for (const _ of [1, 2, 3]) fireEvent.click(screen.getByRole('button', { name: 'Skip' }));
   fireEvent.change(screen.getByLabelText('Number of shots'), { target: { value: '5' } });
@@ -287,7 +289,7 @@ it('guides a Canon tester step by step and counts each shot not received in the 
         });
     }, 5);
   const canon: TestedCamera = { ...CAMERA, model: 'Canon EOS R6', transferQueue: false, experimental: true };
-  render(<TetherCameraTest camera={canon} connectMs={null} freeCameraCopies onClose={vi.fn()} />);
+  render(<TetherCameraTest settleMs={SETTLE_MS} camera={canon} connectMs={null} freeCameraCopies onClose={vi.fn()} />);
   expect(screen.getByText('How to test your Canon camera')).toBeTruthy();
   expect(screen.getByText('Keep a memory card in the camera for the whole test.')).toBeTruthy();
   expect(await screen.findByText(/At the end, click “Send result…”/)).toBeTruthy();
@@ -300,7 +302,7 @@ it('guides a Canon tester step by step and counts each shot not received in the 
   fireEvent.click(screen.getByRole('button', { name: 'Send result…' }));
   expect(await screen.findByText(/This result comes from experimental Canon support/)).toBeTruthy();
   cleanup();
-  render(<TetherCameraTest camera={CAMERA} connectMs={null} freeCameraCopies onClose={vi.fn()} />);
+  render(<TetherCameraTest settleMs={SETTLE_MS} camera={CAMERA} connectMs={null} freeCameraCopies onClose={vi.fn()} />);
   expect(screen.queryByText('How to test your Canon camera')).toBeNull();
   expect(report()).not.toContain('Driver path');
 });
@@ -320,7 +322,7 @@ it("finds a release before its photo's commit and skips the queue step on camera
         requested: true
       });
     }, 5);
-  render(<TetherCameraTest camera={CAMERA} connectMs={null} freeCameraCopies onClose={vi.fn()} />);
+  render(<TetherCameraTest settleMs={SETTLE_MS} camera={CAMERA} connectMs={null} freeCameraCopies onClose={vi.fn()} />);
   for (const _ of [1, 2, 3]) fireEvent.click(screen.getByRole('button', { name: 'Skip' }));
   fireEvent.change(screen.getByLabelText('Number of shots'), { target: { value: '5' } });
   await runStep(/\| Shots from Rawtonic \| pass \| 5\/5/);
@@ -358,7 +360,7 @@ it('counts a RAW+JPEG exposure once, so missing exposures fail the burst', async
           requested: true
         });
     }, 5);
-  render(<TetherCameraTest camera={CAMERA} connectMs={null} freeCameraCopies onClose={vi.fn()} />);
+  render(<TetherCameraTest settleMs={SETTLE_MS} camera={CAMERA} connectMs={null} freeCameraCopies onClose={vi.fn()} />);
   for (const _ of [1, 2, 3, 4]) fireEvent.click(screen.getByRole('button', { name: 'Skip' }));
   await runStep(
     /\| Burst from Rawtonic \| FAIL \| 3\/5 in the library; \d+ ms; no photo within 60 s of the shot \(not taken, or not handed over\) \|/
@@ -368,7 +370,7 @@ it('counts a RAW+JPEG exposure once, so missing exposures fail the burst', async
 it('asks the camera for nothing more once the test is closed', async () => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
   onCapture = () => undefined;
-  render(<TetherCameraTest camera={CAMERA} connectMs={null} freeCameraCopies onClose={vi.fn()} />);
+  render(<TetherCameraTest settleMs={SETTLE_MS} camera={CAMERA} connectMs={null} freeCameraCopies onClose={vi.fn()} />);
   for (const _ of [1, 2, 3]) fireEvent.click(screen.getByRole('button', { name: 'Skip' }));
   fireEvent.change(screen.getByLabelText('Number of shots'), { target: { value: '5' } });
   fireEvent.click(screen.getByRole('button', { name: 'Run' }));
@@ -384,7 +386,7 @@ it('asks the camera for nothing more once the test is closed', async () => {
 it("runs under React's StrictMode (its effects set up twice)", async () => {
   render(
     <StrictMode>
-      <TetherCameraTest camera={CAMERA} connectMs={null} freeCameraCopies onClose={vi.fn()} />
+      <TetherCameraTest settleMs={SETTLE_MS} camera={CAMERA} connectMs={null} freeCameraCopies onClose={vi.fn()} />
     </StrictMode>
   );
   await runStep(/\| Read settings \| pass \|/);
@@ -408,7 +410,7 @@ it('fails a step whose RAW was not added although its JPEG was', async () => {
           requested: true
         });
     }, 5);
-  render(<TetherCameraTest camera={CAMERA} connectMs={null} freeCameraCopies onClose={vi.fn()} />);
+  render(<TetherCameraTest settleMs={SETTLE_MS} camera={CAMERA} connectMs={null} freeCameraCopies onClose={vi.fn()} />);
   for (const _ of [1, 2, 3]) fireEvent.click(screen.getByRole('button', { name: 'Skip' }));
   fireEvent.change(screen.getByLabelText('Number of shots'), { target: { value: '5' } });
   await runStep(/\| Shots from Rawtonic \| FAIL \| 5\/5 in the library; .*5 files not added or shots not delivered \|/);
@@ -438,7 +440,7 @@ it('a companion that fails to download, or fails after its step ended, fails tha
         exposure: n
       });
     }, 5);
-  render(<TetherCameraTest camera={CAMERA} connectMs={null} freeCameraCopies onClose={vi.fn()} />);
+  render(<TetherCameraTest settleMs={SETTLE_MS} camera={CAMERA} connectMs={null} freeCameraCopies onClose={vi.fn()} />);
   for (const _ of [1, 2, 3, 4]) fireEvent.click(screen.getByRole('button', { name: 'Skip' }));
   await runStep(
     /\| Burst from Rawtonic \| FAIL \| 5\/5 in the library; \d+ ms; 5 files not added or shots not delivered \|/
@@ -489,7 +491,7 @@ it('a failure goes to the step whose exposure it belongs to, not the step runnin
         }),
       5
     );
-  render(<TetherCameraTest camera={CAMERA} connectMs={null} freeCameraCopies onClose={vi.fn()} />);
+  render(<TetherCameraTest settleMs={SETTLE_MS} camera={CAMERA} connectMs={null} freeCameraCopies onClose={vi.fn()} />);
   for (const _ of [1, 2, 3]) fireEvent.click(screen.getByRole('button', { name: 'Skip' }));
   fireEvent.change(screen.getByLabelText('Number of shots'), { target: { value: '5' } });
   await runStep(/\| Shots from Rawtonic \| pass \|/);
@@ -552,7 +554,7 @@ it('a RAW that fails first keeps its exposure: its JPEG in the next step is no n
         emit('tether-capture-failed', { kind: 'timeout', message: 'never came', connection: null, exposure: null });
       else emit('tether-captured', jpeg(n));
     }, 5);
-  render(<TetherCameraTest camera={CAMERA} connectMs={null} freeCameraCopies onClose={vi.fn()} />);
+  render(<TetherCameraTest settleMs={SETTLE_MS} camera={CAMERA} connectMs={null} freeCameraCopies onClose={vi.fn()} />);
   for (const _ of [1, 2, 3]) fireEvent.click(screen.getByRole('button', { name: 'Skip' }));
   fireEvent.change(screen.getByLabelText('Number of shots'), { target: { value: '5' } });
   await runStep(/\| Shots from Rawtonic \| FAIL \| 4\/5 in the library;/);
@@ -581,7 +583,7 @@ it("a companion's failure ends no other shot's wait", async () => {
       pendingJpegFailure = () =>
         emit('tether-capture-failed', { kind: 'timeout', message: 'JPG timed out', connection: 1, exposure: n });
     }, 5);
-  render(<TetherCameraTest camera={CAMERA} connectMs={null} freeCameraCopies onClose={vi.fn()} />);
+  render(<TetherCameraTest settleMs={SETTLE_MS} camera={CAMERA} connectMs={null} freeCameraCopies onClose={vi.fn()} />);
   for (const _ of [1, 2, 3, 4]) fireEvent.click(screen.getByRole('button', { name: 'Skip' }));
   await runStep(
     /\| Burst from Rawtonic \| FAIL \| 5\/5 in the library; \d+ ms; 4 files not added or shots not delivered \|/
@@ -617,7 +619,7 @@ it('a step with a photo whose exposure cannot be told is inconclusive, never pas
           requested: true
         });
     }, 5);
-  render(<TetherCameraTest camera={CAMERA} connectMs={null} freeCameraCopies onClose={vi.fn()} />);
+  render(<TetherCameraTest settleMs={SETTLE_MS} camera={CAMERA} connectMs={null} freeCameraCopies onClose={vi.fn()} />);
   for (const _ of [1, 2, 3]) fireEvent.click(screen.getByRole('button', { name: 'Skip' }));
   fireEvent.change(screen.getByLabelText('Number of shots'), { target: { value: '5' } });
   await runStep(
@@ -662,7 +664,7 @@ it('an ambiguous file that fails makes its step inconclusive, and earlier-run ph
           ambiguous: [2, 3]
         });
     }, 5);
-  render(<TetherCameraTest camera={CAMERA} connectMs={null} freeCameraCopies onClose={vi.fn()} />);
+  render(<TetherCameraTest settleMs={SETTLE_MS} camera={CAMERA} connectMs={null} freeCameraCopies onClose={vi.fn()} />);
   // A photo left from an earlier run comes in meanwhile (no release follows).
   emit('tether-captured', {
     cameraName: 'OLD1.RAF',
@@ -724,7 +726,7 @@ it('a photo of a shot from before the test does not answer a test shot', async (
         requested: true
       });
     }, 5);
-  render(<TetherCameraTest camera={CAMERA} connectMs={null} freeCameraCopies onClose={vi.fn()} />);
+  render(<TetherCameraTest settleMs={SETTLE_MS} camera={CAMERA} connectMs={null} freeCameraCopies onClose={vi.fn()} />);
   for (const _ of [1, 2, 3]) fireEvent.click(screen.getByRole('button', { name: 'Skip' }));
   fireEvent.change(screen.getByLabelText('Number of shots'), { target: { value: '5' } });
   await runStep(/\| Shots from Rawtonic \| FAIL \| 4\/5 in the library;/);
@@ -758,7 +760,7 @@ it('an ambiguous file makes every step it may belong to inconclusive', async () 
           ambiguous: [2, 7]
         });
     }, 5);
-  render(<TetherCameraTest camera={CAMERA} connectMs={null} freeCameraCopies onClose={vi.fn()} />);
+  render(<TetherCameraTest settleMs={SETTLE_MS} camera={CAMERA} connectMs={null} freeCameraCopies onClose={vi.fn()} />);
   for (const _ of [1, 2, 3]) fireEvent.click(screen.getByRole('button', { name: 'Skip' }));
   fireEvent.change(screen.getByLabelText('Number of shots'), { target: { value: '5' } });
   await runStep(/\| Shots from Rawtonic \| pass \|/);
@@ -794,7 +796,7 @@ it('a failure of a request the test did not send fails no step', async () => {
           ambiguous: []
         });
     }, 5);
-  render(<TetherCameraTest camera={CAMERA} connectMs={null} freeCameraCopies onClose={vi.fn()} />);
+  render(<TetherCameraTest settleMs={SETTLE_MS} camera={CAMERA} connectMs={null} freeCameraCopies onClose={vi.fn()} />);
   for (const _ of [1, 2, 3]) fireEvent.click(screen.getByRole('button', { name: 'Skip' }));
   fireEvent.change(screen.getByLabelText('Number of shots'), { target: { value: '5' } });
   await runStep(/\| Shots from Rawtonic \| pass \| 5\/5 in the library;/);
@@ -813,7 +815,7 @@ it('a failure of a request the test did not send fails no step', async () => {
 }, 20_000);
 
 it("a release of a photo committed before the test is none of the test's", async () => {
-  render(<TetherCameraTest camera={CAMERA} connectMs={null} freeCameraCopies onClose={vi.fn()} />);
+  render(<TetherCameraTest settleMs={SETTLE_MS} camera={CAMERA} connectMs={null} freeCameraCopies onClose={vi.fn()} />);
   // Committed before the test opened: its release comes now.
   emit('tether-released', { cameraName: 'DSCF50.RAF', connection: 1, exposure: 50, freed: true, error: null });
   for (const _ of [1, 2, 3]) fireEvent.click(screen.getByRole('button', { name: 'Skip' }));
@@ -838,7 +840,7 @@ it('changes ISO from Auto to a plain number and sets Auto back', async () => {
     'Auto ISO Multi Frame Noise Reduction',
     '100 Multi Frame Noise Reduction'
   ];
-  render(<TetherCameraTest camera={CAMERA} connectMs={null} freeCameraCopies onClose={vi.fn()} />);
+  render(<TetherCameraTest settleMs={SETTLE_MS} camera={CAMERA} connectMs={null} freeCameraCopies onClose={vi.fn()} />);
   fireEvent.click(screen.getByRole('button', { name: 'Skip' }));
   await runStep(/\| Change a setting \| pass \| ISO Auto ISO → 100 changed, read back and set back/);
   expect(iso).toBe('Auto ISO');
@@ -850,13 +852,13 @@ it('says when the camera kept its value or chose another, and sets it back', asy
   iso = 'Auto ISO';
   isoChoices = ['Auto ISO', '100', '400'];
   isoAfterSet = (asked) => (asked === 'Auto ISO' ? asked : iso);
-  render(<TetherCameraTest camera={CAMERA} connectMs={null} freeCameraCopies onClose={vi.fn()} />);
+  render(<TetherCameraTest settleMs={SETTLE_MS} camera={CAMERA} connectMs={null} freeCameraCopies onClose={vi.fn()} />);
   fireEvent.click(screen.getByRole('button', { name: 'Skip' }));
   await runStep(/\| Change a setting \| FAIL \| \d+ ms; ISO: the camera kept Auto ISO when set to 100 \|/);
   cleanup();
   iso = '100';
   isoAfterSet = (asked) => (asked === '400' ? '320' : asked);
-  render(<TetherCameraTest camera={CAMERA} connectMs={null} freeCameraCopies onClose={vi.fn()} />);
+  render(<TetherCameraTest settleMs={SETTLE_MS} camera={CAMERA} connectMs={null} freeCameraCopies onClose={vi.fn()} />);
   fireEvent.click(screen.getByRole('button', { name: 'Skip' }));
   await runStep(/\| Change a setting \| FAIL \| \d+ ms; ISO: set to 400 \(from 100\), the camera chose 320 \|/);
   expect(iso).toBe('100');
@@ -864,7 +866,7 @@ it('says when the camera kept its value or chose another, and sets it back', asy
 
 it('says why the photo on screen was not timed', async () => {
   useUIStore.setState({ activeView: 'library' });
-  render(<TetherCameraTest camera={CAMERA} connectMs={null} freeCameraCopies onClose={vi.fn()} />);
+  render(<TetherCameraTest settleMs={SETTLE_MS} camera={CAMERA} connectMs={null} freeCameraCopies onClose={vi.fn()} />);
   for (const _ of [1, 2, 3]) fireEvent.click(screen.getByRole('button', { name: 'Skip' }));
   fireEvent.change(screen.getByLabelText('Number of shots'), { target: { value: '5' } });
   await runStep(

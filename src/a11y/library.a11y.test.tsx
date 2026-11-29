@@ -105,20 +105,27 @@ it('Library workspace (grid) has no new accessibility violations', async () => {
   await expectNoNewViolations('library grid', LIBRARY_ALLOWED, { page: true });
 });
 
-it('Develop workspace shell (bars, filmstrip, panels) has no new accessibility violations', async () => {
-  useUIStore.setState({ activeView: 'editor', studioToolLayout: 'split-tools' });
-  workspace();
-  await act(async () => {});
-  expectRendered();
-  // The real Develop tools, not an error fallback.
-  expect(screen.getByRole('navigation', { name: 'Adjustment tools' })).toBeTruthy();
-  // The RAW white balance (Kelvin), not the relative fallback for files without one.
-  document.querySelectorAll('details').forEach((group) => {
-    group.open = true;
-  });
-  await screen.findByLabelText('White balance mode');
-  await expectNoNewViolations('develop shell', LIBRARY_ALLOWED, { page: true });
-});
+// Renders the whole Develop workspace and runs one axe scan of it; this cannot be split. Whole-test
+// durations were 2.6–3.2 s at host load 5–30 (vitest JSON, FTT1 2026-11-29); 15 s is headroom, not a
+// prediction.
+it(
+  'Develop workspace shell (bars, filmstrip, panels) has no new accessibility violations',
+  { timeout: 15_000 },
+  async () => {
+    useUIStore.setState({ activeView: 'editor', studioToolLayout: 'split-tools' });
+    workspace();
+    await act(async () => {});
+    expectRendered();
+    // The real Develop tools, not an error fallback.
+    expect(screen.getByRole('navigation', { name: 'Adjustment tools' })).toBeTruthy();
+    // The RAW white balance (Kelvin), not the relative fallback for files without one.
+    document.querySelectorAll('details').forEach((group) => {
+      group.open = true;
+    });
+    await screen.findByLabelText('White balance mode');
+    await expectNoNewViolations('develop shell', LIBRARY_ALLOWED, { page: true });
+  }
+);
 
 it('Export dialog, opened from the workspace, has no new accessibility violations', async () => {
   useUIStore.setState({ activeView: 'library', activePanel: Panel.Adjustments });

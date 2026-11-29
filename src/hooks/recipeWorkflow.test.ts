@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 // Pins what the editor SAVES today (base aa8e7f3c) when a photo with a given
 // stored recipe is opened, Exposure is changed by +0.3 and the recipe is
 // saved: load (`editorRecipe` = normalizeLoadedAdjustments + camera crop +
@@ -178,7 +179,7 @@ describe('recorded behaviour worth a second look', () => {
     'a Reset recipe, a lens-only recipe and null all save as a new edit at the current versions',
     () => {
       for (const name of ['null', 'empty', 'frame-only', 'lens-profile-only']) {
-        expect(saved(`raw.${name}`)).toMatchObject({ renderVersion: 23, sourceFrameVersion: 3, toneVersion: 23 });
+        expect(saved(`raw.${name}`)).toMatchObject({ renderVersion: 23, sourceFrameVersion: 3, toneVersion: 24 });
       }
     }
   );

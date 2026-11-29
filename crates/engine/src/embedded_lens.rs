@@ -4449,11 +4449,12 @@ mod tests {
         let mut never = serde_json::Value::Null;
         apply_default(&mut never, &jpeg);
         // No camera data: only the current render version, sharpening
-        // response and frame version, as a new edit.
+        // response, colour noise filter and frame version, as a new edit.
         assert_eq!(
             never,
             serde_json::json!({"renderVersion": crate::image_processing::RENDER_VERSION,
                 "sharpenVersion": crate::image_processing::SHARPEN_VERSION,
+                "colorNoiseVersion": crate::color_noise::VERSION,
                 "sourceFrameVersion": crate::source_frame::VERSION})
         );
         let mut saved = serde_json::json!({"lensCorrectionMode": "manual", "exposure": 1});

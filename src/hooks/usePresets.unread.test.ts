@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { beforeEach, expect, it, vi } from 'vitest';
 import { invoke } from '@tauri-apps/api/core';
 import { loadPresetLibrary, resetPresetLibrary, usePresetStore } from './usePresets';

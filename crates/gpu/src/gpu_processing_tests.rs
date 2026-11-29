@@ -724,6 +724,59 @@ fn anchor_version_23_compiles_only_for_its_recipes() {
 }
 
 #[test]
+fn highlights_version_24_compiles_only_for_its_recipes() {
+    // Version 24 changes the Camera Raw look's lowered Highlights only.
+    let adjustments = |profile: serde_json::Value| {
+        let mut a = get_all_adjustments_from_json(&profile, true, Some(1));
+        a.global.tonemapper_mode = 3;
+        a
+    };
+    let features = |profile: serde_json::Value| {
+        preview_features(&adjustments(profile)) & HIGHLIGHTS_V24_FEATURE
+    };
+    for edit in [
+        json!({"highlights": -30, "toneVersion": 24}),
+        json!({"shadows": 30, "highlights": -30, "whites": -20, "toneVersion": 24}),
+    ] {
+        assert_eq!(features(edit.clone()), HIGHLIGHTS_V24_FEATURE, "{edit}");
+        // Under another look the shader never runs it.
+        for mode in [0, 1, 2, 4] {
+            let mut other = adjustments(edit.clone());
+            other.global.tonemapper_mode = mode;
+            assert_eq!(
+                preview_features(&other) & HIGHLIGHTS_V24_FEATURE,
+                0,
+                "{edit} {mode}"
+            );
+            assert_eq!(tone_level(&other) & 512, 0, "{edit} {mode}");
+        }
+    }
+    let mut layer = local_profile(json!({"highlights": -30}));
+    layer["toneVersion"] = json!(24);
+    assert_eq!(features(layer), HIGHLIGHTS_V24_FEATURE);
+    // Version 23's recipes, raised Highlights, other sliders and the key
+    // alone keep the shader without it: saved edits compile the code they
+    // had.
+    for edit in [
+        json!({"highlights": -30, "toneVersion": 23}),
+        json!({"shadows": 30, "highlights": 30, "toneVersion": 24}),
+        json!({"whites": -30, "blacks": 20, "contrast": 20, "toneVersion": 24}),
+        json!({"toneVersion": 24}),
+    ] {
+        assert_eq!(features(edit.clone()), 0, "{edit}");
+    }
+    // Its feature pipeline is version 23's plus the fall-back.
+    assert_eq!(
+        tone_level(&adjustments(json!({"highlights": -30, "toneVersion": 24}))),
+        4 | 128 | 512
+    );
+    assert_eq!(
+        tone_level(&adjustments(json!({"highlights": -30, "toneVersion": 23}))),
+        4 | 128
+    );
+}
+
+#[test]
 fn shadows_version_19_compiles_only_where_shadows_are_raised() {
     let adjustments =
         |profile: serde_json::Value| get_all_adjustments_from_json(&profile, true, Some(1));
@@ -817,11 +870,17 @@ fn variant_table_allocates_only_the_pages_in_use() {
         TONE_PREVIEW_FEATURE,
         BLACKS_V16_FEATURE,
         VIBRANCE_V2_FEATURE | 32,
+        COLOR_NR_V12_FEATURE,
+        COLOR_NR_V12_FEATURE | 16,
     ] {
-        let dense: Vec<usize> = (features..PREVIEW_PIPELINE_COUNT)
+        // The variants set above, in ascending order: what a scan of every
+        // variant would find (2^32 of them since tone version 24's bit).
+        let mut dense: Vec<usize> = used
+            .into_iter()
             .filter(|&superset| superset & features == features)
             .filter_map(|superset| table.get(superset).and_then(|slot| slot.get()).copied())
             .collect();
+        dense.sort_unstable();
         let sparse: Vec<usize> = table
             .supersets(features)
             .filter_map(|slot| slot.get().copied())
@@ -838,7 +897,9 @@ fn no_tone_v5(features: usize) -> usize {
 
 #[test]
 fn preview_features_preserve_global_and_local_effects() {
-    for expected in 0..PREVIEW_PIPELINE_COUNT {
+    // Below the highest bit (tone version 24's lowered Highlights, tested on
+    // its own: `highlights_version_24_compiles_only_for_its_recipes`).
+    for expected in 0..HIGHLIGHTS_V24_FEATURE {
         // Refinements matter only with noise reduction.
         if expected & REFINED_NR_PREVIEW_FEATURE != 0 && expected & 16 == 0 {
             continue;
@@ -913,6 +974,11 @@ fn preview_features_preserve_global_and_local_effects() {
         // The base colour table of render version 22 likewise
         // (`base_colour_compiles_only_for_the_neutral_raw_look`).
         if expected & BASE_COLOUR_FEATURE != 0 {
+            continue;
+        }
+        // Colour noise version 12's exact luminance base likewise
+        // (`colour_noise_v12_compiles_only_for_its_recipes`).
+        if expected & COLOR_NR_V12_FEATURE != 0 {
             continue;
         }
         // Lowered Dehaze of version 2 likewise
@@ -1164,13 +1230,21 @@ fn curve_upload_counts_cannot_exceed_the_uniform_arrays() {
 #[ignore = "requires a native GPU"]
 fn export_processors_compile_no_display_variant_ahead() {
     let context = context();
+    // The started slots of the allocated pages (a scan of all 2^32 variants
+    // would take minutes).
     let started = |processor: &GpuProcessor| {
-        (0..PREVIEW_PIPELINE_COUNT)
-            .filter(|&features| {
-                processor
-                    .preview_compilation
-                    .get(features)
-                    .is_some_and(|slot| slot.get().is_some())
+        processor
+            .preview_compilation
+            .pages
+            .iter()
+            .enumerate()
+            .filter_map(|(page, slots)| slots.get().map(|slots| (page, slots)))
+            .flat_map(|(page, slots)| {
+                slots
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, slot)| slot.get().is_some())
+                    .map(move |(slot, _)| (page << VARIANT_PAGE_BITS) | slot)
             })
             .collect::<Vec<_>>()
     };
@@ -15862,6 +15936,137 @@ fn tone_version_14_highlights_no_light_rim() {
     }
 }
 
+/// Lit lettering on a dark ground (HLH1): vertical strokes 20 px wide every
+/// 64 px, their edges soft as a lens draws them (a logistic over about
+/// 3 px) and their level falling 0.6 EV from the middle to the edges, at
+/// four levels (one per band of 270 rows) from −4.5 to −3 EV over a ground
+/// at −7.5 EV. Rendered at Exposure +2, the strokes' edges pass through
+/// the tones lowered Highlights starts to pull. Row 0 of each band holds a
+/// slow ramp instead (the per-pixel response, see the test).
+fn highlights_v24_strokes(width: u32, height: u32) -> Vec<f32> {
+    (0..height)
+        .flat_map(|y| (0..width).map(move |x| (x, y)))
+        .map(|(x, y)| {
+            let band = y / 270;
+            if y % 270 < 24 {
+                // A ramp from −9.5 to 0 EV over the row: neighbours 8 px
+                // apart differ by 0.07 EV.
+                return (2.0f32).powf(-9.5 + 9.5 * x as f32 / (width - 1) as f32);
+            }
+            let level = -4.5 + 0.5 * band as f32;
+            let centre = (x / 64) as f32 * 64.0 + 32.0;
+            let d = (x as f32 + 0.5 - centre).abs();
+            let inside = 1.0 / (1.0 + ((d - 10.0) / 0.75).exp());
+            let falloff = 0.6 * (d / 10.0).min(1.0).powi(2);
+            let bright = (2.0f32).powf(level - falloff);
+            let ground = (2.0f32).powf(-7.5);
+            ground + (bright - ground) * inside
+        })
+        .collect()
+}
+
+#[test]
+#[ignore = "requires a native GPU; lowered Highlights of tone version 24 draws no rim inside lit lettering"]
+fn tone_version_24_highlights_no_rim_in_bright_shapes() {
+    let context = context();
+    // 1080 rows: the base's samples at their reference size.
+    let (width, height) = (1024u32, 1080u32);
+    let _limit = DeviceCompileLimit::set(&context);
+    let processor = GpuProcessor::for_exports(context.clone(), width, height).unwrap();
+    let strokes = grey_texture(
+        &context,
+        width,
+        height,
+        &highlights_v24_strokes(width, height),
+    );
+    let look = (3, 2.0);
+    let render = |recipe: serde_json::Value| {
+        render_raw_look(&processor, &strokes, (width, height), &recipe, look)
+    };
+    let w = width as usize;
+    // Rows 4..20 of a band: the ramp; rows 40..230: the strokes, averaged
+    // over rows into one profile per band.
+    let lstar_row_mean = |img: &[[u16; 3]], band: usize, rows: std::ops::Range<usize>| {
+        let n = rows.len() as f64;
+        (0..w)
+            .map(|x| {
+                rows.clone()
+                    .map(|r| lstar_of_codes(&img[(band * 270 + r) * w + x]))
+                    .sum::<f64>()
+                    / n
+            })
+            .collect::<Vec<f64>>()
+    };
+    // Without lowered Highlights version 24 renders as version 23, and so
+    // does lowered Highlights under the other looks.
+    for recipe in [
+        json!({ "exposure": 2.0 }),
+        json!({ "exposure": 2.0, "highlights": 60, "shadows": 40 }),
+    ] {
+        let mut v23 = recipe.clone();
+        v23["toneVersion"] = json!(23);
+        let mut v24 = recipe.clone();
+        v24["toneVersion"] = json!(24);
+        assert_same_export(&render(v23), &render(v24), &format!("{recipe}"));
+    }
+    for other in [(2, 2.0), (0, 2.0)] {
+        let recipe = |v: u64| json!({ "exposure": 2.0, "highlights": -100, "toneVersion": v });
+        assert!(
+            render_raw_look(&processor, &strokes, (width, height), &recipe(23), other)
+                == render_raw_look(&processor, &strokes, (width, height), &recipe(24), other),
+            "lowered Highlights under {other:?} differs"
+        );
+    }
+    let neutral = render(json!({ "exposure": 2.0, "toneVersion": 24 }));
+    for amount in [50, 100] {
+        let mut worst = [0.0f64; 2];
+        for (slot, version) in [23u64, 24].into_iter().enumerate() {
+            let edit =
+                render(json!({ "exposure": 2.0, "highlights": -amount, "toneVersion": version }));
+            for band in 0..4 {
+                // The per-pixel response: on the slow ramp the base sits on
+                // the pixel, so neutral L* → edited L* there is the tone
+                // change without any spatial part.
+                let ramp_n = lstar_row_mean(&neutral, band, 4..20);
+                let ramp_e = lstar_row_mean(&edit, band, 4..20);
+                let respond = |l: f64| {
+                    let i = ramp_n.partition_point(|&v| v < l).clamp(1, w - 1);
+                    let t = ((l - ramp_n[i - 1]) / (ramp_n[i] - ramp_n[i - 1]).max(1e-9))
+                        .clamp(0.0, 1.0);
+                    ramp_e[i - 1] + t * (ramp_e[i] - ramp_e[i - 1])
+                };
+                let n = lstar_row_mean(&neutral, band, 40..230);
+                let e = lstar_row_mean(&edit, band, 40..230);
+                // Strokes away from the frame's sides: the edited profile's
+                // departure from the per-pixel response, relative to the
+                // stroke's middle, over the stroke's lit part (neutral L* at
+                // least 10 above the ground's).
+                let ground = n[0];
+                for stroke in 2..w / 64 - 2 {
+                    let c = stroke * 64 + 32;
+                    let mid = e[c] - respond(n[c]);
+                    for x in c - 16..c + 16 {
+                        if n[x] > ground + 10.0 {
+                            let halo = (e[x] - respond(n[x]) - mid).abs();
+                            worst[slot] = worst[slot].max(halo);
+                        }
+                    }
+                }
+            }
+        }
+        eprintln!(
+            "Highlights -{amount} at Exposure +2: rim inside lit strokes {:.2} → {:.2} L*",
+            worst[0], worst[1]
+        );
+        assert!(
+            worst[1] <= 1.0,
+            "Highlights -{amount}: rim inside lit strokes {:.2} L* (version 23 {:.2})",
+            worst[1],
+            worst[0]
+        );
+    }
+}
+
 /// Bands 128 px wide: textured shadows (about −5 EV) between bright flat
 /// plateaus (−1.5 EV), more than 30 L* apart once displayed.
 fn shadows_v19_edges(width: u32, height: u32) -> Vec<f32> {
@@ -20893,6 +21098,126 @@ fn chroma_noise_frame(width: u32, height: u32) -> DynamicImage {
     }))
 }
 
+/// Colour noise version 12's exact luminance base (`COLOR_NR_V12`) compiles
+/// only into the pipelines of recipes whose colour noise reduction (photo
+/// or a layer) runs with it: their display and export variants, feature
+/// pipelines (tone level 1024) and detail-pass slots from `DETAIL_V12_SLOT`.
+/// Version 11 recipes, and version 12 at Color 0, keep the code they had.
+#[test]
+fn colour_noise_v12_compiles_only_for_its_recipes() {
+    let features = |recipe: serde_json::Value| {
+        let adjustments = get_all_adjustments_from_json(&recipe, true, Some(1));
+        (
+            preview_features(&adjustments) & COLOR_NR_V12_FEATURE != 0,
+            export_features(&adjustments) & COLOR_NR_V12_FEATURE != 0,
+            tone_level(&adjustments) & 1024 != 0,
+            detail_level(&adjustments) >= DETAIL_V12_SLOT,
+        )
+    };
+    let on = (true, true, true, true);
+    let off = (false, false, false, false);
+    assert_eq!(
+        features(json!({"colorNoiseReduction": 25, "colorNoiseVersion": 12})),
+        on
+    );
+    assert_eq!(
+        features(json!({"colorNoiseReduction": 25, "colorNoiseVersion": 11})),
+        off
+    );
+    assert_eq!(
+        features(json!({"colorNoiseReduction": 0, "colorNoiseVersion": 12})),
+        off
+    );
+    // A layer's colour noise reduction alone.
+    let mut layer = local_profile(json!({"colorNoiseReduction": 30}));
+    layer["colorNoiseReduction"] = json!(0);
+    layer["colorNoiseVersion"] = json!(12);
+    assert_eq!(features(layer), on);
+    assert_ne!(
+        RAW_DEFAULT_PREVIEW_FEATURES & COLOR_NR_V12_FEATURE,
+        0,
+        "a new RAW edit compiles it at start"
+    );
+}
+
+/// A saturated blue beyond sRGB (linear sRGB −0.03, −0.005, 0.30: its
+/// square-root-encoded luminance is negative, as on a blue LED wall) with a
+/// dark object in front of it, with noise.
+fn saturated_blue_frame(width: u32, height: u32) -> DynamicImage {
+    let mut state = 7u32;
+    let mut noise = move || {
+        state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        (state >> 8) as f32 / (1u32 << 24) as f32 - 0.5
+    };
+    DynamicImage::ImageRgb32F(ImageBuffer::from_fn(width, height, |x, _| {
+        let base = if x < width / 2 {
+            [-0.03f32, -0.005, 0.30]
+        } else {
+            [0.004, 0.004, 0.004]
+        };
+        image::Rgb(std::array::from_fn(|c| {
+            let e = base[c].signum() * base[c].abs().sqrt() + 0.01 * noise();
+            e * e.abs()
+        }))
+    }))
+}
+
+/// Colour noise version 12 builds the filtered colour on the luminance
+/// exactly: a saturated blue beyond sRGB keeps its colour and evenness
+/// with the luminance noise reduction on, where version 11's clamped ratio
+/// darkened it, scaled its noise into blotches and left a lighter band
+/// along the dark object (BLUE1, notes: benchmark-results/blue1-2026-11-28).
+#[test]
+#[ignore = "requires a native GPU"]
+fn colour_noise_v12_keeps_a_saturated_blue_even() {
+    let context = context();
+    let (w, h) = (768, 512);
+    let image = saturated_blue_frame(w, h);
+    let render = |profile: serde_json::Value| {
+        render_source(&context, &image, profile, RenderOutputPrecision::SixteenBit).into_rgb32f()
+    };
+    let off = render(json!({ "colorNoiseReduction": 0, "lumaNoiseReduction": 0 }));
+    let nr = |version: u64| {
+        render(
+            json!({ "colorNoiseReduction": 25, "lumaNoiseReduction": 15, "colorNoiseVersion": version }),
+        )
+    };
+    let (v11, v12) = (nr(11), nr(12));
+    // Mean and standard deviation of the blue channel over columns `x0..x1`.
+    let stats = |img: &image::Rgb32FImage, x0: u32, x1: u32| {
+        let values: Vec<f64> = (16..h - 16)
+            .flat_map(|y| (x0..x1).map(move |x| (x, y)))
+            .map(|(x, y)| f64::from(img.get_pixel(x, y)[2]))
+            .collect();
+        let mean = values.iter().sum::<f64>() / values.len() as f64;
+        let var = values.iter().map(|v| (v - mean) * (v - mean)).sum::<f64>() / values.len() as f64;
+        (mean, var.sqrt())
+    };
+    let edge = w / 2;
+    let (far_off, sd_off) = stats(&off, 32, edge - 96);
+    let (far11, sd11) = stats(&v11, 32, edge - 96);
+    let (far12, sd12) = stats(&v12, 32, edge - 96);
+    let (band11, _) = stats(&v11, edge - 40, edge - 8);
+    let (band12, _) = stats(&v12, edge - 40, edge - 8);
+    println!(
+        "blue: off {far_off:.4} ± {sd_off:.4}; v11 {far11:.4} ± {sd11:.4}, band {band11:.4}; v12 {far12:.4} ± {sd12:.4}, band {band12:.4}"
+    );
+    // Version 11 darkens the blue (else the test no longer tells; its
+    // blotches need the photo's coarse noise, this frame's is white).
+    assert!(far11 < 0.9 * far_off, "v11 {far11} vs off {far_off}");
+    // Version 12: the colour of the photo without noise reduction, no
+    // noisier than it, and no lighter band next to the dark object.
+    assert!(
+        (far12 / far_off - 1.0).abs() < 0.01,
+        "v12 {far12} vs off {far_off}"
+    );
+    assert!(sd12 <= sd_off, "v12 ± {sd12} vs off ± {sd_off}");
+    assert!(
+        (band12 / far12 - 1.0).abs() < 0.02,
+        "band {band12} vs far {far12}"
+    );
+}
+
 fn render_source(
     context: &GpuContext,
     image: &DynamicImage,
@@ -21339,6 +21664,13 @@ fn a_kept_region_source_renders_each_edit_as_a_fresh_upload() {
             .unwrap()
             .flatten();
         adjustments.color_noise_measurement = measured.map(Box::new);
+        // Each edit renders with its own display variant, not a superset
+        // that happens to be compiled first: a superset may round a code
+        // differently (colour noise version 12's code compiled in), and this
+        // compares uploads, not variants.
+        if let Some(state) = processor.lock().unwrap().as_ref() {
+            prepare_preview_pipeline(&state.processor, preview_features(&adjustments));
+        }
         if !whole {
             adjustments.photo_placement = Some(crate::image_processing::PhotoPlacement {
                 photo_width: fw,

@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { elementName, findElements, handleQaRequest, snapshot } from './qaControl';
 import { useEditorStore } from '../store/useEditorStore';

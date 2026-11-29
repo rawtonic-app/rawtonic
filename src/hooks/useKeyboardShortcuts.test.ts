@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { registerAppCommands, runAppCommand } from '../utils/appCommands';
 import '../i18n';
 import { notify as toast } from '../activity/notify';

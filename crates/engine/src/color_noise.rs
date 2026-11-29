@@ -84,7 +84,9 @@ use std::sync::{Arc, Mutex};
 /// `colorNoiseReduction`, the newest ([`VERSION`]) when they leave it to the
 /// RAW default (photos never edited; the editor starts them the same way).
 pub const VERSION_KEY: &str = "colorNoiseVersion";
-/// The newest version: 11 (2026-10-25) is version 10 built, measured and
+/// The newest version: 12 (2026-11-28) builds each pixel's filtered colour on
+/// the luminance noise reduction's luminance exactly, also for colours beyond
+/// sRGB ([`Tuning::exact_luma_base`]); 11 (2026-10-25) is version 10 built, measured and
 /// rebuilt on the GPU ([`Tuning::gpu_pyramid`]); 10 (2026-10-24) keeps it within its neighbourhood's
 /// plain reconstruction only, closer ([`Tuning::range_plain`]); 9 (2026-10-20)
 /// keeps each pixel's filtered chroma
@@ -106,7 +108,14 @@ pub const VERSION_KEY: &str = "colorNoiseVersion";
 /// ([`Tuning::linear_means`]); 3 (2026-10-16) keeps more 8–30 px colour
 /// texture where those scales of the photo are quiet ([`Tuning::quiet`],
 /// [`Tuning::coarse_noise_fall`]); 2 is the same filter before that.
-pub const VERSION: u64 = 11;
+pub const VERSION: u64 = 12;
+/// The version a saved RAW recipe without colour noise settings renders with
+/// (no `colorNoiseVersion`, no `colorNoiseReduction`, and not a new recipe):
+/// the newest before version 12, so such edits (Library batch edits of
+/// never-opened photos up to 0.1.0-alpha.12, hand-written recipes) keep
+/// their exports. Every recipe the app writes since then names its filter
+/// (`image_processing::new_edit_responses`, `apply_render_default`).
+pub const KEYLESS_EDIT_VERSION: u64 = 11;
 /// The first version that is this filter (on a base image without the
 /// decode-time chroma clean-up; every later version shares that base).
 pub const MULTISCALE_VERSION: u64 = 2;
@@ -397,6 +406,21 @@ pub struct Tuning {
     /// Photos larger than the GPU's texture limit, rendered in windows,
     /// keep the CPU pyramid. Version 11.
     pub gpu_pyramid: bool,
+    /// The filtered chroma is put back on the pixel's luminance by solving
+    /// for the square-root-encoded luminance that decodes to it exactly
+    /// (shader `nr_base_for_luma`): an equal shift of the encoded channels.
+    /// Before, the encoded luminance was the square root of the luminance
+    /// times the 1 px neighbourhood's ratio of the two, clamped to 0.3–1
+    /// (with luminance noise reduction on), or the pixel's own (off), and the
+    /// colour was then scaled to the luminance. Both fail for saturated
+    /// colours beyond sRGB, whose encoded luminance is small or negative
+    /// (a blue LED wall: linear sRGB about −0.06, −0.01, 0.58, ratio −0.5):
+    /// the clamp lifted the base, and the scaling multiplied small chroma
+    /// errors by the large channel over the small luminance, giving a dark,
+    /// blotchy wall with a light halo where the pyramid's coarse colour met
+    /// the people in front of it (notes: benchmark-results/blue1-2026-11-28).
+    /// Version 12.
+    pub exact_luma_base: bool,
 }
 
 impl Default for Tuning {
@@ -455,6 +479,10 @@ impl Tuning {
                     gpu_pyramid: true,
                     ..t
                 }),
+                (12, |t| Self {
+                    exact_luma_base: true,
+                    ..t
+                }),
             ],
         )
     }
@@ -498,6 +526,7 @@ impl Tuning {
             range_clamp: 0.0,
             range_plain: false,
             gpu_pyramid: false,
+            exact_luma_base: false,
         }
     }
 
@@ -510,12 +539,14 @@ impl Tuning {
     /// the luminance after the luminance noise reduction
     /// ([`Tuning::speck_luma_after_nr`]); + 4096 × 4 T with the range clamp
     /// T ([`Tuning::range_clamp`]); + 65536 when its range leaves out the
-    /// pixel's own reconstruction ([`Tuning::range_plain`]); and the switch's
-    /// squared multiple.
+    /// pixel's own reconstruction ([`Tuning::range_plain`]); + 131072 when the
+    /// colour is built on the luminance exactly ([`Tuning::exact_luma_base`]);
+    /// and the switch's squared multiple.
     pub fn finest_guide_code(&self) -> (f32, f32) {
         let aware = if self.finest_detail_aware { 32.0 } else { 0.0 }
             + 4096.0 * self.range_clamp_steps()
             + if self.range_plain { 65536.0 } else { 0.0 }
+            + if self.exact_luma_base { 131072.0 } else { 0.0 }
             + if self.speck_swap > 0.0 {
                 64.0 + 128.0 * (self.speck_swap * 4.0).round().min(15.0)
                     + if self.speck_luma_after_nr {
@@ -3104,7 +3135,14 @@ mod tests {
         assert!(multiscale(&serde_json::Value::Null, true));
         assert!(!multiscale(&json!({}), false));
         assert_eq!(version(&json!({}), true), VERSION);
-        assert_eq!(VERSION, 11);
+        // A saved RAW edit without colour noise settings keeps version 11.
+        assert_eq!(
+            version(&json!({"exposure": 0.5}), true),
+            KEYLESS_EDIT_VERSION
+        );
+        assert!(multiscale(&json!({"exposure": 0.5}), true));
+        assert_eq!(version(&json!({"exposure": 0.5}), false), 1);
+        assert_eq!(VERSION, 12);
         // Saved versions stay; unknown newer ones get the newest.
         assert_eq!(version(&json!({"colorNoiseVersion": 2}), true), 2);
         assert_eq!(version(&json!({"colorNoiseVersion": 3}), true), 3);
@@ -3115,7 +3153,8 @@ mod tests {
         assert_eq!(version(&json!({"colorNoiseVersion": 9}), true), 9);
         assert_eq!(version(&json!({"colorNoiseVersion": 10}), true), 10);
         assert_eq!(version(&json!({"colorNoiseVersion": 11}), true), 11);
-        assert_eq!(version(&json!({"colorNoiseVersion": 12}), true), VERSION);
+        assert_eq!(version(&json!({"colorNoiseVersion": 12}), true), 12);
+        assert_eq!(version(&json!({"colorNoiseVersion": 13}), true), VERSION);
         assert_eq!(version(&json!({"colorNoiseVersion": 0}), true), 1);
     }
 
@@ -3366,7 +3405,6 @@ mod tests {
         // Version 11 changes only where the pyramid is built: every constant
         // of the filter is version 10's; versions 2-10 keep the CPU pyramid.
         let (v10, v11) = (Tuning::for_version(10), Tuning::for_version(11));
-        assert_eq!(v11, Tuning::default());
         assert!(v11.gpu_pyramid);
         assert_eq!(
             Tuning {
@@ -3378,6 +3416,28 @@ mod tests {
         assert_eq!(v11.finest_guide_code(), v10.finest_guide_code());
         for version in 1..=10 {
             assert!(!Tuning::for_version(version).gpu_pyramid);
+        }
+    }
+
+    #[test]
+    fn version_12_is_version_11_built_on_the_luminance_exactly() {
+        let (v11, v12) = (Tuning::for_version(11), Tuning::for_version(12));
+        assert_eq!(v12, Tuning::default());
+        assert!(v12.exact_luma_base);
+        assert_eq!(
+            Tuning {
+                exact_luma_base: false,
+                ..v12
+            },
+            v11
+        );
+        assert_eq!(
+            v12.finest_guide_code().0,
+            v11.finest_guide_code().0 + 131072.0
+        );
+        assert_eq!(v12.finest_guide_code().1, v11.finest_guide_code().1);
+        for version in 1..=11 {
+            assert!(!Tuning::for_version(version).exact_luma_base);
         }
     }
 

@@ -97,12 +97,17 @@ beforeEach(() => {
     previewOverride: null
   });
   useLibraryStore.setState({ multiSelectedPaths: ['/job/a.arw'] });
+  // The panel's timers and frames run on the fake clock, which `settle` moves.
+  vi.useFakeTimers();
 });
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+});
 
 // Several rounds: a frame finds the tiles on screen, the next round's timer asks for them.
 const settle = async () => {
-  for (let i = 0; i < 3; i++) await act(async () => void (await new Promise((resolve) => setTimeout(resolve, 80))));
+  for (let i = 0; i < 3; i++) await act(async () => void (await vi.advanceTimersByTimeAsync(80)));
 };
 
 const renderPanel = async (open = true) => {

@@ -6,6 +6,7 @@ import {
   editedCurvesVersion,
   ADJUSTMENT_GROUPS,
   COLOR_NOISE_VERSION,
+  KEYLESS_EDIT_COLOR_NOISE_VERSION,
   COPYABLE_ADJUSTMENT_KEYS,
   INITIAL_ADJUSTMENTS,
   NON_COPYABLE_ADJUSTMENT_KEYS,
@@ -87,7 +88,7 @@ describe('RAW detail defaults', () => {
   });
 
   it('keep the colour noise filter a saved recipe rendered with', () => {
-    expect(COLOR_NOISE_VERSION).toBe(11);
+    expect(COLOR_NOISE_VERSION).toBe(12);
     expect(initialAdjustmentsFor(true).colorNoiseVersion).toBe(COLOR_NOISE_VERSION);
     expect(initialAdjustmentsFor(false).colorNoiseVersion).toBe(COLOR_NOISE_VERSION);
     // Saved colour amount without a version: the earlier filter.
@@ -95,10 +96,13 @@ describe('RAW detail defaults', () => {
     expect(normalizeLoadedAdjustments(saved, true).colorNoiseVersion).toBeUndefined();
     expect('colorNoiseVersion' in JSON.parse(JSON.stringify(normalizeLoadedAdjustments(saved, true)))).toBe(false);
     // Left to the RAW default: the current one, as the backend renders it.
+    // A saved edit left to the RAW default keeps version 11; a new recipe
+    // takes the current one.
     const partial = { exposure: 0.5 } as unknown as Adjustments;
-    expect(normalizeLoadedAdjustments(partial, true).colorNoiseVersion).toBe(COLOR_NOISE_VERSION);
+    expect(normalizeLoadedAdjustments(partial, true).colorNoiseVersion).toBe(KEYLESS_EDIT_COLOR_NOISE_VERSION);
+    expect(normalizeLoadedAdjustments({} as Adjustments, true).colorNoiseVersion).toBe(COLOR_NOISE_VERSION);
     expect(normalizeLoadedAdjustments(partial, false).colorNoiseVersion).toBeUndefined();
-    // Saved versions stay, also the earlier multi-scale tunings (2–10).
+    // Saved versions stay, also the earlier multi-scale tunings (2–11).
     const versioned = { colorNoiseReduction: 25, colorNoiseVersion: 2 } as unknown as Adjustments;
     expect(normalizeLoadedAdjustments(versioned, true).colorNoiseVersion).toBe(2);
     const third = { colorNoiseReduction: 25, colorNoiseVersion: 3 } as unknown as Adjustments;
@@ -117,11 +121,14 @@ describe('RAW detail defaults', () => {
     expect(normalizeLoadedAdjustments(ninth, true).colorNoiseVersion).toBe(9);
     const tenth = { colorNoiseReduction: 25, colorNoiseVersion: 10 } as unknown as Adjustments;
     expect(normalizeLoadedAdjustments(tenth, true).colorNoiseVersion).toBe(10);
+    const eleventh = { colorNoiseReduction: 25, colorNoiseVersion: 11 } as unknown as Adjustments;
+    expect(normalizeLoadedAdjustments(eleventh, true).colorNoiseVersion).toBe(11);
     const first = { colorNoiseReduction: 25, colorNoiseVersion: 1 } as unknown as Adjustments;
     expect(normalizeLoadedAdjustments(first, true).colorNoiseVersion).toBe(1);
   });
 
-  it('develop versions 2 to 11 on the same base image (multi-scale filter)', () => {
+  it('develop versions 2 to 12 on the same base image (multi-scale filter)', () => {
+    expect(colorNoiseMultiscale({ colorNoiseVersion: 12 }, true)).toBe(true);
     expect(colorNoiseMultiscale({ colorNoiseVersion: 11 }, true)).toBe(true);
     expect(colorNoiseMultiscale({ colorNoiseVersion: 10 }, true)).toBe(true);
     expect(colorNoiseMultiscale({ colorNoiseVersion: 9 }, true)).toBe(true);

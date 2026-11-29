@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 // @ts-expect-error node:fs is untyped in the frontend tsconfig
 import { readFileSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';

@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import '../i18n';
 import { useProcessStore } from '../store/useProcessStore';
 import { act, cleanup, renderHook } from '@testing-library/react';

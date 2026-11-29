@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import '../i18n';
 // @ts-expect-error node:timers/promises is untyped in the frontend tsconfig
 import { setImmediate } from 'node:timers/promises';

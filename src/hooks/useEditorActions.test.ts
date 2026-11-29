@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { act, cleanup, renderHook } from '@testing-library/react';
 import { resetActivityBridges, startActivityBridges } from '../activity/bridges';
 import { resetActivityStore, useActivityStore } from '../store/useActivityStore';
