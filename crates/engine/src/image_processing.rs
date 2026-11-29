@@ -4871,7 +4871,8 @@ pub struct GlobalAdjustments {
     /// toe for the shader. Read on the CPU only, like `capture_gain`.
     pub scene_black: u32,
     /// The recipe's Vibrance (`vibrance_version`): 1 the HSV-weighted mix,
-    /// 2 weighted by Oklab hue and chroma (shader `apply_vibrance_v2`).
+    /// 2 weighted by Oklab hue and chroma (shader `apply_vibrance_v2`), 3 as 2
+    /// with raising limited to the working gamut (`vibrance2_gamut_scale`).
     pub vibrance_version: u32,
     /// Keeps the struct as long as the shader's (rounded up to 16 bytes):
     /// the mask adjustments follow it in `AllAdjustments`
@@ -8251,8 +8252,11 @@ pub const VIBRANCE_VERSION_KEY: &str = "vibranceVersion";
 /// and skin and spares saturated colours; lowering cuts saturated colours
 /// less than muted ones. Fitted on half of the slider atlas's 48 frames,
 /// held out on the other half (notes: parity-gaps/G06-presence.md
-/// "Vibrance"). Recipes without the key keep version 1.
-pub const VIBRANCE_VERSION: u64 = 2;
+/// "Vibrance"); 3 (2026-11-29) stops raising softly at the working gamut
+/// (ProPhoto) instead of running past it, where dark saturated blues turned
+/// near-white at one mixing level and their noise grew ×16 (ARTG1-VIB; notes:
+/// benchmark-results/vib1-2026-11-29). Recipes without the key keep version 1.
+pub const VIBRANCE_VERSION: u64 = 3;
 
 /// The recipe key naming which tone-slider response it was made with.
 pub const TONE_VERSION_KEY: &str = "toneVersion";

@@ -809,7 +809,8 @@ export interface Adjustments extends Omit<RecipeKeys, HeldRecipeKey>, Required<P
   tintVersion?: number;
   /** Vibrance response (crates/engine/src/image_processing.rs
    * `VIBRANCE_VERSION`): 2 = Oklab chroma scaled at constant hue and
-   * luminance, weighted by hue and chroma as Camera Raw's Vibrance is; 1 or
+   * luminance, weighted by hue and chroma as Camera Raw's Vibrance is; 3 =
+   * as 2, raising stopping softly at the working gamut (ProPhoto); 1 or
    * missing on recipes that used Vibrance before it = the HSV-weighted mix.
    * Photo-wide (layers follow it). */
   vibranceVersion?: number;
@@ -1762,7 +1763,7 @@ export const TEMPERATURE_VERSION = 2;
 /** The Tint response new edits start with (notes: benchmark-results/atf7-slider-travel-2026-11-08). */
 export const TINT_VERSION = 2;
 /** The Vibrance response new edits start with (notes: parity-gaps/G06-presence.md). */
-export const VIBRANCE_VERSION = 2;
+export const VIBRANCE_VERSION = 3;
 /** The Structure response new edits start with (notes: benchmark-results/atf7-slider-travel-2026-11-08,
  * benchmark-results/atf9-clarity-texture-halo-2026-11-09). */
 export const STRUCTURE_VERSION = 3;

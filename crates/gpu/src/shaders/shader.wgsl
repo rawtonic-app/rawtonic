@@ -63,6 +63,9 @@ override HIGHLIGHTS_V14: bool = false;
 // Vibrance of `vibranceVersion` 2 (`apply_creative_color_v2`), for the same
 // reason (gpu_processing.rs `VIBRANCE_V2_FEATURE`).
 override VIBRANCE_V2: bool = false;
+// Vibrance of `vibranceVersion` 3 (`apply_creative_color_v3`), for the same
+// reason (gpu_processing.rs `VIBRANCE_V3_FEATURE`).
+override VIBRANCE_V3: bool = false;
 // Lowered Blacks of tone version 16 (`blacks_v16_black_point`), for the
 // same reason (gpu_processing.rs `BLACKS_V16_FEATURE`).
 override BLACKS_V16: bool = false;
@@ -5034,6 +5037,146 @@ fn vibrance2_at(table: array<f32, 8>, hue_deg: f32) -> f32 {
     return mix(t[i0], t[i1], f * f * (3.0 - 2.0 * f));
 }
 
+// Version 3 (`vibranceVersion` 3): raising stops softly at the working gamut
+// (ProPhoto, where `gamut_floor` clips) instead of running past it. Version 2
+// scaled a dark saturated blue's chroma up to 2.5× at constant Oklab
+// lightness, far below the gamut: its Rec. 709 luminance crossed zero at one
+// mixing level, so the luminance restore below multiplied it up to ~150×, and
+// the final clip to ProPhoto added light where it went far out — a near-white
+// column at every blue-to-dark transition and noise on dark blue ×16
+// (ARTG1-VIB; notes: benchmark-results/vib1-2026-11-29). Returns the scale:
+// unchanged while it takes the colour less than a tenth of the way to the
+// gamut's edge (along its own hue and lightness, `reach` below), easing
+// towards the edge beyond (tanh; a later start left 1.6–1.9 L* rims at the
+// sharpening undershoot of LED-blue edges).
+fn vibrance2_in_gamut(lab: vec3<f32>, m: f32, floor: f32) -> bool {
+    let p = srgb_to_prophoto(oklab_to_linear_srgb(vec3<f32>(lab.x, lab.yz * m)));
+    return min(p.r, min(p.g, p.b)) >= floor;
+}
+
+// The turning points in (1, end) of a ProPhoto channel along the ray, a
+// cubic in the scale m whose derivative is a m² + b m + c, appended to
+// `points` from `count`.
+fn vibrance2_turns(a: f32, b: f32, c: f32, end: f32, points: ptr<function, array<f32, 7>>, count: ptr<function, u32>) {
+    if (abs(a) > 1.0e-12) {
+        let disc = b * b - 4.0 * a * c;
+        if (disc >= 0.0) {
+            let root = sqrt(disc);
+            for (var k = 0; k < 2; k++) {
+                let m = (-b + select(-root, root, k == 1)) / (2.0 * a);
+                if (m > 1.0 && m < end) {
+                    (*points)[*count] = m;
+                    *count += 1u;
+                }
+            }
+        }
+    } else if (abs(b) > 1.0e-12) {
+        let m = -c / b;
+        if (m > 1.0 && m < end) {
+            (*points)[*count] = m;
+            *count += 1u;
+        }
+    }
+}
+
+fn vibrance2_gamut_scale(lab: vec3<f32>, scale: f32, safe: vec3<f32>) -> f32 {
+    let d = scale - 1.0;
+    if (d <= 0.0) {
+        return scale;
+    }
+    let knee = 0.1;
+    let p0 = srgb_to_prophoto(safe);
+    let floor = min(0.0, min(p0.r, min(p0.g, p0.b)));
+    let end = 1.0 + d / knee;
+    // Along the ray (lightness L, chroma × m) each ProPhoto channel is a cubic
+    // in m: Σᵢ qᵢ (L + m kᵢ)³ over the LMS cone responses i. Between the
+    // cubics' turning points every channel is monotone, so a ray inside the
+    // gamut at all of them and at the end is inside throughout.
+    let k = vec3<f32>(
+        0.3963377774 * lab.y + 0.2158037573 * lab.z,
+        -0.1055613458 * lab.y - 0.0638541728 * lab.z,
+        -0.0894841775 * lab.y - 1.2914855480 * lab.z,
+    );
+    let q0 = srgb_to_prophoto(vec3<f32>(4.0767416621, -1.2684380046, -0.0041960863));
+    let q1 = srgb_to_prophoto(vec3<f32>(-3.3077115913, 2.6097574011, -0.7034186147));
+    let q2 = srgb_to_prophoto(vec3<f32>(0.2309699292, -0.3413193965, 1.7076147010));
+    let qa = q0 * (k.x * k.x * k.x) + q1 * (k.y * k.y * k.y) + q2 * (k.z * k.z * k.z);
+    let qb = 2.0 * lab.x * (q0 * (k.x * k.x) + q1 * (k.y * k.y) + q2 * (k.z * k.z));
+    let qc = lab.x * lab.x * (q0 * k.x + q1 * k.y + q2 * k.z);
+    var points: array<f32, 7>;
+    var count = 0u;
+    vibrance2_turns(qa.x, qb.x, qc.x, end, &points, &count);
+    vibrance2_turns(qa.y, qb.y, qc.y, end, &points, &count);
+    vibrance2_turns(qa.z, qb.z, qc.z, end, &points, &count);
+    points[count] = end;
+    count += 1u;
+    // In ascending order (at most seven).
+    for (var i = 1u; i < count; i++) {
+        let v = points[i];
+        var j = i;
+        while (j > 0u && points[j - 1u] > v) {
+            points[j] = points[j - 1u];
+            j -= 1u;
+        }
+        points[j] = v;
+    }
+    // The ray is inside up to the last of these before the first one outside.
+    var start = 1.0;
+    var inside = true;
+    for (var i = 0u; i < count; i++) {
+        if (!vibrance2_in_gamut(lab, points[i], floor)) {
+            inside = false;
+            break;
+        }
+        start = points[i];
+    }
+    if (inside) {
+        return scale;
+    }
+    // The reach: how far along the ray the colour gets before leaving the
+    // gamut counts, softly: 1 + ∫ exp(−A(m)) dm with A(m) = ∫ (depth below
+    // the floor) / ε, ε 1 % of the colour's largest channel. A genuine exit
+    // stops it just past the edge; an excursion that only grazes the edge
+    // (a tangency, or a colour on the edge turning in or out) barely counts,
+    // so the reach, and the scale, change continuously with the colour (a
+    // first-exit search jumped ×1.19 → ×1.47 at a tangency between hues
+    // 0.01° apart). Trapezoids on 16 steps, finer near the colour; what
+    // passes the edge is clipped by `gamut_floor` as before. Up to `start` the
+    // ray is inside, which adds exactly its length; the steps stop where the
+    // rest would add less than 10⁻⁴ of it.
+    let eps = 0.01 * max(max(p0.r, max(p0.g, p0.b)), 1.0e-6);
+    var area = 0.0;
+    var reach = start - 1.0;
+    var m0 = start;
+    var g0 = 0.0;
+    var e0 = 1.0;
+    for (var i = 1; i <= 16; i++) {
+        if (e0 < 1.0e-4) {
+            break;
+        }
+        let t = f32(i) / 16.0;
+        let m = start + (end - start) * t * t;
+        let p = srgb_to_prophoto(oklab_to_linear_srgb(vec3<f32>(lab.x, lab.yz * m)));
+        let g = max(floor - min(p.r, min(p.g, p.b)), 0.0) / eps;
+        area += 0.5 * (g + g0) * (m - m0);
+        let e = exp(-area);
+        reach += 0.5 * (e + e0) * (m - m0);
+        m0 = m;
+        g0 = g;
+        e0 = e;
+    }
+    if (reach <= 0.0) {
+        return 1.0;
+    }
+    let x = d / reach;
+    if (x <= knee) {
+        return scale;
+    }
+    // tanh of a large argument is ∞/∞ on Metal (a colour at the edge has
+    // reach ≈ 0): beyond 10 it is 1 in f32 anyway.
+    return 1.0 + reach * (knee + (1.0 - knee) * tanh(min((x - knee) / (1.0 - knee), 10.0)));
+}
+
 fn apply_vibrance_v2(color: vec3<f32>, vib: f32) -> vec3<f32> {
     let safe = gamut_floor(color);
     let lab = linear_srgb_to_oklab(safe);
@@ -5069,6 +5212,48 @@ fn apply_creative_color_v2(color: vec3<f32>, sat: f32, vib: f32) -> vec3<f32> {
         return apply_creative_color(color, sat, 0.0);
     }
     var processed = apply_vibrance_v2(color, vib);
+    let luma = get_luma(gamut_floor(processed));
+    processed = mix(vec3<f32>(luma), processed, max(1.0 + sat, 0.0));
+    return gamut_floor(processed);
+}
+
+// Vibrance of `vibranceVersion` 3: version 2 with raising limited to the
+// working gamut (`vibrance2_gamut_scale`). Its own function beside version
+// 2's, which stays as it was so saved version-2 edits export as before.
+fn apply_vibrance_v3(color: vec3<f32>, vib: f32) -> vec3<f32> {
+    let safe = gamut_floor(color);
+    let lab = linear_srgb_to_oklab(safe);
+    let chroma = length(lab.yz);
+    // A grey has no hue: atan2 of its rounding residue differs between
+    // backends (Metal and Vulkan rendered the texture chart's greys apart).
+    if (chroma < 1.0e-4) {
+        return safe;
+    }
+    let hue = (degrees(atan2(lab.z, lab.y)) + 360.0) % 360.0;
+    var scale: f32;
+    if (vib > 0.0) {
+        let reach = vibrance2_at(VIBRANCE2_CHROMA_REACH, hue);
+        let spare = exp(-(chroma / reach) * (chroma / reach));
+        let weight = mix(vibrance2_at(VIBRANCE2_RAISE_50, hue), vibrance2_at(VIBRANCE2_RAISE_100, hue), clamp(2.0 * vib - 1.0, 0.0, 1.0));
+        scale = vibrance2_gamut_scale(lab, 1.0 + vib * (1.0 + 2.6000 * vib) * weight * spare, safe);
+    } else {
+        let weight = mix(0.9300, 0.4700, smoothstep(0.0300, 0.1200, chroma)) * vibrance2_at(VIBRANCE2_LOWER, hue);
+        scale = max(1.0 + vib * weight, 0.0);
+    }
+    var out = max(oklab_to_linear_srgb(vec3<f32>(lab.x, lab.yz * scale)), vec3<f32>(-1.0));
+    let y1 = get_luma(out);
+    if (y1 > 1.0e-6) {
+        out = out * (get_luma(safe) / y1);
+    }
+    return out;
+}
+
+// Saturation and Vibrance of `vibranceVersion` 3, as version 2's.
+fn apply_creative_color_v3(color: vec3<f32>, sat: f32, vib: f32) -> vec3<f32> {
+    if (vib == 0.0) {
+        return apply_creative_color(color, sat, 0.0);
+    }
+    var processed = apply_vibrance_v3(color, vib);
     let luma = get_luma(gamut_floor(processed));
     processed = mix(vec3<f32>(luma), processed, max(1.0 + sat, 0.0));
     return gamut_floor(processed);
@@ -12423,7 +12608,9 @@ fn main(
         composite_rgb_linear = apply_hsl_panel(composite_rgb_linear, final_hsl, absolute_coord_i);
     }
     composite_rgb_linear = apply_hue_shift(composite_rgb_linear, t_hue);
-    if (VIBRANCE_V2 && adjustments.global.vibrance_version >= 2u) {
+    if (VIBRANCE_V3 && adjustments.global.vibrance_version >= 3u) {
+        composite_rgb_linear = apply_creative_color_v3(composite_rgb_linear, t_saturation, t_vibrance);
+    } else if (VIBRANCE_V2 && adjustments.global.vibrance_version >= 2u) {
         composite_rgb_linear = apply_creative_color_v2(composite_rgb_linear, t_saturation, t_vibrance);
     } else {
         composite_rgb_linear = apply_creative_color(composite_rgb_linear, t_saturation, t_vibrance);
