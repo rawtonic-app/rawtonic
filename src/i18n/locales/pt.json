@@ -5188,6 +5188,7 @@
       },
       "modeTitle": "Modo: {{mode}} · clique para alterar",
       "objectFrameChanged": "A foto foi girada, ou a correção de lente ou transformação mudou, desde que esta seleção foi feita. Clique sem Shift nem Alt para selecionar de novo.",
+      "preparingFirstUse": "a preparar o modelo de IA para este computador (só na primeira utilização)…",
       "refine": "Refinar",
       "refineAria": "Refinar faixa de cor",
       "subtractTitle": "Subtrair da máscara desta camada",

@@ -5188,6 +5188,7 @@
       },
       "modeTitle": "Mode : {{mode}} · cliquer pour changer",
       "objectFrameChanged": "La photo a été tournée, ou son objectif ou sa transformation a changé, depuis cette sélection. Cliquez sans Maj ni Alt pour sélectionner à nouveau.",
+      "preparingFirstUse": "préparation du modèle d’IA pour cet ordinateur (à la première utilisation seulement)…",
       "refine": "Affiner",
       "refineAria": "Affiner la plage de couleur",
       "subtractTitle": "Soustraire du masque de ce calque",

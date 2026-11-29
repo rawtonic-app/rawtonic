@@ -2129,6 +2129,27 @@ pub fn core_ml_first_run_pending(app_handle: &tauri::AppHandle, sky: bool) -> bo
     }
 }
 
+/// Whether the Subject (`sky` false) or Sky model's Core ML program has
+/// never run in this app on this macOS build (`FirstRunMarker`), installed
+/// or not: a click that downloads it waits for that first run too. Always
+/// false away from macOS.
+pub fn core_ml_never_run(app_handle: &tauri::AppHandle, sky: bool) -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        let (label, files) = if sky {
+            ("sky", &SKY_CORE_ML_FILES)
+        } else {
+            ("subject", &SUBJECT_CORE_ML_FILES)
+        };
+        first_run_marker(app_handle, label, files).is_some_and(|marker| !marker.is_set())
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (app_handle, sky);
+        false
+    }
+}
+
 /// `core_ml_first_run_pending` for the files of a Core ML program in
 /// `models_dir` (only looked at; the load checks their hashes) and its
 /// marker.
@@ -2181,6 +2202,21 @@ pub(crate) fn at_utility_qos<T: Send>(f: impl FnOnce() -> T + Send) -> T {
             .join()
             .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
     })
+}
+
+/// Whether macOS runs in Low Power Mode (System Settings → Battery, or set
+/// by the system on a low battery): background work that only saves a
+/// later wait (the masking models' warm-up) does not start then. Always
+/// false elsewhere.
+pub(crate) fn low_power_mode() -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        objc2_foundation::NSProcessInfo::processInfo().isLowPowerModeEnabled()
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        false
+    }
 }
 
 /// The calling thread's quality-of-service class (logged with model loads:
