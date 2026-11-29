@@ -1776,6 +1776,11 @@ export const DEHAZE_VERSION = 3;
  * 7 = its luminance and colour-line stages keep each pixel's luminance. */
 export const FRINGE_VERSION = 7;
 
+/** The edge-fringe pass of a never-edited RAW's recipe that is not new (a batch
+ * edit or Auto of a never-opened photo, without the key; `edge_fringe::KEYLESS_EDIT_VERSION`):
+ * the newest before 7, so such edits keep their exports. */
+export const KEYLESS_EDIT_FRINGE_VERSION = 6;
+
 /** The Defringe detector new edits start with (notes: reference/defringe.md). */
 export const DEFRINGE_VERSION = 2;
 

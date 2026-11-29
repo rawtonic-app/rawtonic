@@ -289,18 +289,29 @@ pub fn version_of(adjustments: &serde_json::Value) -> u64 {
     FringeVersion::of(adjustments).get()
 }
 
-/// Sets the current version on the recipe of a never-edited RAW (as the
-/// editor does for new edits); recipes that were saved are left as they
-/// are.
-pub fn apply_default(adjustments: &mut serde_json::Value, never_edited: bool, is_raw: bool) {
-    if !never_edited || !is_raw || adjustments.get(VERSION_KEY).is_some() {
+/// The version a never-edited RAW's recipe that is not new (a Library batch
+/// edit or Auto of a never-opened photo, a hand-written recipe: no lens mode,
+/// no `fringeVersion`, but settings) renders with: the newest before version
+/// 7, so such edits keep their exports (as `color_noise::KEYLESS_EDIT_VERSION`,
+/// BLUE1). Every batch edit the app makes since writes the key
+/// (`image_processing::start_new_edit`).
+pub const KEYLESS_EDIT_VERSION: u64 = 6;
+
+/// Gives a never-edited RAW's recipe without the key its edge-fringe pass:
+/// the current version when the recipe was new (`new`: none, or a Reset's,
+/// `image_processing::is_new_recipe`, decided before any version is stamped
+/// on it), else [`KEYLESS_EDIT_VERSION`]. Callers leave saved edits (those
+/// with a lens mode) alone; a recipe that names a version keeps it.
+pub fn apply_default(adjustments: &mut serde_json::Value, new: bool, is_raw: bool) {
+    if !is_raw || adjustments.get(VERSION_KEY).is_some() {
         return;
     }
     if adjustments.is_null() {
         *adjustments = serde_json::json!({});
     }
+    let version = if new { VERSION } else { KEYLESS_EDIT_VERSION };
     if let Some(map) = adjustments.as_object_mut() {
-        map.insert(VERSION_KEY.to_string(), serde_json::json!(VERSION));
+        map.insert(VERSION_KEY.to_string(), serde_json::json!(version));
     }
 }
 
@@ -2097,9 +2108,15 @@ mod tests {
         let mut never = serde_json::Value::Null;
         apply_default(&mut never, true, true);
         assert_eq!(version_of(&never), VERSION);
-        let mut saved = serde_json::json!({"exposure": 0.3});
-        apply_default(&mut saved, false, true);
-        assert!(saved.get(VERSION_KEY).is_none());
+        // A never-edited RAW's recipe with settings but no key (a batch
+        // edit) keeps the version before 7.
+        let mut partial = serde_json::json!({"exposure": 0.3});
+        apply_default(&mut partial, false, true);
+        assert_eq!(version_of(&partial), KEYLESS_EDIT_VERSION);
+        assert_eq!(KEYLESS_EDIT_VERSION, 6);
+        let mut stated = serde_json::json!({"exposure": 0.3, VERSION_KEY: 3});
+        apply_default(&mut stated, false, true);
+        assert_eq!(version_of(&stated), 3);
         let mut jpeg = serde_json::json!({});
         apply_default(&mut jpeg, true, false);
         assert!(jpeg.get(VERSION_KEY).is_none());

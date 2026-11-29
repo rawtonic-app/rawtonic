@@ -3,6 +3,7 @@ import {
   CAMERA_CA_VERSION,
   CAMERA_GEOMETRY_VERSION,
   FRINGE_VERSION,
+  KEYLESS_EDIT_FRINGE_VERSION,
   initialAdjustmentsFor,
   isNewRecipe,
   normalizeLoadedAdjustments,
@@ -33,7 +34,9 @@ export function applyNeverEditedDefaults(
   camera: CameraLens
 ): Adjustments {
   if (!isRaw || !neverEdited(saved)) return recipe;
-  recipe.fringeVersion ??= FRINGE_VERSION;
+  // A new recipe the current pass; a batch edit's without the key the one
+  // before version 7 (edge_fringe::KEYLESS_EDIT_VERSION).
+  recipe.fringeVersion ??= newSaved(saved) ? FRINGE_VERSION : KEYLESS_EDIT_FRINGE_VERSION;
   recipe.autoCaVersion ??= AUTO_CA_VERSION;
   if (camera?.params) {
     recipe.lensCorrectionMode = 'camera';

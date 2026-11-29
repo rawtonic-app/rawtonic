@@ -4323,7 +4323,7 @@
     "height": 3000,
     "width": 4000
    },
-   "fringeVersion": 7,
+   "fringeVersion": 6,
    "glowAmount": 0,
    "grainAmount": 0,
    "grainRoughness": 50,
@@ -5114,7 +5114,7 @@
     "height": 3000,
     "width": 4000
    },
-   "fringeVersion": 7,
+   "fringeVersion": 6,
    "glowAmount": 0,
    "grainAmount": 0,
    "grainRoughness": 50,
@@ -5511,7 +5511,7 @@
     "height": 3000,
     "width": 4000
    },
-   "fringeVersion": 7,
+   "fringeVersion": 6,
    "glowAmount": 0,
    "grainAmount": 0,
    "grainRoughness": 50,
@@ -6302,7 +6302,7 @@
     "height": 3000,
     "width": 4000
    },
-   "fringeVersion": 7,
+   "fringeVersion": 6,
    "futureTool": {
     "a": {
      "b": [
@@ -7363,7 +7363,7 @@
     "height": 3000,
     "width": 4000
    },
-   "fringeVersion": 7,
+   "fringeVersion": 6,
    "glowAmount": 0,
    "grainAmount": 0,
    "grainRoughness": 50,
