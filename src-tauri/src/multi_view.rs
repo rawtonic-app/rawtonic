@@ -896,89 +896,258 @@ pub(crate) async fn render_browser_view(
     target_resolution: u32,
     lossless: Option<bool>,
     region: Option<(f32, f32, f32, f32)>,
+    cell: Option<BrowserCell>,
     app_handle: tauri::AppHandle,
 ) -> Result<tauri::ipc::Response, String> {
     static GATE: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
+    // A cell released while this request waits must not get its base back.
+    let releases = browser_releases_of(&path);
     let permit = GATE.acquire().await.map_err(|e| e.to_string())?;
     let result = tauri::async_runtime::spawn_blocking(move || {
         let gpu = app_handle.state::<crate::state::gpu::GpuState>();
         let context = gpu_processing::get_or_init_gpu_context(&gpu, &app_handle)?;
-        let worker = worker(&app_handle);
-        // At most eight prepared cells; browsing a large session must not
-        // retain every decoded preview. Native display keeps its own cells.
-        {
-            let mut memory = worker.memory.lock().unwrap_or_else(|e| e.into_inner());
-            if memory.bases.len() >= 8 && !memory.bases.contains_key(&path) {
-                memory.bases.clear();
-                memory.facts.clear();
-            }
-        }
-        let recipe = js_adjustments.unwrap_or_else(|| recipe_of(&path));
-        // Up to the photograph's own size (the split's before at 100 %),
-        // within the GPU's texture limit as Develop's own frames are.
-        let dim = crate::editor_preview::preview_dim_within_limit(
-            target_resolution.max(64),
-            context.limits.max_texture_dimension_2d,
-        );
-        let key = render_key(&path, &recipe, dim, &context);
-        let prepared = prepare(
-            &app_handle,
-            &worker,
-            &context,
-            Todo {
+        let Some((cell, zoom)) = cell.and_then(|c| Some((c, cell_zoom(c.zoom)?))) else {
+            return render_browser_whole(
+                &app_handle,
+                &context,
                 path,
-                recipe,
-                area: [0.0, 0.0, dim as f32, dim as f32],
-                planned: Some((key, dim)),
-            },
-        )?
-        .ok_or("Browser view was already presented natively")?;
-        let scale = prepared.base.scale;
-        let rgba = develop_rgba(
-            &app_handle,
-            &context,
-            DevelopInput {
-                path: &prepared.path,
-                recipe: &prepared.recipe,
-                facts: prepared.facts,
-                image: &prepared.base.image,
-                scale,
-                crop_offset: (
-                    prepared.base.unscaled_crop_offset.0 * scale,
-                    prepared.base.unscaled_crop_offset.1 * scale,
-                ),
-                mask_source: prepared.mask_source.as_ref(),
-                noise_measurement: None,
-                placement: None,
-                flare_samples: None,
-                roi: None,
-                key: prepared.key,
-                caller: CELL_RENDER,
-                space: None,
-                probe: None,
-            },
-        )?;
-        let (width, height) = shown_size(&prepared.recipe, prepared.facts);
-        let mut bytes = Vec::new();
-        bytes.extend_from_slice(&(width.round() as u32).to_le_bytes());
-        bytes.extend_from_slice(&(height.round() as u32).to_le_bytes());
-        // A split's before travels as the after it is compared with
-        // (`lossless`), a cell as a settled frame of its scale.
-        let rgba = match region
-            .and_then(|r| crate::editor_preview::pixel_region(r, rgba.width(), rgba.height()))
-        {
-            Some(r) => image::imageops::crop_imm(&rgba, r.x, r.y, r.width, r.height).to_image(),
-            None => rgba,
+                js_adjustments,
+                target_resolution,
+                lossless,
+                region,
+            );
         };
-        bytes.extend(crate::preview_jpeg::encode_settled_like(
-            &rgba, scale, lossless,
-        )?);
-        Ok(tauri::ipc::Response::new(bytes))
+        let recipe = js_adjustments.unwrap_or_else(|| recipe_of(&path));
+        render_browser_region(&app_handle, &context, &path, recipe, cell, zoom, releases)
     })
     .await
     .map_err(|e| format!("Browser view task failed: {e}"))?;
     drop(permit);
     result
+}
+
+/// A browser cell's size (device px) and zoom: its visible region is
+/// developed at its magnification (the webview asks for it from 100 %,
+/// `cellFrameSource` in `src/components/studio/BrowserViewCell.tsx`).
+#[derive(Clone, Copy, Debug, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BrowserCell {
+    pub zoom: ZoomPayload,
+    pub width: f32,
+    pub height: f32,
+}
+
+/// The browser cells' region bases (Linux), apart from the native cells'.
+fn browser_region_bases() -> &'static RegionBases {
+    static BASES: OnceLock<RegionBases> = OnceLock::new();
+    BASES.get_or_init(Default::default)
+}
+
+fn lock_recover_bases(
+    bases: &RegionBases,
+) -> std::sync::MutexGuard<'_, HashMap<String, RegionBase>> {
+    bases.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// How often each photograph's browser cell released its region base: a
+/// region request asked before a release is dropped.
+static BROWSER_RELEASES: Mutex<Option<HashMap<String, u64>>> = Mutex::new(None);
+
+fn lock_releases() -> std::sync::MutexGuard<'static, Option<HashMap<String, u64>>> {
+    BROWSER_RELEASES.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn browser_releases_of(path: &str) -> u64 {
+    lock_releases()
+        .as_ref()
+        .and_then(|r| r.get(path).copied())
+        .unwrap_or(0)
+}
+
+/// Releases the region base a browser cell of `path` kept (it went back
+/// below 100 % or closed).
+#[tauri::command]
+pub(crate) async fn release_browser_cell_region(path: String) -> Result<(), String> {
+    // Off the main thread: the lock may wait for a region being developed,
+    // and freeing a base releases up to a few hundred MB.
+    tauri::async_runtime::spawn_blocking(move || {
+        *lock_releases()
+            .get_or_insert_with(HashMap::new)
+            .entry(path.clone())
+            .or_default() += 1;
+        let base = lock_recover_bases(browser_region_bases()).remove(&path);
+        drop(base);
+    })
+    .await
+    .map_err(|e| format!("Release browser cell region failed: {e}"))
+}
+
+/// The bases a browser cell request for `path` at `zoom` keeps: none of
+/// another magnification for `path`, and at most eight photographs'.
+fn keep_browser_bases(bases: &mut HashMap<String, RegionBase>, path: &str, zoom: CellZoom) {
+    bases.retain(|p, base| p != path || base.zoom_scale == zoom.scale);
+    if bases.len() >= 8 && !bases.contains_key(path) {
+        bases.clear();
+    }
+}
+
+/// The region of `path` a browser cell shows at `zoom` (and REGION_MARGIN
+/// around it), developed as a native cell's region ([`develop_region`]).
+/// Header: the shown width and height as little-endian u32, then the
+/// region's x, y, width and height (full-resolution px of the shown
+/// photograph) as little-endian f32, followed by the encoded region.
+fn render_browser_region(
+    app_handle: &tauri::AppHandle,
+    context: &GpuContext,
+    path: &str,
+    recipe: serde_json::Value,
+    cell: BrowserCell,
+    zoom: CellZoom,
+    releases: u64,
+) -> Result<tauri::ipc::Response, String> {
+    const RELEASED: &str = "Browser cell region released";
+    if browser_releases_of(path) != releases {
+        return Err(RELEASED.into());
+    }
+    let bases = browser_region_bases();
+    keep_browser_bases(&mut lock_recover_bases(bases), path, zoom);
+    let key = region_key(path, &recipe, zoom, context);
+    let area = [0.0, 0.0, cell.width.max(1.0), cell.height.max(1.0)];
+    let region = develop_region(
+        app_handle,
+        context,
+        bases,
+        path,
+        area,
+        zoom,
+        REGION_MARGIN,
+        recipe,
+        key,
+        CELL_RENDER,
+    );
+    if browser_releases_of(path) != releases {
+        // Released while it was developed: drop the base it kept.
+        lock_recover_bases(bases).remove(path);
+        return Err(RELEASED.into());
+    }
+    let region = region?;
+    let started = Instant::now();
+    let [rx, ry, rw, rh] =
+        region
+            .extent
+            .region
+            .unwrap_or([0.0, 0.0, region.extent.shown[0], region.extent.shown[1]]);
+    let mut bytes = Vec::new();
+    bytes.extend_from_slice(&(region.extent.shown[0].round() as u32).to_le_bytes());
+    bytes.extend_from_slice(&(region.extent.shown[1].round() as u32).to_le_bytes());
+    for v in [rx, ry, rw, rh] {
+        bytes.extend_from_slice(&v.to_le_bytes());
+    }
+    // A region at 100 % and closer travels lossless, as the editor's.
+    bytes.extend(crate::preview_jpeg::encode_settled_like(
+        &region.rgba,
+        1.0,
+        Some(true),
+    )?);
+    log::info!(
+        "[browser_view] {path}: region {}x{} from {} in {:.1} ms, encoded in {:.1} ms",
+        region.rgba.width(),
+        region.rgba.height(),
+        region.source_kind,
+        region.ms,
+        started.elapsed().as_secs_f64() * 1e3
+    );
+    Ok(tauri::ipc::Response::new(bytes))
+}
+
+/// [`render_browser_view`]'s whole (reduced) frame.
+fn render_browser_whole(
+    app_handle: &tauri::AppHandle,
+    context: &GpuContext,
+    path: String,
+    js_adjustments: Option<serde_json::Value>,
+    target_resolution: u32,
+    lossless: Option<bool>,
+    region: Option<(f32, f32, f32, f32)>,
+) -> Result<tauri::ipc::Response, String> {
+    let worker = worker(app_handle);
+    // At most eight prepared cells; browsing a large session must not
+    // retain every decoded preview. Native display keeps its own cells.
+    {
+        let mut memory = worker.memory.lock().unwrap_or_else(|e| e.into_inner());
+        if memory.bases.len() >= 8 && !memory.bases.contains_key(&path) {
+            memory.bases.clear();
+            memory.facts.clear();
+        }
+    }
+    let recipe = js_adjustments.unwrap_or_else(|| recipe_of(&path));
+    // Up to the photograph's own size (the split's before at 100 %),
+    // within the GPU's texture limit as Develop's own frames are.
+    let dim = crate::editor_preview::preview_dim_within_limit(
+        target_resolution.max(64),
+        context.limits.max_texture_dimension_2d,
+    );
+    let started = Instant::now();
+    let key = render_key(&path, &recipe, dim, context);
+    let prepared = prepare(
+        app_handle,
+        &worker,
+        context,
+        Todo {
+            path,
+            recipe,
+            area: [0.0, 0.0, dim as f32, dim as f32],
+            planned: Some((key, dim)),
+        },
+    )?
+    .ok_or("Browser view was already presented natively")?;
+    let scale = prepared.base.scale;
+    let rgba = develop_rgba(
+        app_handle,
+        context,
+        DevelopInput {
+            path: &prepared.path,
+            recipe: &prepared.recipe,
+            facts: prepared.facts,
+            image: &prepared.base.image,
+            scale,
+            crop_offset: (
+                prepared.base.unscaled_crop_offset.0 * scale,
+                prepared.base.unscaled_crop_offset.1 * scale,
+            ),
+            mask_source: prepared.mask_source.as_ref(),
+            noise_measurement: None,
+            placement: None,
+            flare_samples: None,
+            roi: None,
+            key: prepared.key,
+            caller: CELL_RENDER,
+            space: None,
+            probe: None,
+        },
+    )?;
+    let (width, height) = shown_size(&prepared.recipe, prepared.facts);
+    let mut bytes = Vec::new();
+    bytes.extend_from_slice(&(width.round() as u32).to_le_bytes());
+    bytes.extend_from_slice(&(height.round() as u32).to_le_bytes());
+    // A split's before travels as the after it is compared with
+    // (`lossless`), a cell as a settled frame of its scale.
+    let rgba = match region
+        .and_then(|r| crate::editor_preview::pixel_region(r, rgba.width(), rgba.height()))
+    {
+        Some(r) => image::imageops::crop_imm(&rgba, r.x, r.y, r.width, r.height).to_image(),
+        None => rgba,
+    };
+    bytes.extend(crate::preview_jpeg::encode_settled_like(
+        &rgba, scale, lossless,
+    )?);
+    log::info!(
+        "[browser_view] whole {}x{} developed and encoded in {:.1} ms",
+        rgba.width(),
+        rgba.height(),
+        started.elapsed().as_secs_f64() * 1e3
+    );
+    Ok(tauri::ipc::Response::new(bytes))
 }
 
 /// The size `path`'s photograph is shown at, when a cell of it was
@@ -2731,13 +2900,7 @@ fn prepare_region_unstamped(
     } else {
         base.image
     };
-    let masks: Vec<MaskDefinition> = recipe
-        .get(masks::MASKS.name())
-        .and_then(|m| serde_json::from_value(m.clone()).ok())
-        .unwrap_or_default();
-    let mask_source = masks
-        .iter()
-        .any(MaskDefinition::requires_warped_image)
+    let mask_source = needs_warped_mask_source(recipe)
         .then(|| prepare_parametric_mask_source(&source, facts.is_raw, source_scale, recipe))
         .transpose()?;
     Ok((
@@ -2814,11 +2977,16 @@ fn region_from_rows_possible(recipe: &serde_json::Value) -> bool {
     {
         return false;
     }
-    let masks: Vec<MaskDefinition> = recipe
+    !needs_warped_mask_source(recipe)
+}
+
+/// Whether `recipe`'s masks are drawn from the warped photograph (range
+/// masks): a region base then needs its mask source.
+fn needs_warped_mask_source(recipe: &serde_json::Value) -> bool {
+    recipe
         .get(masks::MASKS.name())
-        .and_then(|m| serde_json::from_value(m.clone()).ok())
-        .unwrap_or_default();
-    !masks.iter().any(MaskDefinition::requires_warped_image)
+        .and_then(|m| serde_json::from_value::<Vec<MaskDefinition>>(m.clone()).ok())
+        .is_some_and(|masks| masks.iter().any(MaskDefinition::requires_warped_image))
 }
 
 /// The base of the region of `path` its cell shows at `zoom` (100 % or
@@ -3509,6 +3677,8 @@ fn kept_base_reaching(
     target_source: Option<(u64, usize)>,
 ) -> Option<RegionBase> {
     let preparation_key = crate::preview_cache::preparation_key(recipe);
+    // A base made before a range mask was added has no source for it.
+    let needs_mask_source = needs_warped_mask_source(recipe);
     let mut bases = bases.lock().unwrap_or_else(|e| e.into_inner());
     if let Some((stamp, generation)) = target_source {
         keep_current_base(&mut bases, path, stamp, generation);
@@ -3537,6 +3707,7 @@ fn kept_base_reaching(
             base.preparation_key == preparation_key
                 && base.zoom_scale == zoom.scale
                 && contains(base.region, needed)
+                && (base.mask_source.is_some() || !needs_mask_source)
         })
         .cloned()
 }
@@ -5570,6 +5741,20 @@ mod tests {
         assert!(!region_from_rows_possible(&serde_json::json!({
             "aiPatches": [{"id": "p", "visible": true}]
         })));
+    }
+
+    #[test]
+    fn a_range_mask_needs_a_region_base_with_its_mask_source() {
+        let layer = |kind: &str| {
+            serde_json::json!({"masks": [{"id": "l", "name": "l", "visible": true, "invert": false, "adjustments": {}, "subMasks": [
+                {"id": "s", "type": kind, "visible": true, "mode": "additive", "parameters": {}}]}]})
+        };
+        assert!(needs_warped_mask_source(&layer("luminance")));
+        assert!(needs_warped_mask_source(&layer("color")));
+        assert!(!needs_warped_mask_source(&layer("linear")));
+        assert!(!needs_warped_mask_source(
+            &serde_json::json!({"exposure": 1.0})
+        ));
     }
 
     #[test]
