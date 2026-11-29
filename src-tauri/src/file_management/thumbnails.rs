@@ -273,11 +273,15 @@ fn thumbnail_hash_for_engine(
 /// `base-colour-v1` tag, and 21 as the never-edited defaults' render
 /// version. While the original is unavailable, that tile is better than
 /// none. `None` where the key did not change.
-fn thumbnail_hash_before_base_colour(path_str: &str, adjustments_bytes: &[u8]) -> Option<String> {
+fn thumbnail_hash_before_base_colour(
+    path_str: &str,
+    adjustments_bytes: &[u8],
+    engine: u32,
+) -> Option<String> {
     let before = thumbnail_hash_with(
         path_str,
         adjustments_bytes,
-        crate::preview_proxy::ENGINE_VERSION,
+        engine,
         true,
         None,
         true,
@@ -286,7 +290,7 @@ fn thumbnail_hash_before_base_colour(path_str: &str, adjustments_bytes: &[u8]) -
         true,
         false,
     )?;
-    (Some(&before) != compute_thumbnail_cache_hash(path_str, adjustments_bytes).as_ref())
+    (Some(&before) != thumbnail_hash_for_engine(path_str, adjustments_bytes, engine).as_ref())
         .then_some(before)
 }
 
@@ -294,11 +298,15 @@ fn thumbnail_hash_before_base_colour(path_str: &str, adjustments_bytes: &[u8]) -
 /// recipe) was cached under before renderVersion 21 kept its colours on
 /// the edge of its space (2026-11-27): while the original is unavailable,
 /// that tile is better than none. `None` where the key did not change.
-fn thumbnail_hash_before_source_gamut(path_str: &str, adjustments_bytes: &[u8]) -> Option<String> {
+fn thumbnail_hash_before_source_gamut(
+    path_str: &str,
+    adjustments_bytes: &[u8],
+    engine: u32,
+) -> Option<String> {
     let before = thumbnail_hash_with(
         path_str,
         adjustments_bytes,
-        crate::preview_proxy::ENGINE_VERSION,
+        engine,
         true,
         None,
         true,
@@ -307,7 +315,7 @@ fn thumbnail_hash_before_source_gamut(path_str: &str, adjustments_bytes: &[u8]) 
         false,
         true,
     )?;
-    (Some(&before) != compute_thumbnail_cache_hash(path_str, adjustments_bytes).as_ref())
+    (Some(&before) != thumbnail_hash_for_engine(path_str, adjustments_bytes, engine).as_ref())
         .then_some(before)
 }
 
@@ -317,11 +325,12 @@ fn thumbnail_hash_before_source_gamut(path_str: &str, adjustments_bytes: &[u8]) 
 fn thumbnail_hash_before_camera_identity(
     path_str: &str,
     adjustments_bytes: &[u8],
+    engine: u32,
 ) -> Option<String> {
     thumbnail_hash_with(
         path_str,
         adjustments_bytes,
-        crate::preview_proxy::ENGINE_VERSION,
+        engine,
         true,
         None,
         false,
@@ -338,11 +347,12 @@ fn thumbnail_hash_before_camera_identity(
 fn thumbnail_hash_with_display_copy_held(
     path_str: &str,
     adjustments_bytes: &[u8],
+    engine: u32,
 ) -> Option<String> {
     thumbnail_hash_with(
         path_str,
         adjustments_bytes,
-        crate::preview_proxy::ENGINE_VERSION,
+        engine,
         true,
         Some(true),
         false,
@@ -360,11 +370,12 @@ fn thumbnail_hash_with_display_copy_held(
 fn thumbnail_hash_with_display_copy_renewed(
     path_str: &str,
     adjustments_bytes: &[u8],
+    engine: u32,
 ) -> Option<String> {
     thumbnail_hash_with(
         path_str,
         adjustments_bytes,
-        crate::preview_proxy::ENGINE_VERSION,
+        engine,
         true,
         Some(false),
         false,
@@ -379,11 +390,15 @@ fn thumbnail_hash_with_display_copy_renewed(
 /// tiles reduced with a clamp were made again (2026-11-21): while the
 /// original is unavailable, a tile cached then is better than none
 /// (`ThumbnailCacheEntry::of`).
-fn thumbnail_hash_before_refreshes(path_str: &str, adjustments_bytes: &[u8]) -> Option<String> {
+fn thumbnail_hash_before_refreshes(
+    path_str: &str,
+    adjustments_bytes: &[u8],
+    engine: u32,
+) -> Option<String> {
     thumbnail_hash_with(
         path_str,
         adjustments_bytes,
-        crate::preview_proxy::ENGINE_VERSION,
+        engine,
         false,
         None,
         false,
@@ -397,11 +412,15 @@ fn thumbnail_hash_before_refreshes(path_str: &str, adjustments_bytes: &[u8]) -> 
 /// The key a never-edited ORF's tile was developed under before its maker
 /// note's preview was read (2026-11-24): while the original is unavailable,
 /// that tile is better than none.
-fn thumbnail_hash_before_orf_preview(path_str: &str, adjustments_bytes: &[u8]) -> Option<String> {
+fn thumbnail_hash_before_orf_preview(
+    path_str: &str,
+    adjustments_bytes: &[u8],
+    engine: u32,
+) -> Option<String> {
     thumbnail_hash_with(
         path_str,
         adjustments_bytes,
-        crate::preview_proxy::ENGINE_VERSION,
+        engine,
         true,
         None,
         true,
@@ -415,7 +434,11 @@ fn thumbnail_hash_before_orf_preview(path_str: &str, adjustments_bytes: &[u8]) -
 /// The key a HEIF or AVIF tile was cached under before PQ/HLG highlights
 /// rolled off (2026-11-25): while the original is unavailable, that tile is
 /// better than none.
-fn thumbnail_hash_before_hdr_rolloff(path_str: &str, adjustments_bytes: &[u8]) -> Option<String> {
+fn thumbnail_hash_before_hdr_rolloff(
+    path_str: &str,
+    adjustments_bytes: &[u8],
+    engine: u32,
+) -> Option<String> {
     let (source_path, _) = parse_virtual_path(path_str);
     if is_raw_file(&source_path)
         || !rawtonic_engine::hdr_source::may_be_hdr_file(&source_path.to_string_lossy())
@@ -425,7 +448,7 @@ fn thumbnail_hash_before_hdr_rolloff(path_str: &str, adjustments_bytes: &[u8]) -
     thumbnail_hash_with(
         path_str,
         adjustments_bytes,
-        crate::preview_proxy::ENGINE_VERSION,
+        engine,
         true,
         None,
         true,
@@ -2013,16 +2036,37 @@ fn preferred_thumbnail_hash<'a>(
 
 /// The keys a tile of `path_str` may have been cached under, newest
 /// first: before renderVersion 22's base colour, before renderVersion 21's source gamut, before the PQ/HLG roll-off, before ORF maker-note previews, before camera identities, with its display copy renewed (the lookup cannot tell), while its proxy still clamped, then before any.
+/// Then the same keys of the previous `ENGINE_VERSION`, current key first:
+/// a tile developed before the last decoder fix is better than none while
+/// the original is unavailable (it is made again once the original is back).
 fn older_tile_keys(path_str: &str, adjustments_bytes: &[u8]) -> Vec<String> {
+    let engine = crate::preview_proxy::ENGINE_VERSION;
+    let mut keys = older_tile_keys_of_engine(path_str, adjustments_bytes, engine);
+    if let Some(previous) = engine.checked_sub(1) {
+        keys.extend(thumbnail_hash_for_engine(
+            path_str,
+            adjustments_bytes,
+            previous,
+        ));
+        keys.extend(older_tile_keys_of_engine(
+            path_str,
+            adjustments_bytes,
+            previous,
+        ));
+    }
+    keys
+}
+
+fn older_tile_keys_of_engine(path_str: &str, adjustments_bytes: &[u8], engine: u32) -> Vec<String> {
     [
-        thumbnail_hash_before_base_colour(path_str, adjustments_bytes),
-        thumbnail_hash_before_source_gamut(path_str, adjustments_bytes),
-        thumbnail_hash_before_hdr_rolloff(path_str, adjustments_bytes),
-        thumbnail_hash_before_orf_preview(path_str, adjustments_bytes),
-        thumbnail_hash_before_camera_identity(path_str, adjustments_bytes),
-        thumbnail_hash_with_display_copy_renewed(path_str, adjustments_bytes),
-        thumbnail_hash_with_display_copy_held(path_str, adjustments_bytes),
-        thumbnail_hash_before_refreshes(path_str, adjustments_bytes),
+        thumbnail_hash_before_base_colour(path_str, adjustments_bytes, engine),
+        thumbnail_hash_before_source_gamut(path_str, adjustments_bytes, engine),
+        thumbnail_hash_before_hdr_rolloff(path_str, adjustments_bytes, engine),
+        thumbnail_hash_before_orf_preview(path_str, adjustments_bytes, engine),
+        thumbnail_hash_before_camera_identity(path_str, adjustments_bytes, engine),
+        thumbnail_hash_with_display_copy_renewed(path_str, adjustments_bytes, engine),
+        thumbnail_hash_with_display_copy_held(path_str, adjustments_bytes, engine),
+        thumbnail_hash_before_refreshes(path_str, adjustments_bytes, engine),
     ]
     .into_iter()
     .flatten()
@@ -2257,7 +2301,11 @@ impl ThumbnailCacheEntry {
             || older_tile_keys(path_str, &adjustments_bytes),
         );
         let cache_hash = orf_tile_while_offline(thumb_cache_dir, &source_path, cache_hash, || {
-            thumbnail_hash_before_orf_preview(path_str, &adjustments_bytes)
+            thumbnail_hash_before_orf_preview(
+                path_str,
+                &adjustments_bytes,
+                crate::preview_proxy::ENGINE_VERSION,
+            )
         });
         let embedded_hash = embedded_thumbnail_hash(path_str);
         let selected = preferred_thumbnail_hash(
@@ -2976,7 +3024,12 @@ mod share_lookup_tests {
         let path = source.to_string_lossy().into_owned();
         let recipe = b"null";
         let new = super::compute_thumbnail_cache_hash(&path, recipe).unwrap();
-        let before = super::thumbnail_hash_before_hdr_rolloff(&path, recipe).unwrap();
+        let before = super::thumbnail_hash_before_hdr_rolloff(
+            &path,
+            recipe,
+            crate::preview_proxy::ENGINE_VERSION,
+        )
+        .unwrap();
         assert_ne!(new, before);
         assert_eq!(super::older_tile_keys(&path, recipe).first(), Some(&before));
         for size in ["small", "medium"] {
@@ -2999,7 +3052,11 @@ mod share_lookup_tests {
         let jpeg = temp.path().join("IMG_0002.JPG");
         std::fs::write(&jpeg, b"jpeg").unwrap();
         assert_eq!(
-            super::thumbnail_hash_before_hdr_rolloff(&jpeg.to_string_lossy(), recipe),
+            super::thumbnail_hash_before_hdr_rolloff(
+                &jpeg.to_string_lossy(),
+                recipe,
+                crate::preview_proxy::ENGINE_VERSION
+            ),
             None
         );
     }
@@ -3016,16 +3073,32 @@ mod share_lookup_tests {
         let path = jpeg.to_string_lossy().into_owned();
         let reset = b"{}";
         let new = super::compute_thumbnail_cache_hash(&path, reset).unwrap();
-        let before = super::thumbnail_hash_before_source_gamut(&path, reset).unwrap();
+        let before = super::thumbnail_hash_before_source_gamut(
+            &path,
+            reset,
+            crate::preview_proxy::ENGINE_VERSION,
+        )
+        .unwrap();
         assert_ne!(new, before);
         assert_eq!(super::older_tile_keys(&path, reset).first(), Some(&before));
         for kept in [&b"null"[..], br#"{"renderVersion":20,"exposure":1}"#] {
-            assert_eq!(super::thumbnail_hash_before_source_gamut(&path, kept), None);
+            assert_eq!(
+                super::thumbnail_hash_before_source_gamut(
+                    &path,
+                    kept,
+                    crate::preview_proxy::ENGINE_VERSION
+                ),
+                None
+            );
         }
         let raw = temp.path().join("IMG_0003.CR3");
         std::fs::write(&raw, b"raw").unwrap();
         assert_eq!(
-            super::thumbnail_hash_before_source_gamut(&raw.to_string_lossy(), reset),
+            super::thumbnail_hash_before_source_gamut(
+                &raw.to_string_lossy(),
+                reset,
+                crate::preview_proxy::ENGINE_VERSION
+            ),
             None
         );
     }
@@ -3043,7 +3116,12 @@ mod share_lookup_tests {
         let path = raw.to_string_lossy().into_owned();
         let reset = b"{}";
         let new = super::compute_thumbnail_cache_hash(&path, reset).unwrap();
-        let before = super::thumbnail_hash_before_base_colour(&path, reset).unwrap();
+        let before = super::thumbnail_hash_before_base_colour(
+            &path,
+            reset,
+            crate::preview_proxy::ENGINE_VERSION,
+        )
+        .unwrap();
         assert_ne!(new, before);
         assert_eq!(super::older_tile_keys(&path, reset).first(), Some(&before));
         // The release before's key of a saved RAW recipe without a lens
@@ -3072,12 +3150,20 @@ mod share_lookup_tests {
             .as_bytes(),
         );
         assert_eq!(
-            super::thumbnail_hash_before_base_colour(&path, saved),
+            super::thumbnail_hash_before_base_colour(
+                &path,
+                saved,
+                crate::preview_proxy::ENGINE_VERSION
+            ),
             Some(hasher.finalize().to_hex().to_string())
         );
         let lens_set = br#"{"renderVersion":21,"exposure":1,"lensCorrectionMode":"auto"}"#;
         assert_eq!(
-            super::thumbnail_hash_before_base_colour(&path, lens_set),
+            super::thumbnail_hash_before_base_colour(
+                &path,
+                lens_set,
+                crate::preview_proxy::ENGINE_VERSION
+            ),
             None
         );
     }
@@ -3118,7 +3204,12 @@ mod share_lookup_tests {
                 .unwrap(),
             );
             assert_eq!(
-                super::thumbnail_hash_before_source_gamut(&path, b"null").is_some(),
+                super::thumbnail_hash_before_source_gamut(
+                    &path,
+                    b"null",
+                    crate::preview_proxy::ENGINE_VERSION
+                )
+                .is_some(),
                 retagged,
                 "rawOnly {raw_only}"
             );
@@ -3367,12 +3458,21 @@ mod source_preview_tests {
         assert_eq!(missing, key());
         // Tiles made before 2026-11-22 (black without their LUT) are made
         // again; an offline original still finds its older tile.
-        let before = super::thumbnail_hash_before_refreshes(path, &recipe).unwrap();
+        let before = super::thumbnail_hash_before_refreshes(
+            path,
+            &recipe,
+            crate::preview_proxy::ENGINE_VERSION,
+        )
+        .unwrap();
         assert_ne!(before, key());
         let plain = b"{\"exposure\":1}";
         assert_eq!(
             super::thumbnail_hash_for_engine(path, plain, 1),
-            super::thumbnail_hash_before_refreshes(path, plain)
+            super::thumbnail_hash_before_refreshes(
+                path,
+                plain,
+                crate::preview_proxy::ENGINE_VERSION
+            )
         );
 
         let cache = temp.path().join("thumbnails");
@@ -4633,12 +4733,40 @@ mod face_retouch_thumbnail_tests {
     }
 
     #[test]
+    fn tiles_of_the_previous_engine_are_kept_while_the_original_is_offline() {
+        // A decoder fix raises ENGINE_VERSION: tiles are developed again, but
+        // while the original is unavailable the tile the previous engine
+        // cached (as the release before keyed it) is better than none.
+        let temp = tempfile::tempdir().unwrap();
+        let raw = temp.path().join("B0001234.fff");
+        std::fs::write(&raw, b"source unchanged").unwrap();
+        let path = raw.to_str().unwrap();
+        let edited = serde_json::to_vec(&json!({ "exposure": 0.5 })).unwrap();
+        for recipe in [b"null".as_slice(), edited.as_slice()] {
+            let previous = crate::preview_proxy::ENGINE_VERSION - 1;
+            let current = compute_thumbnail_cache_hash(path, recipe).unwrap();
+            let keys = older_tile_keys(path, recipe);
+            let before = thumbnail_hash_for_engine(path, recipe, previous).unwrap();
+            assert_ne!(current, before);
+            assert!(keys.contains(&before));
+            if let Some(older) = thumbnail_hash_before_base_colour(path, recipe, previous) {
+                assert!(
+                    keys.contains(&older),
+                    "the previous engine's older keys too"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn never_edited_orf_tiles_are_made_again_once_with_the_old_tile_kept_offline() {
         let temp = tempfile::tempdir().unwrap();
         let orf = temp.path().join("P1010001.ORF");
         std::fs::write(&orf, b"source unchanged").unwrap();
         let path = orf.to_str().unwrap();
-        let before = thumbnail_hash_before_orf_preview(path, b"null").unwrap();
+        let before =
+            thumbnail_hash_before_orf_preview(path, b"null", crate::preview_proxy::ENGINE_VERSION)
+                .unwrap();
         assert_ne!(compute_thumbnail_cache_hash(path, b"null").unwrap(), before);
         assert_ne!(compute_thumbnail_cache_hash(path, b"").unwrap(), before);
         assert!(older_tile_keys(path, b"null").contains(&before));
@@ -4663,14 +4791,14 @@ mod face_retouch_thumbnail_tests {
         let edited = br#"{"exposure":0.5}"#;
         assert_eq!(
             compute_thumbnail_cache_hash(path, edited),
-            thumbnail_hash_before_orf_preview(path, edited)
+            thumbnail_hash_before_orf_preview(path, edited, crate::preview_proxy::ENGINE_VERSION)
         );
         let cr2 = temp.path().join("IMG_0001.CR2");
         std::fs::write(&cr2, b"source unchanged").unwrap();
         let cr2 = cr2.to_str().unwrap();
         assert_eq!(
             compute_thumbnail_cache_hash(cr2, b"null"),
-            thumbnail_hash_before_orf_preview(cr2, b"null")
+            thumbnail_hash_before_orf_preview(cr2, b"null", crate::preview_proxy::ENGINE_VERSION)
         );
     }
 
@@ -4700,7 +4828,9 @@ mod face_retouch_thumbnail_tests {
             image::Rgb([0.2, 0.3, 0.4]),
         ));
         crate::preview_proxy::write_for_test(&source, &proxy, 8);
-        let legacy = thumbnail_hash_before_orf_preview(path, b"null").unwrap();
+        let legacy =
+            thumbnail_hash_before_orf_preview(path, b"null", crate::preview_proxy::ENGINE_VERSION)
+                .unwrap();
         let small = cache.join(format!("{legacy}_small.jpg"));
         let medium = cache.join(format!("{legacy}_medium.jpg"));
         for tile in [&small, &medium] {
@@ -4745,21 +4875,21 @@ mod face_retouch_thumbnail_tests {
         // A fast decode is a reduced base too: the tile is made again.
         assert_ne!(
             compute_thumbnail_cache_hash(path, &bytes),
-            thumbnail_hash_before_refreshes(path, &bytes)
+            thumbnail_hash_before_refreshes(path, &bytes, crate::preview_proxy::ENGINE_VERSION)
         );
         let proxy = crate::preview_proxy::proxy_path(&source).expect("proxy location");
         std::fs::create_dir_all(proxy.parent().unwrap()).unwrap();
         std::fs::write(&proxy, b"proxy").unwrap();
         assert_ne!(
             compute_thumbnail_cache_hash(path, &bytes),
-            thumbnail_hash_before_refreshes(path, &bytes)
+            thumbnail_hash_before_refreshes(path, &bytes, crate::preview_proxy::ENGINE_VERSION)
         );
         // A recipe without face retouch is made again only for its display
         // copy (`raw_tiles_that_clamped_colours_are_made_again…`).
         let plain = serde_json::to_vec(&json!({"lensCorrectionMode": "manual"})).unwrap();
         assert_ne!(
             compute_thumbnail_cache_hash(path, &plain),
-            thumbnail_hash_before_refreshes(path, &plain)
+            thumbnail_hash_before_refreshes(path, &plain, crate::preview_proxy::ENGINE_VERSION)
         );
     }
 
@@ -4779,7 +4909,7 @@ mod face_retouch_thumbnail_tests {
         // Developed from the RAW: a new key, so the tile is made again.
         assert_ne!(
             compute_thumbnail_cache_hash(path, &bytes),
-            thumbnail_hash_before_refreshes(path, &bytes)
+            thumbnail_hash_before_refreshes(path, &bytes, crate::preview_proxy::ENGINE_VERSION)
         );
         // A JPEG was never reduced with a clamp that mattered.
         let jpeg = temp.path().join("Capture/photo.jpg");
@@ -4787,7 +4917,11 @@ mod face_retouch_thumbnail_tests {
         let jpeg_path = jpeg.to_str().unwrap();
         assert_eq!(
             compute_thumbnail_cache_hash(jpeg_path, &bytes),
-            thumbnail_hash_before_refreshes(jpeg_path, &bytes)
+            thumbnail_hash_before_refreshes(
+                jpeg_path,
+                &bytes,
+                crate::preview_proxy::ENGINE_VERSION
+            )
         );
         // Developed from a proxy that clamps: the tile shows that, so it
         // keeps its key until the proxy is made again.
@@ -4799,14 +4933,14 @@ mod face_retouch_thumbnail_tests {
         crate::preview_proxy::write_for_test(&source, &image, 40);
         assert_ne!(
             compute_thumbnail_cache_hash(path, &bytes),
-            thumbnail_hash_before_refreshes(path, &bytes),
+            thumbnail_hash_before_refreshes(path, &bytes, crate::preview_proxy::ENGINE_VERSION),
             "a renewed proxy holds the colours: its tile is made again"
         );
         crate::preview_proxy::clear_display_copy_marker_for_test(&source);
         let new_edit = b"null".as_slice();
         assert_ne!(
             compute_thumbnail_cache_hash(path, new_edit),
-            thumbnail_hash_before_refreshes(path, new_edit),
+            thumbnail_hash_before_refreshes(path, new_edit, crate::preview_proxy::ENGINE_VERSION),
             "without frame facts the stale frame-0 proxy cannot prove a match for a new RAF edit"
         );
         crate::preview_proxy::record_standard_frames_for_test(
@@ -4816,7 +4950,7 @@ mod face_retouch_thumbnail_tests {
         // These frame facts say every recipe version develops frame 0.
         assert_eq!(
             compute_thumbnail_cache_hash(path, new_edit),
-            thumbnail_hash_before_refreshes(path, new_edit)
+            thumbnail_hash_before_refreshes(path, new_edit, crate::preview_proxy::ENGINE_VERSION)
         );
         // The proxy is the master's: it holds the key of every recipe of the
         // same decode variant until it is renewed.
@@ -4827,7 +4961,7 @@ mod face_retouch_thumbnail_tests {
         .unwrap();
         assert_eq!(
             compute_thumbnail_cache_hash(path, &bytes),
-            thumbnail_hash_before_refreshes(path, &bytes),
+            thumbnail_hash_before_refreshes(path, &bytes, crate::preview_proxy::ENGINE_VERSION),
             "a stale proxy holds the key of every recipe of its variant until it is renewed"
         );
     }
@@ -4868,14 +5002,22 @@ mod face_retouch_thumbnail_tests {
         // The master's tile is developed from its stale proxy: old key.
         assert_eq!(
             compute_thumbnail_cache_hash(master_path, &master),
-            thumbnail_hash_before_refreshes(master_path, &master)
+            thumbnail_hash_before_refreshes(
+                master_path,
+                &master,
+                crate::preview_proxy::ENGINE_VERSION
+            )
         );
         // The copy's decode differs, so it renders from the RAW (never from
         // that proxy): its tile is made again now, not once the master's
         // proxy is renewed.
         assert_ne!(
             compute_thumbnail_cache_hash(&copy_path, &copy),
-            thumbnail_hash_before_refreshes(&copy_path, &copy)
+            thumbnail_hash_before_refreshes(
+                &copy_path,
+                &copy,
+                crate::preview_proxy::ENGINE_VERSION
+            )
         );
     }
 
@@ -4971,7 +5113,12 @@ mod face_retouch_thumbnail_tests {
             &temp.path().join("Capture/photo.RAF.rrdata"),
         );
         let new = compute_thumbnail_cache_hash(&copy_path, &copy).unwrap();
-        let renewed = thumbnail_hash_with_display_copy_renewed(&copy_path, &copy).unwrap();
+        let renewed = thumbnail_hash_with_display_copy_renewed(
+            &copy_path,
+            &copy,
+            crate::preview_proxy::ENGINE_VERSION,
+        )
+        .unwrap();
         for hash in [&renewed] {
             for size in ["small", "medium"] {
                 std::fs::write(cache.join(format!("{hash}_{size}.jpg")), b"tile").unwrap();
@@ -5010,9 +5157,16 @@ mod face_retouch_thumbnail_tests {
         let copy = br#"{"colorNoiseVersion":9,"lensCorrectionMode":"manual","lutPath":"x.cube"}"#;
         let cache = temp.path().join("cache");
         std::fs::create_dir_all(&cache).unwrap();
-        let held = thumbnail_hash_with_display_copy_held(&copy_path, copy).unwrap();
+        let held = thumbnail_hash_with_display_copy_held(
+            &copy_path,
+            copy,
+            crate::preview_proxy::ENGINE_VERSION,
+        )
+        .unwrap();
         let new = compute_thumbnail_cache_hash(&copy_path, copy).unwrap();
-        let before = thumbnail_hash_before_refreshes(&copy_path, copy).unwrap();
+        let before =
+            thumbnail_hash_before_refreshes(&copy_path, copy, crate::preview_proxy::ENGINE_VERSION)
+                .unwrap();
         assert!(held != new && held != before);
         for size in ["small", "medium"] {
             std::fs::write(cache.join(format!("{held}_{size}.jpg")), b"tile").unwrap();

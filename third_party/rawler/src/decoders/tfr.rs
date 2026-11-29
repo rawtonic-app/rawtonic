@@ -102,7 +102,7 @@ impl<'a> Decoder for TfrDecoder<'a> {
       let levels = h4d_levels(file_black);
       if !dummy && levels.offset != 0 {
         for value in image.pixels_mut() {
-          *value = (*value as i16 as i32 + levels.offset).clamp(0, u16::MAX as i32) as u16;
+          *value = levels.sample(*value);
         }
       }
       blacklevel = Some(BlackLevel::new(&[levels.black as u16], 1, 1, 1));
@@ -234,6 +234,17 @@ fn h4d_levels(file_black: u32) -> H4dLevels {
   }
 }
 
+impl H4dLevels {
+  /// A stored sample in these levels' units.
+  fn sample(&self, stored: u16) -> u16 {
+    if self.offset == 0 {
+      stored
+    } else {
+      (stored as i16 as i32 + self.offset).clamp(0, u16::MAX as i32) as u16
+    }
+  }
+}
+
 impl<'a> TfrDecoder<'a> {
   /// Get lens description by analyzing TIFF tags and makernotes
   fn get_lens_description(&self) -> Result<Option<&'static LensDescription>> {
@@ -276,7 +287,7 @@ mod tests {
 
   #[test]
   fn black_subtracted_h4d_data_is_signed() {
-    // The 60 MP back: noise below zero is stored wrapped and shifted up.
+    // The 60 MP back (BlackLevel 0): noise below zero is stored wrapped.
     let levels = h4d_levels(0);
     assert_eq!(
       levels,
@@ -286,13 +297,17 @@ mod tests {
         white: 514 + 32253
       }
     );
-    assert_eq!((65535u16 as i16 as i32 + levels.offset) as u32, levels.black - 1);
+    assert_eq!(levels.sample(65535) as u32, levels.black - 1, "-1 sits just below black");
+    assert_eq!(levels.sample(65400) as u32, levels.black - 136);
+    assert_eq!(levels.sample(60000), 0, "deeper than the offset clamps at 0");
+    assert_eq!(levels.sample(0) as u32, levels.black);
+    assert_eq!(levels.sample(32253) as u32, levels.white);
   }
 
   #[test]
   fn h4d_data_with_a_black_offset_stays_unsigned() {
-    // The H4D-50: samples above 32767 are highlights, not negative noise,
-    // and the scale (black to white) is the same as before.
+    // The H4D-50 (BlackLevel 256): samples above 32767 are highlights, not
+    // negative noise, and keep their value above white.
     let levels = h4d_levels(256);
     assert_eq!(
       levels,
@@ -302,10 +317,21 @@ mod tests {
         white: 256 + 32253
       }
     );
-    let sample = 40000u32;
-    assert!(sample > levels.white, "a highlight above the tagged white stays above it");
-    let old_black = 256 + 514;
-    let mid = 12000u32;
-    assert_eq!(mid - levels.black, mid + 514 - old_black, "midtones keep their level");
+    for stored in [32768u16, 40000, 65534, 65535] {
+      assert_eq!(levels.sample(stored), stored);
+      assert!(levels.sample(stored) as u32 > levels.white);
+    }
+    assert_eq!(levels.sample(200), 200, "noise below black stays below black");
+    // Midtones keep the level the signed reading gave them (black 770, white 33023).
+    let signed_before = H4dLevels {
+      offset: 514,
+      black: 256 + 514,
+      white: 256 + 514 + 32253,
+    };
+    for stored in [300u16, 12000, 32000] {
+      let now = (levels.sample(stored) as f32 - levels.black as f32) / (levels.white - levels.black) as f32;
+      let before = (signed_before.sample(stored) as f32 - signed_before.black as f32) / (signed_before.white - signed_before.black) as f32;
+      assert_eq!(now, before);
+    }
   }
 }
