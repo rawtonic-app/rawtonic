@@ -6023,7 +6023,7 @@ fn get_global_adjustments_resolved(
             [0.0; 4]
         },
         white_balance: if color.white_balance_visible {
-            kelvin_white_balance(color.white_balance, versions.render.white_limits())
+            kelvin_white_balance(color.white_balance, versions.render.kelvin_solve())
         } else {
             [0.0; 4]
         },
@@ -6332,24 +6332,24 @@ pub fn recipe_white_balance(adjustments: &serde_json::Value) -> Option<(f64, f64
     let color = rawtonic_recipe::color::resolve(StoredRef::new(adjustments));
     let [on, temperature, tint, _] = kelvin_white_balance(
         color.white_balance,
-        crate::color_calibration::WhiteLimits::Unlimited,
+        crate::camera_profile::KelvinSolve::default(),
     );
     (on > 0.0).then_some((temperature as f64, tint as f64))
 }
 
 /// `GlobalAdjustments::white_balance`: on, temperature, tint and how the
-/// balance is solved (`camera_profile::white_limits_of`), read by
+/// balance is solved (`camera_profile::kelvin_solve_flag`), read by
 /// `camera_profile::apply` and cleared there.
 fn kelvin_white_balance(
     preset: Option<rawtonic_recipe::color::WhiteBalanceSetting>,
-    limits: crate::color_calibration::WhiteLimits,
+    solve: crate::camera_profile::KelvinSolve,
 ) -> [f32; 4] {
     preset.map_or([0.0; 4], |wb| {
         [
             1.0,
             wb.temperature.get() as f32,
             wb.tint.get() as f32,
-            crate::camera_profile::white_limits_flag(limits),
+            crate::camera_profile::kelvin_solve_flag(solve),
         ]
     })
 }
@@ -6597,8 +6597,14 @@ pub const RENDER_VERSION_KEY: &str = "renderVersion";
 /// very warm settings with a magenta Tint (2000 K above about +10) follow
 /// the sliders smoothly instead of turning green, black or blown, or
 /// dropping the balance; other settings and photos develop as 22.
+/// 24 (2026-11-29) solves a Kelvin balance with the colour matrices of the
+/// camera profile that renders the photo, as the DNG SDK does
+/// (`camera_profile::PROFILE_WHITE_RENDER_VERSION`): a profile whose matrix
+/// differs from the camera's keeps greys neutral at very warm magenta
+/// settings instead of dropping the profile or turning them yellow; photos
+/// without a camera profile, or without a Kelvin balance, develop as 23.
 /// Recipes without the key keep version 1.
-pub const RENDER_VERSION: u64 = 23;
+pub const RENDER_VERSION: u64 = 24;
 
 /// The render version from which the geometry warp places each pixel
 /// directly and computes the lens model, the manual distortion and the
