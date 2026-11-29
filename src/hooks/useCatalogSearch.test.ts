@@ -258,4 +258,3 @@ it('asks which photographs the catalog holds when the metadata browser shows, so
   expect(useLibraryStore.getState().catalogMatches?.size).toBe(1);
   useMetadataBrowserStore.setState({ open: false });
 });
-
