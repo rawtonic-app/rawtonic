@@ -2172,8 +2172,8 @@ fn undo_superccd_layout(
     // A half-size (fast) development has a diamond of half the width: the
     // layout's full-resolution positions scale with it. Before, its height
     // went negative and the fast development failed ("too small to
-    // rotate"), so preset thumbnails, series matching and the exposure
-    // measurement had no picture of these photos.
+    // rotate"), so series matching and the export size estimate had no
+    // picture of these photos.
     let scale = if half_size && layout.full_width > 0 {
         width as f64 / layout.full_width as f64
     } else {
@@ -3074,9 +3074,10 @@ mod superccd_half_size_tests {
     }
 
     #[test]
-    fn a_half_size_diamond_turns_upright_at_half_the_size() {
+    fn a_reduced_diamond_turns_upright_with_its_pixels_in_place() {
         // A FinePix S5200-like diamond: 3292 wide (raw 2464 + 1648 / 2),
-        // left vertex at row 2464.
+        // left vertex at row 2464. The fast development bins 4 × 4, so its
+        // diamond is a quarter as wide.
         let layout = SuperCcdLayout {
             fuji_width: 2464,
             rotate_90cw: false,
@@ -3084,14 +3085,50 @@ mod superccd_half_size_tests {
             full_width: 3292,
         };
         let full = undo_superccd_layout(diamond(3292, 3291), layout, false).unwrap();
-        let half = undo_superccd_layout(diamond(1646, 1645), layout, true).unwrap();
-        let ((fw, fh), (hw, hh)) = (size(&full), size(&half));
+        let (width, height) = (823, 822);
+        let scale = width as f64 / 3292.0;
+        // Each sample holds its own row and column, so the upright frame
+        // shows where every output pixel was taken from.
+        let mut coords = Vec::with_capacity(width * height);
+        for row in 0..height {
+            for col in 0..width {
+                coords.push([row as f32, col as f32, 0.0]);
+            }
+        }
+        let quarter = undo_superccd_layout(
+            Intermediate::ThreeColor(Color2D::new_with(coords, width, height)),
+            layout,
+            true,
+        )
+        .unwrap();
+        let ((fw, fh), (qw, qh)) = (size(&full), size(&quarter));
         assert!(
-            hw.abs_diff(fw / 2) <= 2 && hh.abs_diff(fh / 2) <= 2,
-            "{fw}x{fh} vs {hw}x{hh}"
+            qw.abs_diff(fw / 4) <= 3 && qh.abs_diff(fh / 4) <= 3,
+            "{fw}x{fh} vs {qw}x{qh}"
         );
-        // Before, the half-size diamond failed: the full-size layout put its
-        // left vertex below the bottom.
-        assert!(undo_superccd_layout(diamond(1646, 1645), layout, false).is_err());
+        // dcraw's fuji_rotate at the scaled vertex: output (i, j) of the
+        // untrimmed frame reads source row fuji_width·s + (i − j)·√½ and
+        // column (i + j)·√½; trimming shifts both i and j by the scaled edge.
+        let Intermediate::ThreeColor(pixels) = &quarter else {
+            unreachable!()
+        };
+        let edge = (14.0 * scale).ceil();
+        let step = std::f64::consts::FRAC_1_SQRT_2;
+        for (i, j) in [(qh / 2, qw / 2), (qh / 3, qw / 4), (2 * qh / 3, 3 * qw / 4)] {
+            let [r, c, _] = pixels.data[i * qw + j];
+            let (ui, uj) = (i as f64 + edge, j as f64 + edge);
+            let want_r = 2464.0 * scale + (ui - uj) * step;
+            let want_c = (ui + uj) * step;
+            assert!(
+                (r as f64 - want_r).abs() < 1e-2,
+                "row at ({i}, {j}): {r} vs {want_r}"
+            );
+            assert!(
+                (c as f64 - want_c).abs() < 1e-2,
+                "column at ({i}, {j}): {c} vs {want_c}"
+            );
+        }
+        // Before, the full-size layout on the reduced diamond failed.
+        assert!(undo_superccd_layout(diamond(width, height), layout, false).is_err());
     }
 }
