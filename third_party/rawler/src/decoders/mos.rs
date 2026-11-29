@@ -178,12 +178,13 @@ fn leaf_value<'m>(meta: &'m [u8], name: &[u8]) -> Option<&'m str> {
 /// The orientation of a view turn `angle` less the stored turn `raw` (both
 /// degrees; a missing or unreadable stored turn counts as 0).
 fn leaf_net_orientation(angle: &str, raw: Option<&str>) -> Option<u16> {
-  let angle = angle.trim().parse::<i32>().ok()?;
-  let raw = raw.and_then(|r| r.trim().parse::<i32>().ok()).unwrap_or(0);
+  // i64: a damaged value at the ends of i32 cannot overflow the difference.
+  let angle = angle.trim().parse::<i32>().ok()? as i64;
+  let raw = raw.and_then(|r| r.trim().parse::<i32>().ok()).unwrap_or(0) as i64;
   leaf_rotation_orientation(angle - raw)
 }
 
-fn leaf_rotation_orientation(degrees: i32) -> Option<u16> {
+fn leaf_rotation_orientation(degrees: i64) -> Option<u16> {
   match degrees.rem_euclid(360) {
     0 => Some(1),
     90 => Some(6),
@@ -229,6 +230,10 @@ mod tests {
     assert_eq!(leaf_net_orientation("0", Some("90")), Some(8));
     assert_eq!(leaf_net_orientation("90", None), Some(6));
     assert_eq!(leaf_net_orientation("90", Some("x")), Some(6));
+    // Damaged extreme values: no overflow, a quarter-turn multiple or nothing.
+    assert_eq!(leaf_net_orientation("-2147483648", Some("2147483647")), None);
+    assert_eq!(leaf_net_orientation("2147483647", Some("-2147483648")), None);
+    assert_eq!(leaf_net_orientation("2147483520", Some("-2147483610")), Some(6));
     // A truncated packet is no value, not a panic.
     assert_eq!(leaf_value(&meta[..meta.len() - 3], b"SelObj_orientation"), None);
   }
