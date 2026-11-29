@@ -4982,6 +4982,7 @@
         }
       },
       "metadataFilter": {
+        "addColumn": "Dodaj kolumnę",
         "aiFacts": {
           "aiDenoise": "Odszumianie AI",
           "aiMask": "Zaznaczenia AI",
@@ -5000,6 +5001,8 @@
         "all_other": "Wszystkie ({{count}} wartości)",
         "apertureValue": "f/{{value}}",
         "button": "Metadane",
+        "chips": "Wybrane metadane",
+        "column": "Kolumna {{field}}: pokaż inne pole",
         "fields": {
           "ai": "Edycje AI",
           "aperture": "Przysłona",
@@ -5022,6 +5025,7 @@
           "tiff": "TIFF"
         },
         "focalValue": "{{value}} mm",
+        "hideDays": "Ukryj dni: {{month}}",
         "hideMonths": "Ukryj miesiące roku {{year}}",
         "isoValue": "ISO {{value}}",
         "label": "Filtr metadanych",
@@ -5038,6 +5042,9 @@
           "sourceType": "Nie podano"
         },
         "rangeHint": "Kliknięcie wybiera wartość, Shift+kliknięcie wybiera wszystkie wartości od ostatnio klikniętej",
+        "removeChoice": "Cofnij {{value}}",
+        "removeColumn": "Usuń kolumnę {{field}}",
+        "showDays": "Pokaż dni: {{month}}",
         "showMonths": "Pokaż miesiące roku {{year}}",
         "sourceTypes": {
           "algorithmicallyEnhanced": "Ulepszone przez algorytm",

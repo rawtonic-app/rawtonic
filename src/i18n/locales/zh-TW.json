@@ -4454,6 +4454,7 @@
         }
       },
       "metadataFilter": {
+        "addColumn": "新增一欄",
         "aiFacts": {
           "aiDenoise": "AI 降噪",
           "aiMask": "AI 選取範圍",
@@ -4469,6 +4470,8 @@
         "all_other": "全部（{{count}} 個值）",
         "apertureValue": "f/{{value}}",
         "button": "後設資料",
+        "chips": "已選中繼資料",
+        "column": "{{field}} 欄：顯示其他欄位",
         "fields": {
           "ai": "AI 編輯",
           "aperture": "光圈",
@@ -4491,6 +4494,7 @@
           "tiff": "TIFF"
         },
         "focalValue": "{{value}} mm",
+        "hideDays": "隱藏 {{month}} 的日期",
         "hideMonths": "隱藏 {{year}} 年的月份",
         "isoValue": "ISO {{value}}",
         "label": "後設資料篩選",
@@ -4507,6 +4511,9 @@
           "sourceType": "未註明"
         },
         "rangeHint": "按一下選擇一個值，Shift 按一下選擇從上次按下的值起的所有值",
+        "removeChoice": "取消 {{value}}",
+        "removeColumn": "移除 {{field}} 欄",
+        "showDays": "顯示 {{month}} 的日期",
         "showMonths": "顯示 {{year}} 年的月份",
         "sourceTypes": {
           "algorithmicallyEnhanced": "經演算法增強",

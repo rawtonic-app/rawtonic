@@ -4982,6 +4982,7 @@
         }
       },
       "metadataFilter": {
+        "addColumn": "Добавить столбец",
         "aiFacts": {
           "aiDenoise": "Шумоподавление ИИ",
           "aiMask": "Выделения ИИ",
@@ -5000,6 +5001,8 @@
         "all_other": "Все ({{count}} значения)",
         "apertureValue": "f/{{value}}",
         "button": "Метаданные",
+        "chips": "Выбранные метаданные",
+        "column": "Столбец «{{field}}»: показать другое поле",
         "fields": {
           "ai": "Правки ИИ",
           "aperture": "Диафрагма",
@@ -5022,6 +5025,7 @@
           "tiff": "TIFF"
         },
         "focalValue": "{{value}} мм",
+        "hideDays": "Скрыть дни: {{month}}",
         "hideMonths": "Скрыть месяцы {{year}} года",
         "isoValue": "ISO {{value}}",
         "label": "Фильтр метаданных",
@@ -5038,6 +5042,9 @@
           "sourceType": "Не указан"
         },
         "rangeHint": "Щелчок выбирает значение, Shift-щелчок — все значения от последнего выбранного",
+        "removeChoice": "Отменить {{value}}",
+        "removeColumn": "Убрать столбец «{{field}}»",
+        "showDays": "Показать дни: {{month}}",
         "showMonths": "Показать месяцы {{year}} года",
         "sourceTypes": {
           "algorithmicallyEnhanced": "Улучшено алгоритмом",

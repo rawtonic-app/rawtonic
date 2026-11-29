@@ -1592,8 +1592,8 @@ pub struct FacetValue {
 }
 
 /// Fields the Library filter lists the values of (Lightroom's metadata
-/// columns, Capture One's Filters tool); capture dates by month
-/// (`YYYY-MM`).
+/// columns, Capture One's Filters tool); capture dates by day
+/// (`YYYY-MM-DD`).
 pub const FACETS: &[Field] = &[
     Field::CaptureDate,
     Field::Camera,
@@ -1609,6 +1609,83 @@ pub const FACETS: &[Field] = &[
     Field::Ai,
     Field::SourceType,
 ];
+
+/// The keyword list's counts during a walk of matched items' keywords.
+/// Keywords differing only in case are one value (folded as the keyword
+/// rules compare), with one of their spellings. A hierarchical keyword
+/// counts for each of its parents too (`Animals|Dogs` for `Animals`), each
+/// item once, as the keyword rule selects a parent with its children. Each
+/// stored spelling is resolved to its values once, so counting a keyword
+/// allocates nothing.
+#[derive(Default)]
+struct KeywordTally {
+    /// A stored keyword → the values it counts for.
+    spellings: HashMap<String, Vec<usize>>,
+    /// A folded value → its index in `values`.
+    folded: HashMap<String, usize>,
+    /// Per value: its spelling shown, items, the last item counted.
+    values: Vec<(String, usize, u64)>,
+    item: u64,
+}
+
+impl KeywordTally {
+    /// The keywords added from now on are the next item's.
+    fn next_item(&mut self) {
+        self.item += 1;
+    }
+
+    fn add(&mut self, keyword: &str) {
+        if !self.spellings.contains_key(keyword) {
+            // Most keywords are flat: one value, the keyword itself.
+            let paths = if keyword.contains(rawtonic_metadata::keywords::SEPARATOR) {
+                rawtonic_metadata::keywords::with_ancestors(keyword)
+            } else {
+                vec![keyword.to_string()]
+            };
+            let slots = paths
+                .into_iter()
+                .map(|path| {
+                    let next = self.values.len();
+                    let slot = *self.folded.entry(crate::fold(&path)).or_insert(next);
+                    if slot == next {
+                        self.values.push((path, 0, 0));
+                    } else if path < self.values[slot].0 {
+                        self.values[slot].0 = path;
+                    }
+                    slot
+                })
+                .collect();
+            self.spellings.insert(keyword.to_string(), slots);
+        }
+        for &slot in &self.spellings[keyword] {
+            let value = &mut self.values[slot];
+            if value.2 != self.item {
+                value.1 += 1;
+                value.2 = self.item;
+            }
+        }
+    }
+
+    /// Most frequent first, then by folded value.
+    fn values(self) -> Vec<FacetValue> {
+        let mut folded: Vec<(String, usize)> = self.folded.into_iter().collect();
+        folded.sort_by(|(a, x), (b, y)| {
+            self.values[*y].1.cmp(&self.values[*x].1).then_with(|| a.cmp(b))
+        });
+        folded
+            .into_iter()
+            .map(|(_, slot)| FacetValue {
+                value: self.values[slot].0.clone(),
+                count: self.values[slot].1,
+            })
+            .collect()
+    }
+}
+
+/// Column `i` of `row` as text (`""` for anything else).
+fn text_ref<'a>(row: &'a rusqlite::Row<'_>, i: usize) -> rusqlite::Result<&'a str> {
+    Ok(row.get_ref(i)?.as_str().unwrap_or(""))
+}
 
 /// A compiled rule: its condition and parameters, and the tables it needs
 /// besides `assets a` (joining them for every photograph costs as much as
@@ -1693,7 +1770,7 @@ impl Tally {
         }
     }
 
-    /// The listed values: most frequent first, numbers ascending, months
+    /// The listed values: most frequent first, numbers ascending, days
     /// newest first, `""` (none) last among equals.
     fn values(self, field: Field) -> Vec<FacetValue> {
         let mut merged: HashMap<String, usize> = HashMap::new();
@@ -1979,10 +2056,10 @@ impl Library {
     }
 
     /// The values of each of `fields` among the photographs `rule` matches,
-    /// with their counts: most frequent first, numbers ascending, months
+    /// with their counts: most frequent first, numbers ascending, days
     /// newest first; `""` counts the photographs without a value. A
-    /// photograph counts once per keyword it has. One scan of the matches
-    /// for every field but keywords, one query for those.
+    /// photograph counts once per keyword it has. One scan of the matches for
+    /// every field (and the matched ids), one walk of their keywords.
     pub fn facets(
         &self,
         rule: &Rule,
@@ -2017,36 +2094,54 @@ impl Library {
         let culling = fields
             .iter()
             .any(|f| matches!(f, Field::Rating | Field::Flag | Field::Label));
-        if !tallies.is_empty() {
-            let columns =
+        let keywords = fields.contains(&Field::Keyword);
+        // The photographs matched, by id, for the keyword list: read in the
+        // scan for the other lists (or alone), so the keywords need no
+        // second evaluation of the rule.
+        let mut matched: HashSet<String> = HashSet::new();
+        if !tallies.is_empty() || keywords {
+            // Capture dates by day (`YYYY-MM-DD`): the Library groups them
+            // into months and years.
+            let columns = if tallies.is_empty() {
+                "a.id".to_string()
+            } else {
                 format!(
-                "substr({},1,7), a.camera, a.lens, a.kind, a.iso, a.focal_length, a.aperture, {},
-                        a.source_type",
-                crate::capture_time::EFFECTIVE,
-                if culling { "m.rating, m.flag, m.label" } else { "0, 0, ''" },
-            );
-            for (sql, params) in [
-                (
-                    format!(
-                        "SELECT {columns} FROM {} WHERE {}",
-                        compiled.from(culling, false),
-                        compiled.condition
-                    ),
-                    compiled.params(),
+                    "substr({},1,10), a.camera, a.lens, a.kind, a.iso, a.focal_length, a.aperture, {},
+                        a.source_type, {}",
+                    crate::capture_time::EFFECTIVE,
+                    if culling { "m.rating, m.flag, m.label" } else { "0, 0, ''" },
+                    if keywords { "a.id" } else { "NULL" },
+                )
+            };
+            let id_column = if tallies.is_empty() { 0 } else { 11 };
+            let mut scans = vec![(
+                format!(
+                    "SELECT {columns} FROM {} WHERE {}",
+                    compiled.from(culling, false),
+                    compiled.condition
                 ),
-                (
+                compiled.params(),
+                true,
+            )];
+            if !tallies.is_empty() {
+                scans.push((
                     format!(
                         "{COPY_ITEMS} SELECT {columns} FROM {COPIES_FROM} WHERE {}",
                         copies.condition
                     ),
                     copies.params(),
-                ),
-            ] {
+                    false,
+                ));
+            }
+            for (sql, params, photographs) in scans {
                 let mut query = self.conn.prepare(&sql)?;
                 let mut rows = query.query(params.as_slice())?;
                 while let Some(row) = rows.next()? {
                     for (field, column, tally) in tallies.iter_mut() {
                         tally.add(*field, row.get_ref(*column)?);
+                    }
+                    if keywords && photographs {
+                        matched.insert(row.get(id_column)?);
                     }
                 }
             }
@@ -2055,87 +2150,80 @@ impl Library {
             .into_iter()
             .map(|(field, _, tally)| (field, tally.values(field)))
             .collect();
-        if fields.contains(&Field::Keyword) {
-            // Keywords differing only in case are one value (folded as the
-            // keyword rules compare), with one of their spellings. A
-            // hierarchical keyword counts for each of its parents too
-            // (`Animals|Dogs` for `Animals`), each photograph once, as the
-            // keyword rule selects a parent with its children. CROSS JOIN
-            // keeps the matches as the outer loop: SQLite would
-            // otherwise walk every keyword and look its photograph up
-            // (10× slower for a narrow search, measured on 50,000); so a
-            // photograph's keywords come one after another (the inner loop),
-            // which counts each photograph once without sorting.
-            // Folded path → (spelling, photographs, the last photograph counted).
-            let mut tally: HashMap<String, (String, usize, i64)> = HashMap::new();
-            let mut photo: Option<String> = None;
-            let mut nth: i64 = 0;
-            for (sql, params) in [
-                (
-                    format!(
-                        "SELECT a.id, k.keyword FROM {} CROSS JOIN asset_keywords k ON k.asset_id=a.id
-                 WHERE {}",
-                        compiled.from(false, false),
-                        compiled.condition
-                    ),
-                    compiled.params(),
-                ),
-                // A copy's own keywords, each copy's together.
-                (
-                    format!(
-                        "{COPY_ITEMS} SELECT a.id || '?' || m.copy, k.keyword FROM {COPIES_FROM} \
-                         JOIN copy_keywords k ON k.asset_id=a.id AND k.copy=m.copy \
-                         WHERE {} ORDER BY 1",
-                        copies.condition
-                    ),
-                    copies.params(),
-                ),
-            ] {
-            let mut query = self.conn.prepare(&sql)?;
-            let mut rows = query.query(params.as_slice())?;
+        if keywords {
+            let mut tally = KeywordTally::default();
+            // The matched photographs' keywords: one walk of the keyword
+            // index (in photograph order), keeping the matched; or for a
+            // few photographs among many keywords, each photograph's own.
+            // Measured on 50,000 photographs with 150,000 keywords: the walk
+            // takes ~0.1 µs a keyword, a photograph's lookup ~3.5 µs, so the
+            // lookups win below one photograph per 32 keywords (notes:
+            // benchmark-results/metaf1-2026-11-29).
+            let rows: i64 =
+                self.conn
+                    .query_row("SELECT count(*) FROM asset_keywords", [], |r| r.get(0))?;
+            let mut with_keywords = 0usize;
+            if (matched.len() as i64).saturating_mul(32) < rows {
+                let mut query = self
+                    .conn
+                    .prepare_cached("SELECT keyword FROM asset_keywords WHERE asset_id=?")?;
+                for id in &matched {
+                    tally.next_item();
+                    let mut rows = query.query([id])?;
+                    let mut any = false;
+                    while let Some(row) = rows.next()? {
+                        tally.add(text_ref(row, 0)?);
+                        any = true;
+                    }
+                    with_keywords += usize::from(any);
+                }
+            } else {
+                // Both in id order (SQLite's BINARY order is byte order, as
+                // `str`'s), so the matched are found by merging, not hashing.
+                let mut ids: Vec<&str> = matched.iter().map(String::as_str).collect();
+                ids.sort_unstable();
+                let mut next = ids.iter().peekable();
+                let mut query = self
+                    .conn
+                    .prepare("SELECT asset_id, keyword FROM asset_keywords ORDER BY asset_id")?;
+                let mut rows = query.query([])?;
+                let mut current: Option<&str> = None;
+                while let Some(row) = rows.next()? {
+                    let id = text_ref(row, 0)?;
+                    if current != Some(id) {
+                        current = None;
+                        while next.next_if(|m| **m < id).is_some() {}
+                        if let Some(m) = next.next_if(|m| **m == id) {
+                            with_keywords += 1;
+                            tally.next_item();
+                            current = Some(*m);
+                        }
+                    }
+                    if current.is_some() {
+                        tally.add(text_ref(row, 1)?);
+                    }
+                }
+            }
+            // A copy's own keywords, each copy's together.
+            let mut query = self.conn.prepare(&format!(
+                "{COPY_ITEMS} SELECT a.id || '?' || m.copy, k.keyword FROM {COPIES_FROM} \
+                 JOIN copy_keywords k ON k.asset_id=a.id AND k.copy=m.copy \
+                 WHERE {} ORDER BY 1",
+                copies.condition
+            ))?;
+            let mut rows = query.query(copies.params().as_slice())?;
+            let mut last: Option<String> = None;
             while let Some(row) = rows.next()? {
-                let id: String = row.get(0)?;
-                if photo.as_deref() != Some(id.as_str()) {
-                    nth += 1;
-                    photo = Some(id);
+                let id = text_ref(row, 0)?;
+                if last.as_deref() != Some(id) {
+                    last = Some(id.to_string());
+                    tally.next_item();
                 }
-                let keyword: String = row.get(1)?;
-                // Most keywords are flat: one path, the keyword itself.
-                let paths = if keyword.contains(rawtonic_metadata::keywords::SEPARATOR) {
-                    rawtonic_metadata::keywords::with_ancestors(&keyword)
-                } else {
-                    vec![keyword]
-                };
-                for path in paths {
-                    let entry = tally
-                        .entry(crate::fold(&path))
-                        .or_insert_with(|| (path.clone(), 0, 0));
-                    if path < entry.0 {
-                        entry.0 = path;
-                    }
-                    if entry.2 != nth {
-                        entry.1 += 1;
-                        entry.2 = nth;
-                    }
-                }
+                tally.add(text_ref(row, 1)?);
             }
-            }
-            let mut values: Vec<(String, FacetValue)> = tally
-                .into_iter()
-                .map(|(folded, (value, count, _))| (folded, FacetValue { value, count }))
-                .collect();
-            values.sort_by(|(a, x), (b, y)| y.count.cmp(&x.count).then_with(|| a.cmp(b)));
-            let mut values: Vec<FacetValue> = values.into_iter().map(|(_, v)| v).collect();
+            let mut values = tally.values();
             // And the photographs without any ("No keyword", the `empty` rule).
-            let without: i64 = self.conn.query_row(
-                &format!(
-                    "SELECT count(*) FROM {} WHERE ({}) AND NOT EXISTS(SELECT 1 FROM asset_keywords k WHERE k.asset_id=a.id)",
-                    compiled.from(false, false),
-                    compiled.condition
-                ),
-                compiled.params().as_slice(),
-                |r| r.get(0),
-            )?;
+            let without = (matched.len() - with_keywords) as i64;
             let copies_without: i64 = self.conn.query_row(
                 &format!(
                     "{COPY_ITEMS} SELECT count(*) FROM {COPIES_FROM} WHERE ({}) AND NOT EXISTS(\

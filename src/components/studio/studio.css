@@ -5982,8 +5982,9 @@ img.relight-pattern-preview {
   flex: 1;
 }
 
-/* The Library's metadata lists (StudioMetadataFilter): one column per field
-   below the filter bar, each value with its count; chosen values pressed. */
+/* The Library's metadata browser (StudioMetadataFilter): one column per
+   chosen field below the filter bar, each value with its count; chosen values
+   pressed; capture dates as years over months over days. */
 .studio-metadata-toggle {
   display: flex;
   align-items: center;
@@ -5994,9 +5995,7 @@ img.relight-pattern-preview {
   color: var(--studio-shade-text);
 }
 .studio-metadata-filter {
-  display: grid;
-  grid-auto-flow: column;
-  grid-auto-columns: minmax(130px, 1fr);
+  display: flex;
   gap: 1px;
   max-height: 168px;
   overflow-x: auto;
@@ -6007,15 +6006,56 @@ img.relight-pattern-preview {
 }
 .studio-metadata-column {
   display: flex;
+  flex: 1 0 130px;
   flex-direction: column;
-  min-width: 0;
+  min-width: 130px;
   background: var(--studio-shade-bg);
 }
 .studio-metadata-column-title {
-  padding: 4px 8px;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px 4px 2px 4px;
   color: var(--studio-muted);
   background: var(--studio-shade-raised);
   border-bottom: 1px solid var(--studio-line);
+}
+.studio-metadata-column-title select {
+  flex: 1;
+  min-width: 0;
+  padding: 1px 2px;
+  color: var(--studio-muted);
+  background: transparent;
+  border: 0;
+  font-size: 11px;
+}
+.studio-metadata-column-title select:hover,
+.studio-metadata-column-title select:focus-visible {
+  color: var(--studio-shade-text);
+}
+.studio-metadata-column-remove {
+  display: flex;
+  padding: 2px;
+  color: var(--studio-muted);
+  opacity: 0;
+}
+.studio-metadata-column:hover .studio-metadata-column-remove,
+.studio-metadata-column-remove:focus-visible {
+  opacity: 1;
+}
+.studio-metadata-filter > .studio-metadata-add-column {
+  display: flex;
+  flex: none;
+  align-items: flex-start;
+  justify-content: center;
+  width: 24px;
+  padding-top: 5px;
+  color: var(--studio-muted);
+  background: var(--studio-shade-bg);
+}
+.studio-metadata-add-column:hover {
+  color: var(--studio-shade-text);
+  background: var(--studio-shade-raised);
 }
 .studio-metadata-values {
   overflow-y: auto;
@@ -6053,8 +6093,50 @@ img.relight-pattern-preview {
   padding: 2px 0 2px 6px;
   color: var(--studio-muted);
 }
-.studio-metadata-row.is-month > button {
-  padding-left: 26px;
+.studio-metadata-row.is-date-1 > button:first-child {
+  margin-left: 12px;
+}
+.studio-metadata-row.is-date-2 > button {
+  padding-left: 38px;
+}
+.studio-metadata-row.is-date-1 > button.studio-metadata-disclosure + button {
+  padding-left: 8px;
+}
+.studio-metadata-row.is-date-1:not(:has(.studio-metadata-disclosure)) > button {
+  padding-left: 32px;
+}
+/* The chosen metadata values the browser does not show, as chips. */
+.studio-metadata-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 4px 8px;
+  border-bottom: 1px solid var(--studio-line);
+  background: var(--studio-shade-bg);
+  font-size: 11px;
+  flex-shrink: 0;
+}
+.studio-metadata-chip {
+  display: inline-flex;
+  align-items: center;
+  max-width: 260px;
+  border-radius: 10px;
+  background: var(--studio-shade-hover);
+  color: var(--studio-shade-text);
+}
+.studio-metadata-chip > button:first-child {
+  overflow: hidden;
+  padding: 1px 2px 1px 8px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.studio-metadata-chip > button:last-child {
+  display: flex;
+  padding: 3px 6px 3px 3px;
+  color: var(--studio-muted);
+}
+.studio-metadata-chip > button:last-child:hover {
+  color: var(--studio-shade-text);
 }
 .studio-metadata-values button.is-none span {
   font-style: italic;

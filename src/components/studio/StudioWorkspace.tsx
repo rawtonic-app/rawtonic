@@ -112,7 +112,8 @@ import { neighboursToPrepare, stepDirection } from '../../utils/photoStepping';
 import { useSessionBar } from '../session/sessionBar';
 import { openMaskingTools, useAiModelLifecycle } from '../../hooks/useAiMasking';
 import './studio.css';
-import StudioMetadataFilter from './StudioMetadataFilter';
+import StudioMetadataFilter, { StudioMetadataChips } from './StudioMetadataFilter';
+import { useMetadataBrowserMemory, useMetadataBrowserStore } from '../../store/useMetadataBrowserStore';
 import { SmartAlbumEditorHost } from './SmartAlbumEditor';
 import { CopySettingsDialogHost } from './CopySettingsDialog';
 import { SeriesMatchDialogHost } from './SeriesMatchDialog';
@@ -301,7 +302,10 @@ export default function StudioWorkspace(props: Props) {
     return t('studio.workspace.viewer.beforeAfterTitle', { split, peek });
   });
   const tools = useStudioTools();
-  const [metadataOpen, setMetadataOpen] = useState(false);
+  // The metadata browser as left in this library (open, columns, choice).
+  useMetadataBrowserMemory();
+  const metadataOpen = useMetadataBrowserStore((s) => s.open);
+  const setMetadataOpen = useMetadataBrowserStore((s) => s.setOpen);
   const [toolPopover, setToolPopover] = useState<{
     x: number;
     y: number;
@@ -1832,6 +1836,7 @@ export default function StudioWorkspace(props: Props) {
             <>
               {libraryToolbar}
               {metadataOpen && <StudioMetadataFilter />}
+              <StudioMetadataChips onOpen={() => setMetadataOpen(true)} />
               <UnaddedFolderBanner />
               <StudioBrowser
                 {...browserProps}

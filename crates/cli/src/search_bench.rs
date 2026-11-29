@@ -267,6 +267,19 @@ pub fn run(photos: u32, iterations: u32) -> Result<()> {
         }
     }
     lib.insert_planned(batch)?;
+    // One virtual copy per 100 photographs (500 of 50,000), with ratings
+    // and keywords of their own: the value lists count copies as items.
+    let ids = lib.search_ids(&Rule::everything())?;
+    for (n, id) in ids.iter().step_by(100).enumerate() {
+        let tags: Vec<String> = (0..n % 4)
+            .map(|k| format!("user:{}", words[(n * 7 + k) % words.len()]))
+            .collect();
+        lib.save_copy_state(
+            id,
+            &format!("b{n:05x}"),
+            &json!({"rating": n % 6, "tags": tags, "adjustments": {}}),
+        )?;
+    }
     let build_s = started.elapsed().as_secs_f64();
 
     // Eleven smart albums of the kinds photographers keep.
@@ -374,6 +387,54 @@ pub fn run(photos: u32, iterations: u32) -> Result<()> {
         lib.facets(&everything, &[rawtonic_catalog::Field::Keyword])
     })?;
     results.insert("facets_keyword_only".into(), keyword_list);
+    // The Library's metadata browser (G35): its default columns (capture
+    // date, camera, lens, keyword) as the app asks for them, one request
+    // per column whose rule leaves out that column's own choice
+    // (`session_facets` counts columns of one rule in one scan).
+    use rawtonic_catalog::Field;
+    let browser = |requests: &[(Rule, Vec<Field>)]| -> Result<usize> {
+        let mut values = 0;
+        for (rule, fields) in requests {
+            values += lib.facets(rule, fields)?.values().map(Vec::len).sum::<usize>();
+        }
+        Ok(values)
+    };
+    let columns = vec![Field::CaptureDate, Field::Camera, Field::Lens, Field::Keyword];
+    let (opened, _) = time(iterations, || browser(&[(everything.clone(), columns.clone())]))?;
+    results.insert("browser_columns_open".into(), opened);
+    // A click on a camera: its column keeps the unfiltered counts, the
+    // other three count within that camera.
+    let camera = json!({"field":"camera","op":"is","value":"ILCE-7RM4"});
+    let (clicked, _) = time(iterations, || {
+        browser(&[
+            (everything.clone(), vec![Field::Camera]),
+            (
+                rule(camera.clone()),
+                vec![Field::CaptureDate, Field::Lens, Field::Keyword],
+            ),
+        ])
+    })?;
+    results.insert("browser_columns_after_camera_click".into(), clicked);
+    // Then a day, with the search box and a rating filter active: four
+    // rules (each column without its own choice).
+    let day = json!({"field":"captureDate","op":"is","value":"2023-11-07"});
+    let others = [
+        json!({"field":"text","op":"contains","value":"DSC"}),
+        json!({"field":"rating","op":"ge","value":4}),
+    ];
+    let with = |chosen: &[&Value]| {
+        let mut rules: Vec<Value> = others.to_vec();
+        rules.extend(chosen.iter().map(|v| (*v).clone()));
+        rule(json!({"combine":"all","rules":rules}))
+    };
+    let (narrowed, _) = time(iterations, || {
+        browser(&[
+            (with(&[&camera]), vec![Field::CaptureDate]),
+            (with(&[&day]), vec![Field::Camera]),
+            (with(&[&camera, &day]), vec![Field::Lens, Field::Keyword]),
+        ])
+    })?;
+    results.insert("browser_columns_after_day_click_with_text_and_rating".into(), narrowed);
     let (albums, listed) = time(iterations, || lib.collections())?;
     results.insert("albums_with_11_smart_counts".into(), albums);
     // One metadata write with the keyword index kept by its triggers.
@@ -430,7 +491,7 @@ pub fn run(photos: u32, iterations: u32) -> Result<()> {
     crate::print(json!({
         "platform": std::env::consts::OS,
         "arch": std::env::consts::ARCH,
-        "fixture": format!("synthetic session, {photos} photographs ({} cameras, {} lenses, {} keywords, 100 per folder), SQLite WAL FULL, warm page cache", CAMERAS.len(), LENSES.len(), words.len()),
+        "fixture": format!("synthetic session, {photos} photographs + one virtual copy per 100 ({} cameras, {} lenses, {} keywords, 100 per folder), SQLite WAL FULL, warm page cache", CAMERAS.len(), LENSES.len(), words.len()),
         "build_seconds": (build_s * 10.0).round() / 10.0,
         "iterations": iterations,
         "ms": results,

@@ -91,7 +91,8 @@ export const FACET_FIELDS = [
 ] as const;
 export type FacetField = (typeof FACET_FIELDS)[number];
 /** Values chosen per list ("" = no value: no keyword, unknown camera, …;
- * a capture date is a month `YYYY-MM` or a whole year `YYYY`). */
+ * a capture date is a day `YYYY-MM-DD`, a month `YYYY-MM` or a whole year
+ * `YYYY`). */
 export type MetadataSelection = Partial<Record<FacetField, string[]>>;
 export interface FacetValue {
   value: string;
@@ -151,7 +152,9 @@ function valueRule(field: FacetField, value: string): Rule {
   if (value === '') return { field, op: 'empty' };
   if (field === 'captureDate' && /^\d{4}$/.test(value))
     return { field, op: 'between', value: [`${value}-01-01`, `${value}-12-31`] };
-  if (field === 'captureDate') return { field, op: 'between', value: [`${value}-01`, monthEnd(value)] };
+  if (field === 'captureDate' && /^\d{4}-\d{2}$/.test(value))
+    return { field, op: 'between', value: [`${value}-01`, monthEnd(value)] };
+  if (field === 'captureDate') return { field, op: 'is', value };
   if (field === 'fileType') return { field, op: 'is', value };
   if (NUMERIC.has(field)) return { field, op: 'is', value: Number(value) };
   return { field, op: 'is', value };
@@ -276,14 +279,21 @@ export const searchLibrary = (directory: string, rule: Rule, listed: string | nu
   return invoke<string[]>(Invokes.SessionSearch, { directory, rule, listed });
 };
 
-/** Each list's values with counts within `base` and the other lists' choices. */
+/** The rule a list counts within: `base` and the other lists' choices
+ * (a list's counts leave out its own choice). */
+export const facetRule = (field: FacetField, base: Rule[], selection: MetadataSelection | undefined): Rule =>
+  all([...base, ...selectionRules(selection, field)]);
+
+/** Each list's values with counts within `base` and the other lists'
+ * choices; `fields`: the lists asked for (all by default). */
 export function libraryFacets(
   directory: string,
   base: Rule[],
   selection: MetadataSelection | undefined,
-  listed: string | null = null
+  listed: string | null = null,
+  fields: readonly FacetField[] = FACET_FIELDS
 ) {
-  const requests = FACET_FIELDS.map((field) => ({ field, rule: all([...base, ...selectionRules(selection, field)]) }));
+  const requests = fields.map((field) => ({ field, rule: facetRule(field, base, selection) }));
   return invoke<Facets>(Invokes.SessionFacets, { directory, requests, listed });
 }
 

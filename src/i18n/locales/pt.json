@@ -4785,6 +4785,7 @@
         }
       },
       "metadataFilter": {
+        "addColumn": "Adicionar uma coluna",
         "aiFacts": {
           "aiDenoise": "Redução de ruído com IA",
           "aiMask": "Seleções com IA",
@@ -4802,6 +4803,8 @@
         "all_other": "Todos ({{count}} valores)",
         "apertureValue": "f/{{value}}",
         "button": "Metadados",
+        "chips": "Metadados escolhidos",
+        "column": "Coluna {{field}}: mostrar outro campo",
         "fields": {
           "ai": "Edições com IA",
           "aperture": "Abertura",
@@ -4824,6 +4827,7 @@
           "tiff": "TIFF"
         },
         "focalValue": "{{value}} mm",
+        "hideDays": "Ocultar os dias de {{month}}",
         "hideMonths": "Ocultar os meses de {{year}}",
         "isoValue": "ISO {{value}}",
         "label": "Filtro de metadados",
@@ -4840,6 +4844,9 @@
           "sourceType": "Não informada"
         },
         "rangeHint": "Clique escolhe um valor, Shift-clique escolhe todos os valores desde o último clicado",
+        "removeChoice": "Retirar {{value}}",
+        "removeColumn": "Remover a coluna {{field}}",
+        "showDays": "Mostrar os dias de {{month}}",
         "showMonths": "Mostrar os meses de {{year}}",
         "sourceTypes": {
           "algorithmicallyEnhanced": "Melhorado por um algoritmo",

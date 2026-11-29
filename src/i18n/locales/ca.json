@@ -4785,6 +4785,7 @@
         }
       },
       "metadataFilter": {
+        "addColumn": "Afegeix una columna",
         "aiFacts": {
           "aiDenoise": "Reducció de soroll amb IA",
           "aiMask": "Seleccions amb IA",
@@ -4802,6 +4803,8 @@
         "all_other": "Tots ({{count}} valors)",
         "apertureValue": "f/{{value}}",
         "button": "Metadades",
+        "chips": "Metadades triades",
+        "column": "Columna {{field}}: mostra un altre camp",
         "fields": {
           "ai": "Edicions amb IA",
           "aperture": "Obertura",
@@ -4824,6 +4827,7 @@
           "tiff": "TIFF"
         },
         "focalValue": "{{value}} mm",
+        "hideDays": "Amaga els dies de {{month}}",
         "hideMonths": "Amaga els mesos de {{year}}",
         "isoValue": "ISO {{value}}",
         "label": "Filtre de metadades",
@@ -4840,6 +4844,9 @@
           "sourceType": "No indicat"
         },
         "rangeHint": "Un clic tria un valor, Maj-clic tria tots els valors des de l'últim clicat",
+        "removeChoice": "Treu {{value}}",
+        "removeColumn": "Elimina la columna {{field}}",
+        "showDays": "Mostra els dies de {{month}}",
         "showMonths": "Mostra els mesos de {{year}}",
         "sourceTypes": {
           "algorithmicallyEnhanced": "Millorat per un algorisme",
