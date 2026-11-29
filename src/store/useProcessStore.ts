@@ -118,8 +118,10 @@ export interface AiTask {
 }
 
 /** Why an AI mask computing for a photo takes longer (G74/BRK3): it waits
- * for memory to start, or runs the slower plan that fits in less memory. */
-export type AiMaskMode = 'waitingMemory' | 'slow';
+ * for memory to start, runs the slower plan that fits in less memory, or is
+ * the model's first run on this computer, which builds its GPU kernels
+ * (`firstUse`, AIMF1). */
+export type AiMaskMode = 'waitingMemory' | 'slow' | 'firstUse';
 
 /** The key of a photo's Subject or Sky masks in `aiMaskModes`. */
 export const aiMaskModeKey = (kind: 'subject' | 'sky', path: string) => JSON.stringify([kind, path]);

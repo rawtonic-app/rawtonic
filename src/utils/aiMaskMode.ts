@@ -18,8 +18,13 @@ export function aiMaskModeOf(
 /** The i18n key of a computing component's state. */
 export function computingLabelKey(
   mode: AiMaskMode | undefined
-): 'studio.masks.waitingForMemory' | 'studio.masks.computingSlow' | 'studio.masks.computing' {
+):
+  | 'studio.masks.waitingForMemory'
+  | 'studio.masks.computingSlow'
+  | 'studio.masks.preparingFirstUse'
+  | 'studio.masks.computing' {
   if (mode === 'waitingMemory') return 'studio.masks.waitingForMemory';
+  if (mode === 'firstUse') return 'studio.masks.preparingFirstUse';
   if (mode === 'slow') return 'studio.masks.computingSlow';
   return 'studio.masks.computing';
 }

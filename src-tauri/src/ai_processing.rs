@@ -2183,6 +2183,21 @@ pub(crate) fn at_utility_qos<T: Send>(f: impl FnOnce() -> T + Send) -> T {
     })
 }
 
+/// Whether macOS runs in Low Power Mode (System Settings → Battery, or set
+/// by the system on a low battery): background work that only saves a
+/// later wait (the masking models' warm-up) does not start then. Always
+/// false elsewhere.
+pub(crate) fn low_power_mode() -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        objc2_foundation::NSProcessInfo::processInfo().isLowPowerModeEnabled()
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        false
+    }
+}
+
 /// The calling thread's quality-of-service class (logged with model loads:
 /// Core ML loads about 4x slower at background QoS).
 pub(crate) fn thread_qos() -> &'static str {
