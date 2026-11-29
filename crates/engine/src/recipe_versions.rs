@@ -724,6 +724,10 @@ pub const EDGE_AWARE_CLARITY_VERSION: u64 = 2;
 /// Clarity's base from a reduced grid (`clarityVersion` 4).
 pub const REDUCED_BASE_CLARITY_VERSION: u64 = 4;
 
+/// Clarity's base from level fields, clipped before blurring
+/// (`clarityVersion` 5).
+pub const LEVEL_FIELD_CLARITY_VERSION: u64 = 5;
+
 /// `clarityVersion` (`image_processing::CLARITY_VERSION`): 1 when missing,
 /// never newer than this renderer knows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -757,6 +761,13 @@ impl ClarityVersion {
     /// (gpu crate `clarity_base`), not from the full-resolution large blur.
     pub fn reduced_base(self) -> bool {
         self.0 >= REDUCED_BASE_CLARITY_VERSION
+    }
+
+    /// The base is the pixel's level plus the blurred, clipped offsets of
+    /// its surroundings from it, read from level fields (gpu crate
+    /// `clarity_base`, `ClarityBasePasses::level_field`).
+    pub fn level_field(self) -> bool {
+        self.0 >= LEVEL_FIELD_CLARITY_VERSION
     }
 }
 
