@@ -496,7 +496,14 @@ fn clarity_rim() {
                 .fold(0.0, f64::max);
             eprintln!("log ramp clarity {amount:+}: ΔL* swing {swing:.3}");
             if std::env::var("CLARITY_RAMP_DUMP").is_ok() {
-                eprintln!("ramp {amount:+}: {}", d.iter().step_by(8).map(|v| format!("{v:.2}")).collect::<Vec<_>>().join(" "));
+                eprintln!(
+                    "ramp {amount:+}: {}",
+                    d.iter()
+                        .step_by(8)
+                        .map(|v| format!("{v:.2}"))
+                        .collect::<Vec<_>>()
+                        .join(" ")
+                );
             }
             if chosen.is_none() && swing > 0.2 {
                 failures.push(format!(
