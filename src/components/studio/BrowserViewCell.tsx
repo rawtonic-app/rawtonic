@@ -104,8 +104,12 @@ export default function BrowserViewCell({
     null,
     asked ? { zoom: asked, width: width * dpr, height: height * dpr } : null
   );
+  // Without a full-resolution source (no 1:1 preview, the original offline)
+  // the region cannot be developed: the cell shows its reduced frame as
+  // large as shown, as below 100 %.
+  const drawn = region.error ? 'reduced' : source;
   const edge =
-    source === 'reduced' && sizes && zoom
+    drawn === 'reduced' && sizes && zoom
       ? Math.max(sizes.width, sizes.height) * zoom.scale
       : Math.max(width, height) * dpr;
   const resolution = Math.min(4096, Math.max(64, Math.ceil(edge / 64) * 64));
@@ -139,7 +143,7 @@ export default function BrowserViewCell({
   const top = height / 2 - (zoom?.center[1] ?? 0.5) * photoH * scale;
   // Sharp pixels from 200 %, as the primary's cell (a cell at fit has no zoom).
   const imageRendering = zoom && drawsSharpPixels(zoom.scale, SHARP_PIXELS_FROM_ZOOM) ? 'pixelated' : 'auto';
-  const part = source === 'region' && region.frame && shownRegion ? shownRegion : null;
+  const part = drawn === 'region' && region.frame && shownRegion ? shownRegion : null;
   return (
     <div className="studio-mv-browser" style={{ height }} aria-busy={!frame && !error}>
       {frame ? (

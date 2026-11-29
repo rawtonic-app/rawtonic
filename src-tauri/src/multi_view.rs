@@ -900,6 +900,8 @@ pub(crate) async fn render_browser_view(
     app_handle: tauri::AppHandle,
 ) -> Result<tauri::ipc::Response, String> {
     static GATE: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
+    // A cell released while this request waits must not get its base back.
+    let releases = browser_releases_of(&path);
     let permit = GATE.acquire().await.map_err(|e| e.to_string())?;
     let result = tauri::async_runtime::spawn_blocking(move || {
         let gpu = app_handle.state::<crate::state::gpu::GpuState>();
@@ -916,7 +918,7 @@ pub(crate) async fn render_browser_view(
             );
         };
         let recipe = js_adjustments.unwrap_or_else(|| recipe_of(&path));
-        render_browser_region(&app_handle, &context, &path, recipe, cell, zoom)
+        render_browser_region(&app_handle, &context, &path, recipe, cell, zoom, releases)
     })
     .await
     .map_err(|e| format!("Browser view task failed: {e}"))?;
@@ -947,6 +949,21 @@ fn lock_recover_bases(
     bases.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// How often each photograph's browser cell released its region base: a
+/// region request asked before a release is dropped.
+static BROWSER_RELEASES: Mutex<Option<HashMap<String, u64>>> = Mutex::new(None);
+
+fn lock_releases() -> std::sync::MutexGuard<'static, Option<HashMap<String, u64>>> {
+    BROWSER_RELEASES.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn browser_releases_of(path: &str) -> u64 {
+    lock_releases()
+        .as_ref()
+        .and_then(|r| r.get(path).copied())
+        .unwrap_or(0)
+}
+
 /// Releases the region base a browser cell of `path` kept (it went back
 /// below 100 % or closed).
 #[tauri::command]
@@ -954,6 +971,10 @@ pub(crate) async fn release_browser_cell_region(path: String) -> Result<(), Stri
     // Off the main thread: the lock may wait for a region being developed,
     // and freeing a base releases up to a few hundred MB.
     tauri::async_runtime::spawn_blocking(move || {
+        *lock_releases()
+            .get_or_insert_with(HashMap::new)
+            .entry(path.clone())
+            .or_default() += 1;
         let base = lock_recover_bases(browser_region_bases()).remove(&path);
         drop(base);
     })
@@ -982,7 +1003,12 @@ fn render_browser_region(
     recipe: serde_json::Value,
     cell: BrowserCell,
     zoom: CellZoom,
+    releases: u64,
 ) -> Result<tauri::ipc::Response, String> {
+    const RELEASED: &str = "Browser cell region released";
+    if browser_releases_of(path) != releases {
+        return Err(RELEASED.into());
+    }
     let bases = browser_region_bases();
     keep_browser_bases(&mut lock_recover_bases(bases), path, zoom);
     let key = region_key(path, &recipe, zoom, context);
@@ -999,6 +1025,11 @@ fn render_browser_region(
         key,
         CELL_RENDER,
     )?;
+    if browser_releases_of(path) != releases {
+        // Released while it was developed: drop the base it kept.
+        lock_recover_bases(bases).remove(path);
+        return Err(RELEASED.into());
+    }
     let started = Instant::now();
     let [rx, ry, rw, rh] =
         region
@@ -2868,13 +2899,7 @@ fn prepare_region_unstamped(
     } else {
         base.image
     };
-    let masks: Vec<MaskDefinition> = recipe
-        .get(masks::MASKS.name())
-        .and_then(|m| serde_json::from_value(m.clone()).ok())
-        .unwrap_or_default();
-    let mask_source = masks
-        .iter()
-        .any(MaskDefinition::requires_warped_image)
+    let mask_source = needs_warped_mask_source(recipe)
         .then(|| prepare_parametric_mask_source(&source, facts.is_raw, source_scale, recipe))
         .transpose()?;
     Ok((
@@ -2951,11 +2976,16 @@ fn region_from_rows_possible(recipe: &serde_json::Value) -> bool {
     {
         return false;
     }
-    let masks: Vec<MaskDefinition> = recipe
+    !needs_warped_mask_source(recipe)
+}
+
+/// Whether `recipe`'s masks are drawn from the warped photograph (range
+/// masks): a region base then needs its mask source.
+fn needs_warped_mask_source(recipe: &serde_json::Value) -> bool {
+    recipe
         .get(masks::MASKS.name())
-        .and_then(|m| serde_json::from_value(m.clone()).ok())
-        .unwrap_or_default();
-    !masks.iter().any(MaskDefinition::requires_warped_image)
+        .and_then(|m| serde_json::from_value::<Vec<MaskDefinition>>(m.clone()).ok())
+        .is_some_and(|masks| masks.iter().any(MaskDefinition::requires_warped_image))
 }
 
 /// The base of the region of `path` its cell shows at `zoom` (100 % or
@@ -3646,6 +3676,8 @@ fn kept_base_reaching(
     target_source: Option<(u64, usize)>,
 ) -> Option<RegionBase> {
     let preparation_key = crate::preview_cache::preparation_key(recipe);
+    // A base made before a range mask was added has no source for it.
+    let needs_mask_source = needs_warped_mask_source(recipe);
     let mut bases = bases.lock().unwrap_or_else(|e| e.into_inner());
     if let Some((stamp, generation)) = target_source {
         keep_current_base(&mut bases, path, stamp, generation);
@@ -3674,6 +3706,7 @@ fn kept_base_reaching(
             base.preparation_key == preparation_key
                 && base.zoom_scale == zoom.scale
                 && contains(base.region, needed)
+                && (base.mask_source.is_some() || !needs_mask_source)
         })
         .cloned()
 }
@@ -5707,6 +5740,20 @@ mod tests {
         assert!(!region_from_rows_possible(&serde_json::json!({
             "aiPatches": [{"id": "p", "visible": true}]
         })));
+    }
+
+    #[test]
+    fn a_range_mask_needs_a_region_base_with_its_mask_source() {
+        let layer = |kind: &str| {
+            serde_json::json!({"masks": [{"id": "l", "name": "l", "visible": true, "invert": false, "adjustments": {}, "subMasks": [
+                {"id": "s", "type": kind, "visible": true, "mode": "additive", "parameters": {}}]}]})
+        };
+        assert!(needs_warped_mask_source(&layer("luminance")));
+        assert!(needs_warped_mask_source(&layer("color")));
+        assert!(!needs_warped_mask_source(&layer("linear")));
+        assert!(!needs_warped_mask_source(
+            &serde_json::json!({"exposure": 1.0})
+        ));
     }
 
     #[test]

@@ -3,8 +3,21 @@ import { afterEach, expect, it, vi } from 'vitest';
 import BrowserViewCell, { cellFrameSource, cellRegionAsk, visibleRegion } from './BrowserViewCell';
 
 const preview = vi.hoisted(() => ({ frame: { url: 'blob:cell', width: 600, height: 400 } }));
-vi.mock('../../hooks/useBrowserViewPreview', () => ({ useBrowserViewPreview: () => preview }));
-afterEach(cleanup);
+const hook = vi.hoisted(() => ({ regionError: null as string | null, resolutions: [] as number[] }));
+vi.mock('../../hooks/useBrowserViewPreview', () => ({
+  useBrowserViewPreview: (...args: unknown[]) => {
+    // The cell's region request carries its cell (7th argument).
+    if (args[6]) return { frame: null, error: hook.regionError };
+    hook.resolutions.push(args[2] as number);
+    return { ...preview, error: null };
+  }
+}));
+vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn(() => Promise.resolve()) }));
+afterEach(() => {
+  cleanup();
+  hook.regionError = null;
+  hook.resolutions = [];
+});
 
 // A cell's zoom is device px per photograph px; its levels are the zoom menu's.
 it.each([
@@ -68,4 +81,18 @@ it('asks for a new region only when the shown one no longer covers the visible p
   // Below 100 % and at fit no region.
   expect(cellRegionAsk(asked, at(0.5, 0.5), shown, [0.4, 0.4, 0.2, 0.2])).toBeNull();
   expect(cellRegionAsk(asked, null, shown, null)).toBeNull();
+});
+
+it('shows its reduced frame as large as shown when the region cannot be developed', () => {
+  const cell = (scale: number) => (
+    <BrowserViewCell path="/a.dng" width={300} height={200} revision="1" zoom={{ scale, center: [0.5, 0.5] }} />
+  );
+  // Region available: the whole frame beneath it is fit-sized (300 CSS px × dpr 1).
+  const first = render(cell(1));
+  expect(hook.resolutions.at(-1)).toBe(320);
+  first.unmount();
+  // Region failed (original offline, no 1:1 preview): the reduced frame grows with the zoom.
+  hook.regionError = 'No full-resolution source';
+  render(cell(1));
+  expect(hook.resolutions.at(-1)).toBe(640);
 });
