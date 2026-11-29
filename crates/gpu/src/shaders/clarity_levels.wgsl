@@ -11,8 +11,8 @@
 // local mean where its surroundings are near its level, its own level where
 // they are far (a lit post against a dark room keeps its level, no rim, no
 // halo beside it). Clipping before blurring is what keeps wide structures
-// free of halos too: a blurred value half-way across a step never counts
-// as a nearby level (version 5's first form sampled the blurred field and
+// free of the first form's halos: a blurred value half-way across a step
+// never counts as a nearby level (version 5's first form sampled the blurred field and
 // drew halos 2–3 L* wide inside bright blocks; notes: benchmark-results/
 // clrim1-2026-11-29).
 //
@@ -52,7 +52,7 @@ struct LevelParams {
     _pad4: u32,
 }
 
-const MAX_LEVELS: u32 = 80u;
+const MAX_LEVELS: u32 = 64u;
 const F16_MAX = 65504.0;
 
 @group(0) @binding(0) var source: texture_2d<f32>;
@@ -195,17 +195,20 @@ fn upsample_levels(@builtin(global_invocation_id) id: vec3<u32>) {
     let p = vec2<i32>(id.xy) + vec2<i32>(i32(params.tile_x), i32(params.tile_y));
     let lo = vec2<i32>(i32(params.window_x), i32(params.window_y));
     let hi = lo + vec2<i32>(i32(params.window_width), i32(params.window_height)) - vec2<i32>(1);
-    // The pixel's level over its 3 × 3 neighbourhood, so the band carries
-    // the structure around the pixel, not its own noise (a pixel's noise
-    // raised in log space brightens flat noisy areas and undoes noise
-    // reduction).
+    // The pixel's level over its 3 × 3 neighbourhood with binomial weights
+    // ([1 2 1] each way), so the band carries the structure around the
+    // pixel, not its own noise (a pixel's noise raised in log space
+    // brightens flat noisy areas and undoes noise reduction). A plain 3 × 3
+    // mean reversed one-pixel stripes (its response is negative near
+    // Nyquist), so Clarity lowered the contrast of 2 px patterns (review
+    // r2); the binomial kernel's is never negative.
     var l = 0.0;
     for (var dy = -1; dy <= 1; dy = dy + 1) {
         for (var dx = -1; dx <= 1; dx = dx + 1) {
-            l += log_luma(sample_range(textureLoad(source, clamp(p + vec2<i32>(dx, dy), lo, hi) - lo, 0).rgb));
+            let w = f32((2 - abs(dx)) * (2 - abs(dy))) / 16.0;
+            l += w * log_luma(sample_range(textureLoad(source, clamp(p + vec2<i32>(dx, dy), lo, hi) - lo, 0).rgb));
         }
     }
-    l = l / 9.0;
     let t = clamp((l - params.level_lo) / params.level_step, 0.0, f32(params.levels - 1u));
     let k0 = min(i32(floor(t)), i32(params.levels) - 2);
     let w = t - f32(k0);

@@ -6840,8 +6840,11 @@ fn apply_band_contrast_log_v3(
 // narrower than their rings (a lit post or twig against a dark room) and
 // measured it against the dark: up to 24 L* at +50, over its whole width or
 // in bands along its edges whose boundary followed the noise (VAUD1 F1);
-// clipping blurred samples instead (this version's first form) drew halos
-// inside wide bright areas (notes: benchmark-results/clrim1-2026-11-29).
+// clipping blurred samples instead (this version's first form) drew wider
+// halos inside wide bright areas. Inside a wide bright area on a darker
+// ground Clarity still brightens softly towards the edges, within version
+// 4's (up to 2.8 L* at +100 on the test charts against 3.8; notes:
+// benchmark-results/clrim1-2026-11-29).
 // The band is the blurred offsets alone (−D, read at the input's level as
 // the fields were made): the processed pixel is not compared with the
 // input's level, so the sharpening's and noise reduction's own changes are

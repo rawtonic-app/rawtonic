@@ -80,16 +80,17 @@ pub(super) const CLARITY_LEVEL_SHAPE: LevelShape = LevelShape {
 
 /// Reference levels (log2(Y + floor) of the input, EV): from `LEVEL_LO`
 /// every `LEVEL_STEP` (`LEVELS` of them, up to +4 EV); pixels outside take
-/// the nearest. A pixel reads the two levels around its own, so ψ's
-/// curvature between them swings the band of a smooth gradient with the
-/// level: ±0.1 EV with 1 or 0.5 EV between levels (0.3–0.4 L* on a
-/// noiseless log ramp at +100, review r1), ±0.01 EV with a quarter.
-const LEVEL_LO: f32 = -14.0;
+/// the nearest. With Clarity's floor (0.004 ≈ 2^−8) no level lies below
+/// −8 EV. A pixel reads the two levels around its own, so ψ's curvature
+/// between them swings the band of a smooth gradient with the level:
+/// ±0.1 EV with 1 or 0.5 EV between levels (0.3–0.4 L* on a noiseless log
+/// ramp at +100, review r1), ±0.01 EV with a quarter.
+const LEVEL_LO: f32 = -8.0;
 const LEVEL_STEP: f32 = 0.25;
-const LEVELS: u32 = 73;
+const LEVELS: u32 = 49;
 // clarity_levels.wgsl accumulates the levels in a private array of
-// MAX_LEVELS (80).
-const _: () = assert!(LEVELS >= 2 && LEVELS <= 80);
+// MAX_LEVELS (64).
+const _: () = assert!(LEVELS >= 2 && LEVELS <= 64);
 
 #[repr(C)]
 #[derive(Debug, Copy, Clone, Default, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
