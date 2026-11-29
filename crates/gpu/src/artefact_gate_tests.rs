@@ -62,6 +62,10 @@
 //!   edit's own render (VAUD1/HLW1/PTW1: warm light must not turn pink on
 //!   its way to white; turning towards yellow is the expected path, as with
 //!   film and per-channel curves).
+//! - `magenta`: on raw glows whose green photosites saturate softly (HLR2,
+//!   the WB2000 sun), how far a ring mean along each glow's radius reaches
+//!   into the magenta quarter (its chroma there, a* > 0 and b* < 0)
+//!   beyond the unclipped ring where the walk starts (C* 3).
 //!
 //! A mask layer's row is measured for banding only (it changes the photo
 //! locally by design); the Defringe rows run without the edge-fringe pass
@@ -86,7 +90,7 @@ const W: u32 = 1620;
 const H: u32 = 1080;
 
 /// The metrics' thresholds (ΔE76 or L*).
-const THRESHOLDS: [(&str, f64); 10] = [
+const THRESHOLDS: [(&str, f64); 11] = [
     ("rim", 1.0),
     ("outline", 2.0),
     ("blotch", 0.5),
@@ -97,6 +101,7 @@ const THRESHOLDS: [(&str, f64); 10] = [
     ("glow_hue", 10.0),
     ("texture_loss", 0.2),
     ("speckle", 0.0),
+    ("magenta", 3.0),
 ];
 
 fn threshold(metric: &str) -> f64 {
@@ -814,20 +819,21 @@ fn raw_developed(scene: &DynamicImage, exposure: impl Fn(u32) -> f64, seed: u64)
     let scene = scene.to_rgb32f();
     raw_mosaic_developed(
         |x, y| camera_of(scene.get_pixel(x, y).0).map(|c| c * exposure(y)),
-        |_, _| 1.0,
+        |_, _, _, value| value,
         seed,
     )
     .0
 }
 
 /// [`raw_developed`] of camera values given directly (in units of the
-/// declared white level) at each upright pixel; the photosites saturate at
-/// `saturation(x, y)` (1: the declared white level), after the noise. Also
+/// declared white level) at each upright pixel; `record(x, y, channel,
+/// value)` is what a photosite records of its noisy value (a sensor's
+/// saturation), clipped at the declared white level (1) after it. Also
 /// which colours the decode's clip detector finds clipped in the mosaic
 /// (`highlight_reconstruction::detect_clip_levels`, as the decode calls it).
 fn raw_mosaic_developed(
     camera: impl Fn(u32, u32) -> [f64; 3],
-    saturation: impl Fn(u32, u32) -> f64,
+    record: impl Fn(u32, u32, usize, f64) -> f64,
     seed: u64,
 ) -> (DynamicImage, [bool; 3]) {
     // Stored W' = H, H' = W; display (x, y) = stored (y, W - 1 - x).
@@ -844,7 +850,7 @@ fn raw_mosaic_developed(
             };
             let value = camera(x, y)[channel];
             let noisy = value + f64::from(rng.normal()) * (2e-5 * value + 1e-7).sqrt();
-            let clipped = noisy.min(saturation(x, y)).clamp(0.0, 1.0);
+            let clipped = record(x, y, channel, noisy).clamp(0.0, 1.0);
             (256.0 + clipped * 3839.0).round() as u16
         })
         .collect();
@@ -967,13 +973,13 @@ fn speckle_chart(offset: f64, seed: u64) -> DynamicImage {
         },
         // Photosites saturate a little unevenly (about 1 %, a fixed
         // pattern), as real sensors do.
-        |x, y| {
+        |x, y, _, value| {
             let mut h = (u64::from(x) << 32 | u64::from(y)) ^ 0x9E37_79B9_7F4A_7C15;
             h ^= h >> 33;
             h = h.wrapping_mul(0xFF51_AFD7_ED55_8CCD);
             h ^= h >> 33;
             let u = (h >> 11) as f64 / (1u64 << 53) as f64;
-            saturation * (1.0 + SPECKLE_FULL_WELL_SPREAD * (2.0 * u - 1.0) * 3f64.sqrt())
+            value.min(saturation * (1.0 + SPECKLE_FULL_WELL_SPREAD * (2.0 * u - 1.0) * 3f64.sqrt()))
         },
         seed,
     );
@@ -984,6 +990,123 @@ fn speckle_chart(offset: f64, seed: u64) -> DynamicImage {
         "white {offset} high: the clip detector finds {clipped:?} clipped"
     );
     image
+}
+
+/// Task HLR2 (DECOV1's Samsung WB2000 sun): half of the green photosites
+/// saturate early, each at its own level spread evenly over the last 3.2 %
+/// below the white level (a fixed pattern), while red and blue clip hard.
+/// Near-white glows (rows: neutral, warm white, orange-white light; peaks
+/// 0.5×–8× green's white, columns) in a bright sky of the same light that
+/// rises from 0.6 to 0.96 of the white level top to bottom; as-shot white
+/// balance 2 / 1 / 1.5, so green saturates first. As in the WB2000 file,
+/// the early-saturating samples pile up only about 3× above the sky's
+/// density below them. Read as recorded, the low greens turned the light
+/// around the clip magenta.
+const SOFT_TINTS: [[f32; 3]; 3] = [[1.0, 1.0, 1.0], [1.0, 0.9, 0.75], [1.0, 0.8, 0.5]];
+const SOFT_LABELS: [&str; 3] = ["neutral light", "warm white light", "orange-white light"];
+const SOFT_SKY: (f64, f64) = (0.6, 0.96);
+const SOFT_SPREAD: (f64, f64) = (0.968, 1.0);
+const SOFT_SHARE: f64 = 0.5;
+const SOFT_CHART: &str = "raw: soft green saturation glows";
+
+fn soft_clip_chart(seed: u64) -> DynamicImage {
+    let cameras = SOFT_TINTS.map(|tint| {
+        let camera = camera_of(tint);
+        camera.map(|c| c / camera[1])
+    });
+    let (image, clipped) = raw_mosaic_developed(
+        |x, y| {
+            let (column, row) = (x / GLOW_CELL.0, y / GLOW_CELL.1);
+            let (cx, cy) = (
+                column * GLOW_CELL.0 + GLOW_CELL.0 / 2,
+                row * GLOW_CELL.1 + GLOW_CELL.1 / 2,
+            );
+            let r2 = (f64::from(x) - f64::from(cx)).powi(2) + (f64::from(y) - f64::from(cy)).powi(2);
+            let sigma = f64::from(GLOW_SIGMA);
+            let sky = SOFT_SKY.0 + (SOFT_SKY.1 - SOFT_SKY.0) * f64::from(y) / f64::from(H);
+            let k = f64::from(GLOW_PEAKS[column as usize]) * (-r2 / (2.0 * sigma * sigma)).exp();
+            cameras[row as usize].map(|c| c * (sky + k))
+        },
+        |x, y, channel, value| {
+            if channel != 1 {
+                return value;
+            }
+            // A fixed pattern: the photosite's own hash decides.
+            let mut h = (u64::from(x) << 32 | u64::from(y)) ^ 0x51F7_C11A_D0E5_A7E1;
+            h ^= h >> 33;
+            h = h.wrapping_mul(0xC4CE_B9FE_1A85_EC53);
+            h ^= h >> 33;
+            let u = (h >> 11) as f64 / (1u64 << 53) as f64;
+            if u < SOFT_SHARE {
+                value.min(SOFT_SPREAD.0 + (SOFT_SPREAD.1 - SOFT_SPREAD.0) * u / SOFT_SHARE)
+            } else {
+                value
+            }
+        },
+        seed,
+    );
+    assert_eq!(clipped, [true; 3], "every colour clips on the soft chart");
+    image
+}
+
+/// Along each soft-saturation glow's radius, inwards from where the glow
+/// adds 5 % of the white level to the sky: how far a ring's mean reaches into the
+/// magenta quarter (its CIELAB chroma there, a* > 0 and b* < 0; 0
+/// elsewhere) beyond the ring where the walk starts — on the edit's own
+/// render. The light keeps its colour on the way to the clip.
+fn soft_clip_cells(op: &LabImage, out: &mut Vec<Cell>) {
+    for (row, label) in SOFT_LABELS.iter().enumerate() {
+        for (column, peak) in GLOW_PEAKS.iter().enumerate() {
+            let (cx, cy) = (
+                column as u32 * GLOW_CELL.0 + GLOW_CELL.0 / 2,
+                row as u32 * GLOW_CELL.1 + GLOW_CELL.1 / 2,
+            );
+            // k exp(-r² / 2σ²) = 0.05: the sky lit a little, unclipped.
+            let start =
+                (GLOW_SIGMA as f64 * (2.0 * (20.0 * *peak as f64).ln()).sqrt()).round() as u32;
+            let magenta = |p: [f64; 3]| {
+                if p[1] > 0.0 && p[2] < 0.0 {
+                    p[1].hypot(p[2])
+                } else {
+                    0.0
+                }
+            };
+            let mut rings = Vec::with_capacity(start as usize + 1);
+            for r in 0..=start {
+                let (mut sum, mut n) = ([0.0; 3], 0.0);
+                let reach = r as i32 + 1;
+                for dy in -reach..=reach {
+                    for dx in -reach..=reach {
+                        let d = ((dx * dx + dy * dy) as f64).sqrt();
+                        if d >= r as f64 && d < r as f64 + 1.0 {
+                            let p = op.at((cx as i32 + dx) as u32, (cy as i32 + dy) as u32);
+                            for c in 0..3 {
+                                sum[c] += p[c];
+                            }
+                            n += 1.0;
+                        }
+                    }
+                }
+                rings.push(sum.map(|s| s / n));
+            }
+            let base = magenta(rings[start as usize]);
+            let mut worst = (0.0f64, start, rings[start as usize]);
+            for (r, p) in rings.iter().enumerate() {
+                if magenta(*p) - base > worst.0 {
+                    worst = (magenta(*p) - base, r as u32, *p);
+                }
+            }
+            out.push(Cell {
+                metric: "magenta",
+                place: format!("{label}, peak {peak}x white"),
+                value: worst.0,
+                detail: format!(
+                    "L* {:.1} a* {:.1} b* {:.1} at r {} px",
+                    worst.2[0], worst.2[1], worst.2[2], worst.1
+                ),
+            });
+        }
+    }
 }
 
 /// The photosites' spread of saturation (rms, relative).
@@ -1159,6 +1282,7 @@ enum Kind {
     Glows,
     Plaster,
     Speckle,
+    SoftClip,
 }
 
 struct GateChart {
@@ -1345,6 +1469,12 @@ fn charts() -> Vec<GateChart> {
         Kind::Glows,
         glow_chart(11),
         0xA27C_100B,
+    ));
+    out.push(make(
+        SOFT_CHART.into(),
+        Kind::SoftClip,
+        soft_clip_chart(18),
+        0xA27C_1012,
     ));
     out
 }
@@ -2124,6 +2254,8 @@ fn measure(
         // A mask row is judged on banding only.
         Kind::Speckle if row.contains("mask") => {}
         Kind::Speckle => speckle_cells(op, &mut out),
+        Kind::SoftClip if row.contains("mask") => {}
+        Kind::SoftClip => soft_clip_cells(op, &mut out),
         Kind::Glows => {
             // A raw chart's reference hue is its scene's (unclipped).
             let (input, labels) = match &chart.scene {

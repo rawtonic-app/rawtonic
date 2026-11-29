@@ -60,6 +60,14 @@ const ONSET_BINS: usize = 50;
 /// A bin belongs to the saturation plateau when it holds this many times
 /// the typical bin of the lower half of the range.
 const ONSET_RATIO: f32 = 4.0;
+/// A soft saturation plateau (`soft_onset`) steps up from the mean of the
+/// `SOFT_BELOW` bins below it to at least `SOFT_STEP` times that on average
+/// and `SOFT_KEEP` times in every bin, with at least `SOFT_MIN_BIN` samples
+/// per bin (no step made of a handful of samples).
+const SOFT_STEP: f32 = 2.0;
+const SOFT_KEEP: f32 = 1.5;
+const SOFT_BELOW: usize = 5;
+const SOFT_MIN_BIN: usize = 8;
 /// A colour clips only if its maximum reaches this fraction of the nominal white.
 const NOMINAL_FRACTION: f32 = 0.98;
 /// Range below the maximum and resolution in which the robust maximum is
@@ -284,6 +292,13 @@ fn onset_thresholds<T: Copy + Into<f32> + Send + Sync>(
         while onset > 0 && histogram[onset - 1] as f32 >= ONSET_RATIO * baseline {
             onset -= 1;
         }
+        // Photosites that saturate early, each at its own level (WB2000
+        // green: half of them over the last 3 %), pile up less than
+        // ONSET_RATIO above a bright sky's density below them, but in an
+        // abrupt step.
+        if let Some(step) = soft_onset(histogram) {
+            onset = onset.min(step);
+        }
         let plateau_start = lows[color] + onset as f32 * bin_width[color];
         let threshold = plateau_start.min(maxima[color] * CLIP_FRACTION);
         let count: usize = histogram[onset..].iter().sum();
@@ -294,6 +309,34 @@ fn onset_thresholds<T: Copy + Into<f32> + Send + Sync>(
         }
     }
     thresholds
+}
+
+/// The bin where a soft saturation plateau starts: the lowest bin from which
+/// every bin up to (not including) the top one holds at least `SOFT_KEEP`
+/// times, and on average `SOFT_STEP` times, the mean of the `SOFT_BELOW`
+/// bins just below it. Natural highlights rise gradually towards the clip
+/// (and lossy tone curves quantise them into a comb), so they show no such
+/// step. Where photosites saturate early, each at its own level within the
+/// last few percent of the range (a fixed pattern), every clipped one lands
+/// somewhere in that range: an abrupt step that holds up to the hard clip.
+/// Read as recorded, those samples are far below the light that clipped
+/// them, and a sun between bare branches turned into a flat magenta disc
+/// where green saturated so and red and blue clipped hard (Samsung WB2000;
+/// notes: benchmark-results/hlr2-2026-11-29/). It only lowers the level of
+/// a colour that clips by the rule above.
+fn soft_onset(histogram: &[usize; ONSET_BINS]) -> Option<usize> {
+    (ONSET_BINS / 2 + SOFT_BELOW..ONSET_BINS - 1).find(|&start| {
+        let below = histogram[start - SOFT_BELOW..start].iter().sum::<usize>() as f32
+            / SOFT_BELOW as f32;
+        let run = &histogram[start..ONSET_BINS - 1];
+        let total: usize = run.iter().sum();
+        let least = run.iter().copied().min().unwrap_or(0);
+        below > 0.0
+            && total as f32 >= SOFT_STEP * below * run.len() as f32
+            && least as f32 >= SOFT_KEEP * below
+            && least >= SOFT_MIN_BIN
+            && total >= MIN_CLIPPED_SAMPLES
+    })
 }
 
 /// The highest level per colour that a group of samples reaches. A few
@@ -1500,6 +1543,85 @@ mod tests {
         assert!(levels.thresholds[0].is_none() && levels.thresholds[1].is_none());
         let blue = levels.thresholds[2].unwrap();
         assert!((0.975..=0.982).contains(&blue), "blue threshold {blue}");
+    }
+
+    /// A fixed-pattern value in [0, 1) per photosite.
+    fn site_hash(row: usize, col: usize) -> f32 {
+        let mut h = ((row as u64) << 32 | col as u64) ^ 0x51F7_C11A_D0E5_A7E1;
+        h ^= h >> 33;
+        h = h.wrapping_mul(0xC4CE_B9FE_1A85_EC53);
+        h ^= h >> 33;
+        (h >> 40) as f32 / (1u64 << 24) as f32
+    }
+
+    /// A bright sky rising from 0.6 to 0.96 of white top to bottom, and a
+    /// clipped band (right quarter) at 1.4 × white in every colour;
+    /// `green_spread`: half of the green photosites saturate at their own
+    /// level over the last 3.2 % (Samsung WB2000), the others at white.
+    fn sky_with_clipped_band(green_spread: bool) -> (Vec<f32>, usize, usize) {
+        let (w, h) = (512, 512);
+        let cfa = rggb();
+        let mut data = vec![0.0f32; w * h];
+        for row in 0..h {
+            for col in 0..w {
+                let level = if col >= 3 * w / 4 {
+                    1.4
+                } else {
+                    0.6 + 0.36 * row as f32 / h as f32
+                };
+                let u = site_hash(row, col);
+                let saturation = if green_spread && cfa.color_at(row, col) == 1 && u < 0.5 {
+                    0.968 + 0.032 * u / 0.5
+                } else {
+                    1.0
+                };
+                data[row * w + col] = level.min(saturation);
+            }
+        }
+        (data, w, h)
+    }
+
+    #[test]
+    fn early_saturating_photosites_set_the_threshold() {
+        let (data, w, h) = sky_with_clipped_band(true);
+        let levels = detect_clip_levels(&data, w, (0, 0, w, h), &rggb(), 1.0).expect("clips");
+        let [red, green, blue] = levels.thresholds.map(|t| t.expect("every colour clips"));
+        assert!((0.96..=0.972).contains(&green), "green threshold {green}");
+        assert!(red >= 0.99 && blue >= 0.99, "red {red}, blue {blue}");
+    }
+
+    #[test]
+    fn a_bright_sky_below_a_hard_clip_is_no_plateau() {
+        // The same sky and band, every photosite saturating at white: the
+        // sky's density below the clip must not lower any threshold.
+        let (data, w, h) = sky_with_clipped_band(false);
+        let levels = detect_clip_levels(&data, w, (0, 0, w, h), &rggb(), 1.0).expect("clips");
+        for threshold in levels.thresholds {
+            let threshold = threshold.expect("every colour clips");
+            assert!(threshold >= 0.99, "threshold {threshold}");
+        }
+        // Highlights whose density doubles over the top 10 % towards a
+        // hard clip (a sky brightening into the sun) are no plateau either.
+        let (w, h) = (512, 512);
+        let cfa = rggb();
+        let mut data = vec![0.0f32; w * h];
+        for row in 0..h {
+            for col in 0..w {
+                let u = site_hash(row, col);
+                data[row * w + col] = if col >= 7 * w / 8 {
+                    1.0
+                } else {
+                    // Density rising linearly from 1 to 3 over 0.85..1.0.
+                    let t = ((1.0 + 8.0 * u).sqrt() - 1.0) / 2.0;
+                    0.85 + 0.15 * t
+                };
+            }
+        }
+        let levels = detect_clip_levels(&data, w, (0, 0, w, h), &cfa, 1.0).expect("clips");
+        for threshold in levels.thresholds {
+            let threshold = threshold.expect("every colour clips");
+            assert!(threshold >= 0.99, "rising density: threshold {threshold}");
+        }
     }
 
     /// Reconstructs `data` (clip levels detected from it, nominal white 1.0).
