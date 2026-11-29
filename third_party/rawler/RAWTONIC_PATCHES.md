@@ -778,3 +778,13 @@ writes DNG only for merges), and the RAF orientation turn for S2Pro/GX680
 - `src/decoders/mrw.rs` (XTSH2): borrow the source bytes for Minolta's
   header and white-balance metadata so a dummy sensor probe can use the
   lazy mapping without copying or reading the complete file.
+
+- `src/decoders/srw.rs` (DECOV1): unpacked SRW (compression 32769) samples
+  above the sensor's depth saturate instead of being masked. The depth is
+  the one the white level needs (LibRaw's rule), at most the stored bits.
+  The WB2000 stores 12-bit data in 14-bit words and sets upper bits on
+  clipped photosites (0xFFFF, 0xBFFF, 0x7FFF, ...; 25,964 samples on the
+  raw.pixls.us sample), which the 14-bit mask kept as values 4096-16383
+  above the real clip at 4095. Of the 24 CC0 raw.pixls.us SRW files only
+  the WB2000's raw data change (EX1: its 0xFFFF samples mapped to 16383
+  before and after). Decoder fix without a recipe key (PV4 rule).
