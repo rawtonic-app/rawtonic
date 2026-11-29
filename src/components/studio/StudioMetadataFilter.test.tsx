@@ -549,3 +549,10 @@ it('takes a month back with its taken-back days, keeps a taken-back day listed a
   const day = within(screen.getByRole('group', { name: 'Capture date' })).getByLabelText('Nov 7, 2024 0');
   expect(day.getAttribute('aria-pressed')).toBe('false');
 });
+
+it('turns a choice of more than 400 separate days into the span from first to last day', () => {
+  const days = Array.from({ length: 501 }, (_, i) => new Date(Date.UTC(2020, 0, 1 + 2 * i)).toISOString().slice(0, 10));
+  expect(selectionRules({ captureDate: days })).toEqual([
+    { field: 'captureDate', op: 'between', value: [days[0], days[500]] }
+  ]);
+});

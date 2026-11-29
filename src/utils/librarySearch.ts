@@ -202,6 +202,9 @@ export function normalizeDates(entries: string[]): string[] {
   return entries.filter((entry, i) => kept.includes(entry) && entries.indexOf(entry) === i);
 }
 
+/** Runs of days a capture date choice keeps apart (see `dateConditions`). */
+const MAX_DAY_RUNS = 400;
+
 const nextDay = (day: string) => {
   const date = new Date(`${day}T00:00:00Z`);
   date.setUTCDate(date.getUTCDate() + 1);
@@ -221,6 +224,11 @@ function dateConditions(entries: string[], all: string[]): Rule[] {
     );
     i = j + 1;
   }
+  // The catalog takes at most 500 conditions: a choice of more runs of days
+  // than that (a Shift-click over a sparse year) is the span from its first
+  // to its last day, the days between with no photograph in view included.
+  if (rules.length > MAX_DAY_RUNS)
+    rules.splice(0, rules.length, { field: 'captureDate', op: 'between', value: [days[0], days[days.length - 1]] });
   for (const entry of entries.filter((e) => !days.includes(e))) {
     const inner = all.filter(
       (o) =>
