@@ -20,8 +20,9 @@ pub(crate) fn kelvin_matrices_for(
 }
 
 /// The photo's "As Shot" white balance in Kelvin and tint (`None` for
-/// files without usable calibrations, e.g. JPEGs), in the Kelvin of the
-/// open recipe's camera profile when its matrices solve the balance.
+/// files without usable calibrations, e.g. JPEGs): the setting that renders
+/// As Shot under the open recipe's solve (its limits, and its camera
+/// profile's matrices when they solve the balance).
 #[tauri::command]
 pub async fn white_balance_info(
     image_path: String,
@@ -30,12 +31,15 @@ pub async fn white_balance_info(
 ) -> Result<Option<WhiteBalanceInfo>, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let profile = kelvin_matrices_for(&app_handle, &image_path, recipe.as_ref());
-        as_shot_white_balance_with(&image_path, profile.as_ref()).map(|(temperature, tint)| {
-            WhiteBalanceInfo {
+        let limits = recipe
+            .as_ref()
+            .map_or_else(Default::default, |r| r.solve().limits);
+        as_shot_white_balance_with(&image_path, profile.as_ref(), limits).map(
+            |(temperature, tint)| WhiteBalanceInfo {
                 temperature: temperature.round(),
                 tint: tint.round(),
-            }
-        })
+            },
+        )
     })
     .await
     .map_err(|e| e.to_string())
@@ -52,10 +56,9 @@ pub async fn white_balance_from_sample(
     recipe: Option<KelvinRecipe>,
     app_handle: tauri::AppHandle,
 ) -> Result<Option<WhiteBalanceInfo>, String> {
-    let limits = rawtonic_engine::recipe_versions::RenderVersion::of(
-        &serde_json::json!({ "renderVersion": recipe.as_ref().and_then(|r| r.render_version) }),
-    )
-    .white_limits();
+    let limits = recipe
+        .as_ref()
+        .map_or_else(Default::default, |r| r.solve().limits);
     tauri::async_runtime::spawn_blocking(move || {
         let profile = kelvin_matrices_for(&app_handle, &image_path, recipe.as_ref());
         eyedropper_white_balance(&image_path, rgb, limits, profile.as_ref()).map(

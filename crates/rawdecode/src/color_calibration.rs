@@ -75,7 +75,7 @@ pub fn invert(m: &Matrix3) -> Option<Matrix3> {
 /// largest response to D50 white is 1 (left alone within 1 %). Matrices of
 /// different scale would otherwise not blend by the interpolation weight:
 /// the Olympus SP570UZ's D65 matrix is stored ×250 (350 −63 −30 …).
-fn normalize_color_matrix(m: Matrix3) -> Matrix3 {
+pub fn normalize_color_matrix(m: Matrix3) -> Matrix3 {
     const D50: [f64; 3] = [0.9642, 1.0, 0.8249];
     let max = m
         .iter()
@@ -1169,6 +1169,17 @@ mod tests {
                 );
             }
         }
+        // Warm and magenta beyond the limits (review WBLK2 r1: the As Shot
+        // readout inverted unlimited and read 2563 K / +47 for 2500 K / +65):
+        // the inverse with the solve's limits gives the setting back.
+        let wb = single
+            .multipliers(None, 2500.0, 65.0, 1.0, WhiteLimits::DngSdk)
+            .unwrap();
+        let (back, back_tint) = single.setting(None, wb, WhiteLimits::DngSdk).unwrap();
+        assert!(
+            (back - 2500.0).abs() < 3.0 && (back_tint - 65.0).abs() < 0.3,
+            "{back} / {back_tint}"
+        );
         // The camera's own pair through `KelvinMatrices` is the camera solve.
         let pair =
             KelvinMatrices::pair((2850.0, matrix3(&R5_A.to_vec()).unwrap()), (6500.0, m)).unwrap();

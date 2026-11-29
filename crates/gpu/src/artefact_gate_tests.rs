@@ -2529,7 +2529,7 @@ fn wb_profile_grid(
     profile_matrices: bool,
 ) -> Vec<Vec<Option<[f64; 3]>>> {
     use rawler::imgop::xyz::Illuminant;
-    use rawtonic_engine::camera_profile::{Profile, kelvin_matrices, rendering};
+    use rawtonic_engine::camera_profile::{KelvinSolve, Profile, kelvin_matrices, rendering_with};
     use rawtonic_rawdecode::color_calibration::{WhiteLimits, white_balance_multipliers};
     use rawtonic_rawdecode::raw_processing::{BalanceOverride, image_color_at};
     let limits = WhiteLimits::DngSdk;
@@ -2554,7 +2554,11 @@ fn wb_profile_grid(
     };
     wb_grid_of(&solve, &|wb, balanced| {
         let colour = image_color_at(calibrations, false, BalanceOverride { wb, limits })?;
-        let to_profile = rendering(&profile, &colour, limits).ok()?.matrix;
+        let solve = KelvinSolve {
+            limits,
+            profile_matrices,
+        };
+        let to_profile = rendering_with(&profile, &colour, solve).ok()?.matrix;
         let decoded = colour
             .camera_to_srgb
             .map(|row| (0..3).map(|c| f64::from(row[c]) * balanced[c]).sum::<f64>());
@@ -2641,7 +2645,7 @@ fn wb_cells(grid: &[Vec<Option<[f64; 3]>>]) -> Vec<Cell> {
 #[test]
 #[ignore = "tool: WBLK2 before/after of the profile charts"]
 fn print_profile_wb_grid_before_after() {
-    use rawtonic_engine::camera_profile::{Profile, kelvin_matrices, rendering};
+    use rawtonic_engine::camera_profile::{KelvinSolve, Profile, kelvin_matrices, rendering_with};
     use rawtonic_rawdecode::color_calibration::{WhiteLimits, white_balance_multipliers};
     use rawtonic_rawdecode::raw_processing::{BalanceOverride, image_color_at};
     for (name, calibrations) in wb_profile_cameras() {
@@ -2697,7 +2701,11 @@ fn print_profile_wb_grid_before_after() {
                         dropped += 1;
                         continue;
                     };
-                    let Ok(r) = rendering(&profile, &colour, limits) else {
+                    let solve = KelvinSolve {
+                        limits,
+                        profile_matrices,
+                    };
+                    let Ok(r) = rendering_with(&profile, &colour, solve) else {
                         dropped += 1;
                         continue;
                     };

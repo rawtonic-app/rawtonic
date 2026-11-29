@@ -202,23 +202,75 @@ fn measure_image(
     Ok((stats, capture, boxes))
 }
 
-/// The recipe's Exposure and white balance (As Shot resolved) of `path`.
-/// The recipe's exposure, white balance and render version (which decides
-/// its baseline, `BaseLook::baseline_for`).
-fn recipe_facts(path: &str) -> (f32, Option<WhiteBalance>, u64) {
+/// The recipe's exposure, white balance (As Shot resolved) and render
+/// version (which decides its baseline, `BaseLook::baseline_for`) of
+/// `path`, and the camera profile matrices that solve its Kelvin balance
+/// (`camera_profile::recipe_kelvin_matrices`): its white balance and lights
+/// are in their Kelvin, so a proposal written into the recipe renders the
+/// light it was matched to.
+fn recipe_facts(
+    path: &str,
+    tonemapper_override: Option<u32>,
+) -> (
+    f32,
+    Option<WhiteBalance>,
+    u64,
+    Option<rawtonic_rawdecode::color_calibration::KelvinMatrices>,
+) {
     let (source, sidecar) = parse_virtual_path(path);
     let recipe = crate::exif_processing::load_sidecar(&sidecar).adjustments;
     let exposure = rawtonic_recipe::StoredRef::new(&recipe)
         .get_or_default(&rawtonic_recipe::tone::EXPOSURE) as f32;
     let source = source.to_string_lossy();
+    let kelvin = rawtonic_engine::camera_profile::KelvinRecipe::of(&recipe);
+    let library = crate::photo_library::library_of_str(&source);
+    let profile = rawtonic_engine::camera_profile::recipe_kelvin_matrices(
+        &source,
+        &kelvin,
+        tonemapper_override,
+        library.as_deref(),
+    );
     let white_balance = crate::image_processing::recipe_white_balance(&recipe)
-        .or_else(|| rawtonic_engine::camera_profile::as_shot_white_balance(&source))
+        .or_else(|| match &profile {
+            Some(matrices) => rawtonic_engine::camera_profile::as_shot_white_balance_with(
+                &source,
+                Some(matrices),
+                kelvin.solve().limits,
+            ),
+            None => rawtonic_engine::camera_profile::as_shot_white_balance(&source),
+        })
         .map(|(temperature, tint)| WhiteBalance { temperature, tint });
     (
         exposure,
         white_balance,
         crate::image_processing::effective_render_version(&recipe),
+        profile,
     )
+}
+
+/// `stats`' lights (measured with the camera's matrices) in the Kelvin of
+/// `profile`'s matrices (`recipe_facts`); a light without a counterpart
+/// there is dropped (no white balance proposed from it).
+fn lights_in_profile_kelvin(
+    source: &str,
+    mut stats: PhotoStats,
+    profile: &rawtonic_rawdecode::color_calibration::KelvinMatrices,
+) -> PhotoStats {
+    let convert = |light: Option<WhiteBalance>| {
+        light.and_then(|l| {
+            rawtonic_engine::camera_profile::light_in_profile_kelvin(
+                source,
+                (l.temperature, l.tint),
+                profile,
+            )
+            .map(|(temperature, tint)| WhiteBalance { temperature, tint })
+        })
+    };
+    stats.light = convert(stats.light);
+    if let Some(skin) = stats.skin.as_mut() {
+        skin.light = convert(skin.light);
+    }
+    stats
 }
 
 /// Proposals for `paths` against `references` (a subset of them).
@@ -251,6 +303,8 @@ pub async fn analyze_series_match(
     let app = app_handle.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let settings = crate::state::settings::current(&app);
+        let tonemapper_override =
+            crate::image_processing::resolve_tonemapper_override(&settings, true);
         let total = paths.len();
         let done = AtomicUsize::new(0);
         let photos: Vec<Option<SeriesPhoto>> = paths
@@ -288,14 +342,20 @@ pub async fn analyze_series_match(
                 };
                 let n = done.fetch_add(1, Ordering::SeqCst) + 1;
                 let _ = app.emit("series-match-progress", Progress { done: n, total });
-                let (exposure, white_balance, render_version) = recipe_facts(path);
+                let (exposure, white_balance, render_version, profile) =
+                    recipe_facts(path, tonemapper_override);
                 let baseline_ev = rawtonic_engine::baseline_exposure::base_look(&key)
                     .baseline_for(render_version);
                 let reference = references.contains(path);
                 Some(match analysed {
                     Ok(a) => SeriesPhoto {
                         path: path.clone(),
-                        stats: Some((*a.stats).clone()),
+                        stats: Some(match &profile {
+                            Some(matrices) => {
+                                lights_in_profile_kelvin(&key, (*a.stats).clone(), matrices)
+                            }
+                            None => (*a.stats).clone(),
+                        }),
                         capture: a.capture,
                         baseline_ev,
                         exposure,

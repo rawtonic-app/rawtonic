@@ -7,6 +7,7 @@ const { invoke } = vi.hoisted(() => ({ invoke: vi.fn() }));
 vi.mock('@tauri-apps/api/core', () => ({ invoke }));
 
 import StudioWhiteBalance from './StudioWhiteBalance';
+import { useSettingsStore } from '../../store/useSettingsStore';
 import { KELVIN_SCALE } from '../../utils/whiteBalance';
 
 afterEach(() => {
@@ -65,6 +66,33 @@ describe('white balance', () => {
     expect(screen.getByLabelText('White balance temperature value (K)')).toBeTruthy();
     await act(async () => answer({ temperature: 5900, tint: 4 }));
     expect(screen.queryByText('relative sliders')).toBeNull();
+  });
+
+  it('reads As Shot again when Preferences change the tone mapper every RAW renders with', async () => {
+    invoke.mockResolvedValue({ temperature: 6150, tint: 7 });
+    render(
+      <StudioWhiteBalance
+        values={{ renderVersion: 24, cameraProfile: 'profiles/Studio.dcp' }}
+        imagePath="/s/a.NEF"
+        disabled={false}
+        onAuto={vi.fn()}
+        onChange={vi.fn()}
+      />
+    );
+    await screen.findByLabelText('White balance temperature value (K)');
+    const calls = invoke.mock.calls.length;
+    await act(async () => {
+      useSettingsStore.setState({
+        appSettings: { ...useSettingsStore.getState().appSettings, tonemapperOverrideEnabled: true } as never
+      });
+    });
+    expect(invoke.mock.calls.length).toBe(calls + 1);
+    await act(async () => {
+      useSettingsStore.setState({
+        appSettings: { ...useSettingsStore.getState().appSettings, tonemapperOverrideEnabled: false } as never
+      });
+    });
+    expect(invoke.mock.calls.length).toBe(calls + 2);
   });
 
   it('keeps every digit typed into the As Shot temperature field', async () => {

@@ -4,6 +4,7 @@ import type { WhiteBalanceMode } from '../../utils/adjustments';
 import { KELVIN_SCALE, WHITE_BALANCE_PRESETS, kelvinRecipe } from '../../utils/whiteBalance';
 import { useTranslation } from 'react-i18next';
 import { Invokes } from '../ui/AppProperties';
+import { useSettingsStore } from '../../store/useSettingsStore';
 import { KELVIN_KEYS } from './sliderFeel';
 import AdjustmentControl from './AdjustmentControl';
 
@@ -59,6 +60,11 @@ export default function StudioWhiteBalance({
   const [readout, setReadout] = useState<{ path: string; balance: Balance | null } | null>(null);
   const asShot = readout && readout.path === imagePath ? readout.balance : null;
   const { renderVersion, cameraProfile, toneMapper } = values;
+  // Preferences can render every RAW with another tone mapper, which decides
+  // whether a camera profile renders (and so solves) the photo: re-read then.
+  const toneMapperOverride = useSettingsStore((s) =>
+    s.appSettings?.tonemapperOverrideEnabled ? (s.appSettings.defaultRawTonemapper ?? 'agx') : null
+  );
   useEffect(() => {
     let current = true;
     if (!imagePath) return;
@@ -74,7 +80,7 @@ export default function StudioWhiteBalance({
     return () => {
       current = false;
     };
-  }, [imagePath, renderVersion, cameraProfile, toneMapper]);
+  }, [imagePath, renderVersion, cameraProfile, toneMapper, toneMapperOverride]);
   if (!asShot) return <>{fallback}</>;
 
   const mode = values.whiteBalance ?? 'asShot';
