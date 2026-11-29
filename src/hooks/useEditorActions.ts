@@ -68,7 +68,6 @@ import {
   editorRecipe,
   neverEdited,
   newSaved,
-  savedCameraVersions,
   withNeverEditedDefaults,
   type CameraLens
 } from '../utils/neverEdited';
@@ -430,6 +429,9 @@ const currentEditOrder = () => {
 type OpenedRecipe = {
   saved: unknown;
   camera: CameraLens;
+  /** The frame `camera` was read for, when not the saved recipe's own
+   * (`savedSourceFrame`: a new recipe shown in another frame). */
+  cameraFrame?: number;
   /** Its camera crops (src/utils/cameraCrop.ts). */
   crops?: CameraCrops;
   /** Its develop defaults (src/utils/developDefaults.ts). */
@@ -934,11 +936,11 @@ async function showWrittenRecipes(written: string[], shown?: RecipeShown) {
     const meta = await invoke<ImageMetadata>(Invokes.LoadMetadata, { path });
     // As loading makes it (a never-edited one: its defaults, useImageLoader).
     const saved = meta.adjustments ?? null;
-    // The open photo's camera data serve only a recipe that reads them at
-    // the same camera versions (`savedCameraVersions`).
+    // The open photo's camera data serve only a recipe that reads them for
+    // the same frame at the same camera versions (`cameraLensRequest`).
     const sameCameraVersions = (other: unknown) => {
-      const [a, b] = [savedCameraVersions(other), savedCameraVersions(saved)];
-      return a.caVersion === b.caVersion && a.geometryVersion === b.geometryVersion;
+      const [a, b] = [cameraLensRequest(path, other, openedRecipe?.cameraFrame), cameraLensRequest(path, saved)];
+      return a.frame === b.frame && a.caVersion === b.caVersion && a.geometryVersion === b.geometryVersion;
     };
     const camera =
       isRaw && neverEdited(saved)

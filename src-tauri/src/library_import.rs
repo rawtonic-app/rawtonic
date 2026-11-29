@@ -1547,11 +1547,11 @@ fn source_digest_of(
 /// colour label (metadata), the data of AI masks a model computes when the
 /// photo is opened (`has_ai_masks_on_open`; painted and other masks' data
 /// stays) and the generated ids of masks, layers and patches (each
-/// translation makes new ones); no edit is `{}`. Without a lens mode the
-/// camera's lens versions count as they render
-/// (`embedded_lens::never_edited_versions`): a key at or below its pin is
-/// the same edit as none, so an import made before the keys were written
-/// (VKEY1) matches the same import made since.
+/// translation makes new ones); no edit is `{}`. The camera's lens versions
+/// count as they render: in another lens mode not at all, without a lens
+/// mode a key at or below its pin as none
+/// (`embedded_lens::never_edited_versions`), so an import made before the
+/// keys were written (VKEY1) matches the same import made since.
 fn edit_digest(adjustments: Option<&Value>) -> String {
     let mut edit = adjustments
         .filter(|a| is_edit(a))
@@ -1559,8 +1559,12 @@ fn edit_digest(adjustments: Option<&Value>) -> String {
         .unwrap_or_else(|| json!({}));
     if let Some(map) = edit.as_object_mut() {
         map.remove("colorLabel");
-        if !map.contains_key(lens::CORRECTION_MODE.name()) {
-            use rawtonic_engine::embedded_lens as camera;
+        // Camera mode reads its own keys; another lens mode ignores them.
+        use rawtonic_engine::embedded_lens as camera;
+        let mode = map
+            .get(lens::CORRECTION_MODE.name())
+            .map(|mode| mode.as_str().map(str::to_owned));
+        if mode != Some(Some(camera::CAMERA_MODE.to_owned())) {
             for (key, pin) in [
                 (camera::CA_VERSION_KEY, camera::KEYLESS_EDIT_CA_VERSION),
                 (
@@ -1568,11 +1572,11 @@ fn edit_digest(adjustments: Option<&Value>) -> String {
                     camera::KEYLESS_EDIT_GEOMETRY_VERSION,
                 ),
             ] {
-                if map
+                let read_as_pin = map
                     .get(key)
                     .and_then(Value::as_u64)
-                    .is_some_and(|v| v <= pin)
-                {
+                    .is_some_and(|v| v <= pin);
+                if mode.is_some() || read_as_pin {
                     map.remove(key);
                 }
             }
@@ -3493,7 +3497,19 @@ mod tests {
         newer["cameraGeometryVersion"] =
             json!(rawtonic_engine::embedded_lens::KEYLESS_EDIT_GEOMETRY_VERSION + 1);
         assert_ne!(edit_digest(Some(&newer)), edit_digest(Some(&now)));
-        // With a lens mode the keys are the edit's own.
+        // Another lens mode (manual, a Lensfun profile) ignores them.
+        for mode in ["manual", "auto"] {
+            let mut old = before.clone();
+            old["lensCorrectionMode"] = json!(mode);
+            let mut new = now.clone();
+            new["lensCorrectionMode"] = json!(mode);
+            assert_eq!(
+                reimport(None, Some(&old), "s", Some(&new)),
+                Reimport::Same,
+                "{mode}"
+            );
+        }
+        // Camera mode reads them: they are the edit's own.
         let mut camera = before.clone();
         camera["lensCorrectionMode"] = json!("camera");
         let mut stated = camera.clone();

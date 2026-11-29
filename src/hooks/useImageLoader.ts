@@ -266,15 +266,12 @@ export function useImageLoader(cachedEditStateRef: React.RefObject<ImageCacheEnt
             // recipe has no lens mode at all) starts with the camera's own lens
             // data, the edge-fringe pass and the automatic lateral CA, as its
             // export does.
+            const cameraFrame =
+              newSaved(savedAdjustments) && savedAdjustments?.sourceFrameVersion == null && newEditFrame != null
+                ? newEditFrame
+                : savedSourceFrame(savedAdjustments);
             const camera =
-              isRaw && neverEdited(savedAdjustments)
-                ? await cameraRequestFor(
-                    newSaved(savedAdjustments) && savedAdjustments?.sourceFrameVersion == null && newEditFrame != null
-                      ? newEditFrame
-                      : savedSourceFrame(savedAdjustments),
-                    savedAdjustments
-                  )
-                : null;
+              isRaw && neverEdited(savedAdjustments) ? await cameraRequestFor(cameraFrame, savedAdjustments) : null;
             cameraCrops = isRaw ? await cropsRequest : null;
             photoDefaults = await defaultsRequest;
             const defaults = photoDefaults?.resolved ?? null;
@@ -293,6 +290,7 @@ export function useImageLoader(cachedEditStateRef: React.RefObject<ImageCacheEnt
             rememberOpenedRecipe(selectedImage.path, {
               saved: savedAdjustments ?? null,
               camera,
+              cameraFrame,
               crops: cameraCrops,
               defaults,
               width,
