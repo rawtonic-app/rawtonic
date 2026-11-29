@@ -462,37 +462,91 @@ pub fn xy_from_temperature_tint(temperature: f64, tint: f64) -> (f64, f64) {
 }
 
 /// Temperature and tint of a camera's white balance (its multipliers), as
-/// Camera Raw shows "As Shot".
+/// Camera Raw shows "As Shot": the white those multipliers balance.
 pub fn white_balance_temperature(
     color_matrix: &HashMap<Illuminant, FlatColorMatrix>,
     calibration: Option<&CameraCalibration>,
     wb_coeffs: [f32; 4],
+) -> Option<(f64, f64)> {
+    white_balance_setting(color_matrix, calibration, wb_coeffs, WhiteLimits::Unlimited)
+}
+
+/// The Temp and Tint that `white_balance_multipliers` with `limits` turns
+/// into these multipliers (the eyedropper: the setting that renders the
+/// sampled colour neutral). With `WhiteLimits::DngSdk` the balanced white is
+/// the one the limited adaptation reaches, so the setting is the white
+/// asked for (`dng_color::requested_white`); within the limits both are
+/// `white_balance_temperature`.
+pub fn white_balance_setting(
+    color_matrix: &HashMap<Illuminant, FlatColorMatrix>,
+    calibration: Option<&CameraCalibration>,
+    wb_coeffs: [f32; 4],
+    limits: WhiteLimits,
 ) -> Option<(f64, f64)> {
     let (calibrations, neutral) = calibrations_and_neutral(color_matrix, wb_coeffs)?;
     let (low, high) = (calibrations.first()?, calibrations.last()?);
     let (matrix, _, _) =
         interpolate_calibrated((low.0, &low.2), (high.0, &high.2), calibration, neutral)?;
     let camera_to_xyz = invert(&matrix)?;
-    let xyz: [f64; 3] =
+    let mut xyz: [f64; 3] =
         std::array::from_fn(|r| (0..3).map(|c| camera_to_xyz[r][c] * neutral[c]).sum());
+    if limits == WhiteLimits::DngSdk && xyz[1] > 0.0 {
+        xyz = crate::dng_color::requested_white(xyz.map(|v| v / xyz[1]))?;
+    }
     let sum = xyz[0] + xyz[1] + xyz[2];
     (sum > 0.0).then(|| temperature_tint_from_xy(xyz[0] / sum, xyz[1] / sum))
+}
+
+/// How a white balance set in Kelvin and tint is solved (`renderVersion`
+/// 23, engine `recipe_versions::RenderVersion::limited_white`).
+///
+/// Very warm whites with a strong magenta correction (2000 K with Tint
+/// above about +10, warmer limits further out) lie where the linear camera
+/// and cone models stop describing light: Bradford's sharpened short-wave
+/// response, and further out the camera's own blue response, cross zero.
+/// Unlimited, the white adaptation exploded there (green, black or blown
+/// renders from about +25 at 2000 K) and a camera neutral at or below zero
+/// dropped the balance (WBLK1, notes:
+/// benchmark-results/wblk1-2026-11-29/REPORT.md).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum WhiteLimits {
+    /// As up to `renderVersion` 22 (saved edits keep their pixels).
+    #[default]
+    Unlimited,
+    /// As the DNG SDK (`dng_color_spec::SetWhiteXY`, `MapWhiteMatrix`) and
+    /// Camera Raw: the camera neutral stays within 0.001–1 of its largest
+    /// channel and each cone gain of the white adaptation within 0.1–10,
+    /// so the render follows Temp and Tint smoothly to the slider's ends
+    /// and settles where the models end (`dng_color::bradford_limited`).
+    DngSdk,
 }
 
 /// White-balance multipliers (green = `green`) for a temperature and tint:
 /// the white's XYZ through the camera matrix interpolated at that
 /// temperature gives the camera neutral (DNG SDK `NeutralToXY` inverse).
+/// With `WhiteLimits::DngSdk` a neutral channel at or below 0.001 of the
+/// largest is held there instead of giving no balance.
 pub fn white_balance_multipliers(
     color_matrix: &HashMap<Illuminant, FlatColorMatrix>,
     calibration: Option<&CameraCalibration>,
     temperature: f64,
     tint: f64,
     green: f32,
+    limits: WhiteLimits,
 ) -> Option<[f32; 4]> {
     let (calibrations, _) = calibrations_and_neutral(color_matrix, [1.0, 1.0, 1.0, 1.0])?;
     let (low, high) = (calibrations.first()?, calibrations.last()?);
-    let (x, y) = xy_from_temperature_tint(temperature, tint);
-    let white = [x / y, 1.0, (1.0 - x - y) / y];
+    let (mut x, mut y) = xy_from_temperature_tint(temperature, tint);
+    let mut white = [x / y, 1.0, (1.0 - x - y) / y];
+    if limits == WhiteLimits::DngSdk {
+        // Balance on the white the limited adaptation reaches: the camera
+        // value the DNG SDK renders as white. The decode renders its
+        // neutral as white, so this keeps it on the SDK's render; its
+        // matrices blend by that white's temperature as the decode's do.
+        white = crate::dng_color::reached_white(white)?;
+        let sum = white[0] + white[1] + white[2];
+        (x, y) = (white[0] / sum, white[1] / sum);
+    }
     let (t, _) = temperature_tint_from_xy(x, y);
     let matrix = blend_calibrated(
         &low.2,
@@ -500,7 +554,15 @@ pub fn white_balance_multipliers(
         low_temperature_weight(t, low.0, high.0),
         calibration,
     );
-    let camera: [f64; 3] = std::array::from_fn(|r| (0..3).map(|c| matrix[r][c] * white[c]).sum());
+    let mut camera: [f64; 3] =
+        std::array::from_fn(|r| (0..3).map(|c| matrix[r][c] * white[c]).sum());
+    if limits == WhiteLimits::DngSdk {
+        let largest = camera.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+        if !(largest.is_finite() && largest > 0.0) {
+            return None;
+        }
+        camera = camera.map(|v| (v / largest).clamp(0.001, 1.0));
+    }
     if !camera.iter().all(|v| v.is_finite() && *v > 0.0) {
         return None;
     }
@@ -560,7 +622,15 @@ mod tests {
             "{t} {tint}"
         );
         // The inverse maps back to the camera's multipliers.
-        let m = white_balance_multipliers(&sony(), Some(&calibration), t, tint, 1.0).unwrap();
+        let m = white_balance_multipliers(
+            &sony(),
+            Some(&calibration),
+            t,
+            tint,
+            1.0,
+            WhiteLimits::Unlimited,
+        )
+        .unwrap();
         assert!(
             (m[0] - wb[0]).abs() < 2e-3 && (m[2] - wb[2]).abs() < 2e-3,
             "{m:?}"
@@ -695,13 +765,72 @@ mod tests {
     #[test]
     fn multipliers_follow_the_temperature() {
         let matrices = sony();
-        let warm = white_balance_multipliers(&matrices, None, 3000.0, 0.0, 1.0).unwrap();
-        let cool = white_balance_multipliers(&matrices, None, 7500.0, 0.0, 1.0).unwrap();
+        let warm =
+            white_balance_multipliers(&matrices, None, 3000.0, 0.0, 1.0, WhiteLimits::Unlimited)
+                .unwrap();
+        let cool =
+            white_balance_multipliers(&matrices, None, 7500.0, 0.0, 1.0, WhiteLimits::Unlimited)
+                .unwrap();
         // A warm light needs less red gain and more blue gain.
         assert!(warm[0] < cool[0] && warm[2] > cool[2]);
         // As-shot readout round-trips.
         let (t, tint) = white_balance_temperature(&matrices, None, cool).unwrap();
         assert!((t - 7500.0).abs() < 60.0, "{t}");
         assert!(tint.abs() < 2.0, "{tint}");
+    }
+
+    /// The eyedropper's inverse undoes the limited solve: a colour balanced
+    /// by a Temp/Tint gives that Temp/Tint back, also beyond the limits
+    /// (review WBLK1 r1: 2000 K / +20 came back as about 2009 K / +16).
+    #[test]
+    fn a_limited_kelvin_balance_survives_the_eyedropper_round_trip() {
+        let calibration = [[1.0476, 1.0, 0.9106], [1.0476, 1.0, 0.9106]];
+        for (t, tint) in [
+            (2000.0, 0.0),
+            (2000.0, 20.0),
+            (2000.0, 28.0),
+            (2000.0, 60.0),
+            (2500.0, 60.0),
+            (3000.0, 150.0),
+            (5000.0, -20.0),
+            (12_000.0, -60.0),
+        ] {
+            let wb = white_balance_multipliers(
+                &sony(),
+                Some(&calibration),
+                t,
+                tint,
+                1.0,
+                WhiteLimits::DngSdk,
+            )
+            .unwrap();
+            let (back, back_tint) =
+                white_balance_setting(&sony(), Some(&calibration), wb, WhiteLimits::DngSdk)
+                    .unwrap();
+            // The picked setting balances the patch as the original did.
+            let again = white_balance_multipliers(
+                &sony(),
+                Some(&calibration),
+                back,
+                back_tint,
+                1.0,
+                WhiteLimits::DngSdk,
+            )
+            .unwrap();
+            for c in [0, 2] {
+                assert!(
+                    (again[c] / wb[c] - 1.0).abs() < 2e-3,
+                    "{t} K / {tint}: {back:.1} K / {back_tint:.2} balances {again:?}, not {wb:?}"
+                );
+            }
+            // Where the limit has not settled, the setting itself comes back;
+            // deep in it (3000 K / +150) settings far apart render alike.
+            if tint.abs() <= 60.0 {
+                assert!(
+                    (back - t).abs() < 2.0 && (back_tint - tint).abs() < 0.2,
+                    "{t} K / {tint} came back as {back:.1} K / {back_tint:.2}"
+                );
+            }
+        }
     }
 }

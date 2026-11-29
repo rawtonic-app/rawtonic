@@ -1,1784 +1,454 @@
 # ARTG1 known failures of custom_white_balance_is_smooth_at_low_kelvin (task	-	camera	metric	place	value)
-WBLK1		ILCE-7M4	wb_jump	2000 K / +12 → next Kelvin	2.036
-WBLK1		ILCE-7M4	wb_jump	2000 K / +12 → next Tint	3.092
-WBLK1		ILCE-7M4	wb_jump	2000 K / +14 → next Kelvin	3.218
-WBLK1		ILCE-7M4	wb_jump	2000 K / +14 → next Tint	4.960
-WBLK1		ILCE-7M4	wb_jump	2000 K / +16 → next Kelvin	4.956
-WBLK1		ILCE-7M4	wb_jump	2000 K / +16 → next Tint	7.696
-WBLK1		ILCE-7M4	wb_jump	2000 K / +18 → next Kelvin	7.627
-WBLK1		ILCE-7M4	wb_jump	2000 K / +18 → next Tint	12.008
-WBLK1		ILCE-7M4	wb_jump	2000 K / +20 → next Kelvin	12.014
-WBLK1		ILCE-7M4	wb_jump	2000 K / +20 → next Tint	19.611
-WBLK1		ILCE-7M4	wb_jump	2000 K / +22 → next Kelvin	19.982
-WBLK1		ILCE-7M4	wb_jump	2000 K / +22 → next Tint	35.919
-WBLK1		ILCE-7M4	wb_jump	2000 K / +24 → next Kelvin	37.342
-WBLK1		ILCE-7M4	wb_jump	2000 K / +24 → next Tint	92.152
-WBLK1		ILCE-7M4	wb_jump	2000 K / +26 → next Kelvin	96.975
-WBLK1		ILCE-7M4	wb_jump	2000 K / +26 → next Tint	17506.080
-WBLK1		ILCE-7M4	wb_turn	2000 K / +26 → next Tint	5969.169
-WBLK1		ILCE-7M4	wb_jump	2000 K / +28 → next Kelvin	17475.827
-WBLK1		ILCE-7M4	wb_turn	2000 K / +28 → next Kelvin	16434.661
-WBLK1		ILCE-7M4	wb_jump	2000 K / +28 → next Tint	12466.942
-WBLK1		ILCE-7M4	wb_jump	2000 K / +30 → next Kelvin	31461.091
-WBLK1		ILCE-7M4	wb_jump	2000 K / +30 → next Tint	5105.080
-WBLK1		ILCE-7M4	wb_jump	2000 K / +32 → next Kelvin	5901.644
-WBLK1		ILCE-7M4	wb_jump	2000 K / +32 → next Tint	101.088
-WBLK1		ILCE-7M4	wb_jump	2000 K / +34 → next Kelvin	3489.537
-WBLK1		ILCE-7M4	wb_jump	2000 K / +34 → next Tint	136.697
-WBLK1		ILCE-7M4	wb_jump	2000 K / +36 → next Kelvin	148.556
-WBLK1		ILCE-7M4	wb_jump	2000 K / +36 → next Tint	194.214
-WBLK1		ILCE-7M4	wb_jump	2000 K / +38 → next Kelvin	212.753
-WBLK1		ILCE-7M4	wb_jump	2000 K / +38 → next Tint	296.425
-WBLK1		ILCE-7M4	wb_jump	2000 K / +40 → next Kelvin	327.510
-WBLK1		ILCE-7M4	wb_jump	2000 K / +40 → next Tint	506.353
-WBLK1		ILCE-7M4	wb_jump	2000 K / +42 → next Kelvin	563.376
-WBLK1		ILCE-7M4	wb_jump	2000 K / +42 → next Tint	1059.556
-WBLK1		ILCE-7M4	wb_jump	2000 K / +44 → next Kelvin	1179.264
-WBLK1		ILCE-7M4	wb_jump	2000 K / +44 → next Tint	3625.883
-WBLK1		ILCE-7M4	wb_jump	2000 K / +46 → next Kelvin	3946.449
-WBLK1		ILCE-7M4	wb_fallback	2000 K / +48	1.000
-WBLK1		ILCE-7M4	wb_fallback	2000 K / +50	1.000
-WBLK1		ILCE-7M4	wb_fallback	2000 K / +52	1.000
-WBLK1		ILCE-7M4	wb_fallback	2000 K / +54	1.000
-WBLK1		ILCE-7M4	wb_fallback	2000 K / +56	1.000
-WBLK1		ILCE-7M4	wb_fallback	2000 K / +58	1.000
-WBLK1		ILCE-7M4	wb_fallback	2000 K / +60	1.000
-WBLK1		ILCE-7M4	wb_jump	2050 K / +14 → next Tint	2.881
-WBLK1		ILCE-7M4	wb_jump	2050 K / +16 → next Kelvin	2.244
-WBLK1		ILCE-7M4	wb_jump	2050 K / +16 → next Tint	4.630
-WBLK1		ILCE-7M4	wb_jump	2050 K / +18 → next Kelvin	3.722
-WBLK1		ILCE-7M4	wb_jump	2050 K / +18 → next Tint	7.164
-WBLK1		ILCE-7M4	wb_jump	2050 K / +20 → next Kelvin	6.002
-WBLK1		ILCE-7M4	wb_jump	2050 K / +20 → next Tint	11.094
-WBLK1		ILCE-7M4	wb_jump	2050 K / +22 → next Kelvin	9.722
-WBLK1		ILCE-7M4	wb_jump	2050 K / +22 → next Tint	17.849
-WBLK1		ILCE-7M4	wb_jump	2050 K / +24 → next Kelvin	16.358
-WBLK1		ILCE-7M4	wb_jump	2050 K / +24 → next Tint	31.663
-WBLK1		ILCE-7M4	wb_jump	2050 K / +26 → next Kelvin	30.448
-WBLK1		ILCE-7M4	wb_jump	2050 K / +26 → next Tint	73.112
-WBLK1		ILCE-7M4	wb_jump	2050 K / +28 → next Kelvin	73.484
-WBLK1		ILCE-7M4	wb_jump	2050 K / +28 → next Tint	36480.496
-WBLK1		ILCE-7M4	wb_turn	2050 K / +28 → next Tint	12281.372
-WBLK1		ILCE-7M4	wb_jump	2050 K / +30 → next Kelvin	36460.088
-WBLK1		ILCE-7M4	wb_turn	2050 K / +30 → next Kelvin	34327.633
-WBLK1		ILCE-7M4	wb_jump	2050 K / +30 → next Tint	30662.086
-WBLK1		ILCE-7M4	wb_jump	2050 K / +32 → next Kelvin	187468.231
-WBLK1		ILCE-7M4	wb_jump	2050 K / +32 → next Tint	2505.105
-WBLK1		ILCE-7M4	wb_jump	2050 K / +34 → next Kelvin	3305.920
-WBLK1		ILCE-7M4	wb_jump	2050 K / +34 → next Tint	3479.075
-WBLK1		ILCE-7M4	wb_jump	2050 K / +36 → next Kelvin	3719.267
-WBLK1		ILCE-7M4	wb_jump	2050 K / +36 → next Tint	125.997
-WBLK1		ILCE-7M4	wb_jump	2050 K / +38 → next Kelvin	126.720
-WBLK1		ILCE-7M4	wb_jump	2050 K / +38 → next Tint	175.975
-WBLK1		ILCE-7M4	wb_jump	2050 K / +40 → next Kelvin	178.639
-WBLK1		ILCE-7M4	wb_jump	2050 K / +40 → next Tint	261.921
-WBLK1		ILCE-7M4	wb_jump	2050 K / +42 → next Kelvin	268.824
-WBLK1		ILCE-7M4	wb_jump	2050 K / +42 → next Tint	429.612
-WBLK1		ILCE-7M4	wb_jump	2050 K / +44 → next Kelvin	446.019
-WBLK1		ILCE-7M4	wb_jump	2050 K / +44 → next Tint	832.203
-WBLK1		ILCE-7M4	wb_jump	2050 K / +46 → next Kelvin	872.029
-WBLK1		ILCE-7M4	wb_jump	2050 K / +46 → next Tint	2302.685
-WBLK1		ILCE-7M4	wb_jump	2050 K / +48 → next Kelvin	2482.212
-WBLK1		ILCE-7M4	wb_jump	2050 K / +48 → next Tint	40059.699
-WBLK1		ILCE-7M4	wb_jump	2050 K / +50 → next Kelvin	40788.461
-WBLK1		ILCE-7M4	wb_fallback	2050 K / +52	1.000
-WBLK1		ILCE-7M4	wb_fallback	2050 K / +54	1.000
-WBLK1		ILCE-7M4	wb_fallback	2050 K / +56	1.000
-WBLK1		ILCE-7M4	wb_fallback	2050 K / +58	1.000
-WBLK1		ILCE-7M4	wb_fallback	2050 K / +60	1.000
-WBLK1		ILCE-7M4	wb_jump	2100 K / +16 → next Tint	2.734
-WBLK1		ILCE-7M4	wb_jump	2100 K / +18 → next Kelvin	2.413
-WBLK1		ILCE-7M4	wb_jump	2100 K / +18 → next Tint	4.402
-WBLK1		ILCE-7M4	wb_jump	2100 K / +20 → next Kelvin	3.886
-WBLK1		ILCE-7M4	wb_jump	2100 K / +20 → next Tint	6.799
-WBLK1		ILCE-7M4	wb_jump	2100 K / +22 → next Kelvin	6.127
-WBLK1		ILCE-7M4	wb_jump	2100 K / +22 → next Tint	10.476
-WBLK1		ILCE-7M4	wb_jump	2100 K / +24 → next Kelvin	9.705
-WBLK1		ILCE-7M4	wb_jump	2100 K / +24 → next Tint	16.687
-WBLK1		ILCE-7M4	wb_jump	2100 K / +26 → next Kelvin	16.068
-WBLK1		ILCE-7M4	wb_jump	2100 K / +26 → next Tint	28.996
-WBLK1		ILCE-7M4	wb_jump	2100 K / +28 → next Kelvin	29.168
-WBLK1		ILCE-7M4	wb_jump	2100 K / +28 → next Tint	63.041
-WBLK1		ILCE-7M4	wb_jump	2100 K / +30 → next Kelvin	65.917
-WBLK1		ILCE-7M4	wb_jump	2100 K / +30 → next Tint	193280.154
-WBLK1		ILCE-7M4	wb_turn	2100 K / +30 → next Tint	64580.386
-WBLK1		ILCE-7M4	wb_jump	2100 K / +32 → next Kelvin	193251.443
-WBLK1		ILCE-7M4	wb_turn	2100 K / +32 → next Kelvin	182057.769
-WBLK1		ILCE-7M4	wb_jump	2100 K / +32 → next Tint	186664.929
-WBLK1		ILCE-7M4	wb_jump	2100 K / +34 → next Kelvin	6775.476
-WBLK1		ILCE-7M4	wb_turn	2100 K / +34 → next Kelvin	6342.900
-WBLK1		ILCE-7M4	wb_jump	2100 K / +34 → next Tint	3062.229
-WBLK1		ILCE-7M4	wb_jump	2100 K / +36 → next Kelvin	5171.705
-WBLK1		ILCE-7M4	wb_jump	2100 K / +36 → next Tint	3718.360
-WBLK1		ILCE-7M4	wb_jump	2100 K / +38 → next Kelvin	4219.090
-WBLK1		ILCE-7M4	wb_jump	2100 K / +38 → next Tint	118.324
-WBLK1		ILCE-7M4	wb_jump	2100 K / +40 → next Kelvin	123.624
-WBLK1		ILCE-7M4	wb_jump	2100 K / +40 → next Tint	163.133
-WBLK1		ILCE-7M4	wb_jump	2100 K / +42 → next Kelvin	170.345
-WBLK1		ILCE-7M4	wb_jump	2100 K / +42 → next Tint	238.325
-WBLK1		ILCE-7M4	wb_jump	2100 K / +44 → next Kelvin	248.441
-WBLK1		ILCE-7M4	wb_jump	2100 K / +44 → next Tint	379.667
-WBLK1		ILCE-7M4	wb_jump	2100 K / +46 → next Kelvin	393.153
-WBLK1		ILCE-7M4	wb_jump	2100 K / +46 → next Tint	697.896
-WBLK1		ILCE-7M4	wb_jump	2100 K / +48 → next Kelvin	776.324
-WBLK1		ILCE-7M4	wb_jump	2100 K / +48 → next Tint	1704.883
-WBLK1		ILCE-7M4	wb_jump	2100 K / +50 → next Kelvin	1879.877
-WBLK1		ILCE-7M4	wb_jump	2100 K / +50 → next Tint	10731.372
-WBLK1		ILCE-7M4	wb_jump	2100 K / +52 → next Kelvin	11248.018
-WBLK1		ILCE-7M4	wb_fallback	2100 K / +54	1.000
-WBLK1		ILCE-7M4	wb_fallback	2100 K / +56	1.000
-WBLK1		ILCE-7M4	wb_fallback	2100 K / +58	1.000
-WBLK1		ILCE-7M4	wb_fallback	2100 K / +60	1.000
-WBLK1		ILCE-7M4	wb_jump	2150 K / +18 → next Tint	2.827
-WBLK1		ILCE-7M4	wb_jump	2150 K / +20 → next Tint	4.361
-WBLK1		ILCE-7M4	wb_jump	2150 K / +22 → next Kelvin	2.558
-WBLK1		ILCE-7M4	wb_jump	2150 K / +22 → next Tint	6.537
-WBLK1		ILCE-7M4	wb_jump	2150 K / +24 → next Kelvin	4.323
-WBLK1		ILCE-7M4	wb_jump	2150 K / +24 → next Tint	9.811
-WBLK1		ILCE-7M4	wb_jump	2150 K / +26 → next Kelvin	7.207
-WBLK1		ILCE-7M4	wb_jump	2150 K / +26 → next Tint	15.188
-WBLK1		ILCE-7M4	wb_jump	2150 K / +28 → next Kelvin	12.303
-WBLK1		ILCE-7M4	wb_jump	2150 K / +28 → next Tint	25.326
-WBLK1		ILCE-7M4	wb_jump	2150 K / +30 → next Kelvin	22.512
-WBLK1		ILCE-7M4	wb_jump	2150 K / +30 → next Tint	50.289
-WBLK1		ILCE-7M4	wb_jump	2150 K / +32 → next Kelvin	48.684
-WBLK1		ILCE-7M4	wb_jump	2150 K / +32 → next Tint	205.659
-WBLK1		ILCE-7M4	wb_jump	2150 K / +34 → next Kelvin	210.077
-WBLK1		ILCE-7M4	wb_jump	2150 K / +34 → next Tint	8908.229
-WBLK1		ILCE-7M4	wb_turn	2150 K / +34 → next Tint	3119.044
-WBLK1		ILCE-7M4	wb_jump	2150 K / +36 → next Kelvin	8805.478
-WBLK1		ILCE-7M4	wb_turn	2150 K / +36 → next Kelvin	8273.625
-WBLK1		ILCE-7M4	wb_jump	2150 K / +36 → next Tint	4666.408
-WBLK1		ILCE-7M4	wb_jump	2150 K / +38 → next Kelvin	8192.351
-WBLK1		ILCE-7M4	wb_jump	2150 K / +38 → next Tint	4213.586
-WBLK1		ILCE-7M4	wb_jump	2150 K / +40 → next Kelvin	4778.398
-WBLK1		ILCE-7M4	wb_jump	2150 K / +40 → next Tint	108.183
-WBLK1		ILCE-7M4	wb_jump	2150 K / +42 → next Kelvin	99.500
-WBLK1		ILCE-7M4	wb_jump	2150 K / +42 → next Tint	146.509
-WBLK1		ILCE-7M4	wb_jump	2150 K / +44 → next Kelvin	132.026
-WBLK1		ILCE-7M4	wb_jump	2150 K / +44 → next Tint	208.799
-WBLK1		ILCE-7M4	wb_jump	2150 K / +46 → next Kelvin	180.910
-WBLK1		ILCE-7M4	wb_jump	2150 K / +46 → next Tint	320.490
-WBLK1		ILCE-7M4	wb_jump	2150 K / +48 → next Kelvin	320.360
-WBLK1		ILCE-7M4	wb_jump	2150 K / +48 → next Tint	553.169
-WBLK1		ILCE-7M4	wb_jump	2150 K / +50 → next Kelvin	546.944
-WBLK1		ILCE-7M4	wb_jump	2150 K / +50 → next Tint	1182.955
-WBLK1		ILCE-7M4	wb_jump	2150 K / +52 → next Kelvin	1091.260
-WBLK1		ILCE-7M4	wb_jump	2150 K / +52 → next Tint	4338.690
-WBLK1		ILCE-7M4	wb_jump	2150 K / +54 → next Kelvin	4665.618
-WBLK1		ILCE-7M4	wb_fallback	2150 K / +56	1.000
-WBLK1		ILCE-7M4	wb_fallback	2150 K / +58	1.000
-WBLK1		ILCE-7M4	wb_fallback	2150 K / +60	1.000
-WBLK1		ILCE-7M4	wb_jump	2200 K / +20 → next Tint	2.617
-WBLK1		ILCE-7M4	wb_jump	2200 K / +22 → next Tint	4.045
-WBLK1		ILCE-7M4	wb_jump	2200 K / +24 → next Tint	6.047
-WBLK1		ILCE-7M4	wb_jump	2200 K / +26 → next Kelvin	3.303
-WBLK1		ILCE-7M4	wb_jump	2200 K / +26 → next Tint	9.016
-WBLK1		ILCE-7M4	wb_jump	2200 K / +28 → next Kelvin	5.758
-WBLK1		ILCE-7M4	wb_jump	2200 K / +28 → next Tint	13.781
-WBLK1		ILCE-7M4	wb_jump	2200 K / +30 → next Kelvin	10.077
-WBLK1		ILCE-7M4	wb_jump	2200 K / +30 → next Tint	22.430
-WBLK1		ILCE-7M4	wb_jump	2200 K / +32 → next Kelvin	18.563
-WBLK1		ILCE-7M4	wb_jump	2200 K / +32 → next Tint	42.082
-WBLK1		ILCE-7M4	wb_jump	2200 K / +34 → next Kelvin	39.018
-WBLK1		ILCE-7M4	wb_jump	2200 K / +34 → next Tint	124.617
-WBLK1		ILCE-7M4	wb_jump	2200 K / +36 → next Kelvin	126.223
-WBLK1		ILCE-7M4	wb_jump	2200 K / +36 → next Tint	12362.257
-WBLK1		ILCE-7M4	wb_turn	2200 K / +36 → next Tint	4233.070
-WBLK1		ILCE-7M4	wb_jump	2200 K / +38 → next Kelvin	12291.755
-WBLK1		ILCE-7M4	wb_turn	2200 K / +38 → next Kelvin	11572.332
-WBLK1		ILCE-7M4	wb_jump	2200 K / +38 → next Tint	7621.095
-WBLK1		ILCE-7M4	wb_jump	2200 K / +40 → next Kelvin	20375.715
-WBLK1		ILCE-7M4	wb_jump	2200 K / +40 → next Tint	4783.316
-WBLK1		ILCE-7M4	wb_jump	2200 K / +42 → next Kelvin	5753.997
-WBLK1		ILCE-7M4	wb_jump	2200 K / +42 → next Tint	99.884
-WBLK1		ILCE-7M4	wb_jump	2200 K / +44 → next Kelvin	3487.608
-WBLK1		ILCE-7M4	wb_jump	2200 K / +44 → next Tint	133.382
-WBLK1		ILCE-7M4	wb_jump	2200 K / +46 → next Kelvin	95.899
-WBLK1		ILCE-7M4	wb_jump	2200 K / +46 → next Tint	186.427
-WBLK1		ILCE-7M4	wb_jump	2200 K / +48 → next Kelvin	167.717
-WBLK1		ILCE-7M4	wb_jump	2200 K / +48 → next Tint	278.047
-WBLK1		ILCE-7M4	wb_jump	2200 K / +50 → next Kelvin	232.849
-WBLK1		ILCE-7M4	wb_jump	2200 K / +50 → next Tint	458.004
-WBLK1		ILCE-7M4	wb_jump	2200 K / +52 → next Kelvin	272.055
-WBLK1		ILCE-7M4	wb_jump	2200 K / +52 → next Tint	895.116
-WBLK1		ILCE-7M4	wb_jump	2200 K / +54 → next Kelvin	922.997
-WBLK1		ILCE-7M4	wb_jump	2200 K / +54 → next Tint	2536.308
-WBLK1		ILCE-7M4	wb_jump	2200 K / +56 → next Kelvin	2454.782
-WBLK1		ILCE-7M4	wb_jump	2200 K / +56 → next Tint	65841.050
-WBLK1		ILCE-7M4	wb_jump	2200 K / +58 → next Kelvin	66793.297
-WBLK1		ILCE-7M4	wb_fallback	2200 K / +60	1.000
-WBLK1		ILCE-7M4	wb_jump	2250 K / +22 → next Tint	2.375
-WBLK1		ILCE-7M4	wb_jump	2250 K / +24 → next Tint	3.685
-WBLK1		ILCE-7M4	wb_jump	2250 K / +26 → next Tint	5.497
-WBLK1		ILCE-7M4	wb_jump	2250 K / +28 → next Tint	8.137
-WBLK1		ILCE-7M4	wb_jump	2250 K / +30 → next Kelvin	3.623
-WBLK1		ILCE-7M4	wb_jump	2250 K / +30 → next Tint	12.266
-WBLK1		ILCE-7M4	wb_jump	2250 K / +32 → next Kelvin	6.939
-WBLK1		ILCE-7M4	wb_jump	2250 K / +32 → next Tint	19.461
-WBLK1		ILCE-7M4	wb_jump	2250 K / +34 → next Kelvin	13.410
-WBLK1		ILCE-7M4	wb_jump	2250 K / +34 → next Tint	34.540
-WBLK1		ILCE-7M4	wb_jump	2250 K / +36 → next Kelvin	28.313
-WBLK1		ILCE-7M4	wb_jump	2250 K / +36 → next Tint	82.941
-WBLK1		ILCE-7M4	wb_jump	2250 K / +38 → next Kelvin	78.971
-WBLK1		ILCE-7M4	wb_jump	2250 K / +38 → next Tint	25087.104
-WBLK1		ILCE-7M4	wb_turn	2250 K / +38 → next Tint	8452.005
-WBLK1		ILCE-7M4	wb_jump	2250 K / +40 → next Kelvin	25028.725
-WBLK1		ILCE-7M4	wb_turn	2250 K / +40 → next Kelvin	23585.704
-WBLK1		ILCE-7M4	wb_jump	2250 K / +40 → next Tint	19395.421
-WBLK1		ILCE-7M4	wb_jump	2250 K / +42 → next Kelvin	6070.866
-WBLK1		ILCE-7M4	wb_turn	2250 K / +42 → next Kelvin	5673.247
-WBLK1		ILCE-7M4	wb_jump	2250 K / +42 → next Tint	2346.607
-WBLK1		ILCE-7M4	wb_jump	2250 K / +44 → next Kelvin	4140.426
-WBLK1		ILCE-7M4	wb_jump	2250 K / +44 → next Tint	3503.982
-WBLK1		ILCE-7M4	wb_jump	2250 K / +46 → next Kelvin	3979.075
-WBLK1		ILCE-7M4	wb_jump	2250 K / +46 → next Tint	120.002
-WBLK1		ILCE-7M4	wb_jump	2250 K / +48 → next Kelvin	88.096
-WBLK1		ILCE-7M4	wb_jump	2250 K / +48 → next Tint	164.382
-WBLK1		ILCE-7M4	wb_jump	2250 K / +50 → next Kelvin	96.392
-WBLK1		ILCE-7M4	wb_jump	2250 K / +50 → next Tint	238.168
-WBLK1		ILCE-7M4	wb_jump	2250 K / +52 → next Kelvin	9.418
-WBLK1		ILCE-7M4	wb_jump	2250 K / +52 → next Tint	374.966
-WBLK1		ILCE-7M4	wb_jump	2250 K / +54 → next Kelvin	311.386
-WBLK1		ILCE-7M4	wb_jump	2250 K / +54 → next Tint	675.903
-WBLK1		ILCE-7M4	wb_jump	2250 K / +56 → next Kelvin	350.605
-WBLK1		ILCE-7M4	wb_jump	2250 K / +56 → next Tint	1583.018
-WBLK1		ILCE-7M4	wb_jump	2250 K / +58 → next Kelvin	1495.397
-WBLK1		ILCE-7M4	wb_jump	2250 K / +58 → next Tint	8158.761
-WBLK1		ILCE-7M4	wb_jump	2250 K / +60 → next Kelvin	8658.625
-WBLK1		ILCE-7M4	wb_jump	2300 K / +24 → next Tint	2.401
-WBLK1		ILCE-7M4	wb_jump	2300 K / +26 → next Tint	3.593
-WBLK1		ILCE-7M4	wb_jump	2300 K / +28 → next Tint	5.220
-WBLK1		ILCE-7M4	wb_jump	2300 K / +30 → next Tint	7.548
-WBLK1		ILCE-7M4	wb_jump	2300 K / +32 → next Tint	11.098
-WBLK1		ILCE-7M4	wb_jump	2300 K / +34 → next Kelvin	2.352
-WBLK1		ILCE-7M4	wb_jump	2300 K / +34 → next Tint	17.041
-WBLK1		ILCE-7M4	wb_jump	2300 K / +36 → next Kelvin	6.469
-WBLK1		ILCE-7M4	wb_jump	2300 K / +36 → next Tint	28.629
-WBLK1		ILCE-7M4	wb_jump	2300 K / +38 → next Kelvin	16.016
-WBLK1		ILCE-7M4	wb_jump	2300 K / +38 → next Tint	59.432
-WBLK1		ILCE-7M4	wb_jump	2300 K / +40 → next Kelvin	45.236
-WBLK1		ILCE-7M4	wb_jump	2300 K / +40 → next Tint	479.590
-WBLK1		ILCE-7M4	wb_jump	2300 K / +42 → next Kelvin	469.277
-WBLK1		ILCE-7M4	wb_jump	2300 K / +42 → next Tint	7942.325
-WBLK1		ILCE-7M4	wb_turn	2300 K / +42 → next Tint	2857.708
-WBLK1		ILCE-7M4	wb_jump	2300 K / +44 → next Kelvin	7578.145
-WBLK1		ILCE-7M4	wb_turn	2300 K / +44 → next Kelvin	7151.203
-WBLK1		ILCE-7M4	wb_jump	2300 K / +44 → next Tint	3637.689
-WBLK1		ILCE-7M4	wb_jump	2300 K / +46 → next Kelvin	6580.797
-WBLK1		ILCE-7M4	wb_jump	2300 K / +46 → next Tint	4022.500
-WBLK1		ILCE-7M4	wb_jump	2300 K / +48 → next Kelvin	4589.954
-WBLK1		ILCE-7M4	wb_jump	2300 K / +48 → next Tint	107.822
-WBLK1		ILCE-7M4	wb_jump	2300 K / +50 → next Kelvin	3050.928
-WBLK1		ILCE-7M4	wb_jump	2300 K / +50 → next Tint	144.780
-WBLK1		ILCE-7M4	wb_jump	2300 K / +52 → next Tint	204.059
-WBLK1		ILCE-7M4	wb_jump	2300 K / +54 → next Kelvin	90.053
-WBLK1		ILCE-7M4	wb_jump	2300 K / +54 → next Tint	308.333
-WBLK1		ILCE-7M4	wb_jump	2300 K / +56 → next Tint	519.043
-WBLK1		ILCE-7M4	wb_jump	2300 K / +58 → next Kelvin	226.451
-WBLK1		ILCE-7M4	wb_jump	2300 K / +58 → next Tint	1057.717
-WBLK1		ILCE-7M4	wb_jump	2300 K / +60 → next Kelvin	923.952
-WBLK1		ILCE-7M4	wb_jump	2350 K / +26 → next Tint	2.436
-WBLK1		ILCE-7M4	wb_jump	2350 K / +28 → next Tint	3.538
-WBLK1		ILCE-7M4	wb_jump	2350 K / +30 → next Tint	5.026
-WBLK1		ILCE-7M4	wb_jump	2350 K / +32 → next Tint	7.125
-WBLK1		ILCE-7M4	wb_jump	2350 K / +34 → next Tint	10.263
-WBLK1		ILCE-7M4	wb_jump	2350 K / +36 → next Tint	15.363
-WBLK1		ILCE-7M4	wb_jump	2350 K / +38 → next Kelvin	2.200
-WBLK1		ILCE-7M4	wb_jump	2350 K / +38 → next Tint	24.813
-WBLK1		ILCE-7M4	wb_jump	2350 K / +40 → next Kelvin	8.388
-WBLK1		ILCE-7M4	wb_jump	2350 K / +40 → next Tint	47.214
-WBLK1		ILCE-7M4	wb_jump	2350 K / +42 → next Kelvin	26.931
-WBLK1		ILCE-7M4	wb_jump	2350 K / +42 → next Tint	159.840
-WBLK1		ILCE-7M4	wb_jump	2350 K / +44 → next Kelvin	137.605
-WBLK1		ILCE-7M4	wb_jump	2350 K / +44 → next Tint	10640.607
-WBLK1		ILCE-7M4	wb_turn	2350 K / +44 → next Tint	3648.776
-WBLK1		ILCE-7M4	wb_jump	2350 K / +46 → next Kelvin	10473.265
-WBLK1		ILCE-7M4	wb_turn	2350 K / +46 → next Kelvin	9919.152
-WBLK1		ILCE-7M4	wb_jump	2350 K / +46 → next Tint	6018.148
-WBLK1		ILCE-7M4	wb_jump	2350 K / +48 → next Kelvin	22720.264
-WBLK1		ILCE-7M4	wb_jump	2350 K / +48 → next Tint	1595.315
-WBLK1		ILCE-7M4	wb_jump	2350 K / +50 → next Kelvin	2890.733
-WBLK1		ILCE-7M4	wb_jump	2350 K / +50 → next Tint	3135.194
-WBLK1		ILCE-7M4	wb_jump	2350 K / +52 → next Kelvin	3374.440
-WBLK1		ILCE-7M4	wb_jump	2350 K / +52 → next Tint	130.366
-WBLK1		ILCE-7M4	wb_jump	2350 K / +54 → next Kelvin	12.703
-WBLK1		ILCE-7M4	wb_jump	2350 K / +54 → next Tint	179.839
-WBLK1		ILCE-7M4	wb_jump	2350 K / +56 → next Tint	263.457
-WBLK1		ILCE-7M4	wb_jump	2350 K / +58 → next Tint	422.342
-WBLK1		ILCE-7M4	wb_jump	2350 K / +60 → next Kelvin	210.721
-WBLK1		ILCE-7M4	wb_jump	2400 K / +28 → next Tint	2.355
-WBLK1		ILCE-7M4	wb_jump	2400 K / +30 → next Tint	3.338
-WBLK1		ILCE-7M4	wb_jump	2400 K / +32 → next Tint	4.646
-WBLK1		ILCE-7M4	wb_jump	2400 K / +34 → next Tint	6.455
-WBLK1		ILCE-7M4	wb_jump	2400 K / +36 → next Tint	9.090
-WBLK1		ILCE-7M4	wb_jump	2400 K / +38 → next Tint	13.208
-WBLK1		ILCE-7M4	wb_jump	2400 K / +40 → next Tint	20.373
-WBLK1		ILCE-7M4	wb_jump	2400 K / +42 → next Tint	35.357
-WBLK1		ILCE-7M4	wb_jump	2400 K / +44 → next Tint	83.090
-WBLK1		ILCE-7M4	wb_jump	2400 K / +46 → next Kelvin	26.131
-WBLK1		ILCE-7M4	wb_jump	2400 K / +46 → next Tint	27316.421
-WBLK1		ILCE-7M4	wb_turn	2400 K / +46 → next Tint	9172.565
-WBLK1		ILCE-7M4	wb_jump	2400 K / +48 → next Kelvin	27207.789
-WBLK1		ILCE-7M4	wb_turn	2400 K / +48 → next Kelvin	25688.848
-WBLK1		ILCE-7M4	wb_jump	2400 K / +48 → next Tint	21375.008
-WBLK1		ILCE-7M4	wb_jump	2400 K / +50 → next Kelvin	6054.345
-WBLK1		ILCE-7M4	wb_turn	2400 K / +50 → next Kelvin	5769.143
-WBLK1		ILCE-7M4	wb_jump	2400 K / +50 → next Tint	2468.485
-WBLK1		ILCE-7M4	wb_jump	2400 K / +52 → next Kelvin	4701.505
-WBLK1		ILCE-7M4	wb_jump	2400 K / +52 → next Tint	3629.983
-WBLK1		ILCE-7M4	wb_jump	2400 K / +54 → next Kelvin	4172.648
-WBLK1		ILCE-7M4	wb_jump	2400 K / +54 → next Tint	113.501
-WBLK1		ILCE-7M4	wb_jump	2400 K / +56 → next Kelvin	2577.781
-WBLK1		ILCE-7M4	wb_jump	2400 K / +56 → next Tint	152.662
-WBLK1		ILCE-7M4	wb_jump	2400 K / +58 → next Tint	215.850
-WBLK1		ILCE-7M4	wb_jump	2450 K / +30 → next Tint	2.291
-WBLK1		ILCE-7M4	wb_jump	2450 K / +32 → next Tint	3.179
-WBLK1		ILCE-7M4	wb_jump	2450 K / +34 → next Tint	4.347
-WBLK1		ILCE-7M4	wb_jump	2450 K / +36 → next Tint	5.937
-WBLK1		ILCE-7M4	wb_jump	2450 K / +38 → next Tint	8.202
-WBLK1		ILCE-7M4	wb_jump	2450 K / +40 → next Tint	11.635
-WBLK1		ILCE-7M4	wb_jump	2450 K / +42 → next Tint	17.334
-WBLK1		ILCE-7M4	wb_jump	2450 K / +44 → next Tint	28.279
-WBLK1		ILCE-7M4	wb_jump	2450 K / +46 → next Tint	56.351
-WBLK1		ILCE-7M4	wb_jump	2450 K / +48 → next Tint	291.013
-WBLK1		ILCE-7M4	wb_jump	2450 K / +50 → next Kelvin	199.226
-WBLK1		ILCE-7M4	wb_jump	2450 K / +50 → next Tint	8701.389
-WBLK1		ILCE-7M4	wb_turn	2450 K / +50 → next Tint	3031.157
-WBLK1		ILCE-7M4	wb_jump	2450 K / +52 → next Kelvin	8223.134
-WBLK1		ILCE-7M4	wb_turn	2450 K / +52 → next Kelvin	8008.850
-WBLK1		ILCE-7M4	wb_jump	2450 K / +52 → next Tint	4288.356
-WBLK1		ILCE-7M4	wb_jump	2450 K / +54 → next Kelvin	9613.282
-WBLK1		ILCE-7M4	wb_jump	2450 K / +54 → next Tint	1377.349
-WBLK1		ILCE-7M4	wb_jump	2450 K / +56 → next Kelvin	1793.997
-WBLK1		ILCE-7M4	wb_jump	2450 K / +56 → next Tint	3026.801
-WBLK1		ILCE-7M4	wb_jump	2450 K / +58 → next Kelvin	2999.951
-WBLK1		ILCE-7M4	wb_jump	2450 K / +58 → next Tint	132.652
-WBLK1		ILCE-7M4	wb_jump	2500 K / +32 → next Tint	2.247
-WBLK1		ILCE-7M4	wb_jump	2500 K / +34 → next Tint	3.061
-WBLK1		ILCE-7M4	wb_jump	2500 K / +36 → next Tint	4.121
-WBLK1		ILCE-7M4	wb_jump	2500 K / +38 → next Tint	5.544
-WBLK1		ILCE-7M4	wb_jump	2500 K / +40 → next Tint	7.537
-WBLK1		ILCE-7M4	wb_jump	2500 K / +42 → next Tint	10.488
-WBLK1		ILCE-7M4	wb_jump	2500 K / +44 → next Tint	15.212
-WBLK1		ILCE-7M4	wb_jump	2500 K / +46 → next Tint	23.757
-WBLK1		ILCE-7M4	wb_jump	2500 K / +48 → next Tint	43.026
-WBLK1		ILCE-7M4	wb_jump	2500 K / +50 → next Tint	121.372
-WBLK1		ILCE-7M4	wb_jump	2500 K / +52 → next Tint	14012.381
-WBLK1		ILCE-7M4	wb_turn	2500 K / +52 → next Tint	4736.365
-WBLK1		ILCE-7M4	wb_jump	2500 K / +54 → next Kelvin	13768.814
-WBLK1		ILCE-7M4	wb_turn	2500 K / +54 → next Kelvin	13123.188
-WBLK1		ILCE-7M4	wb_jump	2500 K / +54 → next Tint	8867.047
-WBLK1		ILCE-7M4	wb_jump	2500 K / +56 → next Kelvin	569266.215
-WBLK1		ILCE-7M4	wb_jump	2500 K / +56 → next Tint	1899.312
-WBLK1		ILCE-7M4	wb_jump	2500 K / +58 → next Kelvin	3891.668
-WBLK1		ILCE-7M4	wb_jump	2500 K / +58 → next Tint	3378.954
-WBLK1		ILCE-7M4	wb_jump	2500 K / +60 → next Kelvin	3816.526
-WBLK1		ILCE-7M4	wb_jump	2550 K / +34 → next Tint	2.115
-WBLK1		ILCE-7M4	wb_jump	2550 K / +36 → next Tint	2.836
-WBLK1		ILCE-7M4	wb_jump	2550 K / +38 → next Tint	3.761
-WBLK1		ILCE-7M4	wb_jump	2550 K / +40 → next Tint	4.982
-WBLK1		ILCE-7M4	wb_jump	2550 K / +42 → next Tint	6.654
-WBLK1		ILCE-7M4	wb_jump	2550 K / +44 → next Tint	9.055
-WBLK1		ILCE-7M4	wb_jump	2550 K / +46 → next Tint	12.735
-WBLK1		ILCE-7M4	wb_jump	2550 K / +48 → next Tint	18.945
-WBLK1		ILCE-7M4	wb_jump	2550 K / +50 → next Tint	31.230
-WBLK1		ILCE-7M4	wb_jump	2550 K / +52 → next Tint	65.009
-WBLK1		ILCE-7M4	wb_jump	2550 K / +54 → next Tint	574830.550
-WBLK1		ILCE-7M4	wb_turn	2550 K / +54 → next Tint	191807.937
-WBLK1		ILCE-7M4	wb_jump	2550 K / +56 → next Kelvin	574299.123
-WBLK1		ILCE-7M4	wb_turn	2550 K / +56 → next Kelvin	541548.946
-WBLK1		ILCE-7M4	wb_jump	2550 K / +56 → next Tint	567353.493
-WBLK1		ILCE-7M4	wb_jump	2550 K / +58 → next Kelvin	7143.817
-WBLK1		ILCE-7M4	wb_turn	2550 K / +58 → next Kelvin	7106.906
-WBLK1		ILCE-7M4	wb_jump	2550 K / +58 → next Tint	3513.809
-WBLK1		ILCE-7M4	wb_jump	2550 K / +60 → next Kelvin	9434.346
-WBLK1		ILCE-7M4	wb_jump	2600 K / +36 → next Tint	2.012
-WBLK1		ILCE-7M4	wb_jump	2600 K / +38 → next Tint	2.659
-WBLK1		ILCE-7M4	wb_jump	2600 K / +40 → next Tint	3.481
-WBLK1		ILCE-7M4	wb_jump	2600 K / +42 → next Tint	4.550
-WBLK1		ILCE-7M4	wb_jump	2600 K / +44 → next Tint	5.986
-WBLK1		ILCE-7M4	wb_jump	2600 K / +46 → next Tint	8.000
-WBLK1		ILCE-7M4	wb_jump	2600 K / +48 → next Tint	10.986
-WBLK1		ILCE-7M4	wb_jump	2600 K / +50 → next Tint	15.776
-WBLK1		ILCE-7M4	wb_jump	2600 K / +52 → next Tint	24.470
-WBLK1		ILCE-7M4	wb_jump	2600 K / +54 → next Tint	44.216
-WBLK1		ILCE-7M4	wb_jump	2600 K / +56 → next Tint	126.587
-WBLK1		ILCE-7M4	wb_jump	2600 K / +58 → next Tint	13833.148
-WBLK1		ILCE-7M4	wb_turn	2600 K / +58 → next Tint	4664.470
-WBLK1		ILCE-7M4	wb_jump	2600 K / +60 → next Kelvin	13407.356
-WBLK1		ILCE-7M4	wb_turn	2600 K / +60 → next Kelvin	12961.757
-WBLK1		ILCE-7M4	wb_jump	2650 K / +40 → next Tint	2.520
-WBLK1		ILCE-7M4	wb_jump	2650 K / +42 → next Tint	3.260
-WBLK1		ILCE-7M4	wb_jump	2650 K / +44 → next Tint	4.211
-WBLK1		ILCE-7M4	wb_jump	2650 K / +46 → next Tint	5.471
-WBLK1		ILCE-7M4	wb_jump	2650 K / +48 → next Tint	7.202
-WBLK1		ILCE-7M4	wb_jump	2650 K / +50 → next Tint	9.701
-WBLK1		ILCE-7M4	wb_jump	2650 K / +52 → next Tint	13.561
-WBLK1		ILCE-7M4	wb_jump	2650 K / +54 → next Tint	20.151
-WBLK1		ILCE-7M4	wb_jump	2650 K / +56 → next Tint	33.466
-WBLK1		ILCE-7M4	wb_jump	2650 K / +58 → next Tint	72.063
-WBLK1		ILCE-7M4	wb_jump	2700 K / +42 → next Tint	2.342
-WBLK1		ILCE-7M4	wb_jump	2700 K / +44 → next Tint	2.996
-WBLK1		ILCE-7M4	wb_jump	2700 K / +46 → next Tint	3.826
-WBLK1		ILCE-7M4	wb_jump	2700 K / +48 → next Tint	4.906
-WBLK1		ILCE-7M4	wb_jump	2700 K / +50 → next Tint	6.360
-WBLK1		ILCE-7M4	wb_jump	2700 K / +52 → next Tint	8.401
-WBLK1		ILCE-7M4	wb_jump	2700 K / +54 → next Tint	11.432
-WBLK1		ILCE-7M4	wb_jump	2700 K / +56 → next Tint	16.309
-WBLK1		ILCE-7M4	wb_jump	2700 K / +58 → next Tint	25.201
-WBLK1		ILCE-7M4	wb_jump	2750 K / +44 → next Tint	2.168
-WBLK1		ILCE-7M4	wb_jump	2750 K / +46 → next Tint	2.746
-WBLK1		ILCE-7M4	wb_jump	2750 K / +48 → next Tint	3.469
-WBLK1		ILCE-7M4	wb_jump	2750 K / +50 → next Tint	4.397
-WBLK1		ILCE-7M4	wb_jump	2750 K / +52 → next Tint	5.621
-WBLK1		ILCE-7M4	wb_jump	2750 K / +54 → next Tint	7.295
-WBLK1		ILCE-7M4	wb_jump	2750 K / +56 → next Tint	9.697
-WBLK1		ILCE-7M4	wb_jump	2750 K / +58 → next Tint	13.375
-WBLK1		ILCE-7M4	wb_jump	2800 K / +46 → next Tint	2.027
-WBLK1		ILCE-7M4	wb_jump	2800 K / +48 → next Tint	2.544
-WBLK1		ILCE-7M4	wb_jump	2800 K / +50 → next Tint	3.184
-WBLK1		ILCE-7M4	wb_jump	2800 K / +52 → next Tint	3.994
-WBLK1		ILCE-7M4	wb_jump	2800 K / +54 → next Tint	5.046
-WBLK1		ILCE-7M4	wb_jump	2800 K / +56 → next Tint	6.455
-WBLK1		ILCE-7M4	wb_jump	2800 K / +58 → next Tint	8.422
-WBLK1		ILCE-7M4	wb_jump	2850 K / +50 → next Tint	2.378
-WBLK1		ILCE-7M4	wb_jump	2850 K / +52 → next Tint	2.952
-WBLK1		ILCE-7M4	wb_jump	2850 K / +54 → next Tint	3.669
-WBLK1		ILCE-7M4	wb_jump	2850 K / +56 → next Tint	4.587
-WBLK1		ILCE-7M4	wb_jump	2850 K / +58 → next Tint	5.797
-WBLK1		ILCE-7M4	wb_jump	2900 K / +52 → next Tint	2.179
-WBLK1		ILCE-7M4	wb_jump	2900 K / +54 → next Tint	2.682
-WBLK1		ILCE-7M4	wb_jump	2900 K / +56 → next Tint	3.303
-WBLK1		ILCE-7M4	wb_jump	2900 K / +58 → next Tint	4.085
-WBLK1		ILCE-7M4	wb_jump	2950 K / +54 → next Tint	2.006
-WBLK1		ILCE-7M4	wb_jump	2950 K / +56 → next Tint	2.449
-WBLK1		ILCE-7M4	wb_jump	2950 K / +58 → next Tint	2.991
-WBLK1		ILCE-7M4	wb_jump	3000 K / +58 → next Tint	2.258
-WBLK1		NIKON Z 6	wb_jump	2000 K / +12 → next Kelvin	2.019
-WBLK1		NIKON Z 6	wb_jump	2000 K / +12 → next Tint	2.711
-WBLK1		NIKON Z 6	wb_jump	2000 K / +14 → next Kelvin	3.202
-WBLK1		NIKON Z 6	wb_jump	2000 K / +14 → next Tint	4.591
-WBLK1		NIKON Z 6	wb_jump	2000 K / +16 → next Kelvin	4.942
-WBLK1		NIKON Z 6	wb_jump	2000 K / +16 → next Tint	7.343
-WBLK1		NIKON Z 6	wb_jump	2000 K / +18 → next Kelvin	7.620
-WBLK1		NIKON Z 6	wb_jump	2000 K / +18 → next Tint	11.681
-WBLK1		NIKON Z 6	wb_jump	2000 K / +20 → next Kelvin	12.020
-WBLK1		NIKON Z 6	wb_jump	2000 K / +20 → next Tint	19.327
-WBLK1		NIKON Z 6	wb_jump	2000 K / +22 → next Kelvin	20.019
-WBLK1		NIKON Z 6	wb_jump	2000 K / +22 → next Tint	35.723
-WBLK1		NIKON Z 6	wb_jump	2000 K / +24 → next Kelvin	37.451
-WBLK1		NIKON Z 6	wb_jump	2000 K / +24 → next Tint	92.244
-WBLK1		NIKON Z 6	wb_jump	2000 K / +26 → next Kelvin	97.355
-WBLK1		NIKON Z 6	wb_jump	2000 K / +26 → next Tint	17761.245
-WBLK1		NIKON Z 6	wb_turn	2000 K / +26 → next Tint	6055.631
-WBLK1		NIKON Z 6	wb_jump	2000 K / +28 → next Kelvin	17731.396
-WBLK1		NIKON Z 6	wb_turn	2000 K / +28 → next Kelvin	16675.131
-WBLK1		NIKON Z 6	wb_jump	2000 K / +28 → next Tint	12643.790
-WBLK1		NIKON Z 6	wb_jump	2000 K / +30 → next Kelvin	31994.796
-WBLK1		NIKON Z 6	wb_jump	2000 K / +30 → next Tint	5066.692
-WBLK1		NIKON Z 6	wb_jump	2000 K / +32 → next Kelvin	5888.233
-WBLK1		NIKON Z 6	wb_jump	2000 K / +32 → next Tint	112.410
-WBLK1		NIKON Z 6	wb_jump	2000 K / +34 → next Kelvin	3424.135
-WBLK1		NIKON Z 6	wb_jump	2000 K / +34 → next Tint	135.338
-WBLK1		NIKON Z 6	wb_jump	2000 K / +36 → next Kelvin	161.087
-WBLK1		NIKON Z 6	wb_jump	2000 K / +36 → next Tint	144.271
-WBLK1		NIKON Z 6	wb_jump	2000 K / +38 → next Kelvin	172.047
-WBLK1		NIKON Z 6	wb_jump	2000 K / +38 → next Tint	208.392
-WBLK1		NIKON Z 6	wb_jump	2000 K / +40 → next Kelvin	235.631
-WBLK1		NIKON Z 6	wb_jump	2000 K / +40 → next Tint	331.838
-WBLK1		NIKON Z 6	wb_jump	2000 K / +42 → next Kelvin	379.628
-WBLK1		NIKON Z 6	wb_jump	2000 K / +42 → next Tint	608.237
-WBLK1		NIKON Z 6	wb_jump	2000 K / +44 → next Kelvin	699.740
-WBLK1		NIKON Z 6	wb_jump	2000 K / +44 → next Tint	1472.079
-WBLK1		NIKON Z 6	wb_jump	2000 K / +46 → next Kelvin	1676.546
-WBLK1		NIKON Z 6	wb_jump	2000 K / +46 → next Tint	8760.708
-WBLK1		NIKON Z 6	wb_jump	2000 K / +48 → next Kelvin	9389.980
-WBLK1		NIKON Z 6	wb_fallback	2000 K / +50	1.000
-WBLK1		NIKON Z 6	wb_fallback	2000 K / +52	1.000
-WBLK1		NIKON Z 6	wb_fallback	2000 K / +54	1.000
-WBLK1		NIKON Z 6	wb_fallback	2000 K / +56	1.000
-WBLK1		NIKON Z 6	wb_fallback	2000 K / +58	1.000
-WBLK1		NIKON Z 6	wb_fallback	2000 K / +60	1.000
-WBLK1		NIKON Z 6	wb_jump	2050 K / +14 → next Tint	2.927
-WBLK1		NIKON Z 6	wb_jump	2050 K / +16 → next Kelvin	2.230
-WBLK1		NIKON Z 6	wb_jump	2050 K / +16 → next Tint	4.688
-WBLK1		NIKON Z 6	wb_jump	2050 K / +18 → next Kelvin	3.711
-WBLK1		NIKON Z 6	wb_jump	2050 K / +18 → next Tint	7.239
-WBLK1		NIKON Z 6	wb_jump	2050 K / +20 → next Kelvin	5.997
-WBLK1		NIKON Z 6	wb_jump	2050 K / +20 → next Tint	11.195
-WBLK1		NIKON Z 6	wb_jump	2050 K / +22 → next Kelvin	9.733
-WBLK1		NIKON Z 6	wb_jump	2050 K / +22 → next Tint	17.994
-WBLK1		NIKON Z 6	wb_jump	2050 K / +24 → next Kelvin	16.398
-WBLK1		NIKON Z 6	wb_jump	2050 K / +24 → next Tint	31.894
-WBLK1		NIKON Z 6	wb_jump	2050 K / +26 → next Kelvin	30.555
-WBLK1		NIKON Z 6	wb_jump	2050 K / +26 → next Tint	73.589
-WBLK1		NIKON Z 6	wb_jump	2050 K / +28 → next Kelvin	73.818
-WBLK1		NIKON Z 6	wb_jump	2050 K / +28 → next Tint	37092.636
-WBLK1		NIKON Z 6	wb_turn	2050 K / +28 → next Tint	12486.764
-WBLK1		NIKON Z 6	wb_jump	2050 K / +30 → next Kelvin	37072.222
-WBLK1		NIKON Z 6	wb_turn	2050 K / +30 → next Kelvin	34904.075
-WBLK1		NIKON Z 6	wb_jump	2050 K / +30 → next Tint	31171.184
-WBLK1		NIKON Z 6	wb_jump	2050 K / +32 → next Kelvin	191024.340
-WBLK1		NIKON Z 6	wb_jump	2050 K / +32 → next Tint	2547.302
-WBLK1		NIKON Z 6	wb_jump	2050 K / +34 → next Kelvin	3375.664
-WBLK1		NIKON Z 6	wb_jump	2050 K / +34 → next Tint	3403.993
-WBLK1		NIKON Z 6	wb_jump	2050 K / +36 → next Kelvin	3656.320
-WBLK1		NIKON Z 6	wb_jump	2050 K / +36 → next Tint	130.004
-WBLK1		NIKON Z 6	wb_jump	2050 K / +38 → next Kelvin	142.706
-WBLK1		NIKON Z 6	wb_jump	2050 K / +38 → next Tint	140.326
-WBLK1		NIKON Z 6	wb_jump	2050 K / +40 → next Kelvin	154.338
-WBLK1		NIKON Z 6	wb_jump	2050 K / +40 → next Tint	179.589
-WBLK1		NIKON Z 6	wb_jump	2050 K / +42 → next Kelvin	183.367
-WBLK1		NIKON Z 6	wb_jump	2050 K / +42 → next Tint	274.318
-WBLK1		NIKON Z 6	wb_jump	2050 K / +44 → next Kelvin	284.018
-WBLK1		NIKON Z 6	wb_jump	2050 K / +44 → next Tint	468.888
-WBLK1		NIKON Z 6	wb_jump	2050 K / +46 → next Kelvin	489.736
-WBLK1		NIKON Z 6	wb_jump	2050 K / +46 → next Tint	981.369
-WBLK1		NIKON Z 6	wb_jump	2050 K / +48 → next Kelvin	1019.769
-WBLK1		NIKON Z 6	wb_jump	2050 K / +48 → next Tint	3351.960
-WBLK1		NIKON Z 6	wb_jump	2050 K / +50 → next Kelvin	3658.232
-WBLK1		NIKON Z 6	wb_fallback	2050 K / +52	1.000
-WBLK1		NIKON Z 6	wb_fallback	2050 K / +54	1.000
-WBLK1		NIKON Z 6	wb_fallback	2050 K / +56	1.000
-WBLK1		NIKON Z 6	wb_fallback	2050 K / +58	1.000
-WBLK1		NIKON Z 6	wb_fallback	2050 K / +60	1.000
-WBLK1		NIKON Z 6	wb_jump	2100 K / +16 → next Tint	2.780
-WBLK1		NIKON Z 6	wb_jump	2100 K / +18 → next Kelvin	2.407
-WBLK1		NIKON Z 6	wb_jump	2100 K / +18 → next Tint	4.461
-WBLK1		NIKON Z 6	wb_jump	2100 K / +20 → next Kelvin	3.884
-WBLK1		NIKON Z 6	wb_jump	2100 K / +20 → next Tint	6.876
-WBLK1		NIKON Z 6	wb_jump	2100 K / +22 → next Kelvin	6.136
-WBLK1		NIKON Z 6	wb_jump	2100 K / +22 → next Tint	10.580
-WBLK1		NIKON Z 6	wb_jump	2100 K / +24 → next Kelvin	9.731
-WBLK1		NIKON Z 6	wb_jump	2100 K / +24 → next Tint	16.836
-WBLK1		NIKON Z 6	wb_jump	2100 K / +26 → next Kelvin	16.128
-WBLK1		NIKON Z 6	wb_jump	2100 K / +26 → next Tint	29.231
-WBLK1		NIKON Z 6	wb_jump	2100 K / +28 → next Kelvin	29.301
-WBLK1		NIKON Z 6	wb_jump	2100 K / +28 → next Tint	63.505
-WBLK1		NIKON Z 6	wb_jump	2100 K / +30 → next Kelvin	66.272
-WBLK1		NIKON Z 6	wb_jump	2100 K / +30 → next Tint	196939.460
-WBLK1		NIKON Z 6	wb_turn	2100 K / +30 → next Tint	65802.348
-WBLK1		NIKON Z 6	wb_jump	2100 K / +32 → next Kelvin	196910.652
-WBLK1		NIKON Z 6	wb_turn	2100 K / +32 → next Kelvin	185505.097
-WBLK1		NIKON Z 6	wb_jump	2100 K / +32 → next Tint	190193.453
-WBLK1		NIKON Z 6	wb_jump	2100 K / +34 → next Kelvin	6907.562
-WBLK1		NIKON Z 6	wb_turn	2100 K / +34 → next Kelvin	6466.937
-WBLK1		NIKON Z 6	wb_jump	2100 K / +34 → next Tint	3120.385
-WBLK1		NIKON Z 6	wb_jump	2100 K / +36 → next Kelvin	5287.576
-WBLK1		NIKON Z 6	wb_jump	2100 K / +36 → next Tint	3646.163
-WBLK1		NIKON Z 6	wb_jump	2100 K / +38 → next Kelvin	4166.133
-WBLK1		NIKON Z 6	wb_jump	2100 K / +38 → next Tint	123.037
-WBLK1		NIKON Z 6	wb_jump	2100 K / +40 → next Kelvin	140.248
-WBLK1		NIKON Z 6	wb_jump	2100 K / +40 → next Tint	143.863
-WBLK1		NIKON Z 6	wb_jump	2100 K / +42 → next Kelvin	162.575
-WBLK1		NIKON Z 6	wb_jump	2100 K / +42 → next Tint	159.409
-WBLK1		NIKON Z 6	wb_jump	2100 K / +44 → next Kelvin	168.923
-WBLK1		NIKON Z 6	wb_jump	2100 K / +44 → next Tint	236.339
-WBLK1		NIKON Z 6	wb_jump	2100 K / +46 → next Kelvin	230.581
-WBLK1		NIKON Z 6	wb_jump	2100 K / +46 → next Tint	385.036
-WBLK1		NIKON Z 6	wb_jump	2100 K / +48 → next Kelvin	352.248
-WBLK1		NIKON Z 6	wb_jump	2100 K / +48 → next Tint	736.040
-WBLK1		NIKON Z 6	wb_jump	2100 K / +50 → next Kelvin	805.665
-WBLK1		NIKON Z 6	wb_jump	2100 K / +50 → next Tint	1967.571
-WBLK1		NIKON Z 6	wb_jump	2100 K / +52 → next Kelvin	2056.626
-WBLK1		NIKON Z 6	wb_jump	2100 K / +52 → next Tint	22848.432
-WBLK1		NIKON Z 6	wb_jump	2100 K / +54 → next Kelvin	23669.517
-WBLK1		NIKON Z 6	wb_fallback	2100 K / +56	1.000
-WBLK1		NIKON Z 6	wb_fallback	2100 K / +58	1.000
-WBLK1		NIKON Z 6	wb_fallback	2100 K / +60	1.000
-WBLK1		NIKON Z 6	wb_jump	2150 K / +18 → next Tint	2.532
-WBLK1		NIKON Z 6	wb_jump	2150 K / +20 → next Tint	4.079
-WBLK1		NIKON Z 6	wb_jump	2150 K / +22 → next Kelvin	2.557
-WBLK1		NIKON Z 6	wb_jump	2150 K / +22 → next Tint	6.273
-WBLK1		NIKON Z 6	wb_jump	2150 K / +24 → next Kelvin	4.330
-WBLK1		NIKON Z 6	wb_jump	2150 K / +24 → next Tint	9.574
-WBLK1		NIKON Z 6	wb_jump	2150 K / +26 → next Kelvin	7.229
-WBLK1		NIKON Z 6	wb_jump	2150 K / +26 → next Tint	14.994
-WBLK1		NIKON Z 6	wb_jump	2150 K / +28 → next Kelvin	12.354
-WBLK1		NIKON Z 6	wb_jump	2150 K / +28 → next Tint	25.210
-WBLK1		NIKON Z 6	wb_jump	2150 K / +30 → next Kelvin	22.626
-WBLK1		NIKON Z 6	wb_jump	2150 K / +30 → next Tint	50.359
-WBLK1		NIKON Z 6	wb_jump	2150 K / +32 → next Kelvin	48.973
-WBLK1		NIKON Z 6	wb_jump	2150 K / +32 → next Tint	206.841
-WBLK1		NIKON Z 6	wb_jump	2150 K / +34 → next Kelvin	211.484
-WBLK1		NIKON Z 6	wb_jump	2150 K / +34 → next Tint	9097.937
-WBLK1		NIKON Z 6	wb_turn	2150 K / +34 → next Tint	3183.946
-WBLK1		NIKON Z 6	wb_jump	2150 K / +36 → next Kelvin	8994.953
-WBLK1		NIKON Z 6	wb_turn	2150 K / +36 → next Kelvin	8451.869
-WBLK1		NIKON Z 6	wb_jump	2150 K / +36 → next Tint	4763.891
-WBLK1		NIKON Z 6	wb_jump	2150 K / +38 → next Kelvin	8388.024
-WBLK1		NIKON Z 6	wb_jump	2150 K / +38 → next Tint	4152.704
-WBLK1		NIKON Z 6	wb_jump	2150 K / +40 → next Kelvin	4739.572
-WBLK1		NIKON Z 6	wb_jump	2150 K / +40 → next Tint	112.997
-WBLK1		NIKON Z 6	wb_jump	2150 K / +42 → next Kelvin	115.186
-WBLK1		NIKON Z 6	wb_jump	2150 K / +42 → next Tint	139.620
-WBLK1		NIKON Z 6	wb_jump	2150 K / +44 → next Kelvin	136.324
-WBLK1		NIKON Z 6	wb_jump	2150 K / +44 → next Tint	148.503
-WBLK1		NIKON Z 6	wb_jump	2150 K / +46 → next Kelvin	127.847
-WBLK1		NIKON Z 6	wb_jump	2150 K / +46 → next Tint	197.110
-WBLK1		NIKON Z 6	wb_jump	2150 K / +48 → next Kelvin	109.544
-WBLK1		NIKON Z 6	wb_jump	2150 K / +48 → next Tint	305.221
-WBLK1		NIKON Z 6	wb_jump	2150 K / +50 → next Kelvin	268.128
-WBLK1		NIKON Z 6	wb_jump	2150 K / +50 → next Tint	533.972
-WBLK1		NIKON Z 6	wb_jump	2150 K / +52 → next Kelvin	367.261
-WBLK1		NIKON Z 6	wb_jump	2150 K / +52 → next Tint	1171.543
-WBLK1		NIKON Z 6	wb_jump	2150 K / +54 → next Kelvin	1060.432
-WBLK1		NIKON Z 6	wb_jump	2150 K / +54 → next Tint	4662.338
-WBLK1		NIKON Z 6	wb_jump	2150 K / +56 → next Kelvin	4829.001
-WBLK1		NIKON Z 6	wb_fallback	2150 K / +58	1.000
-WBLK1		NIKON Z 6	wb_fallback	2150 K / +60	1.000
-WBLK1		NIKON Z 6	wb_jump	2200 K / +20 → next Tint	2.331
-WBLK1		NIKON Z 6	wb_jump	2200 K / +22 → next Tint	3.772
-WBLK1		NIKON Z 6	wb_jump	2200 K / +24 → next Tint	5.792
-WBLK1		NIKON Z 6	wb_jump	2200 K / +26 → next Kelvin	3.312
-WBLK1		NIKON Z 6	wb_jump	2200 K / +26 → next Tint	8.787
-WBLK1		NIKON Z 6	wb_jump	2200 K / +28 → next Kelvin	5.781
-WBLK1		NIKON Z 6	wb_jump	2200 K / +28 → next Tint	13.593
-WBLK1		NIKON Z 6	wb_jump	2200 K / +30 → next Kelvin	10.127
-WBLK1		NIKON Z 6	wb_jump	2200 K / +30 → next Tint	22.315
-WBLK1		NIKON Z 6	wb_jump	2200 K / +32 → next Kelvin	18.671
-WBLK1		NIKON Z 6	wb_jump	2200 K / +32 → next Tint	42.128
-WBLK1		NIKON Z 6	wb_jump	2200 K / +34 → next Kelvin	39.275
-WBLK1		NIKON Z 6	wb_jump	2200 K / +34 → next Tint	125.314
-WBLK1		NIKON Z 6	wb_jump	2200 K / +36 → next Kelvin	127.138
-WBLK1		NIKON Z 6	wb_jump	2200 K / +36 → next Tint	12649.555
-WBLK1		NIKON Z 6	wb_turn	2200 K / +36 → next Tint	4330.226
-WBLK1		NIKON Z 6	wb_jump	2200 K / +38 → next Kelvin	12578.945
-WBLK1		NIKON Z 6	wb_turn	2200 K / +38 → next Kelvin	11842.777
-WBLK1		NIKON Z 6	wb_jump	2200 K / +38 → next Tint	7795.114
-WBLK1		NIKON Z 6	wb_jump	2200 K / +40 → next Kelvin	20889.385
-WBLK1		NIKON Z 6	wb_jump	2200 K / +40 → next Tint	4737.053
-WBLK1		NIKON Z 6	wb_jump	2200 K / +42 → next Kelvin	5741.399
-WBLK1		NIKON Z 6	wb_jump	2200 K / +42 → next Tint	104.378
-WBLK1		NIKON Z 6	wb_jump	2200 K / +44 → next Kelvin	3398.676
-WBLK1		NIKON Z 6	wb_jump	2200 K / +44 → next Tint	130.107
-WBLK1		NIKON Z 6	wb_jump	2200 K / +46 → next Kelvin	102.956
-WBLK1		NIKON Z 6	wb_jump	2200 K / +46 → next Tint	151.214
-WBLK1		NIKON Z 6	wb_jump	2200 K / +48 → next Kelvin	69.297
-WBLK1		NIKON Z 6	wb_jump	2200 K / +48 → next Tint	169.219
-WBLK1		NIKON Z 6	wb_jump	2200 K / +50 → next Kelvin	115.027
-WBLK1		NIKON Z 6	wb_jump	2200 K / +50 → next Tint	252.195
-WBLK1		NIKON Z 6	wb_jump	2200 K / +52 → next Kelvin	29.117
-WBLK1		NIKON Z 6	wb_jump	2200 K / +52 → next Tint	414.482
-WBLK1		NIKON Z 6	wb_jump	2200 K / +54 → next Kelvin	172.067
-WBLK1		NIKON Z 6	wb_jump	2200 K / +54 → next Tint	805.551
-WBLK1		NIKON Z 6	wb_jump	2200 K / +56 → next Kelvin	566.425
-WBLK1		NIKON Z 6	wb_jump	2200 K / +56 → next Tint	2244.839
-WBLK1		NIKON Z 6	wb_jump	2200 K / +58 → next Kelvin	2299.268
-WBLK1		NIKON Z 6	wb_jump	2200 K / +58 → next Tint	42405.917
-WBLK1		NIKON Z 6	wb_jump	2200 K / +60 → next Kelvin	43342.809
-WBLK1		NIKON Z 6	wb_jump	2250 K / +22 → next Tint	2.423
-WBLK1		NIKON Z 6	wb_jump	2250 K / +24 → next Tint	3.745
-WBLK1		NIKON Z 6	wb_jump	2250 K / +26 → next Tint	5.575
-WBLK1		NIKON Z 6	wb_jump	2250 K / +28 → next Tint	8.240
-WBLK1		NIKON Z 6	wb_jump	2250 K / +30 → next Kelvin	3.639
-WBLK1		NIKON Z 6	wb_jump	2250 K / +30 → next Tint	12.408
-WBLK1		NIKON Z 6	wb_jump	2250 K / +32 → next Kelvin	6.978
-WBLK1		NIKON Z 6	wb_jump	2250 K / +32 → next Tint	19.667
-WBLK1		NIKON Z 6	wb_jump	2250 K / +34 → next Kelvin	13.497
-WBLK1		NIKON Z 6	wb_jump	2250 K / +34 → next Tint	34.880
-WBLK1		NIKON Z 6	wb_jump	2250 K / +36 → next Kelvin	28.516
-WBLK1		NIKON Z 6	wb_jump	2250 K / +36 → next Tint	83.698
-WBLK1		NIKON Z 6	wb_jump	2250 K / +38 → next Kelvin	79.584
-WBLK1		NIKON Z 6	wb_jump	2250 K / +38 → next Tint	25714.012
-WBLK1		NIKON Z 6	wb_turn	2250 K / +38 → next Tint	8662.080
-WBLK1		NIKON Z 6	wb_jump	2250 K / +40 → next Kelvin	25655.221
-WBLK1		NIKON Z 6	wb_turn	2250 K / +40 → next Kelvin	24175.984
-WBLK1		NIKON Z 6	wb_jump	2250 K / +40 → next Tint	19876.116
-WBLK1		NIKON Z 6	wb_jump	2250 K / +42 → next Kelvin	6220.532
-WBLK1		NIKON Z 6	wb_turn	2250 K / +42 → next Kelvin	5813.901
-WBLK1		NIKON Z 6	wb_jump	2250 K / +42 → next Tint	2405.763
-WBLK1		NIKON Z 6	wb_jump	2250 K / +44 → next Kelvin	4257.725
-WBLK1		NIKON Z 6	wb_jump	2250 K / +44 → next Tint	3410.483
-WBLK1		NIKON Z 6	wb_jump	2250 K / +46 → next Kelvin	3907.000
-WBLK1		NIKON Z 6	wb_jump	2250 K / +46 → next Tint	119.030
-WBLK1		NIKON Z 6	wb_jump	2250 K / +48 → next Kelvin	24.799
-WBLK1		NIKON Z 6	wb_jump	2250 K / +48 → next Tint	147.276
-WBLK1		NIKON Z 6	wb_jump	2250 K / +50 → next Kelvin	87.105
-WBLK1		NIKON Z 6	wb_jump	2250 K / +50 → next Tint	156.431
-WBLK1		NIKON Z 6	wb_jump	2250 K / +52 → next Tint	207.985
-WBLK1		NIKON Z 6	wb_jump	2250 K / +54 → next Tint	323.342
-WBLK1		NIKON Z 6	wb_jump	2250 K / +56 → next Tint	570.040
-WBLK1		NIKON Z 6	wb_jump	2250 K / +58 → next Kelvin	347.383
-WBLK1		NIKON Z 6	wb_jump	2250 K / +58 → next Tint	1272.097
-WBLK1		NIKON Z 6	wb_jump	2250 K / +60 → next Kelvin	1110.778
-WBLK1		NIKON Z 6	wb_jump	2300 K / +24 → next Tint	2.451
-WBLK1		NIKON Z 6	wb_jump	2300 K / +26 → next Tint	3.656
-WBLK1		NIKON Z 6	wb_jump	2300 K / +28 → next Tint	5.299
-WBLK1		NIKON Z 6	wb_jump	2300 K / +30 → next Tint	7.651
-WBLK1		NIKON Z 6	wb_jump	2300 K / +32 → next Tint	11.236
-WBLK1		NIKON Z 6	wb_jump	2300 K / +34 → next Kelvin	2.363
-WBLK1		NIKON Z 6	wb_jump	2300 K / +34 → next Tint	17.237
-WBLK1		NIKON Z 6	wb_jump	2300 K / +36 → next Kelvin	6.510
-WBLK1		NIKON Z 6	wb_jump	2300 K / +36 → next Tint	28.936
-WBLK1		NIKON Z 6	wb_jump	2300 K / +38 → next Kelvin	16.135
-WBLK1		NIKON Z 6	wb_jump	2300 K / +38 → next Tint	60.024
-WBLK1		NIKON Z 6	wb_jump	2300 K / +40 → next Kelvin	45.605
-WBLK1		NIKON Z 6	wb_jump	2300 K / +40 → next Tint	483.908
-WBLK1		NIKON Z 6	wb_jump	2300 K / +42 → next Kelvin	473.369
-WBLK1		NIKON Z 6	wb_jump	2300 K / +42 → next Tint	8150.948
-WBLK1		NIKON Z 6	wb_turn	2300 K / +42 → next Tint	2929.282
-WBLK1		NIKON Z 6	wb_jump	2300 K / +44 → next Kelvin	7783.735
-WBLK1		NIKON Z 6	wb_turn	2300 K / +44 → next Kelvin	7345.046
-WBLK1		NIKON Z 6	wb_jump	2300 K / +44 → next Tint	3734.946
-WBLK1		NIKON Z 6	wb_jump	2300 K / +46 → next Kelvin	6774.974
-WBLK1		NIKON Z 6	wb_jump	2300 K / +46 → next Tint	3946.640
-WBLK1		NIKON Z 6	wb_jump	2300 K / +48 → next Kelvin	4467.541
-WBLK1		NIKON Z 6	wb_jump	2300 K / +48 → next Tint	107.957
-WBLK1		NIKON Z 6	wb_jump	2300 K / +50 → next Kelvin	2928.778
-WBLK1		NIKON Z 6	wb_jump	2300 K / +50 → next Tint	134.640
-WBLK1		NIKON Z 6	wb_jump	2300 K / +52 → next Tint	160.016
-WBLK1		NIKON Z 6	wb_jump	2300 K / +54 → next Tint	173.052
-WBLK1		NIKON Z 6	wb_jump	2300 K / +56 → next Tint	256.237
-WBLK1		NIKON Z 6	wb_jump	2300 K / +58 → next Tint	418.550
-WBLK1		NIKON Z 6	wb_jump	2300 K / +60 → next Kelvin	53.339
-WBLK1		NIKON Z 6	wb_jump	2350 K / +26 → next Tint	2.488
-WBLK1		NIKON Z 6	wb_jump	2350 K / +28 → next Tint	3.602
-WBLK1		NIKON Z 6	wb_jump	2350 K / +30 → next Tint	5.107
-WBLK1		NIKON Z 6	wb_jump	2350 K / +32 → next Tint	7.228
-WBLK1		NIKON Z 6	wb_jump	2350 K / +34 → next Tint	10.400
-WBLK1		NIKON Z 6	wb_jump	2350 K / +36 → next Tint	15.552
-WBLK1		NIKON Z 6	wb_jump	2350 K / +38 → next Kelvin	2.218
-WBLK1		NIKON Z 6	wb_jump	2350 K / +38 → next Tint	25.098
-WBLK1		NIKON Z 6	wb_jump	2350 K / +40 → next Kelvin	8.459
-WBLK1		NIKON Z 6	wb_jump	2350 K / +40 → next Tint	47.721
-WBLK1		NIKON Z 6	wb_jump	2350 K / +42 → next Kelvin	27.170
-WBLK1		NIKON Z 6	wb_jump	2350 K / +42 → next Tint	161.427
-WBLK1		NIKON Z 6	wb_jump	2350 K / +44 → next Kelvin	138.876
-WBLK1		NIKON Z 6	wb_jump	2350 K / +44 → next Tint	10944.327
-WBLK1		NIKON Z 6	wb_turn	2350 K / +44 → next Tint	3750.998
-WBLK1		NIKON Z 6	wb_jump	2350 K / +46 → next Kelvin	10775.471
-WBLK1		NIKON Z 6	wb_turn	2350 K / +46 → next Kelvin	10204.467
-WBLK1		NIKON Z 6	wb_jump	2350 K / +46 → next Tint	6188.174
-WBLK1		NIKON Z 6	wb_jump	2350 K / +48 → next Kelvin	23336.443
-WBLK1		NIKON Z 6	wb_jump	2350 K / +48 → next Tint	1642.035
-WBLK1		NIKON Z 6	wb_jump	2350 K / +50 → next Kelvin	2985.265
-WBLK1		NIKON Z 6	wb_jump	2350 K / +50 → next Tint	3011.693
-WBLK1		NIKON Z 6	wb_jump	2350 K / +52 → next Kelvin	3270.818
-WBLK1		NIKON Z 6	wb_jump	2350 K / +52 → next Tint	123.177
-WBLK1		NIKON Z 6	wb_jump	2350 K / +54 → next Tint	153.012
-WBLK1		NIKON Z 6	wb_jump	2350 K / +56 → next Tint	164.065
-WBLK1		NIKON Z 6	wb_jump	2350 K / +58 → next Tint	212.570
-WBLK1		NIKON Z 6	wb_jump	2400 K / +28 → next Tint	2.408
-WBLK1		NIKON Z 6	wb_jump	2400 K / +30 → next Tint	3.403
-WBLK1		NIKON Z 6	wb_jump	2400 K / +32 → next Tint	4.726
-WBLK1		NIKON Z 6	wb_jump	2400 K / +34 → next Tint	6.556
-WBLK1		NIKON Z 6	wb_jump	2400 K / +36 → next Tint	9.220
-WBLK1		NIKON Z 6	wb_jump	2400 K / +38 → next Tint	13.383
-WBLK1		NIKON Z 6	wb_jump	2400 K / +40 → next Tint	20.625
-WBLK1		NIKON Z 6	wb_jump	2400 K / +42 → next Tint	35.766
-WBLK1		NIKON Z 6	wb_jump	2400 K / +44 → next Tint	83.990
-WBLK1		NIKON Z 6	wb_jump	2400 K / +46 → next Kelvin	26.381
-WBLK1		NIKON Z 6	wb_jump	2400 K / +46 → next Tint	28137.917
-WBLK1		NIKON Z 6	wb_turn	2400 K / +46 → next Tint	9447.030
-WBLK1		NIKON Z 6	wb_jump	2400 K / +48 → next Kelvin	27956.567
-WBLK1		NIKON Z 6	wb_turn	2400 K / +48 → next Kelvin	26462.555
-WBLK1		NIKON Z 6	wb_jump	2400 K / +48 → next Tint	22014.402
-WBLK1		NIKON Z 6	wb_jump	2400 K / +50 → next Kelvin	6237.745
-WBLK1		NIKON Z 6	wb_turn	2400 K / +50 → next Kelvin	5942.821
-WBLK1		NIKON Z 6	wb_jump	2400 K / +50 → next Tint	2543.452
-WBLK1		NIKON Z 6	wb_jump	2400 K / +52 → next Kelvin	4861.610
-WBLK1		NIKON Z 6	wb_jump	2400 K / +52 → next Tint	3529.191
-WBLK1		NIKON Z 6	wb_jump	2400 K / +54 → next Kelvin	3903.513
-WBLK1		NIKON Z 6	wb_jump	2400 K / +54 → next Tint	109.232
-WBLK1		NIKON Z 6	wb_jump	2400 K / +56 → next Kelvin	2475.225
-WBLK1		NIKON Z 6	wb_jump	2400 K / +56 → next Tint	136.248
-WBLK1		NIKON Z 6	wb_jump	2400 K / +58 → next Tint	166.326
-WBLK1		NIKON Z 6	wb_jump	2450 K / +30 → next Tint	2.345
-WBLK1		NIKON Z 6	wb_jump	2450 K / +32 → next Tint	3.245
-WBLK1		NIKON Z 6	wb_jump	2450 K / +34 → next Tint	4.427
-WBLK1		NIKON Z 6	wb_jump	2450 K / +36 → next Tint	6.035
-WBLK1		NIKON Z 6	wb_jump	2450 K / +38 → next Tint	8.327
-WBLK1		NIKON Z 6	wb_jump	2450 K / +40 → next Tint	11.800
-WBLK1		NIKON Z 6	wb_jump	2450 K / +42 → next Tint	17.563
-WBLK1		NIKON Z 6	wb_jump	2450 K / +44 → next Tint	28.630
-WBLK1		NIKON Z 6	wb_jump	2450 K / +46 → next Tint	57.007
-WBLK1		NIKON Z 6	wb_jump	2450 K / +48 → next Tint	294.146
-WBLK1		NIKON Z 6	wb_jump	2450 K / +50 → next Kelvin	201.270
-WBLK1		NIKON Z 6	wb_jump	2450 K / +50 → next Tint	8974.487
-WBLK1		NIKON Z 6	wb_turn	2450 K / +50 → next Tint	3123.231
-WBLK1		NIKON Z 6	wb_jump	2450 K / +52 → next Kelvin	8491.232
-WBLK1		NIKON Z 6	wb_turn	2450 K / +52 → next Kelvin	8264.497
-WBLK1		NIKON Z 6	wb_jump	2450 K / +52 → next Tint	4423.732
-WBLK1		NIKON Z 6	wb_jump	2450 K / +54 → next Kelvin	9743.875
-WBLK1		NIKON Z 6	wb_jump	2450 K / +54 → next Tint	1421.985
-WBLK1		NIKON Z 6	wb_jump	2450 K / +56 → next Kelvin	1917.616
-WBLK1		NIKON Z 6	wb_jump	2450 K / +56 → next Tint	2884.194
-WBLK1		NIKON Z 6	wb_jump	2450 K / +58 → next Kelvin	2895.691
-WBLK1		NIKON Z 6	wb_jump	2450 K / +58 → next Tint	121.377
-WBLK1		NIKON Z 6	wb_jump	2500 K / +32 → next Tint	2.302
-WBLK1		NIKON Z 6	wb_jump	2500 K / +34 → next Tint	3.127
-WBLK1		NIKON Z 6	wb_jump	2500 K / +36 → next Tint	4.200
-WBLK1		NIKON Z 6	wb_jump	2500 K / +38 → next Tint	5.642
-WBLK1		NIKON Z 6	wb_jump	2500 K / +40 → next Tint	7.659
-WBLK1		NIKON Z 6	wb_jump	2500 K / +42 → next Tint	10.645
-WBLK1		NIKON Z 6	wb_jump	2500 K / +44 → next Tint	15.426
-WBLK1		NIKON Z 6	wb_jump	2500 K / +46 → next Tint	24.070
-WBLK1		NIKON Z 6	wb_jump	2500 K / +48 → next Tint	43.560
-WBLK1		NIKON Z 6	wb_jump	2500 K / +50 → next Tint	122.780
-WBLK1		NIKON Z 6	wb_jump	2500 K / +52 → next Tint	14476.860
-WBLK1		NIKON Z 6	wb_turn	2500 K / +52 → next Tint	4891.433
-WBLK1		NIKON Z 6	wb_jump	2500 K / +54 → next Kelvin	14034.631
-WBLK1		NIKON Z 6	wb_turn	2500 K / +54 → next Kelvin	13560.272
-WBLK1		NIKON Z 6	wb_jump	2500 K / +54 → next Tint	9159.075
-WBLK1		NIKON Z 6	wb_jump	2500 K / +56 → next Kelvin	589091.479
-WBLK1		NIKON Z 6	wb_jump	2500 K / +56 → next Tint	1963.489
-WBLK1		NIKON Z 6	wb_jump	2500 K / +58 → next Kelvin	4065.232
-WBLK1		NIKON Z 6	wb_jump	2500 K / +58 → next Tint	3255.170
-WBLK1		NIKON Z 6	wb_jump	2500 K / +60 → next Kelvin	3594.295
-WBLK1		NIKON Z 6	wb_jump	2550 K / +34 → next Tint	2.170
-WBLK1		NIKON Z 6	wb_jump	2550 K / +36 → next Tint	2.901
-WBLK1		NIKON Z 6	wb_jump	2550 K / +38 → next Tint	3.838
-WBLK1		NIKON Z 6	wb_jump	2550 K / +40 → next Tint	5.075
-WBLK1		NIKON Z 6	wb_jump	2550 K / +42 → next Tint	6.769
-WBLK1		NIKON Z 6	wb_jump	2550 K / +44 → next Tint	9.200
-WBLK1		NIKON Z 6	wb_jump	2550 K / +46 → next Tint	12.926
-WBLK1		NIKON Z 6	wb_jump	2550 K / +48 → next Tint	19.212
-WBLK1		NIKON Z 6	wb_jump	2550 K / +50 → next Tint	31.644
-WBLK1		NIKON Z 6	wb_jump	2550 K / +52 → next Tint	65.822
-WBLK1		NIKON Z 6	wb_jump	2550 K / +54 → next Tint	594784.938
-WBLK1		NIKON Z 6	wb_turn	2550 K / +54 → next Tint	198464.953
-WBLK1		NIKON Z 6	wb_jump	2550 K / +56 → next Kelvin	594295.730
-WBLK1		NIKON Z 6	wb_turn	2550 K / +56 → next Kelvin	560349.144
-WBLK1		NIKON Z 6	wb_jump	2550 K / +56 → next Tint	587046.496
-WBLK1		NIKON Z 6	wb_jump	2550 K / +58 → next Kelvin	7426.121
-WBLK1		NIKON Z 6	wb_turn	2550 K / +58 → next Kelvin	7354.416
-WBLK1		NIKON Z 6	wb_jump	2550 K / +58 → next Tint	3635.430
-WBLK1		NIKON Z 6	wb_jump	2550 K / +60 → next Kelvin	9657.753
-WBLK1		NIKON Z 6	wb_jump	2600 K / +36 → next Tint	2.067
-WBLK1		NIKON Z 6	wb_jump	2600 K / +38 → next Tint	2.724
-WBLK1		NIKON Z 6	wb_jump	2600 K / +40 → next Tint	3.557
-WBLK1		NIKON Z 6	wb_jump	2600 K / +42 → next Tint	4.640
-WBLK1		NIKON Z 6	wb_jump	2600 K / +44 → next Tint	6.096
-WBLK1		NIKON Z 6	wb_jump	2600 K / +46 → next Tint	8.137
-WBLK1		NIKON Z 6	wb_jump	2600 K / +48 → next Tint	11.161
-WBLK1		NIKON Z 6	wb_jump	2600 K / +50 → next Tint	16.012
-WBLK1		NIKON Z 6	wb_jump	2600 K / +52 → next Tint	24.816
-WBLK1		NIKON Z 6	wb_jump	2600 K / +54 → next Tint	44.805
-WBLK1		NIKON Z 6	wb_jump	2600 K / +56 → next Tint	128.171
-WBLK1		NIKON Z 6	wb_jump	2600 K / +58 → next Tint	14330.010
-WBLK1		NIKON Z 6	wb_turn	2600 K / +58 → next Tint	4829.843
-WBLK1		NIKON Z 6	wb_jump	2600 K / +60 → next Kelvin	13770.903
-WBLK1		NIKON Z 6	wb_turn	2600 K / +60 → next Kelvin	13429.521
-WBLK1		NIKON Z 6	wb_jump	2650 K / +40 → next Tint	2.585
-WBLK1		NIKON Z 6	wb_jump	2650 K / +42 → next Tint	3.335
-WBLK1		NIKON Z 6	wb_jump	2650 K / +44 → next Tint	4.300
-WBLK1		NIKON Z 6	wb_jump	2650 K / +46 → next Tint	5.577
-WBLK1		NIKON Z 6	wb_jump	2650 K / +48 → next Tint	7.332
-WBLK1		NIKON Z 6	wb_jump	2650 K / +50 → next Tint	9.865
-WBLK1		NIKON Z 6	wb_jump	2650 K / +52 → next Tint	13.776
-WBLK1		NIKON Z 6	wb_jump	2650 K / +54 → next Tint	20.452
-WBLK1		NIKON Z 6	wb_jump	2650 K / +56 → next Tint	33.938
-WBLK1		NIKON Z 6	wb_jump	2650 K / +58 → next Tint	73.023
-WBLK1		NIKON Z 6	wb_jump	2700 K / +42 → next Tint	2.405
-WBLK1		NIKON Z 6	wb_jump	2700 K / +44 → next Tint	3.069
-WBLK1		NIKON Z 6	wb_jump	2700 K / +46 → next Tint	3.911
-WBLK1		NIKON Z 6	wb_jump	2700 K / +48 → next Tint	5.007
-WBLK1		NIKON Z 6	wb_jump	2700 K / +50 → next Tint	6.482
-WBLK1		NIKON Z 6	wb_jump	2700 K / +52 → next Tint	8.551
-WBLK1		NIKON Z 6	wb_jump	2700 K / +54 → next Tint	11.624
-WBLK1		NIKON Z 6	wb_jump	2700 K / +56 → next Tint	16.567
-WBLK1		NIKON Z 6	wb_jump	2700 K / +58 → next Tint	25.579
-WBLK1		NIKON Z 6	wb_jump	2750 K / +44 → next Tint	2.230
-WBLK1		NIKON Z 6	wb_jump	2750 K / +46 → next Tint	2.817
-WBLK1		NIKON Z 6	wb_jump	2750 K / +48 → next Tint	3.551
-WBLK1		NIKON Z 6	wb_jump	2750 K / +50 → next Tint	4.493
-WBLK1		NIKON Z 6	wb_jump	2750 K / +52 → next Tint	5.735
-WBLK1		NIKON Z 6	wb_jump	2750 K / +54 → next Tint	7.433
-WBLK1		NIKON Z 6	wb_jump	2750 K / +56 → next Tint	9.870
-WBLK1		NIKON Z 6	wb_jump	2750 K / +58 → next Tint	13.600
-WBLK1		NIKON Z 6	wb_jump	2800 K / +46 → next Tint	2.089
-WBLK1		NIKON Z 6	wb_jump	2800 K / +48 → next Tint	2.614
-WBLK1		NIKON Z 6	wb_jump	2800 K / +50 → next Tint	3.264
-WBLK1		NIKON Z 6	wb_jump	2800 K / +52 → next Tint	4.086
-WBLK1		NIKON Z 6	wb_jump	2800 K / +54 → next Tint	5.154
-WBLK1		NIKON Z 6	wb_jump	2800 K / +56 → next Tint	6.585
-WBLK1		NIKON Z 6	wb_jump	2800 K / +58 → next Tint	8.581
-WBLK1		NIKON Z 6	wb_jump	2850 K / +50 → next Tint	2.449
-WBLK1		NIKON Z 6	wb_jump	2850 K / +52 → next Tint	3.032
-WBLK1		NIKON Z 6	wb_jump	2850 K / +54 → next Tint	3.762
-WBLK1		NIKON Z 6	wb_jump	2850 K / +56 → next Tint	4.696
-WBLK1		NIKON Z 6	wb_jump	2850 K / +58 → next Tint	5.927
-WBLK1		NIKON Z 6	wb_jump	2900 K / +52 → next Tint	2.244
-WBLK1		NIKON Z 6	wb_jump	2900 K / +54 → next Tint	2.755
-WBLK1		NIKON Z 6	wb_jump	2900 K / +56 → next Tint	3.386
-WBLK1		NIKON Z 6	wb_jump	2900 K / +58 → next Tint	4.181
-WBLK1		NIKON Z 6	wb_jump	2950 K / +54 → next Tint	2.065
-WBLK1		NIKON Z 6	wb_jump	2950 K / +56 → next Tint	2.516
-WBLK1		NIKON Z 6	wb_jump	2950 K / +58 → next Tint	3.066
-WBLK1		NIKON Z 6	wb_jump	3000 K / +58 → next Tint	2.319
-WBLK1		Canon EOS M200	wb_jump	2000 K / +12 → next Kelvin	2.067
-WBLK1		Canon EOS M200	wb_jump	2000 K / +14 → next Kelvin	3.257
-WBLK1		Canon EOS M200	wb_jump	2000 K / +14 → next Tint	2.837
-WBLK1		Canon EOS M200	wb_jump	2000 K / +16 → next Kelvin	5.008
-WBLK1		Canon EOS M200	wb_jump	2000 K / +16 → next Tint	5.598
-WBLK1		Canon EOS M200	wb_jump	2000 K / +18 → next Kelvin	7.699
-WBLK1		Canon EOS M200	wb_jump	2000 K / +18 → next Tint	9.948
-WBLK1		Canon EOS M200	wb_jump	2000 K / +20 → next Kelvin	12.120
-WBLK1		Canon EOS M200	wb_jump	2000 K / +20 → next Tint	17.616
-WBLK1		Canon EOS M200	wb_jump	2000 K / +22 → next Kelvin	20.149
-WBLK1		Canon EOS M200	wb_jump	2000 K / +22 → next Tint	34.060
-WBLK1		Canon EOS M200	wb_jump	2000 K / +24 → next Kelvin	37.647
-WBLK1		Canon EOS M200	wb_jump	2000 K / +24 → next Tint	90.749
-WBLK1		Canon EOS M200	wb_jump	2000 K / +26 → next Kelvin	97.754
-WBLK1		Canon EOS M200	wb_jump	2000 K / +26 → next Tint	17917.432
-WBLK1		Canon EOS M200	wb_turn	2000 K / +26 → next Tint	6109.091
-WBLK1		Canon EOS M200	wb_jump	2000 K / +28 → next Kelvin	17889.142
-WBLK1		Canon EOS M200	wb_turn	2000 K / +28 → next Kelvin	16823.551
-WBLK1		Canon EOS M200	wb_jump	2000 K / +28 → next Tint	12756.295
-WBLK1		Canon EOS M200	wb_jump	2000 K / +30 → next Kelvin	32216.723
-WBLK1		Canon EOS M200	wb_jump	2000 K / +30 → next Tint	4966.555
-WBLK1		Canon EOS M200	wb_jump	2000 K / +32 → next Kelvin	5787.489
-WBLK1		Canon EOS M200	wb_jump	2000 K / +34 → next Kelvin	3220.172
-WBLK1		Canon EOS M200	wb_jump	2000 K / +40 → next Tint	2.788
-WBLK1		Canon EOS M200	wb_jump	2000 K / +42 → next Tint	4.881
-WBLK1		Canon EOS M200	wb_jump	2000 K / +44 → next Tint	7.954
-WBLK1		Canon EOS M200	wb_jump	2000 K / +46 → next Tint	12.949
-WBLK1		Canon EOS M200	wb_jump	2000 K / +48 → next Tint	22.782
-WBLK1		Canon EOS M200	wb_jump	2000 K / +50 → next Kelvin	3.756
-WBLK1		Canon EOS M200	wb_jump	2000 K / +50 → next Tint	52.647
-WBLK1		Canon EOS M200	wb_jump	2000 K / +52 → next Kelvin	37.248
-WBLK1		Canon EOS M200	wb_jump	2000 K / +52 → next Tint	80.552
-WBLK1		Canon EOS M200	wb_jump	2000 K / +54 → next Kelvin	77.959
-WBLK1		Canon EOS M200	wb_jump	2000 K / +54 → next Tint	97.895
-WBLK1		Canon EOS M200	wb_jump	2000 K / +56 → next Kelvin	89.995
-WBLK1		Canon EOS M200	wb_jump	2000 K / +56 → next Tint	120.960
-WBLK1		Canon EOS M200	wb_jump	2000 K / +58 → next Kelvin	116.953
-WBLK1		Canon EOS M200	wb_jump	2000 K / +58 → next Tint	152.582
-WBLK1		Canon EOS M200	wb_jump	2000 K / +60 → next Kelvin	150.360
-WBLK1		Canon EOS M200	wb_jump	2050 K / +16 → next Kelvin	2.276
-WBLK1		Canon EOS M200	wb_jump	2050 K / +16 → next Tint	3.234
-WBLK1		Canon EOS M200	wb_jump	2050 K / +18 → next Kelvin	3.765
-WBLK1		Canon EOS M200	wb_jump	2050 K / +18 → next Tint	5.791
-WBLK1		Canon EOS M200	wb_jump	2050 K / +20 → next Kelvin	6.062
-WBLK1		Canon EOS M200	wb_jump	2050 K / +20 → next Tint	9.756
-WBLK1		Canon EOS M200	wb_jump	2050 K / +22 → next Kelvin	9.809
-WBLK1		Canon EOS M200	wb_jump	2050 K / +22 → next Tint	16.570
-WBLK1		Canon EOS M200	wb_jump	2050 K / +24 → next Kelvin	16.499
-WBLK1		Canon EOS M200	wb_jump	2050 K / +24 → next Tint	30.503
-WBLK1		Canon EOS M200	wb_jump	2050 K / +26 → next Kelvin	30.703
-WBLK1		Canon EOS M200	wb_jump	2050 K / +26 → next Tint	72.296
-WBLK1		Canon EOS M200	wb_jump	2050 K / +28 → next Kelvin	74.089
-WBLK1		Canon EOS M200	wb_jump	2050 K / +28 → next Tint	37356.565
-WBLK1		Canon EOS M200	wb_turn	2050 K / +28 → next Tint	12575.832
-WBLK1		Canon EOS M200	wb_jump	2050 K / +30 → next Kelvin	37337.462
-WBLK1		Canon EOS M200	wb_turn	2050 K / +30 → next Kelvin	35153.846
-WBLK1		Canon EOS M200	wb_jump	2050 K / +30 → next Tint	31394.497
-WBLK1		Canon EOS M200	wb_jump	2050 K / +32 → next Kelvin	192044.084
-WBLK1		Canon EOS M200	wb_jump	2050 K / +32 → next Tint	2564.487
-WBLK1		Canon EOS M200	wb_jump	2050 K / +34 → next Kelvin	3389.289
-WBLK1		Canon EOS M200	wb_jump	2050 K / +34 → next Tint	3227.959
-WBLK1		Canon EOS M200	wb_jump	2050 K / +36 → next Kelvin	3480.020
-WBLK1		Canon EOS M200	wb_jump	2050 K / +42 → next Tint	2.987
-WBLK1		Canon EOS M200	wb_jump	2050 K / +44 → next Tint	4.830
-WBLK1		Canon EOS M200	wb_jump	2050 K / +46 → next Tint	7.464
-WBLK1		Canon EOS M200	wb_jump	2050 K / +48 → next Tint	11.555
-WBLK1		Canon EOS M200	wb_jump	2050 K / +50 → next Tint	18.913
-WBLK1		Canon EOS M200	wb_jump	2050 K / +52 → next Tint	37.627
-WBLK1		Canon EOS M200	wb_jump	2050 K / +54 → next Kelvin	14.841
-WBLK1		Canon EOS M200	wb_jump	2050 K / +54 → next Tint	74.896
-WBLK1		Canon EOS M200	wb_jump	2050 K / +56 → next Kelvin	49.137
-WBLK1		Canon EOS M200	wb_jump	2050 K / +56 → next Tint	90.820
-WBLK1		Canon EOS M200	wb_jump	2050 K / +58 → next Kelvin	71.289
-WBLK1		Canon EOS M200	wb_jump	2050 K / +58 → next Tint	111.031
-WBLK1		Canon EOS M200	wb_jump	2050 K / +60 → next Kelvin	88.643
-WBLK1		Canon EOS M200	wb_jump	2100 K / +18 → next Kelvin	2.447
-WBLK1		Canon EOS M200	wb_jump	2100 K / +18 → next Tint	3.585
-WBLK1		Canon EOS M200	wb_jump	2100 K / +20 → next Kelvin	3.931
-WBLK1		Canon EOS M200	wb_jump	2100 K / +20 → next Tint	6.004
-WBLK1		Canon EOS M200	wb_jump	2100 K / +22 → next Kelvin	6.187
-WBLK1		Canon EOS M200	wb_jump	2100 K / +22 → next Tint	9.714
-WBLK1		Canon EOS M200	wb_jump	2100 K / +24 → next Kelvin	9.794
-WBLK1		Canon EOS M200	wb_jump	2100 K / +24 → next Tint	15.981
-WBLK1		Canon EOS M200	wb_jump	2100 K / +26 → next Kelvin	16.210
-WBLK1		Canon EOS M200	wb_jump	2100 K / +26 → next Tint	28.398
-WBLK1		Canon EOS M200	wb_jump	2100 K / +28 → next Kelvin	29.419
-WBLK1		Canon EOS M200	wb_jump	2100 K / +28 → next Tint	62.733
-WBLK1		Canon EOS M200	wb_jump	2100 K / +30 → next Kelvin	66.474
-WBLK1		Canon EOS M200	wb_jump	2100 K / +30 → next Tint	197998.788
-WBLK1		Canon EOS M200	wb_turn	2100 K / +30 → next Tint	66156.458
-WBLK1		Canon EOS M200	wb_jump	2100 K / +32 → next Kelvin	197970.720
-WBLK1		Canon EOS M200	wb_turn	2100 K / +32 → next Kelvin	186503.764
-WBLK1		Canon EOS M200	wb_jump	2100 K / +32 → next Tint	191217.334
-WBLK1		Canon EOS M200	wb_jump	2100 K / +34 → next Kelvin	6943.106
-WBLK1		Canon EOS M200	wb_turn	2100 K / +34 → next Kelvin	6500.325
-WBLK1		Canon EOS M200	wb_jump	2100 K / +34 → next Tint	3136.926
-WBLK1		Canon EOS M200	wb_jump	2100 K / +36 → next Kelvin	5305.174
-WBLK1		Canon EOS M200	wb_jump	2100 K / +36 → next Tint	3489.668
-WBLK1		Canon EOS M200	wb_jump	2100 K / +38 → next Kelvin	4012.300
-WBLK1		Canon EOS M200	wb_jump	2100 K / +44 → next Tint	3.155
-WBLK1		Canon EOS M200	wb_jump	2100 K / +46 → next Tint	4.817
-WBLK1		Canon EOS M200	wb_jump	2100 K / +48 → next Tint	7.143
-WBLK1		Canon EOS M200	wb_jump	2100 K / +50 → next Tint	10.642
-WBLK1		Canon EOS M200	wb_jump	2100 K / +52 → next Tint	16.574
-WBLK1		Canon EOS M200	wb_jump	2100 K / +54 → next Tint	29.447
-WBLK1		Canon EOS M200	wb_jump	2100 K / +56 → next Tint	65.314
-WBLK1		Canon EOS M200	wb_jump	2100 K / +58 → next Kelvin	34.872
-WBLK1		Canon EOS M200	wb_jump	2100 K / +58 → next Tint	85.365
-WBLK1		Canon EOS M200	wb_jump	2100 K / +60 → next Kelvin	63.682
-WBLK1		Canon EOS M200	wb_jump	2150 K / +18 → next Tint	2.137
-WBLK1		Canon EOS M200	wb_jump	2150 K / +20 → next Tint	3.686
-WBLK1		Canon EOS M200	wb_jump	2150 K / +22 → next Kelvin	2.589
-WBLK1		Canon EOS M200	wb_jump	2150 K / +22 → next Tint	5.882
-WBLK1		Canon EOS M200	wb_jump	2150 K / +24 → next Kelvin	4.368
-WBLK1		Canon EOS M200	wb_jump	2150 K / +24 → next Tint	9.187
-WBLK1		Canon EOS M200	wb_jump	2150 K / +26 → next Kelvin	7.276
-WBLK1		Canon EOS M200	wb_jump	2150 K / +26 → next Tint	14.613
-WBLK1		Canon EOS M200	wb_jump	2150 K / +28 → next Kelvin	12.414
-WBLK1		Canon EOS M200	wb_jump	2150 K / +28 → next Tint	24.842
-WBLK1		Canon EOS M200	wb_jump	2150 K / +30 → next Kelvin	22.710
-WBLK1		Canon EOS M200	wb_jump	2150 K / +30 → next Tint	50.023
-WBLK1		Canon EOS M200	wb_jump	2150 K / +32 → next Kelvin	49.104
-WBLK1		Canon EOS M200	wb_jump	2150 K / +32 → next Tint	206.705
-WBLK1		Canon EOS M200	wb_jump	2150 K / +34 → next Kelvin	211.851
-WBLK1		Canon EOS M200	wb_jump	2150 K / +34 → next Tint	9131.221
-WBLK1		Canon EOS M200	wb_turn	2150 K / +34 → next Tint	3195.464
-WBLK1		Canon EOS M200	wb_jump	2150 K / +36 → next Kelvin	9030.415
-WBLK1		Canon EOS M200	wb_turn	2150 K / +36 → next Kelvin	8483.306
-WBLK1		Canon EOS M200	wb_jump	2150 K / +36 → next Tint	4782.318
-WBLK1		Canon EOS M200	wb_jump	2150 K / +38 → next Kelvin	8407.841
-WBLK1		Canon EOS M200	wb_jump	2150 K / +38 → next Tint	4022.857
-WBLK1		Canon EOS M200	wb_jump	2150 K / +40 → next Kelvin	4616.828
-WBLK1		Canon EOS M200	wb_jump	2150 K / +44 → next Tint	2.049
-WBLK1		Canon EOS M200	wb_jump	2150 K / +46 → next Tint	3.160
-WBLK1		Canon EOS M200	wb_jump	2150 K / +48 → next Tint	4.615
-WBLK1		Canon EOS M200	wb_jump	2150 K / +50 → next Tint	6.605
-WBLK1		Canon EOS M200	wb_jump	2150 K / +52 → next Tint	9.491
-WBLK1		Canon EOS M200	wb_jump	2150 K / +54 → next Tint	14.088
-WBLK1		Canon EOS M200	wb_jump	2150 K / +56 → next Tint	22.786
-WBLK1		Canon EOS M200	wb_jump	2150 K / +58 → next Tint	48.187
-WBLK1		Canon EOS M200	wb_jump	2150 K / +60 → next Kelvin	3.258
-WBLK1		Canon EOS M200	wb_jump	2200 K / +20 → next Tint	2.329
-WBLK1		Canon EOS M200	wb_jump	2200 K / +22 → next Tint	3.771
-WBLK1		Canon EOS M200	wb_jump	2200 K / +24 → next Tint	5.793
-WBLK1		Canon EOS M200	wb_jump	2200 K / +26 → next Kelvin	3.340
-WBLK1		Canon EOS M200	wb_jump	2200 K / +26 → next Tint	8.790
-WBLK1		Canon EOS M200	wb_jump	2200 K / +28 → next Kelvin	5.815
-WBLK1		Canon EOS M200	wb_jump	2200 K / +28 → next Tint	13.599
-WBLK1		Canon EOS M200	wb_jump	2200 K / +30 → next Kelvin	10.171
-WBLK1		Canon EOS M200	wb_jump	2200 K / +30 → next Tint	22.327
-WBLK1		Canon EOS M200	wb_jump	2200 K / +32 → next Kelvin	18.730
-WBLK1		Canon EOS M200	wb_jump	2200 K / +32 → next Tint	42.154
-WBLK1		Canon EOS M200	wb_jump	2200 K / +34 → next Kelvin	39.362
-WBLK1		Canon EOS M200	wb_jump	2200 K / +34 → next Tint	125.404
-WBLK1		Canon EOS M200	wb_jump	2200 K / +36 → next Kelvin	129.366
-WBLK1		Canon EOS M200	wb_jump	2200 K / +36 → next Tint	12678.766
-WBLK1		Canon EOS M200	wb_turn	2200 K / +36 → next Tint	4340.102
-WBLK1		Canon EOS M200	wb_jump	2200 K / +38 → next Kelvin	12613.200
-WBLK1		Canon EOS M200	wb_turn	2200 K / +38 → next Kelvin	11870.139
-WBLK1		Canon EOS M200	wb_jump	2200 K / +38 → next Tint	7814.134
-WBLK1		Canon EOS M200	wb_jump	2200 K / +40 → next Kelvin	20914.752
-WBLK1		Canon EOS M200	wb_jump	2200 K / +40 → next Tint	4628.179
-WBLK1		Canon EOS M200	wb_jump	2200 K / +42 → next Kelvin	5645.959
-WBLK1		Canon EOS M200	wb_jump	2200 K / +44 → next Kelvin	3236.202
-WBLK1		Canon EOS M200	wb_jump	2200 K / +46 → next Tint	2.154
-WBLK1		Canon EOS M200	wb_jump	2200 K / +48 → next Tint	3.158
-WBLK1		Canon EOS M200	wb_jump	2200 K / +50 → next Tint	4.454
-WBLK1		Canon EOS M200	wb_jump	2200 K / +52 → next Tint	6.192
-WBLK1		Canon EOS M200	wb_jump	2200 K / +54 → next Tint	8.643
-WBLK1		Canon EOS M200	wb_jump	2200 K / +56 → next Tint	12.375
-WBLK1		Canon EOS M200	wb_jump	2200 K / +58 → next Tint	18.849
-WBLK1		Canon EOS M200	wb_jump	2250 K / +22 → next Tint	2.420
-WBLK1		Canon EOS M200	wb_jump	2250 K / +24 → next Tint	3.742
-WBLK1		Canon EOS M200	wb_jump	2250 K / +26 → next Tint	5.572
-WBLK1		Canon EOS M200	wb_jump	2250 K / +28 → next Tint	8.237
-WBLK1		Canon EOS M200	wb_jump	2250 K / +30 → next Kelvin	3.662
-WBLK1		Canon EOS M200	wb_jump	2250 K / +30 → next Tint	12.407
-WBLK1		Canon EOS M200	wb_jump	2250 K / +32 → next Kelvin	7.007
-WBLK1		Canon EOS M200	wb_jump	2250 K / +32 → next Tint	19.668
-WBLK1		Canon EOS M200	wb_jump	2250 K / +34 → next Kelvin	13.534
-WBLK1		Canon EOS M200	wb_jump	2250 K / +34 → next Tint	34.884
-WBLK1		Canon EOS M200	wb_jump	2250 K / +36 → next Kelvin	30.619
-WBLK1		Canon EOS M200	wb_jump	2250 K / +36 → next Tint	83.716
-WBLK1		Canon EOS M200	wb_jump	2250 K / +38 → next Kelvin	84.874
-WBLK1		Canon EOS M200	wb_jump	2250 K / +38 → next Tint	25738.587
-WBLK1		Canon EOS M200	wb_turn	2250 K / +38 → next Tint	8670.323
-WBLK1		Canon EOS M200	wb_jump	2250 K / +40 → next Kelvin	25690.519
-WBLK1		Canon EOS M200	wb_turn	2250 K / +40 → next Kelvin	24199.044
-WBLK1		Canon EOS M200	wb_jump	2250 K / +40 → next Tint	19896.087
-WBLK1		Canon EOS M200	wb_jump	2250 K / +42 → next Kelvin	6243.436
-WBLK1		Canon EOS M200	wb_turn	2250 K / +42 → next Kelvin	5818.089
-WBLK1		Canon EOS M200	wb_jump	2250 K / +42 → next Tint	2408.211
-WBLK1		Canon EOS M200	wb_jump	2250 K / +44 → next Kelvin	4281.344
-WBLK1		Canon EOS M200	wb_jump	2250 K / +44 → next Tint	3251.892
-WBLK1		Canon EOS M200	wb_jump	2250 K / +46 → next Kelvin	3798.791
-WBLK1		Canon EOS M200	wb_jump	2250 K / +48 → next Tint	2.191
-WBLK1		Canon EOS M200	wb_jump	2250 K / +50 → next Tint	3.090
-WBLK1		Canon EOS M200	wb_jump	2250 K / +52 → next Tint	4.234
-WBLK1		Canon EOS M200	wb_jump	2250 K / +54 → next Tint	5.738
-WBLK1		Canon EOS M200	wb_jump	2250 K / +56 → next Tint	7.803
-WBLK1		Canon EOS M200	wb_jump	2250 K / +58 → next Tint	10.822
-WBLK1		Canon EOS M200	wb_jump	2300 K / +24 → next Tint	2.447
-WBLK1		Canon EOS M200	wb_jump	2300 K / +26 → next Tint	3.651
-WBLK1		Canon EOS M200	wb_jump	2300 K / +28 → next Tint	5.294
-WBLK1		Canon EOS M200	wb_jump	2300 K / +30 → next Tint	7.645
-WBLK1		Canon EOS M200	wb_jump	2300 K / +32 → next Tint	11.229
-WBLK1		Canon EOS M200	wb_jump	2300 K / +34 → next Kelvin	2.379
-WBLK1		Canon EOS M200	wb_jump	2300 K / +34 → next Tint	17.228
-WBLK1		Canon EOS M200	wb_jump	2300 K / +36 → next Kelvin	8.583
-WBLK1		Canon EOS M200	wb_jump	2300 K / +36 → next Tint	28.925
-WBLK1		Canon EOS M200	wb_jump	2300 K / +38 → next Kelvin	21.369
-WBLK1		Canon EOS M200	wb_jump	2300 K / +38 → next Tint	60.008
-WBLK1		Canon EOS M200	wb_jump	2300 K / +40 → next Kelvin	56.475
-WBLK1		Canon EOS M200	wb_jump	2300 K / +40 → next Tint	483.836
-WBLK1		Canon EOS M200	wb_jump	2300 K / +42 → next Kelvin	491.853
-WBLK1		Canon EOS M200	wb_jump	2300 K / +42 → next Tint	8147.219
-WBLK1		Canon EOS M200	wb_turn	2300 K / +42 → next Tint	2928.012
-WBLK1		Canon EOS M200	wb_jump	2300 K / +44 → next Kelvin	7809.234
-WBLK1		Canon EOS M200	wb_turn	2300 K / +44 → next Kelvin	7341.457
-WBLK1		Canon EOS M200	wb_jump	2300 K / +44 → next Tint	3733.709
-WBLK1		Canon EOS M200	wb_jump	2300 K / +46 → next Kelvin	6814.540
-WBLK1		Canon EOS M200	wb_jump	2300 K / +46 → next Tint	3815.522
-WBLK1		Canon EOS M200	wb_jump	2300 K / +48 → next Kelvin	4447.688
-WBLK1		Canon EOS M200	wb_jump	2300 K / +50 → next Kelvin	2807.688
-WBLK1		Canon EOS M200	wb_jump	2300 K / +50 → next Tint	2.185
-WBLK1		Canon EOS M200	wb_jump	2300 K / +52 → next Tint	2.988
-WBLK1		Canon EOS M200	wb_jump	2300 K / +54 → next Tint	3.995
-WBLK1		Canon EOS M200	wb_jump	2300 K / +56 → next Tint	5.297
-WBLK1		Canon EOS M200	wb_jump	2300 K / +58 → next Tint	7.040
-WBLK1		Canon EOS M200	wb_jump	2350 K / +26 → next Tint	2.483
-WBLK1		Canon EOS M200	wb_jump	2350 K / +28 → next Tint	3.596
-WBLK1		Canon EOS M200	wb_jump	2350 K / +30 → next Tint	5.099
-WBLK1		Canon EOS M200	wb_jump	2350 K / +32 → next Tint	7.219
-WBLK1		Canon EOS M200	wb_jump	2350 K / +34 → next Tint	10.389
-WBLK1		Canon EOS M200	wb_jump	2350 K / +36 → next Tint	15.537
-WBLK1		Canon EOS M200	wb_jump	2350 K / +38 → next Kelvin	7.431
-WBLK1		Canon EOS M200	wb_jump	2350 K / +38 → next Tint	25.077
-WBLK1		Canon EOS M200	wb_jump	2350 K / +40 → next Kelvin	19.301
-WBLK1		Canon EOS M200	wb_jump	2350 K / +40 → next Tint	47.687
-WBLK1		Canon EOS M200	wb_jump	2350 K / +42 → next Kelvin	45.656
-WBLK1		Canon EOS M200	wb_jump	2350 K / +42 → next Tint	161.328
-WBLK1		Canon EOS M200	wb_jump	2350 K / +44 → next Kelvin	168.164
-WBLK1		Canon EOS M200	wb_jump	2350 K / +44 → next Tint	10925.944
-WBLK1		Canon EOS M200	wb_turn	2350 K / +44 → next Tint	3744.815
-WBLK1		Canon EOS M200	wb_jump	2350 K / +46 → next Kelvin	10812.395
-WBLK1		Canon EOS M200	wb_turn	2350 K / +46 → next Kelvin	10187.123
-WBLK1		Canon EOS M200	wb_jump	2350 K / +46 → next Tint	6178.273
-WBLK1		Canon EOS M200	wb_jump	2350 K / +48 → next Kelvin	23382.145
-WBLK1		Canon EOS M200	wb_jump	2350 K / +48 → next Tint	1639.248
-WBLK1		Canon EOS M200	wb_jump	2350 K / +50 → next Kelvin	3061.464
-WBLK1		Canon EOS M200	wb_jump	2350 K / +50 → next Tint	2835.329
-WBLK1		Canon EOS M200	wb_jump	2350 K / +52 → next Kelvin	3358.608
-WBLK1		Canon EOS M200	wb_jump	2350 K / +52 → next Tint	2.184
-WBLK1		Canon EOS M200	wb_jump	2350 K / +54 → next Tint	2.911
-WBLK1		Canon EOS M200	wb_jump	2350 K / +56 → next Tint	3.815
-WBLK1		Canon EOS M200	wb_jump	2350 K / +58 → next Tint	4.965
-WBLK1		Canon EOS M200	wb_jump	2400 K / +28 → next Tint	2.402
-WBLK1		Canon EOS M200	wb_jump	2400 K / +30 → next Tint	3.395
-WBLK1		Canon EOS M200	wb_jump	2400 K / +32 → next Tint	4.716
-WBLK1		Canon EOS M200	wb_jump	2400 K / +34 → next Tint	6.544
-WBLK1		Canon EOS M200	wb_jump	2400 K / +36 → next Tint	9.205
-WBLK1		Canon EOS M200	wb_jump	2400 K / +38 → next Tint	13.364
-WBLK1		Canon EOS M200	wb_jump	2400 K / +40 → next Kelvin	3.806
-WBLK1		Canon EOS M200	wb_jump	2400 K / +40 → next Tint	20.599
-WBLK1		Canon EOS M200	wb_jump	2400 K / +42 → next Kelvin	11.846
-WBLK1		Canon EOS M200	wb_jump	2400 K / +42 → next Tint	35.724
-WBLK1		Canon EOS M200	wb_jump	2400 K / +44 → next Kelvin	26.909
-WBLK1		Canon EOS M200	wb_jump	2400 K / +44 → next Tint	83.900
-WBLK1		Canon EOS M200	wb_jump	2400 K / +46 → next Kelvin	81.687
-WBLK1		Canon EOS M200	wb_jump	2400 K / +46 → next Tint	28057.865
-WBLK1		Canon EOS M200	wb_turn	2400 K / +46 → next Tint	9420.287
-WBLK1		Canon EOS M200	wb_jump	2400 K / +48 → next Kelvin	27993.703
-WBLK1		Canon EOS M200	wb_turn	2400 K / +48 → next Kelvin	26387.103
-WBLK1		Canon EOS M200	wb_jump	2400 K / +48 → next Tint	21952.393
-WBLK1		Canon EOS M200	wb_jump	2400 K / +50 → next Kelvin	6307.776
-WBLK1		Canon EOS M200	wb_turn	2400 K / +50 → next Kelvin	5925.480
-WBLK1		Canon EOS M200	wb_jump	2400 K / +50 → next Tint	2536.132
-WBLK1		Canon EOS M200	wb_jump	2400 K / +52 → next Kelvin	5107.203
-WBLK1		Canon EOS M200	wb_jump	2400 K / +52 → next Tint	3386.909
-WBLK1		Canon EOS M200	wb_jump	2400 K / +54 → next Kelvin	4084.787
-WBLK1		Canon EOS M200	wb_jump	2400 K / +54 → next Tint	2.109
-WBLK1		Canon EOS M200	wb_jump	2400 K / +56 → next Kelvin	2664.309
-WBLK1		Canon EOS M200	wb_jump	2400 K / +56 → next Tint	2.753
-WBLK1		Canon EOS M200	wb_jump	2400 K / +58 → next Tint	3.542
-WBLK1		Canon EOS M200	wb_jump	2450 K / +30 → next Tint	2.338
-WBLK1		Canon EOS M200	wb_jump	2450 K / +32 → next Tint	3.236
-WBLK1		Canon EOS M200	wb_jump	2450 K / +34 → next Tint	4.416
-WBLK1		Canon EOS M200	wb_jump	2450 K / +36 → next Tint	6.022
-WBLK1		Canon EOS M200	wb_jump	2450 K / +38 → next Tint	8.310
-WBLK1		Canon EOS M200	wb_jump	2450 K / +40 → next Tint	11.778
-WBLK1		Canon EOS M200	wb_jump	2450 K / +42 → next Tint	17.533
-WBLK1		Canon EOS M200	wb_jump	2450 K / +44 → next Kelvin	3.785
-WBLK1		Canon EOS M200	wb_jump	2450 K / +44 → next Tint	28.583
-WBLK1		Canon EOS M200	wb_jump	2450 K / +46 → next Kelvin	16.399
-WBLK1		Canon EOS M200	wb_jump	2450 K / +46 → next Tint	56.921
-WBLK1		Canon EOS M200	wb_jump	2450 K / +48 → next Kelvin	45.108
-WBLK1		Canon EOS M200	wb_jump	2450 K / +48 → next Tint	293.738
-WBLK1		Canon EOS M200	wb_jump	2450 K / +50 → next Kelvin	289.386
-WBLK1		Canon EOS M200	wb_jump	2450 K / +50 → next Tint	8938.806
-WBLK1		Canon EOS M200	wb_turn	2450 K / +50 → next Tint	3111.202
-WBLK1		Canon EOS M200	wb_jump	2450 K / +52 → next Kelvin	8725.822
-WBLK1		Canon EOS M200	wb_turn	2450 K / +52 → next Kelvin	8231.021
-WBLK1		Canon EOS M200	wb_jump	2450 K / +52 → next Tint	4406.060
-WBLK1		Canon EOS M200	wb_jump	2450 K / +54 → next Kelvin	10019.029
-WBLK1		Canon EOS M200	wb_jump	2450 K / +54 → next Tint	1416.124
-WBLK1		Canon EOS M200	wb_jump	2450 K / +56 → next Kelvin	2309.786
-WBLK1		Canon EOS M200	wb_jump	2450 K / +56 → next Tint	2707.662
-WBLK1		Canon EOS M200	wb_jump	2450 K / +58 → next Kelvin	3058.971
-WBLK1		Canon EOS M200	wb_jump	2450 K / +58 → next Tint	2.623
-WBLK1		Canon EOS M200	wb_jump	2500 K / +32 → next Tint	2.293
-WBLK1		Canon EOS M200	wb_jump	2500 K / +34 → next Tint	3.117
-WBLK1		Canon EOS M200	wb_jump	2500 K / +36 → next Tint	4.188
-WBLK1		Canon EOS M200	wb_jump	2500 K / +38 → next Tint	5.626
-WBLK1		Canon EOS M200	wb_jump	2500 K / +40 → next Tint	7.640
-WBLK1		Canon EOS M200	wb_jump	2500 K / +42 → next Tint	10.621
-WBLK1		Canon EOS M200	wb_jump	2500 K / +44 → next Tint	15.392
-WBLK1		Canon EOS M200	wb_jump	2500 K / +46 → next Kelvin	2.364
-WBLK1		Canon EOS M200	wb_jump	2500 K / +46 → next Tint	24.021
-WBLK1		Canon EOS M200	wb_jump	2500 K / +48 → next Kelvin	9.294
-WBLK1		Canon EOS M200	wb_jump	2500 K / +48 → next Tint	43.477
-WBLK1		Canon EOS M200	wb_jump	2500 K / +50 → next Kelvin	27.653
-WBLK1		Canon EOS M200	wb_jump	2500 K / +50 → next Tint	122.560
-WBLK1		Canon EOS M200	wb_jump	2500 K / +52 → next Kelvin	117.836
-WBLK1		Canon EOS M200	wb_jump	2500 K / +52 → next Tint	14403.147
-WBLK1		Canon EOS M200	wb_turn	2500 K / +52 → next Tint	4866.824
-WBLK1		Canon EOS M200	wb_jump	2500 K / +54 → next Kelvin	14291.968
-WBLK1		Canon EOS M200	wb_turn	2500 K / +54 → next Kelvin	13490.852
-WBLK1		Canon EOS M200	wb_jump	2500 K / +54 → next Tint	9112.627
-WBLK1		Canon EOS M200	wb_jump	2500 K / +56 → next Kelvin	584831.222
-WBLK1		Canon EOS M200	wb_jump	2500 K / +56 → next Tint	1953.240
-WBLK1		Canon EOS M200	wb_jump	2500 K / +58 → next Kelvin	4380.013
-WBLK1		Canon EOS M200	wb_jump	2500 K / +58 → next Tint	3106.843
-WBLK1		Canon EOS M200	wb_jump	2500 K / +60 → next Kelvin	3863.725
-WBLK1		Canon EOS M200	wb_jump	2550 K / +34 → next Tint	2.161
-WBLK1		Canon EOS M200	wb_jump	2550 K / +36 → next Tint	2.890
-WBLK1		Canon EOS M200	wb_jump	2550 K / +38 → next Tint	3.825
-WBLK1		Canon EOS M200	wb_jump	2550 K / +40 → next Tint	5.059
-WBLK1		Canon EOS M200	wb_jump	2550 K / +42 → next Tint	6.749
-WBLK1		Canon EOS M200	wb_jump	2550 K / +44 → next Tint	9.174
-WBLK1		Canon EOS M200	wb_jump	2550 K / +46 → next Tint	12.892
-WBLK1		Canon EOS M200	wb_jump	2550 K / +48 → next Tint	19.165
-WBLK1		Canon EOS M200	wb_jump	2550 K / +50 → next Tint	31.571
-WBLK1		Canon EOS M200	wb_jump	2550 K / +52 → next Kelvin	10.758
-WBLK1		Canon EOS M200	wb_jump	2550 K / +52 → next Tint	65.676
-WBLK1		Canon EOS M200	wb_jump	2550 K / +54 → next Kelvin	48.831
-WBLK1		Canon EOS M200	wb_jump	2550 K / +54 → next Tint	590090.061
-WBLK1		Canon EOS M200	wb_turn	2550 K / +54 → next Tint	196898.366
-WBLK1		Canon EOS M200	wb_jump	2550 K / +56 → next Kelvin	590008.278
-WBLK1		Canon EOS M200	wb_turn	2550 K / +56 → next Kelvin	555925.891
-WBLK1		Canon EOS M200	wb_jump	2550 K / +56 → next Tint	582399.518
-WBLK1		Canon EOS M200	wb_jump	2550 K / +58 → next Kelvin	7723.639
-WBLK1		Canon EOS M200	wb_turn	2550 K / +58 → next Kelvin	7308.995
-WBLK1		Canon EOS M200	wb_jump	2550 K / +58 → next Tint	3612.934
-WBLK1		Canon EOS M200	wb_jump	2550 K / +60 → next Kelvin	10008.231
-WBLK1		Canon EOS M200	wb_jump	2600 K / +36 → next Tint	2.057
-WBLK1		Canon EOS M200	wb_jump	2600 K / +38 → next Tint	2.712
-WBLK1		Canon EOS M200	wb_jump	2600 K / +40 → next Tint	3.543
-WBLK1		Canon EOS M200	wb_jump	2600 K / +42 → next Tint	4.623
-WBLK1		Canon EOS M200	wb_jump	2600 K / +44 → next Tint	6.075
-WBLK1		Canon EOS M200	wb_jump	2600 K / +46 → next Tint	8.111
-WBLK1		Canon EOS M200	wb_jump	2600 K / +48 → next Tint	11.127
-WBLK1		Canon EOS M200	wb_jump	2600 K / +50 → next Tint	15.966
-WBLK1		Canon EOS M200	wb_jump	2600 K / +52 → next Tint	24.748
-WBLK1		Canon EOS M200	wb_jump	2600 K / +54 → next Tint	44.688
-WBLK1		Canon EOS M200	wb_jump	2600 K / +56 → next Kelvin	10.941
-WBLK1		Canon EOS M200	wb_jump	2600 K / +56 → next Tint	127.851
-WBLK1		Canon EOS M200	wb_jump	2600 K / +58 → next Kelvin	101.102
-WBLK1		Canon EOS M200	wb_jump	2600 K / +58 → next Tint	14227.608
-WBLK1		Canon EOS M200	wb_turn	2600 K / +58 → next Tint	4795.758
-WBLK1		Canon EOS M200	wb_jump	2600 K / +60 → next Kelvin	14095.792
-WBLK1		Canon EOS M200	wb_turn	2600 K / +60 → next Kelvin	13333.067
-WBLK1		Canon EOS M200	wb_jump	2650 K / +40 → next Tint	2.572
-WBLK1		Canon EOS M200	wb_jump	2650 K / +42 → next Tint	3.320
-WBLK1		Canon EOS M200	wb_jump	2650 K / +44 → next Tint	4.282
-WBLK1		Canon EOS M200	wb_jump	2650 K / +46 → next Tint	5.556
-WBLK1		Canon EOS M200	wb_jump	2650 K / +48 → next Tint	7.305
-WBLK1		Canon EOS M200	wb_jump	2650 K / +50 → next Tint	9.831
-WBLK1		Canon EOS M200	wb_jump	2650 K / +52 → next Tint	13.731
-WBLK1		Canon EOS M200	wb_jump	2650 K / +54 → next Tint	20.388
-WBLK1		Canon EOS M200	wb_jump	2650 K / +56 → next Tint	33.836
-WBLK1		Canon EOS M200	wb_jump	2650 K / +58 → next Tint	72.812
-WBLK1		Canon EOS M200	wb_jump	2650 K / +60 → next Kelvin	34.450
-WBLK1		Canon EOS M200	wb_jump	2700 K / +42 → next Tint	2.392
-WBLK1		Canon EOS M200	wb_jump	2700 K / +44 → next Tint	3.054
-WBLK1		Canon EOS M200	wb_jump	2700 K / +46 → next Tint	3.893
-WBLK1		Canon EOS M200	wb_jump	2700 K / +48 → next Tint	4.986
-WBLK1		Canon EOS M200	wb_jump	2700 K / +50 → next Tint	6.456
-WBLK1		Canon EOS M200	wb_jump	2700 K / +52 → next Tint	8.518
-WBLK1		Canon EOS M200	wb_jump	2700 K / +54 → next Tint	11.581
-WBLK1		Canon EOS M200	wb_jump	2700 K / +56 → next Tint	16.508
-WBLK1		Canon EOS M200	wb_jump	2700 K / +58 → next Tint	25.492
-WBLK1		Canon EOS M200	wb_jump	2750 K / +44 → next Tint	2.217
-WBLK1		Canon EOS M200	wb_jump	2750 K / +46 → next Tint	2.802
-WBLK1		Canon EOS M200	wb_jump	2750 K / +48 → next Tint	3.533
-WBLK1		Canon EOS M200	wb_jump	2750 K / +50 → next Tint	4.471
-WBLK1		Canon EOS M200	wb_jump	2750 K / +52 → next Tint	5.709
-WBLK1		Canon EOS M200	wb_jump	2750 K / +54 → next Tint	7.402
-WBLK1		Canon EOS M200	wb_jump	2750 K / +56 → next Tint	9.830
-WBLK1		Canon EOS M200	wb_jump	2750 K / +58 → next Tint	13.547
-WBLK1		Canon EOS M200	wb_jump	2800 K / +46 → next Tint	2.075
-WBLK1		Canon EOS M200	wb_jump	2800 K / +48 → next Tint	2.598
-WBLK1		Canon EOS M200	wb_jump	2800 K / +50 → next Tint	3.246
-WBLK1		Canon EOS M200	wb_jump	2800 K / +52 → next Tint	4.065
-WBLK1		Canon EOS M200	wb_jump	2800 K / +54 → next Tint	5.129
-WBLK1		Canon EOS M200	wb_jump	2800 K / +56 → next Tint	6.553
-WBLK1		Canon EOS M200	wb_jump	2800 K / +58 → next Tint	8.542
-WBLK1		Canon EOS M200	wb_jump	2850 K / +50 → next Tint	2.436
-WBLK1		Canon EOS M200	wb_jump	2850 K / +52 → next Tint	3.018
-WBLK1		Canon EOS M200	wb_jump	2850 K / +54 → next Tint	3.746
-WBLK1		Canon EOS M200	wb_jump	2850 K / +56 → next Tint	4.678
-WBLK1		Canon EOS M200	wb_jump	2850 K / +58 → next Tint	5.907
-WBLK1		Canon EOS M200	wb_jump	2900 K / +52 → next Tint	2.225
-WBLK1		Canon EOS M200	wb_jump	2900 K / +54 → next Tint	2.733
-WBLK1		Canon EOS M200	wb_jump	2900 K / +56 → next Tint	3.360
-WBLK1		Canon EOS M200	wb_jump	2900 K / +58 → next Tint	4.151
-WBLK1		Canon EOS M200	wb_jump	2950 K / +54 → next Tint	2.040
-WBLK1		Canon EOS M200	wb_jump	2950 K / +56 → next Tint	2.487
-WBLK1		Canon EOS M200	wb_jump	2950 K / +58 → next Tint	3.032
-WBLK1		Canon EOS M200	wb_jump	3000 K / +58 → next Tint	2.284
-WBLK1		GFX100 II	wb_jump	2000 K / +12 → next Kelvin	2.133
-WBLK1		GFX100 II	wb_jump	2000 K / +12 → next Tint	2.711
-WBLK1		GFX100 II	wb_jump	2000 K / +14 → next Kelvin	3.334
-WBLK1		GFX100 II	wb_jump	2000 K / +14 → next Tint	4.600
-WBLK1		GFX100 II	wb_jump	2000 K / +16 → next Kelvin	5.097
-WBLK1		GFX100 II	wb_jump	2000 K / +16 → next Tint	7.367
-WBLK1		GFX100 II	wb_jump	2000 K / +18 → next Kelvin	7.805
-WBLK1		GFX100 II	wb_jump	2000 K / +18 → next Tint	11.728
-WBLK1		GFX100 II	wb_jump	2000 K / +20 → next Kelvin	12.251
-WBLK1		GFX100 II	wb_jump	2000 K / +20 → next Tint	19.414
-WBLK1		GFX100 II	wb_jump	2000 K / +22 → next Kelvin	20.310
-WBLK1		GFX100 II	wb_jump	2000 K / +22 → next Tint	35.900
-WBLK1		GFX100 II	wb_jump	2000 K / +24 → next Kelvin	37.879
-WBLK1		GFX100 II	wb_jump	2000 K / +24 → next Tint	92.741
-WBLK1		GFX100 II	wb_jump	2000 K / +26 → next Kelvin	98.186
-WBLK1		GFX100 II	wb_jump	2000 K / +26 → next Tint	18067.591
-WBLK1		GFX100 II	wb_turn	2000 K / +26 → next Tint	6159.331
-WBLK1		GFX100 II	wb_jump	2000 K / +28 → next Kelvin	18037.274
-WBLK1		GFX100 II	wb_turn	2000 K / +28 → next Kelvin	16962.924
-WBLK1		GFX100 II	wb_jump	2000 K / +28 → next Tint	12867.545
-WBLK1		GFX100 II	wb_jump	2000 K / +30 → next Kelvin	32384.682
-WBLK1		GFX100 II	wb_jump	2000 K / +30 → next Tint	5158.113
-WBLK1		GFX100 II	wb_jump	2000 K / +32 → next Kelvin	5967.465
-WBLK1		GFX100 II	wb_jump	2000 K / +32 → next Tint	71.228
-WBLK1		GFX100 II	wb_jump	2000 K / +34 → next Kelvin	3450.895
-WBLK1		GFX100 II	wb_jump	2000 K / +34 → next Tint	93.837
-WBLK1		GFX100 II	wb_jump	2000 K / +36 → next Kelvin	98.353
-WBLK1		GFX100 II	wb_jump	2000 K / +36 → next Tint	128.407
-WBLK1		GFX100 II	wb_jump	2000 K / +38 → next Kelvin	135.267
-WBLK1		GFX100 II	wb_jump	2000 K / +38 → next Tint	185.274
-WBLK1		GFX100 II	wb_jump	2000 K / +40 → next Kelvin	196.631
-WBLK1		GFX100 II	wb_jump	2000 K / +40 → next Tint	289.096
-WBLK1		GFX100 II	wb_jump	2000 K / +42 → next Kelvin	309.552
-WBLK1		GFX100 II	wb_jump	2000 K / +42 → next Tint	511.915
-WBLK1		GFX100 II	wb_jump	2000 K / +44 → next Kelvin	552.670
-WBLK1		GFX100 II	wb_jump	2000 K / +44 → next Tint	1151.540
-WBLK1		GFX100 II	wb_jump	2000 K / +46 → next Kelvin	1246.018
-WBLK1		GFX100 II	wb_jump	2000 K / +46 → next Tint	5031.614
-WBLK1		GFX100 II	wb_jump	2000 K / +48 → next Kelvin	5323.363
-WBLK1		GFX100 II	wb_fallback	2000 K / +50	1.000
-WBLK1		GFX100 II	wb_fallback	2000 K / +52	1.000
-WBLK1		GFX100 II	wb_fallback	2000 K / +54	1.000
-WBLK1		GFX100 II	wb_fallback	2000 K / +56	1.000
-WBLK1		GFX100 II	wb_fallback	2000 K / +58	1.000
-WBLK1		GFX100 II	wb_fallback	2000 K / +60	1.000
-WBLK1		GFX100 II	wb_jump	2050 K / +14 → next Tint	2.923
-WBLK1		GFX100 II	wb_jump	2050 K / +16 → next Kelvin	2.339
-WBLK1		GFX100 II	wb_jump	2050 K / +16 → next Tint	4.690
-WBLK1		GFX100 II	wb_jump	2050 K / +18 → next Kelvin	3.838
-WBLK1		GFX100 II	wb_jump	2050 K / +18 → next Tint	7.250
-WBLK1		GFX100 II	wb_jump	2050 K / +20 → next Kelvin	6.148
-WBLK1		GFX100 II	wb_jump	2050 K / +20 → next Tint	11.221
-WBLK1		GFX100 II	wb_jump	2050 K / +22 → next Kelvin	9.906
-WBLK1		GFX100 II	wb_jump	2050 K / +22 → next Tint	18.046
-WBLK1		GFX100 II	wb_jump	2050 K / +24 → next Kelvin	16.621
-WBLK1		GFX100 II	wb_jump	2050 K / +24 → next Tint	32.000
-WBLK1		GFX100 II	wb_jump	2050 K / +26 → next Kelvin	30.870
-WBLK1		GFX100 II	wb_jump	2050 K / +26 → next Tint	73.863
-WBLK1		GFX100 II	wb_jump	2050 K / +28 → next Kelvin	74.365
-WBLK1		GFX100 II	wb_jump	2050 K / +28 → next Tint	37564.583
-WBLK1		GFX100 II	wb_turn	2050 K / +28 → next Tint	12645.162
-WBLK1		GFX100 II	wb_jump	2050 K / +30 → next Kelvin	37543.823
-WBLK1		GFX100 II	wb_turn	2050 K / +30 → next Kelvin	35348.171
-WBLK1		GFX100 II	wb_jump	2050 K / +30 → next Tint	31573.605
-WBLK1		GFX100 II	wb_jump	2050 K / +32 → next Kelvin	192595.914
-WBLK1		GFX100 II	wb_jump	2050 K / +32 → next Tint	2580.719
-WBLK1		GFX100 II	wb_jump	2050 K / +34 → next Kelvin	3390.794
-WBLK1		GFX100 II	wb_jump	2050 K / +34 → next Tint	3447.516
-WBLK1		GFX100 II	wb_jump	2050 K / +36 → next Kelvin	3687.923
-WBLK1		GFX100 II	wb_jump	2050 K / +36 → next Tint	87.896
-WBLK1		GFX100 II	wb_jump	2050 K / +38 → next Kelvin	83.020
-WBLK1		GFX100 II	wb_jump	2050 K / +38 → next Tint	118.625
-WBLK1		GFX100 II	wb_jump	2050 K / +40 → next Kelvin	112.613
-WBLK1		GFX100 II	wb_jump	2050 K / +40 → next Tint	167.998
-WBLK1		GFX100 II	wb_jump	2050 K / +42 → next Kelvin	160.643
-WBLK1		GFX100 II	wb_jump	2050 K / +42 → next Tint	255.096
-WBLK1		GFX100 II	wb_jump	2050 K / +44 → next Kelvin	245.987
-WBLK1		GFX100 II	wb_jump	2050 K / +44 → next Tint	431.986
-WBLK1		GFX100 II	wb_jump	2050 K / +46 → next Kelvin	419.597
-WBLK1		GFX100 II	wb_jump	2050 K / +46 → next Tint	888.801
-WBLK1		GFX100 II	wb_jump	2050 K / +48 → next Kelvin	862.188
-WBLK1		GFX100 II	wb_jump	2050 K / +48 → next Tint	2896.403
-WBLK1		GFX100 II	wb_jump	2050 K / +50 → next Kelvin	3043.761
-WBLK1		GFX100 II	wb_fallback	2050 K / +52	1.000
-WBLK1		GFX100 II	wb_fallback	2050 K / +54	1.000
-WBLK1		GFX100 II	wb_fallback	2050 K / +56	1.000
-WBLK1		GFX100 II	wb_fallback	2050 K / +58	1.000
-WBLK1		GFX100 II	wb_fallback	2050 K / +60	1.000
-WBLK1		GFX100 II	wb_jump	2100 K / +16 → next Tint	2.772
-WBLK1		GFX100 II	wb_jump	2100 K / +18 → next Kelvin	2.501
-WBLK1		GFX100 II	wb_jump	2100 K / +18 → next Tint	4.456
-WBLK1		GFX100 II	wb_jump	2100 K / +20 → next Kelvin	3.992
-WBLK1		GFX100 II	wb_jump	2100 K / +20 → next Tint	6.876
-WBLK1		GFX100 II	wb_jump	2100 K / +22 → next Kelvin	6.251
-WBLK1		GFX100 II	wb_jump	2100 K / +22 → next Tint	10.588
-WBLK1		GFX100 II	wb_jump	2100 K / +24 → next Kelvin	9.870
-WBLK1		GFX100 II	wb_jump	2100 K / +24 → next Tint	16.859
-WBLK1		GFX100 II	wb_jump	2100 K / +26 → next Kelvin	16.304
-WBLK1		GFX100 II	wb_jump	2100 K / +26 → next Tint	29.283
-WBLK1		GFX100 II	wb_jump	2100 K / +28 → next Kelvin	29.540
-WBLK1		GFX100 II	wb_jump	2100 K / +28 → next Tint	63.644
-WBLK1		GFX100 II	wb_jump	2100 K / +30 → next Kelvin	66.653
-WBLK1		GFX100 II	wb_jump	2100 K / +30 → next Tint	198580.172
-WBLK1		GFX100 II	wb_turn	2100 K / +30 → next Tint	66350.284
-WBLK1		GFX100 II	wb_jump	2100 K / +32 → next Kelvin	198551.062
-WBLK1		GFX100 II	wb_turn	2100 K / +32 → next Kelvin	187050.515
-WBLK1		GFX100 II	wb_jump	2100 K / +32 → next Tint	191783.315
-WBLK1		GFX100 II	wb_jump	2100 K / +34 → next Kelvin	6958.325
-WBLK1		GFX100 II	wb_turn	2100 K / +34 → next Kelvin	6514.629
-WBLK1		GFX100 II	wb_jump	2100 K / +34 → next Tint	3147.116
-WBLK1		GFX100 II	wb_jump	2100 K / +36 → next Kelvin	5296.085
-WBLK1		GFX100 II	wb_jump	2100 K / +36 → next Tint	3692.047
-WBLK1		GFX100 II	wb_jump	2100 K / +38 → next Kelvin	4199.308
-WBLK1		GFX100 II	wb_jump	2100 K / +38 → next Tint	83.286
-WBLK1		GFX100 II	wb_jump	2100 K / +40 → next Kelvin	80.358
-WBLK1		GFX100 II	wb_jump	2100 K / +40 → next Tint	111.329
-WBLK1		GFX100 II	wb_jump	2100 K / +42 → next Kelvin	106.337
-WBLK1		GFX100 II	wb_jump	2100 K / +42 → next Tint	155.591
-WBLK1		GFX100 II	wb_jump	2100 K / +44 → next Kelvin	146.551
-WBLK1		GFX100 II	wb_jump	2100 K / +44 → next Tint	231.710
-WBLK1		GFX100 II	wb_jump	2100 K / +46 → next Kelvin	212.624
-WBLK1		GFX100 II	wb_jump	2100 K / +46 → next Tint	380.290
-WBLK1		GFX100 II	wb_jump	2100 K / +48 → next Kelvin	325.254
-WBLK1		GFX100 II	wb_jump	2100 K / +48 → next Tint	737.466
-WBLK1		GFX100 II	wb_jump	2100 K / +50 → next Kelvin	767.215
-WBLK1		GFX100 II	wb_jump	2100 K / +50 → next Tint	2047.626
-WBLK1		GFX100 II	wb_jump	2100 K / +52 → next Kelvin	2096.727
-WBLK1		GFX100 II	wb_jump	2100 K / +52 → next Tint	38028.897
-WBLK1		GFX100 II	wb_jump	2100 K / +54 → next Kelvin	38777.093
-WBLK1		GFX100 II	wb_fallback	2100 K / +56	1.000
-WBLK1		GFX100 II	wb_fallback	2100 K / +58	1.000
-WBLK1		GFX100 II	wb_fallback	2100 K / +60	1.000
-WBLK1		GFX100 II	wb_jump	2150 K / +18 → next Tint	2.520
-WBLK1		GFX100 II	wb_jump	2150 K / +20 → next Tint	4.068
-WBLK1		GFX100 II	wb_jump	2150 K / +22 → next Kelvin	2.631
-WBLK1		GFX100 II	wb_jump	2150 K / +22 → next Tint	6.263
-WBLK1		GFX100 II	wb_jump	2150 K / +24 → next Kelvin	4.416
-WBLK1		GFX100 II	wb_jump	2150 K / +24 → next Tint	9.567
-WBLK1		GFX100 II	wb_jump	2150 K / +26 → next Kelvin	7.333
-WBLK1		GFX100 II	wb_jump	2150 K / +26 → next Tint	14.991
-WBLK1		GFX100 II	wb_jump	2150 K / +28 → next Kelvin	12.481
-WBLK1		GFX100 II	wb_jump	2150 K / +28 → next Tint	25.217
-WBLK1		GFX100 II	wb_jump	2150 K / +30 → next Kelvin	22.791
-WBLK1		GFX100 II	wb_jump	2150 K / +30 → next Tint	50.394
-WBLK1		GFX100 II	wb_jump	2150 K / +32 → next Kelvin	49.207
-WBLK1		GFX100 II	wb_jump	2150 K / +32 → next Tint	207.078
-WBLK1		GFX100 II	wb_jump	2150 K / +34 → next Kelvin	211.999
-WBLK1		GFX100 II	wb_jump	2150 K / +34 → next Tint	9130.444
-WBLK1		GFX100 II	wb_turn	2150 K / +34 → next Tint	3195.090
-WBLK1		GFX100 II	wb_jump	2150 K / +36 → next Kelvin	9026.973
-WBLK1		GFX100 II	wb_turn	2150 K / +36 → next Kelvin	8482.007
-WBLK1		GFX100 II	wb_jump	2150 K / +36 → next Tint	4784.326
-WBLK1		GFX100 II	wb_jump	2150 K / +38 → next Kelvin	8375.174
-WBLK1		GFX100 II	wb_jump	2150 K / +38 → next Tint	4200.851
-WBLK1		GFX100 II	wb_jump	2150 K / +40 → next Kelvin	4772.308
-WBLK1		GFX100 II	wb_jump	2150 K / +40 → next Tint	76.746
-WBLK1		GFX100 II	wb_jump	2150 K / +42 → next Kelvin	61.696
-WBLK1		GFX100 II	wb_jump	2150 K / +42 → next Tint	101.249
-WBLK1		GFX100 II	wb_jump	2150 K / +44 → next Kelvin	77.301
-WBLK1		GFX100 II	wb_jump	2150 K / +44 → next Tint	139.004
-WBLK1		GFX100 II	wb_jump	2150 K / +46 → next Kelvin	96.355
-WBLK1		GFX100 II	wb_jump	2150 K / +46 → next Tint	201.773
-WBLK1		GFX100 II	wb_jump	2150 K / +48 → next Kelvin	106.001
-WBLK1		GFX100 II	wb_jump	2150 K / +48 → next Tint	318.176
-WBLK1		GFX100 II	wb_jump	2150 K / +50 → next Kelvin	267.351
-WBLK1		GFX100 II	wb_jump	2150 K / +50 → next Tint	574.505
-WBLK1		GFX100 II	wb_jump	2150 K / +52 → next Kelvin	423.901
-WBLK1		GFX100 II	wb_jump	2150 K / +52 → next Tint	1349.537
-WBLK1		GFX100 II	wb_jump	2150 K / +54 → next Kelvin	1304.561
-WBLK1		GFX100 II	wb_jump	2150 K / +54 → next Tint	7057.029
-WBLK1		GFX100 II	wb_jump	2150 K / +56 → next Kelvin	7287.355
-WBLK1		GFX100 II	wb_fallback	2150 K / +58	1.000
-WBLK1		GFX100 II	wb_fallback	2150 K / +60	1.000
-WBLK1		GFX100 II	wb_jump	2200 K / +20 → next Tint	2.650
-WBLK1		GFX100 II	wb_jump	2200 K / +22 → next Tint	4.090
-WBLK1		GFX100 II	wb_jump	2200 K / +24 → next Tint	6.109
-WBLK1		GFX100 II	wb_jump	2200 K / +26 → next Kelvin	3.375
-WBLK1		GFX100 II	wb_jump	2200 K / +26 → next Tint	9.102
-WBLK1		GFX100 II	wb_jump	2200 K / +28 → next Kelvin	5.855
-WBLK1		GFX100 II	wb_jump	2200 K / +28 → next Tint	13.905
-WBLK1		GFX100 II	wb_jump	2200 K / +30 → next Kelvin	10.215
-WBLK1		GFX100 II	wb_jump	2200 K / +30 → next Tint	22.624
-WBLK1		GFX100 II	wb_jump	2200 K / +32 → next Kelvin	18.780
-WBLK1		GFX100 II	wb_jump	2200 K / +32 → next Tint	42.432
-WBLK1		GFX100 II	wb_jump	2200 K / +34 → next Kelvin	39.413
-WBLK1		GFX100 II	wb_jump	2200 K / +34 → next Tint	125.612
-WBLK1		GFX100 II	wb_jump	2200 K / +36 → next Kelvin	127.327
-WBLK1		GFX100 II	wb_jump	2200 K / +36 → next Tint	12648.580
-WBLK1		GFX100 II	wb_turn	2200 K / +36 → next Tint	4329.809
-WBLK1		GFX100 II	wb_jump	2200 K / +38 → next Kelvin	12577.360
-WBLK1		GFX100 II	wb_turn	2200 K / +38 → next Kelvin	11841.303
-WBLK1		GFX100 II	wb_jump	2200 K / +38 → next Tint	7797.952
-WBLK1		GFX100 II	wb_jump	2200 K / +40 → next Kelvin	20800.595
-WBLK1		GFX100 II	wb_jump	2200 K / +40 → next Tint	4783.167
-WBLK1		GFX100 II	wb_jump	2200 K / +42 → next Kelvin	5766.649
-WBLK1		GFX100 II	wb_jump	2200 K / +42 → next Tint	71.826
-WBLK1		GFX100 II	wb_jump	2200 K / +44 → next Kelvin	3422.099
-WBLK1		GFX100 II	wb_jump	2200 K / +44 → next Tint	93.625
-WBLK1		GFX100 II	wb_jump	2200 K / +46 → next Kelvin	45.555
-WBLK1		GFX100 II	wb_jump	2200 K / +46 → next Tint	126.550
-WBLK1		GFX100 II	wb_jump	2200 K / +48 → next Kelvin	20.915
-WBLK1		GFX100 II	wb_jump	2200 K / +48 → next Tint	179.805
-WBLK1		GFX100 II	wb_jump	2200 K / +50 → next Kelvin	109.878
-WBLK1		GFX100 II	wb_jump	2200 K / +50 → next Tint	274.659
-WBLK1		GFX100 II	wb_jump	2200 K / +52 → next Kelvin	83.087
-WBLK1		GFX100 II	wb_jump	2200 K / +52 → next Tint	470.248
-WBLK1		GFX100 II	wb_jump	2200 K / +54 → next Kelvin	320.784
-WBLK1		GFX100 II	wb_jump	2200 K / +54 → next Tint	989.820
-WBLK1		GFX100 II	wb_jump	2200 K / +56 → next Kelvin	845.792
-WBLK1		GFX100 II	wb_jump	2200 K / +56 → next Tint	3459.055
-WBLK1		GFX100 II	wb_jump	2200 K / +58 → next Kelvin	3620.831
-WBLK1		GFX100 II	wb_fallback	2200 K / +60	1.000
-WBLK1		GFX100 II	wb_jump	2250 K / +22 → next Tint	2.404
-WBLK1		GFX100 II	wb_jump	2250 K / +24 → next Tint	3.723
-WBLK1		GFX100 II	wb_jump	2250 K / +26 → next Tint	5.550
-WBLK1		GFX100 II	wb_jump	2250 K / +28 → next Tint	8.209
-WBLK1		GFX100 II	wb_jump	2250 K / +30 → next Kelvin	3.687
-WBLK1		GFX100 II	wb_jump	2250 K / +30 → next Tint	12.370
-WBLK1		GFX100 II	wb_jump	2250 K / +32 → next Kelvin	7.034
-WBLK1		GFX100 II	wb_jump	2250 K / +32 → next Tint	19.618
-WBLK1		GFX100 II	wb_jump	2250 K / +34 → next Kelvin	13.560
-WBLK1		GFX100 II	wb_jump	2250 K / +34 → next Tint	34.807
-WBLK1		GFX100 II	wb_jump	2250 K / +36 → next Kelvin	28.585
-WBLK1		GFX100 II	wb_jump	2250 K / +36 → next Tint	83.558
-WBLK1		GFX100 II	wb_jump	2250 K / +38 → next Kelvin	79.630
-WBLK1		GFX100 II	wb_jump	2250 K / +38 → next Tint	25621.072
-WBLK1		GFX100 II	wb_turn	2250 K / +38 → next Tint	8630.953
-WBLK1		GFX100 II	wb_jump	2250 K / +40 → next Kelvin	25562.118
-WBLK1		GFX100 II	wb_turn	2250 K / +40 → next Kelvin	24088.291
-WBLK1		GFX100 II	wb_jump	2250 K / +40 → next Tint	19807.894
-WBLK1		GFX100 II	wb_jump	2250 K / +42 → next Kelvin	6194.579
-WBLK1		GFX100 II	wb_turn	2250 K / +42 → next Kelvin	5789.580
-WBLK1		GFX100 II	wb_jump	2250 K / +42 → next Tint	2397.370
-WBLK1		GFX100 II	wb_jump	2250 K / +44 → next Kelvin	4216.364
-WBLK1		GFX100 II	wb_jump	2250 K / +44 → next Tint	3448.108
-WBLK1		GFX100 II	wb_jump	2250 K / +46 → next Kelvin	3928.359
-WBLK1		GFX100 II	wb_jump	2250 K / +46 → next Tint	85.276
-WBLK1		GFX100 II	wb_jump	2250 K / +48 → next Tint	113.485
-WBLK1		GFX100 II	wb_jump	2250 K / +50 → next Kelvin	30.573
-WBLK1		GFX100 II	wb_jump	2250 K / +50 → next Tint	157.816
-WBLK1		GFX100 II	wb_jump	2250 K / +52 → next Tint	233.584
-WBLK1		GFX100 II	wb_jump	2250 K / +54 → next Kelvin	39.974
-WBLK1		GFX100 II	wb_jump	2250 K / +54 → next Tint	380.073
-WBLK1		GFX100 II	wb_jump	2250 K / +56 → next Kelvin	136.896
-WBLK1		GFX100 II	wb_jump	2250 K / +56 → next Tint	726.346
-WBLK1		GFX100 II	wb_jump	2250 K / +58 → next Kelvin	597.096
-WBLK1		GFX100 II	wb_jump	2250 K / +58 → next Tint	1947.516
-WBLK1		GFX100 II	wb_jump	2250 K / +60 → next Kelvin	2048.972
-WBLK1		GFX100 II	wb_jump	2300 K / +24 → next Tint	2.429
-WBLK1		GFX100 II	wb_jump	2300 K / +26 → next Tint	3.629
-WBLK1		GFX100 II	wb_jump	2300 K / +28 → next Tint	5.268
-WBLK1		GFX100 II	wb_jump	2300 K / +30 → next Tint	7.612
-WBLK1		GFX100 II	wb_jump	2300 K / +32 → next Tint	11.186
-WBLK1		GFX100 II	wb_jump	2300 K / +34 → next Kelvin	2.396
-WBLK1		GFX100 II	wb_jump	2300 K / +34 → next Tint	17.170
-WBLK1		GFX100 II	wb_jump	2300 K / +36 → next Kelvin	6.547
-WBLK1		GFX100 II	wb_jump	2300 K / +36 → next Tint	28.836
-WBLK1		GFX100 II	wb_jump	2300 K / +38 → next Kelvin	16.167
-WBLK1		GFX100 II	wb_jump	2300 K / +38 → next Tint	59.844
-WBLK1		GFX100 II	wb_jump	2300 K / +40 → next Kelvin	45.597
-WBLK1		GFX100 II	wb_jump	2300 K / +40 → next Tint	482.719
-WBLK1		GFX100 II	wb_jump	2300 K / +42 → next Kelvin	472.414
-WBLK1		GFX100 II	wb_jump	2300 K / +42 → next Tint	8091.842
-WBLK1		GFX100 II	wb_turn	2300 K / +42 → next Tint	2909.036
-WBLK1		GFX100 II	wb_jump	2300 K / +44 → next Kelvin	7725.111
-WBLK1		GFX100 II	wb_turn	2300 K / +44 → next Kelvin	7289.820
-WBLK1		GFX100 II	wb_jump	2300 K / +44 → next Tint	3708.771
-WBLK1		GFX100 II	wb_jump	2300 K / +46 → next Kelvin	6691.775
-WBLK1		GFX100 II	wb_jump	2300 K / +46 → next Tint	3981.197
-WBLK1		GFX100 II	wb_jump	2300 K / +48 → next Kelvin	4482.479
-WBLK1		GFX100 II	wb_jump	2300 K / +48 → next Tint	77.593
-WBLK1		GFX100 II	wb_jump	2300 K / +50 → next Kelvin	2956.253
-WBLK1		GFX100 II	wb_jump	2300 K / +50 → next Tint	101.615
-WBLK1		GFX100 II	wb_jump	2300 K / +52 → next Tint	138.329
-WBLK1		GFX100 II	wb_jump	2300 K / +54 → next Tint	198.684
-WBLK1		GFX100 II	wb_jump	2300 K / +56 → next Tint	308.755
-WBLK1		GFX100 II	wb_jump	2300 K / +58 → next Kelvin	81.766
-WBLK1		GFX100 II	wb_jump	2300 K / +58 → next Tint	544.537
-WBLK1		GFX100 II	wb_jump	2300 K / +60 → next Kelvin	413.651
-WBLK1		GFX100 II	wb_jump	2350 K / +26 → next Tint	2.463
-WBLK1		GFX100 II	wb_jump	2350 K / +28 → next Tint	3.571
-WBLK1		GFX100 II	wb_jump	2350 K / +30 → next Tint	5.069
-WBLK1		GFX100 II	wb_jump	2350 K / +32 → next Tint	7.182
-WBLK1		GFX100 II	wb_jump	2350 K / +34 → next Tint	10.340
-WBLK1		GFX100 II	wb_jump	2350 K / +36 → next Tint	15.472
-WBLK1		GFX100 II	wb_jump	2350 K / +38 → next Kelvin	2.228
-WBLK1		GFX100 II	wb_jump	2350 K / +38 → next Tint	24.980
-WBLK1		GFX100 II	wb_jump	2350 K / +40 → next Kelvin	8.459
-WBLK1		GFX100 II	wb_jump	2350 K / +40 → next Tint	47.518
-WBLK1		GFX100 II	wb_jump	2350 K / +42 → next Kelvin	27.125
-WBLK1		GFX100 II	wb_jump	2350 K / +42 → next Tint	160.814
-WBLK1		GFX100 II	wb_jump	2350 K / +44 → next Kelvin	138.480
-WBLK1		GFX100 II	wb_jump	2350 K / +44 → next Tint	10828.314
-WBLK1		GFX100 II	wb_turn	2350 K / +44 → next Tint	3711.965
-WBLK1		GFX100 II	wb_jump	2350 K / +46 → next Kelvin	10659.777
-WBLK1		GFX100 II	wb_turn	2350 K / +46 → next Kelvin	10095.305
-WBLK1		GFX100 II	wb_jump	2350 K / +46 → next Tint	6124.376
-WBLK1		GFX100 II	wb_jump	2350 K / +48 → next Kelvin	23005.109
-WBLK1		GFX100 II	wb_jump	2350 K / +48 → next Tint	1624.446
-WBLK1		GFX100 II	wb_jump	2350 K / +50 → next Kelvin	2934.390
-WBLK1		GFX100 II	wb_jump	2350 K / +50 → next Tint	3051.304
-WBLK1		GFX100 II	wb_jump	2350 K / +52 → next Kelvin	3331.670
-WBLK1		GFX100 II	wb_jump	2350 K / +52 → next Tint	92.706
-WBLK1		GFX100 II	wb_jump	2350 K / +54 → next Tint	124.085
-WBLK1		GFX100 II	wb_jump	2350 K / +56 → next Tint	174.132
-WBLK1		GFX100 II	wb_jump	2350 K / +58 → next Tint	261.480
-WBLK1		GFX100 II	wb_jump	2350 K / +60 → next Kelvin	98.634
-WBLK1		GFX100 II	wb_jump	2400 K / +28 → next Tint	2.380
-WBLK1		GFX100 II	wb_jump	2400 K / +30 → next Tint	3.368
-WBLK1		GFX100 II	wb_jump	2400 K / +32 → next Tint	4.684
-WBLK1		GFX100 II	wb_jump	2400 K / +34 → next Tint	6.504
-WBLK1		GFX100 II	wb_jump	2400 K / +36 → next Tint	9.154
-WBLK1		GFX100 II	wb_jump	2400 K / +38 → next Tint	13.296
-WBLK1		GFX100 II	wb_jump	2400 K / +40 → next Tint	20.502
-WBLK1		GFX100 II	wb_jump	2400 K / +42 → next Tint	35.569
-WBLK1		GFX100 II	wb_jump	2400 K / +44 → next Tint	83.563
-WBLK1		GFX100 II	wb_jump	2400 K / +46 → next Kelvin	26.275
-WBLK1		GFX100 II	wb_jump	2400 K / +46 → next Tint	27753.876
-WBLK1		GFX100 II	wb_turn	2400 K / +46 → next Tint	9318.727
-WBLK1		GFX100 II	wb_jump	2400 K / +48 → next Kelvin	27573.083
-WBLK1		GFX100 II	wb_turn	2400 K / +48 → next Kelvin	26100.720
-WBLK1		GFX100 II	wb_jump	2400 K / +48 → next Tint	21716.431
-WBLK1		GFX100 II	wb_jump	2400 K / +50 → next Kelvin	6150.689
-WBLK1		GFX100 II	wb_turn	2400 K / +50 → next Kelvin	5860.426
-WBLK1		GFX100 II	wb_jump	2400 K / +50 → next Tint	2508.517
-WBLK1		GFX100 II	wb_jump	2400 K / +52 → next Kelvin	4804.946
-WBLK1		GFX100 II	wb_jump	2400 K / +52 → next Tint	3563.265
-WBLK1		GFX100 II	wb_jump	2400 K / +54 → next Kelvin	4018.253
-WBLK1		GFX100 II	wb_jump	2400 K / +54 → next Tint	81.919
-WBLK1		GFX100 II	wb_jump	2400 K / +56 → next Kelvin	2616.445
-WBLK1		GFX100 II	wb_jump	2400 K / +56 → next Tint	107.434
-WBLK1		GFX100 II	wb_jump	2400 K / +58 → next Tint	146.676
-WBLK1		GFX100 II	wb_jump	2450 K / +30 → next Tint	2.314
-WBLK1		GFX100 II	wb_jump	2450 K / +32 → next Tint	3.207
-WBLK1		GFX100 II	wb_jump	2450 K / +34 → next Tint	4.382
-WBLK1		GFX100 II	wb_jump	2450 K / +36 → next Tint	5.980
-WBLK1		GFX100 II	wb_jump	2450 K / +38 → next Tint	8.257
-WBLK1		GFX100 II	wb_jump	2450 K / +40 → next Tint	11.708
-WBLK1		GFX100 II	wb_jump	2450 K / +42 → next Tint	17.436
-WBLK1		GFX100 II	wb_jump	2450 K / +44 → next Tint	28.436
-WBLK1		GFX100 II	wb_jump	2450 K / +46 → next Tint	56.648
-WBLK1		GFX100 II	wb_jump	2450 K / +48 → next Tint	292.446
-WBLK1		GFX100 II	wb_jump	2450 K / +50 → next Kelvin	200.210
-WBLK1		GFX100 II	wb_jump	2450 K / +50 → next Tint	8825.520
-WBLK1		GFX100 II	wb_turn	2450 K / +50 → next Tint	3073.015
-WBLK1		GFX100 II	wb_jump	2450 K / +52 → next Kelvin	8382.562
-WBLK1		GFX100 II	wb_turn	2450 K / +52 → next Kelvin	8124.863
-WBLK1		GFX100 II	wb_jump	2450 K / +52 → next Tint	4350.169
-WBLK1		GFX100 II	wb_jump	2450 K / +54 → next Kelvin	9639.445
-WBLK1		GFX100 II	wb_jump	2450 K / +54 → next Tint	1397.712
-WBLK1		GFX100 II	wb_jump	2450 K / +56 → next Kelvin	1970.637
-WBLK1		GFX100 II	wb_jump	2450 K / +56 → next Tint	2929.205
-WBLK1		GFX100 II	wb_jump	2450 K / +58 → next Kelvin	3016.142
-WBLK1		GFX100 II	wb_jump	2450 K / +58 → next Tint	94.837
-WBLK1		GFX100 II	wb_jump	2500 K / +32 → next Tint	2.269
-WBLK1		GFX100 II	wb_jump	2500 K / +34 → next Tint	3.087
-WBLK1		GFX100 II	wb_jump	2500 K / +36 → next Tint	4.152
-WBLK1		GFX100 II	wb_jump	2500 K / +38 → next Tint	5.582
-WBLK1		GFX100 II	wb_jump	2500 K / +40 → next Tint	7.585
-WBLK1		GFX100 II	wb_jump	2500 K / +42 → next Tint	10.550
-WBLK1		GFX100 II	wb_jump	2500 K / +44 → next Tint	15.296
-WBLK1		GFX100 II	wb_jump	2500 K / +46 → next Tint	23.880
-WBLK1		GFX100 II	wb_jump	2500 K / +48 → next Tint	43.236
-WBLK1		GFX100 II	wb_jump	2500 K / +50 → next Tint	121.924
-WBLK1		GFX100 II	wb_jump	2500 K / +52 → next Tint	14193.308
-WBLK1		GFX100 II	wb_turn	2500 K / +52 → next Tint	4796.770
-WBLK1		GFX100 II	wb_jump	2500 K / +54 → next Kelvin	13855.835
-WBLK1		GFX100 II	wb_turn	2500 K / +54 → next Kelvin	13293.317
-WBLK1		GFX100 II	wb_jump	2500 K / +54 → next Tint	8980.792
-WBLK1		GFX100 II	wb_jump	2500 K / +56 → next Kelvin	575638.381
-WBLK1		GFX100 II	wb_jump	2500 K / +56 → next Tint	1924.309
-WBLK1		GFX100 II	wb_jump	2500 K / +58 → next Kelvin	4048.830
-WBLK1		GFX100 II	wb_jump	2500 K / +58 → next Tint	3293.787
-WBLK1		GFX100 II	wb_jump	2500 K / +60 → next Kelvin	3835.618
-WBLK1		GFX100 II	wb_jump	2550 K / +34 → next Tint	2.135
-WBLK1		GFX100 II	wb_jump	2550 K / +36 → next Tint	2.859
-WBLK1		GFX100 II	wb_jump	2550 K / +38 → next Tint	3.788
-WBLK1		GFX100 II	wb_jump	2550 K / +40 → next Tint	5.015
-WBLK1		GFX100 II	wb_jump	2550 K / +42 → next Tint	6.694
-WBLK1		GFX100 II	wb_jump	2550 K / +44 → next Tint	9.105
-WBLK1		GFX100 II	wb_jump	2550 K / +46 → next Tint	12.801
-WBLK1		GFX100 II	wb_jump	2550 K / +48 → next Tint	19.037
-WBLK1		GFX100 II	wb_jump	2550 K / +50 → next Tint	31.371
-WBLK1		GFX100 II	wb_jump	2550 K / +52 → next Tint	65.284
-WBLK1		GFX100 II	wb_jump	2550 K / +54 → next Tint	581119.044
-WBLK1		GFX100 II	wb_turn	2550 K / +54 → next Tint	193906.253
-WBLK1		GFX100 II	wb_jump	2550 K / +56 → next Kelvin	580737.795
-WBLK1		GFX100 II	wb_turn	2550 K / +56 → next Kelvin	547473.466
-WBLK1		GFX100 II	wb_jump	2550 K / +56 → next Tint	573555.244
-WBLK1		GFX100 II	wb_jump	2550 K / +58 → next Kelvin	7342.942
-WBLK1		GFX100 II	wb_turn	2550 K / +58 → next Kelvin	7188.890
-WBLK1		GFX100 II	wb_jump	2550 K / +58 → next Tint	3553.929
-WBLK1		GFX100 II	wb_jump	2550 K / +60 → next Kelvin	9625.192
-WBLK1		GFX100 II	wb_jump	2600 K / +36 → next Tint	2.030
-WBLK1		GFX100 II	wb_jump	2600 K / +38 → next Tint	2.681
-WBLK1		GFX100 II	wb_jump	2600 K / +40 → next Tint	3.505
-WBLK1		GFX100 II	wb_jump	2600 K / +42 → next Tint	4.579
-WBLK1		GFX100 II	wb_jump	2600 K / +44 → next Tint	6.021
-WBLK1		GFX100 II	wb_jump	2600 K / +46 → next Tint	8.043
-WBLK1		GFX100 II	wb_jump	2600 K / +48 → next Tint	11.039
-WBLK1		GFX100 II	wb_jump	2600 K / +50 → next Tint	15.847
-WBLK1		GFX100 II	wb_jump	2600 K / +52 → next Tint	24.573
-WBLK1		GFX100 II	wb_jump	2600 K / +54 → next Tint	44.388
-WBLK1		GFX100 II	wb_jump	2600 K / +56 → next Tint	127.040
-WBLK1		GFX100 II	wb_jump	2600 K / +58 → next Tint	13971.938
-WBLK1		GFX100 II	wb_turn	2600 K / +58 → next Tint	4710.662
-WBLK1		GFX100 II	wb_jump	2600 K / +60 → next Kelvin	13644.670
-WBLK1		GFX100 II	wb_turn	2600 K / +60 → next Kelvin	13092.303
-WBLK1		GFX100 II	wb_jump	2650 K / +40 → next Tint	2.540
-WBLK1		GFX100 II	wb_jump	2650 K / +42 → next Tint	3.283
-WBLK1		GFX100 II	wb_jump	2650 K / +44 → next Tint	4.237
-WBLK1		GFX100 II	wb_jump	2650 K / +46 → next Tint	5.501
-WBLK1		GFX100 II	wb_jump	2650 K / +48 → next Tint	7.238
-WBLK1		GFX100 II	wb_jump	2650 K / +50 → next Tint	9.746
-WBLK1		GFX100 II	wb_jump	2650 K / +52 → next Tint	13.618
-WBLK1		GFX100 II	wb_jump	2650 K / +54 → next Tint	20.229
-WBLK1		GFX100 II	wb_jump	2650 K / +56 → next Tint	33.585
-WBLK1		GFX100 II	wb_jump	2650 K / +58 → next Tint	72.298
-WBLK1		GFX100 II	wb_jump	2700 K / +42 → next Tint	2.360
-WBLK1		GFX100 II	wb_jump	2700 K / +44 → next Tint	3.016
-WBLK1		GFX100 II	wb_jump	2700 K / +46 → next Tint	3.849
-WBLK1		GFX100 II	wb_jump	2700 K / +48 → next Tint	4.932
-WBLK1		GFX100 II	wb_jump	2700 K / +50 → next Tint	6.391
-WBLK1		GFX100 II	wb_jump	2700 K / +52 → next Tint	8.438
-WBLK1		GFX100 II	wb_jump	2700 K / +54 → next Tint	11.477
-WBLK1		GFX100 II	wb_jump	2700 K / +56 → next Tint	16.367
-WBLK1		GFX100 II	wb_jump	2700 K / +58 → next Tint	25.284
-WBLK1		GFX100 II	wb_jump	2750 K / +44 → next Tint	2.185
-WBLK1		GFX100 II	wb_jump	2750 K / +46 → next Tint	2.764
-WBLK1		GFX100 II	wb_jump	2750 K / +48 → next Tint	3.490
-WBLK1		GFX100 II	wb_jump	2750 K / +50 → next Tint	4.420
-WBLK1		GFX100 II	wb_jump	2750 K / +52 → next Tint	5.647
-WBLK1		GFX100 II	wb_jump	2750 K / +54 → next Tint	7.325
-WBLK1		GFX100 II	wb_jump	2750 K / +56 → next Tint	9.733
-WBLK1		GFX100 II	wb_jump	2750 K / +58 → next Tint	13.420
-WBLK1		GFX100 II	wb_jump	2800 K / +46 → next Tint	2.043
-WBLK1		GFX100 II	wb_jump	2800 K / +48 → next Tint	2.561
-WBLK1		GFX100 II	wb_jump	2800 K / +50 → next Tint	3.203
-WBLK1		GFX100 II	wb_jump	2800 K / +52 → next Tint	4.015
-WBLK1		GFX100 II	wb_jump	2800 K / +54 → next Tint	5.069
-WBLK1		GFX100 II	wb_jump	2800 K / +56 → next Tint	6.481
-WBLK1		GFX100 II	wb_jump	2800 K / +58 → next Tint	8.452
-WBLK1		GFX100 II	wb_jump	2850 K / +50 → next Tint	2.401
-WBLK1		GFX100 II	wb_jump	2850 K / +52 → next Tint	2.978
-WBLK1		GFX100 II	wb_jump	2850 K / +54 → next Tint	3.699
-WBLK1		GFX100 II	wb_jump	2850 K / +56 → next Tint	4.624
-WBLK1		GFX100 II	wb_jump	2850 K / +58 → next Tint	5.842
-WBLK1		GFX100 II	wb_jump	2900 K / +52 → next Tint	2.192
-WBLK1		GFX100 II	wb_jump	2900 K / +54 → next Tint	2.696
-WBLK1		GFX100 II	wb_jump	2900 K / +56 → next Tint	3.318
-WBLK1		GFX100 II	wb_jump	2900 K / +58 → next Tint	4.102
-WBLK1		GFX100 II	wb_jump	2950 K / +54 → next Tint	2.010
-WBLK1		GFX100 II	wb_jump	2950 K / +56 → next Tint	2.453
-WBLK1		GFX100 II	wb_jump	2950 K / +58 → next Tint	2.994
-WBLK1		GFX100 II	wb_jump	3000 K / +58 → next Tint	2.253
+# WBLK1-knee (2026-11-29, renderVersion 23): the steep, continuous band where the Kelvin white's Bradford short-wave gain rises towards the limit (2000 K Tint +6…+12 up to 2950 K +60). The response there is unchanged from renderVersion 22 below the limit; with the old poles gone the lines' median step is smaller, so it stands out. Neighbour-step ratio ≤ 1.24 (crates/rawdecode/tests/kelvin_white_balance.rs); no turns, no fallbacks.
+WBLK1-knee		ILCE-7M4	wb_jump	2000 K / +6 → next Tint	2.578
+WBLK1-knee		ILCE-7M4	wb_jump	2000 K / +8 → next Tint	3.354
+WBLK1-knee		ILCE-7M4	wb_jump	2000 K / +10 → next Tint	3.342
+WBLK1-knee		ILCE-7M4	wb_jump	2000 K / +12 → next Tint	2.395
+WBLK1-knee		ILCE-7M4	wb_jump	2050 K / +8 → next Tint	2.476
+WBLK1-knee		ILCE-7M4	wb_jump	2050 K / +10 → next Tint	3.218
+WBLK1-knee		ILCE-7M4	wb_jump	2050 K / +12 → next Tint	3.468
+WBLK1-knee		ILCE-7M4	wb_jump	2050 K / +14 → next Tint	2.544
+WBLK1-knee		ILCE-7M4	wb_jump	2100 K / +10 → next Tint	2.406
+WBLK1-knee		ILCE-7M4	wb_jump	2100 K / +12 → next Tint	3.123
+WBLK1-knee		ILCE-7M4	wb_jump	2100 K / +14 → next Tint	3.520
+WBLK1-knee		ILCE-7M4	wb_jump	2100 K / +16 → next Tint	2.644
+WBLK1-knee		ILCE-7M4	wb_jump	2150 K / +12 → next Tint	2.180
+WBLK1-knee		ILCE-7M4	wb_jump	2150 K / +14 → next Tint	2.856
+WBLK1-knee		ILCE-7M4	wb_jump	2150 K / +16 → next Tint	3.472
+WBLK1-knee		ILCE-7M4	wb_jump	2150 K / +18 → next Tint	2.755
+WBLK1-knee		ILCE-7M4	wb_jump	2200 K / +14 → next Tint	2.077
+WBLK1-knee		ILCE-7M4	wb_jump	2200 K / +16 → next Tint	2.719
+WBLK1-knee		ILCE-7M4	wb_jump	2200 K / +18 → next Tint	3.442
+WBLK1-knee		ILCE-7M4	wb_jump	2200 K / +20 → next Tint	2.938
+WBLK1-knee		ILCE-7M4	wb_jump	2200 K / +22 → next Tint	2.032
+WBLK1-knee		ILCE-7M4	wb_jump	2250 K / +18 → next Tint	2.557
+WBLK1-knee		ILCE-7M4	wb_jump	2250 K / +20 → next Tint	3.315
+WBLK1-knee		ILCE-7M4	wb_jump	2250 K / +22 → next Tint	3.175
+WBLK1-knee		ILCE-7M4	wb_jump	2250 K / +24 → next Tint	2.257
+WBLK1-knee		ILCE-7M4	wb_jump	2300 K / +20 → next Tint	2.388
+WBLK1-knee		ILCE-7M4	wb_jump	2300 K / +22 → next Tint	3.093
+WBLK1-knee		ILCE-7M4	wb_jump	2300 K / +24 → next Tint	3.400
+WBLK1-knee		ILCE-7M4	wb_jump	2300 K / +26 → next Tint	2.518
+WBLK1-knee		ILCE-7M4	wb_jump	2350 K / +22 → next Tint	2.153
+WBLK1-knee		ILCE-7M4	wb_jump	2350 K / +24 → next Tint	2.815
+WBLK1-knee		ILCE-7M4	wb_jump	2350 K / +26 → next Tint	3.374
+WBLK1-knee		ILCE-7M4	wb_jump	2350 K / +28 → next Tint	2.637
+WBLK1-knee		ILCE-7M4	wb_jump	2400 K / +26 → next Tint	2.570
+WBLK1-knee		ILCE-7M4	wb_jump	2400 K / +28 → next Tint	3.304
+WBLK1-knee		ILCE-7M4	wb_jump	2400 K / +30 → next Tint	2.996
+WBLK1-knee		ILCE-7M4	wb_jump	2400 K / +32 → next Tint	2.104
+WBLK1-knee		ILCE-7M4	wb_jump	2450 K / +28 → next Tint	2.365
+WBLK1-knee		ILCE-7M4	wb_jump	2450 K / +30 → next Tint	3.060
+WBLK1-knee		ILCE-7M4	wb_jump	2450 K / +32 → next Tint	3.293
+WBLK1-knee		ILCE-7M4	wb_jump	2450 K / +34 → next Tint	2.416
+WBLK1-knee		ILCE-7M4	wb_jump	2500 K / +30 → next Tint	2.099
+WBLK1-knee		ILCE-7M4	wb_jump	2500 K / +32 → next Tint	2.741
+WBLK1-knee		ILCE-7M4	wb_jump	2500 K / +34 → next Tint	3.299
+WBLK1-knee		ILCE-7M4	wb_jump	2500 K / +36 → next Tint	2.593
+WBLK1-knee		ILCE-7M4	wb_jump	2550 K / +34 → next Tint	2.455
+WBLK1-knee		ILCE-7M4	wb_jump	2550 K / +36 → next Tint	3.172
+WBLK1-knee		ILCE-7M4	wb_jump	2550 K / +38 → next Tint	3.025
+WBLK1-knee		ILCE-7M4	wb_jump	2550 K / +40 → next Tint	2.149
+WBLK1-knee		ILCE-7M4	wb_jump	2600 K / +36 → next Tint	2.132
+WBLK1-knee		ILCE-7M4	wb_jump	2600 K / +38 → next Tint	2.780
+WBLK1-knee		ILCE-7M4	wb_jump	2600 K / +40 → next Tint	3.217
+WBLK1-knee		ILCE-7M4	wb_jump	2600 K / +42 → next Tint	2.439
+WBLK1-knee		ILCE-7M4	wb_jump	2650 K / +40 → next Tint	2.520
+WBLK1-knee		ILCE-7M4	wb_jump	2650 K / +42 → next Tint	3.199
+WBLK1-knee		ILCE-7M4	wb_jump	2650 K / +44 → next Tint	2.778
+WBLK1-knee		ILCE-7M4	wb_jump	2700 K / +42 → next Tint	2.342
+WBLK1-knee		ILCE-7M4	wb_jump	2700 K / +44 → next Tint	2.996
+WBLK1-knee		ILCE-7M4	wb_jump	2700 K / +46 → next Tint	3.273
+WBLK1-knee		ILCE-7M4	wb_jump	2700 K / +48 → next Kelvin	3.006
+WBLK1-knee		ILCE-7M4	wb_jump	2700 K / +48 → next Tint	2.448
+WBLK1-knee		ILCE-7M4	wb_jump	2700 K / +50 → next Kelvin	3.256
+WBLK1-knee		ILCE-7M4	wb_jump	2700 K / +52 → next Kelvin	2.918
+WBLK1-knee		ILCE-7M4	wb_jump	2700 K / +54 → next Kelvin	2.529
+WBLK1-knee		ILCE-7M4	wb_jump	2750 K / +44 → next Tint	2.168
+WBLK1-knee		ILCE-7M4	wb_jump	2750 K / +46 → next Tint	2.746
+WBLK1-knee		ILCE-7M4	wb_jump	2750 K / +48 → next Tint	3.407
+WBLK1-knee		ILCE-7M4	wb_jump	2750 K / +50 → next Kelvin	3.740
+WBLK1-knee		ILCE-7M4	wb_jump	2750 K / +50 → next Tint	2.989
+WBLK1-knee		ILCE-7M4	wb_jump	2750 K / +52 → next Kelvin	4.522
+WBLK1-knee		ILCE-7M4	wb_jump	2750 K / +52 → next Tint	2.159
+WBLK1-knee		ILCE-7M4	wb_jump	2750 K / +54 → next Kelvin	4.028
+WBLK1-knee		ILCE-7M4	wb_jump	2750 K / +56 → next Kelvin	2.900
+WBLK1-knee		ILCE-7M4	wb_jump	2750 K / +58 → next Kelvin	2.075
+WBLK1-knee		ILCE-7M4	wb_jump	2800 K / +46 → next Tint	2.027
+WBLK1-knee		ILCE-7M4	wb_jump	2800 K / +48 → next Tint	2.544
+WBLK1-knee		ILCE-7M4	wb_jump	2800 K / +50 → next Kelvin	2.227
+WBLK1-knee		ILCE-7M4	wb_jump	2800 K / +50 → next Tint	3.184
+WBLK1-knee		ILCE-7M4	wb_jump	2800 K / +52 → next Kelvin	3.994
+WBLK1-knee		ILCE-7M4	wb_jump	2800 K / +52 → next Tint	3.448
+WBLK1-knee		ILCE-7M4	wb_jump	2800 K / +54 → next Kelvin	5.266
+WBLK1-knee		ILCE-7M4	wb_jump	2800 K / +54 → next Tint	2.639
+WBLK1-knee		ILCE-7M4	wb_jump	2800 K / +56 → next Kelvin	4.407
+WBLK1-knee		ILCE-7M4	wb_jump	2800 K / +58 → next Kelvin	3.411
+WBLK1-knee		ILCE-7M4	wb_jump	2800 K / +60 → next Kelvin	2.409
+WBLK1-knee		ILCE-7M4	wb_jump	2850 K / +50 → next Tint	2.378
+WBLK1-knee		ILCE-7M4	wb_jump	2850 K / +52 → next Kelvin	3.014
+WBLK1-knee		ILCE-7M4	wb_jump	2850 K / +52 → next Tint	2.952
+WBLK1-knee		ILCE-7M4	wb_jump	2850 K / +54 → next Kelvin	4.559
+WBLK1-knee		ILCE-7M4	wb_jump	2850 K / +54 → next Tint	3.575
+WBLK1-knee		ILCE-7M4	wb_jump	2850 K / +56 → next Kelvin	5.520
+WBLK1-knee		ILCE-7M4	wb_jump	2850 K / +56 → next Tint	3.098
+WBLK1-knee		ILCE-7M4	wb_jump	2850 K / +58 → next Kelvin	5.549
+WBLK1-knee		ILCE-7M4	wb_jump	2850 K / +58 → next Tint	2.299
+WBLK1-knee		ILCE-7M4	wb_jump	2850 K / +60 → next Kelvin	4.346
+WBLK1-knee		ILCE-7M4	wb_jump	2900 K / +52 → next Tint	2.179
+WBLK1-knee		ILCE-7M4	wb_jump	2900 K / +54 → next Kelvin	3.279
+WBLK1-knee		ILCE-7M4	wb_jump	2900 K / +54 → next Tint	2.682
+WBLK1-knee		ILCE-7M4	wb_jump	2900 K / +56 → next Kelvin	4.015
+WBLK1-knee		ILCE-7M4	wb_jump	2900 K / +56 → next Tint	3.303
+WBLK1-knee		ILCE-7M4	wb_jump	2900 K / +58 → next Kelvin	5.090
+WBLK1-knee		ILCE-7M4	wb_jump	2900 K / +58 → next Tint	3.616
+WBLK1-knee		ILCE-7M4	wb_jump	2900 K / +60 → next Kelvin	5.815
+WBLK1-knee		ILCE-7M4	wb_jump	2950 K / +54 → next Kelvin	2.268
+WBLK1-knee		ILCE-7M4	wb_jump	2950 K / +54 → next Tint	2.006
+WBLK1-knee		ILCE-7M4	wb_jump	2950 K / +56 → next Kelvin	2.795
+WBLK1-knee		ILCE-7M4	wb_jump	2950 K / +56 → next Tint	2.449
+WBLK1-knee		ILCE-7M4	wb_jump	2950 K / +58 → next Kelvin	3.596
+WBLK1-knee		ILCE-7M4	wb_jump	2950 K / +58 → next Tint	2.991
+WBLK1-knee		ILCE-7M4	wb_jump	2950 K / +60 → next Kelvin	4.419
+WBLK1-knee		ILCE-7M4	wb_jump	3000 K / +58 → next Tint	2.258
+WBLK1-knee		NIKON Z 6	wb_jump	2000 K / +4 → next Tint	2.014
+WBLK1-knee		NIKON Z 6	wb_jump	2000 K / +6 → next Tint	2.633
+WBLK1-knee		NIKON Z 6	wb_jump	2000 K / +8 → next Tint	3.415
+WBLK1-knee		NIKON Z 6	wb_jump	2000 K / +10 → next Tint	3.405
+WBLK1-knee		NIKON Z 6	wb_jump	2000 K / +12 → next Tint	2.454
+WBLK1-knee		NIKON Z 6	wb_jump	2050 K / +8 → next Tint	2.532
+WBLK1-knee		NIKON Z 6	wb_jump	2050 K / +10 → next Tint	3.279
+WBLK1-knee		NIKON Z 6	wb_jump	2050 K / +12 → next Tint	3.531
+WBLK1-knee		NIKON Z 6	wb_jump	2050 K / +14 → next Tint	2.600
+WBLK1-knee		NIKON Z 6	wb_jump	2100 K / +10 → next Tint	2.454
+WBLK1-knee		NIKON Z 6	wb_jump	2100 K / +12 → next Tint	3.177
+WBLK1-knee		NIKON Z 6	wb_jump	2100 K / +14 → next Tint	3.577
+WBLK1-knee		NIKON Z 6	wb_jump	2100 K / +16 → next Tint	2.689
+WBLK1-knee		NIKON Z 6	wb_jump	2150 K / +12 → next Tint	2.233
+WBLK1-knee		NIKON Z 6	wb_jump	2150 K / +14 → next Tint	2.916
+WBLK1-knee		NIKON Z 6	wb_jump	2150 K / +16 → next Tint	3.536
+WBLK1-knee		NIKON Z 6	wb_jump	2150 K / +18 → next Tint	2.806
+WBLK1-knee		NIKON Z 6	wb_jump	2200 K / +14 → next Tint	2.130
+WBLK1-knee		NIKON Z 6	wb_jump	2200 K / +16 → next Tint	2.779
+WBLK1-knee		NIKON Z 6	wb_jump	2200 K / +18 → next Tint	3.509
+WBLK1-knee		NIKON Z 6	wb_jump	2200 K / +20 → next Tint	2.990
+WBLK1-knee		NIKON Z 6	wb_jump	2200 K / +22 → next Tint	2.066
+WBLK1-knee		NIKON Z 6	wb_jump	2250 K / +16 → next Tint	2.007
+WBLK1-knee		NIKON Z 6	wb_jump	2250 K / +18 → next Tint	2.617
+WBLK1-knee		NIKON Z 6	wb_jump	2250 K / +20 → next Tint	3.382
+WBLK1-knee		NIKON Z 6	wb_jump	2250 K / +22 → next Tint	3.232
+WBLK1-knee		NIKON Z 6	wb_jump	2250 K / +24 → next Tint	2.292
+WBLK1-knee		NIKON Z 6	wb_jump	2300 K / +20 → next Tint	2.446
+WBLK1-knee		NIKON Z 6	wb_jump	2300 K / +22 → next Tint	3.160
+WBLK1-knee		NIKON Z 6	wb_jump	2300 K / +24 → next Tint	3.463
+WBLK1-knee		NIKON Z 6	wb_jump	2300 K / +26 → next Tint	2.556
+WBLK1-knee		NIKON Z 6	wb_jump	2350 K / +22 → next Tint	2.209
+WBLK1-knee		NIKON Z 6	wb_jump	2350 K / +24 → next Tint	2.879
+WBLK1-knee		NIKON Z 6	wb_jump	2350 K / +26 → next Tint	3.441
+WBLK1-knee		NIKON Z 6	wb_jump	2350 K / +28 → next Tint	2.677
+WBLK1-knee		NIKON Z 6	wb_jump	2400 K / +24 → next Tint	2.020
+WBLK1-knee		NIKON Z 6	wb_jump	2400 K / +26 → next Tint	2.631
+WBLK1-knee		NIKON Z 6	wb_jump	2400 K / +28 → next Tint	3.374
+WBLK1-knee		NIKON Z 6	wb_jump	2400 K / +30 → next Tint	3.045
+WBLK1-knee		NIKON Z 6	wb_jump	2400 K / +32 → next Tint	2.126
+WBLK1-knee		NIKON Z 6	wb_jump	2450 K / +28 → next Tint	2.425
+WBLK1-knee		NIKON Z 6	wb_jump	2450 K / +30 → next Tint	3.129
+WBLK1-knee		NIKON Z 6	wb_jump	2450 K / +32 → next Tint	3.355
+WBLK1-knee		NIKON Z 6	wb_jump	2450 K / +34 → next Tint	2.444
+WBLK1-knee		NIKON Z 6	wb_jump	2500 K / +30 → next Tint	2.155
+WBLK1-knee		NIKON Z 6	wb_jump	2500 K / +32 → next Tint	2.806
+WBLK1-knee		NIKON Z 6	wb_jump	2500 K / +34 → next Tint	3.366
+WBLK1-knee		NIKON Z 6	wb_jump	2500 K / +36 → next Tint	2.627
+WBLK1-knee		NIKON Z 6	wb_jump	2550 K / +34 → next Tint	2.517
+WBLK1-knee		NIKON Z 6	wb_jump	2550 K / +36 → next Tint	3.244
+WBLK1-knee		NIKON Z 6	wb_jump	2550 K / +38 → next Tint	3.076
+WBLK1-knee		NIKON Z 6	wb_jump	2550 K / +40 → next Tint	2.165
+WBLK1-knee		NIKON Z 6	wb_jump	2600 K / +36 → next Tint	2.240
+WBLK1-knee		NIKON Z 6	wb_jump	2600 K / +38 → next Tint	2.897
+WBLK1-knee		NIKON Z 6	wb_jump	2600 K / +40 → next Tint	3.332
+WBLK1-knee		NIKON Z 6	wb_jump	2600 K / +42 → next Tint	2.515
+WBLK1-knee		NIKON Z 6	wb_jump	2650 K / +40 → next Tint	2.585
+WBLK1-knee		NIKON Z 6	wb_jump	2650 K / +42 → next Tint	3.271
+WBLK1-knee		NIKON Z 6	wb_jump	2650 K / +44 → next Tint	2.818
+WBLK1-knee		NIKON Z 6	wb_jump	2700 K / +42 → next Tint	2.405
+WBLK1-knee		NIKON Z 6	wb_jump	2700 K / +44 → next Tint	3.069
+WBLK1-knee		NIKON Z 6	wb_jump	2700 K / +46 → next Tint	3.338
+WBLK1-knee		NIKON Z 6	wb_jump	2700 K / +48 → next Kelvin	3.210
+WBLK1-knee		NIKON Z 6	wb_jump	2700 K / +48 → next Tint	2.470
+WBLK1-knee		NIKON Z 6	wb_jump	2700 K / +50 → next Kelvin	3.391
+WBLK1-knee		NIKON Z 6	wb_jump	2700 K / +52 → next Kelvin	2.988
+WBLK1-knee		NIKON Z 6	wb_jump	2700 K / +54 → next Kelvin	2.469
+WBLK1-knee		NIKON Z 6	wb_jump	2750 K / +44 → next Tint	2.230
+WBLK1-knee		NIKON Z 6	wb_jump	2750 K / +46 → next Tint	2.817
+WBLK1-knee		NIKON Z 6	wb_jump	2750 K / +48 → next Tint	3.487
+WBLK1-knee		NIKON Z 6	wb_jump	2750 K / +50 → next Kelvin	3.944
+WBLK1-knee		NIKON Z 6	wb_jump	2750 K / +50 → next Tint	3.033
+WBLK1-knee		NIKON Z 6	wb_jump	2750 K / +52 → next Kelvin	4.675
+WBLK1-knee		NIKON Z 6	wb_jump	2750 K / +52 → next Tint	2.165
+WBLK1-knee		NIKON Z 6	wb_jump	2750 K / +54 → next Kelvin	4.018
+WBLK1-knee		NIKON Z 6	wb_jump	2750 K / +56 → next Kelvin	2.848
+WBLK1-knee		NIKON Z 6	wb_jump	2800 K / +46 → next Tint	2.089
+WBLK1-knee		NIKON Z 6	wb_jump	2800 K / +48 → next Tint	2.614
+WBLK1-knee		NIKON Z 6	wb_jump	2800 K / +50 → next Kelvin	2.401
+WBLK1-knee		NIKON Z 6	wb_jump	2800 K / +50 → next Tint	3.264
+WBLK1-knee		NIKON Z 6	wb_jump	2800 K / +52 → next Kelvin	4.161
+WBLK1-knee		NIKON Z 6	wb_jump	2800 K / +52 → next Tint	3.518
+WBLK1-knee		NIKON Z 6	wb_jump	2800 K / +54 → next Kelvin	5.322
+WBLK1-knee		NIKON Z 6	wb_jump	2800 K / +54 → next Tint	2.662
+WBLK1-knee		NIKON Z 6	wb_jump	2800 K / +56 → next Kelvin	4.396
+WBLK1-knee		NIKON Z 6	wb_jump	2800 K / +58 → next Kelvin	3.343
+WBLK1-knee		NIKON Z 6	wb_jump	2800 K / +60 → next Kelvin	2.408
+WBLK1-knee		NIKON Z 6	wb_jump	2850 K / +50 → next Tint	2.449
+WBLK1-knee		NIKON Z 6	wb_jump	2850 K / +52 → next Kelvin	3.219
+WBLK1-knee		NIKON Z 6	wb_jump	2850 K / +52 → next Tint	3.032
+WBLK1-knee		NIKON Z 6	wb_jump	2850 K / +54 → next Kelvin	4.677
+WBLK1-knee		NIKON Z 6	wb_jump	2850 K / +54 → next Tint	3.663
+WBLK1-knee		NIKON Z 6	wb_jump	2850 K / +56 → next Kelvin	5.648
+WBLK1-knee		NIKON Z 6	wb_jump	2850 K / +56 → next Tint	3.142
+WBLK1-knee		NIKON Z 6	wb_jump	2850 K / +58 → next Kelvin	5.632
+WBLK1-knee		NIKON Z 6	wb_jump	2850 K / +58 → next Tint	2.303
+WBLK1-knee		NIKON Z 6	wb_jump	2850 K / +60 → next Kelvin	4.454
+WBLK1-knee		NIKON Z 6	wb_jump	2900 K / +52 → next Kelvin	2.159
+WBLK1-knee		NIKON Z 6	wb_jump	2900 K / +52 → next Tint	2.244
+WBLK1-knee		NIKON Z 6	wb_jump	2900 K / +54 → next Kelvin	3.374
+WBLK1-knee		NIKON Z 6	wb_jump	2900 K / +54 → next Tint	2.755
+WBLK1-knee		NIKON Z 6	wb_jump	2900 K / +56 → next Kelvin	4.119
+WBLK1-knee		NIKON Z 6	wb_jump	2900 K / +56 → next Tint	3.386
+WBLK1-knee		NIKON Z 6	wb_jump	2900 K / +58 → next Kelvin	5.203
+WBLK1-knee		NIKON Z 6	wb_jump	2900 K / +58 → next Tint	3.689
+WBLK1-knee		NIKON Z 6	wb_jump	2900 K / +60 → next Kelvin	6.018
+WBLK1-knee		NIKON Z 6	wb_jump	2950 K / +54 → next Kelvin	2.348
+WBLK1-knee		NIKON Z 6	wb_jump	2950 K / +54 → next Tint	2.065
+WBLK1-knee		NIKON Z 6	wb_jump	2950 K / +56 → next Kelvin	2.879
+WBLK1-knee		NIKON Z 6	wb_jump	2950 K / +56 → next Tint	2.516
+WBLK1-knee		NIKON Z 6	wb_jump	2950 K / +58 → next Kelvin	3.684
+WBLK1-knee		NIKON Z 6	wb_jump	2950 K / +58 → next Tint	3.066
+WBLK1-knee		NIKON Z 6	wb_jump	2950 K / +60 → next Kelvin	4.612
+WBLK1-knee		NIKON Z 6	wb_jump	3000 K / +58 → next Tint	2.319
+WBLK1-knee		Canon EOS M200	wb_jump	2000 K / +4 → next Tint	2.014
+WBLK1-knee		Canon EOS M200	wb_jump	2000 K / +6 → next Tint	2.635
+WBLK1-knee		Canon EOS M200	wb_jump	2000 K / +8 → next Tint	3.419
+WBLK1-knee		Canon EOS M200	wb_jump	2000 K / +10 → next Tint	3.322
+WBLK1-knee		Canon EOS M200	wb_jump	2000 K / +12 → next Tint	2.242
+WBLK1-knee		Canon EOS M200	wb_jump	2050 K / +8 → next Tint	2.532
+WBLK1-knee		Canon EOS M200	wb_jump	2050 K / +10 → next Tint	3.281
+WBLK1-knee		Canon EOS M200	wb_jump	2050 K / +12 → next Tint	3.473
+WBLK1-knee		Canon EOS M200	wb_jump	2050 K / +14 → next Tint	2.408
+WBLK1-knee		Canon EOS M200	wb_jump	2100 K / +10 → next Tint	2.460
+WBLK1-knee		Canon EOS M200	wb_jump	2100 K / +12 → next Tint	3.185
+WBLK1-knee		Canon EOS M200	wb_jump	2100 K / +14 → next Tint	3.540
+WBLK1-knee		Canon EOS M200	wb_jump	2100 K / +16 → next Tint	2.520
+WBLK1-knee		Canon EOS M200	wb_jump	2150 K / +12 → next Tint	2.332
+WBLK1-knee		Canon EOS M200	wb_jump	2150 K / +14 → next Tint	3.015
+WBLK1-knee		Canon EOS M200	wb_jump	2150 K / +16 → next Tint	3.614
+WBLK1-knee		Canon EOS M200	wb_jump	2150 K / +18 → next Tint	2.758
+WBLK1-knee		Canon EOS M200	wb_jump	2200 K / +14 → next Tint	2.226
+WBLK1-knee		Canon EOS M200	wb_jump	2200 K / +16 → next Tint	2.875
+WBLK1-knee		Canon EOS M200	wb_jump	2200 K / +18 → next Tint	3.597
+WBLK1-knee		Canon EOS M200	wb_jump	2200 K / +20 → next Tint	2.966
+WBLK1-knee		Canon EOS M200	wb_jump	2250 K / +16 → next Tint	2.013
+WBLK1-knee		Canon EOS M200	wb_jump	2250 K / +18 → next Tint	2.623
+WBLK1-knee		Canon EOS M200	wb_jump	2250 K / +20 → next Tint	3.388
+WBLK1-knee		Canon EOS M200	wb_jump	2250 K / +22 → next Tint	3.153
+WBLK1-knee		Canon EOS M200	wb_jump	2250 K / +24 → next Tint	2.108
+WBLK1-knee		Canon EOS M200	wb_jump	2300 K / +20 → next Tint	2.440
+WBLK1-knee		Canon EOS M200	wb_jump	2300 K / +22 → next Tint	3.154
+WBLK1-knee		Canon EOS M200	wb_jump	2300 K / +24 → next Tint	3.410
+WBLK1-knee		Canon EOS M200	wb_jump	2300 K / +26 → next Tint	2.386
+WBLK1-knee		Canon EOS M200	wb_jump	2350 K / +22 → next Tint	2.304
+WBLK1-knee		Canon EOS M200	wb_jump	2350 K / +24 → next Tint	2.973
+WBLK1-knee		Canon EOS M200	wb_jump	2350 K / +26 → next Tint	3.512
+WBLK1-knee		Canon EOS M200	wb_jump	2350 K / +28 → next Tint	2.634
+WBLK1-knee		Canon EOS M200	wb_jump	2400 K / +24 → next Tint	2.085
+WBLK1-knee		Canon EOS M200	wb_jump	2400 K / +26 → next Tint	2.696
+WBLK1-knee		Canon EOS M200	wb_jump	2400 K / +28 → next Tint	3.435
+WBLK1-knee		Canon EOS M200	wb_jump	2400 K / +30 → next Tint	3.017
+WBLK1-knee		Canon EOS M200	wb_jump	2400 K / +32 → next Tint	2.007
+WBLK1-knee		Canon EOS M200	wb_jump	2450 K / +28 → next Tint	2.417
+WBLK1-knee		Canon EOS M200	wb_jump	2450 K / +30 → next Tint	3.119
+WBLK1-knee		Canon EOS M200	wb_jump	2450 K / +32 → next Tint	3.296
+WBLK1-knee		Canon EOS M200	wb_jump	2450 K / +34 → next Tint	2.280
+WBLK1-knee		Canon EOS M200	wb_jump	2500 K / +30 → next Tint	2.248
+WBLK1-knee		Canon EOS M200	wb_jump	2500 K / +32 → next Tint	2.897
+WBLK1-knee		Canon EOS M200	wb_jump	2500 K / +34 → next Tint	3.437
+WBLK1-knee		Canon EOS M200	wb_jump	2500 K / +36 → next Tint	2.593
+WBLK1-knee		Canon EOS M200	wb_jump	2550 K / +34 → next Tint	2.507
+WBLK1-knee		Canon EOS M200	wb_jump	2550 K / +36 → next Tint	3.231
+WBLK1-knee		Canon EOS M200	wb_jump	2550 K / +38 → next Tint	2.991
+WBLK1-knee		Canon EOS M200	wb_jump	2600 K / +36 → next Tint	2.270
+WBLK1-knee		Canon EOS M200	wb_jump	2600 K / +38 → next Tint	2.925
+WBLK1-knee		Canon EOS M200	wb_jump	2600 K / +40 → next Tint	3.331
+WBLK1-knee		Canon EOS M200	wb_jump	2600 K / +42 → next Tint	2.414
+WBLK1-knee		Canon EOS M200	wb_jump	2650 K / +38 → next Tint	2.076
+WBLK1-knee		Canon EOS M200	wb_jump	2650 K / +40 → next Tint	2.671
+WBLK1-knee		Canon EOS M200	wb_jump	2650 K / +42 → next Tint	3.351
+WBLK1-knee		Canon EOS M200	wb_jump	2650 K / +44 → next Tint	2.813
+WBLK1-knee		Canon EOS M200	wb_jump	2700 K / +42 → next Tint	2.392
+WBLK1-knee		Canon EOS M200	wb_jump	2700 K / +44 → next Tint	3.054
+WBLK1-knee		Canon EOS M200	wb_jump	2700 K / +46 → next Tint	3.284
+WBLK1-knee		Canon EOS M200	wb_jump	2700 K / +48 → next Kelvin	3.711
+WBLK1-knee		Canon EOS M200	wb_jump	2700 K / +48 → next Tint	2.323
+WBLK1-knee		Canon EOS M200	wb_jump	2700 K / +50 → next Kelvin	3.694
+WBLK1-knee		Canon EOS M200	wb_jump	2700 K / +52 → next Kelvin	3.117
+WBLK1-knee		Canon EOS M200	wb_jump	2700 K / +54 → next Kelvin	2.089
+WBLK1-knee		Canon EOS M200	wb_jump	2750 K / +44 → next Tint	2.217
+WBLK1-knee		Canon EOS M200	wb_jump	2750 K / +46 → next Tint	2.802
+WBLK1-knee		Canon EOS M200	wb_jump	2750 K / +48 → next Kelvin	2.433
+WBLK1-knee		Canon EOS M200	wb_jump	2750 K / +48 → next Tint	3.465
+WBLK1-knee		Canon EOS M200	wb_jump	2750 K / +50 → next Kelvin	4.401
+WBLK1-knee		Canon EOS M200	wb_jump	2750 K / +50 → next Tint	2.930
+WBLK1-knee		Canon EOS M200	wb_jump	2750 K / +52 → next Kelvin	4.969
+WBLK1-knee		Canon EOS M200	wb_jump	2750 K / +54 → next Kelvin	3.726
+WBLK1-knee		Canon EOS M200	wb_jump	2750 K / +56 → next Kelvin	2.662
+WBLK1-knee		Canon EOS M200	wb_jump	2800 K / +46 → next Tint	2.075
+WBLK1-knee		Canon EOS M200	wb_jump	2800 K / +48 → next Tint	2.598
+WBLK1-knee		Canon EOS M200	wb_jump	2800 K / +50 → next Kelvin	2.850
+WBLK1-knee		Canon EOS M200	wb_jump	2800 K / +50 → next Tint	3.246
+WBLK1-knee		Canon EOS M200	wb_jump	2800 K / +52 → next Kelvin	4.525
+WBLK1-knee		Canon EOS M200	wb_jump	2800 K / +52 → next Tint	3.462
+WBLK1-knee		Canon EOS M200	wb_jump	2800 K / +54 → next Kelvin	5.176
+WBLK1-knee		Canon EOS M200	wb_jump	2800 K / +54 → next Tint	2.519
+WBLK1-knee		Canon EOS M200	wb_jump	2800 K / +56 → next Kelvin	4.301
+WBLK1-knee		Canon EOS M200	wb_jump	2800 K / +58 → next Kelvin	3.020
+WBLK1-knee		Canon EOS M200	wb_jump	2800 K / +60 → next Kelvin	2.107
+WBLK1-knee		Canon EOS M200	wb_jump	2850 K / +50 → next Kelvin	2.493
+WBLK1-knee		Canon EOS M200	wb_jump	2850 K / +50 → next Tint	2.436
+WBLK1-knee		Canon EOS M200	wb_jump	2850 K / +52 → next Kelvin	3.992
+WBLK1-knee		Canon EOS M200	wb_jump	2850 K / +52 → next Tint	3.018
+WBLK1-knee		Canon EOS M200	wb_jump	2850 K / +54 → next Kelvin	4.993
+WBLK1-knee		Canon EOS M200	wb_jump	2850 K / +54 → next Tint	3.638
+WBLK1-knee		Canon EOS M200	wb_jump	2850 K / +56 → next Kelvin	6.136
+WBLK1-knee		Canon EOS M200	wb_jump	2850 K / +56 → next Tint	3.023
+WBLK1-knee		Canon EOS M200	wb_jump	2850 K / +58 → next Kelvin	5.876
+WBLK1-knee		Canon EOS M200	wb_jump	2850 K / +58 → next Tint	2.107
+WBLK1-knee		Canon EOS M200	wb_jump	2850 K / +60 → next Kelvin	4.606
+WBLK1-knee		Canon EOS M200	wb_jump	2900 K / +52 → next Kelvin	2.890
+WBLK1-knee		Canon EOS M200	wb_jump	2900 K / +52 → next Tint	2.225
+WBLK1-knee		Canon EOS M200	wb_jump	2900 K / +54 → next Kelvin	3.645
+WBLK1-knee		Canon EOS M200	wb_jump	2900 K / +54 → next Tint	2.733
+WBLK1-knee		Canon EOS M200	wb_jump	2900 K / +56 → next Kelvin	4.566
+WBLK1-knee		Canon EOS M200	wb_jump	2900 K / +56 → next Tint	3.360
+WBLK1-knee		Canon EOS M200	wb_jump	2900 K / +58 → next Kelvin	5.503
+WBLK1-knee		Canon EOS M200	wb_jump	2900 K / +58 → next Tint	3.624
+WBLK1-knee		Canon EOS M200	wb_jump	2900 K / +60 → next Kelvin	6.326
+WBLK1-knee		Canon EOS M200	wb_jump	2950 K / +54 → next Kelvin	2.583
+WBLK1-knee		Canon EOS M200	wb_jump	2950 K / +54 → next Tint	2.040
+WBLK1-knee		Canon EOS M200	wb_jump	2950 K / +56 → next Kelvin	3.289
+WBLK1-knee		Canon EOS M200	wb_jump	2950 K / +56 → next Tint	2.487
+WBLK1-knee		Canon EOS M200	wb_jump	2950 K / +58 → next Kelvin	3.944
+WBLK1-knee		Canon EOS M200	wb_jump	2950 K / +58 → next Tint	3.032
+WBLK1-knee		Canon EOS M200	wb_jump	2950 K / +60 → next Kelvin	4.913
+WBLK1-knee		Canon EOS M200	wb_jump	3000 K / +58 → next Tint	2.284
+WBLK1-knee		GFX100 II	wb_jump	2000 K / +4 → next Tint	2.003
+WBLK1-knee		GFX100 II	wb_jump	2000 K / +6 → next Tint	2.625
+WBLK1-knee		GFX100 II	wb_jump	2000 K / +8 → next Tint	3.410
+WBLK1-knee		GFX100 II	wb_jump	2000 K / +10 → next Tint	3.385
+WBLK1-knee		GFX100 II	wb_jump	2000 K / +12 → next Tint	2.408
+WBLK1-knee		GFX100 II	wb_jump	2050 K / +8 → next Tint	2.520
+WBLK1-knee		GFX100 II	wb_jump	2050 K / +10 → next Tint	3.269
+WBLK1-knee		GFX100 II	wb_jump	2050 K / +12 → next Tint	3.512
+WBLK1-knee		GFX100 II	wb_jump	2050 K / +14 → next Tint	2.559
+WBLK1-knee		GFX100 II	wb_jump	2100 K / +10 → next Tint	2.446
+WBLK1-knee		GFX100 II	wb_jump	2100 K / +12 → next Tint	3.170
+WBLK1-knee		GFX100 II	wb_jump	2100 K / +14 → next Tint	3.565
+WBLK1-knee		GFX100 II	wb_jump	2100 K / +16 → next Tint	2.660
+WBLK1-knee		GFX100 II	wb_jump	2150 K / +12 → next Tint	2.216
+WBLK1-knee		GFX100 II	wb_jump	2150 K / +14 → next Tint	2.899
+WBLK1-knee		GFX100 II	wb_jump	2150 K / +16 → next Tint	3.517
+WBLK1-knee		GFX100 II	wb_jump	2150 K / +18 → next Tint	2.775
+WBLK1-knee		GFX100 II	wb_jump	2200 K / +14 → next Tint	2.109
+WBLK1-knee		GFX100 II	wb_jump	2200 K / +16 → next Tint	2.757
+WBLK1-knee		GFX100 II	wb_jump	2200 K / +18 → next Tint	3.485
+WBLK1-knee		GFX100 II	wb_jump	2200 K / +20 → next Tint	2.960
+WBLK1-knee		GFX100 II	wb_jump	2200 K / +22 → next Tint	2.033
+WBLK1-knee		GFX100 II	wb_jump	2250 K / +18 → next Tint	2.591
+WBLK1-knee		GFX100 II	wb_jump	2250 K / +20 → next Tint	3.355
+WBLK1-knee		GFX100 II	wb_jump	2250 K / +22 → next Tint	3.202
+WBLK1-knee		GFX100 II	wb_jump	2250 K / +24 → next Tint	2.262
+WBLK1-knee		GFX100 II	wb_jump	2300 K / +20 → next Tint	2.419
+WBLK1-knee		GFX100 II	wb_jump	2300 K / +22 → next Tint	3.130
+WBLK1-knee		GFX100 II	wb_jump	2300 K / +24 → next Tint	3.431
+WBLK1-knee		GFX100 II	wb_jump	2300 K / +26 → next Tint	2.527
+WBLK1-knee		GFX100 II	wb_jump	2350 K / +22 → next Tint	2.190
+WBLK1-knee		GFX100 II	wb_jump	2350 K / +24 → next Tint	2.857
+WBLK1-knee		GFX100 II	wb_jump	2350 K / +26 → next Tint	3.417
+WBLK1-knee		GFX100 II	wb_jump	2350 K / +28 → next Tint	2.659
+WBLK1-knee		GFX100 II	wb_jump	2400 K / +26 → next Tint	2.598
+WBLK1-knee		GFX100 II	wb_jump	2400 K / +28 → next Tint	3.337
+WBLK1-knee		GFX100 II	wb_jump	2400 K / +30 → next Tint	3.014
+WBLK1-knee		GFX100 II	wb_jump	2400 K / +32 → next Tint	2.104
+WBLK1-knee		GFX100 II	wb_jump	2450 K / +28 → next Tint	2.391
+WBLK1-knee		GFX100 II	wb_jump	2450 K / +30 → next Tint	3.090
+WBLK1-knee		GFX100 II	wb_jump	2450 K / +32 → next Tint	3.317
+WBLK1-knee		GFX100 II	wb_jump	2450 K / +34 → next Tint	2.421
+WBLK1-knee		GFX100 II	wb_jump	2500 K / +30 → next Tint	2.121
+WBLK1-knee		GFX100 II	wb_jump	2500 K / +32 → next Tint	2.767
+WBLK1-knee		GFX100 II	wb_jump	2500 K / +34 → next Tint	3.324
+WBLK1-knee		GFX100 II	wb_jump	2500 K / +36 → next Tint	2.601
+WBLK1-knee		GFX100 II	wb_jump	2550 K / +34 → next Tint	2.478
+WBLK1-knee		GFX100 II	wb_jump	2550 K / +36 → next Tint	3.198
+WBLK1-knee		GFX100 II	wb_jump	2550 K / +38 → next Tint	3.041
+WBLK1-knee		GFX100 II	wb_jump	2550 K / +40 → next Tint	2.149
+WBLK1-knee		GFX100 II	wb_jump	2600 K / +36 → next Tint	2.181
+WBLK1-knee		GFX100 II	wb_jump	2600 K / +38 → next Tint	2.832
+WBLK1-knee		GFX100 II	wb_jump	2600 K / +40 → next Tint	3.267
+WBLK1-knee		GFX100 II	wb_jump	2600 K / +42 → next Tint	2.472
+WBLK1-knee		GFX100 II	wb_jump	2650 K / +40 → next Tint	2.540
+WBLK1-knee		GFX100 II	wb_jump	2650 K / +42 → next Tint	3.220
+WBLK1-knee		GFX100 II	wb_jump	2650 K / +44 → next Tint	2.787
+WBLK1-knee		GFX100 II	wb_jump	2700 K / +42 → next Tint	2.360
+WBLK1-knee		GFX100 II	wb_jump	2700 K / +44 → next Tint	3.016
+WBLK1-knee		GFX100 II	wb_jump	2700 K / +46 → next Tint	3.290
+WBLK1-knee		GFX100 II	wb_jump	2700 K / +48 → next Kelvin	3.042
+WBLK1-knee		GFX100 II	wb_jump	2700 K / +48 → next Tint	2.450
+WBLK1-knee		GFX100 II	wb_jump	2700 K / +50 → next Kelvin	3.271
+WBLK1-knee		GFX100 II	wb_jump	2700 K / +52 → next Kelvin	2.914
+WBLK1-knee		GFX100 II	wb_jump	2700 K / +54 → next Kelvin	2.512
+WBLK1-knee		GFX100 II	wb_jump	2750 K / +44 → next Tint	2.185
+WBLK1-knee		GFX100 II	wb_jump	2750 K / +46 → next Tint	2.764
+WBLK1-knee		GFX100 II	wb_jump	2750 K / +48 → next Tint	3.427
+WBLK1-knee		GFX100 II	wb_jump	2750 K / +50 → next Kelvin	3.770
+WBLK1-knee		GFX100 II	wb_jump	2750 K / +50 → next Tint	2.997
+WBLK1-knee		GFX100 II	wb_jump	2750 K / +52 → next Kelvin	4.537
+WBLK1-knee		GFX100 II	wb_jump	2750 K / +52 → next Tint	2.156
+WBLK1-knee		GFX100 II	wb_jump	2750 K / +54 → next Kelvin	4.023
+WBLK1-knee		GFX100 II	wb_jump	2750 K / +56 → next Kelvin	2.921
+WBLK1-knee		GFX100 II	wb_jump	2750 K / +58 → next Kelvin	2.094
+WBLK1-knee		GFX100 II	wb_jump	2800 K / +46 → next Tint	2.043
+WBLK1-knee		GFX100 II	wb_jump	2800 K / +48 → next Tint	2.561
+WBLK1-knee		GFX100 II	wb_jump	2800 K / +50 → next Kelvin	2.211
+WBLK1-knee		GFX100 II	wb_jump	2800 K / +50 → next Tint	3.203
+WBLK1-knee		GFX100 II	wb_jump	2800 K / +52 → next Kelvin	3.969
+WBLK1-knee		GFX100 II	wb_jump	2800 K / +52 → next Tint	3.463
+WBLK1-knee		GFX100 II	wb_jump	2800 K / +54 → next Kelvin	5.225
+WBLK1-knee		GFX100 II	wb_jump	2800 K / +54 → next Tint	2.641
+WBLK1-knee		GFX100 II	wb_jump	2800 K / +56 → next Kelvin	4.379
+WBLK1-knee		GFX100 II	wb_jump	2800 K / +58 → next Kelvin	3.377
+WBLK1-knee		GFX100 II	wb_jump	2800 K / +60 → next Kelvin	2.346
+WBLK1-knee		GFX100 II	wb_jump	2850 K / +50 → next Tint	2.401
+WBLK1-knee		GFX100 II	wb_jump	2850 K / +52 → next Kelvin	3.308
+WBLK1-knee		GFX100 II	wb_jump	2850 K / +52 → next Tint	2.978
+WBLK1-knee		GFX100 II	wb_jump	2850 K / +54 → next Kelvin	4.865
+WBLK1-knee		GFX100 II	wb_jump	2850 K / +54 → next Tint	3.601
+WBLK1-knee		GFX100 II	wb_jump	2850 K / +56 → next Kelvin	5.877
+WBLK1-knee		GFX100 II	wb_jump	2850 K / +56 → next Tint	3.100
+WBLK1-knee		GFX100 II	wb_jump	2850 K / +58 → next Kelvin	5.899
+WBLK1-knee		GFX100 II	wb_jump	2850 K / +58 → next Tint	2.281
+WBLK1-knee		GFX100 II	wb_jump	2850 K / +60 → next Kelvin	4.641
+WBLK1-knee		GFX100 II	wb_jump	2900 K / +52 → next Kelvin	2.225
+WBLK1-knee		GFX100 II	wb_jump	2900 K / +52 → next Tint	2.192
+WBLK1-knee		GFX100 II	wb_jump	2900 K / +54 → next Kelvin	3.538
+WBLK1-knee		GFX100 II	wb_jump	2900 K / +54 → next Tint	2.696
+WBLK1-knee		GFX100 II	wb_jump	2900 K / +56 → next Kelvin	4.322
+WBLK1-knee		GFX100 II	wb_jump	2900 K / +56 → next Tint	3.318
+WBLK1-knee		GFX100 II	wb_jump	2900 K / +58 → next Kelvin	5.413
+WBLK1-knee		GFX100 II	wb_jump	2900 K / +58 → next Tint	3.621
+WBLK1-knee		GFX100 II	wb_jump	2900 K / +60 → next Kelvin	6.106
+WBLK1-knee		GFX100 II	wb_jump	2950 K / +54 → next Kelvin	2.493
+WBLK1-knee		GFX100 II	wb_jump	2950 K / +54 → next Tint	2.010
+WBLK1-knee		GFX100 II	wb_jump	2950 K / +56 → next Kelvin	3.064
+WBLK1-knee		GFX100 II	wb_jump	2950 K / +56 → next Tint	2.453
+WBLK1-knee		GFX100 II	wb_jump	2950 K / +58 → next Kelvin	3.876
+WBLK1-knee		GFX100 II	wb_jump	2950 K / +58 → next Tint	2.994
+WBLK1-knee		GFX100 II	wb_jump	2950 K / +60 → next Kelvin	4.672
+WBLK1-knee		GFX100 II	wb_jump	3000 K / +58 → next Tint	2.253

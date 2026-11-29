@@ -2267,11 +2267,14 @@ const WB_LIMITS: [(&str, f64); 3] = [("wb_jump", 2.0), ("wb_turn", 0.5), ("wb_fa
 
 /// The grey's colour at each grid point (None: no balance).
 fn wb_grid(make: &str, model: &str) -> Vec<Vec<Option<[f64; 3]>>> {
-    use rawtonic_rawdecode::color_calibration::white_balance_multipliers;
-    use rawtonic_rawdecode::raw_processing::image_color_at;
+    use rawtonic_rawdecode::color_calibration::{WhiteLimits, white_balance_multipliers};
+    use rawtonic_rawdecode::raw_processing::{BalanceOverride, image_color_at};
+    // New edits solve Kelvin with limits (`renderVersion` 23, WBLK1).
+    let limits = WhiteLimits::DngSdk;
     let calibrations = rawtonic_rawdecode::camera_matrices::corrected_color_matrix(make, model)
         .unwrap_or_else(|| panic!("{make} {model}: no calibrations"));
-    let shot = white_balance_multipliers(&calibrations, None, 2500.0, 0.0, 1.0).expect("2500 K");
+    let shot =
+        white_balance_multipliers(&calibrations, None, 2500.0, 0.0, 1.0, limits).expect("2500 K");
     // The camera's response to a grey under that light.
     let grey = [0, 1, 2].map(|c| 0.18 / f64::from(shot[c]));
     (0..=20)
@@ -2279,9 +2282,16 @@ fn wb_grid(make: &str, model: &str) -> Vec<Vec<Option<[f64; 3]>>> {
             (0..=60)
                 .map(|i| {
                     let (temperature, tint) = (2000.0 + 50.0 * t as f64, -60.0 + 2.0 * i as f64);
-                    let wb =
-                        white_balance_multipliers(&calibrations, None, temperature, tint, 1.0)?;
-                    let colour = image_color_at(&calibrations, false, wb)?;
+                    let wb = white_balance_multipliers(
+                        &calibrations,
+                        None,
+                        temperature,
+                        tint,
+                        1.0,
+                        limits,
+                    )?;
+                    let colour =
+                        image_color_at(&calibrations, false, BalanceOverride { wb, limits })?;
                     let balanced = [0, 1, 2].map(|c| grey[c] * f64::from(wb[c]));
                     let rgb = colour.camera_to_srgb.map(|row| {
                         (0..3).map(|c| f64::from(row[c]) * balanced[c]).sum::<f64>() as f32
