@@ -200,13 +200,6 @@ ARTG1-BL	blacks +50	sign letters / blur 1	rim	top background 464-624 left edge	1
 ARTG1-BL	blacks +50	sign letters / blur 1	rim	top background 464-624 right edge	1.7471
 ARTG1-BL	blacks +50	sign letters / blur 1	rim	top background 784-984 left edge	1.7565
 ARTG1-BL	blacks +50	sign letters / blur 1	rim	top background 784-984 right edge	1.7773
-ARTG1-DHZ	clarity +50, dehaze +50	LED blue wall / blur 12	outline	top background 1384-1620 left edge	2.0601
-ARTG1-DHZ	clarity +50, dehaze +50	LED blue wall / blur 12	outline	top background 464-624 right edge	2.0840
-ARTG1-DHZ	clarity +50, dehaze +50	LED blue wall / blur 12	outline	top background 784-984 left edge	2.0678
-ARTG1-DHZ	clarity +50, dehaze +50	LED blue wall / blur 12	outline	top background 784-984 right edge	2.0580
-ARTG1-DHZ	clarity +50, dehaze +50	LED blue wall / blur 4	outline	top background 112-252 right edge	2.2600
-ARTG1-DHZ	clarity +50, dehaze +50	LED blue wall / blur 4	outline	top background 276-416 left edge	2.2567
-ARTG1-DHZ	clarity +50, dehaze +50	LED blue wall / blur 4	outline	top background 464-624 right edge	2.0122
 ARTG1-DHZ	clarity +50, dehaze +50	flat patches	hue	LED red	2.2744
 ARTG1-DHZ	clarity +50, dehaze +50	gradients	band	red-magenta-blue sweep x 1545-1608	0.8330
 ARTG1-DHZ	clarity +50, dehaze +50	raw: LED blue wall / blur 4	outline	bottom background 0-100 right edge	3.3255
@@ -219,12 +212,6 @@ ARTG1-DHZ	clarity +50, dehaze +50	raw: LED blue wall / blur 4	outline	bottom bac
 ARTG1-DHZ	clarity +50, dehaze +50	raw: LED blue wall / blur 4	outline	bottom background 464-624 right edge	2.7616
 ARTG1-DHZ	clarity +50, dehaze +50	raw: LED blue wall / blur 4	outline	bottom background 784-984 left edge	2.7838
 ARTG1-DHZ	clarity +50, dehaze +50	raw: LED blue wall / blur 4	outline	bottom background 784-984 right edge	2.7727
-ARTG1-DHZ	dehaze +100	LED blue wall / blur 1	rim	top background 1384-1620 left edge	3.4402
-ARTG1-DHZ	dehaze +100	LED blue wall / blur 1	rim	top background 276-416 right edge	3.5041
-ARTG1-DHZ	dehaze +100	LED blue wall / blur 1	rim	top background 464-624 left edge	3.4744
-ARTG1-DHZ	dehaze +100	LED blue wall / blur 1	rim	top background 464-624 right edge	3.4970
-ARTG1-DHZ	dehaze +100	LED blue wall / blur 1	rim	top background 784-984 left edge	3.4528
-ARTG1-DHZ	dehaze +100	LED blue wall / blur 1	rim	top background 784-984 right edge	3.5149
 ARTG1-DHZ	dehaze +100	clipped highlights / blur 1	rim	bottom background 0-100 right edge	12.1053
 ARTG1-DHZ	dehaze +100	clipped highlights / blur 1	rim	bottom background 112-252 left edge	12.1247
 ARTG1-DHZ	dehaze +100	clipped highlights / blur 1	rim	bottom background 112-252 right edge	14.9300
@@ -511,7 +498,7 @@ ARTG1-EXP	exposure +2	LED blue wall / blur 1	rim	top bar/block 624-784 left edge
 ARTG1-EXP	exposure +2	LED blue wall / blur 1	rim	top bar/block 624-784 right edge	1.2202
 ARTG1-EXP	exposure +2	LED blue wall / blur 1	rim	top bar/block 984-1384 left edge	1.3189
 ARTG1-EXP	exposure +2	LED blue wall / blur 1	rim	top bar/block 984-1384 right edge	1.2379
-ARTG1-EXP	exposure +2	gradients	band	red-magenta-blue sweep x 1097-1160	0.5055
+ARTG1-EXP	exposure +2	gradients	band	red-magenta-blue sweep x 1097-1160	0.6773
 ARTG1-EXP	exposure +2	narrow bright bars, ISO 6400	rim	bottom background 1360-1620 left edge	1.4800
 ARTG1-EXP	exposure +2	narrow bright bars, ISO 6400	rim	bottom background 440-680 right edge	1.2170
 ARTG1-EXP	exposure +2	narrow bright bars, ISO 6400	rim	bottom background 760-1060 right edge	1.3650
@@ -519,30 +506,26 @@ ARTG1-EXP	exposure +2	narrow bright bars, ISO 6400	rim	top background 1360-1620 
 ARTG1-EXP	exposure +2	narrow bright bars, ISO 6400	rim	top background 440-680 left edge	1.1094
 ARTG1-EXP	exposure +2	narrow bright bars, ISO 6400	rim	top background 440-680 right edge	1.5798
 ARTG1-EXP	exposure +2	narrow bright bars, ISO 6400	rim	top background 760-1060 left edge	1.0345
-ARTG1-EXP	exposure +2	raw: LED blue wall / blur 4	rim	top background 0-100 right edge	2.3693
-ARTG1-EXP	exposure +2	raw: LED blue wall / blur 4	rim	top background 112-252 left edge	2.5034
-ARTG1-EXP	exposure +2	raw: LED blue wall / blur 4	rim	top background 112-252 right edge	1.1571
-ARTG1-EXP	exposure +2	raw: LED blue wall / blur 4	rim	top background 1384-1620 left edge	1.2682
-ARTG1-EXP	exposure +2	raw: LED blue wall / blur 4	rim	top background 276-416 left edge	1.2381
-ARTG1-EXP	exposure +2	raw: LED blue wall / blur 4	rim	top background 276-416 right edge	1.2635
-ARTG1-EXP	exposure +2	raw: LED blue wall / blur 4	rim	top background 464-624 left edge	1.2214
-ARTG1-EXP	exposure +2	raw: LED blue wall / blur 4	rim	top background 464-624 right edge	1.5089
-ARTG1-EXP	exposure +2	raw: LED blue wall / blur 4	rim	top background 784-984 left edge	1.3842
-ARTG1-EXP	exposure +2	raw: LED blue wall / blur 4	rim	top background 784-984 right edge	1.4408
+ARTG1-EXP	exposure +2	raw: LED blue wall / blur 4	rim	top background 112-252 right edge	2.8078
+ARTG1-EXP	exposure +2	raw: LED blue wall / blur 4	rim	top background 1384-1620 left edge	2.9503
+ARTG1-EXP	exposure +2	raw: LED blue wall / blur 4	rim	top background 276-416 left edge	2.9599
+ARTG1-EXP	exposure +2	raw: LED blue wall / blur 4	rim	top background 276-416 right edge	2.8249
+ARTG1-EXP	exposure +2	raw: LED blue wall / blur 4	rim	top background 464-624 left edge	2.9380
+ARTG1-EXP	exposure +2	raw: LED blue wall / blur 4	rim	top background 464-624 right edge	2.8610
+ARTG1-EXP	exposure +2	raw: LED blue wall / blur 4	rim	top background 784-984 left edge	2.9849
+ARTG1-EXP	exposure +2	raw: LED blue wall / blur 4	rim	top background 784-984 right edge	2.8564
 ARTG1-GMT	saturation +100	gradients	band	red-magenta-blue sweep x 1545-1608	1.1091
 ARTG1-GMT	saturation +50	gradients	band	red-magenta-blue sweep x 1545-1608	0.8583
 ARTG1-HUE	contrast +100	flat patches	hue	LED blue, dark	4.1592
 ARTG1-HUE	contrast +50	flat patches	hue	LED blue, dark	2.0762
-ARTG1-HUE	contrast -100	flat patches	hue	LED blue beyond sRGB	3.6769
-ARTG1-HUE	contrast -100	flat patches	hue	LED blue, dark	3.4911
-ARTG1-HUE	exposure +2	flat patches	hue	LED blue beyond sRGB	2.3400
+ARTG1-HUE	contrast -100	flat patches	hue	LED blue, dark	4.6546
 ARTG1-HUE	exposure +2, highlights -100	flat patches	hue	LED blue	2.0067
 ARTG1-HUE	exposure -2	flat patches	hue	LED blue, dark	2.7507
 ARTG1-HUE	saturation +100	flat patches	hue	LED red	4.5829
 ARTG1-HUE	saturation +50	flat patches	hue	LED red	2.1947
 ARTG1-MSK	linear mask, exposure +2	gradients	band	grey to LED blue x 1097-1160	0.6128
 ARTG1-MSK	linear mask, exposure +2	gradients	band	red-magenta-blue sweep x 1097-1160	0.8764
-ARTG1-MSK	linear mask, exposure +2	gradients	band	red-magenta-blue sweep x 1161-1224	0.5579
+ARTG1-MSK	linear mask, exposure +2	gradients	band	red-magenta-blue sweep x 1161-1224	0.6491
 ARTG1-GMT	shadows -100	gradients	band	red-magenta-blue sweep x 1545-1608	0.6431
 ARTG1-GMT	shadows -50	gradients	band	red-magenta-blue sweep x 1545-1608	0.5772
 ARTG1-RAW	contrast +100	raw: LED blue wall / blur 4	rim	bottom background 0-100 right edge	2.6438
@@ -565,12 +548,8 @@ ARTG1-RAW	contrast +50	raw: LED blue wall / blur 4	rim	bottom background 464-624
 ARTG1-RAW	contrast +50	raw: LED blue wall / blur 4	rim	bottom background 464-624 right edge	1.3547
 ARTG1-RAW	contrast +50	raw: LED blue wall / blur 4	rim	bottom background 784-984 left edge	1.3649
 ARTG1-RAW	contrast +50	raw: LED blue wall / blur 4	rim	bottom background 784-984 right edge	1.3638
-ARTG1-RAW	defringePurpleAmount 10 (no edge-fringe pass)	raw: LED blue wall / blur 4	rim	top bar/block 252-276 left edge	1.2880
-ARTG1-RAW	defringePurpleAmount 10 (no edge-fringe pass)	raw: LED blue wall / blur 4	rim	top bar/block 252-276 right edge	1.4546
-ARTG1-RAW	defringePurpleAmount 20 (no edge-fringe pass)	raw: LED blue wall / blur 4	rim	top bar/block 252-276 left edge	1.2880
-ARTG1-RAW	defringePurpleAmount 20 (no edge-fringe pass)	raw: LED blue wall / blur 4	rim	top bar/block 252-276 right edge	1.4546
-ARTG1-RAW	saturation +100	raw: LED blue wall / blur 4	outline	top bar/block 100-112 left edge	2.0479
-ARTG1-RAW	saturation +100	raw: LED blue wall / blur 4	outline	top bar/block 100-112 right edge	2.0398
+ARTG1-RAW	saturation +100	raw: LED blue wall / blur 4	outline	top bar/block 100-112 left edge	3.1632
+ARTG1-RAW	saturation +100	raw: LED blue wall / blur 4	outline	top bar/block 100-112 right edge	3.1531
 ARTG1-RAW	saturation +50	raw: LED blue wall / blur 4	outline	bottom background 0-100 right edge	2.1342
 ARTG1-RAW	saturation +50	raw: LED blue wall / blur 4	outline	bottom background 112-252 left edge	2.1276
 ARTG1-RAW	saturation +50	raw: LED blue wall / blur 4	outline	bottom background 112-252 right edge	2.0283
@@ -1175,7 +1154,6 @@ ARTG1-SH	shadows +50	clipped highlights / blur 1	rim	top background 464-624 left
 ARTG1-SH	shadows +50	clipped highlights / blur 1	rim	top background 464-624 right edge	3.1636
 ARTG1-SH	shadows +50	clipped highlights / blur 1	rim	top background 784-984 left edge	3.1718
 ARTG1-SH	shadows +50	clipped highlights / blur 1	rim	top background 784-984 right edge	3.1719
-ARTG1-SH	shadows +50	flat patches	blotch	LED blue, dark	0.5148
 ARTG1-SH	shadows +50	fringed edges / blur 1	rim	bottom background 0-100 right edge	2.9480
 ARTG1-SH	shadows +50	fringed edges / blur 1	rim	bottom background 112-252 left edge	2.8791
 ARTG1-SH	shadows +50	fringed edges / blur 1	rim	bottom background 112-252 right edge	2.9445
@@ -1263,48 +1241,36 @@ ARTG1-SHP	sharpness 100	clipped highlights / blur 1	rim	bottom background 464-62
 ARTG1-SHP	sharpness 100	clipped highlights / blur 1	rim	bottom background 464-624 right edge	3.0523
 ARTG1-SHP	sharpness 100	clipped highlights / blur 1	rim	bottom background 784-984 left edge	3.1352
 ARTG1-SHP	sharpness 100	clipped highlights / blur 1	rim	bottom background 784-984 right edge	3.0926
-ARTG1-VIB	saturation +50, vibrance +50	flat patches	hue	LED blue, dark	2.6577
+ARTG1-VIB	saturation +50, vibrance +50	flat patches	hue	LED blue, dark	3.8646
 ARTG1-VIB	saturation +50, vibrance +50	flat patches	hue	LED red	2.3021
 ARTG1-VIB	saturation +50, vibrance +50	gradients	band	red-magenta-blue sweep x 1545-1608	0.9620
 ARTG1-VIB	saturation +50, vibrance +50	narrow bright bars, ISO 6400	mottle	top 40 px bar	0.5648
-ARTG1-VIB	saturation +50, vibrance +50	raw: LED blue wall / blur 4	outline	top bar/block 100-112 left edge	2.1326
-ARTG1-VIB	saturation +50, vibrance +50	raw: LED blue wall / blur 4	outline	top bar/block 100-112 right edge	2.1273
-ARTG1-VIB	vibrance +100	LED blue beyond sRGB, ISO 800 / blur 4	blotch	top wall	1.0012
-ARTG1-VIB	vibrance +100	LED blue beyond sRGB, ISO 800 / blur 4	outline	bottom background 0-100 right edge	3.7449
+ARTG1-VIB	saturation +50, vibrance +50	raw: LED blue wall / blur 4	outline	top bar/block 100-112 left edge	3.3006
+ARTG1-VIB	saturation +50, vibrance +50	raw: LED blue wall / blur 4	outline	top bar/block 100-112 right edge	3.2939
+ARTG1-VIB	vibrance +100	LED blue beyond sRGB, ISO 800 / blur 4	outline	bottom background 0-100 right edge	4.4071
 ARTG1-VIB	vibrance +100	LED blue beyond sRGB, ISO 800 / blur 4	outline	bottom background 112-252 left edge	4.0362
-ARTG1-VIB	vibrance +100	LED blue beyond sRGB, ISO 800 / blur 4	outline	bottom background 112-252 right edge	3.6023
-ARTG1-VIB	vibrance +100	LED blue beyond sRGB, ISO 800 / blur 4	outline	bottom background 1384-1620 left edge	3.7495
-ARTG1-VIB	vibrance +100	LED blue beyond sRGB, ISO 800 / blur 4	outline	bottom background 276-416 left edge	3.5391
-ARTG1-VIB	vibrance +100	LED blue beyond sRGB, ISO 800 / blur 4	outline	bottom background 276-416 right edge	3.9193
-ARTG1-VIB	vibrance +100	LED blue beyond sRGB, ISO 800 / blur 4	outline	bottom background 464-624 left edge	3.5396
-ARTG1-VIB	vibrance +100	LED blue beyond sRGB, ISO 800 / blur 4	outline	bottom background 464-624 right edge	3.4155
-ARTG1-VIB	vibrance +100	LED blue beyond sRGB, ISO 800 / blur 4	outline	bottom background 784-984 left edge	3.2597
-ARTG1-VIB	vibrance +100	LED blue beyond sRGB, ISO 800 / blur 4	outline	bottom background 784-984 right edge	3.7472
+ARTG1-VIB	vibrance +100	LED blue beyond sRGB, ISO 800 / blur 4	outline	bottom background 112-252 right edge	4.3859
+ARTG1-VIB	vibrance +100	LED blue beyond sRGB, ISO 800 / blur 4	outline	bottom background 1384-1620 left edge	4.5143
+ARTG1-VIB	vibrance +100	LED blue beyond sRGB, ISO 800 / blur 4	outline	bottom background 276-416 left edge	4.3596
+ARTG1-VIB	vibrance +100	LED blue beyond sRGB, ISO 800 / blur 4	outline	bottom background 276-416 right edge	4.4772
+ARTG1-VIB	vibrance +100	LED blue beyond sRGB, ISO 800 / blur 4	outline	bottom background 464-624 left edge	4.5449
+ARTG1-VIB	vibrance +100	LED blue beyond sRGB, ISO 800 / blur 4	outline	bottom background 464-624 right edge	4.4438
+ARTG1-VIB	vibrance +100	LED blue beyond sRGB, ISO 800 / blur 4	outline	bottom background 784-984 left edge	4.3999
+ARTG1-VIB	vibrance +100	LED blue beyond sRGB, ISO 800 / blur 4	outline	bottom background 784-984 right edge	4.3308
 ARTG1-VIB	vibrance +100	LED blue beyond sRGB, ISO 800 / blur 4	outline	bottom bar/block 100-112 left edge	4.1349
 ARTG1-VIB	vibrance +100	LED blue beyond sRGB, ISO 800 / blur 4	outline	bottom bar/block 100-112 right edge	4.3114
-ARTG1-VIB	vibrance +100	LED blue beyond sRGB, ISO 800 / blur 4	outline	top background 0-100 right edge	2.3434
-ARTG1-VIB	vibrance +100	LED blue beyond sRGB, ISO 800 / blur 4	outline	top background 112-252 left edge	2.4068
-ARTG1-VIB	vibrance +100	LED blue beyond sRGB, ISO 800 / blur 4	outline	top background 1384-1620 left edge	2.1972
-ARTG1-VIB	vibrance +100	LED blue beyond sRGB, ISO 800 / blur 4	outline	top background 276-416 left edge	2.1374
-ARTG1-VIB	vibrance +100	LED blue beyond sRGB, ISO 800 / blur 4	outline	top background 276-416 right edge	2.0027
-ARTG1-VIB	vibrance +100	LED blue beyond sRGB, ISO 800 / blur 4	outline	top background 464-624 left edge	2.1432
-ARTG1-VIB	vibrance +100	LED blue beyond sRGB, ISO 800 / blur 4	outline	top background 464-624 right edge	2.2051
-ARTG1-VIB	vibrance +100	LED blue beyond sRGB, ISO 800 / blur 4	outline	top background 784-984 left edge	2.2731
-ARTG1-VIB	vibrance +100	LED blue beyond sRGB, ISO 800 / blur 4	outline	top background 784-984 right edge	2.1858
-ARTG1-VIB	vibrance +100	LED blue beyond sRGB, ISO 800 / blur 4	outline	top bar/block 100-112 left edge	3.2196
-ARTG1-VIB	vibrance +100	LED blue beyond sRGB, ISO 800 / blur 4	outline	top bar/block 100-112 right edge	2.7320
-ARTG1-VIB	vibrance +100	LED blue beyond sRGB, ISO 800 / blur 4	rim	bottom background 0-100 right edge	16.1016
-ARTG1-VIB	vibrance +100	LED blue beyond sRGB, ISO 800 / blur 4	rim	bottom background 112-252 left edge	17.4110
-ARTG1-VIB	vibrance +100	LED blue beyond sRGB, ISO 800 / blur 4	rim	bottom background 112-252 right edge	15.6688
-ARTG1-VIB	vibrance +100	LED blue beyond sRGB, ISO 800 / blur 4	rim	bottom background 1384-1620 left edge	18.1840
-ARTG1-VIB	vibrance +100	LED blue beyond sRGB, ISO 800 / blur 4	rim	bottom background 276-416 left edge	14.7535
-ARTG1-VIB	vibrance +100	LED blue beyond sRGB, ISO 800 / blur 4	rim	bottom background 276-416 right edge	17.9566
-ARTG1-VIB	vibrance +100	LED blue beyond sRGB, ISO 800 / blur 4	rim	bottom background 464-624 left edge	17.3978
-ARTG1-VIB	vibrance +100	LED blue beyond sRGB, ISO 800 / blur 4	rim	bottom background 464-624 right edge	14.5742
-ARTG1-VIB	vibrance +100	LED blue beyond sRGB, ISO 800 / blur 4	rim	bottom background 784-984 left edge	14.2870
-ARTG1-VIB	vibrance +100	LED blue beyond sRGB, ISO 800 / blur 4	rim	bottom background 784-984 right edge	16.0645
-ARTG1-VIB	vibrance +100	LED blue beyond sRGB, ISO 800 / blur 4	rim	top background 0-100 right edge	18.0723
-ARTG1-VIB	vibrance +100	LED blue beyond sRGB, ISO 800 / blur 4	rim	top background 112-252 left edge	18.5029
+ARTG1-VIB	vibrance +100	LED blue beyond sRGB, ISO 800 / blur 4	outline	top bar/block 100-112 left edge	4.0386
+ARTG1-VIB	vibrance +100	LED blue beyond sRGB, ISO 800 / blur 4	outline	top bar/block 100-112 right edge	3.9957
+ARTG1-VIB	vibrance +100	LED blue beyond sRGB, ISO 800 / blur 4	rim	bottom background 0-100 right edge	24.3146
+ARTG1-VIB	vibrance +100	LED blue beyond sRGB, ISO 800 / blur 4	rim	bottom background 112-252 left edge	24.7221
+ARTG1-VIB	vibrance +100	LED blue beyond sRGB, ISO 800 / blur 4	rim	bottom background 112-252 right edge	26.9673
+ARTG1-VIB	vibrance +100	LED blue beyond sRGB, ISO 800 / blur 4	rim	bottom background 1384-1620 left edge	27.7974
+ARTG1-VIB	vibrance +100	LED blue beyond sRGB, ISO 800 / blur 4	rim	bottom background 276-416 left edge	27.9999
+ARTG1-VIB	vibrance +100	LED blue beyond sRGB, ISO 800 / blur 4	rim	bottom background 276-416 right edge	26.2747
+ARTG1-VIB	vibrance +100	LED blue beyond sRGB, ISO 800 / blur 4	rim	bottom background 464-624 left edge	28.6367
+ARTG1-VIB	vibrance +100	LED blue beyond sRGB, ISO 800 / blur 4	rim	bottom background 464-624 right edge	25.2058
+ARTG1-VIB	vibrance +100	LED blue beyond sRGB, ISO 800 / blur 4	rim	bottom background 784-984 left edge	24.8188
+ARTG1-VIB	vibrance +100	LED blue beyond sRGB, ISO 800 / blur 4	rim	bottom background 784-984 right edge	24.4035
 ARTG1-VIB	vibrance +100	LED blue beyond sRGB, ISO 800 / blur 4	rim	top background 112-252 right edge	12.4924
 ARTG1-VIB	vibrance +100	LED blue beyond sRGB, ISO 800 / blur 4	rim	top background 1384-1620 left edge	17.4039
 ARTG1-VIB	vibrance +100	LED blue beyond sRGB, ISO 800 / blur 4	rim	top background 276-416 left edge	12.2092
@@ -1313,15 +1279,15 @@ ARTG1-VIB	vibrance +100	LED blue beyond sRGB, ISO 800 / blur 4	rim	top backgroun
 ARTG1-VIB	vibrance +100	LED blue beyond sRGB, ISO 800 / blur 4	rim	top background 464-624 right edge	12.8824
 ARTG1-VIB	vibrance +100	LED blue beyond sRGB, ISO 800 / blur 4	rim	top background 784-984 left edge	13.2081
 ARTG1-VIB	vibrance +100	LED blue beyond sRGB, ISO 800 / blur 4	rim	top background 784-984 right edge	15.1452
-ARTG1-VIB	vibrance +100	LED blue beyond sRGB, ISO 800 / blur 4	rim	top bar/block 100-112 left edge	3.8939
-ARTG1-VIB	vibrance +100	LED blue beyond sRGB, ISO 800 / blur 4	rim	top bar/block 100-112 right edge	6.7124
-ARTG1-VIB	vibrance +100	LED blue beyond sRGB, ISO 800 / blur 4	rim	top bar/block 252-276 left edge	2.4547
-ARTG1-VIB	vibrance +100	LED blue beyond sRGB, ISO 800 / blur 4	rim	top bar/block 252-276 right edge	2.2875
-ARTG1-VIB	vibrance +100	LED blue beyond sRGB, ISO 800 / blur 4	rim	top bar/block 416-464 right edge	3.6304
-ARTG1-VIB	vibrance +100	LED blue beyond sRGB, ISO 800 / blur 4	rim	top bar/block 624-784 left edge	3.7622
-ARTG1-VIB	vibrance +100	LED blue beyond sRGB, ISO 800 / blur 4	rim	top bar/block 624-784 right edge	1.4479
-ARTG1-VIB	vibrance +100	LED blue beyond sRGB, ISO 800 / blur 4	rim	top bar/block 984-1384 left edge	3.8864
-ARTG1-VIB	vibrance +100	LED blue beyond sRGB, ISO 800 / blur 4	rim	top bar/block 984-1384 right edge	2.2704
+ARTG1-VIB	vibrance +100	LED blue beyond sRGB, ISO 800 / blur 4	rim	top bar/block 100-112 left edge	18.6678
+ARTG1-VIB	vibrance +100	LED blue beyond sRGB, ISO 800 / blur 4	rim	top bar/block 100-112 right edge	20.3263
+ARTG1-VIB	vibrance +100	LED blue beyond sRGB, ISO 800 / blur 4	rim	top bar/block 252-276 left edge	9.2053
+ARTG1-VIB	vibrance +100	LED blue beyond sRGB, ISO 800 / blur 4	rim	top bar/block 252-276 right edge	7.8466
+ARTG1-VIB	vibrance +100	LED blue beyond sRGB, ISO 800 / blur 4	rim	top bar/block 416-464 right edge	10.0834
+ARTG1-VIB	vibrance +100	LED blue beyond sRGB, ISO 800 / blur 4	rim	top bar/block 624-784 left edge	9.5858
+ARTG1-VIB	vibrance +100	LED blue beyond sRGB, ISO 800 / blur 4	rim	top bar/block 624-784 right edge	9.9260
+ARTG1-VIB	vibrance +100	LED blue beyond sRGB, ISO 800 / blur 4	rim	top bar/block 984-1384 left edge	9.7124
+ARTG1-VIB	vibrance +100	LED blue beyond sRGB, ISO 800 / blur 4	rim	top bar/block 984-1384 right edge	10.4935
 ARTG1-VIB	vibrance +100	LED blue wall / blur 1	rim	top background 0-100 right edge	31.6698
 ARTG1-VIB	vibrance +100	LED blue wall / blur 1	rim	top background 112-252 left edge	33.5952
 ARTG1-VIB	vibrance +100	LED blue wall / blur 1	rim	top background 112-252 right edge	32.2330
@@ -1332,33 +1298,24 @@ ARTG1-VIB	vibrance +100	LED blue wall / blur 1	rim	top background 464-624 left e
 ARTG1-VIB	vibrance +100	LED blue wall / blur 1	rim	top background 464-624 right edge	32.2577
 ARTG1-VIB	vibrance +100	LED blue wall / blur 1	rim	top background 784-984 left edge	33.2007
 ARTG1-VIB	vibrance +100	LED blue wall / blur 1	rim	top background 784-984 right edge	32.7899
-ARTG1-VIB	vibrance +100	LED blue wall / blur 12	outline	top background 112-252 right edge	2.1707
-ARTG1-VIB	vibrance +100	LED blue wall / blur 12	outline	top background 1384-1620 left edge	2.5456
-ARTG1-VIB	vibrance +100	LED blue wall / blur 12	outline	top background 276-416 right edge	2.4124
-ARTG1-VIB	vibrance +100	LED blue wall / blur 12	outline	top background 464-624 left edge	2.2901
-ARTG1-VIB	vibrance +100	LED blue wall / blur 12	outline	top background 464-624 right edge	2.4365
-ARTG1-VIB	vibrance +100	LED blue wall / blur 12	outline	top background 784-984 left edge	2.6446
-ARTG1-VIB	vibrance +100	LED blue wall / blur 12	outline	top background 784-984 right edge	2.3994
-ARTG1-VIB	vibrance +100	LED blue wall / blur 12	outline	top bar/block 416-464 left edge	2.0662
-ARTG1-VIB	vibrance +100	LED blue wall / blur 12	outline	top bar/block 416-464 right edge	2.2198
+ARTG1-VIB	vibrance +100	LED blue wall / blur 12	outline	top bar/block 416-464 left edge	2.7241
+ARTG1-VIB	vibrance +100	LED blue wall / blur 12	outline	top bar/block 416-464 right edge	2.7233
 ARTG1-VIB	vibrance +100	LED blue wall / blur 12	rim	top background 112-252 right edge	4.5746
 ARTG1-VIB	vibrance +100	LED blue wall / blur 12	rim	top background 1384-1620 left edge	34.2936
-ARTG1-VIB	vibrance +100	LED blue wall / blur 12	rim	top background 276-416 left edge	2.1999
+ARTG1-VIB	vibrance +100	LED blue wall / blur 12	rim	top background 276-416 left edge	3.7363
 ARTG1-VIB	vibrance +100	LED blue wall / blur 12	rim	top background 276-416 right edge	34.8009
 ARTG1-VIB	vibrance +100	LED blue wall / blur 12	rim	top background 464-624 left edge	35.7021
 ARTG1-VIB	vibrance +100	LED blue wall / blur 12	rim	top background 464-624 right edge	34.6083
 ARTG1-VIB	vibrance +100	LED blue wall / blur 12	rim	top background 784-984 left edge	33.2094
 ARTG1-VIB	vibrance +100	LED blue wall / blur 12	rim	top background 784-984 right edge	34.0339
-ARTG1-VIB	vibrance +100	LED blue wall / blur 12	rim	top bar/block 252-276 left edge	4.2201
-ARTG1-VIB	vibrance +100	LED blue wall / blur 12	rim	top bar/block 252-276 right edge	5.7000
-ARTG1-VIB	vibrance +100	LED blue wall / blur 12	rim	top bar/block 416-464 left edge	5.4510
-ARTG1-VIB	vibrance +100	LED blue wall / blur 12	rim	top bar/block 416-464 right edge	8.3776
-ARTG1-VIB	vibrance +100	LED blue wall / blur 12	rim	top bar/block 624-784 left edge	8.2931
-ARTG1-VIB	vibrance +100	LED blue wall / blur 12	rim	top bar/block 624-784 right edge	6.3035
-ARTG1-VIB	vibrance +100	LED blue wall / blur 12	rim	top bar/block 984-1384 left edge	10.2283
-ARTG1-VIB	vibrance +100	LED blue wall / blur 12	rim	top bar/block 984-1384 right edge	9.3232
-ARTG1-VIB	vibrance +100	LED blue wall / blur 4	outline	top background 112-252 left edge	2.0005
-ARTG1-VIB	vibrance +100	LED blue wall / blur 4	outline	top background 784-984 left edge	2.0700
+ARTG1-VIB	vibrance +100	LED blue wall / blur 12	rim	top bar/block 252-276 left edge	35.7705
+ARTG1-VIB	vibrance +100	LED blue wall / blur 12	rim	top bar/block 252-276 right edge	35.9873
+ARTG1-VIB	vibrance +100	LED blue wall / blur 12	rim	top bar/block 416-464 left edge	49.1685
+ARTG1-VIB	vibrance +100	LED blue wall / blur 12	rim	top bar/block 416-464 right edge	52.6382
+ARTG1-VIB	vibrance +100	LED blue wall / blur 12	rim	top bar/block 624-784 left edge	45.2029
+ARTG1-VIB	vibrance +100	LED blue wall / blur 12	rim	top bar/block 624-784 right edge	49.5683
+ARTG1-VIB	vibrance +100	LED blue wall / blur 12	rim	top bar/block 984-1384 left edge	47.7881
+ARTG1-VIB	vibrance +100	LED blue wall / blur 12	rim	top bar/block 984-1384 right edge	50.6430
 ARTG1-VIB	vibrance +100	LED blue wall / blur 4	outline	top bar/block 100-112 left edge	5.2797
 ARTG1-VIB	vibrance +100	LED blue wall / blur 4	outline	top bar/block 100-112 right edge	5.4707
 ARTG1-VIB	vibrance +100	LED blue wall / blur 4	rim	top background 0-100 right edge	33.4012
@@ -1371,17 +1328,15 @@ ARTG1-VIB	vibrance +100	LED blue wall / blur 4	rim	top background 464-624 left e
 ARTG1-VIB	vibrance +100	LED blue wall / blur 4	rim	top background 464-624 right edge	39.4404
 ARTG1-VIB	vibrance +100	LED blue wall / blur 4	rim	top background 784-984 left edge	39.2332
 ARTG1-VIB	vibrance +100	LED blue wall / blur 4	rim	top background 784-984 right edge	40.1611
-ARTG1-VIB	vibrance +100	LED blue wall / blur 4	rim	top bar/block 100-112 left edge	8.9533
-ARTG1-VIB	vibrance +100	LED blue wall / blur 4	rim	top bar/block 100-112 right edge	6.8580
-ARTG1-VIB	vibrance +100	LED blue wall / blur 4	rim	top bar/block 252-276 left edge	3.8315
-ARTG1-VIB	vibrance +100	LED blue wall / blur 4	rim	top bar/block 252-276 right edge	1.1035
-ARTG1-VIB	vibrance +100	LED blue wall / blur 4	rim	top bar/block 416-464 left edge	3.4080
-ARTG1-VIB	vibrance +100	LED blue wall / blur 4	rim	top bar/block 416-464 right edge	4.2889
-ARTG1-VIB	vibrance +100	LED blue wall / blur 4	rim	top bar/block 624-784 left edge	1.9111
-ARTG1-VIB	vibrance +100	LED blue wall / blur 4	rim	top bar/block 984-1384 left edge	2.6430
-ARTG1-VIB	vibrance +100	LED blue wall / blur 4	rim	top bar/block 984-1384 right edge	5.4494
-ARTG1-VIB	vibrance +100	flat patches	blotch	LED blue, dark	0.6541
-ARTG1-VIB	vibrance +100	flat patches	hue	LED blue, dark	3.4760
+ARTG1-VIB	vibrance +100	LED blue wall / blur 4	rim	top bar/block 100-112 left edge	20.1525
+ARTG1-VIB	vibrance +100	LED blue wall / blur 4	rim	top bar/block 100-112 right edge	23.0382
+ARTG1-VIB	vibrance +100	LED blue wall / blur 4	rim	top bar/block 252-276 left edge	8.1533
+ARTG1-VIB	vibrance +100	LED blue wall / blur 4	rim	top bar/block 252-276 right edge	7.0537
+ARTG1-VIB	vibrance +100	LED blue wall / blur 4	rim	top bar/block 416-464 left edge	7.5462
+ARTG1-VIB	vibrance +100	LED blue wall / blur 4	rim	top bar/block 416-464 right edge	7.9117
+ARTG1-VIB	vibrance +100	LED blue wall / blur 4	rim	top bar/block 624-784 left edge	7.7529
+ARTG1-VIB	vibrance +100	LED blue wall / blur 4	rim	top bar/block 984-1384 left edge	7.9646
+ARTG1-VIB	vibrance +100	LED blue wall / blur 4	rim	top bar/block 984-1384 right edge	8.1519
 ARTG1-VIB	vibrance +100	narrow bright bars, ISO 6400	mottle	top 20 px bar	0.5434
 ARTG1-VIB	vibrance +100	narrow bright bars, ISO 6400	mottle	top 40 px bar	0.7021
 ARTG1-VIB	vibrance +100	raw: LED blue wall / blur 4	outline	bottom background 0-100 right edge	2.5047
@@ -1464,15 +1419,8 @@ ARTG1-WH	whites -50	fringed edges / blur 1	rim	top bar/block 984-1384 left edge	
 ARTG1-WH	whites -50	fringed edges / blur 1	rim	top bar/block 984-1384 right edge	1.3569
 ARTG1-WH	exposure +2, highlights -100, whites -50	sign letters / blur 1	rim	bottom bar/block 252-276 left edge	1.0990
 ARTG1-WH	exposure +2, highlights -100, whites -50	sign letters / blur 1	rim	bottom bar/block 252-276 right edge	1.0160
-BLUE1	default part: colour NR	LED blue beyond sRGB, ISO 800 / blur 4	blotch	bottom wall	0.9169
-BLUE1	default part: colour NR	LED blue beyond sRGB, ISO 800 / blur 4	blotch	top wall	0.5725
-BLUE1	default part: colour NR	LED blue beyond sRGB, ISO 800 / blur 4	rim	bottom background 1384-1620 left edge	1.0318
-BLUE1	default part: colour NR	LED blue beyond sRGB, ISO 800 / blur 4	rim	bottom background 784-984 left edge	1.0292
-BLUE1	default part: colour NR	flat patches	blotch	LED blue beyond sRGB	0.5770
-BLUE1	default part: colour NR	flat patches	blotch	LED blue, dark	2.1708
-BLUE1	default part: colour NR	flat patches	hue	LED blue, dark	4.7046
-BLUE1	default part: colour NR	gradients	band	red-magenta-blue sweep x 1609-1611	0.5108
-BLUE1	defaults	flat patches	hue	LED blue, dark	4.5970
+BLUE1	default part: colour NR	flat patches	hue	LED blue, dark	3.1554
+BLUE1	defaults	flat patches	hue	LED blue, dark	2.8854
 CLRIM1	clarity +100	LED red / cyan wall / blur 4	rim	bottom bar/block 416-464 left edge	3.1755
 CLRIM1	clarity +100	LED red / cyan wall / blur 4	rim	bottom bar/block 416-464 right edge	3.0613
 CLRIM1	clarity +100	fringed edges / blur 1	rim	bottom background 0-100 right edge	6.6410
@@ -1776,12 +1724,12 @@ HLH1	exposure +2, highlights -100	clipped highlights / blur 4	rim	top background
 HLH1	exposure +2, highlights -100	clipped highlights / blur 4	rim	top background 784-984 left edge	1.3103
 HLH1	exposure +2, highlights -100	clipped highlights / blur 4	rim	top background 784-984 right edge	1.3101
 HLH1	exposure +2, highlights -100	gradients	band	grey to LED blue x 1417-1480	0.9176
-HLH1	exposure +2, highlights -100	gradients	band	grey to LED blue x 1481-1544	1.8243
-HLH1	exposure +2, highlights -100	gradients	band	grey to LED blue x 1545-1608	1.8256
+HLH1	exposure +2, highlights -100	gradients	band	grey to LED blue x 1481-1544	1.9685
+HLH1	exposure +2, highlights -100	gradients	band	grey to LED blue x 1545-1608	2.0608
 HLH1	exposure +2, highlights -100	gradients	band	grey to LED blue x 1609-1611	1.3302
-HLH1	exposure +2, highlights -100	gradients	band	red-magenta-blue sweep x 1417-1480	0.7374
-HLH1	exposure +2, highlights -100	gradients	band	red-magenta-blue sweep x 1481-1544	3.1891
-HLH1	exposure +2, highlights -100	gradients	band	red-magenta-blue sweep x 1545-1608	1.9607
+HLH1	exposure +2, highlights -100	gradients	band	red-magenta-blue sweep x 1417-1480	1.0648
+HLH1	exposure +2, highlights -100	gradients	band	red-magenta-blue sweep x 1481-1544	3.7333
+HLH1	exposure +2, highlights -100	gradients	band	red-magenta-blue sweep x 1545-1608	2.5262
 HLH1	exposure +2, highlights -100	grey steps / blur 4	rim	bottom background 0-100 right edge	1.7948
 HLH1	exposure +2, highlights -100	grey steps / blur 4	rim	bottom background 112-252 left edge	1.7849
 HLH1	exposure +2, highlights -100	grey steps / blur 4	rim	bottom background 112-252 right edge	1.7808
@@ -2280,3 +2228,121 @@ HLW1	whites -50	raw: warm light glows	glow_hue	raw R clips at 2x, peak 4x clip	1
 HLW1	whites -50	raw: warm light glows	glow_hue	raw R clips at 2x, peak 8x clip	12.0750
 NRTX1	lumaNoiseReduction 100	plaster texture, base ISO	texture_loss	1.5 L* texture	0.2090
 NRTX1	lumaNoiseReduction 50	plaster texture, base ISO	texture_loss	1.5 L* texture	0.2051
+BLUE1	exposure +2	LED blue beyond sRGB, ISO 800 / blur 4	rim	top background 0-100 right edge	1.2852
+BLUE1	exposure +2	LED blue beyond sRGB, ISO 800 / blur 4	rim	top background 112-252 left edge	1.3538
+BLUE1	exposure +2	LED blue beyond sRGB, ISO 800 / blur 4	rim	top background 112-252 right edge	1.4914
+BLUE1	exposure +2	LED blue beyond sRGB, ISO 800 / blur 4	rim	top background 276-416 left edge	1.3022
+BLUE1	exposure +2	LED blue beyond sRGB, ISO 800 / blur 4	rim	top background 276-416 right edge	1.4429
+BLUE1	exposure +2	LED blue beyond sRGB, ISO 800 / blur 4	rim	top background 464-624 left edge	1.4606
+BLUE1	exposure +2	LED blue beyond sRGB, ISO 800 / blur 4	rim	top background 464-624 right edge	1.3508
+BLUE1	exposure +2	LED blue beyond sRGB, ISO 800 / blur 4	rim	top background 784-984 left edge	1.4270
+BLUE1	exposure +2	LED blue beyond sRGB, ISO 800 / blur 4	rim	top background 784-984 right edge	1.4579
+BLUE1	exposure +2	LED blue beyond sRGB, ISO 800 / blur 4	rim	top background 1384-1620 left edge	1.4767
+VIB1	vibrance +100	LED blue beyond sRGB, ISO 800 / blur 4	rim	top bar/block 416-464 left edge	6.7869
+VIB1	vibrance +60	LED blue beyond sRGB, ISO 800 / blur 4	rim	bottom background 0-100 right edge	2.2866
+VIB1	vibrance +60	LED blue beyond sRGB, ISO 800 / blur 4	rim	bottom background 112-252 left edge	2.3564
+VIB1	vibrance +60	LED blue beyond sRGB, ISO 800 / blur 4	rim	bottom background 112-252 right edge	2.3748
+VIB1	vibrance +60	LED blue beyond sRGB, ISO 800 / blur 4	rim	bottom background 276-416 left edge	2.5133
+VIB1	vibrance +60	LED blue beyond sRGB, ISO 800 / blur 4	rim	bottom background 276-416 right edge	2.5756
+VIB1	vibrance +60	LED blue beyond sRGB, ISO 800 / blur 4	rim	bottom background 464-624 left edge	2.4437
+VIB1	vibrance +60	LED blue beyond sRGB, ISO 800 / blur 4	rim	bottom background 464-624 right edge	2.3436
+VIB1	vibrance +60	LED blue beyond sRGB, ISO 800 / blur 4	rim	bottom background 784-984 left edge	2.1820
+VIB1	vibrance +60	LED blue beyond sRGB, ISO 800 / blur 4	rim	bottom background 784-984 right edge	2.3820
+VIB1	vibrance +60	LED blue beyond sRGB, ISO 800 / blur 4	rim	bottom background 1384-1620 left edge	2.2729
+VIB1	vibrance +100	LED blue wall / blur 4	rim	top bar/block 624-784 right edge	7.3523
+VIB1	saturation +50, vibrance +50	LED blue wall / blur 4	outline	top bar/block 100-112 left edge	3.1064
+VIB1	saturation +50, vibrance +50	LED blue wall / blur 4	outline	top bar/block 100-112 right edge	3.0951
+BLUE1	vibrance +100	LED blue wall / blur 12	rim	top background 0-100 right edge	3.9316
+BLUE1	vibrance +100	LED blue wall / blur 12	rim	top background 112-252 left edge	4.3564
+VIB1	vibrance +100	LED blue wall / blur 12	outline	top bar/block 252-276 left edge	9.8765
+VIB1	vibrance +100	LED blue wall / blur 12	outline	top bar/block 252-276 right edge	9.8821
+BLUE1	contrast -50	flat patches	hue	LED blue, dark	2.4114
+BTEAL1	dehaze -100	flat patches	hue	LED blue, dark	2.1041
+BLUE1	dehaze +50	flat patches	hue	LED blue, dark	2.7661
+BLUE1	saturation +50	flat patches	hue	LED blue, dark	2.1378
+BLUE1	saturation +100	flat patches	hue	LED blue, dark	3.3928
+BTEAL1	exposure +2, highlights -100	flat patches	hue	LED blue beyond sRGB	6.0655
+BTEAL1	exposure +2, highlights -100, whites -50	flat patches	hue	LED blue beyond sRGB	5.7269
+BLUE1	exposure +2, highlights -100	gradients	band	red-magenta-blue sweep x 1609-1611	0.5385
+HLH1	exposure +2, highlights -100, whites -50	gradients	band	red-magenta-blue sweep x 1545-1608	0.5162
+HLH1	linear mask, exposure +2	gradients	band	grey to LED blue x 1161-1224	0.5285
+HLH1	exposure +2	raw: LED blue wall / blur 4	rim	top bar/block 100-112 left edge	6.0888
+HLH1	exposure +2	raw: LED blue wall / blur 4	rim	top bar/block 100-112 right edge	5.7758
+HLH1	exposure +2	raw: LED blue wall / blur 4	rim	top bar/block 252-276 left edge	8.1393
+HLH1	exposure +2	raw: LED blue wall / blur 4	rim	top bar/block 252-276 right edge	8.2533
+HLH1	exposure +2	raw: LED blue wall / blur 4	rim	top bar/block 416-464 left edge	8.2749
+HLH1	exposure +2	raw: LED blue wall / blur 4	rim	top bar/block 416-464 right edge	8.2753
+HLH1	exposure +2	raw: LED blue wall / blur 4	rim	top bar/block 624-784 left edge	8.2995
+HLH1	exposure +2	raw: LED blue wall / blur 4	rim	top bar/block 624-784 right edge	8.2377
+HLH1	exposure +2	raw: LED blue wall / blur 4	rim	top bar/block 984-1384 left edge	8.2409
+HLH1	exposure +2	raw: LED blue wall / blur 4	rim	top bar/block 984-1384 right edge	8.2384
+HLH1	contrast -100	raw: LED blue wall / blur 4	outline	top background 112-252 right edge	2.3552
+HLH1	contrast -100	raw: LED blue wall / blur 4	outline	top background 276-416 left edge	2.3652
+HLH1	contrast -100	raw: LED blue wall / blur 4	outline	top background 276-416 right edge	2.3593
+HLH1	contrast -100	raw: LED blue wall / blur 4	outline	top background 464-624 left edge	2.3620
+HLH1	contrast -100	raw: LED blue wall / blur 4	outline	top background 464-624 right edge	2.3615
+HLH1	contrast -100	raw: LED blue wall / blur 4	outline	top background 784-984 left edge	2.3641
+HLH1	contrast -100	raw: LED blue wall / blur 4	outline	top background 784-984 right edge	2.3605
+HLH1	contrast -100	raw: LED blue wall / blur 4	outline	top background 1384-1620 left edge	2.3665
+HLH1	shadows +100	raw: LED blue wall / blur 4	rim	top background 0-100 right edge	1.5355
+HLH1	shadows +100	raw: LED blue wall / blur 4	rim	top background 112-252 left edge	1.5779
+HLH1	blacks +100	raw: LED blue wall / blur 4	rim	top background 0-100 right edge	1.1060
+HLH1	blacks +100	raw: LED blue wall / blur 4	rim	top background 112-252 left edge	1.1287
+DHH1	dehaze +50	raw: LED blue wall / blur 4	outline	top background 276-416 right edge	2.0431
+DHH1	dehaze +50	raw: LED blue wall / blur 4	outline	top background 464-624 left edge	2.0609
+DHH1	dehaze +50	raw: LED blue wall / blur 4	outline	top background 464-624 right edge	2.0443
+DHH1	dehaze +50	raw: LED blue wall / blur 4	outline	top background 784-984 left edge	2.0643
+DHH1	dehaze +50	raw: LED blue wall / blur 4	outline	top background 784-984 right edge	2.0473
+DHH1	dehaze +50	raw: LED blue wall / blur 4	outline	top background 1384-1620 left edge	2.0569
+VIB1	vibrance +100	raw: LED blue wall / blur 4	rim	top bar/block 100-112 left edge	1.0065
+VIB1	saturation +50	raw: LED blue wall / blur 4	outline	top background 112-252 right edge	2.2135
+VIB1	saturation +50	raw: LED blue wall / blur 4	outline	top background 276-416 left edge	2.2174
+VIB1	saturation +50	raw: LED blue wall / blur 4	outline	top background 276-416 right edge	2.2075
+VIB1	saturation +50	raw: LED blue wall / blur 4	outline	top background 464-624 left edge	2.2254
+VIB1	saturation +50	raw: LED blue wall / blur 4	outline	top background 464-624 right edge	2.2081
+VIB1	saturation +50	raw: LED blue wall / blur 4	outline	top background 784-984 left edge	2.2289
+VIB1	saturation +50	raw: LED blue wall / blur 4	outline	top background 784-984 right edge	2.2109
+VIB1	saturation +50	raw: LED blue wall / blur 4	outline	top background 1384-1620 left edge	2.2222
+VIB1	saturation +100	raw: LED blue wall / blur 4	rim	top background 0-100 right edge	1.4709
+VIB1	saturation +100	raw: LED blue wall / blur 4	rim	top background 112-252 left edge	1.5126
+VIB1	saturation +100	raw: LED blue wall / blur 4	outline	top background 112-252 right edge	2.0382
+VIB1	saturation +100	raw: LED blue wall / blur 4	outline	top background 276-416 left edge	2.0447
+VIB1	saturation +100	raw: LED blue wall / blur 4	outline	top background 276-416 right edge	2.0267
+VIB1	saturation +100	raw: LED blue wall / blur 4	outline	top background 464-624 left edge	2.0596
+VIB1	saturation +100	raw: LED blue wall / blur 4	outline	top background 464-624 right edge	2.0276
+VIB1	saturation +100	raw: LED blue wall / blur 4	outline	top background 784-984 left edge	2.0667
+VIB1	saturation +100	raw: LED blue wall / blur 4	outline	top background 784-984 right edge	2.0330
+VIB1	saturation +100	raw: LED blue wall / blur 4	outline	top background 1384-1620 left edge	2.0548
+HLH1	exposure +2, highlights -100	raw: LED blue wall / blur 4	rim	top bar/block 100-112 left edge	5.9657
+HLH1	exposure +2, highlights -100	raw: LED blue wall / blur 4	rim	top bar/block 100-112 right edge	5.6450
+HLH1	exposure +2, highlights -100	raw: LED blue wall / blur 4	rim	top background 112-252 right edge	12.2181
+HLH1	exposure +2, highlights -100	raw: LED blue wall / blur 4	rim	top background 276-416 left edge	12.2774
+HLH1	exposure +2, highlights -100	raw: LED blue wall / blur 4	rim	top background 276-416 right edge	11.6927
+HLH1	exposure +2, highlights -100	raw: LED blue wall / blur 4	rim	top background 464-624 left edge	12.0379
+HLH1	exposure +2, highlights -100	raw: LED blue wall / blur 4	rim	top background 464-624 right edge	12.0534
+HLH1	exposure +2, highlights -100	raw: LED blue wall / blur 4	rim	top background 784-984 left edge	12.2182
+HLH1	exposure +2, highlights -100	raw: LED blue wall / blur 4	rim	top background 784-984 right edge	12.0666
+HLH1	exposure +2, highlights -100	raw: LED blue wall / blur 4	rim	top background 1384-1620 left edge	12.2087
+HLH1	exposure +1, highlights -100	raw: LED blue wall / blur 4	rim	top background 0-100 right edge	1.4560
+HLH1	exposure +1, highlights -100	raw: LED blue wall / blur 4	rim	top background 112-252 left edge	1.4978
+HLH1	highlights -100, shadows +100	raw: LED blue wall / blur 4	rim	top background 0-100 right edge	1.5410
+HLH1	highlights -100, shadows +100	raw: LED blue wall / blur 4	rim	top background 112-252 left edge	1.5832
+DHH1	clarity +50, dehaze +50	raw: LED blue wall / blur 4	outline	top background 276-416 right edge	2.0583
+DHH1	clarity +50, dehaze +50	raw: LED blue wall / blur 4	outline	top background 464-624 left edge	2.0785
+DHH1	clarity +50, dehaze +50	raw: LED blue wall / blur 4	outline	top background 464-624 right edge	2.0484
+DHH1	clarity +50, dehaze +50	raw: LED blue wall / blur 4	outline	top background 784-984 left edge	2.0682
+DHH1	clarity +50, dehaze +50	raw: LED blue wall / blur 4	outline	top background 784-984 right edge	2.0513
+DHH1	clarity +50, dehaze +50	raw: LED blue wall / blur 4	outline	top background 1384-1620 left edge	2.0607
+VIB1	saturation +50, vibrance +50	raw: LED blue wall / blur 4	rim	top background 0-100 right edge	1.2092
+VIB1	saturation +50, vibrance +50	raw: LED blue wall / blur 4	rim	top background 112-252 left edge	1.2477
+VIB1	saturation +50, vibrance +50	raw: LED blue wall / blur 4	rim	top background 112-252 right edge	1.0416
+VIB1	saturation +50, vibrance +50	raw: LED blue wall / blur 4	rim	top background 276-416 left edge	1.0567
+VIB1	saturation +50, vibrance +50	raw: LED blue wall / blur 4	rim	top background 276-416 right edge	1.0512
+VIB1	saturation +50, vibrance +50	raw: LED blue wall / blur 4	rim	top background 464-624 left edge	1.0656
+BLUE1	saturation +50, vibrance +50	raw: LED blue wall / blur 4	rim	top background 464-624 right edge	1.0490
+VIB1	saturation +50, vibrance +50	raw: LED blue wall / blur 4	rim	top background 784-984 left edge	1.0626
+VIB1	saturation +50, vibrance +50	raw: LED blue wall / blur 4	outline	top background 784-984 left edge	2.0048
+VIB1	saturation +50, vibrance +50	raw: LED blue wall / blur 4	rim	top background 784-984 right edge	1.0511
+VIB1	saturation +50, vibrance +50	raw: LED blue wall / blur 4	rim	top background 1384-1620 left edge	1.0390
+VIB1	vibrance +60	raw: LED blue wall / blur 4	outline	top bar/block 100-112 left edge	2.1103
+VIB1	vibrance +60	raw: LED blue wall / blur 4	outline	top bar/block 100-112 right edge	2.1082
