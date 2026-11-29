@@ -1,4 +1,5 @@
 import '../../i18n';
+import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, renderHook, screen } from '@testing-library/react';
 import { notify as toast } from '../../activity/notify';
@@ -12,11 +13,18 @@ import { useSettingsStore } from '../../store/useSettingsStore';
 import { useUIStore } from '../../store/useUIStore';
 import { IMPORTS_CHANGED } from '../../utils/folderSync';
 import { useLibraryActions } from '../../hooks/useLibraryActions';
+import { folderAcceptsDrop } from '../session/fileDrop';
 import { SortDirection, type AppSettings, type SelectedImage } from '../ui/AppProperties';
 
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn(() => Promise.resolve()) }));
 vi.mock('../../activity/notify', () => ({ notify: { error: vi.fn(), success: vi.fn() } }));
 const mockInvoke = vi.mocked(invoke);
+// Called once per folder row and render: counts the rows' renders.
+vi.mock('../session/fileDrop', async (original) => {
+  const actual = await original<typeof import('../session/fileDrop')>();
+  return { ...actual, folderAcceptsDrop: vi.fn(actual.folderAcceptsDrop) };
+});
+const folderRowRenders = vi.mocked(folderAcceptsDrop);
 
 const folder = (path: string, imageCount = 0, children: object[] = [], extra = {}) => ({
   name: path.split('/').pop(),
@@ -799,4 +807,45 @@ it('follows the Library selection after a loose open and Show in library', () =>
   // Selecting another library photo moves the Navigator with it.
   act(() => useLibraryStore.getState().setLibrary({ libraryActivePath: '/library/other.dng' }));
   expect(view.container.querySelector('.studio-nav-caption')?.textContent).toBe('other.dng');
+});
+
+it('renders no folder row when the workspace renders again with new handlers, the newest handlers still act (METW2)', async () => {
+  const first = { ...actions, trash: vi.fn() };
+  // The workspace renders below the menu provider (App.tsx).
+  type Handlers = { onNavigate: (path: string) => void; folderActions: typeof actions };
+  let renderWith = (_handlers: Handlers) => {};
+  const Workspace = () => {
+    const [handlers, setHandlers] = useState<Handlers>({ onNavigate: vi.fn(), folderActions: first });
+    renderWith = setHandlers;
+    return <StudioNavigation {...handlers} />;
+  };
+  render(
+    <ContextMenuProvider>
+      <Workspace />
+    </ContextMenuProvider>
+  );
+  // The folder list's own loads (catalog folders, offline photographs).
+  await act(async () => {});
+  expect(folderRowRenders).toHaveBeenCalled();
+  folderRowRenders.mockClear();
+  // A metadata click: the grid's list and the filter change, the workspace
+  // renders with new closures.
+  const navigate = vi.fn();
+  const newest = { ...actions, trash: vi.fn() };
+  act(() => {
+    useLibraryStore.getState().setFilterCriteria({ metadata: { camera: ['X-T4'] } });
+    renderWith({ onNavigate: navigate, folderActions: newest });
+  });
+  expect(folderRowRenders).not.toHaveBeenCalled();
+  fireEvent.click(screen.getAllByTitle('/job/Selects')[0]);
+  expect(navigate).toHaveBeenCalledWith('/job/Selects');
+  openMenu('/job/Selects/Day 1');
+  fireEvent.click(item(/Move Folder to Trash/));
+  expect(newest.trash).toHaveBeenCalledWith('/job/Selects/Day 1');
+  expect(first.trash).not.toHaveBeenCalled();
+  // An action no longer offered leaves the menu.
+  folderRowRenders.mockClear();
+  const { addFolder: _gone, ...fewer } = newest;
+  act(() => renderWith({ onNavigate: navigate, folderActions: fewer as typeof actions }));
+  expect(folderRowRenders).toHaveBeenCalled();
 });

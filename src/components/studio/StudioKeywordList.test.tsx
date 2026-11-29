@@ -1,4 +1,5 @@
 import '../../i18n';
+import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { invoke } from '@tauri-apps/api/core';
@@ -6,7 +7,7 @@ import { ContextMenuProvider } from '../../context/ContextMenuContext';
 import { useLibraryStore } from '../../store/useLibraryStore';
 import type { ImageFile } from '../ui/AppProperties';
 import { StudioKeywordList, plannedRename } from './StudioKeywordList';
-import { buildKeywordTree, typedKeyword } from '../../utils/keywordTree';
+import { buildKeywordTree, legacyHierarchy, typedKeyword } from '../../utils/keywordTree';
 import { getUndoLabel, redo, undo, useCatalogUndoStore } from '../../utils/appUndo';
 import { TILE_DROP_EVENT } from './tileDrag';
 
@@ -15,6 +16,12 @@ vi.mock('../../activity/notify', () => ({
   notify: { error: vi.fn(), info: vi.fn(), dismiss: vi.fn(), update: vi.fn(), isActive: vi.fn(() => false) }
 }));
 const mockInvoke = vi.mocked(invoke);
+// Called once per shown row and render: counts the rows' renders.
+vi.mock('../../utils/keywordTree', async (original) => {
+  const actual = await original<typeof import('../../utils/keywordTree')>();
+  return { ...actual, legacyHierarchy: vi.fn(actual.legacyHierarchy) };
+});
+const rowRenders = vi.mocked(legacyHierarchy);
 
 const file = (path: string, tags: string[] | null): ImageFile => ({
   path,
@@ -344,4 +351,48 @@ describe('planned keyword renames', () => {
     expect(plannedRename(literal, 'People|A > B', typedKeyword('People|A > B'))).toBeNull();
     expect(plannedRename(literal, 'Parent|comma,term', typedKeyword('Parent|comma,term'))).toBeNull();
   });
+});
+
+it('renders no row at a click on another metadata value or a parent render, its rows at a keyword choice (METW2)', async () => {
+  // The workspace renders below the menu provider (App.tsx).
+  let renderAgain = (_n: number) => {};
+  const Workspace = () => {
+    const [n, setN] = useState(0);
+    renderAgain = setN;
+    return (
+      <>
+        <span data-testid="workspace-render">{n}</span>
+        <StudioKeywordList />
+      </>
+    );
+  };
+  render(
+    <ContextMenuProvider>
+      <Workspace />
+    </ContextMenuProvider>
+  );
+  await waitFor(() => expect(screen.getByText('Animals')).toBeTruthy());
+  rowRenders.mockClear();
+  // The workspace renders again (the grid's new list after a click).
+  act(() => renderAgain(1));
+  expect(screen.getByTestId('workspace-render').textContent).toBe('1');
+  expect(rowRenders).not.toHaveBeenCalled();
+  // A camera chosen in the metadata browser.
+  act(() =>
+    useLibraryStore
+      .getState()
+      .setFilterCriteria({ metadata: { ...useLibraryStore.getState().filterCriteria.metadata, camera: ['X-T4'] } })
+  );
+  expect(rowRenders).not.toHaveBeenCalled();
+  // A keyword chosen: the list shows it, and filtering by another keyword
+  // keeps the camera chosen elsewhere.
+  act(() =>
+    useLibraryStore
+      .getState()
+      .setFilterCriteria({ metadata: { ...useLibraryStore.getState().filterCriteria.metadata, keyword: ['Animals'] } })
+  );
+  expect(rowRenders).toHaveBeenCalled();
+  expect(screen.getByText('Animals').closest('[role="treeitem"]')?.getAttribute('aria-selected')).toBe('true');
+  fireEvent.click(screen.getByText('Fauna'));
+  expect(useLibraryStore.getState().filterCriteria.metadata).toMatchObject({ camera: ['X-T4'], keyword: ['Fauna'] });
 });
