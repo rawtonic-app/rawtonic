@@ -1075,7 +1075,10 @@ fn keep_browser_bases(bases: &mut HashMap<String, RegionBase>, path: &str, zoom:
 /// around it), developed as a native cell's region ([`develop_region`]).
 /// Header: the shown width and height as little-endian u32, then the
 /// region's x, y, width and height (full-resolution px of the shown
-/// photograph) as little-endian f32, followed by the encoded region.
+/// photograph) as little-endian f32, then the frame's token
+/// ([`browser_view_token`]) as little-endian u64, followed by the encoded
+/// region.
+#[allow(clippy::too_many_arguments)]
 fn render_browser_region(
     app_handle: &tauri::AppHandle,
     context: &GpuContext,
@@ -1144,6 +1147,7 @@ fn render_browser_region(
 }
 
 /// [`render_browser_view`]'s whole (reduced) frame.
+#[allow(clippy::too_many_arguments)]
 fn render_browser_whole(
     app_handle: &tauri::AppHandle,
     context: &GpuContext,
