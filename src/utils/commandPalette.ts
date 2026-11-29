@@ -16,7 +16,8 @@ export function paletteCommands(
   t: Translate,
   keybinds?: Record<string, string[]> | null,
   platform = 'macos',
-  enabled = appCommandEnabled
+  enabled = appCommandEnabled,
+  language = 'en'
 ): PaletteCommand[] {
   const labels = new Map<string, string>();
   const walk = (nodes: MenuNode[]) =>
@@ -40,7 +41,7 @@ export function paletteCommands(
     id,
     label,
     enabled: enabled(id),
-    shortcut: shortcutHint(id, keybinds, platform),
+    shortcut: shortcutHint(id, keybinds, platform, language),
     ...(id === 'toggle_analytics' ? { keywords: ['scopes', 'waveform', 'parade', 'vectorscope', 'histogram'] } : {}),
     ...(!enabled(id) ? { disabledHint: appCommand(id)?.disabledHint?.() } : {})
   }));

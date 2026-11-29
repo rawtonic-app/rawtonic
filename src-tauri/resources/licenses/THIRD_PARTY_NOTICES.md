@@ -104,6 +104,8 @@ The Lensfun display-name index `crates/engine/src/lensfun_display_names_2026_10_
 
 **Benchmark fixtures** are not part of the source or the app: `scripts/bench/fetch_fixtures.sh` downloads three sample RAW files from raw.pixls.us (CC0) for the hot-path benchmarks (docs/DEVELOPMENT.md "Benchmarks"); criterion (Apache-2.0 OR MIT), the benchmark harness, is a development dependency only and is not shipped.
 
+**Photo gate** (`scripts/photo-gate.sh`, docs/DEVELOPMENT.md "Photo gate") is a development tool and is not shipped. Its photographs are raw.pixls.us files (CC0), named in `scripts/photo-gate/set.tsv` by SHA-256 and downloaded on first use; the Camera Raw renders it compares against stay outside the source. On first use it installs, into a local Python virtual environment, [NumPy](https://numpy.org/) 2.2.6 (BSD-3-Clause, NumPy Developers; the wheel bundles OpenBLAS, BSD-3-Clause) and [opencv-python-headless](https://github.com/opencv/opencv-python) 4.11.0.86 (OpenCV, Apache-2.0, OpenCV team and contributors; the wheel packaging MIT; the wheel bundles FFmpeg libraries under LGPL-2.1-or-later), pinned in `scripts/photo-gate/requirements.txt`.
+
 **Icons and fonts** come with the inherited frontend; see the dependency inventory below for the npm packages that ship them.
 
 Other open-source projects studied for ideas are not distributed; no code was taken from them unless listed above.

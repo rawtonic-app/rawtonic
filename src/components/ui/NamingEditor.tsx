@@ -442,7 +442,7 @@ export default function NamingEditor({
                       id={`chip-${slot}`}
                       data={{ kind: 'chip', index: slot, text: tokens[slot] }}
                       className="naming-chip-label"
-                      title={tokens[slot]}
+                      title={`${tokenName(tokens[slot])} (${tokens[slot]})`}
                       buttonRef={(node) => {
                         chips.current[slot] = node;
                       }}

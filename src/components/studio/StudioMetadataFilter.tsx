@@ -560,7 +560,7 @@ const MetadataColumn = memo(function MetadataColumn({
                 onMouseDown={(event) => event.shiftKey && event.preventDefault()}
                 className={value === '' ? 'is-none' : undefined}
               >
-                <span>{label}</span>
+                <span title={label}>{label}</span>
                 <small>{count.toLocaleString()}</small>
               </button>
             </div>
