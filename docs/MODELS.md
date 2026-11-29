@@ -366,14 +366,17 @@ buttons or the "+" makes the same masks as speculative work. Rules in
 `ai_commands.rs` (`not_ahead_for_memory`, `not_ahead_for_energy`):
 
 - **Memory.** At macOS's warning level (Windows and Linux: available memory
-  below `low_threshold`) only work the photographer asked for (opening the
-  tools) starts, reserving its peak as a click does; at the critical level
-  nothing starts ahead. A busy Mac sits at the warning level with GBs
+  below `low_threshold`) only Subject and Sky asked for by opening the
+  tools start, reserving their peak as a click does (they wait for room);
+  the object encoding, whose request does not wait for room, waits for a
+  click there; at the critical level nothing starts ahead. A busy Mac sits at the warning level with GBs
   available: there opening the Layers tab computed nothing ahead, and the
   Subject click 3 s later took 6.6 s instead of 0.3 s.
-- **Low Power Mode** (macOS): only what was asked for is computed ahead;
-  pointing at the tools, stepping on after masking, the models loaded on
-  entering Develop and the kernels' warm-up wait for a click.
+- **Low Power Mode** (macOS): only what was asked for is computed ahead
+  (also a request made ahead that the tools' opening promoted while it
+  waited); pointing at the tools, stepping on after masking, the models
+  loaded on entering Develop and the kernels' warm-up wait for a click, and
+  stop waiting when Low Power Mode is turned on meanwhile.
 - Unchanged: nothing is loaded for someone who shows no intent (the launch
   warm-up loads only on a Mac whose kernels are not built yet and releases
   them), and the models are dropped by the idle rule (5 minutes), the

@@ -973,13 +973,13 @@ pub async fn precompute_ai_subject_mask(
     // download), and while the system is not short of memory (as
     // `precompute`).
     if background == Some(true) {
-        if let Some(reason) = not_ahead_for_memory(
-            asked == Some(true),
-            crate::memory_pressure::level_now(),
-        )
-        .or_else(|| {
-            not_ahead_for_energy(asked == Some(true), crate::ai_processing::low_power_mode())
-        }) {
+        // Memory: the warning level stops it even when the masking tools
+        // asked for it, unlike Subject and Sky: the encoding's request of
+        // the photographer (`admit_object_encoding`) does not wait for room.
+        let asked_now = asked_by_now(asked == Some(true), asked_at, task_id.as_deref());
+        if let Some(reason) = not_ahead_for_memory(false, crate::memory_pressure::level_now())
+            .or_else(|| not_ahead_for_energy(asked_now, crate::ai_processing::low_power_mode()))
+        {
             log::info!("AI object mask: not encoded ahead, {reason}");
             return Ok(());
         }
@@ -1005,7 +1005,9 @@ pub async fn precompute_ai_subject_mask(
                 if cancelled() {
                     return Some("the task was cancelled");
                 }
-                ahead_photo_skip(current_photo(&state.source).as_deref(), &path)
+                // Low Power Mode turned on while it waited.
+                not_ahead_for_energy(asked(), crate::ai_processing::low_power_mode())
+                    .or_else(|| ahead_photo_skip(current_photo(&state.source).as_deref(), &path))
             })
             .await;
             match admitted {
@@ -2378,12 +2380,17 @@ async fn precompute(
         );
         return Ok(AheadMask::Unavailable);
     }
+    // Opening the masking tools while this waited for the decode (pointed
+    // at the "+", then clicked) made it a request of the photographer.
+    let asked = asked_by_now(asked, asked_at, task_id.as_deref());
     // Ahead of a click only with memory to spare: a run holds about 1.6 GB
     // on Core ML (and loads the model if it is not loaded); asked for by
-    // opening the masking tools, as a click would (`not_ahead_for_memory`).
-    if let Some(reason) = not_ahead_for_memory(asked, crate::memory_pressure::level_now())
-        .or_else(|| not_ahead_for_energy(asked, crate::ai_processing::low_power_mode()))
-    {
+    // opening the masking tools, as a click would (`not_ahead_now`).
+    if let Some(reason) = not_ahead_now(
+        asked,
+        crate::memory_pressure::level_now(),
+        crate::ai_processing::low_power_mode(),
+    ) {
         log::info!("AI {} mask: not computed ahead, {reason}", kind.name());
         return Ok(AheadMask::Dropped);
     }
@@ -2425,7 +2432,9 @@ async fn precompute(
                 if crate::ai_ahead::asked_since(asked_at, task_id.as_deref()) {
                     return Some(ASKED_MEANWHILE);
                 }
-                ahead_photo_skip(current_photo(&state.source).as_deref(), &path)
+                // Low Power Mode turned on while it waited.
+                not_ahead_for_energy(false, crate::ai_processing::low_power_mode())
+                    .or_else(|| ahead_photo_skip(current_photo(&state.source).as_deref(), &path))
             },
             stop,
         )
@@ -2614,6 +2623,12 @@ pub async fn preload_ai_mask_models(
             || {
                 if ai_state.lifecycle.generation() != generation {
                     return Some("the models were unloaded");
+                }
+                // Low Power Mode turned on while it waited.
+                if let Some(reason) =
+                    not_ahead_for_energy(false, crate::ai_processing::low_power_mode())
+                {
+                    return Some(reason);
                 }
                 // The photo's mask made ahead loaded it meanwhile.
                 model_loaded(&ai_state, kind).then_some(LOADED_MEANWHILE)
@@ -2864,6 +2879,26 @@ fn not_ahead_for_memory(
         }
         _ => None,
     }
+}
+
+/// Why AI work ahead of a click does not start now: for want of memory,
+/// then for the energy it would spend (`not_ahead_for_memory`,
+/// `not_ahead_for_energy`).
+fn not_ahead_now(
+    asked: bool,
+    level: Option<crate::memory_pressure::Level>,
+    low_power: bool,
+) -> Option<&'static str> {
+    not_ahead_for_memory(asked, level).or_else(|| not_ahead_for_energy(asked, low_power))
+}
+
+/// Whether work made ahead is a request of the photographer by now:
+/// `asked` when it was asked for, or the masking tools were opened since
+/// it arrived (`ai_ahead::asked_since` from `asked_at`, or `task_id`
+/// itself: the "+" pointed at, then clicked while it waited for the
+/// photo's decode).
+fn asked_by_now(asked: bool, asked_at: u64, task_id: Option<&str>) -> bool {
+    asked || crate::ai_ahead::asked_since(asked_at, task_id)
 }
 
 /// Why AI work ahead of a click does not start now for the energy it
@@ -3684,6 +3719,33 @@ mod tests {
         assert_eq!(not_ahead_for_energy(true, true), None);
         assert_eq!(not_ahead_for_energy(false, false), None);
         assert_eq!(not_ahead_for_energy(true, false), None);
+    }
+
+    /// Pointed at the "+" (made ahead), then clicked while the run waited
+    /// for the photo's decode: the click's request counts at the gate, so
+    /// Low Power Mode and the warning memory level no longer drop it
+    /// (AIMF2 review r1).
+    #[test]
+    fn a_request_asked_for_while_it_waited_passes_the_gate() {
+        use crate::memory_pressure::Level;
+        let task = "subject-precompute-aimf2-hover";
+        let arrived = crate::ai_ahead::asked_count();
+        assert_eq!(
+            not_ahead_now(false, Some(Level::Warn), true),
+            Some("the system is short of memory")
+        );
+        assert_eq!(
+            not_ahead_now(false, None, true),
+            Some("Low Power Mode is on")
+        );
+        crate::ai_ahead::ask_now(Some(task.into()));
+        let asked = asked_by_now(false, arrived, Some(task));
+        assert!(asked);
+        assert_eq!(not_ahead_now(asked, Some(Level::Warn), true), None);
+        assert_eq!(
+            not_ahead_now(asked, Some(Level::Critical), false),
+            Some("the system is short of memory")
+        );
     }
 
     /// Opening the masking tools computes the photo's masks ahead at macOS's
