@@ -60,7 +60,8 @@ enum Command {
     /// Time the library search on a synthetic library of `--photos`
     /// photographs (tiny files in a temporary folder, removed afterwards;
     /// with `--keep FOLDER`, made in that new folder and kept, to open in
-    /// the app).
+    /// the app, without the schema-16 indexing timing, which would rewind
+    /// the kept library's schema).
     SearchBench {
         #[arg(long, default_value_t = 50_000)]
         photos: u32,
