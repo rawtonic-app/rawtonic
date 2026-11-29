@@ -1,0 +1,975 @@
+id	edit	ref_sha256	recipe_overrides
+c000	def	af39b348110775ed4a3aa794438e37f0bbe3e1d206cb6ed2ccc8193258e7293c	{}
+c000	exph	13cdf4b87be3b82f7d67a07743b22bd574ae0786d2b0df732063fec582c3ca2e	{"exposure": 2.0, "highlights": -100}
+c000	shbl	70aa26c73001c4876148610a842ece2c5e5603c960b1e1eea5fcbf940694f19b	{"blacks": 30, "shadows": 100}
+c000	cldh	38af9dee7c145385aeab7bf97ef109de3942d586815c67e571f3796fa27bf14b	{"clarity": 50, "dehaze": 50}
+c000	txsh	08f5a5a19e75217a5efa5c889557c46ec2595244b1e1a6fbd2a0a276998b7c35	{"sharpness": 80, "structure": 50}
+c000	wbw	4d943072a10760c4b6f802fd426899d60ba4df53611358de3e1fd2fa3f5f6a0e	{"wbTemperature": 6800.0, "wbTint": -11.0, "whiteBalance": "custom"}
+c000	wbc	f85957aadb84f882af4b35f33cc6ceb0c13e5ef0d81716fc96299e16f50e6015	{"wbTemperature": 2800.0, "wbTint": -11.0, "whiteBalance": "custom"}
+c000	vib	90312dae4752831edf1efdc3d088084436e998ec21817576dcbebbe80e2c58df	{"vibrance": 60}
+c007	def	520c7dc8259fd57b04222848ed5e57de4e31491558aca0398cb7f86c245ccc3e	{}
+c007	exph	37ff17b774c16b88fc5bbe567f0f69a529c3086d0a5c5d19e57a8e74f786a422	{"exposure": 2.0, "highlights": -100}
+c007	shbl	4559040a616a24004129442c3296724faf31a27b88a3a7c2a4d069515387ee2c	{"blacks": 30, "shadows": 100}
+c007	cldh	7e81e160a7736332d3573bae61abf5e13995f3c76cab9ac88ce9e09a2b50f3f1	{"clarity": 50, "dehaze": 50}
+c007	txsh	473750a9380d86669de0f653afb9b45c3036df015e702d3e508be12019a226c1	{"sharpness": 80, "structure": 50}
+c007	wbw	bf71f97f01668d109c17c16450e26ac71eecaea850ec55ff8fe49ffe10551ba9	{"wbTemperature": 7150.0, "wbTint": 13.0, "whiteBalance": "custom"}
+c007	wbc	0b5fbab19ca5b796624482aa6b09d01d8641136ca2504668f1ffab4b0a24d26b	{"wbTemperature": 3150.0, "wbTint": 13.0, "whiteBalance": "custom"}
+c007	vib	0419dcd3502299c87a7987ea71a86937b57eb4600967978d498d20aee2103c5e	{"vibrance": 60}
+c016	def	1a11afe3f0bb248be723c30e8655840cbf743505a1935e035ab1022577957194	{}
+c016	exph	e59849d4f697748eb766122477e9461245b4e0c70eb1d21ca664c984ffa181b4	{"exposure": 2.0, "highlights": -100}
+c016	shbl	946efa8d7d101756c98e2d4badaa59060630738c861d05d0bd3a484dc1ef9cfa	{"blacks": 30, "shadows": 100}
+c016	cldh	e52f9a22deb18ded08814d69d30e0395a99f139b645d548819a26a3989020103	{"clarity": 50, "dehaze": 50}
+c016	txsh	1c9edd5b247e3ff1658baa976dad101359a8d4e4517e083ea2dc4a948c2afc58	{"sharpness": 80, "structure": 50}
+c016	wbw	224074fbe907feca9150ac9bf4af503db0ac0700d18ef2c06888c28c7a1bc2fd	{"wbTemperature": 7200.0, "wbTint": 11.0, "whiteBalance": "custom"}
+c016	wbc	c59879e7f085f6393bac722c39e762e5a3e8d4cc42dd5f285b0d5a13f97264cc	{"wbTemperature": 3200.0, "wbTint": 11.0, "whiteBalance": "custom"}
+c016	vib	e886fe8688f70df9645685ad3de5cd5f49b87f3d1bffcb2a8cc3b1f47ae3f715	{"vibrance": 60}
+c017	def	f9b7e9ae096d7da1c2f073398471e0acd32e57fc06d0700cd517418ea7a64e60	{}
+c017	exph	43a0cc37a51265a11246764441f620c7e7bd0f1c3bb43e924630ae280a27da96	{"exposure": 2.0, "highlights": -100}
+c017	shbl	b4148a9b4efd2c20830941bf985a5f26dd7ed6e260cb5a45a7b7ab54010bf039	{"blacks": 30, "shadows": 100}
+c017	cldh	28f16d071a28c2edcb8a6cb2af578b0a5b6d773597b459b99c61801ce90b937a	{"clarity": 50, "dehaze": 50}
+c017	txsh	8fb9aba536bd9831fb93496dc514e07bb9a4df442f4d88d989f84ad41c1be287	{"sharpness": 80, "structure": 50}
+c017	wbw	df1dc58536252acaf5f4d143a98fd4fdf025d1e9734b9687a9f9c23a28854235	{"wbTemperature": 6950.0, "wbTint": 14.0, "whiteBalance": "custom"}
+c017	wbc	2412c4385e752217d975e4389110364a853fa5a4ab223c5df187c32dff1e12cb	{"wbTemperature": 2950.0, "wbTint": 14.0, "whiteBalance": "custom"}
+c017	vib	a8bf8f62a66b1118015d4c81278c20a5eb5f44f6dc1561e399edaf4728c5891f	{"vibrance": 60}
+c021	def	ce2c079035dd0ace47ca85041daf370515c79ec44c2c22428ebf957acc24b8d8	{}
+c021	exph	01083165ec416372d10ea84b62007874d4f1e9f15074243293482c223f71d1ea	{"exposure": 2.0, "highlights": -100}
+c021	shbl	4325793609b5109480c084d6546c26dd82c7381ce1500cf5d3168b5463d26e38	{"blacks": 30, "shadows": 100}
+c021	cldh	27bf370985618896dc26ab480c314c083ba5e4ba5243fc539a24b38e8fabd442	{"clarity": 50, "dehaze": 50}
+c021	txsh	694bd36785413476c3e45f8c3567df2fb9757c40c2429c1cb9a524a19e289cca	{"sharpness": 80, "structure": 50}
+c021	wbw	3e7ef62f80617554515470f4c8b91bcf1e546d9f8ca0115bfcf5925db4150028	{"wbTemperature": 6900.0, "wbTint": 3.0, "whiteBalance": "custom"}
+c021	wbc	7515ccc8cf74ccd85a0990ca7653cabe29133277b0ddf12741ceb1f12764a196	{"wbTemperature": 2900.0, "wbTint": 3.0, "whiteBalance": "custom"}
+c021	vib	a279c52d76ee7635b3daf5cfea44be88694e5d3d84859117ccbcf7172f04dd89	{"vibrance": 60}
+c022	def	4f626d82c5b0757466074ebf73f731011d9a8719572d4c0c6fe8572974bb66b9	{}
+c022	exph	411cfd3befc31e029403022be93c242d4a1bb08eddadd6b88873286ddb3692f5	{"exposure": 2.0, "highlights": -100}
+c022	shbl	9eaf39fd95a864e0bac2ebb7c0401761d0a78f35061e4ad8daa5d1eeb4a2288c	{"blacks": 30, "shadows": 100}
+c022	cldh	02b0816252d984b760f5009fdf31fb9a8d647949e07e90ab1fef5e4e96b4f3a0	{"clarity": 50, "dehaze": 50}
+c022	txsh	609d84cac006c6bbceb54092097e187bc811354d16407d612c43962ca144765a	{"sharpness": 80, "structure": 50}
+c022	wbw	c44442a119a45fe55d79b3337b0cbf8850c4fdf3f94c470a11179aad1ef3fcf9	{"wbTemperature": 6050.0, "wbTint": 28.0, "whiteBalance": "custom"}
+c022	wbc	963160aee18da37f8b9e00bc3533dca60addfb510a3ac998ef1551755e43b17b	{"wbTemperature": 2050.0, "wbTint": 28.0, "whiteBalance": "custom"}
+c022	vib	37d28749a47605089afa72920d2c8c666c6995b72ab8d7fdceeeb8fe9bd60003	{"vibrance": 60}
+c024	def	5bea3f38b9db20677a24dce3f825df23c1ba120d2a115365b1345c5fc1174e3b	{}
+c024	exph	48a174d2df95e774810fe5f95126e3b5eeffd89b3caca460c5a1e38ab207a0f0	{"exposure": 2.0, "highlights": -100}
+c024	shbl	e3ed996dcba91914ccea8a9072f3eb51eb0c9522b17eb4f43585c2f56750f5e7	{"blacks": 30, "shadows": 100}
+c024	cldh	140a21b61773c777462d0485e70aaed46476f8d509536ad5135c26d3aae5f5e1	{"clarity": 50, "dehaze": 50}
+c024	txsh	6d544000141d8d396133147788645a33f29088058ec9758eefe0800cc06a1276	{"sharpness": 80, "structure": 50}
+c024	wbw	65a96b273a99b3c151b34f37680bdd0933891e388f7286e54f04050eda829320	{"wbTemperature": 6250.0, "wbTint": 12.0, "whiteBalance": "custom"}
+c024	wbc	5f690b95f7e7fae00dc180a5f7b85a719afdea1a0b74e4b1e3c2eacf652e1d54	{"wbTemperature": 2250.0, "wbTint": 12.0, "whiteBalance": "custom"}
+c024	vib	cde753a9c31a2e29183e83d06aee2da05e069ae45710a99ae226ad88f8049f86	{"vibrance": 60}
+c026	def	befaf776480488d7eaafcd88383a60b8d89c9252563286d7843647a1a2535b8b	{}
+c026	exph	f39c7f11e6be79ec5799bcaf25557c0a474486cfd30da04792f852bc64a673ba	{"exposure": 2.0, "highlights": -100}
+c026	shbl	3d161bdd5437cb37b93c81ed7fc22da46bfbc7ccaa1d125a1b3e4eb3955e7a25	{"blacks": 30, "shadows": 100}
+c026	cldh	8d9562cdbe3d643d45a139afcab942cd635f6dd43d2703458bff5ed3cbd6ecc9	{"clarity": 50, "dehaze": 50}
+c026	txsh	f4269e6d311e1fa62602d0b7bfe15a15e249a9a62fdc8578a248578e9422a158	{"sharpness": 80, "structure": 50}
+c026	wbw	452e7071813b3d06698762304a2cbc9ca78b2fb9e3fd3556c630332f3bf9ebe6	{"wbTemperature": 5050.0, "wbTint": 3.0, "whiteBalance": "custom"}
+c026	wbc	38702deda06b9408b0f4056ad0c7c9561c5f9ca6af2e682c85582009af33b764	{"wbTemperature": 2000.0, "wbTint": 3.0, "whiteBalance": "custom"}
+c026	vib	99cb68a78ed1472adff700135aa7034f21f800553ac81f04981deff9bad65d0f	{"vibrance": 60}
+c032	def	6bc70e52123e8b3a07c9982f4582590d7f808dee268bf15307e452fd2c182dbe	{}
+c032	exph	fae6b5e469b1d80e248125e54b32cb445685bb051b7e3a77c7afcc20885bd8e7	{"exposure": 2.0, "highlights": -100}
+c032	shbl	773b22939aad064c18d02716a006ae2ee027ee74219d2281f133885d016962c5	{"blacks": 30, "shadows": 100}
+c032	cldh	bba262d6af85a73106a7ad77d8709a0f77800ae387b970b4bee2f815c455f81f	{"clarity": 50, "dehaze": 50}
+c032	txsh	61d4d4f08963e35f4f994e5806b3b6b47179588a3be5147f8bbe36f97f98afd7	{"sharpness": 80, "structure": 50}
+c032	wbw	ed516718db7d74b2e61cd63b578de18a7049026c8693ebf7d1c5b36c5d3cc93f	{"wbTemperature": 7500.0, "wbTint": -14.0, "whiteBalance": "custom"}
+c032	wbc	ca432d5853066bdaf24bebbcae49d148ecf0a45e62e39ec42c1eeb51d62f6026	{"wbTemperature": 3500.0, "wbTint": -14.0, "whiteBalance": "custom"}
+c032	vib	224e9da2b6a136eba9f373e1f5b518e110e234d441007eb45f532ac207d62377	{"vibrance": 60}
+c038	def	0fcaf6e71968bd70edfe0495fc32015eedda8bebd807b33f091256e56b8e2e24	{}
+c038	exph	95dfc231581895deb10388e5888f8167897e75679c309296b8b56d37be0cd129	{"exposure": 2.0, "highlights": -100}
+c038	shbl	89e29ccd3fe00a0a2f7072066a30e08b7a36742f050f0c7fc56a9f9199bb95a1	{"blacks": 30, "shadows": 100}
+c038	cldh	764dc5ec880fcc13c307a39b3d62859eeae7522f47fa58476389269917ff9a36	{"clarity": 50, "dehaze": 50}
+c038	txsh	e35b8788cace7037b1733ff6b13b114b526edbbd1068b175e897f416007b5937	{"sharpness": 80, "structure": 50}
+c038	wbw	d5a645a87d6b343951970ab5469bb214940716cd3f6f60dba8f4548aa389b278	{"wbTemperature": 7100.0, "wbTint": 35.0, "whiteBalance": "custom"}
+c038	wbc	e2a7a842df388dc0155b2c785f1b73e445253504c3c195edfd999c4998626a81	{"wbTemperature": 3100.0, "wbTint": 35.0, "whiteBalance": "custom"}
+c038	vib	fe3a0a681defbadbdde5a090affc04b9ea741d20e3e2053ca96b35c82e80699f	{"vibrance": 60}
+c043	def	6df5f161186fa243e6ad5fd255fea3e83600b0e141ff00a79346a27d68709336	{}
+c043	exph	28770035d7cec3d71583e499821a085bbe6e2b003b11ef3d9aa758a3090f1306	{"exposure": 2.0, "highlights": -100}
+c043	shbl	ec78bf121275934e8c8c5619c96e8322935b971c0ccbb09c82b2d68f8f231195	{"blacks": 30, "shadows": 100}
+c043	cldh	12f7bb6085524978892b7be20d00b2f31228ae33c0072a1bf16724c83a5e174d	{"clarity": 50, "dehaze": 50}
+c043	txsh	806bcac7355f0225c5e7226bf429e0f3b7ed79e5d049b6dec3ac03d8163355cc	{"sharpness": 80, "structure": 50}
+c043	wbw	957083821bc6cbace4031fadf0f5cee9e7c705f47a003a764c33697fe31e8623	{"wbTemperature": 7400.0, "wbTint": 2.0, "whiteBalance": "custom"}
+c043	wbc	97628ba8099e784d21be3db6132edfbc7a3b12b126383c4cac3586e99a1dd12e	{"wbTemperature": 3400.0, "wbTint": 2.0, "whiteBalance": "custom"}
+c043	vib	1daf6ce3a5d204bf03c428b5e611690e2d7649cd9eda6bd9554e2503f08b0427	{"vibrance": 60}
+c045	def	d487d9e11462dc7766b885dc6f0f2d6aaf95809a9f18a63353b3057ae36539fe	{}
+c045	exph	a832ba0f726a9554d3616d18390f7e55e09b115cc4e47d7d05c639dcb77847e0	{"exposure": 2.0, "highlights": -100}
+c045	shbl	7a64492be9fb8b5a34c6d0a1d80743d6675d2022ca5a079d2b9f3a6f919b0b2d	{"blacks": 30, "shadows": 100}
+c045	cldh	cbee7cae8e95fe9315fce6ed10b5bcfb43f9dcba29e12b8018c882da6cdb672a	{"clarity": 50, "dehaze": 50}
+c045	txsh	a9a9e6735e62fc67446a2dbba8107cc68586bea984e645355ec14ef1980abd52	{"sharpness": 80, "structure": 50}
+c045	wbw	6cc5f148d37a2b0693a62319f0678378396f322705c13736a91e97cd78ece0b9	{"wbTemperature": 7250.0, "wbTint": -11.0, "whiteBalance": "custom"}
+c045	wbc	d3ace7b39cfc0355806b7298168f9286ebea2bf45870337d2cc497124fbeaf6e	{"wbTemperature": 3250.0, "wbTint": -11.0, "whiteBalance": "custom"}
+c045	vib	5663b71439502e7284155af231b99dfeb30f4f6678609297eb7e7a677cee01b5	{"vibrance": 60}
+c054	def	90b6e9b551d8bbf5636f624f652ed9d7bbf0676a89a5d56106dc1ffbe83fcdb2	{}
+c054	exph	2dd3f02982830f0946ba51aa8483ad38224200faa27e968fde9e56b5e92c7ee2	{"exposure": 2.0, "highlights": -100}
+c054	shbl	9dc7f9b19f8044aba44d9a88089e90ab9b532c889f634d107ec69589fc71ee02	{"blacks": 30, "shadows": 100}
+c054	cldh	99cfa2288ad3439160bd5abf6c21e6a68e6a2669f755fcb36b5295d377020166	{"clarity": 50, "dehaze": 50}
+c054	txsh	23baec3e29ed7a37e20553111887e98077fe86fb9221166007e97335cd6bbc60	{"sharpness": 80, "structure": 50}
+c054	wbw	c9aee08f0173ed7ae568a70711860d657621e8d96bd5464b981f4884592f025f	{"wbTemperature": 6200.0, "wbTint": 25.0, "whiteBalance": "custom"}
+c054	wbc	25a685e18e9b9f043ecae7de900956f57c3b8c6cff1bd4a4deb7bdb33128ca4b	{"wbTemperature": 2200.0, "wbTint": 25.0, "whiteBalance": "custom"}
+c054	vib	aa1ba57fd1d3e4a8bed47ab9202fc5d8c986d56e73760dd9c5c853cee4f2d7b0	{"vibrance": 60}
+c056	def	e2146396ac7f17c106fee0fe3883fe8e7777e008fef3b65bf41652e90aaf0ba7	{}
+c056	exph	3ddfebef07a74694f1bf374ebff3109f0ff0240d687de99de855dc136ba74416	{"exposure": 2.0, "highlights": -100}
+c056	shbl	add81046e8fcc6a6a1c4440fcc8590a3112c94b6d7c9ed54a621ba2fb9c8ef2a	{"blacks": 30, "shadows": 100}
+c056	cldh	18ea309a1baa5262c39067f561cbbf18c131168d558c5ad128e4572175f0a211	{"clarity": 50, "dehaze": 50}
+c056	txsh	23df9e94af3d8001e5132d72ef115e56f75dd513d09f29e4bcb0ab85dc521ab1	{"sharpness": 80, "structure": 50}
+c056	wbw	106bb6e37b0842a80680c518477a79dabc52881834bbc75c3beb4a904d268da4	{"wbTemperature": 7750.0, "wbTint": 19.0, "whiteBalance": "custom"}
+c056	wbc	34b802d33075b3127fff283e7399dd48cfa9b5189adb3fb10e9710fbadec0a78	{"wbTemperature": 3750.0, "wbTint": 19.0, "whiteBalance": "custom"}
+c056	vib	bc74c818e1208b4873ce7ddb5231150f22c0512d7fada631e9debebe0c1048bc	{"vibrance": 60}
+c082	def	fbc4de742009490a1244bf753943c3a12246a8a5fa8d884ab5a10742258fb452	{}
+c082	exph	4aea1f4eec4164cf0ee9b7f14709e354c7933874b706bd4526c84616202542e2	{"exposure": 2.0, "highlights": -100}
+c082	shbl	3d0f6f092a25f8effddb7ee8fdb20a19617b90b4e216e6899a77c43abb32256a	{"blacks": 30, "shadows": 100}
+c082	cldh	45c408b74157817c7d24a34a9ae1e6f242022f36e89eb5499ca9862efead7c48	{"clarity": 50, "dehaze": 50}
+c082	txsh	b9523dfe4e0d1f786ae55d29b1d4e4910be5ff11cac1633c11710ae7aa43f0cd	{"sharpness": 80, "structure": 50}
+c082	wbw	d5e351d3ca61fa00b0711f9118422b9bd7e49134132b3c26d02d3255b633ab42	{"wbTemperature": 6800.0, "wbTint": 5.0, "whiteBalance": "custom"}
+c082	wbc	1e1a2133b0d528d3272fbc5d686c48db64256fcd72a86430f35ad3fa988d3cb7	{"wbTemperature": 2800.0, "wbTint": 5.0, "whiteBalance": "custom"}
+c082	vib	be392ec1533bf413e523317421ed5851143bb1b11fd1fc899ae2272dde91ec74	{"vibrance": 60}
+c084	def	283a9800fafeb2bab28031d08833b2506838c777cc5b3fb4700025aa18762e0d	{}
+c084	exph	013234f22e26512b2390e670f642b1022cef192d9000506434ee2b20c00c2b37	{"exposure": 2.0, "highlights": -100}
+c084	shbl	238cb05e74633f942dc12aa671c75afb9611344af876770b760c2ccac50f6915	{"blacks": 30, "shadows": 100}
+c084	cldh	18b77033b4faf108e54339ef60abd4ddbe8c1db950e1e82719a9bd16bc5072f1	{"clarity": 50, "dehaze": 50}
+c084	txsh	68872699a527715a5aaf50e462e9ee3ac71bc9194fcd7593ec3942f9429b8468	{"sharpness": 80, "structure": 50}
+c084	wbw	3386612a255fb49b8144cb4a7f2f22cdd44e73ec7ef4f6a6ac9fa2b89155eafe	{"wbTemperature": 6850.0, "wbTint": 19.0, "whiteBalance": "custom"}
+c084	wbc	96880540c28ddff5bc0badbc8c4e26e4f1fc9abcf2450ad066cc74526248fa81	{"wbTemperature": 2850.0, "wbTint": 19.0, "whiteBalance": "custom"}
+c084	vib	914efdd3bfebb7127b139796b293012e09bf41345614be39bd5d17dda78106e6	{"vibrance": 60}
+c090	def	153edd5a948f694fcf9b308a45e973a5ae7cb77f096f2524e25777d4f0dfa924	{}
+c090	exph	eeb0313509367e01b0cc3a861d647e4713051be097e6ffe762083572f5ce7533	{"exposure": 2.0, "highlights": -100}
+c090	shbl	9a36bd4c1ac5fb80e22e8cc32bee42e59c7e62504397ea5851c5dac0af93ebaf	{"blacks": 30, "shadows": 100}
+c090	cldh	8b126a670b9636e4bf2dfce251d5c031fff7cc002336e085517c37a2a1fe374d	{"clarity": 50, "dehaze": 50}
+c090	txsh	0cff8f4faa76560b7a25a2225539518e76114ed36b6f3ca98ed0e562ad9b8f5c	{"sharpness": 80, "structure": 50}
+c090	wbw	c3b74030d757c54b979e0ba6def690547a97482b52cad43a47a22df2745da659	{"wbTemperature": 6550.0, "wbTint": -7.0, "whiteBalance": "custom"}
+c090	wbc	4705a35a634d1fd58556eeb28ffc05bd3ead44732a637163fe42031f9910f890	{"wbTemperature": 2550.0, "wbTint": -7.0, "whiteBalance": "custom"}
+c090	vib	3fab50413db41773103a8e5c764798e3a36cfdf0f3b5edbd7466f563de276ee3	{"vibrance": 60}
+c091	def	49001761bf1ee059292430400dafb4a2db415dbe98d79ba41e76a8e39f0aa839	{}
+c091	exph	81a9a9ff9e0eaf85cfc43ad423604c41a1532438f32fc80d3883f4290494591c	{"exposure": 2.0, "highlights": -100}
+c091	shbl	a875a1bd8acbc76e7cb738d63c0d240e856c11524642064033378a2f2a46571d	{"blacks": 30, "shadows": 100}
+c091	cldh	a46ca824610d5c219d4ff8ba2977f66b4ffb8eac53bde5bda3fa9c21e610b222	{"clarity": 50, "dehaze": 50}
+c091	txsh	b4c1d5588b7b48896abc0fed28be7db98da0ae26aca2093f09d2b52384babad2	{"sharpness": 80, "structure": 50}
+c091	wbw	a390d9cc09c82269796d56c383a9e019201aa1176ed4a0da70813905ae43b551	{"wbTemperature": 7850.0, "wbTint": 15.0, "whiteBalance": "custom"}
+c091	wbc	c20d9f479d3c6b7ed3f941122deb1c3607d4f56fe5a260b81ea6cd32973e5767	{"wbTemperature": 3850.0, "wbTint": 15.0, "whiteBalance": "custom"}
+c091	vib	c9e351eb09293de87586cdfa379748504a8c3b5d843c2802c86b1fd813ffe913	{"vibrance": 60}
+c097	def	e967363367c2347475577b0e1881a4f7efca29e8dce7f6a3ef0e7ff36b05aea7	{}
+c097	exph	7873b4b550b6105d7d90dd8e5bc4b54b572dfe54738b4b708011d1f8caaa8818	{"exposure": 2.0, "highlights": -100}
+c097	shbl	64f9306cb6697be7adf926aba98d524729c0e8086f1882ab46c1c0519a870df9	{"blacks": 30, "shadows": 100}
+c097	cldh	3b5ad423d026adca7b710e762ee1c6dda38cae6ef84e8cf19024fb3233dad711	{"clarity": 50, "dehaze": 50}
+c097	txsh	270d75c0af13d4d677bffca8791b8216c036c0100393805058fd7a4995463a2d	{"sharpness": 80, "structure": 50}
+c097	wbw	acb3fe62b747e25f74fdf52f2ffe7d37196579c1c8fa34c58110db92d0ce9964	{"wbTemperature": 7100.0, "wbTint": 2.0, "whiteBalance": "custom"}
+c097	wbc	ef36a0ab03f1f40780f59002e62785b6f6b6674407b547a213eb6d2be91e9950	{"wbTemperature": 3100.0, "wbTint": 2.0, "whiteBalance": "custom"}
+c097	vib	d767dc90ce7b169f860d4c6842f73c8eb731eee661b3d807f3379a68a443d99b	{"vibrance": 60}
+c107	def	7a2c7f5669fecb1be042e3c1e061b79703cbb7daeb68a04b15a43e13c11f0f7f	{}
+c107	exph	efa3c01c711abf6c75e15f088509780abd19d28149d10403227a630177ad3b49	{"exposure": 2.0, "highlights": -100}
+c107	shbl	b9cd42b2c7766228eaac738ce54206a6f7f60b610e8e3595fbd56541d9f9a4e3	{"blacks": 30, "shadows": 100}
+c107	cldh	17c3a502bff86cb25943aab4df435fa6b36c06befa1ce8e62d785188e95c8318	{"clarity": 50, "dehaze": 50}
+c107	txsh	d40e61cf4814164922d38f70a6212f680357eda0242a33c5afbcef59ce1df9f8	{"sharpness": 80, "structure": 50}
+c107	wbw	b154c25757bdc05174155edf3cdb7d3a36214cadf14046bfd0c91271046c6aa3	{"wbTemperature": 6950.0, "wbTint": 1.0, "whiteBalance": "custom"}
+c107	wbc	e352ef790459025824fe647675e69acf41c0fb30dd7dca9f26d6791ae6b43946	{"wbTemperature": 2950.0, "wbTint": 1.0, "whiteBalance": "custom"}
+c107	vib	ec4ca5d6f01b108392a35e86586c09581b0bc27bd3d0d0470cea0ecfb3e97a35	{"vibrance": 60}
+c108	def	8d7a52fccc36cca0c1f4c453d28aac45186b32fc35f7b58a5a1b36b6efff9237	{}
+c108	exph	dcb7f59a0239455c6c0e8c8614206b253cc015ff02b39480bacf08d5db6e0803	{"exposure": 2.0, "highlights": -100}
+c108	shbl	2c8e5a74146370771e22cbed9301231ca8364e89debbf974bea88cbdb423de08	{"blacks": 30, "shadows": 100}
+c108	cldh	f6856bd4697e6b3b51abb60a71cfa788a0fd9f84f8b88c2abd6661b7470c9b69	{"clarity": 50, "dehaze": 50}
+c108	txsh	3f317efb3a55efeb77053385e5e80c974e2cf456bf7682fe23e7930f36a5f9b6	{"sharpness": 80, "structure": 50}
+c108	wbw	6a1beb3a8f3009652ad4a4bdcde60742dca9a5ff508f783de545429f370ffd2c	{"wbTemperature": 6600.0, "wbTint": 31.0, "whiteBalance": "custom"}
+c108	wbc	fecdc597cfba2fe6f7aef163b37298d2d2e7358effc63ac0231f88e08fea5258	{"wbTemperature": 2600.0, "wbTint": 31.0, "whiteBalance": "custom"}
+c108	vib	c0dff5c3dba6dd093d6564aaa3460b5dda76e83077a557835e89106ce9b15d7a	{"vibrance": 60}
+c109	def	68c14a8aa448a4f1e91d75cfa820e1c80c1b9205c7aaf5a644ec41a00d7d0e90	{}
+c109	exph	11efcf683ceac9f8f288d02f597237c6e6e2c34a350e7585a8f3efc32c040ab1	{"exposure": 2.0, "highlights": -100}
+c109	shbl	d4f5c161a195b0967cc7db184b55a753ab31a52435ab9ff4356292cacbe40f02	{"blacks": 30, "shadows": 100}
+c109	cldh	183b9f3c8773ed84621903bdc5adf046babfaf0208bb36ffd73ff02267662f93	{"clarity": 50, "dehaze": 50}
+c109	txsh	9382693a1107e6ee9d02d0042899a8ef045e7400c9a6b904ca7b9cb13d37f67e	{"sharpness": 80, "structure": 50}
+c109	wbw	d6db28e7628bc6fe060e55489f564ef326458aaf78c87aa991a37cd3e57dda0f	{"wbTemperature": 7250.0, "wbTint": 16.0, "whiteBalance": "custom"}
+c109	wbc	81e34828ae286cb7b101f5515d424b72f91a688b037a486d09a538f1cb85ca64	{"wbTemperature": 3250.0, "wbTint": 16.0, "whiteBalance": "custom"}
+c109	vib	8b8105a2240453eb3ecde4348d161dd5018695cf544bd1cdbf3b51dc8370f694	{"vibrance": 60}
+c118	def	61018207b767abe1bcf3ba541f7dfa1460d13f81d3d1fddd6b1df13d1e1a96bd	{}
+c118	exph	d5317fe4158d162cc3bdd054178df28e0a29add96adc6edb1d1fbde18ecae4ec	{"exposure": 2.0, "highlights": -100}
+c118	shbl	4b848617e8c63f79bee1a7692c6f3bbccde545284fa2fec26e8b0e3cf97fe367	{"blacks": 30, "shadows": 100}
+c118	cldh	55db35be40c79a774d457d109ba68400305dba47c7ae1890283b2999dc37528d	{"clarity": 50, "dehaze": 50}
+c118	txsh	823aa7b0c0c1521e8063dfb048c46a5ad1f3ee5e22cf33b6e8769844aba011b4	{"sharpness": 80, "structure": 50}
+c118	wbw	4ead7748e920f48616f2c006c372ca88bb1af87a73fac3de707331350cba8d57	{"wbTemperature": 7350.0, "wbTint": 2.0, "whiteBalance": "custom"}
+c118	wbc	8f2999b1b7e272340a6bfd45175fb41816353ec9c09931f946869ece2016a35d	{"wbTemperature": 3350.0, "wbTint": 2.0, "whiteBalance": "custom"}
+c118	vib	927d4086149917ee145db2b4aa1ebf382705df07746db9fd569865c0bdd40df9	{"vibrance": 60}
+c140	def	6f18bd9afdaa84c750427132c3600157e4ad469ad8d3969bd83280a9398a6c70	{}
+c140	exph	dff5a215052c9c3f52caf21716d44b1392802813c115114c4727e300fab722c5	{"exposure": 2.0, "highlights": -100}
+c140	shbl	b79af07e8daffc6ae63d499197f307c4d23069d56b086404f7756ebfaced669d	{"blacks": 30, "shadows": 100}
+c140	cldh	cfe9960a8b9137b5c8d8033f7053d54c2f6f561f35599752f80caaf8cf92e2dc	{"clarity": 50, "dehaze": 50}
+c140	txsh	c6c9b01a8e6004bab4bc5b138a2f2c73937d6e5227b5b682d8145a5fdb290b6a	{"sharpness": 80, "structure": 50}
+c140	wbw	e868a6fc73074758df343fb5f9bafd982386d095f9c7079d4ba87d5e1668ec51	{"wbTemperature": 5750.0, "wbTint": 28.0, "whiteBalance": "custom"}
+c140	wbc	62b90b8e8790e17d1b33cc8b9de2ab23341313ade0ee65f448171b01d32a7430	{"wbTemperature": 2000.0, "wbTint": 28.0, "whiteBalance": "custom"}
+c140	vib	f00b3f28470a24c510378e841f357c1a5849e46a98b06c57a7f9e61cb3841b4c	{"vibrance": 60}
+c141	def	c74fe3e7c0ec8780fa5951e7a4cb10b42fdbd46fc4587d9860434bb422e030ab	{}
+c141	exph	a08379dd9baff7df3646aa5c7f0d6de10ee4840bc070e0e6a32b4aaaade56269	{"exposure": 2.0, "highlights": -100}
+c141	shbl	86e0a92cd0d9629a70a02aa8cdaa009131652f3b33139fb5e5aaa0eaf1c6f2fa	{"blacks": 30, "shadows": 100}
+c141	cldh	86fc3a513de64899c3cf74a923ea82eb58a9bf9a12aab90ccfb96943e3316499	{"clarity": 50, "dehaze": 50}
+c141	txsh	3ec294b11256d04d1d6f9d16bbef1e77e8aec348898e3693bc2f6d6312ee090f	{"sharpness": 80, "structure": 50}
+c141	wbw	e979f4b7d53504fa5b0a49993de725c3df45a06946075d108fe240be2e009e1c	{"wbTemperature": 4850.0, "wbTint": 19.0, "whiteBalance": "custom"}
+c141	wbc	d3eecf3d44a5c16f656ed8ce71c3852c6fad82475eec2890eb305543b4083e85	{"wbTemperature": 2000.0, "wbTint": 19.0, "whiteBalance": "custom"}
+c141	vib	5d9a90125b8cd61d8e890c5d2d935b81c5b47bbfe31128b087d60622f8fb68a1	{"vibrance": 60}
+c148	def	a95759286b333785eefa2f35d6b7fac6b5675b429b9109af7c87ae292d3e43f0	{}
+c148	exph	ed9b47e2b98bd140d4eebadf2e6e542f4976e6381e5d33e9240ba7c88c063dc1	{"exposure": 2.0, "highlights": -100}
+c148	shbl	517eb320499aa312b1763d5838c47e0664ab29a8e15cf2186ed9645804fde256	{"blacks": 30, "shadows": 100}
+c148	cldh	569716c46c5d31427ef085ca68ebf8801a57073b2f35ab4ed0e2cab17e469d9f	{"clarity": 50, "dehaze": 50}
+c148	txsh	d4d3b8a26871363d5982ba0ea639b4d4d12a1684397bf304e43431855502bf85	{"sharpness": 80, "structure": 50}
+c148	wbw	e8f15b773c5cac1adbdf1ab480537c34ee6af120611adeae7f040f13159a1926	{"wbTemperature": 5350.0, "wbTint": 23.0, "whiteBalance": "custom"}
+c148	wbc	e12e6710e4ca4cc4faef2e5b7c99eaa008faccafb28c1bbec043d1c35db8f329	{"wbTemperature": 2000.0, "wbTint": 23.0, "whiteBalance": "custom"}
+c148	vib	1264aeecdda22f328ee24f6b18a15ba152099a7fbd1a356b95c1a9790a52e43b	{"vibrance": 60}
+c152	def	c1460a9be66736b7bc5a52ea9e178dda6786ad53e8f7d7a8d7dc978ab2eb810c	{}
+c152	exph	4d72dc5529d2cb046969fd5b6d677fd549524c2448748d60296851dc07a4b7d7	{"exposure": 2.0, "highlights": -100}
+c152	shbl	8dd916b96130026e0711eaef8f1decad54f50f53fae65f970a004e741a4c981e	{"blacks": 30, "shadows": 100}
+c152	cldh	d8a7bba57996a7e95c612d23629576f994e0ee1b8c4a113e407069c994d992da	{"clarity": 50, "dehaze": 50}
+c152	txsh	0481792fbbc5e4e5c4a92a631616d2c899b8c04c426d2d75e9eb1b307455658a	{"sharpness": 80, "structure": 50}
+c152	wbw	1004b75a889e2efc55a941a9429204c558801cf9a9b153b378a8c0d28aae8f05	{"wbTemperature": 7550.0, "wbTint": 1.0, "whiteBalance": "custom"}
+c152	wbc	495bbea66867856fee58913bd183cdc74fad5b6ccb2e39109135ada1dabb95fd	{"wbTemperature": 3550.0, "wbTint": 1.0, "whiteBalance": "custom"}
+c152	vib	0e0fad80efff295b932ab703785ef659adcfa309e0307284ecd5b5d3b7f2befa	{"vibrance": 60}
+c162	def	71fcd807c4de583ca1c684c70344957faa9b9a07709546717b2918ef63aee691	{}
+c162	exph	da74747c893bdc2fec0d0e92d174884b66cb3e243245203a4afee38e205c84d0	{"exposure": 2.0, "highlights": -100}
+c162	shbl	6e32a00b653de62dbe961e00e66d3e38f9001bf62bf234ecb4fe3154828daf00	{"blacks": 30, "shadows": 100}
+c162	cldh	f0f2fb25fa5b914b8fae45d627443cdb81f69c9f00de5e6c52f0b5dfda0d755a	{"clarity": 50, "dehaze": 50}
+c162	txsh	c302e68d6f0fc81132588512a0da9c1175c9907d32937845a0edeaf601a32005	{"sharpness": 80, "structure": 50}
+c162	wbw	4596bcc334ef9a53454488915a5ad63691b76dd11b2e8daea3efcf9923cfec8e	{"wbTemperature": 5000.0, "wbTint": 15.0, "whiteBalance": "custom"}
+c162	wbc	53758bbd18a734d4eb96ee04e728a889b6889900e50b652a163217fc6c8b91a2	{"wbTemperature": 2000.0, "wbTint": 15.0, "whiteBalance": "custom"}
+c162	vib	d4a8bdba82acce962efcbd690c19d365333ee2a1c484166de03a701c3187071d	{"vibrance": 60}
+c170	def	93a36892db60ff0a7ebb505dfdbdc0d691b53afe2a5c06aa742d6ae38636d5fa	{}
+c170	exph	a6aeb88ad6bca48627ac22b8a87668a388aa25d859054dfe893041421ade1c6e	{"exposure": 2.0, "highlights": -100}
+c170	shbl	c44fd71823470e067f03d99cbe2261ebed6f2d6da2f13d4e97afd4c942504e8e	{"blacks": 30, "shadows": 100}
+c170	cldh	b5ca650f2dbd295d264dde624b3b86f243bdfc30e9d3dedc1f163d2501b31d09	{"clarity": 50, "dehaze": 50}
+c170	txsh	a6933b15f987c998bbcc0e0d385fd066e7d7977dfa7182d26f8d0e3107677149	{"sharpness": 80, "structure": 50}
+c170	wbw	ceaee553994928216651070fd154a4232b27dc28eb49c6f4e0bfc1e92a112823	{"wbTemperature": 6800.0, "wbTint": 0.0, "whiteBalance": "custom"}
+c170	wbc	1f6044d984b55d938b0294fe5bc137ee19dd2459b6f2e70410eca4d84638b00b	{"wbTemperature": 2800.0, "wbTint": 0.0, "whiteBalance": "custom"}
+c170	vib	c563888a40edaaef43a5343d14ad75933b8a7b7fb4719f9314754a8560b61ec8	{"vibrance": 60}
+c176	def	6d3947b0c8e4e057e70a762a892d18ba57fd3dfba0786b46316e7381e460c6fc	{}
+c176	exph	c1ffcc6b1329715a5a1f224f5c19b781b229d50ffdc0456fadc2809c74ac5cb5	{"exposure": 2.0, "highlights": -100}
+c176	shbl	7c96891c9b4dd513159b40ece13f224a4e93553c1654c652968bd51edf812f8c	{"blacks": 30, "shadows": 100}
+c176	cldh	00b0bf387e0ccfd1ab85ea00394f611106dd110cd7646aeb2691296ab11d2a79	{"clarity": 50, "dehaze": 50}
+c176	txsh	15c1cf6fc6559c9c70df14fda47eb3cecf17dbf4b937127d78faf3590e173d82	{"sharpness": 80, "structure": 50}
+c176	wbw	4d2b943d0df58083537f7d78bca7b49fb91abaf4ec222f4b04744af0066bb5e3	{"wbTemperature": 6900.0, "wbTint": -1.0, "whiteBalance": "custom"}
+c176	wbc	281ae67a85af02e77afe2672d534129728d59ca35285f1c8887522e7426bd692	{"wbTemperature": 2900.0, "wbTint": -1.0, "whiteBalance": "custom"}
+c176	vib	4c10ac3ad9a1c5c0b87bebb56f00e9248b2236c586745e84047a8b588bf67dba	{"vibrance": 60}
+c180	def	549d56088e54588723ee26fffa5a9564606c6e14055a0f6646868d0278d14c3d	{}
+c180	exph	11ed9c915fcd317e2463016ba30028ac158dd31372e5cc22a22a2dca5275cab8	{"exposure": 2.0, "highlights": -100}
+c180	shbl	21486454bc66b521773df8081e0c4ee7de9de5c134df82059a29592c945d57c2	{"blacks": 30, "shadows": 100}
+c180	cldh	0350e1b41baa82f5efb1c79f76cb631c3e506de86208cc88d28d85321948db98	{"clarity": 50, "dehaze": 50}
+c180	txsh	1dc19dfca9428963d4506c5141514b25f1f391f48bc024c07d4f2e8d35012c83	{"sharpness": 80, "structure": 50}
+c180	wbw	cd3ca6ee1da3a028478b7a487df97b3daff4281084bb0aca18e141af31d8a91d	{"wbTemperature": 7900.0, "wbTint": -1.0, "whiteBalance": "custom"}
+c180	wbc	0376ef6a852b25d7b111e346b57ea08b4fc64dfa7510c0a02ace338608e14a52	{"wbTemperature": 3900.0, "wbTint": -1.0, "whiteBalance": "custom"}
+c180	vib	bfce15d9dce8265bdd2b1f0060992c1e57bf7cc5bd8a16ded106383d0bfecf6d	{"vibrance": 60}
+c186	def	89c5a62a0f5cf93bc1ba46cd35d3bdf658840dc5c725fff5ee9a5a99ffce81cd	{}
+c186	exph	20b9496397955cf3c53cba118d5e2d69a7271edfa72c2b79f0a296626d9c10dc	{"exposure": 2.0, "highlights": -100}
+c186	shbl	a6eed265e670800a5c245a9edcc9334ae7b122c3062c217a630a83456bd79c3b	{"blacks": 30, "shadows": 100}
+c186	cldh	41aaca4f397c2b0f1ba8f0bd578c9ab4e1a58e5aff3ffc1fb54924a6c6c51739	{"clarity": 50, "dehaze": 50}
+c186	txsh	da7dc58038c27e3df84cc446a4c6a42a3812e2088a207cd37fe27cb19ea42ea6	{"sharpness": 80, "structure": 50}
+c186	wbw	fa809f6fc722a7a48fbe20eb16509bea6cbf14929f86395a262b5727925ca8ec	{"wbTemperature": 6700.0, "wbTint": 9.0, "whiteBalance": "custom"}
+c186	wbc	8d6499863184429a3e14808a8ec6f54e929b545758ca69edc4443693d6cab8e0	{"wbTemperature": 2700.0, "wbTint": 9.0, "whiteBalance": "custom"}
+c186	vib	44ad7079ae87486de61646bd17f37df11f326314f5abbe9b3d666a7f78e40aac	{"vibrance": 60}
+c192	def	741de6e166373375d4f44bd74ed80903ceaac90b8d6ac7922ec1bc82c4ffabfb	{}
+c192	exph	0f4da8dc1d967903b16cc888b6f21acbc353cb9e9cbfe2c48d717c7a98f3e6d3	{"exposure": 2.0, "highlights": -100}
+c192	shbl	f941113472252b6c3b2a1f300ab8dd9c354ca55a20e0392d15ac605c29af70ef	{"blacks": 30, "shadows": 100}
+c192	cldh	d063618d36c1e81dd32f1a8d578cabf688132483b785e4d274d893b3b2c09601	{"clarity": 50, "dehaze": 50}
+c192	txsh	ba033c5625fbf9a495a84b1110ddf824582d71045bd1a42e8a5f06e8e361e37d	{"sharpness": 80, "structure": 50}
+c192	wbw	baefdea22fb5ae5a117ebda9e6108afc8888360e26ca8244b87602bed9d55c75	{"wbTemperature": 7500.0, "wbTint": 10.0, "whiteBalance": "custom"}
+c192	wbc	d800e4cd510a60eca21b5bd7ba443160ed17232f36cb07e7053202eb58a10e9d	{"wbTemperature": 3500.0, "wbTint": 10.0, "whiteBalance": "custom"}
+c192	vib	b156cc0bd025574c2e5dbb87c7fb1f9337997b65a6888e8fe0da877f7bd72358	{"vibrance": 60}
+c193	def	1e4994ecda99c611cbd3c83bcc532a8b85283e78d431430aaeef3f45b7a27c43	{}
+c193	exph	70838f0387bbc51f9f3f5f7fc22801f305c41a3ea671ad5aa8f50e5f44ae1114	{"exposure": 2.0, "highlights": -100}
+c193	shbl	7dfc3601a2dc226bab57e716e6120ed2e38fb80c1c13b25895a96f54d6061568	{"blacks": 30, "shadows": 100}
+c193	cldh	7ba1aec644ccbd378219361fb725e143dd14922542e0c6b1d9488731f4c5e051	{"clarity": 50, "dehaze": 50}
+c193	txsh	b84f04dcac54c43859d0ed3d9cf7952c5064f9c64abd023fa3fbe87c45208160	{"sharpness": 80, "structure": 50}
+c193	wbw	b515fbbba95eff76ffa119a824db7c33b2e91f5a18bf161aff5c0b00638230f0	{"wbTemperature": 5700.0, "wbTint": 36.0, "whiteBalance": "custom"}
+c193	wbc	b0ef111d42f66153d0f46bcfff6657de5083322230dca0157c0f8f61ae6c96cf	{"wbTemperature": 2000.0, "wbTint": 36.0, "whiteBalance": "custom"}
+c193	vib	2f6a6b257f7dd013da8eab056f8d16cbff1df4d77a68bfc1bd0176f872030aae	{"vibrance": 60}
+c195	def	224be249fa0b622354a02f70923eede2ced82266b515dff5bd30b7ad6f8c6f79	{}
+c195	exph	b785a9677d6a16df66ae7f3a2720ff418afdff1397e907d0bb0cc50517b3546d	{"exposure": 2.0, "highlights": -100}
+c195	shbl	aa1759059fe69797c0a3a4b797b11db8844420fafb33e1610dd16f39bac31c80	{"blacks": 30, "shadows": 100}
+c195	cldh	0601010e0851418e3bad94f0b47004c016f3e9f7650822e3881bef7a3c4038dd	{"clarity": 50, "dehaze": 50}
+c195	txsh	faac2e48e5083e1376e761d0663c209a47e4a7df26fec3216e39a341077e675c	{"sharpness": 80, "structure": 50}
+c195	wbw	c9fe6ccb24e6e9fb17dd0e2badf113f39c482896e499fff092bf23f373ddc10d	{"wbTemperature": 7650.0, "wbTint": 7.0, "whiteBalance": "custom"}
+c195	wbc	fe5ec7bb6bc7606252b20bbd3eef3c10128544681155e40fc979d35577625136	{"wbTemperature": 3650.0, "wbTint": 7.0, "whiteBalance": "custom"}
+c195	vib	e96cb192a28d5273b8c1d42c725c7e13647fb8736b74bb19e0e531ab398052c6	{"vibrance": 60}
+c200	def	d629a42cbd7c965fa321c05089a7a77d1fa8fb431884e1a6e22e6b9a433ebd4a	{}
+c200	exph	cc3f55718853d433abe8ddf4d1926efcbdfc026796794195c15805967e18f5b3	{"exposure": 2.0, "highlights": -100}
+c200	shbl	49b49c362eedb04946ae270058beb70d76bf57955fa952202e40a04c7cff85bd	{"blacks": 30, "shadows": 100}
+c200	cldh	c2170736224bf416f5c1942f6e81c2ab7fee0b6ca3dda23f2a0e750fc9d0ebd3	{"clarity": 50, "dehaze": 50}
+c200	txsh	965cb63ec049eab35300a4a3d08d46e0de746e28d52b9b87d7cb299555be41b6	{"sharpness": 80, "structure": 50}
+c200	wbw	831760088f744a6e44aaf2a9b982db3eb89444c086303184b445921bb24714d4	{"wbTemperature": 7400.0, "wbTint": 3.0, "whiteBalance": "custom"}
+c200	wbc	3b83fd43407b0ac69474cf6ad8c8fb40e183adeee3b060552614cfbf2995659a	{"wbTemperature": 3400.0, "wbTint": 3.0, "whiteBalance": "custom"}
+c200	vib	81505b4a06022b7fc5c5a05174e13863a8c14969f2630b86f644ea1400776004	{"vibrance": 60}
+c202	def	e5fda80b250a29e852efa98e7879e522a20f1276fc86ac1889244b842cee2517	{}
+c202	exph	2e05e0b04da792eeb037dce9bb25ac229fee8d1f11e0564c4752d293005ea8f4	{"exposure": 2.0, "highlights": -100}
+c202	shbl	2d1a4b602c5b8e4d90b40fe1fab8af5da749924aae15f776ea002c0b5143fe0b	{"blacks": 30, "shadows": 100}
+c202	cldh	3d82f46ce4fc69a562839cab35b333aa1a6773090740888509737a95c3f11452	{"clarity": 50, "dehaze": 50}
+c202	txsh	797403de407c075e799af00b96f54989eb52f6cc976fb3835bc6acbfa8d0b8bc	{"sharpness": 80, "structure": 50}
+c202	wbw	9b110f30ee6c9a798240999676873e00ab4c6d46ab815abd766ad19416bd9473	{"wbTemperature": 8250.0, "wbTint": 6.0, "whiteBalance": "custom"}
+c202	wbc	e754093fe9a529b646d91d1d74154f5b456106839289763013da8ae36d13609e	{"wbTemperature": 4250.0, "wbTint": 6.0, "whiteBalance": "custom"}
+c202	vib	a3a15eeed6a95cdc60545741281e9cd8ed426b47a63a0af9d1c3dc3eb80b61c1	{"vibrance": 60}
+c203	def	90479b78e6865250e43e132d3e36d14235f8cf8a803b338b2e0eb6445d4af679	{}
+c203	exph	65f5ffc962daebed000adbdeeaf99ab3b652d606c94da2e74eeace70ee9e4901	{"exposure": 2.0, "highlights": -100}
+c203	shbl	6bccb1db07256915872de4b58dfdf514afda25f90ee5e1a44a9ee9a4aa506f3b	{"blacks": 30, "shadows": 100}
+c203	cldh	423054e60b7d844bbd8f27475b092ac5ae7923dfef6e8049d2b7750019ddb510	{"clarity": 50, "dehaze": 50}
+c203	txsh	5b2cea46ee322d4ac8743b5bd01e889a0398dd8c8407dbe790aca274da1a855b	{"sharpness": 80, "structure": 50}
+c203	wbw	e3a88a314eda932ef5a47668d08ef1247ebb0c5e53e18b3f6ed83da83b7c6475	{"wbTemperature": 7300.0, "wbTint": 17.0, "whiteBalance": "custom"}
+c203	wbc	0c34efe264331bd4a43ddd762854a8ede066ae7356d87ff8ad498e6381d5ed75	{"wbTemperature": 3300.0, "wbTint": 17.0, "whiteBalance": "custom"}
+c203	vib	7c33ee470497230416b4bb28cf79b930c2a8cb7252f9b88e0467966e806ec63a	{"vibrance": 60}
+c206	def	02f41c26ebd96f3b5d8562250c85f1678321e5e08d1c343c96c24111b272d9f5	{}
+c206	exph	96f523ba52b0dbef2b62431755af48ba4db6316254321d3ded47084cc455f402	{"exposure": 2.0, "highlights": -100}
+c206	shbl	4ca289a4cd0cf0a35c31a0e5ce48d3d0827ccddad3230a28cb136af5873389a7	{"blacks": 30, "shadows": 100}
+c206	cldh	57061146d68cc47d895d419df586da6cea6346a90c63108f97a299402ca104f8	{"clarity": 50, "dehaze": 50}
+c206	txsh	11db3e993bdae7ec8e33607529e1866324a022da967d7477aa1fdce1dcaec333	{"sharpness": 80, "structure": 50}
+c206	wbw	97af5e704c0663e541bf1e623c6b79d1c1f08fb5a2297370d8f7b6493f5ed6d1	{"wbTemperature": 7150.0, "wbTint": 20.0, "whiteBalance": "custom"}
+c206	wbc	ee9103e457554fb16e0a48f3e1ade90480e33ad9d951dab7ddcc99254ff1fa07	{"wbTemperature": 3150.0, "wbTint": 20.0, "whiteBalance": "custom"}
+c206	vib	baf5dbfe88406c074d57455a0e02abed0c2510c1eda9fb1b7dbff12ba9f82a78	{"vibrance": 60}
+c210	def	f1685942b0acf039c9626bb6f589c5068c41f2b421e1f8d0b3a47959a7aaeab9	{}
+c210	exph	87a73c2a0c6b92fc6cef1ffcb84c90324b4e17e124847ba6e8d49723efa01a6a	{"exposure": 2.0, "highlights": -100}
+c210	shbl	b0626bdcc8aee2d59a25adb27cc694c61c58d8b7d37e9ca5ee70b4c816fe3ef3	{"blacks": 30, "shadows": 100}
+c210	cldh	9f02a600e59206a2c9aa4197dec8e128634a543c74b47b056e32797498b8a076	{"clarity": 50, "dehaze": 50}
+c210	txsh	94f6b070bae22056f4a128b1ad5ddd32adb1947edd5e4c0fb74abfc691c6c2e9	{"sharpness": 80, "structure": 50}
+c210	wbw	f99ae91506e2e313c864a61f5895c90ee2d1b3606ea93d07dbb42e78137013ab	{"wbTemperature": 7050.0, "wbTint": 12.0, "whiteBalance": "custom"}
+c210	wbc	4531e2c49049939879cf9d3abdc7f58fc7db4ba941de034297695a7580228f11	{"wbTemperature": 3050.0, "wbTint": 12.0, "whiteBalance": "custom"}
+c210	vib	13ab4e140e3775a7db99ce4b1bb5866aa54a1d1fbbf9c7edb90f120af783acc7	{"vibrance": 60}
+c211	def	7711a64b8c60f0e02699e0d4c70d90d26b5b0145d155615b2dfeabbdecc78a1c	{}
+c211	exph	fde3494b845971f905c692869673e6ddaaa72d64c4dbd84781ad563fd7bbea7c	{"exposure": 2.0, "highlights": -100}
+c211	shbl	fd67da042a124b0ee8013764932f48c6d6b90faee8bdcccb299ba27b8946b0e2	{"blacks": 30, "shadows": 100}
+c211	cldh	cc2622fbadbc48c6772822d63c6652ee2865f8aa94d55d115865c701b758129c	{"clarity": 50, "dehaze": 50}
+c211	txsh	ace1a97157a5bd48b14933de8d59f32fc802d76d348cacf7fd8e90c7bdd1b526	{"sharpness": 80, "structure": 50}
+c211	wbw	9d446432c4b251efedf3952cdcf68d8cb0723cdb22a8391aa1d96450912f506e	{"wbTemperature": 7250.0, "wbTint": 6.0, "whiteBalance": "custom"}
+c211	wbc	0e6d2fc4cecd97fc4e4bf7768f612d15f956115aeac3c38e0e132d8b82afb663	{"wbTemperature": 3250.0, "wbTint": 6.0, "whiteBalance": "custom"}
+c211	vib	87026c8e0abbeccad1d8693b32d598e004a8ca96c225f91b7c663f1e5fc48af4	{"vibrance": 60}
+c217	def	44855c38a979f7ac171831da0cc9c66c970949865fea12bba5daa87a292cc322	{}
+c217	exph	280e15dda05f41b0a34ea414a2cbf168b6bf3e03087aba60eb6c5d2b2b6b8c4a	{"exposure": 2.0, "highlights": -100}
+c217	shbl	60c62e3872242545d66ddd427272d49e1864303a39968d5a75a07e815e1d3799	{"blacks": 30, "shadows": 100}
+c217	cldh	e64c070bb4a3608960d276fe0c17f48b3fc77d7c881e6db58786bb4a1c989074	{"clarity": 50, "dehaze": 50}
+c217	txsh	9d5f9fd8c00cb41a53f753ea8d6939a4d6b8d68a77c614f86f48268701af5eba	{"sharpness": 80, "structure": 50}
+c217	wbw	7cf9725a17150a8815fa3bc5e21463def77daff4c00e0ea317e0db75a950e697	{"wbTemperature": 7400.0, "wbTint": 2.0, "whiteBalance": "custom"}
+c217	wbc	729813b73fc8a07b9752823b141020e34fa60c5bd291db87d775e4dd5c51a3b8	{"wbTemperature": 3400.0, "wbTint": 2.0, "whiteBalance": "custom"}
+c217	vib	6a5d2ca6ae042b751af166b83dbc942ef6eac6868792051ee00c5f5f4e94036a	{"vibrance": 60}
+c239	def	a0f02021deebd09fca459721e4a7b62329140f294315437e71817c2d55911dbe	{}
+c239	exph	873b6c7cbd1ccafc45f61ee69f0c30a1109ac25a00c2344661ccb91c893bc390	{"exposure": 2.0, "highlights": -100}
+c239	shbl	7135266b35a55a48eea6b0fd5b63df11631e0584c312f0e3f10361e84c140985	{"blacks": 30, "shadows": 100}
+c239	cldh	bf8a0803afdcf11e272e3b478b24c7ab6a3d46e4fd505fa833df828f928675ff	{"clarity": 50, "dehaze": 50}
+c239	txsh	1f28cf6466e59c2b7f3f4239c760202b1dfa688d4027edbf447d555791aba652	{"sharpness": 80, "structure": 50}
+c239	wbw	76965d3e92a94e3ca894dac97e88a8de3653ba070e9d68130739fa1249eaed23	{"wbTemperature": 7150.0, "wbTint": 13.0, "whiteBalance": "custom"}
+c239	wbc	acf262a91fae1f42f68adb58d207cdca0dfc6270615e5a8b6f52e835006b92eb	{"wbTemperature": 3150.0, "wbTint": 13.0, "whiteBalance": "custom"}
+c239	vib	e381439b6b68caa808752a75946929fb5ee9e29bc58d905f51ddfa3b066f0f5a	{"vibrance": 60}
+c242	def	5bd71ea0c44ae36f1edd0066557e0332dc2137535ebf19bea4ad57a76da2aa73	{}
+c242	exph	15ed6fffc38e2cf5181dba59dba098c82ef6a597e7693e5da9d402077238346a	{"exposure": 2.0, "highlights": -100}
+c242	shbl	60b062fb45b35c023dccae745d7f70d3bfb79aa41ceaec0c5f626fae86951770	{"blacks": 30, "shadows": 100}
+c242	cldh	94795a7f89ad95285baad28936259f3884407a0d88606befd7302ff0a5fd98c3	{"clarity": 50, "dehaze": 50}
+c242	txsh	bed353d5c0e66c57c0d011f014ca3c33d0364ae847e1438005d6e07ffd7abede	{"sharpness": 80, "structure": 50}
+c242	wbw	a9aea3c43697983947e4a9f285df938b1364d069a04cfee69a46fd464dec3574	{"wbTemperature": 6150.0, "wbTint": 21.0, "whiteBalance": "custom"}
+c242	wbc	8fb48043cc85003be4186402aa5c4752c235913fb5b72bf3f1b6db75e9786e52	{"wbTemperature": 2150.0, "wbTint": 21.0, "whiteBalance": "custom"}
+c242	vib	0c14d7fa54f8fd1bc8cba17979bb2039a5356519feb72d3855b87eab04fa1625	{"vibrance": 60}
+c245	def	994031cc4ca52ab51778ea6c7af42d179d67b1621037a77a0722ba7f9fa2893f	{}
+c245	exph	ecd2ead354398154e6e8ca76a996301f0a21cfca59cf3311e5231cc7adac448a	{"exposure": 2.0, "highlights": -100}
+c245	shbl	9d0a6da78a2cd45c6d2012a01bfd672b8294fcb7506e60d50491bf1947e1766f	{"blacks": 30, "shadows": 100}
+c245	cldh	d7e845dbcf1cc8fcf5938d23dd259af7c7ac66282ab4dd28065bd555b05d48ac	{"clarity": 50, "dehaze": 50}
+c245	txsh	ea5fa27c8e57b1c10f8d798609cb1eeefb358274b4a8b6ee44e41b5a7f53b4a5	{"sharpness": 80, "structure": 50}
+c245	wbw	d11d319982703e8ce03d65d4c4fab1282155618f9a3bfe4bebe889f0ccbce97a	{"wbTemperature": 4950.0, "wbTint": 15.0, "whiteBalance": "custom"}
+c245	wbc	5528c493c76c0f14990248b9cfed5437f56000028ba1f77decd0ae243fc722e1	{"wbTemperature": 2000.0, "wbTint": 15.0, "whiteBalance": "custom"}
+c245	vib	7d2f0c9f0852a7510db1086752dc4820ac53c405c5af25203260d4d9f8a46c08	{"vibrance": 60}
+c248	def	e79014486b3b302551d6e76ef326298075af81ea9058da6a2186ce119fa2c93a	{}
+c248	exph	b37055e5fe39e7b85e4eb880b09249a690712b98ef7a3360723c0eb849d5fd5f	{"exposure": 2.0, "highlights": -100}
+c248	shbl	a2da84e76a5c26ba6a62a016e2da158ebe348565ad3d3b01b4129b8ca4c0388e	{"blacks": 30, "shadows": 100}
+c248	cldh	6eb76fb847fda5e6dcab413d86458b96ae195b2dd196e8f03a7f465ee4a2b351	{"clarity": 50, "dehaze": 50}
+c248	txsh	f9bc51c748d6712626986a6f9c48a83c784ca848f395b61d947237ccb4a3b4f4	{"sharpness": 80, "structure": 50}
+c248	wbw	fc6c075dccc7086e38d41c8c2b41c6cb9553973bf30a312d5504f11363d6201a	{"wbTemperature": 7500.0, "wbTint": 10.0, "whiteBalance": "custom"}
+c248	wbc	2125a8bad1839bbcf8e80e33a764137e1645f876c9c170bb84ba94cff7ed0211	{"wbTemperature": 3500.0, "wbTint": 10.0, "whiteBalance": "custom"}
+c248	vib	40223d5ca9fc8ae5cd9df625f7a2e57933ecdad95e98400ca948e56a381ceb0b	{"vibrance": 60}
+c253	def	a629da23eaef6d2475087a03d766ca8c7987d47f8b79c4aab087c4e719de17b8	{}
+c253	exph	ea9c3993d34f2d15409e33705aef47f7f1decbe82b56a4a02f1c6fa4db1a9788	{"exposure": 2.0, "highlights": -100}
+c253	shbl	d38243b61ea429dd0fd11e785c4289f2000edb1a02c80a6f75255d1e6f43704c	{"blacks": 30, "shadows": 100}
+c253	cldh	5e326e941e872409cd72300909cf66253f246e6b38537b54d08f6b16475c6dd7	{"clarity": 50, "dehaze": 50}
+c253	txsh	61b1faf39cf0a2e30ad4bbeb9f1ae1b80fcd42a36bbbde26a9652f1a9b2f79b6	{"sharpness": 80, "structure": 50}
+c253	wbw	3d425957bbcb44fa1665bff53c67d4c8543fb8b454b32dc07b066bf2e538a201	{"wbTemperature": 7200.0, "wbTint": -9.0, "whiteBalance": "custom"}
+c253	wbc	b666ad5b741fdc51ae61eba3a5acb9248d3be862de34e01d320105c074c4364f	{"wbTemperature": 3200.0, "wbTint": -9.0, "whiteBalance": "custom"}
+c253	vib	aa7ca914bfec603a82b39ac785f619af5fc2634ceddc8103760f9841ad3cc9f6	{"vibrance": 60}
+c262	def	22982a335cc81fa519b8ee27dca3562b793a786fb374598a8fd5cae510c654d4	{}
+c262	exph	8aafc6377dae51354bbcabd791018f694137ee8e01429f85c75105e368a9f4f6	{"exposure": 2.0, "highlights": -100}
+c262	shbl	b7d0b6d69cc84806a706c0cb5a575359c97facd4e323ea8ef828dd2d5a5c7508	{"blacks": 30, "shadows": 100}
+c262	cldh	01e3cbd04500ac88e4e21ee08a3246796a2eb7410cbe9da96d8505dea145327a	{"clarity": 50, "dehaze": 50}
+c262	txsh	7c4ebdff1cad9ab92de191d6f2908413d718ff0c5cb9786523ed1201644c2cb4	{"sharpness": 80, "structure": 50}
+c262	wbw	174fadd4476eb3e0054c89ace5aa3f05a8b77e5ed119c03f32dd3e63360a2d5d	{"wbTemperature": 6100.0, "wbTint": 26.0, "whiteBalance": "custom"}
+c262	wbc	3395cdf385e3e74bce9f98bff9e883e9406bab88a5ea7aa18b5e7336c7e4727e	{"wbTemperature": 2100.0, "wbTint": 26.0, "whiteBalance": "custom"}
+c262	vib	b27943d15cf5d2338b84ee472b4e754041fbd28f73cbea4deccdaad0b5f36882	{"vibrance": 60}
+c269	def	4ad341e63ed45638bc46bee78e3a6f4231e8d28e6bc5deb1126da087c58b94d6	{}
+c269	exph	40e12d384d4496138030901280a2ecbe485b195c8f6e6d32824916d676751496	{"exposure": 2.0, "highlights": -100}
+c269	shbl	bab461a28a0b179469271c305b864b58df46a4b9342977ca3c4898a4d72b4bc6	{"blacks": 30, "shadows": 100}
+c269	cldh	1c96978338d892aef2018cb85e127cf4fccbaaf5d421e8e7794ce566f9244377	{"clarity": 50, "dehaze": 50}
+c269	txsh	8b00f206a09f154828e0c4833283557843f1268af085f27d2a17facc2ff3747e	{"sharpness": 80, "structure": 50}
+c269	wbw	7a28aa99584acbda885b2dc39b6c98ccd49878e940fb9ccc8e6e1f5da6fb2cba	{"wbTemperature": 7800.0, "wbTint": -4.0, "whiteBalance": "custom"}
+c269	wbc	3fc42a60a19be5bebfab55cd7852e114fb0ec0801fbca32b858bddc8011b5b44	{"wbTemperature": 3800.0, "wbTint": -4.0, "whiteBalance": "custom"}
+c269	vib	f83c9d66b971fa3fecdda59bcdd02a34620f5299342aa5d0b93f610a7ba9cedc	{"vibrance": 60}
+c287	def	187ef3579a756aa77761cfff86f358d663f37661eebbe38b12ead1396e9b6598	{}
+c287	exph	c140f83afef35a04d96b2bfaaeb6fab1feadc077e6cda96589433ef2066a06f9	{"exposure": 2.0, "highlights": -100}
+c287	shbl	25750144b431ea4a9032a0d0474186c4cd7b39a9acc8eeda88ea899323e9d8bd	{"blacks": 30, "shadows": 100}
+c287	cldh	2b20e1f9eaf899a41244c304961e73616d1c048c0192bd302064ab6dc9f9ccc7	{"clarity": 50, "dehaze": 50}
+c287	txsh	86b215ca57594e0d579f43c37e9cd552cbd145a82e2d8d14a01b68325b4ff6ef	{"sharpness": 80, "structure": 50}
+c287	wbw	3e9f6ff5709b110d1f6476f2746a87bd94e84fc88af30f2c65da2f5c60688e55	{"wbTemperature": 7000.0, "wbTint": -4.0, "whiteBalance": "custom"}
+c287	wbc	f29e94175fe5970deefe0538759c493a1f3bba7cbc4c0ab889979426e641c2c7	{"wbTemperature": 3000.0, "wbTint": -4.0, "whiteBalance": "custom"}
+c287	vib	149fb1132fe9b2e29b25e9645af5c15fd80dcbda77678e6ce5ad618161e26d7c	{"vibrance": 60}
+c292	def	5874d9bdd0579fecbf33a608931f4a3605f61e17112f41ed576789d80d33ce80	{}
+c292	exph	9167e1dc856741fb1bc92d72018b0baa4ed856429dc04cd097134d0910b3728b	{"exposure": 2.0, "highlights": -100}
+c292	shbl	317d2a8bcb939aa18fb46f63dc9d5506d97caf4aabb396078ac7ac2928d5bb5e	{"blacks": 30, "shadows": 100}
+c292	cldh	5c9fe59bfc913737f56dc9005fe48e9afdcfb54a6e305b8b096352cc4e780dde	{"clarity": 50, "dehaze": 50}
+c292	txsh	c1060a28ab56c8042fd5956c375c50d2c74056e3d38ae1e8e2ea44efc442cc84	{"sharpness": 80, "structure": 50}
+c292	wbw	21f5d0333691641eda81f3e25d9ec7dae190b19b61478ae7345890299263762f	{"wbTemperature": 6950.0, "wbTint": 2.0, "whiteBalance": "custom"}
+c292	wbc	9153ffc68f6da11a38afa29ab6788c1dade29880ee659770f1b15a4e2a112896	{"wbTemperature": 2950.0, "wbTint": 2.0, "whiteBalance": "custom"}
+c292	vib	9cd3a7b05307bba32cd71bd0a282acbd4cb4fa40de0e5cfb8552cf6bc21d9691	{"vibrance": 60}
+c293	def	91c5ebe10fbf71ddf948f47f1d6df5b60b0d4004ab1bc1777789337f892f3d58	{}
+c293	exph	4348912065385a56945baba04652f5e0221491558c65b02003123e31726a6929	{"exposure": 2.0, "highlights": -100}
+c293	shbl	579122b6b6e9dbefff0a996535f17ffd82c07fc56e41aa33a306d045bd8a8248	{"blacks": 30, "shadows": 100}
+c293	cldh	d2483704b7f25fd06bb71df9f63d90004dc160289b237964feefeca4fb6d95ea	{"clarity": 50, "dehaze": 50}
+c293	txsh	9d416c12e5a32e583a40adc4b0307a4d9c198ac529fb287810165edb28432e6a	{"sharpness": 80, "structure": 50}
+c293	wbw	bf2c3712af4a1d1902fbaeb0a8780707eb93e164a2108827299e5b4f1d7af92f	{"wbTemperature": 7600.0, "wbTint": 5.0, "whiteBalance": "custom"}
+c293	wbc	1f10aaf813d32c4f3c1675d702e172ee03dab2eba32fb7c0524671cedbe1346f	{"wbTemperature": 3600.0, "wbTint": 5.0, "whiteBalance": "custom"}
+c293	vib	6fe77562aadbd13b416a051173e65cccd92a706f7a91d394f182333873e2e5bd	{"vibrance": 60}
+c305	def	a9b280c6d7a9ff2a90a84c075e35cc278395670ac2b1c417381c29c5d78dc926	{}
+c305	exph	301616ef436a68ffb50dc553fbebc2c2062dd900fc4593314757973d7b5e6685	{"exposure": 2.0, "highlights": -100}
+c305	shbl	adc4ee35bd56c5700add72368d2772e16ca770f33e4fa2b64c8cb5c5f74bb1ac	{"blacks": 30, "shadows": 100}
+c305	cldh	e0543c7bbef4ff5844a24b3e542b2ce720d2c41edab562c5f20f456c76f5c50e	{"clarity": 50, "dehaze": 50}
+c305	txsh	4ae7d341b8062baf3be748293e5bd85490be7712da5443ab7bd67de105bdb1f2	{"sharpness": 80, "structure": 50}
+c305	wbw	c5bf838f74edff3a8b83d824610f8eb93f483e51fa9ec59484e8d41642eb4a7e	{"wbTemperature": 6850.0, "wbTint": 5.0, "whiteBalance": "custom"}
+c305	wbc	b12942a4770008236773c5ad2b0ff4b1899521f023db84bedf57e33665e41e84	{"wbTemperature": 2850.0, "wbTint": 5.0, "whiteBalance": "custom"}
+c305	vib	1392172805f280cc15b9401b0aa2f65a9bd872037615f651b9e7dd1ddc45b1b5	{"vibrance": 60}
+c313	def	e16ef3ee0bdc4c5929c089b89d8685495fcd19e9c8b0d34d03a2c6dd1458bf12	{}
+c313	exph	b8a66d0382ea265210f03732b94ca997e2c251021d9f9372fbf989bf81ba8baa	{"exposure": 2.0, "highlights": -100}
+c313	shbl	36ee0bd66ca8e47f982d6b679c002a816ada5a491ff7044182f1f4e730e78f87	{"blacks": 30, "shadows": 100}
+c313	cldh	174601cb7a386a17d0af6c8cd17c29dcf490d5a1af2c411befa16c9af263199b	{"clarity": 50, "dehaze": 50}
+c313	txsh	6997cbef349fddc9b5c371241b7438bff7f6d844886b3d025ed7b4f1390895b7	{"sharpness": 80, "structure": 50}
+c313	wbw	f5f2b51efd989507c0d9dcf8ba4dfc25562e7ff67f5bf64f7800ecc1f2549843	{"wbTemperature": 5850.0, "wbTint": 26.0, "whiteBalance": "custom"}
+c313	wbc	d915718fe4df5ecefcb6f5f18756c31c8db142ed0bfba638d88cebdea6a5e2dc	{"wbTemperature": 2000.0, "wbTint": 26.0, "whiteBalance": "custom"}
+c313	vib	69ccdd24561854288e8f4e27b49a4df5ee3312478cd94e78f4e138cdba49b598	{"vibrance": 60}
+c318	def	9ccefd825669e8847cdf270d0bd8b2faa986bbf0c58e31187ea2673dfc908d17	{}
+c318	exph	c0bf0c922586346958fec6ebd2c5d5fa39ff4427a6926dc8d89b15eb1d35142a	{"exposure": 2.0, "highlights": -100}
+c318	shbl	698dce60811b4d73ca0362ead2a6e13884175bc0f31f50bd2e44ba6eaf017fa2	{"blacks": 30, "shadows": 100}
+c318	cldh	3cc0825c0bb766fc6630f9ac11a0ff6536729421dd70ba7cd0e703022deb991d	{"clarity": 50, "dehaze": 50}
+c318	txsh	a9a3b320a9a1e1ba94f7baad76e7a702691e3c2226f5dc013ceba1651fd085e8	{"sharpness": 80, "structure": 50}
+c318	wbw	06ed6fd61a6a376da066dabc79f874a98db301d569c0d931c7bf543be71fd42d	{"wbTemperature": 7300.0, "wbTint": 11.0, "whiteBalance": "custom"}
+c318	wbc	fa8287b7fa29d0c58773291c03bc1396ca7885e4bfc703e53720b863a0f5528a	{"wbTemperature": 3300.0, "wbTint": 11.0, "whiteBalance": "custom"}
+c318	vib	797fe2acb6e2adeb93ff849445a4b831a380122abad8fd7dc37cdddf3885d2a6	{"vibrance": 60}
+c346	def	5dd6efb8c1c61d04acf24f4c037049a30abc89b55df4f2d689a6a0f7710aba67	{}
+c346	exph	54939f2802bef02130b3bebbf630abdf0efb4a598a0adbae5f54f4fd62d67b8e	{"exposure": 2.0, "highlights": -100}
+c346	shbl	3a529ff4268cdb10b6bc791e77d5419e4db73d9853bff9efe91b921b6175b187	{"blacks": 30, "shadows": 100}
+c346	cldh	6e5891b7e1ac2d484300567f2ecc6b7c4f4c479ddfe0c2949dc5dd99d767f761	{"clarity": 50, "dehaze": 50}
+c346	txsh	a08c865d421be87bd819bdba4f1e373741f0d34b417a549f496145aedc9d54be	{"sharpness": 80, "structure": 50}
+c346	wbw	4ad82c0b22d15b8070a72cd9c7d34c068b7b6a530bc9842f319d815e982cb46d	{"wbTemperature": 7500.0, "wbTint": 11.0, "whiteBalance": "custom"}
+c346	wbc	e8c60b69697984cffee4e782f95ca220f7a2ecb435718731d844133b00167d14	{"wbTemperature": 3500.0, "wbTint": 11.0, "whiteBalance": "custom"}
+c346	vib	57a2939c5ff0315dcbd335fb995619defb5aaeb15ff81261c18ff3b7999c0cfd	{"vibrance": 60}
+c352	def	e81ccd8c0d327fba827930f76bd493dd88ddddb5781fc54294ae4c6570866ec9	{}
+c352	exph	db63162f33b6866d5d287228836918e03ef396ff4f1cce9c2d3d28f31f20bc8e	{"exposure": 2.0, "highlights": -100}
+c352	shbl	dbb01c349c1808f9019acdbf793d2f4d4fe5582b963110e9c2fda113b36fd8f0	{"blacks": 30, "shadows": 100}
+c352	cldh	c1cd3bb057514f4b925cbbb550db235c0d64d0ffbbb3eacc9c83212171b48f61	{"clarity": 50, "dehaze": 50}
+c352	txsh	48fe1b239640966c8baebcc90d656fe3e2bb6b2323d34bdc9df0ed1ca8689ed3	{"sharpness": 80, "structure": 50}
+c352	wbw	a9824afbb59c1bbb3635b8a6cc2a6de587ceb50b00f562dda801aef8d4b3d216	{"wbTemperature": 7300.0, "wbTint": 0.0, "whiteBalance": "custom"}
+c352	wbc	757d2117120b4d527204227d0507273213126f1c7b05ea2f718382fbf99f4c30	{"wbTemperature": 3300.0, "wbTint": 0.0, "whiteBalance": "custom"}
+c352	vib	efe1e573356f61253734d449982b7f1290af0f569b2a6c50140e2d26293df95f	{"vibrance": 60}
+c359	def	a58d9971cc371213ede30320dc815b09b89c8306a361b3faaaaaac2387784b6a	{}
+c359	exph	30f26eda2477fe80c3e30e198a6dd3dbece240ae9215cbf0e7dbc70d3079d22a	{"exposure": 2.0, "highlights": -100}
+c359	shbl	c10062fd66591acf3cf7aabb5ac0655996c7127cfda98bc18b0b5edcdf3c67ab	{"blacks": 30, "shadows": 100}
+c359	cldh	73247c86688ddf692846beee05c2bcd6c2e800a2a21b52123dd0fc401694a230	{"clarity": 50, "dehaze": 50}
+c359	txsh	35073146e3e75d4697398d3e8ae2de9bfc234063bc9c211a96fd6d19998714a6	{"sharpness": 80, "structure": 50}
+c359	wbw	ff261861f92a2f528460df73663000b96a5148a893374b6bbd6edf63aa7e09b8	{"wbTemperature": 7750.0, "wbTint": 9.0, "whiteBalance": "custom"}
+c359	wbc	5b995d556088f25c3410590af2fdcc11634969c42fbe3429d8d5f62357e1f857	{"wbTemperature": 3750.0, "wbTint": 9.0, "whiteBalance": "custom"}
+c359	vib	7f9f6b6c6a3bdc2225e6ad4798da75c21f434bd5ce31a9b41914b3d4e64a6c74	{"vibrance": 60}
+c362	def	5da36772b1024669693c2c08d518e59c0ee7ed48382835bfc39499b6afd4aa88	{}
+c362	exph	e848b85b780423317b4ec682e76b4c72901d35c4d46d1fd492bb84eab5909b35	{"exposure": 2.0, "highlights": -100}
+c362	shbl	943d62d375f79fa45302340dce2baf29ae3df56eb19d4d01245601af5ae185c7	{"blacks": 30, "shadows": 100}
+c362	cldh	6b35bec19f7ef48b58073b6619ac378c03ee2fb96be22f55a7ee3f932a1765fa	{"clarity": 50, "dehaze": 50}
+c362	txsh	2f7feecd4b78a22b8601f20269ea1488f3cab122e09916f8aae8e500adf21051	{"sharpness": 80, "structure": 50}
+c362	wbw	8c455980bc3c9b07beeaca3c6a6558d6aeae32721dab4726aeb01b1620724af5	{"wbTemperature": 5700.0, "wbTint": -6.0, "whiteBalance": "custom"}
+c362	wbc	5b72fc6486987887619aa28c4c1947a78a2eb6df57d1099365e1a9e781464847	{"wbTemperature": 2000.0, "wbTint": -6.0, "whiteBalance": "custom"}
+c362	vib	dd8c7777d6a14767b954553a8618ee3dac88211df4754987b24faa4cf09d0ccf	{"vibrance": 60}
+c369	def	27d25e8b2fb894e54494e4ec3acafcea380176630bb7dc539f6782b79c06cade	{}
+c369	exph	ff2427dc83c9b14448d95bca953679cf97a274dbbb6dca8ca213c8bbae55c32b	{"exposure": 2.0, "highlights": -100}
+c369	shbl	7aef3db06ae52f49f5aa94d182e2d68eacaac4108bff5771915e2cc901aecca0	{"blacks": 30, "shadows": 100}
+c369	cldh	f46cf4dc8f88d081cfe97df516c35e3ae177e03585061986ef1f0dcb79e6bdeb	{"clarity": 50, "dehaze": 50}
+c369	txsh	76985b279bb850b5e6e8bab6100b3a00630c61cd57d18b3a377ab2c9f568b7d3	{"sharpness": 80, "structure": 50}
+c369	wbw	519a036343583ed70401964b0a625cb06cd86c3f84e180d723d304d30caccf60	{"wbTemperature": 6450.0, "wbTint": -7.0, "whiteBalance": "custom"}
+c369	wbc	f9f793995d8cbebaf62c7890bc432e720a5a10f35d4595a3dc428dedfdf6fd83	{"wbTemperature": 2450.0, "wbTint": -7.0, "whiteBalance": "custom"}
+c369	vib	9303d97b4a10c63d00cbacaea757d91093f10f0bf67c18d941bf056ad8e45cc1	{"vibrance": 60}
+c377	def	00abc71f65c91c3acf4fc531f7cf781d0d08e2d245e0b37091048f6193329edf	{}
+c377	exph	230e1844ce8a2a4c72b3a78b081cfde87fe9ae358ef5c2d9bcd3c260146e8750	{"exposure": 2.0, "highlights": -100}
+c377	shbl	af620c2225dfcea68284f048217039cb8794258996e01ee0b0183d5c11d20844	{"blacks": 30, "shadows": 100}
+c377	cldh	d019e4ae42781730cc87b051152e9885dfdd27a3a3a86d696fd4631f39bc4982	{"clarity": 50, "dehaze": 50}
+c377	txsh	070d2e293e981603ef3c67fc3b5d2725054c2ea7e3a4e5237e873d9a1667e72a	{"sharpness": 80, "structure": 50}
+c377	wbw	fb0667a536799540a117c152f26ee3dc9d41cce820657cacb093701e273f2cd9	{"wbTemperature": 7100.0, "wbTint": 1.0, "whiteBalance": "custom"}
+c377	wbc	1ec107707a21c1915f69eaf0a29e6e8d0c4d072fa473fc311274173aca5b21d6	{"wbTemperature": 3100.0, "wbTint": 1.0, "whiteBalance": "custom"}
+c377	vib	941fdf345ace1389348be0f45dfa11d6c72067cb4520172d1d0c6e4143d8bfbc	{"vibrance": 60}
+dz_10	def	b08752e100b07382f52537c5b1b8e4b848bdd27f01b2fd56b6df841d13e1d27d	{}
+dz_10	exph	f5588d702e06d859823a927d6da1f07bd33b56cdafd779202bc1c6eca797b1b5	{"exposure": 2.0, "highlights": -100}
+dz_10	shbl	2fac4a63c6db8e30abeb6a154a26a96b0e423031070ee2d9c65bf8e4727a2ae0	{"blacks": 30, "shadows": 100}
+dz_10	cldh	a1287021c57dfa52aaae65e467af931189e5e04bd43fbb04a022f037d258c04c	{"clarity": 50, "dehaze": 50}
+dz_10	txsh	2dce7a4c91c93cbdecb84d09a352322ce8293ce5559b6a90ac766a46c0734422	{"sharpness": 80, "structure": 50}
+dz_10	wbw	40345cb248f25c84cfeafda34583208a44bb8e41d8272edd3815b3013df07787	{"wbTemperature": 7950.0, "wbTint": 29.0, "whiteBalance": "custom"}
+dz_10	wbc	51bbce43fe0935f130357f5f981bbe6f74a8894ab295b7769ef7e4aceb3852e8	{"wbTemperature": 3950.0, "wbTint": 29.0, "whiteBalance": "custom"}
+dz_10	vib	d42e8652e1940f0b0b86dbbc66e6f3ae79a72339f71b78a3be9b96d7ce0f23d2	{"vibrance": 60}
+dz_14	def	8f0557c2fc3a2ff2ea4580d45ac9c1e3c1314dccdc14b3e42d6f2cfae8098662	{}
+dz_14	exph	fc5c46ef4834f41b726038595f61aaaeefdbf4245927b3f60a7881aa91541ac1	{"exposure": 2.0, "highlights": -100}
+dz_14	shbl	4fc317f356d0f78c0d4c5ed2db5db34caebde507b177727452d77ec74db750cb	{"blacks": 30, "shadows": 100}
+dz_14	cldh	66df45d8941c6ce401b73bce3eddde56e46fbf05a50f1cf96660db35b4eb5d35	{"clarity": 50, "dehaze": 50}
+dz_14	txsh	fdd71811cdf9c0dbc8bb9d7f08b70c57a9a1058abc11312caff0a33bbcab9dd7	{"sharpness": 80, "structure": 50}
+dz_14	wbw	c428058d03a77f83e7f4b9cd0d5ba6152c966491c1306539459535d5538dadd5	{"wbTemperature": 6900.0, "wbTint": 6.0, "whiteBalance": "custom"}
+dz_14	wbc	b0d0c3058ddf00a9c0d34f1ae4255f2d5649d7487bdcf6bb95ccc63cd691d058	{"wbTemperature": 2900.0, "wbTint": 6.0, "whiteBalance": "custom"}
+dz_14	vib	a04d15bad3f87f9d60c4200915426d80dfee1f739deab89b4f02b7f70f60425f	{"vibrance": 60}
+dz_19	def	1e4fe90d0842282ad5dfea9152021872209f066b6fb8c048bac13cce3c100f9e	{}
+dz_19	exph	57340b9dfc1540983651f153b7d8ccffdacede08fd3160307d20d59a97e4f85b	{"exposure": 2.0, "highlights": -100}
+dz_19	shbl	d7f4e5b6032759ad19ce2c9598902d7993e5c567ef8c39e29deead856e8835e2	{"blacks": 30, "shadows": 100}
+dz_19	cldh	206681ea37cc39dcf015a284e896f75e0ca6cfc22fc60c53e912d390f1bb3e5c	{"clarity": 50, "dehaze": 50}
+dz_19	txsh	f5d5a64238c8afd7caa293d170614498680bf011245d332669f260ba7aafb461	{"sharpness": 80, "structure": 50}
+dz_19	wbw	7bfdd42f0a1937859328575ba091f725bd923531af06f9eb9925b39a1156b6ac	{"wbTemperature": 7450.0, "wbTint": 15.0, "whiteBalance": "custom"}
+dz_19	wbc	31bb21109c5f09e171c794f6b036d2284ca2f670fc2d5d7ea635396ec3ce8fa7	{"wbTemperature": 3450.0, "wbTint": 15.0, "whiteBalance": "custom"}
+dz_19	vib	f086721840b92230261ae3994404d6ac83a14c5dc864079a4e0469f10e528e60	{"vibrance": 60}
+dz_34	def	3252a1a230b5105ecc683d36923e55803013c8a57c4f23cb919850161e2e296b	{}
+dz_34	exph	b610bcce943c833b47c1313f4d8725c9ec2c7b96aa673ca11f9916fbfb300d38	{"exposure": 2.0, "highlights": -100}
+dz_34	shbl	90d77c3e5a08e41b540ee1d2c4dbd49d3f3d68590cd94286ef565214e8b99f83	{"blacks": 30, "shadows": 100}
+dz_34	cldh	18cd368856559f1387728447c76c9e99591432c4f7d79485ba60420c3f3d1c8d	{"clarity": 50, "dehaze": 50}
+dz_34	txsh	32b84831c15bd0b60435d03548b6b4dcde72f144ca4208efb93dd7bc5c2f7b60	{"sharpness": 80, "structure": 50}
+dz_34	wbw	e38ca8e46c51d8fbf395201cb5b108caba24e9a2d41138cba93eb8a25f0f347a	{"wbTemperature": 9650.0, "wbTint": 9.0, "whiteBalance": "custom"}
+dz_34	wbc	cf7c61747bbcf2606368af0b3871b1e4833079f05eb7f55c3772c59d8200e40b	{"wbTemperature": 5650.0, "wbTint": 9.0, "whiteBalance": "custom"}
+dz_34	vib	9266fb6fa25f766b792329443484dabce29aa232e75b4d0536bde004fba85970	{"vibrance": 60}
+dz_38	def	bb5db850c40c729ce3d61a9221183805c94e7a738431e6de8602db38e75d3f33	{}
+dz_38	exph	15b5ca88f14a6e275033383426ddef41de94584cdb7f11773b5b185c55a14b56	{"exposure": 2.0, "highlights": -100}
+dz_38	shbl	29cf28dd3306de7252fe6db0ba0647d0adf418a544c2b27001a84023582420e2	{"blacks": 30, "shadows": 100}
+dz_38	cldh	d6a9e2b70e6cfe9a9518fc2adbdb921316e61f7db5c54ce3be490a539904e82c	{"clarity": 50, "dehaze": 50}
+dz_38	txsh	3febb6ba035731edebc27f1d43aad590f50ebb5e2e2839cf0627bee1efb2e09a	{"sharpness": 80, "structure": 50}
+dz_38	wbw	4cc0be311379339305f58d4f8ed355715b12a36a66fc1603882a67df4ebb19c3	{"wbTemperature": 7000.0, "wbTint": -2.0, "whiteBalance": "custom"}
+dz_38	wbc	79890a64eeb13fac076fe868a717d911232d9b0afcb03b6ace79a97e9f265b1d	{"wbTemperature": 3000.0, "wbTint": -2.0, "whiteBalance": "custom"}
+dz_38	vib	463022459597cb4dc0f9260f41577b4941a8cfd512358ddfc9e450458bcef077	{"vibrance": 60}
+ffv_a200	def	c5c02e55a2e46b1240ae807e07b564143a43f7fc66c66f85400d3cbb52a7f906	{}
+ffv_a200	exph	a89b4bef4fc3922f5dedf086b87e96e151f86df6dcd7b354912da9c7b1de9357	{"exposure": 2.0, "highlights": -100}
+ffv_a200	shbl	04483fd1dbf1e099d32cf5bd22e39605157f2144decdfa1703a3a09b7d9f80b2	{"blacks": 30, "shadows": 100}
+ffv_a200	cldh	e2c7562fa220e5c13bb2af6883ae292f2d13d84b2c0ac152b289280dd9788cc8	{"clarity": 50, "dehaze": 50}
+ffv_a200	txsh	debd6750501aae00a72eee203b62b106880783acd63b6878681de404a7624a7b	{"sharpness": 80, "structure": 50}
+ffv_a200	wbw	59f64396ebfbb8b1c45b8ccb50ba3dee8d376f51acee3c9b4b03d110fca1517b	{"wbTemperature": 6650.0, "wbTint": 11.0, "whiteBalance": "custom"}
+ffv_a200	wbc	98121393c8e13a01624aec27bc3d4fb338fd46f4a6f88fb869eac7bee1cf006c	{"wbTemperature": 2650.0, "wbTint": 11.0, "whiteBalance": "custom"}
+ffv_a200	vib	b964550ef39e86162a17da3c82b5db72f68b01ed45ab635bfdff7fbb9b559d92	{"vibrance": 60}
+ffv_dlux	def	fd1f70743feb2b03b379285f6bbf047d8b3204c40b110fefc06b59234aae01b3	{}
+ffv_dlux	exph	502167593da4ea97865773f63cceb450f30c5ec665f3d65f599524ff2048075d	{"exposure": 2.0, "highlights": -100}
+ffv_dlux	shbl	c7a30c888c53cdd1de5e61ea82f0a37d78c473a403fd9a097a3590c4853b1e7c	{"blacks": 30, "shadows": 100}
+ffv_dlux	cldh	239487be8e0c821f068159fccd86bacea8cfe13574ec08337cf71daa2e6ea925	{"clarity": 50, "dehaze": 50}
+ffv_dlux	txsh	e6253247d617fa908b0620e443bd54e54b1c8db4bb6c5e5e7c01ebca9c9deaf8	{"sharpness": 80, "structure": 50}
+ffv_dlux	wbw	337217989da038038d69e21ebc17454077369674ff044d08d6bd33e1c0deee02	{"wbTemperature": 7750.0, "wbTint": 2.0, "whiteBalance": "custom"}
+ffv_dlux	wbc	dccc7d20578f85bac4d17584f163bc13cadf0457e7748e501e790383c5ce2775	{"wbTemperature": 3750.0, "wbTint": 2.0, "whiteBalance": "custom"}
+ffv_dlux	vib	15713126ff81862b204f41eaa481c6672a2e3b443d9187301c565cdede127a96	{"vibrance": 60}
+ffv_z6	def	95e1015e8d0393fb4cdbc1b041f93a6406629ebaca738dd4929541ab2a2d1040	{}
+ffv_z6	exph	f79882d4d95d34e28ca4a7784b4cb02eb740e229f74b8da76bad5b39c47c1f47	{"exposure": 2.0, "highlights": -100}
+ffv_z6	shbl	e88b3f461bc56fcdcf3fe7979681bd1135399b7e8e36690b877f7632993d07e8	{"blacks": 30, "shadows": 100}
+ffv_z6	cldh	ec3eeaa387c2ae8303e6b049c183df2d639b18f13c6fccb4633bfa1f28aaf201	{"clarity": 50, "dehaze": 50}
+ffv_z6	txsh	d171069f633e4f5c32a7d16fa4d2dc3b4125af54457b40133bf4d83f10636f87	{"sharpness": 80, "structure": 50}
+ffv_z6	wbw	1be9a12e5f02ae6f159b1b61ea9e1deb10a11d3d4e44364b2a32d07c818148f4	{"wbTemperature": 5050.0, "wbTint": 8.0, "whiteBalance": "custom"}
+ffv_z6	wbc	68843cceff682eb85058867960a886a0b260e403196e14eea34c2667329d8a84	{"wbTemperature": 2000.0, "wbTint": 8.0, "whiteBalance": "custom"}
+ffv_z6	vib	98051ad3936ad84d4364aa3395745e9e701cd543da2226dc1b6187e94dd62d60	{"vibrance": 60}
+g5_06	def	f6f418087f902ffcd94cedf363dcc4db9b07a7c47a983a4f2f9ac61e7ec14c07	{}
+g5_06	exph	b827ac481cf4b330c3b05031a9b5bd76df572faab6a86e346a54b4fb59d0d96e	{"exposure": 2.0, "highlights": -100}
+g5_06	shbl	b0674cf83d9bfeefd24483e3d533975c71baa1889ae100f26cb1b7acbfca77ca	{"blacks": 30, "shadows": 100}
+g5_06	cldh	4c50b0d7a080c16fe667a997e8dc17b980003fa52ff2ab5dcd7c7d1f5229c478	{"clarity": 50, "dehaze": 50}
+g5_06	txsh	1713703a7450e7ef57d4f9f2ca4ce165a029d554bd56a88e2c7269bc10159c90	{"sharpness": 80, "structure": 50}
+g5_06	wbw	72a94ef133e1144803b1f88af619c392ac94a2605833f0fd1457ab04b7e3ae54	{"wbTemperature": 7150.0, "wbTint": 7.0, "whiteBalance": "custom"}
+g5_06	wbc	6cdf1845e30f5cfba040ca6d9427dfaa2614863896f3f791da6b63cd878b1a4a	{"wbTemperature": 3150.0, "wbTint": 7.0, "whiteBalance": "custom"}
+g5_06	vib	c9415c2a8e2c9e43d0a446845b022a598bc612c968907c5f06a06f0049271bf5	{"vibrance": 60}
+g5_23	def	07557aa8bb250dabb627e82706dab6bfd0a73b09e4531d6c623112933570fbcc	{}
+g5_23	exph	2d59b0fe6f63f90d7ef388ce183c27615ca01a27b811d62995fa694f15d499e1	{"exposure": 2.0, "highlights": -100}
+g5_23	shbl	4b6690ba19ad0a989502121bdb3d1dc31fcf674603bcbc3f182ab3eb276af6f2	{"blacks": 30, "shadows": 100}
+g5_23	cldh	41931dd4f42caff04b852fa48553e2960d3b1f7f57ea96ae85c7963af51e428d	{"clarity": 50, "dehaze": 50}
+g5_23	txsh	6eeab882f28a8f08a365a5582bc3c6859f45e87edec7316f4ce9ba54640765a8	{"sharpness": 80, "structure": 50}
+g5_23	wbw	6a2c4e96a97f8016f6da8ba36c536210d142890aeb17ba240c8b280d20f61bd2	{"wbTemperature": 7100.0, "wbTint": 11.0, "whiteBalance": "custom"}
+g5_23	wbc	a7bdbcbe50c764073feda6de34e2f9693aa402ade3b6ea182dc7c3bd62a4dfcb	{"wbTemperature": 3100.0, "wbTint": 11.0, "whiteBalance": "custom"}
+g5_23	vib	5986f9dde41880fdf6e81a186698943a2330e6503732d345e445ea61a3acf461	{"vibrance": 60}
+g5_29	def	932356aa444b3fff005cf12c6733b0e7cd801fbb9bb229d8187f678dd99c8dce	{}
+g5_29	exph	7123bca5210c0bb57112f2c661def74e854d19ea14e08cba2659a1d60f9f51f6	{"exposure": 2.0, "highlights": -100}
+g5_29	shbl	f6025ffe94b6d7b4d73c7f3c3df764ee618ec90320f8b4a588852174e9652795	{"blacks": 30, "shadows": 100}
+g5_29	cldh	72e8c3642c82d2d7369202a505504660ad60138ae20df59d20c054b9e27c249a	{"clarity": 50, "dehaze": 50}
+g5_29	txsh	84ce8339a73a99d1071979a4b380cb3de71009e50947e96727421897bc88693b	{"sharpness": 80, "structure": 50}
+g5_29	wbw	04a507b6735f89670f45265c22a5dee8a7c1a22116bef3db0da050c280c58f32	{"wbTemperature": 7600.0, "wbTint": 5.0, "whiteBalance": "custom"}
+g5_29	wbc	fe017f590df24783ac19b4873435201a0b48334be4cfee282554512f115ff692	{"wbTemperature": 3600.0, "wbTint": 5.0, "whiteBalance": "custom"}
+g5_29	vib	e84455780730c942627aa4b7889b0c1c03893cdeff3c43f55c1e68e5c3daf131	{"vibrance": 60}
+h2_bulb1266	def	e56a0670276964ad0787c671ed7659a37b90357dab70f64d59e82f08a0d143f3	{}
+h2_bulb1266	exph	f49a77e728328fc4d6b5ae0520f199098ad02556e622173536540b549e7ab5eb	{"exposure": 2.0, "highlights": -100}
+h2_bulb1266	shbl	b6257d65fcf7c8714db4c0c4384ef2934921d88095cbf6ad1b8413c2d2ffe40b	{"blacks": 30, "shadows": 100}
+h2_bulb1266	cldh	50d25963fcb6d402cfa9a02d20e4f154ff44ec11b29a3165d045e54cb12fdbbd	{"clarity": 50, "dehaze": 50}
+h2_bulb1266	txsh	add8d0346bc7e30f53cc56d6242dc53b34c9687c00bd91144fcc8d25d0c475bd	{"sharpness": 80, "structure": 50}
+h2_bulb1266	wbw	666a34e2bad3d8205caa1288d614b0117f4f0d875950f60feed5541efdc141d6	{"wbTemperature": 6300.0, "wbTint": 20.0, "whiteBalance": "custom"}
+h2_bulb1266	wbc	3d42fbc10f40a00fb4c40c947d42cbbeed0839964a6d48322f1034655deb7d31	{"wbTemperature": 2300.0, "wbTint": 20.0, "whiteBalance": "custom"}
+h2_bulb1266	vib	d9a79f6c1b9f48048b71684c85283b39ddfeff3d53b2472cc0693f70182eba57	{"vibrance": 60}
+h2_int242	def	6e76a4150d7ec5687be48d002a80263987790097bcda40886408327c20cee933	{}
+h2_int242	exph	3cd78deb1701c7b0d2591d7b1a27eb369ee8681366fbd035a6fc9daac65c7ede	{"exposure": 2.0, "highlights": -100}
+h2_int242	shbl	b5188b980c68549eb236cda1a1c7958a627927192b53e61d5c319d4d797e3aa1	{"blacks": 30, "shadows": 100}
+h2_int242	cldh	ab9727538e062a7ce8d981c35f4a916930e0269b67b336a8627b111532eaab05	{"clarity": 50, "dehaze": 50}
+h2_int242	txsh	32bce872c5600520131643b08207ab4b0edf023fbe48dc1427ba90cb3c078947	{"sharpness": 80, "structure": 50}
+h2_int242	wbw	ca4e96e0e02eb43fe6c3147f46172e21362422a13221c2579ed99883403ff1f1	{"wbTemperature": 7300.0, "wbTint": -6.0, "whiteBalance": "custom"}
+h2_int242	wbc	56399aa297986e9ade00a76aafcd1f1a4611f805767ae19d098a1ef3430a36b4	{"wbTemperature": 3300.0, "wbTint": -6.0, "whiteBalance": "custom"}
+h2_int242	vib	42eec8fde99703c73d698f1eac63e837aae9f65a2bc77c991f82a98a04c09fd6	{"vibrance": 60}
+h2_lx100	def	be28b4097bc4163cab9a6dec7e0c5c9793c7ab1696e15af7ea88618afefb5aff	{}
+h2_lx100	exph	d87fa9028a411feda5d4d781253fbab7a6cb50042a47fcc3028671e7bd44df24	{"exposure": 2.0, "highlights": -100}
+h2_lx100	shbl	a80d92d6fbaff9ffba182594a32ba248d2f58b8ad7718133ca3c2aaef6fadcac	{"blacks": 30, "shadows": 100}
+h2_lx100	cldh	e277c3d473da7510ed99d77fda96dc6762eb99a95f5caea044a41cca0de952b1	{"clarity": 50, "dehaze": 50}
+h2_lx100	txsh	4cf65d2fa6c0943f39d92250cee8fe5ef16421925ba59abc15e5c6c5fb2fbd59	{"sharpness": 80, "structure": 50}
+h2_lx100	wbw	494ea8c1295cbe12de4a001901022ed45b747f5363451335acda7b55b59c556c	{"wbTemperature": 7650.0, "wbTint": -6.0, "whiteBalance": "custom"}
+h2_lx100	wbc	54aae1cd2db83587dcb8bf496f69a9e2570eba325876b8484f882cb2ee3bf9de	{"wbTemperature": 3650.0, "wbTint": -6.0, "whiteBalance": "custom"}
+h2_lx100	vib	3e61c8e23bf2e60b61abe725bc422630e22fed060850bdb74e6c7c2e04e861f9	{"vibrance": 60}
+h2_nex5n	def	8913d1219987a6ca085b2db7fec71e5e9ab72fad586f1fbdb14f8306b34a96fb	{}
+h2_nex5n	exph	badb3e5df0358c7b590b8b253a4623ab4ab622fa059eadcef72b94cf54a601e2	{"exposure": 2.0, "highlights": -100}
+h2_nex5n	shbl	063271bf16650f611fbb8ef3172cd210e4afd64d44a2f009158233551731c52a	{"blacks": 30, "shadows": 100}
+h2_nex5n	cldh	de991fd8e5c215abbb8bf3eb0b50f9e445fab947907ed511b1b0a9741fbe3037	{"clarity": 50, "dehaze": 50}
+h2_nex5n	txsh	d89be7067e87a1bb61ba2453183c6acdebc75c665aea2f0f27626162db7fe6e4	{"sharpness": 80, "structure": 50}
+h2_nex5n	wbw	76affa77220c41b04e582c5a87c5beb53cc4ea6f3579a4cb69ddc6a6fc90c035	{"wbTemperature": 7100.0, "wbTint": 10.0, "whiteBalance": "custom"}
+h2_nex5n	wbc	a8df1ec60770b5cc64db50aad892d556860d0de643d98d9a1aacbe35520b3eb7	{"wbTemperature": 3100.0, "wbTint": 10.0, "whiteBalance": "custom"}
+h2_nex5n	vib	556e2dd840f0b6c6f7a2e654e28b8d934b5cf199f4910793b7c3123764a35136	{"vibrance": 60}
+h2_office208	def	4087367501cdb2cd791fc89895aac54e8088437caea4b0ed0987d89da987f174	{}
+h2_office208	exph	847b7ca51311b76f92444e553deddaacab208fc6840fdbbede932166b3f7931e	{"exposure": 2.0, "highlights": -100}
+h2_office208	shbl	6fde81381dd2c556da9f39d809099f8b4162313cfa303853c18dca739e694a9d	{"blacks": 30, "shadows": 100}
+h2_office208	cldh	efad4f4857ce83bd14e3d76b549657f066c54ebacbe52adcfe449ce924283a7d	{"clarity": 50, "dehaze": 50}
+h2_office208	txsh	cd8df6aef3efc788a1794ead081448df503ae69bf4bd3e41e53e31821bb07a5a	{"sharpness": 80, "structure": 50}
+h2_office208	wbw	f2be08351579306a1788fe87e0c3e5975a19d31df8d108e0406a4cc536bdeaac	{"wbTemperature": 6000.0, "wbTint": 31.0, "whiteBalance": "custom"}
+h2_office208	wbc	8bcdbc8cf9a1b8d1a10e77fe589c24cc72a0ab5e613453d76f9fbf657b9524b5	{"wbTemperature": 2000.0, "wbTint": 31.0, "whiteBalance": "custom"}
+h2_office208	vib	8ee3624d3ba80601419f736ddc49940fdbdda5186e2bf963c78492821638e01e	{"vibrance": 60}
+h2_r100	def	de676ee3fa3094cc3d24f2c11de4afb038d2dadd9f3b3444708230c7ba813cca	{}
+h2_r100	exph	982ec8c699e4e8a3b446ec9290bcb968add55746f817ae2fd419904f3e6509fd	{"exposure": 2.0, "highlights": -100}
+h2_r100	shbl	e838f2cdcf9b49a4d9fffc463f367703fd9d26b4aaa50176f395099191afb639	{"blacks": 30, "shadows": 100}
+h2_r100	cldh	61f9740b2c066d2fee1880b7a944bea088309678c7e9ed9eca02e2773d7c4e6f	{"clarity": 50, "dehaze": 50}
+h2_r100	txsh	331c8449802b446036a81a4c1d5833c9dfd063d27b575e8e1be7f27840dd4bb9	{"sharpness": 80, "structure": 50}
+h2_r100	wbw	a89b356ab7f885077b97a90fc1ebb58db88b5f79b2079cb5ca2c8a08aafe8e74	{"wbTemperature": 6850.0, "wbTint": 6.0, "whiteBalance": "custom"}
+h2_r100	wbc	abcc6184cbb614d2f7f620e0e3ef5efe629b07373cf69d59dad393e669c08216	{"wbTemperature": 2850.0, "wbTint": 6.0, "whiteBalance": "custom"}
+h2_r100	vib	e7bfbfbe67d503374a2c927b7c25aa80fd3684f0d65123f13e4a934670de55dd	{"vibrance": 60}
+h2_xmas630	def	3a8376b31e30833e5fa2216a5f57e12bc12df889c18c6a0454a4591987e4c543	{}
+h2_xmas630	exph	a07fb5bb14d5628b8e301a6258476adbc8656fd6fec6398c39f91f295a53955e	{"exposure": 2.0, "highlights": -100}
+h2_xmas630	shbl	26cc8993d6f0cba6d4d6bd377585be9dcb19a9c130504cc796d421144717c2eb	{"blacks": 30, "shadows": 100}
+h2_xmas630	cldh	f90d9fa62cfffb5ca41ba45a1ad25d4187cf46d6b850dd6651cab9dcb48e0805	{"clarity": 50, "dehaze": 50}
+h2_xmas630	txsh	2628bf5fdb60fb117fed92beb61b6060cff725d06770cf454962ab8ff8814914	{"sharpness": 80, "structure": 50}
+h2_xmas630	wbw	08f919dc8f0ae2722c872fd4143b33fdd88203ed0b3eaf91e943ac9132a269f3	{"wbTemperature": 6850.0, "wbTint": 5.0, "whiteBalance": "custom"}
+h2_xmas630	wbc	de2c1dc914421c322a45345abb64fa483bdf8f0612b1b760982a6bc52984e335	{"wbTemperature": 2850.0, "wbTint": 5.0, "whiteBalance": "custom"}
+h2_xmas630	vib	d89b4113f9eb16005f55903752020c7443dab86041f5e5228ebf6f022174dd1d	{"vibrance": 60}
+hc_d3_sunset	def	81e17df3edc26726a71fdd9ed85b8fc2ebbda926d037589c00ca60ad4223117b	{}
+hc_d3_sunset	exph	c8e18718a7cc1baf5dd7da9b7f5dc05855ec567067c08ee424f269efee6e5499	{"exposure": 2.0, "highlights": -100}
+hc_d3_sunset	shbl	b38a9e4c5bf054af8284ec82b3fe2bc7724f92772c7f1a9346d4cd534b1d0e93	{"blacks": 30, "shadows": 100}
+hc_d3_sunset	cldh	141dcc10c2d9ad8c760877953dc2acbf6d2c61bcb7af4d15a6e3225f60703f4c	{"clarity": 50, "dehaze": 50}
+hc_d3_sunset	txsh	7dbee3d136076f7ab2497ec41a666e476daeb152b14b82f7fbe1efae7225022e	{"sharpness": 80, "structure": 50}
+hc_d3_sunset	wbw	edbc8a8376df854b62deb4ad37a4297ced34de82c566b08c62de0216ae762fd0	{"wbTemperature": 7050.0, "wbTint": 0.0, "whiteBalance": "custom"}
+hc_d3_sunset	wbc	cb3ede7683ba8b04b08ccbc270852cae626a92d154fcfaa80aaca15028a95841	{"wbTemperature": 3050.0, "wbTint": 0.0, "whiteBalance": "custom"}
+hc_d3_sunset	vib	2da1c581908e0851705c1fdb8459c46508c3931f73178807e244fb5051d4a446	{"vibrance": 60}
+hi02	def	67700631cab80c5be41e3813cc2c8acddbc71d2d06a06c10712e28f3604edba3	{}
+hi02	exph	53aa4b90161bd30b9318c39acc9773620d838133fe08cad44fd9ed97e493482e	{"exposure": 2.0, "highlights": -100}
+hi02	shbl	48c55492c667c7bcb60b8f2aa5f5ea8cf6c05890698cb9b205190469f2f2c850	{"blacks": 30, "shadows": 100}
+hi02	cldh	f0ef46cadf10ee71cd6f8b38112965542e01960a40821cc3dc42dd1803af3c20	{"clarity": 50, "dehaze": 50}
+hi02	txsh	ffab39a1c4a4405a4d5c8295fb9314de1087a1ea6bf51a634e69173fb45a9b53	{"sharpness": 80, "structure": 50}
+hi02	wbw	1f1a7c981f6f995f0ff11b2a25343bbe7a8f15852b210f44d297f526c2438353	{"wbTemperature": 6300.0, "wbTint": 20.0, "whiteBalance": "custom"}
+hi02	wbc	757f3a55ccdf8be3dffe2536b9fc0799642ff3e9b124bef5301c399bdc25d3bc	{"wbTemperature": 2300.0, "wbTint": 20.0, "whiteBalance": "custom"}
+hi02	vib	b7d292cdc39976d4e9ea9a21ab97a7a8db3825ced4632076cb8a9fd6aa8db208	{"vibrance": 60}
+hi11	def	ecdd50563beb7c66b7f15bcf56b98b8c6d7d5c2fc21dd217c4c59db4ad2fa079	{}
+hi11	exph	50779b05ced538913087e3554bdc0e80700965209209d3e503a960ed6bd8ca8c	{"exposure": 2.0, "highlights": -100}
+hi11	shbl	835a24d1e6579dfb3763fe9c3e03f80759c7d287260085543d8a6a6ef92c2872	{"blacks": 30, "shadows": 100}
+hi11	cldh	b5cabf32d76d3ee35398152490e94b38311597001bd31e4c170d15ec86e14398	{"clarity": 50, "dehaze": 50}
+hi11	txsh	f80d372312f800f7727ab15f471e2cf4ec7d388f79f4ef7477a6b501627ff305	{"sharpness": 80, "structure": 50}
+hi11	wbw	d15c736c465ec9ccc1a58336e5b12acecd906688e61c32a4ce74a3c0fa551b63	{"wbTemperature": 5900.0, "wbTint": 24.0, "whiteBalance": "custom"}
+hi11	wbc	4702df00431e5c251cf4277fb75f13551ea150e60ccab1ae43c4e812b9907d8a	{"wbTemperature": 2000.0, "wbTint": 24.0, "whiteBalance": "custom"}
+hi11	vib	a7a90c654e754b87f35d4bb723826de9eb712cf9f220d0b473f25e05f643d622	{"vibrance": 60}
+hi13	def	47131f6536c353a8c444e3d77b2c3840507b99a06e7a83e1e7e5b80e1f8860b9	{}
+hi13	exph	e61b170ea98d35c570ec180680caa6e11e089557b4548e6a6b4592bedac506d8	{"exposure": 2.0, "highlights": -100}
+hi13	shbl	3a3b57bc44961e9a3008b289830206ac650958f6e6db80053fac86a354a12eb1	{"blacks": 30, "shadows": 100}
+hi13	cldh	67bc51b9d45258b7a6e4c7e008da67a8647a2a46fdbd38a0856bafcf05ddf4d4	{"clarity": 50, "dehaze": 50}
+hi13	txsh	629c4629b0a8ac07efe91439b7f3dd1a242def88551629dd0b57a122bcaf5d98	{"sharpness": 80, "structure": 50}
+hi13	wbw	0faf92dda9bae0e5cec53b91dec3fe86f1e1a6cd6af0b0bba0c6c987eba35ea4	{"wbTemperature": 5150.0, "wbTint": 2.0, "whiteBalance": "custom"}
+hi13	wbc	85c0b519679ba8214645bde98485e858720fe0e8b151a94dd78c74349661cd7d	{"wbTemperature": 2000.0, "wbTint": 2.0, "whiteBalance": "custom"}
+hi13	vib	57595b6f2e432f2d4d0231cdb5922a4a963dffff2bd9f010dcc60a4ca61c2d15	{"vibrance": 60}
+hi28	def	2cf39a4a6e8f5576d1a71b6d4f1d39949bfeb43c36c174851815881c3d3e84fc	{}
+hi28	exph	b432b0dc2abb0088a1cd2dad39128a523306630ad9e38e3caa1cdb75eae8caea	{"exposure": 2.0, "highlights": -100}
+hi28	shbl	6c3a74104559e74fdbc978c4dfe4c66f01f1c7cb5f1cad057cf4b4cc779960a4	{"blacks": 30, "shadows": 100}
+hi28	cldh	4c5376a717933d4448aff2bdeb72f1a9f06ad7bb9ace83e164b11053f6e6817f	{"clarity": 50, "dehaze": 50}
+hi28	txsh	20d02ff3c9e2d4b5963a6c785a92551f704fa11effff118b23a31129517b00ba	{"sharpness": 80, "structure": 50}
+hi28	wbw	87a2a9159a51f4c72e40e6305019e49c02c128cc680bd67a63dddd9e4b4efc9f	{"wbTemperature": 6400.0, "wbTint": 29.0, "whiteBalance": "custom"}
+hi28	wbc	afc605ccc363ff78c61c1dc446c90d8b5486f6eedafff43ca93f763990ada387	{"wbTemperature": 2400.0, "wbTint": 29.0, "whiteBalance": "custom"}
+hi28	vib	ab552009506c7975a0392d68ecc8894096d278e7d0b92adf5a3cf6888af56070	{"vibrance": 60}
+hi37	def	e94ed273ac75f40f1ba8a1a89e522984a4fbe2f9a315d7f3ad49c95aaf7ef2ec	{}
+hi37	exph	cc78e45bb7c78a5adaa59563ac47cca9a87f37043862b2c3c728e7e136c80cb5	{"exposure": 2.0, "highlights": -100}
+hi37	shbl	e69dc45e31b4014900f72c767a7563aeca2e498e39449d6670094b8668efefa0	{"blacks": 30, "shadows": 100}
+hi37	cldh	820903fdd24fb786322518f7a6cb75301abe525901d0dfd751b7e40467f945e9	{"clarity": 50, "dehaze": 50}
+hi37	txsh	585fe3bbf87c03566f330bd71cc5998c4eaebb7abe42d43fc0f0252ecc968cdc	{"sharpness": 80, "structure": 50}
+hi37	wbw	f8ffbf42e192ad5809626dcdfe2fbd2d1a58aa012ff086379d3b75796884afeb	{"wbTemperature": 5650.0, "wbTint": -20.0, "whiteBalance": "custom"}
+hi37	wbc	9bfcda13101804ca3e9b4ebd58c2e97242d2603dd39f0a9fb421caf63f4c7a28	{"wbTemperature": 2000.0, "wbTint": -20.0, "whiteBalance": "custom"}
+hi37	vib	bc38ecc0a1569f1981aa1414261fa14c09b90136a66e9f7250d25fba10c7e7ac	{"vibrance": 60}
+ph02	def	cdcd9c14bc164243c2d6ace8e275d13b875ab3c4d7494c8cc5237eabad5da3ba	{}
+ph02	exph	c121346054f513811b03010506381dfef27278edb8dde5330c2e778917c0af4b	{"exposure": 2.0, "highlights": -100}
+ph02	shbl	5f75e989a280ddc22e2892d4a2415d076699a729de574fe9a6e8e36d8bc838df	{"blacks": 30, "shadows": 100}
+ph02	cldh	add261dfe22731c4d25d97776be9bf31de8a9996beb8722776b2d0c346b09c5e	{"clarity": 50, "dehaze": 50}
+ph02	txsh	a5540baff38340026e60e0911f625e6e4beece155960c41630501164f81180ea	{"sharpness": 80, "structure": 50}
+ph02	wbw	5a927d6da6048eae378e1a22b7d550d580be38bd48ce5b8e6147569d45b1b13b	{"wbTemperature": 7500.0, "wbTint": 17.0, "whiteBalance": "custom"}
+ph02	wbc	257bf04761639086e6ee51006f21ee1fcf152087df891e72dcb0961c207d9935	{"wbTemperature": 3500.0, "wbTint": 17.0, "whiteBalance": "custom"}
+ph02	vib	40bd880a5ef855fb5b01e59380aaf1faa117a8a483f429df77d795f1ebab681d	{"vibrance": 60}
+ph05	def	39ff5e22cf4e63e5b1d8d4bddf0c73b0b0dd8c9befe4b6a4cbf9aa874893a693	{}
+ph05	exph	dbc146f375c641819aa886500a605e2b578ce3631cd7533966b7b76d0b4f1510	{"exposure": 2.0, "highlights": -100}
+ph05	shbl	59080d5d41320d34e030d408b4a95c723becd9fac027eaac0f95f05f415771b3	{"blacks": 30, "shadows": 100}
+ph05	cldh	c6a712533d1fd0f7e326aec33a8d96a2d186e3564361347df9c807bea7808253	{"clarity": 50, "dehaze": 50}
+ph05	txsh	8be1f4c8035014aaf36c166f3ba5e11791d21a1efed7a30c30f605e3d9461bba	{"sharpness": 80, "structure": 50}
+ph05	wbw	c36c2dfd10eb023d95c27dc368a62773971477c7073f1e04f0e77225ba5fcb0c	{"wbTemperature": 7650.0, "wbTint": 4.0, "whiteBalance": "custom"}
+ph05	wbc	ae0cc7bdbf3c19302dcdce95b926d35451f30308e8041b58029d4f90a04cffc9	{"wbTemperature": 3650.0, "wbTint": 4.0, "whiteBalance": "custom"}
+ph05	vib	4140f6d47c484a2d348c368af422a1077b5756dbb0ddbf0725d44e7f586cc6d9	{"vibrance": 60}
+ph23	def	70e611bbaf26e20e3d3d1e2812588c154246ebda362043b1a1a7cef1c6e11290	{}
+ph23	exph	c77efb3bd4bba370cfdddc07b860b8a39035a70b9e937fa7084370364870e36e	{"exposure": 2.0, "highlights": -100}
+ph23	shbl	b8875758e5cfaae8e8ece2221cb044da49c4a87b0e2df119a7376151a0a49929	{"blacks": 30, "shadows": 100}
+ph23	cldh	25ca4f6e2db6951ad21dffebf454fd7500d60c51c8d1071a1c879c1961afcb36	{"clarity": 50, "dehaze": 50}
+ph23	txsh	d35b3abe86cec957fb71b3fa33e59ae64b6cd72076ed5ecfde76320871fe240a	{"sharpness": 80, "structure": 50}
+ph23	wbw	462b770aeeef60e9549041409e0aa9a0f9fb8ba8e329945582373b8f001ed505	{"wbTemperature": 9500.0, "wbTint": 119.0, "whiteBalance": "custom"}
+ph23	wbc	a1db73823c78afb6d23172df4619e8d009e76495740db97af148201be6aba731	{"wbTemperature": 5500.0, "wbTint": 119.0, "whiteBalance": "custom"}
+ph23	vib	359c9a380fd6be0438b7a7c41589e800a6b7dc3afa660f78e4e187a6d244ac14	{"vibrance": 60}
+ph40	def	22fd7ee09c63768c8866468a46cb9f8b4a787cfaf7935349d6b3512c8da90f8f	{}
+ph40	exph	19800766de02f984f7f62242c00021520a7a31e6c960854adf6ea196e9ccad28	{"exposure": 2.0, "highlights": -100}
+ph40	shbl	bba717647a80530f63cd367df5be9a1e19cb980119fe0e925c1463a5f2290f75	{"blacks": 30, "shadows": 100}
+ph40	cldh	d33d27ed1a16ab05b6f6ebcd3dd68ad3ab607a42dd2c4973f14780e0208bad7b	{"clarity": 50, "dehaze": 50}
+ph40	txsh	54ec076111c00110a7a8ce481de8d00ad31268139aa5389187805f3dd2ae48a9	{"sharpness": 80, "structure": 50}
+ph40	wbw	cc388252a367f4abf973f45cf956d9ee8b2d4f21d98fa5d67bc94934a2a87065	{"wbTemperature": 8000.0, "wbTint": -8.0, "whiteBalance": "custom"}
+ph40	wbc	bb80e987a03aa819418d600bf02a04cec007393f31d53f457506086cc67bc246	{"wbTemperature": 4000.0, "wbTint": -8.0, "whiteBalance": "custom"}
+ph40	vib	7ceac639f9bc2dc340247db8fd2c122f29ffb15c111c88f62b7c1868e4131b86	{"vibrance": 60}
+ph52	def	361ad60fce6b5f60903e7d6004e2bce0986ef365c6154c0995b8ca9edb6781f9	{}
+ph52	exph	afb98d47c9cb721ad028a0d727a656ab9e4b573cb072a29a2fe6c24151fa9eec	{"exposure": 2.0, "highlights": -100}
+ph52	shbl	74d0b7b16471abf7fa000678db045feecd5a5ffc30833adefa15100116e8d8e8	{"blacks": 30, "shadows": 100}
+ph52	cldh	4d3f5196550d7646df29f4e8656365783dfb68e2378a3efef2507cf76a409b1b	{"clarity": 50, "dehaze": 50}
+ph52	txsh	0639af3d426c6bc474dd519f65527f9af500e6cb0afebf6913c8b0242a8da5ac	{"sharpness": 80, "structure": 50}
+ph52	wbw	967e14dd455f9f4e3d6f1675d5c026b993f05c07f89f09275051837cbd9a6d6d	{"wbTemperature": 6650.0, "wbTint": 5.0, "whiteBalance": "custom"}
+ph52	wbc	79edc22815742b6098a6b57ffb3bcfa91dffdada208256f187f2db2235128a78	{"wbTemperature": 2650.0, "wbTint": 5.0, "whiteBalance": "custom"}
+ph52	vib	1d1007645fb133aae0c869551d93d1a01cc0717d10dfe7d99fbe140e7b827dc2	{"vibrance": 60}
+c014	def	afc984df267495429682fdbb803e093207e19502156ddc210f13fa7ab397bc8c	{}
+c014	s100	6a65f229f0a2f1562265f020f1f1d44a07da796a645277bbcac9d9b84a053f3a	{"shadows": 100}
+c014	h-100	93cd990dbea986aa89bbf466e2a2538c129c146d6a2d93c7f68b2d8e9df25ce8	{"highlights": -100}
+c014	d50	f2ac883e857c863078f2aebc6ed8e7e789eb9a3ac9c13e65f7a20279f7e5ea34	{"dehaze": 50}
+c037	def	09228aff87b5f828ecae516dcf218c9349b1bdaf7d9372b5425328c96ecd6ff2	{}
+c037	s100	fcc34dcfa0bd0575793d5c055fd79a58fdf0fa460dd92715212f8239e5e15046	{"shadows": 100}
+c037	h-100	58ca52ed939134491bb7e74657874de37330c2ba7e9665d779e0a573c4d25847	{"highlights": -100}
+c037	d50	c2aebf54594d334b375419df7c6ff45fded17cd702fbb9a7a20548f4d7388747	{"dehaze": 50}
+c057	def	d3e9dda0437b31802fce2681101a11090e72b02569238ff5fc33407422f7b989	{}
+c057	s100	076c9cd6f5e71f588bd6d40a32d92cc3a231c3c293b8c7326f474ef2517df6b5	{"shadows": 100}
+c057	h-100	2f3c5b37ac26b6d18e043bd851148547337c8bbeab27376357e8b72b2a7638ff	{"highlights": -100}
+c057	d50	5592ace85e0a783968694155756917596b4ddca4336affda8fe5164ae176342d	{"dehaze": 50}
+c060	def	c9cbe99d666fecae46186ea3b9cb713925789b6625596caeead433eea044c7c7	{}
+c060	s100	4523249f22f35a42830c2f52f3023544c1d5279100812f6231143448acb322ea	{"shadows": 100}
+c060	h-100	40e3a5f5daaf2fa49ceee331740c8010fb9e2d18db99147569e62703f167be09	{"highlights": -100}
+c060	d50	f41b59e0a15210a1fa9b863b7c3b3ea2b678efadb9328f912fe280ff676f9b36	{"dehaze": 50}
+c079	def	732caffd608be884cffdf9538838a229cca00af3d4cf24f37a3414458509f235	{}
+c079	s100	5e3829af1776f6b32f87b3c9718d031cbbf672f021b302a5a8931f30863e3ed8	{"shadows": 100}
+c079	h-100	6486366781827fce3d298128478045102d4d9b4677d49f93f2d9d2345bca83d8	{"highlights": -100}
+c079	d50	7913ddfb92970f5e74f0f86548b6cf18e82a88fde07d28f4934b045587eb875a	{"dehaze": 50}
+c132	def	e6f52d4668f61cc2fd66817a9b71b1a02d088221b7c13f998c577790a1cfa899	{}
+c132	s100	d4b6d2608bb9dddd75f822375698ec73db92569c9e410cad0472dba27864bd20	{"shadows": 100}
+c132	h-100	798bb9b8e3c8adc11237c60a37b9da4508af0a83be17adaabe1ba813a24f5557	{"highlights": -100}
+c132	d50	708808d600827196b8d56cf830354a581f48e55c0029bfd07665be55445ebf6b	{"dehaze": 50}
+c139	def	247b85c87bb03e2123ae41703550d6f3e24935c6c837f793dc4488d001878c4e	{}
+c139	s100	393d88269af1dc0aa22d895402b3263e5eafda2597a1f391767bb58971cca751	{"shadows": 100}
+c139	h-100	05e36a40da33300481ac2add7398ac67011d168813f8c1a482c1a2468ee94dae	{"highlights": -100}
+c139	d50	a59941e9dbdc6c98ea1a7968a55192c857cb2867032df9f16ddf8b5cd7cd568d	{"dehaze": 50}
+c159	def	c4801a28dffecc8a570f88f2e8a31edc6e24262285d7f59261142d92cac871fe	{}
+c159	s100	a90bafb19cb99e21f7de8f875eb734adf31bb6e6fd7aa181d3b129303a206845	{"shadows": 100}
+c159	h-100	377ea01b92e82bb4af443d18e51fdc52029b5bd45c3646300a134ddf07c1b1d0	{"highlights": -100}
+c159	d50	4612557b8d234a31c362ed9130c3f1ecaa402fb039238207c7bc30ed6b6e78e4	{"dehaze": 50}
+c160	def	49e49fb072cf826fa168f960f150599eb6ce4ee7e959a87f5e64f1a7b2c6487d	{}
+c160	s100	708ace38c95926722a618be5fdd96e2da3e06d5ea6c91b17694cc703414a2a7c	{"shadows": 100}
+c160	h-100	8c31ede9466f5948490f636b76c4d3a5e7fe9a4b9554c20ccf6ef7683b1c12ae	{"highlights": -100}
+c160	d50	b22df762d602e9a09449b0daa98dc90683af1837b29f0769f3d05c6b5937463f	{"dehaze": 50}
+c183	def	3e897f4ac80487ee7ef0c430548a4e240192b7b8038ac01c07cde193d9c6bd8e	{}
+c183	s100	708a77ef85929639c1fb634bafaa051b26e66f83055eacd3a1bc98e62c69da7a	{"shadows": 100}
+c183	h-100	4b04012709b197394448ce6bf770f9026ca2acf21be61a79bdaeb29b38efdaab	{"highlights": -100}
+c183	d50	b70c64b8bd01fae1e41bd19702a2f98459901a67b4f62d0b555e304bd214f6e1	{"dehaze": 50}
+c201	def	639de3d59ec891de22ed29b3cbb088bd8d55488ae2a8fea5de1210e8ce71c1a2	{}
+c201	s100	757f4cc3317a9d94dd1f71a49fb66f252ad6c48112407265b3c949c2e1ea3a58	{"shadows": 100}
+c201	h-100	ccc91bff6e10be0230b271142dd5ee5a82e6ed588ba608581057711e379ce7c5	{"highlights": -100}
+c201	d50	a3b5ec29783b7c6ddf2518d6d93157d5a28673ed9bd32dd4426d5d958bcde35a	{"dehaze": 50}
+c230	def	e5a14aa57d414a18588f7ef3268cc6fb566615c268c118fc68bc36ef490a88b7	{}
+c230	s100	393c9d4931c7a8ddb6d678c653741803dbbd84c76e4223ab23c447cd8ced539e	{"shadows": 100}
+c230	h-100	4742e17c0bc266b4159cee6ec10ea209e3cf83899d61408c26c83918fa448a19	{"highlights": -100}
+c230	d50	aeab92cf3061f136cbc8467dfeea435f2c46767a585a69c44e0f5f364f51df06	{"dehaze": 50}
+c281	def	fa6d0e2950307087053180e297303027e1be983ff371b02440e8b43396d48074	{}
+c281	s100	7b6c986fef91b162a68be3fae797e3919ed45dbc4f97ce1e1d4ccf3372b3aef5	{"shadows": 100}
+c281	h-100	c07d736bf21c7b4fd6c0be2ee2494744d57624a862b79820c99cff1762365e0c	{"highlights": -100}
+c281	d50	aed1702619aca43e93fb12a7a3ccbee16aeb7eea15218b891df67c196dd69524	{"dehaze": 50}
+c284	def	873c57f41f3117fda2a1127d08d7a1a458bec1c98af4cd43f9dd35f797d2fe31	{}
+c284	s100	0ffa4459900c8e7b2ee7a7c8490e577e28434a3124c50dcff1e0dafe199aabf6	{"shadows": 100}
+c284	h-100	5f7d6f505e4d9e7c73bc24e6b5282e583b12881d9aaba8db98676c7b512f209e	{"highlights": -100}
+c284	d50	51a81f2e5eaaae7284534d0ec863a6769183273d0b09e71c78193e97276620b2	{"dehaze": 50}
+c291	def	a3804afb3c31be561a4e52dd6e93c28128616bf5408186a6140002f6c1be4ee2	{}
+c291	s100	e3eab125c67e755bc6c7104a7a24fd5eff93d6f2dfcfaa3f9ef579e14e6566db	{"shadows": 100}
+c291	h-100	5db3584930643e4c1034518ed2c0db365d07a4e61960d59bf09e6ada01ebf9f8	{"highlights": -100}
+c291	d50	a76360bbf22294224737377fad37d2242bd2fc298d683e4fac3af5911e32c1cc	{"dehaze": 50}
+c355	def	eee3129a05e74b284c1539d7eea36f67177ec4e72930ee33557164103befc202	{}
+c355	s100	3dd26a366110ecb65594141cc509cad931d716e70d3281c06b59fee8a02aed7d	{"shadows": 100}
+c355	h-100	0e22ca055b51497715c2d31e2d83083f7c134b43a4accec0017303401711b602	{"highlights": -100}
+c355	d50	e70f6922b6ba798dc440e8e0ad6c76538182324a6eb2b34209a39825a6e916eb	{"dehaze": 50}
+c364	def	32793b80ce83ca8e24408b9e7d48ecd694e8f0ddf7a0b9f6cd9fa8cc16a62914	{}
+c364	s100	83b50e1ec6f05cdaf3f1f9dbc45076cc460a81c9e6a58899036b7e42bfc978f3	{"shadows": 100}
+c364	h-100	26c2b7d635dc362573d05676bedcda210e97c10bf79640130a70fe036c2f19d1	{"highlights": -100}
+c364	d50	e89a299119ebdc74c35da8950086c319f69697fbf9d5d234bebc6380cc2025b7	{"dehaze": 50}
+dz_00	def	957d0d527fb0634997090e2ace9e41d142f294f4ff998a6963f72bad57b2dcaf	{}
+dz_08	def	29309cec3db1fd1a0056856027987e9d8bca4f2d5fe3091cd147ea4dfd5ffd07	{}
+dz_13	def	fb8826e2bcc4f193d06a4d3b02fe896b01813dab101b03df937644dd6986358f	{}
+dz_16	def	e0e68130044b1c4655a7772b2d25f7cd782e9738410c39dad952dfba2700607e	{}
+dz_17	def	4c12dcf711ce7581386f7fb2a6307bf868aa972853d0452dee308c275e9cc256	{}
+dz_27	def	fba71ca5421c80f2306e663b9997c8dfce571f683c20d98e5e104cdc28b4e900	{}
+dz_35	def	8e89113606ceb8435f0ad30b958389431482b1b4967c3fe408fbf844b9da420e	{}
+dz_36	def	bfbcbb283828c7d7f061ac99df6cd94669c520f3bfacf3f48a8dcef418cd457a	{}
+dz_39	def	4a44433a2e21e4112d56133abe6108e028a374659df3f76797e209bc58a60fcd	{}
+dz_41	def	89cc43ba2b7c62bfc7efe5d098227e4160bd030bb8e8741ec132e5e776dbf1ee	{}
+dz_42	def	38538457a9581af2cf8da8eb77c73088caee0f1acc35671cc0fd6f9fdd6de54d	{}
+ffv_d7500	def	2d1e2abc16811ad4e42c97e65ac4698a55b03b0d794b8e236c1846636a9fa089	{}
+ffv_nx500	def	b51eecb084930868bb10224c853c8cd4ccf85efa2d7ae820190ed8c640e226e6	{}
+ffv_p45	def	61af6ea99513aba819837416670fd9f240ea434027a1eea9c462d96a9bb00917	{}
+ffv_r6	def	d6cbb5f5ef91bcf56de3bfffea6ef29457393a876d17cbd22798aa6ee0bb7dfb	{}
+ffv_x100v	def	30462674d300c6d8dad181d5eb400cc352fa1882af8d3bd9ffd36f8523b5f087	{}
+g5_28	def	266ae77e146bbe5d729df650d52fba8f79d605675ad9ad8c3582242657a30f47	{}
+h2_eos5ds	def	81089472e3b6ef3cdeb66c1403d0eff6ef3161c3ea97ab57097f90add541164d	{}
+hc_ilce6700_dsc000	def	d6d0868a29cca27a7d38a3de733f2b65de7b00672dd11efa57bdfe0eac3516c3	{}
+hv_e450_787	def	2307bf56630f7544556558408faf43231dad352f01d83e09a60c7c57b71ed53a	{}
+hv_eos650d_71	def	4060f6591c43ecf531a38b35aa08bb415b4b400d0799305f70c0d74f65c3fe9e	{}
+c003	def	6d784c5a0fce62fffe52e765d95bf22984ff1016cb6a3883645b22b091b03a00	{}
+c003	s100	d409592c283845df7f6db96d1d5b1718757eb7af5ff9d576a9544606d4c51c4d	{"shadows": 100}
+c003	h-100	718078731ebd4a215acbef5d8cfbdca809b99094a0a8a32e93a983f675928d17	{"highlights": -100}
+c003	d50	db0a9dbfde24cf0585ff3dc03311841d938297add9982800e1b2a44f4cdc1081	{"dehaze": 50}
+c040	def	feb57f8ff87483223bf86a76e7d7493e519a0531de84f4c108c4f2358d6af2cb	{}
+c040	s100	0c29852b0838583536d8376363c8725806877286458640a00748ef8d454dca34	{"shadows": 100}
+c040	h-100	f6147626bc1b13a5f88c4d2a47169e6549363bdf66cdec5fb6dd2502eae9fea8	{"highlights": -100}
+c040	d50	a1ee077cdee2e7888e72ddb0af013e50141c8a2b9716ec27a24a932f4df92235	{"dehaze": 50}
+c089	def	1fc8845ea25e89fa1aefa7806b3cc980c7ff91f4be26007644828a44b1f636bb	{}
+c089	s100	5ad9446eb9b14fe8ee2230df21aab3778d78307266071d38facbf616666b9234	{"shadows": 100}
+c089	h-100	651cf74678c00068938aeba046ff539279c79007489c56f6963dd96599a6aa6c	{"highlights": -100}
+c089	d50	6f0429ab1fe4d4ea5953750c828ccbb2a7d02669a31931cfcbc9cf57e21aa129	{"dehaze": 50}
+c130	def	8241605622047cd0bf5a5c4ed1f3f8f0a1c1ba06afd8564733c2989aba97feda	{}
+c130	s100	89a44324975ac203c5cae3119add165cf9cd4cd562049ff92e17ffb33ef1994d	{"shadows": 100}
+c130	h-100	c50db1015a37e7de3ba5eacb8c3dfc699ce4c4fef6ba8576c597ed68279e0952	{"highlights": -100}
+c130	d50	1861faf2265d5a610aa46013a3aec1839b1349cf23d765883961768dc398f570	{"dehaze": 50}
+c154	def	5d699ee83b2436affd516023d9a9e267139af37ebc05d88d58092e372878af56	{}
+c154	s100	c70ba0febad1d78ce64127f74b7566cbdba0ab49de077c7c98b557d496a7ae2d	{"shadows": 100}
+c154	h-100	f99d74f4e83b6d5c0e76cab65ce0df60c33af73b475361b6bd8856922f14ce9e	{"highlights": -100}
+c154	d50	520e5118e45158969909c92d1fbcf41afe2ba0c6d71d877e68f39355975fc189	{"dehaze": 50}
+c190	def	cdf5eca19c8b0edfccde04ffd1683d556b015607903b659d96c6a404df4897ab	{}
+c190	s100	a74ec14b759dbf29840d4bc4890784b4363b8d8e3de5ff13e33d016bd9423b76	{"shadows": 100}
+c190	h-100	c9ad6685c2f03e2e09353da006413ab16a13aa402428b39e9b8131b05cb86e4f	{"highlights": -100}
+c190	d50	39bb67cc928323b5964eb963e4ea29a702b10871f8da49f71f9a3c3f5bd4744c	{"dehaze": 50}
+c226	def	303931a49fe271c79a017fa9be5ff385c6a094090ad813e987c6030444a426a0	{}
+c226	s100	912cb12096e7db9dce2a55f4be4b6f642640a0ba6b92ce4dc0e4b843f5ef46ea	{"shadows": 100}
+c226	h-100	c336c6ba955864d38fcd972a6b89f7f2ba9998ffd72437c74ad393664aa578f6	{"highlights": -100}
+c226	d50	0496fae609b3815a6fc4dc84428872af5297cafa5065053407ae3a233e5c5a42	{"dehaze": 50}
+c231	def	77c1cac21ce732c31215f638f3f479e0e9e8bf486180350108385e67d8ed15bd	{}
+c231	s100	72c2b92a649cb7021092f03302e897466fa8046a6df830764b9e7106443280e2	{"shadows": 100}
+c231	h-100	81eb40c4e4914d6aa6a0092b5952c1a69f4fbff16c5fc7537cd380532cac80ab	{"highlights": -100}
+c231	d50	daa0af6fd0f8c6bb14c1b0d2e725607f1499d865b6e5cb055c9ccf732bbeeaed	{"dehaze": 50}
+c268	def	44c287b77f3ffb34afb880081314fe9052f22f0d9cc3d55479ce704bf9a26551	{}
+c268	s100	206071a348faf2221ad6ecb83e3daf4816535b9eb7c931c8fb3f5d728166eafc	{"shadows": 100}
+c268	h-100	dc79a797d365de26d6cefd12aa74fc055effe1aac0b3fe7cc971089cab52e1db	{"highlights": -100}
+c268	d50	6b15279e7cb8306afdf7e76802e7e8b8b5515b6d3e1f365bd5c45f3c42afa5b9	{"dehaze": 50}
+c276	def	86772411b491e958ee838ebddb1f2893d4d02c0575c32cc37b754758df561ae6	{}
+c276	s100	7ea9c6401c0a043bab48ef764c711f1300ceb0dc767080df0c36e3fb6a140643	{"shadows": 100}
+c276	h-100	c0662c5e6998b4f8884a0f72d396a55332020e99c30027be025bd9b10222e1fe	{"highlights": -100}
+c276	d50	2c5d3af46941c66a200815ef8b0a36118325ead84e973171b79e76a72c0eb3c2	{"dehaze": 50}
+c277	def	20f33bdc9649fe55d040bb7b079913079e825a0cfd6b63eadf239c841dae2c75	{}
+c277	s100	ce7849b7222f7c9c40b55d6748b209c686d91fb5da2feb61d5dc5bc78c2bd4f0	{"shadows": 100}
+c277	h-100	56fc4981305b5bddc7944cf0387c51cf954424d008b5be457061492b637c9baa	{"highlights": -100}
+c277	d50	bbd933aae7796cf7e38f12c1ef2803bbc74702f698112450830aad39d543f698	{"dehaze": 50}
+c286	def	5f15a213a4d7caed2cc83c7ecb8d72eaa9044f8e7a08c61b0103560b668930fc	{}
+c286	s100	990267ed780f2043eae475a18a8f6524b5119a012792550be18df05cbe59c8c1	{"shadows": 100}
+c286	h-100	c3066deeffc2475ef407e5fa10e02e3d688c5989ac70a8130a32fd7b2900167f	{"highlights": -100}
+c286	d50	66dcdcc00a3e2021385aa935a97bb46f1d3ad880eb21af07289a3bb97164bf31	{"dehaze": 50}
+c294	def	5942b5f665d041d81c1feffe18031bd72b4715ee5c97587a53f03a0213bbcf74	{}
+c294	s100	7da2a665503df082044a6c81e9288aa9aba9526da51ffad7addb59e14bfa46f0	{"shadows": 100}
+c294	h-100	10008eaa8cdae2c26ead841c232aeefc7d88d0bdcf6ec9b092e10e40eb8fc131	{"highlights": -100}
+c294	d50	58b5597b867139303c1ae429df1417bd33ae15964024d2f38f7c070855c21630	{"dehaze": 50}
+c296	def	36f394ea82b657dd17fefa865ff160361f283e218d0a692ff4d31e4d8d097837	{}
+c296	s100	187ff8469331797d0222379d13f99a829e69ea9f2306de5d138e435831d34401	{"shadows": 100}
+c296	h-100	ae293c78377a26ea18de4cd086bb81045250652c90cb060096b8f39419fad38c	{"highlights": -100}
+c296	d50	188f9f466e98f24efc1ac8fcf891f5652f3f0acde6f71d254cb0b0d52346817a	{"dehaze": 50}
+c340	def	a85465c35839aa574dd8e352efa535be1f340e74552a25109972136a86fa0867	{}
+c340	s100	828fae2cfc10de9726bb5b70ec686b5498509fbbf65d4d8622bf42f6c4bf1cb0	{"shadows": 100}
+c340	h-100	1b62678eb1ee6fed10a504766486c2d652254a4e9d177f094411fce49b55463f	{"highlights": -100}
+c340	d50	cdea2d24f50c9faf74e5a21a2cb367803e97a4c884a9419e36a3c3753c510bc6	{"dehaze": 50}
+c372	def	cc5cbe87742e2e992097673531689b9b8e530b22b9305cdad31e7c02532c8d40	{}
+c372	s100	e89cac0045e8bbf9db2bb93350cccdd8b66dd5554e3ba0c6e961816a6b3a0488	{"shadows": 100}
+c372	h-100	c5187e745981b4aca49f49733432fa63928648ae412e1e9e2687012ef8005785	{"highlights": -100}
+c372	d50	7d09f614f376d3a63655e843fd48f5e28917b23bfcae42273fbcc6f423146e34	{"dehaze": 50}
+dz_03	def	e3e66e94a5888ceeedabad17db17de735d7b18104f3f23a9a3e56485d1b12f24	{}
+dz_09	def	d3fdd56fb4dbf32f7322a87383ca2ae3377b1277b849e2e1c9b91e8ac52a7ffd	{}
+dz_22	def	d164c018b0eda2b5f7d14a95690246333ab192de5c7a2ba9f90c8ed23ea9ce65	{}
+dz_25	def	039583a8592b043fbe90a0b104a02a430685aea7e5d98ab71ab7e73f4bb4640b	{}
+dz_26	def	24c43888d59235126d880424c084db41e7f455e250a5bfe6beb80229d007bd08	{}
+dz_29	def	6b668f8e7e47b00747e1557b967f0833638699015bd062fc47da3371f9272d06	{}
+dz_30	def	6366be8ce39cd92ec3d3e0bf5b59cb27c855b93f3e057e1d0cd02771e659bacd	{}
+dz_31	def	e6c2b26ae878629fba8f0311d7989c4735db75c6bef0b0806d2e74d3da454502	{}
+dz_43	def	1bcafa82d57a2bba59bfe03fe24be07330287ff79d80d94a6b0974cc5c4a06fc	{}
+ffv_k1	def	3598529ca2eb11ab60f2b7db56799455b27035d8167091b3ade09734bbdc277c	{}
+ffv_x1d	def	f2cbb417389282b5be53a1bca4bf9974caee06d12188082c36f0b95fcc01988b	{}
+g5_02	def	e65392c36dec9979ff253d9bd6fadd213110d67f09181956b7e078693ef7bcc3	{}
+g5_04	def	8f3d545e97f729a7af803e0e71fddcead70b874a373e3d8acf589bbf4733a31e	{}
+g5_12	def	e1325115aa8a0a81cdb2a7bceb63f6bcf6a394b804c5e18c3cbd6e61ebd9010a	{}
+g5_26	def	b233c895233be2149b710beea4ce24463d0bac59977cc61430bdce1bdb5f58f5	{}
+g5_31	def	ec69b882d4b3aedee1b1453e56ed0a60de11f0459ce48e00b7cb6a74772b873a	{}
+h2_chk1360	def	bab4439c10c49d635a9a3e3c2df39291bd5159d60a56ecf2dfb082e260d7ea13	{}
+h2_daisy1067	def	0c447d5643b743bb78ba9041800d7f24d7e6f2a6a61389b40b251c192ff4d432	{}
+h2_g9	def	0ed6adee20ff26c8adb3b015a80b4bce0ad7f7b0147c299c016d347deb7a443d	{}
+hc_xe2s__dsf05	def	09b94bf9042659d7e0d8218fc21122457ef7e470780375fa3e2bc0394f366f1a	{}
+hv_v84	def	823e6d445c01e5c9a4f0eeee63612465ab51ae1e5bc7ccd0bc76e85d25a35b28	{}
+c039	def	f1b964d9424f4eb65f664287de4f92909a8ee1c1434f3f6d3578105c54b3cff1	{}
+c039	s100	4b8a48ac288e0458e8c2ea1ce94aef9f7f2f5769b75569c0806a2c1f10d058de	{"shadows": 100}
+c039	h-100	8f1f5cf04128f018471553e4fc0f3e8a969bde2b27a6ec78d889faf75f7d8aa2	{"highlights": -100}
+c039	d50	58c8fb842b52f496a30107bdf630022281562f977ef8085a9b7eecac8255c44a	{"dehaze": 50}
+c066	def	0c3064f6b0ce1bef258812ac774482e810996be20ed8417da5e9c795d73f94e6	{}
+c066	s100	0948d74d91f1cfb8d047678e990f1b5a781095e4e478af6b9379d08419f65bf2	{"shadows": 100}
+c066	h-100	2da9c2660845ca729f7a783a5a2a3cbbb70533ebe5421b565771bfab65bd6bb0	{"highlights": -100}
+c066	d50	e74992ff963f726d7ba967b84a8aefdf2f75e9f7fc5f25a7560a843e9eea1244	{"dehaze": 50}
+c071	def	b390e49190f924167c141feff8fe73b11d391f9d0fc100379ff7fafc7377c4bb	{}
+c071	s100	a38b3cd3701c33cf5e132a3edb0410fa72aeebf428766b936c4a2c15f81eb7e2	{"shadows": 100}
+c071	h-100	ec37c743d17dd77333a886706253db5dd67dca262854c2f0bbb52247a9dad204	{"highlights": -100}
+c071	d50	cb35bab14b4c1a972c794a1e058411d66365a3b0112e003c4cd5a2502236595b	{"dehaze": 50}
+c086	def	4cb103a0948234cf88de751fa337aedd476621284196ede4158fe5f581325bdd	{}
+c086	s100	d433671e0e27a0ed71e4837a1dfb145a259f0b8d7d422fb4fd92c1db742927bd	{"shadows": 100}
+c086	h-100	c00f8dcd85f53812cf392a3b22a10ae5770e0631008d1d90ad7d7170de83c2e7	{"highlights": -100}
+c086	d50	7d6092925f103e3c566dfaab40221d21388a9989b1cf943176e5f8681c4c7971	{"dehaze": 50}
+c123	def	c588561b1afb1c81e78b86033f4047671f5c69cd0f36fbe0d18698bbc372206a	{}
+c123	s100	b9e0abd33439140580698a48ec78448f6d8053c8f3289cec32f79e1d1b40afa6	{"shadows": 100}
+c123	h-100	62c31aab6b18ea655aa5a9cd19f49a00ea54c952c7aefc850b556db442be0c15	{"highlights": -100}
+c123	d50	6db94f507ad3543646eec68f41559360efd85f02bd5ccbe0c9691a3d371e18d8	{"dehaze": 50}
+c125	def	27b35f73bec6c9756f19d6b780d2de22f0aadbb8265e3c12261bca06ef481a4e	{}
+c125	s100	d83a9ef1bfc9da95bc15b581e4a080c1bedd6a02cec58af1bc9485f5d152cd4a	{"shadows": 100}
+c125	h-100	fc3931e64c873f26b6fc311edc34ab7d69ee18d178ec23abeb161a8173ca0198	{"highlights": -100}
+c125	d50	73f3e7dee5d2abe38b8fe49215877badd1e09a86f9914201b8ae892aa11baab4	{"dehaze": 50}
+c147	def	945281c55ac591624b374056ae39cd634d4f65eb48554d3f741f83da4efde386	{}
+c147	s100	451144e11d69b347809e902ebd95cf191d8124517dd68e9159670425cb7b235b	{"shadows": 100}
+c147	h-100	417a24ac4ef561d5790281660db998c23709e46c51a01c9dc5c7c8d1383c608b	{"highlights": -100}
+c147	d50	c129cffe778bf774d58cceff6c9046033d99a54da2d7f622d55cc937fa5ef82e	{"dehaze": 50}
+c150	def	504494110f85c09ea57920617ae31f1884d9c63a0c93431e394c924b8fbd537a	{}
+c150	s100	f84c179fc719953e6753b17bc507f3a65f40378739405b66c38b6ed427a6f0a4	{"shadows": 100}
+c150	h-100	00f353886c0348f444c58224f43e7f0850de6a936d3eda86592ef16c1d350dab	{"highlights": -100}
+c150	d50	ad9394c8a40c923793f6f25cc97792af80734c322447e5b1a91d26213e3f340d	{"dehaze": 50}
+c151	def	6efd6766783cde51bcf03025187fba3247fc551ff0873e681f401b8b0ee28ae5	{}
+c151	s100	1cf740d342cf1e947cd3867a3b35313f0b85a23d5933fcaa8cccbafc9ee8dba8	{"shadows": 100}
+c151	h-100	ddde6de8a8c7b319a80f135ed31240c09add9615154a4605dcc58a1def0047b0	{"highlights": -100}
+c151	d50	622fd412064d1a1cf68bb2ba9b7f3dc593f079b6df7f4ad9d4831287d789483c	{"dehaze": 50}
+c196	def	e6426c7230803fa9e3884dc0e71ad4215e12b86545ceaa678a22ecc0ac2ec772	{}
+c196	s100	fbaecf09d4225d2f2cca6bd65623d110b28c2a1715595635f7738fadc2a372f0	{"shadows": 100}
+c196	h-100	8131b9a41950575c2bad44e3a9ee813559bcf3b7f5dc6d2cdfcd2fcf1faf8e2e	{"highlights": -100}
+c196	d50	9037a6b46d3d3b0500e08642c11dcca0d09913336410af0c06cb24ec4284f98a	{"dehaze": 50}
+c227	def	6755e61ca157a389e7d72c7e804493e323a5025123a9b7215e4159325a480a97	{}
+c227	s100	15275cebc7e4214352960893247e1b24b9bfe7bd8480af5bd2712a7164145cfb	{"shadows": 100}
+c227	h-100	834e292d1f7b4a0e6ba155e8817f3d9784795d512cc45c3832c115dc1bc5a5c9	{"highlights": -100}
+c227	d50	09a8ec5d1b340115a71b458e4bc3b14dac1deb6701a4b8e160b004d0ac2cbe9d	{"dehaze": 50}
+c240	def	c4a6e1ed2e64efefa2a7e08263a078326e6b5ab3a9229799bdaff13f97d6a628	{}
+c240	s100	65226634a7a7264b5b71287677fd58bd5085007a4e27585c2cd7d6a4eeaa3ace	{"shadows": 100}
+c240	h-100	c811b5e8751bdb115f1f021ca49aa952810f25335b22013fdd09bb193fca8fe7	{"highlights": -100}
+c240	d50	92c0cb831dc14ae01a8a9c0cc41f28bfcbaa933737c969b0f21c0f8ca4d49a10	{"dehaze": 50}
+c321	def	3afdeec2cfafd55bbf38c927e8a042ea97e9fd88300788c47d252d464f3789a1	{}
+c321	s100	eb5405110c32ec75c24953843c702ab94dc041ac094df581fee165818aa0d5a6	{"shadows": 100}
+c321	h-100	cf2ba5bc25dfc501d8e8d5a674a514316217f0b52528437371c19b18d7da7ea8	{"highlights": -100}
+c321	d50	0df7ce22eea457d00d44ea11c8ac0ba254c9d28efba77d2a529c9dfcf12c1371	{"dehaze": 50}
+c331	def	484589f4cfd836304c36cc19e89f0f068075fe633c18c12f10c5e4a6db7cffe8	{}
+c331	s100	8d4b47cc8bb0b0145cb3c1592cce86c0edf1c84f77fb9f29bbde41fc0bc543d3	{"shadows": 100}
+c331	h-100	6c9e66d1e07083d3b707496640bda5f4c32d7df4c314c250b98f1e85f923c94a	{"highlights": -100}
+c331	d50	988292d31afbfa8a626a751e0bb99e56024c81a2b591b997fa855d3a40d4232e	{"dehaze": 50}
+c350	def	3954f5820453b169360fc9a283eb56df754f545a12bff777eab45debe5af89e4	{}
+c350	s100	642e926fbc05e6320c3a6582be40550f7c47434f07a5b19316dba8e699fe0873	{"shadows": 100}
+c350	h-100	d2125762c97dae617353708fb20f3f7453b0732b656f417032a280edd6332d2d	{"highlights": -100}
+c350	d50	f317bdbace87f226459705a3e27024ff396633701dd9dae0e6b0136c943cc949	{"dehaze": 50}
+dz_02	def	047b544f246fe6254c7bd9818ee47e5d27b336a884dd23e8eba08093988c8aa5	{}
+dz_07	def	56b8d96a2e626ce7d625543f7152b975f52f33dfbae5097dcd2d9b29650a592e	{}
+dz_11	def	0d18f90b642d6ef780a8e3e8cf3bc8dd90bde2e9cc4ce35db92ea5a5790771ca	{}
+dz_15	def	816643056a405329bb73ea0bcd7147f53e7759bb739fc1bb289406bb400600e1	{}
+dz_18	def	8113d866c298b4e633c47c1393c802d763c98b697fb987fc811136cb242a82e5	{}
+dz_20	def	89812da2f7fbb5b882697e4c4407657701f47e89de93032fc3ab93f5c4bba235	{}
+dz_23	def	2d91b3954054061d456712aac4bec885cda30d35ff693ce795cdf7c2f14f7af4	{}
+dz_33	def	b9dc8efc99768693a18782d1741fdfb49e756818dfdec08dc1e6869f529a4589	{}
+dz_37	def	7902ec9c16cb1167ba319ed045332598bf6cd92ba09c1207fe4d48d406c4371e	{}
+ffv_80d	def	f13582d9afca343cb84e2a84c4cf696f1aca76c371b2a6b7ad36769765bf4762	{}
+ffv_a6000	def	2bf58e00ba03b21ce1acfa6503bc36084dabd7b8f0e7ee4985be0065ed9eeb17	{}
+ffv_gfx	def	436b49c82c51eded798bd64cdcc223751e7beec87334ab6282e7d5a9c990fc12	{}
+g5_01	def	3696cd0a0f1ce067787387e05c9fadf13afa7ff3d7be140f54c2b36ca73c73e7	{}
+g5_27	def	92acc0d80a4f372475f5a20e84ae5a4c224b05e78fb1c269db441c1a591c1fea	{}
+h2_d800	def	5afec73113620b9551f5af7f80c2fa3ca720545d88ab85df68b4436254d76466	{}
+h2_zv1	def	0d1ba164b50eaab2f82062e2a56c53799039e3cd054c21fb5d8f22a85b7c7a01	{}
+hc_dslra850_raw_so	def	1ec77bc42c3221f64a970ed686f3c80fac5b902576bdf6dbb21aacbbc57f59e2	{}
+hc_eos5dmar_08.can	def	11ccc58480af8470b76fde784c8e429b5fb24fff125c3f79fcec7cd5c56bcd7c	{}
+hc_z50_dsc_04	def	b2a71c115442365452df6bbcc5ef35916a8ff575891ce61ed035022dfdd7822f	{}
+hv_a7r4_1468	def	36fb1b39d7f67e7cc557983a934f2ad54b2444518cc205743d90ed8a9caa6cdf	{}

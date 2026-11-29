@@ -2084,11 +2084,14 @@ fn apply_default_with(
     // A never-edited RAW also starts with the current edge-fringe pass, as
     // the editor's new edits do.
     let is_raw = crate::formats::is_raw_file(source);
+    // Whether it is new, before any version is stamped on it.
+    let new = crate::image_processing::is_new_recipe(adjustments);
     // A new recipe renders as a new edit (`renderVersion`, as the editor's
     // `loadedRenderVersion`); a saved partial recipe without a lens mode
-    // keeps the version it was made with.
+    // keeps the version it was made with (also the edge-fringe pass's,
+    // `edge_fringe::KEYLESS_EDIT_VERSION`).
     crate::image_processing::apply_render_default(adjustments);
-    crate::edge_fringe::apply_default(adjustments, true, is_raw);
+    crate::edge_fringe::apply_default(adjustments, new, is_raw);
     // And with the current automatic lateral CA, which decides itself
     // against the camera's CA data (`lateral_ca::applies`, `competes`).
     crate::lateral_ca::apply_default(adjustments, true, is_raw);
@@ -4485,6 +4488,11 @@ mod tests {
             partial
                 .get(crate::image_processing::RENDER_VERSION_KEY)
                 .is_none()
+        );
+        // And its edge-fringe pass (FRG7: saved edits keep their exports).
+        assert_eq!(
+            partial[crate::edge_fringe::VERSION_KEY],
+            crate::edge_fringe::KEYLESS_EDIT_VERSION
         );
         // A reset recipe (empty) renders as a new edit.
         let mut reset = serde_json::json!({});

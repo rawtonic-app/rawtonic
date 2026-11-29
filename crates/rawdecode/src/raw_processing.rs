@@ -781,7 +781,9 @@ fn develop_internal(
                 rescale_factor,
                 fast_demosaic,
                 &cancelled,
-                shadow_means.as_ref(),
+                shadow_means
+                    .as_ref()
+                    .map(|means| (means, black.restore_radius())),
             )?
         };
         match own {
@@ -1981,7 +1983,7 @@ fn develop_rgb_mosaic(
     rescale_factor: f32,
     draft: bool,
     cancelled: crate::demosaic::Cancel,
-    shadow_means: Option<&crate::black_bias::ShadowMeans>,
+    shadow_means: Option<(&crate::black_bias::ShadowMeans, usize)>,
 ) -> Result<Option<Intermediate>> {
     use rawler::imgop::matrix::{multiply, normalize, pseudo_inverse};
     use rawler::imgop::xyz::{Illuminant, SRGB_TO_XYZ_D65};
@@ -2063,9 +2065,9 @@ fn develop_rgb_mosaic(
     };
     let (out_w, out_h) = (roi_w / bin, roi_h / bin);
     drop(mosaic);
-    if let Some(means) = shadow_means.filter(|_| bin == 1) {
+    if let Some((means, radius)) = shadow_means.filter(|_| bin == 1) {
         // The means are in the mosaic's units before white balance.
-        let changed = means.restore(&mut rgb, roi_w, [0, 1, 2].map(|k| wb[k]));
+        let changed = means.restore(&mut rgb, roi_w, [0, 1, 2].map(|k| wb[k]), radius);
         log::info!("Shadow means restored on {changed} pixels");
     }
     // Tile buffers were freed on the worker threads, whose allocator heaps

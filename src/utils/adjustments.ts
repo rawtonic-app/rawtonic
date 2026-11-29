@@ -792,7 +792,11 @@ export interface Adjustments extends Omit<RecipeKeys, HeldRecipeKey>, Required<P
    * (fewer dark halos beside narrow bright edges); 3 = that base also follows
    * the small blur on the pixel's own side (no light halo beside strong dark
    * edges); 4 = version 3's response with its large-scale base from a reduced
-   * grid (faster exports); 1 or missing on recipes
+   * grid (faster exports); 5 = against the surroundings' clipped offsets from
+   * the pixel's level (level fields): no rims or noisy bands on lit posts,
+   * twigs and other narrow structures next to dark; inside wide bright areas
+   * a soft brightening within version 4's (up to 2.8 L* at +100 on the test
+   * charts, version 4 3.8); 1 or missing on recipes
    * that used Clarity before it = the band against a plain blur. Photo-wide
    * (layers follow it). */
   clarityVersion?: number;
@@ -1757,7 +1761,7 @@ export const withCarriedBlacksFor = <T extends Partial<Adjustments>>(
 export const KEYLESS_TONE_VERSION = 5;
 
 /** The Clarity response new edits start with (notes: parity-gaps/G06-presence.md). */
-export const CLARITY_VERSION = 4;
+export const CLARITY_VERSION = 5;
 
 /** The Temperature response new edits start with (notes: parity-gaps/G01-base-profiles.md). */
 export const TEMPERATURE_VERSION = 2;
@@ -1773,8 +1777,14 @@ export const STRUCTURE_VERSION = 3;
 export const DEHAZE_VERSION = 3;
 
 /** The edge-fringe pass new RAW edits start with (notes: reference/edge-fringes.md):
- * 5 = version 4's pass computed on the GPU; 6 = 7 × 7 windows on moderately noisy photos too. */
-export const FRINGE_VERSION = 6;
+ * 5 = version 4's pass computed on the GPU; 6 = 7 × 7 windows on moderately noisy photos too;
+ * 7 = its luminance and colour-line stages keep each pixel's luminance. */
+export const FRINGE_VERSION = 7;
+
+/** The edge-fringe pass of a never-edited RAW's recipe that is not new (a batch
+ * edit or Auto of a never-opened photo, without the key; `edge_fringe::KEYLESS_EDIT_VERSION`):
+ * the newest before 7, so such edits keep their exports. */
+export const KEYLESS_EDIT_FRINGE_VERSION = 6;
 
 /** The Defringe detector new edits start with (notes: reference/defringe.md). */
 export const DEFRINGE_VERSION = 2;
@@ -1799,7 +1809,7 @@ export const SHARPEN_VERSION = 9;
 export const LUMA_NOISE_VERSION = 3;
 
 /** The render pipeline fixes new edits start with (`renderVersion`). */
-export const RENDER_VERSION = 25;
+export const RENDER_VERSION = 26;
 
 /** The frame new edits develop (`sourceFrameVersion`,
  * crates/rawdecode/src/source_frame.rs `VERSION`). */
@@ -1887,6 +1897,15 @@ export const BORDER_BLACK_RENDER_VERSION = 11;
  * backend decides (`image_loader::decode_variant`). */
 export const borderBlack = (adjustments: Pick<Partial<Adjustments>, 'renderVersion'>): boolean =>
   (adjustments.renderVersion ?? 1) >= BORDER_BLACK_RENDER_VERSION;
+
+/** The render version from which RAW shadows keep their means over 13 × 13
+ * blocks (crates/engine/src/image_loader.rs `WIDE_BLACK_RENDER_VERSION`). */
+export const WIDE_BLACK_RENDER_VERSION = 26;
+
+/** Whether a recipe's RAW is developed with those wide shadow means, as the
+ * backend decides (`image_loader::decode_variant`). */
+export const wideBlack = (adjustments: Pick<Partial<Adjustments>, 'renderVersion'>): boolean =>
+  (adjustments.renderVersion ?? 1) >= WIDE_BLACK_RENDER_VERSION;
 
 /** The render version from which clipped colours inside larger partly
  * clipped areas are rebuilt from colour ratios (crates/engine/src/image_loader.rs

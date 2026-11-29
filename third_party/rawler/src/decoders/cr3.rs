@@ -60,6 +60,8 @@ struct Cr3Metadata {
   lens_description: Option<&'static LensDescription>,
   /// Rawtonic patch (LNS1): see `RawMetadata::lens_candidates`.
   lens_candidates: Vec<&'static LensDescription>,
+  /// Rawtonic patch (LENSID1): see `RawMetadata::stated_lens_name`.
+  stated_lens_name: Option<String>,
   exif: Option<GenericTiffReader>,
   makernotes: Option<GenericTiffReader>,
   wb: Option<[f32; 4]>,
@@ -238,6 +240,7 @@ impl<'a> Decoder for Cr3Decoder<'a> {
 
     let mut mdata = RawMetadata::new_with_lens(&self.camera, exif, cr3md.lens_description.cloned());
     mdata.lens_candidates = cr3md.lens_candidates.iter().map(|lens| (*lens).clone()).collect();
+    mdata.stated_lens_name = cr3md.stated_lens_name.clone();
 
     if let Some(unique_id) = &cr3md.image_unique_id {
       // For CR3, we use the already included Makernote tag with unique image ID
@@ -486,6 +489,7 @@ impl<'a> Cr3Decoder<'a> {
     let (lens, candidates) = resolver.resolve_with_candidates();
     md.lens_description = lens;
     md.lens_candidates = candidates;
+    md.stated_lens_name = self.read_lens_name()?.map(|name| name.trim().to_string()).filter(|name| !name.is_empty());
 
     if let Some(Entry {
       value: crate::formats::tiff::Value::Byte(v),

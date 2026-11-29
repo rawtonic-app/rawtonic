@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { ParseKeys, TFunction } from 'i18next';
 import { useShallow } from 'zustand/react/shallow';
@@ -9,6 +9,7 @@ import { onCatalogChange } from '../../utils/catalogWrites';
 import { displayKeyword, keywordLeaf, treeRows } from '../../utils/keywordTree';
 import { folderViewMode } from '../../utils/subfolderView';
 import { useMetadataBrowserStore } from '../../store/useMetadataBrowserStore';
+import { noteFilterClick, noteFilterCount, noteFilterPaint, noteFilterStep } from '../../utils/filterClickTrace';
 import {
   FACET_FIELDS,
   SOURCE_TYPES,
@@ -257,16 +258,23 @@ function useColumnCounts(columns: FacetField[]): Facets {
     };
     const stale = columns.filter((field) => !known(field));
     if (stale.length === 0) {
+      noteFilterStep('facets_kept');
       setFacets(shown());
       return;
     }
     const typed = last.current.base !== base || last.current.epoch !== epoch;
+    if (last.current.base !== base) noteFilterCount('facets_base_changes');
+    if (last.current.epoch !== epoch) noteFilterCount('facets_epoch_changes');
     last.current = { base, epoch };
     const timer = setTimeout(
       () => {
+        const asked = performance.now();
+        noteFilterCount('facets_asks');
+        noteFilterStep('facets_asked', { facets_columns: stale.length });
         libraryFacets(directory, base, selection, listed, stale)
           .then((result) => {
             if (cancelled) return;
+            noteFilterStep('facets_answered', { facets_ipc_ms: Math.round(performance.now() - asked) });
             for (const field of stale) keep(field, result?.[field] ?? []);
             setFacets(shown());
           })
@@ -301,30 +309,34 @@ function useColumnCounts(columns: FacetField[]): Facets {
  * value of it shows what that adds. Counted by the library's catalog.
  */
 export default function StudioMetadataFilter() {
-  const { t, i18n } = useTranslation();
-  const { directory, filter, setFilter } = useLibraryStore(
-    useShallow((s) => ({
-      directory: s.sessionDirectory,
-      filter: s.filterCriteria,
-      setFilter: s.setFilterCriteria
-    }))
-  );
+  const { t } = useTranslation();
+  const directory = useLibraryStore((s) => s.sessionDirectory);
+  const selection = useLibraryStore((s) => s.filterCriteria.metadata);
   const { columns, setColumns } = useMetadataBrowserStore(
     useShallow((s) => ({ columns: s.columns, setColumns: s.setColumns }))
   );
-  const selection = filter.metadata;
   const facets = useColumnCounts(columns);
-  // The value last clicked in each column (where a Shift-click range
-  // starts), and the capture years and months shown with their parts.
-  const [anchor, setAnchor] = useState<Partial<Record<FacetField, string>>>({});
+  // The capture years and months shown with their parts.
   const [open, setOpen] = useState<Record<string, boolean>>({});
+  // The value last clicked in each column (where a Shift-click range
+  // starts); read by the handlers only, so it re-renders nothing.
+  const anchor = useRef<Partial<Record<FacetField, string>>>({});
+  // The handlers stay the same between renders (each column re-renders only
+  // when its own values, choice or open rows change); they read the newest
+  // choice and columns here.
+  const latest = useRef({ selection, columns });
+  latest.current = { selection, columns };
+  useEffect(() => {
+    noteFilterStep('columns_commit');
+    noteFilterPaint('columns_paint');
+  }, [facets, selection]);
 
-  if (!directory) return null;
   /** A click chooses a value or takes it back; with Shift, every value from
    * the last one clicked to this one is chosen (Lightroom's columns). */
-  const choose = (field: FacetField, value: string, rows: Row[], shift: boolean) => {
+  const choose = useCallback((field: FacetField, value: string, rows: Row[], shift: boolean) => {
+    const { selection } = latest.current;
     const chosen = selection?.[field] ?? [];
-    const last = anchor[field];
+    const last = anchor.current[field];
     const range = shift && last !== undefined ? rangeOf(rows, last, value) : null;
     let next: string[];
     if (field !== 'captureDate') {
@@ -351,136 +363,50 @@ export default function StudioMetadataFilter() {
         ];
     }
     if (field === 'captureDate') next = normalizeDates(next);
-    setAnchor((a) => ({ ...a, [field]: value }));
-    setFilter({ metadata: { ...selection, [field]: next } });
-  };
-  const clear = (field: FacetField) => setFilter({ metadata: { ...selection, [field]: [] } });
+    anchor.current = { ...anchor.current, [field]: value };
+    useLibraryStore.getState().setFilterCriteria({ metadata: { ...selection, [field]: next } });
+  }, []);
+  const clear = useCallback((field: FacetField) => {
+    const { selection } = latest.current;
+    useLibraryStore.getState().setFilterCriteria({ metadata: { ...selection, [field]: [] } });
+  }, []);
   /** Another field in a column: the field leaving the browser takes its
    * choice with it (no choice filters the grid unseen). */
-  const replace = (index: number, field: FacetField | null) => {
-    const leaving = columns[index];
-    setColumns(
-      field === null ? columns.filter((_, i) => i !== index) : columns.map((c, i) => (i === index ? field : c))
-    );
-    if (selection?.[leaving]?.length) setFilter({ metadata: { ...selection, [leaving]: [] } });
-  };
+  const replace = useCallback(
+    (index: number, field: FacetField | null) => {
+      const { selection, columns } = latest.current;
+      const leaving = columns[index];
+      setColumns(
+        field === null ? columns.filter((_, i) => i !== index) : columns.map((c, i) => (i === index ? field : c))
+      );
+      if (selection?.[leaving]?.length)
+        useLibraryStore.getState().setFilterCriteria({ metadata: { ...selection, [leaving]: [] } });
+    },
+    [setColumns]
+  );
+  const toggle = useCallback((value: string, opened: boolean) => setOpen((o) => ({ ...o, [value]: opened })), []);
+
+  if (!directory) return null;
   const unused = FACET_FIELDS.filter((field) => !columns.includes(field));
-  const fieldName = (field: FacetField) => t(`studio.library.metadataFilter.fields.${field}`);
   return (
     <div className="studio-metadata-filter" role="group" aria-label={t('studio.library.metadataFilter.label')}>
-      {columns.map((field, index) => {
-        const values: FacetValue[] = facets[field] ?? [];
-        const chosen = selection?.[field] ?? [];
-        const total = values.reduce((n, v) => n + v.count, 0);
-        // A chosen value no photograph has any more stays listed (at 0),
-        // so it can be taken back.
-        // (A taken-back capture date too: it can be chosen again.)
-        const gone =
-          field === 'captureDate'
-            ? chosen.map(dateOf).filter((c) => !values.some((v) => v.value === c))
-            : chosen.filter((c) => !values.some((v) => v.value === c));
-        const dates =
-          field === 'captureDate' ? dateRows([...values, ...gone.map((value) => ({ value, count: 0 }))]) : null;
-        const kept = dates ? [] : withKept(field, values, gone);
-        // Keywords in tree order, each under its parent (`Animals`, then
-        // `Dogs` indented); choosing a parent finds the keywords under it.
-        const keywordRows = field === 'keyword' ? treeRows(kept) : null;
-        const depth = new Map(keywordRows?.map(({ row, depth }) => [row.value, depth]));
-        const listed: Row[] = dates ?? (keywordRows ? keywordRows.map(({ row }) => row) : kept);
-        // Rows as shown: a year's months and a month's days below it while
-        // it is open.
-        // A year or month holding a choice of its own opens until closed,
-        // so no chosen month or day filters the grid unseen.
-        const isOpen = (value: string) => open[value] ?? chosen.some((c) => dateWithin(dateOf(c), value));
-        const unfold = (rows: Row[]): Row[] =>
-          rows.flatMap((row) => (row.children && isOpen(row.value) ? [row, ...unfold(row.children)] : [row]));
-        const shown = unfold(listed);
-        const heading = fieldName(field);
-        const pressed = (value: string) => (dates ? dateChosen(chosen, value) : chosen.includes(value));
-        const days = dates ? values.filter((v) => v.value.length === 10 && v.count > 0).length : 0;
-        return (
-          <div key={field} className="studio-metadata-column" role="group" aria-label={heading}>
-            <div className="studio-metadata-column-title" title={t('studio.library.metadataFilter.rangeHint')}>
-              <select
-                aria-label={t('studio.library.metadataFilter.column', { field: heading })}
-                value={field}
-                onChange={(event) => replace(index, event.target.value as FacetField)}
-              >
-                {[field, ...unused].map((option) => (
-                  <option key={option} value={option}>
-                    {fieldName(option)}
-                  </option>
-                ))}
-              </select>
-              {columns.length > 1 && (
-                <button
-                  className="studio-metadata-column-remove"
-                  aria-label={t('studio.library.metadataFilter.removeColumn', { field: heading })}
-                  title={t('studio.library.metadataFilter.removeColumn', { field: heading })}
-                  onClick={() => replace(index, null)}
-                >
-                  <X size={11} />
-                </button>
-              )}
-            </div>
-            <div className="studio-metadata-values">
-              <button aria-pressed={chosen.length === 0} onClick={() => clear(field)}>
-                <span>
-                  {t('studio.library.metadataFilter.all', {
-                    count: dates ? days : listed.length
-                  })}
-                </span>
-                {/* A photograph counts once per keyword or AI edit. */}
-                {field !== 'keyword' && field !== 'ai' && <small>{total.toLocaleString()}</small>}
-              </button>
-              {shown.map(({ value, count, children, depth: level = 0 }) => {
-                const label =
-                  field === 'keyword' && value !== ''
-                    ? keywordLeaf(value)
-                    : dates && level > 0
-                      ? dateTreeLabel(value, i18n.language)
-                      : facetLabel(field, value, t, i18n.language);
-                const indent = depth.get(value) ?? 0;
-                const parts = level === 0 ? 'Months' : 'Days';
-                const name = facetLabel(field, value, t, i18n.language);
-                return (
-                  <div
-                    key={value}
-                    className={`studio-metadata-row${level ? ` is-date-${level}` : ''}`}
-                    style={indent ? { paddingLeft: indent * 10 } : undefined}
-                    title={field === 'keyword' && indent ? displayKeyword(value) : dates && level ? name : undefined}
-                  >
-                    {children && children.length > 0 && (
-                      <button
-                        className="studio-metadata-disclosure"
-                        aria-expanded={isOpen(value)}
-                        aria-label={t(`studio.library.metadataFilter.${isOpen(value) ? 'hide' : 'show'}${parts}`, {
-                          year: name,
-                          month: name
-                        })}
-                        onClick={() => setOpen((o) => ({ ...o, [value]: !isOpen(value) }))}
-                      >
-                        {isOpen(value) ? '▾' : '▸'}
-                      </button>
-                    )}
-                    <button
-                      aria-pressed={pressed(value)}
-                      aria-label={dates && level ? `${name} ${count.toLocaleString()}` : undefined}
-                      onClick={(event) => choose(field, value, shown, event.shiftKey)}
-                      // Shift-click chooses a range; it selects no page text.
-                      onMouseDown={(event) => event.shiftKey && event.preventDefault()}
-                      className={value === '' ? 'is-none' : undefined}
-                    >
-                      <span>{label}</span>
-                      <small>{count.toLocaleString()}</small>
-                    </button>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-        );
-      })}
+      {columns.map((field, index) => (
+        <MetadataColumn
+          key={field}
+          field={field}
+          index={index}
+          values={facets[field] ?? NO_VALUES}
+          chosen={selection?.[field] ?? NO_VALUES_CHOSEN}
+          removable={columns.length > 1}
+          unused={unused.join(' ')}
+          // Only the date tree opens rows.
+          open={field === 'captureDate' ? open : NO_ROWS_OPEN}
+          onChoose={choose}
+          onClear={clear}
+          onReplace={replace}
+          onToggle={toggle}
+        />
+      ))}
       {unused.length > 0 && (
         <button
           className="studio-metadata-add-column"
@@ -494,6 +420,156 @@ export default function StudioMetadataFilter() {
     </div>
   );
 }
+
+const NO_VALUES: FacetValue[] = [];
+const NO_VALUES_CHOSEN: string[] = [];
+const NO_ROWS_OPEN: Record<string, boolean> = {};
+
+/** One column of the browser: its field menu and its values. Rendered again
+ * only when its values, its choice or the open years and months change, so
+ * a click in one column leaves the others as they are. */
+const MetadataColumn = memo(function MetadataColumn({
+  field,
+  index,
+  values,
+  chosen,
+  removable,
+  unused: unusedFields,
+  open,
+  onChoose,
+  onClear,
+  onReplace,
+  onToggle
+}: {
+  field: FacetField;
+  index: number;
+  values: FacetValue[];
+  chosen: string[];
+  removable: boolean;
+  /** The fields no column shows, space separated (a string, so it compares
+   * by value). */
+  unused: string;
+  open: Record<string, boolean>;
+  onChoose(field: FacetField, value: string, rows: Row[], shift: boolean): void;
+  onClear(field: FacetField): void;
+  onReplace(index: number, field: FacetField | null): void;
+  onToggle(value: string, open: boolean): void;
+}) {
+  const { t, i18n } = useTranslation();
+  const fieldName = (field: FacetField) => t(`studio.library.metadataFilter.fields.${field}`);
+  const unused = unusedFields ? (unusedFields.split(' ') as FacetField[]) : [];
+  const total = values.reduce((n, v) => n + v.count, 0);
+  // A chosen value no photograph has any more stays listed (at 0),
+  // so it can be taken back.
+  // (A taken-back capture date too: it can be chosen again.)
+  const gone =
+    field === 'captureDate'
+      ? chosen.map(dateOf).filter((c) => !values.some((v) => v.value === c))
+      : chosen.filter((c) => !values.some((v) => v.value === c));
+  const dates = field === 'captureDate' ? dateRows([...values, ...gone.map((value) => ({ value, count: 0 }))]) : null;
+  const kept = dates ? [] : withKept(field, values, gone);
+  // Keywords in tree order, each under its parent (`Animals`, then
+  // `Dogs` indented); choosing a parent finds the keywords under it.
+  const keywordRows = field === 'keyword' ? treeRows(kept) : null;
+  const depth = new Map(keywordRows?.map(({ row, depth }) => [row.value, depth]));
+  const listed: Row[] = dates ?? (keywordRows ? keywordRows.map(({ row }) => row) : kept);
+  // Rows as shown: a year's months and a month's days below it while
+  // it is open.
+  // A year or month holding a choice of its own opens until closed,
+  // so no chosen month or day filters the grid unseen.
+  const isOpen = (value: string) => open[value] ?? chosen.some((c) => dateWithin(dateOf(c), value));
+  const unfold = (rows: Row[]): Row[] =>
+    rows.flatMap((row) => (row.children && isOpen(row.value) ? [row, ...unfold(row.children)] : [row]));
+  const shown = unfold(listed);
+  const heading = fieldName(field);
+  const pressed = (value: string) => (dates ? dateChosen(chosen, value) : chosen.includes(value));
+  const days = dates ? values.filter((v) => v.value.length === 10 && v.count > 0).length : 0;
+  return (
+    <div className="studio-metadata-column" role="group" aria-label={heading}>
+      <div className="studio-metadata-column-title" title={t('studio.library.metadataFilter.rangeHint')}>
+        <select
+          aria-label={t('studio.library.metadataFilter.column', { field: heading })}
+          value={field}
+          onChange={(event) => onReplace(index, event.target.value as FacetField)}
+        >
+          {[field, ...unused].map((option) => (
+            <option key={option} value={option}>
+              {fieldName(option)}
+            </option>
+          ))}
+        </select>
+        {removable && (
+          <button
+            className="studio-metadata-column-remove"
+            aria-label={t('studio.library.metadataFilter.removeColumn', { field: heading })}
+            title={t('studio.library.metadataFilter.removeColumn', { field: heading })}
+            onClick={() => onReplace(index, null)}
+          >
+            <X size={11} />
+          </button>
+        )}
+      </div>
+      <div className="studio-metadata-values">
+        <button aria-pressed={chosen.length === 0} onClick={() => onClear(field)}>
+          <span>
+            {t('studio.library.metadataFilter.all', {
+              count: dates ? days : listed.length
+            })}
+          </span>
+          {/* A photograph counts once per keyword or AI edit. */}
+          {field !== 'keyword' && field !== 'ai' && <small>{total.toLocaleString()}</small>}
+        </button>
+        {shown.map(({ value, count, children, depth: level = 0 }) => {
+          const label =
+            field === 'keyword' && value !== ''
+              ? keywordLeaf(value)
+              : dates && level > 0
+                ? dateTreeLabel(value, i18n.language)
+                : facetLabel(field, value, t, i18n.language);
+          const indent = depth.get(value) ?? 0;
+          const parts = level === 0 ? 'Months' : 'Days';
+          const name = facetLabel(field, value, t, i18n.language);
+          return (
+            <div
+              key={value}
+              className={`studio-metadata-row${level ? ` is-date-${level}` : ''}`}
+              style={indent ? { paddingLeft: indent * 10 } : undefined}
+              title={field === 'keyword' && indent ? displayKeyword(value) : dates && level ? name : undefined}
+            >
+              {children && children.length > 0 && (
+                <button
+                  className="studio-metadata-disclosure"
+                  aria-expanded={isOpen(value)}
+                  aria-label={t(`studio.library.metadataFilter.${isOpen(value) ? 'hide' : 'show'}${parts}`, {
+                    year: name,
+                    month: name
+                  })}
+                  onClick={() => onToggle(value, !isOpen(value))}
+                >
+                  {isOpen(value) ? '▾' : '▸'}
+                </button>
+              )}
+              <button
+                aria-pressed={pressed(value)}
+                aria-label={dates && level ? `${name} ${count.toLocaleString()}` : undefined}
+                onClick={(event) => {
+                  noteFilterClick(field, event.timeStamp);
+                  onChoose(field, value, shown, event.shiftKey);
+                }}
+                // Shift-click chooses a range; it selects no page text.
+                onMouseDown={(event) => event.shiftKey && event.preventDefault()}
+                className={value === '' ? 'is-none' : undefined}
+              >
+                <span title={label}>{label}</span>
+                <small>{count.toLocaleString()}</small>
+              </button>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+});
 
 /**
  * The chosen metadata values as a row of chips, for the fields the browser

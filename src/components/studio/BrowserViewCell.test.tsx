@@ -1,22 +1,36 @@
 import { cleanup, render } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
+import { invoke } from '@tauri-apps/api/core';
 import BrowserViewCell, { cellFrameSource, cellRegionAsk, visibleRegion } from './BrowserViewCell';
+import { Invokes } from '../ui/AppProperties';
 
 const preview = vi.hoisted(() => ({ frame: { url: 'blob:cell', width: 600, height: 400 } }));
-const hook = vi.hoisted(() => ({ regionError: null as string | null, resolutions: [] as number[] }));
+const hook = vi.hoisted(() => ({
+  regionError: null as string | null,
+  regionFrame: null as Record<string, unknown> | null,
+  resolutions: [] as number[],
+  revisions: { region: [] as string[], whole: [] as string[] }
+}));
 vi.mock('../../hooks/useBrowserViewPreview', () => ({
   useBrowserViewPreview: (...args: unknown[]) => {
     // The cell's region request carries its cell (7th argument).
-    if (args[6]) return { frame: null, error: hook.regionError };
+    if (args[6]) {
+      hook.revisions.region.push(args[3] as string);
+      return { frame: hook.regionFrame, error: hook.regionError };
+    }
     hook.resolutions.push(args[2] as number);
+    hook.revisions.whole.push(args[3] as string);
     return { ...preview, error: null };
   }
 }));
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn(() => Promise.resolve()) }));
 afterEach(() => {
   cleanup();
+  vi.mocked(invoke).mockClear();
   hook.regionError = null;
+  hook.regionFrame = null;
   hook.resolutions = [];
+  hook.revisions = { region: [], whole: [] };
 });
 
 // A cell's zoom is device px per photograph px; its levels are the zoom menu's.
@@ -95,4 +109,48 @@ it('shows its reduced frame as large as shown when the region cannot be develope
   hook.regionError = 'No full-resolution source';
   render(cell(1));
   expect(hook.resolutions.at(-1)).toBe(640);
+});
+
+it('follows a live edit with its region, the whole frame beneath only once it is written', () => {
+  const cell = (zoom: number | null) => (
+    <BrowserViewCell
+      path="/a.dng"
+      width={300}
+      height={200}
+      revision="written|live"
+      settledRevision="written"
+      zoom={zoom === null ? null : { scale: zoom, center: [0.5, 0.5] }}
+    />
+  );
+  // At 100 %: the region follows each live change, the backdrop does not.
+  const zoomed = render(cell(1));
+  expect(hook.revisions.region.at(-1)).toBe('written|live');
+  expect(hook.revisions.whole.at(-1)).toBe('written');
+  zoomed.unmount();
+  // At Fit the whole frame is what the cell shows: it follows live.
+  render(cell(null));
+  expect(hook.revisions.whole.at(-1)).toBe('written|live');
+});
+
+it('releases what it kept on the GPU when it closes, also at Fit', () => {
+  const released = () =>
+    vi.mocked(invoke).mock.calls.filter(([command]) => command === Invokes.ReleaseBrowserCellRegion);
+  const fit = render(<BrowserViewCell path="/a.dng" width={300} height={200} revision="1" zoom={null} />);
+  expect(released()).toHaveLength(0);
+  fit.unmount();
+  expect(released()).toEqual([[Invokes.ReleaseBrowserCellRegion, { path: '/a.dng' }]]);
+});
+
+it('places a region by its own size while the whole frame beneath still has another (a live rotation)', () => {
+  // The whole frame (600×400) is from before the edit; the region already turned (400×600).
+  hook.regionFrame = { url: 'blob:region', width: 400, height: 600, region: [0.25, 0.25, 0.5, 0.5] };
+  const { container } = render(
+    <BrowserViewCell path="/a.dng" width={300} height={200} revision="1" zoom={{ scale: 1, center: [0.5, 0.5] }} />
+  );
+  const images = [...container.querySelectorAll('img')];
+  // Only the region: the stale whole frame is not drawn beneath it.
+  expect(images.map((image) => image.getAttribute('src'))).toEqual(['blob:region']);
+  // Half of a 400×600 photo at 100 % (dpr 1): 200×300 CSS px.
+  expect(parseFloat(images[0].style.width)).toBeCloseTo(200);
+  expect(parseFloat(images[0].style.height)).toBeCloseTo(300);
 });

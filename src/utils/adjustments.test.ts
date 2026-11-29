@@ -173,7 +173,7 @@ describe('RAW detail defaults', () => {
     expect(normalizeLoadedAdjustments(versioned, true).fringeVersion).toBe(1);
     // Version 5 is version 4 on the GPU, version 6 keeps 7 × 7 windows on
     // moderately noisy photos: new edits take 6, saved edits keep theirs.
-    expect(FRINGE_VERSION).toBe(6);
+    expect(FRINGE_VERSION).toBe(7);
     const fifth = { ...INITIAL_ADJUSTMENTS, fringeVersion: 5 } as Adjustments;
     expect(normalizeLoadedAdjustments(fifth, true).fringeVersion).toBe(5);
     const fourth = { ...INITIAL_ADJUSTMENTS, fringeVersion: 4 } as Adjustments;

@@ -183,6 +183,12 @@ impl RenderVersion {
         self.0 >= crate::image_loader::BORDER_BLACK_RENDER_VERSION
     }
 
+    /// RAW shadows keep their means over 13 × 13 blocks
+    /// (`image_loader::BlackLevels::UnbiasedWide`).
+    pub fn wide_black(self) -> bool {
+        self.0 >= crate::image_loader::WIDE_BLACK_RENDER_VERSION
+    }
+
     /// Clipped colours in larger partly clipped areas are rebuilt
     /// (`image_loader::HighlightRebuild::Ratios`).
     pub fn highlight_rebuild(self) -> bool {
@@ -718,6 +724,10 @@ pub const EDGE_AWARE_CLARITY_VERSION: u64 = 2;
 /// Clarity's base from a reduced grid (`clarityVersion` 4).
 pub const REDUCED_BASE_CLARITY_VERSION: u64 = 4;
 
+/// Clarity's base from level fields, clipped before blurring
+/// (`clarityVersion` 5).
+pub const LEVEL_FIELD_CLARITY_VERSION: u64 = 5;
+
 /// `clarityVersion` (`image_processing::CLARITY_VERSION`): 1 when missing,
 /// never newer than this renderer knows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -751,6 +761,13 @@ impl ClarityVersion {
     /// (gpu crate `clarity_base`), not from the full-resolution large blur.
     pub fn reduced_base(self) -> bool {
         self.0 >= REDUCED_BASE_CLARITY_VERSION
+    }
+
+    /// The base is the pixel's level plus the blurred, clipped offsets of
+    /// its surroundings from it, read from level fields (gpu crate
+    /// `clarity_base`, `ClarityBasePasses::level_field`).
+    pub fn level_field(self) -> bool {
+        self.0 >= LEVEL_FIELD_CLARITY_VERSION
     }
 }
 
@@ -941,6 +958,8 @@ pub mod fringe {
     pub const GPU: u64 = 5;
     /// 7 × 7 windows also on photos of moderate noise.
     pub const MODERATE_NOISE_WINDOWS: u64 = 6;
+    /// The luminance stage keeps each pixel's luminance.
+    pub const KEEP_LUMINANCE: u64 = 7;
 }
 
 /// `fringeVersion` (`edge_fringe::VERSION`): 0 (no pass) when missing, never
@@ -990,6 +1009,10 @@ impl FringeVersion {
 
     pub fn moderate_noise_windows(self) -> bool {
         self.0 >= fringe::MODERATE_NOISE_WINDOWS
+    }
+
+    pub fn keeps_luminance(self) -> bool {
+        self.0 >= fringe::KEEP_LUMINANCE
     }
 }
 

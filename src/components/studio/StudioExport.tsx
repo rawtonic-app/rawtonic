@@ -516,7 +516,7 @@ export default function StudioExport({ onStarted }: { onStarted?: () => void } =
             <legend>{t('studio.export.recipes.legend')}</legend>
             <p className="studio-export-recipe-hint">{t('naming.recipeHint')}</p>
             {recipes.length === 0 && <small>{t('studio.export.recipes.empty')}</small>}
-            <ul>
+            <ul className={recipes.length ? 'has-recipes' : undefined}>
               <li className={editing ? '' : 'is-editing'}>
                 <button type="button" className="studio-export-current" aria-pressed={!editing} onClick={editUnsaved}>
                   {t('studio.export.recipes.current')}
