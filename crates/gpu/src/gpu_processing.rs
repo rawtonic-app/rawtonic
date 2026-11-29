@@ -4674,6 +4674,7 @@ const START_PREVIEW_FEATURES: [usize; 4] = [
 ];
 
 /// The all-enabled variant that covers `features` (`START_PREVIEW_FEATURES`).
+#[cfg(test)]
 fn all_features_for(features: usize) -> usize {
     (ALL_PREVIEW_FEATURES & !EXACT_FEATURES) | (features & EXACT_FEATURES)
 }
