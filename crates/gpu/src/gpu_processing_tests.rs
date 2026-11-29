@@ -871,10 +871,14 @@ fn variant_table_allocates_only_the_pages_in_use() {
         BLACKS_V16_FEATURE,
         VIBRANCE_V2_FEATURE | 32,
     ] {
-        let dense: Vec<usize> = (features..PREVIEW_PIPELINE_COUNT)
+        // The variants set above, in ascending order: what a scan of every
+        // variant would find (2^32 of them since tone version 24's bit).
+        let mut dense: Vec<usize> = used
+            .into_iter()
             .filter(|&superset| superset & features == features)
             .filter_map(|superset| table.get(superset).and_then(|slot| slot.get()).copied())
             .collect();
+        dense.sort_unstable();
         let sparse: Vec<usize> = table
             .supersets(features)
             .filter_map(|slot| slot.get().copied())

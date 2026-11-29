@@ -4661,12 +4661,18 @@ fn apply_highlights_adjustment_v14(
     let log_detail = log2(safe_detail);
     let soft_log_detail = log_detail / (1.0 + abs(log_detail) * 0.40);
 
-    // Version 24: a small base of four samples HL_V24_SMALL_RADIUS from the
-    // pixel (scaled as the ring), weighted as the ring's.
+    // Version 24: the ring's share of the target (1 away from strong edges:
+    // the small base is then neither read nor used), and a small base of
+    // four samples HL_V24_SMALL_RADIUS from the pixel (scaled as the ring),
+    // weighted as the ring's.
+    var local_share: f32 = 1.0;
+    if (HIGHLIGHTS_V24 && highlights_adj < 0.0 && v2 && adjustments.global.tone_version > 23.5) {
+        local_share = smoothstep(HL_V24_EDGE_FROM, 1.0, edge_keep / HL_V24_SPATIAL_SUM);
+    }
     var small_base: f32 = pixel_luma;
     var small_brightest: f32 = 0.0;
     var small_flat: f32 = 0.0;
-    if (HIGHLIGHTS_V24) {
+    if (HIGHLIGHTS_V24 && local_share < 1.0) {
         let r_small = max(1, i32(round(HL_V24_SMALL_RADIUS * scale)));
         var small_sum: f32 = pixel_luma;
         var small_w: f32 = 1.0;
@@ -4740,7 +4746,7 @@ fn apply_highlights_adjustment_v14(
         }
         let blend = smoothstep(l_pivot, l_pivot + blend_width, pixel_luma);
         target_luma = mix(pixel_luma, recovered_target, blend);
-        if (HIGHLIGHTS_V24) {
+        if (HIGHLIGHTS_V24 && local_share < 1.0) {
             let small_recovered = highlights_v24_recovered(
                 pixel_luma, small_base, small_brightest, small_flat / (4.0 * HL_V24_SMALL_WEIGHT),
                 target_pixel, l_pivot, compression_strength, hl_unit, shape, k
@@ -4765,9 +4771,8 @@ fn apply_highlights_adjustment_v14(
     // the code they always had.
     if (ANCHOR_V23 && highlights_adj < 0.0 && v2 && adjustments.global.tone_version > 22.5) {
         target_luma = highlights_v23_target(target_luma, pixel_luma, highlights_adj);
-        if (HIGHLIGHTS_V24 && adjustments.global.tone_version > 23.5) {
+        if (HIGHLIGHTS_V24 && local_share < 1.0) {
             let small_target = highlights_v23_target(small_target_luma, pixel_luma, highlights_adj);
-            let local_share = smoothstep(HL_V24_EDGE_FROM, 1.0, edge_keep / HL_V24_SPATIAL_SUM);
             target_luma = small_target * pow(max(target_luma, 1e-9) / max(small_target, 1e-9), local_share);
         }
     }
