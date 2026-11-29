@@ -26023,7 +26023,10 @@ fn edge_fringe_version_7_keeps_luminance_as_the_cpu_does() {
         let mut six = scene.clone();
         apply_on_gpu_in_tiles(&mut six, w, h, 3, plan_of(6, noise, 1.0), 1024).expect("version 6");
         let mut six_cpu = scene.clone();
-        let six_plan = Plan { gpu: false, ..plan_of(6, noise, 1.0) };
+        let six_plan = Plan {
+            gpu: false,
+            ..plan_of(6, noise, 1.0)
+        };
         apply(&mut six_cpu, w, h, 3, six_plan).expect("version 6 on the CPU");
         let changed = scene.iter().zip(&cpu).filter(|(a, b)| a != b).count();
         let (mean, p999, max, apart) = float_differences(&cpu, &gpu);

@@ -2015,7 +2015,17 @@ mod tests {
             let mut after = before.clone();
             apply(&mut after, w, h, 3, plan).expect("the CPU pass");
             let mut six = before.clone();
-            apply(&mut six, w, h, 3, Plan { keep_luminance: false, ..plan }).unwrap();
+            apply(
+                &mut six,
+                w,
+                h,
+                3,
+                Plan {
+                    keep_luminance: false,
+                    ..plan
+                },
+            )
+            .unwrap();
             assert_ne!(after, six, "version 7 differs from version 6 here");
             for (p, q) in before.chunks_exact(3).zip(after.chunks_exact(3)) {
                 let (y0, y1) = (luma(p), luma(q));
