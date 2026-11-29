@@ -1,0 +1,203 @@
+# PGATE1 photo-gate set (frozen 2026-11-29). Source RAWs: raw.pixls.us (CC0-1.0), fetched by SHA-256.
+# split: val = scored by every gate run; holdN = holdout batch N, scored once at a release (holdout-log.tsv), then retired.
+id	split	camera	raw_path	raw_sha256	ref_source	ref_w	ref_h	cr_lstar_p90	key	tags
+c000	val	leica/dlux4	Leica/D-LUX 4/L1010119.RWL	71e55de649611a0e4cdedf53793ec177f5c093c5258a2922e1581f021211bc59	vaud1	1200	801	85.6	high	backlit,dark,foliage
+c007	val	fujifilm/x100t	Fujifilm/X100T/DSCF0442.RAF	a12bb7fa3585b636b7fa487d767ba0ba1ae10fe6aaa74db4147dc0ec2b180a0a	vaud1	1200	800	81.5	mid	bright,xtrans
+c016	val	olympus/c7070wz	Olympus/C7070WZ/PC270085.ORF	9d55506f9d6ee31d2d4c4b6df0dcd1d016d358b3e5eb4ed31edd7227dfefd5f8	vaud1	1200	900	67.7	low	backlit,foliage,saturated
+c017	val	fujifilm/xh1	Fujifilm/X-H1/fuji_xh1_compressed.RAF	5210bf896d2757cecda88bab0a87ef0b534d4b36c31dc08d5db7cd8f5bbf9b4e	vaud1	1200	800	98.3	high	backlit,foliage,xtrans,finding
+c021	val	nikon/coolpixp330	Nikon/Coolpix P330/DSCN0138.NRW	bff89a1a985c834f894b6bb2c7989ed265ab96c5f5a2e981a713d6fe836df3f0	vaud1	1200	900	98.5	high	bright,saturated,finding
+c022	val	panasonic/dmctz100	Panasonic/DMC-TZ100/PanasonicTZ100_AR16-9_1000359.rw2	5851670ce6dc083c3099a5b0c342b9fce2e76edc4d1c2413d85fa121b3d93673	vaud1	1200	675	78.9	mid	detail
+c024	val	canon/eos1dxmarkiii	Canon/EOS-1D X Mark III/Canon_EOS-1D_X_Mark_III_CRAW_ISO_100_nocrop_nodual.CR3	e5755d1414a2dd51fb0120b272058f00b0199861646070c00304d927eb119560	vaud1	1200	800	76.2	mid	detail,saturated
+c026	val	nikon/coolpixp7100	Nikon/Coolpix P7100/RAW_NIKON_COOLPIX_P7100.NRW	3cbb4ac4be80226cc3fa7c6ad4f01ea5bb3c640288e3847621e947129489fbd1	vaud1	1200	900	79.4	mid	backlit,light,sunset,finding
+c032	val	samsung/nx10	Samsung/NX10/SAM_3630.SRW	dead7b4ad83b739ff7b8a1218882589f66cb14efc09f79eeba7a1dcbf7abd29f	vaud1	1200	799	79.6	mid	bright,foliage
+c038	val	olympus/c8080wz	Olympus/C8080WZ/RAW_OLYMPUS_C8080.ORF	d7bbb0740fd55a6cddae193bb03c873c1b774c10c6f4d2160d843460d5436fa4	vaud1	1200	900	80.6	mid	detail,saturated
+c043	val	canon/powershotg3x	Canon/PowerShot G3 X/IMG_5395.CR2	267641913613fd52532279ff16f03c135511fbcab5bbe8b276fc9cf91aebd7ca	vaud1	1200	800	44.7	low	backlit,dark
+c045	val	panasonic/dmctz81	Panasonic/DMC-TZ81/P1010554.RW2	43eec9218951ec8714e4cd1de060cca80a777d12e09725d0780ecf1b2791d2b7	vaud1	1200	900	72.3	mid	detail,saturated
+c054	val	canon/eosrp	Canon/EOS RP/Canon_EOS_RP_RAW_ISO_100_crop_nodual.CR3	7d4ba45dc9264d598336133593c677b09774bcdf13b602ee770e72415a652a16	vaud1	1200	800	85.2	high	saturated,finding
+c056	val	panasonic/dcg100	Panasonic/DC-G100/P1000349.RW2	8dc834595faf24468691dff26c0c14608b88199a7d8aa62587feb6ecfa0edb60	vaud1	1200	1200	69.6	mid	detail
+c082	val	fujifilm/finepixe550	Fujifilm/FinePix E550/RAW_FUJI_E550.RAF	82d1010a1eb8cdf4b2de7ca30a3a4db4e96f290536f06ed2798a67c1fe81e6ae	vaud1	1200	901	99.3	high	saturated
+c084	val	kodak/kodakp712zoomdigitalcamera	Kodak/KODAK P712 ZOOM DIGITAL CAMERA/100_4343.KDC	b1c3870c8c794f0271053a80a15296e3a9b575ab736796cdb53929d50c86a084	vaud1	1200	900	68.0	low	-
+c090	val	minolta/dimage7	Minolta/DiMAGE 7/RAW_MINOLTA_DIMAGE7.MRW	4c5d4274bebb548f5f7b3001770903bc4023e7bfe4aeeebbd9d6fc08e81b03bb	vaud1	1200	900	73.1	mid	saturated
+c091	val	pentax/istds	Pentax/ist DS/IMGP2333.pef	27809a7d252d515685ed4e6091b70ab25348502baeb75db03ce7b4f1d9549b76	vaud1	1200	801	67.5	low	detail,saturated,finding
+c097	val	sony/slta65	Sony/SLT-A65/DSC02776.ARW	1e849f9621d9fd059739fa61042b80b044c3dedf98a7870bb65fa8e834511fa0	vaud1	1200	800	48.0	low	saturated
+c107	val	canon/eos4000d	Canon/EOS 4000D/IMG_0361.CR2	06daaf663f42d3f6ceb1a837d3ca4db2cfcb5899888ed13510bfa01e3261a896	vaud1	1200	800	59.7	low	saturated
+c108	val	canon/eos50d	Canon/EOS 50D/IMG_9518.CR2	1f8521e21d53e8df6c5f6b390aa4e0e9928e87412e94d0d0a6f34f4848c18304	vaud1	1200	800	76.5	mid	dark,finding
+c109	val	canon/powershots90	Canon/PowerShot S90/RAW_CANON_S90.CR2	aff72063aacf6efb224544a2e62c1edd10b3f50bcf73f2bb0ef5d3f3c6c3d894	vaud1	1200	900	95.1	high	detail,saturated,finding
+c118	val	canon/eos1300d	Canon/EOS 1300D/IMG_0778.CR2	e064327405b3a736b1cc89d499bc5a049cfb2800bcb06a5072e6d0a82cd296d7	vaud1	1200	800	70.0	mid	bright
+c140	val	leica/vlux5	Leica/V-Lux 5/_1000200.RWL	6540d067665a842d903d2c44ec101e6f95f65759d4754a94f38817d7a2fd72f4	vaud1	1200	800	0.0	low	dark,finding
+c141	val	panasonic/dmcgf5	Panasonic/DMC-GF5/RAW_PANASONIC_GF5_1x1.RW2	2f154c4be3dbb4e02c9b0f37cafbbf9e4a4623f57ccd721d7185ebdb083203da	vaud1	1200	1200	75.7	mid	bright,saturated
+c148	val	sony/dslra200	Sony/DSLR-A200/DSC00108.ARW	04eacd403d92e0c90da9d91b87615af8eda1afc963350d3ab774557c36763eef	vaud1	1200	803	81.9	mid	detail,light,saturated
+c152	val	nikon/1aw1	Nikon/1 AW1/_DSC0521.NEF	519d354ec40907f1cd30329fc1a641ddec5b46e08e88883f3cf2fddc4ddd9974	vaud1	1200	800	80.0	mid	-
+c162	val	fujifilm/x70	Fujifilm/X70/DSCF8848.RAF	4f9c33fde578addebda991c37d26551b46fab8f592c74f7192560a05ec08d577	vaud1	1200	800	33.1	low	dark,light,xtrans
+c170	val	kodak/easysharez990	Kodak/EasyShare Z990/100_0891.KDC	378607dffc5e40f95d36fe7e0a5ce015c91b441c685843767b571d6f79ba2518	vaud1	1200	900	92.4	high	backlit,foliage,saturated,finding
+c176	val	pentax/km	Pentax/K-m/RAW_PENTAX_K-m.PEF	a73eff4e48795bf2caf0f310eea99382c6d8a060b5d026d3e56c7a50d6832b7d	vaud1	1200	803	80.1	mid	bright,dark,saturated
+c180	val	olympus/epl9	Olympus/E-PL9/EB000005.ORF	22525e54442f52281d007b5e8a75a2c61f768856699cf5ed697d85e055f2cc4f	vaud1	1200	900	74.6	mid	foliage
+c186	val	panasonic/dmcfz330	Panasonic/DMC-FZ330/_1350164.RW2	b15fb8ae15d684305eeb3d67e3e32c244bda2d67204e60e382d6839cff409258	vaud1	1200	674	58.1	low	backlit,foliage
+c192	val	hasselblad/cfv	Hasselblad/CFV/RAW_HASSELBLAD_CFV.3FR	f7c0f941bd542ec638073bfa9febdc4efa01f4a4855d73c5d9218b975d1de91a	vaud1	1200	1200	59.0	low	saturated
+c193	val	sony/zve10m2	SONY/ZV-E10M2/DSC00696.ARW	3d61e7f685460e6e77a52355d88bc960d51332f3470468a06c4490a406e6b715	vaud1	1200	800	44.3	low	light,saturated,finding
+c195	val	sony/dslra300	Sony/DSLR-A300/RAW_SONY_A300.ARW	daaa25127006b1178c298bce14de41c80ef0fd95101f0b3513e5126dfb8cced2	vaud1	1200	803	86.4	high	light
+c200	val	panasonic/dctz90	Panasonic/DC-TZ90/P1010053.RW2	0de2f973455b5444fac9df0bc16251888227e66c677524c1dc806687068faa27	vaud1	1200	800	86.7	high	backlit,light,sunset
+c202	val	fujifilm/x100vi	Fujifilm/X100VI/DSCF0076.RAF	7f19c7c5914542b91829ac2e41c8d4c10e414b28b0f7a793001e1a979c8c6056	vaud1	800	1200	94.2	high	bright,xtrans
+c203	val	sony/ilce9m3	Sony/ILCE-9M3/DSC00113.ARW	43495d2190228ee66cf8a83bcd04beb369e72e036a8ca8afa84f4ffa251faf09	vaud1	1200	802	87.5	high	detail,saturated
+c206	val	kodak/p880	Kodak/P880/100_3710.KDC	8138d068d14e9ce90c6877b175759fc92358024303b8cd5e9b9eb5ae11e8c4b1	vaud1	1200	900	78.3	mid	-
+c210	val	sony/slta35	Sony/SLT-A35/DSC01566.ARW	00f82b82882216a0365de23f5aff382cff88337a5c4d96b1b7b85a324e986f30	vaud1	1200	797	86.4	high	saturated
+c211	val	olympus/em10	Olympus/E-M10/P3180165.ORF	d7f6ac99ee1f824e81ec0e71599f0f87f9b2e2675f7ddfdb21202281b8bdc5e0	vaud1	1200	900	72.7	mid	saturated
+c217	val	sony/dslra700	Sony/DSLR-A700/DSC07249.ARW	3159e28892bf0771d01525cd4b6190f9c15bbb19fa2fab6d2515ced0594e8f40	vaud1	1200	800	66.3	low	saturated,finding
+c239	val	olympus/em5	Olympus/E-M5/P2082705.ORF	b2221977cbc6eba0d3b363351072092e5647eaa0d02a5d8432b5d985b29f669f	vaud1	1200	900	79.7	mid	saturated
+c242	val	sony/dslra100	Sony/DSLR-A100/_DSC0258.ARW	4df7981ac4baec9648b4f106751ea4b09a6e27bc70a15f8ef09bec051fec362d	vaud1	1200	803	87.0	high	saturated,finding
+c245	val	panasonic/dmcfz50	Panasonic/DMC-FZ50/P1250848.RAW	7c7181fd7f4320efebb33ee5e6f599d522527831e6bd94cc10b1f113bdcc2287	vaud1	1200	797	74.5	mid	dark
+c248	val	hasselblad/hasselbladh4d	Hasselblad/Hasselblad H4D/A0000902.3FR	5c0b033e2978035637d07c3e1567bf7748a06c5d5c0ae168027c74d54df7ff80	vaud1	1200	899	73.5	mid	saturated
+c253	val	hasselblad/h4d50	Hasselblad/H4D-50/2-9-2017_street_0012.fff	44433062a0916fc41302d3bce0f18d5682e7cc2badcdf45a6441b11b7b412b92	vaud1	900	1200	91.1	high	saturated,finding
+c262	val	pentax/k5	Pentax/K-5/_MAR0544.PEF	1fefefbccd73ba05c71f49b724e1f52bb343e2ac4f52f3bc93d828f5ee02cf6c	vaud1	1200	795	75.5	mid	dark
+c269	val	fujifilm/xe2	Fujifilm/X-E2/DSCF9050.RAF	7588c70af7fd6be3abcec52546aabcd04e0aafc6541e7f7f50bdc60b60513c57	vaud1	1200	800	69.0	low	backlit,bright,light,xtrans
+c287	val	nikon/d3x	Nikon/D3X/_RLC8083.NEF	48dc0339ef86541aabcc6bb68a6452f603e23a7d7a5597dad0d267f69e3e79d4	vaud1	1200	800	7.6	low	dark
+c292	val	pentax/k2000	Pentax/K2000/IMGP0251.PEF	985003748c094b8d02f2517b4c07d66d48ea5380260235ccb3409f41ceb3ea84	vaud1	1200	803	67.8	low	bright,detail
+c293	val	sony/dslra350	Sony/DSLR-A350/DSC05472.ARW	6eb2ba8974aba7af9eab4a9350f8ab3fc294dc47b5afcc9e0d04be26643b2923	vaud1	1200	799	61.6	low	saturated
+c305	val	minolta/alpha7digital	Minolta/ALPHA-7 DIGITAL/PICT6107.MRW	f655f60d24e492cd2b8c46ac8bfd24f83d7696b49cdf2301ffd4f34857216248	vaud1	1200	798	93.3	high	detail
+c313	val	minolta/dynax5d	MINOLTA/DYNAX 5D/Minolta_Dynax_5D.MRW	45eee786da72e284054ae81892b7226e8a08cf405b320edaaf767bbf1b2a77c8	vaud1	1200	798	77.4	mid	light,saturated
+c318	val	pentax/k100dsuper	Pentax/K100D Super/IMGP8038.PEF	b391c84ff1cc8769ec5214f837d1e4b3ae80374673608601b12ee4484e003ddb	vaud1	1200	801	68.6	low	-
+c346	val	olympus/e20	Olympus/E-20/RAW_OLYMPUS_E20.ORF	888e84a03f4174be2cc6d577587ebee80813a410cd6587b485a7d1ffeec6dac8	vaud1	1200	896	87.4	high	bright,saturated
+c352	val	minolta/dimage5	Minolta Co., Ltd./DiMAGE 5/20250104_0010.MRW	d60bfd80bcb1f7b9c88b14a5e46ea27885bbf92d990ab30b3939288678fea0d9	vaud1	1200	905	79.1	mid	backlit,foliage,sunset
+c359	val	leica/clux	Leica/C-Lux/_1001076.RWL	286106ec2df65539912709c64e84a9b94686443fe5ea05b8ebada76daa1feb2d	vaud1	1200	900	71.9	mid	-
+c362	val	epson/rd1	Epson/R-D1/_EPS0672.ERF	09d8e533d93116294a9f3e161ed868e929454c7b946e083b644bd6bb75bcb5e4	vaud1	1200	798	79.6	mid	detail,saturated
+c369	val	minolta/dimage7i	Minolta/DiMAGE 7i/RAW_MINOLTA_DIMAGE_7I.MRW	689db1544408760ba954493c4afea9b2deed5226e3acd5c6c2126fe4819d0555	vaud1	1200	900	66.3	low	saturated
+c377	val	hasselblad/lunar	HASSELBLAD/Lunar/DSC00343.ARW	029b1283a3d1226e08fc1eb3b81874347f5c128e437f78f853436fd6ba15873b	vaud1	1200	800	58.8	low	saturated
+dz_10	val	nikon/coolpixe8800	Nikon/Coolpix E8800/DSCN6207.NEF	4a9bc7214e5eee808f46bc64cfa7d50d830e094f92253b52bb30a6abee684a78	vaud1	1200	900	82.2	high	bright
+dz_14	val	sony/dslra380	Sony/DSLR-A380/DSC05353.ARW	1bdf11f9bcc65568b855c4ab9aa456d566ba6104a888a5567b237cf175e75a6b	vaud1	1200	799	90.4	high	foliage
+dz_19	val	sony/ilmefx3	Sony/ILME-FX3/DSC00001.ARW	394ceb1a356be8b17f18dc013bfd22895ba6ec7195f578b9be1c2fd0d5ea4773	vaud1	1200	802	38.9	low	dark
+dz_34	val	olympus/em1x	Olympus/E-M1X/P3240916.ORF	ab171cedfe3a65438dd47c2df704a7d3001f45f5ab43e67b7f96cfe30b6ebbcf	vaud1	1200	900	74.7	mid	sunset,finding
+dz_38	val	pentax/ks1	Pentax/K-S1/20210215_0110.PEF	9e6a9c88bab021719c293655aa32d9eac33a1816b9b2e54d1f9adb225ee280a1	vaud1	1200	800	61.5	low	foliage
+ffv_a200	val	minolta/dimagea200	Minolta/DiMAGE A200/RAW_MINOLTA_DIMAGE_A200.MRW	2a95f6af2168e536dfb6d02b47e3b6119b35b497eebf179d7c20a6e496c26641	vaud1	1200	900	84.5	high	detail,saturated
+ffv_dlux	val	leica/dluxtyp109	Leica/D-LUX (Typ 109)/pic_1-1.RWL	835bd9cae59ad29bfeb12d81d0c88740ddbb9806764aba83fde83b6136e2ec93	vaud1	1200	1200	68.1	low	detail,finding
+ffv_z6	val	nikon/z6	Nikon/Z 6/DSC_0750.NEF	b4cdb8ecf8a971ec023dd242251c6cbfb19966914e37c2311dc9813a7ab5e15f	vaud1	1200	798	82.9	high	saturated
+g5_06	val	canon/eos6d	Canon/EOS 6D/EOS_6D_RAW.CR2	360842779d08fe4805b4a2fe4979f06fdc6da982c85c3acb181f25bcf4c9f536	vaud1	1200	800	90.8	high	saturated,finding
+g5_23	val	sony/dscrx0	Sony/DSC-RX0/DSC00009.ARW	f602f8ddeeb9b062f60bfdd3ba0d560c8e54f1f64dbc20e18df5222e2f37a428	vaud1	1200	800	80.3	mid	dark,detail,light
+g5_29	val	panasonic/dctz200	Panasonic/DC-TZ200/P1000416.RW2	322daa411fd98f03a509bcf9e489eb1c72b48f676e5eef261f0a488dd2b157a7	vaud1	1200	900	86.0	high	light
+h2_bulb1266	val	pentax/k70	Pentax/K-70/IMGP6854.PEF	1d64c6aa71680642ba8f00b6f6105df3e66a4534e631f422fbf3316273c4408c	vaud1	1200	800	31.5	low	dark,light
+h2_int242	val	canon/powershots120	Canon/PowerShot S120/IMG_1995.CR2	bcbfadad8ecdbcc783864a2b769aef37588e2a6339b9682dcd9642602bd2011f	vaud1	1200	799	82.3	high	light,saturated
+h2_lx100	val	panasonic/dmclx100	Panasonic/DMC-LX100/Lumix_DMC-LX100_1.RW2	7e02dc7bce6b56775f621b1cadb32cfd5ce2dbc5727c268ebee102e946e9f181	vaud1	1200	901	90.1	high	backlit
+h2_nex5n	val	sony/nex5n	Sony/NEX-5N/DSC02519.ARW	5074d2a29755fac544cb6cb435153569613f849f1c1dd777cacd6455be046788	vaud1	1200	797	82.1	high	saturated
+h2_office208	val	canon/eos1dsmarkiii	Canon/EOS-1Ds Mark III/RAW_CANON_1DSM3.CR2	834a4761f4471de64b2541302d291a3affe8a75b7820ecd0d25dcb11def6a96a	vaud1	1200	800	86.9	high	light,finding
+h2_r100	val	canon/canoneosr100	Canon/Canon EOS R100/_MG_2195[1].CR3	0b66842b2fe00329ebc05fe8ab9357ddbbe1a0a2d2e69a2893102de7fdf5c942	vaud1	1200	800	96.1	high	backlit,saturated
+h2_xmas630	val	nikon/d610	Nikon/D610/ESP_0352.NEF	11f0a71bb4141a8ed44c7e1c64f9a12571f5f67a11571f2bde8516aa95a7bea3	vaud1	1200	801	62.9	low	foliage,light
+hc_d3_sunset	val	canon/eos1dmarkiii	Canon/EOS-1D Mark III/_K5R7350.CR2	860b5c9791548db8081823e3852c436a439e648ea863b0def05e99aac6e9e726	vaud1	1200	800	83.6	high	sunset,finding
+hi02	val	nikon/d5600	Nikon/D5600/2018-01-20_01-14_0793.NEF	7ea7d00ec7c4de55398ad258c6dd9952237ab8110ea0bfc7b29b4e17c1090719	vaud1	1200	800	53.7	low	dark,foliage,highiso
+hi11	val	canon/eoskissx9	Canon/EOS Kiss X9/IMG_3505.CR2	f50cea4641c97c1154a214a686226ba900002f00f4f844af858ef80b9ec8dea6	vaud1	1200	800	87.1	high	detail,highiso,saturated
+hi13	val	canon/eosr10	Canon/EOS R10/IMG_4279.CR3	dd33ee51dfcb142e8954e1ce375d60786459b4194968831e65d62d86d2c0a8cb	vaud1	1200	800	63.4	low	highiso
+hi28	val	panasonic/dcs5	Panasonic/DC-S5/P1047513.RW2	2f66bd27c6c677bc6def28dfd955a8d520b04654a2d08087d49f3b2823e97ed2	vaud1	1200	800	86.0	high	highiso
+hi37	val	sony/dscrx1r	Sony/DSC-RX1R/DSC04636.ARW	1778498069d68feec90d824bfacbe7bc1cc69f1e74d1b187b96c40b22457e95f	vaud1	1200	800	47.4	low	dark,highiso
+ph02	val	apple/iphonexs	Apple/iPhone XS/IMG_1105.dng	50bc64ee8cfbbfb6c0531e29ab428ff985506a16fe2d1d2e74656f21b54505f6	vaud1	1200	900	68.8	low	backlit,light,phone
+ph05	val	apple/iphone6splus	Apple/iPhone 6s Plus/IMG_0853.DNG	845fee4f09c832af3728778737f5ae9b99124debb821b6e2066b94aed1daa91c	vaud1	1200	900	79.6	mid	backlit,phone
+ph23	val	huawei/evaal00	HUAWEI/EVA-AL00/IMG_20171015_200142.dng	032c8b7321e1cdfb4714835e15158e21fc1cd17c634d5d814ab2b11688e67262	vaud1	1200	899	60.6	low	phone
+ph40	val	google/pixel8pro	Google/Pixel 8 Pro/PXL_20240415_103400204.RAW-02.ORIGINAL.dng	45420c595401547cca950ae58d552bc82b32d31ce1d58c082df33004016197f5	vaud1	1200	903	76.0	mid	phone,sunset
+ph52	val	samsung/gx20	Samsung/GX20/_G205027.DNG	5557016b2712b621befdb05731923562a802beafd13e0f366737390a8f7b3286	vaud1	1200	797	57.6	low	phone,saturated
+c014	hold1	panasonic/dcg9m2	Panasonic/DC-G9M2/P1000022.RW2	c74090966c8411c16219adef73a6f8059527411c9fba6059e3df5cef4f24053f	corp1	900	676	86.5	high	-
+c037	hold1	olympus/ep2	Olympus/E-P2/P9084305.ORF	2666a6ed03e8678bc6ce0e5354f39a07284e6f8b200dc696d9b543dc9f82bdd5	corp1	900	600	98.6	high	-
+c057	hold1	canon/eos20d	Canon/EOS 20D/IMG_3893.CR2	db78660d48589130d99e0bc621424851eb0f84df052634fb5bc89c7a02fe7033	corp1	900	600	62.6	low	-
+c060	hold1	leaf/credo40	Leaf/Credo 40/CF003914.IIQ	f2b8bb81f2e3cc918cfa91637683e0ca29a79bd77e1394daa5e8868721954d37	corp1	900	674	27.4	low	-
+c079	hold1	sony/nexf3	Sony/NEX-F3/_DSC4017.ARW	cfdc60d118b5ce2dce10d459dcb98ad63c6db3e609999932ca8964d86daf836b	corp1	900	598	67.7	low	-
+c132	hold1	panasonic/dmcg3	Panasonic/DMC-G3/P1350399.RW2	301db446ef1c7a4121ba7be69cea9220478cac9d5ace45750215e8be1dd03a77	corp1	900	601	60.1	low	-
+c139	hold1	panasonic/dcfz80	Panasonic/DC-FZ80/P1010306.RW2	34b1777a25c31053234006e172b72c142477994dc560f95bf945c742f0ca1ff9	corp1	900	675	59.3	low	-
+c159	hold1	olympus/epl2	Olympus/E-PL2/P9031909.ORF	85055c7c661f96ba1c930fdd522d0598c9bc44ea6363725e9cd48646d8782f4e	corp1	900	675	72.0	mid	-
+c160	hold1	panasonic/dmcgf8	Panasonic/DMC-GF8/P1190098.RW2	5ac66fc2a78832aeff26dddfce69a35926cee3717a62fc1cc87aa5368e2276c8	corp1	900	676	91.4	high	-
+c183	hold1	sony/ilce6100	Sony/ILCE-6100/DSC00033.ARW	0205f5086cc20a0e4aaf0f5468da26bdf0adba5c0b3a63d2c1930777d90b85fd	corp1	900	600	75.2	mid	-
+c201	hold1	leica/leicadigilux2	Leica/Leica Digilux 2/RAW_LEICA_DIGILUX2_SRGB.RAW	73d792eaf9df9c6fe82b780c0af1e076f08546b95f2485ea5b64c7ebed00de74	corp1	900	677	98.3	high	-
+c230	hold1	nikon/d5000	Nikon/D5000/2017-03-30T14-24-27+0800_DSC_3614.NEF	b6fb03eaded625af8ed024da232fdd7d433c06a457bd9a7a27a6f9ca2c42a228	corp1	900	598	73.1	mid	-
+c281	hold1	fujifilm/xe1	Fujifilm/X-E1/DSCF6490.RAF	0fa01fa1a674bcfa40f659225b4e66c5bedf15d2f78407ca1966dc8f38cd0e9f	corp1	900	600	76.1	mid	-
+c284	hold1	nikon/d500	Nikon/D500/Nikon_D500_RAWL_14bit_LosslessCompressed.NEF	90995baaad6eb2f8c0257b8a38ff6c25557fa8d411f29b84630759d9563e35fd	corp1	900	600	71.9	mid	-
+c291	hold1	hasselblad/cfv100celectronicshutter	Hasselblad/CFV 100CElectronic Shutter/B0003499.3FR	e3375d7d19a231dd590aaaf07976ffef6e654c4c27d419fa74528bd72271ff4b	corp1	900	675	59.3	low	-
+c355	hold1	hasselblad/cf132	Hasselblad/CF132/RAW_HASSELBLAD_IXPRESS_CF132.3FR	f859bc7f68692a9326e053156ba6374d3677331396d840184822c8667462a799	corp1	900	675	95.3	high	-
+c364	hold1	samsung/nx30	Samsung/NX30/2015-03-07-163604_sam_7204.srw	691438acdecd54ab96d326b96f83daa02fa68f7d66a38ff2fee4e8dd00c79d24	corp1	900	600	85.9	high	-
+dz_00	hold1	canon/eos1200d	Canon/EOS 1200D/IMG_0008.CR2	afb9ad199a6ad2fcbf8b48fc6fda09add990f7fd23cae5b9a3b97540cdb0f299	bcolh1	900	600	79.5	mid	-
+dz_08	hold1	nikon/d5100	Nikon/D5100/02.nikonhackers.12b-uncompressed-raw.nef	2fb2f1b87a3b89de5ba9e56527f21a912ca624f2fa2a594cef108ee8d7180412	bcolh1	900	596	79.1	mid	-
+dz_13	hold1	nikon/d200	Nikon/D200/pbs_7117.nef	d468895b0b30a60d05a7f6468d69f2f15830dd49b2d82698b34245072a22e747	bcolh1	900	602	58.4	low	-
+dz_16	hold1	sony/slta99	Sony/SLT-A99/sans_titre-000162019.ARW	bc033b8b0df5b1ef603ead4b57f979b8a0a46e7a52d8b46ac6dfa22f86c243f8	bcolh1	600	900	97.5	high	-
+dz_17	hold1	sony/dscrx10m3	Sony/DSC-RX10M3/RAW_SONY_RX10M3.ARW	26ccd896f09df29036552ab46f6ef504dce2730e116eb5cfd7c20402f9ff088a	bcolh1	900	600	91.5	high	-
+dz_27	hold1	panasonic/dmctz61	Panasonic/DMC-TZ61/P1000166_aspect_ratio_3_2.RW2	da895726683e5bbb99df9a83e4766f28401ad3ac8baded50e692702e2d6ea228	bcolh1	900	600	74.5	mid	-
+dz_35	hold1	olympus/em10markiiis	Olympus/E-M10 Mark IIIs/ilhabela_202110_0082.ORF	8bc0009eaacdbeacc72606581665702a1242bc6d4b405d1f0b3f149fe6c85e55	bcolh1	900	506	79.8	mid	-
+dz_36	hold1	omsystem/tg7	OM System/TG-7/UWAG0002.ORF	4f7344c67bfcfcfec45f754195ba612fc2ad6312f5fab87812bf04b9e9e7d46a	bcolh1	900	675	78.2	mid	-
+dz_39	hold1	pentax/k200d	Pentax/K200D/IMGP2293.PEF	7bdecffaae9532b5b8613e4b05523cff071cfaf5aae72e13fc51012b3138fa20	bcolh1	900	602	93.4	high	-
+dz_41	hold1	leica/dlux7	Leica/D-Lux 7/L1023208.RWL	4f6db6492da83f7f2a5012591e370557249d1ed44d4c948784016605b799327c	bcolh1	900	675	82.8	high	-
+dz_42	hold1	leica/vlux4	Leica/V-Lux 4/L1040407.RWL	8cddb95c6a31f0b28a6435a2439910fb780abecbc98e3fd1b582aeabca74a10c	bcolh1	900	675	98.3	high	-
+ffv_d7500	hold1	nikon/d7500	Nikon/D7500/RAW_NIKON_D7500_12BIT_COMPRESSED.NEF	ad53ee232836ba707d3d6820b5f9c015f129599aef7737adcec4a07b803b8891	bcolh1	900	600	82.7	high	-
+ffv_nx500	hold1	samsung/nx500	Samsung/NX500/SAM_2922.SRW	3a1aeeb631b15dfa5be1bebe0e9c96f660ec96021eb6c45c073e33e982ab61b7	bcolh1	900	600	81.5	mid	-
+ffv_p45	hold1	phaseone/p45	Phase One/P45+/CF125838.IIQ	5c25ca03da8c458bc5e0e9f453f92bd716a00744ce43bc635f3ada1698f55974	bcolh1	900	675	55.9	low	-
+ffv_r6	hold1	canon/eosr6	Canon/EOS R6/Canon_EOS_R6_CRAW_ISO_100_crop_nodual.CR3	74abb0a113d075ad9887a058082f40dd2a938c4813a08474d82356f11a027778	bcolh1	900	600	73.9	mid	-
+ffv_x100v	hold1	fujifilm/x100v	Fujifilm/X100V/DSCF0733.RAF	c0011a458e2de30a8fb37b2284f525c2b986177acff56424f9d47b59a5ea6791	bcolh1	900	600	85.2	high	-
+g5_28	hold1	panasonic/dcg95d	Panasonic/DC-G95D/P1000318.RW2	773fb77c1e71b03f44d351adfaa565c1aed5697aa9f103b2f0f19a2f0eb2c855	bcolh1	900	675	68.9	low	-
+h2_eos5ds	hold1	canon/eos5ds	Canon/EOS 5DS/2K4A9927.CR2	3fdb8b7ada3b4a69ed5756fa814bee9bd51c1c22b40e70252a46890e2855df07	bcolh1	900	600	71.5	mid	-
+hc_ilce6700_dsc000	hold1	sony/ilce6700	Sony/ILCE-6700/DSC00002.ARW	501666fd94cbc28176e9c03a40c1d8121319df6542bfcbef0ffcfebeb04a32bf	bcolh1	900	600	82.7	high	-
+hv_e450_787	hold1	olympus/e450	Olympus/E-450/20220605_0011.ORF	ce44576886d214d194896c32bdd05881f25a23053455decc3da18c46fee96fad	bcolh1	900	675	92.6	high	-
+hv_eos650d_71	hold1	canon/eos650d	Canon/EOS 650D/IMG_3517.CR2	8a0038f8bc0506bf2543dda0b05422e359b6e11e802e789e345ba2339b2f37e1	bcolh1	900	600	80.3	mid	-
+c003	hold2	canon/eosm6	Canon/EOS M6/Canon_EOS-M6-IMG_0302.CR2	b3a7a0037600b61d4c26ad03d5cac1801e35fb43a55699db5b77708c96f7338a	corp1	900	600	55.6	low	-
+c040	hold2	nikon/d850	Nikon/D850/Nikon-D850-14bit-uncompressed.NEF	ce1fb927aca4f0ac3a1fa5caded0d7859560988e500f71177287310fd1a3d845	corp1	900	600	70.2	mid	-
+c089	hold2	pentax/kp	Pentax/KP/IMGP0237.PEF	19169ca872551dea1bbc6240343fe28e5b731975ccab64b260dd224a8cd3d17a	corp1	900	598	95.8	high	-
+c130	hold2	nikon/z8	Nikon/Z 8/Nikon_Z8_raw_14_bit_lossless_compression.NEF	c13a8675294456b9c979e6c1e556951654f35377b2870af2874bfb556f21ce40	corp1	900	600	98.6	high	-
+c154	hold2	samsung/nx3000	Samsung/NX3000/_3184416.SRW	b517dbe12d6d25a9b89116663892d0461e11f3160633e707ddc49c94e5469385	corp1	900	600	81.4	mid	-
+c190	hold2	olympus/em1markii	Olympus/E-M1MarkII/Olympus_EM1mk2_Standard_20MP_ColorChecker.ORF	0b433019e5fa61548d7eb0eb7bb90894251542c056da72355202382696d0ceb8	corp1	900	675	64.6	low	-
+c226	hold2	nikon/z62	Nikon/Z 6_2/CZP_0303.NEF	85e9ed4bce4feb439e9e05c3845d557b76d10080c239358821a00759afd9314b	corp1	900	598	67.8	low	-
+c231	hold2	olympus/e500	Olympus/E-500/_1010010.ORF	fa5a4759b2de2b573f59629ad1baf64ad04a85fb8fe1fb3cbf68e08a42fff4f0	corp1	900	675	60.0	low	-
+c268	hold2	leica/leicadlux3	Leica/Leica D-LUX 3/RAW_LEICA_DLUX3.RAW	5d622b0480037c322fb593500b8ef28cc79ca4ad41cd810a7a2214b643a534e1	corp1	506	900	85.4	high	-
+c276	hold2	nikon/d5500	Nikon/D5500/DSC_5098.NEF	6e0681b54ef808913a31530e0e320751dbb910f53fbca1b4bd65329f8f129b01	corp1	900	600	79.5	mid	-
+c277	hold2	hasselblad/x2d100c	Hasselblad/X2D 100C/B0000079.3FR	dcc5a4abe3498e6f25e89bb491995fd12c3b669d9277c71b45b49210d3e56280	corp1	900	675	74.7	mid	-
+c286	hold2	nikon/d7200	Nikon/D7200/DSC_0979.NEF	8dc6c5c796238056309dbb9c158917e56bbd7033e260e5b0d3736ad71c88cc60	corp1	900	600	61.1	low	-
+c294	hold2	olympus/sh2	Olympus/SH-2/PC260009.ORF	6e6b9b7dd9ded7c4b364b83116c817ca2d6daac15f2e9ef7796159b08c3288a1	corp1	900	675	83.3	high	-
+c296	hold2	olympus/sp510uz	Olympus/SP510UZ/PA210583.ORF	f0737d78bb2e588963a3d5038fab493cdff1c9c48475704de96d797bbb81e62a	corp1	900	675	74.0	mid	-
+c340	hold2	olympus/penf	Olympus/PEN-F/PenFNormal.orf	156bf12075c4f69a3e475518f67db9d4010972d8123bdd27ae8c9177b443c374	corp1	900	675	94.7	high	-
+c372	hold2	pentax/k100d	Pentax/K100D/IMGP1754.PEF	86ec2383dbfda3eda38ca913b02874a70248efba6107aa304781c8d3779de8c9	corp1	900	601	84.3	high	-
+dz_03	hold2	canon/eos750d	Canon/EOS 750D/IMG_5474.CR2	38cdb173fe1ea083f4d475285d3080db49d7f3c7cdcb49bf1968fceeed66c85c	bcolh1	900	600	82.7	high	-
+dz_09	hold2	nikon/d2xs	Nikon/D2Xs/DSC_0035.NEF	2204bc2e2178bf594e17886ca92a50a94350403a110846ca6e83bdc5f3352706	bcolh1	900	598	73.3	mid	-
+dz_22	hold2	fujifilm/finepixs200exr	Fujifilm/FinePix S200EXR/DSCF4754.RAF	2d4549067f92b33a222d7ded9460adb5ff6ce739ed92af9890c168e37170d4ff	bcolh1	900	675	49.7	low	-
+dz_25	hold2	fujifilm/xa2	Fujifilm/X-A2/DSCF2073.RAF	58ad687b23138c3c49ebeb6c1f80daf13185349be364b947e2bf27e39a462d2f	bcolh1	900	600	75.8	mid	-
+dz_26	hold2	fujifilm/finepixs9600	Fujifilm/FinePix S9600/2007-11-10--16-32-45-original.raf	d4888ec28d89ce7f9cc6d1b852d2ea03da965bf5e8ce5874d1e3fa439f92dbc0	bcolh1	900	675	90.2	high	-
+dz_29	hold2	panasonic/dctz91	Panasonic/DC-TZ91/P1000244.RW2	07f25a4d71724a06059e89f3290c88b54f126977a49765aa94a5950533028680	bcolh1	900	675	66.8	low	-
+dz_30	hold2	panasonic/dctz200d	Panasonic/DC-TZ200D/TZ200D_3_2_1000232.RW2	3de7ff4470e0fee88f7368aaf64d51c4ebbcd42377f4d5584d9c4632a0e2c611	bcolh1	900	600	87.4	high	-
+dz_31	hold2	panasonic/dmcg7	Panasonic/DMC-G7/171122_193341.RW2	8d922388360488eb03cdb1e362a9047914250c26b48ba640b1d63177ba27e30c	bcolh1	900	900	90.2	high	-
+dz_43	hold2	samsung/nx2000	Samsung/NX2000/_3240014.SRW	79ec05b29fbe86f978eac0e82ad76e026b8480e99772044142464505c32f2cd0	bcolh1	900	600	70.9	mid	-
+ffv_k1	hold2	pentax/k1	Pentax/K-1/IMGP8550.PEF	068c902e7b38ac31c7c6eca5c55f69ca395ec6aa7170489281b692a893d0fee9	bcolh1	900	601	72.5	mid	-
+ffv_x1d	hold2	hasselblad/x1d	Hasselblad/X1D/B9999910.3FR	395acb2c706dc10270c58ec261e42a5e36f6ac8c39d2a767e86e83648aa318a3	bcolh1	900	674	78.3	mid	-
+g5_02	hold2	sony/ilce7rm3a	Sony/ILCE-7RM3A/_DSC0361.ARW	ed3fb6daeb2023252d231fe4c7fe80a566540feac06be2feda30d3898dc6afd7	bcolh1	900	506	81.8	mid	-
+g5_04	hold2	sony/zve10	Sony/ZV-E10/DSC00002.ARW	a8633fae9749ca8d2cf2212bda4c352553c24e7140660c1cd324b982e57ab42e	bcolh1	900	506	89.6	high	-
+g5_12	hold2	nikon/d3	Nikon/D3/JD1_8203.NEF	880c60c5f611adf6b70de3d099f8433492de3a3d96866d570122f17f0a651fc8	bcolh1	900	598	87.6	high	-
+g5_26	hold2	sony/ilce7rm5	Sony/ILCE-7RM5/7RM5-LossyCompressed.ARW	92d962578abe59f686ae57016e87d5f81e03f17404bd1959aa9628bd5a52ca91	bcolh1	900	600	88.8	high	-
+g5_31	hold2	panasonic/dmcgf7	Panasonic/DMC-GF7/P1040728.RW2	3c6b0a893910c32b4a3e0326cc162e6aebe1669fac28204222c35b791e184f74	bcolh1	900	506	89.5	high	-
+h2_chk1360	hold2	sony/dscrx100m6	Sony/DSC-RX100M6/sony_rx100m6_arw-compressed_1:1.arw	53c5abad853f17d2c46d9f96f8ff4e0af0ea095193fecf61222a8bf9d8beb00b	bcolh1	900	900	79.6	mid	-
+h2_daisy1067	hold2	panasonic/dmcg5	Panasonic/DMC-G5/P1020264.RW2	5cb711a5839335dabb392252161fd40149f7d7c29a91d247b6f9add003fad90b	bcolh1	900	675	75.2	mid	-
+h2_g9	hold2	panasonic/dcg9	Panasonic/DC-G9/P1000951.RW2	16282357ce0143ff7d36737f82074662db7aa0790ecd309196f406baf0f586a7	bcolh1	900	675	63.9	low	-
+hc_xe2s__dsf05	hold2	fujifilm/xe2s	Fujifilm/X-E2S/_DSF0540.RAF	330fc84b597e7be6d7477aad5715705efaa99d4663eb05aa47e1250d6f421549	bcolh1	900	600	96.3	high	-
+hv_v84	hold2	canon/eos760d	Canon/EOS 760D/2015-07-10_18-54-26.cr2	f98108c5efd57eef483009cdb490ada2071d1c1b58a82df3de997b4d86d849c2	bcolh1	900	600	74.1	mid	-
+c039	hold3	olympus/e510	Olympus/E-510/Olympus_E510-4.ORF	efab3d91a4f52ce65a428c15af5a54a170ef5961fb7765265c432faf19d6744c	corp1	900	675	76.3	mid	-
+c066	hold3	sony/dscrx100m7	Sony/DSC-RX100M7/DSC00601.ARW	815532f017b94e31990e8111791131647c95f6953aa28c571783c5e17eb36523	corp1	900	600	100.0	high	-
+c071	hold3	nikon/d3500	Nikon/D3500/DSC_0043.NEF	b53395f74674588a63f6b667325c5a2b400f26cba72ff402a65ddd02c5f841d5	corp1	900	600	50.6	low	-
+c086	hold3	panasonic/dcgh7	Panasonic/DC-GH7/P1002299.RW2	fe5d894cec5d9e82e40b55ecf9c68c047bab860cc8c4496086bb151f944679de	corp1	900	900	92.9	high	-
+c123	hold3	panasonic/dctz95d	Panasonic/DC-TZ95D/P1021321.RW2	c7cb71d84567b0a966eda0a76d941ad89940e64d8baddb3ad92a289a8626ec77	corp1	900	675	89.5	high	-
+c125	hold3	nikon/d780	Nikon/D780/DSC_0338.NEF	8b786e0ecfb4cca8d94af9b3a114e9e4cab429be251efb6bb06a11a98116d49b	corp1	900	598	67.9	low	-
+c147	hold3	nikon/nikonzfc	NIKON CORPORATION/NIKON Z fc/Nikon_Z_fc_12bit.NEF	a213f29e52f02c0155030d204bf885c7b85ae65a78057a751ccb3ade2d141798	corp1	900	600	76.0	mid	-
+c150	hold3	sony/nex3	Sony/NEX-3/RAW_SONY_NEX3.ARW	eeaaa6f8c246021c90c0ee29f6624e05ee6175601c85f4699e642f63a66df57d	corp1	900	599	33.9	low	-
+c151	hold3	pentax/k3markiii	Pentax/K-3 Mark III/IMGP9854.PEF	29714bc4cc754a81d2ab154a4ecf1eb5fa125d3901b10f3bd88d731c674f69c4	corp1	900	600	100.0	high	-
+c196	hold3	kodak/dcspro14nx	Kodak/DCS Pro 14nx/D7465857.DCR	0850ca7337169b609cef369f0de1e71952646d922b50cf1752b7ed6a2ef81ed5	corp1	900	600	79.3	mid	-
+c227	hold3	panasonic/dmczs100	Panasonic/DMC-ZS100/P1010051.RW2	e852c1a3d5c5fe903dd86522c22cf35aea3972777c353d1fe4a545f8c69e5e5e	corp1	900	900	81.0	mid	-
+c240	hold3	phaseone/iq150	Phase One/IQ150/CF006803.IIQ	6422a8d863276fcc756e2f529ac406337f00ad05a19ef83f7893fafc358ff8b5	corp1	900	675	84.8	high	-
+c321	hold3	pentax/k5ii	Pentax/K-5 II/IMGP2033.PEF	54fd06e1ae77210fd46d01adc17b31c276dec19ed32b5b04b2f6f43695cb85b7	corp1	900	596	62.5	low	-
+c331	hold3	olympus/stylus1	Olympus/Stylus1/OLYMPUS-STYLUS1.ORF	cc2ad0341b2dcebdda8e5365e3ff96086180f24cd1ffe3401e7903b54ad54091	corp1	900	675	60.8	low	-
+c350	hold3	olympus/em10markiii	Olympus/E-M10 Mark III/PA080192.ORF	11d90cbb564ad2c660c7a8d5d81d99c2c018aa27fdec45ed6c461fa5d24f942b	corp1	900	675	63.2	low	-
+dz_02	hold3	canon/canoneosr6markiii	Canon/Canon EOS R6 Mark III/IMG_4243.CR3	1f533686b2230817dac98266a6cc8ffd960413c109965768b7efc05cc1ca96eb	bcolh1	900	600	81.4	mid	-
+dz_07	hold3	nikon/coolpixa1000	Nikon/Coolpix A1000/DSCN0417.NRW	9b4edd03bbb17d66eacc2a72b30f044969e67666446f3f1ed25e88bb947d4f8a	bcolh1	900	675	77.3	mid	-
+dz_11	hold3	nikon/d100	Nikon/D100/DSC_2376.NEF	1889abfd1ed64048c90b0c3384e1e0be9bbb021692249427e90848d5d1e9c8f0	bcolh1	900	598	59.9	low	-
+dz_15	hold3	sony/ilce7cr	Sony/ILCE-7CR/DSC00801.ARW	07e3ab527c8c415cc1ccd7808fb71ca4e251c234cf0a9b6d8def7ad2feb77a8c	bcolh1	900	600	87.0	high	-
+dz_18	hold3	sony/ilce6400a	SONY/ILCE-6400A/KTB00899.ARW	a8a45e9b6c437eba6724fcda24c3efd084c05389711b955d84b2af67635e241b	bcolh1	600	900	91.7	high	-
+dz_20	hold3	sony/ilce7sm2	Sony/ILCE-7SM2/DSC01005.ARW	46044fb6a9c805f2b4915cd4970316b4d04b0566bcf5287afaad3ef648d7a3db	bcolh1	900	506	97.0	high	-
+dz_23	hold3	fujifilm/xt100	Fujifilm/X-T100/DSCF0627.RAF	0af086b9569b59317da42b8e136013245486073b6b8d409fc997a71788538c4d	bcolh1	900	600	78.6	mid	-
+dz_33	hold3	olympus/epl3	Olympus/E-PL3/RAW_OLYMPUS_EPL2.ORF	ce90f016fc6ddb14e407071c5a035b68039c5aec5a801e4152a88d2c2388f0d4	bcolh1	900	675	76.1	mid	-
+dz_37	hold3	omsystem/om1markii	OM System/OM-1 Mark II/80mp-12bit-tripod.orf	c7bd43b29ed89542058534b867fa894b8550d1960503cf4b4cb9f5912fd242b3	bcolh1	900	675	83.7	high	-
+ffv_80d	hold3	canon/eos80d	Canon/EOS 80D/IMG_0096.CR2	f9c5404b57248c21e9b269721aa0d721c3b1281c94ebdee3c50bf32db42613a8	bcolh1	900	600	73.3	mid	-
+ffv_a6000	hold3	sony/ilce6000	Sony/ILCE-6000/DSC01542.ARW	ce8b4957281a817d52a07a691e2468567b6c78223bd0b514ffc1c65b002b8d89	bcolh1	900	600	65.8	low	-
+ffv_gfx	hold3	fujifilm/gfx50s	Fujifilm/GFX 50S/20170525_0037TEST.RAF	a7124d13910e0241a6b035154bc1fcdb7be4439371d043b1e1950a0251feb51e	bcolh1	900	675	74.5	mid	-
+g5_01	hold3	sony/ilce7m3	Sony/ILCE-7M3/_DSC0010.ARW	3ae2ff75cfa7240d0b4458f662afd28665c5fd1e83d230ac73f5ad69d3df8592	bcolh1	900	600	83.4	high	-
+g5_27	hold3	sony/ilca99m2	Sony/ILCA-99M2/BR_00086.ARW	be898847ac6da485874d95469bf274df1f8f77f8b8542460464f0f393981b2d2	bcolh1	900	600	88.1	high	-
+h2_d800	hold3	nikon/d800	Nikon/D800/D800-14b-no-comp.NEF	fd34b869e799fa6b1a4940ddcd60cd74b1624b6244e923caf1dbdbe7866d9eac	bcolh1	900	601	95.9	high	-
+h2_zv1	hold3	sony/zv1	Sony/ZV-1/DSC00056.ARW	14c9d2912584a3ccc5cf10f554fbe495fc960c36758a14d7d858b36ac5ca88e2	bcolh1	900	600	81.8	mid	-
+hc_dslra850_raw_so	hold3	sony/dslra850	Sony/DSLR-A850/RAW_SONY_A850.ARW	b33cba6cd13158919fcb44efe47eb8dd29c333a74d9aa33fd67f25752394ec9f	bcolh1	900	600	79.4	mid	-
+hc_eos5dmar_08.can	hold3	canon/eos5dmarkii	Canon/EOS 5D Mark II/08.canon.raw.cr2	12b3ad6aed9fbcd19ba3bfffcd0769aa5a041d610205eee840bf4b2c420dffae	bcolh1	900	600	81.1	mid	-
+hc_z50_dsc_04	hold3	nikon/z50	Nikon/Z 50/DSC_0441.NEF	b25081cf9adcd51fec020b6d227ff094bc0327cbd26d76bad7e1dee3fb4c034a	bcolh1	900	600	93.3	high	-
+hv_a7r4_1468	hold3	sony/ilce7rm4a	Sony/ILCE-7RM4A/uncompressed_14_bit.ARW	f0f597b984e3c307715d4b40937f47f0657fa3abcd629826da67a7421a226935	bcolh1	900	600	87.7	high	-
