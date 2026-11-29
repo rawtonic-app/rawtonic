@@ -5188,7 +5188,7 @@
       },
       "modeTitle": "Modo: {{mode}} · haz clic para cambiarlo",
       "objectFrameChanged": "La foto se ha girado, o se ha cambiado su objetivo o transformación, desde que se hizo esta selección. Haz clic sin Mayús ni Alt para volver a seleccionar.",
-      "preparingFirstUse": "preparando el modelo de IA para este ordenador (solo la primera vez, hasta un minuto)…",
+      "preparingFirstUse": "preparando el modelo de IA para este ordenador (solo la primera vez)…",
       "refine": "Refinar",
       "refineAria": "Refinar rango de color",
       "subtractTitle": "Restar de la máscara de esta capa",

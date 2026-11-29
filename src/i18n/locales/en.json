@@ -4981,7 +4981,7 @@
       },
       "modeTitle": "Mode: {{mode}} · click to change",
       "objectFrameChanged": "The photo was turned, or its lens or transform changed, since this selection was made. Click without Shift or Alt to select again.",
-      "preparingFirstUse": "preparing the AI model for this computer (first use only, up to a minute)…",
+      "preparingFirstUse": "preparing the AI model for this computer (first use only)…",
       "refine": "Refine",
       "refineAria": "Color range refine",
       "subtractTitle": "Subtract from this layer's mask",
