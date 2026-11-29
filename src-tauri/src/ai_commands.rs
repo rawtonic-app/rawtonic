@@ -973,9 +973,13 @@ pub async fn precompute_ai_subject_mask(
     // download), and while the system is not short of memory (as
     // `precompute`).
     if background == Some(true) {
-        if let Some(reason) =
-            not_ahead_for_memory(asked == Some(true), crate::memory_pressure::level_now())
-        {
+        if let Some(reason) = not_ahead_for_memory(
+            asked == Some(true),
+            crate::memory_pressure::level_now(),
+        )
+        .or_else(|| {
+            not_ahead_for_energy(asked == Some(true), crate::ai_processing::low_power_mode())
+        }) {
             log::info!("AI object mask: not encoded ahead, {reason}");
             return Ok(());
         }
@@ -987,13 +991,6 @@ pub async fn precompute_ai_subject_mask(
         // with memory for the encoder and its run, unless the photographer
         // opened the masking tools (`asked`).
         if asked != Some(true) && !sam_encoding_cached(&state, &ai_state, &js_adjustments) {
-            if let Some(reason) = not_ahead_for_energy(
-                asked == Some(true),
-                crate::ai_processing::low_power_mode(),
-            ) {
-                log::info!("AI object mask: not encoded ahead, {reason}");
-                return Ok(());
-            }
             let job = crate::ai_ahead::AheadJob::ObjectEncoding;
             let loaded = lock_recover(&ai_state.models)
                 .as_ref()
@@ -2384,7 +2381,9 @@ async fn precompute(
     // Ahead of a click only with memory to spare: a run holds about 1.6 GB
     // on Core ML (and loads the model if it is not loaded); asked for by
     // opening the masking tools, as a click would (`not_ahead_for_memory`).
-    if let Some(reason) = not_ahead_for_memory(asked, crate::memory_pressure::level_now()) {
+    if let Some(reason) = not_ahead_for_memory(asked, crate::memory_pressure::level_now())
+        .or_else(|| not_ahead_for_energy(asked, crate::ai_processing::low_power_mode()))
+    {
         log::info!("AI {} mask: not computed ahead, {reason}", kind.name());
         return Ok(AheadMask::Dropped);
     }
@@ -2401,10 +2400,6 @@ async fn precompute(
             AutoMask::Subject => crate::ai_ahead::AheadJob::Subject,
             AutoMask::Sky => crate::ai_ahead::AheadJob::Sky,
         };
-        if let Some(reason) = not_ahead_for_energy(asked, crate::ai_processing::low_power_mode()) {
-            log::info!("AI {} mask: not computed ahead, {reason}", kind.name());
-            return Ok(AheadMask::Dropped);
-        }
         if kind == AutoMask::Subject {
             crate::ai_processing::settle_superseded_subject(&app_handle, &ai_state);
         }
@@ -3682,7 +3677,10 @@ mod tests {
     /// for a click. Outside it nothing changes (AIMF2).
     #[test]
     fn low_power_mode_keeps_only_asked_work_ahead() {
-        assert_eq!(not_ahead_for_energy(false, true), Some("Low Power Mode is on"));
+        assert_eq!(
+            not_ahead_for_energy(false, true),
+            Some("Low Power Mode is on")
+        );
         assert_eq!(not_ahead_for_energy(true, true), None);
         assert_eq!(not_ahead_for_energy(false, false), None);
         assert_eq!(not_ahead_for_energy(true, false), None);
