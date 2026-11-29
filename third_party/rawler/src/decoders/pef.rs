@@ -230,28 +230,7 @@ impl<'a> PefDecoder<'a> {
 
   /// Get lens description by analyzing TIFF tags and makernotes
   fn get_lens_description(&self) -> Result<Option<&'static LensDescription>> {
-    if let Some(Entry {
-      value: Value::Byte(settings), ..
-    }) = self.makernote.get_entry(PefMakernote::LensRec)
-      && settings.len() >= 2
-    {
-      // Rawtonic patch (RWH1; dnglab 915c5c7e): only a tag with both bytes.
-      let lens_id = (settings[0] as u32, settings[1] as u32);
-      debug!("LensRec tag: {:?}", lens_id);
-      if [0, 1, 2].contains(&lens_id.0) {
-        // 0 = M-42 or no lens
-        // 1 = K or M lens
-        // 2 = A Series lens
-        return Ok(None);
-      } else {
-        let resolver = LensResolver::new()
-          .with_camera(&self.camera)
-          .with_lens_id(lens_id)
-          .with_mounts(&["k-mount".into()]);
-        return Ok(resolver.resolve());
-      }
-    }
-    Ok(None)
+    Ok(pentax_lens_from_makernote(&self.camera, &self.makernote))
   }
 
   fn decode_compressed(&self, src: &[u8], width: usize, height: usize, dummy: bool) -> Result<PixU16> {
@@ -376,6 +355,33 @@ fn normalize_wb(raw_wb: [f32; 4]) -> [f32; 4] {
 }
 
 crate::tags::tiff_tag_enum!(PefMakernote);
+
+/// The lens a Pentax maker note's LensRec names. Rawtonic patch (LENSID1):
+/// shared with the DNG decoder, which reads the same maker note of the
+/// cameras that write DNG themselves.
+pub(crate) fn pentax_lens_from_makernote(camera: &Camera, makernote: &IFD) -> Option<&'static LensDescription> {
+  let Some(Entry {
+    value: Value::Byte(settings), ..
+  }) = makernote.get_entry(PefMakernote::LensRec)
+  else {
+    return None;
+  };
+  // Rawtonic patch (RWH1; dnglab 915c5c7e): only a tag with both bytes.
+  if settings.len() < 2 {
+    return None;
+  }
+  let lens_id = (settings[0] as u32, settings[1] as u32);
+  debug!("LensRec tag: {:?}", lens_id);
+  // 0 = M-42 or no lens, 1 = K or M lens, 2 = A Series lens
+  if [0, 1, 2].contains(&lens_id.0) {
+    return None;
+  }
+  LensResolver::new()
+    .with_camera(camera)
+    .with_lens_id(lens_id)
+    .with_mounts(&["k-mount".into()])
+    .resolve()
+}
 
 #[allow(non_camel_case_types)]
 #[derive(Debug, Copy, Clone, PartialEq, enumn::N)]

@@ -4250,6 +4250,7 @@
         "copying": "{{label}}：{{total}} 中 {{done}} をコピー済み",
         "createFolderFailed": "フォルダを作成できませんでした: {{error}}",
         "deleteFailed": "ファイルをゴミ箱に入れられませんでした: {{error}}",
+        "deleteSharedFile": "「{{name}}」と「{{other}}」は同じファイルの2つの名前（ハードリンク）です。Rawtonicはリンクされた2枚の写真の一方だけをゴミ箱に移動しません。「{{name}}」はそのままで、何も変更されていません。",
         "keptCopies_other": "{{count}} 個のコピーがもう一方のドライブに残っています。元のファイルは変更されていません：",
         "keptCopyIncomplete": "{{name}}（不完全な可能性があります）",
         "keptCopyTrashed": "{{name}} はそのドライブのゴミ箱にあります。ゴミ箱からドラッグして取り出すと元に戻せます。",

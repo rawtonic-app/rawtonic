@@ -234,14 +234,24 @@ fn rule(value: Value) -> Rule {
     serde_json::from_value(value).expect("benchmark rules are valid")
 }
 
-pub fn run(photos: u32, iterations: u32) -> Result<()> {
+pub fn run(photos: u32, iterations: u32, keep: Option<&std::path::Path>) -> Result<()> {
     anyhow::ensure!(
         (1_000..=500_000).contains(&photos),
         "Use 1000–500000 photos"
     );
     anyhow::ensure!((3..=1000).contains(&iterations), "Use 3–1000 iterations");
     let temp = tempfile::tempdir()?;
-    let directory = temp.path().join("Bench");
+    // A kept library goes into a folder this run creates (claimed with
+    // `create_dir`, which fails when it exists): never into one that holds
+    // anything.
+    let directory = match keep {
+        Some(folder) => {
+            std::fs::create_dir(folder)
+                .with_context(|| format!("{} must be a new folder", folder.display()))?;
+            folder.to_path_buf()
+        }
+        None => temp.path().join("Bench"),
+    };
     let lib = Library::create(&directory, "Search benchmark", Mode::Session)?;
     let capture = directory.join("Capture");
     let words = vocabulary();
@@ -252,10 +262,12 @@ pub fn run(photos: u32, iterations: u32) -> Result<()> {
     for i in 0..photos {
         let (name, facts, metadata) = photograph(i, &mut numbers, &words);
         let path = capture.join(&name);
-        if let Some(folder) = path.parent() {
-            std::fs::create_dir_all(folder)?;
-        }
-        std::fs::write(&path, i.to_le_bytes())?;
+        let folder = path.parent().context("A photograph's folder")?;
+        std::fs::create_dir_all(folder)?;
+        // Published without replacing anything (fails if the name exists).
+        let mut temp = tempfile::NamedTempFile::new_in(folder)?;
+        std::io::Write::write_all(&mut temp, &i.to_le_bytes())?;
+        rawtonic_fs::no_clobber::persist(temp, &path)?;
         let contents = Contents {
             metadata: Some(metadata),
             editor_state: Some(edit(&mut numbers)),
@@ -488,11 +500,14 @@ pub fn run(photos: u32, iterations: u32) -> Result<()> {
 
     // Roll back only after query measurements: schema 16 has no source
     // types, so rolling back earlier would erase the seeded provenance
-    // and time a source-type search that matches nothing.
+    // and time a source-type search that matches nothing. Not for a kept
+    // library: the rollback drops its source types and marks its capture
+    // facts unread (migrations 22 and 24), which the app would then read
+    // from the tiny files as photographs without EXIF.
     drop(lib);
-    // A library made before AI facts were indexed (schema 16), opened: its
-    // versions are indexed from their recipes, once.
-    let index_old = {
+    if keep.is_none() {
+        // A library made before AI facts were indexed (schema 16), opened:
+        // its versions are indexed from their recipes, once.
         let db =
             rusqlite::Connection::open(directory.join(rawtonic_catalog::layout::SESSION_DATABASE))?;
         db.execute_batch(
@@ -504,12 +519,12 @@ pub fn run(photos: u32, iterations: u32) -> Result<()> {
         drop(db);
         let now = Instant::now();
         drop(Library::open(&directory)?);
-        now.elapsed().as_secs_f64() * 1000.0
-    };
-    results.insert(
-        "index_ai_facts_of_schema_16_library".into(),
-        json!((index_old * 100.0).round() / 100.0),
-    );
+        let index_old = now.elapsed().as_secs_f64() * 1000.0;
+        results.insert(
+            "index_ai_facts_of_schema_16_library".into(),
+            json!((index_old * 100.0).round() / 100.0),
+        );
+    }
 
     crate::print(json!({
         "platform": std::env::consts::OS,
