@@ -28,10 +28,10 @@ const out = path.resolve(opt('out', path.join(os.tmpdir(), `rawtonic-ui-shots-${
 const only = opt('only', '')?.split(',').filter(Boolean);
 const langs = opt('lang', 'en,de').split(',');
 const sizes = opt('size', '1440x900,1013x607').split(',').map((s) => s.split('x').map(Number));
-// --jobs N, or "auto" (default): as many pages as there are free cores (cores minus the load of the
-// last minute), at least 1 and at most 4. A page of this app wants about one core while it boots;
-// more pages than free cores only make every one of them slower (UISH2: 4 jobs on a 12-thread host
-// at load 15-38 timed out 6-10 states).
+// --jobs N, or "auto" (default): a heuristic, not a measured optimum: as many pages as there are
+// free cores (cores minus the load of the last minute), at least 1 and at most 4. Observed (UISH2):
+// 4 pages on a 12-thread host at load 15-38 timed out 6-10 states; the waiting below, not the
+// count, is what keeps a slow page from failing.
 const jobsOpt = opt('jobs', 'auto');
 const jobs = jobsOpt === 'auto' ? Math.max(1, Math.min(4, Math.floor(os.cpus().length - os.loadavg()[0]))) : Number(jobsOpt);
 // --throttle N: the page's CPU runs N times slower (Chrome DevTools). Reproduces a loaded host for
@@ -107,11 +107,16 @@ async function waitReady(page, idle = 20000, hard = 240000) {
   let last = '';
   let lastChange = start;
   for (;;) {
-    const s = await page.evaluate(() => ({
-      ready: Boolean(window.__uiShots?.ready),
-      crashed: document.querySelector('.error-boundary')?.textContent ?? null,
-      sign: `${window.__uiShots?.calls?.length ?? -1}/${document.getElementsByTagName('*').length}`
-    }));
+    // Playwright puts no limit on evaluate(): a page whose renderer hangs would block the poll
+    // for ever, so the probe is raced against a timer; no answer counts as no progress.
+    const s = await Promise.race([
+      page.evaluate(() => ({
+        ready: Boolean(window.__uiShots?.ready),
+        crashed: document.querySelector('.error-boundary')?.textContent ?? null,
+        sign: `${window.__uiShots?.calls?.length ?? -1}/${document.getElementsByTagName('*').length}`
+      })),
+      new Promise((resolve) => setTimeout(() => resolve({ ready: false, crashed: null, sign: 'no answer' }), 5000))
+    ]);
     if (s.ready) return;
     if (s.crashed) throw new Error(`the app crashed in this state: ${s.crashed.slice(0, 160)}`);
     const sign = `${s.sign}/${requests}`;
