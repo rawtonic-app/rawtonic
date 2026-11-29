@@ -3137,6 +3137,27 @@ mod share_lookup_tests {
             super::thumbnail_hash_before_base_colour(&path, saved),
             Some(hasher.finalize().to_hex().to_string())
         );
+        // A Reset's tile as 0.1.0-alpha.22 cached it (neither the base colour
+        // nor the colour noise tag): the fallback, so the lookup finds it
+        // while the original is unavailable.
+        let mut hasher = blake3::Hasher::new();
+        hasher.update(path.as_bytes());
+        hasher.update(&modified.to_le_bytes());
+        hasher.update(reset);
+        hasher.update(b"\0embedded-raw-orientation-v1");
+        hasher.update(format!("\0raw-engine-{}", crate::preview_proxy::ENGINE_VERSION).as_bytes());
+        hasher.update(b"\0display-copy-keeps-beyond-srgb-v1\0");
+        hasher.update(
+            format!(
+                "\0never-edited-defaults-{}-21",
+                rawtonic_engine::source_facts::VERSION
+            )
+            .as_bytes(),
+        );
+        hasher.update(b"\0new-edit-responses-v1");
+        let alpha22 = hasher.finalize().to_hex().to_string();
+        assert_eq!(before, alpha22);
+        assert!(super::older_tile_keys(&path, reset).contains(&alpha22));
         let lens_set = br#"{"renderVersion":21,"exposure":1,"lensCorrectionMode":"auto"}"#;
         assert_eq!(
             super::thumbnail_hash_before_base_colour(&path, lens_set),

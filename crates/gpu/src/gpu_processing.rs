@@ -4585,6 +4585,14 @@ const COLOR_NR_V12_FEATURE: usize = 2147483648;
 const EXACT_FEATURES: usize = COLOR_NR_V12_FEATURE;
 const _: () = assert!(EXACT_FEATURES >> VARIANT_PAGE_BITS << VARIANT_PAGE_BITS == EXACT_FEATURES);
 
+/// Whether display variant `variant` renders a frame of `features`: it has
+/// all of them, and the bits of `EXACT_FEATURES` as they have them
+/// (`VariantTable::supersets`). Every decision to render with or wait for
+/// another variant asks this.
+fn variant_covers(variant: usize, features: usize) -> bool {
+    variant & features == features && variant & EXACT_FEATURES == features & EXACT_FEATURES
+}
+
 /// Slots per page of a [`VariantTable`]: features that differ only in the
 /// low bits (detail, noise reduction, tone, relight, sharpening responses)
 /// share a page. 2^15 pages, as at 2^24 variants with 2^9 slots: the page
@@ -11138,7 +11146,7 @@ impl GpuProcessor {
     /// window a frame waits for it rather than rush a planned superset
     /// beside it (`idle_compiles::StartWindow`).
     fn start_variant_covers(&self, features: usize) -> bool {
-        small_display_variant(features)
+        variant_covers(RAW_DEFAULT_PREVIEW_FEATURES, features)
             && self.preview_compilation[RAW_DEFAULT_PREVIEW_FEATURES]
                 .get()
                 .is_some()

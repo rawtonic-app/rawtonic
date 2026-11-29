@@ -20947,6 +20947,23 @@ fn colour_noise_v12_compiles_only_for_its_recipes() {
         0,
         "a new RAW edit compiles it at start"
     );
+    // A frame without it (an unedited JPEG) neither renders with nor waits
+    // for the RAW default variant (`start_variant_covers`) or a planned one
+    // with it (`IdleCompiles::covering`), and the reverse.
+    assert!(!variant_covers(RAW_DEFAULT_PREVIEW_FEATURES, 0));
+    assert!(!variant_covers(RAW_DEFAULT_PREVIEW_FEATURES, 1 | 16));
+    assert!(variant_covers(
+        RAW_DEFAULT_PREVIEW_FEATURES,
+        16 | COLOR_NR_V12_FEATURE
+    ));
+    assert!(!variant_covers(
+        ALL_PREVIEW_FEATURES & !EXACT_FEATURES,
+        16 | COLOR_NR_V12_FEATURE
+    ));
+    assert!(variant_covers(
+        ALL_PREVIEW_FEATURES & !EXACT_FEATURES,
+        1 | 16
+    ));
 }
 
 /// A saturated blue beyond sRGB (linear sRGB −0.03, −0.005, 0.30: its

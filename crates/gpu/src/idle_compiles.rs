@@ -593,7 +593,7 @@ impl IdleCompiles {
     pub(super) fn covering(&self, features: usize) -> Option<usize> {
         let mut queue = self.lock();
         let covers = |job: Option<IdleJob>| match job {
-            Some(IdleJob::Display(job)) if job & features == features => Some(job),
+            Some(IdleJob::Display(job)) if variant_covers(job, features) => Some(job),
             _ => None,
         };
         let now = now_ms().max(1);
