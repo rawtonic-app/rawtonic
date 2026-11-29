@@ -374,7 +374,11 @@ export default function StudioMetadataFilter() {
         const total = values.reduce((n, v) => n + v.count, 0);
         // A chosen value no photograph has any more stays listed (at 0),
         // so it can be taken back.
-        const gone = chosen.filter((c) => !isException(c) && !values.some((v) => v.value === c));
+        // (A taken-back capture date too: it can be chosen again.)
+        const gone =
+          field === 'captureDate'
+            ? chosen.map(dateOf).filter((c) => !values.some((v) => v.value === c))
+            : chosen.filter((c) => !values.some((v) => v.value === c));
         const dates =
           field === 'captureDate' ? dateRows([...values, ...gone.map((value) => ({ value, count: 0 }))]) : null;
         const kept = dates ? [] : withKept(field, values, gone);
@@ -510,8 +514,11 @@ export function StudioMetadataChips({ onOpen }: { onOpen?: () => void }) {
   if (!directory) return null;
   const fields = FACET_FIELDS.filter((field) => !(open && columns.includes(field)) && selection?.[field]?.length);
   if (fields.length === 0) return null;
-  const take = (field: FacetField, values: string[]) =>
-    setFilter({ metadata: { ...selection, [field]: (selection?.[field] ?? []).filter((v) => !values.includes(v)) } });
+  const take = (field: FacetField, values: string[]) => {
+    const left = (selection?.[field] ?? []).filter((v) => !values.includes(v));
+    // A taken-back date whose year or month goes says nothing any more.
+    setFilter({ metadata: { ...selection, [field]: field === 'captureDate' ? normalizeDates(left) : left } });
+  };
   const chip = (key: string, label: string, remove: () => void) => (
     <span key={key} className="studio-metadata-chip">
       <button onClick={onOpen} title={t('studio.library.metadataFilter.toggle')}>
@@ -546,7 +553,9 @@ export function StudioMetadataChips({ onOpen }: { onOpen?: () => void }) {
           const shown =
             field === 'keyword' && value !== '' ? displayKeyword(value) : facetLabel(field, value, t, i18n.language);
           const label = `${name}: ${
-            isException(entry) ? t('studio.library.metadataFilter.excluded', { value: shown }) : shown
+            field === 'captureDate' && isException(entry)
+              ? t('studio.library.metadataFilter.excluded', { value: shown })
+              : shown
           }`;
           return chip(`${field}\u0000${entry}`, label, () => take(field, [entry]));
         });

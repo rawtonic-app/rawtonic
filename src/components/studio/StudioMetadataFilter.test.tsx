@@ -529,3 +529,23 @@ it('shows a long choice as one chip and runs of days as ranges', () => {
   render(<StudioMetadataChips />);
   expect(screen.getByText('Capture date: not Nov 7, 2024')).toBeTruthy();
 });
+
+it('takes a month back with its taken-back days, keeps a taken-back day listed and reads "!" as a keyword elsewhere', async () => {
+  useMetadataBrowserStore.setState({ open: false });
+  useLibraryStore.getState().setFilterCriteria({
+    metadata: { captureDate: ['2024-11', '!2024-11-07'], keyword: ['!Review'] }
+  });
+  render(<StudioMetadataChips />);
+  expect(screen.getByText('Keyword: !Review')).toBeTruthy();
+  fireEvent.click(screen.getByLabelText('Take back Capture date: November 2024'));
+  expect(useLibraryStore.getState().filterCriteria.metadata?.captureDate).toEqual([]);
+  cleanup();
+  // A taken-back day no photograph of the other filters has: listed at 0.
+  mockInvoke.mockResolvedValue({ captureDate: [{ value: '2024-11-08', count: 2 }] });
+  useMetadataBrowserStore.setState({ open: true, columns: ['captureDate'] });
+  useLibraryStore.getState().setFilterCriteria({ metadata: { captureDate: ['2024-11', '!2024-11-07'] } });
+  render(<StudioMetadataFilter />);
+  await counted();
+  const day = within(screen.getByRole('group', { name: 'Capture date' })).getByLabelText('Nov 7, 2024 0');
+  expect(day.getAttribute('aria-pressed')).toBe('false');
+});
