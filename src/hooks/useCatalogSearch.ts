@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import { listen } from '@tauri-apps/api/event';
 import i18n from 'i18next';
 import { notify } from '../activity/notify';
@@ -6,9 +6,12 @@ import { searchTextFilter, useLibraryStore } from '../store/useLibraryStore';
 import { catalogChanged, onCatalogChange } from '../utils/catalogWrites';
 import { useSettingsStore } from '../store/useSettingsStore';
 import { folderViewMode } from '../utils/subfolderView';
+import { noteFilterCount, noteFilterStep } from '../utils/filterClickTrace';
+import { useMetadataBrowserStore } from '../store/useMetadataBrowserStore';
 import { photographPath, scopeRule, searchLibrary, searchRule, type Rule } from '../utils/librarySearch';
 
-/** How long typing pauses before the catalog is asked. */
+/** How long typing pauses before the catalog is asked (a click on a
+ * value, a rating or a flag asks at once). */
 export const SEARCH_DELAY_MS = 80;
 /** The background pass recorded capture facts (`library_search::FACTS_RECORDED`). */
 export const FACTS_RECORDED = 'library-facts-recorded';
@@ -47,7 +50,10 @@ export function useCatalogSearch() {
     const stops: (() => void)[] = [];
     let gone = false;
     for (const event of [FACTS_RECORDED, AI_FACTS_CHANGED, EYES_CHANGED, CULLING_CHANGED])
-      listen(event, () => catalogChanged())
+      listen(event, () => {
+        noteFilterCount(`tauri:${event}`);
+        catalogChanged();
+      })
         .then((unlisten) => (gone ? unlisten() : stops.push(unlisten)))
         .catch(() => {});
     return () => {
@@ -56,22 +62,37 @@ export function useCatalogSearch() {
     };
   }, [directory]);
 
+  // Which photographs of the shown folder or album the catalog holds: the
+  // same until the listing or the catalog changes, so a click on a value
+  // does not ask for (and send) them again (50,000 paths in a large
+  // library, task METW1).
+  const known = useRef<{ key: string; list: unknown; answer: Promise<Set<string>> } | null>(null);
+  useEffect(() => onCatalogChange(() => (known.current = null)), []);
+  // Typing pauses before the catalog is asked; a click asks at once.
+  const typed = useRef({ directory, text });
+  // Asked already when the metadata browser shows, so its first click
+  // waits only for its own search.
+  const browserOpen = useMetadataBrowserStore((s) => s.open);
+  const folder = useLibraryStore((s) => s.currentFolderPath);
+  const album = useLibraryStore((s) => s.activeAlbumId);
+  // Once the shown folder's list has loaded (asked while it loads, it would
+  // be asked again for the loaded list).
+  const loading = useLibraryStore((s) => s.isViewLoading);
+  useEffect(() => {
+    if (directory && browserOpen && !loading) heldIn(directory, imageList, known).catch(() => undefined);
+  }, [directory, browserOpen, loading, imageList, folder, album]);
+
   useEffect(() => {
     const rule = directory ? searchRule(text, selection, eyes, suggestion) : null;
     const { setLibrary } = useLibraryStore.getState();
+    const typing = typed.current.directory === directory && typed.current.text !== text;
+    noteFilterCount('search_effect_runs');
+    typed.current = { directory, text };
     if (!directory || !rule) {
       setLibrary({ catalogMatches: null, catalogKnown: null });
       return;
     }
-    // Which shown photographs the catalog knows (a listing also shows files
-    // it does not hold, e.g. a session's Output; those are matched here).
-    const { currentFolderPath, activeAlbumId, subfolderDefaultRoot } = useLibraryStore.getState();
-    const viewMode = currentFolderPath
-      ? folderViewMode(currentFolderPath, useSettingsStore.getState().appSettings, subfolderDefaultRoot)
-      : undefined;
-    const scope = scopeRule(currentFolderPath, activeAlbumId, viewMode);
-    // A folder the grid lists (not an album view): answers come in its form.
-    const listed = activeAlbumId ? null : currentFolderPath;
+    const { listed } = listing();
     const search = (asked: Rule) => searchLibrary(directory, asked, listed);
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -81,18 +102,22 @@ export function useCatalogSearch() {
     const ask = (delay: number) => {
       clearTimeout(timer);
       timer = setTimeout(() => {
+        noteFilterCount('searches');
         const mine = ++generation;
         const current = () =>
           !cancelled && mine === generation && useLibraryStore.getState().sessionDirectory === directory;
         // Photographs and the virtual copies the rule matches (a copy as
-        // `<photograph>?vc=<copy>`, found by its own metadata), and those
-        // the catalog holds at all (a copy's photograph with it).
-        const matched = (asked: Promise<string[]>) => asked.then((list) => new Set(list));
-        const held = (asked: Promise<string[]>) =>
-          asked.then((list) => new Set(list.flatMap((path) => [path, photographPath(path)])));
-        Promise.all([matched(search(rule)), held(search(scope ?? { combine: 'all', rules: [] }))])
+        // `<photograph>?vc=<copy>`, found by its own metadata).
+        const asked = performance.now();
+        noteFilterStep('search_asked');
+        const matched = search(rule).then((list) => {
+          noteFilterStep('search_matches', { search_matches: list.length });
+          return new Set(list);
+        });
+        Promise.all([matched, heldIn(directory, imageList, known)])
           .then(([matches, known]) => {
             if (!current()) return;
+            noteFilterStep('search_published', { search_ipc_ms: Math.round(performance.now() - asked) });
             setLibrary({ catalogMatches: matches, catalogKnown: known });
           })
           .catch((e) => {
@@ -103,12 +128,54 @@ export function useCatalogSearch() {
           });
       }, delay);
     };
-    ask(SEARCH_DELAY_MS);
-    const stop = onCatalogChange(() => ask(SEARCH_DELAY_MS));
+    ask(typing ? SEARCH_DELAY_MS : 0);
+    // After a catalog change (its kept answer dropped by the listener
+    // above, registered first).
+    const stop = onCatalogChange((event?: Event) => {
+      noteFilterCount(`catalog_change:${event?.type ?? ''}`);
+      ask(SEARCH_DELAY_MS);
+    });
     return () => {
       cancelled = true;
       clearTimeout(timer);
       stop();
     };
   }, [directory, text, selection, eyes, suggestion, imageList]);
+}
+
+/** The shown folder's or album's rule (photographs a listing shows that
+ * the catalog does not hold, e.g. a session's Output, are matched by the
+ * grid) and the folder the grid lists (answers come in its form; none for
+ * an album). */
+function listing() {
+  const { currentFolderPath, activeAlbumId, subfolderDefaultRoot } = useLibraryStore.getState();
+  const viewMode = currentFolderPath
+    ? folderViewMode(currentFolderPath, useSettingsStore.getState().appSettings, subfolderDefaultRoot)
+    : undefined;
+  return {
+    scope: scopeRule(currentFolderPath, activeAlbumId, viewMode),
+    listed: activeAlbumId ? null : currentFolderPath
+  };
+}
+
+type KnownCache = { current: { key: string; list: unknown; answer: Promise<Set<string>> } | null };
+
+/** The photographs of the shown folder or album the catalog holds (a
+ * copy's photograph with it): asked once per listing, list and catalog
+ * state, kept in `cache`; a failed question is asked again next time. */
+function heldIn(directory: string, imageList: unknown, cache: KnownCache): Promise<Set<string>> {
+  const { scope, listed } = listing();
+  const key = JSON.stringify([directory, scope, listed]);
+  const kept = cache.current;
+  if (kept && kept.key === key && kept.list === imageList) return kept.answer;
+  const answer = searchLibrary(directory, scope ?? { combine: 'all', rules: [] }, listed).then((list) => {
+    noteFilterStep('search_known', { search_known: list.length });
+    return new Set(list.flatMap((path) => [path, photographPath(path)]));
+  });
+  const mine = { key, list: imageList, answer };
+  cache.current = mine;
+  answer.catch(() => {
+    if (cache.current === mine) cache.current = null;
+  });
+  return answer;
 }

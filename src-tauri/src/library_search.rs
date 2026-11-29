@@ -29,6 +29,8 @@ pub async fn session_search(
     listed: Option<String>,
 ) -> Result<Vec<PathBuf>, String> {
     with_library(directory, false, move |lib| {
+        #[cfg(feature = "performance-profiling")]
+        let _stage = crate::performance::PerformanceStage::new("session_search");
         start_facts_pass_if_needed(lib);
         crate::duplicates::start_pass_if_needed(lib, &rule);
         let paths = lib
@@ -184,6 +186,8 @@ pub async fn session_facets(
     listed: Option<String>,
 ) -> Result<BTreeMap<Field, Vec<FacetValue>>, String> {
     with_library(directory, false, move |lib| {
+        #[cfg(feature = "performance-profiling")]
+        let _stage = crate::performance::PerformanceStage::new("session_facets");
         start_facts_pass_if_needed(lib);
         // Lists asked with the same rule (all of them while nothing is
         // chosen) are counted in one scan.

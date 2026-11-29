@@ -1,7 +1,13 @@
 // @vitest-environment jsdom
 import { beforeEach, expect, it, vi } from 'vitest';
 import { invoke } from '@tauri-apps/api/core';
-import { flushSettingsSaves, relaunchAfterSettingsSaves, saveSettings, SETTINGS_WRITE_NAME } from './useSettingsStore';
+import {
+  deferSettingsSave,
+  flushSettingsSaves,
+  relaunchAfterSettingsSaves,
+  saveSettings,
+  SETTINGS_WRITE_NAME
+} from './useSettingsStore';
 import { libraryChanges, PRESETS_UNREAD_NAME, setPresetsUnread, UNREPORTED_WRITE_NAME } from './libraryFiles';
 import { AppSettings, Invokes } from '../components/ui/AppProperties';
 
@@ -194,6 +200,28 @@ it('quitting waits for a hung settings save only so long, then reports it', asyn
     const flushing = flushSettingsSaves(5_000);
     await vi.advanceTimersByTimeAsync(5_000);
     expect(await flushing).toEqual([SETTINGS_WRITE_NAME]);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it('sends a held-back settings change after the pause, the newest only, and at once when quitting (METW1)', async () => {
+  vi.useFakeTimers();
+  try {
+    vi.mocked(invoke).mockReset().mockResolvedValue(undefined);
+    const sent: string[] = [];
+    deferSettingsSave(() => sent.push('first'), 600);
+    deferSettingsSave(() => sent.push('second'), 600);
+    await vi.advanceTimersByTimeAsync(599);
+    expect(sent).toEqual([]);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(sent).toEqual(['second']);
+    // Quitting within the pause sends it at once, and only once.
+    deferSettingsSave(() => sent.push('third'), 600);
+    void flushSettingsSaves();
+    expect(sent).toEqual(['second', 'third']);
+    await vi.advanceTimersByTimeAsync(600);
+    expect(sent).toEqual(['second', 'third']);
   } finally {
     vi.useRealTimers();
   }
