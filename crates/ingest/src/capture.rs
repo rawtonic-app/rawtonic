@@ -2214,9 +2214,11 @@ pub(crate) mod tests {
     /// A lens name the file states beats the maker-note candidates.
     #[test]
     fn a_stated_lens_name_beats_candidates() {
-        let mut metadata = rawler::decoders::RawMetadata::default();
-        metadata.lens_candidates = vec![candidate("Sigma", "30mm f/1.4 EX DC HSM")];
-        metadata.stated_lens_name = Some(" EF-S35mm f/1.8 ".into());
+        let mut metadata = rawler::decoders::RawMetadata {
+            lens_candidates: vec![candidate("Sigma", "30mm f/1.4 EX DC HSM")],
+            stated_lens_name: Some(" EF-S35mm f/1.8 ".into()),
+            ..Default::default()
+        };
         let mut capture = Capture::default();
         apply_candidate_lens(&mut capture, &metadata);
         assert_eq!(capture.lens.as_deref(), Some("EF-S35mm f/1.8"));
