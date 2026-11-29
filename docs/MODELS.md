@@ -353,6 +353,32 @@ first change did not mark the mask.
 
 Verification: ignored tests `inpainting_fills_only_the_hole` (`RAWTONIC_INPAINT_MODEL`) and `sky_mask_marks_the_sky` (`RAWTONIC_SKY_MODEL`, `RAWTONIC_SKY_PHOTO`) in `src-tauri/src/ai_processing.rs`, with `ORT_DYLIB_PATH`; the low-peak Subject graph against the usual one on the CPU: `print_subject_low_peak_agreement` (`AI_FILES`, `AI_MODELS`, `RAWTONIC_AI_PROVIDER=cpu`); Subject on Core ML against ONNX: `print_subject_core_ml_agreement` (`AI_FILES`, `AI_MODELS`, `SUBJECT_COREML`, optional `SUBJECT_UNITS`), and `convert_birefnet_coreml.py OUT --check IMAGES` against PyTorch; two Core ML programs' app masks for reference comparisons: `print_subject_precision_masks` (`AI_FILES`, `AI_OUT`, `SUBJECT_COREML_A`, `SUBJECT_COREML_B`).
 
+### Computing ahead on intent: memory level and Low Power Mode (2026-11-29, AIMF2)
+
+Opening the masking tools (the Layers & masks tab, unfolding Layers &
+masks in Adjust, the "+" menu, a component's menu) is the intent that loads
+the models and runs them once on the open photo: Subject, then Sky, then
+SAM 2.1's encoding (Background uses Subject's mask; People, depth and
+Landscape are not computed ahead). That run is the warm-up and its mask is
+used; a run on a constant input does not shorten the photo's first run in
+the app (2026-10-11). Pointing at or focusing the layer panel's selection
+buttons or the "+" makes the same masks as speculative work. Rules in
+`ai_commands.rs` (`not_ahead_for_memory`, `not_ahead_for_energy`):
+
+- **Memory.** At macOS's warning level (Windows and Linux: available memory
+  below `low_threshold`) only work the photographer asked for (opening the
+  tools) starts, reserving its peak as a click does; at the critical level
+  nothing starts ahead. A busy Mac sits at the warning level with GBs
+  available: there opening the Layers tab computed nothing ahead, and the
+  Subject click 3 s later took 6.6 s instead of 0.3 s.
+- **Low Power Mode** (macOS): only what was asked for is computed ahead;
+  pointing at the tools, stepping on after masking, the models loaded on
+  entering Develop and the kernels' warm-up wait for a click.
+- Unchanged: nothing is loaded for someone who shows no intent (the launch
+  warm-up loads only on a Mac whose kernels are not built yet and releases
+  them), and the models are dropped by the idle rule (5 minutes), the
+  Library and memory pressure.
+
 ### When the masking models stay in memory (2026-10-10, third pass)
 
 Loading Subject and Sky 3 s after every launch (above) held about 1.3 GB

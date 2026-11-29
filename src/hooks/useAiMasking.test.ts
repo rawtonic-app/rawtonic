@@ -1574,6 +1574,53 @@ describe('masking models loaded with Develop and dropped again', () => {
     return renderHook(({ develop }) => useAiModelLifecycle(develop), { initialProps: { develop: true } });
   };
 
+  it('asks for no model or mask in a whole Develop visit of someone who never masked (AIMF2)', async () => {
+    vi.useFakeTimers();
+    invoke.mockResolvedValue(null);
+    useUIStore.setState({ activePanel: Panel.Adjustments });
+    decodedPhoto('/s/a.NEF');
+    const workspace = develop();
+    // Launch, a photo open, the next ones, well past every delay.
+    await act(async () => vi.advanceTimersByTimeAsync(AI_WARM_UP_AT_LAUNCH_MS + AI_WARM_UP_DELAY_MS));
+    act(() => decodedPhoto('/s/b.NEF'));
+    await act(async () => vi.advanceTimersByTimeAsync(AI_MASKS_AHEAD_DELAY_MS * 4 + AI_WARM_UP_DELAY_MS));
+    act(() => decodedPhoto('/s/c.NEF'));
+    await act(async () => vi.advanceTimersByTimeAsync(AI_MASKS_AHEAD_DELAY_MS * 4 + AI_WARM_UP_DELAY_MS));
+    // Only the kernels' check (the backend loads nothing once they are
+    // built, and drops what it built them with); no model loaded for a
+    // photo, no mask computed, no masking use reported or remembered.
+    const asked = new Set(invoke.mock.calls.map(([command]) => command));
+    expect([...asked].filter((command) => command !== 'warm_up_ai_mask_models')).toEqual([]);
+    expect(localStorage.getItem('rawtonic.masks.used')).toBeNull();
+    // The Library: nothing to unload but the call itself; nothing loaded again.
+    workspace.rerender({ develop: false });
+    expect(calls('preload_ai_mask_models')).toHaveLength(0);
+  });
+
+  it('starts the photo\'s Subject, then Sky and the object encoding, on intent alone (AIMF2)', async () => {
+    invoke.mockResolvedValue(null);
+    useUIStore.setState({ activePanel: Panel.Adjustments });
+    decodedPhoto('/s/a.NEF');
+    develop();
+    await wait(20);
+    expect(calls('precompute_ai_foreground_mask')).toHaveLength(0);
+    // Pointing at the selections (hover, focus): made ahead.
+    pointAtMaskingTools();
+    await waitFor(() => expect(calls('precompute_ai_subject_mask')).toHaveLength(1));
+    expect(pathsOf('precompute_ai_foreground_mask')).toEqual(['/s/a.NEF']);
+    expect(pathsOf('precompute_ai_sky_mask')).toEqual(['/s/a.NEF']);
+    expect((calls('precompute_ai_foreground_mask')[0][1] as { asked: boolean }).asked).toBe(false);
+    // Opening the tools (the Layers tab, the "+" menu, a component's
+    // menu) on the next photo: asked for, started at once.
+    act(() => decodedPhoto('/s/b.NEF'));
+    openMaskingTools();
+    await waitFor(() => expect(calls('precompute_ai_subject_mask')).toHaveLength(2));
+    expect((calls('precompute_ai_foreground_mask')[1][1] as { asked: boolean; path: string })).toMatchObject({
+      asked: true,
+      path: '/s/b.NEF'
+    });
+  });
+
   it("builds the models' GPU kernels once in the background for someone who never masked", async () => {
     vi.useFakeTimers();
     invoke.mockResolvedValue(null);

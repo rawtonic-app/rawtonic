@@ -1,7 +1,9 @@
 import '../../i18n';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
-import StudioLayers, { layerListEdgeStep } from './StudioLayers';
+import StudioLayers, { NewLayerButton, layerListEdgeStep } from './StudioLayers';
+import { invoke } from '@tauri-apps/api/core';
+import { resetAiMaskSession } from '../../hooks/useAiMasking';
 import { useEditorStore } from '../../store/useEditorStore';
 import { useProcessStore } from '../../store/useProcessStore';
 import { useUIStore } from '../../store/useUIStore';
@@ -312,5 +314,42 @@ describe('layerListEdgeStep', () => {
     expect(layerListEdgeStep(list, 110)).toBeLessThan(0);
     expect(layerListEdgeStep(list, 200)).toBe(0);
     expect(layerListEdgeStep(list, 295)).toBeGreaterThan(0);
+  });
+});
+
+describe('reaching for the selections starts the open photo\'s masks ahead (AIMF2)', () => {
+  afterEach(() => resetAiMaskSession());
+  /** The `asked` flag of each Subject run asked for ahead, by photo. */
+  const subjectAhead = () =>
+    vi
+      .mocked(invoke)
+      .mock.calls.filter(([command]) => command === 'precompute_ai_foreground_mask')
+      .map(([, args]) => args as { path: string; asked: boolean })
+      .map(({ path, asked }) => ({ path, asked }));
+  const selections = () => screen.getByRole('button', { name: 'New subject layer' }).parentElement as HTMLElement;
+
+  it('pointing at or focusing the quick bar\'s selections makes them ahead; nothing before', () => {
+    render(<StudioLayers />);
+    expect(subjectAhead()).toEqual([]);
+    // The draw group asks for nothing.
+    fireEvent.pointerEnter(screen.getByRole('button', { name: 'New brush layer' }).parentElement as HTMLElement);
+    expect(subjectAhead()).toEqual([]);
+    fireEvent.pointerEnter(selections());
+    expect(subjectAhead()).toEqual([{ path: '/a.cr3', asked: false }]);
+    resetAiMaskSession();
+    vi.mocked(invoke).mockClear();
+    fireEvent.focus(screen.getByRole('button', { name: 'New subject layer' }));
+    expect(subjectAhead()).toEqual([{ path: '/a.cr3', asked: false }]);
+  });
+
+  it('the "+" menu makes them ahead when pointed at and asks for them when opened', () => {
+    render(<NewLayerButton />);
+    fireEvent.pointerEnter(screen.getByRole('button', { name: 'New layer' }));
+    expect(subjectAhead()).toEqual([{ path: '/a.cr3', asked: false }]);
+    resetAiMaskSession();
+    vi.mocked(invoke).mockClear();
+    fireEvent.click(screen.getByRole('button', { name: 'New layer' }));
+    expect(subjectAhead()).toEqual([{ path: '/a.cr3', asked: true }]);
+    expect(showContextMenu).toHaveBeenCalledTimes(1);
   });
 });
