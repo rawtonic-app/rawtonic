@@ -4734,6 +4734,7 @@
         "copying": "{{label}}: skopiowano {{done}} z {{total}}",
         "createFolderFailed": "Nie udało się utworzyć folderu: {{error}}",
         "deleteFailed": "Nie udało się przenieść plików do kosza: {{error}}",
+        "deleteSharedFile": "„{{name}}” i „{{other}}” to dwie nazwy jednego pliku (twarde dowiązanie). Rawtonic nie przenosi do kosza tylko jednego z dwóch powiązanych zdjęć: „{{name}}” zostaje na miejscu i nic nie zostało zmienione.",
         "keptCopies_one": "{{count}} kopia zostaje na drugim dysku; jej oryginał nie został zmieniony:",
         "keptCopies_few": "{{count}} kopie zostają na drugim dysku; ich oryginały nie zostały zmienione:",
         "keptCopies_many": "{{count}} kopii zostaje na drugim dysku; ich oryginały nie zostały zmienione:",

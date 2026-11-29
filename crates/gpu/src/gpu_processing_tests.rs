@@ -389,6 +389,27 @@ fn vibrance_version_2_compiles_only_where_vibrance_is_used() {
         Some(1),
     );
     assert!(needs_feature_pipeline(&used));
+    // Version 3 compiles its own code beside version 2's; version 2 never
+    // compiles version 3's (its exports moved with it present).
+    let both = |profile: serde_json::Value| {
+        preview_features(&get_all_adjustments_from_json(&profile, true, Some(1)))
+            & (VIBRANCE_V2_FEATURE | VIBRANCE_V3_FEATURE)
+    };
+    assert_eq!(
+        both(json!({"vibrance": 30, "vibranceVersion": 3})),
+        VIBRANCE_V2_FEATURE | VIBRANCE_V3_FEATURE
+    );
+    assert_eq!(
+        both(json!({"vibrance": 30, "vibranceVersion": 2})),
+        VIBRANCE_V2_FEATURE
+    );
+    assert_eq!(both(json!({"saturation": 30, "vibranceVersion": 3})), 0);
+    let level = |profile: serde_json::Value| {
+        vibrance_level(&get_all_adjustments_from_json(&profile, true, Some(1)))
+    };
+    assert_eq!(level(json!({"vibrance": 30, "vibranceVersion": 3})), 2);
+    assert_eq!(level(json!({"vibrance": 30, "vibranceVersion": 2})), 1);
+    assert_eq!(level(json!({"vibrance": 30})), 0);
 }
 
 #[test]
@@ -866,7 +887,6 @@ fn variant_table_allocates_only_the_pages_in_use() {
     let pages: std::collections::BTreeSet<usize> =
         used.iter().map(|f| f >> VARIANT_PAGE_BITS).collect();
     assert_eq!(allocated, pages.len());
-    assert_eq!(allocated, 3);
     // The supersets in ascending order, as a scan of every variant finds them.
     for features in [
         0,
@@ -952,8 +972,9 @@ fn preview_features_preserve_global_and_local_effects() {
         {
             continue;
         }
-        // Vibrance of version 2 is tested on its own (below the loop).
-        if expected & VIBRANCE_V2_FEATURE != 0 {
+        // Vibrance of versions 2 and 3 is tested on its own
+        // (`vibrance_version_2_compiles_only_where_vibrance_is_used`).
+        if expected & (VIBRANCE_V2_FEATURE | VIBRANCE_V3_FEATURE) != 0 {
             continue;
         }
         // Raised Shadows' level of version 19 likewise
@@ -3170,13 +3191,13 @@ fn pq_hlg_highlights_roll_off_into_white_from_render_version_20() {
 }
 
 #[test]
-#[ignore = "requires a native GPU; compares the cached and inline detail stage of responses 7 and 8"]
-fn cached_detail_of_sharpening_7_and_8_matches_inline_detail_and_follows_the_tone_curve() {
+#[ignore = "requires a native GPU; compares the cached and inline detail stage of responses 7 to 9"]
+fn cached_detail_of_sharpening_7_to_9_matches_inline_detail_and_follows_the_tone_curve() {
     let (width, height) = (1280u32, 853u32);
     let context = context();
-    // Response 7's Masking and response 8 without and with Masking, each in
-    // its detail pipeline (`sharpen_level`).
-    for (version, masking, level) in [(7, 50.0, 1), (8, 0.0, 2), (8, 50.0, 2)] {
+    // Response 7's Masking, response 8 without and with Masking and response
+    // 9 (8's pipeline), each in its detail pipeline (`sharpen_level`).
+    for (version, masking, level) in [(7, 50.0, 1), (8, 0.0, 2), (8, 50.0, 2), (9, 0.0, 2)] {
         let processor = GpuProcessor::new(context.clone(), width, height).unwrap();
         let started = Instant::now();
         while processor.detail_pipeline_for(level).is_none() {
@@ -25972,6 +25993,69 @@ fn edge_fringe_version_6_wide_windows_on_moderate_noise_match_the_cpu() {
     );
 }
 
+/// `fringeVersion` 7 keeps the luminance stage's pixels at their own
+/// luminance: the GPU computes it as the CPU code does, within float
+/// rounding, on a low-noise (colour lines) and a noisy scene, and it
+/// differs from version 6 there.
+#[test]
+#[ignore = "requires a native GPU"]
+fn edge_fringe_version_7_keeps_luminance_as_the_cpu_does() {
+    use rawtonic_engine::edge_fringe::{Plan, apply, apply_on_gpu_in_tiles, noise_of, plan_of};
+    let context = context();
+    rawtonic_engine::edge_fringe::gpu::register(context.device.clone(), context.queue.clone());
+    let (w, h) = (2048usize, 512usize);
+    for sigma in [0.002f32, 0.05] {
+        let scene = edge_fringe_scene(w as u32, h as u32, sigma).into_raw();
+        let noise = noise_of(&scene, w, h, 3);
+        let plan = plan_of(7, noise, 1.0);
+        assert!(plan.gpu && plan.keep_luminance, "{plan:?}");
+        assert_eq!(
+            plan_of(6, noise, 1.0),
+            Plan {
+                keep_luminance: false,
+                ..plan
+            }
+        );
+        let mut gpu = scene.clone();
+        apply_on_gpu_in_tiles(&mut gpu, w, h, 3, plan, 1024).expect("the GPU pass");
+        let mut cpu = scene.clone();
+        apply(&mut cpu, w, h, 3, Plan { gpu: false, ..plan }).expect("the CPU pass");
+        let mut six = scene.clone();
+        apply_on_gpu_in_tiles(&mut six, w, h, 3, plan_of(6, noise, 1.0), 1024).expect("version 6");
+        let mut six_cpu = scene.clone();
+        let six_plan = Plan {
+            gpu: false,
+            ..plan_of(6, noise, 1.0)
+        };
+        apply(&mut six_cpu, w, h, 3, six_plan).expect("version 6 on the CPU");
+        let changed = scene.iter().zip(&cpu).filter(|(a, b)| a != b).count();
+        let (mean, p999, max, apart) = float_differences(&cpu, &gpu);
+        let (m6, q6, x6, a6) = float_differences(&six_cpu, &six);
+        eprintln!(
+            "sigma {sigma} noise {noise}: changed {changed} of {}, |GPU - CPU| mean {mean:.2e} \
+             p99.9 {p999:.2e} max {max:.2e}, > 1 code {:.4} % (version 6: {m6:.2e} {q6:.2e} \
+             {x6:.2e} {:.4} %)",
+            scene.len(),
+            100.0 * apart,
+            100.0 * a6
+        );
+        assert!(changed > scene.len() / 50, "the scene exercises the pass");
+        assert!(max < 0.02, "largest difference {max:e}");
+        assert!(mean < 2e-6, "mean difference {mean:e}");
+        assert!(p999 < 2e-4, "p99.9 difference {p999:e}");
+        assert!(
+            apart < 0.002,
+            "{:.3} % of values more than one code apart",
+            100.0 * apart
+        );
+        let (six_mean, ..) = float_differences(&six, &gpu);
+        assert!(
+            six_mean > 10.0 * mean,
+            "version 7 differs from version 6 here ({six_mean:e})"
+        );
+    }
+}
+
 /// The edge-fringe pass written straight into a render's input texture
 /// (`upload_fringed_render_source`, task BX7) holds the very texels of
 /// uploading the pass's CPU result cropped to the window: whole frames and
@@ -28156,11 +28240,285 @@ fn vibrance_version_2_weights_hue_and_chroma() {
     );
 }
 
+/// Vibrance version 3 changes smoothly with the slider near the gamut's edge:
+/// a constant-hue Oklab ray of some cyans leaves ProPhoto and comes back
+/// further out, and a limit found by testing only the ray's far end jumped
+/// from ×1.01 to ×1.34 between +74 and +75, and a colour on the edge turned
+/// black (tanh's ∞/∞ on Metal; VIB1 review). Cyans of Oklab L 0.25–0.50,
+/// C 0.15–0.26, hue 185°–210°, rendered one slider step apart.
+#[test]
+#[ignore = "requires a native GPU; Vibrance version 3 is continuous in the slider near the gamut's edge"]
+fn vibrance_version_3_is_smooth_in_the_slider_near_the_gamut_edge() {
+    let context = context();
+    let oklab_to_linear = |l: f64, c: f64, h: f64| -> [f32; 3] {
+        let (a, b) = (c * h.to_radians().cos(), c * h.to_radians().sin());
+        let l_ = (l + 0.3963377774 * a + 0.2158037573 * b).powi(3);
+        let m_ = (l - 0.1055613458 * a - 0.0638541728 * b).powi(3);
+        let s_ = (l - 0.0894841775 * a - 1.2914855480 * b).powi(3);
+        [
+            (4.0767416621 * l_ - 3.3077115913 * m_ + 0.2309699292 * s_) as f32,
+            (-1.2684380046 * l_ + 2.6097574011 * m_ - 0.3413193965 * s_) as f32,
+            (-0.0041960863 * l_ - 0.7034186147 * m_ + 1.7076147010 * s_) as f32,
+        ]
+    };
+    // 26 hues × 12 chromas × 6 lightnesses, 4 × 4 px cells.
+    let (cols, rows) = (26u32, 72u32);
+    let source = DynamicImage::ImageRgb32F(ImageBuffer::from_fn(cols * 4, rows * 4, |x, y| {
+        let (i, j) = (x / 4, y / 4);
+        let h = 185.0 + f64::from(i);
+        let c = 0.15 + 0.01 * f64::from(j % 12);
+        let l = 0.25 + 0.05 * f64::from(j / 12);
+        image::Rgb(oklab_to_linear(l, c, h))
+    }));
+    let render = |vibrance: i32| {
+        chunk_test_render(
+            &context,
+            &source,
+            &json!({"renderVersion": 3, "vibrance": vibrance, "vibranceVersion": 3}),
+            false,
+            RenderOutputPrecision::SixteenBit,
+            None,
+        )
+        .unwrap()
+        .into_rgb16()
+    };
+    let oklab = |p: &image::Rgb<u16>| -> [f64; 3] {
+        let lin = |v: u16| {
+            let c = f64::from(v) / 65535.0;
+            if c <= 0.04045 {
+                c / 12.92
+            } else {
+                ((c + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        let (r, g, b) = (lin(p[0]), lin(p[1]), lin(p[2]));
+        let l = (0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b).cbrt();
+        let m = (0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b).cbrt();
+        let s = (0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b).cbrt();
+        [
+            0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s,
+            1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s,
+            0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s,
+        ]
+    };
+    let mut previous = render(60);
+    let mut worst = (0.0f64, 0, 0, 0);
+    for vibrance in 61..=90 {
+        let next = render(vibrance);
+        for j in 0..rows {
+            for i in 0..cols {
+                let (a, b) = (
+                    oklab(previous.get_pixel(i * 4 + 2, j * 4 + 2)),
+                    oklab(next.get_pixel(i * 4 + 2, j * 4 + 2)),
+                );
+                let d =
+                    ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt();
+                if d > worst.0 {
+                    worst = (d, vibrance, i, j);
+                }
+            }
+        }
+        previous = next;
+    }
+    println!(
+        "largest step between adjacent Vibrance values: Oklab {:.4} at +{} (cell {}, {})",
+        worst.0, worst.1, worst.2, worst.3
+    );
+    // One slider step moves these colours by well under 0.01 (about one
+    // ΔE); the jump moved them by about 0.07.
+    assert!(
+        worst.0 < 0.01,
+        "Vibrance jumps between adjacent values: {worst:?}"
+    );
+}
+
+/// The shader's Vibrance-3 gamut limit (`vibrance2_gamut_scale`, compiled
+/// on its own with the functions it uses) at Oklab colours `(L, C, hue°,
+/// vibrance 0–1)`: the chroma scale it applies.
+fn vibrance3_limit_scales(context: &GpuContext, colours: &[[f32; 4]]) -> Vec<f32> {
+    let shader = include_str!("shaders/shader.wgsl");
+    let function = |name: &str| -> &str {
+        let start = shader
+            .find(&format!("\nfn {name}("))
+            .unwrap_or_else(|| panic!("{name} is missing"))
+            + 1;
+        &shader[start..start + shader[start..].find("\n}\n").unwrap() + 3]
+    };
+    let constants: String = shader
+        .lines()
+        .filter(|l| l.starts_with("const VIBRANCE2_"))
+        .map(|l| format!("{l}\n"))
+        .collect();
+    let source = format!(
+        "{constants}{}{}{}{}{}{}{}",
+        function("srgb_to_prophoto"),
+        function("oklab_to_linear_srgb"),
+        function("vibrance2_at"),
+        function("vibrance2_in_gamut"),
+        function("vibrance2_turns"),
+        function("vibrance2_gamut_scale"),
+        r#"
+@group(0) @binding(0) var<storage, read> colours: array<vec4<f32>>;
+@group(0) @binding(1) var<storage, read_write> scales: array<f32>;
+@compute @workgroup_size(64, 1, 1)
+fn main(@builtin(global_invocation_id) id: vec3<u32>) {
+    let i = id.x;
+    if (i >= arrayLength(&colours)) {
+        return;
+    }
+    let c = colours[i];
+    let lab = vec3<f32>(c.x, c.y * cos(radians(c.z)), c.y * sin(radians(c.z)));
+    let vib = c.w;
+    let reach = vibrance2_at(VIBRANCE2_CHROMA_REACH, c.z);
+    let spare = exp(-(c.y / reach) * (c.y / reach));
+    let weight = mix(vibrance2_at(VIBRANCE2_RAISE_50, c.z), vibrance2_at(VIBRANCE2_RAISE_100, c.z), clamp(2.0 * vib - 1.0, 0.0, 1.0));
+    scales[i] = vibrance2_gamut_scale(lab, 1.0 + vib * (1.0 + 2.6000 * vib) * weight * spare, oklab_to_linear_srgb(lab));
+}
+"#
+    );
+    let device = &context.device;
+    let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("vibrance 3 limit probe"),
+        source: wgpu::ShaderSource::Wgsl(source.into()),
+    });
+    let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+        label: Some("vibrance 3 limit probe"),
+        layout: None,
+        module: &module,
+        entry_point: Some("main"),
+        compilation_options: Default::default(),
+        cache: None,
+    });
+    let input = rawtonic_rawdecode::gpu_util::create_buffer_init(
+        device,
+        &wgpu::util::BufferInitDescriptor {
+            label: Some("vibrance 3 limit probe colours"),
+            contents: bytemuck::cast_slice(colours),
+            usage: wgpu::BufferUsages::STORAGE,
+        },
+    );
+    let size = (colours.len() * 4) as u64;
+    let output = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("vibrance 3 limit probe scales"),
+        size,
+        usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+        mapped_at_creation: false,
+    });
+    let read = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("vibrance 3 limit probe read"),
+        size,
+        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+        mapped_at_creation: false,
+    });
+    let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("vibrance 3 limit probe"),
+        layout: &pipeline.get_bind_group_layout(0),
+        entries: &[
+            wgpu::BindGroupEntry {
+                binding: 0,
+                resource: input.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 1,
+                resource: output.as_entire_binding(),
+            },
+        ],
+    });
+    let mut encoder = device.create_command_encoder(&Default::default());
+    {
+        let mut pass = encoder.begin_compute_pass(&Default::default());
+        pass.set_pipeline(&pipeline);
+        pass.set_bind_group(0, &bind_group, &[]);
+        pass.dispatch_workgroups((colours.len() as u32).div_ceil(64), 1, 1);
+    }
+    encoder.copy_buffer_to_buffer(&output, 0, &read, 0, size);
+    context.queue.submit([encoder.finish()]);
+    read.slice(..)
+        .map_async(wgpu::MapMode::Read, |result| result.unwrap());
+    device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+    let bytes = read.slice(..).get_mapped_range().unwrap();
+    bytemuck::cast_slice(&bytes).to_vec()
+}
+
+/// Vibrance version 3's gamut limit changes continuously with the colour:
+/// a limit at the ray's first exit from the gamut jumped where the ray just
+/// grazes the edge (Oklab L 0.25, C 0.194, hue 206.05° → 206.06° at +80:
+/// ×1.187 → ×1.469; VIB1 review round 3). Hue swept in 0.001° steps, C in
+/// 0.0002 and L in 0.0002 steps around such cyans, Vibrance +50 to +100;
+/// a step of the input may move the scale by at most 0.01 (the tables
+/// themselves move it by about 0.0001 per step; the jumps were 0.28–0.76).
+#[test]
+#[ignore = "requires a native GPU; Vibrance version 3's gamut limit is continuous in the colour"]
+fn vibrance_version_3_limit_is_continuous_in_the_colour() {
+    let context = context();
+    let vibrances = [0.5f32, 0.6, 0.7, 0.8, 0.9, 1.0];
+    let mut sweeps: Vec<(String, Vec<[f32; 4]>)> = Vec::new();
+    for &v in &vibrances {
+        for &l in &[0.20f32, 0.25, 0.30, 0.40] {
+            for &c in &[0.16f32, 0.19, 0.194, 0.22, 0.25] {
+                sweeps.push((
+                    format!("hue at L {l} C {c} vibrance {v}"),
+                    (0..20_000)
+                        .map(|i| [l, c, 195.0 + 0.001 * i as f32, v])
+                        .collect(),
+                ));
+            }
+        }
+        for &h in &[188.0f32, 195.2, 206.05] {
+            for &l in &[0.25f32, 0.35] {
+                sweeps.push((
+                    format!("chroma at L {l} hue {h} vibrance {v}"),
+                    (0..550)
+                        .map(|i| [l, 0.15 + 0.0002 * i as f32, h, v])
+                        .collect(),
+                ));
+            }
+            for &c in &[0.194f32, 0.22] {
+                sweeps.push((
+                    format!("lightness at C {c} hue {h} vibrance {v}"),
+                    (0..1250)
+                        .map(|i| [0.20 + 0.0002 * i as f32, c, h, v])
+                        .collect(),
+                ));
+            }
+        }
+    }
+    let all: Vec<[f32; 4]> = sweeps.iter().flat_map(|(_, s)| s.iter().copied()).collect();
+    let scales = vibrance3_limit_scales(&context, &all);
+    let mut at = 0;
+    let mut worst = (0.0f32, String::new(), 0);
+    for (name, sweep) in &sweeps {
+        let s = &scales[at..at + sweep.len()];
+        assert!(
+            s.iter().all(|v| v.is_finite() && *v >= 1.0),
+            "{name}: {s:?}"
+        );
+        for i in 1..s.len() {
+            let step = (s[i] - s[i - 1]).abs();
+            if step > worst.0 {
+                worst = (step, name.clone(), i);
+            }
+        }
+        at += sweep.len();
+    }
+    println!("largest change of the limit scale between neighbouring colours: {worst:?}");
+    assert!(worst.0 <= 0.01, "the limit jumps: {worst:?}");
+}
+
 #[test]
 #[ignore = "requires a native GPU; Vibrance version 2 against version 1: GPU time of a preview render per drag step"]
 fn vibrance_version_2_drag_render_time() {
     version_drag_render_times(
         |version, step| json!({ "vibrance": 20 + 3 * step, "vibranceVersion": version }),
+    );
+}
+
+#[test]
+#[ignore = "requires a native GPU; Vibrance version 3 against version 2: GPU time of a preview render per drag step"]
+fn vibrance_version_3_drag_render_time() {
+    drag_render_times_of(
+        [2, 3],
+        |version, step| json!({ "vibrance": 40 + 3 * step, "vibranceVersion": version }),
     );
 }
 

@@ -4871,7 +4871,8 @@ pub struct GlobalAdjustments {
     /// toe for the shader. Read on the CPU only, like `capture_gain`.
     pub scene_black: u32,
     /// The recipe's Vibrance (`vibrance_version`): 1 the HSV-weighted mix,
-    /// 2 weighted by Oklab hue and chroma (shader `apply_vibrance_v2`).
+    /// 2 weighted by Oklab hue and chroma (shader `apply_vibrance_v2`), 3 as 2
+    /// with raising limited to the working gamut (`vibrance2_gamut_scale`).
     pub vibrance_version: u32,
     /// Keeps the struct as long as the shader's (rounded up to 16 bytes):
     /// the mask adjustments follow it in `AllAdjustments`
@@ -6445,7 +6446,12 @@ fn defringe_settings(
 
 /// The recipe key naming the sharpening response a recipe was made with.
 pub const SHARPEN_VERSION_KEY: &str = "sharpenVersion";
-/// The newest response: 8 (2026-11-07) is 7 with a noise gate on RAW
+/// The newest response: 9 (2026-11-29) is 8 with the dark half of the halo
+/// cut by up to half beside highlights the photo's tone curve renders at or
+/// near white, whose light half does not show (Amount 100 beside clipped
+/// white: 4.3 → 1.9 L*; notes: benchmark-results/arts1-2026-11-29); it
+/// renders as 8 where 8 renders as 7.
+/// 8 (2026-11-07) is 7 with a noise gate on RAW
 /// photos at every Masking value: what stands no more than the photo's
 /// measured noise level out of the sharpening kernel's neighbourhood is not
 /// sharpened, so even areas keep less sharpened noise without Masking (notes:
@@ -6490,7 +6496,7 @@ pub const SHARPEN_VERSION_KEY: &str = "sharpenVersion";
 /// at Amount 40 with Radius, Detail and Masking at their defaults it renders
 /// as 1. Photo-wide: layers' sharpening amounts follow it. Recipes without
 /// the key keep version 1.
-pub const SHARPEN_VERSION: u64 = 8;
+pub const SHARPEN_VERSION: u64 = 9;
 
 /// The recipe's sharpening response, 1 when missing, never newer than this
 /// renderer knows.
@@ -8260,8 +8266,11 @@ pub const VIBRANCE_VERSION_KEY: &str = "vibranceVersion";
 /// and skin and spares saturated colours; lowering cuts saturated colours
 /// less than muted ones. Fitted on half of the slider atlas's 48 frames,
 /// held out on the other half (notes: parity-gaps/G06-presence.md
-/// "Vibrance"). Recipes without the key keep version 1.
-pub const VIBRANCE_VERSION: u64 = 2;
+/// "Vibrance"); 3 (2026-11-29) stops raising softly at the working gamut
+/// (ProPhoto) instead of running past it, where dark saturated blues turned
+/// near-white at one mixing level and their noise grew ×16 (ARTG1-VIB; notes:
+/// benchmark-results/vib1-2026-11-29). Recipes without the key keep version 1.
+pub const VIBRANCE_VERSION: u64 = 3;
 
 /// The recipe key naming which tone-slider response it was made with.
 pub const TONE_VERSION_KEY: &str = "toneVersion";

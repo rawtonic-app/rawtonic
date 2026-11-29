@@ -4373,6 +4373,7 @@
         "copying": "{{label}}: {{done}} of {{total}} copied",
         "createFolderFailed": "Could not create the folder: {{error}}",
         "deleteFailed": "Could not move the files to the Trash: {{error}}",
+        "deleteSharedFile": "“{{name}}” and “{{other}}” are two names of one file (a hard link). Rawtonic does not move one of two linked photos to the Trash: “{{name}}” stays where it is and nothing was changed.",
         "keptCopies_one": "{{count}} copy stays on the other drive; its original was not touched:",
         "keptCopies_other": "{{count}} copies stay on the other drive; their originals were not touched:",
         "keptCopyIncomplete": "{{name}} (maybe incomplete)",

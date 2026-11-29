@@ -814,6 +814,8 @@ impl TintVersion {
 
 /// Vibrance weighted by hue and chroma in Oklab (`vibranceVersion` 2).
 pub const OKLAB_VIBRANCE_VERSION: u64 = 2;
+/// Raised Vibrance limited to the working gamut (`vibranceVersion` 3).
+pub const GAMUT_VIBRANCE_VERSION: u64 = 3;
 
 /// `vibranceVersion` (`image_processing::VIBRANCE_VERSION`): 1 when missing,
 /// never newer than this renderer knows.
@@ -842,6 +844,11 @@ impl VibranceVersion {
     /// Vibrance is weighted by Oklab hue and chroma.
     pub fn oklab(self) -> bool {
         self.0 >= OKLAB_VIBRANCE_VERSION
+    }
+
+    /// Raised Vibrance stops softly at the working gamut.
+    pub fn gamut_limited(self) -> bool {
+        self.0 >= GAMUT_VIBRANCE_VERSION
     }
 }
 
@@ -940,6 +947,8 @@ pub mod fringe {
     pub const GPU: u64 = 5;
     /// 7 × 7 windows also on photos of moderate noise.
     pub const MODERATE_NOISE_WINDOWS: u64 = 6;
+    /// The luminance stage keeps each pixel's luminance.
+    pub const KEEP_LUMINANCE: u64 = 7;
 }
 
 /// `fringeVersion` (`edge_fringe::VERSION`): 0 (no pass) when missing, never
@@ -989,6 +998,10 @@ impl FringeVersion {
 
     pub fn moderate_noise_windows(self) -> bool {
         self.0 >= fringe::MODERATE_NOISE_WINDOWS
+    }
+
+    pub fn keeps_luminance(self) -> bool {
+        self.0 >= fringe::KEEP_LUMINANCE
     }
 }
 

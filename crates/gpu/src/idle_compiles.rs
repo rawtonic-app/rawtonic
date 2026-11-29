@@ -266,6 +266,10 @@ pub(super) fn basic_features(features: usize, adjustments: &AllAdjustments) -> u
             VibranceVersion::from_uniform(g.vibrance_version).oklab(),
             VIBRANCE_V2_FEATURE,
         )
+        | bit(
+            VibranceVersion::from_uniform(g.vibrance_version).gamut_limited(),
+            VIBRANCE_V3_FEATURE,
+        )
         | bit(g.hsl[0].response > 0.5, HSL_V2_FEATURE)
 }
 
@@ -288,6 +292,7 @@ pub(super) const BASIC_FEATURES: usize = TONE_PREVIEW_FEATURE
     | DEHAZE_V3_FEATURE
     | DEHAZE_V2_FEATURE
     | VIBRANCE_V2_FEATURE
+    | VIBRANCE_V3_FEATURE
     | HSL_V2_FEATURE;
 
 /// What the worker compiles with: the processor's display shader, layout
@@ -1384,7 +1389,8 @@ mod tests {
     /// with its bounds, `SHADOWS_V20_FEATURE`, since version 22 with
     /// lowered Whites' offset cap, `WHITES_V22_FEATURE`, since version 23
     /// with the pixel anchor, `ANCHOR_V23_FEATURE`, since version 24 with
-    /// lowered Highlights' edge fall-back, `HIGHLIGHTS_V24_FEATURE`).
+    /// lowered Highlights' edge fall-back, `HIGHLIGHTS_V24_FEATURE`; since
+    /// vibrance version 3 with its code, `VIBRANCE_V3_FEATURE`).
     #[test]
     fn the_start_plans_what_a_new_raw_edit_plans() {
         // The plan with one main pass (display variants without the effect
@@ -1405,7 +1411,8 @@ mod tests {
             | SHADOWS_V20_FEATURE
             | WHITES_V22_FEATURE
             | ANCHOR_V23_FEATURE
-            | HIGHLIGHTS_V24_FEATURE;
+            | HIGHLIGHTS_V24_FEATURE
+            | VIBRANCE_V3_FEATURE;
         assert_eq!(plan, vec![basic | GLOW_FEATURE, basic, features]);
         // Response 8's detail-cache pass, with colour noise version 12's code.
         assert_eq!(sharpen_level(&at_start), 2);
@@ -1432,6 +1439,7 @@ mod tests {
             | WHITES_V22_FEATURE
             | ANCHOR_V23_FEATURE
             | HIGHLIGHTS_V24_FEATURE
+            | VIBRANCE_V3_FEATURE
             | GLOW_FEATURE
             | HALATION_FEATURE;
         assert_eq!(
@@ -1485,6 +1493,7 @@ mod tests {
             | PRESENCE_V3_FEATURE
             | DEHAZE_V3_FEATURE
             | VIBRANCE_V2_FEATURE
+            | VIBRANCE_V3_FEATURE
             | HSL_V2_FEATURE;
         assert_eq!(plan, vec![basic]);
         assert_eq!(basic & features, features);

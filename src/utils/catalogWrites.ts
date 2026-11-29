@@ -93,7 +93,7 @@ export const CATALOG_EVENTS = [
 
 /** Calls `handler` after any of `events` (default: everything that changes
  * what the catalog finds). Returns the unsubscribe. */
-export function onCatalogChange(handler: () => void, events = CATALOG_EVENTS): () => void {
+export function onCatalogChange(handler: (event?: Event) => void, events = CATALOG_EVENTS): () => void {
   for (const event of events) window.addEventListener(event, handler);
   return () => {
     for (const event of events) window.removeEventListener(event, handler);

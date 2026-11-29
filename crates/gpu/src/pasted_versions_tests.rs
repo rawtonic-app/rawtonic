@@ -138,7 +138,7 @@ const CASES: &[Case] = &[
     Case {
         key: "vibranceVersion",
         slider: "vibrance",
-        pairs: &[(2, 1), (1, 2)],
+        pairs: &[(2, 1), (1, 2), (3, 2), (2, 3)],
         values: SIGNED,
         exact: &[],
     },

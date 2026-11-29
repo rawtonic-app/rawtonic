@@ -4418,7 +4418,7 @@ struct FlareParams {
     _pad: [u32; 2],
 }
 
-const PREVIEW_PIPELINE_COUNT: usize = 1 << 34;
+const PREVIEW_PIPELINE_COUNT: usize = 1 << 35;
 /// The measured noise level above which the luminance noise reduction's
 /// edge-preserving pass fades in (shader.wgsl `LUMA_NR_EDGE_NOISE.x`).
 /// Exports of quieter photos, and of recipes without luminance noise
@@ -4444,7 +4444,8 @@ const LUMA_NR_EDGE_NOISE_START: f32 = 0.005;
 /// version 23 536870912, the base colour table of render version 22
 /// 1073741824, lowered Highlights' edge fall-back of tone version 24
 /// 2147483648, the exact luminance base of colour noise version 12
-/// 4294967296, the path to white of render version 25 8589934592.
+/// 4294967296, the path to white of render version 25 8589934592, Vibrance
+/// of vibrance version 3 17179869184.
 const ALL_PREVIEW_FEATURES: usize = PREVIEW_PIPELINE_COUNT - 1;
 /// Contrast, Shadows, Whites or Blacks on the photo or a layer. With the
 /// relight bit, the costliest code for a cold NVIDIA driver cache to compile:
@@ -4497,6 +4498,13 @@ const HIGHLIGHTS_V14_FEATURE: usize = 32768;
 /// changed older recipes' exports by up to two 16-bit steps in a few pixels
 /// (170 of 280 preservation exports on the Mac mini).
 const VIBRANCE_V2_FEATURE: usize = 65536;
+/// Vibrance of vibrance version 3 (`VIBRANCE_V3`, shader
+/// `apply_creative_color_v3`), compiled only for recipes that use it, beside
+/// `VIBRANCE_V2_FEATURE`: with its code present but idle, Metal compiled
+/// version 2 differently and moved saved version-2 edits' exports by up to
+/// four 16-bit steps in 0.03–0.35 % of their pixels (VIB1, 8 photos × 5
+/// raised settings).
+const VIBRANCE_V3_FEATURE: usize = 1 << 34;
 /// Lowered Blacks of tone version 16 (`BLACKS_V16`, shader
 /// `blacks_v16_black_point`), compiled only for recipes that use it for the
 /// same reason.
@@ -4596,9 +4604,9 @@ const PATH_TO_WHITE_FEATURE: usize = 8589934592;
 /// and when tone version 20's raised Shadows (2^13 slots), version 22's
 /// lowered Whites (2^14), version 23's pixel anchor (2^15), render
 /// version 22's base colour (2^16), version 24's lowered Highlights
-/// (2^17), colour noise version 12 (2^18) and render version 25's path
-/// to white (2^19) got one.
-const VARIANT_PAGE_BITS: u32 = 19;
+/// (2^17), colour noise version 12 (2^18), render version 25's path
+/// to white (2^19) and vibrance version 3 (2^20) got one.
+const VARIANT_PAGE_BITS: u32 = 20;
 const VARIANT_PAGE_SLOTS: usize = 1 << VARIANT_PAGE_BITS;
 const VARIANT_PAGES: usize = PREVIEW_PIPELINE_COUNT / VARIANT_PAGE_SLOTS;
 
@@ -5999,6 +6007,18 @@ fn vibrance_v2(adjustments: &AllAdjustments) -> bool {
                 .any(|m| m.vibrance != 0.0))
 }
 
+/// The Vibrance code the recipe needs, as the index of
+/// `GpuProcessor::range2_pipelines`' Vibrance dimension: 0 (none), 1
+/// (version 2, `VIBRANCE_V2`) or 2 (version 3, `VIBRANCE_V3` too).
+fn vibrance_level(adjustments: &AllAdjustments) -> usize {
+    if !vibrance_v2(adjustments) {
+        return 0;
+    }
+    1 + usize::from(
+        VibranceVersion::from_uniform(adjustments.global.vibrance_version).gamut_limited(),
+    )
+}
+
 /// Whether the recipe lowers Blacks with tone version 16's response, on the
 /// photo or a layer (`BLACKS_V16`).
 fn blacks_v16(adjustments: &AllAdjustments) -> bool {
@@ -6426,6 +6446,7 @@ fn preview_features(adjustments: &AllAdjustments) -> usize {
     let shadows_v13 = shadows_v13(adjustments);
     let highlights_v14 = highlights_v14(adjustments);
     let vibrance_v2 = vibrance_v2(adjustments);
+    let vibrance_v3 = vibrance_level(adjustments) == 2;
     let blacks_v16 = blacks_v16(adjustments);
     let shadows_v19 = shadows_v19(adjustments);
     let shadows_v20 = shadows_v20(adjustments);
@@ -6477,6 +6498,7 @@ fn preview_features(adjustments: &AllAdjustments) -> usize {
         | if shadows_v13 { SHADOWS_V13_FEATURE } else { 0 }
         | if highlights_v14 { HIGHLIGHTS_V14_FEATURE } else { 0 }
         | if vibrance_v2 { VIBRANCE_V2_FEATURE } else { 0 }
+        | if vibrance_v3 { VIBRANCE_V3_FEATURE } else { 0 }
         | if blacks_v16 { BLACKS_V16_FEATURE } else { 0 }
         | if shadows_v19 { SHADOWS_V19_FEATURE } else { 0 }
         | if shadows_v20 { SHADOWS_V20_FEATURE } else { 0 }
@@ -6790,7 +6812,7 @@ fn export_variant(
 /// each allocated on first use (`range2_tone_slots`): eagerly, every
 /// processor held 2,359,296 empty slots though a session uses a few.
 type Range2Pipelines = Vec<Range2OutputPipelines>;
-type Range2OutputPipelines = [Vec<std::sync::OnceLock<Box<Range2ToneSlots>>>; 2];
+type Range2OutputPipelines = [Vec<std::sync::OnceLock<Box<Range2ToneSlots>>>; 3];
 type Range2ToneSlots = [[[[[std::sync::OnceLock<Option<wgpu::ComputePipeline>>; 2]; 2]; 2]; 4]; 3];
 
 /// The slots of one tone level, allocated on first use.
@@ -6845,13 +6867,13 @@ impl std::ops::Index<usize> for MixerFeaturePipelines {
 
 /// The slots of `MixerFeaturePipelines`, one per index of `Range2Pipelines`.
 const MIXER_FEATURE_SLOTS: usize =
-    MAIN_OUTPUTS * 2 * TONE_LEVELS * 3 * 4 * 2 * 2 * 2 * 2 * 2 * 2 * 2;
+    MAIN_OUTPUTS * 3 * TONE_LEVELS * 3 * 4 * 2 * 2 * 2 * 2 * 2 * 2 * 2;
 
 /// The slot in `MixerFeaturePipelines` of a `Range2Pipelines` index.
 #[allow(clippy::too_many_arguments)]
 fn mixer_feature_slot(
     output: usize,
-    vibrance: bool,
+    vibrance: usize,
     tone: usize,
     sharpen: usize,
     level: usize,
@@ -6863,9 +6885,7 @@ fn mixer_feature_slot(
     dehaze: bool,
     dehaze3: bool,
 ) -> usize {
-    ((((((((((output * 2 + usize::from(vibrance)) * TONE_LEVELS + tone) * 3 + sharpen) * 4
-        + level)
-        * 2
+    ((((((((((output * 3 + vibrance) * TONE_LEVELS + tone) * 3 + sharpen) * 4 + level) * 2
         + usize::from(long))
         * 2
         + usize::from(profile))
@@ -8388,6 +8408,7 @@ fn variant_constants(
         ("SHADOWS_V13", ((features >> 14) & 1) as f64),
         ("HIGHLIGHTS_V14", ((features >> 15) & 1) as f64),
         ("VIBRANCE_V2", ((features >> 16) & 1) as f64),
+        ("VIBRANCE_V3", ((features >> 34) & 1) as f64),
         ("BLACKS_V16", ((features >> 18) & 1) as f64),
         ("HSL_V2", ((features >> 17) & 1) as f64),
         ("PRESENCE_V3", ((features >> 19) & 1) as f64),
@@ -11012,7 +11033,7 @@ impl GpuProcessor {
             let slot = if hsl || presence || dehaze || dehaze3 {
                 &self.mixer_feature_pipelines[mixer_feature_slot(
                     0,
-                    vibrance_v2(adjustments),
+                    vibrance_level(adjustments),
                     tone_level(adjustments),
                     sharpen_level(adjustments),
                     relight_range_level(adjustments),
@@ -11026,8 +11047,7 @@ impl GpuProcessor {
                 )]
             } else {
                 &range2_tone_slots(
-                    &self.range2_pipelines[0][usize::from(vibrance_v2(adjustments))]
-                        [tone_level(adjustments)],
+                    &self.range2_pipelines[0][vibrance_level(adjustments)][tone_level(adjustments)],
                 )[sharpen_level(adjustments)][relight_range_level(adjustments)][usize::from(long)]
                     [usize::from(profile)][usize::from(edge)]
             };
@@ -11787,7 +11807,7 @@ impl GpuProcessor {
         let level = relight_range_level(adjustments);
         let sharpen = sharpen_level(adjustments);
         let tone = tone_level(adjustments);
-        let vibrance = vibrance_v2(adjustments);
+        let vibrance = vibrance_level(adjustments);
         let hsl = hsl_v2(adjustments);
         let presence = presence_v3(adjustments);
         let dehaze = dehaze_v2(adjustments);
@@ -11809,8 +11829,8 @@ impl GpuProcessor {
                 dehaze3,
             )]
         } else {
-            &range2_tone_slots(&self.range2_pipelines[output.index()][usize::from(vibrance)][tone])
-                [sharpen][level][usize::from(long)][usize::from(profile)][usize::from(edge)]
+            &range2_tone_slots(&self.range2_pipelines[output.index()][vibrance][tone])[sharpen]
+                [level][usize::from(long)][usize::from(profile)][usize::from(edge)]
         };
         match slot
             .get_or_init(|| {
@@ -11829,7 +11849,8 @@ impl GpuProcessor {
                         ("WHITES_V12", on(tone & 1 != 0)),
                         ("SHADOWS_V13", on(tone & 2 != 0)),
                         ("HIGHLIGHTS_V14", on(tone & 4 != 0)),
-                        ("VIBRANCE_V2", on(vibrance)),
+                        ("VIBRANCE_V2", on(vibrance >= 1)),
+                        ("VIBRANCE_V3", on(vibrance == 2)),
                         ("BLACKS_V16", on(tone & 8 != 0)),
                         ("SHADOWS_V19", on(tone & 16 != 0)),
                         ("SHADOWS_V20", on(tone & 32 != 0)),

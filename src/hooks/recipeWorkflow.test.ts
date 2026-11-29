@@ -141,7 +141,8 @@ describe('recorded behaviour worth a second look', () => {
 
   it.skipIf(RECORD)('legacy RAW recipe without a lens mode gains the new-edit RAW defaults on save', () => {
     // FINDING: a legacy RAW edit (exposure/contrast only, no lensCorrectionMode) counts as
-    // "never edited", so the save adds fringeVersion 6 and autoCaVersion 3 (edge-fringe pass and
+    // "never edited", so the save adds fringeVersion 6 (the edge-fringe pass a saved edit without the
+    // key keeps, edge_fringe::KEYLESS_EDIT_VERSION) and autoCaVersion 3 (edge-fringe pass and
     // automatic lateral CA) and lensCorrectionMode 'manual' to the stored JSON. Whether the render
     // changes is not shown here: export preparation already applies these defaults
     // (embedded_lens::apply_default) to recipes without lensCorrectionMode before rendering.
