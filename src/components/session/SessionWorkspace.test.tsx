@@ -179,6 +179,23 @@ describe('Session workspace keyboard flows', () => {
     expect(screen.getByText('Acme')).toBeTruthy();
     expect(localStorage.getItem('rawtonic.studio.layout')).toBe('tools-left');
   });
+  it('shows the Windows tether capture shortcut and updates it when rebound', async () => {
+    const user = userEvent.setup();
+    useSettingsStore.setState({ osPlatform: 'windows' });
+    render(<SessionWorkspace onNavigate={vi.fn(async () => {})} />);
+    await user.click(screen.getByRole('button', { name: 'Create a session' }));
+    await user.type(screen.getByLabelText('Session name'), 'Acme');
+    await user.click(screen.getByRole('button', { name: 'Location' }));
+    await user.click(screen.getByRole('button', { name: 'Create session' }));
+
+    const tether = await screen.findByRole('button', { name: 'Tether' });
+    expect(tether.title).toContain('Ctrl+Shift+K');
+    act(() =>
+      useSettingsStore.setState({ appSettings: { keybinds: { tether_capture: ['ctrl', 'KeyJ'] } } as AppSettings })
+    );
+    expect(tether.title).toContain('Ctrl+J');
+  });
+
   it('keeps offline and pending-XMP status available as compact icons', async () => {
     const user = userEvent.setup();
     const base = vi.mocked(invoke).getMockImplementation()!;
