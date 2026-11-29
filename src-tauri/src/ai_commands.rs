@@ -579,6 +579,7 @@ pub async fn generate_ai_subject_mask(
     // reserve their peak in the memory budget unless the photo's encoding
     // is cached (the decoder alone is small).
     let _reservation = admit_object_encoding(
+        &app_handle,
         &state,
         &ai_state,
         &js_adjustments,
@@ -1005,26 +1006,34 @@ pub async fn precompute_ai_subject_mask(
         }
         // As Subject and Sky made ahead (`ai_ahead`): after the decodes,
         // with memory for the encoder and its run, unless the photographer
-        // opened the masking tools.
+        // opened the masking tools. Opened while it waits, it stops waiting
+        // and goes on as their request (`ASKED_MEANWHILE`): a request made
+        // ahead turned P1 would hold exports back for up to `ADMIT_WAIT`.
         if !asked_now && !sam_encoding_cached(&state, &ai_state, &js_adjustments) {
             let job = crate::ai_ahead::AheadJob::ObjectEncoding;
-            let need = crate::ai_ahead::estimated_peak(
+            let need = object_encoding_need(&app_handle, &state, &ai_state, &js_adjustments);
+            let admitted = crate::ai_ahead::admit(
+                &app_handle,
                 job,
-                rawtonic_onnx::models_run_on_cpu_only(),
-                loaded,
-            );
-            let asked = || crate::ai_ahead::asked_since(asked_at, task_id.as_deref());
-            let admitted = crate::ai_ahead::admit(&app_handle, job, asked, need, || {
-                if cancelled() {
-                    return Some("the task was cancelled");
-                }
-                // Low Power Mode turned on while it waited.
-                not_ahead_for_energy(asked(), crate::ai_processing::low_power_mode())
-                    .or_else(|| ahead_photo_skip(current_photo(&state.source).as_deref(), &path))
-            })
+                || false,
+                need,
+                || {
+                    if cancelled() {
+                        return Some("the task was cancelled");
+                    }
+                    if crate::ai_ahead::asked_since(asked_at, task_id.as_deref()) {
+                        return Some(ASKED_MEANWHILE);
+                    }
+                    // Low Power Mode turned on while it waited.
+                    not_ahead_for_energy(false, crate::ai_processing::low_power_mode()).or_else(
+                        || ahead_photo_skip(current_photo(&state.source).as_deref(), &path),
+                    )
+                },
+            )
             .await;
             match admitted {
                 Ok(run) => _ahead = Some(run),
+                Err(crate::ai_ahead::NotStarted::GaveUp(ASKED_MEANWHILE)) => {}
                 Err(why) => {
                     log::info!("AI object mask: not encoded ahead, {why:?}");
                     return Ok(ahead_not_started(why));
@@ -1035,7 +1044,9 @@ pub async fn precompute_ai_subject_mask(
         // reserved before the encoder's models load, that starts only when
         // it fits.
         if _ahead.is_none() {
-            match admit_tools_encoding(&state, &ai_state, &js_adjustments, &cancelled).await {
+            match admit_tools_encoding(&app_handle, &state, &ai_state, &js_adjustments, &cancelled)
+                .await
+            {
                 ToolsEncoding::Cached => {}
                 ToolsEncoding::Granted(reservation) => _asked = Some(reservation),
                 ToolsEncoding::NoRoom => {
@@ -1070,6 +1081,7 @@ pub async fn precompute_ai_subject_mask(
     // loads, unless one is held already or the encoding is cached.
     if _ahead.is_none() && _asked.is_none() {
         _asked = admit_object_encoding(
+            &app_handle,
             &state,
             &ai_state,
             &js_adjustments,
@@ -2247,10 +2259,59 @@ fn asked_label(kind: AutoMask, origin: Origin) -> &'static str {
     }
 }
 
+/// The object encoding's estimated peak for the loaded photo: the encoder
+/// (`ai_ahead::estimated_peak`, model unless loaded, and its run) and the
+/// photo's full-resolution warped image the encoding builds unless it is
+/// cached or being built (`object_encoding_peak`).
+fn object_encoding_need(
+    app_handle: &tauri::AppHandle,
+    state: &AppState,
+    ai_state: &AiState,
+    js_adjustments: &serde_json::Value,
+) -> u64 {
+    let model_loaded = lock_recover(&ai_state.models)
+        .as_ref()
+        .is_some_and(|ai| ai.sam_models.is_some());
+    let photo = lock_recover(&state.source.original_image).clone();
+    let (pixels, warp_shared) = photo.map_or((0, true), |loaded| {
+        (
+            u64::from(loaded.image.width()) * u64::from(loaded.image.height()),
+            crate::editor_preview::full_warped_image_shared(
+                &app_handle.state::<crate::state::develop::DevelopSession>(),
+                &loaded,
+                js_adjustments,
+            ),
+        )
+    });
+    object_encoding_peak(model_loaded, pixels, warp_shared)
+}
+
+/// `object_encoding_need` from whether the model is loaded, the photo's
+/// `pixels` and whether its warped image is shared (cached or being built).
+/// The warped image counts as for Subject (`WARP_BYTES_PER_PIXEL`): with
+/// Subject and Sky absent or not run yet the encoding builds it, and it was
+/// not counted (MEMOE1: 24 MP CR3, ONNX Runtime CPU encoder on a Mac mini
+/// M4 Pro, +1.26–1.69 GB cold beside nothing else, against 1.0 GB
+/// estimated).
+fn object_encoding_peak(model_loaded: bool, pixels: u64, warp_shared: bool) -> u64 {
+    let encoder = crate::ai_ahead::estimated_peak(
+        crate::ai_ahead::AheadJob::ObjectEncoding,
+        rawtonic_onnx::models_run_on_cpu_only(),
+        model_loaded,
+    );
+    let warp = if warp_shared {
+        0
+    } else {
+        pixels.saturating_mul(WARP_BYTES_PER_PIXEL)
+    };
+    encoder.saturating_add(warp)
+}
+
 /// Reserves the object encoder's load and run for a request of the
 /// photographer (MEM18's measured peak, `ai_ahead::estimated_peak`), None
 /// when the photo's encoding is cached.
 async fn admit_object_encoding(
+    app_handle: &tauri::AppHandle,
     state: &AppState,
     ai_state: &AiState,
     js_adjustments: &serde_json::Value,
@@ -2261,14 +2322,7 @@ async fn admit_object_encoding(
     if sam_encoding_cached(state, ai_state, js_adjustments) {
         return Ok(None);
     }
-    let loaded = lock_recover(&ai_state.models)
-        .as_ref()
-        .is_some_and(|ai| ai.sam_models.is_some());
-    let need = crate::ai_ahead::estimated_peak(
-        crate::ai_ahead::AheadJob::ObjectEncoding,
-        rawtonic_onnx::models_run_on_cpu_only(),
-        loaded,
-    );
+    let need = object_encoding_need(app_handle, state, ai_state, js_adjustments);
     admit_asked(
         || Request::new(Class::Asked, label, need).exclusive(),
         cancelled,
@@ -2348,6 +2402,7 @@ impl MemoryWaitSince {
 /// all when the room still misses it after `TOOLS_ENCODING_MEMORY_WAIT`
 /// (MEMOE1: main's request started without room above the warning level).
 async fn admit_tools_encoding(
+    app_handle: &tauri::AppHandle,
     state: &AppState,
     ai_state: &AiState,
     js_adjustments: &serde_json::Value,
@@ -2357,18 +2412,19 @@ async fn admit_tools_encoding(
     if sam_encoding_cached(state, ai_state, js_adjustments) {
         return ToolsEncoding::Cached;
     }
-    let loaded = lock_recover(&ai_state.models)
-        .as_ref()
-        .is_some_and(|ai| ai.sam_models.is_some());
-    let need = crate::ai_ahead::estimated_peak(
-        crate::ai_ahead::AheadJob::ObjectEncoding,
-        rawtonic_onnx::models_run_on_cpu_only(),
-        loaded,
-    );
     let memory = std::sync::Mutex::new(MemoryWaitSince::new(TOOLS_ENCODING_MEMORY_WAIT));
     const NO_ROOM: &str = "no room";
     let admitted = crate::memory_broker::reserve_telling(
-        || tools_encoding_request(need),
+        // Made again each attempt: the model loaded or the warped image
+        // built meanwhile lowers it.
+        || {
+            tools_encoding_request(object_encoding_need(
+                app_handle,
+                state,
+                ai_state,
+                js_adjustments,
+            ))
+        },
         || Class::Asked,
         || {
             if cancelled() {
@@ -3931,14 +3987,14 @@ mod tests {
     /// room as at once as main's.
     #[test]
     fn the_tools_encoding_starts_only_when_it_fits() {
-        use super::tools_encoding_request;
+        use super::{object_encoding_peak, tools_encoding_request};
         use rawtonic_runtime::memory_budget::{Decision, Held, Situation, decide};
-        let need = crate::ai_ahead::estimated_peak(
-            crate::ai_ahead::AheadJob::ObjectEncoding,
-            false,
-            false,
-        );
-        assert_eq!(need, 1100 * MB);
+        // A 24 MP photo whose warped image the encoding builds, model not
+        // loaded: the peak measured beside nothing else was 1.69 GB.
+        let need = object_encoding_peak(false, 24_000_000, false);
+        assert_eq!(need, 1550 * MB + 288 * MB);
+        assert_eq!(object_encoding_peak(false, 24_000_000, true), 1550 * MB);
+        assert_eq!(object_encoding_peak(true, 24_000_000, true), 1150 * MB);
         let total = 16_000 * MB;
         let reading = |available| Reading {
             total,
@@ -3994,10 +4050,15 @@ mod tests {
         reclaimable.reclaimable = 1_000 * MB;
         assert!(matches!(
             decide(&request, &reclaimable),
+            Decision::Wait(Wait::Memory { .. })
+        ));
+        reclaimable.reclaimable = 1_500 * MB;
+        assert!(matches!(
+            decide(&request, &reclaimable),
             Decision::Grant {
                 plan: Plan::Full,
                 reclaim
-            } if reclaim == 700 * MB
+            } if reclaim == need - 400 * MB
         ));
     }
 
