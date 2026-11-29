@@ -6611,8 +6611,9 @@ pub const RENDER_VERSION_KEY: &str = "renderVersion";
 /// as 24.
 /// 26 (2026-11-29) restores RAW shadows' means over 13 × 13 blocks instead
 /// of 3 × 3 (`image_loader::WIDE_BLACK_RENDER_VERSION`): lifted high-ISO
-/// blacks no longer break into red, green and blue patches or turn
-/// blue-magenta; other photos develop as 25.
+/// blacks show smaller coloured patches and less blue-magenta cast (on two
+/// Sony α7C frames at ISO 204 800 the 8-24 px chroma fell to about a
+/// quarter; some cast and patching remain); other photos develop as 25.
 /// Recipes without the key keep version 1.
 pub const RENDER_VERSION: u64 = 26;
 

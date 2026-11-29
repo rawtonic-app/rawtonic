@@ -266,6 +266,7 @@ fn thumbnail_hash_for_engine(
         true,
         true,
         true,
+        true,
     )
 }
 
@@ -293,6 +294,37 @@ fn thumbnail_hash_before_base_colour(
         true,
         false,
         false,
+        false,
+        false,
+    )?;
+    (Some(&before) != thumbnail_hash_for_engine(path_str, adjustments_bytes, engine).as_ref())
+        .then_some(before)
+}
+
+/// The key a tile was cached under before renderVersion 26 restored RAW
+/// shadows' means over 13 × 13 blocks (2026-11-29), exactly as the release
+/// before computed it: 25 as the never-edited defaults' render version (a
+/// Reset's recipe too). While the original is unavailable (a cloud file
+/// macOS evicted), that tile is better than none. `None` where the key did
+/// not change.
+fn thumbnail_hash_before_wide_black(
+    path_str: &str,
+    adjustments_bytes: &[u8],
+    engine: u32,
+) -> Option<String> {
+    let before = thumbnail_hash_with(
+        path_str,
+        adjustments_bytes,
+        engine,
+        true,
+        None,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
         false,
     )?;
     (Some(&before) != thumbnail_hash_for_engine(path_str, adjustments_bytes, engine).as_ref())
@@ -323,6 +355,7 @@ fn thumbnail_hash_before_path_to_white(
         true,
         true,
         false,
+        false,
     )?;
     (Some(&before) != thumbnail_hash_for_engine(path_str, adjustments_bytes, engine).as_ref())
         .then_some(before)
@@ -351,6 +384,7 @@ fn thumbnail_hash_before_colour_noise(
         true,
         false,
         true,
+        true,
     )?;
     (Some(&before) != thumbnail_hash_for_engine(path_str, adjustments_bytes, engine).as_ref())
         .then_some(before)
@@ -375,6 +409,7 @@ fn thumbnail_hash_before_source_gamut(
         true,
         true,
         false,
+        true,
         true,
         true,
         true,
@@ -404,6 +439,7 @@ fn thumbnail_hash_before_camera_identity(
         true,
         true,
         true,
+        true,
     )
 }
 
@@ -425,6 +461,7 @@ fn thumbnail_hash_with_display_copy_held(
         false,
         false,
         false,
+        true,
         true,
         true,
         true,
@@ -453,6 +490,7 @@ fn thumbnail_hash_with_display_copy_renewed(
         true,
         true,
         true,
+        true,
     )
 }
 
@@ -478,6 +516,7 @@ fn thumbnail_hash_before_refreshes(
         true,
         true,
         true,
+        true,
     )
 }
 
@@ -499,6 +538,7 @@ fn thumbnail_hash_before_orf_preview(
         false,
         false,
         false,
+        true,
         true,
         true,
         true,
@@ -532,6 +572,7 @@ fn thumbnail_hash_before_hdr_rolloff(
         true,
         true,
         true,
+        true,
     )
 }
 
@@ -560,6 +601,7 @@ fn thumbnail_hash_with(
     base_colour: bool,
     colour_noise_v12: bool,
     path_to_white: bool,
+    wide_black: bool,
 ) -> Option<String> {
     let (source_path, _) = parse_virtual_path(path_str);
 
@@ -736,9 +778,13 @@ fn thumbnail_hash_with(
         {
             // The key of a tile from before renderVersion 22's base colour
             // hashed 21 here (`thumbnail_hash_before_base_colour`).
-            // Before renderVersion 25's path to white, 24.
-            let render_version = if path_to_white {
+            // Before renderVersion 25's path to white, 24; before 26's
+            // wide shadow means, 25.
+            let render_version = if wide_black {
                 rawtonic_engine::image_processing::RENDER_VERSION
+            } else if path_to_white {
+                rawtonic_engine::image_processing::RENDER_VERSION
+                    .min(rawtonic_engine::image_loader::WIDE_BLACK_RENDER_VERSION - 1)
             } else if base_colour {
                 rawtonic_engine::image_processing::RENDER_VERSION
                     .min(rawtonic_engine::path_to_white::PATH_TO_WHITE_RENDER_VERSION - 1)
@@ -2183,6 +2229,7 @@ fn previous_engine_tile_keys(path_str: &str, adjustments_bytes: &[u8]) -> Vec<St
 
 fn older_tile_keys_of_engine(path_str: &str, adjustments_bytes: &[u8], engine: u32) -> Vec<String> {
     [
+        thumbnail_hash_before_wide_black(path_str, adjustments_bytes, engine),
         thumbnail_hash_before_path_to_white(path_str, adjustments_bytes, engine),
         thumbnail_hash_before_colour_noise(path_str, adjustments_bytes, engine),
         thumbnail_hash_before_base_colour(path_str, adjustments_bytes, engine),
@@ -3260,6 +3307,29 @@ mod share_lookup_tests {
         );
     }
 
+    /// A never-edited RAW's or a Reset's tile changes its key with
+    /// renderVersion 26 (the defaults' render version); the fallback is the
+    /// key the release before computed (25), tried first. A saved edit with
+    /// its lens mode set keeps its key.
+    #[test]
+    fn a_raw_new_edit_tile_falls_back_to_render_version_25() {
+        let temp = tempfile::tempdir().unwrap();
+        let raw = temp.path().join("IMG_0006.ARW");
+        std::fs::write(&raw, b"not read for the key").unwrap();
+        let path = raw.to_string_lossy().into_owned();
+        let reset = b"{}";
+        let engine = crate::preview_proxy::ENGINE_VERSION;
+        let new = super::compute_thumbnail_cache_hash(&path, reset).unwrap();
+        let before = super::thumbnail_hash_before_wide_black(&path, reset, engine).unwrap();
+        assert_ne!(new, before);
+        assert_eq!(super::older_tile_keys(&path, reset).first(), Some(&before));
+        let lens_set = br#"{"renderVersion":25,"exposure":1,"lensCorrectionMode":"auto"}"#;
+        assert_eq!(
+            super::thumbnail_hash_before_wide_black(&path, lens_set, engine),
+            None
+        );
+    }
+
     /// A RAW tile of a new edit (a Reset's recipe) changes its key again
     /// with renderVersion 25 (`path-to-white-v1`); the fallback is the key
     /// the release before computed (24 as the never-edited defaults'
@@ -3276,7 +3346,8 @@ mod share_lookup_tests {
         let new = super::compute_thumbnail_cache_hash(&path, reset).unwrap();
         let before = super::thumbnail_hash_before_path_to_white(&path, reset, engine).unwrap();
         assert_ne!(new, before);
-        assert_eq!(super::older_tile_keys(&path, reset).first(), Some(&before));
+        // After the renderVersion 26 key, which comes first.
+        assert_eq!(super::older_tile_keys(&path, reset).get(1), Some(&before));
         let lens_set = br#"{"renderVersion":24,"exposure":1,"lensCorrectionMode":"auto"}"#;
         assert_eq!(
             super::thumbnail_hash_before_path_to_white(&path, lens_set, engine),
@@ -3391,8 +3462,9 @@ mod share_lookup_tests {
             )
             .unwrap();
             assert_ne!(new, before);
-            // Second: renderVersion 24's path to white came after it.
-            assert_eq!(super::older_tile_keys(&path, recipe).get(1), Some(&before));
+            // Third: renderVersion 25's path to white and 26's wide shadow
+            // means came after it.
+            assert_eq!(super::older_tile_keys(&path, recipe).get(2), Some(&before));
         }
         for kept in [
             &b"null"[..],

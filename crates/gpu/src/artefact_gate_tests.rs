@@ -2264,6 +2264,45 @@ fn black_chart(recipe: &Value, seed: u64) -> DynamicImage {
     .0
 }
 
+/// `black_chart`'s noise on a scene with an edge: the left half a bright
+/// grey (`EDGE_BRIGHT` of white), the right half `EDGE_DARK`, developed for
+/// `recipe`.
+const EDGE_BRIGHT: f64 = 0.2;
+const EDGE_DARK: f64 = 0.002;
+
+fn black_edge_chart(recipe: &Value, seed: u64) -> DynamicImage {
+    let grey = camera_of([1.0; 3]);
+    raw_mosaic_developed_with(
+        |x, _| {
+            let level = if x < W / 2 { EDGE_BRIGHT } else { EDGE_DARK };
+            grey.map(|c| c / grey[1] * level)
+        },
+        |_, _| 1.0,
+        |_| BLACK_READ_NOISE,
+        -256.0 / 3839.0,
+        recipe,
+        seed,
+    )
+    .0
+}
+
+/// The mean CIELAB difference of `b` from `a` over the columns `xs` (all
+/// rows but 24 at the top and bottom).
+fn mean_lab_shift(a: &LabImage, b: &LabImage, xs: std::ops::Range<u32>) -> [f64; 3] {
+    let mut sum = [0.0; 3];
+    let mut n = 0.0;
+    for y in 24..H - 24 {
+        for x in xs.clone() {
+            let (p, q) = (a.at(x, y), b.at(x, y));
+            for k in 0..3 {
+                sum[k] += q[k] - p[k];
+            }
+            n += 1.0;
+        }
+    }
+    sum.map(|v| v / n)
+}
+
 /// Per band of `black_chart` (inner part, 24 px from its edges): the mean
 /// a* and b*, and the rms of the 8-24 px band (box means over 9 px less
 /// those over 25 px) of chroma (a*, b*) over that of L*.
@@ -2438,6 +2477,34 @@ fn lifted_high_iso_blacks_stay_neutral() {
                     }
                 }
             }
+        }
+    }
+    // The wider window (renderVersion 26) must leave a bright subject beside
+    // deep shadow as 25 had it: the mean colour of the 160 px next to the
+    // edge on the bright side moves by less than 0.5 (CIELAB, each of L*,
+    // a*, b*).
+    let renders = [25, rawtonic_engine::image_processing::RENDER_VERSION].map(|version| {
+        let base = with_changes(&new_edit(), &json!({ "renderVersion": version }));
+        let chart = gate_chart(
+            format!("black edge, renderVersion {version}"),
+            Kind::Patches,
+            black_edge_chart(&base, 22),
+            0xB1AE_0000 + version,
+        );
+        [json!({}), json!({"shadows": 100, "blacks": 30})]
+            .map(|changes| render_lab(&context, &slot, &chart, &with_changes(&base, &changes)))
+    });
+    for (i, row) in ["defaults", "shadows +100 / blacks +30"].iter().enumerate() {
+        let bright = mean_lab_shift(&renders[0][i], &renders[1][i], W / 2 - 160..W / 2 - 4);
+        let dark = mean_lab_shift(&renders[0][i], &renders[1][i], W / 2 + 4..W / 2 + 160);
+        if print {
+            println!(
+                "edge {row}: bright side 26 - 25 L* {:+.3} a* {:+.3} b* {:+.3}; dark side L* {:+.3} a* {:+.3} b* {:+.3}",
+                bright[0], bright[1], bright[2], dark[0], dark[1], dark[2]
+            );
+        }
+        if bright.iter().any(|d| d.abs() >= 0.5) {
+            failures.push(format!("edge {row}: the bright side moved {bright:.3?}"));
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
