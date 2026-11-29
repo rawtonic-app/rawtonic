@@ -3845,8 +3845,9 @@ mod tests {
             br#"{"version":1,"rating":0,"tags":[],"adjustments":null}"#,
         )
         .unwrap();
-        // The editor's map adds what the engine's new edit leaves to the
-        // camera's data (`image_processing::start_new_edit`).
+        // The editor's map only adds what the engine's new edit leaves out
+        // (`image_processing::start_new_edit`); since VKEY1 that names the
+        // camera's lens versions too, so the engine's stay.
         let mut raw = serde_json::Map::new();
         raw.insert("toneVersion".into(), serde_json::json!(2));
         raw.insert("cameraGeometryVersion".into(), serde_json::json!(10));
@@ -3881,7 +3882,10 @@ mod tests {
             rawtonic_engine::image_processing::TONE_VERSION,
             "a new edit's versions"
         );
-        assert_eq!(new["cameraGeometryVersion"], 10);
+        assert_eq!(
+            new["cameraGeometryVersion"],
+            rawtonic_engine::embedded_lens::GEOMETRY_VERSION
+        );
         // In the new edit's tone response, as the open photograph pastes it
         // (useEditorActions.test.ts: "expresses carried Blacks … Reset photo").
         let blacks = new["blacks"].as_f64().unwrap();

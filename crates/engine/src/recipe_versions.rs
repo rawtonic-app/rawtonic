@@ -1671,6 +1671,7 @@ mod tests {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let quoted = regex::Regex::new(r#""([a-z][A-Za-z0-9]*Version)""#).unwrap();
         let field = regex::Regex::new(r"(?m)^\s+([a-z][A-Za-z0-9]*Version)\??:").unwrap();
+        let single = regex::Regex::new(r"'([a-z][A-Za-z0-9]*Version)'").unwrap();
         // Spelled with "Version" but not recipe keys.
         let not_recipe = ["requireSignedVersion"];
         let mut found = std::collections::BTreeSet::new();
@@ -1697,12 +1698,7 @@ mod tests {
             let ts = std::fs::read_to_string(root.join(file)).unwrap();
             found.extend(field.captures_iter(&ts).map(|c| c[1].to_string()));
             found.extend(quoted.captures_iter(&ts).map(|c| c[1].to_string()));
-            found.extend(
-                regex::Regex::new(r"'([a-z][A-Za-z0-9]*Version)'")
-                    .unwrap()
-                    .captures_iter(&ts)
-                    .map(|c| c[1].to_string()),
-            );
+            found.extend(single.captures_iter(&ts).map(|c| c[1].to_string()));
         }
         assert!(found.len() > 25, "{found:?}");
         let unlisted: Vec<_> = found

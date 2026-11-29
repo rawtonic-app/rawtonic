@@ -2072,12 +2072,9 @@ pub fn never_edited_versions(
         return (CA_VERSION, current);
     }
     (
-        ca_version_of(adjustments)
-            .max(KEYLESS_EDIT_CA_VERSION)
-            .min(CA_VERSION),
-        geometry_version_of(adjustments)
-            .max(KEYLESS_EDIT_GEOMETRY_VERSION)
-            .min(current),
+        ca_version_of(adjustments).clamp(KEYLESS_EDIT_CA_VERSION, CA_VERSION),
+        // `current` may be below the pin (facts from before it, offline).
+        current.min(geometry_version_of(adjustments).max(KEYLESS_EDIT_GEOMETRY_VERSION)),
     )
 }
 
