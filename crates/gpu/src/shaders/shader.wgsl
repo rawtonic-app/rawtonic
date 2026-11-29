@@ -6846,11 +6846,13 @@ fn apply_band_contrast_log_v3(
 // the fields were made): the processed pixel is not compared with the
 // input's level, so the sharpening's and noise reduction's own changes are
 // not raised. Both directions.
-// Amounts: version 3's (raising) and version 2's (lowering) × 1.25, the
-// best of × 1 and × 1.25 against Camera Raw on CORP1 val (notes:
+// Amounts: version 3's (raising) and version 2's (lowering) × 0.95, the
+// largest that keeps the halo of a wide bright area on a moderately darker
+// ground within version 4's (× 1.25 was closer to Camera Raw on CORP1 val
+// but raised that halo to 3.5 L* at +100 against version 4's 3.0; notes:
 // benchmark-results/clrim1-2026-11-29).
-const CLARITY5_GAIN_RAISE: f32 = CLARITY3_GAIN_RAISE * 1.25;
-const CLARITY5_GAIN_LOWER: f32 = CLARITY2_GAIN_LOWER * 1.25;
+const CLARITY5_GAIN_RAISE: f32 = CLARITY3_GAIN_RAISE * 0.95;
+const CLARITY5_GAIN_LOWER: f32 = CLARITY2_GAIN_LOWER * 0.95;
 
 fn apply_band_contrast_log_v5(
     color_linear: vec3<f32>,

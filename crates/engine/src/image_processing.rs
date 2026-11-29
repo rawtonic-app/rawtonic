@@ -8230,7 +8230,7 @@ pub const CLARITY_VERSION_KEY: &str = "clarityVersion";
 /// (±0.5 EV) and faded out across steps of more than about 1.2 EV before it
 /// is blurred (level fields on version 4's grid, gpu crate `clarity_base`;
 /// σ three times the large blur's, the scale Camera Raw's Clarity acts at),
-/// amounts × 1.25: version 3/4 measured a structure narrower than its rings
+/// amounts × 0.95: version 3/4 measured a structure narrower than its rings
 /// (a lit post against a dark room) against the dark, so it brightened by
 /// up to 24 L* at +50, wholly or in noisy bands along its edges (VAUD1 F1;
 /// task CLRIM1, notes: benchmark-results/clrim1-2026-11-29).
