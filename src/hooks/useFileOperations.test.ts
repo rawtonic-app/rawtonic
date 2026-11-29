@@ -19,6 +19,7 @@ import {
   type KeptCopies,
   type MovePlan,
   type SessionMoveOffer,
+  sharedFileRefusal,
   showKeptCopies,
   undoHint,
   type TrashContents,
@@ -653,6 +654,21 @@ describe('moving to the Trash', () => {
     expect(calls()).not.toContain('delete_files_with_associated');
     await hook().executeDelete(['/s/D.RAF']);
     expect(calls()).toContain('delete_files_from_disk');
+  });
+
+  it('names a photo sharing its file with another in the interface language, with the way forward', async () => {
+    const refusal = '/lib/A.CR2 shares its file with /lib/B.CR2; nothing was trashed';
+    vi.mocked(invoke).mockImplementation((command) =>
+      command === 'delete_files_from_disk' ? Promise.reject(refusal) : Promise.resolve(undefined)
+    );
+    await hook().executeDelete(['/lib/A.CR2']);
+    const text = vi.mocked(toast.error).mock.calls.at(-1)?.[0] as string;
+    expect(text).toContain('A.CR2');
+    expect(text).toContain('B.CR2');
+    expect(text).not.toContain('nothing was trashed');
+    expect(text).not.toContain('/lib/');
+    expect(sharedFileRefusal({ code: 'internal', message: refusal })).toEqual({ name: 'A.CR2', other: 'B.CR2' });
+    expect(sharedFileRefusal('Could not delete it')).toBeNull();
   });
 
   it('a failed save of another photo does not hold the operation up', async () => {

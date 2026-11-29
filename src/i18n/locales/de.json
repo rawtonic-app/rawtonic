@@ -4373,6 +4373,7 @@
         "copying": "{{label}}: {{done}} von {{total}} kopiert",
         "createFolderFailed": "Ordner konnte nicht erstellt werden: {{error}}",
         "deleteFailed": "Dateien konnten nicht in den Papierkorb: {{error}}",
+        "deleteSharedFile": "„{{name}}“ und „{{other}}“ sind zwei Namen derselben Datei (ein Hardlink); „{{name}}“ wurde nicht in den Papierkorb gelegt, nichts wurde verändert. Entferne zuerst „{{other}}“ aus der Bibliothek (die Datei bleibt) und lege dann „{{name}}“ in den Papierkorb.",
         "keptCopies_one": "{{count}} Kopie bleibt auf dem anderen Laufwerk; ihr Original blieb unberührt:",
         "keptCopies_other": "{{count}} Kopien bleiben auf dem anderen Laufwerk; ihre Originale blieben unberührt:",
         "keptCopyIncomplete": "{{name}} (vielleicht unvollständig)",

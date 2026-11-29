@@ -231,6 +231,18 @@ it('takes the keyboard while open and gives it back', async () => {
   expect(document.activeElement).toBe(control);
 });
 
+it('Enter confirms the chosen settings, and a focused button keeps its own Enter', async () => {
+  render(<CopySettingsDialogHost />);
+  const { result } = renderHook(useEditorActions);
+  await act(() => result.current.handleCopyAdjustments());
+  const dialog = screen.getByRole('dialog', { name: 'Copy adjustments' });
+  // Cancel is a button: Enter there leaves the decision to its own click.
+  fireEvent.keyDown(screen.getByRole('button', { name: 'Cancel' }), { key: 'Enter' });
+  expect(screen.getByRole('dialog')).toBeTruthy();
+  fireEvent.keyDown(dialog, { key: 'Enter' });
+  expect(screen.queryByRole('dialog')).toBeNull();
+});
+
 it('remembers the layers chosen on a photograph and None clears the versions too', async () => {
   render(<CopySettingsDialogHost />);
   const { result } = renderHook(useEditorActions);

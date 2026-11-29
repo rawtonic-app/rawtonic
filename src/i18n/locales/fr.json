@@ -4554,6 +4554,7 @@
         "copying": "{{label}} : {{done}} sur {{total}} copiés",
         "createFolderFailed": "Impossible de créer le dossier : {{error}}",
         "deleteFailed": "Impossible de placer les fichiers dans la corbeille : {{error}}",
+        "deleteSharedFile": "« {{name}} » et « {{other}} » sont deux noms d’un même fichier (un lien physique) : « {{name}} » n’a pas été mis à la corbeille et rien n’a été modifié. Retirez d’abord « {{other}} » de la photothèque (le fichier reste), puis mettez « {{name}} » à la corbeille.",
         "keptCopies_one": "{{count}} copie reste sur l'autre disque ; son original n'a pas été touché :",
         "keptCopies_many": "{{count}} copies restent sur l'autre disque ; leurs originaux n'ont pas été touchés :",
         "keptCopies_other": "{{count}} copies restent sur l'autre disque ; leurs originaux n'ont pas été touchés :",

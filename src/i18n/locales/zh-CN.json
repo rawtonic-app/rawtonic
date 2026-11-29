@@ -4250,6 +4250,7 @@
         "copying": "{{label}}：已复制 {{done}} / {{total}}",
         "createFolderFailed": "无法创建文件夹：{{error}}",
         "deleteFailed": "无法将文件移到废纸篓：{{error}}",
+        "deleteSharedFile": "“{{name}}”与“{{other}}”是同一文件的两个名称（硬链接），因此“{{name}}”未移到废纸篓，也没有任何改动。请先把“{{other}}”从资料库中移除（文件保留），再将“{{name}}”移到废纸篓。",
         "keptCopies_other": "{{count}} 个副本留在另一个驱动器上；原件未被改动：",
         "keptCopyIncomplete": "{{name}}（可能不完整）",
         "keptCopyTrashed": "{{name}} 在其驱动器的废纸篓中；将它从废纸篓中拖出即可取回。",

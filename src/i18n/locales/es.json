@@ -4554,6 +4554,7 @@
         "copying": "{{label}}: {{done}} de {{total}} copiados",
         "createFolderFailed": "No se pudo crear la carpeta: {{error}}",
         "deleteFailed": "No se pudieron mover los archivos a la papelera: {{error}}",
+        "deleteSharedFile": "«{{name}}» y «{{other}}» son dos nombres del mismo archivo (un enlace físico): «{{name}}» no se movió a la papelera y no se cambió nada. Quita primero «{{other}}» de la biblioteca (el archivo se conserva) y luego envía «{{name}}» a la papelera.",
         "keptCopies_one": "{{count}} copia queda en la otra unidad; su original no se ha tocado:",
         "keptCopies_many": "{{count}} copias quedan en la otra unidad; sus originales no se han tocado:",
         "keptCopies_other": "{{count}} copias quedan en la otra unidad; sus originales no se han tocado:",

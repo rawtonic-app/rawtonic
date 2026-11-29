@@ -4250,6 +4250,7 @@
         "copying": "{{label}}：已複製 {{done}} / {{total}}",
         "createFolderFailed": "無法建立資料夾：{{error}}",
         "deleteFailed": "無法將檔案移到垃圾桶：{{error}}",
+        "deleteSharedFile": "「{{name}}」與「{{other}}」是同一檔案的兩個名稱（硬連結），因此「{{name}}」未移到垃圾桶，也沒有任何變更。請先將「{{other}}」從資料庫移除（檔案保留），再將「{{name}}」移到垃圾桶。",
         "keptCopies_other": "{{count}} 個副本留在另一個磁碟上；原始檔未被更動：",
         "keptCopyIncomplete": "{{name}}（可能不完整）",
         "keptCopyTrashed": "{{name}} 在其磁碟的垃圾桶中；將它從垃圾桶中拖出即可取回。",

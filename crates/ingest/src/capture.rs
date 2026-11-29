@@ -898,6 +898,18 @@ fn rational(value: Option<rawler::formats::tiff::Rational>) -> Option<f64> {
         .map(|r| r.n as f64 / r.d as f64)
 }
 
+/// The lens name of a maker-note lens ID the decoder leaves as candidates
+/// (Canon's LensType of third-party lenses, narrowed by the lens's own focal
+/// range and aperture): the one lens left, or a name every candidate shares.
+/// Several different lenses name none; a wrong name is worse than a blank.
+fn candidate_lens_name(candidates: &[rawler::lens::LensDescription]) -> Option<String> {
+    let mut names = candidates
+        .iter()
+        .filter_map(|lens| clean(Some(&format!("{} {}", lens.lens_make, lens.lens_model))));
+    let first = names.next()?;
+    names.all(|name| name == first).then_some(first)
+}
+
 fn apply_raw(capture: &mut Capture, metadata: &rawler::decoders::RawMetadata) {
     let exif = &metadata.exif;
     best_date(
@@ -938,7 +950,8 @@ fn apply_raw(capture: &mut Capture, metadata: &rawler::decoders::RawMetadata) {
                 .lens
                 .as_ref()
                 .and_then(|lens| clean(Some(&format!("{} {}", lens.lens_make, lens.lens_model))))
-        });
+        })
+        .or_else(|| candidate_lens_name(&metadata.lens_candidates));
     capture.iso = capture.iso.or(exif
         .iso_speed_ratings
         .map(u32::from)
@@ -2151,6 +2164,54 @@ pub(crate) mod tests {
         fn seek(&mut self, to: SeekFrom) -> std::io::Result<u64> {
             self.0.seek(to)
         }
+    }
+
+    fn candidate(make: &str, model: &str) -> rawler::lens::LensDescription {
+        let mut lens = rawler::lens::get_lenses()[0].clone();
+        lens.lens_make = make.into();
+        lens.lens_model = model.into();
+        lens
+    }
+
+    /// A maker-note lens ID that leaves one lens names it; one that leaves
+    /// several different lenses names none (a blank is better than a wrong
+    /// name), several entries of one name still name it.
+    #[test]
+    fn candidate_lenses_name_the_lens_only_when_they_agree() {
+        assert_eq!(candidate_lens_name(&[]), None);
+        let sigma = candidate("Sigma", "30mm f/1.4 EX DC HSM");
+        assert_eq!(
+            candidate_lens_name(std::slice::from_ref(&sigma)).as_deref(),
+            Some("Sigma 30mm f/1.4 EX DC HSM")
+        );
+        assert_eq!(
+            candidate_lens_name(&[sigma.clone(), sigma.clone()]).as_deref(),
+            Some("Sigma 30mm f/1.4 EX DC HSM")
+        );
+        assert_eq!(
+            candidate_lens_name(&[sigma, candidate("Sigma", "50mm f/1.4 EX DG HSM")]),
+            None
+        );
+    }
+
+    /// Lenses a file names only by the maker note's lens code (raw.pixls.us
+    /// CC0 samples 830 and 3332; names agree with exiftool's output on
+    /// them, our own tables are rawler's lens database).
+    #[test]
+    #[ignore = "requires RAWTONIC_RAW_FIXTURES with Pentax_K-x_12bit__3_2_.DNG and Canon_EOS_Kiss_M_3_2.CR3"]
+    fn lens_names_come_from_maker_note_lens_ids() {
+        let dir = std::path::PathBuf::from(
+            std::env::var("RAWTONIC_RAW_FIXTURES").expect("local fixture directory"),
+        );
+        let lens = |name: &str| from_bytes(&fs::read(dir.join(name)).unwrap()).lens;
+        assert_eq!(
+            lens("Pentax_K-x_12bit__3_2_.DNG").as_deref(),
+            Some("smc PENTAX-DA L 18-55mm F3.5-5.6")
+        );
+        assert_eq!(
+            lens("Canon_EOS_Kiss_M_3_2.CR3").as_deref(),
+            Some("Sigma 30mm f/1.4 EX DC HSM")
+        );
     }
 
     /// Real RAWs (local fixtures, never in the repository): the library's
