@@ -165,6 +165,7 @@ function AutoStackDialog({ paths }: { paths: string[] }) {
         <label className="studio-auto-stack-interval">
           <span>{t('stacks.auto.interval')}</span>
           <input
+            className="adjustment-track"
             type="range"
             min={0}
             max={INTERVALS.length - 1}
@@ -187,6 +188,7 @@ function AutoStackDialog({ paths }: { paths: string[] }) {
           <label className="studio-auto-stack-interval">
             <span>{t('stacks.auto.similarity')}</span>
             <input
+              className="adjustment-track"
               type="range"
               min={0.5}
               max={0.95}
@@ -230,10 +232,10 @@ function AutoStackDialog({ paths }: { paths: string[] }) {
           </p>
         )}
         <footer>
-          <button type="button" onClick={close}>
+          <button type="button" className="studio-button" onClick={close}>
             {t('stacks.auto.cancel')}
           </button>
-          <button type="submit" className="is-primary" disabled={applying || !shown?.groups.length}>
+          <button type="submit" className="studio-button is-primary" disabled={applying || !shown?.groups.length}>
             {t('stacks.auto.apply', { count: shown?.groups.length ?? 0 })}
           </button>
         </footer>

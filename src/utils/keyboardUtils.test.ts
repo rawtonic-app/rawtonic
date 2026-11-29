@@ -130,6 +130,14 @@ describe('keybinds', () => {
     // Without ⌘ the key keeps its place (German + is rotate right's ]).
     expect(key({ code: 'BracketRight', key: '+' })).toEqual(['BracketRight']);
   });
+
+  it('names the keys as the keycaps of the UI language read (Entf, Leertaste), English elsewhere', () => {
+    expect(formatCombo(['Delete'], 'windows')).toBe('Delete');
+    expect(formatCombo(['Delete'], 'windows', 'de')).toBe('Entf');
+    expect(formatCombo(['ctrl', 'Space'], 'linux', 'de-DE')).toBe('Strg+Leertaste');
+    expect(formatCombo(['Space'], 'linux', 'fr')).toBe('Espace');
+    expect(shortcutHint('toggle_export', null, 'windows', 'de')).toBe('Strg+Umschalt+E');
+  });
 });
 
 describe('fieldOwnsKey with a command key', () => {

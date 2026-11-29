@@ -190,8 +190,8 @@ Not covered: dialogs that start from a native file or folder picker (Open, Impor
 Checks per shot (`src/uiShots/checks.ts`; elements behind a modal, menu or other layer are left out):
 - `viewport-overflow`: a control or text outside the window that no scrolling container explains, or the page scrolling sideways;
 - `container-overflow`: text or a control sticking out of its parent; `text-clipped`: text cut off by `overflow: hidden` without an ellipsis (or ellipsized without a `title` to read the rest);
-- `overlap`: two controls of one layer that cover each other; `tiny-target`: a control under 16 × 16 px (a checkbox counts with its label; a link inside a sentence is exempt);
-- `focus-ring`: Tab through the first six controls of the state: each must show an outline or ring;
+- `overlap`: two controls of one layer that cover each other; `tiny-target`: a control under 16 × 16 px (a checkbox counts with its label; a link inside a sentence is exempt; WCAG 2.2 AA asks 24 × 24 px: the gate stays at 16 until the dense toolbars are audited, UIFIX1 measured 253 more findings at 24);
+- `focus-ring`: Tab through the first six controls of the state: each must show an outline or ring (or sit in a field whose `:focus-within` outline shows it);
 - `untranslated` (German): a visible text equal to the English text of a string the German file translates, or English words with no key (loan words the German file spells alike are known).
 
 A failure is a finding that is not in `scripts/ui-shots/baseline.json`, or a state that could not be reached. The baseline holds the findings that were open when the gate was added (`note: "open"`; one entry per `check|element`, whatever the state, size and language): a fixed defect is deleted from it, a new one is fixed or, with the reason in the `note`, recorded. A state that needs a new mock answer shows up as UNREACHABLE; add the answer in `defaultHandlers.ts` rather than skipping the state. A new dialog or panel gets its state in `states.ts` in the same change; text a state injects itself (not interface text) goes into the state's `fixtures` so the translation check skips it.
