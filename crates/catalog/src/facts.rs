@@ -8,7 +8,7 @@
 use crate::CatalogError;
 use crate::Library;
 use anyhow::Result;
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 use std::{
     path::{Path, PathBuf},
@@ -426,6 +426,7 @@ impl Library {
             if cancel.load(Ordering::Relaxed) {
                 break;
             }
+            let before = *cursor;
             *cursor = rowid;
             looked += 1;
             let path: PathBuf = self.join_root(root, external, relative);
@@ -433,32 +434,59 @@ impl Library {
                 continue;
             };
             let _turn = facts.camera_rating.is_some().then(turn);
-            // Only while it is still unread: a newer record (an ingest's)
-            // is never replaced by the pass.
-            let tx = self.conn.unchecked_transaction()?;
-            let unread: bool = tx
-                .query_row("SELECT facts_read=0 FROM assets WHERE id=?", [&id], |r| {
-                    r.get(0)
-                })
-                .optional()?
-                .unwrap_or(false);
-            if unread {
-                let (written, rating) = write_facts(&tx, &id, &facts)?;
-                if written {
-                    self.adopt_sidecar_on_disk(&tx, &id, &path)?;
-                    crate::capture_time::apply_imported_capture_time(&tx, &id)?;
+            // A write that failed (the library busy beyond `busy_timeout`)
+            // leaves the cursor before this photograph, so the pass tries it
+            // again when it goes on.
+            let (written, rating) = match self.record_read_facts(&id, &path, &facts) {
+                Ok(outcome) => outcome,
+                Err(e) => {
+                    *cursor = before;
+                    return Err(e);
                 }
-                recorded += usize::from(written);
-                if let Some(rating) = rating {
-                    rated.push((path, rating));
-                }
+            };
+            recorded += usize::from(written);
+            if let Some(rating) = rating {
+                rated.push((path, rating));
             }
-            tx.commit()?;
             if !pause.is_zero() {
                 std::thread::sleep(pause);
             }
         }
         Ok((looked, recorded, rated))
+    }
+
+    /// Records `facts` read from the file of asset `id` at `path` while it
+    /// is still unread: whether they were written, and the camera's rating
+    /// it took.
+    fn record_read_facts(
+        &self,
+        id: &str,
+        path: &Path,
+        facts: &CaptureFacts,
+    ) -> Result<(bool, Option<u8>), CatalogError> {
+        // Only while it is still unread: a newer record (an ingest's)
+        // is never replaced by the pass. The write lock is taken first
+        // (IMMEDIATE), so beside another writer it waits its turn
+        // (`busy_timeout`) rather than failing at once when a read
+        // snapshot cannot become a write (SQLITE_BUSY_SNAPSHOT).
+        let tx = rusqlite::Transaction::new_unchecked(&self.conn, TransactionBehavior::Immediate)?;
+        let unread: bool = tx
+            .query_row("SELECT facts_read=0 FROM assets WHERE id=?", [id], |r| {
+                r.get(0)
+            })
+            .optional()?
+            .unwrap_or(false);
+        let mut outcome = (false, None);
+        if unread {
+            let (written, rating) = write_facts(&tx, id, facts)?;
+            if written {
+                self.adopt_sidecar_on_disk(&tx, id, path)?;
+                crate::capture_time::apply_imported_capture_time(&tx, id)?;
+            }
+            outcome = (written, rating);
+        }
+        tx.commit()?;
+        Ok(outcome)
     }
 
     /// Reads every present photograph not read yet, at once (tests, the

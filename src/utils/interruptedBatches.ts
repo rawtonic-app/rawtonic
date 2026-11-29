@@ -20,7 +20,7 @@ import { useActivityStore } from '../store/useActivityStore';
 import { useLibraryStore } from '../store/useLibraryStore';
 import { notify } from '../activity/notify';
 import { invokeInOrder } from './catalogWrites';
-import { catalogChanged } from './catalogEvents';
+import { catalogChanged, holdingCatalogChanges } from './catalogEvents';
 import { writeRecipeRepair } from '../hooks/useEditorActions';
 import { deleteKeywordTags, displayKeyword, renameKeywordTags } from './keywordTree';
 
@@ -107,8 +107,13 @@ export async function applyToRest(batch: InterruptedBatch) {
 }
 
 /** Writes back what the batch changed, field by field (the rest of each
- * photograph's metadata stays as it is now). */
-export async function undoApplied(batch: InterruptedBatch) {
+ * photograph's metadata stays as it is now): one catalog change for all
+ * its parts (a rating or keyword per group of photographs). */
+export function undoApplied(batch: InterruptedBatch) {
+  return holdingCatalogChanges(() => undoAppliedParts(batch));
+}
+
+async function undoAppliedParts(batch: InterruptedBatch) {
   const { undo } = batch;
   if (undo.length === 0) return;
   const paths = undo.map((entry) => entry.path);

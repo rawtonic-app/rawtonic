@@ -40,6 +40,11 @@ export function useCatalogSearch() {
   // A new list (a folder refreshed after a rename, move or background
   // tagging) is asked about again: its paths or keywords may have changed.
   const imageList = useLibraryStore((s) => s.imageList);
+  // A folder being opened: its list is emptied until it has loaded. Asked
+  // now, the search and the folder's catalog paths would be asked again for
+  // the loaded list (METW1, XMPQ1); a photo decoding (also `isViewLoading`)
+  // leaves the list as it is.
+  const listPending = useLibraryStore((s) => s.isViewLoading && s.imageList.length === 0);
 
   // Facts the background pass recorded (a library opened after an update,
   // photographs added by an edit), edits that changed a recipe's AI facts
@@ -92,6 +97,7 @@ export function useCatalogSearch() {
       setLibrary({ catalogMatches: null, catalogKnown: null });
       return;
     }
+    if (listPending) return;
     const { listed } = listing();
     const search = (asked: Rule) => searchLibrary(directory, asked, listed);
     let cancelled = false;
@@ -143,7 +149,7 @@ export function useCatalogSearch() {
       clearTimeout(timer);
       stop();
     };
-  }, [directory, text, selection, eyes, suggestion, imageList]);
+  }, [directory, text, selection, eyes, suggestion, imageList, listPending]);
 }
 
 /** The shown folder's or album's rule (photographs a listing shows that

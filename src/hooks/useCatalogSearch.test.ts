@@ -7,6 +7,7 @@ import { useCatalogSearch, SEARCH_DELAY_MS } from './useCatalogSearch';
 import { notify as toast } from '../activity/notify';
 import { useLibraryStore } from '../store/useLibraryStore';
 import { catalogChanged } from '../utils/catalogWrites';
+import { XMP_STATUS_CHANGED } from '../utils/catalogEvents';
 import { IMPORTS_CHANGED } from '../utils/folderSync';
 import { OFFLINE_CHANGED } from '../utils/offline';
 import { RawStatus } from '../components/ui/AppProperties';
@@ -274,4 +275,54 @@ it('asks which photographs the catalog holds when the metadata browser shows, so
   expect(mockInvoke).toHaveBeenCalledTimes(2);
   expect(useLibraryStore.getState().catalogMatches?.size).toBe(1);
   useMetadataBrowserStore.setState({ open: false });
+});
+
+it('asks a folder being opened once, for its loaded list, not also for the emptied one (XMPQ1)', async () => {
+  // The filter's searches name the camera; the folder's catalog paths do not.
+  const filtered = () =>
+    mockInvoke.mock.calls.filter(([, args]) => JSON.stringify((args as { rule: unknown }).rule).includes('X-T4'))
+      .length;
+  const known = () => mockInvoke.mock.calls.length - filtered();
+  const searches = filtered;
+  useLibraryStore.getState().setFilterCriteria({ metadata: { camera: ['X-T4'] } });
+  useLibraryStore.setState({ currentFolderPath: '/job/Capture', imageList: [{ path: '/job/Capture/a.arw' }] as never });
+  renderHook(() => useCatalogSearch());
+  await settle();
+  expect([searches(), known()]).toEqual([1, 1]);
+  // Another folder: its list is emptied while it loads.
+  act(() => useLibraryStore.setState({ isViewLoading: true, currentFolderPath: '/job/Selects', imageList: [] }));
+  await settle();
+  expect([searches(), known()]).toEqual([1, 1]);
+  act(() => useLibraryStore.setState({ imageList: [{ path: '/job/Selects/b.arw' }] as never }));
+  await settle();
+  act(() => useLibraryStore.setState({ isViewLoading: false }));
+  await settle();
+  expect([searches(), known()]).toEqual([2, 2]);
+  // An empty folder is asked once it has loaded.
+  act(() => useLibraryStore.setState({ isViewLoading: true, currentFolderPath: '/job/Empty', imageList: [] }));
+  await settle();
+  expect([searches(), known()]).toEqual([2, 2]);
+  act(() => useLibraryStore.setState({ isViewLoading: false }));
+  await settle();
+  expect([searches(), known()]).toEqual([3, 3]);
+  // A photo decoding with the list shown asks nothing.
+  act(() => useLibraryStore.setState({ isViewLoading: true }));
+  await settle();
+  expect(searches()).toBe(3);
+  useLibraryStore.setState({ isViewLoading: false, currentFolderPath: null, imageList: [] });
+  useLibraryStore.getState().setFilterCriteria({ metadata: {} });
+});
+
+it('does not search again after a write that changed only XMP sidecars (XMPQ1)', async () => {
+  useLibraryStore.getState().setFilterCriteria({ metadata: { camera: ['X-T4'] } });
+  renderHook(() => useCatalogSearch());
+  await settle();
+  const asked = mockInvoke.mock.calls.length;
+  act(() => window.dispatchEvent(new Event(XMP_STATUS_CHANGED)));
+  await settle();
+  expect(mockInvoke.mock.calls.length).toBe(asked);
+  act(() => catalogChanged());
+  await settle();
+  expect(mockInvoke.mock.calls.length).toBeGreaterThan(asked);
+  useLibraryStore.getState().setFilterCriteria({ metadata: {} });
 });

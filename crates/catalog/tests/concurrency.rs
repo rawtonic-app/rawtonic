@@ -154,3 +154,54 @@ fn concurrent_wal_reads_preserve_long_verbatim_and_literal_paths() {
         .unwrap();
     assert_eq!(integrity, "ok");
 }
+
+/// The capture-facts pass beside another writer (an XMP check, a rating
+/// batch): it waits for the write lock rather than failing at once. A
+/// deferred transaction that read first could not become a write once the
+/// other writer committed (SQLITE_BUSY_SNAPSHOT, "database is locked"),
+/// and the pass stopped (XMPQ1).
+#[test]
+fn the_facts_pass_waits_for_another_writer_instead_of_failing() {
+    use rawtonic_catalog::CaptureFacts;
+    use std::sync::atomic::AtomicBool;
+    let temp = tempfile::tempdir().unwrap();
+    let capture = temp.path().join("Capture");
+    let lib = Library::create(temp.path(), "Busy", Mode::Session).unwrap();
+    for name in ["A.ARW", "B.ARW"] {
+        std::fs::write(capture.join(name), name).unwrap();
+        lib.add_asset(&capture.join(name)).unwrap();
+    }
+    assert_eq!(lib.facts_backlog().unwrap(), 2);
+    let db = temp.path().join("session.sqlite");
+    let (locked, wait) = mpsc::channel();
+    let writer = std::thread::spawn(move || {
+        let conn = rusqlite::Connection::open(&db).unwrap();
+        conn.execute_batch("BEGIN IMMEDIATE; UPDATE assets SET missing=missing;")
+            .unwrap();
+        locked.send(()).unwrap();
+        std::thread::sleep(Duration::from_millis(300));
+        conn.execute_batch("COMMIT").unwrap();
+    });
+    wait.recv().unwrap();
+    // The other writer holds the lock while this pass reads its first file.
+    let started = Instant::now();
+    let (looked, recorded, _) = lib
+        .fill_facts(
+            &mut 0,
+            256,
+            Duration::ZERO,
+            &AtomicBool::new(false),
+            &|_| {
+                Some(CaptureFacts {
+                    iso: Some(400),
+                    ..Default::default()
+                })
+            },
+            &|| (),
+        )
+        .expect("the pass waits for the other writer");
+    writer.join().unwrap();
+    assert_eq!((looked, recorded), (2, 2));
+    assert!(started.elapsed() >= Duration::from_millis(250));
+    assert_eq!(lib.facts_backlog().unwrap(), 0);
+}

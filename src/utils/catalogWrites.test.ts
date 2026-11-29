@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import { afterAll, expect, it, vi } from 'vitest';
 import { invoke } from '@tauri-apps/api/core';
-import { CATALOG_CHANGED, invokeInOrder } from './catalogWrites';
+import { CATALOG_CHANGED, catalogChanged, holdingCatalogChanges, invokeInOrder } from './catalogWrites';
+import { XMP_STATUS_CHANGED } from './catalogEvents';
 import { PHOTO_WRITES_SETTLED } from './photoWrites';
 
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }));
@@ -151,4 +152,51 @@ it('announces only the photographs a keyword batch could not save, the others as
   } finally {
     window.removeEventListener(PHOTO_WRITES_SETTLED, settled);
   }
+});
+
+it('announces a sidecar-only write as an XMP status change, not as a catalog change (XMPQ1)', async () => {
+  vi.mocked(invoke).mockResolvedValue({ written: 1, unsaved: [] });
+  const catalog = vi.fn();
+  const status = vi.fn();
+  window.addEventListener(CATALOG_CHANGED, catalog);
+  window.addEventListener(XMP_STATUS_CHANGED, status);
+  await invokeInOrder('session_write_pending_xmp', { paths: ['/a'] }, 'pendingXmp', { sidecarsOnly: true });
+  await vi.waitFor(() => expect(status).toHaveBeenCalledTimes(1));
+  expect(catalog).not.toHaveBeenCalled();
+  // A metadata write still tells searches.
+  await invokeInOrder('set_rating_for_paths', { paths: ['/a'], rating: 2 });
+  await vi.waitFor(() => expect(catalog).toHaveBeenCalledTimes(1));
+  expect(status).toHaveBeenCalledTimes(1);
+  window.removeEventListener(CATALOG_CHANGED, catalog);
+  window.removeEventListener(XMP_STATUS_CHANGED, status);
+});
+
+it('announces the catalog changes of a batch once, when its last part settled (XMPQ1)', async () => {
+  vi.mocked(invoke).mockResolvedValue([]);
+  const catalog = vi.fn();
+  window.addEventListener(CATALOG_CHANGED, catalog);
+  const result = await holdingCatalogChanges(async () => {
+    for (const rating of [1, 2, 3]) await invokeInOrder('set_rating_for_paths', { paths: [`/${rating}`], rating });
+    // A part that failed is part of it too.
+    vi.mocked(invoke).mockRejectedValueOnce('database is locked');
+    await invokeInOrder('set_rating_for_paths', { paths: ['/4'], rating: 4 }).catch(() => undefined);
+    expect(catalog).not.toHaveBeenCalled();
+    return 'done';
+  });
+  expect(result).toBe('done');
+  expect(catalog).toHaveBeenCalledTimes(1);
+  // A batch that changed nothing announces nothing; after it, writes announce at once.
+  await holdingCatalogChanges(async () => undefined);
+  expect(catalog).toHaveBeenCalledTimes(1);
+  catalogChanged();
+  expect(catalog).toHaveBeenCalledTimes(2);
+  // Also when the batch fails.
+  await expect(
+    holdingCatalogChanges(async () => {
+      catalogChanged();
+      throw new Error('stopped');
+    })
+  ).rejects.toThrow('stopped');
+  expect(catalog).toHaveBeenCalledTimes(3);
+  window.removeEventListener(CATALOG_CHANGED, catalog);
 });

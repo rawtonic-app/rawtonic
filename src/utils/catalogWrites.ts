@@ -1,4 +1,4 @@
-import { CATALOG_CHANGED, FILE_OPERATIONS_CHANGED, catalogChanged } from './catalogEvents';
+import { CATALOG_CHANGED, FILE_OPERATIONS_CHANGED, catalogChanged, xmpStatusChanged } from './catalogEvents';
 import { invoke, type InvokeArgs } from '@tauri-apps/api/core';
 import { IMPORTS_CHANGED } from './folderSync';
 import { OFFLINE_CHANGED } from './offline';
@@ -40,8 +40,15 @@ export function metadataWritten(path: string): boolean {
  *
  * `kind` names the write in its `PHOTO_WRITES_SETTLED` announcement (default:
  * the command), which the session bar's XMP count follows — also a failed one.
+ * `sidecarsOnly`: the write changes only XMP sidecars and their status
+ * (`XMP_STATUS_CHANGED`), nothing searches find (no `CATALOG_CHANGED`).
  */
-export function invokeInOrder<T>(command: string, args: InvokeArgs, kind = command): Promise<T> {
+export function invokeInOrder<T>(
+  command: string,
+  args: InvokeArgs,
+  kind = command,
+  { sidecarsOnly = false }: { sidecarsOnly?: boolean } = {}
+): Promise<T> {
   const paths = (args as { paths?: unknown }).paths;
   const ratedPaths =
     command === 'set_rating_for_paths' && Array.isArray(paths)
@@ -63,11 +70,11 @@ export function invokeInOrder<T>(command: string, args: InvokeArgs, kind = comma
     }
   });
   last = run.catch(() => undefined);
-  void run.finally(catalogChanged).catch(() => undefined);
+  void run.finally(sidecarsOnly ? xmpStatusChanged : catalogChanged).catch(() => undefined);
   return run;
 }
 
-export { CATALOG_CHANGED, catalogChanged } from './catalogEvents';
+export { CATALOG_CHANGED, catalogChanged, holdingCatalogChanges } from './catalogEvents';
 
 /** Fired after the photographs' context menu changed a session album, so
  * the Albums tool shows the new counts and content (re-exported by
