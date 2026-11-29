@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import '../i18n';
 import { afterEach, beforeAll, expect, it, vi } from 'vitest';
 import { getCurrentWindow } from '@tauri-apps/api/window';

@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import '../i18n';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { act, cleanup, renderHook } from '@testing-library/react';

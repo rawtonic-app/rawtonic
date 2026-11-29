@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import '../i18n';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { DEFAULT_RECIPE_DRAFT, exportSettingsFromDraft } from './exportRecipes';

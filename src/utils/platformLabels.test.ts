@@ -27,14 +27,17 @@ it('keeps the picker on Mac, in Library, and with Shift; plain copy in Develop i
 
 it('formats hard-coded hints in every locale', async () => {
   const locales = import.meta.glob('../i18n/locales/*.json', { eager: true, import: 'default' });
+  // One assertion over all strings: a hundred thousand `expect` calls took over a second.
+  const wrong: string[] = [];
   const visit = (value: unknown) => {
     if (typeof value === 'string') {
-      expect(platformLabel(value, 'windows')).not.toMatch(/[⌘⇧⌥⌃]|Alt\/Option/);
-      expect(platformLabel(value, 'macos')).toBe(value);
+      if (/[⌘⇧⌥⌃]|Alt\/Option/.test(platformLabel(value, 'windows')) || platformLabel(value, 'macos') !== value)
+        wrong.push(value);
     } else if (value && typeof value === 'object') Object.values(value).forEach(visit);
   };
   expect(Object.keys(locales)).toHaveLength(13);
   Object.values(locales).forEach(visit);
+  expect(wrong).toEqual([]);
 });
 
 it.each(['windows', 'linux', 'macos'])('preserves interpolated names on %s', async (platform) => {

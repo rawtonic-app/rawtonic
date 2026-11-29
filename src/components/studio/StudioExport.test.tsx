@@ -373,7 +373,9 @@ it('exports once per ticked recipe, each with its own settings and place', async
   });
 });
 
-it('remembers the folder chosen for each of several recipes', async () => {
+// 0.2–0.5 s whole-test duration in three full runs at host load 5–30 (vitest JSON, FTT1 2026-11-29), yet it timed out
+// at 5 s in a one-worker ship run on a busy host (ship run 3); 15 s is headroom, not a prediction.
+it('remembers the folder chosen for each of several recipes', { timeout: 15_000 }, async () => {
   const { open } = await import('@tauri-apps/plugin-dialog');
   vi.mocked(open).mockResolvedValueOnce('/out/web').mockResolvedValueOnce('/out/print');
   const recipe = (id: string, name: string) =>
@@ -569,7 +571,9 @@ const everyExportSetting = {
   subfolder: 'Web/small'
 };
 
-it('exports with every setting of the former advanced panel', async () => {
+// 0.7–1.1 s whole-test duration in three full runs at host load 5–30 (vitest JSON, FTT1 2026-11-29): about 25 form edits.
+// It timed out at 5 s in a one-worker ship run on a busy host; 15 s is headroom, not a prediction.
+it('exports with every setting of the former advanced panel', { timeout: 15_000 }, async () => {
   render(<StudioExport />);
   await fillEverything();
   fireEvent.click(screen.getByRole('button', { name: 'Choose destination & export' }));
@@ -585,7 +589,9 @@ it('exports with every setting of the former advanced panel', async () => {
   );
 });
 
-it('saves every setting in a recipe and exports it again from the recipe', async () => {
+// 0.8–1.2 s whole-test duration in three full runs at host load 5–30 (vitest JSON, FTT1 2026-11-29): about 25 form edits.
+// It timed out at 5 s in a one-worker ship run on a busy host; 15 s is headroom, not a prediction.
+it('saves every setting in a recipe and exports it again from the recipe', { timeout: 15_000 }, async () => {
   const handleSettingsChange = vi.fn(async () => {});
   useSettingsStore.setState({
     appSettings: { exportPresets: [] } as unknown as AppSettings,

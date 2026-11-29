@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { beforeEach, expect, it } from 'vitest';
 import { readFormDraft, writeFormDraft } from './exportJob';
 import { DEFAULT_RECIPE_DRAFT } from './exportRecipes';

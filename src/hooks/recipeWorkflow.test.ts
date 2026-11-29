@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 // Pins what the editor SAVES today (base aa8e7f3c) when a photo with a given
 // stored recipe is opened, Exposure is changed by +0.3 and the recipe is
 // saved: load (`editorRecipe` = normalizeLoadedAdjustments + camera crop +

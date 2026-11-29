@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { afterAll, expect, it, vi } from 'vitest';
 import { invoke } from '@tauri-apps/api/core';
 import { CATALOG_CHANGED, invokeInOrder } from './catalogWrites';

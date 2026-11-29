@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 // Real per-photo bridge events must keep an active quit alive, retain failures,
 // and never let it finish while the actual command is still pending.
 import '../i18n';

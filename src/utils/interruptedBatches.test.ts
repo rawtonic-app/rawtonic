@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import '../i18n';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { invoke } from '@tauri-apps/api/core';

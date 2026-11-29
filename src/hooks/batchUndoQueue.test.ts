@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 // A batch edit's undo and redo are batches of the per-photo write queue
 // (utils/photoWrites) too: each photograph's restore joins its queue, so
 // quitting, switching and exporting wait for it and failures surface like

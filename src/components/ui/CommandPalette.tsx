@@ -3,7 +3,7 @@ import { createPortal, flushSync } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { Search, X } from 'lucide-react';
 import { useModalFocus } from '../../hooks/useModalFocus';
-import { menuCommandEnabled } from '../../hooks/useAppMenu';
+import { menuCommandEnabled, menuCommandEnabledSnapshot } from '../../hooks/useAppMenu';
 import { onAppCommandsChanged, registerAppCommands, runAppCommand } from '../../utils/appCommands';
 import { paletteCommands, rankCommands, type PaletteCommand } from '../../utils/commandPalette';
 import { type Translate } from '../../utils/appMenu';
@@ -71,7 +71,7 @@ function PaletteDialog({ close }: { close(): void }) {
     return () => stops.forEach((stop) => stop());
   }, [close]);
   const commands = rankCommands(
-    paletteCommands(t as unknown as Translate, keybinds, platform, paletteCommandEnabled),
+    paletteCommands(t as unknown as Translate, keybinds, platform, menuCommandEnabledSnapshot(true)),
     query,
     recent
   );
