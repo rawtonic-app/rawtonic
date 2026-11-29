@@ -4,7 +4,7 @@ import { Invokes } from '../components/ui/AppProperties';
 import { previewFrameType } from '../utils/previewFrameType';
 
 export interface BrowserViewFrame {
-  key: string;
+  /** The photograph, recipe and codec it shows (`hardKey`). */
   contentKey: string;
   url: string;
   width: number;
@@ -14,6 +14,10 @@ export interface BrowserViewFrame {
   pixelWidth: number;
   /** The part of the photograph the frame shows (normalised); null: all. */
   region: ViewRegion | null;
+  /** The backend's name for exactly this frame (`browser_view_token`). */
+  token: string;
+  /** The `generation` it was developed in. */
+  generation: string;
 }
 
 /** Normalised x, y, width and height of a region of the photograph. */
@@ -56,22 +60,56 @@ function reportAsked(path: string, layer: 'whole' | 'region') {
 }
 
 /** The header of a browser view: the shown photograph's width and height
- * (u32), for a cell's region (`cell`) followed by the region's x, y, width
- * and height in the shown photograph's px (f32), as a normalised region. */
+ * (u32), for a cell's region followed by the region's x, y, width and
+ * height in the shown photograph's px (f32), as a normalised region, then
+ * the frame's token (u64). An empty answer: the frame asked for is the one
+ * already held (`have`). */
 export function parseBrowserView(buffer: ArrayBuffer, cell: boolean) {
-  const headerBytes = cell ? 24 : 8;
+  const headerBytes = cell ? 32 : 16;
   if (buffer.byteLength <= headerBytes) throw new Error('Empty browser view');
   const header = new DataView(buffer);
   const width = header.getUint32(0, true);
   const height = header.getUint32(4, true);
-  if (!cell || width <= 0 || height <= 0) return { headerBytes, width, height, region: null };
+  const token = header.getBigUint64(headerBytes - 8, true).toString();
+  if (!cell || width <= 0 || height <= 0) return { headerBytes, width, height, region: null, token };
   const [x, y, w, h] = [8, 12, 16, 20].map((at) => header.getFloat32(at, true));
   const region: ViewRegion = [x / width, y / height, w / width, h / height];
-  return { headerBytes, width, height, region };
+  return { headerBytes, width, height, region, token };
 }
 
-/** An isolated developed frame. Stale completions cannot replace a newer
- * photo/recipe, and every object URL is released when superseded/unmounted. */
+/** How long a new request waits before it is sent: a pan, zoom or new
+ * photograph gathers for a moment; a new revision of the same request
+ * (an edit) goes as soon as asked (`editDelay`). */
+const GATHER_MS = 100;
+
+interface Wanted {
+  /** Path, recipe and codec: a frame of other content is never shown. */
+  hard: string;
+  /** All that is asked but the revision. */
+  request: string;
+  key: string;
+  generation: string;
+  args: {
+    path: string;
+    jsAdjustments: unknown;
+    targetResolution: number;
+    lossless: boolean | null;
+    region: ViewRegion | null;
+    cell: BrowserCellRequest | null;
+  };
+  due: boolean;
+  started: boolean;
+}
+
+/** An isolated developed frame. A frame of another photograph, recipe or
+ * codec is never shown; while a newer revision (an edit) or another size
+ * or region of the same is developed, the last frame stays. At most one
+ * request of the same content is sent at a time, the newest asked going
+ * next (a slider drag shows each frame that is ready, none is thrown
+ * away); the token of the frame held goes with it, so an unchanged frame
+ * is not developed again. A new `generation` (a new GPU device or monitor
+ * transform) develops it anew. Every object URL is released when
+ * superseded or unmounted. */
 export function useBrowserViewPreview(
   path: string | null,
   recipe: string | null,
@@ -83,69 +121,111 @@ export function useBrowserViewPreview(
   /** Only this part of the frame (the editor's region frame at 100 %). */
   region: ViewRegion | null = null,
   /** A zoomed cell's region at full resolution instead of a frame. */
-  cell: BrowserCellRequest | null = null
+  cell: BrowserCellRequest | null = null,
+  options: { generation?: string; editDelay?: number } = {}
 ) {
+  const generation = options.generation ?? '';
+  const editDelay = options.editDelay ?? 0;
   const regionKey = region ? region.join(',') : null;
   const cellKey = cell ? JSON.stringify(cell) : null;
-  const key = JSON.stringify([path, recipe, resolution, revision, lossless, regionKey, cellKey]);
-  // A region frame of the same content stays (at its own place) while the
-  // region it is asked for changes: a pan shows it until the new one arrives.
-  const contentKey = JSON.stringify([path, recipe, revision, lossless]);
+  const hard = JSON.stringify([path, recipe, lossless]);
+  const request = JSON.stringify([hard, resolution, regionKey, cellKey]);
+  const key = JSON.stringify([request, revision, generation]);
   const [frame, setFrame] = useState<BrowserViewFrame | null>(null);
   const [error, setError] = useState<{ key: string; message: string } | null>(null);
   const urlRef = useRef<string | null>(null);
+  const frameRef = useRef<BrowserViewFrame | null>(null);
+  const wantedRef = useRef<Wanted | null>(null);
+  const inflightRef = useRef<Wanted | null>(null);
+  const mountedRef = useRef(true);
+  const pumpRef = useRef<() => void>(() => {});
+  pumpRef.current = () => {
+    const wanted = wantedRef.current;
+    if (!wanted || !wanted.due || wanted.started) return;
+    // The same request is being developed: the newest revision goes once
+    // it is in (the backend develops one browser view at a time anyway).
+    const inflight = inflightRef.current;
+    if (inflight && inflight.request === wanted.request) return;
+    wanted.started = true;
+    inflightRef.current = wanted;
+    const held = frameRef.current;
+    const have = held && held.contentKey === wanted.hard && held.generation === wanted.generation ? held.token : null;
+    reportAsked(wanted.args.path, wanted.args.cell ? 'region' : 'whole');
+    const settle = () => {
+      if (inflightRef.current === wanted) inflightRef.current = null;
+      if (mountedRef.current) pumpRef.current();
+    };
+    void invoke<ArrayBuffer>(Invokes.RenderBrowserView, { ...wanted.args, have })
+      .then((buffer) => {
+        // Another photograph, recipe or codec is asked for now: not shown.
+        if (!mountedRef.current || wantedRef.current?.hard !== wanted.hard) return;
+        if (wantedRef.current === wanted) setError(null);
+        if (buffer.byteLength === 0) return; // The frame held is this one.
+        const parsed = parseBrowserView(buffer, !!wanted.args.cell);
+        const bytes = buffer.slice(parsed.headerBytes);
+        const url = URL.createObjectURL(new Blob([bytes], { type: previewFrameType(bytes) }));
+        if (urlRef.current) URL.revokeObjectURL(urlRef.current);
+        urlRef.current = url;
+        const part = parsed.region ?? wanted.args.region;
+        const next: BrowserViewFrame = {
+          contentKey: wanted.hard,
+          url,
+          width: parsed.width,
+          height: parsed.height,
+          pixelWidth: frameWidth(new Uint8Array(bytes)) / (part ? part[2] : 1),
+          region: part,
+          token: parsed.token,
+          generation: wanted.generation
+        };
+        frameRef.current = next;
+        setFrame(next);
+      })
+      .catch((err: unknown) => {
+        if (mountedRef.current && wantedRef.current === wanted) setError({ key: wanted.key, message: String(err) });
+      })
+      .finally(settle);
+  };
   useEffect(() => {
-    if (!path) return;
-    let cancelled = false;
-    const shown: ViewRegion | null = regionKey ? (regionKey.split(',').map(Number) as unknown as ViewRegion) : null;
-    const asked: BrowserCellRequest | null = cellKey ? (JSON.parse(cellKey) as BrowserCellRequest) : null;
-    const timer = setTimeout(() => {
-      reportAsked(path, asked ? 'region' : 'whole');
-      void invoke<ArrayBuffer>(Invokes.RenderBrowserView, {
+    if (!path) {
+      wantedRef.current = null;
+      return;
+    }
+    const previous = wantedRef.current;
+    const wanted: Wanted = {
+      hard,
+      request,
+      key,
+      generation,
+      args: {
         path,
         jsAdjustments: recipe ? JSON.parse(recipe) : null,
         targetResolution: resolution,
         lossless,
-        region: shown,
-        cell: asked
-      })
-        .then((buffer) => {
-          if (cancelled) return;
-          const parsed = parseBrowserView(buffer, !!asked);
-          const frame = buffer.slice(parsed.headerBytes);
-          const url = URL.createObjectURL(new Blob([frame], { type: previewFrameType(frame) }));
-          if (urlRef.current) URL.revokeObjectURL(urlRef.current);
-          urlRef.current = url;
-          // A retry that succeeds clears the earlier failure of this request.
-          setError(null);
-          const part = parsed.region ?? shown;
-          setFrame({
-            key,
-            contentKey,
-            url,
-            width: parsed.width,
-            height: parsed.height,
-            pixelWidth: frameWidth(new Uint8Array(frame)) / (part ? part[2] : 1),
-            region: part
-          });
-        })
-        .catch((err: unknown) => {
-          if (!cancelled) setError({ key, message: String(err) });
-        });
-    }, 100);
-    return () => {
-      cancelled = true;
-      clearTimeout(timer);
+        region: regionKey ? (regionKey.split(',').map(Number) as unknown as ViewRegion) : null,
+        cell: cellKey ? (JSON.parse(cellKey) as BrowserCellRequest) : null
+      },
+      due: false,
+      started: false
     };
-  }, [path, recipe, resolution, lossless, regionKey, cellKey, key, contentKey]);
-  useEffect(
-    () => () => {
+    wantedRef.current = wanted;
+    const delay = previous?.request === request ? editDelay : GATHER_MS;
+    const timer = setTimeout(() => {
+      wanted.due = true;
+      pumpRef.current();
+    }, delay);
+    return () => clearTimeout(timer);
+    // Keyed by value (`key` holds every input).
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key]);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
       if (urlRef.current) URL.revokeObjectURL(urlRef.current);
-    },
-    []
-  );
+    };
+  }, []);
   return {
-    frame: path && frame?.contentKey === contentKey ? frame : null,
+    frame: path && frame?.contentKey === hard ? frame : null,
     error: error?.key === key ? error.message : null
   };
 }

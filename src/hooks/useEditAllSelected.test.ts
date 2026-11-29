@@ -18,7 +18,7 @@ import { useLibraryStore } from '../store/useLibraryStore';
 import { useMultiViewStore } from '../store/useMultiViewStore';
 import { useSettingsStore } from '../store/useSettingsStore';
 import { Invokes } from '../components/ui/AppProperties';
-import { switchLibraryAfterSaves, type UnsavedChoice } from '../utils/quit';
+import { flushBeforeQuit, switchLibraryAfterSaves, type UnsavedChoice } from '../utils/quit';
 import { INITIAL_ADJUSTMENTS, type Adjustments } from '../utils/adjustments';
 
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn(() => Promise.resolve()) }));
@@ -72,19 +72,52 @@ afterEach(() => {
 });
 
 describe('Edit all selected', () => {
-  it('saves Linux browser cells and refreshes them without native live-display IPC', async () => {
+  it('shows an edit on Linux browser cells at once, before their recipes are written', async () => {
     useSettingsStore.setState({ osPlatform: 'linux' });
-    const before = useMultiViewStore.getState().recipeRevision;
+    const before = useMultiViewStore.getState();
     renderHook(() => useEditAllSelected(true, selection));
     edit({ exposure: 0.5 });
-    expect(live()).toEqual([]);
+    // Live at once: the backend has it, then the cells ask for their frames.
+    expect(live()).toEqual([{ exposure: 0.5 }]);
+    await act(async () => {});
+    expect(useMultiViewStore.getState().liveRevision).toBe(before.liveRevision + 1);
+    expect(pasted()).toEqual([]);
+    // Written once the edit settles, in the background.
     await act(async () => {
       vi.advanceTimersByTime(EDIT_ALL_SETTLE_MS + 10);
     });
     expect(pasted()).toEqual([{ paths: ['/s/a.CR3', '/s/c.CR3'], adjustments: { exposure: 0.5 } }]);
-    expect(useMultiViewStore.getState().recipeRevision).toBe(before + 1);
-    expect(live()).toEqual([]);
+    expect(useMultiViewStore.getState().recipeRevision).toBe(before.recipeRevision + 1);
+    expect(live().at(-1)).toBeNull();
   });
+
+  it('writes an edit not settled yet when the app quits', async () => {
+    renderHook(() => useEditAllSelected(true, selection));
+    edit({ exposure: 0.5 });
+    edit({ contrast: 12 });
+    expect(pasted()).toEqual([]);
+    // Quit within the settle time: written (and waited for) before it quits.
+    await act(async () => {
+      expect(await flushBeforeQuit()).toEqual([]);
+    });
+    expect(pasted()).toEqual([{ paths: ['/s/a.CR3', '/s/c.CR3'], adjustments: { exposure: 0.5, contrast: 12 } }]);
+    // Written once: the settle timer has nothing left.
+    act(() => vi.advanceTimersByTime(EDIT_ALL_SETTLE_MS + 10));
+    expect(pasted()).toHaveLength(1);
+  });
+
+  it('writes a slider drag once it pauses, however many values it showed live', () => {
+    renderHook(() => useEditAllSelected(true, selection));
+    for (let i = 1; i <= 20; i++) {
+      edit({ exposure: i / 20 });
+      act(() => vi.advanceTimersByTime(EDIT_ALL_LIVE_MS));
+    }
+    expect(pasted()).toEqual([]);
+    expect(live().length).toBeGreaterThan(10);
+    act(() => vi.advanceTimersByTime(EDIT_ALL_SETTLE_MS + 10));
+    expect(pasted()).toEqual([{ paths: ['/s/a.CR3', '/s/c.CR3'], adjustments: { exposure: 1 } }]);
+  });
+
   it('applies what an edit of the primary changed to the other selected photographs', () => {
     renderHook(() => useEditAllSelected(true, selection));
     edit({ exposure: 0.5 });

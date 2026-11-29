@@ -281,7 +281,16 @@ export default function MultiViewStage({ files, onOpen, onRate, children, transf
   const thumbnails = useProcessStore((s) => shown.map((p) => (s.thumbnails[p] ?? '').split('?')[0]).join('|'));
   // Edit all selected: as soon as the other recipes are written.
   const recipeRevision = useMultiViewStore((s) => s.recipeRevision);
-  const revision = `${recipeRevision}|${thumbnails}`;
+  const displayRevision = useMultiViewStore((s) => s.displayRevision);
+  const revision = `${recipeRevision}|${displayRevision}|${thumbnails}`;
+  // A browser cell (Linux) asks again when its own recipe may have changed
+  // (its thumbnail, a write, Edit all's live changes); the backend develops
+  // it only if its frame did change. A new display develops every cell.
+  const liveRevision = useMultiViewStore((s) => s.liveRevision);
+  const cellThumbnails = useProcessStore(
+    useShallow((s) => Object.fromEntries(shown.map((p) => [p, (s.thumbnails[p] ?? '').split('?')[0]])))
+  );
+  const cellRevision = (path: string) => `${recipeRevision}|${liveRevision}|${cellThumbnails[path] ?? ''}`;
   const wasActive = useRef(false);
   /** The zooms a layout carries (set below, from useMultiViewZoom). */
   const zoomsForRef = useRef<((primary: string | null) => CellZoomsPayload) | null>(null);
@@ -587,7 +596,8 @@ export default function MultiViewStage({ files, onOpen, onRate, children, transf
                       path={path}
                       width={g.photo.width}
                       height={g.photo.height}
-                      revision={revision}
+                      revision={cellRevision(path)}
+                      generation={String(displayRevision)}
                       zoom={zoom}
                     />
                   )}

@@ -21,6 +21,11 @@ function reportLoaded(path: string, layer: 'whole' | 'region') {
  * `snapped_scale`). */
 export const CELL_REGION_FROM_ZOOM = 1 - 5e-4;
 
+/** How much later than the region the whole frame beneath it is asked for
+ * after an edit: the regions of all cells go first through the backend's
+ * one browser view at a time. */
+export const WHOLE_AFTER_REGION_MS = 30;
+
 /** What a secondary cell is drawn from at `zoom`: the visible region at
  * full resolution from 100 %, else a reduced frame of the whole photograph
  * (at fit and below 100 % it is as sharp as shown). */
@@ -81,12 +86,17 @@ export default function BrowserViewCell({
   width,
   height,
   revision,
+  generation = '',
   zoom
 }: {
   path: string;
   width: number;
   height: number;
+  /** A new one when the recipe may have changed: asked again, developed
+   * only if the frame did change. */
   revision: string;
+  /** A new one develops the cell anew (a new display). */
+  generation?: string;
   zoom: SharedZoom | null;
 }) {
   const sizes = useMultiViewStore((s) => s.cellSizes[path]);
@@ -102,7 +112,8 @@ export default function BrowserViewCell({
     revision,
     null,
     null,
-    asked ? { zoom: asked, width: width * dpr, height: height * dpr } : null
+    asked ? { zoom: asked, width: width * dpr, height: height * dpr } : null,
+    { generation }
   );
   // Without a full-resolution source (no 1:1 preview, the original offline)
   // the region cannot be developed: the cell shows its reduced frame as
@@ -113,7 +124,12 @@ export default function BrowserViewCell({
       ? Math.max(sizes.width, sizes.height) * zoom.scale
       : Math.max(width, height) * dpr;
   const resolution = Math.min(4096, Math.max(64, Math.ceil(edge / 64) * 64));
-  const { frame, error } = useBrowserViewPreview(path, null, resolution, revision);
+  // After an edit the whole frame under a region is asked just after the
+  // regions of every cell (it shows only during a pan).
+  const { frame, error } = useBrowserViewPreview(path, null, resolution, revision, null, null, null, {
+    generation,
+    editDelay: asked ? WHOLE_AFTER_REGION_MS : 0
+  });
   useEffect(() => {
     if (frame) useMultiViewStore.getState().setCellSizes([{ path, width: frame.width, height: frame.height }]);
   }, [frame, path]);
