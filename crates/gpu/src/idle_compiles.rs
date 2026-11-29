@@ -252,6 +252,10 @@ pub(super) fn basic_features(features: usize, adjustments: &AllAdjustments) -> u
             ANCHOR_V23_FEATURE,
         )
         | bit(
+            g.tonemapper_mode == 3 && tone.highlights_edge_fallback(),
+            HIGHLIGHTS_V24_FEATURE,
+        )
+        | bit(
             ClarityVersion::from_uniform(g.clarity_version).get() >= 3
                 || StructureVersion::from_uniform(g.structure_version).edge_aware(),
             PRESENCE_V3_FEATURE,
@@ -279,6 +283,7 @@ pub(super) const BASIC_FEATURES: usize = TONE_PREVIEW_FEATURE
     | SHADOWS_V20_FEATURE
     | WHITES_V22_FEATURE
     | ANCHOR_V23_FEATURE
+    | HIGHLIGHTS_V24_FEATURE
     | PRESENCE_V3_FEATURE
     | DEHAZE_V3_FEATURE
     | DEHAZE_V2_FEATURE
@@ -1375,7 +1380,8 @@ mod tests {
     /// with raised Shadows' level, `SHADOWS_V19_FEATURE`, since version 20
     /// with its bounds, `SHADOWS_V20_FEATURE`, since version 22 with
     /// lowered Whites' offset cap, `WHITES_V22_FEATURE`, since version 23
-    /// with the pixel anchor, `ANCHOR_V23_FEATURE`).
+    /// with the pixel anchor, `ANCHOR_V23_FEATURE`, since version 24 with
+    /// lowered Highlights' edge fall-back, `HIGHLIGHTS_V24_FEATURE`).
     #[test]
     fn the_start_plans_what_a_new_raw_edit_plans() {
         // The plan with one main pass (display variants without the effect
@@ -1393,7 +1399,8 @@ mod tests {
             | SHADOWS_V19_FEATURE
             | SHADOWS_V20_FEATURE
             | WHITES_V22_FEATURE
-            | ANCHOR_V23_FEATURE;
+            | ANCHOR_V23_FEATURE
+            | HIGHLIGHTS_V24_FEATURE;
         assert_eq!(plan, vec![basic | GLOW_FEATURE, basic, features]);
         // Response 8's detail-cache pass.
         assert_eq!(sharpen_level(&at_start), 2);
@@ -1416,6 +1423,7 @@ mod tests {
             | SHADOWS_V20_FEATURE
             | WHITES_V22_FEATURE
             | ANCHOR_V23_FEATURE
+            | HIGHLIGHTS_V24_FEATURE
             | GLOW_FEATURE
             | HALATION_FEATURE;
         assert_eq!(
@@ -1465,6 +1473,7 @@ mod tests {
             | SHADOWS_V20_FEATURE
             | WHITES_V22_FEATURE
             | ANCHOR_V23_FEATURE
+            | HIGHLIGHTS_V24_FEATURE
             | PRESENCE_V3_FEATURE
             | DEHAZE_V3_FEATURE
             | VIBRANCE_V2_FEATURE

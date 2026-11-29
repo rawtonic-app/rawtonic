@@ -80,6 +80,11 @@ override WHITES_V22: bool = false;
 // (`shadows_v23_gain`, `highlights_v23_target`), for recipes of that version
 // that use either (gpu_processing.rs `ANCHOR_V23_FEATURE`).
 override ANCHOR_V23: bool = false;
+// Lowered Highlights' fall-back to its per-pixel response beside strong
+// edges of tone version 24 (`apply_highlights_adjustment_v14`), for recipes
+// of that version that lower Highlights (gpu_processing.rs
+// `HIGHLIGHTS_V24_FEATURE`).
+override HIGHLIGHTS_V24: bool = false;
 // Colour mixer response 2 or 3 (`apply_hsl_panel_v2`, `apply_hsl_panel_v3`)
 // with a slider moved, for the same reason (gpu_processing.rs
 // `HSL_V2_FEATURE`).
@@ -4458,6 +4463,66 @@ fn highlights_v23_target(target_luma: f32, pixel_luma: f32, highlights_adj: f32)
     return pixel_luma * exp2(pulled + give_back);
 }
 
+// Tone version 24 (notes: G02, benchmark-results/hlh1-2026-11-28): beside
+// strong edges lowered Highlights takes its pull from a small base instead
+// of version 14's ring. Where the ring's samples on one side lie across a
+// strong edge (lit lettering on a dark ground), the edge-aware weights
+// leave a one-sided base: the ring read the stroke's own fall-off towards
+// its edge as detail and restored it amplified (up to ×2.2), which drew a
+// darker band along the inside of every edge and a lighter outline (Exposure
+// +2, Highlights −100: the band 11 L* deep inside the letters, Capture One's
+// 5). The share of the ring's spatial weight whose samples lie within
+// HL_V24_STEP EV of the pixel (smoothstep: a sample counts fully up to
+// 1.5 EV away, not at all beyond 2.5) gives the local share: below
+// HL_V24_EDGE_FROM the pixel takes the target over a base of four samples
+// HL_V24_SMALL_RADIUS from it (scaled as the ring, weighted as its samples),
+// which keeps fine texture but not the fall-off, blended in log luminance
+// to the ring's target at a share of 1. Textured highlights (clouds, lit
+// walls) differ by less than 1.5 EV within the ring and keep version 23's
+// response. Chosen on the user's frame and a numpy port of this function,
+// checked on the slider atlas (Highlights −100 / −50 green in every family;
+// bright detail at −100 up to 0.08 lower in the coarsest band, light rim 0.3 L*
+// lower), on a synthetic lettering test (`tone_version_24_highlights_no_
+// rim_in_bright_shapes`: rim 5.1 → 0.1 L*) and on the artefact gate.
+const HL_V24_EDGE_FROM: f32 = 0.9;
+const HL_V24_STEP: vec2<f32> = vec2<f32>(1.5, 2.5);
+// The ring's spatial weights' sum (4 × 0.85 + 8 × 0.5).
+const HL_V24_SPATIAL_SUM: f32 = 7.4;
+const HL_V24_SMALL_RADIUS: f32 = 1.5;
+const HL_V24_SMALL_WEIGHT: f32 = 0.85;
+
+// Version 14's lowered target (before the blend from the pivot) of a pixel
+// at `pixel_luma` over the local base `base`, with `brightest` the brightest
+// of the base's samples and `flat_share` the share of their spatial weight
+// at the pixel's level (`apply_highlights_adjustment_v14`).
+fn highlights_v24_recovered(
+    pixel_luma: f32,
+    base: f32,
+    brightest: f32,
+    flat_share: f32,
+    target_pixel: f32,
+    l_pivot: f32,
+    compression_strength: f32,
+    hl_unit: f32,
+    shape: f32,
+    k: f32
+) -> f32 {
+    let log_detail = log2(clamp(pixel_luma / max(base, 1e-4), 0.65, 1.55));
+    let soft_log_detail = log_detail / (1.0 + abs(log_detail) * 0.40);
+    let delta_base = max(base - l_pivot, 0.0);
+    let target_base = l_pivot + delta_base / (1.0 + compression_strength * (delta_base * hl_unit / (1.0 + delta_base * hl_unit * shape)));
+    let restoration_gain = 1.0 + k * select(0.55, HL_V2_RESTORE, soft_log_detail > 0.0);
+    // Below its small base a pixel keeps at least its own compressed level:
+    // beside a strong edge the four samples are one-sided (an edge's soft
+    // foot reads as darker than the transition pixel next to it), and
+    // restoring that as dark detail drew a dark line at the foot of bright
+    // bars.
+    let recovered = max(target_base * exp2(soft_log_detail * restoration_gain), min(target_pixel, target_base));
+    let peak = max(pixel_luma / max(brightest, 1e-4), 1.0);
+    let capped = min(recovered, max(target_pixel * pow(peak, restoration_gain), target_base));
+    return mix(recovered, capped, smoothstep(0.15, 0.35, flat_share));
+}
+
 fn apply_highlights_adjustment_v14(
     color_in: vec3<f32>,
     coords_i: vec2<i32>,
@@ -4558,6 +4623,11 @@ fn apply_highlights_adjustment_v14(
     var sum_w: f32 = 1.0;
     var brightest_neighbour: f32 = 0.0;
     var flat_weight: f32 = 0.0;
+    // Version 24: the spatial weight of the samples within HL_V24_STEP of
+    // the pixel (HL_V24_SPATIAL_SUM away from strong edges), counted only
+    // where version 24 lowers Highlights.
+    let v24 = HIGHLIGHTS_V24 && highlights_adj < 0.0 && v2 && adjustments.global.tone_version > 23.5;
+    var edge_keep: f32 = 0.0;
 
     for (var i = 0u; i < 12u; i = i + 1u) {
         let coord = clamp(coords_i + offsets[i], vec2<i32>(0), max_idx);
@@ -4581,6 +4651,9 @@ fn apply_highlights_adjustment_v14(
         if (v5) {
             let log_diff = log2(max(s_luma, 1e-6) / pixel_luma);
             w *= exp(-(log_diff * log_diff) * HL_V14_INV_TWO_LOG_RANGE_SQ);
+            if (v24) {
+                edge_keep += (1.0 - smoothstep(HL_V24_STEP.x, HL_V24_STEP.y, abs(log_diff))) * spatial_weights[i];
+            }
         }
 
         sum_luma += s_luma * w;
@@ -4595,7 +4668,51 @@ fn apply_highlights_adjustment_v14(
     let log_detail = log2(safe_detail);
     let soft_log_detail = log_detail / (1.0 + abs(log_detail) * 0.40);
 
+    // Version 24: the ring's share of the target (1 away from strong edges:
+    // the small base is then neither read nor used), and a small base of
+    // four samples HL_V24_SMALL_RADIUS from the pixel (scaled as the ring),
+    // weighted as the ring's.
+    var local_share: f32 = 1.0;
+    if (v24) {
+        local_share = smoothstep(HL_V24_EDGE_FROM, 1.0, edge_keep / HL_V24_SPATIAL_SUM);
+    }
+    var small_base: f32 = pixel_luma;
+    var small_brightest: f32 = 0.0;
+    var small_flat: f32 = 0.0;
+    if (HIGHLIGHTS_V24 && local_share < 1.0) {
+        let r_small = max(1, i32(round(HL_V24_SMALL_RADIUS * scale)));
+        var small_sum: f32 = pixel_luma;
+        var small_w: f32 = 1.0;
+        for (var j = 0u; j < 4u; j = j + 1u) {
+            let axis = select(vec2<i32>(0, r_small), vec2<i32>(r_small, 0), j < 2u);
+            let offset = select(-axis, axis, j % 2u == 0u);
+            let coord = clamp(coords_i + offset, vec2<i32>(0), max_idx);
+            var s_rgb = load_input(coord).rgb;
+            if (is_raw == 0u) {
+                s_rgb = srgb_to_linear(s_rgb);
+            }
+            let s_luma = pixel_luma * (max(get_luma(s_rgb), 0.0) / center_tex_luma);
+            small_brightest = max(small_brightest, s_luma);
+            let relative = (s_luma - pixel_luma) / (pixel_luma * 0.02);
+            small_flat += exp(-relative * relative) * HL_V24_SMALL_WEIGHT;
+            let diff = abs(s_luma - pixel_luma);
+            let log_diff = log2(max(s_luma, 1e-6) / pixel_luma);
+            // Weighted as the ring's samples, and a sample across the strong
+            // edge (as the edge test counts it) drops out: with a quarter of
+            // the weight it pulled the base of the edge's dark side up, a
+            // dark line one or two pixels wide beside bright bars.
+            let w = exp(-(diff * diff) * inv_two_range_sq)
+                * exp(-(log_diff * log_diff) * HL_V14_INV_TWO_LOG_RANGE_SQ)
+                * (1.0 - smoothstep(HL_V24_STEP.x, HL_V24_STEP.y, abs(log_diff)))
+                * HL_V24_SMALL_WEIGHT;
+            small_sum += s_luma * w;
+            small_w += w;
+        }
+        small_base = small_sum / small_w;
+    }
+
     var target_luma: f32 = pixel_luma;
+    var small_target_luma: f32 = pixel_luma;
 
     if (highlights_adj < 0.0) {
         var k = -highlights_adj;
@@ -4642,6 +4759,13 @@ fn apply_highlights_adjustment_v14(
         }
         let blend = smoothstep(l_pivot, l_pivot + blend_width, pixel_luma);
         target_luma = mix(pixel_luma, recovered_target, blend);
+        if (HIGHLIGHTS_V24 && local_share < 1.0) {
+            let small_recovered = highlights_v24_recovered(
+                pixel_luma, small_base, small_brightest, small_flat / (4.0 * HL_V24_SMALL_WEIGHT),
+                target_pixel, l_pivot, compression_strength, hl_unit, shape, k
+            );
+            small_target_luma = mix(pixel_luma, small_recovered, blend);
+        }
 
     } else {
         let boost = highlights_adj * 0.70 * highlights_gain;
@@ -4660,6 +4784,10 @@ fn apply_highlights_adjustment_v14(
     // the code they always had.
     if (ANCHOR_V23 && highlights_adj < 0.0 && v2 && adjustments.global.tone_version > 22.5) {
         target_luma = highlights_v23_target(target_luma, pixel_luma, highlights_adj);
+        if (HIGHLIGHTS_V24 && local_share < 1.0) {
+            let small_target = highlights_v23_target(small_target_luma, pixel_luma, highlights_adj);
+            target_luma = small_target * pow(max(target_luma, 1e-9) / max(small_target, 1e-9), local_share);
+        }
     }
     let luma_ratio = target_luma / pixel_luma;
     var final_color = color_in * luma_ratio;
