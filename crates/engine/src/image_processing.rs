@@ -6402,7 +6402,12 @@ fn defringe_settings(
 
 /// The recipe key naming the sharpening response a recipe was made with.
 pub const SHARPEN_VERSION_KEY: &str = "sharpenVersion";
-/// The newest response: 8 (2026-11-07) is 7 with a noise gate on RAW
+/// The newest response: 9 (2026-11-29) is 8 with the dark half of the halo
+/// cut by up to half beside highlights the photo's tone curve renders at or
+/// near white, whose light half does not show (Amount 100 beside clipped
+/// white: 4.3 → 1.9 L*; notes: benchmark-results/arts1-2026-11-29); it
+/// renders as 8 where 8 renders as 7.
+/// 8 (2026-11-07) is 7 with a noise gate on RAW
 /// photos at every Masking value: what stands no more than the photo's
 /// measured noise level out of the sharpening kernel's neighbourhood is not
 /// sharpened, so even areas keep less sharpened noise without Masking (notes:
@@ -6447,7 +6452,7 @@ pub const SHARPEN_VERSION_KEY: &str = "sharpenVersion";
 /// at Amount 40 with Radius, Detail and Masking at their defaults it renders
 /// as 1. Photo-wide: layers' sharpening amounts follow it. Recipes without
 /// the key keep version 1.
-pub const SHARPEN_VERSION: u64 = 8;
+pub const SHARPEN_VERSION: u64 = 9;
 
 /// The recipe's sharpening response, 1 when missing, never newer than this
 /// renderer knows.
@@ -8312,9 +8317,16 @@ pub const TONE_VERSION_KEY: &str = "toneVersion";
 /// and the Highlights anchor brightens no flat tone (version 14's restored
 /// texture peaks are lifted as before);
 /// notes: benchmark-results/hsb1-2026-11-24).
+/// 24 (2026-11-29) eases the white tail in: where version 11's tail takes
+/// over, the smallest channel's convergence on the largest started with a
+/// slope, which put a corner into the lightness of smooth gradients of
+/// bright saturated colour (LED blue at Exposure +2, the end of a linear
+/// mask's feather: 0.7–1.1 ΔE steps); it now starts with zero slope over
+/// the tail's first ~0.35 EV (shader `cr_tail_ease`) and is version 11's
+/// above (notes: benchmark-results/arts1-2026-11-29).
 /// New edits record it; recipes without the key keep version 1, the
 /// response they were made with.
-pub const TONE_VERSION: u64 = 23;
+pub const TONE_VERSION: u64 = 24;
 
 /// Whites up to tone version 16: the slider value is the amount.
 pub fn whites_amount_v1(value: f64) -> f64 {

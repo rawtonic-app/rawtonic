@@ -780,7 +780,8 @@ export interface Adjustments extends Omit<RecipeKeys, HeldRecipeKey>, Required<P
    * Capture One's pace on the RAW look (−50 as before, −100 reaches its
    * −100, version 16's −100 at −72); 19 = and raised Shadows leaves no
    * light rim on the bright side of strong edges (its level does not fall
-   * below the tonal blur's); 1 or missing on
+   * below the tonal blur's); 24 = and the white tail eases in (no corner
+   * in bright saturated gradients); 1 or missing on
    * recipes that used either before it = the earlier response. Photo-wide
    * (layers follow it). */
   toneVersion?: number;
@@ -866,7 +867,8 @@ export interface Adjustments extends Omit<RecipeKeys, HeldRecipeKey>, Required<P
    * the layers' grading renders with the photo's. */
   colorGradingVersion?: number;
   /** Sharpening response (crates/engine/src/image_processing.rs
-   * `SHARPEN_VERSION`): 8 = 7 with a noise gate on RAW photos at every Masking value (what stands no more
+   * `SHARPEN_VERSION`): 9 = 8 with half the dark halo beside highlights rendered at or near white
+   * (whose light half does not show; RAW photos with a measured noise level); 8 = 7 with a noise gate on RAW photos at every Masking value (what stands no more
    * than the photo's measured noise out of its neighbourhood is not sharpened; renders as 7 on non-RAW photos and
    * without a measured noise level); 7 = 6 with Masking reading the neighbourhood as it shows on RAW photos (the photo's noise
    * taken out, bright flat noise no longer kept as texture; renders as 6 without Masking and on non-RAW photos);
@@ -1497,7 +1499,7 @@ export const COLOR_NOISE_VERSION = 11;
 export const MULTISCALE_COLOR_NOISE_VERSION = 2;
 
 /** The tone-slider response new edits start with (notes: reference/highlight-recovery-gfx.md). */
-export const TONE_VERSION = 23;
+export const TONE_VERSION = 24;
 
 /** The tone-slider response from which raised Whites move at the reference
  * editors' pace (`whites_amount_v17` in crates/engine/src/image_processing.rs). */
@@ -1775,7 +1777,7 @@ export const HSL_VERSION = 3;
 export const COLOR_GRADING_VERSION = 4;
 
 /** The sharpening response new edits start with (notes: reference/detail.md). */
-export const SHARPEN_VERSION = 8;
+export const SHARPEN_VERSION = 9;
 
 /** The luminance noise reduction new edits start with (notes: reference/luma-noise-reference.md). */
 export const LUMA_NOISE_VERSION = 2;

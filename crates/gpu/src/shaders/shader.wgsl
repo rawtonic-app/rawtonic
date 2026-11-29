@@ -1861,6 +1861,35 @@ fn cr_white_tail() -> bool {
     return adjustments.global.tone_version > 10.5;
 }
 
+// toneVersion 24: the smallest channel starts converging on the largest
+// with zero slope where the tail takes over (see `camera_raw_tonemap`).
+// Version 11's linear start turned a smooth gradient of bright saturated
+// colour (blue at Exposure +2, the end of a linear mask's feather) at one
+// level, a corner in L* that showed as a 0.7–1.1 ΔE step (notes:
+// benchmark-results/arts1-2026-11-29, ARTG1-MSK).
+fn cr_white_tail_smooth() -> bool {
+    return adjustments.global.tone_version > 23.5;
+}
+
+// Share of the convergence over which version 24 eases in.
+const CR_TAIL_EASE: f32 = 0.5;
+
+// Version 24's convergence from version 11's `closed` (0 at the tail's
+// start, 1 at white): 2c²/b − c³/b² up to b = CR_TAIL_EASE, which starts
+// with zero slope and meets version 11's in value and slope at b; from
+// there on it is version 11's. It never converges more than version 11
+// (levels just below the tail's start, which a smooth maximum would have
+// lightened, stay as they were) and differs from it only over the tail's
+// first ~0.1 EV.
+fn cr_tail_ease(closed: f32) -> f32 {
+    let b = CR_TAIL_EASE;
+    if (closed >= b) {
+        return closed;
+    }
+    let s = closed / b;
+    return closed * s * (2.0 - s);
+}
+
 // The level where the version-10 roll-off reaches white and clips.
 fn cr_rolloff_white_level() -> f32 {
     let span = CR_ROLLOFF_LIMIT - CR_ROLLOFF_KNEE;
@@ -7824,6 +7853,18 @@ fn apply_sharpen_v7(
 const SHARPEN_V8_NOISE_FLOOR: f32 = 1.0;
 const SHARPEN_V8_GATE_HALF: f32 = 1.5;
 
+// Response 9 (`sharpenVersion` 9, notes: benchmark-results/
+// arts1-2026-11-29, ARTG1-SHP): beside a highlight at or near white the
+// halo's light half is lost (the highlight itself is not sharpened, see
+// `protect`), so its dark half alone drew a dark line around clipped areas
+// (Amount 100: 4.3 L* one pixel beside clipped white, against 1.5 on the
+// dark side of an unclipped edge of the same height). The darkening a pixel
+// takes is cut by up to SHARPEN_V9_CLIPPED_UNDERSHOOT, in proportion to the
+// share of the kernel's lift above it that such highlights make.
+const SHARPEN_V9_CLIPPED_UNDERSHOOT: f32 = 0.5;
+const SHARPEN_V9_HIDDEN_LO: f32 = 0.1;
+const SHARPEN_V9_HIDDEN_HI: f32 = 0.4;
+
 // A copy of response 7's function with the noise gate (shared code compiles
 // differently, see responses 4 and 5).
 fn apply_sharpen_v8(
@@ -7892,6 +7933,9 @@ fn apply_sharpen_v8(
     var m_sum = 0.0;
     var m_sq = 0.0;
     var m_w = 0.0;
+    // Response 9: the brightest pixel in the kernel.
+    let v9 = adjustments.global.sharpen_falloff.w >= 9.0;
+    var brightest = centre;
     for (var sy = -reach; sy <= reach; sy = sy + 1) {
         for (var sx = -reach; sx <= reach; sx = sx + 1) {
             let w = select(
@@ -7906,6 +7950,7 @@ fn apply_sharpen_v8(
             dev_sq += (p - centre) * (p - centre) * w;
             blur_w += w;
             blur_w2 += w * w;
+            brightest = max(brightest, p);
             if (tilt != 0.0) {
                 let w2 = select(
                     sharpen_weight(wide_fir, exp(-f32(sx * sx + sy * sy) / wide_den), sx, sy),
@@ -8045,6 +8090,13 @@ fn apply_sharpen_v8(
     var weighted = delta * gate;
     weighted *= smoothstep(SHARPEN_V3_SHADOW_LO, SHARPEN_V3_SHADOW_HI, l)
         * (1.0 + SHARPEN_V3_HIGHLIGHT_LIFT * smoothstep(SHARPEN_V3_HIGHLIGHT_LO, SHARPEN_V3_HIGHLIGHT_HI, l));
+    if (v9 && weighted < 0.0) {
+        // How much flatter the photo's tone curve renders the brightest
+        // neighbour's overshoot than this pixel's undershoot.
+        let shown = sharpen_v7_tone_weight(brightest) / max(sharpen_v7_tone_weight(mean), 1e-6);
+        let hidden = 1.0 - smoothstep(SHARPEN_V9_HIDDEN_LO, SHARPEN_V9_HIDDEN_HI, shown);
+        weighted *= 1.0 - SHARPEN_V9_CLIPPED_UNDERSHOOT * hidden;
+    }
     let l_sharp = max(l + weighted, l * 0.4);
     let shadow_floor_lr = select(0.03, 0.10, is_raw == 1u);
     let protect = smoothstep(0.0, shadow_floor_lr, l) * (1.0 - smoothstep(0.92, 1.0, l));
@@ -10007,7 +10059,11 @@ fn camera_raw_tonemap(scene: vec3<f32>) -> vec3<f32> {
         let white_level = cr_rolloff_white_level();
         if (cr_white_tail() && hi > white_level) {
             let room = 1.0 - cr_rolloff(white_level);
-            let closed = clamp(1.0 - (1.0 - cr_rolloff(hi)) / room, 0.0, 1.0);
+            var closed = clamp(1.0 - (1.0 - cr_rolloff(hi)) / room, 0.0, 1.0);
+            // Version 24 eases into it (no corner at its start).
+            if (cr_white_tail_smooth()) {
+                closed = cr_tail_ease(closed);
+            }
             lo_t = mix(lo_t, hi_t, closed);
         }
     }
