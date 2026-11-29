@@ -10,6 +10,7 @@ import { catalogChanged } from '../utils/catalogWrites';
 import { IMPORTS_CHANGED } from '../utils/folderSync';
 import { OFFLINE_CHANGED } from '../utils/offline';
 import { RawStatus } from '../components/ui/AppProperties';
+import { useMetadataBrowserStore } from '../store/useMetadataBrowserStore';
 
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }));
 vi.mock('../activity/notify', () => ({ notify: { error: vi.fn() } }));
@@ -237,4 +238,23 @@ it('asks at once at a click and asks which photographs the catalog holds once pe
   act(() => useLibraryStore.setState({ imageList: [] }));
   await settle();
   expect(known()).toBe(3);
+});
+
+it('asks which photographs the catalog holds when the metadata browser shows, so its first click waits less', async () => {
+  useMetadataBrowserStore.setState({ open: true });
+  renderHook(() => useCatalogSearch());
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  expect(searches()).toBe(0);
+  expect(mockInvoke).toHaveBeenCalledTimes(1);
+  act(() => useLibraryStore.getState().setFilterCriteria({ metadata: { camera: ['X-T4'] } }));
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  // The click asks only its own search.
+  expect(searches()).toBe(1);
+  expect(mockInvoke).toHaveBeenCalledTimes(2);
+  expect(useLibraryStore.getState().catalogMatches?.size).toBe(1);
+  useMetadataBrowserStore.setState({ open: false });
 });

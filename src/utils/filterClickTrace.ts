@@ -66,6 +66,3 @@ export function noteFilterPaint(step: string) {
     }, 0)
   );
 }
-
-/** Whether a click is being traced (to skip work measuring it). */
-export const tracingFilterClick = () => performanceDiagnosticsEnabled && trace !== null;

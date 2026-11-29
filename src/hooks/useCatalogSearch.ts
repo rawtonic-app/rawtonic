@@ -7,6 +7,7 @@ import { catalogChanged, onCatalogChange } from '../utils/catalogWrites';
 import { useSettingsStore } from '../store/useSettingsStore';
 import { folderViewMode } from '../utils/subfolderView';
 import { noteFilterCount, noteFilterStep } from '../utils/filterClickTrace';
+import { useMetadataBrowserStore } from '../store/useMetadataBrowserStore';
 import { photographPath, scopeRule, searchLibrary, searchRule, type Rule } from '../utils/librarySearch';
 
 /** How long typing pauses before the catalog is asked (a click on a
@@ -69,6 +70,14 @@ export function useCatalogSearch() {
   useEffect(() => onCatalogChange(() => (known.current = null)), []);
   // Typing pauses before the catalog is asked; a click asks at once.
   const typed = useRef({ directory, text });
+  // Asked already when the metadata browser shows, so its first click
+  // waits only for its own search.
+  const browserOpen = useMetadataBrowserStore((s) => s.open);
+  const folder = useLibraryStore((s) => s.currentFolderPath);
+  const album = useLibraryStore((s) => s.activeAlbumId);
+  useEffect(() => {
+    if (directory && browserOpen) heldIn(directory, imageList, known).catch(() => undefined);
+  }, [directory, browserOpen, imageList, folder, album]);
 
   useEffect(() => {
     const rule = directory ? searchRule(text, selection, eyes, suggestion) : null;
@@ -80,34 +89,8 @@ export function useCatalogSearch() {
       setLibrary({ catalogMatches: null, catalogKnown: null });
       return;
     }
-    // Which shown photographs the catalog knows (a listing also shows files
-    // it does not hold, e.g. a session's Output; those are matched here).
-    const { currentFolderPath, activeAlbumId, subfolderDefaultRoot } = useLibraryStore.getState();
-    const viewMode = currentFolderPath
-      ? folderViewMode(currentFolderPath, useSettingsStore.getState().appSettings, subfolderDefaultRoot)
-      : undefined;
-    const scope = scopeRule(currentFolderPath, activeAlbumId, viewMode);
-    // A folder the grid lists (not an album view): answers come in its form.
-    const listed = activeAlbumId ? null : currentFolderPath;
+    const { listed } = listing();
     const search = (asked: Rule) => searchLibrary(directory, asked, listed);
-    const knownKey = JSON.stringify([directory, scope, listed]);
-    // Photographs the catalog holds at all (a copy's photograph with it),
-    // asked once per listing and catalog state.
-    const held = () => {
-      const kept = known.current;
-      if (kept && kept.key === knownKey && kept.list === imageList) return kept.answer;
-      const answer = search(scope ?? { combine: 'all', rules: [] }).then((list) => {
-        noteFilterStep('search_known', { search_known: list.length });
-        return new Set(list.flatMap((path) => [path, photographPath(path)]));
-      });
-      const mine = { key: knownKey, list: imageList, answer };
-      known.current = mine;
-      // A failed question is asked again next time.
-      answer.catch(() => {
-        if (known.current === mine) known.current = null;
-      });
-      return answer;
-    };
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     // Only the newest request publishes: an older one answering late (a
@@ -128,7 +111,7 @@ export function useCatalogSearch() {
           noteFilterStep('search_matches', { search_matches: list.length });
           return new Set(list);
         });
-        Promise.all([matched, held()])
+        Promise.all([matched, heldIn(directory, imageList, known)])
           .then(([matches, known]) => {
             if (!current()) return;
             noteFilterStep('search_published', { search_ipc_ms: Math.round(performance.now() - asked) });
@@ -155,4 +138,41 @@ export function useCatalogSearch() {
       stop();
     };
   }, [directory, text, selection, eyes, suggestion, imageList]);
+}
+
+/** The shown folder's or album's rule (photographs a listing shows that
+ * the catalog does not hold, e.g. a session's Output, are matched by the
+ * grid) and the folder the grid lists (answers come in its form; none for
+ * an album). */
+function listing() {
+  const { currentFolderPath, activeAlbumId, subfolderDefaultRoot } = useLibraryStore.getState();
+  const viewMode = currentFolderPath
+    ? folderViewMode(currentFolderPath, useSettingsStore.getState().appSettings, subfolderDefaultRoot)
+    : undefined;
+  return {
+    scope: scopeRule(currentFolderPath, activeAlbumId, viewMode),
+    listed: activeAlbumId ? null : currentFolderPath
+  };
+}
+
+type KnownCache = { current: { key: string; list: unknown; answer: Promise<Set<string>> } | null };
+
+/** The photographs of the shown folder or album the catalog holds (a
+ * copy's photograph with it): asked once per listing, list and catalog
+ * state, kept in `cache`; a failed question is asked again next time. */
+function heldIn(directory: string, imageList: unknown, cache: KnownCache): Promise<Set<string>> {
+  const { scope, listed } = listing();
+  const key = JSON.stringify([directory, scope, listed]);
+  const kept = cache.current;
+  if (kept && kept.key === key && kept.list === imageList) return kept.answer;
+  const answer = searchLibrary(directory, scope ?? { combine: 'all', rules: [] }, listed).then((list) => {
+    noteFilterStep('search_known', { search_known: list.length });
+    return new Set(list.flatMap((path) => [path, photographPath(path)]));
+  });
+  const mine = { key, list: imageList, answer };
+  cache.current = mine;
+  answer.catch(() => {
+    if (cache.current === mine) cache.current = null;
+  });
+  return answer;
 }
