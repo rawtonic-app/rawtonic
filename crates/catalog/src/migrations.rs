@@ -142,6 +142,8 @@ pub(crate) const MIGRATIONS: &[Migration] = &[
     ),
     // The verified sensor layout of each RAW, for Develop while it is offline.
     Migration::sql(38, include_str!("../migrations/0038.sql")),
+    // Virtual copies found by an index (the value lists' copy scans).
+    Migration::sql(39, include_str!("../migrations/0039.sql")),
 ];
 
 /// The newest schema: the last migration's.

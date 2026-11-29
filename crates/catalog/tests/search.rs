@@ -731,7 +731,7 @@ fn facets_list_values_with_their_counts_within_a_search() {
     );
     assert_eq!(
         pairs(Field::CaptureDate),
-        [p("2026-10", 2), p("2026-09", 1), p("", 1)]
+        [p("2026-10-01", 2), p("2026-09-15", 1), p("", 1)]
     );
     // Within a search: the values of what it finds.
     let sony = lib
@@ -741,6 +741,99 @@ fn facets_list_values_with_their_counts_within_a_search() {
         )
         .unwrap();
     assert_eq!(sony[&Field::Lens].len(), 2);
+}
+
+/// The Library's metadata browser (G35): each column counts within the
+/// other filters (search text, rating, another column's choice), a
+/// virtual copy is an item of its own, a photograph without capture facts
+/// is listed under "" (Unknown), and the keyword column gives the same
+/// counts whether it walks the keyword index or looks up the few matched
+/// photographs' keywords.
+#[test]
+fn browser_columns_count_within_the_other_filters_copies_and_unknowns() {
+    let d = tempfile::tempdir().unwrap();
+    let (lib, ids) = library(d.path());
+    // A copy of the 5-star wedding photograph, rated 4, keyword "Groom".
+    lib.save_copy_state(
+        &ids[0],
+        "c0ffee",
+        &json!({"rating":4,"tags":["user:wedding","user:Groom"],"adjustments":{}}),
+    )
+    .unwrap();
+    let column = |rules: Value, field: Field| -> Vec<(String, usize)> {
+        lib.facets(&rule(rules), &[field]).unwrap()[&field]
+            .iter()
+            .map(|v| (v.value.clone(), v.count))
+            .collect()
+    };
+    let p = |v: &str, n: usize| (v.to_string(), n);
+    let everything = json!({"combine":"all","rules":[]});
+    // Days, newest first; the scan without capture facts is Unknown; the
+    // copy counts on its photograph's day.
+    assert_eq!(
+        column(everything.clone(), Field::CaptureDate),
+        [p("2026-10-01", 3), p("2026-09-15", 1), p("", 1)]
+    );
+    assert_eq!(
+        column(everything.clone(), Field::Lens),
+        [
+            p("FE 24-70mm F2.8 GM", 2),
+            p("FE 85mm F1.4 GM", 1),
+            p("RF24-105mm F4 L IS USM", 1),
+            p("", 1)
+        ]
+    );
+    // Rating ≥ 4 (the filter bar) and the search box: the copy (4) and its
+    // photograph (5) on one day, one camera; the copy's own keyword.
+    let filtered = json!({"combine":"all","rules":[
+        {"field":"rating","op":"ge","value":4},
+        {"field":"text","op":"contains","value":"DSC"}
+    ]});
+    assert_eq!(
+        column(filtered.clone(), Field::CaptureDate),
+        [p("2026-10-01", 2)]
+    );
+    assert_eq!(column(filtered.clone(), Field::Camera), [p("ILCE-7RM4", 2)]);
+    assert_eq!(
+        column(filtered, Field::Keyword),
+        [p("wedding", 2), p("Bride", 1), p("Groom", 1)]
+    );
+    // Another column's choice (a day) narrows this one; Unknown chosen
+    // finds the scan.
+    let day = json!({"field":"captureDate","op":"is","value":"2026-10-01"});
+    assert_eq!(
+        column(day.clone(), Field::Lens),
+        [p("FE 24-70mm F2.8 GM", 2), p("FE 85mm F1.4 GM", 1)]
+    );
+    assert_eq!(
+        column(json!({"field":"camera","op":"empty"}), Field::CaptureDate),
+        [p("", 1)]
+    );
+    // The keyword column by its walk (everything: 4 photographs, a few
+    // keywords) and by lookups (one photograph among many keywords).
+    assert_eq!(
+        column(everything.clone(), Field::Keyword),
+        [
+            p("wedding", 3),
+            p("Bride", 1),
+            p("dance floor", 1),
+            p("Groom", 1),
+            p("landscape", 1),
+            p("", 1)
+        ]
+    );
+    let many: Vec<String> = (0..40).map(|n| format!("user:tag {n:02}")).collect();
+    lib.save_editor_state(&ids[2], &json!({"rating":0,"tags":many,"adjustments":{}}))
+        .unwrap();
+    let one = json!({"field":"lens","op":"is","value":"FE 85mm F1.4 GM"});
+    assert_eq!(
+        column(one, Field::Keyword),
+        [p("dance floor", 1), p("wedding", 1)]
+    );
+    let all = column(everything, Field::Keyword);
+    assert_eq!(all.len(), 4 + 40 + 1);
+    assert_eq!(all[0], p("wedding", 3));
+    assert_eq!(all.last(), Some(&p("", 1)));
 }
 
 #[test]

@@ -4455,6 +4455,7 @@
         }
       },
       "metadataFilter": {
+        "addColumn": "添加一列",
         "aiFacts": {
           "aiDenoise": "AI 降噪",
           "aiMask": "AI 选区",
@@ -4470,6 +4471,10 @@
         "all_other": "全部（{{count}} 个值）",
         "apertureValue": "f/{{value}}",
         "button": "元数据",
+        "chips": "已选元数据",
+        "chosenCount": "{{field}}：已选 {{number}} 项",
+        "column": "{{field}} 列：显示其他字段",
+        "excluded": "除 {{value}} 外",
         "fields": {
           "ai": "AI 编辑",
           "aperture": "光圈",
@@ -4492,6 +4497,7 @@
           "tiff": "TIFF"
         },
         "focalValue": "{{value}} mm",
+        "hideDays": "隐藏 {{month}} 的日期",
         "hideMonths": "隐藏 {{year}} 年的月份",
         "isoValue": "ISO {{value}}",
         "label": "元数据筛选",
@@ -4508,6 +4514,9 @@
           "sourceType": "未注明"
         },
         "rangeHint": "单击选择一个值，Shift 单击选择从上次单击的值起的所有值",
+        "removeChoice": "取消 {{value}}",
+        "removeColumn": "移除 {{field}} 列",
+        "showDays": "显示 {{month}} 的日期",
         "showMonths": "显示 {{year}} 年的月份",
         "sourceTypes": {
           "algorithmicallyEnhanced": "经算法增强",

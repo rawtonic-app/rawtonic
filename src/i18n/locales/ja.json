@@ -4455,6 +4455,7 @@
         }
       },
       "metadataFilter": {
+        "addColumn": "列を追加",
         "aiFacts": {
           "aiDenoise": "AI ノイズ除去",
           "aiMask": "AI 選択範囲",
@@ -4470,6 +4471,10 @@
         "all_other": "すべて（{{count}} 件の値）",
         "apertureValue": "f/{{value}}",
         "button": "メタデータ",
+        "chips": "選択したメタデータ",
+        "chosenCount": "{{field}}: {{number}} 件選択",
+        "column": "{{field}} 列: 別の項目を表示",
+        "excluded": "{{value}} を除く",
         "fields": {
           "ai": "AI 編集",
           "aperture": "絞り",
@@ -4492,6 +4497,7 @@
           "tiff": "TIFF"
         },
         "focalValue": "{{value}} mm",
+        "hideDays": "{{month}} の日を隠す",
         "hideMonths": "{{year}} 年の月を隠す",
         "isoValue": "ISO {{value}}",
         "label": "メタデータフィルター",
@@ -4508,6 +4514,9 @@
           "sourceType": "記載なし"
         },
         "rangeHint": "クリックで値を選択、Shift クリックで最後にクリックした値からすべて選択",
+        "removeChoice": "{{value}} を解除",
+        "removeColumn": "{{field}} 列を削除",
+        "showDays": "{{month}} の日を表示",
         "showMonths": "{{year}} 年の月を表示",
         "sourceTypes": {
           "algorithmicallyEnhanced": "アルゴリズムにより補正",
