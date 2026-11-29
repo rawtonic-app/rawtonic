@@ -367,10 +367,10 @@ fn blend_tables(a: &Option<HsvTable>, b: &Option<HsvTable>, w: f32) -> Option<Hs
 
 /// The matrix-only profile path's adaptation of the scene white (the camera
 /// neutral through the profile's matrix) to D50. With `WhiteLimits::DngSdk`
-/// the neutral was already solved on a limited white, so it must still map
-/// to white exactly: Bradford unlimited on the white at Y = 1 (the profile
-/// matrix's scale must not matter), limited only where a cone response is
-/// not positive (it would flip sign).
+/// the white is taken at Y = 1 (the profile matrix's scale must not matter)
+/// and adapted by `dng_color::bradford_profile`: exact over a wide range, so
+/// the solved neutral stays neutral, and bounded where a profile matrix
+/// unlike the camera's puts its own white near a zero cone response.
 fn profile_white_adaptation(white: [f64; 3], limits: WhiteLimits) -> Option<Matrix3> {
     match limits {
         WhiteLimits::Unlimited => bradford_with(white, D50, limits),
@@ -378,10 +378,7 @@ fn profile_white_adaptation(white: [f64; 3], limits: WhiteLimits) -> Option<Matr
             if !(white[1].is_finite() && white[1] > 0.0) {
                 return None;
             }
-            let white = white.map(|v| v / white[1]);
-            crate::dng_color::bradford(white, D50)
-                .filter(|_| crate::dng_color::cone_responses_positive(white))
-                .or_else(|| bradford_with(white, D50, limits))
+            crate::dng_color::bradford_profile(white.map(|v| v / white[1]), D50)
         }
     }
 }
@@ -1426,6 +1423,54 @@ mod tests {
             for (v, w) in row.iter().zip(doubled) {
                 assert!((v - w).abs() < 1e-4, "{once:?} vs {twice:?}");
             }
+        }
+    }
+
+    /// A matrix-only profile unlike the camera's own matrices (an EOS R5
+    /// D65 matrix on an R5 at 2000 K) puts its own white near a zero
+    /// short-wave response around Tint +36: every Tint step still renders,
+    /// and the render moves without a jump (review WBLK1 r2).
+    #[test]
+    fn a_foreign_matrix_only_profile_follows_tint_continuously() {
+        use rawler::imgop::xyz::Illuminant;
+        let a: [f32; 9] = [
+            1.16, -0.6048, 0.0405, -0.3331, 1.0643, 0.3113, -0.0007, 0.0513, 0.6109,
+        ];
+        let d65: [f32; 9] = [
+            0.9766, -0.2953, -0.1254, -0.4276, 1.2116, 0.2433, -0.0437, 0.1336, 0.5131,
+        ];
+        let calibrations =
+            HashMap::from([(Illuminant::A, a.to_vec()), (Illuminant::D65, d65.to_vec())]);
+        let daylight: Matrix3 =
+            std::array::from_fn(|r| std::array::from_fn(|c| d65[r * 3 + c] as f64));
+        let profile = Profile {
+            illuminants: (21, 0),
+            color_matrix: [Some(daylight), None],
+            ..Default::default()
+        };
+        let (mut image, _) = srgb_camera();
+        let mut previous: Option<[[f32; 3]; 3]> = None;
+        for tint in 30..=44 {
+            image.wb = crate::color_calibration::white_balance_multipliers(
+                &calibrations,
+                None,
+                2000.0,
+                tint as f64,
+                1.0,
+                WhiteLimits::DngSdk,
+            )
+            .unwrap();
+            let matrix = rendering(&profile, &image, WhiteLimits::DngSdk)
+                .unwrap_or_else(|e| panic!("Tint {tint}: {e}"))
+                .matrix;
+            if let Some(previous) = previous {
+                let step = (0..3)
+                    .flat_map(|r| (0..3).map(move |c| (r, c)))
+                    .map(|(r, c)| (matrix[r][c] - previous[r][c]).abs())
+                    .fold(0.0, f32::max);
+                assert!(step < 0.2, "Tint {tint}: {previous:?} → {matrix:?}");
+            }
+            previous = Some(matrix);
         }
     }
 

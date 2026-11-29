@@ -249,40 +249,63 @@ pub fn bradford(from: [f64; 3], to: [f64; 3]) -> Option<Matrix3> {
     Some(multiply(&multiply(&invert(&BRADFORD)?, &scale), &BRADFORD))
 }
 
-/// A cone gain of the white adaptation, limited: unchanged within
-/// 0.1–10 (the DNG SDK's `MapWhiteMatrix` range), beyond it easing
-/// smoothly (same value and slope at the edge) towards 0.05 and 20.
-/// Negative or missing gains (a cone response at or below zero) end at
-/// those bounds instead of exploding.
-fn limited_gain(from: f64, to: f64) -> f64 {
-    const LOW: f64 = 0.1;
-    const HIGH: f64 = 10.0;
+/// The cone gains the Kelvin solve keeps exactly: the DNG SDK's
+/// `MapWhiteMatrix` range.
+const SOLVE_GAINS: (f64, f64) = (0.1, 10.0);
+/// The cone gains a matrix-only camera profile's adaptation keeps exactly:
+/// wider, so the solved neutral stays neutral through a profile matrix
+/// unlike the camera's own, while a profile white at a zero cone response
+/// stays bounded (`bradford_profile`).
+const PROFILE_GAINS: (f64, f64) = (0.02, 50.0);
+
+/// A cone gain of the white adaptation, limited: unchanged within `(low,
+/// high)`, beyond it easing smoothly (same value and slope at the edge)
+/// towards half of `low` and twice `high`. Negative or missing gains (a
+/// cone response at or below zero) end at those bounds instead of
+/// exploding.
+fn eased_gain(from: f64, to: f64, (low, high): (f64, f64)) -> f64 {
     if from <= 0.0 {
-        return 2.0 * HIGH;
+        return 2.0 * high;
     }
     let gain = to / from;
-    if gain < LOW {
-        LOW / 2.0 + LOW / 2.0 * ((gain - LOW) / (LOW / 2.0)).exp()
-    } else if gain > HIGH {
-        2.0 * HIGH - HIGH * (-(gain - HIGH) / HIGH).exp()
+    if gain < low {
+        low / 2.0 + low / 2.0 * ((gain - low) / (low / 2.0)).exp()
+    } else if gain > high {
+        2.0 * high - high * (-(gain - high) / high).exp()
     } else {
         gain
     }
 }
 
-/// `bradford` with each cone gain limited (`limited_gain`,
-/// `WhiteLimits::DngSdk`). Bradford's sharpened short-wave response is
-/// negative for very yellow-green whites (2000 K with Tint above about
-/// +27): unlimited, its gain crossed zero there and the adaptation
-/// exploded and flipped sign. Whites whose gains lie within 0.1–10 adapt
-/// exactly as `bradford`.
-pub fn bradford_limited(from: [f64; 3], to: [f64; 3]) -> Option<Matrix3> {
+/// `bradford` with each cone gain eased beyond `gains` (`eased_gain`).
+fn bradford_eased(from: [f64; 3], to: [f64; 3], gains: (f64, f64)) -> Option<Matrix3> {
     let (f, t) = (apply(&BRADFORD, from), apply(&BRADFORD, to));
     if f.iter().chain(&t).any(|v| !v.is_finite()) {
         return None;
     }
-    let scale = diagonal(std::array::from_fn(|i| limited_gain(f[i], t[i])));
+    let scale = diagonal(std::array::from_fn(|i| eased_gain(f[i], t[i], gains)));
     Some(multiply(&multiply(&invert(&BRADFORD)?, &scale), &BRADFORD))
+}
+
+/// `bradford` with each cone gain limited to 0.1–10, eased towards 0.05
+/// and 20 beyond (`WhiteLimits::DngSdk`). Bradford's sharpened short-wave
+/// response is negative for very yellow-green whites (2000 K with Tint
+/// above about +27): unlimited, its gain crossed zero there and the
+/// adaptation exploded and flipped sign. Whites whose gains lie within
+/// 0.1–10 adapt exactly as `bradford`.
+pub fn bradford_limited(from: [f64; 3], to: [f64; 3]) -> Option<Matrix3> {
+    bradford_eased(from, to, SOLVE_GAINS)
+}
+
+/// `bradford` for a matrix-only camera profile's scene white under a
+/// limited Kelvin solve: exact for cone gains within 0.02–50, eased towards
+/// 0.01 and 100 beyond. The profile's matrix turns the solved camera
+/// neutral into its own white, which for a matrix unlike the camera's can
+/// lie near a zero cone response (an EOS R5 D65 matrix at 2000 K, Tint
+/// +36) where an exact adaptation explodes; the wide range keeps the
+/// neutral neutral wherever the profile is close to the camera.
+pub fn bradford_profile(from: [f64; 3], to: [f64; 3]) -> Option<Matrix3> {
+    bradford_eased(from, to, PROFILE_GAINS)
 }
 
 /// The white `bradford_limited` adapts D50 to when asked for `white`
@@ -338,10 +361,10 @@ pub fn requested_white(reached: [f64; 3]) -> Option<[f64; 3]> {
     (white[1] > 0.0).then(|| white.map(|v| v / white[1]))
 }
 
-/// The inverse of `limited_gain` (for `from` > 0).
+/// The inverse of `eased_gain` with `SOLVE_GAINS` (for `from` > 0).
 fn unlimited_gain(limited: f64) -> f64 {
-    const LOW: f64 = 0.1;
-    const HIGH: f64 = 10.0;
+    const LOW: f64 = SOLVE_GAINS.0;
+    const HIGH: f64 = SOLVE_GAINS.1;
     const STEP: f64 = 1e-9;
     if limited < LOW {
         let above = (limited - LOW / 2.0).max(STEP);
@@ -352,14 +375,6 @@ fn unlimited_gain(limited: f64) -> f64 {
     } else {
         limited
     }
-}
-
-/// Whether every Bradford cone response of `white` is positive (its
-/// adaptation gains keep their sign).
-pub fn cone_responses_positive(white: [f64; 3]) -> bool {
-    apply(&BRADFORD, white)
-        .iter()
-        .all(|v| v.is_finite() && *v > 0.0)
 }
 
 /// `bradford` or `bradford_limited` as `limits` asks.

@@ -369,10 +369,9 @@ fn whole_slider_range_has_no_nan_or_fallback() {
     assert!(problems.is_empty(), "{}", problems.join("\n"));
 }
 
-/// Settings the limits do not reach render exactly as before: cone gains
-/// within 0.1–10, a camera neutral above 0.001 of its largest channel and
-/// multipliers within 12× (beyond that the old solve's daylight fallback,
-/// which this colour path does not run, differs).
+/// Settings away from the limits render exactly as before (near them the
+/// decode's own white, the neutral floor and kept balances beyond 12× can
+/// differ, as meant).
 #[test]
 fn whites_within_the_limits_render_as_before() {
     for camera in &CAMERAS {
@@ -436,13 +435,8 @@ fn write_low_kelvin_grid() {
             }
         }
     }
-    // A new file only: never truncate or follow an existing name.
-    use std::io::Write;
-    std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&path)
-        .unwrap_or_else(|e| panic!("{path} exists or cannot be created: {e}"))
-        .write_all(csv.as_bytes())
-        .unwrap();
+    // A new file only, published atomically: never replace an existing name.
+    let written =
+        rawtonic_fs::write_if_unchanged(std::path::Path::new(&path), None, csv.as_bytes()).unwrap();
+    assert!(written, "{path} exists: choose a new name");
 }
