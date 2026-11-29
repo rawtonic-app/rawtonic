@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { Loader2, TriangleAlert } from 'lucide-react';
 import { Invokes } from '../ui/AppProperties';
@@ -20,11 +20,6 @@ function reportLoaded(path: string, layer: 'whole' | 'region') {
  * editor's viewer do; 100 % within the webview's rounding (the backend's
  * `snapped_scale`). */
 export const CELL_REGION_FROM_ZOOM = 1 - 5e-4;
-
-/** How much later than the region the whole frame beneath it is asked for
- * after an edit: the regions of all cells go first through the backend's
- * one browser view at a time. */
-export const WHOLE_AFTER_REGION_MS = 30;
 
 /** What a secondary cell is drawn from at `zoom`: the visible region at
  * full resolution from 100 %, else a reduced frame of the whole photograph
@@ -86,6 +81,7 @@ export default function BrowserViewCell({
   width,
   height,
   revision,
+  settledRevision = revision,
   generation = '',
   zoom
 }: {
@@ -95,6 +91,10 @@ export default function BrowserViewCell({
   /** A new one when the recipe may have changed: asked again, developed
    * only if the frame did change. */
   revision: string;
+  /** As `revision`, but not for the edits Edit all selected shows before
+   * they are written: the whole frame under a region (seen only during a
+   * pan) follows them once written, leaving the GPU to the regions. */
+  settledRevision?: string;
   /** A new one develops the cell anew (a new display). */
   generation?: string;
   zoom: SharedZoom | null;
@@ -124,12 +124,19 @@ export default function BrowserViewCell({
       ? Math.max(sizes.width, sizes.height) * zoom.scale
       : Math.max(width, height) * dpr;
   const resolution = Math.min(4096, Math.max(64, Math.ceil(edge / 64) * 64));
-  // After an edit the whole frame under a region is asked just after the
-  // regions of every cell (it shows only during a pan).
-  const { frame, error } = useBrowserViewPreview(path, null, resolution, revision, null, null, null, {
-    generation,
-    editDelay: asked ? WHOLE_AFTER_REGION_MS : 0
-  });
+  // Under a region the whole frame shows only during a pan: it follows an
+  // edit once the edit is written, not each live step of it.
+  const under = asked && drawn === 'region';
+  const { frame, error } = useBrowserViewPreview(
+    path,
+    null,
+    resolution,
+    under ? settledRevision : revision,
+    null,
+    null,
+    null,
+    { generation }
+  );
   useEffect(() => {
     if (frame) useMultiViewStore.getState().setCellSizes([{ path, width: frame.width, height: frame.height }]);
   }, [frame, path]);
@@ -143,7 +150,8 @@ export default function BrowserViewCell({
     // Keyed by value: the region and visible arrays are new each render.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [zoom?.scale, zoom?.center[0], zoom?.center[1], visibleKey, shownKey]);
-  // The kept full-resolution base is released when the cell leaves 100 %+.
+  // The kept full-resolution base is released when the cell leaves 100 %+,
+  // the kept GPU source of its live frames also when it closes at any zoom.
   const regionOn = asked !== null;
   useEffect(() => {
     if (!regionOn) return;
@@ -151,6 +159,15 @@ export default function BrowserViewCell({
       void invoke(Invokes.ReleaseBrowserCellRegion, { path }).catch(() => {});
     };
   }, [regionOn, path]);
+  const regionOnRef = useRef(regionOn);
+  regionOnRef.current = regionOn;
+  useEffect(
+    () => () => {
+      // With a region the effect above releases both.
+      if (!regionOnRef.current) void invoke(Invokes.ReleaseBrowserCellRegion, { path }).catch(() => {});
+    },
+    [path]
+  );
   const fit = size ? fitScaleOf({ width, height }, size, dpr) : 1;
   const scale = size && zoom ? zoom.scale / fit : 1;
   const photoW = size ? (size.width * fit) / dpr : width;

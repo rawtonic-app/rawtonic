@@ -14698,6 +14698,22 @@ pub const COLOR_TARGET_CALLER: &str = "color_target";
 /// would evict the primary's).
 pub const SECOND_WINDOW_CALLER: &str = "second_window";
 
+/// Linux's browser cells (`render_browser_view`) while Edit all selected
+/// shows an edit not written yet: the multi view's other photographs the
+/// user watches change with the primary. As background renders they waited
+/// out the pause after the primary's frame (~250 ms on the RTX 3080) before
+/// they started, and uploaded their source and built its pyramids again for
+/// every edit (notes: benchmark-results/eda1-2026-11-29). They take a
+/// foreground turn and keep their source in the image cache their caller
+/// passes (each cell's own, never the Develop view's), as the second window.
+pub const BROWSER_CELL_LIVE_CALLER: &str = "multi_view_browser_live";
+
+/// Callers that keep their source from render to render in the image cache
+/// they pass, without being the Develop view's renders.
+fn keeps_own_source(caller_id: &str) -> bool {
+    caller_id == SECOND_WINDOW_CALLER || caller_id == BROWSER_CELL_LIVE_CALLER
+}
+
 /// Renders that take a foreground turn at the processor
 /// ([`processor_turns`]): the foreground renders, the multi view's live
 /// cells, which as background renders waited out the pause after the
@@ -14711,6 +14727,7 @@ fn foreground_turn(caller_id: &str, output_to_display: bool) -> bool {
         || caller_id == MULTI_VIEW_LIVE_CALLER
         || caller_id == COLOR_TARGET_CALLER
         || caller_id == SECOND_WINDOW_CALLER
+        || caller_id == BROWSER_CELL_LIVE_CALLER
 }
 
 #[cfg(test)]
@@ -14727,6 +14744,13 @@ mod foreground_turn_tests {
         assert!(foreground_turn(COLOR_TARGET_CALLER, false));
         assert!(!foreground_render(COLOR_TARGET_CALLER, false));
         assert!(foreground_turn("apply_adjustments", false));
+        // Linux's browser cells following Edit all live: a turn and their
+        // own kept source, not the Develop view's cache.
+        assert!(foreground_turn(BROWSER_CELL_LIVE_CALLER, false));
+        assert!(!foreground_render(BROWSER_CELL_LIVE_CALLER, false));
+        assert!(keeps_own_source(BROWSER_CELL_LIVE_CALLER));
+        assert!(keeps_own_source(SECOND_WINDOW_CALLER));
+        assert!(!keeps_own_source("multi_view"));
     }
 
     #[test]
@@ -15889,7 +15913,7 @@ fn render_dynamic_image(
     let image_cache = if let Some(kept) = kept {
         &kept.cache
     } else if !preuploaded
-        && (foreground_render(caller_id, output_to_display) || caller_id == SECOND_WINDOW_CALLER)
+        && (foreground_render(caller_id, output_to_display) || keeps_own_source(caller_id))
     {
         image_cache
     } else {

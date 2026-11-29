@@ -916,6 +916,13 @@ pub(crate) async fn render_browser_view(
         let context = gpu_processing::get_or_init_gpu_context(&gpu, &app_handle)?;
         // Read once the gate is ours: a request that waited shows the
         // newest recipe.
+        // A cell following an edit of Edit all selected that is not
+        // written yet: the user watches it change with the primary.
+        let caller = if js_adjustments.is_none() && live_patch_shown() {
+            gpu_processing::BROWSER_CELL_LIVE_CALLER
+        } else {
+            CELL_RENDER
+        };
         let recipe = js_adjustments.unwrap_or_else(|| live_recipe_of(&path));
         let cell = cell.and_then(|c| Some((c, cell_zoom(c.zoom)?)));
         let token = browser_view_token(
@@ -940,9 +947,20 @@ pub(crate) async fn render_browser_view(
                 lossless,
                 region,
                 token,
+                caller,
             );
         };
-        render_browser_region(&app_handle, &context, &path, recipe, cell, zoom, releases, token)
+        render_browser_region(
+            &app_handle,
+            &context,
+            &path,
+            recipe,
+            cell,
+            zoom,
+            releases,
+            token,
+            caller,
+        )
     })
     .await
     .map_err(|e| format!("Browser view task failed: {e}"))?;
@@ -984,7 +1002,14 @@ fn browser_view_token(
         .map(|(x, y, w, h)| [x, y, w, h].map(f32::to_bits))
         .hash(&mut hash);
     cell.map(|c| {
-        [c.zoom.scale, c.zoom.center[0], c.zoom.center[1], c.width, c.height].map(f32::to_bits)
+        [
+            c.zoom.scale,
+            c.zoom.center[0],
+            c.zoom.center[1],
+            c.width,
+            c.height,
+        ]
+        .map(f32::to_bits)
     })
     .hash(&mut hash);
     display_space.hash(&mut hash);
@@ -1018,8 +1043,8 @@ fn browser_releases_of(path: &str) -> u64 {
         .unwrap_or(0)
 }
 
-/// Releases the region base a browser cell of `path` kept (it went back
-/// below 100 % or closed).
+/// Releases the region base and the GPU source a browser cell of `path`
+/// kept (it went back below 100 % or closed).
 #[tauri::command]
 pub(crate) async fn release_browser_cell_region(path: String) -> Result<(), String> {
     // Off the main thread: the lock may wait for a region being developed,
@@ -1031,6 +1056,7 @@ pub(crate) async fn release_browser_cell_region(path: String) -> Result<(), Stri
             .or_default() += 1;
         let base = lock_recover_bases(browser_region_bases()).remove(&path);
         drop(base);
+        release_browser_cell_source(&path);
     })
     .await
     .map_err(|e| format!("Release browser cell region failed: {e}"))
@@ -1059,6 +1085,7 @@ fn render_browser_region(
     zoom: CellZoom,
     releases: u64,
     token: u64,
+    caller: &'static str,
 ) -> Result<tauri::ipc::Response, String> {
     const RELEASED: &str = "Browser cell region released";
     if browser_releases_of(path) != releases {
@@ -1078,7 +1105,7 @@ fn render_browser_region(
         REGION_MARGIN,
         recipe,
         key,
-        CELL_RENDER,
+        caller,
     );
     if browser_releases_of(path) != releases {
         // Released while it was developed: drop the base it kept.
@@ -1126,6 +1153,7 @@ fn render_browser_whole(
     lossless: Option<bool>,
     region: Option<(f32, f32, f32, f32)>,
     token: u64,
+    caller: &'static str,
 ) -> Result<tauri::ipc::Response, String> {
     let worker = worker(app_handle);
     // At most eight prepared cells; browsing a large session must not
@@ -1176,8 +1204,9 @@ fn render_browser_whole(
             placement: None,
             flare_samples: None,
             roi: None,
-            key: prepared.key,
-            caller: CELL_RENDER,
+            // Its base, not the recipe: a kept source serves the next edit.
+            key: whole_source_id(&prepared),
+            caller,
             space: None,
             probe: None,
         },
@@ -1847,6 +1876,15 @@ fn region_source_id(path: &str, base: &RegionBase, rect: [u32; 4]) -> u64 {
 /// frame and uploaded again (~340 ms of its 1184x788 frame on a Radeon
 /// 680M; notes: benchmark-results/swc6-2026-11-25).
 fn whole_render(prepared: &Prepared) -> (u64, &'static str) {
+    (
+        whole_source_id(prepared),
+        gpu_processing::SECOND_WINDOW_CALLER,
+    )
+}
+
+/// What identifies the pixels of `prepared`'s whole base: the same for
+/// every recipe developed from it, so a kept upload serves the next edit.
+fn whole_source_id(prepared: &Prepared) -> u64 {
     let base = &prepared.base;
     let mut hash = DefaultHasher::new();
     (
@@ -1860,7 +1898,51 @@ fn whole_render(prepared: &Prepared) -> (u64, &'static str) {
         Arc::as_ptr(&base.image) as usize,
     )
         .hash(&mut hash);
-    (hash.finish(), gpu_processing::SECOND_WINDOW_CALLER)
+    hash.finish()
+}
+
+/// How many browser cells keep their source on the GPU
+/// ([`browser_cell_source`]): the other cells of a 4-up. Each holds the
+/// upload of its base and its pyramids (and the spare the image cache
+/// keeps), up to a few hundred MB together.
+const BROWSER_SOURCES_MAX: usize = 3;
+
+/// Linux's browser cells' sources on the GPU while they follow Edit all
+/// selected live ([`gpu_processing::BROWSER_CELL_LIVE_CALLER`]), most
+/// recently used last: kept from edit to edit of the same cell, as the
+/// second window's ([`SECOND_WINDOW_SOURCE`]). A cell that closes or leaves
+/// 100 % frees its own ([`release_browser_cell_region`]).
+type BrowserSource = Arc<Mutex<Option<gpu_processing::GpuImageCache>>>;
+static BROWSER_SOURCES: Mutex<Vec<(String, BrowserSource)>> = Mutex::new(Vec::new());
+
+/// The kept source of `path`'s browser cell, made when it has none; the
+/// least recently used one beyond [`BROWSER_SOURCES_MAX`] is freed.
+fn browser_cell_source(path: &str) -> BrowserSource {
+    let (source, evicted) = {
+        let mut sources = BROWSER_SOURCES.lock().unwrap_or_else(|e| e.into_inner());
+        let source = match sources.iter().position(|(p, _)| p == path) {
+            Some(at) => sources.remove(at).1,
+            None => Arc::new(Mutex::new(None)),
+        };
+        sources.push((path.to_string(), source.clone()));
+        let evicted = (sources.len() > BROWSER_SOURCES_MAX).then(|| sources.remove(0));
+        (source, evicted)
+    };
+    // Its GPU resources are freed outside the lock.
+    drop(evicted);
+    source
+}
+
+/// Frees the kept source of `path`'s browser cell.
+fn release_browser_cell_source(path: &str) {
+    let released = {
+        let mut sources = BROWSER_SOURCES.lock().unwrap_or_else(|e| e.into_inner());
+        sources
+            .iter()
+            .position(|(p, _)| p == path)
+            .map(|at| sources.remove(at))
+    };
+    drop(released);
 }
 
 /// The cell worker's renders: background renders at the GPU processor,
@@ -1933,10 +2015,15 @@ fn develop_rgba(
     let lut = recipe[effects::LUT_PATH.into_name()]
         .as_str()
         .and_then(|p| crate::lut_processing::get_or_load_lut(&luts, p).ok());
-    // The second window keeps its region's source; the other callers'
-    // background renders take a transient one (`gpu_processing`).
+    // The second window and the live browser cells keep their source; the
+    // other callers' background renders take a transient one
+    // (`gpu_processing`).
+    let cell_source = (input.caller == gpu_processing::BROWSER_CELL_LIVE_CALLER)
+        .then(|| browser_cell_source(input.path));
     let image_cache = if input.caller == gpu_processing::SECOND_WINDOW_CALLER {
         &SECOND_WINDOW_SOURCE
+    } else if let Some(source) = cell_source.as_deref() {
+        source
     } else {
         &develop.gpu_image_cache
     };
@@ -1969,6 +2056,9 @@ fn develop_rgba(
             *SECOND_WINDOW_SOURCE
                 .lock()
                 .unwrap_or_else(|e| e.into_inner()) = None;
+        }
+        if let Some(source) = cell_source.as_deref() {
+            *source.lock().unwrap_or_else(|e| e.into_inner()) = None;
         }
     })?;
     if input.caller == gpu_processing::SECOND_WINDOW_CALLER {
@@ -4677,6 +4767,14 @@ fn with_live_patch(mut recipe: serde_json::Value, path: &str) -> serde_json::Val
     recipe
 }
 
+/// Edit all selected shows changes not written yet ([`set_live`]).
+fn live_patch_shown() -> bool {
+    LIVE.lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .patch
+        .is_some()
+}
+
 /// `path`'s recipe as a browser cell shows it during Edit all selected:
 /// the changes not written yet over its saved recipe, then the render
 /// defaults, as [`recipe_of`] gives it once they are written (so the
@@ -5831,6 +5929,26 @@ mod tests {
     }
 
     #[test]
+    fn browser_cells_keep_a_few_sources_and_free_one_on_release() {
+        let path = |name: &str| format!("/eda1-test/{name}.raw");
+        let a = browser_cell_source(&path("a"));
+        // The next edit of the same cell finds its source.
+        assert!(Arc::ptr_eq(&a, &browser_cell_source(&path("a"))));
+        // A cell that closes frees it.
+        release_browser_cell_source(&path("a"));
+        assert!(!Arc::ptr_eq(&a, &browser_cell_source(&path("a"))));
+        // Beyond the limit the least recently used one goes.
+        let b = browser_cell_source(&path("b"));
+        for i in 0..BROWSER_SOURCES_MAX {
+            browser_cell_source(&path(&format!("c{i}")));
+        }
+        assert!(!Arc::ptr_eq(&b, &browser_cell_source(&path("b"))));
+        for name in ["a", "b", "c0", "c1", "c2"] {
+            release_browser_cell_source(&path(name));
+        }
+    }
+
+    #[test]
     fn a_browser_view_token_names_exactly_one_frame() {
         let recipe = serde_json::json!({"exposure": 0.3});
         let cell = |scale: f32| BrowserCell {
@@ -5849,7 +5967,10 @@ mod tests {
         assert_eq!(base, token(&recipe, 1024, None, 0));
         assert_ne!(base.to_string(), "0");
         // Anything that changes the frame changes it.
-        assert_ne!(base, token(&serde_json::json!({"exposure": 0.6}), 1024, None, 0));
+        assert_ne!(
+            base,
+            token(&serde_json::json!({"exposure": 0.6}), 1024, None, 0)
+        );
         assert_ne!(base, token(&recipe, 2048, None, 0));
         assert_ne!(base, token(&recipe, 1024, Some(cell(1.0)), 0));
         assert_ne!(

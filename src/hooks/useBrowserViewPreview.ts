@@ -79,7 +79,7 @@ export function parseBrowserView(buffer: ArrayBuffer, cell: boolean) {
 
 /** How long a new request waits before it is sent: a pan, zoom or new
  * photograph gathers for a moment; a new revision of the same request
- * (an edit) goes as soon as asked (`editDelay`). */
+ * (an edit) goes as soon as asked. */
 const GATHER_MS = 100;
 
 interface Wanted {
@@ -122,10 +122,9 @@ export function useBrowserViewPreview(
   region: ViewRegion | null = null,
   /** A zoomed cell's region at full resolution instead of a frame. */
   cell: BrowserCellRequest | null = null,
-  options: { generation?: string; editDelay?: number } = {}
+  options: { generation?: string } = {}
 ) {
   const generation = options.generation ?? '';
-  const editDelay = options.editDelay ?? 0;
   const regionKey = region ? region.join(',') : null;
   const cellKey = cell ? JSON.stringify(cell) : null;
   const hard = JSON.stringify([path, recipe, lossless]);
@@ -208,7 +207,7 @@ export function useBrowserViewPreview(
       started: false
     };
     wantedRef.current = wanted;
-    const delay = previous?.request === request ? editDelay : GATHER_MS;
+    const delay = previous?.request === request ? 0 : GATHER_MS;
     const timer = setTimeout(() => {
       wanted.due = true;
       pumpRef.current();

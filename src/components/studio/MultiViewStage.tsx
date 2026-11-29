@@ -290,7 +290,8 @@ export default function MultiViewStage({ files, onOpen, onRate, children, transf
   const cellThumbnails = useProcessStore(
     useShallow((s) => Object.fromEntries(shown.map((p) => [p, (s.thumbnails[p] ?? '').split('?')[0]])))
   );
-  const cellRevision = (path: string) => `${recipeRevision}|${liveRevision}|${cellThumbnails[path] ?? ''}`;
+  const settledRevision = (path: string) => `${recipeRevision}|${cellThumbnails[path] ?? ''}`;
+  const cellRevision = (path: string) => `${settledRevision(path)}|${liveRevision}`;
   const wasActive = useRef(false);
   /** The zooms a layout carries (set below, from useMultiViewZoom). */
   const zoomsForRef = useRef<((primary: string | null) => CellZoomsPayload) | null>(null);
@@ -597,6 +598,7 @@ export default function MultiViewStage({ files, onOpen, onRate, children, transf
                       width={g.photo.width}
                       height={g.photo.height}
                       revision={cellRevision(path)}
+                      settledRevision={settledRevision(path)}
                       generation={String(displayRevision)}
                       zoom={zoom}
                     />
