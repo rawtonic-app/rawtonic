@@ -88,9 +88,11 @@ impl BlackLevels {
 /// reduction's reach. Notes: benchmark-results/blkb1-2026-11-29/.
 pub const WIDE_RADIUS: usize = 6;
 /// A wider window's blocks count when their 3 × 3 window's demosaiced
-/// brightness lies within this factor of the block's own (either way): an
-/// edge to a lit subject (on the test chart 100 times brighter) stays out,
-/// the noise of a flat shadow's brightness (a few percent) never does.
+/// brightness lies within this factor of the block's own (either way): most
+/// of a lit subject beside deep shadow stays out (on the test chart, 100
+/// times brighter, the rims are smaller than with 3 × 3 windows), the noise
+/// of a flat shadow's brightness (a few percent) never does. Blocks at an
+/// edge whose smoothed means lie within the factor can still pool across.
 const SIMILAR: f64 = 2.0;
 
 /// The masked border's level per 2 × 2 position is a few levels uncertain
