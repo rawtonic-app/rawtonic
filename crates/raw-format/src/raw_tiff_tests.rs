@@ -86,6 +86,9 @@ fn overriding_a_raw_suffix_requires_positive_full_image_evidence() {
     for raster in [
         striped(image(400, 300, 2, 3, 8, 1), 8, 400 * 300 * 3, 300),
         striped(image(401, 300, 1, 1, 1, 1), 8, 51 * 300, 300),
+        // Scans: bilevel CCITT Group 3 and Group 4 fax compression.
+        striped(image(2480, 3508, 0, 1, 1, 3), 8, 40_000, 3508),
+        striped(image(2480, 3508, 0, 1, 1, 4), 8, 40_000, 3508),
         striped(image(400, 300, 2, 3, 16, 5), 8, 1000, 300),
         tiled(image(400, 300, 2, 3, 8, 1), 8, 512 * 512 * 3),
         planar,

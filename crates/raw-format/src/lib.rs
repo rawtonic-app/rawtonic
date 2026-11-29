@@ -161,9 +161,12 @@ fn raster_evidence_reader<R: std::io::Read + std::io::Seek>(reader: &mut R) -> R
     }
 }
 
-/// TIFF compressions that raster writers use (none, LZW, old and new JPEG,
-/// Deflate, PackBits, Adobe Deflate, JPEG 2000, Zstandard, WebP, JPEG XL).
-const RASTER_COMPRESSIONS: [u32; 11] = [1, 5, 6, 7, 8, 32773, 32946, 34712, 50000, 50001, 52546];
+/// TIFF compressions that raster writers use (none, CCITT modified Huffman,
+/// Group 3 and Group 4 fax, LZW, old and new JPEG, Deflate, PackBits, Adobe
+/// Deflate, JPEG 2000, Zstandard, WebP, JPEG XL).
+const RASTER_COMPRESSIONS: [u32; 14] = [
+    1, 2, 3, 4, 5, 6, 7, 8, 32773, 32946, 34712, 50000, 50001, 52546,
+];
 
 /// Whether an image directory describes pixels an image reader can read:
 /// a raster compression, the usual sample depths, and for uncompressed
