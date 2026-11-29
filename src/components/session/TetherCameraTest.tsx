@@ -156,12 +156,15 @@ export default function TetherCameraTest({
   camera,
   connectMs,
   freeCameraCopies,
+  settleMs = SETTLE_MS,
   onClose
 }: {
   camera: TestedCamera;
   /** How long the panel's connect took, when the panel connected it. */
   connectMs: number | null;
   freeCameraCopies: boolean;
+  /** How long a photo step waits for late files (the tests shorten it). */
+  settleMs?: number;
   onClose: () => void;
 }) {
   const { t } = useTranslation();
@@ -661,7 +664,7 @@ export default function TetherCameraTest({
     if (PHOTO_STEPS.includes(id) && !closed.current) {
       // Every file of the step's photos counts, also the second file of a
       // RAW+JPEG exposure (counted once above), and one a moment late.
-      await new Promise((done) => window.setTimeout(done, SETTLE_MS));
+      await new Promise((done) => window.setTimeout(done, settleMs));
       const failed = failuresOf.current.get(id) ?? [];
       if (failed.length > 0 && result.state !== 'failed') {
         const first = failed[0];

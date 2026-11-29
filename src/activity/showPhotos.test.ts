@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { beforeEach, expect, it, vi } from 'vitest';
 import { SHOW_ACTIVITY_PHOTOS_EVENT, showPhotos, shownActivityPhotos } from './showPhotos';
 import { resetActivityStore, useActivityStore } from '../store/useActivityStore';

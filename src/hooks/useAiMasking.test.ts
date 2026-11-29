@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -1344,7 +1345,15 @@ const photo = (path: string) =>
   });
 const calls = (command: string) => invoke.mock.calls.filter((c) => c[0] === command);
 const pathsOf = (command: string) => calls(command).map((c) => (c[1] as { path: string }).path);
-const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+/** Moves the (fake) clock; the delays of the ahead-of-time work are product timings that tests must not sit out. */
+const wait = (ms: number) =>
+  act(async () => {
+    await vi.advanceTimersByTimeAsync(ms);
+  });
+beforeEach(() => {
+  // `shouldAdvanceTime` keeps `waitFor`'s polling running.
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+});
 /** Past the delay after which an open photo gets its masks ahead. */
 const AFTER_DELAY = AI_MASKS_AHEAD_DELAY_MS + 200;
 
@@ -1376,6 +1385,7 @@ describe('Subject computed ahead when the masking tools open', () => {
     expect(calls('precompute_ai_foreground_mask')).toHaveLength(0);
 
     act(() => useUIStore.setState({ activePanel: Panel.Masks }));
+    await wait(AI_MASKS_AHEAD_DELAY_MS + 1000);
     await waitFor(() => expect(calls('precompute_ai_foreground_mask')).toHaveLength(1));
     const first = calls('precompute_ai_foreground_mask')[0][1] as { path: string; taskId: string };
     expect(first.path).toBe('/s/a.NEF');
@@ -1499,9 +1509,7 @@ describe('Subject computed ahead when the masking tools open', () => {
     act(() => photo('/s/b.NEF'));
     await wait(20);
     expect(calls('precompute_ai_foreground_mask')).toHaveLength(1);
-    await waitFor(() => expect(calls('precompute_ai_foreground_mask')).toHaveLength(2), {
-      timeout: AI_MASKS_AHEAD_DELAY_MS + 1000
-    });
+    await waitFor(() => expect(calls('precompute_ai_foreground_mask')).toHaveLength(2));
     expect((calls('precompute_ai_foreground_mask')[1][1] as { path: string }).path).toBe('/s/b.NEF');
   });
 });
@@ -1521,9 +1529,8 @@ describe('masking models loaded with Develop and dropped again', () => {
     photo('/s/a.NEF');
     renderHook(() => useAiMasking());
     // The photo's own masks are the warm-up: loading, then Subject and Sky.
-    await waitFor(() => expect(pathsOf('precompute_ai_sky_mask')).toEqual(['/s/a.NEF']), {
-      timeout: AFTER_DELAY + 1000
-    });
+    await wait(AFTER_DELAY + 1000);
+    await waitFor(() => expect(pathsOf('precompute_ai_sky_mask')).toEqual(['/s/a.NEF']));
     expect(pathsOf('precompute_ai_foreground_mask')).toEqual(['/s/a.NEF']);
     // Opening a photo is not masking use.
     expect(calls('note_ai_mask_use')).toHaveLength(0);
@@ -1699,9 +1706,9 @@ describe('masking models loaded with Develop and dropped again', () => {
     act(() => decodedPhoto('/s/b.NEF'));
     await wait(AI_WARM_UP_DELAY_MS / 2 + 100);
     expect(calls('warm_up_ai_mask_models')).toHaveLength(0);
-    await waitFor(() => expect(calls('warm_up_ai_mask_models')).toHaveLength(1), {
-      timeout: AI_WARM_UP_DELAY_MS + 1000
-    });
+    // Stays short of the launch's own warm-up (AI_WARM_UP_AT_LAUNCH_MS).
+    await wait(AI_WARM_UP_DELAY_MS);
+    await waitFor(() => expect(calls('warm_up_ai_mask_models')).toHaveLength(1));
   });
 
   it("builds nothing separately for someone who masked before (the photo's masks do it)", async () => {
@@ -1719,7 +1726,8 @@ describe('masking models loaded with Develop and dropped again', () => {
     invoke.mockResolvedValue(null);
     photo('/s/a.NEF');
     renderHook(() => useAiMasking());
-    await waitFor(() => expect(calls('precompute_ai_subject_mask')).toHaveLength(1), { timeout: 2500 });
+    await wait(2500);
+    await waitFor(() => expect(calls('precompute_ai_subject_mask')).toHaveLength(1));
     expect(calls('precompute_ai_subject_mask')[0][1]).toMatchObject({ path: '/s/a.NEF', background: true });
     // Last, so the three models' working memory does not add up.
     const order = invoke.mock.calls.map((c) => c[0]).filter((c) => String(c).startsWith('precompute_ai_'));
@@ -1739,9 +1747,8 @@ describe('masking models loaded with Develop and dropped again', () => {
     act(() => useUIStore.setState({ activePanel: Panel.Adjustments }));
     now.mockReturnValue(start + AI_MASKING_RECENT_MS - 1000);
     act(() => photo('/s/b.NEF'));
-    await waitFor(() => expect(pathsOf('precompute_ai_foreground_mask')).toContain('/s/b.NEF'), {
-      timeout: AFTER_DELAY + 1000
-    });
+    await wait(AFTER_DELAY + 1000);
+    await waitFor(() => expect(pathsOf('precompute_ai_foreground_mask')).toContain('/s/b.NEF'));
     now.mockReturnValue(start + AI_MASKING_RECENT_MS + 1000);
     act(() => photo('/s/c.NEF'));
     await wait(AFTER_DELAY);
@@ -1766,9 +1773,8 @@ describe('masking models loaded with Develop and dropped again', () => {
     photo('/s/a.NEF');
     const masking = renderHook(() => useAiMasking());
     const workspace = renderHook(({ develop }) => useAiModelLifecycle(develop), { initialProps: { develop: true } });
-    await waitFor(() => expect(pathsOf('precompute_ai_foreground_mask')).toEqual(['/s/a.NEF']), {
-      timeout: AFTER_DELAY + 1000
-    });
+    await wait(AFTER_DELAY + 1000);
+    await waitFor(() => expect(pathsOf('precompute_ai_foreground_mask')).toEqual(['/s/a.NEF']));
     expect(calls('unload_ai_models')).toHaveLength(0);
 
     // The Library: the editor goes, the models are dropped.
@@ -1780,9 +1786,8 @@ describe('masking models loaded with Develop and dropped again', () => {
     workspace.rerender({ develop: true });
     act(() => photo('/s/b.NEF'));
     renderHook(() => useAiMasking());
-    await waitFor(() => expect(pathsOf('precompute_ai_foreground_mask')).toEqual(['/s/a.NEF', '/s/b.NEF']), {
-      timeout: AFTER_DELAY + 1000
-    });
+    await wait(AFTER_DELAY + 1000);
+    await waitFor(() => expect(pathsOf('precompute_ai_foreground_mask')).toEqual(['/s/a.NEF', '/s/b.NEF']));
     expect(calls('unload_ai_models')).toHaveLength(1);
   });
 

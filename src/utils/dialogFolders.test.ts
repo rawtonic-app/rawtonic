@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { open, save } from '@tauri-apps/plugin-dialog';
 import { pictureDir } from '@tauri-apps/api/path';

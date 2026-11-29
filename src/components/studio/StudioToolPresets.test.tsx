@@ -1,5 +1,5 @@
 import '../../i18n';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { invoke } from '@tauri-apps/api/core';
 import { ToolGroup } from './StudioDevelop';
@@ -299,6 +299,9 @@ describe('Tool preset menu', () => {
 
 describe('reading presets.json', () => {
   it('is one read for every user, and a preset saved meanwhile survives it', async () => {
+    // The 500 ms the presets' writes wait run on the fake clock.
+    vi.useFakeTimers();
+    onTestFinished(() => void vi.useRealTimers());
     let answer: (value: UserPreset[]) => void = () => {};
     mockInvoke.mockImplementation((command) => {
       if (command === 'load_presets') return new Promise((resolve) => (answer = resolve as typeof answer));
@@ -319,7 +322,7 @@ describe('reading presets.json', () => {
     const names = usePresetStore.getState().presets.map((item) => item.preset?.name);
     expect(names).toEqual(['My grain', 'Mixed look', 'Saved early']);
     // And the merged list is written (after the 500 ms the writes wait).
-    await act(async () => new Promise((resolve) => setTimeout(resolve, 600)));
+    await act(async () => vi.advanceTimersByTimeAsync(600));
     const written = mockInvoke.mock.calls.filter(([command]) => command === 'save_presets').at(-1)?.[1];
     expect(JSON.stringify(written)).toContain('My grain');
     expect(JSON.stringify(written)).toContain('Saved early');
@@ -328,6 +331,9 @@ describe('reading presets.json', () => {
 
 describe('a failed read of presets.json', () => {
   it('writes nothing over the file and is tried again on the next use', async () => {
+    // The 500 ms the presets' writes wait run on the fake clock.
+    vi.useFakeTimers();
+    onTestFinished(() => void vi.useRealTimers());
     let fail = true;
     mockInvoke.mockImplementation(async (command) => {
       if (command === 'load_presets') {
@@ -344,7 +350,7 @@ describe('a failed read of presets.json', () => {
         ...list,
         { preset: { id: 'new', name: 'Saved early', presetType: 'tool', adjustments: { grainAmount: 9 } } }
       ]);
-    await act(async () => new Promise((resolve) => setTimeout(resolve, 600)));
+    await act(async () => vi.advanceTimersByTimeAsync(600));
     expect(mockInvoke.mock.calls.some(([command]) => command === 'save_presets')).toBe(false);
     fail = false;
     await act(async () => loadPresetLibrary());
@@ -353,7 +359,7 @@ describe('a failed read of presets.json', () => {
       'Mixed look',
       'Saved early'
     ]);
-    await act(async () => new Promise((resolve) => setTimeout(resolve, 600)));
+    await act(async () => vi.advanceTimersByTimeAsync(600));
     const written = JSON.stringify(mockInvoke.mock.calls.filter(([command]) => command === 'save_presets').at(-1)?.[1]);
     expect(written).toContain('My grain');
     expect(written).toContain('Saved early');

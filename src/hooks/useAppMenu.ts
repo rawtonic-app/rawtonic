@@ -96,8 +96,24 @@ interface MenuDispatch {
 /** Edit commands go to a focused text field; the rest only while no
  * dialog or Preferences holds the app's commands (as their keys). */
 export function menuCommandEnabled(command: string, chooser = false): boolean {
-  if (!chooser && command in TEXT_ACTIONS && textFieldFocused(command)) return true;
-  return (ALWAYS_AVAILABLE.has(command) || !commandsHeld(chooser)) && appCommandEnabled(command);
+  return menuCommandEnabledSnapshot(chooser)(command);
+}
+
+/** `menuCommandEnabled` for many commands at one moment (the palette asks
+ * for every command on each keystroke): this function's own dialog scan of
+ * the document and of the UI store runs once, on the first command that needs
+ * it. The registered commands' `enabled` callbacks (useKeyboardShortcuts) run
+ * their own held check per command; that remains. */
+export function menuCommandEnabledSnapshot(chooser = false): (command: string) => boolean {
+  let held: boolean | undefined;
+  return (command) => {
+    if (!chooser && command in TEXT_ACTIONS && textFieldFocused(command)) return true;
+    if (!ALWAYS_AVAILABLE.has(command)) {
+      held ??= commandsHeld(chooser);
+      if (held) return false;
+    }
+    return appCommandEnabled(command);
+  };
 }
 
 /** Runs a command chosen in the menu bar: the handler its key runs, once. */

@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { invoke } from '@tauri-apps/api/core';
 import { autoWhiteBalance, neutralSliders, neutralWhiteBalance, whiteBalanceForCurrentPreview } from './whiteBalance';

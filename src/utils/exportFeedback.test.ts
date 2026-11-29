@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import '../i18n';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { invoke } from '@tauri-apps/api/core';

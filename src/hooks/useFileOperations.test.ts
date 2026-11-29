@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { catalogAction, undo as appUndo, useCatalogUndoStore, fileOperationTravel } from '../utils/appUndo';
 import { cleanup, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
 import type { ReactElement } from 'react';
