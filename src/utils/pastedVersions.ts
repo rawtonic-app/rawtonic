@@ -26,6 +26,7 @@ import {
   WHITES_EDGE_CAP_TONE_VERSION,
   PIXEL_ANCHOR_TONE_VERSION,
   HIGHLIGHTS_EDGE_FALLBACK_TONE_VERSION,
+  EDGE_LEVEL_TONE_VERSION,
   WHITES_TRAVEL_TONE_VERSION,
   isNewRecipe,
   shadowsAmountV21,
@@ -165,8 +166,9 @@ const KEYS: VersionKey[] = [
  * with: a new edit's `to`, unless a layer uses a tone slider whose response
  * differs between the two (versions 20 and 21 differ only in Shadows' travel,
  * which `layersInToneVersion` re-expresses exactly; version 22 changes
- * lowered Whites, version 23 raised Shadows and lowered Highlights and
- * version 24 lowered Highlights, which no value re-expresses): then the layers keep
+ * lowered Whites, version 23 raised Shadows and lowered Highlights,
+ * version 24 lowered Highlights and version 25 raised Blacks and lowered
+ * Whites, which no value re-expresses): then the layers keep
  * rendering as they did under the photo's own version `from`. */
 export function toneVersionAfterReset(masks: { adjustments?: object }[], from: number, to: number): number {
   if (from === to) return to;
@@ -184,7 +186,9 @@ export function toneVersionAfterReset(masks: { adjustments?: object }[], from: n
       (across(WHITES_EDGE_CAP_TONE_VERSION) && slider === 'whites' && value < 0) ||
       (across(PIXEL_ANCHOR_TONE_VERSION) &&
         ((slider === 'shadows' && value > 0) || (slider === 'highlights' && value < 0))) ||
-      (across(HIGHLIGHTS_EDGE_FALLBACK_TONE_VERSION) && slider === 'highlights' && value < 0);
+      (across(HIGHLIGHTS_EDGE_FALLBACK_TONE_VERSION) && slider === 'highlights' && value < 0) ||
+      (across(EDGE_LEVEL_TONE_VERSION) &&
+        ((slider === 'blacks' && value > 0) || (slider === 'whites' && value < 0)));
     return layerUses(changed) ? from : to;
   }
   return layerUses(() => true) ? from : to;

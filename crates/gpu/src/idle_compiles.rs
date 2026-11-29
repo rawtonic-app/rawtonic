@@ -256,6 +256,10 @@ pub(super) fn basic_features(features: usize, adjustments: &AllAdjustments) -> u
             HIGHLIGHTS_V24_FEATURE,
         )
         | bit(
+            g.tonemapper_mode == 3 && tone.edge_level(),
+            EDGE_LEVEL_V25_FEATURE,
+        )
+        | bit(
             ClarityVersion::from_uniform(g.clarity_version).get() >= 3
                 || StructureVersion::from_uniform(g.structure_version).edge_aware(),
             PRESENCE_V3_FEATURE,
@@ -288,6 +292,7 @@ pub(super) const BASIC_FEATURES: usize = TONE_PREVIEW_FEATURE
     | WHITES_V22_FEATURE
     | ANCHOR_V23_FEATURE
     | HIGHLIGHTS_V24_FEATURE
+    | EDGE_LEVEL_V25_FEATURE
     | PRESENCE_V3_FEATURE
     | DEHAZE_V3_FEATURE
     | DEHAZE_V2_FEATURE
@@ -1390,7 +1395,9 @@ mod tests {
     /// lowered Whites' offset cap, `WHITES_V22_FEATURE`, since version 23
     /// with the pixel anchor, `ANCHOR_V23_FEATURE`, since version 24 with
     /// lowered Highlights' edge fall-back, `HIGHLIGHTS_V24_FEATURE`; since
-    /// vibrance version 3 with its code, `VIBRANCE_V3_FEATURE`).
+    /// vibrance version 3 with its code, `VIBRANCE_V3_FEATURE`; since tone
+    /// version 25 with raised Blacks' and lowered Whites' side level,
+    /// `EDGE_LEVEL_V25_FEATURE`).
     #[test]
     fn the_start_plans_what_a_new_raw_edit_plans() {
         // The plan with one main pass (display variants without the effect
@@ -1412,7 +1419,8 @@ mod tests {
             | WHITES_V22_FEATURE
             | ANCHOR_V23_FEATURE
             | HIGHLIGHTS_V24_FEATURE
-            | VIBRANCE_V3_FEATURE;
+            | VIBRANCE_V3_FEATURE
+            | EDGE_LEVEL_V25_FEATURE;
         assert_eq!(plan, vec![basic | GLOW_FEATURE, basic, features]);
         // Response 8's detail-cache pass, with colour noise version 12's code.
         assert_eq!(sharpen_level(&at_start), 2);
@@ -1440,6 +1448,7 @@ mod tests {
             | ANCHOR_V23_FEATURE
             | HIGHLIGHTS_V24_FEATURE
             | VIBRANCE_V3_FEATURE
+            | EDGE_LEVEL_V25_FEATURE
             | GLOW_FEATURE
             | HALATION_FEATURE;
         assert_eq!(
@@ -1490,6 +1499,7 @@ mod tests {
             | WHITES_V22_FEATURE
             | ANCHOR_V23_FEATURE
             | HIGHLIGHTS_V24_FEATURE
+            | EDGE_LEVEL_V25_FEATURE
             | PRESENCE_V3_FEATURE
             | DEHAZE_V3_FEATURE
             | VIBRANCE_V2_FEATURE

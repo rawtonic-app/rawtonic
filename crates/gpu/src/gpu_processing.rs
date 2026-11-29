@@ -4418,7 +4418,7 @@ struct FlareParams {
     _pad: [u32; 2],
 }
 
-const PREVIEW_PIPELINE_COUNT: usize = 1 << 35;
+const PREVIEW_PIPELINE_COUNT: usize = 1 << 36;
 /// The measured noise level above which the luminance noise reduction's
 /// edge-preserving pass fades in (shader.wgsl `LUMA_NR_EDGE_NOISE.x`).
 /// Exports of quieter photos, and of recipes without luminance noise
@@ -4445,7 +4445,8 @@ const LUMA_NR_EDGE_NOISE_START: f32 = 0.005;
 /// 1073741824, lowered Highlights' edge fall-back of tone version 24
 /// 2147483648, the exact luminance base of colour noise version 12
 /// 4294967296, the path to white of render version 25 8589934592, Vibrance
-/// of vibrance version 3 17179869184.
+/// of vibrance version 3 17179869184, raised Blacks' and lowered Whites'
+/// side level of tone version 25 34359738368.
 const ALL_PREVIEW_FEATURES: usize = PREVIEW_PIPELINE_COUNT - 1;
 /// Contrast, Shadows, Whites or Blacks on the photo or a layer. With the
 /// relight bit, the costliest code for a cold NVIDIA driver cache to compile:
@@ -4596,6 +4597,11 @@ const COLOR_NR_V12_FEATURE: usize = 4294967296;
 /// (`PATH_TO_WHITE`, shader `path_to_white`), compiled only for recipes
 /// that use it, so older recipes' pipelines keep the code they had.
 const PATH_TO_WHITE_FEATURE: usize = 8589934592;
+/// Raised Blacks' and lowered Whites' side level beside strong edges of tone
+/// version 25 (`EDGE_LEVEL_V25`, shader `edge_v25_side`), compiled only for
+/// recipes of that version that raise Blacks or lower Whites, so older
+/// recipes' pipelines keep the code they had.
+const EDGE_LEVEL_V25_FEATURE: usize = 34359738368;
 
 /// Slots per page of a [`VariantTable`]: features that differ only in the
 /// low bits (detail, noise reduction, tone, relight, sharpening responses)
@@ -4605,8 +4611,9 @@ const PATH_TO_WHITE_FEATURE: usize = 8589934592;
 /// lowered Whites (2^14), version 23's pixel anchor (2^15), render
 /// version 22's base colour (2^16), version 24's lowered Highlights
 /// (2^17), colour noise version 12 (2^18), render version 25's path
-/// to white (2^19) and vibrance version 3 (2^20) got one.
-const VARIANT_PAGE_BITS: u32 = 20;
+/// to white (2^19), vibrance version 3 (2^20) and tone version 25's side
+/// level (2^21) got one.
+const VARIANT_PAGE_BITS: u32 = 21;
 const VARIANT_PAGE_SLOTS: usize = 1 << VARIANT_PAGE_BITS;
 const VARIANT_PAGES: usize = PREVIEW_PIPELINE_COUNT / VARIANT_PAGE_SLOTS;
 
@@ -6073,6 +6080,22 @@ fn highlights_v24(adjustments: &AllAdjustments) -> bool {
         && highlights_v14(adjustments)
 }
 
+/// Whether the recipe raises Blacks or lowers Whites with tone version 25's
+/// side level beside strong edges, on the photo or a layer
+/// (`EDGE_LEVEL_V25`). Both read it only under the Camera Raw look (shader
+/// `base_look_is_camera_raw`).
+fn edge_level_v25(adjustments: &AllAdjustments) -> bool {
+    adjustments.global.tonemapper_mode == 3
+        && ToneVersion::from_uniform(adjustments.global.tone_version).edge_level()
+        && (adjustments.global.blacks > 0.0
+            || adjustments.global.whites < 0.0
+            || adjustments
+                .mask_adjustments
+                .iter()
+                .take(adjustments.mask_count as usize)
+                .any(|m| m.blacks > 0.0 || m.whites < 0.0))
+}
+
 /// Whether the photo renders with the base colour table of render version
 /// 22 (`BASE_COLOUR`): a RAW in the neutral look (shader
 /// `base_colour_active`; engine base_colour.rs).
@@ -6195,11 +6218,12 @@ fn dehaze_v3(adjustments: &AllAdjustments) -> bool {
 /// lowered Whites' offset cap of version 22 (64), raised Shadows' and
 /// lowered Highlights' pixel anchor of version 23 (128), the base colour
 /// table of render version 22 (256: part of the base look's tone stage),
-/// lowered Highlights' edge fall-back of version 24 (512) and colour noise
+/// lowered Highlights' edge fall-back of version 24 (512), colour noise
 /// version 12's exact luminance base (1024: kept here so the general path
 /// of such recipes takes a feature pipeline with it, as the base colour
-/// does), and the path to white of render version 25 (2048: the base
-/// look's tone curve).
+/// does), the path to white of render version 25 (2048: the base
+/// look's tone curve) and raised Blacks' and lowered Whites' side level of
+/// tone version 25 (4096).
 fn tone_level(adjustments: &AllAdjustments) -> usize {
     usize::from(whites_v12(adjustments))
         | (usize::from(shadows_v13(adjustments)) << 1)
@@ -6213,10 +6237,11 @@ fn tone_level(adjustments: &AllAdjustments) -> usize {
         | (usize::from(highlights_v24(adjustments)) << 9)
         | (usize::from(color_nr_v12(adjustments)) << 10)
         | (usize::from(path_to_white(adjustments)) << 11)
+        | (usize::from(edge_level_v25(adjustments)) << 12)
 }
 
 /// `tone_level`'s values (`Range2Pipelines`, `MIXER_FEATURE_SLOTS`).
-const TONE_LEVELS: usize = 4096;
+const TONE_LEVELS: usize = 8192;
 
 /// Whether lowered Whites of tone version 10 reads the small blur's mean log
 /// luminance (shader.wgsl whites_v10_offset), on the photo or a layer.
@@ -6373,13 +6398,17 @@ fn required_blurs(adjustments: &AllAdjustments) -> [bool; 5] {
     // Lowered Whites of tone version 10 takes its base from it as well
     // (shader.wgsl whites_v10_offset).
     let whites_v10 = ToneVersion::from_uniform(g.tone_version).whites_local_base();
+    // Lowered Whites of tone version 25 reads the tonal blur's slope
+    // (shader.wgsl edge_v25_side).
+    let edge_v25 = ToneVersion::from_uniform(g.tone_version).edge_level();
     let mut required = [
         g.sharpness != 0.0 || g.color_noise_reduction != 0.0 || luma_nr,
         g.sharpness != 0.0
             || g.shadows != 0.0
             || g.blacks != 0.0
             || g.color_noise_reduction != 0.0
-            || luma_nr,
+            || luma_nr
+            || (edge_v25 && g.whites < 0.0),
         g.structure != 0.0
             || g.centré != 0.0
             || g.halation_amount > 0.0
@@ -6399,7 +6428,8 @@ fn required_blurs(adjustments: &AllAdjustments) -> [bool; 5] {
         required[1] |= m.sharpness != 0.0
             || m.shadows != 0.0
             || m.blacks != 0.0
-            || m.color_noise_reduction != 0.0;
+            || m.color_noise_reduction != 0.0
+            || (edge_v25 && m.whites < 0.0);
         required[2] |= m.structure != 0.0
             || m.halation_amount > 0.0
             || (clarity_v2 && m.clarity != 0.0)
@@ -6541,6 +6571,11 @@ fn preview_features(adjustments: &AllAdjustments) -> usize {
             0
         }
         | if path_to_white { PATH_TO_WHITE_FEATURE } else { 0 }
+        | if edge_level_v25(adjustments) {
+            EDGE_LEVEL_V25_FEATURE
+        } else {
+            0
+        }
         | if hsl_v2 { HSL_V2_FEATURE } else { 0 }
         | if presence_v3 { PRESENCE_V3_FEATURE } else { 0 }
         | if dehaze_v2 { DEHAZE_V2_FEATURE } else { 0 }
@@ -8458,6 +8493,7 @@ fn variant_constants(
         ("HIGHLIGHTS_V24", ((features >> 31) & 1) as f64),
         ("COLOR_NR_V12", ((features >> 32) & 1) as f64),
         ("PATH_TO_WHITE", ((features >> 33) & 1) as f64),
+        ("EDGE_LEVEL_V25", ((features >> 35) & 1) as f64),
     ];
     if deferred {
         constants.push(("DEFER_OUTPUT", 1.0));
@@ -11889,6 +11925,7 @@ impl GpuProcessor {
                         ("HIGHLIGHTS_V24", on(tone & 512 != 0)),
                         ("COLOR_NR_V12", on(tone & 1024 != 0)),
                         ("PATH_TO_WHITE", on(tone & 2048 != 0)),
+                        ("EDGE_LEVEL_V25", on(tone & 4096 != 0)),
                         ("HSL_V2", on(hsl)),
                         ("PRESENCE_V3", on(presence)),
                         ("DEHAZE_V2", on(dehaze)),
