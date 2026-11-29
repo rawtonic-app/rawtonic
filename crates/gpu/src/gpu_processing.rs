@@ -12919,8 +12919,7 @@ impl GpuProcessor {
             None
         };
         // Version 5 reads level fields of the same blocks (`clarity_base`).
-        let clarity_levels =
-            level_fields(adjustments).then_some(clarity_base::CLARITY_LEVEL_SHAPE);
+        let clarity_levels = level_fields(adjustments).then_some(clarity_base::CLARITY_LEVEL_SHAPE);
         let clarity_field = if let Some(passes) = clarity_passes {
             let large_radius =
                 (40.0 * scale).ceil().max(1.0) as u32 * clarity_levels.map_or(1, |l| l.reach);

@@ -9697,7 +9697,9 @@ mod dehaze_version_tests {
         // fields Dehaze 4 reads.
         for clarity in [json!(null), json!(1), json!(5)] {
             assert_eq!(
-                version(json!({"dehaze": 40, "dehazeVersion": 4, "clarity": 20, "clarityVersion": clarity})),
+                version(
+                    json!({"dehaze": 40, "dehazeVersion": 4, "clarity": 20, "clarityVersion": clarity})
+                ),
                 4
             );
         }
@@ -9705,7 +9707,9 @@ mod dehaze_version_tests {
         for clarity in [2, 3, 4] {
             for amount in [0, 20] {
                 assert_eq!(
-                    version(json!({"dehaze": 40, "dehazeVersion": 4, "clarity": amount, "clarityVersion": clarity})),
+                    version(
+                        json!({"dehaze": 40, "dehazeVersion": 4, "clarity": amount, "clarityVersion": clarity})
+                    ),
                     3
                 );
             }
