@@ -1658,7 +1658,8 @@ mod tests {
     fn the_editor_mirror_of_the_version_keys_is_current() {
         let expected = version_keys_json();
         if std::env::var_os("RAWTONIC_UPDATE_VERSION_KEYS").is_some() {
-            std::fs::write(VERSION_KEYS_FIXTURE, &expected).unwrap();
+            rawtonic_fs::atomic_write(std::path::Path::new(VERSION_KEYS_FIXTURE), &expected)
+                .unwrap();
         }
         let actual = std::fs::read_to_string(VERSION_KEYS_FIXTURE).unwrap_or_default();
         assert!(

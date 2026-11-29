@@ -1547,7 +1547,11 @@ fn source_digest_of(
 /// colour label (metadata), the data of AI masks a model computes when the
 /// photo is opened (`has_ai_masks_on_open`; painted and other masks' data
 /// stays) and the generated ids of masks, layers and patches (each
-/// translation makes new ones); no edit is `{}`.
+/// translation makes new ones); no edit is `{}`. Without a lens mode the
+/// camera's lens versions count as they render
+/// (`embedded_lens::never_edited_versions`): a key at or below its pin is
+/// the same edit as none, so an import made before the keys were written
+/// (VKEY1) matches the same import made since.
 fn edit_digest(adjustments: Option<&Value>) -> String {
     let mut edit = adjustments
         .filter(|a| is_edit(a))
@@ -1555,6 +1559,24 @@ fn edit_digest(adjustments: Option<&Value>) -> String {
         .unwrap_or_else(|| json!({}));
     if let Some(map) = edit.as_object_mut() {
         map.remove("colorLabel");
+        if !map.contains_key(lens::CORRECTION_MODE.name()) {
+            use rawtonic_engine::embedded_lens as camera;
+            for (key, pin) in [
+                (camera::CA_VERSION_KEY, camera::KEYLESS_EDIT_CA_VERSION),
+                (
+                    camera::GEOMETRY_VERSION_KEY,
+                    camera::KEYLESS_EDIT_GEOMETRY_VERSION,
+                ),
+            ] {
+                if map
+                    .get(key)
+                    .and_then(Value::as_u64)
+                    .is_some_and(|v| v <= pin)
+                {
+                    map.remove(key);
+                }
+            }
+        }
     }
     if let Some(layers) = edit
         .get_mut(masks::MASKS.name())
@@ -3447,6 +3469,36 @@ mod tests {
             read_checked_source(&package, Some(&checked.source_fingerprint)).unwrap_err(),
             CATALOG_CHANGED
         );
+    }
+
+    /// A repeated import of unchanged settings is the same edit as the one
+    /// imported before the camera's lens versions were written (VKEY1): no
+    /// new virtual copy, also without an import record.
+    #[test]
+    fn an_import_from_before_the_camera_versions_is_the_same_edit() {
+        let develop = Develop::CaptureOne(vec![("Exposure".into(), "0.3".into())]);
+        let path = Path::new("missing/vkey1-reimport.NEF");
+        let (now, _) = recipe_for_with(&develop, &[], path, &|_: &Value, _: &Path| None).unwrap();
+        let mut before = now.clone();
+        for key in ["cameraCaVersion", "cameraGeometryVersion"] {
+            before.as_object_mut().unwrap().remove(key);
+        }
+        assert_ne!(before, now);
+        assert_eq!(
+            reimport(None, Some(&before), "s", Some(&now)),
+            Reimport::Same
+        );
+        // A newer camera version than the pin is another edit.
+        let mut newer = now.clone();
+        newer["cameraGeometryVersion"] =
+            json!(rawtonic_engine::embedded_lens::KEYLESS_EDIT_GEOMETRY_VERSION + 1);
+        assert_ne!(edit_digest(Some(&newer)), edit_digest(Some(&now)));
+        // With a lens mode the keys are the edit's own.
+        let mut camera = before.clone();
+        camera["lensCorrectionMode"] = json!("camera");
+        let mut stated = camera.clone();
+        stated["cameraGeometryVersion"] = json!(11);
+        assert_ne!(edit_digest(Some(&camera)), edit_digest(Some(&stated)));
     }
 
     /// An imported edit starts from every photo-wide version key a new edit

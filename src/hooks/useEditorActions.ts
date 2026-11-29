@@ -68,6 +68,7 @@ import {
   editorRecipe,
   neverEdited,
   newSaved,
+  savedCameraVersions,
   withNeverEditedDefaults,
   type CameraLens
 } from '../utils/neverEdited';
@@ -933,9 +934,15 @@ async function showWrittenRecipes(written: string[], shown?: RecipeShown) {
     const meta = await invoke<ImageMetadata>(Invokes.LoadMetadata, { path });
     // As loading makes it (a never-edited one: its defaults, useImageLoader).
     const saved = meta.adjustments ?? null;
+    // The open photo's camera data serve only a recipe that reads them at
+    // the same camera versions (`savedCameraVersions`).
+    const sameCameraVersions = (other: unknown) => {
+      const [a, b] = [savedCameraVersions(other), savedCameraVersions(saved)];
+      return a.caVersion === b.caVersion && a.geometryVersion === b.geometryVersion;
+    };
     const camera =
       isRaw && neverEdited(saved)
-        ? openedRecipe?.path === path
+        ? openedRecipe?.path === path && sameCameraVersions(openedRecipe.saved)
           ? openedRecipe.camera
           : await invoke<CameraLens>(Invokes.GetCameraLensProfile, cameraLensRequest(path, saved)).catch(() => null)
         : null;
