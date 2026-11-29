@@ -3170,8 +3170,10 @@ fn print_edge_fringe_luminance_change() {
             .into_owned();
             let after = out.as_rgb32f().unwrap().as_raw();
             let mut ratios: Vec<f64> = before
-                .chunks_exact(3)
-                .zip(after.chunks_exact(3))
+                .as_chunks::<3>()
+                .0
+                .iter()
+                .zip(after.as_chunks::<3>().0)
                 .filter(|(a, b)| a != b)
                 .map(|(a, b)| {
                     let y0 = luminance_of(a);

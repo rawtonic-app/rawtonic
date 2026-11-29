@@ -1979,9 +1979,11 @@ mod tests {
             let mut seven = before.clone();
             suppress(&mut seven, w, h, 3, 3, true);
             for ((p, a), b) in before
-                .chunks_exact(3)
-                .zip(six.chunks_exact(3))
-                .zip(seven.chunks_exact(3))
+                .as_chunks::<3>()
+                .0
+                .iter()
+                .zip(six.as_chunks::<3>().0)
+                .zip(seven.as_chunks::<3>().0)
             {
                 if p == a {
                     assert_eq!(a, b, "a pixel the stage leaves alone stays");
@@ -2027,7 +2029,12 @@ mod tests {
             )
             .unwrap();
             assert_ne!(after, six, "version 7 differs from version 6 here");
-            for (p, q) in before.chunks_exact(3).zip(after.chunks_exact(3)) {
+            for (p, q) in before
+                .as_chunks::<3>()
+                .0
+                .iter()
+                .zip(after.as_chunks::<3>().0)
+            {
                 let (y0, y1) = (luma(p), luma(q));
                 if y0 > 0.0 {
                     assert!((y1 - y0).abs() <= 3e-5 * y0.max(1e-3), "{p:?} -> {q:?}");
