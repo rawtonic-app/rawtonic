@@ -1706,7 +1706,8 @@ describe('masking models loaded with Develop and dropped again', () => {
     act(() => decodedPhoto('/s/b.NEF'));
     await wait(AI_WARM_UP_DELAY_MS / 2 + 100);
     expect(calls('warm_up_ai_mask_models')).toHaveLength(0);
-    await wait(AI_WARM_UP_DELAY_MS + 1000);
+    // Stays short of the launch's own warm-up (AI_WARM_UP_AT_LAUNCH_MS).
+    await wait(AI_WARM_UP_DELAY_MS);
     await waitFor(() => expect(calls('warm_up_ai_mask_models')).toHaveLength(1));
   });
 
@@ -1715,7 +1716,6 @@ describe('masking models loaded with Develop and dropped again', () => {
     invoke.mockResolvedValue(null);
     decodedPhoto('/s/a.NEF');
     develop();
-    await wait(2500);
     await waitFor(() => expect(pathsOf('precompute_ai_foreground_mask')).toEqual(['/s/a.NEF']));
     await wait(AI_WARM_UP_DELAY_MS + 200);
     expect(calls('warm_up_ai_mask_models')).toHaveLength(0);
@@ -1726,6 +1726,7 @@ describe('masking models loaded with Develop and dropped again', () => {
     invoke.mockResolvedValue(null);
     photo('/s/a.NEF');
     renderHook(() => useAiMasking());
+    await wait(2500);
     await waitFor(() => expect(calls('precompute_ai_subject_mask')).toHaveLength(1));
     expect(calls('precompute_ai_subject_mask')[0][1]).toMatchObject({ path: '/s/a.NEF', background: true });
     // Last, so the three models' working memory does not add up.
