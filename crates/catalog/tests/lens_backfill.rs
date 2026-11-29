@@ -58,7 +58,8 @@ fn schema_40_reads_photographs_without_a_lens_again_and_only_those() {
         let file = path.file_name().unwrap().to_string_lossy().to_string();
         Some(lens(Some(&format!("Lens of {file}"))))
     };
-    lib.fill_all_facts(&AtomicBool::new(false), &filled).unwrap();
+    lib.fill_all_facts(&AtomicBool::new(false), &filled)
+        .unwrap();
     let after = |i: usize| lib.facts(&ids[i]).unwrap().unwrap().0.lens;
     assert_eq!(after(0).as_deref(), Some("Lens of blank.DNG"));
     assert_eq!(after(1).as_deref(), Some("Own lens"));
