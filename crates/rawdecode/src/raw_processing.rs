@@ -800,7 +800,8 @@ fn develop_internal(
 
     if let Some(layout) = superccd {
         check_cancel()?;
-        developed_intermediate = undo_superccd_layout(developed_intermediate, layout)?;
+        developed_intermediate =
+            undo_superccd_layout(developed_intermediate, layout, fast_demosaic)?;
     }
 
     Ok((finish(developed_intermediate)?, orientation))
@@ -1482,6 +1483,9 @@ pub(crate) struct SuperCcdLayout {
     rotate_90cw: bool,
     /// Pixels to trim from every side of the upright frame.
     edge: usize,
+    /// Width of the full-resolution diamond `fuji_width` and `edge` refer
+    /// to; a half-size development scales them to its own width.
+    full_width: usize,
 }
 
 /// The aspect ratio set in a Panasonic, Olympus or Sony camera (16:9, 3:2,
@@ -2147,6 +2151,7 @@ pub(crate) fn superccd_layout(raw_image: &RawImage, file_bytes: &[u8]) -> Option
         fuji_width,
         rotate_90cw: camera.find_hint("fuji_rotate_90cw"),
         edge: (border as f64 * std::f64::consts::FRAC_1_SQRT_2).ceil() as usize + 12,
+        full_width: raw_image.width,
     })
 }
 
@@ -2155,13 +2160,24 @@ pub(crate) fn superccd_layout(raw_image: &RawImage, file_bytes: &[u8]) -> Option
 fn undo_superccd_layout(
     intermediate: Intermediate,
     layout: SuperCcdLayout,
+    half_size: bool,
 ) -> Result<Intermediate> {
     let Intermediate::ThreeColor(pixels) = intermediate else {
         return Ok(intermediate);
     };
     let (width, height) = (pixels.width, pixels.height);
     let step = std::f64::consts::FRAC_1_SQRT_2;
-    let fuji_width = layout.fuji_width as f64;
+    // A half-size (fast) development has a diamond of half the width: the
+    // layout's full-resolution positions scale with it. Before, its height
+    // went negative and the fast development failed ("too small to
+    // rotate"), so preset thumbnails, series matching and the exposure
+    // measurement had no picture of these photos.
+    let scale = if half_size && layout.full_width > 0 {
+        width as f64 / layout.full_width as f64
+    } else {
+        1.0
+    };
+    let fuji_width = layout.fuji_width as f64 * scale;
     let wide = (fuji_width / step) as usize;
     let high = ((height as f64 - fuji_width) / step) as usize;
     if wide < 2 || high < 2 || width < 2 || height < 2 {
@@ -2195,7 +2211,7 @@ fn undo_superccd_layout(
     // sample into the empty corners, and the sensor's own border (rawler's
     // crop area in storage coordinates, which it drops when rotating) lands
     // along all four sides scaled by √½: trim them.
-    let edge = layout.edge;
+    let edge = (layout.edge as f64 * scale).ceil() as usize;
     let (wide, high, out) = if wide > 4 * edge && high > 4 * edge {
         let (w, h) = (wide - 2 * edge, high - 2 * edge);
         let trimmed: Vec<[f32; 3]> = (0..h)
@@ -3032,5 +3048,48 @@ mod xtrans_probe_tests {
             sensor_kind_at(std::path::Path::new("missing/photo.RAF")),
             SensorKind::Unknown
         );
+    }
+}
+
+#[cfg(test)]
+mod superccd_half_size_tests {
+    use super::{Intermediate, SuperCcdLayout, undo_superccd_layout};
+    use rawler::pixarray::Color2D;
+
+    fn diamond(width: usize, height: usize) -> Intermediate {
+        Intermediate::ThreeColor(Color2D::new_with(
+            vec![[0.5f32; 3]; width * height],
+            width,
+            height,
+        ))
+    }
+
+    fn size(intermediate: &Intermediate) -> (usize, usize) {
+        match intermediate {
+            Intermediate::ThreeColor(pixels) => (pixels.width, pixels.height),
+            _ => panic!("three colours"),
+        }
+    }
+
+    #[test]
+    fn a_half_size_diamond_turns_upright_at_half_the_size() {
+        // A FinePix S5200-like diamond: 3292 wide (raw 2464 + 1648 / 2),
+        // left vertex at row 2464.
+        let layout = SuperCcdLayout {
+            fuji_width: 2464,
+            rotate_90cw: false,
+            edge: 14,
+            full_width: 3292,
+        };
+        let full = undo_superccd_layout(diamond(3292, 3291), layout, false).unwrap();
+        let half = undo_superccd_layout(diamond(1646, 1645), layout, true).unwrap();
+        let ((fw, fh), (hw, hh)) = (size(&full), size(&half));
+        assert!(
+            hw.abs_diff(fw / 2) <= 2 && hh.abs_diff(fh / 2) <= 2,
+            "{fw}x{fh} vs {hw}x{hh}"
+        );
+        // Before, the half-size diamond failed: the full-size layout put its
+        // left vertex below the bottom.
+        assert!(undo_superccd_layout(diamond(1646, 1645), layout, false).is_err());
     }
 }
