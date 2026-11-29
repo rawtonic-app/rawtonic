@@ -808,6 +808,8 @@ impl TintVersion {
 
 /// Vibrance weighted by hue and chroma in Oklab (`vibranceVersion` 2).
 pub const OKLAB_VIBRANCE_VERSION: u64 = 2;
+/// Raised Vibrance limited to the working gamut (`vibranceVersion` 3).
+pub const GAMUT_VIBRANCE_VERSION: u64 = 3;
 
 /// `vibranceVersion` (`image_processing::VIBRANCE_VERSION`): 1 when missing,
 /// never newer than this renderer knows.
@@ -836,6 +838,11 @@ impl VibranceVersion {
     /// Vibrance is weighted by Oklab hue and chroma.
     pub fn oklab(self) -> bool {
         self.0 >= OKLAB_VIBRANCE_VERSION
+    }
+
+    /// Raised Vibrance stops softly at the working gamut.
+    pub fn gamut_limited(self) -> bool {
+        self.0 >= GAMUT_VIBRANCE_VERSION
     }
 }
 
