@@ -11047,8 +11047,7 @@ impl GpuProcessor {
                 )]
             } else {
                 &range2_tone_slots(
-                    &self.range2_pipelines[0][vibrance_level(adjustments)]
-                        [tone_level(adjustments)],
+                    &self.range2_pipelines[0][vibrance_level(adjustments)][tone_level(adjustments)],
                 )[sharpen_level(adjustments)][relight_range_level(adjustments)][usize::from(long)]
                     [usize::from(profile)][usize::from(edge)]
             };
@@ -11830,8 +11829,8 @@ impl GpuProcessor {
                 dehaze3,
             )]
         } else {
-            &range2_tone_slots(&self.range2_pipelines[output.index()][vibrance][tone])
-                [sharpen][level][usize::from(long)][usize::from(profile)][usize::from(edge)]
+            &range2_tone_slots(&self.range2_pipelines[output.index()][vibrance][tone])[sharpen]
+                [level][usize::from(long)][usize::from(profile)][usize::from(edge)]
         };
         match slot
             .get_or_init(|| {
