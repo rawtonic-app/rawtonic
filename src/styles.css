@@ -184,8 +184,24 @@
     @apply text-text-primary font-sans;
   }
 
-  *:focus {
-    outline: none !important;
+  /* No ring for a click's focus; the keyboard's focus keeps its ring. This rule used to be
+     `*:focus { outline: none !important }`, which also removed every ring the studio and session
+     styles draw for :focus-visible (UI shots, focus-ring check). The fallback has no specificity,
+     so the rings of studio.css and session.css still win where they are drawn. */
+  *:focus:not(:focus-visible) {
+    outline: none;
+  }
+  :where(
+    button,
+    input:not([type='checkbox'], [type='radio']),
+    select,
+    textarea,
+    summary,
+    a[href],
+    [tabindex]
+  ):focus-visible {
+    outline: 2px solid var(--studio-accent, #8fb4cf);
+    outline-offset: 2px;
   }
 
   .enable-color-transitions *,

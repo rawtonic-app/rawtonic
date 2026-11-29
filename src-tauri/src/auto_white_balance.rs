@@ -24,13 +24,20 @@ const RANGE_TINT: (f64, f64) = (0.0, 30.0);
 
 /// Kelvin and tint of the Auto balance for the RAW at `path`, from its
 /// linear decode.
-pub fn auto_white_balance(path: &str, decode: &DynamicImage) -> Option<(f64, f64)> {
+/// `profile`: the camera profile matrices that solve the recipe's Kelvin
+/// balance (`camera_profile::recipe_kelvin_matrices`), else the camera's.
+pub fn auto_white_balance(
+    path: &str,
+    decode: &DynamicImage,
+    profile: Option<&rawtonic_rawdecode::color_calibration::KelvinMatrices>,
+) -> Option<(f64, f64)> {
     let neutral = rawtonic_engine::white_balance_estimate::neutral(decode)?;
     // The light's own Kelvin and tint (Auto then corrects part of it).
     let (kelvin, tint) = crate::camera_profile::white_balance_for_sample(
         path,
         neutral,
         rawtonic_rawdecode::color_calibration::WhiteLimits::Unlimited,
+        profile,
     )?;
     to_auto(kelvin, tint)
 }
@@ -56,8 +63,10 @@ fn to_auto(kelvin: f64, tint: f64) -> Option<(f64, f64)> {
 /// Auto for the open photo, from its cached preview base; `None` while no
 /// current preview exists or for files without a camera calibration.
 #[tauri::command]
+/// `recipe`: the open recipe's (which matrices solve its Kelvin balance).
 pub async fn auto_white_balance_for(
     path: String,
+    recipe: Option<crate::camera_profile::KelvinRecipe>,
     app_handle: tauri::AppHandle,
 ) -> Result<Option<crate::camera_profile::WhiteBalanceInfo>, String> {
     use tauri::Manager;
@@ -86,9 +95,11 @@ pub async fn auto_white_balance_for(
             .0
             .to_string_lossy()
             .to_string();
+        let profile =
+            crate::camera_profile::kelvin_matrices_for(&app_handle, &path, recipe.as_ref());
         Ok(base
             .as_deref()
-            .and_then(|image| auto_white_balance(&source_path, image))
+            .and_then(|image| auto_white_balance(&source_path, image, profile.as_ref()))
             .map(
                 |(temperature, tint)| crate::camera_profile::WhiteBalanceInfo {
                     temperature: temperature.round(),
@@ -178,6 +189,7 @@ mod tests {
                     path,
                     rgb,
                     rawtonic_rawdecode::color_calibration::WhiteLimits::Unlimited,
+                    None,
                 )
             });
             println!(
@@ -270,6 +282,7 @@ mod tests {
                 path,
                 [v[0], v[1], v[2]],
                 rawtonic_rawdecode::color_calibration::WhiteLimits::Unlimited,
+                None,
             );
             println!("{:?}", wb);
         }

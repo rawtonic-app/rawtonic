@@ -81,6 +81,11 @@ jobs:
       - run: npm run lint
       - run: npm test
       - run: npm run i18n:check
+      # Every UI state renders without crashing in Chromium (UISH1). The layout findings gate is
+      # scripts/check.sh: its baseline is made on macOS, whose fonts differ from this runner's.
+      - run: npx playwright-core install --with-deps chromium-headless-shell
+      - run: npm run ui:shots -- --selftest
+      - run: npm run ui:shots -- --size 1013x607 --lang en --no-gate
       - run: npm run build
       # The contribution relay (services/relay, ADR 0017).
       - run: npm ci --prefix services/relay --no-audit --no-fund

@@ -225,6 +225,22 @@ impl RenderVersion {
             crate::color_calibration::WhiteLimits::Unlimited
         }
     }
+
+    /// How a white balance set in Kelvin is solved: `white_limits`, and from
+    /// `camera_profile::PROFILE_WHITE_RENDER_VERSION` with the matrices of
+    /// the camera profile that renders the photo.
+    pub fn kelvin_solve(self) -> crate::camera_profile::KelvinSolve {
+        crate::camera_profile::KelvinSolve {
+            limits: self.white_limits(),
+            profile_matrices: self.0 >= crate::camera_profile::PROFILE_WHITE_RENDER_VERSION,
+        }
+    }
+
+    /// The neutral RAW look's bright warm colours bend towards yellow on
+    /// their way to white (`path_to_white`).
+    pub fn path_to_white(self) -> bool {
+        self.0 >= crate::path_to_white::PATH_TO_WHITE_RENDER_VERSION
+    }
 }
 
 /// The tone-slider response from which raised Shadows keep their local
@@ -269,6 +285,10 @@ pub const WHITES_EDGE_CAP_TONE_VERSION: u64 = 22;
 /// Highlights add a per-pixel anchor term to their gain, so deep shadows and
 /// bright texture keep more local contrast (`toneVersion` 23).
 pub const PIXEL_ANCHOR_TONE_VERSION: u64 = 23;
+/// The tone-slider response from which lowered Highlights fall back to its
+/// per-pixel response beside strong edges, so lit shapes on a dark ground
+/// keep no rim (`toneVersion` 24).
+pub const HIGHLIGHTS_EDGE_FALLBACK_TONE_VERSION: u64 = 24;
 
 /// `toneVersion` (`image_processing::TONE_VERSION`): 1 when missing, never
 /// newer than this renderer knows.
@@ -345,6 +365,12 @@ impl ToneVersion {
     /// their gain (deep-shadow and bright local contrast).
     pub fn pixel_anchor(self) -> bool {
         self.0 >= PIXEL_ANCHOR_TONE_VERSION
+    }
+
+    /// Lowered Highlights fall back to its per-pixel response beside strong
+    /// edges (no rim inside lit shapes).
+    pub fn highlights_edge_fallback(self) -> bool {
+        self.0 >= HIGHLIGHTS_EDGE_FALLBACK_TONE_VERSION
     }
 
     /// The Whites amount (recipe units) the renderer applies for the slider
@@ -433,6 +459,10 @@ impl SharpenVersion {
 /// (`lumaNoiseVersion` 2).
 pub const SPECK_LUMA_NOISE_VERSION: u64 = 2;
 
+/// The luminance noise reduction set by the noise of the flattest blocks
+/// (`lumaNoiseVersion` 3, `noise_level::measure_blocks`).
+pub const BLOCK_LEVEL_LUMA_NOISE_VERSION: u64 = 3;
+
 /// `lumaNoiseVersion` (`image_processing::LUMA_NOISE_VERSION`): 1 when
 /// missing, never newer than this renderer knows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -451,12 +481,20 @@ impl LumaNoiseVersion {
     pub fn removes_specks(self) -> bool {
         self.0 >= SPECK_LUMA_NOISE_VERSION
     }
+
+    /// The noise level comes from the flattest blocks of every pixel
+    /// (`noise_level::measure_blocks`) instead of single-pixel samples.
+    pub fn block_level(self) -> bool {
+        self.0 >= BLOCK_LEVEL_LUMA_NOISE_VERSION
+    }
 }
 
 /// `colorNoiseVersion` (`color_noise::VERSION`): never newer than this
 /// renderer knows; without the key 1 (the cross-bilateral filter) for
-/// recipes that set `colorNoiseReduction` and non-RAW photos, the newest
-/// for RAW recipes that leave it to the default.
+/// recipes that set `colorNoiseReduction` and non-RAW photos; for RAW
+/// recipes that leave it to the default the newest when the recipe is new
+/// (`image_processing::is_new_recipe`), `color_noise::KEYLESS_EDIT_VERSION`
+/// for a saved edit.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct ColorNoiseVersion(u64);
 
@@ -473,7 +511,11 @@ impl ColorNoiseVersion {
                         .get(rawtonic_recipe::detail::COLOR_NOISE_REDUCTION.name())
                         .is_none() =>
                 {
-                    crate::color_noise::VERSION
+                    if crate::image_processing::is_new_recipe(recipe) {
+                        crate::color_noise::VERSION
+                    } else {
+                        crate::color_noise::KEYLESS_EDIT_VERSION
+                    }
                 }
                 None => 1,
             },
@@ -766,6 +808,8 @@ impl TintVersion {
 
 /// Vibrance weighted by hue and chroma in Oklab (`vibranceVersion` 2).
 pub const OKLAB_VIBRANCE_VERSION: u64 = 2;
+/// Raised Vibrance limited to the working gamut (`vibranceVersion` 3).
+pub const GAMUT_VIBRANCE_VERSION: u64 = 3;
 
 /// `vibranceVersion` (`image_processing::VIBRANCE_VERSION`): 1 when missing,
 /// never newer than this renderer knows.
@@ -794,6 +838,11 @@ impl VibranceVersion {
     /// Vibrance is weighted by Oklab hue and chroma.
     pub fn oklab(self) -> bool {
         self.0 >= OKLAB_VIBRANCE_VERSION
+    }
+
+    /// Raised Vibrance stops softly at the working gamut.
+    pub fn gamut_limited(self) -> bool {
+        self.0 >= GAMUT_VIBRANCE_VERSION
     }
 }
 
@@ -1360,7 +1409,14 @@ mod tests {
         assert_eq!(missing.camera_ca.get(), 0);
         assert_eq!(missing.ai_denoise.get(), 1);
         assert_eq!(missing.vibrance.get(), 1);
-        assert_eq!(missing.color_noise.get(), crate::color_noise::VERSION);
+        assert_eq!(
+            missing.color_noise.get(),
+            crate::color_noise::KEYLESS_EDIT_VERSION
+        );
+        assert_eq!(
+            RecipeVersions::of(&json!({}), true).color_noise.get(),
+            crate::color_noise::VERSION
+        );
         assert_eq!(
             RecipeVersions::of(&json!({"exposure": 1}), false)
                 .color_noise

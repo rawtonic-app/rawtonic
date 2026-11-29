@@ -7,6 +7,7 @@ const { invoke } = vi.hoisted(() => ({ invoke: vi.fn() }));
 vi.mock('@tauri-apps/api/core', () => ({ invoke }));
 
 import StudioWhiteBalance from './StudioWhiteBalance';
+import { useSettingsStore } from '../../store/useSettingsStore';
 import { KELVIN_SCALE } from '../../utils/whiteBalance';
 
 afterEach(() => {
@@ -24,11 +25,114 @@ describe('white balance', () => {
     );
     const temp = await screen.findByLabelText('White balance temperature value (K)');
     expect(invoke).toHaveBeenCalledWith('white_balance_info', {
-      imagePath: '/s/a.NEF'
+      imagePath: '/s/a.NEF',
+      recipe: { renderVersion: null, cameraProfile: null, toneMapper: null }
     });
     expect((temp as HTMLInputElement).value).toBe('6150');
     expect((screen.getByLabelText('White balance tint value') as HTMLInputElement).value).toBe('7');
     expect((screen.getByLabelText('White balance mode') as HTMLSelectElement).value).toBe('asShot');
+  });
+
+  it("reads As Shot in the Kelvin of the recipe's camera profile, and again when it changes", async () => {
+    invoke.mockResolvedValue({ temperature: 6150, tint: 7 });
+    const values = { renderVersion: 24, cameraProfile: 'profiles/Studio.dcp' };
+    const { rerender } = render(
+      <StudioWhiteBalance values={values} imagePath="/s/a.NEF" disabled={false} onAuto={vi.fn()} onChange={vi.fn()} />
+    );
+    await screen.findByLabelText('White balance temperature value (K)');
+    expect(invoke).toHaveBeenCalledWith('white_balance_info', {
+      imagePath: '/s/a.NEF',
+      recipe: { renderVersion: 24, cameraProfile: 'profiles/Studio.dcp', toneMapper: null }
+    });
+    // Until the new readout arrives the sliders stay (no flash of the
+    // relative fallback).
+    let answer: (value: unknown) => void = () => {};
+    invoke.mockReturnValueOnce(new Promise((resolve) => (answer = resolve)));
+    rerender(
+      <StudioWhiteBalance
+        values={{ ...values, cameraProfile: undefined }}
+        imagePath="/s/a.NEF"
+        disabled={false}
+        onAuto={vi.fn()}
+        onChange={vi.fn()}
+        fallback={<span>relative sliders</span>}
+      />
+    );
+    await act(async () => {});
+    expect(invoke).toHaveBeenLastCalledWith('white_balance_info', {
+      imagePath: '/s/a.NEF',
+      recipe: { renderVersion: 24, cameraProfile: null, toneMapper: null }
+    });
+    expect(screen.queryByText('relative sliders')).toBeNull();
+    expect(screen.getByLabelText('White balance temperature value (K)')).toBeTruthy();
+    await act(async () => answer({ temperature: 5900, tint: 4 }));
+    expect(screen.queryByText('relative sliders')).toBeNull();
+  });
+
+  it('reads As Shot again once Preferences have saved a changed RAW tone mapper override', async () => {
+    let saved: () => void = () => {};
+    invoke.mockImplementation((command: string) =>
+      command === 'save_settings'
+        ? new Promise<void>((resolve) => (saved = resolve))
+        : Promise.resolve({ temperature: 6150, tint: 7 })
+    );
+    render(
+      <StudioWhiteBalance
+        values={{ renderVersion: 24, cameraProfile: 'profiles/Studio.dcp' }}
+        imagePath="/s/a.NEF"
+        disabled={false}
+        onAuto={vi.fn()}
+        onChange={vi.fn()}
+      />
+    );
+    await screen.findByLabelText('White balance temperature value (K)');
+    const readouts = () => invoke.mock.calls.filter(([command]) => command === 'white_balance_info').length;
+    const before = readouts();
+    await act(async () => {
+      void useSettingsStore
+        .getState()
+        .handleSettingsChange({ ...useSettingsStore.getState().appSettings, tonemapperOverrideEnabled: true } as never);
+    });
+    // The backend still holds the old Preferences while the save is under way.
+    expect(readouts()).toBe(before);
+    await act(async () => saved());
+    expect(readouts()).toBeGreaterThan(before);
+  });
+
+  it('reads As Shot again when a later save writes an override an earlier failed save held', async () => {
+    let fail = true;
+    invoke.mockImplementation((command: string) =>
+      command === 'save_settings'
+        ? fail
+          ? Promise.reject(new Error('disk full'))
+          : Promise.resolve()
+        : Promise.resolve({ temperature: 6150, tint: 7 })
+    );
+    render(
+      <StudioWhiteBalance
+        values={{ renderVersion: 24, cameraProfile: 'profiles/Studio.dcp' }}
+        imagePath="/s/a.NEF"
+        disabled={false}
+        onAuto={vi.fn()}
+        onChange={vi.fn()}
+      />
+    );
+    await screen.findByLabelText('White balance temperature value (K)');
+    const readouts = () => invoke.mock.calls.filter(([command]) => command === 'white_balance_info').length;
+    const settings = () => useSettingsStore.getState().appSettings;
+    await act(async () => {
+      await useSettingsStore.getState().handleSettingsChange({
+        ...settings(),
+        tonemapperOverrideEnabled: !settings()?.tonemapperOverrideEnabled
+      } as never);
+    });
+    const afterFailure = readouts();
+    // Another preference saved later writes the override too.
+    fail = false;
+    await act(async () => {
+      await useSettingsStore.getState().handleSettingsChange({ ...settings(), interfaceShade: 'dark' } as never);
+    });
+    expect(readouts()).toBe(afterFailure + 1);
   });
 
   it('keeps every digit typed into the As Shot temperature field', async () => {
