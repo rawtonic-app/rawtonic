@@ -2285,6 +2285,21 @@
   height: 24px;
   flex-shrink: 0;
 }
+/* The colour label does not share the row with the stars (five 24 px stars fill the narrowest
+   tile): it sits at the right end of the name line above, which gives way to it. */
+.studio-photo-rating {
+  position: relative;
+}
+.studio-photo-rating .studio-photo-color {
+  position: absolute;
+  right: 0;
+  bottom: 100%;
+  margin: 0 0 1px;
+}
+.studio-photo:has(.studio-photo-rating .studio-photo-color) .studio-photo-name {
+  box-sizing: border-box;
+  padding-right: 44px;
+}
 /* A target of 24 × 24 px (WCAG 2.2 AA 2.5.8); five fit the narrowest tile (150 px). */
 .studio-photo-rating button {
   display: flex;

@@ -124,7 +124,8 @@ export function useCatalogSearch() {
             // The old answer is not this filter's: show nothing and say why.
             if (!current()) return;
             setLibrary({ catalogMatches: new Set(), catalogKnown: null });
-            notify.error(i18n.t('studio.library.searchFailed', { error: String(e) }));
+            // Typed ahead: a failed search is the centre's to tell, not a toast per keystroke.
+            notify.error(i18n.t('studio.library.searchFailed', { error: String(e) }), { background: true });
           });
       }, delay);
     };

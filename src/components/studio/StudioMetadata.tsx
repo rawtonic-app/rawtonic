@@ -772,7 +772,11 @@ export function StudioExif() {
   const entries = Object.entries(exif)
     .filter(([key, value]) => {
       const text = filter.trim().toLowerCase();
-      return !text || label(key).toLowerCase().includes(text) || String(value).toLowerCase().includes(text);
+      // The name shown, the tag split into words (what English shows) and the raw tag name all find it.
+      return (
+        !text ||
+        [label(key), exifLabel(key), key, String(value)].some((candidate) => candidate.toLowerCase().includes(text))
+      );
     })
     .sort(([a], [b]) => a.localeCompare(b));
   return (

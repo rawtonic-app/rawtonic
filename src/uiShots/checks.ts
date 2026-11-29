@@ -285,12 +285,19 @@ export function focusIndicated(el: Element): boolean {
   const shadow = s.boxShadow && s.boxShadow !== 'none';
   if (outline || shadow) return true;
   // A field of free text and tokens rings the whole field (`:focus-within` outline), not its inner
-  // input. Only an outline of a near ancestor counts: a dialog's drop shadow is not a focus ring.
+  // input. Only a near ancestor's outline that goes away when the control loses the focus counts: a
+  // dialog's drop shadow or a permanent decorative outline is not a focus ring.
+  const rings = (node: Element) => {
+    const ps = getComputedStyle(node);
+    return ps.outlineStyle !== 'none' && parseFloat(ps.outlineWidth) > 0;
+  };
   let p = el.parentElement;
   for (let depth = 0; p && depth < 3; depth++, p = p.parentElement) {
-    if (!p.matches(':focus-within')) continue;
-    const ps = getComputedStyle(p);
-    if (ps.outlineStyle !== 'none' && parseFloat(ps.outlineWidth) > 0) return true;
+    if (!p.matches(':focus-within') || !rings(p) || !(el instanceof HTMLElement)) continue;
+    el.blur();
+    const permanent = rings(p);
+    el.focus({ preventScroll: true });
+    if (!permanent) return true;
   }
   return false;
 }

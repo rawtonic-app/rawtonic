@@ -97,12 +97,28 @@ function attention(status: 'failure' | 'warning', content: ActivityBody, options
     paths: options?.paths
   });
   // Rich content (with buttons) is read in the activity centre; the toast says the one line.
-  if (status === 'failure' && !options?.background)
-    toast.error(title, {
-      toastId: id,
-      autoClose: typeof options?.autoClose === 'number' ? options.autoClose : FAILURE_MS
-    });
+  if (status === 'failure') {
+    if (options?.background) quietFailures.add(id);
+    else {
+      quietFailures.delete(id);
+      failureClose.set(id, options?.autoClose ?? FAILURE_MS);
+      toastFailure(id, title);
+    }
+  }
   return id;
+}
+
+/** Entries of background work: their failures never toast, also when updated. */
+const quietFailures = new Set<string>();
+/** How long each failure's toast stays (`false`: until closed). */
+const failureClose = new Map<string, ToastOptions['autoClose']>();
+
+/** Shows the failure's one line as a toast: a toast still on screen is renewed (its timer
+ * restarts), one the user closed or that expired comes back: the failure happened again. */
+function toastFailure(id: string, title: string) {
+  const autoClose = failureClose.get(id) ?? FAILURE_MS;
+  if (toast.isActive(id)) toast.update(id, { render: title, type: 'error', autoClose, updateId: Date.now() });
+  else toast.error(title, { toastId: id, autoClose });
 }
 
 function confirmation(kind: 'success' | 'info', content: ActivityBody, options?: NotifyOptions): Id {
@@ -131,12 +147,18 @@ export const notify = {
   dismiss(id?: Id) {
     if (id == null) return;
     toast.dismiss(id);
+    quietFailures.delete(String(id));
+    failureClose.delete(String(id));
     useActivityStore.getState().resolve(String(id));
   },
   isActive: (id: Id) => useActivityStore.getState().entries.some((entry) => entry.id === String(id)),
   /** Changes a notice's content in place. */
   update(id: Id, { render }: { render: ActivityBody }) {
     const plain = typeof render === 'string' || typeof render === 'number';
-    useActivityStore.getState().update(String(id), { title: titleOf(render), body: plain ? undefined : render });
+    const title = titleOf(render);
+    useActivityStore.getState().update(String(id), { title, body: plain ? undefined : render });
+    // A failure that happens again (a retried undo still failing) shows again.
+    const entry = useActivityStore.getState().entries.find((item) => item.id === String(id));
+    if (entry?.status === 'failure' && !quietFailures.has(entry.id)) toastFailure(entry.id, title);
   }
 };

@@ -6,7 +6,15 @@ import { resetActivityStore, useActivityStore } from '../store/useActivityStore'
 import '../i18n';
 
 vi.mock('react-toastify', () => ({
-  toast: { success: vi.fn(), info: vi.fn(), error: vi.fn(), warn: vi.fn(), dismiss: vi.fn() }
+  toast: {
+    success: vi.fn(),
+    info: vi.fn(),
+    error: vi.fn(),
+    warn: vi.fn(),
+    dismiss: vi.fn(),
+    isActive: vi.fn(() => false),
+    update: vi.fn()
+  }
 }));
 
 const entries = () => useActivityStore.getState().entries;
@@ -33,6 +41,29 @@ it('toasts nothing for a failure of background work, only the activity centre ha
   notify.error('Download of IMG_0001.NEF failed', { source: 'tether', background: true });
   expect(entries()).toHaveLength(1);
   expect(toast.error).not.toHaveBeenCalled();
+});
+
+it('shows a failure again when it happens again: a toast on screen is renewed, a closed one returns', () => {
+  notify.error('Undo failed: file is locked', { toastId: 'undo-1', autoClose: false });
+  expect(toast.error).toHaveBeenCalledWith('Undo failed: file is locked', { toastId: 'undo-1', autoClose: false });
+  // The retry fails too while the first toast is still up: the same toast, its timer restarted.
+  vi.mocked(toast.isActive).mockReturnValue(true);
+  notify.update('undo-1', { render: 'Undo failed again: file is locked' });
+  expect(toast.update).toHaveBeenCalledWith(
+    'undo-1',
+    expect.objectContaining({ render: 'Undo failed again: file is locked', type: 'error', autoClose: false })
+  );
+  // The first toast was closed: the retry's failure comes back as a new toast.
+  vi.mocked(toast.isActive).mockReturnValue(false);
+  notify.update('undo-1', { render: 'Undo failed a third time' });
+  expect(toast.error).toHaveBeenLastCalledWith('Undo failed a third time', { toastId: 'undo-1', autoClose: false });
+});
+
+it('keeps a background failure quiet when it is updated, too', () => {
+  notify.error('Import of a.NEF failed', { toastId: 'bg-1', source: 'tether', background: true });
+  notify.update('bg-1', { render: 'Import of a.NEF failed again' });
+  expect(toast.error).not.toHaveBeenCalled();
+  expect(toast.update).not.toHaveBeenCalled();
 });
 
 it('toasts a failure of rich content by its one line', () => {

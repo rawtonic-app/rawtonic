@@ -644,6 +644,13 @@ describe('EXIF tool', () => {
       expect(screen.getByText('Belichtungskorrektur')).toBeTruthy();
       expect(screen.getByText('Maker Note Thing')).toBeTruthy();
       expect(screen.queryByText('DateTimeOriginal')).toBeNull();
+      // The filter also finds a field by the English words and by the raw tag name.
+      fireEvent.change(screen.getByLabelText('EXIF-Felder suchen'), { target: { value: 'exposure bias' } });
+      expect(screen.getByText('Belichtungskorrektur')).toBeTruthy();
+      expect(screen.queryByText('Kamerahersteller')).toBeNull();
+      fireEvent.change(screen.getByLabelText('EXIF-Felder suchen'), { target: { value: 'datetimeorig' } });
+      expect(screen.getByText('Aufnahmezeit')).toBeTruthy();
+      fireEvent.change(screen.getByLabelText('EXIF-Felder suchen'), { target: { value: '' } });
       // The English tag name stays readable as the tooltip.
       expect(screen.getByText('Aufnahmezeit').getAttribute('title')).toBe('DateTimeOriginal');
     } finally {
