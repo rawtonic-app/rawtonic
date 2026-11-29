@@ -7120,6 +7120,10 @@ fn apply_sharpen(
     // Response 5 differs from 4 only with Masking.
     // Response 7 differs from 6 only with Masking, on RAW photos.
     // Response 8 differs from 7 on RAW photos with a measured noise level.
+    // Response 9 differs from 8 only beside highlights rendered near white.
+    if (SHARPEN_V8 && response >= 9.0 && is_raw == 1u && adjustments.global.noise_level > 0.0) {
+        return apply_sharpen_v9(color, coords_i, amount, threshold, is_raw);
+    }
     if (SHARPEN_V8 && response >= 8.0 && is_raw == 1u && adjustments.global.noise_level > 0.0) {
         return apply_sharpen_v8(color, coords_i, amount, threshold, is_raw);
     }
@@ -8376,6 +8380,266 @@ fn apply_sharpen_v8(
     var weighted = delta * gate;
     weighted *= smoothstep(SHARPEN_V3_SHADOW_LO, SHARPEN_V3_SHADOW_HI, l)
         * (1.0 + SHARPEN_V3_HIGHLIGHT_LIFT * smoothstep(SHARPEN_V3_HIGHLIGHT_LO, SHARPEN_V3_HIGHLIGHT_HI, l));
+    let l_sharp = max(l + weighted, l * 0.4);
+    let shadow_floor_lr = select(0.03, 0.10, is_raw == 1u);
+    let protect = smoothstep(0.0, shadow_floor_lr, l) * (1.0 - smoothstep(0.92, 1.0, l));
+    let l_out = max(mix(l, l_sharp, protect), 0.0);
+    let ratio_lr = l_out / max(l, 1e-4);
+    if (is_raw == 1u) {
+        return color * (ratio_lr * ratio_lr);
+    }
+    return srgb_to_linear(max(color_enc * ratio_lr, vec3<f32>(0.0)));
+}
+
+
+// Response 9 (`sharpenVersion` 9, notes: benchmark-results/
+// arts1-2026-11-29, ARTG1-SHP): beside a highlight the photo's tone curve
+// renders at or near white, the halo's light half does not show (the
+// curve's shoulder flattens it), so its dark half alone drew a dark line
+// around clipped areas (Amount 100: 4.3 L* one pixel beside clipped white,
+// against 1.5 on the dark side of an unclipped edge of about the same
+// height). A pixel's darkening is cut by up to SHARPEN_V9_CLIPPED_UNDERSHOOT
+// as the curve's slope weight (`sharpen_v7_tone_weight`) at the brightest
+// pixel of the kernel falls from 0.4 to 0.1 of the weight at the kernel's
+// mean; edges whose light side is shown keep response 8's halo. Like that
+// weight it ignores the Exposure slider (the detail stage stays cached while
+// Exposure moves): a highlight that reaches white only through raised
+// Exposure keeps response 8's halo.
+const SHARPEN_V9_CLIPPED_UNDERSHOOT: f32 = 0.5;
+const SHARPEN_V9_HIDDEN_LO: f32 = 0.1;
+const SHARPEN_V9_HIDDEN_HI: f32 = 0.4;
+
+// Response 8's function with response 9's halo cut (a copy: shared code
+// compiles differently, and response 8's exports stay byte-identical).
+fn apply_sharpen_v9(
+    color: vec3<f32>,
+    coords_i: vec2<i32>,
+    amount: f32,
+    threshold: f32,
+    is_raw: u32
+) -> vec3<f32> {
+    var color_enc = color;
+    if (is_raw == 0u) {
+        color_enc = linear_to_srgb_extended(color);
+    }
+    let l = select(get_luma(color_enc), sqrt(max(get_luma(color), 0.0)), is_raw == 1u);
+
+    let radius = 1.0 + adjustments.global.sharpen_radius_offset;
+    let detail = adjustments.global.sharpen_detail_offset / 25.0;
+    let masking = adjustments.global.sharpen_masking;
+    let detail_scale = select(1.0, adjustments.global.detail_scale, adjustments.global.detail_scale > 0.0);
+    let radius_shape = select(sqrt(radius), radius, radius >= 1.0);
+    let radius_gain = select(pow(radius, -0.75), pow(radius, -0.85), radius >= 1.0);
+    let r = amount / 0.8;
+    let detail_up = clamp(detail / 3.0, 0.0, 1.0);
+    // Below Radius 1 the σ blur is nearly the pixel itself and the band
+    // outweighs the signal: the tilts towards the fine band fall to half by
+    // Radius 0.5.
+    let tilt_radius = 0.5 + 0.5 * clamp(2.0 * radius - 1.0, 0.0, 1.0);
+    let tilt = select(
+        SHARPEN_DETAIL_TILT_LOW * detail,
+        SHARPEN_DETAIL_TILT * pow(max(detail, 1e-6), SHARPEN_DETAIL_TILT_EXPONENT)
+            * pow(min(r, SHARPEN_V2_TILT_AMOUNT_CAP), SHARPEN_DETAIL_TILT_AMOUNT) * tilt_radius,
+        detail > 0.0,
+    ) + select(0.0, SHARPEN_V2_TILT_FROM_AMOUNT * max(r - 1.0, 0.0) * (1.0 - detail_up) * tilt_radius, detail >= 0.0);
+    let full_reach = sharpen_reach(radius, tilt, max(SHARPEN_RADIUS * radius_shape, 0.25));
+    let sigma = select(
+        sharpen_sigma(SHARPEN_RADIUS * radius_shape, detail_scale, full_reach),
+        max(SHARPEN_RADIUS * detail_scale * radius_shape, 0.25),
+        LEGACY_DETAIL_SCALE,
+    );
+    let wide_den = sharpen_wide_den(SHARPEN_RADIUS * radius_shape, sigma, detail_scale, full_reach);
+    let narrow_fir = sharpen_fir(SHARPEN_RADIUS * radius_shape, full_reach, detail_scale);
+    let wide_fir = sharpen_fir(2.0 * SHARPEN_RADIUS * radius_shape, full_reach, detail_scale);
+    let scaled_reach = select(
+        select(2, 3, tilt != 0.0),
+        min(i32(ceil(select(2.5, 5.0, tilt != 0.0) * sigma)), 6),
+        radius > 1.0,
+    );
+    let reach = select(max(scaled_reach, select(0, 3, narrow_fir.x > 0.5 || wide_fir.x > 0.5)), scaled_reach, LEGACY_DETAIL_SCALE);
+
+    let dims_s = vec2<i32>(input_dims()) - vec2<i32>(1);
+    // The spreads are summed around this pixel's own value, not around 0:
+    // there the mean of squares less the squared mean cancels down to the
+    // noise floor, and the rounding differences between the detail cache's
+    // pipeline and a frame's became whole output codes (SH8C).
+    let centre = sharpen_perc(load_input(clamp(coords_i, vec2<i32>(0), dims_s)).rgb, is_raw);
+    var blur_sum = 0.0;
+    var dev_sum = 0.0;
+    var dev_sq = 0.0;
+    var blur_w = 0.0;
+    var blur_w2 = 0.0;
+    var wide_sum = 0.0;
+    var wide_w = 0.0;
+    // Masking's neighbourhood: every pixel of the loop below, and beyond
+    // it a sparse grid (see the masking step).
+    let mask_sigma = max(SHARPEN_V4_MASK_SIGMA * detail_scale, 0.5);
+    var m_sum = 0.0;
+    var m_sq = 0.0;
+    var m_w = 0.0;
+    // The brightest pixel in the kernel.
+    var brightest = centre;
+    for (var sy = -reach; sy <= reach; sy = sy + 1) {
+        for (var sx = -reach; sx <= reach; sx = sx + 1) {
+            let w = select(
+                sharpen_weight(narrow_fir, exp(-f32(sx * sx + sy * sy) / (2.0 * sigma * sigma)), sx, sy),
+                exp(-f32(sx * sx + sy * sy) / (2.0 * sigma * sigma)),
+                LEGACY_DETAIL_SCALE,
+            );
+            let c = clamp(coords_i + vec2<i32>(sx, sy), vec2<i32>(0), dims_s);
+            let p = sharpen_perc(load_input(c).rgb, is_raw);
+            blur_sum += p * w;
+            dev_sum += (p - centre) * w;
+            dev_sq += (p - centre) * (p - centre) * w;
+            blur_w += w;
+            blur_w2 += w * w;
+            brightest = max(brightest, p);
+            if (tilt != 0.0) {
+                let w2 = select(
+                    sharpen_weight(wide_fir, exp(-f32(sx * sx + sy * sy) / wide_den), sx, sy),
+                    exp(-f32(sx * sx + sy * sy) / (8.0 * sigma * sigma)),
+                    LEGACY_DETAIL_SCALE,
+                );
+                wide_sum += p * w2;
+                wide_w += w2;
+            }
+            if (masking > 0.0) {
+                let wm = exp(-f32(sx * sx + sy * sy) / (2.0 * mask_sigma * mask_sigma));
+                m_sum += (p - centre) * wm;
+                m_sq += (p - centre) * (p - centre) * wm;
+                m_w += wm;
+            }
+        }
+    }
+    let mean = blur_sum / blur_w;
+    let dev_mean = dev_sum / blur_w;
+    let kernel_var = max(dev_sq / blur_w - dev_mean * dev_mean, 0.0);
+    var d = sharpen_detail(l, mean, is_raw);
+    if (tilt != 0.0) {
+        let band = (mean - wide_sum / wide_w) * select(1.0, nr_fine_keep, nr_active);
+        d -= tilt * band;
+    }
+    // Response 4: Radius 1's kernel high-pass share over this one's (1 at
+    // and above Radius 1).
+    var kernel_ratio = 1.0;
+    if (radius < 1.0) {
+        let sigma_1 = select(sharpen_sigma(SHARPEN_RADIUS, detail_scale, 2), max(SHARPEN_RADIUS * detail_scale, 0.25), LEGACY_DETAIL_SCALE);
+        let fir_1 = sharpen_fir(SHARPEN_RADIUS, 2, detail_scale);
+        var w_1 = 0.0;
+        for (var ky = -2; ky <= 2; ky = ky + 1) {
+            for (var kx = -2; kx <= 2; kx = kx + 1) {
+                w_1 += exp(-f32(kx * kx + ky * ky) / (2.0 * sigma_1 * sigma_1));
+            }
+        }
+        if (!LEGACY_DETAIL_SCALE && fir_1.x > 0.5) {
+            w_1 = sharpen_fir_sum(fir_1);
+        }
+        kernel_ratio = max((1.0 - 1.0 / w_1) / max(1.0 - 1.0 / blur_w, 1e-3), 1.0);
+    }
+    let t_gate = max(threshold * SHARPEN_THRESHOLD_SCALE, 1e-4) / kernel_ratio;
+    var gate = smoothstep(t_gate * 0.2, t_gate, abs(d));
+    // Response 8: spread at the photo's noise level is noise, not detail.
+    // The spread over the sharpening kernel less the noise's own share, as
+    // it shows after the photo's tone curve (`sharpen_v7_tone_weight`, so
+    // bright flat areas, whose noise the curve's shoulder compresses, are
+    // not read as detail), over the noise's spread: q³ / (1 + q³), half at
+    // SHARPEN_V8_GATE_HALF. Reduced renders keep the full-resolution level
+    // (`luma_nr_sigma`): scaled by `detail_scale` as white noise, the gate
+    // read correlated demosaiced noise as detail and reduced views showed up
+    // to 1.6× (Radius 2.5) and 2.8× (Radius 2.5, Detail 100) the sharpening
+    // of the export scaled down at ISO 6400–12800 (notes:
+    // benchmark-results/tpx-thumb-parity-2026-11-12, TPX2).
+    let noise = select(adjustments.global.noise_level, adjustments.global.noise_level * min(detail_scale, 1.0), LEGACY_DETAIL_SCALE);
+    // What the mask view shows: the noise gate times Masking's.
+    var view_gate = 1.0;
+    if (noise > 0.0) {
+        // The spread over the sharpening kernel (as `spread` below) against
+        // the spread white noise of the photo's level has over it.
+        let kernel_noise = noise * sqrt(max(1.0 - blur_w2 / (blur_w * blur_w), 1e-3));
+        let above = sqrt(max(kernel_var - SHARPEN_V8_NOISE_FLOOR * kernel_noise * kernel_noise, 0.0));
+        let qn = above * sharpen_v7_tone_weight(mean) / (SHARPEN_V8_GATE_HALF * kernel_noise);
+        let qn3 = qn * qn * qn;
+        gate *= qn3 / (1.0 + qn3);
+        view_gate = qn3 / (1.0 + qn3);
+    }
+    let spread = sqrt(kernel_var);
+    if (masking > 0.0) {
+        // Outside the dense core, from σ 2 px on: every other point of the
+        // even grid (alternating by row), each weighted for the 8 pixels it
+        // stands for. The dense core keeps patterns at the grid's own
+        // period (2 or 4 px) from vanishing in the samples.
+        let step = select(1, 2, mask_sigma >= 2.0);
+        let mask_reach = min(i32(ceil(2.0 * mask_sigma / f32(step))) * step, 6);
+        let stride = select(1, 2 * step, step > 1);
+        let area = f32(stride * step);
+        for (var my = -mask_reach; my <= mask_reach; my = my + step) {
+            let shift = select(0, step, step > 1 && ((my / step) & 1) != 0);
+            for (var mx = -mask_reach + shift; mx <= mask_reach; mx = mx + stride) {
+                if (max(abs(mx), abs(my)) <= reach) {
+                    continue;
+                }
+                let w = area * exp(-f32(mx * mx + my * my) / (2.0 * mask_sigma * mask_sigma));
+                let c = clamp(coords_i + vec2<i32>(mx, my), vec2<i32>(0), dims_s);
+                let p = sharpen_perc(load_input(c).rgb, is_raw) - centre;
+                m_sum += p * w;
+                m_sq += p * p * w;
+                m_w += w;
+            }
+        }
+        // Summed around `centre`.
+        let m_dev = m_sum / m_w;
+        let m_mean = centre + m_dev;
+        let mask_spread = sqrt(max(m_sq / m_w - m_dev * m_dev, 0.0));
+        let t_mask = masking * pow(masking / 50.0, SHARPEN_V7_MASK_EXPONENT) * SHARPEN_MASK_SCALE * SHARPEN_V4_MASK_SCALE;
+        // The photo's own noise leaves its spread out (`noise_level`, the
+        // full-resolution noise in this square-root encoding; fewer pixels
+        // per preview pixel average it down), and the rest is read as it
+        // shows after the photo's tone curve.
+        let texture = sqrt(max(mask_spread * mask_spread - SHARPEN_V7_NOISE_FLOOR * noise * noise, 0.0));
+        let shown = texture * sharpen_v7_tone_weight(m_mean);
+        // The floor keeps q³ finite for Masking near 0 (below about 0.1).
+        let q = shown / max(SHARPEN_V7_MASK_HALF * t_mask, 1e-6);
+        let q3 = q * q * q;
+        gate *= q3 / (1.0 + q3);
+        view_gate *= q3 / (1.0 + q3);
+    }
+    if (SHARPEN_VIEW && adjustments.global.show_clipping == SHARPEN_VIEW_MASK) {
+        return sharpen_view_mark(view_gate);
+    }
+    if (detail > 0.0) {
+        let excess = max(spread / SHARPEN_EDGE_SPREAD - 1.0, 0.0);
+        gate /= 1.0 + SHARPEN_EDGE_DAMP * detail / 3.0 * pow(r, SHARPEN_V2_EDGE_AMOUNT) * excess;
+    }
+    let progression = select(
+        SHARPEN_V2_GAIN_PROGRESSION + SHARPEN_V2_GAIN_PROGRESSION_LOW * detail,
+        SHARPEN_V2_GAIN_PROGRESSION,
+        detail > 0.0,
+    );
+    let detail_gain = select(
+        exp2(SHARPEN_DETAIL_GAIN_LOW * detail),
+        pow(1.0 + detail, SHARPEN_DETAIL_GAIN_HIGH * (1.0 - SHARPEN_V2_DETAIL_CONCAVE * (1.0 - detail_up))),
+        detail > 0.0,
+    );
+    let scale = detail_gain * radius_gain * pow(1.0 + max(detail, 0.0), SHARPEN_DETAIL_FINE);
+    var gain = SHARPEN_V2_GAIN_40 * pow(r, progression) * scale;
+    // Below Radius 1 the gain rises to keep the fine band; the halo
+    // ceiling does not.
+    let ceiling = SHARPEN_V2_HALO_40 * pow(r, SHARPEN_V2_HALO_AMOUNT) * scale / max(radius_gain, 1.0)
+        * exp2(select(0.0, SHARPEN_DETAIL_HALO_HIGH, detail > 0.0) * detail);
+    gain *= pow(kernel_ratio, SHARPEN_V4_GAIN_KERNEL);
+    let knee = 1.0 + (SHARPEN_DETAIL_KNEE - 1.0) * detail_up;
+    let x = gain * d;
+    let delta = x / pow(1.0 + pow(abs(x) / ceiling, knee), 1.0 / knee);
+    var weighted = delta * gate;
+    weighted *= smoothstep(SHARPEN_V3_SHADOW_LO, SHARPEN_V3_SHADOW_HI, l)
+        * (1.0 + SHARPEN_V3_HIGHLIGHT_LIFT * smoothstep(SHARPEN_V3_HIGHLIGHT_LO, SHARPEN_V3_HIGHLIGHT_HI, l));
+    if (weighted < 0.0) {
+        // How much flatter the photo's tone curve renders the brightest
+        // neighbour's overshoot than this pixel's undershoot.
+        let shown = sharpen_v7_tone_weight(brightest) / max(sharpen_v7_tone_weight(mean), 1e-6);
+        let hidden = 1.0 - smoothstep(SHARPEN_V9_HIDDEN_LO, SHARPEN_V9_HIDDEN_HI, shown);
+        weighted *= 1.0 - SHARPEN_V9_CLIPPED_UNDERSHOOT * hidden;
+    }
     let l_sharp = max(l + weighted, l * 0.4);
     let shadow_floor_lr = select(0.03, 0.10, is_raw == 1u);
     let protect = smoothstep(0.0, shadow_floor_lr, l) * (1.0 - smoothstep(0.92, 1.0, l));

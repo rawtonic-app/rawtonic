@@ -316,7 +316,8 @@ pub struct DecodeVariant {
     pub frame: u32,
     /// The black handling (black_bias.rs): `BlackLevels::Unbiased` from
     /// `renderVersion` 8, so lifted high-ISO shadows keep their level and
-    /// colour, `BlackLevels::UnbiasedBorder` from 11.
+    /// colour, `BlackLevels::UnbiasedBorder` from 11, `BlackLevels::UnbiasedWide`
+    /// from 26.
     pub black: BlackLevels,
     /// How clipped colours are rebuilt (highlight_reconstruction.rs):
     /// `HighlightRebuild::Ratios` from `renderVersion` 9, so large partly
@@ -377,6 +378,11 @@ pub const BLACK_RENDER_VERSION: u64 = 8;
 /// (`BlackLevels::UnbiasedBorder`; notes:
 /// benchmark-results/cb-channel-black-2026-11-01/).
 pub const BORDER_BLACK_RENDER_VERSION: u64 = 11;
+
+/// The render version from which RAW shadows keep their means over 13 × 13
+/// blocks instead of 3 × 3 (`BlackLevels::UnbiasedWide`; notes:
+/// benchmark-results/blkb1-2026-11-29/).
+pub const WIDE_BLACK_RENDER_VERSION: u64 = 26;
 
 /// The render version from which clipped colours inside larger partly
 /// clipped areas are rebuilt from colour ratios measured away from the clip
@@ -452,7 +458,9 @@ pub fn decode_variant_for_frame(adjustments: &Value, source: &str, frame: u32) -
             DeadTest::SameColour
         },
         frame,
-        black: if render.border_black() {
+        black: if render.wide_black() {
+            BlackLevels::UnbiasedWide
+        } else if render.border_black() {
             BlackLevels::UnbiasedBorder
         } else if render.unbiased_black() {
             BlackLevels::Unbiased
@@ -3169,7 +3177,15 @@ mod decode_variant_tests {
             black(json!({ "renderVersion": 11 })),
             BlackLevels::UnbiasedBorder
         );
-        assert_eq!(black(json!({})), BlackLevels::UnbiasedBorder);
+        assert_eq!(
+            black(json!({ "renderVersion": 25 })),
+            BlackLevels::UnbiasedBorder
+        );
+        assert_eq!(
+            black(json!({ "renderVersion": 26 })),
+            BlackLevels::UnbiasedWide
+        );
+        assert_eq!(black(json!({})), BlackLevels::UnbiasedWide);
         let highlights = |recipe| decode_variant(&recipe, "/p/A.NEF").highlights;
         assert_eq!(
             highlights(json!({ "exposure": 1 })),

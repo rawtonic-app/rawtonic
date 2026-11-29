@@ -2028,7 +2028,11 @@ where
         };
         // Opened as the work's own error type: a text command keeps the text
         // it always showed, a typed one gets the code of the cause.
+        #[cfg(feature = "performance-profiling")]
+        let opening = std::time::Instant::now();
         let lib: Result<Library, E> = Library::open(Path::new(&directory)).map_err(library_error);
+        #[cfg(feature = "performance-profiling")]
+        crate::performance::record_stage("library_open", opening, serde_json::json!({}));
         work(&lib?)
     })
 }

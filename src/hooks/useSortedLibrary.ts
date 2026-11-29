@@ -13,6 +13,7 @@ import {
 import { buildImageGroups, GroupBadgeInfo, GroupId } from '../utils/imageGrouping';
 import { flagName, imageFlag, type FlagCounts } from '../utils/culling';
 import { photographPath, selectionCount } from '../utils/librarySearch';
+import { noteFilterStep } from '../utils/filterClickTrace';
 import { sortByMatch } from '../utils/contentSearch';
 import { performanceDiagnosticsEnabled, reportPerformance } from './usePerformanceDiagnostics';
 import { arrangeStacks, listingFiltered, useStackStore, type StackEntry, type StackMark } from '../store/useStackStore';
@@ -467,6 +468,7 @@ export function useSortedLibrary() {
       { appSettings: { grouping, groupEditedFiles } }
     );
     if (performanceDiagnosticsEnabled) {
+      noteFilterStep('grid_query', { grid_query_ms: Math.round((performance.now() - started) * 10) / 10 });
       reportPerformance('library_query', {
         ms: performance.now() - started,
         assets: imageList.length,

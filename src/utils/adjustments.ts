@@ -870,7 +870,8 @@ export interface Adjustments extends Omit<RecipeKeys, HeldRecipeKey>, Required<P
    * the layers' grading renders with the photo's. */
   colorGradingVersion?: number;
   /** Sharpening response (crates/engine/src/image_processing.rs
-   * `SHARPEN_VERSION`): 8 = 7 with a noise gate on RAW photos at every Masking value (what stands no more
+   * `SHARPEN_VERSION`): 9 = 8 with half the dark halo beside highlights rendered at or near white
+   * (whose light half does not show; RAW photos with a measured noise level); 8 = 7 with a noise gate on RAW photos at every Masking value (what stands no more
    * than the photo's measured noise out of its neighbourhood is not sharpened; renders as 7 on non-RAW photos and
    * without a measured noise level); 7 = 6 with Masking reading the neighbourhood as it shows on RAW photos (the photo's noise
    * taken out, bright flat noise no longer kept as texture; renders as 6 without Masking and on non-RAW photos);
@@ -1772,8 +1773,14 @@ export const STRUCTURE_VERSION = 3;
 export const DEHAZE_VERSION = 3;
 
 /** The edge-fringe pass new RAW edits start with (notes: reference/edge-fringes.md):
- * 5 = version 4's pass computed on the GPU; 6 = 7 × 7 windows on moderately noisy photos too. */
-export const FRINGE_VERSION = 6;
+ * 5 = version 4's pass computed on the GPU; 6 = 7 × 7 windows on moderately noisy photos too;
+ * 7 = its luminance and colour-line stages keep each pixel's luminance. */
+export const FRINGE_VERSION = 7;
+
+/** The edge-fringe pass of a never-edited RAW's recipe that is not new (a batch
+ * edit or Auto of a never-opened photo, without the key; `edge_fringe::KEYLESS_EDIT_VERSION`):
+ * the newest before 7, so such edits keep their exports. */
+export const KEYLESS_EDIT_FRINGE_VERSION = 6;
 
 /** The Defringe detector new edits start with (notes: reference/defringe.md). */
 export const DEFRINGE_VERSION = 2;
@@ -1792,13 +1799,13 @@ export const HSL_VERSION = 3;
 export const COLOR_GRADING_VERSION = 4;
 
 /** The sharpening response new edits start with (notes: reference/detail.md). */
-export const SHARPEN_VERSION = 8;
+export const SHARPEN_VERSION = 9;
 
 /** The luminance noise reduction new edits start with (notes: reference/luma-noise-reference.md). */
 export const LUMA_NOISE_VERSION = 3;
 
 /** The render pipeline fixes new edits start with (`renderVersion`). */
-export const RENDER_VERSION = 25;
+export const RENDER_VERSION = 26;
 
 /** The frame new edits develop (`sourceFrameVersion`,
  * crates/rawdecode/src/source_frame.rs `VERSION`). */
@@ -1886,6 +1893,15 @@ export const BORDER_BLACK_RENDER_VERSION = 11;
  * backend decides (`image_loader::decode_variant`). */
 export const borderBlack = (adjustments: Pick<Partial<Adjustments>, 'renderVersion'>): boolean =>
   (adjustments.renderVersion ?? 1) >= BORDER_BLACK_RENDER_VERSION;
+
+/** The render version from which RAW shadows keep their means over 13 × 13
+ * blocks (crates/engine/src/image_loader.rs `WIDE_BLACK_RENDER_VERSION`). */
+export const WIDE_BLACK_RENDER_VERSION = 26;
+
+/** Whether a recipe's RAW is developed with those wide shadow means, as the
+ * backend decides (`image_loader::decode_variant`). */
+export const wideBlack = (adjustments: Pick<Partial<Adjustments>, 'renderVersion'>): boolean =>
+  (adjustments.renderVersion ?? 1) >= WIDE_BLACK_RENDER_VERSION;
 
 /** The render version from which clipped colours inside larger partly
  * clipped areas are rebuilt from colour ratios (crates/engine/src/image_loader.rs

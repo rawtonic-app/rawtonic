@@ -902,7 +902,7 @@ export function useTauriListeners({
       listen(GPU_DEVICE_RECOVERED, () => {
         if (!isEffectActive) return;
         notify.info(i18n.t('errors.gpuDeviceRecovered'), { toastId: GPU_DEVICE_RECOVERED, autoClose: 8000 });
-        useMultiViewStore.getState().recipesSaved();
+        useMultiViewStore.getState().displayChanged();
       }),
       // A new monitor transform (src-tauri browser_colour; Linux, Windows):
       // the thumbnails load again through it; the cells develop again (the
@@ -917,7 +917,7 @@ export function useTauriListeners({
           thumbnails: moved(state.thumbnails),
           mediumThumbnails: moved(state.mediumThumbnails)
         }));
-        useMultiViewStore.getState().recipesSaved();
+        useMultiViewStore.getState().displayChanged();
       }),
       // Repeated losses: no new device; the photo stays as last shown.
       listen<string>(GPU_DEVICE_LOST, (event) => {

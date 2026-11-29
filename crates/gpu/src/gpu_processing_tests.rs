@@ -3191,13 +3191,13 @@ fn pq_hlg_highlights_roll_off_into_white_from_render_version_20() {
 }
 
 #[test]
-#[ignore = "requires a native GPU; compares the cached and inline detail stage of responses 7 and 8"]
-fn cached_detail_of_sharpening_7_and_8_matches_inline_detail_and_follows_the_tone_curve() {
+#[ignore = "requires a native GPU; compares the cached and inline detail stage of responses 7 to 9"]
+fn cached_detail_of_sharpening_7_to_9_matches_inline_detail_and_follows_the_tone_curve() {
     let (width, height) = (1280u32, 853u32);
     let context = context();
-    // Response 7's Masking and response 8 without and with Masking, each in
-    // its detail pipeline (`sharpen_level`).
-    for (version, masking, level) in [(7, 50.0, 1), (8, 0.0, 2), (8, 50.0, 2)] {
+    // Response 7's Masking, response 8 without and with Masking and response
+    // 9 (8's pipeline), each in its detail pipeline (`sharpen_level`).
+    for (version, masking, level) in [(7, 50.0, 1), (8, 0.0, 2), (8, 50.0, 2), (9, 0.0, 2)] {
         let processor = GpuProcessor::new(context.clone(), width, height).unwrap();
         let started = Instant::now();
         while processor.detail_pipeline_for(level).is_none() {
@@ -25991,6 +25991,69 @@ fn edge_fringe_version_6_wide_windows_on_moderate_noise_match_the_cpu() {
         five_mean > 10.0 * mean,
         "version 6 differs from version 5 here ({five_mean:e})"
     );
+}
+
+/// `fringeVersion` 7 keeps the luminance stage's pixels at their own
+/// luminance: the GPU computes it as the CPU code does, within float
+/// rounding, on a low-noise (colour lines) and a noisy scene, and it
+/// differs from version 6 there.
+#[test]
+#[ignore = "requires a native GPU"]
+fn edge_fringe_version_7_keeps_luminance_as_the_cpu_does() {
+    use rawtonic_engine::edge_fringe::{Plan, apply, apply_on_gpu_in_tiles, noise_of, plan_of};
+    let context = context();
+    rawtonic_engine::edge_fringe::gpu::register(context.device.clone(), context.queue.clone());
+    let (w, h) = (2048usize, 512usize);
+    for sigma in [0.002f32, 0.05] {
+        let scene = edge_fringe_scene(w as u32, h as u32, sigma).into_raw();
+        let noise = noise_of(&scene, w, h, 3);
+        let plan = plan_of(7, noise, 1.0);
+        assert!(plan.gpu && plan.keep_luminance, "{plan:?}");
+        assert_eq!(
+            plan_of(6, noise, 1.0),
+            Plan {
+                keep_luminance: false,
+                ..plan
+            }
+        );
+        let mut gpu = scene.clone();
+        apply_on_gpu_in_tiles(&mut gpu, w, h, 3, plan, 1024).expect("the GPU pass");
+        let mut cpu = scene.clone();
+        apply(&mut cpu, w, h, 3, Plan { gpu: false, ..plan }).expect("the CPU pass");
+        let mut six = scene.clone();
+        apply_on_gpu_in_tiles(&mut six, w, h, 3, plan_of(6, noise, 1.0), 1024).expect("version 6");
+        let mut six_cpu = scene.clone();
+        let six_plan = Plan {
+            gpu: false,
+            ..plan_of(6, noise, 1.0)
+        };
+        apply(&mut six_cpu, w, h, 3, six_plan).expect("version 6 on the CPU");
+        let changed = scene.iter().zip(&cpu).filter(|(a, b)| a != b).count();
+        let (mean, p999, max, apart) = float_differences(&cpu, &gpu);
+        let (m6, q6, x6, a6) = float_differences(&six_cpu, &six);
+        eprintln!(
+            "sigma {sigma} noise {noise}: changed {changed} of {}, |GPU - CPU| mean {mean:.2e} \
+             p99.9 {p999:.2e} max {max:.2e}, > 1 code {:.4} % (version 6: {m6:.2e} {q6:.2e} \
+             {x6:.2e} {:.4} %)",
+            scene.len(),
+            100.0 * apart,
+            100.0 * a6
+        );
+        assert!(changed > scene.len() / 50, "the scene exercises the pass");
+        assert!(max < 0.02, "largest difference {max:e}");
+        assert!(mean < 2e-6, "mean difference {mean:e}");
+        assert!(p999 < 2e-4, "p99.9 difference {p999:e}");
+        assert!(
+            apart < 0.002,
+            "{:.3} % of values more than one code apart",
+            100.0 * apart
+        );
+        let (six_mean, ..) = float_differences(&six, &gpu);
+        assert!(
+            six_mean > 10.0 * mean,
+            "version 7 differs from version 6 here ({six_mean:e})"
+        );
+    }
 }
 
 /// The edge-fringe pass written straight into a render's input texture

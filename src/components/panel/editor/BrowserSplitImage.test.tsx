@@ -7,8 +7,10 @@ import { INITIAL_ADJUSTMENTS } from '../../../utils/adjustments';
 const preview = vi.hoisted(() => vi.fn((..._args: unknown[]) => ({ frame: { url: 'blob:before' } })));
 vi.mock('../../../hooks/useBrowserViewPreview', () => ({ useBrowserViewPreview: preview }));
 afterEach(cleanup);
-/** The Before's own request (the backdrop's has no region argument). */
-const beforeCall = () => preview.mock.calls.filter((args) => args.length === 6).at(-1);
+/** The Before's own request and the backdrop's: each render asks for the
+ * Before first, then for the whole Before beneath it. */
+const beforeCall = () => preview.mock.calls.filter((_, i) => i % 2 === 0).at(-1);
+const backdropCalls = () => preview.mock.calls.filter((_, i) => i % 2 === 1);
 it.each(['left-right', 'top-bottom'] as const)(
   'clips a developed before frame along the %s viewer axis while panned and zoomed',
   (splitOrientation) => {
@@ -154,7 +156,9 @@ it("shows the after's region at full zoom: the before is asked for and placed as
   expect(call[5]).toEqual([0.25, 0.5, 0.5, 0.25]);
   // Under it the whole Before at the fit's size (lossless): a pan uncovers
   // the Before, not the After.
-  const backdropCall = preview.mock.calls.filter((args) => args.length === 5 && args[0] === '/a.dng').at(-1)!;
+  const backdropCall = backdropCalls()
+    .filter((args) => args[0] === '/a.dng')
+    .at(-1)!;
   expect(backdropCall[2]).toBe(640);
   expect(backdropCall[4]).toBe(true);
   const backdrop = container.querySelector('[data-testid="browser-before-backdrop"]')!;
@@ -178,8 +182,9 @@ it('keeps the whole Before under a region Before still shown after zooming back 
   });
   preview.mockClear();
   // The Before's hook still holds the 100 % region while the fit Before renders.
+  let calls = 0;
   preview.mockImplementation((...args: unknown[]) =>
-    args.length === 6
+    calls++ % 2 === 0
       ? { frame: { url: 'blob:region-before', region: [0.25, 0.5, 0.5, 0.25] } }
       : ({ frame: args[0] ? { url: 'blob:whole-before', region: null } : null } as never)
   );
@@ -202,7 +207,7 @@ it('keeps the whole Before under a region Before still shown after zooming back 
       />
     </svg>
   );
-  const backdropCall = preview.mock.calls.filter((args) => args.length === 5).at(-1)!;
+  const backdropCall = backdropCalls().at(-1)!;
   expect(backdropCall[0]).toBe('/a.dng');
   expect(container.querySelector('[data-testid="browser-before-backdrop"]')?.getAttribute('href')).toBe(
     'blob:whole-before'

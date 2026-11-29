@@ -6446,7 +6446,12 @@ fn defringe_settings(
 
 /// The recipe key naming the sharpening response a recipe was made with.
 pub const SHARPEN_VERSION_KEY: &str = "sharpenVersion";
-/// The newest response: 8 (2026-11-07) is 7 with a noise gate on RAW
+/// The newest response: 9 (2026-11-29) is 8 with the dark half of the halo
+/// cut by up to half beside highlights the photo's tone curve renders at or
+/// near white, whose light half does not show (Amount 100 beside clipped
+/// white: 4.3 → 1.9 L*; notes: benchmark-results/arts1-2026-11-29); it
+/// renders as 8 where 8 renders as 7.
+/// 8 (2026-11-07) is 7 with a noise gate on RAW
 /// photos at every Masking value: what stands no more than the photo's
 /// measured noise level out of the sharpening kernel's neighbourhood is not
 /// sharpened, so even areas keep less sharpened noise without Masking (notes:
@@ -6491,7 +6496,7 @@ pub const SHARPEN_VERSION_KEY: &str = "sharpenVersion";
 /// at Amount 40 with Radius, Detail and Masking at their defaults it renders
 /// as 1. Photo-wide: layers' sharpening amounts follow it. Recipes without
 /// the key keep version 1.
-pub const SHARPEN_VERSION: u64 = 8;
+pub const SHARPEN_VERSION: u64 = 9;
 
 /// The recipe's sharpening response, 1 when missing, never newer than this
 /// renderer knows.
@@ -6610,8 +6615,17 @@ pub const RENDER_VERSION_KEY: &str = "renderVersion";
 /// colours bend towards yellow on their way to white
 /// (`path_to_white::PATH_TO_WHITE_RENDER_VERSION`); other photos develop
 /// as 24.
+/// 26 (2026-11-29) restores RAW shadows' means over 13 × 13 blocks instead
+/// of 3 × 3 (`image_loader::WIDE_BLACK_RENDER_VERSION`): lifted high-ISO
+/// blacks show smaller coloured patches and less blue-magenta cast (on two
+/// Sony α7C frames at ISO 204 800 the 8-24 px chroma fell to about a
+/// quarter; some cast and patching remain). New edits of any RAW can change
+/// in deep shadows whose signal is below 8 times their noise over the 13 ×
+/// 13 window (ISO 50-100 frames: up to 1478 of 65535 codes in single
+/// pixels, 64 px means within 0.07 ΔE76); saved recipes of 25 and earlier
+/// keep their decode.
 /// Recipes without the key keep version 1.
-pub const RENDER_VERSION: u64 = 25;
+pub const RENDER_VERSION: u64 = 26;
 
 /// The render version from which the geometry warp places each pixel
 /// directly and computes the lens model, the manual distortion and the
