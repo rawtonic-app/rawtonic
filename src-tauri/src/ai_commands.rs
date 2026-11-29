@@ -2291,7 +2291,7 @@ fn object_encoding_need(
 /// The warped image counts as for Subject (`WARP_BYTES_PER_PIXEL`): with
 /// Subject and Sky absent or not run yet the encoding builds it, and it was
 /// not counted (MEMOE1: 24 MP CR3, ONNX Runtime CPU encoder on a Mac mini
-/// M4 Pro, +1.26–1.69 GB cold beside nothing else, against 1.0 GB
+/// M4 Pro, +1.26–1.87 GB cold beside nothing else, against 1.0 GB
 /// estimated).
 fn object_encoding_peak(model_loaded: bool, pixels: u64, warp_shared: bool) -> u64 {
     let encoder = crate::ai_ahead::estimated_peak(
@@ -3990,11 +3990,11 @@ mod tests {
         use super::{object_encoding_peak, tools_encoding_request};
         use rawtonic_runtime::memory_budget::{Decision, Held, Situation, decide};
         // A 24 MP photo whose warped image the encoding builds, model not
-        // loaded: the peak measured beside nothing else was 1.69 GB.
+        // loaded: the peak measured beside nothing else was up to 1.87 GB.
         let need = object_encoding_peak(false, 24_000_000, false);
-        assert_eq!(need, 1550 * MB + 288 * MB);
-        assert_eq!(object_encoding_peak(false, 24_000_000, true), 1550 * MB);
-        assert_eq!(object_encoding_peak(true, 24_000_000, true), 1150 * MB);
+        assert_eq!(need, 1800 * MB + 288 * MB);
+        assert_eq!(object_encoding_peak(false, 24_000_000, true), 1800 * MB);
+        assert_eq!(object_encoding_peak(true, 24_000_000, true), 1400 * MB);
         let total = 16_000 * MB;
         let reading = |available| Reading {
             total,
@@ -4052,7 +4052,7 @@ mod tests {
             decide(&request, &reclaimable),
             Decision::Wait(Wait::Memory { .. })
         ));
-        reclaimable.reclaimable = 1_500 * MB;
+        reclaimable.reclaimable = 1_700 * MB;
         assert!(matches!(
             decide(&request, &reclaimable),
             Decision::Grant {

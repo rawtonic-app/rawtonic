@@ -81,11 +81,12 @@ const MB: u64 = 1_000_000;
 ///   GB cold after Subject and Sky had run (notes:
 ///   benchmark-results/aimf2-2026-11-29). Run first on a 24 MP CR3 with the
 ///   ONNX Runtime CPU encoder (Mac mini M4 Pro; notes:
-///   benchmark-results/memoe1-2026-11-29), it reached +1.26–1.69 GB cold
-///   alone and +1.15–1.35 GB loaded beside the next photo's frames, with
-///   the photo's warped image (0.29 GB) built in it, which the callers add
-///   unless it is shared (`ai_commands::object_encoding_peak`) → 1550 MB
-///   cold, 1150 MB loaded: 1.69 GB measured against 1.84 GB with the warp.
+///   benchmark-results/memoe1-2026-11-29), it reached +1.26–1.87 GB cold
+///   (10 runs with nothing unreserved beside it) and +1.15–1.35 GB loaded
+///   beside the next photo's frames, with the photo's warped image
+///   (0.29 GB) built in it, which the callers add unless it is shared
+///   (`ai_commands::object_encoding_peak`) → 1800 MB cold, 1400 MB loaded:
+///   1.87 GB measured against 2.09 GB with the warp.
 /// - The low-peak Subject model's fetch: streamed to disk piece by piece
 ///   (`ai_processing::VerifiedDownload`, G74/FET1): +3.3 MB peak resident
 ///   for the 470 MB file and for a 1.13 GB one over local HTTP (notes:
@@ -96,7 +97,7 @@ pub fn estimated_peak(job: AheadJob, on_cpu: bool, loaded: bool) -> u64 {
         (AheadJob::Subject, true) => (1000, 3700),
         (AheadJob::Subject, false) => (500, 4200),
         (AheadJob::Sky, _) => (400, 800),
-        (AheadJob::ObjectEncoding, _) => (400, 1150),
+        (AheadJob::ObjectEncoding, _) => (400, 1400),
         (AheadJob::ModelFetch, _) => (0, 64),
     };
     if loaded { run * MB } else { (model + run) * MB }
