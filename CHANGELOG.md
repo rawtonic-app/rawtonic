@@ -15,6 +15,7 @@
 
 ### Fixed
 
+- Very warm Kelvin white balances with a magenta Tint (around 2000–2500 K and Tint above +20) no longer turn a photo green, black or blown out, or silently fall back to another balance: Temp and Tint now change the photo smoothly up to the ends of the sliders, as Camera Raw does. New edits only; saved edits keep how they look.
 - In Develop, Shift+Left/Right keeps extending the filmstrip selection when Survey opens, with the same primary photo. Narrow toolbars keep zoom within reach in the same row's More view options menu. The Tether toolbar tooltip shows the configured shortcut for firing the camera.
 - On Windows, Library thumbnails with a monitor profile chosen in Preferences now account for WebView2's colour conversion on more displays, including displays whose system profiles have a white point slightly farther from D50.
 - The import check shows when a Capture One layer's Shadow was applied at Rawtonic's slider limit. Imported styles also show the limit separately from settings that were left out.

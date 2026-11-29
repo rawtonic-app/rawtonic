@@ -11,7 +11,7 @@
 //! of the pipeline renders the full DNG transform.
 
 use crate::color_calibration::{
-    CalibrationBlend, Matrix3, blend, calibration_blend, invert, matrix3,
+    CalibrationBlend, Matrix3, WhiteLimits, blend, calibration_blend, invert, matrix3,
 };
 use rawler::decoders::{Decoder, WellKnownIFD};
 use rawler::formats::tiff::IFD;
@@ -232,19 +232,81 @@ fn dng_color_matrix(
     ))
 }
 
+/// Bradford's cone response matrix (XYZ → sharpened LMS).
+const BRADFORD: Matrix3 = [
+    [0.8951, 0.2664, -0.1614],
+    [-0.7502, 1.7135, 0.0367],
+    [0.0389, -0.0685, 1.0296],
+];
+
 /// Bradford adaptation from white `from` to white `to` (XYZ).
 pub fn bradford(from: [f64; 3], to: [f64; 3]) -> Option<Matrix3> {
-    const B: Matrix3 = [
-        [0.8951, 0.2664, -0.1614],
-        [-0.7502, 1.7135, 0.0367],
-        [0.0389, -0.0685, 1.0296],
-    ];
-    let (f, t) = (apply(&B, from), apply(&B, to));
+    let (f, t) = (apply(&BRADFORD, from), apply(&BRADFORD, to));
     if f.iter().chain(&t).any(|v| !v.is_finite() || v.abs() < 1e-9) {
         return None;
     }
     let scale = diagonal(std::array::from_fn(|i| t[i] / f[i]));
-    Some(multiply(&multiply(&invert(&B)?, &scale), &B))
+    Some(multiply(&multiply(&invert(&BRADFORD)?, &scale), &BRADFORD))
+}
+
+/// A cone gain of the white adaptation, limited: unchanged within
+/// 0.1–10 (the DNG SDK's `MapWhiteMatrix` range), beyond it easing
+/// smoothly (same value and slope at the edge) towards 0.05 and 20.
+/// Negative or missing gains (a cone response at or below zero) end at
+/// those bounds instead of exploding.
+fn limited_gain(from: f64, to: f64) -> f64 {
+    const LOW: f64 = 0.1;
+    const HIGH: f64 = 10.0;
+    if from <= 0.0 {
+        return 2.0 * HIGH;
+    }
+    let gain = to / from;
+    if gain < LOW {
+        LOW / 2.0 + LOW / 2.0 * ((gain - LOW) / (LOW / 2.0)).exp()
+    } else if gain > HIGH {
+        2.0 * HIGH - HIGH * (-(gain - HIGH) / HIGH).exp()
+    } else {
+        gain
+    }
+}
+
+/// `bradford` with each cone gain limited (`limited_gain`,
+/// `WhiteLimits::DngSdk`). Bradford's sharpened short-wave response is
+/// negative for very yellow-green whites (2000 K with Tint above about
+/// +27): unlimited, its gain crossed zero there and the adaptation
+/// exploded and flipped sign. Whites whose gains lie within 0.1–10 adapt
+/// exactly as `bradford`.
+pub fn bradford_limited(from: [f64; 3], to: [f64; 3]) -> Option<Matrix3> {
+    let (f, t) = (apply(&BRADFORD, from), apply(&BRADFORD, to));
+    if f.iter().chain(&t).any(|v| !v.is_finite()) {
+        return None;
+    }
+    let scale = diagonal(std::array::from_fn(|i| limited_gain(f[i], t[i])));
+    Some(multiply(&multiply(&invert(&BRADFORD)?, &scale), &BRADFORD))
+}
+
+/// The white `bradford_limited` adapts D50 to when asked for `white`
+/// (XYZ, Y = 1): `white` itself while its cone gains lie within 0.1–10,
+/// else the white the limited gains reach. The camera neutral of this
+/// white is the value the limited adaptation renders as white.
+pub fn reached_white(white: [f64; 3]) -> Option<[f64; 3]> {
+    let (f, t) = (apply(&BRADFORD, D50), apply(&BRADFORD, white));
+    if !t.iter().all(|v| v.is_finite()) {
+        return None;
+    }
+    if (0..3).all(|i| (0.1..=10.0).contains(&(t[i] / f[i]))) {
+        return Some(white);
+    }
+    let reached = apply(&bradford_limited(D50, white)?, D50);
+    (reached[1] > 0.0).then(|| reached.map(|v| v / reached[1]))
+}
+
+/// `bradford` or `bradford_limited` as `limits` asks.
+pub fn bradford_with(from: [f64; 3], to: [f64; 3], limits: WhiteLimits) -> Option<Matrix3> {
+    match limits {
+        WhiteLimits::Unlimited => bradford(from, to),
+        WhiteLimits::DngSdk => bradford_limited(from, to),
+    }
 }
 
 /// White adaptation like the DNG SDK's colour-matrix path, blended in away
@@ -262,6 +324,7 @@ pub fn bradford(from: [f64; 3], to: [f64; 3]) -> Option<Matrix3> {
 pub fn adapted_color_matrix(
     color_matrix: &HashMap<Illuminant, FlatColorMatrix>,
     wb_coeffs: [f32; 4],
+    limits: WhiteLimits,
 ) -> Option<HashMap<Illuminant, FlatColorMatrix>> {
     if color_matrix.len() != 1 {
         return None;
@@ -274,7 +337,14 @@ pub fn adapted_color_matrix(
     let neutral = [wb[1] / wb[0], 1.0, wb[1] / wb[2]];
     let white = apply(&invert(&cm)?, neutral);
     let sum = white[0] + white[1] + white[2];
-    if !(sum.is_finite() && sum > 0.0) || white.iter().any(|v| *v <= 0.0) {
+    // The SDK adapts any white with a luminance; at the slider's warm,
+    // magenta end the white leaves the spectral locus (negative Z), which
+    // `bradford_limited` takes.
+    let usable = match limits {
+        WhiteLimits::Unlimited => white.iter().all(|v| *v > 0.0),
+        WhiteLimits::DngSdk => white[1] > 0.0,
+    };
+    if !(sum.is_finite() && sum > 0.0) || !usable {
         return None;
     }
     let mired = 1e6 / mccamy_temperature(white[0] / sum, white[1] / sum);
@@ -297,7 +367,7 @@ pub fn adapted_color_matrix(
     let normalised = invert(&rgb_to_camera)?;
     // The SDK's: scene white adapted to D50, D50 XYZ to sRGB.
     let white = white.map(|v| v / white[1]);
-    let pcs_to_camera = multiply(&cm, &bradford(D50, white)?);
+    let pcs_to_camera = multiply(&cm, &bradford_with(D50, white, limits)?);
     let camera_to_rgb = multiply(&from_f32(&XYZ_TO_SRGB_D50), &invert(&pcs_to_camera)?);
     let sdk = multiply(&camera_to_rgb, &diagonal(neutral));
     let sdk_white = apply(&sdk, [1.0; 3]);
@@ -433,14 +503,22 @@ mod tests {
         let single = HashMap::from([(Illuminant::D65, SONY_D65.to_vec())]);
         // D55 and D65 whites: weight 0, no new matrix.
         for white in [[0.95682, 1.0, 0.92149], [0.95047, 1.0, 1.08883]] {
-            assert!(adapted_color_matrix(&single, wb_for_white(white)).is_none());
+            assert!(
+                adapted_color_matrix(&single, wb_for_white(white), WhiteLimits::Unlimited)
+                    .is_none()
+            );
         }
     }
 
     #[test]
     fn tungsten_light_is_adapted_and_white_stays_white() {
         let single = HashMap::from([(Illuminant::D65, SONY_D65.to_vec())]);
-        let adapted = adapted_color_matrix(&single, wb_for_white([1.09850, 1.0, 0.35585])).unwrap();
+        let adapted = adapted_color_matrix(
+            &single,
+            wb_for_white([1.09850, 1.0, 0.35585]),
+            WhiteLimits::Unlimited,
+        )
+        .unwrap();
         let m = matrix3(&adapted[&Illuminant::D65]).unwrap();
         // The pipeline: inverse of the normalised rows of xyz2cam × sRGB→XYZ.
         let mut rgb_to_camera = multiply(&m, &from_f32(&SRGB_TO_XYZ_D65));

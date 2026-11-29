@@ -235,6 +235,7 @@ mod tests {
                     v[1].parse().unwrap(),
                     v[2].parse().unwrap(),
                     1.0,
+                    rawtonic_rawdecode::color_calibration::WhiteLimits::DngSdk,
                 )
             });
             println!(
