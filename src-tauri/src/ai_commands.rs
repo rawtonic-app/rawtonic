@@ -942,6 +942,11 @@ fn sam_encoding_cached(
         .is_some_and(|e| e.path_hash == path_hash)
 }
 
+/// SAM's encoding of the open photo for object clicks, computed before the
+/// click. `background`: asked for by opening a photo or the masking tools
+/// (`asked`), not by an object selection shown; what it came to
+/// (`AheadMask`): a dropped one is asked for again when the masking tools
+/// open.
 #[tauri::command]
 pub async fn precompute_ai_subject_mask(
     js_adjustments: serde_json::Value,
@@ -951,13 +956,14 @@ pub async fn precompute_ai_subject_mask(
     asked: Option<bool>,
     state: tauri::State<'_, AppState>,
     app_handle: tauri::AppHandle,
-) -> Result<(), CommandError> {
+) -> Result<AheadMask, CommandError> {
     // Before any wait: opening the masking tools meanwhile starts it.
     let asked_at = crate::ai_ahead::asked_count();
     let ai_state = app_handle.state::<AiState>();
     let _running = ai_state.lifecycle.run();
     let generation = ai_state.lifecycle.generation();
-    // `task_id` cancels it (a photo switch, the Library, memory pressure).
+    // `task_id` cancels it (a photo switch, the Library, memory pressure,
+    // an export's turn).
     let _guard = task_id
         .as_ref()
         .map(|id| AiTaskGuard::new(&ai_state.tasks, id.clone()));
@@ -973,28 +979,35 @@ pub async fn precompute_ai_subject_mask(
     // download), and while the system is not short of memory (as
     // `precompute`).
     if background == Some(true) {
-        // Memory: the warning level stops it even when the masking tools
-        // asked for it, unlike Subject and Sky: the encoding's request of
-        // the photographer (`admit_object_encoding`) does not wait for room.
+        // Memory: as Subject and Sky, the warning level stops only what
+        // nobody asked for; asked for by opening the masking tools, it
+        // starts only when the room covers its estimate
+        // (`admit_tools_encoding`, MEMOE1).
         let asked_now = asked_by_now(asked == Some(true), asked_at, task_id.as_deref());
-        if let Some(reason) = not_ahead_for_memory(false, crate::memory_pressure::level_now())
+        if let Some(reason) = not_ahead_for_memory(asked_now, crate::memory_pressure::level_now())
             .or_else(|| not_ahead_for_energy(asked_now, crate::ai_processing::low_power_mode()))
         {
             log::info!("AI object mask: not encoded ahead, {reason}");
-            return Ok(());
+            return Ok(AheadMask::Dropped);
         }
         if cancelled() {
             log::info!("AI object mask: not encoded ahead, the task was cancelled");
-            return Ok(());
+            return Ok(AheadMask::Unavailable);
+        }
+        // Before any reservation: without its model installed nothing is
+        // loaded, so nothing waits for memory or holds an export back.
+        let loaded = lock_recover(&ai_state.models)
+            .as_ref()
+            .is_some_and(|ai| ai.sam_models.is_some());
+        if !loaded && !crate::ai_processing::sam_model_installed(&app_handle) {
+            log::info!("AI object mask: not encoded ahead, its model is not installed");
+            return Ok(AheadMask::Unavailable);
         }
         // As Subject and Sky made ahead (`ai_ahead`): after the decodes,
         // with memory for the encoder and its run, unless the photographer
-        // opened the masking tools (`asked`).
-        if asked != Some(true) && !sam_encoding_cached(&state, &ai_state, &js_adjustments) {
+        // opened the masking tools.
+        if !asked_now && !sam_encoding_cached(&state, &ai_state, &js_adjustments) {
             let job = crate::ai_ahead::AheadJob::ObjectEncoding;
-            let loaded = lock_recover(&ai_state.models)
-                .as_ref()
-                .is_some_and(|ai| ai.sam_models.is_some());
             let need = crate::ai_ahead::estimated_peak(
                 job,
                 rawtonic_onnx::models_run_on_cpu_only(),
@@ -1014,21 +1027,28 @@ pub async fn precompute_ai_subject_mask(
                 Ok(run) => _ahead = Some(run),
                 Err(why) => {
                     log::info!("AI object mask: not encoded ahead, {why:?}");
-                    return Ok(());
+                    return Ok(ahead_not_started(why));
                 }
             }
         }
         // Asked for by the masking tools: a request of the photographer,
-        // reserved before the encoder's models load.
+        // reserved before the encoder's models load, that starts only when
+        // it fits.
         if _ahead.is_none() {
-            _asked = admit_object_encoding(
-                &state,
-                &ai_state,
-                &js_adjustments,
-                "AI object encoding for the masking tools",
-                &cancelled,
-            )
-            .await?;
+            match admit_tools_encoding(&state, &ai_state, &js_adjustments, &cancelled).await {
+                ToolsEncoding::Cached => {}
+                ToolsEncoding::Granted(reservation) => _asked = Some(reservation),
+                ToolsEncoding::NoRoom => {
+                    log::info!(
+                        "AI object mask: not encoded ahead, no room for its estimate; an object click encodes the photo"
+                    );
+                    return Ok(AheadMask::Dropped);
+                }
+                ToolsEncoding::Cancelled => {
+                    log::info!("AI object mask: not encoded ahead, the task was cancelled");
+                    return Ok(AheadMask::Unavailable);
+                }
+            }
         }
         load_turn = sam_load_turn(&ai_state, false).await;
         crate::ai_processing::preload_sam_models(&app_handle, &ai_state)
@@ -1038,16 +1058,16 @@ pub async fn precompute_ai_subject_mask(
             .as_ref()
             .is_some_and(|ai| ai.sam_models.is_some());
         if !loaded {
-            return Ok(());
+            return Ok(AheadMask::Unavailable);
         }
     }
     if load_turn.is_none() {
         load_turn = sam_load_turn(&ai_state, true).await;
     }
     let _load_turn = load_turn;
-    // Not made ahead (the masking tools without `background`): a request of
-    // the photographer in the memory budget before the encoder loads,
-    // unless one is held already or the encoding is cached.
+    // Not made ahead (an object selection shown, without `background`): a
+    // request of the photographer in the memory budget before the encoder
+    // loads, unless one is held already or the encoding is cached.
     if _ahead.is_none() && _asked.is_none() {
         _asked = admit_object_encoding(
             &state,
@@ -1074,11 +1094,11 @@ pub async fn precompute_ai_subject_mask(
         .map(|l| l.path);
     if let Some(reason) = ahead_photo_skip(current.as_deref(), &path) {
         log::info!("AI object mask: not encoded ahead, {reason}");
-        return Ok(());
+        return Ok(AheadMask::Unavailable);
     }
     if cancelled() {
         log::info!("AI object mask: not encoded ahead, the task was cancelled");
-        return Ok(());
+        return Ok(AheadMask::Unavailable);
     }
     let start = std::time::Instant::now();
     let cancel = _guard.as_ref().map(|g| &g.token);
@@ -1095,17 +1115,22 @@ pub async fn precompute_ai_subject_mask(
     )
     .await
     {
-        Ok(_) => log::info!(
-            "AI object mask: background embedding of {path} ready after {} ms",
-            start.elapsed().as_millis()
-        ),
-        Err(_) if cancelled() => log::info!(
-            "AI object mask: background encoding of {path} cancelled after {} ms",
-            start.elapsed().as_millis()
-        ),
-        Err(e) => return Err(e),
+        Ok(_) => {
+            log::info!(
+                "AI object mask: background embedding of {path} ready after {} ms",
+                start.elapsed().as_millis()
+            );
+            Ok(AheadMask::Ready)
+        }
+        Err(_) if cancelled() => {
+            log::info!(
+                "AI object mask: background encoding of {path} cancelled after {} ms",
+                start.elapsed().as_millis()
+            );
+            Ok(AheadMask::Unavailable)
+        }
+        Err(e) => Err(e),
     }
-    Ok(())
 }
 
 /// The automatic selections that are computed ahead and cached per photo
@@ -2251,6 +2276,119 @@ async fn admit_object_encoding(
     )
     .await
     .map(Some)
+}
+
+/// What the object encoding the masking tools ask for came to in the memory
+/// budget (`admit_tools_encoding`).
+enum ToolsEncoding {
+    /// The photo's encoding is kept: nothing to reserve.
+    Cached,
+    Granted(rawtonic_runtime::memory_budget::Reservation),
+    /// The room stayed below its estimate (`TOOLS_ENCODING_MEMORY_WAIT`).
+    NoRoom,
+    Cancelled,
+}
+
+/// The memory budget's label of the object encoding the masking tools ask
+/// for.
+const TOOLS_ENCODING_LABEL: &str = "AI object encoding for the masking tools";
+
+/// How long the object encoding the masking tools ask for waits at most
+/// once the broker says no plan fits the room (after the open photo's
+/// frames, speculative work stopped and caches let go). While it waits it
+/// is a request of the photographer (P1), which holds exports and the saved
+/// thumbnails' refresh back, and nobody waits on it: a click on an object
+/// encodes the photo itself. The wait only bridges a reservation that ends
+/// a moment later (Sky's answer settling, MEMOE1; AIMF2 r3: an indefinite
+/// wait held the thumbnail's refresh back while the photographer edited).
+const TOOLS_ENCODING_MEMORY_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// The memory budget's request for the object encoding the masking tools
+/// ask for, of estimated peak `need`: as Subject and Sky asked for by them
+/// (`asked_request`), one heavy run at a time that starts only when it fits
+/// (G74/BRK2), not beyond the room as a click (`admit_object_encoding`).
+fn tools_encoding_request(need: u64) -> rawtonic_runtime::memory_budget::Request {
+    use rawtonic_runtime::memory_budget::{Class, Request};
+    Request::new(Class::Asked, TOOLS_ENCODING_LABEL, need)
+        .exclusive()
+        .only_when_it_fits()
+}
+
+/// Since when a request has waited for memory, from the broker's reasons
+/// (`note`, told on each new reason): `expired` once that wait reaches
+/// `limit` without another reason between.
+#[derive(Debug)]
+struct MemoryWaitSince {
+    since: Option<std::time::Instant>,
+    limit: std::time::Duration,
+}
+
+impl MemoryWaitSince {
+    fn new(limit: std::time::Duration) -> Self {
+        Self { since: None, limit }
+    }
+
+    fn note(&mut self, wait: rawtonic_runtime::memory_budget::Wait, now: std::time::Instant) {
+        self.since = match wait {
+            rawtonic_runtime::memory_budget::Wait::Memory { .. } => Some(self.since.unwrap_or(now)),
+            _ => None,
+        };
+    }
+
+    fn expired(&self, now: std::time::Instant) -> bool {
+        self.since
+            .is_some_and(|since| now.saturating_duration_since(since) >= self.limit)
+    }
+}
+
+/// Reserves the object encoder's load and run for the masking tools
+/// (`tools_encoding_request`; MEM18's measured peak with its margin,
+/// `ai_ahead::estimated_peak`): at once when the room covers it, else
+/// after the broker stopped speculative work and let caches go, and not at
+/// all when the room still misses it after `TOOLS_ENCODING_MEMORY_WAIT`
+/// (MEMOE1: main's request started without room above the warning level).
+async fn admit_tools_encoding(
+    state: &AppState,
+    ai_state: &AiState,
+    js_adjustments: &serde_json::Value,
+    cancelled: &(impl Fn() -> bool + Sync),
+) -> ToolsEncoding {
+    use rawtonic_runtime::memory_budget::Class;
+    if sam_encoding_cached(state, ai_state, js_adjustments) {
+        return ToolsEncoding::Cached;
+    }
+    let loaded = lock_recover(&ai_state.models)
+        .as_ref()
+        .is_some_and(|ai| ai.sam_models.is_some());
+    let need = crate::ai_ahead::estimated_peak(
+        crate::ai_ahead::AheadJob::ObjectEncoding,
+        rawtonic_onnx::models_run_on_cpu_only(),
+        loaded,
+    );
+    let memory = std::sync::Mutex::new(MemoryWaitSince::new(TOOLS_ENCODING_MEMORY_WAIT));
+    const NO_ROOM: &str = "no room";
+    let admitted = crate::memory_broker::reserve_telling(
+        || tools_encoding_request(need),
+        || Class::Asked,
+        || {
+            if cancelled() {
+                Some("cancelled")
+            } else if lock_recover(&memory).expired(std::time::Instant::now()) {
+                Some(NO_ROOM)
+            } else {
+                None
+            }
+        },
+        None,
+        None,
+        &mut |wait| lock_recover(&memory).note(wait, std::time::Instant::now()),
+    )
+    .await;
+    match admitted {
+        Ok(granted) => ToolsEncoding::Granted(granted.reservation),
+        Err(crate::ai_ahead::NotStarted::GaveUp(NO_ROOM)) => ToolsEncoding::NoRoom,
+        Err(_) => ToolsEncoding::Cancelled,
+    }
 }
 
 /// Reserves an asked run's peak (`request` makes it each attempt): waits
@@ -3786,6 +3924,162 @@ mod tests {
     /// Opening the masking tools computes the photo's masks ahead at macOS's
     /// warning level, as a click would; only the critical level stops it.
     /// Work nobody asked for still waits at the warning level (AIMF2).
+    /// MEMOE1: the object encoding the masking tools ask for, on a 16 GB
+    /// machine (floor 1.6 GB) whose memory sits above the warning level
+    /// with ~1.2 GB available (Codex r2 of AIMF2): main's request started
+    /// beyond the room; this one waits for memory instead, and starts with
+    /// room as at once as main's.
+    #[test]
+    fn the_tools_encoding_starts_only_when_it_fits() {
+        use super::tools_encoding_request;
+        use rawtonic_runtime::memory_budget::{Decision, Held, Situation, decide};
+        let need = crate::ai_ahead::estimated_peak(
+            crate::ai_ahead::AheadJob::ObjectEncoding,
+            false,
+            false,
+        );
+        assert_eq!(need, 1100 * MB);
+        let total = 16_000 * MB;
+        let reading = |available| Reading {
+            total,
+            available,
+            app: Some(3_000 * MB),
+        };
+        let situation = |held, available| Situation {
+            held,
+            reading: reading(available),
+            visible_busy: false,
+            waited: Duration::ZERO,
+            asked_waiting: false,
+            reclaimable: 0,
+        };
+        let none: [Held; 0] = [];
+        let request = tools_encoding_request(need);
+        assert_eq!(request.class, Class::Asked);
+        assert!(request.exclusive && request.fits_only);
+        // Room for it: granted at once, as main's request.
+        let room = situation(&none, 1_600 * MB + need);
+        assert!(matches!(
+            decide(&request, &room),
+            Decision::Grant {
+                plan: Plan::Full,
+                reclaim: 0
+            }
+        ));
+        // ~1.2 GB available: waits for memory; main's request ran beyond the
+        // room.
+        let short = situation(&none, 1_200 * MB);
+        assert!(matches!(
+            decide(&request, &short),
+            Decision::Wait(Wait::Memory { .. })
+        ));
+        let main = Request::new(Class::Asked, "main", need).exclusive();
+        assert!(matches!(decide(&main, &short), Decision::Grant { .. }));
+        // Speculative work under way stops for it first, as for a click.
+        let ahead = [Held {
+            id: 7,
+            class: Class::Speculative,
+            estimate: 600 * MB,
+            app_at_start: Some(3_000 * MB),
+            exclusive: true,
+            cancellable: true,
+            cancelled_for: None,
+        }];
+        assert_eq!(
+            decide(&request, &situation(&ahead, 1_200 * MB)),
+            Decision::Cancel(vec![7])
+        );
+        // Caches the ledger can let go are taken when they make it fit.
+        let mut reclaimable = situation(&none, 2_000 * MB);
+        reclaimable.reclaimable = 1_000 * MB;
+        assert!(matches!(
+            decide(&request, &reclaimable),
+            Decision::Grant {
+                plan: Plan::Full,
+                reclaim
+            } if reclaim == 700 * MB
+        ));
+    }
+
+    /// MEMOE1: while the tools' encoding waits for memory it holds an
+    /// export back (P1 waiting); once it gives up (`MemoryWaitSince`) the
+    /// export starts. With room it is granted and held until dropped.
+    #[test]
+    fn the_tools_encoding_gives_up_without_room_and_lets_an_export_start() {
+        use super::{MemoryWaitSince, TOOLS_ENCODING_MEMORY_WAIT, tools_encoding_request};
+        let broker: &'static Broker = Box::leak(Box::new(Broker::new()));
+        let total = 16_000 * MB;
+        let short = || Reading {
+            total,
+            // Floor 1.6 GB: 0.5 GB of room.
+            available: 1_600 * MB + 500 * MB,
+            app: Some(3_000 * MB),
+        };
+        let need = 1_100 * MB;
+        let waiting = broker.waiting_asked();
+        let wait = broker
+            .try_reserve(
+                tools_encoding_request(need),
+                &short,
+                false,
+                Duration::ZERO,
+                None,
+            )
+            .unwrap_err();
+        assert!(matches!(wait, Wait::Memory { .. }));
+        let export = Request::new(Class::Export, "export", 200 * MB);
+        assert_eq!(
+            broker
+                .try_reserve(export, &short, false, Duration::ZERO, None)
+                .unwrap_err(),
+            Wait::Asked
+        );
+        // Not at once: a reservation ending a moment later still lets it
+        // start; after the limit it gives up.
+        let start = std::time::Instant::now();
+        let mut memory = MemoryWaitSince::new(TOOLS_ENCODING_MEMORY_WAIT);
+        memory.note(wait, start);
+        assert!(!memory.expired(start + Duration::from_millis(1_900)));
+        memory.note(wait, start + Duration::from_millis(1_000));
+        assert!(memory.expired(start + TOOLS_ENCODING_MEMORY_WAIT));
+        // Another reason between (the photo's frames) starts it again.
+        memory.note(Wait::Visible, start + Duration::from_millis(1_500));
+        assert!(!memory.expired(start + Duration::from_secs(10)));
+        drop(waiting);
+        let granted = broker
+            .try_reserve(export, &short, false, Duration::ZERO, None)
+            .unwrap();
+        drop(granted);
+        // Room for it: granted, and an export waits until it is released.
+        let room = || Reading {
+            total,
+            available: 1_600 * MB + 2 * need,
+            app: Some(3_000 * MB),
+        };
+        let encoding = broker
+            .try_reserve(
+                tools_encoding_request(need),
+                &room,
+                false,
+                Duration::ZERO,
+                None,
+            )
+            .unwrap();
+        assert_eq!(encoding.reservation.class(), Class::Asked);
+        assert_eq!(
+            broker
+                .try_reserve(export, &room, false, Duration::ZERO, None)
+                .unwrap_err(),
+            Wait::Asked
+        );
+        drop(encoding);
+        assert!(
+            broker
+                .try_reserve(export, &room, false, Duration::ZERO, None)
+                .is_ok()
+        );
+    }
+
     #[test]
     fn the_masking_tools_compute_ahead_at_the_warning_memory_level() {
         use crate::memory_pressure::Level;

@@ -419,15 +419,19 @@ export function precomputeAiMasks(asked = false) {
     })
     // SAM's encoding for object masks last: run beside Subject, the three
     // models' working memory added up (an app peak of about 10 GB on Core ML).
+    // Asked for by opening the tools, it starts only with room for its peak
+    // ('dropped' otherwise, asked for again on the next opening; MEMOE1).
     .then(() => {
       if (run.cancelled || dropped) return;
       run.taskId = `sam-precompute-${crypto.randomUUID()}`;
-      return invoke(Invokes.PrecomputeAiSubjectMask, {
+      return invoke<AheadMask>(Invokes.PrecomputeAiSubjectMask, {
         jsAdjustments,
         path,
         background: true,
         taskId: run.taskId,
         asked: run.asked
+      }).then((done) => {
+        if (done === 'dropped') dropped = true;
       });
     })
     .catch((err) => console.error('Failed to precompute the object mask encoding:', err))

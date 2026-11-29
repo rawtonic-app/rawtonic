@@ -78,7 +78,9 @@ const MB: u64 = 1_000_000;
 /// - Sky: +0.26–0.64 GB (Core ML) and +0.59–1.08 GB (CPU) → 1200 MB cold,
 ///   800 MB loaded.
 /// - Object encoding (SAM 2.1 encoder, ONNX Runtime on the CPU): +0.16–0.76
-///   GB → 1000 MB cold, 600 MB loaded.
+///   GB (MEM18); 44 intent runs on Core ML reached up to +1.01 GB cold
+///   (notes: benchmark-results/aimf2-2026-11-29, one run ~10 MB over the
+///   1000 MB it had) → 1100 MB cold, 700 MB loaded (MEMOE1).
 /// - The low-peak Subject model's fetch: streamed to disk piece by piece
 ///   (`ai_processing::VerifiedDownload`, G74/FET1): +3.3 MB peak resident
 ///   for the 470 MB file and for a 1.13 GB one over local HTTP (notes:
@@ -89,7 +91,7 @@ pub fn estimated_peak(job: AheadJob, on_cpu: bool, loaded: bool) -> u64 {
         (AheadJob::Subject, true) => (1000, 3700),
         (AheadJob::Subject, false) => (500, 4200),
         (AheadJob::Sky, _) => (400, 800),
-        (AheadJob::ObjectEncoding, _) => (400, 600),
+        (AheadJob::ObjectEncoding, _) => (400, 700),
         (AheadJob::ModelFetch, _) => (0, 64),
     };
     if loaded { run * MB } else { (model + run) * MB }
