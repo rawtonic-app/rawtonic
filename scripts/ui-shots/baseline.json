@@ -1,0 +1,102 @@
+{
+  "tiny-target|input \"\"": {
+    "note": "open",
+    "detail": "119×15 px, smaller than 16"
+  },
+  "tiny-target|button \"<photo> mit 1 Stern bewerten\"": {
+    "note": "open: 15×16 / 13×23 px target (rating stars on a tile, folder expander)",
+    "detail": "15×16 px, smaller than 16"
+  },
+  "tiny-target|button \"<photo> mit 2 Sternen bewerten\"": {
+    "note": "open: 15×16 / 13×23 px target (rating stars on a tile, folder expander)",
+    "detail": "15×16 px, smaller than 16"
+  },
+  "tiny-target|button \"<photo> mit 3 Sternen bewerten\"": {
+    "note": "open: 15×16 / 13×23 px target (rating stars on a tile, folder expander)",
+    "detail": "15×16 px, smaller than 16"
+  },
+  "tiny-target|button \"<photo> mit 4 Sternen bewerten\"": {
+    "note": "open: 15×16 / 13×23 px target (rating stars on a tile, folder expander)",
+    "detail": "15×16 px, smaller than 16"
+  },
+  "tiny-target|button \"<photo> mit 5 Sternen bewerten\"": {
+    "note": "open: 15×16 / 13×23 px target (rating stars on a tile, folder expander)",
+    "detail": "15×16 px, smaller than 16"
+  },
+  "tiny-target|button \"Wedding Anna & Tom aufklappen\"": {
+    "note": "open: 15×16 / 13×23 px target (rating stars on a tile, folder expander)",
+    "detail": "13×23 px, smaller than 16"
+  },
+  "tiny-target|button \"Rate <photo> 1 star\"": {
+    "note": "open: 15×16 / 13×23 px target (rating stars on a tile, folder expander)",
+    "detail": "15×16 px, smaller than 16"
+  },
+  "tiny-target|button \"Rate <photo> 2 stars\"": {
+    "note": "open: 15×16 / 13×23 px target (rating stars on a tile, folder expander)",
+    "detail": "15×16 px, smaller than 16"
+  },
+  "tiny-target|button \"Rate <photo> 3 stars\"": {
+    "note": "open: 15×16 / 13×23 px target (rating stars on a tile, folder expander)",
+    "detail": "15×16 px, smaller than 16"
+  },
+  "tiny-target|button \"Rate <photo> 4 stars\"": {
+    "note": "open: 15×16 / 13×23 px target (rating stars on a tile, folder expander)",
+    "detail": "15×16 px, smaller than 16"
+  },
+  "tiny-target|button \"Rate <photo> 5 stars\"": {
+    "note": "open: 15×16 / 13×23 px target (rating stars on a tile, folder expander)",
+    "detail": "15×16 px, smaller than 16"
+  },
+  "tiny-target|button \"Expand Wedding Anna & Tom\"": {
+    "note": "open: 15×16 / 13×23 px target (rating stars on a tile, folder expander)",
+    "detail": "13×23 px, smaller than 16"
+  },
+  "focus-ring|input \"Befehle suchen…\"": {
+    "note": "open: this input draws its own outline-none style; no ring on keyboard focus",
+    "detail": "takes the keyboard focus without a visible ring"
+  },
+  "focus-ring|input \"Search commands…\"": {
+    "note": "open: this input draws its own outline-none style; no ring on keyboard focus",
+    "detail": "takes the keyboard focus without a visible ring"
+  },
+  "tiny-target|button \"Softproof: das Foto so zeigen, wie ein Export im gewählten Farbraum aussieht (Shift+S)\"": {
+    "note": "open",
+    "detail": "34×15 px, smaller than 16"
+  },
+  "tiny-target|button \"Soft proofing: show the photo as an export in the chosen color space looks (Shift+S)\"": {
+    "note": "open",
+    "detail": "34×15 px, smaller than 16"
+  },
+  "focus-ring|input \"Text 1\"": {
+    "note": "open: this input draws its own outline-none style; no ring on keyboard focus",
+    "detail": "takes the keyboard focus without a visible ring"
+  },
+  "overlap|input \"\"": {
+    "note": "open: Export panel (Develop): a field overlaps the Export button at narrow height",
+    "detail": "overlaps button \"Export this photo to a file you name, in a folder you choose\" by 58×12 px"
+  },
+  "tiny-target|input \"Text 1\"": {
+    "note": "open",
+    "detail": "13×24 px, smaller than 16"
+  },
+  "tiny-target|button \"Linkes Bedienfeld einblenden\"": {
+    "note": "open",
+    "detail": "11×563 px, smaller than 16"
+  },
+  "tiny-target|button \"Show the left panel\"": {
+    "note": "open",
+    "detail": "11×563 px, smaller than 16"
+  },
+  "text-clipped|span \"NIKKOR Z 24-70mm f/2.8 S\"": {
+    "note": "open: ellipsized lens and camera values of the metadata browser carry no title to read the rest",
+    "detail": "ellipsized (143 px in 128 px) and carries no title to read the rest"
+  },
+  "text-clipped|span \"RF 70-200mm F2.8 L IS USM\"": {
+    "note": "open: ellipsized lens and camera values of the metadata browser carry no title to read the rest",
+    "detail": "ellipsized (152 px in 128 px) and carries no title to read the rest"
+  },
+  "untranslated|li \"naga: Shader-Übersetzer von wgpu, mit ei\"": {
+    "note": "licence expressions are kept as the licence writes them (English by design)",
+    "detail": "\"MIT OR Apache-2.0; Rawtonic correction: AGPL-3.0-or-later\" looks like English with no translation key"
+  }
+}
