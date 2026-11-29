@@ -78,7 +78,7 @@ frontend_build() { npm run -s build >/dev/null; }
 # browser is a failure, never a silent pass).
 ui_shots() {
   node scripts/ui-shots/run.mjs --selftest &&
-    node scripts/ui-shots/run.mjs --out "${TMPDIR:-/tmp}/rawtonic-ui-shots" --size 1013x607 --lang en,de --jobs 4
+    node scripts/ui-shots/run.mjs --size 1013x607 --lang en,de --jobs 4
 }
 # The contribution relay (ADR 0017) is its own npm package; install it only
 # when its lockfile changed since the last install.

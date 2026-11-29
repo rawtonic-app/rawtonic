@@ -69,6 +69,7 @@ async function setRange(position: 'min' | 'max'): Promise<void> {
   slider.dispatchEvent(new Event('input', { bubbles: true }));
   slider.dispatchEvent(new Event('change', { bubbles: true }));
   await wait(600);
+  if (!document.querySelector('[role=option]')) throw new Error('UI shots: the grid is gone after the size change');
 }
 
 const PREFERENCE_PAGES = [
@@ -117,6 +118,11 @@ export const STATES: UiState[] = [
   state('Session', 'catalog-export', async () => {
     await selectPhotos(3);
     await sessionMenu('session.catalogExport.menu');
+    // The dialog's default once the ownership report is in: the photos' originals are included.
+    await waitFor(
+      () => document.querySelector('input[type=checkbox]:checked'),
+      'the default of Include original files'
+    );
   }),
   state('Session', 'catalog-import', () => sessionMenu('session.catalogImport.menu'), {
     library: { mode: 'catalog', photos: 48 }

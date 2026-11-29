@@ -112,6 +112,13 @@ export function installDefaultHandlers(
       ai_denoise: 0,
       ai_denoise_version: 1
     }),
+    library_export_catalog_owned: (args: { paths?: string[] } | undefined) => ({
+      total: args?.paths?.length ?? 0,
+      owned: [],
+      inside: args?.paths?.length ?? 0,
+      bytes: 74_300_000 * (args?.paths?.length ?? 0),
+      exported: false
+    }),
     session_flags: () => ({}),
     session_ingest_jobs: empty,
     stacks_list: empty,

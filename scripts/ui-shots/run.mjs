@@ -24,7 +24,7 @@ const opt = (name, fallback) => {
 };
 const flag = (name) => args.includes(`--${name}`);
 
-const out = path.resolve(opt('out', path.join(os.tmpdir(), 'rawtonic-ui-shots')));
+const out = path.resolve(opt('out', path.join(os.tmpdir(), `rawtonic-ui-shots-${new Date().toISOString().replace(/[:.]/g, '-')}`)));
 const only = opt('only', '')?.split(',').filter(Boolean);
 const langs = opt('lang', 'en,de').split(',');
 const sizes = opt('size', '1440x900,1013x607').split(',').map((s) => s.split('x').map(Number));
@@ -32,10 +32,10 @@ const jobs = Number(opt('jobs', '4'));
 const baselinePath = path.join(here, 'baseline.json');
 const baseline = fs.existsSync(baselinePath) ? JSON.parse(fs.readFileSync(baselinePath, 'utf8')) : {};
 
-// Never write into a folder that is not a former output of this script (an --out of "." must not
-// overwrite the repository's own files).
-if (fs.existsSync(out) && fs.readdirSync(out).length && !fs.existsSync(path.join(out, 'result.json'))) {
-  console.error(`ui-shots: ${out} exists, is not empty and holds no result.json of an earlier run; name a new folder with --out`);
+// Every run writes into a folder of its own: --out must not exist or must be empty (an --out of "."
+// must not overwrite the repository's files, a second run not the first one's report).
+if (fs.existsSync(out) && fs.readdirSync(out).length) {
+  console.error(`ui-shots: ${out} exists and is not empty; name a new folder with --out`);
   process.exit(3);
 }
 fs.mkdirSync(out, { recursive: true });
