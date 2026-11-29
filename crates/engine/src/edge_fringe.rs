@@ -55,9 +55,12 @@ pub const VERSION_KEY: &str = "fringeVersion";
 /// aberration across strong edges, noisy photos included (`axial`); 5
 /// (2026-10-25) is version 4 computed on the GPU (`gpu`; the same stages,
 /// equal within float rounding); 6 (2026-11-03) keeps the 7 × 7 windows on
-/// photos of moderate noise too (`radius_for`). Recipes without the key
-/// keep rendering without it, recipes with 1–5 as before.
-pub const VERSION: u64 = 6;
+/// photos of moderate noise too (`radius_for`); 7 (2026-11-29) gives each
+/// pixel the luminance and colour-line stages change its luminance back
+/// (`keep_luminance`).
+/// Recipes without the key keep rendering without it, recipes with 1–6 as
+/// before.
+pub const VERSION: u64 = 7;
 
 /// Window radius at full resolution: version 1's 5 × 5 spans a fringe on
 /// both sides of a thin line. A lateral-CA rest of 1–2 px beside an edge
@@ -116,6 +119,9 @@ pub struct Plan {
     pub colour_lines: bool,
     pub axial: Option<AxialPlan>,
     pub gpu: bool,
+    /// Version 7: the luminance and colour-line stages keep each pixel's
+    /// luminance ([`keep_luminance`]).
+    pub keep_luminance: bool,
 }
 
 /// The chromatic-aberration stage's inputs: the image's own luminance
@@ -156,6 +162,7 @@ fn plan_for(version: FringeVersion, noise: f32, scale: f32) -> Plan {
             .axial()
             .then(|| AxialPlan::new(noise * scale, scale)),
         gpu: version.gpu(),
+        keep_luminance: version.keeps_luminance(),
     }
 }
 
@@ -216,9 +223,9 @@ pub fn apply(
     if let Some(axial) = plan.axial {
         axial::apply(data, w, h, stride, axial.noise(), axial.scale());
     }
-    suppress(data, w, h, stride, plan.radius);
+    suppress(data, w, h, stride, plan.radius, plan.keep_luminance);
     if plan.colour_lines {
-        colour_lines(data, w, h, stride, plan.radius);
+        colour_lines(data, w, h, stride, plan.radius, plan.keep_luminance);
     }
     Ok(())
 }
@@ -644,10 +651,48 @@ pub fn reach(plan: Plan) -> usize {
     stages + plan.axial.map_or(0, |axial| axial::reach(axial.scale()))
 }
 
+/// Luminance weights of the linear sRGB primaries the pass works on
+/// (Rec. 709 / sRGB Y).
+const LUMA: [f32; 3] = [0.2126, 0.7152, 0.0722];
+
+/// A stage's result `after` for a pixel that was `before` (linear RGB):
+/// with `keep`, version 7, scaled to the pixel's luminance before the
+/// stage (Rec. 709 Y in linear light), so its chromaticity is the stage's
+/// and its luminance the pixel's. The luminance and colour-line stages
+/// correct colour only (demosaic false colour, misregistered channels),
+/// but in their own measures — the luminance stage keeps green and moves
+/// red and blue in square-root units, the colour-line stage projects in
+/// linear RGB — so before version 7 they also changed the pixel's
+/// luminance: they darkened fringes brighter in red and blue than in green,
+/// in noisy shadows, where noise passes the edge test, the area beside
+/// edges (a square of a mean is below the mean of the squares), and they
+/// darkened or lightened saturated edges; Exposure +2 makes that a visible
+/// band beside the edge (notes: benchmark-results/frg7-2026-11-29). The
+/// chromatic-aberration stage keeps its own rule: it moves light the lens
+/// put on the wrong side of an edge, so a pixel's luminance may change
+/// there (keeping it lightened the decode's clipped-blue band and dimmed
+/// lit letters on the gate charts). A pixel whose luminance before or
+/// after is not positive and finite (colours beyond sRGB, black) keeps the
+/// stage's values.
+#[inline]
+fn keep_luminance(before: [f32; 3], after: [f32; 3], keep: bool) -> [f32; 3] {
+    if !keep {
+        return after;
+    }
+    let y0 = LUMA[0] * before[0] + LUMA[1] * before[1] + LUMA[2] * before[2];
+    let y1 = LUMA[0] * after[0] + LUMA[1] * after[1] + LUMA[2] * after[2];
+    if !(y0 > 0.0 && y1 > 0.0 && y0.is_finite() && y1.is_finite()) {
+        return after;
+    }
+    let k = y0 / y1;
+    after.map(|c| c * k)
+}
+
 /// Removes edge fringes in place. `data` holds `w × h` pixels of `stride`
 /// floats (RGB first). Each band of rows reads the unmodified image around
-/// it and returns its changes, which are written once all bands are done.
-pub fn suppress(data: &mut [f32], w: usize, h: usize, stride: usize, r: usize) {
+/// it and returns its changes, which are written once all bands are done;
+/// with `keep`, each changed pixel keeps its luminance ([`keep_luminance`]).
+pub fn suppress(data: &mut [f32], w: usize, h: usize, stride: usize, r: usize, keep: bool) {
     if w == 0 || h == 0 {
         return;
     }
@@ -668,8 +713,9 @@ pub fn suppress(data: &mut [f32], w: usize, h: usize, stride: usize, r: usize) {
         .for_each(|(band, (rows, tiles))| {
             let first = band * BAND * w;
             for &(i, red, blue) in tiles.iter().flatten() {
-                rows[(i - first) * stride] = red;
-                rows[(i - first) * stride + 2] = blue;
+                let px = &mut rows[(i - first) * stride..][..3];
+                let before = [px[0], px[1], px[2]];
+                px.copy_from_slice(&keep_luminance(before, [red, px[1], blue], keep));
             }
         });
 }
@@ -812,8 +858,9 @@ fn suppress_tile(
 /// every pixel near a strong edge in a window of two colours moves onto
 /// the window's principal colour line in linear RGB, averaged over the
 /// windows that hold it (as a guided filter averages its models). Bands of
-/// rows read the unmodified image around them, as [`suppress`].
-fn colour_lines(data: &mut [f32], w: usize, h: usize, stride: usize, r: usize) {
+/// rows read the unmodified image around them, as [`suppress`]; with
+/// `keep`, each changed pixel keeps its luminance ([`keep_luminance`]).
+fn colour_lines(data: &mut [f32], w: usize, h: usize, stride: usize, r: usize, keep: bool) {
     if w == 0 || h == 0 {
         return;
     }
@@ -833,8 +880,10 @@ fn colour_lines(data: &mut [f32], w: usize, h: usize, stride: usize, r: usize) {
         .enumerate()
         .for_each(|(band, (rows, tiles))| {
             let first = band * LINE_BAND * w;
-            for (i, px) in tiles.iter().flatten() {
-                rows[(i - first) * stride..(i - first) * stride + 3].copy_from_slice(px);
+            for &(i, after) in tiles.iter().flatten() {
+                let px = &mut rows[(i - first) * stride..][..3];
+                let before = [px[0], px[1], px[2]];
+                px.copy_from_slice(&keep_luminance(before, after, keep));
             }
         });
 }
@@ -1913,6 +1962,70 @@ mod tests {
             apply_for_recipe(Cow::Borrowed(&eight), &recipe, 1.0),
             Ok(Cow::Borrowed(_))
         ));
+    }
+
+    #[test]
+    fn version_7_keeps_each_pixels_luminance_and_the_stages_colour() {
+        // Fringes beside a dark line and noisy misregistered patches: the
+        // luminance stage without and with `keep`.
+        let luma = |p: &[f32]| LUMA[0] * p[0] + LUMA[1] * p[1] + LUMA[2] * p[2];
+        let scenes = [branch(2), misregistered_patches(67, 50, 1)];
+        let mut darker = 0usize;
+        for scene in scenes {
+            let (w, h) = (scene.width() as usize, scene.height() as usize);
+            let before = scene.into_raw();
+            let mut six = before.clone();
+            suppress(&mut six, w, h, 3, 3, false);
+            let mut seven = before.clone();
+            suppress(&mut seven, w, h, 3, 3, true);
+            for ((p, a), b) in before
+                .chunks_exact(3)
+                .zip(six.chunks_exact(3))
+                .zip(seven.chunks_exact(3))
+            {
+                if p == a {
+                    assert_eq!(a, b, "a pixel the stage leaves alone stays");
+                    continue;
+                }
+                darker += usize::from(luma(a) < 0.97 * luma(p));
+                let (y0, y7) = (luma(p), luma(b));
+                assert!((y7 - y0).abs() <= 1e-5 * y0.max(1e-3), "{p:?} -> {b:?}");
+                // The same chromaticity as without `keep`.
+                let k = y7 / luma(a);
+                for c in 0..3 {
+                    assert!((b[c] - k * a[c]).abs() <= 1e-5 * b[c].abs().max(1e-3));
+                }
+            }
+        }
+        assert!(darker > 0, "the scenes show the stage darkening pixels");
+        // The luminance and colour-line stages together on the processor
+        // (the chromatic-aberration stage keeps its own rule): every pixel
+        // keeps its luminance. (Seed 2's scene holds infinite and NaN
+        // pixels; pixels without a positive luminance keep the stage's
+        // values.)
+        for (scene, noise) in [(branch(2), 0.0), (misregistered_patches(67, 50, 1), 0.01)] {
+            let (w, h) = (scene.width() as usize, scene.height() as usize);
+            let plan = Plan {
+                gpu: false,
+                axial: None,
+                ..plan_for(FringeVersion::from_raw(7), noise, 1.0)
+            };
+            assert!(plan.colour_lines && plan.keep_luminance);
+            let before = scene.into_raw();
+            let mut after = before.clone();
+            apply(&mut after, w, h, 3, plan).expect("the CPU pass");
+            let mut six = before.clone();
+            apply(&mut six, w, h, 3, Plan { keep_luminance: false, ..plan }).unwrap();
+            assert_ne!(after, six, "version 7 differs from version 6 here");
+            for (p, q) in before.chunks_exact(3).zip(after.chunks_exact(3)) {
+                let (y0, y1) = (luma(p), luma(q));
+                if y0 > 0.0 {
+                    assert!((y1 - y0).abs() <= 3e-5 * y0.max(1e-3), "{p:?} -> {q:?}");
+                }
+            }
+        }
+        assert!(plan_for(FringeVersion::from_raw(7), 0.0, 1.0).keep_luminance);
+        assert!(!plan_for(FringeVersion::from_raw(6), 0.0, 1.0).keep_luminance);
     }
 
     #[test]

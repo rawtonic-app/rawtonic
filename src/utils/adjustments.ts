@@ -1772,8 +1772,9 @@ export const STRUCTURE_VERSION = 3;
 export const DEHAZE_VERSION = 3;
 
 /** The edge-fringe pass new RAW edits start with (notes: reference/edge-fringes.md):
- * 5 = version 4's pass computed on the GPU; 6 = 7 × 7 windows on moderately noisy photos too. */
-export const FRINGE_VERSION = 6;
+ * 5 = version 4's pass computed on the GPU; 6 = 7 × 7 windows on moderately noisy photos too;
+ * 7 = its luminance and colour-line stages keep each pixel's luminance. */
+export const FRINGE_VERSION = 7;
 
 /** The Defringe detector new edits start with (notes: reference/defringe.md). */
 export const DEFRINGE_VERSION = 2;

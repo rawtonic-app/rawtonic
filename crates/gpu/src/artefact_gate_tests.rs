@@ -3126,3 +3126,85 @@ fn glow_metric_sees_a_pink_core_inside_a_grey_ring() {
     assert!(pink.value > 45.0, "{pink:?}");
     assert!(cells[1..].iter().all(|c| c.value.abs() < 1e-9), "{cells:?}");
 }
+
+/// Rec. 709 luminance of a linear sRGB pixel.
+fn luminance_of(px: &[f32]) -> f64 {
+    0.2126 * px[0] as f64 + 0.7152 * px[1] as f64 + 0.0722 * px[2] as f64
+}
+
+/// CIE L* of a luminance (white 1).
+fn lightness(y: f64) -> f64 {
+    let t = y.max(0.0);
+    if t > 216.0 / 24389.0 {
+        116.0 * t.cbrt() - 16.0
+    } else {
+        t * 24389.0 / 27.0
+    }
+}
+
+/// The luminance change the edge-fringe pass makes on each chart, for
+/// `fringeVersion` 6 and the current version (task FRG7): of the changed
+/// pixels, the mean and 1st percentile of Y after / Y before; of 16 × 16
+/// blocks, the largest L* change of the block mean after Exposure +2
+/// (Y × 4, clipped at 1) — the dark bands the gate's Exposure +2 rows show.
+#[test]
+#[ignore = "tool: FRG7 luminance change of the edge-fringe pass per version"]
+fn print_edge_fringe_luminance_change() {
+    let context = context();
+    rawtonic_engine::edge_fringe::gpu::register(context.device.clone(), context.queue.clone());
+    let current = rawtonic_engine::edge_fringe::VERSION;
+    for chart in charts() {
+        let Some(input) = chart.image.as_rgb32f() else {
+            continue;
+        };
+        let (w, h) = (input.width() as usize, input.height() as usize);
+        let before = input.as_raw();
+        let mut line = format!("{:<44}", chart.name);
+        for version in [6, current] {
+            let out = rawtonic_engine::edge_fringe::apply_for_recipe(
+                std::borrow::Cow::Borrowed(&chart.image),
+                &json!({ (rawtonic_engine::edge_fringe::VERSION_KEY): version }),
+                1.0,
+            )
+            .expect("the edge-fringe pass")
+            .into_owned();
+            let after = out.as_rgb32f().unwrap().as_raw();
+            let mut ratios: Vec<f64> = before
+                .chunks_exact(3)
+                .zip(after.chunks_exact(3))
+                .filter(|(a, b)| a != b)
+                .map(|(a, b)| {
+                    let y0 = luminance_of(a);
+                    if y0 > 1e-6 { luminance_of(b) / y0 } else { 1.0 }
+                })
+                .collect();
+            ratios.sort_by(f64::total_cmp);
+            let changed = ratios.len();
+            let mean = ratios.iter().sum::<f64>() / changed.max(1) as f64;
+            let p01 = ratios.get(changed / 100).copied().unwrap_or(1.0);
+            let mut worst = 0.0f64;
+            for by in 0..h / 16 {
+                for bx in 0..w / 16 {
+                    let (mut y0, mut y1) = (0.0, 0.0);
+                    for y in by * 16..by * 16 + 16 {
+                        for x in bx * 16..bx * 16 + 16 {
+                            let i = (y * w + x) * 3;
+                            y0 += luminance_of(&before[i..i + 3]);
+                            y1 += luminance_of(&after[i..i + 3]);
+                        }
+                    }
+                    let d = lightness((4.0 * y1 / 256.0).min(1.0))
+                        - lightness((4.0 * y0 / 256.0).min(1.0));
+                    if d.abs() > worst.abs() {
+                        worst = d;
+                    }
+                }
+            }
+            line += &format!(
+                " | v{version}: changed {:>5.2} %, Y ratio mean {mean:.4} p1 {p01:.4}, 16 px block at +2 EV {worst:+.2} L*",
+                100.0 * changed as f64 / (w * h) as f64
+            );
+        }
+        println!("{line}");
+    }
+}
