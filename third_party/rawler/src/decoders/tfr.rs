@@ -92,29 +92,21 @@ impl<'a> Decoder for TfrDecoder<'a> {
       self.decode_compressed(src, width, height, dummy)?
     };
 
-    // RAWTONIC: on H4D backs (hint `signed15`) a 15-bit WhiteLevel (32767;
-    // the 60 MP back reporting "Hasselblad H3D", the H4D-50) marks signed
-    // samples: noise below zero is stored as 65535, 65534, ... (the 60 MP
-    // back writes black-subtracted data; the older 16 MP CFV, also 32767,
-    // does not and keeps Adobe's plain levels). Adobe DNG
-    // Converter writes 2 * (sample + 514 - black) with BlackLevel 1028 and
-    // WhiteLevel 65535, i.e. black stays the file's and white sits 32253
-    // above it. The same offset keeps the deep shadows from turning white.
+    // RAWTONIC: on H4D backs (hint `signed15`) the WhiteLevel tag reads
+    // 32767 although the samples use more than 15 bits; see `h4d_levels`.
     let mut camera = self.camera.clone();
     let mut blacklevel = blacklevel;
     let mut whitelevel = whitelevel;
     if self.camera.find_hint("signed15") && whitelevel.as_ref().is_some_and(|white| white.0.first() == Some(&32767)) {
-      const SIGNED_OFFSET: i32 = 514;
-      const ADOBE_RANGE: u32 = 32253;
       let file_black = raw.get_entry(TiffCommonTag::BlackLevels).map_or(0, |tag| tag.force_u16(0) as u32);
-      if !dummy {
+      let levels = h4d_levels(file_black);
+      if !dummy && levels.offset != 0 {
         for value in image.pixels_mut() {
-          *value = (*value as i16 as i32 + SIGNED_OFFSET).clamp(0, u16::MAX as i32) as u16;
+          *value = (*value as i16 as i32 + levels.offset).clamp(0, u16::MAX as i32) as u16;
         }
       }
-      let black = file_black + SIGNED_OFFSET as u32;
-      blacklevel = Some(BlackLevel::new(&[black as u16], 1, 1, 1));
-      whitelevel = Some(WhiteLevel::new(vec![black + ADOBE_RANGE]));
+      blacklevel = Some(BlackLevel::new(&[levels.black as u16], 1, 1, 1));
+      whitelevel = Some(WhiteLevel::new(vec![levels.white]));
       camera.blacklevel = None;
       camera.whitelevel = None;
     }
@@ -198,6 +190,50 @@ impl<'a> Decoder for TfrDecoder<'a> {
   }
 }
 
+/// Levels of an H4D back whose WhiteLevel tag reads 32767.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct H4dLevels {
+  /// Added to every sample read as a signed 16-bit value; 0 = samples stay unsigned.
+  offset: i32,
+  black: u32,
+  white: u32,
+}
+
+/// Rawtonic patch (HSPK1). A back that writes black-subtracted data
+/// (BlackLevel 0: the 60 MP back reporting "Hasselblad H3D") stores noise
+/// below zero as 65535, 65534, ...: its samples are signed. Adobe DNG
+/// Converter writes 2 * (sample + 514 - black) with BlackLevel 1028 and
+/// WhiteLevel 65535, i.e. black at the file's plus 514 and white 32253 above
+/// it; the same offset keeps the deep shadows from turning white.
+///
+/// A back that keeps its black offset (the H4D-50, BlackLevel 256) stores
+/// plain unsigned samples: its shadows go below the black level instead of
+/// wrapping, and its highlights continue above 32767 up to the clip at 65535
+/// (about one stop above the tagged white; Camera Raw keeps that range).
+/// Read as signed, those highlights wrapped below zero and a bright sky
+/// next to its clip turned into single black samples that demosaiced to
+/// magenta, blue and red speckle. Unsigned samples keep the same scale
+/// (white 32253 above black, which matched Camera Raw's midtones) and the
+/// range above it stays as highlight headroom.
+fn h4d_levels(file_black: u32) -> H4dLevels {
+  const SIGNED_OFFSET: i32 = 514;
+  const ADOBE_RANGE: u32 = 32253;
+  if file_black == 0 {
+    let black = SIGNED_OFFSET as u32;
+    H4dLevels {
+      offset: SIGNED_OFFSET,
+      black,
+      white: black + ADOBE_RANGE,
+    }
+  } else {
+    H4dLevels {
+      offset: 0,
+      black: file_black,
+      white: file_black + ADOBE_RANGE,
+    }
+  }
+}
+
 impl<'a> TfrDecoder<'a> {
   /// Get lens description by analyzing TIFF tags and makernotes
   fn get_lens_description(&self) -> Result<Option<&'static LensDescription>> {
@@ -231,5 +267,45 @@ impl<'a> TfrDecoder<'a> {
     let decompressor = LjpegDecompressor::new_full(src, true, false)?;
     decompressor.decode(out.pixels_mut(), 0, width, width, height, dummy)?;
     Ok(out)
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn black_subtracted_h4d_data_is_signed() {
+    // The 60 MP back: noise below zero is stored wrapped and shifted up.
+    let levels = h4d_levels(0);
+    assert_eq!(
+      levels,
+      H4dLevels {
+        offset: 514,
+        black: 514,
+        white: 514 + 32253
+      }
+    );
+    assert_eq!((65535u16 as i16 as i32 + levels.offset) as u32, levels.black - 1);
+  }
+
+  #[test]
+  fn h4d_data_with_a_black_offset_stays_unsigned() {
+    // The H4D-50: samples above 32767 are highlights, not negative noise,
+    // and the scale (black to white) is the same as before.
+    let levels = h4d_levels(256);
+    assert_eq!(
+      levels,
+      H4dLevels {
+        offset: 0,
+        black: 256,
+        white: 256 + 32253
+      }
+    );
+    let sample = 40000u32;
+    assert!(sample > levels.white, "a highlight above the tagged white stays above it");
+    let old_black = 256 + 514;
+    let mid = 12000u32;
+    assert_eq!(mid - levels.black, mid + 514 - old_black, "midtones keep their level");
   }
 }
