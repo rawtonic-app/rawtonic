@@ -1393,7 +1393,8 @@ export const useKeyboardShortcuts = ({
       },
       {
         // The grid's arrows and the filmstrip's Shift+Left/Right share the
-        // Library's anchor and range endpoint. Develop keeps its open photo.
+        // Library's anchor and range endpoint. Develop keeps its open photo
+        // even if adding the second photo activates Survey.
         match: (e: KeyboardEvent, s: ShortcutState) => {
           const code = eventCode(e);
           const horizontal = code === 'ArrowLeft' || code === 'ArrowRight';
@@ -1409,8 +1410,7 @@ export const useKeyboardShortcuts = ({
             s.ui.activeView === 'editor' &&
             !!s.editor.selectedImage &&
             !s.ui.isFullScreen &&
-            readModuleLayout(s.ui.uiVisibility.modules, 'develop').filmstrip &&
-            !multiViewActive(s)
+            readModuleLayout(s.ui.uiVisibility.modules, 'develop').filmstrip
           );
         },
         execute: (e: KeyboardEvent, s: ShortcutState) => {

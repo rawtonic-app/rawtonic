@@ -1861,13 +1861,29 @@
    not the window's (a docked filmstrip or open panels narrow it). Level 1
    drops words beside icons, level 2 narrows the layer menu, level 3 moves
    Camera preview, Proof margin and the zoom presets into ⋯, level 4 Fit
-   and 100 % too, level 5 leaves Undo and Redo to ⌘Z/⇧⌘Z and the Edit menu.
-   The cursor tools always stay. Only past level 5 may the bar wrap. */
+   and 100 % too. Level 5 also compacts the icon groups and leaves Undo and
+   Redo to the shortcuts and the Edit menu. Only past level 5 may the bar wrap. */
 .studio-viewer-toolbar[data-collapse]:not([data-wrap='true']) {
   flex-wrap: nowrap;
 }
 .studio-viewer-toolbar[data-collapse]:not([data-collapse='0']) .optional-label {
   display: none;
+}
+.studio-viewer-toolbar[data-collapse='5'] {
+  gap: 2px;
+  padding-inline: 4px;
+}
+.studio-viewer-toolbar[data-collapse='5'] .studio-viewer-side {
+  gap: 1px;
+}
+.studio-viewer-toolbar[data-collapse='5'] button {
+  padding-inline: 5px;
+}
+.studio-viewer-toolbar[data-collapse='5'] .studio-viewer-tools button {
+  width: 25px;
+}
+.studio-viewer-toolbar[data-collapse='5'] .studio-layer-select {
+  margin-left: 2px;
 }
 .studio-viewer-toolbar:is([data-collapse='2'], [data-collapse='3'], [data-collapse='4'], [data-collapse='5'])
   .studio-layer-select {
