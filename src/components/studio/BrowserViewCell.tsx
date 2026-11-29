@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { Loader2, TriangleAlert } from 'lucide-react';
 import { Invokes } from '../ui/AppProperties';
@@ -81,12 +81,22 @@ export default function BrowserViewCell({
   width,
   height,
   revision,
+  settledRevision = revision,
+  generation = '',
   zoom
 }: {
   path: string;
   width: number;
   height: number;
+  /** A new one when the recipe may have changed: asked again, developed
+   * only if the frame did change. */
   revision: string;
+  /** As `revision`, but not for the edits Edit all selected shows before
+   * they are written: the whole frame under a region (seen only during a
+   * pan) follows them once written, leaving the GPU to the regions. */
+  settledRevision?: string;
+  /** A new one develops the cell anew (a new display). */
+  generation?: string;
   zoom: SharedZoom | null;
 }) {
   const sizes = useMultiViewStore((s) => s.cellSizes[path]);
@@ -102,7 +112,8 @@ export default function BrowserViewCell({
     revision,
     null,
     null,
-    asked ? { zoom: asked, width: width * dpr, height: height * dpr } : null
+    asked ? { zoom: asked, width: width * dpr, height: height * dpr } : null,
+    { generation }
   );
   // Without a full-resolution source (no 1:1 preview, the original offline)
   // the region cannot be developed: the cell shows its reduced frame as
@@ -113,11 +124,29 @@ export default function BrowserViewCell({
       ? Math.max(sizes.width, sizes.height) * zoom.scale
       : Math.max(width, height) * dpr;
   const resolution = Math.min(4096, Math.max(64, Math.ceil(edge / 64) * 64));
-  const { frame, error } = useBrowserViewPreview(path, null, resolution, revision);
+  // Under a region the whole frame shows only during a pan: it follows an
+  // edit once the edit is written, not each live step of it.
+  const under = asked && drawn === 'region';
+  const { frame, error } = useBrowserViewPreview(
+    path,
+    null,
+    resolution,
+    under ? settledRevision : revision,
+    null,
+    null,
+    null,
+    { generation }
+  );
   useEffect(() => {
     if (frame) useMultiViewStore.getState().setCellSizes([{ path, width: frame.width, height: frame.height }]);
   }, [frame, path]);
-  const size = frame ?? sizes;
+  // A region placed by its own frame's size: a live edit that turns or
+  // crops the photograph reaches the region before the whole frame beneath,
+  // which is hidden until it has the same size again.
+  const regionSize = drawn === 'region' && region.frame ? region.frame : null;
+  const size = regionSize ?? frame ?? sizes;
+  const backdrop =
+    frame && (!regionSize || (frame.width === regionSize.width && frame.height === regionSize.height)) ? frame : null;
   const shownRegion = region.frame?.region ?? null;
   const visible = zoom && size ? visibleRegion(zoom, { width, height }, size, dpr) : null;
   const visibleKey = visible?.join(',') ?? '';
@@ -127,7 +156,8 @@ export default function BrowserViewCell({
     // Keyed by value: the region and visible arrays are new each render.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [zoom?.scale, zoom?.center[0], zoom?.center[1], visibleKey, shownKey]);
-  // The kept full-resolution base is released when the cell leaves 100 %+.
+  // The kept full-resolution base is released when the cell leaves 100 %+,
+  // the kept GPU source of its live frames also when it closes at any zoom.
   const regionOn = asked !== null;
   useEffect(() => {
     if (!regionOn) return;
@@ -135,6 +165,15 @@ export default function BrowserViewCell({
       void invoke(Invokes.ReleaseBrowserCellRegion, { path }).catch(() => {});
     };
   }, [regionOn, path]);
+  const regionOnRef = useRef(regionOn);
+  regionOnRef.current = regionOn;
+  useEffect(
+    () => () => {
+      // With a region the effect above releases both.
+      if (!regionOnRef.current) void invoke(Invokes.ReleaseBrowserCellRegion, { path }).catch(() => {});
+    },
+    [path]
+  );
   const fit = size ? fitScaleOf({ width, height }, size, dpr) : 1;
   const scale = size && zoom ? zoom.scale / fit : 1;
   const photoW = size ? (size.width * fit) / dpr : width;
@@ -146,15 +185,15 @@ export default function BrowserViewCell({
   const part = drawn === 'region' && region.frame && shownRegion ? shownRegion : null;
   return (
     <div className="studio-mv-browser" style={{ height }} aria-busy={!frame && !error}>
-      {frame ? (
+      {backdrop ? (
         <img
-          src={frame.url}
+          src={backdrop.url}
           alt=""
           draggable={false}
           onLoad={() => reportLoaded(path, 'whole')}
           style={{ width: photoW * scale, height: photoH * scale, left, top, imageRendering }}
         />
-      ) : error ? (
+      ) : frame ? null : error ? (
         <TriangleAlert size={18} role="img" aria-label={error} />
       ) : (
         <Loader2 size={18} className="animate-spin" />

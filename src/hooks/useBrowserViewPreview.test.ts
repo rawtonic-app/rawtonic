@@ -7,11 +7,14 @@ import { Invokes } from '../components/ui/AppProperties';
 
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }));
 let complete: ((value: ArrayBuffer) => void)[];
-const jpeg = () => {
-  const buffer = new ArrayBuffer(12);
+let tokens = 0;
+/** A whole frame's answer: size, token, then a few frame bytes. */
+const jpeg = (token = ++tokens) => {
+  const buffer = new ArrayBuffer(20);
   const view = new DataView(buffer);
   view.setUint32(0, 6000, true);
   view.setUint32(4, 4000, true);
+  view.setBigUint64(8, BigInt(token), true);
   return buffer;
 };
 beforeEach(() => {
@@ -47,7 +50,8 @@ it('isolates secondary recipes, ignores a stale photo and releases its own URLs'
     targetResolution: 1024,
     lossless: null,
     region: null,
-    cell: null
+    cell: null,
+    have: null
   });
   rerender({ path: '/next.raw' });
   tick();
@@ -142,20 +146,26 @@ it("asks for a zoomed cell's region and places it where the backend says it lies
   const { result } = renderHook(() => useBrowserViewPreview('/photo.raw', null, 64, '', null, null, cell));
   tick();
   expect(invoke).toHaveBeenLastCalledWith(Invokes.RenderBrowserView, expect.objectContaining({ cell }));
-  const buffer = new ArrayBuffer(28);
+  const buffer = new ArrayBuffer(36);
   const view = new DataView(buffer);
   view.setUint32(0, 6000, true);
   view.setUint32(4, 4000, true);
   [2700, 1800, 600, 400].forEach((v, i) => view.setFloat32(8 + 4 * i, v, true));
+  view.setBigUint64(24, 7n, true);
   await act(async () => {
     complete[0](buffer);
   });
-  expect(result.current.frame).toMatchObject({ width: 6000, height: 4000, region: [0.45, 0.45, 0.1, 0.1] });
+  expect(result.current.frame).toMatchObject({
+    width: 6000,
+    height: 4000,
+    region: [0.45, 0.45, 0.1, 0.1],
+    token: '7'
+  });
 });
 
 it('reads a whole frame header without a region', () => {
-  const parsed = parseBrowserView(jpeg(), false);
-  expect(parsed).toEqual({ headerBytes: 8, width: 6000, height: 4000, region: null });
+  const parsed = parseBrowserView(jpeg(9), false);
+  expect(parsed).toEqual({ headerBytes: 16, width: 6000, height: 4000, region: null, token: '9' });
   expect(() => parseBrowserView(jpeg(), true)).toThrow('Empty browser view');
 });
 
@@ -173,4 +183,81 @@ it('clears a failed request once the same request succeeds again', async () => {
   await finish(0);
   expect(result.current.error).toBeNull();
   expect(result.current.frame).not.toBeNull();
+});
+
+describe('a new revision of the same frame (an edit)', () => {
+  const asked = () => vi.mocked(invoke).mock.calls.map(([, args]) => args as { have: string | null });
+
+  it('keeps the frame shown and asks at once, with the token of the frame held', async () => {
+    const { result, rerender } = renderHook(({ revision }) => useBrowserViewPreview('/a.raw', null, 1024, revision), {
+      initialProps: { revision: '1' }
+    });
+    tick();
+    await finish(0);
+    const shown = result.current.frame!;
+    rerender({ revision: '2' });
+    // Not hidden while the edit is developed, and asked without waiting.
+    expect(result.current.frame?.url).toBe(shown.url);
+    await act(async () => vi.advanceTimersByTime(0));
+    expect(asked()[1].have).toBe(shown.token);
+    // The same frame (a write of what was shown live): nothing changes.
+    await act(async () => complete[1](new ArrayBuffer(0)));
+    expect(result.current.frame).toBe(shown);
+    expect(URL.createObjectURL).toHaveBeenCalledTimes(1);
+  });
+
+  it('sends one at a time and the newest next, showing each that arrives', async () => {
+    const { result, rerender } = renderHook(({ revision }) => useBrowserViewPreview('/a.raw', null, 1024, revision), {
+      initialProps: { revision: '1' }
+    });
+    tick();
+    await finish(0);
+    rerender({ revision: '2' });
+    await act(async () => vi.advanceTimersByTime(0));
+    // A drag goes on while revision 2 is developed: only the newest waits.
+    rerender({ revision: '3' });
+    rerender({ revision: '4' });
+    await act(async () => vi.advanceTimersByTime(0));
+    expect(invoke).toHaveBeenCalledTimes(2);
+    await finish(1);
+    expect(result.current.frame?.url).toBe('blob:cell-2');
+    expect(invoke).toHaveBeenCalledTimes(3);
+    await finish(2);
+    expect(result.current.frame?.url).toBe('blob:cell-3');
+    expect(invoke).toHaveBeenCalledTimes(3);
+  });
+
+  it('asks in full when the frame it named was replaced before the answer (a quick zoom out and back)', async () => {
+    const { result, rerender } = renderHook(({ resolution }) => useBrowserViewPreview('/a.raw', null, resolution), {
+      initialProps: { resolution: 1024 }
+    });
+    tick();
+    await finish(0);
+    const first = result.current.frame!;
+    // Another size, then back before it arrives: both are asked.
+    rerender({ resolution: 2048 });
+    tick();
+    rerender({ resolution: 1024 });
+    tick();
+    expect(asked()[2].have).toBe(first.token);
+    // The other size arrives and is shown; then "you hold it" for the first.
+    await finish(1);
+    expect(result.current.frame?.url).not.toBe(first.url);
+    await act(async () => complete[2](new ArrayBuffer(0)));
+    // The frame shown is not the one named: asked again without its token.
+    expect(asked()).toHaveLength(4);
+    expect(asked()[3].have).toBeNull();
+  });
+
+  it('develops the frame anew in a new generation (a new display)', async () => {
+    const { rerender } = renderHook(
+      ({ generation }) => useBrowserViewPreview('/a.raw', null, 1024, '1', null, null, null, { generation }),
+      { initialProps: { generation: '0' } }
+    );
+    tick();
+    await finish(0);
+    rerender({ generation: '1' });
+    await act(async () => vi.advanceTimersByTime(0));
+    expect(asked()[1].have).toBeNull();
+  });
 });
