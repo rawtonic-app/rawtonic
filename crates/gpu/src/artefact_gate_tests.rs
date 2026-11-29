@@ -2875,3 +2875,6 @@ fn glow_metric_sees_a_pink_core_inside_a_grey_ring() {
     assert!(pink.value > 45.0, "{pink:?}");
     assert!(cells[1..].iter().all(|c| c.value.abs() < 1e-9), "{cells:?}");
 }
+
+#[path = "hue_constancy_tests.rs"]
+mod hue_constancy;
