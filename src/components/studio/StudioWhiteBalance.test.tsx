@@ -1,5 +1,6 @@
 import '../../i18n';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 const { invoke } = vi.hoisted(() => ({ invoke: vi.fn() }));
@@ -28,6 +29,29 @@ describe('white balance', () => {
     expect((temp as HTMLInputElement).value).toBe('6150');
     expect((screen.getByLabelText('White balance tint value') as HTMLInputElement).value).toBe('7');
     expect((screen.getByLabelText('White balance mode') as HTMLSelectElement).value).toBe('asShot');
+  });
+
+  it('keeps every digit typed into the As Shot temperature field', async () => {
+    invoke.mockResolvedValue({ temperature: 4040, tint: 7 });
+    const onChange = vi.fn();
+    const keyboard = userEvent.setup();
+    render(
+      <StudioWhiteBalance values={{}} imagePath="/s/a.NEF" disabled={false} onAuto={vi.fn()} onChange={onChange} />
+    );
+    const temp = (await screen.findByLabelText('White balance temperature value (K)')) as HTMLInputElement;
+    await keyboard.click(temp);
+    expect(document.activeElement).toBe(temp);
+    expect([temp.selectionStart, temp.selectionEnd]).toEqual([0, 4]);
+    await keyboard.keyboard('4');
+    expect(temp.value).toBe('4');
+    await keyboard.keyboard('800');
+    expect(temp.value).toBe('4800');
+    await keyboard.keyboard('{Enter}');
+    expect(onChange).toHaveBeenCalledExactlyOnceWith({
+      whiteBalance: 'custom',
+      wbTemperature: 4800,
+      wbTint: 7
+    });
   });
 
   it('puts the picker in the WB row beside the presets, as both reference editors do', async () => {
