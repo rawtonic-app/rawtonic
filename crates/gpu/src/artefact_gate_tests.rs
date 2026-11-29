@@ -3553,3 +3553,5 @@ fn print_edge_fringe_luminance_change() {
         println!("{line}");
     }
 }
+#[path = "hue_constancy_tests.rs"]
+mod hue_constancy;
