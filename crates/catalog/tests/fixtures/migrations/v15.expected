@@ -1,4 +1,4 @@
-# user_version 38
+# user_version 39
 # schema
 'index' | 'asset_imports_batch' | 'asset_imports' | 'CREATE INDEX asset_imports_batch ON asset_imports(batch_id)'
 'index' | 'asset_keywords_keyword' | 'asset_keywords' | 'CREATE INDEX asset_keywords_keyword ON asset_keywords(keyword)'
@@ -51,6 +51,7 @@
 'index' | 'stack_members_stack' | 'stack_members' | 'CREATE INDEX stack_members_stack ON stack_members(stack_id, position)'
 'index' | 'tasks_kind_state' | 'tasks' | 'CREATE INDEX tasks_kind_state ON tasks(kind, state)'
 'index' | 'versions_ai_facts' | 'versions' | 'CREATE INDEX versions_ai_facts ON versions(ai_facts, asset_id) WHERE ai_facts != 0'
+'index' | 'versions_copies' | 'versions' | 'CREATE INDEX versions_copies ON versions(asset_id) WHERE is_primary=0'
 'table' | 'asset_imports' | 'asset_imports' | 'CREATE TABLE "asset_imports"(
  asset_id TEXT PRIMARY KEY REFERENCES assets(id) ON DELETE CASCADE,
  batch_id INTEGER NOT NULL REFERENCES "import_batches"(id) ON DELETE CASCADE

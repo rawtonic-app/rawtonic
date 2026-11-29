@@ -4588,6 +4588,7 @@
         }
       },
       "metadataFilter": {
+        "addColumn": "Add a column",
         "aiFacts": {
           "aiDenoise": "AI Denoise",
           "aiMask": "AI selections",
@@ -4604,6 +4605,10 @@
         "all_other": "All ({{count}} values)",
         "apertureValue": "f/{{value}}",
         "button": "Metadata",
+        "chips": "Chosen metadata",
+        "chosenCount": "{{field}}: {{number}} chosen",
+        "column": "{{field}} column: show another field",
+        "excluded": "not {{value}}",
         "fields": {
           "ai": "AI edits",
           "aperture": "Aperture",
@@ -4626,6 +4631,7 @@
           "tiff": "TIFF"
         },
         "focalValue": "{{value}} mm",
+        "hideDays": "Hide the days of {{month}}",
         "hideMonths": "Hide the months of {{year}}",
         "isoValue": "ISO {{value}}",
         "label": "Metadata filter",
@@ -4642,6 +4648,9 @@
           "sourceType": "Not stated"
         },
         "rangeHint": "Click to choose a value, Shift-click to choose every value from the last one clicked",
+        "removeChoice": "Take back {{value}}",
+        "removeColumn": "Remove the {{field}} column",
+        "showDays": "Show the days of {{month}}",
         "showMonths": "Show the months of {{year}}",
         "sourceTypes": {
           "algorithmicallyEnhanced": "Enhanced by an algorithm",

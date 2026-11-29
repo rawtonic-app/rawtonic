@@ -4588,6 +4588,7 @@
         }
       },
       "metadataFilter": {
+        "addColumn": "Spalte hinzufügen",
         "aiFacts": {
           "aiDenoise": "KI-Rauschentfernung",
           "aiMask": "KI-Auswahlen",
@@ -4604,6 +4605,10 @@
         "all_other": "Alle ({{count}} Werte)",
         "apertureValue": "f/{{value}}",
         "button": "Metadaten",
+        "chips": "Gewählte Metadaten",
+        "chosenCount": "{{field}}: {{number}} gewählt",
+        "column": "Spalte {{field}}: anderes Feld zeigen",
+        "excluded": "ohne {{value}}",
         "fields": {
           "ai": "KI-Bearbeitungen",
           "aperture": "Blende",
@@ -4626,6 +4631,7 @@
           "tiff": "TIFF"
         },
         "focalValue": "{{value}} mm",
+        "hideDays": "Tage von {{month}} ausblenden",
         "hideMonths": "Monate von {{year}} ausblenden",
         "isoValue": "ISO {{value}}",
         "label": "Metadatenfilter",
@@ -4642,6 +4648,9 @@
           "sourceType": "Nicht angegeben"
         },
         "rangeHint": "Klicken wählt einen Wert, Umschalt-Klick jeden Wert ab dem zuletzt geklickten",
+        "removeChoice": "{{value}} zurücknehmen",
+        "removeColumn": "Spalte {{field}} entfernen",
+        "showDays": "Tage von {{month}} zeigen",
         "showMonths": "Monate von {{year}} zeigen",
         "sourceTypes": {
           "algorithmicallyEnhanced": "Algorithmisch verbessert",

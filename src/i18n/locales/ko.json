@@ -4455,6 +4455,7 @@
         }
       },
       "metadataFilter": {
+        "addColumn": "열 추가",
         "aiFacts": {
           "aiDenoise": "AI 노이즈 제거",
           "aiMask": "AI 선택 영역",
@@ -4470,6 +4471,10 @@
         "all_other": "전체 (값 {{count}}개)",
         "apertureValue": "f/{{value}}",
         "button": "메타데이터",
+        "chips": "선택한 메타데이터",
+        "chosenCount": "{{field}}: {{number}}개 선택",
+        "column": "{{field}} 열: 다른 항목 표시",
+        "excluded": "{{value}} 제외",
         "fields": {
           "ai": "AI 편집",
           "aperture": "조리개",
@@ -4492,6 +4497,7 @@
           "tiff": "TIFF"
         },
         "focalValue": "{{value}}mm",
+        "hideDays": "{{month}}의 날짜 숨기기",
         "hideMonths": "{{year}}년의 월 숨기기",
         "isoValue": "ISO {{value}}",
         "label": "메타데이터 필터",
@@ -4508,6 +4514,9 @@
           "sourceType": "표시 없음"
         },
         "rangeHint": "클릭하면 값 하나, Shift-클릭하면 마지막으로 클릭한 값부터 모든 값을 선택",
+        "removeChoice": "{{value}} 선택 취소",
+        "removeColumn": "{{field}} 열 제거",
+        "showDays": "{{month}}의 날짜 표시",
         "showMonths": "{{year}}년의 월 보기",
         "sourceTypes": {
           "algorithmicallyEnhanced": "알고리즘으로 향상",

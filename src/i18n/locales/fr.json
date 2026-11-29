@@ -4786,6 +4786,7 @@
         }
       },
       "metadataFilter": {
+        "addColumn": "Ajouter une colonne",
         "aiFacts": {
           "aiDenoise": "Réduction du bruit IA",
           "aiMask": "Sélections IA",
@@ -4803,6 +4804,10 @@
         "all_other": "Toutes ({{count}} valeurs)",
         "apertureValue": "f/{{value}}",
         "button": "Métadonnées",
+        "chips": "Métadonnées choisies",
+        "chosenCount": "{{field}} : {{number}} choisis",
+        "column": "Colonne {{field}} : afficher un autre champ",
+        "excluded": "sauf {{value}}",
         "fields": {
           "ai": "Retouches IA",
           "aperture": "Ouverture",
@@ -4825,6 +4830,7 @@
           "tiff": "TIFF"
         },
         "focalValue": "{{value}} mm",
+        "hideDays": "Masquer les jours de {{month}}",
         "hideMonths": "Masquer les mois de {{year}}",
         "isoValue": "ISO {{value}}",
         "label": "Filtre de métadonnées",
@@ -4841,6 +4847,9 @@
           "sourceType": "Non indiquée"
         },
         "rangeHint": "Cliquer choisit une valeur, Maj-clic choisit toutes les valeurs depuis la dernière cliquée",
+        "removeChoice": "Retirer {{value}}",
+        "removeColumn": "Supprimer la colonne {{field}}",
+        "showDays": "Afficher les jours de {{month}}",
         "showMonths": "Afficher les mois de {{year}}",
         "sourceTypes": {
           "algorithmicallyEnhanced": "Amélioré par un algorithme",
