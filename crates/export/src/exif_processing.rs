@@ -1924,6 +1924,89 @@ fn stripped_export_metadata(
     })
 }
 
+/// What the decoder's EXIF gives where the generic reader reads none (`export_metadata_with`).
+/// A lens name only the catalog infers (`stated_lens_name`) is never written.
+fn apply_decoder_exif(metadata: &mut Metadata, meta: RawMetadata) {
+    if !meta.make.is_empty() {
+        metadata.set_tag(ExifTag::Make(meta.make.clone()));
+    }
+    if !meta.model.is_empty() {
+        metadata.set_tag(ExifTag::Model(meta.model.clone()));
+    }
+    let exif = meta.exif;
+    if let Some(artist) = exif.artist.filter(|s| !s.trim().is_empty()) {
+        metadata.set_tag(ExifTag::Artist(artist));
+    }
+    if let Some(copyright) = exif.copyright.filter(|s| !s.trim().is_empty()) {
+        metadata.set_tag(ExifTag::Copyright(copyright));
+    }
+    // The decoder gives only an ASCII-typed comment (a non-TIFF RAW's
+    // UNDEFINED one is not read, as for the shown map); it is written
+    // with the ASCII code that type implies.
+    if let Some(comment) = exif.user_comment
+        && !comment
+            .trim_matches(|c: char| c == '\0' || c.is_whitespace())
+            .is_empty()
+    {
+        metadata.set_tag(ExifTag::UserComment(user_comment_bytes(
+            comment.trim_matches('\0'),
+        )));
+    }
+    if let Some(dt) = exif.date_time_original {
+        metadata.set_tag(ExifTag::DateTimeOriginal(exif_datetime(&dt)));
+    }
+    if let Some(dt) = exif.create_date {
+        metadata.set_tag(ExifTag::CreateDate(exif_datetime(&dt)));
+    }
+    if let Some(lens_make) = exif.lens_make.filter(|s| !s.trim().is_empty()) {
+        metadata.set_tag(ExifTag::LensMake(lens_make));
+    }
+    if let Some(lens_model) = exif.lens_model.filter(|s| !s.trim().is_empty()) {
+        metadata.set_tag(ExifTag::LensModel(lens_model));
+    }
+    if let Some(f) = exif.fnumber {
+        metadata.set_tag(ExifTag::FNumber(vec![uR64 {
+            nominator: f.n,
+            denominator: f.d,
+        }]));
+    }
+    if let Some(t) = exif.exposure_time {
+        metadata.set_tag(ExifTag::ExposureTime(vec![uR64 {
+            nominator: t.n,
+            denominator: t.d,
+        }]));
+    }
+    if let Some(fl) = exif.focal_length {
+        metadata.set_tag(ExifTag::FocalLength(vec![uR64 {
+            nominator: fl.n,
+            denominator: fl.d,
+        }]));
+    }
+    if let Some(iso) = exif.iso_speed {
+        metadata.set_tag(ExifTag::ISO(vec![iso as u16]));
+    } else if let Some(iso) = exif.iso_speed_ratings {
+        metadata.set_tag(ExifTag::ISO(vec![iso]));
+    }
+    if let Some(ev) = exif.exposure_bias {
+        metadata.set_tag(ExifTag::ExposureCompensation(vec![iR64 {
+            nominator: ev.n,
+            denominator: ev.d,
+        }]));
+    }
+    if let Some(flash) = exif.flash {
+        metadata.set_tag(ExifTag::Flash(vec![flash]));
+    }
+    if let Some(metering) = exif.metering_mode {
+        metadata.set_tag(ExifTag::MeteringMode(vec![metering]));
+    }
+    if let Some(wb) = exif.white_balance {
+        metadata.set_tag(ExifTag::WhiteBalance(vec![wb]));
+    }
+    if let Some(prog) = exif.exposure_program {
+        metadata.set_tag(ExifTag::ExposureProgram(vec![prog]));
+    }
+}
+
 /// The EXIF and XMP an export carries. Its EXIF is read from the original
 /// itself (native values: rationals, the whole UserComment); `exif_sidecar`
 /// returns only what the user changed of it: the EXIF text edits
@@ -2134,84 +2217,7 @@ pub fn export_metadata_with(
             && let Ok(decoder) = loader.get_decoder(&raw_source)
             && let Ok(meta) = decoder.raw_metadata(&raw_source, &Default::default())
         {
-            if !meta.make.is_empty() {
-                metadata.set_tag(ExifTag::Make(meta.make.clone()));
-            }
-            if !meta.model.is_empty() {
-                metadata.set_tag(ExifTag::Model(meta.model.clone()));
-            }
-            let exif = meta.exif;
-            if let Some(artist) = exif.artist.filter(|s| !s.trim().is_empty()) {
-                metadata.set_tag(ExifTag::Artist(artist));
-            }
-            if let Some(copyright) = exif.copyright.filter(|s| !s.trim().is_empty()) {
-                metadata.set_tag(ExifTag::Copyright(copyright));
-            }
-            // The decoder gives only an ASCII-typed comment (a non-TIFF RAW's
-            // UNDEFINED one is not read, as for the shown map); it is written
-            // with the ASCII code that type implies.
-            if let Some(comment) = exif.user_comment
-                && !comment
-                    .trim_matches(|c: char| c == '\0' || c.is_whitespace())
-                    .is_empty()
-            {
-                metadata.set_tag(ExifTag::UserComment(user_comment_bytes(
-                    comment.trim_matches('\0'),
-                )));
-            }
-            if let Some(dt) = exif.date_time_original {
-                metadata.set_tag(ExifTag::DateTimeOriginal(exif_datetime(&dt)));
-            }
-            if let Some(dt) = exif.create_date {
-                metadata.set_tag(ExifTag::CreateDate(exif_datetime(&dt)));
-            }
-            if let Some(lens_make) = exif.lens_make.filter(|s| !s.trim().is_empty()) {
-                metadata.set_tag(ExifTag::LensMake(lens_make));
-            }
-            if let Some(lens_model) = exif.lens_model.filter(|s| !s.trim().is_empty()) {
-                metadata.set_tag(ExifTag::LensModel(lens_model));
-            }
-            if let Some(f) = exif.fnumber {
-                metadata.set_tag(ExifTag::FNumber(vec![uR64 {
-                    nominator: f.n,
-                    denominator: f.d,
-                }]));
-            }
-            if let Some(t) = exif.exposure_time {
-                metadata.set_tag(ExifTag::ExposureTime(vec![uR64 {
-                    nominator: t.n,
-                    denominator: t.d,
-                }]));
-            }
-            if let Some(fl) = exif.focal_length {
-                metadata.set_tag(ExifTag::FocalLength(vec![uR64 {
-                    nominator: fl.n,
-                    denominator: fl.d,
-                }]));
-            }
-            if let Some(iso) = exif.iso_speed {
-                metadata.set_tag(ExifTag::ISO(vec![iso as u16]));
-            } else if let Some(iso) = exif.iso_speed_ratings {
-                metadata.set_tag(ExifTag::ISO(vec![iso]));
-            }
-            if let Some(ev) = exif.exposure_bias {
-                metadata.set_tag(ExifTag::ExposureCompensation(vec![iR64 {
-                    nominator: ev.n,
-                    denominator: ev.d,
-                }]));
-            }
-            if let Some(flash) = exif.flash {
-                metadata.set_tag(ExifTag::Flash(vec![flash]));
-            }
-            if let Some(metering) = exif.metering_mode {
-                metadata.set_tag(ExifTag::MeteringMode(vec![metering]));
-            }
-            if let Some(wb) = exif.white_balance {
-                metadata.set_tag(ExifTag::WhiteBalance(vec![wb]));
-            }
-            if let Some(prog) = exif.exposure_program {
-                metadata.set_tag(ExifTag::ExposureProgram(vec![prog]));
-            }
+            apply_decoder_exif(&mut metadata, meta);
         }
     }
 
@@ -3375,48 +3381,53 @@ mod tests {
         }
     }
 
-    /// A lens name the catalog infers from the maker note (a Pentax DNG's
-    /// LensRec, a Canon CR3's CMT2 name: `stated_lens_name`, LENSID1) is for
-    /// the Library only: the Keep-Metadata export's fallback, which reads the
-    /// decoder's EXIF where the generic reader finds none, never writes it
-    /// as LensModel or LensMake, and the shown map holds none.
+    /// A lens name only the catalog infers from the maker note (a Pentax
+    /// DNG's LensRec, a Canon CR3's CMT2 name: `stated_lens_name`, LENSID1)
+    /// is for the Library: the Keep-Metadata export's decoder fallback
+    /// writes the file's own tags (the camera's make and model reach the
+    /// JPEG) and never that name as LensModel or LensMake; the file's own
+    /// lens tags are written.
     #[test]
     fn catalog_only_lens_name_stays_out_of_the_export() {
-        use super::OutputColorSpace;
-
-        let dir = tempfile::tempdir().unwrap();
-        let source = dir.path().join("photo.DNG");
-        let bytes = b"no generic EXIF";
-        std::fs::write(&source, bytes).unwrap();
-        let path = source.to_str().unwrap();
-        let map = super::exif_data_with(path, bytes, &|| {
-            Some(RawMetadata {
+        let exported = |lens_model: Option<&str>| {
+            let mut metadata = Metadata::new();
+            let mut raw = RawMetadata {
                 make: "PENTAX".into(),
+                model: "K-x".into(),
                 stated_lens_name: Some("Pentax smc PENTAX-DA L 18-55mm F3.5-5.6".into()),
                 ..Default::default()
-            })
-        });
-        assert!(!map.contains_key("LensModel") && !map.contains_key("LensMake"));
-        let metadata = super::export_metadata_with(
-            path,
-            "jpg",
-            OutputColorSpace::Srgb,
-            true,
-            false,
-            false,
-            32,
-            24,
-            false,
-            &|| Some(map.clone()),
-            &|| None,
-        )
-        .unwrap();
-        let mut jpeg = small_jpeg();
-        embed_export_metadata(&mut jpeg, "jpg", &metadata).unwrap();
-        let read = jpeg_exif_tags(&jpeg);
+            };
+            raw.exif.lens_model = lens_model.map(Into::into);
+            super::apply_decoder_exif(&mut metadata, raw);
+            let mut jpeg = small_jpeg();
+            let export = ExportMetadata {
+                exif: metadata,
+                xmp: None,
+                generated: false,
+            };
+            embed_export_metadata(&mut jpeg, "jpg", &export).unwrap();
+            jpeg_exif_tags(&jpeg)
+        };
+        let read = exported(None);
+        let text = |read: &exif::Exif, tag| {
+            read.get_field(tag, exif::In::PRIMARY)
+                .map(|f| f.display_value().to_string())
+        };
+        assert!(
+            text(&read, exif::Tag::Model)
+                .unwrap_or_default()
+                .contains("K-x"),
+            "the decoder's own tags reach the JPEG"
+        );
         for tag in [exif::Tag::LensModel, exif::Tag::LensMake] {
             assert!(read.get_field(tag, exif::In::PRIMARY).is_none(), "{tag}");
         }
+        let own = exported(Some("smc PENTAX-DA 50mm F1.8"));
+        assert!(
+            text(&own, exif::Tag::LensModel)
+                .unwrap_or_default()
+                .contains("50mm F1.8")
+        );
     }
 
     /// A little-endian TIFF whose EXIF holds FocalLength 50 mm and, when
