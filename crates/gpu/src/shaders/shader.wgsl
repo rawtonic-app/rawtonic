@@ -4481,7 +4481,7 @@ fn highlights_v23_target(target_luma: f32, pixel_luma: f32, highlights_adj: f32)
 // walls) differ by less than 1.5 EV within the ring and keep version 23's
 // response. Chosen on the user's frame and a numpy port of this function,
 // checked on the slider atlas (Highlights −100 / −50 green in every family;
-// bright detail at −100 0.07 lower in the coarsest band, light rim 0.3 L*
+// bright detail at −100 up to 0.08 lower in the coarsest band, light rim 0.3 L*
 // lower), on a synthetic lettering test (`tone_version_24_highlights_no_
 // rim_in_bright_shapes`: rim 5.1 → 0.1 L*) and on the artefact gate.
 const HL_V24_EDGE_FROM: f32 = 0.9;
