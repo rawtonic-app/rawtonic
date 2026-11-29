@@ -422,9 +422,11 @@ def write_report(path, head, verdict, failures, warnings, notes, results, base, 
             m = L.median([results[k]["dL_bands"][b] for k in ks if results[k]["dL_bands"][b] is not None])
             cells.append(fmt(m, 1))
         lines.append(f"| {edit} | " + " | ".join(cells) + " |")
-    lines += ["", "## Strata (scored photos)", "", "| stratum | photos |", "|---|---|"]
+    usable = L.usable(ids, results)
+    lines += ["", "## Strata (usable photos: rendered, registered, with valid windows)", "", "| stratum | photos |",
+              "|---|---|"]
     for name, members in sorted(L.strata(photos, ids).items()):
-        n = sum(1 for m in members if any(k[0] == m and not results[k].get("error") for k in results))
+        n = sum(1 for m in members if m in usable)
         lines.append(f"| {name} | {n} |")
     lines += ["", "Not covered: masks and local adjustments, crops and geometry tools, AI tools, export formats other "
               "than 16-bit sRGB TIFF, colours beyond sRGB (Camera Raw's references are sRGB; such windows are marked "
@@ -495,6 +497,10 @@ def main():
     if a.rebuild_baseline:
         if not baseline:
             sys.exit("photo-gate: no baseline.json to rebuild")
+        if (baseline.get("set_sha256"), baseline.get("edits_sha256")) != (sha256_file(logic.SET_TSV),
+                                                                           sha256_file(logic.EDITS_TSV)):
+            sys.exit("photo-gate: set.tsv/edits.tsv differ from the ones the baseline was blessed with; "
+                     "bless again instead of rebuilding")
         if a.cli or partial or a.src or a.against or a.holdout or a.bless:
             sys.exit("photo-gate: --rebuild-baseline builds the blessed commit itself and renders the whole "
                      "validation set; it takes no other mode")
@@ -503,8 +509,7 @@ def main():
         src = refs / "work" / f"base-{commit[:12]}-{os.getpid()}-{int(time.time())}"
         subprocess.run(["git", "worktree", "add", "--detach", str(src), commit], cwd=REPO, check=True,
                        capture_output=True)
-        atexit.register(subprocess.run, ["git", "worktree", "remove", "--force", str(src)], cwd=REPO,
-                        capture_output=True)
+        atexit.register(remove_worktree, src)
     if a.against:
         partial = True
     if (a.bless or a.holdout) and (dirty or partial or a.src):
@@ -657,6 +662,7 @@ def bless(refs, rdir, commit, cli_sha, results):
     keep = ("median", "p95", "mean_hi", "mean_sh", "worst_window", "clip_pp", "refclip_pct", "effect", "effect_err",
             "render_sha256")
     data = {"commit": commit, "cli_sha256": cli_sha, "hardware": hardware(),
+            "set_sha256": sha256_file(logic.SET_TSV), "edits_sha256": sha256_file(logic.EDITS_TSV),
             "date": dt.date.today().isoformat(),
             "renders": {f"{k[0]}/{k[1]}": {f: (round(r[f], 4) if isinstance(r.get(f), float) else r.get(f))
                                            for f in keep} for k, r in sorted(results.items())}}
@@ -677,13 +683,26 @@ def hardware():
     return f"{model}, {platform.system()} {platform.release()}"
 
 
+def remove_worktree(path):
+    """Remove the rebuild's own worktree, never with --force: if someone changed files in it, keep it and say so."""
+    r = subprocess.run(["git", "worktree", "remove", str(path)], cwd=REPO, capture_output=True, text=True)
+    if r.returncode:
+        print(f"photo-gate: kept the rebuild worktree {path} (it has changes; remove it with git worktree remove)")
+
+
 def prune(refs, *current):
     """Keep the renders of every blessed baseline, of this run and the four newest other builds (about 2 GB
     each; comparisons between recent commits reuse them); drop older sets."""
     keep = {d.name for d in current if d}
     for p in (refs / "baselines").glob("*.json") if (refs / "baselines").exists() else []:
         keep.add(json.loads(p.read_text())["renders"])
-    sets = sorted((d for d in (refs / "renders").iterdir() if d.is_dir() and d.name not in keep),
+    def is_render_set(d):   # only folders the gate made (about.json with the CLI hash), never anything else
+        try:
+            return "cli_sha256" in json.loads((d / "about.json").read_text())
+        except (OSError, ValueError):
+            return False
+    sets = sorted((d for d in (refs / "renders").iterdir()
+                   if d.is_dir() and d.name not in keep and is_render_set(d)),
                   key=lambda d: d.stat().st_mtime, reverse=True)
     for d in sets[4:]:
         shutil.rmtree(d)

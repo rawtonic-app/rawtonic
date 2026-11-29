@@ -2,6 +2,7 @@
  "cli_sha256": "5e8d10c5df88b327c7ea9dcc6cf9179896bbbeccfc09d2d7ee066b8e498bf555",
  "commit": "fdb4713bda645ced5c861569cef5ae53f76b1ed9",
  "date": "2026-11-29",
+ "edits_sha256": "d0ff859751a84d8c1c1b26f04497230a7806871a9fbb57d3a6bb072d46d78152",
  "hardware": "Apple M4 Pro, Darwin 27.0.0",
  "renders": {
   "c000/cldh": {
@@ -8644,5 +8645,6 @@
    "render_sha256": "026bc4492f67030388fdf454f1c28bb4fbfe41be9a6930e5e483df5a5941d14f",
    "worst_window": 5.4196
   }
- }
+ },
+ "set_sha256": "5e9169453491c6edcc83adebb639a38b676b93ae2b8b3383c33d2398587c3b1b"
 }
