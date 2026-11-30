@@ -1090,6 +1090,13 @@ export function formatCombo(combo: string[], osPlatform: string, language = 'en'
   return combo.map((part) => formatKeyCode(part, osPlatform, withCtrl, language)).join('+');
 }
 
+/** Each key of a combo named on its own, as the Preferences shortcut list shows them ("Ctrl", "+"):
+ * the key is named in the combo's context, so ⌘/Ctrl with Equal reads "+" there as in the menus. */
+export function comboKeyLabels(combo: string[], osPlatform: string, language = 'en'): string[] {
+  const withCtrl = combo.includes('ctrl');
+  return combo.map((part) => formatKeyCode(part, osPlatform, withCtrl, language));
+}
+
 /** The first key of an action for tooltips ("B", "Ctrl+Shift+E", "⇧⌘E"),
  * or null when it has none. */
 export function shortcutHint(

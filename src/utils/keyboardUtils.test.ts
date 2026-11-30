@@ -7,6 +7,7 @@ import {
   conflictingActions,
   fieldOwnsKey,
   comboKeyChar,
+  comboKeyLabels,
   formatCombo,
   eventCode,
   normalizeCombo,
@@ -124,6 +125,12 @@ describe('keybinds', () => {
       expect(formatCombo(['BracketLeft'], 'windows')).toBe('Ü');
       expect(formatCombo(['Equal'], 'windows')).toBe('^');
       expect(comboKeyChar('BracketRight')).toBe('¨');
+      // Zoom In (⌘/Ctrl with Equal) reads + everywhere, also key by key in Preferences.
+      expect(shortcutHint('zoom_in', null, 'windows')).toBe('Ctrl++');
+      expect(comboKeyLabels(['ctrl', 'Equal'], 'windows')).toEqual(['Ctrl', '+']);
+      expect(comboKeyLabels(['ctrl', 'Equal'], 'macos')).toEqual(['⌘', '+']);
+      expect(comboKeyLabels(['Equal'], 'windows')).toEqual(['^']);
+      expect(comboKeyLabels(['BracketRight'], 'windows')).toEqual(['¨']);
     } finally {
       setLayoutChars(new Map());
     }
@@ -243,6 +250,11 @@ describe.each([
     expect(shortcutHint('rotate_left', null, platform)).toBe(left.label);
     expect(shortcutHint('rotate_right', null, platform)).toBe(right.label);
     expect(bracketKeyLabels(platform)).toEqual({ smaller: left.label, larger: right.label });
+    // Preferences names the keys one by one in the combo's context: Zoom In stays +.
+    expect(comboKeyLabels(['BracketLeft'], platform)).toEqual([left.label]);
+    expect(comboKeyLabels(['shift', 'BracketRight'], platform)).toEqual(['Shift', right.label]);
+    expect(comboKeyLabels(['ctrl', 'Equal'], platform)).toEqual([platform === 'macos' ? '⌘' : 'Ctrl', '+']);
+    expect(shortcut('zoom_in')).toBe(platform === 'macos' ? '⌘+' : 'Ctrl++');
   });
 
   it.each(['macos', 'windows'] as const)('shows distinct Rotate labels on %s', (platform) => {
