@@ -910,6 +910,7 @@ pub(crate) async fn render_browser_view(
     region: Option<(f32, f32, f32, f32)>,
     cell: Option<BrowserCell>,
     have: Option<String>,
+    marks: Option<bool>,
     app_handle: tauri::AppHandle,
 ) -> Result<tauri::ipc::Response, String> {
     static GATE: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
@@ -928,7 +929,8 @@ pub(crate) async fn render_browser_view(
         } else {
             CELL_RENDER
         };
-        let recipe = js_adjustments.unwrap_or_else(|| live_recipe_of(&path));
+        let mut recipe = js_adjustments.unwrap_or_else(|| live_recipe_of(&path));
+        let marks = browser_view_marks(&mut recipe, marks, cell.is_some());
         let cell = cell.and_then(|c| Some((c, cell_zoom(c.zoom)?)));
         let token = browser_view_token(
             &path,
@@ -953,6 +955,7 @@ pub(crate) async fn render_browser_view(
                 region,
                 token,
                 caller,
+                marks,
             );
         };
         render_browser_region(
@@ -1021,13 +1024,26 @@ fn browser_view_token(
     hash.finish() | 1
 }
 
+/// Whether a browser view draws its recipe's clipping marks: only a whole
+/// frame asked for with them (`marks`, the Linux 100 % region's backdrop,
+/// shown as the editor's own frame). Without them the view's choice
+/// (`showClipping`) leaves the recipe, so such a frame never keys on it.
+fn browser_view_marks(recipe: &mut serde_json::Value, marks: Option<bool>, cell: bool) -> bool {
+    let marks = marks == Some(true) && !cell;
+    if !marks && let Some(fields) = recipe.as_object_mut() {
+        fields.remove("showClipping");
+    }
+    marks
+}
+
 /// The framing a browser view is developed with (crop, orientation,
-/// flips, straightening, warp; `editor_preview::split_frame_key`), as
+/// flips, straightening, warp; `editor_preview::placement_key`), as
 /// little-endian u64 in its header: a cell shows the whole frame beneath
 /// its region only when both have the same, so a live flip (same size)
-/// never shows the old framing beside the new one during a pan.
+/// never shows the old framing beside the new one during a pan, while a
+/// vignetting change (brightness only) keeps the whole frame beneath.
 fn browser_geometry_key(path: &str, recipe: &serde_json::Value) -> u64 {
-    crate::editor_preview::split_frame_key(path, recipe) | 1
+    crate::editor_preview::placement_key(path, recipe) | 1
 }
 
 /// The browser cells' region bases (Linux), apart from the native cells'.
@@ -1174,6 +1190,7 @@ fn render_browser_whole(
     region: Option<(f32, f32, f32, f32)>,
     token: u64,
     caller: &'static str,
+    marks: bool,
 ) -> Result<tauri::ipc::Response, String> {
     let worker = worker(app_handle);
     // At most eight prepared cells; browsing a large session must not
@@ -1211,6 +1228,7 @@ fn render_browser_whole(
         app_handle,
         context,
         DevelopInput {
+            show_clipping: marks,
             path: &prepared.path,
             recipe: &prepared.recipe,
             facts: prepared.facts,
@@ -1826,6 +1844,10 @@ fn prepare_in(
 /// left is `crop_offset` (base px) into the photograph's oriented frame.
 struct DevelopInput<'a> {
     path: &'a str,
+    /// Draw the recipe's clipping marks (`showClipping`): only a frame shown
+    /// as the editor's own (the Linux 100 % region's backdrop); cells and
+    /// the split's before never show them.
+    show_clipping: bool,
     recipe: &'a serde_json::Value,
     facts: Facts,
     image: &'a DynamicImage,
@@ -2030,7 +2052,9 @@ fn develop_rgba(
         crate::photo_library::library_of_str(input.path).as_deref(),
     );
     adjustments.global.detail_scale = input.scale;
-    adjustments.global.show_clipping = 0;
+    if !input.show_clipping {
+        adjustments.global.show_clipping = 0;
+    }
     adjustments.color_noise_measurement = input.noise_measurement.map(Box::new);
     adjustments.photo_placement = input.placement;
     adjustments.flare_samples = input.flare_samples;
@@ -2168,6 +2192,7 @@ fn develop(
         app_handle,
         context,
         DevelopInput {
+            show_clipping: false,
             path: &prepared.path,
             recipe: &prepared.recipe,
             facts: prepared.facts,
@@ -2288,6 +2313,7 @@ pub(crate) fn develop_whole(
         app_handle,
         context,
         DevelopInput {
+            show_clipping: false,
             path: &prepared.path,
             recipe: &prepared.recipe,
             facts: prepared.facts,
@@ -4053,6 +4079,7 @@ fn develop_region_in(
         app_handle,
         context,
         DevelopInput {
+            show_clipping: false,
             path,
             recipe: &recipe,
             facts: base.facts,
@@ -4399,6 +4426,7 @@ fn develop_interim_region(
         app_handle,
         context,
         DevelopInput {
+            show_clipping: false,
             path,
             recipe,
             facts,
@@ -5998,11 +6026,28 @@ mod tests {
     }
 
     #[test]
+    fn only_a_whole_browser_view_asked_with_marks_keeps_the_clipping_choice() {
+        let asked = serde_json::json!({"exposure": 1.0, "showClipping": 3});
+        let mut recipe = asked.clone();
+        assert!(browser_view_marks(&mut recipe, Some(true), false));
+        assert_eq!(recipe, asked);
+        for (marks, cell) in [(None, false), (Some(false), false), (Some(true), true)] {
+            let mut recipe = asked.clone();
+            assert!(!browser_view_marks(&mut recipe, marks, cell));
+            assert_eq!(recipe, serde_json::json!({"exposure": 1.0}));
+        }
+    }
+
+    #[test]
     fn a_browser_frame_geometry_key_follows_the_framing_only() {
         let base = serde_json::json!({"exposure": 0.0, "flipHorizontal": false});
         let key = browser_geometry_key("a.jpg", &base);
         let toned = serde_json::json!({"exposure": 1.0, "flipHorizontal": false});
         assert_eq!(key, browser_geometry_key("a.jpg", &toned));
+        // Vignetting changes brightness only: the whole frame stays beneath.
+        let vignetted = serde_json::json!({"exposure": 0.0, "flipHorizontal": false,
+            "lensManualVignetteAmount": -40, "lensManualVignetteMidpoint": 20});
+        assert_eq!(key, browser_geometry_key("a.jpg", &vignetted));
         for framing in [
             serde_json::json!({"exposure": 0.0, "flipHorizontal": true}),
             serde_json::json!({"exposure": 0.0, "flipHorizontal": false, "flipVertical": true}),
