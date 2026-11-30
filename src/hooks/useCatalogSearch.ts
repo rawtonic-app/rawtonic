@@ -57,14 +57,19 @@ export function useCatalogSearch() {
   // and eyes read or called are catalog changes too: searches, lists and smart albums follow
   // them.
   // When the user last changed a filter or the search box (a metadata
-  // value, a rating, a flag, a choice cleared, typing): the background
+  // value, a rating, a flag, a choice cleared, typing, Text or Content
+  // mode, which takes the text filter away or back): the background
   // pass's facts wait for a pause after it. Followed through the store,
   // so a change renders nothing more here.
   const lastAsked = useRef(-Infinity);
   useEffect(
     () =>
       useLibraryStore.subscribe((state, before) => {
-        if (state.filterCriteria !== before.filterCriteria || state.searchCriteria !== before.searchCriteria)
+        if (
+          state.filterCriteria !== before.filterCriteria ||
+          state.searchCriteria !== before.searchCriteria ||
+          searchTextFilter(state) !== searchTextFilter(before)
+        )
           lastAsked.current = Date.now();
       }),
     []

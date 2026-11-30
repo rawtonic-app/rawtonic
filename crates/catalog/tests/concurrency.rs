@@ -279,3 +279,71 @@ fn a_facts_batch_cut_short_by_a_busy_library_returns_what_it_recorded() {
     assert_eq!((recorded, rated.len()), (2, 2));
     assert_eq!(lib.facts_backlog().unwrap(), 0);
 }
+
+/// The content-hash pass beside a writer that keeps the library beyond the
+/// busy timeout: the hash recorded before is counted, the next batch
+/// begins at the photograph whose write timed out (XMPQ1, review r3).
+#[test]
+fn a_checksum_batch_cut_short_by_a_busy_library_counts_what_it_recorded() {
+    use std::sync::atomic::AtomicBool;
+    let temp = tempfile::tempdir().unwrap();
+    let capture = temp.path().join("Capture");
+    let lib = Library::create(temp.path(), "Hashes", Mode::Session).unwrap();
+    for name in ["A.ARW", "B.ARW", "C.ARW"] {
+        std::fs::write(capture.join(name), name).unwrap();
+        lib.add_asset(&capture.join(name)).unwrap();
+    }
+    let db = temp.path().join("session.sqlite");
+    let ids: Vec<String> = ["A.ARW", "B.ARW", "C.ARW"]
+        .iter()
+        .map(|name| lib.asset_at(&capture.join(name)).unwrap().unwrap().id)
+        .collect();
+    let hashed = |lib: &Library| {
+        ids.iter()
+            .filter(|id| lib.checksum(id).unwrap().is_some())
+            .count()
+    };
+    // A writer takes the library once A is hashed (between two photos the
+    // pass sleeps `pause`) and holds it past B's write.
+    let (locked, wait) = mpsc::channel();
+    let (release, released) = mpsc::channel::<()>();
+    let writer = std::thread::spawn(move || {
+        let conn = rusqlite::Connection::open(&db).unwrap();
+        loop {
+            let done: i64 = conn
+                .query_row(
+                    "SELECT count(*) FROM assets WHERE sha256 IS NOT NULL",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            if done >= 1 {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        conn.execute_batch("BEGIN IMMEDIATE").unwrap();
+        locked.send(()).unwrap();
+        released.recv().unwrap();
+        conn.execute_batch("COMMIT").unwrap();
+    });
+    let mut cursor = 0;
+    let (looked, recorded) = lib
+        .fill_checksums(
+            &mut cursor,
+            64,
+            Duration::from_millis(300),
+            &AtomicBool::new(false),
+        )
+        .expect("the hash recorded before is counted");
+    wait.recv().unwrap();
+    assert_eq!((looked, recorded), (2, 1));
+    assert_eq!(hashed(&lib), 1);
+    release.send(()).unwrap();
+    writer.join().unwrap();
+    let (_, recorded) = lib
+        .fill_checksums(&mut cursor, 64, Duration::ZERO, &AtomicBool::new(false))
+        .unwrap();
+    assert_eq!(recorded, 2);
+    assert_eq!(hashed(&lib), 3);
+}

@@ -42,12 +42,15 @@ export function metadataWritten(path: string): boolean {
  * the command), which the session bar's XMP count follows — also a failed one.
  * `sidecarsOnly`: the write changes only XMP sidecars and their status
  * (`XMP_STATUS_CHANGED`), nothing searches find (no `CATALOG_CHANGED`).
+ * `quiet`: one part of a batch that announces its catalog change itself,
+ * once, when all its parts settled (`undoApplied`); other writes meanwhile
+ * still announce theirs.
  */
 export function invokeInOrder<T>(
   command: string,
   args: InvokeArgs,
   kind = command,
-  { sidecarsOnly = false }: { sidecarsOnly?: boolean } = {}
+  { sidecarsOnly = false, quiet = false }: { sidecarsOnly?: boolean; quiet?: boolean } = {}
 ): Promise<T> {
   const paths = (args as { paths?: unknown }).paths;
   const ratedPaths =
@@ -70,11 +73,11 @@ export function invokeInOrder<T>(
     }
   });
   last = run.catch(() => undefined);
-  void run.finally(sidecarsOnly ? xmpStatusChanged : catalogChanged).catch(() => undefined);
+  if (!quiet) void run.finally(sidecarsOnly ? xmpStatusChanged : catalogChanged).catch(() => undefined);
   return run;
 }
 
-export { CATALOG_CHANGED, catalogChanged, holdingCatalogChanges } from './catalogEvents';
+export { CATALOG_CHANGED, catalogChanged } from './catalogEvents';
 
 /** Fired after the photographs' context menu changed a session album, so
  * the Albums tool shows the new counts and content (re-exported by

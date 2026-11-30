@@ -2,34 +2,9 @@
  * searches, value lists and smart albums show what it holds now. */
 export const CATALOG_CHANGED = 'rawtonic:catalog-changed';
 
-/** Writes running as one batch (`holdingCatalogChanges`); while any runs,
- * their announcements wait and go out once at its end. */
-let holding = 0;
-let held = false;
-
 export function catalogChanged() {
-  if (holding > 0) {
-    held = true;
-    return;
-  }
   // A write may settle after the page (or a test's document) is gone.
   if (typeof window !== 'undefined') window.dispatchEvent(new Event(CATALOG_CHANGED));
-}
-
-/** Runs `batch` (several writes of one action, part by part) and announces
- * the catalog changes it made once, when it settled: searches and value
- * lists are asked again once, not after every part (XMPQ1). */
-export async function holdingCatalogChanges<T>(batch: () => Promise<T>): Promise<T> {
-  holding++;
-  try {
-    return await batch();
-  } finally {
-    holding--;
-    if (holding === 0 && held) {
-      held = false;
-      catalogChanged();
-    }
-  }
 }
 
 /** Fired after writes that changed only photographs' XMP sidecars and

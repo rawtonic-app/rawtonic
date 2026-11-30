@@ -379,12 +379,31 @@ it('waits with the facts a background pass recorded until filter clicks pause, t
   expect(changes).toHaveBeenCalledTimes(2);
   window.removeEventListener('rawtonic:catalog-changed', changes);
   act(() => useLibraryStore.getState().setFilterCriteria({ rating: 0 }));
+  // And Text → Content, which takes the typed text filter away.
+  useLibraryStore.setState({ searchCriteria: { text: 'bride', tags: [], mode: 'OR' } });
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(BACKGROUND_REASK_PAUSE_MS * 2);
+  });
+  window.addEventListener('rawtonic:catalog-changed', changes);
+  act(() => useLibraryStore.setState({ searchMode: 'content' }));
+  act(() => listeners.get('library-facts-recorded')?.());
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(BACKGROUND_REASK_PAUSE_MS - 100);
+  });
+  expect(changes).toHaveBeenCalledTimes(2);
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(200);
+  });
+  expect(changes).toHaveBeenCalledTimes(3);
+  window.removeEventListener('rawtonic:catalog-changed', changes);
+  useLibraryStore.setState({ searchMode: 'text', searchCriteria: { text: '', tags: [], mode: 'OR' } });
   // Choosing again searches once; nothing else is left to ask.
+  const before = searches();
   act(() => useLibraryStore.getState().setFilterCriteria({ metadata: { camera: ['X-T4'] } }));
   await settle();
   await act(async () => {
     await vi.advanceTimersByTimeAsync(BACKGROUND_REASK_PAUSE_MS * 2);
   });
-  expect(searches()).toBe(6);
+  expect(searches()).toBe(before + 1);
   useLibraryStore.getState().setFilterCriteria({ metadata: {} });
 });

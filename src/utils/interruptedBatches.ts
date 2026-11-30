@@ -20,7 +20,7 @@ import { useActivityStore } from '../store/useActivityStore';
 import { useLibraryStore } from '../store/useLibraryStore';
 import { notify } from '../activity/notify';
 import { invokeInOrder } from './catalogWrites';
-import { catalogChanged, holdingCatalogChanges } from './catalogEvents';
+import { catalogChanged } from './catalogEvents';
 import { writeRecipeRepair } from '../hooks/useEditorActions';
 import { deleteKeywordTags, displayKeyword, renameKeywordTags } from './keywordTree';
 
@@ -109,9 +109,18 @@ export async function applyToRest(batch: InterruptedBatch) {
 /** Writes back what the batch changed, field by field (the rest of each
  * photograph's metadata stays as it is now): one catalog change for all
  * its parts (a rating or keyword per group of photographs). */
-export function undoApplied(batch: InterruptedBatch) {
-  return holdingCatalogChanges(() => undoAppliedParts(batch));
+export async function undoApplied(batch: InterruptedBatch) {
+  try {
+    await undoAppliedParts(batch);
+  } finally {
+    // Its parts' writes are quiet: announced once here (XMPQ1).
+    if (batch.undo.length > 0) catalogChanged();
+  }
 }
+
+/** A part of `undoApplied`: in the photos' write queue, announced by it. */
+const part = <T>(command: string, args: Parameters<typeof invokeInOrder>[1], kind?: string) =>
+  invokeInOrder<T>(command, args, kind ?? command, { quiet: true });
 
 async function undoAppliedParts(batch: InterruptedBatch) {
   const { undo } = batch;
@@ -124,22 +133,21 @@ async function undoAppliedParts(batch: InterruptedBatch) {
     case 'preset': {
       const changes = undo.map((entry) => ({ path: entry.path, adjustments: entry.before }));
       allWritten(await writeRecipeRepair(paths, Invokes.ReplaceRecipes, { changes }, { whole: true }));
-      catalogChanged();
       return;
     }
     case 'rating':
       for (const group of byValue(undo, (before) => Number(before) || 0))
-        await invokeInOrder(Invokes.SetRatingForPaths, { paths: group.paths, rating: group.value, directory });
+        await part(Invokes.SetRatingForPaths, { paths: group.paths, rating: group.value, directory });
       return;
     case 'color':
       for (const group of byValue(undo, (before) => (typeof before === 'string' ? before : null)))
-        await invokeInOrder(Invokes.SetColorLabelForPaths, { paths: group.paths, color: group.value, directory });
+        await part(Invokes.SetColorLabelForPaths, { paths: group.paths, color: group.value, directory });
       return;
     case 'keywordAdd':
-      await invokeInOrder(Invokes.RemoveTagForPaths, { paths, tag: batch.batch.tag }, 'keyword');
+      await part(Invokes.RemoveTagForPaths, { paths, tag: batch.batch.tag }, 'keyword');
       return;
     case 'keywordRemove':
-      await invokeInOrder(Invokes.AddTagForPaths, { paths, tag: batch.batch.tag }, 'keyword');
+      await part(Invokes.AddTagForPaths, { paths, tag: batch.batch.tag }, 'keyword');
       return;
     case 'keywordRename':
     case 'keywordDelete': {
@@ -162,10 +170,8 @@ async function undoAppliedParts(batch: InterruptedBatch) {
         for (const tag of before) if (!after.includes(tag)) push(adds, tag, entry.path);
         for (const tag of after) if (!before.includes(tag)) push(removes, tag, entry.path);
       }
-      for (const [tag, tagPaths] of adds)
-        await invokeInOrder(Invokes.AddTagForPaths, { paths: tagPaths, tag }, 'keyword');
-      for (const [tag, tagPaths] of removes)
-        await invokeInOrder(Invokes.RemoveTagForPaths, { paths: tagPaths, tag }, 'keyword');
+      for (const [tag, tagPaths] of adds) await part(Invokes.AddTagForPaths, { paths: tagPaths, tag }, 'keyword');
+      for (const [tag, tagPaths] of removes) await part(Invokes.RemoveTagForPaths, { paths: tagPaths, tag }, 'keyword');
       return;
     }
   }
