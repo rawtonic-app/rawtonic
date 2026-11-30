@@ -1022,12 +1022,13 @@ fn browser_view_token(
 }
 
 /// The framing a browser view is developed with (crop, orientation,
-/// flips, straightening, warp; `editor_preview::split_frame_key`), as
+/// flips, straightening, warp; `editor_preview::placement_key`), as
 /// little-endian u64 in its header: a cell shows the whole frame beneath
 /// its region only when both have the same, so a live flip (same size)
-/// never shows the old framing beside the new one during a pan.
+/// never shows the old framing beside the new one during a pan, while a
+/// vignetting change (brightness only) keeps the whole frame beneath.
 fn browser_geometry_key(path: &str, recipe: &serde_json::Value) -> u64 {
-    crate::editor_preview::split_frame_key(path, recipe) | 1
+    crate::editor_preview::placement_key(path, recipe) | 1
 }
 
 /// The browser cells' region bases (Linux), apart from the native cells'.
@@ -6003,6 +6004,10 @@ mod tests {
         let key = browser_geometry_key("a.jpg", &base);
         let toned = serde_json::json!({"exposure": 1.0, "flipHorizontal": false});
         assert_eq!(key, browser_geometry_key("a.jpg", &toned));
+        // Vignetting changes brightness only: the whole frame stays beneath.
+        let vignetted = serde_json::json!({"exposure": 0.0, "flipHorizontal": false,
+            "lensManualVignetteAmount": -40, "lensManualVignetteMidpoint": 20});
+        assert_eq!(key, browser_geometry_key("a.jpg", &vignetted));
         for framing in [
             serde_json::json!({"exposure": 0.0, "flipHorizontal": true}),
             serde_json::json!({"exposure": 0.0, "flipHorizontal": false, "flipVertical": true}),

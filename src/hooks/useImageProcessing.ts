@@ -47,6 +47,7 @@ import {
 import { draftFor, registerSliderDraftRenderer, wasRenderedAsDraft } from '../utils/sliderDraft';
 import { useMultiViewStore } from '../store/useMultiViewStore';
 import { interactivePreview, isRegionFrame } from '../utils/interactivePreview';
+import { placementSignature } from '../utils/beforeAfter';
 import { retireDraftPatches, showDraftPatch } from '../utils/browserDraftPatch';
 import { previewBuffer } from '../utils/previewBuffer';
 import { dragTargetResolution, needsFrameSize, previewTargetResolution } from '../utils/previews';
@@ -287,6 +288,12 @@ export function useImageProcessing(
         stripSentBitmaps(payload, patchesSentToBackend).forEach((id) => newlySentPatches.add(id));
       }
 
+      // Where this frame places the photograph: a whole frame is drawn
+      // beneath a region frame only with the same (a turn, flip or crop at
+      // 100 % never pairs two framings; ImageCanvas, useRegionBackdrop).
+      const framing = placementSignature(
+        cropEdit ? { ...currentAdjustments, crop: null, rotation: 0 } : currentAdjustments
+      );
       const fullZoom = os === 'linux' && useEditorStore.getState().browserFullZoom;
       if (!dragging) submittedFullZoom.current = fullZoom;
       const jobId = ++previewJobIdRef.current;
@@ -408,7 +415,7 @@ export function useImageProcessing(
               revokeLater(state.finalRegion?.url, 250);
               revokeLater(state.interactivePatch?.url, 500);
               return {
-                finalRegion: { ...region, path: currentPath },
+                finalRegion: { ...region, path: currentPath, framing },
                 previewFrames: state.previewFrames + 1,
                 interactivePatch: null
               };
@@ -436,7 +443,7 @@ export function useImageProcessing(
               }
               revokeLater(state.finalRegion?.url, 250);
               return {
-                finalPreview: { url, lossless: type === 'image/png', fullZoom },
+                finalPreview: { url, lossless: type === 'image/png', fullZoom, framing },
                 finalRegion: null,
                 previewFrames: state.previewFrames + 1
               };
