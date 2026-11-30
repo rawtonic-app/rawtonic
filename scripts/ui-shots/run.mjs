@@ -83,6 +83,8 @@ if (flag('selftest')) {
   const found = new Set(results[0].issues.map((i) => i.check));
   const want = ['text-clipped', 'tiny-target', 'overlap', 'container-overflow', 'viewport-overflow', 'untranslated', 'focus-ring'];
   const missing = want.filter((c) => !found.has(c));
+  // WCAG 2.5.8 spacing exception: a small target with no other within its 24 px circle passes.
+  if (results[0].issues.some((i) => i.check === 'tiny-target' && i.where.includes('st-spaced'))) missing.push('a spaced small target (spacing exception)');
   await browser.close();
   await server.close();
   console.log(missing.length ? `ui-shots selftest: FAILED, no issue found for: ${missing.join(', ')}` : `ui-shots selftest: ok (${want.length} kinds of defect found)`);

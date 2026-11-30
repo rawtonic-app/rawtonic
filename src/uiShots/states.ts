@@ -487,7 +487,8 @@ export const SELFTEST: UiState = {
       'position:fixed;inset:0;z-index:99999;background:#222;color:#fff;padding:20px;font:14px sans-serif';
     root.innerHTML = `
       <div style="width:80px;overflow:hidden;white-space:nowrap">A long text cut off without an ellipsis</div>
-      <button id="st-x" style="width:10px;height:10px;outline:none">x</button>
+      <button id="st-x" style="width:10px;height:10px;outline:none">x</button><button style="width:10px;height:10px;outline:none">y</button>
+      <div style="margin:30px 0"><button data-testid="st-spaced" style="width:12px;height:12px;outline:none">s</button></div>
       <div style="position:relative;height:30px;margin:10px 0">
         <button style="position:absolute;left:0;width:120px;height:24px;outline:none">One</button>
         <button style="position:absolute;left:60px;width:120px;height:24px;outline:none">Two</button>

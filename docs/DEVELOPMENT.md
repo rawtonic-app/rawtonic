@@ -192,7 +192,7 @@ Not covered: dialogs that start from a native file or folder picker (Open, Impor
 Checks per shot (`src/uiShots/checks.ts`; elements behind a modal, menu or other layer are left out):
 - `viewport-overflow`: a control or text outside the window that no scrolling container explains, or the page scrolling sideways;
 - `container-overflow`: text or a control sticking out of its parent; `text-clipped`: text cut off by `overflow: hidden` without an ellipsis (or ellipsized without a `title` to read the rest);
-- `overlap`: two controls of one layer that cover each other; `tiny-target`: a control under 16 × 16 px (a checkbox counts with its label; a link inside a sentence is exempt; WCAG 2.2 AA asks 24 × 24 px: the gate stays at 16 until the dense toolbars are audited, UIFIX1 measured 253 more findings at 24);
+- `overlap`: two controls of one layer that cover each other; `tiny-target`: a control under 24 × 24 px (WCAG 2.2 AA 2.5.8; a checkbox counts with its label; a link inside a sentence is exempt) whose 24 px circle, centred on it, meets another control of its layer or the 24 px circle of another small one (WCAG's spacing exception: a compact control with room around it passes; a popover or toast is not crowded by what lies under it);
 - `focus-ring`: Tab through the first six controls of the state: each must show an outline or ring (or sit in a field whose `:focus-within` outline shows it);
 - `untranslated` (German): a visible text equal to the English text of a string the German file translates, or English words with no key (loan words the German file spells alike are known).
 

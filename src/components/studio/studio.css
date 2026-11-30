@@ -716,6 +716,9 @@
 }
 .studio-tool-group > summary > button {
   color: var(--studio-shade-muted);
+  /* The 12 px glyph keeps its place; the button around it is a 24 px target
+     (WCAG 2.2 2.5.8, TGT24): eye and reset are hit most in a long session. */
+  min-width: 24px;
   min-height: 24px;
   padding: 4px 3px;
 }
@@ -1597,11 +1600,12 @@
   color: var(--studio-shade-muted);
   font-size: 10px;
 }
-/* Eye, invert and delete on layer and component rows. */
+/* Eye, invert and delete on layer and component rows: the glyph stays small,
+   the button around it is a 24 px target (WCAG 2.2 2.5.8, TGT24). */
 .studio-workspace .studio-row-icon {
-  width: 20px;
-  min-height: 20px;
-  height: 20px;
+  width: 24px;
+  min-height: 24px;
+  height: 24px;
   padding: 0;
   border-radius: 3px;
   color: var(--studio-shade-muted);
@@ -3707,7 +3711,8 @@
 }
 /* Lightroom's eye at the left of a tool header; a tool that is off is dimmed. */
 .studio-tool-group > summary > .studio-tool-eye {
-  margin-left: -6px;
+  /* -9 px: the glyph stays where it was in the 18 px button (now 24 px wide). */
+  margin-left: -9px;
   padding: 3px;
 }
 .studio-tool-group > summary > .studio-tool-eye[aria-pressed='false'] {
@@ -6485,7 +6490,7 @@ button.studio-button.is-destructive:hover:not(:disabled) {
 .studio-copy-settings fieldset {
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 0;
   margin: 0;
   padding: 6px 0 4px;
   border: 0;
@@ -6502,6 +6507,8 @@ button.studio-button.is-destructive:hover:not(:disabled) {
   display: flex;
   align-items: center;
   gap: 6px;
+  /* 24 px rows: each choice is a 24 px target (WCAG 2.2 2.5.8, TGT24). */
+  min-height: 24px;
 }
 .studio-copy-settings-mark {
   color: var(--studio-shade-muted);
@@ -8049,6 +8056,8 @@ button.studio-button.is-destructive:hover:not(:disabled) {
   flex-direction: row;
   align-items: center;
   gap: 6px;
+  /* Stacked choices are 24 px targets (WCAG 2.2 2.5.8, TGT24). */
+  min-height: 24px;
 }
 .studio-proof-sheet-pair,
 .studio-proof-sheet-choice {

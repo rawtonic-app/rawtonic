@@ -1260,9 +1260,13 @@
 }
 .session-sync-contested fieldset {
   display: grid;
-  gap: 3px;
+  gap: 0;
   min-width: 0;
   padding: 4px 0;
+}
+/* Stacked choices: 24 px rows, each a 24 px target (WCAG 2.2 2.5.8, TGT24). */
+.session-sync-contested label {
+  min-height: 24px;
 }
 .session-sync-contested legend {
   overflow: hidden;

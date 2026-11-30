@@ -1,16 +1,4 @@
 {
-  "tiny-target|input \"\"": {
-    "note": "open",
-    "detail": "119×15 px, smaller than 16"
-  },
-  "tiny-target|button \"Linkes Bedienfeld einblenden\"": {
-    "note": "open",
-    "detail": "11×563 px, smaller than 16"
-  },
-  "tiny-target|button \"Show the left panel\"": {
-    "note": "open",
-    "detail": "11×563 px, smaller than 16"
-  },
   "untranslated|li \"naga: Shader-Übersetzer von wgpu, mit ei\"": {
     "note": "licence expressions are kept as the licence writes them (English by design)",
     "detail": "\"MIT OR Apache-2.0; Rawtonic correction: AGPL-3.0-or-later\" looks like English with no translation key"
