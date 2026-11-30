@@ -147,6 +147,15 @@ export default function BrowserViewCell({
   const regionSize = drawn === 'region' && region.frame ? region.frame : null;
   const size = regionSize ?? frame ?? sizes;
   const backdrop = frame && (!regionSize || sameFraming(frame, regionSize)) ? frame : null;
+  // Profiling builds log a whole frame held back for its framing alone
+  // (same size: the frame the size check of before would have drawn).
+  const staleFraming =
+    !!frame && !!regionSize && !backdrop && frame.width === regionSize.width && frame.height === regionSize.height;
+  useEffect(() => {
+    if (!staleFraming || import.meta.env.VITE_RAWTONIC_PERF !== '1') return;
+    const record = { stage: 'browser_cell_backdrop_refused', reason: 'geometry', path, epoch_ms: Date.now() };
+    void invoke(Invokes.FrontendLog, { level: 'info', message: `[PERF] ${JSON.stringify(record)}` }).catch(() => {});
+  }, [staleFraming, path]);
   const shownRegion = region.frame?.region ?? null;
   const visible = zoom && size ? visibleRegion(zoom, { width, height }, size, dpr) : null;
   const visibleKey = visible?.join(',') ?? '';
