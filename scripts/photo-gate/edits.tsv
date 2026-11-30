@@ -1,3 +1,7 @@
+# PGATE1 photo-gate edits (frozen 2026-11-29): the 8 edits of every photo, Camera Raw 18.7 reference SHA-256 and our recipe overrides.
+# c140/exph is not here (PGATE2, 2026-11-30): Camera Raw 18.7's Exposure +2 / Highlights -100 render of c140 is almost black (max 3406 of 65535, the
+# other 7 edits reach 64000-65535), so every change reported a moon spot against it. Camera Raw 18.7 is not installed on the gate's host (the
+# Mac mini has 19.0), so no replacement was made; a new reference must come from 18.7 and be added here with its SHA-256.
 id	edit	ref_sha256	recipe_overrides
 c000	def	af39b348110775ed4a3aa794438e37f0bbe3e1d206cb6ed2ccc8193258e7293c	{}
 c000	exph	13cdf4b87be3b82f7d67a07743b22bd574ae0786d2b0df732063fec582c3ca2e	{"exposure": 2.0, "highlights": -100}
@@ -184,7 +188,6 @@ c118	wbw	4ead7748e920f48616f2c006c372ca88bb1af87a73fac3de707331350cba8d57	{"wbTe
 c118	wbc	8f2999b1b7e272340a6bfd45175fb41816353ec9c09931f946869ece2016a35d	{"wbTemperature": 3350.0, "wbTint": 2.0, "whiteBalance": "custom"}
 c118	vib	927d4086149917ee145db2b4aa1ebf382705df07746db9fd569865c0bdd40df9	{"vibrance": 60}
 c140	def	6f18bd9afdaa84c750427132c3600157e4ad469ad8d3969bd83280a9398a6c70	{}
-c140	exph	dff5a215052c9c3f52caf21716d44b1392802813c115114c4727e300fab722c5	{"exposure": 2.0, "highlights": -100}
 c140	shbl	b79af07e8daffc6ae63d499197f307c4d23069d56b086404f7756ebfaced669d	{"blacks": 30, "shadows": 100}
 c140	cldh	cfe9960a8b9137b5c8d8033f7053d54c2f6f561f35599752f80caaf8cf92e2dc	{"clarity": 50, "dehaze": 50}
 c140	txsh	c6c9b01a8e6004bab4bc5b138a2f2c73937d6e5227b5b682d8145a5fdb290b6a	{"sharpness": 80, "structure": 50}

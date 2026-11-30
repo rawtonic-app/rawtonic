@@ -2,7 +2,7 @@
  "cli_sha256": "d1bcab26097d31fc2a0be638e57f905141ae1a1979f3687deba00b6931342023",
  "commit": "ba62b9984157590216368b8ea554cfeac2a1de5c",
  "date": "2026-11-30",
- "edits_sha256": "d0ff859751a84d8c1c1b26f04497230a7806871a9fbb57d3a6bb072d46d78152",
+ "edits_sha256": "d73c6bf8fedf67519f8fc01e1d8cfd8e553269a8976d8eec85d38f16aa9a2853",
  "hardware": "Apple M4 Pro, Darwin 27.0.0",
  "renders": {
   "c000/cldh": {
@@ -2236,18 +2236,6 @@
    "refclip_pct": 4.331,
    "render_sha256": "99297290e154b7e484b3e155dac327ea9db8c7061325926ff62d749a850ea677",
    "worst_window": 1.5527
-  },
-  "c140/exph": {
-   "clip_pp": 3.0692,
-   "effect": 0.0388,
-   "effect_err": 0.9711,
-   "mean_hi": null,
-   "mean_sh": 0.979,
-   "median": 0.0079,
-   "p95": 0.5214,
-   "refclip_pct": 2.2201,
-   "render_sha256": "881729814edddf2a2976304ef502f5e3e76007a03add5ed751900bc937aa1e6b",
-   "worst_window": 72.2768
   },
   "c140/shbl": {
    "clip_pp": 92.7357,

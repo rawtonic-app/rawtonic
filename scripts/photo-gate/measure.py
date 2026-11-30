@@ -33,6 +33,9 @@ VALID_SHARE = 0.5
 EFFECT_MIN_DE = 2.0
 CLIP_HI, CLIP_LO = 0.996, 0.004
 REF_EDGE_HI, REF_EDGE_LO = 65500, 32
+GEOM_STRUCT_GRAD = 0.01      # geometry check: luminance per pixel (blurred 1.5 px) that counts as structure
+GEOM_TILE_SHARE = 0.05       # a 48 px tile holds structure when this share of its pixels does
+GEOM_MIN_STRUCTURED = 0.02   # fewer structured tiles than this share of the frame: geometry not judged
 
 
 def load16(path):
@@ -399,20 +402,45 @@ def better_windows(base_w, new_w, limit=2.0):
     return int((np.isfinite(d) & (d < -limit)).sum())
 
 
+def structure_mask(a16, b16):
+    """Pixels where either render has real structure: gradient of luminance blurred 1.5 px above
+    GEOM_STRUCT_GRAD (luminance per pixel; sensor noise stays far below it: 90th percentile 0.005 on a noisy
+    flat frame (hi13), 99th percentile 0.003 on c140's black sky), grown by 2 px so an edge that moved is
+    inside the mask in both renders."""
+    def g(x):
+        y = cv2.GaussianBlur(lum(f32(x)), (0, 0), 1.5)
+        return np.hypot(cv2.Sobel(y, cv2.CV_32F, 1, 0), cv2.Sobel(y, cv2.CV_32F, 0, 1)) / 8
+    m = np.maximum(g(a16), g(b16)) > GEOM_STRUCT_GRAD
+    return cv2.dilate(m.astype(np.uint8), np.ones((5, 5), np.uint8)).astype(bool)
+
+
 def geometry_shift(a16, b16):
-    """p99 displacement (px) between two of our renders of one photo (smooth field from 48 px tiles of
-    gradient magnitude); inf when their sizes differ. Comparing our two renders, not each against Camera Raw,
-    keeps tone changes from reading as geometry: registrations to Camera Raw differ by up to 4 px between
-    renders of the same geometry."""
+    """(shift, structured): p99 displacement (px) between two of our renders of one photo over the tiles that
+    hold structure, and the share of 48 px tiles that do; inf when their sizes differ, None when the
+    structured share is below GEOM_MIN_STRUCTURED (the frame is too sparse to tell a shift from noise).
+    Comparing our two renders, not each against Camera Raw, keeps tone changes from reading as geometry:
+    registrations to Camera Raw differ by up to 4 px between renders of the same geometry.
+    The smooth field comes from 48 px tiles of gradient magnitude of rank-equalised log luminance, which
+    turns noise on black into strong gradients: a moon on black read 0.59 px for two renders that differ only
+    in noise (c140, renderVersion 25 vs 26). So the gradients count only inside `structure_mask`, and the p99
+    is taken over tiles holding structure, not over a field that is zero where nothing was measured."""
     if a16.shape != b16.shape:
-        return float("inf")
+        return float("inf"), 1.0
+    mask = structure_mask(a16, b16)
 
     def gm(x):
         e = equalise(np.log(lum(f32(x)) + 1e-3))
-        return np.hypot(cv2.Sobel(e, cv2.CV_32F, 1, 0), cv2.Sobel(e, cv2.CV_32F, 0, 1))
+        return np.hypot(cv2.Sobel(e, cv2.CV_32F, 1, 0), cv2.Sobel(e, cv2.CV_32F, 0, 1)) * mask
     f = _residual_field(gm(a16), gm(b16))
     mag = np.hypot(np.array(f["dx"]), np.array(f["dy"]))
-    return float(np.percentile(mag, 99)) if mag.size else 0.0
+    T, step = f["T"], f["step"]
+    ny, nx = mag.shape
+    covered = np.array([[mask[j * step:j * step + T, i * step:i * step + T].mean() >= GEOM_TILE_SHARE
+                         for i in range(nx)] for j in range(ny)], bool).reshape(ny, nx)
+    structured = float(covered.mean()) if covered.size else 0.0
+    if structured < GEOM_MIN_STRUCTURED:
+        return None, structured
+    return float(np.percentile(mag[covered], 99)), structured
 
 
 def crop_strip(images, labels, y0, x0, win, scale=2):
