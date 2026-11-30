@@ -776,7 +776,11 @@ export function useTauriListeners({
         // Said here, not in the tether panel: also with no panel shown
         // (fullscreen).
         if (error)
-          notify.error(i18n.t('session.tether.importFailed', { file: cameraName, error }), { source: 'tether' });
+          // Downloads run on their own, shot after shot: the activity centre, no toast per file.
+          notify.error(i18n.t('session.tether.importFailed', { file: cameraName, error }), {
+            source: 'tether',
+            background: true
+          });
         showCapture(event.payload, true);
       }),
       listen<{ kind?: string; message: string; request?: number | null; exposure?: number | null }>(
@@ -902,7 +906,7 @@ export function useTauriListeners({
       listen(GPU_DEVICE_RECOVERED, () => {
         if (!isEffectActive) return;
         notify.info(i18n.t('errors.gpuDeviceRecovered'), { toastId: GPU_DEVICE_RECOVERED, autoClose: 8000 });
-        useMultiViewStore.getState().recipesSaved();
+        useMultiViewStore.getState().displayChanged();
       }),
       // A new monitor transform (src-tauri browser_colour; Linux, Windows):
       // the thumbnails load again through it; the cells develop again (the
@@ -917,7 +921,7 @@ export function useTauriListeners({
           thumbnails: moved(state.thumbnails),
           mediumThumbnails: moved(state.mediumThumbnails)
         }));
-        useMultiViewStore.getState().recipesSaved();
+        useMultiViewStore.getState().displayChanged();
       }),
       // Repeated losses: no new device; the photo stays as last shown.
       listen<string>(GPU_DEVICE_LOST, (event) => {

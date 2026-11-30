@@ -86,7 +86,7 @@ const CONVERTED: Record<string, { args: string; ok: string }> = {
     ok: `u64`
   },
   apply_ai_denoise: {
-    args: `path: String, amount: f32, version: Option<u8>, quality: Option<String>, multiscale: Option<bool>, dead_pixel_adjacent: Option<bool>, defects_isolated: Option<bool>, defects_texture: Option<bool>, defects_black: Option<bool>, defects_cross: Option<bool>, defects_median: Option<bool>, unbiased_black: Option<bool>, border_black: Option<bool>, highlight_ratios: Option<bool>, camera_plane_warp: Option<bool>, state: tauri::State<'_, AppState>, app_handle: tauri::AppHandle`,
+    args: `path: String, amount: f32, version: Option<u8>, quality: Option<String>, multiscale: Option<bool>, dead_pixel_adjacent: Option<bool>, defects_isolated: Option<bool>, defects_texture: Option<bool>, defects_black: Option<bool>, defects_cross: Option<bool>, defects_median: Option<bool>, unbiased_black: Option<bool>, border_black: Option<bool>, wide_black: Option<bool>, highlight_ratios: Option<bool>, camera_plane_warp: Option<bool>, state: tauri::State<'_, AppState>, app_handle: tauri::AppHandle`,
     ok: `f32`
   },
   calculate_auto_straighten: {
@@ -155,7 +155,7 @@ const CONVERTED: Record<string, { args: string; ok: string }> = {
   },
   precompute_ai_subject_mask: {
     args: `js_adjustments: serde_json::Value, path: String, background: Option<bool>, task_id: Option<String>, asked: Option<bool>, state: tauri::State<'_, AppState>, app_handle: tauri::AppHandle`,
-    ok: `()`
+    ok: `AheadMask`
   },
   render_split_before: {
     args: `path: String, js_adjustments: serde_json::Value, target_resolution: Option<u32>, app_handle: tauri::AppHandle`,

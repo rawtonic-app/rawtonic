@@ -1104,17 +1104,30 @@ pub async fn preload_sam_models(app_handle: &tauri::AppHandle, ai_state: &AiStat
     if already {
         return Ok(());
     }
-    let skip = mask_model_skip(ensure_local_runtime().is_ok(), || {
-        let models_dir = get_models_dir(app_handle)?;
-        Ok(sam_encoder_installed(app_handle, &models_dir)?
-            && verify_sha256(&models_dir.join(DECODER_FILENAME), DECODER_SHA256)?)
-    })?;
-    if let Some(reason) = skip {
+    if let Some(reason) = sam_model_skip(app_handle)? {
         log_mask_model_skip("object", reason);
         return Ok(());
     }
     sam_models(app_handle, ai_state, false, false).await?;
     Ok(())
+}
+
+/// Why a background request would not load the object masks' models: the
+/// runtime or their files are missing (`preload_sam_models`).
+fn sam_model_skip(app_handle: &tauri::AppHandle) -> Result<Option<MaskModelSkip>> {
+    mask_model_skip(ensure_local_runtime().is_ok(), || {
+        let models_dir = get_models_dir(app_handle)?;
+        Ok(sam_encoder_installed(app_handle, &models_dir)?
+            && verify_sha256(&models_dir.join(DECODER_FILENAME), DECODER_SHA256)?)
+    })
+}
+
+/// Whether a background request would load the object masks' models
+/// without downloading (`preload_sam_models`): checked before the encoding
+/// the masking tools ask for reserves memory (MEMOE1). Files already
+/// checked are only looked at.
+pub fn sam_model_installed(app_handle: &tauri::AppHandle) -> bool {
+    matches!(sam_model_skip(app_handle), Ok(None))
 }
 
 /// Whether an encoder a preload would load without downloading is

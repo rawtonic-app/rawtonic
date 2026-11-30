@@ -781,7 +781,9 @@ fn develop_internal(
                 rescale_factor,
                 fast_demosaic,
                 &cancelled,
-                shadow_means.as_ref(),
+                shadow_means
+                    .as_ref()
+                    .map(|means| (means, black.restore_radius())),
             )?
         };
         match own {
@@ -800,7 +802,8 @@ fn develop_internal(
 
     if let Some(layout) = superccd {
         check_cancel()?;
-        developed_intermediate = undo_superccd_layout(developed_intermediate, layout)?;
+        developed_intermediate =
+            undo_superccd_layout(developed_intermediate, layout, fast_demosaic)?;
     }
 
     Ok((finish(developed_intermediate)?, orientation))
@@ -1482,6 +1485,9 @@ pub(crate) struct SuperCcdLayout {
     rotate_90cw: bool,
     /// Pixels to trim from every side of the upright frame.
     edge: usize,
+    /// Width of the full-resolution diamond `fuji_width` and `edge` refer
+    /// to; a half-size development scales them to its own width.
+    full_width: usize,
 }
 
 /// The aspect ratio set in a Panasonic, Olympus or Sony camera (16:9, 3:2,
@@ -1977,7 +1983,7 @@ fn develop_rgb_mosaic(
     rescale_factor: f32,
     draft: bool,
     cancelled: crate::demosaic::Cancel,
-    shadow_means: Option<&crate::black_bias::ShadowMeans>,
+    shadow_means: Option<(&crate::black_bias::ShadowMeans, usize)>,
 ) -> Result<Option<Intermediate>> {
     use rawler::imgop::matrix::{multiply, normalize, pseudo_inverse};
     use rawler::imgop::xyz::{Illuminant, SRGB_TO_XYZ_D65};
@@ -2059,9 +2065,9 @@ fn develop_rgb_mosaic(
     };
     let (out_w, out_h) = (roi_w / bin, roi_h / bin);
     drop(mosaic);
-    if let Some(means) = shadow_means.filter(|_| bin == 1) {
+    if let Some((means, radius)) = shadow_means.filter(|_| bin == 1) {
         // The means are in the mosaic's units before white balance.
-        let changed = means.restore(&mut rgb, roi_w, [0, 1, 2].map(|k| wb[k]));
+        let changed = means.restore(&mut rgb, roi_w, [0, 1, 2].map(|k| wb[k]), radius);
         log::info!("Shadow means restored on {changed} pixels");
     }
     // Tile buffers were freed on the worker threads, whose allocator heaps
@@ -2147,6 +2153,7 @@ pub(crate) fn superccd_layout(raw_image: &RawImage, file_bytes: &[u8]) -> Option
         fuji_width,
         rotate_90cw: camera.find_hint("fuji_rotate_90cw"),
         edge: (border as f64 * std::f64::consts::FRAC_1_SQRT_2).ceil() as usize + 12,
+        full_width: raw_image.width,
     })
 }
 
@@ -2155,13 +2162,24 @@ pub(crate) fn superccd_layout(raw_image: &RawImage, file_bytes: &[u8]) -> Option
 fn undo_superccd_layout(
     intermediate: Intermediate,
     layout: SuperCcdLayout,
+    half_size: bool,
 ) -> Result<Intermediate> {
     let Intermediate::ThreeColor(pixels) = intermediate else {
         return Ok(intermediate);
     };
     let (width, height) = (pixels.width, pixels.height);
     let step = std::f64::consts::FRAC_1_SQRT_2;
-    let fuji_width = layout.fuji_width as f64;
+    // A half-size (fast) development has a diamond of half the width: the
+    // layout's full-resolution positions scale with it. Before, its height
+    // went negative and the fast development failed ("too small to
+    // rotate"), so series matching and the export size estimate had no
+    // picture of these photos.
+    let scale = if half_size && layout.full_width > 0 {
+        width as f64 / layout.full_width as f64
+    } else {
+        1.0
+    };
+    let fuji_width = layout.fuji_width as f64 * scale;
     let wide = (fuji_width / step) as usize;
     let high = ((height as f64 - fuji_width) / step) as usize;
     if wide < 2 || high < 2 || width < 2 || height < 2 {
@@ -2195,7 +2213,7 @@ fn undo_superccd_layout(
     // sample into the empty corners, and the sensor's own border (rawler's
     // crop area in storage coordinates, which it drops when rotating) lands
     // along all four sides scaled by √½: trim them.
-    let edge = layout.edge;
+    let edge = (layout.edge as f64 * scale).ceil() as usize;
     let (wide, high, out) = if wide > 4 * edge && high > 4 * edge {
         let (w, h) = (wide - 2 * edge, high - 2 * edge);
         let trimmed: Vec<[f32; 3]> = (0..h)
@@ -3032,5 +3050,85 @@ mod xtrans_probe_tests {
             sensor_kind_at(std::path::Path::new("missing/photo.RAF")),
             SensorKind::Unknown
         );
+    }
+}
+
+#[cfg(test)]
+mod superccd_half_size_tests {
+    use super::{Intermediate, SuperCcdLayout, undo_superccd_layout};
+    use rawler::pixarray::Color2D;
+
+    fn diamond(width: usize, height: usize) -> Intermediate {
+        Intermediate::ThreeColor(Color2D::new_with(
+            vec![[0.5f32; 3]; width * height],
+            width,
+            height,
+        ))
+    }
+
+    fn size(intermediate: &Intermediate) -> (usize, usize) {
+        match intermediate {
+            Intermediate::ThreeColor(pixels) => (pixels.width, pixels.height),
+            _ => panic!("three colours"),
+        }
+    }
+
+    #[test]
+    fn a_reduced_diamond_turns_upright_with_its_pixels_in_place() {
+        // A FinePix S5200-like diamond: 3292 wide (raw 2464 + 1648 / 2),
+        // left vertex at row 2464. The fast development bins 4 × 4, so its
+        // diamond is a quarter as wide.
+        let layout = SuperCcdLayout {
+            fuji_width: 2464,
+            rotate_90cw: false,
+            edge: 14,
+            full_width: 3292,
+        };
+        let full = undo_superccd_layout(diamond(3292, 3291), layout, false).unwrap();
+        let (width, height) = (823, 822);
+        let scale = width as f64 / 3292.0;
+        // Each sample holds its own row and column, so the upright frame
+        // shows where every output pixel was taken from.
+        let mut coords = Vec::with_capacity(width * height);
+        for row in 0..height {
+            for col in 0..width {
+                coords.push([row as f32, col as f32, 0.0]);
+            }
+        }
+        let quarter = undo_superccd_layout(
+            Intermediate::ThreeColor(Color2D::new_with(coords, width, height)),
+            layout,
+            true,
+        )
+        .unwrap();
+        let ((fw, fh), (qw, qh)) = (size(&full), size(&quarter));
+        assert!(
+            qw.abs_diff(fw / 4) <= 3 && qh.abs_diff(fh / 4) <= 3,
+            "{fw}x{fh} vs {qw}x{qh}"
+        );
+        // dcraw's fuji_rotate at the scaled vertex: output (i, j) of the
+        // untrimmed frame reads source row fuji_width·s + (i − j)·√½ and
+        // column (i + j)·√½; trimming shifts both i and j by the scaled edge.
+        let Intermediate::ThreeColor(pixels) = &quarter else {
+            unreachable!()
+        };
+        let edge = (14.0 * scale).ceil();
+        let step = std::f64::consts::FRAC_1_SQRT_2;
+        for (i, j) in [(qh / 2, qw / 2), (qh / 3, qw / 4), (2 * qh / 3, 3 * qw / 4)] {
+            let [r, c, _] = pixels.data[i * qw + j];
+            let (ui, uj) = (i as f64 + edge, j as f64 + edge);
+            let want_r = 2464.0 * scale + (ui - uj) * step;
+            let want_c = (ui + uj) * step;
+            assert!(
+                (r as f64 - want_r).abs() < 1e-2,
+                "row at ({i}, {j}): {r} vs {want_r}"
+            );
+            assert!(
+                (c as f64 - want_c).abs() < 1e-2,
+                "column at ({i}, {j}): {c} vs {want_c}"
+            );
+        }
+        // Before, the full-size layout on the reduced diamond failed.
+        assert!(undo_superccd_layout(diamond(width, height), layout, false).is_err());
     }
 }

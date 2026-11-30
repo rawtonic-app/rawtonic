@@ -36,8 +36,8 @@ import {
 export const EDIT_ALL_SETTLE_MS = 250;
 
 /** Shortest time between two live updates sent to the other cells (one
- * display frame); the native side develops them between the primary's
- * frames anyway. */
+ * display frame); native cells are developed between the primary's
+ * frames, Linux browser cells one browser view at a time. */
 export const EDIT_ALL_LIVE_MS = 16;
 
 /** The changes the other cells show live: everything but drawn masks, which
@@ -45,6 +45,20 @@ export const EDIT_ALL_LIVE_MS = 16;
 export function livePatch(changes: Partial<Adjustments>): Partial<Adjustments> | null {
   const { masks: _masks, ...rest } = changes;
   return Object.keys(rest).length > 0 ? rest : null;
+}
+
+/** Profiling builds log when a live patch reached the backend and when
+ * the other recipes are written (`[PERF]` in the app log): the multi
+ * view's edit → cell measurement. */
+function reportLive(sentAt: number, patch: boolean) {
+  if (import.meta.env.VITE_RAWTONIC_PERF !== '1') return;
+  const record = { stage: 'edit_all_live', patch, sent_epoch_ms: sentAt, epoch_ms: Date.now() };
+  void invoke(Invokes.FrontendLog, { level: 'info', message: `[PERF] ${JSON.stringify(record)}` })?.catch(() => {});
+}
+function reportWritten(startedAt: number, count: number) {
+  if (import.meta.env.VITE_RAWTONIC_PERF !== '1') return;
+  const record = { stage: 'edit_all_written', count, started_epoch_ms: startedAt, epoch_ms: Date.now() };
+  void invoke(Invokes.FrontendLog, { level: 'info', message: `[PERF] ${JSON.stringify(record)}` })?.catch(() => {});
 }
 
 /** The Edit-all run that last sent a live patch (a run that ends clears it
@@ -263,11 +277,18 @@ export function useEditAllSelected(enabled: boolean, selection: string[]) {
       if (key === sent) return;
       sent = key;
       if (patch) liveOwner = run;
-      void invoke(Invokes.SetMultiViewLive, { patch })?.catch(() => {});
+      const sentAt = Date.now();
+      // Only the photographs the edit goes to (not a pinned reference).
+      void invoke(Invokes.SetMultiViewLive, { patch, paths: patch ? others : null })
+        ?.then(() => {
+          reportLive(sentAt, patch !== null);
+          // Linux: the browser cells ask for their frames with it now
+          // (native cells follow it in the preview worker).
+          if (useSettingsStore.getState().osPlatform === 'linux') useMultiViewStore.getState().liveSent();
+        })
+        .catch(() => {});
     };
     const sendLive = () => {
-      // Linux browser cells refresh after the settled recipe write.
-      if (useSettingsStore.getState().osPlatform === 'linux') return;
       if (liveTimer !== null) return;
       const wait = EDIT_ALL_LIVE_MS - (performance.now() - lastSentAt);
       if (wait <= 0) sendLiveNow();
@@ -293,6 +314,7 @@ export function useEditAllSelected(enabled: boolean, selection: string[]) {
         changes.masks = frameDrawnMasks(changes.masks, from.adjustments, from.width, from.height);
       }
       const thisWrite = ++writes;
+      const writeStarted = Date.now();
       // Written at the switch to another primary (see below): that one may
       // be one of the others, still opening.
       // The others get the primary's layers, with their AI detections made
@@ -338,6 +360,7 @@ export function useEditAllSelected(enabled: boolean, selection: string[]) {
       }
       lastWrite = done;
       void done.then(() => {
+        reportWritten(writeStarted, others.length);
         // Written: the others show it from their recipes now.
         if (thisWrite === writes) inflight = {};
         useMultiViewStore.getState().recipesSaved();
@@ -432,7 +455,11 @@ export function useEditAllSelected(enabled: boolean, selection: string[]) {
       const finish = () => {
         if (liveOwner !== run || sent === 'null') return;
         liveOwner = 0;
-        void invoke(Invokes.SetMultiViewLive, { patch: null })?.catch(() => {});
+        void invoke(Invokes.SetMultiViewLive, { patch: null })
+          ?.then(() => {
+            if (useSettingsStore.getState().osPlatform === 'linux') useMultiViewStore.getState().liveSent();
+          })
+          .catch(() => {});
       };
       if (lastWrite) void lastWrite.finally(finish);
       else finish();

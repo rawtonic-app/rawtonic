@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import {
+  memo,
   useEffect,
   useMemo,
   useRef,
@@ -90,17 +91,21 @@ export function plannedRename(tree: KeywordNode[], from: string, text: string): 
  * as `a > b` before hierarchies into the hierarchy. Each change names how
  * many photographs it rewrites and waits for a confirmation.
  */
-export function StudioKeywordList() {
+// Memoised, and it follows the keyword choice only: a click on another
+// metadata value (a camera, a lens) or a new grid list renders none of its
+// rows (300 keywords, task METW2).
+export const StudioKeywordList = memo(function StudioKeywordList() {
   const { t } = useTranslation();
   const { showContextMenu } = useContextMenu();
-  const { directory, chosen, selection, setFilter } = useLibraryStore(
+  const { directory, chosen, setFilter } = useLibraryStore(
     useShallow((s) => ({
       directory: s.sessionDirectory,
       chosen: s.filterCriteria.metadata?.keyword,
-      selection: s.filterCriteria.metadata,
       setFilter: s.setFilterCriteria
     }))
   );
+  // The other columns' choices as they are when it filters.
+  const selection = () => useLibraryStore.getState().filterCriteria.metadata;
   const values = useLibraryKeywords();
   const [open, setOpen] = useState<Set<string>>(new Set());
   const [renaming, setRenaming] = useState<string | null>(null);
@@ -125,7 +130,7 @@ export function StudioKeywordList() {
   }, [tree]);
   const [making, setMaking] = useState<{ parent: string | null } | null>(null);
   const filtered = (path: string) => chosen?.length === 1 && fold(chosen[0]) === fold(path);
-  const filterBy = (path: string) => setFilter({ metadata: { ...selection, keyword: filtered(path) ? [] : [path] } });
+  const filterBy = (path: string) => setFilter({ metadata: { ...selection(), keyword: filtered(path) ? [] : [path] } });
   const toggle = (path: string) =>
     setOpen((previous) => {
       const next = new Set(previous);
@@ -172,7 +177,7 @@ export function StudioKeywordList() {
         }
         record({ filter });
       });
-      if (filter) setFilter({ metadata: { ...selection, keyword: filter.after } });
+      if (filter) setFilter({ metadata: { ...selection(), keyword: filter.after } });
       const parent = keywordParent(to);
       if (change.kind !== 'delete' && parent) setOpen((previous) => new Set([...previous, fold(parent)]));
     } catch (e) {
@@ -506,4 +511,4 @@ export function StudioKeywordList() {
       )}
     </ToolGroup>
   );
-}
+});

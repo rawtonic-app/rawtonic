@@ -3,6 +3,7 @@ import type { AiDenoiseQuality, SelectedImage } from '../components/ui/AppProper
 import {
   XTRANS_AI_DENOISE_VERSION,
   borderBlack,
+  wideBlack,
   cameraPlaneWarp,
   colorNoiseMultiscale,
   deadPixelAdjacent,
@@ -183,6 +184,9 @@ export interface SourceDevelop {
   /** With the masked border's black beyond 3 extra levels (`renderVersion`
    * 11; undefined: the stored recipe's). */
   borderBlack?: boolean;
+  /** With the shadows' means over 13 × 13 blocks (`renderVersion` 26;
+   * undefined: the stored recipe's). */
+  wideBlack?: boolean;
   /** With the ratio highlight rebuild (`renderVersion` 9; undefined: the
    * stored recipe's). */
   highlightRatios?: boolean;
@@ -198,7 +202,7 @@ export interface SourceDevelop {
  * edit, paste or a preset can change `colorNoiseVersion`) or its
  * dead-photosite test (`deadPixelAdjacent`, `defectsIsolated`, `defectsTexture`,
  * `defectsBlack`, `defectsCross`, `defectsMedian`), its black handling
- * (`unbiasedBlack`, `borderBlack`), its highlight rebuild (`highlightRatios`)
+ * (`unbiasedBlack`, `borderBlack`, `wideBlack`), its highlight rebuild (`highlightRatios`)
  * or a DNG's lens warp (`cameraPlaneWarp`) differs from the source's. Other
  * formats only develop again when their preprocessing preferences change.
  */
@@ -233,6 +237,8 @@ export function sourceDevelopToApply(
     | 'unbiasedBlackFailed'
     | 'borderBlack'
     | 'borderBlackFailed'
+    | 'wideBlack'
+    | 'wideBlackFailed'
     | 'highlightRatios'
     | 'highlightRatiosFailed'
     | 'cameraPlaneWarp'
@@ -286,6 +292,10 @@ export function sourceDevelopToApply(
   const haveBorder = image.borderBlack;
   const wantedBorder = haveBorder === undefined ? haveBorder : borderBlack(adjustments);
   const border = wantedBorder === image.borderBlackFailed ? haveBorder : wantedBorder;
+  // And for the wide shadow means (`renderVersion` 26).
+  const haveWide = image.wideBlack;
+  const wantedWide = haveWide === undefined ? haveWide : wideBlack(adjustments);
+  const wide = wantedWide === image.wideBlackFailed ? haveWide : wantedWide;
   // And for the highlight rebuild (`renderVersion` 9).
   const haveRatios = image.highlightRatios;
   const wantedRatios = haveRatios === undefined ? haveRatios : highlightRatios(adjustments);
@@ -306,6 +316,7 @@ export function sourceDevelopToApply(
     median === haveMedian &&
     black === haveBlack &&
     border === haveBorder &&
+    wide === haveWide &&
     ratios === haveRatios &&
     warp === haveWarp
   )
@@ -326,6 +337,7 @@ export function sourceDevelopToApply(
     defectsMedian: median,
     unbiasedBlack: black,
     borderBlack: border,
+    wideBlack: wide,
     highlightRatios: ratios,
     cameraPlaneWarp: warp
   };
@@ -380,6 +392,8 @@ export function developmentSignature(
     defectsCross(adjustments),
     defectsMedian(adjustments),
     ...(warpPlanes ? [cameraPlaneWarp(adjustments)] : []),
+    // Appended only when set, so earlier recipes keep their signature.
+    ...(wideBlack(adjustments) ? ['wide-black'] : []),
     // Full (also a recipe without the key) keeps the signature it had.
     ...(amount > 0 && aiDenoiseQualityOf(adjustments) === 'fast' ? ['fast'] : [])
   ]);

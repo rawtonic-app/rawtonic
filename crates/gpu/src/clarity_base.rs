@@ -8,6 +8,14 @@
 //! −21 % TIFF export wall time, notes: benchmark-results/clr4-2026-11-27).
 //! Dehaze and Glow read the large blur's colour, which stays the
 //! full-resolution blur.
+//!
+//! Version 5 makes level fields from the same blocks (`level_field`,
+//! `shaders/clarity_levels.wgsl`): for reference levels every `LEVEL_STEP`
+//! EV, the blurred mean of each pixel's offset from the level, softly
+//! clipped and fading out across strong steps (ψ, `LevelShape`); a pixel
+//! reads the field at its own level, so its base is its level plus its
+//! surroundings' clipped offsets from it. The fields take ψ's shape and
+//! the blur's radius as parameters, so other local operators can use them.
 
 use super::{CompileWeight, Roi, create_compute_pipeline, create_shader};
 use rawtonic_rawdecode::{gpu_submit, gpu_util};
@@ -25,6 +33,64 @@ pub(super) fn block_step(radius: u32) -> u32 {
         _ => 8,
     }
 }
+
+/// Block side of the level fields: the largest power of two up to the
+/// blur's radius / 8, at most 16 (16 on 24–60 MP photos, 4–8 on previews).
+/// The blur's sigma (radius / 2) stays at least four blocks; the per-pixel
+/// clip comes before the block mean, so larger blocks only widen the kernel
+/// slightly (emulated: rims and halos within 0.1 L* of 1-pixel blocks;
+/// notes: benchmark-results/clrim1-2026-11-29).
+pub(super) fn level_block_step(radius: u32) -> u32 {
+    match radius / 8 {
+        0 | 1 => 1,
+        2 | 3 => 2,
+        4..=7 => 4,
+        8..=15 => 8,
+        _ => 16,
+    }
+}
+
+/// ψ, the clipped offset each pixel adds to a level field:
+/// `clip · tanh(x / clip) · exp(−x² / (2 · edge²))` (EV).
+#[derive(Debug, Copy, Clone, PartialEq)]
+pub(super) struct LevelShape {
+    pub clip: f32,
+    pub edge: f32,
+    /// Added to the linear luminance before its log: levels darker than
+    /// this count less (0: plain log2 luminance).
+    pub floor: f32,
+    /// The blur's radius over the large blur's.
+    pub reach: u32,
+}
+
+/// Clarity version 5's ψ and reach: offsets beyond ±0.5 EV count as 0.5,
+/// steps of more than about 2 EV hardly at all; levels in log2(Y + 0.004),
+/// so differences in deep shadows (mostly noise) count less; blurred over
+/// three times the large blur's radius (σ 60 × short side / 1080 px), the
+/// medium-to-coarse scale Camera Raw's Clarity acts at (CLP1: σ 3.5–7 % of
+/// the long edge). Chosen on CORP1 val against Camera Raw among 9 shapes
+/// and scales, all within the rim and halo limits (notes:
+/// benchmark-results/clrim1-2026-11-29).
+pub(super) const CLARITY_LEVEL_SHAPE: LevelShape = LevelShape {
+    clip: 0.5,
+    edge: 1.2,
+    floor: 0.004,
+    reach: 3,
+};
+
+/// Reference levels (log2(Y + floor) of the input, EV): from `LEVEL_LO`
+/// every `LEVEL_STEP` (`LEVELS` of them, up to +4 EV); pixels outside take
+/// the nearest. With Clarity's floor (0.004 ≈ 2^−8) no level lies below
+/// −8 EV. A pixel reads the two levels around its own, so ψ's curvature
+/// between them swings the band of a smooth gradient with the level:
+/// ±0.1 EV with 1 or 0.5 EV between levels (0.3–0.4 L* on a noiseless log
+/// ramp at +100, review r1), ±0.01 EV with a quarter.
+const LEVEL_LO: f32 = -8.0;
+const LEVEL_STEP: f32 = 0.25;
+const LEVELS: u32 = 49;
+// clarity_levels.wgsl accumulates the levels in a private array of
+// MAX_LEVELS (64).
+const _: () = assert!(LEVELS >= 2 && LEVELS <= 64);
 
 #[repr(C)]
 #[derive(Debug, Copy, Clone, Default, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
@@ -47,6 +113,14 @@ struct Params {
     /// larger than a pixel), else 0 (`block_texture_size`).
     pad: u32,
     _pad: u32,
+    /// Level fields only (`levels` > 0): ψ's shape and the reference levels.
+    clip: f32,
+    edge: f32,
+    level_lo: f32,
+    level_step: f32,
+    levels: u32,
+    floor: f32,
+    _pad2: [u32; 2],
 }
 
 impl Params {
@@ -96,6 +170,20 @@ pub(super) struct ClarityBasePasses {
     blur_v: wgpu::ComputePipeline,
     upsample: wgpu::ComputePipeline,
     upsample_params: wgpu::Buffer,
+    /// Compiled at the first version 5 render, so version 4 never needs
+    /// them (review r1).
+    levels: std::sync::OnceLock<Result<LevelPasses, String>>,
+}
+
+/// The level fields' pipelines (`shaders/clarity_levels.wgsl`).
+struct LevelPasses {
+    reduce_bgl: wgpu::BindGroupLayout,
+    blur_bgl: wgpu::BindGroupLayout,
+    upsample_bgl: wgpu::BindGroupLayout,
+    reduce: wgpu::ComputePipeline,
+    blur_h: wgpu::ComputePipeline,
+    blur_v: wgpu::ComputePipeline,
+    upsample: wgpu::ComputePipeline,
 }
 
 fn texture_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {
@@ -124,6 +212,43 @@ fn storage_entry(binding: u32, format: wgpu::TextureFormat) -> wgpu::BindGroupLa
     }
 }
 
+fn array_texture_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {
+    wgpu::BindGroupLayoutEntry {
+        binding,
+        visibility: wgpu::ShaderStages::COMPUTE,
+        ty: wgpu::BindingType::Texture {
+            sample_type: wgpu::TextureSampleType::Float { filterable: false },
+            view_dimension: wgpu::TextureViewDimension::D2Array,
+            multisampled: false,
+        },
+        count: None,
+    }
+}
+
+fn array_storage_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {
+    wgpu::BindGroupLayoutEntry {
+        binding,
+        visibility: wgpu::ShaderStages::COMPUTE,
+        ty: wgpu::BindingType::StorageTexture {
+            access: wgpu::StorageTextureAccess::WriteOnly,
+            format: wgpu::TextureFormat::R32Float,
+            view_dimension: wgpu::TextureViewDimension::D2Array,
+        },
+        count: None,
+    }
+}
+
+const WEIGHTS_ENTRY: wgpu::BindGroupLayoutEntry = wgpu::BindGroupLayoutEntry {
+    binding: 5,
+    visibility: wgpu::ShaderStages::COMPUTE,
+    ty: wgpu::BindingType::Buffer {
+        ty: wgpu::BufferBindingType::Storage { read_only: true },
+        has_dynamic_offset: false,
+        min_binding_size: None,
+    },
+    count: None,
+};
+
 const UNIFORM_ENTRY: wgpu::BindGroupLayoutEntry = wgpu::BindGroupLayoutEntry {
     binding: 2,
     visibility: wgpu::ShaderStages::COMPUTE,
@@ -134,6 +259,77 @@ const UNIFORM_ENTRY: wgpu::BindGroupLayoutEntry = wgpu::BindGroupLayoutEntry {
     },
     count: None,
 };
+
+impl LevelPasses {
+    fn new(device: &wgpu::Device) -> Result<Self, String> {
+        let level_module = create_shader(
+            device,
+            "Clarity Levels Shader",
+            include_str!("shaders/clarity_levels.wgsl"),
+        )?;
+        let bgl = |label: &str, entries: &[wgpu::BindGroupLayoutEntry]| {
+            device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some(label),
+                entries,
+            })
+        };
+        let reduce_bgl = bgl(
+            "Clarity Levels Reduce BGL",
+            &[texture_entry(0), array_storage_entry(1), UNIFORM_ENTRY],
+        );
+        let blur_bgl = bgl(
+            "Clarity Levels Blur BGL",
+            &[
+                array_storage_entry(1),
+                UNIFORM_ENTRY,
+                WEIGHTS_ENTRY,
+                array_texture_entry(6),
+            ],
+        );
+        let level_upsample_bgl = bgl(
+            "Clarity Levels Upsample BGL",
+            &[
+                texture_entry(0),
+                UNIFORM_ENTRY,
+                texture_entry(3),
+                storage_entry(4, wgpu::TextureFormat::Rgba16Float),
+                array_texture_entry(6),
+            ],
+        );
+        let level_pipeline = |label: &str, layout: &wgpu::BindGroupLayout, entry: &str| {
+            let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some(label),
+                bind_group_layouts: &[Some(layout)],
+                immediate_size: 0,
+            });
+            create_compute_pipeline(
+                device,
+                &wgpu::ComputePipelineDescriptor {
+                    label: Some(label),
+                    layout: Some(&layout),
+                    module: &level_module,
+                    entry_point: Some(entry),
+                    compilation_options: Default::default(),
+                    cache: None,
+                },
+                CompileWeight::Tiny,
+            )
+        };
+        Ok(LevelPasses {
+            reduce: level_pipeline("Clarity Levels Reduce", &reduce_bgl, "reduce_levels")?,
+            blur_h: level_pipeline("Clarity Levels Blur H", &blur_bgl, "blur_levels_horizontal")?,
+            blur_v: level_pipeline("Clarity Levels Blur V", &blur_bgl, "blur_levels_vertical")?,
+            upsample: level_pipeline(
+                "Clarity Levels Upsample",
+                &level_upsample_bgl,
+                "upsample_levels",
+            )?,
+            reduce_bgl,
+            blur_bgl,
+            upsample_bgl: level_upsample_bgl,
+        })
+    }
+}
 
 impl ClarityBasePasses {
     pub(super) fn new(device: &wgpu::Device) -> Result<Self, String> {
@@ -189,6 +385,7 @@ impl ClarityBasePasses {
             )
         };
         Ok(Self {
+            levels: std::sync::OnceLock::new(),
             reduce: pipeline("Clarity Base Reduce", &field_bgl, "reduce_log")?,
             blur_h: pipeline("Clarity Base Blur H", &field_bgl, "blur_horizontal")?,
             blur_v: pipeline("Clarity Base Blur V", &field_bgl, "blur_vertical")?,
@@ -204,10 +401,22 @@ impl ClarityBasePasses {
         })
     }
 
+    fn level_passes(&self, device: &wgpu::Device) -> Result<&LevelPasses, String> {
+        self.levels
+            .get_or_init(|| LevelPasses::new(device))
+            .as_ref()
+            .map_err(Clone::clone)
+    }
+
     /// The parameters of the field for the input `window` of the photo
-    /// (photo pixels) and the large blur's `radius`.
-    fn field_params(window: Roi, radius: u32, srgb: bool) -> Params {
-        let step = block_step(radius);
+    /// (photo pixels) and the large blur's `radius`: version 4's mean log
+    /// luminance, or with `levels` the level fields of that ψ.
+    fn field_params(window: Roi, radius: u32, srgb: bool, levels: Option<LevelShape>) -> Params {
+        let step = if levels.is_some() {
+            level_block_step(radius)
+        } else {
+            block_step(radius)
+        };
         let origin_x = window.x / step;
         let origin_y = window.y / step;
         let blocks_x = (window.x + window.width).div_ceil(step) - origin_x;
@@ -228,16 +437,31 @@ impl ClarityBasePasses {
             radius: blocks,
             flags: u32::from(srgb) << 1,
             pad: u32::from(step > 1),
+            clip: levels.map_or(0.0, |l| l.clip),
+            edge: levels.map_or(0.0, |l| l.edge),
+            level_lo: if levels.is_some() { LEVEL_LO } else { 0.0 },
+            level_step: if levels.is_some() { LEVEL_STEP } else { 0.0 },
+            levels: if levels.is_some() { LEVELS } else { 0 },
+            floor: levels.map_or(0.0, |l| l.floor),
             ..Default::default()
         }
     }
 
     /// Whether `field` was made for these inputs.
-    pub(super) fn matches(field: &Field, window: Roi, radius: u32, srgb: bool) -> bool {
-        field.pixel_radius == radius && field.params == Self::field_params(window, radius, srgb)
+    pub(super) fn matches(
+        field: &Field,
+        window: Roi,
+        radius: u32,
+        srgb: bool,
+        levels: Option<LevelShape>,
+    ) -> bool {
+        field.pixel_radius == radius
+            && field.params == Self::field_params(window, radius, srgb, levels)
     }
 
-    /// The block field of `input` (the photo `window`).
+    /// The block field of `input` (the photo `window`): version 4's mean
+    /// log luminance, or with `levels` the level fields of that ψ.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn field(
         &self,
         device: &wgpu::Device,
@@ -246,8 +470,12 @@ impl ClarityBasePasses {
         window: Roi,
         radius: u32,
         srgb: bool,
-    ) -> Field {
-        let params = Self::field_params(window, radius, srgb);
+        levels: Option<LevelShape>,
+    ) -> Result<Field, String> {
+        let params = Self::field_params(window, radius, srgb, levels);
+        if levels.is_some() {
+            return self.level_field(device, queue, input, params, radius);
+        }
         let texture = |label, width, height| {
             device
                 .create_texture(&wgpu::TextureDescriptor {
@@ -347,21 +575,23 @@ impl ClarityBasePasses {
                 Some(encoder.finish()),
             );
         }
-        Field {
+        Ok(Field {
             view: field,
             params,
             pixel_radius: radius,
-        }
+        })
     }
 
     /// Fills `output` (a tile's large blur, `size` texels from photo pixel
-    /// `tile`) with the field in alpha and `colour`'s colour, if given.
+    /// `tile`) with the field in alpha (level fields: read at each pixel's
+    /// level in `input`, the field's window) and `colour`'s colour, if given.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn upsample(
         &self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         field: &Field,
+        input: &wgpu::TextureView,
         tile: (u32, u32),
         size: (u32, u32),
         colour: Option<&wgpu::TextureView>,
@@ -375,32 +605,51 @@ impl ClarityBasePasses {
             ..field.params
         };
         queue.write_buffer(&self.upsample_params, 0, bytemuck::bytes_of(&params));
+        let colour_view = colour.unwrap_or(dummy);
+        let level_passes = self.levels.get().and_then(|passes| passes.as_ref().ok());
+        let (layout, pipeline) = if let (true, Some(lp)) = (field.params.levels > 0, level_passes) {
+            (&lp.upsample_bgl, &lp.upsample)
+        } else {
+            (&self.upsample_bgl, &self.upsample)
+        };
+        let mut entries = vec![
+            wgpu::BindGroupEntry {
+                binding: 2,
+                resource: self.upsample_params.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 3,
+                resource: wgpu::BindingResource::TextureView(colour_view),
+            },
+            wgpu::BindGroupEntry {
+                binding: 4,
+                resource: wgpu::BindingResource::TextureView(output),
+            },
+        ];
+        if field.params.levels > 0 {
+            entries.push(wgpu::BindGroupEntry {
+                binding: 0,
+                resource: wgpu::BindingResource::TextureView(input),
+            });
+            entries.push(wgpu::BindGroupEntry {
+                binding: 6,
+                resource: wgpu::BindingResource::TextureView(&field.view),
+            });
+        } else {
+            entries.push(wgpu::BindGroupEntry {
+                binding: 0,
+                resource: wgpu::BindingResource::TextureView(&field.view),
+            });
+        }
         let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("Clarity Base Upsample BG"),
-            layout: &self.upsample_bgl,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: wgpu::BindingResource::TextureView(&field.view),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 2,
-                    resource: self.upsample_params.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 3,
-                    resource: wgpu::BindingResource::TextureView(colour.unwrap_or(dummy)),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 4,
-                    resource: wgpu::BindingResource::TextureView(output),
-                },
-            ],
+            layout,
+            entries: &entries,
         });
         let mut encoder = device.create_command_encoder(&Default::default());
         {
             let mut pass = encoder.begin_compute_pass(&Default::default());
-            pass.set_pipeline(&self.upsample);
+            pass.set_pipeline(pipeline);
             pass.set_bind_group(0, &bind_group, &[]);
             pass.dispatch_workgroups(size.0.div_ceil(16), size.1.div_ceil(16), 1);
         }
@@ -412,15 +661,156 @@ impl ClarityBasePasses {
             Some(encoder.finish()),
         );
     }
+
+    /// The level fields of `input` (`shaders/clarity_levels.wgsl`): one
+    /// R32Float layer per reference level, each the blurred block means of
+    /// ψ(L − level).
+    fn level_field(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        input: &wgpu::TextureView,
+        params: Params,
+        radius: u32,
+    ) -> Result<Field, String> {
+        let lp = self.level_passes(device)?;
+        let layers = params.levels;
+        let texture = |label, width: u32, height: u32| {
+            device
+                .create_texture(&wgpu::TextureDescriptor {
+                    label: Some(label),
+                    size: wgpu::Extent3d {
+                        width,
+                        height,
+                        depth_or_array_layers: layers,
+                    },
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    dimension: wgpu::TextureDimension::D2,
+                    format: wgpu::TextureFormat::R32Float,
+                    usage: wgpu::TextureUsages::TEXTURE_BINDING
+                        | wgpu::TextureUsages::STORAGE_BINDING,
+                    view_formats: &[],
+                })
+                .create_view(&wgpu::TextureViewDescriptor {
+                    dimension: Some(wgpu::TextureViewDimension::D2Array),
+                    ..Default::default()
+                })
+        };
+        let (bx, by) = (params.blocks_x, params.blocks_y);
+        let (px, py) = params.block_texture_size();
+        let blocks = texture("Clarity Levels Blocks", px, py);
+        let across = texture("Clarity Levels Across", bx, py);
+        let field = texture("Clarity Levels Field", bx, by);
+        let buffer = gpu_util::create_buffer_init(
+            device,
+            &wgpu::util::BufferInitDescriptor {
+                label: Some("Clarity Levels Params"),
+                contents: bytemuck::bytes_of(&params),
+                usage: wgpu::BufferUsages::UNIFORM,
+            },
+        );
+        let weights = gpu_util::create_buffer_init(
+            device,
+            &wgpu::util::BufferInitDescriptor {
+                label: Some("Clarity Levels Weights"),
+                contents: bytemuck::cast_slice(&block_weights(radius, params.step, params.radius)),
+                usage: wgpu::BufferUsages::STORAGE,
+            },
+        );
+        let run = |pipeline: &wgpu::ComputePipeline,
+                   bind_group: wgpu::BindGroup,
+                   size: (u32, u32, u32),
+                   label: &'static str| {
+            let mut encoder = device.create_command_encoder(&Default::default());
+            {
+                let mut pass = encoder.begin_compute_pass(&Default::default());
+                pass.set_pipeline(pipeline);
+                pass.set_bind_group(0, &bind_group, &[]);
+                pass.dispatch_workgroups(size.0.div_ceil(8), size.1.div_ceil(8), size.2);
+            }
+            gpu_submit::submit(
+                device,
+                queue,
+                label,
+                u64::from(size.0) * u64::from(size.1) * u64::from(size.2),
+                Some(encoder.finish()),
+            );
+        };
+        let reduce = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("Clarity Levels Reduce BG"),
+            layout: &lp.reduce_bgl,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(input),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(&blocks),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: buffer.as_entire_binding(),
+                },
+            ],
+        });
+        // The reduction reads every input pixel once (each thread a block,
+        // all levels); each blur pass 2 × radius + 1 blocks per block and
+        // level.
+        run(&lp.reduce, reduce, (px, py, 1), "clarity levels blocks");
+        let blur = |source: &wgpu::TextureView, target: &wgpu::TextureView| {
+            device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("Clarity Levels Blur BG"),
+                layout: &lp.blur_bgl,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: wgpu::BindingResource::TextureView(target),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 2,
+                        resource: buffer.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 5,
+                        resource: weights.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 6,
+                        resource: wgpu::BindingResource::TextureView(source),
+                    },
+                ],
+            })
+        };
+        run(
+            &lp.blur_h,
+            blur(&blocks, &across),
+            (bx, py, layers),
+            "clarity levels blur",
+        );
+        run(
+            &lp.blur_v,
+            blur(&across, &field),
+            (bx, by, layers),
+            "clarity levels blur",
+        );
+        Ok(Field {
+            view: field,
+            params,
+            pixel_radius: radius,
+        })
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// No texture of the field is larger than the input window it is made
-    /// from (which fits the GPU), panoramas at the texture limit included;
-    /// blocks larger than a pixel carry the edge columns and rows.
+    /// No texture of the field (version 4's or the level fields) is larger
+    /// than the input window it is made from (which fits the GPU), panoramas
+    /// at the texture limit included; blocks larger than a pixel carry the
+    /// edge columns and rows.
     #[test]
     fn field_textures_never_exceed_the_input() {
         for (width, height) in [
@@ -442,14 +832,17 @@ mod tests {
                 let radius = (40.0f32 * width.min(height) as f32 / 1080.0)
                     .ceil()
                     .max(1.0) as u32;
-                let params = ClarityBasePasses::field_params(window, radius, false);
-                let (px, py) = params.block_texture_size();
-                assert!(
-                    px <= width.max(3) && py <= height.max(3),
-                    "{width} x {height} at {x}, {y}: {px} x {py} (step {})",
-                    params.step
-                );
-                assert_eq!(params.pad, u32::from(params.step > 1));
+                for levels in [None, Some(CLARITY_LEVEL_SHAPE)] {
+                    let params = ClarityBasePasses::field_params(window, radius, false, levels);
+                    let (px, py) = params.block_texture_size();
+                    assert!(
+                        px <= width.max(3) && py <= height.max(3),
+                        "{width} x {height} at {x}, {y}: {px} x {py} (step {})",
+                        params.step
+                    );
+                    assert_eq!(params.pad, u32::from(params.step > 1));
+                    assert_eq!(params.levels, if levels.is_some() { LEVELS } else { 0 });
+                }
             }
         }
     }

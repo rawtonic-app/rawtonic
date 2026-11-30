@@ -188,6 +188,7 @@ export default function SessionFoldersDialog({
                     )}
                     <button
                       type="button"
+                      className="studio-button"
                       disabled={busy !== null}
                       aria-label={t('session.folders.chooseFor', { folder: label })}
                       onClick={() => void choose(role)}
@@ -225,7 +226,7 @@ export default function SessionFoldersDialog({
           </p>
         )}
         <footer>
-          <button type="button" className="is-primary" onClick={onClose} disabled={busy !== null}>
+          <button type="button" className="studio-button is-primary" onClick={onClose} disabled={busy !== null}>
             {t('session.folders.done')}
           </button>
         </footer>

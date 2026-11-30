@@ -1,6 +1,7 @@
 import { Invokes } from '../components/ui/AppProperties';
 import { useCallback, useMemo, useEffect } from 'react';
 import { invoke } from '@tauri-apps/api/core';
+import { noteFilterStep } from '../utils/filterClickTrace';
 
 // Submit the first visible range immediately. While IPC is outstanding, keep
 // only the newest range; scrolling cannot accumulate obsolete thumbnail jobs.
@@ -18,6 +19,7 @@ export function createThumbnailQueue(send: (paths: string[]) => Promise<unknown>
     dirty = false;
     failed = false;
     const paths = visible.filter((path) => !generated.has(path));
+    noteFilterStep('thumbnails_sent', { thumbnails_sent: paths.length });
     void send(paths)
       .catch((error) => {
         failed = true;

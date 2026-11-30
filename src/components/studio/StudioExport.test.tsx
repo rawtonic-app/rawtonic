@@ -12,6 +12,11 @@ import { useSettingsStore } from '../../store/useSettingsStore';
 import { DEFAULT_RECIPE_DRAFT, presetFromDraft } from '../../utils/exportRecipes';
 import type { AppSettings } from '../ui/AppProperties';
 
+// Every test here mounts a big part of the app (jsdom + React): 1-6 s at host load 100 on a fast
+// laptop, several times that on a slow loaded host, where the default 5 s limit failed ship runs
+// without a defect (UISH2). The limit of this file only; most tests need far less, a hang still fails.
+vi.setConfig({ testTimeout: 30_000 });
+
 vi.mock('@tauri-apps/api/core', () => ({
   // The session's Output folder (G38) is where the session keeps it.
   invoke: vi.fn((command: string, args?: { directory?: string }) =>
@@ -23,7 +28,7 @@ vi.mock('@tauri-apps/plugin-dialog', () => ({
   save: vi.fn(() => Promise.resolve('/out/a.jpg'))
 }));
 vi.mock('react-toastify', () => ({
-  toast: { error: vi.fn(), success: vi.fn() }
+  toast: { error: vi.fn(), success: vi.fn(), isActive: vi.fn(() => false), update: vi.fn(), dismiss: vi.fn() }
 }));
 
 /** The exports the form queued: one request per recipe, queued together. */
@@ -673,6 +678,8 @@ it("saves a shown recipe's changes to it, so a ticked recipe exports what it sho
   const plan = screen.getByRole('region', { name: 'This export' });
   expect(plan.textContent).toContain('Web');
   expect(plan.textContent).toContain('quality 80');
+  // With recipes listed, Current settings lines up with their names (a tick box's width in).
+  expect(screen.getByRole('button', { name: 'Current settings' }).closest('ul')?.classList).toContain('has-recipes');
   // Showing the recipe and changing it changes the plan at once and the
   // saved recipe shortly after; no separate update step.
   fireEvent.click(screen.getByRole('button', { name: 'Web' }));
@@ -685,6 +692,14 @@ it("saves a shown recipe's changes to it, so a ticked recipe exports what it sho
   // Current settings come back as they were left.
   fireEvent.click(screen.getByRole('button', { name: 'Current settings' }));
   expect((screen.getByLabelText('JPEG quality') as HTMLInputElement).value).toBe('70');
+});
+
+it('puts Current settings flush with the text above when no recipe is saved', () => {
+  useSettingsStore.setState({ appSettings: { exportPresets: [] } as unknown as AppSettings });
+  render(<StudioExport />);
+  expect(screen.getByRole('button', { name: 'Current settings' }).closest('ul')?.classList).not.toContain(
+    'has-recipes'
+  );
 });
 
 it('a JPEG file size limit replaces the quality with auto and shows in the plan', () => {

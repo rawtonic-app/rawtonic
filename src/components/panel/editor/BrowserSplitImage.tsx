@@ -69,9 +69,12 @@ export function useBrowserBeforeFrame({
     active && ready ? path : null,
     recipe,
     resolution,
-    String(decoded),
+    '',
     region ? true : (after?.lossless ?? null),
-    region
+    region,
+    null,
+    // The full decode replaces the source: developed anew.
+    { generation: String(decoded) }
   );
   // Under a region Before, the whole Before at the fit's size: a pan
   // uncovers it (not the After) until the new region arrives, as the After
@@ -84,8 +87,11 @@ export function useBrowserBeforeFrame({
     active && (region || showsRegion) ? path : null,
     recipe,
     fitResolution,
-    String(decoded),
-    true
+    '',
+    true,
+    null,
+    null,
+    { generation: String(decoded) }
   );
   return { ...before, backdrop: showsRegion ? backdrop.frame : null };
 }

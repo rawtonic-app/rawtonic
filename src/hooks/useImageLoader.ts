@@ -15,7 +15,14 @@ import { withNewEditFrame } from '../utils/sourceFrame';
 import { withCameraCrop, type CameraCrops } from '../utils/cameraCrop';
 import { hasDevelopDefaults, type PhotoDefaults } from '../utils/developDefaults';
 import { refineOpenedAspect, rememberOpenedRecipe, waitForPendingMetadataSave } from './useEditorActions';
-import { editorRecipe, neverEdited, newSaved, savedSourceFrame, type CameraLens } from '../utils/neverEdited';
+import {
+  cameraLensRequest,
+  editorRecipe,
+  neverEdited,
+  newSaved,
+  savedSourceFrame,
+  type CameraLens
+} from '../utils/neverEdited';
 import { historyFor, keptSince } from '../utils/photoHistory';
 import { keptSelectionMatchesSettled } from '../utils/queuedSelections';
 import { recipeStepsSince } from '../utils/appUndo';
@@ -218,18 +225,19 @@ export function useImageLoader(cachedEditStateRef: React.RefObject<ImageCacheEnt
           // read beside the decode instead of after it, for the frame a
           // never-edited photo develops (another frame's only when its saved
           // recipe keeps one: a Reset of an older edit).
-          const cameraRequests = new Map<number, Promise<CameraLens>>();
-          const cameraRequestFor = (frame: number) => {
-            let request = cameraRequests.get(frame);
+          // Read at the camera versions the recipe reads (`savedCameraVersions`).
+          const cameraRequests = new Map<string, Promise<CameraLens>>();
+          const cameraRequestFor = (frame: number, saved: unknown) => {
+            const args = cameraLensRequest(selectedImage.path, saved, frame);
+            const key = `${args.frame}/${args.caVersion}/${args.geometryVersion}`;
+            let request = cameraRequests.get(key);
             if (!request) {
-              request = invoke<CameraLens>(Invokes.GetCameraLensProfile, { path: selectedImage.path, frame }).catch(
-                () => null
-              );
-              cameraRequests.set(frame, request);
+              request = invoke<CameraLens>(Invokes.GetCameraLensProfile, args).catch(() => null);
+              cameraRequests.set(key, request);
             }
             return request;
           };
-          void cameraRequestFor(SOURCE_FRAME_VERSION);
+          void cameraRequestFor(SOURCE_FRAME_VERSION, null);
           // The aspect ratio set in the camera, the crop new recipes start
           // with (src/utils/cameraCrop.ts); kept for a Reset.
           const cropsRequest = isRawPhoto(selectedImage.path)
@@ -258,14 +266,12 @@ export function useImageLoader(cachedEditStateRef: React.RefObject<ImageCacheEnt
             // recipe has no lens mode at all) starts with the camera's own lens
             // data, the edge-fringe pass and the automatic lateral CA, as its
             // export does.
+            const cameraFrame =
+              newSaved(savedAdjustments) && savedAdjustments?.sourceFrameVersion == null && newEditFrame != null
+                ? newEditFrame
+                : savedSourceFrame(savedAdjustments);
             const camera =
-              isRaw && neverEdited(savedAdjustments)
-                ? await cameraRequestFor(
-                    newSaved(savedAdjustments) && savedAdjustments?.sourceFrameVersion == null && newEditFrame != null
-                      ? newEditFrame
-                      : savedSourceFrame(savedAdjustments)
-                  )
-                : null;
+              isRaw && neverEdited(savedAdjustments) ? await cameraRequestFor(cameraFrame, savedAdjustments) : null;
             cameraCrops = isRaw ? await cropsRequest : null;
             photoDefaults = await defaultsRequest;
             const defaults = photoDefaults?.resolved ?? null;
@@ -284,6 +290,7 @@ export function useImageLoader(cachedEditStateRef: React.RefObject<ImageCacheEnt
             rememberOpenedRecipe(selectedImage.path, {
               saved: savedAdjustments ?? null,
               camera,
+              cameraFrame,
               crops: cameraCrops,
               defaults,
               width,
@@ -300,7 +307,7 @@ export function useImageLoader(cachedEditStateRef: React.RefObject<ImageCacheEnt
                   isRaw,
                   width,
                   height,
-                  isRaw && neverEdited(after) ? await cameraRequestFor(savedSourceFrame(after)) : null,
+                  isRaw && neverEdited(after) ? await cameraRequestFor(savedSourceFrame(after), after) : null,
                   cameraCrops,
                   defaults
                 )
@@ -437,6 +444,7 @@ export function useImageLoader(cachedEditStateRef: React.RefObject<ImageCacheEnt
             defectsMedian: loadImageResult.defects_median ?? undefined,
             unbiasedBlack: loadImageResult.unbiased_black ?? undefined,
             borderBlack: loadImageResult.border_black ?? undefined,
+            wideBlack: loadImageResult.wide_black ?? undefined,
             highlightRatios: loadImageResult.highlight_ratios ?? undefined,
             cameraPlaneWarp: loadImageResult.camera_plane_warp ?? undefined,
             // Offline: the preview proxy is all there is (no decode follows).

@@ -288,6 +288,18 @@ export const CREDITS: Credit[] = [
     url: 'https://github.com/kornelski/avif-parse',
     what: 'Reads the AVIF container.',
     license: 'MPL-2.0'
+  },
+  {
+    name: 'NumPy',
+    url: 'https://numpy.org/',
+    what: 'Development tool only, not in the app: array maths of the real-photo test gate (scripts/photo-gate.sh).',
+    license: 'BSD-3-Clause'
+  },
+  {
+    name: 'OpenCV (opencv-python-headless)',
+    url: 'https://github.com/opencv/opencv-python',
+    what: 'Development tool only, not in the app: image registration and resizing of the real-photo test gate.',
+    license: 'Apache-2.0; wheel packaging MIT; bundled FFmpeg LGPL-2.1-or-later'
   }
 ];
 

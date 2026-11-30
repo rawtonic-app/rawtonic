@@ -252,8 +252,13 @@ fn a_schema_16_library_is_indexed_without_changing_its_recipes() {
         .unwrap();
     lib.save_copy_state(&ids[2], "00ff00", &state(json!({"aiDenoise": 50})))
         .unwrap();
+    // With a lens: schema 40 reads photographs without one again.
+    let facts = CaptureFacts {
+        lens: Some("Lens".into()),
+        ..CaptureFacts::default()
+    };
     for id in &ids {
-        lib.record_facts(id, &CaptureFacts::default()).unwrap();
+        lib.record_facts(id, &facts).unwrap();
     }
     drop(lib);
     let db_path = d.path().join("Job/session.sqlite");

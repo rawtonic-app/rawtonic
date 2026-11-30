@@ -43,7 +43,7 @@ struct Params {
     noise: f32,
     push: f32,
     inv_area: f32,
-    _pad1: f32,
+    keep_luminance: u32,
     direction: array<vec4<f32>, 3>,
     side: array<vec4<f32>, 3>,
     profile: array<vec4<f32>, 3>,
@@ -74,6 +74,7 @@ const TWO_COLOUR_FULL: f32 = 0.05;
 const TWO_COLOUR_NONE: f32 = 0.15;
 const MIX_FULL: f32 = 0.1;
 const MIX_NONE: f32 = 0.25;
+const LUMA: vec3<f32> = vec3<f32>(0.2126, 0.7152, 0.0722);
 // edge_fringe/axial.rs
 const STEP_LOW: f32 = 0.1;
 const STEP_SPAN: f32 = 0.08;
@@ -132,6 +133,22 @@ fn lum(c: vec3<f32>) -> f32 {
 fn ramp(v: f32, lo: f32, hi: f32) -> f32 {
     let t = clamp((v - lo) / (hi - lo), 0.0, 1.0);
     return t * t * (3.0 - 2.0 * t);
+}
+
+// `keep_luminance` of edge_fringe.rs: with `P.keep_luminance` (version 7),
+// the luminance or colour-line stage's result scaled to the pixel's
+// Rec. 709 luminance before it.
+fn kept(before: vec3<f32>, after: vec3<f32>) -> vec3<f32> {
+    if P.keep_luminance == 0u {
+        return after;
+    }
+    let y0 = LUMA.x * before.x + LUMA.y * before.y + LUMA.z * before.z;
+    let y1 = LUMA.x * after.x + LUMA.y * after.y + LUMA.z * after.z;
+    if !(y0 > 0.0 && y1 > 0.0 && finite(y0) && finite(y1)) {
+        return after;
+    }
+    let k = y0 / y1;
+    return vec3<f32>(after.x * k, after.y * k, after.z * k);
 }
 
 fn tap(weights: array<vec4<f32>, 3>, k: u32) -> f32 {
@@ -890,7 +907,7 @@ fn suppress_apply(
     }
     let red = nonneg(g + u0 + weight * (u1 - u0));
     let blue = nonneg(g + v0 + weight * (v1 - v0));
-    dst[i] = vec4<f32>(red * red, p.y, blue * blue, px.w);
+    dst[i] = vec4<f32>(kept(p, vec3<f32>(red * red, p.y, blue * blue)), px.w);
 }
 
 // ---- Colour-line stage (`colour_lines`) ----
@@ -1218,10 +1235,10 @@ fn line_apply(
         (m0.y + s01 * p.x + s11 * p.y + s12 * p.z) * ia,
         (m0.z + s02 * p.x + s12 * p.y + s22 * p.z) * ia,
     );
-    dst[i] = vec4<f32>(
+    let moved = vec3<f32>(
         nonneg(p.x + weight * (projected.x - p.x)),
         nonneg(p.y + weight * (projected.y - p.y)),
         nonneg(p.z + weight * (projected.z - p.z)),
-        px.w,
     );
+    dst[i] = vec4<f32>(kept(p, moved), px.w);
 }

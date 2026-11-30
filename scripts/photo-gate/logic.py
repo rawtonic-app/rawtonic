@@ -1,0 +1,208 @@
+"""Photo gate decisions (standard library only, so `scripts/check.sh` can test them without the references).
+
+The measurement (`measure.py`) turns each photo x edit into a summary and a list of windows that got worse;
+this module reads the frozen set, applies the budgets and writes the verdict. Budgets follow RAWmakase's photo
+gate (notes: reference/rawmakase-testing-2026-11-29.md), our own numbers: a window may not get more than
+2 dE00 further from Camera Raw than in the baseline, clipping disagreement may not grow by more than
+0.5 percentage points, and an edit must keep at least 80 % of Camera Raw's effect.
+"""
+import csv
+import json
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+SET_TSV = HERE / "set.tsv"
+EDITS_TSV = HERE / "edits.tsv"
+BASELINE = HERE / "baseline.json"
+HOLDOUT_LOG = HERE / "holdout-log.tsv"
+
+# Regression budgets (the gate fails beyond them).
+WINDOW_REGRESSION = 2.0      # dE00 a window (all pixels, highlights or shadows) may get worse
+CLIP_REGRESSION_PP = 0.5     # percentage points of clipping disagreement a photo x edit may gain
+EFFECT_MIN = 0.8             # an edit must keep this share of Camera Raw's effect (median over the photos)
+EFFECT_RATCHET = 0.05        # an edit already below EFFECT_MIN may not lose more than this
+SPOT_FAIL_PX = 100           # a connected area (reference px) this large moving >= 5 dE00 further from Camera Raw fails
+SPOT_WARN_PX = 25            # from this size it is listed (measure.SPOT_MIN_PX)
+MIN_STRATUM = 3              # fewer scored photos in a stratum = inconclusive = fail
+# Parity budgets (reported, not gated): RAWmakase's "matches Camera Raw" bar.
+PARITY_MEDIAN = 2.0
+PARITY_REGION = 5.0
+PARITY_CLIP_PCT = 0.5
+
+KIND = {"all": "whole", "hi": "highlight", "sh": "shadow"}
+PASS, FAIL, PARTIAL, SKIP = "PASS", "FAIL", "PARTIAL", "SKIP"
+EXIT = {PASS: 0, FAIL: 1, PARTIAL: 2, SKIP: 2}
+
+
+def read_tsv(path):
+    rows = [ln for ln in Path(path).read_text().splitlines() if ln and not ln.startswith("#")]
+    return list(csv.DictReader(rows, delimiter="\t"))
+
+
+def load_set():
+    """Photos (dict by id) and their edits (list of dicts with parsed recipe overrides)."""
+    photos = {r["id"]: r for r in read_tsv(SET_TSV)}
+    for p in photos.values():
+        p["tags"] = [] if p["tags"] == "-" else p["tags"].split(",")
+        p["ref_w"], p["ref_h"] = int(p["ref_w"]), int(p["ref_h"])
+    edits = []
+    for r in read_tsv(EDITS_TSV):
+        r["recipe"] = json.loads(r.pop("recipe_overrides"))
+        edits.append(r)
+    return photos, edits
+
+
+def check_set(photos, edits):
+    """Integrity rules of the frozen set; a list of problems (empty = fine)."""
+    problems = []
+    cams = {}
+    for p in photos.values():
+        if p["camera"] in cams:
+            problems.append(f"camera {p['camera']} twice ({cams[p['camera']]}, {p['id']}): one photo per camera model")
+        cams[p["camera"]] = p["id"]
+        if len(p["raw_sha256"]) != 64:
+            problems.append(f"{p['id']}: raw SHA-256 malformed")
+    keys = set()
+    for e in edits:
+        k = (e["id"], e["edit"])
+        if k in keys:
+            problems.append(f"{k} listed twice")
+        keys.add(k)
+        if e["id"] not in photos:
+            problems.append(f"{e['id']}: edit for a photo not in the set")
+        if len(e["ref_sha256"]) != 64:
+            problems.append(f"{k}: reference SHA-256 malformed")
+    for p in photos.values():
+        if (p["id"], "def") not in keys:
+            problems.append(f"{p['id']}: no default edit (effects and registration need it)")
+    for split in sorted({p["split"] for p in photos.values()}):
+        ids = [i for i, p in photos.items() if p["split"] == split]
+        for name, members in strata(photos, ids).items():
+            if len(members) < MIN_STRATUM:
+                problems.append(f"{split}: stratum {name} has {len(members)} photos (< {MIN_STRATUM})")
+    return problems
+
+
+def strata(photos, ids):
+    """Stratum -> photo ids: the Camera Raw L* p90 band of every photo and each scene tag the split holds
+    at least MIN_STRATUM times when frozen (thinner tags are listed in the report, not gated)."""
+    out = {}
+    for i in ids:
+        out.setdefault("key:" + photos[i]["key"], []).append(i)
+    tag_count = {}
+    for i in ids:
+        for t in photos[i]["tags"]:
+            tag_count[t] = tag_count.get(t, 0) + 1
+    for i in ids:
+        for t in photos[i]["tags"]:
+            if tag_count[t] >= MIN_STRATUM:
+                out.setdefault("tag:" + t, []).append(i)
+    return out
+
+
+def median(v):
+    v = sorted(v)
+    if not v:
+        return None
+    n = len(v)
+    return v[n // 2] if n % 2 else 0.5 * (v[n // 2 - 1] + v[n // 2])
+
+
+def decide(photos, ids, results, base, partial=False):
+    """Verdict of a validation run.
+
+    results / base: {(id, edit): summary} where a summary holds at least `clip_pp`, optional `effect`
+    and, in results, `worse_windows` (windows whose dE00 grew: dicts with kind, y, x, base, new,
+    ref_clipped) and `error` for a failed render or measurement.
+    Returns (verdict, failures, warnings, notes)."""
+    failures, warnings, notes = [], [], []
+    scored = usable(ids, results)
+    for k, r in sorted(results.items()):
+        if r.get("error"):
+            failures.append(f"{k[0]}/{k[1]}: {r['error']}")
+    missing = [k for k in results if k not in base]
+    if missing and base:
+        failures.append(f"{len(missing)} photo x edits have no baseline (bless the set first): {sorted(missing)[:5]}")
+    for name, members in sorted(strata(photos, ids).items()) if not partial else []:
+        n = sum(1 for m in members if m in scored)
+        if n < MIN_STRATUM:
+            failures.append(f"inconclusive: stratum {name} has {n} usable photos (< {MIN_STRATUM})")
+    for k, r in sorted(results.items()):
+        if r.get("error") or k not in base:
+            continue
+        b = base[k]
+        groups = {}
+        for w in r.get("worse_windows", []):
+            if w["new"] - w["base"] > WINDOW_REGRESSION:
+                groups.setdefault((w["kind"], bool(w.get("ref_clipped"))), []).append(w)
+        for (kind, clipped), ws in sorted(groups.items()):
+            w = max(ws, key=lambda x: x["new"] - x["base"])
+            msg = (f"{k[0]}/{k[1]}: {len(ws)} {KIND[kind]} window{'s' if len(ws) > 1 else ''} more than "
+                   f"{WINDOW_REGRESSION} dE00 further from Camera Raw, worst ({w.get('py', w['y'])},{w.get('px', w['x'])}) "
+                   f"{w['base']:.2f} -> {w['new']:.2f} (+{w['new'] - w['base']:.2f})")
+            soft = clipped or r.get("unregistered") is not None
+            (warnings if soft else failures).append(msg + (" [reference clipped]" if clipped else "") + _unreg(r))
+        for sp in r.get("spots", []):
+            if sp["kind"] != "worse" or sp["area"] < SPOT_WARN_PX:
+                continue
+            msg = (f"{k[0]}/{k[1]} spot of {sp['area']} px at ({sp['py']},{sp['px']}) up to +{sp['peak']:.1f} dE00 "
+                   "further from Camera Raw")
+            if sp["area"] >= SPOT_FAIL_PX and not sp["ref_clipped"] and r.get("unregistered") is None:
+                failures.append(msg)
+            else:
+                warnings.append(msg + (" [reference clipped]" if sp["ref_clipped"] else "") + _unreg(r))
+        dc = r["clip_pp"] - b["clip_pp"]
+        if dc > CLIP_REGRESSION_PP:
+            msg = f"{k[0]}/{k[1]} clipping disagreement {b['clip_pp']:.2f} -> {r['clip_pp']:.2f} pp (+{dc:.2f})"
+            (warnings if r.get("unregistered") is not None else failures).append(msg + _unreg(r))
+        if r.get("geometry_moved"):
+            warnings.append(f"{k[0]}/{k[1]} geometry moved by {r['geometry_moved']:.2f} px against the baseline")
+    for edit in sorted({k[1] for k in results if k[1] != "def"}):
+        new = [r["effect"] for k, r in results.items() if k[1] == edit and r.get("effect") is not None]
+        old = [b["effect"] for k, b in base.items() if k[1] == edit and k in results and b.get("effect") is not None]
+        mn, mo = median(new), median(old)
+        if mn is None or mo is None:   # no baseline to fall from (an unblessed edit fails above)
+            continue
+        if mn < EFFECT_MIN and (mo >= EFFECT_MIN or mn < mo - EFFECT_RATCHET):
+            failures.append(f"edit {edit}: effect ratio {mo:.3f} -> {mn:.3f} (< {EFFECT_MIN})")
+        elif mn < EFFECT_MIN:
+            notes.append(f"edit {edit}: effect ratio {mn:.3f} below {EFFECT_MIN} as in the baseline ({mo:.3f}; known)")
+    if failures:
+        verdict = FAIL
+    elif partial:
+        verdict = PARTIAL
+    else:
+        verdict = PASS
+    return verdict, failures, warnings, notes
+
+
+def _unreg(r):
+    """Windows and spots of a photo whose registration to Camera Raw failed only warn: their distances
+    compare misaligned pixels."""
+    q = r.get("unregistered")
+    return "" if q is None else f" [registration failed: structure match {q}]"
+
+
+def usable(ids, results):
+    """Photos that count as scored: every edit rendered and measured, registration to Camera Raw sound, at
+    least one valid window."""
+    out = set()
+    for i in ids:
+        rs = [r for k, r in results.items() if k[0] == i]
+        if rs and not any(r.get("error") or r.get("unregistered") is not None or r.get("windows", 1) < 1 for r in rs):
+            out.add(i)
+    return out
+
+
+def parity(summary):
+    """RAWmakase's parity bar for one photo x edit (report only)."""
+    return (summary["median"] <= PARITY_MEDIAN and summary["worst_window"] <= PARITY_REGION
+            and summary["clip_pp"] <= PARITY_CLIP_PCT)
+
+
+def active_holdout(photos):
+    """The first holdout batch not yet scored (holdout-log.tsv), or None when every batch is used."""
+    used = {r["batch"] for r in read_tsv(HOLDOUT_LOG)} if HOLDOUT_LOG.exists() else set()
+    batches = sorted({p["split"] for p in photos.values() if p["split"].startswith("hold")},
+                     key=lambda s: int(s[4:]))
+    return next((b for b in batches if b not in used), None)

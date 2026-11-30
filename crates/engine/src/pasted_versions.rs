@@ -278,6 +278,12 @@ fn used_by_kept(key: &VersionKey, pasted: &Value, target: &PasteTarget) -> bool 
         Users::Always => return true,
         Users::Sliders { global, layer } => (global, layer),
     };
+    kept_moves(global, layer, pasted, target)
+}
+
+/// Whether the destination keeps one of these sliders moved, on the photo
+/// (`global`) or a kept layer (`layer`).
+fn kept_moves(global: &[&str], layer: &[&str], pasted: &Value, target: &PasteTarget) -> bool {
     let global_used =
         global.iter().any(
             |slider| match (target.recipe.get(*slider), pasted.get(*slider)) {
@@ -308,6 +314,9 @@ pub fn express_pasted(pasted: &mut Value, target: &PasteTarget) {
     if !target.is_new {
         express_versions(pasted, target);
     }
+    // Also on a photo without an edit: it takes the paste's keys, but its
+    // own new-edit Dehaze 4 stays beside a pasted Clarity 2–4.
+    state_dehaze_beside_clarity(pasted, target);
     ip::express_pasted_blacks(pasted, target.recipe, target.is_raw);
 }
 
@@ -350,6 +359,68 @@ fn express_versions(pasted: &mut Value, target: &PasteTarget) {
                 }
             }
         }
+    }
+}
+
+/// Dehaze version 4 reads the level fields that Clarity versions 2–4 leave
+/// no room for, so beside them it renders as version 3
+/// (`DehazeVersion::uniform_beside`). When a paste would put the two
+/// together (Clarity 2–4 and Dehaze 4, each from the paste or the
+/// destination), the recipe states what renders: Dehaze 3 — unless the
+/// destination keeps its own Dehaze 4 moved (photo or layer) and the paste
+/// brings Clarity 2–4, which would turn that Dehaze into version 3: then the
+/// destination keeps its own Clarity key (the pasted value stays, the
+/// nearest the destination's response offers).
+fn state_dehaze_beside_clarity(pasted: &mut Value, target: &PasteTarget) {
+    let pasted_clarity = pasted.get(ip::CLARITY_VERSION_KEY).and_then(Value::as_u64);
+    let pasted_dehaze = pasted.get(ip::DEHAZE_VERSION_KEY).and_then(Value::as_u64);
+    if pasted_clarity.is_none() && pasted_dehaze.is_none() {
+        return;
+    }
+    let older_clarity = |c: rv::ClarityVersion| c.edge_aware() && !c.level_field();
+    // A photo without an edit renders a missing key as a new edit does.
+    let fresh = |key: &str| target.is_new && target.recipe.get(key).is_none();
+    let own_clarity = if fresh(ip::CLARITY_VERSION_KEY) {
+        rv::ClarityVersion::from_uniform(ip::CLARITY_VERSION as u32)
+    } else {
+        rv::ClarityVersion::of(target.recipe)
+    };
+    let own_dehaze = if fresh(ip::DEHAZE_VERSION_KEY) {
+        rv::DehazeVersion::from_uniform(ip::DEHAZE_VERSION as u32)
+    } else {
+        rv::DehazeVersion::of(target.recipe)
+    };
+    let clarity = pasted_clarity.map_or(own_clarity, |v| {
+        rv::ClarityVersion::from_uniform(u32::try_from(v).unwrap_or(u32::MAX))
+    });
+    let dehaze = pasted_dehaze.map_or(own_dehaze, |v| {
+        rv::DehazeVersion::from_uniform(u32::try_from(v).unwrap_or(u32::MAX))
+    });
+    if !(dehaze.level_field() && older_clarity(clarity)) {
+        return;
+    }
+    let Some(map) = pasted.as_object_mut() else {
+        return;
+    };
+    let kept_dehaze = pasted_clarity.is_some()
+        && own_dehaze.level_field()
+        && !older_clarity(own_clarity)
+        && kept_moves(
+            &["dehaze"],
+            &["dehaze"],
+            &Value::Object(map.clone()),
+            target,
+        );
+    if kept_dehaze {
+        map.insert(
+            ip::CLARITY_VERSION_KEY.to_string(),
+            serde_json::json!(own_clarity.get()),
+        );
+    } else {
+        map.insert(
+            ip::DEHAZE_VERSION_KEY.to_string(),
+            serde_json::json!(rv::AIRLIGHT_DEHAZE_VERSION),
+        );
     }
 }
 

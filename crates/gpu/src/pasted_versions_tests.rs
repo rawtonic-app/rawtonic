@@ -116,7 +116,7 @@ const CASES: &[Case] = &[
     Case {
         key: "clarityVersion",
         slider: "clarity",
-        pairs: &[(3, 1), (3, 2), (1, 3), (4, 3), (3, 4)],
+        pairs: &[(3, 1), (3, 2), (1, 3), (4, 3), (3, 4), (5, 4), (4, 5)],
         values: SIGNED,
         exact: &[],
     },
@@ -147,14 +147,14 @@ const CASES: &[Case] = &[
     Case {
         key: "dehazeVersion",
         slider: "dehaze",
-        pairs: &[(2, 1), (1, 2), (3, 2), (2, 3)],
+        pairs: &[(2, 1), (1, 2), (3, 2), (2, 3), (4, 3), (3, 4)],
         values: &[-100.0, -50.0],
         exact: &[],
     },
     Case {
         key: "dehazeVersion",
         slider: "dehaze",
-        pairs: &[(2, 1), (1, 2), (3, 2), (2, 3)],
+        pairs: &[(2, 1), (1, 2), (3, 2), (2, 3), (4, 3), (3, 4)],
         values: &[50.0, 100.0],
         exact: &[(2, 1), (1, 2)],
     },

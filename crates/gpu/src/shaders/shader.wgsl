@@ -6828,6 +6828,50 @@ fn apply_band_contrast_log_v3(
     return mix(color_linear, color_linear * exp2(band * amount), noise_floor);
 }
 
+// Clarity version 5: the band against the pixel's level plus its
+// surroundings' offsets from that level, each softly clipped and fading out
+// across strong steps before it is blurred (gpu crate `clarity_base` level
+// fields, `shaders/clarity_levels.wgsl`; the tile's large blur holds that
+// blurred offset D in alpha, read at the pixel's level in the input). The
+// local mean where the surroundings are near the pixel's level, the
+// pixel's own level where they are far: no structure is measured against
+// the other side of a strong step, whatever its width. Version 3/4's
+// normalised level weights found no sample at the level of a structure
+// narrower than their rings (a lit post or twig against a dark room) and
+// measured it against the dark: up to 24 L* at +50, over its whole width or
+// in bands along its edges whose boundary followed the noise (VAUD1 F1);
+// clipping blurred samples instead (this version's first form) drew wider
+// halos inside wide bright areas. Inside a wide bright area on a darker
+// ground Clarity still brightens softly towards the edges, within version
+// 4's (up to 2.8 L* at +100 on the test charts against 3.8; notes:
+// benchmark-results/clrim1-2026-11-29).
+// The band is the blurred offsets alone (−D, read at the input's level as
+// the fields were made): the processed pixel is not compared with the
+// input's level, so the sharpening's and noise reduction's own changes are
+// not raised. Both directions.
+// Amounts: version 3's (raising) and version 2's (lowering) × 0.95, the
+// largest that keeps the halo of a wide bright area on a moderately darker
+// ground within version 4's (× 1.25 was closer to Camera Raw on CORP1 val
+// but raised that halo to 3.5 L* at +100 against version 4's 3.0; notes:
+// benchmark-results/clrim1-2026-11-29).
+const CLARITY5_GAIN_RAISE: f32 = CLARITY3_GAIN_RAISE * 0.95;
+const CLARITY5_GAIN_LOWER: f32 = CLARITY2_GAIN_LOWER * 0.95;
+
+fn apply_band_contrast_log_v5(
+    color_linear: vec3<f32>,
+    coords: vec2<i32>,
+    amount: f32,
+    exposure_gain: f32
+) -> vec3<f32> {
+    if (amount == 0.0) {
+        return color_linear;
+    }
+    let luma = max(get_luma(color_linear), 0.0001);
+    let band = 2.0 * tanh(-textureLoad(structure_blur_texture, coords, 0).a * 0.5);
+    let noise_floor = smoothstep(0.0, 0.004, luma * exposure_gain);
+    return mix(color_linear, color_linear * exp2(band * amount), noise_floor);
+}
+
 // Structure version 3 (`PRESENCE_V3`, `structure3_base`): the fine band in
 // log luminance against the small blur at the pixel and on a ring of eight
 // points around it (1.5 small-blur sigmas out), each weighted
@@ -8964,6 +9008,93 @@ fn apply_dehaze_raise_v3(color: vec3<f32>, blurred_color_input_space: vec3<f32>,
     let result_luma = get_luma(result);
     result = mix(vec3<f32>(result_luma), result, chroma);
     return gamut_floor(result);
+}
+
+// Dehaze of `dehazeVersion` 4: version 3's responses with the local band
+// and the regional haze measured against the level fields Clarity version 5
+// reads (`apply_band_contrast_log_v5`; the large blur's alpha holds D, the
+// surroundings' blurred offsets from the input pixel's level, each softly
+// clipped and fading out across strong steps before it was blurred). Version
+// 3 measured both against the plain large blur, which reaches across strong
+// edges: beside clipped white the blur is bright, so raised Dehaze darkened
+// a band along it (up to 16 L* at +100) and drew rims on narrow bars
+// (notes: benchmark-results/dhh1-2026-11-29).
+// The band is −D (the input's offset from its edge-aware surroundings), so
+// it no longer carries the photo's Exposure as version 3's did (the
+// processed pixel against the input's blur). The regional haze is the
+// plain blur's dark channel per unit of its luminance (a smooth colour
+// ratio) times the edge-aware surroundings' luminance: with the plain
+// blur's dark channel the clipped-white halo stayed at 1.8 L* at +100
+// (0.4 with this one). Lowering pulls each pixel towards its edge-aware
+// surroundings instead of the plain blur.
+// Measured cost: the band is now free of the edge overshoot that carried
+// most of version 3's medium-scale contrast, so the same slider value
+// raises it less (slider atlas, same value, G(4s) − G(16s) detail ratio:
+// +50 0.98 / +100 0.96 against version 3's 1.11 / 1.17 and Camera Raw's
+// 1.08 / 1.16; lowered −50 0.91 / −100 0.68 against 0.83 / 0.51 and
+// 0.83 / 0.53); recorded as open (notes: parity-gaps/G06-presence.md).
+
+fn dehaze4_offset(coords: vec2<i32>) -> f32 {
+    return -textureLoad(structure_blur_texture, coords, 0).a;
+}
+
+fn dehaze4_haze(blurred_linear: vec3<f32>, input_luma: f32, coords: vec2<i32>) -> f32 {
+    let regional_dark = max(min(blurred_linear.r, min(blurred_linear.g, blurred_linear.b)), 0.0);
+    let blurred_luma = max(get_luma(max(blurred_linear, vec3<f32>(0.0))), 0.0001);
+    let level = log2(max(input_luma, 0.0001) + 0.004);
+    let surroundings = max(exp2(level - dehaze4_offset(coords)) - 0.004, 0.0);
+    return clamp(min(regional_dark / blurred_luma, 1.0) * surroundings / 0.95, 0.0, 1.0);
+}
+
+fn apply_dehaze_raise_v4(color: vec3<f32>, blurred_color_input_space: vec3<f32>, is_raw: u32, amount: f32, input_luma: f32, coords: vec2<i32>) -> vec3<f32> {
+    var blurred_linear: vec3<f32>;
+    if (is_raw == 1u) {
+        blurred_linear = blurred_color_input_space;
+    } else {
+        blurred_linear = srgb_to_linear(blurred_color_input_space);
+    }
+    let look_gain = select(1.0, CR_DEHAZE_RAISE, base_look_is_camera_raw());
+    let a = clamp(amount * DEHAZE_SCALE * look_gain, 0.0, 1.0);
+    let safe = gamut_floor(color);
+    let luma = max(get_luma(safe), 0.0001);
+    let haze = dehaze4_haze(blurred_linear, input_luma, coords);
+    let w = a * (1.0 + DEHAZE_LOCAL_HAZE * haze);
+    let t = pow(luma, 0.4545) / dehaze3_air_level(0.5);
+    let band = 2.0 * tanh(dehaze4_offset(coords) * 0.5);
+    let ev = -DEHAZE_DARKEN_EV * w * (1.0 - smoothstep(0.3, 1.4, t));
+    let contrast = w * DEHAZE_LOCAL_CONTRAST;
+    let chroma = 1.0 + w * DEHAZE_CHROMA * select(1.0, CR_DEHAZE_CHROMA, base_look_is_camera_raw());
+    var result = safe * exp2(ev + band * contrast);
+    let result_luma = get_luma(result);
+    result = mix(vec3<f32>(result_luma), result, chroma);
+    return gamut_floor(result);
+}
+
+fn apply_dehaze_lower_v4(color: vec3<f32>, amount: f32, coords: vec2<i32>) -> vec3<f32> {
+    let a = clamp(-amount * DEHAZE_SCALE, 0.0, 1.0);
+    let safe = gamut_floor(color);
+    let luma = max(get_luma(safe), 0.0001);
+    let offset = dehaze4_offset(coords);
+    let darker = offset < 0.0;
+    let pull_law = select(DEHAZE2_PULL.xy, DEHAZE2_PULL.zw, darker);
+    let reach_law = select(DEHAZE2_REACH.xy, DEHAZE2_REACH.zw, darker);
+    let reach = max(reach_law.x + reach_law.y * a, DEHAZE2_REACH_MIN);
+    let pull = exp2(-a * (pull_law.x + pull_law.y * a) * reach * tanh(offset / reach));
+    let pulled = safe * pull;
+    let pulled_luma = max(luma * pull, 0.0001);
+    let p = pow(pulled_luma, 0.4545);
+    let pc = min(p, 1.0);
+    let air = dehaze3_air_level(a);
+    let lift = a * (DEHAZE3_LIFT.x + DEHAZE3_LIFT.y * a);
+    var d = lift * (air - pc);
+    if (pc < air) {
+        d *= mix(DEHAZE2_BLACK.x + DEHAZE2_BLACK.y * a, 1.0, smoothstep(0.0, DEHAZE2_BLACK_END, pc));
+    }
+    let veil_luma = pow(max(p + d, 0.0001), 2.2);
+    let gain_share = DEHAZE2_GAIN_SHARE * pulled_luma / (pulled_luma + DEHAZE2_ADD_LUMA);
+    let veiled = mix(pulled + vec3<f32>(veil_luma - pulled_luma), pulled * (veil_luma / pulled_luma), gain_share);
+    let keep = 1.0 - a * (DEHAZE2_FADE.x + DEHAZE2_FADE.y * a);
+    return gamut_floor(mix(vec3<f32>(get_luma(veiled)), veiled, keep));
 }
 
 // Noise level assumed when the photo's own was not measured.
@@ -12725,7 +12856,10 @@ fn main(
         locally_contrasted_rgb = apply_band_contrast(locally_contrasted_rgb, clarity_blurred,
             band_amount(t_structure, STRUCTURE_GAIN_RAISE, STRUCTURE_GAIN_LOWER), is_raw, exposure_gain);
     }
-    if (PRESENCE_V3 && adjustments.global.clarity_version >= 3u) {
+    if (PRESENCE_V3 && adjustments.global.clarity_version >= 5u) {
+        locally_contrasted_rgb = apply_band_contrast_log_v5(locally_contrasted_rgb,
+            vec2<i32>(id.xy), band_amount(t_clarity, CLARITY5_GAIN_RAISE, CLARITY5_GAIN_LOWER), exposure_gain);
+    } else if (PRESENCE_V3 && adjustments.global.clarity_version >= 3u) {
         locally_contrasted_rgb = apply_band_contrast_log_v3(locally_contrasted_rgb, vec2<i32>(id.xy), scale,
             band_amount(t_clarity, CLARITY3_GAIN_RAISE, CLARITY2_GAIN_LOWER), exposure_gain);
     } else if (adjustments.global.clarity_version >= 2u) {
@@ -12782,7 +12916,14 @@ fn main(
     if (DEHAZE_V2 && adjustments.global.dehaze_version >= 2u && t_dehaze < 0.0) {
         composite_rgb_linear = apply_dehaze_lower_v2(processed_rgb, structure_blurred, is_raw, t_dehaze);
     }
-    if (DEHAZE_V3 && adjustments.global.dehaze_version >= 3u) {
+    if (DEHAZE_V3 && adjustments.global.dehaze_version >= 4u) {
+        if (t_dehaze < 0.0) {
+            composite_rgb_linear = apply_dehaze_lower_v4(processed_rgb, t_dehaze, vec2<i32>(id.xy));
+        } else if (t_dehaze > 0.0) {
+            composite_rgb_linear = apply_dehaze_raise_v4(processed_rgb, structure_blurred, is_raw, t_dehaze,
+                get_luma(initial_linear_rgb), vec2<i32>(id.xy));
+        }
+    } else if (DEHAZE_V3 && adjustments.global.dehaze_version >= 3u) {
         if (t_dehaze < 0.0) {
             composite_rgb_linear = apply_dehaze_lower_v3(processed_rgb, structure_blurred, is_raw, t_dehaze);
         } else if (t_dehaze > 0.0) {
