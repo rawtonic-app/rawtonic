@@ -237,6 +237,25 @@ pub fn keep(ai_state: &AiState, models: impl IntoIterator<Item = usize>) -> Keep
     }
 }
 
+/// Keeps the denoisers of one export photo's `models` while the guard
+/// lives (from before its estimate to its last file), so a run holds only
+/// the models of photos still in progress, not those of photos already
+/// done. Returns the models whose denoiser is no longer loaded (an unload
+/// since the run loaded them): the caller loads those again.
+pub fn keep_for_photo(
+    ai_state: &AiState,
+    models: &std::collections::BTreeSet<usize>,
+) -> (Keep, Vec<usize>) {
+    let kept = keep(ai_state, models.iter().copied());
+    let now = Instant::now();
+    let missing = models
+        .iter()
+        .copied()
+        .filter(|&model| loaded(ai_state, slot(model), now).is_none())
+        .collect();
+    (kept, missing)
+}
+
 /// Drops the loaded denoisers no export keeps: after `IDLE_UNLOAD` without
 /// use (`idle`, the idle check; it leaves them while a decode holds one) or
 /// at once (`None`, memory pressure). A decode that holds one finishes with
@@ -706,7 +725,7 @@ pub async fn sensor_kind(source: &Path) -> SensorKind {
 
 #[cfg(test)]
 mod tests {
-    use super::{IDLE_UNLOAD, keep, loaded, unload_at};
+    use super::{IDLE_UNLOAD, keep, keep_for_photo, loaded, unload_at};
     use crate::state::ai::AiState;
     use crate::state::lock::lock_recover;
     use rawtonic_engine::image_loader::{
@@ -825,6 +844,32 @@ mod tests {
         drop(decoding);
         assert!(loaded(&ai, super::slot(FAST), Instant::now()).is_none());
         assert_eq!(count(&ai), 0);
+    }
+
+    /// An export run keeps only the models of the photos it still
+    /// exports: once the photos that used a model are done, it may go while
+    /// later photos without it run, and a later photo that needs it again
+    /// is told to load it (review r2).
+    #[test]
+    fn an_export_run_keeps_only_the_models_of_photos_in_progress() {
+        let ai = AiState::default();
+        load(&ai, FAST);
+        let (photo_a, missing) = keep_for_photo(&ai, &[FAST].into());
+        assert!(missing.is_empty());
+        let (photo_b, missing) = keep_for_photo(&ai, &Default::default());
+        assert!(missing.is_empty());
+        // While photo A runs its model stays.
+        assert_eq!(unload_at(&ai, Instant::now(), None), 0);
+        drop(photo_a);
+        // Photo A is done; photo B (no AI Denoise) does not keep it.
+        assert_eq!(unload_at(&ai, Instant::now(), None), 1);
+        drop(photo_b);
+        // Photo C needs it again: it is to be loaded, and kept once loaded.
+        let (photo_c, missing) = keep_for_photo(&ai, &[FAST].into());
+        assert_eq!(missing, [FAST]);
+        load(&ai, FAST);
+        assert_eq!(unload_at(&ai, Instant::now(), None), 0);
+        drop(photo_c);
     }
 
     #[test]
