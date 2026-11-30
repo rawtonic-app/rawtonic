@@ -272,35 +272,6 @@ fn kept_layers<'a>(pasted: &Value, target: &PasteTarget<'a>) -> Vec<&'a Value> {
         .collect()
 }
 
-/// A key another tool's sliders also render through on some destinations:
-/// Dehaze version 4 reads the level fields that Clarity versions 2–4 leave
-/// no room for, so beside them it renders as version 3
-/// (`DehazeVersion::uniform_beside`). A kept Dehaze 4 keeps the
-/// destination's Clarity key (a pasted Clarity 2–4 would turn it into
-/// version 3), and a kept Clarity 2–4 keeps the destination's Dehaze key (a
-/// pasted Dehaze 4 would render as 3 while stating 4).
-struct Beside {
-    key: &'static str,
-    sliders: &'static [&'static str],
-    when: fn(recipe: &Value) -> bool,
-}
-
-const BESIDE: &[Beside] = &[
-    Beside {
-        key: ip::CLARITY_VERSION_KEY,
-        sliders: &["dehaze"],
-        when: |r| rv::DehazeVersion::of(r).level_field(),
-    },
-    Beside {
-        key: ip::DEHAZE_VERSION_KEY,
-        sliders: &["clarity"],
-        when: |r| {
-            let clarity = rv::ClarityVersion::of(r);
-            clarity.edge_aware() && !clarity.level_field()
-        },
-    },
-];
-
 /// Whether something the paste leaves on the destination renders with `key`.
 fn used_by_kept(key: &VersionKey, pasted: &Value, target: &PasteTarget) -> bool {
     let (global, layer) = match key.users {
@@ -308,11 +279,6 @@ fn used_by_kept(key: &VersionKey, pasted: &Value, target: &PasteTarget) -> bool 
         Users::Sliders { global, layer } => (global, layer),
     };
     kept_moves(global, layer, pasted, target)
-        || BESIDE.iter().any(|beside| {
-            beside.key == key.key
-                && (beside.when)(target.recipe)
-                && kept_moves(beside.sliders, beside.sliders, pasted, target)
-        })
 }
 
 /// Whether the destination keeps one of these sliders moved, on the photo
@@ -347,6 +313,7 @@ pub fn express_pasted(pasted: &mut Value, target: &PasteTarget) {
     ip::express_pasted_whites(pasted, target.recipe);
     if !target.is_new {
         express_versions(pasted, target);
+        state_dehaze_beside_clarity(pasted, target);
     }
     ip::express_pasted_blacks(pasted, target.recipe, target.is_raw);
 }
@@ -390,6 +357,58 @@ fn express_versions(pasted: &mut Value, target: &PasteTarget) {
                 }
             }
         }
+    }
+}
+
+/// Dehaze version 4 reads the level fields that Clarity versions 2–4 leave
+/// no room for, so beside them it renders as version 3
+/// (`DehazeVersion::uniform_beside`). When a paste would put the two
+/// together (Clarity 2–4 and Dehaze 4, each from the paste or the
+/// destination), the recipe states what renders: Dehaze 3 — unless the
+/// destination keeps its own Dehaze 4 moved (photo or layer) and the paste
+/// brings Clarity 2–4, which would turn that Dehaze into version 3: then the
+/// destination keeps its own Clarity key (the pasted value stays, the
+/// nearest the destination's response offers).
+fn state_dehaze_beside_clarity(pasted: &mut Value, target: &PasteTarget) {
+    let pasted_clarity = pasted.get(ip::CLARITY_VERSION_KEY).and_then(Value::as_u64);
+    let pasted_dehaze = pasted.get(ip::DEHAZE_VERSION_KEY).and_then(Value::as_u64);
+    if pasted_clarity.is_none() && pasted_dehaze.is_none() {
+        return;
+    }
+    let older_clarity = |c: rv::ClarityVersion| c.edge_aware() && !c.level_field();
+    let own_clarity = rv::ClarityVersion::of(target.recipe);
+    let own_dehaze = rv::DehazeVersion::of(target.recipe);
+    let clarity = pasted_clarity.map_or(own_clarity, |v| {
+        rv::ClarityVersion::from_uniform(u32::try_from(v).unwrap_or(u32::MAX))
+    });
+    let dehaze = pasted_dehaze.map_or(own_dehaze, |v| {
+        rv::DehazeVersion::from_uniform(u32::try_from(v).unwrap_or(u32::MAX))
+    });
+    if !(dehaze.level_field() && older_clarity(clarity)) {
+        return;
+    }
+    let Some(map) = pasted.as_object_mut() else {
+        return;
+    };
+    let kept_dehaze = pasted_clarity.is_some()
+        && own_dehaze.level_field()
+        && !older_clarity(own_clarity)
+        && kept_moves(
+            &["dehaze"],
+            &["dehaze"],
+            &Value::Object(map.clone()),
+            target,
+        );
+    if kept_dehaze {
+        map.insert(
+            ip::CLARITY_VERSION_KEY.to_string(),
+            serde_json::json!(own_clarity.get()),
+        );
+    } else {
+        map.insert(
+            ip::DEHAZE_VERSION_KEY.to_string(),
+            serde_json::json!(rv::AIRLIGHT_DEHAZE_VERSION),
+        );
     }
 }
 

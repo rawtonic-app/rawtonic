@@ -315,42 +315,38 @@ const keptLayers = (pasted: Values, recipe: Values, replaceLayers: boolean): Lay
   return own.filter((layer) => typeof layer?.id !== 'string' || !ids.has(layer.id));
 };
 
-/** Keys another tool's sliders also render through on some destinations
- * (the backend's `BESIDE`): Dehaze 4 reads the level fields that Clarity 2–4
- * leave no room for, so beside them it renders as 3. A kept Dehaze 4 keeps
- * the destination's Clarity key, a kept Clarity 2–4 its Dehaze key. */
+const usedByKept = (key: VersionKey, pasted: Values, recipe: Values, target: PasteTarget): boolean => {
+  if (key.users === 'always') return true;
+  const { global, layer } = key.users;
+  return keptMoves(global, layer, pasted, recipe, target);
+};
+
 const versionOf = (recipe: Values, key: string, newest: number): number => {
   const own = asVersion(recipe[key]);
   return own === undefined ? 1 : Math.min(Math.max(own, 1), newest);
 };
-const BESIDE: { key: string; sliders: string[]; when: (recipe: Values) => boolean }[] = [
-  {
-    key: 'clarityVersion',
-    sliders: ['dehaze'],
-    when: (recipe) => versionOf(recipe, 'dehazeVersion', DEHAZE_VERSION) >= 4
-  },
-  {
-    key: 'dehazeVersion',
-    sliders: ['clarity'],
-    when: (recipe) => {
-      const clarity = versionOf(recipe, 'clarityVersion', CLARITY_VERSION);
-      return clarity >= 2 && clarity <= 4;
-    }
-  }
-];
+const olderClarity = (version: number) => version >= 2 && version <= 4;
 
-const usedByKept = (key: VersionKey, pasted: Values, recipe: Values, target: PasteTarget): boolean => {
-  if (key.users === 'always') return true;
-  const { global, layer } = key.users;
-  return (
-    keptMoves(global, layer, pasted, recipe, target) ||
-    BESIDE.some(
-      (beside) =>
-        beside.key === key.key &&
-        beside.when(recipe) &&
-        keptMoves(beside.sliders, beside.sliders, pasted, recipe, target)
-    )
-  );
+/** Dehaze 4 reads the level fields that Clarity 2–4 leave no room for, so
+ * beside them it renders as 3 (the backend's `state_dehaze_beside_clarity`):
+ * a paste that would put the two together states Dehaze 3, unless the
+ * destination keeps its own Dehaze 4 moved and the paste brings Clarity 2–4;
+ * then the destination keeps its own Clarity key. */
+const stateDehazeBesideClarity = (out: Values, recipe: Values, target: PasteTarget): Values => {
+  const pastedClarity = asVersion(out.clarityVersion);
+  const pastedDehaze = asVersion(out.dehazeVersion);
+  if (pastedClarity === undefined && pastedDehaze === undefined) return out;
+  const ownClarity = versionOf(recipe, 'clarityVersion', CLARITY_VERSION);
+  const ownDehaze = versionOf(recipe, 'dehazeVersion', DEHAZE_VERSION);
+  const clarity = pastedClarity ?? ownClarity;
+  const dehaze = pastedDehaze ?? ownDehaze;
+  if (!(dehaze >= 4 && olderClarity(clarity))) return out;
+  const keptDehaze =
+    pastedClarity !== undefined &&
+    ownDehaze >= 4 &&
+    !olderClarity(ownClarity) &&
+    keptMoves(['dehaze'], ['dehaze'], out, recipe, target);
+  return keptDehaze ? { ...out, clarityVersion: ownClarity } : { ...out, dehazeVersion: 3 };
 };
 
 const keptMoves = (global: string[], layer: string[], pasted: Values, recipe: Values, target: PasteTarget): boolean => {
@@ -407,6 +403,7 @@ export function expressPastedSettings<T extends Partial<Adjustments>>(settings: 
         };
     }
   }
+  out = stateDehazeBesideClarity(out, recipe, target);
   // Blacks (amounts) in the response the photograph now has.
   return withCarriedBlacksFor(out as unknown as T, target.recipe ?? undefined, target.isRaw);
 }
