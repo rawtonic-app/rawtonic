@@ -195,8 +195,14 @@ describe.each([
 
   const menuItems = (platform: 'macos' | 'windows') =>
     items(
-      buildMenuSpec((key) => (typeof key === 'string' ? key : key[0]), null, () => true, 'Rawtonic', {}, platform).spec
-        .menus
+      buildMenuSpec(
+        (key) => (typeof key === 'string' ? key : key[0]),
+        null,
+        () => true,
+        'Rawtonic',
+        {},
+        platform
+      ).spec.menus
     );
 
   it.each([
