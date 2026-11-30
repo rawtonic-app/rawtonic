@@ -3254,6 +3254,11 @@ pub(crate) fn start_analytics_worker(app_handle: tauri::AppHandle) {
         }
         #[cfg(feature = "performance-profiling")]
         let _stage = crate::performance::PerformanceStage::new("analytics_compute");
+        // The frame stays for the samples and for counting again at another
+        // view (scope_view.rs).
+        let preview = &worker_app.state::<AppState>().preview;
+        crate::scope_view::keep(preview, &job);
+        let view = crate::scope_view::current_view(preview);
         let compute = || {
             let histogram = scopes::calculate_histogram_from_image(
                 &job.image,
@@ -3262,11 +3267,12 @@ pub(crate) fn start_analytics_worker(app_handle: tauri::AppHandle) {
             )
             .ok();
             let waveform = if job.compute_waveform {
-                scopes::calculate_waveform_of_rows(
+                scopes::calculate_waveform_in_view(
                     &job.image,
                     job.space,
                     job.active_waveform_channel.as_deref(),
                     drag_scope_row_step(job.interactive),
+                    view,
                 )
                 .ok()
             } else {

@@ -104,6 +104,12 @@ export const CREDITS: Credit[] = [
     license: 'CC BY-SA 3.0'
   },
   {
+    name: 'NIST skin reflectance data',
+    url: 'https://doi.org/10.6028/jres.122.026',
+    what: "The vectorscope's skin range: two hue angles and a saturation limit Rawtonic computed from the measured skin of 100 people (Cooksey, Allen and Tsai, NIST); the data itself is not included.",
+    license: 'NIST public data'
+  },
+  {
     name: 'spektrafilm',
     url: 'https://github.com/andreavolpato/spektrafilm',
     what: 'Film emulation LUTs by Andrea Volpato (renamed, contents unchanged).',

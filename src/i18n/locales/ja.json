@@ -2253,6 +2253,7 @@
         "moxcms": "Reads the ICC profiles embedded in JPEG, PNG, TIFF, WebP and AVIF sources.",
         "naga": "wgpu のシェーダー変換器。Direct3D 12 のシェーダーコンパイラーがその HLSL を受け付けるよう、Rawtonic 独自の修正を適用しています。",
         "NegPy": "Inspiration for the negative conversion.",
+        "NIST skin reflectance data": "ベクトルスコープの肌の範囲：100 人の肌の測定値（Cooksey、Allen、Tsai、NIST）から Rawtonic が算出した 2 つの色相角と彩度の上限。データ自体は含まれていません。",
         "Nonlocal MatchFilter": "AI Denoise on the RAW mosaic.",
         "NumPy": "Development tool only, not in the app: array maths of the real-photo test gate (scripts/photo-gate.sh).",
         "ONNX Runtime": "Runs the AI models, on Windows and Linux also on the GPU through its WebGPU plugin (Microsoft). Changed: on Apple silicon Macs, Linux and Windows x64 built by Rawtonic from its source without Microsoft's telemetry.",
@@ -5341,9 +5342,14 @@
       "paradeAria": "表示中の写真のRGBパレード",
       "rgb": "RGB",
       "rgbAria": "表示中の写真のRGB波形",
+      "skin": "肌",
+      "skinTitle": "肌の範囲：昼光下で測定された肌色の 90 % が入る範囲（NIST の肌反射率データ）。目安であり規則ではありません。ホワイトバランスや仕上がりで写真の肌は動きます。",
       "title": "スコープ",
       "vectorscope": "ベクトル",
-      "vectorscopeAria": "表示中の写真のベクトルスコープ"
+      "vectorscopeAria": "表示中の写真のベクトルスコープ",
+      "zoom": "2×",
+      "zoomAria": "ベクトルスコープを 2 倍に拡大",
+      "zoomTitle": "肌のような淡い色のために 2 倍に拡大（ベクトルスコープをダブルクリックでも可）"
     },
     "seriesMatch": {
       "after": "調整後",

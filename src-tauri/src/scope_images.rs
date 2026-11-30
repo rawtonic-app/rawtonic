@@ -8,7 +8,7 @@
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, OnceLock};
 
-use rawtonic_engine::scopes::{HistogramData, VectorscopeTarget, WaveformData};
+use rawtonic_engine::scopes::{HistogramData, SkinRange, VectorscopeTarget, WaveformData};
 use uuid::Uuid;
 
 /// The URI scheme the webview loads scope images from.
@@ -97,6 +97,9 @@ struct WaveformUpdate {
     height: u32,
     vectorscope_targets: Vec<VectorscopeTarget>,
     skin_line_degrees: f32,
+    skin_range: SkinRange,
+    vectorscope_zoom: u8,
+    rim_clipping: Vec<f32>,
 }
 
 /// The `analytics-update` payload of `photo`'s update: the scope images
@@ -138,6 +141,9 @@ pub(crate) fn update(
             height: w.height,
             vectorscope_targets: w.vectorscope_targets,
             skin_line_degrees: w.skin_line_degrees,
+            skin_range: w.skin_range,
+            vectorscope_zoom: w.vectorscope_zoom,
+            rim_clipping: w.rim_clipping,
         }
     });
     serde_json::json!({ "path": photo, "histogram": histogram, "waveform": waveform })
@@ -274,6 +280,13 @@ mod tests {
                     .as_array()
                     .is_some_and(|t| !t.is_empty())
             );
+            // The view's overlays: the zoom it was counted at, the skin
+            // range, and the rim gauge with the vectorscope.
+            assert_eq!(scope["vectorscopeZoom"], 1);
+            assert!(scope["skinRange"]["fromDegrees"].is_number());
+            let rim = scope["rimClipping"].as_array().unwrap().len();
+            let with_vectorscope = active.is_none_or(|active| active == "vectorscope");
+            assert_eq!(rim, if with_vectorscope { 72 } else { 0 }, "{active:?}");
             // No image bytes in the event itself.
             assert!(payload.to_string().len() < 2_000, "{active:?}");
         }

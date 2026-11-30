@@ -2628,6 +2628,7 @@
         "moxcms": "Reads the ICC profiles embedded in JPEG, PNG, TIFF, WebP and AVIF sources.",
         "naga": "Translator shaderów wgpu z poprawką Rawtonic, dzięki której kompilator shaderów Direct3D 12 akceptuje jego HLSL.",
         "NegPy": "Inspiration for the negative conversion.",
+        "NIST skin reflectance data": "Zakres skóry wektoroskopu: dwa kąty odcienia i granica nasycenia, które Rawtonic obliczył ze zmierzonej skóry 100 osób (Cooksey, Allen i Tsai, NIST); same dane nie są dołączone.",
         "Nonlocal MatchFilter": "AI Denoise on the RAW mosaic.",
         "NumPy": "Development tool only, not in the app: array maths of the real-photo test gate (scripts/photo-gate.sh).",
         "ONNX Runtime": "Runs the AI models, on Windows and Linux also on the GPU through its WebGPU plugin (Microsoft). Changed: on Apple silicon Macs, Linux and Windows x64 built by Rawtonic from its source without Microsoft's telemetry.",
@@ -5918,9 +5919,14 @@
       "paradeAria": "Parada RGB wyświetlanego zdjęcia",
       "rgb": "RGB",
       "rgbAria": "Przebieg RGB wyświetlanego zdjęcia",
+      "skin": "Skóra",
+      "skinTitle": "Zakres skóry: tu leży 90 % zmierzonych odcieni skóry w świetle dziennym (dane NIST o odbiciu światła przez skórę). Wskazówka, nie reguła: balans bieli i wygląd przesuwają skórę na zdjęciu.",
       "title": "Wykresy",
       "vectorscope": "Wektor",
-      "vectorscopeAria": "Wektoroskop wyświetlanego zdjęcia"
+      "vectorscopeAria": "Wektoroskop wyświetlanego zdjęcia",
+      "zoom": "2×",
+      "zoomAria": "Wektoroskop w podwójnej skali",
+      "zoomTitle": "Podwójna skala dla słabych kolorów, takich jak skóra (lub kliknij dwukrotnie wektoroskop)"
     },
     "seriesMatch": {
       "after": "Wyrównane",

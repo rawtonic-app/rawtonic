@@ -846,6 +846,12 @@ pub struct AppSettings {
     pub waveform_height: Option<u32>,
     #[serde(default)]
     pub active_waveform_channel: Option<String>,
+    /// The vectorscope's zoom (1 or 2); None: 1.
+    #[serde(default)]
+    pub vectorscope_zoom: Option<u8>,
+    /// The vectorscope shows the skin range around its skin line; None: off.
+    #[serde(default)]
+    pub vectorscope_skin_range: Option<bool>,
     #[serde(default)]
     pub use_wgpu_renderer: Option<bool>,
     /// Legacy "neutral grey canvas" switch, replaced by `viewer_background`
@@ -1049,6 +1055,8 @@ impl Default for AppSettings {
             is_waveform_visible: Some(false),
             waveform_height: Some(220),
             active_waveform_channel: Some("luma".to_string()),
+            vectorscope_zoom: None,
+            vectorscope_skin_range: None,
             #[cfg(target_os = "linux")]
             use_wgpu_renderer: Some(false),
             #[cfg(not(target_os = "linux"))]
