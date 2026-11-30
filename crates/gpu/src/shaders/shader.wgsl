@@ -9216,16 +9216,20 @@ fn dehaze_raise_fade(t: f32) -> f32 {
 // per photo; notes: benchmark-results/dhz3-2026-11-30). `m` is the brightest
 // channel's level in `t`'s units; the guard rises over DEHAZE5_GUARD_LEVEL in
 // `m` and over DEHAZE5_GUARD_COLOUR in the brightest channel's share above
-// the luminance, so near-neutral tones keep version 5's response.
-const DEHAZE5_GUARD_LEVEL: vec2<f32> = vec2<f32>(0.6, 0.85);
+// the luminance, so near-neutral midtones keep version 5's response; over
+// DEHAZE5_GUARD_WHITE in `m` it rises for every colour, so a highlight just
+// under white is not lifted over it either.
+const DEHAZE5_GUARD_LEVEL: vec2<f32> = vec2<f32>(0.45, 0.7);
 const DEHAZE5_GUARD_COLOUR: vec2<f32> = vec2<f32>(0.1, 0.3);
+const DEHAZE5_GUARD_WHITE: vec2<f32> = vec2<f32>(0.8, 1.0);
 
 fn dehaze5_guard(color: vec3<f32>, luma: f32, air: f32) -> f32 {
     let brightest = max(color.r, max(color.g, color.b));
     let m = pow(max(brightest, 0.0), 0.4545) / air;
     let colour = 1.0 - luma / max(brightest, 0.0001);
-    return smoothstep(DEHAZE5_GUARD_LEVEL.x, DEHAZE5_GUARD_LEVEL.y, m)
+    let coloured = smoothstep(DEHAZE5_GUARD_LEVEL.x, DEHAZE5_GUARD_LEVEL.y, m)
         * smoothstep(DEHAZE5_GUARD_COLOUR.x, DEHAZE5_GUARD_COLOUR.y, colour);
+    return max(coloured, smoothstep(DEHAZE5_GUARD_WHITE.x, DEHAZE5_GUARD_WHITE.y, m));
 }
 
 fn apply_dehaze_raise_v4(color: vec3<f32>, blurred_color_input_space: vec3<f32>, is_raw: u32, amount: f32, input_luma: f32, coords: vec2<i32>) -> vec3<f32> {

@@ -8211,7 +8211,7 @@ pub const DEHAZE_VERSION_KEY: &str = "dehazeVersion";
 /// darkening to Camera Raw's tone bands: version 4 darkened the light half
 /// 3.5–8 L* more at +50 / +100, which squeezed the steps between tones
 /// (same-value medium-scale travel on 24 held-out atlas frames +0.04 /
-/// +0.08; task DHZ3, notes: benchmark-results/dhz3-2026-11-30). Lowering is
+/// +0.07; task DHZ3, notes: benchmark-results/dhz3-2026-11-30). Lowering is
 /// version 4's; colours whose brightest channel is near white keep version
 /// 4's darkening and colour boost (no new clipping).
 /// Recipes without the key keep version 1.
