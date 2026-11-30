@@ -597,6 +597,20 @@ pub fn optimized_graph_pending(path: &Path, kind: ModelKind) -> bool {
     on_cpu && optimized::Entry::new(dir, path, kind).is_ok_and(|entry| entry.pending())
 }
 
+/// Whether CPU sessions of `path` (a `kind` model) find their optimized
+/// graph saved (or a manifest saying the model optimizes quickly): false
+/// when the graph cache is off, for kinds that keep none, and after a save
+/// that failed (a full or read-only cache), so the next session optimizes
+/// the graph again.
+pub fn optimized_graph_saved(path: &Path, kind: ModelKind) -> bool {
+    let settings = settings();
+    let Some(dir) = settings.optimized_graphs.as_ref() else {
+        return false;
+    };
+    kind.keeps_optimized_graph()
+        && optimized::Entry::new(dir, path, kind).is_ok_and(|entry| entry.saved())
+}
+
 /// `RAWTONIC_AI_PROVIDER`, if set to a provider's name.
 pub fn forced_provider() -> Option<Provider> {
     std::env::var("RAWTONIC_AI_PROVIDER")

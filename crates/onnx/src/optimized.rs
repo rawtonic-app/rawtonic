@@ -208,6 +208,12 @@ impl Entry {
                 .contains(&self.key)
     }
 
+    /// Whether the entry has its manifest (a graph or "quick, not kept"):
+    /// a session made now would not optimize the graph again.
+    pub(crate) fn saved(&self) -> bool {
+        self.manifest_path().exists()
+    }
+
     /// An entry file name of this key (`K-ID.onnx` or `K-ID.weights`).
     fn is_entry_file(&self, name: &str) -> bool {
         let Some(rest) = name.strip_prefix(&format!("{}-", self.key)) else {
@@ -778,14 +784,17 @@ mod tests {
         let save = entry.start_save().unwrap();
         fs::write(&save.graph_temp, b"graph").unwrap();
         assert!(entry.pending(), "not before the manifest is published");
+        assert!(!entry.saved());
         assert_eq!(save.publish(&entry, false).unwrap(), Kept::No);
         assert!(!entry.pending());
+        assert!(entry.saved());
         let other = dir.join("other.onnx");
         fs::write(&other, b"another model").unwrap();
         let failed = test_entry(&cache, &other, ModelKind::Sky).unwrap();
         assert!(failed.pending());
         failed.failed();
         assert!(!failed.pending());
+        assert!(!failed.saved(), "a failed save is not a saved graph");
         let _ = fs::remove_dir_all(dir);
     }
 

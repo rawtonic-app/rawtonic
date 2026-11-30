@@ -3284,7 +3284,7 @@ pub async fn warm_up_ai_mask_models(
                 // A session whose graph could not be saved (a full or
                 // read-only cache) still loads: the next session builds it.
                 WarmUp::Built { load_ms, .. } if graph_only => {
-                    if crate::ai_processing::onnx_graph_pending(&app_handle, sky) {
+                    if !crate::ai_processing::onnx_graph_saved(&app_handle, sky) {
                         log::info!(
                             "AI {name} mask: {what} not saved (the model loaded in {load_ms} ms); the next session builds it"
                         )

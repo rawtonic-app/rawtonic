@@ -2209,6 +2209,28 @@ pub fn onnx_graph_pending(app_handle: &tauri::AppHandle, sky: bool) -> bool {
     }
 }
 
+/// Whether the Subject (`sky` false) or Sky model's ONNX graph that loads
+/// here has its optimized CPU graph saved (`rawtonic_onnx::
+/// optimized_graph_saved`): after a warm-up's load, false when the save
+/// failed and the next session optimizes the graph again.
+pub fn onnx_graph_saved(app_handle: &tauri::AppHandle, sky: bool) -> bool {
+    let Ok(models_dir) = get_models_dir(app_handle) else {
+        return false;
+    };
+    let (path, kind) = if sky {
+        (
+            models_dir.join(SKYSEG_FILENAME),
+            rawtonic_onnx::ModelKind::Sky,
+        )
+    } else {
+        (
+            models_dir.join(subject_onnx_to_load(&models_dir).name),
+            rawtonic_onnx::ModelKind::Subject,
+        )
+    };
+    rawtonic_onnx::optimized_graph_saved(&path, kind)
+}
+
 /// `core_ml_first_run_pending` for the files of a Core ML program in
 /// `models_dir` (only looked at; the load checks their hashes) and its
 /// marker.
