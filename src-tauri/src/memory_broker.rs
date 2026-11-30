@@ -842,13 +842,23 @@ fn alone_starts_within(wait: Wait, waited: Duration, asked_runs: bool, waits: Al
 /// ([`admit_export_photo`]).
 #[derive(Default)]
 pub(crate) struct ExportRun {
-    running: std::sync::Mutex<usize>,
-    /// The reservation that counts AI Denoise's first run for the run's
-    /// photos in flight whose network has not run yet (G74/MEMNR3): the
-    /// first such photo admitted with it carries it, later ones share it
-    /// (`FirstRunShare`) and reserve only their own part; it is released
-    /// when the last of them ends.
-    first_run: std::sync::Mutex<Option<FirstRunShare>>,
+    state: std::sync::Mutex<RunState>,
+}
+
+#[derive(Default)]
+struct RunState {
+    /// Photos in flight.
+    running: usize,
+    /// Photos in flight that started alone without AI Denoise's first run
+    /// counted (`export_requests`): no other photo starts beside them, as
+    /// their network may still take its first run's memory unreserved
+    /// (G74/MEMNR3 review r1).
+    uncounted: usize,
+    /// The reservations of AI Denoise's first run, one per network, for the
+    /// run's photos in flight whose network has not run yet (G74/MEMNR3):
+    /// the first such photo admitted reserves it beside its own estimate,
+    /// later ones share it; it is released when the last of them ends.
+    first_runs: Vec<FirstRunShare>,
 }
 
 /// A first run's reservation shared by an export run's photos: the network
@@ -864,8 +874,8 @@ struct FirstRunShare {
 #[must_use = "the photo's memory is counted until it is dropped"]
 pub(crate) struct ExportAdmission {
     reservation: Option<rawtonic_runtime::memory_budget::Reservation>,
-    /// The run's reservation of AI Denoise's first run this photo carries
-    /// or shares (`ExportRun::first_run`).
+    /// The run's reservation of AI Denoise's first run this photo shares
+    /// (`RunState::first_runs`).
     first_run: Option<Arc<rawtonic_runtime::memory_budget::Reservation>>,
     run: Arc<ExportRun>,
     first_run_counted: bool,
@@ -885,8 +895,11 @@ impl Drop for ExportAdmission {
         // Released before it stops counting as running: a photo that finds
         // itself alone then finds the room too.
         drop((self.reservation.take(), self.first_run.take()));
-        let mut running = crate::state::lock::lock_recover(&self.run.running);
-        *running = running.saturating_sub(1);
+        let mut state = crate::state::lock::lock_recover(&self.run.state);
+        state.running = state.running.saturating_sub(1);
+        if !self.first_run_counted {
+            state.uncounted = state.uncounted.saturating_sub(1);
+        }
     }
 }
 
@@ -962,84 +975,122 @@ fn admit_export_photo_with(
     alone: Option<WithoutFirstRun>,
     cancelled: impl Fn() -> bool,
 ) -> Option<ExportAdmission> {
+    use rawtonic_runtime::memory_budget::Reservation;
     let start = Instant::now();
     let mut held: Option<Wait> = None;
+    let mut held_for_uncounted = false;
     loop {
         if cancelled() {
             return None;
         }
-        let mut running = crate::state::lock::lock_recover(&run.running);
-        let mut first_run = crate::state::lock::lock_recover(&run.first_run);
+        let mut state = crate::state::lock::lock_recover(&run.state);
         let waited = start.elapsed();
+        let admitted = |state: &mut RunState,
+                        reservation: Reservation,
+                        first_run: Option<Arc<Reservation>>,
+                        first_run_counted: bool| {
+            state.running += 1;
+            if !first_run_counted {
+                state.uncounted += 1;
+            }
+            Some(ExportAdmission {
+                reservation: Some(reservation),
+                first_run,
+                run: Arc::clone(run),
+                first_run_counted,
+            })
+        };
+        // A photo that started alone without its first run counted: nothing
+        // starts beside it.
+        if state.uncounted > 0 {
+            if !held_for_uncounted {
+                log::info!(
+                    "memory broker: {} ({}) waits, a photo of its export runs with AI Denoise's first run not counted; {}",
+                    request.label,
+                    Class::Export.name(),
+                    crate::memory_pressure::memory_line()
+                );
+                held_for_uncounted = true;
+            }
+            drop(state);
+            std::thread::sleep(poll);
+            continue;
+        }
+        state
+            .first_runs
+            .retain(|share| share.reservation.strong_count() > 0);
         // The photo's network has not run: its first run counts once for
-        // the run's photos in flight. A reservation of it held by another
-        // photo for the same network is shared; else the photo reserves it
-        // (`request`), and carries it for the others.
+        // the run's photos in flight, beside their own estimates. A
+        // reservation of it for the same network is shared; else the photo
+        // reserves it.
         let pending = alone.as_ref().filter(|without| !(without.ran)());
-        let shared = pending.and_then(|without| {
-            first_run
-                .as_ref()
-                .filter(|share| {
-                    share.network == without.network
-                        && share.bytes >= request.need.saturating_sub(without.request.need)
-                })
-                .and_then(|share| share.reservation.upgrade())
+        let first_run_bytes = pending.map_or(0, |without| {
+            request.need.saturating_sub(without.request.need)
         });
-        let admitted =
-            |reservation: Option<rawtonic_runtime::memory_budget::Reservation>,
-             first_run_reservation: Option<Arc<rawtonic_runtime::memory_budget::Reservation>>,
-             first_run_counted: bool,
-             running: &mut usize| {
-                *running += 1;
-                Some(ExportAdmission {
-                    reservation,
-                    first_run: first_run_reservation,
-                    run: Arc::clone(run),
-                    first_run_counted,
-                })
-            };
-        // It carries the first run's reservation for the others.
-        let carry = |reservation: rawtonic_runtime::memory_budget::Reservation,
-                     first_run: &mut Option<FirstRunShare>| {
+        let shared = pending.and_then(|without| {
+            state
+                .first_runs
+                .iter()
+                .filter(|share| share.network == without.network && share.bytes >= first_run_bytes)
+                .find_map(|share| share.reservation.upgrade())
+        });
+        // Its own estimate: without the first run when that counts elsewhere
+        // (run, shared or reserved apart).
+        let own = match &alone {
+            Some(without) => without.request,
+            None => request,
+        };
+        let first_run_request = pending.filter(|_| shared.is_none()).map(|_| {
+            Request::new(
+                Class::Export,
+                "AI Denoise's first run in an export",
+                first_run_bytes,
+            )
+        });
+        let carry = |state: &mut RunState, reservation: Reservation| {
             let reservation = Arc::new(reservation);
             if let Some(without) = pending {
-                *first_run = Some(FirstRunShare {
+                state.first_runs.push(FirstRunShare {
                     reservation: Arc::downgrade(&reservation),
                     network: without.network,
-                    bytes: request.need.saturating_sub(without.request.need),
+                    bytes: first_run_bytes,
                 });
             }
             reservation
         };
-        let asking = match (&alone, &shared) {
-            (Some(without), _) if pending.is_none() => without.request,
-            (Some(without), Some(_)) => without.request,
-            _ => request,
+        // The first run's reservation first (when it is to be made), then the
+        // photo's own; without room for both it reserves neither.
+        let first_run = match first_run_request {
+            Some(first) => broker
+                .try_reserve(first, read, false, waited, None)
+                .map(|granted| Some(granted.reservation)),
+            None => Ok(None),
         };
-        match broker.try_reserve(asking, read, false, waited, None) {
-            Ok(granted) => {
-                if held.is_some() {
+        let decided = first_run.and_then(|first_run| {
+            broker
+                .try_reserve(own, read, false, waited, None)
+                .map(|granted| (granted, first_run))
+        });
+        match decided {
+            Ok((granted, first_run)) => {
+                if held.is_some() || held_for_uncounted {
                     log_grant(&granted, waited);
                 }
-                return if shared.is_some() {
-                    admitted(Some(granted.reservation), shared, true, &mut running)
-                } else if pending.is_some() {
-                    let carried = carry(granted.reservation, &mut first_run);
-                    admitted(None, Some(carried), true, &mut running)
-                } else {
-                    admitted(Some(granted.reservation), None, true, &mut running)
+                let first_run = match first_run {
+                    Some(first_run) => Some(carry(&mut state, first_run)),
+                    None => shared,
                 };
+                return admitted(&mut state, granted.reservation, first_run, true);
             }
             Err(wait) => {
                 // Alone and short of AI Denoise's first run only: starts at
                 // once without it (`export_requests`); its decode holds the
-                // first run if the network runs.
-                if *running == 0
-                    && shared.is_none()
+                // first run if the network runs, and nothing starts beside
+                // it meanwhile.
+                if state.running == 0
+                    && first_run_request.is_some()
                     && matches!(wait, Wait::Memory { .. })
-                    && let Some(without) = pending
-                    && let Ok(granted) =
-                        broker.try_reserve(without.request, read, false, waited, None)
+                    && let Ok(granted) = broker.try_reserve(own, read, false, waited, None)
                 {
                     log::info!(
                         "memory broker: {} ({}) starts alone at once without AI Denoise's first run ({} MB short of its estimate), held if its network runs; {}",
@@ -1051,47 +1102,51 @@ fn admit_export_photo_with(
                         },
                         crate::memory_pressure::memory_line()
                     );
-                    return admitted(Some(granted.reservation), None, false, &mut running);
+                    return admitted(&mut state, granted.reservation, None, false);
                 }
                 let asked_runs = broker.held().iter().any(|h| h.class == Class::Asked);
-                let need =
-                    broker.corrected_for(asking.label, Plan::Full, asking.need, asking.pixels);
-                if *running == 0 && alone_starts_within(wait, waited, asked_runs, waits) {
+                let need = broker
+                    .corrected_for(own.label, Plan::Full, own.need, own.pixels)
+                    .saturating_add(first_run_request.map_or(0, |first| first.need));
+                if state.running == 0 && alone_starts_within(wait, waited, asked_runs, waits) {
                     log::info!(
                         "memory broker: {} ({}) starts alone after {} ms without its grant ({}; estimate {} MB held); {}",
-                        asking.label,
+                        request.label,
                         Class::Export.name(),
                         waited.as_millis(),
                         describe(wait),
                         need / MB,
                         crate::memory_pressure::memory_line()
                     );
-                    let reservation = broker.hold(Class::Export, asking.label, need, read().app);
-                    return if shared.is_some() {
-                        admitted(Some(reservation), shared, true, &mut running)
-                    } else if pending.is_some() {
-                        let carried = carry(reservation, &mut first_run);
-                        admitted(None, Some(carried), true, &mut running)
-                    } else {
-                        admitted(Some(reservation), None, true, &mut running)
+                    let app = read().app;
+                    let first_run = match first_run_request {
+                        Some(first) => {
+                            let hold = broker.hold(Class::Export, first.label, first.need, app);
+                            Some(carry(&mut state, hold))
+                        }
+                        None => shared,
                     };
+                    let own_need =
+                        broker.corrected_for(own.label, Plan::Full, own.need, own.pixels);
+                    let reservation = broker.hold(Class::Export, own.label, own_need, app);
+                    return admitted(&mut state, reservation, first_run, true);
                 }
                 if held.as_ref().map(std::mem::discriminant) != Some(std::mem::discriminant(&wait))
                 {
                     log::info!(
                         "memory broker: {} ({}) waits, {} (estimate {} MB, {} of its export running); {}",
-                        asking.label,
+                        request.label,
                         Class::Export.name(),
                         describe(wait),
                         need / MB,
-                        *running,
+                        state.running,
                         crate::memory_pressure::memory_line()
                     );
                 }
                 held = Some(wait);
             }
         }
-        drop((first_run, running));
+        drop(state);
         std::thread::sleep(poll);
     }
 }
@@ -2012,6 +2067,10 @@ mod tests {
         }
     }
 
+    fn running(run: &ExportRun) -> usize {
+        run.state.lock().unwrap().running
+    }
+
     const TEST_WAITS: AloneWaits = AloneWaits {
         asked: Duration::from_millis(400),
         other: Duration::from_millis(100),
@@ -2039,7 +2098,7 @@ mod tests {
             || false,
         )
         .expect("room for it");
-        assert_eq!(*run.running.lock().unwrap(), 1);
+        assert_eq!(running(&run), 1);
         assert_eq!(broker.held().len(), 1);
 
         // 4000 - 1500 unspent = 2500 MB: a second fits.
@@ -2084,13 +2143,13 @@ mod tests {
         room.store(0, Ordering::SeqCst);
         drop(second);
         let third = third.join().unwrap().expect("alone, it starts");
-        assert_eq!(*run.running.lock().unwrap(), 1);
+        assert_eq!(running(&run), 1);
         let held = broker.held();
         assert_eq!(held.len(), 1);
         assert_eq!(held[0].class, Class::Export);
         assert_eq!(held[0].estimate, 1_500 * MB);
         drop(third);
-        assert_eq!(*run.running.lock().unwrap(), 0);
+        assert_eq!(running(&run), 0);
         assert!(broker.held().is_empty());
 
         // Cancelled while it waits: nothing starts.
@@ -2491,69 +2550,67 @@ mod tests {
         assert_eq!(estimates(), [warm.need]);
 
         // Two further photos (a later one misses the cache, its network
-        // runs) do not start beside it, past the alone wait.
+        // runs) do not start beside it, past the alone wait, nor while its
+        // first run is not counted even with room for them (review r1).
         let (second, third) = (spawn(&run), spawn(&run));
         std::thread::sleep(TEST_WAITS.other * 4);
-        assert_eq!(*run.running.lock().unwrap(), 1, "they wait for room");
-        assert_eq!(broker.held().len(), 1);
-
-        // The network ran: they take the estimate without the first run, and
-        // both fit beside the first (7000 - 1600 unspent).
+        assert_eq!(running(&run), 1, "they wait");
         ran.store(true, Ordering::SeqCst);
+        std::thread::sleep(TEST_WAITS.other * 2);
+        assert_eq!(running(&run), 1, "the first's first run is not counted");
+        // It ends; the network ran: both take the estimate without the
+        // first run and fit side by side.
+        drop(first);
         let second = second.join().unwrap().expect("room without the first run");
         let third = third.join().unwrap().expect("room without the first run");
         assert!(second.first_run_counted() && third.first_run_counted());
-        assert_eq!(*run.running.lock().unwrap(), 3);
-        assert_eq!(estimates(), [warm.need; 3]);
-        drop((first, second, third));
+        assert_eq!(running(&run), 2);
+        assert_eq!(estimates(), [warm.need; 2]);
+        drop((second, third));
         assert!(broker.held().is_empty());
-
-        // Not run, not alone: a photo beside another waits; when that one
-        // ends it starts at once, alone.
         ran.store(false, Ordering::SeqCst);
-        let first = admit(&run).expect("alone");
-        let waiting = spawn(&run);
-        std::thread::sleep(TEST_WAITS.other * 3);
-        assert_eq!(*run.running.lock().unwrap(), 1);
-        drop(first);
-        let second = waiting.join().unwrap().expect("alone now");
-        assert!(!second.first_run_counted());
-        drop(second);
 
         // With room for the first run (12 GB): the first photo reserves it
-        // and carries it; the next shares it and reserves only its own part
-        // (12000 - 9080 unspent = 2920 MB); a third waits for room.
+        // beside its own estimate; the next shares it and reserves only its
+        // own part (12000 - 9080 unspent = 2920 MB); a third waits for room.
+        let first_run = AI_DENOISE_FIRST_RUN_FULL_BYTES;
         room.store(12_000, Ordering::SeqCst);
         let first = admit(&run).expect("room for it");
         assert!(first.first_run_counted());
-        assert_eq!(estimates(), [cold.need]);
+        assert_eq!(estimates(), [warm.need, first_run]);
         let second = admit(&run).expect("shares the first run");
         assert!(second.first_run_counted());
-        assert_eq!(estimates(), [warm.need, cold.need]);
+        assert_eq!(estimates(), [warm.need, warm.need, first_run]);
         let third = spawn(&run);
         std::thread::sleep(TEST_WAITS.other * 3);
-        assert_eq!(*run.running.lock().unwrap(), 2, "no room for a third");
-        // The carrier ends; its reservation stays while the second runs.
+        assert_eq!(running(&run), 2, "no room for a third");
+        // The first ends: its own part goes, the first run stays while the
+        // second runs, and the third fits beside them.
         drop(first);
-        std::thread::sleep(TEST_WAITS.other * 3);
-        assert_eq!(estimates(), [warm.need, cold.need]);
-        assert_eq!(*run.running.lock().unwrap(), 1);
-        // The last of them ends: released; the third reserves it now.
-        drop(second);
-        let third = third.join().unwrap().expect("starts");
-        assert!(third.first_run_counted());
-        assert_eq!(estimates(), [cold.need]);
-        // Another network's photo does not share it: it waits beside it.
+        let third = third.join().unwrap().expect("its own part fits");
+        assert_eq!(estimates(), [warm.need, warm.need, first_run]);
+        drop((second, third));
+        assert!(broker.held().is_empty(), "released with the last of them");
+
+        // One first run per network: another network's photo reserves its
+        // own (here it waits for room beside the first), and a photo of the
+        // first network shares the first's even after the other's was made.
+        let first = admit(&run).expect("room for it");
         let other = {
             let run = Arc::clone(&run);
             std::thread::spawn(move || admit_for(&run, 2))
         };
         std::thread::sleep(TEST_WAITS.other * 3);
-        assert_eq!(*run.running.lock().unwrap(), 1);
-        drop(third);
-        let other = other.join().unwrap().expect("alone, room for it");
-        assert!(other.first_run_counted());
-        drop(other);
+        assert_eq!(running(&run), 1, "no room for a second first run");
+        room.store(30_000, Ordering::SeqCst);
+        let other = other.join().unwrap().expect("room now");
+        assert_eq!(estimates(), [warm.need, warm.need, first_run, first_run]);
+        let again = admit(&run).expect("shares the first network's");
+        assert_eq!(
+            estimates(),
+            [warm.need, warm.need, warm.need, first_run, first_run]
+        );
+        drop((first, other, again));
         assert!(broker.held().is_empty());
 
         // Alone but short even without the first run: the alone wait, then
@@ -2563,7 +2620,7 @@ mod tests {
         let short = admit(&run).expect("alone, after its wait");
         assert!(started.elapsed() >= TEST_WAITS.other);
         assert!(short.first_run_counted());
-        assert_eq!(estimates(), [cold.need]);
+        assert_eq!(estimates(), [warm.need, AI_DENOISE_FIRST_RUN_FULL_BYTES]);
         drop(short);
         assert!(broker.held().is_empty());
     }
@@ -2607,7 +2664,7 @@ mod tests {
         )
         .expect("granted beside the waiting click");
         assert!(start.elapsed() < TEST_WAITS.other);
-        assert_eq!(*run.running.lock().unwrap(), 2);
+        assert_eq!(running(&run), 2);
         let other_run = Arc::new(ExportRun::default());
         // An export without the turn: its photo waits for the click, then
         // (alone in its run) starts after `waits.other`.
