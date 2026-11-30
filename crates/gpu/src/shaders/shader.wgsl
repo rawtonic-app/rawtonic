@@ -2724,6 +2724,9 @@ const EDGE_V25_FLAT: vec2<f32> = vec2<f32>(0.15, 0.35);
 const EDGE_V25_SLOPE_AT: f32 = 2.0;
 // log2 luminance (input space) below which steps are not told apart.
 const EDGE_V25_FLOOR: f32 = -8.0;
+// log2 luminance (input space, 0 = the sensor's clip) over which the
+// brightest sample brings the side level in.
+const EDGE_V25_CLIP: vec2<f32> = vec2<f32>(-1.5, -0.5);
 
 // Log2 luminance as the tone stage reads it (negative channels floored), so
 // the side level and the levels it replaces measure a colour beyond sRGB
@@ -2759,6 +2762,7 @@ fn edge_v25_side(coords: vec2<i32>, tile: vec2<i32>, scale: f32) -> vec2<f32> {
     var wsum = EDGE_V25_OWN;
     var keep = 0.0;
     var total = 0.0;
+    var brightest = own;
     for (var ring = 0u; ring < 2u; ring = ring + 1u) {
         let r = clamp(EDGE_V25_RING[ring] * scale, 1.0, 60.0);
         let dd = i32(round(r));
@@ -2770,6 +2774,7 @@ fn edge_v25_side(coords: vec2<i32>, tile: vec2<i32>, scale: f32) -> vec2<f32> {
             vec2<i32>(dg, dg), vec2<i32>(-dg, dg), vec2<i32>(dg, -dg), vec2<i32>(-dg, -dg));
         for (var k = 0u; k < 8u; k = k + 1u) {
             let g = edge_v25_log(load_input(clamp(coords + offsets[k], vec2<i32>(0), dims)).rgb);
+            brightest = max(brightest, g);
             let d = max(g, EDGE_V25_FLOOR) - own_step;
             let w = (1.0 - smoothstep(step.x, step.y, abs(d))) * sw;
             var gone = sw - w;
@@ -2784,7 +2789,13 @@ fn edge_v25_side(coords: vec2<i32>, tile: vec2<i32>, scale: f32) -> vec2<f32> {
             wsum += ws;
         }
     }
-    return vec2<f32>(smoothstep(EDGE_V25_EDGE_FROM, 1.0, keep / total), sum / wsum);
+    // Only beside light near the sensor's clip (or a pixel there itself):
+    // dark silhouettes against a mid-bright sky keep the blurs' level, which
+    // holds them dark as Camera Raw does (photo gate hi02: leaves against a
+    // dusk sky at Shadows +100 / Blacks +30 lifted flat, +3 dE00 from it).
+    let near_clip = smoothstep(EDGE_V25_CLIP.x, EDGE_V25_CLIP.y, brightest);
+    let share = smoothstep(EDGE_V25_EDGE_FROM, 1.0, keep / total);
+    return vec2<f32>(1.0 - (1.0 - share) * near_clip, sum / wsum);
 }
 
 fn whites_v22_offset(offset_log: f32) -> f32 {
