@@ -1085,6 +1085,7 @@ pub async fn apply_ai_denoise(
                         denoise,
                         denoise_fast.unwrap_or(false),
                         rawtonic_runtime::memory_budget::Class::Visible,
+                        !warm,
                     )
                 });
                 let _denoise_memory = denoise_fast.and_then(|fast| {
@@ -1437,6 +1438,7 @@ pub async fn load_image(
             denoise,
             denoise_fast.unwrap_or(false),
             rawtonic_runtime::memory_budget::Class::Visible,
+            !denoise_warm,
         )
     });
 
@@ -2826,6 +2828,7 @@ mod decode_identity_tests {
                     &Value::Null,
                     settings,
                     None,
+                    true,
                 )
                 .unwrap();
                 assert_eq!(developed.as_bytes(), export.as_bytes(), "{name}");
