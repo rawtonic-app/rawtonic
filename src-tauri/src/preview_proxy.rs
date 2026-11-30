@@ -147,7 +147,10 @@ const READ_VERSIONS: [u32; 3] = [1, 2, 3];
 /// developed on their side) (2026-11-29).
 /// 65: unpacked Samsung SRW samples above the sensor's depth saturate
 /// instead of keeping their low bits (WB2000 flag bits) (2026-11-29).
-pub const ENGINE_VERSION: u32 = 65;
+/// 66: a colour whose response bends over just below the white level, and
+/// falls behind the other colours there, counts as clipped from the bend
+/// (WB2000 magenta sun) (2026-11-29).
+pub const ENGINE_VERSION: u32 = 66;
 /// What a reduced copy (a Standard proxy, a thumbnail's source) keeps of the
 /// photograph's colours. 1: colours beyond sRGB (the working space's negative
 /// channels) survive the reduction, as the export develops them (2026-11-21;

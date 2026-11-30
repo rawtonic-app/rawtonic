@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { platformLabel, platformResources, quickSettingsCopy, fileManagerLabelKey } from './platformLabels';
+import {
+  platformLabel,
+  platformResources,
+  quickSettingsCopy,
+  fileManagerLabelKey,
+  revealKey,
+  MENU_REVEAL
+} from './platformLabels';
 
 describe('platform shortcut labels', () => {
   it.each(['windows', 'linux'])('formats legacy translated hints on %s', (platform) => {
@@ -64,4 +71,10 @@ it('uses neutral Linux wording in all 13 locales and keeps Mac/Windows keys', ()
     const strings = locale as { contextMenus: { thumbnail: { showFileManager: string } } };
     expect(strings.contextMenus.thumbnail.showFileManager.length).toBeGreaterThan(0);
   }
+});
+
+it('the reveal command is named for the platform file manager', () => {
+  expect(revealKey('macos', MENU_REVEAL)).toBe('appMenu.items.show_in_finder');
+  expect(revealKey('windows', MENU_REVEAL)).toBe('appMenu.items.show_in_explorer');
+  expect(revealKey('linux', MENU_REVEAL)).toBe('appMenu.items.show_in_file_manager');
 });

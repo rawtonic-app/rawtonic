@@ -295,6 +295,11 @@ pub const PIXEL_ANCHOR_TONE_VERSION: u64 = 23;
 /// per-pixel response beside strong edges, so lit shapes on a dark ground
 /// keep no rim (`toneVersion` 24).
 pub const HIGHLIGHTS_EDGE_FALLBACK_TONE_VERSION: u64 = 24;
+/// The tone-slider response from which raised Blacks and lowered Whites read
+/// their level beside strong edges from the pixel's own side: raised Blacks
+/// draws no dark line there, lowered Whites a much fainter light inner outline
+/// (up to about 1 L* beside soft edges at −100) (`toneVersion` 25).
+pub const EDGE_LEVEL_TONE_VERSION: u64 = 25;
 
 /// `toneVersion` (`image_processing::TONE_VERSION`): 1 when missing, never
 /// newer than this renderer knows.
@@ -377,6 +382,12 @@ impl ToneVersion {
     /// edges (no rim inside lit shapes).
     pub fn highlights_edge_fallback(self) -> bool {
         self.0 >= HIGHLIGHTS_EDGE_FALLBACK_TONE_VERSION
+    }
+
+    /// Raised Blacks and lowered Whites read their level beside strong edges
+    /// from the pixel's own side.
+    pub fn edge_level(self) -> bool {
+        self.0 >= EDGE_LEVEL_TONE_VERSION
     }
 
     /// The Whites amount (recipe units) the renderer applies for the slider

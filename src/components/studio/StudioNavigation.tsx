@@ -22,6 +22,7 @@ import {
   StarOff,
   Trash2
 } from 'lucide-react';
+import { revealKey, FOLDER_REVEAL } from '../../utils/platformLabels';
 import { notify } from '../../activity/notify';
 import {
   OFFLINE_CHANGED,
@@ -152,7 +153,7 @@ function FolderRow({
   const missing = !!node.missing;
   const { showContextMenu } = useContextMenu();
   const { handleTogglePinFolder, refreshAllFolderTrees } = useLibraryActions();
-  const isMac = useSettingsStore((s) => s.osPlatform === 'macos');
+  const osPlatform = useSettingsStore((s) => s.osPlatform);
   const pinned = useSettingsStore((s) => s.appSettings?.pinnedFolders?.includes(node.path) ?? false);
   const expanded = useLibraryStore((s) => s.expandedFolders.has(node.path));
   const path = node.path;
@@ -337,9 +338,7 @@ function FolderRow({
         : []),
       { type: OPTION_SEPARATOR },
       {
-        label: isMac
-          ? t('studio.library.folders.menu.showInFinder')
-          : t('studio.library.folders.menu.showInFileManager'),
+        label: t(revealKey(osPlatform, FOLDER_REVEAL)),
         icon: FolderSearch,
         onClick: () =>
           void invoke(Invokes.ShowInFinder, { path }).catch((err) =>

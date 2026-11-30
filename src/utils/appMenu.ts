@@ -17,6 +17,7 @@
  * menu splits them from Undo), File for libraries, import and export.
  */
 import { comboKeyChar, effectiveCombos, formatCombo, KEYBIND_DEFINITIONS, shortcutHint } from './keyboardUtils';
+import { revealKey, MENU_REVEAL } from './platformLabels';
 import { appCommand, appCommandEnabled, appMenuCommands } from './appCommands';
 
 export type NativeRole =
@@ -363,7 +364,9 @@ export function buildMenuSpec(
 
   const item = (entry: Extract<Entry, { command: string }>): MenuNode => {
     const def = definitions.get(entry.command);
-    const label = t(def ? [`appMenu.items.${entry.command}`, def.description] : `appMenu.items.${entry.command}`, {
+    const key =
+      entry.command === 'show_in_finder' ? revealKey(platform, MENU_REVEAL) : `appMenu.items.${entry.command}`;
+    const label = t(def ? [key, def.description] : key, {
       app
     });
     const node: Extract<MenuNode, { kind: 'item' }> = {

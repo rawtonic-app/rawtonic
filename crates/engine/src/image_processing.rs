@@ -8424,9 +8424,16 @@ pub const TONE_VERSION_KEY: &str = "toneVersion";
 /// deep, Capture One's 5; synthetic lit strokes: rim 5.1 → 0.1 L*; slider
 /// atlas Highlights −50 / −100 green in every family; notes:
 /// benchmark-results/hlh1-2026-11-28).
+/// 25 (2026-11-29) keeps raised Blacks and lowered Whites from drawing a
+/// line beside strong edges: where samples around the pixel lie more than
+/// 1.25–2.5 EV from it, their level is read from the pixel's own side, so
+/// the far side of the edge no longer pulls it (artefact gate: Blacks +100
+/// beside clipped white 5.6 → 0.1 L*, Whites −100 inside a white bar 2.6 →
+/// 0.9 L*; slider atlas Blacks +100 tone and halo amber → green; notes:
+/// benchmark-results/shbw1-2026-11-29).
 /// New edits record it; recipes without the key keep version 1, the
 /// response they were made with.
-pub const TONE_VERSION: u64 = 24;
+pub const TONE_VERSION: u64 = 25;
 
 /// Whites up to tone version 16: the slider value is the amount.
 pub fn whites_amount_v1(value: f64) -> f64 {
