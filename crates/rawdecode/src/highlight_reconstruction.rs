@@ -38,6 +38,8 @@
 //! estimate within about 20 pixels of the clip's edge (notes:
 //! benchmark-results/hl-partial-clip-2026-10-31/).
 
+use std::collections::HashMap;
+
 use rawler::CFA;
 use rayon::prelude::*;
 
@@ -72,6 +74,10 @@ const SOFT_STEP: f32 = 2.0;
 const SOFT_DROP: f32 = 0.1;
 const SOFT_WITHIN: f32 = 0.85;
 const SOFT_LOCAL: f32 = 0.5;
+/// The neighbour comparison of `falls_behind` also runs on the means of
+/// `SOFT_BLOCK` × `SOFT_BLOCK` blocks, where photosite noise no longer hides
+/// a gently graded light.
+const SOFT_BLOCK: usize = 4;
 const SOFT_KEEP: f32 = 1.5;
 const SOFT_BELOW: usize = 5;
 const SOFT_MIN_BIN: usize = 8;
@@ -273,13 +279,17 @@ type RatioSample = (f32, f32);
 ///   measured; notes: benchmark-results/hlr2-2026-11-29/).
 /// - and locally, between neighbouring samples of the colour that both lie
 ///   inside the step, the colour's change (median |Δ ln|) is less than
-///   `SOFT_LOCAL` of the change in the others around them. The two pooled
-///   medians can mix surfaces: two surfaces of different tint inside the
-///   step pass both when the brighter one is the less green one. Within
-///   one surface the colour follows the light (or its noise) as much as
-///   the others do (about 2 × here, their mean is less noisy); on a knee it
-///   hardly moves (WB2000, D-LUX 4 and LX100 0.00, XF1 0.02; notes:
-///   benchmark-results/hlr3-2026-11-30/).
+///   `SOFT_LOCAL` of the change in the others around them, either sample
+///   by sample or between the means of neighbouring `SOFT_BLOCK` blocks
+///   (a highlight graded over a thousand photosites moves less from one
+///   photosite to the next than their noise). The two pooled medians can
+///   mix surfaces: two surfaces of different tint inside the step pass both
+///   when the brighter one is the less green one. Within one surface the
+///   colour follows the light (or its noise) as much as the others do
+///   (0.75–2.0 on the synthetic two tints); on a knee it hardly moves
+///   (WB2000, D-LUX 4 and LX100 0.00–0.01, XF1 0.01–0.02; a noisy ramp
+///   over 1,024 photosites 0.45–1.1 sample by sample, 0.08–0.13 in blocks;
+///   notes: benchmark-results/hlr3-2026-11-30/).
 #[allow(clippy::too_many_arguments)]
 fn falls_behind<T: Copy + Into<f32> + Send + Sync>(
     samples: &[T],
@@ -322,13 +332,20 @@ fn falls_behind<T: Copy + Into<f32> + Send + Sync>(
         left + 1..(left + aw).saturating_sub(1),
     );
     let in_step = |v: f32| v >= step && v < hard;
-    let (inside, below, pairs): (Vec<RatioSample>, Vec<RatioSample>, Vec<(f32, f32)>) = rows
+    type Found = (
+        Vec<RatioSample>,
+        Vec<RatioSample>,
+        Vec<(f32, f32)>,
+        Vec<Placed>,
+    );
+    let (inside, below, pairs, placed): Found = rows
         .clone()
         .into_par_iter()
         .map(|row| {
             let mut inside = Vec::new();
             let mut below = Vec::new();
             let mut pairs = Vec::new();
+            let mut placed = Vec::new();
             for col in cols.clone() {
                 if pattern.color(row, col) != color {
                     continue;
@@ -346,6 +363,7 @@ fn falls_behind<T: Copy + Into<f32> + Send + Sync>(
                     continue;
                 }
                 inside.push(((v - black) / o, o));
+                placed.push((row, col, v - black, o));
                 // Each pair once: the same-colour neighbours after this
                 // sample within two rows and columns, also inside the step.
                 for dy in 0..=2usize {
@@ -368,14 +386,15 @@ fn falls_behind<T: Copy + Into<f32> + Send + Sync>(
                     }
                 }
             }
-            (inside, below, pairs)
+            (inside, below, pairs, placed)
         })
         .reduce(
-            || (Vec::new(), Vec::new(), Vec::new()),
+            || (Vec::new(), Vec::new(), Vec::new(), Vec::new()),
             |mut a, b| {
                 a.0.extend(b.0);
                 a.1.extend(b.1);
                 a.2.extend(b.2);
+                a.3.extend(b.3);
                 a
             },
         );
@@ -410,13 +429,63 @@ fn falls_behind<T: Copy + Into<f32> + Send + Sync>(
         (Some(brighter), Some(darker)) if brighter <= darker * SOFT_WITHIN => {}
         _ => return false,
     }
-    let (Some(own), Some(around)) = (
+    let stays_put = |pairs: &[(f32, f32)]| match (
         median(pairs.iter().map(|p| p.0).collect()),
         median(pairs.iter().map(|p| p.1).collect()),
-    ) else {
-        return false;
+    ) {
+        (Some(own), Some(around)) => own < around * SOFT_LOCAL,
+        _ => false,
     };
-    own < around * SOFT_LOCAL
+    stays_put(&pairs) || stays_put(&block_pairs(&placed, active, pattern, color))
+}
+
+/// An in-step sample: row, column, value above black, the others' mean.
+type Placed = (usize, usize, f32, f32);
+
+/// |Δ ln| of the colour's mean and of the others' mean between neighbouring
+/// `SOFT_BLOCK` blocks (each pair once), over blocks where at least half of
+/// the colour's photosites lie inside the step.
+fn block_pairs(
+    placed: &[Placed],
+    active: Area,
+    pattern: &Pattern,
+    color: usize,
+) -> Vec<(f32, f32)> {
+    let (left, top, aw, ah) = active;
+    let mut blocks: HashMap<(usize, usize), (f32, f32, usize)> = HashMap::new();
+    for &(row, col, v, o) in placed {
+        let block = blocks
+            .entry(((row - top) / SOFT_BLOCK, (col - left) / SOFT_BLOCK))
+            .or_default();
+        block.0 += v;
+        block.1 += o;
+        block.2 += 1;
+    }
+    let means: HashMap<(usize, usize), (f32, f32)> = blocks
+        .into_iter()
+        .filter(|&((by, bx), (_, _, n))| {
+            let rows = top + by * SOFT_BLOCK..(top + (by + 1) * SOFT_BLOCK).min(top + ah);
+            let cols = left + bx * SOFT_BLOCK..(left + (bx + 1) * SOFT_BLOCK).min(left + aw);
+            let sites = rows
+                .flat_map(|r| cols.clone().map(move |c| (r, c)))
+                .filter(|&(r, c)| pattern.color(r, c) == color)
+                .count();
+            2 * n >= sites
+        })
+        .map(|(key, (v, o, n))| (key, (v / n as f32, o / n as f32)))
+        .collect();
+    let mut pairs = Vec::new();
+    for (&(by, bx), &(v, o)) in &means {
+        for (dy, dx) in [(0, 1), (1, 0), (1, 1), (1, -1)] {
+            let Some(nx) = bx.checked_add_signed(dx) else {
+                continue;
+            };
+            if let Some(&(nv, no)) = means.get(&(by + dy, nx)) {
+                pairs.push(((v / nv).ln().abs(), (o / no).ln().abs()));
+            }
+        }
+    }
+    pairs
 }
 
 /// Per colour, the level where the clipped plateau starts, from the
@@ -1797,6 +1866,43 @@ mod tests {
             detect_clip_levels(&data, w, (0, 0, w, h), &rggb(), 1.0, 0.0).expect("green clips");
         assert!(levels.thresholds[0].is_none() && levels.thresholds[2].is_none());
         let green = levels.thresholds[1].unwrap();
+        assert!((0.96..=0.972).contains(&green), "green threshold {green}");
+    }
+
+    #[test]
+    fn a_gently_graded_noisy_knee_sets_the_threshold() {
+        // The knee above, with the light graded over 1,024 photosites
+        // instead of 128, green photosite noise of ±0.2 % of white and 12-bit
+        // values: from one photosite to the next green's noise outweighs the
+        // light's change, between 4 × 4 blocks it does not. The sky fills
+        // 0.90–0.95 of white densely enough that the knee's pile-up stays
+        // under the ONSET_RATIO walk.
+        let (w, h) = (384 + 1024, 512);
+        let cfa = rggb();
+        let quantise = |v: f32| (v.clamp(0.0, 1.0) * 4095.0).round() / 4095.0;
+        let mut data = vec![0.0f32; w * h];
+        for row in 0..h {
+            for col in 0..w {
+                data[row * w + col] = if col < 384 {
+                    quantise(0.9 + 0.05 * row as f32 / h as f32)
+                } else {
+                    let light = 0.9 + 1.1 * (col - 384) as f32 / 1023.0;
+                    match cfa.color_at(row, col) {
+                        1 => {
+                            let knee = if light > 0.968 {
+                                (0.968 + 0.05 * (light - 0.968)).min(1.0)
+                            } else {
+                                light
+                            };
+                            quantise(knee + 0.002 * (2.0 * site_hash(row, col) - 1.0))
+                        }
+                        _ => quantise(0.45 * light),
+                    }
+                };
+            }
+        }
+        let levels = detect_clip_levels(&data, w, (0, 0, w, h), &cfa, 1.0, 0.0).expect("clips");
+        let green = levels.thresholds[1].expect("green clips");
         assert!((0.96..=0.972).contains(&green), "green threshold {green}");
     }
 
