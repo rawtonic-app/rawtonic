@@ -22,6 +22,24 @@ use std::sync::Arc;
 /// Block side (pixels).
 pub(super) const BLOCK: u32 = 8;
 
+#[cfg(test)]
+thread_local! {
+    /// Tests: renders on this thread make no gate, so every pixel's side
+    /// level stays open (the placeholder's zeros).
+    pub(super) static OFF: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Tests: gates made on this thread.
+    pub(super) static MADE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Whether renders make the gate: always, but for tests that compare.
+pub(super) fn wanted() -> bool {
+    #[cfg(test)]
+    if OFF.with(std::cell::Cell::get) {
+        return false;
+    }
+    true
+}
+
 /// The linear luminance (input space, 1 = the clip) at or below which a
 /// pixel cannot open the side level: 2^−1.6, 0.1 EV below `EDGE_V25_CLIP`'s
 /// start (2^−1.5).
@@ -236,6 +254,8 @@ impl EdgeGatePasses {
             u64::from(size.0) * u64::from(size.1),
             Some(encoder.finish()),
         );
+        #[cfg(test)]
+        MADE.with(|made| made.set(made.get() + 1));
         Field { view: gate, params }
     }
 }

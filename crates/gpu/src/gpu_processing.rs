@@ -13018,7 +13018,10 @@ impl GpuProcessor {
         };
         // Tone version 25's side level reads its gate (`edge_gate`), made
         // once for the input and kept with the blurs.
-        let edge_gate = if edge_level_v25(adjustments) && adjustments.global.is_raw_image == 1 {
+        let edge_gate = if edge_level_v25(adjustments)
+            && adjustments.global.is_raw_image == 1
+            && edge_gate::wanted()
+        {
             let compile_device = Arc::clone(device);
             let passes = self.edge_gate.get_or_make(move || {
                 gpu_scoped(&compile_device, || {

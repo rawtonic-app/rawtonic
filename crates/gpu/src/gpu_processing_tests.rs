@@ -16483,6 +16483,120 @@ fn tone_version_25_blacks_and_whites_keep_no_line_beside_strong_edges() {
     );
 }
 
+/// Bars at levels on both sides of the side level's clip gate (2^−1.5) and
+/// of the edge gate's threshold (2^−1.6), and single pixels at the clip
+/// just either side of the gate's block boundaries, on a dark textured
+/// ground.
+fn edge_gate_scene(width: u32, height: u32) -> Vec<f32> {
+    let levels = [-1.75f32, -1.62, -1.58, -1.52, -1.49, -1.3, -0.5, 0.5];
+    let span = width / levels.len() as u32;
+    let mut scene: Vec<f32> = (0..height)
+        .flat_map(|y| (0..width).map(move |x| (x, y)))
+        .map(|(x, y)| {
+            let texture = 0.05 * ((x as f32 * 0.37).sin() * (y as f32 * 0.23).cos());
+            let bar = (x / span).min(levels.len() as u32 - 1) as usize;
+            let within = x % span;
+            if y >= height / 8 && y < height / 2 && within >= span / 5 && within < span * 4 / 5 {
+                (2.0f32).powf(levels[bar] + texture)
+            } else {
+                (2.0f32).powf(-5.5 + texture)
+            }
+        })
+        .collect();
+    let block = edge_gate::BLOCK;
+    for (i, x) in (block * 4..width - block * 4)
+        .step_by(block as usize * 5)
+        .enumerate()
+    {
+        let x = x + [0, block - 1, 1, block - 2][i % 4];
+        let y = height * 5 / 8 + block * (i as u32 % 5) * 3 + [0, block - 1][i % 2];
+        scene[(y * width + x) as usize] = 1.0;
+    }
+    scene
+}
+
+#[test]
+#[ignore = "requires a native GPU; tone version 25's edge gate keeps every pixel of raised Blacks and lowered Whites"]
+fn tone_version_25_edge_gate_keeps_every_pixel() {
+    // The gate only spares pixels whose side level stays shut: renders with
+    // it and without it (every side level open) must not differ in a bit,
+    // in exports and display frames, at reference size and at sizes where
+    // the rings are smaller and larger than at 1080 rows.
+    let context = context();
+    let _limit = DeviceCompileLimit::set(&context);
+    let with_gate = |on: bool| edge_gate::OFF.with(|off| off.set(!on));
+    for (width, height) in [(1280u32, 1080u32), (640, 427), (2592, 1728)] {
+        let processor = GpuProcessor::for_exports(context.clone(), width, height).unwrap();
+        for (name, levels) in [
+            ("bars", edge_level_v25_bars(width, height)),
+            ("gate scene", edge_gate_scene(width, height)),
+        ] {
+            let view = grey_texture(&context, width, height, &levels);
+            for recipe in [
+                json!({ "blacks": 100, "toneVersion": 25 }),
+                json!({ "whites": -100, "toneVersion": 25 }),
+                json!({ "blacks": 50, "whites": -50, "exposure": 0.5, "toneVersion": 25 }),
+            ] {
+                let what = format!("{width} x {height} {name} {recipe}");
+                let export =
+                    || render_raw_look(&processor, &view, (width, height), &recipe, (3, 2.0));
+                let display = || {
+                    let adjustments = raw_look_adjustments(&recipe, (3, 2.0));
+                    let RenderedPixels::U8(pixels) = readback_pixels(
+                        &processor,
+                        &view,
+                        (width, height),
+                        *adjustments,
+                        &[],
+                        RenderOutputPrecision::EightBit,
+                        ReadbackShader::Preview,
+                    ) else {
+                        unreachable!()
+                    };
+                    pixels
+                };
+                with_gate(true);
+                // Compiled and warm before the comparison.
+                let _ = (export(), display());
+                let made = edge_gate::MADE.with(std::cell::Cell::get);
+                let (gated_export, gated_display) = (export(), display());
+                with_gate(false);
+                let (open_export, open_display) = (export(), display());
+                with_gate(true);
+                assert!(
+                    edge_gate::MADE.with(std::cell::Cell::get) > made,
+                    "{what}: no gate made"
+                );
+                let differing = |a: &[[u16; 3]], b: &[[u16; 3]]| {
+                    a.iter().zip(b).filter(|(p, q)| p != q).count()
+                };
+                assert!(
+                    gated_export.len() == open_export.len() && gated_export == open_export,
+                    "{what}: export, {} pixels differ",
+                    differing(&gated_export, &open_export)
+                );
+                assert!(
+                    gated_display == open_display,
+                    "{what}: display, {} bytes differ",
+                    gated_display
+                        .iter()
+                        .zip(&open_display)
+                        .filter(|(a, b)| a != b)
+                        .count()
+                );
+                // The side level ran: version 24 renders the scene otherwise.
+                let mut v24 = recipe.clone();
+                v24["toneVersion"] = json!(24);
+                assert!(
+                    render_raw_look(&processor, &view, (width, height), &v24, (3, 2.0))
+                        != gated_export,
+                    "{what}: renders as version 24"
+                );
+            }
+        }
+    }
+}
+
 /// Bands 128 px wide: textured shadows (about −5 EV) between bright flat
 /// plateaus (−1.5 EV), more than 30 L* apart once displayed.
 fn shadows_v19_edges(width: u32, height: u32) -> Vec<f32> {
