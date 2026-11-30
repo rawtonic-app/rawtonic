@@ -43,7 +43,7 @@ pub(super) fn wanted() -> bool {
 /// The linear luminance (input space, 1 = the clip) at or below which a
 /// pixel cannot open the side level: 2^−1.6, 0.1 EV below `EDGE_V25_CLIP`'s
 /// start (2^−1.5).
-pub(super) const THRESHOLD: f32 = 0.329_876_98;
+pub(super) const THRESHOLD: f32 = 0.329_877;
 
 /// Blocks either side that a pixel's outer ring reaches in a `width` x
 /// `height` photo: the ring's radius (`EDGE_V25_RING` 11 px × short side /
