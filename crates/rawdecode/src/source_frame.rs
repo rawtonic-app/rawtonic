@@ -26,6 +26,14 @@
 //! (a 128 px right border of a 6160 px buffer) cut the 6048 px compressed
 //! buffer, so the frame developed 5904 × 4000 instead of the 6000 × 4000
 //! the camera records and its JPEG shows (notes: parity-gaps/G71, rwf).
+//!
+//! 4 (2026-11-30): non-square photosites are stretched to square pixels
+//! (`pixel_aspect`: a DNG's DefaultScale, rawler's camera data for the
+//! Nikon D1X and Kodak DC120). The D1X developed 4012 × 1308 (3.07:1, the
+//! scene squashed to half its height) instead of 4012 × 2616 as LibRaw and
+//! the camera's JPEG (3:2) show it (notes: parity-gaps/G01, DECOV1, PXAR1).
+//! A frame's rectangles are in developed pixels from here on: photosites
+//! times the stretch.
 
 use rawler::RawImage;
 use rawler::decoders::{FormatHint, RawDecodeParams};
@@ -33,7 +41,7 @@ use rawler::imgop::{Point, Rect};
 use rawler::rawsource::RawSource;
 
 /// The newest frame version: new edits start with it.
-pub const VERSION: u32 = 3;
+pub const VERSION: u32 = 4;
 
 /// Version 1's fix: a CR3's active area holds its recorded crop.
 const CR3_RECORDED_CROP: u32 = 1;
@@ -43,6 +51,9 @@ const ARW_WHOLE_SENSOR: u32 = 2;
 
 /// Version 3's fix: a compressed RAF keeps its compressed mode's active area.
 const RAF_COMPRESSED_AREA: u32 = 3;
+
+/// Version 4's fix: non-square photosites develop as square pixels.
+const PIXEL_ASPECT: u32 = 4;
 
 /// Whether some frame version can change the frame of a file with this
 /// extension (any case, no dot): only those files are read to find out.
@@ -59,6 +70,11 @@ pub fn changes(version: u32, extension: &str) -> bool {
         CR3_RECORDED_CROP => extension.eq_ignore_ascii_case("cr3"),
         ARW_WHOLE_SENSOR => extension.eq_ignore_ascii_case("arw"),
         RAF_COMPRESSED_AREA => extension.eq_ignore_ascii_case("raf"),
+        // A DNG by its DefaultScale; NEF and KDC by the camera data's
+        // (`pixel_aspect` tests that no other camera has one).
+        PIXEL_ASPECT => ["dng", "nef", "kdc"]
+            .iter()
+            .any(|e| extension.eq_ignore_ascii_case(e)),
         _ => false,
     }
 }
@@ -97,6 +113,19 @@ pub(crate) fn keeps_sensor(
     (crop.width as usize, crop.height as usize) == (frame.d.w, frame.d.h)
         && (base.p.x + crop.x as usize).abs_diff(frame.p.x) <= 1
         && (base.p.y + crop.y as usize).abs_diff(frame.p.y) <= 1
+}
+
+/// How frame version `version` stretches the development of `raw_image`
+/// to square pixels (`pixel_aspect`): square below version 4.
+pub(crate) fn stretch(
+    raw_image: &RawImage,
+    decoder: &dyn rawler::decoders::Decoder,
+    version: u32,
+) -> crate::pixel_aspect::PixelStretch {
+    if version < PIXEL_ASPECT {
+        return crate::pixel_aspect::PixelStretch::SQUARE;
+    }
+    crate::pixel_aspect::PixelStretch::of(raw_image, decoder)
 }
 
 /// Applies the frame fixes of `version` to the areas of an undecoded
@@ -160,10 +189,13 @@ fn covering_crop(active: Rect, crop: Rect, width: usize, height: usize) -> Rect 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Frame {
     /// The developed frame in buffer coordinates (before orientation):
-    /// x, y, width, height.
+    /// x, y, width, height, in developed pixels (photosites times
+    /// `stretch`; the same from version 4 on non-square photosites only).
     pub rect: [usize; 4],
     /// The EXIF orientation (1–8) the development applies.
     pub orientation: u16,
+    /// How the development stretches the photosites to square pixels.
+    pub stretch: crate::pixel_aspect::PixelStretch,
 }
 
 impl Frame {
@@ -187,7 +219,7 @@ pub fn frame(source: &RawSource, version: u32) -> Option<Frame> {
 }
 
 /// [`frame`] and the sensor area it lies in, in buffer coordinates
-/// (x, y, width, height): the developed area before the camera's aspect
+/// (x, y, width, height; developed pixels as `Frame::rect`): the developed area before the camera's aspect
 /// crop (Olympus 16:9 or 3:2, Panasonic, Sony) and a DNG's user crop. This
 /// is the whole image Lightroom's normalised crop refers to (an Olympus
 /// aspect ratio is a crop there; notes:
@@ -231,12 +263,14 @@ fn read_frame(source: &RawSource, version: u32) -> Option<(Frame, [usize; 4])> {
         decoder.as_ref(),
         version,
     );
+    let stretch = stretch(&raw_image, decoder.as_ref(), version);
     (frame.d.w > 0 && frame.d.h > 0).then_some((
         Frame {
-            rect: [frame.p.x, frame.p.y, frame.d.w, frame.d.h],
+            rect: stretch.rect([frame.p.x, frame.p.y, frame.d.w, frame.d.h]),
             orientation,
+            stretch,
         },
-        [sensor.p.x, sensor.p.y, sensor.d.w, sensor.d.h],
+        stretch.rect([sensor.p.x, sensor.p.y, sensor.d.w, sensor.d.h]),
     ))
 }
 
@@ -254,6 +288,25 @@ pub fn effective(source: &RawSource, version: u32) -> u32 {
         .take_while(|older| frame(source, *older) == Some(wanted))
         .last()
         .unwrap_or(version)
+}
+
+/// [`effective`] of every version up to the newest (the index), reading
+/// each version's frame once; None when the file cannot be read.
+pub fn effective_versions(source: &RawSource) -> Option<Vec<u32>> {
+    let frames: Vec<Option<Frame>> = (0..=VERSION).map(|v| frame(source, v)).collect();
+    frames[0]?;
+    Some(
+        (0..=VERSION)
+            .map(|version| match frames[version as usize] {
+                None => version,
+                wanted => (0..version)
+                    .rev()
+                    .take_while(|older| frames[*older as usize] == wanted)
+                    .last()
+                    .unwrap_or(version),
+            })
+            .collect(),
+    )
 }
 
 #[cfg(test)]

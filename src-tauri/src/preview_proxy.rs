@@ -2638,7 +2638,7 @@ pub(crate) mod tests {
             header.source,
             Some(
                 Path::new("Capture")
-                    .join("A.NEF")
+                    .join("A.ORF")
                     .to_string_lossy()
                     .into_owned()
             )
@@ -2684,7 +2684,7 @@ pub(crate) mod tests {
         for kind in [ProxyKind::Standard, ProxyKind::Full] {
             let path = proxy_path_of(&photo, kind).unwrap();
             fs::create_dir_all(path.parent().unwrap()).unwrap();
-            fs::write(&path, format_2(&image, key.clone(), "Capture/A.NEF")).unwrap();
+            fs::write(&path, format_2(&image, key.clone(), "Capture/A.ORF")).unwrap();
         }
         // Read as linear values (no transfer to invert)...
         let read = read(&photo, &settings).unwrap().image.to_rgb32f();
@@ -2705,10 +2705,10 @@ pub(crate) mod tests {
         assert!(has_full(&photo, &settings));
         // A format 2 file carried over by a relink keeps its version and
         // pixels; only its label changes.
-        let other = photo.with_file_name("B.NEF");
+        let other = photo.with_file_name("B.ORF");
         fs::write(&other, b"other raw").unwrap();
         let old = proxy_path(&photo).unwrap();
-        fs::write(&old, format_2(&image, key.clone(), "Capture/A.NEF")).unwrap();
+        fs::write(&old, format_2(&image, key.clone(), "Capture/A.ORF")).unwrap();
         let pixels = image_bytes(&old);
         fs::remove_file(proxy_path_of(&photo, ProxyKind::Full).unwrap()).unwrap();
         assert_eq!(carry_over(&photo, &other), 1);
@@ -2720,7 +2720,7 @@ pub(crate) mod tests {
             header.source,
             Some(
                 Path::new("Capture")
-                    .join("B.NEF")
+                    .join("B.ORF")
                     .to_string_lossy()
                     .into_owned()
             )
@@ -2791,28 +2791,28 @@ pub(crate) mod tests {
         fs::create_dir_all(session.join("Capture")).unwrap();
         fs::write(session.join("session.json"), "{}").unwrap();
         fs::write(session.join("session.sqlite"), "").unwrap();
-        let photo = session.join("Capture").join("A.NEF");
+        let photo = session.join("Capture").join("A.ORF");
         let path = proxy_path(&photo).unwrap();
         assert!(path.starts_with(session.join(".cache").join("previews")));
         // The same relative path in a moved session gives the same name.
-        let moved = dir.path().join("Moved").join("Capture").join("A.NEF");
+        let moved = dir.path().join("Moved").join("Capture").join("A.ORF");
         fs::create_dir_all(moved.parent().unwrap()).unwrap();
         fs::write(dir.path().join("Moved").join("session.json"), "{}").unwrap();
         fs::write(dir.path().join("Moved").join("session.sqlite"), "").unwrap();
         assert_eq!(path.file_name(), proxy_path(&moved).unwrap().file_name());
-        assert!(proxy_path(&dir.path().join("loose.NEF")).is_none());
+        assert!(proxy_path(&dir.path().join("loose.ORF")).is_none());
         assert_eq!(proxy_size_for(1800), 2048);
         assert_eq!(proxy_size_for(2304), 2560);
         assert_eq!(proxy_size_for(9000), 3840);
     }
 
-    /// A session with one fake RAW (`Capture/A.NEF`, bytes `content`).
+    /// A session with one fake RAW (`Capture/A.ORF`, bytes `content`).
     fn session_with_photo(dir: &Path, content: &[u8]) -> PathBuf {
         let session = dir.join("Job");
         fs::create_dir_all(session.join("Capture")).unwrap();
         fs::write(session.join("session.json"), "{}").unwrap();
         fs::write(session.join("session.sqlite"), "").unwrap();
-        let photo = session.join("Capture").join("A.NEF");
+        let photo = session.join("Capture").join("A.ORF");
         fs::write(&photo, content).unwrap();
         photo
     }
@@ -3212,7 +3212,7 @@ pub(crate) mod tests {
             facts.base_look.as_mut().unwrap().capture_gain_ev = 0.0;
         });
         let key = photo.to_string_lossy().into_owned();
-        let away = dir.path().join("away.NEF");
+        let away = dir.path().join("away.ORF");
         fs::rename(&photo, &away).unwrap();
         let gain = || {
             source_facts::registered(&key)
@@ -3245,7 +3245,7 @@ pub(crate) mod tests {
             facts.airlight = None;
         });
         let key = photo.to_string_lossy().into_owned();
-        let away = dir.path().join("away.NEF");
+        let away = dir.path().join("away.ORF");
         fs::rename(&photo, &away).unwrap();
         let airlight = || source_facts::registered(&key).and_then(|facts| facts.airlight);
         prepare_offline(&photo);
@@ -3277,7 +3277,7 @@ pub(crate) mod tests {
             facts.block_noise_level = None;
         });
         let key = photo.to_string_lossy().into_owned();
-        let away = dir.path().join("away.NEF");
+        let away = dir.path().join("away.ORF");
         fs::rename(&photo, &away).unwrap();
         let level = || source_facts::registered(&key).and_then(|facts| facts.block_noise_level);
         prepare_offline(&photo);
@@ -3315,7 +3315,7 @@ pub(crate) mod tests {
         read(&photo, &settings).unwrap();
         assert!(source_facts::registered(&key).is_none());
         // Offline: opening registers what the preview keeps.
-        let away = dir.path().join("away.NEF");
+        let away = dir.path().join("away.ORF");
         fs::rename(&photo, &away).unwrap();
         prepare_offline(&photo);
         assert_eq!(source_facts::registered(&key).as_deref(), Some(&facts));
@@ -3356,7 +3356,7 @@ pub(crate) mod tests {
             }
             assert!(read(&photo, &settings).is_some());
             assert!(has_full(&photo, &settings));
-            let away = dir.path().join("elsewhere.NEF");
+            let away = dir.path().join("elsewhere.ORF");
             fs::rename(&photo, &away).unwrap();
             assert!(read(&photo, &settings).is_some());
             assert!(has_full(&photo, &settings));
@@ -3380,7 +3380,7 @@ pub(crate) mod tests {
         assert!(read(&photo, &settings).is_none());
         assert!(!has_full(&photo, &settings));
         // Offline they are all there is.
-        let away = dir.path().join("elsewhere.NEF");
+        let away = dir.path().join("elsewhere.ORF");
         fs::rename(&photo, &away).unwrap();
         assert!(read(&photo, &settings).is_some());
         assert!(has_full(&photo, &settings));
@@ -3405,7 +3405,7 @@ pub(crate) mod tests {
         write_full(&photo, &gradient(80, 60), &settings, NEW_EDIT, None).unwrap();
         assert!(source_available(&photo));
         // The volume went away (here: the file was moved out).
-        fs::rename(&photo, dir.path().join("elsewhere.NEF")).unwrap();
+        fs::rename(&photo, dir.path().join("elsewhere.ORF")).unwrap();
         assert!(!source_available(&photo));
         assert_eq!(read(&photo, &settings).unwrap().full_width, 80);
         assert!(has_full(&photo, &settings));
@@ -3419,7 +3419,7 @@ pub(crate) mod tests {
         // default moved on, or before a recipe reset) still open offline:
         // no decode can replace them. (Only those: the master's own would be
         // kept beside them, PXR1.)
-        fs::rename(dir.path().join("elsewhere.NEF"), &photo).unwrap();
+        fs::rename(dir.path().join("elsewhere.ORF"), &photo).unwrap();
         discard_source(&photo, &[ProxyKind::Standard, ProxyKind::Full]);
         let before_upgrade = DecodeVariant {
             multiscale: true,
@@ -3440,7 +3440,7 @@ pub(crate) mod tests {
         .unwrap();
         write_full(&photo, &gradient(80, 60), &settings, before_upgrade, None).unwrap();
         assert!(read(&photo, &settings).is_none(), "online: decoded anew");
-        fs::rename(&photo, dir.path().join("elsewhere.NEF")).unwrap();
+        fs::rename(&photo, dir.path().join("elsewhere.ORF")).unwrap();
         assert_eq!(read(&photo, &settings).unwrap().full_width, 80);
         assert!(has_full(&photo, &settings));
         assert!(read(&photo, &other).is_none());
@@ -3449,7 +3449,7 @@ pub(crate) mod tests {
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            fs::rename(dir.path().join("elsewhere.NEF"), &photo).unwrap();
+            fs::rename(dir.path().join("elsewhere.ORF"), &photo).unwrap();
             fs::set_permissions(&photo, fs::Permissions::from_mode(0o000)).unwrap();
             if !source_available(&photo) {
                 assert_eq!(read(&photo, &settings).unwrap().full_width, 80);
@@ -3457,7 +3457,7 @@ pub(crate) mod tests {
                 assert!(read(&photo, &other).is_none());
             }
             fs::set_permissions(&photo, fs::Permissions::from_mode(0o644)).unwrap();
-            fs::rename(&photo, dir.path().join("elsewhere.NEF")).unwrap();
+            fs::rename(&photo, dir.path().join("elsewhere.ORF")).unwrap();
         }
         // Nothing can be written for it.
         assert!(write(&photo, &gradient(80, 60), 40, &settings, NEW_EDIT, None).is_err());
@@ -3586,7 +3586,7 @@ pub(crate) mod tests {
         }
         assert_eq!(stands_for_by_recipe(&photo, &at(15)), Some(false));
         assert!(!may_stand_for_variant(&photo, v15));
-        fs::rename(&photo, dir.path().join("elsewhere.NEF")).unwrap();
+        fs::rename(&photo, dir.path().join("elsewhere.ORF")).unwrap();
         source_facts::forget(&path);
         // Offline: what `image_loader::open_offline` reads, and what it may
         // show it for.
@@ -3612,9 +3612,9 @@ pub(crate) mod tests {
         assert_eq!(stands_for_by_recipe(&photo, &at(14)), Some(false));
         // Only the 1:1 preview renewed (for the master) before going offline:
         // the copy at 15 still has its Standard one, not the 1:1.
-        fs::rename(dir.path().join("elsewhere.NEF"), &photo).unwrap();
+        fs::rename(dir.path().join("elsewhere.ORF"), &photo).unwrap();
         write_full(&photo, &image, &settings, master, None).unwrap();
-        fs::rename(&photo, dir.path().join("elsewhere.NEF")).unwrap();
+        fs::rename(&photo, dir.path().join("elsewhere.ORF")).unwrap();
         source_facts::forget(&path);
         assert_eq!(stands_for(&photo, &at(15), ProxyKind::Standard), Some(true));
         assert_eq!(stands_for(&photo, &at(15), ProxyKind::Full), Some(false));
@@ -3666,7 +3666,7 @@ pub(crate) mod tests {
             assert_eq!(variant_of_key(&read.key.decoder), master);
             assert!(read_kind(&photo, kind, &settings, Some(&copy)).is_none());
         }
-        fs::rename(&photo, dir.path().join("elsewhere.NEF")).unwrap();
+        fs::rename(&photo, dir.path().join("elsewhere.ORF")).unwrap();
         source_facts::forget(&path);
         for kind in kinds {
             let read = read_kind(&photo, kind, &settings, Some(&copy)).expect("the copy's preview");
@@ -3775,14 +3775,14 @@ pub(crate) mod tests {
         // A relinked photograph keeps them: the copy opens offline there.
         build(v17);
         build(master);
-        let moved = photo.with_file_name("B.NEF");
+        let moved = photo.with_file_name("B.ORF");
         assert_eq!(carry_over(&photo, &moved), 4);
         assert_eq!(counts(), (2, 2));
         assert!(!moved.exists());
         let read = read_kind(&moved, ProxyKind::Full, &settings, Some(&copy)).unwrap();
         assert_eq!(variant_of_key(&read.key.decoder), v17);
         // Export as Catalog with previews carries the kept Standard one.
-        let exported = photo.with_file_name("C.NEF");
+        let exported = photo.with_file_name("C.ORF");
         assert!(copy_standard(&moved, &exported, None, None, &mut KeptIndex::default()).unwrap());
         assert!(
             kept_path_of(&exported, ProxyKind::Standard, v17)
@@ -3815,7 +3815,7 @@ pub(crate) mod tests {
         for kind in [ProxyKind::Standard, ProxyKind::Full] {
             fs::remove_file(proxy_path_of(&photo, kind).unwrap()).unwrap();
         }
-        let exported = photo.with_file_name("C.NEF");
+        let exported = photo.with_file_name("C.ORF");
         assert!(copy_standard(&photo, &exported, None, None, &mut KeptIndex::default()).unwrap());
         assert!(
             kept_path_of(&exported, ProxyKind::Standard, v17)
@@ -3856,8 +3856,8 @@ pub(crate) mod tests {
             write_full(&photo, &image, &settings, variant, None).unwrap();
         }
         let snapshot = serde_json::json!({ "version": 1, "rating": 0, "adjustments": {"exposure": 1.0, "renderVersion": 17} });
-        fs::write(photo.with_file_name("A.NEF.rrdata"), snapshot.to_string()).unwrap();
-        fs::rename(&photo, dir.path().join("elsewhere.NEF")).unwrap();
+        fs::write(photo.with_file_name("A.ORF.rrdata"), snapshot.to_string()).unwrap();
+        fs::rename(&photo, dir.path().join("elsewhere.ORF")).unwrap();
         source_facts::forget(&path);
         for kind in [ProxyKind::Standard, ProxyKind::Full] {
             for recipe in [Some(&copy), None] {
@@ -3895,11 +3895,11 @@ pub(crate) mod tests {
         write(&photo, &image, 40, &settings, v17, None).unwrap();
         write(&photo, &image, 40, &settings, master, None).unwrap();
         write_full(&photo, &image, &settings, master, None).unwrap();
-        let sidecar = photo.with_file_name("A.NEF.rrdata");
+        let sidecar = photo.with_file_name("A.ORF.rrdata");
         let snapshot = serde_json::json!({ "version": 1, "rating": 0,
             "adjustments": {"exposure": 1.0, "renderVersion": 17} });
         fs::write(&sidecar, snapshot.to_string()).unwrap();
-        fs::rename(&photo, dir.path().join("elsewhere.NEF")).unwrap();
+        fs::rename(&photo, dir.path().join("elsewhere.ORF")).unwrap();
         source_facts::forget(&path);
         for recipe in [Some(&copy), None] {
             assert!(read_kind(&photo, ProxyKind::Full, &settings, recipe).is_none());
@@ -3942,8 +3942,8 @@ pub(crate) mod tests {
         write(&photo, &image, 40, &settings, master, None).unwrap();
         let snapshot = serde_json::json!({ "version": 1, "rating": 0,
             "adjustments": {"exposure": 1.0, "renderVersion": 17} });
-        fs::write(photo.with_file_name("A.NEF.rrdata"), snapshot.to_string()).unwrap();
-        fs::rename(&photo, dir.path().join("elsewhere.NEF")).unwrap();
+        fs::write(photo.with_file_name("A.ORF.rrdata"), snapshot.to_string()).unwrap();
+        fs::rename(&photo, dir.path().join("elsewhere.ORF")).unwrap();
         source_facts::forget(&path);
         assert!(read_kind(&photo, ProxyKind::Full, &settings, None).is_none());
         let read = read_kind(&photo, ProxyKind::Standard, &settings, None).unwrap();
@@ -3964,7 +3964,7 @@ pub(crate) mod tests {
             rawtonic_catalog::Mode::Session,
         )
         .unwrap();
-        let photo = lib.directory.join("Capture").join("A.NEF");
+        let photo = lib.directory.join("Capture").join("A.ORF");
         fs::create_dir_all(photo.parent().unwrap()).unwrap();
         fs::write(&photo, b"raw bytes").unwrap();
         let id = lib.add_asset(&photo).unwrap().id;
@@ -3978,10 +3978,10 @@ pub(crate) mod tests {
         );
         let settings = AppSettings::default();
         write(&photo, &gradient(80, 60), 40, &settings, v17, None).unwrap();
-        let sidecar = photo.with_file_name("A.NEF.rrdata");
+        let sidecar = photo.with_file_name("A.ORF.rrdata");
         fs::write(&sidecar, state.to_string()).unwrap();
         crate::file_management::simulate_cloud_placeholder(&sidecar);
-        fs::rename(&photo, dir.path().join("elsewhere.NEF")).unwrap();
+        fs::rename(&photo, dir.path().join("elsewhere.ORF")).unwrap();
         source_facts::forget(&path);
         let recipe = serde_json::json!({});
         let read = read_kind(&photo, ProxyKind::Standard, &settings, Some(&recipe)).unwrap();
@@ -4159,7 +4159,7 @@ pub(crate) mod tests {
         let settings = AppSettings::default();
         write(&photo, &gradient(80, 60), 40, &settings, NEW_EDIT, None).unwrap();
         write_full(&photo, &gradient(80, 60), &settings, NEW_EDIT, None).unwrap();
-        let moved = photo.with_file_name("Renamed.NEF");
+        let moved = photo.with_file_name("Renamed.ORF");
         fs::rename(&photo, &moved).unwrap();
         assert!(read(&moved, &settings).is_none());
         assert_eq!(carry_over(&photo, &moved), 2);
@@ -4167,7 +4167,7 @@ pub(crate) mod tests {
         assert!(has_full(&moved, &settings));
         assert!(read(&photo, &settings).is_none());
         // Never over previews already there.
-        let other = photo.with_file_name("Other.NEF");
+        let other = photo.with_file_name("Other.ORF");
         fs::write(&other, b"other raw").unwrap();
         write(&other, &gradient(8, 6), 4, &settings, NEW_EDIT, None).unwrap();
         assert_eq!(
@@ -4240,7 +4240,7 @@ pub(crate) mod tests {
             image_bytes(&standard),
             image_bytes(&proxy_path_of(&photo, ProxyKind::Full).unwrap()),
         );
-        let moved = photo.with_file_name("Renamed.NEF");
+        let moved = photo.with_file_name("Renamed.ORF");
         fs::rename(&photo, &moved).unwrap();
         assert_eq!(carry_over(&photo, &moved), 2);
         for (kind, before) in [
@@ -4253,7 +4253,7 @@ pub(crate) mod tests {
                 header.source,
                 Some(
                     Path::new("Capture")
-                        .join("Renamed.NEF")
+                        .join("Renamed.ORF")
                         .to_string_lossy()
                         .into_owned()
                 )
@@ -4281,7 +4281,7 @@ pub(crate) mod tests {
         let photo = session_with_photo(dir.path(), b"raw bytes");
         let settings = AppSettings::default();
         write(&photo, &gradient(80, 60), 40, &settings, NEW_EDIT, None).unwrap();
-        let moved = photo.with_file_name("Renamed.NEF");
+        let moved = photo.with_file_name("Renamed.ORF");
         fs::rename(&photo, &moved).unwrap();
         fs::rename(proxy_path(&photo).unwrap(), proxy_path(&moved).unwrap()).unwrap();
         let header = read_header(&proxy_path(&moved).unwrap()).unwrap();
@@ -4289,13 +4289,13 @@ pub(crate) mod tests {
             header.source,
             Some(
                 Path::new("Capture")
-                    .join("A.NEF")
+                    .join("A.ORF")
                     .to_string_lossy()
                     .into_owned()
             )
         );
         // A photograph really offline keeps its preview.
-        let offline = moved.with_file_name("Offline.NEF");
+        let offline = moved.with_file_name("Offline.ORF");
         fs::write(&offline, b"offline raw").unwrap();
         write(&offline, &gradient(80, 60), 40, &settings, NEW_EDIT, None).unwrap();
         fs::remove_file(&offline).unwrap();
@@ -4383,7 +4383,7 @@ pub(crate) mod tests {
             .unwrap()
             .to_path_buf();
         let settings = AppSettings::default();
-        let photos: Vec<PathBuf> = ["A.NEF", "B.NEF", "C.NEF", "D.NEF"]
+        let photos: Vec<PathBuf> = ["A.ORF", "B.ORF", "C.ORF", "D.ORF"]
             .iter()
             .map(|name| {
                 let photo = session.join(name);
@@ -4402,7 +4402,7 @@ pub(crate) mod tests {
                 .set_modified(SystemTime::now() - Duration::from_secs(3600 * (10 - i as u64)))
                 .unwrap();
         }
-        fs::rename(&photos[0], dir.path().join("away.NEF")).unwrap();
+        fs::rename(&photos[0], dir.path().join("away.ORF")).unwrap();
         let each = usage(&previews).standard_bytes / 4;
         // Within the limit: nothing goes.
         assert_eq!(enforce_standard_limit(&previews, each * 4), 0);
@@ -4431,11 +4431,11 @@ pub(crate) mod tests {
     fn photographs_outside_sessions_use_the_given_folder() {
         let dir = tempfile::tempdir().unwrap();
         let outside = dir.path().join("cache").join("previews");
-        let photo = dir.path().join("Pictures").join("B.NEF");
+        let photo = dir.path().join("Pictures").join("B.ORF");
         let (folder, name) = location_with(&photo, Some(&outside)).unwrap();
         assert_eq!(folder, outside);
         let (_, other) =
-            location_with(&dir.path().join("Other").join("B.NEF"), Some(&outside)).unwrap();
+            location_with(&dir.path().join("Other").join("B.ORF"), Some(&outside)).unwrap();
         assert_ne!(name, other);
         assert!(location_with(&photo, None).is_none());
     }

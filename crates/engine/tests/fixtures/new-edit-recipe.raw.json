@@ -385,6 +385,6 @@
   "lumaNoiseVersion": 3,
   "aiDenoiseVersion": 6,
   "renderVersion": 26,
-  "sourceFrameVersion": 3,
+  "sourceFrameVersion": 4,
   "grainVersion": 4
 }

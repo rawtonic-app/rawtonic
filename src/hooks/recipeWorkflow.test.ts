@@ -26,7 +26,7 @@ import { debouncedSave, updateAdjustments } from './useEditorActions';
 import { useEditorStore } from '../store/useEditorStore';
 import { useLibraryStore } from '../store/useLibraryStore';
 import { Invokes } from '../components/ui/AppProperties';
-import { type Adjustments } from '../utils/adjustments';
+import { SOURCE_FRAME_VERSION, type Adjustments } from '../utils/adjustments';
 import { editorRecipe, neverEdited, newSaved, savedSourceFrame } from '../utils/neverEdited';
 
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }));
@@ -180,7 +180,9 @@ describe('recorded behaviour worth a second look', () => {
     'a Reset recipe, a lens-only recipe and null all save as a new edit at the current versions',
     () => {
       for (const name of ['null', 'empty', 'frame-only', 'lens-profile-only']) {
-        expect(saved(`raw.${name}`)).toMatchObject({ renderVersion: 26, sourceFrameVersion: 3, toneVersion: 24 });
+        // A Reset recipe keeps its own frame (version 3); the others take the newest.
+        const sourceFrameVersion = name === 'frame-only' ? 3 : SOURCE_FRAME_VERSION;
+        expect(saved(`raw.${name}`)).toMatchObject({ renderVersion: 26, sourceFrameVersion, toneVersion: 24 });
       }
     }
   );

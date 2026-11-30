@@ -1,7 +1,7 @@
 {
  "raster.empty": {
   "neverEdited": true,
-  "requestedFrame": 3,
+  "requestedFrame": 4,
   "savedJson": {
    "aiDenoise": 0,
    "aiPatches": [],
@@ -363,7 +363,7 @@
    "sharpnessFalloff": 0,
    "sharpnessThreshold": 15,
    "showClipping": false,
-   "sourceFrameVersion": 3,
+   "sourceFrameVersion": 4,
    "spots": [],
    "structure": 0,
    "structureVersion": 3,
@@ -1967,7 +1967,7 @@
  },
  "raster.lens-profile-only": {
   "neverEdited": true,
-  "requestedFrame": 3,
+  "requestedFrame": 4,
   "savedJson": {
    "aiDenoise": 0,
    "aiPatches": [],
@@ -2330,7 +2330,7 @@
    "sharpnessFalloff": 0,
    "sharpnessThreshold": 15,
    "showClipping": false,
-   "sourceFrameVersion": 3,
+   "sourceFrameVersion": 4,
    "spots": [],
    "structure": 0,
    "structureVersion": 3,
@@ -3022,7 +3022,7 @@
  },
  "raster.null": {
   "neverEdited": true,
-  "requestedFrame": 3,
+  "requestedFrame": 4,
   "savedJson": {
    "aiDenoise": 0,
    "aiPatches": [],
@@ -3384,7 +3384,7 @@
    "sharpnessFalloff": 0,
    "sharpnessThreshold": 15,
    "showClipping": false,
-   "sourceFrameVersion": 3,
+   "sourceFrameVersion": 4,
    "spots": [],
    "structure": 0,
    "structureVersion": 3,
@@ -3808,7 +3808,7 @@
  },
  "raw.empty": {
   "neverEdited": true,
-  "requestedFrame": 3,
+  "requestedFrame": 4,
   "savedJson": {
    "aiDenoise": 0,
    "aiDenoiseVersion": 6,
@@ -4173,7 +4173,7 @@
    "sharpnessFalloff": 0,
    "sharpnessThreshold": 15,
    "showClipping": false,
-   "sourceFrameVersion": 3,
+   "sourceFrameVersion": 4,
    "spots": [],
    "structure": 0,
    "structureVersion": 3,
@@ -5786,7 +5786,7 @@
  },
  "raw.lens-profile-only": {
   "neverEdited": true,
-  "requestedFrame": 3,
+  "requestedFrame": 4,
   "savedJson": {
    "aiDenoise": 0,
    "aiDenoiseVersion": 6,
@@ -6152,7 +6152,7 @@
    "sharpnessFalloff": 0,
    "sharpnessThreshold": 15,
    "showClipping": false,
-   "sourceFrameVersion": 3,
+   "sourceFrameVersion": 4,
    "spots": [],
    "structure": 0,
    "structureVersion": 3,
@@ -6846,7 +6846,7 @@
  },
  "raw.null": {
   "neverEdited": true,
-  "requestedFrame": 3,
+  "requestedFrame": 4,
   "savedJson": {
    "aiDenoise": 0,
    "aiDenoiseVersion": 6,
@@ -7213,7 +7213,7 @@
    "sharpnessFalloff": 0,
    "sharpnessThreshold": 15,
    "showClipping": false,
-   "sourceFrameVersion": 3,
+   "sourceFrameVersion": 4,
    "spots": [],
    "structure": 0,
    "structureVersion": 3,

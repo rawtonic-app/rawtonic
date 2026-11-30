@@ -83,12 +83,7 @@ pub fn frames(path: &str) -> Option<Vec<u32>> {
         // decodes), and `RawSource::new` would read the whole file.
         if let Some(found) = rawler::rawsource::RawSource::new_lazy(std::path::Path::new(path))
             .ok()
-            .filter(|source| rawtonic_rawdecode::source_frame::frame(source, 0).is_some())
-            .map(|source| {
-                (0..=VERSION)
-                    .map(|v| rawtonic_rawdecode::source_frame::effective(&source, v))
-                    .collect::<Vec<u32>>()
-            })
+            .and_then(|source| rawtonic_rawdecode::source_frame::effective_versions(&source))
         {
             cache
                 .lock()
@@ -171,7 +166,7 @@ mod tests {
         assert_eq!(requested(&json!({KEY: 0})), 0);
         assert!(crate::image_processing::is_new_recipe(&json!({KEY: 0})));
         // Files no frame version can change develop version 0's frame.
-        assert_eq!(effective("/p/A.NEF", 1), 0);
+        assert_eq!(effective("/p/A.ORF", 1), 0);
         assert_eq!(effective("/p/A.jpg", 1), 0);
         // A preview's facts tell an offline file's frames.
         assert_eq!(effective_in(&[0, 0], 1, "CR3"), 0);
@@ -190,6 +185,14 @@ mod tests {
         assert_eq!(effective_in(&[0, 0, 0, 3], 3, "raf"), 3);
         assert_eq!(effective_in(&[0, 0, 0, 0], 3, "RAF"), 0);
         assert_eq!(effective_in(&[0, 1, 1], 3, "CR3"), 1);
+        // Version 4 (non-square photosites) can change NEFs, DNGs and
+        // KDCs only: their lists from before it do not tell the frame at 4.
+        assert_eq!(effective_in(&[0, 0, 0, 0], 4, "NEF"), 4);
+        assert_eq!(effective_in(&[0, 0, 0, 0], 4, "dng"), 4);
+        assert_eq!(effective_in(&[0, 0, 0, 0, 0], 4, "NEF"), 0);
+        assert_eq!(effective_in(&[0, 0, 0, 0, 4], 4, "NEF"), 4);
+        assert_eq!(effective_in(&[0, 1, 1, 1], 4, "CR3"), 1);
+        assert_eq!(effective_in(&[0, 0, 0, 3], 4, "RAF"), 3);
     }
 
     /// A Reset keeps the frame of an edited photograph (decision
