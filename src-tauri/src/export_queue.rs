@@ -996,13 +996,17 @@ pub fn cancel(app: &AppHandle, job: &str) -> Result<(), String> {
             Arc::clone(&running.run),
         );
         if alone {
-            crate::export_processing::cancel_running_export(app).map(|()| None)
+            // Before its export task starts (the photos are still read) there
+            // is no task to stop: the job ends as the others do.
+            crate::export_processing::cancel_running_export(app)
+                .err()
+                .map(|_| switches)
         } else {
-            Ok(Some(switches))
+            Some(switches)
         }
     });
-    if let Some(result) = cancelled {
-        if let Some((paused, cancelled, run)) = result? {
+    if let Some(stopped) = cancelled {
+        if let Some((paused, cancelled, run)) = stopped {
             settle(app, job, &paused, &cancelled, &run);
         }
         return Ok(());
@@ -1161,16 +1165,29 @@ fn runnable_or_fail(exports: &ExportState, job: &Job) -> Option<ExportRequest> {
 /// still exports (`pending`, indices of the `total` photos of the request;
 /// `photo_models` the models one photo needs). `stored`, the set read when
 /// the request was queued, is that of all `total` photos and serves only a
-/// run that still exports all of them (G74/MEMUNL2).
+/// run that still exports all of them (G74/MEMUNL2). Reading the photos
+/// can take long (a slow drive): it ends empty when `stopped`.
 fn start_denoise_models(
     stored: Option<&BTreeSet<usize>>,
     pending: &HashSet<usize>,
     total: usize,
+    stopped: impl Fn() -> bool,
     photo_models: impl Fn(usize) -> BTreeSet<usize>,
 ) -> BTreeSet<usize> {
     match stored {
         Some(stored) if pending.len() >= total => stored.clone(),
-        _ => pending.iter().flat_map(|&i| photo_models(i)).collect(),
+        _ => {
+            let mut models = BTreeSet::new();
+            for &index in pending {
+                // `stopped` (every job paused or cancelled while the photos
+                // are read): no model is needed any more.
+                if stopped() {
+                    return BTreeSet::new();
+                }
+                models.extend(photo_models(index));
+            }
+            models
+        }
     }
 }
 
@@ -1253,6 +1270,17 @@ async fn run_jobs(app: &AppHandle, jobs: &[Job]) {
     let Some(request) = first else {
         return;
     };
+    // Registered before the photos are read below (a slow drive): Pause and
+    // Cancel act on the job from now on, and the read stops for them.
+    *lock_recover(&exports.running_jobs) = trackings
+        .iter()
+        .map(|(_, t)| RunningJob {
+            id: t.job.clone(),
+            paused: Arc::clone(&t.paused),
+            cancelled: Arc::clone(&t.cancelled),
+            run: Arc::clone(&t.run),
+        })
+        .collect();
     let job_ids: Vec<String> = trackings.iter().map(|(_, t)| t.job.clone()).collect();
     let photo_app = app.clone();
     let mut photos = queued_photos(&request, job_ids, move |job, index| {
@@ -1272,6 +1300,7 @@ async fn run_jobs(app: &AppHandle, jobs: &[Job]) {
         let paths = request.paths.clone();
         let read = Arc::clone(&photos.read);
         let stored = photos.denoise_models.clone();
+        let switches: Vec<Tracking> = trackings.iter().map(|(_, t)| t.clone()).collect();
         let known = request
             .pinned
             .as_ref()
@@ -1281,6 +1310,8 @@ async fn run_jobs(app: &AppHandle, jobs: &[Job]) {
                 known.then_some(&stored),
                 &pending,
                 paths.len(),
+                // Every job paused or cancelled meanwhile: nothing to load.
+                || switches.iter().all(|t| !t.goes_on()),
                 |index| match (read(index), paths.get(index)) {
                     (Ok(photo), Some(path)) => denoise_models([(photo.adjustments, path)]),
                     _ => BTreeSet::new(),
@@ -1290,15 +1321,6 @@ async fn run_jobs(app: &AppHandle, jobs: &[Job]) {
         .await
         .unwrap_or_default();
     }
-    *lock_recover(&exports.running_jobs) = trackings
-        .iter()
-        .map(|(_, t)| RunningJob {
-            id: t.job.clone(),
-            paused: Arc::clone(&t.paused),
-            cancelled: Arc::clone(&t.cancelled),
-            run: Arc::clone(&t.run),
-        })
-        .collect();
     let _ = app.emit(
         "export-job-started",
         serde_json::json!({
@@ -1310,26 +1332,32 @@ async fn run_jobs(app: &AppHandle, jobs: &[Job]) {
         }),
     );
     notify(app);
-    let (tx, rx) = tokio::sync::oneshot::channel();
-    let started = export_images_impl(
-        request.paths.clone(),
-        targets,
-        photos,
-        app.clone(),
-        Some(tx),
-        None,
-    )
-    .await;
-    if let Err(e) = started {
-        let _ = app.emit("export-error", e.clone());
-        for (label, tracking) in &trackings {
-            log::error!("Export '{label}' could not start: {e}");
-            for index in tracking.pending.iter() {
-                with_queue(&exports, |q| q.item_failed(&tracking.job, *index, &e));
-            }
-        }
+    // Every job paused or cancelled while the photos were read: nothing
+    // starts (no device, no model), the jobs end below as they were stopped.
+    if trackings.iter().all(|(_, t)| !t.goes_on()) {
+        log::info!("Export: every job was stopped before its first photo");
     } else {
-        let _ = rx.await;
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        let started = export_images_impl(
+            request.paths.clone(),
+            targets,
+            photos,
+            app.clone(),
+            Some(tx),
+            None,
+        )
+        .await;
+        if let Err(e) = started {
+            let _ = app.emit("export-error", e.clone());
+            for (label, tracking) in &trackings {
+                log::error!("Export '{label}' could not start: {e}");
+                for index in tracking.pending.iter() {
+                    with_queue(&exports, |q| q.item_failed(&tracking.job, *index, &e));
+                }
+            }
+        } else {
+            let _ = rx.await;
+        }
     }
     lock_recover(&exports.running_jobs).clear();
     // Proof sheets whose photos are all rendered are written now, before
@@ -2551,26 +2579,54 @@ mod tests {
         let pending = |photos: &[usize]| photos.iter().copied().collect::<HashSet<usize>>();
         // Only photo 0 is left: model 1 alone, though the batch needed 2 too.
         assert_eq!(
-            start_denoise_models(Some(&queued), &pending(&[0]), 3, needs),
+            start_denoise_models(Some(&queued), &pending(&[0]), 3, || false, needs),
             [1].into()
         );
         // Photos without AI Denoise: no model at all.
         assert_eq!(
-            start_denoise_models(Some(&queued), &HashSet::new(), 3, needs),
+            start_denoise_models(Some(&queued), &HashSet::new(), 3, || false, needs),
             BTreeSet::new()
         );
         // All photos left: the stored set, no photo read.
         assert_eq!(
-            start_denoise_models(Some(&queued), &pending(&[0, 1, 2]), 3, |_| panic!(
-                "no photo is read"
-            )),
+            start_denoise_models(
+                Some(&queued),
+                &pending(&[0, 1, 2]),
+                3,
+                || true,
+                |_| panic!("no photo is read")
+            ),
             queued
         );
         // A request without a stored set (older one): derived the same way.
         assert_eq!(
-            start_denoise_models(None, &pending(&[1]), 3, needs),
+            start_denoise_models(None, &pending(&[1]), 3, || false, needs),
             [2].into()
         );
+    }
+
+    /// G74/MEMUNL2 review r1: the photos' reading at a run's start (a slow
+    /// drive) stops when every job was paused or cancelled meanwhile.
+    #[test]
+    fn reading_the_photos_at_a_runs_start_stops_when_every_job_was_stopped() {
+        let read = std::cell::Cell::new(0);
+        let stop = std::cell::Cell::new(false);
+        let pending: HashSet<usize> = (0..50).collect();
+        let models = start_denoise_models(
+            None,
+            &pending,
+            100,
+            || stop.get(),
+            |i| {
+                read.set(read.get() + 1);
+                if read.get() == 3 {
+                    stop.set(true); // Cancel arrives during the third photo.
+                }
+                [i % 2].into()
+            },
+        );
+        assert_eq!(read.get(), 3, "no further photo is read");
+        assert!(models.is_empty(), "nothing is loaded for a stopped run");
     }
 
     #[test]
