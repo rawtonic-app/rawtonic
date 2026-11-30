@@ -1040,12 +1040,16 @@ fn admit_export_photo_with(
             Some(without) => without.request,
             None => request,
         };
+        // As the photo's own request: where masking and exports take turns
+        // it is not held back by a click waiting for this export (review r2).
         let first_run_request = pending.filter(|_| shared.is_none()).map(|_| {
-            Request::new(
+            let mut first = Request::new(
                 Class::Export,
                 "AI Denoise's first run in an export",
                 first_run_bytes,
-            )
+            );
+            first.asked_waits = own.asked_waits;
+            first
         });
         let carry = |state: &mut RunState, reservation: Reservation| {
             let reservation = Arc::new(reservation);
@@ -2665,6 +2669,33 @@ mod tests {
         .expect("granted beside the waiting click");
         assert!(start.elapsed() < TEST_WAITS.other);
         assert_eq!(running(&run), 2);
+        // A photo whose AI Denoise network has not run reserves its first
+        // run apart: beside the waiting click too (G74/MEMNR3 review r2).
+        room.store(12_000, Ordering::SeqCst);
+        fn not_run() -> bool {
+            false
+        }
+        let start = Instant::now();
+        let cold = admit_export_photo_with(
+            broker,
+            &read,
+            Duration::from_millis(5),
+            TEST_WAITS,
+            &run,
+            Request::new(Class::Export, "export of a photo", 8_000 * MB).asked_waits_for_it(),
+            Some(WithoutFirstRun {
+                request: turn,
+                network: 1,
+                ran: &not_run,
+            }),
+            || false,
+        )
+        .expect("granted beside the waiting click");
+        assert!(start.elapsed() < TEST_WAITS.other);
+        assert!(cold.first_run_counted());
+        assert_eq!(running(&run), 3);
+        drop(cold);
+        room.store(4_000, Ordering::SeqCst);
         let other_run = Arc::new(ExportRun::default());
         // An export without the turn: its photo waits for the click, then
         // (alone in its run) starts after `waits.other`.
