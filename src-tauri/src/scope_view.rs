@@ -16,7 +16,7 @@
 //!   frame, read on the CPU (no GPU readback; develop pixels never cross
 //!   the IPC, only the means).
 
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 
 use image::DynamicImage;
 use tauri::Manager;
@@ -24,13 +24,37 @@ use tauri::Manager;
 use crate::app_state::{AnalyticsJob, AppState};
 use crate::state::lock::lock_recover;
 use crate::state::preview::PreviewState;
+use rawtonic_engine::mask_generation::MaskBitmap;
 use rawtonic_engine::output_color_space::OutputColorSpace;
-use rawtonic_engine::scopes::{self, ClippedSides, ScopeSample, ScopeView};
+use rawtonic_engine::scopes::{
+    self, ClippedSides, LayerMasks, ScopeSample, ScopeView, ScopeWeights,
+};
 
 /// At most this many points per request (the sample points' limit).
 const MAX_POINTS: usize = 20;
 /// The largest block: 15 x 15 pixels.
 const MAX_RADIUS: u32 = 7;
+
+/// The scopes' own options, which the webview sets (`set_scope_view`): the
+/// vectorscope's zoom and the layer whose mask the scopes count.
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ScopeOptions {
+    /// 2: the vectorscope at twice its scale; anything else: 1.
+    pub vectorscope_zoom: u8,
+    /// The layer (its id) the histogram and the scopes are limited to,
+    /// each pixel counted as much as its mask covers it; None: the whole
+    /// photo.
+    pub mask_layer: Option<String>,
+}
+
+impl ScopeOptions {
+    pub(crate) fn view(&self) -> ScopeView {
+        ScopeView {
+            vectorscope_zoom: self.vectorscope_zoom,
+        }
+    }
+}
 
 /// The frame the analytics worker counted last and how it counted it.
 pub(crate) struct ScopedFrame {
@@ -39,8 +63,10 @@ pub(crate) struct ScopedFrame {
     space: OutputColorSpace,
     clipped: ClippedSides,
     generation: u64,
+    compute_waveform: bool,
     active_waveform_channel: Option<String>,
     interactive: bool,
+    layer_masks: LayerMasks,
 }
 
 impl ScopedFrame {
@@ -51,30 +77,63 @@ impl ScopedFrame {
             space: job.space,
             clipped: job.clipped,
             generation: job.generation,
+            compute_waveform: job.compute_waveform,
             active_waveform_channel: job.active_waveform_channel.clone(),
             interactive: job.interactive,
+            layer_masks: Arc::clone(&job.layer_masks),
         }
     }
 
-    /// The job that counts the frame again, with the scopes (the panel that
-    /// changed a view option shows them).
+    /// The job that counts the frame again.
     fn again(&self) -> AnalyticsJob {
         AnalyticsJob {
             path: self.path.clone(),
             image: Arc::clone(&self.image),
-            compute_waveform: true,
+            compute_waveform: self.compute_waveform,
             active_waveform_channel: self.active_waveform_channel.clone(),
             interactive: self.interactive,
             clipped: self.clipped,
             space: self.space,
             generation: self.generation,
+            layer_masks: Arc::clone(&self.layer_masks),
         }
     }
 }
 
-/// The view options the scopes are counted with now.
-pub(crate) fn current_view(preview: &PreviewState) -> ScopeView {
-    *lock_recover(&preview.scope_view)
+/// The options the scopes are counted with now.
+pub(crate) fn current_options(preview: &PreviewState) -> ScopeOptions {
+    lock_recover(&preview.scope_view).clone()
+}
+
+/// The weights of the layer the scopes count, from a frame's layer masks
+/// (`scopes::ScopeWeights`), kept while the frames bring the same mask (a
+/// drag's frames reuse the mask cache's bitmap; a changed mask is another).
+#[derive(Default)]
+pub(crate) struct LayerWeights {
+    kept: Option<(Weak<MaskBitmap>, Arc<ScopeWeights>)>,
+}
+
+impl LayerWeights {
+    /// The weights of `layer`'s mask among `masks`, when it has one of
+    /// `image`'s size; None: the scopes count the whole photo.
+    pub(crate) fn of(
+        &mut self,
+        masks: &LayerMasks,
+        layer: Option<&str>,
+        image: &DynamicImage,
+    ) -> Option<Arc<ScopeWeights>> {
+        let layer = layer?;
+        let (_, mask) = masks.iter().find(|(id, _)| id == layer)?;
+        let weights = match &self.kept {
+            Some((kept, weights)) if kept.ptr_eq(&Arc::downgrade(mask)) => Arc::clone(weights),
+            _ => {
+                let weights = Arc::new(ScopeWeights::of_mask(mask));
+                self.kept = Some((Arc::downgrade(mask), Arc::clone(&weights)));
+                weights
+            }
+        };
+        weights.fit(image).then_some(weights)
+    }
 }
 
 /// Keeps `job`'s frame as the one the scopes show (the analytics worker,
@@ -83,10 +142,10 @@ pub(crate) fn keep(preview: &PreviewState, job: &AnalyticsJob) {
     *lock_recover(&preview.scoped_frame) = Some(ScopedFrame::of(job));
 }
 
-/// Sets the scopes' view options; a change counts the last frame again (on
-/// the analytics worker; this only hands it the job).
+/// Sets the scopes' options; a change counts the last frame again (on the
+/// analytics worker; this only hands it the job).
 #[tauri::command]
-pub async fn set_scope_view(view: ScopeView, app_handle: tauri::AppHandle) {
+pub async fn set_scope_view(view: ScopeOptions, app_handle: tauri::AppHandle) {
     let state = app_handle.state::<AppState>();
     let preview = &state.preview;
     let changed = {

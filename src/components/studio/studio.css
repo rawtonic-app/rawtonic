@@ -8729,3 +8729,29 @@ html.window-outlined body::after {
   color: #ffcc33;
   text-shadow: 0 0 2px #000;
 }
+/* The layer the histogram and the scopes count (ScopeLayerChip). */
+.studio-scope-layer {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin: 0 0 4px;
+  min-width: 0;
+}
+.studio-scope-layer > .studio-clipping-toggle {
+  min-height: 24px;
+}
+.studio-scope-layer-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  max-width: 70%;
+}
+.studio-scope-layer-name span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.studio-scope-layer[data-waiting] .studio-scope-layer-name {
+  opacity: 0.6;
+}

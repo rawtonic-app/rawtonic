@@ -5507,6 +5507,13 @@
       "rgb": "RGB",
       "title": "Messpunkte"
     },
+    "scopeLayer": {
+      "name": "Ebene: {{name}}",
+      "pinTitle": "Histogramm und Messinstrumente zählen die Pixel dieser Ebene, jedes so stark, wie seine Maske es abdeckt. Klicken, um sie auch bei anderen Werkzeugen beizubehalten.",
+      "unpinTitle": "Bleibt bei anderen Werkzeugen. Klicken, damit die Messinstrumente wieder der gewählten Ebene folgen.",
+      "whole": "Ganzes Foto",
+      "wholeTitle": "Histogramm und Messinstrumente zählen das ganze Foto, gleich welche Ebene gewählt ist"
+    },
     "scopes": {
       "aria": "Messinstrumente des Fotos",
       "empty": "Messinstrumente nach dem Öffnen eines Fotos verfügbar",

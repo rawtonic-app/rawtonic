@@ -17,7 +17,7 @@ use crate::image_processing::{
 };
 use crate::lut::Lut;
 use crate::mask_generation::MaskBitmap;
-use crate::scopes::ClippedSides;
+use crate::scopes::{ClippedSides, LayerMasks};
 use rawtonic_engine::color_noise::{self, ChromaPyramid};
 use rawtonic_engine::output_color_space::OutputColorSpace;
 use rawtonic_engine::recipe_versions::{
@@ -2310,6 +2310,8 @@ pub struct AnalyticsJob {
     /// The request's place in the order the frames asked for analytics
     /// (`AnalyticsConfig::generation`).
     pub generation: u64,
+    /// The frame's layer masks (`AnalyticsConfig::layer_masks`).
+    pub layer_masks: LayerMasks,
 }
 
 pub struct AnalyticsConfig {
@@ -2327,6 +2329,9 @@ pub struct AnalyticsConfig {
     /// Clipping found by other renders of the same frame, added to this
     /// render's (the zoomed drag's block extremes, [`render_scope_clip_marks`]).
     pub also_clipped: ClippedSides,
+    /// The frame's layer masks by layer id, at the frame's size: the scopes
+    /// can count one layer's pixels only (src-tauri `scope_view.rs`).
+    pub layer_masks: LayerMasks,
 }
 
 /// Where a render's analytics go.
@@ -5220,6 +5225,7 @@ fn send_analytics(
                 clipped,
                 space,
                 generation: analytics.generation,
+                layer_masks: analytics.layer_masks,
             },
             |job| job.generation,
         );
@@ -15545,6 +15551,7 @@ pub fn render_scope_clip_marks(
             sender: AnalyticsSink::ClipMarks(tx),
             generation: 0,
             also_clipped: ClippedSides::default(),
+            layer_masks: LayerMasks::default(),
         },
         display_space,
     )?;

@@ -106,10 +106,12 @@ struct WaveformUpdate {
 /// are kept here and named by id. `generation` is the counted frame's
 /// (`AnalyticsJob::generation`): the samples of the frame say theirs, so the
 /// webview can tell a sample of a frame it does not show yet
-/// (scope_view.rs).
+/// (scope_view.rs). `layer` is the layer whose mask the histogram and the
+/// scopes counted (None: the whole photo).
 pub(crate) fn update(
     photo: &str,
     generation: u64,
+    layer: Option<&str>,
     histogram: Option<HistogramData>,
     waveform: Option<WaveformData>,
 ) -> serde_json::Value {
@@ -153,6 +155,7 @@ pub(crate) fn update(
     serde_json::json!({
         "path": photo,
         "generation": generation,
+        "layer": layer,
         "histogram": histogram,
         "waveform": waveform
     })
@@ -273,7 +276,7 @@ mod tests {
                 rawtonic_engine::scopes::calculate_waveform_from_image(&frame(), space, active)
                     .unwrap();
             let want = modes.map(|mode| png(&waveform, mode));
-            let payload = update("p.arw", 7, None, Some(waveform));
+            let payload = update("p.arw", 7, Some("layer-1"), None, Some(waveform));
             let scope = &payload["waveform"];
             for (mode, want) in modes.iter().zip(&want) {
                 if active.is_some_and(|active| active != *mode) {
@@ -285,6 +288,7 @@ mod tests {
             }
             assert_eq!(scope["width"], 256);
             assert_eq!(payload["generation"], 7);
+            assert_eq!(payload["layer"], "layer-1");
             assert!(
                 scope["vectorscopeTargets"]
                     .as_array()

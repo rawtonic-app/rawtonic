@@ -293,6 +293,14 @@ fn render(
     )?;
     let mut adjustments = job.adjustments;
     let mut analytics = job.analytics;
+    // The copy's layer masks, which a scope limited to a layer counts with.
+    analytics.layer_masks = job
+        .masks
+        .iter()
+        .zip(&proxy_masks)
+        .filter_map(|(def, mask)| mask.as_ref().map(|mask| (def.id.clone(), Arc::clone(mask))))
+        .collect::<Vec<_>>()
+        .into();
     if let Some(extremes) = &proxy.extremes {
         let (width, height) = extremes.brightest.dimensions();
         // The layers' masks as the release frame draws them (at the preview

@@ -5507,6 +5507,13 @@
       "rgb": "RGB",
       "title": "Sample points"
     },
+    "scopeLayer": {
+      "name": "Layer: {{name}}",
+      "pinTitle": "The histogram and the scopes count this layer's pixels, each as much as its mask covers it. Click to keep it under other tools.",
+      "unpinTitle": "Kept under other tools. Click to let the scopes follow the selected layer again.",
+      "whole": "Whole photo",
+      "wholeTitle": "The histogram and the scopes count the whole photo, whatever layer is selected"
+    },
     "scopes": {
       "aria": "Photo scopes",
       "empty": "Scopes available after opening a photo",

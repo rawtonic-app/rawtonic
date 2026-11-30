@@ -559,6 +559,24 @@ export const STATES: UiState[] = [
   }),
   // A hidden layer and a hidden component: their eyes show the exception (UIACC1).
   state('Develop', 'develop-layers-hidden', () => openLayers(true), { fixtures: LAYER_FIXTURES }),
+  state(
+    'Develop',
+    'develop-scopes-layer-pinned',
+    async () => {
+      await openLayers();
+      // The scopes limited to Dodge, pinned as a person does (its name above
+      // the histogram), and counted so by the native side.
+      await click('.studio-scope-layer-name');
+      stores.editor.setState({
+        isWaveformVisible: true,
+        activeWaveformChannel: 'vectorscope',
+        waveform: VECTORSCOPE_FIXTURE,
+        scopesLayer: 'm2'
+      });
+      await wait(300);
+    },
+    { fixtures: LAYER_FIXTURES }
+  ),
   state('Develop', 'develop-layers-hidden-light', () => openLayers(true), {
     fixtures: LAYER_FIXTURES,
     settings: { interfaceShade: 'medium-grey' }

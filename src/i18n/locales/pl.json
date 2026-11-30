@@ -5940,6 +5940,13 @@
       "rgb": "RGB",
       "title": "Punkty pomiarowe"
     },
+    "scopeLayer": {
+      "name": "Warstwa: {{name}}",
+      "pinTitle": "Histogram i przyrządy liczą piksele tej warstwy, każdy tak mocno, jak pokrywa go maska. Kliknij, aby zachować ją przy innych narzędziach.",
+      "unpinTitle": "Zachowana przy innych narzędziach. Kliknij, aby przyrządy znów podążały za wybraną warstwą.",
+      "whole": "Całe zdjęcie",
+      "wholeTitle": "Histogram i przyrządy liczą całe zdjęcie, niezależnie od wybranej warstwy"
+    },
     "scopes": {
       "aria": "Wykresy zdjęcia",
       "empty": "Wykresy dostępne po otwarciu zdjęcia",

@@ -72,6 +72,8 @@ interface AnalyticsUpdatePayload {
   waveform: EditorState['waveform'];
   /** The counted frame's analytics generation (scope_images.rs). */
   generation?: number;
+  /** The layer whose mask the histogram and scopes counted; null: the whole photo. */
+  layer?: string | null;
 }
 
 interface ThumbnailGeneratedPayload {
@@ -526,10 +528,11 @@ export function useTauriListeners({
       ),
       listen<AnalyticsUpdatePayload>('analytics-update', (event) => {
         if (isEffectActive && event.payload.path === useEditorStore.getState().selectedImage?.path) {
-          const update: Pick<Partial<EditorState>, 'histogram' | 'waveform' | 'scopesGeneration'> = {};
+          const update: Pick<Partial<EditorState>, 'histogram' | 'waveform' | 'scopesGeneration' | 'scopesLayer'> = {};
           if (event.payload.histogram != null) update.histogram = event.payload.histogram;
           if (event.payload.waveform != null) update.waveform = event.payload.waveform;
           if (typeof event.payload.generation === 'number') update.scopesGeneration = event.payload.generation;
+          if (event.payload.layer !== undefined) update.scopesLayer = event.payload.layer;
           useEditorStore.getState().setEditor(update);
         }
       }),

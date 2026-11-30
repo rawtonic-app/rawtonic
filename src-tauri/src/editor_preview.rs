@@ -2703,7 +2703,9 @@ fn process_preview_job(
         display.next_frame_uncropped = crop_edit;
         display.next_frame_split_key = split_frame_key(&loaded_image.path, &adjustments_clone);
     }
-    let mask_bitmaps: Vec<Arc<MaskBitmap>> = mask_definitions
+    // Each layer's mask with its layer's id: the scopes can count one
+    // layer's pixels (scope_view.rs).
+    let layer_bitmaps: Vec<(String, Arc<MaskBitmap>)> = mask_definitions
         .iter()
         .filter_map(|def| {
             get_cached_or_generate_mask(
@@ -2716,9 +2718,14 @@ fn process_preview_job(
                 &mask_geometry,
                 warped_image.as_ref(),
             )
+            .map(|mask| mask.map(|mask| (def.id.clone(), mask)))
             .transpose()
         })
         .collect::<Result<_, _>>()?;
+    let mask_bitmaps: Vec<Arc<MaskBitmap>> = layer_bitmaps
+        .iter()
+        .map(|(_, mask)| Arc::clone(mask))
+        .collect();
     #[cfg(feature = "performance-profiling")]
     drop(mask_stage);
     #[cfg(feature = "performance-profiling")]
@@ -2822,6 +2829,7 @@ fn process_preview_job(
                     sender: tx.into(),
                     generation,
                     also_clipped: Default::default(),
+                    layer_masks: layer_bitmaps.into(),
                 }
             })
     } else {
@@ -3262,6 +3270,7 @@ pub(crate) fn start_analytics_worker(app_handle: tauri::AppHandle) {
     let state = app_handle.state::<AppState>();
     let worker_app = app_handle.clone();
     let mut order = crate::scope_analytics::AnalyticsOrder::default();
+    let mut layer_weights = crate::scope_view::LayerWeights::default();
     // A drag's scopes (about ten a second) on a few threads below the
     // editor's priority: on every core they took what the drag's next frames
     // need (shared caches, memory bandwidth, the webview's thread): with
@@ -3281,41 +3290,58 @@ pub(crate) fn start_analytics_worker(app_handle: tauri::AppHandle) {
         #[cfg(feature = "performance-profiling")]
         let _stage = crate::performance::PerformanceStage::new("analytics_compute");
         let preview = &worker_app.state::<AppState>().preview;
-        let compute = |view| {
-            let histogram = scopes::calculate_histogram_from_image(
+        // The scopes of the layer the webview limits them to count its
+        // pixels as much as its mask covers them (and its clipping marks);
+        // without its mask at the frame's size, the whole photo.
+        let compute = |options: &crate::scope_view::ScopeOptions,
+                       layer_weights: &mut crate::scope_view::LayerWeights| {
+            let weights =
+                layer_weights.of(&job.layer_masks, options.mask_layer.as_deref(), &job.image);
+            let weights = weights.as_deref();
+            let clipped = weights
+                .and_then(|w| scopes::clipped_within(&job.image, w))
+                .unwrap_or(job.clipped);
+            let histogram = scopes::calculate_histogram_within(
                 &job.image,
                 scopes::ScopeSpace::of(job.space),
-                job.clipped,
+                clipped,
+                weights,
             )
             .ok();
             let waveform = if job.compute_waveform {
-                scopes::calculate_waveform_in_view(
+                scopes::calculate_waveform_within(
                     &job.image,
                     job.space,
                     job.active_waveform_channel.as_deref(),
                     drag_scope_row_step(job.interactive),
-                    view,
+                    options.view(),
+                    weights,
                 )
                 .ok()
             } else {
                 None
             };
-            (histogram, waveform)
+            let layer = weights.and(options.mask_layer.clone());
+            (histogram, waveform, layer)
         };
-        // Counted again when the view (the vectorscope's zoom) changed
-        // meanwhile: its own recount of the frame kept before this one is
-        // dropped as older, so this frame must carry the new view.
-        let mut view = crate::scope_view::current_view(preview);
-        let (histogram_data, waveform_data) = loop {
+        // Counted again when the options changed meanwhile: their own
+        // recount of the frame kept before this one is dropped as older, so
+        // this frame must carry the new ones.
+        let mut options = crate::scope_view::current_options(preview);
+        let (histogram_data, waveform_data, layer) = loop {
             let counted = match &drag_pool {
-                Some(pool) if job.interactive => pool.install(|| compute(view)),
-                _ => compute(view),
+                Some(pool) if job.interactive => {
+                    pool.install(|| compute(&options, &mut layer_weights))
+                }
+                _ => compute(&options, &mut layer_weights),
             };
-            let now = crate::scope_view::current_view(preview);
-            if now == view || !job.compute_waveform {
+            let now = crate::scope_view::current_options(preview);
+            let changed = now.mask_layer != options.mask_layer
+                || (job.compute_waveform && now.view() != options.view());
+            if !changed {
                 break counted;
             }
-            view = now;
+            options = now;
         };
         // The frame stays for the samples and for counting again at another
         // view (scope_view.rs); kept only now, as its scopes go out, so a
@@ -3328,6 +3354,7 @@ pub(crate) fn start_analytics_worker(app_handle: tauri::AppHandle) {
                 crate::scope_images::update(
                     &job.path,
                     job.generation,
+                    layer.as_deref(),
                     histogram_data,
                     waveform_data,
                 ),

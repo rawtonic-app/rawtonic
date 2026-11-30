@@ -5724,6 +5724,13 @@
       "rgb": "RGB",
       "title": "Puntos de muestra"
     },
+    "scopeLayer": {
+      "name": "Capa: {{name}}",
+      "pinTitle": "El histograma y los instrumentos cuentan los píxeles de esta capa, cada uno tanto como lo cubre su máscara. Haz clic para mantenerla con otras herramientas.",
+      "unpinTitle": "Se mantiene con otras herramientas. Haz clic para que los instrumentos vuelvan a seguir la capa seleccionada.",
+      "whole": "Foto entera",
+      "wholeTitle": "El histograma y los instrumentos cuentan toda la foto, sea cual sea la capa seleccionada"
+    },
     "scopes": {
       "aria": "Monitores de la foto",
       "empty": "Monitores disponibles tras abrir una foto",

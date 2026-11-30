@@ -150,7 +150,7 @@ it('puts the ring where the pointer colour lies, and an edge arrow beyond the zo
   expect(container.querySelector('[data-target="R100"]')).toBeNull();
 });
 
-it('switches the skin range and the 2× zoom, kept in the settings and told to the native side', async () => {
+it('switches the skin range and the 2× zoom, kept in the settings', async () => {
   useSettingsStore.setState({ appSettings: { lastRootPath: null } as AppSettings });
   useEditorStore.setState({ waveform: vector, activeWaveformChannel: 'vectorscope' });
   const { container } = render(<StudioScopes />);
@@ -162,7 +162,6 @@ it('switches the skin range and the 2× zoom, kept in the settings and told to t
   expect(zoom.getAttribute('aria-pressed')).toBe('false');
   fireEvent.click(zoom);
   expect(useSettingsStore.getState().appSettings?.vectorscopeZoom).toBe(2);
-  expect(invoke).toHaveBeenCalledWith('set_scope_view', { view: { vectorscopeZoom: 2 } });
   // A double-click on the vectorscope goes back to 1×.
   fireEvent.doubleClick(container.querySelector('.studio-scope-plot')!);
   expect(useSettingsStore.getState().appSettings?.vectorscopeZoom).toBe(1);

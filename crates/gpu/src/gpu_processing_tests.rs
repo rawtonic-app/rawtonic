@@ -27944,6 +27944,7 @@ fn analytics_config(sender: LatestJobSender<AnalyticsJob>, generation: u64) -> A
         sender: sender.into(),
         generation,
         also_clipped: Default::default(),
+        layer_masks: Default::default(),
     }
 }
 
