@@ -1007,16 +1007,10 @@ export function comboKeyChar(code: string, withCtrl = false): string | null {
   return layoutChars().get(code) ?? symMap[code] ?? null;
 }
 
-// A dead key (¨ ´ ` ^ ~ on a Swiss/German/French keycap) types nothing by itself and
-// renders as a speck (".." in a menu). Only display names it by its US place instead;
-// native key equivalents (nativeShortcut) keep the real character.
-const DEAD_KEY_CHARS = /^[¨´`^~ˇ¸˙˚˝˛¯˘]$/;
-
-/** Whether another key of the active layout types `char` (then naming a dead key by it would be ambiguous). */
-function typedElsewhere(char: string, code: string): boolean {
-  return [...layoutChars()].some(([other, typed]) => other !== code && typed === char);
-}
-
+/** A key's label is what its keycap shows on the active layout, dead keys included: the Swiss
+ * German key at the US "]" place reads "¨", the German one "+", the US one "]" (ROT1). Shortcuts
+ * are bound by place, so a US name for a dead key would point to a key the user cannot find on
+ * the keyboard, and would pair "Ü" with "]" for Rotate Left/Right. */
 function codeToDisplayLabel(code: string, withCtrl = false): string | null {
   if (/^Key[A-Z]$/.test(code) || /^Digit[0-9]$/.test(code)) {
     return code[code.length - 1].toUpperCase();
@@ -1025,9 +1019,6 @@ function codeToDisplayLabel(code: string, withCtrl = false): string | null {
     return `Numpad ${code.slice(-1)}`;
   }
   const char = comboKeyChar(code, withCtrl);
-  if (char !== null && DEAD_KEY_CHARS.test(char) && symMap[code] && !typedElsewhere(symMap[code], code)) {
-    return symMap[code];
-  }
   if (char !== null) return char.toLocaleUpperCase();
   return symMap[code] ?? null;
 }
