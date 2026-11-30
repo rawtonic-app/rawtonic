@@ -4529,6 +4529,11 @@ fn develop_split_before(
     let (base, scale, unscaled_crop_offset) = match cached {
         Some(cached) => cached,
         None => {
+            // Its own base counts in the memory budget while it is built
+            // from the decode (visible work: it never waits).
+            let (width, height) = loaded_image.image.dimensions();
+            let _memory =
+                crate::memory_broker::hold_split_before(u64::from(width) * u64::from(height));
             let preview = preview_base(
                 state,
                 develop,

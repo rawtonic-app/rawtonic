@@ -1406,6 +1406,15 @@ pub(crate) async fn export_images_impl(
             // at 6.8 GB on a Radeon 680M, the Glow compile alone at 5.8 GB
             // (G76/WCC9).
             rawtonic_gpu::gpu_processing::wait_for_running_compiles("export processor");
+            // Made now unless an earlier run kept it: its textures count in
+            // the memory budget meanwhile.
+            let slot = &app_handle
+                .state::<crate::state::gpu::GpuState>()
+                .export_processor;
+            let _memory = slot
+                .try_lock()
+                .is_ok_and(|processor| processor.is_none())
+                .then(crate::memory_broker::hold_export_processor);
             crate::gpu_processing::prewarm_gpu_processor(
                 &app_handle
                     .state::<crate::state::gpu::GpuState>()
@@ -1466,6 +1475,7 @@ pub(crate) async fn export_images_impl(
         drop(open_export_records(&app_handle));
 
         let used_paths = Arc::new(Mutex::new(std::collections::HashSet::new()));
+        let memory_run = Arc::new(crate::memory_broker::ExportRun::default());
         let lanes = ExportLanes::new(num_threads, available_cores);
         let semaphore = Arc::new(tokio::sync::Semaphore::new(num_threads));
         let mut join_handles = Vec::new();
@@ -1488,17 +1498,9 @@ pub(crate) async fn export_images_impl(
                 continue;
             }
             let permit = semaphore.clone().acquire_owned().await.unwrap();
-            // Memory pressure: a photo starts only while the reserve is
-            // free, or when no other photo is in flight.
-            while semaphore.available_permits() + 1 < num_threads
-                && !cancellation_token.load(Ordering::SeqCst)
-                && {
-                    sys.refresh_memory();
-                    sys.available_memory() < rawtonic_export::workers::EXPORT_MEMORY_RESERVE
-                }
-            {
-                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-            }
+            // Its memory is admitted on its worker (`memory_broker::
+            // admit_export_photo`): it starts with room for its estimate,
+            // or as the only photo in flight.
             if cancellation_token.load(Ordering::SeqCst) {
                 drop(permit);
                 break;
@@ -1523,6 +1525,7 @@ pub(crate) async fn export_images_impl(
             let photos = photos.clone();
             let used_paths_clone = Arc::clone(&used_paths);
             let lane = lanes.take();
+            let memory_run = Arc::clone(&memory_run);
 
             let handle = tokio::task::spawn_blocking(move || {
                 let results = lane.install(|| {
@@ -1530,6 +1533,25 @@ pub(crate) async fn export_images_impl(
                     // its export still reads or stores (the EXIF its decode
                     // caches) goes there, never to the library open now.
                     let pinned = (photos.read)(global_index);
+                    // Not started before the budget has room for it (or it
+                    // is the only photo in flight); counted until its files
+                    // are written.
+                    let memory = export_photo_memory(
+                        &image_path_str,
+                        pinned.as_ref().ok(),
+                        &targets,
+                        &wanted,
+                    );
+                    let Some(_memory) = crate::memory_broker::admit_export_photo(
+                        &memory_run,
+                        memory,
+                        || cancellation_token_clone.load(Ordering::SeqCst),
+                    ) else {
+                        return wanted
+                            .iter()
+                            .map(|&target| (target, Err("Export cancelled".to_string())))
+                            .collect();
+                    };
                     let owner = pinned.as_ref().ok().and_then(|p| p.owner.clone());
                     crate::session_bridge::with_culling_owner(owner.as_deref(), || {
                         // A retry exports the same snapshot of the photo
@@ -1746,6 +1768,36 @@ pub(crate) async fn export_images_impl(
     });
 
     Ok(())
+}
+
+/// What the memory budget counts for the photo at `image_path` (a virtual
+/// copy's path names its source) exported with the recipes `wanted`
+/// (`memory_broker::export_request`): its source's pixels from the header,
+/// whether its decode runs AI Denoise (its pinned recipe; unknown when it
+/// could not be read, then the export fails anyway) and whether a recipe
+/// enlarges it.
+fn export_photo_memory(
+    image_path: &str,
+    pinned: Option<&PinnedPhoto>,
+    targets: &[ExportTarget],
+    wanted: &[usize],
+) -> crate::memory_broker::ExportPhoto {
+    let (source, _) = parse_virtual_path(image_path);
+    crate::memory_broker::ExportPhoto {
+        pixels: crate::memory_broker::photo_pixels(&source),
+        recipes: wanted.len().max(1),
+        ai_denoise: match pinned
+            .filter(|_| is_raw_file(&source))
+            .and_then(|p| rawtonic_engine::image_loader::ai_denoise_settings(&p.adjustments))
+        {
+            None => crate::memory_broker::ExportDenoise::None,
+            Some(ai) if ai.fast => crate::memory_broker::ExportDenoise::Fast,
+            Some(_) => crate::memory_broker::ExportDenoise::Full,
+        },
+        super_resolution: wanted
+            .iter()
+            .any(|&target| targets[target].export_settings.super_resolution),
+    }
 }
 
 /// The context a photo of an export runs on: the app's current one, which
