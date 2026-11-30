@@ -115,10 +115,27 @@ describe('keybinds', () => {
     );
     try {
       expect(formatCombo(['BracketRight'], 'windows')).toBe(']');
-      expect(formatCombo(['BracketLeft'], 'windows')).toBe('Ü');
+      expect(formatCombo(['BracketLeft'], 'windows')).toBe('[');
       expect(comboKeyChar('BracketRight')).toBe('¨'); // native menu key equivalents keep the real character
     } finally {
       setLayoutChars(new Map());
+    }
+  });
+
+  it('names Rotate Left and Right "[" and "]" on German and Swiss layouts, not "Ü" and "+"', () => {
+    for (const right of ['+', '¨']) {
+      setLayoutChars(
+        new Map([
+          ['BracketLeft', 'ü'],
+          ['BracketRight', right]
+        ])
+      );
+      try {
+        expect(formatCombo(['BracketLeft'], 'windows', 'de')).toBe('[');
+        expect(formatCombo(['BracketRight'], 'windows', 'de')).toBe(']');
+      } finally {
+        setLayoutChars(new Map());
+      }
     }
   });
 

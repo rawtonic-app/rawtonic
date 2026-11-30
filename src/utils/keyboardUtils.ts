@@ -1017,6 +1017,18 @@ function typedElsewhere(char: string, code: string): boolean {
   return [...layoutChars()].some(([other, typed]) => other !== code && typed === char);
 }
 
+/** The two bracket keys (Rotate Left / Right) are one pair: when either types a letter or a dead key on
+ * this layout (German: ü and ´/¨; Swiss: ü and ¨), both are named by their US place, so the pair reads
+ * "[" and "]" instead of "Ü" and "..". */
+function isBracketPairOffLayout(code: string): boolean {
+  if (code !== 'BracketLeft' && code !== 'BracketRight') return false;
+  if (typedElsewhere(symMap[code], code)) return false;
+  return ['BracketLeft', 'BracketRight'].some((key) => {
+    const typed = layoutChars().get(key);
+    return typed !== undefined && (/\p{L}/u.test(typed) || DEAD_KEY_CHARS.test(typed));
+  });
+}
+
 function codeToDisplayLabel(code: string, withCtrl = false): string | null {
   if (/^Key[A-Z]$/.test(code) || /^Digit[0-9]$/.test(code)) {
     return code[code.length - 1].toUpperCase();
@@ -1025,6 +1037,7 @@ function codeToDisplayLabel(code: string, withCtrl = false): string | null {
     return `Numpad ${code.slice(-1)}`;
   }
   const char = comboKeyChar(code, withCtrl);
+  if (char !== null && isBracketPairOffLayout(code)) return symMap[code];
   if (char !== null && DEAD_KEY_CHARS.test(char) && symMap[code] && !typedElsewhere(symMap[code], code)) {
     return symMap[code];
   }
