@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { buildMenuSpec, type MenuNode } from './appMenu';
 import {
   KEYBIND_DEFINITIONS,
   buildComboMap,
@@ -168,6 +169,58 @@ describe('keybinds', () => {
     expect(formatCombo(['ctrl', 'Space'], 'linux', 'de-DE')).toBe('Strg+Leertaste');
     expect(formatCombo(['Space'], 'linux', 'fr')).toBe('Espace');
     expect(shortcutHint('toggle_export', null, 'windows', 'de')).toBe('Strg+Umschalt+E');
+  });
+});
+
+describe.each([
+  {
+    layout: 'German QWERTZ',
+    chars: { BracketLeft: 'ü', BracketRight: '+', Equal: '´', KeyY: 'z', KeyZ: 'y' },
+    left: { key: 'ü', label: 'Ü' },
+    right: { key: '+', label: '+' }
+  },
+  {
+    layout: 'Brazilian ABNT2',
+    // The dead acute key is beside a plain "[" key, so "[" would be ambiguous.
+    chars: { BracketLeft: '´', BracketRight: '[', Backslash: ']' },
+    left: { key: '´', label: '´' },
+    right: { key: '[', label: '[' }
+  }
+])('$layout menu shortcuts', ({ chars, left, right }) => {
+  beforeEach(() => setLayoutChars(new Map(Object.entries(chars))));
+  afterEach(() => setLayoutChars(new Map()));
+
+  const items = (nodes: MenuNode[]): Extract<MenuNode, { kind: 'item' }>[] =>
+    nodes.flatMap((node) => (node.kind === 'item' ? [node] : node.kind === 'submenu' ? items(node.items) : []));
+
+  const menuItems = (platform: 'macos' | 'windows') =>
+    items(
+      buildMenuSpec((key) => (typeof key === 'string' ? key : key[0]), null, () => true, 'Rawtonic', {}, platform).spec
+        .menus
+    );
+
+  it.each([
+    ['rotate_left', { key: left.key }, left.label, left.label],
+    ['rotate_right', { key: right.key }, right.label, right.label],
+    ['stack_move_up', { key: left.key, shift: true }, `⇧${left.label}`, `Shift+${left.label}`],
+    ['stack_move_down', { key: right.key, shift: true }, `⇧${right.label}`, `Shift+${right.label}`],
+    ['stack_move_top', { key: 's', shift: true }, '⇧S', 'Shift+S'],
+    ['stack_unstack', { key: 'g', command: true, shift: true }, '⇧⌘G', 'Ctrl+Shift+G']
+  ] as const)('keeps the native equivalent and display labels for %s', (command, shortcut, macLabel, windowsLabel) => {
+    const id = `cmd:${command}`;
+    const macItem = menuItems('macos').find((item) => item.id === id);
+    expect(macItem?.shortcut).toEqual(shortcut);
+    expect(macItem?.shortcutLabel).toBe(macLabel);
+    expect(menuItems('windows').find((item) => item.id === id)?.shortcutLabel).toBe(windowsLabel);
+  });
+
+  it.each(['macos', 'windows'] as const)('shows distinct Rotate labels on %s', (platform) => {
+    const menu = menuItems(platform);
+    const leftLabel = menu.find((item) => item.id === 'cmd:rotate_left')?.shortcutLabel;
+    const rightLabel = menu.find((item) => item.id === 'cmd:rotate_right')?.shortcutLabel;
+    expect(leftLabel).toBeTruthy();
+    expect(rightLabel).toBeTruthy();
+    expect(leftLabel).not.toBe(rightLabel);
   });
 });
 
