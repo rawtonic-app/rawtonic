@@ -1,6 +1,7 @@
-import { useMemo, useState } from 'react';
+import { useState } from 'react';
 import type { Adjustments } from '../utils/adjustments';
-import { placementSignature } from '../utils/beforeAfter';
+import { showClippingValue } from '../utils/clippingWarnings';
+import { useEditorStore } from '../store/useEditorStore';
 import { useBrowserViewPreview } from './useBrowserViewPreview';
 import { withViewStates } from './useImageProcessing';
 
@@ -21,46 +22,59 @@ import { withViewStates } from './useImageProcessing';
  */
 export function useRegionBackdrop({
   path,
-  adjustments,
-  regionFraming,
+  region,
   baseFraming,
   resolution,
   generation
 }: {
   path: string;
-  /** The recipe the shown frames follow (a preview shown instead of the
-   * edit included). */
-  adjustments: Adjustments;
-  /** The shown region's placement; undefined: no region shown. */
-  regionFraming: string | undefined;
+  /** The shown region frame: its placement and the recipe its request sent
+   * (a preview shown instead of the edit included); null: none shown. */
+  region: { framing?: string; recipe?: Adjustments } | null;
   /** The shown whole frame's placement; undefined: unknown. */
   baseFraming: string | undefined;
   /** The fit's size in device px. */
   resolution: number;
   generation: string;
 }) {
-  const current = useMemo(() => placementSignature(adjustments), [adjustments]);
+  // The view's clipping marks, drawn on the backdrop as on the region.
+  const marks = useEditorStore((s) => showClippingValue(s.clipHighlights, s.clipShadows));
   // The recipe and size of the region's placement, taken once per
-  // placement: later tone edits do not develop the backdrop again (it lags
-  // in tone, as the last whole frame does at 100 %), nor does the fit's new
-  // size after the next turn, before that turn's region arrives.
+  // placement (and clipping marks): later tone edits do not develop the
+  // backdrop again (it lags in tone, as the last whole frame does at
+  // 100 %), nor does the fit's new size after the next turn, before that
+  // turn's region arrives.
   const [latched, setLatched] = useState<{
     path: string;
     framing: string;
+    marks: number;
     recipe: string;
     resolution: number;
   } | null>(null);
   const own = latched?.path === path ? latched : null;
-  const region = regionFraming !== undefined;
+  const regionFraming = region?.framing;
+  const shownRegion = regionFraming !== undefined;
   // Done once a whole frame of its placement is the base, the base fits the
   // region shown (turned back), or another photograph is shown.
-  if (latched && (!own || baseFraming === own.framing || (region && baseFraming === regionFraming))) setLatched(null);
-  else if (region && baseFraming !== regionFraming && regionFraming === current && own?.framing !== regionFraming) {
-    setLatched({ path, framing: regionFraming, recipe: JSON.stringify(withViewStates(adjustments)), resolution });
+  if (latched && (!own || baseFraming === own.framing || (shownRegion && baseFraming === regionFraming))) {
+    setLatched(null);
+  } else if (
+    shownRegion &&
+    region?.recipe &&
+    baseFraming !== regionFraming &&
+    (own?.framing !== regionFraming || own.marks !== marks)
+  ) {
+    setLatched({
+      path,
+      framing: regionFraming,
+      marks,
+      recipe: JSON.stringify(withViewStates(region.recipe)),
+      resolution
+    });
   }
-  // Beneath a region: of its placement only. Without one: the newer
-  // placement's frame until the base has it.
-  const wanted = own && baseFraming !== own.framing && (!region || own.framing === regionFraming) ? own : null;
+  // Beneath a region: of its placement only. Without one (zoomed out): the
+  // newer placement's frame until the base has it, never the old one.
+  const wanted = own && baseFraming !== own.framing && (!shownRegion || own.framing === regionFraming) ? own : null;
   const backdrop = useBrowserViewPreview(
     wanted ? path : null,
     wanted?.recipe ?? null,
@@ -72,6 +86,6 @@ export function useRegionBackdrop({
     { generation, marks: true }
   );
   const shown = wanted ? backdrop.frame : null;
-  const baseBeneath = region ? baseFraming === regionFraming : !shown;
+  const baseBeneath = shownRegion ? baseFraming === regionFraming : !wanted;
   return { baseBeneath, backdrop: shown };
 }

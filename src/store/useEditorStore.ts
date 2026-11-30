@@ -48,6 +48,9 @@ export interface FinalPreview {
 export interface FinalRegion extends InteractivePatch {
   path: string;
   framing?: string;
+  /** The recipe its request sent (`useRegionBackdrop` develops a whole
+   * frame of it when the last one places the photograph otherwise). */
+  recipe?: Adjustments;
 }
 
 interface EditorState {

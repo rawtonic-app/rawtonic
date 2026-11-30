@@ -415,7 +415,7 @@ export function useImageProcessing(
               revokeLater(state.finalRegion?.url, 250);
               revokeLater(state.interactivePatch?.url, 500);
               return {
-                finalRegion: { ...region, path: currentPath, framing },
+                finalRegion: { ...region, path: currentPath, framing, recipe: currentAdjustments },
                 previewFrames: state.previewFrames + 1,
                 interactivePatch: null
               };
