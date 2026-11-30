@@ -290,6 +290,14 @@ type RatioSample = (f32, f32);
 ///   (WB2000, D-LUX 4 and LX100 0.00–0.01, XF1 0.01–0.02; a noisy ramp
 ///   over 1,024 photosites 0.45–1.1 sample by sample, 0.08–0.13 in blocks;
 ///   notes: benchmark-results/hlr3-2026-11-30/).
+///
+///   Limit: where the other colours vary only by noise, no local measure
+///   tells a knee from a surface, so a pattern at the scales used can fool
+///   it. Two cases are known and left open, both synthetic, with no real
+///   file behind them: a noisy knee graded over about 6,000 photosites
+///   (wider than the sensor of any camera with such a knee; WB2000 is
+///   3,648) keeps the threshold, and near-white stripes of two tints,
+///   12 photosites wide, beside a clipped reflection lower it.
 #[allow(clippy::too_many_arguments)]
 fn falls_behind<T: Copy + Into<f32> + Send + Sync>(
     samples: &[T],
