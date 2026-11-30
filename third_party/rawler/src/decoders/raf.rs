@@ -804,6 +804,7 @@ mod rawtonic_tests {
     // A copy of the X-A10 (same 16 MP sensor), as in dnglab c731331.
     assert_eq!(a20.whitelevel, a10.whitelevel);
     assert_eq!(a20.whitelevel, Some(vec![4096]));
+    assert!(a20.find_hint("jpeg32"));
     assert_eq!(a20.cfa, a10.cfa);
     assert_eq!(a20.color_matrix, a10.color_matrix);
   }
