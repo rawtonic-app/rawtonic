@@ -796,3 +796,25 @@ writes DNG only for merges), and the RAF orientation turn for S2Pro/GX680
   above the real clip at 4095. Of the 24 CC0 raw.pixls.us SRW files only
   the WB2000's raw data change (EX1: its 0xFFFF samples mapped to 16383
   before and after). Decoder fix without a recipe key (PV4 rule).
+
+- `data/cameras/fuji/x-a20.toml` (DECX1; dnglab c731331, LGPL-2.1, "Add
+  Fujifilm X-A20"): Fujifilm X-A20, a copy of the X-A10 entry as dnglab
+  does (white level 4096, RGGB, `jpeg32`, A and D65 colour matrices; the
+  values are the X-A10's, not measured on an X-A20).
+  Upstream also writes `unsupported = "missing-samples"`; our camera loader
+  has no such field, so it is left out. **Definition only, unverified**: no
+  X-A20 file exists on raw.pixls.us (checked 2026-11-30) or in our
+  fixtures. The shared definition was checked on a raw.pixls.us X-A10 RAF
+  (decodes 4896 × 3264, exports a sensible picture). Test
+  `fujifilm_x_a20_is_known` in `src/decoders/raf.rs`.
+- Uncompressed strips (DECX1; compared with dnglab ad83f89 "read
+  uncompressed strips with the size of their data"): not taken. Our
+  `short_single_strip` (patch above, `src/decoders/mod.rs`) reads the same
+  bytes as upstream's for the case that matters, one uncompressed 16-bit
+  strip whose StripByteCounts is smaller than the data the file holds.
+  Checked on the raw.pixls.us Hasselblad L2D-20c DNG (sha256 dbe98cb2…;
+  5376-column strip, 5280 counted): decodes 5272 × 3948 and exports
+  upright without a row skew. Upstream's version also covers several
+  strips and the float packed decoder, for which no file is known; taking
+  it would replace `decode_strips` (conflicts with RWH1) for no measured
+  gain.
