@@ -25,8 +25,9 @@
 # scripts/review.sh must approve this exact HEAD (its stored verdict is reused);
 # its summary and findings go into the pull request. If main moved since the
 # branch was checked, `check.sh --brief --quick` runs on the merge before it is
-# pushed (separately green changes can break each other). Stops at the first
-# problem; nothing is merged unless every step before it succeeded.
+# pushed (separately green changes can break each other). If origin/main
+# moves before the push, retry the merge and check, up to three attempts.
+# Other failures stop the run.
 # The last line of output always says the outcome: `ship: merged PR #N as
 # <sha>; …`, `ship: opened PR #N …`, `ship: dry run …` (exit 0) or
 # `ship: FAILED …` (exit ≠ 0).
@@ -39,14 +40,14 @@ if [ -z "${RAWTONIC_SHIP_COPY:-}" ]; then
   RAWTONIC_SHIP_COPY=$copy RAWTONIC_SHIP_CALLER=$(pwd -P) \
     RAWTONIC_SHIP_REPO=$(cd "$(dirname "$0")/.." && pwd -P) exec sh "$copy" "$@"
 fi
-STEP=start; DONE=0; LOCK_HELD=''
+STEP=start; DONE=0; LOCK_HELD=''; ATTEMPTS=0
 finish() {
   status=$?
   rm -f "$RAWTONIC_SHIP_COPY"
   [ -z "$LOCK_HELD" ] || rmdir "$LOCK_HELD" 2>/dev/null || true
   if [ "$DONE" = 0 ]; then
     [ "$status" != 0 ] || status=1
-    printf 'ship: FAILED during %s (exit %s); nothing after that step ran\n' "$STEP" "$status" >&2
+    printf 'ship: FAILED during %s (exit %s); merge attempts: %s\n' "$STEP" "$status" "$ATTEMPTS" >&2
   fi
   exit "$status"
 }
@@ -215,35 +216,52 @@ mkdir "$LOCK" 2>/dev/null ||
 LOCK_HELD=$LOCK
 [ "$(git -C "$MAIN_DIR" symbolic-ref -q --short HEAD)" = main ] || die "$MAIN_DIR is no longer on main"
 [ -z "$(git -C "$MAIN_DIR" status --porcelain --untracked-files=no)" ] || die "main checkout has uncommitted changes; merge by hand"
-git -C "$MAIN_DIR" pull -q --ff-only origin main
-# Only the reviewed commit may go out with the merge: a local main ahead of
-# origin/main would push its unchecked commits along.
-MAIN_BEFORE=$(git -C "$MAIN_DIR" rev-parse HEAD)
-[ "$MAIN_BEFORE" = "$(git -C "$MAIN_DIR" rev-parse origin/main)" ] ||
-  die "main in $MAIN_DIR has commits that are not on origin/main; push or drop them, then ship again"
-check_reverts
 SUMMARY=$(printf '%s' "$TITLE" | sed 's/^[a-z]*\(([^)]*)\)\{0,1\}!\{0,1\}: //')
-if ! git -C "$MAIN_DIR" merge -q --no-ff "$HEAD_SHA" -m "Merge pull request #$PR_NUM: $SUMMARY"; then
-  git -C "$MAIN_DIR" merge --abort
-  die "merge conflict with main; rebase $BRANCH onto origin/main and ship again"
-fi
-# Main moved since the branch was checked: changes that pass on their own can
-# still break each other (#455/#456), so check the merged tree before pushing.
-if ! git merge-base --is-ancestor "$MAIN_BEFORE" "$HEAD_SHA"; then
-  STEP="check of the merge with main"
-  say "main moved since the branch was checked: scripts/check.sh --brief --quick on the merge"
-  if ! (cd "$MAIN_DIR" && scripts/check.sh --brief --quick); then
-    git -C "$MAIN_DIR" reset -q --keep "$MAIN_BEFORE" || warn "local merge not undone: git -C '$MAIN_DIR' reset --keep $MAIN_BEFORE"
-    die "the merge with current main fails the check; rebase $BRANCH onto origin/main, fix and ship again"
+while :; do
+  STEP=merge
+  git -C "$MAIN_DIR" pull -q --ff-only origin main
+  # A local main ahead of origin/main would push unchecked commits along.
+  MAIN_BEFORE=$(git -C "$MAIN_DIR" rev-parse HEAD)
+  [ "$MAIN_BEFORE" = "$(git -C "$MAIN_DIR" rev-parse origin/main)" ] ||
+    die "main in $MAIN_DIR has commits that are not on origin/main; push or drop them, then ship again"
+  check_reverts
+  ATTEMPTS=$((ATTEMPTS + 1))
+  if ! git -C "$MAIN_DIR" merge -q --no-ff "$HEAD_SHA" -m "Merge pull request #$PR_NUM: $SUMMARY"; then
+    git -C "$MAIN_DIR" merge --abort
+    die "merge conflict with main; rebase $BRANCH onto origin/main and ship again"
   fi
-fi
-STEP="push main"
-if ! git -C "$MAIN_DIR" push -q origin main; then
+  # Main moved since the branch was checked: changes that pass on their own can
+  # still break each other (#455/#456), so check the merged tree before pushing.
+  if ! git merge-base --is-ancestor "$MAIN_BEFORE" "$HEAD_SHA"; then
+    STEP="check of the merge with main"
+    say "main moved since the branch was checked: scripts/check.sh --brief --quick on the merge"
+    if ! (cd "$MAIN_DIR" && scripts/check.sh --brief --quick); then
+      git -C "$MAIN_DIR" reset -q --keep "$MAIN_BEFORE" || warn "local merge not undone: git -C '$MAIN_DIR' reset --keep $MAIN_BEFORE"
+      die "the merge with current main fails the check; rebase $BRANCH onto origin/main, fix and ship again"
+    fi
+  fi
+  STEP="push main"
+  if PUSH_STATUS=$(LC_ALL=C git -C "$MAIN_DIR" push --porcelain origin main); then
+    break
+  fi
+  printf '%s\n' "$PUSH_STATUS" >&2
   # Leave main as it was, so the next ship does not push this merge along.
-  git -C "$MAIN_DIR" reset -q --keep "$MAIN_BEFORE" || warn "local merge not undone: git -C '$MAIN_DIR' reset --keep $MAIN_BEFORE"
-  die "push of main failed (did origin/main move?); the local merge was undone; ship again"
-fi
+  git -C "$MAIN_DIR" reset -q --keep "$MAIN_BEFORE" ||
+    die "push of main failed; local merge not undone: git -C '$MAIN_DIR' reset --keep $MAIN_BEFORE"
+  # Git reports an unseen remote tip as "fetch first", or a known divergent
+  # tip as "non-fast-forward". Remote hook rejections have a different status.
+  if [ "$ATTEMPTS" -lt 3 ] && printf '%s\n' "$PUSH_STATUS" |
+    awk -F '\t' '$1 == "!" && $2 == "refs/heads/main:refs/heads/main" &&
+      ($3 == "[rejected] (fetch first)" || $3 == "[rejected] (non-fast-forward)") { retry = 1 }
+      END { exit !retry }'
+  then
+    say "origin/main moved; retrying after merge attempt $ATTEMPTS"
+  else
+    die "push of main failed; the local merge was undone; ship again"
+  fi
+done
 MERGED=$(git -C "$MAIN_DIR" rev-parse --short HEAD)
+MERGED_RESULT="merged PR #$PR_NUM as $MERGED ($PR_URL); merge attempts: $ATTEMPTS"
 
 # Merged and pushed: from here on a failed clean-up step only warns.
 STEP="clean up"
@@ -252,10 +270,10 @@ cd "$MAIN_DIR"
 git push -q origin --delete "$BRANCH" || warn "remote branch not deleted; run: git push origin --delete $BRANCH"
 if [ -n "$KEEP_WHY" ]; then
   # The local branch stays: it is checked out in the kept worktree.
-  result "merged PR #$PR_NUM as $MERGED ($PR_URL); worktree kept at $WORKTREE ($KEEP_WHY); remove it later with: $REMOVE_CMD"
+  result "$MERGED_RESULT; worktree kept at $WORKTREE ($KEEP_WHY); remove it later with: $REMOVE_CMD"
 elif git worktree remove "$WORKTREE" && git branch -d "$BRANCH"; then
-  result "merged PR #$PR_NUM as $MERGED ($PR_URL); worktree and branch removed"
+  result "$MERGED_RESULT; worktree and branch removed"
 else
   warn "worktree or local branch not removed"
-  result "merged PR #$PR_NUM as $MERGED ($PR_URL); clean up by hand: $REMOVE_CMD"
+  result "$MERGED_RESULT; clean up by hand: $REMOVE_CMD"
 fi
