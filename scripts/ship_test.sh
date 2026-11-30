@@ -120,13 +120,13 @@ cmd=$(tail -n 1 "$T/out" | sed 's/.*remove it later with: //')
 sh -c "$cmd" >/dev/null 2>&1 || fail "printed removal command failed: $cmd"
 [ -d "$T/wt-inside" ] && fail "printed removal command left the worktree"
 
-# 5. Orca worktree: kept even when called from elsewhere.
+# 5. Agent worktree (ORCA_WORKTREE_ID): kept even when called from elsewhere.
 new_branch orca
 export ORCA_WORKTREE_ID=test
 ship orca "$T/main" || fail "ship in Orca worktree exited $?"
 unset ORCA_WORKTREE_ID
-expect_last "$T/out" "ship: merged PR #7 as *worktree kept at $T/wt-orca (running in an Orca worktree)*"
-[ -d "$T/wt-orca" ] || fail "Orca worktree was removed"
+expect_last "$T/out" "ship: merged PR #7 as *worktree kept at $T/wt-orca (running in an agent worktree)*"
+[ -d "$T/wt-orca" ] || fail "agent worktree was removed"
 
 # 6. Called from outside the worktree: worktree and branch removed.
 new_branch outside
@@ -338,6 +338,7 @@ expect_last "$T/out" "ship: FAILED during check of the merge with main (exit 1);
 start_race retry-limit
 (RACE_DIR="$T/racer" RACE_PUSHES=3 ship retry-limit "$T/main") && fail "shipped despite three rejected pushes"
 expect_last "$T/out" "ship: FAILED during push main (exit 1); merge attempts: 3"
+grep -Fq 'origin/main kept moving; gave up after 3 merge attempts' "$T/out" || fail "retry limit message missing"
 grep -Fq '[rejected] (fetch first)' "$T/out" || fail "retry limit did not exercise an unseen remote tip"
 [ "$(wc -l <"$T/racer/checks")" -eq 3 ] || fail "retry limit did not stop after three checks"
 [ "$(git -C "$T/main" rev-parse HEAD)" = "$(tail -n 1 "$T/racer/checks")" ] ||

@@ -16,7 +16,7 @@
 #   --no-review      merge without the second-model review; REASON goes into
 #                    the pull request (e.g. reviewer unavailable, docs only)
 # The worktree is never removed while the caller's working directory is inside
-# it or the caller runs in an Orca worktree (ORCA_WORKTREE_ID): an agent would
+# it or the caller runs in an agent worktree (ORCA_WORKTREE_ID, set by Orca): an agent would
 # lose its working directory and could not send its final report. It is then
 # kept together with its local branch (checked out there), and the last line
 # names the command that removes both later.
@@ -107,7 +107,7 @@ KEEP_WHY=''
 case "$RAWTONIC_SHIP_CALLER/" in
   "$WORKTREE"/*) KEEP_WHY="the caller's working directory is inside it" ;;
 esac
-[ -z "${ORCA_WORKTREE_ID:-}" ] || KEEP_WHY="running in an Orca worktree"
+[ -z "${ORCA_WORKTREE_ID:-}" ] || KEEP_WHY="running in an agent worktree"
 [ "$KEEP" = 0 ] || KEEP_WHY="--keep-worktree"
 REMOVE_CMD="git -C '$MAIN_DIR' worktree remove '$WORKTREE' && git -C '$MAIN_DIR' branch -d '$BRANCH'"
 
@@ -250,11 +250,13 @@ while :; do
     die "push of main failed; local merge not undone: git -C '$MAIN_DIR' reset --keep $MAIN_BEFORE"
   # Git reports an unseen remote tip as "fetch first", or a known divergent
   # tip as "non-fast-forward". Remote hook rejections have a different status.
-  if [ "$ATTEMPTS" -lt 3 ] && printf '%s\n' "$PUSH_STATUS" |
+  if printf '%s\n' "$PUSH_STATUS" |
     awk -F '\t' '$1 == "!" && $2 == "refs/heads/main:refs/heads/main" &&
       ($3 == "[rejected] (fetch first)" || $3 == "[rejected] (non-fast-forward)") { retry = 1 }
       END { exit !retry }'
   then
+    [ "$ATTEMPTS" -lt 3 ] ||
+      die "origin/main kept moving; gave up after 3 merge attempts; the local merge was undone; ship again"
     say "origin/main moved; retrying after merge attempt $ATTEMPTS"
   else
     die "push of main failed; the local merge was undone; ship again"
