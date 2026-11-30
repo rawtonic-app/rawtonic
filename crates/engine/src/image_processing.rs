@@ -8213,7 +8213,8 @@ pub const DEHAZE_VERSION_KEY: &str = "dehazeVersion";
 /// (same-value medium-scale travel on 24 held-out atlas frames +0.04 /
 /// +0.07; task DHZ3, notes: benchmark-results/dhz3-2026-11-30). Lowering is
 /// version 4's; colours whose brightest channel is near white keep version
-/// 4's darkening and colour boost (no new clipping).
+/// 4's darkening and colour boost (with Clarity +50 the photo gate's
+/// clipping stays within budget).
 /// Recipes without the key keep version 1.
 pub const DEHAZE_VERSION: u64 = 5;
 

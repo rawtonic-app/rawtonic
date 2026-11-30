@@ -1191,7 +1191,7 @@
   }
  },
  {
-  "name": "dehaze v5 beside an older Clarity: layers' raised values in 3's travel, lowered keeps its value",
+  "name": "dehaze v5 beside an older Clarity: layers in 3's travel relative to the photo's value (their sums keep their Camera Raw equivalent)",
   "pasted": {
    "dehaze": -40,
    "dehazeVersion": 5,
@@ -1221,13 +1221,13 @@
     {
      "id": "b",
      "adjustments": {
-      "dehaze": 67.9166666667
+      "dehaze": 84.5833333333
      }
     },
     {
      "id": "c",
      "adjustments": {
-      "dehaze": 25.7142857143
+      "dehaze": 30
      }
     }
    ]
@@ -1254,6 +1254,75 @@
   "expected": {
    "dehaze": 100,
    "dehazeVersion": 5
+  }
+ },
+ {
+  "name": "a pasted Dehaze 5 layer onto a kept Dehaze 1 (photo's Dehaze, Clarity 3) takes 1's travel: Lightroom +100 lands at +65 as before",
+  "pasted": {
+   "dehazeVersion": 5,
+   "masks": [
+    {
+     "id": "b",
+     "adjustments": {
+      "dehaze": 95
+     }
+    }
+   ]
+  },
+  "destination": {
+   "clarity": 30,
+   "clarityVersion": 3,
+   "dehaze": 20
+  },
+  "expected": {
+   "dehazeVersion": 1,
+   "masks": [
+    {
+     "id": "b",
+     "adjustments": {
+      "dehaze": 65.0
+     }
+    }
+   ]
+  }
+ },
+ {
+  "name": "a pasted Dehaze 5 layer that cancels the pasted photo's Dehaze still cancels it in a kept Dehaze 4",
+  "pasted": {
+   "dehaze": 95,
+   "dehazeVersion": 5,
+   "masks": [
+    {
+     "id": "b",
+     "adjustments": {
+      "dehaze": -95
+     }
+    }
+   ]
+  },
+  "destination": {
+   "dehazeVersion": 4,
+   "clarityVersion": 5,
+   "masks": [
+    {
+     "id": "a",
+     "adjustments": {
+      "dehaze": 20
+     }
+    }
+   ]
+  },
+  "expected": {
+   "dehaze": 65.0,
+   "dehazeVersion": 4,
+   "masks": [
+    {
+     "id": "b",
+     "adjustments": {
+      "dehaze": -65.0
+     }
+    }
+   ]
   }
  }
 ]

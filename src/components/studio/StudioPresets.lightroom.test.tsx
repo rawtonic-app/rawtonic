@@ -36,6 +36,17 @@ it.each([
     localDehaze: 65,
     own: { clarityVersion: 3 },
     version: 3
+  },
+  // The same edit with its own Dehaze (version 1, kept): the layer lands at
+  // version 1's +65, as it did before Dehaze 5.
+  {
+    name: 'Lightroom mask travel',
+    dehaze: 20,
+    shadows: 0,
+    whites: 0,
+    localDehaze: 65,
+    own: { clarityVersion: 3, dehaze: 20 },
+    version: 1
   }
 ])(
   'applies $name through the import dialog to the open photo ($own)',

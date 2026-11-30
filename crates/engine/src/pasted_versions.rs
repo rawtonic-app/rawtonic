@@ -336,6 +336,10 @@ fn express_versions(pasted: &mut Value, target: &PasteTarget) {
         // Stated, as the photograph renders it: a missing key may read
         // otherwise once pasted values join (colour noise without an amount).
         map.insert(key.key.to_string(), serde_json::json!(to));
+        if key.key == ip::DEHAZE_VERSION_KEY {
+            express_dehaze(map, from, to);
+            continue;
+        }
         let Some(translate) = key.translate else {
             continue;
         };
@@ -423,24 +427,34 @@ fn state_dehaze_beside_clarity(pasted: &mut Value, target: &PasteTarget) {
         serde_json::json!(rv::AIRLIGHT_DEHAZE_VERSION),
     );
     // The pasted values in the response the paste now states.
-    let Some(from) = pasted_dehaze else {
-        return;
-    };
-    let express = |value: &mut Value| {
-        if let Some(v) = value.as_f64() {
-            let expressed = translate_dehaze("dehaze", v, from, rv::AIRLIGHT_DEHAZE_VERSION);
-            if expressed != v {
-                *value = serde_json::json!(expressed);
-            }
-        }
-    };
-    if let Some(value) = map.get_mut("dehaze") {
-        express(value);
+    if let Some(from) = pasted_dehaze {
+        express_dehaze(map, from, rv::AIRLIGHT_DEHAZE_VERSION);
+    }
+}
+
+/// The pasted photo's and layers' Dehaze from version `from` in version
+/// `to`'s travel ([`translate_dehaze`]). Layers add to the photo's value
+/// before the response, so each layer becomes the difference that keeps
+/// their sum's translation (a layer that cancelled the photo's Dehaze still
+/// does; with no pasted photo value, the layer's own value is translated).
+fn express_dehaze(map: &mut serde_json::Map<String, Value>, from: u64, to: u64) {
+    let global = map.get("dehaze").and_then(Value::as_f64);
+    let base = global.unwrap_or(0.0);
+    let expressed_base = translate_dehaze("dehaze", base, from, to);
+    if let Some(v) = global
+        && expressed_base != v
+    {
+        map.insert("dehaze".to_string(), serde_json::json!(expressed_base));
     }
     if let Some(layers) = map.get_mut("masks").and_then(Value::as_array_mut) {
         for layer in layers {
-            if let Some(value) = layer.pointer_mut("/adjustments/dehaze") {
-                express(value);
+            if let Some(value) = layer.pointer_mut("/adjustments/dehaze")
+                && let Some(v) = value.as_f64()
+            {
+                let expressed = translate_dehaze("dehaze", base + v, from, to) - expressed_base;
+                if (expressed - v).abs() > 1e-9 {
+                    *value = serde_json::json!(expressed);
+                }
             }
         }
     }
@@ -474,12 +488,13 @@ fn through(knots: &[(f64, f64)], x: f64) -> f64 {
     yb + (yb - ya) / (xb - xa) * (x - xb)
 }
 
-/// Raised Dehaze of version 5 in versions 3 and 4's travel (task DHZ3): the
-/// value with the same Camera Raw equivalent, through version 5's Lightroom
-/// map backwards and version 3's forwards (Lightroom +100 is 5's +95 and 3's
-/// +65). Lowered Dehaze and other versions keep the value.
+/// Raised Dehaze of version 5 in an earlier version's travel (task DHZ3):
+/// the value with the same Camera Raw equivalent, through version 5's
+/// Lightroom map backwards and version 3's forwards (Lightroom +100 is 5's
+/// +95 and 3's +65; imports gave versions 1–4 version 3's map). Lowered
+/// Dehaze and other directions keep the value.
 fn translate_dehaze(_slider: &str, value: f64, from: u64, to: u64) -> f64 {
-    if value <= 0.0 || from < 5 || !(3..5).contains(&to) {
+    if value <= 0.0 || from < 5 || to >= 5 {
         return value;
     }
     let inverse: Vec<(f64, f64)> = LIGHTROOM_DEHAZE_V5.iter().map(|&(l, r)| (r, l)).collect();
