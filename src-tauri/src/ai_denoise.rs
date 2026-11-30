@@ -737,6 +737,10 @@ mod tests {
 
     struct Network;
     impl MosaicDenoiser for Network {
+        fn result_identity(&self) -> String {
+            "network".into()
+        }
+
         fn denoise(&self, m: &[f32], _: usize, _: usize, _: [u8; 4]) -> anyhow::Result<Vec<f32>> {
             Ok(m.to_vec())
         }

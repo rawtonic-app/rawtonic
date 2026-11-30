@@ -829,7 +829,10 @@ fn decoded_cache_key_for(
         if d.sensor_means {
             key.push_str(" means");
         }
-        key.push_str(&format!(" {:p}", Arc::as_ptr(&d.denoiser) as *const ()));
+        // The model and backend, not the instance's address: a released
+        // denoiser's address can be given to another model (G74/MEMUNL1).
+        key.push(' ');
+        key.push_str(&d.denoiser.result_identity());
     }
     if variant.multiscale {
         key.push_str("\u{1}cnr-ms");
@@ -2252,6 +2255,10 @@ mod activation_tests {
         use rawtonic_rawdecode::mosaic_denoise::MosaicDenoiser;
         struct Same;
         impl MosaicDenoiser for Same {
+            fn result_identity(&self) -> String {
+                "same".into()
+            }
+
             fn denoise(
                 &self,
                 mosaic: &[f32],
@@ -2285,7 +2292,51 @@ mod activation_tests {
         assert_eq!(key(50, 4), key(50, 4));
         assert_ne!(key(50, 4), key(60, 4));
         // Version 3's key is the one it had before version 4.
-        assert!(key(50, 3).ends_with(&format!(" ×0.8 {:p}", Arc::as_ptr(&denoiser) as *const ())));
+        assert!(key(50, 3).ends_with(" ×0.8 same"));
+    }
+
+    /// A decoded base is found by its denoiser's model, not by the
+    /// instance's address: another model given a released denoiser's
+    /// address never takes its base, and the same model loaded again does
+    /// (G74/MEMUNL1 review r3).
+    #[test]
+    fn decoded_bases_key_on_the_denoisers_model_not_its_address() {
+        use rawtonic_engine::image_loader::ai_denoise_settings;
+        use rawtonic_rawdecode::mosaic_denoise::MosaicDenoiser;
+        struct Model(&'static str);
+        impl MosaicDenoiser for Model {
+            fn result_identity(&self) -> String {
+                self.0.into()
+            }
+
+            fn denoise(
+                &self,
+                m: &[f32],
+                _: usize,
+                _: usize,
+                _: [u8; 4],
+            ) -> anyhow::Result<Vec<f32>> {
+                Ok(m.to_vec())
+            }
+        }
+        let preferences = decode_preferences(&AppSettings::default());
+        let key = |denoiser: Arc<dyn MosaicDenoiser>| {
+            let recipe = serde_json::json!({ "aiDenoise": 50, "aiDenoiseVersion": 5 });
+            let denoise = ai_denoise_settings(&recipe)
+                .unwrap()
+                .mosaic_denoise(denoiser);
+            decoded_cache_key_for(
+                "/p/A.NEF",
+                Some(&denoise),
+                DecodeVariant::default(),
+                &preferences,
+            )
+        };
+        let full = key(Arc::new(Model("full")));
+        // Loaded again after an unload: the same base.
+        assert_eq!(key(Arc::new(Model("full"))), full);
+        // Another model, wherever it is allocated: never the same base.
+        assert_ne!(key(Arc::new(Model("fast"))), full);
     }
 
     #[test]
@@ -2907,6 +2958,10 @@ mod decode_identity_tests {
 
     struct Same;
     impl MosaicDenoiser for Same {
+        fn result_identity(&self) -> String {
+            "same".into()
+        }
+
         fn denoise(
             &self,
             mosaic: &[f32],

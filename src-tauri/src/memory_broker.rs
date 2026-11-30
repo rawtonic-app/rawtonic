@@ -2389,6 +2389,10 @@ mod tests {
         use rawtonic_rawdecode::mosaic_denoise::{MosaicDenoise, MosaicDenoiser};
         struct Network;
         impl MosaicDenoiser for Network {
+            fn result_identity(&self) -> String {
+                "network".into()
+            }
+
             fn denoise(
                 &self,
                 mosaic: &[f32],
