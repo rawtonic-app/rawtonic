@@ -432,29 +432,42 @@ fn state_dehaze_beside_clarity(pasted: &mut Value, target: &PasteTarget) {
     }
 }
 
-/// The pasted photo's and layers' Dehaze from version `from` in version
+/// The pasted photo's or layers' Dehaze from version `from` in version
 /// `to`'s travel ([`translate_dehaze`]). Layers add to the photo's value
-/// before the response, so each layer becomes the difference that keeps
-/// their sum's translation (a layer that cancelled the photo's Dehaze still
-/// does; with no pasted photo value, the layer's own value is translated).
+/// before the response (weighted, possibly overlapping), which no per-value
+/// map keeps for every pixel, so a paste with both a photo value and layer
+/// Dehaze keeps its values as they are (coordinator decision 2026-11-30;
+/// exact common scaling is a follow-up, notes: parity-gaps/G06-presence.md).
 fn express_dehaze(map: &mut serde_json::Map<String, Value>, from: u64, to: u64) {
-    let global = map.get("dehaze").and_then(Value::as_f64);
-    let base = global.unwrap_or(0.0);
-    let expressed_base = translate_dehaze("dehaze", base, from, to);
-    if let Some(v) = global
-        && expressed_base != v
-    {
-        map.insert("dehaze".to_string(), serde_json::json!(expressed_base));
+    let express = |value: &mut Value| {
+        if let Some(v) = value.as_f64() {
+            let expressed = translate_dehaze("dehaze", v, from, to);
+            if expressed != v {
+                *value = serde_json::json!(expressed);
+            }
+        }
+    };
+    let has_global = map.get("dehaze").is_some_and(Value::is_number);
+    let has_layers = map
+        .get("masks")
+        .and_then(Value::as_array)
+        .is_some_and(|layers| {
+            layers.iter().any(|layer| {
+                layer
+                    .pointer("/adjustments/dehaze")
+                    .is_some_and(Value::is_number)
+            })
+        });
+    if has_global && has_layers {
+        return;
+    }
+    if let Some(value) = map.get_mut("dehaze") {
+        express(value);
     }
     if let Some(layers) = map.get_mut("masks").and_then(Value::as_array_mut) {
         for layer in layers {
-            if let Some(value) = layer.pointer_mut("/adjustments/dehaze")
-                && let Some(v) = value.as_f64()
-            {
-                let expressed = translate_dehaze("dehaze", base + v, from, to) - expressed_base;
-                if (expressed - v).abs() > 1e-9 {
-                    *value = serde_json::json!(expressed);
-                }
+            if let Some(value) = layer.pointer_mut("/adjustments/dehaze") {
+                express(value);
             }
         }
     }

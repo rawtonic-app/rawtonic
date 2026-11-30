@@ -145,27 +145,31 @@ const translateDehaze: Translate = (value, from, to) => {
   return Math.min(through(LIGHTROOM_DEHAZE_V3, through(inverse, value)), 100);
 };
 
-/** The pasted photo's and layers' Dehaze from version `from` in version
+/** The pasted photo's or layers' Dehaze from version `from` in version
  * `to`'s travel (`translateDehaze`). Layers add to the photo's value before
- * the response, so each layer becomes the difference that keeps their sum's
- * translation (a layer that cancelled the photo's Dehaze still does; with
- * no pasted photo value, the layer's own value is translated). */
+ * the response (weighted, possibly overlapping), which no per-value map
+ * keeps for every pixel, so a paste with both a photo value and layer Dehaze
+ * keeps its values as they are (coordinator decision 2026-11-30). */
 const expressDehaze = (out: Values, from: number, to: number): Values => {
-  const global = typeof out.dehaze === 'number' ? out.dehaze : undefined;
-  const base = global ?? 0;
-  const expressedBase = translateDehaze(base, from, to, 'dehaze');
-  let next = global !== undefined && expressedBase !== global ? { ...out, dehaze: expressedBase } : out;
-  if (Array.isArray(next.masks))
+  const layers = Array.isArray(out.masks) ? (out.masks as Layer[]) : [];
+  const hasGlobal = typeof out.dehaze === 'number';
+  const hasLayers = layers.some((layer) => typeof layer?.adjustments?.dehaze === 'number');
+  if (hasGlobal && hasLayers) return out;
+  let next = hasGlobal ? { ...out, dehaze: translateDehaze(out.dehaze as number, from, to, 'dehaze') } : out;
+  if (hasLayers)
     next = {
       ...next,
-      masks: (next.masks as Layer[]).map((layer) => {
-        const value = layer?.adjustments?.dehaze;
-        if (typeof value !== 'number') return layer;
-        const expressed = translateDehaze(base + value, from, to, 'dehaze') - expressedBase;
-        return Math.abs(expressed - value) > 1e-9
-          ? { ...layer, adjustments: { ...layer.adjustments, dehaze: expressed } }
-          : layer;
-      })
+      masks: layers.map((layer) =>
+        typeof layer?.adjustments?.dehaze === 'number'
+          ? {
+              ...layer,
+              adjustments: {
+                ...layer.adjustments,
+                dehaze: translateDehaze(layer.adjustments.dehaze as number, from, to, 'dehaze')
+              }
+            }
+          : layer
+      )
     };
   return next;
 };
