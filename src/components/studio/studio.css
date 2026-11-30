@@ -5841,7 +5841,7 @@ img.relight-pattern-preview {
 .studio-relight-light-header .studio-relight-actions {
   margin-bottom: 0;
 }
-.studio-relight-actions button[aria-pressed='true'] {
+.studio-relight-actions button[aria-pressed='true']:not(.studio-eye) {
   outline: 1px solid var(--studio-accent);
 }
 .studio-relight-temperatures {
@@ -8479,7 +8479,8 @@ html.window-outlined body::after {
 :is(.studio-workspace, .studio-controls) button.studio-eye.studio-eye > svg {
   color: inherit;
 }
-:is(.studio-workspace, .studio-controls) button.studio-eye.studio-eye:not(:disabled):is(:hover, :focus-visible) {
+:is(.studio-workspace, .studio-controls)
+  button.studio-eye.studio-eye:not(:disabled, .is-off):is(:hover, :focus-visible) {
   color: var(--studio-shade-text);
 }
 :is(.studio-workspace, .studio-controls) button.studio-eye.studio-eye.is-off {

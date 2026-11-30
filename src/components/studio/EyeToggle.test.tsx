@@ -31,5 +31,9 @@ describe('EyeToggle', () => {
     expect(block(':is(.studio-workspace, .studio-controls) button.studio-eye.studio-eye.is-off')).toContain(
       'var(--studio-shade-warning)'
     );
+    // Hover and focus brighten only an eye that is on: an eye just switched off shows amber at once.
+    expect(css).toContain('button.studio-eye.studio-eye:not(:disabled, .is-off):is(:hover, :focus-visible)');
+    // The Relight solo outline is a pressed cue; a light's eye that is on carries none.
+    expect(css).toContain(".studio-relight-actions button[aria-pressed='true']:not(.studio-eye)");
   });
 });
