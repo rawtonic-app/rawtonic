@@ -1855,6 +1855,52 @@ mod tests {
     }
 
     #[test]
+    fn a_declared_white_below_the_data_clip_clips_nothing() {
+        // Canon's declared white (ColorData SpecularWhiteLevel, or Adobe's
+        // per-body value) lies below the 14-bit saturation on many bodies
+        // (80D 11892, RP 14558, against data that piles up at 16383), and
+        // on the Canon mosaics probed (28 files) the measured clip level
+        // was the data's own. This pins that rule on a synthetic frame: a
+        // sky rising from 0.6 to 0.9 of the data's clip, with 0.7
+        // declared, has samples above the declared white that are
+        // recorded light, and a quarter of the frame at the clip itself.
+        // The real-file measurement is the notes' (benchmark-results/
+        // g01q1-2026-12-01/REPORT.md); this test covers detection and the
+        // rebuild's treatment of recorded samples only.
+        let (data, w, h) = sky_and(0.9, |_, _, _| 1.0);
+        let cfa = rggb();
+        let declared =
+            detect_clip_levels(&data, w, (0, 0, w, h), &cfa, 0.7, 0.0).expect("the clip is found");
+        for threshold in declared.thresholds {
+            let threshold = threshold.expect("every colour clips");
+            assert!(threshold >= 0.99, "threshold {threshold}");
+        }
+        // The declared white only gates colours that never get near it: the
+        // same thresholds as with the data's own clip declared.
+        let own = detect_clip_levels(&data, w, (0, 0, w, h), &cfa, 1.0, 0.0).expect("clips");
+        assert_eq!(declared, own);
+        // Rebuilding raises nothing that was recorded: the sky above the
+        // declared white (0.7 from a third of the way down on) stays as it is.
+        let mut rebuilt = data.clone();
+        reconstruct_clipped_mosaic(
+            &mut rebuilt,
+            w,
+            h,
+            (0, 0, w, h),
+            &cfa,
+            [1.0, 1.0, 1.0, 0.0],
+            &declared,
+            HighlightRebuild::Ratios,
+        )
+        .expect("reconstructed");
+        for row in 0..h {
+            for col in 0..3 * w / 4 {
+                assert_eq!(rebuilt[row * w + col], data[row * w + col], "{row} {col}");
+            }
+        }
+    }
+
+    #[test]
     fn a_response_bending_over_below_the_clip_sets_the_threshold() {
         // Samsung WB2000's green: from 0.968 of its clip on it rises a
         // twentieth as fast as the light (reaching the clip at 1.61 × it;
