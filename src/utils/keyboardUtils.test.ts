@@ -105,6 +105,21 @@ describe('keybinds', () => {
     expect(shortcutHint('copy_files', null, 'macos')).toBeNull();
   });
 
+  it('names a dead key by its US place, not by a speck like "¨"', () => {
+    setLayoutChars(
+      new Map([
+        ['BracketRight', '¨'],
+        ['BracketLeft', 'ü']
+      ])
+    );
+    try {
+      expect(formatCombo(['BracketRight'], 'windows')).toBe(']');
+      expect(formatCombo(['BracketLeft'], 'windows')).toBe('Ü');
+    } finally {
+      setLayoutChars(new Map());
+    }
+  });
+
   it('names punctuation as the keyboard layout types it, and zooms with ⌘+ and ⌘- on every layout', () => {
     setLayoutChars(
       new Map([

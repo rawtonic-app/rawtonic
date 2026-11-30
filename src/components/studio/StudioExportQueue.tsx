@@ -2,6 +2,7 @@ import { memo, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import i18n from 'i18next';
 import { invoke } from '@tauri-apps/api/core';
+import { revealKey, FOLDER_REVEAL } from '../../utils/platformLabels';
 import { notify } from '../../activity/notify';
 import { ChevronDown, ChevronRight, X } from 'lucide-react';
 import {
@@ -190,7 +191,7 @@ const ExportItemRow = memo(function ExportItemRow({ item }: { item: ExportItemLi
 
 function ExportJobRow({ job, held, full }: { job: ExportJob; held: boolean; full: boolean }) {
   const { t } = useTranslation();
-  const isMac = useSettingsStore((s) => s.osPlatform === 'macos');
+  const osPlatform = useSettingsStore((s) => s.osPlatform);
   const [open, setOpen] = useState(false);
   const items = useProcessStore((s) => s.exportItems[job.id]);
   const pausing = useProcessStore((s) => s.exportPausing.includes(job.id));
@@ -259,7 +260,7 @@ function ExportJobRow({ job, held, full }: { job: ExportJob; held: boolean; full
         )}
         {full && finished > 0 && (
           <button type="button" onClick={() => void revealJob(job)}>
-            {t(isMac ? 'studio.library.folders.menu.showInFinder' : 'studio.library.folders.menu.showInFileManager')}
+            {t(revealKey(osPlatform, FOLDER_REVEAL))}
           </button>
         )}
         {!running && (

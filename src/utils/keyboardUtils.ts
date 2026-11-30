@@ -1004,8 +1004,14 @@ export function comboKeyChar(code: string, withCtrl = false): string | null {
   if (!PLACE_KEYS.has(code)) return code === 'Slash' ? '/' : null;
   if (withCtrl && code === 'Equal') return '+';
   if (withCtrl && code === 'Minus') return '-';
-  return layoutChars().get(code) ?? symMap[code] ?? null;
+  const char = layoutChars().get(code);
+  // A dead key (¨ ´ ` ^ ~ on a Swiss/German/French keycap) types nothing by itself and
+  // renders as a speck (".." in a menu): name it by its place on the US layout instead.
+  if (char && !DEAD_KEY_CHARS.test(char)) return char;
+  return symMap[code] ?? char ?? null;
 }
+
+const DEAD_KEY_CHARS = /^[¨´`^~ˇ¸˙˚˝˛¯˘]$/;
 
 function codeToDisplayLabel(code: string, withCtrl = false): string | null {
   if (/^Key[A-Z]$/.test(code) || /^Digit[0-9]$/.test(code)) {

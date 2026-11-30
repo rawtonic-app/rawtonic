@@ -38,6 +38,7 @@ import {
   KEYBIND_SECTIONS,
   normalizeCombo
 } from '../../utils/keyboardUtils';
+import { revealKey, KEYBIND_REVEAL } from '../../utils/platformLabels';
 import Text from '../ui/Text';
 import AboutSettings from './AboutSettings';
 import PreviewSettings from './PreviewSettings';
@@ -240,11 +241,7 @@ const KeybindRow = ({
   return (
     <div className="flex justify-between items-center py-2">
       <Text variant={TextVariants.label} id={`${id}-action`}>
-        {t(
-          (def.action === 'show_in_finder' && osPlatform !== 'macos'
-            ? 'settings.keybinds.actions.show_in_file_manager'
-            : def.description) as ParseKeys
-        )}
+        {t((def.action === 'show_in_finder' ? revealKey(osPlatform, KEYBIND_REVEAL) : def.description) as ParseKeys)}
       </Text>
       <div className="flex items-center gap-1">
         {!!reassignedFrom?.length && (
