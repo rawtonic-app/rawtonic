@@ -1151,5 +1151,109 @@
    "clarityVersion": 3,
    "dehazeVersion": 3
   }
+ },
+ {
+  "name": "dehaze +100 v5 onto an older Clarity 3 edit states 3 and takes 3's +65 (the value nearest Camera Raw's in each)",
+  "pasted": {
+   "dehaze": 100,
+   "dehazeVersion": 5
+  },
+  "destination": {
+   "clarity": 30,
+   "clarityVersion": 3
+  },
+  "expected": {
+   "dehaze": 65,
+   "dehazeVersion": 3
+  }
+ },
+ {
+  "name": "dehaze +60 v5 onto a layer's kept Dehaze 4: 4's +45",
+  "pasted": {
+   "dehaze": 60,
+   "dehazeVersion": 5
+  },
+  "destination": {
+   "dehazeVersion": 4,
+   "clarityVersion": 5,
+   "masks": [
+    {
+     "id": "a",
+     "adjustments": {
+      "dehaze": 20
+     }
+    }
+   ]
+  },
+  "expected": {
+   "dehaze": 45,
+   "dehazeVersion": 4
+  }
+ },
+ {
+  "name": "dehaze v5 beside an older Clarity: a layer's +100 is 3's +65, lowered and +30 keep their value",
+  "pasted": {
+   "dehaze": -40,
+   "dehazeVersion": 5,
+   "masks": [
+    {
+     "id": "b",
+     "adjustments": {
+      "dehaze": 100
+     }
+    },
+    {
+     "id": "c",
+     "adjustments": {
+      "dehaze": 30
+     }
+    }
+   ]
+  },
+  "destination": {
+   "clarity": 30,
+   "clarityVersion": 3
+  },
+  "expected": {
+   "dehaze": -40,
+   "dehazeVersion": 3,
+   "masks": [
+    {
+     "id": "b",
+     "adjustments": {
+      "dehaze": 65
+     }
+    },
+    {
+     "id": "c",
+     "adjustments": {
+      "dehaze": 30
+     }
+    }
+   ]
+  }
+ },
+ {
+  "name": "dehaze +100 v4 onto a layer's kept Dehaze 5 keeps its value",
+  "pasted": {
+   "dehaze": 100,
+   "dehazeVersion": 4
+  },
+  "destination": {
+   "dehazeVersion": 5,
+   "clarityVersion": 5,
+   "masks": [
+    {
+     "id": "a",
+     "adjustments": {
+      "dehaze": 20
+     }
+    }
+   ]
+  },
+  "expected": {
+   "dehaze": 100,
+   "dehazeVersion": 5
+  }
  }
 ]

@@ -118,8 +118,8 @@ const KEYS: &[VersionKey] = &[
             global: &["dehaze"],
             layer: &["dehaze"],
         },
-        translated: &[],
-        translate: None,
+        translated: &["dehaze"],
+        translate: Some(translate_dehaze),
     },
     VersionKey {
         key: ip::VIBRANCE_VERSION_KEY,
@@ -416,12 +416,50 @@ fn state_dehaze_beside_clarity(pasted: &mut Value, target: &PasteTarget) {
             ip::CLARITY_VERSION_KEY.to_string(),
             serde_json::json!(own_clarity.get()),
         );
-    } else {
-        map.insert(
-            ip::DEHAZE_VERSION_KEY.to_string(),
-            serde_json::json!(rv::AIRLIGHT_DEHAZE_VERSION),
-        );
+        return;
     }
+    map.insert(
+        ip::DEHAZE_VERSION_KEY.to_string(),
+        serde_json::json!(rv::AIRLIGHT_DEHAZE_VERSION),
+    );
+    // The pasted values in the response the paste now states.
+    let Some(from) = pasted_dehaze else {
+        return;
+    };
+    let express = |value: &mut Value| {
+        if let Some(v) = value.as_f64() {
+            let expressed = translate_dehaze("dehaze", v, from, rv::AIRLIGHT_DEHAZE_VERSION);
+            if expressed != v {
+                *value = serde_json::json!(expressed);
+            }
+        }
+    };
+    if let Some(value) = map.get_mut("dehaze") {
+        express(value);
+    }
+    if let Some(layers) = map.get_mut("masks").and_then(Value::as_array_mut) {
+        for layer in layers {
+            if let Some(value) = layer.pointer_mut("/adjustments/dehaze") {
+                express(value);
+            }
+        }
+    }
+}
+
+/// Raised Dehaze of version 5 in versions 3 and 4's travel (task DHZ3,
+/// notes: benchmark-results/dhz3-2026-11-30): in each, the value whose effect
+/// comes closest to Camera Raw's at the same Lightroom value (the importer's
+/// maps, `LIGHTROOM_TRAVEL`: Lightroom +50 is +30 in all three, +100 is 5's
+/// +100 and 3's +65, measured on version 3 and used for 4), so 5's
+/// +30…+100 is 3's and 4's +30…+65. Lowered Dehaze and other versions keep
+/// the value.
+fn translate_dehaze(_slider: &str, value: f64, from: u64, to: u64) -> f64 {
+    const KNEE: f64 = 30.0;
+    const SLOPE: f64 = (65.0 - 30.0) / (100.0 - 30.0);
+    if value <= KNEE || from < 5 || !(3..5).contains(&to) {
+        return value;
+    }
+    KNEE + (value.min(100.0) - KNEE) * SLOPE
 }
 
 /// `value` of `slider` at version `from` of `key` re-expressed at version

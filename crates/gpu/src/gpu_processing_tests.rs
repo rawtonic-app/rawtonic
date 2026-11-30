@@ -29068,7 +29068,7 @@ fn dehaze_version_3_veils_towards_the_airlight() {
 /// render exactly as version 4 (notes: benchmark-results/dhcast1-2026-11-30).
 #[test]
 #[ignore = "requires a native GPU; Dehaze version 5 colour boost"]
-fn dehaze_version_5_keeps_warm_neutrals_hue() {
+fn dehaze_version_5_boosts_warm_neutrals_less() {
     let context = context();
     // Linear sRGB: a warm cream (Oklab chroma about 0.05, hue about 85°).
     let source = DynamicImage::ImageRgb32F(ImageBuffer::from_fn(512, 512, |_, _| {
