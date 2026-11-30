@@ -468,15 +468,16 @@ pub(crate) fn render_prepared_unedited(
 
 /// Loads the AI Denoise models these photos' recipes use (each a recipe
 /// and its photo's path, `?vc=` included), once each; photos that need it
-/// fail one by one if it cannot be had.
+/// fail one by one if it cannot be had. They stay loaded while the
+/// returned guard lives (`ai_denoise::Keep`).
 pub(crate) async fn prepare_ai_denoise<V: std::borrow::Borrow<Value>, P: AsRef<str>>(
     app_handle: &tauri::AppHandle,
     photos: impl IntoIterator<Item = (V, P)> + Send + 'static,
-) {
+) -> crate::ai_denoise::Keep {
     let models = tauri::async_runtime::spawn_blocking(move || denoise_models(photos))
         .await
         .unwrap_or_default();
-    load_denoise_models(app_handle, models).await;
+    load_denoise_models(app_handle, models).await
 }
 
 /// The AI Denoise models `recipes` use.
@@ -497,13 +498,21 @@ pub(crate) fn denoise_models<V: std::borrow::Borrow<Value>, P: AsRef<str>>(
         .collect()
 }
 
-/// Loads `models` (`denoise_models`), once each.
-async fn load_denoise_models(app_handle: &tauri::AppHandle, models: BTreeSet<usize>) {
+/// Loads `models` (`denoise_models`), once each, and keeps them loaded
+/// while the returned guard lives: the photos take them from
+/// `AiState::denoisers` (`load_export_base_image`), so an idle or
+/// memory-pressure unload must not drop them between two photos.
+async fn load_denoise_models(
+    app_handle: &tauri::AppHandle,
+    models: BTreeSet<usize>,
+) -> crate::ai_denoise::Keep {
+    let keep = crate::ai_denoise::keep(&app_handle.state::<AiState>());
     for model in models {
         if let Err(e) = crate::ai_denoise::denoiser(app_handle, model).await {
             log::warn!("AI Denoise unavailable for this export: {e}");
         }
     }
+    keep
 }
 
 /// Use the Export dialog's downloader before headless exports. The workers
@@ -1477,7 +1486,7 @@ pub(crate) async fn export_images_impl(
             // Start the GPU first so the model follows its provider policy.
             prepare_headless_super_resolution(&app_handle, &targets).await;
         }
-        load_denoise_models(&app_handle, photos.denoise_models.clone()).await;
+        let _denoisers_kept = load_denoise_models(&app_handle, photos.denoise_models.clone()).await;
         let settings = crate::state::settings::current(&app_handle);
         let targets = Arc::new(targets);
 

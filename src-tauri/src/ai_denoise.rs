@@ -14,6 +14,7 @@ use crate::state::ai::AiState;
 use crate::state::lock::lock_recover;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use rawtonic_catalog::sensor_kind::SensorKind as StoredSensorKind;
 use rawtonic_engine::image_loader::{FAST_AI_DENOISE_MODEL, XTRANS_AI_DENOISE_MODEL};
@@ -104,6 +105,7 @@ pub async fn denoiser(
     model: usize,
 ) -> Result<Arc<dyn MosaicDenoiser>, CommandError> {
     let ai_state = app_handle.state::<AiState>();
+    lock_recover(&ai_state.denoiser_use).touch(Instant::now());
     let slot = slot(model);
     if let Some(denoiser) = lock_recover(&ai_state.denoisers)[slot].clone() {
         return Ok(denoiser);
@@ -130,7 +132,107 @@ pub async fn denoiser(
         denoiser
     };
     lock_recover(&ai_state.denoisers)[slot] = Some(denoiser.clone());
+    lock_recover(&ai_state.denoiser_use).touch(Instant::now());
     Ok(denoiser)
+}
+
+/// Loaded denoisers unused this long are dropped (`unload`). A network's
+/// working memory (Full quality on Core ML: ≈ 7.4 GB at 24 MP) stays with
+/// its loaded denoiser after it ran; dropping it gives back all but
+/// ≈ 0.45 GB, and loading it again takes 0.2 s with the same result bit
+/// for bit and no slower first run (G74/MEMUNL1, notes:
+/// benchmark-results/memunl1-2026-11-30). Holding it longer than the gap
+/// between two photos buys nothing, so this is shorter than the masking
+/// models' `ai_lifecycle::IDLE_UNLOAD` (a reload costs those seconds).
+pub const IDLE_UNLOAD: Duration = Duration::from_secs(60);
+
+/// When AI Denoise's denoisers were last used, and how many exports keep
+/// them (`keep`).
+#[derive(Debug, Default)]
+pub struct DenoiserUse {
+    /// The last load, use or kept export's end; `None` after an unload.
+    last_use: Option<Instant>,
+    /// Exports (and collages) running with the denoisers they loaded.
+    kept: usize,
+}
+
+impl DenoiserUse {
+    fn touch(&mut self, now: Instant) {
+        self.last_use = Some(now);
+    }
+
+    /// Whether the denoisers may go: no export keeps them, and with
+    /// `idle` none was loaded or used for that long (memory pressure
+    /// passes `None`: at once).
+    fn may_unload(&self, now: Instant, idle: Option<Duration>) -> bool {
+        self.kept == 0
+            && idle.is_none_or(|idle| {
+                self.last_use
+                    .is_some_and(|t| now.saturating_duration_since(t) >= idle)
+            })
+    }
+}
+
+/// Keeps the loaded denoisers while it lives: an export loads them once
+/// (`export_processing::prepare_ai_denoise`) and each photo takes its
+/// denoiser from `AiState::denoisers`, so they must not go in between.
+/// Its end restarts the idle time.
+pub struct Keep(Arc<std::sync::Mutex<DenoiserUse>>);
+
+impl Drop for Keep {
+    fn drop(&mut self) {
+        let mut usage = lock_recover(&self.0);
+        usage.kept = usage.kept.saturating_sub(1);
+        usage.touch(Instant::now());
+    }
+}
+
+/// Keeps the denoisers until the guard drops; take it before loading them.
+pub fn keep(ai_state: &AiState) -> Keep {
+    let mut usage = lock_recover(&ai_state.denoiser_use);
+    usage.kept += 1;
+    usage.touch(Instant::now());
+    Keep(Arc::clone(&ai_state.denoiser_use))
+}
+
+/// Drops the loaded denoisers unless an export keeps them: after
+/// `IDLE_UNLOAD` without use (`idle`, the idle check) or at once (`None`,
+/// memory pressure). A decode that holds one finishes with it, and it is
+/// freed then; the idle check leaves them while a decode holds one. The
+/// next use loads them again. Returns how many were dropped.
+pub fn unload(ai_state: &AiState, idle: Option<Duration>) -> usize {
+    unload_at(ai_state, Instant::now(), idle)
+}
+
+fn unload_at(ai_state: &AiState, now: Instant, idle: Option<Duration>) -> usize {
+    let taken: Vec<_> = {
+        let mut usage = lock_recover(&ai_state.denoiser_use);
+        let mut denoisers = lock_recover(&ai_state.denoisers);
+        if !denoisers.iter().any(Option::is_some) {
+            usage.last_use = None;
+            return 0;
+        }
+        // A decode running with one (the slot is not its only owner).
+        if idle.is_some()
+            && denoisers
+                .iter()
+                .flatten()
+                .any(|denoiser| Arc::strong_count(denoiser) > 1)
+        {
+            usage.touch(now);
+            return 0;
+        }
+        if !usage.may_unload(now, idle) {
+            return 0;
+        }
+        usage.last_use = None;
+        denoisers.iter_mut().filter_map(Option::take).collect()
+    };
+    // Freed here, outside the locks.
+    let dropped = taken.len();
+    drop(taken);
+    rawtonic_runtime::allocator::release_freed_memory();
+    dropped
 }
 
 /// Downloads the files of a Core ML package from the pack and puts the
@@ -545,6 +647,73 @@ pub async fn sensor_kind(source: &Path) -> SensorKind {
 
 #[cfg(test)]
 mod tests {
+    /// Loaded denoisers go after `IDLE_UNLOAD` unused or at once on memory
+    /// pressure, never while an export keeps them; the idle check leaves
+    /// them while a decode holds one (G74/MEMUNL1).
+    #[test]
+    fn denoisers_go_when_idle_or_short_of_memory_but_not_under_an_export() {
+        use super::{IDLE_UNLOAD, keep, unload_at};
+        use crate::state::ai::AiState;
+        use crate::state::lock::lock_recover;
+        use rawtonic_rawdecode::mosaic_denoise::MosaicDenoiser;
+        use std::sync::Arc;
+        use std::time::{Duration, Instant};
+
+        struct Network;
+        impl MosaicDenoiser for Network {
+            fn denoise(
+                &self,
+                m: &[f32],
+                _: usize,
+                _: usize,
+                _: [u8; 4],
+            ) -> anyhow::Result<Vec<f32>> {
+                Ok(m.to_vec())
+            }
+        }
+        let ai = AiState::default();
+        let load = |slot: usize| {
+            let network: Arc<dyn MosaicDenoiser> = Arc::new(Network);
+            lock_recover(&ai.denoisers)[slot] = Some(network);
+            lock_recover(&ai.denoiser_use).touch(Instant::now());
+        };
+        let loaded = || lock_recover(&ai.denoisers).iter().flatten().count();
+        let later = |by: Duration| Instant::now() + by;
+        let idle = Some(IDLE_UNLOAD);
+
+        // Nothing loaded: nothing to do.
+        assert_eq!(unload_at(&ai, later(IDLE_UNLOAD), idle), 0);
+        load(1);
+        load(2);
+        // Used just now: stays.
+        assert_eq!(unload_at(&ai, Instant::now(), idle), 0);
+        // Unused for the idle time: both go.
+        assert_eq!(unload_at(&ai, later(IDLE_UNLOAD), idle), 2);
+        assert_eq!(loaded(), 0);
+
+        // An export keeps them, past the idle time and on memory pressure.
+        let kept = keep(&ai);
+        load(1);
+        assert_eq!(unload_at(&ai, later(IDLE_UNLOAD * 3), idle), 0);
+        assert_eq!(unload_at(&ai, Instant::now(), None), 0);
+        assert_eq!(loaded(), 1);
+        // Its end restarts the idle time.
+        drop(kept);
+        assert_eq!(unload_at(&ai, later(IDLE_UNLOAD / 2), idle), 0);
+        assert_eq!(unload_at(&ai, later(IDLE_UNLOAD * 2), idle), 1);
+
+        // A decode holding one: the idle check leaves it and restarts the
+        // idle time; memory pressure drops the app's reference (the decode
+        // finishes with it and frees it).
+        load(1);
+        let decoding = lock_recover(&ai.denoisers)[1].clone().unwrap();
+        assert_eq!(unload_at(&ai, later(IDLE_UNLOAD * 2), idle), 0);
+        assert_eq!(loaded(), 1);
+        assert_eq!(unload_at(&ai, Instant::now(), None), 1);
+        assert_eq!(loaded(), 0);
+        assert_eq!(Arc::strong_count(&decoding), 1);
+    }
+
     #[test]
     fn a_verified_read_is_remembered_for_the_photo_offline_and_a_failed_one_is_not() {
         use super::{SensorKind, read_sensor_kind, remember_sensor_kind, remembered_sensor_kind};

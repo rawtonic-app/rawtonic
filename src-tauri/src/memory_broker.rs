@@ -523,8 +523,9 @@ pub(crate) const EXPORT_PROCESSOR_BYTES: u64 = 400 * MB;
 pub(crate) const AI_DENOISE_BYTES_PER_PIXEL: u64 = 20;
 
 /// What AI Denoise's first run in the app adds besides (the network's
-/// working memory, kept while the app runs: its denoisers are never
-/// unloaded): Full quality (the mixed-precision Core ML network on Apple
+/// working memory, kept while its denoiser stays loaded, until
+/// `ai_denoise::unload` drops it; a reloaded denoiser is a new instance and
+/// counts its first run again): Full quality (the mixed-precision Core ML network on Apple
 /// silicon) 6.5 GB beyond the same export without it at 24, 45.7 and 61.2
 /// MP on the Mac mini, and Develop's decode with it 8.4 / 9.2 GB in all at
 /// 24 / 61.2 MP (with `AI_DENOISE_DECODE_BYTES_PER_PIXEL`) → 7.5 GB; Fast
@@ -545,7 +546,7 @@ pub(crate) const AI_DENOISE_DECODE_BYTES_PER_PIXEL: u64 = 20;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Seen {
     /// Its network ran: its first run's working memory is taken, and stays
-    /// (the denoisers are never unloaded).
+    /// (until the denoiser is unloaded: its entry goes with it).
     Ran,
     /// A decode found its result in AI Denoise's disk cache: the network did
     /// not run. Develop's decode leaves its first run out (browsing cached
