@@ -548,10 +548,11 @@ enum Seen {
     /// (the denoisers are never unloaded).
     Ran,
     /// A decode found its result in AI Denoise's disk cache: the network did
-    /// not run. Estimates leave its first run out (re-exporting cached
-    /// photos after a restart would otherwise wait for room for it with
-    /// every photo, G74/MEMNR2 review r2); when the network does run, its
-    /// first run is held then.
+    /// not run. Develop's decode leaves its first run out (browsing cached
+    /// photos must not hold it each time); an export's photos still count it
+    /// (a later photo may miss the cache, G74/MEMNR3), but one alone starts
+    /// without it ([`export_requests`]). When the network does run, a
+    /// decode whose estimate left the first run out holds it then.
     Cached,
 }
 
@@ -594,10 +595,18 @@ fn note_seen(denoiser: &Denoiser, now: Seen) {
     }
 }
 
-/// Whether an estimate of a decode with `denoise` leaves its first run out:
-/// its network ran, or a decode found its result cached (`Seen`).
+/// Whether Develop's estimate of a decode with `denoise` leaves its first
+/// run out: its network ran, or a decode found its result cached (`Seen`).
 pub(crate) fn ai_denoise_warm(denoise: &rawtonic_rawdecode::mosaic_denoise::MosaicDenoise) -> bool {
     seen(&denoise.denoiser).is_some()
+}
+
+/// Whether `denoise`'s network ran this session (its first run's working
+/// memory is taken and stays): only then an export photo's estimate leaves
+/// the first run out (G74/MEMNR3; a cached result says nothing about the
+/// next photo's).
+pub(crate) fn ai_denoise_ran(denoise: &rawtonic_rawdecode::mosaic_denoise::MosaicDenoise) -> bool {
+    seen(&denoise.denoiser) == Some(Seen::Ran)
 }
 
 /// Watches a decode's AI Denoise for the budget ([`counting_ai_denoise`]).
@@ -605,8 +614,8 @@ struct DenoiseWatch {
     denoiser: Denoiser,
     applied: Arc<AtomicBool>,
     ran: AtomicBool,
-    /// Its estimate left the first run out for a cached result: held when
-    /// the network runs after all.
+    /// Its estimate left the first run out: held when the network runs
+    /// after all, unless another decode's run took it first.
     hold_first_run: Option<(Class, u64)>,
     held: std::sync::Mutex<Option<rawtonic_runtime::memory_budget::Reservation>>,
 }
@@ -616,7 +625,9 @@ impl DenoiseWatch {
         if self.ran.swap(true, Ordering::SeqCst) {
             return;
         }
-        if let Some((class, bytes)) = self.hold_first_run {
+        if let Some((class, bytes)) = self.hold_first_run
+            && seen(&self.denoiser) != Some(Seen::Ran)
+        {
             *crate::state::lock::lock_recover(&self.held) =
                 Some(held_for(class, "AI Denoise's first run", bytes));
         }
@@ -633,24 +644,24 @@ impl Drop for DenoiseWatch {
     }
 }
 
-/// `denoise` (AI Denoise of quality `fast`) for a decode whose estimate was
-/// made with `ai_denoise_warm` just before: the budget learns when its
-/// network runs (its first progress report) or that the decode found its
-/// result cached; when it was seen only cached so far and the network runs
-/// now, its first run is held as `class` work (it never waits) until the
-/// decode ends. Its earlier progress reports still arrive.
+/// `denoise` (AI Denoise of quality `fast`) for a decode: the budget learns
+/// when its network runs (its first progress report) or that the decode
+/// found its result cached. Unless the decode's estimate counted the first
+/// run (`first_run_counted`), the first run is held as `class` work (it
+/// never waits) until the decode ends when the network runs and had not
+/// run before. Its earlier progress reports still arrive.
 pub(crate) fn counting_ai_denoise(
     mut denoise: rawtonic_rawdecode::mosaic_denoise::MosaicDenoise,
     fast: bool,
     class: Class,
+    first_run_counted: bool,
 ) -> rawtonic_rawdecode::mosaic_denoise::MosaicDenoise {
     let first_run = if fast {
         AI_DENOISE_FIRST_RUN_FAST_BYTES
     } else {
         AI_DENOISE_FIRST_RUN_FULL_BYTES
     };
-    let hold_first_run =
-        (seen(&denoise.denoiser) == Some(Seen::Cached)).then_some((class, first_run));
+    let hold_first_run = (!first_run_counted).then_some((class, first_run));
     let watch = Arc::new(DenoiseWatch {
         denoiser: Arc::clone(&denoise.denoiser),
         applied: Arc::clone(&denoise.applied),
@@ -689,7 +700,7 @@ fn ai_denoise_bytes(pixels: u64, fast: bool, warm: bool) -> u64 {
 const EXPORT_UNKNOWN_BYTES: u64 = rawtonic_export::workers::EXPORT_WORKER_BYTES;
 
 /// AI Denoise a photo of an export runs: its quality, and whether its
-/// estimate leaves the network's first run out (`ai_denoise_warm`).
+/// estimate leaves the network's first run out (`ai_denoise_ran`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ExportDenoise {
     None,
@@ -749,6 +760,31 @@ pub(crate) fn export_request(photo: ExportPhoto) -> Request {
         Some(pixels) if !first_denoise => request.per_pixels(pixels),
         _ => request,
     }
+}
+
+/// The budget's requests of an export's photo: `export_request`, and when
+/// it counts AI Denoise's first run, the request without it that the run's
+/// only photo in flight takes when the first run is all it misses
+/// (G74/MEMNR3). The network may not run at all (a result cached on disk:
+/// re-exporting a denoised batch after a restart must not wait 2 s per
+/// photo, `EXPORT_ALONE_WAIT`); if it runs, that decode holds its first run
+/// then (`counting_ai_denoise`). Further photos keep counting it until the
+/// network has run.
+pub(crate) fn export_requests(photo: ExportPhoto) -> (Request, Option<Request>) {
+    let without_first_run = match photo.ai_denoise {
+        ExportDenoise::Full { warm: false } => Some(ExportDenoise::Full { warm: true }),
+        ExportDenoise::Fast { warm: false } => Some(ExportDenoise::Fast { warm: true }),
+        _ => None,
+    };
+    (
+        export_request(photo),
+        without_first_run.map(|ai_denoise| {
+            export_request(ExportPhoto {
+                ai_denoise,
+                ..photo
+            })
+        }),
+    )
 }
 
 /// Holds the export processor's memory (`EXPORT_PROCESSOR_BYTES`) while it
@@ -815,6 +851,16 @@ pub(crate) struct ExportRun {
 pub(crate) struct ExportAdmission {
     _reservation: rawtonic_runtime::memory_budget::Reservation,
     run: Arc<ExportRun>,
+    first_run_counted: bool,
+}
+
+impl ExportAdmission {
+    /// Whether the photo's reservation counts AI Denoise's first run (its
+    /// decode holds it when the network runs otherwise,
+    /// `counting_ai_denoise`).
+    pub(crate) fn first_run_counted(&self) -> bool {
+        self.first_run_counted
+    }
 }
 
 impl Drop for ExportAdmission {
@@ -836,24 +882,33 @@ impl Drop for ExportAdmission {
 pub(crate) fn admit_export_photo(
     run: &Arc<ExportRun>,
     photo: ExportPhoto,
+    denoise: Option<&rawtonic_rawdecode::mosaic_denoise::MosaicDenoise>,
     cancelled: impl Fn() -> bool,
 ) -> Option<ExportAdmission> {
     // Where masking computations and exports take turns, a request of the
     // photographer waits for this export's turn: its photos do not wait for
     // one (it counts in the room meanwhile).
-    let request = export_request(photo);
-    let request = if rawtonic_gpu::memory_turns::takes_turns() {
-        request.asked_waits_for_it()
-    } else {
-        request
+    let turns = rawtonic_gpu::memory_turns::takes_turns();
+    let with_turns = |request: Request| {
+        if turns {
+            request.asked_waits_for_it()
+        } else {
+            request
+        }
     };
+    let (request, alone) = export_requests(photo);
+    let ran = || denoise.is_some_and(ai_denoise_ran);
     let admitted = admit_export_photo_with(
         &BROKER,
         &crate::memory_pressure::reading,
         POLL,
         AloneWaits::APP,
         run,
-        request,
+        with_turns(request),
+        alone.map(|request| WithoutFirstRun {
+            request: with_turns(request),
+            ran: &ran,
+        }),
         cancelled,
     );
     if admitted.is_some() {
@@ -862,6 +917,15 @@ pub(crate) fn admit_export_photo(
     admitted
 }
 
+/// An export photo's request without AI Denoise's first run
+/// (`export_requests`), and whether the network has run since its estimate
+/// was made (then it is the photo's request: the first run is taken).
+struct WithoutFirstRun<'a> {
+    request: Request,
+    ran: &'a dyn Fn() -> bool,
+}
+
+#[allow(clippy::too_many_arguments)]
 fn admit_export_photo_with(
     broker: &'static Broker,
     read: &dyn Fn() -> rawtonic_runtime::memory_budget::Reading,
@@ -869,6 +933,7 @@ fn admit_export_photo_with(
     waits: AloneWaits,
     run: &Arc<ExportRun>,
     request: Request,
+    alone: Option<WithoutFirstRun>,
     cancelled: impl Fn() -> bool,
 ) -> Option<ExportAdmission> {
     let start = Instant::now();
@@ -877,6 +942,11 @@ fn admit_export_photo_with(
         if cancelled() {
             return None;
         }
+        let (request, alone) = match &alone {
+            Some(without) if (without.ran)() => (without.request, None),
+            Some(without) => (request, Some(without.request)),
+            None => (request, None),
+        };
         {
             let mut running = crate::state::lock::lock_recover(&run.running);
             let waited = start.elapsed();
@@ -889,9 +959,34 @@ fn admit_export_photo_with(
                     return Some(ExportAdmission {
                         _reservation: granted.reservation,
                         run: Arc::clone(run),
+                        first_run_counted: true,
                     });
                 }
                 Err(wait) => {
+                    // Alone and short of AI Denoise's first run only: starts
+                    // at once without it (`export_requests`).
+                    if *running == 0
+                        && matches!(wait, Wait::Memory { .. })
+                        && let Some(alone) = alone
+                        && let Ok(granted) = broker.try_reserve(alone, read, false, waited, None)
+                    {
+                        log::info!(
+                            "memory broker: {} ({}) starts alone at once without AI Denoise's first run ({} MB short of its estimate), held if its network runs; {}",
+                            request.label,
+                            Class::Export.name(),
+                            match wait {
+                                Wait::Memory { room, need } => need.saturating_sub(room) / MB,
+                                _ => 0,
+                            },
+                            crate::memory_pressure::memory_line()
+                        );
+                        *running += 1;
+                        return Some(ExportAdmission {
+                            _reservation: granted.reservation,
+                            run: Arc::clone(run),
+                            first_run_counted: false,
+                        });
+                    }
                     let asked_runs = broker.held().iter().any(|h| h.class == Class::Asked);
                     let need = broker.corrected_for(
                         request.label,
@@ -918,6 +1013,7 @@ fn admit_export_photo_with(
                                 read().app,
                             ),
                             run: Arc::clone(run),
+                            first_run_counted: true,
                         });
                     }
                     if held.as_ref().map(std::mem::discriminant)
@@ -1880,6 +1976,7 @@ mod tests {
             TEST_WAITS,
             &run,
             request,
+            None,
             || false,
         )
         .expect("room for it");
@@ -1894,6 +1991,7 @@ mod tests {
             TEST_WAITS,
             &run,
             request,
+            None,
             || false,
         )
         .expect("room for a second");
@@ -1910,6 +2008,7 @@ mod tests {
                     TEST_WAITS,
                     &run,
                     request,
+                    None,
                     || false,
                 );
                 started.store(true, Ordering::SeqCst);
@@ -1943,6 +2042,7 @@ mod tests {
             TEST_WAITS,
             &run,
             request,
+            None,
             || false,
         )
         .expect("alone");
@@ -1957,6 +2057,7 @@ mod tests {
                     TEST_WAITS,
                     &run,
                     request,
+                    None,
                     || cancel.load(Ordering::SeqCst),
                 )
                 .is_some()
@@ -2032,6 +2133,7 @@ mod tests {
                     TEST_WAITS,
                     &run,
                     request,
+                    None,
                     || false,
                 );
                 started.store(true, Ordering::SeqCst);
@@ -2188,26 +2290,49 @@ mod tests {
             MosaicDenoise::new(network.clone(), 1.0).with_progress(Arc::new(move |done, _| {
                 told_now.store(done as u64, Ordering::SeqCst);
             }));
+        // As Develop's decode counts it: the first run is left out of its
+        // estimate once the denoiser was seen.
+        let count = |denoise: &MosaicDenoise| {
+            counting_ai_denoise(
+                denoise.clone(),
+                false,
+                Class::Export,
+                !ai_denoise_warm(denoise),
+            )
+        };
         assert!(!ai_denoise_warm(&denoise));
         // Cancelled before it ran: nothing seen.
-        drop(counting_ai_denoise(denoise.clone(), false, Class::Export));
+        drop(count(&denoise));
         assert!(!ai_denoise_warm(&denoise));
         // A cached result: developed, the network did not run.
-        let cached = counting_ai_denoise(denoise.clone(), false, Class::Export);
+        let cached = count(&denoise);
         cached.applied.store(true, Ordering::SeqCst);
         drop(cached);
-        assert!(ai_denoise_warm(&denoise), "its first run is left out now");
+        assert!(
+            ai_denoise_warm(&denoise),
+            "Develop leaves its first run out now"
+        );
+        assert!(
+            !ai_denoise_ran(&denoise),
+            "an export still counts it (MEMNR3)"
+        );
         // The next decode's network runs: its first run is held meanwhile.
         let before = first_runs();
         let fresh = MosaicDenoise::new(network.clone(), 1.0);
-        let counting = counting_ai_denoise(fresh, false, Class::Export);
-        (counting.progress.as_ref().unwrap())(1, 10);
+        let counting_fresh = count(&fresh);
+        (counting_fresh.progress.as_ref().unwrap())(1, 10);
         assert_eq!(first_runs(), before + 1);
-        drop(counting);
+        drop(counting_fresh);
         assert_eq!(first_runs(), before);
         assert!(ai_denoise_warm(&denoise));
-        // Once run, a cache hit after it holds nothing.
-        let counting = counting_ai_denoise(denoise.clone(), false, Class::Export);
+        assert!(ai_denoise_ran(&denoise));
+        // Once run, a cache hit after it holds nothing, nor does a decode
+        // whose estimate left the first run out.
+        let left_out = counting_ai_denoise(denoise.clone(), false, Class::Export, false);
+        (left_out.progress.as_ref().unwrap())(1, 10);
+        assert_eq!(first_runs(), before);
+        drop(left_out);
+        let counting = count(&denoise);
         (counting.progress.as_ref().unwrap())(3, 10);
         assert_eq!(told.load(Ordering::SeqCst), 3);
         assert_eq!(first_runs(), before);
@@ -2215,10 +2340,11 @@ mod tests {
         // Another instance is not warm; a dropped one leaves no entry.
         let other: Arc<dyn MosaicDenoiser> = Arc::new(Network);
         let other_denoise = MosaicDenoise::new(other.clone(), 1.0);
-        let counting = counting_ai_denoise(other_denoise.clone(), false, Class::Export);
+        let counting = count(&other_denoise);
         assert!(!ai_denoise_warm(&other_denoise));
         (counting.progress.as_ref().unwrap())(1, 1);
         assert!(ai_denoise_warm(&other_denoise));
+        assert_eq!(first_runs(), before, "its estimate counted the first run");
         drop((counting, other_denoise));
         let weak = Arc::downgrade(&other);
         drop(other);
@@ -2230,6 +2356,114 @@ mod tests {
                 .iter()
                 .any(|(w, _)| std::ptr::addr_eq(w.as_ptr(), weak.as_ptr()))
         );
+    }
+
+    /// G74/MEMNR3: after a cache hit (the network not run yet) an export's
+    /// photos still count AI Denoise's first run, so when a later photo
+    /// misses the cache two further photos do not start beside its network
+    /// without room for it; the run's only photo in flight whose sole
+    /// shortfall is the first run starts at once (a cached batch after a
+    /// restart does not wait `EXPORT_ALONE_WAIT` per photo), and its decode
+    /// holds the first run if the network runs. Once the network has run,
+    /// waiting photos take the estimate without it.
+    #[test]
+    fn a_cached_ai_denoise_keeps_its_first_run_for_further_photos() {
+        let broker: &'static Broker = Box::leak(Box::new(Broker::new()));
+        // About 7 GB available beside the floor: room for a photo without the
+        // first run (≈ 1.6 GB at 24 MP), not with it (≈ 9.1 GB).
+        let room: &'static AtomicU64 = Box::leak(Box::new(AtomicU64::new(7_000)));
+        let photo = ExportPhoto {
+            pixels: Some(24_000_000),
+            recipes: 1,
+            // Seen only cached: the network has not run.
+            ai_denoise: ExportDenoise::Full { warm: false },
+            super_resolution: false,
+        };
+        let (cold, warm) = export_requests(photo);
+        let warm = warm.expect("a request without the first run");
+        assert_eq!(cold.need - warm.need, AI_DENOISE_FIRST_RUN_FULL_BYTES);
+        assert!(cold.need > 7_000 * MB && warm.need < 2_000 * MB);
+        assert_eq!(
+            export_requests(ExportPhoto {
+                ai_denoise: ExportDenoise::Full { warm: true },
+                ..photo
+            })
+            .1,
+            None
+        );
+        static RAN: AtomicBool = AtomicBool::new(false);
+        let ran = &RAN;
+        fn ran_now() -> bool {
+            RAN.load(Ordering::SeqCst)
+        }
+        let run = Arc::new(ExportRun::default());
+        let admit = move |run: &Arc<ExportRun>| {
+            admit_export_photo_with(
+                broker,
+                &room_of(room),
+                Duration::from_millis(5),
+                TEST_WAITS,
+                run,
+                cold,
+                Some(WithoutFirstRun {
+                    request: warm,
+                    ran: &ran_now,
+                }),
+                || false,
+            )
+        };
+
+        // Alone and short of the first run only: at once, without it.
+        let started = Instant::now();
+        let first = admit(&run).expect("alone, it starts");
+        assert!(started.elapsed() < TEST_WAITS.other, "no alone wait");
+        assert!(!first.first_run_counted());
+        assert_eq!(broker.held()[0].estimate, warm.need);
+
+        // Two further photos (a later one misses the cache, its network
+        // runs) do not start beside it, past the alone wait.
+        let spawn = |run: &Arc<ExportRun>| {
+            let run = Arc::clone(run);
+            std::thread::spawn(move || admit(&run))
+        };
+        let (second, third) = (spawn(&run), spawn(&run));
+        std::thread::sleep(TEST_WAITS.other * 4);
+        assert_eq!(*run.running.lock().unwrap(), 1, "they wait for room");
+        assert_eq!(broker.held().len(), 1);
+
+        // The network ran: they take the estimate without the first run, and
+        // both fit beside the first (7000 - 1600 unspent).
+        ran.store(true, Ordering::SeqCst);
+        let second = second.join().unwrap().expect("room without the first run");
+        let third = third.join().unwrap().expect("room without the first run");
+        assert!(second.first_run_counted() && third.first_run_counted());
+        assert_eq!(*run.running.lock().unwrap(), 3);
+        assert!(broker.held().iter().all(|h| h.estimate == warm.need));
+        drop((first, second, third));
+        assert!(broker.held().is_empty());
+
+        // Not alone, the first run still counted: a photo beside another
+        // waits; when that one ends it starts at once, alone.
+        ran.store(false, Ordering::SeqCst);
+        let first = admit(&run).expect("alone");
+        let waiting = spawn(&run);
+        std::thread::sleep(TEST_WAITS.other * 3);
+        assert_eq!(*run.running.lock().unwrap(), 1);
+        drop(first);
+        let second = waiting.join().unwrap().expect("alone now");
+        assert!(!second.first_run_counted());
+        drop(second);
+
+        // Alone but short even without the first run: the alone wait, then
+        // held with the whole estimate (the first run counted).
+        room.store(1_000, Ordering::SeqCst);
+        let started = Instant::now();
+        let short = admit(&run).expect("alone, after its wait");
+        assert!(started.elapsed() >= TEST_WAITS.other);
+        assert!(short.first_run_counted());
+        assert_eq!(broker.held()[0].estimate, cold.need);
+        drop(short);
+        assert!(broker.held().is_empty());
     }
 
     /// Where masking and exports take turns, a Subject click waits for the
@@ -2252,6 +2486,7 @@ mod tests {
             TEST_WAITS,
             &run,
             turn,
+            None,
             || false,
         )
         .expect("room");
@@ -2265,6 +2500,7 @@ mod tests {
             TEST_WAITS,
             &run,
             turn,
+            None,
             || false,
         )
         .expect("granted beside the waiting click");
@@ -2281,6 +2517,7 @@ mod tests {
             TEST_WAITS,
             &other_run,
             plain,
+            None,
             || false,
         )
         .expect("alone");
