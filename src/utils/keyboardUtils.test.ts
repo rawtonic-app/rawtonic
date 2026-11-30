@@ -5,6 +5,7 @@ import {
   buildComboMap,
   conflictingActions,
   fieldOwnsKey,
+  comboKeyChar,
   formatCombo,
   eventCode,
   normalizeCombo,
@@ -103,6 +104,36 @@ describe('keybinds', () => {
     expect(shortcutHint('toggle_export', null, 'macos')).toBe('⇧⌘E');
     expect(shortcutHint('toggle_export', null, 'windows')).toBe('Ctrl+Shift+E');
     expect(shortcutHint('copy_files', null, 'macos')).toBeNull();
+  });
+
+  it('names a dead key by its US place, not by a speck like "¨"', () => {
+    setLayoutChars(
+      new Map([
+        ['BracketRight', '¨'],
+        ['BracketLeft', 'ü']
+      ])
+    );
+    try {
+      expect(formatCombo(['BracketRight'], 'windows')).toBe(']');
+      expect(formatCombo(['BracketLeft'], 'windows')).toBe('Ü');
+      expect(comboKeyChar('BracketRight')).toBe('¨'); // native menu key equivalents keep the real character
+    } finally {
+      setLayoutChars(new Map());
+    }
+  });
+
+  it("keeps a dead key's own character when its US name is typed by another key", () => {
+    setLayoutChars(
+      new Map([
+        ['BracketRight', '¨'],
+        ['BracketLeft', ']']
+      ])
+    );
+    try {
+      expect(formatCombo(['BracketRight'], 'windows')).toBe('¨');
+    } finally {
+      setLayoutChars(new Map());
+    }
   });
 
   it('names punctuation as the keyboard layout types it, and zooms with ⌘+ and ⌘- on every layout', () => {

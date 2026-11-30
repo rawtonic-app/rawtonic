@@ -1074,7 +1074,24 @@ pub async fn apply_ai_denoise(
         None => {
             let cancel_token = Some(rawtonic_runtime::CancelToken::new(tracker, my_generation));
             let decode_source = source.clone();
+            let denoise_fast = applied_ai.map(|ai| ai.fast);
             let ((image, measures), exif, skipped) = tokio::task::spawn_blocking(move || {
+                // AI Denoise counts in the memory budget while it runs.
+                let warm = denoise
+                    .as_ref()
+                    .is_some_and(crate::memory_broker::ai_denoise_warm);
+                let denoise = denoise.map(|denoise| {
+                    crate::memory_broker::counting_ai_denoise(
+                        denoise,
+                        denoise_fast.unwrap_or(false),
+                        rawtonic_runtime::memory_budget::Class::Visible,
+                    )
+                });
+                let _denoise_memory = denoise_fast.and_then(|fast| {
+                    crate::memory_broker::photo_pixels(Path::new(&decode_source)).map(|pixels| {
+                        crate::memory_broker::hold_ai_denoise_decode(pixels, fast, warm)
+                    })
+                });
                 let bytes = fs::read(&decode_source).map_err(|e| e.to_string())?;
                 let image = load_base_image_measured_for(
                     &bytes,
@@ -1410,7 +1427,18 @@ pub async fn load_image(
             .is_none_or(|p| p.path != path))
     .then(|| draft_sink(&app_handle, &path, my_generation));
     let cache_key = decoded_cache_key_for(&source_path_str, denoise.as_ref(), variant, &decoder);
-    let decode_denoise = denoise.clone();
+    // The memory budget learns when its network runs.
+    let denoise_warm = denoise
+        .as_ref()
+        .is_some_and(crate::memory_broker::ai_denoise_warm);
+    let denoise_fast = applied_ai.map(|ai| ai.fast);
+    let decode_denoise = denoise.clone().map(|denoise| {
+        crate::memory_broker::counting_ai_denoise(
+            denoise,
+            denoise_fast.unwrap_or(false),
+            rawtonic_runtime::memory_budget::Class::Visible,
+        )
+    });
 
     let cached_data = {
         let mut cache = develop
@@ -1472,6 +1500,12 @@ pub async fn load_image(
             });
             // Its decode goes first (the background work waits).
             let _decoding = held.is_none().then(crate::multi_view_prefetch::PrimaryDecode::start);
+            // AI Denoise counts in the memory budget while it runs.
+            let _denoise_memory = denoise_fast.filter(|_| held.is_none()).and_then(|fast| {
+                crate::memory_broker::photo_pixels(Path::new(&path_clone)).map(|pixels| {
+                    crate::memory_broker::hold_ai_denoise_decode(pixels, fast, denoise_warm)
+                })
+            });
 
             #[allow(clippy::type_complexity)]
             let result: Result<((Arc<DynamicImage>, Option<DecodeMeasures>), HashMap<String, String>), CommandError> =

@@ -102,7 +102,13 @@ describe('interrupted batches', () => {
     answer([rating], calls);
     await offerInterruptedBatches('/job');
     expect(entry()?.title).toBe('Interrupted: Rating 4 applied to 2 of 4 photos');
+    const changed = vi.fn();
+    window.addEventListener('rawtonic:catalog-changed', changed);
     await action('Undo the applied part').run();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    window.removeEventListener('rawtonic:catalog-changed', changed);
+    // Two writes, one catalog change: searches and counts are asked once (XMPQ1).
+    expect(changed).toHaveBeenCalledTimes(1);
     const rated = calls.filter(([command]) => command === 'set_rating_for_paths').map(([, args]) => args);
     expect(rated).toEqual([
       { paths: ['/a', '/c'], rating: 1, directory: '/job' },

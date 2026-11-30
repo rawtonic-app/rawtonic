@@ -223,7 +223,7 @@ it("shows a job's photos live, with time left, reasons and their files", async (
       .map((row) => row.textContent)
   ).toEqual(['0.RAFDone in 10.0 sShow', '1.RAFDecoder said no', '2.RAFReading the photo…', '3.RAFWaiting']);
   // Its exported files can be revealed while the rest run.
-  expect(screen.getByRole('button', { name: 'Show in file manager' })).toBeTruthy();
+  expect(screen.getByRole('button', { name: 'Show in Explorer' })).toBeTruthy();
   expect(screen.getByRole('button', { name: 'Show' })).toBeTruthy();
   // Counted from the photos, not the job's count from before the run.
   expect(screen.getByText(/Exporting \(1 of 4 exported\)/)).toBeTruthy();
@@ -250,7 +250,7 @@ it("reveals a finished job's files and closes with Escape", async () => {
   const onClose = vi.fn();
   useProcessStore.setState({ exportQueue: [job({ state: 'done', done: 1 })] });
   render(<ExportQueuePanel onClose={onClose} />);
-  fireEvent.click(screen.getByRole('button', { name: 'Show in file manager' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Show in Explorer' }));
   await vi.waitFor(() => expect(invoke).toHaveBeenCalledWith('show_in_finder', { path: '/out/1.jpg' }));
   expect(await screen.findByText('/out')).toBeTruthy();
   // The app's shortcuts (Escape reverts a crop or leaves Develop) listen on
@@ -258,7 +258,7 @@ it("reveals a finished job's files and closes with Escape", async () => {
   const reachedShortcuts = vi.fn();
   const shortcuts = (e: KeyboardEvent) => reachedShortcuts(e.defaultPrevented);
   window.addEventListener('keydown', shortcuts);
-  fireEvent.keyDown(screen.getByRole('button', { name: 'Show in file manager' }), { key: 'Escape', code: 'Escape' });
+  fireEvent.keyDown(screen.getByRole('button', { name: 'Show in Explorer' }), { key: 'Escape', code: 'Escape' });
   window.removeEventListener('keydown', shortcuts);
   expect(onClose).toHaveBeenCalled();
   expect(reachedShortcuts).toHaveBeenCalledWith(true);
@@ -270,7 +270,7 @@ it('leaves Enter and Space on its buttons to the buttons', () => {
   // As the crop tool's Enter does: it takes the key and the button's press with it.
   const shortcut = vi.fn((e: KeyboardEvent) => e.preventDefault());
   window.addEventListener('keydown', shortcut);
-  const button = screen.getByRole('button', { name: 'Show in file manager' });
+  const button = screen.getByRole('button', { name: 'Show in Explorer' });
   fireEvent.keyDown(button, { key: 'Enter', code: 'Enter' });
   fireEvent.keyDown(button, { key: ' ', code: 'Space' });
   window.removeEventListener('keydown', shortcut);

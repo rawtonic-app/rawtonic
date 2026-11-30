@@ -2,6 +2,7 @@
 import { afterAll, expect, it, vi } from 'vitest';
 import { invoke } from '@tauri-apps/api/core';
 import { CATALOG_CHANGED, invokeInOrder } from './catalogWrites';
+import { XMP_STATUS_CHANGED } from './catalogEvents';
 import { PHOTO_WRITES_SETTLED } from './photoWrites';
 
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }));
@@ -151,4 +152,35 @@ it('announces only the photographs a keyword batch could not save, the others as
   } finally {
     window.removeEventListener(PHOTO_WRITES_SETTLED, settled);
   }
+});
+
+it('announces a sidecar-only write as an XMP status change, not as a catalog change (XMPQ1)', async () => {
+  vi.mocked(invoke).mockResolvedValue({ written: 1, unsaved: [] });
+  const catalog = vi.fn();
+  const status = vi.fn();
+  window.addEventListener(CATALOG_CHANGED, catalog);
+  window.addEventListener(XMP_STATUS_CHANGED, status);
+  await invokeInOrder('session_write_pending_xmp', { paths: ['/a'] }, 'pendingXmp', { sidecarsOnly: true });
+  await vi.waitFor(() => expect(status).toHaveBeenCalledTimes(1));
+  expect(catalog).not.toHaveBeenCalled();
+  // A metadata write still tells searches.
+  await invokeInOrder('set_rating_for_paths', { paths: ['/a'], rating: 2 });
+  await vi.waitFor(() => expect(catalog).toHaveBeenCalledTimes(1));
+  expect(status).toHaveBeenCalledTimes(1);
+  window.removeEventListener(CATALOG_CHANGED, catalog);
+  window.removeEventListener(XMP_STATUS_CHANGED, status);
+});
+
+it('leaves the announcement of quiet batch parts to the batch, and announces other writes meanwhile (XMPQ1)', async () => {
+  vi.mocked(invoke).mockResolvedValue([]);
+  const catalog = vi.fn();
+  window.addEventListener(CATALOG_CHANGED, catalog);
+  for (const rating of [1, 2])
+    await invokeInOrder('set_rating_for_paths', { paths: [`/${rating}`], rating }, undefined, { quiet: true });
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(catalog).not.toHaveBeenCalled();
+  // A rating given meanwhile is announced as always.
+  await invokeInOrder('set_rating_for_paths', { paths: ['/other'], rating: 5 });
+  await vi.waitFor(() => expect(catalog).toHaveBeenCalledTimes(1));
+  window.removeEventListener(CATALOG_CHANGED, catalog);
 });

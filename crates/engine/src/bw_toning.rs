@@ -6,10 +6,12 @@
 //! Capture One tones a B&W photo as a function of the grey value alone (a
 //! gradient map: a table read off a grey ramp reproduces its toned photos to
 //! ΔE00 0.05), as Rawtonic's Lightroom-type Color Grading does on greys (the
-//! Lightroom proxy here: no Camera Raw B&W toning renders exist), so the tint is evaluated
-//! here once per recipe into a small table of Oklab (dL, da, db) by the
+//! Lightroom proxy in SPT1). Rawtonic evaluates the tint once per recipe
+//! into a small table of Oklab (dL, da, db) by the
 //! grey's Oklab lightness, which the shader adds after the curves
 //! (`apply_bw_toning`).
+//! The later Camera Raw B&W reference renders are documented in the notes
+//! (`benchmark-results/spt2-2026-11-25/REPORT.md`).
 //!
 //! - Hue: the Oklab hue of the fully saturated sRGB colour of that hue (the
 //!   colour the slider shows), turning with lightness as Capture One's and

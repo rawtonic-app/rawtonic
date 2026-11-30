@@ -41,6 +41,20 @@ impl CatalogError {
         })
     }
 
+    /// Whether another connection held the library's write lock longer
+    /// than this one waits (SQLite BUSY or LOCKED): worth trying again.
+    pub fn is_busy(&self) -> bool {
+        let sqlite = |e: &rusqlite::Error| {
+            matches!(
+                e.sqlite_error_code(),
+                Some(rusqlite::ErrorCode::DatabaseBusy | rusqlite::ErrorCode::DatabaseLocked)
+            )
+        };
+        self.any(&|e| matches!(e, Self::Sqlite(e) if sqlite(e)), &|cause| {
+            cause.downcast_ref::<rusqlite::Error>().is_some_and(sqlite)
+        })
+    }
+
     /// Whether the photograph is offline, also inside context.
     pub fn is_xmp_offline(&self) -> bool {
         self.any(&|e| matches!(e, Self::XmpOffline), &|_| false)
@@ -138,6 +152,22 @@ pub(crate) use {bail, ensure};
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_held_write_lock_is_busy_also_inside_context() {
+        let locked = || {
+            rusqlite::Error::SqliteFailure(
+                rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_BUSY),
+                None,
+            )
+        };
+        assert!(CatalogError::from(locked()).is_busy());
+        assert!(
+            CatalogError::Other(anyhow::Error::from(locked()).context("writing facts")).is_busy()
+        );
+        assert!(!CatalogError::UnknownAlbum.is_busy());
+        assert!(!CatalogError::from(rusqlite::Error::QueryReturnedNoRows).is_busy());
+    }
 
     #[test]
     fn messages_stay_as_users_see_them() {

@@ -861,7 +861,7 @@ fn variant_table_allocates_only_the_pages_in_use() {
     assert!(table.get(RAW_DEFAULT_PREVIEW_FEATURES).is_none());
     let used = [
         RAW_DEFAULT_PREVIEW_FEATURES,
-        RAW_DEFAULT_PREVIEW_FEATURES | TONE_PREVIEW_FEATURE | BLACKS_V16_FEATURE,
+        RAW_DEFAULT_PREVIEW_FEATURES | TONE_PREVIEW_FEATURE | SHADOWS_V20_FEATURE,
         ALL_PREVIEW_FEATURES,
         TONE_PREVIEW_FEATURE | VIBRANCE_V2_FEATURE,
     ];
@@ -13379,6 +13379,49 @@ fn grey_texture(
         .create_view(&Default::default())
 }
 
+/// `grey_texture` with a colour per pixel (linear, negative channels kept).
+fn rgb_texture(
+    context: &GpuContext,
+    width: u32,
+    height: u32,
+    colours: &[[f32; 3]],
+) -> wgpu::TextureView {
+    assert_eq!(colours.len(), (width * height) as usize);
+    let data: Vec<f16> = colours
+        .iter()
+        .flat_map(|c| {
+            [
+                f16::from_f32(c[0]),
+                f16::from_f32(c[1]),
+                f16::from_f32(c[2]),
+                f16::ONE,
+            ]
+        })
+        .collect();
+    context
+        .device
+        .create_texture_with_data(
+            &context.queue,
+            &wgpu::TextureDescriptor {
+                label: Some("Colour test scene"),
+                size: wgpu::Extent3d {
+                    width,
+                    height,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rgba16Float,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                view_formats: &[],
+            },
+            TextureDataOrder::MipMajor,
+            bytemuck::cast_slice(&data),
+        )
+        .create_view(&Default::default())
+}
+
 /// The base looks a RAW renders with, as (name, tonemapper mode, curve
 /// flag): Classic (0), AgX (1), Standard (2) and the Camera Raw look (3)
 /// with neutral colour (flag 2) and through the own-curve path given the
@@ -16096,6 +16139,245 @@ fn tone_version_24_highlights_no_rim_in_bright_shapes() {
             worst[0]
         );
     }
+}
+
+/// Bright bars on a dark ground (SHBW1): bars 160 px wide every 320 px at
+/// −0.5 EV (white once displayed) on a ground at −5.5 EV, both with a faint
+/// texture, their edges in focus (a logistic over about 1 px). The ground
+/// beside a bar is where raised Blacks read a level pulled up by the bar,
+/// the bar beside the ground where lowered Whites read a base pulled down.
+fn edge_level_v25_bars(width: u32, height: u32) -> Vec<f32> {
+    (0..height)
+        .flat_map(|y| (0..width).map(move |x| (x, y)))
+        .map(|(x, y)| {
+            let centre = (x / 320) as f32 * 320.0 + 160.0;
+            let d = (x as f32 + 0.5 - centre).abs();
+            let inside = 1.0 / (1.0 + ((d - 80.0) / 0.4).exp());
+            let texture = 0.05 * ((x as f32 * 0.37).sin() * (y as f32 * 0.23).cos());
+            let bright = (2.0f32).powf(-0.5 + texture);
+            let ground = (2.0f32).powf(-5.5 + texture);
+            ground + (bright - ground) * inside
+        })
+        .collect()
+}
+
+#[test]
+#[ignore = "requires a native GPU; raised Blacks and lowered Whites of tone version 25 draw no line beside strong edges"]
+fn tone_version_25_blacks_and_whites_keep_no_line_beside_strong_edges() {
+    let context = context();
+    // 1080 rows: the rings at their reference size.
+    let (width, height) = (1280u32, 1080u32);
+    let _limit = DeviceCompileLimit::set(&context);
+    let processor = GpuProcessor::for_exports(context.clone(), width, height).unwrap();
+    let bars = grey_texture(&context, width, height, &edge_level_v25_bars(width, height));
+    let with = |recipe: &serde_json::Value, version: u64| {
+        let mut recipe = recipe.clone();
+        recipe["toneVersion"] = json!(version);
+        recipe
+    };
+    let render = |recipe: serde_json::Value, look: (u32, f32)| {
+        render_raw_look(&processor, &bars, (width, height), &recipe, look)
+    };
+    // Without raised Blacks or lowered Whites version 25 renders as version
+    // 24, and so do they under the other looks.
+    for recipe in [
+        json!({}),
+        json!({ "shadows": 60, "highlights": -60 }),
+        json!({ "blacks": -40, "whites": 40, "contrast": 30 }),
+    ] {
+        assert_same_export(
+            &render(with(&recipe, 24), (3, 2.0)),
+            &render(with(&recipe, 25), (3, 2.0)),
+            &format!("{recipe}"),
+        );
+    }
+    for look in [(2, 2.0), (0, 2.0)] {
+        let recipe = json!({ "blacks": 100, "whites": -100 });
+        assert!(
+            render(with(&recipe, 24), look) == render(with(&recipe, 25), look),
+            "{recipe} under {look:?} differs"
+        );
+    }
+    let w = width as usize;
+    let profile = |img: &[[u16; 3]]| {
+        (0..w)
+            .map(|x| {
+                (100..980)
+                    .map(|r| lstar_of_codes(&img[r * w + x]))
+                    .sum::<f64>()
+                    / 880.0
+            })
+            .collect::<Vec<f64>>()
+    };
+    // The largest departure, within 40 px of the bars' edges, of a side's
+    // profile from that side's level far from the edges (60–80 px in), in
+    // the direction of the slider's own line: the ground darker than its
+    // level (Blacks), the bar lighter than its middle (Whites).
+    let line = |p: &[f64], on_bar: bool| {
+        let mut worst = 0.0f64;
+        for bar in 1..w / 320 - 1 {
+            for edge in [bar * 320 + 80, bar * 320 + 240] {
+                let inward = |k: usize| {
+                    if (edge == bar * 320 + 80) == on_bar {
+                        edge + k
+                    } else {
+                        edge - k
+                    }
+                };
+                let far = (60..80).map(|k| p[inward(k)]).sum::<f64>() / 20.0;
+                for k in 3..40 {
+                    let v = p[inward(k)];
+                    worst = worst.max(if on_bar { v - far } else { far - v });
+                }
+            }
+        }
+        worst
+    };
+    for (recipe, on_bar) in [
+        (json!({ "blacks": 100 }), false),
+        (json!({ "whites": -100 }), true),
+    ] {
+        let v24 = profile(&render(with(&recipe, 24), (3, 2.0)));
+        let v25 = profile(&render(with(&recipe, 25), (3, 2.0)));
+        let (before, after) = (line(&v24, on_bar), line(&v25, on_bar));
+        eprintln!("{recipe}: line beside the bars' edges {before:.2} → {after:.2} L*");
+        assert!(
+            before > 1.0,
+            "{recipe}: version 24's line {before:.2} L* (the chart no longer shows it)"
+        );
+        // The artefact gate's rim limit.
+        assert!(
+            after <= 1.0,
+            "{recipe}: line {after:.2} L* (version 24 {before:.2})"
+        );
+        // Away from the edges both versions read the blurs' level.
+        for x in (0..w).filter(|x| {
+            let d = (*x as f64 + 0.5 - ((x / 320) as f64 * 320.0 + 160.0)).abs();
+            (d - 80.0).abs() > 30.0
+        }) {
+            assert!(
+                (v24[x] - v25[x]).abs() < 0.05,
+                "{recipe}: x {x} {:.3} vs {:.3}",
+                v24[x],
+                v25[x]
+            );
+        }
+    }
+    // A saturated colour beyond sRGB (linear (0.18, −0.07, 0.50), purple)
+    // beside the same neutral bars at 0.70: the side level must measure the
+    // colour as the tone stage does (negative channels floored), or raised
+    // Blacks brightens a strip of the purple beside the bars (review r1).
+    let purple: Vec<[f32; 3]> = edge_level_v25_bars(width, height)
+        .iter()
+        .map(|&v| {
+            let t = ((v.log2() + 5.5) / 5.0).clamp(0.0, 1.0);
+            let ground = [0.18f32, -0.07, 0.50];
+            [0, 1, 2].map(|c| ground[c] + (0.70 - ground[c]) * t)
+        })
+        .collect();
+    let purple = rgb_texture(&context, width, height, &purple);
+    let recipe = json!({ "blacks": 100 });
+    for version in [24u64, 25] {
+        let p = profile(&render_raw_look(
+            &processor,
+            &purple,
+            (width, height),
+            &with(&recipe, version),
+            (3, 2.0),
+        ));
+        // Either way: a lighter strip or a darker line on the purple ground.
+        let mut worst = 0.0f64;
+        for bar in 1..w / 320 - 1 {
+            for edge in [bar * 320 + 80, bar * 320 + 240] {
+                let outward = |k: usize| {
+                    if edge == bar * 320 + 80 {
+                        edge - k
+                    } else {
+                        edge + k
+                    }
+                };
+                let far = (60..80).map(|k| p[outward(k)]).sum::<f64>() / 20.0;
+                for k in 3..40 {
+                    worst = worst.max((p[outward(k)] - far).abs());
+                }
+            }
+        }
+        eprintln!("blacks +100, version {version}: purple ground beside the bars {worst:.2} L*");
+        if version == 25 {
+            assert!(worst <= 1.0, "purple ground beside the bars {worst:.2} L*");
+        }
+    }
+    // A layer raising Shadows only in a small corner (no effect on the
+    // measured rows) turns on the raised-Shadows code for the whole export;
+    // where the layer is zero the tone stage takes the version-13 branch,
+    // which must read the corrected blur too (review r2).
+    let corner = json!({"id":"m","name":"m","visible":true,"invert":false,"opacity":100,
+        "subMasks":[{"id":"r","type":"radial","visible":true,"invert":false,"opacity":100,
+            "mode":"additive","parameters":{"centerX":40,"centerY":40,"radiusX":30,
+            "radiusY":30,"rotation":0,"feather":0.5}}],
+        "adjustments":{"shadows":60}});
+    let masked = with(&json!({ "blacks": 100, "masks": [corner] }), 25);
+    let adjustments = raw_look_adjustments(&masked, (3, 2.0));
+    assert_ne!(preview_features(&adjustments) & SHADOWS_V13_FEATURE, 0);
+    let bitmaps = generated_profile_masks(&masked, width, height);
+    let (pixels, ..) = processor
+        .run(
+            &bars,
+            width,
+            height,
+            RenderRequest {
+                adjustments,
+                mask_bitmaps: &bitmaps,
+                lut: None,
+                roi: None,
+            },
+            false,
+            RenderOutputPrecision::SixteenBit,
+        )
+        .unwrap();
+    let RenderedPixels::U16(pixels) = pixels else {
+        unreachable!()
+    };
+    let pixels: Vec<[u16; 3]> = pixels.chunks(4).map(|p| [p[0], p[1], p[2]]).collect();
+    let after = line(&profile(&pixels), false);
+    eprintln!("blacks +100 with a Shadows layer elsewhere: line {after:.2} L*");
+    assert!(
+        after <= 1.0,
+        "blacks +100 with a Shadows layer elsewhere: line {after:.2} L*"
+    );
+    // Dark shapes against light that is not near the clip (a dusk sky, the
+    // photo gate's hi02) keep version 24's level: the same bars 2 EV lower,
+    // at Blacks +100, render as version 24 does.
+    let dim = grey_texture(
+        &context,
+        width,
+        height,
+        &edge_level_v25_bars(width, height)
+            .iter()
+            .map(|v| v * 0.25)
+            .collect::<Vec<f32>>(),
+    );
+    let recipe = json!({ "blacks": 100 });
+    let dim_render = |version: u64| {
+        render_raw_look(
+            &processor,
+            &dim,
+            (width, height),
+            &with(&recipe, version),
+            (3, 2.0),
+        )
+    };
+    let (v24, v25) = (profile(&dim_render(24)), profile(&dim_render(25)));
+    let moved = v24
+        .iter()
+        .zip(&v25)
+        .map(|(a, b)| (a - b).abs())
+        .fold(0.0f64, f64::max);
+    eprintln!("blacks +100 beside bars 2 EV below the clip: v24 vs v25 at most {moved:.3} L*");
+    assert!(
+        moved < 0.05,
+        "bars below the clip: version 25 moved {moved:.3} L*"
+    );
 }
 
 /// Bands 128 px wide: textured shadows (about −5 EV) between bright flat

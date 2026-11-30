@@ -88,6 +88,10 @@ override ANCHOR_V23: bool = false;
 // of that version that lower Highlights (gpu_processing.rs
 // `HIGHLIGHTS_V24_FEATURE`).
 override HIGHLIGHTS_V24: bool = false;
+// Raised Blacks' and lowered Whites' side level beside strong edges of tone
+// version 25 (`edge_v25_side`), for recipes of that version that raise
+// Blacks or lower Whites (gpu_processing.rs `EDGE_LEVEL_V25_FEATURE`).
+override EDGE_LEVEL_V25: bool = false;
 // Colour mixer response 2 or 3 (`apply_hsl_panel_v2`, `apply_hsl_panel_v3`)
 // with a slider moved, for the same reason (gpu_processing.rs
 // `HSL_V2_FEATURE`).
@@ -2684,6 +2688,115 @@ fn whites_v12_lower(rgb: vec3<f32>, amount: f32, offset_log: f32) -> vec3<f32> {
 // One's (notes: benchmark-results/whl2-2026-11-22).
 const WHITES_V22_CAP: f32 = 0.25;
 const WHITES_V22_SOFT: f32 = 0.1;
+
+// Tone version 25 (notes: G02, benchmark-results/shbw1-2026-11-29): raised
+// Blacks and lowered Whites read their level beside strong edges from the
+// pixel's own side. Raised Blacks takes its gain at the tonal blur's level,
+// and lowered Whites at a ring of the small blur's (`whites_v10_offset`);
+// both blurs reach across a strong edge, so beside clipped white a dark
+// pixel's level rose and Blacks +100 lifted it less (a dark line, 5.6 L* on
+// the artefact gate's clipped highlights), and inside a white bar a bright
+// pixel's base fell and Whites −100 darkened it less (a light inner outline,
+// 2.6 L*). Version 25 reads sixteen input samples on two rings
+// (EDGE_V25_RING × short side / 1080 px): where any lies a strong step
+// from the pixel (smoothstep over EDGE_V25_STEP EV on the inner ring,
+// EDGE_V25_STEP_OUTER on the outer one, which counts only where the tonal
+// blur is flat within EDGE_V25_SLOPE_AT px of the pixel: on a soft ramp the
+// pixel's own tones rise towards the step and the level may follow them),
+// the level becomes the side level, the mean log luminance of the samples
+// within the step, each weighted by a Gaussian of its distance to the pixel
+// in log luminance (EDGE_V25_RANGE EV), blended back to the blur's level as
+// the spatial share of the samples within the step rises from
+// EDGE_V25_EDGE_FROM to 1. Away from strong edges the level is the blur's,
+// as before. Raised Shadows keeps its wide level: the side level removed its
+// dark halo too (Exposure −2, Shadows +100: 14.7 → 1.6 L* on the gate) but
+// lifted dark texture beside edges as its own tone and lost shadow detail on
+// the slider atlas (+100: 0.25 below Camera Raw's, red); notes: G02.
+const EDGE_V25_RING: vec2<f32> = vec2<f32>(5.0, 11.0);
+const EDGE_V25_OUTER: f32 = 0.6;
+const EDGE_V25_STEP: vec2<f32> = vec2<f32>(1.5, 2.5);
+const EDGE_V25_STEP_OUTER: vec2<f32> = vec2<f32>(1.25, 2.0);
+const EDGE_V25_EDGE_FROM: f32 = 0.97;
+const EDGE_V25_RANGE: f32 = 0.5;
+// The pixel's own weight in the side level.
+const EDGE_V25_OWN: f32 = 0.05;
+const EDGE_V25_FLAT: vec2<f32> = vec2<f32>(0.15, 0.35);
+const EDGE_V25_SLOPE_AT: f32 = 2.0;
+// log2 luminance (input space) below which steps are not told apart.
+const EDGE_V25_FLOOR: f32 = -8.0;
+// log2 luminance (input space, 0 = the sensor's clip) over which the
+// brightest sample brings the side level in.
+const EDGE_V25_CLIP: vec2<f32> = vec2<f32>(-1.5, -0.5);
+
+// Log2 luminance as the tone stage reads it (negative channels floored), so
+// the side level and the levels it replaces measure a colour beyond sRGB
+// alike: with the signed luminance a saturated purple beside a bright
+// neutral read darker in the side level than in the tone stage, and raised
+// Blacks brightened a strip of it (review r1).
+fn edge_v25_log(c: vec3<f32>) -> f32 {
+    return log2(max(get_luma(max(c, vec3<f32>(0.0))), 0.0001));
+}
+
+// The side level at `coords` (photo pixel; `tile` the same pixel in the
+// blur textures): x the share of the blurs' level kept (1 away from strong
+// edges), y the side level's log2 luminance (input space). The outer ring stays within 60 px, inside the 128 px the
+// tiles extend beyond their tile (gpu_processing.rs TILE_OVERLAP).
+fn edge_v25_side(coords: vec2<i32>, tile: vec2<i32>, scale: f32) -> vec2<f32> {
+    let dims = vec2<i32>(input_dims()) - vec2<i32>(1);
+    let own = edge_v25_log(load_input(clamp(coords, vec2<i32>(0), dims)).rgb);
+    // The step is read above a noise floor: in deep high-ISO shadows the
+    // samples' own noise spans more than the step.
+    let own_step = max(own, EDGE_V25_FLOOR);
+    let tdims = vec2<i32>(textureDimensions(tonal_blur_texture)) - vec2<i32>(1);
+    let a = max(1, i32(round(EDGE_V25_SLOPE_AT * scale)));
+    let t0 = blur_log_luma(textureLoad(tonal_blur_texture, clamp(tile, vec2<i32>(0), tdims), 0).rgb);
+    var bend = 0.0;
+    for (var k = 0u; k < 4u; k = k + 1u) {
+        let axis = select(vec2<i32>(0, a), vec2<i32>(a, 0), k < 2u);
+        let offset = select(-axis, axis, k % 2u == 0u);
+        let t = blur_log_luma(textureLoad(tonal_blur_texture, clamp(tile + offset, vec2<i32>(0), tdims), 0).rgb);
+        bend = max(bend, abs(t - t0));
+    }
+    let flat = 1.0 - smoothstep(EDGE_V25_FLAT.x, EDGE_V25_FLAT.y, bend);
+    var sum = EDGE_V25_OWN * own;
+    var wsum = EDGE_V25_OWN;
+    var keep = 0.0;
+    var total = 0.0;
+    var brightest = own;
+    for (var ring = 0u; ring < 2u; ring = ring + 1u) {
+        let r = clamp(EDGE_V25_RING[ring] * scale, 1.0, 60.0);
+        let dd = i32(round(r));
+        let dg = i32(round(r * 0.7071));
+        let sw = select(EDGE_V25_OUTER, 1.0, ring == 0u);
+        let step = select(EDGE_V25_STEP_OUTER, EDGE_V25_STEP, ring == 0u);
+        let offsets = array<vec2<i32>, 8>(
+            vec2<i32>(dd, 0), vec2<i32>(-dd, 0), vec2<i32>(0, dd), vec2<i32>(0, -dd),
+            vec2<i32>(dg, dg), vec2<i32>(-dg, dg), vec2<i32>(dg, -dg), vec2<i32>(-dg, -dg));
+        for (var k = 0u; k < 8u; k = k + 1u) {
+            let g = edge_v25_log(load_input(clamp(coords + offsets[k], vec2<i32>(0), dims)).rgb);
+            brightest = max(brightest, g);
+            let d = max(g, EDGE_V25_FLOOR) - own_step;
+            let w = (1.0 - smoothstep(step.x, step.y, abs(d))) * sw;
+            var gone = sw - w;
+            if (ring > 0u) {
+                gone *= flat;
+            }
+            keep += sw - gone;
+            total += sw;
+            let t = d / EDGE_V25_RANGE;
+            let ws = w * exp(-0.5 * t * t);
+            sum += ws * g;
+            wsum += ws;
+        }
+    }
+    // Only beside light near the sensor's clip (or a pixel there itself):
+    // dark silhouettes against a mid-bright sky keep the blurs' level, which
+    // holds them dark as Camera Raw does (photo gate hi02: leaves against a
+    // dusk sky at Shadows +100 / Blacks +30 lifted flat, +3 dE00 from it).
+    let near_clip = smoothstep(EDGE_V25_CLIP.x, EDGE_V25_CLIP.y, brightest);
+    let share = smoothstep(EDGE_V25_EDGE_FROM, 1.0, keep / total);
+    return vec2<f32>(1.0 - (1.0 - share) * near_clip, sum / wsum);
+}
 
 fn whites_v22_offset(offset_log: f32) -> f32 {
     let d = offset_log - WHITES_V22_CAP;
@@ -12940,6 +13053,9 @@ fn main(
     composite_rgb_linear = apply_centre_tonal_and_color(composite_rgb_linear, adjustments.global.centre, absolute_coord_i);
     if (ENABLE_TONE) {
         var wide_luma = 0.0;
+        // The tonal blur the tone stage reads; tone version 25 scales it
+        // beside strong edges for raised Blacks (below).
+        var tone_blurred = tonal_blurred;
         if (t_shadows > 0.0 && adjustments.global.tone_version > 5.5) {
             wide_luma = shadows_v6_level(id.xy);
         }
@@ -12957,6 +13073,22 @@ fn main(
         if (WHITES_V22 && t_whites < 0.0 && adjustments.global.tone_version > 21.5 && base_look_is_camera_raw()) {
             whites_offset = whites_v22_offset(whites_offset);
         }
+        // Apart from the lines above, so pipelines without EDGE_LEVEL_V25
+        // compile the code they always had.
+        if (EDGE_LEVEL_V25 && is_raw == 1u && adjustments.global.tone_version > 24.5 && base_look_is_camera_raw() && (t_blacks > 0.0 || t_whites < 0.0)) {
+            let edge_v25 = edge_v25_side(absolute_coord_i, vec2<i32>(id.xy), scale);
+            if (t_whites < 0.0 && edge_v25.x < 1.0) {
+                let own = edge_v25_log(load_input(absolute_coord_i).rgb);
+                whites_offset = mix(own - edge_v25.y, whites_offset, edge_v25.x);
+            }
+            // Raised Blacks' level is the tonal blur's luminance (the tone
+            // stage's `tonal_level`): the blur scaled to the side level, so
+            // the stage's functions stay as they are.
+            if (t_blacks > 0.0 && edge_v25.x < 1.0) {
+                let level = edge_v25_log(tonal_blurred);
+                tone_blurred = tonal_blurred * exp2(mix(edge_v25.y, level, edge_v25.x) - level);
+            }
+        }
         // Version 18 gives the RAW look's black point Blacks amounts beyond
         // version 17's −100 (image_processing.rs `blacks_amount_v18`, for a
         // RAW with the Standard tone mapper, which its base look turns into
@@ -12968,17 +13100,17 @@ fn main(
             scene_blacks = max(t_blacks, -2.5);
         }
         if (SHADOWS_V20 && t_shadows > 0.0 && adjustments.global.tone_version > 19.5) {
-            composite_rgb_linear = apply_tonal_adjustments_v20(composite_rgb_linear, tonal_blurred, wide_luma, whites_offset, is_raw, t_contrast, t_shadows, t_whites, scene_blacks, exposure_gain);
+            composite_rgb_linear = apply_tonal_adjustments_v20(composite_rgb_linear, tone_blurred, wide_luma, whites_offset, is_raw, t_contrast, t_shadows, t_whites, scene_blacks, exposure_gain);
         } else if (adjustments.global.tone_version < 5.5) {
             if (TONE_V5) {
                 composite_rgb_linear = apply_tonal_adjustments_v5(composite_rgb_linear, tonal_blurred, is_raw, t_contrast, t_shadows, t_whites, scene_blacks, exposure_gain);
             }
         } else if (SHADOWS_V13 && adjustments.global.tone_version > 12.5) {
-            composite_rgb_linear = apply_tonal_adjustments_v13(composite_rgb_linear, tonal_blurred, wide_luma, whites_offset, is_raw, t_contrast, t_shadows, t_whites, scene_blacks, exposure_gain);
+            composite_rgb_linear = apply_tonal_adjustments_v13(composite_rgb_linear, tone_blurred, wide_luma, whites_offset, is_raw, t_contrast, t_shadows, t_whites, scene_blacks, exposure_gain);
         } else if (WHITES_V12 && adjustments.global.tone_version > 11.5) {
-            composite_rgb_linear = apply_tonal_adjustments_v12(composite_rgb_linear, tonal_blurred, wide_luma, whites_offset, is_raw, t_contrast, t_shadows, t_whites, scene_blacks, exposure_gain);
+            composite_rgb_linear = apply_tonal_adjustments_v12(composite_rgb_linear, tone_blurred, wide_luma, whites_offset, is_raw, t_contrast, t_shadows, t_whites, scene_blacks, exposure_gain);
         } else {
-            composite_rgb_linear = apply_tonal_adjustments(composite_rgb_linear, tonal_blurred, wide_luma, whites_offset, is_raw, t_contrast, t_shadows, t_whites, scene_blacks, exposure_gain);
+            composite_rgb_linear = apply_tonal_adjustments(composite_rgb_linear, tone_blurred, wide_luma, whites_offset, is_raw, t_contrast, t_shadows, t_whites, scene_blacks, exposure_gain);
         }
     }
     if (ENABLE_HIGHLIGHTS) {

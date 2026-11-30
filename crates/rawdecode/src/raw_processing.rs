@@ -448,6 +448,7 @@ fn develop_internal(
                     active,
                     &config.cfa,
                     original_white_level,
+                    original_black_level,
                 )
             }
             (RawPhotometricInterpretation::Cfa(config), rawler::RawImageData::Float(samples)) => {
@@ -457,6 +458,7 @@ fn develop_internal(
                     active,
                     &config.cfa,
                     original_white_level,
+                    original_black_level,
                 )
             }
             _ => None,

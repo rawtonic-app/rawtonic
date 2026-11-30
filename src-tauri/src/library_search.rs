@@ -245,11 +245,28 @@ pub async fn session_set_smart_album_rules(
 /// The running capture-facts pass: its library and its stop switch.
 static FACTS_PASS: Mutex<Option<(PathBuf, Arc<AtomicBool>)>> = Mutex::new(None);
 
+/// The library of the last pass that read to its end, with how many of
+/// its photographs it left unread (files it could not read) and when. A
+/// search or value list does not start a pass again while that is still
+/// the backlog, for `RETRY_UNREAD_AFTER`: the pass would only try the same
+/// files again at every click (XMPQ1). After that it tries them again (a
+/// file server that answers again, a drive back from sleep).
+static LEFT_UNREAD: Mutex<Option<LeftUnread>> = Mutex::new(None);
+
+/// What a full pass left unread: the library, how many, when.
+type LeftUnread = (PathBuf, usize, Instant);
+
+/// How long searches leave the files the last full pass could not read.
+const RETRY_UNREAD_AFTER: Duration = Duration::from_secs(5 * 60);
+
 /// Where the pass announces facts it recorded (the app: `FACTS_RECORDED`).
 static FACTS_ANNOUNCED: OnceLock<tauri::AppHandle> = OnceLock::new();
 
 /// Emitted with the library's directory after the pass recorded facts, so
-/// the Library searches, counts its lists and smart albums again.
+/// the Library searches, counts its lists and smart albums again: at most
+/// once per `FACTS_ANNOUNCE_EVERY` while the pass runs, and once at its end
+/// for what it recorded since (each announcement drops the browser's kept
+/// counts, so the next click asks them again).
 pub const FACTS_RECORDED: &str = "library-facts-recorded";
 
 /// Emitted with the (path, rating) pairs of a batch of photographs that
@@ -292,8 +309,52 @@ pub fn announce_facts_to(app: tauri::AppHandle) {
 /// first previews come first), and between two files.
 const PASS_DELAY: Duration = Duration::from_secs(3);
 const PASS_PAUSE: Duration = Duration::from_millis(2);
-/// Photographs read between two announcements.
+/// Photographs read in one batch (one library connection).
 const PASS_BATCH: usize = 256;
+/// The shortest time between two `FACTS_RECORDED` of one pass.
+const FACTS_ANNOUNCE_EVERY: Duration = Duration::from_secs(10);
+/// How long the pass waits before it tries a batch again that found the
+/// write lock held longer than `busy_timeout`, and for how long in all
+/// before it stops ("Capture facts paused"). The content-hash pass waits the same way (`folder_sync`).
+pub(crate) const BUSY_WAIT: Duration = Duration::from_secs(1);
+pub(crate) const BUSY_PATIENCE: Duration = Duration::from_secs(120);
+
+/// When a pass announces what it recorded: the first batch at once, later
+/// ones at most once per `every`, and what is left unannounced at the end.
+struct Throttle {
+    every: Duration,
+    last: Option<Instant>,
+    pending: bool,
+}
+
+impl Throttle {
+    fn new(every: Duration) -> Self {
+        Self {
+            every,
+            last: None,
+            pending: false,
+        }
+    }
+
+    /// A batch recorded facts at `now`: whether to announce now.
+    fn recorded(&mut self, now: Instant) -> bool {
+        if self
+            .last
+            .is_some_and(|last| now.duration_since(last) < self.every)
+        {
+            self.pending = true;
+            return false;
+        }
+        self.last = Some(now);
+        self.pending = false;
+        true
+    }
+
+    /// The pass ended: whether facts are left to announce.
+    fn finish(&mut self) -> bool {
+        std::mem::take(&mut self.pending)
+    }
+}
 
 /// Reads the capture facts of every photograph of the library at
 /// `directory` not read yet (`rawtonic_ingest::capture::capture_facts`, the
@@ -309,16 +370,31 @@ fn read_facts(
 ) -> anyhow::Result<usize> {
     let mut cursor = 0;
     let mut total = 0;
+    let mut waited = Duration::ZERO;
     while !cancel.load(Ordering::Acquire) {
         let lib = Library::open(directory)?;
-        let (looked, done, rated) = lib.fill_facts(
+        let (looked, done, rated) = match lib.fill_facts(
             &mut cursor,
             PASS_BATCH,
             pause,
             cancel,
             &rawtonic_ingest::capture::capture_facts,
             &metadata_turn,
-        )?;
+        ) {
+            Ok(batch) => {
+                waited = Duration::ZERO;
+                batch
+            }
+            // Another writer held the library longer than the batch waits
+            // (a long XMP check): the pass goes on from where it was.
+            Err(e) if e.is_busy() && waited < BUSY_PATIENCE => {
+                drop(lib);
+                std::thread::sleep(BUSY_WAIT);
+                waited += BUSY_WAIT;
+                continue;
+            }
+            Err(e) => return Err(e.into()),
+        };
         if done > 0 {
             total += done;
             recorded(done, &rated);
@@ -367,6 +443,7 @@ pub fn start_facts_pass(directory: PathBuf) {
             let started = Instant::now();
             std::thread::sleep(PASS_DELAY);
             crate::gpu_processing::after_first_display_variant();
+            let throttle = Mutex::new(Throttle::new(FACTS_ANNOUNCE_EVERY));
             let announce = |_: usize, rated: &Rated| {
                 if let Some(app) = FACTS_ANNOUNCED.get() {
                     // Ratings taken from the camera show in the grid as ones
@@ -376,15 +453,38 @@ pub fn start_facts_pass(directory: PathBuf) {
                     if !rated.is_empty() {
                         let _ = app.emit(CAMERA_RATINGS, rated);
                     }
-                    let _ = app.emit(FACTS_RECORDED, &directory);
+                    if throttle
+                        .lock()
+                        .is_ok_and(|mut t| t.recorded(Instant::now()))
+                    {
+                        let _ = app.emit(FACTS_RECORDED, &directory);
+                    }
                 }
             };
-            match read_facts(&directory, PASS_PAUSE, &cancel, &announce) {
-                Ok(0) => {}
-                Ok(recorded) => log::info!(
-                    "Read the capture facts of {recorded} photographs in {:.1} s",
-                    started.elapsed().as_secs_f64()
-                ),
+            let read = read_facts(&directory, PASS_PAUSE, &cancel, &announce);
+            if throttle.lock().is_ok_and(|mut t| t.finish())
+                && let Some(app) = FACTS_ANNOUNCED.get()
+            {
+                let _ = app.emit(FACTS_RECORDED, &directory);
+            }
+            match read {
+                Ok(recorded) => {
+                    if recorded > 0 {
+                        log::info!(
+                            "Read the capture facts of {recorded} photographs in {:.1} s",
+                            started.elapsed().as_secs_f64()
+                        );
+                    }
+                    // Read to its end (not stopped): what it left unread
+                    // are files it could not read.
+                    if !cancel.load(Ordering::Acquire)
+                        && let Ok(left) =
+                            Library::open(&directory).and_then(|lib| lib.facts_backlog())
+                        && let Ok(mut kept) = LEFT_UNREAD.lock()
+                    {
+                        *kept = Some((directory.clone(), left, Instant::now()));
+                    }
+                }
                 Err(e) => log::warn!("Capture facts paused: {e:#}"),
             }
             // Done (or stopped): a later start begins a new pass.
@@ -408,10 +508,30 @@ pub fn stop_facts_pass() {
 /// facts (by an edit, an import from another catalog, …) and none runs:
 /// asked by every search, value list and album read, so whatever registered
 /// them (an edit, an import), the Library's next look fills them in.
+///
+/// Not again while the backlog is what the last full pass of this library
+/// left (files it could not read): every metadata click would otherwise
+/// start a pass over them (XMPQ1).
 pub(crate) fn start_facts_pass_if_needed(lib: &Library) {
-    if lib.facts_backlog().is_ok_and(|n| n > 0) {
+    let Ok(backlog) = lib.facts_backlog() else {
+        return;
+    };
+    let left = LEFT_UNREAD.lock().ok().and_then(|kept| kept.clone());
+    if pass_needed(backlog, left.as_ref(), &lib.directory, Instant::now()) {
         start_facts_pass(lib.directory.clone());
     }
+}
+
+/// Whether photographs wait for their facts that the last full pass of
+/// `directory` (`left`: its library, what it left unread and when) did
+/// not try, or tried longer than `RETRY_UNREAD_AFTER` before `now`.
+fn pass_needed(backlog: usize, left: Option<&LeftUnread>, directory: &Path, now: Instant) -> bool {
+    backlog > 0
+        && left.is_none_or(|(library, unread, at)| {
+            library != directory
+                || *unread != backlog
+                || now.duration_since(*at) >= RETRY_UNREAD_AFTER
+        })
 }
 
 #[cfg(test)]
@@ -423,6 +543,46 @@ mod tests {
 
     /// Tests that start the (one, process-wide) facts pass run one at a time.
     static PASS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    #[test]
+    fn the_pass_announces_its_first_batch_then_at_most_every_interval_and_the_rest_at_its_end() {
+        let start = Instant::now();
+        let every = Duration::from_secs(10);
+        let mut throttle = Throttle::new(every);
+        assert!(throttle.recorded(start));
+        assert!(!throttle.recorded(start + Duration::from_secs(1)));
+        assert!(!throttle.recorded(start + Duration::from_secs(9)));
+        assert!(throttle.recorded(start + every));
+        // Nothing recorded since the last announcement: none at the end.
+        assert!(!throttle.finish());
+        assert!(!throttle.recorded(start + every + Duration::from_secs(2)));
+        assert!(throttle.finish());
+        assert!(!throttle.finish());
+    }
+
+    #[test]
+    fn a_search_starts_no_pass_over_the_files_the_last_full_pass_could_not_read() {
+        let library = PathBuf::from("/Library");
+        let other = PathBuf::from("/Other");
+        let ended = Instant::now();
+        let soon = ended + Duration::from_secs(30);
+        assert!(!pass_needed(0, None, &library, soon));
+        assert!(pass_needed(3, None, &library, soon));
+        let left = (library.clone(), 3, ended);
+        // The same three files the last pass could not read.
+        assert!(!pass_needed(3, Some(&left), &library, soon));
+        // Photographs were added (or marked unread) since.
+        assert!(pass_needed(4, Some(&left), &library, soon));
+        assert!(pass_needed(2, Some(&left), &library, soon));
+        assert!(pass_needed(3, Some(&left), &other, soon));
+        // A while later they are tried again (a read error may have passed).
+        assert!(pass_needed(
+            3,
+            Some(&left),
+            &library,
+            ended + RETRY_UNREAD_AFTER
+        ));
+    }
 
     #[test]
     fn smart_album_ipc_round_trips_exact_exposure_rules() {

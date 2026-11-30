@@ -3381,7 +3381,7 @@ pub(crate) fn start_preview_worker(app_handle: tauri::AppHandle) {
             let newer = Arc::new(newer_request_waits(&app_handle, newest_sequence));
             if region_first {
                 let check = Arc::clone(&newer);
-                let _ = gpu_processing::supersedable(
+                let region = gpu_processing::supersedable(
                     move || check(),
                     || {
                         process_editor_preview_job(
@@ -3404,6 +3404,23 @@ pub(crate) fn start_preview_worker(app_handle: tauri::AppHandle) {
                         )
                     },
                 );
+                // Edit all selected: the other cells' live frames go before
+                // the whole frame beneath the visible region, but never wait
+                // for a shader there (a pan reveals that frame, and a pan
+                // asks for no new one): such a cell gives way at once and
+                // follows after the whole frame (`multi_view::defer_live_cell`).
+                if region.is_ok() {
+                    gpu_processing::supersedable(
+                        || true,
+                        || {
+                            crate::preview_slot::LiveCells::before_whole_frame(
+                                || newer(),
+                                crate::multi_view::live_pending,
+                                &live_step,
+                            )
+                        },
+                    );
+                }
             }
             // A newer request (the release of a held before) waiting after
             // the region pass takes the worker before this whole frame.
@@ -4529,6 +4546,11 @@ fn develop_split_before(
     let (base, scale, unscaled_crop_offset) = match cached {
         Some(cached) => cached,
         None => {
+            // Its own base counts in the memory budget while it is built
+            // from the decode (visible work: it never waits).
+            let (width, height) = loaded_image.image.dimensions();
+            let _memory =
+                crate::memory_broker::hold_split_before(u64::from(width) * u64::from(height));
             let preview = preview_base(
                 state,
                 develop,

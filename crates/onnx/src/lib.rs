@@ -560,6 +560,57 @@ fn gpu_verdict_allows(known: Option<check::Verdict>) -> bool {
     )
 }
 
+/// Whether loading `path` (a `kind` model) now would make a CPU session
+/// that optimizes the graph and saves it (`optimized`): CPU sessions keep
+/// this model's graph, the cache folder is set, none is saved for this
+/// file, runtime and CPU yet, and the model would load on the CPU (no GPU
+/// whose check found it faster; a GPU not checked yet loads it on the CPU
+/// first). On the 680M's CPU the first Subject session took 8.9 s to build
+/// and 1.6 s to save against 3.6 s from the saved graph (G76 WAIW2/WAIW3),
+/// so the app prepares it ahead (AIMW1). Loads ONNX Runtime for the key;
+/// looks at files only, loads no model.
+pub fn optimized_graph_pending(path: &Path, kind: ModelKind) -> bool {
+    let settings = settings();
+    let Some(dir) = settings.optimized_graphs.as_ref() else {
+        return false;
+    };
+    if !kind.keeps_optimized_graph() || !path.is_file() {
+        return false;
+    }
+    // Every GPU candidate a plugin offers is looked at, not only the first:
+    // the loader takes any whose check found it faster.
+    let on_cpu = match forced_provider() {
+        Some(provider) => provider == Provider::Cpu,
+        None => {
+            models_run_on_cpu_only()
+                || !candidates(kind, &settings, None)
+                    .into_iter()
+                    .filter(|&provider| provider != Provider::Cpu)
+                    .filter_map(|provider| device(provider, &settings.plugin_dirs).ok())
+                    .any(|device| {
+                        let (known, _) =
+                            check::known(path, kind, &device, settings.checks_file.as_ref());
+                        known == Some(check::Verdict::Faster)
+                    })
+        }
+    };
+    on_cpu && optimized::Entry::new(dir, path, kind).is_ok_and(|entry| entry.pending())
+}
+
+/// Whether CPU sessions of `path` (a `kind` model) find their optimized
+/// graph saved (or a manifest saying the model optimizes quickly): false
+/// when the graph cache is off, for kinds that keep none, and after a save
+/// that failed (a full or read-only cache), so the next session optimizes
+/// the graph again.
+pub fn optimized_graph_saved(path: &Path, kind: ModelKind) -> bool {
+    let settings = settings();
+    let Some(dir) = settings.optimized_graphs.as_ref() else {
+        return false;
+    };
+    kind.keeps_optimized_graph()
+        && optimized::Entry::new(dir, path, kind).is_ok_and(|entry| entry.saved())
+}
+
 /// `RAWTONIC_AI_PROVIDER`, if set to a provider's name.
 pub fn forced_provider() -> Option<Provider> {
     std::env::var("RAWTONIC_AI_PROVIDER")

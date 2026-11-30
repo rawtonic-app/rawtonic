@@ -6,10 +6,12 @@
 //! Step 1 (this module's users): AI mask runs asked for (a click, the
 //! masking tools, pending Subject/Sky layers of the open photo) and made
 //! ahead, their model loads, the low-peak Subject model's background fetch,
-//! the step prefetch's decodes and the multi view's background decodes.
-//! Step 2 (a later change) adds exports (`Class::Export`, the rule is in the
-//! broker), AI Denoise, Super Resolution, inpainting and depth: they call
-//! [`reserve`] the same way.
+//! the step prefetch's decodes, the multi view's background decodes, the
+//! open photo's frames and saved thumbnail, and the colour noise view's
+//! render input (`color_noise_view`, G74/MEMNR1). Step 2 (a later change)
+//! adds exports (`Class::Export`, the rule is in the broker), AI Denoise,
+//! Super Resolution, inpainting and depth: they call [`reserve`] the same
+//! way.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -465,6 +467,612 @@ fn open_photo_thumbnail_request(pixels: u64, cached_base: Option<u64>) -> Reques
     }
 }
 
+/// The pixels of the photo at `path` as its header gives them (a RAW's
+/// frame, another image's dimensions), without decoding it: what the
+/// budget's per-pixel estimates of an export, an AI Denoise decode or a fill
+/// scale with. None when the header cannot tell (or the file is an offline
+/// cloud placeholder: it is not read for this).
+pub(crate) fn photo_pixels(path: &std::path::Path) -> Option<u64> {
+    if rawtonic_fs::is_cloud_placeholder(path) {
+        return None;
+    }
+    let (width, height) = if crate::formats::is_raw_file(path) {
+        // Mapped without read-ahead: only the header is read.
+        let source = rawler::rawsource::RawSource::new_lazy(path).ok()?;
+        rawtonic_rawdecode::source_frame::frame(&source, 0)?.size()
+    } else {
+        image::image_dimensions(path).ok()?
+    };
+    Some(u64::from(width) * u64::from(height)).filter(|&pixels| pixels > 0)
+}
+
+/// What a photo of an export may add while it is exported, with one recipe
+/// and the export processor made: its decode, the render and the encode,
+/// `EXPORT_PHOTO_BYTES` and `EXPORT_BYTES_PER_PIXEL` per pixel of its
+/// source. The app's headless exports on the Mac mini M4 Pro (notes:
+/// benchmark-results/memnr2-2026-11-30) grew it beyond the processor
+/// (`EXPORT_PROCESSOR_BYTES`) by 962 / 1268 / 1527 MB for one 24 / 45.7 /
+/// 61.2 MP photo alone (≈ 600 MB + 15 bytes per pixel) and by 771 / 1222 /
+/// 1614 MB for each of four side by side (≈ 230 MB + 23 bytes per pixel),
+/// JPEG and 16-bit TIFF alike: 500 MB + 25 bytes per pixel is 14–30 %
+/// above the largest of each size.
+pub(crate) const EXPORT_PHOTO_BYTES: u64 = 500 * MB;
+pub(crate) const EXPORT_BYTES_PER_PIXEL: u64 = 25;
+
+/// What each further recipe of the photo adds per source pixel (its own
+/// encode and file after the shared main pass): a 16-bit TIFF beside a JPEG
+/// added nothing measurable at 24 MP and 380 MB (6.2 bytes per pixel) at
+/// 61.2 MP → 8.
+pub(crate) const EXPORT_RECIPE_BYTES_PER_PIXEL: u64 = 8;
+
+/// What 2× Super Resolution adds per source pixel (its tiles and the four
+/// times larger image): +16–19 bytes per pixel over the same export without
+/// it at 24 and 45.7 MP → 25.
+pub(crate) const SUPER_RESOLUTION_BYTES_PER_PIXEL: u64 = 25;
+
+/// What an export's GPU processor takes while it is made (its textures and
+/// pipelines), held at an export's start when it is not kept from an
+/// earlier run (`hold_export_processor`): a headless export of a 0.5 MP
+/// JPEG grew the app by 341 MB in all → 400 MB.
+pub(crate) const EXPORT_PROCESSOR_BYTES: u64 = 400 * MB;
+
+/// What AI Denoise adds per source pixel to a decode that runs it (the
+/// mosaic network's input, output and tiles): +14.8 bytes per pixel between
+/// 24 and 61.2 MP over the same export without it in a first run, +188 MB
+/// (7.8 bytes per pixel) for a second 24 MP photo after it → 20.
+pub(crate) const AI_DENOISE_BYTES_PER_PIXEL: u64 = 20;
+
+/// What AI Denoise's first run in the app adds besides (the network's
+/// working memory, kept while the app runs: its denoisers are never
+/// unloaded): Full quality (the mixed-precision Core ML network on Apple
+/// silicon) 6.5 GB beyond the same export without it at 24, 45.7 and 61.2
+/// MP on the Mac mini, and Develop's decode with it 8.4 / 9.2 GB in all at
+/// 24 / 61.2 MP (with `AI_DENOISE_DECODE_BYTES_PER_PIXEL`) → 7.5 GB; Fast
+/// quality (ONNX Runtime) 1.1–1.2 GB beyond the export, Develop's decode
+/// 1.76 GB in all at 24 MP → 1.5 GB. The X-Trans network counts as Full
+/// (not measured).
+pub(crate) const AI_DENOISE_FIRST_RUN_FULL_BYTES: u64 = 7_500 * MB;
+pub(crate) const AI_DENOISE_FIRST_RUN_FAST_BYTES: u64 = 1_500 * MB;
+
+/// What the decode itself adds per pixel of the open photo when AI Denoise
+/// runs in it (Develop's hold counts the whole decode: no other reservation
+/// counts the open photo's decode): its full-resolution buffers, ≈ 15 bytes
+/// per pixel beside the network's measured part → 20.
+pub(crate) const AI_DENOISE_DECODE_BYTES_PER_PIXEL: u64 = 20;
+
+/// What the budget saw of a loaded denoiser (`AiState::denoisers`, by its
+/// instance; [`counting_ai_denoise`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Seen {
+    /// Its network ran: its first run's working memory is taken, and stays
+    /// (the denoisers are never unloaded).
+    Ran,
+    /// A decode found its result in AI Denoise's disk cache: the network did
+    /// not run. Estimates leave its first run out (re-exporting cached
+    /// photos after a restart would otherwise wait for room for it with
+    /// every photo, G74/MEMNR2 review r2); when the network does run, its
+    /// first run is held then.
+    Cached,
+}
+
+/// The denoisers seen, as weak references (a denoiser for a photo whose
+/// sensor is not known ahead, `SensorDenoisers`, is a new instance per
+/// decode: its entry goes when it does, and its address cannot be taken
+/// by another while the entry lives).
+#[allow(clippy::type_complexity)]
+static SEEN_DENOISERS: std::sync::Mutex<
+    Vec<(
+        std::sync::Weak<dyn rawtonic_rawdecode::mosaic_denoise::MosaicDenoiser>,
+        Seen,
+    )>,
+> = std::sync::Mutex::new(Vec::new());
+
+type Denoiser = Arc<dyn rawtonic_rawdecode::mosaic_denoise::MosaicDenoiser>;
+
+fn seen(denoiser: &Denoiser) -> Option<Seen> {
+    let mut all = crate::state::lock::lock_recover(&SEEN_DENOISERS);
+    all.retain(|(weak, _)| weak.strong_count() > 0);
+    all.iter()
+        .find(|(weak, _)| std::ptr::addr_eq(weak.as_ptr(), Arc::as_ptr(denoiser)))
+        .map(|&(_, seen)| seen)
+}
+
+fn note_seen(denoiser: &Denoiser, now: Seen) {
+    let mut all = crate::state::lock::lock_recover(&SEEN_DENOISERS);
+    all.retain(|(weak, _)| weak.strong_count() > 0);
+    match all
+        .iter_mut()
+        .find(|(weak, _)| std::ptr::addr_eq(weak.as_ptr(), Arc::as_ptr(denoiser)))
+    {
+        // A network that ran stays run.
+        Some((_, seen)) => {
+            if *seen != Seen::Ran {
+                *seen = now;
+            }
+        }
+        None => all.push((Arc::downgrade(denoiser), now)),
+    }
+}
+
+/// Whether an estimate of a decode with `denoise` leaves its first run out:
+/// its network ran, or a decode found its result cached (`Seen`).
+pub(crate) fn ai_denoise_warm(denoise: &rawtonic_rawdecode::mosaic_denoise::MosaicDenoise) -> bool {
+    seen(&denoise.denoiser).is_some()
+}
+
+/// Watches a decode's AI Denoise for the budget ([`counting_ai_denoise`]).
+struct DenoiseWatch {
+    denoiser: Denoiser,
+    applied: Arc<AtomicBool>,
+    ran: AtomicBool,
+    /// Its estimate left the first run out for a cached result: held when
+    /// the network runs after all.
+    hold_first_run: Option<(Class, u64)>,
+    held: std::sync::Mutex<Option<rawtonic_runtime::memory_budget::Reservation>>,
+}
+
+impl DenoiseWatch {
+    fn network_runs(&self) {
+        if self.ran.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        if let Some((class, bytes)) = self.hold_first_run {
+            *crate::state::lock::lock_recover(&self.held) =
+                Some(held_for(class, "AI Denoise's first run", bytes));
+        }
+        note_seen(&self.denoiser, Seen::Ran);
+    }
+}
+
+impl Drop for DenoiseWatch {
+    fn drop(&mut self) {
+        // Developed without its network: the result was cached.
+        if self.applied.load(Ordering::SeqCst) && !self.ran.load(Ordering::SeqCst) {
+            note_seen(&self.denoiser, Seen::Cached);
+        }
+    }
+}
+
+/// `denoise` (AI Denoise of quality `fast`) for a decode whose estimate was
+/// made with `ai_denoise_warm` just before: the budget learns when its
+/// network runs (its first progress report) or that the decode found its
+/// result cached; when it was seen only cached so far and the network runs
+/// now, its first run is held as `class` work (it never waits) until the
+/// decode ends. Its earlier progress reports still arrive.
+pub(crate) fn counting_ai_denoise(
+    mut denoise: rawtonic_rawdecode::mosaic_denoise::MosaicDenoise,
+    fast: bool,
+    class: Class,
+) -> rawtonic_rawdecode::mosaic_denoise::MosaicDenoise {
+    let first_run = if fast {
+        AI_DENOISE_FIRST_RUN_FAST_BYTES
+    } else {
+        AI_DENOISE_FIRST_RUN_FULL_BYTES
+    };
+    let hold_first_run =
+        (seen(&denoise.denoiser) == Some(Seen::Cached)).then_some((class, first_run));
+    let watch = Arc::new(DenoiseWatch {
+        denoiser: Arc::clone(&denoise.denoiser),
+        applied: Arc::clone(&denoise.applied),
+        ran: AtomicBool::new(false),
+        hold_first_run,
+        held: std::sync::Mutex::new(None),
+    });
+    let told = denoise.progress.take();
+    denoise.progress = Some(Arc::new(move |done, total| {
+        watch.network_runs();
+        if let Some(told) = &told {
+            told(done, total);
+        }
+    }));
+    denoise
+}
+
+/// What AI Denoise of quality `fast` adds to a decode of `pixels`: its first
+/// run's working memory unless it is left out (`warm`, `ai_denoise_warm`),
+/// and its per-pixel part. Two first-run photos of an export side by side grew the app by
+/// 9.1 GB, one alone by 8.1 GB: a second one beside the first is counted
+/// with the first run again (an overestimate on the safe side).
+fn ai_denoise_bytes(pixels: u64, fast: bool, warm: bool) -> u64 {
+    let first = if warm {
+        0
+    } else if fast {
+        AI_DENOISE_FIRST_RUN_FAST_BYTES
+    } else {
+        AI_DENOISE_FIRST_RUN_FULL_BYTES
+    };
+    first.saturating_add(pixels.saturating_mul(AI_DENOISE_BYTES_PER_PIXEL))
+}
+
+/// The estimate of a photo whose pixels its header does not tell: the
+/// measured worker bound of `rawtonic_export::workers::EXPORT_WORKER_BYTES`.
+const EXPORT_UNKNOWN_BYTES: u64 = rawtonic_export::workers::EXPORT_WORKER_BYTES;
+
+/// AI Denoise a photo of an export runs: its quality, and whether its
+/// estimate leaves the network's first run out (`ai_denoise_warm`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ExportDenoise {
+    None,
+    Full { warm: bool },
+    Fast { warm: bool },
+}
+
+/// A photo of an export as the budget sees it (G74/MEMNR2).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ExportPhoto {
+    /// Its source's pixels (`photo_pixels`; None: unknown).
+    pub(crate) pixels: Option<u64>,
+    /// The recipes it is exported with now (at least one).
+    pub(crate) recipes: usize,
+    /// The AI Denoise its decode runs.
+    pub(crate) ai_denoise: ExportDenoise,
+    /// A recipe enlarges it with Super Resolution.
+    pub(crate) super_resolution: bool,
+}
+
+/// The budget's request of an export's photo (`Class::Export`). Its estimate
+/// scales with the source's pixels, so the broker corrects it by measured
+/// peaks per pixel; an AI Denoise whose first run is still to come is a
+/// fixed amount beyond that, so such a request is corrected by its own
+/// label's measured peak as it is. Labels of their own per kind: a Super
+/// Resolution export's peak must not raise a plain one's estimate.
+pub(crate) fn export_request(photo: ExportPhoto) -> Request {
+    let (denoise, fast, first_denoise) = match photo.ai_denoise {
+        ExportDenoise::None => (false, false, false),
+        ExportDenoise::Full { warm } => (true, false, !warm),
+        ExportDenoise::Fast { warm } => (true, true, !warm),
+    };
+    let label = match (denoise, first_denoise, photo.super_resolution) {
+        (false, _, false) => "export of a photo",
+        (false, _, true) => "export of a photo with Super Resolution",
+        (true, false, false) => "export of a photo with AI Denoise",
+        (true, false, true) => "export of a photo with AI Denoise and Super Resolution",
+        (true, true, false) => "export of a photo with AI Denoise's first run",
+        (true, true, true) => "export of a photo with AI Denoise's first run and Super Resolution",
+    };
+    let pixels = photo.pixels;
+    let source = pixels.unwrap_or(EXPORT_UNKNOWN_BYTES / EXPORT_BYTES_PER_PIXEL);
+    let mut need = pixels.map_or(EXPORT_UNKNOWN_BYTES, |pixels| {
+        EXPORT_PHOTO_BYTES.saturating_add(pixels.saturating_mul(
+            EXPORT_BYTES_PER_PIXEL
+                + EXPORT_RECIPE_BYTES_PER_PIXEL * photo.recipes.saturating_sub(1) as u64,
+        ))
+    });
+    if photo.super_resolution {
+        need = need.saturating_add(source.saturating_mul(SUPER_RESOLUTION_BYTES_PER_PIXEL));
+    }
+    if denoise {
+        need = need.saturating_add(ai_denoise_bytes(source, fast, !first_denoise));
+    }
+    let request = Request::new(Class::Export, label, need);
+    match pixels {
+        Some(pixels) if !first_denoise => request.per_pixels(pixels),
+        _ => request,
+    }
+}
+
+/// Holds the export processor's memory (`EXPORT_PROCESSOR_BYTES`) while it
+/// is made at an export's start, as export work that never waits: the
+/// photos admitted meanwhile count it.
+pub(crate) fn hold_export_processor() -> rawtonic_runtime::memory_budget::Reservation {
+    held_for(Class::Export, "export processor", EXPORT_PROCESSOR_BYTES)
+}
+
+/// How long the only photo of an export in flight waits at most for a run
+/// the photographer asked for that holds its grant (a Subject run took up
+/// to 26 s on a 14 GB laptop's CPU, WMEM18; its answer is held up to
+/// [`AFTER_ANSWER_HOLD`] for the frame with the mask). After this it starts
+/// beside it: the export was asked for too.
+pub(crate) const EXPORT_WAITS_FOR_ASKED: Duration = Duration::from_secs(30);
+
+/// How long the only photo of an export in flight waits at most for room
+/// otherwise (a P1 that only waits, short memory): long enough for a
+/// waiting click to be granted between two photos, or for work that ends
+/// to give its room back; then it starts as exports did before (never
+/// refused alone), counted in the budget.
+pub(crate) const EXPORT_ALONE_WAIT: Duration = Duration::from_secs(2);
+
+/// How long the only photo of an export in flight waits
+/// ([`alone_starts_within`]).
+#[derive(Clone, Copy, Debug)]
+struct AloneWaits {
+    /// For a run the photographer asked for that holds its grant.
+    asked: Duration,
+    /// For anything else.
+    other: Duration,
+}
+
+impl AloneWaits {
+    const APP: Self = Self {
+        asked: EXPORT_WAITS_FOR_ASKED,
+        other: EXPORT_ALONE_WAIT,
+    };
+}
+
+/// Whether the only photo of an export in flight, waiting for `wait` since
+/// `waited`, starts without its grant: a photo alone is never refused (the
+/// photographer asked for the export, and waiting longer frees nothing of
+/// its own), but gives a run the photographer asked for that holds its grant
+/// (`asked_runs`) up to `waits.asked` ([`EXPORT_WAITS_FOR_ASKED`]), anything
+/// else `waits.other` ([`EXPORT_ALONE_WAIT`]).
+fn alone_starts_within(wait: Wait, waited: Duration, asked_runs: bool, waits: AloneWaits) -> bool {
+    match wait {
+        Wait::Asked if asked_runs => waited >= waits.asked,
+        _ => waited >= waits.other,
+    }
+}
+
+/// The photos of one export run admitted and not finished yet
+/// ([`admit_export_photo`]).
+#[derive(Default)]
+pub(crate) struct ExportRun {
+    running: std::sync::Mutex<usize>,
+}
+
+/// An admitted photo of an export: its memory counts in the budget until it
+/// is dropped (when the photo's files are written or it failed).
+#[must_use = "the photo's memory is counted until it is dropped"]
+pub(crate) struct ExportAdmission {
+    _reservation: rawtonic_runtime::memory_budget::Reservation,
+    run: Arc<ExportRun>,
+}
+
+impl Drop for ExportAdmission {
+    fn drop(&mut self) {
+        let mut running = crate::state::lock::lock_recover(&self.run.running);
+        *running = running.saturating_sub(1);
+    }
+}
+
+/// Admits a photo of the export `run` to start (G74/MEMNR2), as export-class
+/// work (`Class::Export`, `export_request`): it waits while a request of
+/// the photographer runs or waits, and while the room misses its estimate —
+/// unless it is the run's only photo in flight, which starts after
+/// `alone_starts_within`'s bounded wait, held in the budget without a grant
+/// (`Broker::hold`). So a second, third and fourth photo start only with
+/// room for them, where they started before above 2 GiB available
+/// (`EXPORT_MEMORY_RESERVE`), and the work decided beside a photo counts
+/// what it will allocate. None when `cancelled` says so first.
+pub(crate) fn admit_export_photo(
+    run: &Arc<ExportRun>,
+    photo: ExportPhoto,
+    cancelled: impl Fn() -> bool,
+) -> Option<ExportAdmission> {
+    // Where masking computations and exports take turns, a request of the
+    // photographer waits for this export's turn: its photos do not wait for
+    // one (it counts in the room meanwhile).
+    let request = export_request(photo);
+    let request = if rawtonic_gpu::memory_turns::takes_turns() {
+        request.asked_waits_for_it()
+    } else {
+        request
+    };
+    let admitted = admit_export_photo_with(
+        &BROKER,
+        &crate::memory_pressure::reading,
+        POLL,
+        AloneWaits::APP,
+        run,
+        request,
+        cancelled,
+    );
+    if admitted.is_some() {
+        ensure_sampler();
+    }
+    admitted
+}
+
+fn admit_export_photo_with(
+    broker: &'static Broker,
+    read: &dyn Fn() -> rawtonic_runtime::memory_budget::Reading,
+    poll: Duration,
+    waits: AloneWaits,
+    run: &Arc<ExportRun>,
+    request: Request,
+    cancelled: impl Fn() -> bool,
+) -> Option<ExportAdmission> {
+    let start = Instant::now();
+    let mut held: Option<Wait> = None;
+    loop {
+        if cancelled() {
+            return None;
+        }
+        {
+            let mut running = crate::state::lock::lock_recover(&run.running);
+            let waited = start.elapsed();
+            match broker.try_reserve(request, read, false, waited, None) {
+                Ok(granted) => {
+                    if held.is_some() {
+                        log_grant(&granted, waited);
+                    }
+                    *running += 1;
+                    return Some(ExportAdmission {
+                        _reservation: granted.reservation,
+                        run: Arc::clone(run),
+                    });
+                }
+                Err(wait) => {
+                    let asked_runs = broker.held().iter().any(|h| h.class == Class::Asked);
+                    let need = broker.corrected_for(
+                        request.label,
+                        Plan::Full,
+                        request.need,
+                        request.pixels,
+                    );
+                    if *running == 0 && alone_starts_within(wait, waited, asked_runs, waits) {
+                        log::info!(
+                            "memory broker: {} ({}) starts alone after {} ms without its grant ({}; estimate {} MB held); {}",
+                            request.label,
+                            Class::Export.name(),
+                            waited.as_millis(),
+                            describe(wait),
+                            need / MB,
+                            crate::memory_pressure::memory_line()
+                        );
+                        *running += 1;
+                        return Some(ExportAdmission {
+                            _reservation: broker.hold(
+                                Class::Export,
+                                request.label,
+                                need,
+                                read().app,
+                            ),
+                            run: Arc::clone(run),
+                        });
+                    }
+                    if held.as_ref().map(std::mem::discriminant)
+                        != Some(std::mem::discriminant(&wait))
+                    {
+                        log::info!(
+                            "memory broker: {} ({}) waits, {} (estimate {} MB, {} of its export running); {}",
+                            request.label,
+                            Class::Export.name(),
+                            describe(wait),
+                            need / MB,
+                            *running,
+                            crate::memory_pressure::memory_line()
+                        );
+                    }
+                    held = Some(wait);
+                }
+            }
+        }
+        std::thread::sleep(poll);
+    }
+}
+
+/// Holds a decode of the open photo's `pixels` that runs AI Denoise of
+/// quality `fast` (`ai_denoise_bytes`, with its first run's working memory
+/// unless it is left out, `warm`,
+/// and the decode's own `AI_DENOISE_DECODE_BYTES_PER_PIXEL`) while it runs,
+/// as visible work: it never waits, and the requests decided meanwhile count it
+/// (G74/MEMNR2: a Subject click waits for the photo's decode at most
+/// `ASKED_WAITS_FOR_VISIBLE`, and a first AI Denoise takes far longer). A
+/// decode whose denoised mosaic is cached on disk adds little and ends
+/// soon, and so does its hold.
+pub(crate) fn hold_ai_denoise_decode(
+    pixels: u64,
+    fast: bool,
+    warm: bool,
+) -> rawtonic_runtime::memory_budget::Reservation {
+    held_for(
+        Class::Visible,
+        "AI Denoise decode of the open photo",
+        ai_denoise_bytes(pixels, fast, warm)
+            .saturating_add(pixels.saturating_mul(AI_DENOISE_DECODE_BYTES_PER_PIXEL)),
+    )
+}
+
+/// A hold (`Broker::hold`) of `estimate` for work that never waits, logged
+/// with the memory now, its peak sampled while it is held.
+fn held_for(
+    class: Class,
+    label: &'static str,
+    estimate: u64,
+) -> rawtonic_runtime::memory_budget::Reservation {
+    let reading = crate::memory_pressure::reading();
+    let hold = BROKER.hold(class, label, estimate, reading.app);
+    log::info!(
+        "memory broker: {label} ({}) holds {} MB; {}",
+        class.name(),
+        estimate / MB,
+        crate::memory_pressure::memory_line()
+    );
+    ensure_sampler();
+    hold
+}
+
+/// What the split view's before may add per pixel of the decode it is
+/// built from when it builds a preview base of its own (its retouch differs
+/// from the edit's, as after a Remove spot): the base's copies from the
+/// decode. After a spot it grew the app by 188 MB in its 308 ms at 61.2 MP
+/// (3.1 bytes per pixel) and by nothing measurable at 24 MP on the Mac mini
+/// → 5.
+pub(crate) const SPLIT_BEFORE_BYTES_PER_PIXEL: u64 = 5;
+
+/// Holds the split view's before's own preview base of a decode of
+/// `pixels` (`SPLIT_BEFORE_BYTES_PER_PIXEL`) while it is built: visible
+/// work, it never waits, and the requests decided meanwhile count it.
+pub(crate) fn hold_split_before(pixels: u64) -> rawtonic_runtime::memory_budget::Reservation {
+    // Not logged at its start: a before is built at each change while the
+    // split is shown (its release is, when it grew the app by 100 MB).
+    let hold = BROKER.hold(
+        Class::Visible,
+        "split view's before",
+        pixels.saturating_mul(SPLIT_BEFORE_BYTES_PER_PIXEL),
+        crate::memory_pressure::reading().app,
+    );
+    ensure_sampler();
+    hold
+}
+
+/// What a fill of the Remove tool (`inpainting`) may add, `FILL_BYTES` and
+/// `FILL_BYTES_PER_PIXEL` per pixel of the open photo's full decode: the
+/// source copy with the other fills, its display-referred copy, the warped
+/// image of the area's mask, the mask and the patch at full resolution, and
+/// MI-GAN. Spots of the Remove tool on the Mac mini grew the app by 1407 MB
+/// at 24 MP and 2704 MB at 61.2 MP inside the fill's reservation (20 ms
+/// samples; notes: benchmark-results/memnr2-2026-11-30), ≈ 570 MB + 35
+/// bytes per pixel: 600 MB + 45 bytes per pixel is a fifth above both.
+pub(crate) const FILL_BYTES: u64 = 600 * MB;
+pub(crate) const FILL_BYTES_PER_PIXEL: u64 = 45;
+
+/// What Moebius adds to a fill of a large hole (`inpainting::fill_large_hole`):
+/// its model, its run and its full-resolution completion beside the fill's
+/// own copies, `MOEBIUS_FILL_BYTES` and `MOEBIUS_FILL_BYTES_PER_PIXEL` per
+/// pixel of the photo. A 1791–1833 px hole grew the app by 5169 MB in a
+/// 24 MP photo and 8878 MB in a 61.2 MP one inside the fill (the model's
+/// first use: downloaded and loaded), 3762 / 6174 MB beyond a fill without
+/// Moebius (≈ 2.2 GB + 65 bytes per pixel): with the fill's own estimate,
+/// 2.5 GB + 80 bytes per pixel is 18–21 % above both totals.
+pub(crate) const MOEBIUS_FILL_BYTES: u64 = 2_500 * MB;
+pub(crate) const MOEBIUS_FILL_BYTES_PER_PIXEL: u64 = 80;
+
+/// Reserves a fill's memory (`FILL_BYTES` + `FILL_BYTES_PER_PIXEL` ×
+/// `pixels`) as a request of the photographer (P1): never refused, it waits
+/// at most briefly for the open photo's decode and frames, stops
+/// speculative work that holds its room and lets the reclaim ledger go,
+/// then runs, counted in the budget, until the returned reservation is
+/// dropped. None when `give_up` says so first (the fill was cancelled) or
+/// no photo is open (`pixels` 0).
+pub(crate) async fn reserve_ai_fill(
+    pixels: u64,
+    give_up: impl FnMut() -> Option<&'static str>,
+) -> Option<rawtonic_runtime::memory_budget::Reservation> {
+    if pixels == 0 {
+        return None;
+    }
+    let request = Request::new(
+        Class::Asked,
+        "AI fill",
+        FILL_BYTES.saturating_add(pixels.saturating_mul(FILL_BYTES_PER_PIXEL)),
+    )
+    .per_pixels(pixels);
+    reserve(request, || Class::Asked, give_up, None, None)
+        .await
+        .ok()
+        .map(|granted| granted.reservation)
+}
+
+/// Reserves what Moebius adds to a fill of a large hole in a photo of
+/// `pixels` (`MOEBIUS_FILL_BYTES` + `MOEBIUS_FILL_BYTES_PER_PIXEL` ×
+/// `pixels`), as [`reserve_ai_fill`] does: never refused.
+pub(crate) async fn reserve_moebius_fill(
+    pixels: u64,
+    give_up: impl FnMut() -> Option<&'static str>,
+) -> Option<rawtonic_runtime::memory_budget::Reservation> {
+    let request = Request::new(
+        Class::Asked,
+        "AI fill with Moebius",
+        MOEBIUS_FILL_BYTES.saturating_add(pixels.saturating_mul(MOEBIUS_FILL_BYTES_PER_PIXEL)),
+    )
+    .per_pixels(pixels);
+    reserve(request, || Class::Asked, give_up, None, None)
+        .await
+        .ok()
+        .map(|granted| granted.reservation)
+}
+
 /// Whether the open photo's full-resolution decode or a frame of it is under
 /// way (or ended less than `ai_ahead::QUIET` ago).
 pub(crate) fn visible_busy() -> bool {
@@ -682,10 +1290,20 @@ pub(crate) fn try_now(
     waited: Duration,
     cancel: Option<Arc<dyn Fn() + Send + Sync>>,
 ) -> Result<Granted, Wait> {
+    try_now_seeing(request, visible_busy(), waited, cancel)
+}
+
+/// [`try_now`] with whether the visible photo counts as busy.
+fn try_now_seeing(
+    request: Request,
+    visible_busy: bool,
+    waited: Duration,
+    cancel: Option<Arc<dyn Fn() + Send + Sync>>,
+) -> Result<Granted, Wait> {
     let granted = BROKER.try_reserve(
         request,
         &crate::memory_pressure::reading,
-        visible_busy(),
+        visible_busy,
         waited,
         cancel,
     )?;
@@ -705,6 +1323,9 @@ struct Waiter<'a> {
     asked_waiting: Option<rawtonic_runtime::memory_budget::AskedWaiting>,
     /// Told each new reason it waits for.
     on_wait: Option<&'a mut (dyn FnMut(Wait) + Send)>,
+    /// Not held back by the visible photo's decode and frames
+    /// ([`reserve_blocking_after_frames`]).
+    after_frames: bool,
 }
 
 impl<'a> Waiter<'a> {
@@ -715,6 +1336,7 @@ impl<'a> Waiter<'a> {
             held: None,
             asked_waiting: None,
             on_wait: None,
+            after_frames: false,
         }
     }
 
@@ -730,7 +1352,8 @@ impl<'a> Waiter<'a> {
         if class == Class::Asked && self.asked_waiting.is_none() {
             self.asked_waiting = Some(BROKER.waiting_asked());
         }
-        let outcome = try_now(request, self.start.elapsed(), cancel.clone());
+        let busy = !self.after_frames && visible_busy();
+        let outcome = try_now_seeing(request, busy, self.start.elapsed(), cancel.clone());
         match outcome {
             Ok(granted) => {
                 self.asked_waiting = None;
@@ -822,11 +1445,36 @@ pub(crate) async fn reserve_telling(
 /// attempts.
 pub(crate) fn reserve_blocking(
     request: Request,
-    mut give_up: impl FnMut() -> Option<&'static str>,
+    give_up: impl FnMut() -> Option<&'static str>,
+    cancel: Option<Arc<dyn Fn() + Send + Sync>>,
+    timeout: Option<Duration>,
+) -> Result<Granted, NotStarted> {
+    wait_blocking(Waiter::new(request), give_up, cancel, timeout)
+}
+
+/// [`reserve_blocking`] for work that follows a frame of the open photo
+/// and is part of what it shows (the colour noise view's render input,
+/// built after a final frame): not held back while the photo's decode or
+/// frames run, which hold their own growth (`hold_visible_frame`) and never
+/// wait for it.
+pub(crate) fn reserve_blocking_after_frames(
+    request: Request,
+    give_up: impl FnMut() -> Option<&'static str>,
     cancel: Option<Arc<dyn Fn() + Send + Sync>>,
     timeout: Option<Duration>,
 ) -> Result<Granted, NotStarted> {
     let mut waiter = Waiter::new(request);
+    waiter.after_frames = true;
+    wait_blocking(waiter, give_up, cancel, timeout)
+}
+
+fn wait_blocking(
+    mut waiter: Waiter<'_>,
+    mut give_up: impl FnMut() -> Option<&'static str>,
+    cancel: Option<Arc<dyn Fn() + Send + Sync>>,
+    timeout: Option<Duration>,
+) -> Result<Granted, NotStarted> {
+    let request = waiter.request;
     loop {
         if let Some(reason) = give_up() {
             return Err(NotStarted::GaveUp(reason));
@@ -1196,5 +1844,448 @@ mod tests {
         assert!(!dropped_within(&left, Duration::from_millis(300)).await);
         gone.store(true, Ordering::SeqCst);
         assert!(dropped_within(&left, Duration::from_secs(2)).await);
+    }
+
+    /// A memory reading for the export admission's tests: `room` MB above
+    /// the floor of a 16 GB machine.
+    fn room_of(room: &'static AtomicU64) -> impl Fn() -> rawtonic_runtime::memory_budget::Reading {
+        move || rawtonic_runtime::memory_budget::Reading {
+            total: 16_000 * MB,
+            available: rawtonic_runtime::memory_budget::floor(16_000 * MB)
+                + room.load(Ordering::SeqCst) * MB,
+            app: Some(3_000 * MB),
+        }
+    }
+
+    const TEST_WAITS: AloneWaits = AloneWaits {
+        asked: Duration::from_millis(400),
+        other: Duration::from_millis(100),
+    };
+
+    /// An export's photos (G74/MEMNR2): with room each is granted and counted
+    /// until its admission is dropped; without room a second photo waits
+    /// while another runs, and starts (held, never refused) once it is the
+    /// only one in flight; a cancelled one gives up.
+    #[test]
+    fn export_photos_start_with_room_or_alone() {
+        let broker: &'static Broker = Box::leak(Box::new(Broker::new()));
+        let room: &'static AtomicU64 = Box::leak(Box::new(AtomicU64::new(4_000)));
+        let read = room_of(room);
+        let run = Arc::new(ExportRun::default());
+        let request = Request::new(Class::Export, "export of a photo", 1_500 * MB);
+        let first = admit_export_photo_with(
+            broker,
+            &read,
+            Duration::from_millis(5),
+            TEST_WAITS,
+            &run,
+            request,
+            || false,
+        )
+        .expect("room for it");
+        assert_eq!(*run.running.lock().unwrap(), 1);
+        assert_eq!(broker.held().len(), 1);
+
+        // 4000 - 1500 unspent = 2500 MB: a second fits.
+        let second = admit_export_photo_with(
+            broker,
+            &read,
+            Duration::from_millis(5),
+            TEST_WAITS,
+            &run,
+            request,
+            || false,
+        )
+        .expect("room for a second");
+        // Less memory now: 2000 - 3000 unspent, and 500 MB once one ends.
+        room.store(2_000, Ordering::SeqCst);
+        let started = Arc::new(AtomicBool::new(false));
+        let third = {
+            let (run, started) = (Arc::clone(&run), Arc::clone(&started));
+            std::thread::spawn(move || {
+                let admitted = admit_export_photo_with(
+                    broker,
+                    &room_of(room),
+                    Duration::from_millis(5),
+                    TEST_WAITS,
+                    &run,
+                    request,
+                    || false,
+                );
+                started.store(true, Ordering::SeqCst);
+                admitted
+            })
+        };
+        // It waits while others of its export run, past the alone wait.
+        std::thread::sleep(TEST_WAITS.other * 3);
+        assert!(!started.load(Ordering::SeqCst));
+        drop(first);
+        std::thread::sleep(TEST_WAITS.other * 3);
+        assert!(!started.load(Ordering::SeqCst), "one still runs");
+        // The memory stays short, but it is the only photo in flight now.
+        room.store(0, Ordering::SeqCst);
+        drop(second);
+        let third = third.join().unwrap().expect("alone, it starts");
+        assert_eq!(*run.running.lock().unwrap(), 1);
+        let held = broker.held();
+        assert_eq!(held.len(), 1);
+        assert_eq!(held[0].class, Class::Export);
+        assert_eq!(held[0].estimate, 1_500 * MB);
+        drop(third);
+        assert_eq!(*run.running.lock().unwrap(), 0);
+        assert!(broker.held().is_empty());
+
+        // Cancelled while it waits: nothing starts.
+        let other = admit_export_photo_with(
+            broker,
+            &read,
+            Duration::from_millis(5),
+            TEST_WAITS,
+            &run,
+            request,
+            || false,
+        )
+        .expect("alone");
+        let cancel = Arc::new(AtomicBool::new(false));
+        let waiting = {
+            let (run, cancel) = (Arc::clone(&run), Arc::clone(&cancel));
+            std::thread::spawn(move || {
+                admit_export_photo_with(
+                    broker,
+                    &room_of(room),
+                    Duration::from_millis(5),
+                    TEST_WAITS,
+                    &run,
+                    request,
+                    || cancel.load(Ordering::SeqCst),
+                )
+                .is_some()
+            })
+        };
+        std::thread::sleep(Duration::from_millis(50));
+        cancel.store(true, Ordering::SeqCst);
+        assert!(!waiting.join().unwrap());
+        drop(other);
+        assert!(broker.held().is_empty());
+    }
+
+    /// A photo alone gives a run the photographer asked for up to
+    /// `waits.asked`, anything else `waits.other`; and a photo waiting for
+    /// its room never holds back the open photo's frame or decode holds,
+    /// nor a run the photographer asks for meanwhile (no deadlock between
+    /// visible work and the export's wait).
+    #[test]
+    fn a_waiting_export_photo_holds_nothing_back() {
+        let asked = Wait::Asked;
+        let short = Wait::Memory { room: 0, need: MB };
+        let waits = AloneWaits::APP;
+        assert!(!alone_starts_within(
+            asked,
+            Duration::from_secs(29),
+            true,
+            waits
+        ));
+        assert!(alone_starts_within(
+            asked,
+            EXPORT_WAITS_FOR_ASKED,
+            true,
+            waits
+        ));
+        assert!(!alone_starts_within(
+            asked,
+            Duration::from_secs(1),
+            false,
+            waits
+        ));
+        assert!(alone_starts_within(asked, EXPORT_ALONE_WAIT, false, waits));
+        assert!(alone_starts_within(short, EXPORT_ALONE_WAIT, false, waits));
+        assert!(!alone_starts_within(
+            short,
+            Duration::from_millis(1_900),
+            true,
+            waits
+        ));
+
+        let broker: &'static Broker = Box::leak(Box::new(Broker::new()));
+        let room: &'static AtomicU64 = Box::leak(Box::new(AtomicU64::new(1_000)));
+        let read = room_of(room);
+        // A run the photographer asked for holds its grant.
+        let click = broker
+            .try_reserve(
+                Request::new(Class::Asked, "AI subject click", 500 * MB).exclusive(),
+                &read,
+                false,
+                Duration::ZERO,
+                None,
+            )
+            .unwrap();
+        let run = Arc::new(ExportRun::default());
+        let request = Request::new(Class::Export, "export of a photo", 200 * MB);
+        let started = Arc::new(AtomicBool::new(false));
+        let photo = {
+            let (run, started) = (Arc::clone(&run), Arc::clone(&started));
+            std::thread::spawn(move || {
+                let admitted = admit_export_photo_with(
+                    broker,
+                    &room_of(room),
+                    Duration::from_millis(5),
+                    TEST_WAITS,
+                    &run,
+                    request,
+                    || false,
+                );
+                started.store(true, Ordering::SeqCst);
+                admitted
+            })
+        };
+        std::thread::sleep(TEST_WAITS.other * 2);
+        assert!(!started.load(Ordering::SeqCst), "it waits for the click");
+        // Meanwhile the open photo's frame and AI Denoise decode are held at
+        // once (they never wait), and another asked run is decided.
+        let start = Instant::now();
+        let frame = broker.hold(
+            Class::Visible,
+            "visible frame",
+            2_000 * MB,
+            Some(3_000 * MB),
+        );
+        let fill = broker
+            .try_reserve(
+                Request::new(Class::Asked, "AI fill", 100 * MB),
+                &read,
+                false,
+                Duration::ZERO,
+                None,
+            )
+            .expect("an asked run is never held back by an export");
+        assert!(start.elapsed() < Duration::from_millis(100));
+        drop((frame, fill));
+        // Once the click's grant is held longer than `waits.asked`, the
+        // photo alone starts beside it.
+        let photo = photo.join().unwrap().expect("alone, after the asked wait");
+        assert!(start.elapsed() >= TEST_WAITS.other);
+        drop((photo, click));
+        assert!(broker.held().is_empty());
+    }
+
+    /// The estimates of an export's photo, its fill and its AI Denoise decode
+    /// (G74/MEMNR2, measured on the Mac mini: notes benchmark-results/
+    /// memnr2-2026-11-30).
+    #[test]
+    fn export_estimates_scale_with_the_photo() {
+        let px = 24_000_000;
+        let plain = export_request(ExportPhoto {
+            pixels: Some(px),
+            recipes: 1,
+            ai_denoise: ExportDenoise::None,
+            super_resolution: false,
+        });
+        assert_eq!(plain.class, Class::Export);
+        assert_eq!(plain.need, EXPORT_PHOTO_BYTES + px * EXPORT_BYTES_PER_PIXEL);
+        assert_eq!(plain.pixels, px);
+        let two = export_request(ExportPhoto {
+            recipes: 2,
+            ..ExportPhoto {
+                pixels: Some(px),
+                recipes: 1,
+                ai_denoise: ExportDenoise::None,
+                super_resolution: true,
+            }
+        });
+        assert_eq!(
+            two.need,
+            EXPORT_PHOTO_BYTES
+                + px * (EXPORT_BYTES_PER_PIXEL
+                    + EXPORT_RECIPE_BYTES_PER_PIXEL
+                    + SUPER_RESOLUTION_BYTES_PER_PIXEL)
+        );
+        assert_ne!(two.label, plain.label);
+        let unknown = export_request(ExportPhoto {
+            pixels: None,
+            recipes: 1,
+            ai_denoise: ExportDenoise::None,
+            super_resolution: false,
+        });
+        assert_eq!(unknown.need, EXPORT_UNKNOWN_BYTES);
+        assert_eq!(unknown.pixels, 0);
+        // AI Denoise's first run is a fixed amount, corrected as it is; once
+        // its network ran, the per-pixel part (and the estimate scales again).
+        let denoise = |ai_denoise| {
+            export_request(ExportPhoto {
+                pixels: Some(px),
+                recipes: 1,
+                ai_denoise,
+                super_resolution: false,
+            })
+        };
+        let first = denoise(ExportDenoise::Full { warm: false });
+        assert_eq!(
+            first.need,
+            EXPORT_PHOTO_BYTES
+                + px * (EXPORT_BYTES_PER_PIXEL + AI_DENOISE_BYTES_PER_PIXEL)
+                + AI_DENOISE_FIRST_RUN_FULL_BYTES
+        );
+        assert_eq!(first.pixels, 0);
+        assert_eq!(
+            denoise(ExportDenoise::Fast { warm: false }).need,
+            EXPORT_PHOTO_BYTES
+                + px * (EXPORT_BYTES_PER_PIXEL + AI_DENOISE_BYTES_PER_PIXEL)
+                + AI_DENOISE_FIRST_RUN_FAST_BYTES
+        );
+        let warm = denoise(ExportDenoise::Full { warm: true });
+        assert_eq!(
+            warm.need,
+            EXPORT_PHOTO_BYTES + px * (EXPORT_BYTES_PER_PIXEL + AI_DENOISE_BYTES_PER_PIXEL)
+        );
+        assert_eq!(warm.pixels, px);
+        assert_ne!(warm.label, first.label);
+        let hold = hold_ai_denoise_decode(px, false, true);
+        assert_eq!(
+            hold.estimate(),
+            px * (AI_DENOISE_BYTES_PER_PIXEL + AI_DENOISE_DECODE_BYTES_PER_PIXEL)
+        );
+        assert_eq!(hold.class(), Class::Visible);
+        drop(hold);
+        let cold = hold_ai_denoise_decode(px, true, false);
+        assert_eq!(
+            cold.estimate(),
+            AI_DENOISE_FIRST_RUN_FAST_BYTES
+                + px * (AI_DENOISE_BYTES_PER_PIXEL + AI_DENOISE_DECODE_BYTES_PER_PIXEL)
+        );
+    }
+
+    /// A denoiser counts as run only once its network reported progress; a
+    /// decode that found its result cached leaves the first run out of later
+    /// estimates, and when the network then runs its first run is held until
+    /// the decode ends (G74/MEMNR2 review r1/r2); earlier progress reports
+    /// still arrive.
+    #[test]
+    fn ai_denoise_counts_its_first_run_when_its_network_runs() {
+        use rawtonic_rawdecode::mosaic_denoise::{MosaicDenoise, MosaicDenoiser};
+        struct Network;
+        impl MosaicDenoiser for Network {
+            fn denoise(
+                &self,
+                mosaic: &[f32],
+                _: usize,
+                _: usize,
+                _: [u8; 4],
+            ) -> anyhow::Result<Vec<f32>> {
+                Ok(mosaic.to_vec())
+            }
+        }
+        let first_runs = || {
+            BROKER
+                .held()
+                .iter()
+                .filter(|h| h.estimate == AI_DENOISE_FIRST_RUN_FULL_BYTES)
+                .count()
+        };
+        let network: Arc<dyn MosaicDenoiser> = Arc::new(Network);
+        let told = Arc::new(AtomicU64::new(0));
+        let told_now = told.clone();
+        let denoise =
+            MosaicDenoise::new(network.clone(), 1.0).with_progress(Arc::new(move |done, _| {
+                told_now.store(done as u64, Ordering::SeqCst);
+            }));
+        assert!(!ai_denoise_warm(&denoise));
+        // Cancelled before it ran: nothing seen.
+        drop(counting_ai_denoise(denoise.clone(), false, Class::Export));
+        assert!(!ai_denoise_warm(&denoise));
+        // A cached result: developed, the network did not run.
+        let cached = counting_ai_denoise(denoise.clone(), false, Class::Export);
+        cached.applied.store(true, Ordering::SeqCst);
+        drop(cached);
+        assert!(ai_denoise_warm(&denoise), "its first run is left out now");
+        // The next decode's network runs: its first run is held meanwhile.
+        let before = first_runs();
+        let fresh = MosaicDenoise::new(network.clone(), 1.0);
+        let counting = counting_ai_denoise(fresh, false, Class::Export);
+        (counting.progress.as_ref().unwrap())(1, 10);
+        assert_eq!(first_runs(), before + 1);
+        drop(counting);
+        assert_eq!(first_runs(), before);
+        assert!(ai_denoise_warm(&denoise));
+        // Once run, a cache hit after it holds nothing.
+        let counting = counting_ai_denoise(denoise.clone(), false, Class::Export);
+        (counting.progress.as_ref().unwrap())(3, 10);
+        assert_eq!(told.load(Ordering::SeqCst), 3);
+        assert_eq!(first_runs(), before);
+        drop(counting);
+        // Another instance is not warm; a dropped one leaves no entry.
+        let other: Arc<dyn MosaicDenoiser> = Arc::new(Network);
+        let other_denoise = MosaicDenoise::new(other.clone(), 1.0);
+        let counting = counting_ai_denoise(other_denoise.clone(), false, Class::Export);
+        assert!(!ai_denoise_warm(&other_denoise));
+        (counting.progress.as_ref().unwrap())(1, 1);
+        assert!(ai_denoise_warm(&other_denoise));
+        drop((counting, other_denoise));
+        let weak = Arc::downgrade(&other);
+        drop(other);
+        assert_eq!(weak.strong_count(), 0);
+        // Pruned at the next look-up.
+        assert!(ai_denoise_warm(&denoise));
+        assert!(
+            !crate::state::lock::lock_recover(&SEEN_DENOISERS)
+                .iter()
+                .any(|(w, _)| std::ptr::addr_eq(w.as_ptr(), weak.as_ptr()))
+        );
+    }
+
+    /// Where masking and exports take turns, a Subject click waits for the
+    /// export's turn (`ai_lifecycle::export_turn`): a second photo of the
+    /// export is admitted at once with room beside a running one, the
+    /// waiting click notwithstanding (review r1/r2), while a photo of an
+    /// export the click does not wait for waits for it.
+    #[test]
+    fn an_export_holding_the_turn_admits_photos_beside_a_waiting_click() {
+        let broker: &'static Broker = Box::leak(Box::new(Broker::new()));
+        let room: &'static AtomicU64 = Box::leak(Box::new(AtomicU64::new(4_000)));
+        let read = room_of(room);
+        let run = Arc::new(ExportRun::default());
+        let plain = Request::new(Class::Export, "export of a photo", 1_000 * MB);
+        let turn = plain.asked_waits_for_it();
+        let first = admit_export_photo_with(
+            broker,
+            &read,
+            Duration::from_millis(5),
+            TEST_WAITS,
+            &run,
+            turn,
+            || false,
+        )
+        .expect("room");
+        // The click asks now and waits for the export's turn.
+        let click = broker.waiting_asked();
+        let start = Instant::now();
+        let second = admit_export_photo_with(
+            broker,
+            &read,
+            Duration::from_millis(5),
+            TEST_WAITS,
+            &run,
+            turn,
+            || false,
+        )
+        .expect("granted beside the waiting click");
+        assert!(start.elapsed() < TEST_WAITS.other);
+        assert_eq!(*run.running.lock().unwrap(), 2);
+        let other_run = Arc::new(ExportRun::default());
+        // An export without the turn: its photo waits for the click, then
+        // (alone in its run) starts after `waits.other`.
+        let start = Instant::now();
+        let third = admit_export_photo_with(
+            broker,
+            &read,
+            Duration::from_millis(5),
+            TEST_WAITS,
+            &other_run,
+            plain,
+            || false,
+        )
+        .expect("alone");
+        assert!(start.elapsed() >= TEST_WAITS.other);
+        drop((first, second, third, click));
+        assert!(broker.held().is_empty());
     }
 }
