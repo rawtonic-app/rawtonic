@@ -2163,6 +2163,74 @@ pub fn core_ml_never_run(app_handle: &tauri::AppHandle, sky: bool) -> bool {
     }
 }
 
+/// Whether the Subject (`sky` false) or Sky model's ONNX graph is
+/// installed, would load on the CPU and has no saved optimized graph yet
+/// (`rawtonic_onnx::optimized_graph_pending`): its first session would
+/// optimize and save it, 8.9 + 1.6 s for Subject on the 680M's CPU against
+/// 3.6 s from the saved graph (G76 WAIW2/WAIW3), which the first click
+/// would wait for. Away from macOS only: there Core ML comes first, and a
+/// click that may download fetches its files rather than load this graph.
+pub fn onnx_graph_pending(app_handle: &tauri::AppHandle, sky: bool) -> bool {
+    // Checked (not compiled out) so the path type-checks on every host.
+    if cfg!(target_os = "macos") {
+        return false;
+    }
+    {
+        let Ok(models_dir) = get_models_dir(app_handle) else {
+            return false;
+        };
+        let files: &[&str] = if sky {
+            &[SKYSEG_FILENAME]
+        } else {
+            &[
+                SUBJECT_FILENAME,
+                rawtonic_segment::SUBJECT_LOW_PEAK_FILENAME,
+            ]
+        };
+        // Looked at before ONNX Runtime is loaded (for the GPU's verdict
+        // and the key): without the models nothing is loaded.
+        if !files.iter().any(|file| models_dir.join(file).is_file())
+            || ensure_local_runtime().is_err()
+        {
+            return false;
+        }
+        let (path, kind) = if sky {
+            (
+                models_dir.join(SKYSEG_FILENAME),
+                rawtonic_onnx::ModelKind::Sky,
+            )
+        } else {
+            (
+                models_dir.join(subject_onnx_to_load(&models_dir).name),
+                rawtonic_onnx::ModelKind::Subject,
+            )
+        };
+        rawtonic_onnx::optimized_graph_pending(&path, kind)
+    }
+}
+
+/// Whether the Subject (`sky` false) or Sky model's ONNX graph that loads
+/// here has its optimized CPU graph saved (`rawtonic_onnx::
+/// optimized_graph_saved`): after a warm-up's load, false when the save
+/// failed and the next session optimizes the graph again.
+pub fn onnx_graph_saved(app_handle: &tauri::AppHandle, sky: bool) -> bool {
+    let Ok(models_dir) = get_models_dir(app_handle) else {
+        return false;
+    };
+    let (path, kind) = if sky {
+        (
+            models_dir.join(SKYSEG_FILENAME),
+            rawtonic_onnx::ModelKind::Sky,
+        )
+    } else {
+        (
+            models_dir.join(subject_onnx_to_load(&models_dir).name),
+            rawtonic_onnx::ModelKind::Subject,
+        )
+    };
+    rawtonic_onnx::optimized_graph_saved(&path, kind)
+}
+
 /// `core_ml_first_run_pending` for the files of a Core ML program in
 /// `models_dir` (only looked at; the load checks their hashes) and its
 /// marker.

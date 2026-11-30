@@ -1319,6 +1319,121 @@ async fn network_planned(
     })
 }
 
+/// The Subject and Sky runs under way, by kind and mask key (the photo
+/// and its geometry, `auto_mask_attempt`): from the run's turn to its end.
+static RUNS_UNDER_WAY: std::sync::Mutex<Vec<(AutoMask, String)>> =
+    std::sync::Mutex::new(Vec::new());
+
+/// One entry of `RUNS_UNDER_WAY`, removed when dropped.
+struct RunUnderWay {
+    kind: AutoMask,
+    key: String,
+}
+
+impl RunUnderWay {
+    fn new(kind: AutoMask, key: &str) -> Self {
+        lock_recover(&RUNS_UNDER_WAY).push((kind, key.to_string()));
+        Self {
+            kind,
+            key: key.to_string(),
+        }
+    }
+}
+
+impl Drop for RunUnderWay {
+    fn drop(&mut self) {
+        let mut runs = lock_recover(&RUNS_UNDER_WAY);
+        if let Some(i) = runs
+            .iter()
+            .position(|(kind, key)| *kind == self.kind && *key == self.key)
+        {
+            runs.swap_remove(i);
+        }
+    }
+}
+
+fn run_under_way(kind: AutoMask, key: &str) -> bool {
+    lock_recover(&RUNS_UNDER_WAY)
+        .iter()
+        .any(|(k, run_key)| *k == kind && run_key == key)
+}
+
+/// How often a click that joined a run under way looks for its mask.
+const JOIN_POLL: std::time::Duration = std::time::Duration::from_millis(50);
+
+/// Waits for a run of the `kind` mask `key` under way (`RunUnderWay`) and
+/// answers with its mask; `None` at once when none runs, or when it ended
+/// without one (stopped for memory or cancelled) or `cancelled` holds: the
+/// caller then computes it.
+async fn join_run_under_way(
+    ai_state: &AiState,
+    kind: AutoMask,
+    key: &str,
+    cancelled: &impl Fn() -> bool,
+) -> Option<Arc<String>> {
+    let found = wait_for_run_under_way(
+        || run_under_way(kind, key),
+        || cached_mask(ai_state, kind, key),
+        cancelled,
+        JOIN_POLL,
+    )
+    .await;
+    match &found {
+        Joined::Mask(_, waited) => log::info!(
+            "AI {} mask: answered from the run under way after waiting {} ms for it",
+            kind.name(),
+            waited.as_millis()
+        ),
+        Joined::Ended(waited) => log::info!(
+            "AI {} mask: the run under way ended without a mask after {} ms; this click computes it",
+            kind.name(),
+            waited.as_millis()
+        ),
+        Joined::NoRun => {}
+    }
+    match found {
+        Joined::Mask(mask, _) => Some(mask),
+        _ => None,
+    }
+}
+
+/// What `wait_for_run_under_way` found.
+#[derive(Debug, PartialEq)]
+enum Joined<M> {
+    /// No run under way.
+    NoRun,
+    /// The run's mask, after this wait.
+    Mask(M, std::time::Duration),
+    /// The run ended without a mask, or the wait was cancelled.
+    Ended(std::time::Duration),
+}
+
+/// While `under_way`, looks every `poll` for the mask (`cached`): the mask
+/// as soon as it is there (also right after the run ended), `Ended` when
+/// the run ended without it or `cancelled` holds.
+async fn wait_for_run_under_way<M>(
+    under_way: impl Fn() -> bool,
+    cached: impl Fn() -> Option<M>,
+    cancelled: &impl Fn() -> bool,
+    poll: std::time::Duration,
+) -> Joined<M> {
+    if !under_way() {
+        return Joined::NoRun;
+    }
+    let start = std::time::Instant::now();
+    loop {
+        // Before `under_way`: a run caches its mask, then ends.
+        let running = under_way();
+        if let Some(mask) = cached() {
+            return Joined::Mask(mask, start.elapsed());
+        }
+        if !running || cancelled() {
+            return Joined::Ended(start.elapsed());
+        }
+        tokio::time::sleep(poll).await;
+    }
+}
+
 /// The Subject or Sky mask (PNG data URL at the photo's size) of the photo
 /// that is loaded, with the caller's geometry: cached per photo and
 /// geometry, else computed and cached. `asked`: the photo a click asked
@@ -1410,6 +1525,20 @@ async fn auto_mask_attempt(
         crate::ai_processing::fetch_low_peak_subject_in_background(app_handle);
     }
     if let Some(mask) = cached_mask(ai_state, kind, &key) {
+        settle_after_answer(app_handle, &loaded.path, kind, origin, None);
+        return Ok(Some(mask));
+    }
+    if cancelled() {
+        return Err(task_cancelled());
+    }
+    // A run of this mask under way (made ahead when the "+" was pointed at
+    // or the photo opened) is joined, not cancelled: reserving the click's
+    // peak beside it made the memory budget stop that speculative run for
+    // room, and the click computed the same mask from the start (3.1–3.5 s
+    // of a 17 s CPU run lost on the 680M laptop, AIMW1).
+    if origin.is_some()
+        && let Some(mask) = join_run_under_way(ai_state, kind, &key, &cancelled).await
+    {
         settle_after_answer(app_handle, &loaded.path, kind, origin, None);
         return Ok(Some(mask));
     }
@@ -1591,6 +1720,8 @@ async fn auto_mask_attempt(
     } else {
         None
     };
+    // From here to its end a click for the same mask joins it.
+    let _under_way = RunUnderWay::new(kind, &key);
     let reduced = reservation
         .as_ref()
         .is_some_and(|r| r.plan() == rawtonic_runtime::memory_budget::Plan::Reduced);
@@ -2289,6 +2420,20 @@ fn asked_request(e: &AskedEstimate) -> rawtonic_runtime::memory_budget::Request 
     request.exclusive().visible_wait(wait).only_when_it_fits()
 }
 
+/// The peak of a Subject mask made ahead on the low-peak CPU graph: the
+/// full plan of a click's request (`asked_request`: the model unless
+/// loaded, the warped image, the run), without the frame a click's answer
+/// may rebuild (a run made ahead holds no grant past its mask). The warped
+/// image always counts: one cached when the estimate is made may be let
+/// go (an idle compile) while it waits for admission, and the run then
+/// builds it again. On the Lenovo (6650U, 14 GB) runs made ahead with the model
+/// loaded peaked at +2.1–2.55 GB when nothing ran beside them (AIMW1,
+/// WAIMW1 runs A and C), under the 2.2 GB run plus warp counted here.
+fn low_peak_ahead_need(loaded: bool, pixels: u64) -> u64 {
+    let model = if loaded { 0 } else { LOW_PEAK_MODEL };
+    model + pixels * WARP_BYTES_PER_PIXEL + LOW_PEAK_RUN
+}
+
 /// The memory budget's label of an AI mask run asked for.
 fn asked_label(kind: AutoMask, origin: Origin) -> &'static str {
     match (kind, origin) {
@@ -2605,10 +2750,10 @@ async fn precompute(
         .as_ref()
         .map(|id| AiTaskGuard::new(&ai_state.tasks, id.clone()));
     let cancel = _guard.as_ref().map(|g| &g.token);
-    let current = crate::image_loader::original_image(&state.source)
+    let original = crate::image_loader::original_image(&state.source)
         .await
-        .ok()
-        .map(|l| l.path);
+        .ok();
+    let current = original.as_ref().map(|l| l.path.clone());
     if let Some(reason) = ahead_photo_skip(current.as_deref(), &path) {
         log::info!("AI {} mask: not computed ahead, {reason}", kind.name());
         // Still decoding after the wait: asked for again when the tools open.
@@ -2657,11 +2802,31 @@ async fn precompute(
         if kind == AutoMask::Subject {
             crate::ai_processing::settle_superseded_subject(&app_handle, &ai_state);
         }
-        let need = crate::ai_ahead::estimated_peak(
-            job,
-            rawtonic_onnx::models_run_on_cpu_only(),
-            model_loaded(&ai_state, kind),
-        );
+        let loaded = model_loaded(&ai_state, kind);
+        let need = match &original {
+            // As a click on the low-peak CPU graph reserves it, measured on
+            // the 14 GB Lenovo (`asked_request`; G74/BRK6), not the usual
+            // graph's 4.7/3.7 GB: with 6.4 GB available that kept the
+            // photos' masks from being made ahead (AIMW1).
+            Some(original)
+                if kind == AutoMask::Subject
+                    && crate::ai_processing::subject_low_peak_ready(
+                        &app_handle,
+                        &ai_state,
+                        false,
+                    ) =>
+            {
+                low_peak_ahead_need(
+                    loaded,
+                    u64::from(original.image.width()) * u64::from(original.image.height()),
+                )
+            }
+            _ => crate::ai_ahead::estimated_peak(
+                job,
+                rawtonic_onnx::models_run_on_cpu_only(),
+                loaded,
+            ),
+        };
         // A request of the photographer that needs this job's room stops it.
         let stop: Option<Arc<dyn Fn() + Send + Sync>> = cancel.map(|token| {
             let token = Arc::clone(token);
@@ -2940,8 +3105,12 @@ pub async fn preload_ai_mask_models(
 /// not masked yet; one at a time. Installed models only, not at macOS's
 /// critical memory level or in Low Power Mode, and only for a model that
 /// has not run here yet (`core_ml_first_run_pending`; always false away
-/// from macOS):
-/// two file checks afterwards. Each model starts only while no export runs
+/// from macOS). Away from macOS the same request prepares the CPU
+/// session's optimized graph of an installed model that has none saved
+/// yet (`onnx_graph_pending`; a fresh install with the models, a new ONNX
+/// Runtime or model file): the load alone builds and saves it, no run
+/// (Subject on the 680M's CPU 8.9 + 1.6 s before the first click's run,
+/// 3.6 s from the saved graph; AIMW1). Two file checks afterwards. Each model starts only while no export runs
 /// and the open photo's decode and frames are quiet (a drag renders them),
 /// then as work made ahead in the memory budget (`ai_ahead::admit`). The
 /// run is on a constant input on a utility-QoS thread (`at_utility_qos`);
@@ -3003,10 +3172,18 @@ pub async fn warm_up_ai_mask_models(
         // load (a cold load takes 4-10 s): the run cannot be paused.
         loop {
             attempt += 1;
-            if !crate::ai_processing::core_ml_first_run_pending(&app_handle, kind == AutoMask::Sky)
-            {
+            let sky = kind == AutoMask::Sky;
+            // Core ML's kernels (macOS), else the CPU session's optimized
+            // graph (elsewhere), which the load alone prepares: no run.
+            let graph_only = !crate::ai_processing::core_ml_first_run_pending(&app_handle, sky);
+            if graph_only && !crate::ai_processing::onnx_graph_pending(&app_handle, sky) {
                 break;
             }
+            let what = if graph_only {
+                "optimized CPU graph"
+            } else {
+                "GPU kernels"
+            };
             // As the masks made ahead (`ai_ahead`): after the decodes, with
             // memory for the model and its run.
             let job = match kind {
@@ -3023,25 +3200,48 @@ pub async fn warm_up_ai_mask_models(
             )
             .await
             {
-                log::info!("AI {name} mask: GPU kernels not built ahead, {why}");
+                log::info!("AI {name} mask: {what} not built ahead, {why}");
                 return Ok(());
             }
             if kind == AutoMask::Subject {
                 crate::ai_processing::settle_superseded_subject(&app_handle, &ai_state);
             }
-            let need = crate::ai_ahead::estimated_peak(
-                job,
-                rawtonic_onnx::models_run_on_cpu_only(),
-                model_loaded(&ai_state, kind),
-            );
+            // The low-peak graph's first session, which optimizes and saves
+            // it and loads the saved one (BRK5's measured peak), needs less
+            // than a load and a run.
+            let need = if graph_only
+                && kind == AutoMask::Subject
+                && crate::ai_processing::subject_low_peak_ready(&app_handle, &ai_state, false)
+            {
+                LOW_PEAK_FIRST_SESSION
+            } else {
+                crate::ai_ahead::estimated_peak(
+                    job,
+                    rawtonic_onnx::models_run_on_cpu_only(),
+                    model_loaded(&ai_state, kind),
+                )
+            };
             let _ahead = match crate::ai_ahead::admit(&app_handle, job, || false, need, &stop).await
             {
                 Ok(run) => run,
                 Err(why) => {
-                    log::info!("AI {name} mask: GPU kernels not built ahead, {why:?}");
+                    log::info!("AI {name} mask: {what} not built ahead, {why:?}");
                     return Ok(());
                 }
             };
+            // The CPU graph's load (8-12 s on the 680M) takes a run made
+            // ahead's turn beside idle shader compiles and exports, as the
+            // masks made ahead do (`ai_lifecycle::turn`): it waits for them,
+            // and what stopped it meanwhile is looked at again.
+            let _turn = if graph_only {
+                Some(crate::ai_lifecycle::turn(false).await)
+            } else {
+                None
+            };
+            if graph_only && let Some(why) = stop().or_else(|| busy_now(exporting, || false)) {
+                log::info!("AI {name} mask: {what} not built ahead, {why}");
+                return Ok(());
+            }
             let _running = ai_state.lifecycle.run();
             let outcome = warm_up_model(
                 async {
@@ -3051,8 +3251,17 @@ pub async fn warm_up_ai_mask_models(
                 },
                 &stop,
                 // Right before the run, which cannot be paused.
-                || stop().or_else(|| busy_now(exporting, crate::memory_broker::visible_busy)),
+                || {
+                    if graph_only {
+                        return None;
+                    }
+                    stop().or_else(|| busy_now(exporting, crate::memory_broker::visible_busy))
+                },
                 async |network: Network| {
+                    // The load saved the graph (`rawtonic_onnx::optimized`).
+                    if graph_only {
+                        return Ok(true);
+                    }
                     tauri::async_runtime::spawn_blocking(move || {
                         crate::ai_processing::at_utility_qos(|| network.warm_up())
                     })
@@ -3072,17 +3281,26 @@ pub async fn warm_up_ai_mask_models(
             )
             .await?;
             match outcome {
+                // A session whose graph could not be saved (a full or
+                // read-only cache) still loads: the next session builds it.
+                WarmUp::Built { load_ms, .. } if graph_only => {
+                    if !crate::ai_processing::onnx_graph_saved(&app_handle, sky) {
+                        log::info!(
+                            "AI {name} mask: {what} not saved (the model loaded in {load_ms} ms); the next session builds it"
+                        )
+                    } else {
+                        log::info!("AI {name} mask: {what} built ahead (load {load_ms} ms, no run)")
+                    }
+                }
                 WarmUp::Built { load_ms, run_ms } => log::info!(
-                    "AI {name} mask: GPU kernels built ahead (load {load_ms} ms, run {run_ms} ms)"
+                    "AI {name} mask: {what} built ahead (load {load_ms} ms, run {run_ms} ms)"
                 ),
                 WarmUp::Stopped(reason) if reason == WARM_UP_BUSY && attempt < WARM_UP_ATTEMPTS => {
-                    log::info!(
-                        "AI {name} mask: GPU kernels not built yet, {reason}; waiting again"
-                    );
+                    log::info!("AI {name} mask: {what} not built yet, {reason}; waiting again");
                     continue;
                 }
                 WarmUp::Stopped(reason) => {
-                    log::info!("AI {name} mask: GPU kernels not built ahead, {reason}");
+                    log::info!("AI {name} mask: {what} not built ahead, {reason}");
                     return Ok(());
                 }
                 WarmUp::Failed(e) => log::warn!("AI {name} mask: building ahead failed: {e}"),
@@ -3778,6 +3996,105 @@ mod tests {
             .try_reserve(pending_subject(), &|| short, false, Duration::ZERO, None)
             .expect("never refused");
         assert_eq!(granted.reservation.plan(), Plan::Reduced);
+    }
+
+    /// A click that joins a run of its mask under way answers with the
+    /// run's mask (also one cached as the run ends), computes it itself
+    /// when the run ended without one or the click was cancelled, and does
+    /// not wait when no run is under way (AIMW1).
+    #[tokio::test]
+    async fn a_click_joins_the_run_of_its_mask_under_way() {
+        use std::cell::Cell;
+        let poll = Duration::from_millis(1);
+        let never = || false;
+        assert_eq!(
+            super::wait_for_run_under_way(|| false, || Some(1), &never, poll).await,
+            super::Joined::NoRun
+        );
+        // The run caches its mask on its third look, then ends.
+        let looks = Cell::new(0);
+        let under_way = || {
+            looks.set(looks.get() + 1);
+            looks.get() < 4
+        };
+        let cached = || (looks.get() >= 3).then_some(7);
+        assert!(matches!(
+            super::wait_for_run_under_way(under_way, cached, &never, poll).await,
+            super::Joined::Mask(7, _)
+        ));
+        // The mask is cached and the run has ended by the same look.
+        let looks = Cell::new(0);
+        let under_way = || {
+            looks.set(looks.get() + 1);
+            looks.get() < 2
+        };
+        let cached = || (looks.get() >= 2).then_some(8);
+        assert!(matches!(
+            super::wait_for_run_under_way(under_way, cached, &never, poll).await,
+            super::Joined::Mask(8, _)
+        ));
+        // Stopped without a mask.
+        let looks = Cell::new(0);
+        let under_way = || {
+            looks.set(looks.get() + 1);
+            looks.get() < 3
+        };
+        assert!(matches!(
+            super::wait_for_run_under_way(under_way, || None::<u8>, &never, poll).await,
+            super::Joined::Ended(_)
+        ));
+        // Cancelled while the run goes on.
+        assert!(matches!(
+            super::wait_for_run_under_way(|| true, || None::<u8>, &|| true, poll).await,
+            super::Joined::Ended(_)
+        ));
+    }
+
+    /// A run is under way for its kind and key only while its entry lives.
+    #[test]
+    fn a_run_is_under_way_while_its_entry_lives() {
+        let key = "aimw1-test-photo:geometry:v2";
+        assert!(!super::run_under_way(AutoMask::Subject, key));
+        let run = super::RunUnderWay::new(AutoMask::Subject, key);
+        assert!(super::run_under_way(AutoMask::Subject, key));
+        assert!(!super::run_under_way(AutoMask::Sky, key));
+        assert!(!super::run_under_way(AutoMask::Subject, "another photo"));
+        drop(run);
+        assert!(!super::run_under_way(AutoMask::Subject, key));
+    }
+
+    /// A Subject mask made ahead on the low-peak CPU graph reserves a
+    /// click's full plan without the frame after its answer: below the
+    /// usual graph's estimate, which kept it from starting at 6.4 GB
+    /// available on the 14 GB laptop (AIMW1).
+    #[test]
+    fn a_low_peak_subject_made_ahead_reserves_a_clicks_full_plan() {
+        use crate::ai_ahead::{AheadJob, estimated_peak};
+        let pixels = 8256 * 6192;
+        let loaded = super::low_peak_ahead_need(true, pixels);
+        assert_eq!(
+            loaded,
+            pixels * super::WARP_BYTES_PER_PIXEL + super::LOW_PEAK_RUN
+        );
+        let cold = super::low_peak_ahead_need(false, pixels);
+        assert_eq!(
+            cold,
+            super::LOW_PEAK_MODEL + pixels * super::WARP_BYTES_PER_PIXEL + super::LOW_PEAK_RUN
+        );
+        assert!(cold < estimated_peak(AheadJob::Subject, true, false));
+        assert!(loaded < estimated_peak(AheadJob::Subject, true, true));
+        // The click's own request for the same state (no frame rebuild).
+        let click = super::asked_request(&super::AskedEstimate {
+            kind: AutoMask::Subject,
+            origin: super::Origin::Click,
+            low_peak: true,
+            on_cpu: true,
+            loaded: false,
+            pixels,
+            warp_shared: false,
+            frame_rebuilds: false,
+        });
+        assert_eq!(click.need, cold);
     }
 
     /// The admission `auto_mask` runs for a pending layer, on the app's
