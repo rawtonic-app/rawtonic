@@ -1004,13 +1004,12 @@ export function comboKeyChar(code: string, withCtrl = false): string | null {
   if (!PLACE_KEYS.has(code)) return code === 'Slash' ? '/' : null;
   if (withCtrl && code === 'Equal') return '+';
   if (withCtrl && code === 'Minus') return '-';
-  const char = layoutChars().get(code);
-  // A dead key (¨ ´ ` ^ ~ on a Swiss/German/French keycap) types nothing by itself and
-  // renders as a speck (".." in a menu): name it by its place on the US layout instead.
-  if (char && !DEAD_KEY_CHARS.test(char)) return char;
-  return symMap[code] ?? char ?? null;
+  return layoutChars().get(code) ?? symMap[code] ?? null;
 }
 
+// A dead key (¨ ´ ` ^ ~ on a Swiss/German/French keycap) types nothing by itself and
+// renders as a speck (".." in a menu). Only display names it by its US place instead;
+// native key equivalents (nativeShortcut) keep the real character.
 const DEAD_KEY_CHARS = /^[¨´`^~ˇ¸˙˚˝˛¯˘]$/;
 
 function codeToDisplayLabel(code: string, withCtrl = false): string | null {
@@ -1021,6 +1020,7 @@ function codeToDisplayLabel(code: string, withCtrl = false): string | null {
     return `Numpad ${code.slice(-1)}`;
   }
   const char = comboKeyChar(code, withCtrl);
+  if (char !== null && DEAD_KEY_CHARS.test(char) && symMap[code]) return symMap[code];
   if (char !== null) return char.toLocaleUpperCase();
   return symMap[code] ?? null;
 }

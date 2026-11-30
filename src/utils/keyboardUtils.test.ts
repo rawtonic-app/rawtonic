@@ -5,6 +5,7 @@ import {
   buildComboMap,
   conflictingActions,
   fieldOwnsKey,
+  comboKeyChar,
   formatCombo,
   eventCode,
   normalizeCombo,
@@ -115,6 +116,7 @@ describe('keybinds', () => {
     try {
       expect(formatCombo(['BracketRight'], 'windows')).toBe(']');
       expect(formatCombo(['BracketLeft'], 'windows')).toBe('Ü');
+      expect(comboKeyChar('BracketRight')).toBe('¨'); // native menu key equivalents keep the real character
     } finally {
       setLayoutChars(new Map());
     }

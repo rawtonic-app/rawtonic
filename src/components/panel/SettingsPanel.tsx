@@ -250,7 +250,15 @@ const KeybindRow = ({
               commands: reassignedFrom
                 .flatMap((action) => {
                   const definition = KEYBIND_DEFINITIONS.find((d) => d.action === action);
-                  return definition ? [t(definition.description as ParseKeys)] : [];
+                  return definition
+                    ? [
+                        t(
+                          (action === 'show_in_finder'
+                            ? revealKey(osPlatform, KEYBIND_REVEAL)
+                            : definition.description) as ParseKeys
+                        )
+                      ]
+                    : [];
                 })
                 .join(', ')
             })}
