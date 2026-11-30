@@ -28,6 +28,7 @@ pub mod multi_exposure;
 pub mod noise_level;
 mod order_statistic;
 pub mod orientation;
+pub mod pixel_aspect;
 pub mod raw_processing;
 pub use rawtonic_raw_format as raw_tiff;
 pub use rawtonic_raw_format::extensions as format_extensions;

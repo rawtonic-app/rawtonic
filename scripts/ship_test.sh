@@ -97,7 +97,7 @@ git -C "$T/origin.git" rev-parse -q --verify refs/heads/dry >/dev/null && fail "
 # 2. A dirty tree fails with a FAILED line and exit 1.
 echo x >"$T/wt-dry/dirty.txt"
 if ship dry "$T/wt-dry"; then fail "dirty tree shipped"; fi
-expect_last "$T/out" "ship: FAILED during preconditions (exit 1)*"
+expect_last "$T/out" "ship: FAILED during preconditions (exit 1); merge attempts: 0"
 grep -q "uncommitted changes" "$T/out" || fail "dirty tree: no reason given"
 
 # 3. --no-merge opens the PR and leaves main alone.
@@ -131,7 +131,7 @@ expect_last "$T/out" "ship: merged PR #7 as *worktree kept at $T/wt-orca (runnin
 # 6. Called from outside the worktree: worktree and branch removed.
 new_branch outside
 ship outside "$T/main" || fail "ship from outside exited $?"
-expect_last "$T/out" "ship: merged PR #7 as *; worktree and branch removed"
+expect_last "$T/out" "ship: merged PR #7 as *; merge attempts: 1; worktree and branch removed"
 [ -d "$T/wt-outside" ] && fail "worktree not removed"
 git -C "$T/main" rev-parse -q --verify refs/heads/outside >/dev/null && fail "local branch not deleted"
 
@@ -210,7 +210,7 @@ printf '#!/bin/sh\nwhile read -r _ _ ref; do [ "$ref" != refs/heads/main ] || ex
 chmod +x "$T/origin.git/hooks/pre-receive"
 before=$(git -C "$T/main" rev-parse HEAD)
 ship refused "$T/main" && fail "shipped although origin refused main"
-expect_last "$T/out" "ship: FAILED during push main (exit 1)*"
+expect_last "$T/out" "ship: FAILED during push main (exit 1); merge attempts: 1"
 [ "$(git -C "$T/main" rev-parse HEAD)" = "$before" ] || fail "refused push left the merge on local main"
 rm "$T/origin.git/hooks/pre-receive"
 [ -d "$LOCK" ] && fail "lock left behind"
@@ -284,6 +284,65 @@ grep -q 'this branch reverts guard-source.txt to before' "$T/out" || fail "missi
 ship guard-revert "$T/wt-guard-revert" --dry-run --allow-revert other.txt && fail "unrelated override accepted"
 ship guard-revert "$T/wt-guard-revert" --no-merge --no-review 'test fixture' --allow-revert guard-source.txt || fail "intended revert rejected"
 grep -q 'guard-source.txt' "$T/gh-guard-revert.body" || fail "revert override missing from body"
+
+# A second clone advances origin/main during the post-merge check. Use real
+# Git pushes so the tests exercise the porcelain rejection status and rollback.
+git clone -q "$T/origin.git" "$T/racer"
+cat >"$T/main/scripts/check.sh" <<'EOF'
+#!/bin/sh
+set -eu
+[ "$*" = '--brief --quick' ]
+[ -d .git/rawtonic-ship.lock ]
+git rev-parse HEAD^1 >>"$RACE_DIR/checks"
+n=$(wc -l <"$RACE_DIR/checks")
+[ "$n" -ne "${RACE_FAIL_CHECK:-0}" ] || exit 1
+if [ "$n" -le "$RACE_PUSHES" ]; then
+  git -C "$RACE_DIR" commit -q --allow-empty -m "chore: concurrent push"
+  git -C "$RACE_DIR" push -q origin main
+  # Fetch the object without updating origin/main to exercise Git's
+  # "non-fast-forward" status when the remote tip is already known.
+  if [ "${RACE_FETCH_OBJECT:-0}" = 1 ]; then
+    git fetch -q "$RACE_DIR" main
+  fi
+fi
+EOF
+chmod +x "$T/main/scripts/check.sh"
+git -C "$T/main" add scripts/check.sh
+git -C "$T/main" commit -q -m 'test: stub post-merge check'
+git -C "$T/main" push -q origin main
+
+start_race() {
+  new_branch "$1"
+  git -C "$T/racer" pull -q --ff-only origin main
+  git -C "$T/racer" commit -q --allow-empty -m "chore: advance main before shipping"
+  git -C "$T/racer" push -q origin main
+  : >"$T/racer/checks"
+}
+
+start_race retry
+(RACE_DIR="$T/racer" RACE_PUSHES=1 RACE_FETCH_OBJECT=1 ship retry "$T/main") || fail "retry did not ship"
+expect_last "$T/out" "ship: merged PR #7 as *; merge attempts: 2; worktree and branch removed"
+grep -Fq '[rejected] (non-fast-forward)' "$T/out" || fail "retry did not exercise a known remote tip"
+[ "$(wc -l <"$T/racer/checks")" -eq 2 ] || fail "post-merge check did not run twice"
+[ "$(tail -n 1 "$T/racer/checks")" = "$(git -C "$T/origin.git" rev-parse main^1)" ] ||
+  fail "pushed merge does not use the main tip checked after the retry"
+[ ! -d "$LOCK" ] || fail "successful retry left the lock behind"
+
+start_race retry-check-fails
+(RACE_DIR="$T/racer" RACE_PUSHES=1 RACE_FAIL_CHECK=2 ship retry-check-fails "$T/main") &&
+  fail "shipped despite a failing check on the retry"
+expect_last "$T/out" "ship: FAILED during check of the merge with main (exit 1); merge attempts: 2"
+[ "$(git -C "$T/main" rev-parse HEAD)" = "$(git -C "$T/origin.git" rev-parse main)" ] ||
+  fail "failing check left the retry merge on local main"
+
+start_race retry-limit
+(RACE_DIR="$T/racer" RACE_PUSHES=3 ship retry-limit "$T/main") && fail "shipped despite three rejected pushes"
+expect_last "$T/out" "ship: FAILED during push main (exit 1); merge attempts: 3"
+grep -Fq '[rejected] (fetch first)' "$T/out" || fail "retry limit did not exercise an unseen remote tip"
+[ "$(wc -l <"$T/racer/checks")" -eq 3 ] || fail "retry limit did not stop after three checks"
+[ "$(git -C "$T/main" rev-parse HEAD)" = "$(tail -n 1 "$T/racer/checks")" ] ||
+  fail "exhausted retries left an unpushed merge on local main"
+[ ! -d "$LOCK" ] || fail "exhausted retries left the lock behind"
 
 if [ "$FAILS" != 0 ]; then
   printf 'last output:\n'; cat "$T/out"

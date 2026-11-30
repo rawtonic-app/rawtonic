@@ -216,6 +216,9 @@ fn develop_internal(
     )?;
     let is_linear_format = is_linear_raw_format(&raw_image);
     let superccd = superccd_layout(&raw_image, file_bytes);
+    // Non-square photosites become square pixels once the frame is
+    // developed (frame version 4, pixel_aspect.rs).
+    let stretch = crate::source_frame::stretch(&raw_image, decoder.as_ref(), frame_version);
     let cfa_opcodes = read_dng_opcode_list(decoder.as_ref(), rawler::tags::DngTag::OpcodeList2);
     // A FixVignetteRadial in OpcodeList2 (Adobe DNG Converter files of
     // Fujifilm, Sony, Canon R bodies) is one gain per pixel for all colours,
@@ -748,9 +751,12 @@ fn develop_internal(
             });
         match developed {
             Ok(image) => {
-                let image = apply_orientation(image, orientation);
+                let image = apply_orientation(stretch.apply(image), orientation);
                 // Orientation may turn the frame.
-                let (w, h) = (frame.w as u32, frame.h as u32);
+                let (w, h) = (
+                    stretch.width(frame.w) as u32,
+                    stretch.height(frame.h) as u32,
+                );
                 let full = if (image.width() > image.height()) == (w > h) {
                     (w, h)
                 } else {
@@ -808,7 +814,11 @@ fn develop_internal(
             undo_superccd_layout(developed_intermediate, layout, fast_demosaic)?;
     }
 
-    Ok((finish(developed_intermediate)?, orientation))
+    let developed = finish(developed_intermediate)?;
+    if !stretch.is_square() {
+        check_cancel()?;
+    }
+    Ok((stretch.apply(developed), orientation))
 }
 
 #[cfg(test)]
@@ -909,7 +919,11 @@ pub fn developed_frame(source: &RawSource, frame_version: u32) -> Option<Develop
         });
     }
     let (_, frame) = developed_areas(&mut raw_image, file_bytes, decoder.as_ref(), frame_version);
-    let (w, h) = (frame.d.w as u32, frame.d.h as u32);
+    let stretch = crate::source_frame::stretch(&raw_image, decoder.as_ref(), frame_version);
+    let (w, h) = (
+        stretch.width(frame.d.w) as u32,
+        stretch.height(frame.d.h) as u32,
+    );
     Some(DevelopedFrame {
         size: (w > 0 && h > 0).then_some(if (5..=8).contains(&orientation) {
             (h, w)
@@ -1048,9 +1062,10 @@ pub(crate) fn developed_areas(
     (active, frame)
 }
 
-/// The sizes (width, height; unrotated) of the active area and of the
-/// developed frame of the RAW in `source`, as frame version `frame_version`
-/// develops it (of the camera lens data read here only Sony's describe
+/// The sizes (width, height; unrotated, in developed pixels: from frame
+/// version 4 non-square photosites stretched, pixel_aspect.rs) of the
+/// active area and of the developed frame of the RAW in `source`, as frame
+/// version `frame_version` develops it (of the camera lens data read here only Sony's describe
 /// files a frame version changes: version 2 keeps a Sony aspect frame
 /// uncut). `None` for files rawler cannot read and Super CCD layouts.
 pub fn sensor_and_frame(
@@ -1070,7 +1085,11 @@ pub fn sensor_and_frame(
         decoder.as_ref(),
         frame_version,
     );
-    Some(([active.d.w, active.d.h], [frame.d.w, frame.d.h]))
+    let stretch = crate::source_frame::stretch(&raw_image, decoder.as_ref(), frame_version);
+    Some((
+        [stretch.width(active.d.w), stretch.height(active.d.h)],
+        [stretch.width(frame.d.w), stretch.height(frame.d.h)],
+    ))
 }
 
 /// The part of a decoded buffer that rawler does not demosaic (linear and
@@ -2277,16 +2296,24 @@ fn intermediate_into_rgb(intermediate: Intermediate) -> Result<DynamicImage> {
     }
 }
 
+/// The scale of a development of `decoded_width` × `decoded_height` of
+/// the RAW in `file_bytes` (developed in frame version `frame_version`)
+/// against its full development: 1, ½, ¼ or ⅓ (X-Trans drafts).
 pub fn get_fast_demosaic_scale_factor(
     file_bytes: &[u8],
     decoded_width: u32,
     decoded_height: u32,
+    frame_version: u32,
 ) -> f32 {
     let source = RawSource::new_from_slice(file_bytes);
     if let Ok(decoder) = rawler::get_decoder(&source)
         && let Ok(raw_img) = decoder.raw_image(&source, &RawDecodeParams::default(), true)
     {
-        let max_orig = (raw_img.width as f32).max(raw_img.height as f32);
+        // From frame version 4 non-square photosites develop stretched
+        // (pixel_aspect.rs).
+        let stretch = crate::source_frame::stretch(&raw_img, decoder.as_ref(), frame_version);
+        let max_orig =
+            (stretch.width(raw_img.width) as f32).max(stretch.height(raw_img.height) as f32);
         let max_comp = (decoded_width as f32).max(decoded_height as f32);
         if max_orig > 0.0 {
             let ratio = max_comp / max_orig;
@@ -2521,6 +2548,67 @@ mod frame_tests {
         assert_eq!(
             developed_frame(&RawSource::new_from_slice(b"not a raw"), 0),
             None
+        );
+    }
+
+    /// A synthetic 2:1 frame (DNG DefaultScale 1, 2: photosites half as
+    /// tall as wide in the scene): from frame version 4 every size the
+    /// development's consumers read (the frame and sensor area, the still's
+    /// placement, the full and fast developments) is in square pixels,
+    /// twice the rows; below it all stay the photosites'.
+    #[test]
+    fn a_two_to_one_frame_develops_square_pixels_from_frame_version_4() {
+        let dng = crate::fingerprint::synthetic::synthetic_dng_scaled([(1, 1), (2, 1)]);
+        let source = RawSource::new_from_slice(&dng);
+        let develop = |frame_version, fast_demosaic| {
+            develop_raw_image(
+                &dng,
+                &DecodeOptions {
+                    frame_version,
+                    fast_demosaic,
+                    ..Default::default()
+                },
+            )
+            .unwrap()
+            .dimensions()
+        };
+        // Orientation 6: the 64 × 48 mosaic develops 48 × 64 below version
+        // 4, and 96 × 64 (its 96 rows turned) from it.
+        for (version, size, sensor) in [(3, (48, 64), [64, 48]), (4, (96, 64), [64, 96])] {
+            assert_eq!(developed_frame(&source, version).unwrap().size, Some(size));
+            assert_eq!(develop(version, false), size, "v{version}");
+            let (fw, fh) = develop(version, true);
+            assert_eq!(fw * size.1, fh * size.0, "v{version} fast {fw}x{fh}");
+            // The fast development's scale against either frame (a quarter
+            // of this small mosaic).
+            assert_eq!(
+                get_fast_demosaic_scale_factor(&dng, fw, fh, version),
+                fw.max(fh) as f32 / size.0.max(size.1) as f32,
+                "v{version} fast {fw}x{fh}"
+            );
+            assert_eq!(
+                get_fast_demosaic_scale_factor(&dng, size.0, size.1, version),
+                1.0,
+                "v{version}"
+            );
+            assert_eq!(sensor_and_frame(&source, version), Some((sensor, sensor)));
+            let (frame, area) = crate::source_frame::frame_and_sensor(&source, version).unwrap();
+            assert_eq!(frame.size(), size);
+            assert_eq!(frame.rect, [0, 0, sensor[0], sensor[1]]);
+            assert_eq!(area, frame.rect);
+        }
+        // The frame of every version up to 3 is the same: those share it.
+        assert_eq!(crate::source_frame::effective(&source, 3), 0);
+        assert_eq!(crate::source_frame::effective(&source, 4), 4);
+        assert_eq!(
+            crate::source_frame::effective_versions(&source),
+            Some(vec![0, 0, 0, 0, 4])
+        );
+        // Square photosites: version 4 is version 0's frame.
+        let square = crate::fingerprint::synthetic::synthetic_dng();
+        assert_eq!(
+            crate::source_frame::effective(&RawSource::new_from_slice(&square), 4),
+            0
         );
     }
 

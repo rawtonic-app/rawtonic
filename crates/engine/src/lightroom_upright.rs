@@ -400,6 +400,22 @@ mod tests {
         assert_eq!(segments(&broken), vec![[0.2, 0.1, 0.25, 0.9]]);
     }
 
+    /// The lens correction of a file with non-square photosites is set
+    /// up on the frame it develops in square pixels (a synthetic 2:1 DNG,
+    /// DefaultScale 1, 2: 64 × 48 photosites, 96 × 64 turned).
+    #[test]
+    fn the_lens_of_non_square_photosites_works_on_the_stretched_frame() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("two-to-one.dng");
+        std::fs::write(
+            &path,
+            rawtonic_rawdecode::fingerprint::synthetic::synthetic_dng_scaled([(1, 1), (2, 1)]),
+        )
+        .unwrap();
+        let (_, orientation, size) = lens_for_file(&serde_json::json!({}), &path).unwrap();
+        assert_eq!((orientation, size), (6, (96.0, 64.0)));
+    }
+
     /// Without Lightroom's lens profile a guide keeps its place: the sensor's
     /// normalised position becomes the developed frame's (an aspect crop
     /// moves and scales it), and its kind follows its direction.

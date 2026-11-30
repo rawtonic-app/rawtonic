@@ -40,8 +40,8 @@ pub fn watch(on_pressure: Handler) {
 /// warm-up), not instead of `watch`.
 pub fn under_pressure() -> bool {
     #[cfg(feature = "qa-control")]
-    if let Some((level, _)) = qa::simulated() {
-        return level.is_some();
+    if let Some(simulated) = qa::simulated() {
+        return simulated.level.is_some();
     }
     #[cfg(target_os = "macos")]
     if let Some(level) = dispatch::current_level() {
@@ -70,8 +70,8 @@ pub fn total_memory() -> u64 {
 /// level for long stretches.
 pub fn level_now() -> Option<Level> {
     #[cfg(feature = "qa-control")]
-    if let Some((level, _)) = qa::simulated() {
-        return level;
+    if let Some(simulated) = qa::simulated() {
+        return simulated.level;
     }
     #[cfg(target_os = "macos")]
     if let Some(level) = dispatch::current_level() {
@@ -127,12 +127,13 @@ pub fn reading() -> rawtonic_runtime::memory_budget::Reading {
     let system = guard.get_or_insert_with(sysinfo::System::new);
     system.refresh_memory();
     let (total, available) = (system.total_memory(), system.available_memory());
+    let app = app_memory(system);
     #[cfg(feature = "qa-control")]
-    let available = qa::available(available);
+    let available = qa::available(available, app);
     rawtonic_runtime::memory_budget::Reading {
         total,
         available,
-        app: app_memory(system),
+        app,
     }
 }
 
@@ -143,9 +144,9 @@ pub fn memory_line() -> String {
     let mut system = sysinfo::System::new();
     system.refresh_memory();
     let (total, available) = (system.total_memory(), system.available_memory());
-    #[cfg(feature = "qa-control")]
-    let available = qa::available(available);
     let own = app_memory(&mut system);
+    #[cfg(feature = "qa-control")]
+    let available = qa::available(available, own);
     let mb = |bytes: u64| bytes / 1_000_000;
     let app = own.map_or_else(|| "unknown".to_string(), |own| format!("{} MB", mb(own)));
     if total == 0 {
@@ -160,69 +161,146 @@ pub fn memory_line() -> String {
 }
 
 /// A memory situation simulated for QA runs (feature `qa-control`, never
-/// in release bundles): `RAWTONIC_QA_MEMORY=<level>[:<MB>]` at launch, the
-/// level `warn`, `critical` or `none`, and at most `<MB>` available for the
-/// memory budget and the log. It exercises the memory rules on a machine
-/// with plenty of memory, where `memory_pressure -S` needs root (MEMOE1).
-/// The pressure notifications themselves are not simulated.
+/// in release bundles): `RAWTONIC_QA_MEMORY=<level>[:<MB>[:app]]` at launch,
+/// the level `warn`, `critical` or `none`, and at most `<MB>` available for
+/// the memory budget and the log; with `:app` those `<MB>` fall by what the
+/// app grew by since its first reading, as a real machine's would (without
+/// it the app's own growth leaves them as they are; G74/MEMNR2). It
+/// exercises the memory rules on a machine with plenty of memory, where
+/// `memory_pressure -S` needs root (MEMOE1). The pressure notifications
+/// themselves are not simulated.
 #[cfg(feature = "qa-control")]
 mod qa {
     use super::Level;
 
     const ENV: &str = "RAWTONIC_QA_MEMORY";
 
-    /// The simulated level and available memory, read once.
-    pub(super) fn simulated() -> Option<(Option<Level>, Option<u64>)> {
-        static SIMULATED: std::sync::OnceLock<Option<(Option<Level>, Option<u64>)>> =
-            std::sync::OnceLock::new();
+    /// A simulated memory situation.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub(super) struct Simulated {
+        pub(super) level: Option<Level>,
+        /// At most this much available.
+        pub(super) cap: Option<u64>,
+        /// The cap falls with the app's growth.
+        pub(super) falls: bool,
+    }
+
+    /// The simulated situation, read once.
+    pub(super) fn simulated() -> Option<Simulated> {
+        static SIMULATED: std::sync::OnceLock<Option<Simulated>> = std::sync::OnceLock::new();
         *SIMULATED.get_or_init(|| {
             let value = std::env::var(ENV).ok()?;
             let parsed = parse(&value);
             match parsed {
                 Some(_) => log::warn!("[QA] memory simulated: {ENV}={value}"),
-                None => log::error!("[QA] {ENV}={value} is not <warn|critical|none>[:<MB>]"),
+                None => {
+                    log::error!("[QA] {ENV}={value} is not <warn|critical|none>[:<MB>[:app]]")
+                }
             }
             parsed
         })
     }
 
-    /// `available`, at most the simulated amount.
-    pub(super) fn available(available: u64) -> u64 {
+    /// `available`, at most the simulated amount; with the app's memory
+    /// `app` now when it falls with the app's growth.
+    pub(super) fn available(available: u64, app: Option<u64>) -> u64 {
+        static FIRST_APP: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+        let first = app.map(|app| *FIRST_APP.get_or_init(|| app));
         match simulated() {
-            Some((_, Some(cap))) => available.min(cap),
-            _ => available,
+            Some(simulated) => capped(available, simulated, app.zip(first)),
+            None => available,
         }
     }
 
-    pub(super) fn parse(value: &str) -> Option<(Option<Level>, Option<u64>)> {
-        let (level, mb) = match value.split_once(':') {
-            Some((level, mb)) => (level, Some(mb.trim().parse::<u64>().ok()?)),
-            None => (value, None),
+    /// `available` under `simulated`, the app at `app` = (now, first reading).
+    pub(super) fn capped(available: u64, simulated: Simulated, app: Option<(u64, u64)>) -> u64 {
+        let Some(cap) = simulated.cap else {
+            return available;
         };
-        let level = match level.trim() {
+        let grown = match app {
+            Some((now, first)) if simulated.falls => now.saturating_sub(first),
+            _ => 0,
+        };
+        available.min(cap.saturating_sub(grown))
+    }
+
+    pub(super) fn parse(value: &str) -> Option<Simulated> {
+        let mut parts = value.split(':');
+        let level = match parts.next()?.trim() {
             "warn" => Some(Level::Warn),
             "critical" => Some(Level::Critical),
             "none" => None,
             _ => return None,
         };
-        Some((level, mb.map(|mb| mb * 1_000_000)))
+        let cap = match parts.next() {
+            Some(mb) => Some(mb.trim().parse::<u64>().ok()? * 1_000_000),
+            None => None,
+        };
+        let falls = match parts.next().map(str::trim) {
+            None => false,
+            Some("app") => true,
+            Some(_) => return None,
+        };
+        if parts.next().is_some() {
+            return None;
+        }
+        Some(Simulated { level, cap, falls })
     }
 
     #[cfg(test)]
     mod tests {
         use super::*;
 
+        fn sim(level: Option<Level>, cap: Option<u64>, falls: bool) -> Option<Simulated> {
+            Some(Simulated { level, cap, falls })
+        }
+
         #[test]
         fn parses_a_level_and_an_amount() {
-            assert_eq!(parse("warn"), Some((Some(Level::Warn), None)));
+            assert_eq!(parse("warn"), sim(Some(Level::Warn), None, false));
             assert_eq!(
                 parse("warn:3000"),
-                Some((Some(Level::Warn), Some(3_000_000_000)))
+                sim(Some(Level::Warn), Some(3_000_000_000), false)
             );
-            assert_eq!(parse("none:500"), Some((None, Some(500_000_000))));
-            assert_eq!(parse("critical"), Some((Some(Level::Critical), None)));
+            assert_eq!(parse("none:500"), sim(None, Some(500_000_000), false));
+            assert_eq!(parse("none:500:app"), sim(None, Some(500_000_000), true));
+            assert_eq!(parse("critical"), sim(Some(Level::Critical), None, false));
             assert_eq!(parse("low"), None);
             assert_eq!(parse("warn:lots"), None);
+            assert_eq!(parse("none:500:sometimes"), None);
+            assert_eq!(parse("none:500:app:more"), None);
+        }
+
+        /// With `:app` the cap falls by the app's growth since its first
+        /// reading (never below zero, never above the real amount).
+        #[test]
+        fn the_cap_falls_with_the_app_when_asked() {
+            let mb = 1_000_000;
+            let fixed = parse("none:5000").unwrap();
+            let falls = parse("none:5000:app").unwrap();
+            assert_eq!(
+                capped(9_000 * mb, fixed, Some((3_000 * mb, 1_000 * mb))),
+                5_000 * mb
+            );
+            assert_eq!(
+                capped(9_000 * mb, falls, Some((3_000 * mb, 1_000 * mb))),
+                3_000 * mb
+            );
+            assert_eq!(
+                capped(2_000 * mb, falls, Some((3_000 * mb, 1_000 * mb))),
+                2_000 * mb
+            );
+            assert_eq!(
+                capped(9_000 * mb, falls, Some((900 * mb, 1_000 * mb))),
+                5_000 * mb
+            );
+            assert_eq!(capped(9_000 * mb, falls, Some((9_000 * mb, 1_000 * mb))), 0);
+            assert_eq!(capped(9_000 * mb, falls, None), 5_000 * mb);
+            let level_only = parse("warn").unwrap();
+            assert_eq!(
+                capped(9_000 * mb, level_only, Some((3_000 * mb, 0))),
+                9_000 * mb
+            );
         }
     }
 }
