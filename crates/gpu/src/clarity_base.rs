@@ -17,8 +17,9 @@
 //! surroundings' clipped offsets from it. The fields take ψ's shape and
 //! the blur's radius as parameters, so other local operators can use them.
 
-use super::{CompileWeight, Roi, create_compute_pipeline, create_shader};
+use super::{CompileWeight, Roi, create_compute_pipeline, create_shader, frame_supersession};
 use rawtonic_rawdecode::{gpu_submit, gpu_util};
+use std::sync::Arc;
 
 /// Block side for the large blur's radius (pixels): the largest power of
 /// two that keeps at least 32 blocks of radius, at most 8 (4 on 24–60 MP
@@ -172,7 +173,8 @@ pub(super) struct ClarityBasePasses {
     upsample_params: wgpu::Buffer,
     /// Compiled at the first version 5 render, so version 4 never needs
     /// them (review r1).
-    levels: std::sync::OnceLock<Result<LevelPasses, String>>,
+    /// A frame may give way while they compile (`LazyPass`, G24/EDA4).
+    levels: Arc<frame_supersession::LazyPass<Result<LevelPasses, String>>>,
 }
 
 /// The level fields' pipelines (`shaders/clarity_levels.wgsl`).
@@ -385,7 +387,7 @@ impl ClarityBasePasses {
             )
         };
         Ok(Self {
-            levels: std::sync::OnceLock::new(),
+            levels: Arc::default(),
             reduce: pipeline("Clarity Base Reduce", &field_bgl, "reduce_log")?,
             blur_h: pipeline("Clarity Base Blur H", &field_bgl, "blur_horizontal")?,
             blur_v: pipeline("Clarity Base Blur V", &field_bgl, "blur_vertical")?,
@@ -401,9 +403,10 @@ impl ClarityBasePasses {
         })
     }
 
-    fn level_passes(&self, device: &wgpu::Device) -> Result<&LevelPasses, String> {
+    fn level_passes(&self, device: &Arc<wgpu::Device>) -> Result<&LevelPasses, String> {
+        let device = Arc::clone(device);
         self.levels
-            .get_or_init(|| LevelPasses::new(device))
+            .get_or_make(move || LevelPasses::new(&device))?
             .as_ref()
             .map_err(Clone::clone)
     }
@@ -464,7 +467,7 @@ impl ClarityBasePasses {
     #[allow(clippy::too_many_arguments)]
     pub(super) fn field(
         &self,
-        device: &wgpu::Device,
+        device: &Arc<wgpu::Device>,
         queue: &wgpu::Queue,
         input: &wgpu::TextureView,
         window: Roi,
@@ -667,7 +670,7 @@ impl ClarityBasePasses {
     /// ψ(L − level).
     fn level_field(
         &self,
-        device: &wgpu::Device,
+        device: &Arc<wgpu::Device>,
         queue: &wgpu::Queue,
         input: &wgpu::TextureView,
         params: Params,
