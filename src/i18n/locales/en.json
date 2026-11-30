@@ -5489,7 +5489,7 @@
       "rgb": "RGB",
       "rgbAria": "RGB waveform of the shown photo",
       "skin": "Skin",
-      "skinTitle": "Skin range: the hues of 90 of the 100 people whose skin NIST measured in daylight (in sRGB; a few fewer in wider colour spaces). A guide, not a rule: white balance and the look move skin in a photo.",
+      "skinTitle": "Skin range: the hues of about 90 of the 100 people whose skin NIST measured, estimated from their reflectance in daylight (sRGB; a few fewer in wider colour spaces). A guide, not a rule: white balance and the look move skin in a photo.",
       "title": "Scopes",
       "vectorscope": "Vector",
       "vectorscopeAria": "Vectorscope of the shown photo",
