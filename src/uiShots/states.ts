@@ -78,6 +78,45 @@ async function setRange(position: 'min' | 'max'): Promise<void> {
     throw new Error(`UI shots: the grid did not follow the size slider (tile ${before} → ${after} px)`);
 }
 
+const LAYER_FIXTURES = ['Sky', 'Subject', 'Dodge', 'Radial', 'Linear'];
+
+/** Develop's Layers tab with three layers, Dodge (two components) selected; `hidden` hides Subject and Dodge's second component. */
+async function openLayers(hidden = false): Promise<void> {
+  await openDevelop(Panel.Adjustments);
+  // Dodge has two components, so its rows (and the second one's mode button) are shown.
+  const size = { width: 6000, height: 4000 };
+  const components = [createSubMask(Mask.Radial, size), createSubMask(Mask.Linear, size, SubMaskMode.Subtractive)];
+  if (hidden) components[1] = { ...components[1], visible: false };
+  const layers = ['Sky', 'Subject', 'Dodge'].map((name, i) => ({
+    ...structuredClone(INITIAL_MASK_CONTAINER),
+    id: `m${i}`,
+    name,
+    visible: !(hidden && name === 'Subject'),
+    subMasks: name === 'Dodge' ? components : []
+  }));
+  const adjustments = stores.editor.getState().adjustments;
+  stores.editor.setState({ adjustments: { ...adjustments, masks: layers } as never });
+  const tabs = developTabs();
+  tabs[5]?.click();
+  await wait(700);
+  // Select Dodge as a person does: its component rows show under it.
+  await clickKey('button', 'studio.develop.layers.select', { name: 'Dodge' });
+  await wait(400);
+}
+
+/** Develop's Adjust tab with White balance and the effects switched off. */
+async function openSectionsOff(): Promise<void> {
+  await openDevelop(Panel.Adjustments);
+  const adjustments = stores.editor.getState().adjustments;
+  stores.editor.setState({
+    adjustments: {
+      ...adjustments,
+      sectionVisibility: { ...adjustments.sectionVisibility, whiteBalance: false, effects: false }
+    } as never
+  });
+  await wait(400);
+}
+
 const PREFERENCE_PAGES = [
   'general',
   'interface',
@@ -440,31 +479,20 @@ export const STATES: UiState[] = [
     { fixtures: ['not supported yet'] }
   ),
 
-  state(
-    'Develop',
-    'develop-layers-with-masks',
-    async () => {
-      await openDevelop(Panel.Adjustments);
-      // Dodge has two components, so its rows (and the second one's mode button) are shown.
-      const size = { width: 6000, height: 4000 };
-      const components = [createSubMask(Mask.Radial, size), createSubMask(Mask.Linear, size, SubMaskMode.Subtractive)];
-      const layers = ['Sky', 'Subject', 'Dodge'].map((name, i) => ({
-        ...structuredClone(INITIAL_MASK_CONTAINER),
-        id: `m${i}`,
-        name,
-        subMasks: name === 'Dodge' ? components : []
-      }));
-      const adjustments = stores.editor.getState().adjustments;
-      stores.editor.setState({ adjustments: { ...adjustments, masks: layers } as never });
-      const tabs = developTabs();
-      tabs[5]?.click();
-      await wait(700);
-      // Select Dodge as a person does: its component rows show under it.
-      await clickKey('button', 'studio.develop.layers.select', { name: 'Dodge' });
-      await wait(400);
-    },
-    { fixtures: ['Sky', 'Subject', 'Dodge', 'Radial', 'Linear'] }
-  ),
+  state('Develop', 'develop-layers-with-masks', () => openLayers(), {
+    fixtures: LAYER_FIXTURES
+  }),
+  // A hidden layer and a hidden component: their eyes show the exception (UIACC1).
+  state('Develop', 'develop-layers-hidden', () => openLayers(true), { fixtures: LAYER_FIXTURES }),
+  state('Develop', 'develop-layers-hidden-light', () => openLayers(true), {
+    fixtures: LAYER_FIXTURES,
+    settings: { interfaceShade: 'medium-grey' }
+  }),
+  // Sections switched off: the eye marks them, their controls are dimmed (UIACC1).
+  state('Develop', 'develop-sections-off', () => openSectionsOff()),
+  state('Develop', 'develop-sections-off-light', () => openSectionsOff(), {
+    settings: { interfaceShade: 'medium-grey' }
+  }),
   state(
     'Develop',
     'develop-tools-right',

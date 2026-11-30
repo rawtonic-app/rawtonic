@@ -599,9 +599,11 @@
   white-space: nowrap;
 }
 .studio-tool-tabs button[aria-pressed='true'] {
+  /* UIACC1: the active tab is its underline and bright name, no filled tile
+     (the accent marks one thing at a time: selection and focus). */
   border-bottom-color: var(--studio-accent);
   color: var(--studio-shade-text);
-  background: rgb(var(--studio-rgb-accent) / 0.333);
+  background: transparent;
 }
 .studio-panel-title {
   display: flex;
@@ -3721,9 +3723,6 @@
   /* -9 px: the glyph stays where it was in the 18 px button (now 24 px wide). */
   margin-left: -9px;
   padding: 3px;
-}
-.studio-tool-group > summary > .studio-tool-eye[aria-pressed='false'] {
-  color: var(--studio-accent);
 }
 .studio-tool-group.is-off > .studio-tool-body {
   opacity: 0.45;
@@ -8463,4 +8462,43 @@ html.window-outlined body::after {
     outline: 2px solid Highlight;
     outline-offset: -3px;
   }
+}
+
+/* UIACC1: one visibility switch everywhere (EyeToggle: tool sections, the
+   effects switch, layers, mask components, healing spots, lights). On is the
+   normal state and stays quiet: no fill, a muted eye that brightens on hover or
+   keyboard focus. Off is the exception and is marked: the struck-through eye
+   in the warning tint (a switched-off section also dims its controls,
+   `.studio-tool-group.is-off`). The doubled class outranks the pressed fills
+   (`button[aria-pressed='true']`, `.studio-row-icon[aria-pressed='true']`). */
+:is(.studio-workspace, .studio-controls) button.studio-eye.studio-eye {
+  background: transparent;
+  color: var(--studio-shade-muted);
+}
+/* Row rules colour their icons directly (`.studio-layer svg`): the eye's follows the button. */
+:is(.studio-workspace, .studio-controls) button.studio-eye.studio-eye > svg {
+  color: inherit;
+}
+:is(.studio-workspace, .studio-controls) button.studio-eye.studio-eye:not(:disabled):is(:hover, :focus-visible) {
+  color: var(--studio-shade-text);
+}
+:is(.studio-workspace, .studio-controls) button.studio-eye.studio-eye.is-off {
+  color: var(--studio-shade-warning);
+}
+/* Solo (view only this layer or component) is a selection: its eye keeps the accent. */
+:is(.studio-layer.is-solo, .studio-mask-component.is-solo) button.studio-eye.studio-eye {
+  color: var(--studio-accent);
+}
+/* The effects switch is a neutral chip: outlined, its name in text colour. */
+.studio-effects-master > button.studio-eye {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 24px;
+  padding: 2px 7px;
+  border: 1px solid var(--studio-shade-hover);
+  border-radius: 3px;
+}
+.studio-effects-master > button.studio-eye > span {
+  color: var(--studio-shade-text);
 }
