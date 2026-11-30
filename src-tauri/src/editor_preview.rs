@@ -3405,13 +3405,13 @@ pub(crate) fn start_preview_worker(app_handle: tauri::AppHandle) {
                     },
                 );
                 // Edit all selected: the other cells' live frames go before
-                // the whole frame beneath the visible region. A cell waiting
-                // for a shader gives way to a newer request of the primary
-                // as the primary's own frames do.
+                // the whole frame beneath the visible region, but never wait
+                // for a shader there (a pan reveals that frame, and a pan
+                // asks for no new one): such a cell gives way at once and
+                // follows after the whole frame (`multi_view::defer_live_cell`).
                 if region.is_ok() {
-                    let check = Arc::clone(&newer);
                     gpu_processing::supersedable(
-                        move || check(),
+                        || true,
                         || {
                             crate::preview_slot::LiveCells::before_whole_frame(
                                 || newer(),
