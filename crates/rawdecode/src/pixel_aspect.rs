@@ -445,19 +445,24 @@ mod fixture_tests {
             }
             let name = path.file_stem().unwrap().to_string_lossy().into_owned();
             let dng_path = out.join(format!("{name}.dng"));
-            // Never over an existing file (an original in that folder).
-            let mut file = std::fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(&dng_path)
-                .expect("RAWTONIC_DNG_OUT must not hold a DNG of that name");
+            // Converted in memory, then written in one step and never over
+            // an existing file (an original in that folder).
+            let mut dng_bytes = std::io::Cursor::new(Vec::new());
             rawler::dng::convert::convert_raw_file(
                 &path,
-                &mut file,
+                &mut dng_bytes,
                 &rawler::dng::convert::ConvertParams::default(),
             )
             .unwrap();
-            drop(file);
+            std::io::Write::write_all(
+                &mut std::fs::OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .open(&dng_path)
+                    .expect("RAWTONIC_DNG_OUT must not hold a DNG of that name"),
+                &dng_bytes.into_inner(),
+            )
+            .unwrap();
             let dng = RawSource::new(&dng_path).unwrap();
             let (old, new) = (
                 frame(&dng, VERSION - 1).unwrap(),

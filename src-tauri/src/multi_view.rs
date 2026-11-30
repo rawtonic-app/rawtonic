@@ -1586,7 +1586,15 @@ fn decode(
     .map_err(|e| e.to_string())?;
     let (width, height) = image.dimensions();
     let scale = if is_raw {
-        crate::raw_processing::get_fast_demosaic_scale_factor(&bytes, width, height)
+        crate::raw_processing::get_fast_demosaic_scale_factor(
+            &bytes,
+            width,
+            height,
+            rawtonic_engine::source_frame::effective(
+                source_str,
+                rawtonic_engine::source_frame::requested(recipe),
+            ),
+        )
     } else {
         1.0
     };

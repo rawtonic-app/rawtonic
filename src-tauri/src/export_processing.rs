@@ -3816,6 +3816,7 @@ fn estimate_sizes(
                 file_data,
                 original_image.width(),
                 original_image.height(),
+                crate::image_loader::stored_decode_variant(&source_path_str).frame,
             )
         } else {
             1.0
