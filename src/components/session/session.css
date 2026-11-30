@@ -1218,7 +1218,7 @@
 }
 .session-sync-group ul {
   display: grid;
-  gap: 2px;
+  gap: 0;
   max-height: 180px;
   overflow: auto;
   font-size: 11px;
@@ -1236,6 +1236,8 @@
   align-items: center;
   gap: 8px;
   min-width: 0;
+  /* Rows of one group are 24 px targets (WCAG 2.2 2.5.8, TGT24). */
+  min-height: 24px;
 }
 .session-sync-group li span,
 .session-sync-skipped li span {

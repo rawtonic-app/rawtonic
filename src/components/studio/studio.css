@@ -1653,7 +1653,7 @@
   display: flex;
   align-items: center;
   gap: 1px;
-  min-height: 22px;
+  min-height: 24px;
   padding-left: 5px;
   font-size: 10px;
   color: var(--studio-shade-muted);
@@ -1669,21 +1669,28 @@
 }
 /* How the component combines with the ones above it: +, −, ∩. */
 .studio-mask-component .studio-mask-mode {
+  position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
-  width: 16px;
-  height: 16px;
-  min-height: 16px;
+  /* A 24 px target (WCAG 2.2 2.5.8, TGT24) that draws the same 16 px square. */
+  width: 24px;
+  height: 24px;
+  min-height: 24px;
   padding: 0;
   border-radius: 3px;
   color: var(--studio-shade-text);
 }
-.studio-mask-component button.studio-mask-mode {
+.studio-mask-component button.studio-mask-mode::before {
+  content: '';
+  position: absolute;
+  inset: 4px;
   border: 1px solid var(--studio-shade-hover);
+  border-radius: 3px;
+  pointer-events: none;
 }
-.studio-mask-component button.studio-mask-mode:hover {
+.studio-mask-component button.studio-mask-mode:hover::before {
   border-color: var(--studio-accent);
 }
 .studio-mask-component > .studio-mask-component-name {

@@ -85,6 +85,8 @@ if (flag('selftest')) {
   const missing = want.filter((c) => !found.has(c));
   // WCAG 2.5.8 spacing exception: a small target with no other within its 24 px circle passes.
   if (results[0].issues.some((i) => i.check === 'tiny-target' && i.where.includes('st-spaced'))) missing.push('a spaced small target (spacing exception)');
+  // Two small targets 20 px apart (centres) and 10 px from each other's box: only their circles meet.
+  if (!results[0].issues.some((i) => i.check === 'tiny-target' && i.where.includes('st-circle-a'))) missing.push('two small targets whose circles meet');
   await browser.close();
   await server.close();
   console.log(missing.length ? `ui-shots selftest: FAILED, no issue found for: ${missing.join(', ')}` : `ui-shots selftest: ok (${want.length} kinds of defect found)`);
