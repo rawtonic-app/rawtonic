@@ -206,141 +206,9 @@ ARTG1-DHZ	clarity +50, dehaze +50	raw: LED blue wall / blur 4	outline	bottom bac
 ARTG1-DHZ	clarity +50, dehaze +50	raw: LED blue wall / blur 4	outline	bottom background 464-624 right edge	2.9337
 ARTG1-DHZ	clarity +50, dehaze +50	raw: LED blue wall / blur 4	outline	bottom background 784-984 left edge	2.9326
 ARTG1-DHZ	clarity +50, dehaze +50	raw: LED blue wall / blur 4	outline	bottom background 784-984 right edge	2.9275
-ARTG1-DHZ	dehaze +100	clipped highlights / blur 1	rim	bottom background 0-100 right edge	12.1053
-ARTG1-DHZ	dehaze +100	clipped highlights / blur 1	rim	bottom background 112-252 left edge	12.1247
-ARTG1-DHZ	dehaze +100	clipped highlights / blur 1	rim	bottom background 112-252 right edge	14.9300
-ARTG1-DHZ	dehaze +100	clipped highlights / blur 1	rim	bottom background 1384-1620 left edge	16.0139
-ARTG1-DHZ	dehaze +100	clipped highlights / blur 1	rim	bottom background 276-416 left edge	14.9864
-ARTG1-DHZ	dehaze +100	clipped highlights / blur 1	rim	bottom background 276-416 right edge	16.0583
-ARTG1-DHZ	dehaze +100	clipped highlights / blur 1	rim	bottom background 464-624 left edge	16.0085
-ARTG1-DHZ	dehaze +100	clipped highlights / blur 1	rim	bottom background 464-624 right edge	16.0273
-ARTG1-DHZ	dehaze +100	clipped highlights / blur 1	rim	bottom background 784-984 left edge	16.0017
-ARTG1-DHZ	dehaze +100	clipped highlights / blur 1	rim	bottom background 784-984 right edge	16.0277
-ARTG1-DHZ	dehaze +100	clipped highlights / blur 1	rim	bottom bar/block 624-784 left edge	3.1176
-ARTG1-DHZ	dehaze +100	clipped highlights / blur 1	rim	bottom bar/block 624-784 right edge	3.1125
-ARTG1-DHZ	dehaze +100	clipped highlights / blur 1	rim	bottom bar/block 984-1384 left edge	3.1155
-ARTG1-DHZ	dehaze +100	clipped highlights / blur 1	rim	bottom bar/block 984-1384 right edge	3.1161
-ARTG1-DHZ	dehaze +100	clipped highlights / blur 1	rim	top background 0-100 right edge	10.4996
-ARTG1-DHZ	dehaze +100	clipped highlights / blur 1	rim	top background 112-252 left edge	10.5048
-ARTG1-DHZ	dehaze +100	clipped highlights / blur 1	rim	top background 112-252 right edge	13.0580
-ARTG1-DHZ	dehaze +100	clipped highlights / blur 1	rim	top background 1384-1620 left edge	13.9988
-ARTG1-DHZ	dehaze +100	clipped highlights / blur 1	rim	top background 276-416 left edge	13.0710
-ARTG1-DHZ	dehaze +100	clipped highlights / blur 1	rim	top background 276-416 right edge	13.9920
-ARTG1-DHZ	dehaze +100	clipped highlights / blur 1	rim	top background 464-624 left edge	13.9822
-ARTG1-DHZ	dehaze +100	clipped highlights / blur 1	rim	top background 464-624 right edge	14.0010
-ARTG1-DHZ	dehaze +100	clipped highlights / blur 1	rim	top background 784-984 left edge	14.0061
-ARTG1-DHZ	dehaze +100	clipped highlights / blur 1	rim	top background 784-984 right edge	13.9959
-ARTG1-DHZ	dehaze +100	clipped highlights / blur 1	rim	top bar/block 624-784 left edge	4.6976
-ARTG1-DHZ	dehaze +100	clipped highlights / blur 1	rim	top bar/block 624-784 right edge	4.7012
-ARTG1-DHZ	dehaze +100	clipped highlights / blur 1	rim	top bar/block 984-1384 left edge	4.7057
-ARTG1-DHZ	dehaze +100	clipped highlights / blur 1	rim	top bar/block 984-1384 right edge	4.7086
-ARTG1-DHZ	dehaze +100	clipped highlights / blur 12	rim	bottom background 112-252 left edge	3.7443
-ARTG1-DHZ	dehaze +100	clipped highlights / blur 12	rim	bottom background 112-252 right edge	4.9806
-ARTG1-DHZ	dehaze +100	clipped highlights / blur 12	rim	bottom background 1384-1620 left edge	5.2265
-ARTG1-DHZ	dehaze +100	clipped highlights / blur 12	rim	bottom background 276-416 left edge	4.9521
-ARTG1-DHZ	dehaze +100	clipped highlights / blur 12	rim	bottom background 276-416 right edge	5.1459
-ARTG1-DHZ	dehaze +100	clipped highlights / blur 12	rim	bottom background 464-624 left edge	5.2051
-ARTG1-DHZ	dehaze +100	clipped highlights / blur 12	rim	bottom background 464-624 right edge	5.2724
-ARTG1-DHZ	dehaze +100	clipped highlights / blur 12	rim	bottom background 784-984 left edge	5.2578
-ARTG1-DHZ	dehaze +100	clipped highlights / blur 12	rim	bottom background 784-984 right edge	5.2523
-ARTG1-DHZ	dehaze +100	clipped highlights / blur 12	rim	top background 112-252 left edge	3.0381
-ARTG1-DHZ	dehaze +100	clipped highlights / blur 12	rim	top background 112-252 right edge	4.0736
-ARTG1-DHZ	dehaze +100	clipped highlights / blur 12	rim	top background 1384-1620 left edge	4.3258
-ARTG1-DHZ	dehaze +100	clipped highlights / blur 12	rim	top background 276-416 left edge	4.0727
-ARTG1-DHZ	dehaze +100	clipped highlights / blur 12	rim	top background 276-416 right edge	4.2674
-ARTG1-DHZ	dehaze +100	clipped highlights / blur 12	rim	top background 464-624 left edge	4.3130
-ARTG1-DHZ	dehaze +100	clipped highlights / blur 12	rim	top background 464-624 right edge	4.3390
-ARTG1-DHZ	dehaze +100	clipped highlights / blur 12	rim	top background 784-984 left edge	4.3358
-ARTG1-DHZ	dehaze +100	clipped highlights / blur 12	rim	top background 784-984 right edge	4.3189
-ARTG1-DHZ	dehaze +100	clipped highlights / blur 4	rim	bottom background 0-100 right edge	10.1452
-ARTG1-DHZ	dehaze +100	clipped highlights / blur 4	rim	bottom background 112-252 left edge	10.2286
-ARTG1-DHZ	dehaze +100	clipped highlights / blur 4	rim	bottom background 112-252 right edge	12.7157
-ARTG1-DHZ	dehaze +100	clipped highlights / blur 4	rim	bottom background 1384-1620 left edge	13.2441
-ARTG1-DHZ	dehaze +100	clipped highlights / blur 4	rim	bottom background 276-416 left edge	12.7347
-ARTG1-DHZ	dehaze +100	clipped highlights / blur 4	rim	bottom background 276-416 right edge	13.2130
-ARTG1-DHZ	dehaze +100	clipped highlights / blur 4	rim	bottom background 464-624 left edge	13.2273
-ARTG1-DHZ	dehaze +100	clipped highlights / blur 4	rim	bottom background 464-624 right edge	13.2176
-ARTG1-DHZ	dehaze +100	clipped highlights / blur 4	rim	bottom background 784-984 left edge	13.2409
-ARTG1-DHZ	dehaze +100	clipped highlights / blur 4	rim	bottom background 784-984 right edge	13.2502
-ARTG1-DHZ	dehaze +100	clipped highlights / blur 4	rim	top background 0-100 right edge	8.7423
-ARTG1-DHZ	dehaze +100	clipped highlights / blur 4	rim	top background 112-252 left edge	8.6589
-ARTG1-DHZ	dehaze +100	clipped highlights / blur 4	rim	top background 112-252 right edge	11.0070
-ARTG1-DHZ	dehaze +100	clipped highlights / blur 4	rim	top background 1384-1620 left edge	11.4201
-ARTG1-DHZ	dehaze +100	clipped highlights / blur 4	rim	top background 276-416 left edge	11.0302
-ARTG1-DHZ	dehaze +100	clipped highlights / blur 4	rim	top background 276-416 right edge	11.4561
-ARTG1-DHZ	dehaze +100	clipped highlights / blur 4	rim	top background 464-624 left edge	11.3914
-ARTG1-DHZ	dehaze +100	clipped highlights / blur 4	rim	top background 464-624 right edge	11.4221
-ARTG1-DHZ	dehaze +100	clipped highlights / blur 4	rim	top background 784-984 left edge	11.4286
-ARTG1-DHZ	dehaze +100	clipped highlights / blur 4	rim	top background 784-984 right edge	11.4226
 ARTG1-DHZ	dehaze +100	flat patches	hue	LED blue, dark	3.8008
 ARTG1-DHZ	dehaze +100	flat patches	hue	LED red	4.6165
-ARTG1-DHZ	dehaze +100	fringed edges / blur 1	rim	bottom bar/block 416-464 left edge	6.4696
-ARTG1-DHZ	dehaze +100	fringed edges / blur 1	rim	bottom bar/block 416-464 right edge	6.4001
-ARTG1-DHZ	dehaze +100	fringed edges / blur 1	rim	bottom bar/block 624-784 left edge	10.0183
-ARTG1-DHZ	dehaze +100	fringed edges / blur 1	rim	bottom bar/block 624-784 right edge	10.0603
-ARTG1-DHZ	dehaze +100	fringed edges / blur 1	rim	bottom bar/block 984-1384 left edge	10.0509
-ARTG1-DHZ	dehaze +100	fringed edges / blur 1	rim	bottom bar/block 984-1384 right edge	10.1108
-ARTG1-DHZ	dehaze +100	fringed edges / blur 1	rim	top bar/block 416-464 left edge	5.7184
-ARTG1-DHZ	dehaze +100	fringed edges / blur 1	rim	top bar/block 416-464 right edge	5.7453
-ARTG1-DHZ	dehaze +100	fringed edges / blur 1	rim	top bar/block 624-784 left edge	9.2662
-ARTG1-DHZ	dehaze +100	fringed edges / blur 1	rim	top bar/block 624-784 right edge	9.3103
-ARTG1-DHZ	dehaze +100	fringed edges / blur 1	rim	top bar/block 984-1384 left edge	9.2615
-ARTG1-DHZ	dehaze +100	fringed edges / blur 1	rim	top bar/block 984-1384 right edge	9.3225
 ARTG1-DHZ	dehaze +100	gradients	band	red-magenta-blue sweep x 1545-1608	1.1822
-ARTG1-DHZ	dehaze +100	grey steps / blur 1	rim	bottom background 0-100 right edge	4.3307
-ARTG1-DHZ	dehaze +100	grey steps / blur 1	rim	bottom background 112-252 left edge	4.3786
-ARTG1-DHZ	dehaze +100	grey steps / blur 1	rim	bottom background 112-252 right edge	5.6733
-ARTG1-DHZ	dehaze +100	grey steps / blur 1	rim	bottom background 1384-1620 left edge	6.1132
-ARTG1-DHZ	dehaze +100	grey steps / blur 1	rim	bottom background 276-416 left edge	5.7112
-ARTG1-DHZ	dehaze +100	grey steps / blur 1	rim	bottom background 276-416 right edge	6.1211
-ARTG1-DHZ	dehaze +100	grey steps / blur 1	rim	bottom background 464-624 left edge	6.1247
-ARTG1-DHZ	dehaze +100	grey steps / blur 1	rim	bottom background 464-624 right edge	6.1012
-ARTG1-DHZ	dehaze +100	grey steps / blur 1	rim	bottom background 784-984 left edge	6.1511
-ARTG1-DHZ	dehaze +100	grey steps / blur 1	rim	bottom background 784-984 right edge	6.1221
-ARTG1-DHZ	dehaze +100	grey steps / blur 1	rim	bottom bar/block 416-464 left edge	4.1003
-ARTG1-DHZ	dehaze +100	grey steps / blur 1	rim	bottom bar/block 416-464 right edge	4.1509
-ARTG1-DHZ	dehaze +100	grey steps / blur 1	rim	bottom bar/block 624-784 left edge	6.9508
-ARTG1-DHZ	dehaze +100	grey steps / blur 1	rim	bottom bar/block 624-784 right edge	6.9797
-ARTG1-DHZ	dehaze +100	grey steps / blur 1	rim	bottom bar/block 984-1384 left edge	6.9673
-ARTG1-DHZ	dehaze +100	grey steps / blur 1	rim	bottom bar/block 984-1384 right edge	6.9779
-ARTG1-DHZ	dehaze +100	grey steps / blur 1	rim	top bar/block 416-464 left edge	6.5037
-ARTG1-DHZ	dehaze +100	grey steps / blur 1	rim	top bar/block 416-464 right edge	6.4973
-ARTG1-DHZ	dehaze +100	grey steps / blur 1	rim	top bar/block 624-784 left edge	10.7441
-ARTG1-DHZ	dehaze +100	grey steps / blur 1	rim	top bar/block 624-784 right edge	10.7265
-ARTG1-DHZ	dehaze +100	grey steps / blur 1	rim	top bar/block 984-1384 left edge	10.7505
-ARTG1-DHZ	dehaze +100	grey steps / blur 1	rim	top bar/block 984-1384 right edge	10.7297
-ARTG1-DHZ	dehaze +100	grey steps / blur 4	rim	bottom background 0-100 right edge	3.3944
-ARTG1-DHZ	dehaze +100	grey steps / blur 4	rim	bottom background 112-252 left edge	3.4573
-ARTG1-DHZ	dehaze +100	grey steps / blur 4	rim	bottom background 112-252 right edge	4.6513
-ARTG1-DHZ	dehaze +100	grey steps / blur 4	rim	bottom background 1384-1620 left edge	4.9332
-ARTG1-DHZ	dehaze +100	grey steps / blur 4	rim	bottom background 276-416 left edge	4.6351
-ARTG1-DHZ	dehaze +100	grey steps / blur 4	rim	bottom background 276-416 right edge	4.8711
-ARTG1-DHZ	dehaze +100	grey steps / blur 4	rim	bottom background 464-624 left edge	4.9069
-ARTG1-DHZ	dehaze +100	grey steps / blur 4	rim	bottom background 464-624 right edge	4.9330
-ARTG1-DHZ	dehaze +100	grey steps / blur 4	rim	bottom background 784-984 left edge	4.9389
-ARTG1-DHZ	dehaze +100	grey steps / blur 4	rim	bottom background 784-984 right edge	4.9568
-ARTG1-DHZ	dehaze +100	grey steps / blur 4	rim	bottom bar/block 624-784 left edge	4.2415
-ARTG1-DHZ	dehaze +100	grey steps / blur 4	rim	bottom bar/block 624-784 right edge	4.2459
-ARTG1-DHZ	dehaze +100	grey steps / blur 4	rim	bottom bar/block 984-1384 left edge	4.3231
-ARTG1-DHZ	dehaze +100	grey steps / blur 4	rim	bottom bar/block 984-1384 right edge	4.2561
-ARTG1-DHZ	dehaze +100	grey steps / blur 4	rim	top bar/block 624-784 left edge	6.3498
-ARTG1-DHZ	dehaze +100	grey steps / blur 4	rim	top bar/block 624-784 right edge	6.3420
-ARTG1-DHZ	dehaze +100	grey steps / blur 4	rim	top bar/block 984-1384 left edge	6.3680
-ARTG1-DHZ	dehaze +100	grey steps / blur 4	rim	top bar/block 984-1384 right edge	6.3431
-ARTG1-DHZ	dehaze +100	narrow bright bars, ISO 6400	mottle	bottom 80 px bar	1.8297
-ARTG1-DHZ	dehaze +100	narrow bright bars, ISO 6400	mottle	top 80 px bar	1.8795
-ARTG1-DHZ	dehaze +100	narrow bright bars, ISO 6400	rim	bottom bar/block 1060-1360 left edge	8.7693
-ARTG1-DHZ	dehaze +100	narrow bright bars, ISO 6400	rim	bottom bar/block 1060-1360 right edge	8.7430
-ARTG1-DHZ	dehaze +100	narrow bright bars, ISO 6400	rim	bottom bar/block 400-440 left edge	2.8239
-ARTG1-DHZ	dehaze +100	narrow bright bars, ISO 6400	rim	bottom bar/block 400-440 right edge	2.9803
-ARTG1-DHZ	dehaze +100	narrow bright bars, ISO 6400	rim	bottom bar/block 680-760 left edge	8.6316
-ARTG1-DHZ	dehaze +100	narrow bright bars, ISO 6400	rim	bottom bar/block 680-760 right edge	8.5270
-ARTG1-DHZ	dehaze +100	narrow bright bars, ISO 6400	rim	top bar/block 1060-1360 left edge	8.9118
-ARTG1-DHZ	dehaze +100	narrow bright bars, ISO 6400	rim	top bar/block 1060-1360 right edge	8.7490
-ARTG1-DHZ	dehaze +100	narrow bright bars, ISO 6400	rim	top bar/block 400-440 left edge	2.8912
-ARTG1-DHZ	dehaze +100	narrow bright bars, ISO 6400	rim	top bar/block 400-440 right edge	3.0198
-ARTG1-DHZ	dehaze +100	narrow bright bars, ISO 6400	rim	top bar/block 680-760 left edge	8.4984
-ARTG1-DHZ	dehaze +100	narrow bright bars, ISO 6400	rim	top bar/block 680-760 right edge	8.4159
 ARTG1-DHZ	dehaze +100	raw: LED blue wall / blur 4	outline	bottom background 0-100 right edge	4.3902
 ARTG1-DHZ	dehaze +100	raw: LED blue wall / blur 4	outline	bottom background 112-252 left edge	4.3674
 ARTG1-DHZ	dehaze +100	raw: LED blue wall / blur 4	outline	bottom background 112-252 right edge	4.1085
@@ -351,116 +219,8 @@ ARTG1-DHZ	dehaze +100	raw: LED blue wall / blur 4	outline	bottom background 464-
 ARTG1-DHZ	dehaze +100	raw: LED blue wall / blur 4	outline	bottom background 464-624 right edge	3.9976
 ARTG1-DHZ	dehaze +100	raw: LED blue wall / blur 4	outline	bottom background 784-984 left edge	4.0048
 ARTG1-DHZ	dehaze +100	raw: LED blue wall / blur 4	outline	bottom background 784-984 right edge	4.0022
-ARTG1-DHZ	dehaze +100	raw: LED blue wall / blur 4	outline	bottom bar/block 252-276 left edge	2.5151
-ARTG1-DHZ	dehaze +100	raw: LED blue wall / blur 4	outline	bottom bar/block 252-276 right edge	2.5114
-ARTG1-DHZ	dehaze +100	raw: LED blue wall / blur 4	rim	bottom bar/block 624-784 left edge	3.1198
-ARTG1-DHZ	dehaze +100	raw: LED blue wall / blur 4	rim	bottom bar/block 624-784 right edge	3.0862
-ARTG1-DHZ	dehaze +100	raw: LED blue wall / blur 4	rim	bottom bar/block 984-1384 left edge	3.0767
-ARTG1-DHZ	dehaze +100	raw: LED blue wall / blur 4	rim	bottom bar/block 984-1384 right edge	3.1050
-ARTG1-DHZ	dehaze +100	sign letters / blur 1	rim	bottom bar/block 416-464 left edge	4.9619
-ARTG1-DHZ	dehaze +100	sign letters / blur 1	rim	bottom bar/block 416-464 right edge	4.9235
-ARTG1-DHZ	dehaze +100	sign letters / blur 1	rim	bottom bar/block 624-784 left edge	8.1902
-ARTG1-DHZ	dehaze +100	sign letters / blur 1	rim	bottom bar/block 624-784 right edge	8.2174
-ARTG1-DHZ	dehaze +100	sign letters / blur 1	rim	bottom bar/block 984-1384 left edge	8.2013
-ARTG1-DHZ	dehaze +100	sign letters / blur 1	rim	bottom bar/block 984-1384 right edge	8.2310
-ARTG1-DHZ	dehaze +100	sign letters / blur 1	rim	top bar/block 416-464 left edge	4.1564
-ARTG1-DHZ	dehaze +100	sign letters / blur 1	rim	top bar/block 416-464 right edge	4.1353
-ARTG1-DHZ	dehaze +100	sign letters / blur 1	rim	top bar/block 624-784 left edge	6.5681
-ARTG1-DHZ	dehaze +100	sign letters / blur 1	rim	top bar/block 624-784 right edge	6.5713
-ARTG1-DHZ	dehaze +100	sign letters / blur 1	rim	top bar/block 984-1384 left edge	6.5634
-ARTG1-DHZ	dehaze +100	sign letters / blur 1	rim	top bar/block 984-1384 right edge	6.5670
-ARTG1-DHZ	dehaze +100	sign letters / blur 4	rim	bottom bar/block 624-784 left edge	4.9482
-ARTG1-DHZ	dehaze +100	sign letters / blur 4	rim	bottom bar/block 624-784 right edge	4.9342
-ARTG1-DHZ	dehaze +100	sign letters / blur 4	rim	bottom bar/block 984-1384 left edge	4.9376
-ARTG1-DHZ	dehaze +100	sign letters / blur 4	rim	bottom bar/block 984-1384 right edge	4.9136
-ARTG1-DHZ	dehaze +100	sign letters / blur 4	rim	top bar/block 624-784 left edge	3.5926
-ARTG1-DHZ	dehaze +100	sign letters / blur 4	rim	top bar/block 624-784 right edge	3.6083
-ARTG1-DHZ	dehaze +100	sign letters / blur 4	rim	top bar/block 984-1384 left edge	3.6162
-ARTG1-DHZ	dehaze +100	sign letters / blur 4	rim	top bar/block 984-1384 right edge	3.5805
-ARTG1-DHZ	dehaze +50	clipped highlights / blur 1	rim	bottom background 0-100 right edge	7.5474
-ARTG1-DHZ	dehaze +50	clipped highlights / blur 1	rim	bottom background 112-252 left edge	7.5839
-ARTG1-DHZ	dehaze +50	clipped highlights / blur 1	rim	bottom background 112-252 right edge	9.5053
-ARTG1-DHZ	dehaze +50	clipped highlights / blur 1	rim	bottom background 1384-1620 left edge	10.3373
-ARTG1-DHZ	dehaze +50	clipped highlights / blur 1	rim	bottom background 276-416 left edge	9.5774
-ARTG1-DHZ	dehaze +50	clipped highlights / blur 1	rim	bottom background 276-416 right edge	10.3466
-ARTG1-DHZ	dehaze +50	clipped highlights / blur 1	rim	bottom background 464-624 left edge	10.3159
-ARTG1-DHZ	dehaze +50	clipped highlights / blur 1	rim	bottom background 464-624 right edge	10.3084
-ARTG1-DHZ	dehaze +50	clipped highlights / blur 1	rim	bottom background 784-984 left edge	10.3134
-ARTG1-DHZ	dehaze +50	clipped highlights / blur 1	rim	bottom background 784-984 right edge	10.3196
-ARTG1-DHZ	dehaze +50	clipped highlights / blur 1	rim	top background 0-100 right edge	6.5001
-ARTG1-DHZ	dehaze +50	clipped highlights / blur 1	rim	top background 112-252 left edge	6.5077
-ARTG1-DHZ	dehaze +50	clipped highlights / blur 1	rim	top background 112-252 right edge	8.2076
-ARTG1-DHZ	dehaze +50	clipped highlights / blur 1	rim	top background 1384-1620 left edge	8.8625
-ARTG1-DHZ	dehaze +50	clipped highlights / blur 1	rim	top background 276-416 left edge	8.2141
-ARTG1-DHZ	dehaze +50	clipped highlights / blur 1	rim	top background 276-416 right edge	8.8490
-ARTG1-DHZ	dehaze +50	clipped highlights / blur 1	rim	top background 464-624 left edge	8.8443
-ARTG1-DHZ	dehaze +50	clipped highlights / blur 1	rim	top background 464-624 right edge	8.8512
-ARTG1-DHZ	dehaze +50	clipped highlights / blur 1	rim	top background 784-984 left edge	8.8656
-ARTG1-DHZ	dehaze +50	clipped highlights / blur 1	rim	top background 784-984 right edge	8.8563
-ARTG1-DHZ	dehaze +50	clipped highlights / blur 4	rim	bottom background 0-100 right edge	6.0929
-ARTG1-DHZ	dehaze +50	clipped highlights / blur 4	rim	bottom background 112-252 left edge	6.1452
-ARTG1-DHZ	dehaze +50	clipped highlights / blur 4	rim	bottom background 112-252 right edge	7.7328
-ARTG1-DHZ	dehaze +50	clipped highlights / blur 4	rim	bottom background 1384-1620 left edge	8.0384
-ARTG1-DHZ	dehaze +50	clipped highlights / blur 4	rim	bottom background 276-416 left edge	7.7712
-ARTG1-DHZ	dehaze +50	clipped highlights / blur 4	rim	bottom background 276-416 right edge	8.0434
-ARTG1-DHZ	dehaze +50	clipped highlights / blur 4	rim	bottom background 464-624 left edge	8.0166
-ARTG1-DHZ	dehaze +50	clipped highlights / blur 4	rim	bottom background 464-624 right edge	8.0245
-ARTG1-DHZ	dehaze +50	clipped highlights / blur 4	rim	bottom background 784-984 left edge	8.0324
-ARTG1-DHZ	dehaze +50	clipped highlights / blur 4	rim	bottom background 784-984 right edge	8.0885
-ARTG1-DHZ	dehaze +50	clipped highlights / blur 4	rim	top background 0-100 right edge	5.2331
-ARTG1-DHZ	dehaze +50	clipped highlights / blur 4	rim	top background 112-252 left edge	5.1390
-ARTG1-DHZ	dehaze +50	clipped highlights / blur 4	rim	top background 112-252 right edge	6.5838
-ARTG1-DHZ	dehaze +50	clipped highlights / blur 4	rim	top background 1384-1620 left edge	6.8516
-ARTG1-DHZ	dehaze +50	clipped highlights / blur 4	rim	top background 276-416 left edge	6.6186
-ARTG1-DHZ	dehaze +50	clipped highlights / blur 4	rim	top background 276-416 right edge	6.8951
-ARTG1-DHZ	dehaze +50	clipped highlights / blur 4	rim	top background 464-624 left edge	6.8059
-ARTG1-DHZ	dehaze +50	clipped highlights / blur 4	rim	top background 464-624 right edge	6.8148
-ARTG1-DHZ	dehaze +50	clipped highlights / blur 4	rim	top background 784-984 left edge	6.8596
-ARTG1-DHZ	dehaze +50	clipped highlights / blur 4	rim	top background 784-984 right edge	6.8546
 ARTG1-DHZ	dehaze +50	flat patches	hue	LED red	2.2744
-ARTG1-DHZ	dehaze +50	fringed edges / blur 1	rim	bottom bar/block 416-464 left edge	3.2970
-ARTG1-DHZ	dehaze +50	fringed edges / blur 1	rim	bottom bar/block 416-464 right edge	3.2275
-ARTG1-DHZ	dehaze +50	fringed edges / blur 1	rim	bottom bar/block 624-784 left edge	5.1415
-ARTG1-DHZ	dehaze +50	fringed edges / blur 1	rim	bottom bar/block 624-784 right edge	5.1568
-ARTG1-DHZ	dehaze +50	fringed edges / blur 1	rim	bottom bar/block 984-1384 left edge	5.1678
-ARTG1-DHZ	dehaze +50	fringed edges / blur 1	rim	bottom bar/block 984-1384 right edge	5.1970
-ARTG1-DHZ	dehaze +50	fringed edges / blur 1	rim	top bar/block 624-784 left edge	4.3684
-ARTG1-DHZ	dehaze +50	fringed edges / blur 1	rim	top bar/block 624-784 right edge	4.3864
-ARTG1-DHZ	dehaze +50	fringed edges / blur 1	rim	top bar/block 984-1384 left edge	4.3614
-ARTG1-DHZ	dehaze +50	fringed edges / blur 1	rim	top bar/block 984-1384 right edge	4.3951
 ARTG1-DHZ	dehaze +50	gradients	band	red-magenta-blue sweep x 1545-1608	0.8287
-ARTG1-DHZ	dehaze +50	grey steps / blur 1	rim	bottom background 112-252 right edge	3.5650
-ARTG1-DHZ	dehaze +50	grey steps / blur 1	rim	bottom background 1384-1620 left edge	3.9837
-ARTG1-DHZ	dehaze +50	grey steps / blur 1	rim	bottom background 276-416 left edge	3.5925
-ARTG1-DHZ	dehaze +50	grey steps / blur 1	rim	bottom background 276-416 right edge	3.9660
-ARTG1-DHZ	dehaze +50	grey steps / blur 1	rim	bottom background 464-624 left edge	3.9838
-ARTG1-DHZ	dehaze +50	grey steps / blur 1	rim	bottom background 464-624 right edge	3.9532
-ARTG1-DHZ	dehaze +50	grey steps / blur 1	rim	bottom background 784-984 left edge	4.0190
-ARTG1-DHZ	dehaze +50	grey steps / blur 1	rim	bottom background 784-984 right edge	3.9921
-ARTG1-DHZ	dehaze +50	grey steps / blur 1	rim	bottom bar/block 624-784 left edge	3.6051
-ARTG1-DHZ	dehaze +50	grey steps / blur 1	rim	bottom bar/block 624-784 right edge	3.6247
-ARTG1-DHZ	dehaze +50	grey steps / blur 1	rim	bottom bar/block 984-1384 left edge	3.6186
-ARTG1-DHZ	dehaze +50	grey steps / blur 1	rim	bottom bar/block 984-1384 right edge	3.6302
-ARTG1-DHZ	dehaze +50	grey steps / blur 1	rim	top bar/block 416-464 left edge	3.0752
-ARTG1-DHZ	dehaze +50	grey steps / blur 1	rim	top bar/block 416-464 right edge	3.0774
-ARTG1-DHZ	dehaze +50	grey steps / blur 1	rim	top bar/block 624-784 left edge	4.9394
-ARTG1-DHZ	dehaze +50	grey steps / blur 1	rim	top bar/block 624-784 right edge	4.9281
-ARTG1-DHZ	dehaze +50	grey steps / blur 1	rim	top bar/block 984-1384 left edge	4.9450
-ARTG1-DHZ	dehaze +50	grey steps / blur 1	rim	top bar/block 984-1384 right edge	4.9345
-ARTG1-DHZ	dehaze +50	narrow bright bars, ISO 6400	mottle	bottom 80 px bar	0.7413
-ARTG1-DHZ	dehaze +50	narrow bright bars, ISO 6400	mottle	top 80 px bar	0.7669
-ARTG1-DHZ	dehaze +50	narrow bright bars, ISO 6400	rim	bottom bar/block 1060-1360 left edge	4.2044
-ARTG1-DHZ	dehaze +50	narrow bright bars, ISO 6400	rim	bottom bar/block 1060-1360 right edge	4.1453
-ARTG1-DHZ	dehaze +50	narrow bright bars, ISO 6400	rim	bottom bar/block 400-440 left edge	1.2068
-ARTG1-DHZ	dehaze +50	narrow bright bars, ISO 6400	rim	bottom bar/block 400-440 right edge	1.3207
-ARTG1-DHZ	dehaze +50	narrow bright bars, ISO 6400	rim	bottom bar/block 680-760 left edge	4.0837
-ARTG1-DHZ	dehaze +50	narrow bright bars, ISO 6400	rim	bottom bar/block 680-760 right edge	4.1153
-ARTG1-DHZ	dehaze +50	narrow bright bars, ISO 6400	rim	top bar/block 1060-1360 left edge	4.2305
-ARTG1-DHZ	dehaze +50	narrow bright bars, ISO 6400	rim	top bar/block 1060-1360 right edge	4.2065
-ARTG1-DHZ	dehaze +50	narrow bright bars, ISO 6400	rim	top bar/block 400-440 left edge	1.2564
-ARTG1-DHZ	dehaze +50	narrow bright bars, ISO 6400	rim	top bar/block 400-440 right edge	1.1626
-ARTG1-DHZ	dehaze +50	narrow bright bars, ISO 6400	rim	top bar/block 680-760 left edge	4.0045
-ARTG1-DHZ	dehaze +50	narrow bright bars, ISO 6400	rim	top bar/block 680-760 right edge	3.9757
 ARTG1-DHZ	dehaze +50	raw: LED blue wall / blur 4	outline	bottom background 0-100 right edge	3.1103
 ARTG1-DHZ	dehaze +50	raw: LED blue wall / blur 4	outline	bottom background 112-252 left edge	3.0974
 ARTG1-DHZ	dehaze +50	raw: LED blue wall / blur 4	outline	bottom background 112-252 right edge	2.8275
@@ -471,18 +231,8 @@ ARTG1-DHZ	dehaze +50	raw: LED blue wall / blur 4	outline	bottom background 464-6
 ARTG1-DHZ	dehaze +50	raw: LED blue wall / blur 4	outline	bottom background 464-624 right edge	2.7243
 ARTG1-DHZ	dehaze +50	raw: LED blue wall / blur 4	outline	bottom background 784-984 left edge	2.7481
 ARTG1-DHZ	dehaze +50	raw: LED blue wall / blur 4	outline	bottom background 784-984 right edge	2.7422
-ARTG1-DHZ	dehaze +50	raw: LED blue wall / blur 4	rim	bottom bar/block 624-784 left edge	3.4886
-ARTG1-DHZ	dehaze +50	raw: LED blue wall / blur 4	rim	bottom bar/block 624-784 right edge	3.4083
-ARTG1-DHZ	dehaze +50	raw: LED blue wall / blur 4	rim	bottom bar/block 984-1384 left edge	3.3906
-ARTG1-DHZ	dehaze +50	raw: LED blue wall / blur 4	rim	bottom bar/block 984-1384 right edge	3.4821
-ARTG1-DHZ	dehaze +50	sign letters / blur 1	rim	bottom bar/block 624-784 left edge	4.1609
-ARTG1-DHZ	dehaze +50	sign letters / blur 1	rim	bottom bar/block 624-784 right edge	4.1665
-ARTG1-DHZ	dehaze +50	sign letters / blur 1	rim	bottom bar/block 984-1384 left edge	4.1673
-ARTG1-DHZ	dehaze +50	sign letters / blur 1	rim	bottom bar/block 984-1384 right edge	4.1715
 ARTG1-DHZ	dehaze -100	flat patches	hue	LED blue	3.5534
 ARTG1-DHZ	dehaze -100	flat patches	hue	LED blue beyond sRGB	3.9513
-ARTG1-DHZ	dehaze -100	narrow bright bars, ISO 6400	mottle	bottom 80 px bar	0.7575
-ARTG1-DHZ	dehaze -100	narrow bright bars, ISO 6400	mottle	top 80 px bar	0.7837
 ARTG1-EXP	exposure +2	gradients	band	red-magenta-blue sweep x 1097-1160	0.6773
 ARTG1-EXP	exposure +2	narrow bright bars, ISO 6400	rim	bottom background 1360-1620 left edge	1.4800
 ARTG1-EXP	exposure +2	narrow bright bars, ISO 6400	rim	bottom background 440-680 right edge	1.2170
@@ -1322,94 +1072,6 @@ ARTG1-WH	whites -50	fringed edges / blur 1	rim	top bar/block 984-1384 right edge
 ARTG1-WH	exposure +2, highlights -100, whites -50	sign letters / blur 1	rim	bottom bar/block 252-276 left edge	1.0990
 BLUE1	default part: colour NR	flat patches	hue	LED blue, dark	3.1554
 BLUE1	defaults	flat patches	hue	LED blue, dark	2.8854
-DHH1	clarity +50, dehaze +50	clipped highlights / blur 1	rim	bottom background 0-100 right edge	8.4828
-DHH1	clarity +50, dehaze +50	clipped highlights / blur 1	rim	bottom background 112-252 left edge	8.5032
-DHH1	clarity +50, dehaze +50	clipped highlights / blur 1	rim	bottom background 112-252 right edge	10.3555
-DHH1	clarity +50, dehaze +50	clipped highlights / blur 1	rim	bottom background 1384-1620 left edge	11.2419
-DHH1	clarity +50, dehaze +50	clipped highlights / blur 1	rim	bottom background 276-416 left edge	10.3731
-DHH1	clarity +50, dehaze +50	clipped highlights / blur 1	rim	bottom background 276-416 right edge	11.1303
-DHH1	clarity +50, dehaze +50	clipped highlights / blur 1	rim	bottom background 464-624 left edge	11.1532
-DHH1	clarity +50, dehaze +50	clipped highlights / blur 1	rim	bottom background 464-624 right edge	11.1394
-DHH1	clarity +50, dehaze +50	clipped highlights / blur 1	rim	bottom background 784-984 left edge	11.1905
-DHH1	clarity +50, dehaze +50	clipped highlights / blur 1	rim	bottom background 784-984 right edge	11.2337
-DHH1	clarity +50, dehaze +50	clipped highlights / blur 1	rim	top background 0-100 right edge	7.4870
-DHH1	clarity +50, dehaze +50	clipped highlights / blur 1	rim	top background 112-252 left edge	7.5068
-DHH1	clarity +50, dehaze +50	clipped highlights / blur 1	rim	top background 112-252 right edge	9.0979
-DHH1	clarity +50, dehaze +50	clipped highlights / blur 1	rim	top background 1384-1620 left edge	9.8152
-DHH1	clarity +50, dehaze +50	clipped highlights / blur 1	rim	top background 276-416 left edge	9.0655
-DHH1	clarity +50, dehaze +50	clipped highlights / blur 1	rim	top background 276-416 right edge	9.6877
-DHH1	clarity +50, dehaze +50	clipped highlights / blur 1	rim	top background 464-624 left edge	9.7475
-DHH1	clarity +50, dehaze +50	clipped highlights / blur 1	rim	top background 464-624 right edge	9.7476
-DHH1	clarity +50, dehaze +50	clipped highlights / blur 1	rim	top background 784-984 left edge	9.7870
-DHH1	clarity +50, dehaze +50	clipped highlights / blur 1	rim	top background 784-984 right edge	9.8154
-DHH1	clarity +50, dehaze +50	clipped highlights / blur 4	rim	bottom background 0-100 right edge	6.3581
-DHH1	clarity +50, dehaze +50	clipped highlights / blur 4	rim	bottom background 112-252 left edge	6.4054
-DHH1	clarity +50, dehaze +50	clipped highlights / blur 4	rim	bottom background 112-252 right edge	7.9541
-DHH1	clarity +50, dehaze +50	clipped highlights / blur 4	rim	bottom background 1384-1620 left edge	8.3538
-DHH1	clarity +50, dehaze +50	clipped highlights / blur 4	rim	bottom background 276-416 left edge	7.9848
-DHH1	clarity +50, dehaze +50	clipped highlights / blur 4	rim	bottom background 276-416 right edge	8.2620
-DHH1	clarity +50, dehaze +50	clipped highlights / blur 4	rim	bottom background 464-624 left edge	8.3157
-DHH1	clarity +50, dehaze +50	clipped highlights / blur 4	rim	bottom background 464-624 right edge	8.3068
-DHH1	clarity +50, dehaze +50	clipped highlights / blur 4	rim	bottom background 784-984 left edge	8.3531
-DHH1	clarity +50, dehaze +50	clipped highlights / blur 4	rim	bottom background 784-984 right edge	8.4925
-DHH1	clarity +50, dehaze +50	clipped highlights / blur 4	rim	top background 0-100 right edge	5.5217
-DHH1	clarity +50, dehaze +50	clipped highlights / blur 4	rim	top background 112-252 left edge	5.4007
-DHH1	clarity +50, dehaze +50	clipped highlights / blur 4	rim	top background 112-252 right edge	6.8245
-DHH1	clarity +50, dehaze +50	clipped highlights / blur 4	rim	top background 1384-1620 left edge	7.2291
-DHH1	clarity +50, dehaze +50	clipped highlights / blur 4	rim	top background 276-416 left edge	6.8616
-DHH1	clarity +50, dehaze +50	clipped highlights / blur 4	rim	top background 276-416 right edge	7.1100
-DHH1	clarity +50, dehaze +50	clipped highlights / blur 4	rim	top background 464-624 left edge	7.0716
-DHH1	clarity +50, dehaze +50	clipped highlights / blur 4	rim	top background 464-624 right edge	7.1088
-DHH1	clarity +50, dehaze +50	clipped highlights / blur 4	rim	top background 784-984 left edge	7.1677
-DHH1	clarity +50, dehaze +50	clipped highlights / blur 4	rim	top background 784-984 right edge	7.2370
-DHH1	clarity +50, dehaze +50	fringed edges / blur 1	rim	bottom bar/block 624-784 left edge	5.9258
-DHH1	clarity +50, dehaze +50	fringed edges / blur 1	rim	bottom bar/block 624-784 right edge	5.9558
-DHH1	clarity +50, dehaze +50	fringed edges / blur 1	rim	bottom bar/block 984-1384 left edge	6.0059
-DHH1	clarity +50, dehaze +50	fringed edges / blur 1	rim	bottom bar/block 984-1384 right edge	6.0489
-DHH1	clarity +50, dehaze +50	fringed edges / blur 1	rim	top bar/block 624-784 left edge	5.0229
-DHH1	clarity +50, dehaze +50	fringed edges / blur 1	rim	top bar/block 624-784 right edge	5.0380
-DHH1	clarity +50, dehaze +50	fringed edges / blur 1	rim	top bar/block 984-1384 left edge	5.0257
-DHH1	clarity +50, dehaze +50	fringed edges / blur 1	rim	top bar/block 984-1384 right edge	5.0706
-DHH1	clarity +50, dehaze +50	grey steps / blur 1	rim	bottom background 112-252 right edge	4.0565
-DHH1	clarity +50, dehaze +50	grey steps / blur 1	rim	bottom background 1384-1620 left edge	4.5520
-DHH1	clarity +50, dehaze +50	grey steps / blur 1	rim	bottom background 276-416 left edge	4.0597
-DHH1	clarity +50, dehaze +50	grey steps / blur 1	rim	bottom background 276-416 right edge	4.4124
-DHH1	clarity +50, dehaze +50	grey steps / blur 1	rim	bottom background 464-624 left edge	4.5277
-DHH1	clarity +50, dehaze +50	grey steps / blur 1	rim	bottom background 464-624 right edge	4.4787
-DHH1	clarity +50, dehaze +50	grey steps / blur 1	rim	bottom background 784-984 left edge	4.5820
-DHH1	clarity +50, dehaze +50	grey steps / blur 1	rim	bottom background 784-984 right edge	4.5471
-DHH1	clarity +50, dehaze +50	grey steps / blur 1	rim	bottom bar/block 624-784 left edge	4.4110
-DHH1	clarity +50, dehaze +50	grey steps / blur 1	rim	bottom bar/block 624-784 right edge	4.4585
-DHH1	clarity +50, dehaze +50	grey steps / blur 1	rim	bottom bar/block 984-1384 left edge	4.6773
-DHH1	clarity +50, dehaze +50	grey steps / blur 1	rim	bottom bar/block 984-1384 right edge	4.6887
-DHH1	clarity +50, dehaze +50	grey steps / blur 1	rim	top bar/block 624-784 left edge	5.7439
-DHH1	clarity +50, dehaze +50	grey steps / blur 1	rim	top bar/block 624-784 right edge	5.7247
-DHH1	clarity +50, dehaze +50	grey steps / blur 1	rim	top bar/block 984-1384 left edge	5.7872
-DHH1	clarity +50, dehaze +50	grey steps / blur 1	rim	top bar/block 984-1384 right edge	5.7572
-DHH1	clarity +50, dehaze +50	grey steps / blur 4	rim	bottom background 1384-1620 left edge	3.4208
-DHH1	clarity +50, dehaze +50	grey steps / blur 4	rim	bottom background 464-624 right edge	3.0811
-DHH1	clarity +50, dehaze +50	grey steps / blur 4	rim	bottom background 784-984 left edge	3.2656
-DHH1	clarity +50, dehaze +50	grey steps / blur 4	rim	bottom background 784-984 right edge	3.3245
-DHH1	clarity +50, dehaze +50	narrow bright bars, ISO 6400	rim	bottom bar/block 1060-1360 left edge	5.1893
-DHH1	clarity +50, dehaze +50	narrow bright bars, ISO 6400	rim	bottom bar/block 1060-1360 right edge	5.0176
-DHH1	clarity +50, dehaze +50	narrow bright bars, ISO 6400	rim	bottom bar/block 400-440 left edge	14.5525
-DHH1	clarity +50, dehaze +50	narrow bright bars, ISO 6400	rim	bottom bar/block 400-440 right edge	14.7188
-DHH1	clarity +50, dehaze +50	narrow bright bars, ISO 6400	rim	bottom bar/block 680-760 left edge	5.0288
-DHH1	clarity +50, dehaze +50	narrow bright bars, ISO 6400	rim	bottom bar/block 680-760 right edge	5.0773
-DHH1	clarity +50, dehaze +50	narrow bright bars, ISO 6400	rim	top bar/block 1060-1360 left edge	5.1602
-DHH1	clarity +50, dehaze +50	narrow bright bars, ISO 6400	rim	top bar/block 1060-1360 right edge	5.0583
-DHH1	clarity +50, dehaze +50	narrow bright bars, ISO 6400	rim	top bar/block 400-440 left edge	14.5298
-DHH1	clarity +50, dehaze +50	narrow bright bars, ISO 6400	rim	top bar/block 400-440 right edge	14.6574
-DHH1	clarity +50, dehaze +50	narrow bright bars, ISO 6400	rim	top bar/block 680-760 left edge	4.8840
-DHH1	clarity +50, dehaze +50	narrow bright bars, ISO 6400	rim	top bar/block 680-760 right edge	4.8648
-DHH1	clarity +50, dehaze +50	raw: LED blue wall / blur 4	rim	bottom bar/block 624-784 left edge	3.7549
-DHH1	clarity +50, dehaze +50	raw: LED blue wall / blur 4	rim	bottom bar/block 624-784 right edge	3.5732
-DHH1	clarity +50, dehaze +50	raw: LED blue wall / blur 4	rim	bottom bar/block 984-1384 left edge	3.6068
-DHH1	clarity +50, dehaze +50	raw: LED blue wall / blur 4	rim	bottom bar/block 984-1384 right edge	3.7645
-DHH1	clarity +50, dehaze +50	sign letters / blur 1	rim	bottom bar/block 624-784 left edge	4.8437
-DHH1	clarity +50, dehaze +50	sign letters / blur 1	rim	bottom bar/block 624-784 right edge	4.8776
-DHH1	clarity +50, dehaze +50	sign letters / blur 1	rim	bottom bar/block 984-1384 left edge	4.9157
-DHH1	clarity +50, dehaze +50	sign letters / blur 1	rim	bottom bar/block 984-1384 right edge	4.9330
 HLH1	exposure +2, highlights -100	LED red / cyan wall / blur 12	rim	top bar/block 416-464 left edge	1.1212
 HLH1	exposure +2, highlights -100	LED red / cyan wall / blur 12	rim	top bar/block 416-464 right edge	1.1582
 HLH1	exposure +2, highlights -100	LED red / cyan wall / blur 12	rim	top bar/block 624-784 left edge	1.1202
@@ -1592,12 +1254,6 @@ HLH1	shadows +100	raw: LED blue wall / blur 4	rim	top background 0-100 right edg
 HLH1	shadows +100	raw: LED blue wall / blur 4	rim	top background 112-252 left edge	1.5779
 HLH1	blacks +100	raw: LED blue wall / blur 4	rim	top background 0-100 right edge	1.1060
 HLH1	blacks +100	raw: LED blue wall / blur 4	rim	top background 112-252 left edge	1.1287
-DHH1	dehaze +50	raw: LED blue wall / blur 4	outline	top background 276-416 right edge	2.0431
-DHH1	dehaze +50	raw: LED blue wall / blur 4	outline	top background 464-624 left edge	2.0609
-DHH1	dehaze +50	raw: LED blue wall / blur 4	outline	top background 464-624 right edge	2.0443
-DHH1	dehaze +50	raw: LED blue wall / blur 4	outline	top background 784-984 left edge	2.0643
-DHH1	dehaze +50	raw: LED blue wall / blur 4	outline	top background 784-984 right edge	2.0473
-DHH1	dehaze +50	raw: LED blue wall / blur 4	outline	top background 1384-1620 left edge	2.0569
 VIB1	saturation +50	raw: LED blue wall / blur 4	outline	top background 112-252 right edge	2.2135
 VIB1	saturation +50	raw: LED blue wall / blur 4	outline	top background 276-416 left edge	2.2174
 VIB1	saturation +50	raw: LED blue wall / blur 4	outline	top background 276-416 right edge	2.2075
@@ -1631,10 +1287,6 @@ HLH1	exposure +1, highlights -100	raw: LED blue wall / blur 4	rim	top background
 HLH1	exposure +1, highlights -100	raw: LED blue wall / blur 4	rim	top background 112-252 left edge	1.4978
 HLH1	highlights -100, shadows +100	raw: LED blue wall / blur 4	rim	top background 0-100 right edge	1.5410
 HLH1	highlights -100, shadows +100	raw: LED blue wall / blur 4	rim	top background 112-252 left edge	1.5832
-DHH1	clarity +50, dehaze +50	raw: LED blue wall / blur 4	outline	top background 464-624 right edge	2.0484
-DHH1	clarity +50, dehaze +50	raw: LED blue wall / blur 4	outline	top background 784-984 left edge	2.0682
-DHH1	clarity +50, dehaze +50	raw: LED blue wall / blur 4	outline	top background 784-984 right edge	2.0513
-DHH1	clarity +50, dehaze +50	raw: LED blue wall / blur 4	outline	top background 1384-1620 left edge	2.0673
 VIB1	saturation +50, vibrance +50	raw: LED blue wall / blur 4	rim	top background 0-100 right edge	1.2331
 VIB1	saturation +50, vibrance +50	raw: LED blue wall / blur 4	rim	top background 112-252 left edge	1.2706
 VIB1	saturation +50, vibrance +50	raw: LED blue wall / blur 4	rim	top background 112-252 right edge	1.0621
@@ -1646,7 +1298,4 @@ VIB1	saturation +50, vibrance +50	raw: LED blue wall / blur 4	rim	top background
 VIB1	saturation +50, vibrance +50	raw: LED blue wall / blur 4	outline	top background 784-984 left edge	2.0665
 VIB1	saturation +50, vibrance +50	raw: LED blue wall / blur 4	rim	top background 784-984 right edge	1.0721
 VIB1	saturation +50, vibrance +50	raw: LED blue wall / blur 4	rim	top background 1384-1620 left edge	1.0593
-# CLRIM1 (clarityVersion 5, coordinator decision 2026-11-29): new Clarity +50 & Dehaze +50 cells, Dehaze's structure blur with Clarity's coarse contrast on top (alone 2.08 / 0.87 and 2.77 / 0.02); DHH1 fixes them
-DHH1	clarity +50, dehaze +50	grey steps / blur 4	rim	bottom bar/block 984-1384 left edge	3.2930
-DHH1	clarity +50, dehaze +50	grey steps / blur 4	rim	bottom bar/block 984-1384 right edge	3.2905
 DHH1	clarity +50, dehaze +50	flat patches	hue	LED blue, dark	2.8035

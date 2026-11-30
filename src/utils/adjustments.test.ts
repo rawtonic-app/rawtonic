@@ -444,6 +444,13 @@ describe('RAW detail defaults', () => {
     expect(normalizeLoadedAdjustments(none, true).dehazeVersion).toBe(DEHAZE_VERSION);
     const old = { dehaze: 40, dehazeVersion: 1 } as unknown as Adjustments;
     expect(normalizeLoadedAdjustments(old, true).dehazeVersion).toBe(1);
+    // Beside Clarity 2–4 Dehaze 4 renders as 3, so a saved recipe states 3.
+    for (const clarityVersion of [2, 3, 4]) {
+      const saved = { clarity: 30, clarityVersion } as unknown as Adjustments;
+      expect(normalizeLoadedAdjustments(saved, true).dehazeVersion).toBe(3);
+    }
+    const clarity5 = { clarity: 30, clarityVersion: 5 } as unknown as Adjustments;
+    expect(normalizeLoadedAdjustments(clarity5, true).dehazeVersion).toBe(DEHAZE_VERSION);
     // Copied Dehaze carries its response: the source's, else the first.
     expect(withDehazeVersion({ dehaze: -20 } as Partial<Adjustments>)).toEqual({ dehaze: -20, dehazeVersion: 1 });
     expect(withDehazeVersion({ dehaze: -20 }, { dehazeVersion: 2 } as Partial<Adjustments>).dehazeVersion).toBe(2);
