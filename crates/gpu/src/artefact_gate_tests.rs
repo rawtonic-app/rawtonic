@@ -1020,8 +1020,9 @@ fn speckle_chart(offset: f64, seed: u64) -> DynamicImage {
 
 /// Task HLR2 (DECOV1's Samsung WB2000 sun): green photosites whose response
 /// bends over 3.2 % below the white level (from 0.968 of it they rise a
-/// tenth as fast as the light, reaching white at 1.29 × it), while red and
-/// blue clip hard. Near-white glows (rows: neutral, warm white, orange-white
+/// twentieth as fast as the light, reaching white at 1.61 × it; WB2000's
+/// green falls to about 0.75 of its ratio to red and blue there), while red
+/// and blue clip hard. Near-white glows (rows: neutral, warm white, orange-white
 /// light; peaks 0.5×–8× green's white, columns) in a bright sky of the same
 /// light that rises from 0.6 to 0.93 of the white level top to bottom;
 /// as-shot white balance 2 / 1 / 1.5, so green saturates first. As in the
@@ -1032,7 +1033,7 @@ const SOFT_TINTS: [[f32; 3]; 3] = [[1.0, 1.0, 1.0], [1.0, 0.9, 0.75], [1.0, 0.8,
 const SOFT_LABELS: [&str; 3] = ["neutral light", "warm white light", "orange-white light"];
 const SOFT_SKY: (f64, f64) = (0.6, 0.93);
 const SOFT_KNEE: f64 = 0.968;
-const SOFT_SLOPE: f64 = 0.1;
+const SOFT_SLOPE: f64 = 0.05;
 const SOFT_CHART: &str = "raw: soft green saturation glows";
 
 fn soft_clip_chart(seed: u64) -> DynamicImage {

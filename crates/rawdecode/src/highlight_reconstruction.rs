@@ -65,9 +65,11 @@ const ONSET_RATIO: f32 = 4.0;
 /// and `SOFT_KEEP` times in every bin, with at least `SOFT_MIN_BIN` samples
 /// per bin (no step made of a handful of samples). It counts when the
 /// colour's ratio to the other colours around it drops by `SOFT_DROP`
-/// inside the step (`falls_behind`).
+/// inside the step and falls to `SOFT_WITHIN` where the others are brighter
+/// within it (`falls_behind`).
 const SOFT_STEP: f32 = 2.0;
 const SOFT_DROP: f32 = 0.1;
+const SOFT_WITHIN: f32 = 0.85;
 const SOFT_KEEP: f32 = 1.5;
 const SOFT_BELOW: usize = 5;
 const SOFT_MIN_BIN: usize = 8;
@@ -251,15 +253,19 @@ pub fn detect_clip_levels<T: Copy + Into<f32> + Send + Sync>(
     Some(ClipLevels { thresholds })
 }
 
-/// Whether `color`'s samples from `step` up to its clip threshold lie
-/// lower against the unclipped samples of the other colours around them
-/// (3 × 3, above `black`) than its samples in the `SOFT_BELOW` bins just
-/// below `step` do, by at least `SOFT_DROP` (medians). A sensor that
-/// saturates there stops rising while the other colours still rise
-/// (WB2000 green: 0.75 against 0.98); a bright surface or a sky that just
-/// happens to fill those levels keeps its colour (0.94–1.0 of the ratio
-/// below on the other samples measured; notes:
-/// benchmark-results/hlr2-2026-11-29/).
+/// Whether `color` stops rising with the light from `step` on while the
+/// other colours still rise. Each sample's ratio to the unclipped samples of
+/// the other colours around it (3 × 3, above `black`), as medians:
+/// - its samples from `step` up to its clip threshold lie lower than its
+///   samples in the `SOFT_BELOW` bins just below `step`, by at least
+///   `SOFT_DROP` (WB2000 green: 0.75 against 0.98);
+/// - and within the step itself, where the other colours are brighter
+///   (above their median there) the ratio is at most `SOFT_WITHIN` of
+///   where they are darker: the colour stays put while the light rises
+///   (WB2000 0.69). The first alone also fires on a bright surface of
+///   another colour than what fills the levels below it; a surface keeps
+///   its own ratio across its brightness (0.91–0.97 on the samples
+///   measured; notes: benchmark-results/hlr2-2026-11-29/).
 #[allow(clippy::too_many_arguments)]
 fn falls_behind<T: Copy + Into<f32> + Send + Sync>(
     samples: &[T],
@@ -280,7 +286,8 @@ fn falls_behind<T: Copy + Into<f32> + Send + Sync>(
     // of the maximum, which `hard` is at least CLIP_FRACTION of).
     let below_from = step - SOFT_BELOW as f32 * hard * ONSET_RANGE / ONSET_BINS as f32;
     let value = |row: usize, col: usize| -> f32 { samples[row * width + col].into() };
-    let (inside, below): (Vec<f32>, Vec<f32>) = (top + 1..(top + ah).saturating_sub(1))
+    let (inside, below): (Vec<(f32, f32)>, Vec<(f32, f32)>) = (top + 1
+        ..(top + ah).saturating_sub(1))
         .into_par_iter()
         .map(|row| {
             let mut inside = Vec::new();
@@ -311,7 +318,8 @@ fn falls_behind<T: Copy + Into<f32> + Send + Sync>(
                     }
                 }
                 if n > 0 {
-                    target.push((v - black) / (sum / n as f32));
+                    let others = sum / n as f32;
+                    target.push(((v - black) / others, others));
                 }
             }
             (inside, below)
@@ -331,8 +339,28 @@ fn falls_behind<T: Copy + Into<f32> + Send + Sync>(
         let mid = v.len() / 2;
         Some(*v.select_nth_unstable_by(mid, f32::total_cmp).1)
     };
-    match (median(inside), median(below)) {
-        (Some(inside), Some(below)) => inside <= below * (1.0 - SOFT_DROP),
+    let ratios = |v: &[(f32, f32)]| v.iter().map(|p| p.0).collect::<Vec<f32>>();
+    let (Some(inside_ratio), Some(below_ratio)) = (median(ratios(&inside)), median(ratios(&below)))
+    else {
+        return false;
+    };
+    if inside_ratio > below_ratio * (1.0 - SOFT_DROP) {
+        return false;
+    }
+    let Some(split) = median(inside.iter().map(|p| p.1).collect()) else {
+        return false;
+    };
+    let half = |brighter: bool| {
+        median(
+            inside
+                .iter()
+                .filter(|p| (p.1 > split) == brighter)
+                .map(|p| p.0)
+                .collect(),
+        )
+    };
+    match (half(true), half(false)) {
+        (Some(brighter), Some(darker)) => brighter <= darker * SOFT_WITHIN,
         _ => false,
     }
 }
@@ -1697,16 +1725,18 @@ mod tests {
 
     #[test]
     fn a_response_bending_over_below_the_clip_sets_the_threshold() {
-        // Samsung WB2000's green: from 0.968 of its clip on it rises a tenth
-        // as fast as the light (reaching the clip at 1.29 × it), while red
-        // and blue, here at 0.6 of green's level, keep rising. The right
-        // quarter is a ramp of light from 0.9 to 1.6 × green's clip.
+        // Samsung WB2000's green: from 0.968 of its clip on it rises a
+        // twentieth as fast as the light (reaching the clip at 1.61 × it;
+        // inside the step its ratio to red and blue falls to about 0.75 of
+        // the ratio below, as measured on the WB2000 file), while red and
+        // blue, here at 0.45 of green's level, keep rising. The right
+        // quarter is a ramp of light from 0.9 to 2 × green's clip.
         let (data, w, h) = sky_and(0.93, |_, col, color| {
-            let light = 0.9 + 0.7 * (col - 384) as f32 / 127.0;
+            let light = 0.9 + 1.1 * (col - 384) as f32 / 127.0;
             match color {
-                1 if light > 0.968 => (0.968 + 0.1 * (light - 0.968)).min(1.0),
+                1 if light > 0.968 => (0.968 + 0.05 * (light - 0.968)).min(1.0),
                 1 => light,
-                _ => 0.6 * light,
+                _ => 0.45 * light,
             }
         });
         let levels =
@@ -1743,6 +1773,28 @@ mod tests {
             let threshold = threshold.expect("every colour clips");
             assert!(threshold >= 0.99, "threshold {threshold}");
         }
+        // The same surface beside a greener sky (green 1.25 × red and blue
+        // there): green's ratio drops by a fifth from the sky to the
+        // surface, but stays put across the surface's own brightness.
+        let (w, h) = (512, 512);
+        let cfa = rggb();
+        let mut data = vec![0.0f32; w * h];
+        for row in 0..h {
+            for col in 0..w {
+                let green = cfa.color_at(row, col) == 1;
+                data[row * w + col] = if col >= 3 * w / 4 {
+                    surface(row, col, 32)
+                } else {
+                    let level = 0.6 + 0.39 * row as f32 / h as f32;
+                    if green { level } else { level / 1.25 }
+                };
+            }
+        }
+        let (_, soft) = onset_thresholds(&data, w, (0, 0, w, h), &pattern, maxima, 1.0);
+        assert!(soft[1].is_some(), "the surface makes a step in green");
+        let levels = detect_clip_levels(&data, w, (0, 0, w, h), &cfa, 1.0, 0.0).expect("clips");
+        let green = levels.thresholds[1].expect("green clips");
+        assert!(green >= 0.99, "mixed colours: green threshold {green}");
         // With only a few hard-clipped green samples green does not clip:
         // the step alone never makes a colour count as clipped.
         let (data, w, h) = sky_and(0.99, |row, col, _| {
