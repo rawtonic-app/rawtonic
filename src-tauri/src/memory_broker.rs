@@ -540,22 +540,59 @@ pub(crate) const AI_DENOISE_FIRST_RUN_FAST_BYTES: u64 = 1_500 * MB;
 /// per pixel beside the network's measured part → 20.
 pub(crate) const AI_DENOISE_DECODE_BYTES_PER_PIXEL: u64 = 20;
 
-/// AI Denoise's qualities (Full, Fast) whose first run in this app is
-/// counted: a reservation or hold of a decode that runs it was taken (the
-/// network's memory is then taken by it, and stays), so decodes after or
-/// beside it count only their per-pixel part (two first-run photos of an
-/// export side by side grew the app by 9.1 GB, one alone by 8.1 GB).
-static AI_DENOISE_RAN: [AtomicBool; 2] = [AtomicBool::new(false), AtomicBool::new(false)];
+/// The denoisers (`AiState::denoisers`, by their instance) whose network
+/// ran in this app: their first run's working memory is taken and stays,
+/// as they are never unloaded. Marked by the network's own progress
+/// (`counting_ai_denoise`), so a result read from AI Denoise's disk cache,
+/// or a decode cancelled before the network ran, marks nothing (G74/MEMNR2
+/// review: such a decode had marked the network as run). A denoiser for a
+/// photo whose sensor is not known ahead (`SensorDenoisers`, a new instance
+/// per decode) is never marked: counted with its first run every time.
+/// Kept alive here, so no later instance takes a marked one's address.
+static WARM_DENOISERS: std::sync::Mutex<Vec<WarmDenoiser>> = std::sync::Mutex::new(Vec::new());
 
-/// Notes that the first run of AI Denoise of quality `fast` is counted.
-fn note_ai_denoise_ran(fast: bool) {
-    AI_DENOISE_RAN[usize::from(fast)].store(true, Ordering::SeqCst);
+type WarmDenoiser = Arc<dyn rawtonic_rawdecode::mosaic_denoise::MosaicDenoiser>;
+
+fn same_denoiser(a: &WarmDenoiser, b: &WarmDenoiser) -> bool {
+    std::ptr::addr_eq(Arc::as_ptr(a), Arc::as_ptr(b))
+}
+
+/// Whether `denoise`'s network ran in this app already.
+pub(crate) fn ai_denoise_warm(denoise: &rawtonic_rawdecode::mosaic_denoise::MosaicDenoise) -> bool {
+    crate::state::lock::lock_recover(&WARM_DENOISERS)
+        .iter()
+        .any(|warm| same_denoiser(warm, &denoise.denoiser))
+}
+
+/// `denoise`, telling the budget when its network runs (its first progress
+/// report), and its earlier progress reports as before.
+pub(crate) fn counting_ai_denoise(
+    mut denoise: rawtonic_rawdecode::mosaic_denoise::MosaicDenoise,
+) -> rawtonic_rawdecode::mosaic_denoise::MosaicDenoise {
+    let denoiser = Arc::clone(&denoise.denoiser);
+    let told = denoise.progress.take();
+    let marked = AtomicBool::new(false);
+    denoise.progress = Some(Arc::new(move |done, total| {
+        if !marked.swap(true, Ordering::SeqCst) {
+            let mut warm = crate::state::lock::lock_recover(&WARM_DENOISERS);
+            if !warm.iter().any(|w| same_denoiser(w, &denoiser)) {
+                warm.push(Arc::clone(&denoiser));
+            }
+        }
+        if let Some(told) = &told {
+            told(done, total);
+        }
+    }));
+    denoise
 }
 
 /// What AI Denoise of quality `fast` adds to a decode of `pixels`: its first
-/// run's working memory until it ran once, and its per-pixel part.
-fn ai_denoise_bytes(pixels: u64, fast: bool) -> u64 {
-    let first = if AI_DENOISE_RAN[usize::from(fast)].load(Ordering::SeqCst) {
+/// run's working memory unless its network ran (`warm`), and its per-pixel
+/// part. Two first-run photos of an export side by side grew the app by
+/// 9.1 GB, one alone by 8.1 GB: a second one beside the first is counted
+/// with the first run again (an overestimate on the safe side).
+fn ai_denoise_bytes(pixels: u64, fast: bool, warm: bool) -> u64 {
+    let first = if warm {
         0
     } else if fast {
         AI_DENOISE_FIRST_RUN_FAST_BYTES
@@ -569,12 +606,13 @@ fn ai_denoise_bytes(pixels: u64, fast: bool) -> u64 {
 /// measured worker bound of `rawtonic_export::workers::EXPORT_WORKER_BYTES`.
 const EXPORT_UNKNOWN_BYTES: u64 = rawtonic_export::workers::EXPORT_WORKER_BYTES;
 
-/// AI Denoise a photo of an export runs.
+/// AI Denoise a photo of an export runs: its quality, and whether its
+/// network ran in this app already (`ai_denoise_warm`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ExportDenoise {
     None,
-    Full,
-    Fast,
+    Full { warm: bool },
+    Fast { warm: bool },
 }
 
 /// A photo of an export as the budget sees it (G74/MEMNR2).
@@ -597,12 +635,11 @@ pub(crate) struct ExportPhoto {
 /// label's measured peak as it is. Labels of their own per kind: a Super
 /// Resolution export's peak must not raise a plain one's estimate.
 pub(crate) fn export_request(photo: ExportPhoto) -> Request {
-    let first_denoise = match photo.ai_denoise {
-        ExportDenoise::None => false,
-        ExportDenoise::Full => !AI_DENOISE_RAN[0].load(Ordering::SeqCst),
-        ExportDenoise::Fast => !AI_DENOISE_RAN[1].load(Ordering::SeqCst),
+    let (denoise, fast, first_denoise) = match photo.ai_denoise {
+        ExportDenoise::None => (false, false, false),
+        ExportDenoise::Full { warm } => (true, false, !warm),
+        ExportDenoise::Fast { warm } => (true, true, !warm),
     };
-    let denoise = photo.ai_denoise != ExportDenoise::None;
     let label = match (denoise, first_denoise, photo.super_resolution) {
         (false, _, false) => "export of a photo",
         (false, _, true) => "export of a photo with Super Resolution",
@@ -623,10 +660,7 @@ pub(crate) fn export_request(photo: ExportPhoto) -> Request {
         need = need.saturating_add(source.saturating_mul(SUPER_RESOLUTION_BYTES_PER_PIXEL));
     }
     if denoise {
-        need = need.saturating_add(ai_denoise_bytes(
-            source,
-            photo.ai_denoise == ExportDenoise::Fast,
-        ));
+        need = need.saturating_add(ai_denoise_bytes(source, fast, !first_denoise));
     }
     let request = Request::new(Class::Export, label, need);
     match pixels {
@@ -722,21 +756,25 @@ pub(crate) fn admit_export_photo(
     photo: ExportPhoto,
     cancelled: impl Fn() -> bool,
 ) -> Option<ExportAdmission> {
+    // Where masking computations and exports take turns, a request of the
+    // photographer waits for this export's turn: its photos do not wait for
+    // one (it counts in the room meanwhile).
+    let request = export_request(photo);
+    let request = if rawtonic_gpu::memory_turns::takes_turns() {
+        request.asked_waits_for_it()
+    } else {
+        request
+    };
     let admitted = admit_export_photo_with(
         &BROKER,
         &crate::memory_pressure::reading,
         POLL,
         AloneWaits::APP,
         run,
-        export_request(photo),
+        request,
         cancelled,
     );
     if admitted.is_some() {
-        match photo.ai_denoise {
-            ExportDenoise::None => {}
-            ExportDenoise::Full => note_ai_denoise_ran(false),
-            ExportDenoise::Fast => note_ai_denoise_ran(true),
-        }
         ensure_sampler();
     }
     admitted
@@ -822,7 +860,8 @@ fn admit_export_photo_with(
 }
 
 /// Holds a decode of the open photo's `pixels` that runs AI Denoise of
-/// quality `fast` (`ai_denoise_bytes`, with its first run's working memory,
+/// quality `fast` (`ai_denoise_bytes`, with its first run's working memory
+/// unless its network ran, `warm`,
 /// and the decode's own `AI_DENOISE_DECODE_BYTES_PER_PIXEL`) while it runs,
 /// as visible work: it never waits, and the requests decided meanwhile count it
 /// (G74/MEMNR2: a Subject click waits for the photo's decode at most
@@ -832,15 +871,14 @@ fn admit_export_photo_with(
 pub(crate) fn hold_ai_denoise_decode(
     pixels: u64,
     fast: bool,
+    warm: bool,
 ) -> rawtonic_runtime::memory_budget::Reservation {
-    let hold = held_for(
+    held_for(
         Class::Visible,
         "AI Denoise decode of the open photo",
-        ai_denoise_bytes(pixels, fast)
+        ai_denoise_bytes(pixels, fast, warm)
             .saturating_add(pixels.saturating_mul(AI_DENOISE_DECODE_BYTES_PER_PIXEL)),
-    );
-    note_ai_denoise_ran(fast);
-    hold
+    )
 }
 
 /// A hold (`Broker::hold`) of `estimate` for work that never waits, logged
@@ -1989,8 +2027,7 @@ mod tests {
         assert_eq!(unknown.need, EXPORT_UNKNOWN_BYTES);
         assert_eq!(unknown.pixels, 0);
         // AI Denoise's first run is a fixed amount, corrected as it is; once
-        // it ran, the per-pixel part (and the estimate scales again). One
-        // test owns the qualities' flags.
+        // its network ran, the per-pixel part (and the estimate scales again).
         let denoise = |ai_denoise| {
             export_request(ExportPhoto {
                 pixels: Some(px),
@@ -1999,7 +2036,7 @@ mod tests {
                 super_resolution: false,
             })
         };
-        let first = denoise(ExportDenoise::Full);
+        let first = denoise(ExportDenoise::Full { warm: false });
         assert_eq!(
             first.need,
             EXPORT_PHOTO_BYTES
@@ -2008,28 +2045,73 @@ mod tests {
         );
         assert_eq!(first.pixels, 0);
         assert_eq!(
-            denoise(ExportDenoise::Fast).need,
+            denoise(ExportDenoise::Fast { warm: false }).need,
             EXPORT_PHOTO_BYTES
                 + px * (EXPORT_BYTES_PER_PIXEL + AI_DENOISE_BYTES_PER_PIXEL)
                 + AI_DENOISE_FIRST_RUN_FAST_BYTES
         );
-        note_ai_denoise_ran(false);
-        let warm = denoise(ExportDenoise::Full);
+        let warm = denoise(ExportDenoise::Full { warm: true });
         assert_eq!(
             warm.need,
             EXPORT_PHOTO_BYTES + px * (EXPORT_BYTES_PER_PIXEL + AI_DENOISE_BYTES_PER_PIXEL)
         );
         assert_eq!(warm.pixels, px);
         assert_ne!(warm.label, first.label);
-        assert!(
-            denoise(ExportDenoise::Fast).need > warm.need,
-            "Fast did not run yet"
-        );
-        let hold = hold_ai_denoise_decode(px, false);
+        let hold = hold_ai_denoise_decode(px, false, true);
         assert_eq!(
             hold.estimate(),
             px * (AI_DENOISE_BYTES_PER_PIXEL + AI_DENOISE_DECODE_BYTES_PER_PIXEL)
         );
         assert_eq!(hold.class(), Class::Visible);
+        drop(hold);
+        let cold = hold_ai_denoise_decode(px, true, false);
+        assert_eq!(
+            cold.estimate(),
+            AI_DENOISE_FIRST_RUN_FAST_BYTES
+                + px * (AI_DENOISE_BYTES_PER_PIXEL + AI_DENOISE_DECODE_BYTES_PER_PIXEL)
+        );
+    }
+
+    /// A denoiser counts as run only once its network reported progress: a
+    /// result from the disk cache (no progress) or a decode cancelled before
+    /// leaves it counted with its first run (G74/MEMNR2 review); earlier
+    /// progress reports still arrive.
+    #[test]
+    fn ai_denoise_counts_as_run_when_its_network_runs() {
+        use rawtonic_rawdecode::mosaic_denoise::{MosaicDenoise, MosaicDenoiser};
+        struct Network;
+        impl MosaicDenoiser for Network {
+            fn denoise(
+                &self,
+                mosaic: &[f32],
+                _: usize,
+                _: usize,
+                _: [u8; 4],
+            ) -> anyhow::Result<Vec<f32>> {
+                Ok(mosaic.to_vec())
+            }
+        }
+        let network: Arc<dyn MosaicDenoiser> = Arc::new(Network);
+        let told = Arc::new(AtomicU64::new(0));
+        let told_now = told.clone();
+        let denoise =
+            MosaicDenoise::new(network.clone(), 1.0).with_progress(Arc::new(move |done, _| {
+                told_now.store(done as u64, Ordering::SeqCst);
+            }));
+        assert!(!ai_denoise_warm(&denoise));
+        // A cached result: the counting denoise is made, its network not run.
+        let cached = counting_ai_denoise(denoise.clone());
+        drop(cached);
+        assert!(!ai_denoise_warm(&denoise));
+        let counting = counting_ai_denoise(denoise.clone());
+        (counting.progress.as_ref().unwrap())(3, 10);
+        assert_eq!(told.load(Ordering::SeqCst), 3);
+        assert!(ai_denoise_warm(&denoise));
+        // The same loaded network in another decode is warm too; another is not.
+        assert!(ai_denoise_warm(&MosaicDenoise::new(network, 0.5)));
+        assert!(!ai_denoise_warm(&MosaicDenoise::new(
+            Arc::new(Network),
+            1.0
+        )));
     }
 }

@@ -225,10 +225,13 @@ fn load_export_base_image_with_mapping(
             .ok_or_else(|| {
                 format!("{source_path} uses AI Denoise, but its model is not available")
             })?;
-        Some(match denoise_progress {
-            Some(progress) => denoise.with_progress(progress),
-            None => denoise,
-        })
+        // The memory budget learns when its network runs.
+        Some(crate::memory_broker::counting_ai_denoise(
+            match denoise_progress {
+                Some(progress) => denoise.with_progress(progress),
+                None => denoise,
+            },
+        ))
     } else {
         None
     };
@@ -1498,22 +1501,9 @@ pub(crate) async fn export_images_impl(
                 continue;
             }
             let permit = semaphore.clone().acquire_owned().await.unwrap();
-            // Its memory is admitted on its worker (`memory_broker::
-            // admit_export_photo`): it starts with room for its estimate,
-            // or as the only photo in flight.
             if cancellation_token.load(Ordering::SeqCst) {
                 drop(permit);
                 break;
-            }
-            // Admitted only into jobs still going on (one paused or
-            // cancelled while this photo waited starts it not), reserved
-            // atomically so such a job cannot settle before it is done.
-            let wanted = admitted(wanted, |i| {
-                targets[i].tracking.as_ref().is_none_or(|t| t.admit())
-            });
-            if wanted.is_empty() {
-                drop(permit);
-                continue;
             }
 
             let app_handle_clone = app_handle.clone();
@@ -1533,10 +1523,12 @@ pub(crate) async fn export_images_impl(
                     // its export still reads or stores (the EXIF its decode
                     // caches) goes there, never to the library open now.
                     let pinned = (photos.read)(global_index);
-                    // Not started before the budget has room for it (or it
-                    // is the only photo in flight); counted until its files
-                    // are written.
+                    // Not started before the memory budget has room for it
+                    // (or it is the only photo in flight), counted until its
+                    // files are written; it stops waiting when no job of it
+                    // goes on (paused or cancelled meanwhile).
                     let memory = export_photo_memory(
+                        &app_handle_clone,
                         &image_path_str,
                         pinned.as_ref().ok(),
                         &targets,
@@ -1545,13 +1537,25 @@ pub(crate) async fn export_images_impl(
                     let Some(_memory) = crate::memory_broker::admit_export_photo(
                         &memory_run,
                         memory,
-                        || cancellation_token_clone.load(Ordering::SeqCst),
+                        || {
+                            cancellation_token_clone.load(Ordering::SeqCst)
+                                || !wanted.iter().any(|&i| {
+                                    targets[i].tracking.as_ref().is_none_or(|t| t.goes_on())
+                                })
+                        },
                     ) else {
-                        return wanted
-                            .iter()
-                            .map(|&target| (target, Err("Export cancelled".to_string())))
-                            .collect();
+                        return Vec::new();
                     };
+                    // Admitted only into jobs still going on (one paused or
+                    // cancelled while this photo waited starts it not),
+                    // reserved atomically so such a job cannot settle before
+                    // it is done.
+                    let wanted = admitted(wanted, |i| {
+                        targets[i].tracking.as_ref().is_none_or(|t| t.admit())
+                    });
+                    if wanted.is_empty() {
+                        return Vec::new();
+                    }
                     let owner = pinned.as_ref().ok().and_then(|p| p.owner.clone());
                     crate::session_bridge::with_culling_owner(owner.as_deref(), || {
                         // A retry exports the same snapshot of the photo
@@ -1777,23 +1781,40 @@ pub(crate) async fn export_images_impl(
 /// could not be read, then the export fails anyway) and whether a recipe
 /// enlarges it.
 fn export_photo_memory(
+    app_handle: &tauri::AppHandle,
     image_path: &str,
     pinned: Option<&PinnedPhoto>,
     targets: &[ExportTarget],
     wanted: &[usize],
 ) -> crate::memory_broker::ExportPhoto {
+    use crate::memory_broker::ExportDenoise;
     let (source, _) = parse_virtual_path(image_path);
+    let ai_denoise = match pinned
+        .filter(|_| is_raw_file(&source))
+        .and_then(|p| rawtonic_engine::image_loader::ai_denoise_settings(&p.adjustments))
+    {
+        None => ExportDenoise::None,
+        Some(ai) => {
+            // The denoiser its decode takes (`load_export_base_image`):
+            // whether its network ran already.
+            let ai_state = app_handle.state::<AiState>();
+            let models = lock_recover(&ai_state.denoisers);
+            let warm = ai
+                .mosaic_denoise_for(ai.sensor_for_source(&source), |model| {
+                    models[crate::ai_denoise::slot(model)].clone()
+                })
+                .is_some_and(|denoise| crate::memory_broker::ai_denoise_warm(&denoise));
+            if ai.fast {
+                ExportDenoise::Fast { warm }
+            } else {
+                ExportDenoise::Full { warm }
+            }
+        }
+    };
     crate::memory_broker::ExportPhoto {
         pixels: crate::memory_broker::photo_pixels(&source),
         recipes: wanted.len().max(1),
-        ai_denoise: match pinned
-            .filter(|_| is_raw_file(&source))
-            .and_then(|p| rawtonic_engine::image_loader::ai_denoise_settings(&p.adjustments))
-        {
-            None => crate::memory_broker::ExportDenoise::None,
-            Some(ai) if ai.fast => crate::memory_broker::ExportDenoise::Fast,
-            Some(_) => crate::memory_broker::ExportDenoise::Full,
-        },
+        ai_denoise,
         super_resolution: wanted
             .iter()
             .any(|&target| targets[target].export_settings.super_resolution),
