@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- macOS and Windows: with Edit all selected in a multi-view zoomed to 100 % or closer, the other photos follow a settled edit (a typed value, a released slider) between the open photo's visible part and its whole frame beneath it (the part seen when you pan). A photo whose edit needed a small graphics pass prepared for the first time (for example its first Glow, Halation or Grain frame of a kind, or Clarity's level fields) could hold the open photo's whole frame and histogram there until that pass was prepared; it now steps aside and follows after the whole frame. While a slider is dragged the other photos follow after the open photo's frame as before, and if you edit again or switch photos at that moment, a photo's later turn can still wait for the pass. Tested with a held-back pass in one render on Metal; when the open photo's frame and histogram arrive in the app was not timed. Exports are unchanged.
+
 ## 0.1.0-alpha.23 — 2026-11-30
 
 The twenty-third alpha. New: a metadata browser in the Library filter bar (capture date, camera, lens and a column of your choice), range selection in the Develop filmstrip, a keyword shortcut (⌘K) and keywords on import, more faithful colour for new RAW edits, far fainter bands and halos from Clarity and Dehaze beside bright edges in new edits, cleaner Blacks and Whites beside clipped highlights, quicker Library filters on large catalogs, and file-manager names of their own on Windows and Linux.

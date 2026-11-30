@@ -99,14 +99,14 @@ fn module_key(module: &naga::Module) -> u64 {
 
 /// The thread-local state a compile reads, carried to the thread that
 /// compiles the parts beside their main pass.
-struct CompileContext {
+pub(super) struct CompileContext {
     helper_cache: Option<wgpu::PipelineCache>,
     background: bool,
     small: bool,
 }
 
 impl CompileContext {
-    fn here() -> Self {
+    pub(super) fn here() -> Self {
         Self {
             helper_cache: idle_compile_child::HELPER_CACHE.with(|cache| cache.borrow().clone()),
             background: idle_compiles::BACKGROUND_COMPILE.with(std::cell::Cell::get),
@@ -114,7 +114,7 @@ impl CompileContext {
         }
     }
 
-    fn enter(self) {
+    pub(super) fn enter(self) {
         idle_compile_child::HELPER_CACHE.with(|cache| *cache.borrow_mut() = self.helper_cache);
         idle_compiles::BACKGROUND_COMPILE.with(|background| background.set(self.background));
         SMALL_VARIANT.with(|small| small.set(self.small));

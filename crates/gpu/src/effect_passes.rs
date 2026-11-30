@@ -92,7 +92,7 @@ type Pipelines<K> = Mutex<std::collections::HashMap<K, Arc<PipelineCell>>>;
 /// (`Wanted`).
 #[derive(Default)]
 struct PipelineCell {
-    pipeline: std::sync::OnceLock<Result<wgpu::ComputePipeline, String>>,
+    pipeline: Arc<frame_supersession::LazyPass<Result<wgpu::ComputePipeline, String>>>,
     wanted: Arc<Wanted>,
 }
 
@@ -100,10 +100,12 @@ struct PipelineCell {
 /// it compiling ahead of use (`compile_ahead`) makes that compile one a
 /// frame waits for: it no longer gives the small slot away (`small_slot`;
 /// a drag's grain field pass waited behind other compiles, G76/WCC5 review).
+/// A frame that may give way waits for it on a compile thread
+/// (`LazyPass`, G24/EDA4).
 fn pipeline_of<K: std::hash::Hash + Eq>(
     pipelines: &Pipelines<K>,
     key: K,
-    create: impl FnOnce() -> Result<wgpu::ComputePipeline, String>,
+    create: impl FnOnce() -> Result<wgpu::ComputePipeline, String> + Send + 'static,
 ) -> Result<wgpu::ComputePipeline, String> {
     let cell = Arc::clone(
         pipelines
@@ -118,8 +120,13 @@ fn pipeline_of<K: std::hash::Hash + Eq>(
     if !compiles_ahead_here() {
         cell.wanted.set();
     }
-    let _wanted = WantedHere::new(Arc::clone(&cell.wanted));
-    cell.pipeline.get_or_init(create).clone()
+    let wanted = Arc::clone(&cell.wanted);
+    cell.pipeline
+        .get_or_make(move || {
+            let _wanted = WantedHere::new(wanted);
+            create()
+        })?
+        .clone()
 }
 
 /// The passes' variants and the tiles between them, of one processor.
@@ -579,23 +586,24 @@ impl EffectPasses {
     /// The terms pass for a frame of `features`, compiled on first use: a
     /// small compile (23.1k inlined expressions).
     pub(super) fn terms_pipeline(
-        &self,
-        device: &wgpu::Device,
+        self: &Arc<Self>,
+        device: &Arc<wgpu::Device>,
         features: usize,
         layer_sums: bool,
     ) -> Result<wgpu::ComputePipeline, String> {
         let key = (features & TERMS_FEATURES, layer_sums);
-        pipeline_of(&self.terms_pipelines, key, || {
+        let (passes, device) = (Arc::clone(self), Arc::clone(device));
+        pipeline_of(&self.terms_pipelines, key, move || {
             let label = format!(
                 "Effect terms {}{}",
                 key.0,
                 if layer_sums { " (layer sums)" } else { "" }
             );
             small_pipeline(
-                device,
-                &self.display,
+                &device,
+                &passes.display,
                 &terms_constants(features, layer_sums),
-                &self.terms_layout,
+                &passes.terms_layout,
                 &label,
             )
         })
@@ -631,16 +639,17 @@ impl EffectPasses {
     /// inlined expressions with grain, 6.5k without). `from_field`: a
     /// drag's, which applies the film grain of the grain field pass.
     pub(super) fn finish_pipeline(
-        &self,
-        device: &wgpu::Device,
+        self: &Arc<Self>,
+        device: &Arc<wgpu::Device>,
         grain: bool,
         deferred: bool,
         from_field: bool,
     ) -> Result<wgpu::ComputePipeline, String> {
+        let (passes, device) = (Arc::clone(self), Arc::clone(device));
         pipeline_of(
             &self.finish_pipelines,
             (grain, deferred, from_field),
-            || {
+            move || {
                 let label = format!(
                     "Finish pass{}{}{}",
                     if grain { " with grain" } else { "" },
@@ -656,15 +665,15 @@ impl EffectPasses {
                     constants.push(("GRAIN_FROM_FIELD", 1.0));
                 }
                 let display = if deferred {
-                    &self.float_display
+                    &passes.float_display
                 } else {
-                    &self.display
+                    &passes.display
                 };
                 small_pipeline(
-                    device,
+                    &device,
                     display,
                     &constants,
-                    &self.finish_layouts[usize::from(deferred)],
+                    &passes.finish_layouts[usize::from(deferred)],
                     &label,
                 )
             },
@@ -674,17 +683,18 @@ impl EffectPasses {
     /// A drag's grain field pass (G76/GRN3, GRN6): the film grain of each
     /// 2 x 2 or 4 x 4 block of the stored colour, into the field tile.
     pub(super) fn field_pipeline(
-        &self,
-        device: &wgpu::Device,
+        self: &Arc<Self>,
+        device: &Arc<wgpu::Device>,
     ) -> Result<wgpu::ComputePipeline, String> {
-        pipeline_of(&self.field_pipelines, (), || {
+        let (passes, device) = (Arc::clone(self), Arc::clone(device));
+        pipeline_of(&self.field_pipelines, (), move || {
             let mut constants = finish_constants(true, false);
             constants.push(("GRAIN_FIELD_PASS", 1.0));
             small_pipeline(
-                device,
-                &self.display,
+                &device,
+                &passes.display,
                 &constants,
-                &self.field_layout,
+                &passes.field_layout,
                 "Grain field pass",
             )
         })
@@ -768,8 +778,24 @@ impl EffectPasses {
 }
 
 /// A pass's pipeline from the folded module of `display` with `constants`.
-/// A pass has no stand-in: without its module it fails.
+/// A pass has no stand-in: without its module it fails. In its own GPU
+/// error scopes, out of memory too: on a frame's compile thread
+/// (`LazyPass`) the render's scopes do not reach it, and an invalid
+/// pipeline must not be kept as the pass (`gpu_scoped`).
 fn small_pipeline(
+    device: &wgpu::Device,
+    display: &DisplayShader,
+    constants: &[(&str, f64)],
+    layout: &wgpu::PipelineLayout,
+    label: &str,
+) -> Result<wgpu::ComputePipeline, String> {
+    gpu_scoped(device, || {
+        small_pipeline_unscoped(device, display, constants, layout, label)
+    })
+    .and_then(|pipeline| pipeline)
+}
+
+fn small_pipeline_unscoped(
     device: &wgpu::Device,
     display: &DisplayShader,
     constants: &[(&str, f64)],
@@ -833,7 +859,7 @@ mod tests {
             let pipelines = Arc::clone(&pipelines);
             std::thread::spawn(move || {
                 let _ahead = AheadCompile::new();
-                pipeline_of(&pipelines, (), || {
+                pipeline_of(&pipelines, (), move || {
                     sender.send(()).unwrap();
                     let _slot = small_slot();
                     Err("compiled ahead".to_string())
