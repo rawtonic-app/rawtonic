@@ -801,7 +801,7 @@ mod rawtonic_tests {
     let a10 = cameras.get(&("FUJIFILM".into(), "X-A10".into(), "".into())).expect("X-A10");
     let a20 = cameras.get(&("FUJIFILM".into(), "X-A20".into(), "".into())).expect("X-A20");
     assert_eq!(a20.clean_model, "X-A20");
-    // A copy of the X-A10 (same 16 MP sensor), as in dnglab c731331.
+    // A copy of the X-A10 as in dnglab c731331 (not measured on an X-A20).
     assert_eq!(a20.whitelevel, a10.whitelevel);
     assert_eq!(a20.whitelevel, Some(vec![4096]));
     assert!(a20.find_hint("jpeg32"));

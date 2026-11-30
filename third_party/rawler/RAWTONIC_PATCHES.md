@@ -798,8 +798,9 @@ writes DNG only for merges), and the RAF orientation turn for S2Pro/GX680
   before and after). Decoder fix without a recipe key (PV4 rule).
 
 - `data/cameras/fuji/x-a20.toml` (DECX1; dnglab c731331, LGPL-2.1, "Add
-  Fujifilm X-A20"): Fujifilm X-A20, a copy of the X-A10 entry (same 16 MP
-  sensor: white level 4096, RGGB, `jpeg32`, A and D65 colour matrices).
+  Fujifilm X-A20"): Fujifilm X-A20, a copy of the X-A10 entry as dnglab
+  does (white level 4096, RGGB, `jpeg32`, A and D65 colour matrices; the
+  values are the X-A10's, not measured on an X-A20).
   Upstream also writes `unsupported = "missing-samples"`; our camera loader
   has no such field, so it is left out. **Definition only, unverified**: no
   X-A20 file exists on raw.pixls.us (checked 2026-11-30) or in our
