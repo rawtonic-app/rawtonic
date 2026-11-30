@@ -5,7 +5,8 @@ import {
   quickSettingsCopy,
   fileManagerLabelKey,
   revealKey,
-  MENU_REVEAL
+  MENU_REVEAL,
+  FOLDER_REVEAL
 } from './platformLabels';
 
 describe('platform shortcut labels', () => {
@@ -77,4 +78,7 @@ it('the reveal command is named for the platform file manager', () => {
   expect(revealKey('macos', MENU_REVEAL)).toBe('appMenu.items.show_in_finder');
   expect(revealKey('windows', MENU_REVEAL)).toBe('appMenu.items.show_in_explorer');
   expect(revealKey('linux', MENU_REVEAL)).toBe('appMenu.items.show_in_file_manager');
+  // The folder menu in the Library.
+  expect(revealKey('macos', FOLDER_REVEAL)).toBe('studio.library.folders.menu.showInFinder');
+  expect(revealKey('windows', FOLDER_REVEAL)).toBe('studio.library.folders.menu.showInExplorer');
 });
