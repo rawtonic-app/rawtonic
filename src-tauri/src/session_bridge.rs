@@ -3142,6 +3142,34 @@ mod tests {
     }
 
     #[test]
+    fn sony_hif_is_discovered_in_import_and_indexed_as_a_session_image() {
+        let temp = tempfile::tempdir().unwrap();
+        let lib = Library::create(temp.path(), "Sony HEIF", Mode::Session).unwrap();
+        let capture = lib.directory.join("Capture");
+        let images = [capture.join("A.HIF"), capture.join("B.hif")];
+        for path in &images {
+            rawtonic_fs::atomic_write(path, path.file_name().unwrap().as_encoded_bytes()).unwrap();
+            assert!(!pair_raw(None).unwrap()(path), "{}", path.display());
+        }
+
+        let scan = tauri::async_runtime::block_on(session_ingest_scan(
+            None,
+            vec![capture.to_str().unwrap().to_owned()],
+            None,
+        ))
+        .unwrap();
+        let mut imported: Vec<_> = scan.files.into_iter().map(|file| file.path).collect();
+        imported.sort();
+        assert_eq!(imported, images);
+
+        assert!(index_folder(&lib).unwrap().is_empty());
+        assert_eq!(lib.summary().unwrap().assets, images.len());
+        for path in &images {
+            assert!(lib.asset_at(path).unwrap().is_some(), "{}", path.display());
+        }
+    }
+
+    #[test]
     fn a_former_output_folder_holds_no_session_photographs() {
         use rawtonic_catalog::session_folders::FolderRole;
         let temp = tempfile::tempdir().unwrap();

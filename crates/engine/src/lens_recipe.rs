@@ -431,6 +431,57 @@ mod tests {
     use super::*;
 
     #[test]
+    fn an_offline_raf_cannot_resolve_a_pinned_frame_at_an_uncached_geometry() {
+        use crate::lens_correction::LensDistortionParams;
+        use crate::source_facts::{SourceFacts, forget, register};
+
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("DSCF0001.RAF");
+        let path = source.to_str().unwrap();
+        assert!(!source.exists());
+
+        let frame_zero = LensDistortionParams::ptlens(0.01, -0.02, 0.0, [0.0; 3]);
+        let frame_three = LensDistortionParams::ptlens(0.02, -0.03, 0.0, [0.0; 3]);
+        // The preview was refreshed at geometry 11. Its older geometry
+        // entries describe frame 0, while the recipe develops frame 3.
+        register(
+            path,
+            SourceFacts {
+                version: 23,
+                frames: Some(vec![0, 0, 0, 3]),
+                camera_lens_geometry: [(10, Some(frame_zero.clone()))].into_iter().collect(),
+                camera_lens: Some(frame_zero),
+                camera_lens_frames: [(3, Some(frame_three.clone()))].into_iter().collect(),
+                ..Default::default()
+            },
+        );
+        let mut pinned = serde_json::json!({
+            "lensCorrectionMode": "camera",
+            crate::source_frame::KEY: 3,
+            crate::embedded_lens::GEOMETRY_VERSION_KEY: 10,
+        });
+        let mut newer = pinned.clone();
+        newer[crate::embedded_lens::GEOMETRY_VERSION_KEY] = serde_json::json!(11);
+        for recipe in [&mut pinned, &mut newer] {
+            resolve_lens_params_in_adjustments(recipe, LensLookup::Fresh, &None, None, &source);
+        }
+        let error = resolve_unresolved(&mut pinned, &None, None, &source);
+        forget(path);
+
+        assert!(
+            error
+                .unwrap_err()
+                .contains("lens correction could not be looked up")
+        );
+        assert!(pinned.get("lensDistortionParams").is_none());
+        assert!(!is_unresolved(&newer));
+        assert_eq!(
+            newer["lensDistortionParams"],
+            serde_json::to_value(frame_three).unwrap()
+        );
+    }
+
+    #[test]
     fn a_pasted_camera_lens_choice_resolves_offline_from_older_facts_of_unchanged_formats() {
         use crate::source_facts::{SourceFacts, forget, register};
         let params =

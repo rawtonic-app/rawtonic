@@ -1189,8 +1189,10 @@ mod tests {
             p("/c/100/C.HEIF"),
             p("/c/100/D.ARW"),
             p("/c/101/D.JPG"),
-            p("/c/100/E.NEF"),
+            p("/c/100/E.ARW"),
             p("/c/100/E.HIF"),
+            p("/c/100/H.hif"),
+            p("/c/100/H.ARW"),
             p("/c/100/F.TIF"),
             p("/c/100/F.JPG"),
             p("/c/100/G.GIF"),
@@ -1212,7 +1214,8 @@ mod tests {
                 // each folder on their own).
                 group("/c/100/D.ARW", None),
                 group("/c/101/D.JPG", None),
-                group("/c/100/E.NEF", Some("/c/100/E.HIF")),
+                group("/c/100/E.ARW", Some("/c/100/E.HIF")),
+                group("/c/100/H.ARW", Some("/c/100/H.hif")),
                 group("/c/100/F.TIF", None),
                 group("/c/100/F.JPG", None),
                 // Only the app's RAW formats are RAWs.
