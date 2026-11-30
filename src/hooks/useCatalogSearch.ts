@@ -21,6 +21,12 @@ export const AI_FACTS_CHANGED = 'library-ai-facts-changed';
 export const EYES_CHANGED = 'library-eyes-changed';
 /** Culling suggestions were scored or dismissed (`culling::CULLING_CHANGED`). */
 export const CULLING_CHANGED = 'library-culling-changed';
+/** How long filter clicks and typing pause before the facts a background
+ * pass recorded make searches and value lists ask again: such a re-ask
+ * inside a click doubled its work (XMPQ1). The click's own search and
+ * counts read the catalog as it is; only counts kept from earlier clicks
+ * wait that long for the new facts. */
+export const BACKGROUND_REASK_PAUSE_MS = 2000;
 
 /**
  * Keeps `catalogMatches` to what the library's catalog finds for the search
@@ -50,19 +56,38 @@ export function useCatalogSearch() {
   // photographs added by an edit), edits that changed a recipe's AI facts
   // and eyes read or called are catalog changes too: searches, lists and smart albums follow
   // them.
+  // When the user last asked a search (a click, typing, a new list); the
+  // background pass's facts wait for a pause after it.
+  const lastAsked = useRef(-Infinity);
   useEffect(() => {
     if (!directory) return;
     const stops: (() => void)[] = [];
     let gone = false;
+    let waiting: ReturnType<typeof setTimeout> | undefined;
+    const afterPause = () => {
+      if (waiting !== undefined) return;
+      const check = () => {
+        const left = lastAsked.current + BACKGROUND_REASK_PAUSE_MS - Date.now();
+        if (left > 0) {
+          waiting = setTimeout(check, left);
+          return;
+        }
+        waiting = undefined;
+        catalogChanged();
+      };
+      check();
+    };
     for (const event of [FACTS_RECORDED, AI_FACTS_CHANGED, EYES_CHANGED, CULLING_CHANGED])
       listen(event, () => {
         noteFilterCount(`tauri:${event}`);
-        catalogChanged();
+        if (event === FACTS_RECORDED) afterPause();
+        else catalogChanged();
       })
         .then((unlisten) => (gone ? unlisten() : stops.push(unlisten)))
         .catch(() => {});
     return () => {
       gone = true;
+      clearTimeout(waiting);
       for (const stop of stops) stop();
     };
   }, [directory]);
@@ -98,6 +123,7 @@ export function useCatalogSearch() {
       return;
     }
     if (listPending) return;
+    lastAsked.current = Date.now();
     const { listed } = listing();
     const search = (asked: Rule) => searchLibrary(directory, asked, listed);
     let cancelled = false;

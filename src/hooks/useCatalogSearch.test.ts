@@ -3,7 +3,7 @@ import '../i18n';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { act, cleanup, renderHook } from '@testing-library/react';
 import { invoke } from '@tauri-apps/api/core';
-import { useCatalogSearch, SEARCH_DELAY_MS } from './useCatalogSearch';
+import { BACKGROUND_REASK_PAUSE_MS, useCatalogSearch, SEARCH_DELAY_MS } from './useCatalogSearch';
 import { notify as toast } from '../activity/notify';
 import { useLibraryStore } from '../store/useLibraryStore';
 import { catalogChanged } from '../utils/catalogWrites';
@@ -113,6 +113,11 @@ it('searches again when the background pass recorded capture facts', async () =>
   expect(searches()).toBe(1);
   act(() => listeners.get('library-facts-recorded')?.());
   await settle();
+  // Shortly after the user's own search: asked once that has paused.
+  expect(searches()).toBe(1);
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(BACKGROUND_REASK_PAUSE_MS);
+  });
   expect(searches()).toBe(2);
   unmount();
   expect(listeners.has('library-facts-recorded')).toBe(false);
@@ -324,5 +329,33 @@ it('does not search again after a write that changed only XMP sidecars (XMPQ1)',
   act(() => catalogChanged());
   await settle();
   expect(mockInvoke.mock.calls.length).toBeGreaterThan(asked);
+  useLibraryStore.getState().setFilterCriteria({ metadata: {} });
+});
+
+it('waits with the facts a background pass recorded until filter clicks pause, then asks once (XMPQ1)', async () => {
+  useLibraryStore.getState().setFilterCriteria({ metadata: { camera: ['X-T4'] } });
+  renderHook(() => useCatalogSearch());
+  await settle();
+  expect(searches()).toBe(1);
+  // Clicks every second while the pass announces twice.
+  for (const camera of ['Z 6', 'X-T4', 'Z 6']) {
+    act(() => listeners.get('library-facts-recorded')?.());
+    act(() => useLibraryStore.getState().setFilterCriteria({ metadata: { camera: [camera] } }));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1000);
+    });
+  }
+  // Only the clicks' own searches.
+  expect(searches()).toBe(4);
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(BACKGROUND_REASK_PAUSE_MS);
+  });
+  await settle();
+  // One search for the facts recorded meanwhile.
+  expect(searches()).toBe(5);
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(BACKGROUND_REASK_PAUSE_MS * 2);
+  });
+  expect(searches()).toBe(5);
   useLibraryStore.getState().setFilterCriteria({ metadata: {} });
 });

@@ -104,14 +104,23 @@ impl Library {
             if cancel.load(Ordering::Relaxed) {
                 break;
             }
+            let before = *cursor;
             *cursor = rowid;
             looked += 1;
             let path: PathBuf = self.join_root(root, external, relative);
             let Ok(Some(hash)) = sha256_file(&path, cancel) else {
                 continue;
             };
-            if self.record_checksum(&id, &hash)? {
-                recorded += 1;
+            // A write that failed (the library busy beyond `busy_timeout`)
+            // leaves the cursor before this photograph, so the pass tries it
+            // again when it goes on.
+            match self.record_checksum(&id, &hash) {
+                Ok(true) => recorded += 1,
+                Ok(false) => {}
+                Err(e) => {
+                    *cursor = before;
+                    return Err(e);
+                }
             }
             if !pause.is_zero() {
                 std::thread::sleep(pause);

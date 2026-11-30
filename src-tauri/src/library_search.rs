@@ -307,9 +307,9 @@ const PASS_BATCH: usize = 256;
 const FACTS_ANNOUNCE_EVERY: Duration = Duration::from_secs(10);
 /// How long the pass waits before it tries a batch again that found the
 /// write lock held longer than `busy_timeout`, and for how long in all
-/// before it stops ("Capture facts paused").
-const BUSY_WAIT: Duration = Duration::from_secs(1);
-const BUSY_PATIENCE: Duration = Duration::from_secs(120);
+/// before it stops ("Capture facts paused"). The content-hash pass waits the same way (`folder_sync`).
+pub(crate) const BUSY_WAIT: Duration = Duration::from_secs(1);
+pub(crate) const BUSY_PATIENCE: Duration = Duration::from_secs(120);
 
 /// When a pass announces what it recorded: the first batch at once, later
 /// ones at most once per `every`, and what is left unannounced at the end.
