@@ -17687,6 +17687,74 @@ fn tone_version_22_whites_drag_render_time() {
 }
 
 #[test]
+#[ignore = "requires a native GPU; raised Blacks and lowered Whites of tone version 25 against version 24: wall-clock time of a preview render with its readback per drag step"]
+fn tone_version_25_side_level_drag_render_time() {
+    // As `tone_version_23_anchor_drag_render_time`, versions 24 and 25 under
+    // the Camera Raw look, where the side level runs (`edge_v25_side`): the
+    // ramp of `whites_v10_levels` (light near the clip in its brightest
+    // quarter), then a scene near the clip everywhere (the side level's
+    // gate open in every pixel).
+    let context = context();
+    let (width, height) = (2560u32, 1707u32);
+    let _limit = DeviceCompileLimit::set(&context);
+    let processor = GpuProcessor::for_exports(context.clone(), width, height).unwrap();
+    let ramp = whites_v10_levels(width, height, true);
+    let bright: Vec<f32> = ramp
+        .iter()
+        .map(|v| (2.0f32).powf(-1.2 + 0.12 * (v.log2() + 9.0)))
+        .collect();
+    let blocks = std::env::var("RAWTONIC_DRAG_BLOCKS")
+        .ok()
+        .and_then(|b| b.parse().ok())
+        .unwrap_or(24);
+    for (scene, levels) in [("ramp", &ramp), ("near clip", &bright)] {
+        let view = grey_texture(&context, width, height, levels);
+        for slider in ["blacks", "whites"] {
+            let mut times: [Vec<f64>; 2] = [Vec::new(), Vec::new()];
+            for block in 0..blocks {
+                for version in [24u64, 25] {
+                    for step in 0..10 {
+                        let amount = if slider == "blacks" {
+                            10 + 10 * step
+                        } else {
+                            -10 - 10 * step
+                        };
+                        let recipe = json!({ slider: amount, "toneVersion": version });
+                        let adjustments = raw_look_adjustments(&recipe, (3, 2.0));
+                        let start = std::time::Instant::now();
+                        let _ = readback_pixels(
+                            &processor,
+                            &view,
+                            (width, height),
+                            *adjustments,
+                            &[],
+                            RenderOutputPrecision::EightBit,
+                            ReadbackShader::Preview,
+                        );
+                        if block >= 2 {
+                            times[(version - 24) as usize]
+                                .push(start.elapsed().as_secs_f64() * 1000.0);
+                        }
+                    }
+                }
+            }
+            for t in times.iter_mut() {
+                t.sort_by(|a, b| a.partial_cmp(b).unwrap());
+            }
+            eprintln!(
+                "{scene} {slider}: version 24 p50 {:.2} ms, p90 {:.2}; version 25 p50 {:.2} ms, p90 {:.2}; 25 − 24 p50 {:+.2} ms ({} renders each)",
+                times[0][times[0].len() / 2],
+                times[0][times[0].len() * 9 / 10],
+                times[1][times[1].len() / 2],
+                times[1][times[1].len() * 9 / 10],
+                times[1][times[1].len() / 2] - times[0][times[0].len() / 2],
+                times[0].len()
+            );
+        }
+    }
+}
+
+#[test]
 #[ignore = "requires a native GPU; raised Shadows and lowered Highlights of tone version 23 against version 22: wall-clock time of a preview render with its readback per drag step"]
 fn tone_version_23_anchor_drag_render_time() {
     // As `tone_version_22_whites_drag_render_time`, versions 22 and 23 under

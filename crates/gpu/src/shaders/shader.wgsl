@@ -530,6 +530,10 @@ struct AllAdjustments {
 @group(0) @binding(9) var structure_blur_texture: texture_2d<f32>;
 // Blur of sigma 1 px for the luminance noise reduction's finest band.
 @group(0) @binding(17) var nr_blur_texture: texture_2d<f32>;
+// Tone version 25's side level gate per block of the input (`edge_v25_side`,
+// edge_gate.wgsl): 1 where it stays shut, 0 where it may open (also the
+// placeholder bound when no gate was made).
+@group(0) @binding(42) var edge_gate_texture: texture_2d<f32>;
 @group(0) @binding(18) var relight_depth_texture: texture_2d<f32>;
 @group(0) @binding(19) var relight_camera_texture: texture_2d<f32>;
 @group(0) @binding(20) var relight_scene_texture: texture_2d<f32>;
@@ -2727,6 +2731,8 @@ const EDGE_V25_FLOOR: f32 = -8.0;
 // log2 luminance (input space, 0 = the sensor's clip) over which the
 // brightest sample brings the side level in.
 const EDGE_V25_CLIP: vec2<f32> = vec2<f32>(-1.5, -0.5);
+// Block side of `edge_gate_texture` (input pixels; edge_gate.rs `BLOCK`).
+const EDGE_V25_GATE_BLOCK: u32 = 8u;
 
 // Log2 luminance as the tone stage reads it (negative channels floored), so
 // the side level and the levels it replaces measure a colour beyond sRGB
@@ -2742,6 +2748,14 @@ fn edge_v25_log(c: vec3<f32>) -> f32 {
 // edges), y the side level's log2 luminance (input space). The outer ring stays within 60 px, inside the 128 px the
 // tiles extend beyond their tile (gpu_processing.rs TILE_OVERLAP).
 fn edge_v25_side(coords: vec2<i32>, tile: vec2<i32>, scale: f32) -> vec2<f32> {
+    // Where no input pixel within reach of this block's rings lies near the
+    // clip (`edge_gate_texture`, 0.1 EV below EDGE_V25_CLIP.x), `near_clip`
+    // below is 0 and the level the blurs': the sixteen samples are skipped.
+    let gate_at = vec2<u32>(coords - vec2<i32>(adjustments.source_window.xy)) / EDGE_V25_GATE_BLOCK;
+    let gate_last = textureDimensions(edge_gate_texture) - vec2<u32>(1u);
+    if (textureLoad(edge_gate_texture, min(gate_at, gate_last), 0).r > 0.5) {
+        return vec2<f32>(1.0, 0.0);
+    }
     let dims = vec2<i32>(input_dims()) - vec2<i32>(1);
     let own = edge_v25_log(load_input(clamp(coords, vec2<i32>(0), dims)).rgb);
     // The step is read above a noise floor: in deep high-ISO shadows the
