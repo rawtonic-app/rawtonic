@@ -83,9 +83,10 @@ pub(crate) fn keep(preview: &PreviewState, job: &AnalyticsJob) {
     *lock_recover(&preview.scoped_frame) = Some(ScopedFrame::of(job));
 }
 
-/// Sets the scopes' view options; a change counts the last frame again.
+/// Sets the scopes' view options; a change counts the last frame again (on
+/// the analytics worker; this only hands it the job).
 #[tauri::command]
-pub fn set_scope_view(view: ScopeView, app_handle: tauri::AppHandle) {
+pub async fn set_scope_view(view: ScopeView, app_handle: tauri::AppHandle) {
     let state = app_handle.state::<AppState>();
     let preview = &state.preview;
     let changed = {
