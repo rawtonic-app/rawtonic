@@ -26,6 +26,14 @@ use rayon::prelude::*;
 
 /// A denoiser for a 2 × 2 Bayer mosaic.
 pub trait MosaicDenoiser: Send + Sync {
+    /// What its results depend on besides the input and the noise scale:
+    /// two denoisers with the same identity give the same result for the
+    /// same mosaic. Caches of developed pixels key on it, so it survives an
+    /// unload and a reload of the same model (an address does not: another
+    /// model can be given the freed one) and is never shared by two models
+    /// or backends whose results differ.
+    fn result_identity(&self) -> String;
+
     /// Denoised samples in the layout of `mosaic` (row-major, `width` per
     /// row). `pattern` holds the colours of the 2 × 2 tile at the origin in
     /// row order (0 red, 1 green, 2 blue).
@@ -102,6 +110,14 @@ impl SensorDenoisers {
 }
 
 impl MosaicDenoiser for SensorDenoisers {
+    fn result_identity(&self) -> String {
+        let id = |d: &Option<Arc<dyn MosaicDenoiser>>| {
+            d.as_ref()
+                .map_or_else(|| "-".to_string(), |d| d.result_identity())
+        };
+        format!("bayer {} | x-trans {}", id(&self.bayer), id(&self.xtrans))
+    }
+
     fn denoise(
         &self,
         mosaic: &[f32],
@@ -517,6 +533,10 @@ mod tests {
     struct Flat(std::sync::Mutex<Option<(usize, usize, [u8; 4])>>);
 
     impl MosaicDenoiser for Flat {
+        fn result_identity(&self) -> String {
+            "Flat".into()
+        }
+
         fn denoise(&self, m: &[f32], w: usize, h: usize, p: [u8; 4]) -> Result<Vec<f32>> {
             *self.0.lock().unwrap() = Some((w, h, p));
             Ok(vec![0.5; m.len()])
@@ -555,6 +575,10 @@ mod tests {
     struct Stepped;
 
     impl MosaicDenoiser for Stepped {
+        fn result_identity(&self) -> String {
+            "Stepped".into()
+        }
+
         fn denoise(&self, m: &[f32], _: usize, _: usize, _: [u8; 4]) -> Result<Vec<f32>> {
             Ok(vec![0.5; m.len()])
         }
@@ -604,6 +628,10 @@ mod tests {
     struct Darkening([f32; 4]);
 
     impl MosaicDenoiser for Darkening {
+        fn result_identity(&self) -> String {
+            "Darkening".into()
+        }
+
         fn denoise(&self, m: &[f32], w: usize, _: usize, _: [u8; 4]) -> Result<Vec<f32>> {
             Ok((0..m.len())
                 .map(|i| {
@@ -772,6 +800,10 @@ mod tests {
     struct XTransFlat(std::sync::Mutex<Option<XTransCall>>);
 
     impl MosaicDenoiser for XTransFlat {
+        fn result_identity(&self) -> String {
+            "XTransFlat".into()
+        }
+
         fn denoise(&self, _: &[f32], _: usize, _: usize, _: [u8; 4]) -> Result<Vec<f32>> {
             anyhow::bail!("X-Trans only")
         }
