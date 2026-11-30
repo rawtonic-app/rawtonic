@@ -39,6 +39,10 @@ pub fn watch(on_pressure: Handler) {
 /// available memory below `low_threshold`. For work that may wait (a model
 /// warm-up), not instead of `watch`.
 pub fn under_pressure() -> bool {
+    #[cfg(feature = "qa-control")]
+    if let Some((level, _)) = qa::simulated() {
+        return level.is_some();
+    }
     #[cfg(target_os = "macos")]
     if let Some(level) = dispatch::current_level() {
         return level.is_some();
@@ -65,6 +69,10 @@ pub fn total_memory() -> u64 {
 /// is really scarce: a Mac with several large apps open sits at the warning
 /// level for long stretches.
 pub fn level_now() -> Option<Level> {
+    #[cfg(feature = "qa-control")]
+    if let Some((level, _)) = qa::simulated() {
+        return level;
+    }
     #[cfg(target_os = "macos")]
     if let Some(level) = dispatch::current_level() {
         return level;
@@ -119,6 +127,8 @@ pub fn reading() -> rawtonic_runtime::memory_budget::Reading {
     let system = guard.get_or_insert_with(sysinfo::System::new);
     system.refresh_memory();
     let (total, available) = (system.total_memory(), system.available_memory());
+    #[cfg(feature = "qa-control")]
+    let available = qa::available(available);
     rawtonic_runtime::memory_budget::Reading {
         total,
         available,
@@ -133,6 +143,8 @@ pub fn memory_line() -> String {
     let mut system = sysinfo::System::new();
     system.refresh_memory();
     let (total, available) = (system.total_memory(), system.available_memory());
+    #[cfg(feature = "qa-control")]
+    let available = qa::available(available);
     let own = app_memory(&mut system);
     let mb = |bytes: u64| bytes / 1_000_000;
     let app = own.map_or_else(|| "unknown".to_string(), |own| format!("{} MB", mb(own)));
@@ -145,6 +157,74 @@ pub fn memory_line() -> String {
         mb(total),
         mb(headroom(total, available, own))
     )
+}
+
+/// A memory situation simulated for QA runs (feature `qa-control`, never
+/// in release bundles): `RAWTONIC_QA_MEMORY=<level>[:<MB>]` at launch, the
+/// level `warn`, `critical` or `none`, and at most `<MB>` available for the
+/// memory budget and the log. It exercises the memory rules on a machine
+/// with plenty of memory, where `memory_pressure -S` needs root (MEMOE1).
+/// The pressure notifications themselves are not simulated.
+#[cfg(feature = "qa-control")]
+mod qa {
+    use super::Level;
+
+    const ENV: &str = "RAWTONIC_QA_MEMORY";
+
+    /// The simulated level and available memory, read once.
+    pub(super) fn simulated() -> Option<(Option<Level>, Option<u64>)> {
+        static SIMULATED: std::sync::OnceLock<Option<(Option<Level>, Option<u64>)>> =
+            std::sync::OnceLock::new();
+        *SIMULATED.get_or_init(|| {
+            let value = std::env::var(ENV).ok()?;
+            let parsed = parse(&value);
+            match parsed {
+                Some(_) => log::warn!("[QA] memory simulated: {ENV}={value}"),
+                None => log::error!("[QA] {ENV}={value} is not <warn|critical|none>[:<MB>]"),
+            }
+            parsed
+        })
+    }
+
+    /// `available`, at most the simulated amount.
+    pub(super) fn available(available: u64) -> u64 {
+        match simulated() {
+            Some((_, Some(cap))) => available.min(cap),
+            _ => available,
+        }
+    }
+
+    pub(super) fn parse(value: &str) -> Option<(Option<Level>, Option<u64>)> {
+        let (level, mb) = match value.split_once(':') {
+            Some((level, mb)) => (level, Some(mb.trim().parse::<u64>().ok()?)),
+            None => (value, None),
+        };
+        let level = match level.trim() {
+            "warn" => Some(Level::Warn),
+            "critical" => Some(Level::Critical),
+            "none" => None,
+            _ => return None,
+        };
+        Some((level, mb.map(|mb| mb * 1_000_000)))
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn parses_a_level_and_an_amount() {
+            assert_eq!(parse("warn"), Some((Some(Level::Warn), None)));
+            assert_eq!(
+                parse("warn:3000"),
+                Some((Some(Level::Warn), Some(3_000_000_000)))
+            );
+            assert_eq!(parse("none:500"), Some((None, Some(500_000_000))));
+            assert_eq!(parse("critical"), Some((Some(Level::Critical), None)));
+            assert_eq!(parse("low"), None);
+            assert_eq!(parse("warn:lots"), None);
+        }
+    }
 }
 
 /// `work_headroom` from the physical memory `total`, the memory the system
