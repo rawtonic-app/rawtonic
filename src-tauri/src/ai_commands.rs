@@ -969,6 +969,22 @@ pub async fn precompute_ai_subject_mask(
         .as_ref()
         .map(|id| AiTaskGuard::new(&ai_state.tasks, id.clone()));
     let cancelled = || _guard.as_ref().is_some_and(|g| g.token.is_cancelled());
+    // The photo's full decode first: the estimate counts its warped image
+    // (`object_encoding_need`), unknown before it (review r2: an Object
+    // layer chosen on a photo still decoding was granted without it).
+    let current = crate::image_loader::original_image(&state.source)
+        .await
+        .ok()
+        .map(|l| l.path);
+    if let Some(reason) = ahead_photo_skip(current.as_deref(), &path) {
+        log::info!("AI object mask: not encoded ahead, {reason}");
+        // Still decoding: asked for again when the tools open.
+        return Ok(if current.is_none() {
+            AheadMask::Dropped
+        } else {
+            AheadMask::Unavailable
+        });
+    }
     // Encoded already with the models loaded: nothing to do. `sam_embeddings`
     // would build the photo's warped image again when the caches let it go,
     // outside any reservation (review r1).
@@ -1058,7 +1074,10 @@ pub async fn precompute_ai_subject_mask(
             match admit_tools_encoding(&app_handle, &state, &ai_state, &js_adjustments, &cancelled)
                 .await
             {
-                ToolsEncoding::Cached => {}
+                // Encoded meanwhile (another request): nothing to build, not
+                // even the warped image `sam_embeddings` would look up (review
+                // r2).
+                ToolsEncoding::Cached => return Ok(encoded_for(&state, &path)),
                 ToolsEncoding::Granted(reservation) => _asked = Some(reservation),
                 ToolsEncoding::NoRoom => {
                     log::info!(
@@ -1096,7 +1115,10 @@ pub async fn precompute_ai_subject_mask(
         match admit_tools_encoding(&app_handle, &state, &ai_state, &js_adjustments, &cancelled)
             .await
         {
-            ToolsEncoding::Cached => {}
+            // Encoded meanwhile (another request): nothing to build, not
+            // even the warped image `sam_embeddings` would look up (review
+            // r2).
+            ToolsEncoding::Cached => return Ok(encoded_for(&state, &path)),
             ToolsEncoding::Granted(reservation) => _asked = Some(reservation),
             ToolsEncoding::NoRoom => {
                 log::info!(
@@ -2522,6 +2544,15 @@ fn current_photo(source: &crate::state::source::SourceState) -> Option<String> {
     lock_recover(&source.original_image)
         .as_ref()
         .map(|loaded| loaded.path.clone())
+}
+
+/// What an encoding found cached comes to: `Ready` for the requested photo
+/// (`path`), `Unavailable` when another photo is loaded by now.
+fn encoded_for(state: &AppState, path: &str) -> AheadMask {
+    match ahead_photo_skip(current_photo(&state.source).as_deref(), path) {
+        None => AheadMask::Ready,
+        Some(_) => AheadMask::Unavailable,
+    }
 }
 
 /// Whether the loaded photo's `kind` mask with `js_adjustments`' geometry is
