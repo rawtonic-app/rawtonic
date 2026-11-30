@@ -1,4 +1,5 @@
 // @vitest-environment node
+// @ts-expect-error node:url is untyped in the frontend tsconfig
 import { fileURLToPath } from 'node:url';
 import { afterEach, expect, it, vi } from 'vitest';
 import { open } from '@tauri-apps/plugin-dialog';
