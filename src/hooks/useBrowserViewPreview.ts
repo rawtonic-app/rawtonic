@@ -16,6 +16,10 @@ export interface BrowserViewFrame {
   region: ViewRegion | null;
   /** The backend's name for exactly this frame (`browser_view_token`). */
   token: string;
+  /** The framing it was developed with (crop, orientation, flips,
+   * straightening, warp; `browser_geometry_key`): a region is drawn over
+   * a whole frame only of the same. */
+  geometry: string;
   /** The `generation` it was developed in. */
   generation: string;
 }
@@ -62,19 +66,26 @@ function reportAsked(path: string, layer: 'whole' | 'region') {
 /** The header of a browser view: the shown photograph's width and height
  * (u32), for a cell's region followed by the region's x, y, width and
  * height in the shown photograph's px (f32), as a normalised region, then
- * the frame's token (u64). An empty answer: the frame asked for is the one
+ * the frame's geometry key and token (u64). An empty answer: the frame asked for is the one
  * already held (`have`). */
 export function parseBrowserView(buffer: ArrayBuffer, cell: boolean) {
-  const headerBytes = cell ? 32 : 16;
+  const headerBytes = cell ? 40 : 24;
   if (buffer.byteLength <= headerBytes) throw new Error('Empty browser view');
   const header = new DataView(buffer);
   const width = header.getUint32(0, true);
   const height = header.getUint32(4, true);
+  const geometry = header.getBigUint64(headerBytes - 16, true).toString();
   const token = header.getBigUint64(headerBytes - 8, true).toString();
-  if (!cell || width <= 0 || height <= 0) return { headerBytes, width, height, region: null, token };
+  if (!cell || width <= 0 || height <= 0) return { headerBytes, width, height, region: null, geometry, token };
   const [x, y, w, h] = [8, 12, 16, 20].map((at) => header.getFloat32(at, true));
   const region: ViewRegion = [x / width, y / height, w / width, h / height];
-  return { headerBytes, width, height, region, token };
+  return { headerBytes, width, height, region, geometry, token };
+}
+
+/** Whether a whole frame may be drawn beneath a region frame (a pan uncovers it): the same
+ * framing (geometry key) and shown size. */
+export function sameFraming(whole: BrowserViewFrame, region: BrowserViewFrame): boolean {
+  return whole.geometry === region.geometry && whole.width === region.width && whole.height === region.height;
 }
 
 /** How long a new request waits before it is sent: a pan, zoom or new
@@ -187,6 +198,7 @@ export function useBrowserViewPreview(
           pixelWidth: frameWidth(new Uint8Array(bytes)) / (part ? part[2] : 1),
           region: part,
           token: parsed.token,
+          geometry: parsed.geometry,
           generation: wanted.generation
         };
         frameRef.current = next;

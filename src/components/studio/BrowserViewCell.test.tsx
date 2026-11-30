@@ -4,14 +4,15 @@ import { invoke } from '@tauri-apps/api/core';
 import BrowserViewCell, { cellFrameSource, cellRegionAsk, visibleRegion } from './BrowserViewCell';
 import { Invokes } from '../ui/AppProperties';
 
-const preview = vi.hoisted(() => ({ frame: { url: 'blob:cell', width: 600, height: 400 } }));
+const preview = vi.hoisted(() => ({ frame: { url: 'blob:cell', width: 600, height: 400, geometry: '1' } }));
 const hook = vi.hoisted(() => ({
   regionError: null as string | null,
   regionFrame: null as Record<string, unknown> | null,
   resolutions: [] as number[],
   revisions: { region: [] as string[], whole: [] as string[] }
 }));
-vi.mock('../../hooks/useBrowserViewPreview', () => ({
+vi.mock('../../hooks/useBrowserViewPreview', async (actual) => ({
+  ...(await actual<typeof import('../../hooks/useBrowserViewPreview')>()),
   useBrowserViewPreview: (...args: unknown[]) => {
     // The cell's region request carries its cell (7th argument).
     if (args[6]) {
@@ -139,6 +140,23 @@ it('releases what it kept on the GPU when it closes, also at Fit', () => {
   expect(released()).toHaveLength(0);
   fit.unmount();
   expect(released()).toEqual([[Invokes.ReleaseBrowserCellRegion, { path: '/a.dng' }]]);
+});
+
+it('never draws the old framing beneath a region after a live flip (same size, another geometry key)', () => {
+  hook.regionFrame = { url: 'blob:region', width: 600, height: 400, geometry: '2', region: [0.25, 0.25, 0.5, 0.5] };
+  const { container, rerender } = render(
+    <BrowserViewCell path="/a.dng" width={300} height={200} revision="1" zoom={{ scale: 1, center: [0.5, 0.5] }} />
+  );
+  expect([...container.querySelectorAll('img')].map((image) => image.getAttribute('src'))).toEqual(['blob:region']);
+  // Once the whole frame of the new framing is in, it is drawn beneath again.
+  hook.regionFrame = { ...hook.regionFrame, geometry: '1' };
+  rerender(
+    <BrowserViewCell path="/a.dng" width={300} height={200} revision="2" zoom={{ scale: 1, center: [0.5, 0.5] }} />
+  );
+  expect([...container.querySelectorAll('img')].map((image) => image.getAttribute('src'))).toEqual([
+    'blob:cell',
+    'blob:region'
+  ]);
 });
 
 it('places a region by its own size while the whole frame beneath still has another (a live rotation)', () => {

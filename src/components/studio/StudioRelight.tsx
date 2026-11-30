@@ -1,8 +1,9 @@
+import { EyeToggle } from './EyeToggle';
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useShallow } from 'zustand/react/shallow';
 import { invoke } from '@tauri-apps/api/core';
-import { Plus, Trash2, Eye, EyeOff, RotateCcw, ChevronDown, Headphones, ImagePlus } from 'lucide-react';
+import { Plus, Trash2, EyeOff, RotateCcw, ChevronDown, Headphones, ImagePlus } from 'lucide-react';
 import { useEditorStore } from '../../store/useEditorStore';
 import { useEditorActions } from '../../hooks/useEditorActions';
 import {
@@ -328,15 +329,14 @@ export default function StudioRelight({
           <div className="studio-relight-light-header">
             <div className="studio-subheading">{lightName}</div>
             <div className="studio-relight-actions">
-              <button
-                type="button"
+              <EyeToggle
+                on={light.enabled}
+                size={14}
                 disabled={disabled}
                 aria-label={t('studio.relight.enabled')}
                 aria-pressed={light.enabled}
                 onClick={() => update({ enabled: !light.enabled })}
-              >
-                {light.enabled ? <Eye size={14} /> : <EyeOff size={14} />}
-              </button>
+              />
               <button
                 type="button"
                 disabled={disabled || lights.length < 2}

@@ -131,6 +131,12 @@ for (const shade of SHADES) {
       const [a, b] = [rgb(mix[1]), rgb(mix[3])];
       const tint = `rgb(${a.map((c, i) => Math.round(c * share + b[i] * (1 - share))).join(', ')})`;
       expect(contrast(role('text'), tint), 'text / accent tint').toBeGreaterThanOrEqual(4.5);
+      // Eye switches (UIACC1): the quiet on-state and the warning off-state stay
+      // readable icons (3:1) on a selected layer row and a hovered surface.
+      for (const fg of ['muted', 'warning']) {
+        expect(contrast(role(fg), tint), `${fg} eye / accent tint`).toBeGreaterThanOrEqual(3);
+        expect(contrast(role(fg), role('hover')), `${fg} eye / hover`).toBeGreaterThanOrEqual(3);
+      }
       for (const fg of ['warning', 'error', 'success'])
         for (const bg of ['inset', 'bg', 'raised'])
           expect(contrast(role(fg), role(bg)), `${fg} / ${bg}`).toBeGreaterThanOrEqual(4.5);

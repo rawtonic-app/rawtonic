@@ -1,3 +1,4 @@
+import { EyeToggle } from './EyeToggle';
 import { swallowDragClick } from '../../utils/swallowClick';
 import { Fragment, useEffect, useRef, useState, type MouseEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -610,7 +611,8 @@ export default function StudioLayers({
                     }}
                   />
                 )}
-                <button
+                <EyeToggle
+                  on={mask.visible}
                   className="studio-row-icon studio-layer-eye"
                   aria-label={t('studio.develop.layers.toggle', { name: mask.name })}
                   title={t('studio.develop.layers.eyeTitle', { alt: altKey })}
@@ -628,9 +630,7 @@ export default function StudioLayers({
                       })
                     );
                   }}
-                >
-                  {mask.visible ? <Eye size={12} /> : <EyeOff size={12} />}
-                </button>
+                />
                 <button
                   className="studio-row-icon studio-row-delete"
                   aria-label={t('studio.develop.layers.delete', { name: mask.name })}
