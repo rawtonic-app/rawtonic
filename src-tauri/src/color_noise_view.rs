@@ -965,7 +965,9 @@ fn admit(
         || {
             if !current() {
                 Some("a newer frame came")
-            } else if wanted.source.strong_count() == 0 {
+            } else if !still_open(app, wanted) {
+                // Also a split view's before, which has no frame number
+                // (review r1): a cache may keep the left photo's decode.
                 Some("the photograph was left")
             } else if !enabled() {
                 Some("the builds are off (memory pressure)")
@@ -992,6 +994,18 @@ fn admit(
             None
         }
     }
+}
+
+/// Whether `wanted`'s photograph is the open one: its source is the loaded
+/// full decode.
+fn still_open(app: &tauri::AppHandle, wanted: &Wanted) -> bool {
+    lock_recover(
+        &app.state::<crate::app_state::AppState>()
+            .source
+            .original_image,
+    )
+    .as_ref()
+    .is_some_and(|loaded| std::ptr::eq(Arc::as_ptr(&loaded.image), wanted.source.as_ptr()))
 }
 
 fn build(app: &tauri::AppHandle, wanted: Wanted) {
@@ -1038,6 +1052,21 @@ fn build(app: &tauri::AppHandle, wanted: Wanted) {
         let Some(reservation) = reservation else {
             return;
         };
+        // The kept upload may have gone during the wait (an export's
+        // compile, a memory release; review r1): a build that must upload
+        // now asks for that estimate.
+        let Some(plan_now) = wanted
+            .source
+            .upgrade()
+            .map(|source| BuildPlan::of(app, &source, &wanted))
+        else {
+            return;
+        };
+        if plan_now.estimate > plan.estimate {
+            drop(reservation);
+            continue;
+        }
+        let plan = plan_now;
         let stop = || !current(&wanted.frame) || cancelled.load(Ordering::SeqCst);
         // Again after the wait (a lost device replaced the context, a
         // compile started meanwhile); ready at once otherwise.
