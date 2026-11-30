@@ -122,6 +122,20 @@ describe('keybinds', () => {
     }
   });
 
+  it("keeps a dead key's own character when its US name is typed by another key", () => {
+    setLayoutChars(
+      new Map([
+        ['BracketRight', '¨'],
+        ['BracketLeft', '[']
+      ])
+    );
+    try {
+      expect(formatCombo(['BracketRight'], 'windows')).toBe('¨');
+    } finally {
+      setLayoutChars(new Map());
+    }
+  });
+
   it('names punctuation as the keyboard layout types it, and zooms with ⌘+ and ⌘- on every layout', () => {
     setLayoutChars(
       new Map([
