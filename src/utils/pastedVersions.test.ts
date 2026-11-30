@@ -72,4 +72,11 @@ describe('toneVersionAfterReset', () => {
     expect(toneVersionAfterReset([layer({ shadows: 50 })], 23, 24)).toBe(24);
     expect(toneVersionAfterReset([layer({ highlights: 40 })], 23, 24)).toBe(24);
   });
+  it("keeps the photo's version where a layer raises Blacks or lowers Whites across version 25", () => {
+    // Version 25's side level changes raised Blacks and lowered Whites only.
+    expect(toneVersionAfterReset([layer({ blacks: 30 })], 24, 25)).toBe(24);
+    expect(toneVersionAfterReset([layer({ whites: -40 })], 24, 25)).toBe(24);
+    expect(toneVersionAfterReset([layer({ blacks: -30, whites: 40 })], 24, 25)).toBe(25);
+    expect(toneVersionAfterReset([layer({ shadows: 50 })], 24, 25)).toBe(25);
+  });
 });
