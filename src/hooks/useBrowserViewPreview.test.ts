@@ -2,19 +2,26 @@
 import { act, cleanup, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { invoke } from '@tauri-apps/api/core';
-import { frameWidth, parseBrowserView, useBrowserViewPreview } from './useBrowserViewPreview';
+import {
+  frameWidth,
+  parseBrowserView,
+  sameFraming,
+  useBrowserViewPreview,
+  type BrowserViewFrame
+} from './useBrowserViewPreview';
 import { Invokes } from '../components/ui/AppProperties';
 
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }));
 let complete: ((value: ArrayBuffer) => void)[];
 let tokens = 0;
-/** A whole frame's answer: size, token, then a few frame bytes. */
-const jpeg = (token = ++tokens) => {
-  const buffer = new ArrayBuffer(20);
+/** A whole frame's answer: size, geometry key, token, then a few frame bytes. */
+const jpeg = (token = ++tokens, geometry = 5n) => {
+  const buffer = new ArrayBuffer(28);
   const view = new DataView(buffer);
   view.setUint32(0, 6000, true);
   view.setUint32(4, 4000, true);
-  view.setBigUint64(8, BigInt(token), true);
+  view.setBigUint64(8, geometry, true);
+  view.setBigUint64(16, BigInt(token), true);
   return buffer;
 };
 beforeEach(() => {
@@ -146,12 +153,13 @@ it("asks for a zoomed cell's region and places it where the backend says it lies
   const { result } = renderHook(() => useBrowserViewPreview('/photo.raw', null, 64, '', null, null, cell));
   tick();
   expect(invoke).toHaveBeenLastCalledWith(Invokes.RenderBrowserView, expect.objectContaining({ cell }));
-  const buffer = new ArrayBuffer(36);
+  const buffer = new ArrayBuffer(44);
   const view = new DataView(buffer);
   view.setUint32(0, 6000, true);
   view.setUint32(4, 4000, true);
   [2700, 1800, 600, 400].forEach((v, i) => view.setFloat32(8 + 4 * i, v, true));
-  view.setBigUint64(24, 7n, true);
+  view.setBigUint64(24, 3n, true);
+  view.setBigUint64(32, 7n, true);
   await act(async () => {
     complete[0](buffer);
   });
@@ -159,13 +167,14 @@ it("asks for a zoomed cell's region and places it where the backend says it lies
     width: 6000,
     height: 4000,
     region: [0.45, 0.45, 0.1, 0.1],
+    geometry: '3',
     token: '7'
   });
 });
 
 it('reads a whole frame header without a region', () => {
   const parsed = parseBrowserView(jpeg(9), false);
-  expect(parsed).toEqual({ headerBytes: 16, width: 6000, height: 4000, region: null, token: '9' });
+  expect(parsed).toEqual({ headerBytes: 24, width: 6000, height: 4000, region: null, geometry: '5', token: '9' });
   expect(() => parseBrowserView(jpeg(), true)).toThrow('Empty browser view');
 });
 
@@ -260,4 +269,22 @@ describe('a new revision of the same frame (an edit)', () => {
     await act(async () => vi.advanceTimersByTime(0));
     expect(asked()[1].have).toBeNull();
   });
+});
+
+it('never draws a whole frame of another framing beneath a region (a live flip keeps the size)', () => {
+  const frame = (geometry: string, region: BrowserViewFrame['region'] = null): BrowserViewFrame => ({
+    contentKey: 'k',
+    url: 'blob:x',
+    width: 6000,
+    height: 4000,
+    pixelWidth: 6000,
+    region,
+    token: '1',
+    geometry,
+    generation: ''
+  });
+  const flipped = frame('2', [0.45, 0.45, 0.1, 0.1]);
+  expect(sameFraming(frame('1'), flipped)).toBe(false);
+  expect(sameFraming(frame('2'), flipped)).toBe(true);
+  expect(sameFraming({ ...frame('2'), width: 4000, height: 6000 }, flipped)).toBe(false);
 });

@@ -891,8 +891,9 @@ fn saved_recipe_of(path: &str) -> serde_json::Value {
 /// Without `js_adjustments` a cell shows its stored recipe with the Edit
 /// all selected changes not written yet ([`live_recipe_of`]), as native
 /// cells do. Header: shown width/height as little-endian u32 (a cell's
-/// region follows, see [`render_browser_region`]), then the frame's
-/// [`browser_view_token`] as little-endian u64, followed by a JPEG or PNG
+/// region follows, see [`render_browser_region`]), then its
+/// [`browser_geometry_key`] and the frame's [`browser_view_token`] as
+/// little-endian u64, followed by a JPEG or PNG
 /// (`preview_jpeg::encode_settled_like`). With `region` (normalised x, y,
 /// width, height of the frame, the editor's region frame at 100 %), only
 /// that part of the frame is encoded, as the after beside it is. When the
@@ -1020,6 +1021,15 @@ fn browser_view_token(
     hash.finish() | 1
 }
 
+/// The framing a browser view is developed with (crop, orientation,
+/// flips, straightening, warp; `editor_preview::split_frame_key`), as
+/// little-endian u64 in its header: a cell shows the whole frame beneath
+/// its region only when both have the same, so a live flip (same size)
+/// never shows the old framing beside the new one during a pan.
+fn browser_geometry_key(path: &str, recipe: &serde_json::Value) -> u64 {
+    crate::editor_preview::split_frame_key(path, recipe) | 1
+}
+
 /// The browser cells' region bases (Linux), apart from the native cells'.
 fn browser_region_bases() -> &'static RegionBases {
     static BASES: OnceLock<RegionBases> = OnceLock::new();
@@ -1079,8 +1089,8 @@ fn keep_browser_bases(bases: &mut HashMap<String, RegionBase>, path: &str, zoom:
 /// around it), developed as a native cell's region ([`develop_region`]).
 /// Header: the shown width and height as little-endian u32, then the
 /// region's x, y, width and height (full-resolution px of the shown
-/// photograph) as little-endian f32, then the frame's token
-/// ([`browser_view_token`]) as little-endian u64, followed by the encoded
+/// photograph) as little-endian f32, then the [`browser_geometry_key`]
+/// and the frame's token ([`browser_view_token`]) as little-endian u64, followed by the encoded
 /// region.
 #[allow(clippy::too_many_arguments)]
 fn render_browser_region(
@@ -1101,6 +1111,7 @@ fn render_browser_region(
     let bases = browser_region_bases();
     keep_browser_bases(&mut lock_recover_bases(bases), path, zoom);
     let key = region_key(path, &recipe, zoom, context);
+    let geometry = browser_geometry_key(path, &recipe);
     let area = [0.0, 0.0, cell.width.max(1.0), cell.height.max(1.0)];
     let region = develop_region(
         app_handle,
@@ -1132,6 +1143,7 @@ fn render_browser_region(
     for v in [rx, ry, rw, rh] {
         bytes.extend_from_slice(&v.to_le_bytes());
     }
+    bytes.extend_from_slice(&geometry.to_le_bytes());
     bytes.extend_from_slice(&token.to_le_bytes());
     // A region at 100 % and closer travels lossless, as the editor's.
     bytes.extend(crate::preview_jpeg::encode_settled_like(
@@ -1180,6 +1192,7 @@ fn render_browser_whole(
         context.limits.max_texture_dimension_2d,
     );
     let started = Instant::now();
+    let path_key = path.clone();
     let key = render_key(&path, &recipe, dim, context);
     let prepared = prepare(
         app_handle,
@@ -1223,6 +1236,7 @@ fn render_browser_whole(
     let mut bytes = Vec::new();
     bytes.extend_from_slice(&(width.round() as u32).to_le_bytes());
     bytes.extend_from_slice(&(height.round() as u32).to_le_bytes());
+    bytes.extend_from_slice(&browser_geometry_key(&path_key, &prepared.recipe).to_le_bytes());
     bytes.extend_from_slice(&token.to_le_bytes());
     // A split's before travels as the after it is compared with
     // (`lossless`), a cell as a settled frame of its scale.
@@ -5980,6 +5994,24 @@ mod tests {
         assert!(!Arc::ptr_eq(&b, &browser_cell_source(&path("b"))));
         for name in ["a", "b", "c0", "c1", "c2"] {
             release_browser_cell_source(&path(name));
+        }
+    }
+
+    #[test]
+    fn a_browser_frame_geometry_key_follows_the_framing_only() {
+        let base = serde_json::json!({"exposure": 0.0, "flipHorizontal": false});
+        let key = browser_geometry_key("a.jpg", &base);
+        let toned = serde_json::json!({"exposure": 1.0, "flipHorizontal": false});
+        assert_eq!(key, browser_geometry_key("a.jpg", &toned));
+        for framing in [
+            serde_json::json!({"exposure": 0.0, "flipHorizontal": true}),
+            serde_json::json!({"exposure": 0.0, "flipHorizontal": false, "flipVertical": true}),
+            serde_json::json!({"exposure": 0.0, "flipHorizontal": false, "orientationSteps": 1}),
+            serde_json::json!({"exposure": 0.0, "flipHorizontal": false, "rotation": 2.5}),
+            serde_json::json!({"exposure": 0.0, "flipHorizontal": false, "crop": {"x": 1, "y": 2, "width": 3, "height": 4}}),
+            serde_json::json!({"exposure": 0.0, "flipHorizontal": false, "transformVertical": 10}),
+        ] {
+            assert_ne!(key, browser_geometry_key("a.jpg", &framing), "{framing}");
         }
     }
 
