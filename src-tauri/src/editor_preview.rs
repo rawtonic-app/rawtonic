@@ -3405,12 +3405,20 @@ pub(crate) fn start_preview_worker(app_handle: tauri::AppHandle) {
                     },
                 );
                 // Edit all selected: the other cells' live frames go before
-                // the whole frame beneath the visible region.
+                // the whole frame beneath the visible region. A cell waiting
+                // for a shader gives way to a newer request of the primary
+                // as the primary's own frames do.
                 if region.is_ok() {
-                    crate::preview_slot::LiveCells::before_whole_frame(
-                        || newer(),
-                        crate::multi_view::live_pending,
-                        &live_step,
+                    let check = Arc::clone(&newer);
+                    gpu_processing::supersedable(
+                        move || check(),
+                        || {
+                            crate::preview_slot::LiveCells::before_whole_frame(
+                                || newer(),
+                                crate::multi_view::live_pending,
+                                &live_step,
+                            )
+                        },
                     );
                 }
             }
