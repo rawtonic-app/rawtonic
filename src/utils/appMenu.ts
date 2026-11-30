@@ -16,7 +16,14 @@
  * in View (both), Copy/Paste Settings in Edit (Capture One's Adjustments
  * menu splits them from Undo), File for libraries, import and export.
  */
-import { comboKeyChar, effectiveCombos, formatCombo, KEYBIND_DEFINITIONS, shortcutHint } from './keyboardUtils';
+import {
+  comboKeyChar,
+  ctrlCharCombo,
+  effectiveCombos,
+  formatCombo,
+  KEYBIND_DEFINITIONS,
+  shortcutHint
+} from './keyboardUtils';
 import { revealKey, MENU_REVEAL } from './platformLabels';
 import { appCommand, appCommandEnabled, appMenuCommands } from './appCommands';
 
@@ -336,7 +343,7 @@ export function nativeShortcut(combo: string[]): NativeShortcut | null {
   if (/^Key[A-Z]$/.test(code) || /^Digit[0-9]$/.test(code)) key = code.slice(-1).toLowerCase();
   else if (code === 'Delete' || code === 'Backspace') key = 'Backspace';
   else if (NAMED_KEYS.has(code) || /^F([1-9]|1[0-9]|2[0-4])$/.test(code)) key = code;
-  else key = comboKeyChar(code, modifiers.includes('ctrl'))?.toLowerCase() ?? null;
+  else key = comboKeyChar(code, ctrlCharCombo(combo))?.toLowerCase() ?? null;
   if (!key) return null;
   return {
     key,

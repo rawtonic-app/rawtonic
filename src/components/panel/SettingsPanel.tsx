@@ -31,8 +31,8 @@ import type { ParseKeys } from 'i18next';
 import { interfaceShade } from '../../utils/themes';
 import { AppSettings, Invokes, MyLens } from '../ui/AppProperties';
 import {
+  comboKeyLabels,
   conflictingActions,
-  formatKeyCode,
   KeybindDefinition,
   KEYBIND_DEFINITIONS,
   KEYBIND_SECTIONS,
@@ -290,7 +290,7 @@ const KeybindRow = ({
               className={`px-2 py-1 font-sans bg-bg-primary border rounded-md cursor-pointer hover:border-accent transition-colors ${isConflicting ? 'border-yellow-400' : 'border-border-color'}`}
             >
               {displayCombo ? (
-                displayCombo.map((k) => formatKeyCode(k, osPlatform, false, i18n.resolvedLanguage)).join(' + ')
+                comboKeyLabels(displayCombo, osPlatform, i18n.resolvedLanguage).join(' + ')
               ) : (
                 <span className="text-text-secondary italic">{t('settings.controls.notAssigned')}</span>
               )}
