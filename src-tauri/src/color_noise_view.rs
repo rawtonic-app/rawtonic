@@ -996,8 +996,9 @@ fn admit(
     }
 }
 
-/// Whether `wanted`'s photograph is the open one: its source is the loaded
-/// full decode.
+/// Whether `wanted`'s photograph is the open one: its path and source are
+/// the loaded full decode's (a virtual copy may share the decode, review
+/// r2).
 fn still_open(app: &tauri::AppHandle, wanted: &Wanted) -> bool {
     lock_recover(
         &app.state::<crate::app_state::AppState>()
@@ -1005,7 +1006,10 @@ fn still_open(app: &tauri::AppHandle, wanted: &Wanted) -> bool {
             .original_image,
     )
     .as_ref()
-    .is_some_and(|loaded| std::ptr::eq(Arc::as_ptr(&loaded.image), wanted.source.as_ptr()))
+    .is_some_and(|loaded| {
+        loaded.path == wanted.path
+            && std::ptr::eq(Arc::as_ptr(&loaded.image), wanted.source.as_ptr())
+    })
 }
 
 fn build(app: &tauri::AppHandle, wanted: Wanted) {
@@ -1052,21 +1056,6 @@ fn build(app: &tauri::AppHandle, wanted: Wanted) {
         let Some(reservation) = reservation else {
             return;
         };
-        // The kept upload may have gone during the wait (an export's
-        // compile, a memory release; review r1): a build that must upload
-        // now asks for that estimate.
-        let Some(plan_now) = wanted
-            .source
-            .upgrade()
-            .map(|source| BuildPlan::of(app, &source, &wanted))
-        else {
-            return;
-        };
-        if plan_now.estimate > plan.estimate {
-            drop(reservation);
-            continue;
-        }
-        let plan = plan_now;
         let stop = || !current(&wanted.frame) || cancelled.load(Ordering::SeqCst);
         // Again after the wait (a lost device replaced the context, a
         // compile started meanwhile); ready at once otherwise.
@@ -1076,6 +1065,16 @@ fn build(app: &tauri::AppHandle, wanted: Wanted) {
         let Some(source) = wanted.source.upgrade() else {
             return;
         };
+        // The kept upload may have gone during the waits (an export's
+        // compile, a memory release; review r1/r2): a build that must
+        // upload now asks for that estimate.
+        let plan_now = BuildPlan::of(app, &source, &wanted);
+        if plan_now.estimate > plan.estimate {
+            drop(source);
+            drop(reservation);
+            continue;
+        }
+        let plan = plan_now;
         let built = on_gpu(app, &context, &source, &wanted, &plan, &stop);
         if built.is_none() && cancelled.load(Ordering::SeqCst) && current(&wanted.frame) {
             log::info!("Colour noise view: build stopped for a request that needs its memory");
