@@ -16483,6 +16483,159 @@ fn tone_version_25_blacks_and_whites_keep_no_line_beside_strong_edges() {
     );
 }
 
+/// Bars at levels on both sides of the side level's clip gate (2^−1.5) and
+/// of the edge gate's threshold (2^−1.6), and single pixels at the clip
+/// just either side of the gate's block boundaries, on a dark textured
+/// ground.
+fn edge_gate_scene(width: u32, height: u32) -> Vec<f32> {
+    let levels = [-1.75f32, -1.62, -1.58, -1.52, -1.49, -1.3, -0.5, 0.5];
+    let span = width / levels.len() as u32;
+    let mut scene: Vec<f32> = (0..height)
+        .flat_map(|y| (0..width).map(move |x| (x, y)))
+        .map(|(x, y)| {
+            let texture = 0.05 * ((x as f32 * 0.37).sin() * (y as f32 * 0.23).cos());
+            let bar = (x / span).min(levels.len() as u32 - 1) as usize;
+            let within = x % span;
+            if y >= height / 8 && y < height / 2 && within >= span / 5 && within < span * 4 / 5 {
+                (2.0f32).powf(levels[bar] + texture)
+            } else {
+                (2.0f32).powf(-5.5 + texture)
+            }
+        })
+        .collect();
+    let block = edge_gate::BLOCK;
+    for (i, x) in (block * 4..width - block * 4)
+        .step_by(block as usize * 5)
+        .enumerate()
+    {
+        let x = x + [0, block - 1, 1, block - 2][i % 4];
+        let y = height * 5 / 8 + block * (i as u32 % 5) * 3 + [0, block - 1][i % 2];
+        scene[(y * width + x) as usize] = 1.0;
+    }
+    scene
+}
+
+#[test]
+#[ignore = "requires a native GPU; tone version 25's edge gate keeps every pixel of raised Blacks and lowered Whites"]
+fn tone_version_25_edge_gate_keeps_every_pixel() {
+    // The gate only spares pixels whose side level stays shut: renders with
+    // it and without it (every side level open) must not differ in a bit,
+    // in exports and display frames, at reference size and at sizes where
+    // the rings are smaller and larger than at 1080 rows.
+    let context = context();
+    let _limit = DeviceCompileLimit::set(&context);
+    let with_gate = |on: bool| edge_gate::OFF.with(|off| off.set(!on));
+    for (width, height) in [(1280u32, 1080u32), (640, 427), (2592, 1728)] {
+        let processor = GpuProcessor::for_exports(context.clone(), width, height).unwrap();
+        for (name, levels) in [
+            ("bars", edge_level_v25_bars(width, height)),
+            ("gate scene", edge_gate_scene(width, height)),
+        ] {
+            let view = grey_texture(&context, width, height, &levels);
+            let export = |recipe: &serde_json::Value| {
+                render_raw_look(&processor, &view, (width, height), recipe, (3, 2.0))
+            };
+            let display = |recipe: &serde_json::Value| {
+                let adjustments = raw_look_adjustments(recipe, (3, 2.0));
+                let RenderedPixels::U8(pixels) = readback_pixels(
+                    &processor,
+                    &view,
+                    (width, height),
+                    *adjustments,
+                    &[],
+                    RenderOutputPrecision::EightBit,
+                    ReadbackShader::Preview,
+                ) else {
+                    unreachable!()
+                };
+                pixels
+            };
+            // The first display frame of an input makes its gate, the next
+            // drag step (another amount) reuses it, an export makes its own.
+            let made = || edge_gate::MADE.with(std::cell::Cell::get);
+            let what = format!("{width} x {height} {name}");
+            with_gate(true);
+            let before = made();
+            let _ = display(&json!({ "blacks": 60, "toneVersion": 25 }));
+            assert_eq!(
+                made(),
+                before + 1,
+                "{what}: the first display frame makes the gate"
+            );
+            let _ = display(&json!({ "blacks": 70, "toneVersion": 25 }));
+            assert_eq!(made(), before + 1, "{what}: a drag step reuses the gate");
+            let _ = export(&json!({ "blacks": 70, "toneVersion": 25 }));
+            assert_eq!(made(), before + 2, "{what}: an export makes its own gate");
+            for recipe in [
+                json!({ "blacks": 100, "toneVersion": 25 }),
+                json!({ "whites": -100, "toneVersion": 25 }),
+                json!({ "blacks": 50, "whites": -50, "exposure": 0.5, "toneVersion": 25 }),
+            ] {
+                let what = format!("{width} x {height} {name} {recipe}");
+                with_gate(true);
+                // Compiled and warm before the comparison.
+                let _ = (export(&recipe), display(&recipe));
+                let (gated_export, gated_display) = (export(&recipe), display(&recipe));
+                with_gate(false);
+                let (open_export, open_display) = (export(&recipe), display(&recipe));
+                with_gate(true);
+                let differing = |a: &[[u16; 3]], b: &[[u16; 3]]| {
+                    a.iter().zip(b).filter(|(p, q)| p != q).count()
+                };
+                assert!(
+                    gated_export.len() == open_export.len() && gated_export == open_export,
+                    "{what}: export, {} pixels differ",
+                    differing(&gated_export, &open_export)
+                );
+                assert!(
+                    gated_display == open_display,
+                    "{what}: display, {} bytes differ",
+                    gated_display
+                        .iter()
+                        .zip(&open_display)
+                        .filter(|(a, b)| a != b)
+                        .count()
+                );
+                // The side level ran: version 24 renders the scene otherwise.
+                let mut v24 = recipe.clone();
+                v24["toneVersion"] = json!(24);
+                assert!(
+                    render_raw_look(&processor, &view, (width, height), &v24, (3, 2.0))
+                        != gated_export,
+                    "{what}: renders as version 24"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+#[ignore = "requires a native GPU; tone version 25 renders without an edge gate that failed to compile"]
+fn tone_version_25_renders_without_an_edge_gate_that_failed_to_compile() {
+    // The placeholder leaves every side level open: a processor whose gate
+    // passes failed renders, with the pixels of one that has them.
+    let context = context();
+    let _limit = DeviceCompileLimit::set(&context);
+    let (width, height) = (640u32, 427u32);
+    let view = grey_texture(&context, width, height, &edge_gate_scene(width, height));
+    let recipe = json!({ "blacks": 100, "whites": -60, "toneVersion": 25 });
+    let made = || edge_gate::MADE.with(std::cell::Cell::get);
+    edge_gate::FAIL.with(|fail| fail.set(true));
+    let failed = GpuProcessor::for_exports(context.clone(), width, height).unwrap();
+    let before = made();
+    let without = render_raw_look(&failed, &view, (width, height), &recipe, (3, 2.0));
+    let again = render_raw_look(&failed, &view, (width, height), &recipe, (3, 2.0));
+    edge_gate::FAIL.with(|fail| fail.set(false));
+    assert_eq!(made(), before, "a failed gate made a gate");
+    let working = GpuProcessor::for_exports(context.clone(), width, height).unwrap();
+    let with = render_raw_look(&working, &view, (width, height), &recipe, (3, 2.0));
+    assert_eq!(made(), before + 1, "the working processor made no gate");
+    assert!(
+        without == again && without == with,
+        "renders without the gate differ"
+    );
+}
+
 /// Bands 128 px wide: textured shadows (about −5 EV) between bright flat
 /// plateaus (−1.5 EV), more than 30 L* apart once displayed.
 fn shadows_v19_edges(width: u32, height: u32) -> Vec<f32> {
@@ -17683,6 +17836,74 @@ fn tone_version_22_whites_drag_render_time() {
             t[t.len() * 9 / 10],
             t.len()
         );
+    }
+}
+
+#[test]
+#[ignore = "requires a native GPU; raised Blacks and lowered Whites of tone version 25 against version 24: wall-clock time of a preview render with its readback per drag step"]
+fn tone_version_25_side_level_drag_render_time() {
+    // As `tone_version_23_anchor_drag_render_time`, versions 24 and 25 under
+    // the Camera Raw look, where the side level runs (`edge_v25_side`): the
+    // ramp of `whites_v10_levels` (light near the clip in its brightest
+    // quarter), then a scene near the clip everywhere (the side level's
+    // gate open in every pixel).
+    let context = context();
+    let (width, height) = (2560u32, 1707u32);
+    let _limit = DeviceCompileLimit::set(&context);
+    let processor = GpuProcessor::for_exports(context.clone(), width, height).unwrap();
+    let ramp = whites_v10_levels(width, height, true);
+    let bright: Vec<f32> = ramp
+        .iter()
+        .map(|v| (2.0f32).powf(-1.2 + 0.12 * (v.log2() + 9.0)))
+        .collect();
+    let blocks = std::env::var("RAWTONIC_DRAG_BLOCKS")
+        .ok()
+        .and_then(|b| b.parse().ok())
+        .unwrap_or(24);
+    for (scene, levels) in [("ramp", &ramp), ("near clip", &bright)] {
+        let view = grey_texture(&context, width, height, levels);
+        for slider in ["blacks", "whites"] {
+            let mut times: [Vec<f64>; 2] = [Vec::new(), Vec::new()];
+            for block in 0..blocks {
+                for version in [24u64, 25] {
+                    for step in 0..10 {
+                        let amount = if slider == "blacks" {
+                            10 + 10 * step
+                        } else {
+                            -10 - 10 * step
+                        };
+                        let recipe = json!({ slider: amount, "toneVersion": version });
+                        let adjustments = raw_look_adjustments(&recipe, (3, 2.0));
+                        let start = std::time::Instant::now();
+                        let _ = readback_pixels(
+                            &processor,
+                            &view,
+                            (width, height),
+                            *adjustments,
+                            &[],
+                            RenderOutputPrecision::EightBit,
+                            ReadbackShader::Preview,
+                        );
+                        if block >= 2 {
+                            times[(version - 24) as usize]
+                                .push(start.elapsed().as_secs_f64() * 1000.0);
+                        }
+                    }
+                }
+            }
+            for t in times.iter_mut() {
+                t.sort_by(|a, b| a.partial_cmp(b).unwrap());
+            }
+            eprintln!(
+                "{scene} {slider}: version 24 p50 {:.2} ms, p90 {:.2}; version 25 p50 {:.2} ms, p90 {:.2}; 25 − 24 p50 {:+.2} ms ({} renders each)",
+                times[0][times[0].len() / 2],
+                times[0][times[0].len() * 9 / 10],
+                times[1][times[1].len() / 2],
+                times[1][times[1].len() * 9 / 10],
+                times[1][times[1].len() / 2] - times[0][times[0].len() / 2],
+                times[0].len()
+            );
+        }
     }
 }
 
