@@ -489,7 +489,7 @@ Engine layers extracted from the adapter (ADR 0009), lowest first: `runtime` (st
 reconstruction (colour ratios inside large partly clipped areas from `renderVersion` 9), hot pixels, unbiased shadow
 blacks of `renderVersion` 8 (`black_bias`), maker-note capture data, camera colour and per-unit calibration).
 
-`rawdecode` (raw_processing, source_frame (the frame of the RAW each `sourceFrameVersion` develops, ADR 0020),
+`rawdecode` (raw_processing, source_frame (the frame of the RAW each `sourceFrameVersion` develops, ADR 0020), pixel_aspect (non-square photosites stretched to square pixels from frame version 4),
 camera_crop (the aspect ratio set in the camera where the RAW keeps the whole sensor: Canon AspectInfo, the Exif image
 size), demosaic, gpu_demosaic, DNG opcodes/colour, capture_info, camera colour/exposure tables);
 

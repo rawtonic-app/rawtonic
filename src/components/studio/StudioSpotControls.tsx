@@ -1,8 +1,9 @@
+import { EyeToggle } from './EyeToggle';
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useShallow } from 'zustand/react/shallow';
 import { invoke } from '@tauri-apps/api/core';
-import { ArrowLeftRight, Eye, EyeOff, Loader2, Trash2, Wand2 } from 'lucide-react';
+import { ArrowLeftRight, Loader2, Trash2, Wand2 } from 'lucide-react';
 import AdjustmentControl from './AdjustmentControl';
 import { useEditorStore } from '../../store/useEditorStore';
 import { useLibraryStore } from '../../store/useLibraryStore';
@@ -323,15 +324,13 @@ export function StudioSpotList() {
     <div className="studio-spot-list">
       <div className="studio-spot-list-header">
         <span>{t('spotRemoval.list.count', { number: items.length })}</span>
-        <button
-          type="button"
+        <EyeToggle
+          on={anyShown}
           className="studio-row-icon"
           aria-label={t(anyShown ? 'spotRemoval.list.hideAll' : 'spotRemoval.list.showAll')}
           title={t(anyShown ? 'spotRemoval.list.hideAll' : 'spotRemoval.list.showAll')}
           onClick={() => show(all, !anyShown)}
-        >
-          {anyShown ? <Eye size={12} /> : <EyeOff size={12} />}
-        </button>
+        />
         <button
           type="button"
           className="studio-row-icon"
@@ -404,15 +403,13 @@ export function StudioSpotList() {
                     <ArrowLeftRight size={12} />
                   </button>
                 ))}
-              <button
-                type="button"
+              <EyeToggle
+                on={item.visible}
                 className="studio-row-icon"
                 aria-label={t('spotRemoval.list.toggle', { name })}
                 aria-pressed={item.visible}
                 onClick={() => show(new Set([item.id]), !item.visible)}
-              >
-                {item.visible ? <Eye size={12} /> : <EyeOff size={12} />}
-              </button>
+              />
               <button
                 type="button"
                 className="studio-row-icon studio-row-delete"

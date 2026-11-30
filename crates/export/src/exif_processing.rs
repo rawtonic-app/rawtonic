@@ -2513,11 +2513,12 @@ pub fn resolve_unresolved_lens(recipe: &mut Value, source: &Path) -> Result<(), 
 /// orientation for Lightroom items imported before imports recorded it
 /// (`record_lightroom_orientation`).
 pub fn prepare_recipe_lens(recipe: &mut Value, source: &Path) -> Result<(), String> {
+    let new = rawtonic_engine::image_processing::is_new_recipe(recipe);
     let resolved = resolve_unresolved_lens(recipe, source);
     rawtonic_engine::camera_crop::apply_default(recipe, source);
-    rawtonic_engine::embedded_lens::apply_default(recipe, source);
+    let defaults = rawtonic_engine::embedded_lens::apply_default_checked(recipe, source, new);
     record_lightroom_orientation(recipe, source);
-    resolved
+    resolved.and(defaults)
 }
 
 /// Records the photo's orientation in Lightroom spots and red eye

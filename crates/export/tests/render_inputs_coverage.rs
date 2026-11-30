@@ -83,10 +83,6 @@ const NOT_EXERCISED: &[(&str, &str)] = &[
         "needs faces found by the face models; its result is the snapshot's `source.patched` hash",
     ),
     (
-        "/sourceFrameVersion",
-        "acts only on RAW files whose frame versions differ (`source_frame::effective`); recorded as `decode.frame`",
-    ),
-    (
         "/cameraCaVersion",
         "acts only on a RAW's embedded lens data in camera mode (`embedded_lens`), resolved into `lensDistortionParams` by `prepare_recipe_lens`",
     ),

@@ -267,7 +267,42 @@ fn thumbnail_hash_for_engine(
         true,
         true,
         true,
+        true,
     )
+}
+
+/// The frame version that stretches non-square photosites
+/// (`rawdecode::pixel_aspect`).
+const PIXEL_ASPECT_FRAME: u32 = 4;
+
+/// The key a tile was cached under before frame version 4 stretched
+/// non-square photosites (2026-11-30), exactly as the release before
+/// computed it: without the `frame-v4` tag. While the original is
+/// unavailable, that tile is better than none. `None` where the key did
+/// not change.
+fn thumbnail_hash_before_pixel_aspect(
+    path_str: &str,
+    adjustments_bytes: &[u8],
+    engine: u32,
+) -> Option<String> {
+    let before = thumbnail_hash_with(
+        path_str,
+        adjustments_bytes,
+        engine,
+        true,
+        None,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        false,
+    )?;
+    (Some(&before) != thumbnail_hash_for_engine(path_str, adjustments_bytes, engine).as_ref())
+        .then_some(before)
 }
 
 /// The key a tile was cached under before renderVersion 22 gave the
@@ -292,6 +327,7 @@ fn thumbnail_hash_before_base_colour(
         true,
         true,
         true,
+        false,
         false,
         false,
         false,
@@ -326,6 +362,7 @@ fn thumbnail_hash_before_wide_black(
         true,
         true,
         false,
+        false,
     )?;
     (Some(&before) != thumbnail_hash_for_engine(path_str, adjustments_bytes, engine).as_ref())
         .then_some(before)
@@ -354,6 +391,7 @@ fn thumbnail_hash_before_path_to_white(
         true,
         true,
         true,
+        false,
         false,
         false,
     )?;
@@ -385,6 +423,7 @@ fn thumbnail_hash_before_colour_noise(
         false,
         true,
         true,
+        false,
     )?;
     (Some(&before) != thumbnail_hash_for_engine(path_str, adjustments_bytes, engine).as_ref())
         .then_some(before)
@@ -413,6 +452,7 @@ fn thumbnail_hash_before_source_gamut(
         true,
         true,
         true,
+        false,
     )?;
     (Some(&before) != thumbnail_hash_for_engine(path_str, adjustments_bytes, engine).as_ref())
         .then_some(before)
@@ -440,6 +480,7 @@ fn thumbnail_hash_before_camera_identity(
         true,
         true,
         true,
+        false,
     )
 }
 
@@ -461,6 +502,7 @@ fn thumbnail_hash_with_display_copy_held(
         false,
         false,
         false,
+        true,
         true,
         true,
         true,
@@ -491,6 +533,7 @@ fn thumbnail_hash_with_display_copy_renewed(
         true,
         true,
         true,
+        true,
     )
 }
 
@@ -517,6 +560,7 @@ fn thumbnail_hash_before_refreshes(
         true,
         true,
         true,
+        false,
     )
 }
 
@@ -542,6 +586,7 @@ fn thumbnail_hash_before_orf_preview(
         true,
         true,
         true,
+        false,
     )
 }
 
@@ -573,6 +618,7 @@ fn thumbnail_hash_before_hdr_rolloff(
         true,
         true,
         true,
+        false,
     )
 }
 
@@ -602,6 +648,7 @@ fn thumbnail_hash_with(
     colour_noise_v12: bool,
     path_to_white: bool,
     wide_black: bool,
+    frame_v4: bool,
 ) -> Option<String> {
     let (source_path, _) = parse_virtual_path(path_str);
 
@@ -722,6 +769,24 @@ fn thumbnail_hash_with(
         && (with_defaults || adjustments.as_ref().is_some_and(|a| !a.is_null()))
     {
         hasher.update(b"\0path-to-white-v1");
+    }
+    // A RAW whose format frame version 4 can change (non-square
+    // photosites stretched to square pixels: NEF, DNG, KDC) develops that
+    // frame where its recipe asks for it (a never-edited photo, a new
+    // edit): such tiles are made again once, so a squashed tile of a D1X
+    // never stays. Decided by the name and the recipe alone, so the key
+    // never reads the original.
+    if frame_v4
+        && is_raw_file(&source_path)
+        && rawtonic_engine::source_frame::requested(
+            adjustments.as_ref().unwrap_or(&serde_json::Value::Null),
+        ) >= PIXEL_ASPECT_FRAME
+        && rawtonic_rawdecode::source_frame::changes(
+            PIXEL_ASPECT_FRAME,
+            &rawtonic_engine::source_frame::extension_of(&source_path.to_string_lossy()),
+        )
+    {
+        hasher.update(b"\0frame-v4");
     }
     if is_raw_file(&source_path) {
         // A never-edited Olympus / OM System RAW's tile was developed from
@@ -1383,6 +1448,10 @@ fn develop_thumbnail_with_source(
                         file_slice,
                         img.width(),
                         img.height(),
+                        rawtonic_engine::source_frame::effective(
+                            &source_path_str,
+                            rawtonic_engine::source_frame::requested(&adjustments),
+                        ),
                     );
                 }
                 Cow::Owned(img)
@@ -2229,6 +2298,7 @@ fn previous_engine_tile_keys(path_str: &str, adjustments_bytes: &[u8]) -> Vec<St
 
 fn older_tile_keys_of_engine(path_str: &str, adjustments_bytes: &[u8], engine: u32) -> Vec<String> {
     [
+        thumbnail_hash_before_pixel_aspect(path_str, adjustments_bytes, engine),
         thumbnail_hash_before_wide_black(path_str, adjustments_bytes, engine),
         thumbnail_hash_before_path_to_white(path_str, adjustments_bytes, engine),
         thumbnail_hash_before_colour_noise(path_str, adjustments_bytes, engine),
@@ -2307,6 +2377,34 @@ fn keep_previous_engine_tile(
         return new;
     }
     old
+}
+
+/// A tile keyed for frame version 4 (`frame-v4`: non-square photosites
+/// stretched) is made only from the original. While it is unavailable the
+/// tile keeps the key from before the tag (`before`): a preview proxy or an
+/// earlier tile shows the frame it was made in, and a tile rendered from it
+/// under the new key would keep the squashed frame once the original is
+/// back. The original is asked about (an open) only for a missing tile
+/// whose key the tag changed and that an earlier tile or a proxy could
+/// show; without either there is nothing to show while it is away.
+fn frame_tile_while_offline(
+    directory: &Path,
+    source: &Path,
+    new: String,
+    before: impl FnOnce() -> Option<String>,
+) -> String {
+    if thumbnail_files_exist(directory, &new) {
+        return new;
+    }
+    let Some(before) = before().filter(|before| *before != new) else {
+        return new;
+    };
+    let stands_in = thumbnail_files_exist(directory, &before)
+        || crate::preview_proxy::proxy_path(source).is_some_and(|proxy| proxy.is_file());
+    if !stands_in || crate::preview_proxy::source_available(source) {
+        return new;
+    }
+    before
 }
 
 /// A never-edited ORF whose original is unavailable keeps the tile an
@@ -2493,6 +2591,14 @@ impl ThumbnailCacheEntry {
         };
 
         let cache_hash = compute_thumbnail_cache_hash(path_str, &adjustments_bytes)?;
+        let cache_hash =
+            frame_tile_while_offline(thumb_cache_dir, &source_path, cache_hash, || {
+                thumbnail_hash_before_pixel_aspect(
+                    path_str,
+                    &adjustments_bytes,
+                    crate::preview_proxy::ENGINE_VERSION,
+                )
+            });
         let cache_hash = keep_tile_of_unavailable_original(
             thumb_cache_dir,
             &source_path,
@@ -5123,6 +5229,68 @@ mod face_retouch_thumbnail_tests {
             std::fs::write(cache.join(format!("{new}_{size}.jpg")), b"tile").unwrap();
         }
         assert_eq!(key(&offline), new, "a tile of the current engine wins");
+    }
+
+    /// Frame version 4 (non-square photosites stretched): a never-edited
+    /// or new-edit tile of a format it can change (NEF, DNG, KDC) gets a new
+    /// key once, decided without reading the original, and the earlier key
+    /// stays an offline fallback; edits in an older frame and other formats
+    /// keep their keys.
+    #[test]
+    fn tiles_of_formats_frame_version_4_changes_are_made_again_once() {
+        let temp = tempfile::tempdir().unwrap();
+        let engine = crate::preview_proxy::ENGINE_VERSION;
+        for name in ["DSC_0001.NEF", "IMG_0001.dng", "P0001.kdc"] {
+            let raw = temp.path().join(name);
+            std::fs::write(&raw, b"source unchanged").unwrap();
+            let path = raw.to_str().unwrap();
+            for recipe in [&b"null"[..], b"", br#"{"sourceFrameVersion":4}"#] {
+                let before = thumbnail_hash_before_pixel_aspect(path, recipe, engine).unwrap();
+                assert_ne!(compute_thumbnail_cache_hash(path, recipe).unwrap(), before);
+                assert!(older_tile_keys(path, recipe).contains(&before), "{name}");
+            }
+            for edited in [&br#"{"exposure":0.5}"#[..], br#"{"sourceFrameVersion":3}"#] {
+                assert_eq!(
+                    thumbnail_hash_before_pixel_aspect(path, edited, engine),
+                    None
+                );
+            }
+        }
+        let cr3 = temp.path().join("IMG_0001.CR3");
+        std::fs::write(&cr3, b"source unchanged").unwrap();
+        assert_eq!(
+            thumbnail_hash_before_pixel_aspect(cr3.to_str().unwrap(), b"null", engine),
+            None
+        );
+        // While the original is unavailable a missing frame-v4 tile keeps
+        // the earlier key where an earlier tile (or a proxy) could show the
+        // photo, so nothing of the older frame is rendered under the new
+        // one; online, and once the new tile is there, the new key.
+        let nef = temp.path().join("DSC_0001.NEF");
+        let path = nef.to_str().unwrap();
+        let new = compute_thumbnail_cache_hash(path, b"null").unwrap();
+        let before = thumbnail_hash_before_pixel_aspect(path, b"null", engine).unwrap();
+        let cache = temp.path().join("cache");
+        std::fs::create_dir_all(&cache).unwrap();
+        let gone = temp.path().join("offline/DSC_0001.NEF");
+        let key = |source: &Path| {
+            frame_tile_while_offline(&cache, source, new.clone(), || Some(before.clone()))
+        };
+        // Nothing could stand in: the new key, the original never asked.
+        assert_eq!(key(&gone), new);
+        for size in ["small", "medium"] {
+            std::fs::write(cache.join(format!("{before}_{size}.jpg")), b"tile").unwrap();
+        }
+        assert_eq!(key(&gone), before);
+        assert_eq!(key(&nef), new);
+        for size in ["small", "medium"] {
+            std::fs::write(cache.join(format!("{new}_{size}.jpg")), b"tile").unwrap();
+        }
+        assert_eq!(key(&gone), new);
+        assert_eq!(
+            frame_tile_while_offline(&cache, &gone, before.clone(), || None),
+            before
+        );
     }
 
     #[test]

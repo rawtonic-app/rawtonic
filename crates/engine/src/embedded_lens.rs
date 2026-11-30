@@ -1915,15 +1915,21 @@ pub fn facts_geometry_version(facts_version: u32) -> u64 {
 /// facts from before version 1 answer a version 1 recipe, a Sony ARW's do
 /// not).
 pub fn known_geometry_version(source: &Path, facts_version: u32) -> u64 {
-    let extension = source
-        .extension()
-        .and_then(|e| e.to_str())
-        .unwrap_or_default()
-        .to_ascii_lowercase();
     let held = facts_geometry_version(facts_version);
     (held + 1..=GEOMETRY_VERSION)
-        .find(|&version| GEOMETRY_FORMATS[version as usize - 1].contains(&extension.as_str()))
+        .find(|&version| geometry_changes_at(source, version))
         .map_or(GEOMETRY_VERSION, |changed| changed - 1)
+}
+
+fn geometry_changes_at(source: &Path, version: u64) -> bool {
+    source
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|extension| {
+            GEOMETRY_FORMATS[version as usize - 1]
+                .iter()
+                .any(|format| format.eq_ignore_ascii_case(extension))
+        })
 }
 
 /// Parameters from the camera's data for a recipe: as its camera CA and
@@ -1953,16 +1959,37 @@ const PANASONIC_CA_FACTS: u32 = 3;
 /// recipe's parameters instead of replacing them with other data.
 pub fn recipe_params_known(source: &Path, adjustments: &serde_json::Value) -> bool {
     crate::source_facts::registered(&source.to_string_lossy()).is_none_or(|facts| {
-        (facts.version >= PANASONIC_CA_FACTS
-            || !crate::recipe_versions::CameraCaVersion::of(adjustments).panasonic()
-            || !is_panasonic(source))
-            && geometry_version_of(adjustments) <= known_geometry_version(source, facts.version)
-            && facts.camera_lens_known(
-                geometry_version_of(adjustments),
-                recipe_frame(source, adjustments),
-                reads_by_frame(source),
-            )
+        cached_params_known(
+            &facts,
+            source,
+            ca_version_of(adjustments),
+            geometry_version_of(adjustments),
+            recipe_frame(source, adjustments),
+        )
     })
+}
+
+fn cached_params_known(
+    facts: &crate::source_facts::SourceFacts,
+    source: &Path,
+    ca: u64,
+    geometry: u64,
+    frame: u32,
+) -> bool {
+    let held = facts_geometry_version(facts.version);
+    // For a nonzero frame the cache only records the newest geometry it
+    // knows. A different version is equivalent if no intervening version
+    // changes how this file format is read.
+    let frame_geometry = if (geometry + 1..=held).any(|v| geometry_changes_at(source, v)) {
+        geometry
+    } else {
+        held
+    };
+    (facts.version >= PANASONIC_CA_FACTS
+        || !crate::recipe_versions::CameraCaVersion::from_raw(ca).panasonic()
+        || !is_panasonic(source))
+        && geometry <= known_geometry_version(source, facts.version)
+        && facts.camera_lens_known(frame_geometry, frame, reads_by_frame(source))
 }
 
 /// Whether a frame version reads the camera lens data of `source`
@@ -1991,6 +2018,21 @@ pub fn params_for_version(
     geometry_version: u64,
     frame_version: u32,
 ) -> Option<LensDistortionParams> {
+    let path = source.to_string_lossy();
+    let frame = crate::source_frame::effective(&path, frame_version);
+    // Offline: keep CA version 0's interpretation of Panasonic data.
+    if let Some(facts) = crate::source_facts::registered(&path) {
+        return cached_params(&facts, source, ca_version, geometry_version, frame);
+    }
+    file_params_for_version(source, ca_version, geometry_version, frame)
+}
+
+fn file_params_for_version(
+    source: &Path,
+    ca_version: u64,
+    geometry_version: u64,
+    frame: u32,
+) -> Option<LensDistortionParams> {
     // Read once per file (and modification time): opening a photograph,
     // its thumbnail and its export all ask, and reading the RAW header costs
     // several milliseconds.
@@ -2000,22 +2042,6 @@ pub fn params_for_version(
             Option<LensDistortionParams>,
         >,
     >;
-    // Offline: the data the file had (source_facts), read at the current
-    // versions; CA version 0 had no Panasonic CA and no CA-only data,
-    // older geometry versions' data are kept where they differ.
-    // Files no frame version changes read as frame 0.
-    let frame = crate::source_frame::effective(&source.to_string_lossy(), frame_version);
-    if let Some(facts) = crate::source_facts::registered(&source.to_string_lossy()) {
-        let params = facts.camera_lens_for(geometry_version, frame);
-        if !crate::recipe_versions::CameraCaVersion::from_raw(ca_version).panasonic()
-            && is_panasonic(source)
-        {
-            return params
-                .map(LensDistortionParams::without_tca)
-                .filter(|p| !p.is_identity());
-        }
-        return params;
-    }
     static CACHE: std::sync::OnceLock<Cache> = std::sync::OnceLock::new();
     let modified = std::fs::metadata(source).and_then(|m| m.modified()).ok();
     let key = modified.map(|time| {
@@ -2042,6 +2068,22 @@ pub fn params_for_version(
             cache.clear();
         }
         cache.insert(key, params.clone());
+    }
+    params
+}
+
+fn cached_params(
+    facts: &crate::source_facts::SourceFacts,
+    source: &Path,
+    ca: u64,
+    geometry: u64,
+    frame: u32,
+) -> Option<LensDistortionParams> {
+    let params = facts.camera_lens_for(geometry, frame);
+    if !crate::recipe_versions::CameraCaVersion::from_raw(ca).panasonic() && is_panasonic(source) {
+        return params
+            .map(LensDistortionParams::without_tca)
+            .filter(|p| !p.is_identity());
     }
     params
 }
@@ -2078,22 +2120,37 @@ pub fn never_edited_versions(
     )
 }
 
+/// Best-effort defaults for previews and newly created recipes. A caller that
+/// requires the saved lens correction uses [`apply_default_checked`].
+pub fn apply_default(adjustments: &mut serde_json::Value, source: &Path) {
+    let new = crate::image_processing::is_new_recipe(adjustments);
+    let _ = apply_default_checked(adjustments, source, new);
+}
+
 /// Profile corrections are on by default (Capture One): a photo that was never
 /// edited, whose recipe has no lens mode at all, uses the camera's correction
 /// data. Canon EOS R files, whose CR3s carry no readable correction data,
 /// use the lens's lensfun profile when one matches the EXIF lens name
 /// exactly: Camera Raw applies its own profile to them by default (R8 +
 /// EF 24-105: corners +0.47 EV, R50 V + RF 28: +0.76 EV), not to DSLRs.
-/// Saved recipes always carry a mode and are left as they are. Never-edited
-/// RAWs also get the current `fringeVersion` (`edge_fringe::apply_default`)
+/// A recipe with a saved mode keeps it. A saved batch edit without a mode
+/// needs lens data for its pinned versions and frame. If the offline cache
+/// cannot supply them, return an error before using its lens parameters.
+/// Never-edited RAWs also get the current `fringeVersion` (`edge_fringe::apply_default`)
 /// and `autoCaVersion` (`lateral_ca::apply_default`), a photo without any
 /// recipe the current `renderVersion` and `sharpenVersion`, and with the
 /// camera's data its current `cameraCaVersion` and `cameraGeometryVersion`
 /// (`current_geometry_version`); a saved recipe without a lens mode (a batch
 /// edit) the versions it names or was pinned at (`never_edited_versions`,
 /// `lateral_ca::KEYLESS_EDIT_VERSION`, `edge_fringe::KEYLESS_EDIT_VERSION`).
-pub fn apply_default(adjustments: &mut serde_json::Value, source: &Path) {
-    apply_default_with(adjustments, source, None);
+/// `new_edit` describes the recipe before camera crop or develop defaults
+/// stamped any settings on it.
+pub fn apply_default_checked(
+    adjustments: &mut serde_json::Value,
+    source: &Path,
+    new_edit: bool,
+) -> Result<(), String> {
+    apply_default_with(adjustments, source, None, new_edit)
 }
 
 /// Camera defaults from owned source bytes; never opens the photograph's path.
@@ -2102,18 +2159,21 @@ pub fn apply_default_from_source(
     path: &Path,
     source: &RawSource,
 ) {
-    apply_default_with(adjustments, path, Some(source));
+    // Owned bytes always supply the lens data directly.
+    let new = crate::image_processing::is_new_recipe(adjustments);
+    let _ = apply_default_with(adjustments, path, Some(source), new);
 }
 
 fn apply_default_with(
     adjustments: &mut serde_json::Value,
     source: &Path,
     bytes: Option<&RawSource>,
-) {
+    new_edit: bool,
+) -> Result<(), String> {
     if !(adjustments.is_null() || adjustments.is_object())
         || adjustments.get(lens::CORRECTION_MODE.name()).is_some()
     {
-        return;
+        return Ok(());
     }
     // A never-edited RAW also starts with the current edge-fringe pass, as
     // the editor's new edits do.
@@ -2130,26 +2190,53 @@ fn apply_default_with(
     // against the camera's CA data (`lateral_ca::applies`, `competes`);
     // a saved partial recipe the one it was pinned at.
     crate::lateral_ca::apply_never_edited_default(adjustments, new, is_raw);
-    let current = bytes.map_or_else(|| current_geometry_version(source), |_| GEOMETRY_VERSION);
+    let path = source.to_string_lossy();
+    let facts = if bytes.is_none() {
+        crate::source_facts::registered(&path).filter(|_| {
+            if crate::lens_recipe::readable(source) {
+                crate::source_facts::forget(&path);
+                false
+            } else {
+                true
+            }
+        })
+    } else {
+        None
+    };
+    // Only a new recipe can follow the geometry in the currently available
+    // data. A saved edit must ask for the same version online and offline.
+    let current = facts
+        .as_ref()
+        .filter(|_| new_edit)
+        .map_or(GEOMETRY_VERSION, |facts| {
+            known_geometry_version(source, facts.version)
+        });
     let (ca, geometry) = never_edited_versions(adjustments, new, current);
     // The frame it develops (stamped above for a new recipe).
-    let frame = bytes.map_or_else(
-        || recipe_frame(source, adjustments),
-        |raw| {
-            rawtonic_rawdecode::source_frame::effective(
-                raw,
-                crate::source_frame::requested(adjustments),
-            )
-        },
-    );
-    let params = bytes.map_or_else(
-        || params_for_version(source, ca, geometry, frame),
-        |raw| {
-            read_source(source, raw, ca, geometry, frame)
-                .as_ref()
-                .and_then(to_params)
-        },
-    );
+    let requested = crate::source_frame::requested(adjustments);
+    let params = if let Some(facts) = facts {
+        let frame = facts
+            .frames
+            .as_deref()
+            .filter(|frames| !frames.is_empty())
+            .map_or(requested, |frames| {
+                crate::source_frame::effective_with(frames, &path, requested)
+            });
+        if !new_edit && !cached_params_known(&facts, source, ca, geometry, frame) {
+            return Err(format!(
+                "{}: the saved camera lens correction for geometry {geometry}, frame {frame} is unavailable offline. Reconnect the original to render this edit.",
+                source.display()
+            ));
+        }
+        cached_params(&facts, source, ca, geometry, frame)
+    } else if let Some(raw) = bytes {
+        let frame = rawtonic_rawdecode::source_frame::effective(raw, requested);
+        read_source(source, raw, ca, geometry, frame)
+            .as_ref()
+            .and_then(to_params)
+    } else {
+        file_params_for_version(source, ca, geometry, recipe_frame(source, adjustments))
+    };
     if let Some(params) = params {
         if adjustments.is_null() {
             *adjustments = serde_json::json!({});
@@ -2162,7 +2249,7 @@ fn apply_default_with(
         // before the key, as a recipe without it reads them,
         // `params_for_recipe`), whatever the new edit named.
         adjustments[GEOMETRY_VERSION_KEY] = serde_json::json!(geometry);
-        return;
+        return Ok(());
     }
     // rawler's embedded lens readers can panic on unsupported variants;
     // preserve the file path's guarded behavior for the in-memory import path.
@@ -2175,7 +2262,7 @@ fn apply_default_with(
     .ok()
     .flatten();
     let Some((maker, model, params)) = result else {
-        return;
+        return Ok(());
     };
     if adjustments.is_null() {
         *adjustments = serde_json::json!({});
@@ -2184,6 +2271,7 @@ fn apply_default_with(
     adjustments[lens::MAKER.name()] = serde_json::json!(maker);
     adjustments[lens::MODEL.name()] = serde_json::json!(model);
     adjustments[lens::DISTORTION_PARAMS.name()] = serde_json::to_value(params).unwrap_or_default();
+    Ok(())
 }
 
 /// One 4-byte box of an ISO base media file (CR3): (type, body start, end).

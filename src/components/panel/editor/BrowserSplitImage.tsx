@@ -7,7 +7,7 @@ import { useSettingsStore } from '../../../store/useSettingsStore';
 import { useSnapshotStore } from '../../../store/useSnapshotStore';
 import { beforeAdjustments } from '../../../utils/beforeSnapshot';
 import { showClippingValue } from '../../../utils/clippingWarnings';
-import { useBrowserViewPreview, type ViewRegion } from '../../../hooks/useBrowserViewPreview';
+import { sameFraming, useBrowserViewPreview, type ViewRegion } from '../../../hooks/useBrowserViewPreview';
 import { browserSplitWidth } from '../../../utils/beforeAfter';
 import type { RenderSize } from '../../../hooks/useImageRenderSize';
 import type { Adjustments } from '../../../utils/adjustments';
@@ -93,7 +93,10 @@ export function useBrowserBeforeFrame({
     null,
     { generation: String(decoded) }
   );
-  return { ...before, backdrop: showsRegion ? backdrop.frame : null };
+  // Never another framing beside the region (a crop or flip just made).
+  const beneath =
+    showsRegion && backdrop.frame && before.frame && sameFraming(backdrop.frame, before.frame) ? backdrop.frame : null;
+  return { ...before, backdrop: beneath };
 }
 
 /** Where a browser frame is drawn in the photograph's box: a region frame

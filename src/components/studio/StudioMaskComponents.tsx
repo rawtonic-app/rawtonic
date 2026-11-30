@@ -1,8 +1,9 @@
+import { EyeToggle } from './EyeToggle';
 import type { MouseEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { detectionPending } from '../../utils/settingsClipboard';
 import type { TFunction } from 'i18next';
-import { Eye, EyeOff, FlipHorizontal2, Minus, Plus, SquaresIntersect, Trash2, type LucideIcon } from 'lucide-react';
+import { EyeOff, FlipHorizontal2, Minus, Plus, SquaresIntersect, Trash2, type LucideIcon } from 'lucide-react';
 import { useEditorStore } from '../../store/useEditorStore';
 import { useEditorActions } from '../../hooks/useEditorActions';
 import { openMaskingTools } from '../../hooks/useAiMasking';
@@ -233,7 +234,9 @@ export default function StudioMaskComponents() {
               >
                 <FlipHorizontal2 size={11} />
               </button>
-              <button
+              <EyeToggle
+                on={sub.visible}
+                size={11}
                 className="studio-row-icon studio-mask-eye"
                 aria-label={t('studio.masks.aria.toggle', { name: componentLabel(sub) })}
                 title={t('studio.masks.eyeTitle', { alt: altKey })}
@@ -242,9 +245,7 @@ export default function StudioMaskComponents() {
                     ? setEditor({ layerSolo: toggleLayerSolo(layerSolo, layerId, sub.id) })
                     : updateComponent(sub.id, { visible: !sub.visible })
                 }
-              >
-                {sub.visible ? <Eye size={11} /> : <EyeOff size={11} />}
-              </button>
+              />
               <button
                 className="studio-row-icon studio-row-delete"
                 aria-label={t('studio.masks.aria.delete', { name: componentLabel(sub) })}
