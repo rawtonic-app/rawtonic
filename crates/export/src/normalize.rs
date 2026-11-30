@@ -102,9 +102,9 @@ pub struct Normalized {
     /// [`RecipeSource::open_in_editor`], whose RAW-ness (the colour noise
     /// default) is not known here.
     pub versions: Option<RecipeVersions>,
-    /// Step 2's outcome: an error when a lens saved offline could not be
-    /// resolved (the other steps ran all the same). Callers that write
-    /// images refuse to render without it, previews and estimates go on.
+    /// Lens preparation can fail when an unresolved lens or a saved
+    /// camera geometry cannot be recovered. Callers that write images require
+    /// it, while previews and estimates may continue.
     pub lens: Result<(), String>,
 }
 
@@ -163,8 +163,7 @@ pub fn normalize(
         }
         (Defaults::NewEdit(apply_camera_default), Some(path)) => {
             apply_camera_default(recipe, path);
-            rawtonic_engine::embedded_lens::apply_default(recipe, path);
-            Ok(())
+            rawtonic_engine::embedded_lens::apply_default_checked(recipe, path, new_edit)
         }
         (_, None) => Err("The camera defaults need the photograph's file.".to_string()),
     };

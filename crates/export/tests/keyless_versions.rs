@@ -75,3 +75,68 @@ fn a_keyless_partial_recipe_exports_with_the_pinned_lateral_ca_estimate() {
     let saved = prepared(json!({"lensCorrectionMode": "manual", "exposure": 1}));
     assert!(saved.get(lateral_ca::VERSION_KEY).is_none());
 }
+
+/// An old Library batch edit can have a geometry pin without a lens mode.
+/// Export preparation must honor that pin when the source is offline.
+#[test]
+fn a_saved_raf_without_a_lens_mode_requires_its_pinned_geometry_offline() {
+    use rawtonic_engine::lens_correction::LensDistortionParams;
+    use rawtonic_engine::source_facts::{SourceFacts, forget, register};
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("batch-edited.RAF");
+    let key = path.to_str().unwrap();
+    let pinned = LensDistortionParams::ptlens(0.02, -0.03, 0.0, [0.0; 3]);
+    let older = LensDistortionParams::ptlens(0.01, -0.02, 0.0, [0.0; 3]);
+    let saved = json!({"exposure": 0.7, "cameraGeometryVersion": 11, "sourceFrameVersion": 3});
+    let prepare = |mut recipe: Value| {
+        let result = normalize(
+            &mut recipe,
+            &RecipeSource::file(&path),
+            Bitmaps::Own,
+            Defaults::Render,
+        );
+        (recipe, result.lens)
+    };
+    let cache = |version, params| {
+        register(
+            key,
+            SourceFacts {
+                version,
+                frames: Some(vec![0, 0, 0, 3]),
+                camera_lens_frames: [(3, Some(params))].into_iter().collect(),
+                ..Default::default()
+            },
+        );
+    };
+    cache(23, pinned.clone());
+    let (recipe, result) = prepare(saved.clone());
+    result.unwrap();
+    assert_eq!(recipe["cameraGeometryVersion"], 11);
+    assert_eq!(recipe["lensDistortionParams"], json!(pinned));
+
+    cache(22, older.clone());
+    let (new, result) = prepare(json!({"sourceFrameVersion": 3}));
+    result.unwrap();
+    assert_eq!(new["cameraGeometryVersion"], 10);
+    assert_eq!(new["lensDistortionParams"], json!(older));
+
+    let explicit = json!({
+        "exposure": 0.7,
+        "cameraGeometryVersion": 11,
+        "sourceFrameVersion": 3,
+        "lensCorrectionMode": "camera",
+        "lensDistortionParams": pinned,
+    });
+    let (kept, result) = prepare(explicit.clone());
+    result.unwrap();
+    assert_eq!(kept, explicit);
+
+    let (recipe, result) = prepare(saved);
+    forget(key);
+    let error = result.unwrap_err();
+    assert!(error.contains("geometry 11, frame 3"));
+    assert!(error.contains("Reconnect the original"));
+    assert_eq!(recipe["cameraGeometryVersion"], 11);
+    assert!(recipe.get("lensDistortionParams").is_none());
+}
