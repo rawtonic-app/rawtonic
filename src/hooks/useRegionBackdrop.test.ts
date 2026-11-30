@@ -37,8 +37,13 @@ const turned = { ...level, orientationSteps: 1 } as Adjustments;
 const asked = () => vi.mocked(invoke).mock.calls.filter(([command]) => command === Invokes.RenderBrowserView);
 
 function mount(adjustments: Adjustments, regionFraming: string | undefined, baseFraming: string | undefined) {
-  return renderHook((props) => useRegionBackdrop({ path: '/a.CR3', resolution: 1536, generation: 'true', ...props }), {
-    initialProps: { adjustments, regionFraming, baseFraming }
+  return renderHook((props) => useRegionBackdrop({ path: '/a.CR3', generation: 'true', resolution: 1536, ...props }), {
+    initialProps: { adjustments, regionFraming, baseFraming } as {
+      adjustments: Adjustments;
+      regionFraming: string | undefined;
+      baseFraming: string | undefined;
+      resolution?: number;
+    }
   });
 }
 
@@ -92,6 +97,15 @@ it('shows no backdrop of an older placement after a second turn', async () => {
   // region shown stays.
   rerender({ adjustments: flipped, regionFraming: placementSignature(turned), baseFraming: undefined });
   expect(result.current.backdrop).not.toBeNull();
+  // Nor is it developed again at the fit's new size meanwhile.
+  rerender({
+    adjustments: flipped,
+    regionFraming: placementSignature(turned),
+    baseFraming: undefined,
+    resolution: 1024
+  });
+  act(() => vi.advanceTimersByTime(200));
+  expect(asked()).toHaveLength(1);
   // The flipped region arrives: the turned backdrop goes at once.
   rerender({ adjustments: flipped, regionFraming: placementSignature(flipped), baseFraming: undefined });
   expect(result.current.backdrop).toBeNull();

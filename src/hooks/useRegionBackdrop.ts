@@ -36,20 +36,21 @@ export function useRegionBackdrop({
 }) {
   const baseBeneath = regionFraming === undefined || baseFraming === regionFraming;
   const current = useMemo(() => placementSignature(adjustments), [adjustments]);
-  // The recipe of the region's placement, taken once per placement: later
-  // tone edits do not develop the backdrop again (it lags in tone, as the
-  // last whole frame does at 100 %).
-  const [latched, setLatched] = useState<{ framing: string; recipe: string } | null>(null);
+  // The recipe and size of the region's placement, taken once per
+  // placement: later tone edits do not develop the backdrop again (it lags
+  // in tone, as the last whole frame does at 100 %), nor does the fit's new
+  // size after the next turn, before that turn's region arrives.
+  const [latched, setLatched] = useState<{ framing: string; recipe: string; resolution: number } | null>(null);
   if (baseBeneath) {
     if (latched) setLatched(null);
   } else if (regionFraming === current && latched?.framing !== regionFraming) {
-    setLatched({ framing: regionFraming, recipe: JSON.stringify(withViewStates(adjustments)) });
+    setLatched({ framing: regionFraming, recipe: JSON.stringify(withViewStates(adjustments)), resolution });
   }
   const wanted = !baseBeneath && latched?.framing === regionFraming ? latched : null;
   const backdrop = useBrowserViewPreview(
     wanted ? path : null,
     wanted?.recipe ?? null,
-    resolution,
+    wanted?.resolution ?? resolution,
     '',
     null,
     null,
