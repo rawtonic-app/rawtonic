@@ -1,3 +1,4 @@
+// @ts-expect-error node:fs is untyped in the frontend tsconfig
 import { readFileSync } from 'node:fs';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
@@ -19,7 +20,7 @@ describe('EyeToggle', () => {
   });
 
   it('keeps the accent off the normal state (UIACC1)', () => {
-    const css = readFileSync('src/components/studio/studio.css', 'utf8');
+    const css = readFileSync('src/components/studio/studio.css', 'utf8') as string;
     const block = (selector: string) => css.slice(css.indexOf(`${selector} {`)).split('}')[0];
     // The active tool tab is its underline, not a filled tile.
     expect(block(".studio-tool-tabs button[aria-pressed='true']")).toContain('background: transparent');
