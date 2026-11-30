@@ -70,9 +70,10 @@ pub fn changes(version: u32, extension: &str) -> bool {
         CR3_RECORDED_CROP => extension.eq_ignore_ascii_case("cr3"),
         ARW_WHOLE_SENSOR => extension.eq_ignore_ascii_case("arw"),
         RAF_COMPRESSED_AREA => extension.eq_ignore_ascii_case("raf"),
-        // A DNG by its DefaultScale; NEF and KDC by the camera data's
-        // (`pixel_aspect` tests that no other camera has one).
-        PIXEL_ASPECT => ["dng", "nef", "kdc"]
+        // A DNG by its DefaultScale (also one named .tif or .tiff, a RAW
+        // by content); NEF and KDC by the camera data's (`pixel_aspect`
+        // tests that no other camera has one).
+        PIXEL_ASPECT => ["dng", "tif", "tiff", "nef", "kdc"]
             .iter()
             .any(|e| extension.eq_ignore_ascii_case(e)),
         _ => false,

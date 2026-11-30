@@ -445,7 +445,12 @@ mod fixture_tests {
             }
             let name = path.file_stem().unwrap().to_string_lossy().into_owned();
             let dng_path = out.join(format!("{name}.dng"));
-            let mut file = std::fs::File::create(&dng_path).unwrap();
+            // Never over an existing file (an original in that folder).
+            let mut file = std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&dng_path)
+                .expect("RAWTONIC_DNG_OUT must not hold a DNG of that name");
             rawler::dng::convert::convert_raw_file(
                 &path,
                 &mut file,

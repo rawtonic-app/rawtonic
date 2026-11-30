@@ -2294,6 +2294,25 @@ fn intermediate_into_rgb(intermediate: Intermediate) -> Result<DynamicImage> {
     }
 }
 
+/// The long edge of the photosites (`square`) or of the stretched frame
+/// (`stretched`), whichever has the aspect ratio (either way up) of the
+/// `decoded` image.
+fn fast_scale_reference(
+    square: (usize, usize),
+    stretched: (usize, usize),
+    decoded: (u32, u32),
+) -> f32 {
+    let ratio = |w: f64, h: f64| w.max(h) / w.min(h).max(1.0);
+    let shown = ratio(f64::from(decoded.0), f64::from(decoded.1));
+    let off = |(w, h): (usize, usize)| (ratio(w as f64, h as f64) / shown).ln().abs();
+    let (w, h) = if off(stretched) < off(square) {
+        stretched
+    } else {
+        square
+    };
+    w.max(h) as f32
+}
+
 pub fn get_fast_demosaic_scale_factor(
     file_bytes: &[u8],
     decoded_width: u32,
@@ -2303,7 +2322,14 @@ pub fn get_fast_demosaic_scale_factor(
     if let Ok(decoder) = rawler::get_decoder(&source)
         && let Ok(raw_img) = decoder.raw_image(&source, &RawDecodeParams::default(), true)
     {
-        let max_orig = (raw_img.width as f32).max(raw_img.height as f32);
+        // A decode of frame version 4 stretched non-square photosites
+        // (pixel_aspect.rs); which one this is shows in its aspect ratio.
+        let stretch = crate::pixel_aspect::PixelStretch::of(&raw_img, decoder.as_ref());
+        let max_orig = fast_scale_reference(
+            (raw_img.width, raw_img.height),
+            (stretch.width(raw_img.width), stretch.height(raw_img.height)),
+            (decoded_width, decoded_height),
+        );
         let max_comp = (decoded_width as f32).max(decoded_height as f32);
         if max_orig > 0.0 {
             let ratio = max_comp / max_orig;
@@ -2569,6 +2595,18 @@ mod frame_tests {
             assert_eq!(develop(version, false), size, "v{version}");
             let (fw, fh) = develop(version, true);
             assert_eq!(fw * size.1, fh * size.0, "v{version} fast {fw}x{fh}");
+            // The fast development's scale against either frame (a quarter
+            // of this small mosaic).
+            assert_eq!(
+                get_fast_demosaic_scale_factor(&dng, fw, fh),
+                fw.max(fh) as f32 / size.0.max(size.1) as f32,
+                "v{version} fast {fw}x{fh}"
+            );
+            assert_eq!(
+                get_fast_demosaic_scale_factor(&dng, size.0, size.1),
+                1.0,
+                "v{version}"
+            );
             assert_eq!(sensor_and_frame(&source, version), Some((sensor, sensor)));
             let (frame, area) = crate::source_frame::frame_and_sensor(&source, version).unwrap();
             assert_eq!(frame.size(), size);
