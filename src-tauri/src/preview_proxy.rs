@@ -145,8 +145,8 @@ const READ_VERSIONS: [u32; 3] = [1, 2, 3];
 /// wrapped negatives (no speckle beside clipped skies) (2026-11-29).
 /// 64: Leaf MOS orientation from the Leaf metadata (backs turned a quarter
 /// developed on their side) (2026-11-29).
-/// 65: reserved for DECOV1's SRW flag-bit fix (unpacked Samsung SRW samples
-/// above the sensor's depth saturate), not merged yet.
+/// 65: unpacked Samsung SRW samples above the sensor's depth saturate
+/// instead of keeping their low bits (WB2000 flag bits) (2026-11-29).
 /// 66: a colour whose response bends over just below the white level, and
 /// falls behind the other colours there, counts as clipped from the bend
 /// (WB2000 magenta sun) (2026-11-29).

@@ -1472,6 +1472,35 @@ describe('Subject computed ahead when the masking tools open', () => {
     expect((calls('precompute_ai_foreground_mask')[1][1] as { asked: boolean }).asked).toBe(true);
   });
 
+  it('asks for the object encoding again when the backend found no room for it at the warning level', async () => {
+    // Opening the tools at the warning memory level: Subject and Sky are
+    // computed, the encoding answers 'dropped' (its estimate did not fit,
+    // MEMOE1). Nothing else starts, and the next opening asks for it again.
+    let encodingAnswer = 'dropped';
+    invoke.mockImplementation((command: string) =>
+      Promise.resolve(command === 'precompute_ai_subject_mask' ? encodingAnswer : 'ready')
+    );
+    photo('/s/a.NEF');
+    renderHook(() => useAiMasking());
+    openMaskingTools();
+    await waitFor(() => expect(calls('precompute_ai_subject_mask')).toHaveLength(1));
+    const encoding = calls('precompute_ai_subject_mask')[0][1] as { asked: boolean; background: boolean };
+    expect(encoding).toMatchObject({ asked: true, background: true });
+    await wait(20);
+    expect(calls('precompute_ai_subject_mask')).toHaveLength(1);
+    // Asked again on the next opening, the masks before it included (they
+    // answer from the backend's cache).
+    encodingAnswer = 'ready';
+    openMaskingTools();
+    await waitFor(() => expect(calls('precompute_ai_subject_mask')).toHaveLength(2));
+    expect(calls('precompute_ai_foreground_mask')).toHaveLength(2);
+    // Encoded now: the same photo is not asked for again.
+    await wait(20);
+    openMaskingTools();
+    await wait(20);
+    expect(calls('precompute_ai_subject_mask')).toHaveLength(2);
+  });
+
   it('cancels the object-mask encoding ahead when the photo changes', async () => {
     invoke.mockImplementation((command: string) =>
       command === 'precompute_ai_subject_mask' ? new Promise(() => {}) : Promise.resolve(null)

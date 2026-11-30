@@ -5,7 +5,7 @@
       "preset": {
         "adjustments": {
           "dehaze": 30.0,
-          "dehazeVersion": 3,
+          "dehazeVersion": 4,
           "shadows": 96.992,
           "whites": 100.0
         },
@@ -19,7 +19,7 @@
     {
       "preset": {
         "adjustments": {
-          "dehazeVersion": 3,
+          "dehazeVersion": 4,
           "masks": [
             {
               "adjustments": {

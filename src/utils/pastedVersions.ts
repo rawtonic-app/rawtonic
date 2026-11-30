@@ -318,6 +318,41 @@ const keptLayers = (pasted: Values, recipe: Values, replaceLayers: boolean): Lay
 const usedByKept = (key: VersionKey, pasted: Values, recipe: Values, target: PasteTarget): boolean => {
   if (key.users === 'always') return true;
   const { global, layer } = key.users;
+  return keptMoves(global, layer, pasted, recipe, target);
+};
+
+const versionOf = (recipe: Values, key: string, newest: number): number => {
+  const own = asVersion(recipe[key]);
+  return own === undefined ? 1 : Math.min(Math.max(own, 1), newest);
+};
+const olderClarity = (version: number) => version >= 2 && version <= 4;
+
+/** Dehaze 4 reads the level fields that Clarity 2–4 leave no room for, so
+ * beside them it renders as 3 (the backend's `state_dehaze_beside_clarity`):
+ * a paste that would put the two together states Dehaze 3, unless the
+ * destination keeps its own Dehaze 4 moved and the paste brings Clarity 2–4;
+ * then the destination keeps its own Clarity key. */
+const stateDehazeBesideClarity = (out: Values, recipe: Values, target: PasteTarget): Values => {
+  const pastedClarity = asVersion(out.clarityVersion);
+  const pastedDehaze = asVersion(out.dehazeVersion);
+  if (pastedClarity === undefined && pastedDehaze === undefined) return out;
+  // A photo without an edit renders a missing key as a new edit does.
+  const fresh = (key: string) =>
+    Boolean(target.isNew ?? (!target.recipe || isNewRecipe(target.recipe))) && !has(recipe, key);
+  const ownClarity = fresh('clarityVersion') ? CLARITY_VERSION : versionOf(recipe, 'clarityVersion', CLARITY_VERSION);
+  const ownDehaze = fresh('dehazeVersion') ? DEHAZE_VERSION : versionOf(recipe, 'dehazeVersion', DEHAZE_VERSION);
+  const clarity = pastedClarity ?? ownClarity;
+  const dehaze = pastedDehaze ?? ownDehaze;
+  if (!(dehaze >= 4 && olderClarity(clarity))) return out;
+  const keptDehaze =
+    pastedClarity !== undefined &&
+    ownDehaze >= 4 &&
+    !olderClarity(ownClarity) &&
+    keptMoves(['dehaze'], ['dehaze'], out, recipe, target);
+  return keptDehaze ? { ...out, clarityVersion: ownClarity } : { ...out, dehazeVersion: 3 };
+};
+
+const keptMoves = (global: string[], layer: string[], pasted: Values, recipe: Values, target: PasteTarget): boolean => {
   const globalUsed = global.some((slider) => {
     const own = recipe[slider];
     if (has(pasted, slider))
@@ -344,8 +379,14 @@ const usedByKept = (key: VersionKey, pasted: Values, recipe: Values, target: Pas
 export function expressPastedSettings<T extends Partial<Adjustments>>(settings: T, target: PasteTarget): T {
   const recipe = (target.recipe ?? {}) as Values;
   const carried = withCarriedWhitesFor(settings, target.recipe ?? undefined);
+  // A photo without an edit takes the paste's keys; its own new-edit
+  // Dehaze 4 still meets a pasted Clarity 2–4.
   if (target.isNew ?? (!target.recipe || isNewRecipe(target.recipe)))
-    return withCarriedBlacksFor(carried, target.recipe ?? undefined, target.isRaw);
+    return withCarriedBlacksFor(
+      stateDehazeBesideClarity(carried as unknown as Values, recipe, target) as unknown as T,
+      target.recipe ?? undefined,
+      target.isRaw
+    );
   let out = carried as unknown as Values;
   for (const key of KEYS) {
     const from = asVersion(out[key.key]);
@@ -371,6 +412,7 @@ export function expressPastedSettings<T extends Partial<Adjustments>>(settings: 
         };
     }
   }
+  out = stateDehazeBesideClarity(out, recipe, target);
   // Blacks (amounts) in the response the photograph now has.
   return withCarriedBlacksFor(out as unknown as T, target.recipe ?? undefined, target.isRaw);
 }
