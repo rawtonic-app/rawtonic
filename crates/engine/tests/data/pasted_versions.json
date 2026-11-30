@@ -1137,5 +1137,19 @@
    "clarityVersion": 3,
    "dehazeVersion": 3
   }
+ },
+ {
+  "name": "clarity 3 onto a photo without an edit (a new edit's Dehaze 4) states Dehaze 3",
+  "pasted": {
+   "clarity": 30,
+   "clarityVersion": 3
+  },
+  "destination": {},
+  "isNew": true,
+  "expected": {
+   "clarity": 30,
+   "clarityVersion": 3,
+   "dehazeVersion": 3
+  }
  }
 ]

@@ -336,8 +336,11 @@ const stateDehazeBesideClarity = (out: Values, recipe: Values, target: PasteTarg
   const pastedClarity = asVersion(out.clarityVersion);
   const pastedDehaze = asVersion(out.dehazeVersion);
   if (pastedClarity === undefined && pastedDehaze === undefined) return out;
-  const ownClarity = versionOf(recipe, 'clarityVersion', CLARITY_VERSION);
-  const ownDehaze = versionOf(recipe, 'dehazeVersion', DEHAZE_VERSION);
+  // A photo without an edit renders a missing key as a new edit does.
+  const fresh = (key: string) =>
+    Boolean(target.isNew ?? (!target.recipe || isNewRecipe(target.recipe))) && !has(recipe, key);
+  const ownClarity = fresh('clarityVersion') ? CLARITY_VERSION : versionOf(recipe, 'clarityVersion', CLARITY_VERSION);
+  const ownDehaze = fresh('dehazeVersion') ? DEHAZE_VERSION : versionOf(recipe, 'dehazeVersion', DEHAZE_VERSION);
   const clarity = pastedClarity ?? ownClarity;
   const dehaze = pastedDehaze ?? ownDehaze;
   if (!(dehaze >= 4 && olderClarity(clarity))) return out;
@@ -376,8 +379,14 @@ const keptMoves = (global: string[], layer: string[], pasted: Values, recipe: Va
 export function expressPastedSettings<T extends Partial<Adjustments>>(settings: T, target: PasteTarget): T {
   const recipe = (target.recipe ?? {}) as Values;
   const carried = withCarriedWhitesFor(settings, target.recipe ?? undefined);
+  // A photo without an edit takes the paste's keys; its own new-edit
+  // Dehaze 4 still meets a pasted Clarity 2–4.
   if (target.isNew ?? (!target.recipe || isNewRecipe(target.recipe)))
-    return withCarriedBlacksFor(carried, target.recipe ?? undefined, target.isRaw);
+    return withCarriedBlacksFor(
+      stateDehazeBesideClarity(carried as unknown as Values, recipe, target) as unknown as T,
+      target.recipe ?? undefined,
+      target.isRaw
+    );
   let out = carried as unknown as Values;
   for (const key of KEYS) {
     const from = asVersion(out[key.key]);
