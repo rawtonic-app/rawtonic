@@ -1153,7 +1153,7 @@
   }
  },
  {
-  "name": "dehaze +100 v5 onto an older Clarity 3 edit states 3 and takes 3's +65 (the value nearest Camera Raw's in each)",
+  "name": "dehaze +100 v5 onto an older Clarity 3 edit states 3 and takes the value with the same Camera Raw equivalent",
   "pasted": {
    "dehaze": 100,
    "dehazeVersion": 5
@@ -1163,12 +1163,12 @@
    "clarityVersion": 3
   },
   "expected": {
-   "dehaze": 65,
+   "dehaze": 67.9166666667,
    "dehazeVersion": 3
   }
  },
  {
-  "name": "dehaze +60 v5 onto a layer's kept Dehaze 4: 4's +45",
+  "name": "dehaze +60 v5 onto a layer's kept Dehaze 4: 4's value with the same Camera Raw equivalent",
   "pasted": {
    "dehaze": 60,
    "dehazeVersion": 5
@@ -1186,12 +1186,12 @@
    ]
   },
   "expected": {
-   "dehaze": 45,
+   "dehaze": 44.5833333333,
    "dehazeVersion": 4
   }
  },
  {
-  "name": "dehaze v5 beside an older Clarity: a layer's +100 is 3's +65, lowered and +30 keep their value",
+  "name": "dehaze v5 beside an older Clarity: layers' raised values in 3's travel, lowered keeps its value",
   "pasted": {
    "dehaze": -40,
    "dehazeVersion": 5,
@@ -1221,13 +1221,13 @@
     {
      "id": "b",
      "adjustments": {
-      "dehaze": 65
+      "dehaze": 67.9166666667
      }
     },
     {
      "id": "c",
      "adjustments": {
-      "dehaze": 30
+      "dehaze": 25.7142857143
      }
     }
    ]

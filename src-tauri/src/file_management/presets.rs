@@ -603,7 +603,7 @@ mod tests {
             "{}",
             onto_new["whites"]
         );
-        assert_eq!(onto_new["dehaze"].as_f64(), Some(30.0));
+        assert_eq!(onto_new["dehaze"].as_f64(), Some(35.0));
     }
 
     /// Dehaze on a mask alone also states the response it was translated for.
@@ -626,7 +626,7 @@ mod tests {
         assert!(preset.adjustments.get("dehaze").is_none());
         assert_eq!(
             preset.adjustments["masks"][0]["adjustments"]["dehaze"].as_f64(),
-            Some(30.0)
+            Some(35.0)
         );
         assert_eq!(
             preset.adjustments["dehazeVersion"].as_u64(),

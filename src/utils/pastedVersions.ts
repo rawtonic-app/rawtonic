@@ -108,18 +108,41 @@ const translateTone: Translate = (value, from, to, slider) => {
   return to >= WHITES_TRAVEL_TONE_VERSION ? whitesValueV17(amount) : amount;
 };
 
-/** Raised Dehaze of version 5 in versions 3 and 4's travel (task DHZ3): in
- * each, the value whose effect comes closest to Camera Raw's at the same
- * Lightroom value (the importer's maps, `LIGHTROOM_TRAVEL`: Lightroom +50 is
- * +30 in all three, +100 is 5's +100 and 3's +65, measured on version 3 and
- * used for 4), so 5's +30…+100 is 3's and 4's +30…+65. Lowered Dehaze and
+/** Lightroom/Camera Raw raised Dehaze in Dehaze 5's and 3's (also 4's)
+ * travel: (|Lightroom|, |Rawtonic|) knots, as the engine's
+ * `LIGHTROOM_DEHAZE_V5` / `LIGHTROOM_DEHAZE_V3` (the importer's map). */
+const LIGHTROOM_DEHAZE_V5: [number, number][] = [
+  [50, 35],
+  [100, 95]
+];
+const LIGHTROOM_DEHAZE_V3: [number, number][] = [
+  [50, 30],
+  [100, 65]
+];
+
+/** `x` through `knots` (rising pairs, piecewise linear through 0, the last
+ * segment's slope beyond). */
+const through = (knots: [number, number][], x: number): number => {
+  let [x0, y0] = [0, 0];
+  for (const [x1, y1] of knots) {
+    if (x <= x1) return y0 + ((y1 - y0) * (x - x0)) / (x1 - x0);
+    [x0, y0] = [x1, y1];
+  }
+  const [xa, ya] = knots[knots.length - 2];
+  const [xb, yb] = knots[knots.length - 1];
+  return yb + ((yb - ya) / (xb - xa)) * (x - xb);
+};
+
+/** Raised Dehaze of version 5 in versions 3 and 4's travel (task DHZ3,
+ * notes: benchmark-results/dhz3-2026-11-30): the value with the same Camera
+ * Raw equivalent, through version 5's Lightroom map backwards and version
+ * 3's forwards (Lightroom +100 is 5's +95 and 3's +65). Lowered Dehaze and
  * other versions keep the value. */
 const translateDehaze: Translate = (value, from, to) => {
-  if (value <= DEHAZE_TRAVEL_KNEE || from < 5 || to < 3 || to >= 5) return value;
-  return DEHAZE_TRAVEL_KNEE + (Math.min(value, 100) - DEHAZE_TRAVEL_KNEE) * DEHAZE_TRAVEL_SLOPE;
+  if (value <= 0 || from < 5 || to < 3 || to >= 5) return value;
+  const inverse = LIGHTROOM_DEHAZE_V5.map(([l, r]) => [r, l] as [number, number]);
+  return Math.min(through(LIGHTROOM_DEHAZE_V3, through(inverse, value)), 100);
 };
-const DEHAZE_TRAVEL_KNEE = 30;
-const DEHAZE_TRAVEL_SLOPE = (65 - 30) / (100 - 30);
 
 const translateTemperature: Translate = (value, from, to) => {
   if (value <= 0 || Math.min(from, 2) === Math.min(to, 2)) return value;

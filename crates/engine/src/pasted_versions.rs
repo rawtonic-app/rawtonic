@@ -446,20 +446,44 @@ fn state_dehaze_beside_clarity(pasted: &mut Value, target: &PasteTarget) {
     }
 }
 
-/// Raised Dehaze of version 5 in versions 3 and 4's travel (task DHZ3,
-/// notes: benchmark-results/dhz3-2026-11-30): in each, the value whose effect
-/// comes closest to Camera Raw's at the same Lightroom value (the importer's
-/// maps, `LIGHTROOM_TRAVEL`: Lightroom +50 is +30 in all three, +100 is 5's
-/// +100 and 3's +65, measured on version 3 and used for 4), so 5's
-/// +30…+100 is 3's and 4's +30…+65. Lowered Dehaze and other versions keep
-/// the value.
+/// Lightroom/Camera Raw raised Dehaze in Dehaze version 5's travel:
+/// (|Lightroom|, |Rawtonic|) knots, piecewise linear through 0, the last
+/// segment's slope beyond (up to 100). Each knot is the training photos'
+/// median best value under IMPT1's key-group rule (no dark, middle or bright
+/// group worse than +0.10 ΔE00), measured with version 5 as shipped (task
+/// DHZ3, notes: benchmark-results/dhz3-2026-11-30). The importer's map
+/// (`LIGHTROOM_TRAVEL`) and the paste translation below read it.
+pub const LIGHTROOM_DEHAZE_V5: &[(f64, f64)] = &[(50.0, 35.0), (100.0, 95.0)];
+/// The same for Dehaze versions 3 and 4 (measured on version 3, task IMPT1,
+/// notes: benchmark-results/impt1-2026-11-28; imports stated 4 with it).
+pub const LIGHTROOM_DEHAZE_V3: &[(f64, f64)] = &[(50.0, 30.0), (100.0, 65.0)];
+
+/// `x` through `knots` (rising pairs, piecewise linear through 0, the last
+/// segment's slope beyond).
+fn through(knots: &[(f64, f64)], x: f64) -> f64 {
+    let (mut x0, mut y0) = (0.0, 0.0);
+    for &(x1, y1) in knots {
+        if x <= x1 {
+            return y0 + (y1 - y0) * (x - x0) / (x1 - x0);
+        }
+        (x0, y0) = (x1, y1);
+    }
+    let [.., (xa, ya), (xb, yb)] = knots else {
+        return x;
+    };
+    yb + (yb - ya) / (xb - xa) * (x - xb)
+}
+
+/// Raised Dehaze of version 5 in versions 3 and 4's travel (task DHZ3): the
+/// value with the same Camera Raw equivalent, through version 5's Lightroom
+/// map backwards and version 3's forwards (Lightroom +100 is 5's +95 and 3's
+/// +65). Lowered Dehaze and other versions keep the value.
 fn translate_dehaze(_slider: &str, value: f64, from: u64, to: u64) -> f64 {
-    const KNEE: f64 = 30.0;
-    const SLOPE: f64 = (65.0 - 30.0) / (100.0 - 30.0);
-    if value <= KNEE || from < 5 || !(3..5).contains(&to) {
+    if value <= 0.0 || from < 5 || !(3..5).contains(&to) {
         return value;
     }
-    KNEE + (value.min(100.0) - KNEE) * SLOPE
+    let inverse: Vec<(f64, f64)> = LIGHTROOM_DEHAZE_V5.iter().map(|&(l, r)| (r, l)).collect();
+    through(LIGHTROOM_DEHAZE_V3, through(&inverse, value)).min(100.0)
 }
 
 /// `value` of `slider` at version `from` of `key` re-expressed at version
