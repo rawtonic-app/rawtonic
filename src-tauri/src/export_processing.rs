@@ -511,14 +511,8 @@ async fn load_denoise_models(
 ) -> (crate::ai_denoise::Keep, FailedModels) {
     let keep = crate::ai_denoise::keep(&app_handle.state::<AiState>(), models.iter().copied());
     let mut failed = BTreeMap::new();
-    for model in models {
-        match unless_cancelled(
-            crate::ai_denoise::denoiser(app_handle, model),
-            &cancelled,
-            CANCEL_POLL,
-        )
-        .await
-        {
+    for model in one_per_network(&models) {
+        match crate::ai_denoise::denoiser_unless_cancelled(app_handle, model, &cancelled).await {
             None => break,
             Some(Err(e)) => {
                 log::warn!("AI Denoise unavailable for this export: {e}");
@@ -530,29 +524,15 @@ async fn load_denoise_models(
     (keep, FailedModels(Mutex::new(failed)))
 }
 
-/// How often a wait for a model's load looks at the cancellation.
-const CANCEL_POLL: std::time::Duration = std::time::Duration::from_millis(100);
-
-/// `work`, unless `cancelled` becomes true first (looked at before it starts
-/// and every `poll`): then `work` is dropped, which ends a wait for the
-/// models' initialization lock and a download at its next await (a download
-/// leaves no partial file when dropped, `VerifiedDownload`), and None is
-/// returned. Nothing starts after Cancel (G74/MEMUNL2 review r2).
-async fn unless_cancelled<T>(
-    work: impl std::future::Future<Output = T>,
-    cancelled: impl Fn() -> bool,
-    poll: std::time::Duration,
-) -> Option<T> {
-    tokio::pin!(work);
-    loop {
-        if cancelled() {
-            return None;
-        }
-        tokio::select! {
-            out = &mut work => return Some(out),
-            () = tokio::time::sleep(poll) => {}
-        }
-    }
+/// The first of `models` for each network (`ai_denoise::slot`): model IDs
+/// that share one are loaded, and tried again, once (G74/MEMUNL2 review r3).
+fn one_per_network(models: &BTreeSet<usize>) -> Vec<usize> {
+    let mut seen = BTreeSet::new();
+    models
+        .iter()
+        .copied()
+        .filter(|&model| seen.insert(crate::ai_denoise::slot(model)))
+        .collect()
 }
 
 /// The AI Denoise models that failed to load when an export run began (by
@@ -589,10 +569,8 @@ fn keep_photo_denoisers(
         cancelled,
         // A blocking worker, not the async runtime: waiting here is fine;
         // Cancel ends the wait and the download.
-        |model| match tauri::async_runtime::block_on(unless_cancelled(
-            crate::ai_denoise::denoiser(app_handle, model),
-            cancelled,
-            CANCEL_POLL,
+        |model| match tauri::async_runtime::block_on(crate::ai_denoise::denoiser_unless_cancelled(
+            app_handle, model, cancelled,
         )) {
             Some(loaded) => loaded.map(drop).map_err(|e| e.to_string()),
             None => Err("the export was cancelled".to_string()),
@@ -4339,80 +4317,20 @@ mod tests {
         assert_eq!(ok.load(Ordering::SeqCst), 2);
     }
 
-    /// G74/MEMUNL2 review r2: Cancel ends a wait for a model's load, also
-    /// one that never ends (a download stalled, or a wait for the models'
-    /// initialization lock another photo holds), and nothing starts after it.
+    /// G74/MEMUNL2 review r3: the preload tries a network once, whichever
+    /// recipe IDs name it (on Windows and Linux 0 and 1 are one model).
     #[test]
-    fn cancel_ends_the_wait_for_a_model_and_starts_no_load() {
-        use std::sync::Arc;
-        use std::sync::atomic::{AtomicBool, Ordering};
-        use std::time::Duration;
-        struct Dropped(Arc<AtomicBool>);
-        impl Drop for Dropped {
-            fn drop(&mut self) {
-                self.0.store(true, Ordering::SeqCst);
-            }
-        }
-        let poll = Duration::from_millis(5);
-        let cancel = Arc::new(AtomicBool::new(false));
-        let cancelled = || cancel.load(Ordering::SeqCst);
-        // A load that finishes is not interrupted.
-        assert_eq!(
-            tauri::async_runtime::block_on(super::unless_cancelled(async { 7 }, cancelled, poll)),
-            Some(7)
-        );
-        // A stalled download: Cancel arrives later and drops it.
-        let dropped = Arc::new(AtomicBool::new(false));
-        let stalled = {
-            let guard = Dropped(Arc::clone(&dropped));
-            async move {
-                let _guard = guard;
-                std::future::pending::<()>().await
-            }
-        };
-        let canceller = {
-            let cancel = Arc::clone(&cancel);
-            std::thread::spawn(move || {
-                std::thread::sleep(Duration::from_millis(50));
-                cancel.store(true, Ordering::SeqCst);
-            })
-        };
-        let started = std::time::Instant::now();
-        assert_eq!(
-            tauri::async_runtime::block_on(super::unless_cancelled(stalled, cancelled, poll)),
-            None
-        );
-        canceller.join().unwrap();
-        assert!(started.elapsed() < Duration::from_secs(5));
-        assert!(dropped.load(Ordering::SeqCst), "the download is dropped");
-        // Already cancelled: the load is not even started, so a worker that
-        // waited for the initialization lock cannot start a download later.
-        let lock = Arc::new(tokio::sync::Mutex::new(()));
-        let started_load = Arc::new(AtomicBool::new(false));
-        let held = lock.try_lock().unwrap();
-        let waiting = {
-            let (lock, started_load) = (Arc::clone(&lock), Arc::clone(&started_load));
-            async move {
-                let _init = lock.lock().await;
-                started_load.store(true, Ordering::SeqCst);
-            }
-        };
-        assert_eq!(
-            tauri::async_runtime::block_on(super::unless_cancelled(waiting, cancelled, poll)),
-            None
-        );
-        drop(held);
-        let never = Arc::new(AtomicBool::new(false));
-        let untouched = {
-            let never = Arc::clone(&never);
-            async move { never.store(true, Ordering::SeqCst) }
-        };
-        assert_eq!(
-            tauri::async_runtime::block_on(super::unless_cancelled(untouched, cancelled, poll)),
-            None
-        );
-        assert!(!never.load(Ordering::SeqCst), "not polled after Cancel");
-        assert!(!started_load.load(Ordering::SeqCst), "no load after Cancel");
+    fn the_preload_tries_each_network_once() {
+        use std::collections::BTreeSet;
+        let ids =
+            |ids: &[usize]| super::one_per_network(&ids.iter().copied().collect::<BTreeSet<_>>());
+        #[cfg(not(target_os = "macos"))]
+        assert_eq!(ids(&[0, 1]), [0], "legacy and current Full are one model");
+        #[cfg(target_os = "macos")]
+        assert_eq!(ids(&[0, 1]), [0, 1], "two Core ML packages");
+        assert_eq!(ids(&[1, 7]), [1], "IDs that alias");
+        assert_eq!(ids(&[1, 2, 3]), [1, 2, 3], "Fast and X-Trans are their own");
+        assert_eq!(ids(&[]), Vec::<usize>::new());
     }
 
     #[test]

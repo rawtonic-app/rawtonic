@@ -81,6 +81,7 @@ mod library_import;
 mod library_listing;
 mod library_search;
 mod live_stroke;
+mod load_cancel;
 mod lut_processing;
 mod mask_generation;
 mod memory_broker;
