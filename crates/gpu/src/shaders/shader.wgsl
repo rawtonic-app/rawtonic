@@ -9010,6 +9010,28 @@ fn apply_dehaze_raise_v3(color: vec3<f32>, blurred_color_input_space: vec3<f32>,
     return gamut_floor(result);
 }
 
+// Raised Dehaze's colour boost of `dehazeVersion` 5. Versions 3 and 4 push
+// each channel away from the luminance by the same factor, up to ×2.5 at
+// +100 under the Camera Raw look: warm-lit near-neutral walls went mustard or
+// olive (Canon 5DS cabinet at +100: Oklab chroma +0.038 and hue +6.4° in the
+// cream areas, Camera Raw +0.021 and +1.7°). Version 5 gives colours of
+// little chroma DEHAZE5_CHROMA_SHARE of that boost and saturated ones all of
+// it (DEHAZE5_SATURATED: the pixel's Oklab chroma before the boost), where
+// Camera Raw's gain matches version 4's. The boost stays a push away from
+// the luminance, so a colour keeps its chromaticity line (an Oklab-chroma
+// scale drew hue outlines on the artefact gate's saturated LED blue).
+// Over 27 photos (9 warm-lit, 18 general) against Camera Raw 18 the chroma
+// change of near-neutral and pastel areas is closest at 0.5–0.7 of the
+// earlier boost (notes: benchmark-results/dhcast1-2026-11-30).
+const DEHAZE5_CHROMA_SHARE: f32 = 0.6;
+const DEHAZE5_SATURATED: vec2<f32> = vec2<f32>(0.10, 0.20);
+
+fn dehaze5_chroma(color: vec3<f32>, chroma: f32) -> vec3<f32> {
+    let c = length(linear_srgb_to_oklab(gamut_floor(color)).yz);
+    let share = mix(DEHAZE5_CHROMA_SHARE, 1.0, smoothstep(DEHAZE5_SATURATED.x, DEHAZE5_SATURATED.y, c));
+    return gamut_floor(mix(vec3<f32>(get_luma(color)), color, 1.0 + (chroma - 1.0) * share));
+}
+
 // Dehaze of `dehazeVersion` 4: version 3's responses with the local band
 // and the regional haze measured against the level fields Clarity version 5
 // reads (`apply_band_contrast_log_v5`; the large blur's alpha holds D, the
@@ -9068,6 +9090,30 @@ fn apply_dehaze_raise_v4(color: vec3<f32>, blurred_color_input_space: vec3<f32>,
     let result_luma = get_luma(result);
     result = mix(vec3<f32>(result_luma), result, chroma);
     return gamut_floor(result);
+}
+
+// Raised Dehaze of `dehazeVersion` 5: version 4's with `dehaze5_chroma`
+// for the colour boost. Its own function beside version 4's, which stays as
+// it was so saved version-4 edits export as before.
+fn apply_dehaze_raise_v5(color: vec3<f32>, blurred_color_input_space: vec3<f32>, is_raw: u32, amount: f32, input_luma: f32, coords: vec2<i32>) -> vec3<f32> {
+    var blurred_linear: vec3<f32>;
+    if (is_raw == 1u) {
+        blurred_linear = blurred_color_input_space;
+    } else {
+        blurred_linear = srgb_to_linear(blurred_color_input_space);
+    }
+    let look_gain = select(1.0, CR_DEHAZE_RAISE, base_look_is_camera_raw());
+    let a = clamp(amount * DEHAZE_SCALE * look_gain, 0.0, 1.0);
+    let safe = gamut_floor(color);
+    let luma = max(get_luma(safe), 0.0001);
+    let haze = dehaze4_haze(blurred_linear, input_luma, coords);
+    let w = a * (1.0 + DEHAZE_LOCAL_HAZE * haze);
+    let t = pow(luma, 0.4545) / dehaze3_air_level(0.5);
+    let band = 2.0 * tanh(dehaze4_offset(coords) * 0.5);
+    let ev = -DEHAZE_DARKEN_EV * w * (1.0 - smoothstep(0.3, 1.4, t));
+    let contrast = w * DEHAZE_LOCAL_CONTRAST;
+    let chroma = 1.0 + w * DEHAZE_CHROMA * select(1.0, CR_DEHAZE_CHROMA, base_look_is_camera_raw());
+    return dehaze5_chroma(safe * exp2(ev + band * contrast), chroma);
 }
 
 fn apply_dehaze_lower_v4(color: vec3<f32>, amount: f32, coords: vec2<i32>) -> vec3<f32> {
@@ -12919,6 +12965,9 @@ fn main(
     if (DEHAZE_V3 && adjustments.global.dehaze_version >= 4u) {
         if (t_dehaze < 0.0) {
             composite_rgb_linear = apply_dehaze_lower_v4(processed_rgb, t_dehaze, vec2<i32>(id.xy));
+        } else if (t_dehaze > 0.0 && adjustments.global.dehaze_version >= 5u) {
+            composite_rgb_linear = apply_dehaze_raise_v5(processed_rgb, structure_blurred, is_raw, t_dehaze,
+                get_luma(initial_linear_rgb), vec2<i32>(id.xy));
         } else if (t_dehaze > 0.0) {
             composite_rgb_linear = apply_dehaze_raise_v4(processed_rgb, structure_blurred, is_raw, t_dehaze,
                 get_luma(initial_linear_rgb), vec2<i32>(id.xy));

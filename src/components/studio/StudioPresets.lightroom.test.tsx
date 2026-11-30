@@ -59,7 +59,7 @@ it.each([
 
     expect(invoke).toHaveBeenCalledWith(Invokes.HandleImportPresetsFromFiles, { filePaths });
     const applied = useEditorStore.getState().adjustments;
-    expect(applied).toMatchObject({ exposure: 0.5, dehaze, dehazeVersion: 4 });
+    expect(applied).toMatchObject({ exposure: 0.5, dehaze, dehazeVersion: 5 });
     expect(applied.shadows).toBeCloseTo(shadows, 6);
     expect(applied.whites).toBeCloseTo(whites, 6);
     if (localDehaze !== undefined) expect(applied.masks[0].adjustments.dehaze).toBe(localDehaze);

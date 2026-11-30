@@ -8204,8 +8204,12 @@ pub const DEHAZE_VERSION_KEY: &str = "dehazeVersion";
 /// Clarity version 5) instead of a plain blur, which reached across strong
 /// edges: a dark halo beside clipped white, rims on narrow bars (task DHH1,
 /// notes: benchmark-results/dhh1-2026-11-29).
+/// 5 (2026-11-30) gives raised Dehaze's colour boost to colours of little
+/// chroma at 0.6 of its strength (saturated ones keep all of it): the full
+/// boost turned warm-lit near-neutral walls mustard or olive (task DHCAST1,
+/// notes: benchmark-results/dhcast1-2026-11-30).
 /// Recipes without the key keep version 1.
-pub const DEHAZE_VERSION: u64 = 4;
+pub const DEHAZE_VERSION: u64 = 5;
 
 /// The recipe key naming the Clarity response it was made with.
 pub const CLARITY_VERSION_KEY: &str = "clarityVersion";
