@@ -257,26 +257,6 @@ ARTG1-SH	exposure -2, shadows +100	LED red / cyan wall / blur 1	rim	top backgrou
 ARTG1-SH	exposure -2, shadows +100	LED red / cyan wall / blur 1	rim	top background 464-624 right edge	5.5627
 ARTG1-SH	exposure -2, shadows +100	LED red / cyan wall / blur 1	rim	top background 784-984 left edge	5.5575
 ARTG1-SH	exposure -2, shadows +100	LED red / cyan wall / blur 1	rim	top background 784-984 right edge	5.5522
-ARTG1-SH	exposure -2, shadows +100	clipped highlights / blur 1	rim	bottom background 0-100 right edge	14.6385
-ARTG1-SH	exposure -2, shadows +100	clipped highlights / blur 1	rim	bottom background 112-252 left edge	14.5734
-ARTG1-SH	exposure -2, shadows +100	clipped highlights / blur 1	rim	bottom background 112-252 right edge	14.6229
-ARTG1-SH	exposure -2, shadows +100	clipped highlights / blur 1	rim	bottom background 1384-1620 left edge	14.5662
-ARTG1-SH	exposure -2, shadows +100	clipped highlights / blur 1	rim	bottom background 276-416 left edge	14.5730
-ARTG1-SH	exposure -2, shadows +100	clipped highlights / blur 1	rim	bottom background 276-416 right edge	14.6746
-ARTG1-SH	exposure -2, shadows +100	clipped highlights / blur 1	rim	bottom background 464-624 left edge	14.5613
-ARTG1-SH	exposure -2, shadows +100	clipped highlights / blur 1	rim	bottom background 464-624 right edge	14.6520
-ARTG1-SH	exposure -2, shadows +100	clipped highlights / blur 1	rim	bottom background 784-984 left edge	14.5600
-ARTG1-SH	exposure -2, shadows +100	clipped highlights / blur 1	rim	bottom background 784-984 right edge	14.6548
-ARTG1-SH	exposure -2, shadows +100	clipped highlights / blur 1	rim	top background 0-100 right edge	13.0105
-ARTG1-SH	exposure -2, shadows +100	clipped highlights / blur 1	rim	top background 112-252 left edge	13.0200
-ARTG1-SH	exposure -2, shadows +100	clipped highlights / blur 1	rim	top background 112-252 right edge	13.0187
-ARTG1-SH	exposure -2, shadows +100	clipped highlights / blur 1	rim	top background 1384-1620 left edge	13.0199
-ARTG1-SH	exposure -2, shadows +100	clipped highlights / blur 1	rim	top background 276-416 left edge	13.0409
-ARTG1-SH	exposure -2, shadows +100	clipped highlights / blur 1	rim	top background 276-416 right edge	13.0134
-ARTG1-SH	exposure -2, shadows +100	clipped highlights / blur 1	rim	top background 464-624 left edge	13.0306
-ARTG1-SH	exposure -2, shadows +100	clipped highlights / blur 1	rim	top background 464-624 right edge	13.0295
-ARTG1-SH	exposure -2, shadows +100	clipped highlights / blur 1	rim	top background 784-984 left edge	13.0303
-ARTG1-SH	exposure -2, shadows +100	clipped highlights / blur 1	rim	top background 784-984 right edge	13.0376
 ARTG1-SH	exposure -2, shadows +100	fringed edges / blur 1	rim	bottom background 0-100 right edge	1.2338
 ARTG1-SH	exposure -2, shadows +100	fringed edges / blur 1	rim	bottom background 112-252 left edge	1.2219
 ARTG1-SH	exposure -2, shadows +100	fringed edges / blur 1	rim	bottom background 112-252 right edge	1.2387
@@ -297,21 +277,6 @@ ARTG1-SH	exposure -2, shadows +100	fringed edges / blur 1	rim	bottom bar/block 6
 ARTG1-SH	exposure -2, shadows +100	fringed edges / blur 1	rim	bottom bar/block 624-784 right edge	7.1868
 ARTG1-SH	exposure -2, shadows +100	fringed edges / blur 1	rim	bottom bar/block 984-1384 left edge	6.8027
 ARTG1-SH	exposure -2, shadows +100	fringed edges / blur 1	rim	bottom bar/block 984-1384 right edge	7.1582
-ARTG1-SH	exposure -2, shadows +100	fringed edges / blur 1	rim	top background 0-100 right edge	1.3374
-ARTG1-SH	exposure -2, shadows +100	fringed edges / blur 1	rim	top background 112-252 right edge	1.3326
-ARTG1-SH	exposure -2, shadows +100	fringed edges / blur 1	rim	top background 276-416 right edge	1.3484
-ARTG1-SH	exposure -2, shadows +100	fringed edges / blur 1	rim	top background 464-624 right edge	1.2685
-ARTG1-SH	exposure -2, shadows +100	fringed edges / blur 1	rim	top background 784-984 right edge	1.2978
-ARTG1-SH	exposure -2, shadows +100	fringed edges / blur 1	rim	top bar/block 100-112 left edge	2.7036
-ARTG1-SH	exposure -2, shadows +100	fringed edges / blur 1	rim	top bar/block 100-112 right edge	2.8570
-ARTG1-SH	exposure -2, shadows +100	fringed edges / blur 1	rim	top bar/block 252-276 left edge	2.9080
-ARTG1-SH	exposure -2, shadows +100	fringed edges / blur 1	rim	top bar/block 252-276 right edge	3.0702
-ARTG1-SH	exposure -2, shadows +100	fringed edges / blur 1	rim	top bar/block 416-464 left edge	2.9252
-ARTG1-SH	exposure -2, shadows +100	fringed edges / blur 1	rim	top bar/block 416-464 right edge	3.0864
-ARTG1-SH	exposure -2, shadows +100	fringed edges / blur 1	rim	top bar/block 624-784 left edge	2.9391
-ARTG1-SH	exposure -2, shadows +100	fringed edges / blur 1	rim	top bar/block 624-784 right edge	3.0933
-ARTG1-SH	exposure -2, shadows +100	fringed edges / blur 1	rim	top bar/block 984-1384 left edge	2.9404
-ARTG1-SH	exposure -2, shadows +100	fringed edges / blur 1	rim	top bar/block 984-1384 right edge	3.0977
 ARTG1-SH	exposure -2, shadows +100	grey steps / blur 1	rim	bottom background 0-100 right edge	4.5593
 ARTG1-SH	exposure -2, shadows +100	grey steps / blur 1	rim	bottom background 112-252 left edge	4.5756
 ARTG1-SH	exposure -2, shadows +100	grey steps / blur 1	rim	bottom background 112-252 right edge	4.5058
@@ -332,16 +297,16 @@ ARTG1-SH	exposure -2, shadows +100	grey steps / blur 1	rim	bottom bar/block 624-
 ARTG1-SH	exposure -2, shadows +100	grey steps / blur 1	rim	bottom bar/block 624-784 right edge	6.5295
 ARTG1-SH	exposure -2, shadows +100	grey steps / blur 1	rim	bottom bar/block 984-1384 left edge	6.6450
 ARTG1-SH	exposure -2, shadows +100	grey steps / blur 1	rim	bottom bar/block 984-1384 right edge	6.5608
-ARTG1-SH	exposure -2, shadows +100	grey steps / blur 1	rim	top bar/block 100-112 left edge	11.2928
-ARTG1-SH	exposure -2, shadows +100	grey steps / blur 1	rim	top bar/block 100-112 right edge	11.1862
-ARTG1-SH	exposure -2, shadows +100	grey steps / blur 1	rim	top bar/block 252-276 left edge	11.5757
-ARTG1-SH	exposure -2, shadows +100	grey steps / blur 1	rim	top bar/block 252-276 right edge	11.5804
-ARTG1-SH	exposure -2, shadows +100	grey steps / blur 1	rim	top bar/block 416-464 left edge	11.5715
-ARTG1-SH	exposure -2, shadows +100	grey steps / blur 1	rim	top bar/block 416-464 right edge	11.5724
-ARTG1-SH	exposure -2, shadows +100	grey steps / blur 1	rim	top bar/block 624-784 left edge	11.5596
-ARTG1-SH	exposure -2, shadows +100	grey steps / blur 1	rim	top bar/block 624-784 right edge	11.5732
-ARTG1-SH	exposure -2, shadows +100	grey steps / blur 1	rim	top bar/block 984-1384 left edge	11.6029
-ARTG1-SH	exposure -2, shadows +100	grey steps / blur 1	rim	top bar/block 984-1384 right edge	11.5971
+ARTG1-SH	exposure -2, shadows +100	grey steps / blur 1	rim	top bar/block 100-112 left edge	5.8195
+ARTG1-SH	exposure -2, shadows +100	grey steps / blur 1	rim	top bar/block 100-112 right edge	5.7132
+ARTG1-SH	exposure -2, shadows +100	grey steps / blur 1	rim	top bar/block 252-276 left edge	5.8243
+ARTG1-SH	exposure -2, shadows +100	grey steps / blur 1	rim	top bar/block 252-276 right edge	5.8020
+ARTG1-SH	exposure -2, shadows +100	grey steps / blur 1	rim	top bar/block 416-464 left edge	5.8403
+ARTG1-SH	exposure -2, shadows +100	grey steps / blur 1	rim	top bar/block 416-464 right edge	5.8273
+ARTG1-SH	exposure -2, shadows +100	grey steps / blur 1	rim	top bar/block 624-784 left edge	5.8265
+ARTG1-SH	exposure -2, shadows +100	grey steps / blur 1	rim	top bar/block 624-784 right edge	5.8422
+ARTG1-SH	exposure -2, shadows +100	grey steps / blur 1	rim	top bar/block 984-1384 left edge	5.8699
+ARTG1-SH	exposure -2, shadows +100	grey steps / blur 1	rim	top bar/block 984-1384 right edge	5.8594
 ARTG1-SH	exposure -2, shadows +100	narrow bright bars, ISO 6400	rim	bottom bar/block 1060-1360 left edge	9.2537
 ARTG1-SH	exposure -2, shadows +100	narrow bright bars, ISO 6400	rim	bottom bar/block 1060-1360 right edge	9.2216
 ARTG1-SH	exposure -2, shadows +100	narrow bright bars, ISO 6400	rim	bottom bar/block 160-180 left edge	9.2871
@@ -378,26 +343,26 @@ ARTG1-SH	exposure -2, shadows +100	sign letters / blur 1	rim	bottom bar/block 62
 ARTG1-SH	exposure -2, shadows +100	sign letters / blur 1	rim	bottom bar/block 624-784 right edge	8.9170
 ARTG1-SH	exposure -2, shadows +100	sign letters / blur 1	rim	bottom bar/block 984-1384 left edge	8.9006
 ARTG1-SH	exposure -2, shadows +100	sign letters / blur 1	rim	bottom bar/block 984-1384 right edge	8.8835
-ARTG1-SH	exposure -2, shadows +100	sign letters / blur 1	rim	top background 0-100 right edge	1.3132
-ARTG1-SH	exposure -2, shadows +100	sign letters / blur 1	rim	top background 112-252 left edge	1.3175
-ARTG1-SH	exposure -2, shadows +100	sign letters / blur 1	rim	top background 112-252 right edge	1.3177
+ARTG1-SH	exposure -2, shadows +100	sign letters / blur 1	rim	top background 0-100 right edge	1.0397
+ARTG1-SH	exposure -2, shadows +100	sign letters / blur 1	rim	top background 112-252 left edge	1.0402
+ARTG1-SH	exposure -2, shadows +100	sign letters / blur 1	rim	top background 112-252 right edge	1.0412
 ARTG1-SH	exposure -2, shadows +100	sign letters / blur 1	rim	top background 1384-1620 left edge	1.3139
-ARTG1-SH	exposure -2, shadows +100	sign letters / blur 1	rim	top background 276-416 left edge	1.3316
-ARTG1-SH	exposure -2, shadows +100	sign letters / blur 1	rim	top background 276-416 right edge	1.3141
-ARTG1-SH	exposure -2, shadows +100	sign letters / blur 1	rim	top background 464-624 left edge	1.3210
-ARTG1-SH	exposure -2, shadows +100	sign letters / blur 1	rim	top background 464-624 right edge	1.3101
-ARTG1-SH	exposure -2, shadows +100	sign letters / blur 1	rim	top background 784-984 left edge	1.3455
+ARTG1-SH	exposure -2, shadows +100	sign letters / blur 1	rim	top background 276-416 left edge	1.0453
+ARTG1-SH	exposure -2, shadows +100	sign letters / blur 1	rim	top background 276-416 right edge	1.0347
+ARTG1-SH	exposure -2, shadows +100	sign letters / blur 1	rim	top background 464-624 left edge	1.0442
+ARTG1-SH	exposure -2, shadows +100	sign letters / blur 1	rim	top background 464-624 right edge	1.0443
+ARTG1-SH	exposure -2, shadows +100	sign letters / blur 1	rim	top background 784-984 left edge	1.0345
 ARTG1-SH	exposure -2, shadows +100	sign letters / blur 1	rim	top background 784-984 right edge	1.3004
-ARTG1-SH	exposure -2, shadows +100	sign letters / blur 1	rim	top bar/block 100-112 left edge	10.6877
-ARTG1-SH	exposure -2, shadows +100	sign letters / blur 1	rim	top bar/block 100-112 right edge	10.4962
-ARTG1-SH	exposure -2, shadows +100	sign letters / blur 1	rim	top bar/block 252-276 left edge	10.8771
-ARTG1-SH	exposure -2, shadows +100	sign letters / blur 1	rim	top bar/block 252-276 right edge	10.8589
-ARTG1-SH	exposure -2, shadows +100	sign letters / blur 1	rim	top bar/block 416-464 left edge	10.8806
-ARTG1-SH	exposure -2, shadows +100	sign letters / blur 1	rim	top bar/block 416-464 right edge	10.8941
-ARTG1-SH	exposure -2, shadows +100	sign letters / blur 1	rim	top bar/block 624-784 left edge	10.8888
-ARTG1-SH	exposure -2, shadows +100	sign letters / blur 1	rim	top bar/block 624-784 right edge	10.8676
-ARTG1-SH	exposure -2, shadows +100	sign letters / blur 1	rim	top bar/block 984-1384 left edge	10.9207
-ARTG1-SH	exposure -2, shadows +100	sign letters / blur 1	rim	top bar/block 984-1384 right edge	10.8955
+ARTG1-SH	exposure -2, shadows +100	sign letters / blur 1	rim	top bar/block 100-112 left edge	2.8794
+ARTG1-SH	exposure -2, shadows +100	sign letters / blur 1	rim	top bar/block 100-112 right edge	2.7510
+ARTG1-SH	exposure -2, shadows +100	sign letters / blur 1	rim	top bar/block 252-276 left edge	3.0482
+ARTG1-SH	exposure -2, shadows +100	sign letters / blur 1	rim	top bar/block 252-276 right edge	2.9347
+ARTG1-SH	exposure -2, shadows +100	sign letters / blur 1	rim	top bar/block 416-464 left edge	3.0557
+ARTG1-SH	exposure -2, shadows +100	sign letters / blur 1	rim	top bar/block 416-464 right edge	3.0326
+ARTG1-SH	exposure -2, shadows +100	sign letters / blur 1	rim	top bar/block 624-784 left edge	3.0534
+ARTG1-SH	exposure -2, shadows +100	sign letters / blur 1	rim	top bar/block 624-784 right edge	3.0515
+ARTG1-SH	exposure -2, shadows +100	sign letters / blur 1	rim	top bar/block 984-1384 left edge	3.0580
+ARTG1-SH	exposure -2, shadows +100	sign letters / blur 1	rim	top bar/block 984-1384 right edge	3.0509
 ARTG1-SH	highlights -100, shadows +100	LED red / cyan wall / blur 1	rim	bottom bar/block 252-276 left edge	2.0473
 ARTG1-SH	highlights -100, shadows +100	LED red / cyan wall / blur 1	rim	bottom bar/block 252-276 right edge	2.0810
 ARTG1-SH	highlights -100, shadows +100	LED red / cyan wall / blur 1	rim	bottom bar/block 416-464 left edge	2.1171
@@ -416,46 +381,26 @@ ARTG1-SH	highlights -100, shadows +100	LED red / cyan wall / blur 1	rim	top bar/
 ARTG1-SH	highlights -100, shadows +100	LED red / cyan wall / blur 1	rim	top bar/block 624-784 right edge	2.1593
 ARTG1-SH	highlights -100, shadows +100	LED red / cyan wall / blur 1	rim	top bar/block 984-1384 left edge	2.1952
 ARTG1-SH	highlights -100, shadows +100	LED red / cyan wall / blur 1	rim	top bar/block 984-1384 right edge	2.2008
-ARTG1-SH	highlights -100, shadows +100	clipped highlights / blur 1	rim	bottom background 0-100 right edge	9.0004
-ARTG1-SH	highlights -100, shadows +100	clipped highlights / blur 1	rim	bottom background 112-252 left edge	9.0126
-ARTG1-SH	highlights -100, shadows +100	clipped highlights / blur 1	rim	bottom background 112-252 right edge	8.9619
-ARTG1-SH	highlights -100, shadows +100	clipped highlights / blur 1	rim	bottom background 1384-1620 left edge	9.0126
-ARTG1-SH	highlights -100, shadows +100	clipped highlights / blur 1	rim	bottom background 276-416 left edge	9.0033
-ARTG1-SH	highlights -100, shadows +100	clipped highlights / blur 1	rim	bottom background 276-416 right edge	9.0332
-ARTG1-SH	highlights -100, shadows +100	clipped highlights / blur 1	rim	bottom background 464-624 left edge	8.9953
-ARTG1-SH	highlights -100, shadows +100	clipped highlights / blur 1	rim	bottom background 464-624 right edge	9.0043
-ARTG1-SH	highlights -100, shadows +100	clipped highlights / blur 1	rim	bottom background 784-984 left edge	8.9956
-ARTG1-SH	highlights -100, shadows +100	clipped highlights / blur 1	rim	bottom background 784-984 right edge	9.0071
-ARTG1-SH	highlights -100, shadows +100	clipped highlights / blur 1	rim	top background 0-100 right edge	8.3998
-ARTG1-SH	highlights -100, shadows +100	clipped highlights / blur 1	rim	top background 112-252 left edge	8.4070
-ARTG1-SH	highlights -100, shadows +100	clipped highlights / blur 1	rim	top background 112-252 right edge	8.4042
-ARTG1-SH	highlights -100, shadows +100	clipped highlights / blur 1	rim	top background 1384-1620 left edge	8.4045
-ARTG1-SH	highlights -100, shadows +100	clipped highlights / blur 1	rim	top background 276-416 left edge	8.4123
-ARTG1-SH	highlights -100, shadows +100	clipped highlights / blur 1	rim	top background 276-416 right edge	8.3953
-ARTG1-SH	highlights -100, shadows +100	clipped highlights / blur 1	rim	top background 464-624 left edge	8.4173
-ARTG1-SH	highlights -100, shadows +100	clipped highlights / blur 1	rim	top background 464-624 right edge	8.4014
-ARTG1-SH	highlights -100, shadows +100	clipped highlights / blur 1	rim	top background 784-984 left edge	8.4163
-ARTG1-SH	highlights -100, shadows +100	clipped highlights / blur 1	rim	top background 784-984 right edge	8.4091
-ARTG1-SH	highlights -100, shadows +100	clipped highlights / blur 4	rim	bottom background 0-100 right edge	1.5812
-ARTG1-SH	highlights -100, shadows +100	clipped highlights / blur 4	rim	bottom background 112-252 left edge	1.5801
-ARTG1-SH	highlights -100, shadows +100	clipped highlights / blur 4	rim	bottom background 112-252 right edge	1.5588
-ARTG1-SH	highlights -100, shadows +100	clipped highlights / blur 4	rim	bottom background 1384-1620 left edge	1.5806
-ARTG1-SH	highlights -100, shadows +100	clipped highlights / blur 4	rim	bottom background 276-416 left edge	1.5694
-ARTG1-SH	highlights -100, shadows +100	clipped highlights / blur 4	rim	bottom background 276-416 right edge	1.5164
-ARTG1-SH	highlights -100, shadows +100	clipped highlights / blur 4	rim	bottom background 464-624 left edge	1.5814
-ARTG1-SH	highlights -100, shadows +100	clipped highlights / blur 4	rim	bottom background 464-624 right edge	1.5902
-ARTG1-SH	highlights -100, shadows +100	clipped highlights / blur 4	rim	bottom background 784-984 left edge	1.5470
-ARTG1-SH	highlights -100, shadows +100	clipped highlights / blur 4	rim	bottom background 784-984 right edge	1.5573
-ARTG1-SH	highlights -100, shadows +100	clipped highlights / blur 4	rim	top background 0-100 right edge	1.4896
-ARTG1-SH	highlights -100, shadows +100	clipped highlights / blur 4	rim	top background 112-252 left edge	1.4274
-ARTG1-SH	highlights -100, shadows +100	clipped highlights / blur 4	rim	top background 112-252 right edge	1.5336
-ARTG1-SH	highlights -100, shadows +100	clipped highlights / blur 4	rim	top background 1384-1620 left edge	1.4739
-ARTG1-SH	highlights -100, shadows +100	clipped highlights / blur 4	rim	top background 276-416 left edge	1.4678
-ARTG1-SH	highlights -100, shadows +100	clipped highlights / blur 4	rim	top background 276-416 right edge	1.4679
-ARTG1-SH	highlights -100, shadows +100	clipped highlights / blur 4	rim	top background 464-624 left edge	1.4404
-ARTG1-SH	highlights -100, shadows +100	clipped highlights / blur 4	rim	top background 464-624 right edge	1.4594
-ARTG1-SH	highlights -100, shadows +100	clipped highlights / blur 4	rim	top background 784-984 left edge	1.4425
-ARTG1-SH	highlights -100, shadows +100	clipped highlights / blur 4	rim	top background 784-984 right edge	1.4632
+ARTG1-SH	highlights -100, shadows +100	clipped highlights / blur 4	rim	bottom background 0-100 right edge	1.0272
+ARTG1-SH	highlights -100, shadows +100	clipped highlights / blur 4	rim	bottom background 112-252 left edge	1.0399
+ARTG1-SH	highlights -100, shadows +100	clipped highlights / blur 4	rim	bottom background 112-252 right edge	1.0230
+ARTG1-SH	highlights -100, shadows +100	clipped highlights / blur 4	rim	bottom background 1384-1620 left edge	1.0512
+ARTG1-SH	highlights -100, shadows +100	clipped highlights / blur 4	rim	bottom background 276-416 left edge	1.0247
+ARTG1-SH	highlights -100, shadows +100	clipped highlights / blur 4	rim	bottom background 276-416 right edge	1.0132
+ARTG1-SH	highlights -100, shadows +100	clipped highlights / blur 4	rim	bottom background 464-624 left edge	1.0210
+ARTG1-SH	highlights -100, shadows +100	clipped highlights / blur 4	rim	bottom background 464-624 right edge	1.0398
+ARTG1-SH	highlights -100, shadows +100	clipped highlights / blur 4	rim	bottom background 784-984 left edge	1.0664
+ARTG1-SH	highlights -100, shadows +100	clipped highlights / blur 4	rim	bottom background 784-984 right edge	1.0531
+ARTG1-SH	highlights -100, shadows +100	clipped highlights / blur 4	rim	top background 0-100 right edge	1.0903
+ARTG1-SH	highlights -100, shadows +100	clipped highlights / blur 4	rim	top background 112-252 left edge	1.0597
+ARTG1-SH	highlights -100, shadows +100	clipped highlights / blur 4	rim	top background 112-252 right edge	1.1466
+ARTG1-SH	highlights -100, shadows +100	clipped highlights / blur 4	rim	top background 1384-1620 left edge	1.1215
+ARTG1-SH	highlights -100, shadows +100	clipped highlights / blur 4	rim	top background 276-416 left edge	1.1462
+ARTG1-SH	highlights -100, shadows +100	clipped highlights / blur 4	rim	top background 276-416 right edge	1.1685
+ARTG1-SH	highlights -100, shadows +100	clipped highlights / blur 4	rim	top background 464-624 left edge	1.0869
+ARTG1-SH	highlights -100, shadows +100	clipped highlights / blur 4	rim	top background 464-624 right edge	1.0777
+ARTG1-SH	highlights -100, shadows +100	clipped highlights / blur 4	rim	top background 784-984 left edge	1.1250
+ARTG1-SH	highlights -100, shadows +100	clipped highlights / blur 4	rim	top background 784-984 right edge	1.1272
 ARTG1-SH	highlights -100, shadows +100	fringed edges / blur 1	rim	bottom background 0-100 right edge	3.0507
 ARTG1-SH	highlights -100, shadows +100	fringed edges / blur 1	rim	bottom background 112-252 left edge	3.2343
 ARTG1-SH	highlights -100, shadows +100	fringed edges / blur 1	rim	bottom background 112-252 right edge	3.1146
@@ -466,16 +411,16 @@ ARTG1-SH	highlights -100, shadows +100	fringed edges / blur 1	rim	bottom backgro
 ARTG1-SH	highlights -100, shadows +100	fringed edges / blur 1	rim	bottom background 464-624 right edge	3.0995
 ARTG1-SH	highlights -100, shadows +100	fringed edges / blur 1	rim	bottom background 784-984 left edge	3.1675
 ARTG1-SH	highlights -100, shadows +100	fringed edges / blur 1	rim	bottom background 784-984 right edge	3.0976
-ARTG1-SH	highlights -100, shadows +100	fringed edges / blur 1	rim	top background 0-100 right edge	7.6357
-ARTG1-SH	highlights -100, shadows +100	fringed edges / blur 1	rim	top background 112-252 left edge	7.2790
-ARTG1-SH	highlights -100, shadows +100	fringed edges / blur 1	rim	top background 112-252 right edge	7.6719
-ARTG1-SH	highlights -100, shadows +100	fringed edges / blur 1	rim	top background 1384-1620 left edge	7.3009
-ARTG1-SH	highlights -100, shadows +100	fringed edges / blur 1	rim	top background 276-416 left edge	7.2513
-ARTG1-SH	highlights -100, shadows +100	fringed edges / blur 1	rim	top background 276-416 right edge	7.6963
-ARTG1-SH	highlights -100, shadows +100	fringed edges / blur 1	rim	top background 464-624 left edge	7.2390
-ARTG1-SH	highlights -100, shadows +100	fringed edges / blur 1	rim	top background 464-624 right edge	7.6141
-ARTG1-SH	highlights -100, shadows +100	fringed edges / blur 1	rim	top background 784-984 left edge	7.2974
-ARTG1-SH	highlights -100, shadows +100	fringed edges / blur 1	rim	top background 784-984 right edge	7.6641
+ARTG1-SH	highlights -100, shadows +100	fringed edges / blur 1	rim	top background 0-100 right edge	2.2521
+ARTG1-SH	highlights -100, shadows +100	fringed edges / blur 1	rim	top background 112-252 left edge	2.2075
+ARTG1-SH	highlights -100, shadows +100	fringed edges / blur 1	rim	top background 112-252 right edge	2.2746
+ARTG1-SH	highlights -100, shadows +100	fringed edges / blur 1	rim	top background 1384-1620 left edge	2.2213
+ARTG1-SH	highlights -100, shadows +100	fringed edges / blur 1	rim	top background 276-416 left edge	2.1858
+ARTG1-SH	highlights -100, shadows +100	fringed edges / blur 1	rim	top background 276-416 right edge	2.3028
+ARTG1-SH	highlights -100, shadows +100	fringed edges / blur 1	rim	top background 464-624 left edge	2.1687
+ARTG1-SH	highlights -100, shadows +100	fringed edges / blur 1	rim	top background 464-624 right edge	2.2231
+ARTG1-SH	highlights -100, shadows +100	fringed edges / blur 1	rim	top background 784-984 left edge	2.2291
+ARTG1-SH	highlights -100, shadows +100	fringed edges / blur 1	rim	top background 784-984 right edge	2.2657
 ARTG1-SH	highlights -100, shadows +100	grey steps / blur 1	rim	bottom background 0-100 right edge	8.0564
 ARTG1-SH	highlights -100, shadows +100	grey steps / blur 1	rim	bottom background 112-252 left edge	8.0483
 ARTG1-SH	highlights -100, shadows +100	grey steps / blur 1	rim	bottom background 112-252 right edge	8.0525
@@ -486,16 +431,16 @@ ARTG1-SH	highlights -100, shadows +100	grey steps / blur 1	rim	bottom background
 ARTG1-SH	highlights -100, shadows +100	grey steps / blur 1	rim	bottom background 464-624 right edge	8.0180
 ARTG1-SH	highlights -100, shadows +100	grey steps / blur 1	rim	bottom background 784-984 left edge	8.0811
 ARTG1-SH	highlights -100, shadows +100	grey steps / blur 1	rim	bottom background 784-984 right edge	8.0492
-ARTG1-SH	highlights -100, shadows +100	grey steps / blur 1	rim	top background 0-100 right edge	2.6406
-ARTG1-SH	highlights -100, shadows +100	grey steps / blur 1	rim	top background 112-252 left edge	2.5884
-ARTG1-SH	highlights -100, shadows +100	grey steps / blur 1	rim	top background 112-252 right edge	2.7087
-ARTG1-SH	highlights -100, shadows +100	grey steps / blur 1	rim	top background 1384-1620 left edge	2.6287
-ARTG1-SH	highlights -100, shadows +100	grey steps / blur 1	rim	top background 276-416 left edge	2.6360
-ARTG1-SH	highlights -100, shadows +100	grey steps / blur 1	rim	top background 276-416 right edge	2.5925
-ARTG1-SH	highlights -100, shadows +100	grey steps / blur 1	rim	top background 464-624 left edge	2.6509
-ARTG1-SH	highlights -100, shadows +100	grey steps / blur 1	rim	top background 464-624 right edge	2.6106
-ARTG1-SH	highlights -100, shadows +100	grey steps / blur 1	rim	top background 784-984 left edge	2.5780
-ARTG1-SH	highlights -100, shadows +100	grey steps / blur 1	rim	top background 784-984 right edge	2.7172
+ARTG1-SH	highlights -100, shadows +100	grey steps / blur 1	rim	top background 0-100 right edge	2.0292
+ARTG1-SH	highlights -100, shadows +100	grey steps / blur 1	rim	top background 112-252 left edge	1.8925
+ARTG1-SH	highlights -100, shadows +100	grey steps / blur 1	rim	top background 112-252 right edge	1.8786
+ARTG1-SH	highlights -100, shadows +100	grey steps / blur 1	rim	top background 1384-1620 left edge	1.8943
+ARTG1-SH	highlights -100, shadows +100	grey steps / blur 1	rim	top background 276-416 left edge	1.8012
+ARTG1-SH	highlights -100, shadows +100	grey steps / blur 1	rim	top background 276-416 right edge	1.9592
+ARTG1-SH	highlights -100, shadows +100	grey steps / blur 1	rim	top background 464-624 left edge	1.9377
+ARTG1-SH	highlights -100, shadows +100	grey steps / blur 1	rim	top background 464-624 right edge	1.8778
+ARTG1-SH	highlights -100, shadows +100	grey steps / blur 1	rim	top background 784-984 left edge	1.8735
+ARTG1-SH	highlights -100, shadows +100	grey steps / blur 1	rim	top background 784-984 right edge	1.8681
 ARTG1-SH	highlights -100, shadows +100	grey steps / blur 4	rim	bottom background 0-100 right edge	1.2702
 ARTG1-SH	highlights -100, shadows +100	grey steps / blur 4	rim	bottom background 112-252 left edge	1.2229
 ARTG1-SH	highlights -100, shadows +100	grey steps / blur 4	rim	bottom background 112-252 right edge	1.2828
@@ -547,16 +492,16 @@ ARTG1-SH	highlights -100, shadows +100	sign letters / blur 1	rim	bottom backgrou
 ARTG1-SH	highlights -100, shadows +100	sign letters / blur 1	rim	bottom background 464-624 right edge	3.3007
 ARTG1-SH	highlights -100, shadows +100	sign letters / blur 1	rim	bottom background 784-984 left edge	3.2033
 ARTG1-SH	highlights -100, shadows +100	sign letters / blur 1	rim	bottom background 784-984 right edge	3.3305
-ARTG1-SH	highlights -100, shadows +100	sign letters / blur 1	rim	top background 0-100 right edge	4.0116
-ARTG1-SH	highlights -100, shadows +100	sign letters / blur 1	rim	top background 112-252 left edge	4.0278
-ARTG1-SH	highlights -100, shadows +100	sign letters / blur 1	rim	top background 112-252 right edge	4.0464
-ARTG1-SH	highlights -100, shadows +100	sign letters / blur 1	rim	top background 1384-1620 left edge	4.0577
-ARTG1-SH	highlights -100, shadows +100	sign letters / blur 1	rim	top background 276-416 left edge	3.9691
-ARTG1-SH	highlights -100, shadows +100	sign letters / blur 1	rim	top background 276-416 right edge	3.9667
-ARTG1-SH	highlights -100, shadows +100	sign letters / blur 1	rim	top background 464-624 left edge	4.0294
-ARTG1-SH	highlights -100, shadows +100	sign letters / blur 1	rim	top background 464-624 right edge	4.0553
-ARTG1-SH	highlights -100, shadows +100	sign letters / blur 1	rim	top background 784-984 left edge	3.9912
-ARTG1-SH	highlights -100, shadows +100	sign letters / blur 1	rim	top background 784-984 right edge	4.0234
+ARTG1-SH	highlights -100, shadows +100	sign letters / blur 1	rim	top background 0-100 right edge	2.3311
+ARTG1-SH	highlights -100, shadows +100	sign letters / blur 1	rim	top background 112-252 left edge	2.3459
+ARTG1-SH	highlights -100, shadows +100	sign letters / blur 1	rim	top background 112-252 right edge	2.2997
+ARTG1-SH	highlights -100, shadows +100	sign letters / blur 1	rim	top background 1384-1620 left edge	2.2723
+ARTG1-SH	highlights -100, shadows +100	sign letters / blur 1	rim	top background 276-416 left edge	2.2462
+ARTG1-SH	highlights -100, shadows +100	sign letters / blur 1	rim	top background 276-416 right edge	2.2053
+ARTG1-SH	highlights -100, shadows +100	sign letters / blur 1	rim	top background 464-624 left edge	2.2747
+ARTG1-SH	highlights -100, shadows +100	sign letters / blur 1	rim	top background 464-624 right edge	2.3366
+ARTG1-SH	highlights -100, shadows +100	sign letters / blur 1	rim	top background 784-984 left edge	2.4077
+ARTG1-SH	highlights -100, shadows +100	sign letters / blur 1	rim	top background 784-984 right edge	2.2237
 ARTG1-SH	highlights -100, shadows +100	sign letters / blur 4	rim	bottom background 0-100 right edge	1.3694
 ARTG1-SH	highlights -100, shadows +100	sign letters / blur 4	rim	bottom background 112-252 left edge	1.3168
 ARTG1-SH	highlights -100, shadows +100	sign letters / blur 4	rim	bottom background 112-252 right edge	1.4217
@@ -605,46 +550,6 @@ ARTG1-SH	shadows +100	LED red / cyan wall / blur 1	rim	top bar/block 624-784 lef
 ARTG1-SH	shadows +100	LED red / cyan wall / blur 1	rim	top bar/block 624-784 right edge	2.1588
 ARTG1-SH	shadows +100	LED red / cyan wall / blur 1	rim	top bar/block 984-1384 left edge	2.1948
 ARTG1-SH	shadows +100	LED red / cyan wall / blur 1	rim	top bar/block 984-1384 right edge	2.2008
-ARTG1-SH	shadows +100	clipped highlights / blur 1	rim	bottom background 0-100 right edge	9.5591
-ARTG1-SH	shadows +100	clipped highlights / blur 1	rim	bottom background 112-252 left edge	9.5800
-ARTG1-SH	shadows +100	clipped highlights / blur 1	rim	bottom background 112-252 right edge	9.5381
-ARTG1-SH	shadows +100	clipped highlights / blur 1	rim	bottom background 1384-1620 left edge	9.5855
-ARTG1-SH	shadows +100	clipped highlights / blur 1	rim	bottom background 276-416 left edge	9.5741
-ARTG1-SH	shadows +100	clipped highlights / blur 1	rim	bottom background 276-416 right edge	9.5997
-ARTG1-SH	shadows +100	clipped highlights / blur 1	rim	bottom background 464-624 left edge	9.5636
-ARTG1-SH	shadows +100	clipped highlights / blur 1	rim	bottom background 464-624 right edge	9.5697
-ARTG1-SH	shadows +100	clipped highlights / blur 1	rim	bottom background 784-984 left edge	9.5610
-ARTG1-SH	shadows +100	clipped highlights / blur 1	rim	bottom background 784-984 right edge	9.5821
-ARTG1-SH	shadows +100	clipped highlights / blur 1	rim	top background 0-100 right edge	8.9502
-ARTG1-SH	shadows +100	clipped highlights / blur 1	rim	top background 112-252 left edge	8.9556
-ARTG1-SH	shadows +100	clipped highlights / blur 1	rim	top background 112-252 right edge	8.9532
-ARTG1-SH	shadows +100	clipped highlights / blur 1	rim	top background 1384-1620 left edge	8.9574
-ARTG1-SH	shadows +100	clipped highlights / blur 1	rim	top background 276-416 left edge	8.9652
-ARTG1-SH	shadows +100	clipped highlights / blur 1	rim	top background 276-416 right edge	8.9419
-ARTG1-SH	shadows +100	clipped highlights / blur 1	rim	top background 464-624 left edge	8.9589
-ARTG1-SH	shadows +100	clipped highlights / blur 1	rim	top background 464-624 right edge	8.9542
-ARTG1-SH	shadows +100	clipped highlights / blur 1	rim	top background 784-984 left edge	8.9587
-ARTG1-SH	shadows +100	clipped highlights / blur 1	rim	top background 784-984 right edge	8.9618
-ARTG1-SH	shadows +100	clipped highlights / blur 4	rim	bottom background 0-100 right edge	1.2179
-ARTG1-SH	shadows +100	clipped highlights / blur 4	rim	bottom background 112-252 left edge	1.2351
-ARTG1-SH	shadows +100	clipped highlights / blur 4	rim	bottom background 112-252 right edge	1.1934
-ARTG1-SH	shadows +100	clipped highlights / blur 4	rim	bottom background 1384-1620 left edge	1.2222
-ARTG1-SH	shadows +100	clipped highlights / blur 4	rim	bottom background 276-416 left edge	1.2301
-ARTG1-SH	shadows +100	clipped highlights / blur 4	rim	bottom background 276-416 right edge	1.1603
-ARTG1-SH	shadows +100	clipped highlights / blur 4	rim	bottom background 464-624 left edge	1.2011
-ARTG1-SH	shadows +100	clipped highlights / blur 4	rim	bottom background 464-624 right edge	1.2207
-ARTG1-SH	shadows +100	clipped highlights / blur 4	rim	bottom background 784-984 left edge	1.2541
-ARTG1-SH	shadows +100	clipped highlights / blur 4	rim	bottom background 784-984 right edge	1.1887
-ARTG1-SH	shadows +100	clipped highlights / blur 4	rim	top background 0-100 right edge	1.1237
-ARTG1-SH	shadows +100	clipped highlights / blur 4	rim	top background 112-252 left edge	1.0449
-ARTG1-SH	shadows +100	clipped highlights / blur 4	rim	top background 112-252 right edge	1.1750
-ARTG1-SH	shadows +100	clipped highlights / blur 4	rim	top background 1384-1620 left edge	1.0762
-ARTG1-SH	shadows +100	clipped highlights / blur 4	rim	top background 276-416 left edge	1.0425
-ARTG1-SH	shadows +100	clipped highlights / blur 4	rim	top background 276-416 right edge	1.1004
-ARTG1-SH	shadows +100	clipped highlights / blur 4	rim	top background 464-624 left edge	1.0626
-ARTG1-SH	shadows +100	clipped highlights / blur 4	rim	top background 464-624 right edge	1.0609
-ARTG1-SH	shadows +100	clipped highlights / blur 4	rim	top background 784-984 left edge	1.0727
-ARTG1-SH	shadows +100	clipped highlights / blur 4	rim	top background 784-984 right edge	1.0923
 ARTG1-SH	shadows +100	fringed edges / blur 1	rim	bottom background 0-100 right edge	3.0471
 ARTG1-SH	shadows +100	fringed edges / blur 1	rim	bottom background 112-252 left edge	3.2333
 ARTG1-SH	shadows +100	fringed edges / blur 1	rim	bottom background 112-252 right edge	3.1133
@@ -655,16 +560,16 @@ ARTG1-SH	shadows +100	fringed edges / blur 1	rim	bottom background 464-624 left 
 ARTG1-SH	shadows +100	fringed edges / blur 1	rim	bottom background 464-624 right edge	3.0961
 ARTG1-SH	shadows +100	fringed edges / blur 1	rim	bottom background 784-984 left edge	3.1683
 ARTG1-SH	shadows +100	fringed edges / blur 1	rim	bottom background 784-984 right edge	3.0966
-ARTG1-SH	shadows +100	fringed edges / blur 1	rim	top background 0-100 right edge	7.6390
-ARTG1-SH	shadows +100	fringed edges / blur 1	rim	top background 112-252 left edge	7.2803
-ARTG1-SH	shadows +100	fringed edges / blur 1	rim	top background 112-252 right edge	7.6722
-ARTG1-SH	shadows +100	fringed edges / blur 1	rim	top background 1384-1620 left edge	7.2998
-ARTG1-SH	shadows +100	fringed edges / blur 1	rim	top background 276-416 left edge	7.2500
-ARTG1-SH	shadows +100	fringed edges / blur 1	rim	top background 276-416 right edge	7.6896
-ARTG1-SH	shadows +100	fringed edges / blur 1	rim	top background 464-624 left edge	7.2367
-ARTG1-SH	shadows +100	fringed edges / blur 1	rim	top background 464-624 right edge	7.6150
-ARTG1-SH	shadows +100	fringed edges / blur 1	rim	top background 784-984 left edge	7.2978
-ARTG1-SH	shadows +100	fringed edges / blur 1	rim	top background 784-984 right edge	7.6637
+ARTG1-SH	shadows +100	fringed edges / blur 1	rim	top background 0-100 right edge	2.2487
+ARTG1-SH	shadows +100	fringed edges / blur 1	rim	top background 112-252 left edge	2.2061
+ARTG1-SH	shadows +100	fringed edges / blur 1	rim	top background 112-252 right edge	2.2742
+ARTG1-SH	shadows +100	fringed edges / blur 1	rim	top background 1384-1620 left edge	2.2192
+ARTG1-SH	shadows +100	fringed edges / blur 1	rim	top background 276-416 left edge	2.1827
+ARTG1-SH	shadows +100	fringed edges / blur 1	rim	top background 276-416 right edge	2.2960
+ARTG1-SH	shadows +100	fringed edges / blur 1	rim	top background 464-624 left edge	2.1663
+ARTG1-SH	shadows +100	fringed edges / blur 1	rim	top background 464-624 right edge	2.2193
+ARTG1-SH	shadows +100	fringed edges / blur 1	rim	top background 784-984 left edge	2.2272
+ARTG1-SH	shadows +100	fringed edges / blur 1	rim	top background 784-984 right edge	2.2650
 ARTG1-SH	shadows +100	grey steps / blur 1	rim	bottom background 0-100 right edge	8.4763
 ARTG1-SH	shadows +100	grey steps / blur 1	rim	bottom background 112-252 left edge	8.4753
 ARTG1-SH	shadows +100	grey steps / blur 1	rim	bottom background 112-252 right edge	8.4782
@@ -675,16 +580,16 @@ ARTG1-SH	shadows +100	grey steps / blur 1	rim	bottom background 464-624 left edg
 ARTG1-SH	shadows +100	grey steps / blur 1	rim	bottom background 464-624 right edge	8.4423
 ARTG1-SH	shadows +100	grey steps / blur 1	rim	bottom background 784-984 left edge	8.5031
 ARTG1-SH	shadows +100	grey steps / blur 1	rim	bottom background 784-984 right edge	8.4738
-ARTG1-SH	shadows +100	grey steps / blur 1	rim	top background 0-100 right edge	2.6396
-ARTG1-SH	shadows +100	grey steps / blur 1	rim	top background 112-252 left edge	2.5881
-ARTG1-SH	shadows +100	grey steps / blur 1	rim	top background 112-252 right edge	2.7087
-ARTG1-SH	shadows +100	grey steps / blur 1	rim	top background 1384-1620 left edge	2.6275
-ARTG1-SH	shadows +100	grey steps / blur 1	rim	top background 276-416 left edge	2.6359
-ARTG1-SH	shadows +100	grey steps / blur 1	rim	top background 276-416 right edge	2.5922
-ARTG1-SH	shadows +100	grey steps / blur 1	rim	top background 464-624 left edge	2.6506
-ARTG1-SH	shadows +100	grey steps / blur 1	rim	top background 464-624 right edge	2.6103
-ARTG1-SH	shadows +100	grey steps / blur 1	rim	top background 784-984 left edge	2.5778
-ARTG1-SH	shadows +100	grey steps / blur 1	rim	top background 784-984 right edge	2.7167
+ARTG1-SH	shadows +100	grey steps / blur 1	rim	top background 0-100 right edge	2.0283
+ARTG1-SH	shadows +100	grey steps / blur 1	rim	top background 112-252 left edge	1.8922
+ARTG1-SH	shadows +100	grey steps / blur 1	rim	top background 112-252 right edge	1.8785
+ARTG1-SH	shadows +100	grey steps / blur 1	rim	top background 1384-1620 left edge	1.8928
+ARTG1-SH	shadows +100	grey steps / blur 1	rim	top background 276-416 left edge	1.8012
+ARTG1-SH	shadows +100	grey steps / blur 1	rim	top background 276-416 right edge	1.9588
+ARTG1-SH	shadows +100	grey steps / blur 1	rim	top background 464-624 left edge	1.9373
+ARTG1-SH	shadows +100	grey steps / blur 1	rim	top background 464-624 right edge	1.8775
+ARTG1-SH	shadows +100	grey steps / blur 1	rim	top background 784-984 left edge	1.8729
+ARTG1-SH	shadows +100	grey steps / blur 1	rim	top background 784-984 right edge	1.8679
 ARTG1-SH	shadows +100	grey steps / blur 4	rim	bottom background 0-100 right edge	1.1697
 ARTG1-SH	shadows +100	grey steps / blur 4	rim	bottom background 112-252 left edge	1.1235
 ARTG1-SH	shadows +100	grey steps / blur 4	rim	bottom background 112-252 right edge	1.1791
@@ -741,16 +646,16 @@ ARTG1-SH	shadows +100	sign letters / blur 1	rim	bottom bar/block 624-784 left ed
 ARTG1-SH	shadows +100	sign letters / blur 1	rim	bottom bar/block 624-784 right edge	3.6361
 ARTG1-SH	shadows +100	sign letters / blur 1	rim	bottom bar/block 984-1384 left edge	3.6183
 ARTG1-SH	shadows +100	sign letters / blur 1	rim	bottom bar/block 984-1384 right edge	3.6075
-ARTG1-SH	shadows +100	sign letters / blur 1	rim	top background 0-100 right edge	4.0114
-ARTG1-SH	shadows +100	sign letters / blur 1	rim	top background 112-252 left edge	4.0266
-ARTG1-SH	shadows +100	sign letters / blur 1	rim	top background 112-252 right edge	4.0462
-ARTG1-SH	shadows +100	sign letters / blur 1	rim	top background 1384-1620 left edge	4.0577
-ARTG1-SH	shadows +100	sign letters / blur 1	rim	top background 276-416 left edge	3.9688
-ARTG1-SH	shadows +100	sign letters / blur 1	rim	top background 276-416 right edge	3.9666
-ARTG1-SH	shadows +100	sign letters / blur 1	rim	top background 464-624 left edge	4.0292
-ARTG1-SH	shadows +100	sign letters / blur 1	rim	top background 464-624 right edge	4.0547
-ARTG1-SH	shadows +100	sign letters / blur 1	rim	top background 784-984 left edge	3.9911
-ARTG1-SH	shadows +100	sign letters / blur 1	rim	top background 784-984 right edge	4.0232
+ARTG1-SH	shadows +100	sign letters / blur 1	rim	top background 0-100 right edge	2.3301
+ARTG1-SH	shadows +100	sign letters / blur 1	rim	top background 112-252 left edge	2.3445
+ARTG1-SH	shadows +100	sign letters / blur 1	rim	top background 112-252 right edge	2.2991
+ARTG1-SH	shadows +100	sign letters / blur 1	rim	top background 1384-1620 left edge	2.2723
+ARTG1-SH	shadows +100	sign letters / blur 1	rim	top background 276-416 left edge	2.2460
+ARTG1-SH	shadows +100	sign letters / blur 1	rim	top background 276-416 right edge	2.2052
+ARTG1-SH	shadows +100	sign letters / blur 1	rim	top background 464-624 left edge	2.2747
+ARTG1-SH	shadows +100	sign letters / blur 1	rim	top background 464-624 right edge	2.3363
+ARTG1-SH	shadows +100	sign letters / blur 1	rim	top background 784-984 left edge	2.4076
+ARTG1-SH	shadows +100	sign letters / blur 1	rim	top background 784-984 right edge	2.2236
 ARTG1-SH	shadows +100	sign letters / blur 4	rim	bottom background 0-100 right edge	1.3689
 ARTG1-SH	shadows +100	sign letters / blur 4	rim	bottom background 112-252 left edge	1.3151
 ARTG1-SH	shadows +100	sign letters / blur 4	rim	bottom background 112-252 right edge	1.4208
@@ -787,26 +692,6 @@ ARTG1-SH	shadows +50	LED red / cyan wall / blur 1	rim	top bar/block 624-784 left
 ARTG1-SH	shadows +50	LED red / cyan wall / blur 1	rim	top bar/block 624-784 right edge	1.8415
 ARTG1-SH	shadows +50	LED red / cyan wall / blur 1	rim	top bar/block 984-1384 left edge	1.8396
 ARTG1-SH	shadows +50	LED red / cyan wall / blur 1	rim	top bar/block 984-1384 right edge	1.8689
-ARTG1-SH	shadows +50	clipped highlights / blur 1	rim	bottom background 0-100 right edge	3.3725
-ARTG1-SH	shadows +50	clipped highlights / blur 1	rim	bottom background 112-252 left edge	3.3915
-ARTG1-SH	shadows +50	clipped highlights / blur 1	rim	bottom background 112-252 right edge	3.3560
-ARTG1-SH	shadows +50	clipped highlights / blur 1	rim	bottom background 1384-1620 left edge	3.3977
-ARTG1-SH	shadows +50	clipped highlights / blur 1	rim	bottom background 276-416 left edge	3.3889
-ARTG1-SH	shadows +50	clipped highlights / blur 1	rim	bottom background 276-416 right edge	3.4186
-ARTG1-SH	shadows +50	clipped highlights / blur 1	rim	bottom background 464-624 left edge	3.3723
-ARTG1-SH	shadows +50	clipped highlights / blur 1	rim	bottom background 464-624 right edge	3.3838
-ARTG1-SH	shadows +50	clipped highlights / blur 1	rim	bottom background 784-984 left edge	3.3717
-ARTG1-SH	shadows +50	clipped highlights / blur 1	rim	bottom background 784-984 right edge	3.3967
-ARTG1-SH	shadows +50	clipped highlights / blur 1	rim	top background 0-100 right edge	3.1655
-ARTG1-SH	shadows +50	clipped highlights / blur 1	rim	top background 112-252 left edge	3.1663
-ARTG1-SH	shadows +50	clipped highlights / blur 1	rim	top background 112-252 right edge	3.1649
-ARTG1-SH	shadows +50	clipped highlights / blur 1	rim	top background 1384-1620 left edge	3.1702
-ARTG1-SH	shadows +50	clipped highlights / blur 1	rim	top background 276-416 left edge	3.1734
-ARTG1-SH	shadows +50	clipped highlights / blur 1	rim	top background 276-416 right edge	3.1552
-ARTG1-SH	shadows +50	clipped highlights / blur 1	rim	top background 464-624 left edge	3.1701
-ARTG1-SH	shadows +50	clipped highlights / blur 1	rim	top background 464-624 right edge	3.1636
-ARTG1-SH	shadows +50	clipped highlights / blur 1	rim	top background 784-984 left edge	3.1718
-ARTG1-SH	shadows +50	clipped highlights / blur 1	rim	top background 784-984 right edge	3.1719
 ARTG1-SH	shadows +50	fringed edges / blur 1	rim	bottom background 0-100 right edge	2.9480
 ARTG1-SH	shadows +50	fringed edges / blur 1	rim	bottom background 112-252 left edge	2.8791
 ARTG1-SH	shadows +50	fringed edges / blur 1	rim	bottom background 112-252 right edge	2.9445
@@ -817,16 +702,6 @@ ARTG1-SH	shadows +50	fringed edges / blur 1	rim	bottom background 464-624 left e
 ARTG1-SH	shadows +50	fringed edges / blur 1	rim	bottom background 464-624 right edge	2.9877
 ARTG1-SH	shadows +50	fringed edges / blur 1	rim	bottom background 784-984 left edge	2.8690
 ARTG1-SH	shadows +50	fringed edges / blur 1	rim	bottom background 784-984 right edge	2.9744
-ARTG1-SH	shadows +50	fringed edges / blur 1	rim	top background 0-100 right edge	3.9269
-ARTG1-SH	shadows +50	fringed edges / blur 1	rim	top background 112-252 left edge	3.8074
-ARTG1-SH	shadows +50	fringed edges / blur 1	rim	top background 112-252 right edge	3.9618
-ARTG1-SH	shadows +50	fringed edges / blur 1	rim	top background 1384-1620 left edge	3.8257
-ARTG1-SH	shadows +50	fringed edges / blur 1	rim	top background 276-416 left edge	3.7932
-ARTG1-SH	shadows +50	fringed edges / blur 1	rim	top background 276-416 right edge	3.9602
-ARTG1-SH	shadows +50	fringed edges / blur 1	rim	top background 464-624 left edge	3.7734
-ARTG1-SH	shadows +50	fringed edges / blur 1	rim	top background 464-624 right edge	3.9047
-ARTG1-SH	shadows +50	fringed edges / blur 1	rim	top background 784-984 left edge	3.8211
-ARTG1-SH	shadows +50	fringed edges / blur 1	rim	top background 784-984 right edge	3.9583
 ARTG1-SH	shadows +50	grey steps / blur 1	rim	bottom background 0-100 right edge	3.6803
 ARTG1-SH	shadows +50	grey steps / blur 1	rim	bottom background 112-252 left edge	3.6948
 ARTG1-SH	shadows +50	grey steps / blur 1	rim	bottom background 112-252 right edge	3.6767
@@ -837,16 +712,16 @@ ARTG1-SH	shadows +50	grey steps / blur 1	rim	bottom background 464-624 left edge
 ARTG1-SH	shadows +50	grey steps / blur 1	rim	bottom background 464-624 right edge	3.6414
 ARTG1-SH	shadows +50	grey steps / blur 1	rim	bottom background 784-984 left edge	3.7083
 ARTG1-SH	shadows +50	grey steps / blur 1	rim	bottom background 784-984 right edge	3.6791
-ARTG1-SH	shadows +50	grey steps / blur 1	rim	top background 0-100 right edge	2.6559
-ARTG1-SH	shadows +50	grey steps / blur 1	rim	top background 112-252 left edge	2.6714
-ARTG1-SH	shadows +50	grey steps / blur 1	rim	top background 112-252 right edge	2.6516
-ARTG1-SH	shadows +50	grey steps / blur 1	rim	top background 1384-1620 left edge	2.6562
-ARTG1-SH	shadows +50	grey steps / blur 1	rim	top background 276-416 left edge	2.6578
-ARTG1-SH	shadows +50	grey steps / blur 1	rim	top background 276-416 right edge	2.6767
-ARTG1-SH	shadows +50	grey steps / blur 1	rim	top background 464-624 left edge	2.6831
-ARTG1-SH	shadows +50	grey steps / blur 1	rim	top background 464-624 right edge	2.6769
-ARTG1-SH	shadows +50	grey steps / blur 1	rim	top background 784-984 left edge	2.6832
-ARTG1-SH	shadows +50	grey steps / blur 1	rim	top background 784-984 right edge	2.6431
+ARTG1-SH	shadows +50	grey steps / blur 1	rim	top background 0-100 right edge	2.0551
+ARTG1-SH	shadows +50	grey steps / blur 1	rim	top background 112-252 left edge	2.0635
+ARTG1-SH	shadows +50	grey steps / blur 1	rim	top background 112-252 right edge	2.0334
+ARTG1-SH	shadows +50	grey steps / blur 1	rim	top background 1384-1620 left edge	2.0444
+ARTG1-SH	shadows +50	grey steps / blur 1	rim	top background 276-416 left edge	2.0365
+ARTG1-SH	shadows +50	grey steps / blur 1	rim	top background 276-416 right edge	2.0666
+ARTG1-SH	shadows +50	grey steps / blur 1	rim	top background 464-624 left edge	2.0639
+ARTG1-SH	shadows +50	grey steps / blur 1	rim	top background 464-624 right edge	2.0625
+ARTG1-SH	shadows +50	grey steps / blur 1	rim	top background 784-984 left edge	2.0683
+ARTG1-SH	shadows +50	grey steps / blur 1	rim	top background 784-984 right edge	2.0175
 ARTG1-SH	shadows +50	narrow bright bars, ISO 6400	rim	bottom background 0-160 right edge	1.7611
 ARTG1-SH	shadows +50	narrow bright bars, ISO 6400	rim	bottom background 1360-1620 left edge	1.7257
 # FRG7: raised 1.753 -> 1.9507; pass-off 2.07
@@ -874,16 +749,16 @@ ARTG1-SH	shadows +50	sign letters / blur 1	rim	bottom background 464-624 left ed
 ARTG1-SH	shadows +50	sign letters / blur 1	rim	bottom background 464-624 right edge	3.1042
 ARTG1-SH	shadows +50	sign letters / blur 1	rim	bottom background 784-984 left edge	3.0400
 ARTG1-SH	shadows +50	sign letters / blur 1	rim	bottom background 784-984 right edge	3.1206
-ARTG1-SH	shadows +50	sign letters / blur 1	rim	top background 0-100 right edge	3.5546
-ARTG1-SH	shadows +50	sign letters / blur 1	rim	top background 112-252 left edge	3.5909
-ARTG1-SH	shadows +50	sign letters / blur 1	rim	top background 112-252 right edge	3.5865
-ARTG1-SH	shadows +50	sign letters / blur 1	rim	top background 1384-1620 left edge	3.5852
-ARTG1-SH	shadows +50	sign letters / blur 1	rim	top background 276-416 left edge	3.5444
-ARTG1-SH	shadows +50	sign letters / blur 1	rim	top background 276-416 right edge	3.5409
-ARTG1-SH	shadows +50	sign letters / blur 1	rim	top background 464-624 left edge	3.5759
-ARTG1-SH	shadows +50	sign letters / blur 1	rim	top background 464-624 right edge	3.5851
-ARTG1-SH	shadows +50	sign letters / blur 1	rim	top background 784-984 left edge	3.5554
-ARTG1-SH	shadows +50	sign letters / blur 1	rim	top background 784-984 right edge	3.5631
+ARTG1-SH	shadows +50	sign letters / blur 1	rim	top background 0-100 right edge	2.2596
+ARTG1-SH	shadows +50	sign letters / blur 1	rim	top background 112-252 left edge	2.2775
+ARTG1-SH	shadows +50	sign letters / blur 1	rim	top background 112-252 right edge	2.2757
+ARTG1-SH	shadows +50	sign letters / blur 1	rim	top background 1384-1620 left edge	2.2997
+ARTG1-SH	shadows +50	sign letters / blur 1	rim	top background 276-416 left edge	2.2135
+ARTG1-SH	shadows +50	sign letters / blur 1	rim	top background 276-416 right edge	2.2314
+ARTG1-SH	shadows +50	sign letters / blur 1	rim	top background 464-624 left edge	2.2354
+ARTG1-SH	shadows +50	sign letters / blur 1	rim	top background 464-624 right edge	2.2827
+ARTG1-SH	shadows +50	sign letters / blur 1	rim	top background 784-984 left edge	2.2288
+ARTG1-SH	shadows +50	sign letters / blur 1	rim	top background 784-984 right edge	2.2670
 ARTG1-SHP	default part: sharpening	flat patches	blotch	LED blue, dark	0.5166
 ARTG1-VIB	saturation +50, vibrance +50	flat patches	hue	LED blue, dark	3.7220
 ARTG1-VIB	saturation +50, vibrance +50	flat patches	hue	LED red	2.2950
@@ -1180,3 +1055,5 @@ VIB1	saturation +50, vibrance +50	raw: LED blue wall / blur 4	outline	top backgr
 VIB1	saturation +50, vibrance +50	raw: LED blue wall / blur 4	rim	top background 784-984 right edge	1.0721
 VIB1	saturation +50, vibrance +50	raw: LED blue wall / blur 4	rim	top background 1384-1620 left edge	1.0593
 DHH1	clarity +50, dehaze +50	flat patches	hue	LED blue, dark	2.8035
+SHH1	shadows +100	LED red / cyan wall / blur 1	rim	bottom bar/block 100-112 left edge	1.0173
+SHH1	highlights -100, shadows +100	LED red / cyan wall / blur 1	rim	bottom bar/block 100-112 left edge	1.0189

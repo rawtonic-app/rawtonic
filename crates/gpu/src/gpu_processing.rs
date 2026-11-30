@@ -6082,19 +6082,22 @@ fn highlights_v24(adjustments: &AllAdjustments) -> bool {
 }
 
 /// Whether the recipe raises Blacks or lowers Whites with tone version 25's
-/// side level beside strong edges, on the photo or a layer
-/// (`EDGE_LEVEL_V25`). Both read it only under the Camera Raw look (shader
-/// `base_look_is_camera_raw`).
+/// side level beside strong edges, or raises Shadows with version 26's, on
+/// the photo or a layer (`EDGE_LEVEL_V25`). They read it only under the
+/// Camera Raw look (shader `base_look_is_camera_raw`).
 fn edge_level_v25(adjustments: &AllAdjustments) -> bool {
+    let tone = ToneVersion::from_uniform(adjustments.global.tone_version);
+    let shadows = tone.shadows_edge_level();
     adjustments.global.tonemapper_mode == 3
-        && ToneVersion::from_uniform(adjustments.global.tone_version).edge_level()
+        && tone.edge_level()
         && (adjustments.global.blacks > 0.0
             || adjustments.global.whites < 0.0
+            || (shadows && adjustments.global.shadows > 0.0)
             || adjustments
                 .mask_adjustments
                 .iter()
                 .take(adjustments.mask_count as usize)
-                .any(|m| m.blacks > 0.0 || m.whites < 0.0))
+                .any(|m| m.blacks > 0.0 || m.whites < 0.0 || (shadows && m.shadows > 0.0)))
 }
 
 /// Whether the photo renders with the base colour table of render version

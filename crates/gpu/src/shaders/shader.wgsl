@@ -2739,9 +2739,12 @@ fn edge_v25_log(c: vec3<f32>) -> f32 {
 
 // The side level at `coords` (photo pixel; `tile` the same pixel in the
 // blur textures): x the share of the blurs' level kept (1 away from strong
-// edges), y the side level's log2 luminance (input space). The outer ring stays within 60 px, inside the 128 px the
+// edges), y the side level's log2 luminance (input space), z the share kept
+// with the outer ring counted wherever it is, also beside a bend of the
+// tonal blur (raised Shadows of tone version 26, which floors the level
+// instead, see `main`). The outer ring stays within 60 px, inside the 128 px the
 // tiles extend beyond their tile (gpu_processing.rs TILE_OVERLAP).
-fn edge_v25_side(coords: vec2<i32>, tile: vec2<i32>, scale: f32) -> vec2<f32> {
+fn edge_v25_side(coords: vec2<i32>, tile: vec2<i32>, scale: f32) -> vec4<f32> {
     let dims = vec2<i32>(input_dims()) - vec2<i32>(1);
     let own = edge_v25_log(load_input(clamp(coords, vec2<i32>(0), dims)).rgb);
     // The step is read above a noise floor: in deep high-ISO shadows the
@@ -2761,6 +2764,7 @@ fn edge_v25_side(coords: vec2<i32>, tile: vec2<i32>, scale: f32) -> vec2<f32> {
     var sum = EDGE_V25_OWN * own;
     var wsum = EDGE_V25_OWN;
     var keep = 0.0;
+    var keep_all = 0.0;
     var total = 0.0;
     var brightest = own;
     for (var ring = 0u; ring < 2u; ring = ring + 1u) {
@@ -2782,6 +2786,7 @@ fn edge_v25_side(coords: vec2<i32>, tile: vec2<i32>, scale: f32) -> vec2<f32> {
                 gone *= flat;
             }
             keep += sw - gone;
+            keep_all += w;
             total += sw;
             let t = d / EDGE_V25_RANGE;
             let ws = w * exp(-0.5 * t * t);
@@ -2795,7 +2800,8 @@ fn edge_v25_side(coords: vec2<i32>, tile: vec2<i32>, scale: f32) -> vec2<f32> {
     // dusk sky at Shadows +100 / Blacks +30 lifted flat, +3 dE00 from it).
     let near_clip = smoothstep(EDGE_V25_CLIP.x, EDGE_V25_CLIP.y, brightest);
     let share = smoothstep(EDGE_V25_EDGE_FROM, 1.0, keep / total);
-    return vec2<f32>(1.0 - (1.0 - share) * near_clip, sum / wsum);
+    let share_all = smoothstep(EDGE_V25_EDGE_FROM, 1.0, keep_all / total);
+    return vec4<f32>(1.0 - (1.0 - share) * near_clip, sum / wsum, 1.0 - (1.0 - share_all) * near_clip, 0.0);
 }
 
 fn whites_v22_offset(offset_log: f32) -> f32 {
@@ -13075,8 +13081,24 @@ fn main(
         }
         // Apart from the lines above, so pipelines without EDGE_LEVEL_V25
         // compile the code they always had.
-        if (EDGE_LEVEL_V25 && is_raw == 1u && adjustments.global.tone_version > 24.5 && base_look_is_camera_raw() && (t_blacks > 0.0 || t_whites < 0.0)) {
+        // Tone version 26 gives raised Shadows the side level as well.
+        if (EDGE_LEVEL_V25 && is_raw == 1u && adjustments.global.tone_version > 24.5 && base_look_is_camera_raw() && (t_blacks > 0.0 || t_whites < 0.0 || (t_shadows > 0.0 && adjustments.global.tone_version > 25.5))) {
             let edge_v25 = edge_v25_side(absolute_coord_i, vec2<i32>(id.xy), scale);
+            // Raised Shadows' wide level (version 19's) the same way: beside
+            // light near the clip the small blur reaches across the edge and
+            // lifts the shadows there less, a dark halo. Its outer ring
+            // counts beside the tonal blur's bends too (gated, a dip of
+            // 1.1 L* stayed between the rings 7 px from a hard edge), and the
+            // level never falls below the pixel or the wide level, whichever
+            // is lower: on a soft ramp's foot the side level, read from the
+            // darker samples only, fell below the pixel and lifted the ramp
+            // as shadow (a 4 L* light bump at Exposure −2) (notes:
+            // benchmark-results/shh1-2026-11-30).
+            if (t_shadows > 0.0 && adjustments.global.tone_version > 25.5 && edge_v25.z < 1.0) {
+                let wide = log2(max(wide_luma, 0.0001));
+                let own = edge_v25_log(load_input(absolute_coord_i).rgb);
+                wide_luma = exp2(max(mix(edge_v25.y, wide, edge_v25.z), min(own, wide)));
+            }
             if (t_whites < 0.0 && edge_v25.x < 1.0) {
                 let own = edge_v25_log(load_input(absolute_coord_i).rgb);
                 whites_offset = mix(own - edge_v25.y, whites_offset, edge_v25.x);

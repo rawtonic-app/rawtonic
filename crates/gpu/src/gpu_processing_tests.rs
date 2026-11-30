@@ -16380,6 +16380,136 @@ fn tone_version_25_blacks_and_whites_keep_no_line_beside_strong_edges() {
     );
 }
 
+#[test]
+#[ignore = "requires a native GPU; raised Shadows of tone version 26 draws no dark halo beside light near the clip"]
+fn tone_version_26_shadows_keep_no_halo_beside_clipped_light() {
+    let context = context();
+    // 1080 rows: the rings and blurs at their reference size.
+    let (width, height) = (1280u32, 1080u32);
+    let _limit = DeviceCompileLimit::set(&context);
+    let processor = GpuProcessor::for_exports(context.clone(), width, height).unwrap();
+    let bars = grey_texture(&context, width, height, &edge_level_v25_bars(width, height));
+    let with = |recipe: &serde_json::Value, version: u64| {
+        let mut recipe = recipe.clone();
+        recipe["toneVersion"] = json!(version);
+        recipe
+    };
+    let render = |texture: &wgpu::TextureView, recipe: serde_json::Value, look: (u32, f32)| {
+        render_raw_look(&processor, texture, (width, height), &recipe, look)
+    };
+    // Without raised Shadows version 26 renders as version 25, and so does
+    // raised Shadows under the other looks.
+    for recipe in [
+        json!({}),
+        json!({ "blacks": 100, "whites": -100 }),
+        json!({ "shadows": -60, "highlights": -60, "contrast": 30 }),
+    ] {
+        assert_same_export(
+            &render(&bars, with(&recipe, 25), (3, 2.0)),
+            &render(&bars, with(&recipe, 26), (3, 2.0)),
+            &format!("{recipe}"),
+        );
+    }
+    for look in [(2, 2.0), (0, 2.0)] {
+        let recipe = json!({ "shadows": 100 });
+        assert!(
+            render(&bars, with(&recipe, 25), look) == render(&bars, with(&recipe, 26), look),
+            "{recipe} under {look:?} differs"
+        );
+    }
+    let w = width as usize;
+    let profile = |img: &[[u16; 3]]| {
+        (0..w)
+            .map(|x| {
+                (100..980)
+                    .map(|r| lstar_of_codes(&img[r * w + x]))
+                    .sum::<f64>()
+                    / 880.0
+            })
+            .collect::<Vec<f64>>()
+    };
+    // The deepest dip, within 40 px of the bars' edges, of the ground's
+    // profile below its level far from the edges (60–80 px out).
+    let halo = |p: &[f64]| {
+        let mut worst = 0.0f64;
+        for bar in 1..w / 320 - 1 {
+            for edge in [bar * 320 + 80, bar * 320 + 240] {
+                let outward = |k: usize| {
+                    if edge == bar * 320 + 80 {
+                        edge - k
+                    } else {
+                        edge + k
+                    }
+                };
+                let far = (60..80).map(|k| p[outward(k)]).sum::<f64>() / 20.0;
+                for k in 3..40 {
+                    worst = worst.max(far - p[outward(k)]);
+                }
+            }
+        }
+        worst
+    };
+    // Exposure −2 darkens this chart's ground below raised Shadows' reach:
+    // no halo to remove there, but none may appear.
+    for (recipe, shows) in [
+        (json!({ "shadows": 100 }), true),
+        (json!({ "shadows": 50 }), true),
+        (json!({ "exposure": -2, "shadows": 100 }), false),
+    ] {
+        let v25 = profile(&render(&bars, with(&recipe, 25), (3, 2.0)));
+        let v26 = profile(&render(&bars, with(&recipe, 26), (3, 2.0)));
+        let (before, after) = (halo(&v25), halo(&v26));
+        eprintln!("{recipe}: dark halo beside the bars {before:.2} → {after:.2} L*");
+        assert!(
+            !shows || before > 1.0,
+            "{recipe}: version 25's halo {before:.2} L* (the chart no longer shows it)"
+        );
+        // The artefact gate's rim limit.
+        assert!(
+            after <= 1.0,
+            "{recipe}: halo {after:.2} L* (version 25 {before:.2})"
+        );
+        // Away from the edges both versions read the blurs' level.
+        for x in (0..w).filter(|x| {
+            let d = (*x as f64 + 0.5 - ((x / 320) as f64 * 320.0 + 160.0)).abs();
+            (d - 80.0).abs() > 30.0
+        }) {
+            assert!(
+                (v25[x] - v26[x]).abs() < 0.05,
+                "{recipe}: x {x} {:.3} vs {:.3}",
+                v25[x],
+                v26[x]
+            );
+        }
+    }
+    // Dark shapes against light that is not near the clip (a dusk sky, the
+    // photo gate's hi02) keep version 25's level: the same bars 2 EV lower.
+    let dim = grey_texture(
+        &context,
+        width,
+        height,
+        &edge_level_v25_bars(width, height)
+            .iter()
+            .map(|v| v * 0.25)
+            .collect::<Vec<f32>>(),
+    );
+    let recipe = json!({ "shadows": 100 });
+    let (v25, v26) = (
+        profile(&render(&dim, with(&recipe, 25), (3, 2.0))),
+        profile(&render(&dim, with(&recipe, 26), (3, 2.0))),
+    );
+    let moved = v25
+        .iter()
+        .zip(&v26)
+        .map(|(a, b)| (a - b).abs())
+        .fold(0.0f64, f64::max);
+    eprintln!("shadows +100 beside bars 2 EV below the clip: v25 vs v26 at most {moved:.3} L*");
+    assert!(
+        moved < 0.05,
+        "bars below the clip: version 26 moved {moved:.3} L*"
+    );
+}
+
 /// Bands 128 px wide: textured shadows (about −5 EV) between bright flat
 /// plateaus (−1.5 EV), more than 30 L* apart once displayed.
 fn shadows_v19_edges(width: u32, height: u32) -> Vec<f32> {

@@ -8426,10 +8426,17 @@ pub const TONE_VERSION_KEY: &str = "toneVersion";
 /// the far side of the edge no longer pulls it (artefact gate: Blacks +100
 /// beside clipped white 5.6 → 0.1 L*, Whites −100 inside a white bar 2.6 →
 /// 0.9 L*; slider atlas Blacks +100 tone and halo amber → green; notes:
-/// benchmark-results/shbw1-2026-11-29).
+/// benchmark-results/shbw1-2026-11-29). From the PGATE1 photo gate on it acts
+/// only beside light near the sensor's clip.
+/// 26 (2026-11-30) gives raised Shadows the same side level beside light
+/// near the clip: a clipped highlight no longer draws a dark halo into the
+/// lifted shadows around it (artefact gate: Exposure −2, Shadows +100
+/// beside clipped white 14.7 → 1.0 L*, Shadows +100 9.6 → 1.8; slider atlas
+/// Shadows shadow detail unchanged, every cell green; notes:
+/// benchmark-results/shh1-2026-11-30).
 /// New edits record it; recipes without the key keep version 1, the
 /// response they were made with.
-pub const TONE_VERSION: u64 = 25;
+pub const TONE_VERSION: u64 = 26;
 
 /// Whites up to tone version 16: the slider value is the amount.
 pub fn whites_amount_v1(value: f64) -> f64 {

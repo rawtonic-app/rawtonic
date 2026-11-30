@@ -79,4 +79,11 @@ describe('toneVersionAfterReset', () => {
     expect(toneVersionAfterReset([layer({ blacks: -30, whites: 40 })], 24, 25)).toBe(25);
     expect(toneVersionAfterReset([layer({ shadows: 50 })], 24, 25)).toBe(25);
   });
+
+  it("keeps the photo's version where a layer raises Shadows across version 26", () => {
+    // Version 26's side level changes raised Shadows only.
+    expect(toneVersionAfterReset([layer({ shadows: 50 })], 25, 26)).toBe(25);
+    expect(toneVersionAfterReset([layer({ shadows: -50 })], 25, 26)).toBe(26);
+    expect(toneVersionAfterReset([layer({ blacks: 30 })], 25, 26)).toBe(26);
+  });
 });

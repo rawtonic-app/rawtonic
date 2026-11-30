@@ -301,6 +301,11 @@ pub const HIGHLIGHTS_EDGE_FALLBACK_TONE_VERSION: u64 = 24;
 /// (up to about 1 L* beside soft edges at −100) (`toneVersion` 25).
 pub const EDGE_LEVEL_TONE_VERSION: u64 = 25;
 
+/// The tone-slider response from which raised Shadows also reads its level
+/// from the pixel's own side beside light near the sensor's clip: no dark
+/// halo around clipped highlights (`toneVersion` 26).
+pub const SHADOWS_EDGE_LEVEL_TONE_VERSION: u64 = 26;
+
 /// `toneVersion` (`image_processing::TONE_VERSION`): 1 when missing, never
 /// newer than this renderer knows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -388,6 +393,12 @@ impl ToneVersion {
     /// from the pixel's own side.
     pub fn edge_level(self) -> bool {
         self.0 >= EDGE_LEVEL_TONE_VERSION
+    }
+
+    /// Raised Shadows reads its level beside light near the clip from the
+    /// pixel's own side as well.
+    pub fn shadows_edge_level(self) -> bool {
+        self.0 >= SHADOWS_EDGE_LEVEL_TONE_VERSION
     }
 
     /// The Whites amount (recipe units) the renderer applies for the slider
