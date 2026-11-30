@@ -39,6 +39,8 @@ pub mod camera_cover;
 mod clarity_base;
 #[path = "color_noise_view.rs"]
 pub mod color_noise_view;
+#[path = "edge_gate.rs"]
+mod edge_gate;
 #[path = "effect_passes.rs"]
 mod effect_passes;
 #[path = "tone_split.rs"]
@@ -4842,6 +4844,9 @@ pub struct GpuProcessor {
     /// may give way while it compiles (`LazyPass`, G24/EDA4).
     clarity_base:
         Arc<frame_supersession::LazyPass<Result<clarity_base::ClarityBasePasses, String>>>,
+    /// Tone version 25's side level gate (`edge_gate`), compiled at its
+    /// first use like `clarity_base`.
+    edge_gate: Arc<frame_supersession::LazyPass<Result<edge_gate::EdgeGatePasses, String>>>,
 
     flare_bgl_0: wgpu::BindGroupLayout,
     flare_bgl_1: wgpu::BindGroupLayout,
@@ -5790,6 +5795,8 @@ struct BlurCache {
     input: Option<wgpu::TextureView>,
     /// Clarity version 4's block field of `input` (`clarity_base`).
     clarity_field: Option<clarity_base::Field>,
+    /// Tone version 25's side level gate of `input` (`edge_gate`).
+    edge_gate: Option<edge_gate::Field>,
     tiles: std::collections::VecDeque<BlurTile>,
     bytes: usize,
 }
@@ -8582,6 +8589,9 @@ fn lut_shaper_data(shaper: Option<&crate::lut::Shaper>) -> Vec<[f32; 4]> {
 /// shader.wgsl `analytics_output`.
 const ANALYTICS_OUTPUT_BINDING: u32 = 28;
 
+/// shader.wgsl's `edge_gate_texture` (`edge_gate`).
+const EDGE_GATE_BINDING: u32 = 42;
+
 fn storage_entry(binding: u32, read_only: bool) -> wgpu::BindGroupLayoutEntry {
     wgpu::BindGroupLayoutEntry {
         binding,
@@ -8884,7 +8894,7 @@ impl GpuProcessor {
             },
             count: None,
         });
-        for binding in [22, 23] {
+        for binding in [22, 23, EDGE_GATE_BINDING] {
             bind_group_layout_entries.push(wgpu::BindGroupLayoutEntry {
                 binding,
                 visibility: wgpu::ShaderStages::COMPUTE,
@@ -9606,6 +9616,7 @@ impl GpuProcessor {
             v_blur_pipeline,
             blur_params_buffer,
             clarity_base: Arc::default(),
+            edge_gate: Arc::default(),
             flare_bgl_0,
             flare_bgl_1,
             flare_threshold_pipeline,
@@ -13005,6 +13016,49 @@ impl GpuProcessor {
         } else {
             None
         };
+        // Tone version 25's side level reads its gate (`edge_gate`), made
+        // once for the input and kept with the blurs.
+        let edge_gate = if edge_level_v25(adjustments)
+            && adjustments.global.is_raw_image == 1
+            && edge_gate::wanted()
+        {
+            let compile_device = Arc::clone(device);
+            let passes = self.edge_gate.get_or_make(move || {
+                gpu_scoped(&compile_device, || {
+                    edge_gate::EdgeGatePasses::new(&compile_device)
+                })
+                .and_then(|passes| passes)
+                .inspect_err(|error| {
+                    log::warn!(
+                        "Edge gate unavailable; tone version 25 side levels read all their samples: {error}"
+                    );
+                })
+            })?;
+            // A gate that failed to compile leaves every side level open
+            // (the placeholder): the same pixels, only slower.
+            passes.as_ref().ok().map(|passes| {
+                // The input texture holds `window` of the photo.
+                let size = (window.width, window.height);
+                let reach = edge_gate::reach_blocks(width, height);
+                let mut cache = blur_cache.lock().unwrap_or_else(|e| e.into_inner());
+                if cache.input.as_ref() != Some(input_texture_view) {
+                    *cache = BlurCache {
+                        input: Some(input_texture_view.clone()),
+                        ..Default::default()
+                    };
+                }
+                let gate = match &cache.edge_gate {
+                    Some(gate) if !force_full_preparation && gate.matches(size, reach) => {
+                        gate.clone()
+                    }
+                    _ => passes.field(device, queue, input_texture_view, size, reach),
+                };
+                cache.edge_gate = Some(gate.clone());
+                gate
+            })
+        } else {
+            None
+        };
         let wanted_large = match (&clarity_field, large_colour, clarity_levels.is_some()) {
             (None, _, _) => LargeBlur::Full,
             (Some(_), false, false) => LargeBlur::Field,
@@ -13515,6 +13569,16 @@ impl GpuProcessor {
                     binding: 23,
                     resource: wgpu::BindingResource::TextureView(
                         chroma.map_or(&self.dummy_blur_view, |(_, energy)| energy),
+                    ),
+                });
+                // Without a gate the placeholder's zeros leave every
+                // pixel's side level open (`edge_v25_side`).
+                bind_group_entries.push(wgpu::BindGroupEntry {
+                    binding: EDGE_GATE_BINDING,
+                    resource: wgpu::BindingResource::TextureView(
+                        edge_gate
+                            .as_ref()
+                            .map_or(&self.dummy_blur_view, edge_gate::Field::view),
                     ),
                 });
                 let use_flare = adjustments.global.flare_amount > 0.0;
