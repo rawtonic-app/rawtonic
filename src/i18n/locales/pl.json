@@ -5920,7 +5920,7 @@
       "rgb": "RGB",
       "rgbAria": "Przebieg RGB wyświetlanego zdjęcia",
       "skin": "Skóra",
-      "skinTitle": "Zakres skóry: tu leży 90 % zmierzonych odcieni skóry w świetle dziennym (dane NIST o odbiciu światła przez skórę). Wskazówka, nie reguła: balans bieli i wygląd przesuwają skórę na zdjęciu.",
+      "skinTitle": "Zakres skóry: odcienie 90 ze 100 osób, których skórę NIST zmierzył w świetle dziennym (w sRGB; w szerszych przestrzeniach barw nieco mniej). Wskazówka, nie reguła: balans bieli i wygląd przesuwają skórę na zdjęciu.",
       "title": "Wykresy",
       "vectorscope": "Wektor",
       "vectorscopeAria": "Wektoroskop wyświetlanego zdjęcia",

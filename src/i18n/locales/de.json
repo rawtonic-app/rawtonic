@@ -5489,7 +5489,7 @@
       "rgb": "RGB",
       "rgbAria": "RGB-Wellenform des angezeigten Fotos",
       "skin": "Haut",
-      "skinTitle": "Hautbereich: dort liegen 90 % der gemessenen Hauttöne bei Tageslicht (NIST-Messdaten zur Hautreflexion). Ein Anhaltspunkt, keine Regel: Weißabgleich und Look verschieben die Haut im Foto.",
+      "skinTitle": "Hautbereich: die Farbtöne von 90 der 100 Menschen, deren Haut NIST bei Tageslicht gemessen hat (in sRGB; in größeren Farbräumen etwas weniger). Ein Anhaltspunkt, keine Regel: Weißabgleich und Look verschieben die Haut im Foto.",
       "title": "Messinstrumente",
       "vectorscope": "Vektor",
       "vectorscopeAria": "Vektorskop des angezeigten Fotos",

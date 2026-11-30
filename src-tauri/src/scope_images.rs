@@ -103,9 +103,13 @@ struct WaveformUpdate {
 }
 
 /// The `analytics-update` payload of `photo`'s update: the scope images
-/// are kept here and named by id.
+/// are kept here and named by id. `generation` is the counted frame's
+/// (`AnalyticsJob::generation`): the samples of the frame say theirs, so the
+/// webview can tell a sample of a frame it does not show yet
+/// (scope_view.rs).
 pub(crate) fn update(
     photo: &str,
+    generation: u64,
     histogram: Option<HistogramData>,
     waveform: Option<WaveformData>,
 ) -> serde_json::Value {
@@ -146,7 +150,12 @@ pub(crate) fn update(
             rim_clipping: w.rim_clipping,
         }
     });
-    serde_json::json!({ "path": photo, "histogram": histogram, "waveform": waveform })
+    serde_json::json!({
+        "path": photo,
+        "generation": generation,
+        "histogram": histogram,
+        "waveform": waveform
+    })
 }
 
 /// Answers `rawtonic-scope://localhost/<id>` with the kept PNG, 404 when
@@ -264,7 +273,7 @@ mod tests {
                 rawtonic_engine::scopes::calculate_waveform_from_image(&frame(), space, active)
                     .unwrap();
             let want = modes.map(|mode| png(&waveform, mode));
-            let payload = update("p.arw", None, Some(waveform));
+            let payload = update("p.arw", 7, None, Some(waveform));
             let scope = &payload["waveform"];
             for (mode, want) in modes.iter().zip(&want) {
                 if active.is_some_and(|active| active != *mode) {
@@ -275,6 +284,7 @@ mod tests {
                 assert_eq!(&served(&scope[mode]), want, "{active:?}: {mode}");
             }
             assert_eq!(scope["width"], 256);
+            assert_eq!(payload["generation"], 7);
             assert!(
                 scope["vectorscopeTargets"]
                     .as_array()

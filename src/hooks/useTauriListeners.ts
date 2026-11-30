@@ -70,6 +70,8 @@ interface AnalyticsUpdatePayload {
   // image_processing::HistogramData / WaveformData, typed as the editor store fields they are written to.
   histogram: EditorState['histogram'];
   waveform: EditorState['waveform'];
+  /** The counted frame's analytics generation (scope_images.rs). */
+  generation?: number;
 }
 
 interface ThumbnailGeneratedPayload {
@@ -524,9 +526,10 @@ export function useTauriListeners({
       ),
       listen<AnalyticsUpdatePayload>('analytics-update', (event) => {
         if (isEffectActive && event.payload.path === useEditorStore.getState().selectedImage?.path) {
-          const update: Pick<Partial<EditorState>, 'histogram' | 'waveform'> = {};
+          const update: Pick<Partial<EditorState>, 'histogram' | 'waveform' | 'scopesGeneration'> = {};
           if (event.payload.histogram != null) update.histogram = event.payload.histogram;
           if (event.payload.waveform != null) update.waveform = event.payload.waveform;
+          if (typeof event.payload.generation === 'number') update.scopesGeneration = event.payload.generation;
           useEditorStore.getState().setEditor(update);
         }
       }),

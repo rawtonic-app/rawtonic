@@ -38,8 +38,10 @@ const SKIN_LINE_REC709_DEGREES: f64 = 123.0;
 /// The skin range of Rec.709 component scopes (VSC1): the 5th and 95th
 /// percentile of the hues of the 100 people of NIST's skin reflectance data
 /// set (Cooksey, Allen and Tsai, J. Res. NIST 122:26, 2017), each lit by D65
-/// and encoded in sRGB: 90 of the 100 lie within it, all within 116°–136°,
-/// the median at 128.3°. The hue of a reflectance does not change with
+/// and encoded in sRGB: 90 of the 100 lie within it (carried into Display
+/// P3, Adobe RGB and ProPhoto as the skin line: 90, 86 and 83 of their own
+/// hues there, before 8-bit rounding), all within 116°–136°, the median at
+/// 128.3°. The hue of a reflectance does not change with
 /// exposure (the sRGB curve is a power law above its foot), so the range
 /// holds for light and dark skin alike
 /// (notes: reference/skin-range-vsc1-2026-11-30.md).

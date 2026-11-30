@@ -5705,7 +5705,7 @@
       "rgb": "RGB",
       "rgbAria": "Forma d'onda RGB della foto mostrata",
       "skin": "Pelle",
-      "skinTitle": "Gamma della pelle: dove si trova il 90 % dei toni della pelle misurati alla luce del giorno (dati di riflettanza della pelle del NIST). Una guida, non una regola: bilanciamento del bianco e resa spostano la pelle nella foto.",
+      "skinTitle": "Gamma della pelle: le tinte di 90 delle 100 persone di cui il NIST ha misurato la pelle alla luce del giorno (in sRGB; un po' meno negli spazi colore più ampi). Una guida, non una regola: bilanciamento del bianco e resa spostano la pelle nella foto.",
       "title": "Scope",
       "vectorscope": "Vettore",
       "vectorscopeAria": "Vettorscopio della foto mostrata",

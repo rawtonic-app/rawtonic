@@ -107,6 +107,15 @@ pub async fn set_scope_view(view: ScopeView, app_handle: tauri::AppHandle) {
     }
 }
 
+/// The samples of a frame and the frame's analytics generation, which its
+/// `analytics-update` carries too: the webview uses them only with that
+/// frame's scopes.
+#[derive(serde::Serialize)]
+pub struct ScopeSamples {
+    generation: u64,
+    samples: Vec<Option<ScopeSample>>,
+}
+
 /// Samples of the frame the scopes counted last, when it is `path`'s: per
 /// point (0–1 across and down the shown photo) the mean of the
 /// `2 radius + 1` square block around it and where the scopes put it
@@ -117,20 +126,18 @@ pub async fn sample_scope_points(
     points: Vec<[f64; 2]>,
     radius: u32,
     app_handle: tauri::AppHandle,
-) -> Result<Option<Vec<Option<ScopeSample>>>, String> {
+) -> Result<Option<ScopeSamples>, String> {
     let state = app_handle.state::<AppState>();
     let frame = lock_recover(&state.preview.scoped_frame)
         .as_ref()
         .filter(|frame| frame.path == path)
-        .map(|frame| (Arc::clone(&frame.image), frame.space));
-    let Some((image, space)) = frame else {
+        .map(|frame| (Arc::clone(&frame.image), frame.space, frame.generation));
+    let Some((image, space, generation)) = frame else {
         return Ok(None);
     };
     let points: Vec<[f64; 2]> = points.into_iter().take(MAX_POINTS).collect();
-    Ok(Some(scopes::sample_points(
-        &image,
-        space,
-        &points,
-        radius.min(MAX_RADIUS),
-    )))
+    Ok(Some(ScopeSamples {
+        generation,
+        samples: scopes::sample_points(&image, space, &points, radius.min(MAX_RADIUS)),
+    }))
 }

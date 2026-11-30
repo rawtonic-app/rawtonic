@@ -6,7 +6,13 @@ import { invoke } from '@tauri-apps/api/core';
 import { useScopePointer } from './useScopePointer';
 import StudioHistogram from '../components/studio/StudioHistogram';
 import { useEditorStore } from '../store/useEditorStore';
-import { createScopeSampler, histogramX, useScopePointerStore, type ScopeSample } from '../utils/scopeSamples';
+import {
+  createScopeSampler,
+  histogramX,
+  useScopePointerStore,
+  type ScopeSample,
+  type ScopeSamples
+} from '../utils/scopeSamples';
 import { Invokes, type HistogramData } from '../components/ui/AppProperties';
 
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }));
@@ -39,7 +45,7 @@ const rect = (left: number, top: number, width: number, height: number) =>
 
 beforeEach(() => {
   vi.mocked(invoke).mockReset();
-  vi.mocked(invoke).mockResolvedValue([sample]);
+  vi.mocked(invoke).mockResolvedValue({ generation: 1, samples: [sample] });
   useScopePointerStore.setState({ pointer: null });
 });
 
@@ -87,12 +93,34 @@ it('samples again when new scopes arrive under a resting pointer', async () => {
   });
   vi.mocked(invoke).mockClear();
   const later: ScopeSample = { ...sample, luma: 90 };
-  vi.mocked(invoke).mockResolvedValue([later]);
+  vi.mocked(invoke).mockResolvedValue({ generation: 2, samples: [later] });
   await act(async () => {
-    useEditorStore.setState({ histogram: { red: [], green: [], blue: [], luma: [] } as HistogramData });
+    useEditorStore.setState({
+      histogram: { red: [], green: [], blue: [], luma: [] } as HistogramData,
+      scopesGeneration: 2
+    });
   });
   expect(invoke).toHaveBeenCalledTimes(1);
   expect(useScopePointerStore.getState().pointer).toEqual(later);
+});
+
+it('drops a sample of a frame whose scopes are not the shown ones', async () => {
+  // The native side keeps frame 3 before its scopes reach the webview,
+  // which still shows frame 2's: the ring waits for frame 3's scopes.
+  useEditorStore.setState({ scopesGeneration: 2 });
+  vi.mocked(invoke).mockResolvedValue({ generation: 3, samples: [{ ...sample, luma: 30 }] });
+  setup();
+  await act(async () => {
+    fireEvent.pointerMove(screen.getByTestId('root'), { clientX: 300, clientY: 125, buttons: 0 });
+  });
+  expect(useScopePointerStore.getState().pointer).toBeNull();
+  await act(async () => {
+    useEditorStore.setState({
+      scopesGeneration: 3,
+      histogram: { red: [], green: [], blue: [], luma: [] } as HistogramData
+    });
+  });
+  expect(useScopePointerStore.getState().pointer?.luma).toBe(30);
 });
 
 it('does nothing while switched off', async () => {
@@ -115,19 +143,19 @@ it('marks the pointer luma on the histogram baseline', () => {
 });
 
 it('keeps one request in flight and sends only the newest waiting one', async () => {
-  const answers: Array<(value: (ScopeSample | null)[]) => void> = [];
-  const fetch = vi.fn(() => new Promise<(ScopeSample | null)[]>((resolve) => answers.push(resolve)));
+  const answers: Array<(value: ScopeSamples) => void> = [];
+  const fetch = vi.fn(() => new Promise<ScopeSamples>((resolve) => answers.push(resolve)));
   const got: number[] = [];
   const sampler = createScopeSampler((samples) => got.push(samples?.[0]?.luma ?? -1), fetch);
   sampler.request({ path: 'a', points: [[0.1, 0.1]], radius: 1 });
   sampler.request({ path: 'a', points: [[0.2, 0.2]], radius: 1 });
   sampler.request({ path: 'a', points: [[0.3, 0.3]], radius: 1 });
   expect(fetch).toHaveBeenCalledTimes(1);
-  await act(async () => answers[0]([{ ...sample, luma: 1 }]));
+  await act(async () => answers[0]({ generation: 1, samples: [{ ...sample, luma: 1 }] }));
   expect(fetch).toHaveBeenCalledTimes(2);
   expect(fetch).toHaveBeenLastCalledWith('a', [[0.3, 0.3]], 1);
   // A cancelled answer is dropped.
   sampler.cancel();
-  await act(async () => answers[1]([{ ...sample, luma: 3 }]));
+  await act(async () => answers[1]({ generation: 1, samples: [{ ...sample, luma: 3 }] }));
   expect(got).toEqual([1]);
 });

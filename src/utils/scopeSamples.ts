@@ -1,6 +1,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import { create } from 'zustand';
 import { Invokes } from '../components/ui/AppProperties';
+import { useEditorStore } from '../store/useEditorStore';
 
 /** A sample of the frame the scopes counted last (`sample_scope_points`,
  * src-tauri/src/scope_view.rs; `ScopeSample` in crates/engine/src/scopes.rs):
@@ -66,10 +67,17 @@ export function sendScopeView(view: { vectorscopeZoom: number }) {
 /** A point on the photograph as shown: 0–1 across and down. */
 export type ShownPoint = readonly [number, number];
 
-export type ScopeFetch = (path: string, points: ShownPoint[], radius: number) => Promise<(ScopeSample | null)[] | null>;
+/** The samples of a frame and that frame's analytics generation (the one
+ * its `analytics-update` carries, `scopesGeneration`). */
+export interface ScopeSamples {
+  generation: number;
+  samples: (ScopeSample | null)[];
+}
+
+export type ScopeFetch = (path: string, points: ShownPoint[], radius: number) => Promise<ScopeSamples | null>;
 
 const fetchScopeSamples: ScopeFetch = (path, points, radius) =>
-  invoke<(ScopeSample | null)[] | null>(Invokes.SampleScopePoints, { path, points, radius });
+  invoke<ScopeSamples | null>(Invokes.SampleScopePoints, { path, points, radius });
 
 interface Request {
   path: string;
@@ -77,9 +85,19 @@ interface Request {
   radius: number;
 }
 
+/** Whether samples of the frame of `generation` belong to the scopes shown
+ * now: the native side keeps a frame just before its scopes go out, and an
+ * answer can come back after newer scopes arrived. A mismatch is dropped;
+ * the new scopes ask again (`useScopePointer`). */
+function shown(generation: number): boolean {
+  const current = useEditorStore.getState().scopesGeneration;
+  return current === null || current === generation;
+}
+
 /** Sample requests, coalesced: at most one in flight; requests arriving
  * meanwhile are dropped but the newest, which is sent when the answer
- * comes. `cancel` drops what is queued and any answer on its way. */
+ * comes. `cancel` drops what is queued and any answer on its way; so is an
+ * answer of a frame whose scopes are not the shown ones. */
 export function createScopeSampler(
   onSamples: (samples: (ScopeSample | null)[] | null, request: Request) => void,
   fetch: ScopeFetch = fetchScopeSamples
@@ -93,7 +111,7 @@ export function createScopeSampler(
     pending = null;
     busy = true;
     const asked = generation;
-    let answer: Promise<(ScopeSample | null)[] | null>;
+    let answer: Promise<ScopeSamples | null>;
     try {
       answer = Promise.resolve(fetch(request.path, request.points, request.radius));
     } catch {
@@ -101,9 +119,10 @@ export function createScopeSampler(
     }
     answer
       .catch(() => null)
-      .then((samples) => {
+      .then((answered) => {
         busy = false;
-        if (asked === generation) onSamples(samples, request);
+        if (asked === generation && (!answered || shown(answered.generation)))
+          onSamples(answered?.samples ?? null, request);
         pump();
       });
   };

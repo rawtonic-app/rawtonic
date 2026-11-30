@@ -3255,8 +3255,7 @@ pub(crate) fn start_analytics_worker(app_handle: tauri::AppHandle) {
         #[cfg(feature = "performance-profiling")]
         let _stage = crate::performance::PerformanceStage::new("analytics_compute");
         let preview = &worker_app.state::<AppState>().preview;
-        let view = crate::scope_view::current_view(preview);
-        let compute = || {
+        let compute = |view| {
             let histogram = scopes::calculate_histogram_from_image(
                 &job.image,
                 scopes::ScopeSpace::of(job.space),
@@ -3277,9 +3276,20 @@ pub(crate) fn start_analytics_worker(app_handle: tauri::AppHandle) {
             };
             (histogram, waveform)
         };
-        let (histogram_data, waveform_data) = match &drag_pool {
-            Some(pool) if job.interactive => pool.install(compute),
-            _ => compute(),
+        // Counted again when the view (the vectorscope's zoom) changed
+        // meanwhile: its own recount of the frame kept before this one is
+        // dropped as older, so this frame must carry the new view.
+        let mut view = crate::scope_view::current_view(preview);
+        let (histogram_data, waveform_data) = loop {
+            let counted = match &drag_pool {
+                Some(pool) if job.interactive => pool.install(|| compute(view)),
+                _ => compute(view),
+            };
+            let now = crate::scope_view::current_view(preview);
+            if now == view || !job.compute_waveform {
+                break counted;
+            }
+            view = now;
         };
         // The frame stays for the samples and for counting again at another
         // view (scope_view.rs); kept only now, as its scopes go out, so a
@@ -3289,7 +3299,12 @@ pub(crate) fn start_analytics_worker(app_handle: tauri::AppHandle) {
             // The scope images go by URL, not inside the event (scope_images).
             let _ = worker_app.emit(
                 "analytics-update",
-                crate::scope_images::update(&job.path, histogram_data, waveform_data),
+                crate::scope_images::update(
+                    &job.path,
+                    job.generation,
+                    histogram_data,
+                    waveform_data,
+                ),
             );
         }
     });

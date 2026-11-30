@@ -5705,7 +5705,7 @@
       "rgb": "RGB",
       "rgbAria": "Forma de onda RGB de la foto mostrada",
       "skin": "Piel",
-      "skinTitle": "Rango de piel: donde se sitúa el 90 % de los tonos de piel medidos con luz de día (datos de reflectancia de la piel del NIST). Una guía, no una regla: el balance de blancos y el aspecto mueven la piel en la foto.",
+      "skinTitle": "Rango de piel: los tonos de 90 de las 100 personas cuya piel midió el NIST con luz de día (en sRGB; algo menos en espacios de color más amplios). Una guía, no una regla: el balance de blancos y el aspecto mueven la piel en la foto.",
       "title": "Monitores",
       "vectorscope": "Vector",
       "vectorscopeAria": "Vectorscopio de la foto mostrada",
