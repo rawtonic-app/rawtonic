@@ -1574,9 +1574,12 @@ const ImageCanvas = memo(
     const { frame: shownRegion, width: shownRegionWidth } = useDecodedPreviewWithSize(finalRegion, selectedImage.path);
     // Beneath the region (a pan uncovers it) only a whole frame of its
     // placement: after a turn, flip or crop at 100 % one developed apart.
+    // A preview shown instead of the edit (a held before, a hovered style)
+    // is what the frames follow.
+    const previewOverride = useEditorStore((state) => state.previewOverride);
     const regionBackdrop = useRegionBackdrop({
       path: selectedImage.path,
-      adjustments,
+      adjustments: previewOverride ?? adjustments,
       regionFraming: shownRegion ? shownRegion.framing : undefined,
       baseFraming: decodedBase?.framing,
       resolution: Math.max(

@@ -87,6 +87,33 @@ it('after Rotate Right at 100 % draws no old whole frame and develops one of the
   expect(result.current).toEqual({ baseBeneath: true, backdrop: null });
 });
 
+it('zoomed out, keeps the new placement until a whole frame of it is decoded, never the old one', async () => {
+  const { result, rerender } = mount(turned, placementSignature(turned), placementSignature(level));
+  act(() => vi.advanceTimersByTime(100));
+  await act(async () => complete[0](whole()));
+  expect(result.current.backdrop).not.toBeNull();
+  // Fit: the region goes at once, the new whole frame still decodes.
+  rerender({ adjustments: turned, regionFraming: undefined, baseFraming: placementSignature(level) });
+  expect(result.current.baseBeneath).toBe(false);
+  expect(result.current.backdrop).not.toBeNull();
+  expect(asked()).toHaveLength(1);
+  rerender({ adjustments: turned, regionFraming: undefined, baseFraming: placementSignature(turned) });
+  expect(result.current).toEqual({ baseBeneath: true, backdrop: null });
+  // With clipping marks, as the frames beside it.
+  expect(asked()[0][1]).toMatchObject({ marks: true });
+});
+
+it('forgets the backdrop when the photo is turned back at 100 %', async () => {
+  const { result, rerender } = mount(turned, placementSignature(turned), placementSignature(level));
+  act(() => vi.advanceTimersByTime(100));
+  await act(async () => complete[0](whole()));
+  rerender({ adjustments: level, regionFraming: placementSignature(level), baseFraming: placementSignature(level) });
+  expect(result.current).toEqual({ baseBeneath: true, backdrop: null });
+  // Zoomed out later: the old base is right, no stale backdrop.
+  rerender({ adjustments: level, regionFraming: undefined, baseFraming: placementSignature(level) });
+  expect(result.current).toEqual({ baseBeneath: true, backdrop: null });
+});
+
 it('shows no backdrop of an older placement after a second turn', async () => {
   const { result, rerender } = mount(turned, placementSignature(turned), undefined);
   act(() => vi.advanceTimersByTime(100));

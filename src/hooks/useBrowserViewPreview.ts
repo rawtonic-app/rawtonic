@@ -107,6 +107,7 @@ interface Wanted {
     lossless: boolean | null;
     region: ViewRegion | null;
     cell: BrowserCellRequest | null;
+    marks?: boolean;
   };
   due: boolean;
   started: boolean;
@@ -135,12 +136,15 @@ export function useBrowserViewPreview(
   region: ViewRegion | null = null,
   /** A zoomed cell's region at full resolution instead of a frame. */
   cell: BrowserCellRequest | null = null,
-  options: { generation?: string } = {}
+  /** `marks`: with the view's clipping marks of the recipe (`showClipping`),
+   * as the editor's own frames beside it; else without, as cells. */
+  options: { generation?: string; marks?: boolean } = {}
 ) {
   const generation = options.generation ?? '';
+  const marks = options.marks === true;
   const regionKey = region ? region.join(',') : null;
   const cellKey = cell ? JSON.stringify(cell) : null;
-  const hard = JSON.stringify([path, recipe, lossless]);
+  const hard = JSON.stringify([path, recipe, lossless, marks]);
   const request = JSON.stringify([hard, resolution, regionKey, cellKey]);
   const key = JSON.stringify([request, revision, generation]);
   const [frame, setFrame] = useState<BrowserViewFrame | null>(null);
@@ -226,7 +230,8 @@ export function useBrowserViewPreview(
         targetResolution: resolution,
         lossless,
         region: regionKey ? (regionKey.split(',').map(Number) as unknown as ViewRegion) : null,
-        cell: cellKey ? (JSON.parse(cellKey) as BrowserCellRequest) : null
+        cell: cellKey ? (JSON.parse(cellKey) as BrowserCellRequest) : null,
+        ...(marks ? { marks: true } : {})
       },
       due: false,
       started: false
