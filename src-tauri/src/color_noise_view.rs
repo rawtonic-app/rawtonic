@@ -926,8 +926,8 @@ const MEMORY_WAIT: std::time::Duration = std::time::Duration::from_secs(60);
 /// it asks again once that has run. It leaves no click reserve
 /// (`memory_broker::click_reserve`, 2–3 GB on a 14 GB laptop, which would
 /// keep it from ever starting there beside an open 24 MP photo): a click
-/// stops it at its next stage instead (the object encoding started 253 ms
-/// after asking, in 3 of 3 runs that stopped one, MEMNR1).
+/// stops it at its next stage instead (the object encoding started
+/// 0.25–1.0 s after asking in 5 of 5 runs that stopped one, MEMNR1).
 fn build_request(plan: &BuildPlan, pixels: u64) -> Request {
     // Labels of their own: the broker corrects an estimate by its label's
     // measured peaks, and a reuse of the kept upload takes less.
