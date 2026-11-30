@@ -12952,9 +12952,14 @@ impl GpuProcessor {
             && blur_requirements[3]
         {
             let compile_device = Arc::clone(device);
-            let passes = self
-                .clarity_base
-                .get_or_make(move || clarity_base::ClarityBasePasses::new(&compile_device))?;
+            let passes = self.clarity_base.get_or_make(move || {
+                // In its own error scopes: on a compile thread the
+                // render's do not reach it (`gpu_scoped`).
+                gpu_scoped(&compile_device, || {
+                    clarity_base::ClarityBasePasses::new(&compile_device)
+                })
+                .and_then(|passes| passes)
+            })?;
             Some(passes.as_ref().map_err(Clone::clone)?)
         } else {
             None

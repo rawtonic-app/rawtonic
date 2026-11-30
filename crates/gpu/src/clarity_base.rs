@@ -405,8 +405,12 @@ impl ClarityBasePasses {
 
     fn level_passes(&self, device: &Arc<wgpu::Device>) -> Result<&LevelPasses, String> {
         let device = Arc::clone(device);
+        // In its own error scopes: on a compile thread the render's do not
+        // reach it (`gpu_scoped`).
         self.levels
-            .get_or_make(move || LevelPasses::new(&device))?
+            .get_or_make(move || {
+                super::gpu_scoped(&device, || LevelPasses::new(&device)).and_then(|passes| passes)
+            })?
             .as_ref()
             .map_err(Clone::clone)
     }

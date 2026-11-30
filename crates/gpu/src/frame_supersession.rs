@@ -72,6 +72,11 @@ pub(super) struct LazyPass<T> {
     thread: std::sync::atomic::AtomicU8,
 }
 
+/// Tests: while a test holds it for writing, frames' compile threads
+/// (`LazyPass::get_or_make`) wait before they compile.
+#[cfg(test)]
+pub(super) static COMPILE_GATE: std::sync::RwLock<()> = std::sync::RwLock::new(());
+
 const IDLE: u8 = 0;
 const COMPILING: u8 = 1;
 const ENDED: u8 = 2;
@@ -115,6 +120,8 @@ impl<T: Send + Sync + 'static> LazyPass<T> {
             let context = super::tone_split::CompileContext::here();
             super::spawn_device_thread("pipeline-compile", move || {
                 context.enter();
+                #[cfg(test)]
+                let _gate = COMPILE_GATE.read();
                 let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                     this.value.get_or_init(make);
                 }));
@@ -126,6 +133,10 @@ impl<T: Send + Sync + 'static> LazyPass<T> {
                 return Ok(value);
             }
             if self.thread.load(SeqCst) == ENDED {
+                // Published just before it ended.
+                if let Some(value) = self.value.get() {
+                    return Ok(value);
+                }
                 // It panicked: the next frame tries again.
                 let _ = self.thread.compare_exchange(ENDED, IDLE, SeqCst, SeqCst);
                 return Err("A pass's compile ended without the pass".to_string());

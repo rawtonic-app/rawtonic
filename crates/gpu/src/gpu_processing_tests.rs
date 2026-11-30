@@ -10162,9 +10162,10 @@ fn effect_passes_render_the_one_pass_frames() {
 /// frame between the primary's visible region and its whole frame, checked
 /// with `|| true`) does not hold the render thread while its cold effect
 /// pass, the Glow terms pass, compiles: it ends with `FRAME_SUPERSEDED`
-/// while the compile waits for the small slot this test holds, the compile
-/// goes on once the slot is free, and the next frame shows the pixels of a
-/// frame that compiled the pass on its own thread.
+/// while the compile waits at the gate this test holds (a frame that
+/// compiled the pass itself would not reach the gate and render), the
+/// compile goes on once the gate opens, and the next frame shows the pixels
+/// of a frame that compiled the pass on its own thread.
 #[test]
 #[ignore = "requires a native GPU; a frame gives way while its effect pass compiles"]
 fn a_frame_gives_way_while_its_effect_pass_compiles() {
@@ -10216,19 +10217,15 @@ fn a_frame_gives_way_while_its_effect_pass_compiles() {
     frame(&in_line).unwrap();
     let expected = shown(&in_line);
     drop(in_line);
-    // A cold processor whose small compiles wait for the slot this test
-    // holds (one at a time under a compile limit).
+    // A cold processor; frames' compile threads wait while this test holds
+    // the gate (`frame_supersession::COMPILE_GATE`).
     let processor = effect_pass_processor(&context, width, height, true);
     prepare_preview_pipeline(&processor, preview_features(&adjustments));
-    struct NoLimit;
-    impl Drop for NoLimit {
-        fn drop(&mut self) {
-            set_compile_limit(None);
-        }
-    }
-    set_compile_limit(Some(1));
-    let _no_limit = NoLimit;
-    let mut held = Some(small_slot());
+    let mut held = Some(
+        frame_supersession::COMPILE_GATE
+            .write()
+            .unwrap_or_else(|e| e.into_inner()),
+    );
     let started = Instant::now();
     let gave_way = std::thread::scope(|scope| {
         let (sender, receiver) = std::sync::mpsc::channel();
@@ -10238,14 +10235,14 @@ fn a_frame_gives_way_while_its_effect_pass_compiles() {
             let _ = sender.send(supersedable(|| true, || frame(processor)));
         });
         let result = receiver.recv_timeout(Duration::from_secs(20));
-        // Frees a frame that waits for the slot, so the scope ends.
+        // Opens the gate, so the scope ends.
         held.take();
         result
     });
     let waited = started.elapsed();
     let error = gave_way
-        .expect("the frame held its thread for the compile")
-        .expect_err("the frame gave way");
+        .expect("the frame held its thread")
+        .expect_err("the frame compiled the pass itself instead of giving way");
     assert!(is_superseded(&error), "{error}");
     assert!(waited < Duration::from_secs(2), "it ended after {waited:?}");
     // The compile goes on: a later frame finds the pass.
