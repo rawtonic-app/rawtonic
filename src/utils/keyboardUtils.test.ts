@@ -126,7 +126,7 @@ describe('keybinds', () => {
     setLayoutChars(
       new Map([
         ['BracketRight', '¨'],
-        ['BracketLeft', '[']
+        ['BracketLeft', ']']
       ])
     );
     try {
