@@ -144,6 +144,8 @@ pub(crate) const MIGRATIONS: &[Migration] = &[
     Migration::sql(38, include_str!("../migrations/0038.sql")),
     // Virtual copies found by an index (the value lists' copy scans).
     Migration::sql(39, include_str!("../migrations/0039.sql")),
+    // Photographs without a lens name are read again once (maker-note lens IDs).
+    Migration::sql(40, include_str!("../migrations/0040.sql")),
 ];
 
 /// The newest schema: the last migration's.
