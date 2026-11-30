@@ -46,7 +46,9 @@ export async function resolveXmpConflicts(
   const report =
     keep === 'xmp'
       ? await xmpReadAction(directory, paths)
-      : await invokeInOrder<XmpReport>(Invokes.SessionXmpResolve, { directory, paths, keep }, 'keepLibraryXmp');
+      : await invokeInOrder<XmpReport>(Invokes.SessionXmpResolve, { directory, paths, keep }, 'keepLibraryXmp', {
+          sidecarsOnly: true
+        });
   if (report.done.length) notify.success(i18next.t('session.xmp.resolved', { count: report.done.length }));
   else if (!report.failed.length && !report.conflicts.length && !report.offline.length)
     notify.info(i18next.t('session.xmp.noneToResolve'));
@@ -127,7 +129,9 @@ export async function writeLeftoverXmp(
       const done = await invokeInOrder<XmpRetry>(
         Invokes.SessionWritePendingXmp,
         { directory, paths: part },
-        'pendingXmp'
+        'pendingXmp',
+        // Sidecars only: filters and counts are not asked again per part.
+        { sidecarsOnly: true }
       );
       written += done.written;
       useActivityStore.getState().update(id, { progress: { done: at + part.length, total: paths.length } });

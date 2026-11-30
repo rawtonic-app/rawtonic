@@ -270,13 +270,24 @@ pub fn start_checksum_pass(directory: PathBuf) {
             crate::gpu_processing::after_first_display_variant();
             let mut cursor = 0;
             let mut recorded = 0;
+            let mut waited = Duration::ZERO;
             loop {
                 let Ok(lib) = Library::open(&directory) else {
                     return;
                 };
                 match lib.fill_checksums(&mut cursor, 64, PASS_PAUSE, &cancel) {
                     Ok((0, _)) => break,
-                    Ok((_, done)) => recorded += done,
+                    Ok((_, done)) => {
+                        recorded += done;
+                        waited = Duration::ZERO;
+                    }
+                    // Another writer held the library longer than a write
+                    // waits: go on from where it was (XMPQ1).
+                    Err(e) if e.is_busy() && waited < crate::library_search::BUSY_PATIENCE => {
+                        drop(lib);
+                        std::thread::sleep(crate::library_search::BUSY_WAIT);
+                        waited += crate::library_search::BUSY_WAIT;
+                    }
                     Err(e) => {
                         log::warn!("Content hashes paused: {e:#}");
                         return;

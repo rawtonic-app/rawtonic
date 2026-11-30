@@ -19,6 +19,7 @@ import SessionXmpStatus, {
   reportUnresolvedXmp
 } from './SessionXmpStatus';
 import { useActivityStore } from '../../store/useActivityStore';
+import { CATALOG_CHANGED, XMP_STATUS_CHANGED } from '../../utils/catalogEvents';
 
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }));
 vi.mock('../../activity/notify', () => ({
@@ -77,6 +78,25 @@ describe('XMP left from the last session', () => {
     view.rerender(<SessionXmpStatus directory="/job" count={2} onChanged={onChanged} />);
     await act(async () => {});
     expect(parts).toHaveLength(2);
+  });
+
+  it('announces its parts as XMP status changes, so filters and counts are not asked again per part (XMPQ1)', async () => {
+    const paths = Array.from({ length: XMP_CATCH_UP_PART * 3 }, (_, i) => `/job/Capture/${i}.ARW`);
+    const catalog = vi.fn();
+    const status = vi.fn();
+    window.addEventListener(CATALOG_CHANGED, catalog);
+    window.addEventListener(XMP_STATUS_CHANGED, status);
+    const onChanged = vi.fn();
+    answer({
+      session_xmp_review: paths.map(pending),
+      session_write_pending_xmp: (args: { paths: string[] }) => ({ written: args.paths.length, unsaved: [] })
+    });
+    render(<SessionXmpStatus directory="/job" count={paths.length} onChanged={onChanged} />);
+    await waitFor(() => expect(onChanged).toHaveBeenCalled());
+    await waitFor(() => expect(status).toHaveBeenCalledTimes(3));
+    expect(catalog).not.toHaveBeenCalled();
+    window.removeEventListener(CATALOG_CHANGED, catalog);
+    window.removeEventListener(XMP_STATUS_CHANGED, status);
   });
 
   it('leaves those that fail under Needs attention, without trying again on its own', async () => {

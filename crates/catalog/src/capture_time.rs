@@ -550,7 +550,7 @@ pub(crate) fn apply_imported_capture_time(conn: &Connection, id: &str) -> Result
         return Ok(());
     }
     let camera: Option<(String, Option<String>, Option<String>)> = conn.query_row(
-        "SELECT capture_time,capture_subsec,capture_offset FROM assets WHERE id=? AND facts_read=1 AND capture_time IS NOT NULL AND capture_time<>''",
+        "SELECT capture_time,capture_subsec,capture_offset FROM assets WHERE id=? AND facts_read IN (1,2) AND capture_time IS NOT NULL AND capture_time<>''",
         [id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
     ).optional()?;
     let Some((local, subsec, offset)) = camera else {

@@ -6322,6 +6322,26 @@ fn clarity_level_field(adjustments: &AllAdjustments) -> bool {
         && ClarityVersion::from_uniform(adjustments.global.clarity_version).level_field()
 }
 
+/// Whether Dehaze of version 4 is used on the photo or a layer: its band and
+/// regional haze come from the level fields Clarity version 5 reads
+/// (`clarity_base`; the uniform stays below 4 beside Clarity versions 2–4,
+/// `DehazeVersion::uniform_beside`).
+fn dehaze_level_field(adjustments: &AllAdjustments) -> bool {
+    DehazeVersion::from_uniform(adjustments.global.dehaze_version).level_field()
+        && (adjustments.global.dehaze != 0.0
+            || adjustments
+                .mask_adjustments
+                .iter()
+                .take(adjustments.mask_count as usize)
+                .any(|m| m.dehaze != 0.0))
+}
+
+/// Whether the large blur carries the level fields in alpha: Clarity
+/// version 5 or Dehaze version 4 (one field serves both).
+fn level_fields(adjustments: &AllAdjustments) -> bool {
+    clarity_level_field(adjustments) || dehaze_level_field(adjustments)
+}
+
 /// Whether Dehaze or Glow read the large blur's colour, on the photo or a
 /// layer (Clarity version 1 does too, but never beside version 4).
 fn large_blur_colour(adjustments: &AllAdjustments) -> bool {
@@ -12888,7 +12908,9 @@ impl GpuProcessor {
         // for the input and kept with the blurs (`clarity_base`); Dehaze and
         // Glow still need the large blur's colour at full resolution.
         let large_colour = large_blur_colour(adjustments);
-        let clarity_passes = if clarity_v4(adjustments) && blur_requirements[3] {
+        let clarity_passes = if (clarity_v4(adjustments) || dehaze_level_field(adjustments))
+            && blur_requirements[3]
+        {
             let passes = self
                 .clarity_base
                 .get_or_init(|| clarity_base::ClarityBasePasses::new(device));
@@ -12897,8 +12919,7 @@ impl GpuProcessor {
             None
         };
         // Version 5 reads level fields of the same blocks (`clarity_base`).
-        let clarity_levels =
-            clarity_level_field(adjustments).then_some(clarity_base::CLARITY_LEVEL_SHAPE);
+        let clarity_levels = level_fields(adjustments).then_some(clarity_base::CLARITY_LEVEL_SHAPE);
         let clarity_field = if let Some(passes) = clarity_passes {
             let large_radius =
                 (40.0 * scale).ceil().max(1.0) as u32 * clarity_levels.map_or(1, |l| l.reach);
@@ -14480,7 +14501,7 @@ fn render_window_margin(adjustments: &AllAdjustments, width: u32, height: u32) -
     // reads up to two blocks further (`clarity_base`: block averages and
     // bilinear interpolation).
     // Version 5's level fields blur over `reach` times the large radius.
-    let (large_radius, field) = if clarity_level_field(adjustments) {
+    let (large_radius, field) = if level_fields(adjustments) {
         let radius = large_radius * clarity_base::CLARITY_LEVEL_SHAPE.reach;
         (radius, 2 * clarity_base::level_block_step(radius))
     } else if clarity_v4(adjustments) {
