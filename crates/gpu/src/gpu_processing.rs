@@ -13028,24 +13028,34 @@ impl GpuProcessor {
                     edge_gate::EdgeGatePasses::new(&compile_device)
                 })
                 .and_then(|passes| passes)
+                .inspect_err(|error| {
+                    log::warn!(
+                        "Edge gate unavailable; tone version 25 side levels read all their samples: {error}"
+                    );
+                })
             })?;
-            let passes = passes.as_ref().map_err(Clone::clone)?;
-            // The input texture holds `window` of the photo.
-            let size = (window.width, window.height);
-            let reach = edge_gate::reach_blocks(width, height);
-            let mut cache = blur_cache.lock().unwrap_or_else(|e| e.into_inner());
-            if cache.input.as_ref() != Some(input_texture_view) {
-                *cache = BlurCache {
-                    input: Some(input_texture_view.clone()),
-                    ..Default::default()
+            // A gate that failed to compile leaves every side level open
+            // (the placeholder): the same pixels, only slower.
+            passes.as_ref().ok().map(|passes| {
+                // The input texture holds `window` of the photo.
+                let size = (window.width, window.height);
+                let reach = edge_gate::reach_blocks(width, height);
+                let mut cache = blur_cache.lock().unwrap_or_else(|e| e.into_inner());
+                if cache.input.as_ref() != Some(input_texture_view) {
+                    *cache = BlurCache {
+                        input: Some(input_texture_view.clone()),
+                        ..Default::default()
+                    };
+                }
+                let gate = match &cache.edge_gate {
+                    Some(gate) if !force_full_preparation && gate.matches(size, reach) => {
+                        gate.clone()
+                    }
+                    _ => passes.field(device, queue, input_texture_view, size, reach),
                 };
-            }
-            let gate = match &cache.edge_gate {
-                Some(gate) if !force_full_preparation && gate.matches(size, reach) => gate.clone(),
-                _ => passes.field(device, queue, input_texture_view, size, reach),
-            };
-            cache.edge_gate = Some(gate.clone());
-            Some(gate)
+                cache.edge_gate = Some(gate.clone());
+                gate
+            })
         } else {
             None
         };

@@ -16532,41 +16532,53 @@ fn tone_version_25_edge_gate_keeps_every_pixel() {
             ("gate scene", edge_gate_scene(width, height)),
         ] {
             let view = grey_texture(&context, width, height, &levels);
+            let export = |recipe: &serde_json::Value| {
+                render_raw_look(&processor, &view, (width, height), recipe, (3, 2.0))
+            };
+            let display = |recipe: &serde_json::Value| {
+                let adjustments = raw_look_adjustments(recipe, (3, 2.0));
+                let RenderedPixels::U8(pixels) = readback_pixels(
+                    &processor,
+                    &view,
+                    (width, height),
+                    *adjustments,
+                    &[],
+                    RenderOutputPrecision::EightBit,
+                    ReadbackShader::Preview,
+                ) else {
+                    unreachable!()
+                };
+                pixels
+            };
+            // The first display frame of an input makes its gate, the next
+            // drag step (another amount) reuses it, an export makes its own.
+            let made = || edge_gate::MADE.with(std::cell::Cell::get);
+            let what = format!("{width} x {height} {name}");
+            with_gate(true);
+            let before = made();
+            let _ = display(&json!({ "blacks": 60, "toneVersion": 25 }));
+            assert_eq!(
+                made(),
+                before + 1,
+                "{what}: the first display frame makes the gate"
+            );
+            let _ = display(&json!({ "blacks": 70, "toneVersion": 25 }));
+            assert_eq!(made(), before + 1, "{what}: a drag step reuses the gate");
+            let _ = export(&json!({ "blacks": 70, "toneVersion": 25 }));
+            assert_eq!(made(), before + 2, "{what}: an export makes its own gate");
             for recipe in [
                 json!({ "blacks": 100, "toneVersion": 25 }),
                 json!({ "whites": -100, "toneVersion": 25 }),
                 json!({ "blacks": 50, "whites": -50, "exposure": 0.5, "toneVersion": 25 }),
             ] {
                 let what = format!("{width} x {height} {name} {recipe}");
-                let export =
-                    || render_raw_look(&processor, &view, (width, height), &recipe, (3, 2.0));
-                let display = || {
-                    let adjustments = raw_look_adjustments(&recipe, (3, 2.0));
-                    let RenderedPixels::U8(pixels) = readback_pixels(
-                        &processor,
-                        &view,
-                        (width, height),
-                        *adjustments,
-                        &[],
-                        RenderOutputPrecision::EightBit,
-                        ReadbackShader::Preview,
-                    ) else {
-                        unreachable!()
-                    };
-                    pixels
-                };
                 with_gate(true);
                 // Compiled and warm before the comparison.
-                let _ = (export(), display());
-                let made = edge_gate::MADE.with(std::cell::Cell::get);
-                let (gated_export, gated_display) = (export(), display());
+                let _ = (export(&recipe), display(&recipe));
+                let (gated_export, gated_display) = (export(&recipe), display(&recipe));
                 with_gate(false);
-                let (open_export, open_display) = (export(), display());
+                let (open_export, open_display) = (export(&recipe), display(&recipe));
                 with_gate(true);
-                assert!(
-                    edge_gate::MADE.with(std::cell::Cell::get) > made,
-                    "{what}: no gate made"
-                );
                 let differing = |a: &[[u16; 3]], b: &[[u16; 3]]| {
                     a.iter().zip(b).filter(|(p, q)| p != q).count()
                 };
@@ -16595,6 +16607,33 @@ fn tone_version_25_edge_gate_keeps_every_pixel() {
             }
         }
     }
+}
+
+#[test]
+#[ignore = "requires a native GPU; tone version 25 renders without an edge gate that failed to compile"]
+fn tone_version_25_renders_without_an_edge_gate_that_failed_to_compile() {
+    // The placeholder leaves every side level open: a processor whose gate
+    // passes failed renders, with the pixels of one that has them.
+    let context = context();
+    let _limit = DeviceCompileLimit::set(&context);
+    let (width, height) = (640u32, 427u32);
+    let view = grey_texture(&context, width, height, &edge_gate_scene(width, height));
+    let recipe = json!({ "blacks": 100, "whites": -60, "toneVersion": 25 });
+    let made = || edge_gate::MADE.with(std::cell::Cell::get);
+    edge_gate::FAIL.with(|fail| fail.set(true));
+    let failed = GpuProcessor::for_exports(context.clone(), width, height).unwrap();
+    let before = made();
+    let without = render_raw_look(&failed, &view, (width, height), &recipe, (3, 2.0));
+    let again = render_raw_look(&failed, &view, (width, height), &recipe, (3, 2.0));
+    edge_gate::FAIL.with(|fail| fail.set(false));
+    assert_eq!(made(), before, "a failed gate made a gate");
+    let working = GpuProcessor::for_exports(context.clone(), width, height).unwrap();
+    let with = render_raw_look(&working, &view, (width, height), &recipe, (3, 2.0));
+    assert_eq!(made(), before + 1, "the working processor made no gate");
+    assert!(
+        without == again && without == with,
+        "renders without the gate differ"
+    );
 }
 
 /// Bands 128 px wide: textured shadows (about −5 EV) between bright flat

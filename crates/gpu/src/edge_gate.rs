@@ -29,6 +29,8 @@ thread_local! {
     pub(super) static OFF: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// Tests: gates made on this thread.
     pub(super) static MADE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// Tests: the passes compiled on this thread fail.
+    pub(super) static FAIL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// Whether renders make the gate: always, but for tests that compare.
@@ -105,6 +107,10 @@ pub(super) struct EdgeGatePasses {
 
 impl EdgeGatePasses {
     pub(super) fn new(device: &wgpu::Device) -> Result<Self, String> {
+        #[cfg(test)]
+        if FAIL.with(std::cell::Cell::get) {
+            return Err("edge gate compile failure (test)".to_string());
+        }
         let module = create_shader(
             device,
             "Edge Gate Shader",
