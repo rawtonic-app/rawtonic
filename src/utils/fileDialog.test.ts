@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { fileURLToPath } from 'node:url';
 import { afterEach, expect, it, vi } from 'vitest';
 import { open } from '@tauri-apps/plugin-dialog';
 import { build } from 'vite';
@@ -41,7 +42,8 @@ it('returns queued answers in QA builds, then falls back to the native dialog', 
 
 /** Builds fileDialog.ts as production does and returns every emitted chunk's code. */
 async function bundle(qa: boolean): Promise<string> {
-  const file = (relative: string) => decodeURIComponent(new URL(relative, import.meta.url).pathname);
+  // fileURLToPath, not URL.pathname: on Windows the latter gives "/C:/…", which Vite cannot resolve.
+  const file = (relative: string) => fileURLToPath(new URL(relative, import.meta.url));
   // Vite reads VITE_* variables from the environment, as `tauri build` passes them.
   vi.stubEnv('VITE_RAWTONIC_QA', qa ? '1' : undefined);
   try {
