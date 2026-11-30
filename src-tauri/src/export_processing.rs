@@ -185,7 +185,9 @@ fn reusable_for_export(
 /// develop with the recipe's AI Denoise. Every export path (single images,
 /// collages) loads its photos here so the same recipe develops alike; the
 /// denoiser must be loaded beforehand (`ai_denoise::denoiser`), else such a
-/// RAW fails.
+/// RAW fails. `first_run_counted`: the photo's memory reservation counts AI
+/// Denoise's first run (else its decode holds it when the network runs,
+/// `memory_broker::counting_ai_denoise`).
 pub(crate) fn load_export_base_image(
     ai_state: &AiState,
     source_path: &str,
@@ -193,6 +195,7 @@ pub(crate) fn load_export_base_image(
     adjustments: &Value,
     settings: &crate::app_settings::AppSettings,
     denoise_progress: Option<rawtonic_rawdecode::mosaic_denoise::DenoiseProgress>,
+    first_run_counted: bool,
 ) -> Result<(DynamicImage, Option<crate::image_loader::DecodeMeasures>), String> {
     load_export_base_image_with_mapping(
         ai_state,
@@ -201,10 +204,12 @@ pub(crate) fn load_export_base_image(
         adjustments,
         settings,
         denoise_progress,
+        first_run_counted,
         read_file_mapped(Path::new(source_path)),
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 fn load_export_base_image_with_mapping(
     ai_state: &AiState,
     source_path: &str,
@@ -212,6 +217,7 @@ fn load_export_base_image_with_mapping(
     adjustments: &Value,
     settings: &crate::app_settings::AppSettings,
     denoise_progress: Option<rawtonic_rawdecode::mosaic_denoise::DenoiseProgress>,
+    first_run_counted: bool,
     mapping: Result<memmap2::Mmap, rawtonic_engine::file_io::ReadFileError>,
 ) -> Result<(DynamicImage, Option<crate::image_loader::DecodeMeasures>), String> {
     let ai = rawtonic_engine::image_loader::ai_denoise_settings(adjustments).filter(|_| is_raw);
@@ -233,6 +239,7 @@ fn load_export_base_image_with_mapping(
             },
             ai.fast,
             rawtonic_runtime::memory_budget::Class::Export,
+            first_run_counted,
         ))
     } else {
         None
@@ -1529,16 +1536,17 @@ pub(crate) async fn export_images_impl(
                     // (or it is the only photo in flight), counted until its
                     // files are written; it stops waiting when no job of it
                     // goes on (paused or cancelled meanwhile).
-                    let memory = export_photo_memory(
+                    let (memory, denoise) = export_photo_memory(
                         &app_handle_clone,
                         &image_path_str,
                         pinned.as_ref().ok(),
                         &targets,
                         &wanted,
                     );
-                    let Some(_memory) = crate::memory_broker::admit_export_photo(
+                    let Some(admission) = crate::memory_broker::admit_export_photo(
                         &memory_run,
                         memory,
+                        denoise.as_ref(),
                         || {
                             cancellation_token_clone.load(Ordering::SeqCst)
                                 || !wanted.iter().any(|&i| {
@@ -1588,6 +1596,7 @@ pub(crate) async fn export_images_impl(
                                         explicit_vc,
                                         total_paths,
                                     },
+                                    admission.first_run_counted(),
                                 )
                             },
                             |target| planned.unpublished(target),
@@ -1781,16 +1790,21 @@ pub(crate) async fn export_images_impl(
 /// (`memory_broker::export_request`): its source's pixels from the header,
 /// whether its decode runs AI Denoise (its pinned recipe; unknown when it
 /// could not be read, then the export fails anyway) and whether a recipe
-/// enlarges it.
+/// enlarges it; and the AI Denoise its decode takes (the budget looks
+/// whether its network ran while the photo waits).
 fn export_photo_memory(
     app_handle: &tauri::AppHandle,
     image_path: &str,
     pinned: Option<&PinnedPhoto>,
     targets: &[ExportTarget],
     wanted: &[usize],
-) -> crate::memory_broker::ExportPhoto {
+) -> (
+    crate::memory_broker::ExportPhoto,
+    Option<rawtonic_rawdecode::mosaic_denoise::MosaicDenoise>,
+) {
     use crate::memory_broker::ExportDenoise;
     let (source, _) = parse_virtual_path(image_path);
+    let mut taken = None;
     let ai_denoise = match pinned
         .filter(|_| is_raw_file(&source))
         .and_then(|p| rawtonic_engine::image_loader::ai_denoise_settings(&p.adjustments))
@@ -1798,17 +1812,19 @@ fn export_photo_memory(
         None => ExportDenoise::None,
         Some(ai) => {
             // The denoiser its decode takes (`load_export_base_image`):
-            // whether its estimate leaves the first run out. The sensor is
+            // whether its estimate leaves the first run out (only once its
+            // network ran this session). The sensor is
             // probed before the denoisers' lock is taken (a slow drive must
             // not hold Develop's look-ups).
             let sensor = ai.sensor_for_source(&source);
             let ai_state = app_handle.state::<AiState>();
             let models = lock_recover(&ai_state.denoisers);
-            let warm = ai
-                .mosaic_denoise_for(sensor, |model| {
-                    models[crate::ai_denoise::slot(model)].clone()
-                })
-                .is_some_and(|denoise| crate::memory_broker::ai_denoise_warm(&denoise));
+            taken = ai.mosaic_denoise_for(sensor, |model| {
+                models[crate::ai_denoise::slot(model)].clone()
+            });
+            let warm = taken
+                .as_ref()
+                .is_some_and(crate::memory_broker::ai_denoise_ran);
             if ai.fast {
                 ExportDenoise::Fast { warm }
             } else {
@@ -1816,14 +1832,17 @@ fn export_photo_memory(
             }
         }
     };
-    crate::memory_broker::ExportPhoto {
-        pixels: crate::memory_broker::photo_pixels(&source),
-        recipes: wanted.len().max(1),
-        ai_denoise,
-        super_resolution: wanted
-            .iter()
-            .any(|&target| targets[target].export_settings.super_resolution),
-    }
+    (
+        crate::memory_broker::ExportPhoto {
+            pixels: crate::memory_broker::photo_pixels(&source),
+            recipes: wanted.len().max(1),
+            ai_denoise,
+            super_resolution: wanted
+                .iter()
+                .any(|&target| targets[target].export_settings.super_resolution),
+        },
+        taken,
+    )
 }
 
 /// The context a photo of an export runs on: the app's current one, which
@@ -2580,6 +2599,7 @@ fn export_photo(
     planned: &PlannedFiles,
     cancellation_token: &AtomicBool,
     item: PhotoItem,
+    first_run_counted: bool,
 ) -> Vec<(usize, Result<(), String>)> {
     let fail_all = |error: String| {
         wanted
@@ -2903,6 +2923,7 @@ fn export_photo(
                 (!trackings.is_empty()).then(|| {
                     crate::export_queue::denoise_progress(trackings.clone(), item.global_index)
                 }),
+                first_run_counted,
             )?;
             (Arc::new(image), measures)
         };
@@ -4125,6 +4146,7 @@ mod tests {
             &serde_json::Value::Null,
             &crate::app_settings::AppSettings::default(),
             None,
+            false,
             Err(rawtonic_engine::file_io::ReadFileError::Io(
                 std::io::Error::from(std::io::ErrorKind::PermissionDenied),
             )),

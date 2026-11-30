@@ -4838,8 +4838,10 @@ pub struct GpuProcessor {
     v_blur_pipeline: wgpu::ComputePipeline,
     blur_params_buffer: wgpu::Buffer,
     /// Clarity version 4's reduced-grid base (`clarity_base`), compiled at
-    /// its first use: a processor's start compiles nothing for it.
-    clarity_base: std::sync::OnceLock<Result<clarity_base::ClarityBasePasses, String>>,
+    /// its first use: a processor's start compiles nothing for it. A frame
+    /// may give way while it compiles (`LazyPass`, G24/EDA4).
+    clarity_base:
+        Arc<frame_supersession::LazyPass<Result<clarity_base::ClarityBasePasses, String>>>,
 
     flare_bgl_0: wgpu::BindGroupLayout,
     flare_bgl_1: wgpu::BindGroupLayout,
@@ -9603,7 +9605,7 @@ impl GpuProcessor {
             h_blur_pipeline,
             v_blur_pipeline,
             blur_params_buffer,
-            clarity_base: std::sync::OnceLock::new(),
+            clarity_base: Arc::default(),
             flare_bgl_0,
             flare_bgl_1,
             flare_threshold_pipeline,
@@ -12949,9 +12951,15 @@ impl GpuProcessor {
         let clarity_passes = if (clarity_v4(adjustments) || dehaze_level_field(adjustments))
             && blur_requirements[3]
         {
-            let passes = self
-                .clarity_base
-                .get_or_init(|| clarity_base::ClarityBasePasses::new(device));
+            let compile_device = Arc::clone(device);
+            let passes = self.clarity_base.get_or_make(move || {
+                // In its own error scopes: on a compile thread the
+                // render's do not reach it (`gpu_scoped`).
+                gpu_scoped(&compile_device, || {
+                    clarity_base::ClarityBasePasses::new(&compile_device)
+                })
+                .and_then(|passes| passes)
+            })?;
             Some(passes.as_ref().map_err(Clone::clone)?)
         } else {
             None

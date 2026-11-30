@@ -150,6 +150,9 @@ fn render_and_write(spec: &CollageSpec, app_handle: &tauri::AppHandle) -> Result
             &adjustments,
             &settings,
             None,
+            // A collage reserves no memory: its decode holds AI Denoise's
+            // first run if the network runs.
+            false,
         )
         .map_err(|e| format!("Failed to load {}: {e}", source))?;
         // Selections of a never-opened photo, as its own export computes

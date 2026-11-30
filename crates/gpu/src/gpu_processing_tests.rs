@@ -10158,6 +10158,109 @@ fn effect_passes_render_the_one_pass_frames() {
     assert!(passes.iter().any(|case| case.4 > 0));
 }
 
+/// G24/EDA4: a display frame that may give way (a secondary cell's live
+/// frame between the primary's visible region and its whole frame, checked
+/// with `|| true`) does not hold the render thread while its cold effect
+/// pass, the Glow terms pass, compiles: it ends with `FRAME_SUPERSEDED`
+/// while the compile waits at the gate this test holds (a frame that
+/// compiled the pass itself would not reach the gate and render), the
+/// compile goes on once the gate opens, and the next frame shows the pixels
+/// of a frame that compiled the pass on its own thread.
+#[test]
+#[ignore = "requires a native GPU; a frame gives way while its effect pass compiles"]
+fn a_frame_gives_way_while_its_effect_pass_compiles() {
+    use std::time::Duration;
+    let context = context();
+    let (width, height) = (517, 389);
+    let view = input(&context, width, height, 31);
+    let profile = &effect_pass_profiles()[0];
+    let adjustments = get_all_adjustments_from_json(profile, true, Some(3));
+    assert!(effect_passes::EffectPasses::terms_wanted(preview_features(
+        &adjustments
+    )));
+    let masks = generated_profile_masks(profile, width, height);
+    let frame = |processor: &GpuProcessor| {
+        processor
+            .run(
+                &view,
+                width,
+                height,
+                RenderRequest {
+                    adjustments: adjustments.clone(),
+                    mask_bitmaps: &masks,
+                    lut: None,
+                    roi: None,
+                },
+                true,
+                RenderOutputPrecision::EightBit,
+            )
+            .map(|_| ())
+    };
+    let shown = |processor: &GpuProcessor| {
+        read_texture_data_roi(
+            &context.device,
+            &context.queue,
+            &processor.test_working_texture(),
+            wgpu::Origin3d::ZERO,
+            wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+            4,
+        )
+        .unwrap()
+    };
+    // The pass compiled on the frame's own thread (outside `supersedable`).
+    let in_line = effect_pass_processor(&context, width, height, true);
+    prepare_preview_pipeline(&in_line, preview_features(&adjustments));
+    frame(&in_line).unwrap();
+    let expected = shown(&in_line);
+    drop(in_line);
+    // A cold processor; frames' compile threads wait while this test holds
+    // the gate (`frame_supersession::COMPILE_GATE`).
+    let processor = effect_pass_processor(&context, width, height, true);
+    prepare_preview_pipeline(&processor, preview_features(&adjustments));
+    let mut held = Some(
+        frame_supersession::COMPILE_GATE
+            .write()
+            .unwrap_or_else(|e| e.into_inner()),
+    );
+    let started = Instant::now();
+    let gave_way = std::thread::scope(|scope| {
+        let (sender, receiver) = std::sync::mpsc::channel();
+        let frame = &frame;
+        let processor = &processor;
+        scope.spawn(move || {
+            let _ = sender.send(supersedable(|| true, || frame(processor)));
+        });
+        let result = receiver.recv_timeout(Duration::from_secs(20));
+        // Opens the gate, so the scope ends.
+        held.take();
+        result
+    });
+    let waited = started.elapsed();
+    let error = gave_way
+        .expect("the frame held its thread")
+        .expect_err("the frame compiled the pass itself instead of giving way");
+    assert!(is_superseded(&error), "{error}");
+    assert!(waited < Duration::from_secs(2), "it ended after {waited:?}");
+    // The compile goes on: a later frame finds the pass.
+    let deadline = Instant::now() + Duration::from_secs(120);
+    loop {
+        match supersedable(|| true, || frame(&processor)) {
+            Ok(()) => break,
+            Err(error) if is_superseded(&error) => {
+                assert!(Instant::now() < deadline, "the pass never compiled");
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            Err(error) => panic!("{error}"),
+        }
+    }
+    assert!(shown(&processor) == expected, "the frame's pixels differ");
+    effect_passes::FORCED.with(|forced| forced.set(None));
+}
+
 #[test]
 #[ignore = "requires a native GPU; prints what the effect passes cost per display frame"]
 fn effect_passes_frame_cost_probe() {
