@@ -209,6 +209,7 @@ pub(crate) fn load_export_base_image(
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 fn load_export_base_image_with_mapping(
     ai_state: &AiState,
     source_path: &str,

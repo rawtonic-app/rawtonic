@@ -1022,12 +1022,12 @@ fn admit_export_photo_with(
                     log_grant(&granted, waited);
                 }
                 return if shared.is_some() {
-                    admitted(Some(granted.reservation), shared, true, &mut *running)
+                    admitted(Some(granted.reservation), shared, true, &mut running)
                 } else if pending.is_some() {
                     let carried = carry(granted.reservation, &mut first_run);
-                    admitted(None, Some(carried), true, &mut *running)
+                    admitted(None, Some(carried), true, &mut running)
                 } else {
-                    admitted(Some(granted.reservation), None, true, &mut *running)
+                    admitted(Some(granted.reservation), None, true, &mut running)
                 };
             }
             Err(wait) => {
@@ -1051,7 +1051,7 @@ fn admit_export_photo_with(
                         },
                         crate::memory_pressure::memory_line()
                     );
-                    return admitted(Some(granted.reservation), None, false, &mut *running);
+                    return admitted(Some(granted.reservation), None, false, &mut running);
                 }
                 let asked_runs = broker.held().iter().any(|h| h.class == Class::Asked);
                 let need =
@@ -1068,12 +1068,12 @@ fn admit_export_photo_with(
                     );
                     let reservation = broker.hold(Class::Export, asking.label, need, read().app);
                     return if shared.is_some() {
-                        admitted(Some(reservation), shared, true, &mut *running)
+                        admitted(Some(reservation), shared, true, &mut running)
                     } else if pending.is_some() {
                         let carried = carry(reservation, &mut first_run);
-                        admitted(None, Some(carried), true, &mut *running)
+                        admitted(None, Some(carried), true, &mut running)
                     } else {
-                        admitted(Some(reservation), None, true, &mut *running)
+                        admitted(Some(reservation), None, true, &mut running)
                     };
                 }
                 if held.as_ref().map(std::mem::discriminant) != Some(std::mem::discriminant(&wait))
