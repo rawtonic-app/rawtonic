@@ -354,7 +354,11 @@ mod tests {
         ))
         .unwrap();
         let raw = Path::new("/offline/IMG_2.ARW");
-        for given in [Value::Null, json!({}), json!({"sourceFrameVersion": 3})] {
+        for given in [
+            Value::Null,
+            json!({}),
+            json!({"sourceFrameVersion": rawtonic_engine::source_frame::VERSION}),
+        ] {
             for defaults in [Defaults::Render, NEW_EDIT] {
                 let mut recipe = given.clone();
                 normalize(

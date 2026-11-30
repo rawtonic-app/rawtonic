@@ -1586,7 +1586,15 @@ fn decode(
     .map_err(|e| e.to_string())?;
     let (width, height) = image.dimensions();
     let scale = if is_raw {
-        crate::raw_processing::get_fast_demosaic_scale_factor(&bytes, width, height)
+        crate::raw_processing::get_fast_demosaic_scale_factor(
+            &bytes,
+            width,
+            height,
+            rawtonic_engine::source_frame::effective(
+                source_str,
+                rawtonic_engine::source_frame::requested(recipe),
+            ),
+        )
     } else {
         1.0
     };
@@ -5103,7 +5111,7 @@ mod tests {
 
     fn prepared_whole(recipe: serde_json::Value, image: &Arc<DynamicImage>) -> Prepared {
         Prepared {
-            path: "/photos/a.NEF".to_string(),
+            path: "/photos/a.ORF".to_string(),
             key: recipe.to_string().len() as u64,
             recipe,
             preparation_key: 11,
@@ -5285,7 +5293,7 @@ mod tests {
         std::fs::create_dir_all(session.join("Capture")).unwrap();
         std::fs::write(session.join("session.json"), "{}").unwrap();
         std::fs::write(session.join("session.sqlite"), "").unwrap();
-        let photo = session.join("Capture").join("A.NEF");
+        let photo = session.join("Capture").join("A.ORF");
         std::fs::write(&photo, b"raw bytes").unwrap();
         let path = photo.to_string_lossy().to_string();
         let at = |version: u64| serde_json::json!({ "exposure": 0.5, "renderVersion": version });
@@ -5301,7 +5309,7 @@ mod tests {
         ));
         crate::preview_proxy::write(&photo, &image, 40, &settings, master, None).unwrap();
         crate::preview_proxy::write_full(&photo, &image, &settings, variant_at(15), None).unwrap();
-        std::fs::rename(&photo, dir.path().join("elsewhere.NEF")).unwrap();
+        std::fs::rename(&photo, dir.path().join("elsewhere.ORF")).unwrap();
         rawtonic_engine::source_facts::forget(&path);
         let cell = |recipe: &serde_json::Value| {
             preview_on_disk(&photo, recipe, &settings).map(|found| found.3)
@@ -5580,14 +5588,14 @@ mod tests {
     /// The tests of the shared measures store run one at a time.
     static MEASURES_TESTS: Mutex<()> = Mutex::new(());
 
-    /// A session with photograph `A.NEF` (`content`) in a temporary folder.
+    /// A session with photograph `A.ORF` (`content`) in a temporary folder.
     fn session_photo(name: &str, content: &[u8]) -> (std::path::PathBuf, std::path::PathBuf) {
         let dir = std::env::temp_dir().join(format!("rt-mv-{name}-{}", std::process::id()));
         let session = dir.join("Job");
         std::fs::create_dir_all(session.join("Capture")).unwrap();
         std::fs::write(session.join("session.json"), "{}").unwrap();
         std::fs::write(session.join("session.sqlite"), "").unwrap();
-        let photo = session.join("Capture").join("A.NEF");
+        let photo = session.join("Capture").join("A.ORF");
         std::fs::write(&photo, content).unwrap();
         (dir, photo)
     }

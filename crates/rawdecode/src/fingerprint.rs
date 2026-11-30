@@ -386,6 +386,23 @@ pub mod synthetic {
         mosaic_dng_with_opcodes(width, height, cfa_size, cfa, samples, None)
     }
 
+    /// `synthetic_dng` with DefaultScale `default_scale` (horizontal,
+    /// vertical): photosites of another aspect than square.
+    pub fn synthetic_dng_scaled(default_scale: [(u32, u32); 2]) -> Vec<u8> {
+        let samples: Vec<u16> = (0..HEIGHT)
+            .flat_map(|y| (0..WIDTH).map(move |x| sample(x, y)))
+            .collect();
+        mosaic_dng_tagged(
+            WIDTH,
+            HEIGHT,
+            (2, 2),
+            &[0, 1, 1, 2],
+            &samples,
+            None,
+            Some(default_scale),
+        )
+    }
+
     /// `mosaic_dng` with `opcode_list3` (an encoded DNG opcode list) as its
     /// OpcodeList3 when given.
     pub fn mosaic_dng_with_opcodes(
@@ -395,6 +412,18 @@ pub mod synthetic {
         cfa: &[u8],
         samples: &[u16],
         opcode_list3: Option<&[u8]>,
+    ) -> Vec<u8> {
+        mosaic_dng_tagged(width, height, cfa_size, cfa, samples, opcode_list3, None)
+    }
+
+    fn mosaic_dng_tagged(
+        width: u32,
+        height: u32,
+        cfa_size: (u16, u16),
+        cfa: &[u8],
+        samples: &[u16],
+        opcode_list3: Option<&[u8]>,
+        default_scale: Option<[(u32, u32); 2]>,
     ) -> Vec<u8> {
         assert_eq!(samples.len(), (width * height) as usize);
         assert_eq!(cfa.len(), cfa_size.0 as usize * cfa_size.1 as usize);
@@ -447,6 +476,9 @@ pub mod synthetic {
         ];
         if let Some(list) = opcode_list3 {
             tags.push((51022, V::Undefined(list.to_vec())));
+        }
+        if let Some(scale) = default_scale {
+            tags.push((50718, V::Rational(scale.to_vec())));
         }
         tags.sort_by_key(|(tag, _)| *tag);
         let ifd_size = 2 + tags.len() * 12 + 4;
