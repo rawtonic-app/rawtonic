@@ -2422,19 +2422,16 @@ fn asked_request(e: &AskedEstimate) -> rawtonic_runtime::memory_budget::Request 
 
 /// The peak of a Subject mask made ahead on the low-peak CPU graph: the
 /// full plan of a click's request (`asked_request`: the model unless
-/// loaded, the warped image unless shared, the run), without the frame a
-/// click's answer may rebuild (a run made ahead holds no grant past its
-/// mask). On the Lenovo (6650U, 14 GB) runs made ahead with the model
+/// loaded, the warped image, the run), without the frame a click's answer
+/// may rebuild (a run made ahead holds no grant past its mask). The warped
+/// image always counts: one cached when the estimate is made may be let
+/// go (an idle compile) while it waits for admission, and the run then
+/// builds it again. On the Lenovo (6650U, 14 GB) runs made ahead with the model
 /// loaded peaked at +2.1–2.55 GB when nothing ran beside them (AIMW1,
 /// WAIMW1 runs A and C), under the 2.2 GB run plus warp counted here.
-fn low_peak_ahead_need(loaded: bool, pixels: u64, warp_shared: bool) -> u64 {
+fn low_peak_ahead_need(loaded: bool, pixels: u64) -> u64 {
     let model = if loaded { 0 } else { LOW_PEAK_MODEL };
-    let warp = if warp_shared {
-        0
-    } else {
-        pixels * WARP_BYTES_PER_PIXEL
-    };
-    model + warp + LOW_PEAK_RUN
+    model + pixels * WARP_BYTES_PER_PIXEL + LOW_PEAK_RUN
 }
 
 /// The memory budget's label of an AI mask run asked for.
@@ -2822,11 +2819,6 @@ async fn precompute(
                 low_peak_ahead_need(
                     loaded,
                     u64::from(original.image.width()) * u64::from(original.image.height()),
-                    crate::editor_preview::full_warped_image_shared(
-                        &app_handle.state::<crate::state::develop::DevelopSession>(),
-                        original,
-                        &js_adjustments,
-                    ),
                 )
             }
             _ => crate::ai_ahead::estimated_peak(
@@ -3237,6 +3229,19 @@ pub async fn warm_up_ai_mask_models(
                     return Ok(());
                 }
             };
+            // The CPU graph's load (8-12 s on the 680M) takes a run made
+            // ahead's turn beside idle shader compiles and exports, as the
+            // masks made ahead do (`ai_lifecycle::turn`): it waits for them,
+            // and what stopped it meanwhile is looked at again.
+            let _turn = if graph_only {
+                Some(crate::ai_lifecycle::turn(false).await)
+            } else {
+                None
+            };
+            if graph_only && let Some(why) = stop().or_else(|| busy_now(exporting, || false)) {
+                log::info!("AI {name} mask: {what} not built ahead, {why}");
+                return Ok(());
+            }
             let _running = ai_state.lifecycle.run();
             let outcome = warm_up_model(
                 async {
@@ -3276,8 +3281,16 @@ pub async fn warm_up_ai_mask_models(
             )
             .await?;
             match outcome {
+                // A session whose graph could not be saved (a full or
+                // read-only cache) still loads: the next session builds it.
                 WarmUp::Built { load_ms, .. } if graph_only => {
-                    log::info!("AI {name} mask: {what} built ahead (load {load_ms} ms, no run)")
+                    if crate::ai_processing::onnx_graph_pending(&app_handle, sky) {
+                        log::info!(
+                            "AI {name} mask: {what} not saved (the model loaded in {load_ms} ms); the next session builds it"
+                        )
+                    } else {
+                        log::info!("AI {name} mask: {what} built ahead (load {load_ms} ms, no run)")
+                    }
                 }
                 WarmUp::Built { load_ms, run_ms } => log::info!(
                     "AI {name} mask: {what} built ahead (load {load_ms} ms, run {run_ms} ms)"
@@ -4058,18 +4071,18 @@ mod tests {
     fn a_low_peak_subject_made_ahead_reserves_a_clicks_full_plan() {
         use crate::ai_ahead::{AheadJob, estimated_peak};
         let pixels = 8256 * 6192;
-        let loaded = super::low_peak_ahead_need(true, pixels, true);
-        assert_eq!(loaded, super::LOW_PEAK_RUN);
-        let cold = super::low_peak_ahead_need(false, pixels, false);
+        let loaded = super::low_peak_ahead_need(true, pixels);
+        assert_eq!(
+            loaded,
+            pixels * super::WARP_BYTES_PER_PIXEL + super::LOW_PEAK_RUN
+        );
+        let cold = super::low_peak_ahead_need(false, pixels);
         assert_eq!(
             cold,
             super::LOW_PEAK_MODEL + pixels * super::WARP_BYTES_PER_PIXEL + super::LOW_PEAK_RUN
         );
         assert!(cold < estimated_peak(AheadJob::Subject, true, false));
-        assert!(
-            super::low_peak_ahead_need(true, pixels, false)
-                < estimated_peak(AheadJob::Subject, true, true)
-        );
+        assert!(loaded < estimated_peak(AheadJob::Subject, true, true));
         // The click's own request for the same state (no frame rebuild).
         let click = super::asked_request(&super::AskedEstimate {
             kind: AutoMask::Subject,

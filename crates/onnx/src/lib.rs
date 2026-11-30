@@ -577,15 +577,21 @@ pub fn optimized_graph_pending(path: &Path, kind: ModelKind) -> bool {
     if !kind.keeps_optimized_graph() || !path.is_file() {
         return false;
     }
+    // Every GPU candidate a plugin offers is looked at, not only the first:
+    // the loader takes any whose check found it faster.
     let on_cpu = match forced_provider() {
         Some(provider) => provider == Provider::Cpu,
         None => {
             models_run_on_cpu_only()
-                || first_gpu(kind, &settings, None).is_none_or(|device| {
-                    let (known, _) =
-                        check::known(path, kind, &device, settings.checks_file.as_ref());
-                    known != Some(check::Verdict::Faster)
-                })
+                || !candidates(kind, &settings, None)
+                    .into_iter()
+                    .filter(|&provider| provider != Provider::Cpu)
+                    .filter_map(|provider| device(provider, &settings.plugin_dirs).ok())
+                    .any(|device| {
+                        let (known, _) =
+                            check::known(path, kind, &device, settings.checks_file.as_ref());
+                        known == Some(check::Verdict::Faster)
+                    })
         }
     };
     on_cpu && optimized::Entry::new(dir, path, kind).is_ok_and(|entry| entry.pending())
