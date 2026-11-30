@@ -778,8 +778,24 @@ impl EffectPasses {
 }
 
 /// A pass's pipeline from the folded module of `display` with `constants`.
-/// A pass has no stand-in: without its module it fails.
+/// A pass has no stand-in: without its module it fails. In its own GPU
+/// error scopes, out of memory too: on a frame's compile thread
+/// (`LazyPass`) the render's scopes do not reach it, and an invalid
+/// pipeline must not be kept as the pass (`gpu_scoped`).
 fn small_pipeline(
+    device: &wgpu::Device,
+    display: &DisplayShader,
+    constants: &[(&str, f64)],
+    layout: &wgpu::PipelineLayout,
+    label: &str,
+) -> Result<wgpu::ComputePipeline, String> {
+    gpu_scoped(device, || {
+        small_pipeline_unscoped(device, display, constants, layout, label)
+    })
+    .and_then(|pipeline| pipeline)
+}
+
+fn small_pipeline_unscoped(
     device: &wgpu::Device,
     display: &DisplayShader,
     constants: &[(&str, f64)],
