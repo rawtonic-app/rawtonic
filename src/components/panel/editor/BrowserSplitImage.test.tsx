@@ -217,3 +217,61 @@ it('keeps the whole Before under a region Before still shown after zooming back 
   );
   preview.mockImplementation(() => ({ frame: { url: 'blob:before' } }) as never);
 });
+
+it('never draws a whole Before of another framing beneath a region Before (same size, another geometry key)', () => {
+  useSettingsStore.setState({ osPlatform: 'linux' });
+  useEditorStore.setState({
+    splitView: true,
+    showOriginal: false,
+    splitOrientation: 'left-right',
+    finalPreview: { url: 'blob:fit', lossless: true, fullZoom: false },
+    finalRegion: { url: 'blob:region', path: '/a.dng', normX: 0.25, normY: 0.5, normW: 0.5, normH: 0.25 }
+  });
+  const shown = (wholeGeometry: string) => {
+    let calls = 0;
+    preview.mockImplementation(
+      () =>
+        (calls++ % 2 === 0
+          ? {
+              frame: {
+                url: 'blob:region-before',
+                width: 6000,
+                height: 4000,
+                geometry: '2',
+                region: [0.25, 0.5, 0.5, 0.25]
+              }
+            }
+          : {
+              frame: { url: 'blob:whole-before', width: 6000, height: 4000, geometry: wholeGeometry, region: null }
+            }) as never
+    );
+    const { container, unmount } = render(
+      <svg>
+        <BrowserSplitImage
+          path="/a.dng"
+          adjustments={INITIAL_ADJUSTMENTS}
+          size={{
+            scale: 0.25,
+            width: 600,
+            height: 400,
+            containerWidth: 800,
+            containerHeight: 600,
+            offsetX: 0,
+            offsetY: 0
+          }}
+          transform={{ scale: 4, positionX: 0, positionY: 0 }}
+          enabled
+        />
+      </svg>
+    );
+    const href = container.querySelector('[data-testid="browser-before-backdrop"]')?.getAttribute('href') ?? null;
+    unmount();
+    return href;
+  };
+  try {
+    expect(shown('1')).toBeNull();
+    expect(shown('2')).toBe('blob:whole-before');
+  } finally {
+    preview.mockImplementation(() => ({ frame: { url: 'blob:before' } }) as never);
+  }
+});

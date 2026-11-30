@@ -5997,11 +5997,11 @@ mod tests {
         assert_eq!(key, browser_geometry_key("a.jpg", &toned));
         for framing in [
             serde_json::json!({"exposure": 0.0, "flipHorizontal": true}),
-            serde_json::json!({"exposure": 0.0, "flipVertical": true}),
-            serde_json::json!({"exposure": 0.0, "orientationSteps": 1}),
-            serde_json::json!({"exposure": 0.0, "rotation": 2.5}),
-            serde_json::json!({"exposure": 0.0, "crop": {"x": 1, "y": 2, "width": 3, "height": 4}}),
-            serde_json::json!({"exposure": 0.0, "transformVertical": 10}),
+            serde_json::json!({"exposure": 0.0, "flipHorizontal": false, "flipVertical": true}),
+            serde_json::json!({"exposure": 0.0, "flipHorizontal": false, "orientationSteps": 1}),
+            serde_json::json!({"exposure": 0.0, "flipHorizontal": false, "rotation": 2.5}),
+            serde_json::json!({"exposure": 0.0, "flipHorizontal": false, "crop": {"x": 1, "y": 2, "width": 3, "height": 4}}),
+            serde_json::json!({"exposure": 0.0, "flipHorizontal": false, "transformVertical": 10}),
         ] {
             assert_ne!(key, browser_geometry_key("a.jpg", &framing), "{framing}");
         }
