@@ -19,8 +19,10 @@
 //! Unloading only drops the app's references: a computation that holds a
 //! model finishes with it, and the model is freed when it ends. A load that
 //! finishes after an unload hands its model to its caller but does not keep
-//! it (`Lifecycle::keep`), so the next use loads again. AI Denoise is not
-//! managed here (its model is loaded with the photos that use it).
+//! it (`Lifecycle::keep`), so the next use loads again. AI Denoise's
+//! denoisers have their own, shorter idle time (`ai_denoise::IDLE_UNLOAD`,
+//! checked here) and go on memory pressure too, unless an export keeps
+//! them (`ai_denoise::unload`).
 
 use crate::state::ai::AiState;
 use crate::state::lock::lock_recover;
@@ -267,6 +269,9 @@ pub fn unload(ai_state: &AiState, reason: UnloadReason) -> Vec<&'static str> {
     // it goes too (loaded again by the next query).
     if reason == UnloadReason::MemoryPressure && crate::content_search::unload_text() {
         dropped.push("content-search-text");
+    }
+    if reason == UnloadReason::MemoryPressure && crate::ai_denoise::unload(ai_state, None) > 0 {
+        dropped.push("AI Denoise");
     }
     // Freed here, outside the locks (Core ML and ONNX Runtime release GPU
     // and CPU memory); models a computation still holds go when it ends.
@@ -558,6 +563,19 @@ pub fn start(app: &tauri::AppHandle) {
         loop {
             tokio::time::sleep(IDLE_CHECK).await;
             let ai_state = idle_app.state::<AiState>();
+            let footprint_before = footprint_mb();
+            let denoisers =
+                crate::ai_denoise::unload(&ai_state, Some(crate::ai_denoise::IDLE_UNLOAD));
+            if denoisers > 0 {
+                log::info!(
+                    "AI Denoise unloaded after {} s unused: {denoisers} denoiser(s){}",
+                    crate::ai_denoise::IDLE_UNLOAD.as_secs(),
+                    footprint_before
+                        .zip(footprint_mb())
+                        .map(|(a, b)| format!("; footprint {a:.0} → {b:.0} MB"))
+                        .unwrap_or_default()
+                );
+            }
             if ai_state.lifecycle.idle_at(Instant::now(), IDLE_UNLOAD) {
                 if models_loaded(&ai_state) {
                     unload_and_notify(&idle_app, UnloadReason::Idle);

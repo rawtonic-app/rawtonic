@@ -3,7 +3,10 @@ import { rustRecipeKeys } from '../contracts/recipeKeys.testSupport';
 import { INITIAL_ADJUSTMENTS, RAW_DETAIL_DEFAULTS } from './adjustments';
 import {
   BEFORE_FRAMING_KEYS,
+  BRIGHTNESS_ONLY_FRAMING_KEYS,
   COMPARE_MODES,
+  framingSignature,
+  placementSignature,
   anchoredAt,
   keepMagnification,
   DEFAULT_SPLIT_POSITION,
@@ -98,6 +101,24 @@ describe('before/after', () => {
     const native = [...rustKeys(editorPreview, 'SPLIT_FRAMING_KEYS'), ...rustKeys(cacheUtils, 'GEOMETRY_KEYS')];
     expect(native.length).toBeGreaterThan(20);
     for (const key of native) expect(BEFORE_FRAMING_KEYS).toContain(key);
+  });
+
+  it('places a frame by where its pixels sit: vignetting keeps it, any framing key changes it', () => {
+    expect([...BRIGHTNESS_ONLY_FRAMING_KEYS].sort()).toEqual(
+      rustKeys(editorPreview, 'BRIGHTNESS_ONLY_FRAMING_KEYS').sort()
+    );
+    const base = { ...INITIAL_ADJUSTMENTS, rotation: 2 };
+    const placed = placementSignature(base);
+    for (const key of BRIGHTNESS_ONLY_FRAMING_KEYS) {
+      const value = (base as Record<string, unknown>)[key];
+      const changed = { ...base, [key]: typeof value === 'boolean' ? !value : Number(value ?? 0) + 17 };
+      expect(placementSignature(changed), String(key)).toBe(placed);
+      expect(framingSignature(changed), String(key)).not.toBe(framingSignature(base));
+    }
+    expect(placementSignature({ ...base, exposure: 1 })).toBe(placed);
+    expect(placementSignature({ ...base, flipHorizontal: true })).not.toBe(placed);
+    expect(placementSignature({ ...base, orientationSteps: 1 })).not.toBe(placed);
+    expect(placementSignature({ ...base, lensTcaAmount: 50 })).not.toBe(placed);
   });
 
   it('places the divider as a share of the viewer, clamped to it', () => {

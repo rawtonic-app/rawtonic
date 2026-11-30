@@ -52,3 +52,9 @@ it('offers a rebindable, unambiguous palette shortcut without displacing capture
   expect(KEYBIND_DEFINITIONS.find((d) => d.action === 'command_palette')).toBeTruthy();
   expect(buildComboMap({ command_palette: ['ctrl', 'Slash'] }).get('ctrl+Slash')).toEqual(['command_palette']);
 });
+it('names the reveal command for the platform file manager in the palette', () => {
+  const label = (platform: string) => paletteCommands(t, null, platform).find((c) => c.id === 'show_in_finder')?.label;
+  expect(label('macos')).toBe('appMenu.items.show_in_finder');
+  expect(label('windows')).toBe('appMenu.items.show_in_explorer');
+  expect(label('linux')).toBe('appMenu.items.show_in_file_manager');
+});

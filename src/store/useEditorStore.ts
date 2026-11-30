@@ -37,12 +37,20 @@ export interface FinalPreview {
   url: string;
   lossless: boolean;
   fullZoom: boolean;
+  /** Where the recipe it was developed from places the photograph
+   * (`placementSignature`); unknown for a frame from elsewhere. */
+  framing?: string;
 }
 
 /** Linux at 100 % and closer: the settled frame of the visible region
- * (lossless), drawn over `finalPreview` (the last whole frame). */
+ * (lossless), drawn over `finalPreview` (the last whole frame) when both
+ * have the same `framing`. */
 export interface FinalRegion extends InteractivePatch {
   path: string;
+  framing?: string;
+  /** The recipe its request sent (`useRegionBackdrop` develops a whole
+   * frame of it when the last one places the photograph otherwise). */
+  recipe?: Adjustments;
 }
 
 interface EditorState {

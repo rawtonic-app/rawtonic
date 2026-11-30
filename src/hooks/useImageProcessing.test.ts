@@ -18,6 +18,7 @@ import { notify as toast } from '../activity/notify';
 import { flushSliderDraft, renderDraft } from '../utils/sliderDraft';
 import { forgetLiveStroke } from '../utils/liveMaskRender';
 import { markLoadedRecipe } from '../utils/shownNotEdited';
+import { placementSignature } from '../utils/beforeAfter';
 
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }));
 vi.mock('@tauri-apps/plugin-os', () => ({ platform: () => useSettingsStore.getState().osPlatform }));
@@ -476,6 +477,33 @@ describe('Linux region frames at 100 %', () => {
       complete.shift()!(regionReply([600, 300, 400, 400]));
     });
     expect(calls()).toHaveLength(2);
+  });
+
+  it('names the placement each frame was developed with, so a turned region never pairs with the old whole frame', async () => {
+    mountZoomed();
+    const before = placementSignature(useEditorStore.getState().adjustments);
+    await act(async () => {
+      complete.shift()!(regionReply([300, 300, 400, 400]));
+    });
+    expect(useEditorStore.getState().finalRegion?.framing).toBe(before);
+    // Rotate Right at 100 %: the new region names the new placement; the
+    // whole frame beneath was developed before it (unknown here).
+    const turned = { ...useEditorStore.getState().adjustments, orientationSteps: 1 };
+    act(() => useEditorStore.setState({ adjustments: turned }));
+    await act(async () => {
+      complete.shift()!(regionReply([300, 300, 400, 400]));
+    });
+    const state = useEditorStore.getState();
+    expect(state.finalRegion?.framing).toBe(placementSignature(turned));
+    expect(state.finalRegion?.framing).not.toBe(before);
+    expect(state.finalPreview?.framing).toBeUndefined();
+    // A whole frame (zoomed out) names its placement too.
+    transform.positionX = -2600;
+    act(() => useEditorStore.setState((s) => ({ viewSettled: s.viewSettled + 1 })));
+    await act(async () => {
+      complete.shift()!(new Uint8Array([0xff, 0xd8, 0xff, 0xd9]).buffer);
+    });
+    expect(useEditorStore.getState().finalPreview?.framing).toBe(placementSignature(turned));
   });
 
   it("drops another photograph's region frame", async () => {

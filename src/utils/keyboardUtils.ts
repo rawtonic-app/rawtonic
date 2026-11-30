@@ -994,6 +994,13 @@ const PLACE_KEYS = new Set([
   'Period'
 ]);
 
+/** Whether a combo's Equal or Minus stands for the + or - character (comboKeyChar's `withCtrl`):
+ * only with ⌘/Ctrl and without Shift, as normalizeCombo drops the Shift of a ⌘+ / ⌘- press. A
+ * recorded ⌘/Ctrl+Shift binding there is the physical key (de-CH Ctrl+Shift+' stays "'"). */
+export function ctrlCharCombo(combo: string[]): boolean {
+  return combo.includes('ctrl') && !combo.includes('shift');
+}
+
 /** The character a key stands for in a combo on the active layout: what a
  * punctuation key types there ("ä" for Quote on a German keyboard). With
  * ⌘/Ctrl, Equal and Minus are + and - on every layout: normalizeCombo
@@ -1007,16 +1014,10 @@ export function comboKeyChar(code: string, withCtrl = false): string | null {
   return layoutChars().get(code) ?? symMap[code] ?? null;
 }
 
-// A dead key (¨ ´ ` ^ ~ on a Swiss/German/French keycap) types nothing by itself and
-// renders as a speck (".." in a menu). Only display names it by its US place instead;
-// native key equivalents (nativeShortcut) keep the real character.
-const DEAD_KEY_CHARS = /^[¨´`^~ˇ¸˙˚˝˛¯˘]$/;
-
-/** Whether another key of the active layout types `char` (then naming a dead key by it would be ambiguous). */
-function typedElsewhere(char: string, code: string): boolean {
-  return [...layoutChars()].some(([other, typed]) => other !== code && typed === char);
-}
-
+/** A key's label is what its keycap shows on the active layout, dead keys included: the Swiss
+ * German key at the US "]" place reads "¨", the German one "+", the US one "]" (ROT1). Shortcuts
+ * are bound by place, so a US name for a dead key would point to a key the user cannot find on
+ * the keyboard, and would pair "Ü" with "]" for Rotate Left/Right. */
 function codeToDisplayLabel(code: string, withCtrl = false): string | null {
   if (/^Key[A-Z]$/.test(code) || /^Digit[0-9]$/.test(code)) {
     return code[code.length - 1].toUpperCase();
@@ -1025,9 +1026,6 @@ function codeToDisplayLabel(code: string, withCtrl = false): string | null {
     return `Numpad ${code.slice(-1)}`;
   }
   const char = comboKeyChar(code, withCtrl);
-  if (char !== null && DEAD_KEY_CHARS.test(char) && symMap[code] && !typedElsewhere(symMap[code], code)) {
-    return symMap[code];
-  }
   if (char !== null) return char.toLocaleUpperCase();
   return symMap[code] ?? null;
 }
@@ -1089,7 +1087,7 @@ const MAC_KEYS: Record<string, string> = { Delete: '⌫', Backspace: '⌫' };
  * layout types it. */
 export function formatCombo(combo: string[], osPlatform: string, language = 'en'): string {
   const key = combo[combo.length - 1];
-  const withCtrl = combo.includes('ctrl');
+  const withCtrl = ctrlCharCombo(combo);
   if (osPlatform === 'macos') {
     const modifiers = MAC_MODIFIERS.filter(([part]) => combo.includes(part))
       .map(([, glyph]) => glyph)
@@ -1097,6 +1095,13 @@ export function formatCombo(combo: string[], osPlatform: string, language = 'en'
     return modifiers + (MAC_KEYS[key] ?? formatKeyCode(key, osPlatform, withCtrl, language));
   }
   return combo.map((part) => formatKeyCode(part, osPlatform, withCtrl, language)).join('+');
+}
+
+/** Each key of a combo named on its own, as the Preferences shortcut list shows them ("Ctrl", "+"):
+ * the key is named in the combo's context, so ⌘/Ctrl with Equal reads "+" there as in the menus. */
+export function comboKeyLabels(combo: string[], osPlatform: string, language = 'en'): string[] {
+  const withCtrl = ctrlCharCombo(combo);
+  return combo.map((part) => formatKeyCode(part, osPlatform, withCtrl, language));
 }
 
 /** The first key of an action for tooltips ("B", "Ctrl+Shift+E", "⇧⌘E"),

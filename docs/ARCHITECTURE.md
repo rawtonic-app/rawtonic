@@ -619,7 +619,7 @@ halos, rims, outlines, blotches, banding and hue shifts, which `scripts/check.sh
 
 `gpu` (gpu_processing: GpuProcessor, shader variants + WGSL in `crates/gpu/src/shaders/`, readback, WgpuDisplay
 presentation, `GpuContext::headless`, GPU equivalence tests; `clarity_base`: Clarity version 4's block field and version 5's level fields (`shaders/clarity_levels.wgsl`: per reference level the blurred, clipped offsets of every pixel from it, `LevelShape` and radius as parameters, so other local operators can use them), made once
-per input and read into each tile's large blur alpha, where the main shader reads them (Clarity 5 and Dehaze 4–5 share one level field); `clarity_rim_tests`: Clarity on narrow bright bars (rims, mottle); `device_start`: the device with a backend fallback, Windows
+per input and read into each tile's large blur alpha, where the main shader reads them (Clarity 5 and Dehaze 4–5 share one level field); `edge_gate`: per 8 × 8 input block, whether tone version 25's side level (`edge_v25_side`) can open anywhere its rings reach (`shaders/edge_gate.wgsl`, made once per input, kept with the blurs); the main shader skips the side level's sixteen samples where it cannot, and a render without the gate keeps every bit (`tone_version_25_edge_gate_keeps_every_pixel`); `clarity_rim_tests`: Clarity on narrow bright bars (rims, mottle); `device_start`: the device with a backend fallback, Windows
 Vulkan/DX12 and never OpenGL (`usable_backends`: wgpu's WGL backend panics on a context lock held over 1 s), every
 failure named, backends to leave out (`avoid`) and each step announced (`on_step`) for the app's start guard
 `src-tauri/src/gpu_start_guard.rs` (a flag naming backends and step while a windowed start's device starts and its first

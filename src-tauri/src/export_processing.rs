@@ -468,15 +468,16 @@ pub(crate) fn render_prepared_unedited(
 
 /// Loads the AI Denoise models these photos' recipes use (each a recipe
 /// and its photo's path, `?vc=` included), once each; photos that need it
-/// fail one by one if it cannot be had.
+/// fail one by one if it cannot be had. They stay loaded while the
+/// returned guard lives (`ai_denoise::Keep`).
 pub(crate) async fn prepare_ai_denoise<V: std::borrow::Borrow<Value>, P: AsRef<str>>(
     app_handle: &tauri::AppHandle,
     photos: impl IntoIterator<Item = (V, P)> + Send + 'static,
-) {
+) -> crate::ai_denoise::Keep {
     let models = tauri::async_runtime::spawn_blocking(move || denoise_models(photos))
         .await
         .unwrap_or_default();
-    load_denoise_models(app_handle, models).await;
+    load_denoise_models(app_handle, models).await.0
 }
 
 /// The AI Denoise models `recipes` use.
@@ -497,13 +498,53 @@ pub(crate) fn denoise_models<V: std::borrow::Borrow<Value>, P: AsRef<str>>(
         .collect()
 }
 
-/// Loads `models` (`denoise_models`), once each.
-async fn load_denoise_models(app_handle: &tauri::AppHandle, models: BTreeSet<usize>) {
+/// Loads `models` (`denoise_models`), once each, and keeps them (only
+/// them; an export without AI Denoise keeps none) loaded while the
+/// returned guard lives: the photos take them from `AiState::denoisers`
+/// (`load_export_base_image`), so an idle or memory-pressure unload must
+/// not drop them under it. Also returns the models that loaded.
+async fn load_denoise_models(
+    app_handle: &tauri::AppHandle,
+    models: BTreeSet<usize>,
+) -> (crate::ai_denoise::Keep, BTreeSet<usize>) {
+    let keep = crate::ai_denoise::keep(&app_handle.state::<AiState>(), models.iter().copied());
+    let mut loaded = BTreeSet::new();
     for model in models {
-        if let Err(e) = crate::ai_denoise::denoiser(app_handle, model).await {
-            log::warn!("AI Denoise unavailable for this export: {e}");
+        match crate::ai_denoise::denoiser(app_handle, model).await {
+            Ok(_) => {
+                loaded.insert(model);
+            }
+            Err(e) => log::warn!("AI Denoise unavailable for this export: {e}"),
         }
     }
+    (keep, loaded)
+}
+
+/// Keeps the AI Denoise models of one export photo (`pinned`, from `path`)
+/// loaded while the guard lives, loading again those an unload dropped
+/// since the run started (only those that loaded then: `available`; a
+/// model that failed is not tried for every photo). A run keeps only the
+/// models of the photos it still exports (G74/MEMUNL1 review r2).
+fn keep_photo_denoisers(
+    app_handle: &tauri::AppHandle,
+    pinned: Option<&PinnedPhoto>,
+    path: &str,
+    available: &BTreeSet<usize>,
+) -> crate::ai_denoise::Keep {
+    let models = pinned
+        .map(|p| denoise_models([(&p.adjustments, path)]))
+        .unwrap_or_default();
+    let (keep, missing) =
+        crate::ai_denoise::keep_for_photo(&app_handle.state::<AiState>(), &models);
+    for model in missing.into_iter().filter(|m| available.contains(m)) {
+        // A blocking worker, not the async runtime: waiting here is fine.
+        if let Err(e) =
+            tauri::async_runtime::block_on(crate::ai_denoise::denoiser(app_handle, model))
+        {
+            log::warn!("AI Denoise could not be loaded again for {path}: {e}");
+        }
+    }
+    keep
 }
 
 /// Use the Export dialog's downloader before headless exports. The workers
@@ -1477,7 +1518,12 @@ pub(crate) async fn export_images_impl(
             // Start the GPU first so the model follows its provider policy.
             prepare_headless_super_resolution(&app_handle, &targets).await;
         }
-        load_denoise_models(&app_handle, photos.denoise_models.clone()).await;
+        // Loaded once for the run (a missing model fails its photos one by
+        // one); each photo keeps its own while it runs (`keep_photo_denoisers`).
+        let (loaded_for_run, denoise_available) =
+            load_denoise_models(&app_handle, photos.denoise_models.clone()).await;
+        drop(loaded_for_run);
+        let denoise_available = Arc::new(denoise_available);
         let settings = crate::state::settings::current(&app_handle);
         let targets = Arc::new(targets);
 
@@ -1525,6 +1571,7 @@ pub(crate) async fn export_images_impl(
             let used_paths_clone = Arc::clone(&used_paths);
             let lane = lanes.take();
             let memory_run = Arc::clone(&memory_run);
+            let denoise_available = Arc::clone(&denoise_available);
 
             let handle = tokio::task::spawn_blocking(move || {
                 let results = lane.install(|| {
@@ -1532,6 +1579,12 @@ pub(crate) async fn export_images_impl(
                     // its export still reads or stores (the EXIF its decode
                     // caches) goes there, never to the library open now.
                     let pinned = (photos.read)(global_index);
+                    let _denoisers_kept = keep_photo_denoisers(
+                        &app_handle_clone,
+                        pinned.as_ref().ok(),
+                        &image_path_str,
+                        &denoise_available,
+                    );
                     // Not started before the memory budget has room for it
                     // (or it is the only photo in flight), counted until its
                     // files are written; it stops waiting when no job of it
