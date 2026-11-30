@@ -644,16 +644,13 @@ pub(crate) fn counting_ai_denoise(
     fast: bool,
     class: Class,
 ) -> rawtonic_rawdecode::mosaic_denoise::MosaicDenoise {
-    let hold_first_run = (seen(&denoise.denoiser) == Some(Seen::Cached)).then(|| {
-        (
-            class,
-            if fast {
-                AI_DENOISE_FIRST_RUN_FAST_BYTES
-            } else {
-                AI_DENOISE_FIRST_RUN_FULL_BYTES
-            },
-        )
-    });
+    let first_run = if fast {
+        AI_DENOISE_FIRST_RUN_FAST_BYTES
+    } else {
+        AI_DENOISE_FIRST_RUN_FULL_BYTES
+    };
+    let hold_first_run =
+        (seen(&denoise.denoiser) == Some(Seen::Cached)).then_some((class, first_run));
     let watch = Arc::new(DenoiseWatch {
         denoiser: Arc::clone(&denoise.denoiser),
         applied: Arc::clone(&denoise.applied),
