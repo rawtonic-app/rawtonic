@@ -239,6 +239,11 @@ impl MatchFilter {
 }
 
 impl MosaicDenoiser for MatchFilter {
+    /// The network and backend, as in the result cache's key.
+    fn result_identity(&self) -> String {
+        format!("{} {}", self.backend.model_id(), self.backend.cache_tag())
+    }
+
     fn denoise(
         &self,
         mosaic: &[f32],
@@ -357,6 +362,11 @@ impl XTransNet {
 }
 
 impl MosaicDenoiser for XTransNet {
+    /// The network and backend, as in the result cache's key.
+    fn result_identity(&self) -> String {
+        format!("{} {}", self.backend.model_id(), self.backend.cache_tag())
+    }
+
     fn denoise(&self, _: &[f32], _: usize, _: usize, _: [u8; 4]) -> Result<Vec<f32>> {
         anyhow::bail!("the X-Trans AI Denoise network denoises X-Trans mosaics only")
     }
