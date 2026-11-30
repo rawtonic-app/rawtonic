@@ -1513,6 +1513,10 @@ struct SubjectOnnxFile {
 /// most 16 GB (`rawtonic_segment::use_low_peak_subject`; downloaded on its
 /// first use as every model), else the usual one.
 fn subject_onnx_file(models_dir: &Path) -> SubjectOnnxFile {
+    #[cfg(feature = "qa-control")]
+    if qa_subject_usual_reuse() {
+        return SubjectOnnxFile::USUAL;
+    }
     let low_peak =
         rawtonic_segment::use_low_peak_subject(crate::memory_pressure::total_memory(), || {
             rawtonic_segment::subject_onnx_on_cpu(&models_dir.join(SUBJECT_FILENAME))
@@ -1526,6 +1530,25 @@ fn subject_onnx_file(models_dir: &Path) -> SubjectOnnxFile {
     } else {
         SubjectOnnxFile::USUAL
     }
+}
+
+/// QA builds only (feature `qa-control`, never in release bundles):
+/// `RAWTONIC_QA_SUBJECT_PLAN=usual-reuse` loads the usual Subject graph with
+/// the `Reuse` memory plan on every machine, also at most 16 GB, instead of
+/// the low-peak graph (AIMW3 A/B; the default choice is unchanged without
+/// it). Read once; the usual graph must be installed or downloadable.
+#[cfg(feature = "qa-control")]
+fn qa_subject_usual_reuse() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        let on = std::env::var("RAWTONIC_QA_SUBJECT_PLAN").is_ok_and(|v| v == "usual-reuse");
+        if on {
+            log::warn!(
+                "[QA] Subject graph forced: RAWTONIC_QA_SUBJECT_PLAN=usual-reuse (usual graph, Reuse memory plan)"
+            );
+        }
+        on
+    })
 }
 
 /// The ONNX file a Subject load takes (`get_or_init_subject_model_planned`;
