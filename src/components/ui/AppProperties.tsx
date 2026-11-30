@@ -1188,8 +1188,8 @@ export interface WaveformData {
    * shown space. */
   skinRange?: { fromDegrees: number; toDegrees: number; radius: number };
   /** The rim gauge: per 5° of hue (bin k from k × 5° counter-clockwise
-   * from +Cb), the share of the frame's pixels that are clipped (a channel at
-   * 0 or 255) and saturated in that hue. */
+   * from +Cb), the share of the frame's pixels the renderer marked as
+   * clipping a channel (the clipping warnings' test) that keep that hue. */
   rimClipping?: Array<number>;
 }
 

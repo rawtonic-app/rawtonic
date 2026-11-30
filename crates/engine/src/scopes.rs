@@ -35,18 +35,19 @@ pub const VECTORSCOPE_SCALE: f32 = 200.0;
 /// The skin line of Rec.709 component scopes, degrees counter-clockwise from
 /// +Cb (where the light and dark skin patches of the usual test charts fall).
 const SKIN_LINE_REC709_DEGREES: f64 = 123.0;
-/// The skin range of Rec.709 component scopes (VSC1): the hues of the middle
-/// 90 % (5th to 95th percentile) of the 100 people of NIST's skin
-/// reflectance data set (Cooksey, Allen and Tsai, J. Res. NIST 122:26, 2017),
-/// each lit by D65 and encoded in sRGB; all 100 lie within 116°–136°, the
-/// median at 128.3°. The hue of a reflectance does not change with exposure
-/// (the sRGB curve is a power law above its foot), so the range holds for
-/// light and dark skin alike (notes: reference/skin-range-vsc1-2026-11-30.md).
-const SKIN_RANGE_REC709_DEGREES: [f64; 2] = [121.0, 133.0];
+/// The skin range of Rec.709 component scopes (VSC1): the 5th and 95th
+/// percentile of the hues of the 100 people of NIST's skin reflectance data
+/// set (Cooksey, Allen and Tsai, J. Res. NIST 122:26, 2017), each lit by D65
+/// and encoded in sRGB: 90 of the 100 lie within it, all within 116°–136°,
+/// the median at 128.3°. The hue of a reflectance does not change with
+/// exposure (the sRGB curve is a power law above its foot), so the range
+/// holds for light and dark skin alike
+/// (notes: reference/skin-range-vsc1-2026-11-30.md).
+const SKIN_RANGE_REC709_DEGREES: [f64; 2] = [121.07, 133.31];
 /// How saturated skin gets: the 95th percentile of the same 100 people's
-/// Cb/Cr radius per unit of luma (also independent of exposure). The range
-/// is drawn out to the radius of skin at full luma.
-const SKIN_RANGE_CHROMA_PER_LUMA: f64 = 0.21;
+/// Cb/Cr radius per unit of luma (95 of them within it; also independent of
+/// exposure). The range is drawn out to the radius of skin at full luma.
+const SKIN_RANGE_CHROMA_PER_LUMA: f64 = 0.213;
 /// Hue bins of the rim gauge: 5° each, counter-clockwise from +Cb.
 pub const RIM_BINS: usize = 72;
 /// A clipped pixel counts on the rim from this Cb/Cr radius on (8 pixels of
@@ -54,6 +55,9 @@ pub const RIM_BINS: usize = 72;
 /// skin highlight sits near 0.09) counts, a clipped near-neutral white does
 /// not (the histogram's triangles show that one).
 const RIM_MIN_CHROMA: f32 = 0.04;
+/// The bits of a scope frame's alpha that mark a clipped channel (bits 2–4
+/// highlights, 5–7 shadows; [`ClippedSides::from_marks`]).
+const CHANNEL_MARKS: u8 = 0b1111_1100;
 
 /// Whether some pixel clips each side of the tone range, and in which of
 /// red, green and blue: the clipping warnings' own tests (`shader.wgsl`
@@ -281,13 +285,6 @@ fn rim_bins() -> &'static [u8] {
     })
 }
 
-/// Whether a channel of the pixel is at either end of the range (the rim
-/// gauge's clipping: a saturated colour beyond the space or the white
-/// point loses a channel there).
-fn any_end(r: u8, g: u8, b: u8) -> bool {
-    matches!(r, 0 | 255) || matches!(g, 0 | 255) || matches!(b, 0 | 255)
-}
-
 /// Counts per 8-bit code of each channel and of luma, over every pixel.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HistogramCounts {
@@ -487,9 +484,11 @@ impl Wanted {
 /// `PARADE_GAP` apart). The vectorscope's centre is neutral, +Cb to the
 /// right, +Cr up, `VECTORSCOPE_SCALE` pixels per unit, a colour in its
 /// nearest pixel (centres at whole coordinates). `rim` counts per hue bin
-/// ([`RIM_BINS`]) the pixels with a channel at 0 or 255 and a Cb/Cr radius
-/// of at least [`RIM_MIN_CHROMA`], from every row (as the clipped ends).
-/// Empty when not wanted; the rim goes with the vectorscope.
+/// ([`RIM_BINS`]) the pixels the renderer marked as clipping a channel (the
+/// clipping warnings' and the histogram triangles' own test, in an RGBA
+/// frame's alpha; none in a frame without one) with a Cb/Cr radius of at
+/// least [`RIM_MIN_CHROMA`], from every row (as the clipped ends). Empty
+/// when not wanted; the rim goes with the vectorscope.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ScopeCounts {
     pub red: Vec<u32>,
@@ -617,6 +616,15 @@ impl Frame<'_> {
         let vector_weight = if WEIGHTED { weight[128] } else { 1 };
         for (x, pixel) in row.chunks_exact(self.channels).enumerate() {
             let (r, g, b) = (pixel[0] as usize, pixel[1] as usize, pixel[2] as usize);
+            // The rim: every row's pixels the renderer marked as clipping a
+            // channel (an RGBA frame's alpha), each once, in its hue.
+            if wanted.vectorscope
+                && self.channels == 4
+                && pixel[3] & CHANNEL_MARKS != 0
+                && let Some(bin) = self.tables.rim_bin(r as u8, g as u8, b as u8)
+            {
+                acc.rim[bin] += 1;
+            }
             // A row not sampled only adds the ends of the range. A luma of
             // 0 or 255 needs a channel there too (luma lies between the
             // smallest and largest channel).
@@ -642,17 +650,11 @@ impl Frame<'_> {
                 acc.parade[pg * SCOPE_SIZE + g] += add(g);
                 acc.parade[pb * SCOPE_SIZE + b] += add(b);
             }
-            if wanted.vectorscope {
-                let (r, g, b) = (r as u8, g as u8, b as u8);
-                if sampled && let Some(bin) = self.tables.vector_bin(r, g, b) {
-                    acc.vectorscope[bin] += vector_weight;
-                }
-                // Every row's clipped pixels, each once.
-                if any_end(r, g, b)
-                    && let Some(bin) = self.tables.rim_bin(r, g, b)
-                {
-                    acc.rim[bin] += 1;
-                }
+            if wanted.vectorscope
+                && sampled
+                && let Some(bin) = self.tables.vector_bin(r as u8, g as u8, b as u8)
+            {
+                acc.vectorscope[bin] += vector_weight;
             }
         }
     }
@@ -1683,9 +1685,11 @@ mod tests {
         assert_ne!(plain.vectorscope, data.vectorscope);
     }
 
-    /// The rim gauge counts the pixels that clip a channel and keep a hue,
-    /// in that hue's bin, from every row; neutral clipping and saturated
-    /// colours that do not clip stay off it.
+    /// The rim gauge counts the pixels the renderer marked as clipping a
+    /// channel that keep a hue, in that hue's bin, from every row; neutral
+    /// clipping, saturated colours that do not clip and a code 255 the
+    /// renderer did not mark (a channel just under its threshold, rounded
+    /// up) stay off it.
     #[test]
     fn the_rim_counts_clipped_saturated_pixels_in_their_hue() {
         let k = ScopeSpace::of(OutputColorSpace::Srgb);
@@ -1693,21 +1697,26 @@ mod tests {
             let (cb, cr) = k.chroma(rgb.map(|v| f64::from(v) / 255.0));
             (cr.atan2(cb).to_degrees().rem_euclid(360.0) / 5.0) as usize
         };
+        // Marks (ClippedSides::from_marks): 2 highlights, 4/8/16 highlight
+        // red/green/blue, 1 shadows, 32/64/128 shadow red/green/blue.
+        let red_marks = 2 | 4 | 1 | 64 | 128;
         // Rows: clipped white, clipped red, a clipped skin highlight, an
-        // unclipped saturated red, mid grey; the clipped red also on row 7,
-        // which a drag's every second row skips.
-        let rows: [[u8; 3]; 5] = [
-            [255, 255, 255],
-            [255, 0, 0],
-            [255, 228, 196],
-            [200, 60, 50],
-            [128, 128, 128],
+        // unclipped saturated red, red at code 255 without a mark, mid
+        // grey; the clipped red also on row 7, which a drag's every second
+        // row skips.
+        let rows: [[u8; 4]; 6] = [
+            [255, 255, 255, 2 | 4 | 8 | 16],
+            [255, 0, 0, red_marks],
+            [255, 228, 196, 2 | 4],
+            [200, 60, 50, 0],
+            [255, 40, 30, 0],
+            [128, 128, 128, 0],
         ];
-        let mut frame = RgbImage::from_fn(30, 9, |_, y| Rgb(rows[(y as usize).min(4)]));
+        let mut frame = RgbaImage::from_fn(30, 9, |_, y| image::Rgba(rows[(y as usize).min(5)]));
         for x in 0..30 {
-            frame.put_pixel(x, 7, Rgb([255, 0, 0]));
+            frame.put_pixel(x, 7, image::Rgba([255, 0, 0, red_marks]));
         }
-        let frame = DynamicImage::ImageRgb8(frame);
+        let frame = DynamicImage::ImageRgba8(frame);
         let counts = scope_counts(&frame, k, Some("vectorscope")).unwrap();
         assert_eq!(counts.rim.len(), RIM_BINS);
         let red = hue_bin([255, 0, 0]);
@@ -1747,15 +1756,19 @@ mod tests {
         let luma =
             calculate_waveform_from_image(&frame, OutputColorSpace::Srgb, Some("luma")).unwrap();
         assert!(luma.rim_clipping.is_empty());
+        // A frame without marks has none on the rim, whatever its codes.
+        let rgb = DynamicImage::ImageRgb8(frame.to_rgb8());
+        let unmarked = scope_counts(&rgb, k, Some("vectorscope")).unwrap();
+        assert!(unmarked.rim.iter().all(|&c| c == 0));
     }
 
     #[test]
     fn the_skin_range_holds_the_skin_line_in_every_space() {
         let srgb = skin_range(OutputColorSpace::Srgb);
-        assert!((srgb.from_degrees - 121.0).abs() < 1e-4, "{srgb:?}");
-        assert!((srgb.to_degrees - 133.0).abs() < 1e-4, "{srgb:?}");
-        // 0.21 of a unit of Cb/Cr at full luma.
-        assert!((srgb.radius - 42.0).abs() < 1e-3, "{srgb:?}");
+        assert!((srgb.from_degrees - 121.07).abs() < 1e-4, "{srgb:?}");
+        assert!((srgb.to_degrees - 133.31).abs() < 1e-4, "{srgb:?}");
+        // 0.213 of a unit of Cb/Cr at full luma.
+        assert!((srgb.radius - 42.6).abs() < 1e-3, "{srgb:?}");
         for space in SPACES {
             let range = skin_range(space);
             let line = skin_line_degrees(space) as f32;
@@ -1819,15 +1832,20 @@ mod tests {
     }
 
     #[test]
-    fn rgba_alpha_never_counts() {
+    fn rgba_alpha_counts_only_on_the_rim() {
         let frame = test_frame(257);
         let mut rgba = RgbaImage::new(257, 10);
         for (x, y, p) in frame.enumerate_pixels() {
             rgba.put_pixel(x, y, image::Rgba([p[0], p[1], p[2], ((x * 7) % 256) as u8]));
         }
         let k = ScopeSpace::of(OutputColorSpace::DisplayP3);
-        let a = scope_counts(&DynamicImage::ImageRgba8(rgba), k, None).unwrap();
+        let mut a = scope_counts(&DynamicImage::ImageRgba8(rgba), k, None).unwrap();
         let b = scope_counts(&DynamicImage::ImageRgb8(frame), k, None).unwrap();
+        // The alpha's clipping marks light the rim; a frame without them
+        // has none.
+        assert!(a.rim.iter().any(|&c| c > 0));
+        assert!(b.rim.iter().all(|&c| c == 0));
+        a.rim.clone_from(&b.rim);
         assert_eq!(a, b);
     }
 

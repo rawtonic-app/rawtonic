@@ -3254,10 +3254,7 @@ pub(crate) fn start_analytics_worker(app_handle: tauri::AppHandle) {
         }
         #[cfg(feature = "performance-profiling")]
         let _stage = crate::performance::PerformanceStage::new("analytics_compute");
-        // The frame stays for the samples and for counting again at another
-        // view (scope_view.rs).
         let preview = &worker_app.state::<AppState>().preview;
-        crate::scope_view::keep(preview, &job);
         let view = crate::scope_view::current_view(preview);
         let compute = || {
             let histogram = scopes::calculate_histogram_from_image(
@@ -3284,6 +3281,10 @@ pub(crate) fn start_analytics_worker(app_handle: tauri::AppHandle) {
             Some(pool) if job.interactive => pool.install(compute),
             _ => compute(),
         };
+        // The frame stays for the samples and for counting again at another
+        // view (scope_view.rs); kept only now, as its scopes go out, so a
+        // sample does not read a frame whose scopes are not yet shown.
+        crate::scope_view::keep(preview, &job);
         if histogram_data.is_some() || waveform_data.is_some() {
             // The scope images go by URL, not inside the event (scope_images).
             let _ = worker_app.emit(
