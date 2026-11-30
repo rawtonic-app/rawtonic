@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { Loader2, TriangleAlert } from 'lucide-react';
 import { Invokes } from '../ui/AppProperties';
-import { useBrowserViewPreview, type ViewRegion } from '../../hooks/useBrowserViewPreview';
+import { sameFraming, useBrowserViewPreview, type ViewRegion } from '../../hooks/useBrowserViewPreview';
 import { useMultiViewStore } from '../../store/useMultiViewStore';
 import { fitScaleOf, type SharedZoom } from '../../utils/multiView';
 import { drawsSharpPixels, SHARP_PIXELS_FROM_ZOOM } from '../../utils/viewerDisplay';
@@ -140,13 +140,13 @@ export default function BrowserViewCell({
   useEffect(() => {
     if (frame) useMultiViewStore.getState().setCellSizes([{ path, width: frame.width, height: frame.height }]);
   }, [frame, path]);
-  // A region placed by its own frame's size: a live edit that turns or
-  // crops the photograph reaches the region before the whole frame beneath,
-  // which is hidden until it has the same size again.
+  // A region placed by its own frame's size: a live edit that flips,
+  // turns or crops the photograph reaches the region before the whole
+  // frame beneath, which is hidden until it has the same framing again
+  // (geometry key; a flip keeps the size).
   const regionSize = drawn === 'region' && region.frame ? region.frame : null;
   const size = regionSize ?? frame ?? sizes;
-  const backdrop =
-    frame && (!regionSize || (frame.width === regionSize.width && frame.height === regionSize.height)) ? frame : null;
+  const backdrop = frame && (!regionSize || sameFraming(frame, regionSize)) ? frame : null;
   const shownRegion = region.frame?.region ?? null;
   const visible = zoom && size ? visibleRegion(zoom, { width, height }, size, dpr) : null;
   const visibleKey = visible?.join(',') ?? '';

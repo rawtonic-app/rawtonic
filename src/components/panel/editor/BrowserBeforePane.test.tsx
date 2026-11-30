@@ -8,7 +8,10 @@ import { INITIAL_ADJUSTMENTS } from '../../../utils/adjustments';
 import { drawsSharpPixels } from '../../../utils/viewerDisplay';
 
 const preview = vi.hoisted(() => vi.fn((..._args: unknown[]) => ({ frame: { url: 'blob:before' } })));
-vi.mock('../../../hooks/useBrowserViewPreview', () => ({ useBrowserViewPreview: preview }));
+vi.mock('../../../hooks/useBrowserViewPreview', async (actual) => ({
+  ...(await actual<typeof import('../../../hooks/useBrowserViewPreview')>()),
+  useBrowserViewPreview: preview
+}));
 afterEach(cleanup);
 
 const size = {

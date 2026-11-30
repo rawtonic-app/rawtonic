@@ -5,7 +5,10 @@ import { useEditorStore } from '../../../store/useEditorStore';
 import { useSettingsStore } from '../../../store/useSettingsStore';
 import { INITIAL_ADJUSTMENTS } from '../../../utils/adjustments';
 const preview = vi.hoisted(() => vi.fn((..._args: unknown[]) => ({ frame: { url: 'blob:before' } })));
-vi.mock('../../../hooks/useBrowserViewPreview', () => ({ useBrowserViewPreview: preview }));
+vi.mock('../../../hooks/useBrowserViewPreview', async (actual) => ({
+  ...(await actual<typeof import('../../../hooks/useBrowserViewPreview')>()),
+  useBrowserViewPreview: preview
+}));
 afterEach(cleanup);
 /** The Before's own request and the backdrop's: each render asks for the
  * Before first, then for the whole Before beneath it. */
