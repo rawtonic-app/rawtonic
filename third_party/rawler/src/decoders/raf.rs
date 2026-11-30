@@ -794,4 +794,17 @@ mod rawtonic_tests {
       assert_eq!(c50.clean_model, "EOS C50");
     }
   }
+
+  #[test]
+  fn fujifilm_x_a20_is_known() {
+    let cameras = crate::global_loader().get_cameras();
+    let a10 = cameras.get(&("FUJIFILM".into(), "X-A10".into(), "".into())).expect("X-A10");
+    let a20 = cameras.get(&("FUJIFILM".into(), "X-A20".into(), "".into())).expect("X-A20");
+    assert_eq!(a20.clean_model, "X-A20");
+    // A copy of the X-A10 (same 16 MP sensor), as in dnglab c731331.
+    assert_eq!(a20.whitelevel, a10.whitelevel);
+    assert_eq!(a20.whitelevel, Some(vec![4096]));
+    assert_eq!(a20.cfa, a10.cfa);
+    assert_eq!(a20.color_matrix, a10.color_matrix);
+  }
 }
