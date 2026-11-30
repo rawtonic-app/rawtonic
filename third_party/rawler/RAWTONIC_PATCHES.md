@@ -781,7 +781,18 @@ writes DNG only for merges), and the RAF orientation turn for S2Pro/GX680
 
 - `src/decoders/mos.rs` (DECOV1): Leaf MOS orientation from the Leaf
   metadata packets `ImgProf_rotation_angle` less `CaptProf_raw_data_rotation`
-  (the turn the data were stored with; 90 → 6, 180 → 3, 270 → 8, as LibRaw), used when the TIFF has no Orientation tag. An Aptus 22 shot turned
-  a quarter developed on its side against its own preview. Decoder fix
+  (the turn the data were stored with; 90 → 6, 180 → 3, 270 → 8, as LibRaw),
+  used when the TIFF has no Orientation tag. An Aptus 22 shot turned a
+  quarter developed on its side against its own preview. Decoder fix
   without a recipe version key (coordinator decision 2026-11-29, PV4 rule):
   existing MOS edits turn upright too.
+
+- `src/decoders/srw.rs` (DECOV1): unpacked SRW (compression 32769) samples
+  above the sensor's depth saturate instead of being masked. The depth is
+  the one the white level needs (LibRaw's rule), at most the stored bits.
+  The WB2000 stores 12-bit data in 14-bit words and sets upper bits on
+  clipped photosites (0xFFFF, 0xBFFF, 0x7FFF, ...; 25,964 samples on the
+  raw.pixls.us sample), which the 14-bit mask kept as values 4096-16383
+  above the real clip at 4095. Of the 24 CC0 raw.pixls.us SRW files only
+  the WB2000's raw data change (EX1: its 0xFFFF samples mapped to 16383
+  before and after). Decoder fix without a recipe key (PV4 rule).

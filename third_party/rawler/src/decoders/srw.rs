@@ -19,7 +19,6 @@ use crate::lens::LensDescription;
 use crate::lens::LensResolver;
 use crate::packed::decode_12be;
 use crate::packed::decode_12le;
-use crate::packed::decode_12le_unpacked;
 use crate::packed::decode_14le_unpacked;
 use crate::pixarray::PixU16;
 use crate::pumps::BitPump;
@@ -83,9 +82,14 @@ impl<'a> Decoder for SrwDecoder<'a> {
     let src = file.subview_until_eof_padded_for(offset as u64, dummy)?;
 
     let image = match compression {
+      // Rawtonic patch (DECOV1): unpacked samples above the sensor's depth
+      // are saturation flags (the WB2000 stores 12-bit data and sets upper
+      // bits on clipped photosites: 0xFFFF, 0xBFFF, 0x7FFF, ...), so they
+      // saturate at the sensor's top code instead of keeping their low bits
+      // as values above the real clip. (The WB2000 sample's magenta sun is
+      // highlight handling, not this; it stays after the fix.)
       32769 => match bits {
-        12 => decode_12le_unpacked(&src, width, height, dummy)?,
-        14 => decode_14le_unpacked(&src, width, height, dummy)?,
+        12 | 14 => decode_unpacked_saturating(&src, width, height, saturating_depth(bits, self.camera.whitelevel.as_deref()), dummy)?,
         x => return Err(RawlerError::unsupported(&self.camera, format!("SRW: Don't know how to handle bps {}", x))),
       },
       32770 => match raw.get_entry(TiffCommonTag::SrwSensorAreas) {
@@ -596,4 +600,68 @@ pub enum SrwMakernote {
   EncryptionKey = 0xA020,
   SrwRGGBLevels = 0xA021,
   SrwRGGBBlacks = 0xA028,
+}
+
+/// The sensor's bit depth for unpacked SRW data: the depth the white level
+/// needs (LibRaw's rule: the smallest `b` with 2^b >= white), at most the
+/// stored `bits`; `bits` without a white level.
+fn saturating_depth(bits: u32, white: Option<&[u32]>) -> u32 {
+  match white.and_then(|levels| levels.iter().copied().max()) {
+    Some(white) if white > 0 => (1..=bits).find(|b| (1u64 << b) >= white as u64).unwrap_or(bits),
+    _ => bits,
+  }
+}
+
+/// Little-endian 16-bit unpacked samples of a `depth`-bit sensor, values
+/// above `2^depth - 1` saturated to it. Same checks and row handling as
+/// `packed::decode_12le_unpacked` (a final row cut short keeps its missing
+/// samples at 0).
+fn decode_unpacked_saturating(buf: &[u8], width: usize, height: usize, depth: u32, dummy: bool) -> Result<PixU16> {
+  crate::packed::check_rows("decode_unpacked_saturating", buf, width, height, width * 2, dummy)?;
+  let top = ((1u32 << depth.min(16)) - 1) as u16;
+  Ok(crate::decoders::decode_threaded(width, height, dummy, &|out: &mut [u16], row| {
+    let inb = buf.get(row * width * 2..).unwrap_or_default();
+    for (i, bytes) in (0..width).zip(inb.chunks_exact(2)) {
+      out[i] = u16::from_le_bytes([bytes[0], bytes[1]]).min(top);
+    }
+  }))
+}
+
+#[cfg(test)]
+mod saturation_tests {
+  use super::{decode_unpacked_saturating, saturating_depth};
+
+  #[test]
+  fn depth_follows_the_white_level() {
+    assert_eq!(saturating_depth(14, Some(&[3700])), 12);
+    assert_eq!(saturating_depth(14, Some(&[15600])), 14);
+    assert_eq!(saturating_depth(12, Some(&[4095])), 12);
+    assert_eq!(saturating_depth(14, Some(&[4096])), 12);
+    assert_eq!(saturating_depth(14, None), 14);
+    assert_eq!(saturating_depth(12, Some(&[16383])), 12);
+  }
+
+  #[test]
+  fn flagged_samples_of_a_12_bit_mosaic_saturate() {
+    // A 12-bit mosaic in 16-bit words: ordinary samples, clipped ones at
+    // 4095, and clipped ones carrying flag bits whose low 12 bits are
+    // anything (as the WB2000 writes them).
+    let words: [u16; 8] = [100, 4095, 0xFFFF, 0xBFFF, 0x73F7, 0xD3F7, 2000, 0x1000];
+    let bytes: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).collect();
+    let image = decode_unpacked_saturating(&bytes, 4, 2, 12, false).unwrap();
+    assert_eq!(image.pixels(), &[100, 4095, 4095, 4095, 4095, 4095, 2000, 4095]);
+    // A 14-bit sensor keeps its values; only 0xFFFF and other words above
+    // 16383 saturate (as the mask gave for 0xFFFF).
+    let image = decode_unpacked_saturating(&bytes, 4, 2, 14, false).unwrap();
+    assert_eq!(image.pixels(), &[100, 4095, 16383, 16383, 16383, 16383, 2000, 4096]);
+    // Damaged sizes fail clearly, as the packed decoders do: no rows, no
+    // width, a missing last row. A last row cut short keeps 0 for what is
+    // missing.
+    assert!(decode_unpacked_saturating(&bytes, 0, 2, 12, false).is_err());
+    assert!(decode_unpacked_saturating(&bytes, 4, 0, 12, false).is_err());
+    assert!(decode_unpacked_saturating(&bytes[..6], 4, 2, 12, false).is_err());
+    let short = decode_unpacked_saturating(&bytes[..12], 4, 2, 12, false).unwrap();
+    assert_eq!(short.pixels(), &[100, 4095, 4095, 4095, 4095, 4095, 0, 0]);
+    assert!(decode_unpacked_saturating(&bytes, usize::MAX / 2, 3, 12, true).is_err());
+  }
 }

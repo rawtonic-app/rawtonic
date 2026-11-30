@@ -20475,13 +20475,20 @@ fn clarity_version_4_windows_match_whole_renders() {
         (2600, json!({"clarity":-50,"clarityVersion":4,"dehaze":30})),
         (2900, json!({"clarity":70,"clarityVersion":5})),
         (2900, json!({"clarity":-50,"clarityVersion":5,"dehaze":30})),
+        // Dehaze version 4 reads the same level fields, alone too.
+        (2900, json!({"dehaze":60,"dehazeVersion":4})),
+        (2900, json!({"dehaze":-60,"dehazeVersion":4})),
+        (
+            2900,
+            json!({"clarity":-50,"clarityVersion":5,"dehaze":30,"dehazeVersion":4}),
+        ),
     ] {
         let limited = limited_context(&context, limit);
         let adjustments = get_all_adjustments_from_json(&profile, true, Some(2));
         let margin = render_window_margin(&adjustments.uniforms, width, height);
         // Version 5 reads level fields with their own blocks.
         let radius = (40.0f32 * height as f32 / 1080.0).ceil() as u32;
-        let step = if profile["clarityVersion"] == 5 {
+        let step = if profile["clarityVersion"] == 5 || profile["dehazeVersion"] == 4 {
             clarity_base::level_block_step(radius * clarity_base::CLARITY_LEVEL_SHAPE.reach)
         } else {
             clarity_base::block_step(radius)
@@ -20694,6 +20701,13 @@ fn clarity_version_2_joins_tiles_exactly() {
         (
             3,
             json!({"clarity": -80, "clarityVersion": 5, "dehaze": 30}),
+        ),
+        // Dehaze version 4's band and haze from the same fields.
+        (3, json!({"dehaze": 80, "dehazeVersion": 4})),
+        (3, json!({"dehaze": -80, "dehazeVersion": 4})),
+        (
+            3,
+            json!({"clarity": 60, "clarityVersion": 5, "dehaze": 50, "dehazeVersion": 4}),
         ),
     ] {
         let mut profile = presence.clone();

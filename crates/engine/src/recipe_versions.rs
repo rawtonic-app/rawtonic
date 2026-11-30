@@ -867,6 +867,9 @@ impl VibranceVersion {
 pub const VEIL_DEHAZE_VERSION: u64 = 2;
 /// Dehaze adapted to the photo's airlight (`dehazeVersion` 3).
 pub const AIRLIGHT_DEHAZE_VERSION: u64 = 3;
+/// Dehaze's local band and regional haze from the level fields
+/// (`dehazeVersion` 4).
+pub const LEVEL_FIELD_DEHAZE_VERSION: u64 = 4;
 
 /// `dehazeVersion` (`image_processing::DEHAZE_VERSION`): 1 when missing,
 /// never newer than this renderer knows.
@@ -901,6 +904,29 @@ impl DehazeVersion {
     /// `apply_dehaze_lower_v3`, `apply_dehaze_raise_v3`).
     pub fn airlight(self) -> bool {
         self.0 >= AIRLIGHT_DEHAZE_VERSION
+    }
+
+    /// Dehaze measures its local band and regional haze against the
+    /// surroundings' clipped offsets from the pixel's level (the level
+    /// fields Clarity version 5 reads, gpu crate `clarity_base`), not
+    /// against a plain blur (shader `apply_dehaze_raise_v4`,
+    /// `apply_dehaze_lower_v4`).
+    pub fn level_field(self) -> bool {
+        self.0 >= LEVEL_FIELD_DEHAZE_VERSION
+    }
+
+    /// The version the shader uniform carries beside the recipe's Clarity:
+    /// Clarity versions 2–4 keep their own mean log luminance or block field
+    /// where the level fields would go (the large blur's alpha), so beside
+    /// them a level-field Dehaze renders as version 3, whether or not
+    /// Clarity is moved (only a paste of Dehaze onto an older edit makes
+    /// such a recipe).
+    pub fn uniform_beside(self, clarity: ClarityVersion) -> u32 {
+        if self.level_field() && clarity.edge_aware() && !clarity.level_field() {
+            AIRLIGHT_DEHAZE_VERSION as u32
+        } else {
+            self.uniform()
+        }
     }
 }
 

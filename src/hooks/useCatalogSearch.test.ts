@@ -3,10 +3,11 @@ import '../i18n';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { act, cleanup, renderHook } from '@testing-library/react';
 import { invoke } from '@tauri-apps/api/core';
-import { useCatalogSearch, SEARCH_DELAY_MS } from './useCatalogSearch';
+import { BACKGROUND_REASK_PAUSE_MS, useCatalogSearch, SEARCH_DELAY_MS } from './useCatalogSearch';
 import { notify as toast } from '../activity/notify';
 import { useLibraryStore } from '../store/useLibraryStore';
 import { catalogChanged } from '../utils/catalogWrites';
+import { XMP_STATUS_CHANGED } from '../utils/catalogEvents';
 import { IMPORTS_CHANGED } from '../utils/folderSync';
 import { OFFLINE_CHANGED } from '../utils/offline';
 import { RawStatus } from '../components/ui/AppProperties';
@@ -112,6 +113,7 @@ it('searches again when the background pass recorded capture facts', async () =>
   expect(searches()).toBe(1);
   act(() => listeners.get('library-facts-recorded')?.());
   await settle();
+  // No filter changed meanwhile: asked at once.
   expect(searches()).toBe(2);
   unmount();
   expect(listeners.has('library-facts-recorded')).toBe(false);
@@ -274,4 +276,134 @@ it('asks which photographs the catalog holds when the metadata browser shows, so
   expect(mockInvoke).toHaveBeenCalledTimes(2);
   expect(useLibraryStore.getState().catalogMatches?.size).toBe(1);
   useMetadataBrowserStore.setState({ open: false });
+});
+
+it('asks a folder being opened once, for its loaded list, not also for the emptied one (XMPQ1)', async () => {
+  // The filter's searches name the camera; the folder's catalog paths do not.
+  const filtered = () =>
+    mockInvoke.mock.calls.filter(([, args]) => JSON.stringify((args as { rule: unknown }).rule).includes('X-T4'))
+      .length;
+  const known = () => mockInvoke.mock.calls.length - filtered();
+  const searches = filtered;
+  useLibraryStore.getState().setFilterCriteria({ metadata: { camera: ['X-T4'] } });
+  useLibraryStore.setState({ currentFolderPath: '/job/Capture', imageList: [{ path: '/job/Capture/a.arw' }] as never });
+  renderHook(() => useCatalogSearch());
+  await settle();
+  expect([searches(), known()]).toEqual([1, 1]);
+  // Another folder: its list is emptied while it loads.
+  act(() => useLibraryStore.setState({ isViewLoading: true, currentFolderPath: '/job/Selects', imageList: [] }));
+  await settle();
+  expect([searches(), known()]).toEqual([1, 1]);
+  act(() => useLibraryStore.setState({ imageList: [{ path: '/job/Selects/b.arw' }] as never }));
+  await settle();
+  act(() => useLibraryStore.setState({ isViewLoading: false }));
+  await settle();
+  expect([searches(), known()]).toEqual([2, 2]);
+  // An empty folder is asked once it has loaded.
+  act(() => useLibraryStore.setState({ isViewLoading: true, currentFolderPath: '/job/Empty', imageList: [] }));
+  await settle();
+  expect([searches(), known()]).toEqual([2, 2]);
+  act(() => useLibraryStore.setState({ isViewLoading: false }));
+  await settle();
+  expect([searches(), known()]).toEqual([3, 3]);
+  // A photo decoding with the list shown asks nothing.
+  act(() => useLibraryStore.setState({ isViewLoading: true }));
+  await settle();
+  expect(searches()).toBe(3);
+  useLibraryStore.setState({ isViewLoading: false, currentFolderPath: null, imageList: [] });
+  useLibraryStore.getState().setFilterCriteria({ metadata: {} });
+});
+
+it('does not search again after a write that changed only XMP sidecars (XMPQ1)', async () => {
+  useLibraryStore.getState().setFilterCriteria({ metadata: { camera: ['X-T4'] } });
+  renderHook(() => useCatalogSearch());
+  await settle();
+  const asked = mockInvoke.mock.calls.length;
+  act(() => window.dispatchEvent(new Event(XMP_STATUS_CHANGED)));
+  await settle();
+  expect(mockInvoke.mock.calls.length).toBe(asked);
+  act(() => catalogChanged());
+  await settle();
+  expect(mockInvoke.mock.calls.length).toBeGreaterThan(asked);
+  useLibraryStore.getState().setFilterCriteria({ metadata: {} });
+});
+
+it('waits with the facts a background pass recorded until filter clicks pause, then asks once (XMPQ1)', async () => {
+  useLibraryStore.getState().setFilterCriteria({ metadata: { camera: ['X-T4'] } });
+  renderHook(() => useCatalogSearch());
+  await settle();
+  expect(searches()).toBe(1);
+  // Clicks every second while the pass announces twice.
+  for (const camera of ['Z 6', 'X-T4', 'Z 6']) {
+    act(() => listeners.get('library-facts-recorded')?.());
+    act(() => useLibraryStore.getState().setFilterCriteria({ metadata: { camera: [camera] } }));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1000);
+    });
+  }
+  // Only the clicks' own searches.
+  expect(searches()).toBe(4);
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(BACKGROUND_REASK_PAUSE_MS);
+  });
+  await settle();
+  // One search for the facts recorded meanwhile.
+  expect(searches()).toBe(5);
+  // A click that clears the last choice counts as a click too (the columns
+  // count anew): the facts wait for the pause after it.
+  const changes = vi.fn();
+  window.addEventListener('rawtonic:catalog-changed', changes);
+  act(() => useLibraryStore.getState().setFilterCriteria({ metadata: {} }));
+  act(() => listeners.get('library-facts-recorded')?.());
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(BACKGROUND_REASK_PAUSE_MS - 100);
+  });
+  expect(changes).not.toHaveBeenCalled();
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(200);
+  });
+  expect(changes).toHaveBeenCalledTimes(1);
+  window.removeEventListener('rawtonic:catalog-changed', changes);
+  // So does a rating or flag filter (the grid filters those; the columns
+  // count anew).
+  window.addEventListener('rawtonic:catalog-changed', changes);
+  act(() => useLibraryStore.getState().setFilterCriteria({ rating: 3 }));
+  act(() => listeners.get('library-facts-recorded')?.());
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(BACKGROUND_REASK_PAUSE_MS - 100);
+  });
+  expect(changes).toHaveBeenCalledTimes(1);
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(200);
+  });
+  expect(changes).toHaveBeenCalledTimes(2);
+  window.removeEventListener('rawtonic:catalog-changed', changes);
+  act(() => useLibraryStore.getState().setFilterCriteria({ rating: 0 }));
+  // And Text → Content, which takes the typed text filter away.
+  useLibraryStore.setState({ searchCriteria: { text: 'bride', tags: [], mode: 'OR' } });
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(BACKGROUND_REASK_PAUSE_MS * 2);
+  });
+  window.addEventListener('rawtonic:catalog-changed', changes);
+  act(() => useLibraryStore.setState({ searchMode: 'content' }));
+  act(() => listeners.get('library-facts-recorded')?.());
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(BACKGROUND_REASK_PAUSE_MS - 100);
+  });
+  expect(changes).toHaveBeenCalledTimes(2);
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(200);
+  });
+  expect(changes).toHaveBeenCalledTimes(3);
+  window.removeEventListener('rawtonic:catalog-changed', changes);
+  useLibraryStore.setState({ searchMode: 'text', searchCriteria: { text: '', tags: [], mode: 'OR' } });
+  // Choosing again searches once; nothing else is left to ask.
+  const before = searches();
+  act(() => useLibraryStore.getState().setFilterCriteria({ metadata: { camera: ['X-T4'] } }));
+  await settle();
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(BACKGROUND_REASK_PAUSE_MS * 2);
+  });
+  expect(searches()).toBe(before + 1);
+  useLibraryStore.getState().setFilterCriteria({ metadata: {} });
 });
