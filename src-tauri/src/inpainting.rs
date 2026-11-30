@@ -48,6 +48,16 @@ fn prepare_source_image(
     Ok((source_image, is_raw))
 }
 
+/// The pixels of the open photo's full decode (what a fill copies), 0 when
+/// none is loaded.
+fn open_photo_pixels(state: &AppState) -> u64 {
+    crate::state::lock::lock_recover(&state.source.original_image)
+        .as_ref()
+        .map_or(0, |loaded| {
+            u64::from(loaded.image.width()) * u64::from(loaded.image.height())
+        })
+}
+
 fn calculate_mask_bounds(
     mask_bitmap: &image::GrayImage,
 ) -> Result<(usize, usize, usize, usize), String> {
@@ -522,6 +532,18 @@ async fn fill_large_hole(
         log::info!("AI fill: the hole does not fit Moebius's square crop; MI-GAN guides the fill");
         return Ok(None);
     }
+    // Moebius's model and run count in the memory budget beside the fill's
+    // own reservation.
+    let _memory = crate::memory_broker::reserve_moebius_fill(u64::from(w) * u64::from(h), || {
+        token
+            .as_ref()
+            .is_some_and(|t| t.is_cancelled())
+            .then_some("the fill was cancelled")
+    })
+    .await;
+    if token.as_ref().is_some_and(|t| t.is_cancelled()) {
+        return Err(crate::ai_commands::task_cancelled());
+    }
     let start = std::time::Instant::now();
     // The first use downloads the model: Cancel stops waiting for it.
     let preparing = || {
@@ -668,6 +690,18 @@ pub async fn invoke_generative_replace_with_mask_def(
     ai_state.lifecycle.touch();
     let _running = ai_state.lifecycle.run();
     let _turn = crate::ai_lifecycle::turn(true).await;
+    // The fill's full-resolution copies count in the memory budget while it
+    // runs: a request of the photographer, never refused.
+    let _memory = crate::memory_broker::reserve_ai_fill(open_photo_pixels(&state), || {
+        cancel_flag
+            .as_ref()
+            .is_some_and(|t| t.is_cancelled())
+            .then_some("the fill was cancelled")
+    })
+    .await;
+    if cancel_flag.as_ref().is_some_and(|t| t.is_cancelled()) {
+        return Err(crate::ai_commands::task_cancelled());
+    }
 
     let started = std::time::Instant::now();
     let (source_image, is_raw) =
