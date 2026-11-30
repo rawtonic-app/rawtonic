@@ -31,6 +31,8 @@ use image::{DynamicImage, GenericImageView as _, Rgb32FImage};
 use rawtonic_engine::image_processing::{AllAdjustments, GlobalAdjustments};
 use tauri::Manager as _;
 
+use rawtonic_runtime::memory_budget::{Class, Request};
+
 use crate::app_state::MaskOverlayRequest;
 use crate::state::lock::lock_recover;
 
@@ -185,6 +187,9 @@ struct Builds {
     /// At most [`KEPT`], oldest first.
     wanted: Vec<Wanted>,
     running: bool,
+    /// The running build waits for its memory in the budget
+    /// ([`admit`]): nothing of it is allocated yet.
+    admitting: bool,
 }
 
 /// Render inputs (and the bases made from them) kept: the edit's and the
@@ -248,10 +253,16 @@ impl ColorNoiseView {
     /// wanted for has more of its caches to come (the full-resolution warp
     /// and edge-fringe bands, +1.07–1.68 GB on a Radeon 680M laptop,
     /// WTPX5B), which an AI mask's answer stays held for
-    /// (`memory_broker::after_answer`, G74/BRK4).
+    /// (`memory_broker::after_answer`, G74/BRK4). Not while the running
+    /// build waits for its memory ([`admit`]): it waits for that answer's
+    /// hold among others, and counts its own estimate once it starts.
     pub(crate) fn building(&self) -> bool {
         let builds = lock_recover(&self.builds);
-        builds.running || !builds.wanted.is_empty()
+        if builds.running {
+            !builds.admitting
+        } else {
+            !builds.wanted.is_empty()
+        }
     }
 
     /// Wants a render input; one wanted for the same photograph and setting
@@ -751,48 +762,32 @@ fn fits_headroom(needed: u64) -> bool {
 /// after it do (photographs too large to keep count every build).
 fn on_gpu(
     app: &tauri::AppHandle,
+    context: &rawtonic_gpu::gpu_processing::GpuContext,
     source: &Arc<DynamicImage>,
     wanted: &Wanted,
+    plan: &BuildPlan,
     stop: &(dyn Fn() -> bool + Sync),
 ) -> Option<GpuBuild> {
     use rawtonic_gpu::gpu_processing::color_noise_view;
-    let gpu = app.state::<crate::state::gpu::GpuState>();
-    let integrated = lock_recover(&gpu.adapter)
-        .as_ref()
-        .is_some_and(|(_, adapter)| {
-            adapter.get_info().device_type == wgpu::DeviceType::IntegratedGpu
-        });
-    let shared_memory =
-        (integrated && !APPLE_SILICON) || rawtonic_gpu::gpu_processing::compiles_limited();
+    let &BuildPlan {
+        shared_memory,
+        key,
+        uploads,
+        needed,
+        ..
+    } = plan;
     let develop = app.state::<crate::state::develop::DevelopSession>();
     let kept = &develop.color_noise_view.kept_input;
-    let key = kept_key(wanted);
-    let uploads = !shared_memory || !kept.holds(key);
-    let needed = color_noise_view::transient_bytes(source.width(), source.height(), uploads);
+    // After the waits: an export may have started meanwhile (exports are
+    // not in the memory budget yet).
     if shared_memory && !fits_headroom(needed) {
         return None;
     }
-    let context = crate::gpu_processing::get_or_init_gpu_context(&gpu, app)
-        .inspect_err(|e| log::warn!("Colour noise view: no GPU: {e}"))
-        .ok()?;
-    color_noise_view::ready(&context)
-        .inspect_err(|e| log::warn!("Colour noise view: GPU pass failed: {e}"))
-        .ok()?;
-    // A shader compile running now (a frame's variant, an idle compile)
-    // goes first, and its time is no build's.
-    while rawtonic_gpu::gpu_processing::compiling_now() {
-        if stop() {
-            return None;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(50));
-    }
-    // Again after the waits: an export may have started meanwhile.
-    if shared_memory && !fits_headroom(needed) {
-        return None;
-    }
+    #[cfg(feature = "performance-profiling")]
+    let _stage = crate::performance::PerformanceStage::new("color_noise_view_build");
     let started = std::time::Instant::now();
     let input = color_noise_view::reduced_render_input(
-        &context,
+        context,
         source,
         &wanted.recipe,
         &wanted.global,
@@ -816,6 +811,189 @@ fn on_gpu(
     })
 }
 
+/// The GPU context with the pass's pipelines ready, after any shader
+/// compile running now (a frame's variant, an idle compile: it goes first,
+/// and its time is no build's); None when `stop` says so meanwhile or on
+/// errors (logged). Before the build's memory is reserved: the pipelines'
+/// first compile took seconds on a fresh Mac, which a reservation held
+/// through would keep from other work.
+fn gpu_ready(
+    app: &tauri::AppHandle,
+    stop: &dyn Fn() -> bool,
+) -> Option<rawtonic_gpu::gpu_processing::GpuContext> {
+    let gpu = app.state::<crate::state::gpu::GpuState>();
+    let context = crate::gpu_processing::get_or_init_gpu_context(&gpu, app)
+        .inspect_err(|e| log::warn!("Colour noise view: no GPU: {e}"))
+        .ok()?;
+    rawtonic_gpu::gpu_processing::color_noise_view::ready(&context)
+        .inspect_err(|e| log::warn!("Colour noise view: GPU pass failed: {e}"))
+        .ok()?;
+    while rawtonic_gpu::gpu_processing::compiling_now() {
+        if stop() {
+            return None;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    Some(context)
+}
+
+/// What a build of a render input does and needs, decided before it waits
+/// for its memory ([`admit`]): whether the GPU shares the machine's memory
+/// (outside Apple silicon an integrated GPU, or a compile limit), its
+/// photograph's key for the kept upload, whether it uploads (else it
+/// reuses the kept upload), the memory it may take there
+/// (`color_noise_view::transient_bytes`, for `fits_headroom`) and its
+/// estimate in the memory budget ([`budget_estimate`]).
+#[derive(Clone, Copy)]
+struct BuildPlan {
+    shared_memory: bool,
+    key: u64,
+    uploads: bool,
+    needed: u64,
+    estimate: u64,
+}
+
+/// What a build of `pixels` adds to the app's memory, for the budget:
+/// - On a GPU that shares the machine's memory outside Apple silicon (or
+///   under a compile limit), `needed` (`color_noise_view::transient_bytes`,
+///   the Radeon 680M's Private Bytes per build, TPX8).
+/// - Apple silicon: [`APPLE_SILICON_BYTES_PER_PIXEL`].
+/// - A discrete GPU: [`DISCRETE_BYTES_PER_PIXEL`].
+fn budget_estimate(shared_memory: bool, needed: u64, pixels: u64) -> u64 {
+    if shared_memory {
+        needed
+    } else if APPLE_SILICON {
+        pixels.saturating_mul(APPLE_SILICON_BYTES_PER_PIXEL)
+    } else {
+        pixels.saturating_mul(DISCRETE_BYTES_PER_PIXEL)
+    }
+}
+
+/// The physical footprint a build added on a Mac mini M4 Pro (24 GB) inside
+/// its own window (sampled every 20 ms, MEMNR1): up to +872 MB for 24 MP
+/// (36.3 bytes per pixel), +1.40 GB for 42.2 MP, +1.61 GB for 60.2 MP;
+/// 44 bytes per pixel leaves a fifth above the largest (notes:
+/// benchmark-results/memnr1-2026-11-30/REPORT.md).
+const APPLE_SILICON_BYTES_PER_PIXEL: u64 = 44;
+
+/// A discrete GPU keeps the build's textures in its own memory: the build
+/// alone took 1.06–1.21 GB of GPU and resident memory together for 24 MP on
+/// an RTX 3080 (TPX7), so the system memory it adds is at most 1.21 GB /
+/// 24 MP → 50.4 bytes per pixel, rounded up (an upper bound, not a
+/// measurement of the system memory alone).
+const DISCRETE_BYTES_PER_PIXEL: u64 = 52;
+
+impl BuildPlan {
+    fn of(app: &tauri::AppHandle, source: &DynamicImage, wanted: &Wanted) -> Self {
+        use rawtonic_gpu::gpu_processing::color_noise_view;
+        let gpu = app.state::<crate::state::gpu::GpuState>();
+        let integrated = lock_recover(&gpu.adapter)
+            .as_ref()
+            .is_some_and(|(_, adapter)| {
+                adapter.get_info().device_type == wgpu::DeviceType::IntegratedGpu
+            });
+        let shared_memory =
+            (integrated && !APPLE_SILICON) || rawtonic_gpu::gpu_processing::compiles_limited();
+        let develop = app.state::<crate::state::develop::DevelopSession>();
+        let key = kept_key(wanted);
+        let uploads = !shared_memory || !develop.color_noise_view.kept_input.holds(key);
+        let needed = color_noise_view::transient_bytes(source.width(), source.height(), uploads);
+        let pixels = u64::from(source.width()) * u64::from(source.height());
+        Self {
+            shared_memory,
+            key,
+            uploads,
+            needed,
+            estimate: budget_estimate(shared_memory, needed, pixels),
+        }
+    }
+}
+
+/// How long a build waits at most for its memory in the budget ([`admit`]):
+/// a Subject run the photographer asked for took up to 26 s on a 14 GB
+/// laptop's CPU (WMEM18) and its answer is held up to
+/// `memory_broker::AFTER_ANSWER_HOLD` after it. After this the render input
+/// is not built; the next final frame wants it again.
+const MEMORY_WAIT: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// The memory budget's request of a build of `pixels` (G74/MEMNR1): it
+/// counts what the build allocates for the requests decided while it runs
+/// (beside an object encoding the app grew by 2.33 GB against the
+/// encoding's 2.09 GB reserved, MEMOE1) and starts only with room for it.
+/// Speculative work (P3): the frame it improves is on screen already, so
+/// it waits while a request of the photographer runs or waits and is the
+/// first to yield — a P0/P1 that needs its room cancels it (`cancel`), and
+/// it asks again once that has run. It leaves no click reserve
+/// (`memory_broker::click_reserve`, 2–3 GB on a 14 GB laptop, which would
+/// keep it from ever starting there beside an open 24 MP photo): a click
+/// stops it at its next stage instead (the object encoding started 253 ms
+/// after asking, in 3 of 3 runs that stopped one, MEMNR1).
+fn build_request(plan: &BuildPlan, pixels: u64) -> Request {
+    // Labels of their own: the broker corrects an estimate by its label's
+    // measured peaks, and a reuse of the kept upload takes less.
+    let label = if plan.uploads {
+        "colour noise view render input"
+    } else {
+        "colour noise view render input from its kept upload"
+    };
+    Request::new(Class::Speculative, label, plan.estimate).per_pixels(pixels)
+}
+
+/// Waits for `wanted`'s build to be granted its memory ([`build_request`])
+/// for at most `wait`, the running build marked as waiting meanwhile
+/// (`Builds::admitting`): None when a newer frame came, the photograph
+/// was left, the builds were switched off or the time ran out (logged).
+/// The frames on screen never wait for it: they only hold their growth
+/// (`memory_broker::hold_visible_frame`), and the wait runs on the build's
+/// own thread.
+fn admit(
+    app: &tauri::AppHandle,
+    wanted: &Wanted,
+    plan: &BuildPlan,
+    pixels: u64,
+    current: &dyn Fn() -> bool,
+    cancelled: &Arc<std::sync::atomic::AtomicBool>,
+    wait: std::time::Duration,
+) -> Option<rawtonic_runtime::memory_budget::Reservation> {
+    let develop = app.state::<crate::state::develop::DevelopSession>();
+    let view = &develop.color_noise_view;
+    lock_recover(&view.builds).admitting = true;
+    let flag = Arc::clone(cancelled);
+    let cancel: Arc<dyn Fn() + Send + Sync> = Arc::new(move || flag.store(true, Ordering::SeqCst));
+    let granted = crate::memory_broker::reserve_blocking_after_frames(
+        build_request(plan, pixels),
+        || {
+            if !current() {
+                Some("a newer frame came")
+            } else if wanted.source.strong_count() == 0 {
+                Some("the photograph was left")
+            } else if !enabled() {
+                Some("the builds are off (memory pressure)")
+            } else {
+                None
+            }
+        },
+        Some(cancel),
+        Some(wait),
+    );
+    lock_recover(&view.builds).admitting = false;
+    match granted {
+        Ok(granted) => Some(granted.reservation),
+        Err(crate::memory_broker::NotStarted::GaveUp(why)) => {
+            log::info!("Colour noise view: not built, {why}");
+            None
+        }
+        Err(crate::memory_broker::NotStarted::TimedOut(why)) => {
+            log::info!(
+                "Colour noise view: not built, still waiting after {:.0} s ({})",
+                wait.as_secs_f64(),
+                crate::memory_broker::describe(why)
+            );
+            None
+        }
+    }
+}
+
 fn build(app: &tauri::AppHandle, wanted: Wanted) {
     let develop = app.state::<crate::state::develop::DevelopSession>();
     let view = &develop.color_noise_view;
@@ -829,15 +1007,63 @@ fn build(app: &tauri::AppHandle, wanted: Wanted) {
     if !current(&wanted.frame) {
         return;
     }
-    let Some(source) = wanted.source.upgrade() else {
+    // The pipelines' first compile before the reservation.
+    if gpu_ready(app, &|| !current(&wanted.frame)).is_none() {
         return;
+    }
+    let first = std::time::Instant::now();
+    // The build holds its reservation until its buffers went back; one
+    // cancelled for a request of the photographer asks again after it.
+    let (reservation, source, built) = loop {
+        // Decided again for a retry: the stopped build may have taken the
+        // kept upload.
+        let Some((plan, pixels)) = wanted.source.upgrade().map(|source| {
+            (
+                BuildPlan::of(app, &source, &wanted),
+                u64::from(source.width()) * u64::from(source.height()),
+            )
+        }) else {
+            return;
+        };
+        let cancelled = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let reservation = admit(
+            app,
+            &wanted,
+            &plan,
+            pixels,
+            &|| current(&wanted.frame),
+            &cancelled,
+            MEMORY_WAIT.saturating_sub(first.elapsed()),
+        );
+        let Some(reservation) = reservation else {
+            return;
+        };
+        let stop = || !current(&wanted.frame) || cancelled.load(Ordering::SeqCst);
+        // Again after the wait (a lost device replaced the context, a
+        // compile started meanwhile); ready at once otherwise.
+        let Some(context) = gpu_ready(app, &stop) else {
+            return;
+        };
+        let Some(source) = wanted.source.upgrade() else {
+            return;
+        };
+        let built = on_gpu(app, &context, &source, &wanted, &plan, &stop);
+        if built.is_none() && cancelled.load(Ordering::SeqCst) && current(&wanted.frame) {
+            log::info!("Colour noise view: build stopped for a request that needs its memory");
+            drop(source);
+            pool().broadcast(|_| rawtonic_runtime::allocator::release_freed_memory());
+            rawtonic_runtime::allocator::release_freed_memory();
+            drop(reservation);
+            continue;
+        }
+        break (reservation, source, built);
     };
     let (w, h) = wanted.dims;
     let Some(GpuBuild {
         input,
         started,
         timed,
-    }) = on_gpu(app, &source, &wanted, &|| !current(&wanted.frame))
+    }) = built
     else {
         return;
     };
@@ -859,9 +1085,11 @@ fn build(app: &tauri::AppHandle, wanted: Wanted) {
     }
     drop(source);
     view.store(&wanted, input);
-    // The build's buffers go back.
+    // The build's buffers go back, then its reservation: the frame and the
+    // thumbnail from the render input hold and reserve their own.
     pool().broadcast(|_| rawtonic_runtime::allocator::release_freed_memory());
     rawtonic_runtime::allocator::release_freed_memory();
+    drop(reservation);
     // Shown only while the frame it was wanted for is the latest: after a
     // newer one (a drag's) its recipe would be an older state.
     if !current(&wanted.frame) {
@@ -999,6 +1227,77 @@ mod tests {
         assert!(!note_build_time(1100.0));
         assert!(note_build_time(1200.0));
         SLOW_BUILDS.store(0, Ordering::Relaxed);
+    }
+
+    /// A build waiting for its memory in the budget is no build an AI
+    /// mask's answer stays held for: the build waits for that answer's hold
+    /// (P3 behind P1), which would otherwise wait for it until its time
+    /// limit (MEMNR1).
+    #[test]
+    fn a_build_waiting_for_memory_holds_no_answer_back() {
+        let view = ColorNoiseView::default();
+        assert!(!view.building());
+        let source = image(8, 8);
+        view.want(wanted_for(&source, recipe(25), None, (4, 4)));
+        assert!(view.building(), "wanted, its build not started yet");
+        {
+            let mut builds = lock_recover(&view.builds);
+            builds.wanted.clear();
+            builds.running = true;
+            builds.admitting = true;
+        }
+        assert!(!view.building(), "waiting for its memory");
+        view.want(wanted_for(&source, recipe(30), None, (4, 4)));
+        assert!(
+            !view.building(),
+            "the waiting build takes the next one after it"
+        );
+        lock_recover(&view.builds).admitting = false;
+        assert!(view.building(), "granted: it allocates now");
+    }
+
+    /// A build's request in the memory budget: speculative, its estimate the
+    /// pass's (per pixel, so a large photo's measured peak scales), no
+    /// click reserve, a label of its own for a reuse of the kept upload.
+    #[test]
+    fn a_build_reserves_its_estimate_as_speculative_work() {
+        use rawtonic_gpu::gpu_processing::color_noise_view::transient_bytes;
+        let pixels = 6000 * 4000;
+        let upload = BuildPlan {
+            shared_memory: true,
+            key: 1,
+            uploads: true,
+            needed: transient_bytes(6000, 4000, true),
+            estimate: budget_estimate(true, transient_bytes(6000, 4000, true), pixels),
+        };
+        let request = build_request(&upload, pixels);
+        assert_eq!(request.class, Class::Speculative);
+        // Shared memory: the Radeon's measured transient bytes.
+        assert_eq!(request.need, transient_bytes(6000, 4000, true));
+        assert_eq!(request.pixels, pixels);
+        assert_eq!(request.reserve, 0, "no click reserve: a click stops it");
+        assert!(!request.exclusive && !request.fits_only);
+        let kept = BuildPlan {
+            uploads: false,
+            needed: transient_bytes(6000, 4000, false),
+            estimate: budget_estimate(true, transient_bytes(6000, 4000, false), pixels),
+            ..upload
+        };
+        let reuse = build_request(&kept, pixels);
+        assert_ne!(reuse.label, request.label);
+        assert!(reuse.need < request.need);
+        // Elsewhere by bytes per pixel, below the shared memory's.
+        let elsewhere = budget_estimate(false, transient_bytes(6000, 4000, true), pixels);
+        assert_eq!(
+            elsewhere,
+            pixels
+                * if APPLE_SILICON {
+                    APPLE_SILICON_BYTES_PER_PIXEL
+                } else {
+                    DISCRETE_BYTES_PER_PIXEL
+                }
+        );
+        assert!(elsewhere < request.need);
     }
 
     /// A background mask run's release keeps the fit view's render inputs
