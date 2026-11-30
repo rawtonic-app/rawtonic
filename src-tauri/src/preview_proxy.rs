@@ -145,7 +145,9 @@ const READ_VERSIONS: [u32; 3] = [1, 2, 3];
 /// wrapped negatives (no speckle beside clipped skies) (2026-11-29).
 /// 64: Leaf MOS orientation from the Leaf metadata (backs turned a quarter
 /// developed on their side) (2026-11-29).
-pub const ENGINE_VERSION: u32 = 64;
+/// 65: unpacked Samsung SRW samples above the sensor's depth saturate
+/// instead of keeping their low bits (WB2000 flag bits) (2026-11-29).
+pub const ENGINE_VERSION: u32 = 65;
 /// What a reduced copy (a Standard proxy, a thumbnail's source) keeps of the
 /// photograph's colours. 1: colours beyond sRGB (the working space's negative
 /// channels) survive the reduction, as the export develops them (2026-11-21;
