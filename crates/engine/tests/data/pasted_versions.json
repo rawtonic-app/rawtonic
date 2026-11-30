@@ -1022,5 +1022,134 @@
    },
    "colorGradingVersion": 2
   }
+ },
+ {
+  "name": "clarity 3 onto a kept Dehaze 4 keeps the destination's clarity 5 (Dehaze 4 renders as 3 beside Clarity 2-4)",
+  "pasted": {
+   "clarity": 30,
+   "clarityVersion": 3
+  },
+  "destination": {
+   "dehaze": 40,
+   "dehazeVersion": 4,
+   "clarityVersion": 5
+  },
+  "expected": {
+   "clarity": 30,
+   "clarityVersion": 5
+  }
+ },
+ {
+  "name": "clarity 3 onto a kept Dehaze 3 carries its key",
+  "pasted": {
+   "clarity": 30,
+   "clarityVersion": 3
+  },
+  "destination": {
+   "dehaze": 40,
+   "dehazeVersion": 3,
+   "clarityVersion": 5
+  },
+  "expected": {
+   "clarity": 30,
+   "clarityVersion": 3
+  }
+ },
+ {
+  "name": "dehaze 4 beside a kept Clarity 3 keeps the destination's dehaze 3",
+  "pasted": {
+   "dehaze": 40,
+   "dehazeVersion": 4
+  },
+  "destination": {
+   "clarity": 20,
+   "clarityVersion": 3,
+   "dehazeVersion": 3
+  },
+  "expected": {
+   "dehaze": 40,
+   "dehazeVersion": 3
+  }
+ },
+ {
+  "name": "dehaze 4 with clarity 5 replacing a Clarity 3 is carried",
+  "pasted": {
+   "dehaze": 40,
+   "dehazeVersion": 4,
+   "clarity": 10,
+   "clarityVersion": 5
+  },
+  "destination": {
+   "clarity": 20,
+   "clarityVersion": 3,
+   "dehazeVersion": 3
+  },
+  "expected": {
+   "dehaze": 40,
+   "dehazeVersion": 4,
+   "clarity": 10,
+   "clarityVersion": 5
+  }
+ },
+ {
+  "name": "dehaze -50 v4 onto an older Clarity 3 edit without a Dehaze key states 3, the response it renders",
+  "pasted": {
+   "dehaze": -50,
+   "dehazeVersion": 4
+  },
+  "destination": {
+   "clarity": 30,
+   "clarityVersion": 3
+  },
+  "expected": {
+   "dehaze": -50,
+   "dehazeVersion": 3
+  }
+ },
+ {
+  "name": "clarity 1 onto a kept Dehaze 4 is carried (Dehaze 4 renders beside Clarity 1)",
+  "pasted": {
+   "clarity": 30,
+   "clarityVersion": 1
+  },
+  "destination": {
+   "dehaze": 40,
+   "dehazeVersion": 4,
+   "clarityVersion": 5
+  },
+  "expected": {
+   "clarity": 30,
+   "clarityVersion": 1
+  }
+ },
+ {
+  "name": "clarity 3 onto an unmoved Dehaze 4 is carried and Dehaze stated 3",
+  "pasted": {
+   "clarity": 30,
+   "clarityVersion": 3
+  },
+  "destination": {
+   "dehazeVersion": 4,
+   "clarityVersion": 5
+  },
+  "expected": {
+   "clarity": 30,
+   "clarityVersion": 3,
+   "dehazeVersion": 3
+  }
+ },
+ {
+  "name": "clarity 3 onto a photo without an edit (a new edit's Dehaze 4) states Dehaze 3",
+  "pasted": {
+   "clarity": 30,
+   "clarityVersion": 3
+  },
+  "destination": {},
+  "isNew": true,
+  "expected": {
+   "clarity": 30,
+   "clarityVersion": 3,
+   "dehazeVersion": 3
+  }
  }
 ]

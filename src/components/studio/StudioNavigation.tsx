@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useState } from 'react';
+import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import CachedThumbnail from '../ui/CachedThumbnail';
 import { useTranslation } from 'react-i18next';
 import { invoke } from '@tauri-apps/api/core';
@@ -462,7 +462,16 @@ function VolumeHeader({
  * its folders under the drive they are on, connected or not, including the
  * folders its photographs were followed or relinked to; folders gone from
  * disk stay at their place with a missing marker (utils/catalogFolders.ts). */
-export function StudioFolders({ onNavigate, actions }: { onNavigate(path: string): void; actions?: FolderActions }) {
+// Memoised (its props stay the same, see `useStableFolderActions`): the
+// grid's new list after a metadata click or a search renders none of its
+// rows (a library of 500 folders, task METW2); its own state still does.
+export const StudioFolders = memo(function StudioFolders({
+  onNavigate,
+  actions
+}: {
+  onNavigate(path: string): void;
+  actions?: FolderActions;
+}) {
   const trees = useLibraryStore((s) => s.folderTrees);
   const pinnedTrees = useLibraryStore((s) => s.pinnedFolderTrees);
   const catalogView = useLibraryStore((s) => s.catalogFolders);
@@ -773,6 +782,31 @@ export function StudioFolders({ onNavigate, actions }: { onNavigate(path: string
       )}
     </ToolGroup>
   );
+});
+
+/** The newest `onNavigate` and `actions` behind callbacks that stay the
+ * same between renders (an action offered or not is a change: menus offer
+ * only those given), so the memoised folder list renders only when its own
+ * state changes. */
+function useStableFolderProps(onNavigate: (path: string) => void, actions?: FolderActions) {
+  const latest = useRef({ onNavigate, actions });
+  latest.current = { onNavigate, actions };
+  const navigate = useCallback((path: string) => latest.current.onNavigate(path), []);
+  const offered = actions
+    ? (Object.keys(actions) as (keyof FolderActions)[]).filter((key) => typeof actions[key] === 'function').sort()
+    : null;
+  const offeredKey = offered ? offered.join(' ') : null;
+  const stable = useMemo(() => {
+    if (offeredKey === null) return undefined;
+    const call =
+      (key: keyof FolderActions) =>
+      (...args: unknown[]) =>
+        (latest.current.actions?.[key] as ((...a: unknown[]) => void) | undefined)?.(...args);
+    return Object.fromEntries(
+      (offeredKey ? offeredKey.split(' ') : []).map((key) => [key, call(key as keyof FolderActions)])
+    ) as unknown as FolderActions;
+  }, [offeredKey]);
+  return { navigate, actions: stable };
 }
 
 export default function StudioNavigation({
@@ -796,6 +830,7 @@ export default function StudioNavigation({
   shown?: ImageFile[] | null;
 }) {
   const { t } = useTranslation();
+  const folderProps = useStableFolderProps(onNavigate, folderActions);
   const selectedPath = useEditorStore((s) => s.selectedImage?.path ?? null);
   const activePath = useLibraryStore((s) => s.libraryActivePath);
   // Develop shows its photograph, also a loose one. The Library shows its own
@@ -827,7 +862,7 @@ export default function StudioNavigation({
         {image && <div className="studio-nav-caption">{sourceFileName(image.path)}</div>}
       </ToolGroup>
       {!develop && <StudioCulling key="culling" shown={shown} />}
-      <StudioFolders key="folders" onNavigate={onNavigate} actions={folderActions} />
+      <StudioFolders key="folders" onNavigate={folderProps.navigate} actions={folderProps.actions} />
       {onSelectAlbum && <StudioAlbums key="albums" onSelectAlbum={onSelectAlbum} />}
       {!develop && <StudioKeywords key="keywords" />}
       {!develop && <StudioKeywordList key="keywordList" />}

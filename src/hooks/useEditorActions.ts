@@ -64,10 +64,10 @@ import {
   type SettingsSource
 } from '../components/studio/CopySettingsDialog';
 import {
+  cameraLensRequest,
   editorRecipe,
   neverEdited,
   newSaved,
-  savedSourceFrame,
   withNeverEditedDefaults,
   type CameraLens
 } from '../utils/neverEdited';
@@ -429,6 +429,9 @@ const currentEditOrder = () => {
 type OpenedRecipe = {
   saved: unknown;
   camera: CameraLens;
+  /** The frame `camera` was read for, when not the saved recipe's own
+   * (`savedSourceFrame`: a new recipe shown in another frame). */
+  cameraFrame?: number;
   /** Its camera crops (src/utils/cameraCrop.ts). */
   crops?: CameraCrops;
   /** Its develop defaults (src/utils/developDefaults.ts). */
@@ -731,10 +734,7 @@ async function settingsSource(from: string): Promise<(SettingsSource & { width?:
       meta?.adjustments,
       isRaw,
       () =>
-        invoke<CameraLens>(Invokes.GetCameraLensProfile, {
-          path: from,
-          frame: savedSourceFrame(meta?.adjustments)
-        }).catch(() => null)
+        invoke<CameraLens>(Invokes.GetCameraLensProfile, cameraLensRequest(from, meta?.adjustments)).catch(() => null)
     );
     return { path: from, adjustments, isRaw, ...size };
   } catch (err) {
@@ -936,13 +936,18 @@ async function showWrittenRecipes(written: string[], shown?: RecipeShown) {
     const meta = await invoke<ImageMetadata>(Invokes.LoadMetadata, { path });
     // As loading makes it (a never-edited one: its defaults, useImageLoader).
     const saved = meta.adjustments ?? null;
+    // The open photo's camera data serve only when they were read (its saved
+    // recipe was never edited: useImageLoader) for the same frame at the same
+    // camera versions (`cameraLensRequest`).
+    const sameCameraVersions = (other: unknown) => {
+      const [a, b] = [cameraLensRequest(path, other, openedRecipe?.cameraFrame), cameraLensRequest(path, saved)];
+      return a.frame === b.frame && a.caVersion === b.caVersion && a.geometryVersion === b.geometryVersion;
+    };
     const camera =
       isRaw && neverEdited(saved)
-        ? openedRecipe?.path === path
+        ? openedRecipe?.path === path && neverEdited(openedRecipe.saved) && sameCameraVersions(openedRecipe.saved)
           ? openedRecipe.camera
-          : await invoke<CameraLens>(Invokes.GetCameraLensProfile, { path, frame: savedSourceFrame(saved) }).catch(
-              () => null
-            )
+          : await invoke<CameraLens>(Invokes.GetCameraLensProfile, cameraLensRequest(path, saved)).catch(() => null)
         : null;
     if (isCurrentEditorImage(path)) {
       const crops = useEditorStore.getState().selectedImage?.cameraCrops;

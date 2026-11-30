@@ -384,7 +384,7 @@ impl Library {
     /// How many present photographs were not read for their facts yet.
     pub fn facts_backlog(&self) -> Result<usize, CatalogError> {
         Ok(self.conn.query_row(
-            "SELECT count(*) FROM assets WHERE facts_read=0 AND missing=0",
+            "SELECT count(*) FROM assets WHERE facts_read IN (0,2) AND missing=0",
             [],
             |r| r.get::<_, i64>(0),
         )? as usize)
@@ -411,18 +411,25 @@ impl Library {
         read: &dyn Fn(&Path) -> Option<CaptureFacts>,
         turn: &dyn Fn() -> T,
     ) -> Result<(usize, usize, Rated), CatalogError> {
-        let rows: Vec<(i64, String, String, String, bool)> = self
+        let rows: Vec<(i64, String, String, String, bool, bool)> = self
             .conn
             .prepare(
-                "SELECT a.rowid,a.id,a.rel_path,r.path,r.external FROM assets a JOIN roots r ON r.id=a.root_id
-                 WHERE a.facts_read=0 AND a.missing=0 AND a.rowid>? ORDER BY a.rowid LIMIT ?",
+                "SELECT a.rowid,a.id,a.rel_path,r.path,r.external,a.facts_read=2 FROM assets a JOIN roots r ON r.id=a.root_id
+                 WHERE a.facts_read IN (0,2) AND a.missing=0 AND a.rowid>? ORDER BY a.rowid LIMIT ?",
             )?
             .query_map(params![*cursor, i64::try_from(limit)?], |r| {
-                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+                Ok((
+                    r.get(0)?,
+                    r.get(1)?,
+                    r.get(2)?,
+                    r.get(3)?,
+                    r.get(4)?,
+                    r.get(5)?,
+                ))
             })?
             .collect::<rusqlite::Result<_>>()?;
         let (mut looked, mut recorded, mut rated) = (0, 0, Vec::new());
-        for (rowid, id, relative, root, external) in rows {
+        for (rowid, id, relative, root, external, lens_only) in rows {
             if cancel.load(Ordering::Relaxed) {
                 break;
             }
@@ -433,6 +440,28 @@ impl Library {
             let Some(facts) = read(&path) else {
                 continue;
             };
+            if lens_only {
+                // Read before, only its lens is missing (schema 40): nothing
+                // else the library holds about it changes.
+                let lens = facts.sanitized().lens.unwrap_or_default();
+                let tx = self.conn.unchecked_transaction()?;
+                let marked = tx.execute(
+                    "UPDATE assets SET lens=CASE WHEN lens='' THEN ?1 ELSE lens END,facts_read=1
+                     WHERE id=?2 AND facts_read=2",
+                    params![lens, id],
+                )?;
+                if marked == 1 {
+                    // An imported capture time still waiting for the stored
+                    // one is compared with it as in the full path.
+                    crate::capture_time::apply_imported_capture_time(&tx, &id)?;
+                }
+                tx.commit()?;
+                recorded += 1;
+                if !pause.is_zero() {
+                    std::thread::sleep(pause);
+                }
+                continue;
+            }
             let _turn = facts.camera_rating.is_some().then(turn);
             // A write that failed (the library busy beyond `busy_timeout`)
             // leaves the cursor before this photograph, so the pass tries it

@@ -6055,7 +6055,7 @@ fn get_global_adjustments_resolved(
         scene_black: u32::from(versions.render.scene_black()),
         vibrance_version: versions.vibrance.uniform(),
         structure_version: versions.structure.uniform(),
-        dehaze_version: versions.dehaze.uniform(),
+        dehaze_version: versions.dehaze.uniform_beside(versions.clarity),
         airlight: 0.0,
         bw_toning_active: 0,
         hdr_headroom: 0.0,
@@ -6758,24 +6758,25 @@ pub fn apply_render_default(adjustments: &mut serde_json::Value) {
 
 /// Every version a new recipe (`is_new_recipe`) of a RAW (`is_raw`) or
 /// other photo starts with, as the editor's new edit (`initialAdjustmentsFor`):
-/// the render, sharpening and frame versions (`apply_render_default`), the
-/// tool responses (`new_edit_responses`) and a RAW's fringe and lateral CA
-/// passes. A batch edit of a never-opened photo starts from it, so its
-/// first save is the edit opening it first would make; a saved recipe keeps
-/// its own versions. The camera's lens versions follow its data
-/// (`embedded_lens::apply_default`).
+/// every photo-wide version key a new edit writes at its current version
+/// (`recipe_versions::PHOTO_VERSION_KEYS`; a Reset's frame stays,
+/// `apply_render_default`), the camera's lens versions included: they decide
+/// which reading of its data a recipe without a lens mode gets
+/// (`embedded_lens::never_edited_versions`). A batch edit of a never-opened
+/// photo starts from it, so its first save is the edit opening it first
+/// would make and a later version leaves it as it is; a saved recipe keeps
+/// its own versions.
 pub fn start_new_edit(adjustments: &mut serde_json::Value, is_raw: bool) {
     if !is_new_recipe(adjustments) {
         return;
     }
     apply_render_default(adjustments);
     if let Some(map) = adjustments.as_object_mut() {
-        for (key, value) in new_edit_responses(is_raw) {
-            map.entry(key).or_insert(value);
+        for entry in crate::recipe_versions::new_edit_versions(is_raw) {
+            map.entry(entry.key)
+                .or_insert(serde_json::json!(entry.current));
         }
     }
-    crate::edge_fringe::apply_default(adjustments, true, is_raw);
-    crate::lateral_ca::apply_default(adjustments, true, is_raw);
 }
 
 /// The tool responses the editor's new edit of a RAW (`is_raw`) or other
@@ -8198,8 +8199,13 @@ pub const DEHAZE_VERSION_KEY: &str = "dehazeVersion";
 /// on frames without near-white areas, darkening tones above it) instead of
 /// lifting towards white, and raising fades its darkening relative to it
 /// (task DHZ3, notes: benchmark-results/dhz3-dehaze-airlight-2026-11-12).
+/// 4 (2026-11-29) measures the local band and the regional haze against the
+/// surroundings' clipped offsets from the pixel's level (the level fields of
+/// Clarity version 5) instead of a plain blur, which reached across strong
+/// edges: a dark halo beside clipped white, rims on narrow bars (task DHH1,
+/// notes: benchmark-results/dhh1-2026-11-29).
 /// Recipes without the key keep version 1.
-pub const DEHAZE_VERSION: u64 = 3;
+pub const DEHAZE_VERSION: u64 = 4;
 
 /// The recipe key naming the Clarity response it was made with.
 pub const CLARITY_VERSION_KEY: &str = "clarityVersion";
@@ -9678,6 +9684,41 @@ mod dehaze_version_tests {
                 json!(DEHAZE_VERSION)
             );
         }
+    }
+
+    #[test]
+    fn level_field_dehaze_renders_as_version_3_beside_clarity_2_to_4() {
+        let version = |recipe| {
+            get_all_adjustments_from_json(&recipe, true, None)
+                .global
+                .dehaze_version
+        };
+        // Clarity 5 (or 1, or none) leaves the large blur's alpha to the level
+        // fields Dehaze 4 reads.
+        for clarity in [json!(null), json!(1), json!(5)] {
+            assert_eq!(
+                version(
+                    json!({"dehaze": 40, "dehazeVersion": 4, "clarity": 20, "clarityVersion": clarity})
+                ),
+                4
+            );
+        }
+        // Clarity 2–4 keep their own data there, moved or not.
+        for clarity in [2, 3, 4] {
+            for amount in [0, 20] {
+                assert_eq!(
+                    version(
+                        json!({"dehaze": 40, "dehazeVersion": 4, "clarity": amount, "clarityVersion": clarity})
+                    ),
+                    3
+                );
+            }
+        }
+        // Older Dehaze versions are not touched.
+        assert_eq!(
+            version(json!({"dehaze": 40, "dehazeVersion": 2, "clarity": 20, "clarityVersion": 3})),
+            2
+        );
     }
 }
 

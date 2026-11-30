@@ -3,6 +3,9 @@ import {
   CAMERA_CA_VERSION,
   CAMERA_GEOMETRY_VERSION,
   FRINGE_VERSION,
+  KEYLESS_EDIT_AUTO_CA_VERSION,
+  KEYLESS_EDIT_CAMERA_CA_VERSION,
+  KEYLESS_EDIT_CAMERA_GEOMETRY_VERSION,
   KEYLESS_EDIT_FRINGE_VERSION,
   initialAdjustmentsFor,
   isNewRecipe,
@@ -34,20 +37,47 @@ export function applyNeverEditedDefaults(
   camera: CameraLens
 ): Adjustments {
   if (!isRaw || !neverEdited(saved)) return recipe;
-  // A new recipe the current pass; a batch edit's without the key the one
-  // before version 7 (edge_fringe::KEYLESS_EDIT_VERSION).
-  recipe.fringeVersion ??= newSaved(saved) ? FRINGE_VERSION : KEYLESS_EDIT_FRINGE_VERSION;
-  recipe.autoCaVersion ??= AUTO_CA_VERSION;
+  // A new recipe the current passes; a batch edit's without the keys the
+  // pinned ones (edge_fringe::KEYLESS_EDIT_VERSION, lateral_ca's).
+  const isNew = newSaved(saved);
+  recipe.fringeVersion ??= isNew ? FRINGE_VERSION : KEYLESS_EDIT_FRINGE_VERSION;
+  recipe.autoCaVersion ??= isNew ? AUTO_CA_VERSION : KEYLESS_EDIT_AUTO_CA_VERSION;
   if (camera?.params) {
     recipe.lensCorrectionMode = 'camera';
     recipe.lensDistortionParams = camera.params;
-    // With the camera's data its current CA and geometry versions, as
-    // embedded_lens.rs.
-    recipe.cameraCaVersion = CAMERA_CA_VERSION;
-    recipe.cameraGeometryVersion = CAMERA_GEOMETRY_VERSION;
+    // With the camera's data the CA and geometry versions it was read with
+    // (`savedCameraVersions`), as embedded_lens.rs.
+    const versions = savedCameraVersions(saved);
+    recipe.cameraCaVersion = versions.caVersion;
+    recipe.cameraGeometryVersion = versions.geometryVersion;
   }
   return recipe;
 }
+
+/** The camera CA and geometry versions a never-edited RAW's saved recipe
+ * `saved` reads its camera's lens data with (`get_camera_lens_profile`'s
+ * `caVersion`, `geometryVersion`; `embedded_lens::never_edited_versions`): a
+ * new recipe's the current ones, a saved one's its own keys, at least the
+ * versions pinned on 2026-11-29 (a batch edit of a never-opened photo). */
+export const savedCameraVersions = (saved: unknown): { caVersion: number; geometryVersion: number } => {
+  if (newSaved(saved)) return { caVersion: CAMERA_CA_VERSION, geometryVersion: CAMERA_GEOMETRY_VERSION };
+  const own = saved as Partial<Adjustments>;
+  const at = (value: unknown, pinned: number, current: number) =>
+    Math.min(current, Math.max(typeof value === 'number' ? value : 0, pinned));
+  return {
+    caVersion: at(own.cameraCaVersion, KEYLESS_EDIT_CAMERA_CA_VERSION, CAMERA_CA_VERSION),
+    geometryVersion: at(own.cameraGeometryVersion, KEYLESS_EDIT_CAMERA_GEOMETRY_VERSION, CAMERA_GEOMETRY_VERSION)
+  };
+};
+
+/** The arguments of `get_camera_lens_profile` for a never-edited RAW's saved
+ * recipe `saved` at `path`: the frame it develops (`frame`, by default
+ * `savedSourceFrame`) and the camera versions it reads (`savedCameraVersions`). */
+export const cameraLensRequest = (path: string, saved: unknown, frame: number = savedSourceFrame(saved)) => ({
+  path,
+  frame,
+  ...savedCameraVersions(saved)
+});
 
 /** `applyNeverEditedDefaults` asking for the camera's lens data only when it
  * is needed. */

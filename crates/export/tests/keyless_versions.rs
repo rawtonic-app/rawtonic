@@ -46,3 +46,32 @@ fn a_keyless_partial_recipe_exports_as_the_same_recipe_at_version_6() {
     let saved = prepared(json!({"lensCorrectionMode": "manual", "exposure": 1}));
     assert!(saved.get(edge_fringe::VERSION_KEY).is_none());
 }
+
+/// The automatic lateral CA alike (task VKEY1): a keyless partial recipe
+/// prepares as the same recipe stating the estimate pinned on 2026-11-29,
+/// a new recipe takes the newest, a saved edit with a lens mode none.
+#[test]
+fn a_keyless_partial_recipe_exports_with_the_pinned_lateral_ca_estimate() {
+    use rawtonic_engine::lateral_ca;
+    for partial in [
+        json!({"exposure": 0.7}),
+        json!({"clarity": 30, "fringeVersion": 7}),
+    ] {
+        let mut stated = partial.clone();
+        stated[lateral_ca::VERSION_KEY] = json!(lateral_ca::KEYLESS_EDIT_VERSION);
+        let keyless = prepared(partial.clone());
+        assert_eq!(
+            keyless[lateral_ca::VERSION_KEY],
+            json!(lateral_ca::KEYLESS_EDIT_VERSION),
+            "{partial}"
+        );
+        assert_eq!(keyless, prepared(stated), "{partial}");
+    }
+    assert_eq!(lateral_ca::KEYLESS_EDIT_VERSION, 3);
+    assert_eq!(
+        prepared(json!({}))[lateral_ca::VERSION_KEY],
+        json!(lateral_ca::VERSION)
+    );
+    let saved = prepared(json!({"lensCorrectionMode": "manual", "exposure": 1}));
+    assert!(saved.get(lateral_ca::VERSION_KEY).is_none());
+}
