@@ -5230,7 +5230,11 @@ mod split_view_tests {
             changed[name] = value;
             assert_eq!(key, placement_key("/a.NEF", &changed), "{name}");
             if name != "exposure" {
-                assert_ne!(split_frame_key("/a.NEF", &base), split_frame_key("/a.NEF", &changed), "{name}");
+                assert_ne!(
+                    split_frame_key("/a.NEF", &base),
+                    split_frame_key("/a.NEF", &changed),
+                    "{name}"
+                );
             }
         }
         for (name, value) in [
