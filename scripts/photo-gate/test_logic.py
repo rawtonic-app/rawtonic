@@ -13,8 +13,10 @@ def photo(pid, key="mid", tags=(), split="val", camera=None):
             "raw_sha256": "0" * 64}
 
 
-def summ(clip=1.0, effect=None, worse=(), **kw):
-    s = {"clip_pp": clip, "effect": effect, "worse_windows": list(worse), "median": 1.0, "worst_window": 3.0}
+def summ(more=0.5, less=0.5, effect=None, worse=(), **kw):
+    """more / less: percent of pixels ours clips and Camera Raw does not / the other way round."""
+    s = {"clip_hi_more": more, "clip_hi_less": less, "clip_lo_more": 0.0, "clip_lo_less": 0.0,
+         "clip_pp": more + less, "effect": effect, "worse_windows": list(worse), "median": 1.0, "worst_window": 3.0}
     s.update(kw)
     return s
 
@@ -77,12 +79,37 @@ class Decide(unittest.TestCase):
         self.assertEqual((v, f), (logic.PASS, []))
         self.assertTrue(all("registration failed" in x for x in w) and len(w) == 2)
 
-    def test_clipping_disagreement_budget(self):
+    def test_clipping_more_than_camera_raw_is_budgeted(self):
         res = self.full()
-        res[("p3", "def")] = summ(clip=1.6)
-        self.assertEqual(self.run_gate(res, self.full())[0], logic.FAIL)
-        res[("p3", "def")] = summ(clip=1.4)
+        res[("p3", "def")] = summ(more=1.1)
+        v, f, _, _ = self.run_gate(res, self.full())
+        self.assertEqual(v, logic.FAIL)
+        self.assertIn("p3/def clips where Camera Raw does not", f[0])
+        res[("p3", "def")] = summ(more=0.9)
         self.assertEqual(self.run_gate(res, self.full())[0], logic.PASS)
+
+    def test_clipping_less_than_camera_raw_is_a_note_not_a_failure(self):
+        res = self.full()
+        res[("p3", "def")] = summ(more=0.5, less=22.0)   # PTW1: an out-of-gamut orange comes back inside sRGB
+        v, f, w, n = self.run_gate(res, self.full())
+        self.assertEqual((v, f, w), (logic.PASS, [], []))
+        self.assertEqual(len(n), 1)
+        self.assertIn("clip less", n[0])
+        self.assertIn("p3/def", n[0])
+
+    def test_clipping_in_the_shadows_counts_as_clipping_more(self):
+        res = self.full()
+        res[("p3", "def")] = summ(clip_lo_more=1.2)
+        self.assertEqual(self.run_gate(res, self.full())[0], logic.FAIL)
+
+    def test_unchecked_geometry_warns_once_per_photo(self):
+        res = self.full()
+        for e in ("def", "vib"):
+            res[("p5", e)] = summ(geometry_unchecked=0.012)
+        v, f, w, _ = self.run_gate({**res}, {**self.full(), **{("p5", "vib"): summ()}})
+        self.assertEqual((v, f), (logic.PASS, []))
+        self.assertEqual([x for x in w if "geometry not checked" in x], [
+            "p5 geometry not checked: only 1.2 % of the frame has structure, the baseline's registration is kept"])
 
     def test_effect_falling_below_minimum_fails(self):
         base = {**self.full(), **self.full("vib", effect=0.9)}

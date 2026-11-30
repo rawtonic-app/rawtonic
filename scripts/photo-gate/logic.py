@@ -4,7 +4,10 @@ The measurement (`measure.py`) turns each photo x edit into a summary and a list
 this module reads the frozen set, applies the budgets and writes the verdict. Budgets follow RAWmakase's photo
 gate (notes: reference/rawmakase-testing-2026-11-29.md), our own numbers: a window may not get more than
 2 dE00 further from Camera Raw than in the baseline, clipping disagreement may not grow by more than
-0.5 percentage points, and an edit must keep at least 80 % of Camera Raw's effect.
+0.5 percentage points, and an edit must keep at least 80 % of Camera Raw's effect. Clipping counts one way
+only: a photo x edit fails where it clips MORE than Camera Raw (pixels clipped in ours and not in Camera Raw's);
+clipping less where Camera Raw clips is a note (a change that brings an out-of-gamut orange back inside sRGB
+is not a regression, PGTRI1 2026-11-29).
 """
 import csv
 import json
@@ -18,7 +21,7 @@ HOLDOUT_LOG = HERE / "holdout-log.tsv"
 
 # Regression budgets (the gate fails beyond them).
 WINDOW_REGRESSION = 2.0      # dE00 a window (all pixels, highlights or shadows) may get worse
-CLIP_REGRESSION_PP = 0.5     # percentage points of clipping disagreement a photo x edit may gain
+CLIP_REGRESSION_PP = 0.5     # percentage points of extra clipping (we clip, Camera Raw does not) a photo x edit may gain
 EFFECT_MIN = 0.8             # an edit must keep this share of Camera Raw's effect (median over the photos)
 EFFECT_RATCHET = 0.05        # an edit already below EFFECT_MIN may not lose more than this
 SPOT_FAIL_PX = 100           # a connected area (reference px) this large moving >= 5 dE00 further from Camera Raw fails
@@ -116,6 +119,7 @@ def decide(photos, ids, results, base, partial=False):
     ref_clipped) and `error` for a failed render or measurement.
     Returns (verdict, failures, warnings, notes)."""
     failures, warnings, notes = [], [], []
+    less, unchecked = [], set()
     scored = usable(ids, results)
     for k, r in sorted(results.items()):
         if r.get("error"):
@@ -151,12 +155,24 @@ def decide(photos, ids, results, base, partial=False):
                 failures.append(msg)
             else:
                 warnings.append(msg + (" [reference clipped]" if sp["ref_clipped"] else "") + _unreg(r))
-        dc = r["clip_pp"] - b["clip_pp"]
+        dc = clip_more(r) - clip_more(b)
         if dc > CLIP_REGRESSION_PP:
-            msg = f"{k[0]}/{k[1]} clipping disagreement {b['clip_pp']:.2f} -> {r['clip_pp']:.2f} pp (+{dc:.2f})"
+            msg = (f"{k[0]}/{k[1]} clips where Camera Raw does not: {clip_more(b):.2f} -> {clip_more(r):.2f} pp "
+                   f"(+{dc:.2f})")
             (warnings if r.get("unregistered") is not None else failures).append(msg + _unreg(r))
+        dl = clip_less(r) - clip_less(b)
+        if dl > CLIP_REGRESSION_PP:
+            less.append((dl, f"{k[0]}/{k[1]} {clip_less(b):.2f} -> {clip_less(r):.2f} pp"))
         if r.get("geometry_moved"):
             warnings.append(f"{k[0]}/{k[1]} geometry moved by {r['geometry_moved']:.2f} px against the baseline")
+        if r.get("geometry_unchecked") is not None and k[0] not in unchecked:
+            unchecked.add(k[0])
+            warnings.append(f"{k[0]} geometry not checked: only {100 * r['geometry_unchecked']:.1f} % of the frame has "
+                            "structure, the baseline's registration is kept")
+    if less:
+        less.sort(reverse=True)
+        notes.append(f"{len(less)} photo x edits clip less where Camera Raw clips by more than {CLIP_REGRESSION_PP} pp "
+                     f"(not a failure); most: " + "; ".join(m for _, m in less[:5]))
     for edit in sorted({k[1] for k in results if k[1] != "def"}):
         new = [r["effect"] for k, r in results.items() if k[1] == edit and r.get("effect") is not None]
         old = [b["effect"] for k, b in base.items() if k[1] == edit and k in results and b.get("effect") is not None]
@@ -174,6 +190,16 @@ def decide(photos, ids, results, base, partial=False):
     else:
         verdict = PASS
     return verdict, failures, warnings, notes
+
+
+def clip_more(s):
+    """Percent of pixels our render clips and Camera Raw's does not."""
+    return s["clip_hi_more"] + s["clip_lo_more"]
+
+
+def clip_less(s):
+    """Percent of pixels Camera Raw's render clips and ours does not."""
+    return s["clip_hi_less"] + s["clip_lo_less"]
 
 
 def _unreg(r):
