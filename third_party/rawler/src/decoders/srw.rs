@@ -85,9 +85,9 @@ impl<'a> Decoder for SrwDecoder<'a> {
       // Rawtonic patch (DECOV1): unpacked samples above the sensor's depth
       // are saturation flags (the WB2000 stores 12-bit data and sets upper
       // bits on clipped photosites: 0xFFFF, 0xBFFF, 0x7FFF, ...), so they
-      // saturate instead of keeping their low bits; masking left a stray
-      // plateau above the real clip, which hid the clip from highlight
-      // reconstruction (a magenta sun) and left dark dots in clipped skies.
+      // saturate at the sensor's top code instead of keeping their low bits
+      // as values above the real clip. (The WB2000 sample's magenta sun is
+      // highlight handling, not this; it stays after the fix.)
       32769 => match bits {
         12 | 14 => decode_unpacked_saturating(&src, width, height, saturating_depth(bits, self.camera.whitelevel.as_deref()), dummy)?,
         x => return Err(RawlerError::unsupported(&self.camera, format!("SRW: Don't know how to handle bps {}", x))),
@@ -613,25 +613,18 @@ fn saturating_depth(bits: u32, white: Option<&[u32]>) -> u32 {
 }
 
 /// Little-endian 16-bit unpacked samples of a `depth`-bit sensor, values
-/// above `2^depth - 1` saturated to it.
+/// above `2^depth - 1` saturated to it. Same checks and row handling as
+/// `packed::decode_12le_unpacked` (a final row cut short keeps its missing
+/// samples at 0).
 fn decode_unpacked_saturating(buf: &[u8], width: usize, height: usize, depth: u32, dummy: bool) -> Result<PixU16> {
-  let top = ((1u32 << depth) - 1) as u16;
-  if dummy {
-    return Ok(PixU16::new_uninit(width, height));
-  }
-  let needed = width * height * 2;
-  if buf.len() < needed {
-    return Err(RawlerError::DecoderFailed(format!(
-      "SRW: unpacked data holds {} of {} bytes",
-      buf.len(),
-      needed
-    )));
-  }
-  let mut out = PixU16::new(width, height);
-  for (dst, bytes) in out.pixels_mut().iter_mut().zip(buf.chunks_exact(2)) {
-    *dst = u16::from_le_bytes([bytes[0], bytes[1]]).min(top);
-  }
-  Ok(out)
+  crate::packed::check_rows("decode_unpacked_saturating", buf, width, height, width * 2, dummy)?;
+  let top = ((1u32 << depth.min(16)) - 1) as u16;
+  Ok(crate::decoders::decode_threaded(width, height, dummy, &|out: &mut [u16], row| {
+    let inb = buf.get(row * width * 2..).unwrap_or_default();
+    for (i, bytes) in (0..width).zip(inb.chunks_exact(2)) {
+      out[i] = u16::from_le_bytes([bytes[0], bytes[1]]).min(top);
+    }
+  }))
 }
 
 #[cfg(test)]
@@ -661,6 +654,14 @@ mod saturation_tests {
     // 16383 saturate (as the mask gave for 0xFFFF).
     let image = decode_unpacked_saturating(&bytes, 4, 2, 14, false).unwrap();
     assert_eq!(image.pixels(), &[100, 4095, 16383, 16383, 16383, 16383, 2000, 4096]);
-    assert!(decode_unpacked_saturating(&bytes[..10], 4, 2, 12, false).is_err());
+    // Damaged sizes fail clearly, as the packed decoders do: no rows, no
+    // width, a missing last row. A last row cut short keeps 0 for what is
+    // missing.
+    assert!(decode_unpacked_saturating(&bytes, 0, 2, 12, false).is_err());
+    assert!(decode_unpacked_saturating(&bytes, 4, 0, 12, false).is_err());
+    assert!(decode_unpacked_saturating(&bytes[..6], 4, 2, 12, false).is_err());
+    let short = decode_unpacked_saturating(&bytes[..12], 4, 2, 12, false).unwrap();
+    assert_eq!(short.pixels(), &[100, 4095, 4095, 4095, 4095, 4095, 0, 0]);
+    assert!(decode_unpacked_saturating(&bytes, usize::MAX / 2, 3, 12, true).is_err());
   }
 }
