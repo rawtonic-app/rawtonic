@@ -444,18 +444,10 @@ impl Library {
                 // Read before, only its lens is missing (schema 40): nothing
                 // else the library holds about it changes.
                 let lens = facts.sanitized().lens.unwrap_or_default();
-                let tx = self.conn.unchecked_transaction()?;
-                let marked = tx.execute(
-                    "UPDATE assets SET lens=CASE WHEN lens='' THEN ?1 ELSE lens END,facts_read=1
-                     WHERE id=?2 AND facts_read=2",
-                    params![lens, id],
-                )?;
-                if marked == 1 {
-                    // An imported capture time still waiting for the stored
-                    // one is compared with it as in the full path.
-                    crate::capture_time::apply_imported_capture_time(&tx, &id)?;
+                if let Err(e) = self.record_read_lens(&id, &lens) {
+                    *cursor = before;
+                    return Err(e);
                 }
-                tx.commit()?;
                 recorded += 1;
                 if !pause.is_zero() {
                     std::thread::sleep(pause);
@@ -482,6 +474,24 @@ impl Library {
             }
         }
         Ok((looked, recorded, rated))
+    }
+
+    /// Records the `lens` read for asset `id`, read before but for its lens
+    /// (as `record_read_facts`, the write lock first).
+    fn record_read_lens(&self, id: &str, lens: &str) -> Result<(), CatalogError> {
+        let tx = rusqlite::Transaction::new_unchecked(&self.conn, TransactionBehavior::Immediate)?;
+        let marked = tx.execute(
+            "UPDATE assets SET lens=CASE WHEN lens='' THEN ?1 ELSE lens END,facts_read=1
+             WHERE id=?2 AND facts_read=2",
+            params![lens, id],
+        )?;
+        if marked == 1 {
+            // An imported capture time still waiting for the stored
+            // one is compared with it as in the full path.
+            crate::capture_time::apply_imported_capture_time(&tx, id)?;
+        }
+        tx.commit()?;
+        Ok(())
     }
 
     /// Records `facts` read from the file of asset `id` at `path` while it
