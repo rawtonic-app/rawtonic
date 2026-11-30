@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.1.0-alpha.23 — 2026-11-30
+
 The twenty-third alpha. New: a metadata browser in the Library filter bar (capture date, camera, lens and a column of your choice), range selection in the Develop filmstrip, a keyword shortcut (⌘K) and keywords on import, more faithful colour for new RAW edits, far fainter bands and halos from Clarity and Dehaze beside bright edges in new edits, cleaner Blacks and Whites beside clipped highlights, quicker Library filters on large catalogs, and file-manager names of their own on Windows and Linux.
 
 ### Highlights
