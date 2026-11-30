@@ -994,6 +994,13 @@ const PLACE_KEYS = new Set([
   'Period'
 ]);
 
+/** Whether a combo's Equal or Minus stands for the + or - character (comboKeyChar's `withCtrl`):
+ * only with ⌘/Ctrl and without Shift, as normalizeCombo drops the Shift of a ⌘+ / ⌘- press. A
+ * recorded ⌘/Ctrl+Shift binding there is the physical key (de-CH Ctrl+Shift+' stays "'"). */
+export function ctrlCharCombo(combo: string[]): boolean {
+  return combo.includes('ctrl') && !combo.includes('shift');
+}
+
 /** The character a key stands for in a combo on the active layout: what a
  * punctuation key types there ("ä" for Quote on a German keyboard). With
  * ⌘/Ctrl, Equal and Minus are + and - on every layout: normalizeCombo
@@ -1080,7 +1087,7 @@ const MAC_KEYS: Record<string, string> = { Delete: '⌫', Backspace: '⌫' };
  * layout types it. */
 export function formatCombo(combo: string[], osPlatform: string, language = 'en'): string {
   const key = combo[combo.length - 1];
-  const withCtrl = combo.includes('ctrl');
+  const withCtrl = ctrlCharCombo(combo);
   if (osPlatform === 'macos') {
     const modifiers = MAC_MODIFIERS.filter(([part]) => combo.includes(part))
       .map(([, glyph]) => glyph)
@@ -1093,7 +1100,7 @@ export function formatCombo(combo: string[], osPlatform: string, language = 'en'
 /** Each key of a combo named on its own, as the Preferences shortcut list shows them ("Ctrl", "+"):
  * the key is named in the combo's context, so ⌘/Ctrl with Equal reads "+" there as in the menus. */
 export function comboKeyLabels(combo: string[], osPlatform: string, language = 'en'): string[] {
-  const withCtrl = combo.includes('ctrl');
+  const withCtrl = ctrlCharCombo(combo);
   return combo.map((part) => formatKeyCode(part, osPlatform, withCtrl, language));
 }
 

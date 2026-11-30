@@ -117,7 +117,8 @@ describe('keybinds', () => {
       new Map([
         ['BracketRight', '¨'],
         ['BracketLeft', 'ü'],
-        ['Equal', '^']
+        ['Equal', '^'],
+        ['Minus', "'"]
       ])
     );
     try {
@@ -131,6 +132,19 @@ describe('keybinds', () => {
       expect(comboKeyLabels(['ctrl', 'Equal'], 'macos')).toEqual(['⌘', '+']);
       expect(comboKeyLabels(['Equal'], 'windows')).toEqual(['^']);
       expect(comboKeyLabels(['BracketRight'], 'windows')).toEqual(['¨']);
+      // A recorded Ctrl+Shift+' (the key beside 0) is that physical key: matching keeps the Shift,
+      // so it must not read "-" (pressing the hyphen key would not run it).
+      const shiftedApostrophe = new KeyboardEvent('keydown', {
+        code: 'Minus',
+        key: '?',
+        ctrlKey: true,
+        shiftKey: true
+      });
+      expect(normalizeCombo(shiftedApostrophe, 'windows')).toEqual(['ctrl', 'shift', 'Minus']);
+      expect(comboKeyLabels(['ctrl', 'shift', 'Minus'], 'windows')).toEqual(['Ctrl', 'Shift', "'"]);
+      expect(formatCombo(['ctrl', 'shift', 'Minus'], 'windows')).toBe("Ctrl+Shift+'");
+      expect(formatCombo(['ctrl', 'shift', 'Minus'], 'macos')).toBe("⇧⌘'");
+      expect(comboKeyLabels(['ctrl', 'Minus'], 'windows')).toEqual(['Ctrl', '-']);
     } finally {
       setLayoutChars(new Map());
     }
