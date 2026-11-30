@@ -50,7 +50,9 @@
 //!
 //! Estimates come from the callers (measured numbers, documented there); a
 //! reservation that ran alone records its real peak growth, and the next
-//! request with the same label uses max(estimate, last measured).
+//! request with the same label uses max(estimate, last measured) — scaled
+//! by the pixels of the two when the request says its estimate scales with
+//! a photo's pixels ([`Request::per_pixels`]).
 //!
 //! Pure logic: the readings, the visible photo's state and the release
 //! callbacks come from the caller (the app's `memory_broker`).
@@ -176,6 +178,11 @@ pub struct Request {
     pub serves_asked: bool,
     /// Bytes both plans need beyond their corrected estimates (`more`).
     pub more: u64,
+    /// The photo pixels its estimate scales with (`per_pixels`; 0: it does
+    /// not): a measured peak corrects later requests of its label by its
+    /// bytes per pixel, so a 61 MP photo's peak does not raise a 24 MP
+    /// photo's estimate to its own.
+    pub pixels: u64,
 }
 
 impl Request {
@@ -191,7 +198,13 @@ impl Request {
             fits_only: false,
             serves_asked: false,
             more: 0,
+            pixels: 0,
         }
+    }
+
+    pub fn per_pixels(mut self, pixels: u64) -> Self {
+        self.pixels = pixels;
+        self
     }
 
     pub fn serves_asked(mut self) -> Self {
@@ -495,6 +508,8 @@ struct Entry {
     peak_growth: u64,
     /// No other reservation was held at any time while it ran.
     alone: bool,
+    /// `Request::pixels`.
+    pixels: u64,
 }
 
 impl Entry {
@@ -520,8 +535,9 @@ struct Inner {
     held: Vec<Entry>,
     /// P1 requests waiting for their start (`Broker::waiting_asked`).
     asked_waiting: u32,
-    /// Last measured peak growth per (label, plan).
-    measured: Vec<(&'static str, Plan, u64)>,
+    /// Last measured peak growth per (label, plan), with the pixels its
+    /// request scaled with (0: none).
+    measured: Vec<(&'static str, Plan, u64, u64)>,
     ledger: Vec<LedgerEntry>,
 }
 
@@ -798,12 +814,33 @@ impl Broker {
     /// The estimate for `label` with `plan`: `estimate`, or the last peak
     /// measured for it when larger.
     pub fn corrected(&self, label: &'static str, plan: Plan, estimate: u64) -> u64 {
+        self.corrected_for(label, plan, estimate, 0)
+    }
+
+    /// [`corrected`](Self::corrected) for a request whose estimate scales
+    /// with `pixels` ([`Request::per_pixels`]): a peak measured for another
+    /// photo's pixels counts by its bytes per pixel.
+    pub fn corrected_for(
+        &self,
+        label: &'static str,
+        plan: Plan,
+        estimate: u64,
+        pixels: u64,
+    ) -> u64 {
         self.with(|inner| {
             inner
                 .measured
                 .iter()
-                .find(|(l, p, _)| *l == label && *p == plan)
-                .map_or(estimate, |(_, _, measured)| estimate.max(*measured))
+                .find(|(l, p, _, _)| *l == label && *p == plan)
+                .map_or(estimate, |&(_, _, measured, measured_pixels)| {
+                    let measured = if pixels > 0 && measured_pixels > 0 {
+                        (u128::from(measured) * u128::from(pixels) / u128::from(measured_pixels))
+                            .min(u128::from(u64::MAX)) as u64
+                    } else {
+                        measured
+                    };
+                    estimate.max(measured)
+                })
         })
     }
 
@@ -824,11 +861,11 @@ impl Broker {
     ) -> Result<Granted, Wait> {
         let mut request = request;
         request.need = self
-            .corrected(request.label, Plan::Full, request.need)
+            .corrected_for(request.label, Plan::Full, request.need, request.pixels)
             .saturating_add(request.more);
         if let Some(reduced) = request.reduced {
             request.reduced = Some(
-                self.corrected(request.label, Plan::Reduced, reduced)
+                self.corrected_for(request.label, Plan::Reduced, reduced, request.pixels)
                     .saturating_add(request.more),
             );
         }
@@ -904,6 +941,7 @@ impl Broker {
                         cancelled_at: None,
                         peak_growth: 0,
                         alone,
+                        pixels: request.pixels,
                     });
                     let reservation = Reservation {
                         broker: self,
@@ -1020,6 +1058,7 @@ impl Broker {
                 cancelled_at: None,
                 peak_growth: 0,
                 alone,
+                pixels: 0,
             });
             Reservation {
                 broker: self,
@@ -1048,10 +1087,10 @@ impl Broker {
             if entry.alone && entry.held.app_at_start.is_some() && entry.peak_growth > 0 {
                 inner
                     .measured
-                    .retain(|(l, p, _)| !(*l == entry.label && *p == entry.plan));
+                    .retain(|(l, p, _, _)| !(*l == entry.label && *p == entry.plan));
                 inner
                     .measured
-                    .push((entry.label, entry.plan, entry.peak_growth));
+                    .push((entry.label, entry.plan, entry.peak_growth, entry.pixels));
             }
             Some(Released {
                 label: entry.label,
@@ -1608,6 +1647,109 @@ mod tests {
         drop(c);
         assert_eq!(b.corrected("x", Plan::Full, MB), MB);
         assert_eq!(b.corrected("y", Plan::Full, MB), MB);
+    }
+
+    /// MEMNR1: the colour noise view's build after a final frame (P3, not
+    /// held back by the frames, 80 B/px of a 24 MP photo) and the object
+    /// encoding the masking tools ask for (P1, starts only when it fits,
+    /// 2088 MB). The frames never wait for either (holds); the encoding
+    /// cancels the build when the room misses it and starts once the build
+    /// let go; a build asked for while the encoding runs waits for it.
+    #[test]
+    fn a_view_pass_yields_to_the_photographer_and_never_holds_a_frame_back() {
+        let b = broker();
+        let app = Arc::new(AtomicU64::new(3 * GB));
+        let available = Arc::new(AtomicU64::new(FLOOR_MIN + 3500 * MB));
+        let read = {
+            let (app, available) = (app.clone(), available.clone());
+            move || reading(available.load(Ordering::SeqCst), app.load(Ordering::SeqCst))
+        };
+        let pixels = 6000 * 4000;
+        let pass = || {
+            Request::new(
+                Class::Speculative,
+                "colour noise view render input",
+                80 * pixels,
+            )
+            .per_pixels(pixels)
+        };
+        let cancelled = Arc::new(AtomicUsize::new(0));
+        let flag = cancelled.clone();
+        let cancel: Arc<dyn Fn() + Send + Sync> = Arc::new(move || {
+            flag.fetch_add(1, Ordering::SeqCst);
+        });
+        // The frame is under way and holds its growth; the build follows it.
+        let frame = b.hold(Class::Visible, "visible frame", 500 * MB, Some(3 * GB));
+        let build = b
+            .try_reserve(pass(), &read, false, Duration::ZERO, Some(cancel.clone()))
+            .expect("room for the frame and the build");
+        // A second frame never waits for the build.
+        let second = b.hold(Class::Visible, "visible frame", 500 * MB, Some(3 * GB));
+        let encoding = Request::new(Class::Asked, "AI object encoding", 2088 * MB)
+            .exclusive()
+            .only_when_it_fits();
+        // The build's unspent part counts: the encoding does not fit beside
+        // it and cancels it first.
+        assert_eq!(
+            b.try_reserve(encoding, &read, true, Duration::from_secs(6), None)
+                .unwrap_err(),
+            Wait::Stopping
+        );
+        assert_eq!(cancelled.load(Ordering::SeqCst), 1);
+        drop(build);
+        drop((frame, second));
+        let encoding = b
+            .try_reserve(encoding, &read, false, Duration::from_secs(6), None)
+            .expect("granted once the build let go");
+        // A build asked for meanwhile waits for the photographer's request.
+        assert_eq!(
+            b.try_reserve(pass(), &read, false, Duration::ZERO, Some(cancel))
+                .unwrap_err(),
+            Wait::Asked
+        );
+        drop(encoding);
+    }
+
+    /// A request whose estimate scales with a photo's pixels is corrected by
+    /// a measured peak's bytes per pixel: a 61 MP photo's peak raises a
+    /// 24 MP photo's estimate by its share only (MEMNR1).
+    #[test]
+    fn a_peak_per_pixel_corrects_by_its_bytes_per_pixel() {
+        let b = broker();
+        let r = reading(20 * GB, 3 * GB);
+        let big = 61 * MB;
+        let run = b
+            .try_reserve(
+                Request::new(Class::Speculative, "view pass", 40 * big).per_pixels(big),
+                &|| r,
+                false,
+                Duration::ZERO,
+                None,
+            )
+            .unwrap();
+        // 50 bytes per pixel measured.
+        b.observe(3 * GB + 50 * big);
+        drop(run);
+        let small = 24 * MB;
+        assert_eq!(
+            b.corrected_for("view pass", Plan::Full, 40 * small, small),
+            50 * small
+        );
+        // Larger estimates stay.
+        assert_eq!(
+            b.corrected_for("view pass", Plan::Full, 60 * small, small),
+            60 * small
+        );
+        let next = b
+            .try_reserve(
+                Request::new(Class::Speculative, "view pass", 40 * small).per_pixels(small),
+                &|| r,
+                false,
+                Duration::ZERO,
+                None,
+            )
+            .unwrap();
+        assert_eq!(next.reservation.estimate(), 50 * small);
     }
     /// WBRK4 L85_c20_r1 (Lenovo, 15859 MB): the click's reduced plan was
     /// granted 2563 MB with a room of 2636 MB; its first session grew the

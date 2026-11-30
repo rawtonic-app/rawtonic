@@ -7,6 +7,16 @@ export function catalogChanged() {
   if (typeof window !== 'undefined') window.dispatchEvent(new Event(CATALOG_CHANGED));
 }
 
+/** Fired after writes that changed only photographs' XMP sidecars and
+ * their XMP status (the catch-up of XMP left from the last session, Try
+ * again, Keep library). No search, value list or smart album reads the
+ * XMP status, so they are not asked again; the XMP views follow it. */
+export const XMP_STATUS_CHANGED = 'rawtonic:xmp-status-changed';
+
+export function xmpStatusChanged() {
+  if (typeof window !== 'undefined') window.dispatchEvent(new Event(XMP_STATUS_CHANGED));
+}
+
 /** A journaled file operation (including trash/restore/undo) settled. */
 export const FILE_OPERATIONS_CHANGED = 'rawtonic:file-operations-changed';
 

@@ -120,7 +120,14 @@ export function installDefaultHandlers(
       bytes: 74_300_000 * (args?.paths?.length ?? 0),
       exported: false
     }),
-    folder_sync_scan: () => samplePlan(),
+    // Several rows in one group, so the rows' spacing is checked too.
+    folder_sync_scan: () => {
+      const plan = samplePlan();
+      const first = plan.newFiles[0];
+      plan.newFiles = [first, ...['N2', 'N3'].map((n) => ({ ...first, path: `/lib/Capture/${n}.ARW` }))];
+      plan.files += 2;
+      return plan;
+    },
     session_flags: () => ({}),
     session_ingest_jobs: empty,
     stacks_list: empty,

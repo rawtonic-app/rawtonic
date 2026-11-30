@@ -154,3 +154,196 @@ fn concurrent_wal_reads_preserve_long_verbatim_and_literal_paths() {
         .unwrap();
     assert_eq!(integrity, "ok");
 }
+
+/// The capture-facts pass beside another writer (an XMP check, a rating
+/// batch): it waits for the write lock rather than failing at once. A
+/// deferred transaction that read first could not become a write once the
+/// other writer committed (SQLITE_BUSY_SNAPSHOT, "database is locked"),
+/// and the pass stopped (XMPQ1).
+#[test]
+fn the_facts_pass_waits_for_another_writer_instead_of_failing() {
+    use rawtonic_catalog::CaptureFacts;
+    use std::sync::atomic::AtomicBool;
+    let temp = tempfile::tempdir().unwrap();
+    let capture = temp.path().join("Capture");
+    let lib = Library::create(temp.path(), "Busy", Mode::Session).unwrap();
+    for name in ["A.ARW", "B.ARW"] {
+        std::fs::write(capture.join(name), name).unwrap();
+        lib.add_asset(&capture.join(name)).unwrap();
+    }
+    assert_eq!(lib.facts_backlog().unwrap(), 2);
+    let db = temp.path().join("session.sqlite");
+    let (locked, wait) = mpsc::channel();
+    let writer = std::thread::spawn(move || {
+        let conn = rusqlite::Connection::open(&db).unwrap();
+        conn.execute_batch("BEGIN IMMEDIATE; UPDATE assets SET missing=missing;")
+            .unwrap();
+        locked.send(()).unwrap();
+        std::thread::sleep(Duration::from_millis(300));
+        conn.execute_batch("COMMIT").unwrap();
+    });
+    wait.recv().unwrap();
+    // The other writer holds the lock while this pass reads its first file.
+    let started = Instant::now();
+    let (looked, recorded, _) = lib
+        .fill_facts(
+            &mut 0,
+            256,
+            Duration::ZERO,
+            &AtomicBool::new(false),
+            &|_| {
+                Some(CaptureFacts {
+                    iso: Some(400),
+                    ..Default::default()
+                })
+            },
+            &|| (),
+        )
+        .expect("the pass waits for the other writer");
+    writer.join().unwrap();
+    assert_eq!((looked, recorded), (2, 2));
+    assert!(started.elapsed() >= Duration::from_millis(250));
+    assert_eq!(lib.facts_backlog().unwrap(), 0);
+}
+
+/// A batch that met a busy library after recording some photographs
+/// returns those (announced, with their camera ratings) and leaves the
+/// cursor before the one it could not record, which the next batch records
+/// (XMPQ1, review r1).
+#[test]
+fn a_facts_batch_cut_short_by_a_busy_library_returns_what_it_recorded() {
+    use rawtonic_catalog::CaptureFacts;
+    use std::cell::RefCell;
+    use std::sync::atomic::AtomicBool;
+    let temp = tempfile::tempdir().unwrap();
+    let capture = temp.path().join("Capture");
+    let lib = Library::create(temp.path(), "Busy later", Mode::Session).unwrap();
+    for name in ["A.ARW", "B.ARW", "C.ARW"] {
+        std::fs::write(capture.join(name), name).unwrap();
+        lib.add_asset(&capture.join(name)).unwrap();
+    }
+    let db = temp.path().join("session.sqlite");
+    // Another writer takes the library while B is read and keeps it
+    // beyond the batch's busy timeout.
+    let held: RefCell<Option<rusqlite::Connection>> = RefCell::new(None);
+    let taken = std::cell::Cell::new(false);
+    let read = |path: &std::path::Path| {
+        if path.ends_with("B.ARW") && !taken.replace(true) {
+            let conn = rusqlite::Connection::open(&db).unwrap();
+            conn.execute_batch("BEGIN IMMEDIATE").unwrap();
+            *held.borrow_mut() = Some(conn);
+        }
+        Some(CaptureFacts {
+            camera_rating: Some(3),
+            ..Default::default()
+        })
+    };
+    let mut cursor = 0;
+    let (looked, recorded, rated) = lib
+        .fill_facts(
+            &mut cursor,
+            256,
+            Duration::ZERO,
+            &AtomicBool::new(false),
+            &read,
+            &|| (),
+        )
+        .expect("what A recorded is returned");
+    assert_eq!((looked, recorded), (2, 1));
+    assert_eq!(rated.len(), 1);
+    assert!(rated[0].0.ends_with("A.ARW"));
+    assert_eq!(lib.facts_backlog().unwrap(), 2);
+    // Nothing recorded in a batch: the busy library is the error.
+    let error = lib
+        .fill_facts(
+            &mut cursor,
+            256,
+            Duration::ZERO,
+            &AtomicBool::new(false),
+            &read,
+            &|| (),
+        )
+        .unwrap_err();
+    assert!(error.is_busy());
+    held.borrow_mut().take();
+    let (_, recorded, rated) = lib
+        .fill_facts(
+            &mut cursor,
+            256,
+            Duration::ZERO,
+            &AtomicBool::new(false),
+            &read,
+            &|| (),
+        )
+        .unwrap();
+    assert_eq!((recorded, rated.len()), (2, 2));
+    assert_eq!(lib.facts_backlog().unwrap(), 0);
+}
+
+/// The content-hash pass beside a writer that keeps the library beyond the
+/// busy timeout: the hash recorded before is counted, the next batch
+/// begins at the photograph whose write timed out (XMPQ1, review r3).
+#[test]
+fn a_checksum_batch_cut_short_by_a_busy_library_counts_what_it_recorded() {
+    use std::sync::atomic::AtomicBool;
+    let temp = tempfile::tempdir().unwrap();
+    let capture = temp.path().join("Capture");
+    let lib = Library::create(temp.path(), "Hashes", Mode::Session).unwrap();
+    for name in ["A.ARW", "B.ARW", "C.ARW"] {
+        std::fs::write(capture.join(name), name).unwrap();
+        lib.add_asset(&capture.join(name)).unwrap();
+    }
+    let db = temp.path().join("session.sqlite");
+    let ids: Vec<String> = ["A.ARW", "B.ARW", "C.ARW"]
+        .iter()
+        .map(|name| lib.asset_at(&capture.join(name)).unwrap().unwrap().id)
+        .collect();
+    let hashed = |lib: &Library| {
+        ids.iter()
+            .filter(|id| lib.checksum(id).unwrap().is_some())
+            .count()
+    };
+    // A writer takes the library once A is hashed (between two photos the
+    // pass sleeps `pause`) and holds it past B's write.
+    let (locked, wait) = mpsc::channel();
+    let (release, released) = mpsc::channel::<()>();
+    let writer = std::thread::spawn(move || {
+        let conn = rusqlite::Connection::open(&db).unwrap();
+        loop {
+            let done: i64 = conn
+                .query_row(
+                    "SELECT count(*) FROM assets WHERE sha256 IS NOT NULL",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            if done >= 1 {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        conn.execute_batch("BEGIN IMMEDIATE").unwrap();
+        locked.send(()).unwrap();
+        released.recv().unwrap();
+        conn.execute_batch("COMMIT").unwrap();
+    });
+    let mut cursor = 0;
+    let (looked, recorded) = lib
+        .fill_checksums(
+            &mut cursor,
+            64,
+            Duration::from_millis(300),
+            &AtomicBool::new(false),
+        )
+        .expect("the hash recorded before is counted");
+    wait.recv().unwrap();
+    assert_eq!((looked, recorded), (2, 1));
+    assert_eq!(hashed(&lib), 1);
+    release.send(()).unwrap();
+    writer.join().unwrap();
+    let (_, recorded) = lib
+        .fill_checksums(&mut cursor, 64, Duration::ZERO, &AtomicBool::new(false))
+        .unwrap();
+    assert_eq!(recorded, 2);
+    assert_eq!(hashed(&lib), 3);
+}
