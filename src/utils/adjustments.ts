@@ -828,8 +828,9 @@ export interface Adjustments extends Omit<RecipeKeys, HeldRecipeKey>, Required<P
   /** Dehaze response (crates/engine/src/image_processing.rs
    * `DEHAZE_VERSION`): 5 = as 4, with raising's colour boost at 0.6 of its
    * strength for colours of little chroma, saturated ones keeping all of it
-   * (warm-lit near-neutral walls no longer go mustard or olive; beside
-   * Clarity 2–4 it renders as 3);
+   * (warm-lit near-neutral walls no longer go mustard or olive), and its
+   * darkening refitted to Camera Raw's tone bands (it darkened the light half
+   * more); beside Clarity 2–4 it renders as 3;
    * 4 = as 3, with the local band and the regional haze
    * measured against the surroundings' clipped offsets from the pixel's level
    * (Clarity 5's level fields): no dark halo beside clipped white, no rims on
@@ -1787,7 +1788,7 @@ export const VIBRANCE_VERSION = 3;
 export const STRUCTURE_VERSION = 3;
 /** The Dehaze response new edits start with (notes: benchmark-results/atf1-dehaze-negative-2026-11-10,
  * benchmark-results/dhz3-dehaze-airlight-2026-11-12, benchmark-results/dhh1-2026-11-29,
- * benchmark-results/dhcast1-2026-11-30). */
+ * benchmark-results/dhcast1-2026-11-30, benchmark-results/dhz3-2026-11-30). */
 export const DEHAZE_VERSION = 5;
 
 /** The edge-fringe pass new RAW edits start with (notes: reference/edge-fringes.md):

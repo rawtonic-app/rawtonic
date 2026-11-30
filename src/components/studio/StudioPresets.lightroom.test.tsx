@@ -25,7 +25,7 @@ afterEach(() => {
 
 it.each([
   { name: 'Lightroom travel', dehaze: 30, shadows: 95, whites: 100, localDehaze: undefined },
-  { name: 'Lightroom mask travel', dehaze: 0, shadows: 0, whites: 0, localDehaze: 65 }
+  { name: 'Lightroom mask travel', dehaze: 0, shadows: 0, whites: 0, localDehaze: 100 }
 ])(
   'applies $name through the import dialog to the open photo',
   async ({ name, dehaze, shadows, whites, localDehaze }) => {

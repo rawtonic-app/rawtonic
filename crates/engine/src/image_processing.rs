@@ -8207,7 +8207,12 @@ pub const DEHAZE_VERSION_KEY: &str = "dehazeVersion";
 /// 5 (2026-11-30) gives raised Dehaze's colour boost to colours of little
 /// chroma at 0.6 of its strength (saturated ones keep all of it): the full
 /// boost turned warm-lit near-neutral walls mustard or olive (task DHCAST1,
-/// notes: benchmark-results/dhcast1-2026-11-30).
+/// notes: benchmark-results/dhcast1-2026-11-30); and refits raised Dehaze's
+/// darkening to Camera Raw's tone bands: version 4 darkened the light half
+/// 3.5–8 L* more at +50 / +100, which squeezed the steps between tones
+/// (same-value medium-scale travel on 24 held-out atlas frames +0.05 /
+/// +0.09; task DHZ3, notes: benchmark-results/dhz3-2026-11-30). Lowering is
+/// version 4's.
 /// Recipes without the key keep version 1.
 pub const DEHAZE_VERSION: u64 = 5;
 

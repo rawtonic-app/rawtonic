@@ -23,7 +23,7 @@
           "masks": [
             {
               "adjustments": {
-                "dehaze": 65.0
+                "dehaze": 100.0
               },
               "id": "mask-layer",
               "invert": false,

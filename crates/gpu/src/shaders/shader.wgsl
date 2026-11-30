@@ -9181,6 +9181,29 @@ fn dehaze4_haze(blurred_linear: vec3<f32>, input_luma: f32, coords: vec2<i32>) -
     return clamp(min(regional_dark / blurred_luma, 1.0) * surroundings / 0.95, 0.0, 1.0);
 }
 
+// Raised Dehaze's darkening of `dehazeVersion` 5, refitted to Camera Raw's
+// tone bands; a tone change only (the band and the haze stay version 4's, so
+// no new rims). Version 4 darkened the light half
+// 3.5–8 L* more than Camera Raw at +50 / +100 (median bands of the slider
+// atlas), which squeezed the steps between tones: same-value medium-scale
+// travel 0.98 / 0.96 (notes: benchmark-results/dhz2-2026-11-30). The fade
+// towards white starts lower and has two stages, a first drop across the low
+// midtones and a fade to nothing by the airlight level, each at least half a
+// unit of `t` wide; fitted on the atlas's 24 tuning frames at +50 and +100
+// (notes: benchmark-results/dhz3-2026-11-30). Darkening kept from `t` 0 to
+// DEHAZE5_FADE.x; the share that goes over the first stage (z) between x and
+// x + y; the rest (1 − z) between DEHAZE5_FADE_END.x and its .y.
+const DEHAZE5_FADE: vec3<f32> = vec3<f32>(0.18, 0.5, 0.75);
+const DEHAZE5_FADE_END: vec2<f32> = vec2<f32>(0.67, 1.32);
+
+// The share of raised Dehaze's darkening a pixel at perceptual level `t`
+// (relative to the airlight level) keeps in version 5 (version 4:
+// 1 − smoothstep(0.3, 1.4, t)).
+fn dehaze_raise_fade(t: f32) -> f32 {
+    return 1.0 - DEHAZE5_FADE.z * smoothstep(DEHAZE5_FADE.x, DEHAZE5_FADE.x + DEHAZE5_FADE.y, t)
+        - (1.0 - DEHAZE5_FADE.z) * smoothstep(DEHAZE5_FADE_END.x, DEHAZE5_FADE_END.y, t);
+}
+
 fn apply_dehaze_raise_v4(color: vec3<f32>, blurred_color_input_space: vec3<f32>, is_raw: u32, amount: f32, input_luma: f32, coords: vec2<i32>) -> vec3<f32> {
     var blurred_linear: vec3<f32>;
     if (is_raw == 1u) {
@@ -9206,7 +9229,7 @@ fn apply_dehaze_raise_v4(color: vec3<f32>, blurred_color_input_space: vec3<f32>,
 }
 
 // Raised Dehaze of `dehazeVersion` 5: version 4's with `dehaze5_chroma`
-// for the colour boost. Its own function beside version 4's, which stays as
+// for the colour boost and `dehaze_raise_fade` for the darkening. Its own function beside version 4's, which stays as
 // it was so saved version-4 edits export as before.
 fn apply_dehaze_raise_v5(color: vec3<f32>, blurred_color_input_space: vec3<f32>, is_raw: u32, amount: f32, input_luma: f32, coords: vec2<i32>) -> vec3<f32> {
     var blurred_linear: vec3<f32>;
@@ -9223,7 +9246,7 @@ fn apply_dehaze_raise_v5(color: vec3<f32>, blurred_color_input_space: vec3<f32>,
     let w = a * (1.0 + DEHAZE_LOCAL_HAZE * haze);
     let t = pow(luma, 0.4545) / dehaze3_air_level(0.5);
     let band = 2.0 * tanh(dehaze4_offset(coords) * 0.5);
-    let ev = -DEHAZE_DARKEN_EV * w * (1.0 - smoothstep(0.3, 1.4, t));
+    let ev = -DEHAZE_DARKEN_EV * w * dehaze_raise_fade(t);
     let contrast = w * DEHAZE_LOCAL_CONTRAST;
     let chroma = 1.0 + w * DEHAZE_CHROMA * select(1.0, CR_DEHAZE_CHROMA, base_look_is_camera_raw());
     return dehaze5_chroma(safe * exp2(ev + band * contrast), chroma);

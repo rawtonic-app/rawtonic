@@ -482,10 +482,18 @@ fn white_balance(attrs: &HashMap<String, String>, adjustments: &mut Map<String, 
 /// benchmark-results/impt1-2026-11-28/REPORT.md, which also names the
 /// sliders that keep Lightroom's value because no single map helped). The
 /// knots were measured with the responses new edits get (tone version 23,
-/// Dehaze version 3, render version 22); an import writes onto those.
+/// render version 22; Dehaze's again with Dehaze version 5, notes:
+/// benchmark-results/dhz3-2026-11-30); an import writes onto those, and
+/// states that Dehaze version (`DEHAZE_VERSION`), so a new Dehaze version
+/// must measure its knots again.
 const LIGHTROOM_TRAVEL: &[(&str, Knots, Knots)] = &[
-    // Camera Raw's Dehaze + is gentler than ours: its +50 is our +30.
-    (detail::DEHAZE.name(), &[(50.0, 30.0), (100.0, 65.0)], &[]),
+    // Camera Raw's Dehaze +50 is gentler than ours: it is our +30. Its +100
+    // is our +100: the median best value of the training photos was 90, but
+    // every value below 100 made bright photos worse than 1:1 (high-key
+    // median +0.11 at 90, +0.50 at Dehaze 3's 65), so the knot is the best
+    // one whose dark/middle/bright groups stay within +0.10 on the training
+    // photos, as for Shadows.
+    (detail::DEHAZE.name(), &[(50.0, 30.0), (100.0, 100.0)], &[]),
     // Its Shadows +100 lifts a little less than ours. The median best value
     // (80) made bright photos clearly worse (high-key median +0.68 ΔE00 on
     // validation, interval above noise), so the knot is the best one whose
@@ -2685,9 +2693,9 @@ mod tests {
             convert_xmp_to_preset(&xmp).unwrap().adjustments["dehaze"].clone()
         };
         assert_eq!(dehaze("+50"), 30.0);
-        assert_eq!(dehaze("+100"), 65.0);
+        assert_eq!(dehaze("+100"), 100.0);
         assert_eq!(dehaze("+25"), 15.0);
-        assert_eq!(dehaze("+75"), 48.0);
+        assert_eq!(dehaze("+75"), 65.0);
         // Dehaze − keeps Lightroom's value (its best value was the same).
         assert_eq!(dehaze("-50"), -50.0);
         assert_eq!(dehaze("-100"), -100.0);
