@@ -498,15 +498,16 @@ pub(crate) fn denoise_models<V: std::borrow::Borrow<Value>, P: AsRef<str>>(
         .collect()
 }
 
-/// Loads `models` (`denoise_models`), once each, and keeps them loaded
-/// while the returned guard lives: the photos take them from
-/// `AiState::denoisers` (`load_export_base_image`), so an idle or
-/// memory-pressure unload must not drop them between two photos.
+/// Loads `models` (`denoise_models`), once each, and keeps them (only
+/// them; an export without AI Denoise keeps none) loaded while the
+/// returned guard lives: the photos take them from `AiState::denoisers`
+/// (`load_export_base_image`), so an idle or memory-pressure unload must
+/// not drop them between two photos.
 async fn load_denoise_models(
     app_handle: &tauri::AppHandle,
     models: BTreeSet<usize>,
 ) -> crate::ai_denoise::Keep {
-    let keep = crate::ai_denoise::keep(&app_handle.state::<AiState>());
+    let keep = crate::ai_denoise::keep(&app_handle.state::<AiState>(), models.iter().copied());
     for model in models {
         if let Err(e) = crate::ai_denoise::denoiser(app_handle, model).await {
             log::warn!("AI Denoise unavailable for this export: {e}");
