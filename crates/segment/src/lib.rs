@@ -404,20 +404,53 @@ pub fn resize_fit_triangle(image: &DynamicImage, width: u32, height: u32) -> Dyn
     resize_exact_triangle(image, fit(w), fit(h))
 }
 
+/// The Select Sky version of new selections (a component's `skyVersion`;
+/// absent = 1).
+///
+/// 1: the fitted sky as `refine_sky_mask` gives it.
+/// 2: the fitted sky only where the network sees some sky
+/// (`within_network_sky`), as the Landscape mask's sky since its version 2:
+/// the fitted edge's colour step took sunlit snow faces, snowy tree tops and
+/// a pale roof beside the sky for sky where the network was sure of ground.
+/// On SKY/SNOW's public snow photos the certain snow taken went 0.033 →
+/// 0.002 on the one where it showed (Lightroom Classic 15 0.006), no certain
+/// sky lost on any; on 12 COCO-Stuff scenes the sky went from IoU 0.926 /
+/// boundary F 0.734 to 0.937 / 0.808 (Lightroom 0.931 / 0.798); sky inside
+/// foliage missed on two public RAWs 0.065 / 0.038 → 0.091 / 0.070
+/// (Lightroom 0.222 / 0.405) (notes:
+/// benchmark-results/g32ls-2026-11-30/REPORT.md).
+pub const SKY_VERSION: u32 = 2;
+
+/// The fitted sky's limit (Select Sky and Landscape version 2): at most
+/// this many times the network's sky probability. A tenth, not more: within
+/// the network's soft edge, where the true horizon lies on a full-size
+/// photo, the fitted edge keeps deciding (larger values scored higher on
+/// the 640-pixel scenes, whose coarse labels cannot tell a few pixels of
+/// edge apart; notes: benchmark-results/lsm4-2026-11-22/REPORT.md).
+const FITTED_SKY_REACH: u16 = 10;
+
+/// A fitted sky value limited to where the network sees some sky
+/// (`FITTED_SKY_REACH` × its probability `network`, both 0 … 255).
+pub(crate) fn within_network_sky(fitted: u8, network: u8) -> u8 {
+    fitted.min((network as u16 * FITTED_SKY_REACH).min(255) as u8)
+}
+
 /// The sky of a photo (Lightroom's Select Sky) as a mask of its size: the
-/// network's probability, its edge fitted to the photo (`refine_sky_mask`).
-/// A photo without sky stays black.
+/// network's probability, its edge fitted to the photo (`refine_sky_mask`),
+/// at a component's `skyVersion` (`SKY_VERSION`; 1 for Relight's sky and
+/// selections saved before version 2). A photo without sky stays black.
 pub fn run_sky_seg_model(
     image: &DynamicImage,
     sky_seg_session: &SkyModel,
     linear: bool,
     run_options: Option<&ort::session::RunOptions>,
+    version: u32,
 ) -> Result<GrayImage> {
     let (orig_width, orig_height) = image.dimensions();
     let coarse = sky_probability(image, sky_seg_session, linear, run_options)?;
 
     let refine = std::time::Instant::now();
-    let refined = refine_sky_mask(image, linear, &coarse);
+    let refined = fitted_sky(image, linear, &coarse, version);
     let refine_ms = refine.elapsed().as_millis();
 
     let resize = std::time::Instant::now();
@@ -427,6 +460,20 @@ pub fn run_sky_seg_model(
         resize.elapsed().as_millis()
     );
     Ok(full)
+}
+
+/// Select Sky's mask at the fitted edge's grid (`refine_sky_mask`) from the
+/// network's probability `coarse`, at `version` (`SKY_VERSION`).
+fn fitted_sky(image: &DynamicImage, linear: bool, coarse: &GrayImage, version: u32) -> GrayImage {
+    let mut refined = refine_sky_mask(image, linear, coarse);
+    if version >= 2 {
+        let (gw, gh) = refined.dimensions();
+        let network = resize_gray_triangle(coarse, gw, gh);
+        for (r, &c) in refined.iter_mut().zip(network.iter()) {
+            *r = within_network_sky(*r, c);
+        }
+    }
+    refined
 }
 
 /// The photo fitted (aspect kept) and centred into the UperNet input
@@ -1154,6 +1201,56 @@ pub fn mask_data_url(image: &GrayImage) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use image::{DynamicImage, GrayImage, Rgb32FImage, RgbImage, imageops::FilterType};
+
+    /// Blue sky above a dark slope with a pale snowfield beside the sky on
+    /// the right, and a network sure the snowfield is ground: the fitted
+    /// edge's colour step takes part of the snowfield for sky. Select Sky
+    /// version 2 keeps the fitted sky within reach of the network's;
+    /// version 1 (no `skyVersion`) stays `refine_sky_mask` byte for byte.
+    #[test]
+    fn sky_version_two_keeps_the_fitted_sky_where_the_network_sees_some() {
+        use super::{fitted_sky, refine_sky_mask, resize_gray_triangle, within_network_sky};
+        let (w, h) = (200u32, 120u32);
+        let horizon = |x: u32| if x < 120 { 60 } else { 50 };
+        let photo = DynamicImage::ImageRgb8(RgbImage::from_fn(w, h, |x, y| {
+            if y < horizon(x) {
+                image::Rgb([150, 185, 225])
+            } else if x < 120 {
+                image::Rgb([40, 50, 35])
+            } else {
+                image::Rgb([235, 238, 242])
+            }
+        }));
+        // The network's probability at a quarter of the photo, its edge
+        // soft over two cells; on the snowfield sure of ground.
+        let coarse = GrayImage::from_fn(w / 4, h / 4, |x, y| {
+            let edge = horizon(x * 4) / 4;
+            image::Luma([match y.cmp(&edge) {
+                std::cmp::Ordering::Less if y + 1 < edge => 255,
+                std::cmp::Ordering::Less => 160,
+                std::cmp::Ordering::Equal => 60,
+                std::cmp::Ordering::Greater => 0,
+            }])
+        });
+        let one = fitted_sky(&photo, false, &coarse, 1);
+        assert_eq!(one, refine_sky_mask(&photo, false, &coarse));
+        let two = fitted_sky(&photo, false, &coarse, 2);
+        let network = resize_gray_triangle(&coarse, one.width(), one.height());
+        let over = |m: &GrayImage| {
+            m.iter()
+                .zip(network.iter())
+                .filter(|&(&v, &c)| v > within_network_sky(255, c))
+                .count()
+        };
+        assert!(over(&one) > 0, "version 1 should take some snow for sky");
+        assert_eq!(over(&two), 0);
+        for ((&a, &b), &c) in one.iter().zip(two.iter()).zip(network.iter()) {
+            assert_eq!(b, within_network_sky(a, c));
+        }
+        assert_eq!(within_network_sky(200, 0), 0);
+        assert_eq!(within_network_sky(200, 10), 100);
+        assert_eq!(within_network_sky(200, 26), 200);
+    }
 
     #[test]
     fn the_low_peak_subject_graph_is_for_the_cpu_of_machines_up_to_16_gb() {

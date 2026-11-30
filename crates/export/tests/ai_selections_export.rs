@@ -52,10 +52,15 @@ impl SelectionDetector for Models {
     ) -> Result<String, String> {
         use rawtonic_engine::ai_selections as sel;
         let mask = match selection {
-            AutoSelection::Sky => self
-                .segment
-                .sky()
-                .and_then(|m| rawtonic_segment::run_sky_seg_model(warped, &m, linear, None)),
+            AutoSelection::Sky => self.segment.sky().and_then(|m| {
+                rawtonic_segment::run_sky_seg_model(
+                    warped,
+                    &m,
+                    linear,
+                    None,
+                    sel::sky_version(parameters),
+                )
+            }),
             AutoSelection::Subject => self.segment.subject().and_then(|m| {
                 rawtonic_segment::subject_selection(
                     warped,

@@ -1,6 +1,6 @@
 import { Mask, SubMask, SubMaskMode } from '../components/panel/right/Masks';
 import type { ImageDimensions } from '../hooks/useImageRenderSize';
-import { LANDSCAPE_VERSION, SUBJECT_VERSION, createSubMask } from './maskUtils';
+import { LANDSCAPE_VERSION, SKY_VERSION, SUBJECT_VERSION, createSubMask } from './maskUtils';
 
 /**
  * What a layer or a component can be made from, after Lightroom's mask
@@ -98,7 +98,7 @@ export function createComponents(kind: MaskKind, image: ImageDimensions, mode = 
         true
       );
     case 'sky':
-      return one(Mask.AiSky, { maskDataBase64: null, grow: 0, feather: 0 });
+      return one(Mask.AiSky, { maskDataBase64: null, grow: 0, feather: 0, skyVersion: SKY_VERSION });
     case 'object':
       return one(Mask.AiSubject, { maskDataBase64: null, grow: 0, feather: 0 });
     case 'people':
