@@ -113,11 +113,7 @@ it('searches again when the background pass recorded capture facts', async () =>
   expect(searches()).toBe(1);
   act(() => listeners.get('library-facts-recorded')?.());
   await settle();
-  // Shortly after the user's own search: asked once that has paused.
-  expect(searches()).toBe(1);
-  await act(async () => {
-    await vi.advanceTimersByTimeAsync(BACKGROUND_REASK_PAUSE_MS);
-  });
+  // No filter changed meanwhile: asked at once.
   expect(searches()).toBe(2);
   unmount();
   expect(listeners.has('library-facts-recorded')).toBe(false);
@@ -368,6 +364,21 @@ it('waits with the facts a background pass recorded until filter clicks pause, t
   });
   expect(changes).toHaveBeenCalledTimes(1);
   window.removeEventListener('rawtonic:catalog-changed', changes);
+  // So does a rating or flag filter (the grid filters those; the columns
+  // count anew).
+  window.addEventListener('rawtonic:catalog-changed', changes);
+  act(() => useLibraryStore.getState().setFilterCriteria({ rating: 3 }));
+  act(() => listeners.get('library-facts-recorded')?.());
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(BACKGROUND_REASK_PAUSE_MS - 100);
+  });
+  expect(changes).toHaveBeenCalledTimes(1);
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(200);
+  });
+  expect(changes).toHaveBeenCalledTimes(2);
+  window.removeEventListener('rawtonic:catalog-changed', changes);
+  act(() => useLibraryStore.getState().setFilterCriteria({ rating: 0 }));
   // Choosing again searches once; nothing else is left to ask.
   act(() => useLibraryStore.getState().setFilterCriteria({ metadata: { camera: ['X-T4'] } }));
   await settle();

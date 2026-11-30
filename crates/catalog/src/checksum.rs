@@ -119,6 +119,11 @@ impl Library {
                 Ok(false) => {}
                 Err(e) => {
                     *cursor = before;
+                    // What the batch recorded before it is counted; the
+                    // next batch meets the error again if it lasts.
+                    if recorded > 0 {
+                        break;
+                    }
                     return Err(e);
                 }
             }

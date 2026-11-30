@@ -56,9 +56,19 @@ export function useCatalogSearch() {
   // photographs added by an edit), edits that changed a recipe's AI facts
   // and eyes read or called are catalog changes too: searches, lists and smart albums follow
   // them.
-  // When the user last asked a search (a click, typing, a new list); the
-  // background pass's facts wait for a pause after it.
+  // When the user last changed a filter or the search box (a metadata
+  // value, a rating, a flag, a choice cleared, typing): the background
+  // pass's facts wait for a pause after it. Followed through the store,
+  // so a change renders nothing more here.
   const lastAsked = useRef(-Infinity);
+  useEffect(
+    () =>
+      useLibraryStore.subscribe((state, before) => {
+        if (state.filterCriteria !== before.filterCriteria || state.searchCriteria !== before.searchCriteria)
+          lastAsked.current = Date.now();
+      }),
+    []
+  );
   useEffect(() => {
     if (!directory) return;
     const stops: (() => void)[] = [];
@@ -118,8 +128,6 @@ export function useCatalogSearch() {
     const typing = typed.current.directory === directory && typed.current.text !== text;
     noteFilterCount('search_effect_runs');
     typed.current = { directory, text };
-    // Also a click that clears the last choice: the columns count anew.
-    lastAsked.current = Date.now();
     if (!directory || !rule) {
       setLibrary({ catalogMatches: null, catalogKnown: null });
       return;
