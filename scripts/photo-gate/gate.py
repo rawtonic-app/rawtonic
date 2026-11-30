@@ -304,8 +304,10 @@ def measure_photo(job):
             out["results"] = {e: dict(s, worse_windows=[], unchanged=True, **_unregistered(base_reg))
                               for e, s in bsum.items()}
             return out
-        shift = measure.geometry_shift(measure.load16(base_dir / pid / "def.png"), measure.load16(new_dir / pid / "def.png"))
-        use_own = shift > 0.5
+        shift, structured = measure.geometry_shift(measure.load16(base_dir / pid / "def.png"),
+                                                   measure.load16(new_dir / pid / "def.png"))
+        moved = shift is not None and shift > 0.5   # None: too little structure to judge; keep the baseline's registration
+        use_own = moved
         reg = registration(new_dir, pid, refs) if use_own else base_reg
         key = "own" if use_own else "base-" + bsum["def"]["render_sha256"][:12]
         nsum, nwin = _metrics_cached(new_dir, pid, key, edits, refs, reg)
@@ -320,8 +322,10 @@ def measure_photo(job):
                 w["py"], w["px"] = ys[w["y"]], xs[w["x"]]
             s["worse_windows"] = ww
             s["better_windows"] = measure.better_windows(bwin[e], nwin[e])
-            if shift > 0.5:
+            if moved:
                 s["geometry_moved"] = shift
+            elif shift is None:
+                s["geometry_unchecked"] = structured
             s.update(_unregistered(reg))
             out["results"][e] = s
             if s["unchanged"]:
