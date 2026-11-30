@@ -12,8 +12,16 @@ export interface Issue {
 const ENGLISH_WORDS =
   /\b(the|and|of|to|with|for|is|are|your|from|this|that|not|you|can|will|has|have|was|were|be|or|in|on)\b/g;
 
-/** The smallest click target (CSS px) of a button, link or field a person has to hit (the gate; WCAG 2.2 AA asks 24 × 24, see docs/DEVELOPMENT.md). */
-export const MIN_TARGET = 16;
+/** The smallest click target (CSS px) of a button, link or field a person has to hit (WCAG 2.2 AA
+ * 2.5.8, with its spacing exception). */
+export const MIN_TARGET = 24;
+
+/** Distance from point (x, y) to the rectangle `r` (0 inside it). */
+function distanceTo(r: DOMRect, x: number, y: number): number {
+  const dx = Math.max(r.left - x, 0, x - r.right);
+  const dy = Math.max(r.top - y, 0, y - r.bottom);
+  return Math.hypot(dx, dy);
+}
 
 const INTERACTIVE =
   'button, a[href], input:not([type=hidden]), select, textarea, [role=button], [role=tab], [role=menuitem], [role=checkbox], [role=switch], [role=slider]';
@@ -216,17 +224,43 @@ export function runChecks(
       ) &&
       getComputedStyle(el).pointerEvents !== 'none'
   );
-  for (const el of targets) {
-    // A checkbox or radio is hit through its label.
-    const hit =
-      el instanceof HTMLInputElement && (el.type === 'checkbox' || el.type === 'radio')
-        ? (el.closest('label') ?? el)
-        : el;
-    const r = hit.getBoundingClientRect();
-    // A link inside a sentence is as high as its line; only its own block of links counts.
-    const inline = el.tagName === 'A' && getComputedStyle(el).display === 'inline';
-    if (!inline && (r.width < MIN_TARGET || r.height < MIN_TARGET) && !el.closest('[data-ui-shots-allow-small]'))
-      add('tiny-target', el, `${Math.round(r.width)}×${Math.round(r.height)} px, smaller than ${MIN_TARGET}`);
+  // WCAG 2.2 2.5.8: a target passes when it is MIN_TARGET × MIN_TARGET, or, spacing exception, when
+  // a circle of MIN_TARGET diameter centred on its box meets no other target of its layer and no such
+  // circle of another undersized target. (A hit area widened by an overlay needs no test of its own:
+  // a free MIN_TARGET square around the centre already keeps that circle clear.)
+  const hitOf = (el: Element) =>
+    el instanceof HTMLInputElement && (el.type === 'checkbox' || el.type === 'radio')
+      ? (el.closest('label') ?? el)
+      : el;
+  // A link inside a sentence is as high as its line (WCAG's inline exception).
+  const measured = targets
+    .filter((el) => !(el.tagName === 'A' && getComputedStyle(el).display === 'inline'))
+    .map((el) => {
+      const hit = hitOf(el);
+      const r = hit.getBoundingClientRect();
+      const small = r.width < MIN_TARGET || r.height < MIN_TARGET;
+      return { el, hit, r, small, layer: layerOf(el), cx: r.left + r.width / 2, cy: r.top + r.height / 2 };
+    });
+  const radius = MIN_TARGET / 2;
+  for (const t of measured) {
+    if (!t.small || t.el.closest('[data-ui-shots-allow-small]')) continue;
+    // A checkbox and its own label, or a control inside another, are one target; a popover or
+    // toast is not crowded by the controls of the layer under it.
+    const crowding = measured.find(
+      (o) =>
+        o !== t &&
+        o.layer === t.layer &&
+        !o.hit.contains(t.hit) &&
+        !t.hit.contains(o.hit) &&
+        (distanceTo(o.r, t.cx, t.cy) < radius - 0.5 ||
+          (o.small && Math.hypot(o.cx - t.cx, o.cy - t.cy) < MIN_TARGET - 0.5))
+    );
+    if (crowding)
+      add(
+        'tiny-target',
+        t.el,
+        `${Math.round(t.r.width)}×${Math.round(t.r.height)} px, smaller than ${MIN_TARGET}, and its ${MIN_TARGET} px circle meets ${describe(crowding.el)}`
+      );
   }
   // Overlap is looked for among everything that is shown, also what another control covers.
   const shown = [...root.querySelectorAll(INTERACTIVE)].filter(

@@ -6,6 +6,8 @@ import { notify } from '../activity/notify';
 import { useExportCollisionStore } from '../store/useExportCollisionStore';
 import { useCopySettingsDialog } from '../components/studio/CopySettingsDialog';
 import { INITIAL_ADJUSTMENTS, INITIAL_MASK_CONTAINER } from '../utils/adjustments';
+import { createSubMask } from '../utils/maskUtils';
+import { Mask, SubMaskMode } from '../components/panel/right/Masks';
 import { handlers } from './mockIpc';
 import { useUpdateStore } from '../store/useUpdateStore';
 import {
@@ -443,19 +445,25 @@ export const STATES: UiState[] = [
     'develop-layers-with-masks',
     async () => {
       await openDevelop(Panel.Adjustments);
+      // Dodge has two components, so its rows (and the second one's mode button) are shown.
+      const size = { width: 6000, height: 4000 };
+      const components = [createSubMask(Mask.Radial, size), createSubMask(Mask.Linear, size, SubMaskMode.Subtractive)];
       const layers = ['Sky', 'Subject', 'Dodge'].map((name, i) => ({
         ...structuredClone(INITIAL_MASK_CONTAINER),
         id: `m${i}`,
         name,
-        subMasks: []
+        subMasks: name === 'Dodge' ? components : []
       }));
       const adjustments = stores.editor.getState().adjustments;
       stores.editor.setState({ adjustments: { ...adjustments, masks: layers } as never });
       const tabs = developTabs();
       tabs[5]?.click();
       await wait(700);
+      // Select Dodge as a person does: its component rows show under it.
+      await clickKey('button', 'studio.develop.layers.select', { name: 'Dodge' });
+      await wait(400);
     },
-    { fixtures: ['Sky', 'Subject', 'Dodge'] }
+    { fixtures: ['Sky', 'Subject', 'Dodge', 'Radial', 'Linear'] }
   ),
   state(
     'Develop',
@@ -487,7 +495,9 @@ export const SELFTEST: UiState = {
       'position:fixed;inset:0;z-index:99999;background:#222;color:#fff;padding:20px;font:14px sans-serif';
     root.innerHTML = `
       <div style="width:80px;overflow:hidden;white-space:nowrap">A long text cut off without an ellipsis</div>
-      <button id="st-x" style="width:10px;height:10px;outline:none">x</button>
+      <button id="st-x" style="width:10px;height:10px;outline:none">x</button><button style="width:10px;height:10px;outline:none">y</button>
+      <div style="margin:30px 0;display:flex;gap:10px"><button data-testid="st-circle-a" style="width:10px;height:10px;outline:none">a</button><button data-testid="st-circle-b" style="width:10px;height:10px;outline:none">b</button></div>
+      <div style="margin:30px 0"><button data-testid="st-spaced" style="width:12px;height:12px;outline:none">s</button></div>
       <div style="position:relative;height:30px;margin:10px 0">
         <button style="position:absolute;left:0;width:120px;height:24px;outline:none">One</button>
         <button style="position:absolute;left:60px;width:120px;height:24px;outline:none">Two</button>
