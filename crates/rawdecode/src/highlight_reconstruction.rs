@@ -253,6 +253,9 @@ pub fn detect_clip_levels<T: Copy + Into<f32> + Send + Sync>(
     Some(ClipLevels { thresholds })
 }
 
+/// A sample's ratio to the other colours around it, and their level.
+type RatioSample = (f32, f32);
+
 /// Whether `color` stops rising with the light from `step` on while the
 /// other colours still rise. Each sample's ratio to the unclipped samples of
 /// the other colours around it (3 × 3, above `black`), as medians:
@@ -286,7 +289,7 @@ fn falls_behind<T: Copy + Into<f32> + Send + Sync>(
     // of the maximum, which `hard` is at least CLIP_FRACTION of).
     let below_from = step - SOFT_BELOW as f32 * hard * ONSET_RANGE / ONSET_BINS as f32;
     let value = |row: usize, col: usize| -> f32 { samples[row * width + col].into() };
-    let (inside, below): (Vec<(f32, f32)>, Vec<(f32, f32)>) = (top + 1
+    let (inside, below): (Vec<RatioSample>, Vec<RatioSample>) = (top + 1
         ..(top + ah).saturating_sub(1))
         .into_par_iter()
         .map(|row| {
@@ -339,7 +342,7 @@ fn falls_behind<T: Copy + Into<f32> + Send + Sync>(
         let mid = v.len() / 2;
         Some(*v.select_nth_unstable_by(mid, f32::total_cmp).1)
     };
-    let ratios = |v: &[(f32, f32)]| v.iter().map(|p| p.0).collect::<Vec<f32>>();
+    let ratios = |v: &[RatioSample]| v.iter().map(|p| p.0).collect::<Vec<f32>>();
     let (Some(inside_ratio), Some(below_ratio)) = (median(ratios(&inside)), median(ratios(&below)))
     else {
         return false;
