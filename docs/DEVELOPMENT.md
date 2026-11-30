@@ -28,7 +28,7 @@ npm ci
 npm start
 ```
 
-`npm run dev` alone serves the UI; it cannot decode or render photographs without the Tauri process. The first native build downloads dependencies and takes several minutes. Core editing needs no account, cloud service or AI runtime.
+`npm run dev` alone serves the UI; it cannot decode or render photographs without the Tauri process. The first native build downloads dependencies and takes several minutes. Core editing needs no account, cloud service or AI runtime. Agent tools that create worktrees may clone these gitignored build folders into new worktrees.
 
 ## Command line
 
