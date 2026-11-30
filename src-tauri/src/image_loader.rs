@@ -1080,7 +1080,13 @@ pub async fn apply_ai_denoise(
                 let warm = denoise
                     .as_ref()
                     .is_some_and(crate::memory_broker::ai_denoise_warm);
-                let denoise = denoise.map(crate::memory_broker::counting_ai_denoise);
+                let denoise = denoise.map(|denoise| {
+                    crate::memory_broker::counting_ai_denoise(
+                        denoise,
+                        denoise_fast.unwrap_or(false),
+                        rawtonic_runtime::memory_budget::Class::Visible,
+                    )
+                });
                 let _denoise_memory = denoise_fast.and_then(|fast| {
                     crate::memory_broker::photo_pixels(Path::new(&decode_source)).map(|pixels| {
                         crate::memory_broker::hold_ai_denoise_decode(pixels, fast, warm)
@@ -1425,10 +1431,14 @@ pub async fn load_image(
     let denoise_warm = denoise
         .as_ref()
         .is_some_and(crate::memory_broker::ai_denoise_warm);
-    let decode_denoise = denoise
-        .clone()
-        .map(crate::memory_broker::counting_ai_denoise);
     let denoise_fast = applied_ai.map(|ai| ai.fast);
+    let decode_denoise = denoise.clone().map(|denoise| {
+        crate::memory_broker::counting_ai_denoise(
+            denoise,
+            denoise_fast.unwrap_or(false),
+            rawtonic_runtime::memory_budget::Class::Visible,
+        )
+    });
 
     let cached_data = {
         let mut cache = develop

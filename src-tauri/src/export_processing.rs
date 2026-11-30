@@ -231,6 +231,8 @@ fn load_export_base_image_with_mapping(
                 Some(progress) => denoise.with_progress(progress),
                 None => denoise,
             },
+            ai.fast,
+            rawtonic_runtime::memory_budget::Class::Export,
         ))
     } else {
         None
@@ -1796,11 +1798,14 @@ fn export_photo_memory(
         None => ExportDenoise::None,
         Some(ai) => {
             // The denoiser its decode takes (`load_export_base_image`):
-            // whether its network ran already.
+            // whether its estimate leaves the first run out. The sensor is
+            // probed before the denoisers' lock is taken (a slow drive must
+            // not hold Develop's look-ups).
+            let sensor = ai.sensor_for_source(&source);
             let ai_state = app_handle.state::<AiState>();
             let models = lock_recover(&ai_state.denoisers);
             let warm = ai
-                .mosaic_denoise_for(ai.sensor_for_source(&source), |model| {
+                .mosaic_denoise_for(sensor, |model| {
                     models[crate::ai_denoise::slot(model)].clone()
                 })
                 .is_some_and(|denoise| crate::memory_broker::ai_denoise_warm(&denoise));
