@@ -118,12 +118,13 @@ export function useCatalogSearch() {
     const typing = typed.current.directory === directory && typed.current.text !== text;
     noteFilterCount('search_effect_runs');
     typed.current = { directory, text };
+    // Also a click that clears the last choice: the columns count anew.
+    lastAsked.current = Date.now();
     if (!directory || !rule) {
       setLibrary({ catalogMatches: null, catalogKnown: null });
       return;
     }
     if (listPending) return;
-    lastAsked.current = Date.now();
     const { listed } = listing();
     const search = (asked: Rule) => searchLibrary(directory, asked, listed);
     let cancelled = false;

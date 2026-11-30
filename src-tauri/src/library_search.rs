@@ -246,10 +246,18 @@ pub async fn session_set_smart_album_rules(
 static FACTS_PASS: Mutex<Option<(PathBuf, Arc<AtomicBool>)>> = Mutex::new(None);
 
 /// The library of the last pass that read to its end, with how many of
-/// its photographs it left unread (files it could not read). A search or
-/// value list does not start a pass again while that is still the backlog:
-/// the pass would only try the same files again (XMPQ1).
-static LEFT_UNREAD: Mutex<Option<(PathBuf, usize)>> = Mutex::new(None);
+/// its photographs it left unread (files it could not read) and when. A
+/// search or value list does not start a pass again while that is still
+/// the backlog, for `RETRY_UNREAD_AFTER`: the pass would only try the same
+/// files again at every click (XMPQ1). After that it tries them again (a
+/// file server that answers again, a drive back from sleep).
+static LEFT_UNREAD: Mutex<Option<LeftUnread>> = Mutex::new(None);
+
+/// What a full pass left unread: the library, how many, when.
+type LeftUnread = (PathBuf, usize, Instant);
+
+/// How long searches leave the files the last full pass could not read.
+const RETRY_UNREAD_AFTER: Duration = Duration::from_secs(5 * 60);
 
 /// Where the pass announces facts it recorded (the app: `FACTS_RECORDED`).
 static FACTS_ANNOUNCED: OnceLock<tauri::AppHandle> = OnceLock::new();
@@ -474,7 +482,7 @@ pub fn start_facts_pass(directory: PathBuf) {
                             Library::open(&directory).and_then(|lib| lib.facts_backlog())
                         && let Ok(mut kept) = LEFT_UNREAD.lock()
                     {
-                        *kept = Some((directory.clone(), left));
+                        *kept = Some((directory.clone(), left, Instant::now()));
                     }
                 }
                 Err(e) => log::warn!("Capture facts paused: {e:#}"),
@@ -509,15 +517,21 @@ pub(crate) fn start_facts_pass_if_needed(lib: &Library) {
         return;
     };
     let left = LEFT_UNREAD.lock().ok().and_then(|kept| kept.clone());
-    if pass_needed(backlog, left.as_ref(), &lib.directory) {
+    if pass_needed(backlog, left.as_ref(), &lib.directory, Instant::now()) {
         start_facts_pass(lib.directory.clone());
     }
 }
 
 /// Whether photographs wait for their facts that the last full pass of
-/// `directory` (`left`: its library and what it left unread) did not try.
-fn pass_needed(backlog: usize, left: Option<&(PathBuf, usize)>, directory: &Path) -> bool {
-    backlog > 0 && left.is_none_or(|(library, unread)| library != directory || *unread != backlog)
+/// `directory` (`left`: its library, what it left unread and when) did
+/// not try, or tried longer than `RETRY_UNREAD_AFTER` before `now`.
+fn pass_needed(backlog: usize, left: Option<&LeftUnread>, directory: &Path, now: Instant) -> bool {
+    backlog > 0
+        && left.is_none_or(|(library, unread, at)| {
+            library != directory
+                || *unread != backlog
+                || now.duration_since(*at) >= RETRY_UNREAD_AFTER
+        })
 }
 
 #[cfg(test)]
@@ -550,15 +564,24 @@ mod tests {
     fn a_search_starts_no_pass_over_the_files_the_last_full_pass_could_not_read() {
         let library = PathBuf::from("/Library");
         let other = PathBuf::from("/Other");
-        assert!(!pass_needed(0, None, &library));
-        assert!(pass_needed(3, None, &library));
-        let left = (library.clone(), 3);
+        let ended = Instant::now();
+        let soon = ended + Duration::from_secs(30);
+        assert!(!pass_needed(0, None, &library, soon));
+        assert!(pass_needed(3, None, &library, soon));
+        let left = (library.clone(), 3, ended);
         // The same three files the last pass could not read.
-        assert!(!pass_needed(3, Some(&left), &library));
+        assert!(!pass_needed(3, Some(&left), &library, soon));
         // Photographs were added (or marked unread) since.
-        assert!(pass_needed(4, Some(&left), &library));
-        assert!(pass_needed(2, Some(&left), &library));
-        assert!(pass_needed(3, Some(&left), &other));
+        assert!(pass_needed(4, Some(&left), &library, soon));
+        assert!(pass_needed(2, Some(&left), &library, soon));
+        assert!(pass_needed(3, Some(&left), &other, soon));
+        // A while later they are tried again (a read error may have passed).
+        assert!(pass_needed(
+            3,
+            Some(&left),
+            &library,
+            ended + RETRY_UNREAD_AFTER
+        ));
     }
 
     #[test]

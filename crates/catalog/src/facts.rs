@@ -446,6 +446,9 @@ impl Library {
                 let lens = facts.sanitized().lens.unwrap_or_default();
                 if let Err(e) = self.record_read_lens(&id, &lens) {
                     *cursor = before;
+                    if recorded > 0 {
+                        break;
+                    }
                     return Err(e);
                 }
                 recorded += 1;
@@ -457,11 +460,16 @@ impl Library {
             let _turn = facts.camera_rating.is_some().then(turn);
             // A write that failed (the library busy beyond `busy_timeout`)
             // leaves the cursor before this photograph, so the pass tries it
-            // again when it goes on.
+            // again when it goes on. What the batch recorded before it is
+            // returned first (announced, with its camera ratings); the next
+            // batch meets the error again if it lasts.
             let (written, rating) = match self.record_read_facts(&id, &path, &facts) {
                 Ok(outcome) => outcome,
                 Err(e) => {
                     *cursor = before;
+                    if recorded > 0 {
+                        break;
+                    }
                     return Err(e);
                 }
             };

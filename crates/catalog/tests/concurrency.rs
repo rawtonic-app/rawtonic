@@ -205,3 +205,77 @@ fn the_facts_pass_waits_for_another_writer_instead_of_failing() {
     assert!(started.elapsed() >= Duration::from_millis(250));
     assert_eq!(lib.facts_backlog().unwrap(), 0);
 }
+
+/// A batch that met a busy library after recording some photographs
+/// returns those (announced, with their camera ratings) and leaves the
+/// cursor before the one it could not record, which the next batch records
+/// (XMPQ1, review r1).
+#[test]
+fn a_facts_batch_cut_short_by_a_busy_library_returns_what_it_recorded() {
+    use rawtonic_catalog::CaptureFacts;
+    use std::cell::RefCell;
+    use std::sync::atomic::AtomicBool;
+    let temp = tempfile::tempdir().unwrap();
+    let capture = temp.path().join("Capture");
+    let lib = Library::create(temp.path(), "Busy later", Mode::Session).unwrap();
+    for name in ["A.ARW", "B.ARW", "C.ARW"] {
+        std::fs::write(capture.join(name), name).unwrap();
+        lib.add_asset(&capture.join(name)).unwrap();
+    }
+    let db = temp.path().join("session.sqlite");
+    // Another writer takes the library while B is read and keeps it
+    // beyond the batch's busy timeout.
+    let held: RefCell<Option<rusqlite::Connection>> = RefCell::new(None);
+    let taken = std::cell::Cell::new(false);
+    let read = |path: &std::path::Path| {
+        if path.ends_with("B.ARW") && !taken.replace(true) {
+            let conn = rusqlite::Connection::open(&db).unwrap();
+            conn.execute_batch("BEGIN IMMEDIATE").unwrap();
+            *held.borrow_mut() = Some(conn);
+        }
+        Some(CaptureFacts {
+            camera_rating: Some(3),
+            ..Default::default()
+        })
+    };
+    let mut cursor = 0;
+    let (looked, recorded, rated) = lib
+        .fill_facts(
+            &mut cursor,
+            256,
+            Duration::ZERO,
+            &AtomicBool::new(false),
+            &read,
+            &|| (),
+        )
+        .expect("what A recorded is returned");
+    assert_eq!((looked, recorded), (2, 1));
+    assert_eq!(rated.len(), 1);
+    assert!(rated[0].0.ends_with("A.ARW"));
+    assert_eq!(lib.facts_backlog().unwrap(), 2);
+    // Nothing recorded in a batch: the busy library is the error.
+    let error = lib
+        .fill_facts(
+            &mut cursor,
+            256,
+            Duration::ZERO,
+            &AtomicBool::new(false),
+            &read,
+            &|| (),
+        )
+        .unwrap_err();
+    assert!(error.is_busy());
+    held.borrow_mut().take();
+    let (_, recorded, rated) = lib
+        .fill_facts(
+            &mut cursor,
+            256,
+            Duration::ZERO,
+            &AtomicBool::new(false),
+            &read,
+            &|| (),
+        )
+        .unwrap();
+    assert_eq!((recorded, rated.len()), (2, 2));
+    assert_eq!(lib.facts_backlog().unwrap(), 0);
+}

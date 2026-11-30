@@ -353,9 +353,27 @@ it('waits with the facts a background pass recorded until filter clicks pause, t
   await settle();
   // One search for the facts recorded meanwhile.
   expect(searches()).toBe(5);
+  // A click that clears the last choice counts as a click too (the columns
+  // count anew): the facts wait for the pause after it.
+  const changes = vi.fn();
+  window.addEventListener('rawtonic:catalog-changed', changes);
+  act(() => useLibraryStore.getState().setFilterCriteria({ metadata: {} }));
+  act(() => listeners.get('library-facts-recorded')?.());
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(BACKGROUND_REASK_PAUSE_MS - 100);
+  });
+  expect(changes).not.toHaveBeenCalled();
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(200);
+  });
+  expect(changes).toHaveBeenCalledTimes(1);
+  window.removeEventListener('rawtonic:catalog-changed', changes);
+  // Choosing again searches once; nothing else is left to ask.
+  act(() => useLibraryStore.getState().setFilterCriteria({ metadata: { camera: ['X-T4'] } }));
+  await settle();
   await act(async () => {
     await vi.advanceTimersByTimeAsync(BACKGROUND_REASK_PAUSE_MS * 2);
   });
-  expect(searches()).toBe(5);
+  expect(searches()).toBe(6);
   useLibraryStore.getState().setFilterCriteria({ metadata: {} });
 });
