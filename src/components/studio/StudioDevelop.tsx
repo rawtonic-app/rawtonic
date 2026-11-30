@@ -1,3 +1,4 @@
+import { EyeToggle } from './EyeToggle';
 import { platformLabel } from '../../utils/platformLabels';
 import { cropResetValues } from '../../utils/cameraCrop';
 import { useToolBeforeHold } from '../../hooks/useToolBeforeHold';
@@ -14,7 +15,6 @@ import {
   Crop,
   Layers,
   Eye,
-  EyeOff,
   Sparkles,
   GripVertical,
   Crosshair,
@@ -204,8 +204,8 @@ export function ToolGroup({
         }}
       >
         {toggle && (
-          <button
-            type="button"
+          <EyeToggle
+            on={toggle.enabled}
             className="studio-tool-eye"
             title={
               toggle.enabled
@@ -218,9 +218,7 @@ export function ToolGroup({
               e.preventDefault();
               toggle.onToggle();
             }}
-          >
-            {toggle.enabled ? <Eye size={12} /> : <EyeOff size={12} />}
-          </button>
+          />
         )}
         {menu && (
           // Tools in a column move by dragging their header.
@@ -1445,7 +1443,8 @@ export default function StudioDevelop() {
       <div className="studio-tools-scroll" inert={Boolean(selectedImage && !selectedImage.isReady)}>
         {selectedImage && !layer && inTab('all', 'detail') && (
           <div className="studio-effects-master">
-            <button
+            <EyeToggle
+              on={values.sectionVisibility?.effects !== false}
               aria-label={t('studio.develop.groups.effects')}
               aria-pressed={values.sectionVisibility?.effects !== false}
               disabled={!panelsReady}
@@ -1457,9 +1456,8 @@ export default function StudioDevelop() {
               )}
               onClick={toolSwitch('effects').onToggle}
             >
-              {values.sectionVisibility?.effects !== false ? <Eye size={12} /> : <EyeOff size={12} />}
-              {t('studio.develop.groups.effects')}
-            </button>
+              <span>{t('studio.develop.groups.effects')}</span>
+            </EyeToggle>
             <span>
               {[
                 t('adjustments.effects.vignette'),
