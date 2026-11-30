@@ -2269,7 +2269,7 @@ mod activation_tests {
                 .unwrap()
                 .mosaic_denoise(denoiser.clone());
             decoded_cache_key_for(
-                "/p/A.NEF",
+                "/p/A.ORF",
                 Some(&denoise),
                 DecodeVariant::default(),
                 &preferences,
@@ -2299,18 +2299,18 @@ mod activation_tests {
             highlights: HighlightRebuild::Offsets,
             warp_planes: WarpPlanes::Output,
         };
-        let plain = key("/p/A.NEF", DecodeVariant::default());
-        let multiscale = key("/p/A.NEF", ms(true, DeadTest::SameColour));
-        let adjacent = key("/p/A.NEF", ms(true, DeadTest::Adjacent));
-        let isolated = key("/p/A.NEF", ms(true, DeadTest::Isolated));
-        let texture = key("/p/A.NEF", ms(true, DeadTest::IsolatedTexture));
-        let black = key("/p/A.NEF", ms(true, DeadTest::IsolatedBlack));
-        let cross = key("/p/A.NEF", ms(true, DeadTest::IsolatedCross));
-        let median = key("/p/A.NEF", ms(true, DeadTest::IsolatedMedian));
+        let plain = key("/p/A.ORF", DecodeVariant::default());
+        let multiscale = key("/p/A.ORF", ms(true, DeadTest::SameColour));
+        let adjacent = key("/p/A.ORF", ms(true, DeadTest::Adjacent));
+        let isolated = key("/p/A.ORF", ms(true, DeadTest::Isolated));
+        let texture = key("/p/A.ORF", ms(true, DeadTest::IsolatedTexture));
+        let black = key("/p/A.ORF", ms(true, DeadTest::IsolatedBlack));
+        let cross = key("/p/A.ORF", ms(true, DeadTest::IsolatedCross));
+        let median = key("/p/A.ORF", ms(true, DeadTest::IsolatedMedian));
         // The default variant's base keeps the key it always had, the
         // multi-scale one too.
-        assert_eq!(plain, "/p/A.NEF");
-        assert_eq!(multiscale, "/p/A.NEF\u{1}cnr-ms");
+        assert_eq!(plain, "/p/A.ORF");
+        assert_eq!(multiscale, "/p/A.ORF\u{1}cnr-ms");
         assert_ne!(adjacent, multiscale);
         assert_ne!(isolated, multiscale);
         assert_ne!(isolated, adjacent);
@@ -2322,9 +2322,9 @@ mod activation_tests {
         assert_ne!(median, black);
         assert_ne!(cross, texture);
         assert_ne!(black, isolated);
-        assert_ne!(key("/p/A.NEF", ms(false, DeadTest::Adjacent)), plain);
-        assert!(adjacent.starts_with("/p/A.NEF\u{1}"));
-        assert_ne!(key("/p/B.NEF", ms(true, DeadTest::SameColour)), multiscale);
+        assert_ne!(key("/p/A.ORF", ms(false, DeadTest::Adjacent)), plain);
+        assert!(adjacent.starts_with("/p/A.ORF\u{1}"));
+        assert_ne!(key("/p/B.ORF", ms(true, DeadTest::SameColour)), multiscale);
         // Another frame of the RAW is another base.
         let framed = key(
             "/p/A.CR3",
@@ -2338,18 +2338,18 @@ mod activation_tests {
             black: BlackLevels::Unbiased,
             ..ms(true, DeadTest::Adjacent)
         };
-        assert_ne!(key("/p/A.NEF", unbiased), adjacent);
+        assert_ne!(key("/p/A.ORF", unbiased), adjacent);
         let ratios = DecodeVariant {
             highlights: HighlightRebuild::Ratios,
             warp_planes: WarpPlanes::Output,
             ..unbiased
         };
-        assert_ne!(key("/p/A.NEF", ratios), key("/p/A.NEF", unbiased));
+        assert_ne!(key("/p/A.ORF", ratios), key("/p/A.ORF", unbiased));
         let border = DecodeVariant {
             black: BlackLevels::UnbiasedBorder,
             ..ratios
         };
-        assert_ne!(key("/p/A.NEF", border), key("/p/A.NEF", ratios));
+        assert_ne!(key("/p/A.ORF", border), key("/p/A.ORF", ratios));
         let camera_planes = DecodeVariant {
             warp_planes: WarpPlanes::Camera,
             ..border
@@ -2359,13 +2359,13 @@ mod activation_tests {
             black: BlackLevels::UnbiasedWide,
             ..border
         };
-        assert_ne!(key("/p/A.NEF", wide), key("/p/A.NEF", border));
+        assert_ne!(key("/p/A.ORF", wide), key("/p/A.ORF", border));
     }
 
     #[test]
     fn the_stored_recipe_decides_the_decode_time_chroma_clean_up() {
         let dir = tempfile::tempdir().unwrap();
-        let raw = dir.path().join("A.NEF");
+        let raw = dir.path().join("A.ORF");
         std::fs::write(&raw, b"raw").unwrap();
         let raw_str = raw.to_string_lossy().to_string();
         // Never edited: the multi-scale filter, no clean-up, and the
@@ -2415,11 +2415,11 @@ mod activation_tests {
         // A legacy edit (old filter) keeps today's base; its v2 virtual
         // copy decides by its own recipe.
         write(
-            &dir.path().join("A.NEF.rrdata"),
+            &dir.path().join("A.ORF.rrdata"),
             serde_json::json!({ "colorNoiseReduction": 25 }),
         );
         write(
-            &dir.path().join("A.NEF.c1.rrdata"),
+            &dir.path().join("A.ORF.c1.rrdata"),
             serde_json::json!({ "colorNoiseReduction": 25, "colorNoiseVersion": 2 }),
         );
         assert!(!stored_decode_variant(&raw_str).multiscale);
@@ -2431,7 +2431,7 @@ mod activation_tests {
             DeadTest::SameColour
         );
         write(
-            &dir.path().join("A.NEF.c2.rrdata"),
+            &dir.path().join("A.ORF.c2.rrdata"),
             serde_json::json!({ "colorNoiseReduction": 25, "renderVersion": 3 }),
         );
         assert_eq!(
@@ -2444,7 +2444,7 @@ mod activation_tests {
             BlackLevels::Clipped
         );
         write(
-            &dir.path().join("A.NEF.c3.rrdata"),
+            &dir.path().join("A.ORF.c3.rrdata"),
             serde_json::json!({ "colorNoiseReduction": 25, "renderVersion": 8 }),
         );
         assert_eq!(
@@ -2457,7 +2457,7 @@ mod activation_tests {
             HighlightRebuild::Offsets
         );
         write(
-            &dir.path().join("A.NEF.c4.rrdata"),
+            &dir.path().join("A.ORF.c4.rrdata"),
             serde_json::json!({ "colorNoiseReduction": 25, "renderVersion": 9 }),
         );
         assert_eq!(
@@ -2471,7 +2471,7 @@ mod activation_tests {
             BlackLevels::Unbiased
         );
         write(
-            &dir.path().join("A.NEF.c5.rrdata"),
+            &dir.path().join("A.ORF.c5.rrdata"),
             serde_json::json!({ "colorNoiseReduction": 25, "renderVersion": 11 }),
         );
         assert_eq!(
@@ -2483,11 +2483,11 @@ mod activation_tests {
     #[test]
     fn an_offline_photograph_without_preview_says_so_instead_of_a_failed_read() {
         let dir = tempfile::tempdir().unwrap();
-        let present = dir.path().join("A.NEF");
+        let present = dir.path().join("A.ORF");
         std::fs::write(&present, b"raw").unwrap();
         assert_eq!(offline_without_preview(&present), None);
-        let message = offline_without_preview(&dir.path().join("Gone/B.NEF")).unwrap();
-        assert!(message.starts_with("B.NEF is offline"), "{message}");
+        let message = offline_without_preview(&dir.path().join("Gone/B.ORF")).unwrap();
+        assert!(message.starts_with("B.ORF is offline"), "{message}");
         assert!(message.contains("Locate Photo"), "{message}");
     }
 }
@@ -2844,7 +2844,7 @@ mod decode_identity_tests {
     fn decodes_under_other_preferences_never_share_a_cache_entry() {
         let key = |settings: &AppSettings| {
             decoded_cache_key_for(
-                "/p/A.NEF",
+                "/p/A.ORF",
                 None,
                 DecodeVariant::default(),
                 &decode_preferences(settings),
@@ -2882,7 +2882,7 @@ mod decode_identity_tests {
             let denoise = rawtonic_engine::image_loader::ai_denoise_settings(&recipe)
                 .unwrap()
                 .mosaic_denoise(denoiser.clone());
-            decoded_cache_key_for("/p/A.NEF", Some(&denoise), DecodeVariant::default(), "")
+            decoded_cache_key_for("/p/A.ORF", Some(&denoise), DecodeVariant::default(), "")
         };
         assert_ne!(key(40.0), key(40.02));
         assert_ne!(key(40.0), key(40.01));

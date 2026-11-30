@@ -62,6 +62,11 @@ pub fn frames(path: &str) -> Option<Vec<u32>> {
     {
         return Some(frames);
     }
+    // A cloud file macOS evicted is never opened (that downloads it): its
+    // frames are unknown until it is back.
+    if rawtonic_fs::is_cloud_placeholder(std::path::Path::new(path)) {
+        return None;
+    }
     type Cache = Mutex<HashMap<String, (u64, std::time::SystemTime, Vec<u32>)>>;
     static CACHE: OnceLock<Cache> = OnceLock::new();
     let cache = CACHE.get_or_init(Default::default);
@@ -83,12 +88,7 @@ pub fn frames(path: &str) -> Option<Vec<u32>> {
         // decodes), and `RawSource::new` would read the whole file.
         if let Some(found) = rawler::rawsource::RawSource::new_lazy(std::path::Path::new(path))
             .ok()
-            .filter(|source| rawtonic_rawdecode::source_frame::frame(source, 0).is_some())
-            .map(|source| {
-                (0..=VERSION)
-                    .map(|v| rawtonic_rawdecode::source_frame::effective(&source, v))
-                    .collect::<Vec<u32>>()
-            })
+            .and_then(|source| rawtonic_rawdecode::source_frame::effective_versions(&source))
         {
             cache
                 .lock()
@@ -171,7 +171,7 @@ mod tests {
         assert_eq!(requested(&json!({KEY: 0})), 0);
         assert!(crate::image_processing::is_new_recipe(&json!({KEY: 0})));
         // Files no frame version can change develop version 0's frame.
-        assert_eq!(effective("/p/A.NEF", 1), 0);
+        assert_eq!(effective("/p/A.ORF", 1), 0);
         assert_eq!(effective("/p/A.jpg", 1), 0);
         // A preview's facts tell an offline file's frames.
         assert_eq!(effective_in(&[0, 0], 1, "CR3"), 0);
@@ -190,6 +190,40 @@ mod tests {
         assert_eq!(effective_in(&[0, 0, 0, 3], 3, "raf"), 3);
         assert_eq!(effective_in(&[0, 0, 0, 0], 3, "RAF"), 0);
         assert_eq!(effective_in(&[0, 1, 1], 3, "CR3"), 1);
+        // Version 4 (non-square photosites) can change NEFs, DNGs and
+        // KDCs only: their lists from before it do not tell the frame at 4.
+        assert_eq!(effective_in(&[0, 0, 0, 0], 4, "NEF"), 4);
+        assert_eq!(effective_in(&[0, 0, 0, 0], 4, "dng"), 4);
+        assert_eq!(effective_in(&[0, 0, 0, 0, 0], 4, "NEF"), 0);
+        assert_eq!(effective_in(&[0, 0, 0, 0, 4], 4, "NEF"), 4);
+        assert_eq!(effective_in(&[0, 1, 1, 1], 4, "CR3"), 1);
+        assert_eq!(effective_in(&[0, 0, 0, 3], 4, "RAF"), 3);
+    }
+
+    /// A DNG with non-square photosites (DefaultScale 1, 2) develops
+    /// frame version 4 differently from the others, also named .tif (a
+    /// RAW by content); one with square photosites never does.
+    #[test]
+    fn a_non_square_dng_changes_its_frame_at_version_4() {
+        let dir = tempfile::tempdir().unwrap();
+        let scaled =
+            rawtonic_rawdecode::fingerprint::synthetic::synthetic_dng_scaled([(1, 1), (2, 1)]);
+        for name in ["two-to-one.dng", "two-to-one.tif"] {
+            let path = dir.path().join(name);
+            std::fs::write(&path, &scaled).unwrap();
+            let path = path.to_string_lossy();
+            assert!(crate::formats::is_raw_file(path.as_ref()), "{name}");
+            assert_eq!(frames(&path), Some(vec![0, 0, 0, 0, 4]), "{name}");
+            assert_eq!(effective(&path, 3), 0, "{name}");
+            assert_eq!(effective(&path, VERSION), 4, "{name}");
+        }
+        let square = dir.path().join("square.dng");
+        std::fs::write(
+            &square,
+            rawtonic_rawdecode::fingerprint::synthetic::synthetic_dng(),
+        )
+        .unwrap();
+        assert_eq!(effective(&square.to_string_lossy(), VERSION), 0);
     }
 
     /// A Reset keeps the frame of an edited photograph (decision

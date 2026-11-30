@@ -790,6 +790,7 @@ pub async fn apply_adjustments_to_paths(
                             &bytes,
                             image.width(),
                             image.height(),
+                            crate::image_loader::stored_decode_variant(&name).frame,
                         )
                     } else {
                         1.0

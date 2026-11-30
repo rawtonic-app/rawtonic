@@ -222,6 +222,36 @@ mod tests {
         ["x", "y", "width", "height"].map(|k| placed.crop[k].as_f64().unwrap())
     }
 
+    /// Lightroom's numbers refer to the photo in square pixels: on a file
+    /// with non-square photosites (a synthetic 2:1 DNG, DefaultScale 1, 2;
+    /// the Nikon D1X) a tilted crop is placed on the stretched frame new
+    /// edits develop (frame version 4), not on the photosites.
+    #[test]
+    fn a_crop_of_non_square_photosites_lands_on_the_stretched_frame() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("two-to-one.dng");
+        std::fs::write(
+            &path,
+            rawtonic_rawdecode::fingerprint::synthetic::synthetic_dng_scaled([(1, 1), (2, 1)]),
+        )
+        .unwrap();
+        let crop = LightroomCrop {
+            left: 0.1,
+            top: 0.2,
+            right: 0.7,
+            bottom: 0.9,
+            angle: 4.0,
+        };
+        let placed = place_for_file(&path, &crop).unwrap();
+        // 64 × 48 photosites, 64 × 96 square pixels, turned (orientation 6).
+        let stretched = [0.0, 0.0, 64.0, 96.0];
+        assert_eq!(placed, place(&crop, stretched, stretched, 6).unwrap());
+        let squashed = [0.0, 0.0, 64.0, 48.0];
+        assert_ne!(placed, place(&crop, squashed, squashed, 6).unwrap());
+        let [_, _, w, h] = crop_of(&placed);
+        assert!(w <= 96.0 && h <= 64.0, "{w} {h}");
+    }
+
     /// The straightening undoes the tilt exactly: the bounded crop is the
     /// tilted rectangle's own size (a wrong sign would bound a larger one).
     #[test]

@@ -3128,6 +3128,7 @@ mod tests {
                 &bytes,
                 fast.width(),
                 fast.height(),
+                crate::image_loader::stored_decode_variant(path).frame,
             );
             let full = crate::image_loader::load_base_image_from_bytes(
                 &bytes, path, false, &settings, None,
@@ -3164,6 +3165,7 @@ mod tests {
             &bytes,
             image.width(),
             image.height(),
+            crate::image_loader::stored_decode_variant(&path).frame,
         ) as f64;
         super::place_lightroom_geometry(
             &mut adjustments,
