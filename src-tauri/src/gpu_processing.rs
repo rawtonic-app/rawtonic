@@ -81,6 +81,15 @@ pub fn start_early(app_handle: &tauri::AppHandle) {
                         error
                     );
                     record_start_error(&gpu, &app_handle, error);
+                    // A window's start that left backends out after a crash
+                    // and could start none of the others: the next start
+                    // tries them again instead of staying without a GPU.
+                    if !gpu.avoid_backends().is_empty()
+                        && let Some(config_dir) =
+                            gpu.crash_flag_path().as_deref().and_then(std::path::Path::parent)
+                    {
+                        crate::gpu_start_guard::note_fallback_failed(config_dir);
+                    }
                     // Nothing to wait for.
                     first_display_variant_settled();
                 }
