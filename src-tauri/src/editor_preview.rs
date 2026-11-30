@@ -54,6 +54,7 @@ use rawtonic_engine::formats;
 use rawtonic_engine::scopes;
 use rawtonic_recipe::effects;
 use rawtonic_recipe::geometry;
+use rawtonic_recipe::lens;
 use rawtonic_recipe::masks;
 #[cfg(not(target_os = "linux"))]
 use rgb::FromSlice;
@@ -158,11 +159,36 @@ fn split_render_key(
 }
 
 pub(crate) fn split_frame_key(path: &str, adjustments: &serde_json::Value) -> u64 {
+    framing_key(path, adjustments, &[])
+}
+
+/// Framing keys that change only the brightness of the photograph's
+/// pixels, not where they sit (lens and manual vignetting). The split's
+/// before keeps them from the edit; a frame's placement leaves them out.
+/// Mirrored by `BRIGHTNESS_ONLY_FRAMING_KEYS` in src/utils/beforeAfter.ts.
+const BRIGHTNESS_ONLY_FRAMING_KEYS: &[&str] = &[
+    lens::VIGNETTE_AMOUNT.name(),
+    lens::VIGNETTE_ENABLED.name(),
+    lens::MANUAL_VIGNETTE_AMOUNT.name(),
+    lens::MANUAL_VIGNETTE_MIDPOINT.name(),
+];
+
+/// Where a frame places the photograph's pixels ([`split_frame_key`]
+/// without [`BRIGHTNESS_ONLY_FRAMING_KEYS`]): a whole frame is drawn
+/// beneath a region frame only with the same, so a flip, rotation, crop or
+/// warp never pairs two framings, while a vignetting change (a brightness
+/// change, as an exposure edit) keeps the whole frame beneath.
+pub(crate) fn placement_key(path: &str, adjustments: &serde_json::Value) -> u64 {
+    framing_key(path, adjustments, BRIGHTNESS_ONLY_FRAMING_KEYS)
+}
+
+fn framing_key(path: &str, adjustments: &serde_json::Value, skip: &[&str]) -> u64 {
     let mut hasher = DefaultHasher::new();
     path.hash(&mut hasher);
     for key in SPLIT_FRAMING_KEYS
         .iter()
         .chain(crate::cache_utils::GEOMETRY_KEYS)
+        .filter(|key| !skip.contains(key))
     {
         key.hash(&mut hasher);
         adjustments
@@ -5154,7 +5180,7 @@ mod drag_scope_tests {
 
 #[cfg(test)]
 mod split_view_tests {
-    use super::{split_frame_key, split_render_key};
+    use super::{placement_key, split_frame_key, split_render_key};
     use serde_json::json;
 
     #[test]
@@ -5183,6 +5209,48 @@ mod split_view_tests {
         let mut perspective = before.clone();
         perspective["transformVertical"] = json!(-10);
         assert_ne!(key, split_frame_key("/a.NEF", &perspective));
+    }
+
+    /// Where the photograph's pixels sit, not how bright they are: a
+    /// vignetting change keeps a frame's placement (a whole frame stays
+    /// beneath a region of the new vignetting), every framing key changes
+    /// it, and the split's before still tells vignetting apart.
+    #[test]
+    fn the_placement_key_leaves_out_brightness_only_lens_keys() {
+        let base = json!({"exposure": 0, "rotation": 2.0, "lensManualVignetteAmount": 0});
+        let key = placement_key("/a.NEF", &base);
+        for (name, value) in [
+            ("lensManualVignetteAmount", json!(-40)),
+            ("lensManualVignetteMidpoint", json!(20)),
+            ("lensVignetteAmount", json!(60)),
+            ("lensVignetteEnabled", json!(false)),
+            ("exposure", json!(1.0)),
+        ] {
+            let mut changed = base.clone();
+            changed[name] = value;
+            assert_eq!(key, placement_key("/a.NEF", &changed), "{name}");
+            if name != "exposure" {
+                assert_ne!(
+                    split_frame_key("/a.NEF", &base),
+                    split_frame_key("/a.NEF", &changed),
+                    "{name}"
+                );
+            }
+        }
+        for (name, value) in [
+            ("flipHorizontal", json!(true)),
+            ("orientationSteps", json!(1)),
+            ("rotation", json!(3.0)),
+            ("crop", json!({"x": 1, "y": 2, "width": 3, "height": 4})),
+            ("transformVertical", json!(10)),
+            ("lensDistortionAmount", json!(50)),
+            ("lensTcaAmount", json!(50)),
+        ] {
+            let mut changed = base.clone();
+            changed[name] = value;
+            assert_ne!(key, placement_key("/a.NEF", &changed), "{name}");
+        }
+        assert_ne!(key, placement_key("/b.NEF", &base));
     }
 
     /// A snapshot compared with shows its local adjustments in the split's
