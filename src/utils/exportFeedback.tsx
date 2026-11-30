@@ -1,5 +1,6 @@
 import { invoke } from '@tauri-apps/api/core';
 import i18n from 'i18next';
+import { revealKey, FOLDER_REVEAL } from './platformLabels';
 import { notify } from '../activity/notify';
 import { Invokes } from '../components/ui/AppProperties';
 import type { ExportJob, SizeLimitMiss } from '../store/useProcessStore';
@@ -94,11 +95,7 @@ export function notifyExportOutputs(outputs: string[]) {
               void invoke(Invokes.ShowInFinder, { path: output }).catch((error) => notify.error(String(error)))
             }
           >
-            {i18n.t(
-              useSettingsStore.getState().osPlatform === 'macos'
-                ? 'studio.library.folders.menu.showInFinder'
-                : 'studio.library.folders.menu.showInFileManager'
-            )}
+            {i18n.t(revealKey(useSettingsStore.getState().osPlatform, FOLDER_REVEAL))}
           </button>
         </div>
       ))}

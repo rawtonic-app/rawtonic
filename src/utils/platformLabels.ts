@@ -35,6 +35,33 @@ export function platformResources<T>(resources: T, platform: string): T {
   return resources;
 }
 
+/** The key of the reveal command named for the platform's file manager (Finder,
+ * Explorer, or "File Manager"). `names` are the three keys of one group. */
+export function revealKey<N extends { finder: string; explorer: string; fileManager: string }>(
+  platform: string,
+  names: N
+): N[keyof N] {
+  if (platform === 'macos') return names.finder as N[keyof N];
+  if (platform === 'linux') return names.fileManager as N[keyof N];
+  return names.explorer as N[keyof N];
+}
+
+export const MENU_REVEAL = {
+  finder: 'appMenu.items.show_in_finder',
+  explorer: 'appMenu.items.show_in_explorer',
+  fileManager: 'appMenu.items.show_in_file_manager'
+} as const;
+export const KEYBIND_REVEAL = {
+  finder: 'settings.keybinds.actions.show_in_finder',
+  explorer: 'settings.keybinds.actions.show_in_explorer',
+  fileManager: 'settings.keybinds.actions.show_in_file_manager'
+} as const;
+export const FOLDER_REVEAL = {
+  finder: 'studio.library.folders.menu.showInFinder',
+  explorer: 'studio.library.folders.menu.showInExplorer',
+  fileManager: 'studio.library.folders.menu.showInFileManager'
+} as const;
+
 export function fileManagerLabelKey(platform: string) {
   if (platform === 'macos') return 'contextMenus.thumbnail.showFinder';
   if (platform === 'linux') return 'contextMenus.thumbnail.showFileManager';
