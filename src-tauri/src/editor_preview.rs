@@ -3381,7 +3381,7 @@ pub(crate) fn start_preview_worker(app_handle: tauri::AppHandle) {
             let newer = Arc::new(newer_request_waits(&app_handle, newest_sequence));
             if region_first {
                 let check = Arc::clone(&newer);
-                let _ = gpu_processing::supersedable(
+                let region = gpu_processing::supersedable(
                     move || check(),
                     || {
                         process_editor_preview_job(
@@ -3404,6 +3404,15 @@ pub(crate) fn start_preview_worker(app_handle: tauri::AppHandle) {
                         )
                     },
                 );
+                // Edit all selected: the other cells' live frames go before
+                // the whole frame beneath the visible region.
+                if region.is_ok() {
+                    crate::preview_slot::LiveCells::before_whole_frame(
+                        || newer(),
+                        crate::multi_view::live_pending,
+                        &live_step,
+                    );
+                }
             }
             // A newer request (the release of a held before) waiting after
             // the region pass takes the worker before this whole frame.
