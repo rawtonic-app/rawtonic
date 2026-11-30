@@ -5841,7 +5841,7 @@ img.relight-pattern-preview {
 .studio-relight-light-header .studio-relight-actions {
   margin-bottom: 0;
 }
-.studio-relight-actions button[aria-pressed='true']:not(.studio-eye) {
+.studio-relight-actions button[aria-pressed='true']:where(:not(.studio-eye)) {
   outline: 1px solid var(--studio-accent);
 }
 .studio-relight-temperatures {
