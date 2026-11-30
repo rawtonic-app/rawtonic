@@ -187,6 +187,22 @@ impl LiveCells {
         }
         next
     }
+
+    /// Between a final frame's visible region and the whole frame beneath
+    /// it (`PreviewJob::region_first`, zoomed in on the native display): the
+    /// other cells catch up back to back, until none is behind, one cannot
+    /// be developed, or the primary asks for a frame (`superseded`). They
+    /// waited for that whole frame, which nobody sees before a pan (on Metal
+    /// at 100 % ~50–130 ms of a 4-up's third cell's ~220 ms, notes:
+    /// benchmark-results/eda2-2026-11-30); the scopes come from it a little
+    /// later instead.
+    pub fn before_whole_frame(
+        superseded: impl Fn() -> bool,
+        pending: impl Fn() -> bool,
+        mut step: impl FnMut() -> bool,
+    ) {
+        while pending() && !superseded() && step() {}
+    }
 }
 
 /// Artificial render delay for measuring superseding on a fast GPU:
@@ -499,6 +515,36 @@ mod tests {
         let next = live.after_frame(&slot, false, || cells.pending(), || cells.step());
         assert_eq!(next.map(|f| f.0), Some(8));
         assert_eq!(cells.steps.load(Ordering::SeqCst), 5);
+    }
+
+    #[test]
+    fn cells_catch_up_between_the_visible_region_and_the_whole_frame() {
+        let slot = LatestSlot::<Frame>::default();
+        let cells = Cells::new(3);
+        super::LiveCells::before_whole_frame(
+            || slot.waiting_one(|_| true),
+            || cells.pending(),
+            || cells.step(),
+        );
+        assert!(!cells.pending(), "every cell before the whole frame");
+        assert_eq!(cells.steps.load(Ordering::SeqCst), 3);
+        // The primary asks for a frame after the first cell: it goes first,
+        // the rest follow it.
+        cells.change(3);
+        super::LiveCells::before_whole_frame(
+            || slot.waiting_one(|_| true),
+            || cells.pending(),
+            || {
+                slot.submit(Frame(9));
+                cells.step()
+            },
+        );
+        assert_eq!(cells.behind.load(Ordering::SeqCst), 2);
+        // A cell that cannot be developed ends it (no spin).
+        let none = Cells::new(0);
+        none.pending.store(true, Ordering::SeqCst);
+        super::LiveCells::before_whole_frame(|| false, || none.pending(), || none.step());
+        assert_eq!(none.steps.load(Ordering::SeqCst), 1);
     }
 
     #[test]

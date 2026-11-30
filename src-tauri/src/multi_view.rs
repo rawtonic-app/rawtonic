@@ -4914,6 +4914,10 @@ pub(crate) fn live_step(app_handle: &tauri::AppHandle) -> bool {
                 // The region shows it already; the hidden whole photograph
                 // follows from the written recipe.
                 LiveRegion::Current => continue,
+                LiveRegion::Deferred => {
+                    defer_live_cell(count);
+                    return false;
+                }
                 LiveRegion::Unavailable => {}
             }
         }
@@ -4974,6 +4978,10 @@ pub(crate) fn live_step(app_handle: &tauri::AppHandle) -> bool {
                 let _ = (gpu_ms, patch_active, start);
                 return true;
             }
+            Err(e) if gpu_processing::is_superseded(&e) => {
+                defer_live_cell(count);
+                return false;
+            }
             Err(e) => {
                 log::warn!("[multi_view] live {path} not developed: {e}");
             }
@@ -4985,12 +4993,25 @@ pub(crate) fn live_step(app_handle: &tauri::AppHandle) -> bool {
     false
 }
 
+/// The cell [`live_step`] just tried gave way instead of waiting for a
+/// shader (between the primary's visible region and the whole frame beneath
+/// it, `LiveCells::before_whole_frame`): it stays behind and comes first
+/// at the next step, after the primary's frame.
+fn defer_live_cell(count: usize) {
+    let mut live = LIVE.lock().unwrap_or_else(|e| e.into_inner());
+    live.settled = live.settled.saturating_sub(1);
+    live.cursor = (live.cursor + count - 1) % count;
+}
+
 /// What [`live_step`] could do for a zoomed cell's region.
 enum LiveRegion {
     /// Developed with the live recipe and shown (ms).
     Developed(f64),
     /// It shows the live recipe already.
     Current,
+    /// Its render gave way instead of waiting for a shader
+    /// ([`defer_live_cell`]).
+    Deferred,
     /// No kept region base at this magnification covers it (or the change
     /// needs another base): left to the region worker once written.
     Unavailable,
@@ -5068,6 +5089,7 @@ fn live_region(
             );
             LiveRegion::Developed(region.ms)
         }
+        Err(e) if gpu_processing::is_superseded(&e) => LiveRegion::Deferred,
         Err(e) => {
             log::warn!("[multi_view] live region of {path} not developed: {e}");
             LiveRegion::Unavailable
