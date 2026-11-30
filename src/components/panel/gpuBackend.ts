@@ -15,7 +15,7 @@ import { useUIStore } from '../../store/useUIStore';
 
 /** What a start tells about the guard (`gpu_start_guard::Notice`). */
 export type GpuStartNotice =
-  | { kind: 'fellBack'; crashed: string; stage: string; avoid: string; kept: boolean }
+  | { kind: 'fellBack'; crashed: string; stage: string; avoid: string; kept: boolean; keptAtOnce: boolean }
   | { kind: 'openGlPreference' }
   | { kind: 'openGlUnavailable' };
 
@@ -27,6 +27,8 @@ export interface GpuBackendStatus {
   avoided: string;
   crashed: string;
   crashedOn: string | null;
+  /** Kept at the first crash (one compiling the first processor), without a retry. */
+  keptAtOnce: boolean;
   notice: GpuStartNotice | null;
 }
 
@@ -58,7 +60,8 @@ export function gpuNoticeText(status: GpuBackendStatus, t: TFunction): string | 
   const used = status.inUse ? backendNames(status.inUse, t) : t('gpuBackend.none');
   const crashed = backendNames(notice.crashed, t);
   if (!crashed) return t('gpuBackend.fellBackUnknown', { used });
-  return notice.kept ? t('gpuBackend.kept', { crashed, used }) : t('gpuBackend.fellBack', { crashed, used });
+  if (!notice.kept) return t('gpuBackend.fellBack', { crashed, used });
+  return notice.keptAtOnce ? t('gpuBackend.keptAtOnce', { crashed, used }) : t('gpuBackend.kept', { crashed, used });
 }
 
 let noticeShown = false;

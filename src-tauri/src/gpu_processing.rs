@@ -59,7 +59,11 @@ pub fn start_early(app_handle: &tauri::AppHandle) {
                         .as_ref()
                         .map(|(_, adapter)| wgpu::Backends::from(adapter.get_info().backend));
                     if let (Some(flag), Some(backend)) = (&flag, backend) {
-                        crate::gpu_start_guard::write_flag(flag, backend, "compile");
+                        crate::gpu_start_guard::write_flag(
+                            flag,
+                            backend,
+                            crate::gpu_start_guard::COMPILE_STAGE,
+                        );
                         #[cfg(feature = "qa-control")]
                         crate::qa_crash::at("gpu-compile");
                     }
@@ -134,6 +138,8 @@ pub struct GpuBackendStatus {
     avoided: String,
     crashed: String,
     crashed_on: Option<String>,
+    /// Kept at the first crash, without a retry (`GuardState::kept_at_once`).
+    kept_at_once: bool,
     /// What this start tells about it, once.
     notice: Option<crate::gpu_start_guard::Notice>,
 }
@@ -165,6 +171,7 @@ fn gpu_backend_status_blocking(app_handle: &tauri::AppHandle) -> Result<GpuBacke
         avoided: state.avoid,
         crashed: state.crashed,
         crashed_on: state.crashed_on,
+        kept_at_once: state.kept_at_once,
         notice: gpu.start_notice(),
     })
 }

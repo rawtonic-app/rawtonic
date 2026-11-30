@@ -10,6 +10,12 @@
 //! never changed: what is left out lives in `gpu-start.json` beside it, so
 //! Preferences can show it and nothing changes without the user knowing.
 //!
+//! A crash while the first processor compiles (`COMPILE_STAGE`) is kept at
+//! once, without that retry: the same shader meets the same driver at every
+//! start, so the retry would crash again (issue #1168: Intel's Windows
+//! Vulkan driver, igvk64.dll, in the start's shader compile; notes:
+//! parity-gaps/G76-windows-installer-feedback.md).
+//!
 //! Earlier versions switched the preference to OpenGL silently after such a
 //! crash; a start that finds OpenGL set says so once.
 
@@ -21,6 +27,8 @@ use wgpu::Backends;
 
 pub(crate) const FLAG_FILE: &str = ".gpu_init_crash_flag";
 pub(crate) const STATE_FILE: &str = "gpu-start.json";
+/// The flag's step while the first processor compiles.
+pub(crate) const COMPILE_STAGE: &str = "compile";
 
 /// What the flag holds while a device starts.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -183,8 +191,8 @@ pub(crate) enum Step {
     FellBack,
     /// This start tries the user's choice again after a fallback.
     Retrying,
-    /// The user's choice crashed again: left out until the user turns it
-    /// back (Preferences).
+    /// The user's choice crashed again, or crashed compiling the first
+    /// processor: left out until the user turns it back (Preferences).
     Kept,
 }
 
@@ -206,6 +214,10 @@ pub(crate) struct GuardState {
     /// UTC date of the newest crash.
     #[serde(default)]
     pub crashed_on: Option<String>,
+    /// Kept at the first crash, without a retry (a crash compiling the
+    /// first processor), so nothing crashed "again".
+    #[serde(default)]
+    pub kept_at_once: bool,
     /// The processing backend preference when the fallback began: a
     /// different choice made since ends it.
     #[serde(default)]
@@ -222,12 +234,14 @@ pub(crate) struct GuardState {
 pub(crate) enum Notice {
     /// The previous start crashed on `crashed`; this start leaves `avoid`
     /// out. `kept`: it is kept until the user turns it back; else the next
-    /// start tries the user's choice again.
+    /// start tries the user's choice again. `kept_at_once`: kept without a
+    /// retry (`GuardState::kept_at_once`).
     FellBack {
         crashed: String,
         stage: String,
         avoid: String,
         kept: bool,
+        kept_at_once: bool,
     },
     /// OpenGL is the preference, perhaps from an earlier version's silent
     /// switch after a crash.
@@ -282,13 +296,17 @@ pub(crate) fn decide(
     match crash {
         Some(crash) => {
             let left_out = avoided | crash.backends;
-            next.step = match next.step {
+            let repeats = repeats_at_every_start(crash);
+            (next.step, next.kept_at_once) = match next.step {
+                // A crash compiling the first processor: kept at once.
+                Step::Clean | Step::FellBack if repeats => (Step::Kept, true),
                 // A first crash, or a fallback backend that crashed too:
                 // the next start tries the user's choice again.
-                Step::Clean | Step::FellBack => Step::FellBack,
-                // The user's choice crashed again, or the kept fallback
-                // crashed too: kept.
-                Step::Retrying | Step::Kept => Step::Kept,
+                Step::Clean | Step::FellBack => (Step::FellBack, false),
+                // The user's choice crashed again: kept.
+                Step::Retrying => (Step::Kept, false),
+                // The kept fallback crashed too: still kept.
+                Step::Kept => (Step::Kept, next.kept_at_once),
             };
             next.avoid = names(left_out);
             next.crashed = names(crash.backends);
@@ -300,6 +318,7 @@ pub(crate) fn decide(
                 stage: crash.stage.clone(),
                 avoid: String::new(),
                 kept: next.step == Step::Kept,
+                kept_at_once: next.kept_at_once,
             });
         }
         None => {
@@ -332,6 +351,17 @@ pub(crate) fn decide(
         notice,
         next,
     }
+}
+
+/// Whether the crash would repeat at the next start: one in the driver while
+/// the first processor compiled on a known backend. The shader and the
+/// driver are the same at every start, so a retry would crash again; a crash
+/// picking the adapter or creating the device may be a one-off and gets the
+/// retry. A quit during the compile is no crash (`quit_requested`); a kill
+/// then (Task Manager) is taken for one, and the fallback stays until
+/// Preferences → Use automatic again.
+fn repeats_at_every_start(crash: &StartCrash) -> bool {
+    crash.stage == COMPILE_STAGE && !crash.backends.is_empty()
 }
 
 /// What is left out while another process starts its GPU (its flag is not
@@ -508,7 +538,8 @@ mod tests {
                 crashed: "vulkan".into(),
                 stage: "device".into(),
                 avoid: "vulkan".into(),
-                kept: false
+                kept: false,
+                kept_at_once: false
             })
         );
         assert_eq!(first.next.crashed_on.as_deref(), Some(TODAY));
@@ -560,7 +591,8 @@ mod tests {
                 crashed: "dx12".into(),
                 stage: "device".into(),
                 avoid: "vulkan,dx12".into(),
-                kept: false
+                kept: false,
+                kept_at_once: false
             })
         );
         // And when the kept fallback crashes, it is left out as well.
@@ -783,7 +815,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(
             dir.path().join(FLAG_FILE),
-            r#"{"pid":4242,"backends":"vulkan","stage":"compile"}"#,
+            r#"{"pid":4242,"backends":"vulkan","stage":"device"}"#,
         )
         .unwrap();
         let (decision, log) = at_start(dir.path(), None, true, Backends::all(), TODAY, |_| false);
@@ -792,7 +824,7 @@ mod tests {
         assert_eq!(read_state(&state_path(dir.path())), decision.next);
         assert!(
             log.iter()
-                .any(|line| line.contains("compile step, backends: vulkan")),
+                .any(|line| line.contains("device step, backends: vulkan")),
             "{log:?}"
         );
         assert!(log.iter().any(|line| line.contains("left out")), "{log:?}");
@@ -803,5 +835,151 @@ mod tests {
         let (clean, _) = at_start(dir.path(), None, true, Backends::all(), TODAY, |_| false);
         assert_eq!(clean.next.step, Step::Clean);
         assert_eq!(read_state(&state_path(dir.path())).step, Step::Clean);
+    }
+
+    fn crash_in(stage: &str, backends: Backends) -> StartCrash {
+        StartCrash {
+            backends,
+            stage: stage.into(),
+        }
+    }
+
+    /// Issue #1168: Intel's Windows Vulkan driver crashed in the
+    /// start's shader compile. The next start runs DX12 and keeps it: no
+    /// second Vulkan crash on a retry.
+    #[test]
+    fn a_crash_compiling_the_first_processor_keeps_the_fallback_at_once() {
+        let compile = crash_in(COMPILE_STAGE, Backends::VULKAN);
+        let first = decide(
+            &GuardState::default(),
+            Some(&compile),
+            None,
+            false,
+            WINDOWS,
+            TODAY,
+        );
+        assert_eq!(first.avoid, Backends::VULKAN);
+        assert_eq!(first.next.step, Step::Kept);
+        assert!(first.next.kept_at_once);
+        assert_eq!(
+            first.notice,
+            Some(Notice::FellBack {
+                crashed: "vulkan".into(),
+                stage: COMPILE_STAGE.into(),
+                avoid: "vulkan".into(),
+                kept: true,
+                kept_at_once: true
+            })
+        );
+        // The starts after it stay on DX12, quietly.
+        let second = windows_start(&first.next, None);
+        assert_eq!(second.avoid, Backends::VULKAN);
+        assert_eq!(second.next, first.next);
+        assert_eq!(second.notice, None);
+        // A choice made in Preferences ends it, as for every kept fallback.
+        let chosen = decide(&second.next, None, Some("vulkan"), false, WINDOWS, TODAY);
+        assert_eq!(chosen.next.step, Step::Clean);
+        assert_eq!(chosen.avoid, Backends::empty());
+
+        // Picking the adapter or creating the device may be a one-off: the
+        // next start retries, as before.
+        for stage in ["adapter", "device", "unknown"] {
+            let other = decide(
+                &GuardState::default(),
+                Some(&crash_in(stage, Backends::VULKAN)),
+                None,
+                false,
+                WINDOWS,
+                TODAY,
+            );
+            assert_eq!(other.next.step, Step::FellBack, "{stage}");
+            assert!(!other.next.kept_at_once, "{stage}");
+        }
+        // A compile crash whose backend is not known leaves nothing out.
+        let unknown = decide(
+            &GuardState::default(),
+            Some(&crash_in(COMPILE_STAGE, Backends::empty())),
+            None,
+            false,
+            WINDOWS,
+            TODAY,
+        );
+        assert_eq!(unknown.avoid, Backends::empty());
+        assert_ne!(unknown.next.step, Step::Kept);
+    }
+
+    #[test]
+    fn a_compile_crash_on_the_retry_is_a_crash_again() {
+        let first = windows_start(&GuardState::default(), Some(Backends::VULKAN));
+        let retry = windows_start(&first.next, None);
+        let again = decide(
+            &retry.next,
+            Some(&crash_in(COMPILE_STAGE, Backends::VULKAN)),
+            None,
+            false,
+            WINDOWS,
+            TODAY,
+        );
+        assert_eq!(again.next.step, Step::Kept);
+        assert!(!again.next.kept_at_once);
+        assert!(matches!(
+            again.notice,
+            Some(Notice::FellBack {
+                kept: true,
+                kept_at_once: false,
+                ..
+            })
+        ));
+        // A fallback backend that crashes compiling too stays out with the
+        // first; never every usable one (only the newest crash then).
+        let at_once = decide(
+            &GuardState::default(),
+            Some(&crash_in(COMPILE_STAGE, Backends::VULKAN)),
+            None,
+            false,
+            WINDOWS,
+            TODAY,
+        );
+        let dx12_too = decide(
+            &at_once.next,
+            Some(&crash_in(COMPILE_STAGE, Backends::DX12)),
+            None,
+            false,
+            WINDOWS,
+            TODAY,
+        );
+        assert_eq!(dx12_too.next.step, Step::Kept);
+        assert!(dx12_too.next.kept_at_once);
+        assert_eq!(dx12_too.next.avoid, "vulkan,dx12");
+        assert_eq!(dx12_too.avoid, Backends::DX12);
+    }
+
+    #[test]
+    fn the_flag_of_a_compile_crash_keeps_the_fallback_across_starts() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join(FLAG_FILE),
+            r#"{"pid":4242,"backends":"vulkan","stage":"compile"}"#,
+        )
+        .unwrap();
+        let (decision, log) = at_start(dir.path(), None, false, WINDOWS, TODAY, |_| false);
+        assert_eq!(decision.avoid, Backends::VULKAN);
+        assert!(
+            log.iter()
+                .any(|line| line.contains("kept until Preferences")),
+            "{log:?}"
+        );
+        let saved = read_state(&state_path(dir.path()));
+        assert_eq!(saved.step, Step::Kept);
+        assert!(saved.kept_at_once);
+        for _ in 0..3 {
+            let (later, _) = at_start(dir.path(), None, false, WINDOWS, TODAY, |_| false);
+            assert_eq!(later.avoid, Backends::VULKAN);
+            assert_eq!(later.notice, None);
+        }
+        // A state saved by an earlier version reads as kept after a retry.
+        let earlier: GuardState =
+            serde_json::from_str(r#"{"step":"kept","avoid":"vulkan","crashed":"vulkan"}"#).unwrap();
+        assert!(!earlier.kept_at_once);
     }
 }

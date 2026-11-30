@@ -53,11 +53,18 @@ export default function GpuBackendState({ onUseAutomatic }: GpuBackendStateProps
       {leftOut && (
         <>
           <Text as="p" color={TextColors.accent} role="status">
-            {t(status.step === 'kept' ? 'gpuBackend.leftOutKept' : 'gpuBackend.leftOut', {
-              crashed: backendNames(status.crashed, t) || t('gpuBackend.unknownBackend'),
-              avoided: backendNames(status.avoided, t) || t('gpuBackend.unknownBackend'),
-              date: status.crashedOn ?? '?'
-            })}
+            {t(
+              status.step !== 'kept'
+                ? 'gpuBackend.leftOut'
+                : status.keptAtOnce
+                  ? 'gpuBackend.leftOutKeptAtOnce'
+                  : 'gpuBackend.leftOutKept',
+              {
+                crashed: backendNames(status.crashed, t) || t('gpuBackend.unknownBackend'),
+                avoided: backendNames(status.avoided, t) || t('gpuBackend.unknownBackend'),
+                date: status.crashedOn ?? '?'
+              }
+            )}
           </Text>
           <div className="flex justify-end">
             <Button onClick={useAutomatic}>{t('gpuBackend.useAutomatic')}</Button>
