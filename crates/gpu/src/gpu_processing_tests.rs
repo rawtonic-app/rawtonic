@@ -16345,6 +16345,39 @@ fn tone_version_25_blacks_and_whites_keep_no_line_beside_strong_edges() {
         after <= 1.0,
         "blacks +100 with a Shadows layer elsewhere: line {after:.2} L*"
     );
+    // Dark shapes against light that is not near the clip (a dusk sky, the
+    // photo gate's hi02) keep version 24's level: the same bars 2 EV lower,
+    // at Blacks +100, render as version 24 does.
+    let dim = grey_texture(
+        &context,
+        width,
+        height,
+        &edge_level_v25_bars(width, height)
+            .iter()
+            .map(|v| v * 0.25)
+            .collect::<Vec<f32>>(),
+    );
+    let recipe = json!({ "blacks": 100 });
+    let dim_render = |version: u64| {
+        render_raw_look(
+            &processor,
+            &dim,
+            (width, height),
+            &with(&recipe, version),
+            (3, 2.0),
+        )
+    };
+    let (v24, v25) = (profile(&dim_render(24)), profile(&dim_render(25)));
+    let moved = v24
+        .iter()
+        .zip(&v25)
+        .map(|(a, b)| (a - b).abs())
+        .fold(0.0f64, f64::max);
+    eprintln!("blacks +100 beside bars 2 EV below the clip: v24 vs v25 at most {moved:.3} L*");
+    assert!(
+        moved < 0.05,
+        "bars below the clip: version 25 moved {moved:.3} L*"
+    );
 }
 
 /// Bands 128 px wide: textured shadows (about −5 EV) between bright flat
