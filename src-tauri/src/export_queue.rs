@@ -1157,6 +1157,23 @@ fn runnable_or_fail(exports: &ExportState, job: &Job) -> Option<ExportRequest> {
     }
 }
 
+/// The AI Denoise models a run loads at its start: those of the photos it
+/// still exports (`pending`, indices of the `total` photos of the request;
+/// `photo_models` the models one photo needs). `stored`, the set read when
+/// the request was queued, is that of all `total` photos and serves only a
+/// run that still exports all of them (G74/MEMUNL2).
+fn start_denoise_models(
+    stored: Option<&BTreeSet<usize>>,
+    pending: &HashSet<usize>,
+    total: usize,
+    photo_models: impl Fn(usize) -> BTreeSet<usize>,
+) -> BTreeSet<usize> {
+    match stored {
+        Some(stored) if pending.len() >= total => stored.clone(),
+        _ => pending.iter().flat_map(|&i| photo_models(i)).collect(),
+    }
+}
+
 /// Runs queued jobs over the same photos as one export (`same_photos`).
 async fn run_jobs(app: &AppHandle, jobs: &[Job]) {
     let exports = app.state::<ExportState>();
@@ -1244,22 +1261,30 @@ async fn run_jobs(app: &AppHandle, jobs: &[Job]) {
         })
         .flatten()
     });
-    if request
-        .pinned
-        .as_ref()
-        .is_some_and(|pinned| pinned.sensor_denoise_models.is_none())
     {
+        // The models the run loads at its start are those of the photos it
+        // still exports (a resumed or partly done export needs fewer than
+        // its batch did when it was queued).
         let pending: HashSet<usize> = trackings
             .iter()
             .flat_map(|(_, tracking)| tracking.pending.iter().copied())
             .collect();
         let paths = request.paths.clone();
         let read = Arc::clone(&photos.read);
+        let stored = photos.denoise_models.clone();
+        let known = request
+            .pinned
+            .as_ref()
+            .is_some_and(|pinned| pinned.sensor_denoise_models.is_some());
         photos.denoise_models = tauri::async_runtime::spawn_blocking(move || {
-            denoise_models(
-                pending
-                    .into_iter()
-                    .filter_map(|index| Some((read(index).ok()?.adjustments, paths.get(index)?))),
+            start_denoise_models(
+                known.then_some(&stored),
+                &pending,
+                paths.len(),
+                |index| match (read(index), paths.get(index)) {
+                    (Ok(photo), Some(path)) => denoise_models([(photo.adjustments, path)]),
+                    _ => BTreeSet::new(),
+                },
             )
         })
         .await
@@ -2506,6 +2531,45 @@ mod tests {
         assert!(
             (job.photos().read)(0).is_err(),
             "an exported photo is not again"
+        );
+    }
+
+    /// G74/MEMUNL2: a run loads at its start the models of the photos it
+    /// still exports, not those of the whole batch queued (a resumed or
+    /// partly done export), and reads no photo when it exports all of them.
+    #[test]
+    fn a_run_loads_the_models_of_the_photos_it_still_exports() {
+        // Photo 0 needs model 1, photo 1 the Fast network, photo 2 both.
+        let needs = |i: usize| -> BTreeSet<usize> {
+            match i {
+                0 => [1].into(),
+                1 => [2].into(),
+                _ => [1, 2].into(),
+            }
+        };
+        let queued: BTreeSet<usize> = [1, 2].into();
+        let pending = |photos: &[usize]| photos.iter().copied().collect::<HashSet<usize>>();
+        // Only photo 0 is left: model 1 alone, though the batch needed 2 too.
+        assert_eq!(
+            start_denoise_models(Some(&queued), &pending(&[0]), 3, needs),
+            [1].into()
+        );
+        // Photos without AI Denoise: no model at all.
+        assert_eq!(
+            start_denoise_models(Some(&queued), &HashSet::new(), 3, needs),
+            BTreeSet::new()
+        );
+        // All photos left: the stored set, no photo read.
+        assert_eq!(
+            start_denoise_models(Some(&queued), &pending(&[0, 1, 2]), 3, |_| panic!(
+                "no photo is read"
+            )),
+            queued
+        );
+        // A request without a stored set (older one): derived the same way.
+        assert_eq!(
+            start_denoise_models(None, &pending(&[1]), 3, needs),
+            [2].into()
         );
     }
 

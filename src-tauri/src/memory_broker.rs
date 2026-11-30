@@ -866,7 +866,7 @@ struct RunState {
 /// it counts (`WithoutFirstRun::network`) and its first run's bytes.
 struct FirstRunShare {
     reservation: std::sync::Weak<rawtonic_runtime::memory_budget::Reservation>,
-    network: usize,
+    network: String,
     bytes: u64,
 }
 
@@ -932,9 +932,7 @@ pub(crate) fn admit_export_photo(
     };
     let (request, alone) = export_requests(photo);
     let ran = || denoise.is_some_and(ai_denoise_ran);
-    let network = denoise.map_or(0, |denoise| {
-        Arc::as_ptr(&denoise.denoiser).cast::<()>() as usize
-    });
+    let network = network_identity(denoise);
     let admitted = admit_export_photo_with(
         &BROKER,
         &crate::memory_pressure::reading,
@@ -955,13 +953,19 @@ pub(crate) fn admit_export_photo(
     admitted
 }
 
+/// The identity of the network `denoise` runs, which photos of one export
+/// run share a first run's reservation by.
+fn network_identity(denoise: Option<&rawtonic_rawdecode::mosaic_denoise::MosaicDenoise>) -> String {
+    denoise.map_or_else(String::new, |denoise| denoise.denoiser.result_identity())
+}
+
 /// An export photo's request without AI Denoise's first run
-/// (`export_requests`), the network it waits for (an identity: the
-/// denoiser's address) and whether it has run since the photo's estimate was
+/// (`export_requests`), the network it waits for (an identity:
+/// `network_identity`) and whether it has run since the photo's estimate was
 /// made (then this is the photo's request: the first run is taken).
 struct WithoutFirstRun<'a> {
     request: Request,
-    network: usize,
+    network: String,
     ran: &'a dyn Fn() -> bool,
 }
 
@@ -1057,7 +1061,7 @@ fn admit_export_photo_with(
             if let Some(without) = pending {
                 state.first_runs.push(FirstRunShare {
                     reservation: Arc::downgrade(&reservation),
-                    network: without.network,
+                    network: without.network.clone(),
                     bytes: first_run_bytes,
                 });
             }
@@ -2379,6 +2383,53 @@ mod tests {
         );
     }
 
+    /// G74/MEMUNL2: photos of an export run share a first run's reservation
+    /// by the network's identity (model and backend), as the decoded-image
+    /// cache keys it, not by the denoiser's address: an unload and a reload
+    /// of the same model mid-run gives it another address and the same
+    /// identity, and an address freed by an unload can be taken by another
+    /// model.
+    #[test]
+    fn photos_share_a_first_run_by_the_networks_identity_not_its_address() {
+        use rawtonic_rawdecode::mosaic_denoise::{MosaicDenoise, MosaicDenoiser};
+        struct Network(&'static str);
+        impl MosaicDenoiser for Network {
+            fn result_identity(&self) -> String {
+                self.0.into()
+            }
+
+            fn denoise(
+                &self,
+                mosaic: &[f32],
+                _: usize,
+                _: usize,
+                _: [u8; 4],
+            ) -> anyhow::Result<Vec<f32>> {
+                Ok(mosaic.to_vec())
+            }
+        }
+        let load = |identity: &'static str| {
+            MosaicDenoise::new(Arc::new(Network(identity)) as Arc<dyn MosaicDenoiser>, 1.0)
+        };
+        let (before, reloaded, other) =
+            (load("full coreml"), load("full coreml"), load("fast onnx"));
+        assert_ne!(
+            Arc::as_ptr(&before.denoiser).cast::<()>(),
+            Arc::as_ptr(&reloaded.denoiser).cast::<()>(),
+            "a reload is another instance"
+        );
+        assert_eq!(
+            network_identity(Some(&before)),
+            network_identity(Some(&reloaded)),
+            "the same model is the same network"
+        );
+        assert_ne!(
+            network_identity(Some(&before)),
+            network_identity(Some(&other))
+        );
+        assert_eq!(network_identity(None), "");
+    }
+
     /// A denoiser counts as run only once its network reported progress; a
     /// decode that found its result cached leaves the first run out of later
     /// estimates, and when the network then runs its first run is held until
@@ -2534,7 +2585,7 @@ mod tests {
                 cold,
                 Some(WithoutFirstRun {
                     request: warm,
-                    network,
+                    network: network.to_string(),
                     ran: &ran_now,
                 }),
                 || false,
@@ -2690,7 +2741,7 @@ mod tests {
             Request::new(Class::Export, "export of a photo", 8_000 * MB).asked_waits_for_it(),
             Some(WithoutFirstRun {
                 request: turn,
-                network: 1,
+                network: "1".to_string(),
                 ran: &not_run,
             }),
             // Gives up instead of hanging if it waits for the click.
