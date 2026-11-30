@@ -1191,6 +1191,22 @@ fn start_denoise_models(
     }
 }
 
+/// The event that ends a run whose jobs were all paused or cancelled before
+/// its export task started (`jobs_going_on`: whether each goes on): the one
+/// a run that stopped short ends with (`export-paused`, the Export dialog
+/// back to idle), so the dialog agrees with the queue (G74/MEMUNL2 review
+/// r2). None while a job goes on.
+fn stopped_run_event(jobs_going_on: impl IntoIterator<Item = bool>) -> Option<&'static str> {
+    let mut any = false;
+    for goes_on in jobs_going_on {
+        if goes_on {
+            return None;
+        }
+        any = true;
+    }
+    any.then_some("export-paused")
+}
+
 /// Runs queued jobs over the same photos as one export (`same_photos`).
 async fn run_jobs(app: &AppHandle, jobs: &[Job]) {
     let exports = app.state::<ExportState>();
@@ -1334,8 +1350,10 @@ async fn run_jobs(app: &AppHandle, jobs: &[Job]) {
     notify(app);
     // Every job paused or cancelled while the photos were read: nothing
     // starts (no device, no model), the jobs end below as they were stopped.
-    if trackings.iter().all(|(_, t)| !t.goes_on()) {
+    if let Some(event) = stopped_run_event(trackings.iter().map(|(_, t)| t.goes_on())) {
         log::info!("Export: every job was stopped before its first photo");
+        // The dialog was set to Exporting by the start event above.
+        let _ = app.emit(event, ());
     } else {
         let (tx, rx) = tokio::sync::oneshot::channel();
         let started = export_images_impl(
@@ -2603,6 +2621,18 @@ mod tests {
             start_denoise_models(None, &pending(&[1]), 3, || false, needs),
             [2].into()
         );
+    }
+
+    /// G74/MEMUNL2 review r2: a run whose jobs were all stopped before its
+    /// export task started ends with the event that sets the Export dialog
+    /// back to idle; one with a job going on does not.
+    #[test]
+    fn a_run_stopped_before_it_started_ends_for_the_dialog() {
+        assert_eq!(stopped_run_event([false]), Some("export-paused"));
+        assert_eq!(stopped_run_event([false, false]), Some("export-paused"));
+        assert_eq!(stopped_run_event([false, true]), None);
+        assert_eq!(stopped_run_event([true]), None);
+        assert_eq!(stopped_run_event([]), None);
     }
 
     /// G74/MEMUNL2 review r1: the photos' reading at a run's start (a slow

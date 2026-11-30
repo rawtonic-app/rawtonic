@@ -385,6 +385,26 @@ it('names AI Denoise on the export progress while a photo waits for it', async (
   expect(useProcessStore.getState().exportState.selecting).toEqual([]);
 });
 
+// A job paused or cancelled while its photos were still read starts no export
+// task: the run ends with `export-paused`, which the dialog must leave
+// Exporting for (G74/MEMUNL2).
+it('sets the Export dialog back to idle for a run stopped before its first photo', async () => {
+  renderHook(() =>
+    useTauriListeners({
+      refreshAllFolderTrees: vi.fn(),
+      handleSelectSubfolder: vi.fn(),
+      refreshImageList: vi.fn(),
+      markGenerated: vi.fn()
+    })
+  );
+  await vi.waitFor(() => expect(callbacks.has('export-paused')).toBe(true));
+  const send = (name: string, payload: unknown) => act(() => callbacks.get(name)!({ payload }));
+  send('export-job-started', { id: 'j', ids: ['j'], current: 0, total: 3 });
+  expect(useProcessStore.getState().exportState.status).toBe('exporting');
+  send('export-paused', null);
+  expect(useProcessStore.getState().exportState.status).toBe('idle');
+});
+
 it("follows the running job's photos and the queue's hold for the queue panel", async () => {
   const { invoke } = await import('@tauri-apps/api/core');
   const photo = (index: number, state: string) => ({
