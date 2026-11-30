@@ -5932,6 +5932,25 @@
         "zoom": "Zoom"
       },
       "withShortcut": "{{label}} ({{shortcut}})"
+    },
+    "samplePoints": {
+      "aria": "Messpunkte",
+      "clear": "Alle entfernen",
+      "count": "{{placed}} von {{max}}",
+      "format": "Anzeigeformat",
+      "full": "Alle {{max}} gesetzt",
+      "hsl": "HSL",
+      "lab": "Lab",
+      "layerAria": "Messpunkte auf dem Foto setzen",
+      "luma": "Y",
+      "lumaTitle": "Luma in Prozent, wie Histogramm und Wellenform sie zählen",
+      "markerTitle": "Punkt {{number}}: Ziehen verschiebt, Alt-Klick entfernt",
+      "noValue": "Wartet auf die Messinstrumente",
+      "place": "Setzen",
+      "placeTitle": "Ins Foto klicken setzt bis zu {{max}} Punkte, Ziehen verschiebt einen, Alt-Klick oder Entf entfernt ihn, Esc beendet",
+      "remove": "Punkt {{number}} entfernen",
+      "rgb": "RGB",
+      "title": "Messpunkte"
     }
   },
   "tethering": {

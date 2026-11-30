@@ -6157,6 +6157,25 @@
         "zoom": "Zoom"
       },
       "withShortcut": "{{label}} ({{shortcut}})"
+    },
+    "samplePoints": {
+      "aria": "Puntos de muestra",
+      "clear": "Borrar",
+      "count": "{{placed}} de {{max}}",
+      "format": "Formato de lectura",
+      "full": "Los {{max}} colocados",
+      "hsl": "HSL",
+      "lab": "Lab",
+      "layerAria": "Colocar puntos de muestra en la foto",
+      "luma": "Y",
+      "lumaTitle": "Luma en porcentaje, tal como la cuentan el histograma y la forma de onda",
+      "markerTitle": "Punto {{number}}: arrastra para mover, Alt+clic para quitar",
+      "noValue": "Esperando los instrumentos",
+      "place": "Colocar",
+      "placeTitle": "Haz clic en la foto para colocar hasta {{max}} puntos, arrastra uno para moverlo, Alt+clic o Supr para quitarlo, Esc para terminar",
+      "remove": "Quitar el punto {{number}}",
+      "rgb": "RGB",
+      "title": "Puntos de muestra"
     }
   },
   "tethering": {

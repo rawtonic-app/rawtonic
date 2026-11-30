@@ -5780,6 +5780,25 @@
         "zoom": "缩放"
       },
       "withShortcut": "{{label}} ({{shortcut}})"
+    },
+    "samplePoints": {
+      "aria": "取样点",
+      "clear": "清除",
+      "count": "{{placed}} / {{max}}",
+      "format": "读数格式",
+      "full": "已放置全部 {{max}} 个",
+      "hsl": "HSL",
+      "lab": "Lab",
+      "layerAria": "在照片上放置取样点",
+      "luma": "Y",
+      "lumaTitle": "亮度（%），与直方图和波形的计算方式相同",
+      "markerTitle": "点 {{number}}：拖动可移动，Alt+单击删除",
+      "noValue": "正在等待示波器",
+      "place": "放置",
+      "placeTitle": "单击照片放置最多 {{max}} 个点，拖动可移动，Alt+单击或 Delete 删除，Esc 结束",
+      "remove": "删除点 {{number}}",
+      "rgb": "RGB",
+      "title": "取样点"
     }
   },
   "tethering": {

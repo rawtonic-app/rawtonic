@@ -13,6 +13,7 @@ import {
 } from '../../utils/captureInfo';
 import type { OutputColorSpace } from '../ui/ExportImportProperties';
 import { histogramX, useScopePointerStore } from '../../utils/scopeSamples';
+import { pointsOf, useSamplePointsStore } from '../../utils/samplePoints';
 
 export function histogramBins(channel: unknown): number[] {
   const bins = Array.isArray(channel) ? channel : (channel as { data?: unknown })?.data;
@@ -108,6 +109,35 @@ function PointerTick() {
   return <line className="studio-histogram-pointer" data-luma={Math.round(luma)} x1={x} x2={x} y1={70} y2={84} />;
 }
 
+/** The sample points on the histogram: a tick on the baseline at each
+ * one's luma and its number above it. */
+function SampleTicks() {
+  const path = useEditorStore((s) => s.selectedImage?.path);
+  const points = useSamplePointsStore((s) => pointsOf(s, path));
+  const samples = useSamplePointsStore((s) => s.samples);
+  const shown = points.flatMap((point) => {
+    const sample = samples[point.id];
+    return sample ? [{ id: point.id, x: histogramX(sample.luma) }] : [];
+  });
+  if (!shown.length) return null;
+  return (
+    <>
+      <svg className="studio-histogram-samples" viewBox="0 0 256 84" preserveAspectRatio="none" aria-hidden="true">
+        {shown.map(({ id, x }) => (
+          <line key={id} className="studio-histogram-sample" data-sample={id} x1={x} x2={x} y1={74} y2={84} />
+        ))}
+      </svg>
+      <div className="studio-histogram-sample-labels" aria-hidden="true">
+        {shown.map(({ id, x }) => (
+          <span key={id} style={{ left: `${(x / 256) * 100}%` }}>
+            {id}
+          </span>
+        ))}
+      </div>
+    </>
+  );
+}
+
 /** The histogram's curves, drawn from the store without rendering: scope
  * updates arrive ten times a second during drags (useEditorStoreDom). */
 const HistogramPlot = memo(function HistogramPlot() {
@@ -147,6 +177,7 @@ const HistogramPlot = memo(function HistogramPlot() {
         ))}
         <PointerTick />
       </svg>
+      <SampleTicks />
     </div>
   );
 });

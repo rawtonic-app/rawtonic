@@ -117,6 +117,7 @@ import { objectSelectionBusy } from '../../../hooks/useAiMasking';
 import { CROP_ROTATE_BAND_PX, cropModeBox } from '../../../utils/viewerDisplay';
 import { PickerLoupe, usePointerSampling } from './PickerLoupe';
 import { useScopePointer } from '../../../hooks/useScopePointer';
+import { SamplePointLayer } from './SamplePointLayer';
 import { isLevelsPicker } from '../../../utils/targetedAdjustment';
 
 /** The white balance picker's cursor: an eyedropper (Lightroom, Capture One)
@@ -1838,6 +1839,8 @@ const ImageCanvas = memo(
     // on-screen rect maps the pointer as the pickers' clicks do.
     const imageRectRef = useRef<SVGSVGElement>(null);
     const splitView = useEditorStore((state) => state.splitView);
+    // The sample points' markers show with the scopes (StudioSamplePoints).
+    const scopesVisible = useEditorStore((state) => state.isWaveformVisible);
     const whiteBalancePicker = useEditorStore((state) => state.isWbPickerActive && state.colorPickerTarget === null);
     // isWbPickerActive also covers the colour editor's picker (Editor.tsx).
     const pickerActive = isWbPickerActive || isLumaPickerActive || (!!tatTarget && isLevelsPicker(tatTarget));
@@ -3634,6 +3637,20 @@ const ImageCanvas = memo(
               cropY={cropY}
               scale={imageRenderSize.scale || 1}
               zoom={effectiveZoomScale}
+            />
+          )}
+          {/* The sample points (VSC1): their markers with the scopes, and the tool that places them. */}
+          {selectedImage.isReady && !isCropping && !splitView && (
+            <SamplePointLayer
+              path={selectedImage.path}
+              box={{
+                left: imageRenderSize.offsetX,
+                top: imageRenderSize.offsetY,
+                width: imageRenderSize.width,
+                height: imageRenderSize.height
+              }}
+              scale={effectiveZoomScale}
+              visible={scopesVisible}
             />
           )}
           {isSpotToolActive && redEyeMode && !isCropping && !isMasking && !isWbPickerActive && !isShowingOriginal && (

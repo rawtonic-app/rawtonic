@@ -5932,6 +5932,25 @@
         "zoom": "Zoom"
       },
       "withShortcut": "{{label}} ({{shortcut}})"
+    },
+    "samplePoints": {
+      "aria": "Sample points",
+      "clear": "Clear",
+      "count": "{{placed}} of {{max}}",
+      "format": "Readout format",
+      "full": "All {{max}} placed",
+      "hsl": "HSL",
+      "lab": "Lab",
+      "layerAria": "Place sample points on the photo",
+      "luma": "Y",
+      "lumaTitle": "Luma in percent, as the histogram and the waveform count it",
+      "markerTitle": "Point {{number}}: drag to move, Alt-click to remove",
+      "noValue": "Waiting for the scopes",
+      "place": "Place",
+      "placeTitle": "Click the photo to place up to {{max}} points, drag one to move it, Alt-click or Delete to remove it, Esc to finish",
+      "remove": "Remove point {{number}}",
+      "rgb": "RGB",
+      "title": "Sample points"
     }
   },
   "tethering": {

@@ -16,7 +16,7 @@
 //! frame for the pointer's ring and the sample points, so they land where
 //! the trace of their pixels is.
 
-use crate::output_color_space::OutputColorSpace;
+use crate::output_color_space::{OutputColorSpace, PCS_D50};
 use image::DynamicImage;
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -839,6 +839,49 @@ pub struct ScopeSample {
     /// Its place in the vectorscope at 1× (scope pixels, neutral at 128,
     /// 128), not clamped.
     pub vector: [f32; 2],
+    /// The mean in sRGB (0–255), clipped to sRGB's range: what the pointer
+    /// readout and the colour pickers show.
+    pub srgb: [f32; 3],
+    /// CIE L*a*b* of the mean colour (D50, the white of the ICC connection
+    /// space, as Lab readouts use), not clipped.
+    pub lab: [f32; 3],
+}
+
+/// Encoded values (0–1) of `space` in sRGB, clipped to its range (as the
+/// display patch's readout converts them).
+fn srgb_of(space: OutputColorSpace, encoded: [f64; 3]) -> [f64; 3] {
+    if space == OutputColorSpace::Srgb {
+        return encoded;
+    }
+    let transfer = space.transfer();
+    let linear = encoded.map(|v| transfer.to_linear(v));
+    let m = space.to_linear_srgb();
+    std::array::from_fn(|r| {
+        let v: f64 = (0..3).map(|c| m[r][c] * linear[c]).sum();
+        OutputColorSpace::Srgb
+            .transfer()
+            .from_linear(v.clamp(0.0, 1.0))
+    })
+}
+
+/// CIE L*a*b* (D50) of encoded values (0–1) of `space`: its linear values
+/// through the space's colorants in the D50 connection space (Bradford).
+fn lab_d50(space: OutputColorSpace, encoded: [f64; 3]) -> [f64; 3] {
+    let transfer = space.transfer();
+    let linear = encoded.map(|v| transfer.to_linear(v));
+    let colorants = space.pcs_colorants();
+    let xyz: [f64; 3] =
+        std::array::from_fn(|r| (0..3).map(|c| colorants[c][r] * linear[c]).sum());
+    const DELTA: f64 = 6.0 / 29.0;
+    let f = |t: f64| {
+        if t > DELTA.powi(3) {
+            t.cbrt()
+        } else {
+            t / (3.0 * DELTA * DELTA) + 4.0 / 29.0
+        }
+    };
+    let [fx, fy, fz] = std::array::from_fn(|i| f(xyz[i] / PCS_D50[i]));
+    [116.0 * fy - 16.0, 500.0 * (fx - fy), 200.0 * (fy - fz)]
 }
 
 /// The samples of `image`, a scope frame in `space`, at `points` (0–1
@@ -875,10 +918,13 @@ pub fn sample_points(
             }
             let mean = sum.map(|total| total as f64 / count as f64);
             let (vx, vy) = vector_point(weights, mean.map(|v| v / 255.0));
+            let encoded = mean.map(|v| v / 255.0);
             Some(ScopeSample {
                 rgb: mean.map(|v| v as f32),
                 luma: weights.luma(mean) as f32,
                 vector: [vx, vy],
+                srgb: srgb_of(space, encoded).map(|v| (v * 255.0) as f32),
+                lab: lab_d50(space, encoded).map(|v| v as f32),
             })
         })
         .collect()
@@ -1831,6 +1877,40 @@ mod tests {
             assert_eq!(corner.as_ref().unwrap().vector, [128.0, 128.0]);
         }
         assert!(samples[3].is_none());
+    }
+
+    /// The readout's sRGB and Lab of a sample: sRGB as the pointer readout
+    /// converts it (clipped), Lab in D50 of the unclipped colour.
+    #[test]
+    fn a_sample_reads_in_srgb_and_lab() {
+        let sample_of = |space: OutputColorSpace, rgb: [u8; 3]| {
+            let image = DynamicImage::ImageRgb8(RgbImage::from_pixel(3, 3, Rgb(rgb)));
+            sample_points(&image, space, &[[0.5, 0.5]], 1)[0]
+                .clone()
+                .unwrap()
+        };
+        let close = |a: [f32; 3], b: [f32; 3], tolerance: f32| {
+            a.iter().zip(b).all(|(a, b)| (a - b).abs() <= tolerance)
+        };
+        let white = sample_of(OutputColorSpace::Srgb, [255; 3]);
+        assert!(close(white.lab, [100.0, 0.0, 0.0], 0.05), "{white:?}");
+        assert_eq!(white.srgb, [255.0; 3]);
+        // sRGB red: L*a*b* (D50, Bradford) 54.29, 80.80, 69.89.
+        let red = sample_of(OutputColorSpace::Srgb, [255, 0, 0]);
+        assert!(close(red.lab, [54.29, 80.80, 69.89], 0.1), "{red:?}");
+        // Mid grey: L* 53.6.
+        let grey = sample_of(OutputColorSpace::Srgb, [128; 3]);
+        assert!(close(grey.lab, [53.59, 0.0, 0.0], 0.05), "{grey:?}");
+        // The same colour in Display P3 reads the same in sRGB and Lab;
+        // a P3 green beyond sRGB is clipped in sRGB, not in Lab.
+        let p3 = sample_of(OutputColorSpace::DisplayP3, [234, 51, 35]);
+        assert!(close(p3.srgb, [255.0, 0.0, 0.0], 1.5), "{p3:?}");
+        assert!(close(p3.lab, red.lab, 0.6), "{p3:?} vs {red:?}");
+        let green = sample_of(OutputColorSpace::DisplayP3, [0, 255, 0]);
+        assert_eq!(green.srgb[1], 255.0);
+        assert!(green.srgb[0] == 0.0 && green.srgb[2] == 0.0, "{green:?}");
+        let srgb_green = sample_of(OutputColorSpace::Srgb, [0, 255, 0]);
+        assert!(green.lab[1] < srgb_green.lab[1] - 5.0, "{green:?}");
     }
 
     #[test]

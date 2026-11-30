@@ -6157,6 +6157,25 @@
         "zoom": "Zoom"
       },
       "withShortcut": "{{label}} ({{shortcut}})"
+    },
+    "samplePoints": {
+      "aria": "Points de mesure",
+      "clear": "Effacer",
+      "count": "{{placed}} sur {{max}}",
+      "format": "Format de lecture",
+      "full": "Les {{max}} sont placés",
+      "hsl": "TSL",
+      "lab": "Lab",
+      "layerAria": "Placer des points de mesure sur la photo",
+      "luma": "Y",
+      "lumaTitle": "Luma en pourcentage, comme l'histogramme et la forme d'onde la comptent",
+      "markerTitle": "Point {{number}} : glisser pour déplacer, Alt+clic pour retirer",
+      "noValue": "En attente des instruments",
+      "place": "Placer",
+      "placeTitle": "Cliquez sur la photo pour placer jusqu'à {{max}} points, faites-en glisser un pour le déplacer, Alt+clic ou Suppr pour le retirer, Échap pour terminer",
+      "remove": "Retirer le point {{number}}",
+      "rgb": "RVB",
+      "title": "Points de mesure"
     }
   },
   "tethering": {

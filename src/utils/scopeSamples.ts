@@ -14,6 +14,10 @@ export interface ScopeSample {
   luma: number;
   /** Position in the vectorscope image at 1× (256 × 256, neutral at 128, 128). */
   vector: [number, number];
+  /** The mean in sRGB (0–255, clipped): what the pointer readout shows. */
+  srgb: [number, number, number];
+  /** CIE L*a*b* (D50) of the mean colour. */
+  lab: [number, number, number];
 }
 
 /** Centre and shown radius of the vectorscope image (`SCOPE_SIZE` / 2; the
@@ -83,6 +87,8 @@ interface Request {
   path: string;
   points: ShownPoint[];
   radius: number;
+  /** The sample points the points belong to (StudioSamplePoints). */
+  ids?: number[];
 }
 
 /** Whether samples of the frame of `generation` belong to the scopes shown

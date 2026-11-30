@@ -5780,6 +5780,25 @@
         "zoom": "ズーム"
       },
       "withShortcut": "{{label}} ({{shortcut}})"
+    },
+    "samplePoints": {
+      "aria": "サンプルポイント",
+      "clear": "クリア",
+      "count": "{{placed}} / {{max}}",
+      "format": "表示形式",
+      "full": "{{max}} 点すべて配置済み",
+      "hsl": "HSL",
+      "lab": "Lab",
+      "layerAria": "写真にサンプルポイントを配置",
+      "luma": "Y",
+      "lumaTitle": "ヒストグラムと波形と同じ方法で求めた輝度（%）",
+      "markerTitle": "ポイント {{number}}：ドラッグで移動、Alt+クリックで削除",
+      "noValue": "スコープを待機中",
+      "place": "配置",
+      "placeTitle": "写真をクリックして最大 {{max}} 点を配置、ドラッグで移動、Alt+クリックまたは Delete で削除、Esc で終了",
+      "remove": "ポイント {{number}} を削除",
+      "rgb": "RGB",
+      "title": "サンプルポイント"
     }
   },
   "tethering": {

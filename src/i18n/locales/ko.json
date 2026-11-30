@@ -5780,6 +5780,25 @@
         "zoom": "확대/축소"
       },
       "withShortcut": "{{label}} ({{shortcut}})"
+    },
+    "samplePoints": {
+      "aria": "샘플 포인트",
+      "clear": "지우기",
+      "count": "{{placed}} / {{max}}",
+      "format": "표시 형식",
+      "full": "{{max}}개 모두 배치됨",
+      "hsl": "HSL",
+      "lab": "Lab",
+      "layerAria": "사진에 샘플 포인트 배치",
+      "luma": "Y",
+      "lumaTitle": "히스토그램과 파형이 세는 방식의 휘도(%)",
+      "markerTitle": "포인트 {{number}}: 드래그로 이동, Alt+클릭으로 제거",
+      "noValue": "스코프 대기 중",
+      "place": "배치",
+      "placeTitle": "사진을 클릭해 최대 {{max}}개 포인트 배치, 드래그로 이동, Alt+클릭 또는 Delete로 제거, Esc로 끝내기",
+      "remove": "포인트 {{number}} 제거",
+      "rgb": "RGB",
+      "title": "샘플 포인트"
     }
   },
   "tethering": {

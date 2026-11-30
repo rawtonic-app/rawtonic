@@ -6157,6 +6157,25 @@
         "zoom": "Zoom"
       },
       "withShortcut": "{{label}} ({{shortcut}})"
+    },
+    "samplePoints": {
+      "aria": "Punti di campionamento",
+      "clear": "Cancella",
+      "count": "{{placed}} di {{max}}",
+      "format": "Formato di lettura",
+      "full": "Tutti i {{max}} posizionati",
+      "hsl": "HSL",
+      "lab": "Lab",
+      "layerAria": "Posiziona punti di campionamento sulla foto",
+      "luma": "Y",
+      "lumaTitle": "Luma in percentuale, come la contano istogramma e forma d'onda",
+      "markerTitle": "Punto {{number}}: trascina per spostare, Alt+clic per rimuovere",
+      "noValue": "In attesa degli strumenti",
+      "place": "Posiziona",
+      "placeTitle": "Fai clic sulla foto per posizionare fino a {{max}} punti, trascinane uno per spostarlo, Alt+clic o Canc per rimuoverlo, Esc per finire",
+      "remove": "Rimuovi il punto {{number}}",
+      "rgb": "RGB",
+      "title": "Punti di campionamento"
     }
   },
   "tethering": {

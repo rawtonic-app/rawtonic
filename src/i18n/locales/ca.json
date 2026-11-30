@@ -6157,6 +6157,25 @@
         "zoom": "Zoom"
       },
       "withShortcut": "{{label}} ({{shortcut}})"
+    },
+    "samplePoints": {
+      "aria": "Punts de mostra",
+      "clear": "Esborra",
+      "count": "{{placed}} de {{max}}",
+      "format": "Format de lectura",
+      "full": "Tots {{max}} col·locats",
+      "hsl": "HSL",
+      "lab": "Lab",
+      "layerAria": "Col·loca punts de mostra a la foto",
+      "luma": "Y",
+      "lumaTitle": "Luma en percentatge, tal com la compten l'histograma i la forma d'ona",
+      "markerTitle": "Punt {{number}}: arrossegueu per moure, Alt+clic per treure",
+      "noValue": "S'esperen els instruments",
+      "place": "Col·loca",
+      "placeTitle": "Feu clic a la foto per col·locar fins a {{max}} punts, arrossegueu-ne un per moure'l, Alt+clic o Supr per treure'l, Esc per acabar",
+      "remove": "Treu el punt {{number}}",
+      "rgb": "RGB",
+      "title": "Punts de mostra"
     }
   },
   "tethering": {

@@ -8559,3 +8559,174 @@ html.window-outlined body::after {
 .studio-effects-master > button.studio-eye > span {
   color: var(--studio-shade-text);
 }
+/* Sample points (StudioSamplePoints): the list under the scopes. */
+.studio-sample-points {
+  padding: 6px 13px 8px;
+  border-bottom: 1px solid var(--studio-line);
+  flex-shrink: 0;
+}
+.studio-sample-tools {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 4px;
+}
+.studio-sample-tools > .studio-clipping-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 24px;
+}
+.studio-sample-count {
+  flex: 1;
+  min-width: 0;
+  font-size: 10px;
+  color: var(--studio-shade-muted);
+}
+.studio-sample-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-height: 160px;
+  overflow-y: auto;
+}
+.studio-sample-list li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 24px;
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  color: var(--studio-shade-text);
+}
+.studio-sample-list li.is-selected .studio-sample-number {
+  background: rgb(var(--studio-rgb-accent) / 0.85);
+  color: #fff;
+}
+.studio-sample-number {
+  flex: 0 0 18px;
+  text-align: center;
+  border-radius: 3px;
+  background: var(--studio-shade-inset);
+}
+.studio-sample-swatch {
+  flex: 0 0 12px;
+  height: 12px;
+  border-radius: 2px;
+  border: 1px solid var(--studio-line);
+  background: var(--studio-shade-inset);
+}
+.studio-sample-value {
+  flex: 1 1 0;
+  min-width: 0;
+  white-space: nowrap;
+}
+.studio-sample-value small {
+  margin-right: 2px;
+  color: var(--studio-shade-muted);
+  font-size: 9px;
+}
+.studio-sample-value.is-empty {
+  flex: 4 1 0;
+  color: var(--studio-shade-muted);
+}
+.studio-sample-remove {
+  flex: 0 0 24px;
+  height: 24px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--studio-shade-muted);
+}
+.studio-sample-remove:hover,
+.studio-sample-remove:focus-visible {
+  color: var(--studio-shade-text);
+}
+/* The sample points' markers on the vectorscope and the histogram. */
+.studio-scope-samples circle,
+.studio-scope-samples polygon {
+  fill: #ffcc33;
+  stroke: #000;
+  stroke-opacity: 0.6;
+  stroke-width: 1;
+  vector-effect: non-scaling-stroke;
+}
+.studio-scope-samples text {
+  fill: #ffcc33;
+  font-size: 9px;
+  paint-order: stroke;
+  stroke: #000;
+  stroke-opacity: 0.6;
+  stroke-width: 2px;
+}
+.studio-histogram-sample {
+  stroke: #ffcc33;
+  stroke-opacity: 0.9;
+  stroke-width: 1;
+  vector-effect: non-scaling-stroke;
+}
+/* The sample points on the photo (SamplePointLayer). */
+.studio-sample-marker {
+  position: absolute;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  border: 1.5px solid #ffcc33;
+  box-shadow: 0 0 0 1px rgb(0 0 0 / 0.6);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transform-origin: center;
+}
+.studio-sample-marker span {
+  position: absolute;
+  left: 15px;
+  top: -12px;
+  font-size: 10px;
+  font-weight: 600;
+  color: #ffcc33;
+  text-shadow:
+    0 0 2px #000,
+    0 0 2px #000;
+  pointer-events: none;
+}
+.studio-sample-marker::after {
+  content: '';
+  width: 2px;
+  height: 2px;
+  border-radius: 50%;
+  background: #ffcc33;
+}
+.studio-sample-marker.is-selected {
+  border-color: #fff;
+}
+.studio-sample-layer.is-placing .studio-sample-marker {
+  cursor: move;
+}
+/* The sample points' ticks over the histogram plot, numbered above. */
+.studio-histogram-plot {
+  position: relative;
+}
+.studio-histogram-plot > svg.studio-histogram-samples {
+  position: absolute;
+  inset: 0;
+  height: 100%;
+  background: none;
+  pointer-events: none;
+}
+.studio-histogram-sample-labels {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 11px;
+  height: 0;
+  pointer-events: none;
+}
+.studio-histogram-sample-labels span {
+  position: absolute;
+  transform: translate(-50%, -100%);
+  font-size: 8px;
+  line-height: 1;
+  color: #ffcc33;
+  text-shadow: 0 0 2px #000;
+}
