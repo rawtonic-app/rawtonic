@@ -2688,7 +2688,8 @@ mod tests {
                 network: 1,
                 ran: &not_run,
             }),
-            || false,
+            // Gives up instead of hanging if it waits for the click.
+            || start.elapsed() > TEST_WAITS.asked,
         )
         .expect("granted beside the waiting click");
         assert!(start.elapsed() < TEST_WAITS.other);
