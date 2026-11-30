@@ -443,11 +443,18 @@ impl Library {
                 // Read before, only its lens is missing (schema 40): nothing
                 // else the library holds about it changes.
                 let lens = facts.sanitized().lens.unwrap_or_default();
-                self.conn.execute(
+                let tx = self.conn.unchecked_transaction()?;
+                let marked = tx.execute(
                     "UPDATE assets SET lens=CASE WHEN lens='' THEN ?1 ELSE lens END,facts_read=1
                      WHERE id=?2 AND facts_read=2",
                     params![lens, id],
                 )?;
+                if marked == 1 {
+                    // An imported capture time still waiting for the stored
+                    // one is compared with it as in the full path.
+                    crate::capture_time::apply_imported_capture_time(&tx, &id)?;
+                }
+                tx.commit()?;
                 recorded += 1;
                 if !pause.is_zero() {
                     std::thread::sleep(pause);

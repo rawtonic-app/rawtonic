@@ -401,3 +401,61 @@ fn a_library_of_schema_26_opens_and_writes_corrections() {
         Some("2020-10-18T11:34:44.07+02:00")
     );
 }
+
+/// A photograph whose lens is still to be read (`facts_read=2`, schema 40)
+/// has its stored capture time like a read one: an XMP adopted or a capture
+/// time imported meanwhile is compared with it at once, and the lens pass
+/// that follows changes no capture fact.
+#[test]
+fn a_photograph_waiting_for_its_lens_still_has_its_capture_time() {
+    let d = tempfile::tempdir().unwrap();
+    let shifted = LIGHTROOM
+        .replace(LIGHTROOM_TIME, "2020-10-18T15:34:44")
+        .replace("2026-05-01T10:20:30", "2020-10-18T15:34:44");
+    let waiting = |name: &str, photo: &str| {
+        let (lib, id, path) = import(&d.path().join(name), photo, None);
+        lib.record_facts(&id, &facts("2020-10-18 13:34:44"))
+            .unwrap();
+        rusqlite::Connection::open(lib.directory.join("session.sqlite"))
+            .unwrap()
+            .execute("UPDATE assets SET facts_read=2 WHERE id=?", [&id])
+            .unwrap();
+        (lib, id, path)
+    };
+    let pass = |lib: &Library| {
+        let file = CaptureFacts {
+            lens: Some("Lens".into()),
+            ..facts("2020-10-18 13:34:44")
+        };
+        lib.fill_all_facts(&std::sync::atomic::AtomicBool::new(false), &|_: &Path| {
+            Some(file.clone())
+        })
+        .unwrap();
+    };
+    let shifted_time = || time("2020-10-18 15:34:44", None, None).unwrap();
+
+    let (lib, id, photo) = waiting("adopted", "C.ORF");
+    fs::write(photo.with_extension("xmp"), &shifted).unwrap();
+    lib.adopt_xmp(&id).unwrap();
+    assert_eq!(lib.capture_override(&id).unwrap(), Some(shifted_time()));
+
+    let (lib, id, _) = waiting("imported", "D.ORF");
+    let value = rawtonic_metadata::XmpDateTime::parse("2020-10-18T15:34:44").unwrap();
+    lib.import_wall_capture_time(&id, &value).unwrap();
+    assert_eq!(lib.capture_override(&id).unwrap(), Some(shifted_time()));
+    let before = lib.facts(&id).unwrap().unwrap().0;
+    pass(&lib);
+    let after = lib.facts(&id).unwrap().unwrap().0;
+    assert_eq!(after.lens.as_deref(), Some("Lens"));
+    assert_eq!(
+        CaptureFacts {
+            lens: None,
+            ..after
+        },
+        CaptureFacts {
+            lens: None,
+            ..before
+        }
+    );
+    assert_eq!(lib.capture_override(&id).unwrap(), Some(shifted_time()));
+}
