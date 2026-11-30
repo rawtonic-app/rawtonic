@@ -9123,6 +9123,28 @@ fn apply_dehaze_raise_v3(color: vec3<f32>, blurred_color_input_space: vec3<f32>,
     return gamut_floor(result);
 }
 
+// Raised Dehaze's colour boost of `dehazeVersion` 5. Versions 3 and 4 push
+// each channel away from the luminance by the same factor, up to ×2.5 at
+// +100 under the Camera Raw look: warm-lit near-neutral walls went mustard or
+// olive (Canon 5DS cabinet at +100: Oklab chroma +0.038 and hue +6.4° in the
+// cream areas, Camera Raw +0.021 and +1.7°). Version 5 gives colours of
+// little chroma DEHAZE5_CHROMA_SHARE of that boost and saturated ones all of
+// it (DEHAZE5_SATURATED: the pixel's Oklab chroma before the boost), where
+// Camera Raw's gain matches version 4's. The boost stays a push away from
+// the luminance, so a colour keeps its chromaticity line (an Oklab-chroma
+// scale drew hue outlines on the artefact gate's saturated LED blue).
+// Over 27 photos (9 warm-lit, 18 general) against Camera Raw 18 the chroma
+// change of near-neutral and pastel areas is closest at 0.5–0.7 of the
+// earlier boost (notes: benchmark-results/dhcast1-2026-11-30).
+const DEHAZE5_CHROMA_SHARE: f32 = 0.6;
+const DEHAZE5_SATURATED: vec2<f32> = vec2<f32>(0.10, 0.20);
+
+fn dehaze5_chroma(color: vec3<f32>, chroma: f32, guard: f32) -> vec3<f32> {
+    let c = length(linear_srgb_to_oklab(gamut_floor(color)).yz);
+    let share = mix(mix(DEHAZE5_CHROMA_SHARE, 1.0, smoothstep(DEHAZE5_SATURATED.x, DEHAZE5_SATURATED.y, c)), 1.0, guard);
+    return gamut_floor(mix(vec3<f32>(get_luma(color)), color, 1.0 + (chroma - 1.0) * share));
+}
+
 // Dehaze of `dehazeVersion` 4: version 3's responses with the local band
 // and the regional haze measured against the level fields Clarity version 5
 // reads (`apply_band_contrast_log_v5`; the large blur's alpha holds D, the
@@ -9159,6 +9181,57 @@ fn dehaze4_haze(blurred_linear: vec3<f32>, input_luma: f32, coords: vec2<i32>) -
     return clamp(min(regional_dark / blurred_luma, 1.0) * surroundings / 0.95, 0.0, 1.0);
 }
 
+// Raised Dehaze's darkening of `dehazeVersion` 5, refitted to Camera Raw's
+// tone bands; a tone change only (the band and the haze stay version 4's, so
+// no new rims). Version 4 darkened the light half
+// 3.5–8 L* more than Camera Raw at +50 / +100 (median bands of the slider
+// atlas), which squeezed the steps between tones: same-value medium-scale
+// travel 0.98 / 0.96 (notes: benchmark-results/dhz2-2026-11-30). The fade
+// towards white starts lower and has two stages, a first drop across the low
+// midtones and a fade to nothing by the airlight level, each at least half a
+// unit of `t` wide; fitted on the atlas's 24 tuning frames at +50 and +100
+// (notes: benchmark-results/dhz3-2026-11-30). Darkening kept from `t` 0 to
+// DEHAZE5_FADE.x; the share that goes over the first stage (z) between x and
+// x + y; the rest (1 − z) between DEHAZE5_FADE_END.x and its .y.
+const DEHAZE5_FADE: vec3<f32> = vec3<f32>(0.18, 0.5, 0.75);
+const DEHAZE5_FADE_END: vec2<f32> = vec2<f32>(0.67, 1.32);
+
+// The share of raised Dehaze's darkening a pixel at perceptual level `t`
+// (relative to the airlight level) keeps in version 5 (version 4:
+// 1 − smoothstep(0.3, 1.4, t)).
+fn dehaze_raise_fade(t: f32) -> f32 {
+    return 1.0 - DEHAZE5_FADE.z * smoothstep(DEHAZE5_FADE.x, DEHAZE5_FADE.x + DEHAZE5_FADE.y, t)
+        - (1.0 - DEHAZE5_FADE.z) * smoothstep(DEHAZE5_FADE_END.x, DEHAZE5_FADE_END.y, t);
+}
+
+// Headroom guard of version 5: a colour whose brightest channel is near
+// white keeps version 4's darkening and colour boost. A bright, clearly
+// coloured highlight (a sunset, a lit red or orange surface) has a moderate
+// luminance and a channel close to white. Version 4's darkening by the
+// luminance kept that channel under white, and its full boost drove the
+// weakest channel below zero, where the gamut floor drew the colour back;
+// with version 5's lighter darkening and smaller near-neutral boost, Clarity
+// pushed the channel over white where version 4 and Camera Raw keep it
+// (photo gate, Clarity +50 and Dehaze +50: up to 3.4 pp more clipped pixels
+// per photo; notes: benchmark-results/dhz3-2026-11-30). `m` is the brightest
+// channel's level in `t`'s units; the guard rises over DEHAZE5_GUARD_LEVEL in
+// `m` and over DEHAZE5_GUARD_COLOUR in the brightest channel's share above
+// the luminance, so near-neutral midtones keep version 5's response; over
+// DEHAZE5_GUARD_WHITE in `m` it rises for every colour, so a highlight just
+// under white is not lifted over it either.
+const DEHAZE5_GUARD_LEVEL: vec2<f32> = vec2<f32>(0.45, 0.7);
+const DEHAZE5_GUARD_COLOUR: vec2<f32> = vec2<f32>(0.1, 0.3);
+const DEHAZE5_GUARD_WHITE: vec2<f32> = vec2<f32>(0.8, 1.0);
+
+fn dehaze5_guard(color: vec3<f32>, luma: f32, air: f32) -> f32 {
+    let brightest = max(color.r, max(color.g, color.b));
+    let m = pow(max(brightest, 0.0), 0.4545) / air;
+    let colour = 1.0 - luma / max(brightest, 0.0001);
+    let coloured = smoothstep(DEHAZE5_GUARD_LEVEL.x, DEHAZE5_GUARD_LEVEL.y, m)
+        * smoothstep(DEHAZE5_GUARD_COLOUR.x, DEHAZE5_GUARD_COLOUR.y, colour);
+    return max(coloured, smoothstep(DEHAZE5_GUARD_WHITE.x, DEHAZE5_GUARD_WHITE.y, m));
+}
+
 fn apply_dehaze_raise_v4(color: vec3<f32>, blurred_color_input_space: vec3<f32>, is_raw: u32, amount: f32, input_luma: f32, coords: vec2<i32>) -> vec3<f32> {
     var blurred_linear: vec3<f32>;
     if (is_raw == 1u) {
@@ -9181,6 +9254,33 @@ fn apply_dehaze_raise_v4(color: vec3<f32>, blurred_color_input_space: vec3<f32>,
     let result_luma = get_luma(result);
     result = mix(vec3<f32>(result_luma), result, chroma);
     return gamut_floor(result);
+}
+
+// Raised Dehaze of `dehazeVersion` 5: version 4's with `dehaze5_chroma`
+// for the colour boost and `dehaze_raise_fade` for the darkening, both
+// under `dehaze5_guard`. Its own function beside version 4's, which stays as
+// it was so saved version-4 edits export as before.
+fn apply_dehaze_raise_v5(color: vec3<f32>, blurred_color_input_space: vec3<f32>, is_raw: u32, amount: f32, input_luma: f32, coords: vec2<i32>) -> vec3<f32> {
+    var blurred_linear: vec3<f32>;
+    if (is_raw == 1u) {
+        blurred_linear = blurred_color_input_space;
+    } else {
+        blurred_linear = srgb_to_linear(blurred_color_input_space);
+    }
+    let look_gain = select(1.0, CR_DEHAZE_RAISE, base_look_is_camera_raw());
+    let a = clamp(amount * DEHAZE_SCALE * look_gain, 0.0, 1.0);
+    let safe = gamut_floor(color);
+    let luma = max(get_luma(safe), 0.0001);
+    let haze = dehaze4_haze(blurred_linear, input_luma, coords);
+    let w = a * (1.0 + DEHAZE_LOCAL_HAZE * haze);
+    let air = dehaze3_air_level(0.5);
+    let t = pow(luma, 0.4545) / air;
+    let band = 2.0 * tanh(dehaze4_offset(coords) * 0.5);
+    let guard = dehaze5_guard(safe, luma, air);
+    let ev = -DEHAZE_DARKEN_EV * w * mix(dehaze_raise_fade(t), 1.0 - smoothstep(0.3, 1.4, t), guard);
+    let contrast = w * DEHAZE_LOCAL_CONTRAST;
+    let chroma = 1.0 + w * DEHAZE_CHROMA * select(1.0, CR_DEHAZE_CHROMA, base_look_is_camera_raw());
+    return dehaze5_chroma(safe * exp2(ev + band * contrast), chroma, guard);
 }
 
 fn apply_dehaze_lower_v4(color: vec3<f32>, amount: f32, coords: vec2<i32>) -> vec3<f32> {
@@ -13032,6 +13132,9 @@ fn main(
     if (DEHAZE_V3 && adjustments.global.dehaze_version >= 4u) {
         if (t_dehaze < 0.0) {
             composite_rgb_linear = apply_dehaze_lower_v4(processed_rgb, t_dehaze, vec2<i32>(id.xy));
+        } else if (t_dehaze > 0.0 && adjustments.global.dehaze_version >= 5u) {
+            composite_rgb_linear = apply_dehaze_raise_v5(processed_rgb, structure_blurred, is_raw, t_dehaze,
+                get_luma(initial_linear_rgb), vec2<i32>(id.xy));
         } else if (t_dehaze > 0.0) {
             composite_rgb_linear = apply_dehaze_raise_v4(processed_rgb, structure_blurred, is_raw, t_dehaze,
                 get_luma(initial_linear_rgb), vec2<i32>(id.xy));

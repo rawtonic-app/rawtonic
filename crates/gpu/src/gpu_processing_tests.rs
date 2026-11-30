@@ -20867,13 +20867,16 @@ fn clarity_version_4_windows_match_whole_renders() {
             2900,
             json!({"clarity":-50,"clarityVersion":5,"dehaze":30,"dehazeVersion":4}),
         ),
+        (2900, json!({"dehaze":60,"dehazeVersion":5})),
     ] {
         let limited = limited_context(&context, limit);
         let adjustments = get_all_adjustments_from_json(&profile, true, Some(2));
         let margin = render_window_margin(&adjustments.uniforms, width, height);
         // Version 5 reads level fields with their own blocks.
         let radius = (40.0f32 * height as f32 / 1080.0).ceil() as u32;
-        let step = if profile["clarityVersion"] == 5 || profile["dehazeVersion"] == 4 {
+        let step = if profile["clarityVersion"] == 5
+            || profile["dehazeVersion"].as_u64().is_some_and(|v| v >= 4)
+        {
             clarity_base::level_block_step(radius * clarity_base::CLARITY_LEVEL_SHAPE.reach)
         } else {
             clarity_base::block_step(radius)
@@ -21094,6 +21097,7 @@ fn clarity_version_2_joins_tiles_exactly() {
             3,
             json!({"clarity": 60, "clarityVersion": 5, "dehaze": 50, "dehazeVersion": 4}),
         ),
+        (3, json!({"dehaze": 80, "dehazeVersion": 5})),
     ] {
         let mut profile = presence.clone();
         profile["renderVersion"] = json!(render_version);
@@ -29157,6 +29161,92 @@ fn dehaze_version_3_veils_towards_the_airlight() {
     assert!(
         g(&r3, 640) > g(&r1, 640),
         "raised darkens a tone near the airlight less"
+    );
+}
+
+/// Raised Dehaze of version 5 gives colours of little chroma 0.6 of version
+/// 4's colour boost: on a warm cream patch (a wall under warm light) +100
+/// adds clearly less chroma per unit of lightness than version 4; lowering
+/// and the key alone
+/// render exactly as version 4 (notes: benchmark-results/dhcast1-2026-11-30).
+#[test]
+#[ignore = "requires a native GPU; Dehaze version 5 colour boost"]
+fn dehaze_version_5_boosts_warm_neutrals_less() {
+    let context = context();
+    // Linear sRGB: a warm cream (Oklab chroma about 0.05, hue about 85°).
+    let source = DynamicImage::ImageRgb32F(ImageBuffer::from_fn(512, 512, |_, _| {
+        image::Rgb([0.42, 0.36, 0.22])
+    }));
+    let render = |extra: serde_json::Value| {
+        let mut profile = json!({"renderVersion": 3, "testAirlight": 0.6});
+        profile
+            .as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        chunk_test_render(
+            &context,
+            &source,
+            &profile,
+            false,
+            RenderOutputPrecision::SixteenBit,
+            None,
+        )
+        .unwrap()
+        .into_rgb16()
+    };
+    type Image = image::ImageBuffer<image::Rgb<u16>, Vec<u16>>;
+    // Oklab lightness, chroma and hue (degrees) of the centre pixel (sRGB
+    // output).
+    let lch = |img: &Image| {
+        let p = img.get_pixel(256, 256);
+        let lin = |v: u16| {
+            let c = f64::from(v) / 65535.0;
+            if c <= 0.04045 {
+                c / 12.92
+            } else {
+                ((c + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        let (r, g, b) = (lin(p[0]), lin(p[1]), lin(p[2]));
+        let l = (0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b).cbrt();
+        let m = (0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b).cbrt();
+        let s = (0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b).cbrt();
+        let a = 1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s;
+        let bb = 0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s;
+        (
+            0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s,
+            a.hypot(bb),
+            bb.atan2(a).to_degrees(),
+        )
+    };
+    let (l0, c0, h0) = lch(&render(json!({})));
+    let (l4, c4, h4) = lch(&render(json!({"dehaze": 100, "dehazeVersion": 4})));
+    let (l5, c5, h5) = lch(&render(json!({"dehaze": 100, "dehazeVersion": 5})));
+    println!(
+        "lightness / chroma / hue: neutral {l0:.4} {c0:.4} {h0:.2}, v4 {l4:.4} {c4:.4} {h4:.2}, v5 {l5:.4} {c5:.4} {h5:.2}"
+    );
+    // The boost as chroma per unit of lightness, which the darkening leaves
+    // as it is (a gain on linear RGB scales Oklab L and chroma alike):
+    // version 5 also darkens the cream less (`dehaze_raise_fade`), and
+    // absolute chroma would count that as boost. The 0.6 share of the linear
+    // push is 0.79 of version 4's gain in this measure (0.80 with the refitted
+    // darkening; 0.62 in absolute chroma before the refit).
+    let (s0, s4, s5) = (c0 / l0, c4 / l4, c5 / l5);
+    assert!(s4 - s0 > 0.01, "version 4 boosts the cream's chroma");
+    assert!(s5 > s0, "version 5 still boosts it");
+    assert!(
+        s5 - s0 < 0.85 * (s4 - s0),
+        "version 5 boosts it clearly less ({s0:.4} → v4 {s4:.4}, v5 {s5:.4})"
+    );
+    assert_eq!(
+        render(json!({"dehaze": -60, "dehazeVersion": 4})).as_raw(),
+        render(json!({"dehaze": -60, "dehazeVersion": 5})).as_raw(),
+        "lowering is version 4's"
+    );
+    assert_eq!(
+        render(json!({"dehazeVersion": 4})).as_raw(),
+        render(json!({"dehazeVersion": 5})).as_raw(),
+        "the key alone changes nothing"
     );
 }
 

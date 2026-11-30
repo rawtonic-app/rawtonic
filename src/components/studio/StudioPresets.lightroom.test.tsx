@@ -24,11 +24,33 @@ afterEach(() => {
 });
 
 it.each([
-  { name: 'Lightroom travel', dehaze: 30, shadows: 95, whites: 100, localDehaze: undefined },
-  { name: 'Lightroom mask travel', dehaze: 0, shadows: 0, whites: 0, localDehaze: 65 }
+  { name: 'Lightroom travel', dehaze: 35, shadows: 95, whites: 100, localDehaze: undefined, own: {}, version: 5 },
+  { name: 'Lightroom mask travel', dehaze: 0, shadows: 0, whites: 0, localDehaze: 95, own: {}, version: 5 },
+  // An edit saved with Clarity 2–4 renders Dehaze as version 3: the layer's
+  // Lightroom +100 lands at version 3's +65, as it did before Dehaze 5.
+  {
+    name: 'Lightroom mask travel',
+    dehaze: 0,
+    shadows: 0,
+    whites: 0,
+    localDehaze: 65,
+    own: { clarityVersion: 3 },
+    version: 3
+  },
+  // The same edit with its own Dehaze (version 1, kept): the layer lands at
+  // version 1's +65, as it did before Dehaze 5.
+  {
+    name: 'Lightroom mask travel',
+    dehaze: 20,
+    shadows: 0,
+    whites: 0,
+    localDehaze: 65,
+    own: { clarityVersion: 3, dehaze: 20 },
+    version: 1
+  }
 ])(
-  'applies $name through the import dialog to the open photo',
-  async ({ name, dehaze, shadows, whites, localDehaze }) => {
+  'applies $name through the import dialog to the open photo ($own)',
+  async ({ name, dehaze, shadows, whites, localDehaze, own, version }) => {
     resetPresetLibrary();
     resetBuiltinPresets();
     const filePaths = ['/presets/lightroom-travel.xmp', '/presets/lightroom-mask-travel.xmp'];
@@ -40,7 +62,7 @@ it.each([
     });
     const path = '/photos/import-target.dng';
     // An existing photo with the new tone travel and an older Dehaze response.
-    const adjustments = { ...initialAdjustmentsFor(true), exposure: 0.5, dehazeVersion: 1 };
+    const adjustments = { ...initialAdjustmentsFor(true), exposure: 0.5, dehazeVersion: 1, ...own };
     useEditorStore.setState({
       selectedImage: { path, isReady: true, isRaw: true, width: 4000, height: 3000, exif: {}, thumbnailUrl: '' },
       adjustments,
@@ -59,7 +81,7 @@ it.each([
 
     expect(invoke).toHaveBeenCalledWith(Invokes.HandleImportPresetsFromFiles, { filePaths });
     const applied = useEditorStore.getState().adjustments;
-    expect(applied).toMatchObject({ exposure: 0.5, dehaze, dehazeVersion: 4 });
+    expect(applied).toMatchObject({ exposure: 0.5, dehaze, dehazeVersion: version });
     expect(applied.shadows).toBeCloseTo(shadows, 6);
     expect(applied.whites).toBeCloseTo(whites, 6);
     if (localDehaze !== undefined) expect(applied.masks[0].adjustments.dehaze).toBe(localDehaze);

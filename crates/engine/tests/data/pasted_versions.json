@@ -1151,5 +1151,178 @@
    "clarityVersion": 3,
    "dehazeVersion": 3
   }
+ },
+ {
+  "name": "dehaze +100 v5 onto an older Clarity 3 edit states 3 and takes the value with the same Camera Raw equivalent",
+  "pasted": {
+   "dehaze": 100,
+   "dehazeVersion": 5
+  },
+  "destination": {
+   "clarity": 30,
+   "clarityVersion": 3
+  },
+  "expected": {
+   "dehaze": 67.9166666667,
+   "dehazeVersion": 3
+  }
+ },
+ {
+  "name": "dehaze +60 v5 onto a layer's kept Dehaze 4: 4's value with the same Camera Raw equivalent",
+  "pasted": {
+   "dehaze": 60,
+   "dehazeVersion": 5
+  },
+  "destination": {
+   "dehazeVersion": 4,
+   "clarityVersion": 5,
+   "masks": [
+    {
+     "id": "a",
+     "adjustments": {
+      "dehaze": 20
+     }
+    }
+   ]
+  },
+  "expected": {
+   "dehaze": 44.5833333333,
+   "dehazeVersion": 4
+  }
+ },
+ {
+  "name": "dehaze v5 with a photo value and layers beside an older Clarity states 3 and keeps the values (no per-value map keeps their sums)",
+  "pasted": {
+   "dehaze": -40,
+   "dehazeVersion": 5,
+   "masks": [
+    {
+     "id": "b",
+     "adjustments": {
+      "dehaze": 100
+     }
+    },
+    {
+     "id": "c",
+     "adjustments": {
+      "dehaze": 30
+     }
+    }
+   ]
+  },
+  "destination": {
+   "clarity": 30,
+   "clarityVersion": 3
+  },
+  "expected": {
+   "dehaze": -40,
+   "dehazeVersion": 3,
+   "masks": [
+    {
+     "id": "b",
+     "adjustments": {
+      "dehaze": 100
+     }
+    },
+    {
+     "id": "c",
+     "adjustments": {
+      "dehaze": 30
+     }
+    }
+   ]
+  }
+ },
+ {
+  "name": "dehaze +100 v4 onto a layer's kept Dehaze 5 keeps its value",
+  "pasted": {
+   "dehaze": 100,
+   "dehazeVersion": 4
+  },
+  "destination": {
+   "dehazeVersion": 5,
+   "clarityVersion": 5,
+   "masks": [
+    {
+     "id": "a",
+     "adjustments": {
+      "dehaze": 20
+     }
+    }
+   ]
+  },
+  "expected": {
+   "dehaze": 100,
+   "dehazeVersion": 5
+  }
+ },
+ {
+  "name": "a pasted Dehaze 5 layer onto a kept Dehaze 1 (photo's Dehaze, Clarity 3) takes 1's travel: Lightroom +100 lands at +65 as before",
+  "pasted": {
+   "dehazeVersion": 5,
+   "masks": [
+    {
+     "id": "b",
+     "adjustments": {
+      "dehaze": 95
+     }
+    }
+   ]
+  },
+  "destination": {
+   "clarity": 30,
+   "clarityVersion": 3,
+   "dehaze": 20
+  },
+  "expected": {
+   "dehazeVersion": 1,
+   "masks": [
+    {
+     "id": "b",
+     "adjustments": {
+      "dehaze": 65.0
+     }
+    }
+   ]
+  }
+ },
+ {
+  "name": "a pasted Dehaze 5 photo value with a cancelling layer keeps both values in a kept Dehaze 4 (the cancellation stays)",
+  "pasted": {
+   "dehaze": 95,
+   "dehazeVersion": 5,
+   "masks": [
+    {
+     "id": "b",
+     "adjustments": {
+      "dehaze": -95
+     }
+    }
+   ]
+  },
+  "destination": {
+   "dehazeVersion": 4,
+   "clarityVersion": 5,
+   "masks": [
+    {
+     "id": "a",
+     "adjustments": {
+      "dehaze": 20
+     }
+    }
+   ]
+  },
+  "expected": {
+   "dehaze": 95,
+   "dehazeVersion": 4,
+   "masks": [
+    {
+     "id": "b",
+     "adjustments": {
+      "dehaze": -95
+     }
+    }
+   ]
+  }
  }
 ]

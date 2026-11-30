@@ -139,6 +139,8 @@ ARTG1-DHZ	dehaze +100	raw: LED blue wall / blur 4	outline	bottom background 464-
 ARTG1-DHZ	dehaze +100	raw: LED blue wall / blur 4	outline	bottom background 464-624 right edge	3.9976
 ARTG1-DHZ	dehaze +100	raw: LED blue wall / blur 4	outline	bottom background 784-984 left edge	4.0048
 ARTG1-DHZ	dehaze +100	raw: LED blue wall / blur 4	outline	bottom background 784-984 right edge	4.0022
+ARTG1-DHZ	dehaze +100	raw: LED blue wall / blur 4	outline	bottom bar/block 252-276 left edge	2.0668
+ARTG1-DHZ	dehaze +100	raw: LED blue wall / blur 4	outline	bottom bar/block 252-276 right edge	2.0620
 ARTG1-DHZ	dehaze +50	flat patches	hue	LED red	2.2744
 ARTG1-DHZ	dehaze +50	gradients	band	red-magenta-blue sweep x 1545-1608	0.8287
 ARTG1-DHZ	dehaze +50	raw: LED blue wall / blur 4	outline	bottom background 0-100 right edge	3.1103

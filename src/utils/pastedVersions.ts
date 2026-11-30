@@ -108,6 +108,72 @@ const translateTone: Translate = (value, from, to, slider) => {
   return to >= WHITES_TRAVEL_TONE_VERSION ? whitesValueV17(amount) : amount;
 };
 
+/** Lightroom/Camera Raw raised Dehaze in Dehaze 5's and 3's (also 4's)
+ * travel: (|Lightroom|, |Rawtonic|) knots, as the engine's
+ * `LIGHTROOM_DEHAZE_V5` / `LIGHTROOM_DEHAZE_V3` (the importer's map). */
+const LIGHTROOM_DEHAZE_V5: [number, number][] = [
+  [50, 35],
+  [100, 95]
+];
+const LIGHTROOM_DEHAZE_V3: [number, number][] = [
+  [50, 30],
+  [100, 65]
+];
+
+/** `x` through `knots` (rising pairs, piecewise linear through 0, the last
+ * segment's slope beyond). */
+const through = (knots: [number, number][], x: number): number => {
+  let [x0, y0] = [0, 0];
+  for (const [x1, y1] of knots) {
+    if (x <= x1) return y0 + ((y1 - y0) * (x - x0)) / (x1 - x0);
+    [x0, y0] = [x1, y1];
+  }
+  const [xa, ya] = knots[knots.length - 2];
+  const [xb, yb] = knots[knots.length - 1];
+  return yb + ((yb - ya) / (xb - xa)) * (x - xb);
+};
+
+/** Raised Dehaze of version 5 in an earlier version's travel (task DHZ3,
+ * notes: benchmark-results/dhz3-2026-11-30): the value with the same Camera
+ * Raw equivalent, through version 5's Lightroom map backwards and version
+ * 3's forwards (Lightroom +100 is 5's +95 and 3's +65; imports gave
+ * versions 1–4 version 3's map). Lowered Dehaze and other directions keep
+ * the value. */
+const translateDehaze: Translate = (value, from, to) => {
+  if (value <= 0 || from < 5 || to >= 5) return value;
+  const inverse = LIGHTROOM_DEHAZE_V5.map(([l, r]) => [r, l] as [number, number]);
+  return Math.min(through(LIGHTROOM_DEHAZE_V3, through(inverse, value)), 100);
+};
+
+/** The pasted photo's or layers' Dehaze from version `from` in version
+ * `to`'s travel (`translateDehaze`). Layers add to the photo's value before
+ * the response (weighted, possibly overlapping), which no per-value map
+ * keeps for every pixel, so a paste with both a photo value and layer Dehaze
+ * keeps its values as they are (coordinator decision 2026-11-30). */
+const expressDehaze = (out: Values, from: number, to: number): Values => {
+  const layers = Array.isArray(out.masks) ? (out.masks as Layer[]) : [];
+  const hasGlobal = typeof out.dehaze === 'number';
+  const hasLayers = layers.some((layer) => typeof layer?.adjustments?.dehaze === 'number');
+  if (hasGlobal && hasLayers) return out;
+  let next = hasGlobal ? { ...out, dehaze: translateDehaze(out.dehaze as number, from, to, 'dehaze') } : out;
+  if (hasLayers)
+    next = {
+      ...next,
+      masks: layers.map((layer) =>
+        typeof layer?.adjustments?.dehaze === 'number'
+          ? {
+              ...layer,
+              adjustments: {
+                ...layer.adjustments,
+                dehaze: translateDehaze(layer.adjustments.dehaze as number, from, to, 'dehaze')
+              }
+            }
+          : layer
+      )
+    };
+  return next;
+};
+
 const translateTemperature: Translate = (value, from, to) => {
   if (value <= 0 || Math.min(from, 2) === Math.min(to, 2)) return value;
   if (to >= 2) return value >= 75 ? 100 : 200 - Math.sqrt(40000 - 400 * value);
@@ -140,7 +206,13 @@ const KEYS: VersionKey[] = [
     translated: ['structure'],
     translate: translateStructure
   },
-  { key: 'dehazeVersion', newest: DEHAZE_VERSION, users: sliders('dehaze'), translated: [] },
+  {
+    key: 'dehazeVersion',
+    newest: DEHAZE_VERSION,
+    users: sliders('dehaze'),
+    translated: ['dehaze'],
+    translate: translateDehaze
+  },
   { key: 'vibranceVersion', newest: VIBRANCE_VERSION, users: sliders('vibrance'), translated: [] },
   {
     key: 'temperatureVersion',
@@ -352,7 +424,10 @@ const stateDehazeBesideClarity = (out: Values, recipe: Values, target: PasteTarg
     ownDehaze >= 4 &&
     !olderClarity(ownClarity) &&
     keptMoves(['dehaze'], ['dehaze'], out, recipe, target);
-  return keptDehaze ? { ...out, clarityVersion: ownClarity } : { ...out, dehazeVersion: 3 };
+  if (keptDehaze) return { ...out, clarityVersion: ownClarity };
+  // The pasted values in the response the paste now states.
+  const stated = { ...out, dehazeVersion: 3 };
+  return pastedDehaze === undefined ? stated : expressDehaze(stated, pastedDehaze, 3);
 };
 
 const keptMoves = (global: string[], layer: string[], pasted: Values, recipe: Values, target: PasteTarget): boolean => {
@@ -399,6 +474,10 @@ export function expressPastedSettings<T extends Partial<Adjustments>>(settings: 
     // Stated, as the photograph renders it: a missing key may read otherwise
     // once pasted values join (colour noise without an amount).
     out = { ...out, [key.key]: to };
+    if (key.key === 'dehazeVersion') {
+      out = expressDehaze(out, from, to);
+      continue;
+    }
     const translate = key.translate;
     if (!translate) continue;
     for (const slider of key.translated) {

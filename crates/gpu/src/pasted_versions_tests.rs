@@ -143,18 +143,37 @@ const CASES: &[Case] = &[
         exact: &[],
     },
     // Raising Dehaze is the same in versions 1 and 2; version 3 adapts both
-    // directions to the photo's airlight (the charts': unknown).
+    // directions to the photo's airlight (the charts': unknown); lowering is
+    // the same in versions 4 and 5.
     Case {
         key: "dehazeVersion",
         slider: "dehaze",
-        pairs: &[(2, 1), (1, 2), (3, 2), (2, 3), (4, 3), (3, 4)],
+        pairs: &[
+            (2, 1),
+            (1, 2),
+            (3, 2),
+            (2, 3),
+            (4, 3),
+            (3, 4),
+            (5, 4),
+            (4, 5),
+        ],
         values: &[-100.0, -50.0],
-        exact: &[],
+        exact: &[(5, 4), (4, 5)],
     },
     Case {
         key: "dehazeVersion",
         slider: "dehaze",
-        pairs: &[(2, 1), (1, 2), (3, 2), (2, 3), (4, 3), (3, 4)],
+        pairs: &[
+            (2, 1),
+            (1, 2),
+            (3, 2),
+            (2, 3),
+            (4, 3),
+            (3, 4),
+            (5, 4),
+            (4, 5),
+        ],
         values: &[50.0, 100.0],
         exact: &[(2, 1), (1, 2)],
     },

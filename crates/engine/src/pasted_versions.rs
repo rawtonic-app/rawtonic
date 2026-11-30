@@ -118,8 +118,8 @@ const KEYS: &[VersionKey] = &[
             global: &["dehaze"],
             layer: &["dehaze"],
         },
-        translated: &[],
-        translate: None,
+        translated: &["dehaze"],
+        translate: Some(translate_dehaze),
     },
     VersionKey {
         key: ip::VIBRANCE_VERSION_KEY,
@@ -336,6 +336,10 @@ fn express_versions(pasted: &mut Value, target: &PasteTarget) {
         // Stated, as the photograph renders it: a missing key may read
         // otherwise once pasted values join (colour noise without an amount).
         map.insert(key.key.to_string(), serde_json::json!(to));
+        if key.key == ip::DEHAZE_VERSION_KEY {
+            express_dehaze(map, from, to);
+            continue;
+        }
         let Some(translate) = key.translate else {
             continue;
         };
@@ -416,12 +420,98 @@ fn state_dehaze_beside_clarity(pasted: &mut Value, target: &PasteTarget) {
             ip::CLARITY_VERSION_KEY.to_string(),
             serde_json::json!(own_clarity.get()),
         );
-    } else {
-        map.insert(
-            ip::DEHAZE_VERSION_KEY.to_string(),
-            serde_json::json!(rv::AIRLIGHT_DEHAZE_VERSION),
-        );
+        return;
     }
+    map.insert(
+        ip::DEHAZE_VERSION_KEY.to_string(),
+        serde_json::json!(rv::AIRLIGHT_DEHAZE_VERSION),
+    );
+    // The pasted values in the response the paste now states.
+    if let Some(from) = pasted_dehaze {
+        express_dehaze(map, from, rv::AIRLIGHT_DEHAZE_VERSION);
+    }
+}
+
+/// The pasted photo's or layers' Dehaze from version `from` in version
+/// `to`'s travel ([`translate_dehaze`]). Layers add to the photo's value
+/// before the response (weighted, possibly overlapping), which no per-value
+/// map keeps for every pixel, so a paste with both a photo value and layer
+/// Dehaze keeps its values as they are (coordinator decision 2026-11-30;
+/// exact common scaling is a follow-up, notes: parity-gaps/G06-presence.md).
+fn express_dehaze(map: &mut serde_json::Map<String, Value>, from: u64, to: u64) {
+    let express = |value: &mut Value| {
+        if let Some(v) = value.as_f64() {
+            let expressed = translate_dehaze("dehaze", v, from, to);
+            if expressed != v {
+                *value = serde_json::json!(expressed);
+            }
+        }
+    };
+    let has_global = map.get("dehaze").is_some_and(Value::is_number);
+    let has_layers = map
+        .get("masks")
+        .and_then(Value::as_array)
+        .is_some_and(|layers| {
+            layers.iter().any(|layer| {
+                layer
+                    .pointer("/adjustments/dehaze")
+                    .is_some_and(Value::is_number)
+            })
+        });
+    if has_global && has_layers {
+        return;
+    }
+    if let Some(value) = map.get_mut("dehaze") {
+        express(value);
+    }
+    if let Some(layers) = map.get_mut("masks").and_then(Value::as_array_mut) {
+        for layer in layers {
+            if let Some(value) = layer.pointer_mut("/adjustments/dehaze") {
+                express(value);
+            }
+        }
+    }
+}
+
+/// Lightroom/Camera Raw raised Dehaze in Dehaze version 5's travel:
+/// (|Lightroom|, |Rawtonic|) knots, piecewise linear through 0, the last
+/// segment's slope beyond (up to 100). Each knot is the training photos'
+/// median best value under IMPT1's key-group rule (no dark, middle or bright
+/// group worse than +0.10 ΔE00), measured with version 5 as shipped (task
+/// DHZ3, notes: benchmark-results/dhz3-2026-11-30). The importer's map
+/// (`LIGHTROOM_TRAVEL`) and the paste translation below read it.
+pub const LIGHTROOM_DEHAZE_V5: &[(f64, f64)] = &[(50.0, 35.0), (100.0, 95.0)];
+/// The same for Dehaze versions 3 and 4 (measured on version 3, task IMPT1,
+/// notes: benchmark-results/impt1-2026-11-28; imports stated 4 with it).
+pub const LIGHTROOM_DEHAZE_V3: &[(f64, f64)] = &[(50.0, 30.0), (100.0, 65.0)];
+
+/// `x` through `knots` (rising pairs, piecewise linear through 0, the last
+/// segment's slope beyond).
+fn through(knots: &[(f64, f64)], x: f64) -> f64 {
+    let (mut x0, mut y0) = (0.0, 0.0);
+    for &(x1, y1) in knots {
+        if x <= x1 {
+            return y0 + (y1 - y0) * (x - x0) / (x1 - x0);
+        }
+        (x0, y0) = (x1, y1);
+    }
+    let [.., (xa, ya), (xb, yb)] = knots else {
+        return x;
+    };
+    yb + (yb - ya) / (xb - xa) * (x - xb)
+}
+
+/// Raised Dehaze of version 5 in an earlier version's travel (task DHZ3):
+/// the value with the same Camera Raw equivalent, through version 5's
+/// Lightroom map backwards and version 3's forwards (Lightroom +100 is 5's
+/// +95 and 3's +65; imports gave versions 1–4 version 3's map). Lowered
+/// Dehaze and other directions keep the value.
+fn translate_dehaze(_slider: &str, value: f64, from: u64, to: u64) -> f64 {
+    if value <= 0.0 || from < 5 || to >= 5 {
+        return value;
+    }
+    let inverse: Vec<(f64, f64)> = LIGHTROOM_DEHAZE_V5.iter().map(|&(l, r)| (r, l)).collect();
+    through(LIGHTROOM_DEHAZE_V3, through(&inverse, value)).min(100.0)
 }
 
 /// `value` of `slider` at version `from` of `key` re-expressed at version
