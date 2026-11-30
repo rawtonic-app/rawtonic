@@ -6,10 +6,12 @@
 //! Step 1 (this module's users): AI mask runs asked for (a click, the
 //! masking tools, pending Subject/Sky layers of the open photo) and made
 //! ahead, their model loads, the low-peak Subject model's background fetch,
-//! the step prefetch's decodes and the multi view's background decodes.
-//! Step 2 (a later change) adds exports (`Class::Export`, the rule is in the
-//! broker), AI Denoise, Super Resolution, inpainting and depth: they call
-//! [`reserve`] the same way.
+//! the step prefetch's decodes, the multi view's background decodes, the
+//! open photo's frames and saved thumbnail, and the colour noise view's
+//! render input (`color_noise_view`, G74/MEMNR1). Step 2 (a later change)
+//! adds exports (`Class::Export`, the rule is in the broker), AI Denoise,
+//! Super Resolution, inpainting and depth: they call [`reserve`] the same
+//! way.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -682,10 +684,20 @@ pub(crate) fn try_now(
     waited: Duration,
     cancel: Option<Arc<dyn Fn() + Send + Sync>>,
 ) -> Result<Granted, Wait> {
+    try_now_seeing(request, visible_busy(), waited, cancel)
+}
+
+/// [`try_now`] with whether the visible photo counts as busy.
+fn try_now_seeing(
+    request: Request,
+    visible_busy: bool,
+    waited: Duration,
+    cancel: Option<Arc<dyn Fn() + Send + Sync>>,
+) -> Result<Granted, Wait> {
     let granted = BROKER.try_reserve(
         request,
         &crate::memory_pressure::reading,
-        visible_busy(),
+        visible_busy,
         waited,
         cancel,
     )?;
@@ -705,6 +717,9 @@ struct Waiter<'a> {
     asked_waiting: Option<rawtonic_runtime::memory_budget::AskedWaiting>,
     /// Told each new reason it waits for.
     on_wait: Option<&'a mut (dyn FnMut(Wait) + Send)>,
+    /// Not held back by the visible photo's decode and frames
+    /// ([`reserve_blocking_after_frames`]).
+    after_frames: bool,
 }
 
 impl<'a> Waiter<'a> {
@@ -715,6 +730,7 @@ impl<'a> Waiter<'a> {
             held: None,
             asked_waiting: None,
             on_wait: None,
+            after_frames: false,
         }
     }
 
@@ -730,7 +746,8 @@ impl<'a> Waiter<'a> {
         if class == Class::Asked && self.asked_waiting.is_none() {
             self.asked_waiting = Some(BROKER.waiting_asked());
         }
-        let outcome = try_now(request, self.start.elapsed(), cancel.clone());
+        let busy = !self.after_frames && visible_busy();
+        let outcome = try_now_seeing(request, busy, self.start.elapsed(), cancel.clone());
         match outcome {
             Ok(granted) => {
                 self.asked_waiting = None;
@@ -822,11 +839,36 @@ pub(crate) async fn reserve_telling(
 /// attempts.
 pub(crate) fn reserve_blocking(
     request: Request,
-    mut give_up: impl FnMut() -> Option<&'static str>,
+    give_up: impl FnMut() -> Option<&'static str>,
+    cancel: Option<Arc<dyn Fn() + Send + Sync>>,
+    timeout: Option<Duration>,
+) -> Result<Granted, NotStarted> {
+    wait_blocking(Waiter::new(request), give_up, cancel, timeout)
+}
+
+/// [`reserve_blocking`] for work that follows a frame of the open photo
+/// and is part of what it shows (the colour noise view's render input,
+/// built after a final frame): not held back while the photo's decode or
+/// frames run, which hold their own growth (`hold_visible_frame`) and never
+/// wait for it.
+pub(crate) fn reserve_blocking_after_frames(
+    request: Request,
+    give_up: impl FnMut() -> Option<&'static str>,
     cancel: Option<Arc<dyn Fn() + Send + Sync>>,
     timeout: Option<Duration>,
 ) -> Result<Granted, NotStarted> {
     let mut waiter = Waiter::new(request);
+    waiter.after_frames = true;
+    wait_blocking(waiter, give_up, cancel, timeout)
+}
+
+fn wait_blocking(
+    mut waiter: Waiter<'_>,
+    mut give_up: impl FnMut() -> Option<&'static str>,
+    cancel: Option<Arc<dyn Fn() + Send + Sync>>,
+    timeout: Option<Duration>,
+) -> Result<Granted, NotStarted> {
+    let request = waiter.request;
     loop {
         if let Some(reason) = give_up() {
             return Err(NotStarted::GaveUp(reason));
