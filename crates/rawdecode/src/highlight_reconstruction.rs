@@ -60,6 +60,19 @@ const ONSET_BINS: usize = 50;
 /// A bin belongs to the saturation plateau when it holds this many times
 /// the typical bin of the lower half of the range.
 const ONSET_RATIO: f32 = 4.0;
+/// A soft saturation plateau (`soft_onset`) steps up from the mean of the
+/// `SOFT_BELOW` bins below it to at least `SOFT_STEP` times that on average
+/// and `SOFT_KEEP` times in every bin, with at least `SOFT_MIN_BIN` samples
+/// per bin (no step made of a handful of samples). It counts when the
+/// colour's ratio to the other colours around it drops by `SOFT_DROP`
+/// inside the step and falls to `SOFT_WITHIN` where the others are brighter
+/// within it (`falls_behind`).
+const SOFT_STEP: f32 = 2.0;
+const SOFT_DROP: f32 = 0.1;
+const SOFT_WITHIN: f32 = 0.85;
+const SOFT_KEEP: f32 = 1.5;
+const SOFT_BELOW: usize = 5;
+const SOFT_MIN_BIN: usize = 8;
 /// A colour clips only if its maximum reaches this fraction of the nominal white.
 const NOMINAL_FRACTION: f32 = 0.98;
 /// Range below the maximum and resolution in which the robust maximum is
@@ -161,14 +174,16 @@ impl Pattern {
     }
 }
 
-/// Measures which colours clip and at which level. `nominal_white` is the
-/// decoder's white level in the same units as `samples`.
+/// Measures which colours clip and at which level. `nominal_white` and
+/// `black` are the decoder's white and black levels in the same units as
+/// `samples`.
 pub fn detect_clip_levels<T: Copy + Into<f32> + Send + Sync>(
     samples: &[T],
     width: usize,
     active: Area,
     cfa: &CFA,
     nominal_white: f32,
+    black: f32,
 ) -> Option<ClipLevels> {
     let (left, top, aw, ah) = active;
     if width == 0 || aw == 0 || ah == 0 || samples.len() < width * (top + ah) {
@@ -196,16 +211,19 @@ pub fn detect_clip_levels<T: Copy + Into<f32> + Send + Sync>(
             || [f32::MIN; 3],
             |a, b| [a[0].max(b[0]), a[1].max(b[1]), a[2].max(b[2])],
         );
-    let mut thresholds = onset_thresholds(samples, width, active, &pattern, maxima, nominal_white);
+    let (mut thresholds, mut soft) =
+        onset_thresholds(samples, width, active, &pattern, maxima, nominal_white);
     // A colour missed because a few stray samples lie above its clip: try
     // again from the level that a group of samples reaches.
     if thresholds.iter().any(Option::is_none) {
         let robust = robust_maxima(samples, width, active, &pattern, maxima);
         if (0..3).any(|c| thresholds[c].is_none() && robust[c] < maxima[c]) {
-            let retry = onset_thresholds(samples, width, active, &pattern, robust, nominal_white);
+            let (retry, retry_soft) =
+                onset_thresholds(samples, width, active, &pattern, robust, nominal_white);
             for c in 0..3 {
                 if thresholds[c].is_none() && robust[c] < maxima[c] {
                     thresholds[c] = retry[c];
+                    soft[c] = retry_soft[c];
                 }
             }
         }
@@ -213,7 +231,141 @@ pub fn detect_clip_levels<T: Copy + Into<f32> + Send + Sync>(
     if thresholds.iter().all(Option::is_none) {
         return None;
     }
+    // A soft saturation step counts only where the colour falls behind the
+    // other colours around it inside the step (`falls_behind`).
+    for color in 0..3 {
+        if let (Some(hard), Some(step)) = (thresholds[color], soft[color])
+            && step < hard
+            && falls_behind(
+                samples,
+                width,
+                active,
+                &pattern,
+                &thresholds,
+                black,
+                color,
+                step,
+            )
+        {
+            thresholds[color] = Some(step);
+        }
+    }
     Some(ClipLevels { thresholds })
+}
+
+/// A sample's ratio to the other colours around it, and their level.
+type RatioSample = (f32, f32);
+
+/// Whether `color` stops rising with the light from `step` on while the
+/// other colours still rise. Each sample's ratio to the unclipped samples of
+/// the other colours around it (3 × 3, above `black`), as medians:
+/// - its samples from `step` up to its clip threshold lie lower than its
+///   samples in the `SOFT_BELOW` bins just below `step`, by at least
+///   `SOFT_DROP` (WB2000 green: 0.75 against 0.98);
+/// - and within the step itself, where the other colours are brighter
+///   (above their median there) the ratio is at most `SOFT_WITHIN` of
+///   where they are darker: the colour stays put while the light rises
+///   (WB2000 0.69). The first alone also fires on a bright surface of
+///   another colour than what fills the levels below it; a surface keeps
+///   its own ratio across its brightness (0.91–0.97 on the samples
+///   measured; notes: benchmark-results/hlr2-2026-11-29/).
+#[allow(clippy::too_many_arguments)]
+fn falls_behind<T: Copy + Into<f32> + Send + Sync>(
+    samples: &[T],
+    width: usize,
+    active: Area,
+    pattern: &Pattern,
+    thresholds: &[Option<f32>; 3],
+    black: f32,
+    color: usize,
+    step: f32,
+) -> bool {
+    let (left, top, aw, ah) = active;
+    let Some(hard) = thresholds[color] else {
+        return false;
+    };
+    let limits = thresholds.map(|t| t.unwrap_or(f32::INFINITY));
+    // The step's bins are the onset histogram's (ONSET_RANGE / ONSET_BINS
+    // of the maximum, which `hard` is at least CLIP_FRACTION of).
+    let below_from = step - SOFT_BELOW as f32 * hard * ONSET_RANGE / ONSET_BINS as f32;
+    let value = |row: usize, col: usize| -> f32 { samples[row * width + col].into() };
+    let (inside, below): (Vec<RatioSample>, Vec<RatioSample>) = (top + 1
+        ..(top + ah).saturating_sub(1))
+        .into_par_iter()
+        .map(|row| {
+            let mut inside = Vec::new();
+            let mut below = Vec::new();
+            for col in left + 1..(left + aw).saturating_sub(1) {
+                if pattern.color(row, col) != color {
+                    continue;
+                }
+                let v = value(row, col);
+                let target = if v >= step && v < hard {
+                    &mut inside
+                } else if v >= below_from && v < step {
+                    &mut below
+                } else {
+                    continue;
+                };
+                let (mut sum, mut n) = (0.0f32, 0u32);
+                for r in row - 1..=row + 1 {
+                    for c in col - 1..=col + 1 {
+                        let other = pattern.color(r, c);
+                        if other < 3 && other != color {
+                            let o = value(r, c);
+                            if o < limits[other] && o > black {
+                                sum += o - black;
+                                n += 1;
+                            }
+                        }
+                    }
+                }
+                if n > 0 {
+                    let others = sum / n as f32;
+                    target.push(((v - black) / others, others));
+                }
+            }
+            (inside, below)
+        })
+        .reduce(
+            || (Vec::new(), Vec::new()),
+            |mut a, b| {
+                a.0.extend(b.0);
+                a.1.extend(b.1);
+                a
+            },
+        );
+    let median = |mut v: Vec<f32>| -> Option<f32> {
+        if v.len() < MIN_CLIPPED_SAMPLES {
+            return None;
+        }
+        let mid = v.len() / 2;
+        Some(*v.select_nth_unstable_by(mid, f32::total_cmp).1)
+    };
+    let ratios = |v: &[RatioSample]| v.iter().map(|p| p.0).collect::<Vec<f32>>();
+    let (Some(inside_ratio), Some(below_ratio)) = (median(ratios(&inside)), median(ratios(&below)))
+    else {
+        return false;
+    };
+    if inside_ratio > below_ratio * (1.0 - SOFT_DROP) {
+        return false;
+    }
+    let Some(split) = median(inside.iter().map(|p| p.1).collect()) else {
+        return false;
+    };
+    let half = |brighter: bool| {
+        median(
+            inside
+                .iter()
+                .filter(|p| (p.1 > split) == brighter)
+                .map(|p| p.0)
+                .collect(),
+        )
+    };
+    match (half(true), half(false)) {
+        (Some(brighter), Some(darker)) => brighter <= darker * SOFT_WITHIN,
+        _ => false,
+    }
 }
 
 /// Per colour, the level where the clipped plateau starts, from the
@@ -225,7 +377,7 @@ fn onset_thresholds<T: Copy + Into<f32> + Send + Sync>(
     pattern: &Pattern,
     maxima: [f32; 3],
     nominal_white: f32,
-) -> [Option<f32>; 3] {
+) -> ([Option<f32>; 3], [Option<f32>; 3]) {
     let (left, top, aw, ah) = active;
     // Histogram of the top ONSET_RANGE of every colour. Sensors that
     // saturate softly (Fujifilm's blue spreads over ~2 % below its maximum)
@@ -271,6 +423,7 @@ fn onset_thresholds<T: Copy + Into<f32> + Send + Sync>(
             },
         );
     let mut thresholds = [None; 3];
+    let mut soft = [None; 3];
     for color in 0..3 {
         if maxima[color] < nominal_white * NOMINAL_FRACTION {
             continue;
@@ -291,9 +444,44 @@ fn onset_thresholds<T: Copy + Into<f32> + Send + Sync>(
             && histogram[ONSET_BINS - 1] as f32 >= ONSET_RATIO * baseline
         {
             thresholds[color] = Some(threshold);
+            // A sensor whose response bends over in the last few percent
+            // (WB2000 green from 0.97 of its clip) piles up less than
+            // ONSET_RATIO above a bright sky's density below it, but in an
+            // abrupt step; a candidate only, `falls_behind` decides.
+            soft[color] = soft_onset(histogram)
+                .map(|step| lows[color] + step as f32 * bin_width[color])
+                .filter(|level| *level < threshold);
         }
     }
-    thresholds
+    (thresholds, soft)
+}
+
+/// The bin where a soft saturation plateau starts: the lowest bin from which
+/// every bin up to (not including) the top one holds at least `SOFT_KEEP`
+/// times, and on average `SOFT_STEP` times, the mean of the `SOFT_BELOW`
+/// bins just below it. Natural highlights rise gradually towards the clip
+/// (and lossy tone curves quantise them into a comb), so they show no such
+/// step. A sensor whose response bends over in the last few percent of its
+/// range packs a wide range of scene levels into them: an abrupt step that
+/// holds up to the hard clip. Read as recorded, those samples are far below
+/// the light that reached them, and a sun between bare branches turned into
+/// a flat magenta disc where green saturated so and red and blue clipped
+/// hard (Samsung WB2000; notes: benchmark-results/hlr2-2026-11-29/). A
+/// bright surface that fills those levels can step up too, so the step is
+/// only a candidate (`falls_behind`).
+fn soft_onset(histogram: &[usize; ONSET_BINS]) -> Option<usize> {
+    (ONSET_BINS / 2 + SOFT_BELOW..ONSET_BINS - 1).find(|&start| {
+        let below =
+            histogram[start - SOFT_BELOW..start].iter().sum::<usize>() as f32 / SOFT_BELOW as f32;
+        let run = &histogram[start..ONSET_BINS - 1];
+        let total: usize = run.iter().sum();
+        let least = run.iter().copied().min().unwrap_or(0);
+        below > 0.0
+            && total as f32 >= SOFT_STEP * below * run.len() as f32
+            && least as f32 >= SOFT_KEEP * below
+            && least >= SOFT_MIN_BIN
+            && total >= MIN_CLIPPED_SAMPLES
+    })
 }
 
 /// The highest level per colour that a group of samples reaches. A few
@@ -1241,7 +1429,7 @@ mod tests {
         let (w, h) = (64, 64);
         let wb = [1.7, 1.0, 1.6];
         let data = mosaic(w, h, [0.5, 0.6, 0.7], wb, 1.0);
-        let levels = detect_clip_levels(&data, w, (0, 0, w, h), &rggb(), 1.0);
+        let levels = detect_clip_levels(&data, w, (0, 0, w, h), &rggb(), 1.0, 0.0);
         assert!(levels.is_none());
     }
 
@@ -1262,7 +1450,8 @@ mod tests {
                 data[row * w + col] = (chroma[c] * scale(col) / wb[c]).min(1.0);
             }
         }
-        let levels = detect_clip_levels(&data, w, (0, 0, w, h), &cfa, 1.0).expect("green clips");
+        let levels =
+            detect_clip_levels(&data, w, (0, 0, w, h), &cfa, 1.0, 0.0).expect("green clips");
         assert!(levels.thresholds[1].is_some());
         assert!(levels.thresholds[0].is_none() && levels.thresholds[2].is_none());
         let before = data.clone();
@@ -1307,7 +1496,7 @@ mod tests {
         let wb = [1.7, 1.0, 1.6];
         let mut data = mosaic(w, h, [3.0, 3.0, 3.0], wb, 1.0);
         let cfa = rggb();
-        let levels = detect_clip_levels(&data, w, (0, 0, w, h), &cfa, 1.0).expect("all clip");
+        let levels = detect_clip_levels(&data, w, (0, 0, w, h), &cfa, 1.0, 0.0).expect("all clip");
         let result = reconstruct_clipped_mosaic(
             &mut data,
             w,
@@ -1349,7 +1538,8 @@ mod tests {
                 sky[row * w + col] = (chroma[c] * scale(col) / wb[c]).min(1.0);
             }
         }
-        let levels = detect_clip_levels(&sky, w, (0, 0, w, h), &cfa, 1.0).expect("green clips");
+        let levels =
+            detect_clip_levels(&sky, w, (0, 0, w, h), &cfa, 1.0, 0.0).expect("green clips");
         assert!(levels.thresholds[0].is_none() && levels.thresholds[2].is_none());
         // Mean error of the rebuilt green over the far half of the clipped
         // area, as a fraction of the true green.
@@ -1406,7 +1596,8 @@ mod tests {
                 sky[row * w + col] = (chroma[c] * level / wb[c]).min(1.0);
             }
         }
-        let levels = detect_clip_levels(&sky, w, (0, 0, w, h), &cfa, 1.0).expect("green clips");
+        let levels =
+            detect_clip_levels(&sky, w, (0, 0, w, h), &cfa, 1.0, 0.0).expect("green clips");
         let rebuilt_green = |rebuild| {
             let mut data = sky.clone();
             reconstruct_clipped_mosaic(
@@ -1456,7 +1647,8 @@ mod tests {
             }
         }
         let before = data.clone();
-        let levels = detect_clip_levels(&data, w, (0, 0, w, h), &cfa, 1.0).expect("green clips");
+        let levels =
+            detect_clip_levels(&data, w, (0, 0, w, h), &cfa, 1.0, 0.0).expect("green clips");
         reconstruct_clipped_mosaic(
             &mut data,
             w,
@@ -1496,16 +1688,160 @@ mod tests {
                 };
             }
         }
-        let levels = detect_clip_levels(&data, w, (0, 0, w, h), &cfa, 1.0).expect("blue clips");
+        let levels =
+            detect_clip_levels(&data, w, (0, 0, w, h), &cfa, 1.0, 0.0).expect("blue clips");
         assert!(levels.thresholds[0].is_none() && levels.thresholds[1].is_none());
         let blue = levels.thresholds[2].unwrap();
         assert!((0.975..=0.982).contains(&blue), "blue threshold {blue}");
     }
 
+    /// A fixed-pattern value in [0, 1) per photosite.
+    fn site_hash(row: usize, col: usize) -> f32 {
+        let mut h = ((row as u64) << 32 | col as u64) ^ 0x51F7_C11A_D0E5_A7E1;
+        h ^= h >> 33;
+        h = h.wrapping_mul(0xC4CE_B9FE_1A85_EC53);
+        h ^= h >> 33;
+        (h >> 40) as f32 / (1u64 << 24) as f32
+    }
+
+    /// A bright sky rising from 0.6 to `sky_top` of white top to bottom in
+    /// every colour (left three quarters), and in the right quarter
+    /// `bright(row, col, color)`.
+    fn sky_and(
+        sky_top: f32,
+        bright: impl Fn(usize, usize, usize) -> f32,
+    ) -> (Vec<f32>, usize, usize) {
+        let (w, h) = (512, 512);
+        let cfa = rggb();
+        let mut data = vec![0.0f32; w * h];
+        for row in 0..h {
+            for col in 0..w {
+                data[row * w + col] = if col >= 3 * w / 4 {
+                    bright(row, col, cfa.color_at(row, col))
+                } else {
+                    0.6 + (sky_top - 0.6) * row as f32 / h as f32
+                };
+            }
+        }
+        (data, w, h)
+    }
+
+    #[test]
+    fn a_response_bending_over_below_the_clip_sets_the_threshold() {
+        // Samsung WB2000's green: from 0.968 of its clip on it rises a
+        // twentieth as fast as the light (reaching the clip at 1.61 × it;
+        // inside the step its ratio to red and blue falls to about 0.75 of
+        // the ratio below, as measured on the WB2000 file), while red and
+        // blue, here at 0.45 of green's level, keep rising. The right
+        // quarter is a ramp of light from 0.9 to 2 × green's clip.
+        let (data, w, h) = sky_and(0.93, |_, col, color| {
+            let light = 0.9 + 1.1 * (col - 384) as f32 / 127.0;
+            match color {
+                1 if light > 0.968 => (0.968 + 0.05 * (light - 0.968)).min(1.0),
+                1 => light,
+                _ => 0.45 * light,
+            }
+        });
+        let levels =
+            detect_clip_levels(&data, w, (0, 0, w, h), &rggb(), 1.0, 0.0).expect("green clips");
+        assert!(levels.thresholds[0].is_none() && levels.thresholds[2].is_none());
+        let green = levels.thresholds[1].unwrap();
+        assert!((0.96..=0.972).contains(&green), "green threshold {green}");
+    }
+
+    #[test]
+    fn a_bright_surface_below_a_hard_clip_keeps_the_threshold() {
+        // A textured surface at 0.97–0.9995 of white in every colour near a
+        // hard-clipped area, over a sky reaching 0.99: its samples step up
+        // from the sky's density just like a bending response, but every
+        // colour rises alike there. (64 columns of it: about 3.6 × the sky's
+        // density per level, a step for `soft_onset` that the ONSET_RATIO
+        // walk leaves alone.)
+        let surface = |row: usize, col: usize, clipped: usize| {
+            if col >= 512 - clipped {
+                1.0
+            } else if col < 448 {
+                0.97 + 0.0295 * site_hash(row, col)
+            } else {
+                0.8
+            }
+        };
+        let (data, w, h) = sky_and(0.99, |row, col, _| surface(row, col, 32));
+        let pattern = Pattern::new(&rggb());
+        let maxima = [1.0f32; 3];
+        let (_, soft) = onset_thresholds(&data, w, (0, 0, w, h), &pattern, maxima, 1.0);
+        assert!(soft[1].is_some(), "the surface makes a step");
+        let levels = detect_clip_levels(&data, w, (0, 0, w, h), &rggb(), 1.0, 0.0).expect("clips");
+        for threshold in levels.thresholds {
+            let threshold = threshold.expect("every colour clips");
+            assert!(threshold >= 0.99, "threshold {threshold}");
+        }
+        // The same surface beside a greener sky (green 1.25 × red and blue
+        // there): green's ratio drops by a fifth from the sky to the
+        // surface, but stays put across the surface's own brightness.
+        let (w, h) = (512, 512);
+        let cfa = rggb();
+        let mut data = vec![0.0f32; w * h];
+        for row in 0..h {
+            for col in 0..w {
+                let green = cfa.color_at(row, col) == 1;
+                data[row * w + col] = if col >= 3 * w / 4 {
+                    surface(row, col, 32)
+                } else {
+                    let level = 0.6 + 0.39 * row as f32 / h as f32;
+                    if green { level } else { level / 1.25 }
+                };
+            }
+        }
+        let (_, soft) = onset_thresholds(&data, w, (0, 0, w, h), &pattern, maxima, 1.0);
+        assert!(soft[1].is_some(), "the surface makes a step in green");
+        let levels = detect_clip_levels(&data, w, (0, 0, w, h), &cfa, 1.0, 0.0).expect("clips");
+        let green = levels.thresholds[1].expect("green clips");
+        assert!(green >= 0.99, "mixed colours: green threshold {green}");
+        // With only a few hard-clipped green samples green does not clip:
+        // the step alone never makes a colour count as clipped.
+        let (data, w, h) = sky_and(0.99, |row, col, _| {
+            if row == 0 && col >= 500 {
+                1.0
+            } else {
+                surface(row, col, 0)
+            }
+        });
+        let (_, soft) = onset_thresholds(&data, w, (0, 0, w, h), &pattern, maxima, 1.0);
+        assert!(soft[1].is_none());
+        let levels = detect_clip_levels(&data, w, (0, 0, w, h), &rggb(), 1.0, 0.0);
+        assert!(levels.is_none_or(|levels| levels.thresholds[1].is_none()));
+    }
+
+    #[test]
+    fn highlights_rising_towards_a_hard_clip_are_no_plateau() {
+        // Highlights whose density rises threefold over the top 15 % towards
+        // a hard clip (a sky brightening into the sun).
+        let (w, h) = (512, 512);
+        let cfa = rggb();
+        let mut data = vec![0.0f32; w * h];
+        for row in 0..h {
+            for col in 0..w {
+                let u = site_hash(row, col);
+                data[row * w + col] = if col >= 7 * w / 8 {
+                    1.0
+                } else {
+                    let t = ((1.0 + 8.0 * u).sqrt() - 1.0) / 2.0;
+                    0.85 + 0.15 * t
+                };
+            }
+        }
+        let levels = detect_clip_levels(&data, w, (0, 0, w, h), &cfa, 1.0, 0.0).expect("clips");
+        for threshold in levels.thresholds {
+            let threshold = threshold.expect("every colour clips");
+            assert!(threshold >= 0.99, "threshold {threshold}");
+        }
+    }
+
     /// Reconstructs `data` (clip levels detected from it, nominal white 1.0).
     fn rebuild(data: &mut [f32], w: usize, h: usize, wb: [f32; 3]) -> Reconstruction {
         let cfa = rggb();
-        let levels = detect_clip_levels(data, w, (0, 0, w, h), &cfa, 1.0).expect("clips");
+        let levels = detect_clip_levels(data, w, (0, 0, w, h), &cfa, 1.0, 0.0).expect("clips");
         reconstruct_clipped_mosaic(
             data,
             w,
