@@ -155,7 +155,8 @@ pub fn people_person(parameters: &Value) -> Option<usize> {
 /// same key on one photo share it (two Sky layers, the same parts).
 fn run_key(selection: AutoSelection, parameters: &Value) -> String {
     match selection {
-        AutoSelection::Sky | AutoSelection::Depth => selection.name().to_string(),
+        AutoSelection::Depth => selection.name().to_string(),
+        AutoSelection::Sky => format!("Sky {}", sky_version(parameters)),
         AutoSelection::Subject => format!("Subject {}", subject_version(parameters)),
         AutoSelection::People => format!(
             "People {:?} {:?}",
@@ -176,12 +177,23 @@ pub fn subject_version(parameters: &Value) -> u32 {
         .map_or(1, |v| v.min(u32::MAX as u64) as u32)
 }
 
+/// The `skyVersion` of a Select Sky component's parameters: 1 when absent
+/// (selections saved before version 2 compute as they did),
+/// `rawtonic_segment::SKY_VERSION` for new ones.
+pub fn sky_version(parameters: &Value) -> u32 {
+    parameters
+        .get(crate::recipe_versions::SKY_VERSION_KEY)
+        .and_then(Value::as_u64)
+        .map_or(1, |v| v.min(u32::MAX as u64) as u32)
+}
+
 /// Runs the network of a selection.
 pub trait SelectionDetector: Send + Sync {
     /// The mask of `selection` on `warped` (the photo with its lens and
     /// transform geometry, linear light when `linear`), as the PNG data URL
     /// a recipe stores, at `warped`'s size. `parameters` are the
     /// component's: a Subject's `subjectVersion` (`subject_version`), a
+    /// Sky's `skyVersion` (`sky_version`), a
     /// People selection's parts and person (`people_parts`,
     /// `people_person`).
     fn detect(
@@ -588,6 +600,7 @@ mod tests {
         ) -> Result<String, String> {
             let version = match s {
                 AutoSelection::Subject => subject_version(parameters),
+                AutoSelection::Sky => sky_version(parameters),
                 AutoSelection::People => people_parts(parameters).len() as u32,
                 _ => 1,
             };
@@ -595,7 +608,7 @@ mod tests {
             Ok(format!(
                 "data:{}{}:{}x{}",
                 s.name(),
-                if s == AutoSelection::Subject && version > 1 {
+                if matches!(s, AutoSelection::Subject | AutoSelection::Sky) && version > 1 {
                     format!(" v{version}")
                 } else {
                     String::new()
@@ -776,6 +789,47 @@ mod tests {
         assert_eq!(
             adjustments["masks"][1]["subMasks"][0]["parameters"]["subjectVersion"],
             2
+        );
+    }
+
+    #[test]
+    fn each_sky_computes_at_its_own_version() {
+        // A Sky saved before version 2 (no `skyVersion`) keeps computing as
+        // it did; new ones share one run of their version.
+        let mut adjustments = json!({"masks": [
+            {"id": "a", "name": "Old", "visible": true, "subMasks": [
+                {"id": "o", "type": "ai-sky", "visible": true, "parameters": {"maskDataBase64": null}}]},
+            {"id": "b", "name": "New", "visible": true, "subMasks": [
+                {"id": "n", "type": "ai-sky", "visible": true, "parameters": {"maskDataBase64": null, "skyVersion": 2}},
+                {"id": "m", "type": "ai-sky", "visible": true, "invert": true, "parameters": {"maskDataBase64": null, "skyVersion": 2}}]}]});
+        let source = Arc::new(DynamicImage::new_rgb8(6, 4));
+        let detector = Fixed(Default::default());
+        detect_missing(
+            &mut adjustments,
+            &source,
+            false,
+            Some(&detector),
+            &mut || {},
+        )
+        .unwrap();
+        assert_eq!(
+            *detector.0.lock().unwrap(),
+            [(AutoSelection::Sky, 1), (AutoSelection::Sky, 2)]
+        );
+        let data = |l: usize, s: usize| {
+            adjustments["masks"][l]["subMasks"][s]["parameters"]["maskDataBase64"].clone()
+        };
+        assert_eq!(data(0, 0), "data:Sky:6x4");
+        assert_eq!(data(1, 0), "data:Sky v2:6x4");
+        assert_eq!(data(1, 1), "data:Sky v2:6x4");
+        assert_eq!(
+            adjustments["masks"][1]["subMasks"][0]["parameters"]["skyVersion"],
+            2
+        );
+        assert!(
+            adjustments["masks"][0]["subMasks"][0]["parameters"]
+                .get("skyVersion")
+                .is_none()
         );
     }
 

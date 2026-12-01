@@ -1930,7 +1930,8 @@ pub fn lightroom_masks(xmp: &str) -> (Vec<Value>, Vec<String>) {
                 ),
                 (Some("Mask/Image"), Some("2")) => (
                     "ai-sky",
-                    json!({masks::MASK_DATA_BASE64.into_name(): null, "grow": 0, "feather": 0}),
+                    json!({masks::MASK_DATA_BASE64.into_name(): null, "grow": 0, "feather": 0,
+                        "skyVersion": rawtonic_segment::SKY_VERSION}),
                 ),
                 // Lightroom's Landscape mask: one component per part, the
                 // part in `MaskSubCategoryID` (Classic 15's own Landscape
@@ -3095,6 +3096,11 @@ mod tests {
         let sky = &layers[0];
         assert_eq!(sky["name"], "Sky darker");
         assert_eq!(sky["subMasks"][0]["type"], "ai-sky");
+        // A new import keeps the fitted sky where the network sees sky.
+        assert_eq!(
+            sky["subMasks"][0]["parameters"]["skyVersion"],
+            rawtonic_segment::SKY_VERSION
+        );
         // Amount 0.5 halves every setting and the curve's lift; local
         // exposure is stored as EV / 4.
         assert_eq!(sky["adjustments"]["exposure"], json!(-1.2));

@@ -52,10 +52,15 @@ impl SelectionDetector for Models {
     ) -> Result<String, String> {
         use rawtonic_engine::ai_selections as sel;
         let mask = match selection {
-            AutoSelection::Sky => self
-                .segment
-                .sky()
-                .and_then(|m| rawtonic_segment::run_sky_seg_model(warped, &m, linear, None)),
+            AutoSelection::Sky => self.segment.sky().and_then(|m| {
+                rawtonic_segment::run_sky_seg_model(
+                    warped,
+                    &m,
+                    linear,
+                    None,
+                    sel::sky_version(parameters),
+                )
+            }),
             AutoSelection::Subject => self.segment.subject().and_then(|m| {
                 rawtonic_segment::subject_selection(
                     warped,
@@ -108,13 +113,17 @@ impl SelectionDetector for Models {
     }
 }
 
-/// Lightroom's Select Sky and Select Subject as the import translates them,
-/// with a straightened, transformed photo.
+/// Lightroom's Select Sky and Select Subject as the import translates them
+/// (a Sky imported before `skyVersion` 2 and one after), with a
+/// straightened, transformed photo.
 fn imported() -> Value {
     json!({"exposure": 0.3, "rotation": 1.2, "transformVertical": 8.0, "masks": [
         {"id": "sky", "name": "Sky", "visible": true, "opacity": 100.0, "invert": false, "adjustments": {"exposure": -1.5, "saturation": 30},
          "subMasks": [{"id": "s", "type": "ai-sky", "visible": true, "opacity": 100.0, "invert": false, "mode": "additive",
                        "parameters": {"maskDataBase64": null, "grow": 0, "feather": 0}}]},
+        {"id": "sky2", "name": "Sky v2", "visible": true, "opacity": 100.0, "invert": false, "adjustments": {"contrast": 20},
+         "subMasks": [{"id": "s2", "type": "ai-sky", "visible": true, "opacity": 100.0, "invert": false, "mode": "additive",
+                       "parameters": {"maskDataBase64": null, "grow": 0, "feather": 0, "skyVersion": 2}}]},
         {"id": "subject", "name": "Subject", "visible": true, "opacity": 100.0, "invert": false, "adjustments": {"exposure": 1.0},
          "subMasks": [{"id": "f", "type": "ai-foreground", "visible": true, "opacity": 100.0, "invert": false, "mode": "additive",
                        "parameters": {"maskDataBase64": null, "grow": 0, "feather": 0, "subjectVersion": 2}}]},
@@ -188,7 +197,11 @@ fn never_opened_as_kept() {
     assert!(error.contains("is not installed"), "{error}");
     assert!(!dir.path().join("missing.tif").exists());
 
-    compare_pending_and_kept(&source, dir.path(), &lensfun, &recipe, &models);
+    let kept = compare_pending_and_kept(&source, dir.path(), &lensfun, &recipe, &models);
+    // A Sky saved before version 2 and a new import's each keep their own.
+    let sky = |layer: usize| &kept["masks"][layer]["subMasks"][0]["parameters"];
+    assert!(sky(0).get("skyVersion").is_none());
+    assert_eq!(sky(1)["skyVersion"], rawtonic_segment::SKY_VERSION);
 }
 
 #[test]
