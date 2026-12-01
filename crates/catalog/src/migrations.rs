@@ -148,6 +148,8 @@ pub(crate) const MIGRATIONS: &[Migration] = &[
     Migration::sql(40, include_str!("../migrations/0040.sql")),
     // The text index's entries changed by key, not by a scan (FTSR1).
     Migration::sql(41, include_str!("../migrations/0041.sql")),
+    // Removing a photograph finds its records by index (VIDX1).
+    Migration::sql(42, include_str!("../migrations/0042.sql")),
 ];
 
 /// The newest schema: the last migration's.
@@ -270,6 +272,102 @@ mod tests {
         assert!(
             large_delete < small_delete + 100,
             "delete: {small_delete} steps at 20 photographs, {large_delete} at 800"
+        );
+    }
+
+    /// Virtual-machine steps of removing one photograph with the foreign
+    /// keys on (as the library runs), cascades to its other records included.
+    fn steps_for_removing_one_photograph(count: usize) -> i32 {
+        let dir = tempfile::tempdir().unwrap();
+        let lib = Library::create(&dir.path().join("Job"), "Job", Mode::Session).unwrap();
+        let capture = lib.directory.join("Capture");
+        std::fs::create_dir_all(&capture).unwrap();
+        let mut id = String::new();
+        for n in 0..count {
+            let path = capture.join(format!("DSC{n:05}.ARW"));
+            std::fs::write(&path, format!("fixture {n}")).unwrap();
+            let asset = lib.add_asset(&path).unwrap();
+            if n == count / 2 {
+                id = asset.id;
+            }
+        }
+        let foreign_keys: i64 = lib
+            .conn
+            .query_row("PRAGMA foreign_keys", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(foreign_keys, 1, "the library runs with foreign keys on");
+        let mut delete = lib.conn.prepare("DELETE FROM assets WHERE id=?").unwrap();
+        assert_eq!(delete.execute([&id]).unwrap(), 1);
+        delete.get_status(StatementStatus::VmStep)
+    }
+
+    /// Removing a photograph (emptying the Trash, compacting a subset) reads
+    /// its own records, not every record of the library (VIDX1, G72): the
+    /// cascade to `versions` had no plain index to find them by before
+    /// schema 42.
+    #[test]
+    fn removing_one_photograph_does_not_scan_the_versions() {
+        let small = steps_for_removing_one_photograph(20);
+        let large = steps_for_removing_one_photograph(800);
+        assert!(
+            large < small + 100,
+            "{small} steps at 20 photographs, {large} at 800"
+        );
+    }
+
+    /// Every foreign key to `assets` has a plain index (not a partial one,
+    /// which the cascade's lookup cannot use) with the key column first, so
+    /// removing a photograph finds its records in every table by index.
+    #[test]
+    fn every_foreign_key_to_assets_has_a_plain_index() {
+        let dir = tempfile::tempdir().unwrap();
+        let lib = Library::create(&dir.path().join("Job"), "Job", Mode::Session).unwrap();
+        let tables: Vec<String> = lib
+            .conn
+            .prepare("SELECT name FROM sqlite_master WHERE type='table'")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        let mut unindexed = Vec::new();
+        let mut checked = 0;
+        for table in &tables {
+            let keys: Vec<String> = lib
+                .conn
+                .prepare(&format!(
+                    "SELECT \"from\" FROM pragma_foreign_key_list('{table}') WHERE \"table\"='assets'"
+                ))
+                .unwrap()
+                .query_map([], |r| r.get(0))
+                .unwrap()
+                .collect::<rusqlite::Result<_>>()
+                .unwrap();
+            for key in keys {
+                checked += 1;
+                let indexed: i64 = lib
+                    .conn
+                    .query_row(
+                        &format!(
+                            "SELECT count(*) FROM pragma_index_list('{table}') l \
+                             WHERE l.partial=0 AND \
+                             (SELECT name FROM pragma_index_info(l.name) WHERE seqno=0)=?"
+                        ),
+                        [&key],
+                        |r| r.get(0),
+                    )
+                    .unwrap();
+                // A key that is the table's INTEGER PRIMARY KEY has no index
+                // entry of its own; none of the foreign keys is one.
+                if indexed == 0 {
+                    unindexed.push(format!("{table}.{key}"));
+                }
+            }
+        }
+        assert!(checked >= 15, "found only {checked} foreign keys to assets");
+        assert!(
+            unindexed.is_empty(),
+            "no plain index leads with the key of: {unindexed:?}"
         );
     }
 }
