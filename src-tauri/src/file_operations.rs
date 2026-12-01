@@ -1499,14 +1499,16 @@ pub fn shared_photo_refusal(
     with_same_name: bool,
 ) -> Result<Option<SharedTrash>, String> {
     let (groups, photos) = trash_groups(paths, with_same_name)?;
-    Ok(shared_photos(&photos)?.first().map(|(source, other)| SharedTrash {
-        refusal: format!(
-            "{} shares its file with {}; nothing was trashed",
-            source.display(),
-            other.display()
-        ),
-        photos: groups.iter().filter(|group| !group.is_empty()).count(),
-    }))
+    Ok(shared_photos(&photos)?
+        .first()
+        .map(|(source, other)| SharedTrash {
+            refusal: format!(
+                "{} shares its file with {}; nothing was trashed",
+                source.display(),
+                other.display()
+            ),
+            photos: groups.iter().filter(|group| !group.is_empty()).count(),
+        }))
 }
 
 /// The photos of `photos` whose file is also a photo of the active library
@@ -3269,7 +3271,11 @@ mod tests {
 
         fn assert_linked(one: &Path, two: &Path, bytes: &str) {
             let (a, b) = (fs::metadata(one).unwrap(), fs::metadata(two).unwrap());
-            assert_eq!((a.dev(), a.ino()), (b.dev(), b.ino()), "{one:?} and {two:?}");
+            assert_eq!(
+                (a.dev(), a.ino()),
+                (b.dev(), b.ino()),
+                "{one:?} and {two:?}"
+            );
             assert_eq!(a.nlink(), 2, "{one:?}");
             assert_eq!(fs::read_to_string(one).unwrap(), bytes);
         }
@@ -3289,7 +3295,10 @@ mod tests {
 
             let (photo, other) = linked_photo(&root, "A.RAF", &root.join("A-select.RAF"));
             let error = format!("{:#}", PlatformTrash.trash(&photo).unwrap_err());
-            assert!(error.contains("has no usable Trash on its drive"), "{error}");
+            assert!(
+                error.contains("has no usable Trash on its drive"),
+                "{error}"
+            );
             assert!(error.contains("A.RAF"), "{error}");
             assert_linked(&photo, &other, "raw bytes of A.RAF");
 
@@ -3298,11 +3307,18 @@ mod tests {
             let (inside, outside) = linked_photo(&job, "B.RAF", &root.join("B-select.RAF"));
             fs::write(job.join("B.RAF.rrdata"), "{}").unwrap();
             let error = format!("{:#}", PlatformTrash.trash(&job).unwrap_err());
-            assert!(error.contains("has no usable Trash on its drive"), "{error}");
+            assert!(
+                error.contains("has no usable Trash on its drive"),
+                "{error}"
+            );
             assert_linked(&inside, &outside, "raw bytes of B.RAF");
             assert_eq!(fs::read_to_string(job.join("B.RAF.rrdata")).unwrap(), "{}");
 
-            assert_eq!(home_trash_names(), before, "something reached the home Trash");
+            assert_eq!(
+                home_trash_names(),
+                before,
+                "something reached the home Trash"
+            );
         }
 
         /// Empty Trash of a session whose Trash folder holds a hard-linked
@@ -3333,7 +3349,12 @@ mod tests {
             assert_eq!(plan.entries.len(), 1);
             let (moved, failures) = move_trash_entries(&plan, |entry| {
                 journal
-                    .execute("trash", "Empty Trash", vec![Step::system_trash(entry)], &PlatformTrash)
+                    .execute(
+                        "trash",
+                        "Empty Trash",
+                        vec![Step::system_trash(entry)],
+                        &PlatformTrash,
+                    )
                     .map_err(|e| format!("{e:#}"))
             });
             assert!(moved.is_empty());
@@ -3344,7 +3365,11 @@ mod tests {
             );
             assert_linked(&trashed, &select, "raw bytes of C.RAF");
             assert!(journal.last_undoable().unwrap().is_none());
-            assert_eq!(home_trash_names(), before, "something reached the home Trash");
+            assert_eq!(
+                home_trash_names(),
+                before,
+                "something reached the home Trash"
+            );
         }
 
         /// One run trashing a photo on a drive whose Trash works and a
@@ -3363,7 +3388,10 @@ mod tests {
             };
             let far = tempfile::tempdir_in(foreign).unwrap();
             let near = tempfile::tempdir_in(working).unwrap();
-            let (far, near) = (far.path().canonical().unwrap(), near.path().canonical().unwrap());
+            let (far, near) = (
+                far.path().canonical().unwrap(),
+                near.path().canonical().unwrap(),
+            );
             let journal_dir = tempfile::tempdir().unwrap();
             let journal = Journal::open(&journal_dir.path().join("journal.sqlite")).unwrap();
             let before = home_trash_names();
@@ -3382,7 +3410,10 @@ mod tests {
                 .unwrap_err();
             let error = format!("{error:#}");
             assert!(error.contains("Nothing was changed"), "{error}");
-            assert!(error.contains("has no usable Trash on its drive"), "{error}");
+            assert!(
+                error.contains("has no usable Trash on its drive"),
+                "{error}"
+            );
             assert_eq!(fs::metadata(&plain).unwrap().ino(), inode);
             assert_eq!(fs::read_to_string(&plain).unwrap(), "raw bytes of D.RAF");
             assert_linked(&linked, &other, "raw bytes of E.RAF");
@@ -3390,14 +3421,23 @@ mod tests {
             let (name, kept) = linked_photo(&near, "F.RAF", &near.join("F-select.RAF"));
             let inode = fs::metadata(&name).unwrap().ino();
             let op = journal
-                .execute("trash", "Move to Trash", plan_trash(&[vec![name.clone()]]), &PlatformTrash)
+                .execute(
+                    "trash",
+                    "Move to Trash",
+                    plan_trash(&[vec![name.clone()]]),
+                    &PlatformTrash,
+                )
                 .unwrap();
             assert!(!name.exists());
             assert_eq!(fs::read_to_string(&kept).unwrap(), "raw bytes of F.RAF");
             journal.undo(&op.id, &PlatformTrash).unwrap();
             assert_eq!(fs::metadata(&name).unwrap().ino(), inode);
             assert_linked(&name, &kept, "raw bytes of F.RAF");
-            assert_eq!(home_trash_names(), before, "something reached the home Trash");
+            assert_eq!(
+                home_trash_names(),
+                before,
+                "something reached the home Trash"
+            );
         }
     }
 }
