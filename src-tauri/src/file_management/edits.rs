@@ -147,23 +147,21 @@ fn write_editor_save(
     let json_string = serde_json::to_string_pretty(&metadata).map_err(|e| e.to_string())?;
     // The library committed first: only the file beside the photograph
     // missing is a saved edit with a note, as in a batch save.
-    let sidecar_unwritten = match crate::session_bridge::write_editor_sidecar(
-        &sidecar_path,
-        json_string,
-    ) {
-        Ok(()) => None,
-        Err(e) => match crate::session_bridge::saved_in_library(&e) {
-            Some(unwritten) => Some(
-                SidecarEdits {
-                    unwritten: vec![(path.to_string(), unwritten.to_string())],
-                    ..SidecarEdits::default()
-                }
-                .unwritten_note(1)
-                .unwrap_or_default(),
-            ),
-            None => return Err(e.to_string()),
-        },
-    };
+    let sidecar_unwritten =
+        match crate::session_bridge::write_editor_sidecar(&sidecar_path, json_string) {
+            Ok(()) => None,
+            Err(e) => match crate::session_bridge::saved_in_library(&e) {
+                Some(unwritten) => Some(
+                    SidecarEdits {
+                        unwritten: vec![(path.to_string(), unwritten.to_string())],
+                        ..SidecarEdits::default()
+                    }
+                    .unwritten_note(1)
+                    .unwrap_or_default(),
+                ),
+                None => return Err(e.to_string()),
+            },
+        };
 
     Ok((
         metadata,
