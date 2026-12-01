@@ -7,6 +7,7 @@ import {
   conflictingActions,
   fieldOwnsKey,
   comboKeyChar,
+  comboKeyLabels,
   formatCombo,
   eventCode,
   normalizeCombo,
@@ -14,6 +15,8 @@ import {
   splitByView
 } from './keyboardUtils';
 import { setLayoutChars } from './keyboardLayout';
+import { paletteCommands } from './commandPalette';
+import { bracketKeyLabels } from './bracketKeys';
 
 describe('keybinds', () => {
   it.each([
@@ -107,31 +110,41 @@ describe('keybinds', () => {
     expect(shortcutHint('copy_files', null, 'macos')).toBeNull();
   });
 
-  it('names a dead key by its US place, not by a speck like "¨"', () => {
+  it('names a dead key by the mark on its keycap, not by its US place (ROT1)', () => {
+    // Swiss German: the keycap at the US "]" place prints ¨; "]" there would send the user
+    // looking for a key the keyboard does not show.
     setLayoutChars(
       new Map([
         ['BracketRight', '¨'],
-        ['BracketLeft', 'ü']
-      ])
-    );
-    try {
-      expect(formatCombo(['BracketRight'], 'windows')).toBe(']');
-      expect(formatCombo(['BracketLeft'], 'windows')).toBe('Ü');
-      expect(comboKeyChar('BracketRight')).toBe('¨'); // native menu key equivalents keep the real character
-    } finally {
-      setLayoutChars(new Map());
-    }
-  });
-
-  it("keeps a dead key's own character when its US name is typed by another key", () => {
-    setLayoutChars(
-      new Map([
-        ['BracketRight', '¨'],
-        ['BracketLeft', ']']
+        ['BracketLeft', 'ü'],
+        ['Equal', '^'],
+        ['Minus', "'"]
       ])
     );
     try {
       expect(formatCombo(['BracketRight'], 'windows')).toBe('¨');
+      expect(formatCombo(['BracketLeft'], 'windows')).toBe('Ü');
+      expect(formatCombo(['Equal'], 'windows')).toBe('^');
+      expect(comboKeyChar('BracketRight')).toBe('¨');
+      // Zoom In (⌘/Ctrl with Equal) reads + everywhere, also key by key in Preferences.
+      expect(shortcutHint('zoom_in', null, 'windows')).toBe('Ctrl++');
+      expect(comboKeyLabels(['ctrl', 'Equal'], 'windows')).toEqual(['Ctrl', '+']);
+      expect(comboKeyLabels(['ctrl', 'Equal'], 'macos')).toEqual(['⌘', '+']);
+      expect(comboKeyLabels(['Equal'], 'windows')).toEqual(['^']);
+      expect(comboKeyLabels(['BracketRight'], 'windows')).toEqual(['¨']);
+      // A recorded Ctrl+Shift+' (the key beside 0) is that physical key: matching keeps the Shift,
+      // so it must not read "-" (pressing the hyphen key would not run it).
+      const shiftedApostrophe = new KeyboardEvent('keydown', {
+        code: 'Minus',
+        key: '?',
+        ctrlKey: true,
+        shiftKey: true
+      });
+      expect(normalizeCombo(shiftedApostrophe, 'windows')).toEqual(['ctrl', 'shift', 'Minus']);
+      expect(comboKeyLabels(['ctrl', 'shift', 'Minus'], 'windows')).toEqual(['Ctrl', 'Shift', "'"]);
+      expect(formatCombo(['ctrl', 'shift', 'Minus'], 'windows')).toBe("Ctrl+Shift+'");
+      expect(formatCombo(['ctrl', 'shift', 'Minus'], 'macos')).toBe("⇧⌘'");
+      expect(comboKeyLabels(['ctrl', 'Minus'], 'windows')).toEqual(['Ctrl', '-']);
     } finally {
       setLayoutChars(new Map());
     }
@@ -180,6 +193,19 @@ describe.each([
     right: { key: '+', label: '+' }
   },
   {
+    layout: 'Swiss German QWERTZ',
+    // The dead ¨ key is named by its own mark, never by the US "]" (WUIWIN1: "Ü" beside "]").
+    chars: { BracketLeft: 'ü', BracketRight: '¨', Equal: '^', KeyY: 'z', KeyZ: 'y' },
+    left: { key: 'ü', label: 'Ü' },
+    right: { key: '¨', label: '¨' }
+  },
+  {
+    layout: 'US',
+    chars: { BracketLeft: '[', BracketRight: ']', Equal: '=' },
+    left: { key: '[', label: '[' },
+    right: { key: ']', label: ']' }
+  },
+  {
     layout: 'Brazilian ABNT2',
     // The dead acute key is beside a plain "[" key, so "[" would be ambiguous.
     chars: { BracketLeft: '´', BracketRight: '[', Backslash: ']' },
@@ -218,6 +244,31 @@ describe.each([
     expect(macItem?.shortcut).toEqual(shortcut);
     expect(macItem?.shortcutLabel).toBe(macLabel);
     expect(menuItems('windows').find((item) => item.id === id)?.shortcutLabel).toBe(windowsLabel);
+  });
+
+  it.each([
+    ['macos', '⇧'],
+    ['windows', 'Shift+']
+  ] as const)('names the same keycaps in the palette, tooltips and brush hints on %s', (platform, shift) => {
+    const palette = paletteCommands(
+      (key) => (typeof key === 'string' ? key : key[0]),
+      null,
+      platform,
+      () => true
+    );
+    const shortcut = (id: string) => palette.find((command) => command.id === id)?.shortcut;
+    expect(shortcut('rotate_left')).toBe(left.label);
+    expect(shortcut('rotate_right')).toBe(right.label);
+    expect(shortcut('stack_move_up')).toBe(`${shift}${left.label}`);
+    expect(shortcut('stack_move_down')).toBe(`${shift}${right.label}`);
+    expect(shortcutHint('rotate_left', null, platform)).toBe(left.label);
+    expect(shortcutHint('rotate_right', null, platform)).toBe(right.label);
+    expect(bracketKeyLabels(platform)).toEqual({ smaller: left.label, larger: right.label });
+    // Preferences names the keys one by one in the combo's context: Zoom In stays +.
+    expect(comboKeyLabels(['BracketLeft'], platform)).toEqual([left.label]);
+    expect(comboKeyLabels(['shift', 'BracketRight'], platform)).toEqual(['Shift', right.label]);
+    expect(comboKeyLabels(['ctrl', 'Equal'], platform)).toEqual([platform === 'macos' ? '⌘' : 'Ctrl', '+']);
+    expect(shortcut('zoom_in')).toBe(platform === 'macos' ? '⌘+' : 'Ctrl++');
   });
 
   it.each(['macos', 'windows'] as const)('shows distinct Rotate labels on %s', (platform) => {

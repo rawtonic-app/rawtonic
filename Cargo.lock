@@ -5877,6 +5877,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "half",
+ "libc",
  "ndarray",
  "objc2",
  "objc2-core-ml",
@@ -6091,6 +6092,7 @@ dependencies = [
  "rawler",
  "rawtonic-catalog",
  "rawtonic-fs",
+ "rawtonic-interop",
  "rawtonic-merge",
  "rawtonic-metadata",
  "rawtonic-naming",

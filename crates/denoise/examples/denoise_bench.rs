@@ -34,6 +34,10 @@ type Mosaic = (Vec<f32>, usize, usize, [u8; 4]);
 struct Capture(Mutex<Option<Mosaic>>);
 
 impl MosaicDenoiser for Capture {
+    fn result_identity(&self) -> String {
+        "capture".into()
+    }
+
     fn denoise(&self, m: &[f32], w: usize, h: usize, p: [u8; 4]) -> Result<Vec<f32>> {
         *self.0.lock().unwrap() = Some((m.to_vec(), w, h, p));
         Ok(m.to_vec())

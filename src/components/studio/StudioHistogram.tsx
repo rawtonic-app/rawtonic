@@ -12,6 +12,7 @@ import {
   parseExposureTime
 } from '../../utils/captureInfo';
 import type { OutputColorSpace } from '../ui/ExportImportProperties';
+import { histogramX, useScopePointerStore } from '../../utils/scopeSamples';
 
 export function histogramBins(channel: unknown): number[] {
   const bins = Array.isArray(channel) ? channel : (channel as { data?: unknown })?.data;
@@ -98,6 +99,15 @@ export function histogramPaths(histogram: unknown): (string | null)[] {
   );
 }
 
+/** A tick on the baseline at the luma of the pixels under the pointer on
+ * the photograph (the vectorscope's ring shows their colour). */
+function PointerTick() {
+  const luma = useScopePointerStore((s) => s.pointer?.luma);
+  if (luma === undefined) return null;
+  const x = histogramX(luma);
+  return <line className="studio-histogram-pointer" data-luma={Math.round(luma)} x1={x} x2={x} y1={70} y2={84} />;
+}
+
 /** The histogram's curves, drawn from the store without rendering: scope
  * updates arrive ten times a second during drags (useEditorStoreDom). */
 const HistogramPlot = memo(function HistogramPlot() {
@@ -135,6 +145,7 @@ const HistogramPlot = memo(function HistogramPlot() {
             className={`histogram-${channel}`}
           />
         ))}
+        <PointerTick />
       </svg>
     </div>
   );

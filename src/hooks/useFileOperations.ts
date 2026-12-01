@@ -378,7 +378,6 @@ type FileOperationText =
   | 'copyFilesFailed'
   | 'createFolderFailed'
   | 'deleteFailed'
-  | 'deleteSharedFile'
   | 'keptCopyIncomplete'
   | 'keptCopyTrashed'
   | 'keptCopyTrashFailed'
@@ -407,6 +406,10 @@ type FileOperationText =
   | 'trashOutOfLibrarySome'
   | 'trashOutOfLibraryTitle'
   | 'trashSelectedOnly'
+  | 'trashSharedConfirm'
+  | 'trashSharedMessage'
+  | 'trashSharedOthers'
+  | 'trashSharedTitle'
   | 'trashTitle'
   | 'undoFailed'
   | 'undoHint'
@@ -579,8 +582,14 @@ export function useFileOperations(
   // native plan exposes their exact set, protect each source folder as well.
   const withSourceParents = (paths: string[]) => [...paths, ...paths.map(dirname)];
 
+  /** Trashes photos; `onlyTheseNames` after the user chose, in the dialog
+   * that names a photo sharing its file (a hard link) with another photo of
+   * the library, to move only the selected name (G40): the other keeps it. */
   const executeDelete = useCallback(
-    async (pathsToDelete: Array<string>, options = { includeAssociated: false }) => {
+    async function trash(
+      pathsToDelete: Array<string>,
+      options: { includeAssociated: boolean; onlyTheseNames?: boolean } = { includeAssociated: false }
+    ): Promise<void> {
       if (!pathsToDelete || pathsToDelete.length === 0) return;
 
       const { libraryActivePath, setLibrary } = useLibraryStore.getState();
@@ -592,11 +601,43 @@ export function useFileOperations(
       const activePath = selectedImage && viewerShown(useUIStore.getState()) ? selectedImage.path : libraryActivePath;
       const nextImagePath = activePath ? photoAfterRemoval(sortedImageList, activePath, pathsToDelete) : null;
 
+      // Ask before anything changes (no file, no recipe, no undo history),
+      // so Cancel leaves the Redo list as it was.
+      const askAboutSharedFile = (shared: { name: string; other: string }) => {
+        const others = pathsToDelete.length > 1 ? ` ${ops('trashSharedOthers')}` : '';
+        useUIStore.getState().setUI({
+          confirmModalState: {
+            confirmText: ops('trashSharedConfirm'),
+            // Undoable, and the other name keeps the file: not destructive.
+            confirmVariant: 'primary',
+            isOpen: true,
+            message: `${ops('trashSharedMessage', { ...shared, hint: undoHint() })}${others}`,
+            onConfirm: () => trash(pathsToDelete, { ...options, onlyTheseNames: true }),
+            title: ops('trashSharedTitle')
+          }
+        });
+      };
+      if (!options.onlyTheseNames) {
+        const refusal = await invoke<string | null>(Invokes.SharedTrashRefusal, {
+          paths: pathsToDelete,
+          includeAssociated: options.includeAssociated
+        }).catch(() => null);
+        const shared = refusal ? sharedFileRefusal(refusal) : null;
+        if (shared) {
+          askAboutSharedFile(shared);
+          return;
+        }
+      }
+
       try {
         if (!(await saveEditsFirst(pathsToDelete, options.includeAssociated))) return;
         const command = options.includeAssociated ? Invokes.DeleteFilesWithAssociated : Invokes.DeleteFilesFromDisk;
         const summary = await fileAction(
-          () => invoke<FileOperationSummary>(command, { paths: pathsToDelete }),
+          () =>
+            invoke<FileOperationSummary>(command, {
+              paths: pathsToDelete,
+              onlyTheseNames: options.onlyTheseNames ?? false
+            }),
           'trash',
           undefined,
           undefined,
@@ -639,7 +680,12 @@ export function useFileOperations(
       } catch (err) {
         console.error('Failed to delete files:', err);
         const shared = sharedFileRefusal(err);
-        notify.error(shared ? ops('deleteSharedFile', shared) : ops('deleteFailed', { error: String(err) }));
+        // A link made after the check above: ask now.
+        if (shared && !options.onlyTheseNames) {
+          askAboutSharedFile(shared);
+          return;
+        }
+        notify.error(ops('deleteFailed', { error: String(err) }));
       }
     },
     [refreshImageList, refreshAllFolderTrees, handleBackToLibrary, sortedImageList, handleImageSelect]

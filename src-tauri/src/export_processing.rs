@@ -13,7 +13,7 @@ use crate::state::ai::AiState;
 use crate::state::export::ExportState;
 use crate::state::lock::lock_recover;
 use std::borrow::Cow;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -468,15 +468,16 @@ pub(crate) fn render_prepared_unedited(
 
 /// Loads the AI Denoise models these photos' recipes use (each a recipe
 /// and its photo's path, `?vc=` included), once each; photos that need it
-/// fail one by one if it cannot be had.
+/// fail one by one if it cannot be had. They stay loaded while the
+/// returned guard lives (`ai_denoise::Keep`).
 pub(crate) async fn prepare_ai_denoise<V: std::borrow::Borrow<Value>, P: AsRef<str>>(
     app_handle: &tauri::AppHandle,
     photos: impl IntoIterator<Item = (V, P)> + Send + 'static,
-) {
+) -> crate::ai_denoise::Keep {
     let models = tauri::async_runtime::spawn_blocking(move || denoise_models(photos))
         .await
         .unwrap_or_default();
-    load_denoise_models(app_handle, models).await;
+    load_denoise_models(app_handle, models, || false).await.0
 }
 
 /// The AI Denoise models `recipes` use.
@@ -497,13 +498,136 @@ pub(crate) fn denoise_models<V: std::borrow::Borrow<Value>, P: AsRef<str>>(
         .collect()
 }
 
-/// Loads `models` (`denoise_models`), once each.
-async fn load_denoise_models(app_handle: &tauri::AppHandle, models: BTreeSet<usize>) {
-    for model in models {
-        if let Err(e) = crate::ai_denoise::denoiser(app_handle, model).await {
-            log::warn!("AI Denoise unavailable for this export: {e}");
+/// Loads `models` (`denoise_models`), once each, and keeps them (only
+/// them; an export without AI Denoise keeps none) loaded while the
+/// returned guard lives: the photos take them from `AiState::denoisers`
+/// (`load_export_base_image`), so an idle or memory-pressure unload must
+/// not drop them under it. Stops loading when `cancelled`. Also returns the
+/// models that did not load (`FailedModels`).
+async fn load_denoise_models(
+    app_handle: &tauri::AppHandle,
+    models: BTreeSet<usize>,
+    cancelled: impl Fn() -> bool + Sync,
+) -> (crate::ai_denoise::Keep, FailedModels) {
+    let keep = crate::ai_denoise::keep(&app_handle.state::<AiState>(), models.iter().copied());
+    let mut failed = BTreeMap::new();
+    for model in one_per_network(&models) {
+        match crate::ai_denoise::denoiser_unless_cancelled(app_handle, model, &cancelled).await {
+            None => break,
+            Some(Err(e)) => {
+                log::warn!("AI Denoise unavailable for this export: {e}");
+                failed.insert(crate::ai_denoise::slot(model), false);
+            }
+            Some(Ok(_)) => {}
         }
     }
+    (keep, FailedModels(Mutex::new(failed)))
+}
+
+/// The first of `models` for each network (`ai_denoise::slot`): model IDs
+/// that share one are loaded, and tried again, once (G74/MEMUNL2 review r3).
+fn one_per_network(models: &BTreeSet<usize>) -> Vec<usize> {
+    let mut seen = BTreeSet::new();
+    models
+        .iter()
+        .copied()
+        .filter(|&model| seen.insert(crate::ai_denoise::slot(model)))
+        .collect()
+}
+
+/// The AI Denoise models that failed to load when an export run began (by
+/// `ai_denoise::slot`: model IDs sharing a network count once), each with
+/// whether a photo has tried it again since. A later photo tries one
+/// again once per run (a download or a drive that was missing then), held
+/// under the lock so that photos running side by side make one attempt, not
+/// one each (G74/MEMUNL2 review r1).
+#[derive(Default)]
+pub(crate) struct FailedModels(Mutex<BTreeMap<usize, bool>>);
+
+/// Keeps the AI Denoise models of one export photo (`pinned`, from `path`)
+/// loaded while the guard lives, loading again those not loaded when it
+/// starts: one an unload dropped since the run started, or one that failed
+/// when the run began (`failed`: once per run). A run keeps only the models
+/// of the photos it still exports (G74/MEMUNL1 review r2). Nothing is
+/// loaded once `cancelled`.
+fn keep_photo_denoisers(
+    app_handle: &tauri::AppHandle,
+    pinned: Option<&PinnedPhoto>,
+    path: &str,
+    failed: &FailedModels,
+    cancelled: impl Fn() -> bool + Sync,
+) -> crate::ai_denoise::Keep {
+    let models = pinned
+        .map(|p| denoise_models([(&p.adjustments, path)]))
+        .unwrap_or_default();
+    let cancelled = &cancelled;
+    keep_models_loaded(
+        &app_handle.state::<AiState>(),
+        &models,
+        path,
+        failed,
+        cancelled,
+        // A blocking worker, not the async runtime: waiting here is fine;
+        // Cancel ends the wait and the download.
+        |model| match tauri::async_runtime::block_on(crate::ai_denoise::denoiser_unless_cancelled(
+            app_handle, model, cancelled,
+        )) {
+            Some(loaded) => loaded.map(drop).map_err(|e| e.to_string()),
+            None => Err("the export was cancelled".to_string()),
+        },
+    )
+}
+
+/// `keep_photo_denoisers` with the loading of a model (`load`) given.
+fn keep_models_loaded(
+    ai_state: &AiState,
+    models: &BTreeSet<usize>,
+    path: &str,
+    failed: &FailedModels,
+    cancelled: impl Fn() -> bool,
+    load: impl Fn(usize) -> Result<(), String>,
+) -> crate::ai_denoise::Keep {
+    let (keep, missing) = crate::ai_denoise::keep_for_photo(ai_state, models);
+    for model in missing {
+        if cancelled() {
+            break;
+        }
+        let slot = crate::ai_denoise::slot(model);
+        let mut tried = lock_recover(&failed.0);
+        match tried.get(&slot).copied() {
+            // Tried again already: it stays unavailable for this run.
+            Some(true) => {}
+            // The first photo to find it tries it again, the others wait for
+            // that attempt (held under the lock) and then find its result.
+            Some(false) => {
+                if cancelled() {
+                    break;
+                }
+                match load(model) {
+                    Ok(()) => {
+                        tried.remove(&slot);
+                    }
+                    // Ended by Cancel: no attempt that failed.
+                    Err(_) if cancelled() => break,
+                    Err(e) => {
+                        tried.insert(slot, true);
+                        log::warn!("AI Denoise could not be loaded again for {path}: {e}");
+                    }
+                }
+            }
+            None => {
+                drop(tried);
+                match load(model) {
+                    Err(_) if cancelled() => break,
+                    Err(e) => {
+                        log::warn!("AI Denoise could not be loaded again for {path}: {e}");
+                    }
+                    Ok(()) => {}
+                }
+            }
+        }
+    }
+    keep
 }
 
 /// Use the Export dialog's downloader before headless exports. The workers
@@ -1477,7 +1601,15 @@ pub(crate) async fn export_images_impl(
             // Start the GPU first so the model follows its provider policy.
             prepare_headless_super_resolution(&app_handle, &targets).await;
         }
-        load_denoise_models(&app_handle, photos.denoise_models.clone()).await;
+        // Loaded once for the run (a missing model fails its photos one by
+        // one); each photo keeps its own while it runs (`keep_photo_denoisers`).
+        let (loaded_for_run, denoise_failed) =
+            load_denoise_models(&app_handle, photos.denoise_models.clone(), || {
+                cancellation_token.load(Ordering::SeqCst)
+            })
+            .await;
+        drop(loaded_for_run);
+        let denoise_failed = Arc::new(denoise_failed);
         let settings = crate::state::settings::current(&app_handle);
         let targets = Arc::new(targets);
 
@@ -1524,6 +1656,7 @@ pub(crate) async fn export_images_impl(
             let photos = photos.clone();
             let used_paths_clone = Arc::clone(&used_paths);
             let lane = lanes.take();
+            let denoise_failed = Arc::clone(&denoise_failed);
             let memory_run = Arc::clone(&memory_run);
 
             let handle = tokio::task::spawn_blocking(move || {
@@ -1532,6 +1665,13 @@ pub(crate) async fn export_images_impl(
                     // its export still reads or stores (the EXIF its decode
                     // caches) goes there, never to the library open now.
                     let pinned = (photos.read)(global_index);
+                    let _denoisers_kept = keep_photo_denoisers(
+                        &app_handle_clone,
+                        pinned.as_ref().ok(),
+                        &image_path_str,
+                        &denoise_failed,
+                        || cancellation_token_clone.load(Ordering::SeqCst),
+                    );
                     // Not started before the memory budget has room for it
                     // (or it is the only photo in flight), counted until its
                     // files are written; it stops waiting when no job of it
@@ -4065,6 +4205,134 @@ fn estimate_sizes(
 
 #[cfg(test)]
 mod tests {
+    /// G74/MEMUNL2 (review r1): a photo loads again every model of its
+    /// recipe that is not loaded when it starts. One that failed when the
+    /// run began (a download or a drive that was missing then) is tried once
+    /// more for the whole run, photos side by side making one attempt; none
+    /// is loaded after Cancel.
+    #[test]
+    fn a_model_that_failed_at_the_start_of_the_run_is_retried_once_and_not_after_cancel() {
+        use std::collections::BTreeSet;
+        use std::sync::{
+            Mutex,
+            atomic::{AtomicUsize, Ordering},
+        };
+        let ai_state = crate::state::ai::AiState::default();
+        let wanted: BTreeSet<usize> = [1, 2].into();
+        let failed = |models: &[usize]| {
+            super::FailedModels(Mutex::new(
+                models
+                    .iter()
+                    .map(|&m| (crate::ai_denoise::slot(m), false))
+                    .collect(),
+            ))
+        };
+        let calls = AtomicUsize::new(0);
+        let failing = |_: usize| {
+            calls.fetch_add(1, Ordering::SeqCst);
+            Err("not installed".to_string())
+        };
+        // Model 1 failed at the start, 2 loaded then and was unloaded since:
+        // both are tried again by the first photo.
+        let run = failed(&[1]);
+        let photo = |run: &super::FailedModels, cancelled: bool| {
+            drop(super::keep_models_loaded(
+                &ai_state,
+                &wanted,
+                "a.RAF",
+                run,
+                || cancelled,
+                failing,
+            ))
+        };
+        photo(&run, false);
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
+        // The next photo: the unloaded one again, the failed one no more.
+        photo(&run, false);
+        assert_eq!(calls.load(Ordering::SeqCst), 3);
+        // Cancelled: nothing is tried.
+        photo(&failed(&[1, 2]), true);
+        assert_eq!(calls.load(Ordering::SeqCst), 3, "no load after Cancel");
+        // Four photos side by side find the failed model: one attempt.
+        let (run, calls) = (failed(&[1, 2]), AtomicUsize::new(0));
+        std::thread::scope(|scope| {
+            for _ in 0..4 {
+                scope.spawn(|| {
+                    drop(super::keep_models_loaded(
+                        &ai_state,
+                        &wanted,
+                        "a.RAF",
+                        &run,
+                        || false,
+                        |_| {
+                            calls.fetch_add(1, Ordering::SeqCst);
+                            std::thread::sleep(std::time::Duration::from_millis(30));
+                            Err("stalled".to_string())
+                        },
+                    ));
+                });
+            }
+        });
+        assert_eq!(
+            calls.load(Ordering::SeqCst),
+            2,
+            "one attempt per failed model"
+        );
+        // Model IDs that share a network (on Windows and Linux 0 and 1, on
+        // macOS every ID above 1) are one failed model: one attempt.
+        let (run, aliased) = (failed(&[1]), AtomicUsize::new(0));
+        let both: BTreeSet<usize> = [1, 7].into();
+        drop(super::keep_models_loaded(
+            &ai_state,
+            &both,
+            "a.RAF",
+            &run,
+            || false,
+            |_| {
+                aliased.fetch_add(1, Ordering::SeqCst);
+                Err("not installed".to_string())
+            },
+        ));
+        assert_eq!(
+            aliased.load(Ordering::SeqCst),
+            1,
+            "one attempt for aliased IDs"
+        );
+        // A retry that succeeds frees the model: it is an ordinary one again.
+        let run = failed(&[1]);
+        let ok = AtomicUsize::new(0);
+        for _ in 0..2 {
+            drop(super::keep_models_loaded(
+                &ai_state,
+                &[1].into(),
+                "a.RAF",
+                &run,
+                || false,
+                |_| {
+                    ok.fetch_add(1, Ordering::SeqCst);
+                    Ok(())
+                },
+            ));
+        }
+        assert_eq!(ok.load(Ordering::SeqCst), 2);
+    }
+
+    /// G74/MEMUNL2 review r3: the preload tries a network once, whichever
+    /// recipe IDs name it (on Windows and Linux 0 and 1 are one model).
+    #[test]
+    fn the_preload_tries_each_network_once() {
+        use std::collections::BTreeSet;
+        let ids =
+            |ids: &[usize]| super::one_per_network(&ids.iter().copied().collect::<BTreeSet<_>>());
+        #[cfg(not(target_os = "macos"))]
+        assert_eq!(ids(&[0, 1]), [0], "legacy and current Full are one model");
+        #[cfg(target_os = "macos")]
+        assert_eq!(ids(&[0, 1]), [0, 1], "two Core ML packages");
+        assert_eq!(ids(&[1, 7]), [1], "IDs that alias");
+        assert_eq!(ids(&[1, 2, 3]), [1, 2, 3], "Fast and X-Trans are their own");
+        assert_eq!(ids(&[]), Vec::<usize>::new());
+    }
+
     #[test]
     fn the_size_estimate_follows_a_jpeg_size_limit() {
         let settings = |kb: Option<u32>| -> super::ExportSettings {

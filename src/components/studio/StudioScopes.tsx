@@ -1,10 +1,17 @@
-import { memo, useMemo, useRef } from 'react';
+import { memo, useEffect, useMemo, useRef, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { convertFileSrc } from '@tauri-apps/api/core';
 import { useTranslation } from 'react-i18next';
 import { useEditorStore } from '../../store/useEditorStore';
 import { useEditorStoreDom } from '../../hooks/useEditorStoreDom';
 import { useSettingsStore } from '../../store/useSettingsStore';
 import type { WaveformData } from '../ui/AppProperties';
+import {
+  VECTOR_CENTER,
+  VECTOR_RADIUS,
+  sendScopeView,
+  useScopePointerStore,
+  vectorscopeView
+} from '../../utils/scopeSamples';
 
 /** The scope modes, as `calculate_waveform_from_image` (scopes.rs) names them. */
 export const SCOPE_MODES = ['luma', 'rgb', 'parade', 'vectorscope'] as const;
@@ -56,46 +63,120 @@ function WaveformGraticule({ parade }: { parade: boolean }) {
   );
 }
 
+/** The point of the vectorscope image at `degrees` (counter-clockwise from
+ * +Cb) and `radius` pixels from the centre. */
+function polar(degrees: number, radius: number): [number, number] {
+  const angle = (degrees * Math.PI) / 180;
+  return [VECTOR_CENTER + radius * Math.cos(angle), VECTOR_CENTER - radius * Math.sin(angle)];
+}
+
+/** The skin range's sector: between its two hue angles, out to the radius
+ * skin reaches at full luma. */
+export function skinRangePath(range: NonNullable<WaveformData['skinRange']>, zoom: number): string {
+  const radius = Math.min(VECTOR_RADIUS, range.radius * zoom);
+  const [x1, y1] = polar(range.fromDegrees, radius);
+  const [x2, y2] = polar(range.toDegrees, radius);
+  // Counter-clockwise in the scope is counter-clockwise on screen: sweep 0.
+  return `M${VECTOR_CENTER} ${VECTOR_CENTER} L${x1} ${y1} A${radius} ${radius} 0 0 0 ${x2} ${y2} Z`;
+}
+
+/** A rim segment lights from this share of the frame's pixels (1 in 10 000:
+ * a 21 × 21 patch of a 4 MP preview) and is fully lit at 1 %. */
+export const RIM_LIT_SHARE = 1e-4;
+const RIM_FULL_SHARE = 1e-2;
+
+/** The rim gauge's lit segments: per 5° bin whose clipped, saturated share
+ * reaches `RIM_LIT_SHARE`, its arc on the rim and its strength (0.4–1). */
+export function rimSegments(shares: readonly number[] | undefined): { bin: number; d: string; strength: number }[] {
+  if (!shares?.length) return [];
+  const step = 360 / shares.length;
+  const radius = VECTOR_RADIUS - 1.5;
+  return shares.flatMap((share, bin) => {
+    if (!(share >= RIM_LIT_SHARE)) return [];
+    const [x1, y1] = polar(bin * step, radius);
+    const [x2, y2] = polar((bin + 1) * step, radius);
+    const strength =
+      0.4 + 0.6 * Math.min(1, Math.log10(share / RIM_LIT_SHARE) / Math.log10(RIM_FULL_SHARE / RIM_LIT_SHARE));
+    return [{ bin, d: `M${x1} ${y1} A${radius} ${radius} 0 0 0 ${x2} ${y2}`, strength }];
+  });
+}
+
 function VectorscopeGraticule({
   skinLineDegrees,
-  targets
+  skinRange,
+  targets,
+  zoom
 }: {
   skinLineDegrees: number | undefined;
+  /** The skin range to draw; undefined: off. */
+  skinRange: WaveformData['skinRange'];
   targets: NonNullable<WaveformData['vectorscopeTargets']>;
+  zoom: number;
 }) {
   const c = SIZE / 2;
-  const angle = ((skinLineDegrees ?? 123) * Math.PI) / 180;
+  const [skinX, skinY] = polar(skinLineDegrees ?? 123, 124);
+  // Targets at the image's zoom; the ones beyond the shown circle are left
+  // out (their direction is the colour labels' at 1×).
+  const at = (v: number) => c + (v - c) * zoom;
+  const shown = targets.filter((t) => Math.hypot(at(t.x) - c, at(t.y) - c) <= VECTOR_RADIUS);
   return (
     <g className="studio-scope-graticule">
       <line x1="0" x2={SIZE} y1={c} y2={c} />
       <line x1={c} x2={c} y1="0" y2={SIZE} />
-      <line
-        className="studio-scope-skin"
-        data-degrees={skinLineDegrees}
-        x1={c}
-        y1={c}
-        x2={c + 124 * Math.cos(angle)}
-        y2={c - 124 * Math.sin(angle)}
-      />
-      {targets.map((t) => {
+      {skinRange && <path className="studio-scope-skin-range" d={skinRangePath(skinRange, zoom)} />}
+      <line className="studio-scope-skin" data-degrees={skinLineDegrees} x1={c} y1={c} x2={skinX} y2={skinY} />
+      {shown.map((t) => {
         const half = t.percent === 100 ? 4 : 3;
+        const [x, y] = [at(t.x), at(t.y)];
         return (
           <g key={`${t.name}${t.percent}`} className={`studio-scope-target is-${t.percent}`}>
-            <rect
-              data-target={`${t.name}${t.percent}`}
-              x={t.x - half}
-              y={t.y - half}
-              width={half * 2}
-              height={half * 2}
-            />
+            <rect data-target={`${t.name}${t.percent}`} x={x - half} y={y - half} width={half * 2} height={half * 2} />
             {t.percent === 100 && (
-              <text x={c + (t.x - c) * 1.09} y={c + (t.y - c) * 1.09} textAnchor="middle" dominantBaseline="middle">
+              <text x={c + (x - c) * 1.09} y={c + (y - c) * 1.09} textAnchor="middle" dominantBaseline="middle">
                 {t.name}
               </text>
             )}
           </g>
         );
       })}
+    </g>
+  );
+}
+
+/** The rim gauge: the hues in which saturated pixels clip. */
+const RimGauge = memo(function RimGauge({ sharesKey }: { sharesKey: string }) {
+  const segments = useMemo(() => rimSegments(JSON.parse(sharesKey) as number[]), [sharesKey]);
+  return (
+    <g className="studio-scope-rim">
+      {segments.map((s) => (
+        <path key={s.bin} data-rim-bin={s.bin} d={s.d} style={{ strokeOpacity: s.strength }} />
+      ))}
+    </g>
+  );
+});
+
+/** The ring at the pointer's colour on the photograph, or an arrow at the
+ * rim in its direction when it lies beyond the zoomed view. */
+function PointerRing({ zoom }: { zoom: number }) {
+  const pointer = useScopePointerStore((s) => s.pointer);
+  if (!pointer) return null;
+  const view = vectorscopeView(pointer.vector, zoom);
+  if (view.inside) {
+    return (
+      <g className="studio-scope-pointer" data-pointer="inside">
+        <circle cx={view.x} cy={view.y} r={5} className="is-halo" />
+        <circle cx={view.x} cy={view.y} r={5} />
+      </g>
+    );
+  }
+  const degrees = (view.angle * 180) / Math.PI;
+  return (
+    <g
+      className="studio-scope-pointer"
+      data-pointer="edge"
+      transform={`translate(${view.x} ${view.y}) rotate(${degrees})`}
+    >
+      <polygon points="5,0 -3,-4 -3,4" />
     </g>
   );
 }
@@ -117,6 +198,19 @@ export default memo(function StudioScopes() {
     () => JSON.parse(targetsKey) as NonNullable<WaveformData['vectorscopeTargets']>,
     [targetsKey]
   );
+  // The zoom the shown vectorscope image was counted at (the native side's,
+  // which follows the setting): overlays are drawn at it.
+  const imageZoom = useEditorStore((s) => s.waveform?.vectorscopeZoom ?? 1);
+  const skinRangeKey = useEditorStore((s) => JSON.stringify(s.waveform?.skinRange ?? null));
+  const skinRange = useMemo(() => JSON.parse(skinRangeKey) as WaveformData['skinRange'] | null, [skinRangeKey]);
+  const rimKey = useEditorStore((s) => JSON.stringify(s.waveform?.rimClipping ?? []));
+  const zoom = useSettingsStore((s) => (s.appSettings?.vectorscopeZoom === 2 ? 2 : 1));
+  const showSkinRange = useSettingsStore((s) => s.appSettings?.vectorscopeSkinRange === true);
+  // The native side counts the vectorscope at the setting's zoom, and counts
+  // the last frame again when it changes (scope_view.rs).
+  useEffect(() => {
+    sendScopeView({ vectorscopeZoom: zoom });
+  }, [zoom]);
   const img = useRef<HTMLImageElement>(null);
   useEditorStoreDom(
     selectWaveform,
@@ -132,6 +226,16 @@ export default memo(function StudioScopes() {
     setEditor({ activeWaveformChannel: next });
     const { appSettings, handleSettingsChange } = useSettingsStore.getState();
     if (appSettings) handleSettingsChange({ ...appSettings, activeWaveformChannel: next });
+  };
+  const setView = (change: { vectorscopeZoom?: number; vectorscopeSkinRange?: boolean }) => {
+    const { appSettings, handleSettingsChange } = useSettingsStore.getState();
+    if (appSettings) handleSettingsChange({ ...appSettings, ...change });
+  };
+  const toggleZoom = () => setView({ vectorscopeZoom: zoom === 2 ? 1 : 2 });
+  const keepKeys = (event: ReactKeyboardEvent) => {
+    // Space would otherwise reach the global zoom shortcut (window keydown):
+    // keep native activation for Space/Enter.
+    if (event.key === ' ' || event.key === 'Enter') event.stopPropagation();
   };
   const vectorscope = mode === 'vectorscope';
   const labels: Record<ScopeMode, [string, string]> = {
@@ -153,18 +257,17 @@ export default memo(function StudioScopes() {
               className="studio-clipping-toggle"
               aria-pressed={mode === m}
               onClick={() => choose(m)}
-              onKeyDown={(event) => {
-                // Space would otherwise reach the global zoom shortcut
-                // (window keydown): keep native activation for Space/Enter.
-                if (event.key === ' ' || event.key === 'Enter') event.stopPropagation();
-              }}
+              onKeyDown={keepKeys}
             >
               {labels[m][0]}
             </button>
           ))}
         </span>
       </div>
-      <div className={`studio-scope-plot${vectorscope ? ' is-vectorscope' : ''}`}>
+      <div
+        className={`studio-scope-plot${vectorscope ? ' is-vectorscope' : ''}`}
+        onDoubleClick={vectorscope ? toggleZoom : undefined}
+      >
         {/* Keyed by mode: a switch never shows the last mode's image while
             the new one decodes; within a mode the old image stays until the
             next is decoded. */}
@@ -176,11 +279,45 @@ export default memo(function StudioScopes() {
           aria-label={hasImage ? labels[mode][1] : t('studio.scopes.empty')}
         >
           {vectorscope ? (
-            <VectorscopeGraticule skinLineDegrees={skinLineDegrees} targets={targets} />
+            <>
+              <VectorscopeGraticule
+                skinLineDegrees={skinLineDegrees}
+                skinRange={showSkinRange ? (skinRange ?? undefined) : undefined}
+                targets={targets}
+                zoom={imageZoom}
+              />
+              <RimGauge sharesKey={rimKey} />
+              <PointerRing zoom={imageZoom} />
+            </>
           ) : (
             <WaveformGraticule parade={mode === 'parade'} />
           )}
         </svg>
+        {vectorscope && (
+          <>
+            <button
+              type="button"
+              className="studio-clipping-toggle studio-scope-view-toggle is-left"
+              aria-pressed={showSkinRange}
+              title={t('studio.scopes.skinTitle')}
+              onClick={() => setView({ vectorscopeSkinRange: !showSkinRange })}
+              onKeyDown={keepKeys}
+            >
+              {t('studio.scopes.skin')}
+            </button>
+            <button
+              type="button"
+              className="studio-clipping-toggle studio-scope-view-toggle is-right"
+              aria-pressed={zoom === 2}
+              aria-label={t('studio.scopes.zoomAria')}
+              title={t('studio.scopes.zoomTitle')}
+              onClick={toggleZoom}
+              onKeyDown={keepKeys}
+            >
+              {t('studio.scopes.zoom')}
+            </button>
+          </>
+        )}
         {!vectorscope && (
           <div className="studio-scope-scale" aria-hidden="true">
             {[100, 50, 0].map((p) => (

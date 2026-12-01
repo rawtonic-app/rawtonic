@@ -868,8 +868,15 @@ pub(crate) async fn download_verified_in(
                 let _ = app_handle.emit("ai-model-download-progress", payload);
             }
         };
-        let download_result =
-            download_verified_model(file, &dest_path, expected_hash, &mut progress).await;
+        // Dropped when the export that waits for it is cancelled
+        // (`load_cancel`): a cancelled download leaves no partial file.
+        let download_result = crate::load_cancel::unless_cancelled(
+            download_verified_model(file, &dest_path, expected_hash, &mut progress),
+            crate::load_cancel::load_cancelled,
+            crate::load_cancel::POLL,
+        )
+        .await
+        .unwrap_or_else(|| Err(anyhow::anyhow!("the download was cancelled")));
         if let Some(batch) = batch {
             batch.done += fetched;
         }

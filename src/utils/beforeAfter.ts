@@ -62,6 +62,29 @@ export function framingSignature(adjustments: Partial<Adjustments>): string {
   return stable(BEFORE_FRAMING_KEYS.map((key) => record[key]));
 }
 
+/** Framing keys that change only the brightness of the photograph's pixels
+ * (lens and manual vignetting), not where they sit. The before keeps them
+ * from the edit; a frame's placement leaves them out. Mirrors
+ * BRIGHTNESS_ONLY_FRAMING_KEYS (src-tauri/src/editor_preview.rs). */
+export const BRIGHTNESS_ONLY_FRAMING_KEYS: Array<keyof Adjustments> = [
+  'lensVignetteAmount',
+  'lensVignetteEnabled',
+  'lensManualVignetteAmount',
+  'lensManualVignetteMidpoint'
+];
+
+const PLACEMENT_KEYS = BEFORE_FRAMING_KEYS.filter((key) => !BRIGHTNESS_ONLY_FRAMING_KEYS.includes(key));
+
+/** Where a recipe places the photograph's pixels (`framingSignature`
+ * without the brightness-only keys; `placement_key` natively): a whole frame
+ * is drawn beneath a region frame only with the same, so a flip, rotation,
+ * crop or warp never pairs two framings, while vignetting (as an exposure
+ * edit) keeps the whole frame beneath. */
+export function placementSignature(adjustments: Partial<Adjustments>): string {
+  const record = adjustments as Record<string, unknown>;
+  return stable(PLACEMENT_KEYS.map((key) => record[key]));
+}
+
 /**
  * The recipe shown as "before": the photograph as imported (the defaults
  * with the edit's framing, so both sides show the same part of the

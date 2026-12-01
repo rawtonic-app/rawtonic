@@ -34,6 +34,8 @@ export function installDefaultHandlers(
       avoided: '',
       crashed: '',
       crashedOn: null,
+      keptAtOnce: false,
+      fallbackFailed: false,
       notice: null
     }),
     check_updates: () => null,

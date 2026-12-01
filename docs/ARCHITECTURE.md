@@ -580,7 +580,9 @@ in the stored recipe (`export_processing::keep_detected_selections`), a missing 
 
 `engine` (image_processing core = adjustment model/geometry/detail, scopes (histogram, waveform, parade, vectorscope of
 the shown frame's `analytics_output` in its output space, with that space's luma/Cb/Cr weights; drawn by
-`StudioScopes`), baseline_exposure, auto_adjust, series_match (match light across a series: per-photo statistics,
+`StudioScopes`; the vectorscope's 2× zoom (`ScopeView`), rim gauge and skin range, and `sample_points` for the
+pointer's ring; app glue `src-tauri/src/scope_view.rs` keeps the last counted frame for the samples and counts it
+again when a view option changes), baseline_exposure, auto_adjust, series_match (match light across a series: per-photo statistics,
 histogram-overlap and skin exposure match, white balance carried relative to each photo's light,
 brackets/silhouettes/coloured light kept with a reason and confidence; app glue `src-tauri/src/series_match.rs` with
 face skin from `rawtonic_faces::face_skin`, writes through `set_recipe_values` as one undo step, UI
@@ -617,12 +619,17 @@ halos, rims, outlines, blotches, banding and hue shifts, which `scripts/check.sh
 
 `gpu` (gpu_processing: GpuProcessor, shader variants + WGSL in `crates/gpu/src/shaders/`, readback, WgpuDisplay
 presentation, `GpuContext::headless`, GPU equivalence tests; `clarity_base`: Clarity version 4's block field and version 5's level fields (`shaders/clarity_levels.wgsl`: per reference level the blurred, clipped offsets of every pixel from it, `LevelShape` and radius as parameters, so other local operators can use them), made once
-per input and read into each tile's large blur alpha, where the main shader reads them (Clarity 5 and Dehaze 4–5 share one level field); `clarity_rim_tests`: Clarity on narrow bright bars (rims, mottle); `device_start`: the device with a backend fallback, Windows
+per input and read into each tile's large blur alpha, where the main shader reads them (Clarity 5 and Dehaze 4–5 share one level field); `edge_gate`: per 8 × 8 input block, whether tone version 25's side level (`edge_v25_side`) can open anywhere its rings reach (`shaders/edge_gate.wgsl`, made once per input, kept with the blurs); the main shader skips the side level's sixteen samples where it cannot, and a render without the gate keeps every bit (`tone_version_25_edge_gate_keeps_every_pixel`); `clarity_rim_tests`: Clarity on narrow bright bars (rims, mottle); `device_start`: the device with a backend fallback, Windows
 Vulkan/DX12 and never OpenGL (`usable_backends`: wgpu's WGL backend panics on a context lock held over 1 s), every
 failure named, backends to leave out (`avoid`) and each step announced (`on_step`) for the app's start guard
 `src-tauri/src/gpu_start_guard.rs` (a flag naming backends and step while a windowed start's device starts and its first
 processor compiles; after a crash the next start leaves those backends out with a notice, the one after retries the
-choice once, a second crash keeps the fallback until Preferences → Processing → Use automatic again; it never leaves
+choice once, a second crash keeps the fallback until Preferences → Processing → Use automatic again; a run that
+ended in the first processor's compile keeps it at once when another backend is left (a retry there would meet the same
+shader and driver; the flag records only where the run ended, so a kill there counts the same; issue #1168, Intel's
+Windows Vulkan driver; also a `fellBack` state an earlier version saved after such a crash; intended: exports then render
+on the kept backend and can differ slightly from Vulkan's, DXF1), and a start where the fallback cannot start releases
+it for the next start (`fallbackFailed`, said in the notice and Preferences); it never leaves
 out every usable backend (then only the newest crash's); headless runs follow it read-only and write no flag; state in
 the config folder's `gpu-start.json`, the processing backend preference is never changed silently; when no backend
 starts the window offers Reset graphics settings and retry; `RAWTONIC_TEST_CRASH` in `qa_crash.rs`, `qa-control`
