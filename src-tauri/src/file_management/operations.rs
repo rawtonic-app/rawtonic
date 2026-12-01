@@ -918,37 +918,57 @@ pub fn show_in_finder(path: String) -> Result<(), String> {
 #[tauri::command]
 pub async fn delete_files_from_disk(
     paths: Vec<String>,
+    only_these_names: Option<bool>,
     app_handle: AppHandle,
 ) -> Result<crate::file_operations::OperationSummary, String> {
-    crate::file_management::blocking(move || delete_files_from_disk_blocking(paths, app_handle))
-        .await?
+    crate::file_management::blocking(move || {
+        delete_files_from_disk_blocking(paths, only_these_names.unwrap_or(false), app_handle)
+    })
+    .await?
 }
 
 fn delete_files_from_disk_blocking(
     paths: Vec<String>,
+    only_these_names: bool,
     app_handle: AppHandle,
 ) -> Result<crate::file_operations::OperationSummary, String> {
-    let op = crate::file_operations::trash_photos(&app_handle, &paths, false)?;
+    let op = crate::file_operations::trash_photos(&app_handle, &paths, false, only_these_names)?;
     Ok((&op).into())
 }
 
 #[tauri::command]
 pub async fn delete_files_with_associated(
     paths: Vec<String>,
+    only_these_names: Option<bool>,
     app_handle: AppHandle,
 ) -> Result<crate::file_operations::OperationSummary, String> {
     crate::file_management::blocking(move || {
-        delete_files_with_associated_blocking(paths, app_handle)
+        delete_files_with_associated_blocking(paths, only_these_names.unwrap_or(false), app_handle)
     })
     .await?
 }
 
 fn delete_files_with_associated_blocking(
     paths: Vec<String>,
+    only_these_names: bool,
     app_handle: AppHandle,
 ) -> Result<crate::file_operations::OperationSummary, String> {
-    let op = crate::file_operations::trash_photos(&app_handle, &paths, true)?;
+    let op = crate::file_operations::trash_photos(&app_handle, &paths, true, only_these_names)?;
     Ok((&op).into())
+}
+
+/// Before Move to Trash: the refusal it would give for a photo sharing its
+/// file (a hard link) with another photo of the library that stays, or
+/// null. Changes nothing, so asking the user leaves the undo history alone.
+#[tauri::command]
+pub async fn shared_trash_refusal(
+    paths: Vec<String>,
+    include_associated: bool,
+) -> Result<Option<String>, String> {
+    crate::file_management::blocking(move || {
+        crate::file_operations::shared_photo_refusal(&paths, include_associated)
+    })
+    .await?
 }
 
 /// The rename dialog's preview: what `rename_files` with this template

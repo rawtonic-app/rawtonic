@@ -50,6 +50,7 @@ export enum Invokes {
   StorageApplyLimits = 'storage_apply_limits',
   DeleteFilesWithAssociated = 'delete_files_with_associated',
   DeleteFilesFromDisk = 'delete_files_from_disk',
+  SharedTrashRefusal = 'shared_trash_refusal',
   PreviewNegativeConversion = 'preview_negative_conversion',
   ConvertNegatives = 'convert_negatives',
   ClearImageCaches = 'clear_image_caches',
