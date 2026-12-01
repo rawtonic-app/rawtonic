@@ -413,8 +413,8 @@ pub fn resize_fit_triangle(image: &DynamicImage, width: u32, height: u32) -> Dyn
 /// the fitted edge's colour step took sunlit snow faces, snowy tree tops and
 /// a pale roof beside the sky for sky where the network was sure of ground.
 /// On SKY/SNOW's public snow photos the certain snow taken went 0.033 →
-/// 0.002 on the one where it showed (Lightroom Classic 15 0.006), no certain
-/// sky lost on any; on 12 COCO-Stuff scenes the sky went from IoU 0.926 /
+/// 0.002 on the one where it showed (Lightroom Classic 15 0.006), certain
+/// sky lost at most 0.0002 (one of nine; Lightroom up to 0.0026); on 12 COCO-Stuff scenes the sky went from IoU 0.926 /
 /// boundary F 0.734 to 0.937 / 0.808 (Lightroom 0.931 / 0.798); sky inside
 /// foliage missed on two public RAWs 0.065 / 0.038 → 0.091 / 0.070
 /// (Lightroom 0.222 / 0.405) (notes:
