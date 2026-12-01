@@ -667,7 +667,13 @@ impl rawtonic_engine::ai_selections::SelectionDetector for SelectionModels {
         use rawtonic_engine::ai_selections::{self as sel, AutoSelection};
         let mask = match selection {
             AutoSelection::Sky => self.segment.sky().and_then(|model| {
-                rawtonic_segment::run_sky_seg_model(warped, &model, linear, None)
+                rawtonic_segment::run_sky_seg_model(
+                    warped,
+                    &model,
+                    linear,
+                    None,
+                    sel::sky_version(parameters),
+                )
             }),
             AutoSelection::Subject => self.segment.subject().and_then(|model| {
                 rawtonic_segment::subject_selection(

@@ -59,7 +59,11 @@ pub fn start_early(app_handle: &tauri::AppHandle) {
                         .as_ref()
                         .map(|(_, adapter)| wgpu::Backends::from(adapter.get_info().backend));
                     if let (Some(flag), Some(backend)) = (&flag, backend) {
-                        crate::gpu_start_guard::write_flag(flag, backend, "compile");
+                        crate::gpu_start_guard::write_flag(
+                            flag,
+                            backend,
+                            crate::gpu_start_guard::COMPILE_STAGE,
+                        );
                         #[cfg(feature = "qa-control")]
                         crate::qa_crash::at("gpu-compile");
                     }
@@ -77,6 +81,15 @@ pub fn start_early(app_handle: &tauri::AppHandle) {
                         error
                     );
                     record_start_error(&gpu, &app_handle, error);
+                    // A window's start that left backends out after a crash
+                    // and could start none of the others: the next start
+                    // tries them again instead of staying without a GPU.
+                    if !gpu.avoid_backends().is_empty()
+                        && let Some(config_dir) =
+                            gpu.crash_flag_path().as_deref().and_then(std::path::Path::parent)
+                    {
+                        crate::gpu_start_guard::note_fallback_failed(config_dir);
+                    }
                     // Nothing to wait for.
                     first_display_variant_settled();
                 }
@@ -134,6 +147,11 @@ pub struct GpuBackendStatus {
     avoided: String,
     crashed: String,
     crashed_on: Option<String>,
+    /// Kept at the first crash, without a retry (`GuardState::kept_at_once`).
+    kept_at_once: bool,
+    /// The start left backends out and none of the others started: the
+    /// next start tries the left-out ones again (`GuardState::fallback_failed`).
+    fallback_failed: bool,
     /// What this start tells about it, once.
     notice: Option<crate::gpu_start_guard::Notice>,
 }
@@ -165,6 +183,10 @@ fn gpu_backend_status_blocking(app_handle: &tauri::AppHandle) -> Result<GpuBacke
         avoided: state.avoid,
         crashed: state.crashed,
         crashed_on: state.crashed_on,
+        kept_at_once: state.kept_at_once,
+        // This start's own failure counts before `note_fallback_failed` saved it.
+        fallback_failed: state.fallback_failed
+            || (gpu.start_error().is_some() && !gpu.avoid_backends().is_empty()),
         notice: gpu.start_notice(),
     })
 }

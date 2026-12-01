@@ -3578,7 +3578,9 @@ mod tool_tests {
         };
         let session = super::SkyModel::onnx(std::path::Path::new(&model)).unwrap();
         let image = image::open(photo).unwrap();
-        let mask = super::run_sky_seg_model(&image, &session, false, None).unwrap();
+        let mask =
+            super::run_sky_seg_model(&image, &session, false, None, rawtonic_segment::SKY_VERSION)
+                .unwrap();
         crate::register_exit_handler();
         if let Some(out) = std::env::var_os("RAWTONIC_SKY_OUT") {
             mask.save(out).unwrap();
@@ -4595,7 +4597,14 @@ mod tool_tests {
             for (label, mask) in [
                 (
                     "sky",
-                    super::run_sky_seg_model(&image, &sky, linear, None).unwrap(),
+                    super::run_sky_seg_model(
+                        &image,
+                        &sky,
+                        linear,
+                        None,
+                        rawtonic_segment::SKY_VERSION,
+                    )
+                    .unwrap(),
                 ),
                 (
                     "subject",

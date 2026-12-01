@@ -15,6 +15,11 @@ export const SUBJECT_VERSION = 2;
  * beside the sky stay ground: `rawtonic_segment::LANDSCAPE_VERSION`). */
 export const LANDSCAPE_VERSION = 2;
 
+/** Select Sky version of new selections (`skyVersion`; absent = 1; 2 = the
+ * fitted sky only where the network sees some sky, so sunlit snow and pale
+ * roofs beside the sky stay ground: `rawtonic_segment::SKY_VERSION`). */
+export const SKY_VERSION = 2;
+
 /** Falloff version of new radial and linear gradients (`gradientVersion`;
  * absent = 1, a straight ramp; 2 = a radial bell that runs out just beyond
  * the ellipse and a linear eased at both lines:

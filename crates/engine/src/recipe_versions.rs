@@ -1428,6 +1428,9 @@ pub const SUBJECT_VERSION_KEY: &str = "subjectVersion";
 /// The key of a Landscape component's version (`landscapeVersion`).
 pub const LANDSCAPE_VERSION_KEY: &str = "landscapeVersion";
 
+/// The key of a Select Sky component's version (`skyVersion`).
+pub const SKY_VERSION_KEY: &str = "skyVersion";
+
 /// When a photo-wide version key (`PHOTO_VERSION_KEYS`) is written.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -1604,6 +1607,7 @@ pub const PART_VERSION_KEYS: &[&str] = &[
     "rangeVersion",
     "subjectVersion",
     "landscapeVersion",
+    "skyVersion",
 ];
 
 /// The photo-wide version keys a new edit of a RAW (`is_raw`) or other photo
