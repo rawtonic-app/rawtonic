@@ -313,6 +313,14 @@ fn a_camera_time_that_cannot_be_compared_does_not_stop_the_facts_pass() {
         .expect("one unreadable camera time must not fail the pass");
     assert_eq!(looked, 2);
     assert!(lib.capture_override(&ids[0]).unwrap().is_none());
+    // The import was kept, not dropped: a readable camera time later (the
+    // file repaired, re-read) applies it without importing again.
+    lib.record_facts(&ids[0], &facts("2016-09-10 18:16:08"))
+        .unwrap();
+    assert_eq!(
+        lib.capture_override(&ids[0]).unwrap().unwrap().local,
+        "2016-09-11 18:16:08"
+    );
     assert_eq!(
         lib.capture_override(&ids[1]).unwrap().unwrap().local,
         "2016-09-11 18:16:08"

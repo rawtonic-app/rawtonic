@@ -378,6 +378,7 @@ fn timing_of_the_synchronous_header_read_and_the_facts_pass() {
         .ok()
         .and_then(|n| n.parse().ok())
         .unwrap_or(10_000);
+    assert!(count > 0, "G72_N must be at least 1");
     let holder = std::env::var("G72_DIR").ok().map(PathBuf::from);
     let temporary = tempfile::tempdir().unwrap();
     let base = holder.unwrap_or_else(|| temporary.path().to_path_buf());
@@ -427,9 +428,7 @@ fn timing_of_the_synchronous_header_read_and_the_facts_pass() {
                 .directory
                 .join("Capture")
                 .join(p.path.file_name().unwrap());
-            fs::hard_link(&p.path, &copy)
-                .or_else(|_| fs::copy(&p.path, &copy).map(|_| ()))
-                .unwrap();
+            fs::hard_link(&p.path, &copy).expect("the timing run needs a volume with hard links");
             lib.add_asset(&copy).unwrap().id
         })
         .collect();
@@ -481,9 +480,7 @@ fn timing_of_the_synchronous_header_read_and_the_facts_pass() {
                 .directory
                 .join("Capture")
                 .join(p.path.file_name().unwrap());
-            fs::hard_link(&p.path, &copy)
-                .or_else(|_| fs::copy(&p.path, &copy).map(|_| ()))
-                .unwrap();
+            fs::hard_link(&p.path, &copy).expect("the timing run needs a volume with hard links");
             lib.add_asset(&copy).unwrap().id
         })
         .collect();
@@ -527,6 +524,7 @@ fn timing_of_the_synchronous_header_read_and_the_facts_pass() {
         pass,
         per(pass),
     );
-    assert_eq!(corrected, count / 2);
-    assert_eq!(corrected_b, count / 2);
+    // Photograph 0 is shifted, so an odd count has one more than half.
+    assert_eq!(corrected, count.div_ceil(2));
+    assert_eq!(corrected_b, count.div_ceil(2));
 }
