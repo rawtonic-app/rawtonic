@@ -19,6 +19,10 @@ pub trait Supersedes {
 pub struct LatestSlot<T> {
     pending: Mutex<Option<T>>,
     ready: Condvar,
+    /// How often a worker waited with a time limit (tests count the waits
+    /// instead of timing them).
+    #[cfg(test)]
+    timed_waits: std::sync::atomic::AtomicUsize,
 }
 
 impl<T> Default for LatestSlot<T> {
@@ -26,6 +30,8 @@ impl<T> Default for LatestSlot<T> {
         Self {
             pending: Mutex::new(None),
             ready: Condvar::new(),
+            #[cfg(test)]
+            timed_waits: 0.into(),
         }
     }
 }
@@ -56,6 +62,9 @@ impl<T: Supersedes> LatestSlot<T> {
 impl<T> LatestSlot<T> {
     /// Waits up to `timeout` for a job.
     pub fn take_timeout(&self, timeout: Duration) -> Option<T> {
+        #[cfg(test)]
+        self.timed_waits
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         let pending = self.pending.lock().unwrap_or_else(|e| e.into_inner());
         let (mut pending, _) = self
             .ready
@@ -458,7 +467,6 @@ mod tests {
         let slot = Arc::new(LatestSlot::<Frame>::default());
         let cells = Cells::new(11);
         let mut live = super::LiveCells::default();
-        let start = Instant::now();
         let (worker_slot, worker_cells) = (slot.clone(), cells.clone());
         let release = std::thread::spawn(move || {
             // Once every cell is developed, the primary asks for a frame.
@@ -471,12 +479,9 @@ mod tests {
         release.join().unwrap();
         assert_eq!(job.0, 1);
         assert_eq!(cells.behind.load(Ordering::SeqCst), 0);
-        // One wait for the primary's frame, not one per cell (11 × 25 ms).
-        assert!(
-            start.elapsed() < super::LIVE_IDLE * 4,
-            "{:?}",
-            start.elapsed()
-        );
+        // One wait for the primary's frame, not one per cell (11 × 25 ms):
+        // counted, not timed, so a loaded machine cannot change the result.
+        assert_eq!(slot.timed_waits.load(Ordering::SeqCst), 1);
     }
 
     #[test]

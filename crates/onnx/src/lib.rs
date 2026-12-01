@@ -1393,6 +1393,25 @@ impl Model {
         Self::load_checked(path, kind, providers, dirs, checks)
     }
 
+    /// `load_on`, but a GPU not checked yet for `path` is checked now, before
+    /// the model is returned, instead of when the app is idle: for a graph
+    /// prepared on the user's request ahead of a batch that holds checks back
+    /// (Super Resolution's Fast graph, prepared in the Export dialog), which
+    /// would otherwise run the whole batch on the CPU. A known verdict is used
+    /// as `load_on` uses it.
+    pub fn load_on_checked_now(
+        path: &Path,
+        kind: ModelKind,
+        providers: &[Provider],
+        dirs: &[PathBuf],
+    ) -> Result<Self> {
+        let checks = match checks_for(&settings(), forced_provider()) {
+            check::Checks::Idle => check::Checks::Now,
+            checks => checks,
+        };
+        Self::load_checked(path, kind, providers, dirs, checks)
+    }
+
     /// Loads `path` on the first GPU provider of `candidates(kind, …)` that
     /// registers, only when it may run there now: its check on that device
     /// found it matching the CPU and faster (checks off, or run at once as
