@@ -1141,7 +1141,7 @@
     "inUse": "W użyciu: {{backend}} ({{adapter}})",
     "inUseNone": "W użyciu: nie uruchomiono procesora graficznego",
     "kept": "{{crashed}} ponownie uległ awarii przy uruchamianiu procesora graficznego, więc Rawtonic nadal używa {{used}}. Ustawienia → Przetwarzanie → Znów wybieraj automatycznie spróbuje jeszcze raz.",
-    "keptAtOnce": "Ostatnio Rawtonic zamknął się, gdy sterownik grafiki przygotowywał {{crashed}}. Teraz używa zamiast tego {{used}}; Ustawienia → Przetwarzanie → Znów wybieraj automatycznie przełącza z powrotem na {{crashed}}.",
+    "keptAtOnce": "Ostatnio Rawtonic zamknął się, gdy sterownik grafiki przygotowywał {{crashed}}. Teraz używa zamiast tego {{used}}; Ustawienia → Przetwarzanie → Znów wybieraj automatycznie przestaje pomijać {{crashed}} i pozwala Rawtonic samemu wybrać silnik.",
     "leftOut": "{{crashed}} uległ awarii przy uruchamianiu Rawtonic {{date}}. {{avoided}} jest pomijany do następnego uruchomienia, które spróbuje go ponownie.",
     "leftOutFailed": "Rawtonic zamknął się {{date}} podczas uruchamiania grafiki z {{crashed}}, a żaden inny silnik graficzny nie mógł się uruchomić. Następne uruchomienie spróbuje {{avoided}} ponownie.",
     "leftOutKept": "{{crashed}} uległ awarii przy uruchamianiu Rawtonic {{date}}, także przy ponownej próbie. {{avoided}} jest pomijany, dopóki nie wybierzesz znów wyboru automatycznego.",

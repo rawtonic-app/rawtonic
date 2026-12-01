@@ -431,8 +431,12 @@ pub(crate) fn note_fallback_failed(config_dir: &Path) {
 
 /// What is left out while another process starts its GPU (its flag is not
 /// a crash): the state's current set, nothing advanced.
+/// After a start whose fallback could not start (`fallback_failed`) nothing
+/// is left out: the left-out backends are tried again, by a headless run
+/// too, before the next window start moves the guard on.
 pub(crate) fn current_avoid(state: &GuardState) -> Backends {
     match state.step {
+        Step::FellBack | Step::Kept if state.fallback_failed => Backends::empty(),
         Step::FellBack | Step::Kept => parse(&state.avoid),
         Step::Clean | Step::Retrying => Backends::empty(),
     }
@@ -1123,6 +1127,12 @@ mod tests {
         assert_eq!(kept.next.step, Step::Kept);
         // DX12 did not start (a handled failure: no flag left).
         note_fallback_failed(dir.path());
+        assert!(read_state(&state_path(dir.path())).fallback_failed);
+        // A headless run meanwhile tries Vulkan too, and leaves the marker.
+        assert_eq!(
+            for_headless_run(dir.path(), WINDOWS).avoid,
+            Backends::empty()
+        );
         assert!(read_state(&state_path(dir.path())).fallback_failed);
         let (retry, log) = at_start(dir.path(), None, false, WINDOWS, TODAY, |_| false);
         assert_eq!(retry.avoid, Backends::empty());

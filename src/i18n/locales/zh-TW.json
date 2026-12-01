@@ -1026,7 +1026,7 @@
     "inUse": "使用中：{{backend}}（{{adapter}}）",
     "inUseNone": "使用中：未啟動圖形處理器",
     "kept": "{{crashed}} 在啟動圖形處理器時再次當機，因此 Rawtonic 繼續使用 {{used}}。設定 → 處理 → 重新自動選擇 會再試一次。",
-    "keptAtOnce": "上次圖形驅動程式準備 {{crashed}} 時 Rawtonic 關閉了。現在改用 {{used}}；設定 → 處理 → 重新自動選擇 可切換回 {{crashed}}。",
+    "keptAtOnce": "上次圖形驅動程式準備 {{crashed}} 時 Rawtonic 關閉了。現在改用 {{used}}；設定 → 處理 → 重新自動選擇 會不再排除 {{crashed}}，並由 Rawtonic 自行選擇後端。",
     "leftOut": "{{crashed}} 在 {{date}} 啟動 Rawtonic 時當機。在下次啟動前不使用 {{avoided}}，下次啟動會再次嘗試。",
     "leftOutFailed": "{{date}} Rawtonic 用 {{crashed}} 啟動圖形時關閉了，且其他圖形後端也無法啟動。下次啟動會再試一次 {{avoided}}。",
     "leftOutKept": "{{crashed}} 在 {{date}} 啟動 Rawtonic 時當機，重試時也當機了。在你重新選擇自動之前不使用 {{avoided}}。",

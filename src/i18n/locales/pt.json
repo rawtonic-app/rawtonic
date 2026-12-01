@@ -1091,7 +1091,7 @@
     "inUse": "Em uso: {{backend}} ({{adapter}})",
     "inUseNone": "Em uso: nenhum processador gráfico iniciado",
     "kept": "{{crashed}} falhou de novo ao iniciar o processador gráfico, por isso o Rawtonic continua a usar {{used}}. Configurações → Processamento → Voltar à escolha automática tenta mais uma vez.",
-    "keptAtOnce": "Da última vez, o Rawtonic fechou enquanto o controlador gráfico preparava {{crashed}}. Agora usa {{used}} em vez disso; Configurações → Processamento → Voltar à escolha automática volta a {{crashed}}.",
+    "keptAtOnce": "Da última vez, o Rawtonic fechou enquanto o controlador gráfico preparava {{crashed}}. Agora usa {{used}} em vez disso; Configurações → Processamento → Voltar à escolha automática deixa de excluir {{crashed}} e deixa o Rawtonic escolher o motor sozinho.",
     "leftOut": "{{crashed}} falhou ao iniciar o Rawtonic em {{date}}. {{avoided}} fica de fora até ao próximo início, que o tenta de novo.",
     "leftOutFailed": "O Rawtonic fechou em {{date}} enquanto iniciava os gráficos com {{crashed}}, e nenhum outro motor gráfico conseguiu iniciar. O próximo início tenta {{avoided}} de novo.",
     "leftOutKept": "{{crashed}} falhou ao iniciar o Rawtonic em {{date}}, também na nova tentativa. {{avoided}} fica de fora até voltar à escolha automática.",

@@ -63,7 +63,7 @@ describe('GPU backend fallback notice', () => {
     );
     expect(atOnce).toContain('the graphics driver prepared Vulkan last time');
     expect(atOnce).toContain('now uses DirectX 12 instead');
-    expect(atOnce).toContain('Use automatic again switches back to Vulkan');
+    expect(atOnce).toContain('Use automatic again stops leaving Vulkan out');
     expect(atOnce).not.toContain('crashed again');
   });
 

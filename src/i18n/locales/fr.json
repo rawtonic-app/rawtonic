@@ -1091,7 +1091,7 @@
     "inUse": "Utilisé : {{backend}} ({{adapter}})",
     "inUseNone": "Utilisé : aucun processeur graphique démarré",
     "kept": "{{crashed}} a de nouveau planté au démarrage du processeur graphique ; Rawtonic continue donc d'utiliser {{used}}. Paramètres → Traitement → Revenir au choix automatique le réessaie une fois.",
-    "keptAtOnce": "Rawtonic s'est fermé la dernière fois pendant que le pilote graphique préparait {{crashed}}. Il utilise maintenant {{used}} à la place ; Paramètres → Traitement → Revenir au choix automatique repasse à {{crashed}}.",
+    "keptAtOnce": "Rawtonic s'est fermé la dernière fois pendant que le pilote graphique préparait {{crashed}}. Il utilise maintenant {{used}} à la place ; Paramètres → Traitement → Revenir au choix automatique cesse d'écarter {{crashed}} et laisse Rawtonic choisir le moteur lui-même.",
     "leftOut": "{{crashed}} a planté au démarrage de Rawtonic le {{date}}. {{avoided}} est laissé de côté jusqu'au prochain démarrage, qui le réessaiera.",
     "leftOutFailed": "Rawtonic s'est fermé le {{date}} pendant qu'il démarrait le graphisme avec {{crashed}}, et aucun autre moteur graphique n'a pu démarrer. Le prochain démarrage réessaie {{avoided}}.",
     "leftOutKept": "{{crashed}} a planté au démarrage de Rawtonic le {{date}}, y compris lors du nouvel essai. {{avoided}} est laissé de côté jusqu'à ce que vous reveniez au choix automatique.",

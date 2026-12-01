@@ -1041,7 +1041,7 @@
     "inUse": "Verwendet: {{backend}} ({{adapter}})",
     "inUseNone": "Verwendet: kein Grafikprozessor gestartet",
     "kept": "{{crashed}} ist beim Starten des Grafikprozessors erneut abgestürzt, deshalb verwendet Rawtonic weiterhin {{used}}. Einstellungen → Verarbeitung → Wieder automatisch wählen versucht es noch einmal.",
-    "keptAtOnce": "Rawtonic wurde beim letzten Mal beendet, während der Grafiktreiber {{crashed}} vorbereitete. Es verwendet jetzt stattdessen {{used}}; Einstellungen → Verarbeitung → Wieder automatisch wählen wechselt zurück zu {{crashed}}.",
+    "keptAtOnce": "Rawtonic wurde beim letzten Mal beendet, während der Grafiktreiber {{crashed}} vorbereitete. Es verwendet jetzt stattdessen {{used}}; Einstellungen → Verarbeitung → Wieder automatisch wählen lässt {{crashed}} nicht mehr aus und Rawtonic das Backend selbst wählen.",
     "leftOut": "{{crashed}} ist beim Start von Rawtonic am {{date}} abgestürzt. {{avoided}} wird bis zum nächsten Start ausgelassen, der es erneut versucht.",
     "leftOutFailed": "Rawtonic wurde am {{date}} beendet, während es die Grafik mit {{crashed}} startete, und kein anderes Grafik-Backend konnte starten. Der nächste Start versucht {{avoided}} erneut.",
     "leftOutKept": "{{crashed}} ist beim Start von Rawtonic am {{date}} abgestürzt, auch beim erneuten Versuch. {{avoided}} wird ausgelassen, bis du wieder automatisch wählen lässt.",
