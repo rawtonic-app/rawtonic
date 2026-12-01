@@ -1436,15 +1436,149 @@ pub async fn empty_session_trash(
 
 /// Trashes photos (and their virtual copies, sidecars, XMP) or, for
 /// `?vc=` paths, only that virtual copy. A photo whose file is also another
-/// photo of the library (a hard link) is refused, naming both, unless the
-/// user chose to trash only the selected names (`only_these_names`, G40):
-/// the other name keeps the file and its bytes, and undo brings the name back.
+/// photo of the library that stays (a hard link) is refused, naming both,
+/// unless the user chose to trash only the selected names
+/// (`only_these_names`, G40): the other name keeps the file and its bytes,
+/// and undo brings the name back.
 pub fn trash_photos(
     app: &AppHandle,
     paths: &[String],
     with_same_name: bool,
     only_these_names: bool,
 ) -> Result<Operation, String> {
+    let (groups, photos) = trash_groups(paths, with_same_name)?;
+    let shared = shared_photos(&photos)?;
+    if let Some((source, other)) = shared.first()
+        && !only_these_names
+    {
+        return Err(format!(
+            "{} shares its file with {}; nothing was trashed",
+            source.display(),
+            other.display()
+        ));
+    }
+    for (source, other) in &shared {
+        if session_trash_target(source).is_none() && !system_trash_keeps_the_file(source) {
+            return Err(format!(
+                "{} shares its file with {}, and the Trash of its drive is not available: \
+                 the system would copy it to your home Trash, where Undo cannot bring the \
+                 name back. Nothing was trashed.",
+                source.display(),
+                other.display()
+            ));
+        }
+    }
+    if groups.is_empty() {
+        return Err("Nothing to delete was found.".into());
+    }
+    let count = paths.len();
+    let label = if count == 1 {
+        "Delete 1 photo".to_string()
+    } else {
+        format!("Delete {count} photos")
+    };
+    run(app, "trash", &label, plan_trash(&groups))
+}
+
+/// The refusal [`trash_photos`] would give for a photo sharing its file
+/// with another photo of the library, without changing anything (no file,
+/// no undo history), so the app can ask before it starts.
+pub fn shared_photo_refusal(
+    paths: &[String],
+    with_same_name: bool,
+) -> Result<Option<String>, String> {
+    let (_, photos) = trash_groups(paths, with_same_name)?;
+    Ok(shared_photos(&photos)?.first().map(|(source, other)| {
+        format!(
+            "{} shares its file with {}; nothing was trashed",
+            source.display(),
+            other.display()
+        )
+    }))
+}
+
+/// The photos of `photos` whose file is also a photo of the active library
+/// that is not among them, each with one such photo.
+fn shared_photos(photos: &[PathBuf]) -> Result<Vec<(PathBuf, PathBuf)>, String> {
+    let Some(directory) = crate::session_bridge::active_library_directory() else {
+        return Ok(Vec::new());
+    };
+    crate::session_bridge::with_library_blocking(&directory, |lib| {
+        let registered: Vec<_> = lib
+            .index_entries()
+            .map_err(|e| e.to_string())?
+            .into_keys()
+            .collect();
+        rawtonic_fileops::shared_photos(photos, &registered).map_err(|e| e.to_string())
+    })
+}
+
+/// Whether the system Trash takes `path` by a rename on its own drive, so
+/// the trashed name stays the same file and Undo can rename it back. The
+/// freedesktop Trash falls back to copying into the home Trash (and
+/// removing the name) when the drive has no Trash of its own it can use.
+/// Built on every Unix so macOS builds check it; only Linux and the BSDs use it.
+#[cfg(unix)]
+#[cfg_attr(target_os = "macos", allow(dead_code))]
+fn freedesktop_trash_keeps_the_file(path: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    let Ok(device) = fs::symlink_metadata(path).map(|m| m.dev()) else {
+        return false;
+    };
+    let on_device = |p: &Path| {
+        p.ancestors()
+            .find_map(|a| fs::metadata(a).ok())
+            .map(|m| m.dev())
+            == Some(device)
+    };
+    let home_trash = std::env::var_os("XDG_DATA_HOME")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/share")))
+        .map(|data| data.join("Trash"));
+    if home_trash.as_deref().is_some_and(on_device) {
+        return true;
+    }
+    // The drive's top folder: the last ancestor on the same device.
+    let Some(top) = path
+        .ancestors()
+        .skip(1)
+        .take_while(|a| fs::metadata(a).is_ok_and(|m| m.dev() == device))
+        .last()
+    else {
+        return false;
+    };
+    // SAFETY: getuid has no preconditions and cannot fail.
+    let uid = unsafe { libc::getuid() };
+    let writable = |p: &Path| {
+        std::ffi::CString::new(p.as_os_str().as_encoded_bytes())
+            // SAFETY: a valid NUL-terminated path; access only reads it.
+            .is_ok_and(|c| unsafe { libc::access(c.as_ptr(), libc::W_OK) } == 0)
+    };
+    let shared = top.join(".Trash").join(uid.to_string());
+    let own = top.join(format!(".Trash-{uid}"));
+    (shared.is_dir() && writable(&shared))
+        || (own.is_dir() && writable(&own))
+        || (!own.exists() && writable(top))
+}
+
+fn system_trash_keeps_the_file(path: &Path) -> bool {
+    // macOS and Windows trash a file on its own drive (or refuse).
+    #[cfg(all(unix, not(target_os = "macos")))]
+    return freedesktop_trash_keeps_the_file(path);
+    #[cfg(not(all(unix, not(target_os = "macos"))))]
+    return {
+        let _ = path;
+        true
+    };
+}
+
+/// The groups of files [`trash_photos`] moves (one per photo with its
+/// sidecars and XMP) and the photos among them.
+fn trash_groups(
+    paths: &[String],
+    with_same_name: bool,
+) -> Result<(Vec<Vec<PathBuf>>, Vec<PathBuf>), String> {
     let mut groups: Vec<Vec<PathBuf>> = Vec::new();
     let mut seen = HashSet::new();
     let mut images = Vec::new();
@@ -1504,27 +1638,7 @@ pub fn trash_photos(
         .filter(|path| is_supported_image_file(path))
         .cloned()
         .collect();
-    if !only_these_names && let Some(directory) = crate::session_bridge::active_library_directory()
-    {
-        crate::session_bridge::with_library_blocking(&directory, |lib| {
-            let registered: Vec<_> = lib
-                .index_entries()
-                .map_err(|e| e.to_string())?
-                .into_keys()
-                .collect();
-            rawtonic_fileops::refuse_shared_photos(&photos, &registered).map_err(|e| e.to_string())
-        })?;
-    }
-    if groups.is_empty() {
-        return Err("Nothing to delete was found.".into());
-    }
-    let count = paths.len();
-    let label = if count == 1 {
-        "Delete 1 photo".to_string()
-    } else {
-        format!("Delete {count} photos")
-    };
-    run(app, "trash", &label, plan_trash(&groups))
+    Ok((groups, photos))
 }
 
 #[cfg(test)]

@@ -601,6 +601,34 @@ export function useFileOperations(
       const activePath = selectedImage && viewerShown(useUIStore.getState()) ? selectedImage.path : libraryActivePath;
       const nextImagePath = activePath ? photoAfterRemoval(sortedImageList, activePath, pathsToDelete) : null;
 
+      // Ask before anything changes (no file, no recipe, no undo history),
+      // so Cancel leaves the Redo list as it was.
+      const askAboutSharedFile = (shared: { name: string; other: string }) => {
+        const others = pathsToDelete.length > 1 ? ` ${ops('trashSharedOthers')}` : '';
+        useUIStore.getState().setUI({
+          confirmModalState: {
+            confirmText: ops('trashSharedConfirm'),
+            // Undoable, and the other name keeps the file: not destructive.
+            confirmVariant: 'primary',
+            isOpen: true,
+            message: `${ops('trashSharedMessage', { ...shared, hint: undoHint() })}${others}`,
+            onConfirm: () => trash(pathsToDelete, { ...options, onlyTheseNames: true }),
+            title: ops('trashSharedTitle')
+          }
+        });
+      };
+      if (!options.onlyTheseNames) {
+        const refusal = await invoke<string | null>(Invokes.SharedTrashRefusal, {
+          paths: pathsToDelete,
+          includeAssociated: options.includeAssociated
+        }).catch(() => null);
+        const shared = refusal ? sharedFileRefusal(refusal) : null;
+        if (shared) {
+          askAboutSharedFile(shared);
+          return;
+        }
+      }
+
       try {
         if (!(await saveEditsFirst(pathsToDelete, options.includeAssociated))) return;
         const command = options.includeAssociated ? Invokes.DeleteFilesWithAssociated : Invokes.DeleteFilesFromDisk;
@@ -652,21 +680,9 @@ export function useFileOperations(
       } catch (err) {
         console.error('Failed to delete files:', err);
         const shared = sharedFileRefusal(err);
+        // A link made after the check above: ask now.
         if (shared && !options.onlyTheseNames) {
-          // Lightroom and Capture One trash the name without a word; say
-          // that the other name keeps the photo and that no space is freed.
-          const others = pathsToDelete.length > 1 ? ` ${ops('trashSharedOthers')}` : '';
-          useUIStore.getState().setUI({
-            confirmModalState: {
-              confirmText: ops('trashSharedConfirm'),
-              // Undoable, and the other name keeps the file: not destructive.
-              confirmVariant: 'primary',
-              isOpen: true,
-              message: `${ops('trashSharedMessage', { ...shared, hint: undoHint() })}${others}`,
-              onConfirm: () => trash(pathsToDelete, { ...options, onlyTheseNames: true }),
-              title: ops('trashSharedTitle')
-            }
-          });
+          askAboutSharedFile(shared);
           return;
         }
         notify.error(ops('deleteFailed', { error: String(err) }));
