@@ -380,4 +380,7 @@ END;
 CREATE INDEX versions_asset ON versions(asset_id);
 CREATE INDEX collection_assets_asset ON collection_assets(asset_id);
 CREATE INDEX hot_folder_last_capture ON hot_folder(last_capture);
+CREATE INDEX recipes_version ON recipes(version_id);
+CREATE INDEX recipes_parent ON recipes(parent);
+CREATE INDEX masks_version ON masks(version_id);
 PRAGMA user_version=42;

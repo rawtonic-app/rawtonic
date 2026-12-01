@@ -1166,7 +1166,7 @@ fn timing_of_facts_writes_and_the_schema_41_upgrade() {
     let t = std::time::Instant::now();
     let lib = Library::open(&d.path().join("Job")).unwrap();
     println!(
-        "FTSR1 upgrade of {count} photographs to schema 41: {:?}",
+        "FTSR1 upgrade of {count} photographs from schema 40 to the newest (index entries rebuilt; the later schemas' indexes were already present): {:?}",
         t.elapsed()
     );
     assert_eq!(

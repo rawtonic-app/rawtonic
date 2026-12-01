@@ -8,9 +8,12 @@
 'index' | 'collection_assets_asset' | 'collection_assets' | 'CREATE INDEX collection_assets_asset ON collection_assets(asset_id)'
 'index' | 'hot_folder_last_capture' | 'hot_folder' | 'CREATE INDEX hot_folder_last_capture ON hot_folder(last_capture)'
 'index' | 'image_hashes_hash' | 'image_hashes' | 'CREATE INDEX image_hashes_hash ON image_hashes(hash)'
+'index' | 'masks_version' | 'masks' | 'CREATE INDEX masks_version ON masks(version_id)'
 'index' | 'metadata_rating' | 'metadata' | 'CREATE INDEX metadata_rating ON metadata(rating)'
 'index' | 'primary_version' | 'versions' | 'CREATE UNIQUE INDEX primary_version ON versions(asset_id) WHERE is_primary=1'
 'index' | 'recipe_blob_refs_hash' | 'recipe_blob_refs' | 'CREATE INDEX recipe_blob_refs_hash ON recipe_blob_refs(hash)'
+'index' | 'recipes_parent' | 'recipes' | 'CREATE INDEX recipes_parent ON recipes(parent)'
+'index' | 'recipes_version' | 'recipes' | 'CREATE INDEX recipes_version ON recipes(version_id)'
 'index' | 'snapshot_blob_refs_hash' | 'snapshot_blob_refs' | 'CREATE INDEX snapshot_blob_refs_hash ON snapshot_blob_refs(hash)'
 'index' | 'sqlite_autoindex_asset_imports_1' | 'asset_imports' | NULL
 'index' | 'sqlite_autoindex_assets_1' | 'assets' | NULL
