@@ -4464,7 +4464,7 @@
         "trashSelectedOnly": "Move Selected Only",
         "trashSharedConfirm": "Move Only This Name",
         "trashSharedMessage": "“{{name}}” and “{{other}}” are two names of one file (a hard link). Only the name “{{name}}” goes to the Trash: “{{other}}” keeps the photo with all its data, so nothing is lost, and no disk space is freed. {{hint}}",
-        "trashSharedOthers": "The same holds for the other selected photos that share their file with a photo of the library.",
+        "trashSharedOthers": "All other selected photos go to the Trash as well; of any that share their file with a photo that stays, only the selected name goes.",
         "trashSharedTitle": "Move Only This Name to the Trash?",
         "trashTitle": "Move to Trash",
         "undoFailed": "Could not undo: {{error}}",

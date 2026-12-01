@@ -4657,7 +4657,7 @@
         "trashSelectedOnly": "Mover solo la selección",
         "trashSharedConfirm": "Mover solo este nombre",
         "trashSharedMessage": "«{{name}}» y «{{other}}» son dos nombres del mismo archivo (un enlace físico). Solo el nombre «{{name}}» va a la papelera: «{{other}}» conserva la foto con todos sus datos, así que no se pierde nada y no se libera espacio en disco. {{hint}}",
-        "trashSharedOthers": "Lo mismo vale para las demás fotos seleccionadas que comparten su archivo con una foto de la biblioteca.",
+        "trashSharedOthers": "Todas las demás fotos seleccionadas también van a la papelera; de las que comparten su archivo con una foto que se queda, solo va el nombre seleccionado.",
         "trashSharedTitle": "¿Mover solo este nombre a la papelera?",
         "trashTitle": "Mover a la papelera",
         "undoFailed": "No se pudo deshacer: {{error}}",

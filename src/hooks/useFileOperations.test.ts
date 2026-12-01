@@ -682,7 +682,7 @@ describe('moving to the Trash', () => {
     expect(dialog.message).toContain('“A.CR2” and “B.CR2” are two names of one file');
     expect(dialog.message).toContain('“B.CR2” keeps the photo');
     expect(dialog.message).not.toContain('/lib/');
-    expect(dialog.message).not.toContain('other selected photos');
+    expect(dialog.message).not.toContain('other selected photos go');
     const trashCalls = () => vi.mocked(invoke).mock.calls.filter((call) => call[0] === 'delete_files_from_disk');
     expect(trashCalls()).toEqual([]);
     await dialog.onConfirm?.();
@@ -705,7 +705,7 @@ describe('moving to the Trash', () => {
 
     // With more photos selected the dialog says the choice holds for all.
     await hook().executeDelete(['/lib/A.CR2', '/lib/C.CR2']);
-    expect(useUIStore.getState().confirmModalState.message).toContain('other selected photos');
+    expect(useUIStore.getState().confirmModalState.message).toContain('All other selected photos go to the Trash as well');
 
     // Any other failure stays an error.
     vi.mocked(invoke).mockImplementation((command) =>

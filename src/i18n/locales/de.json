@@ -4464,7 +4464,7 @@
         "trashSelectedOnly": "Nur Auswahl verschieben",
         "trashSharedConfirm": "Nur diesen Namen verschieben",
         "trashSharedMessage": "„{{name}}“ und „{{other}}“ sind zwei Namen derselben Datei (ein Hardlink). Nur der Name „{{name}}“ kommt in den Papierkorb: „{{other}}“ behält das Foto mit allen Daten, es geht also nichts verloren, und es wird kein Speicherplatz frei. {{hint}}",
-        "trashSharedOthers": "Das gilt auch für die anderen ausgewählten Fotos, deren Datei ein Foto der Bibliothek teilt.",
+        "trashSharedOthers": "Alle anderen ausgewählten Fotos kommen ebenfalls in den Papierkorb; teilt eines davon seine Datei mit einem Foto, das bleibt, geht nur der ausgewählte Name.",
         "trashSharedTitle": "Nur diesen Namen in den Papierkorb legen?",
         "trashTitle": "In den Papierkorb",
         "undoFailed": "Rückgängig machen fehlgeschlagen: {{error}}",

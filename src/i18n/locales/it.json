@@ -4657,7 +4657,7 @@
         "trashSelectedOnly": "Sposta solo la selezione",
         "trashSharedConfirm": "Sposta solo questo nome",
         "trashSharedMessage": "«{{name}}» e «{{other}}» sono due nomi dello stesso file (un collegamento fisico). Solo il nome «{{name}}» va nel cestino: «{{other}}» conserva la foto con tutti i suoi dati, quindi non si perde nulla e non si libera spazio su disco. {{hint}}",
-        "trashSharedOthers": "Lo stesso vale per le altre foto selezionate che condividono il file con una foto della libreria.",
+        "trashSharedOthers": "Anche tutte le altre foto selezionate vanno nel cestino; per quelle che condividono il file con una foto che resta, ci va solo il nome selezionato.",
         "trashSharedTitle": "Spostare nel cestino solo questo nome?",
         "trashTitle": "Sposta nel cestino",
         "undoFailed": "Impossibile annullare: {{error}}",

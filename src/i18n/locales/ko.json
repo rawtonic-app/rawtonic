@@ -4336,7 +4336,7 @@
         "trashSelectedOnly": "선택 항목만 이동",
         "trashSharedConfirm": "이 이름만 이동",
         "trashSharedMessage": "“{{name}}”과 “{{other}}”은 하나의 파일에 붙은 두 이름(하드 링크)입니다. 휴지통으로 가는 것은 “{{name}}”이라는 이름뿐입니다. “{{other}}”이 사진과 모든 데이터를 그대로 가지므로 잃는 것은 없으며, 디스크 공간도 늘어나지 않습니다. {{hint}}",
-        "trashSharedOthers": "라이브러리의 사진과 파일을 공유하는 다른 선택 사진도 마찬가지입니다.",
+        "trashSharedOthers": "선택한 다른 사진도 모두 휴지통으로 이동합니다. 남는 사진과 파일을 공유하는 사진은 선택한 이름만 이동합니다.",
         "trashSharedTitle": "이 이름만 휴지통으로 이동할까요?",
         "trashTitle": "휴지통으로 이동",
         "undoFailed": "되돌리지 못했습니다: {{error}}",

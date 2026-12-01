@@ -4336,7 +4336,7 @@
         "trashSelectedOnly": "仅移动所选项",
         "trashSharedConfirm": "只移动此名称",
         "trashSharedMessage": "“{{name}}”与“{{other}}”是同一文件的两个名称（硬链接）。只有名称“{{name}}”会移到废纸篓：“{{other}}”保留照片及其全部数据，因此不会丢失任何内容，也不会释放磁盘空间。{{hint}}",
-        "trashSharedOthers": "所选的其他照片中，与资料库中照片共享文件的也同样处理。",
+        "trashSharedOthers": "所选的其他照片也都会移到废纸篓；其中与保留的照片共享文件的，只移动所选的名称。",
         "trashSharedTitle": "只将此名称移到废纸篓？",
         "trashTitle": "移到废纸篓",
         "undoFailed": "无法撤销：{{error}}",

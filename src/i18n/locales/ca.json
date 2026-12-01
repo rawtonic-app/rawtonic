@@ -4657,7 +4657,7 @@
         "trashSelectedOnly": "Mou només la selecció",
         "trashSharedConfirm": "Mou només aquest nom",
         "trashSharedMessage": "«{{name}}» i «{{other}}» són dos noms del mateix fitxer (un enllaç dur). Només el nom «{{name}}» va a la paperera: «{{other}}» conserva la foto amb totes les dades, així que no es perd res i no s’allibera espai al disc. {{hint}}",
-        "trashSharedOthers": "El mateix val per a les altres fotos seleccionades que comparteixen el fitxer amb una foto de la biblioteca.",
+        "trashSharedOthers": "Totes les altres fotos seleccionades també van a la paperera; de les que comparteixen el fitxer amb una foto que es queda, només hi va el nom seleccionat.",
         "trashSharedTitle": "Vols moure només aquest nom a la paperera?",
         "trashTitle": "Mou a la paperera",
         "undoFailed": "No s’ha pogut desfer: {{error}}",

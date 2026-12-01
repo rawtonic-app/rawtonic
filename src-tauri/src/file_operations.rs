@@ -82,6 +82,7 @@ mod windows_trash;
 impl SystemTrash for PlatformTrash {
     fn trash(&self, path: &Path) -> anyhow::Result<String> {
         use trash::os_limited;
+        system_trash_takes_it_whole(path)?;
         let before: HashSet<_> = os_limited::list()?.into_iter().map(|i| i.id).collect();
         trash::delete(path)?;
         // The new item for this path: the freedesktop/Windows Trash knows
@@ -1457,15 +1458,11 @@ pub fn trash_photos(
             other.display()
         ));
     }
-    for (source, other) in &shared {
-        if session_trash_target(source).is_none() && !system_trash_keeps_the_file(source) {
-            return Err(format!(
-                "{} shares its file with {}, and the Trash of its drive is not available: \
-                 the system would copy it to your home Trash, where Undo cannot bring the \
-                 name back. Nothing was trashed.",
-                source.display(),
-                other.display()
-            ));
+    // Before anything moves; PlatformTrash checks it again for each name
+    // (also on Redo).
+    for photo in &photos {
+        if session_trash_target(photo).is_none() {
+            system_trash_takes_it_whole(photo).map_err(|e| e.to_string())?;
         }
     }
     if groups.is_empty() {
@@ -1513,14 +1510,41 @@ fn shared_photos(photos: &[PathBuf]) -> Result<Vec<(PathBuf, PathBuf)>, String> 
     })
 }
 
-/// Whether the system Trash takes `path` by a rename on its own drive, so
-/// the trashed name stays the same file and Undo can rename it back. The
-/// freedesktop Trash falls back to copying into the home Trash (and
-/// removing the name) when the drive has no Trash of its own it can use.
+/// Refuses a file with another name (a hard link) that the system Trash
+/// would not take by a rename on its own drive: the freedesktop Trash
+/// (trash 5.4.0) then copies it into the home Trash and removes the name,
+/// which splits the link, and Undo cannot rename it back across drives.
+fn system_trash_takes_it_whole(path: &Path) -> anyhow::Result<()> {
+    // macOS and Windows trash a file on its own drive (or refuse).
+    #[cfg(all(unix, not(target_os = "macos")))]
+    if has_other_names(path) && !freedesktop_trash_on_its_drive(path) {
+        anyhow::bail!(
+            "{} has another name (a hard link), and the Trash of its drive cannot \
+             take it: the system would copy it to your home Trash, where Undo cannot \
+             bring the name back. Nothing was trashed.",
+            path.display()
+        );
+    }
+    #[cfg(not(all(unix, not(target_os = "macos"))))]
+    let _ = path;
+    Ok(())
+}
+
+/// A file that has another name (a hard link).
+#[cfg(unix)]
+#[cfg_attr(target_os = "macos", allow(dead_code))]
+fn has_other_names(path: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    fs::symlink_metadata(path).is_ok_and(|m| m.is_file() && m.nlink() > 1)
+}
+
+/// Whether the freedesktop Trash takes `path` by a rename on its own drive:
+/// the home Trash is on that drive, or the drive's own Trash folder
+/// (`.Trash/$uid`, else `.Trash-$uid`) can take the file and its receipt.
 /// Built on every Unix so macOS builds check it; only Linux and the BSDs use it.
 #[cfg(unix)]
 #[cfg_attr(target_os = "macos", allow(dead_code))]
-fn freedesktop_trash_keeps_the_file(path: &Path) -> bool {
+fn freedesktop_trash_on_its_drive(path: &Path) -> bool {
     use std::os::unix::fs::MetadataExt;
     let Ok(device) = fs::symlink_metadata(path).map(|m| m.dev()) else {
         return false;
@@ -1536,7 +1560,10 @@ fn freedesktop_trash_keeps_the_file(path: &Path) -> bool {
         .filter(|p| p.is_absolute())
         .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/share")))
         .map(|data| data.join("Trash"));
-    if home_trash.as_deref().is_some_and(on_device) {
+    if let Some(home) = home_trash
+        && on_device(&home)
+        && trash_folder_usable(&home)
+    {
         return true;
     }
     // The drive's top folder: the last ancestor on the same device.
@@ -1550,27 +1577,36 @@ fn freedesktop_trash_keeps_the_file(path: &Path) -> bool {
     };
     // SAFETY: getuid has no preconditions and cannot fail.
     let uid = unsafe { libc::getuid() };
+    let shared = top.join(".Trash").join(uid.to_string());
+    if shared.is_dir() {
+        return trash_folder_usable(&shared);
+    }
+    trash_folder_usable(&top.join(format!(".Trash-{uid}")))
+}
+
+/// A Trash folder that can take a file and its receipt: its `files` and
+/// `info` folders are writable, or can be made where they are missing.
+#[cfg(unix)]
+#[cfg_attr(target_os = "macos", allow(dead_code))]
+fn trash_folder_usable(folder: &Path) -> bool {
     let writable = |p: &Path| {
         std::ffi::CString::new(p.as_os_str().as_encoded_bytes())
             // SAFETY: a valid NUL-terminated path; access only reads it.
             .is_ok_and(|c| unsafe { libc::access(c.as_ptr(), libc::W_OK) } == 0)
     };
-    let shared = top.join(".Trash").join(uid.to_string());
-    let own = top.join(format!(".Trash-{uid}"));
-    (shared.is_dir() && writable(&shared))
-        || (own.is_dir() && writable(&own))
-        || (!own.exists() && writable(top))
-}
-
-fn system_trash_keeps_the_file(path: &Path) -> bool {
-    // macOS and Windows trash a file on its own drive (or refuse).
-    #[cfg(all(unix, not(target_os = "macos")))]
-    return freedesktop_trash_keeps_the_file(path);
-    #[cfg(not(all(unix, not(target_os = "macos"))))]
-    return {
-        let _ = path;
-        true
+    // The nearest existing folder must let us make the rest.
+    let can_make = |p: &Path| {
+        p.ancestors()
+            .find(|a| fs::symlink_metadata(a).is_ok())
+            .is_some_and(|a| a.is_dir() && writable(a))
     };
+    ["files", "info"].iter().all(|part| {
+        let sub = folder.join(part);
+        match fs::symlink_metadata(&sub) {
+            Ok(meta) => meta.is_dir() && writable(&sub),
+            Err(_) => can_make(&sub),
+        }
+    })
 }
 
 /// The groups of files [`trash_photos`] moves (one per photo with its
@@ -1644,6 +1680,35 @@ fn trash_groups(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// G40: a Trash folder whose receipt folder cannot be written does not
+    /// count as able to take a hard-linked name (the freedesktop Trash would
+    /// fall back to copying into the home Trash).
+    #[cfg(unix)]
+    #[test]
+    fn a_trash_folder_needs_writable_files_and_receipts() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let trash = tmp.path().join(".Trash-1000");
+        assert!(trash_folder_usable(&trash), "missing, can be made");
+        fs::create_dir_all(trash.join("files")).unwrap();
+        fs::create_dir_all(trash.join("info")).unwrap();
+        assert!(trash_folder_usable(&trash));
+        fs::set_permissions(trash.join("info"), fs::Permissions::from_mode(0o555)).unwrap();
+        let root = unsafe { libc::geteuid() } == 0;
+        assert_eq!(trash_folder_usable(&trash), root);
+        fs::set_permissions(trash.join("info"), fs::Permissions::from_mode(0o755)).unwrap();
+        fs::remove_dir(trash.join("files")).unwrap();
+        fs::write(trash.join("files"), b"").unwrap();
+        assert!(!trash_folder_usable(&trash), "a file where the folder goes");
+
+        let photo = tmp.path().join("A.RAW");
+        fs::write(&photo, b"raw").unwrap();
+        assert!(!has_other_names(&photo));
+        fs::hard_link(&photo, tmp.path().join("B.RAW")).unwrap();
+        assert!(has_other_names(&photo));
+        assert!(!has_other_names(tmp.path()));
+    }
 
     fn session(root: &Path) -> PathBuf {
         let dir = root.join("Job");

@@ -4657,7 +4657,7 @@
         "trashSelectedOnly": "Mover só a seleção",
         "trashSharedConfirm": "Mover só este nome",
         "trashSharedMessage": "“{{name}}” e “{{other}}” são dois nomes do mesmo ficheiro (um hard link). Só o nome “{{name}}” vai para a lixeira: “{{other}}” mantém a foto com todos os dados, por isso nada se perde e não se liberta espaço em disco. {{hint}}",
-        "trashSharedOthers": "O mesmo vale para as outras fotos selecionadas que partilham o ficheiro com uma foto da biblioteca.",
+        "trashSharedOthers": "Todas as outras fotos selecionadas também vão para a lixeira; das que partilham o ficheiro com uma foto que fica, só vai o nome selecionado.",
         "trashSharedTitle": "Mover só este nome para a lixeira?",
         "trashTitle": "Mover para a lixeira",
         "undoFailed": "Não foi possível desfazer: {{error}}",
