@@ -27,6 +27,8 @@ import {
   press
 } from './ctx';
 import type { MockLibrary } from './defaultHandlers';
+import type { WaveformData } from '../components/ui/AppProperties';
+import { useScopePointerStore } from '../utils/scopeSamples';
 
 export interface UiState {
   id: string;
@@ -40,6 +42,35 @@ export interface UiState {
   prepare?(): void;
   setup(): Promise<void>;
 }
+
+/** Scopes of an sRGB frame: the vectorscope's targets, skin line and range,
+ * and a rim gauge lit in the red and blue directions. */
+const VECTORSCOPE_FIXTURE: WaveformData = {
+  width: 256,
+  height: 256,
+  luma: '',
+  rgb: '',
+  parade: '',
+  vectorscope: '',
+  vectorscopeTargets: [
+    { name: 'R', percent: 75, x: 110.8, y: 53.0 },
+    { name: 'Yl', percent: 75, x: 53.0, y: 121.1 },
+    { name: 'G', percent: 75, x: 70.2, y: 196.1 },
+    { name: 'Cy', percent: 75, x: 145.2, y: 203.0 },
+    { name: 'B', percent: 75, x: 203.0, y: 134.9 },
+    { name: 'Mg', percent: 75, x: 185.8, y: 59.9 },
+    { name: 'R', percent: 100, x: 105.1, y: 28.0 },
+    { name: 'Yl', percent: 100, x: 28.0, y: 118.8 },
+    { name: 'G', percent: 100, x: 50.9, y: 218.8 },
+    { name: 'Cy', percent: 100, x: 150.9, y: 228.0 },
+    { name: 'B', percent: 100, x: 228.0, y: 137.2 },
+    { name: 'Mg', percent: 100, x: 205.1, y: 37.2 }
+  ],
+  skinLineDegrees: 123,
+  skinRange: { fromDegrees: 121, toDegrees: 133, radius: 42 },
+  vectorscopeZoom: 1,
+  rimClipping: Array.from({ length: 72 }, (_, bin) => (bin >= 19 && bin <= 21 ? 0.004 : bin === 70 ? 0.0002 : 0))
+};
 
 const none = async () => {};
 const state = (group: string, id: string, setup: () => Promise<void>, rest: Partial<UiState> = {}): UiState => ({
@@ -462,6 +493,20 @@ export const STATES: UiState[] = [
 
   // ── Develop
   state('Develop', 'develop-adjust', () => openDevelop(Panel.Adjustments)),
+  state('Develop', 'develop-scopes-vectorscope', async () => {
+    await openDevelop(Panel.Adjustments);
+    const settings = stores.settings.getState().appSettings;
+    if (settings) stores.settings.setState({ appSettings: { ...settings, vectorscopeSkinRange: true } });
+    // The scope image itself is served by the native side; its overlays
+    // (targets, skin line and range, rim gauge, pointer ring) are drawn here.
+    stores.editor.setState({
+      isWaveformVisible: true,
+      activeWaveformChannel: 'vectorscope',
+      waveform: VECTORSCOPE_FIXTURE
+    });
+    useScopePointerStore.setState({ pointer: { rgb: [214, 160, 128], luma: 172, vector: [114, 104] } });
+    await wait(300);
+  }),
   state('Develop', 'develop-crop', () => openDevelop(Panel.Crop)),
   state('Develop', 'develop-masks', () => openDevelop(Panel.Masks)),
   state('Develop', 'develop-presets', () => openDevelop(Panel.Presets)),

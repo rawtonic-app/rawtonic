@@ -2628,6 +2628,7 @@
         "moxcms": "Reads the ICC profiles embedded in JPEG, PNG, TIFF, WebP and AVIF sources.",
         "naga": "Транслятор шейдеров wgpu с исправлением Rawtonic, чтобы компилятор шейдеров Direct3D 12 принимал его HLSL.",
         "NegPy": "Inspiration for the negative conversion.",
+        "NIST skin reflectance data": "Диапазон кожи вектороскопа: два угла оттенка и предел насыщенности, которые Rawtonic вычислил по измерениям кожи 100 человек (Cooksey, Allen и Tsai, NIST); сами данные не включены.",
         "Nonlocal MatchFilter": "AI Denoise on the RAW mosaic.",
         "NumPy": "Development tool only, not in the app: array maths of the real-photo test gate (scripts/photo-gate.sh).",
         "ONNX Runtime": "Runs the AI models, on Windows and Linux also on the GPU through its WebGPU plugin (Microsoft). Changed: on Apple silicon Macs, Linux and Windows x64 built by Rawtonic from its source without Microsoft's telemetry.",
@@ -5921,9 +5922,14 @@
       "paradeAria": "Парад RGB показанного фото",
       "rgb": "RGB",
       "rgbAria": "Осциллограмма RGB показанного фото",
+      "skin": "Кожа",
+      "skinTitle": "Диапазон кожи: оттенки примерно 90 из 100 человек, чью кожу измерил NIST, оценённые по их отражению при дневном свете (sRGB; в более широких цветовых пространствах немного меньше). Ориентир, а не правило: баланс белого и обработка смещают кожу на снимке.",
       "title": "Мониторы",
       "vectorscope": "Вектор",
-      "vectorscopeAria": "Вектороскоп показанного фото"
+      "vectorscopeAria": "Вектороскоп показанного фото",
+      "zoom": "2×",
+      "zoomAria": "Вектороскоп в двойном масштабе",
+      "zoomTitle": "Двойной масштаб для слабых цветов, например кожи (или дважды щёлкните по вектороскопу)"
     },
     "seriesMatch": {
       "after": "Выровнено",

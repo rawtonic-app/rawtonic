@@ -9,12 +9,19 @@
 //! primaries for those spaces), applied to the encoded values as video
 //! scopes do (Y′ = Kr·R′ + Kg·G′ + Kb·B′, Cb = (B′ − Y′) / 2(1 − Kb),
 //! Cr = (R′ − Y′) / 2(1 − Kr)).
+//!
+//! The vectorscope can be counted at twice its scale ([`ScopeView`]), shows
+//! in which hues saturated pixels clip (its rim gauge) and carries a skin
+//! range around its skin line. [`sample_points`] reads blocks of the same
+//! frame for the pointer's ring and the sample points, so they land where
+//! the trace of their pixels is.
 
 use crate::output_color_space::OutputColorSpace;
 use image::DynamicImage;
 use rayon::prelude::*;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
+use std::sync::OnceLock;
 
 /// Width and height of the waveform, parade and vectorscope images.
 pub const SCOPE_SIZE: usize = 256;
@@ -28,6 +35,31 @@ pub const VECTORSCOPE_SCALE: f32 = 200.0;
 /// The skin line of Rec.709 component scopes, degrees counter-clockwise from
 /// +Cb (where the light and dark skin patches of the usual test charts fall).
 const SKIN_LINE_REC709_DEGREES: f64 = 123.0;
+/// The skin range of Rec.709 component scopes (VSC1): the 5th and 95th
+/// percentile of the hues of the 100 people of NIST's skin reflectance data
+/// set (Cooksey, Allen and Tsai, J. Res. NIST 122:26, 2017), each lit by D65
+/// and encoded in sRGB: 90 of the 100 lie within it (carried into Display
+/// P3, Adobe RGB and ProPhoto as the skin line: 90, 86 and 83 of their own
+/// hues there, before 8-bit rounding), all within 116°–136°, the median at
+/// 128.3°. The hue of a reflectance does not change with
+/// exposure (the sRGB curve is a power law above its foot), so the range
+/// holds for light and dark skin alike
+/// (notes: reference/skin-range-vsc1-2026-11-30.md).
+const SKIN_RANGE_REC709_DEGREES: [f64; 2] = [121.07, 133.31];
+/// How saturated skin gets: the 95th percentile of the same 100 people's
+/// Cb/Cr radius per unit of luma (95 of them within it; also independent of
+/// exposure). The range is drawn out to the radius of skin at full luma.
+const SKIN_RANGE_CHROMA_PER_LUMA: f64 = 0.213;
+/// Hue bins of the rim gauge: 5° each, counter-clockwise from +Cb.
+pub const RIM_BINS: usize = 72;
+/// A clipped pixel counts on the rim from this Cb/Cr radius on (8 pixels of
+/// the vectorscope at 1×): a clipped highlight that keeps a tint (a clipped
+/// skin highlight sits near 0.09) counts, a clipped near-neutral white does
+/// not (the histogram's triangles show that one).
+const RIM_MIN_CHROMA: f32 = 0.04;
+/// The bits of a scope frame's alpha that mark a clipped channel (bits 2–4
+/// highlights, 5–7 shadows; [`ClippedSides::from_marks`]).
+const CHANNEL_MARKS: u8 = 0b1111_1100;
 
 /// Whether some pixel clips each side of the tone range, and in which of
 /// red, green and blue: the clipping warnings' own tests (`shader.wgsl`
@@ -126,6 +158,31 @@ fn rgb8(image: &DynamicImage) -> (Cow<'_, [u8]>, usize) {
     }
 }
 
+/// The scopes' own view options, which the frame does not set (VSC1): the
+/// vectorscope's zoom. The default counts them as they always were.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ScopeView {
+    /// 2: the vectorscope at twice its scale (colours beyond its circle are
+    /// left out); anything else: 1.
+    pub vectorscope_zoom: u8,
+}
+
+impl Default for ScopeView {
+    fn default() -> Self {
+        Self {
+            vectorscope_zoom: 1,
+        }
+    }
+}
+
+impl ScopeView {
+    /// The vectorscope's zoom: 1 or 2.
+    pub fn zoom(&self) -> u8 {
+        if self.vectorscope_zoom == 2 { 2 } else { 1 }
+    }
+}
+
 /// Per-code weight tables of one luma or colour-difference sum.
 struct Weights([[f32; 256]; 3]);
 
@@ -141,22 +198,30 @@ impl Weights {
     }
 }
 
-/// Lookup tables of a space: luma in codes, Cb and Cr in vectorscope pixels.
+/// Lookup tables of a space: luma in codes, Cb and Cr in vectorscope pixels
+/// at the vectorscope's zoom.
 struct Tables {
     luma: Weights,
     cb: Weights,
     cr: Weights,
+    zoom: f32,
 }
 
 impl Tables {
     fn new(space: ScopeSpace) -> Self {
+        Self::zoomed(space, 1)
+    }
+
+    fn zoomed(space: ScopeSpace, zoom: u8) -> Self {
         let ScopeSpace { kr, kg, kb } = space;
-        let cb_scale = VECTORSCOPE_SCALE as f64 / 255.0 / (2.0 * (1.0 - kb));
-        let cr_scale = VECTORSCOPE_SCALE as f64 / 255.0 / (2.0 * (1.0 - kr));
+        let scale = VECTORSCOPE_SCALE as f64 * f64::from(zoom);
+        let cb_scale = scale / 255.0 / (2.0 * (1.0 - kb));
+        let cr_scale = scale / 255.0 / (2.0 * (1.0 - kr));
         Self {
             luma: Weights::new([kr, kg, kb]),
             cb: Weights::new([-kr * cb_scale, -kg * cb_scale, (1.0 - kb) * cb_scale]),
             cr: Weights::new([(1.0 - kr) * cr_scale, -kg * cr_scale, -kb * cr_scale]),
+            zoom: f32::from(zoom),
         }
     }
 
@@ -165,12 +230,17 @@ impl Tables {
     }
 
     /// The vectorscope pixel of a colour (x right = +Cb, y down = −Cr), the
-    /// nearest one: neutrals are always pixel (128, 128).
-    fn vector_bin(&self, r: u8, g: u8, b: u8) -> usize {
+    /// nearest one: neutrals are always pixel (128, 128). At 1× a colour
+    /// beyond radius 127 sits on it (none of the shown spaces reaches it);
+    /// zoomed in, one beyond the shown circle has none.
+    fn vector_bin(&self, r: u8, g: u8, b: u8) -> Option<usize> {
         let mut cb = self.cb.sum(r, g, b);
         let mut cr = self.cr.sum(r, g, b);
         let radius_sq = cb * cb + cr * cr;
         if radius_sq > 127.0 * 127.0 {
+            if self.zoom > 1.0 {
+                return None;
+            }
             let scale = 127.0 / radius_sq.sqrt();
             cb *= scale;
             cr *= scale;
@@ -178,8 +248,43 @@ impl Tables {
         let half = (SCOPE_SIZE / 2) as f32;
         let x = (half + cb).round().clamp(0.0, 255.0) as usize;
         let y = (half - cr).round().clamp(0.0, 255.0) as usize;
-        y * SCOPE_SIZE + x
+        Some(y * SCOPE_SIZE + x)
     }
+
+    /// The rim gauge's hue bin of a colour, or `None` below the gauge's
+    /// saturation floor: its vectorscope pixel at 1× looked up in
+    /// [`rim_bins`].
+    fn rim_bin(&self, r: u8, g: u8, b: u8) -> Option<usize> {
+        let cb = self.cb.sum(r, g, b) / self.zoom;
+        let cr = self.cr.sum(r, g, b) / self.zoom;
+        let half = (SCOPE_SIZE / 2) as f32;
+        let x = (half + cb).round().clamp(0.0, 255.0) as usize;
+        let y = (half - cr).round().clamp(0.0, 255.0) as usize;
+        let bin = rim_bins()[y * SCOPE_SIZE + x];
+        (usize::from(bin) < RIM_BINS).then_some(usize::from(bin))
+    }
+}
+
+/// Per vectorscope pixel at 1×, its hue bin of the rim gauge (5° each,
+/// counter-clockwise from +Cb), or `u8::MAX` within [`RIM_MIN_CHROMA`] of
+/// the centre.
+fn rim_bins() -> &'static [u8] {
+    static BINS: OnceLock<Vec<u8>> = OnceLock::new();
+    BINS.get_or_init(|| {
+        let half = (SCOPE_SIZE / 2) as f32;
+        let floor = RIM_MIN_CHROMA * VECTORSCOPE_SCALE;
+        (0..SCOPE_SIZE * SCOPE_SIZE)
+            .map(|i| {
+                let cb = (i % SCOPE_SIZE) as f32 - half;
+                let cr = half - (i / SCOPE_SIZE) as f32;
+                if cb.hypot(cr) < floor {
+                    return u8::MAX;
+                }
+                let degrees = cr.atan2(cb).to_degrees().rem_euclid(360.0);
+                ((degrees / (360.0 / RIM_BINS as f32)) as usize).min(RIM_BINS - 1) as u8
+            })
+            .collect()
+    })
 }
 
 /// Counts per 8-bit code of each channel and of luma, over every pixel.
@@ -380,7 +485,12 @@ impl Wanted {
 /// The parade holds red, green and blue strips (`PARADE_STRIP` wide,
 /// `PARADE_GAP` apart). The vectorscope's centre is neutral, +Cb to the
 /// right, +Cr up, `VECTORSCOPE_SCALE` pixels per unit, a colour in its
-/// nearest pixel (centres at whole coordinates). Empty when not wanted.
+/// nearest pixel (centres at whole coordinates). `rim` counts per hue bin
+/// ([`RIM_BINS`]) the pixels the renderer marked as clipping a channel (the
+/// clipping warnings' and the histogram triangles' own test, in an RGBA
+/// frame's alpha; none in a frame without one) with a Cb/Cr radius of at
+/// least [`RIM_MIN_CHROMA`], from every row (as the clipped ends). Empty
+/// when not wanted; the rim goes with the vectorscope.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ScopeCounts {
     pub red: Vec<u32>,
@@ -389,6 +499,7 @@ pub struct ScopeCounts {
     pub luma: Vec<u32>,
     pub parade: Vec<u32>,
     pub vectorscope: Vec<u32>,
+    pub rim: Vec<u32>,
 }
 
 impl ScopeCounts {
@@ -407,6 +518,11 @@ impl ScopeCounts {
             luma: bins(wanted.luma),
             parade: bins(wanted.parade),
             vectorscope: bins(wanted.vectorscope),
+            rim: if wanted.vectorscope {
+                vec![0; RIM_BINS]
+            } else {
+                vec![]
+            },
         }
     }
 
@@ -439,6 +555,7 @@ impl ScopeCounts {
             (&mut self.luma, &other.luma),
             (&mut self.parade, &other.parade),
             (&mut self.vectorscope, &other.vectorscope),
+            (&mut self.rim, &other.rim),
         ] {
             a.iter_mut().zip(b).for_each(|(a, b)| *a += b);
         }
@@ -462,6 +579,16 @@ pub fn scope_counts(
     active_channel: Option<&str>,
 ) -> Result<ScopeCounts, String> {
     scope_counts_of_rows(image, space, active_channel, 1)
+}
+
+/// [`scope_counts_in_view`] at the default view.
+pub fn scope_counts_of_rows(
+    image: &DynamicImage,
+    space: ScopeSpace,
+    active_channel: Option<&str>,
+    row_step: usize,
+) -> Result<ScopeCounts, String> {
+    scope_counts_in_view(image, space, active_channel, row_step, ScopeView::default())
 }
 
 /// What [`scope_counts_of_rows`] needs to count one row.
@@ -491,6 +618,15 @@ impl Frame<'_> {
         let vector_weight = if WEIGHTED { weight[128] } else { 1 };
         for (x, pixel) in row.chunks_exact(self.channels).enumerate() {
             let (r, g, b) = (pixel[0] as usize, pixel[1] as usize, pixel[2] as usize);
+            // The rim: every row's pixels the renderer marked as clipping a
+            // channel (an RGBA frame's alpha), each once, in its hue.
+            if wanted.vectorscope
+                && self.channels == 4
+                && pixel[3] & CHANNEL_MARKS != 0
+                && let Some(bin) = self.tables.rim_bin(r as u8, g as u8, b as u8)
+            {
+                acc.rim[bin] += 1;
+            }
             // A row not sampled only adds the ends of the range. A luma of
             // 0 or 255 needs a channel there too (luma lies between the
             // smallest and largest channel).
@@ -516,8 +652,11 @@ impl Frame<'_> {
                 acc.parade[pg * SCOPE_SIZE + g] += add(g);
                 acc.parade[pb * SCOPE_SIZE + b] += add(b);
             }
-            if wanted.vectorscope && sampled {
-                acc.vectorscope[self.tables.vector_bin(r as u8, g as u8, b as u8)] += vector_weight;
+            if wanted.vectorscope
+                && sampled
+                && let Some(bin) = self.tables.vector_bin(r as u8, g as u8, b as u8)
+            {
+                acc.vectorscope[bin] += vector_weight;
             }
         }
     }
@@ -528,12 +667,14 @@ impl Frame<'_> {
 /// counts. Every column stays in, and the ends of the range (codes 0 and
 /// 255 of the waveforms and the parade) are counted exactly, from every
 /// row: a clipped highlight one row high still shows. `row_step` is at
-/// least 1 and at most the frame's height.
-pub fn scope_counts_of_rows(
+/// least 1 and at most the frame's height. The vectorscope is counted at
+/// `view`'s zoom.
+pub fn scope_counts_in_view(
     image: &DynamicImage,
     space: ScopeSpace,
     active_channel: Option<&str>,
     row_step: usize,
+    view: ScopeView,
 ) -> Result<ScopeCounts, String> {
     let wanted = Wanted::of(active_channel);
     let (width, height) = (image.width() as usize, image.height() as usize);
@@ -543,7 +684,7 @@ pub fn scope_counts_of_rows(
     let row_step = row_step.clamp(1, height);
     let step = row_step as u32;
     let (raw, channels) = rgb8(image);
-    let tables = Tables::new(space);
+    let tables = Tables::zoomed(space, view.zoom());
     let columns: Vec<usize> = (0..width).map(|x| waveform_column(x, width)).collect();
     let parade: Vec<[usize; 3]> = (0..width)
         .map(|x| std::array::from_fn(|c| parade_column(x, width, c)))
@@ -634,20 +775,113 @@ pub fn vectorscope_targets(space: ScopeSpace) -> Vec<VectorscopeTarget> {
         .collect()
 }
 
-/// The skin line's angle in `space`, degrees counter-clockwise from +Cb: the
-/// hue of a colour on the Rec.709 skin line (123°), carried into `space`.
-pub fn skin_line_degrees(space: OutputColorSpace) -> f64 {
+/// The colour of Rec.709 luma `luma` and Cb/Cr radius `chroma` at `degrees`
+/// (counter-clockwise from +Cb), carried into `space`: its hue there
+/// (degrees) and its radius per unit of luma.
+fn carried(space: OutputColorSpace, degrees: f64, luma: f64, chroma: f64) -> (f64, f64) {
     let srgb = ScopeSpace::of(OutputColorSpace::Srgb);
-    let angle = SKIN_LINE_REC709_DEGREES.to_radians();
-    let encoded = srgb.rgb_of(0.6, 0.1 * angle.cos(), 0.1 * angle.sin());
+    let angle = degrees.to_radians();
+    let encoded = srgb.rgb_of(luma, chroma * angle.cos(), chroma * angle.sin());
     let linear = encoded.map(|v| OutputColorSpace::Srgb.transfer().to_linear(v));
     let m = space.from_linear_srgb();
     let target: [f64; 3] = std::array::from_fn(|r| {
         let v: f64 = (0..3).map(|c| m[r][c] * linear[c]).sum();
         space.transfer().from_linear(v)
     });
-    let (cb, cr) = ScopeSpace::of(space).chroma(target);
-    cr.atan2(cb).to_degrees()
+    let weights = ScopeSpace::of(space);
+    let (cb, cr) = weights.chroma(target);
+    (
+        cr.atan2(cb).to_degrees(),
+        cb.hypot(cr) / weights.luma(target),
+    )
+}
+
+/// The skin line's angle in `space`, degrees counter-clockwise from +Cb: the
+/// hue of a colour on the Rec.709 skin line (123°), carried into `space`.
+pub fn skin_line_degrees(space: OutputColorSpace) -> f64 {
+    carried(space, SKIN_LINE_REC709_DEGREES, 0.6, 0.1).0
+}
+
+/// The skin range of the vectorscope in a space: the hues between which
+/// most skin lies and how far out skin at full luma reaches.
+#[derive(Serialize, Clone, Copy, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct SkinRange {
+    /// Degrees counter-clockwise from +Cb.
+    pub from_degrees: f32,
+    pub to_degrees: f32,
+    /// Vectorscope pixels at 1×.
+    pub radius: f32,
+}
+
+/// The Rec.709 skin range ([`SKIN_RANGE_REC709_DEGREES`],
+/// [`SKIN_RANGE_CHROMA_PER_LUMA`]) carried into `space`, as the skin line.
+pub fn skin_range(space: OutputColorSpace) -> SkinRange {
+    let [from, to] = SKIN_RANGE_REC709_DEGREES
+        .map(|degrees| carried(space, degrees, 0.6, 0.6 * SKIN_RANGE_CHROMA_PER_LUMA));
+    SkinRange {
+        from_degrees: from.0 as f32,
+        to_degrees: to.0 as f32,
+        radius: (from.1.max(to.1) * VECTORSCOPE_SCALE as f64) as f32,
+    }
+}
+
+/// The mean of a block of a scope frame, where the scopes put its pixels:
+/// the pointer's ring and the sample points (VSC1).
+#[derive(Serialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ScopeSample {
+    /// Mean R, G and B (0–255) in the frame's space.
+    pub rgb: [f32; 3],
+    /// Luma (0–255) with the space's weights: where the histogram and the
+    /// waveform count it.
+    pub luma: f32,
+    /// Its place in the vectorscope at 1× (scope pixels, neutral at 128,
+    /// 128), not clamped.
+    pub vector: [f32; 2],
+}
+
+/// The samples of `image`, a scope frame in `space`, at `points` (0–1
+/// across and down the frame): the mean of the `2 radius + 1` square block
+/// centred on the pixel each point falls on, clipped at the frame's edges;
+/// `None` for a point outside the frame.
+pub fn sample_points(
+    image: &DynamicImage,
+    space: OutputColorSpace,
+    points: &[[f64; 2]],
+    radius: u32,
+) -> Vec<Option<ScopeSample>> {
+    let (width, height) = (image.width(), image.height());
+    let (raw, channels) = rgb8(image);
+    let weights = ScopeSpace::of(space);
+    points
+        .iter()
+        .map(|&[x, y]| {
+            if width == 0 || height == 0 || !(0.0..=1.0).contains(&x) || !(0.0..=1.0).contains(&y) {
+                return None;
+            }
+            let cx = ((x * f64::from(width)).floor() as u32).min(width - 1);
+            let cy = ((y * f64::from(height)).floor() as u32).min(height - 1);
+            let mut sum = [0u64; 3];
+            let mut count = 0u64;
+            for py in cy.saturating_sub(radius)..=(cy + radius).min(height - 1) {
+                for px in cx.saturating_sub(radius)..=(cx + radius).min(width - 1) {
+                    let at = (py as usize * width as usize + px as usize) * channels;
+                    for (c, total) in sum.iter_mut().enumerate() {
+                        *total += u64::from(raw[at + c]);
+                    }
+                    count += 1;
+                }
+            }
+            let mean = sum.map(|total| total as f64 / count as f64);
+            let (vx, vy) = vector_point(weights, mean.map(|v| v / 255.0));
+            Some(ScopeSample {
+                rgb: mean.map(|v| v as f32),
+                luma: weights.luma(mean) as f32,
+                vector: [vx, vy],
+            })
+        })
+        .collect()
 }
 
 /// One scope image (`SCOPE_SIZE`² RGBA) as a PNG. The webview decodes it
@@ -682,10 +916,18 @@ pub struct WaveformData {
     pub vectorscope: Vec<u8>,
     pub width: u32,
     pub height: u32,
-    /// Where the vectorscope's 75 % and 100 % targets are (scope pixels).
+    /// Where the vectorscope's 75 % and 100 % targets are (scope pixels at
+    /// 1×).
     pub vectorscope_targets: Vec<VectorscopeTarget>,
     /// The skin line, degrees counter-clockwise from +Cb.
     pub skin_line_degrees: f32,
+    /// The skin range around it.
+    pub skin_range: SkinRange,
+    /// The zoom the vectorscope image was counted at (1 or 2).
+    pub vectorscope_zoom: u8,
+    /// The rim gauge: per hue bin ([`RIM_BINS`]), the share of the frame's
+    /// pixels that clip in that hue; empty without the vectorscope.
+    pub rim_clipping: Vec<f32>,
 }
 
 /// Brightness per count: logarithmic, so sparse values stay visible.
@@ -721,8 +963,20 @@ pub fn calculate_waveform_of_rows(
     active_channel: Option<&str>,
     row_step: usize,
 ) -> Result<WaveformData, String> {
+    calculate_waveform_in_view(image, space, active_channel, row_step, ScopeView::default())
+}
+
+/// [`calculate_waveform_of_rows`] with the vectorscope at `view`'s zoom.
+pub fn calculate_waveform_in_view(
+    image: &DynamicImage,
+    space: OutputColorSpace,
+    active_channel: Option<&str>,
+    row_step: usize,
+    view: ScopeView,
+) -> Result<WaveformData, String> {
     let weights = ScopeSpace::of(space);
-    let counts = scope_counts_of_rows(image, weights, active_channel, row_step)?;
+    let counts = scope_counts_in_view(image, weights, active_channel, row_step, view)?;
+    let zoom = f64::from(view.zoom());
     let pixels = SCOPE_SIZE * SCOPE_SIZE;
     let encode = |rgba: Vec<u8>| {
         if rgba.is_empty() {
@@ -779,8 +1033,9 @@ pub fn calculate_waveform_of_rows(
         for i in 0..pixels {
             if counts.vectorscope[i] > 0 {
                 // Each point in the hue it stands for, at mid luma.
-                let cb = ((i % SCOPE_SIZE) as f64 - half) / VECTORSCOPE_SCALE as f64;
-                let cr = (half - (i / SCOPE_SIZE) as f64) / VECTORSCOPE_SCALE as f64;
+                let scale = VECTORSCOPE_SCALE as f64 * zoom;
+                let cb = ((i % SCOPE_SIZE) as f64 - half) / scale;
+                let cr = (half - (i / SCOPE_SIZE) as f64) / scale;
                 let colour = weights.rgb_of(0.5, cb, cr);
                 for c in 0..3 {
                     vector[i * 4 + c] = (colour[c].clamp(0.0, 1.0) * 255.0).round() as u8;
@@ -799,6 +1054,16 @@ pub fn calculate_waveform_of_rows(
         height: SCOPE_SIZE as u32,
         vectorscope_targets: vectorscope_targets(weights),
         skin_line_degrees: skin_line_degrees(space) as f32,
+        skin_range: skin_range(space),
+        vectorscope_zoom: view.zoom(),
+        rim_clipping: {
+            let pixels = (image.width() as f64 * image.height() as f64).max(1.0);
+            counts
+                .rim
+                .iter()
+                .map(|&count| (f64::from(count) / pixels) as f32)
+                .collect()
+        },
     })
 }
 
@@ -1284,16 +1549,305 @@ mod tests {
         }
     }
 
+    /// FNV-1a of `bytes`: a stable fingerprint of the scope images.
+    fn fingerprint(bytes: &[u8]) -> u64 {
+        bytes.iter().fold(0xcbf2_9ce4_8422_2325u64, |hash, &byte| {
+            (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
+        })
+    }
+
+    /// A photo-like frame: smooth gradients, saturated corners, a clipped
+    /// highlight and a black patch, so every scope and the rim have content.
+    fn photo_frame() -> RgbaImage {
+        RgbaImage::from_fn(613, 409, |x, y| {
+            let (fx, fy) = (x as f32 / 612.0, y as f32 / 408.0);
+            let v = |a: f32| (a.clamp(0.0, 1.0) * 255.0).round() as u8;
+            if (40..60).contains(&x) && (30..50).contains(&y) {
+                return image::Rgba([255, 255, 255, 2]);
+            }
+            if (500..530).contains(&x) && (350..380).contains(&y) {
+                return image::Rgba([0, 0, 0, 1]);
+            }
+            if x > 560 {
+                return image::Rgba([255, v(fy * 0.6), 0, 4]);
+            }
+            image::Rgba([v(fx), v(0.3 + 0.4 * fy), v(1.0 - fx * fy), (x % 7) as u8])
+        })
+    }
+
+    /// The scope images and histograms of frames without any of the
+    /// vectorscope's view options are the ones they always were (frozen
+    /// before VSC1's zoom, rim gauge and skin range).
     #[test]
-    fn rgba_alpha_never_counts() {
+    fn scope_images_stay_what_they_were() {
+        let frames = [
+            DynamicImage::ImageRgb8(test_frame(300)),
+            DynamicImage::ImageRgba8(photo_frame()),
+        ];
+        let mut prints = vec![];
+        for image in &frames {
+            for space in SPACES {
+                for row_step in [1, 2] {
+                    let data = calculate_waveform_of_rows(image, space, None, row_step).unwrap();
+                    prints.push(fingerprint(
+                        &[
+                            data.rgb.as_slice(),
+                            data.luma.as_slice(),
+                            data.parade.as_slice(),
+                            data.vectorscope.as_slice(),
+                        ]
+                        .concat(),
+                    ));
+                }
+                let histogram = calculate_histogram_from_image(
+                    image,
+                    ScopeSpace::of(space),
+                    ClippedSides::default(),
+                )
+                .unwrap();
+                prints.push(fingerprint(
+                    serde_json::to_string(&histogram).unwrap().as_bytes(),
+                ));
+            }
+        }
+        assert_eq!(prints, GOLDEN_SCOPE_PRINTS);
+    }
+
+    /// Printed by the test above on main `512fa982f`, before VSC1's
+    /// vectorscope options: per frame and space the PNGs at row step 1 and
+    /// 2, then the histogram.
+    const GOLDEN_SCOPE_PRINTS: [u64; 24] = [
+        0xcc307354a8f5e240,
+        0x518df7fd7080bd81,
+        0x739c5fc3ab5918c8,
+        0x96d4a9a750c81c1b,
+        0xc8804233c31b4807,
+        0xa68156077cc6a8b2,
+        0xa91deab9500d3516,
+        0x08a9b587f34c6f6a,
+        0xc08fef1c19d686c2,
+        0xc5d9c1c67748773e,
+        0x1c3fc5ef2c10b8a1,
+        0x65cd642ca2ce48ee,
+        0x2f0012487452f273,
+        0x377e8887a82e64b8,
+        0xd8902fe79ceeb7b6,
+        0x83460b44e6b82cf3,
+        0xd7dce1ca4a9cfd26,
+        0x518a1d81d85845e2,
+        0xfd30a6e7abed432d,
+        0xc0de702f22d6448b,
+        0x7c93ba23daeaddf1,
+        0x1e13ada29592354e,
+        0xa5d6ad34c43748c8,
+        0xc8007614d3eb8103,
+    ];
+
+    /// The vectorscope at 2×: each colour twice as far from the centre, the
+    /// colours beyond the shown circle left out; the waveforms and the
+    /// colours of the points stay what they were.
+    #[test]
+    fn zoom_doubles_the_vectorscope_and_leaves_out_what_lies_beyond() {
+        let k = ScopeSpace::of(OutputColorSpace::Srgb);
+        let skin = [205u8, 160, 130];
+        let red = [255u8, 0, 0];
+        let frame = DynamicImage::ImageRgb8(RgbImage::from_fn(40, 10, |x, _| {
+            Rgb(if x < 20 { skin } else { red })
+        }));
+        let zoomed = ScopeView {
+            vectorscope_zoom: 2,
+        };
+        let one = scope_counts_in_view(&frame, k, None, 1, ScopeView::default()).unwrap();
+        let two = scope_counts_in_view(&frame, k, None, 1, zoomed).unwrap();
+        assert_eq!(
+            (&one.luma, &one.parade, &one.red),
+            (&two.luma, &two.parade, &two.red)
+        );
+        let (sx, sy) = vector_point(k, skin.map(|v| f64::from(v) / 255.0));
+        // The counts within a pixel of (x, y) (f32 tables against f64).
+        let near = |bins: &[u32], x: f32, y: f32| -> u32 {
+            let (x, y) = (x.round() as usize, y.round() as usize);
+            (y - 1..=y + 1)
+                .flat_map(|row| (x - 1..=x + 1).map(move |col| bins[row * SCOPE_SIZE + col]))
+                .sum()
+        };
+        assert_eq!(near(&one.vectorscope, sx, sy), 200);
+        // Twice as far out.
+        let (zx, zy) = (128.0 + 2.0 * (sx - 128.0), 128.0 + 2.0 * (sy - 128.0));
+        assert_eq!(near(&two.vectorscope, zx, zy), 200);
+        // Red lies beyond radius 127 at 2×: only the skin half is counted.
+        assert_eq!(two.vectorscope.iter().sum::<u32>(), 200);
+        assert_eq!(one.vectorscope.iter().sum::<u32>(), 400);
+        let data =
+            calculate_waveform_in_view(&frame, OutputColorSpace::Srgb, None, 1, zoomed).unwrap();
+        assert_eq!(data.vectorscope_zoom, 2);
+        let plain = calculate_waveform_of_rows(&frame, OutputColorSpace::Srgb, None, 1).unwrap();
+        assert_eq!(plain.vectorscope_zoom, 1);
+        assert_eq!((&plain.luma, &plain.rgb), (&data.luma, &data.rgb));
+        assert_ne!(plain.vectorscope, data.vectorscope);
+    }
+
+    /// The rim gauge counts the pixels the renderer marked as clipping a
+    /// channel that keep a hue, in that hue's bin, from every row; neutral
+    /// clipping, saturated colours that do not clip and a code 255 the
+    /// renderer did not mark (a channel just under its threshold, rounded
+    /// up) stay off it.
+    #[test]
+    fn the_rim_counts_clipped_saturated_pixels_in_their_hue() {
+        let k = ScopeSpace::of(OutputColorSpace::Srgb);
+        let hue_bin = |rgb: [u8; 3]| {
+            let (cb, cr) = k.chroma(rgb.map(|v| f64::from(v) / 255.0));
+            (cr.atan2(cb).to_degrees().rem_euclid(360.0) / 5.0) as usize
+        };
+        // Marks (ClippedSides::from_marks): 2 highlights, 4/8/16 highlight
+        // red/green/blue, 1 shadows, 32/64/128 shadow red/green/blue.
+        let red_marks = 2 | 4 | 1 | 64 | 128;
+        // Rows: clipped white, clipped red, a clipped skin highlight, an
+        // unclipped saturated red, red at code 255 without a mark, mid
+        // grey; the clipped red also on row 7, which a drag's every second
+        // row skips.
+        let rows: [[u8; 4]; 6] = [
+            [255, 255, 255, 2 | 4 | 8 | 16],
+            [255, 0, 0, red_marks],
+            [255, 228, 196, 2 | 4],
+            [200, 60, 50, 0],
+            [255, 40, 30, 0],
+            [128, 128, 128, 0],
+        ];
+        let mut frame = RgbaImage::from_fn(30, 9, |_, y| image::Rgba(rows[(y as usize).min(5)]));
+        for x in 0..30 {
+            frame.put_pixel(x, 7, image::Rgba([255, 0, 0, red_marks]));
+        }
+        let frame = DynamicImage::ImageRgba8(frame);
+        let counts = scope_counts(&frame, k, Some("vectorscope")).unwrap();
+        assert_eq!(counts.rim.len(), RIM_BINS);
+        let red = hue_bin([255, 0, 0]);
+        let highlight = hue_bin([255, 228, 196]);
+        assert_ne!(red, highlight);
+        assert_eq!(counts.rim[red], 60);
+        // The highlight's bin from its vectorscope pixel: within a bin of
+        // its exact hue (19 pixels out, a pixel is about 3°).
+        let lit: Vec<usize> = (0..RIM_BINS).filter(|&b| counts.rim[b] > 0).collect();
+        assert_eq!(lit.len(), 2, "{lit:?}");
+        assert!(
+            lit.iter()
+                .any(|&b| b.abs_diff(highlight) <= 1 && counts.rim[b] == 30),
+            "{lit:?} {highlight}"
+        );
+        assert_eq!(counts.rim.iter().sum::<u32>(), 90);
+        // Exact with a drag's row step too.
+        let sampled = scope_counts_of_rows(&frame, k, Some("vectorscope"), 2).unwrap();
+        assert_eq!(sampled.rim, counts.rim);
+        // And the same at 2×.
+        let zoomed = scope_counts_in_view(
+            &frame,
+            k,
+            Some("vectorscope"),
+            1,
+            ScopeView {
+                vectorscope_zoom: 2,
+            },
+        )
+        .unwrap();
+        assert_eq!(zoomed.rim, counts.rim);
+        // As shares of the frame's pixels; none without the vectorscope.
+        let data =
+            calculate_waveform_from_image(&frame, OutputColorSpace::Srgb, Some("vectorscope"))
+                .unwrap();
+        assert!((data.rim_clipping[red] - 60.0 / 270.0).abs() < 1e-6);
+        let luma =
+            calculate_waveform_from_image(&frame, OutputColorSpace::Srgb, Some("luma")).unwrap();
+        assert!(luma.rim_clipping.is_empty());
+        // A frame without marks has none on the rim, whatever its codes.
+        let rgb = DynamicImage::ImageRgb8(frame.to_rgb8());
+        let unmarked = scope_counts(&rgb, k, Some("vectorscope")).unwrap();
+        assert!(unmarked.rim.iter().all(|&c| c == 0));
+    }
+
+    #[test]
+    fn the_skin_range_holds_the_skin_line_in_every_space() {
+        let srgb = skin_range(OutputColorSpace::Srgb);
+        assert!((srgb.from_degrees - 121.07).abs() < 1e-4, "{srgb:?}");
+        assert!((srgb.to_degrees - 133.31).abs() < 1e-4, "{srgb:?}");
+        // 0.213 of a unit of Cb/Cr at full luma.
+        assert!((srgb.radius - 42.6).abs() < 1e-3, "{srgb:?}");
+        for space in SPACES {
+            let range = skin_range(space);
+            let line = skin_line_degrees(space) as f32;
+            assert!(
+                range.from_degrees < line && line < range.to_degrees,
+                "{space:?}: {range:?} {line}"
+            );
+            // Wider spaces hold the same colour nearer to neutral.
+            assert!(range.radius <= srgb.radius + 1e-3, "{space:?}: {range:?}");
+        }
+    }
+
+    /// A sample is the mean of its block, in the frame's codes, where the
+    /// vectorscope and the histogram count those pixels.
+    #[test]
+    fn a_sample_is_its_blocks_mean_where_the_scopes_count_it() {
+        let k = ScopeSpace::of(OutputColorSpace::DisplayP3);
+        let mut frame = RgbaImage::from_pixel(50, 40, image::Rgba([100, 100, 100, 7]));
+        // A 3 x 3 block around pixel (10, 20) of two colours.
+        for (i, (x, y)) in (9..12)
+            .flat_map(|x| (19..22).map(move |y| (x, y)))
+            .enumerate()
+        {
+            let v = if i % 2 == 0 {
+                [210, 150, 120]
+            } else {
+                [200, 140, 126]
+            };
+            frame.put_pixel(x, y, image::Rgba([v[0], v[1], v[2], 255]));
+        }
+        let image = DynamicImage::ImageRgba8(frame);
+        let samples = sample_points(
+            &image,
+            OutputColorSpace::DisplayP3,
+            &[
+                [10.5 / 50.0, 20.5 / 40.0],
+                [0.0, 0.0],
+                [1.0, 1.0],
+                [1.2, 0.5],
+            ],
+            1,
+        );
+        let block = samples[0].clone().unwrap();
+        let mean = [
+            (5.0 * 210.0 + 4.0 * 200.0) / 9.0,
+            (5.0 * 150.0 + 4.0 * 140.0) / 9.0,
+            (5.0 * 120.0 + 4.0 * 126.0) / 9.0,
+        ];
+        for (got, want) in block.rgb.iter().zip(mean) {
+            assert!((f64::from(*got) - want).abs() < 1e-4, "{block:?}");
+        }
+        assert!((f64::from(block.luma) - k.luma(mean)).abs() < 1e-3);
+        let (vx, vy) = vector_point(k, mean.map(|v| v / 255.0));
+        assert_eq!(block.vector, [vx, vy]);
+        // Corners: the block is clipped at the frame's edges (grey only).
+        for corner in [&samples[1], &samples[2]] {
+            assert_eq!(corner.as_ref().unwrap().rgb, [100.0; 3]);
+            assert_eq!(corner.as_ref().unwrap().vector, [128.0, 128.0]);
+        }
+        assert!(samples[3].is_none());
+    }
+
+    #[test]
+    fn rgba_alpha_counts_only_on_the_rim() {
         let frame = test_frame(257);
         let mut rgba = RgbaImage::new(257, 10);
         for (x, y, p) in frame.enumerate_pixels() {
             rgba.put_pixel(x, y, image::Rgba([p[0], p[1], p[2], ((x * 7) % 256) as u8]));
         }
         let k = ScopeSpace::of(OutputColorSpace::DisplayP3);
-        let a = scope_counts(&DynamicImage::ImageRgba8(rgba), k, None).unwrap();
+        let mut a = scope_counts(&DynamicImage::ImageRgba8(rgba), k, None).unwrap();
         let b = scope_counts(&DynamicImage::ImageRgb8(frame), k, None).unwrap();
+        // The alpha's clipping marks light the rim; a frame without them
+        // has none.
+        assert!(a.rim.iter().any(|&c| c > 0));
+        assert!(b.rim.iter().all(|&c| c == 0));
+        a.rim.clone_from(&b.rim);
         assert_eq!(a, b);
     }
 
