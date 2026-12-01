@@ -1316,7 +1316,11 @@ fn live_view_event_reads_can_be_spaced_out() {
         event_poll_ms: 300,
         ..MockSpec::default()
     };
-    let span = Duration::from_millis(1500);
+    // How fast a frame itself is depends on the machine (a timer sleep of
+    // 20 ms takes 100 to 170 ms on a loaded Mac mini), so the test checks no
+    // absolute frame count: the one bound is what the mock enforces (a read
+    // takes at least 300 ms), the other is the two runs against each other.
+    let span = Duration::from_millis(3000);
     let run = |extra: &[(&str, &str)]| {
         let helper = start_with_env(&spec, dir.path(), 60_000, extra);
         helper.connect().unwrap();
@@ -1329,10 +1333,17 @@ fn live_view_event_reads_can_be_spaced_out() {
         frames
     };
     let every_frame = run(&[]);
-    assert!(every_frame <= 8, "{every_frame} frames");
-    // The experiment reads them once a second: frames in between.
+    // One frame per read of at least 300 ms, however fast the machine is.
+    let most = span.as_millis() as usize / 300 + 1;
+    assert!(every_frame <= most, "{every_frame} frames, at most {most}");
+    // The experiment reads them once a second: frames in between, at least
+    // half as many again as with a read after every frame (a poll interval
+    // that is ignored gives the same count).
     let spaced = run(&[("RAWTONIC_TETHER_LV_EXPERIMENT", "poll-ms=1000")]);
-    assert!(spaced >= 15, "{spaced} frames (every frame: {every_frame})");
+    assert!(
+        spaced * 2 >= every_frame * 3 && spaced > every_frame,
+        "{spaced} frames (every frame: {every_frame})"
+    );
 }
 
 #[test]
