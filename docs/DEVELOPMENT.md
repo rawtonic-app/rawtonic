@@ -211,6 +211,8 @@ RAWTONIC_TEST_TRASH_DIR=/path/mnt/fat cargo test -p rawtonic-app --locked --lib 
 hdiutil detach /path/mnt/fat
 ```
 
+On Linux the system Trash (trash 5.4.0, patched in `vendor/trash` to move only by rename, never copy + delete) is tested on real second file systems by `scripts/test-linux-trash-drives.sh [--btrfs DIR]`: it mounts tmpfs drives in a private user and mount namespace (no root; needs util-linux `unshare --map-auto` and an `/etc/subuid` range) — one whose top folder the user cannot write, so it has no own Trash, one whose own Trash works, and the home Trash — and runs the ignored `file_operations::tests::foreign_drive` tests as an ordinary user there; `--btrfs DIR` adds a btrfs subvolume below a scratch folder on btrfs (a second file system on the home Trash's mount). It prints SKIP (exit 2, not a pass) where namespaces are not available.
+
 ### GPU tests (manual)
 
 The renderer's GPU tests need a GPU adapter, so they are `#[ignore]`d: CI does not run them, and `scripts/check.sh` runs only the artefact gate below (on macOS, or where `RAWTONIC_GPU_TESTS=1`). Run them by hand on a machine with a GPU before merging any change to the shaders (`crates/gpu/src/shaders/`), the GPU pipeline or the tone, colour and look code they render:

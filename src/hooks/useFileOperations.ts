@@ -290,6 +290,15 @@ export function sharedFileRefusal(err: unknown): { name: string; other: string }
   return { name: named(one), other: named(two) };
 }
 
+/** The name the system Trash refused because its drive has no Trash it can
+ * use (Linux: Rawtonic never lets it copy to another drive's Trash, which
+ * splits hard links and cannot be undone), from the backend's wording
+ * (`no_trash_on_its_drive` in file_operations.rs); null for other errors. */
+export function noTrashOnDrive(err: unknown): string | null {
+  const match = /(?:^|: |\n)([^\n]+?) has no usable Trash on its drive/.exec(errorMessage(err));
+  return match ? (match[1].split(/[\\/]/).filter(Boolean).pop() ?? match[1]) : null;
+}
+
 /** A toast naming the copies a move left, each with Show in Finder and
  * Move to Trash (only for these very copies: the backend refuses any other
  * file; not undoable: it is taken back by dragging it out of the Trash). `onTrashed` runs
@@ -378,6 +387,7 @@ type FileOperationText =
   | 'copyFilesFailed'
   | 'createFolderFailed'
   | 'deleteFailed'
+  | 'noTrashOnDrive'
   | 'keptCopyIncomplete'
   | 'keptCopyTrashed'
   | 'keptCopyTrashFailed'
@@ -408,7 +418,6 @@ type FileOperationText =
   | 'trashSelectedOnly'
   | 'trashSharedConfirm'
   | 'trashSharedMessage'
-  | 'trashSharedOthers'
   | 'trashSharedTitle'
   | 'trashTitle'
   | 'undoFailed'
@@ -421,7 +430,14 @@ const ops = (key: FileOperationText, options: Record<string, unknown> = {}) =>
 const kind = () => ({ context: useLibraryStore.getState().libraryKind ?? undefined });
 /** The texts with a number (plural forms). */
 type FileOperationCount =
-  'keptCopies' | 'movedTo' | 'trashManyMessage' | 'trashedBoth' | 'trashedSession' | 'trashedSystem';
+  | 'keptCopies'
+  | 'movedTo'
+  | 'trashManyMessage'
+  | 'trashSharedOthers'
+  | 'trashSharedTitleMany'
+  | 'trashedBoth'
+  | 'trashedSession'
+  | 'trashedSystem';
 const opsCount = (key: FileOperationCount, count: number, options: Record<string, unknown> = {}) =>
   i18next.t(`studio.library.fileOperations.${key}`, { ...options, count });
 
@@ -602,27 +618,34 @@ export function useFileOperations(
       const nextImagePath = activePath ? photoAfterRemoval(sortedImageList, activePath, pathsToDelete) : null;
 
       // Ask before anything changes (no file, no recipe, no undo history),
-      // so Cancel leaves the Redo list as it was.
-      const askAboutSharedFile = (shared: { name: string; other: string }) => {
-        const others = pathsToDelete.length > 1 ? ` ${ops('trashSharedOthers')}` : '';
+      // so Cancel leaves the Redo list as it was. `photos` is what the move
+      // takes (with RAW+JPEG partners): one name, or the whole move.
+      const askAboutSharedFile = (shared: { name: string; other: string; photos: number }) => {
+        const { photos, ...names } = shared;
+        const several = photos > 1;
+        const others = several ? ` ${opsCount('trashSharedOthers', photos - 1)}` : '';
         useUIStore.getState().setUI({
           confirmModalState: {
-            confirmText: ops('trashSharedConfirm'),
+            confirmText: several ? ops('trashTitle') : ops('trashSharedConfirm'),
             // Undoable, and the other name keeps the file: not destructive.
             confirmVariant: 'primary',
             isOpen: true,
-            message: `${ops('trashSharedMessage', { ...shared, hint: undoHint() })}${others}`,
+            message: `${ops('trashSharedMessage', { ...names, hint: undoHint() })}${others}`,
             onConfirm: () => trash(pathsToDelete, { ...options, onlyTheseNames: true }),
-            title: ops('trashSharedTitle')
+            title: several ? opsCount('trashSharedTitleMany', photos) : ops('trashSharedTitle')
           }
         });
       };
-      if (!options.onlyTheseNames) {
-        const refusal = await invoke<string | null>(Invokes.SharedTrashRefusal, {
+      const sharedFile = async () => {
+        const found = await invoke<{ refusal: string; photos: number } | null>(Invokes.SharedTrashRefusal, {
           paths: pathsToDelete,
           includeAssociated: options.includeAssociated
         }).catch(() => null);
-        const shared = refusal ? sharedFileRefusal(refusal) : null;
+        const shared = found ? sharedFileRefusal(found.refusal) : null;
+        return shared && found ? { ...shared, photos: found.photos } : null;
+      };
+      if (!options.onlyTheseNames) {
+        const shared = await sharedFile();
         if (shared) {
           askAboutSharedFile(shared);
           return;
@@ -682,10 +705,11 @@ export function useFileOperations(
         const shared = sharedFileRefusal(err);
         // A link made after the check above: ask now.
         if (shared && !options.onlyTheseNames) {
-          askAboutSharedFile(shared);
+          askAboutSharedFile((await sharedFile()) ?? { ...shared, photos: pathsToDelete.length });
           return;
         }
-        notify.error(ops('deleteFailed', { error: String(err) }));
+        const stays = noTrashOnDrive(err);
+        notify.error(stays ? ops('noTrashOnDrive', { name: stays }) : ops('deleteFailed', { error: String(err) }));
       }
     },
     [refreshImageList, refreshAllFolderTrees, handleBackToLibrary, sortedImageList, handleImageSelect]
@@ -797,11 +821,15 @@ export function useFileOperations(
             }
             if (result?.failures?.length) {
               const remaining = result.remaining;
+              // Why they stayed, when their drive has no Trash (Linux, G40).
+              const noTrash = result.failures.some((failure) => noTrashOnDrive(failure))
+                ? `${t('studio.library.trash.noTrashOnDrive')}\n`
+                : '';
               useUIStore.getState().setUI({
                 confirmModalState: {
                   isOpen: true,
                   title: t('studio.library.trash.permanentTitle'),
-                  message: `${t('studio.library.trash.moveFailed')} ${t('studio.library.trash.messageFiles', { count: remaining?.files ?? 0 })}\n${result.failures.join('\n')}\n${t('studio.library.trash.cannotUndo')}`,
+                  message: `${t('studio.library.trash.moveFailed')} ${t('studio.library.trash.messageFiles', { count: remaining?.files ?? 0 })}\n${result.failures.join('\n')}\n${noTrash}${t('studio.library.trash.cannotUndo')}`,
                   confirmText: t('studio.library.trash.permanentConfirm'),
                   confirmVariant: 'destructive',
                   onConfirm: async () => {

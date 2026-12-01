@@ -82,9 +82,17 @@ mod windows_trash;
 impl SystemTrash for PlatformTrash {
     fn trash(&self, path: &Path) -> anyhow::Result<String> {
         use trash::os_limited;
-        system_trash_takes_it_whole(path)?;
         let before: HashSet<_> = os_limited::list()?.into_iter().map(|i| i.id).collect();
-        trash::delete(path)?;
+        // The vendored freedesktop Trash only renames (vendor/trash,
+        // G40): an item whose drive has no Trash it can use stays put.
+        trash::delete(path).map_err(|error| match &error {
+            trash::Error::FileSystem { source, .. }
+                if source.kind() == std::io::ErrorKind::CrossesDevices =>
+            {
+                anyhow::anyhow!(no_trash_on_its_drive(path))
+            }
+            _ => anyhow::Error::from(error),
+        })?;
         // The new item for this path: the freedesktop/Windows Trash knows
         // each item's original location.
         let item = os_limited::list()?
@@ -1458,13 +1466,6 @@ pub fn trash_photos(
             other.display()
         ));
     }
-    // Before anything moves; PlatformTrash checks it again for each name
-    // (also on Redo).
-    for photo in &photos {
-        if session_trash_target(photo).is_none() {
-            system_trash_takes_it_whole(photo).map_err(|e| e.to_string())?;
-        }
-    }
     if groups.is_empty() {
         return Err("Nothing to delete was found.".into());
     }
@@ -1477,20 +1478,34 @@ pub fn trash_photos(
     run(app, "trash", &label, plan_trash(&groups))
 }
 
+/// What [`trash_photos`] would refuse for a photo sharing its file with
+/// another photo of the library, found without changing anything.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SharedTrash {
+    /// The refusal `trash_photos` gives without `only_these_names`.
+    pub refusal: String,
+    /// The photos the trash would move (with associated files: RAW+JPEG
+    /// partners and virtual copies count), so the question can say whether
+    /// it is about one name or the whole move.
+    pub photos: usize,
+}
+
 /// The refusal [`trash_photos`] would give for a photo sharing its file
 /// with another photo of the library, without changing anything (no file,
 /// no undo history), so the app can ask before it starts.
 pub fn shared_photo_refusal(
     paths: &[String],
     with_same_name: bool,
-) -> Result<Option<String>, String> {
-    let (_, photos) = trash_groups(paths, with_same_name)?;
-    Ok(shared_photos(&photos)?.first().map(|(source, other)| {
-        format!(
+) -> Result<Option<SharedTrash>, String> {
+    let (groups, photos) = trash_groups(paths, with_same_name)?;
+    Ok(shared_photos(&photos)?.first().map(|(source, other)| SharedTrash {
+        refusal: format!(
             "{} shares its file with {}; nothing was trashed",
             source.display(),
             other.display()
-        )
+        ),
+        photos: groups.iter().filter(|group| !group.is_empty()).count(),
     }))
 }
 
@@ -1510,103 +1525,18 @@ fn shared_photos(photos: &[PathBuf]) -> Result<Vec<(PathBuf, PathBuf)>, String> 
     })
 }
 
-/// Refuses a file with another name (a hard link) that the system Trash
-/// would not take by a rename on its own drive: the freedesktop Trash
-/// (trash 5.4.0) then copies it into the home Trash and removes the name,
-/// which splits the link, and Undo cannot rename it back across drives.
-fn system_trash_takes_it_whole(path: &Path) -> anyhow::Result<()> {
-    // macOS and Windows trash a file on its own drive (or refuse).
-    #[cfg(all(unix, not(target_os = "macos")))]
-    if has_other_names(path) && !freedesktop_trash_on_its_drive(path) {
-        anyhow::bail!(
-            "{} has another name (a hard link), and the Trash of its drive cannot \
-             take it: the system would copy it to your home Trash, where Undo cannot \
-             bring the name back. Nothing was trashed.",
-            path.display()
-        );
-    }
-    #[cfg(not(all(unix, not(target_os = "macos"))))]
-    let _ = path;
-    Ok(())
-}
-
-/// A file that has another name (a hard link).
-#[cfg(unix)]
-#[cfg_attr(target_os = "macos", allow(dead_code))]
-fn has_other_names(path: &Path) -> bool {
-    use std::os::unix::fs::MetadataExt;
-    fs::symlink_metadata(path).is_ok_and(|m| m.is_file() && m.nlink() > 1)
-}
-
-/// Whether the freedesktop Trash takes `path` by a rename on its own drive:
-/// the home Trash is on that drive, or the drive's own Trash folder
-/// (`.Trash/$uid`, else `.Trash-$uid`) can take the file and its receipt.
-/// Built on every Unix so macOS builds check it; only Linux and the BSDs use it.
-#[cfg(unix)]
-#[cfg_attr(target_os = "macos", allow(dead_code))]
-fn freedesktop_trash_on_its_drive(path: &Path) -> bool {
-    use std::os::unix::fs::MetadataExt;
-    let Ok(device) = fs::symlink_metadata(path).map(|m| m.dev()) else {
-        return false;
-    };
-    let on_device = |p: &Path| {
-        p.ancestors()
-            .find_map(|a| fs::metadata(a).ok())
-            .map(|m| m.dev())
-            == Some(device)
-    };
-    let home_trash = std::env::var_os("XDG_DATA_HOME")
-        .map(PathBuf::from)
-        .filter(|p| p.is_absolute())
-        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/share")))
-        .map(|data| data.join("Trash"));
-    if let Some(home) = home_trash
-        && on_device(&home)
-        && trash_folder_usable(&home)
-    {
-        return true;
-    }
-    // The drive's top folder: the last ancestor on the same device.
-    let Some(top) = path
-        .ancestors()
-        .skip(1)
-        .take_while(|a| fs::metadata(a).is_ok_and(|m| m.dev() == device))
-        .last()
-    else {
-        return false;
-    };
-    // SAFETY: getuid has no preconditions and cannot fail.
-    let uid = unsafe { libc::getuid() };
-    let shared = top.join(".Trash").join(uid.to_string());
-    if shared.is_dir() {
-        return trash_folder_usable(&shared);
-    }
-    trash_folder_usable(&top.join(format!(".Trash-{uid}")))
-}
-
-/// A Trash folder that can take a file and its receipt: its `files` and
-/// `info` folders are writable, or can be made where they are missing.
-#[cfg(unix)]
-#[cfg_attr(target_os = "macos", allow(dead_code))]
-fn trash_folder_usable(folder: &Path) -> bool {
-    let writable = |p: &Path| {
-        std::ffi::CString::new(p.as_os_str().as_encoded_bytes())
-            // SAFETY: a valid NUL-terminated path; access only reads it.
-            .is_ok_and(|c| unsafe { libc::access(c.as_ptr(), libc::W_OK) } == 0)
-    };
-    // The nearest existing folder must let us make the rest.
-    let can_make = |p: &Path| {
-        p.ancestors()
-            .find(|a| fs::symlink_metadata(a).is_ok())
-            .is_some_and(|a| a.is_dir() && writable(a))
-    };
-    ["files", "info"].iter().all(|part| {
-        let sub = folder.join(part);
-        match fs::symlink_metadata(&sub) {
-            Ok(meta) => meta.is_dir() && writable(&sub),
-            Err(_) => can_make(&sub),
-        }
-    })
+/// The refusal for an item the system Trash cannot take by a rename on its
+/// own drive (Linux: no usable Trash folder there). Copying it to another
+/// drive's Trash would split a hard link and could not be undone by a
+/// rename, so it stays where it is. The frontend recognises the wording
+/// (`noTrashOnDrive` in useFileOperations.ts).
+#[cfg_attr(not(all(unix, not(target_os = "macos"))), allow(dead_code))]
+fn no_trash_on_its_drive(path: &Path) -> String {
+    format!(
+        "{} has no usable Trash on its drive; Rawtonic does not copy it to the \
+         Trash of another drive (a copy splits hard links and cannot be undone)",
+        path.display()
+    )
 }
 
 /// The groups of files [`trash_photos`] moves (one per photo with its
@@ -1680,35 +1610,6 @@ fn trash_groups(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// G40: a Trash folder whose receipt folder cannot be written does not
-    /// count as able to take a hard-linked name (the freedesktop Trash would
-    /// fall back to copying into the home Trash).
-    #[cfg(unix)]
-    #[test]
-    fn a_trash_folder_needs_writable_files_and_receipts() {
-        use std::os::unix::fs::PermissionsExt;
-        let tmp = tempfile::tempdir().unwrap();
-        let trash = tmp.path().join(".Trash-1000");
-        assert!(trash_folder_usable(&trash), "missing, can be made");
-        fs::create_dir_all(trash.join("files")).unwrap();
-        fs::create_dir_all(trash.join("info")).unwrap();
-        assert!(trash_folder_usable(&trash));
-        fs::set_permissions(trash.join("info"), fs::Permissions::from_mode(0o555)).unwrap();
-        let root = unsafe { libc::geteuid() } == 0;
-        assert_eq!(trash_folder_usable(&trash), root);
-        fs::set_permissions(trash.join("info"), fs::Permissions::from_mode(0o755)).unwrap();
-        fs::remove_dir(trash.join("files")).unwrap();
-        fs::write(trash.join("files"), b"").unwrap();
-        assert!(!trash_folder_usable(&trash), "a file where the folder goes");
-
-        let photo = tmp.path().join("A.RAW");
-        fs::write(&photo, b"raw").unwrap();
-        assert!(!has_other_names(&photo));
-        fs::hard_link(&photo, tmp.path().join("B.RAW")).unwrap();
-        assert!(has_other_names(&photo));
-        assert!(!has_other_names(tmp.path()));
-    }
 
     fn session(root: &Path) -> PathBuf {
         let dir = root.join("Job");
@@ -3311,5 +3212,192 @@ mod tests {
         PlatformTrash.restore(&item, &file).unwrap();
         assert_eq!(fs::read_to_string(&file).unwrap(), "x");
         assert!(!PlatformTrash.contains(&item));
+    }
+
+    /// The Linux system Trash on real second file systems (G40, HLT2): the
+    /// vendored freedesktop Trash only renames, so an item whose drive has no
+    /// Trash it can use is refused and nothing is copied; a drive whose own
+    /// Trash works keeps hard links and Undo. Needs real mounts, so it is
+    /// run by `scripts/test-linux-trash-drives.sh`, which sets
+    /// `RAWTONIC_TEST_FOREIGN_DRIVE` (a folder on a file system other than
+    /// the home Trash's whose own Trash cannot be used) and
+    /// `RAWTONIC_TEST_TRASH_DIR` (a folder on another drive whose own Trash
+    /// works); without them each test prints SKIP, which is not a pass.
+    #[cfg(target_os = "linux")]
+    mod foreign_drive {
+        use super::*;
+        use std::os::unix::fs::MetadataExt;
+
+        fn folder(var: &str) -> Option<PathBuf> {
+            let dir = std::env::var_os(var).map(PathBuf::from);
+            if dir.is_none() {
+                println!("SKIP: {var} is not set (scripts/test-linux-trash-drives.sh)");
+            }
+            dir
+        }
+
+        /// Every name in the home Trash (`files` and `info`), as the
+        /// freedesktop Trash finds it.
+        fn home_trash_names() -> Vec<PathBuf> {
+            let data = std::env::var_os("XDG_DATA_HOME")
+                .filter(|d| !d.is_empty())
+                .map(PathBuf::from)
+                .unwrap_or_else(|| {
+                    PathBuf::from(std::env::var_os("HOME").unwrap()).join(".local/share")
+                });
+            let mut names: Vec<_> = ["files", "info"]
+                .iter()
+                .flat_map(|part| {
+                    fs::read_dir(data.join("Trash").join(part))
+                        .into_iter()
+                        .flatten()
+                        .flatten()
+                        .map(|e| e.path())
+                })
+                .collect();
+            names.sort();
+            names
+        }
+
+        /// A photo with a second name (a hard link); returns both.
+        fn linked_photo(dir: &Path, name: &str, other: &Path) -> (PathBuf, PathBuf) {
+            let photo = dir.join(name);
+            fs::write(&photo, format!("raw bytes of {name}")).unwrap();
+            fs::hard_link(&photo, other).unwrap();
+            (photo, other.to_path_buf())
+        }
+
+        fn assert_linked(one: &Path, two: &Path, bytes: &str) {
+            let (a, b) = (fs::metadata(one).unwrap(), fs::metadata(two).unwrap());
+            assert_eq!((a.dev(), a.ino()), (b.dev(), b.ino()), "{one:?} and {two:?}");
+            assert_eq!(a.nlink(), 2, "{one:?}");
+            assert_eq!(fs::read_to_string(one).unwrap(), bytes);
+        }
+
+        /// A hard-linked name and a folder holding a hard-linked file (Empty
+        /// Trash hands a whole `Trash/<folder>` to the system Trash) are
+        /// refused, nothing is copied anywhere, both names keep the file.
+        #[test]
+        #[ignore]
+        fn a_drive_without_its_own_trash_refuses_names_and_folders_and_copies_nothing() {
+            let Some(dir) = folder("RAWTONIC_TEST_FOREIGN_DRIVE") else {
+                return;
+            };
+            let tmp = tempfile::tempdir_in(dir).unwrap();
+            let root = tmp.path().canonical().unwrap();
+            let before = home_trash_names();
+
+            let (photo, other) = linked_photo(&root, "A.RAF", &root.join("A-select.RAF"));
+            let error = format!("{:#}", PlatformTrash.trash(&photo).unwrap_err());
+            assert!(error.contains("has no usable Trash on its drive"), "{error}");
+            assert!(error.contains("A.RAF"), "{error}");
+            assert_linked(&photo, &other, "raw bytes of A.RAF");
+
+            let job = root.join("Job");
+            fs::create_dir(&job).unwrap();
+            let (inside, outside) = linked_photo(&job, "B.RAF", &root.join("B-select.RAF"));
+            fs::write(job.join("B.RAF.rrdata"), "{}").unwrap();
+            let error = format!("{:#}", PlatformTrash.trash(&job).unwrap_err());
+            assert!(error.contains("has no usable Trash on its drive"), "{error}");
+            assert_linked(&inside, &outside, "raw bytes of B.RAF");
+            assert_eq!(fs::read_to_string(job.join("B.RAF.rrdata")).unwrap(), "{}");
+
+            assert_eq!(home_trash_names(), before, "something reached the home Trash");
+        }
+
+        /// Empty Trash of a session whose Trash folder holds a hard-linked
+        /// file: the entry stays in the session Trash, the failure names the
+        /// reason, nothing is journaled as moved.
+        #[test]
+        #[ignore]
+        fn empty_trash_of_a_session_keeps_a_folder_with_a_hard_linked_file() {
+            let Some(dir) = folder("RAWTONIC_TEST_FOREIGN_DRIVE") else {
+                return;
+            };
+            let tmp = tempfile::tempdir_in(dir).unwrap();
+            let root = tmp.path().canonical().unwrap();
+            let library = root.join("Job");
+            Library::create(&library, "Job", rawtonic_catalog::Mode::Session).unwrap();
+            fs::create_dir_all(library.join("Trash/Capture")).unwrap();
+            fs::create_dir_all(library.join("Selects")).unwrap();
+            let (trashed, select) = linked_photo(
+                &library.join("Trash/Capture"),
+                "C.RAF",
+                &library.join("Selects/C.RAF"),
+            );
+            let journal = Journal::open(&root.join("journal.sqlite")).unwrap();
+            let before = home_trash_names();
+
+            let session = library.to_string_lossy().into_owned();
+            let plan = library_trash_plan(&session).unwrap().unwrap();
+            assert_eq!(plan.entries.len(), 1);
+            let (moved, failures) = move_trash_entries(&plan, |entry| {
+                journal
+                    .execute("trash", "Empty Trash", vec![Step::system_trash(entry)], &PlatformTrash)
+                    .map_err(|e| format!("{e:#}"))
+            });
+            assert!(moved.is_empty());
+            assert_eq!(failures.len(), 1);
+            assert!(
+                failures[0].contains("has no usable Trash on its drive"),
+                "{failures:?}"
+            );
+            assert_linked(&trashed, &select, "raw bytes of C.RAF");
+            assert!(journal.last_undoable().unwrap().is_none());
+            assert_eq!(home_trash_names(), before, "something reached the home Trash");
+        }
+
+        /// One run trashing a photo on a drive whose Trash works and a
+        /// hard-linked photo on a drive without one: the run is refused and
+        /// rolled back (the first photo comes back from its Trash, same
+        /// file). On the working drive alone, trashing one name of a hard
+        /// link keeps the other, and Undo brings the same file back.
+        #[test]
+        #[ignore]
+        fn a_refused_name_rolls_the_run_back_and_same_drive_undo_keeps_the_link() {
+            let (Some(foreign), Some(working)) = (
+                folder("RAWTONIC_TEST_FOREIGN_DRIVE"),
+                folder("RAWTONIC_TEST_TRASH_DIR"),
+            ) else {
+                return;
+            };
+            let far = tempfile::tempdir_in(foreign).unwrap();
+            let near = tempfile::tempdir_in(working).unwrap();
+            let (far, near) = (far.path().canonical().unwrap(), near.path().canonical().unwrap());
+            let journal_dir = tempfile::tempdir().unwrap();
+            let journal = Journal::open(&journal_dir.path().join("journal.sqlite")).unwrap();
+            let before = home_trash_names();
+
+            let plain = near.join("D.RAF");
+            fs::write(&plain, "raw bytes of D.RAF").unwrap();
+            let inode = fs::metadata(&plain).unwrap().ino();
+            let (linked, other) = linked_photo(&far, "E.RAF", &far.join("E-select.RAF"));
+            let error = journal
+                .execute(
+                    "trash",
+                    "Move to Trash",
+                    plan_trash(&[vec![plain.clone()], vec![linked.clone()]]),
+                    &PlatformTrash,
+                )
+                .unwrap_err();
+            let error = format!("{error:#}");
+            assert!(error.contains("Nothing was changed"), "{error}");
+            assert!(error.contains("has no usable Trash on its drive"), "{error}");
+            assert_eq!(fs::metadata(&plain).unwrap().ino(), inode);
+            assert_eq!(fs::read_to_string(&plain).unwrap(), "raw bytes of D.RAF");
+            assert_linked(&linked, &other, "raw bytes of E.RAF");
+
+            let (name, kept) = linked_photo(&near, "F.RAF", &near.join("F-select.RAF"));
+            let inode = fs::metadata(&name).unwrap().ino();
+            let op = journal
+                .execute("trash", "Move to Trash", plan_trash(&[vec![name.clone()]]), &PlatformTrash)
+                .unwrap();
+            assert!(!name.exists());
+            assert_eq!(fs::read_to_string(&kept).unwrap(), "raw bytes of F.RAF");
+            journal.undo(&op.id, &PlatformTrash).unwrap();
+            assert_eq!(fs::metadata(&name).unwrap().ino(), inode);
+            assert_linked(&name, &kept, "raw bytes of F.RAF");
+            assert_eq!(home_trash_names(), before, "something reached the home Trash");
+        }
     }
 }
