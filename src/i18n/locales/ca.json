@@ -5705,7 +5705,7 @@
       "rgb": "RGB",
       "rgbAria": "Forma d'ona RGB de la foto mostrada",
       "skin": "Pell",
-      "skinTitle": "Gamma de pell: els tons d'unes 90 de les 100 persones a qui el NIST va mesurar la pell, estimats a partir de la seva reflectància amb llum de dia (sRGB; una mica menys en espais de color més amplis). Una guia, no una regla: el balanç de blancs i l'aspecte mouen la pell a la foto.",
+      "skinTitle": "Gamma de pell: els tons d'unes 90 de les 100 persones a qui el NIST va mesurar la pell, estimats a partir de la seva reflectància amb llum de dia abans de l'arrodoniment a 8 bits de l'instrument (sRGB; una mica menys en espais de color més amplis). Una guia, no una regla: el balanç de blancs i l'aspecte mouen la pell a la foto.",
       "title": "Monitors",
       "vectorscope": "Vector",
       "vectorscopeAria": "Vectorscopi de la foto mostrada",

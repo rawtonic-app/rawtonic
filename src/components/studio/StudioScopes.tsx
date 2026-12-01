@@ -12,7 +12,7 @@ import {
   useScopePointerStore,
   vectorscopeView
 } from '../../utils/scopeSamples';
-import { pointsOf, useSamplePointsStore } from '../../utils/samplePoints';
+import { pointsOf, sampleLabels, useSamplePointsStore } from '../../utils/samplePoints';
 
 /** The scope modes, as `calculate_waveform_from_image` (scopes.rs) names them. */
 export const SCOPE_MODES = ['luma', 'rgb', 'parade', 'vectorscope'] as const;
@@ -182,34 +182,42 @@ function PointerRing({ zoom }: { zoom: number }) {
   );
 }
 
-/** The sample points' markers: each point's number where its colour lies,
- * or at the rim in its direction beyond a zoomed view. */
+/** The sample points' markers: each point where its colour lies, or at the
+ * rim in its direction beyond a zoomed view, numbered. */
 function SampleMarkers({ zoom }: { zoom: number }) {
   const path = useEditorStore((s) => s.selectedImage?.path);
   const points = useSamplePointsStore((s) => pointsOf(s, path));
   const samples = useSamplePointsStore((s) => s.samples);
+  const marks = points.flatMap((point) => {
+    const sample = samples[point.id];
+    return sample ? [{ id: point.id, ...vectorscopeView(sample.vector, zoom) }] : [];
+  });
   return (
     <g className="studio-scope-samples">
-      {points.map((point) => {
-        const sample = samples[point.id];
-        if (!sample) return null;
-        const view = vectorscopeView(sample.vector, zoom);
-        return (
-          <g key={point.id} data-sample={point.id} data-inside={view.inside}>
-            {view.inside ? (
-              <circle cx={view.x} cy={view.y} r={3} />
-            ) : (
-              <polygon
-                points="4,0 -3,-3.5 -3,3.5"
-                transform={`translate(${view.x} ${view.y}) rotate(${(view.angle * 180) / Math.PI})`}
-              />
-            )}
-            <text x={view.x + 7} y={view.y - 6} textAnchor="middle" dominantBaseline="middle">
-              {point.id}
-            </text>
-          </g>
-        );
-      })}
+      {marks.map((mark) => (
+        <g key={mark.id} data-sample={mark.id} data-inside={mark.inside}>
+          {mark.inside ? (
+            <circle cx={mark.x} cy={mark.y} r={3} />
+          ) : (
+            <polygon
+              points="4,0 -3,-3.5 -3,3.5"
+              transform={`translate(${mark.x} ${mark.y}) rotate(${(mark.angle * 180) / Math.PI})`}
+            />
+          )}
+        </g>
+      ))}
+      {sampleLabels(marks).map((label) => (
+        <text
+          key={label.ids.join('-')}
+          data-label={label.ids.join('·')}
+          x={label.x + 7}
+          y={label.y - 6}
+          textAnchor="start"
+          dominantBaseline="middle"
+        >
+          {label.ids.join('·')}
+        </text>
+      ))}
     </g>
   );
 }

@@ -13,18 +13,22 @@ export function SamplePointLayer({
   path,
   box,
   scale,
-  visible
+  visible,
+  interactive = true
 }: {
   path: string;
   box: { left: number; top: number; width: number; height: number };
   scale: number;
   /** The markers are shown (the tool is on, or the scopes are). */
   visible: boolean;
+  /** False while another canvas tool takes the photo's pointer. */
+  interactive?: boolean;
 }) {
   const { t } = useTranslation();
   const points = useSamplePointsStore((s) => pointsOf(s, path));
-  const placing = useSamplePointsStore((s) => s.placing);
-  const selected = useSamplePointsStore((s) => s.selected);
+  const placing = useSamplePointsStore((s) => s.placing) && interactive;
+  // The selection is the photo's: Delete never removes another photo's point.
+  const selected = useSamplePointsStore((s) => (s.selected && s.selected.path === path ? s.selected.id : null));
   const layer = useRef<HTMLDivElement>(null);
   const dragging = useRef<{ id: number; pointer: number } | null>(null);
 
@@ -39,8 +43,8 @@ export function SamplePointLayer({
       if (event.key === 'Escape') {
         store.setPlacing(false);
         event.preventDefault();
-      } else if ((event.key === 'Delete' || event.key === 'Backspace') && store.selected !== null) {
-        store.remove(path, store.selected);
+      } else if ((event.key === 'Delete' || event.key === 'Backspace') && store.selected?.path === path) {
+        store.remove(path, store.selected.id);
         event.preventDefault();
         event.stopPropagation();
       }
@@ -78,7 +82,7 @@ export function SamplePointLayer({
       store.remove(path, id);
       return;
     }
-    store.select(id);
+    store.select(path, id);
     startDrag(event, id);
   };
   const onMove = (event: ReactPointerEvent) => {

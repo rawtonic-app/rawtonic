@@ -118,6 +118,7 @@ import { CROP_ROTATE_BAND_PX, cropModeBox } from '../../../utils/viewerDisplay';
 import { PickerLoupe, usePointerSampling } from './PickerLoupe';
 import { useScopePointer } from '../../../hooks/useScopePointer';
 import { SamplePointLayer } from './SamplePointLayer';
+import { useSamplePointsStore } from '../../../utils/samplePoints';
 import { isLevelsPicker } from '../../../utils/targetedAdjustment';
 
 /** The white balance picker's cursor: an eyedropper (Lightroom, Capture One)
@@ -1844,6 +1845,12 @@ const ImageCanvas = memo(
     const whiteBalancePicker = useEditorStore((state) => state.isWbPickerActive && state.colorPickerTarget === null);
     // isWbPickerActive also covers the colour editor's picker (Editor.tsx).
     const pickerActive = isWbPickerActive || isLumaPickerActive || (!!tatTarget && isLevelsPicker(tatTarget));
+    // Another canvas tool takes the photo's pointer: placing sample points
+    // ends (and its layer stops catching the pointer meanwhile).
+    const otherCanvasTool = pickerActive || isCropping || isSpotToolActive || isMasking || splitView;
+    useEffect(() => {
+      if (otherCanvasTool) useSamplePointsStore.getState().setPlacing(false);
+    }, [otherCanvasTool]);
     const pickerLoupe = pickerActive && (!whiteBalancePicker || appSettings?.showWbLoupe !== false);
     const pointerReadout = appSettings?.pointerReadout ?? false;
     const readoutUnit = appSettings?.pointerReadoutUnit === 'percent' ? 'percent' : 'rgb255';
@@ -3651,6 +3658,7 @@ const ImageCanvas = memo(
               }}
               scale={effectiveZoomScale}
               visible={scopesVisible}
+              interactive={!otherCanvasTool}
             />
           )}
           {isSpotToolActive && redEyeMode && !isCropping && !isMasking && !isWbPickerActive && !isShowingOriginal && (

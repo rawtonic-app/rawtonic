@@ -100,10 +100,13 @@ export default memo(function StudioSamplePoints() {
   const points = useSamplePointsStore((s) => pointsOf(s, path));
   const samples = useSamplePointsStore((s) => s.samples);
   const placing = useSamplePointsStore((s) => s.placing);
-  const selected = useSamplePointsStore((s) => s.selected);
+  const selected = useSamplePointsStore((s) => (s.selected && s.selected.path === path ? s.selected.id : null));
   const format = useSettingsStore((s) => sampleFormat(s.appSettings?.samplePointFormat));
   const unit = useSettingsStore((s) => (s.appSettings?.pointerReadoutUnit === 'percent' ? 'percent' : 'rgb255'));
   useSamplePointReadings(path, true);
+  // Hiding the scopes (and this list with them) ends placing: the photo
+  // must not keep catching clicks for a tool whose controls are gone.
+  useEffect(() => () => useSamplePointsStore.getState().setPlacing(false), []);
   const keepKeys = (event: ReactKeyboardEvent) => {
     // Space would otherwise reach the global zoom shortcut.
     if (event.key === ' ' || event.key === 'Enter') event.stopPropagation();

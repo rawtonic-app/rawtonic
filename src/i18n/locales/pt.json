@@ -5705,7 +5705,7 @@
       "rgb": "RGB",
       "rgbAria": "Forma de onda RGB da foto exibida",
       "skin": "Pele",
-      "skinTitle": "Faixa de pele: as matizes de cerca de 90 das 100 pessoas cuja pele o NIST mediu, estimadas a partir da sua refletância com luz do dia (sRGB; um pouco menos em espaços de cor mais amplos). Uma referência, não uma regra: o balanço de brancos e o visual deslocam a pele na foto.",
+      "skinTitle": "Faixa de pele: as matizes de cerca de 90 das 100 pessoas cuja pele o NIST mediu, estimadas a partir da sua refletância com luz do dia antes do arredondamento a 8 bits do instrumento (sRGB; um pouco menos em espaços de cor mais amplos). Uma referência, não uma regra: o balanço de brancos e o visual deslocam a pele na foto.",
       "title": "Monitores",
       "vectorscope": "Vetor",
       "vectorscopeAria": "Vetorscópio da foto exibida",

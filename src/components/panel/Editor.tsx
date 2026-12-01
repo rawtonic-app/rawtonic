@@ -1155,6 +1155,12 @@ export default function Editor({ onContextMenu, transformWrapperRef }: EditorPro
       // Capture runs before a canvas handle can stop propagation. Let Relight
       // own its complete gesture; otherwise a stale pan survives its release.
       if ((e.target as Element).closest('.relight-handle')) return;
+      // Placing sample points owns the primary gesture through its click:
+      // no pan, no click zoom (SamplePointLayer).
+      if (e.button === 0 && (e.target as Element).closest('.studio-sample-layer.is-placing')) {
+        wasPanningDisabledOnDown.current = true;
+        return;
+      }
       const panningDisabled = isPanningDisabled || !!maskHitTestRef.current?.(e.clientX, e.clientY);
       wasPanningDisabledOnDown.current = panningDisabled;
       // TAT owns primary editing gestures; middle-button navigation remains.
@@ -1471,6 +1477,7 @@ export default function Editor({ onContextMenu, transformWrapperRef }: EditorPro
       )
         return;
       if (isPanningDisabled || wasPanningDisabledOnDown.current) return;
+      if ((e.target as Element).closest?.('.studio-sample-layer.is-placing')) return;
 
       if (mouseDownPos.current) {
         const dx = Math.abs(e.clientX - mouseDownPos.current.x);

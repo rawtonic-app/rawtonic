@@ -33,15 +33,15 @@ interface SamplePointsState {
   samples: Record<number, ScopeSample | null>;
   /** The tool that places, moves and removes points on the photo. */
   placing: boolean;
-  /** The point Delete removes (the last one placed or touched). */
-  selected: number | null;
+  /** The point Delete removes (the last one placed or touched), and its photo. */
+  selected: { path: string; id: number } | null;
   /** Places a point; its id (the lowest free number), or null at the limit. */
   add(path: string, x: number, y: number): number | null;
   move(path: string, id: number, x: number, y: number): void;
   remove(path: string, id: number): void;
   clear(path: string): void;
   setPlacing(placing: boolean): void;
-  select(id: number | null): void;
+  select(path: string, id: number | null): void;
   setSamples(samples: Record<number, ScopeSample | null>): void;
 }
 
@@ -60,7 +60,7 @@ export const useSamplePointsStore = create<SamplePointsState>((set, get) => ({
     while (used.has(id)) id += 1;
     set({
       points: { ...get().points, [path]: [...current, { id, x: clamp01(x), y: clamp01(y) }] },
-      selected: id
+      selected: { path, id }
     });
     return id;
   },
@@ -72,7 +72,7 @@ export const useSamplePointsStore = create<SamplePointsState>((set, get) => ({
         ...get().points,
         [path]: current.map((p) => (p.id === id ? { id, x: clamp01(x), y: clamp01(y) } : p))
       },
-      selected: id
+      selected: { path, id }
     });
   },
   remove(path, id) {
@@ -82,15 +82,15 @@ export const useSamplePointsStore = create<SamplePointsState>((set, get) => ({
     set({
       points: { ...get().points, [path]: current.filter((p) => p.id !== id) },
       samples,
-      selected: get().selected === id ? null : get().selected
+      selected: get().selected?.path === path && get().selected?.id === id ? null : get().selected
     });
   },
   clear(path) {
     const { [path]: _gone, ...points } = get().points;
-    set({ points, samples: {}, selected: null });
+    set({ points, samples: {}, selected: get().selected?.path === path ? null : get().selected });
   },
   setPlacing: (placing) => set({ placing }),
-  select: (selected) => set({ selected }),
+  select: (path, id) => set({ selected: id === null ? null : { path, id } }),
   setSamples: (samples) => set({ samples })
 }));
 
@@ -115,4 +115,21 @@ export function hsl([r, g, b]: readonly number[]): [number, number, number] {
   else if (max === gn) hue = (bn - rn) / chroma + 2;
   else hue = (rn - gn) / chroma + 4;
   return [(hue * 60 + 360) % 360, saturation * 100, lightness * 100];
+}
+/** Points within this many scope pixels share one label. */
+const SAMPLE_LABEL_GAP = 6;
+
+/** Numbered marks at `marks`' places with their labels: marks that land on
+ * (nearly) the same place, as grey patches of different brightness do,
+ * share one label naming all their numbers ("1·3"), so none hides another. */
+export function sampleLabels<T extends { id: number; x: number; y: number }>(
+  marks: readonly T[]
+): { ids: number[]; x: number; y: number }[] {
+  const labels: { ids: number[]; x: number; y: number }[] = [];
+  for (const mark of marks) {
+    const near = labels.find((l) => Math.hypot(l.x - mark.x, l.y - mark.y) < SAMPLE_LABEL_GAP);
+    if (near) near.ids.push(mark.id);
+    else labels.push({ ids: [mark.id], x: mark.x, y: mark.y });
+  }
+  return labels;
 }

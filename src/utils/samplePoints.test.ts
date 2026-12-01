@@ -1,5 +1,5 @@
 import { afterEach, expect, it } from 'vitest';
-import { MAX_SAMPLE_POINTS, hsl, pointsOf, sampleFormat, useSamplePointsStore } from './samplePoints';
+import { MAX_SAMPLE_POINTS, hsl, pointsOf, sampleFormat, sampleLabels, useSamplePointsStore } from './samplePoints';
 
 afterEach(() => useSamplePointsStore.setState(useSamplePointsStore.getInitialState()));
 
@@ -28,7 +28,7 @@ it('moves, selects, removes and clears', () => {
   store.add('/a.raw', 0.2, 0.3);
   store.add('/a.raw', 0.4, 0.5);
   useSamplePointsStore.getState().move('/a.raw', 1, 0.25, 0.35);
-  expect(useSamplePointsStore.getState().selected).toBe(1);
+  expect(useSamplePointsStore.getState().selected).toEqual({ path: '/a.raw', id: 1 });
   expect(pointsOf(useSamplePointsStore.getState(), '/a.raw')[0]).toEqual({ id: 1, x: 0.25, y: 0.35 });
   useSamplePointsStore.getState().remove('/a.raw', 1);
   expect(useSamplePointsStore.getState().selected).toBeNull();
@@ -48,4 +48,17 @@ it('gives hue, saturation and lightness of sRGB codes', () => {
   expect(l).toBeCloseTo(67.1, 1);
   expect(sampleFormat('lab')).toBe('lab');
   expect(sampleFormat('cmyk')).toBe('rgb');
+});
+
+it('gives points on the same place one label naming all of them', () => {
+  // Two grey patches of different brightness share the vectorscope's centre.
+  const labels = sampleLabels([
+    { id: 1, x: 128, y: 128 },
+    { id: 2, x: 160, y: 90 },
+    { id: 3, x: 129, y: 130 }
+  ]);
+  expect(labels).toEqual([
+    { ids: [1, 3], x: 128, y: 128 },
+    { ids: [2], x: 160, y: 90 }
+  ]);
 });

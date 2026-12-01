@@ -111,3 +111,10 @@ it('switches the placing tool', async () => {
   expect(useSamplePointsStore.getState().placing).toBe(true);
   expect(screen.getByText('0 of 20')).toBeTruthy();
 });
+
+it('ends placing when the list goes (the scopes hidden)', async () => {
+  const view = await act(async () => render(<StudioSamplePoints />));
+  act(() => useSamplePointsStore.getState().setPlacing(true));
+  view.unmount();
+  expect(useSamplePointsStore.getState().placing).toBe(false);
+});

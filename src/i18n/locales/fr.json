@@ -5705,7 +5705,7 @@
       "rgb": "RVB",
       "rgbAria": "Forme d’onde RVB de la photo affichée",
       "skin": "Peau",
-      "skinTitle": "Plage de peau : les teintes d'environ 90 des 100 personnes dont le NIST a mesuré la peau, estimées à partir de leur réflectance à la lumière du jour (sRVB ; un peu moins dans les espaces colorimétriques plus larges). Un repère, pas une règle : la balance des blancs et le rendu déplacent la peau dans la photo.",
+      "skinTitle": "Plage de peau : les teintes d'environ 90 des 100 personnes dont le NIST a mesuré la peau, estimées à partir de leur réflectance à la lumière du jour avant l'arrondi 8 bits de l'instrument (sRVB ; un peu moins dans les espaces colorimétriques plus larges). Un repère, pas une règle : la balance des blancs et le rendu déplacent la peau dans la photo.",
       "title": "Moniteurs",
       "vectorscope": "Vecteur",
       "vectorscopeAria": "Vectorscope de la photo affichée",
