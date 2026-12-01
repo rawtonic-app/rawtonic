@@ -1043,10 +1043,19 @@ fn a_schema_40_library_keeps_its_text_search_when_the_index_gets_keys() {
     )
     .unwrap();
     assert_eq!(
-        found(&lib, json!({"field":"text","op":"contains","value":"nikkor"})),
+        found(
+            &lib,
+            json!({"field":"text","op":"contains","value":"nikkor"})
+        ),
         ["IMG_0001.CR3"]
     );
-    assert!(found(&lib, json!({"field":"text","op":"contains","value":"eos r5"})).is_empty());
+    assert!(
+        found(
+            &lib,
+            json!({"field":"text","op":"contains","value":"eos r5"})
+        )
+        .is_empty()
+    );
     assert_eq!(
         found(&lib, json!({"field":"text","op":"contains","value":"0124"})),
         ["DSC00124.ARW"]
@@ -1054,14 +1063,23 @@ fn a_schema_40_library_keeps_its_text_search_when_the_index_gets_keys() {
     // A removed photograph takes its entry and key with it; a new one gets
     // its own.
     assert_eq!(lib.forget_at(&extra).unwrap(), 1);
-    assert!(found(&lib, json!({"field":"text","op":"contains","value":"00125"})).is_empty());
+    assert!(
+        found(
+            &lib,
+            json!({"field":"text","op":"contains","value":"00125"})
+        )
+        .is_empty()
+    );
     assert_eq!(count("SELECT count(*) FROM search_keys"), 4);
     assert_eq!(count("SELECT count(*) FROM asset_search"), 4);
     let path = lib.directory.join("Capture/DSC00126.ARW");
     fs::write(&path, "DSC00126").unwrap();
     lib.add_asset(&path).unwrap();
     assert_eq!(
-        found(&lib, json!({"field":"text","op":"contains","value":"00126"})),
+        found(
+            &lib,
+            json!({"field":"text","op":"contains","value":"00126"})
+        ),
         ["DSC00126.ARW"]
     );
     assert_eq!(
@@ -1147,9 +1165,15 @@ fn timing_of_facts_writes_and_the_schema_41_upgrade() {
     drop(db);
     let t = std::time::Instant::now();
     let lib = Library::open(&d.path().join("Job")).unwrap();
-    println!("FTSR1 upgrade of {count} photographs to schema 41: {:?}", t.elapsed());
+    println!(
+        "FTSR1 upgrade of {count} photographs to schema 41: {:?}",
+        t.elapsed()
+    );
     assert_eq!(
-        found(&lib, json!({"field":"text","op":"contains","value":"000123"})),
+        found(
+            &lib,
+            json!({"field":"text","op":"contains","value":"000123"})
+        ),
         ["DSC000123.ARW"]
     );
 }
