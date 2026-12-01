@@ -47,7 +47,7 @@ import { PHOTO_WRITES_SETTLED } from '../utils/photoWrites';
 import { adoptQueuedSelections } from '../utils/queuedSelections';
 
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }));
-vi.mock('../activity/notify', () => ({ notify: { error: vi.fn() } }));
+vi.mock('../activity/notify', () => ({ notify: { error: vi.fn(), warning: vi.fn() } }));
 
 type Pending = { command: string; resolve(value: unknown): void; settled?: boolean };
 let pending: Pending[];

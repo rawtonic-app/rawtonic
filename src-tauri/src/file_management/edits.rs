@@ -74,6 +74,13 @@ pub struct EditorSave {
     /// (`missing_camera_crops`, as a batch apply reports it).
     #[serde(rename = "cropMissing", skip_serializing_if = "std::ops::Not::not")]
     pub crop_missing: bool,
+    /// The edit is saved in the library, but the sidecar file beside the
+    /// photograph could not be written (a write-protected folder), with the
+    /// note for the user. As a batch save reports it (`SidecarEdits::unwritten`):
+    /// not a failure, the library holds the edit and the file follows on the
+    /// next save (`session_bridge::DerivedSidecarUnwritten`).
+    #[serde(rename = "sidecarUnwritten", skip_serializing_if = "Option::is_none")]
+    pub sidecar_unwritten: Option<String>,
 }
 
 /// Writes `adjustments` as the recipe of `path` (sidecar or library, and its
@@ -138,10 +145,31 @@ fn write_editor_save(
     crate::exif_processing::keep_own_exif(&mut metadata, &source_path);
 
     let json_string = serde_json::to_string_pretty(&metadata).map_err(|e| e.to_string())?;
-    crate::session_bridge::write_editor_sidecar(&sidecar_path, json_string)
-        .map_err(|e| e.to_string())?;
+    // The library committed first: only the file beside the photograph
+    // missing is a saved edit with a note, as in a batch save.
+    let sidecar_unwritten =
+        match crate::session_bridge::write_editor_sidecar(&sidecar_path, json_string) {
+            Ok(()) => None,
+            Err(e) => match crate::session_bridge::saved_in_library(&e) {
+                Some(unwritten) => Some(
+                    SidecarEdits {
+                        unwritten: vec![(path.to_string(), unwritten.to_string())],
+                        ..SidecarEdits::default()
+                    }
+                    .unwritten_note(1)
+                    .unwrap_or_default(),
+                ),
+                None => return Err(e.to_string()),
+            },
+        };
 
-    Ok((metadata, EditorSave { crop_missing }))
+    Ok((
+        metadata,
+        EditorSave {
+            crop_missing,
+            sidecar_unwritten,
+        },
+    ))
 }
 
 /// The newest save's ticket per photo whose thumbnail renders from the open
@@ -173,6 +201,12 @@ pub(crate) fn save_metadata_and_update_thumbnail_blocking(
     app_handle: AppHandle,
 ) -> Result<EditorSave, String> {
     let saved = save_metadata_blocking(&path, adjustments, camera_crop_known, &app_handle)?;
+    if saved.sidecar_unwritten.is_some() {
+        // A thumbnail is drawn from the sidecar file, which kept the edit
+        // before: rendering it now would show that and could clear the
+        // grid's edited flag. It follows the next save that writes the file.
+        return Ok(saved);
+    }
     let state = app_handle.state::<AppState>();
 
     let loaded_image_lock = state.source.original_image.lock().unwrap();
@@ -2364,6 +2398,45 @@ mod tests {
         );
         assert_eq!(fs::read(&source).unwrap(), b"synthetic original");
         assert_eq!(fs::read(&sidecar).unwrap(), sidecar_before);
+    }
+
+    /// The editor's own save (G53) in a write-protected folder is told as a
+    /// batch save is: saved in the library with a note for the sidecar, not
+    /// an error, so the webview does not hold a library switch for edits
+    /// the library has. A save the library did not get still fails.
+    #[cfg(unix)]
+    #[test]
+    fn an_editor_save_the_folder_refuses_is_saved_in_the_library_with_a_note() {
+        use rawtonic_catalog::{Library, Mode};
+        use std::os::unix::fs::PermissionsExt;
+        let temp = tempfile::tempdir().unwrap();
+        let lib = Library::create(temp.path(), "Write-protected", Mode::Session).unwrap();
+        let capture = temp.path().join("Capture");
+        let source = capture.join("a.jpg");
+        fs::write(&source, b"synthetic original").unwrap();
+        let path = source.to_string_lossy().into_owned();
+        let (_, saved) =
+            write_editor_save(&path, serde_json::json!({"exposure": 0.5}), Some(true)).unwrap();
+        assert_eq!(saved.sidecar_unwritten, None);
+
+        fs::set_permissions(&capture, fs::Permissions::from_mode(0o555)).unwrap();
+        let result = write_editor_save(&path, serde_json::json!({"exposure": 1.5}), Some(true));
+        fs::set_permissions(&capture, fs::Permissions::from_mode(0o755)).unwrap();
+
+        let (_, saved) = result.expect("the library holds the edit: not an error");
+        let note = saved.sidecar_unwritten.expect("the sidecar is reported");
+        assert!(
+            note.starts_with(
+                "Saved in the library; the sidecar file next to the photo could not be written: "
+            ),
+            "{note}"
+        );
+        let asset = lib.asset_at(&source).unwrap().unwrap();
+        assert_eq!(
+            lib.editor_state(&asset.id).unwrap().unwrap()["adjustments"]["exposure"],
+            1.5
+        );
+        assert_eq!(fs::read(&source).unwrap(), b"synthetic original");
     }
 
     /// A virtual copy in a write-protected folder: while the photograph is
@@ -4584,8 +4657,20 @@ mod tests {
         ));
         // The webview reads it as `cropMissing`.
         assert_eq!(
-            serde_json::to_value(EditorSave { crop_missing: true }).unwrap(),
+            serde_json::to_value(EditorSave {
+                crop_missing: true,
+                ..EditorSave::default()
+            })
+            .unwrap(),
             serde_json::json!({"cropMissing": true})
+        );
+        assert_eq!(
+            serde_json::to_value(EditorSave {
+                sidecar_unwritten: Some("note".into()),
+                ..EditorSave::default()
+            })
+            .unwrap(),
+            serde_json::json!({"sidecarUnwritten": "note"})
         );
         assert_eq!(
             serde_json::to_value(EditorSave::default()).unwrap(),

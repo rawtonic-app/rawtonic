@@ -121,12 +121,37 @@ const unsavedRecipes = new Map<string, Adjustments | null>();
 type EditorSave = {
   /** Its first edit was written without the camera's crop (original in the cloud, nothing cached). */
   cropMissing?: boolean;
+  /** Saved in the library, but the sidecar file beside the photo could not
+   * be written (a write-protected folder): the note for the user. Not a
+   * failure: the library holds the edit, and the file follows on the next
+   * save (G53). */
+  sidecarUnwritten?: string;
 };
+
+/** Photographs whose sidecar the last editor save could not write: told
+ * once, not on every autosave of a slider drag. */
+const sidecarWarned = new Set<string>();
+
+/** Tells the user of an editor save that the library has but the sidecar
+ * file beside the photo has not (once per photograph until it is written). */
+function noteSidecarUnwritten(path: string, saved: EditorSave | null | undefined) {
+  if (!saved?.sidecarUnwritten) {
+    sidecarWarned.delete(path);
+    return;
+  }
+  console.warn('Editor save:', saved.sidecarUnwritten);
+  if (sidecarWarned.has(path)) return;
+  sidecarWarned.add(path);
+  notify.warning(saved.sidecarUnwritten);
+}
 
 /** Writes a recipe kept in `unsavedRecipes` (not through the queue: the
  * caller is a queued write or waits for it). */
 function writeUnsaved(path: string, recipe: Adjustments | null): Promise<unknown> {
-  if (recipe !== null) return invoke(Invokes.SaveMetadataAndUpdateThumbnail, { path, adjustments: recipe });
+  if (recipe !== null)
+    return invoke<EditorSave | null>(Invokes.SaveMetadataAndUpdateThumbnail, { path, adjustments: recipe }).then(
+      (saved) => noteSidecarUnwritten(path, saved)
+    );
   return invoke<RecipeBatch>(Invokes.ReplaceRecipes, { changes: [{ path, adjustments: null }] }).then((batch) => {
     if (batch?.failure) throw new Error(batch.failure.message);
   });
@@ -204,6 +229,7 @@ function saveEditorRecipe(
           // A first edit of a photo in the cloud the camera's crop was not
           // known for: told as a batch apply tells it.
           if (saved?.cropMissing) noteCropMissing([path]);
+          noteSidecarUnwritten(path, saved);
           if (epoch === libraryEpoch) unsavedRecipes.delete(path);
           recipeWritten([path], null);
           return undefined;
@@ -343,6 +369,7 @@ registerLibrarySwitchReset(() => {
   libraryEpoch++;
   switchingLibrary = true;
   unsavedRecipes.clear();
+  sidecarWarned.clear();
   return () => {
     libraryEpoch++;
     switchingLibrary = false;
