@@ -201,6 +201,12 @@ pub(crate) fn save_metadata_and_update_thumbnail_blocking(
     app_handle: AppHandle,
 ) -> Result<EditorSave, String> {
     let saved = save_metadata_blocking(&path, adjustments, camera_crop_known, &app_handle)?;
+    if saved.sidecar_unwritten.is_some() {
+        // A thumbnail is drawn from the sidecar file, which kept the edit
+        // before: rendering it now would show that and could clear the
+        // grid's edited flag. It follows the next save that writes the file.
+        return Ok(saved);
+    }
     let state = app_handle.state::<AppState>();
 
     let loaded_image_lock = state.source.original_image.lock().unwrap();
