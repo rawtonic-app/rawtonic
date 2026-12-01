@@ -4742,8 +4742,18 @@ mod tests {
         source.metadata.capture = rawtonic_metadata::CaptureWrite::Set(
             rawtonic_metadata::XmpDateTime::parse("2016-09-11T18:16:08.7").unwrap(),
         );
+        // `b"synthetic raw"` is a date-less scan: once its facts are read
+        // (here in `import_photo`, `capture_facts` reports no capture time),
+        // the imported Capture One time becomes the correction itself,
+        // without a UTC offset (G72, coordinator 2026-12-01). The
+        // offset-keeping path (a file that does carry a time, compared with
+        // its own zone) is covered by catalog `imported_wall_times_wait_for_camera_facts_and_keep_its_zone`
+        // and ingest `capture_one_offsets`.
         let (id, _) = import_photo(&lib, &source).unwrap();
-        assert!(lib.capture_override(&id).unwrap().is_none());
+        let applied = lib.capture_override(&id).unwrap().unwrap();
+        assert_eq!(applied.local, "2016-09-11 18:16:08");
+        assert_eq!(applied.subsec.as_deref(), Some("7"));
+        assert_eq!(applied.offset, None);
         lib.record_facts(
             &id,
             &rawtonic_catalog::CaptureFacts {
@@ -4754,18 +4764,12 @@ mod tests {
             },
         )
         .unwrap();
-        assert_eq!(
-            lib.capture_override(&id).unwrap().unwrap().local,
-            "2016-09-11 18:16:08"
-        );
-        assert_eq!(
-            lib.capture_override(&id)
-                .unwrap()
-                .unwrap()
-                .offset
-                .as_deref(),
-            Some("+02:00")
-        );
+        // A camera time later still cannot rewrite the correction already
+        // made: the import stays what it was, no offset.
+        let applied = lib.capture_override(&id).unwrap().unwrap();
+        assert_eq!(applied.local, "2016-09-11 18:16:08");
+        assert_eq!(applied.subsec.as_deref(), Some("7"));
+        assert_eq!(applied.offset, None);
         let current = lib.capture_override(&id).unwrap();
         lib.set_capture_times(&[rawtonic_catalog::capture_time::CaptureChange {
             asset_id: id.clone(),

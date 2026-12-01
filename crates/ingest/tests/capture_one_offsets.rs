@@ -385,6 +385,23 @@ fn timing_of_the_synchronous_header_read_and_the_facts_pass() {
     let work = tempfile::tempdir_in(&base).unwrap();
     let capture = work.path().join("Shoot/Capture");
     fs::create_dir_all(&capture).unwrap();
+    // Fail fast before `count` × 24 MiB are written: probe the three things
+    // the run needs of `base` (hard links, a sparse extension), on one small
+    // file, instead of discovering they are missing only after the fixtures
+    // already filled the volume (G72Q1 should_fix).
+    let probe = capture.join("__g72_probe");
+    fs::write(&probe, b"probe").unwrap();
+    let link = capture.join("__g72_probe_link");
+    fs::hard_link(&probe, &link).expect("G72_DIR must support hard links");
+    fs::OpenOptions::new()
+        .write(true)
+        .open(&probe)
+        .unwrap()
+        .set_len(24 << 20)
+        .expect("G72_DIR must extend files sparsely");
+    assert!(link.is_file(), "hard link must be a real link on G72_DIR");
+    fs::remove_file(&probe).unwrap();
+    fs::remove_file(&link).unwrap();
     let started = std::time::Instant::now();
     let offsets = [Some("+02:00"), Some("-06:00"), None, Some("+05:30")];
     let mut rows = Vec::new();

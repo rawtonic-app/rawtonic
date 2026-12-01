@@ -549,11 +549,43 @@ pub(crate) fn apply_imported_capture_time(conn: &Connection, id: &str) -> Result
         conn.execute("DELETE FROM pending_capture_times WHERE asset_id=?", [id])?;
         return Ok(());
     }
+    // A photograph whose file was never read has nothing to compare yet:
+    // the import stays waiting, a camera time may still appear later.
+    let facts_read: Option<bool> = conn
+        .query_row(
+            "SELECT facts_read IN (1,2) FROM assets WHERE id=?",
+            [id],
+            |r| r.get(0),
+        )
+        .optional()?;
+    let Some(comparable) = facts_read else {
+        return Ok(());
+    };
+    if !comparable {
+        return Ok(());
+    }
+    // A file that states no capture time at all (a date-less scan) has
+    // nothing to compare with, so the imported Capture One time becomes the
+    // correction itself, without a UTC offset: the photographer set that
+    // date on purpose and no file value must override it (G72, coordinator
+    // 2026-12-01).
     let camera: Option<(String, Option<String>, Option<String>)> = conn.query_row(
-        "SELECT capture_time,capture_subsec,capture_offset FROM assets WHERE id=? AND facts_read IN (1,2) AND capture_time IS NOT NULL AND capture_time<>''",
+        "SELECT capture_time,capture_subsec,capture_offset FROM assets WHERE id=? AND capture_time IS NOT NULL AND capture_time<>''",
         [id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
     ).optional()?;
     let Some((local, subsec, offset)) = camera else {
+        let value = XmpDateTime::parse(&pending)
+            .ok_or_else(|| anyhow::anyhow!("Invalid imported capture time"))?;
+        let corrected = CaptureTime::from_xmp(&value)?;
+        conn.execute(
+            "INSERT INTO capture_overrides(asset_id,captured,subsec,offset) VALUES(?,?,?,?)",
+            params![id, corrected.local, corrected.subsec, corrected.offset],
+        )?;
+        conn.execute(
+            "UPDATE metadata SET xmp_status='pending' WHERE asset_id=? AND xmp_status='synced'",
+            [id],
+        )?;
+        conn.execute("DELETE FROM pending_capture_times WHERE asset_id=?", [id])?;
         return Ok(());
     };
     // A camera time this library cannot compare with (the facts' own check
