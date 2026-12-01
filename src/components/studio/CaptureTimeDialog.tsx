@@ -132,6 +132,8 @@ function CaptureTimeDialog({ paths }: { paths: string[] }) {
   const correctedCount = items.filter((item) => item.corrected).length;
   const changes = plan?.changes ?? [];
   const referenceChange = changes.find((change) => change.assetId === reference);
+  // Date-less scans a reset takes back to no time at all.
+  const noTimeAgain = changes.filter((change) => change.after === null);
   const blocked = !plan || !!plan.error || plan.outOfRange.length > 0 || changes.length === 0;
 
   const fieldError = (field: keyof ShiftParts) =>
@@ -352,6 +354,14 @@ function CaptureTimeDialog({ paths }: { paths: string[] }) {
                       to: captureText(plan.beforeRange[1]),
                       newFrom: captureText(plan.afterRange[0]),
                       newTo: captureText(plan.afterRange[1])
+                    })}
+                  </p>
+                )}
+                {noTimeAgain.length > 0 && (
+                  <p>
+                    {t('captureTime.noTimeAgain', {
+                      count: noTimeAgain.length,
+                      name: fileName(noTimeAgain[0].path)
                     })}
                   </p>
                 )}

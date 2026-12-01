@@ -449,6 +449,8 @@
       "shift": "Shift by"
     },
     "nothingToChange": "Nothing to change.",
+    "noTimeAgain_one": "{{name}} has no capture time in its file and goes back to none.",
+    "noTimeAgain_other": "{{count}} photos, such as {{name}}, have no capture time in their files and go back to none.",
     "notInLibrary": "Shift Capture Time works on photos in a session or catalog. Add these photos to one first.",
     "outOfRange_one": "{{name}} would leave the years 0001–9999. Nothing can be applied.",
     "outOfRange_other": "{{count}} photos, such as {{name}}, would leave the years 0001–9999. Nothing can be applied.",

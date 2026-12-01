@@ -471,6 +471,9 @@
       "shift": "Sposta di"
     },
     "nothingToChange": "Niente da cambiare.",
+    "noTimeAgain_one": "{{name}} non ha un'ora di scatto nel file e tornerà a non averne.",
+    "noTimeAgain_many": "{{count}} foto, come {{name}}, non hanno un'ora di scatto nel file e torneranno a non averne.",
+    "noTimeAgain_other": "{{count}} foto, come {{name}}, non hanno un'ora di scatto nel file e torneranno a non averne.",
     "notInLibrary": "Sposta ora di scatto agisce sulle foto di una sessione o un catalogo. Aggiungi prima queste foto a uno di essi.",
     "outOfRange_one": "{{name}} uscirebbe dagli anni 0001–9999. Non si può applicare nulla.",
     "outOfRange_many": "{{count}} foto, come {{name}}, uscirebbero dagli anni 0001–9999. Non si può applicare nulla.",

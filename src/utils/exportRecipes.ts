@@ -65,7 +65,8 @@ export interface RecipeDraft {
   /** Super Resolution's quality: Full averages each tile's four rotations,
    * Fast enlarges it once (about four times quicker). Undefined in a new
    * recipe until the dialog picks the machine's default (Fast where the
-   * model runs on the processor); recipes saved before the choice are Full. */
+   * model runs on ONNX Runtime, Full with Core ML); recipes saved before the
+   * choice are Full. */
   superResolutionQuality?: 'full' | 'fast';
   metadata: boolean;
   stripGps: boolean;

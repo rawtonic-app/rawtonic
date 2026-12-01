@@ -386,6 +386,38 @@ impl Model {
         }
     }
 
+    /// Loads the Fast graph for the processor Full runs on now, as a Fast
+    /// tile would; on a GPU not yet checked for it, the check runs now (a few
+    /// seconds, once per machine: the verdict is kept), while Super
+    /// Resolution is prepared in the Export dialog. Otherwise the check would
+    /// wait for the first Fast tile and an idle app, and the export batch,
+    /// which holds checks back, would run on the CPU. An error when
+    /// `SINGLE_ONNX_FILE` is missing or does not load; nothing to load for
+    /// Core ML.
+    pub fn load_fast(&self) -> Result<()> {
+        if let Backend::Onnx {
+            model, single_gpu, ..
+        } = &self.backend
+            && let Some(graph) = self.onnx_graph(Quality::Full)?
+            && graph.provider() != rawtonic_onnx::Provider::Cpu
+            && single_gpu.get().is_none()
+        {
+            let path = model.path().with_file_name(SINGLE_ONNX_FILE);
+            if !verified(&path, SINGLE_ONNX_SHA256) {
+                bail!("{SINGLE_ONNX_FILE} is not installed");
+            }
+            let loaded = rawtonic_onnx::Model::load_on_checked_now(
+                &path,
+                rawtonic_onnx::ModelKind::SuperResolution,
+                &[graph.provider(), rawtonic_onnx::Provider::Cpu],
+                &rawtonic_onnx::settings().plugin_dirs,
+            )?;
+            // A tile may have loaded it meanwhile: either copy will do.
+            let _ = single_gpu.set(loaded);
+        }
+        self.onnx_graph(Quality::Fast).map(|_| ())
+    }
+
     /// The model of a model folder the app filled (the CLI's `--models`), on
     /// the backend the app picks there: on macOS the Core ML program the app
     /// assembled, else the ONNX model. Nothing is downloaded or assembled.

@@ -435,6 +435,8 @@
       "shift": "이동량"
     },
     "nothingToChange": "변경할 내용이 없습니다.",
+    "noTimeAgain_one": "{{name}}은(는) 파일에 촬영 시간이 없어 촬영 시간 없음으로 돌아갑니다.",
+    "noTimeAgain_other": "{{name}} 등 사진 {{count}}장은 파일에 촬영 시간이 없어 촬영 시간 없음으로 돌아갑니다.",
     "notInLibrary": "촬영 시간 이동은 세션나 카탈로그에 있는 사진에서 작동합니다. 먼저 이 사진들을 추가하세요.",
     "outOfRange_one": "{{name}}이(가) 0001–9999년 범위를 벗어납니다. 적용할 수 없습니다.",
     "outOfRange_other": "{{name}} 등 사진 {{count}}장이 0001–9999년 범위를 벗어납니다. 적용할 수 없습니다.",

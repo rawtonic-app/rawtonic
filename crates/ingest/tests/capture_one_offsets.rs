@@ -385,6 +385,40 @@ fn timing_of_the_synchronous_header_read_and_the_facts_pass() {
     let work = tempfile::tempdir_in(&base).unwrap();
     let capture = work.path().join("Shoot/Capture");
     fs::create_dir_all(&capture).unwrap();
+    // Fail fast before `count` × 24 MiB are written: probe the three things
+    // the run needs of `base` (hard links, a sparse extension), on one small
+    // file, instead of discovering they are missing only after the fixtures
+    // already filled the volume (G72Q1 should_fix).
+    let probe = capture.join("__g72_probe");
+    fs::write(&probe, b"probe").unwrap();
+    let link = capture.join("__g72_probe_link");
+    fs::hard_link(&probe, &link).expect("G72_DIR must support hard links");
+    fs::OpenOptions::new()
+        .write(true)
+        .open(&probe)
+        .unwrap()
+        .set_len(24 << 20)
+        .expect("G72_DIR must extend files sparsely");
+    // `set_len` also succeeds where the volume allocates the extension:
+    // only fewer allocated blocks than the length show it is sparse. That
+    // is checked on Unix; elsewhere the run is skipped rather than risk
+    // filling the volume.
+    if cfg!(not(unix)) {
+        eprintln!("SKIP: sparse files are checked on Unix only");
+        return;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let allocated = fs::metadata(&probe).unwrap().blocks() * 512;
+        assert!(
+            allocated < 1 << 20,
+            "G72_DIR allocated {allocated} bytes for a 24 MiB sparse file: it would fill the volume"
+        );
+    }
+    assert!(link.is_file(), "hard link must be a real link on G72_DIR");
+    fs::remove_file(&probe).unwrap();
+    fs::remove_file(&link).unwrap();
     let started = std::time::Instant::now();
     let offsets = [Some("+02:00"), Some("-06:00"), None, Some("+05:30")];
     let mut rows = Vec::new();
@@ -435,11 +469,7 @@ fn timing_of_the_synchronous_header_read_and_the_facts_pass() {
     let registered = t.elapsed();
 
     let mut each = Vec::with_capacity(count);
-    let (mut read_time, mut facts_time, mut wall_time) = (
-        std::time::Duration::ZERO,
-        std::time::Duration::ZERO,
-        std::time::Duration::ZERO,
-    );
+    let (mut read_time, mut wall_time) = (std::time::Duration::ZERO, std::time::Duration::ZERO);
     let t = std::time::Instant::now();
     for (photo, id) in c1.photos.iter().zip(&ids) {
         let one = std::time::Instant::now();
@@ -453,13 +483,11 @@ fn timing_of_the_synchronous_header_read_and_the_facts_pass() {
         let t_read = std::time::Instant::now();
         let facts = capture_facts(&path);
         read_time += t_read.elapsed();
-        let t_facts = std::time::Instant::now();
-        if let Some(facts) = facts {
-            lib.record_facts(id, &facts).unwrap();
-        }
-        facts_time += t_facts.elapsed();
+        // As `library_import::import_photo`: facts and wall time in one
+        // transaction.
         let t_wall = std::time::Instant::now();
-        lib.import_wall_capture_time(id, value).unwrap();
+        lib.import_wall_capture_time_with_facts(id, value, facts.as_ref())
+            .unwrap();
         wall_time += t_wall.elapsed();
         each.push(one.elapsed());
     }
@@ -503,9 +531,7 @@ fn timing_of_the_synchronous_header_read_and_the_facts_pass() {
 
     let per = |d: std::time::Duration| d.as_secs_f64() * 1000.0 / count as f64;
     let q = |p: f64| each[((count as f64 - 1.0) * p) as usize].as_secs_f64() * 1000.0;
-    println!(
-        "G72Q1 split header_read={read_time:?} record_facts={facts_time:?} import_wall_time={wall_time:?}"
-    );
+    println!("G72Q1 split header_read={read_time:?} import_with_facts={wall_time:?}");
     println!(
         "G72Q1 n={count} dir={} reader={:?} ({:.3} ms/photo) registration={:?} \
          sync_total={:?} ({:.3} ms/photo; p50 {:.3} p95 {:.3} p99 {:.3} max {:.3} ms) corrected={corrected} \

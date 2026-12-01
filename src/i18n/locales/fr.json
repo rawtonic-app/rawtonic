@@ -471,6 +471,9 @@
       "shift": "Décaler de"
     },
     "nothingToChange": "Rien à modifier.",
+    "noTimeAgain_one": "{{name}} n'a pas d'heure de prise de vue dans son fichier et n'en aura plus.",
+    "noTimeAgain_many": "{{count}} photos, dont {{name}}, n'ont pas d'heure de prise de vue dans leur fichier et n'en auront plus.",
+    "noTimeAgain_other": "{{count}} photos, dont {{name}}, n'ont pas d'heure de prise de vue dans leur fichier et n'en auront plus.",
     "notInLibrary": "Décaler l'heure de prise de vue agit sur les photos d'une session ou d'un catalogue. Ajoutez d'abord ces photos à l'un d'eux.",
     "outOfRange_one": "{{name}} sortirait des années 0001–9999. Rien ne peut être appliqué.",
     "outOfRange_many": "{{count}} photos, dont {{name}}, sortiraient des années 0001–9999. Rien ne peut être appliqué.",

@@ -449,6 +449,8 @@
       "shift": "Verschieben um"
     },
     "nothingToChange": "Nichts zu ändern.",
+    "noTimeAgain_one": "{{name}} hat in der Datei keine Aufnahmezeit und hat danach wieder keine.",
+    "noTimeAgain_other": "{{count}} Fotos, etwa {{name}}, haben in der Datei keine Aufnahmezeit und haben danach wieder keine.",
     "notInLibrary": "Aufnahmezeit verschieben wirkt auf Fotos in einer Session oder einem Katalog. Füge diese Fotos zuerst einer bzw. einem hinzu.",
     "outOfRange_one": "{{name}} läge außerhalb der Jahre 0001–9999. Nichts kann angewendet werden.",
     "outOfRange_other": "{{count}} Fotos, etwa {{name}}, lägen außerhalb der Jahre 0001–9999. Nichts kann angewendet werden.",
