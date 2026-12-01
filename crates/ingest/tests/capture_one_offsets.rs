@@ -469,11 +469,7 @@ fn timing_of_the_synchronous_header_read_and_the_facts_pass() {
     let registered = t.elapsed();
 
     let mut each = Vec::with_capacity(count);
-    let (mut read_time, mut facts_time, mut wall_time) = (
-        std::time::Duration::ZERO,
-        std::time::Duration::ZERO,
-        std::time::Duration::ZERO,
-    );
+    let (mut read_time, mut wall_time) = (std::time::Duration::ZERO, std::time::Duration::ZERO);
     let t = std::time::Instant::now();
     for (photo, id) in c1.photos.iter().zip(&ids) {
         let one = std::time::Instant::now();
@@ -487,13 +483,11 @@ fn timing_of_the_synchronous_header_read_and_the_facts_pass() {
         let t_read = std::time::Instant::now();
         let facts = capture_facts(&path);
         read_time += t_read.elapsed();
-        let t_facts = std::time::Instant::now();
-        if let Some(facts) = facts {
-            lib.record_facts(id, &facts).unwrap();
-        }
-        facts_time += t_facts.elapsed();
+        // As `library_import::import_photo`: facts and wall time in one
+        // transaction.
         let t_wall = std::time::Instant::now();
-        lib.import_wall_capture_time(id, value).unwrap();
+        lib.import_wall_capture_time_with_facts(id, value, facts.as_ref())
+            .unwrap();
         wall_time += t_wall.elapsed();
         each.push(one.elapsed());
     }
@@ -537,9 +531,7 @@ fn timing_of_the_synchronous_header_read_and_the_facts_pass() {
 
     let per = |d: std::time::Duration| d.as_secs_f64() * 1000.0 / count as f64;
     let q = |p: f64| each[((count as f64 - 1.0) * p) as usize].as_secs_f64() * 1000.0;
-    println!(
-        "G72Q1 split header_read={read_time:?} record_facts={facts_time:?} import_wall_time={wall_time:?}"
-    );
+    println!("G72Q1 split header_read={read_time:?} import_with_facts={wall_time:?}");
     println!(
         "G72Q1 n={count} dir={} reader={:?} ({:.3} ms/photo) registration={:?} \
          sync_total={:?} ({:.3} ms/photo; p50 {:.3} p95 {:.3} p99 {:.3} max {:.3} ms) corrected={corrected} \

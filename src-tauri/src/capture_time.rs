@@ -855,6 +855,87 @@ mod tests {
         assert_eq!(shown["OffsetTimeOriginal"], "+02:00");
     }
 
+    /// The sidecar of `photo` (asset `id`) with `from` replaced by `to`
+    /// by another editor, then Use XMP; the correction after.
+    fn use_xmp_after_edit(
+        lib: &Library,
+        photo: &Path,
+        id: &str,
+        from: &str,
+        to: &str,
+    ) -> CaptureTime {
+        use crate::xmp_review::{XmpChoice, session_xmp_resolve};
+        lib.sync_xmp(id).unwrap();
+        let xmp = photo.with_extension("xmp");
+        let text = std::fs::read_to_string(&xmp).unwrap();
+        let edited = text.replace(from, to);
+        assert_ne!(edited, text);
+        std::fs::write(&xmp, edited).unwrap();
+        assert!(lib.sync_xmp(id).is_err(), "a conflict");
+        let report = tauri::async_runtime::block_on(session_xmp_resolve(
+            lib.directory.to_string_lossy().into_owned(),
+            vec![photo.to_string_lossy().into_owned()],
+            XmpChoice::Xmp,
+        ))
+        .unwrap();
+        assert_eq!(report.read.len(), 1);
+        lib.capture_override(id).unwrap().unwrap()
+    }
+
+    #[test]
+    fn use_xmp_keeps_a_zero_fraction_and_an_offset_added_to_a_correction() {
+        use rawtonic_catalog::CaptureFacts;
+        let temp = tempfile::tempdir().unwrap();
+        let lib = Library::create(
+            &temp.path().join("Job"),
+            "Job",
+            rawtonic_catalog::Mode::Session,
+        )
+        .unwrap();
+        // `.000` is a fraction stated, not none.
+        let (scan, scan_id) = imported_scan(&lib, "Scan.jpg", "1987-06-05T04:03:02");
+        let chosen = use_xmp_after_edit(
+            &lib,
+            &scan,
+            &scan_id,
+            "1987-06-05T04:03:02",
+            "1987-06-05T04:03:02.000",
+        );
+        assert_eq!(chosen.subsec.as_deref(), Some("000"));
+
+        // A file of whole seconds without an offset, corrected by +0.5 s;
+        // another editor adds the offset: a correction with it, not the
+        // file's time.
+        let photo = camera_jpeg(&lib, "B.jpg", "2026:10:30 23:45:00");
+        let id = lib.add_asset(&photo).unwrap().id;
+        lib.record_facts(
+            &id,
+            &CaptureFacts {
+                captured: Some("2026-10-30 23:45:00".into()),
+                ..CaptureFacts::default()
+            },
+        )
+        .unwrap();
+        let half = CaptureTime::new("2026-10-30 23:45:00", Some("5"), None).unwrap();
+        lib.set_capture_times(&[rawtonic_catalog::capture_time::CaptureChange {
+            asset_id: id.clone(),
+            expected: None,
+            new: Some(half),
+        }])
+        .unwrap();
+        let chosen = use_xmp_after_edit(
+            &lib,
+            &photo,
+            &id,
+            "2026-10-30T23:45:00.5",
+            "2026-10-30T23:45:00.5+02:00",
+        );
+        assert_eq!(
+            chosen,
+            CaptureTime::new("2026-10-30 23:45:00", Some("5"), Some("+02:00")).unwrap()
+        );
+    }
+
     #[cfg(unix)]
     #[test]
     fn a_file_that_cannot_be_read_is_never_date_less() {

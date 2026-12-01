@@ -510,22 +510,22 @@ pub(crate) fn adopt_sidecar(
     if camera.is_none() && !read {
         return Ok(());
     }
-    let current = override_of(conn, id)?;
-    if current
-        .as_ref()
-        .is_some_and(|c| states_no_more(&c.to_xmp(), stated))
-    {
+    let current = override_of(conn, id)?.map(|c| c.to_xmp());
+    if current.as_ref().is_some_and(|c| states_no_more(c, stated)) {
         // The library's own correction, as it wrote it (or with less: a
         // field another editor left out stays the library's).
         conn.execute(
             "UPDATE metadata SET xmp_capture=? WHERE asset_id=?",
             params![stated.to_xmp(), id],
         )?;
-    } else if camera
-        .as_ref()
-        .is_some_and(|camera| stated.same_moment(&camera.to_xmp()))
+    } else if !current.as_ref().is_some_and(|c| c.same_moment(stated))
+        && camera
+            .as_ref()
+            .is_some_and(|camera| stated.same_moment(&camera.to_xmp()))
     {
-        // The file's time: no correction (equal times create none).
+        // The file's time: no correction (equal times create none). The
+        // library's correction with a field added (below) is no file
+        // time, even where the file leaves that field out.
         conn.execute("DELETE FROM capture_overrides WHERE asset_id=?", [id])?;
         conn.execute(
             "UPDATE metadata SET xmp_capture=NULL WHERE asset_id=?",
@@ -549,15 +549,11 @@ pub(crate) fn adopt_sidecar(
 /// Whether `stated` is the moment `current` is and states no fraction or
 /// UTC offset `current` leaves out: a sidecar that adds one is a new
 /// correction, so the field the photographer chose there is kept.
+/// (A fraction of zeros is a field stated too: `.000` says the time was
+/// kept to the millisecond.)
 fn states_no_more(current: &XmpDateTime, stated: &XmpDateTime) -> bool {
-    let fraction = |t: &XmpDateTime| {
-        t.fraction
-            .as_deref()
-            .map(|f| f.trim_end_matches('0'))
-            .is_some_and(|f| !f.is_empty())
-    };
     current.same_moment(stated)
-        && (!fraction(stated) || fraction(current))
+        && (stated.fraction.is_none() || current.fraction.is_some())
         && (stated.utc_offset().is_none() || current.utc_offset().is_some())
 }
 
