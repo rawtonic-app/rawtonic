@@ -607,3 +607,48 @@ fn a_legacy_trash_receipt_removed_after_a_crash_finishes_with_a_note() {
         State::Undone
     );
 }
+
+/// G40: a photo with two names (a hard link). Trashing one name, into a
+/// library's Trash folder or the system Trash, moves only that name: the
+/// other name keeps the photo and its bytes. Undo brings the name back as
+/// the same file (still one photo with two names, not a copy), and redo
+/// takes it again without touching the other name.
+#[test]
+fn trashing_one_name_of_a_hard_linked_photo_keeps_the_other_and_undo_restores_it() {
+    let (_tmp, root, journal) = setup();
+    let trash = FolderTrash::new(&root.join("system-trash"));
+    let one = root.join("Job A/Capture/IMG_0001.CR3");
+    let other = root.join("Job B/Selects/IMG_0001.CR3");
+    write(&one, "raw bytes");
+    fs::create_dir_all(other.parent().unwrap()).unwrap();
+    fs::hard_link(&one, &other).unwrap();
+    let library_trash = root.join("Job A/Trash/IMG_0001.CR3");
+    for step in [Step::rename(&one, &library_trash), Step::system_trash(&one)] {
+        let op = journal
+            .execute("trash", "Delete 1 photo", vec![step], &trash)
+            .unwrap();
+        assert_eq!(op.state, State::Done);
+        assert!(!one.exists());
+        assert_eq!(fs::read_to_string(&other).unwrap(), "raw bytes");
+
+        journal.undo(&op.id, &trash).unwrap();
+        assert_eq!(fs::read_to_string(&one).unwrap(), "raw bytes");
+        assert!(
+            rawtonic_fileops::same_file(&one, &other),
+            "restored as a copy"
+        );
+        assert!(!library_trash.exists());
+
+        journal.redo(&op.id, &trash).unwrap();
+        assert!(!one.exists());
+        assert_eq!(fs::read_to_string(&other).unwrap(), "raw bytes");
+        journal.undo(&op.id, &trash).unwrap();
+        assert!(rawtonic_fileops::same_file(&one, &other));
+    }
+    // Nothing else was written to the other name's folder.
+    let names: Vec<_> = fs::read_dir(other.parent().unwrap())
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .collect();
+    assert_eq!(names, ["IMG_0001.CR3"]);
+}

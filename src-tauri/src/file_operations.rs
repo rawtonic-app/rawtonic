@@ -82,6 +82,7 @@ mod windows_trash;
 impl SystemTrash for PlatformTrash {
     fn trash(&self, path: &Path) -> anyhow::Result<String> {
         use trash::os_limited;
+        system_trash_takes_it_whole(path)?;
         let before: HashSet<_> = os_limited::list()?.into_iter().map(|i| i.id).collect();
         trash::delete(path)?;
         // The new item for this path: the freedesktop/Windows Trash knows
@@ -1435,12 +1436,185 @@ pub async fn empty_session_trash(
 }
 
 /// Trashes photos (and their virtual copies, sidecars, XMP) or, for
-/// `?vc=` paths, only that virtual copy.
+/// `?vc=` paths, only that virtual copy. A photo whose file is also another
+/// photo of the library that stays (a hard link) is refused, naming both,
+/// unless the user chose to trash only the selected names
+/// (`only_these_names`, G40): the other name keeps the file and its bytes,
+/// and undo brings the name back.
 pub fn trash_photos(
     app: &AppHandle,
     paths: &[String],
     with_same_name: bool,
+    only_these_names: bool,
 ) -> Result<Operation, String> {
+    let (groups, photos) = trash_groups(paths, with_same_name)?;
+    let shared = shared_photos(&photos)?;
+    if let Some((source, other)) = shared.first()
+        && !only_these_names
+    {
+        return Err(format!(
+            "{} shares its file with {}; nothing was trashed",
+            source.display(),
+            other.display()
+        ));
+    }
+    // Before anything moves; PlatformTrash checks it again for each name
+    // (also on Redo).
+    for photo in &photos {
+        if session_trash_target(photo).is_none() {
+            system_trash_takes_it_whole(photo).map_err(|e| e.to_string())?;
+        }
+    }
+    if groups.is_empty() {
+        return Err("Nothing to delete was found.".into());
+    }
+    let count = paths.len();
+    let label = if count == 1 {
+        "Delete 1 photo".to_string()
+    } else {
+        format!("Delete {count} photos")
+    };
+    run(app, "trash", &label, plan_trash(&groups))
+}
+
+/// The refusal [`trash_photos`] would give for a photo sharing its file
+/// with another photo of the library, without changing anything (no file,
+/// no undo history), so the app can ask before it starts.
+pub fn shared_photo_refusal(
+    paths: &[String],
+    with_same_name: bool,
+) -> Result<Option<String>, String> {
+    let (_, photos) = trash_groups(paths, with_same_name)?;
+    Ok(shared_photos(&photos)?.first().map(|(source, other)| {
+        format!(
+            "{} shares its file with {}; nothing was trashed",
+            source.display(),
+            other.display()
+        )
+    }))
+}
+
+/// The photos of `photos` whose file is also a photo of the active library
+/// that is not among them, each with one such photo.
+fn shared_photos(photos: &[PathBuf]) -> Result<Vec<(PathBuf, PathBuf)>, String> {
+    let Some(directory) = crate::session_bridge::active_library_directory() else {
+        return Ok(Vec::new());
+    };
+    crate::session_bridge::with_library_blocking(&directory, |lib| {
+        let registered: Vec<_> = lib
+            .index_entries()
+            .map_err(|e| e.to_string())?
+            .into_keys()
+            .collect();
+        rawtonic_fileops::shared_photos(photos, &registered).map_err(|e| e.to_string())
+    })
+}
+
+/// Refuses a file with another name (a hard link) that the system Trash
+/// would not take by a rename on its own drive: the freedesktop Trash
+/// (trash 5.4.0) then copies it into the home Trash and removes the name,
+/// which splits the link, and Undo cannot rename it back across drives.
+fn system_trash_takes_it_whole(path: &Path) -> anyhow::Result<()> {
+    // macOS and Windows trash a file on its own drive (or refuse).
+    #[cfg(all(unix, not(target_os = "macos")))]
+    if has_other_names(path) && !freedesktop_trash_on_its_drive(path) {
+        anyhow::bail!(
+            "{} has another name (a hard link), and the Trash of its drive cannot \
+             take it: the system would copy it to your home Trash, where Undo cannot \
+             bring the name back. Nothing was trashed.",
+            path.display()
+        );
+    }
+    #[cfg(not(all(unix, not(target_os = "macos"))))]
+    let _ = path;
+    Ok(())
+}
+
+/// A file that has another name (a hard link).
+#[cfg(unix)]
+#[cfg_attr(target_os = "macos", allow(dead_code))]
+fn has_other_names(path: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    fs::symlink_metadata(path).is_ok_and(|m| m.is_file() && m.nlink() > 1)
+}
+
+/// Whether the freedesktop Trash takes `path` by a rename on its own drive:
+/// the home Trash is on that drive, or the drive's own Trash folder
+/// (`.Trash/$uid`, else `.Trash-$uid`) can take the file and its receipt.
+/// Built on every Unix so macOS builds check it; only Linux and the BSDs use it.
+#[cfg(unix)]
+#[cfg_attr(target_os = "macos", allow(dead_code))]
+fn freedesktop_trash_on_its_drive(path: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    let Ok(device) = fs::symlink_metadata(path).map(|m| m.dev()) else {
+        return false;
+    };
+    let on_device = |p: &Path| {
+        p.ancestors()
+            .find_map(|a| fs::metadata(a).ok())
+            .map(|m| m.dev())
+            == Some(device)
+    };
+    let home_trash = std::env::var_os("XDG_DATA_HOME")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/share")))
+        .map(|data| data.join("Trash"));
+    if let Some(home) = home_trash
+        && on_device(&home)
+        && trash_folder_usable(&home)
+    {
+        return true;
+    }
+    // The drive's top folder: the last ancestor on the same device.
+    let Some(top) = path
+        .ancestors()
+        .skip(1)
+        .take_while(|a| fs::metadata(a).is_ok_and(|m| m.dev() == device))
+        .last()
+    else {
+        return false;
+    };
+    // SAFETY: getuid has no preconditions and cannot fail.
+    let uid = unsafe { libc::getuid() };
+    let shared = top.join(".Trash").join(uid.to_string());
+    if shared.is_dir() {
+        return trash_folder_usable(&shared);
+    }
+    trash_folder_usable(&top.join(format!(".Trash-{uid}")))
+}
+
+/// A Trash folder that can take a file and its receipt: its `files` and
+/// `info` folders are writable, or can be made where they are missing.
+#[cfg(unix)]
+#[cfg_attr(target_os = "macos", allow(dead_code))]
+fn trash_folder_usable(folder: &Path) -> bool {
+    let writable = |p: &Path| {
+        std::ffi::CString::new(p.as_os_str().as_encoded_bytes())
+            // SAFETY: a valid NUL-terminated path; access only reads it.
+            .is_ok_and(|c| unsafe { libc::access(c.as_ptr(), libc::W_OK) } == 0)
+    };
+    // The nearest existing folder must let us make the rest.
+    let can_make = |p: &Path| {
+        p.ancestors()
+            .find(|a| fs::symlink_metadata(a).is_ok())
+            .is_some_and(|a| a.is_dir() && writable(a))
+    };
+    ["files", "info"].iter().all(|part| {
+        let sub = folder.join(part);
+        match fs::symlink_metadata(&sub) {
+            Ok(meta) => meta.is_dir() && writable(&sub),
+            Err(_) => can_make(&sub),
+        }
+    })
+}
+
+/// The groups of files [`trash_photos`] moves (one per photo with its
+/// sidecars and XMP) and the photos among them.
+fn trash_groups(
+    paths: &[String],
+    with_same_name: bool,
+) -> Result<(Vec<Vec<PathBuf>>, Vec<PathBuf>), String> {
     let mut groups: Vec<Vec<PathBuf>> = Vec::new();
     let mut seen = HashSet::new();
     let mut images = Vec::new();
@@ -1500,31 +1674,41 @@ pub fn trash_photos(
         .filter(|path| is_supported_image_file(path))
         .cloned()
         .collect();
-    if let Some(directory) = crate::session_bridge::active_library_directory() {
-        crate::session_bridge::with_library_blocking(&directory, |lib| {
-            let registered: Vec<_> = lib
-                .index_entries()
-                .map_err(|e| e.to_string())?
-                .into_keys()
-                .collect();
-            rawtonic_fileops::refuse_shared_photos(&photos, &registered).map_err(|e| e.to_string())
-        })?;
-    }
-    if groups.is_empty() {
-        return Err("Nothing to delete was found.".into());
-    }
-    let count = paths.len();
-    let label = if count == 1 {
-        "Delete 1 photo".to_string()
-    } else {
-        format!("Delete {count} photos")
-    };
-    run(app, "trash", &label, plan_trash(&groups))
+    Ok((groups, photos))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// G40: a Trash folder whose receipt folder cannot be written does not
+    /// count as able to take a hard-linked name (the freedesktop Trash would
+    /// fall back to copying into the home Trash).
+    #[cfg(unix)]
+    #[test]
+    fn a_trash_folder_needs_writable_files_and_receipts() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let trash = tmp.path().join(".Trash-1000");
+        assert!(trash_folder_usable(&trash), "missing, can be made");
+        fs::create_dir_all(trash.join("files")).unwrap();
+        fs::create_dir_all(trash.join("info")).unwrap();
+        assert!(trash_folder_usable(&trash));
+        fs::set_permissions(trash.join("info"), fs::Permissions::from_mode(0o555)).unwrap();
+        let root = unsafe { libc::geteuid() } == 0;
+        assert_eq!(trash_folder_usable(&trash), root);
+        fs::set_permissions(trash.join("info"), fs::Permissions::from_mode(0o755)).unwrap();
+        fs::remove_dir(trash.join("files")).unwrap();
+        fs::write(trash.join("files"), b"").unwrap();
+        assert!(!trash_folder_usable(&trash), "a file where the folder goes");
+
+        let photo = tmp.path().join("A.RAW");
+        fs::write(&photo, b"raw").unwrap();
+        assert!(!has_other_names(&photo));
+        fs::hard_link(&photo, tmp.path().join("B.RAW")).unwrap();
+        assert!(has_other_names(&photo));
+        assert!(!has_other_names(tmp.path()));
+    }
 
     fn session(root: &Path) -> PathBuf {
         let dir = root.join("Job");

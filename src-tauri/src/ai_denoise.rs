@@ -104,15 +104,57 @@ pub async fn denoiser(
     app_handle: &tauri::AppHandle,
     model: usize,
 ) -> Result<Arc<dyn MosaicDenoiser>, CommandError> {
+    load_denoiser(app_handle, model, crate::load_cancel::load_cancelled).await
+}
+
+/// `denoiser`, which an export that is cancelled stops waiting for: `None`
+/// then. The load runs in a task of its own: Cancel ends its wait for the
+/// initialization lock and its download (`crate::load_cancel`), but never
+/// a native initialization already running, which keeps the lock until it
+/// ends, so loads stay one at a time (G74/MEMUNL2 review r3).
+pub async fn denoiser_unless_cancelled(
+    app_handle: &tauri::AppHandle,
+    model: usize,
+    cancelled: impl Fn() -> bool,
+) -> Option<Result<Arc<dyn MosaicDenoiser>, CommandError>> {
+    let app_handle = app_handle.clone();
+    crate::load_cancel::detached(cancelled, crate::load_cancel::POLL, async move {
+        load_denoiser(&app_handle, model, crate::load_cancel::load_cancelled).await
+    })
+    .await
+}
+
+async fn load_denoiser(
+    app_handle: &tauri::AppHandle,
+    model: usize,
+    cancelled: fn() -> bool,
+) -> Result<Arc<dyn MosaicDenoiser>, CommandError> {
     let ai_state = app_handle.state::<AiState>();
     let slot = slot(model);
     if let Some(denoiser) = loaded(&ai_state, slot, Instant::now()) {
         return Ok(denoiser);
     }
-    let _guard = ai_state.init_lock.lock().await;
-    if let Some(denoiser) = loaded(&ai_state, slot, Instant::now()) {
-        return Ok(denoiser);
-    }
+    let initialised = crate::load_cancel::serialised(
+        &ai_state.init_lock,
+        cancelled,
+        crate::load_cancel::POLL,
+        async {
+            if let Some(denoiser) = loaded(&ai_state, slot, Instant::now()) {
+                return Ok(denoiser);
+            }
+            initialise(app_handle, &ai_state, slot).await
+        },
+    )
+    .await;
+    initialised.unwrap_or_else(|| Err("the export was cancelled".to_string().into()))
+}
+
+/// Downloads and loads the network of `slot`, with `init_lock` held.
+async fn initialise(
+    app_handle: &tauri::AppHandle,
+    ai_state: &AiState,
+    slot: usize,
+) -> Result<Arc<dyn MosaicDenoiser>, CommandError> {
     let models = crate::ai_processing::models_dir(app_handle).map_err(|e| e.to_string())?;
     let cache = cache_dir(app_handle)?;
     let denoiser: Arc<dyn MosaicDenoiser> = if slot == FAST_AI_DENOISE_MODEL {

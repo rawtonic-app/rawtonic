@@ -39,6 +39,7 @@ import FaceBoxOverlay from './FaceBoxOverlay';
 import BrowserSplitImage from './BrowserSplitImage';
 import { clearDraftPatch, registerDraftPatchHost } from '../../../utils/browserDraftPatch';
 import { useDecodedPreviewWithSize } from '../../../hooks/useDecodedPreview';
+import { useRegionBackdrop } from '../../../hooks/useRegionBackdrop';
 import { drawsOneToOne } from '../../../utils/pixelSnap';
 import { notify } from '../../../activity/notify';
 import {
@@ -115,6 +116,7 @@ import {
 import { objectSelectionBusy } from '../../../hooks/useAiMasking';
 import { CROP_ROTATE_BAND_PX, cropModeBox } from '../../../utils/viewerDisplay';
 import { PickerLoupe, usePointerSampling } from './PickerLoupe';
+import { useScopePointer } from '../../../hooks/useScopePointer';
 import { isLevelsPicker } from '../../../utils/targetedAdjustment';
 
 /** The white balance picker's cursor: an eyedropper (Lightroom, Capture One)
@@ -1554,8 +1556,14 @@ const ImageCanvas = memo(
       setStraightenLine(null);
     }, [isStraightenActive]);
 
+    // Where the whole frame places the photograph (a thumbnail: unknown).
+    const finalPreviewFraming = useEditorStore((state) =>
+      finalPreviewUrl && state.finalPreview?.url === finalPreviewUrl ? state.finalPreview.framing : undefined
+    );
     const { frame: decodedBase, width: decodedBaseWidth } = useDecodedPreviewWithSize(
-      finalPreviewUrl || selectedImage.thumbnailUrl ? { url: (finalPreviewUrl || selectedImage.thumbnailUrl)! } : null,
+      finalPreviewUrl || selectedImage.thumbnailUrl
+        ? { url: (finalPreviewUrl || selectedImage.thumbnailUrl)!, framing: finalPreviewFraming }
+        : null,
       selectedImage.path
     );
     const displayBase = decodedBase?.url;
@@ -1565,6 +1573,18 @@ const ImageCanvas = memo(
       state.finalRegion?.path === selectedImage.path ? state.finalRegion : null
     );
     const { frame: shownRegion, width: shownRegionWidth } = useDecodedPreviewWithSize(finalRegion, selectedImage.path);
+    // Beneath the region (a pan uncovers it) only a whole frame of its
+    // placement: after a turn, flip or crop at 100 % one developed apart.
+    const regionBackdrop = useRegionBackdrop({
+      path: selectedImage.path,
+      region: shownRegion,
+      baseFraming: decodedBase?.framing,
+      resolution: Math.max(
+        64,
+        Math.ceil((Math.max(imageRenderSize.width, imageRenderSize.height) * (window.devicePixelRatio || 1)) / 64) * 64
+      ),
+      generation: String(!!selectedImage.isReady)
+    });
     // At 100 % the full-size frame is drawn unfiltered (utils/pixelSnap.ts).
     const baseOneToOne = drawsOneToOne(
       decodedBaseWidth,
@@ -1855,6 +1875,15 @@ const ImageCanvas = memo(
               browserMean
             })
         : undefined
+    );
+    // The vectorscope's ring and the histogram's tick follow the pointer:
+    // they read the frame the scopes counted (on every platform), so they
+    // need neither a native frame nor the readout.
+    useScopePointer(
+      canvasRootRef,
+      imageRectRef,
+      selectedImage.path,
+      !!selectedImage.isReady && !isCropping && !splitView
     );
     const brushGesture = useBrushGesture(
       canvasRootRef,
@@ -3407,20 +3436,36 @@ const ImageCanvas = memo(
               }
         }
       >
-        {displayBase && !isWgpuActive && !holdingNativeFrame && !hasRenderedFirstFrame && (
+        {regionBackdrop.backdrop && !isWgpuActive && !holdingNativeFrame && !hasRenderedFirstFrame && (
           <image
-            href={displayBase}
-            onLoad={() => {
-              reportImagePlaceholderLoad(selectedImage.path, displayBase);
-              reportBrowserPreviewLoad(displayBase, true);
-            }}
+            href={regionBackdrop.backdrop.url}
             x="0"
             y="0"
             width="100%"
             height="100%"
-            style={{ imageRendering: isMaxZoom || baseOneToOne ? 'pixelated' : 'auto' }}
+            preserveAspectRatio="none"
+            data-testid="browser-region-backdrop"
           />
         )}
+
+        {displayBase &&
+          regionBackdrop.baseBeneath &&
+          !isWgpuActive &&
+          !holdingNativeFrame &&
+          !hasRenderedFirstFrame && (
+            <image
+              href={displayBase}
+              onLoad={() => {
+                reportImagePlaceholderLoad(selectedImage.path, displayBase);
+                reportBrowserPreviewLoad(displayBase, true);
+              }}
+              x="0"
+              y="0"
+              width="100%"
+              height="100%"
+              style={{ imageRendering: isMaxZoom || baseOneToOne ? 'pixelated' : 'auto' }}
+            />
+          )}
 
         {shownRegion && !isWgpuActive && !holdingNativeFrame && !hasRenderedFirstFrame && (
           <image
