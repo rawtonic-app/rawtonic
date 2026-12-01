@@ -870,8 +870,7 @@ fn lab_d50(space: OutputColorSpace, encoded: [f64; 3]) -> [f64; 3] {
     let transfer = space.transfer();
     let linear = encoded.map(|v| transfer.to_linear(v));
     let colorants = space.pcs_colorants();
-    let xyz: [f64; 3] =
-        std::array::from_fn(|r| (0..3).map(|c| colorants[c][r] * linear[c]).sum());
+    let xyz: [f64; 3] = std::array::from_fn(|r| (0..3).map(|c| colorants[c][r] * linear[c]).sum());
     const DELTA: f64 = 6.0 / 29.0;
     let f = |t: f64| {
         if t > DELTA.powi(3) {
