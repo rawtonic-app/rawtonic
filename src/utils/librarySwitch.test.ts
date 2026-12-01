@@ -2,33 +2,38 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { invoke } from '@tauri-apps/api/core';
 import { debouncedSave, flushRecipeSaves } from '../hooks/useEditorActions';
-import { switchLibraryAfterSaves, type UnsavedChoice } from './quit';
+import { confirmSwitchWithUnsaved, switchLibraryAfterSaves, type UnsavedChoice } from './quit';
 import { INITIAL_ADJUSTMENTS, type Adjustments } from './adjustments';
 import { Invokes } from '../components/ui/AppProperties';
 import { useUIStore } from '../store/useUIStore';
+import { notify } from '../activity/notify';
 
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }));
 vi.mock('@tauri-apps/api/window', () => ({ getCurrentWindow: vi.fn() }));
-vi.mock('../activity/notify', () => ({ notify: { error: vi.fn() } }));
+vi.mock('../activity/notify', () => ({ notify: { error: vi.fn(), warning: vi.fn() } }));
 
 // The backend as the save command sees it: recipes per library, written
 // into the library open now.
 let active: string;
 let recipes: Record<string, Record<string, Adjustments>>;
 let failing: boolean;
+let sidecarProtected: boolean;
+const SIDECAR_NOTE = 'Saved in the library; the sidecar file next to the photo could not be written: Access is denied';
 const PHOTO = '/photos/same.dng';
 const edit = (exposure: number) => ({ ...INITIAL_ADJUSTMENTS, exposure });
 
 beforeEach(() => {
   active = 'A';
   failing = false;
+  sidecarProtected = false;
   recipes = { A: {}, B: { [PHOTO]: edit(-1) } };
   vi.mocked(invoke).mockImplementation(async (command, args) => {
     if (command === Invokes.SaveMetadataAndUpdateThumbnail) {
       if (failing) throw new Error('disk full');
       const { path, adjustments } = args as { path: string; adjustments: Adjustments };
       recipes[active][path] = adjustments;
-      return undefined;
+      // The library has the edit, the sidecar file beside the photo not.
+      return sidecarProtected ? { sidecarUnwritten: SIDECAR_NOTE } : undefined;
     }
     if (command === Invokes.SessionOpen) {
       active = (args as { directory: string }).directory;
@@ -65,6 +70,47 @@ it('refuses a library switch while an edit cannot be saved, until the user decid
   expect(await switchLibraryAfterSaves(open('B'), ask)).toBe('B');
   expect(recipes.A[PHOTO]).toEqual(edit(2));
   expect(recipes.B[PHOTO]).toEqual(edit(-1));
+});
+
+it('switches without asking when only the sidecar file could not be written: the library has the edit (G53)', async () => {
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  try {
+    sidecarProtected = true;
+    // Two autosaves of the same photograph (a slider drag): one warning.
+    debouncedSave(PHOTO, edit(2));
+    await debouncedSave.flush();
+    debouncedSave(PHOTO, edit(3));
+    await debouncedSave.flush();
+    expect(vi.mocked(notify.warning).mock.calls).toEqual([[SIDECAR_NOTE]]);
+    expect(recipes.A[PHOTO]).toEqual(edit(3));
+
+    // Nothing is unsaved, so no "Edits Not Saved" question: the edit is in A.
+    const ask = vi.fn(async (): Promise<UnsavedChoice> => 'discard');
+    expect(await flushRecipeSaves()).toEqual([]);
+    expect(await switchLibraryAfterSaves(open('B'), ask)).toBe('B');
+    expect(ask).not.toHaveBeenCalled();
+    expect(recipes.A[PHOTO]).toEqual(edit(3));
+  } finally {
+    warn.mockRestore();
+  }
+});
+
+it('warns again once the sidecar was written and fails again', async () => {
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  try {
+    sidecarProtected = true;
+    debouncedSave(PHOTO, edit(2));
+    await debouncedSave.flush();
+    sidecarProtected = false;
+    debouncedSave(PHOTO, edit(3));
+    await debouncedSave.flush();
+    sidecarProtected = true;
+    debouncedSave(PHOTO, edit(4));
+    await debouncedSave.flush();
+    expect(vi.mocked(notify.warning)).toHaveBeenCalledTimes(2);
+  } finally {
+    warn.mockRestore();
+  }
 });
 
 it('discarding the unsaved edits switches, and they never reach the new library', async () => {
@@ -152,4 +198,19 @@ it('makes the app inert while the next library opens, and only then', async () =
     })
   ).rejects.toThrow('gone');
   expect(useUIStore.getState().switchingLibrary).toBe(false);
+});
+
+const modal = () => useUIStore.getState().confirmModalState;
+
+it.each([
+  ['retry', (state: ReturnType<typeof modal>) => state.onConfirm?.()],
+  ['discard', (state: ReturnType<typeof modal>) => state.onSecondary?.()],
+  ['cancel', (state: ReturnType<typeof modal>) => state.onCancel?.()]
+] as const)('the unsaved-edits question resolves %s from its own button', async (choice, press) => {
+  const asked = confirmSwitchWithUnsaved(['Edits of same.dng']);
+  const state = modal();
+  expect(state.isOpen).toBe(true);
+  expect(state.secondaryVariant).toBe('destructive');
+  press(state);
+  expect(await asked).toBe(choice);
 });

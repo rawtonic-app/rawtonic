@@ -273,6 +273,24 @@ where
     S: Send + 'static,
     O: Send + 'static,
 {
+    let epoch = Instant::now();
+    gpu_runs_on(create, run, cpu, limit, stop, move || epoch.elapsed())
+}
+
+/// [`gpu_runs`] with the clock that times the runs (time since a fixed
+/// start), so a test can move it by hand instead of sleeping.
+fn gpu_runs_on<S, O>(
+    create: impl FnOnce() -> Result<S> + Send + 'static,
+    run: impl Fn(&mut S) -> Result<O> + Send + 'static,
+    cpu: Duration,
+    limit: Duration,
+    stop: &Arc<Stop>,
+    now: impl Fn() -> Duration + Send + 'static,
+) -> Result<GpuEnd<S, O>>
+where
+    S: Send + 'static,
+    O: Send + 'static,
+{
     let (done, result) = std::sync::mpsc::channel();
     let stopped = stop.clone();
     std::thread::Builder::new()
@@ -280,18 +298,18 @@ where
         .spawn(move || {
             let runs = (|| {
                 let mut gpu = create()?;
-                let t = Instant::now();
+                let t = now();
                 let outputs = run(&mut gpu)?;
-                let first = t.elapsed();
+                let first = now().saturating_sub(t);
                 // The first GPU run may include its shader compiles: time a
                 // warm one, unless the first was too slow to be accepted.
                 let warm = if speed_verdict(cpu, first, None) == Verdict::Slower
                     && first.as_secs_f64() <= FIRST_AT_MOST * cpu.as_secs_f64()
                     && !stopped.stopped()
                 {
-                    let t = Instant::now();
+                    let t = now();
                     run(&mut gpu)?;
-                    Some(t.elapsed())
+                    Some(now().saturating_sub(t))
                 } else {
                     None
                 };
@@ -959,29 +977,38 @@ mod tests {
         assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
     }
 
+    /// The runs are timed on a clock the test moves itself, so no scheduler
+    /// delay can push the first run over the refusal threshold.
     #[test]
     fn a_slow_first_gpu_run_is_timed_again_warm() {
+        let clock = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
+        let (ticks, reads) = (clock.clone(), clock.clone());
         let calls = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0));
         let counted = calls.clone();
-        let GpuEnd::Ran(_, (_, _, warm)) = gpu_runs(
+        let GpuEnd::Ran(_, (_, first, warm)) = gpu_runs_on(
             || Ok(()),
             move |_: &mut ()| {
-                // The first run compiles: 1.1x the CPU's 300 ms. Leave 30 ms before the
-                // refusal threshold so scheduler jitter does not skip the warm run.
-                if counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0 {
-                    std::thread::sleep(Duration::from_millis(330));
-                }
+                // The first run compiles: 1.1x the CPU's 300 ms, a warm one
+                // takes the CPU's time less a quarter.
+                let took = if counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0 {
+                    330
+                } else {
+                    225
+                };
+                ticks.fetch_add(took, std::sync::atomic::Ordering::SeqCst);
                 Ok(())
             },
             Duration::from_millis(300),
             Duration::from_secs(5),
             &Stop::new(),
+            move || Duration::from_millis(reads.load(std::sync::atomic::Ordering::SeqCst)),
         )
         .unwrap() else {
             panic!("the runs did not finish");
         };
         assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 2);
-        assert!(warm.unwrap() < Duration::from_millis(255));
+        assert_eq!(first, Duration::from_millis(330));
+        assert_eq!(warm, Some(Duration::from_millis(225)));
     }
 
     /// A first run beyond 1.2x the CPU is refused without a warm run.

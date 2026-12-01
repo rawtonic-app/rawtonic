@@ -29,6 +29,7 @@ import {
 import type { MockLibrary } from './defaultHandlers';
 import type { WaveformData } from '../components/ui/AppProperties';
 import { useScopePointerStore } from '../utils/scopeSamples';
+import { useSamplePointsStore } from '../utils/samplePoints';
 
 export interface UiState {
   id: string;
@@ -493,6 +494,33 @@ export const STATES: UiState[] = [
 
   // ── Develop
   state('Develop', 'develop-adjust', () => openDevelop(Panel.Adjustments)),
+  state('Develop', 'develop-sample-points', async () => {
+    // Sample points: their readings come from the native side's scope frame.
+    const readings = [
+      { rgb: [214, 160, 128], luma: 172, vector: [114, 104], srgb: [214, 160, 128], lab: [69.5, 15.6, 22.9] },
+      { rgb: [48, 92, 160], luma: 86, vector: [156, 150], srgb: [48, 92, 160], lab: [39.4, 4.2, -40.1] },
+      { rgb: [250, 244, 236], luma: 245, vector: [126, 126], srgb: [250, 244, 236], lab: [96.3, 0.6, 3.5] }
+    ];
+    handlers.sample_scope_points = (args) => ({
+      generation: 1,
+      samples: ((args?.points as unknown[]) ?? []).map((_, i) => readings[i % readings.length])
+    });
+    await openDevelop(Panel.Adjustments);
+    const photo = stores.editor.getState().selectedImage?.path ?? '';
+    for (const [x, y] of [
+      [0.3, 0.4],
+      [0.6, 0.2],
+      [0.8, 0.7]
+    ])
+      useSamplePointsStore.getState().add(photo, x, y);
+    stores.editor.setState({
+      isWaveformVisible: true,
+      activeWaveformChannel: 'vectorscope',
+      waveform: VECTORSCOPE_FIXTURE,
+      scopesGeneration: 1
+    });
+    await wait(400);
+  }),
   state('Develop', 'develop-scopes-vectorscope', async () => {
     await openDevelop(Panel.Adjustments);
     const settings = stores.settings.getState().appSettings;
@@ -504,7 +532,9 @@ export const STATES: UiState[] = [
       activeWaveformChannel: 'vectorscope',
       waveform: VECTORSCOPE_FIXTURE
     });
-    useScopePointerStore.setState({ pointer: { rgb: [214, 160, 128], luma: 172, vector: [114, 104] } });
+    useScopePointerStore.setState({
+      pointer: { rgb: [214, 160, 128], luma: 172, vector: [114, 104], srgb: [214, 160, 128], lab: [69.5, 15.6, 22.9] }
+    });
     await wait(300);
   }),
   state('Develop', 'develop-crop', () => openDevelop(Panel.Crop)),

@@ -882,6 +882,9 @@ pub struct AppSettings {
     /// percent; None: rgb255.
     #[serde(default)]
     pub pointer_readout_unit: Option<String>,
+    /// The sample points' readout format: rgb, lab or hsl; None: rgb.
+    #[serde(default)]
+    pub sample_point_format: Option<String>,
     #[serde(default)]
     pub canvas_input_mode: Option<String>,
     #[serde(default)]
@@ -1069,6 +1072,7 @@ impl Default for AppSettings {
             pointer_readout: None,
             show_wb_loupe: None,
             pointer_readout_unit: None,
+            sample_point_format: None,
             canvas_input_mode: Some("mouse".to_string()),
             zoom_speed_multiplier: Some(1.0),
             zoom_photo_to_pixel_click: Some(false),

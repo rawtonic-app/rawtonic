@@ -1,14 +1,19 @@
-# user_version 40
+# user_version 42
 # schema
 'index' | 'asset_imports_batch' | 'asset_imports' | 'CREATE INDEX asset_imports_batch ON asset_imports(batch_id)'
 'index' | 'asset_keywords_keyword' | 'asset_keywords' | 'CREATE INDEX asset_keywords_keyword ON asset_keywords(keyword)'
 'index' | 'assets_capture_time' | 'assets' | 'CREATE INDEX assets_capture_time ON assets(capture_time)'
 'index' | 'assets_facts_unread' | 'assets' | 'CREATE INDEX assets_facts_unread ON assets(facts_read) WHERE facts_read=0'
 'index' | 'assets_fingerprint' | 'assets' | 'CREATE INDEX assets_fingerprint ON assets(fingerprint)'
+'index' | 'collection_assets_asset' | 'collection_assets' | 'CREATE INDEX collection_assets_asset ON collection_assets(asset_id)'
+'index' | 'hot_folder_last_capture' | 'hot_folder' | 'CREATE INDEX hot_folder_last_capture ON hot_folder(last_capture)'
 'index' | 'image_hashes_hash' | 'image_hashes' | 'CREATE INDEX image_hashes_hash ON image_hashes(hash)'
+'index' | 'masks_version' | 'masks' | 'CREATE INDEX masks_version ON masks(version_id)'
 'index' | 'metadata_rating' | 'metadata' | 'CREATE INDEX metadata_rating ON metadata(rating)'
 'index' | 'primary_version' | 'versions' | 'CREATE UNIQUE INDEX primary_version ON versions(asset_id) WHERE is_primary=1'
 'index' | 'recipe_blob_refs_hash' | 'recipe_blob_refs' | 'CREATE INDEX recipe_blob_refs_hash ON recipe_blob_refs(hash)'
+'index' | 'recipes_parent' | 'recipes' | 'CREATE INDEX recipes_parent ON recipes(parent)'
+'index' | 'recipes_version' | 'recipes' | 'CREATE INDEX recipes_version ON recipes(version_id)'
 'index' | 'snapshot_blob_refs_hash' | 'snapshot_blob_refs' | 'CREATE INDEX snapshot_blob_refs_hash ON snapshot_blob_refs(hash)'
 'index' | 'sqlite_autoindex_asset_imports_1' | 'asset_imports' | NULL
 'index' | 'sqlite_autoindex_assets_1' | 'assets' | NULL
@@ -39,6 +44,7 @@
 'index' | 'sqlite_autoindex_recipe_blob_refs_1' | 'recipe_blob_refs' | NULL
 'index' | 'sqlite_autoindex_recipe_blobs_1' | 'recipe_blobs' | NULL
 'index' | 'sqlite_autoindex_roots_1' | 'roots' | NULL
+'index' | 'sqlite_autoindex_search_keys_1' | 'search_keys' | NULL
 'index' | 'sqlite_autoindex_sensor_kinds_1' | 'sensor_kinds' | NULL
 'index' | 'sqlite_autoindex_snapshot_blob_refs_1' | 'snapshot_blob_refs' | NULL
 'index' | 'sqlite_autoindex_snapshots_1' | 'snapshots' | NULL
@@ -51,6 +57,7 @@
 'index' | 'stack_members_stack' | 'stack_members' | 'CREATE INDEX stack_members_stack ON stack_members(stack_id, position)'
 'index' | 'tasks_kind_state' | 'tasks' | 'CREATE INDEX tasks_kind_state ON tasks(kind, state)'
 'index' | 'versions_ai_facts' | 'versions' | 'CREATE INDEX versions_ai_facts ON versions(ai_facts, asset_id) WHERE ai_facts != 0'
+'index' | 'versions_asset' | 'versions' | 'CREATE INDEX versions_asset ON versions(asset_id)'
 'index' | 'versions_copies' | 'versions' | 'CREATE INDEX versions_copies ON versions(asset_id) WHERE is_primary=0'
 'table' | 'asset_imports' | 'asset_imports' | 'CREATE TABLE "asset_imports"(
  asset_id TEXT PRIMARY KEY REFERENCES assets(id) ON DELETE CASCADE,
@@ -207,6 +214,10 @@
  parent INTEGER REFERENCES recipes(id), schema_version INTEGER NOT NULL DEFAULT 1, payload TEXT NOT NULL,
  snapshot TEXT, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)'
 'table' | 'roots' | 'roots' | 'CREATE TABLE roots(id TEXT PRIMARY KEY, path TEXT NOT NULL, volume_id TEXT, external INTEGER NOT NULL DEFAULT 0, volume_name TEXT, volume_path TEXT, volume_kind TEXT CHECK(volume_kind IN (''startup'',''local'',''removable'',''network'')))'
+'table' | 'search_keys' | 'search_keys' | 'CREATE TABLE search_keys(
+ id INTEGER PRIMARY KEY,
+ asset_id TEXT NOT NULL UNIQUE
+)'
 'table' | 'sensor_kinds' | 'sensor_kinds' | 'CREATE TABLE sensor_kinds(
  asset_id TEXT PRIMARY KEY REFERENCES assets(id) ON DELETE CASCADE,
  kind TEXT NOT NULL CHECK(kind IN (''bayer'',''xTrans'')),
@@ -240,16 +251,20 @@
  name TEXT NOT NULL, is_primary INTEGER NOT NULL DEFAULT 0, head INTEGER, legacy_state TEXT, ai_facts INTEGER NOT NULL DEFAULT 0, flag INTEGER NOT NULL DEFAULT 0 CHECK(flag BETWEEN -1 AND 1))'
 'table' | 'workspaces' | 'workspaces' | 'CREATE TABLE workspaces(id TEXT PRIMARY KEY, name TEXT NOT NULL, settings_json TEXT NOT NULL)'
 'trigger' | 'assets_ad' | 'assets' | 'CREATE TRIGGER assets_ad AFTER DELETE ON assets BEGIN
- DELETE FROM asset_search WHERE asset_id = old.id;
+ DELETE FROM asset_search WHERE rowid = (SELECT id FROM search_keys WHERE asset_id = old.id);
+ DELETE FROM search_keys WHERE asset_id = old.id;
 END'
 'trigger' | 'assets_ai' | 'assets' | 'CREATE TRIGGER assets_ai AFTER INSERT ON assets BEGIN
- INSERT INTO asset_search(asset_id, content)
-  VALUES(new.id, rawtonic_fold(new.rel_path || '' '' || new.search_text || '' '' || new.make || '' '' || new.camera || '' '' || new.lens));
+ INSERT INTO search_keys(asset_id) VALUES(new.id);
+ INSERT INTO asset_search(rowid, asset_id, content)
+  VALUES((SELECT id FROM search_keys WHERE asset_id = new.id), new.id,
+   rawtonic_fold(new.rel_path || '' '' || new.search_text || '' '' || new.make || '' '' || new.camera || '' '' || new.lens));
 END'
 'trigger' | 'assets_au' | 'assets' | 'CREATE TRIGGER assets_au AFTER UPDATE OF rel_path, search_text, make, camera, lens ON assets BEGIN
- DELETE FROM asset_search WHERE asset_id = old.id;
- INSERT INTO asset_search(asset_id, content)
-  VALUES(new.id, rawtonic_fold(new.rel_path || '' '' || new.search_text || '' '' || new.make || '' '' || new.camera || '' '' || new.lens));
+ DELETE FROM asset_search WHERE rowid = (SELECT id FROM search_keys WHERE asset_id = old.id);
+ INSERT INTO asset_search(rowid, asset_id, content)
+  VALUES((SELECT id FROM search_keys WHERE asset_id = old.id), new.id,
+   rawtonic_fold(new.rel_path || '' '' || new.search_text || '' '' || new.make || '' '' || new.camera || '' '' || new.lens));
 END'
 'trigger' | 'assets_image_hash_stale' | 'assets' | 'CREATE TRIGGER assets_image_hash_stale AFTER UPDATE OF size,mtime,fingerprint ON assets
  WHEN new.size IS NOT old.size OR new.mtime IS NOT old.mtime OR new.fingerprint IS NOT old.fingerprint
@@ -383,16 +398,6 @@ END'
 '00000000-0000-4000-8000-000000000004' | 'Wedding'
 '00000000-0000-4000-8000-000000000004' | 'archive'
 '00000000-0000-4000-8000-000000000009' | 'landscape'
-# table asset_search (9 rows): asset_id, content
-'00000000-0000-4000-8000-000000000001' | 'capture/day 1/dsc00123.arw wedding ceremony sony ilce-7rm4 fe 24-70mm f2.8 gm'
-'00000000-0000-4000-8000-000000000002' | 'capture/day 1/dsc00124.arw wedding   sunset  sony ilce-7rm4 fe 85mm f1.4 gm'
-'00000000-0000-4000-8000-000000000003' | 'capture/day 2/img_0001.cr3 portrait canon eos r5 rf 50mm f1.2 l usm'
-'00000000-0000-4000-8000-000000000004' | 'capture/scan.jpg archive wedding   '
-'00000000-0000-4000-8000-000000000005' | 'output/merge.dng  sony ilce-7rm4 '
-'00000000-0000-4000-8000-000000000006' | '2024/03/dsc_0042.nef  nikon z 8 nikkor z 24-120mm f/4 s'
-'00000000-0000-4000-8000-000000000007' | 'trash/dsc00099.arw  sony ilce-7rm4 '
-'00000000-0000-4000-8000-000000000008' | 'selects/dsc00200.arw    '
-'00000000-0000-4000-8000-000000000009' | 'capture/day 2/dscf1234.raf landscape fujifilm x-t5 '
 # table collections (4 rows): id, name, parent, kind, position, rules
 'album-portraits' | 'Portraits' | NULL | 'album' | 1 | NULL
 'album-wedding' | 'Wedding' | 'group-clients' | 'album' | 0 | NULL
@@ -430,6 +435,26 @@ END'
 'album-wedding' | '00000000-0000-4000-8000-000000000002' | ''
 'album-wedding' | '00000000-0000-4000-8000-000000000004' | ''
 # table sensor_kinds (0 rows): asset_id, kind, fingerprint
+# table search_keys (9 rows): id, asset_id
+1 | '00000000-0000-4000-8000-000000000001'
+2 | '00000000-0000-4000-8000-000000000002'
+3 | '00000000-0000-4000-8000-000000000003'
+4 | '00000000-0000-4000-8000-000000000004'
+5 | '00000000-0000-4000-8000-000000000005'
+6 | '00000000-0000-4000-8000-000000000006'
+7 | '00000000-0000-4000-8000-000000000007'
+8 | '00000000-0000-4000-8000-000000000008'
+9 | '00000000-0000-4000-8000-000000000009'
+# table asset_search (9 rows): asset_id, content
+'00000000-0000-4000-8000-000000000001' | 'capture/day 1/dsc00123.arw wedding ceremony sony ilce-7rm4 fe 24-70mm f2.8 gm'
+'00000000-0000-4000-8000-000000000002' | 'capture/day 1/dsc00124.arw wedding   sunset  sony ilce-7rm4 fe 85mm f1.4 gm'
+'00000000-0000-4000-8000-000000000003' | 'capture/day 2/img_0001.cr3 portrait canon eos r5 rf 50mm f1.2 l usm'
+'00000000-0000-4000-8000-000000000004' | 'capture/scan.jpg archive wedding   '
+'00000000-0000-4000-8000-000000000005' | 'output/merge.dng  sony ilce-7rm4 '
+'00000000-0000-4000-8000-000000000006' | '2024/03/dsc_0042.nef  nikon z 8 nikkor z 24-120mm f/4 s'
+'00000000-0000-4000-8000-000000000007' | 'trash/dsc00099.arw  sony ilce-7rm4 '
+'00000000-0000-4000-8000-000000000008' | 'selects/dsc00200.arw    '
+'00000000-0000-4000-8000-000000000009' | 'capture/day 2/dscf1234.raf landscape fujifilm x-t5 '
 # foreign_key_check
 # searches
 text contains 0123: ["00000000-0000-4000-8000-000000000001"]

@@ -10,6 +10,7 @@ import { useSettingsStore } from '../../store/useSettingsStore';
 import { ContextMenuProvider } from '../../context/ContextMenuContext';
 import { Invokes, type AppSettings } from '../ui/AppProperties';
 import { INITIAL_ADJUSTMENTS } from '../../utils/adjustments';
+import { pointsOf, useSamplePointsStore } from '../../utils/samplePoints';
 // @ts-expect-error node:fs is untyped in the frontend tsconfig
 import { readFileSync } from 'node:fs';
 
@@ -19,10 +20,13 @@ import { readFileSync } from 'node:fs';
 const canvasProps = vi.hoisted(() => ({ photoHost: undefined as HTMLElement | null | undefined }));
 vi.mock('./editor/ImageCanvas', async () => {
   const { default: TargetedAdjustmentOverlay } = await import('./editor/TargetedAdjustmentOverlay');
+  const { SamplePointLayer } = await import('./editor/SamplePointLayer');
   // The frame list the preview parks (`switchPreviewLayers`).
   return {
     default: ({ photoHost }: { photoHost?: HTMLElement | null }) => {
       canvasProps.photoHost = photoHost;
+      if (useSamplePointsStore.getState().placing)
+        return <SamplePointLayer path="/a.raw" box={{ left: 0, top: 0, width: 400, height: 300 }} scale={1} visible />;
       return useEditorStore.getState().tatTarget ? (
         <TargetedAdjustmentOverlay rect={{ left: 0, top: 0, width: 400, height: 300 }} />
       ) : null;
@@ -247,6 +251,30 @@ describe('Editor zoom', () => {
       expect(wrapper.style.cursor).toBe('ns-resize');
     }
   );
+
+  it('places and drags a sample point without panning or click zooming the viewer', async () => {
+    useSamplePointsStore.getState().setPlacing(true);
+    const ref = createRef<TransformWrapperHandle>();
+    const { container } = render(<Editor onContextMenu={() => {}} transformWrapperRef={ref} />);
+    const wrapper = ref.current!.instance.wrapperComponent!;
+    const layer = container.querySelector<HTMLElement>('[data-testid="sample-point-layer"]')!;
+    expect(layer).not.toBeNull();
+    vi.spyOn(layer, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 400, 300));
+    const viewerCapture = vi.spyOn(wrapper, 'setPointerCapture');
+    const initial = { ...ref.current!.instance.transformState };
+    await act(async () => {
+      fireEvent.pointerDown(layer, { button: 0, pointerId: 1, clientX: 100, clientY: 75 });
+      fireEvent.pointerMove(layer, { button: 0, pointerId: 1, clientX: 200, clientY: 150 });
+      fireEvent.pointerUp(layer, { button: 0, pointerId: 1, clientX: 200, clientY: 150 });
+      fireEvent.click(layer, { button: 0, clientX: 200, clientY: 150 });
+    });
+    const placed = pointsOf(useSamplePointsStore.getState(), '/a.raw');
+    expect(placed).toEqual([{ id: 1, x: 0.5, y: 0.5 }]);
+    expect(viewerCapture).not.toHaveBeenCalled();
+    expect(ref.current!.instance.transformState).toEqual(initial);
+    expect(ref.current!.instance.targetTransformState).toEqual(initial);
+    useSamplePointsStore.setState(useSamplePointsStore.getInitialState());
+  });
 
   it('pans both side-by-side panes by a drag in the before pane, as in the after pane', () => {
     useUIStore.setState({ activeView: 'editor', activePanel: null });

@@ -130,12 +130,20 @@ it('puts the ring where the pointer colour lies, and an edge arrow beyond the zo
   useEditorStore.setState({ waveform: vector, activeWaveformChannel: 'vectorscope' });
   const { container } = render(<StudioScopes />);
   expect(container.querySelector('[data-pointer]')).toBeNull();
-  act(() => useScopePointerStore.setState({ pointer: { rgb: [200, 150, 120], luma: 160, vector: [110, 100] } }));
+  act(() =>
+    useScopePointerStore.setState({
+      pointer: { rgb: [200, 150, 120], luma: 160, vector: [110, 100], srgb: [200, 150, 120], lab: [65, 12, 18] }
+    })
+  );
   const ring = container.querySelector('[data-pointer="inside"] circle')!;
   expect([Number(ring.getAttribute('cx')), Number(ring.getAttribute('cy'))]).toEqual([110, 100]);
   // A colour beyond the 2× view: an arrow at the rim.
   act(() => useEditorStore.setState({ waveform: { ...vector, vectorscopeZoom: 2 } }));
-  act(() => useScopePointerStore.setState({ pointer: { rgb: [255, 0, 0], luma: 54, vector: [104, 28] } }));
+  act(() =>
+    useScopePointerStore.setState({
+      pointer: { rgb: [255, 0, 0], luma: 54, vector: [104, 28], srgb: [255, 0, 0], lab: [54.3, 80.8, 69.9] }
+    })
+  );
   expect(container.querySelector('[data-pointer="edge"]')).not.toBeNull();
   // The rim gauge and, at 2×, only the targets inside the view.
   expect(container.querySelectorAll('[data-rim-bin]').length).toBe(1);

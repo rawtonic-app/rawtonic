@@ -111,7 +111,10 @@ New Rust workspace crates isolate data and file safety.
   transaction. Adding schema 26 = `migrations/0026.sql` + one `MIGRATIONS` line (`crates/catalog/README.md`).
   `tests/migration_fixtures.rs` upgrades a populated catalog of every schema (1–26) and compares it with the recorded
   result (schema, rows, foreign keys, searches). `fileops` keeps its journal's steps in its own `migrations.rs` of the
-  same shape.
+  same shape. Every foreign key below a photograph (to `assets`, and following the cascades to `versions` and `recipes`) needs a
+  plain index that leads with its column (a partial index such as `primary_version` or `versions_copies` cannot serve
+  the cascade of a removal: it scanned the whole table before schema 42; `migrations.rs` tests this and a removal's
+  step count with saved edits).
 
 
 - `query`: the library search and smart albums (ADR 0014; rules over text, keywords, culling, file type, camera, lens,
@@ -127,7 +130,8 @@ New Rust workspace crates isolate data and file safety.
   `src-tauri/src/library_search.rs`, which also holds the search commands; the camera's own rating becomes the
   photograph's while nobody set its metadata; schema 13 read again what the earlier reader missed, schema 14 the undated
   ones once the reader followed TIFF-based files' late IFDs); keywords one row each in `asset_keywords` (kept by
-  triggers), text in the trigram index `asset_search`.
+  triggers), text in the trigram index `asset_search`, whose entries have the photograph's `search_keys` id as rowid
+  (schema 41), so the triggers change one entry by key; never look an entry up by its UNINDEXED `asset_id` (a scan).
 - `declared_keywords`: keywords made in the Keyword List without photographs (schema 29: `declared_keywords`, unique
   ignoring case; listed with count 0, kept until deleted). Every change returns a `DeclaredChange` (added, removed), so
   Undo applies it the other way (`session_keywords_declared_apply`); keyword writes on photos return `KeywordChange`s
@@ -581,7 +585,7 @@ in the stored recipe (`export_processing::keep_detected_selections`), a missing 
 `engine` (image_processing core = adjustment model/geometry/detail, scopes (histogram, waveform, parade, vectorscope of
 the shown frame's `analytics_output` in its output space, with that space's luma/Cb/Cr weights; drawn by
 `StudioScopes`; the vectorscope's 2× zoom (`ScopeView`), rim gauge and skin range, and `sample_points` for the
-pointer's ring; app glue `src-tauri/src/scope_view.rs` keeps the last counted frame for the samples and counts it
+pointer's ring and the sample points (UI `StudioSamplePoints`, `SamplePointLayer`, `utils/samplePoints.ts`: session view state, never in the recipe); app glue `src-tauri/src/scope_view.rs` keeps the last counted frame for the samples and counts it
 again when a view option changes), baseline_exposure, auto_adjust, series_match (match light across a series: per-photo statistics,
 histogram-overlap and skin exposure match, white balance carried relative to each photo's light,
 brackets/silhouettes/coloured light kept with a reason and confidence; app glue `src-tauri/src/series_match.rs` with

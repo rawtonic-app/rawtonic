@@ -328,17 +328,19 @@ fn a_camera_time_that_cannot_be_compared_does_not_stop_the_facts_pass() {
     assert_eq!(lib.facts_backlog().unwrap(), 0);
 }
 
-// G72Q1 (open item of UFX1 r2): a photograph whose file states no time at
-// all (a scan) has no camera time to compare with, so the time assigned in
-// Capture One is not taken: nothing is invented, the import keeps waiting.
-// Whether such a time should become the photograph's correction is a design
-// decision (G72), not settled by this test.
+// G72S1 (coordinator decision 2026-12-01): a photograph whose file states no
+// time at all (a scan) takes the time assigned in Capture One as its
+// correction, without a UTC offset, once the facts are read and show no
+// camera time. The photographer set that date on purpose.
 #[test]
-fn a_photograph_without_any_camera_time_keeps_the_imported_time_waiting() {
+fn a_photograph_without_any_camera_time_takes_the_imported_time_without_an_offset() {
     let d = tempfile::tempdir().unwrap();
     let (lib, ids, _) = session(d.path(), &["Scan.TIF"]);
     let value = rawtonic_metadata::XmpDateTime::parse("2016-09-11T18:16:08").unwrap();
     lib.import_wall_capture_time(&ids[0], &value).unwrap();
+    // Before the facts are read the import keeps waiting: a camera time can
+    // still appear later, and nothing is invented yet.
+    assert!(lib.capture_override(&ids[0]).unwrap().is_none());
     lib.record_facts(
         &ids[0],
         &CaptureFacts {
@@ -347,7 +349,10 @@ fn a_photograph_without_any_camera_time_keeps_the_imported_time_waiting() {
         },
     )
     .unwrap();
-    assert!(lib.capture_override(&ids[0]).unwrap().is_none());
+    let correction = lib.capture_override(&ids[0]).unwrap().unwrap();
+    assert_eq!(correction.local, "2016-09-11 18:16:08");
+    assert_eq!(correction.subsec, None);
+    assert_eq!(correction.offset, None);
     assert_eq!(lib.facts_backlog().unwrap(), 0);
 }
 

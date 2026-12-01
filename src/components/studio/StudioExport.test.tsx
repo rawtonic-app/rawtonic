@@ -789,6 +789,80 @@ it('shows the estimated file size for the current settings', async () => {
   vi.mocked(invoke).mockImplementation(() => Promise.resolve() as never);
 });
 
+it.each([
+  ['ONNX Runtime (WebGPU, fp16)', 'fast', true, null],
+  ['Core ML', 'full', false, null],
+  // Offline without the Fast files: Full, which the installed model can export.
+  ['ONNX Runtime (CUDA, fp16)', 'full', true, 'download failed']
+])('starts a new Super Resolution recipe on %s as %s', async (backend, expected, fastByDefault, fastError) => {
+  vi.mocked(invoke).mockImplementation(
+    (command: string) =>
+      Promise.resolve(
+        command === 'prepare_super_resolution' ? { backend, fastByDefault, fastError } : undefined
+      ) as never
+  );
+  render(<StudioExport />);
+  fireEvent.click(screen.getByLabelText('Super Resolution (2×, AI)'));
+  // Prepared first: the select shows Full while the default is still open.
+  await screen.findByText(`Super Resolution model ready (${backend}).`);
+  const quality = screen.getByRole('option', { name: 'Fast' }).closest('select')!;
+  await waitFor(() => expect(quality.value).toBe(expected));
+  vi.mocked(invoke).mockImplementation(() => Promise.resolve() as never);
+});
+
+it('exports the form with Super Resolution only once its default quality is set', async () => {
+  let prepared: (value: unknown) => void = () => {};
+  vi.mocked(invoke).mockImplementation(
+    (command: string) =>
+      (command === 'prepare_super_resolution'
+        ? new Promise((resolve) => (prepared = resolve))
+        : Promise.resolve(undefined)) as never
+  );
+  render(<StudioExport />);
+  fireEvent.click(screen.getByLabelText('Super Resolution (2×, AI)'));
+  const submit = document.querySelector('.studio-export-submit') as HTMLButtonElement;
+  expect(submit.disabled).toBe(true);
+  prepared({ backend: 'ONNX Runtime (CUDA, fp16)', fastByDefault: true, fastError: null });
+  await waitFor(() => expect(submit.disabled).toBe(false));
+  vi.mocked(invoke).mockImplementation(() => Promise.resolve() as never);
+});
+
+it('saves a Super Resolution recipe with its default quality while another recipe is ticked', async () => {
+  let prepared: (value: unknown) => void = () => {};
+  vi.mocked(invoke).mockImplementation(
+    (command: string) =>
+      (command === 'prepare_super_resolution'
+        ? new Promise((resolve) => (prepared = resolve))
+        : Promise.resolve(undefined)) as never
+  );
+  const handleSettingsChange = vi.fn(async () => {});
+  const web = presetFromDraft(DEFAULT_RECIPE_DRAFT, 'web', 'Web');
+  useSettingsStore.setState({
+    appSettings: { exportPresets: [web] } as unknown as AppSettings,
+    handleSettingsChange
+  });
+  render(<StudioExport />);
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Export with Web' }));
+  fireEvent.click(screen.getByLabelText('Super Resolution (2×, AI)'));
+  fireEvent.change(screen.getByLabelText('New recipe name'), { target: { value: 'Big prints' } });
+  const save = screen.getByRole('button', { name: 'Save as recipe' }) as HTMLButtonElement;
+  const submit = document.querySelector('.studio-export-submit') as HTMLButtonElement;
+  // Until the model is prepared the form's default quality is open: it is not saved. The ticked
+  // Web recipe does not use the form, so its export does not wait.
+  expect(save.disabled).toBe(true);
+  expect(submit.disabled).toBe(false);
+  expect(invoke).toHaveBeenCalledWith('prepare_super_resolution');
+  prepared({ backend: 'ONNX Runtime (WebGPU, fp16)', fastByDefault: true, fastError: null });
+  await waitFor(() => expect(save.disabled).toBe(false));
+  fireEvent.click(save);
+  expect(handleSettingsChange).toHaveBeenCalledWith(
+    expect.objectContaining({
+      exportPresets: [web, expect.objectContaining({ name: 'Big prints', superResolutionQuality: 'fast' })]
+    })
+  );
+  vi.mocked(invoke).mockImplementation(() => Promise.resolve() as never);
+});
+
 it('offers output sharpening for screen and for print', () => {
   render(<StudioExport />);
   expect(screen.queryByLabelText('Sharpening amount')).toBeNull();

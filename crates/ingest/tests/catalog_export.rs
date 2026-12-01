@@ -210,6 +210,57 @@ fn exports_only_the_chosen_photographs_with_everything_that_is_theirs() {
     assert!(leftovers(&src.root).is_empty());
 }
 
+/// The exported catalog's rebuilt text index keeps each entry's key
+/// (schema 41): a photograph kept after one left out (a gap in the keys)
+/// has its entry replaced, none left behind, when its text changes.
+#[test]
+fn a_kept_photographs_index_entry_follows_its_changes_after_the_export() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().canonical().unwrap();
+    let src = source(&root);
+    let to = root.join("Job");
+    let kept = [src.ids[0].clone(), src.ids[2].clone()];
+    export_catalog(
+        &src.lib.directory,
+        &kept,
+        &to,
+        &options(false),
+        &go(),
+        |_| {},
+        no_stage,
+    )
+    .unwrap();
+    let job = Library::open(&to).unwrap();
+    let text = |word: &str| -> Vec<String> {
+        let rule =
+            serde_json::from_value(json!({"field":"text","op":"contains","value":word})).unwrap();
+        job.search_ids(&rule).unwrap()
+    };
+    assert_eq!(text("qxjz"), [kept[1].clone()]);
+    let mut metadata = job.metadata(&kept[1]).unwrap();
+    metadata.title = "Reception zuvq".into();
+    job.set_metadata(&kept[1], &metadata).unwrap();
+    assert_eq!(text("zuvq"), [kept[1].clone()]);
+    // "Ceremony" is now the other photograph's title only.
+    assert_eq!(text("ceremony"), [kept[0].clone()]);
+    // With two photographs that word counts as common and is looked up in
+    // the rows, not the index: the index itself holds one current entry
+    // per photograph.
+    drop(job);
+    let db = rusqlite::Connection::open(to.join("catalog.sqlite")).unwrap();
+    for id in &kept {
+        let entries: Vec<String> = db
+            .prepare("SELECT content FROM asset_search WHERE asset_id=?")
+            .unwrap()
+            .query_map([id], |r| r.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert_eq!(entries.len(), 1, "{id}: {entries:?}");
+        assert_eq!(entries[0].contains("zuvq"), id == &kept[1], "{entries:?}");
+    }
+}
+
 #[test]
 fn originals_are_copied_verified_and_relative_so_the_catalog_folder_moves() {
     let tmp = tempfile::tempdir().unwrap();

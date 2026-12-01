@@ -117,6 +117,8 @@ import { objectSelectionBusy } from '../../../hooks/useAiMasking';
 import { CROP_ROTATE_BAND_PX, cropModeBox } from '../../../utils/viewerDisplay';
 import { PickerLoupe, usePointerSampling } from './PickerLoupe';
 import { useScopePointer } from '../../../hooks/useScopePointer';
+import { SamplePointLayer } from './SamplePointLayer';
+import { useSamplePointsStore } from '../../../utils/samplePoints';
 import { isLevelsPicker } from '../../../utils/targetedAdjustment';
 
 /** The white balance picker's cursor: an eyedropper (Lightroom, Capture One)
@@ -1838,9 +1840,29 @@ const ImageCanvas = memo(
     // on-screen rect maps the pointer as the pickers' clicks do.
     const imageRectRef = useRef<SVGSVGElement>(null);
     const splitView = useEditorStore((state) => state.splitView);
+    // The sample points' markers show with the scopes (StudioSamplePoints).
+    const scopesVisible = useEditorStore((state) => state.isWaveformVisible);
     const whiteBalancePicker = useEditorStore((state) => state.isWbPickerActive && state.colorPickerTarget === null);
     // isWbPickerActive also covers the colour editor's picker (Editor.tsx).
     const pickerActive = isWbPickerActive || isLumaPickerActive || (!!tatTarget && isLevelsPicker(tatTarget));
+    // Another canvas tool takes the photo's pointer: placing sample points
+    // ends (and its layer stops catching the pointer meanwhile).
+    // The camera preview and the face retouch's overlays (blemishes, the
+    // protection brush) own the photo too.
+    const cameraPreviewShown = useEditorStore((state) => state.cameraPreview !== null);
+    const otherCanvasTool =
+      pickerActive ||
+      !!tatTarget ||
+      isCropping ||
+      isSpotToolActive ||
+      isMasking ||
+      splitView ||
+      showFaceOverlay ||
+      cameraPreviewShown;
+    useEffect(() => {
+      // The Place button is disabled meanwhile (StudioSamplePoints).
+      useSamplePointsStore.getState().setBlocked(otherCanvasTool);
+    }, [otherCanvasTool]);
     const pickerLoupe = pickerActive && (!whiteBalancePicker || appSettings?.showWbLoupe !== false);
     const pointerReadout = appSettings?.pointerReadout ?? false;
     const readoutUnit = appSettings?.pointerReadoutUnit === 'percent' ? 'percent' : 'rgb255';
@@ -3634,6 +3656,21 @@ const ImageCanvas = memo(
               cropY={cropY}
               scale={imageRenderSize.scale || 1}
               zoom={effectiveZoomScale}
+            />
+          )}
+          {/* The sample points (VSC1): their markers with the scopes, and the tool that places them. */}
+          {selectedImage.isReady && !isCropping && !splitView && (
+            <SamplePointLayer
+              path={selectedImage.path}
+              box={{
+                left: imageRenderSize.offsetX,
+                top: imageRenderSize.offsetY,
+                width: imageRenderSize.width,
+                height: imageRenderSize.height
+              }}
+              scale={effectiveZoomScale}
+              visible={scopesVisible}
+              interactive={!otherCanvasTool}
             />
           )}
           {isSpotToolActive && redEyeMode && !isCropping && !isMasking && !isWbPickerActive && !isShowingOriginal && (
