@@ -146,6 +146,8 @@ pub(crate) const MIGRATIONS: &[Migration] = &[
     Migration::sql(39, include_str!("../migrations/0039.sql")),
     // Photographs without a lens name are read again once (maker-note lens IDs).
     Migration::sql(40, include_str!("../migrations/0040.sql")),
+    // The text index's entries changed by key, not by a scan (FTSR1).
+    Migration::sql(41, include_str!("../migrations/0041.sql")),
 ];
 
 /// The newest schema: the last migration's.
@@ -216,4 +218,58 @@ fn add_missing_columns(conn: &Connection, table: &str, add: &[(&str, &str)]) -> 
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{Library, Mode};
+    use rusqlite::StatementStatus;
+
+    /// Virtual-machine steps (the triggers' included) of changing one
+    /// photograph's camera, as the facts pass does, in a library of `count`
+    /// photographs, and of removing that photograph.
+    fn steps_for_one_photograph(count: usize) -> (i32, i32) {
+        let dir = tempfile::tempdir().unwrap();
+        let lib = Library::create(&dir.path().join("Job"), "Job", Mode::Session).unwrap();
+        let capture = lib.directory.join("Capture");
+        std::fs::create_dir_all(&capture).unwrap();
+        let mut id = String::new();
+        for n in 0..count {
+            let path = capture.join(format!("DSC{n:05}.ARW"));
+            std::fs::write(&path, format!("fixture {n}")).unwrap();
+            let asset = lib.add_asset(&path).unwrap();
+            if n == count / 2 {
+                id = asset.id;
+            }
+        }
+        let mut update = lib
+            .conn
+            .prepare("UPDATE assets SET make='Maker', camera='Model', lens='Lens' WHERE id=?")
+            .unwrap();
+        assert_eq!(update.execute([&id]).unwrap(), 1);
+        let updated = update.get_status(StatementStatus::VmStep);
+        // The removal's triggers alone: the foreign keys' cascades to the
+        // photograph's other records are not the index's work.
+        lib.conn.execute_batch("PRAGMA foreign_keys=OFF").unwrap();
+        let mut delete = lib.conn.prepare("DELETE FROM assets WHERE id=?").unwrap();
+        assert_eq!(delete.execute([&id]).unwrap(), 1);
+        (updated, delete.get_status(StatementStatus::VmStep))
+    }
+
+    /// The text index finds one photograph's entry by key (FTSR1): the work
+    /// of changing or removing one photograph does not grow with the
+    /// library (it read every entry before schema 41).
+    #[test]
+    fn one_photographs_index_entry_is_changed_by_key() {
+        let (small_update, small_delete) = steps_for_one_photograph(20);
+        let (large_update, large_delete) = steps_for_one_photograph(800);
+        assert!(
+            large_update < small_update + 100,
+            "update: {small_update} steps at 20 photographs, {large_update} at 800"
+        );
+        assert!(
+            large_delete < small_delete + 100,
+            "delete: {small_delete} steps at 20 photographs, {large_delete} at 800"
+        );
+    }
 }

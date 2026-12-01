@@ -127,7 +127,8 @@ New Rust workspace crates isolate data and file safety.
   `src-tauri/src/library_search.rs`, which also holds the search commands; the camera's own rating becomes the
   photograph's while nobody set its metadata; schema 13 read again what the earlier reader missed, schema 14 the undated
   ones once the reader followed TIFF-based files' late IFDs); keywords one row each in `asset_keywords` (kept by
-  triggers), text in the trigram index `asset_search`.
+  triggers), text in the trigram index `asset_search`, whose entries have the photograph's `search_keys` id as rowid
+  (schema 41), so the triggers change one entry by key; never look an entry up by its UNINDEXED `asset_id` (a scan).
 - `declared_keywords`: keywords made in the Keyword List without photographs (schema 29: `declared_keywords`, unique
   ignoring case; listed with count 0, kept until deleted). Every change returns a `DeclaredChange` (added, removed), so
   Undo applies it the other way (`session_keywords_declared_apply`); keyword writes on photos return `KeywordChange`s
