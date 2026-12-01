@@ -1085,13 +1085,17 @@
     "operationFailed": "Non è stato possibile completare l’operazione."
   },
   "gpuBackend": {
+    "fallbackFailed": "L'ultima volta Rawtonic si è chiuso mentre avviava la grafica con {{crashed}}, e nessun altro motore grafico è riuscito ad avviarsi. Il prossimo avvio riprova {{crashed}}.",
     "fellBack": "L'ultima volta Rawtonic si è chiuso avviando il processore grafico con {{crashed}}. Per ora usa {{used}} e riproverà {{crashed}} al prossimo avvio.",
     "fellBackUnknown": "L'ultima volta Rawtonic si è chiuso avviando il processore grafico. Ora usa {{used}}.",
     "inUse": "In uso: {{backend}} ({{adapter}})",
     "inUseNone": "In uso: nessun processore grafico avviato",
     "kept": "{{crashed}} si è bloccato di nuovo all'avvio del processore grafico, quindi Rawtonic continua a usare {{used}}. Impostazioni → Elaborazione → Torna alla scelta automatica lo riprova una volta.",
+    "keptAtOnce": "L'ultima volta Rawtonic si è chiuso mentre il driver grafico preparava {{crashed}}. Ora usa {{used}}; Impostazioni → Elaborazione → Torna alla scelta automatica smette di escludere {{crashed}} e lascia che Rawtonic scelga da solo il motore.",
     "leftOut": "{{crashed}} si è bloccato all'avvio di Rawtonic il {{date}}. {{avoided}} viene escluso fino al prossimo avvio, che lo riproverà.",
+    "leftOutFailed": "Rawtonic si è chiuso il {{date}} mentre avviava la grafica con {{crashed}}, e nessun altro motore grafico è riuscito ad avviarsi. Il prossimo avvio riprova {{avoided}}.",
     "leftOutKept": "{{crashed}} si è bloccato all'avvio di Rawtonic il {{date}}, anche al nuovo tentativo. {{avoided}} resta escluso finché non torni alla scelta automatica.",
+    "leftOutKeptAtOnce": "Rawtonic si è chiuso il {{date}} mentre preparava la grafica con {{crashed}}. {{avoided}} resta escluso finché non torni alla scelta automatica.",
     "none": "nessun processore grafico",
     "openGl": "L'elaborazione usa OpenGL, come impostato in Impostazioni → Elaborazione. Versioni precedenti di Rawtonic passavano da sole a OpenGL dopo un crash grafico all'avvio; si consiglia «Auto».",
     "openGlUnavailable": "OpenGL non viene usato su questo computer: con diversi driver grafici arresta Rawtonic. L'elaborazione è ora impostata su Auto (Impostazioni → Elaborazione).",

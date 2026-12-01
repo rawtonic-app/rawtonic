@@ -624,7 +624,12 @@ Vulkan/DX12 and never OpenGL (`usable_backends`: wgpu's WGL backend panics on a 
 failure named, backends to leave out (`avoid`) and each step announced (`on_step`) for the app's start guard
 `src-tauri/src/gpu_start_guard.rs` (a flag naming backends and step while a windowed start's device starts and its first
 processor compiles; after a crash the next start leaves those backends out with a notice, the one after retries the
-choice once, a second crash keeps the fallback until Preferences → Processing → Use automatic again; it never leaves
+choice once, a second crash keeps the fallback until Preferences → Processing → Use automatic again; a run that
+ended in the first processor's compile keeps it at once when another backend is left (a retry there would meet the same
+shader and driver; the flag records only where the run ended, so a kill there counts the same; issue #1168, Intel's
+Windows Vulkan driver; also a `fellBack` state an earlier version saved after such a crash; intended: exports then render
+on the kept backend and can differ slightly from Vulkan's, DXF1), and a start where the fallback cannot start releases
+it for the next start (`fallbackFailed`, said in the notice and Preferences); it never leaves
 out every usable backend (then only the newest crash's); headless runs follow it read-only and write no flag; state in
 the config folder's `gpu-start.json`, the processing backend preference is never changed silently; when no backend
 starts the window offers Reset graphics settings and retry; `RAWTONIC_TEST_CRASH` in `qa_crash.rs`, `qa-control`
