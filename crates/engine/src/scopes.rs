@@ -451,7 +451,9 @@ pub fn clipped_within(image: &DynamicImage, weights: &ScopeWeights) -> Option<Cl
         .zip(weights.weights.par_chunks(65_536))
         .map(|(pixels, weights)| {
             pixels
-                .chunks_exact(4)
+                .as_chunks::<4>()
+                .0
+                .iter()
                 .zip(weights)
                 .filter(|(_, w)| **w > 0)
                 .fold(0u8, |marks, (pixel, _)| marks | pixel[3])
