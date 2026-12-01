@@ -678,6 +678,8 @@ export interface AppSettings {
   showWbLoupe?: boolean;
   /** The pointer readout's and picker loupe's unit; unset: 0–255. */
   pointerReadoutUnit?: 'rgb255' | 'percent';
+  /** The sample points' readout format: rgb, lab or hsl; unset: rgb. */
+  samplePointFormat?: string;
   canvasInputMode?: 'mouse' | 'trackpad';
   zoomSpeedMultiplier?: number;
   zoomPhotoToPixelClick?: boolean;

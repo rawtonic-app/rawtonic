@@ -17,7 +17,13 @@ import { Invokes, type HistogramData } from '../components/ui/AppProperties';
 
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }));
 
-const sample: ScopeSample = { rgb: [200, 150, 120], luma: 160.4, vector: [110, 100] };
+const sample: ScopeSample = {
+  rgb: [200, 150, 120],
+  luma: 160.4,
+  vector: [110, 100],
+  srgb: [200, 150, 120],
+  lab: [65, 12, 18]
+};
 
 function Viewer({ enabled }: { enabled: boolean }) {
   const root = useRef<HTMLDivElement>(null);

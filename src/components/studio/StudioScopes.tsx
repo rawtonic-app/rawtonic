@@ -12,6 +12,7 @@ import {
   useScopePointerStore,
   vectorscopeView
 } from '../../utils/scopeSamples';
+import { placeLabels, pointsOf, useSamplePointsStore } from '../../utils/samplePoints';
 
 /** The scope modes, as `calculate_waveform_from_image` (scopes.rs) names them. */
 export const SCOPE_MODES = ['luma', 'rgb', 'parade', 'vectorscope'] as const;
@@ -181,6 +182,43 @@ function PointerRing({ zoom }: { zoom: number }) {
   );
 }
 
+/** The sample points' markers: each point where its colour lies, or at the
+ * rim in its direction beyond a zoomed view, numbered. */
+function SampleMarkers({ zoom }: { zoom: number }) {
+  const path = useEditorStore((s) => s.selectedImage?.path);
+  const points = useSamplePointsStore((s) => pointsOf(s, path));
+  const samples = useSamplePointsStore((s) => s.samples);
+  const marks = points.flatMap((point) => {
+    const sample = samples[point.id];
+    return sample ? [{ id: point.id, ...vectorscopeView(sample.vector, zoom) }] : [];
+  });
+  return (
+    <g className="studio-scope-samples">
+      {marks.map((mark) => (
+        <g key={mark.id} data-sample={mark.id} data-inside={mark.inside}>
+          {mark.inside ? (
+            <circle cx={mark.x} cy={mark.y} r={3} />
+          ) : (
+            <polygon
+              points="4,0 -3,-3.5 -3,3.5"
+              transform={`translate(${mark.x} ${mark.y}) rotate(${(mark.angle * 180) / Math.PI})`}
+            />
+          )}
+        </g>
+      ))}
+      {placeLabels(marks).map((label) => (
+        <text key={label.ids.join('-')} data-label={label.lines.join('·')} textAnchor="start" dominantBaseline="middle">
+          {label.lines.map((line, i) => (
+            <tspan key={line} x={label.left} y={label.top + 5 + i * 10}>
+              {line}
+            </tspan>
+          ))}
+        </text>
+      ))}
+    </g>
+  );
+}
+
 const selectWaveform = (s: ReturnType<typeof useEditorStore.getState>) => s.waveform;
 
 /** Waveform, RGB waveform, parade and vectorscope of the shown frame, in its
@@ -287,6 +325,7 @@ export default memo(function StudioScopes() {
                 zoom={imageZoom}
               />
               <RimGauge sharesKey={rimKey} />
+              <SampleMarkers zoom={imageZoom} />
               <PointerRing zoom={imageZoom} />
             </>
           ) : (

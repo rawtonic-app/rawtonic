@@ -80,6 +80,7 @@ import { pointCurveValue, renderedLuminancePoints, renderedPoints } from '../../
 import StudioHistogram, { displayHistogramBins } from './StudioHistogram';
 import { useEditorStoreDom } from '../../hooks/useEditorStoreDom';
 import StudioScopes from './StudioScopes';
+import StudioSamplePoints from './StudioSamplePoints';
 import { PerfProfiler } from '../../hooks/usePerformanceDiagnostics';
 import StudioLayers, { NewLayerButton } from './StudioLayers';
 import StudioLut from './StudioLut';
@@ -1399,6 +1400,7 @@ export default function StudioDevelop() {
       {scopesVisible && (
         <PerfProfiler id="scopes">
           <StudioScopes />
+          <StudioSamplePoints />
         </PerfProfiler>
       )}
       <nav className="studio-tool-tabs" aria-label={t('studio.develop.tabs.aria')}>
