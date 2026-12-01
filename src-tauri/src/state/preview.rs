@@ -33,8 +33,9 @@ pub struct PreviewState {
     pub scope_analytics_tx:
         Mutex<Option<LatestJobSender<crate::scope_analytics::ScopeAnalyticsJob>>>,
     pub scope_proxy: Mutex<Option<crate::scope_analytics::ScopeProxy>>,
-    /// The scopes' own view options (scope_view.rs): the vectorscope's zoom.
-    pub scope_view: Mutex<rawtonic_engine::scopes::ScopeView>,
+    /// The scopes' own options (scope_view.rs): the vectorscope's zoom and
+    /// the layer they are limited to.
+    pub scope_view: Mutex<crate::scope_view::ScopeOptions>,
     /// The frame the analytics worker counted last (scope_view.rs): sample
     /// points read it, a view change counts it again.
     pub scoped_frame: Mutex<Option<crate::scope_view::ScopedFrame>>,

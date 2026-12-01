@@ -5732,6 +5732,15 @@
       "rgb": "RVB",
       "title": "Points de mesure"
     },
+    "scopeLayer": {
+      "name": "Calque : {{name}}",
+      "noMask": "photo entière",
+      "noMaskTitle": "L'image affichée n'a pas de masque de ce calque (le calque est masqué, encore vide, ou la vue Avant montre la photo non retouchée) : l'histogramme et les instruments montrent toute la photo",
+      "pinTitle": "L'histogramme et les instruments comptent les pixels de ce calque, chacun autant que son masque le couvre. Cliquez pour le garder avec les autres outils.",
+      "unpinTitle": "Gardé avec les autres outils. Cliquez pour que les instruments suivent à nouveau le calque sélectionné.",
+      "whole": "Photo entière",
+      "wholeTitle": "L'histogramme et les instruments comptent toute la photo, quel que soit le calque sélectionné"
+    },
     "scopes": {
       "aria": "Moniteurs de la photo",
       "empty": "Moniteurs disponibles après l’ouverture d’une photo",

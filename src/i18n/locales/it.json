@@ -5732,6 +5732,15 @@
       "rgb": "RGB",
       "title": "Punti di campionamento"
     },
+    "scopeLayer": {
+      "name": "Livello: {{name}}",
+      "noMask": "foto intera",
+      "noMaskTitle": "L'immagine mostrata non ha una maschera di questo livello (il livello è nascosto, ancora vuoto o la vista Prima mostra la foto non modificata), quindi istogramma e strumenti mostrano tutta la foto",
+      "pinTitle": "Istogramma e strumenti contano i pixel di questo livello, ognuno quanto lo copre la sua maschera. Fai clic per mantenerlo con altri strumenti.",
+      "unpinTitle": "Mantenuto con altri strumenti. Fai clic perché gli strumenti seguano di nuovo il livello selezionato.",
+      "whole": "Foto intera",
+      "wholeTitle": "Istogramma e strumenti contano tutta la foto, qualunque livello sia selezionato"
+    },
     "scopes": {
       "aria": "Scope della foto",
       "empty": "Scope disponibili dopo l'apertura di una foto",

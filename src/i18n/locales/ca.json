@@ -5732,6 +5732,15 @@
       "rgb": "RGB",
       "title": "Punts de mostra"
     },
+    "scopeLayer": {
+      "name": "Capa: {{name}}",
+      "noMask": "foto sencera",
+      "noMaskTitle": "La imatge mostrada no té cap màscara d'aquesta capa (la capa està amagada, encara és buida o la vista Abans mostra la foto sense editar), per això l'histograma i els instruments mostren tota la foto",
+      "pinTitle": "L'histograma i els instruments compten els píxels d'aquesta capa, cadascun tant com el cobreix la màscara. Feu clic per mantenir-la amb altres eines.",
+      "unpinTitle": "Es manté amb altres eines. Feu clic perquè els instruments tornin a seguir la capa seleccionada.",
+      "whole": "Foto sencera",
+      "wholeTitle": "L'histograma i els instruments compten tota la foto, sigui quina sigui la capa seleccionada"
+    },
     "scopes": {
       "aria": "Monitors de la foto",
       "empty": "Monitors disponibles després d'obrir una foto",

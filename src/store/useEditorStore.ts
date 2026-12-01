@@ -97,6 +97,10 @@ interface EditorState {
   waveform: WaveformData | null;
   /** The analytics generation of the shown histogram and scopes (`analytics-update`): samples of another frame are dropped (utils/scopeSamples). */
   scopesGeneration: number | null;
+  /** The layer whose mask the shown histogram and scopes counted (`analytics-update`); null: the whole photo. */
+  scopesLayer: string | null;
+  /** The layer the native side was asked to count for those scopes (null: none). */
+  scopesAskedLayer: string | null;
   isWaveformVisible: boolean;
   activeWaveformChannel: string;
   waveformHeight: number;
@@ -355,6 +359,8 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   histogram: null,
   waveform: null,
   scopesGeneration: null,
+  scopesLayer: null,
+  scopesAskedLayer: null,
   isWaveformVisible: false,
   activeWaveformChannel: 'luma',
   waveformHeight: 220,

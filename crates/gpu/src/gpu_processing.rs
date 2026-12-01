@@ -17,7 +17,7 @@ use crate::image_processing::{
 };
 use crate::lut::Lut;
 use crate::mask_generation::MaskBitmap;
-use crate::scopes::ClippedSides;
+use crate::scopes::{ClippedSides, LayerClipMarks, LayerMasks};
 use rawtonic_engine::color_noise::{self, ChromaPyramid};
 use rawtonic_engine::output_color_space::OutputColorSpace;
 use rawtonic_engine::recipe_versions::{
@@ -2310,6 +2310,11 @@ pub struct AnalyticsJob {
     /// The request's place in the order the frames asked for analytics
     /// (`AnalyticsConfig::generation`).
     pub generation: u64,
+    /// The frame's layer masks (`AnalyticsConfig::layer_masks`).
+    pub layer_masks: LayerMasks,
+    /// Per layer, other renders' clipping marks under its mask
+    /// (`AnalyticsConfig::also_clipped_layers`).
+    pub also_clipped_layers: LayerClipMarks,
 }
 
 pub struct AnalyticsConfig {
@@ -2327,6 +2332,12 @@ pub struct AnalyticsConfig {
     /// Clipping found by other renders of the same frame, added to this
     /// render's (the zoomed drag's block extremes, [`render_scope_clip_marks`]).
     pub also_clipped: ClippedSides,
+    /// The frame's layer masks by layer id, at the frame's size: the scopes
+    /// can count one layer's pixels only (src-tauri `scope_view.rs`).
+    pub layer_masks: LayerMasks,
+    /// Per layer, the clipping marks other renders of the frame found under
+    /// its mask (the zoomed drag's block extremes), for scopes limited to it.
+    pub also_clipped_layers: LayerClipMarks,
 }
 
 /// Where a render's analytics go.
@@ -2334,7 +2345,15 @@ pub enum AnalyticsSink {
     /// The scopes' worker (histogram, waveform, clipping marks).
     Scopes(LatestJobSender<AnalyticsJob>),
     /// Only the clipping marks, to the caller ([`render_scope_clip_marks`]).
-    ClipMarks(std::sync::mpsc::Sender<ClippedSides>),
+    ClipMarks(std::sync::mpsc::Sender<ClipMarks>),
+}
+
+/// A render's clipping marks: their union and each pixel's (the alpha of
+/// `analytics_output`, [`ClippedSides::from_marks`]), row-major at the
+/// render's size, so a caller can find the marks under a layer's mask.
+pub struct ClipMarks {
+    pub all: ClippedSides,
+    pub per_pixel: Vec<u8>,
 }
 
 impl From<LatestJobSender<AnalyticsJob>> for AnalyticsSink {
@@ -5205,7 +5224,11 @@ fn send_analytics(
     let sender = match analytics.sender {
         AnalyticsSink::Scopes(sender) => sender,
         AnalyticsSink::ClipMarks(marks) => {
-            let _ = marks.send(clipped);
+            let per_pixel = pixels.iter().skip(3).step_by(4).copied().collect();
+            let _ = marks.send(ClipMarks {
+                all: clipped,
+                per_pixel,
+            });
             return;
         }
     };
@@ -5220,6 +5243,8 @@ fn send_analytics(
                 clipped,
                 space,
                 generation: analytics.generation,
+                layer_masks: analytics.layer_masks,
+                also_clipped_layers: analytics.also_clipped_layers,
             },
             |job| job.generation,
         );
@@ -15529,7 +15554,7 @@ pub fn render_scope_clip_marks(
     copy: (&DynamicImage, u64),
     request: RenderRequest,
     display_space: bool,
-) -> Result<ClippedSides, String> {
+) -> Result<ClipMarks, String> {
     let (tx, rx) = std::sync::mpsc::channel();
     render_scope_analytics(
         context,
@@ -15545,6 +15570,8 @@ pub fn render_scope_clip_marks(
             sender: AnalyticsSink::ClipMarks(tx),
             generation: 0,
             also_clipped: ClippedSides::default(),
+            layer_masks: LayerMasks::default(),
+            also_clipped_layers: LayerClipMarks::default(),
         },
         display_space,
     )?;

@@ -14,6 +14,8 @@ import {
 import type { OutputColorSpace } from '../ui/ExportImportProperties';
 import { histogramX, useScopePointerStore } from '../../utils/scopeSamples';
 import { placeLabels, pointsOf, useSamplePointsStore } from '../../utils/samplePoints';
+import { useScopeOptionsSync } from '../../hooks/useScopeOptions';
+import ScopeLayerChip from './ScopeLayerChip';
 
 export function histogramBins(channel: unknown): number[] {
   const bins = Array.isArray(channel) ? channel : (channel as { data?: unknown })?.data;
@@ -198,6 +200,9 @@ const HistogramPlot = memo(function HistogramPlot() {
 
 export default memo(function StudioHistogram() {
   const { t } = useTranslation();
+  // The scopes' options reach the native side from here: the histogram
+  // is in every Develop view (the scopes panel only when shown).
+  useScopeOptionsSync();
   // Primitives only: a scope update re-renders this panel when a clipping
   // triangle changes, not for every new histogram (the plot draws itself).
   const shadowsLit = useEditorStore((s) => histogramClipping(s.histogram).shadows);
@@ -286,6 +291,7 @@ export default memo(function StudioHistogram() {
           </button>
         </div>
       )}
+      <ScopeLayerChip />
       <HistogramPlot />
       <div className="studio-exif-line">
         {image ? (

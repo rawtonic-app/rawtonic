@@ -1,17 +1,11 @@
-import { memo, useEffect, useMemo, useRef, type KeyboardEvent as ReactKeyboardEvent } from 'react';
+import { memo, useMemo, useRef, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { convertFileSrc } from '@tauri-apps/api/core';
 import { useTranslation } from 'react-i18next';
 import { useEditorStore } from '../../store/useEditorStore';
 import { useEditorStoreDom } from '../../hooks/useEditorStoreDom';
 import { useSettingsStore } from '../../store/useSettingsStore';
 import type { WaveformData } from '../ui/AppProperties';
-import {
-  VECTOR_CENTER,
-  VECTOR_RADIUS,
-  sendScopeView,
-  useScopePointerStore,
-  vectorscopeView
-} from '../../utils/scopeSamples';
+import { VECTOR_CENTER, VECTOR_RADIUS, useScopePointerStore, vectorscopeView } from '../../utils/scopeSamples';
 import { placeLabels, pointsOf, useSamplePointsStore } from '../../utils/samplePoints';
 
 /** The scope modes, as `calculate_waveform_from_image` (scopes.rs) names them. */
@@ -244,11 +238,6 @@ export default memo(function StudioScopes() {
   const rimKey = useEditorStore((s) => JSON.stringify(s.waveform?.rimClipping ?? []));
   const zoom = useSettingsStore((s) => (s.appSettings?.vectorscopeZoom === 2 ? 2 : 1));
   const showSkinRange = useSettingsStore((s) => s.appSettings?.vectorscopeSkinRange === true);
-  // The native side counts the vectorscope at the setting's zoom, and counts
-  // the last frame again when it changes (scope_view.rs).
-  useEffect(() => {
-    sendScopeView({ vectorscopeZoom: zoom });
-  }, [zoom]);
   const img = useRef<HTMLImageElement>(null);
   useEditorStoreDom(
     selectWaveform,

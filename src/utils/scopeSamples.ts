@@ -60,7 +60,7 @@ export function histogramX(luma: number): number {
 /** The scopes' own view options for the native side (`set_scope_view`):
  * it counts the vectorscope at this zoom, and the last frame again on a
  * change. */
-export function sendScopeView(view: { vectorscopeZoom: number }) {
+export function sendScopeView(view: { vectorscopeZoom: number; maskLayer: string | null }) {
   try {
     void Promise.resolve(invoke(Invokes.SetScopeView, { view })).catch(() => {});
   } catch {

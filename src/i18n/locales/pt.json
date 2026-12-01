@@ -5732,6 +5732,15 @@
       "rgb": "RGB",
       "title": "Pontos de amostra"
     },
+    "scopeLayer": {
+      "name": "Camada: {{name}}",
+      "noMask": "foto inteira",
+      "noMaskTitle": "A imagem mostrada não tem máscara desta camada (a camada está oculta, ainda vazia ou a vista Antes mostra a foto sem edição), por isso o histograma e os instrumentos mostram a foto inteira",
+      "pinTitle": "O histograma e os instrumentos contam os píxeis desta camada, cada um tanto quanto a máscara o cobre. Clique para mantê-la com outras ferramentas.",
+      "unpinTitle": "Mantida com outras ferramentas. Clique para que os instrumentos voltem a seguir a camada selecionada.",
+      "whole": "Foto inteira",
+      "wholeTitle": "O histograma e os instrumentos contam a foto inteira, seja qual for a camada selecionada"
+    },
     "scopes": {
       "aria": "Monitores da foto",
       "empty": "Monitores disponíveis após abrir uma foto",
