@@ -5726,6 +5726,8 @@
     },
     "scopeLayer": {
       "name": "Capa: {{name}}",
+      "noMask": "foto entera",
+      "noMaskTitle": "Esta capa no tiene ahora ninguna máscara que contar (está oculta o aún vacía), por eso el histograma y los instrumentos muestran toda la foto",
       "pinTitle": "El histograma y los instrumentos cuentan los píxeles de esta capa, cada uno tanto como lo cubre su máscara. Haz clic para mantenerla con otras herramientas.",
       "unpinTitle": "Se mantiene con otras herramientas. Haz clic para que los instrumentos vuelvan a seguir la capa seleccionada.",
       "whole": "Foto entera",

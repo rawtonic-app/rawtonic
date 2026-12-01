@@ -5726,6 +5726,8 @@
     },
     "scopeLayer": {
       "name": "Camada: {{name}}",
+      "noMask": "foto inteira",
+      "noMaskTitle": "Esta camada não tem agora máscara para contar (está oculta ou ainda vazia), por isso o histograma e os instrumentos mostram a foto inteira",
       "pinTitle": "O histograma e os instrumentos contam os píxeis desta camada, cada um tanto quanto a máscara o cobre. Clique para mantê-la com outras ferramentas.",
       "unpinTitle": "Mantida com outras ferramentas. Clique para que os instrumentos voltem a seguir a camada selecionada.",
       "whole": "Foto inteira",

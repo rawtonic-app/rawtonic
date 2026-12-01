@@ -102,19 +102,32 @@ struct WaveformUpdate {
     rim_clipping: Vec<f32>,
 }
 
+/// The layer the scopes were asked to count (`ScopeOptions::mask_layer`)
+/// and the one they counted: None where the asked layer had no mask of
+/// the frame's size (hidden, empty), then the scopes count the whole photo
+/// and the webview says so.
+pub(crate) struct Layers<'a> {
+    pub counted: Option<&'a str>,
+    pub asked: Option<&'a str>,
+}
+
 /// The `analytics-update` payload of `photo`'s update: the scope images
 /// are kept here and named by id. `generation` is the counted frame's
 /// (`AnalyticsJob::generation`): the samples of the frame say theirs, so the
 /// webview can tell a sample of a frame it does not show yet
-/// (scope_view.rs). `layer` is the layer whose mask the histogram and the
-/// scopes counted (None: the whole photo).
+/// (scope_view.rs). `layers` says which layer the scopes were asked to
+/// count and which one they counted.
 pub(crate) fn update(
     photo: &str,
     generation: u64,
-    layer: Option<&str>,
+    layers: Layers,
     histogram: Option<HistogramData>,
     waveform: Option<WaveformData>,
 ) -> serde_json::Value {
+    let Layers {
+        counted: layer,
+        asked,
+    } = layers;
     if waveform.is_none() {
         kept()
             .lock()
@@ -156,6 +169,7 @@ pub(crate) fn update(
         "path": photo,
         "generation": generation,
         "layer": layer,
+        "askedLayer": asked,
         "histogram": histogram,
         "waveform": waveform
     })
@@ -276,7 +290,16 @@ mod tests {
                 rawtonic_engine::scopes::calculate_waveform_from_image(&frame(), space, active)
                     .unwrap();
             let want = modes.map(|mode| png(&waveform, mode));
-            let payload = update("p.arw", 7, Some("layer-1"), None, Some(waveform));
+            let payload = update(
+                "p.arw",
+                7,
+                Layers {
+                    counted: Some("layer-1"),
+                    asked: Some("layer-1"),
+                },
+                None,
+                Some(waveform),
+            );
             let scope = &payload["waveform"];
             for (mode, want) in modes.iter().zip(&want) {
                 if active.is_some_and(|active| active != *mode) {
@@ -289,6 +312,7 @@ mod tests {
             assert_eq!(scope["width"], 256);
             assert_eq!(payload["generation"], 7);
             assert_eq!(payload["layer"], "layer-1");
+            assert_eq!(payload["askedLayer"], "layer-1");
             assert!(
                 scope["vectorscopeTargets"]
                     .as_array()

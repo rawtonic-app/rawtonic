@@ -197,26 +197,36 @@ export function placeLabels<T extends { id: number; x: number; y: number }>(
   };
   const hits = (a: LabelBox, b: LabelBox) =>
     a.left < b.left + b.width && b.left < a.left + a.width && a.top < b.top + b.height && b.top < a.top + a.height;
-  for (const label of sampleLabels(marks)) {
-    const start = box(label.ids, label.x, label.y);
-    let free: typeof start | null = null;
-    // Nearest free place first: a line up, down, two up, two down, …
-    for (let step = 0; !free && step <= 2 * Math.ceil(height / lineHeight); step += 1) {
-      const offset = Math.ceil(step / 2) * lineHeight * (step % 2 === 1 ? -1 : 1);
-      const top = start.top + offset;
-      if (top < 0 || top > height - start.height) continue;
-      const candidate = { ...start, top };
-      if (!placed.some((b) => hits(candidate, b))) free = candidate;
+  // Places a label at the nearest free place (a line up, down, two up, two
+  // down, …); where none is left, it joins the label it would cover, which
+  // leaves its place and is placed again with both numbers, until it fits.
+  // Each join removes a placed label, so this ends; the last one alone fits.
+  const place = (ids: number[], x: number, y: number) => {
+    for (;;) {
+      const start = box(ids, x, y);
+      for (let step = 0; step <= 2 * Math.ceil(height / lineHeight); step += 1) {
+        const offset = Math.ceil(step / 2) * lineHeight * (step % 2 === 1 ? -1 : 1);
+        const top = start.top + offset;
+        if (top < 0 || top > height - start.height) continue;
+        const candidate = { ...start, top };
+        if (!placed.some((b) => hits(candidate, b))) {
+          placed.push(candidate);
+          return;
+        }
+      }
+      const at = placed.findIndex((b) => hits(start, b));
+      if (at < 0) {
+        // Taller than the plot: drawn from its top, alone in its rows.
+        placed.push(start);
+        return;
+      }
+      const [target] = placed.splice(at, 1);
+      ids = [...target.ids, ...ids];
+      x = target.x;
+      y = target.y;
     }
-    if (free) {
-      placed.push(free);
-      continue;
-    }
-    // No room: join the label at this place.
-    const at = placed.findIndex((b) => hits(start, b));
-    const target = placed[at];
-    placed[at] = box([...target.ids, ...label.ids], target.x, target.y);
-  }
+  };
+  for (const label of sampleLabels(marks)) place(label.ids, label.x, label.y);
   return placed.map(({ ids, lines, left, top, width: w, height: h }) => ({
     ids,
     lines,

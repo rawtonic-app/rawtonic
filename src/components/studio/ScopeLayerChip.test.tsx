@@ -84,3 +84,15 @@ it('shows nothing without a selected or pinned layer', async () => {
   expect(document.querySelector('.studio-scope-layer')).toBeNull();
   expect(invoke).toHaveBeenCalledWith(Invokes.SetScopeView, { view: { vectorscopeZoom: 1, maskLayer: null } });
 });
+
+it('says so when the layer has no mask to count (hidden or empty)', async () => {
+  useEditorStore.setState({ scopesAskedLayer: 'face', scopesLayer: null });
+  await act(async () => {
+    render(<StudioHistogram />);
+  });
+  const chip = document.querySelector('.studio-scope-layer')!;
+  expect(chip.hasAttribute('data-no-mask')).toBe(true);
+  expect(chip.hasAttribute('data-waiting')).toBe(false);
+  expect(chip.getAttribute('data-limited')).toBe('false');
+  expect(screen.getByText('whole photo')).toBeTruthy();
+});

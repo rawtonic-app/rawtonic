@@ -340,13 +340,15 @@ pub struct ScopeWeights {
     width: u32,
     height: u32,
     weights: Vec<u8>,
+    /// Every weight full: a mask over the whole frame.
+    full: bool,
 }
 
 impl ScopeWeights {
     /// The weights of a layer's mask (its 16-bit coverage when it has one).
     pub fn of_mask(mask: &MaskBitmap) -> Self {
         let steps = MASK_WEIGHT_STEPS;
-        let weights = match mask.wide() {
+        let weights: Vec<u8> = match mask.wide() {
             Some(wide) => wide
                 .par_iter()
                 .map(|&v| ((u32::from(v) * steps + 32_767) / 65_535) as u8)
@@ -357,16 +359,23 @@ impl ScopeWeights {
                 .map(|&v| ((u32::from(v) * steps + 127) / 255) as u8)
                 .collect(),
         };
+        let full = weights.par_iter().all(|&w| u32::from(w) == steps);
         Self {
             width: mask.width(),
             height: mask.height(),
             weights,
+            full,
         }
     }
 
     /// Whether they cover `image` pixel for pixel.
     pub fn fit(&self, image: &DynamicImage) -> bool {
         (self.width, self.height) == (image.width(), image.height())
+    }
+
+    /// Whether every pixel has full weight (a mask over the whole frame).
+    pub fn full(&self) -> bool {
+        self.full
     }
 
     fn row(&self, y: usize) -> &[u8] {
@@ -836,6 +845,23 @@ pub fn scope_counts_within(
     view: ScopeView,
     weights: Option<&ScopeWeights>,
 ) -> Result<ScopeCounts, String> {
+    let mut counts = scope_counts_weighted(image, space, active_channel, row_step, view, weights)?;
+    if weights.is_some_and(|w| w.fit(image)) {
+        unweight(&mut counts.rim);
+    }
+    Ok(counts)
+}
+
+/// [`scope_counts_within`] with the rim still in weight units (1/16 of a
+/// pixel with a mask), so its shares of a small mask keep their fractions.
+fn scope_counts_weighted(
+    image: &DynamicImage,
+    space: ScopeSpace,
+    active_channel: Option<&str>,
+    row_step: usize,
+    view: ScopeView,
+    weights: Option<&ScopeWeights>,
+) -> Result<ScopeCounts, String> {
     let weights = weights.filter(|w| w.fit(image));
     let wanted = Wanted::of(active_channel);
     let (width, height) = (image.width() as usize, image.height() as usize);
@@ -910,7 +936,6 @@ pub fn scope_counts_within(
             &mut counts.luma,
             &mut counts.parade,
             &mut counts.vectorscope,
-            &mut counts.rim,
         ] {
             unweight(bins);
         }
@@ -1222,7 +1247,7 @@ pub fn calculate_waveform_within(
 ) -> Result<WaveformData, String> {
     let mask = mask.filter(|m| m.fit(image));
     let weights = ScopeSpace::of(space);
-    let counts = scope_counts_within(image, weights, active_channel, row_step, view, mask)?;
+    let counts = scope_counts_weighted(image, weights, active_channel, row_step, view, mask)?;
     let zoom = f64::from(view.zoom());
     let pixels = SCOPE_SIZE * SCOPE_SIZE;
     let encode = |rgba: Vec<u8>| {
@@ -1305,9 +1330,10 @@ pub fn calculate_waveform_within(
         vectorscope_zoom: view.zoom(),
         rim_clipping: {
             let pixels = match mask.filter(|_| !counts.rim.is_empty()) {
+                // Both in weight units: the rim is not rounded to pixels.
                 Some(mask) => {
                     let total: u64 = mask.weights.par_iter().map(|&w| u64::from(w)).sum();
-                    total as f64 / f64::from(MASK_WEIGHT_STEPS)
+                    total as f64
                 }
                 None => image.width() as f64 * image.height() as f64,
             }
@@ -2227,6 +2253,44 @@ mod tests {
         );
         let other = ScopeWeights::of_mask(&mask_of(10, 10, |_, _| 0));
         assert_eq!(histogram_counts_within(&image, k, Some(&other)), whole);
+    }
+
+    /// A mask over the whole frame is known as such (the analytics worker
+    /// then keeps every clipping mark, a zoomed drag's block extremes too),
+    /// and the rim's share of a small mask keeps its fraction of a pixel.
+    #[test]
+    fn a_full_mask_is_known_and_a_small_masks_rim_keeps_its_fractions() {
+        assert!(ScopeWeights::of_mask(&mask_of(40, 30, |_, _| 255)).full());
+        assert!(
+            !ScopeWeights::of_mask(&mask_of(40, 30, |x, _| if x == 0 { 200 } else { 255 })).full()
+        );
+        // 1000 covered pixels at full weight, one clipped saturated red
+        // pixel (marked) covered a quarter: its share is 0.25 / 1000.25.
+        let frame = RgbaImage::from_fn(50, 21, |x, y| {
+            if (x, y) == (0, 20) {
+                image::Rgba([255, 0, 0, 2 | 4 | 64 | 128])
+            } else {
+                image::Rgba([120, 110, 100, 0])
+            }
+        });
+        let mask = ScopeWeights::of_mask(&mask_of(50, 21, |x, y| match (x, y) {
+            (0, 20) => 64,
+            (_, 20) => 0,
+            _ => 255,
+        }));
+        let data = calculate_waveform_within(
+            &DynamicImage::ImageRgba8(frame),
+            OutputColorSpace::Srgb,
+            Some("vectorscope"),
+            1,
+            ScopeView::default(),
+            Some(&mask),
+        )
+        .unwrap();
+        let share: f32 = data.rim_clipping.iter().sum();
+        // 64/255 is 4/16 of a pixel: 4 / (1000 * 16 + 4).
+        assert!((share - 4.0 / 16_004.0).abs() < 1e-7, "{share}");
+        assert!(share > 1e-4, "above the rim's lighting share");
     }
 
     /// The clipping marks under a mask come from the pixels it covers.

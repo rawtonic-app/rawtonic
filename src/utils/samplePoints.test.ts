@@ -139,3 +139,21 @@ it('wraps a large group and keeps it inside the plot; a full plot joins labels i
     }
   }
 });
+
+it('keeps a joined label clear of the others (a rising gray gradient in a short window)', () => {
+  const ticks = Array.from({ length: 20 }, (_, i) => ({ id: i + 1, x: ((182 + 3 * i) * 256) / 255, y: 0 }));
+  for (const height of [44, 27, 18]) {
+    const boxes = placeLabels(ticks, { charWidth: 4.5, height, lineHeight: 9 });
+    expect(boxes.flatMap((b) => b.ids).sort((a, b) => a - b)).toEqual(ticks.map((t) => t.id));
+    for (const [i, a] of boxes.entries()) {
+      for (const b of boxes.slice(i + 1)) {
+        const apart =
+          a.left + a.width <= b.left ||
+          b.left + b.width <= a.left ||
+          a.top + a.height <= b.top ||
+          b.top + b.height <= a.top;
+        expect(apart, `${a.lines} / ${b.lines} at ${height}`).toBe(true);
+      }
+    }
+  }
+});

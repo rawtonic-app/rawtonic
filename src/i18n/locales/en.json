@@ -5509,6 +5509,8 @@
     },
     "scopeLayer": {
       "name": "Layer: {{name}}",
+      "noMask": "whole photo",
+      "noMaskTitle": "This layer has no mask to count now (it is hidden or nothing is drawn yet), so the histogram and the scopes show the whole photo",
       "pinTitle": "The histogram and the scopes count this layer's pixels, each as much as its mask covers it. Click to keep it under other tools.",
       "unpinTitle": "Kept under other tools. Click to let the scopes follow the selected layer again.",
       "whole": "Whole photo",

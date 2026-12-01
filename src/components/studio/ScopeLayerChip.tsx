@@ -10,18 +10,29 @@ import { useScopeLayer, useScopeLayerStore } from '../../utils/scopeLayer';
 export default function ScopeLayerChip() {
   const { t } = useTranslation();
   const path = useEditorStore((s) => s.selectedImage?.path);
-  // The layer the native side counted the shown scopes with.
+  // The layer the native side counted the shown scopes with, and the one it
+  // was asked to count for them.
   const shownLayer = useEditorStore((s) => s.scopesLayer);
+  const askedLayer = useEditorStore((s) => s.scopesAskedLayer);
   const { candidate, pinned, wholePhoto, counted } = useScopeLayer();
   if (!path || !candidate) return null;
   const keepKeys = (event: ReactKeyboardEvent) => {
     // Space would otherwise reach the global zoom shortcut.
     if (event.key === ' ' || event.key === 'Enter') event.stopPropagation();
   };
+  const want = counted?.id ?? null;
+  // Asked, but the layer had no mask to count (hidden, or nothing drawn
+  // yet): the scopes show the whole photo, and the chip says so.
+  const noMask = want !== null && askedLayer === want && shownLayer === null;
   // Waiting: the scopes still show another layer or the whole photo.
-  const waiting = (counted?.id ?? null) !== shownLayer;
+  const waiting = !noMask && want !== shownLayer;
   return (
-    <div className="studio-scope-layer" data-limited={counted ? 'true' : 'false'} data-waiting={waiting || undefined}>
+    <div
+      className="studio-scope-layer"
+      data-limited={want && !noMask ? 'true' : 'false'}
+      data-waiting={waiting || undefined}
+      data-no-mask={noMask || undefined}
+    >
       <button
         type="button"
         className="studio-clipping-toggle studio-scope-layer-name"
@@ -37,6 +48,11 @@ export default function ScopeLayerChip() {
         <Pin size={11} aria-hidden="true" />
         <span>{t('studio.scopeLayer.name', { name: candidate.name })}</span>
       </button>
+      {noMask && (
+        <span className="studio-scope-layer-note" title={t('studio.scopeLayer.noMaskTitle')}>
+          {t('studio.scopeLayer.noMask')}
+        </span>
+      )}
       <button
         type="button"
         className="studio-clipping-toggle"

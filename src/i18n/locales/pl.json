@@ -5942,6 +5942,8 @@
     },
     "scopeLayer": {
       "name": "Warstwa: {{name}}",
+      "noMask": "całe zdjęcie",
+      "noMaskTitle": "Ta warstwa nie ma teraz maski do liczenia (jest ukryta lub jeszcze pusta), więc histogram i przyrządy pokazują całe zdjęcie",
       "pinTitle": "Histogram i przyrządy liczą piksele tej warstwy, każdy tak mocno, jak pokrywa go maska. Kliknij, aby zachować ją przy innych narzędziach.",
       "unpinTitle": "Zachowana przy innych narzędziach. Kliknij, aby przyrządy znów podążały za wybraną warstwą.",
       "whole": "Całe zdjęcie",

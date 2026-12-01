@@ -8755,3 +8755,8 @@ html.window-outlined body::after {
 .studio-scope-layer[data-waiting] .studio-scope-layer-name {
   opacity: 0.6;
 }
+.studio-scope-layer-note {
+  font-size: 10px;
+  color: var(--studio-shade-muted);
+  white-space: nowrap;
+}

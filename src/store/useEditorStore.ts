@@ -99,6 +99,8 @@ interface EditorState {
   scopesGeneration: number | null;
   /** The layer whose mask the shown histogram and scopes counted (`analytics-update`); null: the whole photo. */
   scopesLayer: string | null;
+  /** The layer the native side was asked to count for those scopes (null: none). */
+  scopesAskedLayer: string | null;
   isWaveformVisible: boolean;
   activeWaveformChannel: string;
   waveformHeight: number;
@@ -358,6 +360,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   waveform: null,
   scopesGeneration: null,
   scopesLayer: null,
+  scopesAskedLayer: null,
   isWaveformVisible: false,
   activeWaveformChannel: 'luma',
   waveformHeight: 220,

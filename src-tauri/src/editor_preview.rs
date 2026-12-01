@@ -3298,9 +3298,18 @@ pub(crate) fn start_analytics_worker(app_handle: tauri::AppHandle) {
             let weights =
                 layer_weights.of(&job.layer_masks, options.mask_layer.as_deref(), &job.image);
             let weights = weights.as_deref();
-            let clipped = weights
-                .and_then(|w| scopes::clipped_within(&job.image, w))
-                .unwrap_or(job.clipped);
+            // A mask over the whole frame keeps every mark (with a zoomed
+            // drag's block extremes, `also_clipped`). A partial mask reads
+            // the marks of the frame's pixels it covers: during a zoomed
+            // drag that frame is the averaged copy, so a clipped detail
+            // smaller than a block shows only from the release frame on
+            // (notes: parity-gaps/G23-analysis.md, VSC1 C).
+            let clipped = match weights {
+                Some(w) if !w.full() => {
+                    scopes::clipped_within(&job.image, w).unwrap_or(job.clipped)
+                }
+                _ => job.clipped,
+            };
             let histogram = scopes::calculate_histogram_within(
                 &job.image,
                 scopes::ScopeSpace::of(job.space),
@@ -3354,7 +3363,10 @@ pub(crate) fn start_analytics_worker(app_handle: tauri::AppHandle) {
                 crate::scope_images::update(
                     &job.path,
                     job.generation,
-                    layer.as_deref(),
+                    crate::scope_images::Layers {
+                        counted: layer.as_deref(),
+                        asked: options.mask_layer.as_deref(),
+                    },
                     histogram_data,
                     waveform_data,
                 ),
