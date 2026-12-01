@@ -580,7 +580,9 @@ in the stored recipe (`export_processing::keep_detected_selections`), a missing 
 
 `engine` (image_processing core = adjustment model/geometry/detail, scopes (histogram, waveform, parade, vectorscope of
 the shown frame's `analytics_output` in its output space, with that space's luma/Cb/Cr weights; drawn by
-`StudioScopes`), baseline_exposure, auto_adjust, series_match (match light across a series: per-photo statistics,
+`StudioScopes`; the vectorscope's 2× zoom (`ScopeView`), rim gauge and skin range, and `sample_points` for the
+pointer's ring; app glue `src-tauri/src/scope_view.rs` keeps the last counted frame for the samples and counts it
+again when a view option changes), baseline_exposure, auto_adjust, series_match (match light across a series: per-photo statistics,
 histogram-overlap and skin exposure match, white balance carried relative to each photo's light,
 brackets/silhouettes/coloured light kept with a reason and confidence; app glue `src-tauri/src/series_match.rs` with
 face skin from `rawtonic_faces::face_skin`, writes through `set_recipe_values` as one undo step, UI

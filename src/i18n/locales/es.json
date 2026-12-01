@@ -2490,6 +2490,7 @@
         "moxcms": "Reads the ICC profiles embedded in JPEG, PNG, TIFF, WebP and AVIF sources.",
         "naga": "Traductor de shaders de wgpu, con una corrección de Rawtonic para que el compilador de shaders de Direct3D 12 acepte su HLSL.",
         "NegPy": "Inspiration for the negative conversion.",
+        "NIST skin reflectance data": "El rango de piel del vectorscopio: dos ángulos de tono y un límite de saturación que Rawtonic calculó a partir de la piel medida de 100 personas (Cooksey, Allen y Tsai, NIST); los datos no se incluyen.",
         "Nonlocal MatchFilter": "AI Denoise on the RAW mosaic.",
         "NumPy": "Development tool only, not in the app: array maths of the real-photo test gate (scripts/photo-gate.sh).",
         "ONNX Runtime": "Runs the AI models, on Windows and Linux also on the GPU through its WebGPU plugin (Microsoft). Changed: on Apple silicon Macs, Linux and Windows x64 built by Rawtonic from its source without Microsoft's telemetry.",
@@ -5703,9 +5704,14 @@
       "paradeAria": "Desfile RGB de la foto mostrada",
       "rgb": "RGB",
       "rgbAria": "Forma de onda RGB de la foto mostrada",
+      "skin": "Piel",
+      "skinTitle": "Rango de piel: los tonos de unas 90 de las 100 personas cuya piel midió el NIST, estimados a partir de su reflectancia con luz de día (sRGB; algo menos en espacios de color más amplios). Una guía, no una regla: el balance de blancos y el aspecto mueven la piel en la foto.",
       "title": "Monitores",
       "vectorscope": "Vector",
-      "vectorscopeAria": "Vectorscopio de la foto mostrada"
+      "vectorscopeAria": "Vectorscopio de la foto mostrada",
+      "zoom": "2×",
+      "zoomAria": "Vectorscopio a doble escala",
+      "zoomTitle": "Doble escala, para colores débiles como la piel (o haz doble clic en el vectorscopio)"
     },
     "seriesMatch": {
       "after": "Igualada",

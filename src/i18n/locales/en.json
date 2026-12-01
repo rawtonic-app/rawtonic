@@ -2351,6 +2351,7 @@
         "moxcms": "Reads the ICC profiles embedded in JPEG, PNG, TIFF, WebP and AVIF sources.",
         "naga": "wgpu's shader translator, with a Rawtonic correction so Direct3D 12's shader compiler accepts its HLSL.",
         "NegPy": "Inspiration for the negative conversion.",
+        "NIST skin reflectance data": "The vectorscope's skin range: two hue angles and a saturation limit Rawtonic computed from the measured skin of 100 people (Cooksey, Allen and Tsai, NIST); the data itself is not included.",
         "Nonlocal MatchFilter": "AI Denoise on the RAW mosaic.",
         "NumPy": "Development tool only, not in the app: array maths of the real-photo test gate (scripts/photo-gate.sh).",
         "ONNX Runtime": "Runs the AI models, on Windows and Linux also on the GPU through its WebGPU plugin (Microsoft). Changed: on Apple silicon Macs, Linux and Windows x64 built by Rawtonic from its source without Microsoft's telemetry.",
@@ -5487,9 +5488,14 @@
       "paradeAria": "RGB parade of the shown photo",
       "rgb": "RGB",
       "rgbAria": "RGB waveform of the shown photo",
+      "skin": "Skin",
+      "skinTitle": "Skin range: the hues of about 90 of the 100 people whose skin NIST measured, estimated from their reflectance in daylight (sRGB; a few fewer in wider colour spaces). A guide, not a rule: white balance and the look move skin in a photo.",
       "title": "Scopes",
       "vectorscope": "Vector",
-      "vectorscopeAria": "Vectorscope of the shown photo"
+      "vectorscopeAria": "Vectorscope of the shown photo",
+      "zoom": "2×",
+      "zoomAria": "Vectorscope at twice the scale",
+      "zoomTitle": "Twice the scale, for faint colours such as skin (or double-click the vectorscope)"
     },
     "seriesMatch": {
       "after": "Matched",

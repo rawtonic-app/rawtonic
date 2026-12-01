@@ -116,6 +116,7 @@ import {
 import { objectSelectionBusy } from '../../../hooks/useAiMasking';
 import { CROP_ROTATE_BAND_PX, cropModeBox } from '../../../utils/viewerDisplay';
 import { PickerLoupe, usePointerSampling } from './PickerLoupe';
+import { useScopePointer } from '../../../hooks/useScopePointer';
 import { isLevelsPicker } from '../../../utils/targetedAdjustment';
 
 /** The white balance picker's cursor: an eyedropper (Lightroom, Capture One)
@@ -1874,6 +1875,15 @@ const ImageCanvas = memo(
               browserMean
             })
         : undefined
+    );
+    // The vectorscope's ring and the histogram's tick follow the pointer:
+    // they read the frame the scopes counted (on every platform), so they
+    // need neither a native frame nor the readout.
+    useScopePointer(
+      canvasRootRef,
+      imageRectRef,
+      selectedImage.path,
+      !!selectedImage.isReady && !isCropping && !splitView
     );
     const brushGesture = useBrushGesture(
       canvasRootRef,

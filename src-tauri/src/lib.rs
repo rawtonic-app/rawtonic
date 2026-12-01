@@ -115,6 +115,7 @@ mod red_eye;
 mod restart_reopen;
 mod scope_analytics;
 mod scope_images;
+mod scope_view;
 mod second_window;
 mod selection_queue;
 mod series_match;
@@ -1070,6 +1071,8 @@ fn start(args: Vec<String>) {
             editor_preview::apply_adjustments,
             gpu_processing::sample_preview_color,
             gpu_processing::sample_preview_patch,
+            scope_view::sample_scope_points,
+            scope_view::set_scope_view,
             editor_preview::sample_curve_input,
             editor_preview::sample_levels_input,
             editor_preview::sample_mixer_input,
