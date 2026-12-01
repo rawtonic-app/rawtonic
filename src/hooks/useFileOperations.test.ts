@@ -705,7 +705,9 @@ describe('moving to the Trash', () => {
 
     // With more photos selected the dialog says the choice holds for all.
     await hook().executeDelete(['/lib/A.CR2', '/lib/C.CR2']);
-    expect(useUIStore.getState().confirmModalState.message).toContain('All other selected photos go to the Trash as well');
+    expect(useUIStore.getState().confirmModalState.message).toContain(
+      'All other selected photos go to the Trash as well'
+    );
 
     // Any other failure stays an error.
     vi.mocked(invoke).mockImplementation((command) =>
