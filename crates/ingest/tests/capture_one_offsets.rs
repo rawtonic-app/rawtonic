@@ -400,8 +400,13 @@ fn timing_of_the_synchronous_header_read_and_the_facts_pass() {
         .set_len(24 << 20)
         .expect("G72_DIR must extend files sparsely");
     // `set_len` also succeeds where the volume allocates the extension:
-    // only fewer allocated blocks than the length show it is sparse (Unix;
-    // elsewhere the run is not checked).
+    // only fewer allocated blocks than the length show it is sparse. That
+    // is checked on Unix; elsewhere the run is skipped rather than risk
+    // filling the volume.
+    if cfg!(not(unix)) {
+        eprintln!("SKIP: sparse files are checked on Unix only");
+        return;
+    }
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;

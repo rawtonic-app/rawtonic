@@ -513,9 +513,10 @@ pub(crate) fn adopt_sidecar(
     let current = override_of(conn, id)?;
     if current
         .as_ref()
-        .is_some_and(|c| c.to_xmp().same_moment(stated))
+        .is_some_and(|c| states_no_more(&c.to_xmp(), stated))
     {
-        // The library's own correction, as it wrote it.
+        // The library's own correction, as it wrote it (or with less: a
+        // field another editor left out stays the library's).
         conn.execute(
             "UPDATE metadata SET xmp_capture=? WHERE asset_id=?",
             params![stated.to_xmp(), id],
@@ -543,6 +544,21 @@ pub(crate) fn adopt_sidecar(
         )?;
     }
     Ok(())
+}
+
+/// Whether `stated` is the moment `current` is and states no fraction or
+/// UTC offset `current` leaves out: a sidecar that adds one is a new
+/// correction, so the field the photographer chose there is kept.
+fn states_no_more(current: &XmpDateTime, stated: &XmpDateTime) -> bool {
+    let fraction = |t: &XmpDateTime| {
+        t.fraction
+            .as_deref()
+            .map(|f| f.trim_end_matches('0'))
+            .is_some_and(|f| !f.is_empty())
+    };
+    current.same_moment(stated)
+        && (!fraction(stated) || fraction(current))
+        && (stated.utc_offset().is_none() || current.utc_offset().is_some())
 }
 
 /// Applies a deferred catalog wall time inside the caller's transaction.

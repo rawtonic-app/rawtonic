@@ -77,9 +77,11 @@ pub struct CapturePreview {
 enum Stated {
     /// Its date fields as the camera wrote them, and its camera.
     Time(CaptureTime, String),
-    /// None (a file date or import time is no capture time).
+    /// None: its header was read and states none (a file date or import
+    /// time is no capture time).
     Nothing,
-    /// One this library cannot use.
+    /// One this library cannot use, or none known: the file could not be
+    /// read (`read_capture` then falls back to a file date as well).
     Unusable,
 }
 
@@ -87,7 +89,13 @@ fn stated_time(path: &Path) -> Stated {
     let capture = rawtonic_ingest::capture::read_capture(path);
     use rawtonic_naming::DateSource;
     if matches!(capture.date_source, DateSource::Modified | DateSource::Now) {
-        return Stated::Nothing;
+        // Only a header read through says the file has no time: an
+        // unreadable file must never lose its correction to a reset.
+        let read = rawtonic_ingest::capture::capture_facts(path);
+        return match read {
+            Some(facts) if facts.captured.is_none() => Stated::Nothing,
+            _ => Stated::Unusable,
+        };
     }
     let Some(captured) = capture.captured else {
         return Stated::Unusable;
@@ -804,6 +812,83 @@ mod tests {
         assert!(undone.failed.is_empty(), "{:?}", undone.failed);
         assert_eq!(lib.capture_override(&id).unwrap(), imported);
         assert_eq!(shown()["DateTimeOriginal"], "1987-06-05 04:03:02");
+    }
+
+    #[test]
+    fn use_xmp_keeps_the_fraction_and_offset_a_sidecar_adds() {
+        use crate::xmp_review::{XmpChoice, session_xmp_resolve};
+        let temp = tempfile::tempdir().unwrap();
+        let lib = Library::create(
+            &temp.path().join("Job"),
+            "Job",
+            rawtonic_catalog::Mode::Session,
+        )
+        .unwrap();
+        let (scan, id) = imported_scan(&lib, "Scan.jpg", "1987-06-05T04:03:02");
+        lib.sync_xmp(&id).unwrap();
+        // Another editor adds a fraction and an offset to the same second.
+        let xmp = scan.with_extension("xmp");
+        let text = std::fs::read_to_string(&xmp).unwrap();
+        let more = text.replace("1987-06-05T04:03:02", "1987-06-05T04:03:02.5+02:00");
+        assert_ne!(more, text);
+        std::fs::write(&xmp, more).unwrap();
+        assert!(lib.sync_xmp(&id).is_err(), "a conflict");
+        let report = tauri::async_runtime::block_on(session_xmp_resolve(
+            lib.directory.to_string_lossy().into_owned(),
+            vec![scan.to_string_lossy().into_owned()],
+            XmpChoice::Xmp,
+        ))
+        .unwrap();
+        assert_eq!(report.read.len(), 1);
+        assert_eq!(
+            lib.capture_override(&id).unwrap(),
+            Some(CaptureTime::new("1987-06-05 04:03:02", Some("5"), Some("+02:00")).unwrap())
+        );
+        // The sidecar keeps them; so do the app and its exports.
+        lib.sync_xmp(&id).unwrap();
+        let stated = rawtonic_metadata::read_capture_time(&std::fs::read_to_string(&xmp).unwrap())
+            .unwrap()
+            .unwrap();
+        assert_eq!(stated.to_xmp(), "1987-06-05T04:03:02.5+02:00");
+        let shown = crate::exif_processing::read_rrexif_sidecar(&scan).unwrap();
+        assert_eq!(shown["SubSecTimeOriginal"], "5");
+        assert_eq!(shown["OffsetTimeOriginal"], "+02:00");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_file_that_cannot_be_read_is_never_date_less() {
+        use std::os::unix::fs::PermissionsExt;
+        let temp = tempfile::tempdir().unwrap();
+        let lib = Library::create(
+            &temp.path().join("Job"),
+            "Job",
+            rawtonic_catalog::Mode::Session,
+        )
+        .unwrap();
+        let photo = camera_jpeg(&lib, "B.jpg", "2026:10:30 23:45:00");
+        lib.add_asset(&photo).unwrap();
+        let path = photo.to_string_lossy().into_owned();
+        let found = preview(std::slice::from_ref(&path));
+        let library = PathBuf::from(found.library.clone().unwrap());
+        let shifted = plan(&found.items, &hours(false, "1"));
+        assert!(
+            apply(&library, &shifted.changes)
+                .unwrap()
+                .conflicts
+                .is_empty()
+        );
+        // Its contents become unreadable; the folder entry stays.
+        std::fs::set_permissions(&photo, std::fs::Permissions::from_mode(0o000)).unwrap();
+        if std::fs::File::open(&photo).is_ok() {
+            return; // Running as root: nothing is unreadable.
+        }
+        let found = preview(std::slice::from_ref(&path));
+        std::fs::set_permissions(&photo, std::fs::Permissions::from_mode(0o644)).unwrap();
+        assert_eq!(found.items.len(), 1);
+        assert!(!found.items[0].dateless);
+        // Reset cannot go back to a time it cannot read: nothing to apply.
+        assert!(plan(&found.items, &PlanRequest::Reset).changes.is_empty());
     }
 
     /// A camera JPEG in a session's Capture folder, with its capture time,
