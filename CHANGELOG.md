@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.1.0-alpha.24 — 2026-12-01
+
 The twenty-fourth alpha. New: raised Dehaze closer to Camera Raw in new edits (lighter light tones, no more mustard walls under warm light), a vectorscope with a pointer ring, 2× zoom, clipping rim and skin range, Select Sky that takes far less sunlit snow for sky, AI Denoise that gives its memory back when idle, quicker capture-detail updates in large libraries, Capture One dates for scans, and a way to trash one name of a hard-linked photo.
 
 ### Highlights
