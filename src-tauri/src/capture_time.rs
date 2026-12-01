@@ -25,10 +25,15 @@ pub struct PreviewItem {
     pub path: String,
     /// Make and model as one name; empty when the file says none.
     pub camera: String,
-    /// What its file says (`None`: offline, so not read).
+    /// What its file says (`None`: offline so not read, a time this library
+    /// cannot use, or none: `dateless`).
     pub source: Option<CaptureTime>,
     /// Its correction, if it has one.
     pub corrected: Option<CaptureTime>,
+    /// Its file was read and states no capture time (a date-less scan):
+    /// without its correction it has none.
+    #[serde(default)]
+    pub dateless: bool,
 }
 
 impl PreviewItem {
@@ -68,18 +73,30 @@ pub struct CapturePreview {
     pub excluded: Vec<ExcludedPhoto>,
 }
 
-/// The capture time a file says: its date fields as the camera wrote them,
-/// `None` when it has none (a file date or import time is no capture time).
-fn source_time(path: &Path) -> Option<(CaptureTime, String)> {
+/// What a file says about its capture time.
+enum Stated {
+    /// Its date fields as the camera wrote them, and its camera.
+    Time(CaptureTime, String),
+    /// None (a file date or import time is no capture time).
+    Nothing,
+    /// One this library cannot use.
+    Unusable,
+}
+
+fn stated_time(path: &Path) -> Stated {
     let capture = rawtonic_ingest::capture::read_capture(path);
     use rawtonic_naming::DateSource;
     if matches!(capture.date_source, DateSource::Modified | DateSource::Now) {
-        return None;
+        return Stated::Nothing;
     }
-    let local = capture.captured?.strftime("%Y-%m-%d %H:%M:%S").to_string();
-    let time =
-        CaptureTime::new(&local, capture.subsec.as_deref(), capture.offset.as_deref()).ok()?;
-    Some((time, capture.camera().unwrap_or_default()))
+    let Some(captured) = capture.captured else {
+        return Stated::Unusable;
+    };
+    let local = captured.strftime("%Y-%m-%d %H:%M:%S").to_string();
+    match CaptureTime::new(&local, capture.subsec.as_deref(), capture.offset.as_deref()) {
+        Ok(time) => Stated::Time(time, capture.camera().unwrap_or_default()),
+        Err(_) => Stated::Unusable,
+    }
 }
 
 /// The selection's photographs: virtual copies of one photograph once, each
@@ -125,7 +142,12 @@ fn preview(paths: &[String]) -> CapturePreview {
             .as_ref()
             .and_then(|lib| lib.capture_override(&asset.id).ok().flatten());
         let online = source.is_file();
-        let read = online.then(|| source_time(&source)).flatten();
+        let stated = online.then(|| stated_time(&source));
+        let dateless = matches!(stated, Some(Stated::Nothing));
+        let read = match stated {
+            Some(Stated::Time(time, camera)) => Some((time, camera)),
+            _ => None,
+        };
         if read.is_none() && corrected.is_none() {
             let reason = if online {
                 Excluded::NoCaptureTime
@@ -145,6 +167,7 @@ fn preview(paths: &[String]) -> CapturePreview {
             camera,
             source: source_time,
             corrected,
+            dateless,
         });
     }
     result
@@ -185,9 +208,10 @@ pub struct PlannedChange {
     /// Its correction after (`None`: its file's time).
     pub new: Option<CaptureTime>,
     /// Its time before and after (`new`, else its file's): what its EXIF
-    /// map has and takes.
-    pub before: CaptureTime,
-    pub after: CaptureTime,
+    /// map has and takes (`None`: no time, a date-less scan without its
+    /// correction).
+    pub before: Option<CaptureTime>,
+    pub after: Option<CaptureTime>,
 }
 
 impl PlannedChange {
@@ -278,13 +302,15 @@ fn plan(items: &[PreviewItem], request: &PlanRequest) -> Plan {
         let after = match &shift {
             None if item.corrected.is_none() => continue,
             None => match &item.source {
-                Some(source) => source.clone(),
+                Some(source) => Some(source.clone()),
+                // A date-less scan goes back to no time at all.
+                None if item.dateless => None,
                 // Offline: its file's time cannot be read to go back to.
                 None => continue,
             },
             Some(shift) if shift.is_zero() => continue,
             Some(shift) => match current.shifted(shift) {
-                Ok(after) => after,
+                Ok(after) => Some(after),
                 Err(_) => {
                     plan.out_of_range.push(item.path.clone());
                     continue;
@@ -296,8 +322,10 @@ fn plan(items: &[PreviewItem], request: &PlanRequest) -> Plan {
             path: item.path.clone(),
             expected: item.corrected.clone(),
             // Back on its file's time: no correction left to keep.
-            new: (item.source.as_ref() != Some(&after)).then(|| after.clone()),
-            before: current.clone(),
+            new: after
+                .clone()
+                .filter(|after| item.source.as_ref() != Some(after)),
+            before: Some(current.clone()),
             after,
         });
     }
@@ -305,8 +333,8 @@ fn plan(items: &[PreviewItem], request: &PlanRequest) -> Plan {
         plan.changes.clear();
         return plan;
     }
-    plan.before_range = range(plan.changes.iter().map(|c| &c.before));
-    plan.after_range = range(plan.changes.iter().map(|c| &c.after));
+    plan.before_range = range(plan.changes.iter().filter_map(|c| c.before.as_ref()));
+    plan.after_range = range(plan.changes.iter().filter_map(|c| c.after.as_ref()));
     plan
 }
 
@@ -329,8 +357,18 @@ pub struct Applied {
 }
 
 /// The EXIF fields `time` sets in a photograph's editor state (an empty
-/// value removes one, `update_exif_of`).
-fn exif_updates(time: &CaptureTime) -> HashMap<String, String> {
+/// value removes one, `update_exif_of`; no time removes all three).
+fn exif_updates(time: Option<&CaptureTime>) -> HashMap<String, String> {
+    let Some(time) = time else {
+        return [
+            "DateTimeOriginal",
+            "SubSecTimeOriginal",
+            "OffsetTimeOriginal",
+        ]
+        .into_iter()
+        .map(|key| (key.to_string(), String::new()))
+        .collect();
+    };
     time.exif_fields()
         .into_iter()
         .map(|(key, value)| (key.to_string(), value.unwrap_or_default()))
@@ -340,9 +378,10 @@ fn exif_updates(time: &CaptureTime) -> HashMap<String, String> {
 /// Brings a photograph's editor-state EXIF (its `.rrdata`, which display
 /// and export read) to its capture time after the library's correction
 /// changed outside Shift Capture Time (Use XMP and its undo): `now`, or the
-/// time its file states when the correction is gone. Nothing for an
-/// offline photograph without an EXIF map, or a file without a time.
-/// Written as a photograph of `library`.
+/// time its file states when the correction is gone (none for a file read
+/// that states none: a date-less scan). Nothing for an offline photograph
+/// when the correction is gone or it has no EXIF map, or a file with a
+/// time this library cannot use. Written as a photograph of `library`.
 pub(crate) fn follow_correction(
     library: &Path,
     source: &Path,
@@ -352,15 +391,20 @@ pub(crate) fn follow_correction(
         return Ok(());
     }
     let time = match now {
-        Some(time) => time.clone(),
-        None => match source_time(source) {
-            Some((time, _)) => time,
-            None => return Ok(()),
+        Some(time) => Some(time.clone()),
+        None if !source.is_file() => return Ok(()),
+        None => match stated_time(source) {
+            Stated::Time(time, _) => Some(time),
+            Stated::Nothing => None,
+            Stated::Unusable => return Ok(()),
         },
     };
     let owner = library.to_string_lossy().into_owned();
     crate::session_bridge::with_culling_owner(Some(&owner), || {
-        crate::file_management::update_exif_of(&source.to_string_lossy(), &exif_updates(&time))
+        crate::file_management::update_exif_of(
+            &source.to_string_lossy(),
+            &exif_updates(time.as_ref()),
+        )
     })
 }
 
@@ -403,9 +447,10 @@ fn apply(library: &Path, changes: &[PlannedChange]) -> Result<Applied, String> {
             {
                 continue;
             }
-            if let Err(e) =
-                crate::file_management::update_exif_of(&source, &exif_updates(&change.after))
-            {
+            if let Err(e) = crate::file_management::update_exif_of(
+                &source,
+                &exif_updates(change.after.as_ref()),
+            ) {
                 log::warn!("Capture time corrected in the library; sidecar not written: {e}");
                 failed.push(change.path.clone());
             }
@@ -461,6 +506,7 @@ mod tests {
             camera: "Camera".into(),
             source,
             corrected,
+            dateless: false,
         }
     }
 
@@ -487,10 +533,13 @@ mod tests {
         let plan = plan(&items, &hours(false, "1"));
         assert_eq!(plan.error, None);
         assert_eq!(plan.changes.len(), 2);
-        assert_eq!(plan.changes[0].after, at("2026-10-30 13:00:00", Some("1")));
+        assert_eq!(
+            plan.changes[0].after,
+            Some(at("2026-10-30 13:00:00", Some("1")))
+        );
         assert_eq!(plan.changes[0].expected, None);
         // +1 h again from its corrected time, not from the file's.
-        assert_eq!(plan.changes[1].after, at("2026-10-30 14:00:00", None));
+        assert_eq!(plan.changes[1].after, Some(at("2026-10-30 14:00:00", None)));
         assert_eq!(
             plan.changes[1].expected,
             Some(at("2026-10-30 13:00:00", None))
@@ -513,7 +562,7 @@ mod tests {
         )];
         let plan = plan(&items, &hours(true, "1"));
         assert_eq!(plan.changes[0].new, None);
-        assert_eq!(plan.changes[0].after, at("2026-10-30 12:00:00", None));
+        assert_eq!(plan.changes[0].after, Some(at("2026-10-30 12:00:00", None)));
     }
 
     #[test]
@@ -529,8 +578,14 @@ mod tests {
         let plan = plan(&items, &request);
         assert_eq!(plan.shift.as_ref().unwrap().hours, "2");
         assert!(plan.shift.as_ref().unwrap().negative);
-        assert_eq!(plan.changes[0].after, at("2026-10-30 10:00:00", Some("5")));
-        assert_eq!(plan.changes[1].after, at("2026-10-30 10:30:00", Some("7")));
+        assert_eq!(
+            plan.changes[0].after,
+            Some(at("2026-10-30 10:00:00", Some("5")))
+        );
+        assert_eq!(
+            plan.changes[1].after,
+            Some(at("2026-10-30 10:30:00", Some("7")))
+        );
         let bad = PlanRequest::Reference {
             asset_id: "b".into(),
             corrected: "30.10.2026".into(),
@@ -582,7 +637,173 @@ mod tests {
         assert_eq!(plan.changes.len(), 1);
         assert_eq!(plan.changes[0].asset_id, "b");
         assert_eq!(plan.changes[0].new, None);
-        assert_eq!(plan.changes[0].after, at("2026-10-30 12:00:00", Some("3")));
+        assert_eq!(
+            plan.changes[0].after,
+            Some(at("2026-10-30 12:00:00", Some("3")))
+        );
+    }
+
+    /// A scan in a session's Capture folder whose file states no capture
+    /// time, its facts read, with the capture time a Capture One import
+    /// gave it (`library_import::import_photo`).
+    fn imported_scan(lib: &Library, name: &str, imported: &str) -> (PathBuf, String) {
+        let path = lib.directory.join("Capture").join(name);
+        image::DynamicImage::ImageRgb8(image::RgbImage::new(8, 6))
+            .save(&path)
+            .unwrap();
+        let id = lib.add_asset(&path).unwrap().id;
+        let facts = rawtonic_ingest::capture::capture_facts(&path).unwrap();
+        assert_eq!(facts.captured, None, "a date-less scan");
+        lib.import_wall_capture_time_with_facts(
+            &id,
+            &rawtonic_metadata::XmpDateTime::parse(imported).unwrap(),
+            Some(&facts),
+        )
+        .unwrap();
+        assert!(lib.capture_override(&id).unwrap().is_some());
+        (path, id)
+    }
+
+    #[test]
+    fn reset_takes_a_date_less_scan_back_to_no_time() {
+        use rawtonic_catalog::Mode;
+        let temp = tempfile::tempdir().unwrap();
+        let lib = Library::create(&temp.path().join("Job"), "Job", Mode::Session).unwrap();
+        let (scan, scan_id) = imported_scan(&lib, "Scan.jpg", "1987-06-05T04:03:02");
+        let camera = camera_jpeg(&lib, "B.jpg", "2026:10:30 23:45:00");
+        let camera_id = lib.add_asset(&camera).unwrap().id;
+        let hash = sha256(&scan);
+        let selection = [&scan, &camera].map(|p| p.to_string_lossy().into_owned());
+
+        // The camera photograph gets a correction too: a mixed selection.
+        let found = preview(&selection[1..]);
+        let library = PathBuf::from(found.library.clone().unwrap());
+        let shifted = plan(&found.items, &hours(false, "1"));
+        assert!(
+            apply(&library, &shifted.changes)
+                .unwrap()
+                .conflicts
+                .is_empty()
+        );
+        // The scan's imported time, moved by an hour and back with Shift
+        // Capture Time: its `.rrdata` carries it then, as after any edit
+        // of its time.
+        let found = preview(&selection[..1]);
+        assert!(found.items[0].dateless && found.items[0].source.is_none());
+        let there = plan(&found.items, &hours(false, "1"));
+        assert!(
+            apply(&library, &there.changes)
+                .unwrap()
+                .conflicts
+                .is_empty()
+        );
+        let found = preview(&selection[..1]);
+        let back = plan(&found.items, &hours(true, "1"));
+        assert_eq!(
+            back.changes[0].after.as_ref().unwrap().local,
+            "1987-06-05 04:03:02"
+        );
+        assert!(apply(&library, &back.changes).unwrap().conflicts.is_empty());
+        let shown = || crate::exif_processing::read_rrexif_sidecar(&scan).unwrap_or_default();
+        assert_eq!(shown()["DateTimeOriginal"], "1987-06-05 04:03:02");
+
+        // Reset on both: Apply has two to write, the scan back to no time.
+        let found = preview(&selection);
+        assert_eq!(found.items.len(), 2, "{:?}", found.excluded);
+        let reset = plan(&found.items, &PlanRequest::Reset);
+        assert_eq!(reset.changes.len(), 2);
+        let scan_change = reset
+            .changes
+            .iter()
+            .find(|c| c.asset_id == scan_id)
+            .unwrap();
+        assert_eq!(scan_change.new, None);
+        assert_eq!(scan_change.after, None);
+        let applied = apply(&library, &reset.changes).unwrap();
+        assert!(applied.conflicts.is_empty() && applied.failed.is_empty());
+        let lib = Library::open(&library).unwrap();
+        assert_eq!(lib.capture_override(&scan_id).unwrap(), None);
+        assert_eq!(lib.capture_override(&camera_id).unwrap(), None);
+        // What the app shows and exports of the scan has no capture time.
+        assert!(!shown().contains_key("DateTimeOriginal"), "{:?}", shown());
+        let stated = std::fs::read_to_string(scan.with_extension("xmp"))
+            .ok()
+            .and_then(|text| rawtonic_metadata::read_capture_time(&text).unwrap());
+        assert_eq!(stated, None, "the XMP date written is removed");
+        let pinned = crate::export_processing::pin_photos(
+            std::slice::from_ref(&selection[0]),
+            None,
+            None,
+            None,
+        )
+        .unwrap();
+        assert!(pinned[0].capture.is_none());
+        // Nothing left to reset; Undo brings the imported time back.
+        let found = preview(&selection[..1]);
+        assert!(found.items.is_empty(), "a scan without a time is left out");
+        let undone = apply(&library, &applied.undo).unwrap();
+        assert!(undone.conflicts.is_empty());
+        assert_eq!(
+            lib.capture_override(&scan_id).unwrap().unwrap().local,
+            "1987-06-05 04:03:02"
+        );
+        assert_eq!(shown()["DateTimeOriginal"], "1987-06-05 04:03:02");
+        assert_eq!(sha256(&scan), hash, "the scan file is never written");
+    }
+
+    #[test]
+    fn use_xmp_gives_a_date_less_scan_the_sidecar_s_time() {
+        use crate::xmp_review::{XmpChoice, session_xmp_resolve, session_xmp_undo};
+        use tauri::async_runtime::block_on;
+        let temp = tempfile::tempdir().unwrap();
+        let lib = Library::create(
+            &temp.path().join("Job"),
+            "Job",
+            rawtonic_catalog::Mode::Session,
+        )
+        .unwrap();
+        let (scan, id) = imported_scan(&lib, "Scan.jpg", "1987-06-05T04:03:02");
+        let imported = lib.capture_override(&id).unwrap();
+        lib.sync_xmp(&id).unwrap();
+        // Another editor sets another date in the sidecar.
+        let xmp = scan.with_extension("xmp");
+        let text = std::fs::read_to_string(&xmp).unwrap();
+        let other = text.replace("1987-06-05T04:03:02", "1991-02-03T10:20:30");
+        assert_ne!(other, text);
+        std::fs::write(&xmp, other).unwrap();
+        assert!(lib.sync_xmp(&id).is_err(), "a conflict");
+
+        let scan_path = scan.to_string_lossy().into_owned();
+        let directory = lib.directory.to_string_lossy().into_owned();
+        let report = block_on(session_xmp_resolve(
+            directory.clone(),
+            vec![scan_path.clone()],
+            XmpChoice::Xmp,
+        ))
+        .unwrap();
+        assert_eq!(report.read, std::slice::from_ref(&scan_path));
+        // The sidecar's time wins over the imported one, and stays there.
+        let chosen = lib.capture_override(&id).unwrap().unwrap();
+        assert_eq!(chosen.local, "1991-02-03 10:20:30");
+        let stated = |path: &Path| {
+            rawtonic_metadata::read_capture_time(&std::fs::read_to_string(path).unwrap())
+                .unwrap()
+                .unwrap()
+                .to_xmp()
+        };
+        assert!(
+            stated(&xmp).starts_with("1991-02-03T10:20:30"),
+            "{}",
+            stated(&xmp)
+        );
+        let shown = || crate::exif_processing::read_rrexif_sidecar(&scan).unwrap();
+        assert_eq!(shown()["DateTimeOriginal"], "1991-02-03 10:20:30");
+
+        // Its undo brings the imported time back.
+        let undone = block_on(session_xmp_undo(directory, report.undo.clone())).unwrap();
+        assert!(undone.failed.is_empty(), "{:?}", undone.failed);
+        assert_eq!(lib.capture_override(&id).unwrap(), imported);
+        assert_eq!(shown()["DateTimeOriginal"], "1987-06-05 04:03:02");
     }
 
     /// A camera JPEG in a session's Capture folder, with its capture time,
@@ -909,7 +1130,9 @@ mod tests {
 
     #[test]
     fn exif_updates_remove_absent_fields() {
-        let updates = exif_updates(&CaptureTime::new("2026-10-30 12:00:00", None, None).unwrap());
+        let updates = exif_updates(Some(
+            &CaptureTime::new("2026-10-30 12:00:00", None, None).unwrap(),
+        ));
         assert_eq!(updates["DateTimeOriginal"], "2026-10-30 12:00:00");
         assert_eq!(updates["SubSecTimeOriginal"], "");
         assert_eq!(updates["OffsetTimeOriginal"], "");

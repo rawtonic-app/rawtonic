@@ -399,6 +399,18 @@ fn timing_of_the_synchronous_header_read_and_the_facts_pass() {
         .unwrap()
         .set_len(24 << 20)
         .expect("G72_DIR must extend files sparsely");
+    // `set_len` also succeeds where the volume allocates the extension:
+    // only fewer allocated blocks than the length show it is sparse (Unix;
+    // elsewhere the run is not checked).
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let allocated = fs::metadata(&probe).unwrap().blocks() * 512;
+        assert!(
+            allocated < 1 << 20,
+            "G72_DIR allocated {allocated} bytes for a 24 MiB sparse file: it would fill the volume"
+        );
+    }
     assert!(link.is_file(), "hard link must be a real link on G72_DIR");
     fs::remove_file(&probe).unwrap();
     fs::remove_file(&link).unwrap();

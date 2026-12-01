@@ -471,6 +471,9 @@
       "shift": "Deslocar em"
     },
     "nothingToChange": "Nada a alterar.",
+    "noTimeAgain_one": "{{name}} não tem hora de captura no arquivo e voltará a não ter nenhuma.",
+    "noTimeAgain_many": "{{count}} fotos, como {{name}}, não têm hora de captura no arquivo e voltarão a não ter nenhuma.",
+    "noTimeAgain_other": "{{count}} fotos, como {{name}}, não têm hora de captura no arquivo e voltarão a não ter nenhuma.",
     "notInLibrary": "Deslocar hora de captura funciona com fotos de uma sessão ou um catálogo. Adicione primeiro estas fotos a um deles.",
     "outOfRange_one": "{{name}} sairia dos anos 0001–9999. Nada pode ser aplicado.",
     "outOfRange_many": "{{count}} fotos, como {{name}}, sairiam dos anos 0001–9999. Nada pode ser aplicado.",

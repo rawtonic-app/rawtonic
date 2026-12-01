@@ -493,6 +493,10 @@
       "shift": "Przesuń o"
     },
     "nothingToChange": "Nic do zmiany.",
+    "noTimeAgain_one": "{{name}} nie ma czasu wykonania w pliku i znów nie będzie go mieć.",
+    "noTimeAgain_few": "{{count}} zdjęcia, np. {{name}}, nie mają czasu wykonania w pliku i znów nie będą go mieć.",
+    "noTimeAgain_many": "{{count}} zdjęć, np. {{name}}, nie ma czasu wykonania w pliku i znów nie będzie go mieć.",
+    "noTimeAgain_other": "{{count}} zdjęcia, np. {{name}}, nie mają czasu wykonania w pliku i znów nie będą go mieć.",
     "notInLibrary": "Przesuwanie czasu wykonania działa na zdjęciach w sesji lub katalogu. Najpierw dodaj te zdjęcia do jednego z nich.",
     "outOfRange_one": "{{name}} wyszłoby poza lata 0001–9999. Nie można niczego zastosować.",
     "outOfRange_few": "{{count}} zdjęcia, np. {{name}}, wyszłyby poza lata 0001–9999. Nie można niczego zastosować.",
