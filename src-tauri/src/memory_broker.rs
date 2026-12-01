@@ -2249,29 +2249,32 @@ mod tests {
             .unwrap();
         let run = Arc::new(ExportRun::default());
         let request = Request::new(Class::Export, "export of a photo", 200 * MB);
-        let started = Arc::new(AtomicBool::new(false));
+        // Waits no loaded machine reaches: while the click holds its grant
+        // the photo is still waiting, whatever the test's own pace is.
+        let never = AloneWaits {
+            asked: Duration::from_secs(3_600),
+            other: Duration::from_secs(3_600),
+        };
+        let cancel = Arc::new(AtomicBool::new(false));
         let photo = {
-            let (run, started) = (Arc::clone(&run), Arc::clone(&started));
+            let (run, cancel) = (Arc::clone(&run), Arc::clone(&cancel));
             std::thread::spawn(move || {
-                let admitted = admit_export_photo_with(
+                admit_export_photo_with(
                     broker,
                     &room_of(room),
                     Duration::from_millis(5),
-                    TEST_WAITS,
+                    never,
                     &run,
                     request,
                     None,
-                    || false,
-                );
-                started.store(true, Ordering::SeqCst);
-                admitted
+                    || cancel.load(Ordering::SeqCst),
+                )
+                .is_some()
             })
         };
-        std::thread::sleep(TEST_WAITS.other * 2);
-        assert!(!started.load(Ordering::SeqCst), "it waits for the click");
         // Meanwhile the open photo's frame and AI Denoise decode are held at
-        // once (they never wait), and another asked run is decided.
-        let start = Instant::now();
+        // once (they never wait), and another asked run is decided: both
+        // return at once by construction, the photo is waiting beside them.
         let frame = broker.hold(
             Class::Visible,
             "visible frame",
@@ -2287,12 +2290,45 @@ mod tests {
                 None,
             )
             .expect("an asked run is never held back by an export");
-        assert!(start.elapsed() < Duration::from_millis(100));
+        assert!(!photo.is_finished(), "the photo still waits for the click");
         drop((frame, fill));
-        // Once the click's grant is held longer than `waits.asked`, the
-        // photo alone starts beside it.
-        let photo = photo.join().unwrap().expect("alone, after the asked wait");
-        assert!(start.elapsed() >= TEST_WAITS.other);
+        cancel.store(true, Ordering::SeqCst);
+        assert!(!photo.join().unwrap(), "a cancelled photo gives up");
+        drop(click);
+        assert!(broker.held().is_empty());
+    }
+
+    /// Once a run the photographer asked for has held its grant for longer
+    /// than `waits.asked`, a photo without room starts alone beside it.
+    #[test]
+    fn a_waiting_export_photo_starts_alone_after_the_asked_wait() {
+        let broker: &'static Broker = Box::leak(Box::new(Broker::new()));
+        let room: &'static AtomicU64 = Box::leak(Box::new(AtomicU64::new(1_000)));
+        let click = broker
+            .try_reserve(
+                Request::new(Class::Asked, "AI subject click", 500 * MB).exclusive(),
+                &room_of(room),
+                false,
+                Duration::ZERO,
+                None,
+            )
+            .unwrap();
+        let run = Arc::new(ExportRun::default());
+        let request = Request::new(Class::Export, "export of a photo", 200 * MB);
+        let start = Instant::now();
+        let photo = admit_export_photo_with(
+            broker,
+            &room_of(room),
+            Duration::from_millis(5),
+            TEST_WAITS,
+            &run,
+            request,
+            None,
+            || false,
+        )
+        .expect("alone, after the asked wait");
+        // A lower bound only: a loaded machine may take longer.
+        assert!(start.elapsed() >= TEST_WAITS.asked);
         drop((photo, click));
         assert!(broker.held().is_empty());
     }
