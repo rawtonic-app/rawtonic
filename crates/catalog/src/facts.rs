@@ -267,22 +267,35 @@ impl Library {
             &self.conn,
             rusqlite::TransactionBehavior::Immediate,
         )?;
-        let unread: bool = tx
+        let written = self.write_facts_in(&tx, id, facts)?;
+        if written {
+            crate::capture_time::apply_imported_capture_time(&tx, id)?;
+        }
+        tx.commit()?;
+        Ok(written)
+    }
+
+    /// `record_facts` inside the caller's transaction, without comparing an
+    /// imported capture time yet (the caller does, once its own import is
+    /// waiting too). Returns whether the asset exists.
+    pub(crate) fn write_facts_in(
+        &self,
+        conn: &Connection,
+        id: &str,
+        facts: &CaptureFacts,
+    ) -> Result<bool> {
+        let unread: bool = conn
             .query_row("SELECT facts_read=0 FROM assets WHERE id=?", [id], |r| {
                 r.get(0)
             })
             .optional()?
             .unwrap_or(false);
-        let written = write_facts(&tx, id, facts)?.0;
+        let written = write_facts(conn, id, facts)?.0;
         // The file's time is known now: the adopted sidecar's capture time
         // can be compared with it (`capture_time::adopt_sidecar`).
         if written && unread {
-            self.adopt_sidecar_on_disk(&tx, id, &self.asset(id)?.path)?;
+            self.adopt_sidecar_on_disk(conn, id, &self.asset(id)?.path)?;
         }
-        if written {
-            crate::capture_time::apply_imported_capture_time(&tx, id)?;
-        }
-        tx.commit()?;
         Ok(written)
     }
 

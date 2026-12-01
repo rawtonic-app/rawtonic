@@ -435,6 +435,8 @@
       "shift": "移动"
     },
     "nothingToChange": "没有需要更改的内容。",
+    "noTimeAgain_one": "{{name}} 的文件中没有拍摄时间，将恢复为无拍摄时间。",
+    "noTimeAgain_other": "{{name}} 等 {{count}} 张照片的文件中没有拍摄时间，将恢复为无拍摄时间。",
     "notInLibrary": "调整拍摄时间适用于会话或目录中的照片。请先将这些照片添加到其中。",
     "outOfRange_one": "{{name}} 将超出 0001–9999 年范围。无法应用。",
     "outOfRange_other": "{{name}} 等 {{count}} 张照片将超出 0001–9999 年范围。无法应用。",

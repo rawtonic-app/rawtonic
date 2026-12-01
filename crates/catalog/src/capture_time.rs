@@ -465,7 +465,8 @@ pub(crate) fn capture_write(conn: &Connection, id: &str) -> Result<(CaptureWrite
 /// time other than the file's (Lightroom's Edit Capture Time, or Rawtonic's
 /// own in a sidecar written by another library) becomes the correction,
 /// replacing the library's; the file's own time removes the library's
-/// correction (the sidecar is what the library takes). A sidecar without
+/// correction (the sidecar is what the library takes); for a file read that
+/// states no time any sidecar time is a correction. A sidecar without
 /// one leaves the correction as it is, and so does a photograph whose
 /// file was not read yet: the facts pass takes it then
 /// (`Library::adopt_sidecar_on_disk`). Only the catalog is written.
@@ -482,36 +483,49 @@ pub(crate) fn adopt_sidecar(
     };
     // The file's time with the fraction and offset it states (none known
     // for photographs whose facts were read before schema 28: whole
-    // seconds then).
-    let camera: Option<CaptureTime> = conn
+    // seconds then), and whether the file was read at all.
+    let row: Option<(bool, Option<CaptureTime>)> = conn
         .query_row(
-            "SELECT capture_time,capture_subsec,capture_offset FROM assets WHERE id=?",
+            "SELECT facts_read IN (1,2),capture_time,capture_subsec,capture_offset FROM assets WHERE id=?",
             [id],
             |r| {
-                Ok(r.get::<_, Option<String>>(0)?.map(|local| CaptureTime {
-                    local,
-                    subsec: r.get(1).ok().flatten(),
-                    offset: r.get(2).ok().flatten(),
-                }))
+                Ok((
+                    r.get(0)?,
+                    r.get::<_, Option<String>>(1)?.map(|local| CaptureTime {
+                        local,
+                        subsec: r.get(2).ok().flatten(),
+                        offset: r.get(3).ok().flatten(),
+                    }),
+                ))
             },
         )
-        .optional()?
-        .flatten();
-    let Some(camera) = camera.filter(|c| !c.local.is_empty()) else {
+        .optional()?;
+    let Some((read, camera)) = row else {
         return Ok(());
     };
-    let current = override_of(conn, id)?;
-    if current
-        .as_ref()
-        .is_some_and(|c| c.to_xmp().same_moment(stated))
-    {
-        // The library's own correction, as it wrote it.
+    let camera = camera.filter(|c| !c.local.is_empty());
+    // Not read yet: the facts pass compares it then. A file read that
+    // states no time (a date-less scan) has nothing the sidecar's could
+    // equal: its time is the correction (G72).
+    if camera.is_none() && !read {
+        return Ok(());
+    }
+    let current = override_of(conn, id)?.map(|c| c.to_xmp());
+    if current.as_ref().is_some_and(|c| states_no_more(c, stated)) {
+        // The library's own correction, as it wrote it (or with less: a
+        // field another editor left out stays the library's).
         conn.execute(
             "UPDATE metadata SET xmp_capture=? WHERE asset_id=?",
             params![stated.to_xmp(), id],
         )?;
-    } else if stated.same_moment(&camera.to_xmp()) {
-        // The file's time: no correction (equal times create none).
+    } else if !current.as_ref().is_some_and(|c| c.same_moment(stated))
+        && camera
+            .as_ref()
+            .is_some_and(|camera| stated.same_moment(&camera.to_xmp()))
+    {
+        // The file's time: no correction (equal times create none). The
+        // library's correction with a field added (below) is no file
+        // time, even where the file leaves that field out.
         conn.execute("DELETE FROM capture_overrides WHERE asset_id=?", [id])?;
         conn.execute(
             "UPDATE metadata SET xmp_capture=NULL WHERE asset_id=?",
@@ -532,6 +546,17 @@ pub(crate) fn adopt_sidecar(
     Ok(())
 }
 
+/// Whether `stated` is the moment `current` is and states no fraction or
+/// UTC offset `current` leaves out: a sidecar that adds one is a new
+/// correction, so the field the photographer chose there is kept.
+/// (A fraction of zeros is a field stated too: `.000` says the time was
+/// kept to the millisecond.)
+fn states_no_more(current: &XmpDateTime, stated: &XmpDateTime) -> bool {
+    current.same_moment(stated)
+        && (stated.fraction.is_none() || current.fraction.is_some())
+        && (stated.utc_offset().is_none() || current.utc_offset().is_some())
+}
+
 /// Applies a deferred catalog wall time inside the caller's transaction.
 /// The camera facts stay untouched; imported values never replace a correction.
 pub(crate) fn apply_imported_capture_time(conn: &Connection, id: &str) -> Result<()> {
@@ -549,11 +574,43 @@ pub(crate) fn apply_imported_capture_time(conn: &Connection, id: &str) -> Result
         conn.execute("DELETE FROM pending_capture_times WHERE asset_id=?", [id])?;
         return Ok(());
     }
+    // A photograph whose file was never read has nothing to compare yet:
+    // the import stays waiting, a camera time may still appear later.
+    let facts_read: Option<bool> = conn
+        .query_row(
+            "SELECT facts_read IN (1,2) FROM assets WHERE id=?",
+            [id],
+            |r| r.get(0),
+        )
+        .optional()?;
+    let Some(comparable) = facts_read else {
+        return Ok(());
+    };
+    if !comparable {
+        return Ok(());
+    }
+    // A file that states no capture time at all (a date-less scan) has
+    // nothing to compare with, so the imported Capture One time becomes the
+    // correction itself, without a UTC offset: the photographer set that
+    // date on purpose and no file value must override it (G72, coordinator
+    // 2026-12-01).
     let camera: Option<(String, Option<String>, Option<String>)> = conn.query_row(
-        "SELECT capture_time,capture_subsec,capture_offset FROM assets WHERE id=? AND facts_read IN (1,2) AND capture_time IS NOT NULL AND capture_time<>''",
+        "SELECT capture_time,capture_subsec,capture_offset FROM assets WHERE id=? AND capture_time IS NOT NULL AND capture_time<>''",
         [id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
     ).optional()?;
     let Some((local, subsec, offset)) = camera else {
+        let value = XmpDateTime::parse(&pending)
+            .ok_or_else(|| anyhow::anyhow!("Invalid imported capture time"))?;
+        let corrected = CaptureTime::from_xmp(&value)?;
+        conn.execute(
+            "INSERT INTO capture_overrides(asset_id,captured,subsec,offset) VALUES(?,?,?,?)",
+            params![id, corrected.local, corrected.subsec, corrected.offset],
+        )?;
+        conn.execute(
+            "UPDATE metadata SET xmp_status='pending' WHERE asset_id=? AND xmp_status='synced'",
+            [id],
+        )?;
+        conn.execute("DELETE FROM pending_capture_times WHERE asset_id=?", [id])?;
         return Ok(());
     };
     // A camera time this library cannot compare with (the facts' own check
@@ -632,6 +689,21 @@ impl Library {
         id: &str,
         value: &XmpDateTime,
     ) -> Result<(), CatalogError> {
+        self.import_wall_capture_time_with_facts(id, value, None)
+    }
+
+    /// `import_wall_capture_time` together with the `facts` just read from
+    /// the photograph's file (`record_facts`), in one transaction: this
+    /// import waits before the facts are compared, so a value an earlier
+    /// import left waiting (a date-less scan imported by an older version)
+    /// never becomes the correction in its place. A correction the
+    /// photograph has still wins over both.
+    pub fn import_wall_capture_time_with_facts(
+        &self,
+        id: &str,
+        value: &XmpDateTime,
+        facts: Option<&crate::CaptureFacts>,
+    ) -> Result<(), CatalogError> {
         let mut value = value.clone();
         value.offset = None;
         CaptureTime::from_xmp(&value)?;
@@ -641,6 +713,9 @@ impl Library {
              ON CONFLICT(asset_id) DO UPDATE SET wall_time=excluded.wall_time",
             params![id, value.to_xmp()],
         )?;
+        if let Some(facts) = facts {
+            self.write_facts_in(&tx, id, facts)?;
+        }
         apply_imported_capture_time(&tx, id)?;
         tx.commit()?;
         Ok(())

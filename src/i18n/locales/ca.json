@@ -471,6 +471,9 @@
       "shift": "Desplaça"
     },
     "nothingToChange": "Res a canviar.",
+    "noTimeAgain_one": "{{name}} no té hora de captura al fitxer i tornarà a no tenir-ne.",
+    "noTimeAgain_many": "{{count}} fotos, com {{name}}, no tenen hora de captura al fitxer i tornaran a no tenir-ne.",
+    "noTimeAgain_other": "{{count}} fotos, com {{name}}, no tenen hora de captura al fitxer i tornaran a no tenir-ne.",
     "notInLibrary": "Desplaça l'hora de captura funciona amb fotos d'una sessió o un catàleg. Afegeix primer aquestes fotos a un d'ells.",
     "outOfRange_one": "{{name}} sortiria dels anys 0001–9999. No es pot aplicar res.",
     "outOfRange_many": "{{count}} fotos, com {{name}}, sortirien dels anys 0001–9999. No es pot aplicar res.",

@@ -435,6 +435,8 @@
       "shift": "移動"
     },
     "nothingToChange": "沒有需要變更的內容。",
+    "noTimeAgain_one": "{{name}} 的檔案中沒有拍攝時間，將恢復為無拍攝時間。",
+    "noTimeAgain_other": "{{name}} 等 {{count}} 張照片的檔案中沒有拍攝時間，將恢復為無拍攝時間。",
     "notInLibrary": "調整拍攝時間適用於工作階段或目錄中的照片。請先將這些照片加入其中。",
     "outOfRange_one": "{{name}} 將超出 0001–9999 年範圍。無法套用。",
     "outOfRange_other": "{{name}} 等 {{count}} 張照片將超出 0001–9999 年範圍。無法套用。",
