@@ -1507,8 +1507,25 @@ pub fn shared_photo_refusal(
                 source.display(),
                 other.display()
             ),
-            photos: groups.iter().filter(|group| !group.is_empty()).count(),
+            photos: photos_moved(&groups),
         }))
+}
+
+/// The photos a trash of `groups` moves, as the question counts them: each
+/// image file (a RAW and the JPEG companion that goes with it are two, so
+/// the question never says only one name moves), and a virtual copy one.
+fn photos_moved(groups: &[Vec<PathBuf>]) -> usize {
+    groups
+        .iter()
+        .filter(|group| !group.is_empty())
+        .map(|group| {
+            group
+                .iter()
+                .filter(|path| is_supported_image_file(path))
+                .count()
+                .max(1)
+        })
+        .sum()
 }
 
 /// The photos of `photos` whose file is also a photo of the active library
@@ -1770,6 +1787,34 @@ mod tests {
             crate::session_bridge::companion_of(&capture.join("A.RAF")),
             Some(capture.join("A.JPG"))
         );
+    }
+
+    /// The hard-link question counts what the trash moves (G40, HLT2): a
+    /// RAW with its registered JPEG companion is two photos, so the question
+    /// about a shared companion never says that only one name goes.
+    #[test]
+    fn a_raw_with_its_jpeg_companion_counts_as_two_photos_moved() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = session(tmp.path());
+        let capture = dir.join("Capture");
+        fs::create_dir_all(&capture).unwrap();
+        fs::write(capture.join("A.RAF"), "raw").unwrap();
+        fs::write(capture.join("A.JPG"), "jpeg").unwrap();
+        fs::write(capture.join("B.RAF"), "raw b").unwrap();
+        let lib = rawtonic_catalog::Library::open(&dir).unwrap();
+        let planned = lib
+            .plan_add(&capture.join("A.RAF"), Default::default())
+            .unwrap()
+            .with_companion("A.JPG")
+            .unwrap();
+        lib.insert_planned(vec![planned]).unwrap();
+        let raw = capture.join("A.RAF").to_string_lossy().into_owned();
+        let (groups, _) = trash_groups(std::slice::from_ref(&raw), false).unwrap();
+        assert_eq!(groups.len(), 1, "{groups:?}");
+        assert_eq!(photos_moved(&groups), 2, "{groups:?}");
+        let other = capture.join("B.RAF").to_string_lossy().into_owned();
+        let (groups, _) = trash_groups(&[raw, other], false).unwrap();
+        assert_eq!(photos_moved(&groups), 3, "{groups:?}");
     }
 
     #[test]

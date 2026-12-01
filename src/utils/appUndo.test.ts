@@ -390,6 +390,37 @@ it('keeps the history when the open session moves: rating → move → undo move
   expect(useCatalogUndoStore.getState().filesFuture).toHaveLength(0);
 });
 
+it('a refused file action keeps file Redo; a successful one discards it (G40)', async () => {
+  const { fileAction, fileOperationTravel } = await import('./appUndo');
+  useUIStore.setState({ activeView: 'library' });
+  const renamed = { id: 'rename-1', kind: 'rename' };
+  await fileAction(async () => renamed);
+  await undo(async () => {
+    fileOperationTravel('undo', renamed);
+  });
+  expect(useCatalogUndoStore.getState().filesFuture).toHaveLength(1);
+  const before = useCatalogUndoStore.getState();
+  // A trash refused because the drive has no Trash: nothing changed, and
+  // the native journal keeps its Redo list, so the app does too.
+  await expect(fileAction(() => Promise.reject('has no usable Trash on its drive'), 'trash')).rejects.toBe(
+    'has no usable Trash on its drive'
+  );
+  const after = useCatalogUndoStore.getState();
+  expect(after.filesFuture).toEqual(before.filesFuture);
+  expect(after.fileRedoBlocked).toBe(before.fileRedoBlocked);
+  expect(after.filesPast).toEqual(before.filesPast);
+  const redoFile = vi.fn();
+  await redo(redoFile);
+  expect(redoFile).toHaveBeenCalled();
+
+  // A success discards it.
+  await undo(async () => {
+    fileOperationTravel('undo', renamed);
+  });
+  await fileAction(async () => ({ id: 'trash-1', kind: 'trash' }));
+  expect(useCatalogUndoStore.getState().filesFuture).toEqual([]);
+});
+
 it('a new metadata branch prevents the discarded native file redo from returning', async () => {
   const { fileAction, fileOperationTravel } = await import('./appUndo');
   useUIStore.setState({ activeView: 'library' });

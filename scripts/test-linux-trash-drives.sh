@@ -71,9 +71,11 @@ check "tmpfs drives" "$out" 3 || status=1
 rm -f "$out"
 
 if [[ -n "$btrfs_dir" ]]; then
-  sub="$btrfs_dir/hlt-subvolume"
-  data="$btrfs_dir/hlt-data"
-  mkdir -p "$data"
+  # A fresh folder of this run only; nothing else below DIR is touched.
+  run_dir="$(mktemp -d "$btrfs_dir/trash-drives.XXXXXX")"
+  sub="$run_dir/subvolume"
+  data="$run_dir/data"
+  mkdir "$data"
   btrfs subvolume create "$sub" >/dev/null
   out="$(mktemp)"
   XDG_DATA_HOME="$data" RAWTONIC_TEST_FOREIGN_DRIVE="$sub" \
@@ -81,7 +83,7 @@ if [[ -n "$btrfs_dir" ]]; then
     file_operations::tests::foreign_drive >"$out" 2>&1 || true
   check "btrfs subvolume" "$out" 2 || status=1
   rm -f "$out"
-  rm -rf -- "$sub" "$data"
+  rm -rf -- "$run_dir"
 fi
 [[ $status -eq 0 ]] && echo "trash-drives: PASS"
 exit $status

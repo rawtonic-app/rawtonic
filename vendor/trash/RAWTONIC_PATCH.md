@@ -17,10 +17,16 @@ or it is a btrfs subvolume or bind mount below the home Trash's mount),
 trash 5.4.0 copied the item into the home Trash on another drive and deleted
 the original. That splits a hard link (the other name keeps the original,
 the Trash holds a copy) and Rawtonic's Undo, a rename, then fails with
-`EXDEV`. A Trash that only renames keeps every item on its own drive, so
-Undo always works and no hard link is split; an item whose drive has no
-usable Trash is refused and stays where it is. GNOME's GIO also refuses to
-trash such files rather than copy them.
+`EXDEV`. A Trash that only renames keeps every item on its own drive, so no
+hard link is split and Undo no longer fails on a copy in another drive's
+Trash (it still refuses, as before, when something else now takes the
+item's old place); an item whose drive has no usable Trash is refused and
+stays where it is. GNOME's GIO also refuses to trash such files rather than
+copy them.
+
+The empty placeholder the move reserved in the Trash is removed again when
+the rename fails, only while it is still the same file (device and inode)
+and still empty.
 
 Rawtonic's tests: `rawtonic-app file_operations::tests::foreign_drive` (run by
 `scripts/test-linux-trash-drives.sh` on real second file systems).

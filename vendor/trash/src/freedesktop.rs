@@ -14,7 +14,7 @@ use std::{
     io::{BufRead, BufReader, ErrorKind, Write},
     os::unix::{
         ffi::{OsStrExt, OsStringExt},
-        fs::PermissionsExt,
+        fs::{MetadataExt, PermissionsExt},
     },
     path::{Component, Path, PathBuf},
 };
@@ -593,19 +593,27 @@ fn move_items_no_replace(src: impl AsRef<Path>, dst: impl AsRef<Path>) -> Result
     let dst = dst.as_ref();
 
     try_creating_placeholders(src, dst)?;
+    // The placeholder this call made, so a failed rename removes only it.
+    let placeholder = dst.symlink_metadata().ok().map(|m| (m.dev(), m.ino()));
 
     // Rawtonic: only a rename, never copy + delete (vendor/trash/RAWTONIC_PATCH.md).
     // A copy splits hard links and cannot be put back by a rename, so a Trash
     // on another drive refuses the item (the error keeps `CrossesDevices`).
     let Err(e) = std::fs::rename(src, dst) else { return Ok(()) };
-    remove_placeholder(dst);
+    if let Some(placeholder) = placeholder {
+        remove_placeholder(dst, placeholder);
+    }
     Err((src.to_owned(), e))
 }
 
 /// Removes the empty placeholder `try_creating_placeholders` made when the
-/// rename did not happen (only while it is still empty).
-fn remove_placeholder(dst: &Path) {
+/// rename did not happen: only while it is still that file (device and
+/// inode) and still empty.
+fn remove_placeholder(dst: &Path, placeholder: (u64, u64)) {
     let Ok(metadata) = dst.symlink_metadata() else { return };
+    if (metadata.dev(), metadata.ino()) != placeholder {
+        return;
+    }
     let removed = if metadata.is_dir() {
         std::fs::remove_dir(dst)
     } else if metadata.is_file() && metadata.len() == 0 {
