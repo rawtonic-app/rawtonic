@@ -177,8 +177,8 @@ pub(crate) fn one_camera_names(conn: &Connection) -> Result<()> {
         })
         .collect();
     // The text index's update trigger changes each renamed photograph's
-    // entry by its key (migration 0041), so a whole archive is renamed at
-    // a cost in proportion to the renamed photographs only.
+    // entry by its key (migration 0041), so keeping the index current adds
+    // only per renamed photograph (finding them still reads the library).
     for (make, model, one_make, one_model) in &renames {
         tx.execute(
             "UPDATE assets SET make=?,camera=? WHERE make=? AND camera=?",
