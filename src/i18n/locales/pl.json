@@ -2650,6 +2650,7 @@
         "SQLite / rusqlite": "Baza danych biblioteki z poprawką Rawtonic dotyczącą blokowania WAL w systemie Windows.",
         "Tauri bundler": "Szablon instalatora NSIS dla Windows, dostosowany do równoległej instalacji dla pojedynczego użytkownika i dla wszystkich użytkowników.",
         "Tauri updater plugin": "„Zainstaluj aktualizację”: pobiera manifest i pakiet wydania, sprawdza podpis i zastępuje aplikację macOS.",
+        "trash": "Systemowy kosz w Windows i Linuksie, ze zmianą Rawtonic, dzięki której kosz Linuksa przenosi plik tylko w obrębie jego dysku i nigdy nie kopiuje go na inny.",
         "x509-parser": "Odczyt certyfikatów podpisu (podpisujący, ważność, dozwolone zastosowania).",
         "YuNet": "Finds faces for People masks (Shiqi Yu et al.).",
         "zune-jpegxl": "Lossless JPEG XL export (Caleb Etemesi)."

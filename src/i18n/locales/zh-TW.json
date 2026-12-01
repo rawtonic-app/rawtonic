@@ -2275,6 +2275,7 @@
         "SQLite / rusqlite": "圖庫資料庫，包含 Rawtonic 對 Windows WAL 鎖定的修正。",
         "Tauri bundler": "Windows NSIS 安裝程式範本，經過調整，支援僅為目前使用者安裝的版本與為所有使用者安裝的版本並存。",
         "Tauri updater plugin": "「安裝更新」：取得版本的清單與套件，檢查其簽章並取代 macOS App。",
+        "trash": "Windows 與 Linux 的系統垃圾桶，含 Rawtonic 的修改：Linux 垃圾桶只在檔案所在的磁碟內移動檔案，絕不複製到其他磁碟。",
         "x509-parser": "讀取簽署憑證（簽署者、有效期、允許的用途）。",
         "YuNet": "Finds faces for People masks (Shiqi Yu et al.).",
         "zune-jpegxl": "Lossless JPEG XL export (Caleb Etemesi)."
