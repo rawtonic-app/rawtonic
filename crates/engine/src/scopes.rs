@@ -336,22 +336,24 @@ pub type LayerMasks = std::sync::Arc<[(String, std::sync::Arc<MaskBitmap>)]>;
 /// frame (a zoomed drag's block extremes), for scopes limited to that layer.
 pub type LayerClipMarks = std::sync::Arc<[(String, ClippedSides)]>;
 
-/// The clipping marks of the pixels `mask` covers at all: `per_pixel` is
-/// each pixel's marks (`analytics_output` alpha, [`ClippedSides::from_marks`])
-/// at the mask's size, row-major. Nothing for another size.
+/// The clipping marks of the pixels a scope limited to `mask` counts (a
+/// nonzero weight of [`ScopeWeights::of_mask`], the rule the frame's own
+/// count uses): `per_pixel` is each pixel's marks (`analytics_output` alpha,
+/// [`ClippedSides::from_marks`]) at the mask's size, row-major. Nothing for
+/// another size.
 pub fn clip_marks_under(per_pixel: &[u8], mask: &MaskBitmap) -> ClippedSides {
-    let coverage = mask.as_raw();
-    if coverage.len() != per_pixel.len() {
+    if mask.as_raw().len() != per_pixel.len() {
         return ClippedSides::default();
     }
+    let weights = ScopeWeights::of_mask(mask);
     let marks = per_pixel
         .par_chunks(65_536)
-        .zip(coverage.par_chunks(65_536))
-        .map(|(marks, coverage)| {
+        .zip(weights.weights.par_chunks(65_536))
+        .map(|(marks, weights)| {
             marks
                 .iter()
-                .zip(coverage)
-                .filter(|(_, c)| **c > 0)
+                .zip(weights)
+                .filter(|(_, w)| **w > 0)
                 .fold(0u8, |all, (m, _)| all | m)
         })
         .reduce(|| 0, |a, b| a | b);

@@ -194,6 +194,14 @@ impl ExtremesKept {
     ) -> (Vec<usize>, Vec<bool>) {
         let copies = self.copies_to_render(proxy_id, now);
         let unchanged = self.unchanged_layers(masks);
+        // A layer whose shape changed (its mask dragged) drops the marks
+        // found under its old shape: a copy not rendered again this job
+        // must not light its triangle for a spot the mask left.
+        for (mask, _) in masks.iter().zip(&unchanged).filter(|(_, same)| !**same) {
+            for kept in &mut self.layer_marks {
+                kept.retain(|(id, _)| *id != mask.id);
+            }
+        }
         (copies, unchanged)
     }
 
@@ -626,11 +634,12 @@ mod tests {
         let start = Instant::now();
         let highlights = ClippedSides::from_marks(2 | 4);
         let shadows = ClippedSides::from_marks(1 | 32);
-        // A 4 x 1 copy: pixel 0 clips the highlights, pixel 3 the shadows;
-        // the layer covers pixels 0 and 1 only.
-        let per_pixel = [2 | 4, 0, 0, 1 | 32];
+        // A 4 x 1 copy: pixel 0 clips the highlights, pixels 2 and 3 the
+        // shadows; the layer covers pixels 0 and 1, pixel 2 below the
+        // smallest weight the frame's own count gives (`ScopeWeights`).
+        let per_pixel = [2 | 4, 0, 1 | 32, 1 | 32];
         let mask =
-            MaskBitmap::from(image::GrayImage::from_raw(4, 1, vec![255, 128, 0, 0]).unwrap());
+            MaskBitmap::from(image::GrayImage::from_raw(4, 1, vec![255, 128, 4, 0]).unwrap());
         let inside = clip_marks_under(&per_pixel, &mask);
         assert_eq!(inside, highlights);
         let mut kept = ExtremesKept::default();
@@ -652,6 +661,25 @@ mod tests {
         let marks = kept.layer_marks();
         let of = |id: &str| marks.iter().find(|(l, _)| l == id).map(|(_, m)| *m);
         assert_eq!(of("sky"), Some(highlights));
+        assert_eq!(of("face"), Some(shadows));
+        // A layer whose shape changed drops what its old shape found; an
+        // unchanged one keeps it.
+        let layer = |id: &str, feather: f64| -> MaskDefinition {
+            serde_json::from_value(serde_json::json!({
+                "id": id, "name": "Radial", "visible": true, "invert": false,
+                "opacity": 100, "adjustments": {},
+                "subMasks": [{"id": "sm1", "type": "radial", "visible": true,
+                    "mode": "additive", "invert": false, "opacity": 100,
+                    "parameters": {"centerX": 3000, "centerY": 2000, "radiusX": 1400,
+                        "radiusY": 900, "rotation": 0, "feather": feather}}]
+            }))
+            .unwrap()
+        };
+        kept.unchanged_layers(&[layer("sky", 0.5), layer("face", 0.5)]);
+        kept.begin_job(0, &[layer("sky", 0.6), layer("face", 0.5)], start);
+        let marks = kept.layer_marks();
+        let of = |id: &str| marks.iter().find(|(l, _)| l == id).map(|(_, m)| *m);
+        assert_eq!(of("sky"), None);
         assert_eq!(of("face"), Some(shadows));
         // A mask of another size finds nothing.
         let other = MaskBitmap::from(image::GrayImage::new(2, 1));
