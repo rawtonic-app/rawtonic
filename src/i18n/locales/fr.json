@@ -5727,7 +5727,7 @@
     "scopeLayer": {
       "name": "Calque : {{name}}",
       "noMask": "photo entière",
-      "noMaskTitle": "Ce calque n'a pas de masque à compter pour l'instant (il est masqué ou encore vide) : l'histogramme et les instruments montrent toute la photo",
+      "noMaskTitle": "L'image affichée n'a pas de masque de ce calque (le calque est masqué, encore vide, ou la vue Avant montre la photo non retouchée) : l'histogramme et les instruments montrent toute la photo",
       "pinTitle": "L'histogramme et les instruments comptent les pixels de ce calque, chacun autant que son masque le couvre. Cliquez pour le garder avec les autres outils.",
       "unpinTitle": "Gardé avec les autres outils. Cliquez pour que les instruments suivent à nouveau le calque sélectionné.",
       "whole": "Photo entière",

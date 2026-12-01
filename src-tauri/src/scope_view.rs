@@ -27,7 +27,7 @@ use crate::state::preview::PreviewState;
 use rawtonic_engine::mask_generation::MaskBitmap;
 use rawtonic_engine::output_color_space::OutputColorSpace;
 use rawtonic_engine::scopes::{
-    self, ClippedSides, LayerMasks, ScopeSample, ScopeView, ScopeWeights,
+    self, ClippedSides, LayerClipMarks, LayerMasks, ScopeSample, ScopeView, ScopeWeights,
 };
 
 /// At most this many points per request (the sample points' limit).
@@ -67,6 +67,7 @@ pub(crate) struct ScopedFrame {
     active_waveform_channel: Option<String>,
     interactive: bool,
     layer_masks: LayerMasks,
+    also_clipped_layers: LayerClipMarks,
 }
 
 impl ScopedFrame {
@@ -81,6 +82,7 @@ impl ScopedFrame {
             active_waveform_channel: job.active_waveform_channel.clone(),
             interactive: job.interactive,
             layer_masks: Arc::clone(&job.layer_masks),
+            also_clipped_layers: Arc::clone(&job.also_clipped_layers),
         }
     }
 
@@ -96,6 +98,7 @@ impl ScopedFrame {
             space: self.space,
             generation: self.generation,
             layer_masks: Arc::clone(&self.layer_masks),
+            also_clipped_layers: Arc::clone(&self.also_clipped_layers),
         }
     }
 }
@@ -138,8 +141,27 @@ impl LayerWeights {
 
 /// Keeps `job`'s frame as the one the scopes show (the analytics worker,
 /// for each job it counts).
-pub(crate) fn keep(preview: &PreviewState, job: &AnalyticsJob) {
+fn keep(preview: &PreviewState, job: &AnalyticsJob) {
     *lock_recover(&preview.scoped_frame) = Some(ScopedFrame::of(job));
+}
+
+/// Keeps `job`'s frame if the options are still `counted_with`, else
+/// returns the options now. Checked and kept under the options' lock, which
+/// `set_scope_view` holds while it reads the kept frame: an option change
+/// either comes before (and the worker counts again) or reads this frame.
+pub(crate) fn keep_if_options_are(
+    preview: &PreviewState,
+    job: &AnalyticsJob,
+    counted_with: &ScopeOptions,
+) -> Result<(), ScopeOptions> {
+    let now = lock_recover(&preview.scope_view);
+    let changed = now.mask_layer != counted_with.mask_layer
+        || (job.compute_waveform && now.view() != counted_with.view());
+    if changed {
+        return Err(now.clone());
+    }
+    keep(preview, job);
+    Ok(())
 }
 
 /// Sets the scopes' options; a change counts the last frame again (on the
@@ -148,18 +170,19 @@ pub(crate) fn keep(preview: &PreviewState, job: &AnalyticsJob) {
 pub async fn set_scope_view(view: ScopeOptions, app_handle: tauri::AppHandle) {
     let state = app_handle.state::<AppState>();
     let preview = &state.preview;
-    let changed = {
+    // The frame is read while the options' lock is held, so a frame the
+    // worker counted with the old options is either kept already (and
+    // counted again here) or not kept (the worker sees the change).
+    let job = {
         let mut current = lock_recover(&preview.scope_view);
-        let changed = *current != view;
+        if *current == view {
+            return;
+        }
         *current = view;
-        changed
+        lock_recover(&preview.scoped_frame)
+            .as_ref()
+            .map(ScopedFrame::again)
     };
-    if !changed {
-        return;
-    }
-    let job = lock_recover(&preview.scoped_frame)
-        .as_ref()
-        .map(ScopedFrame::again);
     let sender = lock_recover(&preview.analytics_worker_tx).clone();
     if let (Some(job), Some(sender)) = (job, sender) {
         sender.send_unless_older(job, |job| job.generation);

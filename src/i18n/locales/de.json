@@ -5510,7 +5510,7 @@
     "scopeLayer": {
       "name": "Ebene: {{name}}",
       "noMask": "ganzes Foto",
-      "noMaskTitle": "Diese Ebene hat gerade keine Maske zum Zählen (sie ist ausgeblendet oder noch leer), daher zeigen Histogramm und Messinstrumente das ganze Foto",
+      "noMaskTitle": "Das gezeigte Bild hat keine Maske dieser Ebene (die Ebene ist ausgeblendet, noch leer, oder die Vorher-Ansicht zeigt das unbearbeitete Foto), daher zeigen Histogramm und Messinstrumente das ganze Foto",
       "pinTitle": "Histogramm und Messinstrumente zählen die Pixel dieser Ebene, jedes so stark, wie seine Maske es abdeckt. Klicken, um sie auch bei anderen Werkzeugen beizubehalten.",
       "unpinTitle": "Bleibt bei anderen Werkzeugen. Klicken, damit die Messinstrumente wieder der gewählten Ebene folgen.",
       "whole": "Ganzes Foto",

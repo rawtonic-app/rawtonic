@@ -332,6 +332,32 @@ pub const MASK_WEIGHT_STEPS: u32 = 16;
 /// scopes can be limited to one of them ([`ScopeWeights::of_mask`]).
 pub type LayerMasks = std::sync::Arc<[(String, std::sync::Arc<MaskBitmap>)]>;
 
+/// Per layer id, clipping marks found under its mask by other renders of a
+/// frame (a zoomed drag's block extremes), for scopes limited to that layer.
+pub type LayerClipMarks = std::sync::Arc<[(String, ClippedSides)]>;
+
+/// The clipping marks of the pixels `mask` covers at all: `per_pixel` is
+/// each pixel's marks (`analytics_output` alpha, [`ClippedSides::from_marks`])
+/// at the mask's size, row-major. Nothing for another size.
+pub fn clip_marks_under(per_pixel: &[u8], mask: &MaskBitmap) -> ClippedSides {
+    let coverage = mask.as_raw();
+    if coverage.len() != per_pixel.len() {
+        return ClippedSides::default();
+    }
+    let marks = per_pixel
+        .par_chunks(65_536)
+        .zip(coverage.par_chunks(65_536))
+        .map(|(marks, coverage)| {
+            marks
+                .iter()
+                .zip(coverage)
+                .filter(|(_, c)| **c > 0)
+                .fold(0u8, |all, (m, _)| all | m)
+        })
+        .reduce(|| 0, |a, b| a | b);
+    ClippedSides::from_marks(marks)
+}
+
 /// Per pixel of a frame, how much the scopes count it (VSC1): a layer's
 /// mask in [`MASK_WEIGHT_STEPS`], so the scopes describe what the layer
 /// touches and a half-masked pixel counts half.

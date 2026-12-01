@@ -27945,6 +27945,7 @@ fn analytics_config(sender: LatestJobSender<AnalyticsJob>, generation: u64) -> A
         generation,
         also_clipped: Default::default(),
         layer_masks: Default::default(),
+        also_clipped_layers: Default::default(),
     }
 }
 
@@ -28176,7 +28177,7 @@ fn zoomed_drag_clipping(
             false,
         )
         .unwrap();
-        extremes = extremes.union(marks);
+        extremes = extremes.union(marks.all);
     }
     (averaged, scope(extremes))
 }

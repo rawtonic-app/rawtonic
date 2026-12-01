@@ -2830,6 +2830,7 @@ fn process_preview_job(
                     generation,
                     also_clipped: Default::default(),
                     layer_masks: layer_bitmaps.into(),
+                    also_clipped_layers: Default::default(),
                 }
             })
     } else {
@@ -3300,13 +3301,21 @@ pub(crate) fn start_analytics_worker(app_handle: tauri::AppHandle) {
             let weights = weights.as_deref();
             // A mask over the whole frame keeps every mark (with a zoomed
             // drag's block extremes, `also_clipped`). A partial mask reads
-            // the marks of the frame's pixels it covers: during a zoomed
-            // drag that frame is the averaged copy, so a clipped detail
-            // smaller than a block shows only from the release frame on
-            // (notes: parity-gaps/G23-analysis.md, VSC1 C).
+            // the marks of the frame's pixels it covers, and during a zoomed
+            // drag the block extremes found under that layer's mask
+            // (`also_clipped_layers`, scope_analytics.rs), so a clipped
+            // detail smaller than a block still lights its triangle.
             let clipped = match weights {
                 Some(w) if !w.full() => {
-                    scopes::clipped_within(&job.image, w).unwrap_or(job.clipped)
+                    let extremes = job
+                        .also_clipped_layers
+                        .iter()
+                        .find(|(id, _)| Some(id.as_str()) == options.mask_layer.as_deref())
+                        .map(|(_, marks)| *marks)
+                        .unwrap_or_default();
+                    scopes::clipped_within(&job.image, w)
+                        .unwrap_or(job.clipped)
+                        .union(extremes)
                 }
                 _ => job.clipped,
             };
@@ -3344,18 +3353,15 @@ pub(crate) fn start_analytics_worker(app_handle: tauri::AppHandle) {
                 }
                 _ => compute(&options, &mut layer_weights),
             };
-            let now = crate::scope_view::current_options(preview);
-            let changed = now.mask_layer != options.mask_layer
-                || (job.compute_waveform && now.view() != options.view());
-            if !changed {
-                break counted;
+            // The frame stays for the samples and for counting again at
+            // another view (scope_view.rs); kept only now, as its scopes go
+            // out, so a sample does not read a frame whose scopes are not
+            // yet shown, and only if the options did not change meanwhile.
+            match crate::scope_view::keep_if_options_are(preview, &job, &options) {
+                Ok(()) => break counted,
+                Err(now) => options = now,
             }
-            options = now;
         };
-        // The frame stays for the samples and for counting again at another
-        // view (scope_view.rs); kept only now, as its scopes go out, so a
-        // sample does not read a frame whose scopes are not yet shown.
-        crate::scope_view::keep(preview, &job);
         if histogram_data.is_some() || waveform_data.is_some() {
             // The scope images go by URL, not inside the event (scope_images).
             let _ = worker_app.emit(

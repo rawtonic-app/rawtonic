@@ -63,7 +63,8 @@ use crate::state::source::LoadedImage;
 use rawtonic_engine::image_processing::{
     BlockExtremes, block_extreme_pixels, downscale_f32_image_signed,
 };
-use rawtonic_engine::scopes::ClippedSides;
+use rawtonic_engine::mask_generation::MaskBitmap;
+use rawtonic_engine::scopes::{ClippedSides, LayerClipMarks, clip_marks_under};
 
 /// Long edge of the scope render's copy of the frame's input: 512 pixels
 /// hold about 175 000 of a 3:2 photo, some 680 per waveform column of 256
@@ -173,6 +174,8 @@ struct ExtremesKept {
     proxy_id: u64,
     /// Per block-extreme copy (brightest, darkest) its last marks and when.
     marks: [Option<(ClippedSides, Instant)>; 2],
+    /// Per copy, its last marks under each layer's mask (by layer id).
+    layer_marks: [Vec<(String, ClippedSides)>; 2],
     /// The copy the next job renders when the other's marks are fresh.
     next: usize,
     /// The shapes of the previous job's layers
@@ -218,12 +221,32 @@ impl ExtremesKept {
 
     /// The marks of both copies: the ones just found, and the other copy's
     /// from the previous job.
-    fn found(&mut self, copy: usize, marks: ClippedSides, now: Instant) -> ClippedSides {
+    fn found(
+        &mut self,
+        copy: usize,
+        marks: ClippedSides,
+        layer_marks: Vec<(String, ClippedSides)>,
+        now: Instant,
+    ) -> ClippedSides {
         self.marks[copy] = Some((marks, now));
+        self.layer_marks[copy] = layer_marks;
         self.marks
             .iter()
             .flatten()
             .fold(ClippedSides::default(), |all, (marks, _)| all.union(*marks))
+    }
+
+    /// Per layer, both copies' last marks under its mask (the copies' order
+    /// of layers, each id once).
+    fn layer_marks(&self) -> LayerClipMarks {
+        let mut all: Vec<(String, ClippedSides)> = Vec::new();
+        for (id, marks) in self.layer_marks.iter().flatten() {
+            match all.iter_mut().find(|(kept, _)| kept == id) {
+                Some((_, kept)) => *kept = kept.union(*marks),
+                None => all.push((id.clone(), *marks)),
+            }
+        }
+        all.into()
     }
 
     /// Per layer of `masks`, whether its shape is the previous job's layer's
@@ -334,17 +357,28 @@ fn render(
             #[cfg(feature = "performance-profiling")]
             let _stage = crate::performance::PerformanceStage::new("scope_clip_marks_render");
             let (image, at) = copies[copy];
-            let mask_bitmaps: Vec<_> = frame_masks
+            // Each layer's mask gathered where the copy's pixels came from,
+            // with its layer's id: the copy's marks under each mask are the
+            // marks of scopes limited to that layer.
+            let layer_bitmaps: Vec<(String, Arc<MaskBitmap>)> = job
+                .masks
                 .iter()
-                .zip(&proxy_masks)
-                .filter_map(|(frame, small)| match (frame, small) {
-                    (Some(frame), _) => Some(Arc::new(frame.gather(width, height, at))),
-                    (None, Some(small)) => {
-                        let at = nearest_in(at, job.source.dimensions(), small.dimensions());
-                        Some(Arc::new(small.gather(width, height, &at)))
-                    }
-                    (None, None) => None,
+                .zip(frame_masks.iter().zip(&proxy_masks))
+                .filter_map(|(def, (frame, small))| {
+                    let gathered = match (frame, small) {
+                        (Some(frame), _) => frame.gather(width, height, at),
+                        (None, Some(small)) => {
+                            let at = nearest_in(at, job.source.dimensions(), small.dimensions());
+                            small.gather(width, height, &at)
+                        }
+                        (None, None) => return None,
+                    };
+                    Some((def.id.clone(), Arc::new(gathered)))
                 })
+                .collect();
+            let mask_bitmaps: Vec<_> = layer_bitmaps
+                .iter()
+                .map(|(_, mask)| Arc::clone(mask))
                 .collect();
             let marks = gpu_processing::render_scope_clip_marks(
                 &context,
@@ -359,7 +393,12 @@ fn render(
                 },
                 job.display_space,
             )?;
-            analytics.also_clipped = kept.found(copy, marks, Instant::now());
+            let layer_marks = layer_bitmaps
+                .iter()
+                .map(|(id, mask)| (id.clone(), clip_marks_under(&marks.per_pixel, mask)))
+                .collect();
+            analytics.also_clipped = kept.found(copy, marks.all, layer_marks, Instant::now());
+            analytics.also_clipped_layers = kept.layer_marks();
             if superseded() {
                 return Ok(());
             }
@@ -507,31 +546,34 @@ mod tests {
         let mut kept = ExtremesKept::default();
         // The first job renders both copies.
         assert_eq!(kept.copies_to_render(1, at(0)), [0, 1]);
-        kept.found(0, highlights, at(0));
-        assert_eq!(kept.found(1, ClippedSides::default(), at(0)), highlights);
+        kept.found(0, highlights, vec![], at(0));
+        assert_eq!(
+            kept.found(1, ClippedSides::default(), vec![], at(0)),
+            highlights
+        );
         // Then one per job, in turn, each job's marks the union of both
         // copies' last ones.
         assert_eq!(kept.copies_to_render(1, at(100)), [0]);
         assert_eq!(
-            kept.found(0, ClippedSides::default(), at(100)),
+            kept.found(0, ClippedSides::default(), vec![], at(100)),
             ClippedSides::default()
         );
         assert_eq!(kept.copies_to_render(1, at(200)), [1]);
-        assert_eq!(kept.found(1, shadows, at(200)), shadows);
+        assert_eq!(kept.found(1, shadows, vec![], at(200)), shadows);
         assert_eq!(kept.copies_to_render(1, at(300)), [0]);
         assert_eq!(
-            kept.found(0, highlights, at(300)),
+            kept.found(0, highlights, vec![], at(300)),
             highlights.union(shadows)
         );
         // After a pause (the next drag) the other copy's marks are old:
         // both again.
         assert_eq!(kept.copies_to_render(1, at(1300)), [0, 1]);
         // Another preview base forgets the marks.
-        kept.found(0, highlights, at(1300));
-        kept.found(1, shadows, at(1300));
+        kept.found(0, highlights, vec![], at(1300));
+        kept.found(1, shadows, vec![], at(1300));
         assert_eq!(kept.copies_to_render(2, at(1350)), [0, 1]);
         assert_eq!(
-            kept.found(0, ClippedSides::default(), at(1350)),
+            kept.found(0, ClippedSides::default(), vec![], at(1350)),
             ClippedSides::default()
         );
     }
@@ -556,10 +598,10 @@ mod tests {
         };
         // Photo A: open, then drag a local adjustment with unchanged shapes.
         assert_eq!(kept.begin_job(1, &masks, at(0)), (vec![0, 1], vec![false]));
-        kept.found(0, highlights, at(0));
-        kept.found(1, highlights, at(0));
+        kept.found(0, highlights, vec![], at(0));
+        kept.found(1, highlights, vec![], at(0));
         assert_eq!(kept.begin_job(1, &masks, at(100)), (vec![0], vec![true]));
-        kept.found(0, highlights, at(100));
+        kept.found(0, highlights, vec![], at(100));
         // Photo B deliberately has the same mask shapes: neither A's shapes
         // nor its fresh clipping marks may carry across the photo change.
         assert_eq!(
@@ -567,12 +609,56 @@ mod tests {
             (vec![0, 1], vec![false])
         );
         assert_eq!(
-            kept.found(0, ClippedSides::default(), at(200)),
+            kept.found(0, ClippedSides::default(), vec![], at(200)),
             ClippedSides::default()
         );
-        kept.found(1, ClippedSides::default(), at(200));
+        kept.found(1, ClippedSides::default(), vec![], at(200));
         // Already the second job selects base-size masks, rather than 512 px.
         assert_eq!(kept.begin_job(2, &masks, at(300)), (vec![0], vec![true]));
+    }
+
+    /// A scope limited to a layer gets both copies' block-extreme marks
+    /// under that layer's mask: clipping inside it lights its triangle,
+    /// clipping outside it does not.
+    #[test]
+    fn each_layer_gets_both_copies_marks_under_its_mask() {
+        use rawtonic_engine::mask_generation::MaskBitmap;
+        let start = Instant::now();
+        let highlights = ClippedSides::from_marks(2 | 4);
+        let shadows = ClippedSides::from_marks(1 | 32);
+        // A 4 x 1 copy: pixel 0 clips the highlights, pixel 3 the shadows;
+        // the layer covers pixels 0 and 1 only.
+        let per_pixel = [2 | 4, 0, 0, 1 | 32];
+        let mask =
+            MaskBitmap::from(image::GrayImage::from_raw(4, 1, vec![255, 128, 0, 0]).unwrap());
+        let inside = clip_marks_under(&per_pixel, &mask);
+        assert_eq!(inside, highlights);
+        let mut kept = ExtremesKept::default();
+        kept.found(
+            0,
+            highlights.union(shadows),
+            vec![("sky".into(), inside)],
+            start,
+        );
+        kept.found(
+            1,
+            shadows,
+            vec![
+                ("sky".into(), ClippedSides::default()),
+                ("face".into(), shadows),
+            ],
+            start,
+        );
+        let marks = kept.layer_marks();
+        let of = |id: &str| marks.iter().find(|(l, _)| l == id).map(|(_, m)| *m);
+        assert_eq!(of("sky"), Some(highlights));
+        assert_eq!(of("face"), Some(shadows));
+        // A mask of another size finds nothing.
+        let other = MaskBitmap::from(image::GrayImage::new(2, 1));
+        assert_eq!(
+            clip_marks_under(&per_pixel, &other),
+            ClippedSides::default()
+        );
     }
 
     #[test]
