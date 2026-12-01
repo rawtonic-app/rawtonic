@@ -270,12 +270,13 @@ impl Library {
             |r| r.get(0),
         )?;
         tx.execute_batch(
-            "CREATE TEMP TABLE kept_search AS SELECT asset_id, content FROM asset_search;
+            "CREATE TEMP TABLE kept_search AS SELECT rowid AS key, asset_id, content FROM asset_search;
              DROP TABLE asset_search;",
         )?;
         tx.execute_batch(&ddl)?;
+        // Each entry keeps its key (its photograph's `search_keys` id).
         tx.execute_batch(
-            "INSERT INTO asset_search(asset_id, content) SELECT asset_id, content FROM temp.kept_search;
+            "INSERT INTO asset_search(rowid, asset_id, content) SELECT key, asset_id, content FROM temp.kept_search;
              DROP TABLE temp.kept_search;",
         )?;
         tx.commit()?;

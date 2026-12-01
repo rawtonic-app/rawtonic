@@ -527,4 +527,43 @@ fn timing_of_the_synchronous_header_read_and_the_facts_pass() {
     // Photograph 0 is shifted, so an odd count has one more than half.
     assert_eq!(corrected, count.div_ceil(2));
     assert_eq!(corrected_b, count.div_ceil(2));
+
+    // FTSR1: `G72_IMPORT` more photographs (default 1 000) imported into
+    // the read library: registration, then the import's header read and
+    // facts, one photograph after another.
+    let more: usize = std::env::var("G72_IMPORT")
+        .ok()
+        .and_then(|n| n.parse().ok())
+        .unwrap_or(1_000);
+    let mut paths = Vec::with_capacity(more);
+    for index in 0..more {
+        let file = format!("NEW_{index:06}.NEF");
+        let path = capture.join(&file);
+        fs::write(
+            &path,
+            tiff("2016:09:12 10:00:00", Some("042"), Some("+02:00")),
+        )
+        .unwrap();
+        fs::OpenOptions::new()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_len(24 << 20)
+            .unwrap();
+        let copy = lib.directory.join("Capture").join(&file);
+        fs::hard_link(&path, &copy).unwrap();
+        paths.push(copy);
+    }
+    let t = std::time::Instant::now();
+    for path in &paths {
+        let id = lib.add_asset(path).unwrap().id;
+        if let Some(facts) = capture_facts(path) {
+            lib.record_facts(&id, &facts).unwrap();
+        }
+    }
+    let imported = t.elapsed();
+    println!(
+        "FTSR1 import {more} into {count}: {imported:?} ({:.3} ms/photo)",
+        imported.as_secs_f64() * 1000.0 / more.max(1) as f64
+    );
 }
