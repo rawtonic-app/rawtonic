@@ -317,8 +317,9 @@ async fn fetch_gpu_graph(app_handle: &tauri::AppHandle, models_dir: &std::path::
 }
 
 /// What `prepare_super_resolution` found: the backend the model runs on,
-/// whether a new recipe should start with the Fast quality and, when the
-/// Fast quality cannot run there, why.
+/// whether a new recipe should start with the Fast quality (the Export
+/// dialog takes Full instead while `fast_error` says it cannot run) and,
+/// when the Fast quality cannot run there, why.
 ///
 /// Fast by default wherever the model runs on ONNX Runtime (Windows,
 /// Linux; CPU or GPU provider), Full with Core ML (macOS). Full misses
@@ -349,6 +350,15 @@ pub async fn prepare_super_resolution(app_handle: tauri::AppHandle) -> Result<Pr
     let fast_error = install_fast(&app_handle, &models_dir, &model).await.err();
     if let Some(error) = &fast_error {
         log::warn!("Super Resolution Fast quality unavailable: {error}");
+    } else if model.uses_onnx() {
+        // The Fast graph's own GPU check is queued now, not at the first
+        // Fast tile of an export (`Model::load_fast`).
+        let fast = Arc::clone(&model);
+        match tokio::task::spawn_blocking(move || fast.load_fast()).await {
+            Ok(Err(error)) => log::warn!("Super Resolution Fast graph not loaded: {error:#}"),
+            Err(error) => log::warn!("Super Resolution Fast graph not loaded: {error}"),
+            Ok(Ok(())) => {}
+        }
     }
     Ok(Prepared {
         backend: model.backend_name(),

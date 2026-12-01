@@ -159,7 +159,11 @@ export default function StudioExport({ onStarted }: { onStarted?: () => void } =
       active = false;
     };
   }, [draft.watermark, draft.watermarkKind, fonts]);
+  // Super Resolution just ticked: its default quality depends on where the model runs and is
+  // set once it is prepared (below); until then the form is neither saved nor exported.
+  const superResolutionPending = draft.superResolution && draft.superResolutionQuality === undefined;
   const formInvalid =
+    superResolutionPending ||
     !!subfolderError ||
     watermarkMissing ||
     !validNamingTemplate(draft.template, 'export') ||
@@ -194,7 +198,8 @@ export default function StudioExport({ onStarted }: { onStarted?: () => void } =
     fastError?: string | null;
     error?: string;
   } | null>(null);
-  const superResolutionWanted = planned.some((job) => job.draft.superResolution);
+  // The form counts too: a recipe saved from it needs its default quality.
+  const superResolutionWanted = draft.superResolution || planned.some((job) => job.draft.superResolution);
   useEffect(() => {
     if (!superResolutionWanted || superResolution) return;
     let active = true;
@@ -207,10 +212,11 @@ export default function StudioExport({ onStarted }: { onStarted?: () => void } =
   }, [superResolutionWanted, superResolution]);
   // A new recipe's quality: Fast where the model runs on ONNX Runtime (Windows, Linux: Full
   // misses Lightroom's speed there, on the processor and on the GPU), Full with Core ML (macOS).
-  // Saved recipes keep theirs.
+  // Full when the Fast files are missing (offline), so the default exports. Saved recipes keep theirs.
   useEffect(() => {
-    if (draft.superResolution && draft.superResolutionQuality === undefined && superResolution?.backend) {
-      set({ superResolutionQuality: superResolution.fastByDefault ? 'fast' : 'full' });
+    if (draft.superResolution && draft.superResolutionQuality === undefined && superResolution) {
+      const fast = !!superResolution.backend && superResolution.fastByDefault && !superResolution.fastError;
+      set({ superResolutionQuality: fast ? 'fast' : 'full' });
     }
   }, [draft.superResolution, draft.superResolutionQuality, superResolution, set]);
 
@@ -439,7 +445,7 @@ export default function StudioExport({ onStarted }: { onStarted?: () => void } =
     : !checked.length &&
       (watermarkMissing || !validNamingTemplate(draft.template, 'export') || !validSequenceStart(draft.sequenceStart));
   const run = async (saveAs = false) => {
-    if (!paths.length || choosing || unsignable.length) return;
+    if (!paths.length || choosing || superResolutionPending || unsignable.length) return;
     if (saveAs ? !canSaveAs || saveAsInvalid : !checked.length && formInvalid) return;
     setChoosing(true);
     try {
@@ -1415,7 +1421,7 @@ export default function StudioExport({ onStarted }: { onStarted?: () => void } =
             type="button"
             className="studio-export-save-as"
             onClick={() => void run(true)}
-            disabled={choosing || !canSaveAs || saveAsInvalid || unsignable.length > 0}
+            disabled={choosing || superResolutionPending || !canSaveAs || saveAsInvalid || unsignable.length > 0}
             title={canSaveAs ? t('studio.export.actions.saveAsHint') : t('studio.export.actions.saveAsOneRecipe')}
           >
             {t('studio.export.actions.saveAs')}
@@ -1423,7 +1429,7 @@ export default function StudioExport({ onStarted }: { onStarted?: () => void } =
         )}
         <button
           type="submit"
-          disabled={!paths.length || choosing || (!checked.length && formInvalid) || unsignable.length > 0}
+          disabled={!paths.length || choosing || superResolutionPending || (!checked.length && formInvalid) || unsignable.length > 0}
           className="studio-export-submit"
         >
           {choosing

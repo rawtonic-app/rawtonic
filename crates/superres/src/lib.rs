@@ -386,6 +386,18 @@ impl Model {
         }
     }
 
+    /// Loads the Fast graph for the processor Full runs on now, as a Fast
+    /// tile would, so that a GPU not yet checked for it gets its check queued
+    /// while Super Resolution is being prepared (the user is in the Export
+    /// dialog, the app idle) and the graph moves there when it passes, as
+    /// the Full graph does. Otherwise the check would wait for the first
+    /// Fast tile, and the export batch, which holds checks back, would run
+    /// on the CPU. An error when `SINGLE_ONNX_FILE` is missing; nothing to
+    /// load for Core ML.
+    pub fn load_fast(&self) -> Result<()> {
+        self.onnx_graph(Quality::Fast).map(|_| ())
+    }
+
     /// The model of a model folder the app filled (the CLI's `--models`), on
     /// the backend the app picks there: on macOS the Core ML program the app
     /// assembled, else the ONNX model. Nothing is downloaded or assembled.
