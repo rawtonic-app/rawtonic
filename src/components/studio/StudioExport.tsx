@@ -190,7 +190,7 @@ export default function StudioExport({ onStarted }: { onStarted?: () => void } =
   // so the export itself downloads nothing.
   const [superResolution, setSuperResolution] = useState<{
     backend?: string;
-    onCpu?: boolean;
+    fastByDefault?: boolean;
     fastError?: string | null;
     error?: string;
   } | null>(null);
@@ -198,18 +198,19 @@ export default function StudioExport({ onStarted }: { onStarted?: () => void } =
   useEffect(() => {
     if (!superResolutionWanted || superResolution) return;
     let active = true;
-    invoke<{ backend: string; onCpu: boolean; fastError: string | null }>(Invokes.PrepareSuperResolution)
+    invoke<{ backend: string; fastByDefault: boolean; fastError: string | null }>(Invokes.PrepareSuperResolution)
       .then((prepared) => active && setSuperResolution(prepared))
       .catch((error) => active && setSuperResolution({ error: String(error) }));
     return () => {
       active = false;
     };
   }, [superResolutionWanted, superResolution]);
-  // A new recipe's quality: Fast where the model runs on the processor
-  // (minutes per photo there), Full elsewhere. Saved recipes keep theirs.
+  // A new recipe's quality: Fast where the model runs on ONNX Runtime (Windows, Linux: Full
+  // misses Lightroom's speed there, on the processor and on the GPU), Full with Core ML (macOS).
+  // Saved recipes keep theirs.
   useEffect(() => {
     if (draft.superResolution && draft.superResolutionQuality === undefined && superResolution?.backend) {
-      set({ superResolutionQuality: superResolution.onCpu ? 'fast' : 'full' });
+      set({ superResolutionQuality: superResolution.fastByDefault ? 'fast' : 'full' });
     }
   }, [draft.superResolution, draft.superResolutionQuality, superResolution, set]);
 

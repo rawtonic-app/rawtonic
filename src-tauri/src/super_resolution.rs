@@ -317,14 +317,21 @@ async fn fetch_gpu_graph(app_handle: &tauri::AppHandle, models_dir: &std::path::
 }
 
 /// What `prepare_super_resolution` found: the backend the model runs on,
-/// whether that is ONNX Runtime's CPU provider (the Export dialog then
-/// suggests the Fast quality for a new recipe) and, when the Fast quality
-/// cannot run there, why.
+/// whether a new recipe should start with the Fast quality and, when the
+/// Fast quality cannot run there, why.
+///
+/// Fast by default wherever the model runs on ONNX Runtime (Windows,
+/// Linux; CPU or GPU provider), Full with Core ML (macOS). Full misses
+/// Lightroom's ≈ 7 s per 24 MP photo on ONNX Runtime's GPU providers
+/// (RTX 3080: WebGPU 16.0–17.8 s, CUDA 8.4–10.4 s; Fast 6.8–7.0 s and
+/// 4.5–5.9 s) and on the CPU (650 s vs 160 s), and costs Fast only
+/// 0.08 dB PSNR with nothing visible on 25 held-out RAWs; Core ML's Full
+/// already takes 5.6 s (notes: benchmark-results/srh1-2026-12-01/REPORT.md).
 #[derive(serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Prepared {
     backend: String,
-    on_cpu: bool,
+    fast_by_default: bool,
     pub(crate) fast_error: Option<String>,
 }
 
@@ -345,7 +352,7 @@ pub async fn prepare_super_resolution(app_handle: tauri::AppHandle) -> Result<Pr
     }
     Ok(Prepared {
         backend: model.backend_name(),
-        on_cpu: model.uses_cpu(),
+        fast_by_default: model.uses_onnx(),
         fast_error,
     })
 }

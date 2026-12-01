@@ -789,6 +789,24 @@ it('shows the estimated file size for the current settings', async () => {
   vi.mocked(invoke).mockImplementation(() => Promise.resolve() as never);
 });
 
+it.each([
+  ['ONNX Runtime (WebGPU, fp16)', 'fast', true],
+  ['Core ML', 'full', false]
+])('starts a new Super Resolution recipe on %s as %s', async (backend, expected, fastByDefault) => {
+  vi.mocked(invoke).mockImplementation(
+    (command: string) =>
+      Promise.resolve(
+        command === 'prepare_super_resolution' ? { backend, fastByDefault, fastError: null } : undefined
+      ) as never
+  );
+  render(<StudioExport />);
+  fireEvent.click(screen.getByLabelText('Super Resolution (2×, AI)'));
+  await screen.findByText(`Super Resolution model ready (${backend}).`);
+  const quality = screen.getByRole('option', { name: 'Fast' }).closest('select')!;
+  await waitFor(() => expect(quality.value).toBe(expected));
+  vi.mocked(invoke).mockImplementation(() => Promise.resolve() as never);
+});
+
 it('offers output sharpening for screen and for print', () => {
   render(<StudioExport />);
   expect(screen.queryByLabelText('Sharpening amount')).toBeNull();
