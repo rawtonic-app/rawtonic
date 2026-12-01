@@ -592,38 +592,20 @@ fn move_items_no_replace(src: impl AsRef<Path>, dst: impl AsRef<Path>) -> Result
     let src = src.as_ref();
     let dst = dst.as_ref();
 
-    try_creating_placeholders(src, dst)?;
-    // The placeholder this call made, so a failed rename removes only it.
-    let placeholder = dst.symlink_metadata().ok().map(|m| (m.dev(), m.ino()));
-
     // Rawtonic: only a rename, never copy + delete (vendor/trash/RAWTONIC_PATCH.md).
     // A copy splits hard links and cannot be put back by a rename, so a Trash
-    // on another drive refuses the item (the error keeps `CrossesDevices`).
-    let Err(e) = std::fs::rename(src, dst) else { return Ok(()) };
-    if let Some(placeholder) = placeholder {
-        remove_placeholder(dst, placeholder);
+    // on another device refuses the item before anything is made there (the
+    // error keeps `CrossesDevices`); nothing is ever removed from the Trash.
+    let device = |p: &Path| p.symlink_metadata().map(|m| m.dev()).map_err(|e| (p.to_owned(), e));
+    let trash_folder = dst.parent().unwrap_or(dst);
+    if device(src)? != device(trash_folder)? {
+        return Err((src.to_owned(), std::io::Error::from(ErrorKind::CrossesDevices)));
     }
-    Err((src.to_owned(), e))
-}
 
-/// Removes the empty placeholder `try_creating_placeholders` made when the
-/// rename did not happen: only while it is still that file (device and
-/// inode) and still empty.
-fn remove_placeholder(dst: &Path, placeholder: (u64, u64)) {
-    let Ok(metadata) = dst.symlink_metadata() else { return };
-    if (metadata.dev(), metadata.ino()) != placeholder {
-        return;
-    }
-    let removed = if metadata.is_dir() {
-        std::fs::remove_dir(dst)
-    } else if metadata.is_file() && metadata.len() == 0 {
-        std::fs::remove_file(dst)
-    } else {
-        return;
-    };
-    if let Err(error) = removed {
-        warn!("Could not remove the placeholder {:?}: {:?}", dst, error);
-    }
+    try_creating_placeholders(src, dst)?;
+    // Still possible on one device (e.g. across bind mounts): the rename's
+    // error is returned and the empty placeholder stays, as upstream.
+    std::fs::rename(src, dst).map_err(|e| (src.to_owned(), e))
 }
 
 fn try_creating_placeholders(src: impl AsRef<Path>, dst: impl AsRef<Path>) -> Result<(), FsError> {

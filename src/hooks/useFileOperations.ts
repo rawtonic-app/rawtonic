@@ -708,7 +708,9 @@ export function useFileOperations(
           askAboutSharedFile((await sharedFile()) ?? { ...shared, photos: pathsToDelete.length });
           return;
         }
-        const stays = noTrashOnDrive(err);
+        // "Nothing was moved" only when the run was fully rolled back; an
+        // incomplete rollback keeps the journal's own warning and paths.
+        const stays = /Not everything was put back/.test(errorMessage(err)) ? null : noTrashOnDrive(err);
         notify.error(stays ? ops('noTrashOnDrive', { name: stays }) : ops('deleteFailed', { error: String(err) }));
       }
     },

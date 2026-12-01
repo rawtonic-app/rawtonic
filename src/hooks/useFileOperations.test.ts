@@ -797,6 +797,14 @@ describe('moving to the Trash', () => {
         'files into the Trash of another drive (a copy would split hard links and could not be undone). Nothing was moved.'
     );
     expect(noTrashOnDrive({ code: 'internal', message: noTrash })).toBe('A.CR2');
+    // An incomplete rollback keeps the journal's warning, not "Nothing was moved".
+    const partial = noTrash.replace('Nothing was changed', 'Not everything was put back');
+    vi.mocked(invoke).mockImplementation((command) =>
+      command === 'delete_files_from_disk' ? Promise.reject(partial) : Promise.resolve(undefined)
+    );
+    await hook().executeDelete(['/lib/A.CR2'], { includeAssociated: false, onlyTheseNames: true });
+    expect(vi.mocked(toast.error).mock.calls.at(-1)?.[0]).toContain('Not everything was put back');
+    expect(vi.mocked(toast.error).mock.calls.at(-1)?.[0]).not.toContain('Nothing was moved');
     expect(
       noTrashOnDrive(
         '/job/Trash/Capture: Nothing was changed: x: /job/Trash/Capture has no usable Trash on its drive; y'

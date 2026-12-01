@@ -873,6 +873,7 @@ export function fileAction<T>(
   debouncedSetHistory.flush();
   branch++;
   const actionBranch = branch;
+  const actionHistory = historyGeneration;
   const editor = useEditorStore.getState();
   // What a failed action gives back (the native journal keeps its Redo
   // list when a run is refused or rolled back): the Redo lists and the open
@@ -927,7 +928,8 @@ export function fileAction<T>(
                 ...(committed ? { fileRedoBlocked: actionBranch !== branch } : {})
               }
         );
-        if (failed && actionBranch === branch) {
+        // Only into the history it was taken from (no other library opened).
+        if (failed && actionBranch === branch && actionHistory === historyGeneration) {
           useCatalogUndoStore.setState(redoBefore);
           const now = useEditorStore.getState();
           if (historyCut && now.history === historyCut) now.setEditor({ history: historyBefore });
@@ -1634,6 +1636,8 @@ onNewEdit(() => {
  * and opens again at its new place: the same library, so its history stays
  * when the open directory changes from it next. */
 let relocatedFrom: string | null = null;
+/** Counts the histories: a new one starts when another library opens. */
+let historyGeneration = 0;
 
 /** A session folder moved from `from` to `to` (Move the whole session, or
  * its undo/redo): the undo history follows it — its photographs, the
@@ -1684,6 +1688,7 @@ useLibraryStore.subscribe((s, previous) => {
   if (s.sessionDirectory === previous.sessionDirectory) return;
   const relocated = relocatedFrom !== null && previous.sessionDirectory === relocatedFrom;
   relocatedFrom = null;
+  if (!relocated) historyGeneration++;
   if (!relocated)
     useCatalogUndoStore.setState({
       past: [],

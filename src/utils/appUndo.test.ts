@@ -419,6 +419,23 @@ it('a refused file action keeps file Redo; a successful one discards it (G40)', 
   });
   await fileAction(async () => ({ id: 'trash-1', kind: 'trash' }));
   expect(useCatalogUndoStore.getState().filesFuture).toEqual([]);
+
+  // A refusal that arrives after another library opened gives nothing of
+  // the old library's history to the new one.
+  await catalogAction('rating', async () => changes);
+  await undo();
+  expect(useCatalogUndoStore.getState().future).toHaveLength(1);
+  let refuse!: () => void;
+  const pending = fileAction(
+    () => new Promise<never>((_, reject) => (refuse = () => reject('has no usable Trash on its drive'))),
+    'trash'
+  );
+  await vi.waitFor(() => expect(refuse).toBeTypeOf('function'));
+  useLibraryStore.setState({ sessionDirectory: '/another' });
+  refuse();
+  await expect(pending).rejects.toBe('has no usable Trash on its drive');
+  expect(useCatalogUndoStore.getState().future).toEqual([]);
+  expect(useCatalogUndoStore.getState().filesFuture).toEqual([]);
 });
 
 it('a new metadata branch prevents the discarded native file redo from returning', async () => {

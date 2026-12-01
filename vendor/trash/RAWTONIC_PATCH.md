@@ -9,8 +9,8 @@ text (`LICENSE.txt`) remains. Rawtonic's change is AGPL-3.0-or-later
 
 Only `src/freedesktop.rs` changes (Linux and the BSDs): `move_items_no_replace`
 no longer falls back to copy + delete when the rename into the Trash crosses
-drives (`EXDEV`). It returns the rename's error (kind `CrossesDevices`) and
-removes the empty placeholder it made in the Trash; `copy_dir_all` is gone.
+drives (`EXDEV`). It refuses with an error of kind `CrossesDevices` (see
+below for when it checks); `copy_dir_all` is gone.
 
 Why: when a drive's own Trash cannot be used (its top folder is not writable,
 or it is a btrfs subvolume or bind mount below the home Trash's mount),
@@ -24,9 +24,13 @@ item's old place); an item whose drive has no usable Trash is refused and
 stays where it is. GNOME's GIO also refuses to trash such files rather than
 copy them.
 
-The empty placeholder the move reserved in the Trash is removed again when
-the rename fails, only while it is still the same file (device and inode)
-and still empty.
+The check comes before anything is made in the Trash: when the item and the
+Trash's `files` folder are on different devices (`st_dev`), the move returns
+`CrossesDevices` without reserving a name there, and the receipt written
+before it is removed as upstream does on any failed move. Nothing is ever
+unlinked from the Trash by this change. A rename that still crosses mounts
+of one device (bind mounts) fails with `EXDEV` too and leaves upstream's
+empty placeholder, as upstream does for every failed rename.
 
 Rawtonic's tests: `rawtonic-app file_operations::tests::foreign_drive` (run by
 `scripts/test-linux-trash-drives.sh` on real second file systems).
