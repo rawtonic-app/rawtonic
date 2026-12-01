@@ -797,12 +797,33 @@ it.each([
 ])('starts a new Super Resolution recipe on %s as %s', async (backend, expected, fastByDefault, fastError) => {
   vi.mocked(invoke).mockImplementation(
     (command: string) =>
-      Promise.resolve(command === 'prepare_super_resolution' ? { backend, fastByDefault, fastError } : undefined) as never
+      Promise.resolve(
+        command === 'prepare_super_resolution' ? { backend, fastByDefault, fastError } : undefined
+      ) as never
   );
   render(<StudioExport />);
   fireEvent.click(screen.getByLabelText('Super Resolution (2×, AI)'));
+  // Prepared first: the select shows Full while the default is still open.
+  await screen.findByText(`Super Resolution model ready (${backend}).`);
   const quality = screen.getByRole('option', { name: 'Fast' }).closest('select')!;
   await waitFor(() => expect(quality.value).toBe(expected));
+  vi.mocked(invoke).mockImplementation(() => Promise.resolve() as never);
+});
+
+it('exports the form with Super Resolution only once its default quality is set', async () => {
+  let prepared: (value: unknown) => void = () => {};
+  vi.mocked(invoke).mockImplementation(
+    (command: string) =>
+      (command === 'prepare_super_resolution'
+        ? new Promise((resolve) => (prepared = resolve))
+        : Promise.resolve(undefined)) as never
+  );
+  render(<StudioExport />);
+  fireEvent.click(screen.getByLabelText('Super Resolution (2×, AI)'));
+  const submit = document.querySelector('.studio-export-submit') as HTMLButtonElement;
+  expect(submit.disabled).toBe(true);
+  prepared({ backend: 'ONNX Runtime (CUDA, fp16)', fastByDefault: true, fastError: null });
+  await waitFor(() => expect(submit.disabled).toBe(false));
   vi.mocked(invoke).mockImplementation(() => Promise.resolve() as never);
 });
 
@@ -826,13 +847,13 @@ it('saves a Super Resolution recipe with its default quality while another recip
   fireEvent.change(screen.getByLabelText('New recipe name'), { target: { value: 'Big prints' } });
   const save = screen.getByRole('button', { name: 'Save as recipe' }) as HTMLButtonElement;
   const submit = document.querySelector('.studio-export-submit') as HTMLButtonElement;
-  // Until the model is prepared the default quality is open: nothing is saved or exported.
+  // Until the model is prepared the form's default quality is open: it is not saved. The ticked
+  // Web recipe does not use the form, so its export does not wait.
   expect(save.disabled).toBe(true);
-  expect(submit.disabled).toBe(true);
+  expect(submit.disabled).toBe(false);
   expect(invoke).toHaveBeenCalledWith('prepare_super_resolution');
   prepared({ backend: 'ONNX Runtime (WebGPU, fp16)', fastByDefault: true, fastError: null });
   await waitFor(() => expect(save.disabled).toBe(false));
-  expect(submit.disabled).toBe(false);
   fireEvent.click(save);
   expect(handleSettingsChange).toHaveBeenCalledWith(
     expect.objectContaining({

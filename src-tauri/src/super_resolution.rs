@@ -347,18 +347,20 @@ pub async fn prepare_super_resolution(app_handle: tauri::AppHandle) -> Result<Pr
         .ok_or_else(|| "Super Resolution model unavailable".to_string())?;
     let models_dir = get_models_dir(&app_handle)
         .map_err(|e| format!("Super Resolution model unavailable: {e:#}"))?;
-    let fast_error = install_fast(&app_handle, &models_dir, &model).await.err();
+    let mut fast_error = install_fast(&app_handle, &models_dir, &model).await.err();
+    if fast_error.is_none() && model.uses_onnx() {
+        // Loaded (and on a GPU checked) now, not at the first Fast tile of
+        // an export (`Model::load_fast`); a graph that does not load counts
+        // as unavailable, so a new recipe starts with Full.
+        let fast = Arc::clone(&model);
+        fast_error = match tokio::task::spawn_blocking(move || fast.load_fast()).await {
+            Ok(Ok(())) => None,
+            Ok(Err(error)) => Some(format!("the Fast model did not load: {error:#}")),
+            Err(error) => Some(format!("the Fast model did not load: {error}")),
+        };
+    }
     if let Some(error) = &fast_error {
         log::warn!("Super Resolution Fast quality unavailable: {error}");
-    } else if model.uses_onnx() {
-        // The Fast graph's own GPU check is queued now, not at the first
-        // Fast tile of an export (`Model::load_fast`).
-        let fast = Arc::clone(&model);
-        match tokio::task::spawn_blocking(move || fast.load_fast()).await {
-            Ok(Err(error)) => log::warn!("Super Resolution Fast graph not loaded: {error:#}"),
-            Err(error) => log::warn!("Super Resolution Fast graph not loaded: {error}"),
-            Ok(Ok(())) => {}
-        }
     }
     Ok(Prepared {
         backend: model.backend_name(),

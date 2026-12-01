@@ -435,6 +435,9 @@ export default function StudioExport({ onStarted }: { onStarted?: () => void } =
     if (typeof file === 'string') set({ watermarkPath: file });
   };
 
+  // An export waits for the form's Super Resolution default only when it exports the form: no
+  // recipe ticked, or the ticked recipe shown in the form. Other ticked recipes export at once.
+  const exportWaits = superResolutionPending && (!checked.length || checked.some((r) => r.id === editing));
   // Save As names one file: one photo and one recipe (or the form).
   // The form's subfolder does not apply to it, so only its other checks hold it.
   const canSaveAs = paths.length === 1 && planned.length === 1;
@@ -445,7 +448,7 @@ export default function StudioExport({ onStarted }: { onStarted?: () => void } =
     : !checked.length &&
       (watermarkMissing || !validNamingTemplate(draft.template, 'export') || !validSequenceStart(draft.sequenceStart));
   const run = async (saveAs = false) => {
-    if (!paths.length || choosing || superResolutionPending || unsignable.length) return;
+    if (!paths.length || choosing || exportWaits || unsignable.length) return;
     if (saveAs ? !canSaveAs || saveAsInvalid : !checked.length && formInvalid) return;
     setChoosing(true);
     try {
@@ -1421,7 +1424,7 @@ export default function StudioExport({ onStarted }: { onStarted?: () => void } =
             type="button"
             className="studio-export-save-as"
             onClick={() => void run(true)}
-            disabled={choosing || superResolutionPending || !canSaveAs || saveAsInvalid || unsignable.length > 0}
+            disabled={choosing || exportWaits || !canSaveAs || saveAsInvalid || unsignable.length > 0}
             title={canSaveAs ? t('studio.export.actions.saveAsHint') : t('studio.export.actions.saveAsOneRecipe')}
           >
             {t('studio.export.actions.saveAs')}
@@ -1429,7 +1432,9 @@ export default function StudioExport({ onStarted }: { onStarted?: () => void } =
         )}
         <button
           type="submit"
-          disabled={!paths.length || choosing || superResolutionPending || (!checked.length && formInvalid) || unsignable.length > 0}
+          disabled={
+            !paths.length || choosing || exportWaits || (!checked.length && formInvalid) || unsignable.length > 0
+          }
           className="studio-export-submit"
         >
           {choosing
