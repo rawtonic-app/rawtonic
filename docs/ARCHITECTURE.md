@@ -111,7 +111,10 @@ New Rust workspace crates isolate data and file safety.
   transaction. Adding schema 26 = `migrations/0026.sql` + one `MIGRATIONS` line (`crates/catalog/README.md`).
   `tests/migration_fixtures.rs` upgrades a populated catalog of every schema (1–26) and compares it with the recorded
   result (schema, rows, foreign keys, searches). `fileops` keeps its journal's steps in its own `migrations.rs` of the
-  same shape.
+  same shape. Every foreign key below a photograph (to `assets`, and following the cascades to `versions` and `recipes`) needs a
+  plain index that leads with its column (a partial index such as `primary_version` or `versions_copies` cannot serve
+  the cascade of a removal: it scanned the whole table before schema 42; `migrations.rs` tests this and a removal's
+  step count with saved edits).
 
 
 - `query`: the library search and smart albums (ADR 0014; rules over text, keywords, culling, file type, camera, lens,

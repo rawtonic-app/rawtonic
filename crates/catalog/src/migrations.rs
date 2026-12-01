@@ -148,6 +148,8 @@ pub(crate) const MIGRATIONS: &[Migration] = &[
     Migration::sql(40, include_str!("../migrations/0040.sql")),
     // The text index's entries changed by key, not by a scan (FTSR1).
     Migration::sql(41, include_str!("../migrations/0041.sql")),
+    // Removing a photograph finds its records by index (VIDX1).
+    Migration::sql(42, include_str!("../migrations/0042.sql")),
 ];
 
 /// The newest schema: the last migration's.
@@ -270,6 +272,143 @@ mod tests {
         assert!(
             large_delete < small_delete + 100,
             "delete: {small_delete} steps at 20 photographs, {large_delete} at 800"
+        );
+    }
+
+    /// Virtual-machine steps of removing one photograph with the foreign
+    /// keys on (as the library runs), cascades to its other records included:
+    /// every photograph has an album membership, two recipes in a chain and
+    /// a mask, as a library with saved edits does.
+    fn steps_for_removing_one_photograph(count: usize) -> i32 {
+        let dir = tempfile::tempdir().unwrap();
+        let lib = Library::create(&dir.path().join("Job"), "Job", Mode::Session).unwrap();
+        let capture = lib.directory.join("Capture");
+        std::fs::create_dir_all(&capture).unwrap();
+        let mut id = String::new();
+        for n in 0..count {
+            let path = capture.join(format!("DSC{n:05}.ARW"));
+            std::fs::write(&path, format!("fixture {n}")).unwrap();
+            let asset = lib.add_asset(&path).unwrap();
+            if n == count / 2 {
+                id = asset.id;
+            }
+        }
+        lib.conn
+            .execute_batch(
+                "INSERT INTO collections(id, name) VALUES('album', 'Album');
+                 INSERT INTO collection_assets(collection_id, asset_id) SELECT 'album', id FROM assets;
+                 INSERT INTO recipes(version_id, payload) SELECT id, '{}' FROM versions;
+                 INSERT INTO recipes(version_id, parent, payload) SELECT version_id, id, '{}' FROM recipes;
+                 INSERT INTO masks(id, version_id) SELECT 'mask-' || id, id FROM versions;",
+            )
+            .unwrap();
+        let foreign_keys: i64 = lib
+            .conn
+            .query_row("PRAGMA foreign_keys", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(foreign_keys, 1, "the library runs with foreign keys on");
+        // The masks of a removed photograph go first, as the library does
+        // (`subset::compact`): a mask has no cascade.
+        lib.conn
+            .execute(
+                "DELETE FROM masks WHERE version_id IN (SELECT id FROM versions WHERE asset_id=?)",
+                [&id],
+            )
+            .unwrap();
+        let mut delete = lib.conn.prepare("DELETE FROM assets WHERE id=?").unwrap();
+        assert_eq!(delete.execute([&id]).unwrap(), 1);
+        delete.get_status(StatementStatus::VmStep)
+    }
+
+    /// The `DELETE FROM assets` of one photograph (emptying the Trash,
+    /// compacting a subset) and its cascades read the photograph's own
+    /// records, not every record of the library (VIDX1, G72): the cascades to
+    /// its versions, album memberships and recipes had no plain index to find
+    /// them by before schema 42. Not covered: the cleanup of unreferenced
+    /// recipe blobs that a permanent Trash removal runs after it
+    /// (`prune_blobs`), which still reads every blob (open, see the gap file).
+    #[test]
+    fn removing_one_photograph_does_not_scan_the_library() {
+        let small = steps_for_removing_one_photograph(20);
+        let large = steps_for_removing_one_photograph(800);
+        assert!(
+            large < small + 100,
+            "{small} steps at 20 photographs, {large} at 800"
+        );
+    }
+
+    /// Every foreign key below a photograph has a plain index (not a partial
+    /// one, which the lookup of a removal cannot use) with the key column
+    /// first: the keys to `assets` and, following the cascades, those to the
+    /// tables that hold its records (`versions`, then `recipes`), so removing
+    /// a photograph finds its records in every table by index.
+    #[test]
+    fn every_foreign_key_below_a_photograph_has_a_plain_index() {
+        let dir = tempfile::tempdir().unwrap();
+        let lib = Library::create(&dir.path().join("Job"), "Job", Mode::Session).unwrap();
+        let mut parents = vec!["assets".to_string()];
+        let mut unindexed = Vec::new();
+        let mut checked = 0;
+        let mut next = 0;
+        while next < parents.len() {
+            let parent = parents[next].clone();
+            next += 1;
+            let tables: Vec<String> = lib
+                .conn
+                .prepare("SELECT name FROM sqlite_master WHERE type='table'")
+                .unwrap()
+                .query_map([], |r| r.get(0))
+                .unwrap()
+                .collect::<rusqlite::Result<_>>()
+                .unwrap();
+            for table in &tables {
+                let keys: Vec<(String, String)> = lib
+                    .conn
+                    .prepare(&format!(
+                        "SELECT \"from\", on_delete FROM pragma_foreign_key_list('{table}') \
+                         WHERE \"table\"=?"
+                    ))
+                    .unwrap()
+                    .query_map([&parent], |r| Ok((r.get(0)?, r.get(1)?)))
+                    .unwrap()
+                    .collect::<rusqlite::Result<_>>()
+                    .unwrap();
+                for (key, on_delete) in keys {
+                    checked += 1;
+                    let indexed: i64 = lib
+                        .conn
+                        .query_row(
+                            &format!(
+                                "SELECT count(*) FROM pragma_index_list('{table}') l \
+                                 WHERE l.partial=0 AND \
+                                 (SELECT name FROM pragma_index_info(l.name) WHERE seqno=0)=?"
+                            ),
+                            [&key],
+                            |r| r.get(0),
+                        )
+                        .unwrap();
+                    if indexed == 0 {
+                        unindexed.push(format!("{table}.{key}"));
+                    }
+                    // Removed with their parent, so their own children are too
+                    // (a table that refers to itself, like `recipes.parent`,
+                    // is checked once).
+                    if on_delete == "CASCADE" && !parents.contains(table) {
+                        parents.push(table.clone());
+                    }
+                }
+            }
+        }
+        for table in ["versions", "recipes"] {
+            assert!(
+                parents.iter().any(|p| p == table),
+                "{table} was not reached"
+            );
+        }
+        assert!(checked >= 20, "found only {checked} foreign keys");
+        assert!(
+            unindexed.is_empty(),
+            "no plain index leads with the key of: {unindexed:?}"
         );
     }
 }

@@ -1,14 +1,19 @@
-# user_version 41
+# user_version 42
 # schema
 'index' | 'asset_imports_batch' | 'asset_imports' | 'CREATE INDEX asset_imports_batch ON asset_imports(batch_id)'
 'index' | 'asset_keywords_keyword' | 'asset_keywords' | 'CREATE INDEX asset_keywords_keyword ON asset_keywords(keyword)'
 'index' | 'assets_capture_time' | 'assets' | 'CREATE INDEX assets_capture_time ON assets(capture_time)'
 'index' | 'assets_facts_unread' | 'assets' | 'CREATE INDEX assets_facts_unread ON assets(facts_read) WHERE facts_read=0'
 'index' | 'assets_fingerprint' | 'assets' | 'CREATE INDEX assets_fingerprint ON assets(fingerprint)'
+'index' | 'collection_assets_asset' | 'collection_assets' | 'CREATE INDEX collection_assets_asset ON collection_assets(asset_id)'
+'index' | 'hot_folder_last_capture' | 'hot_folder' | 'CREATE INDEX hot_folder_last_capture ON hot_folder(last_capture)'
 'index' | 'image_hashes_hash' | 'image_hashes' | 'CREATE INDEX image_hashes_hash ON image_hashes(hash)'
+'index' | 'masks_version' | 'masks' | 'CREATE INDEX masks_version ON masks(version_id)'
 'index' | 'metadata_rating' | 'metadata' | 'CREATE INDEX metadata_rating ON metadata(rating)'
 'index' | 'primary_version' | 'versions' | 'CREATE UNIQUE INDEX primary_version ON versions(asset_id) WHERE is_primary=1'
 'index' | 'recipe_blob_refs_hash' | 'recipe_blob_refs' | 'CREATE INDEX recipe_blob_refs_hash ON recipe_blob_refs(hash)'
+'index' | 'recipes_parent' | 'recipes' | 'CREATE INDEX recipes_parent ON recipes(parent)'
+'index' | 'recipes_version' | 'recipes' | 'CREATE INDEX recipes_version ON recipes(version_id)'
 'index' | 'snapshot_blob_refs_hash' | 'snapshot_blob_refs' | 'CREATE INDEX snapshot_blob_refs_hash ON snapshot_blob_refs(hash)'
 'index' | 'sqlite_autoindex_asset_imports_1' | 'asset_imports' | NULL
 'index' | 'sqlite_autoindex_assets_1' | 'assets' | NULL
@@ -52,6 +57,7 @@
 'index' | 'stack_members_stack' | 'stack_members' | 'CREATE INDEX stack_members_stack ON stack_members(stack_id, position)'
 'index' | 'tasks_kind_state' | 'tasks' | 'CREATE INDEX tasks_kind_state ON tasks(kind, state)'
 'index' | 'versions_ai_facts' | 'versions' | 'CREATE INDEX versions_ai_facts ON versions(ai_facts, asset_id) WHERE ai_facts != 0'
+'index' | 'versions_asset' | 'versions' | 'CREATE INDEX versions_asset ON versions(asset_id)'
 'index' | 'versions_copies' | 'versions' | 'CREATE INDEX versions_copies ON versions(asset_id) WHERE is_primary=0'
 'table' | 'asset_imports' | 'asset_imports' | 'CREATE TABLE "asset_imports"(
  asset_id TEXT PRIMARY KEY REFERENCES assets(id) ON DELETE CASCADE,
