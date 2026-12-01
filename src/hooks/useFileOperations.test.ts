@@ -19,6 +19,7 @@ import {
   type KeptCopies,
   type MovePlan,
   type SessionMoveOffer,
+  noTrashOnDrive,
   sharedFileRefusal,
   showKeptCopies,
   undoHint,
@@ -523,6 +524,7 @@ describe('emptying the session Trash', () => {
       vi.mocked(invoke).mockResolvedValueOnce({ ...contents, failures: ['B.RAF: No system Trash'], remaining });
       await first.onConfirm?.();
       const fallback = useUIStore.getState().confirmModalState;
+      expect(fallback.message).not.toContain('has no Trash that Rawtonic can use');
       expect(fallback.confirmText).toBe('Delete Permanently…');
       expect(fallback.confirmVariant).toBe('destructive');
       expect(fallback.message).toContain('B.RAF');
@@ -539,6 +541,35 @@ describe('emptying the session Trash', () => {
       });
     }
   );
+
+  it('an Empty Trash entry whose drive has no Trash says why it stayed (G40)', async () => {
+    useLibraryStore.setState({ libraryKind: 'session' });
+    vi.mocked(invoke).mockResolvedValueOnce(contents);
+    const { result } = renderHook(() =>
+      useFileOperations(
+        vi.fn(async () => {}),
+        vi.fn(async () => {}),
+        vi.fn(),
+        vi.fn(),
+        []
+      )
+    );
+    await result.current.handleEmptySessionTrash();
+    const failure =
+      '/job/Trash/Capture: Nothing was changed: Cannot move /job/Trash/Capture to the Trash: /job/Trash/Capture ' +
+      'has no usable Trash on its drive; Rawtonic does not copy it to the Trash of another drive\n/job/Trash/Capture/A.RAF';
+    const remaining = { photos: 1, files: 1, entries: 1 };
+    vi.mocked(invoke).mockResolvedValueOnce({ ...contents, failures: [failure], remaining });
+    await useUIStore.getState().confirmModalState.onConfirm?.();
+    const fallback = useUIStore.getState().confirmModalState;
+    expect(fallback.message).toContain(
+      'The drive of these entries has no Trash that Rawtonic can use, and Rawtonic does not copy files into the Trash of another drive.'
+    );
+    const message = fallback.message ?? '';
+    expect(message.indexOf('has no Trash that Rawtonic')).toBeGreaterThan(message.indexOf('A.RAF'));
+    useUIStore.getState().setUI({ confirmModalState: { isOpen: false } });
+    useLibraryStore.setState({ libraryKind: null });
+  });
 
   it.each([
     ['/job', '/job/Trash/Capture/A.RAF', '/job/Trash/B.RAF'],
@@ -659,7 +690,7 @@ describe('moving to the Trash', () => {
   it('offers to trash only the name of a photo sharing its file with another, naming both (G40)', async () => {
     const refusal = '/lib/A.CR2 shares its file with /lib/B.CR2; nothing was trashed';
     vi.mocked(invoke).mockImplementation((command) =>
-      command === 'shared_trash_refusal' ? Promise.resolve(refusal) : Promise.resolve(undefined)
+      command === 'shared_trash_refusal' ? Promise.resolve({ refusal, photos: 1 }) : Promise.resolve(undefined)
     );
     useUIStore.setState({ confirmModalState: { isOpen: false } });
     vi.mocked(toast.error).mockClear();
@@ -700,14 +731,86 @@ describe('moving to the Trash', () => {
     expect(useUIStore.getState().confirmModalState.title).toBe('Move Only This Name to the Trash?');
     expect(toast.error).not.toHaveBeenCalled();
     vi.mocked(invoke).mockImplementation((command) =>
-      command === 'shared_trash_refusal' ? Promise.resolve(refusal) : Promise.resolve(undefined)
+      command === 'shared_trash_refusal' ? Promise.resolve({ refusal, photos: 1 }) : Promise.resolve(undefined)
     );
 
-    // With more photos selected the dialog says the choice holds for all.
-    await hook().executeDelete(['/lib/A.CR2', '/lib/C.CR2']);
-    expect(useUIStore.getState().confirmModalState.message).toContain(
-      'All other selected photos go to the Trash as well'
+    // With more photos in the move, the dialog is about the whole move
+    // (HLT2): its title and button name the move, not one name.
+    vi.mocked(invoke).mockImplementation((command) =>
+      command === 'shared_trash_refusal' ? Promise.resolve({ refusal, photos: 3 }) : Promise.resolve(undefined)
     );
+    await hook().executeDelete(['/lib/A.CR2', '/lib/C.CR2', '/lib/D.CR2']);
+    let batch = useUIStore.getState().confirmModalState;
+    expect(batch.title).toBe('Move 3 Photos to the Trash?');
+    expect(batch.confirmText).toBe('Move to Trash');
+    expect(batch.message).toContain('“A.CR2” and “B.CR2” are two names of one file');
+    expect(batch.message).toContain('The other 2 photos go to the Trash as well');
+    await batch.onConfirm?.();
+    expect(trashCalls().at(-1)).toEqual([
+      'delete_files_from_disk',
+      { paths: ['/lib/A.CR2', '/lib/C.CR2', '/lib/D.CR2'], onlyTheseNames: true }
+    ]);
+
+    // One selected photo with its associated JPEG is a move of two photos:
+    // the batch wording, from the planned set, not the selection.
+    vi.mocked(invoke).mockImplementation((command) =>
+      command === 'shared_trash_refusal' ? Promise.resolve({ refusal, photos: 2 }) : Promise.resolve(undefined)
+    );
+    await hook().executeDelete(['/lib/A.CR2'], { includeAssociated: true });
+    expect(
+      vi
+        .mocked(invoke)
+        .mock.calls.filter((call) => call[0] === 'shared_trash_refusal')
+        .at(-1)?.[1]
+    ).toEqual({
+      paths: ['/lib/A.CR2'],
+      includeAssociated: true
+    });
+    batch = useUIStore.getState().confirmModalState;
+    expect(batch.title).toBe('Move 2 Photos to the Trash?');
+    expect(batch.confirmText).toBe('Move to Trash');
+    expect(batch.message).toContain('The other photo goes to the Trash as well');
+    await batch.onConfirm?.();
+    expect(
+      vi
+        .mocked(invoke)
+        .mock.calls.filter((call) => call[0] === 'delete_files_with_associated')
+        .at(-1)
+    ).toEqual(['delete_files_with_associated', { paths: ['/lib/A.CR2'], onlyTheseNames: true }]);
+    vi.mocked(invoke).mockImplementation((command) =>
+      command === 'shared_trash_refusal' ? Promise.resolve({ refusal, photos: 1 }) : Promise.resolve(undefined)
+    );
+
+    // A name whose drive has no Trash Rawtonic can use (Linux, G40): said
+    // plainly, nothing moved.
+    vi.mocked(toast.error).mockClear();
+    const noTrash =
+      'Nothing was changed: Cannot move /lib/A.CR2 to the Trash: /lib/A.CR2 has no usable Trash on its drive; ' +
+      'Rawtonic does not copy it to the Trash of another drive (a copy splits hard links and cannot be undone)';
+    vi.mocked(invoke).mockImplementation((command) =>
+      command === 'delete_files_from_disk' ? Promise.reject(noTrash) : Promise.resolve(undefined)
+    );
+    // After "Move Only This Name" (also when no other name is involved).
+    await hook().executeDelete(['/lib/A.CR2'], { includeAssociated: false, onlyTheseNames: true });
+    expect(vi.mocked(toast.error).mock.calls.at(-1)?.[0]).toBe(
+      '“A.CR2” cannot go to the Trash: its drive has no Trash that Rawtonic can use, and Rawtonic does not copy ' +
+        'files into the Trash of another drive (a copy would split hard links and could not be undone). Nothing was moved.'
+    );
+    expect(noTrashOnDrive({ code: 'internal', message: noTrash })).toBe('A.CR2');
+    // An incomplete rollback keeps the journal's warning, not "Nothing was moved".
+    const partial = noTrash.replace('Nothing was changed', 'Not everything was put back');
+    vi.mocked(invoke).mockImplementation((command) =>
+      command === 'delete_files_from_disk' ? Promise.reject(partial) : Promise.resolve(undefined)
+    );
+    await hook().executeDelete(['/lib/A.CR2'], { includeAssociated: false, onlyTheseNames: true });
+    expect(vi.mocked(toast.error).mock.calls.at(-1)?.[0]).toContain('Not everything was put back');
+    expect(vi.mocked(toast.error).mock.calls.at(-1)?.[0]).not.toContain('Nothing was moved');
+    expect(
+      noTrashOnDrive(
+        '/job/Trash/Capture: Nothing was changed: x: /job/Trash/Capture has no usable Trash on its drive; y'
+      )
+    ).toBe('Capture');
+    expect(noTrashOnDrive('disk full')).toBeNull();
 
     // Any other failure stays an error.
     vi.mocked(invoke).mockImplementation((command) =>

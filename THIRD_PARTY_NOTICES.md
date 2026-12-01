@@ -31,6 +31,8 @@ AVIF sources are decoded with [rav1d](https://github.com/memorysafety/rav1d) 1.1
 
 `vendor/kamadak-exif` contains kamadak-exif 0.6.1 (Copyright KAMADA Ken'ichi, BSD-2-Clause; the license text is preserved there). Rawtonic's correction, that a HEIF Exif item may exceed 64 KiB (the limit is 16 MiB), is AGPL-3.0-or-later; see `RAWTONIC_PATCH.md` in that directory. It is patched through the workspace Cargo.toml.
 
+`vendor/trash` contains trash 5.4.0 (Copyright Artúr Barnabás Kovács and contributors, MIT; the license text is preserved there). Rawtonic's change, that the Linux (freedesktop) Trash moves an item only by a rename on its own drive and refuses it instead of copying it to another drive's Trash, is AGPL-3.0-or-later; see `RAWTONIC_PATCH.md` and `LICENSE_RAWTONIC_AGPL-3.0` in that directory. It is patched through the workspace Cargo.toml.
+
 Lossless JPEG XL exports are encoded with [zune-jpegxl](https://github.com/etemesi254/zune-image) 0.5.2 (Copyright Caleb Etemesi, MIT OR Apache-2.0 OR Zlib), a Rust port of libjxl's fast-lossless encoder (BSD-3-Clause, Copyright the JPEG XL Project Authors).
 
 More crates are patched the same way to keep unmaintained crates out of the build (ADR 0005):

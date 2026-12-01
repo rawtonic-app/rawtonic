@@ -50,6 +50,12 @@ export const CREDITS: Credit[] = [
     license: 'BSD-2-Clause; Rawtonic correction: AGPL-3.0-or-later'
   },
   {
+    name: 'trash',
+    url: 'https://github.com/ArturKovacs/trash',
+    what: "System Trash on Windows and Linux, with a Rawtonic change so Linux's Trash moves a file only on its own drive and never copies it to another.",
+    license: 'MIT; Rawtonic change: AGPL-3.0-or-later'
+  },
+  {
     name: 'SQLite / rusqlite',
     url: 'https://github.com/rusqlite/rusqlite',
     what: 'Library database, with a Rawtonic Windows WAL locking correction.',

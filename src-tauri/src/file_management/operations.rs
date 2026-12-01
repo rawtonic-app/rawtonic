@@ -958,13 +958,14 @@ fn delete_files_with_associated_blocking(
 }
 
 /// Before Move to Trash: the refusal it would give for a photo sharing its
-/// file (a hard link) with another photo of the library that stays, or
-/// null. Changes nothing, so asking the user leaves the undo history alone.
+/// file (a hard link) with another photo of the library that stays, with
+/// the number of photos it moves, or null. Changes nothing, so asking the
+/// user leaves the undo history alone.
 #[tauri::command]
 pub async fn shared_trash_refusal(
     paths: Vec<String>,
     include_associated: bool,
-) -> Result<Option<String>, String> {
+) -> Result<Option<crate::file_operations::SharedTrash>, String> {
     crate::file_management::blocking(move || {
         crate::file_operations::shared_photo_refusal(&paths, include_associated)
     })
