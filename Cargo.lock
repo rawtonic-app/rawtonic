@@ -6092,6 +6092,7 @@ dependencies = [
  "rawler",
  "rawtonic-catalog",
  "rawtonic-fs",
+ "rawtonic-interop",
  "rawtonic-merge",
  "rawtonic-metadata",
  "rawtonic-naming",
