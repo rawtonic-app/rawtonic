@@ -1073,13 +1073,14 @@ fn a_schema_40_library_keeps_its_text_search_when_the_index_gets_keys() {
     );
 }
 
-/// Timing of the schema 41 upgrade (the text index written anew with keys),
-/// run by hand (`--ignored --nocapture`): a library of `FTSR1_N`
-/// photographs (default 50 000, empty files) taken back to schema 40 and
-/// opened. What it does not time: a library on a slow or network volume.
+/// Timing run by hand (`--ignored --nocapture`) in a library of `FTSR1_N`
+/// photographs (default 50 000, empty files): the facts pass's write of
+/// 2 000 photographs (no file read), then the schema 41 upgrade (the text
+/// index written anew with keys) of the library taken back to schema 40.
+/// What it does not time: file reads, a library on a slow or network volume.
 #[test]
 #[ignore = "timing run by hand: FTSR1_N"]
-fn timing_of_the_schema_41_upgrade() {
+fn timing_of_facts_writes_and_the_schema_41_upgrade() {
     let count: usize = std::env::var("FTSR1_N")
         .ok()
         .and_then(|n| n.parse().ok())
@@ -1107,6 +1108,39 @@ fn timing_of_the_schema_41_upgrade() {
         )
         .unwrap();
     }
+    // The facts pass's write alone (no file read): 2 000 photographs spread
+    // over the library get other facts, one write each.
+    let ids: Vec<String> = (0..count)
+        .step_by((count / 2_000).max(1))
+        .map(|n| {
+            lib.asset_at(&capture.join(format!("DSC{n:06}.ARW")))
+                .unwrap()
+                .unwrap()
+                .id
+        })
+        .collect();
+    let t = std::time::Instant::now();
+    for id in &ids {
+        lib.record_facts(
+            id,
+            &facts(
+                "SONY",
+                "ILCE-7RM5",
+                "FE 85mm F1.4 GM",
+                200,
+                85.0,
+                1.4,
+                0.002,
+                "2026-10-01 11:00:00",
+            ),
+        )
+        .unwrap();
+    }
+    println!(
+        "FTSR1 record_facts in a library of {count}: {:.3} ms/photo ({} photos)",
+        t.elapsed().as_secs_f64() * 1000.0 / ids.len() as f64,
+        ids.len()
+    );
     drop(lib);
     let db = rusqlite::Connection::open(d.path().join("Job/session.sqlite")).unwrap();
     db.execute_batch(include_str!("undo_0041.sql")).unwrap();
