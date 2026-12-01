@@ -17,12 +17,14 @@ const later = (time: CaptureTime): CaptureTime => ({ ...time, local: time.local.
 let applies: { library: string; changes: PlannedChange[] }[] = [];
 let plans: PlanRequest[] = [];
 let conflictNext = false;
+let resetChanges: PlannedChange[] = [];
 let library: string | null = LIBRARY;
 
 beforeEach(async () => {
   applies = [];
   plans = [];
   conflictNext = false;
+  resetChanges = [];
   library = LIBRARY;
   useCatalogUndoStore.setState({ past: [], future: [] });
   await i18n.changeLanguage('en');
@@ -76,7 +78,9 @@ beforeEach(async () => {
               after: later(b)
             }
           ]
-        : [];
+        : request.kind === 'reset'
+          ? resetChanges
+          : [];
       return {
         shift: { negative: false, days: '0', hours: shifted ? '1' : '0', minutes: '0', seconds: '0' },
         error: null,
@@ -132,12 +136,12 @@ it('previews, applies one shift to the selection as one undo step, and undoes it
   fireEvent.submit(screen.getByRole('dialog'));
   await waitFor(() => expect(applies).toHaveLength(1));
   expect(applies[0].library).toBe(LIBRARY);
-  expect(applies[0].changes.map((c) => c.after.local)).toEqual(['2026-10-30 13:00:00', '2026-10-30 13:30:00']);
+  expect(applies[0].changes.map((c) => c.after?.local)).toEqual(['2026-10-30 13:00:00', '2026-10-30 13:30:00']);
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   expect(canUndo()).toBe(true);
   await act(() => undo());
   expect(applies).toHaveLength(2);
-  expect(applies[1].changes.map((c) => [c.expected?.local, c.new, c.after.local])).toEqual([
+  expect(applies[1].changes.map((c) => [c.expected?.local, c.new, c.after?.local])).toEqual([
     ['2026-10-30 13:00:00', null, '2026-10-30 12:00:00'],
     ['2026-10-30 13:30:00', null, '2026-10-30 12:30:00']
   ]);
@@ -163,6 +167,20 @@ it('writes nothing on a conflict and reads the selection again', async () => {
   await waitFor(() =>
     expect(vi.mocked(invoke).mock.calls.filter(([name]) => name === 'capture_time_preview')).toHaveLength(2)
   );
+});
+
+it('says a reset takes a date-less scan back to no time, and applies it', async () => {
+  resetChanges = [
+    { assetId: 'A', path: '/jobs/Wedding/Capture/A.CR3', expected: a, new: null, before: a, after: null }
+  ];
+  await openDialog();
+  fireEvent.click(screen.getByRole('radio', { name: /Back to the time in the file/ }));
+  expect(await screen.findByText('A.CR3 has no capture time in its file and goes back to none.')).toBeTruthy();
+  const apply = screen.getByRole('button', { name: 'Apply to 1 photo' });
+  expect(apply).toHaveProperty('disabled', false);
+  fireEvent.click(apply);
+  await waitFor(() => expect(applies).toHaveLength(1));
+  expect(applies[0].changes).toEqual(resetChanges);
 });
 
 it('asks to add unmanaged photos to a library first', async () => {

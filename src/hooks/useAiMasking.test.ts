@@ -604,6 +604,11 @@ describe('automatic AI masks from imported presets', () => {
       subjectVersion: 2,
       download: false
     });
+    // A Sky saved before version 2 (no `skyVersion`) computes at version 1.
+    expect(invoke.mock.calls.find((c) => c[0] === 'generate_ai_sky_mask')?.[1]).toMatchObject({
+      skyVersion: 1,
+      download: false
+    });
     // Nothing changes until every selection is back.
     await act(async () => pending[0]({ maskDataBase64: 'data:sky' }));
     expect(useEditorStore.getState().history).toHaveLength(1);
@@ -820,7 +825,7 @@ describe('automatic AI masks from imported presets', () => {
       selectedImage: { path: '/s/a.NEF', isReady: true, isRaw: true } as never,
       adjustments: {
         ...structuredClone(INITIAL_ADJUSTMENTS),
-        masks: [layer('ai-sky', { maskDataBase64: null, grow: 0, feather: 0 })] as never
+        masks: [layer('ai-sky', { maskDataBase64: null, grow: 0, feather: 0, skyVersion: 2 })] as never
       }
     });
     invoke.mockImplementation((command: string) =>
@@ -830,6 +835,8 @@ describe('automatic AI masks from imported presets', () => {
     );
     renderHook(() => useAiMasking());
     await waitFor(() => expect(toast.error).toHaveBeenCalledTimes(1));
+    // At the component's own Select Sky version.
+    expect(invoke.mock.calls.find((c) => c[0] === 'generate_ai_sky_mask')?.[1]).toMatchObject({ skyVersion: 2 });
     expect(toast.error).toHaveBeenCalledWith('AI Sky Mask Failed: The sky model is not available', {
       source: 'ai'
     });

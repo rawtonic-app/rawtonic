@@ -176,41 +176,14 @@ pub(crate) fn one_camera_names(conn: &Connection) -> Result<()> {
             (one_make != make || one_model != model).then_some((make, model, one_make, one_model))
         })
         .collect();
-    if !renames.is_empty() {
-        // The text index's update trigger finds a photograph's entry by a
-        // full scan; for a whole archive of renamed photographs it is
-        // dropped for this step and the renamed entries are written anew
-        // in one pass, with the trigger's text (migration 0011).
-        let trigger: Option<String> = tx
-            .query_row(
-                "SELECT sql FROM sqlite_schema WHERE type='trigger' AND name='assets_au'",
-                [],
-                |r| r.get(0),
-            )
-            .optional()?;
-        tx.execute_batch(
-            "CREATE TEMP TABLE renamed_cameras(id TEXT PRIMARY KEY); DROP TRIGGER IF EXISTS assets_au;",
+    // The text index's update trigger changes each renamed photograph's
+    // entry by its key (migration 0041), so keeping the index current adds
+    // only per renamed photograph (finding them still reads the library).
+    for (make, model, one_make, one_model) in &renames {
+        tx.execute(
+            "UPDATE assets SET make=?,camera=? WHERE make=? AND camera=?",
+            params![one_make, one_model, make, model],
         )?;
-        for (make, model, one_make, one_model) in &renames {
-            tx.execute(
-                "INSERT OR IGNORE INTO temp.renamed_cameras(id) SELECT id FROM assets WHERE make=? AND camera=?",
-                params![make, model],
-            )?;
-            tx.execute(
-                "UPDATE assets SET make=?,camera=? WHERE make=? AND camera=?",
-                params![one_make, one_model, make, model],
-            )?;
-        }
-        tx.execute_batch(
-            "DELETE FROM asset_search WHERE asset_id IN (SELECT id FROM temp.renamed_cameras);
-             INSERT INTO asset_search(asset_id, content)
-              SELECT id, rawtonic_fold(rel_path || ' ' || search_text || ' ' || make || ' ' || camera || ' ' || lens)
-              FROM assets WHERE id IN (SELECT id FROM temp.renamed_cameras);
-             DROP TABLE temp.renamed_cameras;",
-        )?;
-        if let Some(trigger) = trigger {
-            tx.execute_batch(&trigger)?;
-        }
     }
     tx.execute(
         "INSERT INTO camera_naming(id,fingerprint) VALUES(1,?) \
@@ -294,22 +267,35 @@ impl Library {
             &self.conn,
             rusqlite::TransactionBehavior::Immediate,
         )?;
-        let unread: bool = tx
+        let written = self.write_facts_in(&tx, id, facts)?;
+        if written {
+            crate::capture_time::apply_imported_capture_time(&tx, id)?;
+        }
+        tx.commit()?;
+        Ok(written)
+    }
+
+    /// `record_facts` inside the caller's transaction, without comparing an
+    /// imported capture time yet (the caller does, once its own import is
+    /// waiting too). Returns whether the asset exists.
+    pub(crate) fn write_facts_in(
+        &self,
+        conn: &Connection,
+        id: &str,
+        facts: &CaptureFacts,
+    ) -> Result<bool> {
+        let unread: bool = conn
             .query_row("SELECT facts_read=0 FROM assets WHERE id=?", [id], |r| {
                 r.get(0)
             })
             .optional()?
             .unwrap_or(false);
-        let written = write_facts(&tx, id, facts)?.0;
+        let written = write_facts(conn, id, facts)?.0;
         // The file's time is known now: the adopted sidecar's capture time
         // can be compared with it (`capture_time::adopt_sidecar`).
         if written && unread {
-            self.adopt_sidecar_on_disk(&tx, id, &self.asset(id)?.path)?;
+            self.adopt_sidecar_on_disk(conn, id, &self.asset(id)?.path)?;
         }
-        if written {
-            crate::capture_time::apply_imported_capture_time(&tx, id)?;
-        }
-        tx.commit()?;
         Ok(written)
     }
 

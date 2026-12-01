@@ -378,6 +378,12 @@
   background: var(--studio-shade-inset);
   display: block;
 }
+.studio-histogram-pointer {
+  stroke: #fff;
+  stroke-opacity: 0.85;
+  stroke-width: 1.5;
+  vector-effect: non-scaling-stroke;
+}
 /* Scopes (StudioScopes): the scope image under its graticule. */
 .studio-scopes {
   padding: 8px 13px 9px;
@@ -417,6 +423,56 @@
 .studio-scope-graticule .studio-scope-skin {
   stroke: #e8b48c;
   stroke-opacity: 0.6;
+}
+/* The skin range around the skin line (off by default). */
+.studio-scope-skin-range {
+  fill: #e8b48c;
+  fill-opacity: 0.16;
+  stroke: #e8b48c;
+  stroke-opacity: 0.35;
+  stroke-width: 1;
+  vector-effect: non-scaling-stroke;
+}
+/* The rim gauge: hues in which saturated pixels clip. */
+.studio-scope-rim path {
+  fill: none;
+  stroke: #fff;
+  stroke-width: 3;
+  stroke-linecap: butt;
+  vector-effect: non-scaling-stroke;
+}
+/* The pointer's colour on the photograph. */
+.studio-scope-pointer circle {
+  fill: none;
+  stroke: #fff;
+  stroke-width: 1.5;
+  vector-effect: non-scaling-stroke;
+}
+.studio-scope-pointer circle.is-halo {
+  stroke: #000;
+  stroke-opacity: 0.6;
+  stroke-width: 3.5;
+}
+.studio-scope-pointer polygon {
+  fill: #fff;
+  stroke: #000;
+  stroke-opacity: 0.6;
+  stroke-width: 1;
+  vector-effect: non-scaling-stroke;
+}
+/* Skin range and 2× in the corners of the vectorscope's square, outside
+   its circle. */
+.studio-scope-view-toggle {
+  position: absolute;
+  top: 0;
+  min-width: 24px;
+  min-height: 24px;
+}
+.studio-scope-view-toggle.is-left {
+  left: 0;
+}
+.studio-scope-view-toggle.is-right {
+  right: 0;
 }
 .studio-scope-target rect {
   fill: none;

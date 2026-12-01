@@ -121,6 +121,7 @@ pub async fn generate_ai_sky_mask(
     flip_horizontal: bool,
     flip_vertical: bool,
     orientation_steps: u8,
+    sky_version: Option<u32>,
     task_id: Option<String>,
     download: Option<bool>,
     pending: Option<bool>,
@@ -139,11 +140,15 @@ pub async fn generate_ai_sky_mask(
 
     ai_state.lifecycle.touch();
     let started = std::time::Instant::now();
+    // The component's `skyVersion` (absent: 1, a selection saved before
+    // version 2).
+    let version = sky_version.unwrap_or(1);
     let mask = sky_mask(
         &state,
         &ai_state,
         &app_handle,
         &js_adjustments,
+        version,
         &path,
         download.unwrap_or(true),
         Origin::asked(pending),
@@ -1452,7 +1457,7 @@ async fn auto_mask(
     app_handle: &tauri::AppHandle,
     js_adjustments: &serde_json::Value,
     kind: AutoMask,
-    subject_version: u32,
+    version: u32,
     asked: Option<&str>,
     download: bool,
     origin: Option<Origin>,
@@ -1470,7 +1475,7 @@ async fn auto_mask(
             app_handle,
             js_adjustments,
             kind,
-            subject_version,
+            version,
             asked,
             download,
             origin,
@@ -1497,7 +1502,7 @@ async fn auto_mask_attempt(
     app_handle: &tauri::AppHandle,
     js_adjustments: &serde_json::Value,
     kind: AutoMask,
-    subject_version: u32,
+    version: u32,
     asked: Option<&str>,
     download: bool,
     origin: Option<Origin>,
@@ -1514,11 +1519,8 @@ async fn auto_mask_attempt(
     if let Some(asked) = asked {
         ensure_photo(&loaded.path, asked)?;
     }
-    let mut key = geometry_key(&loaded, js_adjustments);
-    if kind == AutoMask::Subject {
-        // Each Select Subject version is its own mask.
-        key.push_str(&format!(":v{subject_version}"));
-    }
+    // Each Select Subject or Select Sky version is its own mask.
+    let key = format!("{}:v{version}", geometry_key(&loaded, js_adjustments));
     // Also for a mask computed ahead: a request that may download fetches
     // the low-peak Subject file in the background.
     if download && kind == AutoMask::Subject {
@@ -1870,12 +1872,18 @@ async fn auto_mask_attempt(
                     model,
                     is_raw,
                     run_options.as_deref(),
-                    subject_version,
+                    version,
                 ),
                 model.backend_name(),
             ),
             Network::Sky(model) => (
-                run_sky_seg_model(warped_image.as_ref(), model, is_raw, run_options.as_deref()),
+                run_sky_seg_model(
+                    warped_image.as_ref(),
+                    model,
+                    is_raw,
+                    run_options.as_deref(),
+                    version,
+                ),
                 model.backend_name(),
             ),
         };
@@ -2141,10 +2149,17 @@ impl rawtonic_engine::ai_selections::SelectionDetector for ExportSelections<'_> 
         let network =
             tauri::async_runtime::block_on(network(&ai_state, self.app_handle, kind, false))?
                 .ok_or_else(|| not_installed(selection.name()))?;
-        let version = sel::subject_version(parameters);
         let mask = match &network {
-            Network::Subject(model) => subject_selection(warped, model, linear, None, version),
-            Network::Sky(model) => run_sky_seg_model(warped, model, linear, None),
+            Network::Subject(model) => subject_selection(
+                warped,
+                model,
+                linear,
+                None,
+                sel::subject_version(parameters),
+            ),
+            Network::Sky(model) => {
+                run_sky_seg_model(warped, model, linear, None, sel::sky_version(parameters))
+            }
         }
         .map_err(|e| e.to_string())?;
         encode_to_base64_png(&mask).and_then(logged)
@@ -2228,6 +2243,7 @@ async fn sky_mask(
     ai_state: &AiState,
     app_handle: &tauri::AppHandle,
     js_adjustments: &serde_json::Value,
+    version: u32,
     asked: &str,
     download: bool,
     origin: Origin,
@@ -2239,7 +2255,7 @@ async fn sky_mask(
         app_handle,
         js_adjustments,
         AutoMask::Sky,
-        1,
+        version,
         Some(asked),
         download,
         Some(origin),
@@ -2707,15 +2723,12 @@ fn auto_mask_cached(
     ai_state: &AiState,
     kind: AutoMask,
     js_adjustments: &serde_json::Value,
-    subject_version: u32,
+    version: u32,
 ) -> bool {
     let Some(loaded) = lock_recover(&state.source.original_image).clone() else {
         return false;
     };
-    let mut key = geometry_key(&loaded, js_adjustments);
-    if kind == AutoMask::Subject {
-        key.push_str(&format!(":v{subject_version}"));
-    }
+    let key = format!("{}:v{version}", geometry_key(&loaded, js_adjustments));
     cached_mask(ai_state, kind, &key).is_some()
 }
 
@@ -2786,8 +2799,11 @@ async fn precompute(
         log::info!("AI {} mask: not computed ahead, {reason}", kind.name());
         return Ok(AheadMask::Dropped);
     }
-    // Ahead of a click on a new selection: the current Subject version.
-    let version = rawtonic_segment::SUBJECT_VERSION;
+    // Ahead of a click on a new selection: the current version.
+    let version = match kind {
+        AutoMask::Subject => rawtonic_segment::SUBJECT_VERSION,
+        AutoMask::Sky => rawtonic_segment::SKY_VERSION,
+    };
     // Not beside the full-resolution decodes, and only with memory for its
     // peak (`ai_ahead`); a mask computed already needs neither. Opening the
     // masking tools (`asked`, also while it waits) makes it a request of the
@@ -3599,8 +3615,10 @@ pub async fn generate_relight_depth(
             tauri::async_runtime::spawn_blocking(move || {
                 let _running = second;
                 let start = std::time::Instant::now();
+                // Relight's sky stays Select Sky's version 1: its analysis
+                // shapes saved relights' renders, which carry no sky version.
                 let sky = sky_model.as_ref().and_then(|model| {
-                    crate::ai_processing::run_sky_seg_model(&small, model, is_raw, None)
+                    crate::ai_processing::run_sky_seg_model(&small, model, is_raw, None, 1)
                         .inspect_err(|e| log::warn!("Relight: sky analysis failed: {e}"))
                         .ok()
                 });

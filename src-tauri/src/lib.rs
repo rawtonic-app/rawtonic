@@ -81,6 +81,7 @@ mod library_import;
 mod library_listing;
 mod library_search;
 mod live_stroke;
+mod load_cancel;
 mod lut_processing;
 mod mask_generation;
 mod memory_broker;
@@ -114,6 +115,7 @@ mod red_eye;
 mod restart_reopen;
 mod scope_analytics;
 mod scope_images;
+mod scope_view;
 mod second_window;
 mod selection_queue;
 mod series_match;
@@ -1069,6 +1071,8 @@ fn start(args: Vec<String>) {
             editor_preview::apply_adjustments,
             gpu_processing::sample_preview_color,
             gpu_processing::sample_preview_patch,
+            scope_view::sample_scope_points,
+            scope_view::set_scope_view,
             editor_preview::sample_curve_input,
             editor_preview::sample_levels_input,
             editor_preview::sample_mixer_input,
@@ -1175,6 +1179,7 @@ fn start(args: Vec<String>) {
             ai_commands::generate_ai_depth_mask,
             file_management::delete_files_from_disk,
             file_management::delete_files_with_associated,
+            file_management::shared_trash_refusal,
             ai_commands::generate_ai_subject_mask,
             ai_commands::precompute_ai_subject_mask,
             ai_commands::precompute_ai_foreground_mask,

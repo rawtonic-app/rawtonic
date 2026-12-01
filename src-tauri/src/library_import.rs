@@ -2738,10 +2738,10 @@ fn import_photo(catalog: &Library, photo: &Photo) -> anyhow::Result<(String, Imp
         catalog.set_imported_lens(&id, lens)?;
     }
     if let rawtonic_metadata::CaptureWrite::Set(value) = &photo.metadata.capture {
-        if let Some(facts) = rawtonic_ingest::capture::capture_facts(&photo.path) {
-            catalog.record_facts(&id, &facts)?;
-        }
-        catalog.import_wall_capture_time(&id, value)?;
+        // One step: this import's time waits before the facts are compared,
+        // so an older one still waiting never wins over it.
+        let facts = rawtonic_ingest::capture::capture_facts(&photo.path);
+        catalog.import_wall_capture_time_with_facts(&id, value, facts.as_ref())?;
     }
     let version = catalog.version_for(&id, None)?;
     if matches!(rule, Reimport::Apply | Reimport::Same)
@@ -4742,8 +4742,18 @@ mod tests {
         source.metadata.capture = rawtonic_metadata::CaptureWrite::Set(
             rawtonic_metadata::XmpDateTime::parse("2016-09-11T18:16:08.7").unwrap(),
         );
+        // `b"synthetic raw"` is a date-less scan: once its facts are read
+        // (here in `import_photo`, `capture_facts` reports no capture time),
+        // the imported Capture One time becomes the correction itself,
+        // without a UTC offset (G72, coordinator 2026-12-01). The
+        // offset-keeping path (a file that does carry a time, compared with
+        // its own zone) is covered by catalog `imported_wall_times_wait_for_camera_facts_and_keep_its_zone`
+        // and ingest `capture_one_offsets`.
         let (id, _) = import_photo(&lib, &source).unwrap();
-        assert!(lib.capture_override(&id).unwrap().is_none());
+        let applied = lib.capture_override(&id).unwrap().unwrap();
+        assert_eq!(applied.local, "2016-09-11 18:16:08");
+        assert_eq!(applied.subsec.as_deref(), Some("7"));
+        assert_eq!(applied.offset, None);
         lib.record_facts(
             &id,
             &rawtonic_catalog::CaptureFacts {
@@ -4754,18 +4764,12 @@ mod tests {
             },
         )
         .unwrap();
-        assert_eq!(
-            lib.capture_override(&id).unwrap().unwrap().local,
-            "2016-09-11 18:16:08"
-        );
-        assert_eq!(
-            lib.capture_override(&id)
-                .unwrap()
-                .unwrap()
-                .offset
-                .as_deref(),
-            Some("+02:00")
-        );
+        // A camera time later still cannot rewrite the correction already
+        // made: the import stays what it was, no offset.
+        let applied = lib.capture_override(&id).unwrap().unwrap();
+        assert_eq!(applied.local, "2016-09-11 18:16:08");
+        assert_eq!(applied.subsec.as_deref(), Some("7"));
+        assert_eq!(applied.offset, None);
         let current = lib.capture_override(&id).unwrap();
         lib.set_capture_times(&[rawtonic_catalog::capture_time::CaptureChange {
             asset_id: id.clone(),
@@ -4778,6 +4782,46 @@ mod tests {
             lib.facts(&id).unwrap().unwrap().0.captured.as_deref(),
             Some("2016-09-10 18:16:08")
         );
+    }
+
+    #[test]
+    fn a_reimported_date_less_scan_takes_the_latest_capture_one_time() {
+        use rawtonic_metadata::{CaptureWrite, XmpDateTime};
+        let dir = tempfile::tempdir().unwrap();
+        let lib = Library::create(
+            &dir.path().join("Library"),
+            "Library",
+            rawtonic_catalog::Mode::Catalog,
+        )
+        .unwrap();
+        let path = dir.path().join("scan.NEF");
+        std::fs::write(&path, b"synthetic raw").unwrap();
+        let mut source = photo("1", path, Develop::None, None);
+        // An older version imported the scan and left its time waiting.
+        let (id, _) = import_photo(&lib, &source).unwrap();
+        lib.import_wall_capture_time(&id, &XmpDateTime::parse("2001-01-01T01:01:01").unwrap())
+            .unwrap();
+        assert!(lib.capture_override(&id).unwrap().is_none(), "waiting");
+
+        // The date changed in Capture One since: the reimport's time wins.
+        let import = |source: &mut Photo, time: &str| {
+            source.metadata.capture = CaptureWrite::Set(XmpDateTime::parse(time).unwrap());
+            import_photo(&lib, source).unwrap();
+            lib.capture_override(&id).unwrap().unwrap()
+        };
+        let applied = import(&mut source, "2016-09-11T18:16:08");
+        assert_eq!(applied.local, "2016-09-11 18:16:08");
+        assert_eq!(applied.offset, None);
+
+        // A correction made in Rawtonic is never replaced by an import.
+        let mine = rawtonic_catalog::capture_time::time("2017-03-04 05:06:07", None, None).unwrap();
+        lib.set_capture_times(&[rawtonic_catalog::capture_time::CaptureChange {
+            asset_id: id.clone(),
+            expected: Some(applied),
+            new: Some(mine.clone()),
+        }])
+        .unwrap();
+        assert_eq!(import(&mut source, "2018-01-01T00:00:00"), mine);
     }
 
     /// A Capture One session named `<folder>/<name>` (its `.cosessiondb` is

@@ -868,8 +868,15 @@ pub(crate) async fn download_verified_in(
                 let _ = app_handle.emit("ai-model-download-progress", payload);
             }
         };
-        let download_result =
-            download_verified_model(file, &dest_path, expected_hash, &mut progress).await;
+        // Dropped when the export that waits for it is cancelled
+        // (`load_cancel`): a cancelled download leaves no partial file.
+        let download_result = crate::load_cancel::unless_cancelled(
+            download_verified_model(file, &dest_path, expected_hash, &mut progress),
+            crate::load_cancel::load_cancelled,
+            crate::load_cancel::POLL,
+        )
+        .await
+        .unwrap_or_else(|| Err(anyhow::anyhow!("the download was cancelled")));
         if let Some(batch) = batch {
             batch.done += fetched;
         }
@@ -3571,7 +3578,9 @@ mod tool_tests {
         };
         let session = super::SkyModel::onnx(std::path::Path::new(&model)).unwrap();
         let image = image::open(photo).unwrap();
-        let mask = super::run_sky_seg_model(&image, &session, false, None).unwrap();
+        let mask =
+            super::run_sky_seg_model(&image, &session, false, None, rawtonic_segment::SKY_VERSION)
+                .unwrap();
         crate::register_exit_handler();
         if let Some(out) = std::env::var_os("RAWTONIC_SKY_OUT") {
             mask.save(out).unwrap();
@@ -4588,7 +4597,14 @@ mod tool_tests {
             for (label, mask) in [
                 (
                     "sky",
-                    super::run_sky_seg_model(&image, &sky, linear, None).unwrap(),
+                    super::run_sky_seg_model(
+                        &image,
+                        &sky,
+                        linear,
+                        None,
+                        rawtonic_segment::SKY_VERSION,
+                    )
+                    .unwrap(),
                 ),
                 (
                     "subject",

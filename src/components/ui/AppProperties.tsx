@@ -50,6 +50,7 @@ export enum Invokes {
   StorageApplyLimits = 'storage_apply_limits',
   DeleteFilesWithAssociated = 'delete_files_with_associated',
   DeleteFilesFromDisk = 'delete_files_from_disk',
+  SharedTrashRefusal = 'shared_trash_refusal',
   PreviewNegativeConversion = 'preview_negative_conversion',
   ConvertNegatives = 'convert_negatives',
   ClearImageCaches = 'clear_image_caches',
@@ -393,6 +394,8 @@ export enum Invokes {
   SampleLumaRange = 'sample_luma_range',
   SamplePreviewColor = 'sample_preview_color',
   SamplePreviewPatch = 'sample_preview_patch',
+  SampleScopePoints = 'sample_scope_points',
+  SetScopeView = 'set_scope_view',
   SampleCurveInput = 'sample_curve_input',
   SampleLevelsInput = 'sample_levels_input',
   SampleMixerInput = 'sample_mixer_input',
@@ -654,6 +657,10 @@ export interface AppSettings {
   isWaveformVisible?: boolean;
   waveformHeight?: number;
   activeWaveformChannel?: string;
+  /** The vectorscope's zoom (1 or 2); unset: 1. */
+  vectorscopeZoom?: number;
+  /** The vectorscope shows the skin range around its skin line; unset: off. */
+  vectorscopeSkinRange?: boolean;
   useWgpuRenderer?: boolean;
   /** Replaced by viewerBackground (true → 'medium'); still read from old settings. */
   editorNeutralGreyBg?: boolean;
@@ -1173,6 +1180,18 @@ export interface WaveformData {
   width: number;
   vectorscopeTargets?: Array<VectorscopeTarget>;
   skinLineDegrees?: number;
+  /** The zoom the vectorscope image was counted at (1 or 2): targets, skin
+   * line, ring and markers are drawn at it. */
+  vectorscopeZoom?: number;
+  /** The skin range (VSC1, from the NIST skin reflectance data): its hue
+   * angles (degrees counter-clockwise from +Cb) and its saturation limit
+   * (the radius of skin at full luma, in vectorscope pixels at 1×) in the
+   * shown space. */
+  skinRange?: { fromDegrees: number; toDegrees: number; radius: number };
+  /** The rim gauge: per 5° of hue (bin k from k × 5° counter-clockwise
+   * from +Cb), the share of the frame's pixels the renderer marked as
+   * clipping a channel (the clipping warnings' test) that keep that hue. */
+  rimClipping?: Array<number>;
 }
 
 /** Per-channel 256-bin histogram of the rendered preview (`HistogramData` in scopes.rs). */

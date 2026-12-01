@@ -1927,10 +1927,30 @@ fn hard_link_count(path: &Path) -> std::io::Result<u32> {
     Ok(information.links)
 }
 
-/// Refuse to trash a photo whose inode is also another registered photo.
-/// A rename removes just one name, but the surviving photo still shares its
-/// bytes and must be named to the user before any operation starts.
+/// Refuse to trash a photo whose inode is also another registered photo
+/// that stays (is not among `sources`). A rename removes just one name, but
+/// the surviving photo still shares its bytes and must be named to the user
+/// before any operation starts; the app then offers to trash only the
+/// selected names (G40), which keeps the named one. When every registered
+/// name of the file is selected, nothing stays and nothing is refused.
 pub fn refuse_shared_photos(sources: &[PathBuf], registered: &[PathBuf]) -> Result<()> {
+    if let Some((source, other)) = shared_photos(sources, registered)?.into_iter().next() {
+        anyhow::bail!(
+            "{} shares its file with {}; nothing was trashed",
+            source.display(),
+            other.display()
+        );
+    }
+    Ok(())
+}
+
+/// Each of `sources` whose file is also a registered photo that is not
+/// among `sources`, with one such photo (the one that keeps the file).
+pub fn shared_photos(
+    sources: &[PathBuf],
+    registered: &[PathBuf],
+) -> Result<Vec<(PathBuf, PathBuf)>> {
+    let mut shared = Vec::new();
     for source in sources {
         #[cfg(unix)]
         {
@@ -1943,22 +1963,27 @@ pub fn refuse_shared_photos(sources: &[PathBuf], registered: &[PathBuf]) -> Resu
         if hard_link_count(source)? == 1 {
             continue;
         }
+        let selected = |path: &PathBuf| -> Result<bool> {
+            for other in sources {
+                if other == path || other.canonical()? == path.canonical()? {
+                    return Ok(true);
+                }
+            }
+            Ok(false)
+        };
         for other in registered {
             if source != other && same_file(source, other) {
                 // Symlink/prefix spellings of the same name are not a second
                 // hard link. Canonicalization preserves distinct hard-link names.
-                if source.canonical()? == other.canonical()? {
+                if source.canonical()? == other.canonical()? || selected(other)? {
                     continue;
                 }
-                anyhow::bail!(
-                    "{} shares its file with {}; nothing was trashed",
-                    source.display(),
-                    other.display()
-                );
+                shared.push((source.clone(), other.clone()));
+                break;
             }
         }
     }
-    Ok(())
+    Ok(shared)
 }
 
 /// Resolve case aliases using the entry's stored spelling. Hard link
@@ -3008,6 +3033,22 @@ mod tests {
         assert_eq!(fs::read(&source).unwrap(), b"photo");
         assert_eq!(fs::read(&other).unwrap(), b"photo");
         refuse_shared_photos(std::slice::from_ref(&source), std::slice::from_ref(&source)).unwrap();
+        // Both names selected: nothing stays, so nothing is refused (G40).
+        let both = [source.clone(), other.clone()];
+        refuse_shared_photos(&both, &both).unwrap();
+        assert!(shared_photos(&both, &both).unwrap().is_empty());
+        // A third name: the two selected ones name it as the one that stays.
+        let third = d.path().join("C.RAW");
+        fs::hard_link(&source, &third).unwrap();
+        let all = [source.clone(), other.clone(), third.clone()];
+        assert_eq!(
+            shared_photos(&both, &all).unwrap(),
+            [
+                (source.clone(), third.clone()),
+                (other.clone(), third.clone())
+            ]
+        );
+        fs::remove_file(&third).unwrap();
         // Moving just one name keeps the other hard link and its bytes.
         let trash = d.path().join("Trash.RAW");
         rawtonic_fs::rename_no_clobber(&source, &trash).unwrap();
