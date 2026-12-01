@@ -1929,7 +1929,8 @@ fn hard_link_count(path: &Path) -> std::io::Result<u32> {
 
 /// Refuse to trash a photo whose inode is also another registered photo.
 /// A rename removes just one name, but the surviving photo still shares its
-/// bytes and must be named to the user before any operation starts.
+/// bytes and must be named to the user before any operation starts; the app
+/// then offers to trash only the selected name (G40), which keeps the other.
 pub fn refuse_shared_photos(sources: &[PathBuf], registered: &[PathBuf]) -> Result<()> {
     for source in sources {
         #[cfg(unix)]

@@ -656,17 +656,43 @@ describe('moving to the Trash', () => {
     expect(calls()).toContain('delete_files_from_disk');
   });
 
-  it('names a photo sharing its file with another in the interface language, with the way forward', async () => {
+  it('offers to trash only the name of a photo sharing its file with another, naming both (G40)', async () => {
     const refusal = '/lib/A.CR2 shares its file with /lib/B.CR2; nothing was trashed';
+    vi.mocked(invoke).mockImplementation((command, args) =>
+      command === 'delete_files_from_disk' && !(args as { onlyTheseNames: boolean }).onlyTheseNames
+        ? Promise.reject(refusal)
+        : Promise.resolve(undefined)
+    );
+    useUIStore.setState({ confirmModalState: { isOpen: false } });
+    vi.mocked(toast.error).mockClear();
+    await hook().executeDelete(['/lib/A.CR2']);
+    // No error: a dialog with the way forward, nothing trashed yet.
+    expect(toast.error).not.toHaveBeenCalled();
+    const dialog = useUIStore.getState().confirmModalState;
+    expect(dialog.isOpen).toBe(true);
+    expect(dialog.confirmVariant).toBe('primary');
+    expect(dialog.title).toBe('Move Only This Name to the Trash?');
+    expect(dialog.confirmText).toBe('Move Only This Name');
+    expect(dialog.message).toContain('“A.CR2” and “B.CR2” are two names of one file');
+    expect(dialog.message).toContain('“B.CR2” keeps the photo');
+    expect(dialog.message).not.toContain('/lib/');
+    expect(dialog.message).not.toContain('other selected photos');
+    const trashCalls = () => vi.mocked(invoke).mock.calls.filter((call) => call[0] === 'delete_files_from_disk');
+    expect(trashCalls()).toEqual([['delete_files_from_disk', { paths: ['/lib/A.CR2'], onlyTheseNames: false }]]);
+    await dialog.onConfirm?.();
+    expect(trashCalls().at(-1)).toEqual(['delete_files_from_disk', { paths: ['/lib/A.CR2'], onlyTheseNames: true }]);
+    expect(toast.error).not.toHaveBeenCalled();
+
+    // With more photos selected the dialog says the choice holds for all.
+    await hook().executeDelete(['/lib/A.CR2', '/lib/C.CR2']);
+    expect(useUIStore.getState().confirmModalState.message).toContain('other selected photos');
+
+    // Any other failure stays an error.
     vi.mocked(invoke).mockImplementation((command) =>
-      command === 'delete_files_from_disk' ? Promise.reject(refusal) : Promise.resolve(undefined)
+      command === 'delete_files_from_disk' ? Promise.reject('disk full') : Promise.resolve(undefined)
     );
     await hook().executeDelete(['/lib/A.CR2']);
-    const text = vi.mocked(toast.error).mock.calls.at(-1)?.[0] as string;
-    expect(text).toContain('A.CR2');
-    expect(text).toContain('B.CR2');
-    expect(text).not.toContain('nothing was trashed');
-    expect(text).not.toContain('/lib/');
+    expect(vi.mocked(toast.error).mock.calls.at(-1)?.[0]).toContain('disk full');
     expect(sharedFileRefusal({ code: 'internal', message: refusal })).toEqual({ name: 'A.CR2', other: 'B.CR2' });
     expect(sharedFileRefusal('/a/IMG.CR2 shares its file with /b/IMG.CR2; nothing was trashed')).toEqual({
       name: 'a/IMG.CR2',

@@ -1435,11 +1435,15 @@ pub async fn empty_session_trash(
 }
 
 /// Trashes photos (and their virtual copies, sidecars, XMP) or, for
-/// `?vc=` paths, only that virtual copy.
+/// `?vc=` paths, only that virtual copy. A photo whose file is also another
+/// photo of the library (a hard link) is refused, naming both, unless the
+/// user chose to trash only the selected names (`only_these_names`, G40):
+/// the other name keeps the file and its bytes, and undo brings the name back.
 pub fn trash_photos(
     app: &AppHandle,
     paths: &[String],
     with_same_name: bool,
+    only_these_names: bool,
 ) -> Result<Operation, String> {
     let mut groups: Vec<Vec<PathBuf>> = Vec::new();
     let mut seen = HashSet::new();
@@ -1500,7 +1504,8 @@ pub fn trash_photos(
         .filter(|path| is_supported_image_file(path))
         .cloned()
         .collect();
-    if let Some(directory) = crate::session_bridge::active_library_directory() {
+    if !only_these_names && let Some(directory) = crate::session_bridge::active_library_directory()
+    {
         crate::session_bridge::with_library_blocking(&directory, |lib| {
             let registered: Vec<_> = lib
                 .index_entries()

@@ -918,36 +918,42 @@ pub fn show_in_finder(path: String) -> Result<(), String> {
 #[tauri::command]
 pub async fn delete_files_from_disk(
     paths: Vec<String>,
+    only_these_names: Option<bool>,
     app_handle: AppHandle,
 ) -> Result<crate::file_operations::OperationSummary, String> {
-    crate::file_management::blocking(move || delete_files_from_disk_blocking(paths, app_handle))
-        .await?
+    crate::file_management::blocking(move || {
+        delete_files_from_disk_blocking(paths, only_these_names.unwrap_or(false), app_handle)
+    })
+    .await?
 }
 
 fn delete_files_from_disk_blocking(
     paths: Vec<String>,
+    only_these_names: bool,
     app_handle: AppHandle,
 ) -> Result<crate::file_operations::OperationSummary, String> {
-    let op = crate::file_operations::trash_photos(&app_handle, &paths, false)?;
+    let op = crate::file_operations::trash_photos(&app_handle, &paths, false, only_these_names)?;
     Ok((&op).into())
 }
 
 #[tauri::command]
 pub async fn delete_files_with_associated(
     paths: Vec<String>,
+    only_these_names: Option<bool>,
     app_handle: AppHandle,
 ) -> Result<crate::file_operations::OperationSummary, String> {
     crate::file_management::blocking(move || {
-        delete_files_with_associated_blocking(paths, app_handle)
+        delete_files_with_associated_blocking(paths, only_these_names.unwrap_or(false), app_handle)
     })
     .await?
 }
 
 fn delete_files_with_associated_blocking(
     paths: Vec<String>,
+    only_these_names: bool,
     app_handle: AppHandle,
 ) -> Result<crate::file_operations::OperationSummary, String> {
-    let op = crate::file_operations::trash_photos(&app_handle, &paths, true)?;
+    let op = crate::file_operations::trash_photos(&app_handle, &paths, true, only_these_names)?;
     Ok((&op).into())
 }
 
