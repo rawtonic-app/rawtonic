@@ -149,6 +149,9 @@ pub struct GpuBackendStatus {
     crashed_on: Option<String>,
     /// Kept at the first crash, without a retry (`GuardState::kept_at_once`).
     kept_at_once: bool,
+    /// The start left backends out and none of the others started: the
+    /// next start tries the left-out ones again (`GuardState::fallback_failed`).
+    fallback_failed: bool,
     /// What this start tells about it, once.
     notice: Option<crate::gpu_start_guard::Notice>,
 }
@@ -181,6 +184,9 @@ fn gpu_backend_status_blocking(app_handle: &tauri::AppHandle) -> Result<GpuBacke
         crashed: state.crashed,
         crashed_on: state.crashed_on,
         kept_at_once: state.kept_at_once,
+        // This start's own failure counts before `note_fallback_failed` saved it.
+        fallback_failed: state.fallback_failed
+            || (gpu.start_error().is_some() && !gpu.avoid_backends().is_empty()),
         notice: gpu.start_notice(),
     })
 }

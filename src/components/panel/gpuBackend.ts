@@ -29,6 +29,8 @@ export interface GpuBackendStatus {
   crashedOn: string | null;
   /** Kept at the first crash (one compiling the first processor), without a retry. */
   keptAtOnce: boolean;
+  /** Backends were left out and none of the others started: the next start tries them again. */
+  fallbackFailed: boolean;
   notice: GpuStartNotice | null;
 }
 
@@ -60,8 +62,24 @@ export function gpuNoticeText(status: GpuBackendStatus, t: TFunction): string | 
   const used = status.inUse ? backendNames(status.inUse, t) : t('gpuBackend.none');
   const crashed = backendNames(notice.crashed, t);
   if (!crashed) return t('gpuBackend.fellBackUnknown', { used });
+  // The backend used instead did not start: the next start tries the
+  // left-out one again (`fallbackFailed`), whatever the step says.
+  if (status.fallbackFailed) return t('gpuBackend.fallbackFailed', { crashed });
   if (!notice.kept) return t('gpuBackend.fellBack', { crashed, used });
   return notice.keptAtOnce ? t('gpuBackend.keptAtOnce', { crashed, used }) : t('gpuBackend.kept', { crashed, used });
+}
+
+/** Preferences → Processing: what the guard leaves out, or null when nothing. */
+export function leftOutText(status: GpuBackendStatus, t: TFunction): string | null {
+  if (status.step !== 'fellBack' && status.step !== 'kept') return null;
+  const values = {
+    crashed: backendNames(status.crashed, t) || t('gpuBackend.unknownBackend'),
+    avoided: backendNames(status.avoided, t) || t('gpuBackend.unknownBackend'),
+    date: status.crashedOn ?? '?'
+  };
+  if (status.fallbackFailed) return t('gpuBackend.leftOutFailed', values);
+  if (status.step === 'fellBack') return t('gpuBackend.leftOut', values);
+  return status.keptAtOnce ? t('gpuBackend.leftOutKeptAtOnce', values) : t('gpuBackend.leftOutKept', values);
 }
 
 let noticeShown = false;

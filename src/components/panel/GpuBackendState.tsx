@@ -6,7 +6,7 @@ import { useTranslation } from 'react-i18next';
 import Button from '../ui/Button';
 import Text from '../ui/Text';
 import { TextColors } from '../../types/typography';
-import { GpuBackendStatus, backendNames, gpuBackendStatus, gpuBackendUseAutomatic } from './gpuBackend';
+import { GpuBackendStatus, backendNames, gpuBackendStatus, gpuBackendUseAutomatic, leftOutText } from './gpuBackend';
 
 interface GpuBackendStateProps {
   /** After "Use automatic again": the preference becomes Auto (a relaunch applies it). */
@@ -31,7 +31,7 @@ export default function GpuBackendState({ onUseAutomatic }: GpuBackendStateProps
   }, []);
 
   if (!status) return null;
-  const leftOut = status.step === 'fellBack' || status.step === 'kept';
+  const leftOut = leftOutText(status, t);
   const useAutomatic = async () => {
     try {
       await gpuBackendUseAutomatic();
@@ -53,18 +53,7 @@ export default function GpuBackendState({ onUseAutomatic }: GpuBackendStateProps
       {leftOut && (
         <>
           <Text as="p" color={TextColors.accent} role="status">
-            {t(
-              status.step !== 'kept'
-                ? 'gpuBackend.leftOut'
-                : status.keptAtOnce
-                  ? 'gpuBackend.leftOutKeptAtOnce'
-                  : 'gpuBackend.leftOutKept',
-              {
-                crashed: backendNames(status.crashed, t) || t('gpuBackend.unknownBackend'),
-                avoided: backendNames(status.avoided, t) || t('gpuBackend.unknownBackend'),
-                date: status.crashedOn ?? '?'
-              }
-            )}
+            {leftOut}
           </Text>
           <div className="flex justify-end">
             <Button onClick={useAutomatic}>{t('gpuBackend.useAutomatic')}</Button>

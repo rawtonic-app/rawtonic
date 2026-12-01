@@ -12,10 +12,11 @@
 //!
 //! When the previous run ended while the first processor compiled
 //! (`COMPILE_STAGE`) and another usable backend is left, the fallback is
-//! kept at once, without that retry: a driver crash there meets the same
-//! shader and driver at the next start, so the retry would most likely
-//! crash again (issue #1168: Intel's Windows Vulkan driver, igvk64.dll, in
-//! the start's shader compile; notes: parity-gaps/
+//! kept at once, without that retry: the retry meets the same shader and
+//! driver, so it risks a second crash at start, and keeping the backend
+//! that started keeps exports on one backend (issue #1168: one crash in
+//! Intel's Windows Vulkan driver, igvk64.dll, in the start's shader
+//! compile; notes: parity-gaps/
 //! G76-windows-installer-feedback.md). The flag only says where the run
 //! ended: a kill in that step (Task Manager) counts the same. A state an
 //! earlier version saved after such a crash is kept the same way.
@@ -386,7 +387,7 @@ pub(crate) fn decide(
 /// Whether a crash at `stage` on `crashed` is kept at once: the run ended
 /// while the first processor compiled on a known backend, and `left_out`
 /// still leaves a usable backend. The shader and the driver are the same at
-/// the next start, so a driver crash there would most likely repeat; a
+/// the next start, so a retry risks a second crash there; a
 /// crash picking the adapter or creating the device may be a one-off and
 /// gets the retry, and with no other backend left there is nothing to keep.
 /// A quit during the compile is no crash (`quit_requested`); a kill then
