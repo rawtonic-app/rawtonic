@@ -5694,6 +5694,26 @@
       "x": "Posição X",
       "y": "Posição Y"
     },
+    "samplePoints": {
+      "aria": "Pontos de amostra",
+      "blockedTitle": "Outra ferramenta tem a foto (um conta-gotas, um ajuste direcionado, recorte, manchas, máscaras ou Antes/Depois): termine-a para colocar pontos",
+      "clear": "Limpar",
+      "count": "{{placed}} de {{max}}",
+      "format": "Formato de leitura",
+      "full": "Todos os {{max}} colocados",
+      "hsl": "HSL",
+      "lab": "Lab",
+      "layerAria": "Colocar pontos de amostra na foto",
+      "luma": "Y",
+      "lumaTitle": "Luma em percentagem, como o histograma e a forma de onda a contam",
+      "markerTitle": "Ponto {{number}}: arraste para mover, Alt+clique para remover",
+      "noValue": "À espera dos instrumentos",
+      "place": "Colocar",
+      "placeTitle": "Clique na foto para colocar até {{max}} pontos, arraste um para movê-lo, Alt+clique ou Delete para removê-lo, Esc para terminar",
+      "remove": "Remover o ponto {{number}}",
+      "rgb": "RGB",
+      "title": "Pontos de amostra"
+    },
     "scopes": {
       "aria": "Monitores da foto",
       "empty": "Monitores disponíveis após abrir uma foto",
@@ -6157,25 +6177,6 @@
         "zoom": "Zoom"
       },
       "withShortcut": "{{label}} ({{shortcut}})"
-    },
-    "samplePoints": {
-      "aria": "Pontos de amostra",
-      "clear": "Limpar",
-      "count": "{{placed}} de {{max}}",
-      "format": "Formato de leitura",
-      "full": "Todos os {{max}} colocados",
-      "hsl": "HSL",
-      "lab": "Lab",
-      "layerAria": "Colocar pontos de amostra na foto",
-      "luma": "Y",
-      "lumaTitle": "Luma em percentagem, como o histograma e a forma de onda a contam",
-      "markerTitle": "Ponto {{number}}: arraste para mover, Alt+clique para remover",
-      "noValue": "À espera dos instrumentos",
-      "place": "Colocar",
-      "placeTitle": "Clique na foto para colocar até {{max}} pontos, arraste um para movê-lo, Alt+clique ou Delete para removê-lo, Esc para terminar",
-      "remove": "Remover o ponto {{number}}",
-      "rgb": "RGB",
-      "title": "Pontos de amostra"
     }
   },
   "tethering": {

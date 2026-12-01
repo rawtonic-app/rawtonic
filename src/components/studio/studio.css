@@ -8724,7 +8724,6 @@ html.window-outlined body::after {
 }
 .studio-histogram-sample-labels span {
   position: absolute;
-  transform: translate(-50%, -100%);
   font-size: 8px;
   line-height: 1;
   color: #ffcc33;

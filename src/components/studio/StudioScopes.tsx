@@ -12,7 +12,7 @@ import {
   useScopePointerStore,
   vectorscopeView
 } from '../../utils/scopeSamples';
-import { pointsOf, sampleLabels, useSamplePointsStore } from '../../utils/samplePoints';
+import { placeLabels, pointsOf, useSamplePointsStore } from '../../utils/samplePoints';
 
 /** The scope modes, as `calculate_waveform_from_image` (scopes.rs) names them. */
 export const SCOPE_MODES = ['luma', 'rgb', 'parade', 'vectorscope'] as const;
@@ -206,16 +206,16 @@ function SampleMarkers({ zoom }: { zoom: number }) {
           )}
         </g>
       ))}
-      {sampleLabels(marks).map((label) => (
+      {placeLabels(marks).map((label) => (
         <text
           key={label.ids.join('-')}
-          data-label={label.ids.join('·')}
-          x={label.x + 7}
-          y={label.y - 6}
+          data-label={label.text}
+          x={label.left}
+          y={label.top + label.height / 2}
           textAnchor="start"
           dominantBaseline="middle"
         >
-          {label.ids.join('·')}
+          {label.text}
         </text>
       ))}
     </g>

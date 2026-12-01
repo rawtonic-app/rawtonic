@@ -1,5 +1,13 @@
 import { afterEach, expect, it } from 'vitest';
-import { MAX_SAMPLE_POINTS, hsl, pointsOf, sampleFormat, sampleLabels, useSamplePointsStore } from './samplePoints';
+import {
+  MAX_SAMPLE_POINTS,
+  hsl,
+  placeLabels,
+  pointsOf,
+  sampleFormat,
+  sampleLabels,
+  useSamplePointsStore
+} from './samplePoints';
 
 afterEach(() => useSamplePointsStore.setState(useSamplePointsStore.getInitialState()));
 
@@ -61,4 +69,45 @@ it('gives points on the same place one label naming all of them', () => {
     { ids: [1, 3], x: 128, y: 128 },
     { ids: [2], x: 160, y: 90 }
   ]);
+});
+
+it('places labels beside their marks without overlapping or leaving the plot', () => {
+  // Three neutral patches share one label near a faint blue patch, and a
+  // saturated blue sits at the right edge of a 2× view.
+  const boxes = placeLabels([
+    { id: 1, x: 128, y: 128 },
+    { id: 2, x: 128.5, y: 128 },
+    { id: 3, x: 129, y: 127 },
+    { id: 4, x: 136, y: 126 },
+    { id: 5, x: 254.5, y: 120 }
+  ]);
+  expect(boxes.map((b) => b.text)).toEqual(['1·2·3', '4', '5']);
+  for (const [i, a] of boxes.entries()) {
+    expect(a.left).toBeGreaterThanOrEqual(0);
+    expect(a.left + a.width).toBeLessThanOrEqual(256);
+    expect(a.top).toBeGreaterThanOrEqual(0);
+    expect(a.top + a.height).toBeLessThanOrEqual(256);
+    for (const b of boxes.slice(i + 1)) {
+      const apart =
+        a.left + a.width <= b.left ||
+        b.left + b.width <= a.left ||
+        a.top + a.height <= b.top ||
+        b.top + b.height <= a.top;
+      expect(apart).toBe(true);
+    }
+  }
+  // The edge label flips to the left of its mark.
+  expect(boxes[2].left + boxes[2].width).toBeLessThanOrEqual(254.5);
+});
+
+it('places nothing while another canvas tool has the photo', () => {
+  const store = useSamplePointsStore.getState();
+  store.setPlacing(true);
+  store.setBlocked(true);
+  expect(useSamplePointsStore.getState().placing).toBe(false);
+  useSamplePointsStore.getState().setPlacing(true);
+  expect(useSamplePointsStore.getState().placing).toBe(false);
+  useSamplePointsStore.getState().setBlocked(false);
+  useSamplePointsStore.getState().setPlacing(true);
+  expect(useSamplePointsStore.getState().placing).toBe(true);
 });

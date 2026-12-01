@@ -1847,9 +1847,10 @@ const ImageCanvas = memo(
     const pickerActive = isWbPickerActive || isLumaPickerActive || (!!tatTarget && isLevelsPicker(tatTarget));
     // Another canvas tool takes the photo's pointer: placing sample points
     // ends (and its layer stops catching the pointer meanwhile).
-    const otherCanvasTool = pickerActive || isCropping || isSpotToolActive || isMasking || splitView;
+    const otherCanvasTool = pickerActive || !!tatTarget || isCropping || isSpotToolActive || isMasking || splitView;
     useEffect(() => {
-      if (otherCanvasTool) useSamplePointsStore.getState().setPlacing(false);
+      // The Place button is disabled meanwhile (StudioSamplePoints).
+      useSamplePointsStore.getState().setBlocked(otherCanvasTool);
     }, [otherCanvasTool]);
     const pickerLoupe = pickerActive && (!whiteBalancePicker || appSettings?.showWbLoupe !== false);
     const pointerReadout = appSettings?.pointerReadout ?? false;

@@ -5694,6 +5694,26 @@
       "x": "Position X",
       "y": "Position Y"
     },
+    "samplePoints": {
+      "aria": "Points de mesure",
+      "blockedTitle": "Un autre outil a la photo (une pipette, un réglage ciblé, le recadrage, les taches, les masques ou Avant/Après) : terminez-le pour placer des points",
+      "clear": "Effacer",
+      "count": "{{placed}} sur {{max}}",
+      "format": "Format de lecture",
+      "full": "Les {{max}} sont placés",
+      "hsl": "TSL",
+      "lab": "Lab",
+      "layerAria": "Placer des points de mesure sur la photo",
+      "luma": "Y",
+      "lumaTitle": "Luma en pourcentage, comme l'histogramme et la forme d'onde la comptent",
+      "markerTitle": "Point {{number}} : glisser pour déplacer, Alt+clic pour retirer",
+      "noValue": "En attente des instruments",
+      "place": "Placer",
+      "placeTitle": "Cliquez sur la photo pour placer jusqu'à {{max}} points, faites-en glisser un pour le déplacer, Alt+clic ou Suppr pour le retirer, Échap pour terminer",
+      "remove": "Retirer le point {{number}}",
+      "rgb": "RVB",
+      "title": "Points de mesure"
+    },
     "scopes": {
       "aria": "Moniteurs de la photo",
       "empty": "Moniteurs disponibles après l’ouverture d’une photo",
@@ -6157,25 +6177,6 @@
         "zoom": "Zoom"
       },
       "withShortcut": "{{label}} ({{shortcut}})"
-    },
-    "samplePoints": {
-      "aria": "Points de mesure",
-      "clear": "Effacer",
-      "count": "{{placed}} sur {{max}}",
-      "format": "Format de lecture",
-      "full": "Les {{max}} sont placés",
-      "hsl": "TSL",
-      "lab": "Lab",
-      "layerAria": "Placer des points de mesure sur la photo",
-      "luma": "Y",
-      "lumaTitle": "Luma en pourcentage, comme l'histogramme et la forme d'onde la comptent",
-      "markerTitle": "Point {{number}} : glisser pour déplacer, Alt+clic pour retirer",
-      "noValue": "En attente des instruments",
-      "place": "Placer",
-      "placeTitle": "Cliquez sur la photo pour placer jusqu'à {{max}} points, faites-en glisser un pour le déplacer, Alt+clic ou Suppr pour le retirer, Échap pour terminer",
-      "remove": "Retirer le point {{number}}",
-      "rgb": "RVB",
-      "title": "Points de mesure"
     }
   },
   "tethering": {

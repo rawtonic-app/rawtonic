@@ -13,7 +13,7 @@ import {
 } from '../../utils/captureInfo';
 import type { OutputColorSpace } from '../ui/ExportImportProperties';
 import { histogramX, useScopePointerStore } from '../../utils/scopeSamples';
-import { pointsOf, sampleLabels, useSamplePointsStore } from '../../utils/samplePoints';
+import { placeLabels, pointsOf, useSamplePointsStore } from '../../utils/samplePoints';
 
 export function histogramBins(channel: unknown): number[] {
   const bins = Array.isArray(channel) ? channel : (channel as { data?: unknown })?.data;
@@ -128,9 +128,16 @@ function SampleTicks() {
         ))}
       </svg>
       <div className="studio-histogram-sample-labels" aria-hidden="true">
-        {sampleLabels(shown.map(({ id, x }) => ({ id, x, y: 0 }))).map((label) => (
-          <span key={label.ids.join('-')} style={{ left: `${(label.x / 256) * 100}%` }}>
-            {label.ids.join('·')}
+        {/* Beside each tick, stacked upwards where they would overlap. */}
+        {placeLabels(
+          shown.map(({ id, x }) => ({ id, x, y: 0 })),
+          { charWidth: 4.5, height: 10 }
+        ).map((label) => (
+          <span
+            key={label.ids.join('-')}
+            style={{ left: `${(label.left / 256) * 100}%`, bottom: `${(label.top / label.height) * 9}px` }}
+          >
+            {label.text}
           </span>
         ))}
       </div>

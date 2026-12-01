@@ -100,6 +100,7 @@ export default memo(function StudioSamplePoints() {
   const points = useSamplePointsStore((s) => pointsOf(s, path));
   const samples = useSamplePointsStore((s) => s.samples);
   const placing = useSamplePointsStore((s) => s.placing);
+  const blocked = useSamplePointsStore((s) => s.blocked);
   const selected = useSamplePointsStore((s) => (s.selected && s.selected.path === path ? s.selected.id : null));
   const format = useSettingsStore((s) => sampleFormat(s.appSettings?.samplePointFormat));
   const unit = useSettingsStore((s) => (s.appSettings?.pointerReadoutUnit === 'percent' ? 'percent' : 'rgb255'));
@@ -145,8 +146,12 @@ export default memo(function StudioSamplePoints() {
           type="button"
           className="studio-clipping-toggle"
           aria-pressed={placing}
-          title={t('studio.samplePoints.placeTitle', { max: MAX_SAMPLE_POINTS })}
-          disabled={!path}
+          title={
+            blocked
+              ? t('studio.samplePoints.blockedTitle')
+              : t('studio.samplePoints.placeTitle', { max: MAX_SAMPLE_POINTS })
+          }
+          disabled={!path || blocked}
           onClick={() => useSamplePointsStore.getState().setPlacing(!placing)}
           onKeyDown={keepKeys}
         >

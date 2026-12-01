@@ -118,3 +118,14 @@ it('ends placing when the list goes (the scopes hidden)', async () => {
   view.unmount();
   expect(useSamplePointsStore.getState().placing).toBe(false);
 });
+
+it('disables Place while another canvas tool has the photo', async () => {
+  useSamplePointsStore.getState().setBlocked(true);
+  await act(async () => {
+    render(<StudioSamplePoints />);
+  });
+  const place = screen.getByRole('button', { name: /Place/ }) as HTMLButtonElement;
+  expect(place.disabled).toBe(true);
+  fireEvent.click(place);
+  expect(useSamplePointsStore.getState().placing).toBe(false);
+});

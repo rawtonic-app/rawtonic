@@ -33,6 +33,9 @@ interface SamplePointsState {
   samples: Record<number, ScopeSample | null>;
   /** The tool that places, moves and removes points on the photo. */
   placing: boolean;
+  /** Another canvas tool (a picker, a targeted adjustment, crop, spots,
+   * masks, split view) has the photo: no placing meanwhile. */
+  blocked: boolean;
   /** The point Delete removes (the last one placed or touched), and its photo. */
   selected: { path: string; id: number } | null;
   /** Places a point; its id (the lowest free number), or null at the limit. */
@@ -41,6 +44,7 @@ interface SamplePointsState {
   remove(path: string, id: number): void;
   clear(path: string): void;
   setPlacing(placing: boolean): void;
+  setBlocked(blocked: boolean): void;
   select(path: string, id: number | null): void;
   setSamples(samples: Record<number, ScopeSample | null>): void;
 }
@@ -51,6 +55,7 @@ export const useSamplePointsStore = create<SamplePointsState>((set, get) => ({
   points: {},
   samples: {},
   placing: false,
+  blocked: false,
   selected: null,
   add(path, x, y) {
     const current = get().points[path] ?? [];
@@ -89,7 +94,8 @@ export const useSamplePointsStore = create<SamplePointsState>((set, get) => ({
     const { [path]: _gone, ...points } = get().points;
     set({ points, samples: {}, selected: get().selected?.path === path ? null : get().selected });
   },
-  setPlacing: (placing) => set({ placing }),
+  setPlacing: (placing) => set({ placing: placing && !get().blocked }),
+  setBlocked: (blocked) => set({ blocked, placing: blocked ? false : get().placing }),
   select: (path, id) => set({ selected: id === null ? null : { path, id } }),
   setSamples: (samples) => set({ samples })
 }));
@@ -132,4 +138,51 @@ export function sampleLabels<T extends { id: number; x: number; y: number }>(
     else labels.push({ ids: [mark.id], x: mark.x, y: mark.y });
   }
   return labels;
+}
+
+/** A label's text box in the units it is drawn in: its text and its left,
+ * top, width and height. */
+export interface LabelBox {
+  ids: number[];
+  text: string;
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+}
+
+/** Where the labels of `marks` go in a `size` × `size` plot: each one's
+ * text box beside its mark (right and above, or left when it would leave
+ * the plot), moved up or down in steps of its height until it overlaps no
+ * box placed before it, and always inside the plot. The marks themselves
+ * stay at their measured places. `charWidth` and `height` are the text's
+ * size in plot units. */
+export function placeLabels<T extends { id: number; x: number; y: number }>(
+  marks: readonly T[],
+  { size = 256, charWidth = 5.5, height = 10 } = {}
+): LabelBox[] {
+  const placed: LabelBox[] = [];
+  const overlaps = (a: LabelBox) =>
+    placed.some(
+      (b) =>
+        a.left < b.left + b.width && b.left < a.left + a.width && a.top < b.top + b.height && b.top < a.top + a.height
+    );
+  const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
+  for (const label of sampleLabels(marks)) {
+    const text = label.ids.join('·');
+    const width = text.length * charWidth;
+    const right = label.x + 5;
+    const left = clamp(right + width <= size - 1 ? right : label.x - 5 - width, 1, size - 1 - width);
+    const top0 = clamp(label.y - 6 - height / 2, 0, size - height);
+    let box: LabelBox = { ids: label.ids, text, left, top: top0, width, height };
+    // Nearest free place first: up, down, two up, two down, …
+    for (let step = 1; overlaps(box) && step <= 2 * Math.ceil(size / height); step += 1) {
+      const offset = Math.ceil(step / 2) * height * (step % 2 === 1 ? -1 : 1);
+      const top = top0 + offset;
+      if (top < 0 || top > size - height) continue;
+      box = { ...box, top };
+    }
+    placed.push(box);
+  }
+  return placed;
 }

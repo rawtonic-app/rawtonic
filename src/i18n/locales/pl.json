@@ -5909,6 +5909,26 @@
       "x": "Pozycja X",
       "y": "Pozycja Y"
     },
+    "samplePoints": {
+      "aria": "Punkty pomiarowe",
+      "blockedTitle": "Inne narzędzie korzysta ze zdjęcia (pipeta, korekta celowana, kadrowanie, plamki, maski lub Przed/Po): zakończ je, aby umieszczać punkty",
+      "clear": "Wyczyść",
+      "count": "{{placed}} z {{max}}",
+      "format": "Format odczytu",
+      "full": "Umieszczono wszystkie {{max}}",
+      "hsl": "HSL",
+      "lab": "Lab",
+      "layerAria": "Umieść punkty pomiarowe na zdjęciu",
+      "luma": "Y",
+      "lumaTitle": "Luma w procentach, tak jak liczą ją histogram i przebieg",
+      "markerTitle": "Punkt {{number}}: przeciągnij, aby przesunąć, Alt+klik usuwa",
+      "noValue": "Oczekiwanie na przyrządy",
+      "place": "Umieść",
+      "placeTitle": "Kliknij zdjęcie, aby umieścić do {{max}} punktów, przeciągnij, aby przesunąć, Alt+klik lub Delete, aby usunąć, Esc kończy",
+      "remove": "Usuń punkt {{number}}",
+      "rgb": "RGB",
+      "title": "Punkty pomiarowe"
+    },
     "scopes": {
       "aria": "Wykresy zdjęcia",
       "empty": "Wykresy dostępne po otwarciu zdjęcia",
@@ -6381,25 +6401,6 @@
         "zoom": "Powiększenie"
       },
       "withShortcut": "{{label}} ({{shortcut}})"
-    },
-    "samplePoints": {
-      "aria": "Punkty pomiarowe",
-      "clear": "Wyczyść",
-      "count": "{{placed}} z {{max}}",
-      "format": "Format odczytu",
-      "full": "Umieszczono wszystkie {{max}}",
-      "hsl": "HSL",
-      "lab": "Lab",
-      "layerAria": "Umieść punkty pomiarowe na zdjęciu",
-      "luma": "Y",
-      "lumaTitle": "Luma w procentach, tak jak liczą ją histogram i przebieg",
-      "markerTitle": "Punkt {{number}}: przeciągnij, aby przesunąć, Alt+klik usuwa",
-      "noValue": "Oczekiwanie na przyrządy",
-      "place": "Umieść",
-      "placeTitle": "Kliknij zdjęcie, aby umieścić do {{max}} punktów, przeciągnij, aby przesunąć, Alt+klik lub Delete, aby usunąć, Esc kończy",
-      "remove": "Usuń punkt {{number}}",
-      "rgb": "RGB",
-      "title": "Punkty pomiarowe"
     }
   },
   "tethering": {

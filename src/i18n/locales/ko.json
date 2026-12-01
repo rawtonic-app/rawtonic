@@ -5332,6 +5332,26 @@
       "x": "X 위치",
       "y": "Y 위치"
     },
+    "samplePoints": {
+      "aria": "샘플 포인트",
+      "blockedTitle": "다른 도구가 사진을 사용 중입니다(스포이트, 대상 조정, 자르기, 스폿, 마스크 또는 전/후): 끝낸 후 포인트를 배치하세요",
+      "clear": "지우기",
+      "count": "{{placed}} / {{max}}",
+      "format": "표시 형식",
+      "full": "{{max}}개 모두 배치됨",
+      "hsl": "HSL",
+      "lab": "Lab",
+      "layerAria": "사진에 샘플 포인트 배치",
+      "luma": "Y",
+      "lumaTitle": "히스토그램과 파형이 세는 방식의 휘도(%)",
+      "markerTitle": "포인트 {{number}}: 드래그로 이동, Alt+클릭으로 제거",
+      "noValue": "스코프 대기 중",
+      "place": "배치",
+      "placeTitle": "사진을 클릭해 최대 {{max}}개 포인트 배치, 드래그로 이동, Alt+클릭 또는 Delete로 제거, Esc로 끝내기",
+      "remove": "포인트 {{number}} 제거",
+      "rgb": "RGB",
+      "title": "샘플 포인트"
+    },
     "scopes": {
       "aria": "사진 스코프",
       "empty": "사진을 열면 스코프를 볼 수 있습니다",
@@ -5780,25 +5800,6 @@
         "zoom": "확대/축소"
       },
       "withShortcut": "{{label}} ({{shortcut}})"
-    },
-    "samplePoints": {
-      "aria": "샘플 포인트",
-      "clear": "지우기",
-      "count": "{{placed}} / {{max}}",
-      "format": "표시 형식",
-      "full": "{{max}}개 모두 배치됨",
-      "hsl": "HSL",
-      "lab": "Lab",
-      "layerAria": "사진에 샘플 포인트 배치",
-      "luma": "Y",
-      "lumaTitle": "히스토그램과 파형이 세는 방식의 휘도(%)",
-      "markerTitle": "포인트 {{number}}: 드래그로 이동, Alt+클릭으로 제거",
-      "noValue": "스코프 대기 중",
-      "place": "배치",
-      "placeTitle": "사진을 클릭해 최대 {{max}}개 포인트 배치, 드래그로 이동, Alt+클릭 또는 Delete로 제거, Esc로 끝내기",
-      "remove": "포인트 {{number}} 제거",
-      "rgb": "RGB",
-      "title": "샘플 포인트"
     }
   },
   "tethering": {
