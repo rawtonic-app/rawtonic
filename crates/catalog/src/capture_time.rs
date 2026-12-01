@@ -556,7 +556,13 @@ pub(crate) fn apply_imported_capture_time(conn: &Connection, id: &str) -> Result
     let Some((local, subsec, offset)) = camera else {
         return Ok(());
     };
-    let camera = CaptureTime::new(&local, subsec.as_deref(), offset.as_deref())?;
+    // A camera time this library cannot compare with (the facts' own check
+    // takes year 0000, `CaptureTime` only 0001-9999) leaves the import
+    // waiting like unknown facts: an error here would fail the facts pass
+    // of the whole library, every time it meets this photograph.
+    let Ok(camera) = CaptureTime::new(&local, subsec.as_deref(), offset.as_deref()) else {
+        return Ok(());
+    };
     let mut value = XmpDateTime::parse(&pending)
         .ok_or_else(|| anyhow::anyhow!("Invalid imported capture time"))?;
     value.offset = camera.to_xmp().offset;
