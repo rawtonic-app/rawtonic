@@ -1179,6 +1179,7 @@ fn start(args: Vec<String>) {
             ai_commands::generate_ai_depth_mask,
             file_management::delete_files_from_disk,
             file_management::delete_files_with_associated,
+            file_management::shared_trash_refusal,
             ai_commands::generate_ai_subject_mask,
             ai_commands::precompute_ai_subject_mask,
             ai_commands::precompute_ai_foreground_mask,

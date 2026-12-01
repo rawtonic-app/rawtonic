@@ -656,17 +656,67 @@ describe('moving to the Trash', () => {
     expect(calls()).toContain('delete_files_from_disk');
   });
 
-  it('names a photo sharing its file with another in the interface language, with the way forward', async () => {
+  it('offers to trash only the name of a photo sharing its file with another, naming both (G40)', async () => {
     const refusal = '/lib/A.CR2 shares its file with /lib/B.CR2; nothing was trashed';
     vi.mocked(invoke).mockImplementation((command) =>
-      command === 'delete_files_from_disk' ? Promise.reject(refusal) : Promise.resolve(undefined)
+      command === 'shared_trash_refusal' ? Promise.resolve(refusal) : Promise.resolve(undefined)
+    );
+    useUIStore.setState({ confirmModalState: { isOpen: false } });
+    vi.mocked(toast.error).mockClear();
+    const redo = { order: 1, kind: 'file' };
+    useCatalogUndoStore.setState({ filesFuture: [redo] as never, fileRedoBlocked: false });
+    await hook().executeDelete(['/lib/A.CR2']);
+    // No error: a dialog with the way forward, nothing trashed yet, and the
+    // Redo list kept (Cancel changes nothing).
+    expect(toast.error).not.toHaveBeenCalled();
+    expect(vi.mocked(invoke).mock.calls.find((call) => call[0] === 'shared_trash_refusal')?.[1]).toEqual({
+      paths: ['/lib/A.CR2'],
+      includeAssociated: false
+    });
+    expect(useCatalogUndoStore.getState().filesFuture).toEqual([redo]);
+    const dialog = useUIStore.getState().confirmModalState;
+    expect(dialog.isOpen).toBe(true);
+    expect(dialog.confirmVariant).toBe('primary');
+    expect(dialog.title).toBe('Move Only This Name to the Trash?');
+    expect(dialog.confirmText).toBe('Move Only This Name');
+    expect(dialog.message).toContain('“A.CR2” and “B.CR2” are two names of one file');
+    expect(dialog.message).toContain('“B.CR2” keeps the photo');
+    expect(dialog.message).not.toContain('/lib/');
+    expect(dialog.message).not.toContain('other selected photos go');
+    const trashCalls = () => vi.mocked(invoke).mock.calls.filter((call) => call[0] === 'delete_files_from_disk');
+    expect(trashCalls()).toEqual([]);
+    await dialog.onConfirm?.();
+    expect(trashCalls()).toEqual([['delete_files_from_disk', { paths: ['/lib/A.CR2'], onlyTheseNames: true }]]);
+    expect(toast.error).not.toHaveBeenCalled();
+
+    // A link made between the check and the trash: the refusal asks too.
+    vi.mocked(invoke).mockImplementation((command, args) =>
+      command === 'delete_files_from_disk' && !(args as { onlyTheseNames: boolean }).onlyTheseNames
+        ? Promise.reject(refusal)
+        : Promise.resolve(command === 'shared_trash_refusal' ? null : undefined)
+    );
+    useUIStore.setState({ confirmModalState: { isOpen: false } });
+    await hook().executeDelete(['/lib/A.CR2']);
+    expect(useUIStore.getState().confirmModalState.title).toBe('Move Only This Name to the Trash?');
+    expect(toast.error).not.toHaveBeenCalled();
+    vi.mocked(invoke).mockImplementation((command) =>
+      command === 'shared_trash_refusal' ? Promise.resolve(refusal) : Promise.resolve(undefined)
+    );
+
+    // With more photos selected the dialog says the choice holds for all.
+    await hook().executeDelete(['/lib/A.CR2', '/lib/C.CR2']);
+    expect(useUIStore.getState().confirmModalState.message).toContain(
+      'All other selected photos go to the Trash as well'
+    );
+
+    // Any other failure stays an error.
+    vi.mocked(invoke).mockImplementation((command) =>
+      command === 'delete_files_from_disk'
+        ? Promise.reject('disk full')
+        : Promise.resolve(command === 'shared_trash_refusal' ? null : undefined)
     );
     await hook().executeDelete(['/lib/A.CR2']);
-    const text = vi.mocked(toast.error).mock.calls.at(-1)?.[0] as string;
-    expect(text).toContain('A.CR2');
-    expect(text).toContain('B.CR2');
-    expect(text).not.toContain('nothing was trashed');
-    expect(text).not.toContain('/lib/');
+    expect(vi.mocked(toast.error).mock.calls.at(-1)?.[0]).toContain('disk full');
     expect(sharedFileRefusal({ code: 'internal', message: refusal })).toEqual({ name: 'A.CR2', other: 'B.CR2' });
     expect(sharedFileRefusal('/a/IMG.CR2 shares its file with /b/IMG.CR2; nothing was trashed')).toEqual({
       name: 'a/IMG.CR2',

@@ -289,6 +289,73 @@ fn the_background_facts_pass_applies_a_pending_import_but_an_explicit_reset_canc
     assert!(lib.capture_override(&ids[1]).unwrap().is_none());
 }
 
+// G72Q1: a camera time the comparison cannot read (year 0000 passes the
+// facts' own check, `CaptureTime` takes years 1-9999) must not stop the
+// facts pass: the photograph keeps what the file says, the import stays
+// waiting, and every other photograph of the pass is still read.
+#[test]
+fn a_camera_time_that_cannot_be_compared_does_not_stop_the_facts_pass() {
+    let d = tempfile::tempdir().unwrap();
+    let (lib, ids, _) = session(d.path(), &["Odd.ARW", "Normal.ARW"]);
+    let value = rawtonic_metadata::XmpDateTime::parse("2016-09-11T18:16:08").unwrap();
+    for id in &ids {
+        lib.import_wall_capture_time(id, &value).unwrap();
+    }
+    let looked = lib
+        .fill_all_facts(&std::sync::atomic::AtomicBool::new(false), &|path| {
+            let odd = path.file_name().is_some_and(|n| n == "Odd.ARW");
+            Some(facts(if odd {
+                "0000-06-01 00:00:00"
+            } else {
+                "2016-09-10 18:16:08"
+            }))
+        })
+        .expect("one unreadable camera time must not fail the pass");
+    assert_eq!(looked, 2);
+    assert!(lib.capture_override(&ids[0]).unwrap().is_none());
+    // The import was kept, not dropped: a readable camera time later (the
+    // file repaired, re-read) applies it without importing again.
+    lib.record_facts(&ids[0], &facts("2016-09-10 18:16:08"))
+        .unwrap();
+    assert_eq!(
+        lib.capture_override(&ids[0]).unwrap().unwrap().local,
+        "2016-09-11 18:16:08"
+    );
+    assert_eq!(
+        lib.capture_override(&ids[1]).unwrap().unwrap().local,
+        "2016-09-11 18:16:08"
+    );
+    assert_eq!(lib.facts_backlog().unwrap(), 0);
+}
+
+// G72S1 (coordinator decision 2026-12-01): a photograph whose file states no
+// time at all (a scan) takes the time assigned in Capture One as its
+// correction, without a UTC offset, once the facts are read and show no
+// camera time. The photographer set that date on purpose.
+#[test]
+fn a_photograph_without_any_camera_time_takes_the_imported_time_without_an_offset() {
+    let d = tempfile::tempdir().unwrap();
+    let (lib, ids, _) = session(d.path(), &["Scan.TIF"]);
+    let value = rawtonic_metadata::XmpDateTime::parse("2016-09-11T18:16:08").unwrap();
+    lib.import_wall_capture_time(&ids[0], &value).unwrap();
+    // Before the facts are read the import keeps waiting: a camera time can
+    // still appear later, and nothing is invented yet.
+    assert!(lib.capture_override(&ids[0]).unwrap().is_none());
+    lib.record_facts(
+        &ids[0],
+        &CaptureFacts {
+            model: Some("Scanner".into()),
+            ..CaptureFacts::default()
+        },
+    )
+    .unwrap();
+    let correction = lib.capture_override(&ids[0]).unwrap().unwrap();
+    assert_eq!(correction.local, "2016-09-11 18:16:08");
+    assert_eq!(correction.subsec, None);
+    assert_eq!(correction.offset, None);
+    assert_eq!(lib.facts_backlog().unwrap(), 0);
+}
+
 #[test]
 fn an_import_compares_fraction_only_shifts_and_missing_or_zero_fractions() {
     let d = tempfile::tempdir().unwrap();

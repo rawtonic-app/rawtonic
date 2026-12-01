@@ -32,6 +32,8 @@ export interface PreviewItem {
   camera: string;
   source: CaptureTime | null;
   corrected: CaptureTime | null;
+  /** Its file was read and states no capture time (a date-less scan). */
+  dateless?: boolean;
 }
 
 export interface CapturePreview {
@@ -48,8 +50,9 @@ export interface PlannedChange {
   path: string;
   expected: CaptureTime | null;
   new: CaptureTime | null;
-  before: CaptureTime;
-  after: CaptureTime;
+  /** `null`: no time (a date-less scan without its correction). */
+  before: CaptureTime | null;
+  after: CaptureTime | null;
 }
 
 export type PlanError =
@@ -78,16 +81,17 @@ export function captureText(time: CaptureTime | null | undefined): string {
   return `${time.local}${time.subsec ? `.${time.subsec}` : ''}${time.offset ? ` ${time.offset}` : ''}`;
 }
 
-/** The EXIF fields of a photo's map a time sets (`null`: removed). */
-function exifFields(time: CaptureTime): Record<string, string | null> {
+/** The EXIF fields of a photo's map a time sets (`null`: removed; no time
+ * removes all three). */
+function exifFields(time: CaptureTime | null): Record<string, string | null> {
   return {
-    DateTimeOriginal: time.local,
-    SubSecTimeOriginal: time.subsec ?? null,
-    OffsetTimeOriginal: time.offset ?? null
+    DateTimeOriginal: time?.local ?? null,
+    SubSecTimeOriginal: time?.subsec ?? null,
+    OffsetTimeOriginal: time?.offset ?? null
   };
 }
 
-function withTime(exif: Record<string, string> | null | undefined, time: CaptureTime): Record<string, string> {
+function withTime(exif: Record<string, string> | null | undefined, time: CaptureTime | null): Record<string, string> {
   const next = { ...(exif ?? {}) };
   for (const [key, value] of Object.entries(exifFields(time))) {
     if (value === null) delete next[key];
@@ -105,12 +109,12 @@ export function showCaptureTimes(changes: PlannedChange[]) {
   useLibraryStore.getState().setLibrary((state) => ({
     imageList: state.imageList.map((image) => {
       const time = timeOf(image.path);
-      return time && image.exif ? { ...image, exif: withTime(image.exif, time) } : image;
+      return time !== undefined && image.exif ? { ...image, exif: withTime(image.exif, time) } : image;
     })
   }));
   useEditorStore.getState().setEditor((state) => {
-    const time = state.selectedImage && timeOf(state.selectedImage.path);
-    if (!state.selectedImage || !time || !state.selectedImage.exif) return state;
+    const time = state.selectedImage ? timeOf(state.selectedImage.path) : undefined;
+    if (!state.selectedImage || time === undefined || !state.selectedImage.exif) return state;
     return { selectedImage: { ...state.selectedImage, exif: withTime(state.selectedImage.exif, time) } };
   });
   for (const change of changes) {

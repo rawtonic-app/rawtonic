@@ -574,7 +574,7 @@ mod tests {
             })
             .flatten();
         let sky = super::super::SkyModel::onnx(&dir.join("skyseg_upernet_convnext_t.onnx"))
-            .and_then(|model| super::super::run_sky_seg_model(&small, &model, false, None))
+            .and_then(|model| super::super::run_sky_seg_model(&small, &model, false, None, 1))
             .ok();
         if let Ok(SubjectAnalysis {
             png,

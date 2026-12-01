@@ -575,6 +575,8 @@ function againArguments(kind: MigratedKind, p: Record<string, unknown>): Record<
   switch (kind) {
     case 'ai-foreground':
       return { subjectVersion: (p.subjectVersion as number | undefined) ?? 1 };
+    case 'ai-sky':
+      return { skyVersion: (p.skyVersion as number | undefined) ?? 1 };
     case 'ai-people':
       return {
         parts: (p.parts as string[] | undefined) ?? [],
@@ -790,6 +792,12 @@ export function useAiMasking() {
     if (!selectedImage?.path) return false;
     registerAiTask(subMaskId, 'sky');
     noteMaskingToolsUsed();
+    // The component's Select Sky version: one saved before version 2 (none
+    // set) computes as it did.
+    const component = adjustments.masks
+      ?.flatMap((c: MaskContainer) => c.subMasks)
+      .find((sm: SubMask) => sm.id === subMaskId);
+    const skyVersion = (component?.parameters as { skyVersion?: number } | undefined)?.skyVersion ?? 1;
 
     try {
       const transformAdjustments = getTransformAdjustments(adjustments);
@@ -800,6 +808,7 @@ export function useAiMasking() {
         flipVertical: adjustments.flipVertical,
         orientationSteps: adjustments.orientationSteps,
         rotation: adjustments.rotation,
+        skyVersion,
         taskId: subMaskId,
         pending
       });

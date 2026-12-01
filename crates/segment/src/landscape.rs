@@ -13,7 +13,8 @@ use anyhow::Result;
 use image::{DynamicImage, GrayImage};
 
 use crate::{
-    FittedInput, SKYSEG_INPUT_SIZE, fitted_input, refine_sky_mask, resize_gray_triangle, run_single,
+    FittedInput, SKYSEG_INPUT_SIZE, fitted_input, refine_sky_mask, resize_gray_triangle,
+    run_single, within_network_sky,
 };
 
 // UperNet + ConvNeXt-T on ADE20K (the sky model's checkpoint, MIT), exported
@@ -183,7 +184,7 @@ pub fn landscape_mask(
 ///
 /// 1: the fitted sky as `refine_sky_mask` gives it.
 /// 2: the fitted sky only where the network sees some sky
-/// (`FITTED_SKY_REACH`): the fitted edge's colour step had taken snowfields,
+/// (`crate::within_network_sky`): the fitted edge's colour step had taken snowfields,
 /// a glacier and a pale roof beside the sky for sky where the network was
 /// sure of ground. On 12 COCO-Stuff scenes against human labels the sky
 /// part went from IoU 0.926 / boundary F 0.734 to 0.937 / 0.808 (Lightroom
@@ -191,13 +192,6 @@ pub fn landscape_mask(
 /// used to choose the rule, Lightroom 0.888 / 0.700), the ground parts cut
 /// off it along with it (notes: benchmark-results/lsm4-2026-11-22/REPORT.md).
 pub const LANDSCAPE_VERSION: u32 = 2;
-
-/// Version 2's limit on the fitted sky: at most this many times the
-/// network's sky probability. A tenth, not more: within the network's soft
-/// edge, where the true horizon lies on a full-size photo, the fitted edge
-/// keeps deciding (larger values scored higher on the 640-pixel scenes,
-/// whose coarse labels cannot tell a few pixels of edge apart).
-const FITTED_SKY_REACH: u16 = 10;
 
 /// `landscape_mask` at the grid it is made on (the fitted sky's, at most
 /// `SKY_GUIDE_SIZE` / 2 long): all the mask holds, which the photo's size
@@ -227,7 +221,7 @@ pub fn landscape_mask_grid(
             .sky
             .iter()
             .zip(sky_coarse.iter())
-            .map(|(&r, &c)| r.min((c as u16 * FITTED_SKY_REACH).min(255) as u8))
+            .map(|(&r, &c)| within_network_sky(r, c))
             .collect()
     } else {
         probabilities.sky.as_raw().clone()

@@ -956,6 +956,228 @@ fn a_schema_10_library_gets_its_keywords_search_and_albums_migrated() {
     assert!(broken.is_empty(), "{broken:?}");
 }
 
+/// Schema 41 (FTSR1, G72): the text index's entries get keys. An upgraded
+/// library's index holds the same text for the same photographs and finds
+/// the same ones, its entries are keyed by their photograph's key, and
+/// later changes and removals reach the right entry.
+#[test]
+fn a_schema_40_library_keeps_its_text_search_when_the_index_gets_keys() {
+    let d = tempfile::tempdir().unwrap();
+    let (lib, ids) = library(d.path());
+    let extra = lib.directory.join("Capture/Day 2/DSC00125.ARW");
+    fs::write(&extra, "DSC00125").unwrap();
+    lib.add_asset(&extra).unwrap();
+    let searches = [
+        "0123", "dsc", "wedding", "sony", "gm", "day 2", "bride", "eos r5", "scan",
+    ];
+    let search_all = |lib: &Library| -> Vec<Vec<String>> {
+        searches
+            .iter()
+            .map(|w| found(lib, json!({"field":"text","op":"contains","value":w})))
+            .collect()
+    };
+    let found_before = search_all(&lib);
+    drop(lib);
+    let db_path = d.path().join("Job/session.sqlite");
+    let entries = |db: &rusqlite::Connection| -> Vec<(String, String)> {
+        db.prepare("SELECT asset_id, content FROM asset_search ORDER BY asset_id")
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap()
+    };
+    let matches = |db: &rusqlite::Connection| -> Vec<Vec<String>> {
+        searches
+            .iter()
+            .map(|w| {
+                db.prepare(
+                    "SELECT asset_id FROM asset_search WHERE asset_search MATCH ? ORDER BY asset_id",
+                )
+                .unwrap()
+                .query_map([format!("\"{w}\"")], |r| r.get(0))
+                .unwrap()
+                .collect::<Result<_, _>>()
+                .unwrap()
+            })
+            .collect()
+    };
+    let db = rusqlite::Connection::open(&db_path).unwrap();
+    db.execute_batch(include_str!("undo_0041.sql")).unwrap();
+    let (entries_before, matches_before) = (entries(&db), matches(&db));
+    assert_eq!(entries_before.len(), 5);
+    drop(db);
+
+    let lib = Library::open(&d.path().join("Job")).unwrap();
+    assert_eq!(search_all(&lib), found_before);
+    let db = rusqlite::Connection::open(&db_path).unwrap();
+    let version: u32 = db
+        .query_row("PRAGMA user_version", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(version, 41);
+    assert_eq!(entries(&db), entries_before);
+    assert_eq!(matches(&db), matches_before);
+    let count = |sql: &str| -> i64 { db.query_row(sql, [], |r| r.get(0)).unwrap() };
+    assert_eq!(count("SELECT count(*) FROM search_keys"), 5);
+    assert_eq!(
+        count(
+            "SELECT count(*) FROM asset_search s JOIN search_keys k ON k.id = s.rowid \
+             AND k.asset_id = s.asset_id JOIN assets a ON a.id = k.asset_id"
+        ),
+        5
+    );
+
+    // A changed camera replaces its photograph's entry, and only that one.
+    lib.record_facts(
+        &ids[2],
+        &facts(
+            "NIKON CORPORATION",
+            "NIKON Z 8",
+            "NIKKOR Z 24-70mm f/2.8 S",
+            64,
+            24.0,
+            2.8,
+            0.01,
+            "2026-09-15 12:00:00",
+        ),
+    )
+    .unwrap();
+    assert_eq!(
+        found(
+            &lib,
+            json!({"field":"text","op":"contains","value":"nikkor"})
+        ),
+        ["IMG_0001.CR3"]
+    );
+    assert!(
+        found(
+            &lib,
+            json!({"field":"text","op":"contains","value":"eos r5"})
+        )
+        .is_empty()
+    );
+    assert_eq!(
+        found(&lib, json!({"field":"text","op":"contains","value":"0124"})),
+        ["DSC00124.ARW"]
+    );
+    // A removed photograph takes its entry and key with it; a new one gets
+    // its own.
+    assert_eq!(lib.forget_at(&extra).unwrap(), 1);
+    assert!(
+        found(
+            &lib,
+            json!({"field":"text","op":"contains","value":"00125"})
+        )
+        .is_empty()
+    );
+    assert_eq!(count("SELECT count(*) FROM search_keys"), 4);
+    assert_eq!(count("SELECT count(*) FROM asset_search"), 4);
+    let path = lib.directory.join("Capture/DSC00126.ARW");
+    fs::write(&path, "DSC00126").unwrap();
+    lib.add_asset(&path).unwrap();
+    assert_eq!(
+        found(
+            &lib,
+            json!({"field":"text","op":"contains","value":"00126"})
+        ),
+        ["DSC00126.ARW"]
+    );
+    assert_eq!(
+        count(
+            "SELECT count(*) FROM asset_search s JOIN search_keys k ON k.id = s.rowid \
+             AND k.asset_id = s.asset_id"
+        ),
+        5
+    );
+}
+
+/// Timing run by hand (`--ignored --nocapture`) in a library of `FTSR1_N`
+/// photographs (default 50 000, empty files): the facts pass's write of
+/// 2 000 photographs (no file read), then the schema 41 upgrade (the text
+/// index written anew with keys) of the library taken back to schema 40.
+/// What it does not time: file reads, a library on a slow or network volume.
+#[test]
+#[ignore = "timing run by hand: FTSR1_N"]
+fn timing_of_facts_writes_and_the_schema_41_upgrade() {
+    let count: usize = std::env::var("FTSR1_N")
+        .ok()
+        .and_then(|n| n.parse().ok())
+        .unwrap_or(50_000);
+    let d = tempfile::tempdir().unwrap();
+    let lib = Library::create(&d.path().join("Job"), "Job", Mode::Session).unwrap();
+    let capture = lib.directory.join("Capture/Day 1");
+    fs::create_dir_all(&capture).unwrap();
+    for n in 0..count {
+        let path = capture.join(format!("DSC{n:06}.ARW"));
+        fs::write(&path, "").unwrap();
+        let id = lib.add_asset(&path).unwrap().id;
+        lib.record_facts(
+            &id,
+            &facts(
+                "SONY",
+                "ILCE-7RM4",
+                "FE 24-70mm F2.8 GM",
+                100,
+                24.0,
+                2.8,
+                0.004,
+                "2026-10-01 10:00:00",
+            ),
+        )
+        .unwrap();
+    }
+    // The facts pass's write alone (no file read): 2 000 photographs spread
+    // over the library get other facts, one write each.
+    let ids: Vec<String> = (0..count)
+        .step_by((count / 2_000).max(1))
+        .map(|n| {
+            lib.asset_at(&capture.join(format!("DSC{n:06}.ARW")))
+                .unwrap()
+                .unwrap()
+                .id
+        })
+        .collect();
+    let t = std::time::Instant::now();
+    for id in &ids {
+        lib.record_facts(
+            id,
+            &facts(
+                "SONY",
+                "ILCE-7RM5",
+                "FE 85mm F1.4 GM",
+                200,
+                85.0,
+                1.4,
+                0.002,
+                "2026-10-01 11:00:00",
+            ),
+        )
+        .unwrap();
+    }
+    println!(
+        "FTSR1 record_facts in a library of {count}: {:.3} ms/photo ({} photos)",
+        t.elapsed().as_secs_f64() * 1000.0 / ids.len() as f64,
+        ids.len()
+    );
+    drop(lib);
+    let db = rusqlite::Connection::open(d.path().join("Job/session.sqlite")).unwrap();
+    db.execute_batch(include_str!("undo_0041.sql")).unwrap();
+    drop(db);
+    let t = std::time::Instant::now();
+    let lib = Library::open(&d.path().join("Job")).unwrap();
+    println!(
+        "FTSR1 upgrade of {count} photographs to schema 41: {:?}",
+        t.elapsed()
+    );
+    assert_eq!(
+        found(
+            &lib,
+            json!({"field":"text","op":"contains","value":"000123"})
+        ),
+        ["DSC000123.ARW"]
+    );
+}
+
 #[test]
 fn a_none_group_keeps_photographs_without_the_value() {
     let d = tempfile::tempdir().unwrap();
