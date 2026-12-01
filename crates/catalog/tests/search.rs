@@ -1014,7 +1014,7 @@ fn a_schema_40_library_keeps_its_text_search_when_the_index_gets_keys() {
     let version: u32 = db
         .query_row("PRAGMA user_version", [], |r| r.get(0))
         .unwrap();
-    assert_eq!(version, 41);
+    assert_eq!(version, rawtonic_catalog::DB_SCHEMA_VERSION);
     assert_eq!(entries(&db), entries_before);
     assert_eq!(matches(&db), matches_before);
     let count = |sql: &str| -> i64 { db.query_row(sql, [], |r| r.get(0)).unwrap() };
