@@ -111,6 +111,9 @@ function PointerTick() {
 
 /** The sample points on the histogram: a tick on the baseline at each
  * one's luma and its number above it. */
+/** CSS pixels the sample labels may take above their row (`.studio-histogram-sample-labels`, 11 px above the plot's bottom): inside the smallest plot, 58 px. */
+const HISTOGRAM_LABEL_ROOM = 44;
+
 function SampleTicks() {
   const path = useEditorStore((s) => s.selectedImage?.path);
   const points = useSamplePointsStore((s) => pointsOf(s, path));
@@ -131,13 +134,17 @@ function SampleTicks() {
         {/* Beside each tick, stacked upwards where they would overlap. */}
         {placeLabels(
           shown.map(({ id, x }) => ({ id, x, y: 0 })),
-          { charWidth: 4.5, height: 10 }
+          // Down the plot in CSS pixels from the labels' row: at most 44 px,
+          // inside the smallest plot (58 px) above the ticks.
+          { charWidth: 4.5, height: HISTOGRAM_LABEL_ROOM, lineHeight: 9 }
         ).map((label) => (
-          <span
-            key={label.ids.join('-')}
-            style={{ left: `${(label.left / 256) * 100}%`, bottom: `${(label.top / label.height) * 9}px` }}
-          >
-            {label.text}
+          <span key={label.ids.join('-')} style={{ left: `${(label.left / 256) * 100}%`, bottom: `${label.top}px` }}>
+            {label.lines.map((line, i) => (
+              <span key={line} className="studio-histogram-sample-line">
+                {i > 0 && <br />}
+                {line}
+              </span>
+            ))}
           </span>
         ))}
       </div>

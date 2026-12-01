@@ -207,15 +207,12 @@ function SampleMarkers({ zoom }: { zoom: number }) {
         </g>
       ))}
       {placeLabels(marks).map((label) => (
-        <text
-          key={label.ids.join('-')}
-          data-label={label.text}
-          x={label.left}
-          y={label.top + label.height / 2}
-          textAnchor="start"
-          dominantBaseline="middle"
-        >
-          {label.text}
+        <text key={label.ids.join('-')} data-label={label.lines.join('·')} textAnchor="start" dominantBaseline="middle">
+          {label.lines.map((line, i) => (
+            <tspan key={line} x={label.left} y={label.top + 5 + i * 10}>
+              {line}
+            </tspan>
+          ))}
         </text>
       ))}
     </g>

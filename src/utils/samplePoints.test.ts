@@ -81,7 +81,7 @@ it('places labels beside their marks without overlapping or leaving the plot', (
     { id: 4, x: 136, y: 126 },
     { id: 5, x: 254.5, y: 120 }
   ]);
-  expect(boxes.map((b) => b.text)).toEqual(['1·2·3', '4', '5']);
+  expect(boxes.map((b) => b.lines.join('/'))).toEqual(['1·2·3', '4', '5']);
   for (const [i, a] of boxes.entries()) {
     expect(a.left).toBeGreaterThanOrEqual(0);
     expect(a.left + a.width).toBeLessThanOrEqual(256);
@@ -110,4 +110,32 @@ it('places nothing while another canvas tool has the photo', () => {
   useSamplePointsStore.getState().setBlocked(false);
   useSamplePointsStore.getState().setPlacing(true);
   expect(useSamplePointsStore.getState().placing).toBe(true);
+});
+
+it('wraps a large group and keeps it inside the plot; a full plot joins labels instead of stacking over them', () => {
+  // Twenty neutral patches of a grey chart share the vectorscope's centre.
+  const grey = Array.from({ length: 20 }, (_, i) => ({ id: i + 1, x: 128, y: 128 }));
+  const [wrapped] = placeLabels(grey);
+  expect(wrapped.ids).toHaveLength(20);
+  expect(wrapped.lines.length).toBeGreaterThan(1);
+  expect(wrapped.left).toBeGreaterThanOrEqual(0);
+  expect(wrapped.left + wrapped.width).toBeLessThanOrEqual(256);
+  expect(wrapped.width).toBeLessThanOrEqual(256 * 0.4);
+  // The histogram: ticks from luma 223 down to 185 in steps of 2, labels
+  // within 44 px above their row.
+  const ticks = Array.from({ length: 20 }, (_, i) => ({ id: i + 1, x: ((223 - 2 * i) * 256) / 255, y: 0 }));
+  const boxes = placeLabels(ticks, { charWidth: 4.5, height: 44, lineHeight: 9 });
+  expect(boxes.flatMap((b) => b.ids).sort((a, b) => a - b)).toEqual(ticks.map((t) => t.id));
+  for (const [i, a] of boxes.entries()) {
+    expect(a.top).toBeGreaterThanOrEqual(0);
+    expect(a.top + a.height).toBeLessThanOrEqual(44);
+    for (const b of boxes.slice(i + 1)) {
+      const apart =
+        a.left + a.width <= b.left ||
+        b.left + b.width <= a.left ||
+        a.top + a.height <= b.top ||
+        b.top + b.height <= a.top;
+      expect(apart).toBe(true);
+    }
+  }
 });

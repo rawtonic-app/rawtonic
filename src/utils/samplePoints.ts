@@ -140,49 +140,89 @@ export function sampleLabels<T extends { id: number; x: number; y: number }>(
   return labels;
 }
 
-/** A label's text box in the units it is drawn in: its text and its left,
- * top, width and height. */
+/** A label's text box, in the plot's units across and its own units down:
+ * its numbers, the lines they are drawn in, and its left, top, width and
+ * height. */
 export interface LabelBox {
   ids: number[];
-  text: string;
+  lines: string[];
   left: number;
   top: number;
   width: number;
   height: number;
 }
 
-/** Where the labels of `marks` go in a `size` × `size` plot: each one's
- * text box beside its mark (right and above, or left when it would leave
- * the plot), moved up or down in steps of its height until it overlaps no
- * box placed before it, and always inside the plot. The marks themselves
- * stay at their measured places. `charWidth` and `height` are the text's
- * size in plot units. */
+interface LabelLayout {
+  /** The plot's width and height (the height in the unit of `lineHeight`). */
+  width?: number;
+  height?: number;
+  charWidth?: number;
+  lineHeight?: number;
+}
+
+/** `ids` as lines of at most `maxChars` characters ("1·2·3"). */
+function wrapIds(ids: readonly number[], maxChars: number): string[] {
+  const lines: string[] = [];
+  for (const id of ids) {
+    const last = lines[lines.length - 1];
+    if (last !== undefined && last.length + 1 + String(id).length <= maxChars)
+      lines[lines.length - 1] = `${last}·${id}`;
+    else lines.push(String(id));
+  }
+  return lines;
+}
+
+/** Where the labels of `marks` go in a plot: each one's text box beside its
+ * mark (right and above, or left where it would leave the plot), wrapped to
+ * at most 40 % of the plot's width, moved up or down a line at a time until
+ * it overlaps no box placed before it, and always inside the plot. Where
+ * no free place is left, its numbers join the label it would overlap, so
+ * no label ever covers another. The marks themselves stay at their
+ * measured places. */
 export function placeLabels<T extends { id: number; x: number; y: number }>(
   marks: readonly T[],
-  { size = 256, charWidth = 5.5, height = 10 } = {}
+  { width = 256, height = 256, charWidth = 5.5, lineHeight = 10 }: LabelLayout = {}
 ): LabelBox[] {
-  const placed: LabelBox[] = [];
-  const overlaps = (a: LabelBox) =>
-    placed.some(
-      (b) =>
-        a.left < b.left + b.width && b.left < a.left + a.width && a.top < b.top + b.height && b.top < a.top + a.height
-    );
+  const maxChars = Math.max(2, Math.floor((width * 0.4) / charWidth));
   const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
+  const placed: (LabelBox & { x: number; y: number })[] = [];
+  const box = (ids: number[], x: number, y: number) => {
+    const lines = wrapIds(ids, maxChars);
+    const w = Math.max(...lines.map((l) => l.length)) * charWidth;
+    const h = Math.min(height, lines.length * lineHeight);
+    const right = x + 5;
+    const left = clamp(right + w <= width - 1 ? right : x - 5 - w, 0, Math.max(0, width - w));
+    const top = clamp(y - 6 - lineHeight / 2, 0, Math.max(0, height - h));
+    return { ids, lines, left, top, width: w, height: h, x, y };
+  };
+  const hits = (a: LabelBox, b: LabelBox) =>
+    a.left < b.left + b.width && b.left < a.left + a.width && a.top < b.top + b.height && b.top < a.top + a.height;
   for (const label of sampleLabels(marks)) {
-    const text = label.ids.join('·');
-    const width = text.length * charWidth;
-    const right = label.x + 5;
-    const left = clamp(right + width <= size - 1 ? right : label.x - 5 - width, 1, size - 1 - width);
-    const top0 = clamp(label.y - 6 - height / 2, 0, size - height);
-    let box: LabelBox = { ids: label.ids, text, left, top: top0, width, height };
-    // Nearest free place first: up, down, two up, two down, …
-    for (let step = 1; overlaps(box) && step <= 2 * Math.ceil(size / height); step += 1) {
-      const offset = Math.ceil(step / 2) * height * (step % 2 === 1 ? -1 : 1);
-      const top = top0 + offset;
-      if (top < 0 || top > size - height) continue;
-      box = { ...box, top };
+    const start = box(label.ids, label.x, label.y);
+    let free: typeof start | null = null;
+    // Nearest free place first: a line up, down, two up, two down, …
+    for (let step = 0; !free && step <= 2 * Math.ceil(height / lineHeight); step += 1) {
+      const offset = Math.ceil(step / 2) * lineHeight * (step % 2 === 1 ? -1 : 1);
+      const top = start.top + offset;
+      if (top < 0 || top > height - start.height) continue;
+      const candidate = { ...start, top };
+      if (!placed.some((b) => hits(candidate, b))) free = candidate;
     }
-    placed.push(box);
+    if (free) {
+      placed.push(free);
+      continue;
+    }
+    // No room: join the label at this place.
+    const at = placed.findIndex((b) => hits(start, b));
+    const target = placed[at];
+    placed[at] = box([...target.ids, ...label.ids], target.x, target.y);
   }
-  return placed;
+  return placed.map(({ ids, lines, left, top, width: w, height: h }) => ({
+    ids,
+    lines,
+    left,
+    top,
+    width: w,
+    height: h
+  }));
 }

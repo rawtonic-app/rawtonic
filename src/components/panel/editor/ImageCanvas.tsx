@@ -1847,7 +1847,18 @@ const ImageCanvas = memo(
     const pickerActive = isWbPickerActive || isLumaPickerActive || (!!tatTarget && isLevelsPicker(tatTarget));
     // Another canvas tool takes the photo's pointer: placing sample points
     // ends (and its layer stops catching the pointer meanwhile).
-    const otherCanvasTool = pickerActive || !!tatTarget || isCropping || isSpotToolActive || isMasking || splitView;
+    // The camera preview and the face retouch's overlays (blemishes, the
+    // protection brush) own the photo too.
+    const cameraPreviewShown = useEditorStore((state) => state.cameraPreview !== null);
+    const otherCanvasTool =
+      pickerActive ||
+      !!tatTarget ||
+      isCropping ||
+      isSpotToolActive ||
+      isMasking ||
+      splitView ||
+      showFaceOverlay ||
+      cameraPreviewShown;
     useEffect(() => {
       // The Place button is disabled meanwhile (StudioSamplePoints).
       useSamplePointsStore.getState().setBlocked(otherCanvasTool);

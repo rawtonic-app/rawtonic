@@ -8722,7 +8722,7 @@ html.window-outlined body::after {
   height: 0;
   pointer-events: none;
 }
-.studio-histogram-sample-labels span {
+.studio-histogram-sample-labels > span {
   position: absolute;
   font-size: 8px;
   line-height: 1;
