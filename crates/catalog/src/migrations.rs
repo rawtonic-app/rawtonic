@@ -400,7 +400,10 @@ mod tests {
             }
         }
         for table in ["versions", "recipes"] {
-            assert!(parents.iter().any(|p| p == table), "{table} was not reached");
+            assert!(
+                parents.iter().any(|p| p == table),
+                "{table} was not reached"
+            );
         }
         assert!(checked >= 20, "found only {checked} foreign keys");
         assert!(
