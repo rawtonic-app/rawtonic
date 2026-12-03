@@ -1129,6 +1129,26 @@ impl Broker {
         requests: [Option<Request>; N],
         read: &dyn Fn() -> Reading,
     ) -> Result<[Option<Granted>; N], Wait> {
+        self.reserve_exports(requests, read, false)
+    }
+
+    /// Records all costs of a photo that starts alone after waiting even
+    /// when the available memory stays short, like `hold_request`.
+    pub fn hold_exports<const N: usize>(
+        &'static self,
+        requests: [Option<Request>; N],
+        read: &dyn Fn() -> Reading,
+    ) -> [Option<Granted>; N] {
+        self.reserve_exports(requests, read, true)
+            .expect("holds do not wait")
+    }
+
+    fn reserve_exports<const N: usize>(
+        &'static self,
+        requests: [Option<Request>; N],
+        read: &dyn Fn() -> Reading,
+        hold: bool,
+    ) -> Result<[Option<Granted>; N], Wait> {
         let requests = requests.map(|request| {
             request.map(|mut request| {
                 assert_eq!(request.class, Class::Export);
@@ -1155,7 +1175,7 @@ impl Broker {
                 asked_waits: requests.iter().flatten().all(|request| request.asked_waits),
                 ..Request::new(Class::Export, "export", 0)
             };
-            if let Decision::Wait(wait) = decide(&combined, &situation) {
+            if !hold && let Decision::Wait(wait) = decide(&combined, &situation) {
                 return Err(wait);
             }
             let room = room(&situation);

@@ -672,8 +672,9 @@ AI tools join in step 2 through `memory_broker::reserve`.
 An export with a missing Subject mask gets the photo and mask reservations together before decode.
 An export photo waiting for either one holds neither. Only one photo per export run can hold the
 Subject phase. A warm grant pins the model it counts as resident. The mask reservation ends before
-the rest of the render. When no photo is in flight, the wait for the combined grant is bounded so
-an interactive mask queued behind the export's turn cannot keep it open indefinitely.
+the rest of the render. When no photo is in flight and the combined grant still falls short after the
+bounded wait, the broker records both costs together and the photo runs alone through publication.
+This also lets the export finish when an interactive mask is waiting behind its GPU turn.
 
 Monitor colour (G23/G62, MCM1): the display pass converts every value it draws (frame, background, multi-view cells)
 into the window's monitor profile through `monitor_transform.rs` (display.wgsl group 2: a 65³ table of grey levels and a

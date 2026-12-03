@@ -1684,6 +1684,7 @@ pub(crate) async fn export_images_impl(
                         memory,
                         denoise: denoise.as_ref(),
                         registered: std::cell::Cell::new(false),
+                        ordinary: std::cell::RefCell::new(None),
                     };
                     let owner = pinned.as_ref().ok().and_then(|p| p.owner.clone());
                     crate::session_bridge::with_culling_owner(owner.as_deref(), || {
@@ -2737,6 +2738,9 @@ struct PhotoAdmission<'a> {
     denoise: Option<&'a rawtonic_rawdecode::mosaic_denoise::MosaicDenoise>,
     /// Jobs are registered once, even when a GPU failure retries the photo.
     registered: std::cell::Cell<bool>,
+    /// Ordinary photos keep their grant across GPU retries. A retry that
+    /// needs Subject asks for both costs again with no outstanding hold.
+    ordinary: std::cell::RefCell<Option<crate::memory_broker::ExportAdmission>>,
 }
 
 fn needs_export_subject(adjustments: &Value) -> bool {
@@ -3006,28 +3010,29 @@ fn export_photo(
                 .unwrap_or(crate::memory_broker::EXPORT_UNKNOWN_PIXELS),
         )
     };
+    let previous = admission.ordinary.borrow_mut().take();
+    let previous = previous.filter(|_| !needs_subject);
     let budget = recipe.as_ref().is_some_and(Result::is_ok).then(|| {
-        crate::memory_broker::admit_export_photo(
-            admission.run,
-            admission.memory,
-            admission.denoise,
-            needs_subject.then_some(&subject_request as &dyn Fn() -> _),
-            || {
-                cancelled()
-                    || (!admission.registered.get()
-                        && !writes.iter().any(|&target| {
-                            targets[target]
-                                .tracking
-                                .as_ref()
-                                .is_none_or(|t| t.goes_on())
-                        }))
-            },
-        )
+        previous.or_else(|| {
+            crate::memory_broker::admit_export_photo(
+                admission.run,
+                admission.memory,
+                admission.denoise,
+                needs_subject.then_some(&subject_request as &dyn Fn() -> _),
+                || {
+                    cancelled()
+                        || (!admission.registered.get()
+                            && !writes.iter().any(|&target| {
+                                targets[target]
+                                    .tracking
+                                    .as_ref()
+                                    .is_none_or(|t| t.goes_on())
+                            }))
+                },
+            )
+        })
     });
-    if matches!(
-        budget,
-        Some(Err(crate::memory_broker::ExportNotAdmitted::Cancelled))
-    ) {
+    if matches!(budget, Some(None)) {
         // Publish outcomes of preflight skips even when the remaining jobs
         // stopped waiting for memory. Unstarted writes stay in the queue.
         let candidates: Vec<_> = skipped.iter().map(|(target, _)| *target).collect();
@@ -3066,42 +3071,14 @@ fn export_photo(
             return results;
         }
     };
-    let mut subject_error = None;
-    let mut budget = match budget.expect("memory requested for writes") {
-        Ok(budget) => budget,
-        Err(error) if writes.iter().any(|&target| is_cube(target)) => {
-            // A LUT does not use the source decode or the mask. A failed
-            // Subject grant must not prevent LUTs from the same photo.
-            subject_error = Some(error.message());
-            match crate::memory_broker::admit_export_photo(
-                admission.run,
-                admission.memory,
-                admission.denoise,
-                None,
-                cancelled,
-            ) {
-                Ok(budget) => budget,
-                Err(error) => {
-                    let message = error.message();
-                    results.extend(
-                        writes
-                            .into_iter()
-                            .map(|target| (target, Err(message.clone()))),
-                    );
-                    return results;
-                }
-            }
-        }
-        Err(error) => {
-            let message = error.message();
-            results.extend(
-                writes
-                    .into_iter()
-                    .map(|target| (target, Err(message.clone()))),
-            );
-            return results;
-        }
-    };
+    let mut budget = budget.flatten();
+    let first_run_counted = budget
+        .as_ref()
+        .expect("admitted for writes")
+        .first_run_counted();
+    if !needs_subject {
+        *admission.ordinary.borrow_mut() = budget.take();
+    }
     if let Err(error) = check_identity() {
         results.extend(
             writes
@@ -3137,14 +3114,6 @@ fn export_photo(
     ));
     let images: Vec<usize> = wanted.iter().copied().filter(|&t| !is_cube(t)).collect();
     if images.is_empty() {
-        return results;
-    }
-    if let Some(error) = subject_error {
-        results.extend(
-            images
-                .into_iter()
-                .map(|target| (target, Err(error.clone()))),
-        );
         return results;
     }
 
@@ -3212,7 +3181,7 @@ fn export_photo(
                 (!trackings.is_empty()).then(|| {
                     crate::export_queue::denoise_progress(trackings.clone(), item.global_index)
                 }),
-                budget.first_run_counted(),
+                first_run_counted,
             )?;
             (Arc::new(image), measures)
         };
@@ -3225,7 +3194,9 @@ fn export_photo(
     // editor computes them when it opens, and kept in its recipe.
     let source = source.and_then(|(pristine_source, measures)| {
         ensure_export_not_cancelled(cancellation_token)?;
-        let subject = budget.take_subject();
+        let subject = budget
+            .as_mut()
+            .and_then(crate::memory_broker::ExportAdmission::take_subject);
         let detected = rawtonic_engine::ai_selections::detect_missing(
             &mut js_adjustments,
             &pristine_source,
