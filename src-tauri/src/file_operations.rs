@@ -3323,8 +3323,14 @@ mod tests {
 
         impl DataHome {
             fn new() -> Self {
-                let dir = tempfile::tempdir().unwrap();
                 let previous = std::env::var_os("XDG_DATA_HOME");
+                // Inside the data home the harness set up when there is one:
+                // that keeps the home Trash on the drive the script chose, so
+                // the item cannot go to a per-volume Trash instead.
+                let dir = match previous.as_deref().filter(|data| !data.is_empty()) {
+                    Some(parent) => tempfile::tempdir_in(parent).unwrap(),
+                    None => tempfile::tempdir().unwrap(),
+                };
                 // SAFETY: the tests of this module run one after another
                 // (`scripts/test-linux-trash-drives.sh` passes
                 // `--test-threads=1`), so nothing else reads the environment

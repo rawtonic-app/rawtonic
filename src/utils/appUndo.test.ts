@@ -483,6 +483,45 @@ it('two queued file refusals give the Redo lists back, not the already-cleared o
   expect(redoFile).toHaveBeenCalled();
 });
 
+it('a file action after another edit takes its own Redo snapshot (G40)', async () => {
+  const { fileAction, fileOperationTravel } = await import('./appUndo');
+  useUIStore.setState({ activeView: 'library' });
+  const renamed = { id: 'rename-1', kind: 'rename' };
+  await fileAction(async () => renamed);
+  await undo(async () => {
+    fileOperationTravel('undo', renamed);
+  });
+
+  // A Move to Trash of another photo that is still running (a rating of
+  // /a.nef does not wait for it), the rating and its undo, then a second
+  // Move to Trash: the second one gives back the rating's Redo entry, not
+  // the lists the first one took away.
+  let refuse!: () => void;
+  const first = fileAction(
+    () => new Promise<never>((_, reject) => (refuse = () => reject('has no usable Trash on its drive'))),
+    'trash',
+    undefined,
+    undefined,
+    ['/b.nef']
+  );
+  await vi.waitFor(() => expect(refuse).toBeTypeOf('function'));
+  await catalogAction('rating', async () => changes, ['/a.nef']);
+  await undo();
+  const ratingRedo = useCatalogUndoStore.getState().future;
+  expect(ratingRedo).toHaveLength(1);
+
+  const second = fileAction(() => Promise.reject('has no usable Trash on its drive'), 'trash');
+  refuse();
+  await expect(first).rejects.toBe('has no usable Trash on its drive');
+  await expect(second).rejects.toBe('has no usable Trash on its drive');
+
+  const after = useCatalogUndoStore.getState();
+  expect(after.future).toEqual(ratingRedo);
+  // The rating branched, so the older native file Redo stays suppressed.
+  expect(after.fileRedoBlocked).toBe(true);
+  expect(canRedo()).toBe(true);
+});
+
 it('a committed action in a run of file actions keeps the Redo lists empty', async () => {
   const { fileAction, fileOperationTravel } = await import('./appUndo');
   useUIStore.setState({ activeView: 'library' });

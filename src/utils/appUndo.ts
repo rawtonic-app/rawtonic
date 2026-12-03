@@ -894,9 +894,16 @@ interface FileRedoRun {
 let fileRedoRun: FileRedoRun | null = null;
 /** Joins the run of queued file actions (or opens one) and returns it. */
 function joinFileRedoRun(branchBefore: number, historyBefore: Adjustments[], historyCut: Adjustments[] | null) {
+  const previous = fileRedoRun;
+  // Only the run whose own steps are the only ones since it began: anything
+  // else that branched meanwhile (a rating, another edit) took the Redo
+  // lists with it, so its snapshot is not what a refusal gives back.
   const run: FileRedoRun =
-    fileRedoRun && fileRedoRun.open > 0 && fileRedoRun.generation === historyGeneration
-      ? fileRedoRun
+    previous &&
+    previous.open > 0 &&
+    previous.generation === historyGeneration &&
+    branchBefore === previous.branch + previous.steps
+      ? previous
       : {
           snapshot: (({ filesFuture, future, fileRedoBlocked, fileUndoEmpty }) => ({
             filesFuture,
