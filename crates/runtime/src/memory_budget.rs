@@ -536,9 +536,9 @@ struct Entry {
     cancelled_at: Option<Instant>,
     /// Largest growth of the app seen since its start (`Broker::observe`).
     peak_growth: u64,
-    /// Largest sum of estimates held together at any point while this entry
-    /// was held (equals `held.estimate` when it ran `alone`).
-    peak_held_estimate: u64,
+    /// Sum of estimates held at the `Broker::observe` sample that recorded
+    /// `peak_growth` (initialized to `held.estimate` while `peak_growth == 0`).
+    held_estimate_at_peak: u64,
     /// No other reservation was held at any time while it ran.
     alone: bool,
     /// `Request::pixels`.
@@ -585,14 +585,10 @@ struct Inner {
 }
 
 impl Inner {
-    fn note_held_estimates(&mut self) {
-        let total = self
-            .held
+    fn held_estimate_sum(&self) -> u64 {
+        self.held
             .iter()
-            .fold(0u64, |acc, e| acc.saturating_add(e.held.estimate));
-        for entry in &mut self.held {
-            entry.peak_held_estimate = entry.peak_held_estimate.max(total);
-        }
+            .fold(0u64, |acc, e| acc.saturating_add(e.held.estimate))
     }
 }
 
@@ -635,9 +631,10 @@ pub struct Released {
     pub held_for: Duration,
     pub estimate: u64,
     pub peak_growth: u64,
-    /// Largest sum of estimates held together at any point while this
-    /// reservation was held (equals `estimate` when it ran `alone`).
-    pub peak_held_estimate: u64,
+    /// Sum of estimates held at the `Broker::observe` sample that recorded
+    /// `peak_growth` (equals `estimate` when `peak_growth == 0` or it ran
+    /// `alone`).
+    pub held_estimate_at_peak: u64,
     pub alone: bool,
 }
 
@@ -769,12 +766,19 @@ impl Broker {
         self.with(|inner| !inner.held.is_empty())
     }
 
-    /// Notes the app's memory now for the peaks of the reservations held.
+    /// Notes the app's memory now for the peaks of the reservations held,
+    /// recording the combined estimate held at the same sample when a new
+    /// peak is reached.
     pub fn observe(&self, app_now: u64) {
         self.with(|inner| {
+            let held_sum = inner.held_estimate_sum();
             for entry in &mut inner.held {
                 if let Some(start) = entry.held.app_at_start {
-                    entry.peak_growth = entry.peak_growth.max(app_now.saturating_sub(start));
+                    let growth = app_now.saturating_sub(start);
+                    if growth > entry.peak_growth {
+                        entry.peak_growth = growth;
+                        entry.held_estimate_at_peak = held_sum;
+                    }
                 }
             }
         });
@@ -812,7 +816,6 @@ impl Broker {
                 };
                 e.held.estimate = grown.saturating_add(still_to_come);
             }
-            inner.note_held_estimates();
         });
     }
 
@@ -1035,14 +1038,11 @@ impl Broker {
                         cancel,
                         cancelled_at: None,
                         peak_growth: 0,
-                        peak_held_estimate: estimate,
+                        held_estimate_at_peak: estimate,
                         alone,
                         pixels: request.pixels,
                         fixed_need: request.fixed_need,
                     });
-                    if releases.is_empty() {
-                        inner.note_held_estimates();
-                    }
                     let reservation = Reservation {
                         broker: self,
                         id,
@@ -1101,8 +1101,8 @@ impl Broker {
                     if let Some(e) = inner.held.iter_mut().find(|e| e.held.id == reservation.id) {
                         e.plan = Plan::Reduced;
                         e.held.estimate = reduced;
-                        if e.alone {
-                            e.peak_held_estimate = reduced;
+                        if e.peak_growth == 0 {
+                            e.held_estimate_at_peak = reduced;
                         }
                     }
                 });
@@ -1117,9 +1117,6 @@ impl Broker {
                     need,
                 });
             }
-        }
-        if !reclaimed.is_empty() {
-            self.with(Inner::note_held_estimates);
         }
         Ok(Granted {
             reservation,
@@ -1192,12 +1189,11 @@ impl Broker {
                 cancel: None,
                 cancelled_at: None,
                 peak_growth: 0,
-                peak_held_estimate: estimate,
+                held_estimate_at_peak: estimate,
                 alone,
                 pixels,
                 fixed_need,
             });
-            inner.note_held_estimates();
             Reservation {
                 broker: self,
                 id,
@@ -1242,7 +1238,7 @@ impl Broker {
                 held_for: started.elapsed(),
                 estimate: entry.held.estimate,
                 peak_growth: entry.peak_growth,
-                peak_held_estimate: entry.peak_held_estimate,
+                held_estimate_at_peak: entry.held_estimate_at_peak,
                 alone: entry.alone,
             })
         })
@@ -2372,15 +2368,16 @@ mod tests {
 
     /// G74/MEMEST1: when reservations overlap (two export photos side by side,
     /// as in WQA12), `peak_growth` measures the whole process's growth, so
-    /// `Released::peak_held_estimate` reports the largest sum of estimates
-    /// held together during the reservation's lifetime (never summing
-    /// non-concurrent neighbours), while `inner.measured` stays untouched.
+    /// `Released::held_estimate_at_peak` records the sum of estimates held at
+    /// the exact `observe` sample where `peak_growth` was reached (a later
+    /// overlapping reservation does not hide an earlier overrun), while
+    /// `inner.measured` stays untouched.
     #[test]
-    fn a_concurrent_release_reports_the_estimates_held_together() {
+    fn a_concurrent_release_reports_the_estimates_held_at_the_peak() {
         let b = broker();
         let r = reading(20 * GB, 2_500 * MB);
 
-        // Alone: peak_held_estimate equals its own estimate.
+        // Alone: held_estimate_at_peak equals its own estimate.
         let solo = b
             .try_reserve(
                 Request::new(Class::Export, "export of a photo", 1_148 * MB),
@@ -2395,10 +2392,11 @@ mod tests {
         let solo_rel = release_report(solo);
         assert!(solo_rel.alone);
         assert_eq!(solo_rel.estimate, 1_148 * MB);
-        assert_eq!(solo_rel.peak_held_estimate, 1_148 * MB);
+        assert_eq!(solo_rel.held_estimate_at_peak, 1_148 * MB);
         assert_eq!(solo_rel.peak_growth, 592 * MB);
 
-        // WQA12: two photos (1758 MB and 1778 MB) overlap, app grows +3025 MB.
+        // WQA12: two photos (1758 MB and 1778 MB) are both held when the app
+        // peaks at +3025 MB -> both record 3536 MB held at peak.
         let p1 = b
             .try_reserve(
                 Request::new(Class::Export, "export of a photo", 1_758 * MB),
@@ -2423,13 +2421,18 @@ mod tests {
         let p2_rel = release_report(p2);
         assert!(!p2_rel.alone);
         assert_eq!(p2_rel.estimate, 1_778 * MB);
-        assert_eq!(p2_rel.peak_held_estimate, (1_758 + 1_778) * MB);
+        assert_eq!(p2_rel.held_estimate_at_peak, (1_758 + 1_778) * MB);
         assert_eq!(p2_rel.peak_growth, 3_025 * MB);
+        let p1_rel = release_report(p1);
+        assert!(!p1_rel.alone);
+        assert_eq!(p1_rel.estimate, 1_758 * MB);
+        assert_eq!(p1_rel.held_estimate_at_peak, (1_758 + 1_778) * MB);
+        assert_eq!(p1_rel.peak_growth, 3_025 * MB);
 
-        // A later non-concurrent neighbour (1100 MB) starts after p2 ended:
-        // p1's peak_held_estimate is max(1758+1778, 1758+1100), not the sum
-        // of all three.
-        let p3 = b
+        // Overrun before a neighbour starts: a 1100 MB photo peaks at +1300 MB
+        // while alone, then a second 1100 MB photo starts later while growth is
+        // lower. held_estimate_at_peak stays 1100 MB (catches the overrun).
+        let early = b
             .try_reserve(
                 Request::new(Class::Export, "export of a photo", 1_100 * MB),
                 &|| r,
@@ -2439,14 +2442,23 @@ mod tests {
             )
             .unwrap()
             .reservation;
-        let p1_rel = release_report(p1);
-        assert!(!p1_rel.alone);
-        assert_eq!(p1_rel.estimate, 1_758 * MB);
-        assert_eq!(p1_rel.peak_held_estimate, (1_758 + 1_778) * MB);
-        assert_eq!(p1_rel.peak_growth, 3_025 * MB);
-        let p3_rel = release_report(p3);
-        assert!(!p3_rel.alone);
-        assert_eq!(p3_rel.peak_held_estimate, (1_758 + 1_100) * MB);
+        b.observe(2_500 * MB + 1_300 * MB);
+        let later = b
+            .try_reserve(
+                Request::new(Class::Export, "export of a photo", 1_100 * MB),
+                &|| r,
+                false,
+                Duration::ZERO,
+                None,
+            )
+            .unwrap()
+            .reservation;
+        b.observe(2_500 * MB + 1_000 * MB);
+        let early_rel = release_report(early);
+        assert!(!early_rel.alone);
+        assert_eq!(early_rel.peak_growth, 1_300 * MB);
+        assert_eq!(early_rel.held_estimate_at_peak, 1_100 * MB);
+        drop(later);
 
         // Overlapped growth never fed back into estimate correction.
         assert_eq!(

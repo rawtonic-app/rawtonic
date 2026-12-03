@@ -1361,14 +1361,14 @@ fn log_release(released: &rawtonic_runtime::memory_budget::Released) {
         );
     } else {
         log::info!(
-            "memory broker: {} ({}) released after {} ms, {} plan, peak +{} MB of {} MB estimated (beside other work, {} MB reserved together)",
+            "memory broker: {} ({}) released after {} ms, {} plan, peak +{} MB of {} MB estimated (beside other work, {} MB reserved at peak)",
             released.label,
             released.class.name(),
             released.held_for.as_millis(),
             plan_name(released.plan),
             released.peak_growth / MB,
             released.estimate / MB,
-            released.peak_held_estimate / MB,
+            released.held_estimate_at_peak / MB,
         );
     }
 }
