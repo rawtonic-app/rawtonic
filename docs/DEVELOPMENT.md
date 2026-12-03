@@ -69,7 +69,7 @@ Summary of the CLI surface (moved from AGENTS.md): `cargo build -p rawtonic-cli`
 
 #### Windows QA build
 
-A portable `qa-control` build for driving Rawtonic on Windows through the loopback QA channel (`docs/testing/qa-control.md`) comes from CI, not from a local build: the workflow `Windows QA build` (`.github/workflows/windows-qa.yml`, `workflow_dispatch` only; it is separate from the release workflow and a tag push never starts it).
+A portable `qa-control` build for driving Rawtonic on Windows through the loopback QA channel (`docs/testing/qa-control.md`) is available through the `Windows QA build` workflow (`.github/workflows/windows-qa.yml`). It runs on demand via `workflow_dispatch`, independently of releases and tag pushes.
 
 ```sh
 gh workflow run windows-qa.yml --ref <branch>
@@ -79,6 +79,10 @@ gh run download <run-id> -n windows-qa-portable -D qa-win
 ```
 
 The artifact `windows-qa-portable` (kept 3 days, private) holds `RawtonicQA-portable.zip`: `rawtonic-app.exe` built with `--features qa-control` and `VITE_RAWTONIC_QA=1`, identifier `cc.rawtonic.qa` (productName `Rawtonic QA`, so settings and logs sit in their own folders, never the user's), `resources\`, `lensfun_db\` and two PowerShell helpers: `qa_control.ps1` (the QA client, no Python needed; `Wait-QaState` for waits over 30 s) and `qa_click.ps1` (real mouse clicks, UI Automation). Start it with `$env:RAWTONIC_QA_PORT=7991; Start-Process .\rawtonic-app.exe 'C:\path\photo.srw'` and talk to it from the same machine (the channel listens on 127.0.0.1 only). Native input and window capture exist only on macOS; on Windows use `ui.click`/`ui.type`/`ui.key` and the helpers. The build is unsigned and unscanned and never a release download.
+
+A Windows x64 VM with Visual Studio C++ Build Tools and Node 24 or later can run the same build and assembly steps. Check out the intended SHA in a clean copy. Install both Rust channels with `rustup toolchain install 1.98.1 1.98 --profile minimal --no-self-update` and verify both with `rustc +1.98.1 -Vv` and `rustc +1.98 -Vv`. The workspace and Tauri use separate toolchain files. If Rustup lists a channel but reports a missing manifest, rerun its install command to repair the partial installation.
+
+Run `npm ci` and use the workflow's `qa-build` environment, the QA config, and its build and assembly steps. Set `GITHUB_SHA` to the checked out SHA and `RUNNER_TEMP` to an existing scratch directory. On a VM with Windows PowerShell only, use `npm.cmd` and run the two checked-in DLL verification scripts with `powershell.exe -NoProfile -ExecutionPolicy Bypass -File`. Record the archive hash with `Get-FileHash qa-out/RawtonicQA-portable.zip -Algorithm SHA256`. Compare the unpacked ONNX Runtime and WebGPU DLLs against the Windows x64 SHA-256 pins in `src-tauri/build.rs`. A launch check can use `ping` for the native listener and `state.get` for the webview bridge.
 
 `RAWTONIC_WINDOW_TRACE=1` (Windows, any build) writes the main window's size and state messages to `app.log` as lines starting `window trace:` — the limits answered for `WM_GETMINMAXINFO`, position and size changes, the maximize button's area, presses and toggles, the `WM_GETTITLEBARINFOEX` answer, minimum-size changes — for finding out on someone's machine why the window does not maximize or lands off the screen (G76/WUX11).
 
