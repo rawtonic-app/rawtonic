@@ -18,7 +18,9 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use std::sync::{Arc, Mutex, OnceLock};
+
+use rawtonic_onnx::{ModelKind, Provider};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use anyhow::{Result, bail, ensure};
@@ -56,11 +58,16 @@ pub const CPU_ONNX_SHA256: &str =
 /// 8-bit codes p99 ≤ 2.3 on full-resolution renders; nothing visible at
 /// 100 % or 300 % (notes: benchmark-results/srr1-2026-11-25/REPORT.md).
 /// The name is the one it was published under (pack-2026-11-25). Loaded
-/// from the model folder when a Fast tile first needs it; without it a Fast
-/// export fails with a clear error (never a Full result instead).
+/// from the model folder for a Fast export; required for the CPU path and
+/// for a retry if the GPU fails.
 pub const SINGLE_ONNX_FILE: &str = "superres_compact_x2_cpu_single.onnx";
 pub const SINGLE_ONNX_SHA256: &str =
     "3ad7b2ebfa053e930c5356db5d326b7587b458ae9fab4869f9e0534fbf563c1e";
+
+/// Optional GPU conversion of the Fast graph, with fp32 input and output.
+pub const SINGLE_GPU_ONNX_FILE: &str = "superres_compact_x2_fp16_single.onnx";
+pub const SINGLE_GPU_ONNX_SHA256: &str =
+    "e721706882fb44f32cd34e32dfd2edd9af184dc990829fac83f38ef948ada461";
 
 /// Super Resolution's quality, the export recipe's choice
 /// (`superResolutionQuality`), honoured on every backend.
@@ -148,15 +155,11 @@ enum Backend {
     /// (`GPU_ONNX_FILE`, on a GPU) it runs without ONNX Runtime's move to
     /// the CPU; once a run failed (`gpu_failed`) `fp32_cpu` takes over for
     /// good: the CPU conversion, else the original graph, loaded then.
-    /// `single_cpu` and `single_gpu` are the Fast graph
-    /// (`SINGLE_ONNX_FILE`) on the CPU and on the GPU provider the Full graph
-    /// runs on, each loaded the first time a Fast tile needs it (kept once
-    /// loaded, tried again while missing).
+    /// `single_cpu` is the Fast fp32 graph on the CPU, loaded on demand.
     Onnx {
         model: rawtonic_onnx::Model,
         cpu: Option<rawtonic_onnx::Model>,
-        single_cpu: OnceLock<rawtonic_onnx::Model>,
-        single_gpu: OnceLock<rawtonic_onnx::Model>,
+        single_cpu: Mutex<Option<Arc<rawtonic_onnx::Model>>>,
         fp32_cpu: OnceLock<Option<rawtonic_onnx::Model>>,
         gpu_failed: AtomicBool,
     },
@@ -208,8 +211,7 @@ impl Model {
             backend: Backend::Onnx {
                 model,
                 cpu,
-                single_cpu: OnceLock::new(),
-                single_gpu: OnceLock::new(),
+                single_cpu: Mutex::new(None),
                 fp32_cpu: OnceLock::new(),
                 gpu_failed: AtomicBool::new(false),
             },
@@ -246,23 +248,20 @@ impl Model {
         })
     }
 
-    /// The ONNX graph that runs a tile now at `quality` (`Ok(None)` for
-    /// Core ML); an error when a Fast tile needs `SINGLE_ONNX_FILE` and it
-    /// is not installed.
-    fn onnx_graph(&self, quality: Quality) -> Result<Option<&rawtonic_onnx::Model>> {
-        let (model, cpu, single_cpu, single_gpu, fp32_cpu, gpu_failed) = match &self.backend {
+    /// Full's active ONNX graph, or None for Core ML.
+    fn full_graph(&self) -> Option<&rawtonic_onnx::Model> {
+        let (model, cpu, fp32_cpu, gpu_failed) = match &self.backend {
             Backend::Onnx {
                 model,
                 cpu,
-                single_cpu,
-                single_gpu,
                 fp32_cpu,
                 gpu_failed,
-            } => (model, cpu, single_cpu, single_gpu, fp32_cpu, gpu_failed),
+                ..
+            } => (model, cpu, fp32_cpu, gpu_failed),
             #[cfg(target_os = "macos")]
-            Backend::CoreMl { .. } => return Ok(None),
+            Backend::CoreMl { .. } => return None,
         };
-        let graph = graph_now(
+        Some(graph_now(
             model,
             cpu.as_ref(),
             || {
@@ -271,49 +270,74 @@ impl Model {
                     .as_ref()
             },
             is_gpu_graph(model),
-            model.provider() == rawtonic_onnx::Provider::Cpu,
+            model.provider() == Provider::Cpu,
             gpu_failed.load(Ordering::Relaxed),
-        );
-        let provider = graph.provider();
-        for_quality(
-            graph,
-            quality,
-            provider == rawtonic_onnx::Provider::Cpu,
-            || Self::single_graph(single_cpu, model.path(), rawtonic_onnx::Provider::Cpu),
-            || Self::single_graph(single_gpu, model.path(), provider),
-        )
-        .map(Some)
+        ))
     }
 
-    /// The Fast graph beside `model_path` on `provider` (a GPU: that GPU when
-    /// its check passed, else the CPU until it has), loaded on first use;
-    /// `None` while it is not installed (or does not load).
-    fn single_graph<'a>(
-        slot: &'a OnceLock<rawtonic_onnx::Model>,
-        model_path: &Path,
-        provider: rawtonic_onnx::Provider,
-    ) -> Option<&'a rawtonic_onnx::Model> {
-        if let Some(graph) = slot.get() {
-            return Some(graph);
+    fn fast_cpu(&self) -> Result<Arc<rawtonic_onnx::Model>> {
+        let (model, single_cpu) = match &self.backend {
+            Backend::Onnx {
+                model, single_cpu, ..
+            } => (model, single_cpu),
+            #[cfg(target_os = "macos")]
+            Backend::CoreMl { .. } => unreachable!("ONNX Fast CPU requires an ONNX backend"),
+        };
+        let mut cpu = single_cpu.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(graph) = cpu.as_ref() {
+            return Ok(graph.clone());
         }
+        let graph = Arc::new(Self::load_cpu_graph(&Self::fast_path(model.path())?)?);
+        *cpu = Some(graph.clone());
+        Ok(graph)
+    }
+
+    fn fast_path(model_path: &Path) -> Result<PathBuf> {
         let path = model_path.with_file_name(SINGLE_ONNX_FILE);
-        if !verified(&path, SINGLE_ONNX_SHA256) {
-            return None;
-        }
-        let loaded = if provider == rawtonic_onnx::Provider::Cpu {
-            Self::load_cpu_graph(&path)
-        } else {
-            rawtonic_onnx::Model::load_on(
-                &path,
-                rawtonic_onnx::ModelKind::SuperResolution,
-                &[provider, rawtonic_onnx::Provider::Cpu],
-                &rawtonic_onnx::settings().plugin_dirs,
+        ensure!(
+            verified(&path, SINGLE_ONNX_SHA256),
+            "the Super Resolution Fast model ({SINGLE_ONNX_FILE}) is not installed (tick Super Resolution in the Export dialog again to download it)"
+        );
+        Ok(path)
+    }
+
+    /// Try both Fast graphs on Full's selected GPU, each with its own
+    /// verdict. Fast fp32 is required even with fp16, for whole-photo retry.
+    fn select_fast(&self, prepare: bool) -> Result<Option<FastGpu>> {
+        self.select_fast_with(|path, provider| {
+            rawtonic_onnx::Model::load_optional_gpu_on(
+                path,
+                ModelKind::SuperResolution,
+                provider,
+                prepare,
             )
+        })
+    }
+
+    fn select_fast_with(
+        &self,
+        mut load: impl FnMut(&Path, Provider) -> Option<rawtonic_onnx::Model>,
+    ) -> Result<Option<FastGpu>> {
+        let Some(full) = self.full_graph() else {
+            return Ok(None);
+        };
+        let provider = full.provider();
+        if provider != Provider::Cpu {
+            let fp32 = Self::fast_path(full.path())?;
+            let fp16 = fp32.with_file_name(SINGLE_GPU_ONNX_FILE);
+            let gpu = verified(&fp16, SINGLE_GPU_ONNX_SHA256)
+                .then(|| load(&fp16, provider))
+                .flatten()
+                .or_else(|| load(&fp32, provider));
+            if let Some(graph) = gpu {
+                return Ok(Some(FastGpu {
+                    graph,
+                    failed: AtomicBool::new(false),
+                }));
+            }
         }
-        .ok()?;
-        // Another tile may have loaded it meanwhile: either copy will do.
-        let _ = slot.set(loaded);
-        slot.get()
+        self.fast_cpu()?;
+        Ok(None)
     }
 
     /// Loads a known CPU conversion directly, without probing GPU providers
@@ -386,36 +410,31 @@ impl Model {
         }
     }
 
-    /// Loads the Fast graph for the processor Full runs on now, as a Fast
-    /// tile would; on a GPU not yet checked for it, the check runs now (a few
-    /// seconds, once per machine: the verdict is kept), while Super
-    /// Resolution is prepared in the Export dialog. Otherwise the check would
-    /// wait for the first Fast tile and an idle app, and the export batch,
-    /// which holds checks back, would run on the CPU. An error when
-    /// `SINGLE_ONNX_FILE` is missing or does not load; nothing to load for
-    /// Core ML.
+    /// Prepares Fast and checks its GPU graph on request when checks are
+    /// free. The verdict survives preparation; the batch opens and pins
+    /// its own session, accounting for available memory when it starts.
     pub fn load_fast(&self) -> Result<()> {
-        if let Backend::Onnx {
-            model, single_gpu, ..
-        } = &self.backend
-            && let Some(graph) = self.onnx_graph(Quality::Full)?
-            && graph.provider() != rawtonic_onnx::Provider::Cpu
-            && single_gpu.get().is_none()
-        {
-            let path = model.path().with_file_name(SINGLE_ONNX_FILE);
-            if !verified(&path, SINGLE_ONNX_SHA256) {
-                bail!("{SINGLE_ONNX_FILE} is not installed");
-            }
-            let loaded = rawtonic_onnx::Model::load_on_checked_now(
-                &path,
-                rawtonic_onnx::ModelKind::SuperResolution,
-                &[graph.provider(), rawtonic_onnx::Provider::Cpu],
-                &rawtonic_onnx::settings().plugin_dirs,
-            )?;
-            // A tile may have loaded it meanwhile: either copy will do.
-            let _ = single_gpu.set(loaded);
+        self.select_fast(true).map(|_| ())
+    }
+
+    pub fn batch(self: Arc<Self>, needs_fast: bool) -> Batch {
+        self.batch_with(needs_fast, |model| model.select_fast(false))
+    }
+
+    fn batch_with(
+        self: Arc<Self>,
+        needs_fast: bool,
+        select: impl FnOnce(&Self) -> Result<Option<FastGpu>>,
+    ) -> Batch {
+        let fast_gpu = if needs_fast && self.uses_onnx() {
+            select(&self).map_err(|e| format!("{e:#}"))
+        } else {
+            Ok(None)
+        };
+        Batch {
+            model: self,
+            fast_gpu,
         }
-        self.onnx_graph(Quality::Fast).map(|_| ())
     }
 
     /// The model of a model folder the app filled (the CLI's `--models`), on
@@ -470,7 +489,7 @@ impl Model {
     }
 
     pub fn backend_name(&self) -> String {
-        match self.onnx_graph(Quality::Full).ok().flatten() {
+        match self.full_graph() {
             Some(graph) => {
                 let fp16 = if is_gpu_graph(graph) { ", fp16" } else { "" };
                 format!("ONNX Runtime ({}{fp16})", graph.provider())
@@ -488,29 +507,19 @@ impl Model {
     /// Enlarges one tile: `input` is [1, 3, TILE, TILE] (RGB, 0..1,
     /// first-major), the result [1, 3, 2·TILE, 2·TILE] in 0..1.
     pub fn enlarge_tile(&self, input: &[f32], quality: Quality) -> Result<Vec<f32>> {
-        ensure!(
-            input.len() == 3 * TILE * TILE,
-            "tile of {} values",
-            input.len()
-        );
-        let run = |session: &mut ort::session::Session| {
-            let array = Array4::from_shape_vec((1, 3, TILE, TILE), input.to_vec())?;
-            let outputs = session.run(ort::inputs![INPUT => Tensor::from_array(array)?])?;
-            let (_, data) = outputs[OUTPUT].try_extract_tensor::<f32>()?;
-            rawtonic_onnx::ensure_finite(data)?;
-            Ok(data.to_vec())
-        };
-        let values = match &self.backend {
+        if quality == Quality::Fast && self.uses_onnx() {
+            if let Some(gpu) = self.select_fast(false)? {
+                return run_onnx_tile(&gpu.graph, input, false);
+            }
+            return run_onnx_tile(self.fast_cpu()?.as_ref(), input, false);
+        }
+        match &self.backend {
             Backend::Onnx { gpu_failed, .. } => {
-                let graph = self
-                    .onnx_graph(quality)?
-                    .expect("an ONNX backend has a graph");
-                if is_gpu_graph(graph) && graph.provider() != rawtonic_onnx::Provider::Cpu {
-                    // No retry of the fp16 graph on the CPU: the photo
-                    // starts again on the fp32 CPU graph (`enlarge`).
-                    recording_failure(graph.run_without_fallback(run), gpu_failed)?
+                let graph = self.full_graph().expect("an ONNX backend has a graph");
+                if is_gpu_graph(graph) && graph.provider() != Provider::Cpu {
+                    recording_failure(run_onnx_tile(graph, input, false), gpu_failed)
                 } else {
-                    graph.run(run)?
+                    run_onnx_tile(graph, input, true)
                 }
             }
             #[cfg(target_os = "macos")]
@@ -524,37 +533,44 @@ impl Model {
                     })?,
                 };
                 let values = model.predict(INPUT, &[1, 3, TILE, TILE], input, OUTPUT)?.1;
-                rawtonic_onnx::ensure_finite(&values)?;
-                values
+                checked_tile(&values)?;
+                Ok(values)
             }
-        };
-        ensure!(
-            values.len() == 3 * TILE * TILE * SCALE * SCALE,
-            "the model returned {} values",
-            values.len()
-        );
-        Ok(values)
+        }
     }
 
-    /// The graph file and provider tiles run on now (`None`: Core ML).
-    fn path_now(&self, quality: Quality) -> Option<(PathBuf, rawtonic_onnx::Provider)> {
-        self.onnx_graph(quality)
-            .ok()
-            .flatten()
-            .map(|graph| (graph.path().to_path_buf(), graph.provider()))
-    }
-
-    /// `image` enlarged 2× (see [`enlarge_with`]), all its tiles on one
-    /// graph and provider: when a GPU failure changed them during the photo
-    /// (the fp16 graph stops at the failed tile, the fp32 graph moved to
-    /// the CPU), the photo is enlarged again on the CPU path.
+    /// Enlarge one photo. Export workers use `Batch` to share the same Fast
+    /// selection across their photos.
     pub fn enlarge(
         &self,
         image: DynamicImage,
         quality: Quality,
         cancelled: &dyn Fn() -> Result<(), String>,
     ) -> Result<DynamicImage, String> {
-        on_one_path(&|| self.path_now(quality), &mut || {
+        let gpu = if quality == Quality::Fast && self.uses_onnx() {
+            self.select_fast(false).map_err(|e| format!("{e:#}"))?
+        } else {
+            None
+        };
+        self.enlarge_on(image, quality, cancelled, gpu.as_ref())
+    }
+
+    fn enlarge_on(
+        &self,
+        image: DynamicImage,
+        quality: Quality,
+        cancelled: &dyn Fn() -> Result<(), String>,
+        fast_gpu: Option<&FastGpu>,
+    ) -> Result<DynamicImage, String> {
+        cancelled()?;
+        if quality == Quality::Fast && self.uses_onnx() {
+            return self.enlarge_fast(&image, fast_gpu, cancelled, run_onnx_tile);
+        }
+        let path = || {
+            self.full_graph()
+                .map(|graph| (graph.path(), graph.provider()))
+        };
+        on_one_path(&path, &mut || {
             enlarge_ref(
                 &image,
                 &mut |tile| self.enlarge_tile(tile, quality),
@@ -562,6 +578,112 @@ impl Model {
             )
         })
     }
+
+    fn enlarge_fast(
+        &self,
+        image: &DynamicImage,
+        gpu: Option<&FastGpu>,
+        cancelled: &dyn Fn() -> Result<(), String>,
+        mut run: impl FnMut(&rawtonic_onnx::Model, &[f32], bool) -> Result<Vec<f32>>,
+    ) -> Result<DynamicImage, String> {
+        if let Some(gpu) = gpu.filter(|gpu| !gpu.failed.load(Ordering::Relaxed)) {
+            // The graph is fixed for the whole photo. A GPU failure drops
+            // the partial result and retries from tile zero on Fast fp32 CPU.
+            // No ORT CPU retry of the GPU graph and no retry on cancellation.
+            let mut tile_failed = false;
+            let result = enlarge_ref(
+                image,
+                &mut |tile| {
+                    run(&gpu.graph, tile, false).inspect_err(|_| {
+                        tile_failed = true;
+                        gpu.failed.store(true, Ordering::Relaxed);
+                    })
+                },
+                cancelled,
+            );
+            if !tile_failed {
+                return result;
+            }
+            cancelled()?;
+        }
+        let cpu = self.fast_cpu().map_err(|e| format!("{e:#}"))?;
+        enlarge_ref(image, &mut |tile| run(&cpu, tile, false), cancelled)
+    }
+}
+
+struct FastGpu {
+    graph: rawtonic_onnx::Model,
+    failed: AtomicBool,
+}
+
+/// Holds a snapshot of Super Resolution's model and its first Fast graph
+/// selection for the run. A new dialog, a download, or a successful later
+/// session load cannot replace the batch's graph.
+pub struct Batch {
+    model: Arc<Model>,
+    fast_gpu: Result<Option<FastGpu>, String>,
+}
+
+impl Batch {
+    pub fn enlarge(
+        &self,
+        image: DynamicImage,
+        quality: Quality,
+        cancelled: &dyn Fn() -> Result<(), String>,
+    ) -> Result<DynamicImage, String> {
+        let gpu = if quality == Quality::Fast {
+            self.fast_gpu.as_ref().map_err(Clone::clone)?.as_ref()
+        } else {
+            None
+        };
+        self.model.enlarge_on(image, quality, cancelled, gpu)
+    }
+
+    pub fn backend_name(&self, quality: Quality) -> String {
+        if quality == Quality::Fast && self.model.uses_onnx() {
+            return match &self.fast_gpu {
+                Ok(Some(gpu)) if !gpu.failed.load(Ordering::Relaxed) => {
+                    let fp16 = if gpu.graph.path().ends_with(SINGLE_GPU_ONNX_FILE) {
+                        ", fp16"
+                    } else {
+                        ""
+                    };
+                    format!("ONNX Runtime ({}{fp16})", gpu.graph.provider())
+                }
+                _ => "ONNX Runtime (CPU)".to_string(),
+            };
+        }
+        self.model.backend_name()
+    }
+}
+
+fn run_onnx_tile(graph: &rawtonic_onnx::Model, input: &[f32], fallback: bool) -> Result<Vec<f32>> {
+    ensure!(
+        input.len() == 3 * TILE * TILE,
+        "tile of {} values",
+        input.len()
+    );
+    let run = |session: &mut ort::session::Session| {
+        let array = Array4::from_shape_vec((1, 3, TILE, TILE), input.to_vec())?;
+        let outputs = session.run(ort::inputs![INPUT => Tensor::from_array(array)?])?;
+        let (_, data) = outputs[OUTPUT].try_extract_tensor::<f32>()?;
+        checked_tile(data)?;
+        Ok(data.to_vec())
+    };
+    if fallback {
+        graph.run(run)
+    } else {
+        graph.run_without_fallback(run)
+    }
+}
+
+fn checked_tile(values: &[f32]) -> Result<()> {
+    ensure!(
+        values.len() == 3 * TILE * TILE * SCALE * SCALE,
+        "the model returned {} values",
+        values.len()
+    );
+    rawtonic_onnx::ensure_finite(values)
 }
 
 /// Whether `Model::onnx` tries the fp16 graph first: only when a GPU may
@@ -620,30 +742,6 @@ fn graph_now<'a, T>(
         return fp32;
     }
     active_graph(model, cpu, on_cpu)
-}
-
-/// The graph that runs a tile at `quality`: Full the graph that runs now
-/// (`graph`), Fast the single-pass graph on the same kind of processor
-/// (`single_cpu` when `graph` is on the CPU, else `single_gpu`), looked up
-/// only then; an error when it is not installed (never a Full result for a
-/// Fast recipe).
-fn for_quality<'a, T>(
-    graph: &'a T,
-    quality: Quality,
-    on_cpu: bool,
-    single_cpu: impl FnOnce() -> Option<&'a T>,
-    single_gpu: impl FnOnce() -> Option<&'a T>,
-) -> Result<&'a T> {
-    let single = match quality {
-        Quality::Full => return Ok(graph),
-        Quality::Fast if on_cpu => single_cpu(),
-        Quality::Fast => single_gpu(),
-    };
-    single.ok_or_else(|| {
-        anyhow::anyhow!(
-            "the Super Resolution Fast model ({SINGLE_ONNX_FILE}) is not installed (tick Super Resolution in the Export dialog again to download it)"
-        )
-    })
 }
 
 /// `result` of a run of the fp16 graph on its GPU; a failure is recorded
@@ -1113,73 +1211,158 @@ mod tests {
         assert!(verified(&path, abc));
     }
 
+    // Run on a machine with the real pack assets, runtime and GPU plugin.
+    // Production selection and tiling, with injected session and tile failures.
     #[test]
-    fn fast_runs_the_single_graph_on_the_processor_full_runs_on() {
-        let (graph, cpu, gpu) = ("full graph", "single on the CPU", "single on the GPU");
-        let unused = || -> Option<&&str> { panic!("looked up a single graph") };
-        // Full: the graph that runs now, whatever is installed.
-        assert_eq!(
-            for_quality(&graph, Quality::Full, true, unused, unused).unwrap(),
-            &graph
-        );
-        assert_eq!(
-            for_quality(&graph, Quality::Full, false, unused, unused).unwrap(),
-            &graph
-        );
-        // Fast on the CPU and on a GPU.
-        assert_eq!(
-            for_quality(&graph, Quality::Fast, true, || Some(&cpu), unused).unwrap(),
-            &cpu
-        );
-        assert_eq!(
-            for_quality(&graph, Quality::Fast, false, unused, || Some(&gpu)).unwrap(),
-            &gpu
-        );
-        // Not installed: the photo fails, never a Full result instead.
-        let missing = for_quality(&graph, Quality::Fast, true, || None, unused).unwrap_err();
-        assert!(missing.to_string().contains(SINGLE_ONNX_FILE), "{missing}");
-        assert!(for_quality(&graph, Quality::Fast, false, unused, || None).is_err());
-    }
-
-    /// A photo whose GPU failed restarts on the CPU (`on_one_path`): a Fast
-    /// recipe's second pass runs the single graph on the CPU, never the
-    /// four-rotation graph.
-    #[test]
-    fn a_fast_photo_moved_from_the_gpu_to_the_cpu_stays_fast() {
+    #[ignore = "needs SR_FAST_MODELS, ORT_DYLIB_PATH and a forced CUDA or WebGPU provider"]
+    fn fast_export_batch_survives_rejected_load_and_failed_tile() {
         use std::cell::{Cell, RefCell};
-        let source = DynamicImage::ImageRgb32F(gradient(1200, 900));
-        let on_gpu = Cell::new(true);
-        let gpu_tiles = Cell::new(0);
-        let ran = RefCell::new(Vec::new());
-        let (full, single_cpu, single_gpu) = ("full", "single on the CPU", "single on the GPU");
-        let now = || {
-            *for_quality(
-                &full,
-                Quality::Fast,
-                !on_gpu.get(),
-                || Some(&single_cpu),
-                || Some(&single_gpu),
-            )
-            .unwrap()
+        let source_dir = PathBuf::from(std::env::var_os("SR_FAST_MODELS").unwrap());
+        let dir = tempfile::tempdir().unwrap();
+        let install = |name: &str| {
+            fs::copy(source_dir.join(name), dir.path().join(name)).unwrap();
         };
-        let mut tile = |input: &[f32]| -> Result<Vec<f32>> {
-            let graph = now();
-            if graph == single_gpu {
-                gpu_tiles.set(gpu_tiles.get() + 1);
-                if gpu_tiles.get() == 3 {
-                    on_gpu.set(false);
-                    bail!("GPU device lost");
+        for name in [ONNX_FILE, GPU_ONNX_FILE, SINGLE_ONNX_FILE] {
+            install(name);
+        }
+        let checks_file = dir.path().join("checks.tsv");
+        rawtonic_onnx::configure(rawtonic_onnx::Settings {
+            check_when_idle: true,
+            checks_file: Some(checks_file.clone()),
+            ..rawtonic_onnx::settings()
+        });
+        let model = Arc::new(Model::from_dir(dir.path()).unwrap());
+        let provider = model.full_graph().unwrap().provider();
+        assert_ne!(provider, Provider::Cpu);
+        let pure_cpu = Arc::new(Model::cpu(&dir.path().join(ONNX_FILE)).unwrap()).batch(true);
+        let source =
+            DynamicImage::ImageRgb16(DynamicImage::ImageRgb32F(gradient(560, 100)).to_rgb16());
+        let cpu_output = pure_cpu
+            .enlarge(source.clone(), Quality::Fast, &|| Ok(()))
+            .unwrap();
+
+        // An unchecked Fast fp32 graph used to run an immediate check even
+        // while an export held the checks (SRH1).
+        let before = fs::read(&checks_file).unwrap();
+        let hold = rawtonic_onnx::hold_checks();
+        model.load_fast().unwrap();
+        let held_batch = model.clone().batch(true);
+        assert!(held_batch.fast_gpu.as_ref().unwrap().is_none());
+        assert_eq!(fs::read(&checks_file).unwrap(), before);
+        drop(hold);
+        model.load_fast().unwrap();
+        let old_pack = model.clone().batch(true);
+        let graph_file = |gpu: &FastGpu| gpu.graph.path().file_name().unwrap().to_owned();
+        let selected_file =
+            |batch: &Batch| batch.fast_gpu.as_ref().unwrap().as_ref().map(graph_file);
+        assert_eq!(selected_file(&old_pack).unwrap(), SINGLE_ONNX_FILE);
+
+        // A failed download (no file), a corrupt file, and an unapproved
+        // graph all leave Fast fp32 usable. The file is then installed as
+        // if the second dialog's download succeeded.
+        fs::write(dir.path().join(SINGLE_GPU_ONNX_FILE), b"partial asset").unwrap();
+        assert_eq!(
+            selected_file(&model.clone().batch(true)).unwrap(),
+            SINGLE_ONNX_FILE
+        );
+        install(SINGLE_GPU_ONNX_FILE);
+        let hold = rawtonic_onnx::hold_checks();
+        assert_eq!(
+            selected_file(&model.clone().batch(true)).unwrap(),
+            SINGLE_ONNX_FILE
+        );
+        assert_eq!(selected_file(&old_pack).unwrap(), SINGLE_ONNX_FILE);
+        drop(hold);
+        model.load_fast().unwrap();
+        let fp16_batch = model.clone().batch(true);
+        assert_eq!(selected_file(&fp16_batch).unwrap(), SINGLE_GPU_ONNX_FILE);
+        assert_eq!(selected_file(&old_pack).unwrap(), SINGLE_ONNX_FILE);
+        let old = old_pack
+            .enlarge(source.clone(), Quality::Fast, &|| Ok(()))
+            .unwrap();
+
+        // A passed verdict stays cached, but memory pressure can make a
+        // session reload fail. The new batch keeps fp32 for every photo.
+        let pressure = model.clone().batch_with(true, |model| {
+            model.select_fast_with(|path, provider| {
+                if path.ends_with(SINGLE_GPU_ONNX_FILE) {
+                    return None;
                 }
+                rawtonic_onnx::Model::load_optional_gpu_on(
+                    path,
+                    ModelKind::SuperResolution,
+                    provider,
+                    false,
+                )
+            })
+        });
+        assert_eq!(selected_file(&pressure).unwrap(), SINGLE_ONNX_FILE);
+        assert_eq!(
+            pressure
+                .enlarge(source.clone(), Quality::Fast, &|| Ok(()))
+                .unwrap(),
+            old
+        );
+        assert_eq!(
+            pressure
+                .enlarge(source.clone(), Quality::Fast, &|| Ok(()))
+                .unwrap(),
+            old
+        );
+
+        // Let one real fp16 GPU tile complete, then fail the second. CPU
+        // receives the first tile again and produces a pure fp32 image.
+        let gpu = fp16_batch.fast_gpu.as_ref().unwrap().as_ref().unwrap();
+        let tiles = RefCell::new(Vec::new());
+        let first_gpu_tile = RefCell::new(Vec::new());
+        let actual = model
+            .enlarge_fast(&source, Some(gpu), &|| Ok(()), |graph, tile, fallback| {
+                assert!(!fallback);
+                let mut tiles = tiles.borrow_mut();
+                tiles.push(graph.provider());
+                if tiles.len() == 1 {
+                    first_gpu_tile.replace(tile.to_vec());
+                } else if tiles.len() == 2 {
+                    assert_ne!(tile, first_gpu_tile.borrow().as_slice());
+                    bail!("injected device failure");
+                } else if tiles.len() == 3 {
+                    assert_eq!(tile, first_gpu_tile.borrow().as_slice());
+                }
+                run_onnx_tile(graph, tile, fallback)
+            })
+            .unwrap();
+        assert_eq!(
+            *tiles.borrow(),
+            [provider, provider, Provider::Cpu, Provider::Cpu]
+        );
+        assert_eq!(actual, cpu_output);
+        assert_eq!(
+            fp16_batch
+                .enlarge(source.clone(), Quality::Fast, &|| Ok(()))
+                .unwrap(),
+            cpu_output
+        );
+        assert_eq!(model.full_graph().unwrap().provider(), provider);
+
+        // Cancellation between tiles does not run the CPU or mark the GPU failed.
+        let cancel_batch = model.clone().batch(true);
+        let gpu = cancel_batch.fast_gpu.as_ref().unwrap().as_ref().unwrap();
+        let tiles = Cell::new(0);
+        let cancelled = || {
+            if tiles.get() == 1 {
+                Err("Export cancelled".into())
+            } else {
+                Ok(())
             }
-            ran.borrow_mut().push(graph);
-            nearest(input)
         };
-        let out = on_one_path(&now, &mut || enlarge_ref(&source, &mut tile, &|| Ok(())))
-            .expect("the CPU pass finishes");
-        assert_eq!(out.width(), 2400);
-        let ran = ran.into_inner();
-        assert!(ran.contains(&single_cpu));
-        assert!(!ran.contains(&full), "a Fast photo ran the Full graph");
+        let result = model.enlarge_fast(&source, Some(gpu), &cancelled, |graph, tile, fallback| {
+            tiles.set(tiles.get() + 1);
+            assert_eq!(graph.provider(), provider);
+            run_onnx_tile(graph, tile, fallback)
+        });
+        assert!(result.unwrap_err().contains("Export cancelled"));
+        assert_eq!(tiles.get(), 1);
+        assert!(!gpu.failed.load(Ordering::Relaxed));
     }
 
     #[test]

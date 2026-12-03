@@ -574,7 +574,11 @@ pub(crate) fn check(
     let key = key(path, kind, device);
     let started = Instant::now();
     let mut times = String::new();
-    let never = Stop::new();
+    let Some(immediate) = CHECKS.start_now() else {
+        queue(path, kind, device, file);
+        return Err(anyhow!("the GPU check was deferred"));
+    };
+    let stop = &immediate.stop;
     // The CLI or a forced provider: no model is loaded yet, so the check's
     // own CPU session, dropped before the GPU session is made.
     let result = measure(
@@ -582,7 +586,7 @@ pub(crate) fn check(
         kind,
         device,
         (&Mutex::new(None), || None),
-        &never,
+        stop,
         &mut times,
     );
     match conclude(
@@ -592,12 +596,15 @@ pub(crate) fn check(
         file,
         (started, &times),
         result,
-        &never,
+        stop,
         |_, gpu| Some(gpu),
     ) {
         Some(Ok(Some(gpu))) => Ok(gpu),
         Some(Err(e)) => Err(e),
-        Some(Ok(None)) | None => Err(anyhow!("the GPU check was stopped")),
+        Some(Ok(None)) | None => {
+            queue(path, kind, device, file);
+            Err(anyhow!("the GPU check was stopped"))
+        }
     }
 }
 

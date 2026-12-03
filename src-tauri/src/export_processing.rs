@@ -1487,11 +1487,9 @@ pub(crate) async fn export_images_impl(
     completion_tx: Option<tokio::sync::oneshot::Sender<Result<(), usize>>>,
     max_jobs: Option<usize>,
 ) -> Result<(), String> {
-    // No AI model's GPU verdict changes while the export runs (a check
-    // finishing between two photos), so every photo of it uses the provider
-    // the first one used, also after a model was unloaded and loaded again.
-    // Moved into the export task below and held until its workers end.
-    let same_ai_providers = rawtonic_onnx::hold_checks();
+    // Freeze verdicts through the workers. Headless exports take the
+    // same hold after their explicit model preparation.
+    let same_ai_providers = completion_tx.is_none().then(rawtonic_onnx::hold_checks);
     let task_token = Arc::clone(&app_handle.state::<ExportState>().task_token);
     let cancellation_token = register_export_task(&task_token)?;
     let task_guard = ExportTaskGuard::with_app_handle(
@@ -1530,6 +1528,12 @@ pub(crate) async fn export_images_impl(
     if cancellation_token.load(Ordering::SeqCst) {
         return Ok(());
     }
+    if completion_tx.is_some() {
+        // Headless preparation can check Fast after the GPU starts, before
+        // the batch takes its hold and commits to the available graph.
+        prepare_headless_super_resolution(&app_handle, &targets).await;
+    }
+    let same_ai_providers = same_ai_providers.unwrap_or_else(rawtonic_onnx::hold_checks);
     // Under a compile limit the export can wait for the shown photo's
     // display variant before allocating its textures.
     rawtonic_gpu::gpu_processing::export_of_shown_photo_starts();
@@ -1597,10 +1601,19 @@ pub(crate) async fn export_images_impl(
         let _task_guard = task_guard;
         let _same_ai_providers = same_ai_providers;
         let _ai_turn = ai_turn;
-        if completion_tx.is_some() {
-            // Start the GPU first so the model follows its provider policy.
-            prepare_headless_super_resolution(&app_handle, &targets).await;
-        }
+        let mut sr = targets
+            .iter()
+            .map(|target| &target.export_settings)
+            .filter(|settings| settings.super_resolution);
+        let enlarger = if let Some(first) = sr.next() {
+            let needs_fast = !first.super_resolution_quality.is_full()
+                || sr.any(|settings| !settings.super_resolution_quality.is_full());
+            let snapshot =
+                crate::super_resolution::ExportEnlarger::for_batch(&app_handle, needs_fast).await;
+            Some(Arc::new(snapshot))
+        } else {
+            None
+        };
         // Loaded once for the run (a missing model fails its photos one by
         // one); each photo keeps its own while it runs (`keep_photo_denoisers`).
         let (loaded_for_run, denoise_failed) =
@@ -1658,6 +1671,7 @@ pub(crate) async fn export_images_impl(
             let lane = lanes.take();
             let denoise_failed = Arc::clone(&denoise_failed);
             let memory_run = Arc::clone(&memory_run);
+            let enlarger = enlarger.clone();
 
             let handle = tokio::task::spawn_blocking(move || {
                 let results = lane.install(|| {
@@ -1728,6 +1742,7 @@ pub(crate) async fn export_images_impl(
                                     pinned.clone(),
                                     &used_paths_clone,
                                     &planned,
+                                    enlarger.as_deref(),
                                     &cancellation_token_clone,
                                     PhotoItem {
                                         global_index,
@@ -2737,6 +2752,7 @@ fn export_photo(
     pinned: Result<PinnedPhoto, String>,
     used_paths: &Mutex<std::collections::HashSet<std::path::PathBuf>>,
     planned: &PlannedFiles,
+    enlarger: Option<&crate::super_resolution::ExportEnlarger>,
     cancellation_token: &AtomicBool,
     item: PhotoItem,
     first_run_counted: bool,
@@ -3132,7 +3148,7 @@ fn export_photo(
         load_lut: &load_lut,
         render_inputs: None,
     };
-    let enlarger = crate::super_resolution::ExportEnlarger { app_handle };
+    let enlarger = enlarger.map(|e| e as &dyn rawtonic_export::export_processing::Enlarger);
     // Loaded only when a recipe of this photo asks for a manifest.
     let provenance = targets
         .iter()
@@ -3257,7 +3273,7 @@ fn export_photo(
                 exif_sidecar: &exif_sidecar,
                 catalog: &catalog,
                 write: &write_export,
-                enlarger: Some(&enlarger),
+                enlarger,
                 provenance: provenance.as_deref(),
                 source_generated: pinned.generated_source,
             };
@@ -3355,7 +3371,7 @@ fn export_photo(
                             )
                             .ok()
                         }),
-                    Some(&crate::super_resolution::ExportEnlarger { app_handle }),
+                    enlarger,
                     &pinned,
                     &finish_photo,
                     &|notice| match &targets[target].tracking {
@@ -4944,8 +4960,8 @@ mod tests {
         std::fs::write(
             &file,
             r#"[
-              {"format": "jpg", "settings": {"jpegQuality": 80, "resize": {"mode": "width", "value": 2048, "dontEnlarge": true}, "keepMetadata": false, "stripGps": true, "filenameTemplate": "{original_filename}_web", "subfolder": "web"}},
-              {"format": "tiff", "settings": {"jpegQuality": 90, "tiffBitDepth": 16, "keepMetadata": true, "stripGps": false, "colorSpace": "adobeRgb", "subfolder": "print"}}
+              {"format": "jpg", "settings": {"jpegQuality": 80, "resize": {"mode": "width", "value": 2048, "dontEnlarge": true}, "keepMetadata": false, "stripGps": true, "filenameTemplate": "{original_filename}_web", "subfolder": "web", "superResolution": true, "superResolutionQuality": "fast"}},
+              {"format": "tiff", "settings": {"jpegQuality": 90, "tiffBitDepth": 16, "keepMetadata": true, "stripGps": false, "colorSpace": "adobeRgb", "subfolder": "print", "superResolution": true, "superResolutionQuality": "full"}}
             ]"#,
         )
         .unwrap();
@@ -4957,6 +4973,13 @@ mod tests {
             recipes[1].settings.tiff_bit_depth,
             super::TiffBitDepth::Sixteen
         );
+        assert!(
+            recipes
+                .iter()
+                .all(|recipe| recipe.settings.super_resolution)
+        );
+        assert!(!recipes[0].settings.super_resolution_quality.is_full());
+        assert!(recipes[1].settings.super_resolution_quality.is_full());
         std::fs::write(&file, "[]").unwrap();
         assert!(super::headless_recipes(file.to_str().unwrap()).is_err());
     }

@@ -387,6 +387,16 @@ fn checks_for(settings: &Settings, forced: Option<Provider>) -> check::Checks {
     }
 }
 
+fn optional_gpu_checks(settings: &Settings, prepare: bool, held: bool) -> check::Checks {
+    if held {
+        check::Checks::Idle
+    } else if prepare {
+        check::Checks::Now
+    } else {
+        checks_for(settings, forced_provider())
+    }
+}
+
 /// The photographer works now (an edit renders): a GPU check running in
 /// the background stops, and queued ones wait until the app is idle again.
 /// Model loads and runs note themselves.
@@ -1393,23 +1403,24 @@ impl Model {
         Self::load_checked(path, kind, providers, dirs, checks)
     }
 
-    /// `load_on`, but a GPU not checked yet for `path` is checked now, before
-    /// the model is returned, instead of when the app is idle: for a graph
-    /// prepared on the user's request ahead of a batch that holds checks back
-    /// (Super Resolution's Fast graph, prepared in the Export dialog), which
-    /// would otherwise run the whole batch on the CPU. A known verdict is used
-    /// as `load_on` uses it.
-    pub fn load_on_checked_now(
+    /// Load on the GPU selected by the caller, with a check of this graph
+    /// and device. With no suitable verdict, exports queue the check and
+    /// use their fallback graph. Preparation can check immediately when
+    /// no export holds the checks.
+    pub fn load_optional_gpu_on(
         path: &Path,
         kind: ModelKind,
-        providers: &[Provider],
-        dirs: &[PathBuf],
-    ) -> Result<Self> {
-        let checks = match checks_for(&settings(), forced_provider()) {
-            check::Checks::Idle => check::Checks::Now,
-            checks => checks,
-        };
-        Self::load_checked(path, kind, providers, dirs, checks)
+        provider: Provider,
+        prepare: bool,
+    ) -> Option<Self> {
+        if provider == Provider::Cpu {
+            return None;
+        }
+        ensure_runtime().ok()?;
+        let settings = settings();
+        let checks = optional_gpu_checks(&settings, prepare, check::CHECKS.held());
+        let device = device(provider, &settings.plugin_dirs).ok()?;
+        Self::load_optional_gpu(path, kind, &settings, device, checks)
     }
 
     /// Loads `path` on the first GPU provider of `candidates(kind, …)` that
@@ -1426,6 +1437,16 @@ impl Model {
         let forced = forced_provider();
         let checks = checks_for(&settings, forced);
         let device = first_gpu(kind, &settings, forced)?;
+        Self::load_optional_gpu(path, kind, &settings, device, checks)
+    }
+
+    fn load_optional_gpu(
+        path: &Path,
+        kind: ModelKind,
+        settings: &Settings,
+        device: Arc<Device>,
+        checks: check::Checks,
+    ) -> Option<Self> {
         if checks != check::Checks::Off {
             check::CHECKS.activity();
         }
@@ -1650,6 +1671,42 @@ mod tests {
             check_when_idle: false,
             optimized_graphs: None,
         }
+    }
+
+    #[test]
+    fn preparing_a_second_export_queues_an_unchecked_graph_during_a_hold() {
+        let settings = Settings {
+            check_when_idle: true,
+            ..Settings::default()
+        };
+        let plan = || {
+            check::plan(
+                None,
+                optional_gpu_checks(&settings, true, check::CHECKS.held()),
+                true,
+            )
+        };
+        assert_eq!(plan(), Plan::CheckNow);
+        let hold = hold_checks();
+        assert_eq!(plan(), Plan::Queue);
+        assert_eq!(
+            check::plan(
+                Some(check::Verdict::Faster),
+                optional_gpu_checks(&settings, true, check::CHECKS.held()),
+                true
+            ),
+            Plan::Use
+        );
+        assert_eq!(
+            check::plan(
+                Some(check::Verdict::Differs),
+                optional_gpu_checks(&settings, true, check::CHECKS.held()),
+                true
+            ),
+            Plan::Skip
+        );
+        drop(hold);
+        assert_eq!(plan(), Plan::CheckNow);
     }
 
     #[test]

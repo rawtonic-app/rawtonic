@@ -377,7 +377,12 @@ SUPERRES_SINGLE_SHA256 = {
 # fp16 compute for GPU providers, converted from the pinned fp32 graph by
 # convert_superres_fp16.py (fp32 input and output; the app uses it only on a
 # GPU provider, the fp32 graph stays the CPU and older builds' file).
-SUPERRES_FP16_SHA256 = {"superres_compact_x2_fp16.onnx": "4ee4e846aebe963d9739cca170df56b6b13f0fb6f604483d284ac227d250289d"}
+SUPERRES_FP16_GRAPHS = (
+    ("superres_compact_x2.onnx", "superres_compact_x2_fp16.onnx",
+     "4ee4e846aebe963d9739cca170df56b6b13f0fb6f604483d284ac227d250289d", False),
+    ("superres_compact_x2_cpu_single.onnx", "superres_compact_x2_fp16_single.onnx",
+     "e721706882fb44f32cd34e32dfd2edd9af184dc990829fac83f38ef948ada461", True),
+)
 SUPERRES_FP16_EXPORT = [
     "uv", "run", "--python", "3.12", "--with", "onnx==1.23.2", "--with", "onnxconverter-common==1.16.0",
     "--with", "numpy==2.2.6",
@@ -902,17 +907,22 @@ def main() -> None:
                     + ("Core ML fp16)" if coreml else "ONNX fp32)")),
             })
 
-    if todo(SUPERRES_FP16_SHA256):
+    for source, name, expected, fast in SUPERRES_FP16_GRAPHS:
+        if not todo({name: expected}):
+            continue
         superres = args.cache / "superres-fp16"
-        source = args.out / "superres_compact_x2.onnx"  # placed above, SHA-256 checked
-        subprocess.run(SUPERRES_FP16_EXPORT + [str(source), str(superres)], check=True)
-        for name, expected in SUPERRES_FP16_SHA256.items():
-            if name not in carried:
-                entries.append(place(superres / name, args.out, name, expected) | SUPERRES_ENTRY | {
-                    "used_by": SUPERRES_ENTRY["used_by"] + " on a GPU provider (CUDA, WebGPU)",
-                    "source": SUPERRES_ENTRY["source"] + "; GPU conversion by scripts/models/convert_superres_fp16.py: "
-                              "weights rounded to fp16 and fp16 compute, fp32 input and output",
-                })
+        subprocess.run(SUPERRES_FP16_EXPORT + [str(args.out / source), str(superres)], check=True)
+        description = SUPERRES_ENTRY["source"]
+        if fast:
+            description = description.replace(
+                "with each tile's four right-angle rotations averaged and clamped (ONNX fp32; Core ML fp16)",
+                "--single: each tile enlarged once (no rotation average) and clamped (ONNX fp32)",
+            )
+        entries.append(place(superres / name, args.out, name, expected) | SUPERRES_ENTRY | {
+            "used_by": SUPERRES_ENTRY["used_by"] + (", Fast quality" if fast else "") + " on a GPU provider (CUDA, WebGPU)",
+            "source": description + "; GPU conversion by scripts/models/convert_superres_fp16.py: "
+                                     "weights rounded to fp16 and fp16 compute, fp32 input and output",
+        })
 
     if todo(EASYPORTRAIT_SHA256) or todo(EASYPORTRAIT_COREML_SHA256):
         checkpoint = fetch(EASYPORTRAIT_CHECKPOINT["url"], EASYPORTRAIT_CHECKPOINT["sha256"], args.cache)

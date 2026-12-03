@@ -600,7 +600,7 @@ impl From<SuperResolutionQualityArg>
 }
 
 /// Super Resolution's model of the app's model folder (`--super-resolution`).
-struct SuperResolution(rawtonic_superres::Model);
+struct SuperResolution(rawtonic_superres::Batch);
 
 impl rawtonic_export::export_processing::Enlarger for SuperResolution {
     fn enlarge_2x(
@@ -615,7 +615,7 @@ impl rawtonic_export::export_processing::Enlarger for SuperResolution {
         let enlarged = self.0.enlarge(image, quality, cancelled)?;
         cli_eprintln!(
             "Super Resolution ({quality:?}): {width}x{height} enlarged on {} in {:.2} s",
-            self.0.backend_name(),
+            self.0.backend_name(quality),
             started.elapsed().as_secs_f64()
         );
         Ok(enlarged)
@@ -1549,7 +1549,7 @@ fn export(args: ExportArgs) -> Result<()> {
             "the Super Resolution Fast model is not installed in {} (tick Super Resolution in the app's Export dialog, or run scripts/models/install_models.sh)",
             dir.display()
         );
-        Some(model)
+        Some(std::sync::Arc::new(model).batch(!settings.super_resolution_quality.is_full()))
     } else {
         None
     };

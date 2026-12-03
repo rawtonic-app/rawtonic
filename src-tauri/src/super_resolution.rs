@@ -25,15 +25,14 @@ async fn model(
     let ai_state = app_handle.state::<AiState>();
     let models_dir = get_models_dir(app_handle)?;
     // The fp16 graph's idle GPU check passed after this model loaded, or
-    // its download failed before and works now (opening Export again): the
-    // next photo loads it again (exports hold the checks, so a batch does
-    // not switch between photos once it has started).
+    // its download failed before and works now (opening Export again).
+    // An export takes a snapshot once, before any of its photos run.
     let reload_path = models_dir.join(rawtonic_superres::ONNX_FILE);
     if let Some(model) = refreshed(
         &ai_state.super_resolution,
         &REFRESH,
         async || {
-            download && shared_attempt(&GPU_FETCH, async || fetch_gpu_graph(app_handle, &models_dir).await).await
+            download && shared_attempt(&GPU_FETCH, async || fetch_full_gpu_graph(app_handle, &models_dir).await).await
         },
         async |current: Arc<Model>| {
             Ok(tokio::task::spawn_blocking(move || current.gpu_graph_ready()).await?)
@@ -94,7 +93,7 @@ async fn model(
         )
         .await?;
         shared_attempt(&GPU_FETCH, async || {
-            fetch_gpu_graph(app_handle, &models_dir).await
+            fetch_full_gpu_graph(app_handle, &models_dir).await
         })
         .await;
     }
@@ -210,6 +209,7 @@ static REFRESH: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 /// The fp16 graph's download, shared by calls that overlap (`shared_attempt`).
 static GPU_FETCH: Attempts = Attempts::new();
+static FAST_GPU_FETCH: Attempts = Attempts::new();
 
 /// The loaded model (`None`: nothing loaded yet), replaced by `reload`'s
 /// when `fetch` (the optional fp16 download; `false` for export workers)
@@ -217,9 +217,8 @@ static GPU_FETCH: Attempts = Attempts::new();
 /// since. No lock is held while `fetch` runs, so export workers keep
 /// running on the loaded model during a slow download. The check and the
 /// reload take turns through `turns`: a call that finds the model replaced
-/// while it waited takes the replacement, so the workers of one batch,
-/// which reach Super Resolution independently, all run the graph the first
-/// of them loaded. A failed reload keeps the loaded model.
+/// while it waited takes the replacement. A failed reload keeps the
+/// loaded model. An export keeps its snapshot even after a later reload.
 async fn refreshed<M>(
     slot: &tokio::sync::Mutex<Option<Arc<M>>>,
     turns: &tokio::sync::Mutex<()>,
@@ -286,18 +285,8 @@ async fn shared_attempt(attempts: &Attempts, attempt: impl AsyncFnOnce() -> bool
 /// lack it, and without it the original graph runs. An unreadable
 /// installed copy counts as missing (replaced only after the download's
 /// SHA-256 check). PRIVACY.md names this download.
-async fn fetch_gpu_graph(app_handle: &tauri::AppHandle, models_dir: &std::path::Path) -> bool {
-    if !cfg!(any(target_os = "windows", target_os = "linux"))
-        || rawtonic_onnx::models_run_on_cpu_only()
-        || verify_sha256(
-            &models_dir.join(rawtonic_superres::GPU_ONNX_FILE),
-            rawtonic_superres::GPU_ONNX_SHA256,
-        )
-        .unwrap_or(false)
-    {
-        return false;
-    }
-    match download_verified(
+async fn fetch_full_gpu_graph(app_handle: &tauri::AppHandle, models_dir: &std::path::Path) -> bool {
+    fetch_gpu_graph(
         app_handle,
         models_dir,
         rawtonic_superres::GPU_ONNX_FILE,
@@ -305,12 +294,25 @@ async fn fetch_gpu_graph(app_handle: &tauri::AppHandle, models_dir: &std::path::
         "Super Resolution GPU Model",
     )
     .await
+}
+
+async fn fetch_gpu_graph(
+    app_handle: &tauri::AppHandle,
+    models_dir: &std::path::Path,
+    file: &str,
+    sha: &str,
+    name: &str,
+) -> bool {
+    if !cfg!(any(target_os = "windows", target_os = "linux"))
+        || rawtonic_onnx::models_run_on_cpu_only()
+        || verify_sha256(&models_dir.join(file), sha).unwrap_or(false)
     {
+        return false;
+    }
+    match download_verified(app_handle, models_dir, file, sha, name).await {
         Ok(()) => true,
         Err(error) => {
-            log::warn!(
-                "Optional Super Resolution GPU graph unavailable; using the original graph: {error:#}"
-            );
+            log::warn!("Optional {name} unavailable; using the original graph: {error:#}");
             false
         }
     }
@@ -349,6 +351,17 @@ pub async fn prepare_super_resolution(app_handle: tauri::AppHandle) -> Result<Pr
         .map_err(|e| format!("Super Resolution model unavailable: {e:#}"))?;
     let mut fast_error = install_fast(&app_handle, &models_dir, &model).await.err();
     if fast_error.is_none() && model.uses_onnx() {
+        shared_attempt(&FAST_GPU_FETCH, async || {
+            fetch_gpu_graph(
+                &app_handle,
+                &models_dir,
+                rawtonic_superres::SINGLE_GPU_ONNX_FILE,
+                rawtonic_superres::SINGLE_GPU_ONNX_SHA256,
+                "Super Resolution Fast GPU Model",
+            )
+            .await
+        })
+        .await;
         // Loaded (and on a GPU checked) now, not at the first Fast tile of
         // an export (`Model::load_fast`); a graph that does not load counts
         // as unavailable, so a new recipe starts with Full.
@@ -371,23 +384,34 @@ pub async fn prepare_super_resolution(app_handle: tauri::AppHandle) -> Result<Pr
 
 /// Super Resolution for the export workers (outside the async runtime),
 /// with the installed model only.
-pub(crate) struct ExportEnlarger<'a> {
-    pub app_handle: &'a tauri::AppHandle,
+pub(crate) struct ExportEnlarger(Result<rawtonic_superres::Batch, String>);
+
+impl ExportEnlarger {
+    pub(crate) async fn for_batch(app_handle: &tauri::AppHandle, needs_fast: bool) -> Self {
+        let snapshot = async {
+            let model = model(app_handle, false)
+                .await
+                .map_err(|e| format!("Super Resolution model unavailable: {e:#}"))?
+                .ok_or_else(|| {
+                    "the Super Resolution model is not installed (tick Super Resolution in the Export dialog again to download it)"
+                        .to_string()
+                })?;
+            tokio::task::spawn_blocking(move || model.batch(needs_fast))
+                .await
+                .map_err(|e| format!("Super Resolution model unavailable: {e}"))
+        };
+        Self(snapshot.await)
+    }
 }
 
-impl rawtonic_export::export_processing::Enlarger for ExportEnlarger<'_> {
+impl rawtonic_export::export_processing::Enlarger for ExportEnlarger {
     fn enlarge_2x(
         &self,
         image: image::DynamicImage,
         quality: rawtonic_export::export_processing::SuperResolutionQuality,
         cancelled: &dyn Fn() -> Result<(), String>,
     ) -> Result<image::DynamicImage, String> {
-        let model = tauri::async_runtime::block_on(model(self.app_handle, false))
-            .map_err(|e| format!("Super Resolution model unavailable: {e:#}"))?
-            .ok_or_else(|| {
-                "the Super Resolution model is not installed (tick Super Resolution in the Export dialog again to download it)"
-                    .to_string()
-            })?;
+        let model = self.0.as_ref().map_err(Clone::clone)?;
         let started = std::time::Instant::now();
         let (width, height) = (image.width(), image.height());
         let quality = match quality {
@@ -401,7 +425,7 @@ impl rawtonic_export::export_processing::Enlarger for ExportEnlarger<'_> {
         let enlarged = model.enlarge(image, quality, cancelled)?;
         log::info!(
             "Super Resolution ({quality:?}): {width}x{height} enlarged on {} in {} ms",
-            model.backend_name(),
+            model.backend_name(quality),
             started.elapsed().as_millis()
         );
         Ok(enlarged)

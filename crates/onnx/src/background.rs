@@ -100,6 +100,7 @@ struct State<J> {
     /// Keys queued or running.
     keys: HashSet<String>,
     running: Option<Arc<Stop>>,
+    immediate: Option<Arc<Stop>>,
     /// Exports (or other batches) under way: nothing runs.
     holds: usize,
     /// Model runs under way: nothing runs.
@@ -124,6 +125,7 @@ impl<J: Send + Sync + 'static> Scheduler<J> {
                 queue: VecDeque::new(),
                 keys: HashSet::new(),
                 running: None,
+                immediate: None,
                 holds: 0,
                 busy: 0,
                 last_activity: Instant::now(),
@@ -183,11 +185,34 @@ impl<J: Send + Sync + 'static> Scheduler<J> {
         }
     }
 
+    pub(crate) fn held(&self) -> bool {
+        self.lock().holds > 0
+    }
+
+    /// A requested check may overlap neither an export hold nor another
+    /// requested check. A hold that starts during it stops its runs and commit.
+    pub(crate) fn start_now(self: &Arc<Self>) -> Option<Immediate<J>> {
+        let mut state = self.lock();
+        if state.holds > 0 || state.shut || state.immediate.is_some() {
+            return None;
+        }
+        stop_running(&mut state);
+        let stop = Stop::new();
+        state.immediate = Some(stop.clone());
+        Some(Immediate {
+            scheduler: self.clone(),
+            stop,
+        })
+    }
+
     /// Like `busy`, for a batch (an export): when this returns, no job
     /// commits a result until the guard is dropped.
     pub(crate) fn hold(self: &Arc<Self>) -> Busy<J> {
         let mut state = self.lock();
         state.holds += 1;
+        if let Some(stop) = &state.immediate {
+            stop.stop();
+        }
         state.last_activity = Instant::now();
         stop_running(&mut state);
         Busy {
@@ -200,6 +225,9 @@ impl<J: Send + Sync + 'static> Scheduler<J> {
     pub(crate) fn shut(&self) {
         let mut state = self.lock();
         state.shut = true;
+        if let Some(stop) = &state.immediate {
+            stop.stop();
+        }
         let queued: Vec<_> = state.queue.drain(..).collect();
         for (key, _) in queued {
             state.keys.remove(&key);
@@ -222,7 +250,11 @@ impl<J: Send + Sync + 'static> Scheduler<J> {
                     if state.shut {
                         return;
                     }
-                    if state.queue.is_empty() || state.holds > 0 || state.busy > 0 {
+                    if state.queue.is_empty()
+                        || state.holds > 0
+                        || state.busy > 0
+                        || state.immediate.is_some()
+                    {
                         state = self.wake.wait(state).unwrap_or_else(|e| e.into_inner());
                         continue;
                     }
@@ -260,6 +292,20 @@ fn stop_running<J>(state: &mut State<J>) {
     }
 }
 
+pub(crate) struct Immediate<J: Send + Sync + 'static> {
+    scheduler: Arc<Scheduler<J>>,
+    pub(crate) stop: Arc<Stop>,
+}
+
+impl<J: Send + Sync + 'static> Drop for Immediate<J> {
+    fn drop(&mut self) {
+        let mut state = self.scheduler.lock();
+        state.immediate = None;
+        state.last_activity = Instant::now();
+        self.scheduler.wake.notify_all();
+    }
+}
+
 /// Holds the queue while it lives (`Scheduler::busy`, `Scheduler::hold`).
 #[must_use = "the queue is held only while the guard lives"]
 pub struct Busy<J: Send + Sync + 'static> {
@@ -284,6 +330,23 @@ impl<J: Send + Sync + 'static> Drop for Busy<J> {
 mod tests {
     use super::*;
     use std::sync::atomic::{AtomicU32, Ordering};
+
+    #[test]
+    fn a_hold_stops_an_immediate_check_before_it_can_commit() {
+        let scheduler = Arc::new(Scheduler::new(Duration::ZERO, run));
+        let immediate = scheduler.start_now().unwrap();
+        let hold = scheduler.hold();
+        assert!(scheduler.start_now().is_none());
+        assert!(
+            !immediate
+                .stop
+                .commit(|| panic!("verdict recorded during export"))
+        );
+        drop(immediate);
+        assert!(scheduler.start_now().is_none());
+        drop(hold);
+        assert!(scheduler.start_now().is_some());
+    }
 
     /// A job that records its runs and waits `ms` or until stopped.
     struct Job {
