@@ -2053,6 +2053,14 @@ pub struct PreparedExport {
     lut: Option<Arc<Lut>>,
 }
 
+impl PreparedExport {
+    /// Global shader uniforms prepared for this export (including resolved
+    /// `DecodeMeasures` such as `noise_level` and `luma_nr_noise`).
+    pub fn global_adjustments(&self) -> &rawtonic_engine::image_processing::GlobalAdjustments {
+        &self.adjustments.global
+    }
+}
+
 enum PreparedTarget {
     Gpu(crate::gpu_processing::KeptUpload),
     /// Too large for one texture: rendered in windows from CPU masks.
@@ -2172,6 +2180,12 @@ pub fn prepare_export_render(
     // the upload, so a source loaded for this export alone is freed before
     // the warped frame is allocated (notes: benchmark-results/mem11-2026-11-17).
     let render_recipe = source.render_recipe(js_adjustments);
+    // Keep a reference to the unretouched pristine decode only when an active
+    // film negative also has base retouching (Face Retouch / AI patches / spots)
+    // so `DecodeMeasures` is measured on the pre-retouch, pre-fringe warped +
+    // cropped positive, matching Develop fit view and 100 % zoom.
+    let unretouched_negative_pristine =
+        (negative_active && source.patched.is_some()).then(|| Arc::clone(&source.pristine));
     let ExportSource {
         pristine,
         patched,
@@ -2237,6 +2251,7 @@ pub fn prepare_export_render(
         }
         (None, None) => unreachable!("the source unless uploaded"),
     };
+    let mut negative_positive_measures = None;
     let (transformed_image, uploaded, (img_w, img_h), unscaled_crop_offset) = match fringed {
         Some((uploaded, [_, _, width, height], offset)) => {
             drop(warped);
@@ -2245,6 +2260,33 @@ pub fn prepare_export_render(
         None => {
             transform_path = "cpu";
             let warped = warped.expect("warped on the CPU unless uploaded");
+            if negative_active {
+                negative_positive_measures =
+                    Some(if let Some(pristine) = unretouched_negative_pristine {
+                        let unretouched_positive = rawtonic_engine::negative::apply_for_recipe(
+                            Cow::Borrowed(pristine.as_ref()),
+                            js_adjustments,
+                            is_raw,
+                        );
+                        rawtonic_engine::negative::positive_measures(
+                            &unretouched_positive,
+                            js_adjustments,
+                            is_raw,
+                        )
+                    } else {
+                        // Without base retouching, `warped` is already the full-resolution
+                        // converted + geometry-warped positive before edge-fringe and lens blur.
+                        let (pre_fringe_framed, _) =
+                            rawtonic_engine::adjustment_utils::apply_spatial_transformations(
+                                Cow::Borrowed(warped.as_ref()),
+                                js_adjustments,
+                            );
+                        rawtonic_engine::negative::positive_measures_of_frame(
+                            &pre_fringe_framed,
+                            is_raw,
+                        )
+                    });
+            }
             let (transformed, offset) = apply_transformations_after_warp(warped, js_adjustments)?;
             let size = transformed.dimensions();
             (Some(transformed), None, size, offset)
@@ -2253,9 +2295,7 @@ pub fn prepare_export_render(
     #[cfg(feature = "performance-profiling")]
     drop(transform_stage);
 
-    if negative_active && let Some(rendered_frame) = transformed_image.as_deref() {
-        let positive_measures =
-            rawtonic_engine::negative::positive_measures_of_frame(rendered_frame, is_raw);
+    if let Some(positive_measures) = negative_positive_measures {
         all_adjustments = export_adjustments(
             path,
             js_adjustments,

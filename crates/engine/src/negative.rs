@@ -341,11 +341,19 @@ pub fn positive_measures_of_frame(
     }
 }
 
-/// Recomputes `DecodeMeasures` on a full-resolution converted positive base:
-/// applies the recipe's geometry warp (without re-applying vignetting already
-/// done in [`apply_for_recipe`]) and spatial transformations (orientation,
-/// flips, rotation, crop) so `crop` is always evaluated in warped coordinates,
-/// then measures with [`positive_measures_of_frame`].
+/// Recomputes `DecodeMeasures` on a full-resolution converted positive base
+/// before retouching (Face Retouch / Even Skin, AI patches, spots), edge-fringe
+/// passes and lens blur: applies the recipe's geometry warp (without
+/// re-applying vignetting already done in [`apply_for_recipe`]) and spatial
+/// transformations (orientation, flips, rotation, crop) so `crop` is always
+/// evaluated in warped coordinates, then measures with
+/// [`positive_measures_of_frame`].
+///
+/// Measuring before Face Retouch and Edge Fringe matches how non-negative RAWs
+/// measure `DecodeMeasures` on the decoded base, prevents skin smoothing from
+/// collapsing grain estimates across the rest of the frame, and keeps fit view,
+/// 100 % zoom and export on the exact same measurement basis without forcing
+/// full-resolution retouching in fit view.
 pub fn positive_measures(
     positive_full: &DynamicImage,
     adjustments: &Value,
@@ -357,12 +365,46 @@ pub fn positive_measures(
         is_raw,
     )
     .unwrap_or(Cow::Borrowed(positive_full));
-    let framed = if has_crop(adjustments) {
-        crate::adjustment_utils::apply_spatial_transformations(warped, adjustments).0
-    } else {
-        warped
-    };
+    let framed = crate::adjustment_utils::apply_spatial_transformations(warped, adjustments).0;
     positive_measures_of_frame(&framed, is_raw)
+}
+
+/// Cache key covering every recipe input that affects [`positive_measures`]:
+/// negative conversion parameters, geometry warp keys (excluding edge-fringe
+/// and retouching), spatial framing (orientation, flips, rotation, crop) and
+/// render version's negative-value handling.
+pub fn positive_measures_key(adjustments: &Value) -> u64 {
+    use std::collections::hash_map::DefaultHasher;
+    use std::hash::{Hash, Hasher};
+
+    let mut hasher = DefaultHasher::new();
+    if let Some(neg) = adjustments.get(KEY) {
+        neg.to_string().hash(&mut hasher);
+    }
+    for key in crate::cache_utils::GEOMETRY_KEYS {
+        if *key == crate::edge_fringe::VERSION_KEY {
+            continue;
+        }
+        if let Some(val) = adjustments.get(*key) {
+            key.hash(&mut hasher);
+            val.to_string().hash(&mut hasher);
+        }
+    }
+    let spatial = rawtonic_recipe::geometry::resolve(rawtonic_recipe::StoredRef::new(adjustments));
+    spatial.orientation_steps.get().hash(&mut hasher);
+    spatial.rotation.get().to_bits().hash(&mut hasher);
+    spatial.flip_horizontal.hash(&mut hasher);
+    spatial.flip_vertical.hash(&mut hasher);
+    if let Some(crop) = spatial.crop {
+        crop.x.to_bits().hash(&mut hasher);
+        crop.y.to_bits().hash(&mut hasher);
+        crop.width.to_bits().hash(&mut hasher);
+        crop.height.to_bits().hash(&mut hasher);
+    }
+    crate::recipe_versions::RenderVersion::of(adjustments)
+        .keeps_negative()
+        .hash(&mut hasher);
+    hasher.finish()
 }
 
 /// Prepares `source` for Auto Tone (`auto_adjustments_json`): converts an

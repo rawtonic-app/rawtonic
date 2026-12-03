@@ -695,6 +695,39 @@ it('reports a split view before the renderer could not make, by its code', async
   useEditorStore.setState({ splitView: false, hasRenderedFirstFrame: false });
 });
 
+it('clears held Before state and shows a toast when Before preview fails with render_failed', async () => {
+  const nativeFrame = () => new TextEncoder().encode('WGPU_RENDER').buffer as ArrayBuffer;
+  useEditorStore.setState({
+    showOriginal: true,
+    previewOverride: { ...structuredClone(INITIAL_ADJUSTMENTS) }
+  });
+  useUIStore.setState({ activePanel: Panel.Adjustments });
+  mount();
+  const error = 'Preview rendering failed: Before comparison is unavailable while this RAW file is offline';
+  await act(async () => fail.shift()!({ code: 'render_failed', message: error }));
+  expect(toast.error).toHaveBeenCalledExactlyOnceWith(error, { toastId: 'Preview rendering failed' });
+  expect(useEditorStore.getState()).toMatchObject({
+    showOriginal: false,
+    toolBefore: null,
+    previewOverride: null
+  });
+  // Recovery frame renders the edited photo again.
+  if (complete.length > 0) {
+    await act(async () => complete.shift()!(nativeFrame()));
+  }
+  // Working held Before keeps showOriginal and previewOverride active.
+  act(() => {
+    useEditorStore.setState({
+      showOriginal: true,
+      previewOverride: { ...structuredClone(INITIAL_ADJUSTMENTS) }
+    });
+  });
+  await act(async () => complete.shift()!(nativeFrame()));
+  expect(useEditorStore.getState().showOriginal).toBe(true);
+  expect(useEditorStore.getState().previewOverride).not.toBeNull();
+  useEditorStore.setState({ showOriginal: false, previewOverride: null });
+});
+
 it('develops an open TIFF again under new preferences and renders with its current recipe', async () => {
   const adjustments = { ...structuredClone(INITIAL_ADJUSTMENTS), exposure: 0.7, aiDenoise: 50 };
   useEditorStore.setState({

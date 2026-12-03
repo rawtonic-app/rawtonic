@@ -383,6 +383,49 @@ fn lateral_ca_is_shared(
 /// Retouching (patches, spots) and lens blur are applied at this resolution:
 /// recipes with them reach this only for an offline photograph's Standard
 /// preview (online they use the full decode).
+/// Cached positive-base `DecodeMeasures` for an active film negative on the
+/// full-resolution unretouched, pre-fringe converted + warped + spatially-
+/// transformed frame, shared across fit view, 100 % zoom and crop view so
+/// Face Retouch / Edge Fringe edits reuse it and every view matches export.
+fn cached_negative_positive_measures(
+    develop: &DevelopSession,
+    raw_source: &Arc<DynamicImage>,
+    converted_full: Option<&DynamicImage>,
+    adjustments: &serde_json::Value,
+    is_raw: bool,
+) -> crate::image_loader::DecodeMeasures {
+    let key = rawtonic_engine::negative::positive_measures_key(adjustments);
+    let source_weak = Arc::downgrade(raw_source);
+    if let Some((weak, cached_key, measures)) = develop
+        .negative_measures_cache
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_ref()
+        && *cached_key == key
+        && weak.ptr_eq(&source_weak)
+    {
+        return *measures;
+    }
+    let measures = match converted_full {
+        Some(positive_full) => {
+            rawtonic_engine::negative::positive_measures(positive_full, adjustments, is_raw)
+        }
+        None => {
+            let positive_full = rawtonic_engine::negative::apply_for_recipe(
+                Cow::Borrowed(raw_source.as_ref()),
+                adjustments,
+                is_raw,
+            );
+            rawtonic_engine::negative::positive_measures(&positive_full, adjustments, is_raw)
+        }
+    };
+    *develop
+        .negative_measures_cache
+        .lock()
+        .unwrap_or_else(|e| e.into_inner()) = Some((source_weak, key, measures));
+    measures
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn reduced_preview_base(
     source: &DynamicImage,
@@ -404,6 +447,32 @@ pub(crate) fn reduced_preview_base(
         scale,
         false,
         None,
+        None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn reduced_preview_base_cached(
+    develop: &DevelopSession,
+    source: &Arc<DynamicImage>,
+    full_width: u32,
+    full_height: u32,
+    adjustments: &serde_json::Value,
+    is_raw: bool,
+    preview_dim: u32,
+    scale: f32,
+) -> Result<preview_cache::PreviewBase, String> {
+    build_reduced_preview_base(
+        source,
+        1.0,
+        (full_width, full_height),
+        adjustments,
+        is_raw,
+        preview_dim,
+        scale,
+        false,
+        None,
+        Some((develop, source)),
     )
 }
 
@@ -430,6 +499,7 @@ pub(crate) fn interim_preview_base(
         preview_dim,
         scale,
         true,
+        None,
         None,
     )
 }
@@ -461,6 +531,7 @@ fn build_reduced_preview_base(
     scale: f32,
     interim: bool,
     render_input: Option<&image::Rgb32FImage>,
+    cached_measures: Option<(&DevelopSession, &Arc<DynamicImage>)>,
 ) -> Result<preview_cache::PreviewBase, String> {
     let scale = scale.min(source_scale);
     let (width, height) = reduced_base_dims((full_width, full_height), scale);
@@ -537,12 +608,23 @@ fn build_reduced_preview_base(
     let transformed = transformed.into_owned();
     let measures = (render_input.is_none() && rawtonic_engine::negative::is_active(adjustments))
         .then(|| {
-            // Fit view downsamples before warping, which attenuates pixel-scale
-            // grain and would make Luminance Noise Reduction diverge from 100 %
-            // zoom and export. Measure the full-resolution warped + cropped
-            // positive whenever the full source is available on a settled frame.
-            if source_scale >= 1.0 && !interim && scale < 1.0 {
-                rawtonic_engine::negative::positive_measures(&source, adjustments, is_raw)
+            // Measure on the full-resolution unretouched, pre-fringe converted +
+            // warped + spatially-transformed positive whenever the full source is
+            // available on a settled frame, matching 100 % zoom and export while
+            // keeping fit view's fast reduced path for Face Retouch and Edge Fringe.
+            if source_scale >= 1.0 && !interim {
+                match cached_measures {
+                    Some((develop, raw_source)) => cached_negative_positive_measures(
+                        develop,
+                        raw_source,
+                        Some(&source),
+                        adjustments,
+                        is_raw,
+                    ),
+                    None => {
+                        rawtonic_engine::negative::positive_measures(&source, adjustments, is_raw)
+                    }
+                }
             } else {
                 rawtonic_engine::negative::positive_measures_of_frame(&transformed, is_raw)
             }
@@ -579,9 +661,9 @@ pub(crate) fn generate_shared_transformed_preview(
     {
         #[cfg(feature = "performance-profiling")]
         let _stage = crate::performance::PerformanceStage::new("preview_reduced_base");
-        return reduced_preview_base(
+        return reduced_preview_base_cached(
+            develop,
             &loaded_image.image,
-            1.0,
             full_width,
             full_height,
             adjustments,
@@ -625,11 +707,29 @@ pub(crate) fn generate_shared_transformed_preview(
     };
 
     let measures = rawtonic_engine::negative::is_active(adjustments).then(|| {
-        // `transformed_full_res` is already converted, warped and cropped to the frame.
-        rawtonic_engine::negative::positive_measures_of_frame(
-            &transformed_full_res,
-            loaded_image.is_raw,
-        )
+        // Share the exact same unretouched, pre-fringe full-resolution positive
+        // measurement basis as fit view and export. When retouching, edge-fringe
+        // and lens blur are all off, `transformed_full_res` already equals that
+        // frame; otherwise compute/cache from `loaded_image.image`.
+        let post_stages = crate::image_loader::has_base_retouch(adjustments)
+            || rawtonic_engine::recipe_versions::FringeVersion::of(adjustments).enabled()
+            || adjustments[effects::LENS_BLUR_ENABLED.name()]
+                .as_bool()
+                .unwrap_or(false);
+        if post_stages {
+            cached_negative_positive_measures(
+                develop,
+                &loaded_image.image,
+                None,
+                adjustments,
+                loaded_image.is_raw,
+            )
+        } else {
+            rawtonic_engine::negative::positive_measures_of_frame(
+                &transformed_full_res,
+                loaded_image.is_raw,
+            )
+        }
     });
     Ok(preview_cache::PreviewBase {
         image: final_preview_base,
@@ -1551,6 +1651,7 @@ fn preview_base(
             build_dim,
             scale,
             interim,
+            None,
             None,
         )?
     } else {
@@ -2540,6 +2641,7 @@ fn fit_color_noise_base(
                 scale,
                 false,
                 Some(input),
+                None,
             )
             .map(|base| base.image)
         },
@@ -2648,7 +2750,7 @@ fn process_preview_job(
         &adjustments_clone,
         (open_loaded, open_scale, open_dims),
     )
-    .map_err(|msg| format!("{PREVIEW_RENDER_FAILED}: {msg}"))?;
+    .map_err(render_failed)?;
 
     let new_transform_hash = calculate_transform_hash(&adjustments_clone);
     let live_quality = settings.live_preview_quality.as_deref().unwrap_or("high");
@@ -5192,8 +5294,10 @@ pub(crate) async fn generate_uncropped_preview(
                     is_raw,
                 );
                 if rawtonic_engine::negative::is_active(&adjustments_clone) {
-                    positive_measures = Some(rawtonic_engine::negative::positive_measures(
-                        &positive,
+                    positive_measures = Some(cached_negative_positive_measures(
+                        &develop,
+                        &loaded_image.image,
+                        Some(&positive),
                         &adjustments_clone,
                         is_raw,
                     ));
@@ -6467,6 +6571,7 @@ mod lateral_ca_sharing_tests {
                 scale,
                 interim,
                 None,
+                None,
             )
             .unwrap()
             .image
@@ -7281,34 +7386,200 @@ mod negative_before_after_tests {
     }
 
     #[test]
-    fn fit_view_negative_measures_match_full_res_grain_and_luma_nr_uniform() {
-        use super::build_reduced_preview_base;
+    fn offline_held_before_returns_typed_render_failed_while_working_before_succeeds() {
+        use super::{FramePass, PREVIEW_RENDER_FAILED, PreviewJobContext, process_preview_job};
+        use crate::ipc::ErrorCode;
+
+        let Ok(context) = crate::gpu_processing::GpuContext::headless() else {
+            return;
+        };
+        let state = AppState::default();
+        let develop = DevelopSession::default();
+        let gpu = crate::state::gpu::GpuState::default();
+        let settings = AppSettings::default();
+        let path = "/offline-drive/held_before_scan.dng";
+        *state.source.offline_source.lock().unwrap() = Some(path.to_string());
+
+        let transmission_img = Arc::new(DynamicImage::ImageRgb32F(Rgb32FImage::from_pixel(
+            32,
+            24,
+            Rgb([0.8, 0.4, 0.2]),
+        )));
+        let normal_proxy_img = Arc::new(DynamicImage::ImageRgb32F(Rgb32FImage::from_pixel(
+            16,
+            12,
+            Rgb([0.5, 0.5, 0.5]),
+        )));
+        let transmission_variant = DecodeVariant {
+            raw_transmission: true,
+            ..DecodeVariant::default()
+        };
+        let normal_variant = DecodeVariant {
+            raw_transmission: false,
+            ..DecodeVariant::default()
+        };
+        *state.source.original_image.lock().unwrap() = Some(LoadedImage {
+            path: path.to_string(),
+            image: Arc::clone(&transmission_img),
+            is_raw: true,
+            decode: None,
+            preview_decode: Some(transmission_variant),
+            ai_denoise: None,
+            decoder: None,
+            measures: None,
+        });
+
+        let before_recipe = serde_json::json!({});
+        // 1. Offline held Before with only a transmission preview must return typed
+        //    ErrorCode::RenderFailed (not Internal) so the frontend shows a toast and
+        //    clears the Before badge instead of showing the edited image as Before.
+        let err = process_preview_job(
+            PreviewJobContext {
+                app_handle: None,
+                gpu: &gpu,
+                context: &context,
+                settings: &settings,
+            },
+            &state,
+            &develop,
+            before_recipe.clone(),
+            false,
+            false,
+            Some(256),
+            None,
+            false,
+            false,
+            None,
+            None,
+            false,
+            false,
+            1,
+            FramePass::Requested,
+        )
+        .unwrap_err();
+        assert_eq!(err.code, ErrorCode::RenderFailed);
+        assert!(
+            err.message.starts_with(PREVIEW_RENDER_FAILED),
+            "{}",
+            err.message
+        );
+        assert!(err.message.contains("offline"), "{}", err.message);
+
+        // 2. Working offline Before when a matching normal stored proxy exists succeeds.
+        state
+            .source
+            .proxy_memory
+            .lock()
+            .unwrap()
+            .insert(crate::state::source::LoadedProxy {
+                path: path.to_string(),
+                image: Arc::clone(&normal_proxy_img),
+                full_width: 32,
+                full_height: 24,
+                is_raw: true,
+                made_for: Some(normal_variant),
+                measures: None,
+            });
+        let ok = process_preview_job(
+            PreviewJobContext {
+                app_handle: None,
+                gpu: &gpu,
+                context: &context,
+                settings: &settings,
+            },
+            &state,
+            &develop,
+            before_recipe,
+            false,
+            false,
+            Some(256),
+            None,
+            false,
+            false,
+            None,
+            None,
+            false,
+            false,
+            2,
+            FramePass::Requested,
+        );
+        assert!(
+            ok.is_ok(),
+            "offline Before with matching normal proxy should render: {ok:?}"
+        );
+    }
+
+    #[test]
+    fn fit_view_100pct_zoom_and_export_share_luma_nr_measures_with_face_retouch_and_edge_fringe() {
+        use super::{generate_shared_transformed_preview, reduced_preview_scale};
         use crate::image_processing::get_all_adjustments_from_json;
+        use base64::Engine as _;
+
+        // Initialise headless GPU upfront so Edge Fringe v7 (GPU) is registered
+        // whenever a GPU is available; fall back to CPU Edge Fringe v4 in
+        // headless CI without a GPU adapter.
+        let gpu_ctx = crate::gpu_processing::GpuContext::headless().ok();
+        let fringe_version = if gpu_ctx.is_some() { 7 } else { 4 };
+
         let (w, h) = (640u32, 480u32);
         let base = [0.70f32, 0.42, 0.20];
         let dmax = [1.0f32, 1.1, 1.2];
-        // Synthetic grainy negative scan: deterministic per-pixel film grain
-        // over a low-contrast scene step. Fit-view downsampling averages away
-        // much of the pixel-scale grain so a naive downsampled noise estimate
-        // under-filters Luminance NR compared to the full-res positive.
-        let scan = DynamicImage::ImageRgb32F(Rgb32FImage::from_fn(w, h, |x, y| {
-            let u = x as f32 / w as f32;
-            let v = y as f32 / h as f32;
-            let hash = x
-                .wrapping_mul(374_761_393)
-                .wrapping_add(y.wrapping_mul(668_265_263));
-            let hash = (hash ^ (hash >> 13)).wrapping_mul(1_274_126_177);
-            let n = (((hash >> 16) & 0xff) as f32 / 255.0) * 2.0 - 1.0;
-            let step = if (x / 16 + y / 16) % 2 == 0 {
-                0.025
-            } else {
-                -0.025
-            };
-            let share = (0.40 + 0.25 * (0.5 * u + 0.5 * v) + step + 0.022 * n).clamp(0.05, 0.95);
-            Rgb(std::array::from_fn(|c| {
-                base[c] / 10f32.powf(dmax[c] * share)
-            }))
-        }));
+        // Synthetic grainy portrait negative scan with:
+        // - opaque film holder border outside crop (x < 40 || x >= 600 || y < 30 || y >= 450),
+        // - realistic per-pixel grain across the whole frame + skin patch inside the face,
+        // - high-contrast chromatic edge so Edge Fringe v7 is exercised as well.
+        let scan = Arc::new(DynamicImage::ImageRgb32F(Rgb32FImage::from_fn(
+            w,
+            h,
+            |x, y| {
+                if x < 40 || x >= w - 40 || y < 30 || y >= h - 30 {
+                    return Rgb([0.0, 0.0, 0.0]);
+                }
+                let u = (x - 40) as f32 / (w - 80) as f32;
+                let v = (y - 30) as f32 / (h - 60) as f32;
+                let hash = x
+                    .wrapping_mul(374_761_393)
+                    .wrapping_add(y.wrapping_mul(668_265_263));
+                let hash = (hash ^ (hash >> 13)).wrapping_mul(1_274_126_177);
+                let n = (((hash >> 16) & 0xff) as f32 / 255.0) * 2.0 - 1.0;
+                let step = if (x / 16 + y / 16) % 2 == 0 {
+                    0.02
+                } else {
+                    -0.02
+                };
+                // Warm skin-like tint in the face region (100..500, 60..420) plus
+                // sharp coloured edge near x = 520 for Edge Fringe.
+                let (dr, dg, db) = if (100..500).contains(&x) && (60..420).contains(&y) {
+                    (0.05, 0.0, -0.04)
+                } else if x > 520 {
+                    (-0.18, 0.0, 0.18)
+                } else {
+                    (0.0, 0.0, 0.0)
+                };
+                let base_share = 0.42 + 0.20 * (0.5 * u + 0.5 * v) + step + 0.024 * n;
+                let shares = [
+                    (base_share + dr).clamp(0.05, 0.95),
+                    (base_share + dg).clamp(0.05, 0.95),
+                    (base_share + db).clamp(0.05, 0.95),
+                ];
+                Rgb(std::array::from_fn(|c| {
+                    base[c] / 10f32.powf(dmax[c] * shares[c])
+                }))
+            },
+        )));
+
+        // Build a real Face Retouch skin mask covering the portrait face region
+        // (crop maps 100x100 mask to 400x360 pixels inside the frame).
+        let skin_mask = image::GrayImage::from_pixel(100, 100, image::Luma([255]));
+        let mut png = std::io::Cursor::new(Vec::new());
+        DynamicImage::ImageLuma8(skin_mask)
+            .write_to(&mut png, image::ImageFormat::Png)
+            .unwrap();
+        let skin_url = format!(
+            "data:image/png;base64,{}",
+            base64::engine::general_purpose::STANDARD.encode(png.into_inner())
+        );
+
         let recipe = serde_json::json!({
             "negative": {
                 "version": 1,
@@ -7320,82 +7591,170 @@ mod negative_before_after_tests {
                 "exposure": 0,
                 "grade": 0
             },
-            "lumaNoiseReduction": 50.0,
+            "crop": { "x": 40.0, "y": 30.0, "width": 560.0, "height": 420.0 },
+            "faceRetouch": {
+                "settings": { "evenSkin": 95.0, "texture": -90.0 },
+                "faces": [{
+                    "crop": [4.0, 0.0, 100.0, 0.0, 3.6, 60.0],
+                    "size": 100,
+                    "eyeDistance": 120.0,
+                    "skin": skin_url,
+                    "blemishes": [],
+                    "kept": []
+                }]
+            },
+            "fringeVersion": fringe_version,
+            "lumaNoiseReduction": 55.0,
             "lumaNoiseVersion": 3
         });
+
+        // 1. Verify fit view STILL takes the fast reduced path (fit-view latency
+        //    protected) while 100 % zoom takes the full-resolution path.
+        assert!(
+            reduced_preview_scale(w, h, &recipe, 220).is_some(),
+            "fit view with Negative + Face Retouch + Edge Fringe must keep reduced preview path"
+        );
+        assert!(
+            reduced_preview_scale(w, h, &recipe, 640).is_none(),
+            "100 % zoom must take the full-resolution preview path"
+        );
+
+        let loaded = LoadedImage {
+            path: "/virtual/grainy_portrait.dng".into(),
+            image: Arc::clone(&scan),
+            is_raw: true,
+            decode: Some(DecodeVariant {
+                raw_transmission: true,
+                ..DecodeVariant::default()
+            }),
+            preview_decode: None,
+            ai_denoise: None,
+            decoder: None,
+            measures: None,
+        };
+
+        // Use SEPARATE DevelopSessions so fit view and 100 % zoom compute
+        // independently (proving mathematical identity, not merely cache reuse).
+        let develop_fit = DevelopSession::default();
+        let develop_zoom = DevelopSession::default();
+        let prep_key = crate::preview_cache::preparation_key(&recipe);
         let fit =
-            build_reduced_preview_base(&scan, 1.0, (w, h), &recipe, true, 320, 0.5, false, None)
+            generate_shared_transformed_preview(&develop_fit, &loaded, &recipe, 220, prep_key)
                 .unwrap();
-        let full =
-            build_reduced_preview_base(&scan, 1.0, (w, h), &recipe, true, 640, 1.0, false, None)
+        let zoom =
+            generate_shared_transformed_preview(&develop_zoom, &loaded, &recipe, 640, prep_key)
                 .unwrap();
 
         let fit_measures = fit.measures.expect("fit view measures");
-        let full_measures = full.measures.expect("full res measures");
-        assert_eq!(fit_measures.noise_level, full_measures.noise_level);
-        assert_eq!(
-            fit_measures.block_noise_level,
-            full_measures.block_noise_level
-        );
+        let zoom_measures = zoom.measures.expect("100 % zoom measures");
+        assert_eq!(fit_measures, zoom_measures);
 
-        // Confirm downsampling really did attenuate grain on the reduced frame itself.
+        // 2. Verify Face Retouch (Even Skin) + Edge Fringe actually modified the
+        //    full-res prepared frame and lowered its post-retouch block noise
+        //    (proving the differing stages really ran and would have diverged).
+        let zoom_post_retouch_measures =
+            rawtonic_engine::negative::positive_measures_of_frame(&zoom.image, true);
+        let pre_block = zoom_measures
+            .block_noise_level
+            .expect("pre-retouch block_noise_level");
+        let post_block = zoom_post_retouch_measures
+            .block_noise_level
+            .expect("post-retouch block_noise_level");
+        assert!(
+            post_block < pre_block * 0.85,
+            "Even Skin must visibly smooth the portrait face so post-retouch block noise drops: pre={pre_block}, post={post_block}"
+        );
         let naive_downsampled =
             rawtonic_engine::negative::positive_measures_of_frame(&fit.image, true);
-        let full_noise = full_measures.noise_level.expect("full noise_level");
-        let downsampled_noise = naive_downsampled
-            .noise_level
-            .expect("downsampled noise_level");
         assert!(
-            full_noise > downsampled_noise * 1.5,
-            "expected downsampling to cut grain sharply: full={full_noise}, downsampled={downsampled_noise}"
+            zoom_measures.noise_level.unwrap() > naive_downsampled.noise_level.unwrap() * 1.5,
+            "fit-view downsampling must cut grain on fit.image"
         );
 
-        // Both fit view and full resolution feed identical noise uniforms into
-        // the GPU adjustments when Luminance Noise Reduction is enabled.
+        // 3. Verify shared cache reuse on the same DevelopSession across fit view
+        //    and 100 % zoom (and across Even Skin slider changes!).
+        let zoom_same_session =
+            generate_shared_transformed_preview(&develop_fit, &loaded, &recipe, 640, prep_key)
+                .unwrap();
+        assert_eq!(zoom_same_session.measures, Some(fit_measures));
+
+        // 4. Verify GPU Luminance NR uniforms match across fit view, 100 % zoom,
+        //    AND the real Export pipeline (`prepare_export_render`)!
         let mut adj_fit = get_all_adjustments_from_json(&recipe, true, None);
-        let mut adj_full = get_all_adjustments_from_json(&recipe, true, None);
+        let mut adj_zoom = get_all_adjustments_from_json(&recipe, true, None);
         crate::baseline_exposure::apply_base_look(
             &mut adj_fit.global,
-            "/virtual/grainy.dng",
+            &loaded.path,
             Some(&fit_measures),
             None,
         );
         crate::baseline_exposure::apply_base_look(
-            &mut adj_full.global,
-            "/virtual/grainy.dng",
-            Some(&full_measures),
+            &mut adj_zoom.global,
+            &loaded.path,
+            Some(&zoom_measures),
             None,
         );
-        assert_eq!(
-            adj_fit.global.luma_noise_reduction,
-            adj_full.global.luma_noise_reduction
-        );
-        assert!(adj_fit.global.luma_noise_reduction > 0.0);
-        assert_eq!(adj_fit.global.noise_level, adj_full.global.noise_level);
-        assert!(adj_fit.global.noise_level > 0.0);
-        // If a GPU adapter is present, also verify the real rendered pixels with
-        // Luminance Noise Reduction enabled match when using the shared full-res
-        // measures and diverge when using naive downsampled measures.
-        if let Ok(ctx) = crate::gpu_processing::GpuContext::headless() {
+        assert_eq!(adj_fit.global.noise_level, adj_zoom.global.noise_level);
+        assert_eq!(adj_fit.global.luma_nr_noise, adj_zoom.global.luma_nr_noise);
+        assert!(adj_fit.global.luma_nr_noise > 0.0);
+
+        if let Some(ctx) = gpu_ctx {
+            // Exercise the real Export preparation path with Face Retouch + Edge Fringe!
+            let patched =
+                rawtonic_engine::image_loader::composite_patches_on_source(&scan, &recipe, true)
+                    .unwrap();
+            let export_source = rawtonic_export::export_processing::ExportSource {
+                pristine: Arc::clone(&scan),
+                patched: Some(Arc::new(patched)),
+                converted: true,
+                measures: None,
+                library: None,
+            };
+            let versions = rawtonic_engine::recipe_versions::RecipeVersions::of(&recipe, true);
+            let export_proc = rawtonic_gpu::gpu_processing::GpuProcessorSlot::new(None);
+            let export_cache = std::sync::Mutex::new(None);
+            let env = rawtonic_export::export_processing::RenderEnv {
+                context: &ctx,
+                processor: &export_proc,
+                image_cache: &export_cache,
+                tonemapper_override: &|_| None,
+                load_lut: &|_| None,
+                render_inputs: None,
+            };
+            let prepared_export = rawtonic_export::export_processing::prepare_export_render(
+                &loaded.path,
+                export_source,
+                &recipe,
+                &versions,
+                &env,
+                true,
+            )
+            .unwrap();
+            let export_global = prepared_export.global_adjustments();
+            assert_eq!(export_global.noise_level, adj_fit.global.noise_level);
+            assert_eq!(export_global.luma_nr_noise, adj_fit.global.luma_nr_noise);
+            assert_eq!(export_global.image_key, adj_fit.global.image_key);
+            assert_eq!(export_global.airlight, adj_fit.global.airlight);
+
+            // Also verify real GPU-rendered pixels with Luminance NR respond to
+            // the shared pre-retouch noise level vs post-retouch collapsed noise.
             let gpu = crate::state::gpu::GpuState::default();
-            let develop = DevelopSession::default();
+            let develop_gpu = DevelopSession::default();
             let mut adj_fit_gpu = adj_fit.clone();
             adj_fit_gpu.global.detail_scale = fit.scale;
-            let mut adj_full_at_fit = adj_full.clone();
-            adj_full_at_fit.global.detail_scale = fit.scale;
-            let mut adj_bad = get_all_adjustments_from_json(&recipe, true, None);
+            let mut adj_post_retouch = get_all_adjustments_from_json(&recipe, true, None);
             crate::baseline_exposure::apply_base_look(
-                &mut adj_bad.global,
-                "/virtual/grainy.dng",
-                Some(&naive_downsampled),
+                &mut adj_post_retouch.global,
+                &loaded.path,
+                Some(&zoom_post_retouch_measures),
                 None,
             );
-            adj_bad.global.detail_scale = fit.scale;
+            adj_post_retouch.global.detail_scale = fit.scale;
             let render = |hash, adj| {
                 crate::gpu_processing::process_and_get_dynamic_image(
                     &ctx,
                     &gpu,
-                    &develop,
+                    &develop_gpu,
                     &fit.image,
                     hash,
                     crate::image_processing::RenderRequest {
@@ -7408,22 +7767,18 @@ mod negative_before_after_tests {
                 )
                 .unwrap()
             };
-            let rendered_fit = render(1, adj_fit_gpu).to_rgba8();
-            let rendered_full_measures = render(2, adj_full_at_fit).to_rgba8();
-            let rendered_bad = render(3, adj_bad).to_rgba8();
-            assert_eq!(rendered_fit.as_raw(), rendered_full_measures.as_raw());
-            let max_diff = rendered_fit
+            let rendered_shared = render(1, adj_fit_gpu).to_rgba8();
+            let rendered_post_retouch = render(2, adj_post_retouch).to_rgba8();
+            let max_diff = rendered_shared
                 .as_raw()
                 .iter()
-                .zip(rendered_bad.as_raw().iter())
+                .zip(rendered_post_retouch.as_raw().iter())
                 .map(|(a, b)| a.abs_diff(*b))
                 .max()
                 .unwrap_or(0);
             assert!(
                 max_diff > 0,
-                "expected full-res noise measures to change rendered Luminance NR output vs naive downsampled measures (full_noise={full_noise}, downsampled_noise={downsampled_noise}, fit_luma_nr={}, bad_luma_nr={})",
-                adj_fit.global.luma_nr_noise,
-                naive_downsampled.block_noise_level.unwrap_or(0.0),
+                "shared pre-retouch measures must produce a visibly different Luminance NR render than post-Even-Skin measures (pre_block={pre_block}, post_block={post_block})"
             );
         }
     }

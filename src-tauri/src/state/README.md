@@ -91,8 +91,8 @@ Nested locks in use (earlier one held while the later one is taken):
    photograph current under its lock and drops the previous one's bitmaps,
    `invalidate(Scope::OtherPhoto)`).
 3. `cached_preview` → `reusable_previews`, `full_transformed_cache`, `patched_warped_cache`,
-   `gpu_image_cache` (building the preview base under its lock, `editor_preview::process_preview_job`;
-   each taken alone).
+   `negative_measures_cache`, `gpu_image_cache` (building the preview base under its lock,
+   `editor_preview::process_preview_job`; each taken alone).
 
 `color_noise_view` (the fit view's colour noise correction) takes its own locks (`correction`,
 `corrected`, `builds`) each alone, never under another `DevelopSession` lock; its build thread

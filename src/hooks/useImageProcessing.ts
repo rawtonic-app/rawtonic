@@ -470,10 +470,16 @@ export function useImageProcessing(
         else if (errorCode(err) !== 'cancelled') {
           console.error('Failed to apply adjustments:', err);
         }
-        // The native worker could not render at all (e.g. an invalid GPU shader).
-        // Say so instead of leaving a stale or black frame; one toast at a time.
+        // The native worker could not render at all (e.g. an invalid GPU shader,
+        // or an offline RAW whose Before comparison has no matching stored proxy).
+        // Say so instead of leaving a stale frame or false Before badge; one toast at a time.
         if (errorCode(err) === 'render_failed') {
           notify.error(errorMessage(err), { toastId: PREVIEW_RENDER_FAILED });
+          setEditor((state) =>
+            state.showOriginal || state.toolBefore
+              ? { showOriginal: false, toolBefore: null, previewOverride: null }
+              : state
+          );
         }
         if (!dragging) {
           setEditor((state) => {
