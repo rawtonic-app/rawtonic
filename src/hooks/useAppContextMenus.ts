@@ -64,7 +64,7 @@ import { changeLibraryAlbums } from '../components/studio/libraryAlbums';
 import { useContextMenu } from '../context/ContextMenuContext';
 import { canUndo, canRedo, getUndoLabel, getRedoLabel, undo, redo } from '../utils/appUndo';
 import { debouncedSetHistory, useEditorStore } from '../store/useEditorStore';
-import { useScopeReferenceStore } from '../utils/scopeReference';
+import { hasTemporaryDevelopPreview, useScopeReferenceStore } from '../utils/scopeReference';
 import { isRawInLibrary, useLibraryStore } from '../store/useLibraryStore';
 import { usableSessionFolder } from '../utils/sessionFolders';
 import { useProcessStore } from '../store/useProcessStore';
@@ -517,11 +517,11 @@ export function useAppContextMenus(props: UseAppContextMenusProps) {
                 label: t('contextMenus.editor.useAsScopeReference'),
                 icon: Crosshair,
                 onClick: () => {
-                  const { adjustments, showOriginal, cameraPreview } = useEditorStore.getState();
+                  const editor = useEditorStore.getState();
                   const isCropping = useUIStore.getState().activePanel === Panel.Crop;
                   useScopeReferenceStore.getState().pin(selectedImage.path, {
-                    adjustments: adjustments as unknown as Record<string, unknown>,
-                    useShownFrame: !showOriginal && !isCropping && cameraPreview === null
+                    adjustments: editor.adjustments as unknown as Record<string, unknown>,
+                    useShownFrame: !isCropping && !hasTemporaryDevelopPreview(editor)
                   });
                 }
               }
@@ -1138,9 +1138,7 @@ export function useAppContextMenus(props: UseAppContextMenusProps) {
                       ? {
                           adjustments: editor.adjustments as unknown as Record<string, unknown>,
                           useShownFrame:
-                            !editor.showOriginal &&
-                            useUIStore.getState().activePanel !== Panel.Crop &&
-                            editor.cameraPreview === null
+                            useUIStore.getState().activePanel !== Panel.Crop && !hasTemporaryDevelopPreview(editor)
                         }
                       : undefined
                   );

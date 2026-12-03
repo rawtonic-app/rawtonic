@@ -9,7 +9,7 @@ import { useUIStore } from '../../store/useUIStore';
 import { Panel, type WaveformData } from '../ui/AppProperties';
 import { VECTOR_CENTER, VECTOR_RADIUS, useScopePointerStore, vectorscopeView } from '../../utils/scopeSamples';
 import { placeLabels, pointsOf, useSamplePointsStore } from '../../utils/samplePoints';
-import { useScopeReferenceStore } from '../../utils/scopeReference';
+import { hasTemporaryDevelopPreview, useScopeReferenceStore } from '../../utils/scopeReference';
 
 /** The scope modes, as `calculate_waveform_from_image` (scopes.rs) names them. */
 export const SCOPE_MODES = ['luma', 'rgb', 'parade', 'vectorscope'] as const;
@@ -255,12 +255,12 @@ function ScopeReferenceBar({ onKeyDown }: { onKeyDown: (event: ReactKeyboardEven
   const ready = useScopeReferenceStore((s) => s.ready);
   const error = useScopeReferenceStore((s) => s.error);
   const pinCurrent = () => {
-    const { selectedImage, adjustments, showOriginal, cameraPreview } = useEditorStore.getState();
+    const editor = useEditorStore.getState();
     const isCropping = useUIStore.getState().activePanel === Panel.Crop;
-    if (!selectedImage) return;
-    useScopeReferenceStore.getState().pin(selectedImage.path, {
-      adjustments: adjustments as unknown as Record<string, unknown>,
-      useShownFrame: !showOriginal && !isCropping && cameraPreview === null
+    if (!editor.selectedImage) return;
+    useScopeReferenceStore.getState().pin(editor.selectedImage.path, {
+      adjustments: editor.adjustments as unknown as Record<string, unknown>,
+      useShownFrame: !isCropping && !hasTemporaryDevelopPreview(editor)
     });
   };
   return (

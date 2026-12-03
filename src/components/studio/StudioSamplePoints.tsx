@@ -15,7 +15,7 @@ import {
   useSamplePointsStore,
   type SampleFormat
 } from '../../utils/samplePoints';
-import { useScopeReferenceStore } from '../../utils/scopeReference';
+import { hasTemporaryDevelopPreview, useScopeReferenceStore } from '../../utils/scopeReference';
 import { formatSigned, sampleDifference, skinLineDistance, type HueDirection } from '../../utils/scopeDiff';
 import type { ScopeSample } from '../../utils/scopeSamples';
 import type { VectorscopeTarget } from '../ui/AppProperties';
@@ -112,7 +112,7 @@ export default memo(function StudioSamplePoints() {
   const softProof = useEditorStore((s) => s.softProof);
   const softProofSpace = useEditorStore((s) => s.softProofSpace);
   const softProofWarning = useEditorStore((s) => s.softProofWarning);
-  const showOriginal = useEditorStore((s) => s.showOriginal);
+  const temporaryPreview = useEditorStore((s) => hasTemporaryDevelopPreview(s));
   const scopesGeneration = useEditorStore((s) => s.scopesGeneration);
   const skinLineDegrees = useEditorStore((s) => s.waveform?.skinLineDegrees);
   const targetsKey = useEditorStore((s) => JSON.stringify(s.waveform?.vectorscopeTargets ?? []));
@@ -121,11 +121,12 @@ export default memo(function StudioSamplePoints() {
   const unit = useSettingsStore((s) => (s.appSettings?.pointerReadoutUnit === 'percent' ? 'percent' : 'rgb255'));
   useSamplePointReadings(path, true);
   const onReferencePhoto = Boolean(path && refPath && path === refPath);
-  const refFrameGeneration = onReferencePhoto && !showOriginal ? scopesGeneration : null;
+  const refFrameGeneration = onReferencePhoto && !temporaryPreview ? scopesGeneration : null;
   const prevSoftProof = useRef([softProof, softProofSpace, softProofWarning] as const);
   // Re-sample an on-reference point when the active scope colour/proof state
   // changes, or when returning to the reference photo's own settled Develop
-  // frame (never while viewing Before or while dragging sliders on another photo).
+  // frame (never during temporary preview overrides like Before or holding a
+  // slider label, and never while dragging sliders on another photo).
   useEffect(() => {
     const proofChanged =
       prevSoftProof.current[0] !== softProof ||
@@ -133,7 +134,7 @@ export default memo(function StudioSamplePoints() {
       prevSoftProof.current[2] !== softProofWarning;
     prevSoftProof.current = [softProof, softProofSpace, softProofWarning];
     if (!referencePoint?.onReference || !refReady) return;
-    if (onReferencePhoto && showOriginal) return;
+    if (onReferencePhoto && temporaryPreview) return;
     if (proofChanged || refFrameGeneration !== null) {
       useScopeReferenceStore.getState().refreshReferenceSample();
     }
@@ -141,7 +142,7 @@ export default memo(function StudioSamplePoints() {
     referencePoint?.onReference,
     refReady,
     onReferencePhoto,
-    showOriginal,
+    temporaryPreview,
     softProof,
     softProofSpace,
     softProofWarning,

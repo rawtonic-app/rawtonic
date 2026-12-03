@@ -273,4 +273,11 @@ it('resamples × when returning to the reference photo after a Soft Proof change
     radius: 5
   });
   expect(useScopeReferenceStore.getState().referencePoint?.sample?.luma).toBe(180);
+  vi.mocked(invoke).mockClear();
+
+  // Holding a slider label to preview its default (previewOverride) must NOT resample ×.
+  await act(async () => {
+    useEditorStore.setState({ previewOverride: {} as never, scopesGeneration: 9 });
+  });
+  expect(invoke).not.toHaveBeenCalledWith(Invokes.SampleScopeReferencePoint, expect.anything());
 });

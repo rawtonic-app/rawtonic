@@ -317,6 +317,17 @@ pub(crate) fn current_reference_counts(
         } else {
             None
         };
+        // A cached frame rendered with the Soft Proof gamut warning has
+        // warning-coloured pixels baked into it that colour-space conversion
+        // cannot undo: suppress it until the warning-off re-render completes
+        // (or stays hidden if the source drive is offline).
+        if frame.proof_warning && !proof_warning {
+            return ScopeReferenceCounts {
+                revision: frame.revision,
+                counts: None,
+                rerender,
+            };
+        }
         if let Some((_, _, cached)) = frame
             .counts
             .iter()
@@ -867,21 +878,41 @@ pub(crate) fn remap_moved_path(path: &str, moves: &[(String, String)]) -> String
 
 /// Updates the pinned reference photo's path when it (or its parent folder)
 /// was renamed or moved, so subsequent edits at the new path still refresh
-/// the cached trace.
-pub(crate) fn follow_reference_moves(preview: &PreviewState, moves: &[(String, String)]) -> bool {
+/// the cached trace. When an initial render already failed at the old path
+/// before the move notification arrived (`frame.is_none() && pending_space.is_none()`),
+/// returns a [`ReferenceRerender`] so it retries automatically at the new path.
+pub(crate) fn follow_reference_moves(
+    preview: &PreviewState,
+    moves: &[(String, String)],
+    spaces: ScopeRenderSpace,
+) -> Option<ReferenceRerender> {
     if moves.is_empty() {
-        return false;
+        return None;
     }
     let mut guard = lock_recover(&preview.scope_reference);
-    let Some(reference) = guard.as_mut() else {
-        return false;
-    };
+    let reference = guard.as_mut()?;
     let next = remap_moved_path(&reference.path, moves);
     if next == reference.path {
-        return false;
+        return None;
     }
-    reference.path = next;
-    true
+    reference.path = next.clone();
+    if reference.frame.is_none() && reference.pending_space.is_none() {
+        let next_rev = preview
+            .scope_reference_revision
+            .fetch_add(1, Ordering::SeqCst)
+            + 1;
+        reference.revision = next_rev;
+        let normalized = (spaces.0, spaces.1, spaces.1.is_some() && spaces.2);
+        reference.pending_space = Some(normalized);
+        return Some(ReferenceRerender {
+            path: next,
+            revision: next_rev,
+            space: normalized.0,
+            proof_space: normalized.1,
+            proof_warning: normalized.2,
+        });
+    }
+    None
 }
 
 /// Follows file/folder renames and moves for the pinned scope reference.
@@ -891,7 +922,10 @@ pub async fn follow_scope_reference_moves(
     app_handle: tauri::AppHandle,
 ) {
     let state = app_handle.state::<AppState>();
-    follow_reference_moves(&state.preview, &moves);
+    let spaces = active_scope_spaces(&app_handle, &state.preview);
+    if let Some(rerender) = follow_reference_moves(&state.preview, &moves, spaces) {
+        spawn_reference_rerender(&app_handle, rerender);
+    }
 }
 
 /// Samples a single reference point (`point`, 0–1 across and down) from the
@@ -1180,14 +1214,19 @@ mod tests {
             pending_space: Some((OutputColorSpace::Srgb, None, false)),
         });
 
-        // Photo is moved while revision 7's background render is still running.
-        assert!(follow_reference_moves(
-            &preview,
-            &[(
-                "/job/Capture/A.arw".into(),
-                "/job/Selects/A_moved.arw".into()
-            )]
-        ));
+        // Photo is moved while revision 7's background render is still running:
+        // does not spawn a duplicate render while pending_space is active.
+        assert!(
+            follow_reference_moves(
+                &preview,
+                &[(
+                    "/job/Capture/A.arw".into(),
+                    "/job/Selects/A_moved.arw".into()
+                )],
+                (OutputColorSpace::Srgb, None, false),
+            )
+            .is_none()
+        );
 
         // If the attempt at the old path fails, it retries once at the new path.
         assert_eq!(
@@ -1208,23 +1247,62 @@ mod tests {
                 .is_none()
         );
 
-        // If the in-flight render succeeds despite the move, it installs the frame
-        // on revision 7 and emits the updated path.
+        // If a move notification arrives AFTER a failed initial render (no frame
+        // and no pending_space), follow_reference_moves spawns a fresh retry at
+        // the moved path.
+        let retry = follow_reference_moves(
+            &preview,
+            &[(
+                "/job/Selects/A_moved.arw".into(),
+                "/job/Selects/A_final.arw".into(),
+            )],
+            (OutputColorSpace::Srgb, None, false),
+        )
+        .expect("retries failed initial render after move");
+        assert_eq!(retry.path, "/job/Selects/A_final.arw");
+
+        // If the render succeeds on that revision, it installs the frame and
+        // emits the updated path.
         let reported = install_reference_frame(
             &preview,
-            7,
+            retry.revision,
             DynamicImage::ImageRgb8(RgbImage::from_pixel(16, 16, Rgb([180, 140, 110]))),
             OutputColorSpace::Srgb,
             None,
             false,
         );
-        assert_eq!(reported.as_deref(), Some("/job/Selects/A_moved.arw"));
+        assert_eq!(reported.as_deref(), Some("/job/Selects/A_final.arw"));
         assert!(
             lock_recover(&preview.scope_reference)
                 .as_ref()
                 .and_then(|r| r.frame.as_ref())
                 .is_some()
         );
+
+        // Suppressing a warning-rendered frame when gamut warning is turned off
+        // avoids plotting stale warning colours while waiting for a re-render.
+        *lock_recover(&preview.scope_reference) = Some(ScopeReference {
+            path: "/job/Selects/A_final.arw".into(),
+            revision: 9,
+            frame: Some(ReferenceFrame {
+                revision: 9,
+                image: solid_frame(16, 16, [255, 0, 255]),
+                space: OutputColorSpace::DisplayP3,
+                proof_space: Some(OutputColorSpace::Srgb),
+                proof_warning: true,
+                counts: Vec::new(),
+            }),
+            pending_space: None,
+        });
+        let suppressed = current_reference_counts(
+            &preview,
+            OutputColorSpace::DisplayP3,
+            Some(OutputColorSpace::Srgb),
+            false,
+            ScopeView::default(),
+        );
+        assert!(suppressed.counts.is_none());
+        assert!(suppressed.rerender.is_some());
     }
 
     #[test]
@@ -1254,13 +1332,25 @@ mod tests {
         *lock_recover(&preview.scope_reference) = Some(ScopeReference {
             path: "/job/Capture/A.arw".into(),
             revision: 1,
-            frame: None,
+            frame: Some(ReferenceFrame {
+                revision: 1,
+                image: solid_frame(16, 16, [120, 120, 120]),
+                space: OutputColorSpace::Srgb,
+                proof_space: None,
+                proof_warning: false,
+                counts: Vec::new(),
+            }),
             pending_space: None,
         });
-        assert!(follow_reference_moves(
-            &preview,
-            &[("/job/Capture/A.arw".into(), "/job/Selects/A.arw".into())]
-        ));
+        // With a ready frame, moving updates the path without re-rendering.
+        assert!(
+            follow_reference_moves(
+                &preview,
+                &[("/job/Capture/A.arw".into(), "/job/Selects/A.arw".into())],
+                (OutputColorSpace::Srgb, None, false),
+            )
+            .is_none()
+        );
         assert_eq!(
             lock_recover(&preview.scope_reference)
                 .as_ref()

@@ -4429,6 +4429,8 @@ body.is-dragging.is-drop-refused * {
 .rawtonic-menu.rawtonic-menu-list {
   width: max-content;
   max-width: min(22rem, calc(100vw - 20px));
+  max-height: calc(100vh - 16px);
+  overflow-y: auto;
 }
 .rawtonic-menu-separator {
   height: 1px;
