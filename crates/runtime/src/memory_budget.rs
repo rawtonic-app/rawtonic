@@ -2629,7 +2629,19 @@ mod tests {
             .unwrap()
             .reservation;
         assert!(!b.observe_epoch(4 * GB, epoch_c));
+
+        // Releasing neighbor D while C survives must also invalidate the epoch
+        // so a sample captured while both ran is not paired with C's alone sum.
+        let epoch_cd = b.sample_epoch().expect("epoch while C and D are held");
         drop(d);
+        assert!(!b.observe_epoch(4 * GB, epoch_cd));
+
+        // Settling C changes its estimate without changing membership; the
+        // pre-settle epoch must be rejected.
+        let epoch_c_only = b.sample_epoch().expect("epoch while C is held");
+        b.settle(&c, 500 * MB, Some(2_500 * MB));
+        assert!(!b.observe_epoch(4 * GB, epoch_c_only));
+
         drop(c);
         assert_eq!(b.sample_epoch(), None);
     }
