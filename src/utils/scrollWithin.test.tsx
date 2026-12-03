@@ -206,11 +206,13 @@ it('compensates in the outer pane when the inner list rounds scrollTop (SETSCR1)
 
   scrollWithin(option);
 
-  // Inner list was asked for 640.6 px but floored to 640 px; the outer pane
-  // must take the remaining 0.6 px (120.6) so the option is not clipped.
+  // Inner list was asked for 640.6 px but floored to 640 px, leaving 0.6 px
+  // past the list's clip edge; the outer pane must take that 0.6 px (120.6)
+  // so it clears its own clip edge instead of compounding the shortfall.
   expect(list.scrollTop).toBe(ROWS * ROW - WINDOW);
   expect(pane.scrollTop).toBeCloseTo(120.6, 6);
   expect(over(optionBottom)).toBeLessThanOrEqual(PANE_BOTTOM + 1e-9);
+  expect(over(optionBottom) - (LIST_TOP_IN_PANE + WINDOW - pane.scrollTop)).toBeCloseTo(0.6, 6);
   expect(shell.scrollTop).toBe(0);
   shell.remove();
 });
@@ -242,10 +244,12 @@ it('compensates in the outer pane when the inner list clamps scrollTop (SETSCR1)
 
   scrollWithin(option);
 
-  // Inner list clamped at 15 instead of 20; the pane must scroll 155, not 150.
+  // Inner list clamped at 15 instead of 20 (leaving 5 px past the list's
+  // clip edge); the pane must scroll 155, not 150, to clear its own clip edge.
   expect(list.scrollTop).toBe(15);
   expect(pane.scrollTop).toBe(155);
   expect(edge(470)).toBeLessThanOrEqual(300);
+  expect(edge(470) - (450 - pane.scrollTop)).toBe(5);
   expect(shell.scrollTop).toBe(0);
 
   // Scrolling up when the inner list clamps at 0 also passes the remainder to the pane.
