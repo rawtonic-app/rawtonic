@@ -517,10 +517,11 @@ export function useAppContextMenus(props: UseAppContextMenusProps) {
                 label: t('contextMenus.editor.useAsScopeReference'),
                 icon: Crosshair,
                 onClick: () => {
-                  const { adjustments, showOriginal } = useEditorStore.getState();
+                  const { adjustments, showOriginal, cameraPreview } = useEditorStore.getState();
+                  const isCropping = useUIStore.getState().activePanel === Panel.Crop;
                   useScopeReferenceStore.getState().pin(selectedImage.path, {
                     adjustments: adjustments as unknown as Record<string, unknown>,
-                    useShownFrame: !showOriginal
+                    useShownFrame: !showOriginal && !isCropping && cameraPreview === null
                   });
                 }
               }
@@ -1136,7 +1137,10 @@ export function useAppContextMenus(props: UseAppContextMenusProps) {
                     isOpen
                       ? {
                           adjustments: editor.adjustments as unknown as Record<string, unknown>,
-                          useShownFrame: !editor.showOriginal
+                          useShownFrame:
+                            !editor.showOriginal &&
+                            useUIStore.getState().activePanel !== Panel.Crop &&
+                            editor.cameraPreview === null
                         }
                       : undefined
                   );

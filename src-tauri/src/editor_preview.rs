@@ -2831,6 +2831,7 @@ fn process_preview_job(
                     also_clipped: Default::default(),
                     layer_masks: layer_bitmaps.into(),
                     also_clipped_layers: Default::default(),
+                    crop_edit,
                 }
             })
     } else {
@@ -3327,8 +3328,15 @@ pub(crate) fn start_analytics_worker(app_handle: tauri::AppHandle) {
             )
             .ok();
             let (waveform, ref_revision) = if job.compute_waveform {
-                let reference =
-                    crate::scope_view::current_reference_counts(preview, job.space, options.view());
+                let reference = crate::scope_view::current_reference_counts(
+                    preview,
+                    job.space,
+                    job.proof_space,
+                    options.view(),
+                );
+                if let Some(rerender) = reference.rerender {
+                    crate::scope_view::spawn_reference_rerender(&worker_app, rerender);
+                }
                 let waveform = scopes::calculate_waveform_with_reference(
                     &job.image,
                     job.space,

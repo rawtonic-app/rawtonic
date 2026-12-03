@@ -5,7 +5,8 @@ import { useTranslation } from 'react-i18next';
 import { useEditorStore } from '../../store/useEditorStore';
 import { useEditorStoreDom } from '../../hooks/useEditorStoreDom';
 import { useSettingsStore } from '../../store/useSettingsStore';
-import type { WaveformData } from '../ui/AppProperties';
+import { useUIStore } from '../../store/useUIStore';
+import { Panel, type WaveformData } from '../ui/AppProperties';
 import { VECTOR_CENTER, VECTOR_RADIUS, useScopePointerStore, vectorscopeView } from '../../utils/scopeSamples';
 import { placeLabels, pointsOf, useSamplePointsStore } from '../../utils/samplePoints';
 import { useScopeReferenceStore } from '../../utils/scopeReference';
@@ -254,22 +255,19 @@ function ScopeReferenceBar({ onKeyDown }: { onKeyDown: (event: ReactKeyboardEven
   const ready = useScopeReferenceStore((s) => s.ready);
   const error = useScopeReferenceStore((s) => s.error);
   const pinCurrent = () => {
-    const { selectedImage, adjustments, showOriginal } = useEditorStore.getState();
+    const { selectedImage, adjustments, showOriginal, cameraPreview } = useEditorStore.getState();
+    const isCropping = useUIStore.getState().activePanel === Panel.Crop;
     if (!selectedImage) return;
     useScopeReferenceStore.getState().pin(selectedImage.path, {
       adjustments: adjustments as unknown as Record<string, unknown>,
-      useShownFrame: !showOriginal
+      useShownFrame: !showOriginal && !isCropping && cameraPreview === null
     });
   };
   return (
     <div className="studio-scope-reference" data-testid="scope-reference-bar">
       {refPath ? (
         <>
-          <span
-            className="studio-scope-ref-legend"
-            title={t('studio.scopes.referenceLegendTitle')}
-            aria-hidden="true"
-          >
+          <span className="studio-scope-ref-legend" title={t('studio.scopes.referenceLegendTitle')} aria-hidden="true">
             <i className="is-edit" />
             <i className="is-ref" />
           </span>

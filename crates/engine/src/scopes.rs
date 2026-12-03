@@ -1420,22 +1420,25 @@ pub fn calculate_waveform_with_reference(
         let l = log_scale(&counts.vectorscope);
         vector = vec![0u8; pixels * 4];
         if let Some(ref_counts) = reference {
-            // Complementary azure (#008cff = [0, 0.55, 1]) for the edit and
-            // orange (#ff7300 = [1, 0.45, 0]) for the reference: equal density
-            // sums cleanly to neutral white (#ffffff) at any alpha level.
+            // Edit-only bins draw in azure (#008cff), reference-only in orange
+            // (#ff7300), and any overlapping bin (present in both) draws in
+            // neutral white (#ffffff) regardless of density ratio.
             let lr = log_scale(ref_counts);
             for i in 0..pixels {
                 let e = l(counts.vectorscope[i]);
                 let r = lr(ref_counts[i]);
                 let m = e.max(r);
-                if m > 0 {
-                    let we = f32::from(e) / f32::from(m);
-                    let wr = f32::from(r) / f32::from(m);
-                    vector[i * 4] = (wr * 255.0).round() as u8;
-                    vector[i * 4 + 1] = ((we * 0.55 + wr * 0.45).min(1.0) * 255.0).round() as u8;
-                    vector[i * 4 + 2] = (we * 255.0).round() as u8;
-                    vector[i * 4 + 3] = m;
+                if m == 0 {
+                    continue;
                 }
+                let rgb = match (e > 0, r > 0) {
+                    (true, true) => [255, 255, 255],
+                    (true, false) => [0, 140, 255],
+                    (false, true) => [255, 115, 0],
+                    (false, false) => unreachable!(),
+                };
+                vector[i * 4..i * 4 + 3].copy_from_slice(&rgb);
+                vector[i * 4 + 3] = m;
             }
         } else {
             let half = (SCOPE_SIZE / 2) as f64;
@@ -2691,6 +2694,28 @@ mod tests {
         assert_eq!(px(shared), [255, 255, 255, 255]);
         // Empty corner: transparent.
         assert_eq!(decoded.get_pixel(0, 0).0, [0, 0, 0, 0]);
+
+        // Unequal-density overlap (e.g. a small face vs a close-up sharing a
+        // skin bin) still turns pure white rather than staying tinted.
+        let sparse_edit = DynamicImage::ImageRgb8(RgbImage::from_fn(20, 10, |x, y| {
+            Rgb(if x == 0 && y == 0 { shared } else { edit_only })
+        }));
+        let unequal = calculate_waveform_with_reference(
+            &sparse_edit,
+            OutputColorSpace::Srgb,
+            Some("vectorscope"),
+            1,
+            ScopeView::default(),
+            None,
+            Some(&ref_counts),
+        )
+        .unwrap();
+        let unequal_rgba =
+            image::load_from_memory_with_format(&unequal.vectorscope, image::ImageFormat::Png)
+                .unwrap()
+                .to_rgba8();
+        let (sx, sy) = bin_of(shared);
+        assert_eq!(unequal_rgba.get_pixel(sx, sy).0, [255, 255, 255, 255]);
 
         // Same photo as edit and reference: every non-transparent pixel is pure white.
         let photo = DynamicImage::ImageRgba8(photo_frame());

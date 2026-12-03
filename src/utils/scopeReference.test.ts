@@ -118,4 +118,65 @@ describe('scopeReference store', () => {
     expect(referenceDisplayName('/shoot/IMG_0042.ARW')).toBe('IMG_0042.ARW');
     expect(referenceDisplayName('/shoot/IMG_0042.ARW?vc=copy-1')).toBe('IMG_0042.ARW (copy-1)');
   });
+
+  it('preserves ready=true when scope-reference-updated arrives before the pin invoke reply', async () => {
+    let resolvePin!: (v: unknown) => void;
+    vi.mocked(invoke).mockImplementationOnce(() => new Promise((r) => (resolvePin = r)));
+
+    useScopeReferenceStore.getState().pin('/photos/fast.arw');
+    // Fast background render emits ready=true before set_scope_reference returns.
+    useScopeReferenceStore.getState().handleReferenceUpdated({
+      path: '/photos/fast.arw',
+      revision: 7,
+      ready: true
+    });
+    expect(useScopeReferenceStore.getState().ready).toBe(true);
+    expect(useScopeReferenceStore.getState().revision).toBe(7);
+
+    // Late invoke reply with ready=false for the same revision must not regress ready.
+    resolvePin({ path: '/photos/fast.arw', revision: 7, ready: false });
+    await Promise.resolve();
+    expect(useScopeReferenceStore.getState().ready).toBe(true);
+    expect(useScopeReferenceStore.getState().revision).toBe(7);
+  });
+
+  it('keeps the exact live sample when pinning a point on the open reference photo', async () => {
+    vi.mocked(invoke).mockResolvedValueOnce({ path: '/a.arw', revision: 1, ready: true });
+    useScopeReferenceStore.getState().pin('/a.arw', { useShownFrame: true });
+    await vi.waitFor(() => expect(useScopeReferenceStore.getState().ready).toBe(true));
+
+    vi.mocked(invoke).mockClear();
+    useScopeReferenceStore.getState().pinSampleAsReference('/a.arw', 0.25, 0.75, sample);
+    expect(useScopeReferenceStore.getState().referencePoint).toEqual({
+      path: '/a.arw',
+      x: 0.25,
+      y: 0.75,
+      onReference: true,
+      sample
+    });
+    // Does not immediately re-sample from a lower-resolution reference copy.
+    expect(invoke).not.toHaveBeenCalled();
+  });
+
+  it('follows file moves and renames for the reference photo and its reference point', () => {
+    vi.mocked(invoke).mockResolvedValue(undefined);
+    useScopeReferenceStore.setState({
+      path: '/job/Capture/A.arw',
+      name: 'A.arw',
+      ready: true,
+      referencePoint: { path: '/job/Capture/A.arw', x: 0.5, y: 0.5, onReference: true, sample }
+    });
+    useScopeReferenceStore
+      .getState()
+      .followMoves(
+        (p) => (p === '/job/Capture/A.arw' ? '/job/Selects/A_renamed.arw' : p),
+        [['/job/Capture/A.arw', '/job/Selects/A_renamed.arw']]
+      );
+    expect(useScopeReferenceStore.getState().path).toBe('/job/Selects/A_renamed.arw');
+    expect(useScopeReferenceStore.getState().name).toBe('A_renamed.arw');
+    expect(useScopeReferenceStore.getState().referencePoint?.path).toBe('/job/Selects/A_renamed.arw');
+    expect(invoke).toHaveBeenCalledWith(Invokes.FollowScopeReferenceMoves, {
+      moves: [['/job/Capture/A.arw', '/job/Selects/A_renamed.arw']]
+    });
+  });
 });

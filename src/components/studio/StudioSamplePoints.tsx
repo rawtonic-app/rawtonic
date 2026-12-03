@@ -163,13 +163,10 @@ export default memo(function StudioSamplePoints() {
   };
   const full = points.length >= MAX_SAMPLE_POINTS;
   const onReferencePhoto = Boolean(path && refPath && path === refPath);
-  const activePoint =
-    points.length > 0 ? (points.find((p) => p.id === selected) ?? points[0]) : null;
+  const activePoint = points.length > 0 ? (points.find((p) => p.id === selected) ?? points[0]) : null;
   const activeSample = activePoint ? (samples[activePoint.id] ?? null) : null;
   const diff =
-    referencePoint?.sample && activeSample
-      ? sampleDifference(activeSample, referencePoint.sample, targets)
-      : null;
+    referencePoint?.sample && activeSample ? sampleDifference(activeSample, referencePoint.sample, targets) : null;
   const skinDiff =
     !referencePoint && points.length === 1 && activeSample
       ? skinLineDistance(activeSample, skinLineDegrees ?? 123, targets)
@@ -216,11 +213,7 @@ export default memo(function StudioSamplePoints() {
             type="button"
             className="studio-clipping-toggle"
             aria-pressed={placingReference}
-            title={
-              blocked
-                ? t('studio.samplePoints.blockedTitle')
-                : t('studio.samplePoints.placeReferenceTitle')
-            }
+            title={blocked ? t('studio.samplePoints.blockedTitle') : t('studio.samplePoints.placeReferenceTitle')}
             disabled={blocked}
             onClick={() => useScopeReferenceStore.getState().setPlacingReference(!placingReference)}
             onKeyDown={keepKeys}

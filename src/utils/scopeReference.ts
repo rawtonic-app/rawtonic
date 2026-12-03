@@ -61,6 +61,7 @@ interface ScopeReferenceState {
   pinSampleAsReference(path: string, x: number, y: number, sample: ScopeSample): void;
   refreshReferenceSample(): void;
   clearReferencePoint(): void;
+  followMoves(remap: (path: string) => string, moves: readonly [string, string][]): void;
   handleReferenceUpdated(status: ScopeReferenceStatus): void;
 }
 
@@ -77,10 +78,7 @@ export function referenceDisplayName(path: string): string {
 let pinSeq = 0;
 let sampleSeq = 0;
 
-function invokeSetReference(
-  path: string | null,
-  options?: PinReferenceOptions
-): Promise<ScopeReferenceStatus | null> {
+function invokeSetReference(path: string | null, options?: PinReferenceOptions): Promise<ScopeReferenceStatus | null> {
   try {
     return Promise.resolve(
       invoke<ScopeReferenceStatus>(Invokes.SetScopeReference, {
@@ -108,6 +106,14 @@ function invokeSampleReference(path: string, point: [number, number]): Promise<S
   }
 }
 
+function invokeFollowReferenceMoves(moves: readonly [string, string][]): void {
+  try {
+    void Promise.resolve(invoke(Invokes.FollowScopeReferenceMoves, { moves })).catch(() => {});
+  } catch {
+    // No native side (tests).
+  }
+}
+
 export const useScopeReferenceStore = create<ScopeReferenceState>((set, get) => ({
   path: null,
   name: null,
@@ -131,12 +137,19 @@ export const useScopeReferenceStore = create<ScopeReferenceState>((set, get) => 
     });
     void invokeSetReference(path, options).then((status) => {
       if (ticket !== pinSeq || !status || get().path !== path) return;
+      const current = get();
+      // A fast background render can emit scope-reference-updated(ready: true)
+      // before set_scope_reference's invoke reply arrives: never regress ready
+      // or overwrite a newer revision.
+      if (current.revision > status.revision) return;
+      const alreadyReady = current.revision === status.revision && current.ready;
+      const ready = alreadyReady || status.ready;
       set({
         revision: status.revision,
-        ready: status.ready,
-        error: status.error ?? null
+        ready,
+        error: alreadyReady ? current.error : (status.error ?? null)
       });
-      if (status.ready) get().refreshReferenceSample();
+      if (ready && !alreadyReady) get().refreshReferenceSample();
     });
   },
   clear() {
@@ -174,10 +187,12 @@ export const useScopeReferenceStore = create<ScopeReferenceState>((set, get) => 
   },
   pinSampleAsReference(path, x, y, sample) {
     const onReference = get().path === path;
+    // Keep the live sample just read from Develop directly so pinning a point
+    // on the open reference photo never jumps to a different-resolution reading
+    // against itself; later recipe or Soft Proof changes still re-sample it.
     set({
       referencePoint: { path, x: clamp01(x), y: clamp01(y), onReference, sample }
     });
-    if (onReference && get().ready) get().refreshReferenceSample();
   },
   refreshReferenceSample() {
     const point = get().referencePoint;
@@ -194,6 +209,19 @@ export const useScopeReferenceStore = create<ScopeReferenceState>((set, get) => 
   clearReferencePoint() {
     sampleSeq += 1;
     set({ referencePoint: null, placingReference: false });
+  },
+  followMoves(remap, moves) {
+    const state = get();
+    const nextPath = state.path ? remap(state.path) : null;
+    const nextPoint = state.referencePoint ? { ...state.referencePoint, path: remap(state.referencePoint.path) } : null;
+    const pathMoved = nextPath !== state.path;
+    const pointMoved = nextPoint !== null && nextPoint.path !== state.referencePoint?.path;
+    if (!pathMoved && !pointMoved) return;
+    set({
+      ...(pathMoved && nextPath ? { path: nextPath, name: referenceDisplayName(nextPath) } : {}),
+      ...(pointMoved ? { referencePoint: nextPoint } : {})
+    });
+    if (pathMoved && moves.length) invokeFollowReferenceMoves(moves);
   },
   handleReferenceUpdated(status) {
     const state = get();

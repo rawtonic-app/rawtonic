@@ -27946,6 +27946,7 @@ fn analytics_config(sender: LatestJobSender<AnalyticsJob>, generation: u64) -> A
         also_clipped: Default::default(),
         layer_masks: Default::default(),
         also_clipped_layers: Default::default(),
+        crop_edit: false,
     }
 }
 

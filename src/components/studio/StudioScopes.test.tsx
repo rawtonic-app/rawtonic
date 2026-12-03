@@ -11,9 +11,10 @@ import StudioScopes, {
 } from './StudioScopes';
 import { useEditorStore } from '../../store/useEditorStore';
 import { useSettingsStore } from '../../store/useSettingsStore';
+import { useUIStore } from '../../store/useUIStore';
 import { useScopePointerStore, vectorscopeView } from '../../utils/scopeSamples';
 import { useScopeReferenceStore } from '../../utils/scopeReference';
-import { Invokes, type AppSettings, type SelectedImage, type WaveformData } from '../ui/AppProperties';
+import { Invokes, Panel, type AppSettings, type SelectedImage, type WaveformData } from '../ui/AppProperties';
 
 const invoke = vi.hoisted(() => vi.fn<(...args: unknown[]) => Promise<unknown>>(() => Promise.resolve(null)));
 vi.mock('@tauri-apps/api/core', () => ({
@@ -222,4 +223,14 @@ it('pins and clears the scope reference photo and draws the reference sample mar
   fireEvent.click(screen.getByRole('button', { name: 'Clear reference' }));
   expect(useScopeReferenceStore.getState().path).toBeNull();
   expect(screen.getByRole('button', { name: 'Use this photo' })).toBeTruthy();
+
+  // While Crop is active, pinning must not reuse the uncropped Crop preview frame.
+  invoke.mockClear();
+  act(() => useUIStore.setState({ activePanel: Panel.Crop }));
+  fireEvent.click(screen.getByRole('button', { name: 'Use this photo' }));
+  expect(invoke).toHaveBeenCalledWith(
+    Invokes.SetScopeReference,
+    expect.objectContaining({ path: '/shoot/hero.arw', useShownFrame: false })
+  );
+  act(() => useUIStore.setState(useUIStore.getInitialState()));
 });

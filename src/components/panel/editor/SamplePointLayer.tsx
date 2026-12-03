@@ -32,8 +32,7 @@ export function SamplePointLayer({
   const selected = useSamplePointsStore((s) => (s.selected && s.selected.path === path ? s.selected.id : null));
   const refPath = useScopeReferenceStore((s) => s.path);
   const referencePoint = useScopeReferenceStore((s) => s.referencePoint);
-  const placingReference =
-    useScopeReferenceStore((s) => s.placingReference) && interactive && refPath === path;
+  const placingReference = useScopeReferenceStore((s) => s.placingReference) && interactive && refPath === path;
   const activePlacing = placing || placingReference;
   const showRefMarker = Boolean(referencePoint?.onReference && referencePoint.path === path);
   const layer = useRef<HTMLDivElement>(null);

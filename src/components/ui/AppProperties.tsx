@@ -394,6 +394,7 @@ export enum Invokes {
   SampleLumaRange = 'sample_luma_range',
   SamplePreviewColor = 'sample_preview_color',
   SamplePreviewPatch = 'sample_preview_patch',
+  FollowScopeReferenceMoves = 'follow_scope_reference_moves',
   SampleScopePoints = 'sample_scope_points',
   SampleScopeReferencePoint = 'sample_scope_reference_point',
   SetScopeReference = 'set_scope_reference',
