@@ -135,6 +135,31 @@ impl PixelStretch {
                 .expect("stretched size matches its samples"),
         )
     }
+
+    /// `mask` (unoriented single-channel mask) stretched to square pixels
+    /// without softening its binary flags.
+    pub fn apply_mask(&self, mask: image::GrayImage) -> image::GrayImage {
+        if self.is_square() {
+            return mask;
+        }
+        let (w, h) = (mask.width() as usize, mask.height() as usize);
+        let (nw, nh) = (self.width(w), self.height(h));
+        if w == 0 || h == 0 || (nw == w && nh == h) {
+            return mask;
+        }
+        let src = mask.as_raw();
+        let mut out = vec![0u8; nw * nh];
+        out.par_chunks_mut(nw).enumerate().for_each(|(oy, row)| {
+            let sy = (oy * h / nh).min(h - 1);
+            let src_row = &src[sy * w..(sy + 1) * w];
+            for (ox, dst) in row.iter_mut().enumerate() {
+                let sx = (ox * w / nw).min(w - 1);
+                *dst = src_row[sx];
+            }
+        });
+        image::GrayImage::from_raw(nw as u32, nh as u32, out)
+            .expect("stretched mask size matches its samples")
+    }
 }
 
 fn gcd(mut a: u64, mut b: u64) -> u64 {

@@ -27,6 +27,13 @@ import { useSettingsStore } from '../../../store/useSettingsStore';
 import type { OverlayMode } from './overlays/CompositionOverlays';
 import { calculateStraightenAngle } from '../../../utils/cropUtils';
 import { pickColorRange } from '../../../utils/colorRanges';
+import {
+  filmBasePickSession,
+  pickFilmBase,
+  setFilmBasePicking,
+  startFilmBasePick,
+  withPickedFilmBase
+} from '../../../utils/negative';
 import { sampleLumaRange } from '../../../utils/lumaSample';
 import TargetedAdjustmentOverlay from './TargetedAdjustmentOverlay';
 import RelightOverlay from './RelightOverlay';
@@ -1842,7 +1849,9 @@ const ImageCanvas = memo(
     const splitView = useEditorStore((state) => state.splitView);
     // The sample points' markers show with the scopes (StudioSamplePoints).
     const scopesVisible = useEditorStore((state) => state.isWaveformVisible);
-    const whiteBalancePicker = useEditorStore((state) => state.isWbPickerActive && state.colorPickerTarget === null);
+    const whiteBalancePicker = useEditorStore(
+      (state) => state.isWbPickerActive && state.colorPickerTarget === null && !state.filmBasePicking
+    );
     // isWbPickerActive also covers the colour editor's picker (Editor.tsx).
     const pickerActive = isWbPickerActive || isLumaPickerActive || (!!tatTarget && isLevelsPicker(tatTarget));
     // Another canvas tool takes the photo's pointer: placing sample points
@@ -2237,6 +2246,17 @@ const ImageCanvas = memo(
         const keepPicker = Boolean(e.evt?.shiftKey);
 
         const requestId = ++whiteBalanceRequestRef.current;
+        if (useEditorStore.getState().filmBasePicking) {
+          const pick = startFilmBasePick(selectedImage.path, adjustments);
+          void pickFilmBase(pick.path, adjustments, x / imgLogicalWidth, y / imgLogicalHeight)
+            .then((base) => {
+              if (!base || requestId !== whiteBalanceRequestRef.current) return;
+              setAdjustments((prev: Adjustments) => withPickedFilmBase(prev, pick, base));
+              if (pick.session === filmBasePickSession()) setFilmBasePicking(false);
+            })
+            .catch((error) => notify.error(`Could not sample the film base: ${error}`));
+          return;
+        }
         const colorTarget = useEditorStore.getState().colorPickerTarget;
         if (colorTarget !== null) {
           void pickColorRange(selectedImage.path, colorTarget, x / imgLogicalWidth, y / imgLogicalHeight)

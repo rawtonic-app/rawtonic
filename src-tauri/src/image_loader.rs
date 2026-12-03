@@ -96,6 +96,10 @@ pub struct LoadImageResult {
     /// for files whose decode it never changes (no lens warp with different
     /// coefficients per plane, `warp_planes_matter_at`).
     pub camera_plane_warp: Option<bool>,
+    /// The RAW source was developed into non-negative sensor-linear camera RGB
+    /// for an active film negative conversion (`DecodeVariant::raw_transmission`);
+    /// None for preview data.
+    pub raw_transmission: Option<bool>,
     /// The RAW data could not be developed and the camera's embedded preview
     /// is shown instead (an unsupported camera or RAW mode, a damaged file).
     pub developed_from_preview: bool,
@@ -123,7 +127,11 @@ pub fn load_and_composite(
         None,
         adjustments,
     )?;
-    match composite_patches_for_render(&base_image, adjustments)? {
+    match rawtonic_engine::image_loader::prepare_render_base(
+        &base_image,
+        adjustments,
+        is_raw_file(path),
+    )? {
         Cow::Borrowed(_) => Ok(base_image),
         Cow::Owned(composited) => Ok(composited),
     }
@@ -861,7 +869,79 @@ fn decoded_cache_key_for(
     if variant.warp_planes == WarpPlanes::Camera {
         key.push_str("\u{1}warp-camera-planes");
     }
+    if variant.raw_transmission {
+        key.push_str("\u{1}raw-transmission");
+    }
     key
+}
+
+/// Loads (or reuses from `develop.decoded_image_cache` when `with_clip_mask`
+/// is false) the non-negative sensor-linear camera-RGB transmission decode of
+/// a RAW photo for `js_adjustments`, caching the decoded image under its
+/// `raw_transmission = true` cache key so enabling Negative immediately after
+/// hits cache without decoding the RAW twice.
+pub(crate) async fn load_raw_transmission_for_recipe(
+    path: &str,
+    js_adjustments: &Value,
+    with_clip_mask: bool,
+    app_handle: &tauri::AppHandle,
+) -> Result<
+    (
+        Arc<DynamicImage>,
+        Option<rawtonic_rawdecode::raw_processing::SensorClip>,
+    ),
+    String,
+> {
+    let develop = tauri::Manager::state::<DevelopSession>(app_handle);
+    let (source_path, _) = parse_virtual_path(path);
+    let source = source_path.to_string_lossy().to_string();
+    let settings = crate::state::settings::current(app_handle);
+    let decoder = decode_preferences(&settings);
+    let mut variant = decode_variant(js_adjustments, &source);
+    variant.raw_transmission = true;
+    let denoise = crate::ai_denoise::option_for(app_handle, js_adjustments, &source_path)
+        .await
+        .ok()
+        .flatten();
+    let key = decoded_cache_key_for(&source, denoise.as_ref(), variant, &decoder);
+    if !with_clip_mask
+        && let Some((cached, _, _)) = develop
+            .decoded_image_cache
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get_measured(&key)
+    {
+        return Ok((cached, None));
+    }
+    let decode_source = source.clone();
+    let decode_settings = settings.clone();
+    let (image, clip, exif, skipped) = tokio::task::spawn_blocking(move || {
+        let bytes = fs::read(&decode_source).map_err(|e| e.to_string())?;
+        let mut options = base_options(&decode_settings, variant);
+        options.mosaic_denoise = denoise.clone();
+        let (image, clip) = rawtonic_engine::image_loader::load_base_image_transmission(
+            &bytes,
+            &decode_source,
+            &options,
+            with_clip_mask,
+            None,
+        )
+        .map_err(|e| e.to_string())?;
+        let skipped = denoise.as_ref().is_some_and(|d| !d.was_applied());
+        let exif = exif_processing::read_exif_data(&decode_source, &bytes);
+        Ok::<_, String>((image, clip, exif, skipped))
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    let image = Arc::new(image);
+    if !skipped {
+        develop
+            .decoded_image_cache
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(key, Arc::clone(&image), exif, None);
+    }
+    Ok((image, clip))
 }
 
 /// Drops the open photograph's source and everything derived from it.
@@ -961,6 +1041,7 @@ pub async fn apply_ai_denoise(
     wide_black: Option<bool>,
     highlight_ratios: Option<bool>,
     camera_plane_warp: Option<bool>,
+    raw_transmission: Option<bool>,
     state: tauri::State<'_, AppState>,
     app_handle: tauri::AppHandle,
 ) -> Result<f32, CommandError> {
@@ -1043,6 +1124,7 @@ pub async fn apply_ai_denoise(
             Some(false) => WarpPlanes::Output,
             None => stored.warp_planes,
         },
+        raw_transmission: raw_transmission.unwrap_or(stored.raw_transmission),
     };
     let recipe = serde_json::json!({
         "aiDenoise": amount,
@@ -1806,6 +1888,7 @@ pub async fn load_image(
                 &source_path_str,
             )))
         .then_some(variant.warp_planes == WarpPlanes::Camera),
+        raw_transmission: Some(variant.raw_transmission),
         developed_from_preview: preview_fallback.is_some(),
         unsupported_nikon_high_efficiency,
         camera_help: matches!(preview_fallback, Some(PreviewFallback::Other(_))),
@@ -2024,6 +2107,7 @@ async fn open_offline(
             wide_black: None,
             highlight_ratios: None,
             camera_plane_warp: None,
+            raw_transmission: None,
             developed_from_preview: false,
             unsupported_nikon_high_efficiency: false,
             camera_help: false,
@@ -2114,6 +2198,7 @@ async fn open_offline(
         wide_black: None,
         highlight_ratios: None,
         camera_plane_warp: None,
+        raw_transmission: None,
         developed_from_preview: false,
         unsupported_nikon_high_efficiency: false,
         camera_help: false,
@@ -2351,6 +2436,7 @@ mod activation_tests {
             black: BlackLevels::Clipped,
             highlights: HighlightRebuild::Offsets,
             warp_planes: WarpPlanes::Output,
+            raw_transmission: false,
         };
         let plain = key("/p/A.ORF", DecodeVariant::default());
         let multiscale = key("/p/A.ORF", ms(true, DeadTest::SameColour));
@@ -2413,6 +2499,11 @@ mod activation_tests {
             ..border
         };
         assert_ne!(key("/p/A.ORF", wide), key("/p/A.ORF", border));
+        let transmission = DecodeVariant {
+            raw_transmission: true,
+            ..wide
+        };
+        assert_ne!(key("/p/A.ORF", transmission), key("/p/A.ORF", wide));
     }
 
     #[test]
@@ -2433,6 +2524,7 @@ mod activation_tests {
                 black: BlackLevels::UnbiasedWide,
                 highlights: HighlightRebuild::Ratios,
                 warp_planes: WarpPlanes::Output,
+                raw_transmission: false,
             }
         );
         let settings = AppSettings::default();
@@ -2450,6 +2542,7 @@ mod activation_tests {
             black: BlackLevels::Clipped,
             highlights: HighlightRebuild::Offsets,
             warp_planes: WarpPlanes::Output,
+            raw_transmission: false,
         };
         assert_eq!(base_options(&settings, variant(true)).color_nr_amount, 0.0);
         assert_eq!(
@@ -2699,6 +2792,7 @@ mod develop_cache_scenarios {
                     image: Arc::new(DynamicImage::new_rgb32f(2, 2)),
                     scale: 1.0,
                     unscaled_crop_offset: (0.0, 0.0),
+                    measures: None,
                 };
                 bases.insert(&image, preparation_key, DIM, base);
             }

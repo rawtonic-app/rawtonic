@@ -1,7 +1,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import { Invokes, type SelectedImage } from '../components/ui/AppProperties';
 import { useEditorStore } from '../store/useEditorStore';
-import type { Adjustments } from './adjustments';
+import { isNegativeActive, type Adjustments } from './adjustments';
 import { browserSamplePoint, type SampleRegion } from './pointerSample';
 
 type Rgb = [number, number, number];
@@ -127,23 +127,47 @@ export function neutralSliders(rgb: Rgb, versions: WhiteBalanceVersions = {}) {
 /** Auto white balance for `image`, as recipe values. RAWs: the Kelvin and
  * tint of the backend's Auto (fitted to Camera Raw's), relative sliders
  * cleared. Files without a camera calibration (JPEG, TIFF, some 4-colour
- * sensors): the relative sliders that neutralise the preview's grey world.
- * `null` while the photo's preview is not ready. */
+ * sensors) and film negatives (`adjustments.negative`): the relative sliders
+ * that neutralise the preview's grey world. `null` while the photo's preview
+ * is not ready or when the negative conversion changed while sampling. */
 export async function autoWhiteBalance(
   image: SelectedImage,
-  versions: WhiteBalanceVersions & Parameters<typeof kelvinRecipe>[0] = {}
+  adjustments: Partial<Adjustments> = {}
 ): Promise<Partial<Adjustments> | null> {
-  if (image.isRaw) {
+  // A film negative's camera white balance describes the light through the
+  // film, not the scene: its positive is balanced on the preview's grey world.
+  const negative = isNegativeActive(adjustments);
+  const startNeg = adjustments.negative ?? null;
+  if (image.isRaw && !negative) {
     const kelvin = await invoke<{ temperature: number; tint: number } | null>(Invokes.AutoWhiteBalance, {
       path: image.path,
-      recipe: kelvinRecipe(versions)
+      recipe: kelvinRecipe(adjustments)
     });
     if (kelvin) {
       return { whiteBalance: 'auto', wbTemperature: kelvin.temperature, wbTint: kelvin.tint, temperature: 0, tint: 0 };
     }
   }
-  const grey = await invoke<Rgb | null>(Invokes.SamplePreviewGreyWorld, { path: image.path });
-  return grey && neutralSliders(grey, versions);
+  const hasRecipe = Object.keys(adjustments).length > 0;
+  const grey = await invoke<Rgb | null>(Invokes.SamplePreviewGreyWorld, {
+    path: image.path,
+    ...(hasRecipe ? { jsAdjustments: adjustments } : {})
+  });
+  const current = useEditorStore.getState();
+  if (
+    hasRecipe &&
+    current.selectedImage?.path === image.path &&
+    (current.adjustments.negative ?? null) !== startNeg
+  ) {
+    return null;
+  }
+  return grey && withoutKelvin(neutralSliders(grey, adjustments), image.isRaw && negative);
+}
+
+/** A relative balance solved on the preview's input for a RAW film negative:
+ * its Kelvin balance (a matrix the renderer applies after the conversion,
+ * on the sampled input) goes back to As Shot, so the solve holds exactly. */
+function withoutKelvin<T extends Partial<Adjustments> | null>(balance: T, rawNegative: boolean): T {
+  return balance && rawNegative ? { ...balance, whiteBalance: 'asShot' as const } : balance;
 }
 
 export async function whiteBalanceForCurrentPreview(request: PreviewSample): Promise<WhiteBalancePick | null> {
@@ -173,12 +197,15 @@ export async function whiteBalanceForCurrentPreview(request: PreviewSample): Pro
     const linear = await invoke<Rgb | null>(Invokes.SamplePreviewWhiteBalance, {
       path: request.image.path,
       normalizedX: request.normalizedX,
-      normalizedY: request.normalizedY
+      normalizedY: request.normalizedY,
+      jsAdjustments: request.adjustments
     });
     if (!linear || !stillCurrent()) return null;
     // RAWs: the white balance in Kelvin and tint, from the camera's own
     // calibration (Lightroom's eyedropper); the relative sliders go to zero.
-    if (request.image.isRaw) {
+    // A film negative's positive takes the relative sliders, which act on it
+    // exactly.
+    if (request.image.isRaw && !isNegativeActive(request.adjustments)) {
       // The recipe says how it solves Kelvin (`kelvinRecipe`), so the pick
       // renders the patch neutral.
       const kelvin = await invoke<{ temperature: number; tint: number } | null>(Invokes.WhiteBalanceFromSample, {
@@ -197,7 +224,10 @@ export async function whiteBalanceForCurrentPreview(request: PreviewSample): Pro
         };
       }
     }
-    return neutralSliders(linear, request.adjustments);
+    return withoutKelvin(
+      neutralSliders(linear, request.adjustments),
+      request.image.isRaw && isNegativeActive(request.adjustments)
+    );
   }
   // The CPU-rendered fallback only has the developed image: correct the
   // remaining cast there on top of the current values. A camera JPEG is only a

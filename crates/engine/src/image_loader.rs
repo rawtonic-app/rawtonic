@@ -288,6 +288,9 @@ pub struct BaseImageOptions {
     pub highlights: HighlightRebuild,
     /// The planes a DNG lens warp moves (`DecodeVariant::warp_planes`).
     pub warp_planes: WarpPlanes,
+    /// Develop RAWs in non-negative sensor-linear camera RGB (`DecodeVariant::raw_transmission`)
+    /// for active film negative conversions.
+    pub raw_transmission: bool,
 }
 
 /// What a recipe asks of the RAW decode beyond the app's preferences. Bases
@@ -328,6 +331,10 @@ pub struct DecodeVariant {
     /// its lateral chromatic aberration correction acts on the camera
     /// colours as the DNG specification defines it.
     pub warp_planes: WarpPlanes,
+    /// Non-negative sensor-linear camera RGB before WB, camera matrix,
+    /// highlight reconstruction and gamut clipping: used for active RAW film
+    /// negatives (`negative::is_active`).
+    pub raw_transmission: bool,
 }
 
 /// The render version from which dead photosites must also be darker than
@@ -479,6 +486,7 @@ pub fn decode_variant_for_frame(adjustments: &Value, source: &str, frame: u32) -
         } else {
             WarpPlanes::Output
         },
+        raw_transmission: is_raw && crate::negative::is_active(adjustments),
     }
 }
 
@@ -513,6 +521,7 @@ impl BaseImageOptions {
             black: BlackLevels::Clipped,
             highlights: HighlightRebuild::Offsets,
             warp_planes: WarpPlanes::Output,
+            raw_transmission: false,
         }
     }
 
@@ -537,6 +546,7 @@ impl BaseImageOptions {
         self.black = variant.black;
         self.highlights = variant.highlights;
         self.warp_planes = variant.warp_planes;
+        self.raw_transmission = variant.raw_transmission;
         self.for_color_noise(variant.multiscale)
     }
 
@@ -656,6 +666,7 @@ pub fn load_base_image_measured(
         black,
         highlights,
         warp_planes,
+        raw_transmission,
     } = options.clone();
     if is_raw_file(path_for_ext_check) {
         let cancelled = cancel_token
@@ -670,17 +681,20 @@ pub fn load_base_image_measured(
                     linear_mode: linear_mode.into(),
                     cancel_token,
                     denoise: mosaic_denoise.as_ref().filter(|_| !use_fast_raw_dev),
-                    draft: draft.as_deref(),
+                    draft: draft.as_deref().filter(|_| !raw_transmission),
                     dead_test,
                     frame_version: frame,
                     black,
                     highlights,
                     warp_planes,
+                    raw_transmission,
                 },
             )
         })) {
             Ok(Ok(mut image)) => {
-                let measures = (!use_fast_raw_dev).then(|| {
+                // Transmission decodes hold the negative scan; measures of a
+                // negative belong to its converted positive (`negative::positive_measures`).
+                let measures = (!use_fast_raw_dev && !raw_transmission).then(|| {
                     let measures = DecodeMeasures::of(&image);
                     measures.record(path_for_ext_check);
                     measures
@@ -688,7 +702,10 @@ pub fn load_base_image_measured(
                 if cancelled.as_ref().is_some_and(|cancelled| cancelled()) {
                     return Err(anyhow!("Load cancelled"));
                 }
-                if !use_fast_raw_dev && (color_nr_amount > 0.0 || sharpening_amount > 0.0) {
+                if !use_fast_raw_dev
+                    && !raw_transmission
+                    && (color_nr_amount > 0.0 || sharpening_amount > 0.0)
+                {
                     let start = Instant::now();
                     {
                         #[cfg(feature = "performance-profiling")]
@@ -1644,6 +1661,115 @@ pub fn load_image_with_orientation(
     };
 
     Ok(DynamicImage::ImageRgb32F(oriented_image.to_rgb32f()))
+}
+
+/// Loads a RAW source directly in non-negative sensor-linear camera RGB
+/// (`raw_transmission = true`) together with its sensor-level clipping data
+/// (`SensorClip`, with exact pre-demosaic clip mask when `with_clip_mask` is
+/// true). Non-RAW files decode normally with `None` for `SensorClip`.
+pub fn load_base_image_transmission(
+    bytes: &[u8],
+    path_for_ext_check: &str,
+    options: &BaseImageOptions,
+    with_clip_mask: bool,
+    cancel_token: Option<rawtonic_runtime::CancelToken>,
+) -> Result<(
+    DynamicImage,
+    Option<rawtonic_rawdecode::raw_processing::SensorClip>,
+)> {
+    if !is_raw_file(path_for_ext_check) {
+        let img = load_base_image(bytes, path_for_ext_check, false, options, cancel_token)?;
+        return Ok((img, None));
+    }
+    let BaseImageOptions {
+        linear_mode,
+        mosaic_denoise,
+        dead_test,
+        frame,
+        black,
+        highlights,
+        warp_planes,
+        ..
+    } = options.clone();
+    match panic::catch_unwind(panic::AssertUnwindSafe(move || {
+        crate::raw_processing::develop_raw_image_transmission(
+            bytes,
+            &rawtonic_rawdecode::raw_processing::DecodeOptions {
+                fast_demosaic: false,
+                linear_mode: linear_mode.into(),
+                cancel_token,
+                denoise: mosaic_denoise.as_ref(),
+                draft: None,
+                dead_test,
+                frame_version: frame,
+                black,
+                highlights,
+                warp_planes,
+                raw_transmission: true,
+            },
+            with_clip_mask,
+        )
+    })) {
+        Ok(Ok((image, clip))) => {
+            crate::allocator::release_freed_memory();
+            Ok((image, Some(clip)))
+        }
+        Ok(Err(e)) => {
+            let classified = classify_raw_develop_error(path_for_ext_check, e);
+            if classified.to_string().contains("Load cancelled") {
+                return Err(classified);
+            }
+            if let Some(preview) = safe_embedded_preview_fallback(bytes, path_for_ext_check) {
+                return Ok((linearize_embedded_preview(preview), None));
+            }
+            Err(classified)
+        }
+        Err(_) => {
+            log::error!(
+                "Panic while processing RAW transmission: {}",
+                path_for_ext_check
+            );
+            if let Some(preview) = safe_embedded_preview_fallback(bytes, path_for_ext_check) {
+                return Ok((linearize_embedded_preview(preview), None));
+            }
+            Err(anyhow!(
+                "Failed to process RAW file: {}",
+                path_for_ext_check
+            ))
+        }
+    }
+}
+
+/// The base a render develops from `pristine` (the decode): a film negative
+/// converted first (`negative::apply_for_recipe`, so retouching, red-eye
+/// detection and correction work on the positive), then the retouching
+/// composited (`composite_patches_for_render`). Render it with
+/// `negative::converted_base_recipe`.
+pub fn prepare_render_base<'a>(
+    pristine: &'a DynamicImage,
+    adjustments: &Value,
+    is_raw: bool,
+) -> Result<Cow<'a, DynamicImage>> {
+    match crate::negative::apply_for_recipe(Cow::Borrowed(pristine), adjustments, is_raw) {
+        Cow::Borrowed(pristine) => composite_patches_for_render(pristine, adjustments),
+        Cow::Owned(positive) => Ok(Cow::Owned(
+            match composite_patches_for_render(&positive, adjustments)? {
+                Cow::Borrowed(_) => positive,
+                Cow::Owned(composited) => composited,
+            },
+        )),
+    }
+}
+
+/// `composite_patches_on_image` of a decode: a film negative converted
+/// first, as [`prepare_render_base`] does.
+pub fn composite_patches_on_source(
+    pristine: &DynamicImage,
+    adjustments: &Value,
+    is_raw: bool,
+) -> Result<DynamicImage> {
+    let positive = crate::negative::apply_for_recipe(Cow::Borrowed(pristine), adjustments, is_raw);
+    composite_patches_on_image(&positive, adjustments)
 }
 
 /// Keep the decoded source available for parametric mask sampling while patches

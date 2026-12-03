@@ -386,6 +386,11 @@ pub fn get_geometry_params_from_json(adjustments: &serde_json::Value) -> Geometr
         manual_vignette_amount: lens.manual_vignette_amount.get() as f32,
         manual_vignette_midpoint: lens.manual_vignette_midpoint.get() as f32,
     };
+    // A film negative's base already holds the vignetting correction (made
+    // on the scan by `negative::apply_for_recipe`).
+    if crate::negative::is_converted(adjustments) {
+        params.lens_vignette_enabled = false;
+    }
     let own = has_own_tca(&params);
     params.auto_ca = crate::lateral_ca::applies(adjustments, own);
     params.auto_ca_versus_own = !params.auto_ca
@@ -1505,6 +1510,52 @@ fn lens_strength(params: &GeometryParams) -> (f64, f64) {
         (1.0, 1.0)
     } else {
         (1.0, 0.8)
+    }
+}
+
+/// The geometry warp's lens vignetting correction as a gain by source
+/// pixel, for a stage that corrects the source itself (a film negative's
+/// scan, `negative::apply_for_recipe`): the same gain the warp's `shade`
+/// applies at that source position. None when the warp corrects none.
+#[derive(Debug, Clone, Copy)]
+pub struct VignetteGain {
+    cx: f64,
+    cy: f64,
+    hd: f64,
+    k: [f64; 3],
+    amount: f64,
+}
+
+impl VignetteGain {
+    pub fn of(params: &GeometryParams, width: u32, height: u32) -> Option<Self> {
+        let k = [
+            params.vig_k1 as f64,
+            params.vig_k2 as f64,
+            params.vig_k3 as f64,
+        ];
+        let amount = (params.lens_vignette_amount as f64) * lens_strength(params).1;
+        let active =
+            params.lens_vignette_enabled && k.iter().any(|k| k.abs() > 1e-6) && amount > 0.01;
+        let (cx, cy) = ((width as f32 / 2.0) as f64, (height as f32 / 2.0) as f64);
+        active.then_some(Self {
+            cx,
+            cy,
+            hd: (cx * cx + cy * cy).sqrt(),
+            k,
+            amount,
+        })
+    }
+
+    /// The gain at source pixel (`x`, `y`).
+    pub fn at(&self, x: f32, y: f32) -> f32 {
+        let (dx, dy) = (x as f64 - self.cx, y as f64 - self.cy);
+        let r2 = (dx * dx + dy * dy) / (self.hd * self.hd);
+        let v = 1.0 + self.k[0] * r2 + self.k[1] * r2 * r2 + self.k[2] * r2 * r2 * r2;
+        if v > 1e-6 {
+            (1.0 + (1.0 / v - 1.0) * self.amount) as f32
+        } else {
+            1.0
+        }
     }
 }
 
@@ -4146,6 +4197,7 @@ pub fn plan_transformed_region_with(
         || adjustments[effects::LENS_BLUR_ENABLED.name()]
             .as_bool()
             .unwrap_or(false)
+        || crate::negative::is_active(adjustments)
     {
         return None;
     }

@@ -629,6 +629,39 @@ describe('sourceDevelopToApply', () => {
     ).toBeNull();
     expect(sourceDevelopToApply(base, { ...v2, renderVersion: 14 }, false)).toBeNull();
   });
+
+  it('develops a RAW again in camera-RGB transmission when Negative turns on or off', () => {
+    const base = {
+      ...multiscaleBase,
+      deadPixelAdjacent: true,
+      unbiasedBlack: true,
+      borderBlack: true,
+      highlightRatios: true
+    };
+    const normal = { ...base, rawTransmission: false };
+    const tx = { ...base, rawTransmission: true };
+    const negOn = {
+      ...v2,
+      renderVersion: 13,
+      negative: {
+        version: 1,
+        enabled: true,
+        type: 'color' as const,
+        base: [0.7, 0.4, 0.2] as [number, number, number],
+        highlight: [0.07, 0.04, 0.02] as [number, number, number],
+        balance: [0, 0, 0] as [number, number, number],
+        exposure: 0,
+        grade: 0
+      }
+    };
+    const negOff = { ...negOn, negative: { ...negOn.negative, enabled: false } };
+    expect(sourceDevelopToApply(normal, negOff, false)).toBeNull();
+    expect(sourceDevelopToApply(tx, negOn, false)).toBeNull();
+    expect(sourceDevelopToApply(normal, negOn, false)).toMatchObject({ rawTransmission: true });
+    expect(sourceDevelopToApply(tx, negOff, false)).toMatchObject({ rawTransmission: false });
+    expect(developmentSignature(negOn, true)).not.toBe(developmentSignature(negOff, true));
+    expect(developmentSignature(negOff, true)).toBe(developmentSignature({ ...v2, renderVersion: 13 }, true));
+  });
 });
 
 describe('developmentSignature', () => {

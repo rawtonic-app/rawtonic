@@ -1539,7 +1539,11 @@ fn load_source(
         return Ok((image, 1.0, facts, "decoded"));
     }
     let wanted = crate::image_loader::decode_variant(recipe, &source_str);
-    let proxy_fits = !is_raw || crate::preview_proxy::may_stand_for_variant(&source_path, wanted);
+    // A film negative converts the full-resolution decode (the conversion is
+    // not linear: a reduced proxy or fast decode averages transmittance first).
+    let negative = !reduced_source_allowed(recipe);
+    let proxy_fits =
+        !negative && (!is_raw || crate::preview_proxy::may_stand_for_variant(&source_path, wanted));
     if let Some(proxy) = state
         .source
         .proxy_memory
@@ -1558,10 +1562,27 @@ fn load_source(
         return Ok((proxy.image, scale, facts, "proxy-memory"));
     }
     let settings = crate::state::settings::current(app_handle);
-    if is_raw && let Some(found) = preview_on_disk(&source_path, recipe, &settings) {
+    if is_raw
+        && !negative
+        && let Some(found) = preview_on_disk(&source_path, recipe, &settings)
+    {
         return Ok(found);
     }
-    decode(&source_path, &source_str, is_raw, &settings, recipe)
+    decode(
+        &source_path,
+        &source_str,
+        is_raw,
+        is_raw && !negative,
+        &settings,
+        recipe,
+    )
+}
+
+/// Whether a cell of `recipe` may develop from a reduced source (a preview
+/// proxy, a fast decode): not a film negative, whose conversion is not
+/// linear and reads the full-resolution decode, as the export does.
+fn reduced_source_allowed(recipe: &serde_json::Value) -> bool {
+    !rawtonic_engine::negative::is_active(recipe)
 }
 
 /// A RAW cell's source from the previews on disk (`load_source`): the
@@ -1608,16 +1629,17 @@ fn decode(
     source_path: &Path,
     source_str: &str,
     is_raw: bool,
+    fast: bool,
     settings: &crate::app_settings::AppSettings,
     recipe: &serde_json::Value,
 ) -> Result<(Arc<DynamicImage>, f32, Facts, &'static str), String> {
     let bytes = read_file_mapped(source_path).map_err(|e| e.to_string())?;
     let image = crate::image_loader::load_base_image_for_recipe(
-        &bytes, source_str, is_raw, settings, None, None, recipe,
+        &bytes, source_str, fast, settings, None, None, recipe,
     )
     .map_err(|e| e.to_string())?;
     let (width, height) = image.dimensions();
-    let scale = if is_raw {
+    let scale = if fast {
         crate::raw_processing::get_fast_demosaic_scale_factor(
             &bytes,
             width,
@@ -1808,6 +1830,7 @@ fn prepare_in(
             } else {
                 None
             };
+            let measures = base.measures.or(facts.measures);
             memory
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
@@ -1819,10 +1842,10 @@ fn prepare_in(
                         dim,
                         base: base.clone(),
                         mask_source: mask_source.clone(),
-                        measures: facts.measures,
+                        measures,
                     },
                 );
-            (base, mask_source, facts.measures, kind)
+            (base, mask_source, measures, kind)
         }
     };
     Ok(Some(Prepared {
@@ -3095,6 +3118,10 @@ fn prepare_region_unstamped(
         dim,
         scale,
     )?;
+    let mut facts = facts;
+    if let Some(measures) = base.measures {
+        facts.measures = Some(measures);
+    }
     let s = base.scale;
     let (base_w, base_h) = base.image.dimensions();
     let [x, y, w, h] = reduced_region_rect(&base, facts, area, zoom, recipe);
@@ -3175,7 +3202,9 @@ pub(crate) fn full_size_of(path: &str) -> Option<(u32, u32)> {
 /// says the rest): retouching and masks that read the warped photograph
 /// need all of it.
 fn region_from_rows_possible(recipe: &serde_json::Value) -> bool {
+    // A film negative converts the whole full-resolution decode.
     if crate::image_loader::has_base_retouch(recipe)
+        || rawtonic_engine::negative::is_active(recipe)
         || crate::image_loader::retouch_needs_full_resolution(recipe)
     {
         return false;
@@ -4380,7 +4409,7 @@ fn develop_interim_region(
     interim: &Interim,
 ) -> Result<Region, String> {
     let start = Instant::now();
-    let facts = interim.facts;
+    let mut facts = interim.facts;
     let scale = zoom.scale.min(interim.scale).min(1.0);
     let dim = ((facts.full_width.max(facts.full_height) as f32 * scale).ceil() as u32).max(1) + 2;
     let base = crate::editor_preview::interim_preview_base(
@@ -4393,6 +4422,9 @@ fn develop_interim_region(
         dim,
         scale,
     )?;
+    if let Some(measures) = base.measures {
+        facts.measures = Some(measures);
+    }
     let (shown_w, shown_h) = shown_size(recipe, facts);
     let visible =
         gpu_processing::multi_view::zoomed_region(area, [shown_w, shown_h], zoom, REGION_MARGIN);
@@ -5167,6 +5199,7 @@ mod tests {
                 image: Arc::clone(image),
                 scale: 0.2,
                 unscaled_crop_offset: (0.0, 0.0),
+                measures: None,
             },
             mask_source: None,
             source_kind: "base-cache",
@@ -6147,6 +6180,18 @@ mod tests {
         .map(|(path, ..)| path)
         .collect();
         assert_eq!(order, ["large", "small", "unknown", "pending"]);
+    }
+
+    #[test]
+    fn negative_cells_develop_from_the_full_decode() {
+        let negative = serde_json::json!({"negative": {"version": 1, "enabled": true,
+            "base": [0.7, 0.4, 0.2], "highlight": [0.07, 0.04, 0.02]}});
+        assert!(!reduced_source_allowed(&negative));
+        assert!(!region_from_rows_possible(&negative));
+        assert!(!interim_region_possible(&negative));
+        let off = serde_json::json!({"negative": {"version": 1, "enabled": false}});
+        assert!(reduced_source_allowed(&off));
+        assert!(reduced_source_allowed(&serde_json::json!({})));
     }
 
     #[test]

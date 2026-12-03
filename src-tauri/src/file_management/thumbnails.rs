@@ -930,18 +930,27 @@ fn retouched_base<'a>(
     pristine_source: &'a DynamicImage,
     adjustments: &serde_json::Value,
     scale: f32,
+    is_raw: bool,
 ) -> anyhow::Result<Cow<'a, DynamicImage>> {
     if scale == 1.0 {
-        return image_loader::composite_patches_for_render(pristine_source, adjustments);
+        return rawtonic_engine::image_loader::prepare_render_base(
+            pristine_source,
+            adjustments,
+            is_raw,
+        );
     }
+    let source = rawtonic_engine::negative::apply_for_recipe(
+        Cow::Borrowed(pristine_source),
+        adjustments,
+        is_raw,
+    );
     // A reduced source leaves Lightroom's spots and red eyes not yet placed
     // out, and places patches, spots and faces (in full-resolution pixels)
     // at its scale, as reduced copies do.
     if image_loader::has_base_retouch(adjustments) {
-        image_loader::composite_patches_on_scaled_image(pristine_source, adjustments, scale)
-            .map(Cow::Owned)
+        image_loader::composite_patches_on_scaled_image(&source, adjustments, scale).map(Cow::Owned)
     } else {
-        Ok(Cow::Borrowed(pristine_source))
+        Ok(source)
     }
 }
 
@@ -1248,7 +1257,11 @@ fn develop_thumbnail_with_source(
     // A preview proxy (preview_proxy.rs) develops the thumbnail like the
     // editor does, also for never-edited RAWs (RAW defaults and the camera's
     // lens data), so the Library and the placeholder show the edited look.
-    let proxy = (is_raw && preloaded_image.is_none() && gpu_context.is_some())
+    // A film negative converts the full-resolution decode, as the editor and
+    // the export do (the conversion is not linear: a reduced proxy or fast
+    // decode would average transmittance before converting).
+    let negative = rawtonic_engine::negative::is_active(&adjustments);
+    let proxy = (is_raw && !negative && preloaded_image.is_none() && gpu_context.is_some())
         .then(|| stored_proxy(&source_path, &adjustments, &settings))
         .flatten();
     let (metadata, adjustments) = match (&proxy, metadata) {
@@ -1425,7 +1438,7 @@ fn develop_thumbnail_with_source(
                     image_loader::load_base_image_for_recipe(
                         file_slice,
                         &source_path_str,
-                        true,
+                        !negative,
                         &settings,
                         None,
                         None,
@@ -1443,7 +1456,7 @@ fn develop_thumbnail_with_source(
                     _ => decode(),
                 }?;
 
-                if is_raw {
+                if is_raw && !negative {
                     raw_scale_factor = crate::raw_processing::get_fast_demosaic_scale_factor(
                         file_slice,
                         img.width(),
@@ -1457,7 +1470,8 @@ fn develop_thumbnail_with_source(
                 Cow::Owned(img)
             };
 
-            let composite_image = retouched_base(&pristine_source, &adjustments, raw_scale_factor)?;
+            let composite_image =
+                retouched_base(&pristine_source, &adjustments, raw_scale_factor, is_raw)?;
             // A full decode's size places Lightroom masks still in their
             // imported form, as for exports (`lightroom_masks`).
             let decoded_size = (raw_scale_factor == 1.0).then(|| pristine_source.dimensions());
@@ -1469,8 +1483,12 @@ fn develop_thumbnail_with_source(
                     warped_scale_factor = input.width() as f32 / proxy.full_width.max(1) as f32;
                     Cow::Owned(DynamicImage::ImageRgb32F((**input).clone()))
                 }
-                _ => apply_geometry_warp(composite_image, &meta.adjustments, is_raw)
-                    .map_err(anyhow::Error::msg)?,
+                _ => apply_geometry_warp(
+                    composite_image,
+                    &rawtonic_engine::negative::converted_base_recipe(&meta.adjustments),
+                    is_raw,
+                )
+                .map_err(anyhow::Error::msg)?,
             };
 
             let blurred_image = crate::lens_blur::apply_lens_blur(warped_image, &meta.adjustments);
@@ -1642,12 +1660,22 @@ fn develop_thumbnail_with_source(
         let tm_override = crate::image_processing::resolve_tonemapper_override(&settings, is_raw);
         let mut gpu_adjustments =
             get_all_adjustments_from_json(&meta.adjustments, is_raw, tm_override);
-        // A preview: the measures of the decode it was made from; a fast
-        // development: the last full decode's.
+        // A film negative's measures belong to the converted positive (already
+        // cropped in `cropped_preview`), not the scan. Otherwise: a preview's
+        // decode measures, or a fast development's last full decode's.
+        let positive_measures = negative.then(|| {
+            rawtonic_engine::negative::positive_measures(
+                &cropped_preview,
+                &serde_json::Value::Null,
+                is_raw,
+            )
+        });
+        let measures =
+            positive_measures.or_else(|| proxy.as_ref().and_then(|proxy| proxy.measures));
         crate::baseline_exposure::apply_base_look(
             &mut gpu_adjustments.global,
             &source_path_str,
-            proxy.as_ref().and_then(|proxy| proxy.measures).as_ref(),
+            measures.as_ref(),
             crate::photo_library::library_of_str(&source_path_str).as_deref(),
         );
         gpu_adjustments.global.detail_scale = total_scale;
@@ -1687,14 +1715,14 @@ fn develop_thumbnail_with_source(
     }
 
     let mut final_image = if let Some(img) = preloaded_image {
-        image_loader::composite_patches_on_image(img, &adjustments)?
+        rawtonic_engine::image_loader::composite_patches_on_source(img, &adjustments, is_raw)?
     } else {
         match read_file_mapped(&source_path) {
             Ok(mmap) => image_loader::load_and_composite(
                 &mmap,
                 &source_path_str,
                 &adjustments,
-                true,
+                !negative,
                 &settings,
                 None,
             )?,
@@ -1705,7 +1733,7 @@ fn develop_thumbnail_with_source(
                     &bytes,
                     &source_path_str,
                     &adjustments,
-                    true,
+                    !negative,
                     &settings,
                     None,
                 )?
@@ -5134,7 +5162,7 @@ mod face_retouch_thumbnail_tests {
     #[test]
     fn a_reduced_proxy_places_the_face_retouch_where_the_full_render_does() {
         let (full, recipe) = skin_and_recipe();
-        let on_full = retouched_base(&full, &recipe, 1.0).unwrap();
+        let on_full = retouched_base(&full, &recipe, 1.0, true).unwrap();
         assert!(
             luma_at(&on_full, 60, 70) > 0.2,
             "the full render heals the spot"
@@ -5143,7 +5171,7 @@ mod face_retouch_thumbnail_tests {
         let proxy = full.resize_exact(100, 80, image::imageops::FilterType::Triangle);
         let spot = luma_at(&proxy, 30, 35);
         assert!(spot < 0.2, "the proxy shows the spot ({spot})");
-        let on_proxy = retouched_base(&proxy, &recipe, 0.5).unwrap();
+        let on_proxy = retouched_base(&proxy, &recipe, 0.5, true).unwrap();
         let healed = luma_at(&on_proxy, 30, 35);
         assert!(healed > 0.2, "the proxy heals the same spot ({healed})");
         // Nothing is retouched where the full render leaves the skin alone.

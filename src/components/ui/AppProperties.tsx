@@ -51,8 +51,8 @@ export enum Invokes {
   DeleteFilesWithAssociated = 'delete_files_with_associated',
   DeleteFilesFromDisk = 'delete_files_from_disk',
   SharedTrashRefusal = 'shared_trash_refusal',
-  PreviewNegativeConversion = 'preview_negative_conversion',
-  ConvertNegatives = 'convert_negatives',
+  AnalyzeNegative = 'analyze_negative',
+  SampleFilmBase = 'sample_film_base',
   ClearImageCaches = 'clear_image_caches',
   CalculateGuidedPerspective = 'calculate_guided_perspective',
   SessionIngestPreview = 'session_ingest_preview',
@@ -958,6 +958,10 @@ export interface LoadImageResult {
    * 14); null for preview data and for files whose decode it never changes
    * (no lens warp with different coefficients per plane). */
   camera_plane_warp?: boolean | null;
+  /** The RAW was developed in non-negative sensor-linear camera RGB
+   * (`DecodeVariant::raw_transmission`) for an active film negative
+   * conversion; null for preview data or non-RAW files. */
+  raw_transmission?: boolean | null;
   /** The RAW data could not be developed; the camera's embedded preview is
    * shown. */
   developed_from_preview?: boolean;
@@ -1092,6 +1096,11 @@ export interface SelectedImage {
   cameraPlaneWarp?: boolean;
   /** A lens warp the source failed to develop for (not retried). */
   cameraPlaneWarpFailed?: boolean;
+  /** The decoded RAW was developed in non-negative sensor-linear camera RGB
+   * (`isNegativeActive`); unknown for preview data and non-RAW files. */
+  rawTransmission?: boolean;
+  /** A raw-transmission mode the source failed to develop for (not retried). */
+  rawTransmissionFailed?: boolean;
   /** The RAW is offline: the photograph shows (and is edited on) this preview. */
   offline?: OfflinePreview | null;
   unsupportedNikonHighEfficiency?: boolean;

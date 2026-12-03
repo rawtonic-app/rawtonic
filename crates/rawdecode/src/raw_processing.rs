@@ -52,6 +52,26 @@ pub struct DecodeOptions<'a> {
     pub black: crate::black_bias::BlackLevels,
     pub highlights: crate::highlight_reconstruction::HighlightRebuild,
     pub warp_planes: crate::dng_opcodes::WarpPlanes,
+    /// Develop into non-negative sensor-linear camera RGB (black 0, sensor
+    /// white 1) without white balance, camera matrix, highlight reconstruction
+    /// or gamut clipping: the transmission basis for film negative conversion.
+    pub raw_transmission: bool,
+}
+
+/// Sensor-level saturation information captured from the RAW mosaic before
+/// white balance, colour matrix, highlight reconstruction or lens vignetting
+/// (`develop_raw_image_transmission`).
+#[derive(Clone, Debug)]
+pub struct SensorClip {
+    /// Per-channel (R, G, B) saturation thresholds in normalized sensor-white
+    /// units (`0..=1`, black = 0, sensor white = 1): measured by
+    /// `detect_clip_levels` (+ Sony SR2 linear white), or `0.98` when a
+    /// channel did not saturate in the file.
+    pub thresholds: [f32; 3],
+    /// Oriented mask (`255` = clipped on the sensor, `0` = unclipped) at the
+    /// developed image's resolution, built from the raw mosaic before
+    /// demosaicing. `None` when not requested.
+    pub mask: Option<image::GrayImage>,
 }
 
 /// Receives the draft of a full development (`develop_raw_image`):
@@ -79,10 +99,46 @@ impl std::fmt::Debug for DraftSink {
 /// `renderVersion` decides all four), `frame_version` the frame
 /// (source_frame.rs; the recipe's `sourceFrameVersion`).
 pub fn develop_raw_image(file_bytes: &[u8], options: &DecodeOptions<'_>) -> Result<DynamicImage> {
-    let (developed_image, orientation) = develop_internal(file_bytes, options)?;
+    let (developed_image, orientation, _) = develop_internal(file_bytes, options, false)?;
     #[cfg(feature = "performance-profiling")]
     let _orientation_stage = crate::performance::PerformanceStage::new("raw_orientation");
     Ok(apply_orientation(developed_image, orientation))
+}
+
+/// Develop RAW bytes into oriented, non-negative sensor-linear camera RGB
+/// (`DecodeOptions::raw_transmission = true`) together with sensor-level
+/// clipping information (`SensorClip`, and an exact pre-demosaic clip mask
+/// when `with_clip_mask` is true). Used by film negative analysis and
+/// conversion so out-of-sRGB channels are never driven negative or clamped
+/// opaque, and sensor clipping is read before white balance, camera matrix
+/// and highlight reconstruction.
+pub fn develop_raw_image_transmission(
+    file_bytes: &[u8],
+    options: &DecodeOptions<'_>,
+    with_clip_mask: bool,
+) -> Result<(DynamicImage, SensorClip)> {
+    let transmission = DecodeOptions {
+        fast_demosaic: options.fast_demosaic,
+        linear_mode: options.linear_mode,
+        cancel_token: options.cancel_token.clone(),
+        denoise: options.denoise,
+        draft: None,
+        dead_test: options.dead_test,
+        frame_version: options.frame_version,
+        black: options.black,
+        highlights: options.highlights,
+        warp_planes: options.warp_planes,
+        raw_transmission: true,
+    };
+    let (developed_image, orientation, mut clip) =
+        develop_internal(file_bytes, &transmission, with_clip_mask)?;
+    #[cfg(feature = "performance-profiling")]
+    let _orientation_stage = crate::performance::PerformanceStage::new("raw_orientation");
+    let oriented = apply_orientation(developed_image, orientation);
+    clip.mask = clip
+        .mask
+        .map(|mask| apply_orientation(DynamicImage::ImageLuma8(mask), orientation).into_luma8());
+    Ok((oriented, clip))
 }
 
 fn is_linear_raw_format(raw_image: &RawImage) -> bool {
@@ -165,7 +221,8 @@ fn recover_clipped_pixel(r: f32, g: f32, b: f32) -> (f32, f32, f32) {
 fn develop_internal(
     file_bytes: &[u8],
     options: &DecodeOptions<'_>,
-) -> Result<(DynamicImage, Orientation)> {
+    with_clip_mask: bool,
+) -> Result<(DynamicImage, Orientation, SensorClip)> {
     let DecodeOptions {
         fast_demosaic,
         linear_mode,
@@ -176,6 +233,7 @@ fn develop_internal(
         black,
         highlights,
         warp_planes,
+        raw_transmission,
         ..
     } = *options;
     let cancel_token = &options.cancel_token;
@@ -484,13 +542,41 @@ fn develop_internal(
         }),
         _ => clip_levels,
     };
+    let denominator = (original_white_level - original_black_level).max(1.0);
+    let sensor_thresholds: [f32; 3] = std::array::from_fn(|c| {
+        clip_levels
+            .as_ref()
+            .and_then(|levels| levels.thresholds[c])
+            .map(|level| ((level - original_black_level) / denominator).clamp(0.5, 1.0))
+            .unwrap_or(0.98)
+    });
+    let mosaic_clip_mask = if raw_transmission
+        && with_clip_mask
+        && is_rgb_mosaic
+        && superccd.is_none()
+        && !fast_demosaic
+    {
+        build_mosaic_clip_mask(
+            &raw_image,
+            active,
+            original_black_level,
+            denominator,
+            sensor_thresholds,
+        )
+    } else {
+        None
+    };
+
     let mut reconstructed = None;
 
     check_cancel()?;
     // OpcodeList2 (lens shading per CFA colour, mostly phones) acts on the
     // normalised mosaic, as does the reconstruction. Scaling here leaves
     // black 0 and white 1, so rawler's own Rescale step becomes a no-op.
-    if (!cfa_opcodes.is_empty() || clip_levels.is_some())
+    // Transmission decodes skip highlight reconstruction so sensor-clipped
+    // regions (light tables, overexposed rebates) keep their saturation.
+    let run_highlights = !raw_transmission && clip_levels.is_some();
+    if (!cfa_opcodes.is_empty() || run_highlights)
         && matches!(raw_image.photometric, RawPhotometricInterpretation::Cfa(_))
         && raw_image.cpp == 1
     {
@@ -501,7 +587,7 @@ fn develop_internal(
         if let (RawPhotometricInterpretation::Cfa(config), rawler::RawImageData::Float(data)) =
             (&raw_image.photometric, &mut raw_image.data)
         {
-            if let Some(levels) = &clip_levels {
+            if run_highlights && let Some(levels) = &clip_levels {
                 #[cfg(feature = "performance-profiling")]
                 let _stage = crate::performance::PerformanceStage::new("raw_highlights");
                 let started = std::time::Instant::now();
@@ -548,9 +634,10 @@ fn develop_internal(
     // With rebuilt channels the inherited desaturation of bright pixels is
     // neither needed nor wanted (it would grey the recovered sky again).
     // Floating-point linear DNGs (HDR and other merges) hold real values
-    // above white, never clipped ones.
+    // above white, never clipped ones. Transmission decodes never desaturate
+    // bright channels either (an orange film base sits above 0.5).
     let float_linear = is_linear_format && matches!(raw_image.data, rawler::RawImageData::Float(_));
-    let desaturate_clipped = reconstructed.is_none() && !float_linear;
+    let desaturate_clipped = !raw_transmission && reconstructed.is_none() && !float_linear;
 
     // Colours beyond sRGB keep their negative channels; the normalisation
     // limits them to the ProPhoto gamut.
@@ -558,7 +645,7 @@ fn develop_internal(
         keep_negative: true,
         ..RawDevelop::default()
     };
-    let calibrated = !is_linear_format || apply_calibration;
+    let calibrated = !raw_transmission && (!is_linear_format || apply_calibration);
     let lens_context =
         (!dng_opcodes.is_empty()).then(|| DngLensContext::new(&raw_image, calibrated));
 
@@ -575,16 +662,24 @@ fn develop_internal(
                 && step != ProcessingStep::Demosaic
                 && step != ProcessingStep::CropActiveArea
                 && step != ProcessingStep::CropDefault
-                && (apply_calibration || step != ProcessingStep::Calibrate)
+                && (!raw_transmission || step != ProcessingStep::WhiteBalance)
+                && ((apply_calibration && !raw_transmission) || step != ProcessingStep::Calibrate)
         });
     } else if fast_demosaic {
         developer.demosaic_algorithm = DemosaicAlgorithm::Speed;
-        developer.steps.retain(|&step| step != ProcessingStep::SRgb);
+        developer.steps.retain(|&step| {
+            step != ProcessingStep::SRgb
+                && (!raw_transmission
+                    || (step != ProcessingStep::WhiteBalance && step != ProcessingStep::Calibrate))
+        });
     } else {
-        developer.steps.retain(|&step| step != ProcessingStep::SRgb);
+        developer.steps.retain(|&step| {
+            step != ProcessingStep::SRgb
+                && (!raw_transmission
+                    || (step != ProcessingStep::WhiteBalance && step != ProcessingStep::Calibrate))
+        });
     }
 
-    let denominator = (original_white_level - original_black_level).max(1.0);
     let rescale_factor = (u32::MAX as f32 - original_black_level) / denominator;
 
     let baseline_exposure = dng_baseline_exposure(decoder.as_ref());
@@ -621,9 +716,13 @@ fn develop_internal(
                     .par_iter_mut()
                     .with_min_len(16_384)
                     .for_each(|p| {
-                        let [mut r, mut g, mut b] = crate::gamut::floor_to_prophoto(
-                            [p[0], p[1], p[2]].map(|v| v * rescale_factor),
-                        );
+                        let [mut r, mut g, mut b] = if raw_transmission {
+                            [p[0], p[1], p[2]].map(|v| (v * rescale_factor).max(0.0))
+                        } else {
+                            crate::gamut::floor_to_prophoto(
+                                [p[0], p[1], p[2]].map(|v| v * rescale_factor),
+                            )
+                        };
 
                         if is_linear_format && apply_ungamma {
                             r = srgb_to_linear(r.max(0.0));
@@ -637,9 +736,10 @@ fn develop_internal(
                             (r, g, b)
                         };
 
-                        p[0] = rec_r.clamp(low, clamp_limit);
-                        p[1] = rec_g.clamp(low, clamp_limit);
-                        p[2] = rec_b.clamp(low, clamp_limit);
+                        let floor = if raw_transmission { 0.0 } else { low };
+                        p[0] = rec_r.clamp(floor, clamp_limit);
+                        p[1] = rec_g.clamp(floor, clamp_limit);
+                        p[2] = rec_b.clamp(floor, clamp_limit);
                     });
             }
             Intermediate::FourColor(pixels) => {
@@ -720,6 +820,7 @@ fn develop_internal(
     if let Some(sink) = draft
         && !fast_demosaic
         && !is_linear_format
+        && !raw_transmission
         && superccd.is_none()
     {
         check_cancel()?;
@@ -740,15 +841,22 @@ fn develop_internal(
         draft_developer
             .steps
             .retain(|&step| step != ProcessingStep::SRgb);
-        let developed = develop_rgb_mosaic(&mut draft_raw, rescale_factor, true, &cancelled, None)
-            .and_then(|own| match own {
-                Some(intermediate) => Ok(intermediate),
-                None => Ok(draft_developer.develop_intermediate(&draft_raw)?),
-            })
-            .and_then(|intermediate| {
-                drop(draft_raw);
-                finish(intermediate)
-            });
+        let developed = develop_rgb_mosaic(
+            &mut draft_raw,
+            rescale_factor,
+            true,
+            false,
+            &cancelled,
+            None,
+        )
+        .and_then(|own| match own {
+            Some(intermediate) => Ok(intermediate),
+            None => Ok(draft_developer.develop_intermediate(&draft_raw)?),
+        })
+        .and_then(|intermediate| {
+            drop(draft_raw);
+            finish(intermediate)
+        });
         match developed {
             Ok(image) => {
                 let image = apply_orientation(stretch.apply(image), orientation);
@@ -788,6 +896,7 @@ fn develop_internal(
                 &mut raw_image,
                 rescale_factor,
                 fast_demosaic,
+                raw_transmission,
                 &cancelled,
                 shadow_means
                     .as_ref()
@@ -818,7 +927,22 @@ fn develop_internal(
     if !stretch.is_square() {
         check_cancel()?;
     }
-    Ok((stretch.apply(developed), orientation))
+    let mosaic_clip_mask =
+        mosaic_clip_mask.filter(|mask| mask.dimensions() == (developed.width(), developed.height()));
+    let mosaic_clip_mask = if with_clip_mask && mosaic_clip_mask.is_none() {
+        Some(build_rgb_clip_mask(&developed, sensor_thresholds))
+    } else {
+        mosaic_clip_mask
+    };
+    let stretched_mask = mosaic_clip_mask.map(|mask| stretch.apply_mask(mask));
+    Ok((
+        stretch.apply(developed),
+        orientation,
+        SensorClip {
+            thresholds: sensor_thresholds,
+            mask: stretched_mask,
+        },
+    ))
 }
 
 #[cfg(test)]
@@ -2003,6 +2127,7 @@ fn develop_rgb_mosaic(
     raw_image: &mut RawImage,
     rescale_factor: f32,
     draft: bool,
+    raw_transmission: bool,
     cancelled: crate::demosaic::Cancel,
     shadow_means: Option<(&crate::black_bias::ShadowMeans, usize)>,
 ) -> Result<Option<Intermediate>> {
@@ -2095,23 +2220,42 @@ fn develop_rgb_mosaic(
     // keep those pages until they collect.
     rayon::broadcast(|_| crate::allocator::release_freed_memory());
 
-    // Camera to linear sRGB as rawler's Calibrate step, back in rawler's
-    // units (the caller rescales to sensor white).
-    let mut xyz2cam = [[0.0f32; 3]; 4];
-    for (i, row) in color_matrix.as_chunks::<3>().0.iter().enumerate() {
-        xyz2cam[i] = [row[0], row[1], row[2]];
-    }
-    let cam2rgb = pseudo_inverse(normalize(multiply(&xyz2cam, &SRGB_TO_XYZ_D65)));
     let unscale = 1.0 / rescale_factor;
-    // Negative channels (colours beyond sRGB) stay; the normalisation limits
-    // them to the ProPhoto gamut.
-    rgb.par_iter_mut().with_min_len(16_384).for_each(|p| {
-        let [r, g, b] = *p;
-        for (k, out) in p.iter_mut().enumerate() {
-            let v = cam2rgb[k][0] * r + cam2rgb[k][1] * g + cam2rgb[k][2] * b;
-            *out = v * unscale;
+    if raw_transmission {
+        // Pure sensor-linear camera RGB before white balance and camera
+        // matrix: undo the demosaicing WB multipliers and clamp negatives
+        // (demosaic ringing at black) to 0 so transmittance stays non-negative.
+        let inv_wb: [f32; 3] = std::array::from_fn(|k| {
+            let w = wb[k];
+            if w.is_finite() && w > 1e-6 {
+                1.0 / w
+            } else {
+                1.0
+            }
+        });
+        rgb.par_iter_mut().with_min_len(16_384).for_each(|p| {
+            for k in 0..3 {
+                p[k] = (p[k] * inv_wb[k]).max(0.0) * unscale;
+            }
+        });
+    } else {
+        // Camera to linear sRGB as rawler's Calibrate step, back in rawler's
+        // units (the caller rescales to sensor white).
+        let mut xyz2cam = [[0.0f32; 3]; 4];
+        for (i, row) in color_matrix.as_chunks::<3>().0.iter().enumerate() {
+            xyz2cam[i] = [row[0], row[1], row[2]];
         }
-    });
+        let cam2rgb = pseudo_inverse(normalize(multiply(&xyz2cam, &SRGB_TO_XYZ_D65)));
+        // Negative channels (colours beyond sRGB) stay; the normalisation limits
+        // them to the ProPhoto gamut.
+        rgb.par_iter_mut().with_min_len(16_384).for_each(|p| {
+            let [r, g, b] = *p;
+            for (k, out) in p.iter_mut().enumerate() {
+                let v = cam2rgb[k][0] * r + cam2rgb[k][1] * g + cam2rgb[k][2] * b;
+                *out = v * unscale;
+            }
+        });
+    }
     let mut pixels = rawler::pixarray::RgbF32::new_with(rgb, out_w, out_h);
 
     if let Some(crop) = raw_image.crop_area {
@@ -2134,6 +2278,131 @@ fn develop_rgb_mosaic(
         }
     }
     Ok(Some(Intermediate::ThreeColor(pixels)))
+}
+
+/// Builds a sensor-level clipping mask (`255` = clipped, `0` = unclipped)
+/// directly from the raw CFA mosaic before demosaicing, white balance or
+/// colour matrix, dilated over one CFA neighbourhood so every demosaiced RGB
+/// pixel touching a clipped photosite is flagged, then cropped to the
+/// developed frame (`crop_area` inside `active`).
+fn build_mosaic_clip_mask(
+    raw_image: &RawImage,
+    active: (usize, usize, usize, usize),
+    black: f32,
+    denominator: f32,
+    thresholds: [f32; 3],
+) -> Option<image::GrayImage> {
+    let RawPhotometricInterpretation::Cfa(config) = &raw_image.photometric else {
+        return None;
+    };
+    let (ax, ay, aw, ah) = active;
+    if aw < 8 || ah < 8 || ax + aw > raw_image.width || ay + ah > raw_image.height {
+        return None;
+    }
+    let width = raw_image.width;
+    let cfa = &config.cfa;
+    let mut raw_clipped = vec![0u8; aw * ah];
+    match &raw_image.data {
+        rawler::RawImageData::Integer(samples) => {
+            raw_clipped
+                .par_chunks_mut(aw)
+                .enumerate()
+                .for_each(|(r, row)| {
+                    let y = ay + r;
+                    let src = &samples[y * width + ax..][..aw];
+                    for (c, (dst, &v)) in row.iter_mut().zip(src).enumerate() {
+                        let color = cfa.color_at(y, ax + c).min(2);
+                        if (v as f32 - black) / denominator >= thresholds[color] {
+                            *dst = 255;
+                        }
+                    }
+                });
+        }
+        rawler::RawImageData::Float(samples) => {
+            raw_clipped
+                .par_chunks_mut(aw)
+                .enumerate()
+                .for_each(|(r, row)| {
+                    let y = ay + r;
+                    let src = &samples[y * width + ax..][..aw];
+                    for (c, (dst, &v)) in row.iter_mut().zip(src).enumerate() {
+                        let color = cfa.color_at(y, ax + c).min(2);
+                        if (v - black) / denominator >= thresholds[color] {
+                            *dst = 255;
+                        }
+                    }
+                });
+        }
+    }
+    // Separable max dilation over one CFA neighbourhood (1 px for Bayer 2×2,
+    // 2 px for X-Trans 6×6) so any RGB pixel interpolated from a clipped site
+    // is marked clipped.
+    let radius = if cfa.width >= 6 || cfa.height >= 6 {
+        2
+    } else {
+        1
+    };
+    let mut horiz = vec![0u8; aw * ah];
+    horiz
+        .par_chunks_mut(aw)
+        .zip(raw_clipped.par_chunks(aw))
+        .for_each(|(dst, src)| {
+            for x in 0..aw {
+                let lo = x.saturating_sub(radius);
+                let hi = (x + radius).min(aw - 1);
+                dst[x] = if src[lo..=hi].contains(&255) { 255 } else { 0 };
+            }
+        });
+    let mut dilated = vec![0u8; aw * ah];
+    dilated.par_chunks_mut(aw).enumerate().for_each(|(y, dst)| {
+        let lo = y.saturating_sub(radius);
+        let hi = (y + radius).min(ah - 1);
+        for (x, out) in dst.iter_mut().enumerate() {
+            let mut hit = 0u8;
+            for yy in lo..=hi {
+                if horiz[yy * aw + x] != 0 {
+                    hit = 255;
+                    break;
+                }
+            }
+            *out = hit;
+        }
+    });
+    let (cx, cy, cw, ch) = raw_image
+        .crop_area
+        .and_then(|crop| crop_within_active(crop, raw_image.active_area))
+        .filter(|crop| !crop.is_empty() && crop.p.x + crop.d.w <= aw && crop.p.y + crop.d.h <= ah)
+        .map_or((0, 0, aw, ah), |crop| {
+            (crop.p.x, crop.p.y, crop.d.w, crop.d.h)
+        });
+    let mut cropped = vec![0u8; cw * ch];
+    for r in 0..ch {
+        cropped[r * cw..(r + 1) * cw]
+            .copy_from_slice(&dilated[(cy + r) * aw + cx..(cy + r) * aw + cx + cw]);
+    }
+    image::GrayImage::from_raw(cw as u32, ch as u32, cropped)
+}
+
+/// Fallback sensor-clipping mask for non-mosaic RAWs (linear DNGs, SuperCCD,
+/// monochrome): flags any pixel where a channel reaches its sensor threshold.
+fn build_rgb_clip_mask(image: &DynamicImage, thresholds: [f32; 3]) -> image::GrayImage {
+    let rgb = match image {
+        DynamicImage::ImageRgb32F(buf) => std::borrow::Cow::Borrowed(buf),
+        other => std::borrow::Cow::Owned(other.to_rgb32f()),
+    };
+    let (w, h) = rgb.dimensions();
+    let raw = rgb.as_raw();
+    let mut mask = vec![0u8; (w * h) as usize];
+    mask.par_iter_mut()
+        .zip(raw.par_chunks_exact(3))
+        .for_each(|(dst, px)| {
+            *dst = if px[0] >= thresholds[0] || px[1] >= thresholds[1] || px[2] >= thresholds[2] {
+                255
+            } else {
+                0
+            };
+        });
+    image::GrayImage::from_raw(w, h, mask).expect("clip mask dimensions match")
 }
 
 pub(crate) fn superccd_layout(raw_image: &RawImage, file_bytes: &[u8]) -> Option<SuperCcdLayout> {
@@ -2818,6 +3087,61 @@ mod canon_300d_tests {
         assert_eq!(super::canon_300d_linear(3886), 4783);
         assert_eq!(super::canon_300d_linear(4000), 5120);
         assert_eq!(super::canon_300d_linear(4095), 5120);
+    }
+}
+
+#[cfg(test)]
+mod sensor_clip_tests {
+    use super::*;
+    use crate::pixel_aspect::PixelStretch;
+    use rawler::cfa::CFA;
+
+    #[test]
+    fn mosaic_clip_mask_marks_saturated_photosites_and_dilates_for_demosaic() {
+        // 12x10 RGGB mosaic with one saturated photosite at (4, 3) and a crop
+        // inset by (1, 1) to 10x8.
+        let (w, h) = (12usize, 10usize);
+        let mut samples = vec![1000u16; w * h];
+        samples[3 * w + 4] = 16000;
+        let mut cam = rawler::decoders::Camera::default();
+        cam.cfa = CFA::new("RGGB");
+        let cfa_config = rawler::decoders::CFAConfig::new_from_camera(&cam);
+        let mut raw = RawImage::new(
+            cam,
+            rawler::pixarray::PixU16::new_with(samples, w, h),
+            1,
+            [1.0; 4],
+            RawPhotometricInterpretation::Cfa(cfa_config),
+            Some(rawler::decoders::BlackLevel::new(&[512u16; 4], 2, 2, 1)),
+            Some(rawler::decoders::WhiteLevel::new_bits(14, 1)),
+            false,
+        )
+        .unwrap();
+        raw.crop_area = Some(rawler::imgop::Rect::new(
+            rawler::imgop::Point::new(1, 1),
+            rawler::imgop::Dim2::new(10, 8),
+        ));
+        let mask = build_mosaic_clip_mask(&raw, (0, 0, w, h), 512.0, 15488.0, [0.99; 3])
+            .expect("clip mask");
+        assert_eq!(mask.dimensions(), (10, 8));
+        // Cropped coordinate of (4, 3) is (3, 2); Bayer radius 1 dilates to [2..=4] x [1..=3].
+        assert_eq!(mask.get_pixel(3, 2)[0], 255);
+        assert_eq!(mask.get_pixel(2, 1)[0], 255);
+        assert_eq!(mask.get_pixel(4, 3)[0], 255);
+        // Farther away remains unclipped.
+        assert_eq!(mask.get_pixel(8, 6)[0], 0);
+        assert_eq!(mask.get_pixel(0, 7)[0], 0);
+    }
+
+    #[test]
+    fn pixel_stretch_apply_mask_preserves_clipped_pixels() {
+        let mut mask = image::GrayImage::new(4, 2);
+        mask.put_pixel(1, 0, image::Luma([255]));
+        let stretched = PixelStretch::from_default_scale((2, 1), (1, 1)).apply_mask(mask);
+        assert_eq!(stretched.dimensions(), (8, 2));
+        assert_eq!(stretched.get_pixel(2, 0)[0], 255);
+        assert_eq!(stretched.get_pixel(3, 0)[0], 255);
+        assert_eq!(stretched.get_pixel(0, 0)[0], 0);
     }
 }
 

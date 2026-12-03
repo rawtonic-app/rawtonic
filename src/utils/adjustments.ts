@@ -457,6 +457,45 @@ export const NEW_GRAIN_STRUCTURE: GrainStructure = 'clumped';
 export const effectiveGrainStructure = (adjustments: Partial<Adjustments>): GrainStructure =>
   adjustments.grainStructure ?? ((adjustments.grainAmount ?? 0) > 0 ? 'even' : NEW_GRAIN_STRUCTURE);
 
+/** The film negative conversion new edits get (`negative::VERSION`). */
+export const NEGATIVE_VERSION = 1;
+
+export type NegativeKind = 'color' | 'bw';
+
+/** `adjustments.negative`: the film base and the frame's highlight as
+ * linear RGB of the base image, Density balance per channel (−100…100),
+ * Print exposure (EV) and Print grade (−100…100). */
+export interface NegativeSettings {
+  version: number;
+  enabled: boolean;
+  type: NegativeKind;
+  base: [number, number, number];
+  highlight: [number, number, number];
+  balance: [number, number, number];
+  exposure: number;
+  grade: number;
+}
+
+/** A new conversion from an analysis of the photo (`analyze_negative`). */
+export const newNegative = (
+  base: [number, number, number],
+  highlight: [number, number, number],
+  type: NegativeKind = 'color'
+): NegativeSettings => ({
+  version: NEGATIVE_VERSION,
+  enabled: true,
+  type,
+  base,
+  highlight,
+  balance: [0, 0, 0],
+  exposure: 0,
+  grade: 0
+});
+
+/** Whether the recipe converts the photo from a negative. */
+export const isNegativeActive = (adjustments: { negative?: NegativeSettings | null }) =>
+  !!adjustments.negative?.enabled;
+
 /** The grain new edits get (`image_processing::GRAIN_VERSION`): 4 is film
  * grain with as many dark as bright grains and stronger shadows, 3 film
  * grain (grains per dye layer in the negative's density, printed; Colour
@@ -959,6 +998,9 @@ export interface Adjustments extends Omit<RecipeKeys, HeldRecipeKey>, Required<P
    * `profiles/Name.dcp` inside the session, an absolute path outside one;
    * unset = Rawtonic's own colour. */
   cameraProfile?: string;
+  /** Film negative conversion (`rawtonic_engine::negative`); missing or
+   * null = the photo as it is (docs/RECIPE_SCHEMA.md). */
+  negative?: NegativeSettings | null;
   relightLights?: RelightLight[];
   relightDepth?: RelightDepth;
   relightDepthAmount?: number;
@@ -2928,6 +2970,7 @@ export interface AdjustmentGroup {
 
 export const ADJUSTMENT_GROUPS: Record<string, AdjustmentGroup[]> = {
   basic: [
+    { label: 'modals.copyPaste.groups.negative', keys: ['negative'] },
     {
       label: 'modals.copyPaste.groups.exposureToneMapper',
       keys: [BasicAdjustment.Exposure, 'toneMapper', 'baseCurve', 'cameraProfile']

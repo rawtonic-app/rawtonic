@@ -386,17 +386,30 @@ pub fn apply_spatial_transformations<'a, I: IntoCowImage<'a>>(
     (cropped_image, unscaled_crop_offset)
 }
 
-/// The geometry stage of a render: warp, edge-fringe pass, lens blur, then
-/// orientation, rotation and crop. Fails where the edge-fringe pass's or
-/// the warp's GPU version cannot run. `is_raw`: `image` is a RAW's decode,
-/// not a photograph's encoded values (`apply_geometry_warp`).
+/// The geometry stage of a render: negative conversion (unless `adjustments`
+/// is a `negative::converted_base_recipe`, whose base
+/// `image_loader::prepare_render_base` converted before retouching), warp,
+/// edge-fringe pass, lens blur, then orientation, rotation and crop. Fails
+/// where the edge-fringe pass's or the warp's GPU version cannot run.
+/// `is_raw`: `image` is a RAW's decode, not a photograph's encoded values
+/// (`apply_geometry_warp`).
 pub fn apply_all_transformations<'a, I: IntoCowImage<'a>>(
     image: I,
     adjustments: &serde_json::Value,
     is_raw: bool,
 ) -> Result<(Cow<'a, DynamicImage>, (f32, f32)), String> {
     let start_time = std::time::Instant::now();
-    let warped_image = apply_warp(image, adjustments, is_raw)?;
+    let image = image.into_cow();
+    let image = if crate::negative::is_converted(adjustments) {
+        image
+    } else {
+        crate::negative::apply_for_recipe(image, adjustments, is_raw)
+    };
+    let warped_image = apply_warp(
+        image,
+        &crate::negative::converted_base_recipe(adjustments),
+        is_raw,
+    )?;
     let result = apply_transformations_after_warp(warped_image, adjustments);
     log::info!(
         "apply_all_transformations took {:.2?}",

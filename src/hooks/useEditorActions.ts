@@ -1380,7 +1380,9 @@ export function useEditorActions() {
       const renderVersion = current.renderVersion ?? 1;
       const { autoBlackPoint, ...autoAdjustments }: Adjustments & { autoBlackPoint?: number } = await invoke(
         Invokes.CalculateAutoAdjustments,
-        { toneMapper, baseCurve, renderVersion }
+        // A film negative's (or cropped photo's) Auto reads the positive inside
+        // the crop (excluding film holders outside the frame).
+        { toneMapper, baseCurve, renderVersion, jsAdjustments: current.negative || current.crop ? current : null }
       );
       if (!isCurrentEditorImage(selectedImage.path)) return;
       setAdjustments((prev: Adjustments) => ({

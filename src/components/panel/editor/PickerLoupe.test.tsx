@@ -137,7 +137,8 @@ it('previews the Kelvin and tint a RAW pick would apply without editing the phot
   expect(invoke).toHaveBeenCalledWith(Invokes.SamplePreviewWhiteBalance, {
     path: '/a.raw',
     normalizedX: 0.5,
-    normalizedY: 0.25
+    normalizedY: 0.25,
+    jsAdjustments: before
   });
   expect(invoke).toHaveBeenCalledWith(
     Invokes.WhiteBalanceFromSample,

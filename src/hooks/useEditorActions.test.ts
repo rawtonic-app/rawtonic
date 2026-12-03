@@ -33,6 +33,7 @@ import {
   INITIAL_ADJUSTMENTS,
   PasteMode,
   TONE_VERSION,
+  newNegative,
   normalizeLoadedAdjustments,
   whitesAmountV17
 } from '../utils/adjustments';
@@ -180,7 +181,8 @@ it("asks for the auto method of the edit's base look", async () => {
   expect(invoke).toHaveBeenCalledWith(Invokes.CalculateAutoAdjustments, {
     toneMapper: 'standard',
     baseCurve: 'standard',
-    renderVersion: INITIAL_ADJUSTMENTS.renderVersion ?? 1
+    renderVersion: INITIAL_ADJUSTMENTS.renderVersion ?? 1,
+    jsAdjustments: null
   });
   useEditorStore.setState({
     adjustments: { ...INITIAL_ADJUSTMENTS, toneMapper: 'basic', baseCurve: 'linear', renderVersion: 8 }
@@ -192,7 +194,21 @@ it("asks for the auto method of the edit's base look", async () => {
   expect(invoke).toHaveBeenLastCalledWith(Invokes.CalculateAutoAdjustments, {
     toneMapper: 'basic',
     baseCurve: 'linear',
-    renderVersion: 8
+    renderVersion: 8,
+    jsAdjustments: null
+  });
+  // A film negative's (or cropped photo's) Auto reads the positive inside the crop.
+  const negative = { ...INITIAL_ADJUSTMENTS, negative: newNegative([0.7, 0.4, 0.2], [0.1, 0.05, 0.02]) };
+  useEditorStore.setState({ adjustments: negative });
+  act(() => {
+    void result.current.handleAutoAdjustments();
+  });
+  await finish(Invokes.CalculateAutoAdjustments, { exposure: 0.5 });
+  expect(invoke).toHaveBeenLastCalledWith(Invokes.CalculateAutoAdjustments, {
+    toneMapper: 'standard',
+    baseCurve: 'standard',
+    renderVersion: INITIAL_ADJUSTMENTS.renderVersion ?? 1,
+    jsAdjustments: negative
   });
 });
 

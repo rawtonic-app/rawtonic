@@ -153,6 +153,7 @@ fn render(
     let source = ExportSource {
         pristine: Arc::clone(image),
         patched: None,
+        converted: false,
         measures: None,
         library: None,
     };

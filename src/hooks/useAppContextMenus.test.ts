@@ -192,7 +192,6 @@ it('offers selection-aware photo operations in the palette', async () => {
   expect(names).toEqual(
     expect.arrayContaining([
       'auto_lens_correction',
-      'convert_negative',
       'merge_panorama',
       'merge_hdr',
       'merge_hdr_panorama',

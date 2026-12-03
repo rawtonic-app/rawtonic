@@ -691,6 +691,11 @@ fn content_sample(source: &Path) -> Option<String> {
 /// read (`header_stands_for` decides on the proxy read): the master's
 /// variant, or any while the RAW is offline.
 pub fn may_stand_for_variant(source: &Path, wanted: DecodeVariant) -> bool {
+    // A film negative converts from the full sensor-linear camera-RGB decode,
+    // never a reduced proxy while the source is available.
+    if wanted.raw_transmission && source_available(source) {
+        return false;
+    }
     !source_available(source)
         || wanted == crate::image_loader::stored_decode_variant(&source.to_string_lossy())
 }
@@ -856,8 +861,13 @@ fn variant_part(variant: DecodeVariant) -> String {
     } else {
         key
     };
-    if variant.warp_planes == WarpPlanes::Camera {
+    let key = if variant.warp_planes == WarpPlanes::Camera {
         key + ";warp=camera"
+    } else {
+        key
+    };
+    if variant.raw_transmission {
+        key + ";tx=1"
     } else {
         key
     }
@@ -907,11 +917,12 @@ pub(crate) fn variant_of_key(decoder: &str) -> DecodeVariant {
         } else {
             HighlightRebuild::Offsets
         },
-        warp_planes: if decoder.ends_with(";warp=camera") {
+        warp_planes: if decoder.contains(";warp=camera") {
             WarpPlanes::Camera
         } else {
             WarpPlanes::Output
         },
+        raw_transmission: decoder.contains(";tx=1"),
     }
 }
 
@@ -2472,6 +2483,7 @@ pub(crate) fn write_for_test(source: &Path, image: &DynamicImage, size: u32) {
         black: BlackLevels::UnbiasedWide,
         highlights: HighlightRebuild::Ratios,
         warp_planes: WarpPlanes::Output,
+        raw_transmission: false,
     };
     write(source, image, size, &AppSettings::default(), variant, None).unwrap();
 }
@@ -2526,6 +2538,7 @@ pub(crate) mod tests {
         black: BlackLevels::UnbiasedWide,
         highlights: HighlightRebuild::Ratios,
         warp_planes: WarpPlanes::Output,
+        raw_transmission: false,
     };
     /// A decode for an edit with the old colour noise filter.
     const LEGACY: DecodeVariant = DecodeVariant {
@@ -2535,6 +2548,7 @@ pub(crate) mod tests {
         black: BlackLevels::Clipped,
         highlights: HighlightRebuild::Offsets,
         warp_planes: WarpPlanes::Output,
+        raw_transmission: false,
     };
 
     fn key() -> ProxyKey {
@@ -2948,18 +2962,21 @@ pub(crate) mod tests {
                     ] {
                         for highlights in [HighlightRebuild::Offsets, HighlightRebuild::Ratios] {
                             for warp_planes in [WarpPlanes::Output, WarpPlanes::Camera] {
-                                let variant = DecodeVariant {
-                                    multiscale,
-                                    dead_test,
-                                    frame,
-                                    black,
-                                    highlights,
-                                    warp_planes,
-                                };
-                                assert_eq!(
-                                    variant_of_key(&decoder_key(&settings, variant)),
-                                    variant
-                                );
+                                for raw_transmission in [false, true] {
+                                    let variant = DecodeVariant {
+                                        multiscale,
+                                        dead_test,
+                                        frame,
+                                        black,
+                                        highlights,
+                                        warp_planes,
+                                        raw_transmission,
+                                    };
+                                    assert_eq!(
+                                        variant_of_key(&decoder_key(&settings, variant)),
+                                        variant
+                                    );
+                                }
                             }
                         }
                     }
@@ -2982,6 +2999,7 @@ pub(crate) mod tests {
             black: BlackLevels::Clipped,
             highlights: HighlightRebuild::Offsets,
             warp_planes: WarpPlanes::Output,
+            raw_transmission: false,
         };
         let proxy = write(&photo, &gradient(80, 60), 40, &settings, old, None).unwrap();
         let mut memory = ProxyMemory::default();
@@ -3431,6 +3449,7 @@ pub(crate) mod tests {
             black: BlackLevels::Clipped,
             highlights: HighlightRebuild::Offsets,
             warp_planes: WarpPlanes::Output,
+            raw_transmission: false,
         };
         write(
             &photo,

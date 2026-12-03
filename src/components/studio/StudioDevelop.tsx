@@ -84,6 +84,8 @@ import StudioSamplePoints from './StudioSamplePoints';
 import { PerfProfiler } from '../../hooks/usePerformanceDiagnostics';
 import StudioLayers, { NewLayerButton } from './StudioLayers';
 import StudioLut from './StudioLut';
+import StudioNegative from './StudioNegative';
+import { cancelNegativeAnalysis } from '../../utils/negative';
 import StudioRelight from './StudioRelight';
 import { setRelightPanelOpen } from '../../store/useRelightStore';
 import StudioCropControls from './StudioCropControls';
@@ -1091,7 +1093,8 @@ export default function StudioDevelop() {
         setEditor({
           tatTarget: tatTarget === target ? null : target,
           isWbPickerActive: false,
-          colorPickerTarget: null
+          colorPickerTarget: null,
+          filmBasePicking: false
         });
       }}
     >
@@ -1250,7 +1253,7 @@ export default function StudioDevelop() {
       aria-pressed={isWbPickerActive}
       disabled={!panelsReady || !!layer}
       title={layer ? t('studio.develop.whiteBalance.pickerOnBackground') : t('studio.develop.whiteBalance.pickNeutral')}
-      onClick={() => setEditor({ isWbPickerActive: !isWbPickerActive })}
+      onClick={() => setEditor({ isWbPickerActive: !isWbPickerActive, filmBasePicking: false })}
     >
       <Pipette size={15} />
     </button>
@@ -1296,7 +1299,7 @@ export default function StudioDevelop() {
       .getState()
       .setPanel(next === 'layers' || keepLayer ? Panel.Masks : next === 'geometry' ? Panel.Crop : Panel.Adjustments);
     if (next !== 'layers' && !keepLayer) setEditor({ activeMaskContainerId: null, activeMaskId: null });
-    setEditor({ isWbPickerActive: false });
+    setEditor({ isWbPickerActive: false, filmBasePicking: false });
   };
   const editBackground = () => {
     setEditor({ activeMaskContainerId: null, activeMaskId: null, focusedMaskComponentId: null, layerSolo: null });
@@ -1671,6 +1674,38 @@ export default function StudioDevelop() {
                   <option value="linear">{t('studio.develop.baseCurve.linear')}</option>
                 </select>
               </label>
+            </ToolGroup>
+          )}
+          {inTab('all') && selectedImage && !layer && (
+            // A film negative turned positive first, so every tool below
+            // works on the positive (Capture One's film negative mode).
+            <ToolGroup
+              key="negative"
+              title="Negative"
+              label={t('studio.develop.negative.title')}
+              open={!!adjustments.negative}
+              toggle={
+                adjustments.negative
+                  ? {
+                      enabled: adjustments.negative.enabled,
+                      onToggle: () =>
+                        change({
+                          negative: {
+                            ...adjustments.negative!,
+                            enabled: !adjustments.negative!.enabled
+                          }
+                        })
+                    }
+                  : undefined
+              }
+              copy={photoOnly([['negative', t('studio.develop.negative.title')]])}
+              onReset={() => {
+                cancelNegativeAnalysis();
+                setEditor({ filmBasePicking: false });
+                change({ negative: undefined });
+              }}
+            >
+              <StudioNegative disabled={!panelsReady} onInteraction={onInteraction} />
             </ToolGroup>
           )}
           {!layer && whiteBalanceGroup}

@@ -207,6 +207,7 @@ fn a_group_writes_each_tiff_while_it_renders_with_the_bytes_of_its_render() {
     let source = ExportSource {
         pristine: photo(),
         patched: None,
+        converted: false,
         measures: None,
         library: None,
     };
@@ -329,6 +330,7 @@ fn an_unsignable_streaming_member_fails_alone() {
     let source = ExportSource {
         pristine: photo(),
         patched: None,
+        converted: false,
         measures: None,
         library: None,
     };

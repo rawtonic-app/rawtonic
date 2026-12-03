@@ -1549,17 +1549,26 @@ pub async fn apply_auto_adjustments_to_paths(
                     let (source_path, sidecar_path) = parse_virtual_path(path);
                     let source_path_str = source_path.to_string_lossy().to_string();
 
+                    let recipe = crate::exif_processing::load_sidecar(&sidecar_path).adjustments;
+                    let is_raw = crate::formats::is_raw_file(&source_path_str);
+                    // A film negative's Auto reads its positive from the full
+                    // transmission decode; a cropped photo also needs full
+                    // resolution so full-res crop coordinates align.
+                    let needs_full = rawtonic_engine::negative::is_active(&recipe)
+                        || rawtonic_engine::negative::has_crop(&recipe);
                     let file_bytes = fs::read(&source_path).map_err(|e| e.to_string())?;
-                    let image = image_loader::load_base_image_from_bytes(
+                    let image = image_loader::load_base_image_for_recipe(
                         &file_bytes,
                         &source_path_str,
-                        true,
+                        !needs_full,
                         &settings,
                         None,
+                        None,
+                        &recipe,
                     )
                     .map_err(|e| e.to_string())?;
-
-                    let recipe = crate::exif_processing::load_sidecar(&sidecar_path).adjustments;
+                    let source =
+                        rawtonic_engine::negative::auto_tone_source(&image, &recipe, is_raw);
                     let tone_mapper = recipe
                         .get("toneMapper")
                         .and_then(|value| value.as_str())
@@ -1569,9 +1578,9 @@ pub async fn apply_auto_adjustments_to_paths(
                         .and_then(|value| value.as_str())
                         .map(str::to_string);
                     let auto_adjustments_json = crate::image_processing::auto_adjustments_json(
-                        &image,
+                        &source,
                         &source_path_str,
-                        crate::formats::is_raw_file(&source_path_str),
+                        is_raw,
                         tone_mapper.as_deref(),
                         base_curve.as_deref(),
                         crate::image_processing::effective_render_version(&recipe),

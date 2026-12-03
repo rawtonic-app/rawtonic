@@ -464,6 +464,17 @@ fn build_reduced_preview_base(
 ) -> Result<preview_cache::PreviewBase, String> {
     let scale = scale.min(source_scale);
     let (width, height) = reduced_base_dims((full_width, full_height), scale);
+    // A film negative is converted first at source resolution before reduction
+    // and retouching, as exports convert the decode before retouching
+    // (`prepare_render_base`): the conversion is nonlinear, so converting
+    // averages would differ from the export's averages of converted pixels.
+    let source = if render_input.is_none() {
+        rawtonic_engine::negative::apply_for_recipe(Cow::Borrowed(source), adjustments, is_raw)
+    } else {
+        Cow::Borrowed(source)
+    };
+    let measures = (render_input.is_none() && rawtonic_engine::negative::is_active(adjustments))
+        .then(|| rawtonic_engine::negative::positive_measures(&source, adjustments, is_raw));
     let reduced = match render_input {
         Some(input) => Cow::Owned(DynamicImage::ImageRgb32F(
             if input.dimensions() == (width, height) {
@@ -475,13 +486,13 @@ fn build_reduced_preview_base(
             },
         )),
         None if width < source.width() || height < source.height() => {
-            Cow::Owned(resample_f32_image(source, width, height))
+            Cow::Owned(resample_f32_image(&source, width, height))
         }
-        None => Cow::Borrowed(source),
+        None => source.clone(),
     };
     // The actual scale after rounding to whole pixels.
     let scale = reduced.width() as f32 / full_width as f32;
-    let mut scaled = adjustments.clone();
+    let mut scaled = rawtonic_engine::negative::converted_base_recipe(adjustments).into_owned();
     if let Some(crop) = scaled
         .get_mut(geometry::CROP.name())
         .filter(|c| c.is_object())
@@ -508,7 +519,7 @@ fn build_reduced_preview_base(
         if source_scale >= 1.0 {
             #[cfg(feature = "performance-profiling")]
             let _stage = crate::performance::PerformanceStage::new("preview_base_ca_share");
-            share_lateral_ca(source, &retouched, adjustments);
+            share_lateral_ca(&source, &retouched, adjustments);
         }
         let warped = {
             #[cfg(feature = "performance-profiling")]
@@ -536,6 +547,7 @@ fn build_reduced_preview_base(
         scale: image.width() as f32 * scale / reduced_width as f32,
         image,
         unscaled_crop_offset,
+        measures,
     })
 }
 
@@ -602,10 +614,19 @@ pub(crate) fn generate_shared_transformed_preview(
         1.0
     };
 
+    let measures = rawtonic_engine::negative::is_active(adjustments).then(|| {
+        // `transformed_full_res` is already converted and cropped to the frame.
+        rawtonic_engine::negative::positive_measures(
+            &transformed_full_res,
+            &serde_json::json!({}),
+            loaded_image.is_raw,
+        )
+    });
     Ok(preview_cache::PreviewBase {
         image: final_preview_base,
         scale: scale_for_gpu,
         unscaled_crop_offset,
+        measures,
     })
 }
 
@@ -722,16 +743,29 @@ pub(crate) fn compute_patched_and_warped(
 ) -> Result<Arc<DynamicImage>, String> {
     let has_patches = crate::image_loader::has_base_retouch(adjustments);
 
+    // A film negative converted before its retouching (`prepare_render_base`).
     let patched_image = if has_patches {
         Cow::Owned(
-            composite_patches_on_image(&loaded_image.image, adjustments)
-                .map_err(|e| format!("Failed to composite AI patches: {}", e))?,
+            rawtonic_engine::image_loader::composite_patches_on_source(
+                &loaded_image.image,
+                adjustments,
+                loaded_image.is_raw,
+            )
+            .map_err(|e| format!("Failed to composite AI patches: {}", e))?,
         )
     } else {
-        Cow::Borrowed(loaded_image.image.as_ref())
+        rawtonic_engine::negative::apply_for_recipe(
+            Cow::Borrowed(loaded_image.image.as_ref()),
+            adjustments,
+            loaded_image.is_raw,
+        )
     };
 
-    let warped = apply_geometry_warp(patched_image, adjustments, loaded_image.is_raw)?;
+    let warped = apply_geometry_warp(
+        patched_image,
+        &rawtonic_engine::negative::converted_base_recipe(adjustments),
+        loaded_image.is_raw,
+    )?;
     let warped = rawtonic_engine::edge_fringe::apply_for_recipe(warped, adjustments, 1.0)?;
     let blurred = crate::lens_blur::apply_lens_blur(warped, adjustments);
 
@@ -1335,6 +1369,7 @@ fn preview_base(
         // retouched and blurred at its own resolution.
         let (full_width, full_height) = full_dims;
         let needs_full = crate::image_loader::has_base_retouch(adjustments)
+            || rawtonic_engine::negative::is_active(adjustments)
             || adjustments[effects::LENS_BLUR_ENABLED.name()]
                 .as_bool()
                 .unwrap_or(false);
@@ -2021,14 +2056,21 @@ fn render_probes(
         return Ok(None);
     }
     let transform_hash = calculate_transform_hash(&recipe);
-    let Some((base, scale, unscaled_crop_offset)) = develop
+    let Some((base, scale, unscaled_crop_offset, preview_measures)) = develop
         .cached_preview
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .as_ref()
         .filter(|c| c.source.ptr_eq(&Arc::downgrade(&loaded_image.image)))
         .filter(|c| c.transform_hash == transform_hash)
-        .map(|c| (Arc::clone(&c.image), c.scale, c.unscaled_crop_offset))
+        .map(|c| {
+            (
+                Arc::clone(&c.image),
+                c.scale,
+                c.unscaled_crop_offset,
+                c.measures,
+            )
+        })
     else {
         return Ok(None);
     };
@@ -2065,7 +2107,7 @@ fn render_probes(
     crate::baseline_exposure::apply_base_look(
         &mut probe.global,
         &loaded_image.path,
-        loaded_image.measures.as_ref(),
+        preview_measures.as_ref().or(loaded_image.measures.as_ref()),
         crate::photo_library::library_of_str(&loaded_image.path).as_deref(),
     );
     probe.global.detail_scale = scale;
@@ -2511,6 +2553,7 @@ fn process_preview_job(
         base_dim,
         base_fringe_draft,
         base_preparation_key,
+        base_measures,
     ) = if base_valid {
         let cached = cached_preview_lock.as_ref().unwrap();
         (
@@ -2520,6 +2563,7 @@ fn process_preview_job(
             cached.preview_dim,
             cached.fringe_draft,
             cached.preparation_key,
+            cached.measures,
         )
     } else {
         develop.invalidate(Scope::PreviewUpload);
@@ -2564,6 +2608,7 @@ fn process_preview_job(
             build_dim,
             fringe_draft,
             preparation_key,
+            preview.measures,
         )
     };
 
@@ -2590,6 +2635,7 @@ fn process_preview_job(
         interim,
         fringe_draft: base_fringe_draft,
         preparation_key: base_preparation_key,
+        measures: base_measures,
     });
 
     drop(cached_preview_lock);
@@ -2743,7 +2789,7 @@ fn process_preview_job(
     crate::baseline_exposure::apply_base_look(
         &mut final_adjustments.global,
         &loaded_image.path,
-        loaded_image.measures.as_ref(),
+        base_measures.as_ref().or(loaded_image.measures.as_ref()),
         crate::photo_library::library_of_str(&loaded_image.path).as_deref(),
     );
     final_adjustments.global.detail_scale = effective_scale;
@@ -4635,8 +4681,15 @@ fn develop_split_before(
                 interim,
             ) && c.preview_dim == preview_dim
         })
-        .map(|c| (Arc::clone(&c.image), c.scale, c.unscaled_crop_offset));
-    let (base, scale, unscaled_crop_offset) = match cached {
+        .map(|c| {
+            (
+                Arc::clone(&c.image),
+                c.scale,
+                c.unscaled_crop_offset,
+                c.measures,
+            )
+        });
+    let (base, scale, unscaled_crop_offset, preview_measures) = match cached {
         Some(cached) => cached,
         None => {
             // Its own base counts in the memory budget while it is built
@@ -4655,7 +4708,12 @@ fn develop_split_before(
                 preview_dim,
                 preparation_key,
             )?;
-            (preview.image, preview.scale, preview.unscaled_crop_offset)
+            (
+                preview.image,
+                preview.scale,
+                preview.unscaled_crop_offset,
+                preview.measures,
+            )
         }
     };
     // A snapshot's local adjustments, as the preview frame draws them.
@@ -4682,7 +4740,7 @@ fn develop_split_before(
     crate::baseline_exposure::apply_base_look(
         &mut all_adjustments.global,
         &loaded_image.path,
-        loaded_image.measures.as_ref(),
+        preview_measures.as_ref().or(loaded_image.measures.as_ref()),
         crate::photo_library::library_of_str(&loaded_image.path).as_deref(),
     );
     all_adjustments.global.detail_scale = scale;
@@ -4890,6 +4948,7 @@ pub(crate) async fn generate_uncropped_preview(
         let is_raw = loaded_image.is_raw;
         let visual_hash = calculate_visual_hash(&path, &adjustments_clone);
 
+        let mut positive_measures = None;
         let pre_geometry_base = {
             let mut cache = develop.geometry_cache.lock().unwrap();
             // The visual hash leaves the geometry out, so a hit may lack the
@@ -4900,16 +4959,38 @@ pub(crate) async fn generate_uncropped_preview(
                 .filter(|cached| lateral_ca_is_shared(cached, full_dims, &adjustments_clone))
                 .cloned()
             {
+                if rawtonic_engine::negative::is_active(&adjustments_clone) {
+                    positive_measures = develop
+                        .cached_preview
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .as_ref()
+                        .and_then(|c| c.measures);
+                }
                 cached
             } else {
                 let has_patches = crate::image_loader::has_base_retouch(&adjustments_clone);
+                // A film negative converted at full resolution before its
+                // retouching, as the export converts (`prepare_render_base`).
+                let positive = rawtonic_engine::negative::apply_for_recipe(
+                    Cow::Borrowed(loaded_image.image.as_ref()),
+                    &adjustments_clone,
+                    is_raw,
+                );
+                if rawtonic_engine::negative::is_active(&adjustments_clone) {
+                    positive_measures = Some(rawtonic_engine::negative::positive_measures(
+                        &positive,
+                        &adjustments_clone,
+                        is_raw,
+                    ));
+                }
                 let patched_image = if has_patches {
                     Cow::Owned(
-                        composite_patches_on_image(&loaded_image.image, &adjustments_clone)
-                            .unwrap_or_else(|_| loaded_image.image.as_ref().clone()),
+                        composite_patches_on_image(&positive, &adjustments_clone)
+                            .unwrap_or_else(|_| positive.as_ref().clone()),
                     )
                 } else {
-                    Cow::Borrowed(loaded_image.image.as_ref())
+                    positive
                 };
 
                 let blurred_image =
@@ -4935,7 +5016,10 @@ pub(crate) async fn generate_uncropped_preview(
             1.0
         };
 
-        let params = crate::image_processing::geometry_params_for(&adjustments_clone, is_raw);
+        let params = crate::image_processing::geometry_params_for(
+            &rawtonic_engine::negative::converted_base_recipe(&adjustments_clone),
+            is_raw,
+        );
         let mut adjusted_params = params;
         adjusted_params.lens_vignette_amount *= if is_raw { 0.4 } else { 0.8 };
 
@@ -5002,7 +5086,9 @@ pub(crate) async fn generate_uncropped_preview(
         crate::baseline_exposure::apply_base_look(
             &mut uncropped_adjustments.global,
             &path,
-            loaded_image.measures.as_ref(),
+            positive_measures
+                .as_ref()
+                .or(loaded_image.measures.as_ref()),
             crate::photo_library::library_of_str(&path).as_deref(),
         );
         uncropped_adjustments.global.detail_scale = scale_for_gpu;
@@ -5118,12 +5204,27 @@ pub(crate) async fn generate_preview_for_path(
             }
         };
 
-        let base_image =
-            crate::image_loader::composite_patches_for_render(&pristine_source, &js_adjustments)
-                .map_err(|e| e.to_string())?;
+        let base_image = rawtonic_engine::image_loader::prepare_render_base(
+            &pristine_source,
+            &js_adjustments,
+            is_raw,
+        )
+        .map_err(|e| e.to_string())?;
+        let measures = if rawtonic_engine::negative::is_active(&js_adjustments) {
+            Some(rawtonic_engine::negative::positive_measures(
+                &base_image,
+                &js_adjustments,
+                is_raw,
+            ))
+        } else {
+            measures
+        };
 
-        let (transformed_image, unscaled_crop_offset) =
-            apply_all_transformations(base_image, &js_adjustments, is_raw)?;
+        let (transformed_image, unscaled_crop_offset) = apply_all_transformations(
+            base_image,
+            &rawtonic_engine::negative::converted_base_recipe(&js_adjustments),
+            is_raw,
+        )?;
         let (img_w, img_h) = transformed_image.dimensions();
         let mask_definitions: Vec<MaskDefinition> = js_adjustments
             .get(masks::MASKS.name())
@@ -5745,7 +5846,14 @@ mod preview_memory_tests {
         adjustments: &serde_json::Value,
         preview_dim: u32,
     ) -> preview_cache::PreviewBase {
-        let warped = apply_geometry_warp(source, adjustments, true).unwrap();
+        let source =
+            rawtonic_engine::image_loader::prepare_render_base(source, adjustments, true).unwrap();
+        let warped = apply_geometry_warp(
+            source,
+            &rawtonic_engine::negative::converted_base_recipe(adjustments),
+            true,
+        )
+        .unwrap();
         let warped =
             rawtonic_engine::edge_fringe::apply_for_recipe(warped, adjustments, 1.0).unwrap();
         let (transformed, offset) =
@@ -5756,6 +5864,7 @@ mod preview_memory_tests {
             scale: image.width() as f32 / full_width as f32,
             image,
             unscaled_crop_offset: offset,
+            measures: None,
         }
     }
 
@@ -5837,6 +5946,63 @@ mod preview_memory_tests {
             }
             let mean = sum / (w * h) as f32;
             assert!(mean < 0.01, "mean difference {mean} for {adjustments}");
+        }
+    }
+
+    /// A film negative's reduced preview converts before reducing (and
+    /// corrects vignetting on the scan once), recomputes positive
+    /// `DecodeMeasures`, and matches what the full-resolution path shows,
+    /// grain included, also retouched (converted, then retouched, as exports).
+    #[test]
+    fn reduced_negative_previews_match_full_resolution_previews() {
+        // A negative with pixel-sized grain (±30 % transmittance) over a
+        // density ramp, 3000 × 2000.
+        let source = DynamicImage::ImageRgb32F(image::Rgb32FImage::from_fn(3000, 2000, |x, y| {
+            let grain = if (x + y) % 2 == 0 { 1.3 } else { 0.7 };
+            let t = 0.05 + 0.6 * (x as f32 / 3000.0);
+            image::Rgb([t * grain, 0.6 * t * grain, 0.35 * t * grain])
+        }));
+        let negative = serde_json::json!({"version": 1, "enabled": true, "type": "color",
+            "base": [0.7, 0.42, 0.25], "highlight": [0.05, 0.03, 0.017]});
+        let mut plain = serde_json::json!({ "negative": negative.clone() });
+        let mut lens = serde_json::json!({
+            "lensVignetteEnabled": true,
+            "lensDistortionParams": {"vig_k1": -0.3, "vig_k2": 0.05, "vig_k3": 0.0},
+            "lensVignetteAmount": 100,
+            "crop": {"x": 300.0, "y": 200.0, "width": 2100.0, "height": 1400.0},
+        });
+        lens["negative"] = negative;
+        // Retouched too: the reduced preview converts, then retouches, as
+        // the export (`prepare_render_base`).
+        let mut spotted = lens.clone();
+        spotted["spots"] = serde_json::json!([{"x": 900.0, "y": 700.0, "radius": 40.0,
+            "sourceX": 1300.0, "sourceY": 700.0, "mode": "heal"}]);
+        assert!(rawtonic_engine::spot_removal::has_spots(&spotted));
+        for adjustments in [&mut plain, &mut lens, &mut spotted] {
+            // (The editor builds healed spots at full resolution; the
+            // reduced path, for proxies and cells, retouches at its scale.)
+            let mut unspotted = adjustments.clone();
+            unspotted.as_object_mut().unwrap().remove("spots");
+            let scale = reduced_preview_scale(3000, 2000, &unspotted, 640).expect("reduced");
+            let reduced =
+                reduced_preview_base(&source, 1.0, 3000, 2000, adjustments, true, 640, scale)
+                    .unwrap();
+            assert!(
+                reduced.measures.is_some(),
+                "positive DecodeMeasures must be recomputed for active negative"
+            );
+            let full = full_resolution_preview(&source, adjustments, 640);
+            let (a, b) = (reduced.image.to_rgb32f(), full.image.to_rgb32f());
+            let (w, h) = (a.width().min(b.width()), a.height().min(b.height()));
+            let mut sum = 0.0f64;
+            for y in 0..h {
+                for x in 0..w {
+                    let (p, q) = (a.get_pixel(x, y).0, b.get_pixel(x, y).0);
+                    sum += (0..3).map(|c| (p[c] / q[c]).ln().abs() as f64).sum::<f64>() / 3.0;
+                }
+            }
+            let mean = sum / (w * h) as f64;
+            assert!(mean < 0.02, "mean log difference {mean} for {adjustments}");
         }
     }
 

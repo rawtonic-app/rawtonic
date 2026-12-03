@@ -706,6 +706,7 @@ export function useImageProcessing(
   const developWideBlack = sourceDevelop?.wideBlack;
   const developHighlightRatios = sourceDevelop?.highlightRatios;
   const developCameraPlaneWarp = sourceDevelop?.cameraPlaneWarp;
+  const developRawTransmission = sourceDevelop?.rawTransmission;
   // The preferences' revision a develop is for: a change while it runs asks
   // for another one (`decode-preferences-changed`).
   const staleRevision = selectedImage?.decoderStale ?? 0;
@@ -732,6 +733,7 @@ export function useImageProcessing(
     const wideBlack = developWideBlack;
     const highlightRatios = developHighlightRatios;
     const cameraPlaneWarp = developCameraPlaneWarp;
+    const rawTransmission = developRawTransmission;
     const revision = current.decoderStale ?? 0;
     const changesAiDenoise =
       !sameAiDenoiseAmount(amount, current.aiDenoise ?? 0) ||
@@ -750,6 +752,7 @@ export function useImageProcessing(
     const changesWideBlack = wideBlack !== current.wideBlack;
     const changesHighlights = highlightRatios !== current.highlightRatios;
     const changesWarp = cameraPlaneWarp !== current.cameraPlaneWarp;
+    const changesTransmission = rawTransmission !== current.rawTransmission;
     const request = ++sourceDevelopRequestRef.current;
     const settleBusy = () => {
       if (request === sourceDevelopRequestRef.current && useEditorStore.getState().aiDenoiseBusy)
@@ -772,7 +775,8 @@ export function useImageProcessing(
       borderBlack,
       wideBlack,
       highlightRatios,
-      cameraPlaneWarp
+      cameraPlaneWarp,
+      rawTransmission
     })
       .then((applied) => {
         const editor = useEditorStore.getState();
@@ -804,7 +808,8 @@ export function useImageProcessing(
             ...(borderBlack === undefined ? {} : { borderBlack }),
             ...(wideBlack === undefined ? {} : { wideBlack }),
             ...(highlightRatios === undefined ? {} : { highlightRatios }),
-            ...(cameraPlaneWarp === undefined ? {} : { cameraPlaneWarp })
+            ...(cameraPlaneWarp === undefined ? {} : { cameraPlaneWarp }),
+            ...(rawTransmission === undefined ? {} : { rawTransmission })
           }
         });
         const targetRes = currentResRef.current;
@@ -851,7 +856,8 @@ export function useImageProcessing(
                   ...(!changesAiDenoise && changesBorderBlack ? { borderBlackFailed: borderBlack } : {}),
                   ...(!changesAiDenoise && changesWideBlack ? { wideBlackFailed: wideBlack } : {}),
                   ...(!changesAiDenoise && changesHighlights ? { highlightRatiosFailed: highlightRatios } : {}),
-                  ...(!changesAiDenoise && changesWarp ? { cameraPlaneWarpFailed: cameraPlaneWarp } : {})
+                  ...(!changesAiDenoise && changesWarp ? { cameraPlaneWarpFailed: cameraPlaneWarp } : {}),
+                  ...(!changesAiDenoise && changesTransmission ? { rawTransmissionFailed: rawTransmission } : {})
                 }
               }
             : {})
@@ -886,6 +892,7 @@ export function useImageProcessing(
     developWideBlack,
     developHighlightRatios,
     developCameraPlaneWarp,
+    developRawTransmission,
     staleRevision,
     setEditor,
     previewQueue,

@@ -387,6 +387,11 @@ struct ExportArgs {
     /// `ORT_DYLIB_PATH`) and replace the recipe's own face retouch.
     #[arg(long)]
     face_retouch: Option<String>,
+    /// Convert every photo from a film negative (`color` or `bw`): the film
+    /// base and highlight found as the Negative tool's Auto finds them, the
+    /// recipe's other values kept.
+    #[arg(long, value_parser = ["color", "bw"])]
+    negative: Option<String>,
     /// QA: also write every input the export's GPU render consumes (uniform
     /// blocks, flags, resource, mask and source hashes, decode and geometry
     /// decisions) to this new JSON file, recorded on the export's own path
@@ -425,6 +430,61 @@ fn parse_output_sharpening(
         _ => Err("expected AMOUNT:RADIUS[:THRESHOLD]".to_string()),
     }
 }
+/// `recipe` converting `source` from a film negative of `kind` (`color` or
+/// `bw`), its film base and highlight found on the camera-RGB transmission
+/// decode with sensor-level clipping (`negative::analyze_image`, the Negative
+/// tool's Auto).
+fn with_negative(
+    source: &str,
+    mut recipe: serde_json::Value,
+    kind: &str,
+) -> Result<serde_json::Value> {
+    let bytes = std::fs::read(source).with_context(|| format!("Read {source}"))?;
+    let is_raw = rawtonic_engine::formats::is_raw_file(source);
+    if !recipe.is_object() {
+        recipe = serde_json::json!({});
+    }
+    let options =
+        rawtonic_engine::image_loader::BaseImageOptions::default().for_recipe(&recipe, source);
+    let (base, sensor_clip) = rawtonic_engine::image_loader::load_base_image_transmission(
+        &bytes, source, &options, is_raw, None,
+    )?;
+    rawtonic_export::normalize::normalize(
+        &mut recipe,
+        &rawtonic_export::normalize::RecipeSource::file(std::path::Path::new(source)),
+        rawtonic_export::normalize::Bitmaps::None,
+        rawtonic_export::normalize::Defaults::Render,
+    )
+    .lens
+    .map_err(anyhow::Error::msg)?;
+    let scan = rawtonic_engine::negative::analysis_image_with_clip(
+        &base,
+        &recipe,
+        is_raw,
+        sensor_clip.as_ref(),
+    );
+    let analysis = rawtonic_engine::negative::analyze_image(&scan, is_raw)
+        .with_context(|| format!("{source}: too small to analyse"))?;
+    eprintln!(
+        "{source}: film base {:?} ({}), highlight {:?}",
+        analysis.base,
+        if analysis.base_from_border {
+            "beside the frame"
+        } else {
+            "frame's thinnest"
+        },
+        analysis.highlight
+    );
+    let mut negative: rawtonic_engine::negative::Negative =
+        serde_json::from_value(recipe[rawtonic_engine::negative::KEY].clone()).unwrap_or_default();
+    negative.enabled = true;
+    negative.kind = serde_json::from_value(serde_json::json!(kind))?;
+    negative.base = analysis.base;
+    negative.highlight = analysis.highlight;
+    recipe[rawtonic_engine::negative::KEY] = serde_json::to_value(negative)?;
+    Ok(recipe)
+}
+
 /// `recipe` with a face retouch of `settings` on the faces of `source`,
 /// found as the app's Retouch tab finds them: in the mask frame (the base
 /// image warped by the recipe's geometry, oriented and straightened, not
@@ -1320,6 +1380,7 @@ fn export(args: ExportArgs) -> Result<()> {
         provenance_identity,
         provenance_author,
         face_retouch,
+        negative,
         render_inputs,
         jobs: max_jobs,
     } = args;
@@ -1587,6 +1648,20 @@ fn export(args: ExportArgs) -> Result<()> {
             }
         })
         .collect();
+    // The negative first: the faces are found on the positive.
+    let recipes = match &negative {
+        Some(kind) => named
+            .iter()
+            .zip(recipes)
+            .map(|((photo, _, _), recipe)| {
+                let source = parse_virtual_path(photo).0;
+                rawtonic_export::file_export::require_local_tiff(&source)
+                    .map_err(anyhow::Error::msg)?;
+                with_negative(&source.to_string_lossy(), recipe.unwrap_or_default(), kind).map(Some)
+            })
+            .collect::<Result<Vec<_>>>()?,
+        None => recipes,
+    };
     let recipes = match &face_retouch {
         Some(settings) => {
             let settings: serde_json::Value =

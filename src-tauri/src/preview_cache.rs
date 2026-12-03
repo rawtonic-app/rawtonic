@@ -40,6 +40,10 @@ pub(crate) struct PreviewBase {
     pub image: Arc<DynamicImage>,
     pub scale: f32,
     pub unscaled_crop_offset: (f32, f32),
+    /// Positive-base `DecodeMeasures` computed for an active film negative
+    /// (inside the crop when cropped); None for non-negative recipes, which
+    /// keep `LoadedImage::measures`.
+    pub measures: Option<crate::image_loader::DecodeMeasures>,
 }
 
 struct Entry {
@@ -149,6 +153,7 @@ mod tests {
             image: Arc::new(DynamicImage::new_rgb8(2, 2)),
             scale: 0.25,
             unscaled_crop_offset: (2.0, 3.0),
+            measures: None,
         }
     }
 

@@ -42,10 +42,18 @@ pub async fn calculate_auto_adjustments(
     tone_mapper: Option<String>,
     base_curve: Option<String>,
     render_version: Option<u64>,
+    js_adjustments: Option<serde_json::Value>,
+    app_handle: tauri::AppHandle,
 ) -> Result<serde_json::Value, String> {
-    let (original_image, path, is_raw) =
+    let (mut original_image, path, is_raw, is_transmission, source_scale) =
         match crate::image_loader::original_image(&state.source).await {
-            Ok(loaded) => (loaded.image, loaded.path, loaded.is_raw),
+            Ok(loaded) => (
+                loaded.image,
+                loaded.path,
+                loaded.is_raw,
+                loaded.decode.is_some_and(|d| d.raw_transmission),
+                1.0f64,
+            ),
             // An offline photograph on its Standard preview: Auto reads the
             // tones of the whole photograph, which the preview holds as well.
             Err(error) => {
@@ -65,16 +73,54 @@ pub async fn calculate_auto_adjustments(
                             == Some(proxy.path.as_str())
                     })
                     .ok_or(error)?;
-                (proxy.image, proxy.path, proxy.is_raw)
+                let scale = if proxy.full_width > 0 {
+                    proxy.image.width() as f64 / proxy.full_width as f64
+                } else {
+                    1.0
+                };
+                (
+                    proxy.image,
+                    proxy.path,
+                    proxy.is_raw,
+                    proxy.made_for.is_some_and(|d| d.raw_transmission),
+                    scale,
+                )
             }
         };
+    let mut recipe = js_adjustments.unwrap_or(serde_json::Value::Null);
+    if is_raw
+        && rawtonic_engine::negative::is_active(&recipe)
+        && !is_transmission
+        && source_scale >= 1.0
+    {
+        original_image = crate::image_loader::load_raw_transmission_for_recipe(
+            &path,
+            &recipe,
+            false,
+            &app_handle,
+        )
+        .await?
+        .0;
+    }
+    if source_scale < 1.0
+        && let Some(crop) = recipe.get_mut("crop").filter(|c| c.is_object())
+    {
+        for key in ["x", "y", "width", "height"] {
+            if let Some(value) = crop[key].as_f64() {
+                crop[key] = serde_json::json!(value * source_scale);
+            }
+        }
+    }
     let source_path = crate::file_management::parse_virtual_path(&path)
         .0
         .to_string_lossy()
         .to_string();
     tauri::async_runtime::spawn_blocking(move || {
+        // Converts an active film negative and respects any crop so a film
+        // holder or border outside the crop cannot skew Auto tone.
+        let source = rawtonic_engine::negative::auto_tone_source(&original_image, &recipe, is_raw);
         auto_adjustments_json(
-            &original_image,
+            &source,
             &source_path,
             is_raw,
             tone_mapper.as_deref(),

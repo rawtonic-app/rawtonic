@@ -1453,18 +1453,32 @@ pub fn prepare_export_source(
             layers.join("; ")
         ));
     }
-    let patched = match rawtonic_engine::image_loader::composite_patches_for_render(
+    let is_raw = rawtonic_engine::formats::is_raw_file(source_path_str);
+    let converted = rawtonic_engine::negative::is_active(js_adjustments);
+    let patched = match rawtonic_engine::image_loader::prepare_render_base(
         &pristine_source,
         js_adjustments,
+        is_raw,
     )
     .map_err(|e| format!("Failed to composite AI patches: {}", e))?
     {
         Cow::Borrowed(_) => None,
         Cow::Owned(image) => Some(Arc::new(image)),
     };
+    let measures = if converted {
+        let positive = patched.as_deref().unwrap_or(&pristine_source);
+        Some(rawtonic_engine::negative::positive_measures(
+            positive,
+            js_adjustments,
+            is_raw,
+        ))
+    } else {
+        measures
+    };
     Ok(ExportSource {
         pristine: pristine_source,
         patched,
+        converted,
         measures,
         library: None,
     })
@@ -1984,10 +1998,15 @@ fn with_provenance<'a>(
 #[derive(Clone)]
 pub struct ExportSource {
     pub pristine: Arc<DynamicImage>,
-    /// AI patches composited over `pristine`, when the recipe has any.
+    /// AI patches composited over `pristine` (a film negative converted
+    /// first), when the recipe has any.
     pub patched: Option<Arc<DynamicImage>>,
-    /// The measures of the decode `pristine` is
-    /// (`image_loader::DecodeMeasures`).
+    /// `patched` holds a film negative's conversion
+    /// (`image_loader::prepare_render_base`): render with
+    /// [`render_recipe`](Self::render_recipe).
+    pub converted: bool,
+    /// The measures of the decode `pristine` is (`image_loader::DecodeMeasures`),
+    /// or of the converted (and cropped) positive when `converted` is true.
     pub measures: Option<DecodeMeasures>,
     /// The library folder the photo belongs to, whose files its recipe names
     /// (a camera profile in `profiles/`); None for a photo of no library.
@@ -2003,6 +2022,15 @@ impl ExportSource {
 
     pub fn base(&self) -> &DynamicImage {
         self.patched.as_deref().unwrap_or(&self.pristine)
+    }
+
+    /// The recipe [`base`](Self::base) renders with.
+    pub fn render_recipe<'a>(&self, js_adjustments: &'a Value) -> Cow<'a, Value> {
+        if self.converted {
+            rawtonic_engine::negative::converted_base_recipe(js_adjustments)
+        } else {
+            Cow::Borrowed(js_adjustments)
+        }
     }
 }
 
@@ -2141,20 +2169,39 @@ pub fn prepare_export_render(
     // photo again (as decoded); otherwise this export's references go with
     // the upload, so a source loaded for this export alone is freed before
     // the warped frame is allocated (notes: benchmark-results/mem11-2026-11-17).
+    let render_recipe = source.render_recipe(js_adjustments);
     let ExportSource {
-        pristine, patched, ..
+        pristine,
+        patched,
+        converted,
+        ..
     } = source;
     let mask_source = mask_definitions
         .iter()
         .any(MaskDefinition::requires_warped_image)
         .then(|| pristine.clone());
     let base = patched.unwrap_or(pristine);
+    let (base, render_recipe) =
+        if !converted && rawtonic_engine::negative::is_active(js_adjustments) {
+            let pos = rawtonic_engine::negative::apply_for_recipe(
+                Cow::Borrowed(base.as_ref()),
+                js_adjustments,
+                is_raw,
+            )
+            .into_owned();
+            (
+                Arc::new(pos),
+                rawtonic_engine::negative::converted_base_recipe(js_adjustments),
+            )
+        } else {
+            (base, render_recipe)
+        };
     let mut transform_path = "gpu_warp";
     let (base, on_gpu) = match after_fringe {
         Some((window, offset)) => match upload_warped_render_source(
             context,
             base,
-            js_adjustments,
+            &render_recipe,
             is_raw,
             window,
             unique_hash,
@@ -2169,7 +2216,7 @@ pub fn prepare_export_render(
         (Some(uploaded), _) => (None, Some(uploaded)),
         (None, Some(base)) => {
             transform_path = "gpu_fringe";
-            let warped = apply_warp(Cow::Borrowed(&**base), js_adjustments, is_raw)?;
+            let warped = apply_warp(Cow::Borrowed(&**base), &render_recipe, is_raw)?;
             let fringed = after_fringe
                 .map(|(window, offset)| {
                     upload_fringed_render_source(

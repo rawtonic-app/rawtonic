@@ -419,12 +419,6 @@ export const STATES: UiState[] = [
     });
     await wait(500);
   }),
-  state('Modals', 'negative-conversion', async () => {
-    stores.ui
-      .getState()
-      .setUI({ negativeModalState: { isOpen: true, targetPaths: ['/Demo/Session/Capture/DSC_1000.nef'] } });
-    await wait(500);
-  }),
   state('Modals', 'export-collision', async () => {
     void useExportCollisionStore.getState().ask({
       total: 12,

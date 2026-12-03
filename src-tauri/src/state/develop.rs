@@ -69,6 +69,9 @@ pub struct CachedPreview {
     /// (`preview_cache::preparation_key`, draft keys included): checked where
     /// another recipe would take it (`serves_recipe`).
     pub preparation_key: u64,
+    /// Positive-base `DecodeMeasures` when the recipe converts a film negative;
+    /// None otherwise (`LoadedImage::measures` applies).
+    pub measures: Option<crate::image_loader::DecodeMeasures>,
 }
 
 impl CachedPreview {
@@ -367,6 +370,7 @@ mod cached_preview_tests {
             interim: true,
             fringe_draft: false,
             preparation_key: 0,
+            measures: None,
         };
         assert!(cached.serves(&proxy, 7, true, false));
         assert!(!cached.serves(&proxy, 7, false, false));
@@ -389,6 +393,7 @@ mod cached_preview_tests {
             interim: false,
             fringe_draft: true,
             preparation_key: 0,
+            measures: None,
         };
         assert!(cached.serves(&source, 7, false, true));
         assert!(!cached.serves(&source, 7, false, false));
@@ -432,6 +437,7 @@ mod serves_recipe_tests {
             interim: false,
             fringe_draft: false,
             preparation_key: key(&edit),
+            measures: None,
         };
         assert!(cached.serves_recipe(&source, (transform(&edit), key(&edit)), false));
         assert!(!cached.serves_recipe(&source, (transform(&snapshot), key(&snapshot)), false));
