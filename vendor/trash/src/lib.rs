@@ -77,6 +77,19 @@ compile_error!(
 #[path = "freedesktop.rs"]
 mod platform;
 
+// Rawtonic (vendor/trash/RAWTONIC_PATCH.md): the app names the reason for a
+// refused move in its own, translated text, and tests the refusal itself
+// (no file system without RENAME_NOREPLACE can be mounted on a test
+// machine, so the app hands the rename's failure in).
+#[cfg(all(
+    unix,
+    not(target_os = "macos"),
+    not(target_os = "ios"),
+    not(target_os = "android"),
+    feature = "freedesktop"
+))]
+pub use platform::{move_into_free_name, no_replace_unsupported, NO_REPLACE_UNSUPPORTED};
+
 #[cfg(all(
     unix,
     not(target_os = "macos"),

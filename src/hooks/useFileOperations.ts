@@ -299,6 +299,25 @@ export function noTrashOnDrive(err: unknown): string | null {
   return match ? (match[1].split(/[\\/]/).filter(Boolean).pop() ?? match[1]) : null;
 }
 
+/** The name the system Trash refused because its drive cannot take a file
+ * into the Trash without the risk of replacing one that is already there
+ * (HLT3: its file system has no atomic no-replace rename, for example
+ * ntfs-3g), from the backend's wording (`no_safe_trash_move` in
+ * file_operations.rs); null for other errors. */
+export function noSafeTrashMove(err: unknown): string | null {
+  const match = /(?:^|: |\n)([^\n]+?) cannot be moved to the Trash/.exec(errorMessage(err));
+  return match ? (match[1].split(/[\\/]/).filter(Boolean).pop() ?? match[1]) : null;
+}
+
+/** Which of the two refusals Rawtonic names itself this error is, and the
+ * file it is about (null for every other failure). */
+export function trashRefusal(err: unknown): { key: 'noTrashOnDrive' | 'noSafeTrashMove'; name: string } | null {
+  const drive = noTrashOnDrive(err);
+  if (drive) return { key: 'noTrashOnDrive', name: drive };
+  const safe = noSafeTrashMove(err);
+  return safe ? { key: 'noSafeTrashMove', name: safe } : null;
+}
+
 /** A toast naming the copies a move left, each with Show in Finder and
  * Move to Trash (only for these very copies: the backend refuses any other
  * file; not undoable: it is taken back by dragging it out of the Trash). `onTrashed` runs
@@ -388,6 +407,7 @@ type FileOperationText =
   | 'createFolderFailed'
   | 'deleteFailed'
   | 'noTrashOnDrive'
+  | 'noSafeTrashMove'
   | 'keptCopyIncomplete'
   | 'keptCopyTrashed'
   | 'keptCopyTrashFailed'
@@ -710,8 +730,8 @@ export function useFileOperations(
         }
         // "Nothing was moved" only when the run was fully rolled back; an
         // incomplete rollback keeps the journal's own warning and paths.
-        const stays = /Not everything was put back/.test(errorMessage(err)) ? null : noTrashOnDrive(err);
-        notify.error(stays ? ops('noTrashOnDrive', { name: stays }) : ops('deleteFailed', { error: String(err) }));
+        const stays = /Not everything was put back/.test(errorMessage(err)) ? null : trashRefusal(err);
+        notify.error(stays ? ops(stays.key, { name: stays.name }) : ops('deleteFailed', { error: String(err) }));
       }
     },
     [refreshImageList, refreshAllFolderTrees, handleBackToLibrary, sortedImageList, handleImageSelect]
@@ -823,10 +843,19 @@ export function useFileOperations(
             }
             if (result?.failures?.length) {
               const remaining = result.remaining;
-              // Why they stayed, when their drive has no Trash (Linux, G40).
-              const noTrash = result.failures.some((failure) => noTrashOnDrive(failure))
-                ? `${t('studio.library.trash.noTrashOnDrive')}\n`
-                : '';
+              // Why they stayed: their drive has no Trash Rawtonic can use,
+              // or it cannot take a free name atomically (Linux, G40/HLT3).
+              const why = [
+                result.failures.some((failure) => noTrashOnDrive(failure))
+                  ? t('studio.library.trash.noTrashOnDrive')
+                  : '',
+                result.failures.some((failure) => noSafeTrashMove(failure))
+                  ? t('studio.library.trash.noSafeTrashMove')
+                  : ''
+              ]
+                .filter(Boolean)
+                .join('\n');
+              const noTrash = why ? `${why}\n` : '';
               useUIStore.getState().setUI({
                 confirmModalState: {
                   isOpen: true,

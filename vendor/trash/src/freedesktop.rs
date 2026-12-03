@@ -596,30 +596,94 @@ fn move_items_no_replace(src: impl AsRef<Path>, dst: impl AsRef<Path>) -> Result
     // A copy splits hard links and cannot be put back by a rename, so a Trash
     // on another device refuses the item before anything is made there (the
     // error keeps `CrossesDevices`); nothing is ever removed from the Trash.
-    let device = |p: &Path| p.symlink_metadata().map(|m| m.dev()).map_err(|e| (p.to_owned(), e));
-    let trash_folder = dst.parent().unwrap_or(dst);
-    if device(src)? != device(trash_folder)? {
+    // The item is renamed as the link it is (`symlink_metadata`), while the
+    // destination *folder* decides the device with the link followed
+    // (`metadata`): the home Trash's `files` folder may be a symlink onto the
+    // item's own drive, and then the rename does not cross devices.
+    let src_device = src.symlink_metadata().map(|m| m.dev()).map_err(|e| (src.to_owned(), e))?;
+    let files_folder = dst.parent().unwrap_or(dst);
+    let files_device = std::fs::metadata(files_folder)
+        .map(|m| m.dev())
+        .map_err(|e| (files_folder.to_owned(), e))?;
+    if src_device != files_device {
         return Err((src.to_owned(), std::io::Error::from(ErrorKind::CrossesDevices)));
     }
 
-    try_creating_placeholders(src, dst)?;
-    // Still possible on one device (e.g. across bind mounts): the rename's
-    // error is returned and the empty placeholder stays, as upstream.
-    std::fs::rename(src, dst).map_err(|e| (src.to_owned(), e))
+    move_into_free_name(src, dst, &rename_no_replace)
 }
 
-fn try_creating_placeholders(src: impl AsRef<Path>, dst: impl AsRef<Path>) -> Result<(), FsError> {
+/// Moves one item into the Trash under the free name `dst`, with `rename`
+/// given (production: [`rename_no_replace`]). Rawtonic
+/// (vendor/trash/RAWTONIC_PATCH.md): one atomic rename that refuses a taken
+/// name, so no empty placeholder exists whose ownership another Trash client
+/// could take over; where the kernel or the file system has no atomic
+/// no-replace rename the move is refused and the item stays where it is,
+/// because the plain rename would replace an item that is already there.
+/// The `rename` parameter lets a test hand in such a failure: no file system
+/// without `RENAME_NOREPLACE` is available to mount on a test machine.
+pub fn move_into_free_name(
+    src: impl AsRef<Path>,
+    dst: impl AsRef<Path>,
+    rename: &dyn Fn(&Path, &Path) -> std::io::Result<()>,
+) -> Result<(), (PathBuf, std::io::Error)> {
     let src = src.as_ref();
     let dst = dst.as_ref();
-    let metadata = src.symlink_metadata().map_err(|e| (src.to_owned(), e))?;
-    if metadata.is_dir() {
-        // NOTE create_dir fails if the directory already exists
-        std::fs::create_dir(dst).map_err(|e| (dst.to_owned(), e))?;
-    } else {
-        // Symlink or file
-        OpenOptions::new().create_new(true).write(true).open(dst).map_err(|e| (dst.to_owned(), e))?;
+    match rename(src, dst) {
+        Ok(()) => Ok(()),
+        // The name was taken meanwhile: the caller tries the next appendage.
+        Err(error) if error.kind() == ErrorKind::AlreadyExists => Err((dst.to_owned(), error)),
+        Err(error) if no_replace_unsupported(&error) => Err((
+            src.to_owned(),
+            std::io::Error::new(ErrorKind::Unsupported, NO_REPLACE_UNSUPPORTED),
+        )),
+        Err(error) => Err((src.to_owned(), error)),
     }
-    Ok(())
+}
+
+/// Why a move is refused where the file system cannot take a free name
+/// atomically (the app shows its own, translated text for it).
+pub const NO_REPLACE_UNSUPPORTED: &str =
+    "this file system cannot move an item into the Trash without replacing one that is already there \
+     (no renameat2 with RENAME_NOREPLACE)";
+
+/// A rename that refuses a taken destination name, atomically (`renameat2`
+/// with `RENAME_NOREPLACE`). Without it a placeholder file would have to be
+/// created first, and another Trash client could clear it and trash a
+/// same-named item in the gap, which the plain rename would then overwrite.
+#[cfg(target_os = "linux")]
+fn rename_no_replace(src: &Path, dst: &Path) -> std::io::Result<()> {
+    use std::ffi::CString;
+    let path = |p: &Path| {
+        CString::new(p.as_os_str().as_bytes())
+            .map_err(|_| std::io::Error::new(ErrorKind::InvalidInput, "a path with a NUL byte"))
+    };
+    let (src, dst) = (path(src)?, path(dst)?);
+    let result = unsafe {
+        libc::renameat2(libc::AT_FDCWD, src.as_ptr(), libc::AT_FDCWD, dst.as_ptr(), libc::RENAME_NOREPLACE)
+    };
+    if result == 0 { Ok(()) } else { Err(std::io::Error::last_os_error()) }
+}
+
+/// The BSDs have no `renameat2`.
+#[cfg(not(target_os = "linux"))]
+fn rename_no_replace(_src: &Path, _dst: &Path) -> std::io::Result<()> {
+    Err(std::io::Error::new(ErrorKind::Unsupported, "renameat2 is Linux only"))
+}
+
+/// Whether a rename failure means that the kernel or the file system has no
+/// atomic no-replace rename: `ENOSYS` on kernels before 3.15, `EINVAL` and
+/// `EOPNOTSUPP` where the file system does not implement it (ntfs-3g through
+/// FUSE, for example). The move is then refused; Rawtonic never replaces an
+/// item that is already in the Trash.
+#[cfg(target_os = "linux")]
+pub fn no_replace_unsupported(error: &std::io::Error) -> bool {
+    matches!(error.raw_os_error(), Some(libc::ENOSYS) | Some(libc::EINVAL) | Some(libc::EOPNOTSUPP))
+}
+
+/// The BSDs have no `renameat2` at all: a move is always refused.
+#[cfg(not(target_os = "linux"))]
+pub fn no_replace_unsupported(_error: &std::io::Error) -> bool {
+    true
 }
 
 fn decode_uri_path(path: impl AsRef<Path>) -> PathBuf {

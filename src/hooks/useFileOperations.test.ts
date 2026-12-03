@@ -20,6 +20,8 @@ import {
   type MovePlan,
   type SessionMoveOffer,
   noTrashOnDrive,
+  noSafeTrashMove,
+  trashRefusal,
   sharedFileRefusal,
   showKeptCopies,
   undoHint,
@@ -571,6 +573,38 @@ describe('emptying the session Trash', () => {
     useLibraryStore.setState({ libraryKind: null });
   });
 
+  it('an Empty Trash entry on a drive that cannot take a free name says why it stayed (G40/HLT3)', async () => {
+    useLibraryStore.setState({ libraryKind: 'session' });
+    vi.mocked(invoke).mockResolvedValueOnce(contents);
+    const { result } = renderHook(() =>
+      useFileOperations(
+        vi.fn(async () => {}),
+        vi.fn(async () => {}),
+        vi.fn(),
+        vi.fn(),
+        []
+      )
+    );
+    await result.current.handleEmptySessionTrash();
+    const failure =
+      '/job/Trash/Capture: Nothing was changed: Cannot move /job/Trash/Capture to the Trash: ' +
+      '/job/Trash/Capture cannot be moved to the Trash: this drive’s file system cannot move a file into ' +
+      'the Trash without the risk of replacing another file that is already there';
+    const remaining = { photos: 1, files: 1, entries: 1 };
+    vi.mocked(invoke).mockResolvedValueOnce({ ...contents, failures: [failure], remaining });
+    await useUIStore.getState().confirmModalState.onConfirm?.();
+    const fallback = useUIStore.getState().confirmModalState;
+    expect(fallback.message).toContain(
+      'This drive’s file system cannot move files into the Trash safely, and Rawtonic never replaces a file ' +
+        'that is already there.'
+    );
+    expect(fallback.message).not.toContain('has no Trash that Rawtonic can use');
+    const message = fallback.message ?? '';
+    expect(message.indexOf('cannot move files into the Trash safely')).toBeGreaterThan(message.indexOf('A.RAF'));
+    useUIStore.getState().setUI({ confirmModalState: { isOpen: false } });
+    useLibraryStore.setState({ libraryKind: null });
+  });
+
   it.each([
     ['/job', '/job/Trash/Capture/A.RAF', '/job/Trash/B.RAF'],
     ['C:\\job', '\\\\?\\C:\\job\\Trash\\Capture\\A.RAF', 'C:\\job\\Trash\\B.RAF']
@@ -829,6 +863,33 @@ describe('moving to the Trash', () => {
       sharedFileRefusal('/Job A/Capture/IMG.CR2 shares its file with /Job B/Capture/IMG.CR2; nothing was trashed')
     ).toEqual({ name: 'Job A/Capture/IMG.CR2', other: 'Job B/Capture/IMG.CR2' });
     expect(sharedFileRefusal('Could not delete it')).toBeNull();
+  });
+
+  it('a drive that cannot take a free name says so instead of risking a file (G40/HLT3)', async () => {
+    useLibraryStore.setState({ sessionDirectory: '/job' });
+    const unsafe =
+      'Nothing was changed: Cannot move /lib/A.CR2 to the Trash: /lib/A.CR2 cannot be moved to the Trash: ' +
+      "this drive's file system cannot move a file into the Trash without the risk of replacing another " +
+      'file that is already there, and Rawtonic never replaces one';
+    vi.mocked(invoke).mockImplementation((command) =>
+      command === 'delete_files_from_disk' ? Promise.reject(unsafe) : Promise.resolve(undefined)
+    );
+    await hook().executeDelete(['/lib/A.CR2'], { includeAssociated: false, onlyTheseNames: true });
+    expect(vi.mocked(toast.error).mock.calls.at(-1)?.[0]).toBe(
+      '“A.CR2” cannot go to the Trash: this drive’s file system cannot move a file into the Trash safely, ' +
+        'and Rawtonic never replaces a file that is already there. Nothing was moved.'
+    );
+    expect(noSafeTrashMove({ code: 'internal', message: unsafe })).toBe('A.CR2');
+    expect(
+      noSafeTrashMove('/job/Trash/Capture: Nothing was changed: x: /job/Trash/Capture cannot be moved to the Trash')
+    ).toBe('Capture');
+    expect(noSafeTrashMove('disk full')).toBeNull();
+    expect(trashRefusal(unsafe)).toEqual({ key: 'noSafeTrashMove', name: 'A.CR2' });
+    expect(trashRefusal('/lib/A.CR2 has no usable Trash on its drive')).toEqual({
+      key: 'noTrashOnDrive',
+      name: 'A.CR2'
+    });
+    expect(trashRefusal('disk full')).toBeNull();
   });
 
   it('a failed save of another photo does not hold the operation up', async () => {
