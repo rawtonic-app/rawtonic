@@ -82,7 +82,22 @@ The artifact `windows-qa-portable` (kept 3 days, private) holds `RawtonicQA-port
 
 A Windows x64 VM with Visual Studio C++ Build Tools and Node 24 or later can run the same build and assembly steps. Check out the intended SHA in a clean copy. Install both Rust channels with `rustup toolchain install 1.98.1 1.98 --profile minimal --no-self-update` and verify both with `rustc +1.98.1 -Vv` and `rustc +1.98 -Vv`. The workspace and Tauri use separate toolchain files. If Rustup lists a channel but reports a missing manifest, rerun its install command to repair the partial installation.
 
-Run `npm ci` and use the workflow's `qa-build` environment, the QA config, and its build and assembly steps. Set `GITHUB_SHA` to the checked out SHA and `RUNNER_TEMP` to an existing scratch directory. On a VM with Windows PowerShell only, use `npm.cmd` and run the two checked-in DLL verification scripts with `powershell.exe -NoProfile -ExecutionPolicy Bypass -File`. Record the archive hash with `Get-FileHash qa-out/RawtonicQA-portable.zip -Algorithm SHA256`. Compare the unpacked ONNX Runtime and WebGPU DLLs against the Windows x64 SHA-256 pins in `src-tauri/build.rs`. A launch check can use `ping` for the native listener and `state.get` for the webview bridge.
+Run `npm ci` and use the workflow's `qa-build` environment, the QA config, and its build and assembly steps. Set `GITHUB_SHA` to the checked out SHA and `RUNNER_TEMP` to an existing scratch directory. On a VM with Windows PowerShell only, use `npm.cmd` and run the two checked-in DLL verification scripts with `powershell.exe -NoProfile -ExecutionPolicy Bypass -File`. Record the archive hash with `Get-FileHash qa-out/RawtonicQA-portable.zip -Algorithm SHA256`. Compare the unpacked ONNX Runtime and WebGPU DLLs against the Windows x64 SHA-256 pins in `src-tauri/build.rs`.
+
+For each QA round, set a fresh Tauri identifier in the build config, for example `cc.rawtonic.qa.windows.20261203r2`. Check that the settings and WebView2 profile paths belong to that identifier. Changing `APPDATA` or `LOCALAPPDATA` in the launching shell alone did not establish isolation under `AppData\Local` on Windows.
+
+Measure native startup and WebView startup separately from the same launch, with an unused loopback port. `ping` proves the native QA listener is up. The WebView can take longer than 30 seconds, so give `Wait-QaState` 120 seconds for a cold start. It retries individual WebView timeouts.
+
+```powershell
+$env:RAWTONIC_QA_PORT = '7991'
+. .\qa_control.ps1
+$timer = [Diagnostics.Stopwatch]::StartNew()
+$app = Start-Process .\rawtonic-app.exe -PassThru
+Wait-Qa -Port 7991 -TimeoutSec 60
+"Native ping after $($timer.ElapsedMilliseconds) ms"
+$settings = Wait-QaState -Path 'settings.appSettings' -TimeoutSec 120
+"WebView settings after $($timer.ElapsedMilliseconds) ms"
+```
 
 `RAWTONIC_WINDOW_TRACE=1` (Windows, any build) writes the main window's size and state messages to `app.log` as lines starting `window trace:` — the limits answered for `WM_GETMINMAXINFO`, position and size changes, the maximize button's area, presses and toggles, the `WM_GETTITLEBARINFOEX` answer, minimum-size changes — for finding out on someone's machine why the window does not maximize or lands off the screen (G76/WUX11).
 
