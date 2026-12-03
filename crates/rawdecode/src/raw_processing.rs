@@ -927,8 +927,8 @@ fn develop_internal(
     if !stretch.is_square() {
         check_cancel()?;
     }
-    let mosaic_clip_mask =
-        mosaic_clip_mask.filter(|mask| mask.dimensions() == (developed.width(), developed.height()));
+    let mosaic_clip_mask = mosaic_clip_mask
+        .filter(|mask| mask.dimensions() == (developed.width(), developed.height()));
     let mosaic_clip_mask = if with_clip_mask && mosaic_clip_mask.is_none() {
         Some(build_rgb_clip_mask(&developed, sensor_thresholds))
     } else {
