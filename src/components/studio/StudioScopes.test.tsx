@@ -11,10 +11,12 @@ import StudioScopes, {
 } from './StudioScopes';
 import { useEditorStore } from '../../store/useEditorStore';
 import { useSettingsStore } from '../../store/useSettingsStore';
+import { useUIStore } from '../../store/useUIStore';
 import { useScopePointerStore, vectorscopeView } from '../../utils/scopeSamples';
-import type { AppSettings, WaveformData } from '../ui/AppProperties';
+import { useScopeReferenceStore } from '../../utils/scopeReference';
+import { Invokes, Panel, type AppSettings, type SelectedImage, type WaveformData } from '../ui/AppProperties';
 
-const invoke = vi.hoisted(() => vi.fn((..._args: unknown[]) => Promise.resolve(null)));
+const invoke = vi.hoisted(() => vi.fn<(...args: unknown[]) => Promise<unknown>>(() => Promise.resolve(null)));
 vi.mock('@tauri-apps/api/core', () => ({
   convertFileSrc: (id: string, scheme: string) => `${scheme}://localhost/${id}`,
   invoke
@@ -22,8 +24,9 @@ vi.mock('@tauri-apps/api/core', () => ({
 
 afterEach(() => {
   cleanup();
-  useEditorStore.setState({ waveform: null, activeWaveformChannel: 'luma' });
+  useEditorStore.setState({ waveform: null, activeWaveformChannel: 'luma', selectedImage: null, showOriginal: false });
   useScopePointerStore.setState({ pointer: null });
+  useScopeReferenceStore.setState(useScopeReferenceStore.getInitialState());
   useSettingsStore.setState({ appSettings: null });
   invoke.mockClear();
 });
@@ -183,4 +186,51 @@ it('keeps Space and Enter on a mode button away from the global shortcuts', () =
   } finally {
     window.removeEventListener('keydown', shortcuts);
   }
+});
+
+it('pins and clears the scope reference photo and draws the reference sample marker (×)', async () => {
+  invoke.mockResolvedValue({ path: '/shoot/hero.arw', revision: 1, ready: true });
+  useEditorStore.setState({
+    waveform: vector,
+    activeWaveformChannel: 'vectorscope',
+    selectedImage: { path: '/shoot/hero.arw', isReady: true } as SelectedImage
+  });
+  const { container } = render(<StudioScopes />);
+  const useThis = screen.getByRole('button', { name: 'Use this photo' });
+  fireEvent.click(useThis);
+  await vi.waitFor(() => expect(useScopeReferenceStore.getState().ready).toBe(true));
+  expect(invoke).toHaveBeenCalledWith(
+    Invokes.SetScopeReference,
+    expect.objectContaining({ path: '/shoot/hero.arw', useShownFrame: true })
+  );
+  expect(screen.getByText('Reference: hero.arw')).toBeTruthy();
+
+  // Reference sample point draws as × inside 1× and an edge arrow beyond 2×.
+  act(() => {
+    useScopeReferenceStore.getState().pinSampleAsReference('/shoot/hero.arw', 0.5, 0.5, {
+      rgb: [255, 0, 0],
+      srgb: [255, 0, 0],
+      luma: 54,
+      vector: [104, 28],
+      lab: [54.3, 80.8, 69.9]
+    });
+  });
+  expect(container.querySelector('[data-reference-sample="inside"]')).not.toBeNull();
+  act(() => useEditorStore.setState({ waveform: { ...vector, vectorscopeZoom: 2 } }));
+  expect(container.querySelector('[data-reference-sample="edge"]')).not.toBeNull();
+
+  // Clear removes the pinned reference.
+  fireEvent.click(screen.getByRole('button', { name: 'Clear reference' }));
+  expect(useScopeReferenceStore.getState().path).toBeNull();
+  expect(screen.getByRole('button', { name: 'Use this photo' })).toBeTruthy();
+
+  // While Crop is active, pinning must not reuse the uncropped Crop preview frame.
+  invoke.mockClear();
+  act(() => useUIStore.setState({ activePanel: Panel.Crop }));
+  fireEvent.click(screen.getByRole('button', { name: 'Use this photo' }));
+  expect(invoke).toHaveBeenCalledWith(
+    Invokes.SetScopeReference,
+    expect.objectContaining({ path: '/shoot/hero.arw', useShownFrame: false })
+  );
+  act(() => useUIStore.setState(useUIStore.getInitialState()));
 });

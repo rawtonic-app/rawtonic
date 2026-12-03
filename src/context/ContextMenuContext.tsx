@@ -619,15 +619,20 @@ export function ContextMenuProvider({ children }: ContextMenuProviderProps) {
       if (event.key !== 'F10' && event.key !== 'Alt') take();
     };
 
+    const handleScroll = (event: Event) => {
+      if (event.target instanceof Element && event.target.closest('[role="menu"]')) return;
+      hideContextMenu();
+    };
+
     if (menuState.isVisible) {
       document.addEventListener('mousedown', handleClickOutside);
-      window.addEventListener('scroll', hideContextMenu, true);
+      window.addEventListener('scroll', handleScroll, true);
       menuKeys = handleKeyDown;
     }
 
     return () => {
       document.removeEventListener('mousedown', handleClickOutside);
-      window.removeEventListener('scroll', hideContextMenu, true);
+      window.removeEventListener('scroll', handleScroll, true);
       if (menuKeys === handleKeyDown) menuKeys = null;
     };
   }, [menuState.isVisible, hideContextMenu, openSubmenu]);
