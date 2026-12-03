@@ -3957,11 +3957,7 @@ fn estimate_sizes(
             get_all_adjustments_from_json(&adjustments_clone, is_raw, tm_override);
         let positive_measures =
             rawtonic_engine::negative::is_active(&adjustments_clone).then(|| {
-                rawtonic_engine::negative::positive_measures(
-                    &preview_image,
-                    &serde_json::Value::Null,
-                    is_raw,
-                )
+                rawtonic_engine::negative::positive_measures_of_frame(&preview_image, is_raw)
             });
         let measures = positive_measures.or(loaded_image.measures);
         crate::baseline_exposure::apply_base_look(
@@ -4153,11 +4149,7 @@ fn estimate_sizes(
         let mut all_adjustments =
             get_all_adjustments_from_json(&js_adjustments, is_raw, tm_override);
         let positive_measures = negative.then(|| {
-            rawtonic_engine::negative::positive_measures(
-                &preview_base,
-                &serde_json::Value::Null,
-                is_raw,
-            )
+            rawtonic_engine::negative::positive_measures_of_frame(&preview_base, is_raw)
         });
         crate::baseline_exposure::apply_base_look(
             &mut all_adjustments.global,

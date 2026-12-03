@@ -200,6 +200,7 @@ pub(crate) fn save_metadata_and_update_thumbnail_blocking(
     camera_crop_known: Option<bool>,
     app_handle: AppHandle,
 ) -> Result<EditorSave, String> {
+    let want_negative = rawtonic_engine::negative::is_active(&adjustments);
     let saved = save_metadata_blocking(&path, adjustments, camera_crop_known, &app_handle)?;
     if saved.sidecar_unwritten.is_some() {
         // A thumbnail is drawn from the sidecar file, which kept the edit
@@ -210,15 +211,10 @@ pub(crate) fn save_metadata_and_update_thumbnail_blocking(
     let state = app_handle.state::<AppState>();
 
     let loaded_image_lock = state.source.original_image.lock().unwrap();
-    let preloaded_image_option = if let Some(loaded_image) = loaded_image_lock.as_ref() {
-        if loaded_image.path == path {
-            Some(loaded_image.image.clone())
-        } else {
-            None
-        }
-    } else {
-        None
-    };
+    let preloaded_image_option = loaded_image_lock
+        .as_ref()
+        .filter(|loaded| preloaded_source_matches_recipe(loaded, &path, want_negative))
+        .map(|loaded| loaded.image.clone());
     drop(loaded_image_lock);
 
     let gpu_context = gpu_processing::get_or_init_gpu_context(
@@ -2196,6 +2192,27 @@ pub(crate) fn load_metadata_blocking(
         &source_path,
     );
     Ok(metadata)
+}
+
+/// Whether `loaded` (`original_image`) may stand in for the saved recipe's
+/// thumbnail decode: the path must match and, for a RAW, its `raw_transmission`
+/// decode mode must match whether the saved recipe has Negative active (so a
+/// 300 ms autosave after pasting or toggling Negative never caches a thumbnail
+/// inverted from the old white-balanced decode or vice versa).
+fn preloaded_source_matches_recipe(
+    loaded: &crate::state::source::LoadedImage,
+    path: &str,
+    want_negative: bool,
+) -> bool {
+    if loaded.path != path {
+        return false;
+    }
+    if loaded.is_raw {
+        return loaded
+            .decode
+            .is_some_and(|variant| variant.raw_transmission == want_negative);
+    }
+    true
 }
 
 #[cfg(test)]
@@ -5759,5 +5776,42 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn preloaded_thumbnail_source_requires_matching_raw_transmission_variant() {
+        let make = |is_raw: bool, decode: Option<crate::image_loader::DecodeVariant>| {
+            crate::state::source::LoadedImage {
+                path: "/tmp/film.nef".into(),
+                image: std::sync::Arc::new(image::DynamicImage::new_rgb32f(4, 4)),
+                is_raw,
+                decode,
+                ai_denoise: None,
+                decoder: None,
+                measures: None,
+            }
+        };
+        let normal = make(true, Some(crate::image_loader::DecodeVariant::default()));
+        let tx = make(
+            true,
+            Some(crate::image_loader::DecodeVariant {
+                raw_transmission: true,
+                ..Default::default()
+            }),
+        );
+        let unknown = make(true, None);
+        let jpeg = make(false, None);
+
+        // Matching RAW variants reuse preloaded image; mismatched or unknown do not.
+        assert!(preloaded_source_matches_recipe(&normal, "/tmp/film.nef", false));
+        assert!(!preloaded_source_matches_recipe(&normal, "/tmp/film.nef", true));
+        assert!(preloaded_source_matches_recipe(&tx, "/tmp/film.nef", true));
+        assert!(!preloaded_source_matches_recipe(&tx, "/tmp/film.nef", false));
+        assert!(!preloaded_source_matches_recipe(&unknown, "/tmp/film.nef", true));
+        assert!(!preloaded_source_matches_recipe(&unknown, "/tmp/film.nef", false));
+        // Wrong path never reuses; non-RAWs have no transmission decode split.
+        assert!(!preloaded_source_matches_recipe(&normal, "/tmp/other.nef", false));
+        assert!(preloaded_source_matches_recipe(&jpeg, "/tmp/film.nef", true));
+        assert!(preloaded_source_matches_recipe(&jpeg, "/tmp/film.nef", false));
     }
 }

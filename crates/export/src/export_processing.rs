@@ -1465,16 +1465,7 @@ pub fn prepare_export_source(
         Cow::Borrowed(_) => None,
         Cow::Owned(image) => Some(Arc::new(image)),
     };
-    let measures = if converted {
-        let positive = patched.as_deref().unwrap_or(&pristine_source);
-        Some(rawtonic_engine::negative::positive_measures(
-            positive,
-            js_adjustments,
-            is_raw,
-        ))
-    } else {
-        measures
-    };
+    let measures = if converted { None } else { measures };
     Ok(ExportSource {
         pristine: pristine_source,
         patched,
@@ -2125,15 +2116,19 @@ pub fn prepare_export_render(
     let context = env.context;
     let mask_definitions = mask_definitions_from_json(js_adjustments);
     let tm_override = (env.tonemapper_override)(is_raw);
-    let all_adjustments = export_adjustments(
+    let negative_active =
+        source.converted || rawtonic_engine::negative::is_active(js_adjustments);
+    let source_measures = source.measures;
+    let source_library = source.library.clone();
+    let mut all_adjustments = export_adjustments(
         path,
         js_adjustments,
         versions,
         is_raw,
         tm_override,
         &mask_definitions,
-        source.measures.as_ref(),
-        source.library.as_deref(),
+        source_measures.as_ref(),
+        source_library.as_deref(),
     );
 
     let lut_path = js_adjustments[effects::LUT_PATH.into_name()].as_str();
@@ -2164,7 +2159,15 @@ pub fn prepare_export_render(
     // BX7, GW). The warp keeps the frame's size.
     let (source_w, source_h) = source.base().dimensions();
     let (photo_w, photo_h) = source.pristine.dimensions();
-    let after_fringe = crop_after_fringe(js_adjustments, source_w, source_h);
+    // Active film negatives compute positive `DecodeMeasures` on the actual
+    // warped and cropped frame (`positive_measures_of_frame`), matching Develop
+    // previews even when perspective/lens distortion moves pixels across the
+    // crop boundary. Non-negative exports keep the GPU-only shortcut untouched.
+    let after_fringe = if negative_active {
+        None
+    } else {
+        crop_after_fringe(js_adjustments, source_w, source_h)
+    };
     // The pixels the transform reads. Only parametric mask layers read the
     // photo again (as decoded); otherwise this export's references go with
     // the upload, so a source loaded for this export alone is freed before
@@ -2250,6 +2253,21 @@ pub fn prepare_export_render(
     };
     #[cfg(feature = "performance-profiling")]
     drop(transform_stage);
+
+    if negative_active && let Some(rendered_frame) = transformed_image.as_deref() {
+        let positive_measures =
+            rawtonic_engine::negative::positive_measures_of_frame(rendered_frame, is_raw);
+        all_adjustments = export_adjustments(
+            path,
+            js_adjustments,
+            versions,
+            is_raw,
+            tm_override,
+            &mask_definitions,
+            Some(&positive_measures),
+            source_library.as_deref(),
+        );
+    }
 
     let warped_image = mask_source
         .as_deref()

@@ -1664,11 +1664,7 @@ fn develop_thumbnail_with_source(
         // cropped in `cropped_preview`), not the scan. Otherwise: a preview's
         // decode measures, or a fast development's last full decode's.
         let positive_measures = negative.then(|| {
-            rawtonic_engine::negative::positive_measures(
-                &cropped_preview,
-                &serde_json::Value::Null,
-                is_raw,
-            )
+            rawtonic_engine::negative::positive_measures_of_frame(&cropped_preview, is_raw)
         });
         let measures =
             positive_measures.or_else(|| proxy.as_ref().and_then(|proxy| proxy.measures));

@@ -320,31 +320,20 @@ pub fn has_crop(adjustments: &Value) -> bool {
 }
 
 /// Recomputes `DecodeMeasures` (`image_key`, `noise_level`, `block_noise_level`,
-/// `airlight`) on a full-resolution converted positive base so Shadows,
-/// Highlights, Dehaze and Luminance Noise Reduction adapt to the positive
-/// instead of the negative scan. When the recipe carries a crop, measures
-/// strictly inside the cropped frame so a film holder or light table outside
-/// the crop cannot skew `image_key`, `airlight` (Dehaze) or noise estimates.
-pub fn positive_measures(
-    positive_full: &DynamicImage,
-    adjustments: &Value,
+/// `airlight`) on an already rendered (converted, warped, rotated, cropped)
+/// positive frame so Shadows, Highlights, Dehaze and Luminance Noise Reduction
+/// adapt to the exact rendered frame across Develop previews, thumbnails and
+/// exports.
+pub fn positive_measures_of_frame(
+    rendered_frame: &DynamicImage,
     is_raw: bool,
 ) -> crate::image_loader::DecodeMeasures {
-    let framed = if has_crop(adjustments) {
-        crate::adjustment_utils::apply_spatial_transformations(
-            Cow::Borrowed(positive_full),
-            adjustments,
-        )
-        .0
-    } else {
-        Cow::Borrowed(positive_full)
-    };
     if is_raw {
-        crate::image_loader::DecodeMeasures::of(&framed)
+        crate::image_loader::DecodeMeasures::of(rendered_frame)
     } else {
         // Non-RAW bases are sRGB-encoded after `apply_for_recipe`; decode to
         // linear light so `DecodeMeasures` sees physical luminance.
-        let mut linear = framed.to_rgb32f();
+        let mut linear = rendered_frame.to_rgb32f();
         linear.as_mut().par_iter_mut().for_each(|v| {
             *v = srgb_to_linear(*v);
         });
@@ -352,10 +341,36 @@ pub fn positive_measures(
     }
 }
 
+/// Recomputes `DecodeMeasures` on a full-resolution converted positive base:
+/// applies the recipe's geometry warp (without re-applying vignetting already
+/// done in [`apply_for_recipe`]) and spatial transformations (orientation,
+/// flips, rotation, crop) so `crop` is always evaluated in warped coordinates,
+/// then measures with [`positive_measures_of_frame`].
+pub fn positive_measures(
+    positive_full: &DynamicImage,
+    adjustments: &Value,
+    is_raw: bool,
+) -> crate::image_loader::DecodeMeasures {
+    let warped = crate::image_processing::apply_geometry_warp(
+        Cow::Borrowed(positive_full),
+        &converted_base_recipe(adjustments),
+        is_raw,
+    )
+    .unwrap_or(Cow::Borrowed(positive_full));
+    let framed = if has_crop(adjustments) {
+        crate::adjustment_utils::apply_spatial_transformations(warped, adjustments).0
+    } else {
+        warped
+    };
+    positive_measures_of_frame(&framed, is_raw)
+}
+
 /// Prepares `source` for Auto Tone (`auto_adjustments_json`): converts an
-/// active film negative into its positive first, and crops to the recipe's
-/// frame when a crop is set so a film holder or light table border outside the
-/// crop cannot skew Auto Exposure, Highlights, Whites, Shadows or black point.
+/// active film negative into its positive first, and when a crop is set
+/// applies the recipe's geometry warp and spatial transformations so the crop
+/// is evaluated in warped coordinates and a film holder or light table border
+/// outside the crop cannot skew Auto Exposure, Highlights, Whites, Shadows or
+/// black point.
 pub fn auto_tone_source<'a>(
     source: &'a DynamicImage,
     adjustments: &Value,
@@ -363,7 +378,13 @@ pub fn auto_tone_source<'a>(
 ) -> Cow<'a, DynamicImage> {
     let positive = apply_for_recipe(Cow::Borrowed(source), adjustments, is_raw);
     if has_crop(adjustments) {
-        crate::adjustment_utils::apply_spatial_transformations(positive, adjustments).0
+        let warped = crate::image_processing::apply_geometry_warp(
+            positive,
+            &converted_base_recipe(adjustments),
+            is_raw,
+        )
+        .unwrap_or_else(|_| apply_for_recipe(Cow::Borrowed(source), adjustments, is_raw));
+        crate::adjustment_utils::apply_spatial_transformations(warped, adjustments).0
     } else {
         positive
     }
@@ -1461,5 +1482,96 @@ mod tests {
                 && (auto_holder.black_point - auto_clean.black_point).abs() < 1e-4,
             "Auto tone skewed by holder: {auto_holder:?} vs {auto_clean:?}"
         );
+    }
+
+    #[test]
+    fn perspective_warp_plus_crop_excludes_holder_from_measures_and_auto_tone() {
+        // A scan whose opaque black film holder occupies the bottom 30 % of
+        // the unwarped frame. A strong vertical perspective shift moves the
+        // image upward so a crop placed in warped coordinates sits strictly
+        // inside the shifted scene, while applying that same crop to the
+        // unwarped image would include the inverted holder (4096 linear white).
+        let (w, h) = (400u32, 400u32);
+        let base = [0.70f32, 0.42, 0.20];
+        let dmax = [1.0f32, 1.1, 1.2];
+        let scan = DynamicImage::ImageRgb32F(Rgb32FImage::from_fn(w, h, |x, y| {
+            // Holder at the top 100 px of the unwarped scan; scene below.
+            if y < 100 {
+                image::Rgb([0.0, 0.0, 0.0])
+            } else {
+                let u = x as f32 / w as f32;
+                let v = (y - 100) as f32 / (h - 100) as f32;
+                let share = 0.2 + 0.55 * (0.5 * u + 0.5 * v);
+                image::Rgb(std::array::from_fn(|c| {
+                    base[c] / 10f32.powf(dmax[c] * share)
+                }))
+            }
+        }));
+        let neg = json!({
+            "version": 1, "enabled": true, "type": "color",
+            "base": base,
+            "highlight": [0.07, 0.033, 0.012],
+            "balance": [0, 0, 0], "exposure": 0, "grade": 0
+        });
+        // Vertical perspective + Y-offset shifts scene pixels into y = 40..240
+        // (where unwarped y = 40..100 held the opaque holder!).
+        let mut recipe = json!({
+            KEY: neg,
+            "transformVertical": 45.0,
+            "transformYOffset": -35.0,
+            "crop": {"x": 80.0, "y": 40.0, "width": 240.0, "height": 200.0},
+        });
+        let pos = apply_for_recipe(Cow::Borrowed(&scan), &recipe, true);
+        let (warped_and_cropped, _) = crate::adjustment_utils::apply_all_transformations(
+            Cow::Borrowed(&pos),
+            &converted_base_recipe(&recipe),
+            true,
+        )
+        .unwrap();
+        // Verify the warped+cropped frame actually has no holder pixels (< 10.0)
+        // whereas unwarped crop would contain the 4096.0 inverted holder.
+        let warped_max = warped_and_cropped
+            .to_rgb32f()
+            .as_raw()
+            .iter()
+            .copied()
+            .fold(0.0f32, f32::max);
+        assert!(
+            warped_max < 10.0,
+            "warped+cropped frame should exclude holder, max={warped_max}"
+        );
+        let unwarped_cropped =
+            crate::adjustment_utils::apply_spatial_transformations(Cow::Borrowed(&pos), &recipe).0;
+        let unwarped_max = unwarped_cropped
+            .to_rgb32f()
+            .as_raw()
+            .iter()
+            .copied()
+            .fold(0.0f32, f32::max);
+        assert!(
+            unwarped_max > 100.0,
+            "unwarped crop should hit holder to prove the bug, max={unwarped_max}"
+        );
+
+        let shared_measures = positive_measures_of_frame(&warped_and_cropped, true);
+        let recipe_measures = positive_measures(&pos, &recipe, true);
+        assert_eq!(recipe_measures, shared_measures);
+        assert!(
+            recipe_measures.airlight.unwrap() < 2.0,
+            "Dehaze airlight must not be skewed by holder under perspective: {recipe_measures:?}"
+        );
+
+        let auto_src = auto_tone_source(&scan, &recipe, true);
+        let auto_max = auto_src
+            .to_rgb32f()
+            .as_raw()
+            .iter()
+            .copied()
+            .fold(0.0f32, f32::max);
+        assert!(
+            auto_max < 10.0,
+            "Auto tone source must evaluate crop in warped coordinates, max={auto_max}"
+        );
+        recipe["negative"]["enabled"] = Value::Bool(true);
     }
 }
