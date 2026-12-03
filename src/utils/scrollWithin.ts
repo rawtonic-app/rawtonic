@@ -37,10 +37,16 @@ export function scrollWithin(el: HTMLElement | null) {
     const offsetTop = (top - boxRect.top) / scale;
     const offsetBottom = (bottom - boxRect.top) / scale;
     const moved = offsetTop < 0 ? offsetTop : offsetBottom > height ? offsetBottom - height : 0;
-    if (moved) box.scrollTop += moved;
+    let actualMoved = 0;
+    if (moved) {
+      const before = box.scrollTop;
+      box.scrollTop += moved;
+      actualMoved = box.scrollTop - before;
+    }
     // On to the next box: the element's edges at the size they have with the
-    // animation over, and after the scroll this box just took.
-    top = boxRect.top + offsetTop - moved;
-    bottom = boxRect.top + offsetBottom - moved;
+    // animation over, and after the scroll this box actually took (rounding or
+    // clamping on `scrollTop` can leave part of `moved` for an outer box).
+    top = boxRect.top + offsetTop - actualMoved;
+    bottom = boxRect.top + offsetBottom - actualMoved;
   }
 }
