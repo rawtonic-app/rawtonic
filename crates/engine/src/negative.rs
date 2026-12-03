@@ -1518,12 +1518,12 @@ mod tests {
         let mut recipe = json!({
             KEY: neg,
             "transformVertical": 45.0,
-            "transformYOffset": -35.0,
+            "transformYOffset": 35.0,
             "crop": {"x": 80.0, "y": 40.0, "width": 240.0, "height": 200.0},
         });
         let pos = apply_for_recipe(Cow::Borrowed(&scan), &recipe, true);
         let (warped_and_cropped, _) = crate::adjustment_utils::apply_all_transformations(
-            Cow::Borrowed(&pos),
+            Cow::Borrowed(pos.as_ref()),
             &converted_base_recipe(&recipe),
             true,
         )
@@ -1540,8 +1540,11 @@ mod tests {
             warped_max < 10.0,
             "warped+cropped frame should exclude holder, max={warped_max}"
         );
-        let unwarped_cropped =
-            crate::adjustment_utils::apply_spatial_transformations(Cow::Borrowed(&pos), &recipe).0;
+        let unwarped_cropped = crate::adjustment_utils::apply_spatial_transformations(
+            Cow::Borrowed(pos.as_ref()),
+            &recipe,
+        )
+        .0;
         let unwarped_max = unwarped_cropped
             .to_rgb32f()
             .as_raw()

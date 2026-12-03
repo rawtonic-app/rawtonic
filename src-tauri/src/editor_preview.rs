@@ -473,8 +473,6 @@ fn build_reduced_preview_base(
     } else {
         Cow::Borrowed(source)
     };
-    let measures = (render_input.is_none() && rawtonic_engine::negative::is_active(adjustments))
-        .then(|| rawtonic_engine::negative::positive_measures(&source, adjustments, is_raw));
     let reduced = match render_input {
         Some(input) => Cow::Owned(DynamicImage::ImageRgb32F(
             if input.dimensions() == (width, height) {
@@ -537,6 +535,8 @@ fn build_reduced_preview_base(
     let blurred = crate::lens_blur::apply_lens_blur(warped, adjustments);
     let (transformed, _) = crate::adjustment_utils::apply_spatial_transformations(blurred, &scaled);
     let transformed = transformed.into_owned();
+    let measures = (render_input.is_none() && rawtonic_engine::negative::is_active(adjustments))
+        .then(|| rawtonic_engine::negative::positive_measures_of_frame(&transformed, is_raw));
     let unscaled_crop_offset = serde_json::from_value::<image_processing::Crop>(
         adjustments[geometry::CROP.name()].clone(),
     )
@@ -615,10 +615,9 @@ pub(crate) fn generate_shared_transformed_preview(
     };
 
     let measures = rawtonic_engine::negative::is_active(adjustments).then(|| {
-        // `transformed_full_res` is already converted and cropped to the frame.
-        rawtonic_engine::negative::positive_measures(
+        // `transformed_full_res` is already converted, warped and cropped to the frame.
+        rawtonic_engine::negative::positive_measures_of_frame(
             &transformed_full_res,
-            &serde_json::json!({}),
             loaded_image.is_raw,
         )
     });
@@ -1282,6 +1281,92 @@ pub(crate) fn preview_source(state: &AppState) -> Result<(LoadedImage, f32, (u32
             )
         }
     })
+}
+
+/// `preview_source` matched to `recipe`'s RAW decode mode.
+///
+/// When the open RAW was decoded in camera-RGB transmission for an active
+/// Negative edit (or vice versa), a comparison recipe with the opposite
+/// Negative state (Before/After split or held `\` Before peek) needs the
+/// matching RAW decode so the original RAW is not shown un-white-balanced
+/// and a Negative recipe is not inverted from a white-balanced decode.
+fn preview_source_for_recipe(
+    state: &AppState,
+    develop: &DevelopSession,
+    settings: &crate::app_settings::AppSettings,
+    recipe: &serde_json::Value,
+    open: (LoadedImage, f32, (u32, u32)),
+) -> (LoadedImage, f32, (u32, u32)) {
+    let (open_loaded, source_scale, full_dims) = open;
+    if !open_loaded.is_raw {
+        return (open_loaded, source_scale, full_dims);
+    }
+    let want_transmission = rawtonic_engine::negative::is_active(recipe);
+    let Some(mut variant) = open_loaded
+        .decode
+        .filter(|v| v.raw_transmission != want_transmission)
+    else {
+        return (open_loaded, source_scale, full_dims);
+    };
+    variant.raw_transmission = want_transmission;
+    let (source_path, _) = parse_virtual_path(&open_loaded.path);
+    let source_str = source_path.to_string_lossy().to_string();
+    let decoder = open_loaded
+        .decoder
+        .clone()
+        .unwrap_or_else(|| crate::image_loader::decode_preferences(settings));
+    let key = crate::image_loader::decoded_cache_key_for(&source_str, None, variant, &decoder);
+    let cached = develop
+        .decoded_image_cache
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get_measured(&key);
+    let (image, measures) = if let Some((image, _, measures)) = cached {
+        (image, measures)
+    } else if is_offline(state, &open_loaded) {
+        return (open_loaded, source_scale, full_dims);
+    } else {
+        let Ok(bytes) = read_file_mapped(&source_path) else {
+            return (open_loaded, source_scale, full_dims);
+        };
+        let Ok((image, measures)) = crate::image_loader::load_base_image_measured_for(
+            &bytes,
+            &source_str,
+            false,
+            settings,
+            None,
+            None,
+            None,
+            Some(variant),
+        ) else {
+            return (open_loaded, source_scale, full_dims);
+        };
+        let exif = crate::exif_processing::read_exif_data(&source_str, &bytes);
+        let image = Arc::new(image);
+        develop
+            .decoded_image_cache
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(key, Arc::clone(&image), exif, measures);
+        (image, measures)
+    };
+    if image.dimensions() != open_loaded.image.dimensions() {
+        return (open_loaded, source_scale, full_dims);
+    }
+    let dims = image.dimensions();
+    (
+        LoadedImage {
+            path: open_loaded.path,
+            image,
+            is_raw: true,
+            decode: Some(variant),
+            ai_denoise: None,
+            decoder: Some(decoder),
+            measures,
+        },
+        1.0,
+        dims,
+    )
 }
 
 /// `geometry` with the photo's size for a render from `preview_source`:
@@ -2051,10 +2136,18 @@ fn render_probes(
     let gpu = app_handle.state::<crate::state::gpu::GpuState>();
     let context = get_or_init_gpu_context(&gpu, app_handle)?;
     normalize_editor_recipe(&develop, &mut recipe);
-    let (loaded_image, source_scale, full_dims) = preview_source(&state)?;
-    if loaded_image.path != path {
+    let (open_loaded, open_scale, open_dims) = preview_source(&state)?;
+    if open_loaded.path != path {
         return Ok(None);
     }
+    let settings = crate::state::settings::current(app_handle);
+    let (loaded_image, source_scale, full_dims) = preview_source_for_recipe(
+        &state,
+        &develop,
+        &settings,
+        &recipe,
+        (open_loaded, open_scale, open_dims),
+    );
     let transform_hash = calculate_transform_hash(&recipe);
     let Some((base, scale, unscaled_crop_offset, preview_measures)) = develop
         .cached_preview
@@ -2462,13 +2555,20 @@ fn process_preview_job(
     normalize_editor_recipe(develop, &mut adjustments_json);
     let adjustments_clone = adjustments_json;
 
-    let (loaded_image, source_scale, full_dims) = preview_source(state)?;
+    let (open_loaded, open_scale, open_dims) = preview_source(state)?;
     let display_identity = gpu_processing::DisplayFrameIdentity {
-        path: loaded_image.path.clone(),
-        source: Arc::downgrade(&loaded_image.image),
+        path: open_loaded.path.clone(),
+        source: Arc::downgrade(&open_loaded.image),
         load_generation: state.source.load_image_generation.load(Ordering::SeqCst),
         render_generation,
     };
+    let (loaded_image, source_scale, full_dims) = preview_source_for_recipe(
+        state,
+        develop,
+        settings,
+        &adjustments_clone,
+        (open_loaded, open_scale, open_dims),
+    );
 
     let new_transform_hash = calculate_transform_hash(&adjustments_clone);
     let live_quality = settings.live_preview_quality.as_deref().unwrap_or("high");
@@ -4582,10 +4682,18 @@ fn render_split_before_blocking(
         });
     normalize_editor_recipe(&develop, &mut adjustments);
     let load_generation = state.source.load_image_generation.load(Ordering::SeqCst);
-    let (loaded_image, source_scale, full_dims) = preview_source(&state)?;
-    if loaded_image.path != path {
+    let (open_loaded, open_scale, open_dims) = preview_source(&state)?;
+    if open_loaded.path != path {
         return Ok(false);
     }
+    let open_image = Arc::clone(&open_loaded.image);
+    let (loaded_image, source_scale, full_dims) = preview_source_for_recipe(
+        &state,
+        &develop,
+        &settings,
+        &adjustments,
+        (open_loaded, open_scale, open_dims),
+    );
     let preview_dim = preview_dim_within_limit(
         target_resolution.unwrap_or(settings.editor_preview_resolution.unwrap_or(1920)),
         context.limits.max_texture_dimension_2d,
@@ -4622,9 +4730,8 @@ fn render_split_before_blocking(
     // Another photograph or decode meanwhile: this before is not wanted.
     let still_current = state.source.load_image_generation.load(Ordering::SeqCst)
         == load_generation
-        && preview_source(&state).is_ok_and(|(now, _, _)| {
-            now.path == path && Arc::ptr_eq(&now.image, &loaded_image.image)
-        });
+        && preview_source(&state)
+            .is_ok_and(|(now, _, _)| now.path == path && Arc::ptr_eq(&now.image, &open_image));
     if !still_current {
         return Ok(false);
     }
@@ -6850,5 +6957,132 @@ mod levels_picker_tests {
             levels_input_codes(levels_probe_marked(&high).unwrap(), &other),
             None
         );
+    }
+}
+
+#[cfg(test)]
+mod negative_before_after_tests {
+    use super::{preview_source_for_recipe, split_frame_key, split_render_key};
+    use crate::app_settings::AppSettings;
+    use crate::app_state::AppState;
+    use crate::image_loader::{
+        DecodeMeasures, DecodeVariant, decode_preferences, decoded_cache_key_for,
+    };
+    use crate::state::develop::DevelopSession;
+    use crate::state::source::LoadedImage;
+    use image::{DynamicImage, Rgb, Rgb32FImage};
+    use std::collections::HashMap;
+    use std::sync::Arc;
+
+    #[test]
+    fn split_before_and_held_peek_select_matching_raw_decode_variant() {
+        let state = AppState::default();
+        let develop = DevelopSession::default();
+        let settings = AppSettings::default();
+        let decoder = decode_preferences(&settings);
+        let path = "/virtual/film_scan.dng";
+
+        let normal_img = Arc::new(DynamicImage::ImageRgb32F(Rgb32FImage::from_pixel(
+            8,
+            8,
+            Rgb([0.5, 0.5, 0.5]),
+        )));
+        let transmission_img = Arc::new(DynamicImage::ImageRgb32F(Rgb32FImage::from_pixel(
+            8,
+            8,
+            Rgb([0.8, 0.4, 0.2]),
+        )));
+        let normal_variant = DecodeVariant {
+            raw_transmission: false,
+            ..DecodeVariant::default()
+        };
+        let transmission_variant = DecodeVariant {
+            raw_transmission: true,
+            ..DecodeVariant::default()
+        };
+        let normal_measures = DecodeMeasures {
+            noise_level: Some(0.02),
+            ..DecodeMeasures::default()
+        };
+        let transmission_measures = DecodeMeasures {
+            noise_level: Some(0.05),
+            ..DecodeMeasures::default()
+        };
+
+        // Cache the normal white-balanced RAW decode, as exists after opening a RAW
+        // and then enabling Negative (or after the first Before view decodes it).
+        let normal_key = decoded_cache_key_for(path, None, normal_variant, &decoder);
+        develop.decoded_image_cache.lock().unwrap().insert(
+            normal_key,
+            Arc::clone(&normal_img),
+            HashMap::new(),
+            Some(normal_measures),
+        );
+
+        let open_loaded = LoadedImage {
+            path: path.to_string(),
+            image: Arc::clone(&transmission_img),
+            is_raw: true,
+            decode: Some(transmission_variant),
+            ai_denoise: None,
+            decoder: Some(decoder.clone()),
+            measures: Some(transmission_measures),
+        };
+
+        // 1. Active Negative edit keeps the open camera-RGB transmission decode.
+        let active_recipe = serde_json::json!({
+            "negative": { "enabled": true, "mode": "color" }
+        });
+        let (matched_active, _, _) = preview_source_for_recipe(
+            &state,
+            &develop,
+            &settings,
+            &active_recipe,
+            (open_loaded.clone(), 1.0, (8, 8)),
+        );
+        assert!(Arc::ptr_eq(&matched_active.image, &transmission_img));
+        assert_eq!(matched_active.decode, Some(transmission_variant));
+
+        // 2. Before recipe (used by both native Before/After split and held `\` peek)
+        //    selects the normal white-balanced RAW decode and its DecodeMeasures.
+        let before_recipe = serde_json::json!({});
+        let (matched_before, scale, dims) = preview_source_for_recipe(
+            &state,
+            &develop,
+            &settings,
+            &before_recipe,
+            (open_loaded.clone(), 1.0, (8, 8)),
+        );
+        assert!(Arc::ptr_eq(&matched_before.image, &normal_img));
+        assert_eq!(matched_before.decode, Some(normal_variant));
+        assert_eq!(matched_before.measures, Some(normal_measures));
+        assert_eq!(scale, 1.0);
+        assert_eq!(dims, (8, 8));
+
+        // 3. Split render keys distinguish the normal Before decode from the transmission decode.
+        let frame_key = split_frame_key(path, &before_recipe);
+        let key_transmission =
+            split_render_key(frame_key, &transmission_img, 1, 512, &before_recipe, false);
+        let key_normal = split_render_key(frame_key, &normal_img, 1, 512, &before_recipe, false);
+        assert_ne!(key_transmission, key_normal);
+
+        // 4. Reverse direction: when open RAW is normal and a comparison recipe has Negative on,
+        //    the transmission decode is selected from cache.
+        let transmission_key = decoded_cache_key_for(path, None, transmission_variant, &decoder);
+        develop.decoded_image_cache.lock().unwrap().insert(
+            transmission_key,
+            Arc::clone(&transmission_img),
+            HashMap::new(),
+            Some(transmission_measures),
+        );
+        let (matched_reverse, _, _) = preview_source_for_recipe(
+            &state,
+            &develop,
+            &settings,
+            &active_recipe,
+            (matched_before, 1.0, (8, 8)),
+        );
+        assert!(Arc::ptr_eq(&matched_reverse.image, &transmission_img));
+        assert_eq!(matched_reverse.decode, Some(transmission_variant));
     }
 }

@@ -3170,15 +3170,17 @@ mod sensor_clip_tests {
                 }
             }
         }
-        let warp = crate::dng_opcodes::Opcode::WarpRectilinear(crate::dng_opcodes::WarpRectilinear {
-            coefficients: vec![[1.25, 0.0, 0.0, 0.0, 0.0, 0.0]; 3],
-            centre: (0.5, 0.5),
-        });
-        let frame = crate::dng_opcodes::Frame {
-            x: 0.0,
-            y: 0.0,
+        let warp =
+            crate::dng_opcodes::Opcode::WarpRectilinear(crate::dng_opcodes::WarpRectilinear {
+                coefficients: vec![[1.25, 0.0, 0.0, 0.0, 0.0, 0.0]; 3],
+                centre: (0.5, 0.5),
+            });
+        let frame = crate::dng_opcodes::Stage3Frame {
+            left: 0.0,
+            top: 0.0,
             width: w as f64,
             height: h as f64,
+            scale: 1.0,
         };
         crate::dng_opcodes::apply_opcodes(
             &[warp],
@@ -3190,8 +3192,9 @@ mod sensor_clip_tests {
             crate::dng_opcodes::WarpPlanes::Camera,
         );
         let flat: Vec<f32> = pixels.iter().flat_map(|p| *p).collect();
-        let warped =
-            DynamicImage::ImageRgb32F(image::Rgb32FImage::from_vec(w as u32, h as u32, flat).unwrap());
+        let warped = DynamicImage::ImageRgb32F(
+            image::Rgb32FImage::from_vec(w as u32, h as u32, flat).unwrap(),
+        );
         let mask = build_rgb_clip_mask(&warped, [0.98, 0.98, 0.98]);
         // At every pixel, the clip mask matches the warped RGB's saturation.
         let rgb = warped.as_rgb32f().unwrap();

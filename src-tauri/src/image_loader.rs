@@ -814,7 +814,7 @@ pub fn decoded_cache_key(
 }
 
 /// `decoded_cache_key` under `preferences` (`decode_preferences`).
-fn decoded_cache_key_for(
+pub(crate) fn decoded_cache_key_for(
     path: &str,
     denoise: Option<&rawtonic_rawdecode::mosaic_denoise::MosaicDenoise>,
     variant: DecodeVariant,
