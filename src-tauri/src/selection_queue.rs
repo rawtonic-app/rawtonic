@@ -448,7 +448,10 @@ fn detect_photo(app: &AppHandle, path: &str) -> Result<(), String> {
         &mut recipe,
         &Arc::new(base),
         is_raw,
-        Some(&crate::ai_commands::ExportSelections { app_handle: app }),
+        Some(&crate::ai_commands::ExportSelections {
+            app_handle: app,
+            subject: None,
+        }),
         &mut || {},
     )?;
     // Into the recipe as it is now: one given AI Denoise meanwhile is left

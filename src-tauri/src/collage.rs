@@ -163,7 +163,10 @@ fn render_and_write(spec: &CollageSpec, app_handle: &tauri::AppHandle) -> Result
             &mut adjustments,
             &pristine,
             is_raw,
-            Some(&crate::ai_commands::ExportSelections { app_handle }),
+            Some(&crate::ai_commands::ExportSelections {
+                app_handle,
+                subject: None,
+            }),
             &mut || {},
         )
         .map_err(|e| format!("{source}: not placed, {e}"))?;

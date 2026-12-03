@@ -1045,46 +1045,7 @@ impl Broker {
                     } else {
                         Vec::new()
                     };
-                    let estimate = match plan {
-                        Plan::Full => request.need,
-                        Plan::Reduced => request.reduced.unwrap_or(request.need),
-                    };
-                    inner.next_id += 1;
-                    let id = inner.next_id;
-                    let alone = inner.held.is_empty();
-                    for other in &mut inner.held {
-                        other.alone = false;
-                    }
-                    inner.held.push(Entry {
-                        held: Held {
-                            id,
-                            class: request.class,
-                            estimate,
-                            app_at_start: reading.app,
-                            exclusive: request.exclusive,
-                            cancellable: cancel.is_some(),
-                            cancelled_for: None,
-                        },
-                        label: request.label,
-                        plan,
-                        cancel,
-                        cancelled_at: None,
-                        peak_growth: 0,
-                        held_estimate_at_peak: estimate,
-                        alone,
-                        pixels: request.pixels,
-                        fixed_need: request.fixed_need,
-                    });
-                    inner.epoch = inner.epoch.wrapping_add(1);
-                    let reservation = Reservation {
-                        broker: self,
-                        id,
-                        plan,
-                        estimate,
-                        label: request.label,
-                        class: request.class,
-                        started: Instant::now(),
-                    };
+                    let reservation = self.record_grant(inner, request, plan, reading.app, cancel);
                     Ok((reservation, room, releases))
                 }
             }
@@ -1160,6 +1121,105 @@ impl Broker {
         })
     }
 
+    /// Decides related export costs against one reading, then records all of
+    /// them together. The photo and a stage can release their separate
+    /// reservations at different times. No hold changes when they do not fit.
+    pub fn try_reserve_exports<const N: usize>(
+        &'static self,
+        requests: [Option<Request>; N],
+        read: &dyn Fn() -> Reading,
+    ) -> Result<[Option<Granted>; N], Wait> {
+        let requests = requests.map(|request| {
+            request.map(|mut request| {
+                assert_eq!(request.class, Class::Export);
+                request.need = self.corrected_need(&request);
+                request
+            })
+        });
+        let reading = read();
+        self.with(|inner| {
+            let held: Vec<_> = inner.held.iter().map(Entry::snapshot).collect();
+            let situation = Situation {
+                held: &held,
+                reading,
+                visible_busy: false,
+                waited: Duration::ZERO,
+                asked_waiting: inner.asked_waiting > 0,
+                reclaimable: 0,
+            };
+            let combined = Request {
+                need: requests.iter().flatten().fold(0u64, |sum, request| {
+                    sum.saturating_add(request.need)
+                        .saturating_add(request.reserve)
+                }),
+                asked_waits: requests.iter().flatten().all(|request| request.asked_waits),
+                ..Request::new(Class::Export, "export", 0)
+            };
+            if let Decision::Wait(wait) = decide(&combined, &situation) {
+                return Err(wait);
+            }
+            let room = room(&situation);
+            Ok(requests.map(|request| {
+                request.map(|request| Granted {
+                    reservation: self.record_grant(inner, request, Plan::Full, reading.app, None),
+                    reclaimed: Vec::new(),
+                    need: request.need,
+                    room,
+                })
+            }))
+        })
+    }
+
+    fn record_grant(
+        &'static self,
+        inner: &mut Inner,
+        request: Request,
+        plan: Plan,
+        app_at_start: Option<u64>,
+        cancel: Option<Arc<dyn Fn() + Send + Sync>>,
+    ) -> Reservation {
+        let estimate = match plan {
+            Plan::Full => request.need,
+            Plan::Reduced => request.reduced.unwrap_or(request.need),
+        };
+        inner.next_id += 1;
+        let id = inner.next_id;
+        let alone = inner.held.is_empty();
+        for other in &mut inner.held {
+            other.alone = false;
+        }
+        inner.held.push(Entry {
+            held: Held {
+                id,
+                class: request.class,
+                estimate,
+                app_at_start,
+                exclusive: request.exclusive,
+                cancellable: cancel.is_some(),
+                cancelled_for: None,
+            },
+            label: request.label,
+            plan,
+            cancel,
+            cancelled_at: None,
+            peak_growth: 0,
+            held_estimate_at_peak: estimate,
+            alone,
+            pixels: request.pixels,
+            fixed_need: request.fixed_need,
+        });
+        inner.epoch = inner.epoch.wrapping_add(1);
+        Reservation {
+            broker: self,
+            id,
+            plan,
+            estimate,
+            label: request.label,
+            class: request.class,
+            started: Instant::now(),
+        }
+    }
+
     /// Records `estimate` as held for visible work (P0: the open photo's
     /// frame) without deciding anything: it never waits, and what it will
     /// allocate counts for the requests decided while it runs (G74/BRK2: the
@@ -1201,44 +1261,12 @@ impl Broker {
         pixels: u64,
         fixed_need: u64,
     ) -> Reservation {
-        self.with(|inner| {
-            inner.next_id += 1;
-            let id = inner.next_id;
-            let alone = inner.held.is_empty();
-            for other in &mut inner.held {
-                other.alone = false;
-            }
-            inner.held.push(Entry {
-                held: Held {
-                    id,
-                    class,
-                    estimate,
-                    app_at_start: app_now,
-                    exclusive: false,
-                    cancellable: false,
-                    cancelled_for: None,
-                },
-                label,
-                plan: Plan::Full,
-                cancel: None,
-                cancelled_at: None,
-                peak_growth: 0,
-                held_estimate_at_peak: estimate,
-                alone,
-                pixels,
-                fixed_need,
-            });
-            inner.epoch = inner.epoch.wrapping_add(1);
-            Reservation {
-                broker: self,
-                id,
-                plan: Plan::Full,
-                estimate,
-                label,
-                class,
-                started: Instant::now(),
-            }
-        })
+        let request = Request {
+            pixels,
+            fixed_need,
+            ..Request::new(class, label, estimate)
+        };
+        self.with(|inner| self.record_grant(inner, request, Plan::Full, app_now, None))
     }
 
     /// Takes back a grant that is not started after all, without a release

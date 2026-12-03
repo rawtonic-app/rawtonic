@@ -1672,10 +1672,6 @@ pub(crate) async fn export_images_impl(
                         &denoise_failed,
                         || cancellation_token_clone.load(Ordering::SeqCst),
                     );
-                    // Not started before the memory budget has room for it
-                    // (or it is the only photo in flight), counted until its
-                    // files are written; it stops waiting when no job of it
-                    // goes on (paused or cancelled meanwhile).
                     let (memory, denoise) = export_photo_memory(
                         &app_handle_clone,
                         &image_path_str,
@@ -1683,29 +1679,12 @@ pub(crate) async fn export_images_impl(
                         &targets,
                         &wanted,
                     );
-                    let Some(admission) = crate::memory_broker::admit_export_photo(
-                        &memory_run,
+                    let admission = PhotoAdmission {
+                        run: &memory_run,
                         memory,
-                        denoise.as_ref(),
-                        || {
-                            cancellation_token_clone.load(Ordering::SeqCst)
-                                || !wanted.iter().any(|&i| {
-                                    targets[i].tracking.as_ref().is_none_or(|t| t.goes_on())
-                                })
-                        },
-                    ) else {
-                        return Vec::new();
+                        denoise: denoise.as_ref(),
+                        registered: std::cell::Cell::new(false),
                     };
-                    // Admitted only into jobs still going on (one paused or
-                    // cancelled while this photo waited starts it not),
-                    // reserved atomically so such a job cannot settle before
-                    // it is done.
-                    let wanted = admitted(wanted, |i| {
-                        targets[i].tracking.as_ref().is_none_or(|t| t.admit())
-                    });
-                    if wanted.is_empty() {
-                        return Vec::new();
-                    }
                     let owner = pinned.as_ref().ok().and_then(|p| p.owner.clone());
                     crate::session_bridge::with_culling_owner(owner.as_deref(), || {
                         // A retry exports the same snapshot of the photo
@@ -1736,7 +1715,7 @@ pub(crate) async fn export_images_impl(
                                         explicit_vc,
                                         total_paths,
                                     },
-                                    admission.first_run_counted(),
+                                    &admission,
                                 )
                             },
                             |target| planned.unpublished(target),
@@ -2397,6 +2376,37 @@ pub(crate) fn plan_output_path<'a>(
     history: &History<'_>,
     create_folders: bool,
 ) -> Result<Planned, String> {
+    plan_output_path_with_reservation(
+        target,
+        item,
+        source_path,
+        file_date,
+        capture,
+        mask_layers,
+        used_paths,
+        source,
+        inputs,
+        history,
+        create_folders,
+        true,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn plan_output_path_with_reservation<'a>(
+    target: &ExportTarget,
+    item: &PhotoItem,
+    source_path: &Path,
+    file_date: &jiff::Timestamp,
+    capture: Option<&rawtonic_naming::Capture>,
+    mask_layers: usize,
+    used_paths: &Mutex<std::collections::HashSet<std::path::PathBuf>>,
+    source: &str,
+    inputs: impl Fn() -> &'a str,
+    history: &History<'_>,
+    create_folders: bool,
+    reserve_name: bool,
+) -> Result<Planned, String> {
     let export_settings = &target.export_settings;
     let output_folder_path = Path::new(&target.output_folder_or_file);
     let total_paths = item.total_paths;
@@ -2544,7 +2554,7 @@ pub(crate) fn plan_output_path<'a>(
             (None, reported)
         }
     };
-    if !explicit || output_path != slot {
+    if reserve_name && (!explicit || output_path != slot) {
         used.extend(family(&output_path));
     }
     Ok(Planned::Write {
@@ -2721,6 +2731,21 @@ fn export_in_turn(
         .collect()
 }
 
+struct PhotoAdmission<'a> {
+    run: &'a Arc<crate::memory_broker::ExportRun>,
+    memory: crate::memory_broker::ExportPhoto,
+    denoise: Option<&'a rawtonic_rawdecode::mosaic_denoise::MosaicDenoise>,
+    /// Jobs are registered once, even when a GPU failure retries the photo.
+    registered: std::cell::Cell<bool>,
+}
+
+fn needs_export_subject(adjustments: &Value) -> bool {
+    use rawtonic_engine::ai_selections::{AutoSelection, undetected};
+    undetected(adjustments)
+        .iter()
+        .any(|&(_, _, selection)| selection == AutoSelection::Subject)
+}
+
 /// Exports one photo with the recipes `wanted` (indices into `targets`):
 /// the source is loaded once and developed once per kind of main file (with
 /// or without its mask layers), the recipes of each kind render together
@@ -2739,25 +2764,25 @@ fn export_photo(
     planned: &PlannedFiles,
     cancellation_token: &AtomicBool,
     item: PhotoItem,
-    first_run_counted: bool,
+    admission: &PhotoAdmission<'_>,
 ) -> Vec<(usize, Result<(), String>)> {
+    let register = |wanted: &[usize]| {
+        if admission.registered.replace(true) {
+            return wanted.to_vec();
+        }
+        admitted(wanted.to_vec(), |i| {
+            targets[i].tracking.as_ref().is_none_or(|t| t.admit())
+        })
+    };
     let fail_all = |error: String| {
-        wanted
-            .iter()
-            .map(|&target| (target, Err(error.clone())))
+        register(wanted)
+            .into_iter()
+            .map(|target| (target, Err(error.clone())))
             .collect::<Vec<_>>()
     };
     if let Err(e) = ensure_export_not_cancelled(cancellation_token) {
         return fail_all(e);
     }
-    let trackings: Vec<_> = wanted
-        .iter()
-        .filter_map(|&target| targets[target].tracking.clone())
-        .collect();
-    for tracking in &trackings {
-        tracking.began(item.global_index);
-    }
-
     let state = app_handle.state::<AppState>();
     let gpu = app_handle.state::<crate::state::gpu::GpuState>();
     let develop = app_handle.state::<DevelopSession>();
@@ -2832,24 +2857,24 @@ fn export_photo(
             .filter(|definition| definition.produces_bitmap())
             .take(crate::image_processing::MAX_MASKS)
             .count();
-    let plan_target = |target: usize| {
-        planned.once(target, || {
-            let inputs = inputs(target);
-            plan_output_path(
-                &targets[target],
-                &item,
-                original_path,
-                &file_date,
-                capture.as_ref(),
-                mask_layers,
-                used_paths,
-                photo,
-                || inputs,
-                &history,
-                true,
-            )
-        })
+    let compute_plan = |target, reserve_name| {
+        let inputs = inputs(target);
+        plan_output_path_with_reservation(
+            &targets[target],
+            &item,
+            original_path,
+            &file_date,
+            capture.as_ref(),
+            mask_layers,
+            used_paths,
+            photo,
+            || inputs,
+            &history,
+            reserve_name,
+            reserve_name,
+        )
     };
+    let plan_target = |target| planned.once(target, || compute_plan(target, true));
     let report_outcome = |target: usize, outcome: Outcome, path: &Path| {
         if let Some(tracking) = &targets[target].tracking {
             tracking.outcome(item.global_index, outcome, path);
@@ -2914,63 +2939,178 @@ fn export_photo(
     // checked or decoded: a photo every recipe skips is not decoded (an
     // offline drive does not fail it). Only its name may read the
     // original's capture date or facts, as before.
-    let mut results = Vec::new();
-    let mut wanted = wanted.to_vec();
-    wanted.retain(|&target| {
+    let (mut writes, mut skipped) = (Vec::new(), Vec::new());
+    for &target in wanted {
         if matches!(
             targets[target].export_settings.existing_files,
             ExistingFiles::KeepBoth | ExistingFiles::Ask
         ) {
-            return true;
+            writes.push(target);
+            continue;
         }
-        match plan_target(target) {
-            Ok(Planned::Skip { .. }) => {
-                results.push((target, plan(target).map(|_| ())));
-                false
+        // Look up existing-file policies without holding paths or creating
+        // directories for a photo that might stop while waiting for memory.
+        let inspected = match planned.get(target) {
+            Some(previous) => Ok(previous),
+            None => compute_plan(target, false),
+        };
+        match inspected {
+            Ok(skip @ Planned::Skip { .. }) => {
+                let result = planned.once(target, || Ok(skip)).map(|_| ());
+                skipped.push((target, result));
             }
-            Ok(Planned::Write { .. }) => true,
-            Err(e) => {
-                results.push((target, Err(e)));
-                false
-            }
+            Ok(Planned::Write { .. }) => writes.push(target),
+            Err(e) => skipped.push((target, Err(e))),
         }
+    }
+    let check_identity = || {
+        // A queued recipe belongs to this original, even if a sync tool has
+        // published another file at the same path.
+        if let Some(identity) = &pinned.source_identity
+            && !crate::session_bridge::file_is(&source_path, identity)
+        {
+            return Err(crate::session_bridge::FILE_REPLACED.to_string());
+        }
+        Ok(())
+    };
+    let recipe = || {
+        if let Some(error) = missing_source(&source_path) {
+            return Err(error);
+        }
+        require_local_tiff(&source_path)?;
+        check_identity()?;
+        let mut adjustments = std::mem::take(&mut pinned.adjustments);
+        let normalized = rawtonic_export::normalize::normalize(
+            &mut adjustments,
+            &rawtonic_export::normalize::RecipeSource::file(&source_path),
+            rawtonic_export::normalize::Bitmaps::Queued(&develop.patch_cache),
+            rawtonic_export::normalize::Defaults::Render,
+        );
+        let versions = normalized.file_versions();
+        normalized.lens?;
+        Ok((adjustments, versions))
+    };
+    let is_cube = |target: usize| targets[target].output_format.to_lowercase() == "cube";
+    let recipe = (!writes.is_empty()).then(recipe);
+    let needs_subject = recipe.as_ref().is_some_and(|recipe| {
+        recipe.as_ref().is_ok_and(|(adjustments, _)| {
+            writes.iter().any(|&target| !is_cube(target)) && needs_export_subject(adjustments)
+        })
     });
-    if wanted.is_empty() {
+    let subject_request = || {
+        crate::ai_commands::export_subject_request(
+            app_handle,
+            admission
+                .memory
+                .pixels
+                .unwrap_or(crate::memory_broker::EXPORT_UNKNOWN_PIXELS),
+        )
+    };
+    let budget = recipe.as_ref().is_some_and(Result::is_ok).then(|| {
+        crate::memory_broker::admit_export_photo(
+            admission.run,
+            admission.memory,
+            admission.denoise,
+            needs_subject.then_some(&subject_request as &dyn Fn() -> _),
+            || {
+                cancelled()
+                    || (!admission.registered.get()
+                        && !writes.iter().any(|&target| {
+                            targets[target]
+                                .tracking
+                                .as_ref()
+                                .is_none_or(|t| t.goes_on())
+                        }))
+            },
+        )
+    });
+    if matches!(
+        budget,
+        Some(Err(crate::memory_broker::ExportNotAdmitted::Cancelled))
+    ) {
+        // Publish outcomes of preflight skips even when the remaining jobs
+        // stopped waiting for memory. Unstarted writes stay in the queue.
+        let candidates: Vec<_> = skipped.iter().map(|(target, _)| *target).collect();
+        let registered = register(&candidates);
+        return skipped
+            .into_iter()
+            .filter(|(target, _)| registered.contains(target))
+            .map(|(target, result)| (target, result.and_then(|()| plan(target).map(|_| ()))))
+            .collect();
+    }
+    let wanted = register(wanted);
+    let trackings: Vec<_> = wanted
+        .iter()
+        .filter_map(|&target| targets[target].tracking.clone())
+        .collect();
+    for tracking in &trackings {
+        tracking.began(item.global_index);
+    }
+    writes.retain(|target| wanted.contains(target));
+    let mut results: Vec<_> = skipped
+        .into_iter()
+        .filter(|(target, _)| wanted.contains(target))
+        .map(|(target, result)| (target, result.and_then(|()| plan(target).map(|_| ()))))
+        .collect();
+    if writes.is_empty() {
         return results;
     }
-    let fail_rest = |mut results: Vec<(usize, Result<(), String>)>, error: String| {
-        results.extend(wanted.iter().map(|&target| (target, Err(error.clone()))));
-        results
+    let (mut js_adjustments, versions) = match recipe.expect("prepared for writes") {
+        Ok(recipe) => recipe,
+        Err(error) => {
+            results.extend(
+                writes
+                    .into_iter()
+                    .map(|target| (target, Err(error.clone()))),
+            );
+            return results;
+        }
     };
-    if let Some(error) = missing_source(&source_path) {
-        return fail_rest(results, error);
+    let mut subject_error = None;
+    let mut budget = match budget.expect("memory requested for writes") {
+        Ok(budget) => budget,
+        Err(error) if writes.iter().any(|&target| is_cube(target)) => {
+            // A LUT does not use the source decode or the mask. A failed
+            // Subject grant must not prevent LUTs from the same photo.
+            subject_error = Some(error.message());
+            match crate::memory_broker::admit_export_photo(
+                admission.run,
+                admission.memory,
+                admission.denoise,
+                None,
+                cancelled,
+            ) {
+                Ok(budget) => budget,
+                Err(error) => {
+                    let message = error.message();
+                    results.extend(
+                        writes
+                            .into_iter()
+                            .map(|target| (target, Err(message.clone()))),
+                    );
+                    return results;
+                }
+            }
+        }
+        Err(error) => {
+            let message = error.message();
+            results.extend(
+                writes
+                    .into_iter()
+                    .map(|target| (target, Err(message.clone()))),
+            );
+            return results;
+        }
+    };
+    if let Err(error) = check_identity() {
+        results.extend(
+            writes
+                .into_iter()
+                .map(|target| (target, Err(error.clone()))),
+        );
+        return results;
     }
-    if let Err(error) = require_local_tiff(&source_path) {
-        return fail_rest(results, error);
-    }
-    // The file is another one than the user saw when the export was queued
-    // (a sync tool replaced it): the recipe of the old image is not
-    // exported from the new one. The rest of the queue goes on.
-    if let Some(identity) = &pinned.source_identity
-        && !crate::session_bridge::file_is(&source_path, identity)
-    {
-        return fail_rest(results, crate::session_bridge::FILE_REPLACED.to_string());
-    }
-    let mut js_adjustments = std::mem::take(&mut pinned.adjustments);
-
-    // A never-edited photo exports with the camera's lens data,
-    // as Develop shows it (profile corrections on by default).
-    let normalized = rawtonic_export::normalize::normalize(
-        &mut js_adjustments,
-        &rawtonic_export::normalize::RecipeSource::file(&source_path),
-        rawtonic_export::normalize::Bitmaps::Queued(&develop.patch_cache),
-        rawtonic_export::normalize::Defaults::Render,
-    );
-    let versions = normalized.file_versions();
-    if let Err(e) = normalized.lens {
-        return fail_rest(results, e);
-    }
-    let is_cube = |target: usize| targets[target].output_format.to_lowercase() == "cube";
+    let wanted = writes;
     results.extend(export_in_turn(
         wanted.iter().copied().filter(|&t| is_cube(t)),
         plan,
@@ -2999,8 +3139,17 @@ fn export_photo(
     if images.is_empty() {
         return results;
     }
+    if let Some(error) = subject_error {
+        results.extend(
+            images
+                .into_iter()
+                .map(|target| (target, Err(error.clone()))),
+        );
+        return results;
+    }
 
     let source = (|| {
+        ensure_export_not_cancelled(cancellation_token)?;
         // An offline RAW is shown from its preview proxy; exports
         // are made from the RAW only, never from preview data.
         // (A cloud file not downloaded yet is read, which
@@ -3063,7 +3212,7 @@ fn export_photo(
                 (!trackings.is_empty()).then(|| {
                     crate::export_queue::denoise_progress(trackings.clone(), item.global_index)
                 }),
-                first_run_counted,
+                budget.first_run_counted(),
             )?;
             (Arc::new(image), measures)
         };
@@ -3075,11 +3224,16 @@ fn export_photo(
     // opened: an import, a preset, pasted settings) are computed as the
     // editor computes them when it opens, and kept in its recipe.
     let source = source.and_then(|(pristine_source, measures)| {
+        ensure_export_not_cancelled(cancellation_token)?;
+        let subject = budget.take_subject();
         let detected = rawtonic_engine::ai_selections::detect_missing(
             &mut js_adjustments,
             &pristine_source,
             is_raw,
-            Some(&crate::ai_commands::ExportSelections { app_handle }),
+            Some(&crate::ai_commands::ExportSelections {
+                app_handle,
+                subject: subject.as_ref(),
+            }),
             &mut || {
                 for tracking in &trackings {
                     tracking.stage(
@@ -3090,8 +3244,9 @@ fn export_photo(
                 }
                 let _ = app_handle.emit("export-selecting", image_path_str);
             },
-        )
-        .map_err(|e| format!("{source_path_str}: not exported, {e}"))?;
+        );
+        drop(subject);
+        let detected = detected.map_err(|e| format!("{source_path_str}: not exported, {e}"))?;
         ensure_export_not_cancelled(cancellation_token)?;
         // Only into a recipe still developed with the AI Denoise the
         // selections were computed on (one pasted onto it while this export
@@ -4205,6 +4360,19 @@ fn estimate_sizes(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn only_an_undetected_subject_needs_export_admission() {
+        use serde_json::json;
+        let recipe = |kind, parameters| json!({"masks": [{"subMasks": [{"type": kind, "parameters": parameters}]}]});
+        let subject =
+            |parameters| super::needs_export_subject(&recipe("ai-foreground", parameters));
+        assert!(subject(json!({"maskDataBase64": null})));
+        assert!(!subject(
+            json!({"maskDataBase64": "data:image/png;base64,AA=="})
+        ));
+        assert!(!super::needs_export_subject(&recipe("ai-sky", json!({}))));
+    }
+
     /// G74/MEMUNL2 (review r1): a photo loads again every model of its
     /// recipe that is not loaded when it starts. One that failed when the
     /// run began (a download or a drive that was missing then) is tried once

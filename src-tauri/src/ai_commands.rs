@@ -2063,6 +2063,7 @@ impl Drop for FirstUse {
 /// threads, outside the async runtime.
 pub(crate) struct ExportSelections<'a> {
     pub app_handle: &'a tauri::AppHandle,
+    pub subject: Option<&'a crate::memory_broker::ExportSubject>,
 }
 
 /// The error of a model that is not installed for a selection.
@@ -2146,9 +2147,18 @@ impl rawtonic_engine::ai_selections::SelectionDetector for ExportSelections<'_> 
             }
         };
         let _run = kind.lock(&ai_state).blocking_lock();
-        let network =
-            tauri::async_runtime::block_on(network(&ai_state, self.app_handle, kind, false))?
-                .ok_or_else(|| not_installed(selection.name()))?;
+        let subject = self.subject.filter(|_| kind == AutoMask::Subject);
+        let kept = subject.and_then(crate::memory_broker::ExportSubject::kept_model);
+        let network = match kept {
+            Some(model) => Network::Subject(model),
+            None => {
+                tauri::async_runtime::block_on(network(&ai_state, self.app_handle, kind, false))?
+                    .ok_or_else(|| not_installed(selection.name()))?
+            }
+        };
+        if let (Some(subject), Network::Subject(model)) = (subject, &network) {
+            subject.keep_model(model);
+        }
         let mask = match &network {
             Network::Subject(model) => subject_selection(
                 warped,
@@ -2380,6 +2390,37 @@ const _: () = assert!(LOW_PEAK_FIRST_SESSION <= LOW_PEAK_MODEL + LOW_PEAK_RUN_RE
 /// ≈ 0.6 GB for the 51 MP RAF).
 const WARP_BYTES_PER_PIXEL: u64 = 12;
 
+/// Quotes the full plan used by closed-photo exports. A warm quote pins the
+/// very model it counts as resident, even if memory pressure evicts the cache
+/// before the export finishes decoding.
+pub(crate) fn export_subject_request(
+    app: &tauri::AppHandle,
+    pixels: u64,
+) -> crate::memory_broker::ExportSubjectRequest {
+    let ai = app.state::<AiState>();
+    crate::ai_processing::settle_superseded_subject(app, &ai);
+    let model = lock_recover(&ai.models)
+        .as_ref()
+        .and_then(|models| models.subject_model.clone())
+        .filter(|model| !crate::ai_processing::subject_superseded(model));
+    let loaded = model.is_some();
+    let low_peak = model.as_ref().map_or_else(
+        || crate::ai_processing::subject_low_peak_ready(app, &ai, false),
+        |model| model.low_peak(),
+    );
+    let bytes = if low_peak {
+        low_peak_ahead_need(loaded, pixels)
+    } else {
+        crate::ai_ahead::estimated_peak(
+            crate::ai_ahead::AheadJob::Subject,
+            rawtonic_onnx::models_run_on_cpu_only(),
+            loaded,
+        )
+        .saturating_add(pixels.saturating_mul(WARP_BYTES_PER_PIXEL))
+    };
+    crate::memory_broker::ExportSubjectRequest { bytes, model }
+}
+
 /// The memory budget's request for an AI mask run the photographer asked
 /// for: one at a time, started only when one of its plans fits (G74/BRK2;
 /// until then it waits and the photographer is told). Subject on the
@@ -2447,7 +2488,9 @@ fn asked_request(e: &AskedEstimate) -> rawtonic_runtime::memory_budget::Request 
 /// WAIMW1 runs A and C), under the 2.2 GB run plus warp counted here.
 fn low_peak_ahead_need(loaded: bool, pixels: u64) -> u64 {
     let model = if loaded { 0 } else { LOW_PEAK_MODEL };
-    model + pixels * WARP_BYTES_PER_PIXEL + LOW_PEAK_RUN
+    model
+        .saturating_add(pixels.saturating_mul(WARP_BYTES_PER_PIXEL))
+        .saturating_add(LOW_PEAK_RUN)
 }
 
 /// The memory budget's label of an AI mask run asked for.
