@@ -819,4 +819,51 @@ describe("the curve's context menu (G53)", () => {
     fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
     expect(document.activeElement).toBe(point);
   });
+
+  it('changes nothing when the channels are neutral already', () => {
+    // Writing the curves would advance their version, and a legacy edit's
+    // long RGB curve would then render whole: the photo would change on a
+    // command that changes nothing (the review's round-3 finding).
+    useEditorStore.setState({ curveChannel: 'red' });
+    const onChange = vi.fn();
+    const { container } = render(
+      <ContextMenuProvider>
+        <PointCurve curves={INITIAL_ADJUSTMENTS.curves} onChange={onChange} disabled={false} onInteraction={vi.fn()} />
+      </ContextMenuProvider>
+    );
+    const svg = stubCurvePointer(container);
+    fireEvent.contextMenu(svg, { clientX: 60, clientY: 60 });
+    fireEvent.click(row('Reset Channel'));
+    expect(onChange).not.toHaveBeenCalled();
+    fireEvent.contextMenu(svg, { clientX: 60, clientY: 60 });
+    fireEvent.click(row('Reset All Channels'));
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it('keeps the focus in the curve after a reset chosen from the keyboard', async () => {
+    const four = [
+      { x: 0, y: 0 },
+      { x: 80, y: 60 },
+      { x: 170, y: 200 },
+      { x: 255, y: 255 }
+    ];
+    function Harness() {
+      const [curves, setCurves] = useState<Curves>({ ...INITIAL_ADJUSTMENTS.curves, luma: four });
+      return <PointCurve curves={curves} onChange={setCurves} disabled={false} onInteraction={() => {}} />;
+    }
+    useEditorStore.setState({ curveChannel: 'luma' });
+    const { container } = render(
+      <ContextMenuProvider>
+        <Harness />
+      </ContextMenuProvider>
+    );
+    const third = screen.getByRole('button', { name: /Point 3,/ });
+    act(() => third.focus());
+    fireEvent.keyDown(stubCurvePointer(container), { key: 'F10', shiftKey: true });
+    // Enter picks Reset Channel, which takes the focused point away with it.
+    fireEvent.keyDown(document.activeElement!, { key: 'Enter' });
+    await act(() => new Promise((resolve) => requestAnimationFrame(() => resolve(undefined))));
+    expect(screen.queryByRole('button', { name: /Point 3,/ })).toBeNull();
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: /Point 1,/ }));
+  });
 });

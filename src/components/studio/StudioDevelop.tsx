@@ -307,6 +307,10 @@ const neutralCurve = (): Coord[] => [
   { x: 0, y: 0 },
   { x: 255, y: 255 }
 ];
+/** Whether `points` is already the neutral curve: a reset would change
+ * nothing, and writing the curves anyway advances their version (G53). */
+const isNeutralCurve = (points: Coord[]): boolean =>
+  points.length === 2 && points[0].x === 0 && points[0].y === 0 && points[1].x === 255 && points[1].y === 255;
 const CURVE_ARROW_KEYS = ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'];
 
 const selectHistogram = (s: ReturnType<typeof useEditorStore.getState>) => s.histogram;
@@ -542,6 +546,12 @@ export function PointCurve({
    * step of their own (`commitCurves`). */
   const curveMenuAt = (x: number, y: number, focusFirst = false) => {
     const pasted = copiedCurve();
+    /** The point that had the focus goes with the reset: the curve's first
+     * point takes it, so the arrow keys keep editing (a menu opened from the
+     * keyboard). */
+    const keepFocus = () => {
+      if (focusFirst) focusPoint(0);
+    };
     showContextMenu(
       x,
       y,
@@ -549,19 +559,30 @@ export function PointCurve({
         {
           label: t('studio.develop.curve.menu.resetChannel'),
           onClick: () => {
+            // Nothing to reset: the recipe stays as it is. (A reset would
+            // write the curves, which advances their version: a legacy edit's
+            // long RGB curve would then render whole and the photo change.)
+            if (isNeutralCurve(points)) return;
             setSelected(null);
             keyboardChange(neutralCurve());
+            keepFocus();
           }
         },
         {
           label: t('studio.develop.curve.menu.resetAll'),
           onClick: () => {
-            setSelected(null);
             const next = { ...curves };
+            let changed = false;
             for (const key of ['luma', 'luminance', 'red', 'green', 'blue'] as const) {
-              if (next[key]) next[key] = neutralCurve();
+              if (next[key] && !isNeutralCurve(next[key])) {
+                next[key] = neutralCurve();
+                changed = true;
+              }
             }
+            if (!changed) return;
+            setSelected(null);
             commitCurves(next);
+            keepFocus();
           }
         },
         { label: t('studio.develop.curve.menu.copy'), onClick: () => copyCurve(points) },
