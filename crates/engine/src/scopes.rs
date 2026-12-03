@@ -1263,7 +1263,12 @@ pub fn convert_scope_frame(
         out.par_chunks_mut(4 * 4096)
             .zip(raw.par_chunks(4 * 4096))
             .for_each(|(dst, src)| {
-                for (d, s) in dst.chunks_exact_mut(4).zip(src.chunks_exact(4)) {
+                for (d, s) in dst
+                    .as_chunks_mut::<4>()
+                    .0
+                    .iter_mut()
+                    .zip(src.as_chunks::<4>().0.iter())
+                {
                     let rgb = convert_rgb(s[0], s[1], s[2]);
                     d[0..3].copy_from_slice(&rgb);
                     d[3] = s[3];
@@ -1277,7 +1282,12 @@ pub fn convert_scope_frame(
         out.par_chunks_mut(3 * 4096)
             .zip(raw.par_chunks(channels * 4096))
             .for_each(|(dst, src)| {
-                for (d, s) in dst.chunks_exact_mut(3).zip(src.chunks_exact(channels)) {
+                for (d, s) in dst
+                    .as_chunks_mut::<3>()
+                    .0
+                    .iter_mut()
+                    .zip(src.chunks_exact(channels))
+                {
                     let rgb = convert_rgb(s[0], s[1], s[2]);
                     d.copy_from_slice(&rgb);
                 }
