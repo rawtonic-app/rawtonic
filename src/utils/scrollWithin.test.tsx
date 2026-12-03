@@ -29,6 +29,28 @@ it('scrolls the nearest scrolling list only, never the shell around it (SETSCR1)
   shell.remove();
 });
 
+it('moves a list and the pane around it in one call, not the hidden shell', () => {
+  const shell = document.createElement('div');
+  shell.style.overflowY = 'hidden';
+  const pane = document.createElement('div');
+  pane.style.overflowY = 'auto';
+  const list = document.createElement('div');
+  list.style.overflowY = 'auto';
+  const option = document.createElement('button');
+  list.appendChild(option);
+  pane.appendChild(list);
+  shell.appendChild(pane);
+  document.body.appendChild(shell);
+  pane.getBoundingClientRect = () => rect(0, 300);
+  list.getBoundingClientRect = () => rect(250, 450);
+  option.getBoundingClientRect = () => rect(400, 440);
+  scrollWithin(option);
+  expect(list.scrollTop).toBe(0);
+  expect(pane.scrollTop).toBe(140);
+  expect(shell.scrollTop).toBe(0);
+  shell.remove();
+});
+
 it('also reveals the option inside a scrolling pane around the list, not the hidden shell', () => {
   const shell = document.createElement('div');
   shell.style.overflowY = 'hidden';
