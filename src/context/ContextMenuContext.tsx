@@ -463,7 +463,10 @@ export function ContextMenuProvider({ children }: ContextMenuProviderProps) {
     const active = document.activeElement;
     if (active?.closest('[role="menu"]') || active === document.body) {
       const before = focusBefore.current;
-      if (before instanceof HTMLElement && before.isConnected) before.focus({ preventScroll: true });
+      // An SVG element (a curve point) takes the focus back too, as an HTML
+      // one does: the menu key moved it into the menu.
+      if (before instanceof SVGElement && before.isConnected) before.focus({ preventScroll: true });
+      else if (before instanceof HTMLElement && before.isConnected) before.focus({ preventScroll: true });
       else (active as HTMLElement | null)?.blur?.();
     }
     focusBefore.current = null;

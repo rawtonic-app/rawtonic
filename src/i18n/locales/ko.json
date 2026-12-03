@@ -294,6 +294,7 @@
       "match_light": "빛 맞추기…",
       "move_to_selects": "선택 항목으로 이동",
       "new_session": "새 세션 또는 카탈로그…",
+      "new_snapshot": "새 스냅샷",
       "open_session": "세션 또는 카탈로그 열기…",
       "open_settings": "설정…",
       "open_with": "다음으로 열기…",
@@ -313,6 +314,7 @@
       "rotate_left": "왼쪽으로 회전",
       "rotate_right": "오른쪽으로 회전",
       "select_all": "전체 선택",
+      "select_flagged": "플래그된 사진 선택",
       "select_none": "선택 해제",
       "shift_capture_time": "촬영 시간 이동…",
       "show_activity": "활동…",
@@ -3263,6 +3265,12 @@
         "channel": "커브 채널",
         "input": "입력",
         "maxPoints": "채널당 최대 {{max}}개의 점을 사용할 수 있습니다. 점을 이동하거나 제거하여 커브를 다듬으세요.",
+        "menu": {
+          "copy": "커브 복사",
+          "paste": "커브 붙여넣기",
+          "resetAll": "모든 채널 초기화",
+          "resetChannel": "채널 초기화"
+        },
         "output": "출력",
         "point": "점 {{index}}, 입력 {{input}}, 출력 {{output}}. 화살표 키로 이동하고 A로 추가, Delete로 삭제합니다."
       },

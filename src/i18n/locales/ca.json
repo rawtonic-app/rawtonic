@@ -325,6 +325,7 @@
       "match_light": "Iguala la llum…",
       "move_to_selects": "Mou a Seleccionades",
       "new_session": "Sessió o catàleg nou…",
+      "new_snapshot": "Instantània nova",
       "open_session": "Obre una sessió o un catàleg…",
       "open_settings": "Configuració…",
       "open_with": "Obre amb…",
@@ -344,6 +345,7 @@
       "rotate_left": "Gira a l'esquerra",
       "rotate_right": "Gira a la dreta",
       "select_all": "Selecciona-ho tot",
+      "select_flagged": "Selecciona les imatges triades",
       "select_none": "No seleccionis res",
       "shift_capture_time": "Desplaça l'hora de captura…",
       "show_activity": "Activitat…",
@@ -3530,6 +3532,12 @@
         "channel": "Canal de la corba",
         "input": "Entrada",
         "maxPoints": "Màxim {{max}} punts per canal. Mou o treu un punt per afinar la corba.",
+        "menu": {
+          "copy": "Copia la corba",
+          "paste": "Enganxa la corba",
+          "resetAll": "Restableix tots els canals",
+          "resetChannel": "Restableix el canal"
+        },
         "output": "Sortida",
         "point": "Punt {{index}}, entrada {{input}}, sortida {{output}}. Mou amb les fletxes; A afegeix un punt; Supr l’elimina."
       },

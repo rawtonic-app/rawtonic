@@ -260,6 +260,12 @@
           "shortcutLabel": "⌘D"
         },
         {
+          "kind": "item",
+          "id": "cmd:select_flagged",
+          "label": "Select Flagged Photos",
+          "enabled": false
+        },
+        {
           "kind": "separator"
         },
         {
@@ -714,6 +720,18 @@
             "shift": true
           },
           "shortcutLabel": "⇧⌘U"
+        },
+        {
+          "kind": "item",
+          "id": "cmd:new_snapshot",
+          "label": "New Snapshot",
+          "enabled": false,
+          "shortcut": {
+            "key": "n",
+            "command": true,
+            "shift": true
+          },
+          "shortcutLabel": "⇧⌘N"
         },
         {
           "kind": "separator"

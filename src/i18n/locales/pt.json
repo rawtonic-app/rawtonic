@@ -325,6 +325,7 @@
       "match_light": "Igualar luz…",
       "move_to_selects": "Mover para Selecionadas",
       "new_session": "Nova sessão ou catálogo…",
+      "new_snapshot": "Novo instantâneo",
       "open_session": "Abrir sessão ou catálogo…",
       "open_settings": "Configurações…",
       "open_with": "Abrir com…",
@@ -344,6 +345,7 @@
       "rotate_left": "Girar à esquerda",
       "rotate_right": "Girar à direita",
       "select_all": "Selecionar tudo",
+      "select_flagged": "Selecionar fotos escolhidas",
       "select_none": "Selecionar nada",
       "shift_capture_time": "Deslocar hora de captura…",
       "show_activity": "Atividade…",
@@ -3530,6 +3532,12 @@
         "channel": "Canal da curva",
         "input": "Entrada",
         "maxPoints": "Máximo de {{max}} pontos por canal. Mova ou remova um ponto para refinar a curva.",
+        "menu": {
+          "copy": "Copiar curva",
+          "paste": "Colar curva",
+          "resetAll": "Redefinir todos os canais",
+          "resetChannel": "Redefinir canal"
+        },
         "output": "Saída",
         "point": "Ponto {{index}}, entrada {{input}}, saída {{output}}. As setas movem; A adiciona um ponto; Delete o remove."
       },
