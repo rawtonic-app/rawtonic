@@ -8,8 +8,9 @@ import { useKeyboardShortcuts } from './useKeyboardShortcuts';
 import { useLibraryStore } from '../store/useLibraryStore';
 import { useSettingsStore } from '../store/useSettingsStore';
 import { isAnyModalOpen, useUIStore } from '../store/useUIStore';
-import { AppSettings, Panel } from '../components/ui/AppProperties';
+import { AppSettings, Panel, type ImageFile } from '../components/ui/AppProperties';
 import { useEditorStore, debouncedSetHistory } from '../store/useEditorStore';
+import { useSnapshotStore } from '../store/useSnapshotStore';
 import { readModuleLayout } from '../utils/panelLayout';
 import { cropGestures } from '../utils/cropGesture';
 
@@ -1115,4 +1116,105 @@ it('dispatches the newly assigned shortcut instead of the old default', async ()
     unregister();
     useSettingsStore.setState({ appSettings: { keybinds: {} } as AppSettings, keybindReassigned: {} });
   }
+});
+
+describe('G53: the keyboard gaps against Lightroom', () => {
+  it('takes a snapshot of the open edit on ⇧⌘N', () => {
+    const create = vi.spyOn(useSnapshotStore.getState(), 'create').mockResolvedValue(null);
+    try {
+      const adjustments = { exposure: 1.5 } as never;
+      useEditorStore.setState({
+        selectedImage: { path: '/s/a.dng', isReady: true } as never,
+        adjustments
+      });
+      useUIStore.setState({ activeView: 'editor' });
+      press('KeyN', 'N', { metaKey: true, shiftKey: true });
+      expect(create).toHaveBeenCalledOnce();
+      const [path, name, taken] = create.mock.calls[0];
+      expect(path).toBe('/s/a.dng');
+      // Lightroom's names are the time they were taken.
+      expect(name).not.toBe('');
+      expect(taken).toBe(adjustments);
+    } finally {
+      create.mockRestore();
+    }
+  });
+
+  it('takes no snapshot outside Develop', () => {
+    const create = vi.spyOn(useSnapshotStore.getState(), 'create').mockResolvedValue(null);
+    try {
+      useEditorStore.setState({ selectedImage: { path: '/s/a.dng', isReady: true } as never });
+      useUIStore.setState({ activeView: 'library' });
+      press('KeyN', 'N', { metaKey: true, shiftKey: true });
+      expect(create).not.toHaveBeenCalled();
+    } finally {
+      create.mockRestore();
+    }
+  });
+
+  it('selects the flagged photographs of the view on a rebound key', () => {
+    cleanup();
+    const handleImageSelect = vi.fn();
+    const list = [{ path: '/s/a.dng' }, { path: '/s/b.dng' }, { path: '/s/c.dng' }] as unknown as ImageFile[];
+    renderHook(() => useKeyboardShortcuts({ ...props, sortedImageList: list, handleImageSelect }));
+    // Unbound by default (Lightroom's ⌥⌘A shows the activity centre here).
+    useSettingsStore.setState({
+      appSettings: { keybinds: { select_flagged: ['ctrl', 'alt', 'KeyB'] } } as unknown as AppSettings
+    });
+    useLibraryStore.setState({
+      imageFlags: { '/s/a.dng': 1, '/s/b.dng': -1, '/s/c.dng': 1 },
+      libraryActivePath: '/s/b.dng'
+    });
+    press('KeyB', 'b', { metaKey: true, altKey: true });
+    // The rejected one is no pick; the active photograph was not one of them.
+    expect(useLibraryStore.getState().multiSelectedPaths).toEqual(['/s/a.dng', '/s/c.dng']);
+    expect(useLibraryStore.getState().libraryActivePath).toBe('/s/a.dng');
+    expect(handleImageSelect).toHaveBeenCalledWith('/s/a.dng', false);
+  });
+
+  it('sets the Sync targets in Develop without changing the open photograph', () => {
+    cleanup();
+    const handleImageSelect = vi.fn();
+    const list = [{ path: '/s/a.dng' }, { path: '/s/b.dng' }] as unknown as ImageFile[];
+    renderHook(() => useKeyboardShortcuts({ ...props, sortedImageList: list, handleImageSelect }));
+    useSettingsStore.setState({
+      appSettings: { keybinds: { select_flagged: ['ctrl', 'alt', 'KeyB'] } } as unknown as AppSettings
+    });
+    useEditorStore.setState({ selectedImage: { path: '/s/b.dng', isReady: true } as never });
+    useUIStore.setState({ activeView: 'editor' });
+    useLibraryStore.setState({
+      imageFlags: { '/s/a.dng': 1, '/s/b.dng': 1 },
+      libraryActivePath: null,
+      multiSelectedPaths: []
+    });
+    press('KeyB', 'b', { metaKey: true, altKey: true });
+    expect(useLibraryStore.getState().multiSelectedPaths).toEqual(['/s/a.dng', '/s/b.dng']);
+    // The open photograph stays on screen (Develop's Sync takes the set).
+    expect(useLibraryStore.getState().libraryActivePath).toBe(null);
+    expect(handleImageSelect).not.toHaveBeenCalled();
+  });
+
+  it('brings the search field of the Library up from Develop on ⌘F', () => {
+    useUIStore.setState({ activeView: 'editor' });
+    const before = useUIStore.getState().searchFocusRequest;
+    press('KeyF', 'f', { metaKey: true });
+    expect(props.handleBackToLibrary).toHaveBeenCalledOnce();
+    expect(useUIStore.getState().searchFocusRequest).toBe(before + 1);
+  });
+
+  it('focuses the search field in the Library without leaving it', () => {
+    const before = useUIStore.getState().searchFocusRequest;
+    press('KeyF', 'f', { metaKey: true });
+    expect(props.handleBackToLibrary).not.toHaveBeenCalled();
+    expect(useUIStore.getState().searchFocusRequest).toBe(before + 1);
+  });
+
+  it('leaves the key of a focused text field to the field', () => {
+    document.body.innerHTML = '<input type="text" />';
+    document.querySelector('input')!.focus();
+    const before = useUIStore.getState().searchFocusRequest;
+    press('KeyF', 'f', { metaKey: true });
+    expect(useUIStore.getState().searchFocusRequest).toBe(before);
+    expect(props.handleBackToLibrary).not.toHaveBeenCalled();
+  });
 });

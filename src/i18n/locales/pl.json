@@ -342,6 +342,7 @@
       "match_light": "Wyrównaj światło…",
       "move_to_selects": "Przenieś do Wybranych",
       "new_session": "Nowa sesja lub katalog…",
+      "new_snapshot": "Nowa migawka",
       "open_session": "Otwórz sesję lub katalog…",
       "open_settings": "Ustawienia…",
       "open_with": "Otwórz za pomocą…",
@@ -361,6 +362,7 @@
       "rotate_left": "Obróć w lewo",
       "rotate_right": "Obróć w prawo",
       "select_all": "Zaznacz wszystko",
+      "select_flagged": "Zaznacz wybrane zdjęcia",
       "select_none": "Odznacz wszystko",
       "shift_capture_time": "Przesuń czas wykonania…",
       "show_activity": "Aktywność…",
@@ -3692,6 +3694,12 @@
         "channel": "Kanał krzywej",
         "input": "Wejście",
         "maxPoints": "Maksymalnie {{max}} punktów na kanał. Przesuń lub usuń punkt, aby dopracować krzywą.",
+        "menu": {
+          "copy": "Kopiuj krzywą",
+          "paste": "Wklej krzywą",
+          "resetAll": "Resetuj wszystkie kanały",
+          "resetChannel": "Resetuj kanał"
+        },
         "output": "Wyjście",
         "point": "Punkt {{index}}, wejście {{input}}, wyjście {{output}}. Strzałki przesuwają; A dodaje punkt; Delete usuwa."
       },

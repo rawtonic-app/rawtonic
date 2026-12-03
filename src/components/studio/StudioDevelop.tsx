@@ -106,6 +106,8 @@ import StudioColorEditor from './StudioColorEditor';
 import { isNeutralRegionCurve, regionCurveValue } from '../../utils/regionCurve';
 import { curvePointerPosition } from '../../utils/curvePointer';
 import { selectOnFocus } from '../../utils/selectOnFocus';
+import { copyCurve, copiedCurve } from '../../utils/curveClipboard';
+import { useContextMenu } from '../../context/ContextMenuContext';
 
 export function ToolGroup({
   title,
@@ -300,6 +302,11 @@ const SPLIT_LABELS = {
 const SPLIT_STRIP = 16;
 /** Grab radius in screen pixels, independent of the plot size. */
 const CURVE_GRAB_PX = 12;
+/** A neutral curve: its two endpoints, as `getDefaultCurves` gives them. */
+const neutralCurve = (): Coord[] => [
+  { x: 0, y: 0 },
+  { x: 255, y: 255 }
+];
 const CURVE_ARROW_KEYS = ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'];
 
 const selectHistogram = (s: ReturnType<typeof useEditorStore.getState>) => s.histogram;
@@ -418,6 +425,8 @@ export function PointCurve({
   targeted?: boolean;
 }) {
   const { t } = useTranslation();
+  // The curve's own context menu: the two resets, copy and paste (G53).
+  const { showContextMenu } = useContextMenu();
   // The channel is the store's: the targeted curve moves the one shown.
   const channel = useEditorStore((s) => s.curveChannel);
   // The marked input was the previous channel's: the next hover marks anew.
@@ -459,11 +468,7 @@ export function PointCurve({
   };
   const [splitEdit, setSplitEdit] = useState<SplitKey | null>(null);
   // Curves without a Luminance curve start it neutral.
-  const points = dragged ??
-    curves[channel] ?? [
-      { x: 0, y: 0 },
-      { x: 255, y: 255 }
-    ];
+  const points = dragged ?? curves[channel] ?? neutralCurve();
   const latest = useRef(points);
   latest.current = points;
   const send = useDragSend((next: Coord[]) => onChange({ ...curves, [channel]: next }));
@@ -523,10 +528,56 @@ export function PointCurve({
     const matrix = event.currentTarget.getScreenCTM();
     return matrix ? curvePointerPosition(event.clientX, event.clientY, matrix.inverse()) : null;
   };
-  const keyboardChange = (next: Coord[]) => {
+  /** A curve edit of its own as one history step: an edit settling under the
+   * debounce (a slider, another point) is its own step before it. */
+  const commitCurves = (next: Curves) => {
     debouncedSetHistory.flush();
-    onChange({ ...curves, [channel]: next });
+    onChange(next);
     debouncedSetHistory.flush();
+  };
+  const keyboardChange = (next: Coord[]) => commitCurves({ ...curves, [channel]: next });
+  /** The curve's context menu at (x, y) (G53): a channel or every channel
+   * back to neutral, and the clipboard for a curve between the channels (or
+   * photographs, as a copy of the settings is). Its edits are one history
+   * step of their own (`commitCurves`). */
+  const curveMenuAt = (x: number, y: number) => {
+    const pasted = copiedCurve();
+    showContextMenu(x, y, [
+      {
+        label: t('studio.develop.curve.menu.resetChannel'),
+        onClick: () => {
+          setSelected(null);
+          keyboardChange(neutralCurve());
+        }
+      },
+      {
+        label: t('studio.develop.curve.menu.resetAll'),
+        onClick: () => {
+          setSelected(null);
+          const next = { ...curves };
+          for (const key of ['luma', 'luminance', 'red', 'green', 'blue'] as const) {
+            if (next[key]) next[key] = neutralCurve();
+          }
+          commitCurves(next);
+        }
+      },
+      { label: t('studio.develop.curve.menu.copy'), onClick: () => copyCurve(points) },
+      {
+        label: t('studio.develop.curve.menu.paste'),
+        disabled: !pasted,
+        onClick: () => {
+          const curve = copiedCurve();
+          if (curve) keyboardChange(curve);
+        }
+      }
+    ]);
+  };
+  /** The same menu on a right-click, and on the keyboard's menu key (as the
+   * tool headers take it: ContextMenu or ⇧F10). */
+  const curveMenu = (event: React.MouseEvent) => {
+    event.preventDefault();
+    if (disabled) return;
+    curveMenuAt(event.clientX, event.clientY);
   };
   const focusPoint = (index: number) => {
     requestAnimationFrame(() => svgRef.current?.querySelector<SVGElement>(`[data-curve-point="${index}"]`)?.focus());
@@ -558,6 +609,16 @@ export function PointCurve({
         ))}
       </div>
       <svg
+        onContextMenu={curveMenu}
+        onKeyDown={(e) => {
+          // The menu key of Windows and KDE menus, as the tool headers take
+          // it (⇧F10 or the ContextMenu key with a point focused).
+          if (e.key !== 'ContextMenu' && !(e.shiftKey && e.key === 'F10')) return;
+          e.preventDefault();
+          if (disabled) return;
+          const rect = e.currentTarget.getBoundingClientRect();
+          curveMenuAt(rect.left, rect.bottom);
+        }}
         ref={svgRef}
         viewBox={splits ? `0 0 255 ${255 + SPLIT_STRIP}` : '0 0 255 255'}
         role="group"
@@ -596,8 +657,12 @@ export function PointCurve({
           // but out of its reach neither adds nor grabs one.
           if (nearest === -1 && points.some((q) => Math.abs(q.x - p.x) < 1)) return;
           if (nearest === -1 && points.length >= MAX_CURVE_POINTS) return;
-          const next = nearest === -1 ? [...points, p].sort((a, b) => a.x - b.x) : points;
-          const index = nearest === -1 ? next.indexOf(p) : nearest;
+          // ⌥ places the point on the curve at that input (Lightroom): the
+          // curve does not move, and the drag that may follow moves it
+          // finely. Without it the point goes where the pointer is.
+          const placed = nearest === -1 && e.altKey ? { x: p.x, y: pointCurveValue(rendered, p.x) } : p;
+          const next = nearest === -1 ? [...points, placed].sort((a, b) => a.x - b.x) : points;
+          const index = nearest === -1 ? next.indexOf(placed) : nearest;
           setSelected(index);
           setNudgeAnnouncement('');
           // The keyboard (arrows, Delete) acts on it, without scrolling.
@@ -621,10 +686,12 @@ export function PointCurve({
           const points = latest.current;
           const previous = dragPointer.current ?? p;
           dragPointer.current = p;
-          const speed = e.shiftKey ? 0.2 : 1;
+          // ⌥ is the fine drag (a fifth of the pointer's travel); ⇧ holds the
+          // input, so the point moves up and down only (Lightroom).
+          const speed = e.altKey ? 0.2 : 1;
           const anchor = dragTarget.current ?? points[selected];
           const target = {
-            x: anchor.x + (p.x - previous.x) * speed,
+            x: e.shiftKey ? anchor.x : anchor.x + (p.x - previous.x) * speed,
             y: anchor.y + (p.y - previous.y) * speed
           };
           // Retain overshoot so reversing the pointer follows its original path.

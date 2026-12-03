@@ -552,6 +552,15 @@ export const KEYBIND_DEFINITIONS: KeybindDefinition[] = [
     section: 'library'
   },
   {
+    // Lightroom's Select Flagged Photos: every picked photograph of the
+    // view. ⌥⌘A there; ⌘⌥A shows the activity centre here, so it starts
+    // unbound and is assignable (Preferences).
+    action: 'select_flagged',
+    description: 'appMenu.items.select_flagged',
+    defaultCombo: [],
+    section: 'library'
+  },
+  {
     // Lightroom's Show in Finder.
     action: 'show_in_finder',
     description: 'settings.keybinds.actions.show_in_finder',
@@ -729,6 +738,15 @@ export const KEYBIND_DEFINITIONS: KeybindDefinition[] = [
     description: 'settings.keybinds.actions.sync_settings',
     // Lightroom's Sync Settings.
     defaultCombo: ['ctrl', 'shift', 'KeyS'],
+    section: 'editing'
+  },
+  {
+    // Lightroom's New Snapshot: the current edit kept under a name of its
+    // own (StudioSnapshots). ⌘N opens a session or catalog and ⇧⌘S syncs
+    // the settings; ⇧⌘N is free in Lightroom and Capture One.
+    action: 'new_snapshot',
+    description: 'appMenu.items.new_snapshot',
+    defaultCombo: ['ctrl', 'shift', 'KeyN'],
     section: 'editing'
   },
   {

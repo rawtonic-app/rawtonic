@@ -294,6 +294,7 @@
       "match_light": "统一光线…",
       "move_to_selects": "移到精选",
       "new_session": "新建会话或目录…",
+      "new_snapshot": "新建快照",
       "open_session": "打开会话或目录…",
       "open_settings": "设置…",
       "open_with": "打开方式…",
@@ -313,6 +314,7 @@
       "rotate_left": "向左旋转",
       "rotate_right": "向右旋转",
       "select_all": "全选",
+      "select_flagged": "选择已留用的照片",
       "select_none": "取消选择",
       "shift_capture_time": "调整拍摄时间…",
       "show_activity": "活动…",
@@ -3263,6 +3265,12 @@
         "channel": "曲线通道",
         "input": "输入",
         "maxPoints": "每个通道最多 {{max}} 个点。移动或删除点以细调曲线。",
+        "menu": {
+          "copy": "拷贝曲线",
+          "paste": "粘贴曲线",
+          "resetAll": "重置所有通道",
+          "resetChannel": "重置通道"
+        },
         "output": "输出",
         "point": "点 {{index}}，输入 {{input}}，输出 {{output}}。方向键移动，A 添加点，Delete 删除。"
       },

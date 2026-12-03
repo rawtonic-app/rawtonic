@@ -294,6 +294,7 @@
       "match_light": "光を揃える…",
       "move_to_selects": "セレクトに移動",
       "new_session": "新規セッションまたはカタログ…",
+      "new_snapshot": "新規スナップショット",
       "open_session": "セッションまたはカタログを開く…",
       "open_settings": "設定…",
       "open_with": "このアプリケーションで開く…",
@@ -313,6 +314,7 @@
       "rotate_left": "左に回転",
       "rotate_right": "右に回転",
       "select_all": "すべてを選択",
+      "select_flagged": "採用した写真を選択",
       "select_none": "選択を解除",
       "shift_capture_time": "撮影日時をずらす…",
       "show_activity": "アクティビティ…",
@@ -3263,6 +3265,12 @@
         "channel": "カーブのチャンネル",
         "input": "入力",
         "maxPoints": "チャンネルごとに最大 {{max}} ポイントです。ポイントを移動または削除してカーブを調整してください。",
+        "menu": {
+          "copy": "カーブをコピー",
+          "paste": "カーブをペースト",
+          "resetAll": "すべてのチャンネルをリセット",
+          "resetChannel": "チャンネルをリセット"
+        },
         "output": "出力",
         "point": "ポイント{{index}}、入力{{input}}、出力{{output}}。矢印キーで移動、Aで追加、Deleteで削除。"
       },
