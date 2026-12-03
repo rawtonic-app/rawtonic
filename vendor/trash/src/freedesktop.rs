@@ -609,22 +609,42 @@ fn move_items_no_replace(src: impl AsRef<Path>, dst: impl AsRef<Path>) -> Result
         return Err((src.to_owned(), std::io::Error::from(ErrorKind::CrossesDevices)));
     }
 
-    // One atomic rename that refuses a taken name (`RENAME_NOREPLACE`): no
-    // empty placeholder whose ownership another Trash client could take over.
-    match rename_no_replace(src, dst) {
+    move_into_free_name(src, dst, &rename_no_replace)
+}
+
+/// Moves one item into the Trash under the free name `dst`, with `rename`
+/// given (production: [`rename_no_replace`]). Rawtonic
+/// (vendor/trash/RAWTONIC_PATCH.md): one atomic rename that refuses a taken
+/// name, so no empty placeholder exists whose ownership another Trash client
+/// could take over; where the kernel or the file system has no atomic
+/// no-replace rename the move is refused and the item stays where it is,
+/// because the plain rename would replace an item that is already there.
+/// The `rename` parameter lets a test hand in such a failure: no file system
+/// without `RENAME_NOREPLACE` is available to mount on a test machine.
+pub fn move_into_free_name(
+    src: impl AsRef<Path>,
+    dst: impl AsRef<Path>,
+    rename: &dyn Fn(&Path, &Path) -> std::io::Result<()>,
+) -> Result<(), (PathBuf, std::io::Error)> {
+    let src = src.as_ref();
+    let dst = dst.as_ref();
+    match rename(src, dst) {
         Ok(()) => Ok(()),
-        Err(error) if no_replace_unsupported(&error) => {
-            // The kernel or the file system has no atomic no-replace rename:
-            // upstream's placeholder path, with the residual race
-            // RAWTONIC_PATCH.md describes.
-            try_creating_placeholders(src, dst)?;
-            std::fs::rename(src, dst).map_err(|e| (src.to_owned(), e))
-        }
         // The name was taken meanwhile: the caller tries the next appendage.
         Err(error) if error.kind() == ErrorKind::AlreadyExists => Err((dst.to_owned(), error)),
+        Err(error) if no_replace_unsupported(&error) => Err((
+            src.to_owned(),
+            std::io::Error::new(ErrorKind::Unsupported, NO_REPLACE_UNSUPPORTED),
+        )),
         Err(error) => Err((src.to_owned(), error)),
     }
 }
+
+/// Why a move is refused where the file system cannot take a free name
+/// atomically (the app shows its own, translated text for it).
+pub const NO_REPLACE_UNSUPPORTED: &str =
+    "this file system cannot move an item into the Trash without replacing one that is already there \
+     (no renameat2 with RENAME_NOREPLACE)";
 
 /// A rename that refuses a taken destination name, atomically (`renameat2`
 /// with `RENAME_NOREPLACE`). Without it a placeholder file would have to be
@@ -650,32 +670,20 @@ fn rename_no_replace(_src: &Path, _dst: &Path) -> std::io::Result<()> {
     Err(std::io::Error::new(ErrorKind::Unsupported, "renameat2 is Linux only"))
 }
 
-/// The kernel or the file system has no atomic no-replace rename: `ENOSYS`
-/// on kernels before 3.15, `EINVAL` and `EOPNOTSUPP` on file systems that do
-/// not implement it (some FUSE and network ones, for example). Only then the
-/// placeholder path is used.
+/// Whether a rename failure means that the kernel or the file system has no
+/// atomic no-replace rename: `ENOSYS` on kernels before 3.15, `EINVAL` and
+/// `EOPNOTSUPP` where the file system does not implement it (ntfs-3g through
+/// FUSE, for example). The move is then refused; Rawtonic never replaces an
+/// item that is already in the Trash.
 #[cfg(target_os = "linux")]
-fn no_replace_unsupported(error: &std::io::Error) -> bool {
+pub fn no_replace_unsupported(error: &std::io::Error) -> bool {
     matches!(error.raw_os_error(), Some(libc::ENOSYS) | Some(libc::EINVAL) | Some(libc::EOPNOTSUPP))
 }
 
+/// The BSDs have no `renameat2` at all: a move is always refused.
 #[cfg(not(target_os = "linux"))]
-fn no_replace_unsupported(_error: &std::io::Error) -> bool {
+pub fn no_replace_unsupported(_error: &std::io::Error) -> bool {
     true
-}
-
-fn try_creating_placeholders(src: impl AsRef<Path>, dst: impl AsRef<Path>) -> Result<(), FsError> {
-    let src = src.as_ref();
-    let dst = dst.as_ref();
-    let metadata = src.symlink_metadata().map_err(|e| (src.to_owned(), e))?;
-    if metadata.is_dir() {
-        // NOTE create_dir fails if the directory already exists
-        std::fs::create_dir(dst).map_err(|e| (dst.to_owned(), e))?;
-    } else {
-        // Symlink or file
-        OpenOptions::new().create_new(true).write(true).open(dst).map_err(|e| (dst.to_owned(), e))?;
-    }
-    Ok(())
 }
 
 fn decode_uri_path(path: impl AsRef<Path>) -> PathBuf {
