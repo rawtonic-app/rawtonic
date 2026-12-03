@@ -1,7 +1,9 @@
 -- Removing a photograph finds its records by index (VIDX1, G72). Deleting a
 -- row of `assets` makes SQLite look up the rows of every table that refers to
--- it, and then those of every table that refers to those rows, and it can only
--- use a plain index that leads with the referring column. Several had none:
+-- it, and then those of every table that refers to those rows. Plain indexes
+-- leading with the referring column cover all these lookups. A partial index
+-- can also work if the lookup implies its filter (e.g. IS NOT NULL for SET NULL).
+-- Several lookups had no usable index:
 -- `versions(asset_id)` (only the two partial indexes `primary_version` and
 -- `versions_copies`), `collection_assets` (its primary key leads with
 -- `collection_id`), and below a photograph's versions `recipes(version_id)`,

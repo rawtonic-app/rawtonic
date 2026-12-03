@@ -645,6 +645,7 @@ fn start(args: Vec<String>) {
             }
 
             startup::setup_logging(&app_handle, "app.log");
+            memory_broker::enable_release_log();
             // What the start decided before the logger existed.
             for message in &startup_messages {
                 log::warn!("{message}");

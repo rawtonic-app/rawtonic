@@ -308,6 +308,7 @@
       "match_light": "Licht angleichen…",
       "move_to_selects": "In Auswahl verschieben",
       "new_session": "Neue Session oder neuer Katalog …",
+      "new_snapshot": "Neuer Schnappschuss",
       "open_session": "Session oder Katalog öffnen …",
       "open_settings": "Einstellungen …",
       "open_with": "Öffnen mit…",
@@ -327,6 +328,7 @@
       "rotate_left": "Nach links drehen",
       "rotate_right": "Nach rechts drehen",
       "select_all": "Alles auswählen",
+      "select_flagged": "Markierte Fotos auswählen",
       "select_none": "Auswahl aufheben",
       "shift_capture_time": "Aufnahmezeit verschieben…",
       "show_activity": "Aktivität …",
@@ -3371,6 +3373,12 @@
         "channel": "Kurvenkanal",
         "input": "Eingabe",
         "maxPoints": "Höchstens {{max}} Punkte pro Kanal. Verschiebe oder entferne einen Punkt, um die Kurve zu verfeinern.",
+        "menu": {
+          "copy": "Kurve kopieren",
+          "paste": "Kurve einfügen",
+          "resetAll": "Alle Kanäle zurücksetzen",
+          "resetChannel": "Kanal zurücksetzen"
+        },
         "output": "Ausgabe",
         "point": "Punkt {{index}}, Eingabe {{input}}, Ausgabe {{output}}. Pfeiltasten verschieben; A fügt einen Punkt hinzu; Entf entfernt ihn."
       },

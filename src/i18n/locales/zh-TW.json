@@ -294,6 +294,7 @@
       "match_light": "統一光線…",
       "move_to_selects": "移至精選",
       "new_session": "新增工作階段或目錄…",
+      "new_snapshot": "新建快照",
       "open_session": "開啟工作階段或目錄…",
       "open_settings": "設定…",
       "open_with": "打開方式…",
@@ -313,6 +314,7 @@
       "rotate_left": "向左旋轉",
       "rotate_right": "向右旋轉",
       "select_all": "全選",
+      "select_flagged": "選擇已挑選的照片",
       "select_none": "取消選取",
       "shift_capture_time": "調整拍攝時間…",
       "show_activity": "活動…",
@@ -3267,6 +3269,12 @@
         "channel": "曲線色版",
         "input": "輸入",
         "maxPoints": "每個色版最多 {{max}} 個點。移動或移除點以微調曲線。",
+        "menu": {
+          "copy": "拷貝曲線",
+          "paste": "貼上曲線",
+          "resetAll": "重置所有通道",
+          "resetChannel": "重置通道"
+        },
         "output": "輸出",
         "point": "點 {{index}}，輸入 {{input}}，輸出 {{output}}。方向鍵移動，A 新增點，Delete 刪除。"
       },

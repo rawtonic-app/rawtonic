@@ -308,6 +308,7 @@
       "match_light": "Match Light…",
       "move_to_selects": "Move to Selects",
       "new_session": "New Session or Catalog…",
+      "new_snapshot": "New Snapshot",
       "open_session": "Open Session or Catalog…",
       "open_settings": "Settings…",
       "open_with": "Open With…",
@@ -327,6 +328,7 @@
       "rotate_left": "Rotate Left",
       "rotate_right": "Rotate Right",
       "select_all": "Select All",
+      "select_flagged": "Select Flagged Photos",
       "select_none": "Select None",
       "shift_capture_time": "Shift Capture Time…",
       "show_activity": "Activity…",
@@ -3371,6 +3373,12 @@
         "channel": "Curve channel",
         "input": "Input",
         "maxPoints": "Maximum {{max}} points per channel. Move or remove a point to refine the curve.",
+        "menu": {
+          "copy": "Copy Curve",
+          "paste": "Paste Curve",
+          "resetAll": "Reset All Channels",
+          "resetChannel": "Reset Channel"
+        },
         "output": "Output",
         "point": "Point {{index}}, input {{input}}, output {{output}}. Arrow keys move; A adds a point; Delete removes."
       },

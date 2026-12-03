@@ -2,11 +2,14 @@ import '../../i18n';
 import { useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { INITIAL_ADJUSTMENTS } from '../../utils/adjustments';
+import { INITIAL_ADJUSTMENTS, type Curves } from '../../utils/adjustments';
 import { debouncedSetHistory, useEditorStore } from '../../store/useEditorStore';
 import { updateAdjustments } from '../../hooks/useEditorActions';
 import { COMMIT_INTERVAL_MS } from '../../utils/sliderDraft';
 import { PointCurve } from './StudioDevelop';
+import { ContextMenuProvider } from '../../context/ContextMenuContext';
+import { copyCurve } from '../../utils/curveClipboard';
+import { pointCurveValue } from '../../utils/pointCurve';
 
 afterEach(() => {
   cleanup();
@@ -601,7 +604,7 @@ describe('region curve split handles under the curve (UXR1 D4)', () => {
   });
 });
 
-it('Shift slows point drag to one fifth without snapping the grab offset', () => {
+it('Shift holds a dragged point to its input, so it moves up and down only', () => {
   const onChange = vi.fn();
   const curves = {
     ...INITIAL_ADJUSTMENTS.curves,
@@ -618,7 +621,62 @@ it('Shift slows point drag to one fifth without snapping the grab offset', () =>
   fireEvent.pointerDown(svg, { button: 0, clientX: 103, clientY: 155 });
   fireEvent.pointerMove(svg, { buttons: 1, clientX: 153, clientY: 105, shiftKey: true });
   fireEvent.pointerUp(svg);
+  expect(onChange.mock.lastCall?.[0].luma[1]).toEqual({ x: 100, y: 150 });
+});
+it('⌥ slows a point drag to one fifth, as ⇧ used to', () => {
+  const onChange = vi.fn();
+  const curves = {
+    ...INITIAL_ADJUSTMENTS.curves,
+    luma: [
+      { x: 0, y: 0 },
+      { x: 100, y: 100 },
+      { x: 255, y: 255 }
+    ]
+  };
+  const { container } = render(
+    <PointCurve curves={curves} onChange={onChange} disabled={false} onInteraction={vi.fn()} />
+  );
+  const svg = stubCurvePointer(container);
+  fireEvent.pointerDown(svg, { button: 0, clientX: 103, clientY: 155 });
+  fireEvent.pointerMove(svg, { buttons: 1, clientX: 153, clientY: 105, altKey: true });
+  fireEvent.pointerUp(svg);
   expect(onChange.mock.lastCall?.[0].luma[1]).toEqual({ x: 110, y: 110 });
+});
+it('⌥-click places a point on the curve at that input, not at the pointer', () => {
+  const onChange = vi.fn();
+  const { container } = render(
+    <PointCurve curves={INITIAL_ADJUSTMENTS.curves} onChange={onChange} disabled={false} onInteraction={vi.fn()} />
+  );
+  const svg = stubCurvePointer(container);
+  // 45 curve units below the neutral curve: the point lands on the curve at
+  // input 60 (output 60) instead of at the pointer, so the line is unchanged.
+  fireEvent.pointerDown(svg, { button: 0, clientX: 60, clientY: 150, altKey: true });
+  expect(onChange.mock.lastCall?.[0].luma[1]).toEqual({ x: 60, y: 60 });
+});
+it('⌥-click lands on a bent curve too, not where the pointer is', () => {
+  const onChange = vi.fn();
+  // The S-curve of the review's counterexample: the point at input 120 sits
+  // on the line (about 157), far below the pointer (output 225).
+  const bent = [
+    { x: 0, y: 0 },
+    { x: 64, y: 36 },
+    { x: 180, y: 215 },
+    { x: 255, y: 255 }
+  ];
+  const { container } = render(
+    <PointCurve
+      curves={{ ...INITIAL_ADJUSTMENTS.curves, luma: bent }}
+      onChange={onChange}
+      disabled={false}
+      onInteraction={vi.fn()}
+    />
+  );
+  const svg = stubCurvePointer(container);
+  fireEvent.pointerDown(svg, { button: 0, clientX: 120, clientY: 30, altKey: true });
+  const added = onChange.mock.lastCall?.[0].luma[2];
+  expect(added.x).toBe(120);
+  expect(added.y).toBeCloseTo(pointCurveValue(bent, 120), 0.5);
+  expect(added.y).not.toBeCloseTo(225, 1);
 });
 it('grabs the nearest point within 12 screen pixels, including the endpoint', () => {
   const curves = {
@@ -666,4 +724,169 @@ it('keeps the unclamped drag target when crossing a neighbour and returning', ()
   fireEvent.pointerMove(svg, { buttons: 1, clientX: 100, clientY: 155 });
   fireEvent.pointerUp(svg);
   expect(onChange.mock.lastCall?.[0].luma[1]).toEqual({ x: 100, y: 100 });
+});
+
+describe("the curve's context menu (G53)", () => {
+  const bent = [
+    { x: 0, y: 0 },
+    { x: 100, y: 140 },
+    { x: 255, y: 255 }
+  ];
+  const mount = (channel: 'luma' | 'red' | 'luminance', onChange: (curves: Curves) => void, allowLongPaste = false) => {
+    useEditorStore.setState({ curveChannel: channel });
+    const curves = { ...INITIAL_ADJUSTMENTS.curves, luma: bent, red: bent };
+    const view = render(
+      <ContextMenuProvider>
+        <PointCurve
+          curves={curves}
+          onChange={onChange}
+          disabled={false}
+          onInteraction={vi.fn()}
+          allowLongPaste={allowLongPaste}
+        />
+      </ContextMenuProvider>
+    );
+    const svg = stubCurvePointer(view.container);
+    fireEvent.contextMenu(svg, { clientX: 60, clientY: 60 });
+    return { ...view, curves, svg };
+  };
+  // A chosen row closes the menu, whose exit animation keeps it in the DOM:
+  // the newest one is the last (the rows are the same menu either way).
+  const row = (name: string) => screen.getAllByRole('menuitem', { name }).at(-1)!;
+
+  afterEach(() => copyCurve(null));
+
+  it('resets the shown channel, or every channel, to neutral', () => {
+    const onChange = vi.fn();
+    const { svg } = mount('red', onChange);
+    fireEvent.click(row('Reset Channel'));
+    const one = onChange.mock.lastCall?.[0];
+    expect(one.red).toEqual([
+      { x: 0, y: 0 },
+      { x: 255, y: 255 }
+    ]);
+    // The other channels are the edit's, untouched.
+    expect(one.luma).toEqual(bent);
+    // A chosen row closes the menu; the next one opens it again.
+    fireEvent.contextMenu(svg, { clientX: 60, clientY: 60 });
+    fireEvent.click(row('Reset All Channels'));
+    const all = onChange.mock.lastCall?.[0];
+    for (const channel of ['luma', 'red', 'green', 'blue'] as const)
+      expect(all[channel], channel).toEqual([
+        { x: 0, y: 0 },
+        { x: 255, y: 255 }
+      ]);
+  });
+
+  it('copies a curve and pastes it onto the channel shown', () => {
+    const onChange = vi.fn();
+    const { svg } = mount('red', onChange);
+    fireEvent.click(row('Copy Curve'));
+    expect(onChange).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'G' }));
+    fireEvent.contextMenu(svg, { clientX: 60, clientY: 60 });
+    fireEvent.click(row('Paste Curve'));
+    const pasted = onChange.mock.lastCall?.[0];
+    expect(pasted.green).toEqual(bent);
+    expect(pasted.red).toEqual(bent);
+  });
+
+  it('offers no paste until a curve was copied', () => {
+    mount('luma', vi.fn());
+    expect((row('Paste Curve') as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it.each([
+    { channel: 'luma', allowLongPaste: false, shouldPaste: false },
+    { channel: 'luminance', allowLongPaste: true, shouldPaste: false },
+    { channel: 'red', allowLongPaste: true, shouldPaste: true }
+  ] as const)('handles an imported long curve on $channel (global: $allowLongPaste)', (test) => {
+    const onChange = vi.fn();
+    const long = Array.from({ length: 17 }, (_, i) => ({ x: i * 15, y: i * 14 }));
+    copyCurve(long);
+    mount(test.channel, onChange, test.allowLongPaste);
+
+    const paste = row('Paste Curve') as HTMLButtonElement;
+    expect(paste.disabled).toBe(!test.shouldPaste);
+    fireEvent.click(paste);
+    if (test.shouldPaste) expect(onChange.mock.lastCall?.[0][test.channel]).toEqual(long);
+    else expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it("opens on the keyboard's menu key too (⇧F10)", () => {
+    useEditorStore.setState({ curveChannel: 'luma' });
+    const { container } = render(
+      <ContextMenuProvider>
+        <PointCurve curves={INITIAL_ADJUSTMENTS.curves} onChange={vi.fn()} disabled={false} onInteraction={vi.fn()} />
+      </ContextMenuProvider>
+    );
+    fireEvent.keyDown(stubCurvePointer(container), { key: 'F10', shiftKey: true });
+    expect(row('Copy Curve')).toBeTruthy();
+    // The menu's keys act on the row that has the focus (Enter picks it).
+    expect(document.activeElement).toBe(row('Reset Channel'));
+  });
+
+  it('gives the focus back to the point when the menu closes', () => {
+    useEditorStore.setState({ curveChannel: 'luma' });
+    const { container } = render(
+      <ContextMenuProvider>
+        <PointCurve curves={INITIAL_ADJUSTMENTS.curves} onChange={vi.fn()} disabled={false} onInteraction={vi.fn()} />
+      </ContextMenuProvider>
+    );
+    const point = screen.getByRole('button', { name: /Point 1,/ });
+    act(() => point.focus());
+    fireEvent.keyDown(stubCurvePointer(container), { key: 'F10', shiftKey: true });
+    expect(document.activeElement).toBe(row('Reset Channel'));
+    // Escape closes it: the arrows nudge the point again (an SVG element
+    // takes the focus back, as an HTML one does).
+    fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+    expect(document.activeElement).toBe(point);
+  });
+
+  it('changes nothing when the channels are neutral already', () => {
+    // Writing the curves would advance their version, and a legacy edit's
+    // long RGB curve would then render whole: the photo would change on a
+    // command that changes nothing (the review's round-3 finding).
+    useEditorStore.setState({ curveChannel: 'red' });
+    const onChange = vi.fn();
+    const { container } = render(
+      <ContextMenuProvider>
+        <PointCurve curves={INITIAL_ADJUSTMENTS.curves} onChange={onChange} disabled={false} onInteraction={vi.fn()} />
+      </ContextMenuProvider>
+    );
+    const svg = stubCurvePointer(container);
+    fireEvent.contextMenu(svg, { clientX: 60, clientY: 60 });
+    fireEvent.click(row('Reset Channel'));
+    expect(onChange).not.toHaveBeenCalled();
+    fireEvent.contextMenu(svg, { clientX: 60, clientY: 60 });
+    fireEvent.click(row('Reset All Channels'));
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it('keeps the focus in the curve after a reset chosen from the keyboard', async () => {
+    const four = [
+      { x: 0, y: 0 },
+      { x: 80, y: 60 },
+      { x: 170, y: 200 },
+      { x: 255, y: 255 }
+    ];
+    function Harness() {
+      const [curves, setCurves] = useState<Curves>({ ...INITIAL_ADJUSTMENTS.curves, luma: four });
+      return <PointCurve curves={curves} onChange={setCurves} disabled={false} onInteraction={() => {}} />;
+    }
+    useEditorStore.setState({ curveChannel: 'luma' });
+    const { container } = render(
+      <ContextMenuProvider>
+        <Harness />
+      </ContextMenuProvider>
+    );
+    const third = screen.getByRole('button', { name: /Point 3,/ });
+    act(() => third.focus());
+    fireEvent.keyDown(stubCurvePointer(container), { key: 'F10', shiftKey: true });
+    // Enter picks Reset Channel, which takes the focused point away with it.
+    fireEvent.keyDown(document.activeElement!, { key: 'Enter' });
+    await act(() => new Promise((resolve) => requestAnimationFrame(() => resolve(undefined))));
+    expect(screen.queryByRole('button', { name: /Point 3,/ })).toBeNull();
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: /Point 1,/ }));
+  });
 });
