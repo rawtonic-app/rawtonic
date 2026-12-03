@@ -2116,8 +2116,7 @@ pub fn prepare_export_render(
     let context = env.context;
     let mask_definitions = mask_definitions_from_json(js_adjustments);
     let tm_override = (env.tonemapper_override)(is_raw);
-    let negative_active =
-        source.converted || rawtonic_engine::negative::is_active(js_adjustments);
+    let negative_active = source.converted || rawtonic_engine::negative::is_active(js_adjustments);
     let source_measures = source.measures;
     let source_library = source.library.clone();
     let mut all_adjustments = export_adjustments(

@@ -5803,15 +5803,47 @@ mod tests {
         let jpeg = make(false, None);
 
         // Matching RAW variants reuse preloaded image; mismatched or unknown do not.
-        assert!(preloaded_source_matches_recipe(&normal, "/tmp/film.nef", false));
-        assert!(!preloaded_source_matches_recipe(&normal, "/tmp/film.nef", true));
+        assert!(preloaded_source_matches_recipe(
+            &normal,
+            "/tmp/film.nef",
+            false
+        ));
+        assert!(!preloaded_source_matches_recipe(
+            &normal,
+            "/tmp/film.nef",
+            true
+        ));
         assert!(preloaded_source_matches_recipe(&tx, "/tmp/film.nef", true));
-        assert!(!preloaded_source_matches_recipe(&tx, "/tmp/film.nef", false));
-        assert!(!preloaded_source_matches_recipe(&unknown, "/tmp/film.nef", true));
-        assert!(!preloaded_source_matches_recipe(&unknown, "/tmp/film.nef", false));
+        assert!(!preloaded_source_matches_recipe(
+            &tx,
+            "/tmp/film.nef",
+            false
+        ));
+        assert!(!preloaded_source_matches_recipe(
+            &unknown,
+            "/tmp/film.nef",
+            true
+        ));
+        assert!(!preloaded_source_matches_recipe(
+            &unknown,
+            "/tmp/film.nef",
+            false
+        ));
         // Wrong path never reuses; non-RAWs have no transmission decode split.
-        assert!(!preloaded_source_matches_recipe(&normal, "/tmp/other.nef", false));
-        assert!(preloaded_source_matches_recipe(&jpeg, "/tmp/film.nef", true));
-        assert!(preloaded_source_matches_recipe(&jpeg, "/tmp/film.nef", false));
+        assert!(!preloaded_source_matches_recipe(
+            &normal,
+            "/tmp/other.nef",
+            false
+        ));
+        assert!(preloaded_source_matches_recipe(
+            &jpeg,
+            "/tmp/film.nef",
+            true
+        ));
+        assert!(preloaded_source_matches_recipe(
+            &jpeg,
+            "/tmp/film.nef",
+            false
+        ));
     }
 }
