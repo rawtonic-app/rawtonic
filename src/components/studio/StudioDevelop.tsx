@@ -540,37 +540,44 @@ export function PointCurve({
    * back to neutral, and the clipboard for a curve between the channels (or
    * photographs, as a copy of the settings is). Its edits are one history
    * step of their own (`commitCurves`). */
-  const curveMenuAt = (x: number, y: number) => {
+  const curveMenuAt = (x: number, y: number, focusFirst = false) => {
     const pasted = copiedCurve();
-    showContextMenu(x, y, [
-      {
-        label: t('studio.develop.curve.menu.resetChannel'),
-        onClick: () => {
-          setSelected(null);
-          keyboardChange(neutralCurve());
-        }
-      },
-      {
-        label: t('studio.develop.curve.menu.resetAll'),
-        onClick: () => {
-          setSelected(null);
-          const next = { ...curves };
-          for (const key of ['luma', 'luminance', 'red', 'green', 'blue'] as const) {
-            if (next[key]) next[key] = neutralCurve();
+    showContextMenu(
+      x,
+      y,
+      [
+        {
+          label: t('studio.develop.curve.menu.resetChannel'),
+          onClick: () => {
+            setSelected(null);
+            keyboardChange(neutralCurve());
           }
-          commitCurves(next);
+        },
+        {
+          label: t('studio.develop.curve.menu.resetAll'),
+          onClick: () => {
+            setSelected(null);
+            const next = { ...curves };
+            for (const key of ['luma', 'luminance', 'red', 'green', 'blue'] as const) {
+              if (next[key]) next[key] = neutralCurve();
+            }
+            commitCurves(next);
+          }
+        },
+        { label: t('studio.develop.curve.menu.copy'), onClick: () => copyCurve(points) },
+        {
+          label: t('studio.develop.curve.menu.paste'),
+          disabled: !pasted,
+          onClick: () => {
+            const curve = copiedCurve();
+            if (curve) keyboardChange(curve);
+          }
         }
-      },
-      { label: t('studio.develop.curve.menu.copy'), onClick: () => copyCurve(points) },
-      {
-        label: t('studio.develop.curve.menu.paste'),
-        disabled: !pasted,
-        onClick: () => {
-          const curve = copiedCurve();
-          if (curve) keyboardChange(curve);
-        }
-      }
-    ]);
+      ],
+      // Opened from the keyboard, its first row takes the focus (the menu's
+      // keys act on the row that has it).
+      { focusFirst }
+    );
   };
   /** The same menu on a right-click, and on the keyboard's menu key (as the
    * tool headers take it: ContextMenu or ⇧F10). */
@@ -617,7 +624,7 @@ export function PointCurve({
           e.preventDefault();
           if (disabled) return;
           const rect = e.currentTarget.getBoundingClientRect();
-          curveMenuAt(rect.left, rect.bottom);
+          curveMenuAt(rect.left, rect.bottom, true);
         }}
         ref={svgRef}
         viewBox={splits ? `0 0 255 ${255 + SPLIT_STRIP}` : '0 0 255 255'}
@@ -657,9 +664,12 @@ export function PointCurve({
           // but out of its reach neither adds nor grabs one.
           if (nearest === -1 && points.some((q) => Math.abs(q.x - p.x) < 1)) return;
           if (nearest === -1 && points.length >= MAX_CURVE_POINTS) return;
-          // ⌥ places the point on the curve at that input (Lightroom): the
-          // curve does not move, and the drag that may follow moves it
-          // finely. Without it the point goes where the pointer is.
+          // ⌥ places the point on the curve at that input instead of at the
+          // pointer's height, so the line does not jump under the click
+          // (Lightroom); the drag that may follow moves it finely. Adding a
+          // point refits the neighbouring tangents like any other point
+          // does, so the curve can move elsewhere too. Without ⌥ the point
+          // goes where the pointer is.
           const placed = nearest === -1 && e.altKey ? { x: p.x, y: pointCurveValue(rendered, p.x) } : p;
           const next = nearest === -1 ? [...points, placed].sort((a, b) => a.x - b.x) : points;
           const index = nearest === -1 ? next.indexOf(placed) : nearest;

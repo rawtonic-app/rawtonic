@@ -1140,6 +1140,23 @@ describe('G53: the keyboard gaps against Lightroom', () => {
     }
   });
 
+  it('leaves a key the user assigned itself to the user', () => {
+    // ⇧⌘N was free before: someone who bound it to Auto Adjust keeps it,
+    // although the new default of New Snapshot uses the same key (G53).
+    const create = vi.spyOn(useSnapshotStore.getState(), 'create').mockResolvedValue(null);
+    try {
+      useEditorStore.setState({ selectedImage: { path: '/s/a.dng', isReady: true } as never });
+      useUIStore.setState({ activeView: 'editor' });
+      useSettingsStore.setState({
+        appSettings: { keybinds: { auto_adjust: ['ctrl', 'shift', 'KeyN'] } } as unknown as AppSettings
+      });
+      press('KeyN', 'N', { metaKey: true, shiftKey: true });
+      expect(create).not.toHaveBeenCalled();
+    } finally {
+      create.mockRestore();
+    }
+  });
+
   it('takes no snapshot outside Develop', () => {
     const create = vi.spyOn(useSnapshotStore.getState(), 'create').mockResolvedValue(null);
     try {

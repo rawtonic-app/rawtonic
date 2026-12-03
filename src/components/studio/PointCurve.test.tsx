@@ -9,6 +9,7 @@ import { COMMIT_INTERVAL_MS } from '../../utils/sliderDraft';
 import { PointCurve } from './StudioDevelop';
 import { ContextMenuProvider } from '../../context/ContextMenuContext';
 import { copyCurve } from '../../utils/curveClipboard';
+import { pointCurveValue } from '../../utils/pointCurve';
 
 afterEach(() => {
   cleanup();
@@ -641,7 +642,7 @@ it('⌥ slows a point drag to one fifth, as ⇧ used to', () => {
   fireEvent.pointerUp(svg);
   expect(onChange.mock.lastCall?.[0].luma[1]).toEqual({ x: 110, y: 110 });
 });
-it('⌥-click places a point on the curve at that input, so the curve does not move', () => {
+it('⌥-click places a point on the curve at that input, not at the pointer', () => {
   const onChange = vi.fn();
   const { container } = render(
     <PointCurve curves={INITIAL_ADJUSTMENTS.curves} onChange={onChange} disabled={false} onInteraction={vi.fn()} />
@@ -651,6 +652,31 @@ it('⌥-click places a point on the curve at that input, so the curve does not m
   // input 60 (output 60) instead of at the pointer, so the line is unchanged.
   fireEvent.pointerDown(svg, { button: 0, clientX: 60, clientY: 150, altKey: true });
   expect(onChange.mock.lastCall?.[0].luma[1]).toEqual({ x: 60, y: 60 });
+});
+it('⌥-click lands on a bent curve too, not where the pointer is', () => {
+  const onChange = vi.fn();
+  // The S-curve of the review's counterexample: the point at input 120 sits
+  // on the line (about 157), far below the pointer (output 225).
+  const bent = [
+    { x: 0, y: 0 },
+    { x: 64, y: 36 },
+    { x: 180, y: 215 },
+    { x: 255, y: 255 }
+  ];
+  const { container } = render(
+    <PointCurve
+      curves={{ ...INITIAL_ADJUSTMENTS.curves, luma: bent }}
+      onChange={onChange}
+      disabled={false}
+      onInteraction={vi.fn()}
+    />
+  );
+  const svg = stubCurvePointer(container);
+  fireEvent.pointerDown(svg, { button: 0, clientX: 120, clientY: 30, altKey: true });
+  const added = onChange.mock.lastCall?.[0].luma[2];
+  expect(added.x).toBe(120);
+  expect(added.y).toBeCloseTo(pointCurveValue(bent, 120), 0.5);
+  expect(added.y).not.toBeCloseTo(225, 1);
 });
 it('grabs the nearest point within 12 screen pixels, including the endpoint', () => {
   const curves = {
@@ -773,5 +799,7 @@ describe("the curve's context menu (G53)", () => {
     );
     fireEvent.keyDown(stubCurvePointer(container), { key: 'F10', shiftKey: true });
     expect(row('Copy Curve')).toBeTruthy();
+    // The menu's keys act on the row that has the focus (Enter picks it).
+    expect(document.activeElement).toBe(row('Reset Channel'));
   });
 });

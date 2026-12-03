@@ -92,6 +92,15 @@ describe('keybinds', () => {
     expect(clashes).toEqual([]);
   });
 
+  it("lists the user's own binding before another action's default on one key", () => {
+    // A key assigned before an action took it as its default keeps working:
+    // the first action that can act runs, so the user's comes first (G53).
+    const map = buildComboMap({ auto_adjust: ['ctrl', 'shift', 'KeyN'] });
+    expect(map.get('ctrl+shift+KeyN')).toEqual(['auto_adjust', 'new_snapshot']);
+    // Without a binding of the user's, the table's order stays.
+    expect(buildComboMap(null).get('ctrl+shift+KeyN')).toEqual(['new_snapshot']);
+  });
+
   it('bind every default and alias combo of an action once', () => {
     const combos = KEYBIND_DEFINITIONS.flatMap((d) =>
       [d.defaultCombo, ...(d.aliasCombos ?? [])].filter((c) => c.length > 0).map((c) => `${d.action}:${c.join('+')}`)

@@ -843,13 +843,18 @@ export function effectiveCombos(def: KeybindDefinition, keybinds?: Record<string
 }
 
 /** Combo string ("ctrl+shift+KeyC") → actions bound to it, in definition
- * order; actions scoped to different views may share a key. */
+ * order; actions scoped to different views may share a key. An action the
+ * user bound itself comes first: the first action that can act runs, so a
+ * key the user assigned keeps working when a later version gives the same
+ * key to a new action's default (CX14's follow-up, G53). */
 export function buildComboMap(keybinds?: Record<string, string[]> | null): Map<string, string[]> {
   const map = new Map<string, string[]>();
   for (const def of KEYBIND_DEFINITIONS) {
+    const own = keybinds?.[def.action];
     for (const combo of effectiveCombos(def, keybinds)) {
       const key = combo.join('+');
-      map.set(key, [...(map.get(key) ?? []), def.action]);
+      const bound = map.get(key) ?? [];
+      map.set(key, own?.length ? [def.action, ...bound] : [...bound, def.action]);
     }
   }
   return map;
