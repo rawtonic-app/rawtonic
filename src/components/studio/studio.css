@@ -3048,6 +3048,10 @@
   justify-content: center;
   padding: 24px;
   background: rgb(var(--studio-shade-rgb-ink) / 0.533333333);
+  /* A wheel or trackpad scroll over the dialog never reaches the app shell
+     behind it (SETSCR1). */
+  overflow: hidden;
+  overscroll-behavior: contain;
 }
 /* The dialog itself only takes the focus when it has no control to focus. */
 .studio-settings:focus {
@@ -3107,6 +3111,7 @@
   flex: 1;
   min-width: 0;
   overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 6px 22px 22px;
 }
 .pref-page {

@@ -6,6 +6,7 @@ import Text from './Text';
 import { useSettingField } from './settingField';
 import { TEXT_COLOR_KEYS, TextColors, TextVariants, TextWeights } from '../../types/typography';
 import clsx from 'clsx';
+import { scrollWithin } from '../../utils/scrollWithin';
 
 export interface OptionItem<T extends React.Key> {
   disabled?: boolean;
@@ -101,7 +102,7 @@ const Dropdown = <T extends React.Key>({
 
   useEffect(() => {
     if (!isOpen || activeIndex < 0) return;
-    document.getElementById(optionId(activeIndex))?.scrollIntoView?.({ block: 'nearest' });
+    scrollWithin(document.getElementById(optionId(activeIndex)));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen, activeIndex]);
 
