@@ -126,6 +126,7 @@ import { PickerLoupe, usePointerSampling } from './PickerLoupe';
 import { useScopePointer } from '../../../hooks/useScopePointer';
 import { SamplePointLayer } from './SamplePointLayer';
 import { useSamplePointsStore } from '../../../utils/samplePoints';
+import { useScopeReferenceStore } from '../../../utils/scopeReference';
 import { isLevelsPicker } from '../../../utils/targetedAdjustment';
 
 /** The white balance picker's cursor: an eyedropper (Lightroom, Capture One)
@@ -1871,6 +1872,7 @@ const ImageCanvas = memo(
     useEffect(() => {
       // The Place button is disabled meanwhile (StudioSamplePoints).
       useSamplePointsStore.getState().setBlocked(otherCanvasTool);
+      useScopeReferenceStore.getState().setBlocked(otherCanvasTool);
     }, [otherCanvasTool]);
     const pickerLoupe = pickerActive && (!whiteBalancePicker || appSettings?.showWbLoupe !== false);
     const pointerReadout = appSettings?.pointerReadout ?? false;

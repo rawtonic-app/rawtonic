@@ -204,9 +204,10 @@ sites keep their lock calls (`unwrap_or_else(into_inner)` recovery, as before th
 ### `PreviewState` (`AppState.preview`)
 
 `preview_jobs` (its slot's own lock), `live_stroke`, `analytics_worker_tx`, `scope_analytics_tx` and
-`scope_proxy` are each taken alone, for one step. `preview_generation`, `last_preview_dim`,
-`analytics_generation` and `full_frame_analytics_generation` are atomics, with the orderings of
-before the split.
+`scope_proxy` are each taken alone, for one step. Where more than one of the scope locks are held
+together, the order is `scope_view` → `scope_reference` → `scoped_frame`, never reversed.
+`preview_generation`, `last_preview_dim`, `analytics_generation`, `full_frame_analytics_generation`
+and `scope_reference_revision` are atomics, with the orderings of before the split.
 
 ### `LutState`
 

@@ -178,11 +178,16 @@ pub struct Request {
     pub serves_asked: bool,
     /// Bytes both plans need beyond their corrected estimates (`more`).
     pub more: u64,
-    /// The photo pixels its estimate scales with (`per_pixels`; 0: it does
-    /// not): a measured peak corrects later requests of its label by its
-    /// bytes per pixel, so a 61 MP photo's peak does not raise a 24 MP
-    /// photo's estimate to its own.
+    /// The photo pixels its estimate scales with (`per_pixels` /
+    /// `per_pixels_above`; 0: it does not): a measured peak corrects later
+    /// requests of its label by its bytes per pixel above `fixed_need`, so a
+    /// 61 MP photo's peak does not raise a 24 MP photo's estimate to its own,
+    /// and a smaller photo's fixed overhead is not multiplied by the pixel
+    /// ratio.
     pub pixels: u64,
+    /// Fixed bytes in `need` (and `reduced`) that do not scale with `pixels`
+    /// (`per_pixels_above`; 0: the whole estimate scales with `pixels`).
+    pub fixed_need: u64,
     /// Export work that a request of the photographer waits for itself (an
     /// export holding the masking computations' turn where they take turns,
     /// `asked_waits_for_it`): it is not held back by a P1 that waits or holds
@@ -205,6 +210,7 @@ impl Request {
             serves_asked: false,
             more: 0,
             pixels: 0,
+            fixed_need: 0,
             asked_waits: false,
         }
     }
@@ -214,8 +220,17 @@ impl Request {
         self
     }
 
-    pub fn per_pixels(mut self, pixels: u64) -> Self {
+    pub fn per_pixels(self, pixels: u64) -> Self {
+        self.per_pixels_above(pixels, 0)
+    }
+
+    /// Its estimate is `fixed` plus a part that scales with `pixels`: a
+    /// measured peak scales only its growth above `fixed` by the pixel ratio,
+    /// so a smaller photo's fixed overhead does not inflate a larger photo's
+    /// estimate.
+    pub fn per_pixels_above(mut self, pixels: u64, fixed: u64) -> Self {
         self.pixels = pixels;
+        self.fixed_need = fixed;
         self
     }
 
@@ -521,10 +536,15 @@ struct Entry {
     cancelled_at: Option<Instant>,
     /// Largest growth of the app seen since its start (`Broker::observe`).
     peak_growth: u64,
+    /// Sum of estimates held at the `Broker::observe` sample that recorded
+    /// `peak_growth` (initialized to `held.estimate` while `peak_growth == 0`).
+    held_estimate_at_peak: u64,
     /// No other reservation was held at any time while it ran.
     alone: bool,
     /// `Request::pixels`.
     pixels: u64,
+    /// `Request::fixed_need`.
+    fixed_need: u64,
 }
 
 impl Entry {
@@ -544,16 +564,32 @@ struct LedgerEntry {
     release: Callback,
 }
 
+struct MeasuredPeak {
+    label: &'static str,
+    plan: Plan,
+    peak_growth: u64,
+    pixels: u64,
+    fixed_need: u64,
+}
+
 #[derive(Default)]
 struct Inner {
     next_id: u64,
     held: Vec<Entry>,
     /// P1 requests waiting for their start (`Broker::waiting_asked`).
     asked_waiting: u32,
-    /// Last measured peak growth per (label, plan), with the pixels its
-    /// request scaled with (0: none).
-    measured: Vec<(&'static str, Plan, u64, u64)>,
+    /// Last measured peak growth per (label, plan, pixel-scaled?), with the
+    /// pixels and fixed base its request scaled with (pixels == 0: none).
+    measured: Vec<MeasuredPeak>,
     ledger: Vec<LedgerEntry>,
+}
+
+impl Inner {
+    fn held_estimate_sum(&self) -> u64 {
+        self.held
+            .iter()
+            .fold(0u64, |acc, e| acc.saturating_add(e.held.estimate))
+    }
 }
 
 /// The broker: reservations held, the reclaim ledger and measured peaks.
@@ -595,6 +631,10 @@ pub struct Released {
     pub held_for: Duration,
     pub estimate: u64,
     pub peak_growth: u64,
+    /// Sum of estimates held at the `Broker::observe` sample that recorded
+    /// `peak_growth` (equals `estimate` when `peak_growth == 0` or it ran
+    /// `alone`).
+    pub held_estimate_at_peak: u64,
     pub alone: bool,
 }
 
@@ -726,12 +766,19 @@ impl Broker {
         self.with(|inner| !inner.held.is_empty())
     }
 
-    /// Notes the app's memory now for the peaks of the reservations held.
+    /// Notes the app's memory now for the peaks of the reservations held,
+    /// recording the combined estimate held at the same sample when a new
+    /// peak is reached.
     pub fn observe(&self, app_now: u64) {
         self.with(|inner| {
+            let held_sum = inner.held_estimate_sum();
             for entry in &mut inner.held {
                 if let Some(start) = entry.held.app_at_start {
-                    entry.peak_growth = entry.peak_growth.max(app_now.saturating_sub(start));
+                    let growth = app_now.saturating_sub(start);
+                    if growth > entry.peak_growth {
+                        entry.peak_growth = growth;
+                        entry.held_estimate_at_peak = held_sum;
+                    }
                 }
             }
         });
@@ -829,7 +876,7 @@ impl Broker {
     /// The estimate for `label` with `plan`: `estimate`, or the last peak
     /// measured for it when larger.
     pub fn corrected(&self, label: &'static str, plan: Plan, estimate: u64) -> u64 {
-        self.corrected_for(label, plan, estimate, 0)
+        self.corrected_for_base(label, plan, estimate, 0, 0)
     }
 
     /// [`corrected`](Self::corrected) for a request whose estimate scales
@@ -842,21 +889,53 @@ impl Broker {
         estimate: u64,
         pixels: u64,
     ) -> u64 {
+        self.corrected_for_base(label, plan, estimate, pixels, 0)
+    }
+
+    /// [`corrected_for`](Self::corrected_for) for a request whose estimate is
+    /// `fixed` plus a part scaling with `pixels` ([`Request::per_pixels_above`]):
+    /// only the measured growth above the recorded `fixed_need` scales by the
+    /// pixel ratio, and pixel-scaled and non-scaled entries on the same label
+    /// never cross-contaminate each other.
+    pub fn corrected_for_base(
+        &self,
+        label: &'static str,
+        plan: Plan,
+        estimate: u64,
+        pixels: u64,
+        fixed: u64,
+    ) -> u64 {
         self.with(|inner| {
             inner
                 .measured
                 .iter()
-                .find(|(l, p, _, _)| *l == label && *p == plan)
-                .map_or(estimate, |&(_, _, measured, measured_pixels)| {
-                    let measured = if pixels > 0 && measured_pixels > 0 {
-                        (u128::from(measured) * u128::from(pixels) / u128::from(measured_pixels))
-                            .min(u128::from(u64::MAX)) as u64
+                .find(|m| m.label == label && m.plan == plan && (pixels > 0) == (m.pixels > 0))
+                .map_or(estimate, |m| {
+                    let projected = if pixels > 0 {
+                        let variable = m.peak_growth.saturating_sub(m.fixed_need);
+                        let scaled = (u128::from(variable) * u128::from(pixels)
+                            / u128::from(m.pixels))
+                        .min(u128::from(u64::MAX)) as u64;
+                        fixed.saturating_add(scaled)
                     } else {
-                        measured
+                        m.peak_growth
                     };
-                    estimate.max(measured)
+                    estimate.max(projected)
                 })
         })
+    }
+
+    /// The full plan's need for `request` after the measured-peak correction
+    /// and `request.more`.
+    pub fn corrected_need(&self, request: &Request) -> u64 {
+        self.corrected_for_base(
+            request.label,
+            Plan::Full,
+            request.need,
+            request.pixels,
+            request.fixed_need,
+        )
+        .saturating_add(request.more)
     }
 
     /// Decides `request` with the memory `read` gives now (`decide`): when
@@ -875,13 +954,17 @@ impl Broker {
         cancel: Option<Arc<dyn Fn() + Send + Sync>>,
     ) -> Result<Granted, Wait> {
         let mut request = request;
-        request.need = self
-            .corrected_for(request.label, Plan::Full, request.need, request.pixels)
-            .saturating_add(request.more);
+        request.need = self.corrected_need(&request);
         if let Some(reduced) = request.reduced {
             request.reduced = Some(
-                self.corrected_for(request.label, Plan::Reduced, reduced, request.pixels)
-                    .saturating_add(request.more),
+                self.corrected_for_base(
+                    request.label,
+                    Plan::Reduced,
+                    reduced,
+                    request.pixels,
+                    request.fixed_need,
+                )
+                .saturating_add(request.more),
             );
         }
         let reading = read();
@@ -955,8 +1038,10 @@ impl Broker {
                         cancel,
                         cancelled_at: None,
                         peak_growth: 0,
+                        held_estimate_at_peak: estimate,
                         alone,
                         pixels: request.pixels,
+                        fixed_need: request.fixed_need,
                     });
                     let reservation = Reservation {
                         broker: self,
@@ -1016,6 +1101,9 @@ impl Broker {
                     if let Some(e) = inner.held.iter_mut().find(|e| e.held.id == reservation.id) {
                         e.plan = Plan::Reduced;
                         e.held.estimate = reduced;
+                        if e.peak_growth == 0 {
+                            e.held_estimate_at_peak = reduced;
+                        }
                     }
                 });
                 reservation.plan = Plan::Reduced;
@@ -1050,6 +1138,35 @@ impl Broker {
         estimate: u64,
         app_now: Option<u64>,
     ) -> Reservation {
+        self.hold_entry(class, label, estimate, app_now, 0, 0)
+    }
+
+    /// [`hold`](Self::hold) for a [`Request`] that starts without a grant
+    /// (an export's only photo in flight after its bounded wait): applies
+    /// the measured-peak correction and keeps `request.pixels` and
+    /// `request.fixed_need`, so a peak measured while it runs alone scales
+    /// like a granted request's.
+    pub fn hold_request(&'static self, request: Request, app_now: Option<u64>) -> Reservation {
+        let estimate = self.corrected_need(&request);
+        self.hold_entry(
+            request.class,
+            request.label,
+            estimate,
+            app_now,
+            request.pixels,
+            request.fixed_need,
+        )
+    }
+
+    fn hold_entry(
+        &'static self,
+        class: Class,
+        label: &'static str,
+        estimate: u64,
+        app_now: Option<u64>,
+        pixels: u64,
+        fixed_need: u64,
+    ) -> Reservation {
         self.with(|inner| {
             inner.next_id += 1;
             let id = inner.next_id;
@@ -1072,8 +1189,10 @@ impl Broker {
                 cancel: None,
                 cancelled_at: None,
                 peak_growth: 0,
+                held_estimate_at_peak: estimate,
                 alone,
-                pixels: 0,
+                pixels,
+                fixed_need,
             });
             Reservation {
                 broker: self,
@@ -1100,12 +1219,17 @@ impl Broker {
             let at = inner.held.iter().position(|e| e.held.id == id)?;
             let entry = inner.held.remove(at);
             if entry.alone && entry.held.app_at_start.is_some() && entry.peak_growth > 0 {
-                inner
-                    .measured
-                    .retain(|(l, p, _, _)| !(*l == entry.label && *p == entry.plan));
-                inner
-                    .measured
-                    .push((entry.label, entry.plan, entry.peak_growth, entry.pixels));
+                let scaled = entry.pixels > 0;
+                inner.measured.retain(|m| {
+                    !(m.label == entry.label && m.plan == entry.plan && (m.pixels > 0) == scaled)
+                });
+                inner.measured.push(MeasuredPeak {
+                    label: entry.label,
+                    plan: entry.plan,
+                    peak_growth: entry.peak_growth,
+                    pixels: entry.pixels,
+                    fixed_need: entry.fixed_need,
+                });
             }
             Some(Released {
                 label: entry.label,
@@ -1114,6 +1238,7 @@ impl Broker {
                 held_for: started.elapsed(),
                 estimate: entry.held.estimate,
                 peak_growth: entry.peak_growth,
+                held_estimate_at_peak: entry.held_estimate_at_peak,
                 alone: entry.alone,
             })
         })
@@ -2229,6 +2354,185 @@ mod tests {
                 room: 2 * GB,
                 need: 3 * GB
             })
+        );
+    }
+
+    fn release_report(reservation: Reservation) -> Released {
+        let report = reservation
+            .broker
+            .release(reservation.id, reservation.started)
+            .expect("reservation still held");
+        std::mem::forget(reservation);
+        report
+    }
+
+    /// G74/MEMEST1: when reservations overlap (two export photos side by side,
+    /// as in WQA12), `peak_growth` measures the whole process's growth, so
+    /// `Released::held_estimate_at_peak` records the sum of estimates held at
+    /// the exact `observe` sample where `peak_growth` was reached (a later
+    /// overlapping reservation does not hide an earlier overrun), while
+    /// `inner.measured` stays untouched.
+    #[test]
+    fn a_concurrent_release_reports_the_estimates_held_at_the_peak() {
+        let b = broker();
+        let r = reading(20 * GB, 2_500 * MB);
+
+        // Alone: held_estimate_at_peak equals its own estimate.
+        let solo = b
+            .try_reserve(
+                Request::new(Class::Export, "export of a photo", 1_148 * MB),
+                &|| r,
+                false,
+                Duration::ZERO,
+                None,
+            )
+            .unwrap()
+            .reservation;
+        b.observe(2_500 * MB + 592 * MB);
+        let solo_rel = release_report(solo);
+        assert!(solo_rel.alone);
+        assert_eq!(solo_rel.estimate, 1_148 * MB);
+        assert_eq!(solo_rel.held_estimate_at_peak, 1_148 * MB);
+        assert_eq!(solo_rel.peak_growth, 592 * MB);
+
+        // WQA12: two photos (1758 MB and 1778 MB) are both held when the app
+        // peaks at +3025 MB -> both record 3536 MB held at peak.
+        let p1 = b
+            .try_reserve(
+                Request::new(Class::Export, "export of a photo", 1_758 * MB),
+                &|| r,
+                false,
+                Duration::ZERO,
+                None,
+            )
+            .unwrap()
+            .reservation;
+        let p2 = b
+            .try_reserve(
+                Request::new(Class::Export, "export of a photo", 1_778 * MB),
+                &|| r,
+                false,
+                Duration::ZERO,
+                None,
+            )
+            .unwrap()
+            .reservation;
+        b.observe(2_500 * MB + 3_025 * MB);
+        let p2_rel = release_report(p2);
+        assert!(!p2_rel.alone);
+        assert_eq!(p2_rel.estimate, 1_778 * MB);
+        assert_eq!(p2_rel.held_estimate_at_peak, (1_758 + 1_778) * MB);
+        assert_eq!(p2_rel.peak_growth, 3_025 * MB);
+        let p1_rel = release_report(p1);
+        assert!(!p1_rel.alone);
+        assert_eq!(p1_rel.estimate, 1_758 * MB);
+        assert_eq!(p1_rel.held_estimate_at_peak, (1_758 + 1_778) * MB);
+        assert_eq!(p1_rel.peak_growth, 3_025 * MB);
+
+        // Overrun before a neighbour starts: a 1100 MB photo peaks at +1300 MB
+        // while alone, then a second 1100 MB photo starts later while growth is
+        // lower. held_estimate_at_peak stays 1100 MB (catches the overrun).
+        let early = b
+            .try_reserve(
+                Request::new(Class::Export, "export of a photo", 1_100 * MB),
+                &|| r,
+                false,
+                Duration::ZERO,
+                None,
+            )
+            .unwrap()
+            .reservation;
+        b.observe(2_500 * MB + 1_300 * MB);
+        let later = b
+            .try_reserve(
+                Request::new(Class::Export, "export of a photo", 1_100 * MB),
+                &|| r,
+                false,
+                Duration::ZERO,
+                None,
+            )
+            .unwrap()
+            .reservation;
+        b.observe(2_500 * MB + 1_000 * MB);
+        let early_rel = release_report(early);
+        assert!(!early_rel.alone);
+        assert_eq!(early_rel.peak_growth, 1_300 * MB);
+        assert_eq!(early_rel.held_estimate_at_peak, 1_100 * MB);
+        drop(later);
+
+        // Overlapped growth never fed back into estimate correction.
+        assert_eq!(
+            b.corrected("export of a photo", Plan::Full, 1_100 * MB),
+            1_100 * MB
+        );
+    }
+
+    /// G74/MEMEST1: requests with a fixed base plus a per-pixel share
+    /// (`per_pixels_above`) scale only the growth above the fixed base, so a
+    /// smaller photo within its estimate does not inflate a larger photo's
+    /// estimate, while a genuine per-pixel overshoot scales accurately;
+    /// pixel-scaled and non-scaled entries on the same label stay separate,
+    /// and `hold_request` preserves pixel scaling.
+    #[test]
+    fn a_fixed_base_is_not_scaled_with_a_smaller_photos_pixels() {
+        let b = broker();
+        let r = reading(20 * GB, 3 * GB);
+        let fixed = 500 * MB;
+        let small = 24 * MB;
+        let medium = 45 * MB;
+        let big = 61 * MB;
+        let req = |px: u64| {
+            Request::new(Class::Export, "export of a photo", fixed + 25 * px)
+                .per_pixels_above(px, fixed)
+        };
+
+        // 24 MP photo peaks at 1088 MB (under its 1100 MB estimate): 61 MP
+        // stays at 500 + 25 * 61 = 2025 MB instead of 1088 * 61 / 24 = 2765 MB.
+        let run = b
+            .try_reserve(req(small), &|| r, false, Duration::ZERO, None)
+            .unwrap()
+            .reservation;
+        b.observe(3 * GB + 1_088 * MB);
+        drop(run);
+        assert_eq!(b.corrected_need(&req(big)), fixed + 25 * big);
+
+        // Genuine overshoot on 24 MP: 500 + 35 * 24 = 1340 MB -> 61 MP scales
+        // to 500 + 35 * 61 = 2635 MB, and 12 MP scales to 500 + 35 * 12 = 920 MB.
+        let run = b
+            .try_reserve(req(small), &|| r, false, Duration::ZERO, None)
+            .unwrap()
+            .reservation;
+        b.observe(3 * GB + fixed + 35 * small);
+        drop(run);
+        assert_eq!(b.corrected_need(&req(big)), fixed + 35 * big);
+        assert_eq!(b.corrected_need(&req(12 * MB)), fixed + 35 * (12 * MB));
+
+        // A held request (`hold_request`) preserves its pixels and fixed base:
+        // a 45 MP photo held alone peaking at 1182 MB (under 1625 MB) resets
+        // the last pixel-scaled measurement and does not raise 24 MP to 1182 MB.
+        let held = b.hold_request(req(medium), r.app);
+        assert_eq!(held.estimate(), fixed + 35 * medium);
+        b.observe(3 * GB + 1_182 * MB);
+        drop(held);
+        assert_eq!(b.corrected_need(&req(small)), fixed + 25 * small);
+
+        // A non-scaled request with the same label (unknown header dimensions)
+        // does not cross-contaminate pixel-scaled requests.
+        let unknown = Request::new(Class::Export, "export of a photo", 2 * GB);
+        let run = b
+            .try_reserve(unknown, &|| r, false, Duration::ZERO, None)
+            .unwrap()
+            .reservation;
+        b.observe(3 * GB + 1_600 * MB);
+        drop(run);
+        assert_eq!(b.corrected_need(&req(small)), fixed + 25 * small);
+        assert_eq!(
+            b.corrected_need(&Request::new(
+                Class::Export,
+                "export of a photo",
+                1_200 * MB
+            )),
+            1_600 * MB
         );
     }
 }

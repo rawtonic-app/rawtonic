@@ -2977,6 +2977,7 @@ fn process_preview_job(
                     also_clipped: Default::default(),
                     layer_masks: layer_bitmaps.into(),
                     also_clipped_layers: Default::default(),
+                    crop_edit,
                 }
             })
     } else {
@@ -3472,28 +3473,40 @@ pub(crate) fn start_analytics_worker(app_handle: tauri::AppHandle) {
                 weights,
             )
             .ok();
-            let waveform = if job.compute_waveform {
-                scopes::calculate_waveform_within(
+            let (waveform, ref_revision) = if job.compute_waveform {
+                let reference = crate::scope_view::current_reference_counts(
+                    preview,
+                    job.space,
+                    job.proof_space,
+                    job.proof_warning,
+                    options.view(),
+                );
+                if let Some(rerender) = reference.rerender {
+                    crate::scope_view::spawn_reference_rerender(&worker_app, rerender);
+                }
+                let waveform = scopes::calculate_waveform_with_reference(
                     &job.image,
                     job.space,
                     job.active_waveform_channel.as_deref(),
                     drag_scope_row_step(job.interactive),
                     options.view(),
                     weights,
+                    reference.counts.as_deref(),
                 )
-                .ok()
+                .ok();
+                (waveform, reference.revision)
             } else {
-                None
+                (None, 0)
             };
             let layer = weights.and(options.mask_layer.clone());
-            (histogram, waveform, layer)
+            (histogram, waveform, layer, ref_revision)
         };
-        // Counted again when the options changed meanwhile: their own
-        // recount of the frame kept before this one is dropped as older, so
-        // this frame must carry the new ones.
+        // Counted again when the options or pinned reference changed meanwhile:
+        // their own recount of the frame kept before this one is dropped as
+        // older, so this frame must carry the new ones.
         let mut options = crate::scope_view::current_options(preview);
         let (histogram_data, waveform_data, layer) = loop {
-            let counted = match &drag_pool {
+            let (histogram, waveform, layer, ref_revision) = match &drag_pool {
                 Some(pool) if job.interactive => {
                     pool.install(|| compute(&options, &mut layer_weights))
                 }
@@ -3503,8 +3516,8 @@ pub(crate) fn start_analytics_worker(app_handle: tauri::AppHandle) {
             // another view (scope_view.rs); kept only now, as its scopes go
             // out, so a sample does not read a frame whose scopes are not
             // yet shown, and only if the options did not change meanwhile.
-            match crate::scope_view::keep_if_options_are(preview, &job, &options) {
-                Ok(()) => break counted,
+            match crate::scope_view::keep_if_options_are(preview, &job, &options, ref_revision) {
+                Ok(()) => break (histogram, waveform, layer),
                 Err(now) => options = now,
             }
         };

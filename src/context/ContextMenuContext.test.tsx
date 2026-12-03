@@ -200,3 +200,21 @@ it('shows text without icons and states as checks: choices as radio items, indep
   expect(screen.getByRole('menuitemradio', { name: 'By date' }).getAttribute('aria-checked')).toBe('false');
   expect(screen.getByRole('menuitemcheckbox', { name: 'Invert' }).getAttribute('aria-checked')).toBe('true');
 });
+
+it('stays open when scrolling inside a tall menu and closes on outside scroll', async () => {
+  render(
+    <ContextMenuProvider>
+      <Opener />
+    </ContextMenuProvider>
+  );
+  act(() => show(10, 10, [{ label: 'Entry 1', onClick: () => {} }]));
+  const menu = screen.getByRole('menu');
+  act(() => {
+    menu.dispatchEvent(new Event('scroll', { bubbles: false }));
+  });
+  expect(screen.getByRole('menu')).toBeTruthy();
+  act(() => {
+    document.body.dispatchEvent(new Event('scroll', { bubbles: false }));
+  });
+  await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+});

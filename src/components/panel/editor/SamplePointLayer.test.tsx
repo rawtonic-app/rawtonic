@@ -3,10 +3,12 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, expect, it } from 'vitest';
 import { SamplePointLayer } from './SamplePointLayer';
 import { pointsOf, useSamplePointsStore } from '../../../utils/samplePoints';
+import { useScopeReferenceStore } from '../../../utils/scopeReference';
 
 afterEach(() => {
   cleanup();
   useSamplePointsStore.setState(useSamplePointsStore.getInitialState());
+  useScopeReferenceStore.setState(useScopeReferenceStore.getInitialState());
 });
 
 const rect = (left: number, top: number, width: number, height: number) =>
@@ -108,4 +110,29 @@ it('shows the markers without catching the pointer while the tool is off', () =>
   expect(document.querySelector('[data-point="1"]')).not.toBeNull();
   cleanup();
   expect(setup(false)).toBeNull();
+});
+
+it('places, drags, and removes the reference sample point (×) on the reference photo', () => {
+  useScopeReferenceStore.setState({ path: '/a.raw', name: 'a.raw', ready: false });
+  useScopeReferenceStore.getState().setPlacingReference(true);
+  const layer = setup()!;
+  fireEvent.pointerDown(layer, { clientX: 300, clientY: 250, button: 0, pointerId: 1 });
+  expect(useScopeReferenceStore.getState().referencePoint).toMatchObject({
+    path: '/a.raw',
+    x: 0.25,
+    y: 0.3333333333333333,
+    onReference: true
+  });
+  expect(document.querySelector('[data-reference-marker="true"]')).not.toBeNull();
+  // Drag moves ×.
+  fireEvent.pointerMove(layer, { clientX: 500, clientY: 350, pointerId: 1 });
+  fireEvent.pointerUp(layer, { pointerId: 1 });
+  expect(useScopeReferenceStore.getState().referencePoint).toMatchObject({ x: 0.5, y: 0.5 });
+  // Alt-click removes ×.
+  fireEvent.pointerDown(document.querySelector('[data-reference-marker="true"]')!, {
+    button: 0,
+    altKey: true,
+    pointerId: 2
+  });
+  expect(useScopeReferenceStore.getState().referencePoint).toBeNull();
 });

@@ -115,6 +115,9 @@ New Rust workspace crates isolate data and file safety.
   plain index that leads with its column (a partial index such as `primary_version` or `versions_copies` cannot serve
   the cascade of a removal: it scanned the whole table before schema 42; `migrations.rs` tests this and a removal's
   step count with saved edits).
+- `Library::forget_at` gathers recipe and snapshot blob hashes for the removed photos before the foreign-key
+  cascades. In the same transaction it removes those blobs only once neither reference table contains their hash.
+  The other catalog operations that call `prune_blobs` still sweep all unreferenced blobs.
 
 
 - `query`: the library search and smart albums (ADR 0014; rules over text, keywords, culling, file type, camera, lens,

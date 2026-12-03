@@ -394,7 +394,10 @@ export enum Invokes {
   SampleLumaRange = 'sample_luma_range',
   SamplePreviewColor = 'sample_preview_color',
   SamplePreviewPatch = 'sample_preview_patch',
+  FollowScopeReferenceMoves = 'follow_scope_reference_moves',
   SampleScopePoints = 'sample_scope_points',
+  SampleScopeReferencePoint = 'sample_scope_reference_point',
+  SetScopeReference = 'set_scope_reference',
   SetScopeView = 'set_scope_view',
   SampleCurveInput = 'sample_curve_input',
   SampleLevelsInput = 'sample_levels_input',
@@ -1203,6 +1206,9 @@ export interface WaveformData {
    * from +Cb), the share of the frame's pixels the renderer marked as
    * clipping a channel (the clipping warnings' test) that keep that hue. */
   rimClipping?: Array<number>;
+  /** Whether the vectorscope image carries a pinned reference photo's trace
+   * (edit in azure, reference in orange, overlap in white; VSC2). */
+  hasReference?: boolean;
 }
 
 /** Per-channel 256-bin histogram of the rendered preview (`HistogramData` in scopes.rs). */

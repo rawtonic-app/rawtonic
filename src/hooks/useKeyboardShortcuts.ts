@@ -49,6 +49,8 @@ import {
   toggleCameraPreview
 } from '../utils/cameraPreview';
 import { sourceOf } from '../entities/photo/photoRef';
+import { imageFlag } from '../utils/culling';
+import { defaultSnapshotName, takeSnapshot } from '../utils/snapshots';
 
 function showMaskDisplayNotice(mode: ReturnType<typeof maskDisplayOf>): void {
   notify.info(
@@ -135,6 +137,10 @@ const resetTargets = (s: ShortcutState): string[] =>
 /** Rating, flag and colour label keys: they act on the photographs shown or selected. */
 const CULLING_ACTIONS = /^(rate_\d|color_label_\w+|flag_(pick|unflag|reject))$/;
 const NO_PHOTO_NOTICE = 'no-photo-to-rate';
+/** The picked photographs of the view on screen (Lightroom's Select Flagged
+ * Photos): `sortedImageList` is what the Library grid or the filmstrip shows. */
+const flaggedPaths = (images: ImageFile[], flags: Record<string, number>): string[] =>
+  images.filter((image) => imageFlag(flags, image.path) === 1).map((image) => image.path);
 const hasPhotoTarget = (s: ShortcutState) =>
   flagTargets(s.ui, s.editor.selectedImage?.path, s.library.multiSelectedPaths).length > 0 ||
   (s.ui.activeView === 'editor' && !!s.editor.selectedImage);
@@ -526,6 +532,30 @@ export const useKeyboardShortcuts = ({
         execute: (e) => {
           e.preventDefault();
           handlePasteFiles('copy');
+        }
+      },
+      // Lightroom's Select Flagged Photos: every picked photograph of the
+      // view, as the culling keys flag them. In Develop it is the Sync
+      // Settings target set (the filmstrip's photographs): the open
+      // photograph stays the one on screen, as the culling keys keep it.
+      select_flagged: {
+        shouldFire: (s) => flaggedPaths(sortedListRef.current, s.library.imageFlags).length > 0,
+        execute: (e, s) => {
+          e.preventDefault();
+          const paths = flaggedPaths(sortedListRef.current, s.library.imageFlags);
+          if (s.ui.activeView !== 'library') {
+            s.library.setLibrary({ multiSelectedPaths: paths });
+            return;
+          }
+          // The Library: the active photograph, kept when it is one of them.
+          const active = s.library.libraryActivePath;
+          const primary = active && paths.includes(active) ? active : paths[0];
+          s.library.setLibrary({
+            multiSelectedPaths: paths,
+            libraryActivePath: primary,
+            selectionAnchorPath: primary
+          });
+          handleImageSelect(primary, false);
         }
       },
       select_all: {
@@ -1096,10 +1126,29 @@ export const useKeyboardShortcuts = ({
           window.dispatchEvent(new Event(TETHER_CAPTURE_EVENT));
         }
       },
-      focus_search: {
-        shouldFire: (s) => s.ui.activeView === 'library',
+      // Lightroom's New Snapshot: the open edit kept under a name of its own,
+      // as the Snapshot tool's + button does (StudioSnapshots). Taken in
+      // Develop only: a snapshot belongs to a photograph's edit.
+      new_snapshot: {
+        shouldFire: (s) => s.ui.activeView === 'editor' && !!s.editor.selectedImage?.isReady,
         execute: (e, s) => {
           e.preventDefault();
+          void takeSnapshot(defaultSnapshotName(new Date(), i18n.language), s.editor.adjustments).catch((error) =>
+            notify.error(i18n.t('studio.develop.snapshots.failed', { error: String(error) }))
+          );
+        }
+      },
+      // ⌘/Ctrl+F: the Library's search field, from Develop too (the field is
+      // not on screen there, so the Library comes back first). A focused text
+      // field keeps the key for itself (fieldOwnsKey), so typing is never cut.
+      focus_search: {
+        shouldFire: () => true,
+        execute: (e, s) => {
+          e.preventDefault();
+          if (s.ui.activeView !== 'library' || s.ui.libraryLoupe || s.ui.isFullScreen) {
+            s.ui.setUI({ libraryLoupe: false, isFullScreen: false });
+            handleBackToLibrary();
+          }
           s.ui.requestSearchFocus();
         }
       },

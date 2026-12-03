@@ -1,6 +1,7 @@
 import { useEffect, useRef, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { pointsOf, useSamplePointsStore } from '../../../utils/samplePoints';
+import { useScopeReferenceStore } from '../../../utils/scopeReference';
 
 /** The sample points on the photo (VSC1), in the photo's box (`box`, the
  * same place and size as its frames) inside the zoomed canvas: numbered
@@ -29,16 +30,35 @@ export function SamplePointLayer({
   const placing = useSamplePointsStore((s) => s.placing) && interactive;
   // The selection is the photo's: Delete never removes another photo's point.
   const selected = useSamplePointsStore((s) => (s.selected && s.selected.path === path ? s.selected.id : null));
+  const refPath = useScopeReferenceStore((s) => s.path);
+  const referencePoint = useScopeReferenceStore((s) => s.referencePoint);
+  const placingReference = useScopeReferenceStore((s) => s.placingReference) && interactive && refPath === path;
+  const activePlacing = placing || placingReference;
+  const showRefMarker = Boolean(referencePoint?.onReference && referencePoint.path === path);
   const layer = useRef<HTMLDivElement>(null);
-  const dragging = useRef<{ id: number; pointer: number } | null>(null);
+  const dragging = useRef<{ kind: 'edit'; id: number; pointer: number } | { kind: 'ref'; pointer: number } | null>(
+    null
+  );
 
-  // Delete removes the selected point, Escape ends the tool; never while
-  // typing in a field.
+  // Delete removes the selected point (or reference point ×), Escape ends the
+  // tool; never while typing in a field.
   useEffect(() => {
-    if (!placing) return;
+    if (!activePlacing) return;
     const onKey = (event: KeyboardEvent) => {
       const target = event.target instanceof Element ? event.target : null;
       if (target?.closest('input, textarea, select, [contenteditable="true"]')) return;
+      if (placingReference) {
+        const refStore = useScopeReferenceStore.getState();
+        if (event.key === 'Escape') {
+          refStore.setPlacingReference(false);
+          event.preventDefault();
+        } else if ((event.key === 'Delete' || event.key === 'Backspace') && refStore.referencePoint?.onReference) {
+          refStore.clearReferencePoint();
+          event.preventDefault();
+          event.stopPropagation();
+        }
+        return;
+      }
       const store = useSamplePointsStore.getState();
       if (event.key === 'Escape') {
         store.setPlacing(false);
@@ -51,9 +71,9 @@ export function SamplePointLayer({
     };
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
-  }, [placing, path]);
+  }, [activePlacing, placingReference, path]);
 
-  if (!visible && !placing) return null;
+  if (!visible && !activePlacing) return null;
 
   const at = (event: { clientX: number; clientY: number }) => {
     const rect = layer.current?.getBoundingClientRect();
@@ -61,7 +81,11 @@ export function SamplePointLayer({
     return { x: (event.clientX - rect.left) / rect.width, y: (event.clientY - rect.top) / rect.height };
   };
   const startDrag = (event: ReactPointerEvent, id: number) => {
-    dragging.current = { id, pointer: event.pointerId };
+    dragging.current = { kind: 'edit', id, pointer: event.pointerId };
+    layer.current?.setPointerCapture?.(event.pointerId);
+  };
+  const startRefDrag = (event: ReactPointerEvent) => {
+    dragging.current = { kind: 'ref', pointer: event.pointerId };
     layer.current?.setPointerCapture?.(event.pointerId);
   };
   const onLayerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
@@ -70,6 +94,11 @@ export function SamplePointLayer({
     event.preventDefault();
     const point = at(event);
     if (!point) return;
+    if (placingReference) {
+      useScopeReferenceStore.getState().placeReferencePoint(path, point.x, point.y);
+      startRefDrag(event);
+      return;
+    }
     const id = useSamplePointsStore.getState().add(path, point.x, point.y);
     if (id !== null) startDrag(event, id);
   };
@@ -85,11 +114,23 @@ export function SamplePointLayer({
     store.select(path, id);
     startDrag(event, id);
   };
+  const onRefMarkerDown = (event: ReactPointerEvent) => {
+    if (!placingReference || event.button !== 0) return;
+    event.stopPropagation();
+    event.preventDefault();
+    if (event.altKey) {
+      useScopeReferenceStore.getState().clearReferencePoint();
+      return;
+    }
+    startRefDrag(event);
+  };
   const onMove = (event: ReactPointerEvent) => {
     const drag = dragging.current;
     if (!drag || drag.pointer !== event.pointerId) return;
     const point = at(event);
-    if (point) useSamplePointsStore.getState().move(path, drag.id, point.x, point.y);
+    if (!point) return;
+    if (drag.kind === 'ref') useScopeReferenceStore.getState().placeReferencePoint(path, point.x, point.y);
+    else useSamplePointsStore.getState().move(path, drag.id, point.x, point.y);
   };
   const onUp = (event: ReactPointerEvent) => {
     if (dragging.current?.pointer === event.pointerId) dragging.current = null;
@@ -101,24 +142,46 @@ export function SamplePointLayer({
     top: `${box.top}px`,
     width: `${box.width}px`,
     height: `${box.height}px`,
-    pointerEvents: placing ? 'auto' : 'none',
-    cursor: placing ? 'crosshair' : undefined,
+    pointerEvents: activePlacing ? 'auto' : 'none',
+    cursor: activePlacing ? 'crosshair' : undefined,
     // Above the spot and mask overlays while placing.
-    zIndex: placing ? 7 : 5,
+    zIndex: activePlacing ? 7 : 5,
     touchAction: 'none'
   };
   return (
     <div
       ref={layer}
-      className={`studio-sample-layer${placing ? ' is-placing' : ''}`}
+      className={`studio-sample-layer${activePlacing ? ' is-placing' : ''}`}
       style={style}
       data-testid="sample-point-layer"
-      aria-label={placing ? t('studio.samplePoints.layerAria') : undefined}
-      onPointerDown={placing ? onLayerDown : undefined}
+      aria-label={
+        placingReference
+          ? t('studio.samplePoints.referenceLayerAria')
+          : placing
+            ? t('studio.samplePoints.layerAria')
+            : undefined
+      }
+      onPointerDown={activePlacing ? onLayerDown : undefined}
       onPointerMove={onMove}
       onPointerUp={onUp}
       onPointerCancel={onUp}
     >
+      {showRefMarker && referencePoint && (
+        <div
+          className="studio-sample-marker is-reference"
+          data-reference-marker="true"
+          style={{
+            left: `${referencePoint.x * 100}%`,
+            top: `${referencePoint.y * 100}%`,
+            transform: `translate(-50%, -50%) scale(${1 / Math.max(scale, 1e-3)})`,
+            pointerEvents: placingReference ? 'auto' : 'none'
+          }}
+          title={placingReference ? t('studio.samplePoints.referenceMarkerTitle') : undefined}
+          onPointerDown={onRefMarkerDown}
+        >
+          <span>×</span>
+        </div>
+      )}
       {points.map((point) => (
         <div
           key={point.id}

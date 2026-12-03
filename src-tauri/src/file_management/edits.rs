@@ -101,6 +101,8 @@ fn save_metadata_blocking(
         sync_metadata_to_xmp(&source_path, &metadata, create_if_missing);
     }
 
+    crate::scope_view::refresh_reference_if_path(app_handle, path, Some(metadata.adjustments));
+
     Ok(saved)
 }
 
@@ -387,6 +389,7 @@ fn regeneration_pool() -> Option<&'static rayon::ThreadPool> {
 /// Regenerates the thumbnails of `paths` in the background, after their
 /// recipes were written (the thumbnail queue already counts them).
 fn regenerate_thumbnails(app_handle: AppHandle, paths: Vec<String>) {
+    crate::scope_view::refresh_reference_if_any(&app_handle, &paths);
     tauri::async_runtime::spawn_blocking(move || {
         let settings = crate::state::settings::current(&app_handle);
         let thumb_cache_dir = match resolve_thumbnail_cache_dir(&app_handle) {
