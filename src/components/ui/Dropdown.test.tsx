@@ -3,6 +3,12 @@ import { cleanup, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
 import Dropdown, { type OptionItem } from './Dropdown';
+import { scrollWithin } from '../../utils/scrollWithin';
+
+// The scrolling itself is measured against a modelled browser layout in
+// src/utils/scrollWithin.test.tsx; here only the wiring is checked: which
+// element the open list has to reveal.
+vi.mock('../../utils/scrollWithin', () => ({ scrollWithin: vi.fn() }));
 
 afterEach(cleanup);
 
@@ -67,6 +73,25 @@ it('moves the active option with the arrow keys, Home and End, skipping disabled
   await user.keyboard('{End}{ArrowUp}{ArrowUp}');
   expect(activeOption()?.textContent).toBe('Apple');
   expect(screen.getByRole('option', { name: 'Banana' }).getAttribute('aria-disabled')).toBe('true');
+});
+
+it('reveals the selected entry on opening and again on reopening without choosing (SETSCR1)', async () => {
+  vi.mocked(scrollWithin).mockClear();
+  const user = userEvent.setup();
+  render(<Harness initial="date" />);
+  const revealed = () => {
+    const last = vi.mocked(scrollWithin).mock.lastCall?.[0] as HTMLElement | undefined;
+    // The option the trigger is announcing is the one that has to be in view.
+    expect(last).toBe(document.getElementById(trigger().getAttribute('aria-activedescendant') ?? ''));
+    return last?.textContent;
+  };
+  trigger().focus();
+  await user.keyboard('{ArrowDown}');
+  expect(revealed()).toBe('Date');
+  // Reopening without choosing brings the same entry into view again.
+  await user.keyboard('{Escape}');
+  await user.keyboard('{ArrowDown}');
+  expect(revealed()).toBe('Date');
 });
 
 it('chooses the active option with Enter and with Space, then returns focus to the trigger', async () => {

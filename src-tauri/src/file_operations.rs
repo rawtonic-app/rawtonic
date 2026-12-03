@@ -84,14 +84,11 @@ impl SystemTrash for PlatformTrash {
         use trash::os_limited;
         let before: HashSet<_> = os_limited::list()?.into_iter().map(|i| i.id).collect();
         // The vendored freedesktop Trash only renames (vendor/trash,
-        // G40): an item whose drive has no Trash it can use stays put.
-        trash::delete(path).map_err(|error| match &error {
-            trash::Error::FileSystem { source, .. }
-                if source.kind() == std::io::ErrorKind::CrossesDevices =>
-            {
-                anyhow::anyhow!(no_trash_on_its_drive(path))
-            }
-            _ => anyhow::Error::from(error),
+        // G40): an item whose drive has no Trash it can use stays put, and
+        // one whose drive cannot take a free name atomically stays put too.
+        trash::delete(path).map_err(|error| match trash_refusal(path, &error) {
+            Some(text) => anyhow::anyhow!(text),
+            None => anyhow::Error::from(error),
         })?;
         // The new item for this path: the freedesktop/Windows Trash knows
         // each item's original location.
@@ -115,6 +112,27 @@ impl SystemTrash for PlatformTrash {
         trash::os_limited::list()
             .map(|items| items.iter().any(|i| i.id.to_string_lossy() == item))
             .unwrap_or(false)
+    }
+}
+
+/// The reason the system Trash refused `path`, when Rawtonic says it in its
+/// own words (Linux): its drive has no Trash it can use, or its drive cannot
+/// take a free name atomically (HLT3). `None` for every other failure, which
+/// keeps the Trash's own error.
+#[cfg(all(unix, not(target_os = "macos")))]
+fn trash_refusal(path: &Path, error: &trash::Error) -> Option<String> {
+    match error {
+        trash::Error::FileSystem { source, .. }
+            if source.kind() == std::io::ErrorKind::CrossesDevices =>
+        {
+            Some(no_trash_on_its_drive(path))
+        }
+        trash::Error::FileSystem { source, .. }
+            if source.kind() == std::io::ErrorKind::Unsupported =>
+        {
+            Some(no_safe_trash_move(path))
+        }
+        _ => None,
     }
 }
 
@@ -1554,6 +1572,21 @@ fn no_trash_on_its_drive(path: &Path) -> String {
     format!(
         "{} has no usable Trash on its drive; Rawtonic does not copy it to the \
          Trash of another drive (a copy splits hard links and cannot be undone)",
+        path.display()
+    )
+}
+
+/// The refusal for an item whose drive cannot take it into the Trash without
+/// the risk of replacing an item that is already there (the file system has
+/// no atomic no-replace rename, HLT3, for example ntfs-3g). The item stays
+/// where it is and nothing in the Trash is touched. The frontend recognises
+/// the wording (`noSafeTrashMove` in useFileOperations.ts).
+#[cfg_attr(not(all(unix, not(target_os = "macos"))), allow(dead_code))]
+fn no_safe_trash_move(path: &Path) -> String {
+    format!(
+        "{} cannot be moved to the Trash: this drive's file system cannot move a file \
+         into the Trash without the risk of replacing another file that is already \
+         there, and Rawtonic never replaces one",
         path.display()
     )
 }
@@ -3270,6 +3303,87 @@ mod tests {
     /// the home Trash's whose own Trash cannot be used) and
     /// `RAWTONIC_TEST_TRASH_DIR` (a folder on another drive whose own Trash
     /// works); without them each test prints SKIP, which is not a pass.
+    /// The refusals Rawtonic names itself (Linux, G40/HLT3): the wording the
+    /// person sees and the refusal of a move where the file system has no
+    /// atomic no-replace rename. No such file system can be mounted on a test
+    /// machine (ntfs-3g needs a loop device), so the rename's failure is
+    /// handed in; the tmpfs/btrfs cases of
+    /// `scripts/test-linux-trash-drives.sh` cover the normal path.
+    #[cfg(all(unix, not(target_os = "macos")))]
+    mod trash_refusal {
+        use super::*;
+
+        fn file_system_error(kind: std::io::ErrorKind) -> trash::Error {
+            trash::Error::FileSystem {
+                path: PathBuf::from("/photos/A.RAF"),
+                source: std::io::Error::new(kind, "simulated"),
+            }
+        }
+
+        #[test]
+        fn a_drive_without_no_replace_refuses_and_keeps_the_item() {
+            let tmp = tempfile::tempdir().unwrap();
+            let src = tmp.path().join("A.RAF");
+            fs::write(&src, "raw bytes of A.RAF").unwrap();
+            let dst = tmp.path().join("files/A.RAF");
+            let (failed, error) = trash::move_into_free_name(&src, &dst, &|_, _| {
+                Err(std::io::Error::from_raw_os_error(libc::EOPNOTSUPP))
+            })
+            .unwrap_err();
+            assert_eq!(failed, src);
+            assert_eq!(error.kind(), std::io::ErrorKind::Unsupported);
+            assert!(error.to_string().contains("RENAME_NOREPLACE"), "{error}");
+            assert_eq!(fs::read_to_string(&src).unwrap(), "raw bytes of A.RAF");
+            assert!(!dst.exists(), "nothing was made in the Trash");
+        }
+
+        #[test]
+        fn only_the_unsupported_errnos_refuse() {
+            let error = |code: i32| std::io::Error::from_raw_os_error(code);
+            for code in [libc::ENOSYS, libc::EINVAL, libc::EOPNOTSUPP] {
+                assert!(trash::no_replace_unsupported(&error(code)), "{code}");
+            }
+            for code in [libc::EEXIST, libc::EACCES, libc::ENOENT, libc::EXDEV] {
+                assert!(!trash::no_replace_unsupported(&error(code)), "{code}");
+            }
+        }
+
+        #[test]
+        fn the_refusals_name_what_happened() {
+            let path = Path::new("/photos/A.RAF");
+            let no_trash =
+                trash_refusal(path, &file_system_error(std::io::ErrorKind::CrossesDevices))
+                    .unwrap();
+            assert!(no_trash.contains("A.RAF"), "{no_trash}");
+            assert!(no_trash.contains("has no usable Trash"), "{no_trash}");
+            let unsafe_move =
+                trash_refusal(path, &file_system_error(std::io::ErrorKind::Unsupported)).unwrap();
+            assert!(unsafe_move.contains("A.RAF"), "{unsafe_move}");
+            assert!(
+                unsafe_move.contains("cannot be moved to the Trash"),
+                "{unsafe_move}"
+            );
+            assert!(unsafe_move.contains("never replaces one"), "{unsafe_move}");
+            // Every other failure keeps the Trash's own error.
+            assert!(
+                trash_refusal(
+                    path,
+                    &file_system_error(std::io::ErrorKind::PermissionDenied)
+                )
+                .is_none()
+            );
+            assert!(
+                trash_refusal(
+                    path,
+                    &trash::Error::Unknown {
+                        description: "x".into()
+                    }
+                )
+                .is_none()
+            );
+        }
+    }
+
     #[cfg(target_os = "linux")]
     mod foreign_drive {
         use super::*;
@@ -3312,6 +3426,80 @@ mod tests {
             fs::write(&photo, format!("raw bytes of {name}")).unwrap();
             fs::hard_link(&photo, other).unwrap();
             (photo, other.to_path_buf())
+        }
+
+        /// A private data home for one test: `XDG_DATA_HOME` names it while
+        /// the test runs and goes back to what it was afterwards.
+        struct DataHome {
+            previous: Option<std::ffi::OsString>,
+            dir: tempfile::TempDir,
+        }
+
+        impl DataHome {
+            fn new() -> Self {
+                let previous = std::env::var_os("XDG_DATA_HOME");
+                // Inside the data home the harness set up when there is one:
+                // that keeps the home Trash on the drive the script chose, so
+                // the item cannot go to a per-volume Trash instead.
+                let dir = match previous.as_deref().filter(|data| !data.is_empty()) {
+                    Some(parent) => tempfile::tempdir_in(parent).unwrap(),
+                    None => tempfile::tempdir().unwrap(),
+                };
+                // SAFETY: the tests of this module run one after another
+                // (`scripts/test-linux-trash-drives.sh` passes
+                // `--test-threads=1`), so nothing else reads the environment
+                // while this test runs.
+                unsafe { std::env::set_var("XDG_DATA_HOME", dir.path()) };
+                Self { previous, dir }
+            }
+        }
+
+        impl Drop for DataHome {
+            fn drop(&mut self) {
+                match self.previous.take() {
+                    Some(value) => unsafe { std::env::set_var("XDG_DATA_HOME", value) },
+                    None => unsafe { std::env::remove_var("XDG_DATA_HOME") },
+                }
+            }
+        }
+
+        /// The home Trash's `files` folder is a symlink onto the item's own
+        /// drive (a person can point it at a bigger drive): the device check
+        /// follows the link, so an item on a drive without its own usable
+        /// Trash is not falsely refused, and it lands on the drive the link
+        /// points to (HLT3, G40).
+        #[test]
+        #[ignore]
+        fn a_symlinked_home_trash_files_folder_on_the_items_drive_takes_it() {
+            let Some(dir) = folder("RAWTONIC_TEST_FOREIGN_DRIVE") else {
+                return;
+            };
+            let drive = tempfile::tempdir_in(dir).unwrap();
+            let drive = drive.path().canonical().unwrap();
+            let data = DataHome::new();
+            // `files` is a symlink to a folder on the item's drive; `info`
+            // stays in the home Trash.
+            fs::create_dir_all(data.dir.path().join("Trash")).unwrap();
+            let files = drive.join("trash-files");
+            fs::create_dir(&files).unwrap();
+            std::os::unix::fs::symlink(&files, data.dir.path().join("Trash/files")).unwrap();
+
+            let photo = drive.join("G.RAF");
+            fs::write(&photo, "raw bytes of G.RAF").unwrap();
+            let item = PlatformTrash.trash(&photo).unwrap();
+            assert!(!photo.exists());
+            assert!(PlatformTrash.contains(&item), "{item}");
+
+            let trashed = files.join("G.RAF");
+            assert_eq!(fs::read_to_string(&trashed).unwrap(), "raw bytes of G.RAF");
+            let on_drive = fs::metadata(&trashed).unwrap();
+            let own = fs::metadata(&drive).unwrap();
+            assert_eq!(on_drive.dev(), own.dev(), "not on the item's own drive");
+
+            // Undo puts it back through the same symlinked folder.
+            PlatformTrash.restore(&item, &photo).unwrap();
+            assert_eq!(fs::read_to_string(&photo).unwrap(), "raw bytes of G.RAF");
+            assert!(!PlatformTrash.contains(&item));
         }
 
         fn assert_linked(one: &Path, two: &Path, bytes: &str) {

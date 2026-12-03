@@ -7,6 +7,8 @@
 #    the home Trash, a drive whose top folder the user cannot write (no own
 #    Trash, so trash 5.4.0 falls back to the home Trash on another drive) and
 #    a drive whose own Trash works. The tests run as an ordinary user there.
+#    One test points the home Trash's `files` folder at the item's drive with
+#    a symlink (its own XDG_DATA_HOME, restored afterwards).
 # 2. With --btrfs DIR (a scratch folder on btrfs): a btrfs subvolume below
 #    DIR is a second file system on the home Trash's mount, the case where
 #    the Trash renames into the home Trash across devices.
@@ -67,7 +69,7 @@ check() {
 status=0
 out="$(mktemp)"
 unshare --user --map-root-user --map-auto --mount --fork "$self" --inside "$bin" >"$out" 2>&1 || true
-check "tmpfs drives" "$out" 3 || status=1
+check "tmpfs drives" "$out" 4 || status=1
 rm -f "$out"
 
 if [[ -n "$btrfs_dir" ]]; then
@@ -81,7 +83,7 @@ if [[ -n "$btrfs_dir" ]]; then
   XDG_DATA_HOME="$data" RAWTONIC_TEST_FOREIGN_DRIVE="$sub" \
     "$bin" --ignored --test-threads=1 --skip a_refused_name_rolls_the_run_back \
     file_operations::tests::foreign_drive >"$out" 2>&1 || true
-  check "btrfs subvolume" "$out" 2 || status=1
+  check "btrfs subvolume" "$out" 3 || status=1
   rm -f "$out"
   rm -rf -- "$run_dir"
 fi

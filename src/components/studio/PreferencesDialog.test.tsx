@@ -75,3 +75,24 @@ it('leaves elements that were inert before untouched', async () => {
   await user.click(screen.getByRole('button', { name: 'Close' }));
   expect(screen.getByTestId('busy').hasAttribute('inert')).toBe(true);
 });
+
+it('puts a scrolled app shell back, but leaves the dialog content scrolling (SETSCR1)', () => {
+  const shell = document.createElement('div');
+  shell.className = 'studio-app';
+  document.body.appendChild(shell);
+  render(
+    <PreferencesDialog>
+      <div data-testid="content">{'Content'}</div>
+    </PreferencesDialog>
+  );
+  shell.scrollTop = 120;
+  shell.dispatchEvent(new Event('scroll'));
+  expect(shell.scrollTop).toBe(0);
+
+  const content = screen.getByTestId('content');
+  content.scrollTop = 40;
+  content.dispatchEvent(new Event('scroll'));
+  expect(content.scrollTop).toBe(40);
+  cleanup();
+  shell.remove();
+});
