@@ -758,7 +758,7 @@ pub(crate) fn export_request(photo: ExportPhoto) -> Request {
     }
     let request = Request::new(Class::Export, label, need);
     match pixels {
-        Some(pixels) if !first_denoise => request.per_pixels(pixels),
+        Some(pixels) if !first_denoise => request.per_pixels_above(pixels, EXPORT_PHOTO_BYTES),
         _ => request,
     }
 }
@@ -1115,7 +1115,7 @@ fn admit_export_photo_with(
                 }
                 let asked_runs = broker.held().iter().any(|h| h.class == Class::Asked);
                 let need = broker
-                    .corrected_for(own.label, Plan::Full, own.need, own.pixels)
+                    .corrected_need(&own)
                     .saturating_add(first_run_request.map_or(0, |first| first.need));
                 if state.running == 0 && alone_starts_within(wait, waited, asked_runs, waits) {
                     log::info!(
@@ -1135,9 +1135,7 @@ fn admit_export_photo_with(
                         }
                         None => shared,
                     };
-                    let own_need =
-                        broker.corrected_for(own.label, Plan::Full, own.need, own.pixels);
-                    let reservation = broker.hold(Class::Export, own.label, own_need, app);
+                    let reservation = broker.hold_request(own, app);
                     return admitted(&mut state, reservation, first_run, true);
                 }
                 if held.as_ref().map(std::mem::discriminant) != Some(std::mem::discriminant(&wait))
@@ -1266,7 +1264,7 @@ pub(crate) async fn reserve_ai_fill(
         "AI fill",
         FILL_BYTES.saturating_add(pixels.saturating_mul(FILL_BYTES_PER_PIXEL)),
     )
-    .per_pixels(pixels);
+    .per_pixels_above(pixels, FILL_BYTES);
     reserve(request, || Class::Asked, give_up, None, None)
         .await
         .ok()
@@ -1285,7 +1283,7 @@ pub(crate) async fn reserve_moebius_fill(
         "AI fill with Moebius",
         MOEBIUS_FILL_BYTES.saturating_add(pixels.saturating_mul(MOEBIUS_FILL_BYTES_PER_PIXEL)),
     )
-    .per_pixels(pixels);
+    .per_pixels_above(pixels, MOEBIUS_FILL_BYTES);
     reserve(request, || Class::Asked, give_up, None, None)
         .await
         .ok()
@@ -1351,20 +1349,28 @@ fn log_release(released: &rawtonic_runtime::memory_budget::Released) {
     if released.class == Class::Visible && released.peak_growth < 100 * MB {
         return;
     }
-    log::info!(
-        "memory broker: {} ({}) released after {} ms, {} plan, peak +{} MB of {} MB estimated{}",
-        released.label,
-        released.class.name(),
-        released.held_for.as_millis(),
-        plan_name(released.plan),
-        released.peak_growth / MB,
-        released.estimate / MB,
-        if released.alone {
-            ""
-        } else {
-            " (beside other work)"
-        }
-    );
+    if released.alone {
+        log::info!(
+            "memory broker: {} ({}) released after {} ms, {} plan, peak +{} MB of {} MB estimated",
+            released.label,
+            released.class.name(),
+            released.held_for.as_millis(),
+            plan_name(released.plan),
+            released.peak_growth / MB,
+            released.estimate / MB,
+        );
+    } else {
+        log::info!(
+            "memory broker: {} ({}) released after {} ms, {} plan, peak +{} MB of {} MB estimated (beside other work, {} MB reserved at peak)",
+            released.label,
+            released.class.name(),
+            released.held_for.as_millis(),
+            plan_name(released.plan),
+            released.peak_growth / MB,
+            released.estimate / MB,
+            released.held_estimate_at_peak / MB,
+        );
+    }
 }
 
 static SAMPLING: AtomicBool = AtomicBool::new(false);
@@ -1750,8 +1756,13 @@ impl Drop for Stage {
 /// dropping them made the frame rebuild the full-resolution transform beside
 /// the network). Idle models other than the one asked for and the GPU export
 /// processor come with step 2.
-pub(crate) fn start(app: &tauri::AppHandle) {
+/// Registers the broker's release log (also for headless exports).
+pub(crate) fn enable_release_log() {
     Broker::set_release_log(log_release);
+}
+
+pub(crate) fn start(app: &tauri::AppHandle) {
+    enable_release_log();
     BROKER.register_reclaim(
         "decodes held for neighbours",
         0,
@@ -2807,5 +2818,70 @@ mod tests {
         assert!(start.elapsed() >= TEST_WAITS.other);
         drop((first, second, third, click));
         assert!(broker.held().is_empty());
+    }
+
+    /// G74/MEMEST1: an export photo running alone within its own estimate
+    /// (500 MB + 25 B/px) must not inflate another photo size's estimate:
+    /// neither when a larger photo starts alone without a grant (before,
+    /// `Broker::hold` dropped `pixels`, so a 45.4 MP photo peaking at 1182 MB
+    /// raised a 24 MP photo from 1100 to 1182 MB), nor when a smaller photo
+    /// runs granted (before, scaling the whole 1088 MB peak including the
+    /// 500 MB fixed base raised a 61.2 MP photo from 2030 to 2774 MB).
+    #[test]
+    fn an_alone_export_photo_within_its_estimate_does_not_raise_other_sizes() {
+        let broker: &'static Broker = Box::leak(Box::new(Broker::new()));
+        let room: &'static AtomicU64 = Box::leak(Box::new(AtomicU64::new(0)));
+        let read = room_of(room);
+        let run = Arc::new(ExportRun::default());
+        let plain = |pixels| {
+            export_request(ExportPhoto {
+                pixels: Some(pixels),
+                recipes: 1,
+                ai_denoise: ExportDenoise::None,
+                super_resolution: false,
+            })
+        };
+        let p45 = plain(8256 * 5504);
+        let p24 = plain(6000 * 4000);
+        let p61 = plain(9504 * 6440);
+        assert_eq!(p24.need, 1_100 * MB);
+        assert_eq!(p45.need, 500 * MB + 8256 * 5504 * 25);
+        assert_eq!(p61.need, 500 * MB + 9504 * 6440 * 25);
+
+        // 1. A 45.4 MP photo starts alone without a grant and peaks at +1182 MB
+        // (well below its 1636 MB estimate). A 24 MP photo with 1150 MB room
+        // must still fit at its 1100 MB estimate.
+        let held = admit_export_photo_with(
+            broker,
+            &read,
+            Duration::from_millis(5),
+            TEST_WAITS,
+            &run,
+            p45,
+            None,
+            || false,
+        )
+        .expect("alone after wait");
+        broker.observe(3_000 * MB + 1_182 * MB);
+        drop(held);
+
+        room.store(1_150, Ordering::SeqCst);
+        let granted = broker
+            .try_reserve(p24, &read, false, Duration::ZERO, None)
+            .expect("24 MP photo must fit at its 1100 MB estimate");
+        assert_eq!(granted.reservation.estimate(), p24.need);
+
+        // 2. That 24 MP photo peaks at +1088 MB (below its 1100 MB estimate).
+        // A 61.2 MP photo must keep its 2030 MB estimate instead of scaling the
+        // 500 MB fixed base by 61.2 / 24.
+        broker.observe(3_000 * MB + 1_088 * MB);
+        drop(granted);
+
+        room.store(2_100, Ordering::SeqCst);
+        let big = broker
+            .try_reserve(p61, &read, false, Duration::ZERO, None)
+            .expect("61.2 MP photo must keep its estimate");
+        assert_eq!(big.reservation.estimate(), p61.need);
+        drop(big);
     }
 }
