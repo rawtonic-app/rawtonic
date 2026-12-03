@@ -732,12 +732,18 @@ describe("the curve's context menu (G53)", () => {
     { x: 100, y: 140 },
     { x: 255, y: 255 }
   ];
-  const mount = (channel: 'luma' | 'red', onChange: (curves: Curves) => void) => {
+  const mount = (channel: 'luma' | 'red' | 'luminance', onChange: (curves: Curves) => void, allowLongPaste = false) => {
     useEditorStore.setState({ curveChannel: channel });
     const curves = { ...INITIAL_ADJUSTMENTS.curves, luma: bent, red: bent };
     const view = render(
       <ContextMenuProvider>
-        <PointCurve curves={curves} onChange={onChange} disabled={false} onInteraction={vi.fn()} />
+        <PointCurve
+          curves={curves}
+          onChange={onChange}
+          disabled={false}
+          onInteraction={vi.fn()}
+          allowLongPaste={allowLongPaste}
+        />
       </ContextMenuProvider>
     );
     const svg = stubCurvePointer(view.container);
@@ -788,6 +794,23 @@ describe("the curve's context menu (G53)", () => {
   it('offers no paste until a curve was copied', () => {
     mount('luma', vi.fn());
     expect((row('Paste Curve') as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it.each([
+    { channel: 'luma', allowLongPaste: false, shouldPaste: false },
+    { channel: 'luminance', allowLongPaste: true, shouldPaste: false },
+    { channel: 'red', allowLongPaste: true, shouldPaste: true }
+  ] as const)('handles an imported long curve on $channel (global: $allowLongPaste)', (test) => {
+    const onChange = vi.fn();
+    const long = Array.from({ length: 17 }, (_, i) => ({ x: i * 15, y: i * 14 }));
+    copyCurve(long);
+    mount(test.channel, onChange, test.allowLongPaste);
+
+    const paste = row('Paste Curve') as HTMLButtonElement;
+    expect(paste.disabled).toBe(!test.shouldPaste);
+    fireEvent.click(paste);
+    if (test.shouldPaste) expect(onChange.mock.lastCall?.[0][test.channel]).toEqual(long);
+    else expect(onChange).not.toHaveBeenCalled();
   });
 
   it("opens on the keyboard's menu key too (⇧F10)", () => {

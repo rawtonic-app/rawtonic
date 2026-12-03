@@ -17,6 +17,7 @@
  * menu splits them from Undo), File for libraries, import and export.
  */
 import {
+  buildComboMap,
   comboKeyChar,
   ctrlCharCombo,
   effectiveCombos,
@@ -366,6 +367,7 @@ export function buildMenuSpec(
   native = platform === 'macos'
 ): BuiltMenu {
   const definitions = new Map(KEYBIND_DEFINITIONS.map((def) => [def.action, def]));
+  const actionsByCombo = buildComboMap(keybinds);
   const combos = new Map<string, string>();
   const checks = new Set<string>();
   const liveLabels = new Map<string, () => string>();
@@ -403,6 +405,10 @@ export function buildMenuSpec(
         const shortcut = nativeShortcut(combo);
         const key = combo.join('+');
         if (!shortcut || taken.has(key)) continue;
+        const firstAction = actionsByCombo.get(key)?.[0];
+        // An AppKit accelerator must not claim a key the user gave to
+        // another action that wins in the webview, even if it has no item.
+        if (firstAction && keybinds?.[firstAction]?.length && firstAction !== entry.command) continue;
         taken.add(key);
         combos.set(entry.command, key);
         if (native) node.shortcut = shortcut;

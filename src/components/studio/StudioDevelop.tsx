@@ -411,6 +411,7 @@ export function PointCurve({
   disabled,
   onInteraction,
   wholeCurves = false,
+  allowLongPaste = false,
   targeted = false,
   onRegionChange
 }: {
@@ -424,6 +425,8 @@ export function PointCurve({
   onInteraction(active: boolean): void;
   /** Curves beyond 16 points render whole (the photo's curves at version 2). */
   wholeCurves?: boolean;
+  /** A global curve edit can render imported points beyond the layer limit. */
+  allowLongPaste?: boolean;
   /** The targeted curve acts on these curves: its input level under the
    * pointer is marked. */
   targeted?: boolean;
@@ -546,6 +549,7 @@ export function PointCurve({
    * step of their own (`commitCurves`). */
   const curveMenuAt = (x: number, y: number, focusFirst = false) => {
     const pasted = copiedCurve();
+    const tooManyPoints = pasted && pasted.length > MAX_CURVE_POINTS && (!allowLongPaste || channel === 'luminance');
     /** The point that had the focus goes with the reset: the curve's first
      * point takes it, so the arrow keys keep editing (a menu opened from the
      * keyboard). */
@@ -588,10 +592,10 @@ export function PointCurve({
         { label: t('studio.develop.curve.menu.copy'), onClick: () => copyCurve(points) },
         {
           label: t('studio.develop.curve.menu.paste'),
-          disabled: !pasted,
+          disabled: !pasted || Boolean(tooManyPoints),
+          title: tooManyPoints ? t('studio.develop.curve.maxPoints', { max: MAX_CURVE_POINTS }) : undefined,
           onClick: () => {
-            const curve = copiedCurve();
-            if (curve) keyboardChange(curve);
+            if (pasted && !tooManyPoints) keyboardChange(pasted);
           }
         }
       ],
@@ -1915,6 +1919,7 @@ export default function StudioDevelop() {
               <PointCurve
                 curves={values.curves}
                 wholeCurves={!layer && (values.curves.version ?? 1) >= LONG_CURVE_VERSION}
+                allowLongPaste={!layer}
                 targeted={!layer}
                 region={
                   layer
