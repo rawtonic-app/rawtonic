@@ -314,8 +314,7 @@ export function sourceDevelopToApply(
   // And for film negative camera-RGB transmission (`DecodeVariant::raw_transmission`).
   const haveTransmission = image.rawTransmission;
   const wantedTransmission = haveTransmission === undefined ? haveTransmission : isNegativeActive(adjustments);
-  const transmission =
-    wantedTransmission === image.rawTransmissionFailed ? haveTransmission : wantedTransmission;
+  const transmission = wantedTransmission === image.rawTransmissionFailed ? haveTransmission : wantedTransmission;
   if (
     aiDenoise === null &&
     multiscale === have &&

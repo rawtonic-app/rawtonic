@@ -153,11 +153,7 @@ export async function autoWhiteBalance(
     ...(hasRecipe ? { jsAdjustments: adjustments } : {})
   });
   const current = useEditorStore.getState();
-  if (
-    hasRecipe &&
-    current.selectedImage?.path === image.path &&
-    (current.adjustments.negative ?? null) !== startNeg
-  ) {
+  if (hasRecipe && current.selectedImage?.path === image.path && (current.adjustments.negative ?? null) !== startNeg) {
     return null;
   }
   return grey && withoutKelvin(neutralSliders(grey, adjustments), image.isRaw && negative);

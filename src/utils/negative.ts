@@ -81,9 +81,7 @@ export function sameAnalysisInputs(a: Partial<Adjustments>, b: Partial<Adjustmen
 
 /** Whether two conversions name the same film (base and highlight). */
 export function sameFilm(a?: NegativeSettings | null, b?: NegativeSettings | null) {
-  return (
-    !!a && !!b && a.base.every((v, i) => v === b.base[i]) && a.highlight.every((v, i) => v === b.highlight[i])
-  );
+  return !!a && !!b && a.base.every((v, i) => v === b.base[i]) && a.highlight.every((v, i) => v === b.highlight[i]);
 }
 
 /** Bumped each time the film base picker is armed or disarmed: a sample
@@ -93,9 +91,11 @@ export const filmBasePickSession = () => pickSession;
 /** Arms (or disarms) the film base picker, ending any earlier session. */
 export function setFilmBasePicking(on: boolean) {
   pickSession += 1;
-  useEditorStore.getState().setEditor(
-    on ? { filmBasePicking: true, isWbPickerActive: false, colorPickerTarget: null } : { filmBasePicking: false }
-  );
+  useEditorStore
+    .getState()
+    .setEditor(
+      on ? { filmBasePicking: true, isWbPickerActive: false, colorPickerTarget: null } : { filmBasePicking: false }
+    );
 }
 
 /** What a film base pick was asked for: the photo, the picker session and

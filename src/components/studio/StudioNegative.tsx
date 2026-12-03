@@ -50,9 +50,7 @@ export default function StudioNegative({
   const [analysing, setAnalysing] = useState(false);
 
   const update = (patch: Partial<NegativeSettings>) =>
-    setAdjustments((prev) =>
-      prev.negative ? { ...prev, negative: { ...prev.negative, ...patch } } : prev
-    );
+    setAdjustments((prev) => (prev.negative ? { ...prev, negative: { ...prev.negative, ...patch } } : prev));
 
   // Only the latest analysis lands, and only its film base and highlight:
   // controls moved meanwhile keep their values, a reset tool stays reset.

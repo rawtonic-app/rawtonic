@@ -21,9 +21,7 @@ const ANALYSIS = { base: [0.7, 0.42, 0.2], highlight: [0.06, 0.02, 0.008], baseF
 beforeEach(() => {
   invoke.mockReset();
   Object.values(notify).forEach((f) => f.mockReset());
-  invoke.mockImplementation((name: string) =>
-    Promise.resolve(name === 'analyze_negative' ? ANALYSIS : undefined)
-  );
+  invoke.mockImplementation((name: string) => Promise.resolve(name === 'analyze_negative' ? ANALYSIS : undefined));
   useEditorStore.setState({
     ...useEditorStore.getInitialState(),
     adjustments: structuredClone(INITIAL_ADJUSTMENTS),
@@ -40,7 +38,7 @@ it('leaves recipes without the tool untouched', () => {
   expect('negative' in INITIAL_ADJUSTMENTS).toBe(false);
 });
 
-it('turns a colour or black-and-white negative on from the photo\'s analysis', async () => {
+it("turns a colour or black-and-white negative on from the photo's analysis", async () => {
   // The crop is the frame the analysis reads.
   const crop = { x: 10, y: 20, width: 300, height: 200, unit: 'px' as const };
   useEditorStore.setState({ adjustments: { ...structuredClone(INITIAL_ADJUSTMENTS), crop } });
@@ -95,7 +93,7 @@ it('drops an analysis that arrives after another photo was opened', async () => 
   expect(useEditorStore.getState().adjustments.negative).toBeUndefined();
 });
 
-it('changes one channel\'s density balance and arms the film base picker', () => {
+it("changes one channel's density balance and arms the film base picker", () => {
   useEditorStore.setState({
     adjustments: { ...structuredClone(INITIAL_ADJUSTMENTS), negative: newNegative([0.7, 0.4, 0.2], [0.1, 0.05, 0.02]) },
     isWbPickerActive: true
@@ -140,7 +138,7 @@ it('keeps controls moved and a reset made while the analysis runs', async () => 
   expect(useEditorStore.getState().adjustments.negative).toBeUndefined();
 });
 
-it('drops a first conversion\'s analysis when the tool is reset meanwhile', async () => {
+it("drops a first conversion's analysis when the tool is reset meanwhile", async () => {
   let answer: (value: unknown) => void = () => {};
   invoke.mockImplementation(() => new Promise((resolve) => (answer = resolve)));
   render(<StudioNegative disabled={false} onInteraction={vi.fn()} />);
@@ -151,7 +149,7 @@ it('drops a first conversion\'s analysis when the tool is reset meanwhile', asyn
   expect(useEditorStore.getState().adjustments.negative).toBeUndefined();
 });
 
-it('drops a first conversion\'s analysis when the photo\'s adjustments are reset meanwhile', async () => {
+it("drops a first conversion's analysis when the photo's adjustments are reset meanwhile", async () => {
   let answer: (value: unknown) => void = () => {};
   invoke.mockImplementation(() => new Promise((resolve) => (answer = resolve)));
   render(<StudioNegative disabled={false} onInteraction={vi.fn()} />);
