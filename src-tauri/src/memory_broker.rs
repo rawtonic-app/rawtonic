@@ -2292,7 +2292,8 @@ mod tests {
                 Some(&subject),
                 || {
                     polls.set(polls.get() + 1);
-                    polls.get() > attempts
+                    // Admission checks again after quoting outside the lock.
+                    polls.get() > 2 * attempts
                 },
             )
         };
