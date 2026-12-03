@@ -24,11 +24,11 @@ unshare --user --map-current-user --keep-caps --net sh -c '
   ip link set lo up &&
   exec dbus-run-session -- chrt --other 0 python3 scripts/qa/eda-rgba-run.py "$@"
 ' eda verify-1 verify idle
-python3 scripts/qa/eda-rgba-summary.py "$EDA_RUN_DIR/verify-1" rgba
+python3 scripts/qa/eda-rgba-summary.py "$EDA_RUN_DIR/verify-1" rgba --verify
 ```
 
 The harness uses an isolated virtual Wayland compositor and the bundled QA
-socket API. It does not send keyboard or mouse input to the desktop.
+loopback API. It does not send keyboard or mouse input to the desktop.
 The verification run should report equality across all RGBA bytes, against the
 regular PNG from the same color-converted frame decoded in WebKit, for both
 Exposure values. Verify mode intentionally includes the reference PNG encode,
@@ -38,7 +38,7 @@ For timing, replace `verify` with `png` and `timing` in separate runs, passing
 `image` and `rgba` respectively to the summary script. The workload is 2-up at
 100% with the zoom lock and Edit all selected, typed ±0.3 EV. Check the log
 for the expected 1608 × 1072 crop and a kept source. Run brackets with both
-`fast` and `idle` pacing. Group by *observed* P-state immediately before the
+`fast` and `idle` pacing. Group by _observed_ P-state immediately before the
 edit. Pacing alone does not identify a P-state. The 100 ms clock sampler does
 not resolve boosts or transients inside the render. Compare repeated blocks
 at similar host load with no other heavy build or GPU work. Record ordinary

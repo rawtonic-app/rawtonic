@@ -9,10 +9,14 @@ import { drawsSharpPixels, SHARP_PIXELS_FROM_ZOOM } from '../../utils/viewerDisp
 
 /** Profiling builds log each frame a cell's image loads (`[PERF]` in the
  * app log): the multi view's settle measurement. */
-function reportLoaded(path: string, layer: 'whole' | 'region', transport = 'image') {
+function reportLoaded(
+  path: string,
+  layer: 'whole' | 'region',
+  probe?: { transport: 'rgba' | 'image'; width: number; height: number }
+) {
   if (import.meta.env.VITE_RAWTONIC_PERF !== '1') return;
   const report = (stage: string) => {
-    const record = { stage, layer, path, transport, epoch_ms: Date.now() };
+    const record = { stage, layer, path, ...probe, epoch_ms: Date.now() };
     void invoke(Invokes.FrontendLog, { level: 'info', message: `[PERF] ${JSON.stringify(record)}` }).catch(() => {});
   };
   report('browser_cell_frame');
@@ -28,7 +32,7 @@ function ProbeCanvas({ rgba, path, style }: { rgba: ImageData; path: string; sty
     const context = canvas.current?.getContext('2d');
     if (!context) return;
     context.putImageData(rgba, 0, 0);
-    reportLoaded(path, 'region', 'rgba');
+    reportLoaded(path, 'region', { transport: 'rgba', width: rgba.width, height: rgba.height });
   }, [rgba, path]);
   return (
     <canvas
@@ -253,7 +257,15 @@ export default function BrowserViewCell({
             alt=""
             draggable={false}
             data-region="full-resolution"
-            onLoad={() => reportLoaded(path, 'region')}
+            onLoad={({ currentTarget: image }) =>
+              reportLoaded(
+                path,
+                'region',
+                import.meta.env.VITE_RAWTONIC_EDA_RGBA === '1'
+                  ? { transport: 'image', width: image.naturalWidth, height: image.naturalHeight }
+                  : undefined
+              )
+            }
             style={regionStyle}
           />
         ))}

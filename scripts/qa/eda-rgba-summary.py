@@ -12,6 +12,8 @@ import sys
 
 run = Path(sys.argv[1])
 expected = sys.argv[2]  # image or rgba
+verify = "--verify" in sys.argv[3:]
+size = (1608, 1072)
 lines = (run / "data/cc.rawtonic.qa.eda8/logs/app.log").read_text().splitlines()
 pattern = re.compile(r"\[PERF\] (\{.*\})")
 events = [(i, json.loads(match[1])) for i, line in enumerate(lines) if (match := pattern.search(line))]
@@ -26,7 +28,7 @@ edits = [(int(index), float(ev), int(mark), float(load))
 metrics = defaultdict(list)
 missing = 0
 for n, (index, ev, mark, load) in enumerate(edits):
-    if index < 2 and len(edits) > 4:
+    if index < 2 and not verify:
         continue
     end = edits[n + 1][2] if n + 1 < len(edits) else mark + 3500
     rows = [(i, e) for i, e in events if mark <= e["epoch_ms"] < end]
@@ -46,13 +48,21 @@ for n, (index, ev, mark, load) in enumerate(edits):
         print(f"missing {index} {ev:+g}")
         continue
 
+    dimensions = (loaded.get("width"), loaded.get("height"))
+    if dimensions != size:
+        missing += 1
+        print(f"wrong dimensions {index}: {dimensions}, expected {size}")
+        continue
+    if verify and not any(e["stage"] == "eda_rgba_equal" and (e["width"], e["height"]) == size for _, e in rows):
+        missing += 1
+        print(f"no pixel match {index} {ev:+g}")
+        continue
     result = (loaded["epoch_ms"] - start, raf["epoch_ms"] - start)
     metrics[state].append(result)
     metrics["all"].append(result)
     print(f"{index} {ev:+g} load {load:.2f} {state} ready {result[0]} raf {result[1]}")
-    if len(edits) <= 4:
-        proofs = [e for _, e in rows if e["stage"] == "eda_rgba_equal"]
-        print(f"  verified dimensions: {[(e['width'], e['height']) for e in proofs]}")
+    if verify:
+        print(f"  pixel equality verified at {dimensions}")
 
 for group, items in sorted(metrics.items()):
     stats = [(median(series), sorted(series)[ceil(0.95 * len(series)) - 1]) for series in zip(*items)]
