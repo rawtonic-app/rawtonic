@@ -1,0 +1,61 @@
+"""Summarize one EDA RGBA run without treating missing frames as successes."""
+
+from collections import defaultdict
+import csv
+from datetime import datetime
+import json
+from math import ceil
+from pathlib import Path
+import re
+from statistics import median
+import sys
+
+run = Path(sys.argv[1])
+expected = sys.argv[2]  # image or rgba
+lines = (run / "data/cc.rawtonic.qa.eda8/logs/app.log").read_text().splitlines()
+pattern = re.compile(r"\[PERF\] (\{.*\})")
+events = [(i, json.loads(match[1])) for i, line in enumerate(lines) if (match := pattern.search(line))]
+clocks = []
+with (run / "gpu.csv").open() as trace:
+    for time, state, sm, memory, _ in csv.reader(trace):
+        epoch = datetime.strptime(time, "%Y/%m/%d %H:%M:%S.%f").timestamp() * 1000
+        clocks.append((epoch, state.strip(), sm.strip(), memory.strip()))
+edits = [(int(index), float(ev), int(mark), float(load))
+         for index, ev, mark, load, _, _ in csv.reader((run / "edits.tsv").open(), delimiter="\t")]
+
+metrics = defaultdict(list)
+missing = 0
+for n, (index, ev, mark, load) in enumerate(edits):
+    if index < 2 and len(edits) > 4:
+        continue
+    end = edits[n + 1][2] if n + 1 < len(edits) else mark + 3500
+    rows = [(i, e) for i, e in events if mark <= e["epoch_ms"] < end]
+    sends = [e for _, e in rows if e["stage"] == "edit_all_live" and e["patch"]]
+    if sends:
+        start = sends[0]["sent_epoch_ms"]
+        cell = [(i, e) for i, e in rows if e.get("transport") == expected
+                and e.get("layer") == "region" and e.get("path", "").endswith(".NEF")
+                and e["epoch_ms"] >= start]
+        loaded = next((e for _, e in cell if e["stage"] == "browser_cell_frame"), None)
+        raf = next((e for _, e in cell if e["stage"] == "eda_cell_raf"), None)
+        state = next((s for t, s, _, _ in reversed(clocks) if start - 150 <= t <= start), "unknown")
+    else:
+        loaded = raf = None
+    if not loaded or not raf:
+        missing += 1
+        print(f"missing {index} {ev:+g}")
+        continue
+
+    result = (loaded["epoch_ms"] - start, raf["epoch_ms"] - start)
+    metrics[state].append(result)
+    metrics["all"].append(result)
+    print(f"{index} {ev:+g} load {load:.2f} {state} ready {result[0]} raf {result[1]}")
+    if len(edits) <= 4:
+        proofs = [e for _, e in rows if e["stage"] == "eda_rgba_equal"]
+        print(f"  verified dimensions: {[(e['width'], e['height']) for e in proofs]}")
+
+for group, items in sorted(metrics.items()):
+    stats = [(median(series), sorted(series)[ceil(0.95 * len(series)) - 1]) for series in zip(*items)]
+    print(f"{group} n={len(items)} ready p50/p95={stats[0]} raf p50/p95={stats[1]}")
+if missing:
+    raise SystemExit(f"{missing} missing trials")

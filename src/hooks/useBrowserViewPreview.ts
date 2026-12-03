@@ -1,12 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { Invokes } from '../components/ui/AppProperties';
+import { loadProbeFrame } from './edaRgbaProbe';
 import { previewFrameType } from '../utils/previewFrameType';
 
 export interface BrowserViewFrame {
   /** The photograph, recipe and codec it shows (`hardKey`). */
   contentKey: string;
   url: string;
+  rgba?: ImageData;
   width: number;
   height: number;
   /** The width in pixels of the whole frame as developed (of a region
@@ -152,6 +154,8 @@ export function useBrowserViewPreview(
   const urlRef = useRef<string | null>(null);
   const frameRef = useRef<BrowserViewFrame | null>(null);
   const wantedRef = useRef<Wanted | null>(null);
+  const latestKey = useRef(key);
+  latestKey.current = key;
   const inflightRef = useRef<Wanted | null>(null);
   const mountedRef = useRef(true);
   const pumpRef = useRef<() => void>(() => {});
@@ -161,7 +165,8 @@ export function useBrowserViewPreview(
     // The same request is being developed: the newest revision goes once
     // it is in (the backend develops one browser view at a time anyway).
     const inflight = inflightRef.current;
-    if (inflight && inflight.request === wanted.request) return;
+    const probeEnabled = import.meta.env.VITE_RAWTONIC_EDA_RGBA === '1' && !!wanted.args.cell;
+    if (inflight && (probeEnabled || inflight.request === wanted.request)) return;
     wanted.started = true;
     inflightRef.current = wanted;
     const held = frameRef.current;
@@ -175,7 +180,7 @@ export function useBrowserViewPreview(
       if (mountedRef.current) pumpRef.current();
     };
     void invoke<ArrayBuffer>(Invokes.RenderBrowserView, { ...wanted.args, have })
-      .then((buffer) => {
+      .then(async (buffer) => {
         // Another photograph, recipe or codec is asked for now: not shown.
         if (!mountedRef.current || wantedRef.current?.hard !== wanted.hard) return;
         if (wantedRef.current === wanted) setError(null);
@@ -190,16 +195,24 @@ export function useBrowserViewPreview(
         }
         const parsed = parseBrowserView(buffer, !!wanted.args.cell);
         const bytes = buffer.slice(parsed.headerBytes);
-        const url = URL.createObjectURL(new Blob([bytes], { type: previewFrameType(bytes) }));
+        const rgba =
+          probeEnabled && bytes.byteLength >= 4 && new DataView(bytes).getUint32(0) === 0x52474241
+            ? await loadProbeFrame(bytes)
+            : null;
+        // A fetched token belongs to one request, including its render
+        // generation. A newer edit, pan, monitor or device can supersede it.
+        if (rgba && (!mountedRef.current || wantedRef.current !== wanted || latestKey.current !== wanted.key)) return;
+        const url = rgba ? '' : URL.createObjectURL(new Blob([bytes], { type: previewFrameType(bytes) }));
         if (urlRef.current) URL.revokeObjectURL(urlRef.current);
         urlRef.current = url;
         const part = parsed.region ?? wanted.args.region;
         const next: BrowserViewFrame = {
           contentKey: wanted.hard,
           url,
+          ...(rgba ? { rgba } : {}),
           width: parsed.width,
           height: parsed.height,
-          pixelWidth: frameWidth(new Uint8Array(bytes)) / (part ? part[2] : 1),
+          pixelWidth: (rgba?.width ?? frameWidth(new Uint8Array(bytes))) / (part ? part[2] : 1),
           region: part,
           token: parsed.token,
           geometry: parsed.geometry,
@@ -254,7 +267,7 @@ export function useBrowserViewPreview(
     };
   }, []);
   return {
-    frame: path && frame?.contentKey === hard ? frame : null,
+    frame: path && frame?.contentKey === hard && (!frame.rgba || frame.generation === generation) ? frame : null,
     error: error?.key === key ? error.message : null
   };
 }

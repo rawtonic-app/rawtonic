@@ -1161,6 +1161,25 @@ fn render_browser_region(
     }
     bytes.extend_from_slice(&geometry.to_le_bytes());
     bytes.extend_from_slice(&token.to_le_bytes());
+    #[cfg(all(target_os = "linux", feature = "qa-control"))]
+    if caller == gpu_processing::BROWSER_CELL_LIVE_CALLER
+        && app_handle
+            .config()
+            .identifier
+            .starts_with("cc.rawtonic.qa.")
+        && let Some(verify) = crate::eda_rgba_probe::mode()
+        && crate::eda_rgba_probe::publish(&mut bytes, &region.rgba, verify)?
+    {
+        log::info!(
+            "[browser_view] {path}: region {}x{} from {} in {:.1} ms, RGBA token in {:.1} ms",
+            region.rgba.width(),
+            region.rgba.height(),
+            region.source_kind,
+            region.ms,
+            started.elapsed().as_secs_f64() * 1e3,
+        );
+        return Ok(tauri::ipc::Response::new(bytes));
+    }
     // A region at 100 % and closer travels lossless, as the editor's.
     bytes.extend(crate::preview_jpeg::encode_settled_like(
         &region.rgba,

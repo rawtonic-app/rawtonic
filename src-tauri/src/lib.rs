@@ -46,6 +46,8 @@ mod costyle;
 mod culling;
 mod develop_defaults;
 mod duplicates;
+#[cfg(all(target_os = "linux", feature = "qa-control"))]
+mod eda_rgba_probe;
 mod editor_preview;
 mod embedded_lens;
 mod embedded_still;
@@ -266,6 +268,18 @@ fn start(args: Vec<String>) {
         scope_images::SCHEME,
         |_context, request, responder| scope_images::serve(request, responder),
     );
+
+    #[cfg(all(target_os = "linux", feature = "qa-control"))]
+    if context.config().identifier.starts_with("cc.rawtonic.qa.")
+        && eda_rgba_probe::mode().is_some()
+    {
+        builder = builder.register_asynchronous_uri_scheme_protocol(
+            eda_rgba_probe::SCHEME,
+            |context, request, responder| {
+                eda_rgba_probe::serve(context.webview_label(), request, responder)
+            },
+        );
+    }
 
     // Thumbnails through the monitor profile (browser_colour.rs): WebKitGTK
     // shows images as device values; WebView2 through the system's profile,

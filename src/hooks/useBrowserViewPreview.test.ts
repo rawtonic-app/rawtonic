@@ -10,8 +10,10 @@ import {
   type BrowserViewFrame
 } from './useBrowserViewPreview';
 import { Invokes } from '../components/ui/AppProperties';
+import { loadProbeFrame } from './edaRgbaProbe';
 
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }));
+vi.mock('./edaRgbaProbe', () => ({ loadProbeFrame: vi.fn() }));
 let complete: ((value: ArrayBuffer) => void)[];
 let tokens = 0;
 /** A whole frame's answer: size, geometry key, token, then a few frame bytes. */
@@ -39,6 +41,7 @@ afterEach(() => {
   vi.useRealTimers();
   vi.clearAllMocks();
   vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
 });
 const tick = () => act(() => vi.advanceTimersByTime(100));
 const finish = (index: number) =>
@@ -170,6 +173,42 @@ it("asks for a zoomed cell's region and places it where the backend says it lies
     geometry: '3',
     token: '7'
   });
+});
+
+it('discards an RGBA fetch superseded by a new display generation', async () => {
+  vi.stubEnv('VITE_RAWTONIC_EDA_RGBA', '1');
+  let finishFetch!: (image: ImageData) => void;
+  const pixels = { width: 1, height: 1 } as ImageData;
+  vi.mocked(loadProbeFrame)
+    .mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finishFetch = resolve;
+        })
+    )
+    .mockResolvedValueOnce(pixels);
+  const cell = { zoom: { scale: 1, center: [0.5, 0.5] as const }, width: 1, height: 1 };
+  const { result, rerender } = renderHook(
+    ({ generation }) => useBrowserViewPreview('/photo.raw', null, 64, '', null, null, cell, { generation }),
+    { initialProps: { generation: 'old' } }
+  );
+  const buffer = new ArrayBuffer(68);
+  const header = new DataView(buffer);
+  header.setUint32(0, 6000, true);
+  header.setUint32(4, 4000, true);
+  header.setFloat32(16, 1, true);
+  header.setFloat32(20, 1, true);
+  header.setUint32(40, 0x52474241);
+  tick();
+  await act(async () => complete[0](buffer));
+  rerender({ generation: 'new' });
+  tick();
+  expect(complete).toHaveLength(1);
+  await act(async () => finishFetch(pixels));
+  expect(result.current.frame).toBeNull();
+  expect(complete).toHaveLength(2);
+  await act(async () => complete[1](buffer));
+  expect(result.current.frame).toMatchObject({ generation: 'new', rgba: pixels });
 });
 
 it('reads a whole frame header without a region', () => {

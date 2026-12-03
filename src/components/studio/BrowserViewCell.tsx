@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { Loader2, TriangleAlert } from 'lucide-react';
 import { Invokes } from '../ui/AppProperties';
@@ -9,10 +9,36 @@ import { drawsSharpPixels, SHARP_PIXELS_FROM_ZOOM } from '../../utils/viewerDisp
 
 /** Profiling builds log each frame a cell's image loads (`[PERF]` in the
  * app log): the multi view's settle measurement. */
-function reportLoaded(path: string, layer: 'whole' | 'region') {
+function reportLoaded(path: string, layer: 'whole' | 'region', transport = 'image') {
   if (import.meta.env.VITE_RAWTONIC_PERF !== '1') return;
-  const record = { stage: 'browser_cell_frame', layer, path, epoch_ms: Date.now() };
-  void invoke(Invokes.FrontendLog, { level: 'info', message: `[PERF] ${JSON.stringify(record)}` }).catch(() => {});
+  const report = (stage: string) => {
+    const record = { stage, layer, path, transport, epoch_ms: Date.now() };
+    void invoke(Invokes.FrontendLog, { level: 'info', message: `[PERF] ${JSON.stringify(record)}` }).catch(() => {});
+  };
+  report('browser_cell_frame');
+  if (import.meta.env.VITE_RAWTONIC_EDA_RGBA === '1' && layer === 'region') {
+    // A common post-update webview boundary for both transports.
+    requestAnimationFrame(() => requestAnimationFrame(() => report('eda_cell_raf')));
+  }
+}
+
+function ProbeCanvas({ rgba, path, style }: { rgba: ImageData; path: string; style: CSSProperties }) {
+  const canvas = useRef<HTMLCanvasElement>(null);
+  useLayoutEffect(() => {
+    const context = canvas.current?.getContext('2d');
+    if (!context) return;
+    context.putImageData(rgba, 0, 0);
+    reportLoaded(path, 'region', 'rgba');
+  }, [rgba, path]);
+  return (
+    <canvas
+      ref={canvas}
+      width={rgba.width}
+      height={rgba.height}
+      data-region="full-resolution"
+      style={{ ...style, position: 'absolute', pointerEvents: 'none' }}
+    />
+  );
 }
 
 /** From this zoom (device px per photograph px) a cell shows the region it
@@ -192,6 +218,16 @@ export default function BrowserViewCell({
   // Sharp pixels from 200 %, as the primary's cell (a cell at fit has no zoom).
   const imageRendering = zoom && drawsSharpPixels(zoom.scale, SHARP_PIXELS_FROM_ZOOM) ? 'pixelated' : 'auto';
   const part = drawn === 'region' && region.frame && shownRegion ? shownRegion : null;
+  const regionStyle: CSSProperties | undefined = part
+    ? {
+        width: part[2] * photoW * scale,
+        height: part[3] * photoH * scale,
+        // Align to device pixels so WebKit can copy at 100 % (LNX1).
+        left: Math.round((left + part[0] * photoW * scale) * dpr) / dpr,
+        top: Math.round((top + part[1] * photoH * scale) * dpr) / dpr,
+        imageRendering
+      }
+    : undefined;
   return (
     <div className="studio-mv-browser" style={{ height }} aria-busy={!frame && !error}>
       {backdrop ? (
@@ -207,24 +243,20 @@ export default function BrowserViewCell({
       ) : (
         <Loader2 size={18} className="animate-spin" />
       )}
-      {part && region.frame && (
-        <img
-          src={region.frame.url}
-          alt=""
-          draggable={false}
-          data-region="full-resolution"
-          onLoad={() => reportLoaded(path, 'region')}
-          style={{
-            width: part[2] * photoW * scale,
-            height: part[3] * photoH * scale,
-            // On whole device px: at 100 % WebKit then copies the region's
-            // pixels instead of filtering them at a fractional offset (LNX1).
-            left: Math.round((left + part[0] * photoW * scale) * dpr) / dpr,
-            top: Math.round((top + part[1] * photoH * scale) * dpr) / dpr,
-            imageRendering
-          }}
-        />
-      )}
+      {part &&
+        region.frame &&
+        (region.frame.rgba && regionStyle ? (
+          <ProbeCanvas rgba={region.frame.rgba} path={path} style={regionStyle} />
+        ) : (
+          <img
+            src={region.frame.url}
+            alt=""
+            draggable={false}
+            data-region="full-resolution"
+            onLoad={() => reportLoaded(path, 'region')}
+            style={regionStyle}
+          />
+        ))}
     </div>
   );
 }

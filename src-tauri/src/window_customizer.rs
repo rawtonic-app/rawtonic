@@ -54,6 +54,17 @@ impl<R: Runtime> Plugin<R> for PinchZoomDisablePlugin {
 
     fn webview_created(&mut self, webview: Webview<R>) {
         let _ = webview.with_webview(|_webview| {
+            #[cfg(all(target_os = "linux", feature = "qa-control"))]
+            if crate::eda_rgba_probe::mode().is_some() {
+                use webkit2gtk::{SecurityManagerExt, WebContextExt, WebViewExt};
+                if let Some(manager) = _webview
+                    .inner()
+                    .context()
+                    .and_then(|context| context.security_manager())
+                {
+                    manager.register_uri_scheme_as_cors_enabled(crate::eda_rgba_probe::SCHEME);
+                }
+            }
             #[cfg(target_os = "macos")]
             unsafe {
                 apply_macos_window_rounding(_webview.inner().cast());
