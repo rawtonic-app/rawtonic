@@ -1,0 +1,6 @@
+# Several agents build in parallel worktrees on one machine. Each cargo invocation
+# may use at most 6 jobs, so two concurrent builds share a 12-core Mac instead of
+# each claiming every core. Override for a single build with `cargo build -j N`
+# or CARGO_BUILD_JOBS.
+[build]
+jobs = 6
