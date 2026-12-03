@@ -371,8 +371,13 @@ pub(crate) const THUMBNAIL_BYTES_PER_PIXEL: u64 = 42;
 /// Extra full-resolution RAW decode overhead when an open photo's saved
 /// thumbnail cannot reuse `original_image` (for example right after Negative
 /// was toggled and no replacement decode arrived). Added on top of
-/// `THUMBNAIL_BYTES_PER_PIXEL` (`42 + 20 = 62` B/px, conservatively above the
-/// ~50–54 B/px measured on 12.6 MP fallback renders in G64/NGA2).
+/// `THUMBNAIL_BYTES_PER_PIXEL` (`42 + 20 = 62` B/px). In warm headless Metal
+/// runs on synthetic uncompressed Bayer DNGs after a normal thumbnail
+/// (3.1–50.3 MP, G64/NGA4), the fallback grew by ~120–145 MiB fixed plus
+/// 19–20 B/px: 62 B/px covered every 12.6 MP and 50.3 MP run and was 23 MiB
+/// short once at 3.1 MP. A ~0.9 GiB fixed cold cost also occurred on the
+/// process's first normal GPU render; whether app-start prewarm finishes
+/// before the first save has not been measured.
 pub(crate) const THUMBNAIL_DECODE_BYTES_PER_PIXEL: u64 = AI_DENOISE_DECODE_BYTES_PER_PIXEL;
 
 /// What became of a saved thumbnail of the open photo asking to render
