@@ -2861,7 +2861,7 @@ fn export_photo(
             .filter(|definition| definition.produces_bitmap())
             .take(crate::image_processing::MAX_MASKS)
             .count();
-    let compute_plan = |target, reserve_name| {
+    let compute_plan = |target, commit_plan| {
         let inputs = inputs(target);
         plan_output_path_with_reservation(
             &targets[target],
@@ -2874,8 +2874,8 @@ fn export_photo(
             photo,
             || inputs,
             &history,
-            reserve_name,
-            reserve_name,
+            commit_plan,
+            commit_plan,
         )
     };
     let plan_target = |target| planned.once(target, || compute_plan(target, true));
@@ -3035,13 +3035,23 @@ fn export_photo(
     if matches!(budget, Some(None)) {
         // Publish outcomes of preflight skips even when the remaining jobs
         // stopped waiting for memory. Unstarted writes stay in the queue.
+        let retry = admission.registered.get();
         let candidates: Vec<_> = skipped.iter().map(|(target, _)| *target).collect();
         let registered = register(&candidates);
-        return skipped
+        let mut results: Vec<_> = skipped
             .into_iter()
             .filter(|(target, _)| registered.contains(target))
             .map(|(target, result)| (target, result.and_then(|()| plan(target).map(|_| ()))))
             .collect();
+        if retry {
+            // These targets were registered on the first attempt.
+            results.extend(
+                writes
+                    .into_iter()
+                    .map(|target| (target, Err("Export cancelled".into()))),
+            );
+        }
+        return results;
     }
     let wanted = register(wanted);
     let trackings: Vec<_> = wanted

@@ -1048,16 +1048,12 @@ fn admit_export_photo_with_subject(
     let start = Instant::now();
     let mut held: Option<Wait> = None;
     let mut held_for_solo = false;
-    let mut alone_since = None;
     loop {
         if cancelled() {
             return None;
         }
         let mut state = crate::state::lock::lock_recover(&run.state);
         let waited = start.elapsed();
-        if state.running > 0 {
-            alone_since = None;
-        }
         let admitted =
             |state: &mut RunState,
              reservation: Reservation,
@@ -1250,13 +1246,7 @@ fn admit_export_photo_with_subject(
                     .corrected_need(&own)
                     .saturating_add(first_run_request.map_or(0, |first| first.need))
                     .saturating_add(subject_plan.as_ref().map_or(0, |plan| plan.bytes));
-                let alone_waited = if state.running == 0 && subject.is_some() {
-                    alone_since.get_or_insert_with(Instant::now).elapsed()
-                } else {
-                    waited
-                };
-                if state.running == 0 && alone_starts_within(wait, alone_waited, asked_runs, waits)
-                {
+                if state.running == 0 && alone_starts_within(wait, waited, asked_runs, waits) {
                     log::info!(
                         "memory broker: {} ({}) starts alone after {} ms without its grant ({}; estimate {} MB held); {}",
                         request.label,
@@ -2329,7 +2319,9 @@ mod tests {
         loaded.store(true, Ordering::SeqCst);
         drop(first.take_subject().unwrap());
         assert_eq!(estimates(), [1100]);
+        let epoch = broker.sample_epoch().expect("A still holds its photo");
         assert!(admit(1016, 2, wait).is_none());
+        assert_eq!(broker.sample_epoch(), Some(epoch));
         assert_eq!(estimates(), [1100]);
         room.store(6400, Ordering::SeqCst);
         let second = admit(1016, 1, wait).expect("B starts while A renders");
@@ -2342,9 +2334,7 @@ mod tests {
         // The phase alone fits, but not the complete photo. While waiting
         // there is no grant, and cancellation leaves the broker untouched.
         room.store(5000, Ordering::SeqCst);
-        let epoch = broker.sample_epoch();
         assert!(admit(1016, 2, wait).is_none());
-        assert_eq!(broker.sample_epoch(), epoch);
         assert!(estimates().is_empty());
         assert_eq!(running(&run), 0);
         // The existing alone fallback counts both costs before the photo
