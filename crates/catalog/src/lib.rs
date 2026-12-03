@@ -50,6 +50,8 @@ pub mod snapshots;
 pub mod stacks;
 pub mod subset;
 pub mod temp_sweep;
+#[cfg(test)]
+mod trash_blob_tests;
 pub mod volume;
 pub mod xmp_review;
 pub mod xmp_state;
@@ -2437,14 +2439,41 @@ impl Library {
             )?
             .query_map(params![rel, like], |r| r.get(0))?
             .collect::<rusqlite::Result<_>>()?;
+        let mut blob_hashes = HashSet::new();
         for id in &ids {
+            // The cascades remove these references, so collect them first.
+            let mut refs = tx.prepare_cached(
+                "SELECT b.hash FROM versions v
+                 JOIN recipes r ON r.version_id=v.id
+                 JOIN recipe_blob_refs b ON b.recipe_id=r.id
+                 WHERE v.asset_id=?1
+                 UNION ALL
+                 SELECT b.hash FROM versions v
+                 JOIN snapshots s ON s.version_id=v.id
+                 JOIN snapshot_blob_refs b ON b.snapshot_key=s.key
+                 WHERE v.asset_id=?1",
+            )?;
+            for hash in refs.query_map([id], |r| r.get::<_, String>(0))? {
+                blob_hashes.insert(hash?);
+            }
             tx.execute(
                 "DELETE FROM masks WHERE version_id IN (SELECT id FROM versions WHERE asset_id=?)",
                 [id],
             )?;
             tx.execute("DELETE FROM assets WHERE id=?", [id])?;
         }
-        prune_blobs(&tx)?;
+        // Hash indexes check surviving recipes and snapshots, including
+        // those of other photos. General cleanup still uses prune_blobs.
+        if !blob_hashes.is_empty() {
+            let mut prune = tx.prepare_cached(
+                "DELETE FROM recipe_blobs WHERE hash=?1
+                 AND NOT EXISTS (SELECT 1 FROM recipe_blob_refs WHERE hash=?1)
+                 AND NOT EXISTS (SELECT 1 FROM snapshot_blob_refs WHERE hash=?1)",
+            )?;
+            for hash in blob_hashes {
+                prune.execute([hash])?;
+            }
+        }
         tx.commit()?;
         Ok(ids.len())
     }
@@ -2765,7 +2794,7 @@ fn visit_strings(value: &mut Value, visit: &mut impl FnMut(&mut String)) {
     }
 }
 
-/// Drops stored strings no recipe refers to any more (after removals).
+/// Sweeps all stored strings no recipe or snapshot refers to any more.
 pub(crate) fn prune_blobs(tx: &Connection) -> Result<()> {
     tx.execute(
         "DELETE FROM recipe_blobs WHERE hash NOT IN (SELECT hash FROM recipe_blob_refs)
