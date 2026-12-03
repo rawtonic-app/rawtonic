@@ -645,6 +645,7 @@ fn start(args: Vec<String>) {
             }
 
             startup::setup_logging(&app_handle, "app.log");
+            memory_broker::enable_release_log();
             // What the start decided before the logger existed.
             for message in &startup_messages {
                 log::warn!("{message}");
@@ -1071,7 +1072,10 @@ fn start(args: Vec<String>) {
             editor_preview::apply_adjustments,
             gpu_processing::sample_preview_color,
             gpu_processing::sample_preview_patch,
+            scope_view::follow_scope_reference_moves,
             scope_view::sample_scope_points,
+            scope_view::sample_scope_reference_point,
+            scope_view::set_scope_reference,
             scope_view::set_scope_view,
             editor_preview::sample_curve_input,
             editor_preview::sample_levels_input,

@@ -104,7 +104,7 @@ pub async fn denoiser(
     app_handle: &tauri::AppHandle,
     model: usize,
 ) -> Result<Arc<dyn MosaicDenoiser>, CommandError> {
-    load_denoiser(app_handle, model, crate::load_cancel::load_cancelled).await
+    load_denoiser(app_handle, model, crate::load_cancel::load_cancelled, true).await
 }
 
 /// `denoiser`, which an export that is cancelled stops waiting for: `None`
@@ -119,7 +119,7 @@ pub async fn denoiser_unless_cancelled(
 ) -> Option<Result<Arc<dyn MosaicDenoiser>, CommandError>> {
     let app_handle = app_handle.clone();
     crate::load_cancel::detached(cancelled, crate::load_cancel::POLL, async move {
-        load_denoiser(&app_handle, model, crate::load_cancel::load_cancelled).await
+        load_denoiser(&app_handle, model, crate::load_cancel::load_cancelled, true).await
     })
     .await
 }
@@ -128,6 +128,7 @@ async fn load_denoiser(
     app_handle: &tauri::AppHandle,
     model: usize,
     cancelled: fn() -> bool,
+    download: bool,
 ) -> Result<Arc<dyn MosaicDenoiser>, CommandError> {
     let ai_state = app_handle.state::<AiState>();
     let slot = slot(model);
@@ -142,34 +143,37 @@ async fn load_denoiser(
             if let Some(denoiser) = loaded(&ai_state, slot, Instant::now()) {
                 return Ok(denoiser);
             }
-            initialise(app_handle, &ai_state, slot).await
+            initialise(app_handle, &ai_state, slot, download).await
         },
     )
     .await;
     initialised.unwrap_or_else(|| Err("the export was cancelled".to_string().into()))
 }
 
-/// Downloads and loads the network of `slot`, with `init_lock` held.
+/// Downloads (when `download` is true) and loads the network of `slot`, with
+/// `init_lock` held.
 async fn initialise(
     app_handle: &tauri::AppHandle,
     ai_state: &AiState,
     slot: usize,
+    download: bool,
 ) -> Result<Arc<dyn MosaicDenoiser>, CommandError> {
     let models = crate::ai_processing::models_dir(app_handle).map_err(|e| e.to_string())?;
     let cache = cache_dir(app_handle)?;
     let denoiser: Arc<dyn MosaicDenoiser> = if slot == FAST_AI_DENOISE_MODEL {
-        Arc::new(load_fast(app_handle, &models, cache).await?)
+        Arc::new(load_fast(app_handle, &models, cache, download).await?)
     } else if slot == XTRANS_AI_DENOISE_MODEL {
-        Arc::new(load_xtrans(app_handle, &models, cache).await?)
+        Arc::new(load_xtrans(app_handle, &models, cache, download).await?)
     } else {
         #[cfg(target_os = "macos")]
         let denoiser: Arc<dyn MosaicDenoiser> = if slot == 0 {
-            Arc::new(load(app_handle, &models, cache).await?)
+            Arc::new(load(app_handle, &models, cache, download).await?)
         } else {
-            Arc::new(load_mixed(app_handle, &models, cache).await?)
+            Arc::new(load_mixed(app_handle, &models, cache, download).await?)
         };
         #[cfg(not(target_os = "macos"))]
-        let denoiser: Arc<dyn MosaicDenoiser> = Arc::new(load(app_handle, &models, cache).await?);
+        let denoiser: Arc<dyn MosaicDenoiser> =
+            Arc::new(load(app_handle, &models, cache, download).await?);
         denoiser
     };
     let mut usage = lock_recover(&ai_state.denoiser_use);
@@ -364,19 +368,26 @@ async fn assemble_package(
     models: &Path,
     package: &Path,
     files: &[(&str, &str, &str)],
+    download: bool,
 ) -> Result<(), String> {
-    crate::ai_processing::assemble_package(
+    let ready = crate::ai_processing::assemble_package(
         app_handle,
         models,
         package,
         files,
-        true,
+        download,
         "AI Denoise model",
         None,
     )
     .await
-    .map(|_| ())
-    .map_err(|e| e.to_string())
+    .map_err(|e| e.to_string())?;
+    if !ready {
+        return Err(
+            "AI Denoise model is not installed locally; open the photo in Develop first"
+                .to_string(),
+        );
+    }
+    Ok(())
 }
 
 #[cfg(target_os = "macos")]
@@ -384,9 +395,10 @@ async fn load_mixed(
     app_handle: &tauri::AppHandle,
     models: &Path,
     cache: PathBuf,
+    download: bool,
 ) -> Result<rawtonic_denoise::MatchFilter, String> {
     let package = models.join(rawtonic_denoise::CORE_ML_MIXED_PACKAGE);
-    assemble_package(app_handle, models, &package, &CORE_ML_MIXED_FILES).await?;
+    assemble_package(app_handle, models, &package, &CORE_ML_MIXED_FILES, download).await?;
     tokio::task::spawn_blocking(move || {
         rawtonic_denoise::MatchFilter::core_ml_mixed(&package, Some(cache))
             .map(|filter| {
@@ -405,9 +417,10 @@ async fn load(
     app_handle: &tauri::AppHandle,
     models: &Path,
     cache: PathBuf,
+    download: bool,
 ) -> Result<rawtonic_denoise::MatchFilter, String> {
     let package = models.join(rawtonic_denoise::CORE_ML_PACKAGE);
-    assemble_package(app_handle, models, &package, &CORE_ML_FILES).await?;
+    assemble_package(app_handle, models, &package, &CORE_ML_FILES, download).await?;
     tokio::task::spawn_blocking(move || {
         rawtonic_denoise::MatchFilter::core_ml(&package, Some(cache))
             .map(|filter| {
@@ -421,23 +434,54 @@ async fn load(
     .map_err(|e| e.to_string())?
 }
 
+async fn ensure_onnx_file(
+    app_handle: &tauri::AppHandle,
+    models: &Path,
+    file: &str,
+    sha256: &'static str,
+    label: &str,
+    download: bool,
+) -> Result<(), CommandError> {
+    if download {
+        crate::ai_processing::download_verified(app_handle, models, file, sha256, label)
+            .await
+            .map_err(|e| CommandError::from(e.to_string()))?;
+    } else {
+        let path = models.join(file);
+        let ok = tokio::task::spawn_blocking(move || {
+            crate::ai_processing::verify_sha256(&path, sha256).unwrap_or(false)
+        })
+        .await
+        .unwrap_or(false);
+        if !ok {
+            return Err(
+                "AI Denoise model is not installed locally; open the photo in Develop first"
+                    .to_string()
+                    .into(),
+            );
+        }
+    }
+    Ok(())
+}
+
 #[cfg(not(target_os = "macos"))]
 async fn load(
     app_handle: &tauri::AppHandle,
     models: &Path,
     cache: PathBuf,
+    download: bool,
 ) -> Result<rawtonic_denoise::MatchFilter, CommandError> {
     crate::ai_processing::ensure_runtime()?;
     let file = rawtonic_denoise::ONNX_MODEL;
-    crate::ai_processing::download_verified(
+    ensure_onnx_file(
         app_handle,
         models,
         file,
         ONNX_SHA256,
         "AI Denoise model",
+        download,
     )
-    .await
-    .map_err(|e| e.to_string())?;
+    .await?;
     let model = models.join(file);
     tokio::task::spawn_blocking(move || {
         rawtonic_denoise::MatchFilter::onnx(&model, Some(cache))
@@ -459,18 +503,19 @@ async fn load_fast(
     app_handle: &tauri::AppHandle,
     models: &Path,
     cache: PathBuf,
+    download: bool,
 ) -> Result<rawtonic_denoise::MatchFilter, CommandError> {
     crate::ai_processing::ensure_runtime()?;
     let file = rawtonic_denoise::FAST_ONNX_MODEL;
-    crate::ai_processing::download_verified(
+    ensure_onnx_file(
         app_handle,
         models,
         file,
         FAST_ONNX_SHA256,
         "AI Denoise model (Fast)",
+        download,
     )
-    .await
-    .map_err(|e| e.to_string())?;
+    .await?;
     let model = models.join(file);
     tokio::task::spawn_blocking(move || {
         rawtonic_denoise::MatchFilter::fast_onnx(&model, Some(cache))
@@ -492,18 +537,19 @@ async fn load_xtrans(
     app_handle: &tauri::AppHandle,
     models: &Path,
     cache: PathBuf,
+    download: bool,
 ) -> Result<rawtonic_denoise::XTransNet, CommandError> {
     crate::ai_processing::ensure_runtime()?;
     let file = rawtonic_denoise::XTRANS_ONNX_MODEL;
-    crate::ai_processing::download_verified(
+    ensure_onnx_file(
         app_handle,
         models,
         file,
         XTRANS_ONNX_SHA256,
         "AI Denoise model (X-Trans)",
+        download,
     )
-    .await
-    .map_err(|e| e.to_string())?;
+    .await?;
     let model = models.join(file);
     tokio::task::spawn_blocking(move || {
         rawtonic_denoise::XTransNet::onnx(&model, Some(cache))
@@ -581,12 +627,33 @@ pub async fn ai_denoise_default_quality(app_handle: tauri::AppHandle) -> Result<
     .map_err(|e| e.to_string())
 }
 
+/// Like [`option_for`], but never downloads missing models (PRIVACY.md): used
+/// by background scope reference renders so pinning a photo never starts an
+/// undisclosed model download. Returns an error when the recipe requires a
+/// model that is not installed locally.
+pub async fn option_for_installed(
+    app_handle: &tauri::AppHandle,
+    adjustments: &serde_json::Value,
+    source: &Path,
+) -> Result<Option<MosaicDenoise>, CommandError> {
+    option_for_with(app_handle, adjustments, source, false).await
+}
+
 /// Prepare the denoiser for this recipe. With an unknown sensor, the full
 /// decode will choose which of the two models it needs.
 pub async fn option_for(
     app_handle: &tauri::AppHandle,
     adjustments: &serde_json::Value,
     source: &Path,
+) -> Result<Option<MosaicDenoise>, CommandError> {
+    option_for_with(app_handle, adjustments, source, true).await
+}
+
+async fn option_for_with(
+    app_handle: &tauri::AppHandle,
+    adjustments: &serde_json::Value,
+    source: &Path,
+    download: bool,
 ) -> Result<Option<MosaicDenoise>, CommandError> {
     let Some(ai) = rawtonic_engine::image_loader::ai_denoise_settings(adjustments) else {
         return Ok(None);
@@ -599,7 +666,12 @@ pub async fn option_for(
     let mut models = std::collections::BTreeMap::new();
     let mut error = None;
     for model in ai.models_for_sensor(sensor).into_iter().flatten() {
-        match denoiser(app_handle, model).await {
+        let loaded = if download {
+            denoiser(app_handle, model).await
+        } else {
+            load_denoiser(app_handle, model, crate::load_cancel::load_cancelled, false).await
+        };
+        match loaded {
             Ok(denoiser) => {
                 models.insert(model, denoiser);
             }

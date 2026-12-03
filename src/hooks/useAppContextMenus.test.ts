@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { useAppContextMenus } from './useAppContextMenus';
 import { useEditorStore } from '../store/useEditorStore';
 import { useLibraryStore } from '../store/useLibraryStore';
+import { useScopeReferenceStore } from '../utils/scopeReference';
 import { useUIStore } from '../store/useUIStore';
 import { ImageFile } from '../components/ui/AppProperties';
 import { setStacks, type WebStack } from '../store/useStackStore';
@@ -322,5 +323,36 @@ it('disables Move to Selects for a Windows photograph already below the default 
     expect(find(showContextMenu.mock.lastCall![2], 'settings.keybinds.actions.move_to_selects')?.disabled).toBe(true);
   } finally {
     useLibraryStore.setState({ sessionDirectory: null, sessionFolders: [] });
+  }
+});
+
+it('offers Use as scope reference for a single photo and Clear scope reference when pinned', () => {
+  useScopeReferenceStore.setState(useScopeReferenceStore.getInitialState());
+  try {
+    useLibraryStore.setState({
+      imageList: [image('/a.raf'), image('/b.raf')],
+      multiSelectedPaths: ['/a.raf'],
+      libraryActivePath: '/a.raf'
+    });
+    const { result } = renderHook(() => useAppContextMenus(props));
+    result.current.handleThumbnailContextMenu(event, '/a.raf');
+    const useItem = find(showContextMenu.mock.lastCall![2], 'contextMenus.thumbnail.useAsScopeReference');
+    expect(useItem?.disabled).toBe(false);
+    useItem!.onClick!();
+    expect(useScopeReferenceStore.getState().path).toBe('/a.raf');
+
+    // Right-clicking the pinned photo offers Clear scope reference.
+    result.current.handleThumbnailContextMenu(event, '/a.raf');
+    const clearItem = find(showContextMenu.mock.lastCall![2], 'contextMenus.thumbnail.clearScopeReference');
+    expect(clearItem).toBeTruthy();
+    clearItem!.onClick!();
+    expect(useScopeReferenceStore.getState().path).toBeNull();
+
+    // Multi-selection disables Use as scope reference.
+    useLibraryStore.setState({ multiSelectedPaths: ['/a.raf', '/b.raf'] });
+    result.current.handleThumbnailContextMenu(event, '/a.raf');
+    expect(find(showContextMenu.mock.lastCall![2], 'contextMenus.thumbnail.useAsScopeReference')?.disabled).toBe(true);
+  } finally {
+    useScopeReferenceStore.setState(useScopeReferenceStore.getInitialState());
   }
 });

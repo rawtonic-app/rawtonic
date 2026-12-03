@@ -100,6 +100,7 @@ struct WaveformUpdate {
     skin_range: SkinRange,
     vectorscope_zoom: u8,
     rim_clipping: Vec<f32>,
+    has_reference: bool,
 }
 
 /// The layer the scopes were asked to count (`ScopeOptions::mask_layer`)
@@ -163,6 +164,7 @@ pub(crate) fn update(
             skin_range: w.skin_range,
             vectorscope_zoom: w.vectorscope_zoom,
             rim_clipping: w.rim_clipping,
+            has_reference: w.has_reference,
         }
     });
     serde_json::json!({
@@ -321,6 +323,7 @@ mod tests {
             // The view's overlays: the zoom it was counted at, the skin
             // range, and the rim gauge with the vectorscope.
             assert_eq!(scope["vectorscopeZoom"], 1);
+            assert_eq!(scope["hasReference"], false);
             assert!(scope["skinRange"]["fromDegrees"].is_number());
             let rim = scope["rimClipping"].as_array().unwrap().len();
             let with_vectorscope = active.is_none_or(|active| active == "vectorscope");
@@ -328,5 +331,33 @@ mod tests {
             // No image bytes in the event itself.
             assert!(payload.to_string().len() < 2_000, "{active:?}");
         }
+        // With a pinned reference trace, the event marks hasReference true.
+        let ref_counts = rawtonic_engine::scopes::vectorscope_counts_in_view(
+            &frame(),
+            rawtonic_engine::scopes::ScopeSpace::of(space),
+            rawtonic_engine::scopes::ScopeView::default(),
+        )
+        .unwrap();
+        let with_ref = rawtonic_engine::scopes::calculate_waveform_with_reference(
+            &frame(),
+            space,
+            Some("vectorscope"),
+            1,
+            rawtonic_engine::scopes::ScopeView::default(),
+            None,
+            Some(&ref_counts),
+        )
+        .unwrap();
+        let payload = update(
+            "p.arw",
+            8,
+            Layers {
+                counted: None,
+                asked: None,
+            },
+            None,
+            Some(with_ref),
+        );
+        assert_eq!(payload["waveform"]["hasReference"], true);
     }
 }

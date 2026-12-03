@@ -7,6 +7,7 @@ import { useEditorStore } from '../store/useEditorStore';
 import { useLibraryStore } from '../store/useLibraryStore';
 import { useProcessStore } from '../store/useProcessStore';
 import { useSettingsStore } from '../store/useSettingsStore';
+import { useScopeReferenceStore } from './scopeReference';
 import type { AppSettings } from '../components/ui/AppProperties';
 
 import { COPY_MARKER, parsePhotoRef, sourceOf } from '../entities/photo/photoRef';
@@ -121,6 +122,7 @@ export function followPathMoves(pathMoves: PathMove[]): { openPhoto: string | nu
   // The activity centre's photographs (Show photos, and its view) follow too.
   followActivityPhotoMoves((paths) => remapPaths(paths, moves));
   followWriteFailureMoves((path) => movedPath(path, moves));
+  useScopeReferenceStore.getState().followMoves((path) => movedPath(path, moves), [...moves]);
   useActivityStore.setState((state) => {
     let changed = false;
     const entries = state.entries.map((entry) => {

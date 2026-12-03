@@ -1214,6 +1214,88 @@ pub struct WaveformData {
     /// The rim gauge: per hue bin ([`RIM_BINS`]), the share of the frame's
     /// pixels that clip in that hue; empty without the vectorscope.
     pub rim_clipping: Vec<f32>,
+    /// Whether the vectorscope image carries a pinned reference trace
+    /// (azure for the edit, orange for the reference, white where they overlap).
+    pub has_reference: bool,
+}
+
+/// Vectorscope bin counts (`SCOPE_SIZE`², row-major) of `image` in `space`
+/// at `view`'s zoom, from every row: used to cache a pinned reference photo's
+/// trace at scope size (VSC2).
+pub fn vectorscope_counts_in_view(
+    image: &DynamicImage,
+    space: ScopeSpace,
+    view: ScopeView,
+) -> Result<Vec<u32>, String> {
+    scope_counts_in_view(image, space, Some("vectorscope"), 1, view).map(|c| c.vectorscope)
+}
+
+/// Converts an 8-bit scope frame from `from` into `to` (via linear sRGB and
+/// Bradford adaptation when white points differ), clamping out-of-gamut values
+/// to `[0, 1]` and preserving any alpha channel. Used when a cached reference
+/// frame was rendered in another output space (e.g. Soft Proof toggled).
+pub fn convert_scope_frame(
+    image: &DynamicImage,
+    from: OutputColorSpace,
+    to: OutputColorSpace,
+) -> DynamicImage {
+    if from == to {
+        return image.clone();
+    }
+    let (raw, channels) = rgb8(image);
+    let (width, height) = (image.width(), image.height());
+    let from_t = from.transfer();
+    let to_t = to.transfer();
+    let to_lin: [f64; 256] = std::array::from_fn(|v| from_t.to_linear(v as f64 / 255.0));
+    let a = to.from_linear_srgb();
+    let b = from.to_linear_srgb();
+    let m: [[f64; 3]; 3] =
+        std::array::from_fn(|r| std::array::from_fn(|c| (0..3).map(|k| a[r][k] * b[k][c]).sum()));
+    let convert_rgb = |r: u8, g: u8, b: u8| -> [u8; 3] {
+        let lin = [to_lin[r as usize], to_lin[g as usize], to_lin[b as usize]];
+        std::array::from_fn(|row| {
+            let v = m[row][0] * lin[0] + m[row][1] * lin[1] + m[row][2] * lin[2];
+            (to_t.from_linear(v.clamp(0.0, 1.0)).clamp(0.0, 1.0) * 255.0).round() as u8
+        })
+    };
+    if channels == 4 {
+        let mut out = vec![0u8; raw.len()];
+        out.par_chunks_mut(4 * 4096)
+            .zip(raw.par_chunks(4 * 4096))
+            .for_each(|(dst, src)| {
+                for (d, s) in dst
+                    .as_chunks_mut::<4>()
+                    .0
+                    .iter_mut()
+                    .zip(src.as_chunks::<4>().0.iter())
+                {
+                    let rgb = convert_rgb(s[0], s[1], s[2]);
+                    d[0..3].copy_from_slice(&rgb);
+                    d[3] = s[3];
+                }
+            });
+        DynamicImage::ImageRgba8(
+            image::RgbaImage::from_raw(width, height, out).expect("rgba dimensions match"),
+        )
+    } else {
+        let mut out = vec![0u8; (width as usize) * (height as usize) * 3];
+        out.par_chunks_mut(3 * 4096)
+            .zip(raw.par_chunks(channels * 4096))
+            .for_each(|(dst, src)| {
+                for (d, s) in dst
+                    .as_chunks_mut::<3>()
+                    .0
+                    .iter_mut()
+                    .zip(src.chunks_exact(channels))
+                {
+                    let rgb = convert_rgb(s[0], s[1], s[2]);
+                    d.copy_from_slice(&rgb);
+                }
+            });
+        DynamicImage::ImageRgb8(
+            image::RgbImage::from_raw(width, height, out).expect("rgb dimensions match"),
+        )
+    }
 }
 
 /// Brightness per count: logarithmic, so sparse values stay visible.
@@ -1273,11 +1355,29 @@ pub fn calculate_waveform_within(
     view: ScopeView,
     mask: Option<&ScopeWeights>,
 ) -> Result<WaveformData, String> {
+    calculate_waveform_with_reference(image, space, active_channel, row_step, view, mask, None)
+}
+
+/// [`calculate_waveform_within`] with an optional pinned reference photo's
+/// vectorscope counts (`SCOPE_SIZE`², VSC2). With `reference` present, the
+/// edit's trace is drawn in azure (`#008cff`), the reference's in orange
+/// (`#ff7300`), and overlapping bins blend to white (`#ffffff`) when equal.
+/// Without `reference`, every scope image is byte-identical to before.
+pub fn calculate_waveform_with_reference(
+    image: &DynamicImage,
+    space: OutputColorSpace,
+    active_channel: Option<&str>,
+    row_step: usize,
+    view: ScopeView,
+    mask: Option<&ScopeWeights>,
+    reference: Option<&[u32]>,
+) -> Result<WaveformData, String> {
     let mask = mask.filter(|m| m.fit(image));
     let weights = ScopeSpace::of(space);
     let counts = scope_counts_weighted(image, weights, active_channel, row_step, view, mask)?;
     let zoom = f64::from(view.zoom());
     let pixels = SCOPE_SIZE * SCOPE_SIZE;
+    let reference = reference.filter(|r| r.len() == pixels);
     let encode = |rgba: Vec<u8>| {
         if rgba.is_empty() {
             Ok(Vec::new())
@@ -1328,19 +1428,42 @@ pub fn calculate_waveform_within(
     let mut vector = vec![];
     if !counts.vectorscope.is_empty() {
         let l = log_scale(&counts.vectorscope);
-        let half = (SCOPE_SIZE / 2) as f64;
         vector = vec![0u8; pixels * 4];
-        for i in 0..pixels {
-            if counts.vectorscope[i] > 0 {
-                // Each point in the hue it stands for, at mid luma.
-                let scale = VECTORSCOPE_SCALE as f64 * zoom;
-                let cb = ((i % SCOPE_SIZE) as f64 - half) / scale;
-                let cr = (half - (i / SCOPE_SIZE) as f64) / scale;
-                let colour = weights.rgb_of(0.5, cb, cr);
-                for c in 0..3 {
-                    vector[i * 4 + c] = (colour[c].clamp(0.0, 1.0) * 255.0).round() as u8;
+        if let Some(ref_counts) = reference {
+            // Edit-only bins draw in azure (#008cff), reference-only in orange
+            // (#ff7300), and any overlapping bin (present in both) draws in
+            // neutral white (#ffffff) regardless of density ratio.
+            let lr = log_scale(ref_counts);
+            for i in 0..pixels {
+                let e = l(counts.vectorscope[i]);
+                let r = lr(ref_counts[i]);
+                let m = e.max(r);
+                if m == 0 {
+                    continue;
                 }
-                vector[i * 4 + 3] = l(counts.vectorscope[i]);
+                let rgb = match (e > 0, r > 0) {
+                    (true, true) => [255, 255, 255],
+                    (true, false) => [0, 140, 255],
+                    (false, true) => [255, 115, 0],
+                    (false, false) => unreachable!(),
+                };
+                vector[i * 4..i * 4 + 3].copy_from_slice(&rgb);
+                vector[i * 4 + 3] = m;
+            }
+        } else {
+            let half = (SCOPE_SIZE / 2) as f64;
+            for i in 0..pixels {
+                if counts.vectorscope[i] > 0 {
+                    // Each point in the hue it stands for, at mid luma.
+                    let scale = VECTORSCOPE_SCALE as f64 * zoom;
+                    let cb = ((i % SCOPE_SIZE) as f64 - half) / scale;
+                    let cr = (half - (i / SCOPE_SIZE) as f64) / scale;
+                    let colour = weights.rgb_of(0.5, cb, cr);
+                    for c in 0..3 {
+                        vector[i * 4 + c] = (colour[c].clamp(0.0, 1.0) * 255.0).round() as u8;
+                    }
+                    vector[i * 4 + 3] = l(counts.vectorscope[i]);
+                }
             }
         }
     }
@@ -1372,6 +1495,7 @@ pub fn calculate_waveform_within(
                 .map(|&count| (f64::from(count) / pixels) as f32)
                 .collect()
         },
+        has_reference: reference.is_some(),
     })
 }
 
@@ -2520,5 +2644,165 @@ mod tests {
                 &sampled.vectorscope
             )
         );
+    }
+
+    /// With a pinned reference trace, edit-only bins draw in azure (#008cff),
+    /// reference-only bins in orange (#ff7300), equal overlap in white
+    /// (#ffffff), and waveforms stay unchanged; without a reference (or with
+    /// an invalid slice length), the single-photo trace is unchanged.
+    #[test]
+    fn reference_overlay_draws_azure_orange_and_white_on_overlap() {
+        let k = ScopeSpace::of(OutputColorSpace::Srgb);
+        let edit_only = [220u8, 60, 60];
+        let ref_only = [60u8, 220, 60];
+        let shared = [60u8, 60, 220];
+        let edit_frame = DynamicImage::ImageRgb8(RgbImage::from_fn(20, 10, |x, _| {
+            Rgb(if x < 10 { edit_only } else { shared })
+        }));
+        let ref_frame = DynamicImage::ImageRgb8(RgbImage::from_fn(20, 10, |x, _| {
+            Rgb(if x < 10 { ref_only } else { shared })
+        }));
+        let ref_counts = vectorscope_counts_in_view(&ref_frame, k, ScopeView::default()).unwrap();
+        let plain =
+            calculate_waveform_from_image(&edit_frame, OutputColorSpace::Srgb, None).unwrap();
+        assert!(!plain.has_reference);
+        let overlay = calculate_waveform_with_reference(
+            &edit_frame,
+            OutputColorSpace::Srgb,
+            None,
+            1,
+            ScopeView::default(),
+            None,
+            Some(&ref_counts),
+        )
+        .unwrap();
+        assert!(overlay.has_reference);
+        // Waveforms and parade are unaffected by the reference trace.
+        assert_eq!(
+            (&overlay.rgb, &overlay.luma, &overlay.parade),
+            (&plain.rgb, &plain.luma, &plain.parade)
+        );
+        assert_ne!(overlay.vectorscope, plain.vectorscope);
+
+        let decoded =
+            image::load_from_memory_with_format(&overlay.vectorscope, image::ImageFormat::Png)
+                .unwrap()
+                .to_rgba8();
+        let bin_of = |rgb: [u8; 3]| {
+            let (vx, vy) = vector_point(k, rgb.map(|v| f64::from(v) / 255.0));
+            (vx.round() as u32, vy.round() as u32)
+        };
+        let px = |rgb: [u8; 3]| {
+            let (x, y) = bin_of(rgb);
+            decoded.get_pixel(x, y).0
+        };
+        // Edit-only: pure azure #008cff, full density (both bins have 100 px = max).
+        assert_eq!(px(edit_only), [0, 140, 255, 255]);
+        // Reference-only: pure orange #ff7300, full density.
+        assert_eq!(px(ref_only), [255, 115, 0, 255]);
+        // Shared at equal density: pure white #ffffff.
+        assert_eq!(px(shared), [255, 255, 255, 255]);
+        // Empty corner: transparent.
+        assert_eq!(decoded.get_pixel(0, 0).0, [0, 0, 0, 0]);
+
+        // Unequal-density overlap (e.g. a small face vs a close-up sharing a
+        // skin bin) still turns pure white rather than staying tinted.
+        let sparse_edit = DynamicImage::ImageRgb8(RgbImage::from_fn(20, 10, |x, y| {
+            Rgb(if x == 0 && y == 0 { shared } else { edit_only })
+        }));
+        let unequal = calculate_waveform_with_reference(
+            &sparse_edit,
+            OutputColorSpace::Srgb,
+            Some("vectorscope"),
+            1,
+            ScopeView::default(),
+            None,
+            Some(&ref_counts),
+        )
+        .unwrap();
+        let unequal_rgba =
+            image::load_from_memory_with_format(&unequal.vectorscope, image::ImageFormat::Png)
+                .unwrap()
+                .to_rgba8();
+        let (sx, sy) = bin_of(shared);
+        assert_eq!(unequal_rgba.get_pixel(sx, sy).0, [255, 255, 255, 255]);
+
+        // Same photo as edit and reference: every non-transparent pixel is pure white.
+        let photo = DynamicImage::ImageRgba8(photo_frame());
+        let same_counts = vectorscope_counts_in_view(&photo, k, ScopeView::default()).unwrap();
+        let same = calculate_waveform_with_reference(
+            &photo,
+            OutputColorSpace::Srgb,
+            Some("vectorscope"),
+            1,
+            ScopeView::default(),
+            None,
+            Some(&same_counts),
+        )
+        .unwrap();
+        let same_rgba =
+            image::load_from_memory_with_format(&same.vectorscope, image::ImageFormat::Png)
+                .unwrap()
+                .to_rgba8();
+        let mut lit = 0usize;
+        for pixel in same_rgba.pixels() {
+            if pixel.0[3] > 0 {
+                lit += 1;
+                assert_eq!(&pixel.0[0..3], &[255, 255, 255], "{:?}", pixel.0);
+            }
+        }
+        assert!(lit > 50, "expected non-empty trace, got {lit}");
+
+        // Invalid slice length is ignored safely and matches no-reference output.
+        let bad = calculate_waveform_with_reference(
+            &edit_frame,
+            OutputColorSpace::Srgb,
+            None,
+            1,
+            ScopeView::default(),
+            None,
+            Some(&[1, 2, 3]),
+        )
+        .unwrap();
+        assert!(!bad.has_reference);
+        assert_eq!(bad.vectorscope, plain.vectorscope);
+    }
+
+    #[test]
+    fn convert_scope_frame_carries_colours_across_spaces_and_keeps_alpha() {
+        // Pure sRGB red encoded in Display P3 is roughly [234, 51, 35].
+        let p3_red =
+            DynamicImage::ImageRgba8(RgbaImage::from_pixel(4, 4, image::Rgba([234, 51, 35, 19])));
+        let in_srgb =
+            convert_scope_frame(&p3_red, OutputColorSpace::DisplayP3, OutputColorSpace::Srgb);
+        let rgba = in_srgb.to_rgba8();
+        let px = rgba.get_pixel(0, 0).0;
+        assert!(px[0] >= 253 && px[1] <= 3 && px[2] <= 3, "{px:?}");
+        assert_eq!(px[3], 19);
+
+        // Identity conversion keeps pixels byte-identical.
+        let same = convert_scope_frame(
+            &p3_red,
+            OutputColorSpace::DisplayP3,
+            OutputColorSpace::DisplayP3,
+        );
+        assert_eq!(same.to_rgba8().as_raw(), p3_red.to_rgba8().as_raw());
+    }
+
+    #[test]
+    fn vectorscope_counts_in_view_matches_scope_counts_at_1x_and_2x() {
+        let frame = DynamicImage::ImageRgba8(photo_frame());
+        let k = ScopeSpace::of(OutputColorSpace::DisplayP3);
+        for zoom in [1u8, 2] {
+            let view = ScopeView {
+                vectorscope_zoom: zoom,
+            };
+            assert_eq!(
+                vectorscope_counts_in_view(&frame, k, view).unwrap(),
+                scope_counts_in_view(&frame, k, Some("vectorscope"), 1, view)
+                    .unwrap()
+                    .vectorscope
+            );
+        }
     }
 }
