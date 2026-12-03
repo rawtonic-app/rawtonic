@@ -3332,6 +3332,7 @@ pub(crate) fn start_analytics_worker(app_handle: tauri::AppHandle) {
                     preview,
                     job.space,
                     job.proof_space,
+                    job.proof_warning,
                     options.view(),
                 );
                 if let Some(rerender) = reference.rerender {

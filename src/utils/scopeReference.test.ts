@@ -140,6 +140,25 @@ describe('scopeReference store', () => {
     expect(useScopeReferenceStore.getState().revision).toBe(7);
   });
 
+  it('preserves error when scope-reference-updated fails before the pin invoke reply', async () => {
+    let resolvePin!: (v: unknown) => void;
+    vi.mocked(invoke).mockImplementationOnce(() => new Promise((r) => (resolvePin = r)));
+
+    useScopeReferenceStore.getState().pin('/photos/broken.arw');
+    useScopeReferenceStore.getState().handleReferenceUpdated({
+      path: '/photos/broken.arw',
+      revision: 9,
+      ready: false,
+      error: 'AI Denoise model is not installed locally'
+    });
+    expect(useScopeReferenceStore.getState().error).toBe('AI Denoise model is not installed locally');
+
+    resolvePin({ path: '/photos/broken.arw', revision: 9, ready: false });
+    await Promise.resolve();
+    expect(useScopeReferenceStore.getState().ready).toBe(false);
+    expect(useScopeReferenceStore.getState().error).toBe('AI Denoise model is not installed locally');
+  });
+
   it('keeps the exact live sample when pinning a point on the open reference photo', async () => {
     vi.mocked(invoke).mockResolvedValueOnce({ path: '/a.arw', revision: 1, ready: true });
     useScopeReferenceStore.getState().pin('/a.arw', { useShownFrame: true });

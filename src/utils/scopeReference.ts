@@ -136,20 +136,21 @@ export const useScopeReferenceStore = create<ScopeReferenceState>((set, get) => 
       placingReference: prevPoint?.path === path ? get().placingReference : false
     });
     void invokeSetReference(path, options).then((status) => {
-      if (ticket !== pinSeq || !status || get().path !== path) return;
+      if (ticket !== pinSeq || !status || get().path === null) return;
       const current = get();
-      // A fast background render can emit scope-reference-updated(ready: true)
-      // before set_scope_reference's invoke reply arrives: never regress ready
-      // or overwrite a newer revision.
+      // A fast background render can emit scope-reference-updated (ready or
+      // error) before set_scope_reference's invoke reply arrives: never
+      // regress ready, clear an already-reported error, or overwrite a newer
+      // revision.
       if (current.revision > status.revision) return;
-      const alreadyReady = current.revision === status.revision && current.ready;
-      const ready = alreadyReady || status.ready;
+      const alreadySettled = current.revision === status.revision && (current.ready || current.error !== null);
+      if (alreadySettled) return;
       set({
         revision: status.revision,
-        ready,
-        error: alreadyReady ? current.error : (status.error ?? null)
+        ready: status.ready,
+        error: status.error ?? null
       });
-      if (ready && !alreadyReady) get().refreshReferenceSample();
+      if (status.ready) get().refreshReferenceSample();
     });
   },
   clear() {

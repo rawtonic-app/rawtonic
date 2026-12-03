@@ -2310,6 +2310,9 @@ pub struct AnalyticsJob {
     /// Soft-proof space active when this frame was rendered (`output_space[1]`),
     /// `None` when soft proofing is off.
     pub proof_space: Option<OutputColorSpace>,
+    /// Whether the Soft Proof gamut warning (`output_space[2]`) was active when
+    /// this frame was rendered.
+    pub proof_warning: bool,
     /// True when the frame is the uncropped/unstraightened Crop-tool preview
     /// rather than the photo's final rendition.
     pub crop_edit: bool,
@@ -5169,6 +5172,7 @@ struct AnalyticsReadbackJob {
     analytics: AnalyticsConfig,
     space: OutputColorSpace,
     proof_space: Option<OutputColorSpace>,
+    proof_warning: bool,
 }
 
 fn complete_analytics_readback(device: &wgpu::Device, job: AnalyticsReadbackJob) {
@@ -5220,6 +5224,7 @@ fn complete_analytics_readback(device: &wgpu::Device, job: AnalyticsReadbackJob)
         job.analytics,
         job.space,
         job.proof_space,
+        job.proof_warning,
         job.width,
         job.height,
         pixels,
@@ -5233,6 +5238,7 @@ fn send_analytics(
     analytics: AnalyticsConfig,
     space: OutputColorSpace,
     proof_space: Option<OutputColorSpace>,
+    proof_warning: bool,
     width: u32,
     height: u32,
     pixels: Vec<u8>,
@@ -5260,6 +5266,7 @@ fn send_analytics(
                 clipped,
                 space,
                 proof_space,
+                proof_warning,
                 crop_edit: analytics.crop_edit,
                 generation: analytics.generation,
                 layer_masks: analytics.layer_masks,
@@ -16174,6 +16181,8 @@ fn render_dynamic_image(
     let analytics_proof_space = request.adjustments.global.output_space[1]
         .checked_sub(1)
         .and_then(OutputColorSpace::from_shader_code);
+    let analytics_proof_warning =
+        analytics_proof_space.is_some() && request.adjustments.global.output_space[2] != 0;
     let start_time = Instant::now();
     let (width, height) = match &source {
         RenderSource::Image { image, .. } => image.dimensions(),
@@ -16556,12 +16565,14 @@ fn render_dynamic_image(
                 analytics,
                 space: analytics_space,
                 proof_space: analytics_proof_space,
+                proof_warning: analytics_proof_warning,
             });
         } else if let Some(RenderedPixels::U8(pixels)) = analytics_pixels {
             send_analytics(
                 analytics,
                 analytics_space,
                 analytics_proof_space,
+                analytics_proof_warning,
                 out_w,
                 out_h,
                 pixels,

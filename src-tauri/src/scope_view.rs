@@ -42,12 +42,16 @@ use rawtonic_engine::scopes::{
 const MAX_POINTS: usize = 20;
 /// The largest block: 15 x 15 pixels.
 const MAX_RADIUS: u32 = 7;
-/// Maximum cached `(space, proof_space, zoom)` vectorscope count tables per
-/// reference frame.
+/// Maximum cached `(space, proof_space, proof_warning, zoom)` vectorscope count
+/// tables per reference frame.
 const MAX_REFERENCE_COUNT_ENTRIES: usize = 8;
 
+/// Colour-space and Soft-Proof settings a reference frame or count table was
+/// rendered with.
+type ScopeRenderSpace = (OutputColorSpace, Option<OutputColorSpace>, bool);
+
 /// Cached final-rendition frame of a pinned reference photo, plus its
-/// vectorscope bin counts lazily cached per `(space, proof_space, zoom)`.
+/// vectorscope bin counts lazily cached per `(space, proof_space, proof_warning, zoom)`.
 struct ReferenceFrame {
     /// Revision at which this frame was installed (checked by
     /// [`keep_if_options_are`] so a newly finished re-render triggers a
@@ -56,7 +60,8 @@ struct ReferenceFrame {
     image: Arc<DynamicImage>,
     space: OutputColorSpace,
     proof_space: Option<OutputColorSpace>,
-    counts: Vec<(OutputColorSpace, Option<OutputColorSpace>, u8, Arc<[u32]>)>,
+    proof_warning: bool,
+    counts: Vec<(ScopeRenderSpace, u8, Arc<[u32]>)>,
 }
 
 /// The pinned scope reference photo (VSC2).
@@ -64,18 +69,21 @@ pub(crate) struct ScopeReference {
     path: String,
     revision: u64,
     frame: Option<ReferenceFrame>,
-    /// Target `(space, proof_space)` of an in-flight re-render triggered by a
-    /// Soft Proof or output-space change, so it is spawned at most once.
-    pending_space: Option<(OutputColorSpace, Option<OutputColorSpace>)>,
+    /// Target `(space, proof_space, proof_warning)` of an in-flight re-render
+    /// triggered by a Soft Proof or output-space change, so it is spawned at
+    /// most once.
+    pending_space: Option<ScopeRenderSpace>,
 }
 
 /// Request to re-render the pinned reference photo into a newly active
-/// `(space, proof_space)` (e.g. Soft Proof toggled on a wide-gamut display).
+/// `(space, proof_space, proof_warning)` (e.g. Soft Proof or gamut warning
+/// toggled).
 pub(crate) struct ReferenceRerender {
     pub path: String,
     pub revision: u64,
     pub space: OutputColorSpace,
     pub proof_space: Option<OutputColorSpace>,
+    pub proof_warning: bool,
 }
 
 /// Snapshot of the reference photo's vectorscope counts for one analytics job.
@@ -128,6 +136,7 @@ pub(crate) struct ScopedFrame {
     image: Arc<DynamicImage>,
     space: OutputColorSpace,
     proof_space: Option<OutputColorSpace>,
+    proof_warning: bool,
     crop_edit: bool,
     clipped: ClippedSides,
     generation: u64,
@@ -145,6 +154,7 @@ impl ScopedFrame {
             image: Arc::clone(&job.image),
             space: job.space,
             proof_space: job.proof_space,
+            proof_warning: job.proof_warning,
             crop_edit: job.crop_edit,
             clipped: job.clipped,
             generation: job.generation,
@@ -167,6 +177,7 @@ impl ScopedFrame {
             clipped: self.clipped,
             space: self.space,
             proof_space: self.proof_space,
+            proof_warning: self.proof_warning,
             crop_edit: self.crop_edit,
             generation: self.generation,
             layer_masks: Arc::clone(&self.layer_masks),
@@ -252,10 +263,11 @@ fn carry_reference_image(
     (from != to).then(|| scopes::convert_scope_frame(image, from, to))
 }
 
-/// The pinned reference photo's vectorscope counts in `(space, proof_space)`
-/// at `view`'s zoom, computed once per `(revision, space, proof_space, zoom)`
-/// and cached on the reference frame (zero work per drag frame after the first).
-/// When the active Soft Proof or output space differs from the cached frame's
+/// The pinned reference photo's vectorscope counts in
+/// `(space, proof_space, proof_warning)` at `view`'s zoom, computed once per
+/// `(revision, space, proof_space, proof_warning, zoom)` and cached on the
+/// reference frame (zero work per drag frame after the first). When the active
+/// Soft Proof, gamut warning or output space differs from the cached frame's
 /// render, returns an immediate converted fallback plus a one-shot
 /// [`ReferenceRerender`] so the reference re-renders through the exact same
 /// shader proof transform.
@@ -263,8 +275,11 @@ pub(crate) fn current_reference_counts(
     preview: &PreviewState,
     space: OutputColorSpace,
     proof_space: Option<OutputColorSpace>,
+    proof_warning: bool,
     view: ScopeView,
 ) -> ScopeReferenceCounts {
+    let proof_warning = proof_space.is_some() && proof_warning;
+    let target: ScopeRenderSpace = (space, proof_space, proof_warning);
     let zoom = view.zoom();
     let (miss, rerender) = {
         let mut guard = lock_recover(&preview.scope_reference);
@@ -282,27 +297,30 @@ pub(crate) fn current_reference_counts(
                 rerender: None,
             };
         };
-        let needs_rerender = frame.proof_space != proof_space || frame.space != space;
-        let rerender = if needs_rerender && reference.pending_space != Some((space, proof_space)) {
+        let needs_rerender = frame.space != space
+            || frame.proof_space != proof_space
+            || frame.proof_warning != proof_warning;
+        let rerender = if needs_rerender && reference.pending_space != Some(target) {
             let next_rev = preview
                 .scope_reference_revision
                 .fetch_add(1, Ordering::SeqCst)
                 + 1;
             reference.revision = next_rev;
-            reference.pending_space = Some((space, proof_space));
+            reference.pending_space = Some(target);
             Some(ReferenceRerender {
                 path: reference.path.clone(),
                 revision: next_rev,
                 space,
                 proof_space,
+                proof_warning,
             })
         } else {
             None
         };
-        if let Some((_, _, _, cached)) = frame
+        if let Some((_, _, cached)) = frame
             .counts
             .iter()
-            .find(|(s, p, z, _)| *s == space && *p == proof_space && *z == zoom)
+            .find(|(render_space, z, _)| *render_space == target && *z == zoom)
         {
             return ScopeReferenceCounts {
                 revision: frame.revision,
@@ -338,14 +356,12 @@ pub(crate) fn current_reference_counts(
         && !frame
             .counts
             .iter()
-            .any(|(s, p, z, _)| *s == space && *p == proof_space && *z == zoom)
+            .any(|(render_space, z, _)| *render_space == target && *z == zoom)
     {
         if frame.counts.len() >= MAX_REFERENCE_COUNT_ENTRIES {
             frame.counts.remove(0);
         }
-        frame
-            .counts
-            .push((space, proof_space, zoom, Arc::clone(&counts)));
+        frame.counts.push((target, zoom, Arc::clone(&counts)));
     }
     ScopeReferenceCounts {
         revision: frame_revision,
@@ -355,7 +371,7 @@ pub(crate) fn current_reference_counts(
 }
 
 /// Spawns the background re-render requested by [`current_reference_counts`]
-/// when Soft Proof or the output space changed after pinning.
+/// when Soft Proof, its gamut warning or the output space changed after pinning.
 pub(crate) fn spawn_reference_rerender(app_handle: &tauri::AppHandle, request: ReferenceRerender) {
     render_reference_in_background(
         app_handle.clone(),
@@ -364,6 +380,7 @@ pub(crate) fn spawn_reference_rerender(app_handle: &tauri::AppHandle, request: R
         None,
         request.space,
         request.proof_space,
+        request.proof_warning,
     );
 }
 
@@ -407,18 +424,15 @@ fn recount_scoped_frame(preview: &PreviewState) {
     }
 }
 
-/// Output space and optional Soft Proof space the scopes currently show
-/// (from the last counted frame, or the platform's display space before a
-/// photo is opened).
-fn active_scope_spaces(
-    app_handle: &tauri::AppHandle,
-    preview: &PreviewState,
-) -> (OutputColorSpace, Option<OutputColorSpace>) {
-    if let Some((space, proof)) = lock_recover(&preview.scoped_frame)
+/// Output space, optional Soft Proof space and gamut-warning flag the scopes
+/// currently show (from the last counted frame, or the platform's display space
+/// before a photo is opened).
+fn active_scope_spaces(app_handle: &tauri::AppHandle, preview: &PreviewState) -> ScopeRenderSpace {
+    if let Some((space, proof, warning)) = lock_recover(&preview.scoped_frame)
         .as_ref()
-        .map(|f| (f.space, f.proof_space))
+        .map(|f| (f.space, f.proof_space, f.proof_warning))
     {
-        return (space, proof);
+        return (space, proof, proof.is_some() && warning);
     }
     let space = if let Some(gpu) = app_handle.try_state::<crate::state::gpu::GpuState>()
         && let Some(ctx) = gpu.context()
@@ -429,7 +443,71 @@ fn active_scope_spaces(
     } else {
         OutputColorSpace::Srgb
     };
-    (space, None)
+    (space, None, false)
+}
+
+/// Outcome of a failed background reference render when checked against the
+/// current pinned reference state.
+#[derive(Debug, PartialEq, Eq)]
+enum ReferenceFailure {
+    /// The pinned photo was moved/renamed while this render was in flight:
+    /// retry once from the new path.
+    Retry(String),
+    /// Still the active revision at the same path: report the error to the UI.
+    Report(String),
+    /// Superseded by a newer revision or cleared: ignore silently.
+    Stale,
+}
+
+/// Installs a newly rendered reference frame when `revision` is still current.
+/// Matches by `revision` alone so a rename/move while the render was in flight
+/// still completes and emits the photo's updated path.
+fn install_reference_frame(
+    preview: &PreviewState,
+    revision: u64,
+    image: DynamicImage,
+    space: OutputColorSpace,
+    proof_space: Option<OutputColorSpace>,
+    proof_warning: bool,
+) -> Option<String> {
+    let mut guard = lock_recover(&preview.scope_reference);
+    let reference = guard.as_mut()?;
+    if reference.revision != revision {
+        return None;
+    }
+    reference.frame = Some(ReferenceFrame {
+        revision,
+        image: Arc::new(image),
+        space,
+        proof_space,
+        proof_warning: proof_space.is_some() && proof_warning,
+        counts: Vec::new(),
+    });
+    reference.pending_space = None;
+    Some(reference.path.clone())
+}
+
+/// Decides how to handle a failed background reference render for `revision`:
+/// retries once if the photo was moved to a new path mid-render, otherwise
+/// clears `pending_space` and returns the current path to report.
+fn handle_reference_failure(
+    preview: &PreviewState,
+    revision: u64,
+    attempted_path: &str,
+    can_retry: bool,
+) -> ReferenceFailure {
+    let mut guard = lock_recover(&preview.scope_reference);
+    let Some(reference) = guard.as_mut() else {
+        return ReferenceFailure::Stale;
+    };
+    if reference.revision != revision {
+        return ReferenceFailure::Stale;
+    }
+    if can_retry && reference.path != attempted_path {
+        return ReferenceFailure::Retry(reference.path.clone());
+    }
+    reference.pending_space = None;
+    ReferenceFailure::Report(reference.path.clone())
 }
 
 fn render_reference_in_background(
@@ -439,63 +517,80 @@ fn render_reference_in_background(
     adjustments: Option<serde_json::Value>,
     space: OutputColorSpace,
     proof_space: Option<OutputColorSpace>,
+    proof_warning: bool,
 ) {
+    let proof_warning = proof_space.is_some() && proof_warning;
     tauri::async_runtime::spawn(async move {
-        let preview = &app_handle.state::<AppState>().preview;
-        if preview.scope_reference_revision.load(Ordering::SeqCst) != revision {
-            return;
-        }
-        let recipe = match adjustments {
-            Some(recipe) => recipe,
-            None => {
-                let p = path.clone();
-                match tauri::async_runtime::spawn_blocking(move || {
-                    let (_, sidecar) = parse_virtual_path(&p);
-                    crate::exif_processing::load_sidecar(&sidecar).adjustments
-                })
-                .await
-                {
-                    Ok(r) => r,
-                    Err(e) => {
-                        log::warn!("Scope reference recipe load failed for '{path}': {e}");
-                        return;
+        let mut current_path = path;
+        for attempt in 0..2 {
+            let can_retry = attempt == 0;
+            let preview = &app_handle.state::<AppState>().preview;
+            if preview.scope_reference_revision.load(Ordering::SeqCst) != revision {
+                return;
+            }
+            let recipe = match &adjustments {
+                Some(recipe) => recipe.clone(),
+                None => {
+                    let p = current_path.clone();
+                    match tauri::async_runtime::spawn_blocking(move || {
+                        let (_, sidecar) = parse_virtual_path(&p);
+                        crate::exif_processing::load_sidecar(&sidecar).adjustments
+                    })
+                    .await
+                    {
+                        Ok(r) => r,
+                        Err(e) => {
+                            log::warn!(
+                                "Scope reference recipe load failed for '{current_path}': {e}"
+                            );
+                            if let ReferenceFailure::Report(report_path) =
+                                handle_reference_failure(preview, revision, &current_path, false)
+                            {
+                                let _ = app_handle.emit(
+                                    "scope-reference-updated",
+                                    ScopeReferenceStatus {
+                                        path: Some(report_path),
+                                        revision,
+                                        ready: false,
+                                        error: Some(e.to_string()),
+                                    },
+                                );
+                            }
+                            return;
+                        }
                     }
                 }
-            }
-        };
-        let (source, _) = parse_virtual_path(&path);
-        let is_raw = crate::formats::is_raw_file(&source);
-        let denoise =
-            if is_raw && rawtonic_engine::image_loader::ai_denoise_settings(&recipe).is_some() {
-                match crate::ai_denoise::option_for(&app_handle, &recipe, &source).await {
+            };
+            let (source, _) = parse_virtual_path(&current_path);
+            let is_raw = crate::formats::is_raw_file(&source);
+            let denoise = if is_raw
+                && rawtonic_engine::image_loader::ai_denoise_settings(&recipe).is_some()
+            {
+                match crate::ai_denoise::option_for_installed(&app_handle, &recipe, &source).await {
                     Ok(denoise) => denoise,
                     Err(err) => {
                         let message = err.to_string();
                         log::warn!(
-                            "Scope reference AI Denoise preparation failed for '{path}': {message}"
+                            "Scope reference AI Denoise preparation failed for '{current_path}': {message}"
                         );
-                        let still_current = {
-                            let mut guard = lock_recover(&preview.scope_reference);
-                            if let Some(r) = guard.as_mut()
-                                && r.revision == revision
-                                && r.path == path
-                            {
-                                r.pending_space = None;
-                                true
-                            } else {
-                                false
+                        match handle_reference_failure(preview, revision, &current_path, can_retry)
+                        {
+                            ReferenceFailure::Retry(moved) => {
+                                current_path = moved;
+                                continue;
                             }
-                        };
-                        if still_current {
-                            let _ = app_handle.emit(
-                                "scope-reference-updated",
-                                ScopeReferenceStatus {
-                                    path: Some(path),
-                                    revision,
-                                    ready: false,
-                                    error: Some(message),
-                                },
-                            );
+                            ReferenceFailure::Report(report_path) => {
+                                let _ = app_handle.emit(
+                                    "scope-reference-updated",
+                                    ScopeReferenceStatus {
+                                        path: Some(report_path),
+                                        revision,
+                                        ready: false,
+                                        error: Some(message),
+                                    },
+                                );
+                            }
+                            ReferenceFailure::Stale => {}
                         }
                         return;
                     }
@@ -503,83 +598,84 @@ fn render_reference_in_background(
             } else {
                 None
             };
-        let app_clone = app_handle.clone();
-        let path_clone = path.clone();
-        let rendered = tauri::async_runtime::spawn_blocking(move || {
-            crate::file_management::develop_scope_frame(
-                &path_clone,
-                recipe,
-                space,
-                proof_space,
-                denoise,
-                &app_clone,
-            )
-        })
-        .await;
-        let preview = &app_handle.state::<AppState>().preview;
-        match rendered {
-            Ok(Ok(image)) => {
-                let installed = {
-                    let mut guard = lock_recover(&preview.scope_reference);
-                    if let Some(reference) = guard.as_mut()
-                        && reference.revision == revision
-                        && reference.path == path
-                    {
-                        reference.frame = Some(ReferenceFrame {
-                            revision,
-                            image: Arc::new(image),
-                            space,
-                            proof_space,
-                            counts: Vec::new(),
-                        });
-                        reference.pending_space = None;
-                        true
-                    } else {
-                        false
+            let app_clone = app_handle.clone();
+            let path_clone = current_path.clone();
+            let rendered = tauri::async_runtime::spawn_blocking(move || {
+                crate::file_management::develop_scope_frame(
+                    &path_clone,
+                    recipe,
+                    space,
+                    proof_space,
+                    proof_warning,
+                    denoise,
+                    &app_clone,
+                )
+            })
+            .await;
+            let preview = &app_handle.state::<AppState>().preview;
+            match rendered {
+                Ok(Ok(image)) => {
+                    if let Some(report_path) = install_reference_frame(
+                        preview,
+                        revision,
+                        image,
+                        space,
+                        proof_space,
+                        proof_warning,
+                    ) {
+                        recount_scoped_frame(preview);
+                        let _ = app_handle.emit(
+                            "scope-reference-updated",
+                            ScopeReferenceStatus {
+                                path: Some(report_path),
+                                revision,
+                                ready: true,
+                                error: None,
+                            },
+                        );
                     }
-                };
-                if installed {
-                    recount_scoped_frame(preview);
-                    let _ = app_handle.emit(
-                        "scope-reference-updated",
-                        ScopeReferenceStatus {
-                            path: Some(path),
-                            revision,
-                            ready: true,
-                            error: None,
-                        },
-                    );
+                    return;
                 }
-            }
-            Ok(Err(err)) => {
-                let message = format!("{err:#}");
-                log::warn!("Scope reference render failed for '{path}': {message}");
-                let still_current = {
-                    let mut guard = lock_recover(&preview.scope_reference);
-                    if let Some(r) = guard.as_mut()
-                        && r.revision == revision
-                        && r.path == path
-                    {
-                        r.pending_space = None;
-                        true
-                    } else {
-                        false
+                Ok(Err(err)) => {
+                    let message = format!("{err:#}");
+                    log::warn!("Scope reference render failed for '{current_path}': {message}");
+                    match handle_reference_failure(preview, revision, &current_path, can_retry) {
+                        ReferenceFailure::Retry(moved) => {
+                            current_path = moved;
+                            continue;
+                        }
+                        ReferenceFailure::Report(report_path) => {
+                            let _ = app_handle.emit(
+                                "scope-reference-updated",
+                                ScopeReferenceStatus {
+                                    path: Some(report_path),
+                                    revision,
+                                    ready: false,
+                                    error: Some(message),
+                                },
+                            );
+                        }
+                        ReferenceFailure::Stale => {}
                     }
-                };
-                if still_current {
-                    let _ = app_handle.emit(
-                        "scope-reference-updated",
-                        ScopeReferenceStatus {
-                            path: Some(path),
-                            revision,
-                            ready: false,
-                            error: Some(message),
-                        },
-                    );
+                    return;
                 }
-            }
-            Err(err) => {
-                log::warn!("Scope reference task join failed for '{path}': {err}");
+                Err(err) => {
+                    log::warn!("Scope reference task join failed for '{current_path}': {err}");
+                    if let ReferenceFailure::Report(report_path) =
+                        handle_reference_failure(preview, revision, &current_path, false)
+                    {
+                        let _ = app_handle.emit(
+                            "scope-reference-updated",
+                            ScopeReferenceStatus {
+                                path: Some(report_path),
+                                revision,
+                                ready: false,
+                                error: Some(err.to_string()),
+                            },
+                        );
+                    }
+                    return;
+                }
             }
         }
     });
@@ -620,8 +716,15 @@ pub async fn set_scope_reference(
         let shown = lock_recover(&preview.scoped_frame)
             .as_ref()
             .filter(|frame| frame.path == path && !frame.crop_edit && !frame.interactive)
-            .map(|frame| (Arc::clone(&frame.image), frame.space, frame.proof_space));
-        if let Some((image, space, proof_space)) = shown {
+            .map(|frame| {
+                (
+                    Arc::clone(&frame.image),
+                    frame.space,
+                    frame.proof_space,
+                    frame.proof_warning,
+                )
+            });
+        if let Some((image, space, proof_space, proof_warning)) = shown {
             *lock_recover(&preview.scope_reference) = Some(ScopeReference {
                 path: path.clone(),
                 revision,
@@ -630,6 +733,7 @@ pub async fn set_scope_reference(
                     image,
                     space,
                     proof_space,
+                    proof_warning: proof_space.is_some() && proof_warning,
                     counts: Vec::new(),
                 }),
                 pending_space: None,
@@ -643,12 +747,12 @@ pub async fn set_scope_reference(
             });
         }
     }
-    let (space, proof_space) = active_scope_spaces(&app_handle, preview);
+    let (space, proof_space, proof_warning) = active_scope_spaces(&app_handle, preview);
     *lock_recover(&preview.scope_reference) = Some(ScopeReference {
         path: path.clone(),
         revision,
         frame: None,
-        pending_space: Some((space, proof_space)),
+        pending_space: Some((space, proof_space, proof_warning)),
     });
     recount_scoped_frame(preview);
     render_reference_in_background(
@@ -658,6 +762,7 @@ pub async fn set_scope_reference(
         adjustments,
         space,
         proof_space,
+        proof_warning,
     );
     Ok(ScopeReferenceStatus {
         path: Some(path),
@@ -679,7 +784,8 @@ pub(crate) fn refresh_reference_if_path(
         return;
     };
     let preview = &state.preview;
-    let refresh = {
+    let fallback_spaces = active_scope_spaces(app_handle, preview);
+    let (revision, space, proof_space, proof_warning) = {
         let mut guard = lock_recover(&preview.scope_reference);
         let Some(reference) = guard.as_mut() else {
             return;
@@ -692,12 +798,15 @@ pub(crate) fn refresh_reference_if_path(
             .fetch_add(1, Ordering::SeqCst)
             + 1;
         reference.revision = revision;
-        let spaces = reference.frame.as_ref().map(|f| (f.space, f.proof_space));
-        reference.pending_space = spaces;
-        (revision, spaces)
+        let spaces = reference
+            .frame
+            .as_ref()
+            .map(|f| (f.space, f.proof_space, f.proof_warning))
+            .or(reference.pending_space)
+            .unwrap_or(fallback_spaces);
+        reference.pending_space = Some(spaces);
+        (revision, spaces.0, spaces.1, spaces.2)
     };
-    let (revision, spaces) = refresh;
-    let (space, proof_space) = spaces.unwrap_or_else(|| active_scope_spaces(app_handle, preview));
     render_reference_in_background(
         app_handle.clone(),
         path.to_string(),
@@ -705,6 +814,7 @@ pub(crate) fn refresh_reference_if_path(
         adjustments,
         space,
         proof_space,
+        proof_warning,
     );
 }
 
@@ -922,6 +1032,7 @@ mod tests {
             clipped: ClippedSides::default(),
             space: OutputColorSpace::Srgb,
             proof_space: None,
+            proof_warning: false,
             crop_edit: false,
             generation,
             layer_masks: LayerMasks::default(),
@@ -936,7 +1047,8 @@ mod tests {
         let view_2x = ScopeView {
             vectorscope_zoom: 2,
         };
-        let empty = current_reference_counts(&preview, OutputColorSpace::Srgb, None, view_1x);
+        let empty =
+            current_reference_counts(&preview, OutputColorSpace::Srgb, None, false, view_1x);
         assert_eq!(empty.revision, 0);
         assert!(empty.counts.is_none());
         assert!(empty.rerender.is_none());
@@ -950,21 +1062,25 @@ mod tests {
                 image: solid_frame(40, 30, [210, 160, 130]),
                 space: OutputColorSpace::DisplayP3,
                 proof_space: None,
+                proof_warning: false,
                 counts: Vec::new(),
             }),
             pending_space: None,
         });
 
-        let first = current_reference_counts(&preview, OutputColorSpace::DisplayP3, None, view_1x);
+        let first =
+            current_reference_counts(&preview, OutputColorSpace::DisplayP3, None, false, view_1x);
         assert_eq!(first.revision, 3);
         assert!(first.rerender.is_none());
         let first_counts = first.counts.expect("1x counts");
         // Second call hits the cache and returns the same Arc allocation.
-        let second = current_reference_counts(&preview, OutputColorSpace::DisplayP3, None, view_1x);
+        let second =
+            current_reference_counts(&preview, OutputColorSpace::DisplayP3, None, false, view_1x);
         assert!(Arc::ptr_eq(&first_counts, second.counts.as_ref().unwrap()));
 
         // 2× zoom computes and caches its own table without evicting 1×.
-        let zoomed = current_reference_counts(&preview, OutputColorSpace::DisplayP3, None, view_2x);
+        let zoomed =
+            current_reference_counts(&preview, OutputColorSpace::DisplayP3, None, false, view_2x);
         assert_eq!(zoomed.revision, 3);
         let zoomed_counts = zoomed.counts.expect("2x counts");
         assert_ne!(first_counts.as_ref(), zoomed_counts.as_ref());
@@ -975,24 +1091,49 @@ mod tests {
             &preview,
             OutputColorSpace::DisplayP3,
             Some(OutputColorSpace::Srgb),
+            false,
             view_1x,
         );
         assert!(proofed.counts.is_some());
         let req = proofed.rerender.expect("requests soft-proof re-render");
         assert_eq!(req.space, OutputColorSpace::DisplayP3);
         assert_eq!(req.proof_space, Some(OutputColorSpace::Srgb));
+        assert!(!req.proof_warning);
         let repeat = current_reference_counts(
             &preview,
             OutputColorSpace::DisplayP3,
             Some(OutputColorSpace::Srgb),
+            false,
             view_1x,
         );
         assert!(repeat.rerender.is_none(), "re-render only spawned once");
 
+        // Enabling Soft Proof gamut warning requests a matching warning re-render.
+        let warned = current_reference_counts(
+            &preview,
+            OutputColorSpace::DisplayP3,
+            Some(OutputColorSpace::Srgb),
+            true,
+            view_1x,
+        );
+        let warn_req = warned.rerender.expect("requests gamut-warning re-render");
+        assert!(warn_req.proof_warning);
+        let warn_repeat = current_reference_counts(
+            &preview,
+            OutputColorSpace::DisplayP3,
+            Some(OutputColorSpace::Srgb),
+            true,
+            view_1x,
+        );
+        assert!(
+            warn_repeat.rerender.is_none(),
+            "gamut-warning re-render only spawned once"
+        );
+
         // Clearing drops the reference cleanly.
         *lock_recover(&preview.scope_reference) = None;
         let cleared =
-            current_reference_counts(&preview, OutputColorSpace::DisplayP3, None, view_1x);
+            current_reference_counts(&preview, OutputColorSpace::DisplayP3, None, false, view_1x);
         assert_eq!(cleared.revision, 0);
         assert!(cleared.counts.is_none());
     }
@@ -1016,6 +1157,7 @@ mod tests {
                 image: solid_frame(32, 24, [200, 120, 80]),
                 space: OutputColorSpace::Srgb,
                 proof_space: None,
+                proof_warning: false,
                 counts: Vec::new(),
             }),
             pending_space: None,
@@ -1026,6 +1168,63 @@ mod tests {
         // If cleared mid-job -> rejected so the worker recounts without it.
         *lock_recover(&preview.scope_reference) = None;
         assert!(keep_if_options_are(&preview, &job, &options, 5).is_err());
+    }
+
+    #[test]
+    fn in_flight_reference_render_survives_rename_and_retries_moved_path_on_error() {
+        let preview = PreviewState::default();
+        *lock_recover(&preview.scope_reference) = Some(ScopeReference {
+            path: "/job/Capture/A.arw".into(),
+            revision: 7,
+            frame: None,
+            pending_space: Some((OutputColorSpace::Srgb, None, false)),
+        });
+
+        // Photo is moved while revision 7's background render is still running.
+        assert!(follow_reference_moves(
+            &preview,
+            &[(
+                "/job/Capture/A.arw".into(),
+                "/job/Selects/A_moved.arw".into()
+            )]
+        ));
+
+        // If the attempt at the old path fails, it retries once at the new path.
+        assert_eq!(
+            handle_reference_failure(&preview, 7, "/job/Capture/A.arw", true),
+            ReferenceFailure::Retry("/job/Selects/A_moved.arw".into())
+        );
+        // If an attempt at the new path still fails (or cannot retry), it reports
+        // the error at the new path and clears pending_space.
+        assert_eq!(
+            handle_reference_failure(&preview, 7, "/job/Selects/A_moved.arw", true),
+            ReferenceFailure::Report("/job/Selects/A_moved.arw".into())
+        );
+        assert!(
+            lock_recover(&preview.scope_reference)
+                .as_ref()
+                .unwrap()
+                .pending_space
+                .is_none()
+        );
+
+        // If the in-flight render succeeds despite the move, it installs the frame
+        // on revision 7 and emits the updated path.
+        let reported = install_reference_frame(
+            &preview,
+            7,
+            DynamicImage::ImageRgb8(RgbImage::from_pixel(16, 16, Rgb([180, 140, 110]))),
+            OutputColorSpace::Srgb,
+            None,
+            false,
+        );
+        assert_eq!(reported.as_deref(), Some("/job/Selects/A_moved.arw"));
+        assert!(
+            lock_recover(&preview.scope_reference)
+                .as_ref()
+                .and_then(|r| r.frame.as_ref())
+                .is_some()
+        );
     }
 
     #[test]

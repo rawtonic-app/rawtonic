@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, type KeyboardEvent as ReactKeyboardEvent } from 'react';
+import { memo, useEffect, useMemo, useRef, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { Crosshair, Pin, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useEditorStore } from '../../store/useEditorStore';
@@ -111,19 +111,42 @@ export default memo(function StudioSamplePoints() {
   const refReady = useScopeReferenceStore((s) => s.ready);
   const softProof = useEditorStore((s) => s.softProof);
   const softProofSpace = useEditorStore((s) => s.softProofSpace);
+  const softProofWarning = useEditorStore((s) => s.softProofWarning);
+  const showOriginal = useEditorStore((s) => s.showOriginal);
+  const scopesGeneration = useEditorStore((s) => s.scopesGeneration);
   const skinLineDegrees = useEditorStore((s) => s.waveform?.skinLineDegrees);
   const targetsKey = useEditorStore((s) => JSON.stringify(s.waveform?.vectorscopeTargets ?? []));
   const targets = useMemo(() => JSON.parse(targetsKey) as VectorscopeTarget[], [targetsKey]);
   const format = useSettingsStore((s) => sampleFormat(s.appSettings?.samplePointFormat));
   const unit = useSettingsStore((s) => (s.appSettings?.pointerReadoutUnit === 'percent' ? 'percent' : 'rgb255'));
   useSamplePointReadings(path, true);
-  // Re-sample an on-reference point when the active scope colour space changes
-  // (Soft Proof toggle/space); never fires during ordinary slider drags.
+  const onReferencePhoto = Boolean(path && refPath && path === refPath);
+  const refFrameGeneration = onReferencePhoto && !showOriginal ? scopesGeneration : null;
+  const prevSoftProof = useRef([softProof, softProofSpace, softProofWarning] as const);
+  // Re-sample an on-reference point when the active scope colour/proof state
+  // changes, or when returning to the reference photo's own settled Develop
+  // frame (never while viewing Before or while dragging sliders on another photo).
   useEffect(() => {
-    if (referencePoint?.onReference && refReady) {
+    const proofChanged =
+      prevSoftProof.current[0] !== softProof ||
+      prevSoftProof.current[1] !== softProofSpace ||
+      prevSoftProof.current[2] !== softProofWarning;
+    prevSoftProof.current = [softProof, softProofSpace, softProofWarning];
+    if (!referencePoint?.onReference || !refReady) return;
+    if (onReferencePhoto && showOriginal) return;
+    if (proofChanged || refFrameGeneration !== null) {
       useScopeReferenceStore.getState().refreshReferenceSample();
     }
-  }, [referencePoint?.onReference, refReady, softProof, softProofSpace]);
+  }, [
+    referencePoint?.onReference,
+    refReady,
+    onReferencePhoto,
+    showOriginal,
+    softProof,
+    softProofSpace,
+    softProofWarning,
+    refFrameGeneration
+  ]);
   // Leaving the reference photo ends reference-point placement.
   useEffect(() => {
     if (placingReference && (!path || path !== refPath)) {
@@ -162,7 +185,6 @@ export default memo(function StudioSamplePoints() {
     magenta: t('studio.samplePoints.hue.magenta')
   };
   const full = points.length >= MAX_SAMPLE_POINTS;
-  const onReferencePhoto = Boolean(path && refPath && path === refPath);
   const activePoint = points.length > 0 ? (points.find((p) => p.id === selected) ?? points[0]) : null;
   const activeSample = activePoint ? (samples[activePoint.id] ?? null) : null;
   const diff =

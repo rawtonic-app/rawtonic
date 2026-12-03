@@ -1227,6 +1227,7 @@ struct DevelopOptions {
     target_res: Option<u32>,
     output_space: Option<rawtonic_engine::output_color_space::OutputColorSpace>,
     proof_space: Option<rawtonic_engine::output_color_space::OutputColorSpace>,
+    proof_warning: bool,
     allow_embedded_raw: bool,
     mosaic_denoise: Option<rawtonic_rawdecode::mosaic_denoise::MosaicDenoise>,
 }
@@ -1237,6 +1238,7 @@ impl Default for DevelopOptions {
             target_res: None,
             output_space: None,
             proof_space: None,
+            proof_warning: false,
             allow_embedded_raw: true,
             mosaic_denoise: None,
         }
@@ -1244,16 +1246,18 @@ impl Default for DevelopOptions {
 }
 
 /// Develops `path_str` with `adjustments` at scope size (`SCOPE_PROXY_EDGE`)
-/// into `space` (with optional `proof_space` matching Develop's active Soft
-/// Proof transform) for a pinned scope reference (VSC2): never uses an embedded
-/// camera JPEG when GPU rendering is available, applies AI Denoise when the
-/// recipe uses it (`mosaic_denoise`), never sets clipping warnings, and keeps
-/// its own base cache key so it never disturbs Library thumbnails.
+/// into `space` (with optional `proof_space` and `proof_warning` matching
+/// Develop's active Soft Proof transform) for a pinned scope reference (VSC2):
+/// never uses an embedded camera JPEG when GPU rendering is available, applies
+/// AI Denoise when the recipe uses it (`mosaic_denoise`), never sets clipping
+/// warnings, and keeps its own base cache key so it never disturbs Library
+/// thumbnails.
 pub(crate) fn develop_scope_frame(
     path_str: &str,
     mut adjustments: serde_json::Value,
     space: rawtonic_engine::output_color_space::OutputColorSpace,
     proof_space: Option<rawtonic_engine::output_color_space::OutputColorSpace>,
+    proof_warning: bool,
     mosaic_denoise: Option<rawtonic_rawdecode::mosaic_denoise::MosaicDenoise>,
     app_handle: &AppHandle,
 ) -> anyhow::Result<DynamicImage> {
@@ -1298,6 +1302,7 @@ pub(crate) fn develop_scope_frame(
             target_res: Some(crate::scope_analytics::SCOPE_PROXY_EDGE),
             output_space: Some(space),
             proof_space,
+            proof_warning,
             allow_embedded_raw: false,
             mosaic_denoise,
         },
@@ -1823,7 +1828,9 @@ fn develop_thumbnail_with_options(
                     rawtonic_engine::image_processing::GpuMat3::default(),
                 ),
             };
-            gpu_adjustments.global.output_space = [space.shader_code(), proof_code, 0, 0];
+            let warning_code = u32::from(options.proof_space.is_some() && options.proof_warning);
+            gpu_adjustments.global.output_space =
+                [space.shader_code(), proof_code, warning_code, 0];
             gpu_adjustments.global.output_matrix =
                 rawtonic_engine::image_processing::gpu_mat3_from_rows(space.from_linear_srgb_f32());
             gpu_adjustments.global.proof_matrix = proof_matrix;
@@ -1838,6 +1845,7 @@ fn develop_thumbnail_with_options(
         meta.adjustments.to_string().hash(&mut hasher);
         options.output_space.hash(&mut hasher);
         options.proof_space.hash(&mut hasher);
+        options.proof_warning.hash(&mut hasher);
         let unique_hash = hasher.finish();
 
         // Thumbnails follow every edit and share the editor's GPU lock. The

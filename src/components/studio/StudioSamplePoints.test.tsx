@@ -208,3 +208,69 @@ it('offers reference-point placement while viewing the pinned reference photo an
   fireEvent.click(screen.getByRole('button', { name: 'Use point 1 as reference sample' }));
   expect(useScopeReferenceStore.getState().referencePoint?.onReference).toBe(true);
 });
+
+it('resamples × when returning to the reference photo after a Soft Proof change, but never on another photo drag or Before view', async () => {
+  const fullResSample: ScopeSample = { ...skin, luma: 180 };
+  const proxySample: ScopeSample = { ...skin, luma: 175 };
+  let refSampleResponse = proxySample;
+  vi.mocked(invoke).mockImplementation(async (command, args) => {
+    if (command === Invokes.SampleScopeReferencePoint) return refSampleResponse;
+    if (command === Invokes.SampleScopePoints) {
+      const { points } = args as { points: unknown[] };
+      return { generation: useEditorStore.getState().scopesGeneration, samples: points.map(() => fullResSample) };
+    }
+    return null;
+  });
+  useScopeReferenceStore.setState({
+    path: '/a.raw',
+    name: 'a.raw',
+    revision: 2,
+    ready: true,
+    referencePoint: { path: '/a.raw', x: 0.5, y: 0.5, onReference: true, sample: proxySample }
+  });
+  // Currently viewing another photo B.
+  useEditorStore.setState({ selectedImage: { path: '/b.raw', isReady: true } as SelectedImage, scopesGeneration: 5 });
+  await act(async () => {
+    render(<StudioSamplePoints />);
+  });
+  vi.mocked(invoke).mockClear();
+
+  // Dragging sliders on B advances scopesGeneration -> must NOT resample ×.
+  await act(async () => {
+    useEditorStore.setState({ scopesGeneration: 6 });
+  });
+  expect(invoke).not.toHaveBeenCalledWith(Invokes.SampleScopeReferencePoint, expect.anything());
+
+  // Toggling Soft Proof gamut warning on B resamples ×.
+  await act(async () => {
+    useEditorStore.setState({ softProof: true, softProofWarning: true });
+  });
+  expect(invoke).toHaveBeenCalledWith(Invokes.SampleScopeReferencePoint, {
+    path: '/a.raw',
+    point: [0.5, 0.5],
+    radius: 5
+  });
+  vi.mocked(invoke).mockClear();
+
+  // Returning to reference photo A in Before view does NOT resample × from Before pixels.
+  await act(async () => {
+    useEditorStore.setState({
+      selectedImage: { path: '/a.raw', isReady: true } as SelectedImage,
+      showOriginal: true,
+      scopesGeneration: 7
+    });
+  });
+  expect(invoke).not.toHaveBeenCalledWith(Invokes.SampleScopeReferencePoint, expect.anything());
+
+  // Leaving Before view (A's full-size Develop frame arrives) resamples × to full-res parity.
+  refSampleResponse = fullResSample;
+  await act(async () => {
+    useEditorStore.setState({ showOriginal: false, scopesGeneration: 8 });
+  });
+  expect(invoke).toHaveBeenCalledWith(Invokes.SampleScopeReferencePoint, {
+    path: '/a.raw',
+    point: [0.5, 0.5],
+    radius: 5
+  });
+  expect(useScopeReferenceStore.getState().referencePoint?.sample?.luma).toBe(180);
+});
