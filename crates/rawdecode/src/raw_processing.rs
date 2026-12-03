@@ -2347,10 +2347,10 @@ fn build_mosaic_clip_mask(
         .par_chunks_mut(aw)
         .zip(raw_clipped.par_chunks(aw))
         .for_each(|(dst, src)| {
-            for x in 0..aw {
+            for (x, out) in dst.iter_mut().enumerate().take(aw) {
                 let lo = x.saturating_sub(radius);
                 let hi = (x + radius).min(aw - 1);
-                dst[x] = if src[lo..=hi].contains(&255) { 255 } else { 0 };
+                *out = if src[lo..=hi].contains(&255) { 255 } else { 0 };
             }
         });
     let mut dilated = vec![0u8; aw * ah];
@@ -3103,8 +3103,10 @@ mod sensor_clip_tests {
         let (w, h) = (12usize, 10usize);
         let mut samples = vec![1000u16; w * h];
         samples[3 * w + 4] = 16000;
-        let mut cam = rawler::decoders::Camera::default();
-        cam.cfa = CFA::new("RGGB");
+        let cam = rawler::decoders::Camera {
+            cfa: CFA::new("RGGB"),
+            ..Default::default()
+        };
         let cfa_config = rawler::decoders::CFAConfig::new_from_camera(&cam);
         let mut raw = RawImage::new(
             cam,

@@ -484,7 +484,9 @@ fn transform_clip_mask(mask: &GrayImage, plain_recipe: &Value) -> GrayImage {
     let (tw, th) = transformed.dimensions();
     let raw = transformed.as_raw();
     let out: Vec<u8> = raw
-        .chunks_exact(3)
+        .as_chunks::<3>()
+        .0
+        .iter()
         .map(|p| (p[0].clamp(0.0, 1.0) * 255.0).round() as u8)
         .collect();
     GrayImage::from_raw(tw, th, out).expect("transformed mask size matches")
@@ -524,7 +526,7 @@ pub fn analysis_image_with_clip(
     let shown = |recipe: &Value, reduced: &DynamicImage| {
         let warped =
             crate::image_processing::apply_geometry_warp(Cow::Borrowed(reduced), recipe, is_raw)
-                .unwrap_or_else(|_| Cow::Borrowed(reduced));
+                .unwrap_or(Cow::Borrowed(reduced));
         crate::adjustment_utils::apply_spatial_transformations(warped, recipe)
             .0
             .into_owned()
