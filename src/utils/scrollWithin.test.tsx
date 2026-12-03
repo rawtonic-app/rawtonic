@@ -28,3 +28,20 @@ it('scrolls the nearest scrolling list only, never the shell around it (SETSCR1)
   expect(intoView).not.toHaveBeenCalled();
   shell.remove();
 });
+
+it('also reveals the option inside a scrolling pane around the list, not the hidden shell', () => {
+  const shell = document.createElement('div');
+  shell.style.overflowY = 'hidden';
+  const pane = document.createElement('div');
+  pane.style.overflowY = 'auto';
+  const option = document.createElement('button');
+  pane.appendChild(option);
+  shell.appendChild(pane);
+  document.body.appendChild(shell);
+  pane.getBoundingClientRect = () => rect(0, 300);
+  option.getBoundingClientRect = () => rect(280, 340);
+  scrollWithin(option);
+  expect(pane.scrollTop).toBe(40);
+  expect(shell.scrollTop).toBe(0);
+  shell.remove();
+});
