@@ -887,9 +887,10 @@ interface FileRedoRun {
   steps: number;
   failed: number;
   open: number;
-  /** The open photograph's History before the run's first action cut its
-   * redo part, and the cut itself. */
-  editorHistory: { before: Adjustments[]; cut: Adjustments[] } | null;
+  /** By photograph: its History before a run action cut its redo part, and
+   * the cut itself. One entry per photograph, since the open one can change
+   * between the actions (switching photographs does not branch). */
+  editorHistory: Map<string, { before: Adjustments[]; cut: Adjustments[] }>;
 }
 let fileRedoRun: FileRedoRun | null = null;
 /** Joins the run of queued file actions (or opens one) and returns it. */
@@ -916,12 +917,13 @@ function joinFileRedoRun(branchBefore: number, historyBefore: Adjustments[], his
           steps: 0,
           failed: 0,
           open: 0,
-          editorHistory: null
+          editorHistory: new Map()
         };
   fileRedoRun = run;
   run.steps++;
   run.open++;
-  if (historyCut && !run.editorHistory) run.editorHistory = { before: historyBefore, cut: historyCut };
+  const open = useEditorStore.getState().selectedImage?.path;
+  if (historyCut && open) run.editorHistory.set(open, { before: historyBefore, cut: historyCut });
   return run;
 }
 /** An action of the run is over. The last one hands back what the run took
@@ -936,7 +938,9 @@ function leaveFileRedoRun(run: FileRedoRun, failed: boolean) {
   if (run.generation !== historyGeneration || branch !== run.branch + run.steps) return;
   useCatalogUndoStore.setState(run.snapshot);
   const now = useEditorStore.getState();
-  if (run.editorHistory && now.history === run.editorHistory.cut) now.setEditor({ history: run.editorHistory.before });
+  const open = now.selectedImage?.path;
+  const cut = open ? run.editorHistory.get(open) : undefined;
+  if (cut && now.history === cut.cut) now.setEditor({ history: cut.before });
 }
 export function fileAction<T>(
   work: () => Promise<T>,

@@ -522,6 +522,51 @@ it('a file action after another edit takes its own Redo snapshot (G40)', async (
   expect(canRedo()).toBe(true);
 });
 
+it('a queued run gives each photograph its own cut History back (G40)', async () => {
+  const { fileAction } = await import('./appUndo');
+  useUIStore.setState({ activeView: 'library' });
+  const history = [
+    INITIAL_ADJUSTMENTS,
+    { ...INITIAL_ADJUSTMENTS, exposure: 1 },
+    { ...INITIAL_ADJUSTMENTS, exposure: 2 }
+  ];
+  useEditorStore.setState({ history, historyIndex: 0 });
+
+  // A Move to Trash cuts the open photograph's redo part.
+  let refuse!: () => void;
+  const first = fileAction(
+    () => new Promise<never>((_, reject) => (refuse = () => reject('has no usable Trash on its drive'))),
+    'trash',
+    undefined,
+    undefined,
+    ['/b.nef']
+  );
+  await vi.waitFor(() => expect(refuse).toBeTypeOf('function'));
+  expect(useEditorStore.getState().history).toHaveLength(1);
+
+  // Another photograph, opened while the first move still runs (switching
+  // does not branch) and its own Move to Trash: both refusals give each
+  // photograph back the redo part it lost.
+  const other = [
+    { ...INITIAL_ADJUSTMENTS, exposure: 3 },
+    { ...INITIAL_ADJUSTMENTS, exposure: 4 },
+    { ...INITIAL_ADJUSTMENTS, exposure: 5 }
+  ];
+  useEditorStore.setState({
+    selectedImage: { path: '/b.nef', isReady: true } as never,
+    history: other,
+    historyIndex: 0
+  });
+  const second = fileAction(() => Promise.reject('has no usable Trash on its drive'), 'trash');
+  expect(useEditorStore.getState().history).toHaveLength(1);
+
+  refuse();
+  await expect(first).rejects.toBe('has no usable Trash on its drive');
+  await expect(second).rejects.toBe('has no usable Trash on its drive');
+
+  expect(useEditorStore.getState().history).toEqual(other);
+});
+
 it('a committed action in a run of file actions keeps the Redo lists empty', async () => {
   const { fileAction, fileOperationTravel } = await import('./appUndo');
   useUIStore.setState({ activeView: 'library' });
