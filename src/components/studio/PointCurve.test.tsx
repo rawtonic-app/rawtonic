@@ -802,4 +802,21 @@ describe("the curve's context menu (G53)", () => {
     // The menu's keys act on the row that has the focus (Enter picks it).
     expect(document.activeElement).toBe(row('Reset Channel'));
   });
+
+  it('gives the focus back to the point when the menu closes', () => {
+    useEditorStore.setState({ curveChannel: 'luma' });
+    const { container } = render(
+      <ContextMenuProvider>
+        <PointCurve curves={INITIAL_ADJUSTMENTS.curves} onChange={vi.fn()} disabled={false} onInteraction={vi.fn()} />
+      </ContextMenuProvider>
+    );
+    const point = screen.getByRole('button', { name: /Point 1,/ });
+    act(() => point.focus());
+    fireEvent.keyDown(stubCurvePointer(container), { key: 'F10', shiftKey: true });
+    expect(document.activeElement).toBe(row('Reset Channel'));
+    // Escape closes it: the arrows nudge the point again (an SVG element
+    // takes the focus back, as an HTML one does).
+    fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+    expect(document.activeElement).toBe(point);
+  });
 });

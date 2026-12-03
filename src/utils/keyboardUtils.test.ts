@@ -92,11 +92,17 @@ describe('keybinds', () => {
     expect(clashes).toEqual([]);
   });
 
-  it("lists the user's own binding before another action's default on one key", () => {
+  it("lists the user's own bindings before defaults on one key, in table order", () => {
     // A key assigned before an action took it as its default keeps working:
     // the first action that can act runs, so the user's comes first (G53).
     const map = buildComboMap({ auto_adjust: ['ctrl', 'shift', 'KeyN'] });
     expect(map.get('ctrl+shift+KeyN')).toEqual(['auto_adjust', 'new_snapshot']);
+    // Two bindings of the user's keep the table's order, as they had it.
+    const both = buildComboMap({
+      auto_adjust: ['ctrl', 'shift', 'KeyJ'],
+      auto_white_balance: ['ctrl', 'shift', 'KeyJ']
+    });
+    expect(both.get('ctrl+shift+KeyJ')).toEqual(['auto_adjust', 'auto_white_balance']);
     // Without a binding of the user's, the table's order stays.
     expect(buildComboMap(null).get('ctrl+shift+KeyN')).toEqual(['new_snapshot']);
   });
