@@ -4480,6 +4480,7 @@ mod tests {
             image: std::sync::Arc::new(image::DynamicImage::new_rgb8(2, 1)),
             is_raw,
             decode: Some(decode_variant(recipe, source)),
+            preview_decode: None,
             ai_denoise: ai_denoise_settings(recipe).filter(|_| is_raw),
             decoder: Some(crate::image_loader::decode_preferences(&settings)),
             measures: None,

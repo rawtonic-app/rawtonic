@@ -979,25 +979,43 @@ struct MappedRaw {
     stamp: Option<rawtonic_engine::camera_crop::FileStamp>,
 }
 
+/// A preloaded full-resolution decode reused by a thumbnail render, together
+/// with whether that decode is a RAW camera-RGB transmission decode (`Some(true)`),
+/// a normal white-balanced RAW decode (`Some(false)`), or non-RAW / unknown (`None`).
+#[derive(Clone, Copy)]
+pub(crate) struct PreloadedThumbnailSource<'a> {
+    pub image: &'a DynamicImage,
+    pub raw_transmission: Option<bool>,
+}
+
+/// Whether a preloaded decode matches the recipe snapshot being rendered for a
+/// thumbnail (prevents a queued open-photo thumbnail job from applying an old
+/// RAW decode variant after Negative was toggled or pasted).
+pub(crate) fn preloaded_source_matches_snapshot(
+    is_raw: bool,
+    raw_transmission: Option<bool>,
+    negative_active: bool,
+) -> bool {
+    !is_raw || raw_transmission == Some(negative_active)
+}
+
 pub fn generate_thumbnail_data(
     path_str: &str,
     gpu_context: Option<&GpuContext>,
     preloaded_image: Option<&DynamicImage>,
     app_handle: &AppHandle,
 ) -> anyhow::Result<DynamicImage> {
-    generate_thumbnail_with_source(
-        path_str,
-        gpu_context,
-        preloaded_image,
-        app_handle,
-        &mut false,
-    )
+    let preloaded = preloaded_image.map(|image| PreloadedThumbnailSource {
+        image,
+        raw_transmission: None,
+    });
+    generate_thumbnail_with_source(path_str, gpu_context, preloaded, app_handle, &mut false)
 }
 
 fn generate_thumbnail_with_source(
     path_str: &str,
     gpu_context: Option<&GpuContext>,
-    preloaded_image: Option<&DynamicImage>,
+    preloaded_image: Option<PreloadedThumbnailSource<'_>>,
     app_handle: &AppHandle,
     embedded: &mut bool,
 ) -> anyhow::Result<DynamicImage> {
@@ -1214,7 +1232,7 @@ pub(crate) fn develop_thumbnail(
     cache_key: &str,
     metadata: Option<ImageMetadata>,
     gpu_context: Option<&GpuContext>,
-    preloaded_image: Option<&DynamicImage>,
+    preloaded_image: Option<PreloadedThumbnailSource<'_>>,
     app_handle: &AppHandle,
 ) -> anyhow::Result<DynamicImage> {
     develop_thumbnail_with_source(
@@ -1356,7 +1374,7 @@ fn develop_thumbnail_with_source(
     cache_key: &str,
     metadata: Option<ImageMetadata>,
     gpu_context: Option<&GpuContext>,
-    preloaded_image: Option<&DynamicImage>,
+    preloaded_image: Option<PreloadedThumbnailSource<'_>>,
     app_handle: &AppHandle,
     embedded: &mut bool,
 ) -> anyhow::Result<DynamicImage> {
@@ -1378,7 +1396,7 @@ fn develop_thumbnail_with_options(
     cache_key: &str,
     metadata: Option<ImageMetadata>,
     gpu_context: Option<&GpuContext>,
-    preloaded_image: Option<&DynamicImage>,
+    preloaded_source: Option<PreloadedThumbnailSource<'_>>,
     app_handle: &AppHandle,
     embedded: &mut bool,
     options: DevelopOptions,
@@ -1406,6 +1424,12 @@ fn develop_thumbnail_with_options(
     // the export do (the conversion is not linear: a reduced proxy or fast
     // decode would average transmittance before converting).
     let negative = rawtonic_engine::negative::is_active(&adjustments);
+    // Validate any preloaded open-photo decode against the exact recipe
+    // snapshot being rendered and keyed (a newer save may have toggled
+    // Negative while this thumbnail job was queued).
+    let preloaded_image = preloaded_source
+        .filter(|src| preloaded_source_matches_snapshot(is_raw, src.raw_transmission, negative))
+        .map(|src| src.image);
     // Skip the undenoised proxy when AI mosaic denoising is requested.
     let mut mosaic_denoise = options.mosaic_denoise;
     let use_ai_denoise = mosaic_denoise.is_some();
@@ -2937,7 +2961,7 @@ pub(crate) fn generate_single_thumbnail_and_cache(
     path_str: &str,
     thumb_cache_dir: &Path,
     gpu_context: Option<&GpuContext>,
-    preloaded_image: Option<&DynamicImage>,
+    preloaded_image: Option<PreloadedThumbnailSource<'_>>,
     force_regenerate: bool,
     app_handle: &AppHandle,
     settings: &AppSettings,
@@ -2961,7 +2985,7 @@ fn cache_or_make_thumbnail(
     path_str: &str,
     thumb_cache_dir: &Path,
     gpu_context: Option<&GpuContext>,
-    preloaded_image: Option<&DynamicImage>,
+    preloaded_image: Option<PreloadedThumbnailSource<'_>>,
     force_regenerate: bool,
     app_handle: &AppHandle,
     settings: &AppSettings,

@@ -298,6 +298,24 @@ pub fn load_base_image_from_bytes_for(
     .map(|(image, _)| image)
 }
 
+/// Whether `load_base_image_measured_for` should take Apple's RAW 9 engine.
+/// AI Denoise needs Rawtonic's own mosaic, and film negative conversion needs
+/// sensor-linear camera-RGB transmission (`DecodeVariant::raw_transmission`),
+/// so both must bypass Apple RAW 9's extended linear sRGB output.
+fn should_use_apple_raw9(
+    is_raw: bool,
+    use_fast_raw_dev: bool,
+    settings: &AppSettings,
+    has_denoise: bool,
+    variant: DecodeVariant,
+) -> bool {
+    is_raw
+        && !use_fast_raw_dev
+        && settings.use_apple_raw9.unwrap_or(false)
+        && !has_denoise
+        && !variant.raw_transmission
+}
+
 /// `load_base_image_from_bytes_for` with the measures of a full RAW decode
 /// (`DecodeMeasures`; None for fast developments, Apple's RAW engine,
 /// embedded previews and other formats), which travel with its pixels.
@@ -331,12 +349,16 @@ pub fn load_base_image_measured_for(
         );
     }
 
-    // AI Denoise works on Rawtonic's own mosaic, so it develops with rawler.
-    if is_raw_file(path_for_ext_check)
-        && !use_fast_raw_dev
-        && settings.use_apple_raw9.unwrap_or(false)
-        && options.mosaic_denoise.is_none()
-    {
+    // AI Denoise works on Rawtonic's own mosaic, and film negative conversion
+    // needs sensor-linear camera-RGB transmission before white balance, camera
+    // matrix and gamut clipping, so both develop with rawler.
+    if should_use_apple_raw9(
+        is_raw_file(path_for_ext_check),
+        use_fast_raw_dev,
+        settings,
+        options.mosaic_denoise.is_some(),
+        variant,
+    ) {
         if cancel_token
             .as_ref()
             .is_some_and(rawtonic_runtime::CancelToken::is_cancelled)
@@ -1244,6 +1266,7 @@ pub async fn apply_ai_denoise(
             image,
             is_raw,
             decode: Some(variant),
+            preview_decode: None,
             ai_denoise: applied_ai,
             decoder: Some(decoder),
             measures,
@@ -1733,6 +1756,7 @@ pub async fn load_image(
             image: pristine_arc,
             is_raw,
             decode: Some(variant),
+            preview_decode: None,
             ai_denoise: applied_ai,
             decoder: Some(decoder),
             measures,
@@ -1950,6 +1974,7 @@ pub(crate) fn open_kept_decode(
         image,
         is_raw: true,
         decode: Some(variant),
+        preview_decode: None,
         ai_denoise: None,
         decoder: None,
         measures,
@@ -2052,7 +2077,8 @@ async fn open_offline(
     .await
     .map_err(|e| e.to_string())?;
     if let Some(full) = full {
-        let proxy_frame = crate::preview_proxy::variant_of_key(&full.key.decoder).frame;
+        let proxy_variant = crate::preview_proxy::variant_of_key(&full.key.decoder);
+        let proxy_frame = proxy_variant.frame;
         let (width, height) = full.image.dimensions();
         *state
             .source
@@ -2076,6 +2102,7 @@ async fn open_offline(
                 image: Arc::new(full.image),
                 is_raw: true,
                 decode: None,
+                preview_decode: Some(proxy_variant),
                 ai_denoise: None,
                 decoder: None,
                 measures: full.measures,
@@ -2211,12 +2238,39 @@ mod activation_tests {
     use crate::ipc::ErrorCode;
 
     #[test]
+    fn apple_raw9_is_bypassed_for_raw_transmission_negative_decode() {
+        let apple_on = AppSettings {
+            use_apple_raw9: Some(true),
+            ..AppSettings::default()
+        };
+        let normal = DecodeVariant::default();
+        let transmission = DecodeVariant {
+            raw_transmission: true,
+            ..DecodeVariant::default()
+        };
+        assert!(should_use_apple_raw9(true, false, &apple_on, false, normal));
+        assert!(!should_use_apple_raw9(
+            true,
+            false,
+            &apple_on,
+            false,
+            transmission
+        ));
+        assert!(!should_use_apple_raw9(true, true, &apple_on, false, normal));
+        assert!(!should_use_apple_raw9(true, false, &apple_on, true, normal));
+        assert!(!should_use_apple_raw9(
+            false, false, &apple_on, false, normal
+        ));
+    }
+
+    #[test]
     fn a_wait_during_the_offline_preview_activation_keeps_waiting() {
         let loaded = LoadedImage {
             path: "a.raf".into(),
             image: Arc::new(DynamicImage::new_rgb8(2, 1)),
             is_raw: true,
             decode: None,
+            preview_decode: None,
             ai_denoise: None,
             decoder: None,
             measures: None,
@@ -2248,6 +2302,7 @@ mod activation_tests {
             image: Arc::new(DynamicImage::new_rgb8(2, 1)),
             is_raw: true,
             decode: None,
+            preview_decode: None,
             ai_denoise: None,
             decoder: None,
             measures: None,
@@ -2281,6 +2336,7 @@ mod activation_tests {
             image: Arc::new(DynamicImage::new_rgb8(2, 1)),
             is_raw: true,
             decode: None,
+            preview_decode: None,
             ai_denoise: None,
             decoder: None,
             measures: None,
@@ -2311,6 +2367,7 @@ mod activation_tests {
             image: Arc::new(DynamicImage::new_rgb8(2, 1)),
             is_raw: true,
             decode: None,
+            preview_decode: None,
             ai_denoise: None,
             decoder: None,
             measures: None,
@@ -2764,6 +2821,7 @@ mod develop_cache_scenarios {
                 image,
                 is_raw: true,
                 decode: Some(DecodeVariant::default()),
+                preview_decode: None,
                 ai_denoise: None,
                 decoder: None,
                 measures: None,

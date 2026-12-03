@@ -1124,6 +1124,7 @@ mod wb_sampler_tests {
             image: Arc::clone(&source),
             is_raw: true,
             decode: Some(crate::image_loader::DecodeVariant::default()),
+            preview_decode: None,
             ai_denoise: None,
             decoder: None,
             measures: None,

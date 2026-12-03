@@ -4630,6 +4630,7 @@ mod tests {
                 image: image.clone(),
                 is_raw: true,
                 decode: None,
+                preview_decode: None,
                 ai_denoise: None,
                 decoder: None,
                 measures: None,

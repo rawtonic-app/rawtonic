@@ -3156,62 +3156,82 @@ mod sensor_clip_tests {
 
     #[test]
     fn rgb_clip_mask_aligns_with_dng_stage3_warp_border() {
-        // Synthetic RGB frame after a DNG stage-3 WarpRectilinear moves a
-        // clipped border inward: `build_rgb_clip_mask` reads the warped RGB
-        // directly against `sensor_thresholds`, so clipped pixels are flagged
-        // at their warped coordinates rather than pre-warp sensor coordinates.
-        let (w, h) = (32usize, 32usize);
-        let mut pixels = vec![[0.2f32, 0.2, 0.2]; w * h];
-        // Clipped light-table strip on the outer 3 px border before warp.
+        // End-to-end mosaic DNG with a clipped outer border and an embedded
+        // stage-3 WarpRectilinear opcode in OpcodeList3: `develop_raw_image_transmission`
+        // must skip the pre-demosaic sensor-coordinate clip mask and compute the
+        // clip mask on the warped RGB output so moved border pixels align.
+        let (w, h) = (64u32, 64u32);
+        let samples: Vec<u16> = (0..h)
+            .flat_map(|y| (0..w).map(move |x| (x, y)))
+            .map(|(x, y)| {
+                // Clipped 6-pixel outer light-table border at sensor saturation (4095),
+                // unclipped mid-grey film frame inside (1600).
+                if x < 6 || x >= w - 6 || y < 6 || y >= h - 6 {
+                    4095
+                } else {
+                    1600
+                }
+            })
+            .collect();
+        // Radial scale k0 = 1.30 pulls the outer clipped border noticeably inward.
+        let planes = [[1.30f64, 0.0, 0.0, 0.0, 0.0, 0.0]; 3];
+        let mut body = (planes.len() as u32).to_be_bytes().to_vec();
+        for k in planes {
+            body.extend(k.iter().flat_map(|v| v.to_be_bytes()));
+        }
+        body.extend([0.5f64, 0.5].iter().flat_map(|v| v.to_be_bytes()));
+        let mut opcode_list = 1u32.to_be_bytes().to_vec();
+        for value in [1u32, 0x0103_0000, 0, body.len() as u32] {
+            opcode_list.extend(value.to_be_bytes());
+        }
+        opcode_list.extend(body);
+
+        let dng = crate::fingerprint::synthetic::mosaic_dng_with_opcodes(
+            w,
+            h,
+            (2, 2),
+            &[0, 1, 1, 2],
+            &samples,
+            Some(&opcode_list),
+        );
+        let opts = DecodeOptions {
+            raw_transmission: true,
+            ..Default::default()
+        };
+        let (warped, clip) = develop_raw_image_transmission(&dng, &opts, true)
+            .expect("transmission decode of warped mosaic DNG");
+        let mask = clip
+            .mask
+            .as_ref()
+            .expect("warped DNG must carry a post-warp RGB clip mask");
+        let rgb = warped.as_rgb32f().expect("rgb32f output");
+        assert_eq!(mask.dimensions(), rgb.dimensions());
+
+        // Find pixels that were unclipped in sensor coordinates (x in 8..w-8, y in 8..h-8)
+        // yet became saturated after WarpRectilinear pulled the border inward:
+        // a misaligned pre-warp mosaic mask would leave them 0, while the post-warp
+        // mask must flag them as clipped (255).
+        let mut moved_clipped = 0usize;
         for y in 0..h {
             for x in 0..w {
-                if x < 3 || x >= w - 3 || y < 3 || y >= h - 3 {
-                    pixels[y * w + x] = [1.0, 1.0, 1.0];
+                let p = rgb.get_pixel(x, y).0;
+                let saturated = p[0] >= clip.thresholds[0]
+                    || p[1] >= clip.thresholds[1]
+                    || p[2] >= clip.thresholds[2];
+                let expected = if saturated { 255 } else { 0 };
+                assert_eq!(mask.get_pixel(x, y)[0], expected, "mismatch at ({x}, {y})");
+                let inside_sensor_border = x >= 6 && x < w - 6 && y >= 6 && y < h - 6;
+                if inside_sensor_border && saturated {
+                    moved_clipped += 1;
                 }
             }
         }
-        let warp =
-            crate::dng_opcodes::Opcode::WarpRectilinear(crate::dng_opcodes::WarpRectilinear {
-                coefficients: vec![[1.25, 0.0, 0.0, 0.0, 0.0, 0.0]; 3],
-                centre: (0.5, 0.5),
-            });
-        let frame = crate::dng_opcodes::Stage3Frame {
-            left: 0.0,
-            top: 0.0,
-            width: w as f64,
-            height: h as f64,
-            scale: 1.0,
-        };
-        crate::dng_opcodes::apply_opcodes(
-            &[warp],
-            &mut pixels,
-            w,
-            h,
-            frame,
-            None,
-            crate::dng_opcodes::WarpPlanes::Camera,
+        assert!(
+            moved_clipped > 0,
+            "warp must pull clipped border pixels inside sensor border to prove alignment"
         );
-        let flat: Vec<f32> = pixels.iter().flat_map(|p| *p).collect();
-        let warped = DynamicImage::ImageRgb32F(
-            image::Rgb32FImage::from_vec(w as u32, h as u32, flat).unwrap(),
-        );
-        let mask = build_rgb_clip_mask(&warped, [0.98, 0.98, 0.98]);
-        // At every pixel, the clip mask matches the warped RGB's saturation.
-        let rgb = warped.as_rgb32f().unwrap();
-        for y in 0..h as u32 {
-            for x in 0..w as u32 {
-                let p = rgb.get_pixel(x, y).0;
-                let expected = if p[0] >= 0.98 || p[1] >= 0.98 || p[2] >= 0.98 {
-                    255
-                } else {
-                    0
-                };
-                assert_eq!(mask.get_pixel(x, y)[0], expected, "mismatch at ({x}, {y})");
-            }
-        }
-        // Centre stays unclipped, warped outer corner is clipped.
-        assert_eq!(mask.get_pixel(16, 16)[0], 0);
-        assert_eq!(mask.get_pixel(0, 0)[0], 255);
+        // Frame centre stays unclipped.
+        assert_eq!(mask.get_pixel(w / 2, h / 2)[0], 0);
     }
 }
 
