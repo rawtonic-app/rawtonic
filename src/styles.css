@@ -179,6 +179,14 @@
     height: 100%;
   }
 
+  /* The app is one fixed-size window: the page itself never scrolls or
+     rubber-bands (SETSCR1, a scroll in Preferences shifted the whole shell). */
+  html,
+  body {
+    overflow: hidden;
+    overscroll-behavior: none;
+  }
+
   body {
     background-color: transparent;
     @apply text-text-primary font-sans;
