@@ -171,3 +171,97 @@ it('also reveals the option inside a scrolling pane around the list, not the hid
   expect(shell.scrollTop).toBe(0);
   shell.remove();
 });
+
+it('compensates in the outer pane when the inner list rounds scrollTop (SETSCR1)', () => {
+  const shell = document.createElement('div');
+  shell.style.overflowY = 'hidden';
+  const pane = document.createElement('div');
+  pane.style.overflowY = 'auto';
+  const list = document.createElement('div');
+  list.style.overflowY = 'auto';
+  const option = document.createElement('button');
+  list.appendChild(option);
+  pane.appendChild(list);
+  shell.appendChild(pane);
+  document.body.appendChild(shell);
+
+  let listScroll = 0;
+  Object.defineProperty(list, 'scrollTop', {
+    get: () => listScroll,
+    set: (v: number) => {
+      listScroll = Math.floor(v);
+    }
+  });
+  const LIST_TOP_IN_PANE = 100;
+  const PANE_BOTTOM = 300;
+  Object.defineProperty(list, 'offsetHeight', { value: WINDOW });
+  pane.getBoundingClientRect = () => rect(0, PANE_BOTTOM);
+  list.getBoundingClientRect = () =>
+    rect(LIST_TOP_IN_PANE - pane.scrollTop, LIST_TOP_IN_PANE + SCALE * WINDOW - pane.scrollTop, SCALE * WINDOW);
+  const optionTop = (ROWS - 1) * ROW + 0.6;
+  const optionBottom = ROWS * ROW + 0.6;
+  const edge = (contentY: number) => LIST_TOP_IN_PANE + SCALE * (contentY - list.scrollTop) - pane.scrollTop;
+  const over = (contentY: number) => LIST_TOP_IN_PANE + (contentY - list.scrollTop) - pane.scrollTop;
+  option.getBoundingClientRect = () => rect(edge(optionTop), edge(optionBottom), SCALE * ROW);
+
+  scrollWithin(option);
+
+  // Inner list was asked for 640.6 px but floored to 640 px, leaving 0.6 px
+  // past the list's clip edge; the outer pane must take that 0.6 px (120.6)
+  // so it clears its own clip edge instead of compounding the shortfall.
+  expect(list.scrollTop).toBe(ROWS * ROW - WINDOW);
+  expect(pane.scrollTop).toBeCloseTo(120.6, 6);
+  expect(over(optionBottom)).toBeLessThanOrEqual(PANE_BOTTOM + 1e-9);
+  expect(over(optionBottom) - (LIST_TOP_IN_PANE + WINDOW - pane.scrollTop)).toBeCloseTo(0.6, 6);
+  expect(shell.scrollTop).toBe(0);
+  shell.remove();
+});
+
+it('compensates in the outer pane when the inner list clamps scrollTop (SETSCR1)', () => {
+  const shell = document.createElement('div');
+  shell.style.overflowY = 'hidden';
+  const pane = document.createElement('div');
+  pane.style.overflowY = 'auto';
+  const list = document.createElement('div');
+  list.style.overflowY = 'auto';
+  const option = document.createElement('button');
+  list.appendChild(option);
+  pane.appendChild(list);
+  shell.appendChild(pane);
+  document.body.appendChild(shell);
+
+  let listScroll = 0;
+  Object.defineProperty(list, 'scrollTop', {
+    get: () => listScroll,
+    set: (v: number) => {
+      listScroll = Math.max(0, Math.min(15, v));
+    }
+  });
+  pane.getBoundingClientRect = () => rect(0, 300);
+  list.getBoundingClientRect = () => rect(250 - pane.scrollTop, 450 - pane.scrollTop);
+  const edge = (contentY: number) => contentY - list.scrollTop - pane.scrollTop;
+  option.getBoundingClientRect = () => rect(edge(430), edge(470));
+
+  scrollWithin(option);
+
+  // Inner list clamped at 15 instead of 20 (leaving 5 px past the list's
+  // clip edge); the pane must scroll 155, not 150, to clear its own clip edge.
+  expect(list.scrollTop).toBe(15);
+  expect(pane.scrollTop).toBe(155);
+  expect(edge(470)).toBeLessThanOrEqual(300);
+  expect(edge(470) - (450 - pane.scrollTop)).toBe(5);
+  expect(shell.scrollTop).toBe(0);
+
+  // Scrolling up when the inner list clamps at 0 also passes the remainder to the pane.
+  listScroll = 5;
+  pane.scrollTop = 250;
+  option.getBoundingClientRect = () => rect(edge(245), edge(285));
+
+  scrollWithin(option);
+
+  expect(list.scrollTop).toBe(0);
+  expect(pane.scrollTop).toBe(245);
+  expect(edge(245)).toBeGreaterThanOrEqual(0);
+  expect(shell.scrollTop).toBe(0);
+  shell.remove();
+});
