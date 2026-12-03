@@ -1376,24 +1376,38 @@ fn log_release(released: &rawtonic_runtime::memory_budget::Released) {
 static SAMPLING: AtomicBool = AtomicBool::new(false);
 
 /// Reads the app's memory every `SAMPLE` while reservations are held, for
-/// their measured peaks (`Broker::observe`).
+/// their measured peaks (`Broker::observe_epoch`).
 fn ensure_sampler() {
-    if SAMPLING.swap(true, Ordering::SeqCst) {
+    ensure_sampler_with(&BROKER, &SAMPLING, crate::memory_pressure::reading, SAMPLE);
+}
+
+fn ensure_sampler_with(
+    broker: &'static Broker,
+    sampling: &'static AtomicBool,
+    read: impl Fn() -> rawtonic_runtime::memory_budget::Reading + Send + 'static,
+    sample_every: Duration,
+) {
+    if sampling.swap(true, Ordering::SeqCst) {
         return;
     }
     let spawned = std::thread::Builder::new()
         .name("memory-broker-sampler".into())
-        .spawn(|| {
+        .spawn(move || {
             loop {
-                if let Some(app) = crate::memory_pressure::reading().app {
-                    BROKER.observe(app);
+                if let Some(epoch) = broker.sample_epoch()
+                    && let Some(app) = read().app
+                    && !broker.observe_epoch(app, epoch)
+                    && let Some(epoch) = broker.sample_epoch()
+                    && let Some(app) = read().app
+                {
+                    let _ = broker.observe_epoch(app, epoch);
                 }
-                std::thread::sleep(SAMPLE);
-                if !BROKER.holding() {
-                    SAMPLING.store(false, Ordering::SeqCst);
+                std::thread::sleep(sample_every);
+                if !broker.holding() {
+                    sampling.store(false, Ordering::SeqCst);
                     // A grant between the check and the store starts no
                     // sampler of its own: go on for it.
-                    if BROKER.holding() && !SAMPLING.swap(true, Ordering::SeqCst) {
+                    if broker.holding() && !sampling.swap(true, Ordering::SeqCst) {
                         continue;
                     }
                     return;
@@ -1401,7 +1415,7 @@ fn ensure_sampler() {
             }
         });
     if spawned.is_err() {
-        SAMPLING.store(false, Ordering::SeqCst);
+        sampling.store(false, Ordering::SeqCst);
     }
 }
 
@@ -2883,5 +2897,91 @@ mod tests {
             .expect("61.2 MP photo must keep its estimate");
         assert_eq!(big.reservation.estimate(), p61.need);
         drop(big);
+    }
+
+    #[test]
+    fn ensure_sampler_discards_stale_sample_when_reservations_change() {
+        use std::sync::atomic::AtomicUsize;
+        use std::sync::mpsc;
+
+        let broker: &'static Broker = Box::leak(Box::new(Broker::new()));
+        let sampling: &'static AtomicBool = Box::leak(Box::new(AtomicBool::new(false)));
+
+        let r_high = rawtonic_runtime::memory_budget::Reading {
+            total: 32_000 * MB,
+            available: 20_000 * MB,
+            app: Some(10_000 * MB),
+        };
+        let r_low = rawtonic_runtime::memory_budget::Reading {
+            total: 32_000 * MB,
+            available: 20_000 * MB,
+            app: Some(2_000 * MB),
+        };
+
+        let req_a = Request::new(Class::Export, "sampler job a", 1_000 * MB);
+        let res_a = broker
+            .try_reserve(req_a, &|| r_high, false, Duration::ZERO, None)
+            .unwrap()
+            .reservation;
+
+        let (in_read1_tx, in_read1_rx) = mpsc::channel();
+        let (proceed1_tx, proceed1_rx) = mpsc::channel();
+        let (tick3_tx, tick3_rx) = mpsc::channel();
+        let proceed1_rx = std::sync::Mutex::new(proceed1_rx);
+        let calls = AtomicUsize::new(0);
+
+        ensure_sampler_with(
+            broker,
+            sampling,
+            move || {
+                let n = calls.fetch_add(1, Ordering::SeqCst);
+                if n == 0 {
+                    let _ = in_read1_tx.send(());
+                    let _ = proceed1_rx.lock().unwrap().recv();
+                    r_high
+                } else {
+                    if n >= 2 {
+                        let _ = tick3_tx.send(());
+                    }
+                    rawtonic_runtime::memory_budget::Reading {
+                        total: 32_000 * MB,
+                        available: 20_000 * MB,
+                        app: Some(3_200 * MB),
+                    }
+                }
+            },
+            Duration::from_millis(5),
+        );
+
+        // Wait until the sampler has taken the epoch for A and entered read().
+        in_read1_rx
+            .recv_timeout(Duration::from_secs(2))
+            .expect("sampler entered first read");
+
+        // Replace A with B at lower app memory while the 10_000 MB sample is in flight.
+        drop(res_a);
+        let req_b = Request::new(Class::Export, "sampler job b", 1_000 * MB);
+        let res_b = broker
+            .try_reserve(req_b, &|| r_low, false, Duration::ZERO, None)
+            .unwrap()
+            .reservation;
+
+        // Unblock the stale 10_000 MB sample and wait for a subsequent periodic
+        // tick so we know the fresh 3_200 MB sample has already been observed.
+        proceed1_tx.send(()).unwrap();
+        tick3_rx
+            .recv_timeout(Duration::from_secs(2))
+            .expect("sampler continued periodic sampling");
+
+        drop(res_b);
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while sampling.load(Ordering::SeqCst) && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert!(!sampling.load(Ordering::SeqCst));
+
+        // B must reflect the 3_200 MB sample (growth +1_200 MB), not the stale
+        // 10_000 MB sample (+8_000 MB).
+        assert_eq!(broker.corrected_need(&req_b), 1_200 * MB);
     }
 }

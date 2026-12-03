@@ -575,6 +575,9 @@ struct MeasuredPeak {
 #[derive(Default)]
 struct Inner {
     next_id: u64,
+    /// Incremented whenever `held` changes (membership or estimate), so a
+    /// sampler reading memory outside the broker lock can reject stale samples.
+    epoch: u64,
     held: Vec<Entry>,
     /// P1 requests waiting for their start (`Broker::waiting_asked`).
     asked_waiting: u32,
@@ -589,6 +592,19 @@ impl Inner {
         self.held
             .iter()
             .fold(0u64, |acc, e| acc.saturating_add(e.held.estimate))
+    }
+
+    fn observe(&mut self, app_now: u64) {
+        let held_sum = self.held_estimate_sum();
+        for entry in &mut self.held {
+            if let Some(start) = entry.held.app_at_start {
+                let growth = app_now.saturating_sub(start);
+                if growth > entry.peak_growth {
+                    entry.peak_growth = growth;
+                    entry.held_estimate_at_peak = held_sum;
+                }
+            }
+        }
     }
 }
 
@@ -766,22 +782,36 @@ impl Broker {
         self.with(|inner| !inner.held.is_empty())
     }
 
+    /// Returns the current reservation epoch if any reservation is held, so a
+    /// sampler reading memory outside the broker lock can detect whether the
+    /// held set changed before applying the sample.
+    pub fn sample_epoch(&self) -> Option<u64> {
+        self.with(|inner| (!inner.held.is_empty()).then_some(inner.epoch))
+    }
+
     /// Notes the app's memory now for the peaks of the reservations held,
     /// recording the combined estimate held at the same sample when a new
     /// peak is reached.
     pub fn observe(&self, app_now: u64) {
+        self.with(|inner| inner.observe(app_now));
+    }
+
+    /// Like [`observe`](Self::observe), but ignores the sample if the held
+    /// reservations changed since `epoch` was read (preventing a sample
+    /// captured before a release or grant from being applied to changed
+    /// reservations). Returns `true` if the sample matched `epoch` or nothing
+    /// is held.
+    pub fn observe_epoch(&self, app_now: u64, epoch: u64) -> bool {
         self.with(|inner| {
-            let held_sum = inner.held_estimate_sum();
-            for entry in &mut inner.held {
-                if let Some(start) = entry.held.app_at_start {
-                    let growth = app_now.saturating_sub(start);
-                    if growth > entry.peak_growth {
-                        entry.peak_growth = growth;
-                        entry.held_estimate_at_peak = held_sum;
-                    }
-                }
+            if inner.held.is_empty() {
+                return true;
             }
-        });
+            if inner.epoch != epoch {
+                return false;
+            }
+            inner.observe(app_now);
+            true
+        })
     }
 
     /// The reservations held, as `decide` sees them.
@@ -815,6 +845,7 @@ impl Broker {
                     _ => 0,
                 };
                 e.held.estimate = grown.saturating_add(still_to_come);
+                inner.epoch = inner.epoch.wrapping_add(1);
             }
         });
     }
@@ -841,6 +872,7 @@ impl Broker {
             }
             .max(e.peak_growth);
             e.alone = false;
+            inner.epoch = inner.epoch.wrapping_add(1);
             grown
                 .saturating_sub(reservation.estimate)
                 .saturating_add(GUARD_MARGIN)
@@ -1043,6 +1075,7 @@ impl Broker {
                         pixels: request.pixels,
                         fixed_need: request.fixed_need,
                     });
+                    inner.epoch = inner.epoch.wrapping_add(1);
                     let reservation = Reservation {
                         broker: self,
                         id,
@@ -1104,6 +1137,7 @@ impl Broker {
                         if e.peak_growth == 0 {
                             e.held_estimate_at_peak = reduced;
                         }
+                        inner.epoch = inner.epoch.wrapping_add(1);
                     }
                 });
                 reservation.plan = Plan::Reduced;
@@ -1194,6 +1228,7 @@ impl Broker {
                 pixels,
                 fixed_need,
             });
+            inner.epoch = inner.epoch.wrapping_add(1);
             Reservation {
                 broker: self,
                 id,
@@ -1211,13 +1246,17 @@ impl Broker {
     fn withdraw(&self, reservation: Reservation) {
         let id = reservation.id;
         std::mem::forget(reservation);
-        self.with(|inner| inner.held.retain(|e| e.held.id != id));
+        self.with(|inner| {
+            inner.held.retain(|e| e.held.id != id);
+            inner.epoch = inner.epoch.wrapping_add(1);
+        });
     }
 
     fn release(&self, id: u64, started: Instant) -> Option<Released> {
         self.with(|inner| {
             let at = inner.held.iter().position(|e| e.held.id == id)?;
             let entry = inner.held.remove(at);
+            inner.epoch = inner.epoch.wrapping_add(1);
             if entry.alone && entry.held.app_at_start.is_some() && entry.peak_growth > 0 {
                 let scaled = entry.pixels > 0;
                 inner.measured.retain(|m| {
@@ -2534,5 +2573,77 @@ mod tests {
             )),
             1_600 * MB
         );
+    }
+
+    #[test]
+    fn observe_epoch_rejects_stale_samples_when_reservations_change() {
+        let b = broker();
+        assert_eq!(b.sample_epoch(), None);
+
+        let r_high = reading(20 * GB, 10 * GB);
+        let req_a = Request::new(Class::Export, "job a", 1_000 * MB);
+        let a = b
+            .try_reserve(req_a, &|| r_high, false, Duration::ZERO, None)
+            .unwrap()
+            .reservation;
+        let epoch_a = b.sample_epoch().expect("epoch while A is held");
+
+        // A releases and B starts at lower memory before the stale 10 GB sample
+        // is applied.
+        drop(a);
+        let r_low = reading(20 * GB, 2 * GB);
+        let req_b = Request::new(Class::Export, "job b", 1_000 * MB);
+        let b_res = b
+            .try_reserve(req_b, &|| r_low, false, Duration::ZERO, None)
+            .unwrap()
+            .reservation;
+        assert!(!b.observe_epoch(10 * GB, epoch_a));
+
+        // A fresh sample with the current epoch applies normally.
+        let epoch_b = b.sample_epoch().expect("epoch while B is held");
+        assert!(b.observe_epoch(3_200 * MB, epoch_b));
+        drop(b_res);
+        assert_eq!(b.corrected_need(&req_b), 1_200 * MB);
+
+        // If another reservation joins while a sample is in flight, the stale
+        // epoch is also rejected so held_estimate_at_peak is not skewed.
+        let c = b
+            .try_reserve(
+                Request::new(Class::Export, "job c", 1_000 * MB),
+                &|| r_low,
+                false,
+                Duration::ZERO,
+                None,
+            )
+            .unwrap()
+            .reservation;
+        let epoch_c = b.sample_epoch().expect("epoch while C is held");
+        let d = b
+            .try_reserve(
+                Request::new(Class::Export, "job d", 2_000 * MB),
+                &|| r_low,
+                false,
+                Duration::ZERO,
+                None,
+            )
+            .unwrap()
+            .reservation;
+        assert!(!b.observe_epoch(4 * GB, epoch_c));
+
+        // Releasing neighbor D while C survives must also invalidate the epoch
+        // so a sample captured while both ran is not paired with C's alone sum.
+        let epoch_cd = b.sample_epoch().expect("epoch while C and D are held");
+        drop(d);
+        assert!(!b.observe_epoch(4 * GB, epoch_cd));
+
+        // Settling C changes its estimate without changing membership; the
+        // pre-settle epoch must be rejected.
+        let epoch_c_only = b.sample_epoch().expect("epoch while C is held");
+        b.settle(&c, 750 * MB, Some(2_500 * MB));
+        assert_eq!(b.held()[0].estimate, 1_250 * MB);
+        assert!(!b.observe_epoch(4 * GB, epoch_c_only));
+
+        drop(c);
+        assert_eq!(b.sample_epoch(), None);
     }
 }
