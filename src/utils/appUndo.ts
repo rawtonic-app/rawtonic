@@ -7,6 +7,7 @@ import { notify } from '../activity/notify';
 import { debouncedSetHistory, useEditorStore } from '../store/useEditorStore';
 import { useLibraryStore } from '../store/useLibraryStore';
 import { useUIStore } from '../store/useUIStore';
+import { type Adjustments } from './adjustments';
 import { movedPath, type PathMove } from './pathKeyedState';
 import { invokeInOrder } from './catalogWrites';
 import { catalogChanged, xmpMetadataRead } from './catalogEvents';
@@ -863,6 +864,73 @@ export function clearFileUndoHistory() {
     fileRedoBlocked: true
   });
 }
+/** The Redo lists a file action clears at input time. */
+interface RedoSnapshot {
+  filesFuture: FileStep[];
+  future: Step[];
+  fileRedoBlocked: boolean;
+  fileUndoEmpty: boolean;
+}
+/** What one run of queued file actions took away: the native journal keeps
+ * its Redo list when a run is refused or rolled back, so the lists come
+ * back — but only for a run whose every action was refused, and only once.
+ * A run shares one snapshot, because a second refusal must give back the
+ * lists the first action cleared, not the already-cleared ones it saw. */
+interface FileRedoRun {
+  snapshot: RedoSnapshot;
+  /** Counts the histories: another library's lists are not these. */
+  generation: number;
+  /** `branch` before the run's first step and how many steps it took: a
+   * step that branched in between (a catalog edit, a new library) makes
+   * the snapshot stale. */
+  branch: number;
+  steps: number;
+  failed: number;
+  open: number;
+  /** The open photograph's History before the run's first action cut its
+   * redo part, and the cut itself. */
+  editorHistory: { before: Adjustments[]; cut: Adjustments[] } | null;
+}
+let fileRedoRun: FileRedoRun | null = null;
+/** Joins the run of queued file actions (or opens one) and returns it. */
+function joinFileRedoRun(branchBefore: number, historyBefore: Adjustments[], historyCut: Adjustments[] | null) {
+  const run: FileRedoRun =
+    fileRedoRun && fileRedoRun.open > 0 && fileRedoRun.generation === historyGeneration
+      ? fileRedoRun
+      : {
+          snapshot: (({ filesFuture, future, fileRedoBlocked, fileUndoEmpty }) => ({
+            filesFuture,
+            future,
+            fileRedoBlocked,
+            fileUndoEmpty
+          }))(useCatalogUndoStore.getState()),
+          generation: historyGeneration,
+          branch: branchBefore,
+          steps: 0,
+          failed: 0,
+          open: 0,
+          editorHistory: null
+        };
+  fileRedoRun = run;
+  run.steps++;
+  run.open++;
+  if (historyCut && !run.editorHistory) run.editorHistory = { before: historyBefore, cut: historyCut };
+  return run;
+}
+/** An action of the run is over. The last one hands back what the run took
+ * when every action of it was refused; one that committed cleared the
+ * native journal's Redo list for real and keeps the lists empty. */
+function leaveFileRedoRun(run: FileRedoRun, failed: boolean) {
+  if (failed) run.failed++;
+  run.open--;
+  if (run.open > 0) return;
+  if (fileRedoRun === run) fileRedoRun = null;
+  if (run.failed < run.steps) return;
+  if (run.generation !== historyGeneration || branch !== run.branch + run.steps) return;
+  useCatalogUndoStore.setState(run.snapshot);
+  const now = useEditorStore.getState();
+  if (run.editorHistory && now.history === run.editorHistory.cut) now.setEditor({ history: run.editorHistory.before });
+}
 export function fileAction<T>(
   work: () => Promise<T>,
   kind = 'file',
@@ -871,25 +939,22 @@ export function fileAction<T>(
   paths?: readonly string[]
 ): Promise<T> {
   debouncedSetHistory.flush();
+  const branchBefore = branch;
   branch++;
   const actionBranch = branch;
-  const actionHistory = historyGeneration;
   const editor = useEditorStore.getState();
-  // What a failed action gives back (the native journal keeps its Redo
-  // list when a run is refused or rolled back): the Redo lists and the open
-  // photo's redo history, unless something else happened meanwhile.
-  const redoBefore = (({ filesFuture, future, fileRedoBlocked, fileUndoEmpty }) => ({
-    filesFuture,
-    future,
-    fileRedoBlocked,
-    fileUndoEmpty
-  }))(useCatalogUndoStore.getState());
   const historyBefore = editor.history;
   let historyCut: typeof editor.history | null = null;
   if (editor.historyIndex < editor.history.length - 1) {
     historyCut = editor.history.slice(0, editor.historyIndex + 1);
     editor.setEditor({ history: historyCut });
   }
+  // What a failed action gives back (the native journal keeps its Redo
+  // list when a run is refused or rolled back): the Redo lists and the open
+  // photo's redo history, unless something else happened meanwhile. Queued
+  // actions share one run, so a second refusal gives back the lists the
+  // first one cleared instead of the snapshot it took of them.
+  const run = joinFileRedoRun(branchBefore, historyBefore, historyCut);
   const step: FileStep = { order: nextUndoOrder(), kind };
   useCatalogUndoStore.setState((s) => ({
     filesPast: [...s.filesPast, step],
@@ -928,12 +993,7 @@ export function fileAction<T>(
                 ...(committed ? { fileRedoBlocked: actionBranch !== branch } : {})
               }
         );
-        // Only into the history it was taken from (no other library opened).
-        if (failed && actionBranch === branch && actionHistory === historyGeneration) {
-          useCatalogUndoStore.setState(redoBefore);
-          const now = useEditorStore.getState();
-          if (historyCut && now.history === historyCut) now.setEditor({ history: historyBefore });
-        }
+        leaveFileRedoRun(run, failed);
       }
     },
     'file',

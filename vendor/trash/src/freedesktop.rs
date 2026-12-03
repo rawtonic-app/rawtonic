@@ -596,16 +596,72 @@ fn move_items_no_replace(src: impl AsRef<Path>, dst: impl AsRef<Path>) -> Result
     // A copy splits hard links and cannot be put back by a rename, so a Trash
     // on another device refuses the item before anything is made there (the
     // error keeps `CrossesDevices`); nothing is ever removed from the Trash.
-    let device = |p: &Path| p.symlink_metadata().map(|m| m.dev()).map_err(|e| (p.to_owned(), e));
-    let trash_folder = dst.parent().unwrap_or(dst);
-    if device(src)? != device(trash_folder)? {
+    // The item is renamed as the link it is (`symlink_metadata`), while the
+    // destination *folder* decides the device with the link followed
+    // (`metadata`): the home Trash's `files` folder may be a symlink onto the
+    // item's own drive, and then the rename does not cross devices.
+    let src_device = src.symlink_metadata().map(|m| m.dev()).map_err(|e| (src.to_owned(), e))?;
+    let files_folder = dst.parent().unwrap_or(dst);
+    let files_device = std::fs::metadata(files_folder)
+        .map(|m| m.dev())
+        .map_err(|e| (files_folder.to_owned(), e))?;
+    if src_device != files_device {
         return Err((src.to_owned(), std::io::Error::from(ErrorKind::CrossesDevices)));
     }
 
-    try_creating_placeholders(src, dst)?;
-    // Still possible on one device (e.g. across bind mounts): the rename's
-    // error is returned and the empty placeholder stays, as upstream.
-    std::fs::rename(src, dst).map_err(|e| (src.to_owned(), e))
+    // One atomic rename that refuses a taken name (`RENAME_NOREPLACE`): no
+    // empty placeholder whose ownership another Trash client could take over.
+    match rename_no_replace(src, dst) {
+        Ok(()) => Ok(()),
+        Err(error) if no_replace_unsupported(&error) => {
+            // The kernel or the file system has no atomic no-replace rename:
+            // upstream's placeholder path, with the residual race
+            // RAWTONIC_PATCH.md describes.
+            try_creating_placeholders(src, dst)?;
+            std::fs::rename(src, dst).map_err(|e| (src.to_owned(), e))
+        }
+        // The name was taken meanwhile: the caller tries the next appendage.
+        Err(error) if error.kind() == ErrorKind::AlreadyExists => Err((dst.to_owned(), error)),
+        Err(error) => Err((src.to_owned(), error)),
+    }
+}
+
+/// A rename that refuses a taken destination name, atomically (`renameat2`
+/// with `RENAME_NOREPLACE`). Without it a placeholder file would have to be
+/// created first, and another Trash client could clear it and trash a
+/// same-named item in the gap, which the plain rename would then overwrite.
+#[cfg(target_os = "linux")]
+fn rename_no_replace(src: &Path, dst: &Path) -> std::io::Result<()> {
+    use std::ffi::CString;
+    let path = |p: &Path| {
+        CString::new(p.as_os_str().as_bytes())
+            .map_err(|_| std::io::Error::new(ErrorKind::InvalidInput, "a path with a NUL byte"))
+    };
+    let (src, dst) = (path(src)?, path(dst)?);
+    let result = unsafe {
+        libc::renameat2(libc::AT_FDCWD, src.as_ptr(), libc::AT_FDCWD, dst.as_ptr(), libc::RENAME_NOREPLACE)
+    };
+    if result == 0 { Ok(()) } else { Err(std::io::Error::last_os_error()) }
+}
+
+/// The BSDs have no `renameat2`.
+#[cfg(not(target_os = "linux"))]
+fn rename_no_replace(_src: &Path, _dst: &Path) -> std::io::Result<()> {
+    Err(std::io::Error::new(ErrorKind::Unsupported, "renameat2 is Linux only"))
+}
+
+/// The kernel or the file system has no atomic no-replace rename: `ENOSYS`
+/// on kernels before 3.15, `EINVAL` and `EOPNOTSUPP` on file systems that do
+/// not implement it (some FUSE and network ones, for example). Only then the
+/// placeholder path is used.
+#[cfg(target_os = "linux")]
+fn no_replace_unsupported(error: &std::io::Error) -> bool {
+    matches!(error.raw_os_error(), Some(libc::ENOSYS) | Some(libc::EINVAL) | Some(libc::EOPNOTSUPP))
+}
+
+#[cfg(not(target_os = "linux"))]
+fn no_replace_unsupported(_error: &std::io::Error) -> bool {
+    true
 }
 
 fn try_creating_placeholders(src: impl AsRef<Path>, dst: impl AsRef<Path>) -> Result<(), FsError> {

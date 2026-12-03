@@ -27,10 +27,24 @@ copy them.
 The check comes before anything is made in the Trash: when the item and the
 Trash's `files` folder are on different devices (`st_dev`), the move returns
 `CrossesDevices` without reserving a name there, and the receipt written
-before it is removed as upstream does on any failed move. Nothing is ever
-unlinked from the Trash by this change. A rename that still crosses mounts
-of one device (bind mounts) fails with `EXDEV` too and leaves upstream's
-empty placeholder, as upstream does for every failed rename.
+before it is removed as upstream does on any failed move. The item's own
+device is read without following links (a symlink is renamed as the link it
+is), the `files` folder with them: it may be a symlink onto the item's own
+drive, and then the move does not cross devices. Nothing is ever unlinked
+from the Trash by this change. A rename that still crosses mounts of one
+device (bind mounts) fails with `EXDEV` and leaves nothing behind.
+
+A free name in the Trash is taken with `renameat2(RENAME_NOREPLACE)` on
+Linux. Upstream created an empty placeholder (`create_new` / `create_dir`)
+and renamed over it, which another Trash client could clear between the two
+calls: a same-named item it trashed in that gap was then overwritten and
+lost its only name. The one atomic rename needs no placeholder, so nothing
+of ours is in the Trash for another program to take over. A name that is
+taken answers `EEXIST` (`AlreadyExists`) and the move tries the next
+appendage (`.2`, `.3`, …) as before. Where the kernel (before 3.15) or the
+file system has no `RENAME_NOREPLACE` (`ENOSYS`, `EINVAL`, `EOPNOTSUPP`, as
+some FUSE and network file systems answer), the placeholder path stays with
+its residual race; the BSDs have no `renameat2` at all and take that path.
 
 Rawtonic's tests: `rawtonic-app file_operations::tests::foreign_drive` (run by
 `scripts/test-linux-trash-drives.sh` on real second file systems).

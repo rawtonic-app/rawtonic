@@ -438,6 +438,80 @@ it('a refused file action keeps file Redo; a successful one discards it (G40)', 
   expect(useCatalogUndoStore.getState().filesFuture).toEqual([]);
 });
 
+it('two queued file refusals give the Redo lists back, not the already-cleared ones (G40)', async () => {
+  const { fileAction, fileOperationTravel } = await import('./appUndo');
+  useUIStore.setState({ activeView: 'library' });
+  const renamed = { id: 'rename-1', kind: 'rename' };
+  await fileAction(async () => renamed);
+  await undo(async () => {
+    fileOperationTravel('undo', renamed);
+  });
+  // The open photograph's History has a redo part of its own, which a file
+  // action cuts (`pushHistory` would branch and clear the file Redo).
+  const history = [
+    INITIAL_ADJUSTMENTS,
+    { ...INITIAL_ADJUSTMENTS, exposure: 1 },
+    { ...INITIAL_ADJUSTMENTS, exposure: 2 }
+  ];
+  useEditorStore.setState({ history, historyIndex: 0 });
+  const before = useCatalogUndoStore.getState();
+  expect(before.filesFuture).toHaveLength(1);
+  expect(useEditorStore.getState().history).toEqual(history);
+
+  // Two Move to Trash actions queued back to back, both refused by the
+  // drive's Trash: nothing moved and the native journal still has the
+  // rename, so the second refusal must give back what the first cleared.
+  let refuse!: () => void;
+  const first = fileAction(
+    () => new Promise<never>((_, reject) => (refuse = () => reject('has no usable Trash on its drive'))),
+    'trash'
+  );
+  const second = fileAction(() => Promise.reject('has no usable Trash on its drive'), 'trash');
+  await vi.waitFor(() => expect(refuse).toBeTypeOf('function'));
+  refuse();
+  await expect(first).rejects.toBe('has no usable Trash on its drive');
+  await expect(second).rejects.toBe('has no usable Trash on its drive');
+
+  const after = useCatalogUndoStore.getState();
+  expect(after.filesFuture).toEqual(before.filesFuture);
+  expect(after.fileRedoBlocked).toBe(before.fileRedoBlocked);
+  expect(after.fileUndoEmpty).toBe(before.fileUndoEmpty);
+  expect(after.filesPast).toEqual(before.filesPast);
+  expect(useEditorStore.getState().history).toEqual(history);
+  const redoFile = vi.fn();
+  await redo(redoFile);
+  expect(redoFile).toHaveBeenCalled();
+});
+
+it('a committed action in a run of file actions keeps the Redo lists empty', async () => {
+  const { fileAction, fileOperationTravel } = await import('./appUndo');
+  useUIStore.setState({ activeView: 'library' });
+  const renamed = { id: 'rename-1', kind: 'rename' };
+  await fileAction(async () => renamed);
+  await undo(async () => {
+    fileOperationTravel('undo', renamed);
+  });
+  expect(useCatalogUndoStore.getState().filesFuture).toHaveLength(1);
+
+  // The first action commits: the native journal cleared its Redo list, so
+  // the refusal of the second one must not bring the old lists back.
+  let finish!: (value: { id: string; kind: string }) => void;
+  const first = fileAction(
+    () =>
+      new Promise<{ id: string; kind: string }>((resolve) => {
+        finish = resolve;
+      }),
+    'trash'
+  );
+  const second = fileAction(() => Promise.reject('has no usable Trash on its drive'), 'trash');
+  await vi.waitFor(() => expect(finish).toBeTypeOf('function'));
+  finish({ id: 'trash-1', kind: 'trash' });
+  await first;
+  await expect(second).rejects.toBe('has no usable Trash on its drive');
+  expect(useCatalogUndoStore.getState().filesFuture).toEqual([]);
+  expect(useCatalogUndoStore.getState().fileRedoBlocked).toBe(true);
+});
+
 it('a new metadata branch prevents the discarded native file redo from returning', async () => {
   const { fileAction, fileOperationTravel } = await import('./appUndo');
   useUIStore.setState({ activeView: 'library' });

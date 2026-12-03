@@ -3314,6 +3314,74 @@ mod tests {
             (photo, other.to_path_buf())
         }
 
+        /// A private data home for one test: `XDG_DATA_HOME` names it while
+        /// the test runs and goes back to what it was afterwards.
+        struct DataHome {
+            previous: Option<std::ffi::OsString>,
+            dir: tempfile::TempDir,
+        }
+
+        impl DataHome {
+            fn new() -> Self {
+                let dir = tempfile::tempdir().unwrap();
+                let previous = std::env::var_os("XDG_DATA_HOME");
+                // SAFETY: the tests of this module run one after another
+                // (`scripts/test-linux-trash-drives.sh` passes
+                // `--test-threads=1`), so nothing else reads the environment
+                // while this test runs.
+                unsafe { std::env::set_var("XDG_DATA_HOME", dir.path()) };
+                Self { previous, dir }
+            }
+        }
+
+        impl Drop for DataHome {
+            fn drop(&mut self) {
+                match self.previous.take() {
+                    Some(value) => unsafe { std::env::set_var("XDG_DATA_HOME", value) },
+                    None => unsafe { std::env::remove_var("XDG_DATA_HOME") },
+                }
+            }
+        }
+
+        /// The home Trash's `files` folder is a symlink onto the item's own
+        /// drive (a person can point it at a bigger drive): the device check
+        /// follows the link, so an item on a drive without its own usable
+        /// Trash is not falsely refused, and it lands on the drive the link
+        /// points to (HLT3, G40).
+        #[test]
+        #[ignore]
+        fn a_symlinked_home_trash_files_folder_on_the_items_drive_takes_it() {
+            let Some(dir) = folder("RAWTONIC_TEST_FOREIGN_DRIVE") else {
+                return;
+            };
+            let drive = tempfile::tempdir_in(dir).unwrap();
+            let drive = drive.path().canonical().unwrap();
+            let data = DataHome::new();
+            // `files` is a symlink to a folder on the item's drive; `info`
+            // stays in the home Trash.
+            fs::create_dir_all(data.dir.path().join("Trash")).unwrap();
+            let files = drive.join("trash-files");
+            fs::create_dir(&files).unwrap();
+            std::os::unix::fs::symlink(&files, data.dir.path().join("Trash/files")).unwrap();
+
+            let photo = drive.join("G.RAF");
+            fs::write(&photo, "raw bytes of G.RAF").unwrap();
+            let item = PlatformTrash.trash(&photo).unwrap();
+            assert!(!photo.exists());
+            assert!(PlatformTrash.contains(&item), "{item}");
+
+            let trashed = files.join("G.RAF");
+            assert_eq!(fs::read_to_string(&trashed).unwrap(), "raw bytes of G.RAF");
+            let on_drive = fs::metadata(&trashed).unwrap();
+            let own = fs::metadata(&drive).unwrap();
+            assert_eq!(on_drive.dev(), own.dev(), "not on the item's own drive");
+
+            // Undo puts it back through the same symlinked folder.
+            PlatformTrash.restore(&item, &photo).unwrap();
+            assert_eq!(fs::read_to_string(&photo).unwrap(), "raw bytes of G.RAF");
+            assert!(!PlatformTrash.contains(&item));
+        }
+
         fn assert_linked(one: &Path, two: &Path, bytes: &str) {
             let (a, b) = (fs::metadata(one).unwrap(), fs::metadata(two).unwrap());
             assert_eq!(
