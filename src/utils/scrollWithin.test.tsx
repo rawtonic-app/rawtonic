@@ -78,6 +78,48 @@ it('reveals the option at the end of a long list that is still scaling open, and
   again.shell.remove();
 });
 
+it('reveals the option with the animation over, in the list and in the pane clipping it (SETSCR1)', () => {
+  const shell = document.createElement('div');
+  shell.style.overflowY = 'hidden';
+  const pane = document.createElement('div');
+  pane.style.overflowY = 'auto';
+  const list = document.createElement('div');
+  list.style.overflowY = 'auto';
+  const option = document.createElement('button');
+  list.appendChild(option);
+  pane.appendChild(list);
+  shell.appendChild(pane);
+  document.body.appendChild(shell);
+  // A 300 px pane clips the lower part of the list hanging in it from 100:
+  // the same 320 px window over 24 rows of 40 px, its top edge staying where
+  // it is through the scale.
+  const LIST_TOP_IN_PANE = 100;
+  const PANE_BOTTOM = 300;
+  Object.defineProperty(list, 'offsetHeight', { value: WINDOW });
+  pane.getBoundingClientRect = () => rect(0, PANE_BOTTOM);
+  list.getBoundingClientRect = () =>
+    rect(LIST_TOP_IN_PANE - pane.scrollTop, LIST_TOP_IN_PANE + SCALE * WINDOW - pane.scrollTop, SCALE * WINDOW);
+  const edge = (contentY: number) => LIST_TOP_IN_PANE + SCALE * (contentY - list.scrollTop) - pane.scrollTop;
+  // Where the same edge sits with the opening animation over.
+  const over = (contentY: number) => LIST_TOP_IN_PANE + (contentY - list.scrollTop) - pane.scrollTop;
+  option.getBoundingClientRect = () => rect(edge((ROWS - 1) * ROW), edge(ROWS * ROW), SCALE * ROW);
+
+  scrollWithin(option);
+
+  // The list shows its last row at its own edge, and the pane then brings the
+  // list's lower edge up by 120 px; the scaled measurement alone would leave
+  // the pane 16 px short (the row still clipped when the list has grown).
+  expect(list.scrollTop).toBeCloseTo(ROWS * ROW - WINDOW, 6);
+  expect(pane.scrollTop).toBe(120);
+  expect(over(ROWS * ROW)).toBeLessThanOrEqual(PANE_BOTTOM);
+  // While the list is still scaled it has to be inside the list and the pane.
+  expect(edge(ROWS * ROW)).toBeLessThanOrEqual(LIST_TOP_IN_PANE + SCALE * WINDOW - pane.scrollTop);
+  expect(edge(ROWS * ROW)).toBeLessThanOrEqual(PANE_BOTTOM);
+  expect(edge((ROWS - 1) * ROW)).toBeGreaterThanOrEqual(LIST_TOP_IN_PANE - pane.scrollTop);
+  expect(shell.scrollTop).toBe(0);
+  shell.remove();
+});
+
 it('moves a list and the pane around it, each by the scroll it got, not the hidden shell (SETSCR1)', () => {
   const shell = document.createElement('div');
   shell.style.overflowY = 'hidden';
