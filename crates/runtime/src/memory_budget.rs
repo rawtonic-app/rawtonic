@@ -2639,7 +2639,8 @@ mod tests {
         // Settling C changes its estimate without changing membership; the
         // pre-settle epoch must be rejected.
         let epoch_c_only = b.sample_epoch().expect("epoch while C is held");
-        b.settle(&c, 500 * MB, Some(2_500 * MB));
+        b.settle(&c, 750 * MB, Some(2_500 * MB));
+        assert_eq!(b.held()[0].estimate, 1_250 * MB);
         assert!(!b.observe_epoch(4 * GB, epoch_c_only));
 
         drop(c);
