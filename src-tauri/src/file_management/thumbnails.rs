@@ -2966,6 +2966,33 @@ pub(crate) fn generate_single_thumbnail_and_cache(
     app_handle: &AppHandle,
     settings: &AppSettings,
 ) -> Option<CachedThumbnails> {
+    generate_single_thumbnail_and_publish(
+        path_str,
+        thumb_cache_dir,
+        gpu_context,
+        preloaded_image,
+        force_regenerate,
+        app_handle,
+        settings,
+        |save| save(),
+    )
+}
+
+/// Like [`generate_single_thumbnail_and_cache`], but runs the cache write,
+/// `.latest` pointer update and caller publication inside `publish`, so an
+/// open-photo save can atomically verify its ticket is still newest before
+/// writing or announcing tiles.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn generate_single_thumbnail_and_publish(
+    path_str: &str,
+    thumb_cache_dir: &Path,
+    gpu_context: Option<&GpuContext>,
+    preloaded_image: Option<PreloadedThumbnailSource<'_>>,
+    force_regenerate: bool,
+    app_handle: &AppHandle,
+    settings: &AppSettings,
+    publish: impl FnOnce(&mut dyn FnMut() -> Option<CachedThumbnails>) -> Option<CachedThumbnails>,
+) -> Option<CachedThumbnails> {
     // One read of each sidecar for the lookup and the render (CRD6).
     rawtonic_export::sidecars::with_sidecars_kept(|| {
         cache_or_make_thumbnail(
@@ -2976,6 +3003,7 @@ pub(crate) fn generate_single_thumbnail_and_cache(
             force_regenerate,
             app_handle,
             settings,
+            publish,
         )
     })
 }
@@ -2989,6 +3017,7 @@ fn cache_or_make_thumbnail(
     force_regenerate: bool,
     app_handle: &AppHandle,
     settings: &AppSettings,
+    publish: impl FnOnce(&mut dyn FnMut() -> Option<CachedThumbnails>) -> Option<CachedThumbnails>,
 ) -> Option<CachedThumbnails> {
     // Developing again needs the file; an evicted original is not downloaded
     // for it (and the cache entry itself would open it for its camera).
@@ -3007,13 +3036,13 @@ fn cache_or_make_thumbnail(
     }
 
     let mut embedded = false;
-    let made = generate_thumbnail_with_source(
+    let mut made = Some(generate_thumbnail_with_source(
         path_str,
         gpu_context,
         preloaded_image,
         app_handle,
         &mut embedded,
-    );
+    ));
     // The render took the recipe's LUT from the same cache.
     entry.lut_missing = entry.lut.as_deref().is_some_and(|lut| {
         crate::lut_processing::get_or_load_lut(
@@ -3022,13 +3051,18 @@ fn cache_or_make_thumbnail(
         )
         .is_err()
     });
-    let made = made.and_then(|image| entry.save(path_str, &image, embedded, settings));
-    if let Err(error) = made {
-        emit_thumbnail_cache_setup_error(app_handle, path_str, &format!("{error:#}"));
-        log::warn!("Thumbnail of {path_str} not made: {error:#}");
-        return None;
-    }
-    Some(entry.paths())
+    publish(&mut || {
+        let made = made
+            .take()
+            .expect("thumbnail publish callback invoked once")
+            .and_then(|image| entry.save(path_str, &image, embedded, settings));
+        if let Err(error) = made {
+            emit_thumbnail_cache_setup_error(app_handle, path_str, &format!("{error:#}"));
+            log::warn!("Thumbnail of {path_str} not made: {error:#}");
+            return None;
+        }
+        Some(entry.paths())
+    })
 }
 
 /// Makes `path`'s thumbnails again after its preview proxy was written (the

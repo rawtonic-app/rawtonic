@@ -368,6 +368,13 @@ impl HeldAnswer for rawtonic_runtime::memory_budget::Reservation {
 /// rounded up.
 pub(crate) const THUMBNAIL_BYTES_PER_PIXEL: u64 = 42;
 
+/// Extra full-resolution RAW decode overhead when an open photo's saved
+/// thumbnail cannot reuse `original_image` (for example right after Negative
+/// was toggled and no replacement decode arrived). Added on top of
+/// `THUMBNAIL_BYTES_PER_PIXEL` (`42 + 20 = 62` B/px, conservatively above the
+/// ~50–54 B/px measured on 12.6 MP fallback renders in G64/NGA2).
+pub(crate) const THUMBNAIL_DECODE_BYTES_PER_PIXEL: u64 = AI_DENOISE_DECODE_BYTES_PER_PIXEL;
+
 /// What became of a saved thumbnail of the open photo asking to render
 /// from its full decode ([`admit_open_photo_thumbnail`]).
 pub(crate) enum ThumbnailAdmission {
@@ -400,6 +407,7 @@ static THUMBNAIL_TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
 pub(crate) fn admit_open_photo_thumbnail(
     pixels: u64,
     cached_base: impl Fn() -> Option<u64>,
+    mut needs_full_decode: impl FnMut() -> bool,
     superseded: impl Fn() -> bool,
     left: impl Fn() -> bool,
 ) -> ThumbnailAdmission {
@@ -419,10 +427,10 @@ pub(crate) fn admit_open_photo_thumbnail(
             };
             // Asked at each attempt with the turn (the sidecar is read):
             // the Library's thumbnails may push the cached base out
-            // meanwhile.
+            // meanwhile, or the replacement open-photo decode may have landed.
             if let Some(turn) = turn
                 && let Ok(granted) = BROKER.try_reserve(
-                    open_photo_thumbnail_request(pixels, cached_base()),
+                    open_photo_thumbnail_request(pixels, cached_base(), needs_full_decode()),
                     &crate::memory_pressure::reading,
                     false,
                     start.elapsed(),
@@ -441,14 +449,18 @@ pub(crate) fn admit_open_photo_thumbnail(
 }
 
 /// The budget's request of a saved thumbnail of the open photo rendering
-/// from its full decode of `pixels` ([`admit_open_photo_thumbnail`]), or
-/// from the base of `cached_base` pixels its last render cached: no
-/// full-resolution copy (+0 MB in 4 of 4 such renders in WBRK5), but the
-/// flip, straighten and crop of that base, counted at the same bytes per
-/// pixel of the base (review r3: a tight crop keeps it at up to full
-/// resolution). Either takes its turn after the frame and the
-/// photographer's requests.
-fn open_photo_thumbnail_request(pixels: u64, cached_base: Option<u64>) -> Request {
+/// from its full decode of `pixels` ([`admit_open_photo_thumbnail`]), from a
+/// full-RAW fallback decode when `needs_full_decode` is set, or from the base
+/// of `cached_base` pixels its last render cached: no full-resolution copy
+/// (+0 MB in 4 of 4 such renders in WBRK5), but the flip, straighten and crop
+/// of that base, counted at the same bytes per pixel of the base (review r3:
+/// a tight crop keeps it at up to full resolution). Either takes its turn
+/// after the frame and the photographer's requests.
+fn open_photo_thumbnail_request(
+    pixels: u64,
+    cached_base: Option<u64>,
+    needs_full_decode: bool,
+) -> Request {
     // Labels of their own: the broker corrects an estimate by its label's
     // measured peaks, and a rebuild's must not raise a cached render's
     // (review r2).
@@ -457,6 +469,12 @@ fn open_photo_thumbnail_request(pixels: u64, cached_base: Option<u64>) -> Reques
             Class::Export,
             "saved thumbnail of the open photo from its cached base",
             base.min(pixels).saturating_mul(THUMBNAIL_BYTES_PER_PIXEL),
+        )
+    } else if needs_full_decode {
+        Request::new(
+            Class::Export,
+            "saved thumbnail of the open photo with full decode",
+            pixels.saturating_mul(THUMBNAIL_BYTES_PER_PIXEL + THUMBNAIL_DECODE_BYTES_PER_PIXEL),
         )
     } else {
         Request::new(
@@ -1870,7 +1888,7 @@ mod tests {
         use rawtonic_runtime::memory_budget::Reading;
         let broker: &'static Broker = Box::leak(Box::new(Broker::new()));
         let pixels = 8688 * 5792;
-        let request = open_photo_thumbnail_request(pixels, None);
+        let request = open_photo_thumbnail_request(pixels, None, false);
         assert!(request.need >= 2021 * MB, "{} MB", request.need / MB);
         let after_the_hold = Reading {
             total: 15_859 * MB,
@@ -1890,7 +1908,7 @@ mod tests {
         assert!(
             broker
                 .try_reserve(
-                    open_photo_thumbnail_request(pixels, None),
+                    open_photo_thumbnail_request(pixels, None, false),
                     &|| freed,
                     false,
                     Duration::ZERO,
@@ -1898,10 +1916,21 @@ mod tests {
                 )
                 .is_ok()
         );
+        // A full-RAW fallback (no matching preloaded decode) reserves the
+        // extra decode overhead on top of the thumbnail work.
+        let fallback = open_photo_thumbnail_request(pixels, None, true);
+        assert_eq!(
+            fallback.need,
+            pixels * (THUMBNAIL_BYTES_PER_PIXEL + THUMBNAIL_DECODE_BYTES_PER_PIXEL)
+        );
+        assert!(matches!(
+            broker.try_reserve(fallback, &|| freed, false, Duration::ZERO, None),
+            Err(Wait::Memory { .. })
+        ));
         // The rebuild measured its peak (+2021 MB as in WBRK5).
         let rebuild = broker
             .try_reserve(
-                open_photo_thumbnail_request(pixels, None),
+                open_photo_thumbnail_request(pixels, None, false),
                 &|| freed,
                 false,
                 Duration::ZERO,
@@ -1915,7 +1944,7 @@ mod tests {
         // from the base its last render cached: it adds no full-resolution
         // copy and renders at once (review r1), whatever a rebuild took
         // before (review r2).
-        let cached = open_photo_thumbnail_request(pixels, Some(1280 * 853));
+        let cached = open_photo_thumbnail_request(pixels, Some(1280 * 853), false);
         assert!(cached.need < 50 * MB);
         assert!(
             broker
@@ -1925,8 +1954,8 @@ mod tests {
         // A base a tight crop kept at full resolution is flipped and
         // straightened at that size: counted as a rebuild (review r3).
         assert_eq!(
-            open_photo_thumbnail_request(pixels, Some(pixels)).need,
-            open_photo_thumbnail_request(pixels, None).need
+            open_photo_thumbnail_request(pixels, Some(pixels), false).need,
+            open_photo_thumbnail_request(pixels, None, false).need
         );
     }
 
