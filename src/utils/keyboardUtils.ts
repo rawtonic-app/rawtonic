@@ -552,6 +552,15 @@ export const KEYBIND_DEFINITIONS: KeybindDefinition[] = [
     section: 'library'
   },
   {
+    // Lightroom's Select Flagged Photos: every picked photograph of the
+    // view. ⌥⌘A there; ⌘⌥A shows the activity centre here, so it starts
+    // unbound and is assignable (Preferences).
+    action: 'select_flagged',
+    description: 'appMenu.items.select_flagged',
+    defaultCombo: [],
+    section: 'library'
+  },
+  {
     // Lightroom's Show in Finder.
     action: 'show_in_finder',
     description: 'settings.keybinds.actions.show_in_finder',
@@ -732,6 +741,15 @@ export const KEYBIND_DEFINITIONS: KeybindDefinition[] = [
     section: 'editing'
   },
   {
+    // Lightroom's New Snapshot: the current edit kept under a name of its
+    // own (StudioSnapshots). ⌘N opens a session or catalog and ⇧⌘S syncs
+    // the settings; ⇧⌘N is free in Lightroom and Capture One.
+    action: 'new_snapshot',
+    description: 'appMenu.items.new_snapshot',
+    defaultCombo: ['ctrl', 'shift', 'KeyN'],
+    section: 'editing'
+  },
+  {
     action: 'auto_adjust',
     description: 'settings.keybinds.actions.auto_adjust',
     // Capture One; Lightroom uses ⌘U.
@@ -824,17 +842,24 @@ export function effectiveCombos(def: KeybindDefinition, keybinds?: Record<string
   return [def.defaultCombo, ...(def.aliasCombos ?? [])].filter((combo) => combo.length > 0);
 }
 
-/** Combo string ("ctrl+shift+KeyC") → actions bound to it, in definition
- * order; actions scoped to different views may share a key. */
+/** Combo string ("ctrl+shift+KeyC") → actions bound to it: first the ones
+ * the user bound to that key, then the rest, each group in the table's
+ * order; actions scoped to different views may share a key. The first
+ * action that can act runs, so a key the user assigned keeps working when a
+ * later version gives the same key to a new action's default, and two
+ * bindings of the user's keep their order (CX14's follow-up, G53). */
 export function buildComboMap(keybinds?: Record<string, string[]> | null): Map<string, string[]> {
-  const map = new Map<string, string[]>();
+  const groups = new Map<string, { own: string[]; rest: string[] }>();
   for (const def of KEYBIND_DEFINITIONS) {
+    const own = keybinds?.[def.action];
     for (const combo of effectiveCombos(def, keybinds)) {
       const key = combo.join('+');
-      map.set(key, [...(map.get(key) ?? []), def.action]);
+      const group = groups.get(key) ?? { own: [], rest: [] };
+      (own?.length ? group.own : group.rest).push(def.action);
+      groups.set(key, group);
     }
   }
-  return map;
+  return new Map([...groups].map(([key, group]) => [key, [...group.own, ...group.rest]]));
 }
 
 /** Actions that share a key with another action; the shortcut editor marks them. */

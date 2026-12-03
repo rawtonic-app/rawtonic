@@ -324,11 +324,10 @@ mod tests {
     /// compacting a subset) and its cascades read the photograph's own
     /// records, not every record of the library (VIDX1, G72): the cascades to
     /// its versions, album memberships and recipes had no plain index to find
-    /// them by before schema 42. Not covered: the cleanup of unreferenced
-    /// recipe blobs that a permanent Trash removal runs after it
-    /// (`prune_blobs`), which still reads every blob (open, see the gap file).
+    /// them by before schema 42. Blob cleanup has its own step-count test
+    /// through `Library::forget_at`.
     #[test]
-    fn removing_one_photograph_does_not_scan_the_library() {
+    fn asset_delete_cascades_do_not_scan_the_library() {
         let small = steps_for_removing_one_photograph(20);
         let large = steps_for_removing_one_photograph(800);
         assert!(

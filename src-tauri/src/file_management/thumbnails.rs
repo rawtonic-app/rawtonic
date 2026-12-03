@@ -1219,6 +1219,128 @@ pub(crate) fn develop_thumbnail(
     )
 }
 
+/// Extra knobs for [`develop_thumbnail_with_options`]: the defaults match
+/// Library thumbnails; scope references ask for scope size, a chosen output
+/// space (plus optional soft-proof space), optional AI mosaic denoiser, and a
+/// real RAW develop rather than an embedded JPEG.
+struct DevelopOptions {
+    target_res: Option<u32>,
+    output_space: Option<rawtonic_engine::output_color_space::OutputColorSpace>,
+    proof_space: Option<rawtonic_engine::output_color_space::OutputColorSpace>,
+    proof_warning: bool,
+    allow_embedded_raw: bool,
+    mosaic_denoise: Option<rawtonic_rawdecode::mosaic_denoise::MosaicDenoise>,
+}
+
+impl Default for DevelopOptions {
+    fn default() -> Self {
+        Self {
+            target_res: None,
+            output_space: None,
+            proof_space: None,
+            proof_warning: false,
+            allow_embedded_raw: true,
+            mosaic_denoise: None,
+        }
+    }
+}
+
+/// Develops `path_str` with `adjustments` at scope size (`SCOPE_PROXY_EDGE`)
+/// into `space` (with optional `proof_space` and `proof_warning` matching
+/// Develop's active Soft Proof transform) for a pinned scope reference (VSC2):
+/// never uses an embedded camera JPEG when GPU rendering is available, applies
+/// AI Denoise when the recipe uses it (`mosaic_denoise`), never sets clipping
+/// warnings, and keeps its own base cache key so it never disturbs Library
+/// thumbnails.
+pub(crate) fn develop_scope_frame(
+    path_str: &str,
+    mut adjustments: serde_json::Value,
+    space: rawtonic_engine::output_color_space::OutputColorSpace,
+    proof_space: Option<rawtonic_engine::output_color_space::OutputColorSpace>,
+    proof_warning: bool,
+    mosaic_denoise: Option<rawtonic_rawdecode::mosaic_denoise::MosaicDenoise>,
+    app_handle: &AppHandle,
+) -> anyhow::Result<DynamicImage> {
+    let gpu = crate::gpu_processing::get_or_init_gpu_context(
+        &app_handle.state::<crate::state::gpu::GpuState>(),
+        app_handle,
+    )
+    .ok();
+    let (source, _) = parse_virtual_path(path_str);
+    if adjustments.is_null() {
+        adjustments = serde_json::json!({});
+    }
+    rawtonic_engine::recipe_frame::conform(&mut adjustments, &source);
+    let _ = rawtonic_export::exif_processing::resolve_unresolved_lens(&mut adjustments, &source);
+    let variant = crate::image_loader::decode_variant(&adjustments, &source.to_string_lossy());
+    let ai_tag = rawtonic_engine::image_loader::ai_denoise_settings(&adjustments)
+        .filter(|_| mosaic_denoise.is_some())
+        .map(|ai| {
+            format!(
+                "\0ai:{}:{}:{}:{}",
+                ai.version,
+                ai.blend.to_bits(),
+                ai.noise_scale.to_bits(),
+                ai.fast
+            )
+        })
+        .unwrap_or_default();
+    let metadata = ImageMetadata {
+        adjustments,
+        ..Default::default()
+    };
+    let mut embedded = false;
+    let image = develop_thumbnail_with_options(
+        path_str,
+        &format!("{path_str}\0scope-ref\0{variant:?}{ai_tag}"),
+        Some(metadata),
+        gpu.as_ref(),
+        None,
+        app_handle,
+        &mut embedded,
+        DevelopOptions {
+            target_res: Some(crate::scope_analytics::SCOPE_PROXY_EDGE),
+            output_space: Some(space),
+            proof_space,
+            proof_warning,
+            allow_embedded_raw: false,
+            mosaic_denoise,
+        },
+    )?;
+    // CPU fallback (no GPU) may return a full-size sRGB image: cap to scope
+    // size and carry into `space` (through `proof_space` when active).
+    let (w, h) = crate::scope_analytics::proxy_size(image.width(), image.height());
+    let image = if (w, h) != (image.width(), image.height()) {
+        DynamicImage::ImageRgba8(image::imageops::resize(
+            &image.to_rgba8(),
+            w,
+            h,
+            image::imageops::FilterType::Triangle,
+        ))
+    } else {
+        image
+    };
+    if gpu.is_none() {
+        let srgb = rawtonic_engine::output_color_space::OutputColorSpace::Srgb;
+        let proofed = match proof_space {
+            Some(proof) if proof != srgb => {
+                rawtonic_engine::scopes::convert_scope_frame(&image, srgb, proof)
+            }
+            _ => image,
+        };
+        let from = proof_space.unwrap_or(srgb);
+        if from != space {
+            Ok(rawtonic_engine::scopes::convert_scope_frame(
+                &proofed, from, space,
+            ))
+        } else {
+            Ok(proofed)
+        }
+    } else {
+        Ok(image)
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn develop_thumbnail_with_source(
     path_str: &str,
@@ -1228,6 +1350,29 @@ fn develop_thumbnail_with_source(
     preloaded_image: Option<&DynamicImage>,
     app_handle: &AppHandle,
     embedded: &mut bool,
+) -> anyhow::Result<DynamicImage> {
+    develop_thumbnail_with_options(
+        path_str,
+        cache_key,
+        metadata,
+        gpu_context,
+        preloaded_image,
+        app_handle,
+        embedded,
+        DevelopOptions::default(),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn develop_thumbnail_with_options(
+    path_str: &str,
+    cache_key: &str,
+    metadata: Option<ImageMetadata>,
+    gpu_context: Option<&GpuContext>,
+    preloaded_image: Option<&DynamicImage>,
+    app_handle: &AppHandle,
+    embedded: &mut bool,
+    options: DevelopOptions,
 ) -> anyhow::Result<DynamicImage> {
     let gpu = app_handle.state::<crate::state::gpu::GpuState>();
     let (source_path, _) = parse_virtual_path(path_str);
@@ -1248,7 +1393,10 @@ fn develop_thumbnail_with_source(
     // A preview proxy (preview_proxy.rs) develops the thumbnail like the
     // editor does, also for never-edited RAWs (RAW defaults and the camera's
     // lens data), so the Library and the placeholder show the edited look.
-    let proxy = (is_raw && preloaded_image.is_none() && gpu_context.is_some())
+    // Skip the undenoised proxy when AI mosaic denoising is requested.
+    let mut mosaic_denoise = options.mosaic_denoise;
+    let use_ai_denoise = mosaic_denoise.is_some();
+    let proxy = (is_raw && preloaded_image.is_none() && gpu_context.is_some() && !use_ai_denoise)
         .then(|| stored_proxy(&source_path, &adjustments, &settings))
         .flatten();
     let (metadata, adjustments) = match (&proxy, metadata) {
@@ -1305,7 +1453,8 @@ fn develop_thumbnail_with_source(
     // Read from the proxy that supplies the pixels, not from the file again
     // (a build may replace it meanwhile).
     let proxy_clamps = proxy.as_ref().is_some_and(|proxy| proxy.clamped);
-    if is_raw
+    if options.allow_embedded_raw
+        && is_raw
         && adjustments.is_null()
         && preloaded_image.is_none()
         && !always_decode_raw
@@ -1325,7 +1474,9 @@ fn develop_thumbnail_with_source(
         let luts = app_handle.state::<crate::state::luts::LutState>();
         let develop = app_handle.state::<DevelopSession>();
         let thumbnails = app_handle.state::<ThumbnailState>();
-        let target_res = settings.medium_thumbnail_resolution.unwrap_or(1280);
+        let target_res = options
+            .target_res
+            .unwrap_or_else(|| settings.medium_thumbnail_resolution.unwrap_or(1280));
 
         let base_cache_hash = crate::cache_utils::calculate_thumbnail_base_hash(&meta.adjustments);
         // The base a proxy that clamps made is not the one its renewal makes.
@@ -1421,14 +1572,16 @@ fn develop_thumbnail_with_source(
                     }
                 };
 
+                let fast_dev = !use_ai_denoise;
+                let denoise = mosaic_denoise.take();
                 let decode = || {
                     image_loader::load_base_image_for_recipe(
                         file_slice,
                         &source_path_str,
-                        true,
+                        fast_dev,
                         &settings,
                         None,
-                        None,
+                        denoise,
                         &adjustments,
                     )
                 };
@@ -1443,7 +1596,7 @@ fn develop_thumbnail_with_source(
                     _ => decode(),
                 }?;
 
-                if is_raw {
+                if is_raw && fast_dev {
                     raw_scale_factor = crate::raw_processing::get_fast_demosaic_scale_factor(
                         file_slice,
                         img.width(),
@@ -1654,12 +1807,45 @@ fn develop_thumbnail_with_source(
         if color_noise.is_some() {
             gpu_adjustments.global.color_noise_reduction = 0.0;
         }
+        if let Some(space) = options.output_space {
+            let (proof_code, proof_matrix, proof_inverse) = match options.proof_space {
+                Some(proof) => {
+                    let inv =
+                        rawtonic_engine::output_color_space::invert(&proof.from_linear_srgb());
+                    (
+                        proof.shader_code() + 1,
+                        rawtonic_engine::image_processing::gpu_mat3_from_rows(
+                            proof.from_linear_srgb_f32(),
+                        ),
+                        rawtonic_engine::image_processing::gpu_mat3_from_rows(std::array::from_fn(
+                            |r| std::array::from_fn(|c| inv[r][c] as f32),
+                        )),
+                    )
+                }
+                None => (
+                    0,
+                    rawtonic_engine::image_processing::GpuMat3::default(),
+                    rawtonic_engine::image_processing::GpuMat3::default(),
+                ),
+            };
+            let warning_code = u32::from(options.proof_space.is_some() && options.proof_warning);
+            gpu_adjustments.global.output_space =
+                [space.shader_code(), proof_code, warning_code, 0];
+            gpu_adjustments.global.output_matrix =
+                rawtonic_engine::image_processing::gpu_mat3_from_rows(space.from_linear_srgb_f32());
+            gpu_adjustments.global.proof_matrix = proof_matrix;
+            gpu_adjustments.global.proof_inverse = proof_inverse;
+            gpu_adjustments.global.show_clipping = 0;
+        }
         let lut_path = meta.adjustments[effects::LUT_PATH.into_name()].as_str();
         let lut = lut_path.and_then(|p| crate::lut_processing::get_or_load_lut(&luts, p).ok());
 
         let mut hasher = DefaultHasher::new();
         cache_key.hash(&mut hasher);
         meta.adjustments.to_string().hash(&mut hasher);
+        options.output_space.hash(&mut hasher);
+        options.proof_space.hash(&mut hasher);
+        options.proof_warning.hash(&mut hasher);
         let unique_hash = hasher.finish();
 
         // Thumbnails follow every edit and share the editor's GPU lock. The

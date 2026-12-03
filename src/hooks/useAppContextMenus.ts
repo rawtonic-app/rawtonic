@@ -51,6 +51,7 @@ import {
   Ruler,
   SunMedium,
   Clock,
+  Crosshair,
   Repeat
 } from 'lucide-react';
 import { notify } from '../activity/notify';
@@ -63,6 +64,7 @@ import { changeLibraryAlbums } from '../components/studio/libraryAlbums';
 import { useContextMenu } from '../context/ContextMenuContext';
 import { canUndo, canRedo, getUndoLabel, getRedoLabel, undo, redo } from '../utils/appUndo';
 import { debouncedSetHistory, useEditorStore } from '../store/useEditorStore';
+import { hasTemporaryDevelopPreview, useScopeReferenceStore } from '../utils/scopeReference';
 import { isRawInLibrary, useLibraryStore } from '../store/useLibraryStore';
 import { usableSessionFolder } from '../utils/sessionFolders';
 import { useProcessStore } from '../store/useProcessStore';
@@ -502,6 +504,28 @@ export function useAppContextMenus(props: UseAppContextMenusProps) {
           onClick: () => handlePasteAdjustments(),
           disabled: copiedAdjustments === null
         },
+        ...(useScopeReferenceStore.getState().path === selectedImage.path
+          ? [
+              {
+                label: t('contextMenus.editor.clearScopeReference'),
+                icon: X,
+                onClick: () => useScopeReferenceStore.getState().clear()
+              }
+            ]
+          : [
+              {
+                label: t('contextMenus.editor.useAsScopeReference'),
+                icon: Crosshair,
+                onClick: () => {
+                  const editor = useEditorStore.getState();
+                  const isCropping = useUIStore.getState().activePanel === Panel.Crop;
+                  useScopeReferenceStore.getState().pin(selectedImage.path, {
+                    adjustments: editor.adjustments as unknown as Record<string, unknown>,
+                    useShownFrame: !isCropping && !hasTemporaryDevelopPreview(editor)
+                  });
+                }
+              }
+            ]),
         {
           label: t('contextMenus.editor.productivity'),
           icon: Gauge,
@@ -1091,6 +1115,36 @@ export function useAppContextMenus(props: UseAppContextMenusProps) {
           ]
         },
         previewsMenu(t, finalSelection),
+        ...(isSingleSelection && useScopeReferenceStore.getState().path === finalSelection[0]
+          ? [
+              {
+                label: t('contextMenus.thumbnail.clearScopeReference'),
+                icon: X,
+                onClick: () => useScopeReferenceStore.getState().clear()
+              }
+            ]
+          : [
+              {
+                label: t('contextMenus.thumbnail.useAsScopeReference'),
+                icon: Crosshair,
+                disabled: !isSingleSelection,
+                onClick: () => {
+                  const targetPath = finalSelection[0];
+                  const editor = useEditorStore.getState();
+                  const isOpen = editor.selectedImage?.path === targetPath;
+                  useScopeReferenceStore.getState().pin(
+                    targetPath,
+                    isOpen
+                      ? {
+                          adjustments: editor.adjustments as unknown as Record<string, unknown>,
+                          useShownFrame:
+                            useUIStore.getState().activePanel !== Panel.Crop && !hasTemporaryDevelopPreview(editor)
+                        }
+                      : undefined
+                  );
+                }
+              }
+            ]),
         // While some XMP file differs from the library: the choice of the
         // status panel, for the selected photos (those without a changed
         // file are skipped).

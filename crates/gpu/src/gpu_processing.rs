@@ -2307,6 +2307,15 @@ pub struct AnalyticsJob {
     pub clipped: ClippedSides,
     /// The output space the image is encoded in (the shown one).
     pub space: OutputColorSpace,
+    /// Soft-proof space active when this frame was rendered (`output_space[1]`),
+    /// `None` when soft proofing is off.
+    pub proof_space: Option<OutputColorSpace>,
+    /// Whether the Soft Proof gamut warning (`output_space[2]`) was active when
+    /// this frame was rendered.
+    pub proof_warning: bool,
+    /// True when the frame is the uncropped/unstraightened Crop-tool preview
+    /// rather than the photo's final rendition.
+    pub crop_edit: bool,
     /// The request's place in the order the frames asked for analytics
     /// (`AnalyticsConfig::generation`).
     pub generation: u64,
@@ -2338,6 +2347,8 @@ pub struct AnalyticsConfig {
     /// Per layer, the clipping marks other renders of the frame found under
     /// its mask (the zoomed drag's block extremes), for scopes limited to it.
     pub also_clipped_layers: LayerClipMarks,
+    /// True when the frame is the uncropped/unstraightened Crop-tool preview.
+    pub crop_edit: bool,
 }
 
 /// Where a render's analytics go.
@@ -5160,6 +5171,8 @@ struct AnalyticsReadbackJob {
     padded_bytes_per_row: u32,
     analytics: AnalyticsConfig,
     space: OutputColorSpace,
+    proof_space: Option<OutputColorSpace>,
+    proof_warning: bool,
 }
 
 fn complete_analytics_readback(device: &wgpu::Device, job: AnalyticsReadbackJob) {
@@ -5207,7 +5220,15 @@ fn complete_analytics_readback(device: &wgpu::Device, job: AnalyticsReadbackJob)
     };
     drop(mapped);
     job.buffer.unmap();
-    send_analytics(job.analytics, job.space, job.width, job.height, pixels);
+    send_analytics(
+        job.analytics,
+        job.space,
+        job.proof_space,
+        job.proof_warning,
+        job.width,
+        job.height,
+        pixels,
+    );
 }
 
 /// Sends the analytics of `pixels`, a render's `analytics_output`: the
@@ -5216,6 +5237,8 @@ fn complete_analytics_readback(device: &wgpu::Device, job: AnalyticsReadbackJob)
 fn send_analytics(
     analytics: AnalyticsConfig,
     space: OutputColorSpace,
+    proof_space: Option<OutputColorSpace>,
+    proof_warning: bool,
     width: u32,
     height: u32,
     pixels: Vec<u8>,
@@ -5242,6 +5265,9 @@ fn send_analytics(
                 interactive: analytics.interactive,
                 clipped,
                 space,
+                proof_space,
+                proof_warning,
+                crop_edit: analytics.crop_edit,
                 generation: analytics.generation,
                 layer_masks: analytics.layer_masks,
                 also_clipped_layers: analytics.also_clipped_layers,
@@ -15572,6 +15598,7 @@ pub fn render_scope_clip_marks(
             also_clipped: ClippedSides::default(),
             layer_masks: LayerMasks::default(),
             also_clipped_layers: LayerClipMarks::default(),
+            crop_edit: false,
         },
         display_space,
     )?;
@@ -16151,6 +16178,11 @@ fn render_dynamic_image(
     let analytics_space =
         OutputColorSpace::from_shader_code(request.adjustments.global.output_space[0])
             .unwrap_or_default();
+    let analytics_proof_space = request.adjustments.global.output_space[1]
+        .checked_sub(1)
+        .and_then(OutputColorSpace::from_shader_code);
+    let analytics_proof_warning =
+        analytics_proof_space.is_some() && request.adjustments.global.output_space[2] != 0;
     let start_time = Instant::now();
     let (width, height) = match &source {
         RenderSource::Image { image, .. } => image.dimensions(),
@@ -16532,9 +16564,19 @@ fn render_dynamic_image(
                 padded_bytes_per_row: async_padded_bpr,
                 analytics,
                 space: analytics_space,
+                proof_space: analytics_proof_space,
+                proof_warning: analytics_proof_warning,
             });
         } else if let Some(RenderedPixels::U8(pixels)) = analytics_pixels {
-            send_analytics(analytics, analytics_space, out_w, out_h, pixels);
+            send_analytics(
+                analytics,
+                analytics_space,
+                analytics_proof_space,
+                analytics_proof_warning,
+                out_w,
+                out_h,
+                pixels,
+            );
         } else {
             log::warn!("Skipping analytics for a high-precision CPU readback");
         }

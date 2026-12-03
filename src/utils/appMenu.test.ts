@@ -189,6 +189,14 @@ describe('the menu bar tree', () => {
     expect(keys.filter((key) => key === JSON.stringify({ key: 'k', command: true }))).toHaveLength(1);
   });
 
+  it('gives a custom shortcut precedence over an earlier menu item with the same default', () => {
+    const { spec, combos } = buildMenuSpec(tr('en'), { toggle_clipping: ['ctrl', 'shift', 'KeyN'] });
+
+    expect(find(spec.menus, 'new_snapshot').shortcut).toBeUndefined();
+    expect(find(spec.menus, 'toggle_clipping').shortcut).toEqual({ key: 'n', command: true, shift: true });
+    expect(combos.get('toggle_clipping')).toBe('ctrl+shift+KeyN');
+  });
+
   it('describes every new shortcut of the table in the Preferences list', () => {
     for (const action of ['new_session', 'open_session', 'import_photos', 'select_none', 'show_in_finder']) {
       const def = KEYBIND_DEFINITIONS.find((d) => d.action === action)!;

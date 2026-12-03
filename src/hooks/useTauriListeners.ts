@@ -15,6 +15,7 @@ import {
 import { followsExportItems, loadExportItems } from '../components/studio/StudioExportQueue';
 import { offerInterruptedEditWith } from '../components/studio/OpenWithMenus';
 import { debouncedSetHistory, useEditorStore } from '../store/useEditorStore';
+import { useScopeReferenceStore, type ScopeReferenceStatus } from '../utils/scopeReference';
 import { useUIStore } from '../store/useUIStore';
 import { useActivityStore } from '../store/useActivityStore';
 import { useLibraryStore } from '../store/useLibraryStore';
@@ -541,6 +542,9 @@ export function useTauriListeners({
           if (event.payload.askedLayer !== undefined) update.scopesAskedLayer = event.payload.askedLayer;
           useEditorStore.getState().setEditor(update);
         }
+      }),
+      listen<ScopeReferenceStatus>('scope-reference-updated', (event) => {
+        if (isEffectActive) useScopeReferenceStore.getState().handleReferenceUpdated(event.payload);
       }),
       // The background queue computed a photo's AI selections: the open
       // photograph's editor takes them into the recipe it holds.
