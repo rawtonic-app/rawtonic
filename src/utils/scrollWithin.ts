@@ -12,7 +12,14 @@ export function scrollWithin(el: HTMLElement | null) {
     if (!/(auto|scroll)/.test(getComputedStyle(box).overflowY)) continue;
     const boxRect = box.getBoundingClientRect();
     const rect = el.getBoundingClientRect();
-    if (rect.top < boxRect.top) box.scrollTop -= boxRect.top - rect.top;
-    else if (rect.bottom > boxRect.bottom) box.scrollTop += rect.bottom - boxRect.bottom;
+    // `scrollTop` counts layout pixels, while both rects are in viewport
+    // pixels. A scaled ancestor (the Dropdown opens at `scale(0.95)`, and
+    // `initial` applies before this runs) shrinks them, so a list measured as
+    // it opens would fall short of the option's edge and leave it clipped once
+    // the animation ends. The box's viewport height against its layout height
+    // is that factor (1 when nothing around it is scaled).
+    const scale = boxRect.height > 0 && box.offsetHeight > 0 ? boxRect.height / box.offsetHeight : 1;
+    if (rect.top < boxRect.top) box.scrollTop -= (boxRect.top - rect.top) / scale;
+    else if (rect.bottom > boxRect.bottom) box.scrollTop += (rect.bottom - boxRect.bottom) / scale;
   }
 }
