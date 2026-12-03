@@ -16,7 +16,7 @@ verify = "--verify" in sys.argv[3:]
 size = (1608, 1072)
 lines = (run / "data/cc.rawtonic.qa.eda8/logs/app.log").read_text().splitlines()
 pattern = re.compile(r"\[PERF\] (\{.*\})")
-events = [(i, json.loads(match[1])) for i, line in enumerate(lines) if (match := pattern.search(line))]
+events = [json.loads(match[1]) for line in lines if (match := pattern.search(line))]
 clocks = []
 with (run / "gpu.csv").open() as trace:
     for time, state, sm, memory, _ in csv.reader(trace):
@@ -31,15 +31,18 @@ for n, (index, ev, mark, load) in enumerate(edits):
     if index < 2 and not verify:
         continue
     end = edits[n + 1][2] if n + 1 < len(edits) else mark + 3500
-    rows = [(i, e) for i, e in events if mark <= e["epoch_ms"] < end]
-    sends = [e for _, e in rows if e["stage"] == "edit_all_live" and e["patch"]]
+    rows = [e for e in events if mark <= e.get("epoch_ms", 0) < end]
+    sends = [e for e in rows if e["stage"] == "edit_all_live" and e["patch"]]
     if sends:
         start = sends[0]["sent_epoch_ms"]
-        cell = [(i, e) for i, e in rows if e.get("transport") == expected
+        cell = [e for e in rows if e.get("transport") == expected
                 and e.get("layer") == "region" and e.get("path", "").endswith(".NEF")
                 and e["epoch_ms"] >= start]
-        loaded = next((e for _, e in cell if e["stage"] == "browser_cell_frame"), None)
-        raf = next((e for _, e in cell if e["stage"] == "eda_cell_raf"), None)
+        loaded = next((e for e in cell if e["stage"] == "browser_cell_frame"), None)
+        # A previous frame's animation callback can arrive after the next
+        # edit mark. Require a callback after this frame's ready event.
+        raf = next((e for e in cell if e["stage"] == "eda_cell_raf"
+                    and loaded and e["epoch_ms"] >= loaded["epoch_ms"]), None)
         state = next((s for t, s, _, _ in reversed(clocks) if start - 150 <= t <= start), "unknown")
     else:
         loaded = raf = None
@@ -53,7 +56,7 @@ for n, (index, ev, mark, load) in enumerate(edits):
         missing += 1
         print(f"wrong dimensions {index}: {dimensions}, expected {size}")
         continue
-    if verify and not any(e["stage"] == "eda_rgba_equal" and (e["width"], e["height"]) == size for _, e in rows):
+    if verify and not any(e["stage"] == "eda_rgba_equal" and (e["width"], e["height"]) == size for e in rows):
         missing += 1
         print(f"no pixel match {index} {ev:+g}")
         continue

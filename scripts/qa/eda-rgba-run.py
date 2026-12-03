@@ -16,7 +16,7 @@ import subprocess
 import sys
 import time
 
-if os.readlink("/proc/self/ns/net") == os.readlink("/proc/1/ns/net"):
+if {name for _, name in socket.if_nameindex()} != {"lo"}:
     raise SystemExit("Run in an isolated network namespace with loopback up")
 if resource.getrlimit(resource.RLIMIT_NOFILE)[0] < 4096:
     raise SystemExit("QA requires at least 4096 file descriptors")
@@ -139,6 +139,7 @@ with binary.open("rb") as fp, contextlib.ExitStack() as context:
     print(f"{mode}: two cells shown", flush=True)
     wait(lambda: cmd("ui.elements", name="Alle ausgewählten bearbeiten", limit=1))
     cmd("ui.click", name="Alle ausgewählten bearbeiten")
+    wait(lambda: cmd("state.get", path="editor.selectedImage.isReady"), max_wait=90)
     cmd("ui.click", selector=".studio-viewer-overflow")
     click("Zoom", role="menuitem")
     click("100%")
