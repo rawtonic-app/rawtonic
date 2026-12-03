@@ -1,5 +1,5 @@
-import { memo, useEffect, type KeyboardEvent as ReactKeyboardEvent } from 'react';
-import { Crosshair, X } from 'lucide-react';
+import { memo, useEffect, useMemo, type KeyboardEvent as ReactKeyboardEvent } from 'react';
+import { Crosshair, Pin, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useEditorStore } from '../../store/useEditorStore';
 import { useSettingsStore } from '../../store/useSettingsStore';
@@ -15,7 +15,10 @@ import {
   useSamplePointsStore,
   type SampleFormat
 } from '../../utils/samplePoints';
+import { useScopeReferenceStore } from '../../utils/scopeReference';
+import { formatSigned, sampleDifference, skinLineDistance, type HueDirection } from '../../utils/scopeDiff';
 import type { ScopeSample } from '../../utils/scopeSamples';
+import type { VectorscopeTarget } from '../ui/AppProperties';
 
 /** Keeps the shown photo's sample points' readings current: one request for
  * all of them whenever a point moves or the scopes count a new frame (the
@@ -102,12 +105,40 @@ export default memo(function StudioSamplePoints() {
   const placing = useSamplePointsStore((s) => s.placing);
   const blocked = useSamplePointsStore((s) => s.blocked);
   const selected = useSamplePointsStore((s) => (s.selected && s.selected.path === path ? s.selected.id : null));
+  const refPath = useScopeReferenceStore((s) => s.path);
+  const referencePoint = useScopeReferenceStore((s) => s.referencePoint);
+  const placingReference = useScopeReferenceStore((s) => s.placingReference);
+  const refReady = useScopeReferenceStore((s) => s.ready);
+  const softProof = useEditorStore((s) => s.softProof);
+  const softProofSpace = useEditorStore((s) => s.softProofSpace);
+  const skinLineDegrees = useEditorStore((s) => s.waveform?.skinLineDegrees);
+  const targetsKey = useEditorStore((s) => JSON.stringify(s.waveform?.vectorscopeTargets ?? []));
+  const targets = useMemo(() => JSON.parse(targetsKey) as VectorscopeTarget[], [targetsKey]);
   const format = useSettingsStore((s) => sampleFormat(s.appSettings?.samplePointFormat));
   const unit = useSettingsStore((s) => (s.appSettings?.pointerReadoutUnit === 'percent' ? 'percent' : 'rgb255'));
   useSamplePointReadings(path, true);
+  // Re-sample an on-reference point when the active scope colour space changes
+  // (Soft Proof toggle/space); never fires during ordinary slider drags.
+  useEffect(() => {
+    if (referencePoint?.onReference && refReady) {
+      useScopeReferenceStore.getState().refreshReferenceSample();
+    }
+  }, [referencePoint?.onReference, refReady, softProof, softProofSpace]);
+  // Leaving the reference photo ends reference-point placement.
+  useEffect(() => {
+    if (placingReference && (!path || path !== refPath)) {
+      useScopeReferenceStore.getState().setPlacingReference(false);
+    }
+  }, [placingReference, path, refPath]);
   // Hiding the scopes (and this list with them) ends placing: the photo
   // must not keep catching clicks for a tool whose controls are gone.
-  useEffect(() => () => useSamplePointsStore.getState().setPlacing(false), []);
+  useEffect(
+    () => () => {
+      useSamplePointsStore.getState().setPlacing(false);
+      useScopeReferenceStore.getState().setPlacingReference(false);
+    },
+    []
+  );
   const keepKeys = (event: ReactKeyboardEvent) => {
     // Space would otherwise reach the global zoom shortcut.
     if (event.key === ' ' || event.key === 'Enter') event.stopPropagation();
@@ -121,7 +152,29 @@ export default memo(function StudioSamplePoints() {
     lab: t('studio.samplePoints.lab'),
     hsl: t('studio.samplePoints.hsl')
   };
+  const hueLabels: Record<HueDirection, string> = {
+    red: t('studio.samplePoints.hue.red'),
+    orange: t('studio.samplePoints.hue.orange'),
+    yellow: t('studio.samplePoints.hue.yellow'),
+    green: t('studio.samplePoints.hue.green'),
+    cyan: t('studio.samplePoints.hue.cyan'),
+    blue: t('studio.samplePoints.hue.blue'),
+    magenta: t('studio.samplePoints.hue.magenta')
+  };
   const full = points.length >= MAX_SAMPLE_POINTS;
+  const onReferencePhoto = Boolean(path && refPath && path === refPath);
+  const activePoint =
+    points.length > 0 ? (points.find((p) => p.id === selected) ?? points[0]) : null;
+  const activeSample = activePoint ? (samples[activePoint.id] ?? null) : null;
+  const diff =
+    referencePoint?.sample && activeSample
+      ? sampleDifference(activeSample, referencePoint.sample, targets)
+      : null;
+  const skinDiff =
+    !referencePoint && points.length === 1 && activeSample
+      ? skinLineDistance(activeSample, skinLineDegrees ?? 123, targets)
+      : null;
+  const refValues = referencePoint?.sample ? sampleValues(referencePoint.sample, format, unit) : null;
   return (
     <section className="studio-sample-points" aria-label={t('studio.samplePoints.aria')}>
       <div className="studio-section-caption">
@@ -158,6 +211,24 @@ export default memo(function StudioSamplePoints() {
           <Crosshair size={12} aria-hidden="true" />
           {t('studio.samplePoints.place')}
         </button>
+        {onReferencePhoto && (
+          <button
+            type="button"
+            className="studio-clipping-toggle"
+            aria-pressed={placingReference}
+            title={
+              blocked
+                ? t('studio.samplePoints.blockedTitle')
+                : t('studio.samplePoints.placeReferenceTitle')
+            }
+            disabled={blocked}
+            onClick={() => useScopeReferenceStore.getState().setPlacingReference(!placingReference)}
+            onKeyDown={keepKeys}
+          >
+            <span aria-hidden="true">×</span>
+            {t('studio.scopes.reference')}
+          </button>
+        )}
         <span className="studio-sample-count" aria-live="polite">
           {full
             ? t('studio.samplePoints.full', { max: MAX_SAMPLE_POINTS })
@@ -173,13 +244,62 @@ export default memo(function StudioSamplePoints() {
           {t('studio.samplePoints.clear')}
         </button>
       </div>
-      {points.length > 0 && (
+      {(points.length > 0 || referencePoint) && (
         <ol className="studio-sample-list">
+          {referencePoint && (
+            <li key="reference" data-reference-point="true" className="is-reference">
+              <span className="studio-sample-number is-reference" title={t('studio.samplePoints.referencePointTitle')}>
+                ×
+              </span>
+              <span
+                className="studio-sample-swatch"
+                aria-hidden="true"
+                style={
+                  referencePoint.sample
+                    ? { background: `rgb(${referencePoint.sample.srgb.map((v) => Math.round(v)).join(' ')})` }
+                    : undefined
+                }
+              />
+              {refValues && referencePoint.sample ? (
+                <>
+                  {refValues.map(([letter, value]) => (
+                    <span key={letter} className="studio-sample-value">
+                      <small>{letter}</small>
+                      {value}
+                    </span>
+                  ))}
+                  <span className="studio-sample-value" title={t('studio.samplePoints.lumaTitle')}>
+                    <small>{t('studio.samplePoints.luma')}</small>
+                    {Math.round((referencePoint.sample.luma / 255) * 100)}
+                  </span>
+                </>
+              ) : (
+                <span className="studio-sample-value is-empty">{t('studio.samplePoints.noValue')}</span>
+              )}
+              <button
+                type="button"
+                className="studio-sample-remove"
+                aria-label={t('studio.samplePoints.removeReference')}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  useScopeReferenceStore.getState().clearReferencePoint();
+                }}
+                onKeyDown={keepKeys}
+              >
+                <X size={11} aria-hidden="true" />
+              </button>
+            </li>
+          )}
           {points.map((point) => {
             const sample = samples[point.id];
             const values = sample ? sampleValues(sample, format, unit) : null;
             return (
-              <li key={point.id} data-point={point.id} className={selected === point.id ? 'is-selected' : undefined}>
+              <li
+                key={point.id}
+                data-point={point.id}
+                className={selected === point.id ? 'is-selected' : undefined}
+                onClick={() => path && useSamplePointsStore.getState().select(path, point.id)}
+              >
                 <span className="studio-sample-number">{point.id}</span>
                 <span
                   className="studio-sample-swatch"
@@ -202,6 +322,21 @@ export default memo(function StudioSamplePoints() {
                 ) : (
                   <span className="studio-sample-value is-empty">{t('studio.samplePoints.noValue')}</span>
                 )}
+                {sample && path && (
+                  <button
+                    type="button"
+                    className="studio-sample-remove studio-sample-pin"
+                    aria-label={t('studio.samplePoints.pinReference', { number: point.id })}
+                    title={t('studio.samplePoints.pinReferenceTitle')}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      useScopeReferenceStore.getState().pinSampleAsReference(path, point.x, point.y, sample);
+                    }}
+                    onKeyDown={keepKeys}
+                  >
+                    <Pin size={10} aria-hidden="true" />
+                  </button>
+                )}
                 <button
                   type="button"
                   className="studio-sample-remove"
@@ -218,6 +353,43 @@ export default memo(function StudioSamplePoints() {
             );
           })}
         </ol>
+      )}
+      {diff && activePoint && (
+        <div className="studio-sample-diff" data-testid="sample-diff">
+          <span className="studio-sample-diff-pair">{`${activePoint.id} \u2212 \u00d7`}</span>
+          <span title={t('studio.samplePoints.deltaLumaTitle')}>
+            <small>{`\u0394${t('studio.samplePoints.luma')}`}</small>
+            {formatSigned(diff.deltaLuma)}
+          </span>
+          <span title={t('studio.samplePoints.deltaSatTitle')}>
+            <small>{'\u0394S'}</small>
+            {formatSigned(diff.deltaSaturation)}
+          </span>
+          <span className="studio-sample-diff-hue" title={t('studio.samplePoints.deltaHueTitle')}>
+            <small>{'\u0394H'}</small>
+            {diff.deltaHue !== null
+              ? diff.direction
+                ? t('studio.samplePoints.hueShift', {
+                    degrees: `${formatSigned(diff.deltaHue)}°`,
+                    colour: hueLabels[diff.direction]
+                  })
+                : `${formatSigned(diff.deltaHue)}°`
+              : '—'}
+          </span>
+        </div>
+      )}
+      {skinDiff && (
+        <div className="studio-sample-diff is-skin" data-testid="skin-line-diff">
+          <span className="studio-sample-diff-pair">{t('studio.scopes.skin')}</span>
+          <span className="studio-sample-diff-hue">
+            {skinDiff.direction
+              ? t('studio.samplePoints.hueShift', {
+                  degrees: `${formatSigned(skinDiff.deltaDegrees)}°`,
+                  colour: hueLabels[skinDiff.direction]
+                })
+              : `${formatSigned(skinDiff.deltaDegrees)}°`}
+          </span>
+        </div>
       )}
     </section>
   );

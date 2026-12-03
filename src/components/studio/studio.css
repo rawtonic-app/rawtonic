@@ -474,6 +474,79 @@
 .studio-scope-view-toggle.is-right {
   right: 0;
 }
+/* Vectorscope reference photo strip (StudioScopes, VSC2). */
+.studio-scope-reference {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin-top: 6px;
+  min-width: 0;
+  font-size: 10px;
+  color: var(--studio-shade-muted);
+}
+.studio-scope-ref-label {
+  flex: 1;
+  min-width: 0;
+}
+.studio-scope-ref-legend {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex-shrink: 0;
+}
+.studio-scope-ref-legend i {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+}
+.studio-scope-ref-legend i.is-edit {
+  background: #008cff;
+}
+.studio-scope-ref-legend i.is-ref {
+  background: #ff7300;
+}
+.studio-scope-ref-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--studio-shade-text);
+}
+.studio-scope-ref-name.is-loading {
+  opacity: 0.6;
+}
+.studio-scope-ref-name.is-error {
+  color: var(--studio-danger, #f25f5c);
+}
+.studio-scope-ref-clear {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 22px;
+  min-height: 22px;
+  padding: 0;
+}
+/* Reference sample point (×) on the vectorscope (VSC2). */
+.studio-scope-ref-marker line {
+  stroke: #ff7300;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  vector-effect: non-scaling-stroke;
+}
+.studio-scope-ref-marker line.is-halo {
+  stroke: #000;
+  stroke-opacity: 0.65;
+  stroke-width: 3.5;
+}
+.studio-scope-ref-marker polygon {
+  fill: #ff7300;
+  stroke: #000;
+  stroke-opacity: 0.65;
+  stroke-width: 1;
+  vector-effect: non-scaling-stroke;
+}
 .studio-scope-target rect {
   fill: none;
   stroke: var(--studio-shade-text);
@@ -8609,6 +8682,44 @@ html.window-outlined body::after {
   border-radius: 3px;
   background: var(--studio-shade-inset);
 }
+.studio-sample-number.is-reference {
+  background: rgb(255 115 0 / 0.25);
+  color: #ff9c47;
+  font-weight: 600;
+}
+.studio-sample-list li.is-reference {
+  border-bottom: 1px solid var(--studio-line);
+  margin-bottom: 2px;
+  padding-bottom: 2px;
+}
+.studio-sample-diff {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  margin-top: 5px;
+  padding: 4px 6px;
+  border-radius: 3px;
+  background: var(--studio-shade-inset);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  color: var(--studio-shade-text);
+}
+.studio-sample-diff small {
+  margin-right: 2px;
+  color: var(--studio-shade-muted);
+  font-size: 9px;
+}
+.studio-sample-diff-pair {
+  font-weight: 600;
+  color: #ff9c47;
+}
+.studio-sample-diff.is-skin .studio-sample-diff-pair {
+  color: #e8b48c;
+}
+.studio-sample-diff-hue {
+  white-space: nowrap;
+}
 .studio-sample-swatch {
   flex: 0 0 12px;
   height: 12px;
@@ -8699,6 +8810,15 @@ html.window-outlined body::after {
 }
 .studio-sample-marker.is-selected {
   border-color: #fff;
+}
+.studio-sample-marker.is-reference {
+  border-color: #ff7300;
+}
+.studio-sample-marker.is-reference span {
+  color: #ff7300;
+}
+.studio-sample-marker.is-reference::after {
+  background: #ff7300;
 }
 .studio-sample-layer.is-placing .studio-sample-marker {
   cursor: move;

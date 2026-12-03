@@ -1219,6 +1219,92 @@ pub(crate) fn develop_thumbnail(
     )
 }
 
+/// Extra knobs for [`develop_thumbnail_with_options`]: the defaults match
+/// Library thumbnails; scope references ask for scope size, a chosen output
+/// space and a real RAW develop rather than an embedded JPEG.
+#[derive(Clone, Copy)]
+struct DevelopOptions {
+    target_res: Option<u32>,
+    output_space: Option<rawtonic_engine::output_color_space::OutputColorSpace>,
+    allow_embedded_raw: bool,
+}
+
+impl Default for DevelopOptions {
+    fn default() -> Self {
+        Self {
+            target_res: None,
+            output_space: None,
+            allow_embedded_raw: true,
+        }
+    }
+}
+
+/// Develops `path_str` with `adjustments` at scope size (`SCOPE_PROXY_EDGE`)
+/// into `space` for a pinned scope reference (VSC2): never uses an embedded
+/// camera JPEG when GPU rendering is available, never sets clipping marks or
+/// soft-proof overrides from the reference's recipe, and keeps its own base
+/// cache key so it never disturbs Library thumbnails.
+pub(crate) fn develop_scope_frame(
+    path_str: &str,
+    mut adjustments: serde_json::Value,
+    space: rawtonic_engine::output_color_space::OutputColorSpace,
+    app_handle: &AppHandle,
+) -> anyhow::Result<DynamicImage> {
+    let gpu = crate::gpu_processing::get_or_init_gpu_context(
+        &app_handle.state::<crate::state::gpu::GpuState>(),
+        app_handle,
+    )
+    .ok();
+    let (source, _) = parse_virtual_path(path_str);
+    if adjustments.is_null() {
+        adjustments = serde_json::json!({});
+    }
+    rawtonic_engine::recipe_frame::conform(&mut adjustments, &source);
+    let _ = rawtonic_export::exif_processing::resolve_unresolved_lens(&mut adjustments, &source);
+    let variant = crate::image_loader::decode_variant(&adjustments, &source.to_string_lossy());
+    let metadata = ImageMetadata {
+        adjustments,
+        ..Default::default()
+    };
+    let mut embedded = false;
+    let image = develop_thumbnail_with_options(
+        path_str,
+        &format!("{path_str}\0scope-ref\0{variant:?}"),
+        Some(metadata),
+        gpu.as_ref(),
+        None,
+        app_handle,
+        &mut embedded,
+        DevelopOptions {
+            target_res: Some(crate::scope_analytics::SCOPE_PROXY_EDGE),
+            output_space: Some(space),
+            allow_embedded_raw: false,
+        },
+    )?;
+    // CPU fallback (no GPU) may return a full-size sRGB image: cap to scope
+    // size and carry into `space`.
+    let (w, h) = crate::scope_analytics::proxy_size(image.width(), image.height());
+    let image = if (w, h) != (image.width(), image.height()) {
+        DynamicImage::ImageRgba8(image::imageops::resize(
+            &image.to_rgba8(),
+            w,
+            h,
+            image::imageops::FilterType::Triangle,
+        ))
+    } else {
+        image
+    };
+    if gpu.is_none() && space != rawtonic_engine::output_color_space::OutputColorSpace::Srgb {
+        Ok(rawtonic_engine::scopes::convert_scope_frame(
+            &image,
+            rawtonic_engine::output_color_space::OutputColorSpace::Srgb,
+            space,
+        ))
+    } else {
+        Ok(image)
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn develop_thumbnail_with_source(
     path_str: &str,
@@ -1228,6 +1314,29 @@ fn develop_thumbnail_with_source(
     preloaded_image: Option<&DynamicImage>,
     app_handle: &AppHandle,
     embedded: &mut bool,
+) -> anyhow::Result<DynamicImage> {
+    develop_thumbnail_with_options(
+        path_str,
+        cache_key,
+        metadata,
+        gpu_context,
+        preloaded_image,
+        app_handle,
+        embedded,
+        DevelopOptions::default(),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn develop_thumbnail_with_options(
+    path_str: &str,
+    cache_key: &str,
+    metadata: Option<ImageMetadata>,
+    gpu_context: Option<&GpuContext>,
+    preloaded_image: Option<&DynamicImage>,
+    app_handle: &AppHandle,
+    embedded: &mut bool,
+    options: DevelopOptions,
 ) -> anyhow::Result<DynamicImage> {
     let gpu = app_handle.state::<crate::state::gpu::GpuState>();
     let (source_path, _) = parse_virtual_path(path_str);
@@ -1305,7 +1414,8 @@ fn develop_thumbnail_with_source(
     // Read from the proxy that supplies the pixels, not from the file again
     // (a build may replace it meanwhile).
     let proxy_clamps = proxy.as_ref().is_some_and(|proxy| proxy.clamped);
-    if is_raw
+    if options.allow_embedded_raw
+        && is_raw
         && adjustments.is_null()
         && preloaded_image.is_none()
         && !always_decode_raw
@@ -1325,7 +1435,9 @@ fn develop_thumbnail_with_source(
         let luts = app_handle.state::<crate::state::luts::LutState>();
         let develop = app_handle.state::<DevelopSession>();
         let thumbnails = app_handle.state::<ThumbnailState>();
-        let target_res = settings.medium_thumbnail_resolution.unwrap_or(1280);
+        let target_res = options
+            .target_res
+            .unwrap_or_else(|| settings.medium_thumbnail_resolution.unwrap_or(1280));
 
         let base_cache_hash = crate::cache_utils::calculate_thumbnail_base_hash(&meta.adjustments);
         // The base a proxy that clamps made is not the one its renewal makes.
@@ -1654,12 +1766,19 @@ fn develop_thumbnail_with_source(
         if color_noise.is_some() {
             gpu_adjustments.global.color_noise_reduction = 0.0;
         }
+        if let Some(space) = options.output_space {
+            gpu_adjustments.global.output_space = [space.shader_code(), 0, 0, 0];
+            gpu_adjustments.global.output_matrix =
+                rawtonic_engine::image_processing::gpu_mat3_from_rows(space.from_linear_srgb_f32());
+            gpu_adjustments.global.show_clipping = 0;
+        }
         let lut_path = meta.adjustments[effects::LUT_PATH.into_name()].as_str();
         let lut = lut_path.and_then(|p| crate::lut_processing::get_or_load_lut(&luts, p).ok());
 
         let mut hasher = DefaultHasher::new();
         cache_key.hash(&mut hasher);
         meta.adjustments.to_string().hash(&mut hasher);
+        options.output_space.hash(&mut hasher);
         let unique_hash = hasher.finish();
 
         // Thumbnails follow every edit and share the editor's GPU lock. The

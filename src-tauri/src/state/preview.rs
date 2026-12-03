@@ -36,6 +36,12 @@ pub struct PreviewState {
     /// The scopes' own options (scope_view.rs): the vectorscope's zoom and
     /// the layer they are limited to.
     pub scope_view: Mutex<crate::scope_view::ScopeOptions>,
+    /// The pinned scope reference photo (VSC2, scope_view.rs): its path,
+    /// scope-sized final rendition and cached vectorscope counts.
+    pub scope_reference: Mutex<Option<crate::scope_view::ScopeReference>>,
+    /// Monotonic revision bumped on every pin, refresh or clear of
+    /// `scope_reference` so late background renders cannot replace a newer one.
+    pub scope_reference_revision: AtomicU64,
     /// The frame the analytics worker counted last (scope_view.rs): sample
     /// points read it, a view change counts it again.
     pub scoped_frame: Mutex<Option<crate::scope_view::ScopedFrame>>,

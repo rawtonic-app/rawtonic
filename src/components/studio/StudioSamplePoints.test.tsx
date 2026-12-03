@@ -6,6 +6,7 @@ import StudioSamplePoints, { sampleValues } from './StudioSamplePoints';
 import { useEditorStore } from '../../store/useEditorStore';
 import { useSettingsStore } from '../../store/useSettingsStore';
 import { useSamplePointsStore } from '../../utils/samplePoints';
+import { useScopeReferenceStore } from '../../utils/scopeReference';
 import type { ScopeSample } from '../../utils/scopeSamples';
 import { Invokes, type AppSettings, type HistogramData, type SelectedImage } from '../ui/AppProperties';
 
@@ -39,6 +40,7 @@ afterEach(() => {
   cleanup();
   useEditorStore.setState(useEditorStore.getInitialState());
   useSamplePointsStore.setState(useSamplePointsStore.getInitialState());
+  useScopeReferenceStore.setState(useScopeReferenceStore.getInitialState());
 });
 
 it('reads RGB, Lab and HSL and the luma of a sample', () => {
@@ -128,4 +130,81 @@ it('disables Place while another canvas tool has the photo', async () => {
   expect(place.disabled).toBe(true);
   fireEvent.click(place);
   expect(useSamplePointsStore.getState().placing).toBe(false);
+});
+
+it('shows signed difference against a reference point (×) and skin-line distance without one', async () => {
+  // Single skin-like edit point without reference -> shows distance from skin line within 45°.
+  const warmSkin: ScopeSample = {
+    rgb: [216, 172, 128],
+    luma: 178,
+    // ~131° counter-clockwise from +Cb (8° past the 123° skin line -> toward orange)
+    vector: [128 + 25 * Math.cos((131 * Math.PI) / 180), 128 - 25 * Math.sin((131 * Math.PI) / 180)],
+    srgb: [216, 172, 128],
+    lab: [72, 11, 27]
+  };
+  const refSkin: ScopeSample = {
+    rgb: [200, 155, 130],
+    luma: 152.5,
+    // 123° exact skin line
+    vector: [128 + 25 * Math.cos((123 * Math.PI) / 180), 128 - 25 * Math.sin((123 * Math.PI) / 180)],
+    srgb: [200, 155, 130],
+    lab: [66, 14, 19]
+  };
+  vi.mocked(invoke).mockImplementation(async (command, args) => {
+    if (command !== Invokes.SampleScopePoints) return null;
+    const { points } = args as { points: unknown[] };
+    return { generation: 4, samples: points.map(() => warmSkin) };
+  });
+  useSamplePointsStore.getState().add('/a.raw', 0.4, 0.4);
+  await act(async () => {
+    render(<StudioSamplePoints />);
+  });
+  const skinRow = screen.getByTestId('skin-line-diff');
+  expect(skinRow.textContent).toContain('Skin');
+  expect(skinRow.textContent).toContain('+8° toward orange');
+  expect(screen.queryByTestId('sample-diff')).toBeNull();
+
+  // Adding a reference sample point (×) switches to the signed difference readout.
+  act(() => {
+    useScopeReferenceStore.getState().pinSampleAsReference('/ref.raw', 0.5, 0.5, refSkin);
+  });
+  expect(screen.queryByTestId('skin-line-diff')).toBeNull();
+  expect(document.querySelector('[data-reference-point="true"]')).not.toBeNull();
+  const diffRow = screen.getByTestId('sample-diff');
+  expect(diffRow.textContent).toContain('1 − ×');
+  expect(diffRow.textContent).toContain('+10');
+  expect(diffRow.textContent).toContain('+8° toward orange');
+
+  // Clearing the reference point restores the single-point skin-line distance.
+  fireEvent.click(screen.getByRole('button', { name: 'Remove reference sample point' }));
+  expect(screen.queryByTestId('sample-diff')).toBeNull();
+  expect(screen.getByTestId('skin-line-diff')).toBeTruthy();
+
+  // A second edit point hides the single-point skin-line distance.
+  await act(async () => {
+    useSamplePointsStore.getState().add('/a.raw', 0.6, 0.6);
+  });
+  expect(screen.queryByTestId('skin-line-diff')).toBeNull();
+});
+
+it('offers reference-point placement while viewing the pinned reference photo and pins any sample as ×', async () => {
+  vi.mocked(invoke).mockImplementation(async (command, args) => {
+    if (command === Invokes.SetScopeReference) return { path: '/a.raw', revision: 1, ready: true };
+    if (command === Invokes.SampleScopePoints) {
+      const { points } = args as { points: unknown[] };
+      return { generation: 4, samples: points.map(() => skin) };
+    }
+    return skin;
+  });
+  useScopeReferenceStore.getState().pin('/a.raw');
+  useSamplePointsStore.getState().add('/a.raw', 0.5, 0.5);
+  await act(async () => {
+    render(<StudioSamplePoints />);
+  });
+  const placeRef = screen.getByRole('button', { name: /Reference/ });
+  fireEvent.click(placeRef);
+  expect(useScopeReferenceStore.getState().placingReference).toBe(true);
+  // Pin button on point 1 pins it as reference sample ×.
+  fireEvent.click(screen.getByRole('button', { name: 'Use point 1 as reference sample' }));
+  expect(useScopeReferenceStore.getState().referencePoint?.onReference).toBe(true);
 });

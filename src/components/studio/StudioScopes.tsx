@@ -1,5 +1,6 @@
 import { memo, useMemo, useRef, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { convertFileSrc } from '@tauri-apps/api/core';
+import { X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useEditorStore } from '../../store/useEditorStore';
 import { useEditorStoreDom } from '../../hooks/useEditorStoreDom';
@@ -7,6 +8,7 @@ import { useSettingsStore } from '../../store/useSettingsStore';
 import type { WaveformData } from '../ui/AppProperties';
 import { VECTOR_CENTER, VECTOR_RADIUS, useScopePointerStore, vectorscopeView } from '../../utils/scopeSamples';
 import { placeLabels, pointsOf, useSamplePointsStore } from '../../utils/samplePoints';
+import { useScopeReferenceStore } from '../../utils/scopeReference';
 
 /** The scope modes, as `calculate_waveform_from_image` (scopes.rs) names them. */
 export const SCOPE_MODES = ['luma', 'rgb', 'parade', 'vectorscope'] as const;
@@ -213,6 +215,111 @@ function SampleMarkers({ zoom }: { zoom: number }) {
   );
 }
 
+/** The pinned reference sample point (`×`) on the vectorscope, or an orange
+ * arrow at the rim when it lies beyond a 2× view. */
+function ReferenceMarker({ zoom }: { zoom: number }) {
+  const sample = useScopeReferenceStore((s) => s.referencePoint?.sample ?? null);
+  if (!sample) return null;
+  const view = vectorscopeView(sample.vector, zoom);
+  if (view.inside) {
+    const r = 3.5;
+    return (
+      <g className="studio-scope-ref-marker" data-reference-sample="inside">
+        <line className="is-halo" x1={view.x - r} y1={view.y - r} x2={view.x + r} y2={view.y + r} />
+        <line className="is-halo" x1={view.x - r} y1={view.y + r} x2={view.x + r} y2={view.y - r} />
+        <line x1={view.x - r} y1={view.y - r} x2={view.x + r} y2={view.y + r} />
+        <line x1={view.x - r} y1={view.y + r} x2={view.x + r} y2={view.y - r} />
+      </g>
+    );
+  }
+  const degrees = (view.angle * 180) / Math.PI;
+  return (
+    <g
+      className="studio-scope-ref-marker"
+      data-reference-sample="edge"
+      transform={`translate(${view.x} ${view.y}) rotate(${degrees})`}
+    >
+      <polygon points="5,0 -3,-3.5 -3,3.5" />
+    </g>
+  );
+}
+
+/** Vectorscope reference strip: pin the open photo as reference, show the
+ * pinned photo with its azure/orange legend, or clear it. */
+function ScopeReferenceBar({ onKeyDown }: { onKeyDown: (event: ReactKeyboardEvent) => void }) {
+  const { t } = useTranslation();
+  const selectedPath = useEditorStore((s) => s.selectedImage?.path ?? null);
+  const refPath = useScopeReferenceStore((s) => s.path);
+  const refName = useScopeReferenceStore((s) => s.name);
+  const ready = useScopeReferenceStore((s) => s.ready);
+  const error = useScopeReferenceStore((s) => s.error);
+  const pinCurrent = () => {
+    const { selectedImage, adjustments, showOriginal } = useEditorStore.getState();
+    if (!selectedImage) return;
+    useScopeReferenceStore.getState().pin(selectedImage.path, {
+      adjustments: adjustments as unknown as Record<string, unknown>,
+      useShownFrame: !showOriginal
+    });
+  };
+  return (
+    <div className="studio-scope-reference" data-testid="scope-reference-bar">
+      {refPath ? (
+        <>
+          <span
+            className="studio-scope-ref-legend"
+            title={t('studio.scopes.referenceLegendTitle')}
+            aria-hidden="true"
+          >
+            <i className="is-edit" />
+            <i className="is-ref" />
+          </span>
+          <span
+            className={`studio-scope-ref-name${!ready ? ' is-loading' : ''}${error ? ' is-error' : ''}`}
+            title={error ?? t('studio.scopes.referenceActiveTitle', { name: refName ?? '' })}
+          >
+            {t('studio.scopes.referenceName', { name: refName ?? '' })}
+          </span>
+          {selectedPath && selectedPath !== refPath && (
+            <button
+              type="button"
+              className="studio-clipping-toggle"
+              title={t('studio.scopes.referenceUseTitle')}
+              onClick={pinCurrent}
+              onKeyDown={onKeyDown}
+            >
+              {t('studio.scopes.referenceUseThis')}
+            </button>
+          )}
+          <button
+            type="button"
+            className="studio-clipping-toggle studio-scope-ref-clear"
+            aria-label={t('studio.scopes.referenceClear')}
+            title={t('studio.scopes.referenceClear')}
+            onClick={() => useScopeReferenceStore.getState().clear()}
+            onKeyDown={onKeyDown}
+          >
+            <X size={11} aria-hidden="true" />
+          </button>
+        </>
+      ) : (
+        <>
+          <span className="studio-scope-ref-label">{t('studio.scopes.reference')}</span>
+          <button
+            type="button"
+            className="studio-clipping-toggle"
+            disabled={!selectedPath}
+            title={t('studio.scopes.referenceUseTitle')}
+            onClick={pinCurrent}
+            onKeyDown={onKeyDown}
+          >
+            {t('studio.scopes.referenceUseThis')}
+          </button>
+        </>
+      )}
+    </div>
+  );
+}
+
 const selectWaveform = (s: ReturnType<typeof useEditorStore.getState>) => s.waveform;
 
 /** Waveform, RGB waveform, parade and vectorscope of the shown frame, in its
@@ -315,6 +422,7 @@ export default memo(function StudioScopes() {
               />
               <RimGauge sharesKey={rimKey} />
               <SampleMarkers zoom={imageZoom} />
+              <ReferenceMarker zoom={imageZoom} />
               <PointerRing zoom={imageZoom} />
             </>
           ) : (
@@ -356,6 +464,7 @@ export default memo(function StudioScopes() {
           </div>
         )}
       </div>
+      {vectorscope && <ScopeReferenceBar onKeyDown={keepKeys} />}
     </section>
   );
 });
