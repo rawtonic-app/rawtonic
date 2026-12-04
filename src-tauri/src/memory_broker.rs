@@ -1015,6 +1015,30 @@ struct WithoutFirstRun<'a> {
     ran: &'a dyn Fn() -> bool,
 }
 
+#[cfg(test)]
+pub(crate) fn test_export_admission(run: &Arc<ExportRun>) -> ExportAdmission {
+    let broker = Box::leak(Box::new(Broker::new())) as &'static Broker;
+    let read = || rawtonic_runtime::memory_budget::Reading {
+        total: 16 * 1024 * MB,
+        available: 8 * 1024 * MB,
+        app: Some(512 * MB),
+    };
+    admit_export_photo_with(
+        broker,
+        &read,
+        Duration::ZERO,
+        AloneWaits {
+            asked: Duration::ZERO,
+            other: Duration::ZERO,
+        },
+        run,
+        Request::new(Class::Export, "test photo", 64 * MB),
+        None,
+        || false,
+    )
+    .expect("test admission granted")
+}
+
 #[allow(clippy::too_many_arguments)]
 #[cfg(test)]
 fn admit_export_photo_with(
@@ -1048,6 +1072,7 @@ fn admit_export_photo_with_subject(
     let start = Instant::now();
     let mut held: Option<Wait> = None;
     let mut held_for_solo = false;
+    let mut held_for_subject = false;
     loop {
         if cancelled() {
             return None;
@@ -1098,6 +1123,15 @@ fn admit_export_photo_with_subject(
         // One Subject phase at a time. A later photo polls again without
         // reserving any of its decode and sees the model loaded by its predecessor.
         if subject.is_some() && state.subject_running {
+            if !held_for_subject {
+                log::info!(
+                    "memory broker: {} ({}) waits for another photo's AI Subject selection; {}",
+                    request.label,
+                    Class::Export.name(),
+                    crate::memory_pressure::memory_line()
+                );
+                held_for_subject = true;
+            }
             drop(state);
             std::thread::sleep(poll);
             continue;
@@ -1195,7 +1229,7 @@ fn admit_export_photo_with_subject(
         let decided = try_grant(first_run_request);
         match decided {
             Ok((granted, first_run, subject_grant)) => {
-                if held.is_some() || held_for_solo {
+                if held.is_some() || held_for_solo || held_for_subject {
                     log_grant(&granted, waited);
                 }
                 let first_run = match first_run {
@@ -1262,7 +1296,10 @@ fn admit_export_photo_with_subject(
                             read,
                         );
                         let subject = subject.zip(subject_plan).map(|(hold, plan)| {
-                            log::info!("memory broker: AI Subject selection in an export held for alone photo (estimate {} MB)", hold.need / MB);
+                            log::info!(
+                                "memory broker: AI Subject selection in an export held for alone photo (estimate {} MB)",
+                                hold.need / MB
+                            );
                             (hold.reservation, plan)
                         });
                         let first_run = first.map(|g| carry(&mut state, g.reservation)).or(shared);

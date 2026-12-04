@@ -1782,21 +1782,11 @@ pub(crate) async fn export_images_impl(
                 drop(permit);
                 // A photo completed before the cancel is recorded as done;
                 // an unfinished one stays for a resume.
-                results
-                    .into_iter()
-                    .map(|(target, result)| {
-                        if let Some(tracking) = &targets[target].tracking
-                            && (result.is_ok() || !cancelled)
-                        {
-                            tracking.finished(global_index, &result);
-                        }
-                        if cancelled {
-                            Err("Export cancelled".to_string())
-                        } else {
-                            result
-                        }
-                    })
-                    .collect::<Vec<_>>()
+                finish_target_results(results, cancelled, |target, result| {
+                    if let Some(tracking) = &targets[target].tracking {
+                        tracking.finished(global_index, result);
+                    }
+                })
             });
 
             join_handles.push(handle);
@@ -2091,6 +2081,28 @@ fn crashed_export_error(panic: &str, device_lost: bool) -> String {
 /// The recipes of `wanted` whose jobs admit the photo.
 fn admitted(wanted: Vec<usize>, mut admit: impl FnMut(usize) -> bool) -> Vec<usize> {
     wanted.into_iter().filter(|&i| admit(i)).collect()
+}
+
+/// Records each finished target (unless the whole run was cancelled with an
+/// error, leaving unfinished items for resume) and maps errors on cancel.
+fn finish_target_results(
+    results: Vec<(usize, Result<(), String>)>,
+    cancelled: bool,
+    mut finish: impl FnMut(usize, &Result<(), String>),
+) -> Vec<Result<(), String>> {
+    results
+        .into_iter()
+        .map(|(target, result)| {
+            if result.is_ok() || !cancelled {
+                finish(target, &result);
+            }
+            if cancelled {
+                Err("Export cancelled".to_string())
+            } else {
+                result
+            }
+        })
+        .collect()
 }
 
 /// Whether a run ended short of its photos without being cancelled as a
@@ -2743,6 +2755,90 @@ struct PhotoAdmission<'a> {
     ordinary: std::cell::RefCell<Option<crate::memory_broker::ExportAdmission>>,
 }
 
+struct AdmittedAttempt {
+    wanted: Vec<usize>,
+    results: Vec<(usize, Result<(), String>)>,
+    budget: Option<crate::memory_broker::ExportAdmission>,
+}
+
+enum AttemptOutcome {
+    Admitted(Box<AdmittedAttempt>),
+    Stopped(Vec<(usize, Result<(), String>)>),
+}
+
+impl PhotoAdmission<'_> {
+    /// Registers each target in `wanted` with its job on the first attempt,
+    /// returning the admitted targets; retries reuse `wanted` without calling
+    /// `admit` again.
+    fn register(&self, wanted: &[usize], admit: impl FnMut(usize) -> bool) -> Vec<usize> {
+        if self.registered.replace(true) {
+            return wanted.to_vec();
+        }
+        admitted(wanted.to_vec(), admit)
+    }
+
+    /// Admits one attempt of `wanted` against the photo's memory budget and
+    /// each target's job state. Returns `AttemptOutcome::Stopped(results)`
+    /// when waiting for memory stopped (`Some(None)`): preflight skips are
+    /// published and unstarted writes stay in the queue on the first attempt
+    /// or fail as cancelled on a retry.
+    #[allow(clippy::too_many_arguments)]
+    fn admit_attempt(
+        &self,
+        wanted: &[usize],
+        writes: &[usize],
+        skipped: Vec<(usize, Result<(), String>)>,
+        needs_memory: bool,
+        needs_subject: bool,
+        admit_job: impl FnMut(usize) -> bool,
+        on_began: impl FnOnce(&[usize]),
+        plan_skip: impl FnMut(usize) -> Result<(), String>,
+        admit_memory: impl FnOnce() -> Option<crate::memory_broker::ExportAdmission>,
+    ) -> AttemptOutcome {
+        let previous = self.ordinary.borrow_mut().take();
+        let previous = previous.filter(|_| !needs_subject);
+        let budget = needs_memory.then(|| previous.or_else(admit_memory));
+        if matches!(budget, Some(None)) {
+            // Publish outcomes of preflight skips even when the remaining jobs
+            // stopped waiting for memory. Unstarted writes stay in the queue.
+            let retry = self.registered.get();
+            let candidates: Vec<_> = skipped.iter().map(|(target, _)| *target).collect();
+            let registered = self.register(&candidates, admit_job);
+            let mut results = publish_skips(skipped, &registered, plan_skip);
+            if retry {
+                // These targets were registered on the first attempt.
+                results.extend(
+                    writes
+                        .iter()
+                        .copied()
+                        .map(|target| (target, Err("Export cancelled".into()))),
+                );
+            }
+            return AttemptOutcome::Stopped(results);
+        }
+        let wanted = self.register(wanted, admit_job);
+        on_began(&wanted);
+        let results = publish_skips(skipped, &wanted, plan_skip);
+        AttemptOutcome::Admitted(Box::new(AdmittedAttempt {
+            wanted,
+            results,
+            budget: budget.flatten(),
+        }))
+    }
+}
+
+fn publish_skips(
+    skipped: Vec<(usize, Result<(), String>)>,
+    registered: &[usize],
+    mut plan_skip: impl FnMut(usize) -> Result<(), String>,
+) -> Vec<(usize, Result<(), String>)> {
+    skipped
+        .into_iter()
+        .filter(|(target, _)| registered.contains(target))
+        .map(|(target, result)| (target, result.and_then(|()| plan_skip(target))))
+        .collect()
+}
+
 fn needs_export_subject(adjustments: &Value) -> bool {
     use rawtonic_engine::ai_selections::{AutoSelection, undetected};
     undetected(adjustments)
@@ -2770,16 +2866,10 @@ fn export_photo(
     item: PhotoItem,
     admission: &PhotoAdmission<'_>,
 ) -> Vec<(usize, Result<(), String>)> {
-    let register = |wanted: &[usize]| {
-        if admission.registered.replace(true) {
-            return wanted.to_vec();
-        }
-        admitted(wanted.to_vec(), |i| {
-            targets[i].tracking.as_ref().is_none_or(|t| t.admit())
-        })
-    };
+    let admit_job = |i: usize| targets[i].tracking.as_ref().is_none_or(|t| t.admit());
     let fail_all = |error: String| {
-        register(wanted)
+        admission
+            .register(wanted, admit_job)
             .into_iter()
             .map(|target| (target, Err(error.clone())))
             .collect::<Vec<_>>()
@@ -3010,10 +3100,29 @@ fn export_photo(
                 .unwrap_or(crate::memory_broker::EXPORT_UNKNOWN_PIXELS),
         )
     };
-    let previous = admission.ordinary.borrow_mut().take();
-    let previous = previous.filter(|_| !needs_subject);
-    let budget = recipe.as_ref().is_some_and(Result::is_ok).then(|| {
-        previous.or_else(|| {
+    let mut trackings = Vec::new();
+    let AdmittedAttempt {
+        wanted,
+        mut results,
+        mut budget,
+    } = match admission.admit_attempt(
+        wanted,
+        &writes,
+        skipped,
+        recipe.as_ref().is_some_and(Result::is_ok),
+        needs_subject,
+        admit_job,
+        |wanted| {
+            trackings = wanted
+                .iter()
+                .filter_map(|&target| targets[target].tracking.clone())
+                .collect();
+            for tracking in &trackings {
+                tracking.began(item.global_index);
+            }
+        },
+        |target| plan(target).map(|_| ()),
+        || {
             crate::memory_broker::admit_export_photo(
                 admission.run,
                 admission.memory,
@@ -3030,43 +3139,12 @@ fn export_photo(
                             }))
                 },
             )
-        })
-    });
-    if matches!(budget, Some(None)) {
-        // Publish outcomes of preflight skips even when the remaining jobs
-        // stopped waiting for memory. Unstarted writes stay in the queue.
-        let retry = admission.registered.get();
-        let candidates: Vec<_> = skipped.iter().map(|(target, _)| *target).collect();
-        let registered = register(&candidates);
-        let mut results: Vec<_> = skipped
-            .into_iter()
-            .filter(|(target, _)| registered.contains(target))
-            .map(|(target, result)| (target, result.and_then(|()| plan(target).map(|_| ()))))
-            .collect();
-        if retry {
-            // These targets were registered on the first attempt.
-            results.extend(
-                writes
-                    .into_iter()
-                    .map(|target| (target, Err("Export cancelled".into()))),
-            );
-        }
-        return results;
-    }
-    let wanted = register(wanted);
-    let trackings: Vec<_> = wanted
-        .iter()
-        .filter_map(|&target| targets[target].tracking.clone())
-        .collect();
-    for tracking in &trackings {
-        tracking.began(item.global_index);
-    }
+        },
+    ) {
+        AttemptOutcome::Admitted(admitted) => *admitted,
+        AttemptOutcome::Stopped(results) => return results,
+    };
     writes.retain(|target| wanted.contains(target));
-    let mut results: Vec<_> = skipped
-        .into_iter()
-        .filter(|(target, _)| wanted.contains(target))
-        .map(|(target, result)| (target, result.and_then(|()| plan(target).map(|_| ()))))
-        .collect();
     if writes.is_empty() {
         return results;
     }
@@ -3081,7 +3159,6 @@ fn export_photo(
             return results;
         }
     };
-    let mut budget = budget.flatten();
     let first_run_counted = budget
         .as_ref()
         .expect("admitted for writes")
@@ -6311,5 +6388,250 @@ mod tests {
         assert!(!is_open_edit("/p/a.RAF?vc=1a2b3c", Some("/p/a.RAF")));
         assert!(!is_open_edit("/p/a.RAF", Some("/p/a.RAF?vc=1a2b3c")));
         assert!(!is_open_edit("/p/a.RAF", None));
+    }
+
+    fn test_photo_admission(
+        run: &std::sync::Arc<crate::memory_broker::ExportRun>,
+    ) -> super::PhotoAdmission<'_> {
+        super::PhotoAdmission {
+            run,
+            memory: crate::memory_broker::ExportPhoto {
+                pixels: None,
+                recipes: 1,
+                ai_denoise: crate::memory_broker::ExportDenoise::None,
+                super_resolution: false,
+            },
+            denoise: None,
+            registered: std::cell::Cell::new(false),
+            ordinary: std::cell::RefCell::new(None),
+        }
+    }
+
+    #[test]
+    fn photo_admission_registers_jobs_once_across_oom_and_device_loss_retries() {
+        let run = std::sync::Arc::new(crate::memory_broker::ExportRun::default());
+        let admission = test_photo_admission(&run);
+        let admits = std::cell::RefCell::new([0usize; 2]);
+        let finishes = std::cell::RefCell::new([0usize; 2]);
+        let attempt_num = std::cell::Cell::new(0usize);
+
+        let attempt = |ctx: &usize, wanted: &[usize]| -> Vec<(usize, Result<(), String>)> {
+            let n = attempt_num.get();
+            attempt_num.set(n + 1);
+            let super::AdmittedAttempt {
+                wanted: admitted,
+                mut results,
+                ..
+            } = match admission.admit_attempt(
+                wanted,
+                wanted,
+                Vec::new(),
+                true,
+                false,
+                |i| {
+                    admits.borrow_mut()[i] += 1;
+                    true
+                },
+                |_| {},
+                |_| Ok(()),
+                || Some(crate::memory_broker::test_export_admission(&run)),
+            ) {
+                super::AttemptOutcome::Admitted(admitted) => *admitted,
+                super::AttemptOutcome::Stopped(_) => panic!("admitted"),
+            };
+            for target in admitted {
+                let res = match (ctx, n, target) {
+                    (0, 0, 1) => Err(rawtonic_runtime::gpu_memory::GPU_OUT_OF_MEMORY.to_string()),
+                    (0, 1, 1) => Err(rawtonic_runtime::gpu_memory::GPU_DEVICE_LOST.to_string()),
+                    _ => Ok(()),
+                };
+                results.push((target, res));
+            }
+            results
+        };
+
+        let raw = rawtonic_runtime::gpu_memory::retry_after_device_loss(
+            &[0, 1],
+            0usize,
+            |ctx, wanted| {
+                rawtonic_runtime::gpu_memory::retry_out_of_memory(
+                    wanted,
+                    |w| attempt(ctx, w),
+                    |_| true,
+                    |_, _| true,
+                )
+            },
+            |_| true,
+            |ctx, err| *ctx == 0 && err == rawtonic_runtime::gpu_memory::GPU_DEVICE_LOST,
+            |_| Some(1usize),
+        );
+        let final_results = super::finish_target_results(raw, false, |target, _| {
+            finishes.borrow_mut()[target] += 1;
+        });
+
+        assert_eq!(
+            attempt_num.get(),
+            3,
+            "initial + OOM retry + device-loss retry"
+        );
+        assert_eq!(*admits.borrow(), [1, 1], "each job admitted exactly once");
+        assert_eq!(*finishes.borrow(), [1, 1], "each job finished exactly once");
+        assert!(final_results.iter().all(Result::is_ok));
+    }
+
+    #[test]
+    fn photo_admission_some_none_handles_skips_and_unstarted_writes() {
+        let run = std::sync::Arc::new(crate::memory_broker::ExportRun::default());
+
+        // First attempt stops waiting for memory (`Some(None)`):
+        // skip outcomes are published and finished, unstarted writes are not
+        // registered and stay out of results.
+        let admission = test_photo_admission(&run);
+        let admits = std::cell::RefCell::new([0usize; 2]);
+        let finishes = std::cell::RefCell::new([0usize; 2]);
+        let planned_skips = std::cell::RefCell::new(Vec::new());
+        let results = match admission.admit_attempt(
+            &[0, 1],
+            &[0],
+            vec![(1, Ok(()))],
+            true,
+            false,
+            |i| {
+                admits.borrow_mut()[i] += 1;
+                true
+            },
+            |_| panic!("began must not run on Some(None)"),
+            |target| {
+                planned_skips.borrow_mut().push(target);
+                Ok(())
+            },
+            || None,
+        ) {
+            super::AttemptOutcome::Stopped(results) => results,
+            super::AttemptOutcome::Admitted(_) => panic!("Some(None) returns Stopped(results)"),
+        };
+
+        assert_eq!(results, vec![(1, Ok(()))]);
+        assert_eq!(*planned_skips.borrow(), vec![1]);
+        assert_eq!(*admits.borrow(), [0, 1], "unstarted write not registered");
+        let _ = super::finish_target_results(results, false, |target, _| {
+            finishes.borrow_mut()[target] += 1;
+        });
+        assert_eq!(*finishes.borrow(), [0, 1], "skip finished, write untouched");
+
+        // Retry after the first attempt already registered all targets:
+        // skips are not admitted again and registered writes become
+        // "Export cancelled" so they are finished once.
+        let admission = test_photo_admission(&run);
+        admission.registered.set(true);
+        let admits = std::cell::RefCell::new([1usize; 2]);
+        let finishes = std::cell::RefCell::new([0usize; 2]);
+        let results = match admission.admit_attempt(
+            &[0, 1],
+            &[0],
+            vec![(1, Ok(()))],
+            true,
+            false,
+            |i| {
+                admits.borrow_mut()[i] += 1;
+                true
+            },
+            |_| panic!("began must not run on Some(None)"),
+            |_| Ok(()),
+            || None,
+        ) {
+            super::AttemptOutcome::Stopped(results) => results,
+            super::AttemptOutcome::Admitted(_) => panic!("Some(None) returns Stopped(results)"),
+        };
+
+        assert_eq!(
+            results,
+            vec![(1, Ok(())), (0, Err("Export cancelled".to_string()))]
+        );
+        assert_eq!(*admits.borrow(), [1, 1], "no extra admit on retry");
+        let _ = super::finish_target_results(results, false, |target, _| {
+            finishes.borrow_mut()[target] += 1;
+        });
+        assert_eq!(
+            *finishes.borrow(),
+            [1, 1],
+            "both registered targets finished"
+        );
+    }
+
+    #[test]
+    fn photo_admission_reuses_ordinary_grant_across_retries_unless_subject_needed() {
+        let run = std::sync::Arc::new(crate::memory_broker::ExportRun::default());
+        let admission = test_photo_admission(&run);
+        let memory_calls = std::cell::Cell::new(0usize);
+
+        // Ordinary attempt: acquires grant and keeps it in `admission.ordinary`.
+        let budget = match admission.admit_attempt(
+            &[0],
+            &[0],
+            Vec::new(),
+            true,
+            false,
+            |_| true,
+            |_| {},
+            |_| Ok(()),
+            || {
+                memory_calls.set(memory_calls.get() + 1);
+                Some(crate::memory_broker::test_export_admission(&run))
+            },
+        ) {
+            super::AttemptOutcome::Admitted(admitted) => admitted.budget,
+            super::AttemptOutcome::Stopped(_) => panic!("admitted"),
+        };
+        assert!(budget.is_some());
+        assert_eq!(memory_calls.get(), 1);
+        *admission.ordinary.borrow_mut() = budget;
+
+        // Ordinary retry: reuses `admission.ordinary` without calling `admit_memory`.
+        let budget = match admission.admit_attempt(
+            &[0],
+            &[0],
+            Vec::new(),
+            true,
+            false,
+            |_| true,
+            |_| {},
+            |_| Ok(()),
+            || {
+                memory_calls.set(memory_calls.get() + 1);
+                Some(crate::memory_broker::test_export_admission(&run))
+            },
+        ) {
+            super::AttemptOutcome::Admitted(admitted) => admitted.budget,
+            super::AttemptOutcome::Stopped(_) => panic!("reused ordinary grant"),
+        };
+        assert!(budget.is_some());
+        assert_eq!(memory_calls.get(), 1, "ordinary grant reused on retry");
+
+        // Subject attempt: drops any prior ordinary grant and asks again.
+        *admission.ordinary.borrow_mut() = budget;
+        let budget = match admission.admit_attempt(
+            &[0],
+            &[0],
+            Vec::new(),
+            true,
+            true,
+            |_| true,
+            |_| {},
+            |_| Ok(()),
+            || {
+                memory_calls.set(memory_calls.get() + 1);
+                Some(crate::memory_broker::test_export_admission(&run))
+            },
+        ) {
+            super::AttemptOutcome::Admitted(admitted) => admitted.budget,
+            super::AttemptOutcome::Stopped(_) => panic!("admitted for subject"),
+        };
+        assert!(budget.is_some());
+        assert!(
+            admission.ordinary.borrow().is_none(),
+            "subject photo does not keep ordinary grant"
+        );
+        assert_eq!(memory_calls.get(), 2, "subject photo asks for memory again");
     }
 }
