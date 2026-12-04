@@ -101,6 +101,10 @@ jobs:
         env:
           WGPU_BACKEND: vulkan
           XDG_RUNTIME_DIR: ${{ runner.temp }}
+          # Keep the software renderer within the runner's memory budget.
+          RUST_TEST_THREADS: "1"
+          RAWTONIC_GPU_COMPILE_CONCURRENCY: "1"
+          LP_NUM_THREADS: "4"
         run: scripts/artefact_gate.sh
       - run: sh scripts/ship_test.sh
       - if: always()
