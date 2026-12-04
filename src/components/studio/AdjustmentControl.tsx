@@ -232,6 +232,9 @@ export default memo(function AdjustmentControl({
       window.removeEventListener('keydown', key, true);
       window.removeEventListener('keyup', key, true);
       window.removeEventListener('blur', hide);
+      // However the press ends (also a held label let go without a scrub),
+      // the view ends with it.
+      hide();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- showView reads refs only
   }, [dragging, !!optionView]);

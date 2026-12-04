@@ -1274,9 +1274,13 @@ export default function StudioDevelop() {
   // the pointer away from the track does (`dragPrecision`), and the arrow
   // keys step finely.
   const optionViews = useRef(new Map<string, { onChange(shown: boolean): void; hint: string }>());
+  const displayVariants = osPlatform === 'linux' || appSettings?.useWgpuRenderer !== false;
   const optionViewOf = (key: string) => {
     const sharpen = layer ? null : sharpenViewFor(key);
-    const clipping = layer || sharpen ? null : clippingViewFor(key);
+    // The clipping view needs the display variants: without the native
+    // renderer (macOS, Windows) Develop renders with the export shader, which
+    // would show only the warning, so Option keeps slowing the drag there.
+    const clipping = layer || sharpen || !displayVariants ? null : clippingViewFor(key);
     if (!sharpen && !clipping) return undefined;
     const hint = t(
       sharpen === 'mask'

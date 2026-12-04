@@ -2,6 +2,8 @@ import '../../i18n';
 import { describe, expect, it, vi } from 'vitest';
 import { fireEvent, screen, within } from '@testing-library/react';
 import { useEditorStore } from '../../store/useEditorStore';
+import { useSettingsStore } from '../../store/useSettingsStore';
+import type { AppSettings } from '../ui/AppProperties';
 import { setupDevelopTest, mount, openGroups } from './StudioDevelop.testSupport';
 
 // Mounts the Develop panel (jsdom + React): slow on a loaded host (UISH2).
@@ -101,6 +103,46 @@ describe('Option-drag clipping view on the tone sliders (CLP1)', () => {
     expect(view()).toBeNull();
     fireEvent.pointerUp(track, { pointerId: 4 });
     expect(view()).toBeNull();
+  });
+
+  it('ends the view when a held label is let go without a scrub', () => {
+    mount();
+    openGroups();
+    const light = screen.getByRole('slider', { name: 'Exposure' }).closest('details') as HTMLElement;
+    const label = within(light).getByText('Whites');
+    label.setPointerCapture = vi.fn();
+    // Pressed and held still (no scrub yet), Option pressed, then the mouse let go first.
+    fireEvent.pointerDown(label, { button: 0, clientX: 10, pointerId: 7 });
+    fireEvent.keyDown(window, { key: 'Alt' });
+    expect(view()).toBe('highlights');
+    fireEvent.pointerUp(label, { pointerId: 7, altKey: true });
+    expect(view()).toBeNull();
+    fireEvent.keyUp(window, { key: 'Alt' });
+    fireEvent.keyDown(window, { key: 'Alt' });
+    expect(view()).toBeNull();
+  });
+
+  it('keeps Option for fine control where Develop renders without the display variants', () => {
+    const settings = useSettingsStore.getState();
+    useSettingsStore.setState({
+      osPlatform: 'macos',
+      appSettings: { ...(settings.appSettings ?? {}), useWgpuRenderer: false } as AppSettings
+    });
+    try {
+      mount();
+      openGroups();
+      const whites = slider('Whites');
+      expect(whites.title).not.toMatch(/clipped/);
+      fireEvent.pointerDown(whites, { button: 0, clientX: 54.5, clientY: 10, altKey: true, pointerId: 8 });
+      fireEvent.pointerMove(whites, { clientX: 74.5, clientY: 10, altKey: true, pointerId: 8 });
+      expect(view()).toBeNull();
+      fireEvent.pointerUp(whites, { pointerId: 8 });
+      vi.advanceTimersByTime(50);
+      // 20 px at a tenth of 2 per px.
+      expect(value('whites')).toBeCloseTo(4, 6);
+    } finally {
+      useSettingsStore.setState({ osPlatform: settings.osPlatform, appSettings: settings.appSettings });
+    }
   });
 
   it('keeps fine control: away from the track on tone sliders, Option on the others', () => {
