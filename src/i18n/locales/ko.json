@@ -5770,6 +5770,7 @@
       },
       "footer": {
         "addToLibrary": "라이브러리에 추가…",
+        "addToLibraryBusy": "라이브러리가 사용 중일 때는 쓸 수 없습니다. 가져오기나 다른 라이브러리 작업이 실행 중입니다.",
         "alreadyInLibrary": "라이브러리에 {{name}} 이름으로 있음",
         "copy": "복사",
         "copyAdjustments": "조정 복사",

@@ -6148,6 +6148,7 @@
       },
       "footer": {
         "addToLibrary": "Afegeix a la biblioteca…",
+        "addToLibraryBusy": "No disponible mentre la biblioteca està ocupada: s'està important o hi ha una altra acció en curs.",
         "alreadyInLibrary": "Ja a la biblioteca com a {{name}}",
         "copy": "Copia",
         "copyAdjustments": "Copia els ajustaments",

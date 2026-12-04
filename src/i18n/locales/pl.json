@@ -6373,6 +6373,7 @@
       },
       "footer": {
         "addToLibrary": "Dodaj do biblioteki…",
+        "addToLibraryBusy": "Niedostępne, gdy biblioteka jest zajęta: trwa import lub inna operacja na bibliotece.",
         "alreadyInLibrary": "Już w bibliotece jako {{name}}",
         "copy": "Kopiuj",
         "copyAdjustments": "Kopiuj ustawienia",

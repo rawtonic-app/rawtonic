@@ -5770,6 +5770,7 @@
       },
       "footer": {
         "addToLibrary": "ライブラリに追加…",
+        "addToLibraryBusy": "ライブラリが処理中の間は使えません。取り込みまたは別のライブラリ操作が実行中です。",
         "alreadyInLibrary": "ライブラリに {{name}} として登録済み",
         "copy": "コピー",
         "copyAdjustments": "補正をコピー",
