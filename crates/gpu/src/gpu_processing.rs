@@ -8494,6 +8494,7 @@ fn create_sharpen_view_pipeline(
     let mut constants = variant_constants(features, true, true, false, false);
     constants.extend(display_effect_constants(features));
     constants.push(("SHARPEN_VIEW", 1.0));
+    constants.push(("CLIPPING_VIEW", 1.0));
     create_display_pipeline(
         device,
         shader_module,
@@ -12761,7 +12762,13 @@ impl GpuProcessor {
         let block_shift = terms_shift.max(grain_shift);
         let finish_pass = match passes {
             Some(passes) if grain || deferred => Some((
-                passes.finish_pipeline(device, grain, deferred, half_grain)?,
+                passes.finish_pipeline(
+                    device,
+                    grain,
+                    deferred,
+                    half_grain,
+                    crate::image_processing::is_clipping_view(adjustments.global.show_clipping),
+                )?,
                 passes.colour_tile(self),
                 passes.views(self, adjustments.global.show_clipping != 0),
                 passes,

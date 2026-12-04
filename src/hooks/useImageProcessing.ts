@@ -1213,8 +1213,7 @@ export function withViewStates(adjustments: Adjustments): Adjustments {
   if (view.sharpenView) (payload as Adjustments & { sharpenView?: SharpenView }).sharpenView = view.sharpenView;
   // The clipping view while Option drags a tone slider (utils/clippingView);
   // the renderer shows it instead of the warnings, which stay as they were.
-  if (view.clippingView)
-    (payload as Adjustments & { clippingView?: ClippingView }).clippingView = view.clippingView;
+  if (view.clippingView) (payload as Adjustments & { clippingView?: ClippingView }).clippingView = view.clippingView;
   // Layer solo shows one layer (or component) without changing the recipe.
   if (view.layerSolo && Array.isArray(payload.masks)) payload.masks = applyLayerSolo(payload.masks, view.layerSolo);
   // Relight's solo view shows one light without changing the recipe.

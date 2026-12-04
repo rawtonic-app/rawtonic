@@ -153,7 +153,7 @@ pub(super) struct EffectPasses {
     /// by whether they hold grain and by output.
     finish_bgls: [wgpu::BindGroupLayout; 2],
     finish_layouts: [wgpu::PipelineLayout; 2],
-    finish_pipelines: Pipelines<(bool, bool, bool)>,
+    finish_pipelines: Pipelines<(bool, bool, bool, bool)>,
     /// A drag's grain field pass (`GRAIN_FIELD_PASS`): the 8-bit finish
     /// pass's layout with the field it writes.
     field_layout: wgpu::PipelineLayout,
@@ -638,21 +638,30 @@ impl EffectPasses {
     /// The finish pass, compiled on first use: a small compile (35.9k
     /// inlined expressions with grain, 6.5k without). `from_field`: a
     /// drag's, which applies the film grain of the grain field pass.
+    /// `clipping_view`: a display frame showing the clipping view (shader
+    /// `CLIPPING_VIEW`); every other frame and every export gets the finish
+    /// pass without it.
     pub(super) fn finish_pipeline(
         self: &Arc<Self>,
         device: &Arc<wgpu::Device>,
         grain: bool,
         deferred: bool,
         from_field: bool,
+        clipping_view: bool,
     ) -> Result<wgpu::ComputePipeline, String> {
         let (passes, device) = (Arc::clone(self), Arc::clone(device));
         pipeline_of(
             &self.finish_pipelines,
-            (grain, deferred, from_field),
+            (grain, deferred, from_field, clipping_view),
             move || {
                 let label = format!(
-                    "Finish pass{}{}{}",
+                    "Finish pass{}{}{}{}",
                     if grain { " with grain" } else { "" },
+                    if clipping_view {
+                        " with the clipping view"
+                    } else {
+                        ""
+                    },
                     if from_field {
                         " from the grain field"
                     } else {
@@ -663,6 +672,9 @@ impl EffectPasses {
                 let mut constants = finish_constants(grain, deferred);
                 if from_field {
                     constants.push(("GRAIN_FROM_FIELD", 1.0));
+                }
+                if clipping_view {
+                    constants.push(("CLIPPING_VIEW", 1.0));
                 }
                 let display = if deferred {
                     &passes.float_display
@@ -741,12 +753,12 @@ impl EffectPasses {
                     log::error!("Effect terms pass {key} unavailable: {error}");
                 }
             }
-            if let Err(error) = passes.finish_pipeline(&device, true, false, false) {
+            if let Err(error) = passes.finish_pipeline(&device, true, false, false, false) {
                 log::error!("Finish pass with grain unavailable: {error}");
             }
             // A drag's with film grain (G76/GRN3).
             if let Err(error) = passes
-                .finish_pipeline(&device, true, false, true)
+                .finish_pipeline(&device, true, false, true, false)
                 .and_then(|_| passes.field_pipeline(&device))
             {
                 log::error!("Drag passes of film grain unavailable: {error}");

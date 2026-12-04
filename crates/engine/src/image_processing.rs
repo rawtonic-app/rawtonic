@@ -6294,9 +6294,9 @@ pub fn is_clipping_view(show_clipping: u32) -> bool {
 }
 
 /// Whether `show_clipping` asks for a view drawn by the display variant
-/// compiled with shader.wgsl's `SHARPEN_VIEW` (the sharpening and the
-/// clipping view): only frames showing one use it, so no other frame's or
-/// export's code changes.
+/// compiled with shader.wgsl's `SHARPEN_VIEW` and `CLIPPING_VIEW` (the sharpening and
+/// the clipping view): only display frames showing one use it; exports and
+/// other frames keep pipelines without them.
 pub fn uses_view_variant(show_clipping: u32) -> bool {
     is_sharpen_view(show_clipping) || is_clipping_view(show_clipping)
 }

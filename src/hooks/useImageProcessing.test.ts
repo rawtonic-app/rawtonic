@@ -996,7 +996,9 @@ describe('sharpening view payload', () => {
 });
 
 describe('clipping view payload', () => {
-  afterEach(() => useEditorStore.getState().setEditor({ clippingView: null, clipHighlights: false, clipShadows: false }));
+  afterEach(() =>
+    useEditorStore.getState().setEditor({ clippingView: null, clipHighlights: false, clipShadows: false })
+  );
   it('sends the view as the engine reads it (crates/engine view_value) and nothing without it', () => {
     const sent = () => {
       const payload = withViewStates(INITIAL_ADJUSTMENTS) as unknown as Record<string, unknown>;
