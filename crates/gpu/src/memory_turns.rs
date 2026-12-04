@@ -31,6 +31,15 @@
 //!   rest of a batch, a photo already running is not stopped (G74/AISUB1:
 //!   a Subject click waited 31 s for an eight-photo export on a Radeon
 //!   680M, AICPU2).
+//! - an export does not wait for a model load nobody asked for
+//!   (`AiRun::Load`: a warm-up's optimized-graph build, a preload; no
+//!   network run): the load is not stopped (its native initialization
+//!   cannot be), the export starts beside it and the app's memory budget
+//!   admits its photos beside the load's reservation; the load waits for an
+//!   export in progress or waiting before it starts, and the app's next
+//!   step made ahead waits for the export (G74/AILP1 should_fix (b): an
+//!   export asked for during the build-ahead's 13-15 s low-peak graph load
+//!   on a Radeon 680M waited for it).
 //!
 //! Exports and compiles keep out of each other's way elsewhere
 //! (`gpu_processing::wait_for_running_compiles`, the app's memory guard).
@@ -57,12 +66,17 @@ pub enum AiRun {
     /// a click behind it and the export behind the click (G74/AISUB1
     /// review r1).
     Pending,
+    /// The app loads a model nobody asked for, without running it (a
+    /// warm-up that builds the optimized CPU graph, a preload): toward
+    /// compiles a run made ahead; an export does not wait for it, and it
+    /// does not start while an export runs or waits (see the module).
+    Load,
 }
 
 impl AiRun {
     /// Toward exports it comes before the next photo.
     fn before_photos(self) -> bool {
-        self != AiRun::Ahead
+        matches!(self, AiRun::Asked | AiRun::Pending)
     }
 }
 
@@ -75,8 +89,12 @@ const COMPILE_WAITS: Duration = Duration::from_secs(1);
 struct State {
     /// AI runs in progress.
     runs: usize,
-    /// Of `runs`, those made ahead (`AiRun::Ahead`, `AiRun::Pending`).
+    /// Of `runs`, those made ahead (`AiRun::Ahead`, `AiRun::Pending`,
+    /// `AiRun::Load`).
     ahead_runs: usize,
+    /// Of `runs`, the model loads nobody asked for (`AiRun::Load`), which
+    /// an export does not wait for.
+    loads: usize,
     /// Of `runs`, those an export's next photo waits for
     /// (`AiRun::before_photos`).
     first_runs: usize,
@@ -107,6 +125,7 @@ static TURNS: Turns = Turns {
     state: Mutex::new(State {
         runs: 0,
         ahead_runs: 0,
+        loads: 0,
         first_runs: 0,
         first_waiting: 0,
         asked_waiting: 0,
@@ -206,10 +225,12 @@ pub fn asked_run_comes_first() -> bool {
     enabled() && TURNS.asked_run_comes_first()
 }
 
-/// Waits until no AI network run is in progress and takes an export's
-/// turn: runs made ahead wait while it lives, runs asked for only while
-/// one of its photos is in flight (`try_export_photo`). Stop the runs made ahead first (they
-/// can be stopped). Returns at once where turns are not enabled.
+/// Waits until no AI network run is in progress (a model load nobody asked
+/// for, `AiRun::Load`, does not count) and takes an export's turn: runs
+/// made ahead and such loads wait while it lives, runs asked for only while
+/// one of its photos is in flight (`try_export_photo`). Stop the runs made
+/// ahead first (they can be stopped). Returns at once where turns are not
+/// enabled.
 pub fn export() -> ExportTurn {
     if !enabled() {
         return ExportTurn(None);
@@ -316,14 +337,16 @@ impl Turns {
             // Likewise an export that waits goes before every run that
             // comes after it. A run asked for waits for an export's photos
             // in flight, not for the export between them.
-            let export_holds = if kind.before_photos() {
-                state.export_photos > 0
-            } else {
-                state.exports > 0
+            // A model load nobody asked for starts no turn inside
+            // another's: it waits for an export that waits too.
+            let export_holds = match kind {
+                AiRun::Asked | AiRun::Pending => state.export_photos > 0,
+                AiRun::Ahead => state.exports > 0,
+                AiRun::Load => state.exports > 0 || state.exports_waiting > 0,
             };
             let wait = state.compiling
                 || export_holds
-                || (state.runs == 0
+                || (state.runs == state.loads
                     && (state.exports_waiting > 0 || (kind != AiRun::Asked && compile_waits)));
             if !wait {
                 break;
@@ -342,6 +365,9 @@ impl Turns {
         if kind != AiRun::Asked {
             state.ahead_runs += 1;
         }
+        if kind == AiRun::Load {
+            state.loads += 1;
+        }
         if kind.before_photos() {
             state.first_waiting -= 1;
             state.first_runs += 1;
@@ -354,6 +380,9 @@ impl Turns {
         if kind != AiRun::Asked {
             state.ahead_runs -= 1;
         }
+        if kind == AiRun::Load {
+            state.loads -= 1;
+        }
         if kind.before_photos() {
             state.first_runs -= 1;
         }
@@ -364,7 +393,8 @@ impl Turns {
     fn export(&self) {
         let mut state = self.lock();
         state.exports_waiting += 1;
-        while state.runs > 0 {
+        // A model load nobody asked for goes on beside the export.
+        while state.runs > state.loads {
             state = self.changed.wait(state).unwrap_or_else(|e| e.into_inner());
         }
         state.exports_waiting -= 1;
@@ -547,6 +577,96 @@ mod tests {
         turns.run_ended(AiRun::Asked);
         turns.export_ended();
         assert_eq!(ahead.recv_timeout(SOON), Ok(true));
+    }
+
+    /// G74/AILP1 should_fix (b): an export asked for while a model load
+    /// nobody asked for is in progress (the build-ahead's low-peak graph
+    /// load, 13-15 s on a Radeon 680M) takes its turn at once; the load is
+    /// not stopped and keeps its turn. The next load and runs made ahead
+    /// wait for the export, a run asked for still comes before its next
+    /// photo, and the export still waits for runs that are not such loads.
+    #[test]
+    fn an_export_passes_a_model_load_nobody_asked_for() {
+        let turns = turns();
+        turns.run(AiRun::Load);
+        let (sender, export) = std::sync::mpsc::channel();
+        let exporting = Arc::clone(&turns);
+        std::thread::spawn(move || {
+            exporting.export();
+            let _ = sender.send(true);
+        });
+        assert_eq!(
+            export.recv_timeout(SOON),
+            Ok(true),
+            "the export waits for a load nobody asked for"
+        );
+        // The load goes on beside the export: nothing ended its turn.
+        assert_eq!(turns.lock().loads, 1);
+        assert_eq!(turns.lock().runs, 1);
+        // What comes next made ahead waits for the export.
+        let next_load = start_run(&turns, AiRun::Load);
+        let ahead = start_run(&turns, AiRun::Ahead);
+        assert!(next_load.recv_timeout(NOT_YET).is_err(), "the export runs");
+        assert!(ahead.recv_timeout(NOT_YET).is_err(), "the export runs");
+        // Its photos do not wait for the load; a click comes before the
+        // next photo as without it.
+        assert!(!turns.asked_run_comes_first());
+        assert!(turns.try_export_photo());
+        let asked = start_run(&turns, AiRun::Asked);
+        assert!(asked.recv_timeout(NOT_YET).is_err(), "a photo is in flight");
+        assert!(turns.asked_run_comes_first());
+        turns.export_photo_ended();
+        assert_eq!(asked.recv_timeout(SOON), Ok(true));
+        turns.run_ended(AiRun::Asked);
+        turns.run_ended(AiRun::Load);
+        assert!(next_load.recv_timeout(NOT_YET).is_err(), "the export runs");
+        turns.export_ended();
+        assert_eq!(next_load.recv_timeout(SOON), Ok(true));
+        assert_eq!(ahead.recv_timeout(SOON), Ok(true));
+        turns.run_ended(AiRun::Ahead);
+        turns.run_ended(AiRun::Load);
+        // A second export still waits for a run made ahead or asked for in
+        // progress beside the load.
+        turns.run(AiRun::Ahead);
+        let (sender, export) = std::sync::mpsc::channel();
+        let exporting = Arc::clone(&turns);
+        std::thread::spawn(move || {
+            exporting.export();
+            let _ = sender.send(true);
+        });
+        assert!(
+            export.recv_timeout(NOT_YET).is_err(),
+            "a run made ahead is in progress"
+        );
+        // A load that comes while the export waits goes after it.
+        let late_load = start_run(&turns, AiRun::Load);
+        assert!(late_load.recv_timeout(NOT_YET).is_err(), "an export waits");
+        turns.run_ended(AiRun::Ahead);
+        assert_eq!(export.recv_timeout(SOON), Ok(true));
+        assert!(late_load.recv_timeout(NOT_YET).is_err(), "the export runs");
+        turns.export_ended();
+        assert_eq!(late_load.recv_timeout(SOON), Ok(true));
+        turns.run_ended(AiRun::Load);
+        let state = turns.lock();
+        assert_eq!((state.runs, state.loads, state.ahead_runs), (0, 0, 0));
+    }
+
+    /// Toward compiles a model load nobody asked for is a run made ahead:
+    /// it refuses an idle compile nobody waits for, a compile a frame or an
+    /// export waits for starts beside it (and the app is told to stop it),
+    /// and it waits for a compile in progress.
+    #[test]
+    fn a_model_load_nobody_asked_for_is_made_ahead_toward_compiles() {
+        let turns = turns();
+        turns.run(AiRun::Load);
+        assert_eq!(turns.compile(false), (false, 0), "nobody waits for it");
+        assert_eq!(turns.compile(true), (true, 1), "a frame waits for it");
+        let load = start_run(&turns, AiRun::Load);
+        assert!(load.recv_timeout(NOT_YET).is_err(), "the compile runs");
+        turns.compile_ended();
+        assert_eq!(load.recv_timeout(SOON), Ok(true));
+        turns.run_ended(AiRun::Load);
+        turns.run_ended(AiRun::Load);
     }
 
     /// G74/AISUB1: a run asked for during a batch export comes before the

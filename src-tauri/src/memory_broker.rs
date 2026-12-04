@@ -3455,6 +3455,88 @@ mod tests {
         assert!(broker.held().is_empty());
     }
 
+    /// G74/AILP1 should_fix (b): an export asked for while a model load
+    /// nobody asked for is in progress (the build-ahead's low-peak graph
+    /// load: its turn, `AiRun::Load`, and its speculative reservation, which
+    /// cannot be cancelled) takes its turn without waiting for the load, and
+    /// its photo is admitted beside the load's reservation when the room
+    /// holds both; the load keeps both. A click still comes before the next
+    /// photo. The turns are the process-wide ones the export takes.
+    #[test]
+    fn an_export_photo_does_not_wait_for_a_model_load_nobody_asked_for() {
+        use rawtonic_gpu::memory_turns::{AiRun, ai_run, asked_run_comes_first, export};
+        let _turns = crate::state::lock::lock_recover(&TURNS_TEST_LOCK);
+        rawtonic_gpu::memory_turns::enable();
+        let broker: &'static Broker = Box::leak(Box::new(Broker::new()));
+        let room: &'static AtomicU64 = Box::leak(Box::new(AtomicU64::new(4_000)));
+        let read = room_of(room);
+        let load_turn = ai_run(AiRun::Load);
+        let load = broker
+            .try_reserve(
+                Request::new(
+                    Class::Speculative,
+                    "AI subject graph built ahead",
+                    1_900 * MB,
+                ),
+                &read,
+                false,
+                Duration::ZERO,
+                None,
+            )
+            .expect("room for the load");
+        let (sender, exported) = std::sync::mpsc::channel();
+        let export = std::thread::spawn(move || {
+            let turn = export();
+            sender.send(()).unwrap();
+            turn
+        });
+        assert_eq!(
+            exported.recv_timeout(Duration::from_secs(5)),
+            Ok(()),
+            "the export waits for a load nobody asked for"
+        );
+        let export_turn = export.join().unwrap();
+        let run = Arc::new(ExportRun::default());
+        let photo = Request::new(Class::Export, "export of a photo", 1_000 * MB);
+        let patient = AloneWaits {
+            asked: Duration::from_secs(600),
+            asked_room: Duration::from_secs(600),
+            other: Duration::from_secs(600),
+        };
+        let first = admit_polls(
+            broker,
+            &read,
+            patient,
+            &asked_run_comes_first,
+            &run,
+            photo,
+            1,
+        )
+        .expect("room beside the load");
+        assert_eq!(broker.held().len(), 2, "the load keeps its reservation");
+        drop(first);
+        // A click still comes before the next photo.
+        let asked = ai_run(AiRun::Asked);
+        assert!(
+            admit_polls(
+                broker,
+                &read,
+                patient,
+                &asked_run_comes_first,
+                &run,
+                photo,
+                20
+            )
+            .is_none(),
+            "the click's run comes first"
+        );
+        drop(asked);
+        drop(load);
+        drop(load_turn);
+        drop(export_turn);
+        assert!(broker.held().is_empty());
+    }
+
     /// Admits a photo of `run` on `broker` with `waits`, without pauses,
     /// giving up after `polls` attempts (G74/AISUB3 tests: the steps count
     /// attempts, not time).
