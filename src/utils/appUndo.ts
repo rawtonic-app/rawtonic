@@ -482,10 +482,15 @@ export function libraryRemovalAction(steps: LibraryRemovalStep[], paths: string[
  * (useFileOperations registers it): Redo of Remove from Library does what
  * the removal did. */
 let removalFollower: ((paths: string[]) => void) | null = null;
-export function registerLibraryRemovalFollower(follow: (paths: string[]) => void) {
+let removalRefresh: (() => Promise<void>) | null = null;
+export function registerLibraryRemovalFollower(follow: (paths: string[]) => void, refresh?: () => Promise<void>) {
   removalFollower = follow;
+  removalRefresh = refresh ?? null;
   return () => {
-    if (removalFollower === follow) removalFollower = null;
+    if (removalFollower === follow) {
+      removalFollower = null;
+      removalRefresh = null;
+    }
   };
 }
 
@@ -1695,6 +1700,8 @@ async function travelLibraryRemoval(step: Step, direction: 'undo' | 'redo', star
     );
   } finally {
     libraryRemovalSettled(steps.map((s) => s.library));
+    // The Folders panel's counts follow (it does not listen to the events).
+    await removalRefresh?.().catch(() => {});
   }
 }
 

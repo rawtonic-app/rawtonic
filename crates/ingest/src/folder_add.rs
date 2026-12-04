@@ -146,14 +146,19 @@ pub fn plan_folder_add(
             }
             return false;
         }
-        let known = companions.contains_key(path)
-            || match library.asset_at(path) {
-                Ok(asset) => asset.is_some_and(|asset| !asset.removed),
-                Err(e) => {
-                    *failure.borrow_mut() = Some(e.into());
-                    return false;
-                }
-            };
+        let asset = match library.asset_at(path) {
+            Ok(asset) => asset,
+            Err(e) => {
+                *failure.borrow_mut() = Some(e.into());
+                return false;
+            }
+        };
+        // Removed from the library at this place: Add brings it back, even
+        // when another photograph has its bytes.
+        if asset.as_ref().is_some_and(|asset| asset.removed) {
+            return true;
+        }
+        let known = companions.contains_key(path) || asset.is_some();
         if known {
             *registered.borrow_mut() += 1;
             return false;

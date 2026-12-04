@@ -76,14 +76,24 @@ impl Library {
     pub fn removed_below(&self, folder: &Path) -> Result<Vec<PathBuf>, CatalogError> {
         let folder = resolve_moved(folder);
         let mut query = self.conn.prepare(
-            "SELECT a.rel_path,r.path,r.external FROM assets a JOIN roots r ON r.id=a.root_id
-             WHERE a.removed=1",
+            "SELECT a.rel_path,r.path,r.external,a.raw_jpeg_pair FROM assets a
+             JOIN roots r ON r.id=a.root_id WHERE a.removed=1",
         )?;
-        let rows = query.query_map([], |r| Ok(self.join_root(r.get(1)?, r.get(2)?, r.get(0)?)))?;
+        let rows = query.query_map([], |r| {
+            Ok((
+                self.join_root(r.get(1)?, r.get(2)?, r.get(0)?),
+                r.get::<_, Option<String>>(3)?,
+            ))
+        })?;
         let mut below = Vec::new();
-        for path in rows {
-            if let Ok(relative) = path?.strip_prefix(&folder) {
-                below.push(relative.to_path_buf());
+        for row in rows {
+            let (path, companion) = row?;
+            // Its companion JPEG is part of it (counts leave it out too).
+            let companion = companion.and_then(|name| Some(path.parent()?.join(name)));
+            for path in std::iter::once(path).chain(companion) {
+                if let Ok(relative) = path.strip_prefix(&folder) {
+                    below.push(relative.to_path_buf());
+                }
             }
         }
         Ok(below)

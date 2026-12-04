@@ -137,6 +137,15 @@ pub fn known_in_library(library: &Library, sources: &[PathBuf]) -> Result<Vec<bo
     Ok(sources
         .iter()
         .map(|source| {
+            // Removed from the library at this place: adding brings it back.
+            if library
+                .asset_at(source)
+                .ok()
+                .flatten()
+                .is_some_and(|asset| asset.removed)
+            {
+                return false;
+            }
             let Ok(meta) = fs::metadata(source) else {
                 return false;
             };
@@ -503,13 +512,15 @@ fn add_one(
         ..Default::default()
     };
     crate::error::ensure!(source.is_file(), "Not a file: {}", source.display());
-    if let Some(asset) = library.asset_at(source)?
-        && !asset.removed
-    {
-        return Ok(skipped(asset));
-    }
+    // A photograph removed from the library at this very place comes back
+    // (`add_files`), even when another photograph has its bytes.
+    let removed_here = match library.asset_at(source)? {
+        Some(asset) if !asset.removed => return Ok(skipped(asset)),
+        Some(_) => true,
+        None => false,
+    };
     // A registered photograph's companion is part of it.
-    if let Some(asset) = library.companion_owner(source)? {
+    if !removed_here && let Some(asset) = library.companion_owner(source)? {
         let mut result = skipped(asset);
         result.companion_of = result.destination.take();
         result.destination = Some(source.into());
@@ -519,7 +530,7 @@ fn add_one(
         fs::metadata(source)?.len(),
         rawtonic_catalog::fingerprint(source)?,
     );
-    if let Some(paths) = known.get(&key) {
+    if !removed_here && let Some(paths) = known.get(&key) {
         let hash = crate::sha256(source)?;
         for path in paths {
             if path.is_file()
@@ -533,7 +544,7 @@ fn add_one(
         }
     }
     // The content of a photograph's companion: part of that photograph.
-    if let Some((owner, path)) = crate::held_companion(library, source)? {
+    if !removed_here && let Some((owner, path)) = crate::held_companion(library, source)? {
         let mut result = skipped(owner);
         result.companion_of = result.destination.replace(path);
         return Ok(result);
@@ -931,6 +942,44 @@ mod tests {
         assert!(!back.removed);
         let batch = lib.previous_import().unwrap().unwrap();
         assert_eq!(batch.count, 1);
+    }
+
+    /// Two byte-identical photographs, one removed (RFL1): its own file is
+    /// no duplicate of the other, so Add and Add Folder bring it back.
+    #[test]
+    fn a_removed_photograph_is_no_duplicate_of_its_twin() {
+        let d = tempfile::tempdir().unwrap();
+        let lib = Library::create(&d.path().join("Main.catalog"), "Main", Mode::Catalog).unwrap();
+        let drive = d.path().join("Archive");
+        fs::create_dir_all(&drive).unwrap();
+        let a = drive.join("A.NEF");
+        let twin = drive.join("Twin.NEF");
+        fs::write(&a, vec![7u8; 200_000]).unwrap();
+        fs::write(&twin, vec![7u8; 200_000]).unwrap();
+        lib.add_asset(&a).unwrap();
+        let id = lib.add_asset(&twin).unwrap().id;
+        lib.remove_photos(std::slice::from_ref(&twin)).unwrap();
+        assert_eq!(
+            known_in_library(&lib, std::slice::from_ref(&twin)).unwrap(),
+            vec![false]
+        );
+        let plan =
+            crate::folder_add::plan_folder_add(&lib, &drive, false, |_| true, Some(raw), 100)
+                .unwrap();
+        assert_eq!(plan.files, vec![twin.canonical().unwrap()]);
+        assert_eq!(plan.duplicates, 0);
+        let results = add_batch(
+            &lib,
+            std::slice::from_ref(&twin),
+            Some(raw),
+            |_| Medium::Disk,
+            &AtomicBool::new(false),
+            |_| {},
+        )
+        .unwrap();
+        assert!(!results[0].skipped);
+        assert_eq!(results[0].duplicate_of, None);
+        assert_eq!(results[0].asset_id.as_deref(), Some(id.as_str()));
     }
 
     /// Adding where they are registers the photographs and writes nothing

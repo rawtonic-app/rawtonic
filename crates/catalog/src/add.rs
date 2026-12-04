@@ -523,12 +523,11 @@ impl Library {
                     return Ok(None);
                 }
                 if let Some(id) = self.registered_id(&place.root, &place.rel)? {
-                    let asset = self.asset(&id)?;
                     // A removed photograph goes on to `insert_planned`,
                     // which brings it back and counts it added.
-                    if !asset.removed {
+                    if !self.asset(&id)?.removed {
                         Self::mark_present(&self.conn, &id)?;
-                        report.known.push(asset);
+                        report.known.push(self.asset(&id)?);
                         return Ok(None);
                     }
                 }

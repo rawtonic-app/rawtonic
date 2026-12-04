@@ -1019,7 +1019,8 @@ impl Library {
                             continue;
                         }
                     }
-                    if self.asset_at(path)?.is_some() {
+                    // A photograph removed from the library comes back.
+                    if self.asset_at(path)?.is_some_and(|asset| !asset.removed) {
                         skip(path, "The file is in the library already");
                         continue;
                     }

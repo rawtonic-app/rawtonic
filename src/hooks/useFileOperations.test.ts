@@ -1663,16 +1663,9 @@ describe('Remove from Library (RFL1, G40)', () => {
   const list = ['/job/Capture/A.ARW', '/job/Capture/B.ARW', '/job/Capture/C.ARW'].map(
     (path) => ({ path }) as ImageFile
   );
+  const trees = vi.fn(() => Promise.resolve());
   const hook = (refresh = vi.fn(() => Promise.resolve())) =>
-    renderHook(() =>
-      useFileOperations(
-        refresh,
-        vi.fn(() => Promise.resolve()),
-        vi.fn(),
-        vi.fn(),
-        list
-      )
-    ).result.current;
+    renderHook(() => useFileOperations(refresh, trees, vi.fn(), vi.fn(), list)).result.current;
   const removal = { steps: [{ library: '/job', removed: ['id-a'] }], notInLibrary: [], failed: [] };
 
   beforeEach(() => {
@@ -1714,8 +1707,11 @@ describe('Remove from Library (RFL1, G40)', () => {
     const step = useCatalogUndoStore.getState().past.at(-1);
     expect(step?.action).toBe('libraryRemoval');
 
-    // Undo puts it back, Redo removes it again: the same records.
+    // Undo puts it back, Redo removes it again: the same records; the
+    // Folders panel's counts follow.
+    trees.mockClear();
     await appUndo();
+    expect(trees).toHaveBeenCalled();
     expect(invoke).toHaveBeenCalledWith(Invokes.LibrarySetRemoved, { library: '/job', ids: ['id-a'], removed: false });
     expect(useCatalogUndoStore.getState().future).toContain(step);
     await appRedo();

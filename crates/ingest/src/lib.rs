@@ -911,11 +911,14 @@ pub(crate) fn library_copy(library: &Library, source: &Path) -> Result<Option<He
         };
         Ok(sha256(path)? == *hash)
     };
-    for asset in library
+    let mut candidates: Vec<_> = library
         .assets(None)?
         .into_iter()
         .filter(|a| a.fingerprint == fp && a.path.is_file())
-    {
+        .collect();
+    // A photograph in the library's views first, a removed one last.
+    candidates.sort_by_key(|a| a.removed);
+    for asset in candidates {
         if same(&asset.path)? {
             return Ok(Some(Held::Photo(asset)));
         }
@@ -1101,6 +1104,14 @@ pub(crate) fn import_pair(
         None => None,
     };
     if let Some(asset) = held {
+        // Removed from the library (its file kept): this import brings it
+        // back with its records (`add_files`, in the import's batch) rather
+        // than copying the file a second time.
+        let restored = asset.removed
+            && !library
+                .add_files(std::slice::from_ref(&asset.path))?
+                .added
+                .is_empty();
         let record = library.companion_record(&asset)?;
         let companion = companion.map(|companion| match &record {
             // Its recorded companion is gone and this is it: put back.
@@ -1118,9 +1129,9 @@ pub(crate) fn import_pair(
             photo: ImportResult {
                 source: source.into(),
                 destination: Some(asset.path.clone()),
-                duplicate_of: Some(asset.path.clone()),
+                duplicate_of: (!restored).then(|| asset.path.clone()),
                 asset_id: Some(asset.id),
-                skipped: true,
+                skipped: !restored,
                 companion: kept,
                 ..Default::default()
             },
@@ -1812,6 +1823,31 @@ mod tests {
             .is_err()
         );
         assert_eq!(fs::read(&target).unwrap(), b"another writer");
+    }
+    /// Removed from the session (its file kept, RFL1): copying the same
+    /// photograph in again brings the record back instead of skipping it,
+    /// and copies no second file.
+    #[test]
+    fn a_copy_import_brings_a_removed_photograph_back() {
+        let d = tempfile::tempdir().unwrap();
+        let source = d.path().join("DSC.ARW");
+        fs::write(&source, b"original data").unwrap();
+        let lib = Library::create(
+            &d.path().join("job"),
+            "Portraits",
+            rawtonic_catalog::Mode::Session,
+        )
+        .unwrap();
+        let first = import_one(&lib, &source, "{orig}", 1, None, &AtomicBool::new(false)).unwrap();
+        let copied = first.destination.unwrap();
+        let id = lib.asset_at(&copied).unwrap().unwrap().id;
+        lib.remove_photos(std::slice::from_ref(&copied)).unwrap();
+        let again = import_one(&lib, &source, "{orig}", 2, None, &AtomicBool::new(false)).unwrap();
+        assert!(!again.skipped, "brought back");
+        assert_eq!(again.asset_id.as_deref(), Some(id.as_str()));
+        assert_eq!(again.duplicate_of, None);
+        assert!(!lib.asset(&id).unwrap().removed);
+        assert_eq!(lib.assets(None).unwrap().len(), 1, "no second copy");
     }
     #[test]
     fn dual_copy_skip_and_collision() {

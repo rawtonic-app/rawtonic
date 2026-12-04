@@ -1,7 +1,7 @@
 //! Remove from Library (RFL1, G40): photographs leave the library, their
 //! files and sidecars stay untouched; Undo and an explicit import bring
 //! them back with their records.
-use rawtonic_catalog::folder_sync::{SyncOptions, is_photo};
+use rawtonic_catalog::folder_sync::{SyncAction, SyncOptions, is_photo};
 use rawtonic_catalog::{ImportKind, Library, Mode, Rule};
 use rawtonic_fs::Canonical;
 use std::{fs, path::Path, sync::atomic::AtomicBool};
@@ -208,4 +208,62 @@ fn a_removed_hard_link_name_is_new_to_synchronize_not_a_copy_of_the_other() {
     let report = lib.add_files(&new).unwrap();
     assert_eq!(report.added.len(), 1);
     assert_eq!(lib.asset_at(&selects).unwrap().unwrap().id, id);
+}
+
+#[test]
+fn applying_synchronize_folder_brings_a_removed_photo_back_as_added() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("Job");
+    let lib = Library::create(&dir, "Job", Mode::Session).unwrap();
+    let a = dir.join("Capture/A.ARW");
+    photo(&a, 8);
+    let id = lib.add_asset(&a).unwrap().id;
+    lib.remove_photos(std::slice::from_ref(&a)).unwrap();
+    let cancel = AtomicBool::new(false);
+    let plan = lib
+        .scan_folder_sync(
+            None,
+            &SyncOptions {
+                accept: &is_photo,
+                cancel: &cancel,
+                progress: &|_| {},
+            },
+        )
+        .unwrap();
+    let actions: Vec<_> = plan
+        .new_files
+        .iter()
+        .map(|f| SyncAction::Add {
+            path: f.path.clone(),
+            identity: f.identity.clone(),
+        })
+        .collect();
+    assert_eq!(actions.len(), 1);
+    let applied = {
+        let _batch = lib.import_batch(ImportKind::Sync);
+        lib.apply_folder_sync(&actions).unwrap()
+    };
+    assert!(applied.skipped.is_empty(), "{:?}", applied.skipped);
+    assert_eq!(applied.added.len(), 1);
+    assert_eq!(lib.asset_at(&a).unwrap().unwrap().id, id);
+    assert!(!lib.asset(&id).unwrap().removed);
+}
+
+#[test]
+fn a_removed_photos_companion_leaves_the_listing_with_it() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("Job");
+    let lib = Library::create(&dir, "Job", Mode::Session).unwrap();
+    let raw = dir.join("Capture/A.ARW");
+    photo(&raw, 9);
+    fs::write(dir.join("Capture/A.JPG"), b"jpeg").unwrap();
+    let id = lib.add_asset(&raw).unwrap().id;
+    lib.set_companion(&id, Some("A.JPG")).unwrap();
+    lib.remove_photos(std::slice::from_ref(&raw)).unwrap();
+    let mut below = lib.removed_below(&dir.join("Capture")).unwrap();
+    below.sort();
+    assert_eq!(
+        below,
+        vec![Path::new("A.ARW").to_path_buf(), "A.JPG".into()]
+    );
 }

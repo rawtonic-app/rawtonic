@@ -714,7 +714,10 @@ export function useFileOperations(
   );
 
   // Redo of Remove from Library moves on from the photos as the removal did.
-  useEffect(() => registerLibraryRemovalFollower((paths) => followerFor(paths)()), [followerFor]);
+  useEffect(
+    () => registerLibraryRemovalFollower((paths) => followerFor(paths)(), refreshAllFolderTrees),
+    [followerFor, refreshAllFolderTrees]
+  );
 
   /** Remove from Library… (menu, ⌥⌫, context menu): asks first, naming
    * what stays (the files) and how to get the photos back. */
