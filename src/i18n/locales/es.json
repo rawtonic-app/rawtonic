@@ -2777,6 +2777,7 @@
         "library": "Biblioteca",
         "panels": "Paneles",
         "rating": "Puntuación y etiquetas",
+        "sliders": "Teclas de deslizador (mantener la letra, luego ↑ ↓ o la rueda)",
         "tools": "Herramientas del cursor",
         "view": "Ver"
       }
@@ -3182,6 +3183,11 @@
     "adjustment": {
       "scrubHint": "Arrastra para ajustar · doble clic para restablecer",
       "scrubHintPeek": "Arrastra para ajustar · doble clic para restablecer · mantén pulsado el nombre para ver la foto con el valor predeterminado",
+      "sliderKeyHint": "Mantén {{key}} y usa ↑ ↓ o la rueda",
+      "sliderKeyMode": {
+        "coarse": "grueso",
+        "fine": "fino"
+      },
       "trackHint": "Arrastra para ajustar; aleja el puntero del control para pasos más finos · Alt (⌥): una décima · doble clic para restablecer",
       "trackHintClipHighlights": "Arrastra para ajustar; aleja el puntero del control para pasos más finos · Alt (⌥) al arrastrar: muestra las luces recortadas (negro = ninguna) · doble clic para restablecer",
       "trackHintClipShadows": "Arrastra para ajustar; aleja el puntero del control para pasos más finos · Alt (⌥) al arrastrar: muestra las sombras recortadas (blanco = ninguna) · doble clic para restablecer",

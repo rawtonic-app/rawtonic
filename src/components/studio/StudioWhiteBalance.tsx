@@ -1,9 +1,7 @@
-import { invoke } from '@tauri-apps/api/core';
 import { useEffect, useState, type ReactNode } from 'react';
 import type { WhiteBalanceMode } from '../../utils/adjustments';
-import { KELVIN_SCALE, WHITE_BALANCE_PRESETS, kelvinRecipe } from '../../utils/whiteBalance';
+import { KELVIN_SCALE, WHITE_BALANCE_PRESETS, fetchAsShot, shownBalance, type Balance } from '../../utils/whiteBalance';
 import { useTranslation } from 'react-i18next';
-import { Invokes } from '../ui/AppProperties';
 import { settingsSavesSettled, useSettingsStore } from '../../store/useSettingsStore';
 import { KELVIN_KEYS } from './sliderFeel';
 import AdjustmentControl from './AdjustmentControl';
@@ -20,11 +18,6 @@ interface KelvinRecipeValues {
   renderVersion?: number;
   cameraProfile?: string;
   toneMapper?: string;
-}
-
-interface Balance {
-  temperature: number;
-  tint: number;
 }
 
 /**
@@ -80,10 +73,9 @@ export default function StudioWhiteBalance({
     settingsSavesSettled()
       .then(() =>
         current
-          ? invoke<Balance | null>(Invokes.WhiteBalanceInfo, {
-              imagePath,
-              recipe: kelvinRecipe({ renderVersion, cameraProfile, toneMapper })
-            }).then((info) => current && setReadout({ path: imagePath, balance: info ?? null }))
+          ? fetchAsShot(imagePath, { renderVersion, cameraProfile, toneMapper }).then(
+              (balance) => current && setReadout({ path: imagePath, balance })
+            )
           : undefined
       )
       .catch(() => current && setReadout({ path: imagePath, balance: null }));
@@ -94,12 +86,7 @@ export default function StudioWhiteBalance({
   if (!asShot) return <>{fallback}</>;
 
   const mode = values.whiteBalance ?? 'asShot';
-  const shown: Balance =
-    (mode === 'custom' || mode === 'auto') && values.wbTemperature !== undefined
-      ? { temperature: values.wbTemperature, tint: values.wbTint ?? 0 }
-      : mode in WHITE_BALANCE_PRESETS
-        ? WHITE_BALANCE_PRESETS[mode as keyof typeof WHITE_BALANCE_PRESETS]
-        : asShot;
+  const shown: Balance = shownBalance(values, asShot);
   const custom = (balance: Balance) =>
     onChange({
       whiteBalance: 'custom',
@@ -164,6 +151,7 @@ export default function StudioWhiteBalance({
         scale={KELVIN_SCALE}
         keys={KELVIN_KEYS}
         track="temperature"
+        sliderKey="temperature"
         disabled={disabled}
         peek
         onChange={(temperature) => custom({ temperature, tint: shown.tint })}
@@ -178,6 +166,7 @@ export default function StudioWhiteBalance({
         step={1}
         defaultValue={asShot.tint}
         track="tint"
+        sliderKey="tint"
         disabled={disabled}
         peek
         onChange={(tint) => custom({ temperature: shown.temperature, tint })}

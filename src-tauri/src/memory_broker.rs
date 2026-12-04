@@ -1032,37 +1032,56 @@ pub(crate) fn admit_export_photo(
     let (request, alone) = export_requests(photo);
     let ran = || denoise.is_some_and(ai_denoise_ran);
     let network = network_identity(denoise);
-    loop {
-        let mut admitted = admit_export_photo_with_subject(
-            &BROKER,
-            &crate::memory_pressure::reading,
-            POLL,
-            AloneWaits::APP,
-            &rawtonic_gpu::memory_turns::asked_run_comes_first,
-            run,
-            request,
-            alone.map(|request| WithoutFirstRun {
+    admit_export_photo_in_its_turn(
+        request.label,
+        &rawtonic_gpu::memory_turns::try_export_photo,
+        || {
+            let admitted = admit_export_photo_with_subject(
+                &BROKER,
+                &crate::memory_pressure::reading,
+                POLL,
+                AloneWaits::APP,
+                &rawtonic_gpu::memory_turns::asked_run_comes_first,
+                run,
                 request,
-                network: network.clone(),
-                ran: &ran,
-            }),
-            subject,
-            &cancelled,
-        )?;
-        ensure_sampler();
-        // Checked and counted at once: a run that took its turn since the
-        // admission's check (one that holds no grant, as a Landscape mask)
-        // comes first, and the photo releases what it was granted and
-        // waits again (AISUB1 review r1).
-        match rawtonic_gpu::memory_turns::try_export_photo() {
+                alone.map(|request| WithoutFirstRun {
+                    request,
+                    network: network.clone(),
+                    ran: &ran,
+                }),
+                subject,
+                &cancelled,
+            );
+            if admitted.is_some() {
+                ensure_sampler();
+            }
+            admitted
+        },
+    )
+}
+
+/// Admits a photo of an export (`admit`) and counts it as in flight in the
+/// same step where masking computations and exports take turns
+/// (`photo_turn`): the check and the counting are one step, so a run the
+/// photographer asked for that took its turn since the admission's check
+/// comes first and the photo it refuses releases what it was granted at
+/// once and asks again (G74/AISUB1 review r1; `photo_turn` is injected for
+/// the test that drives a refusal).
+fn admit_export_photo_in_its_turn(
+    label: &str,
+    photo_turn: &dyn Fn() -> Option<rawtonic_gpu::memory_turns::ExportPhotoTurn>,
+    admit: impl Fn() -> Option<ExportAdmission>,
+) -> Option<ExportAdmission> {
+    loop {
+        let mut admitted = admit()?;
+        match photo_turn() {
             Some(turn) => {
                 admitted.photo_turn = Some(turn);
                 return Some(admitted);
             }
             None => {
                 log::info!(
-                    "memory broker: {} ({}) admitted, but a run the photographer asked for took its turn first; waits again",
-                    request.label,
+                    "memory broker: {label} ({}) admitted, but a run the photographer asked for took its turn first; waits again",
                     Class::Export.name(),
                 );
                 drop(admitted);
@@ -3650,6 +3669,93 @@ mod tests {
         let next = admit(Duration::from_secs(600), 1).expect("granted as before");
         drop(next);
         assert!(broker.held().is_empty());
+    }
+
+    /// G74: a run the photographer asked for that takes its turn between the
+    /// admission's check and the photo's own turn refuses a photo that
+    /// already holds its grant (AISUB1 review r1, tested here in AISUB2). The
+    /// refusal releases the grant at once (the broker holds what it held
+    /// before), leaves nothing of the photo counting as in flight and no turn
+    /// guard of it registered (a run the photographer asks for starts at
+    /// once), and the photo asks again and is admitted.
+    ///
+    /// The turn check is injected, so the refusal is driven without a second
+    /// thread; where turns are not taken the real check never refuses.
+    #[test]
+    fn a_photo_refused_by_its_turn_gives_its_grant_back_and_waits_again() {
+        // The process-wide turns, so the photo's second try takes a real
+        // guard (`try_export_photo`) and the asked run is real.
+        rawtonic_gpu::memory_turns::enable();
+        let broker: &'static Broker = Box::leak(Box::new(Broker::new()));
+        let room: &'static AtomicU64 = Box::leak(Box::new(AtomicU64::new(4_000)));
+        let read = room_of(room);
+        let run = Arc::new(ExportRun::default());
+        let photo = Request::new(Class::Export, "export of a photo", 1_000 * MB);
+        // Long waits: these steps must not depend on timing.
+        let patient = AloneWaits {
+            asked: Duration::from_secs(600),
+            asked_room: Duration::from_secs(600),
+            other: Duration::from_secs(600),
+        };
+        let held_bytes = || broker.held().iter().map(|h| h.estimate).sum::<u64>();
+        let before = held_bytes();
+        // Whether a run the photographer asks for starts at once: it waits
+        // for an export's photos in flight (`memory_turns`), so it never
+        // starts while a turn guard of a refused photo stays registered.
+        let asked_run_starts_at_once = || {
+            let (ran_tx, ran_rx) = std::sync::mpsc::channel();
+            let asked = std::thread::spawn(move || {
+                let turn =
+                    rawtonic_gpu::memory_turns::ai_run(rawtonic_gpu::memory_turns::AiRun::Asked);
+                ran_tx.send(()).unwrap();
+                drop(turn);
+            });
+            let ran = ran_rx.recv_timeout(Duration::from_secs(5));
+            assert_eq!(ran, Ok(()), "no turn guard of a refused photo stays");
+            asked.join().unwrap();
+        };
+        // The run got in first once, then the real check.
+        let refused = std::cell::Cell::new(true);
+        let photo_turn = || {
+            if refused.replace(false) {
+                assert_eq!(held_bytes(), photo.need, "the refused photo held its grant");
+                assert_eq!(running(&run), 1, "the refused photo counted as in flight");
+                None
+            } else {
+                rawtonic_gpu::memory_turns::try_export_photo()
+            }
+        };
+        // How often the photo asked for a grant: the second ask is the one
+        // after the refusal.
+        let asked_for = std::cell::Cell::new(0usize);
+        let admission = admit_export_photo_in_its_turn(photo.label, &photo_turn, || {
+            asked_for.set(asked_for.get() + 1);
+            if asked_for.get() == 2 {
+                assert_eq!(held_bytes(), before, "the refused photo released its grant");
+                assert_eq!(running(&run), 0, "nothing of the refused photo counts");
+                asked_run_starts_at_once();
+            }
+            admit_export_photo_with_subject(
+                broker,
+                &read,
+                Duration::ZERO,
+                patient,
+                &|| false,
+                &run,
+                photo,
+                None,
+                None,
+                || asked_for.get() > 2,
+            )
+        })
+        .expect("admitted after the refusal");
+        assert_eq!(asked_for.get(), 2, "the refusal made it ask again");
+        assert_eq!(running(&run), 1);
+        assert_eq!(held_bytes(), photo.need, "the photo holds its grant");
+        // Its turn goes with it (the real guard of the second try).
+        drop(admission);
+        assert_eq!(running(&run), 0);
+        assert_eq!(held_bytes(), before, "released with the photo");
     }
 
     /// G74/MEMEST1: an export photo running alone within its own estimate

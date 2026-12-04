@@ -1034,8 +1034,19 @@
   color: var(--studio-shade-text);
 }
 .adjustment-control.is-active > label,
-.adjustment-control.is-active input.adjustment-value {
+.adjustment-control.is-active input.adjustment-value,
+.adjustment-control.is-key-held > label,
+.adjustment-control.is-key-held input.adjustment-value {
   color: var(--studio-shade-text);
+}
+/* The row a held Slider Key (Q, W, …) moves. */
+.adjustment-control.is-key-held {
+  background: rgb(var(--studio-rgb-accent) / 0.14);
+  border-radius: 4px;
+}
+.adjustment-control.is-key-held .adjustment-track::-webkit-slider-thumb {
+  background: var(--studio-shade-text);
+  box-shadow: 0 0 0 2px rgb(var(--studio-rgb-accent) / 0.6);
 }
 /* Same size while dragged (the pointer maths use one thumb width); the ring
    and the white fill mark the drag. */
@@ -3879,6 +3890,10 @@
 .studio-quick-adjust strong {
   color: #fff;
   font-weight: 600;
+}
+.studio-quick-adjust em {
+  color: var(--studio-shade-muted);
+  font-style: normal;
 }
 
 .error-boundary {

@@ -2634,6 +2634,7 @@
         "library": "Bibliothek",
         "panels": "Panels",
         "rating": "Bewertungen & Markierungen",
+        "sliders": "Regler-Tasten (Buchstabe halten, dann ↑ ↓ oder Mausrad)",
         "tools": "Mauszeiger-Werkzeuge",
         "view": "Ansicht"
       }
@@ -3024,6 +3025,11 @@
     "adjustment": {
       "scrubHint": "Ziehen zum Anpassen · Doppelklick zum Zurücksetzen",
       "scrubHintPeek": "Ziehen zum Anpassen · Doppelklick zum Zurücksetzen · Namen gedrückt halten zeigt das Foto beim Standardwert",
+      "sliderKeyHint": "{{key}} halten und ↑ ↓ oder Mausrad nutzen",
+      "sliderKeyMode": {
+        "coarse": "grob",
+        "fine": "fein"
+      },
       "trackHint": "Ziehen zum Anpassen; für feinere Schritte den Zeiger vom Regler weg bewegen · Alt (⌥): ein Zehntel · Doppelklick zum Zurücksetzen",
       "trackHintClipHighlights": "Ziehen zum Anpassen; für feinere Schritte den Zeiger vom Regler weg bewegen · Alt (⌥) beim Ziehen halten: zeigt beschnittene Lichter (Schwarz = keine) · Doppelklick zum Zurücksetzen",
       "trackHintClipShadows": "Ziehen zum Anpassen; für feinere Schritte den Zeiger vom Regler weg bewegen · Alt (⌥) beim Ziehen halten: zeigt beschnittene Tiefen (Weiß = keine) · Doppelklick zum Zurücksetzen",

@@ -2777,6 +2777,7 @@
         "library": "Libreria",
         "panels": "Pannelli",
         "rating": "Valutazioni ed Etichette",
+        "sliders": "Tasti dei cursori (tieni premuta la lettera, poi ↑ ↓ o la rotella)",
         "tools": "Strumenti del cursore",
         "view": "Visualizza"
       }
@@ -3182,6 +3183,11 @@
     "adjustment": {
       "scrubHint": "Trascina per regolare · doppio clic per ripristinare",
       "scrubHintPeek": "Trascina per regolare · doppio clic per ripristinare · tieni premuto il nome per vedere la foto al valore predefinito",
+      "sliderKeyHint": "Tieni premuto {{key}} e usa ↑ ↓ o la rotella",
+      "sliderKeyMode": {
+        "coarse": "grosso",
+        "fine": "fine"
+      },
       "trackHint": "Trascina per regolare; allontana il puntatore dal cursore per passi più fini · Alt (⌥): un decimo · doppio clic per ripristinare",
       "trackHintClipHighlights": "Trascina per regolare; allontana il puntatore dal cursore per passi più fini · Alt (⌥) durante il trascinamento: mostra le luci tagliate (nero = nessuna) · doppio clic per ripristinare",
       "trackHintClipShadows": "Trascina per regolare; allontana il puntatore dal cursore per passi più fini · Alt (⌥) durante il trascinamento: mostra le ombre tagliate (bianco = nessuna) · doppio clic per ripristinare",
