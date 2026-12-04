@@ -3839,7 +3839,7 @@ mod tests {
     /// AILPB2 review r1 should_fix: a photo whose render takes the exports'
     /// processor slot before the run's prewarm does (the prewarm still
     /// waits for compiles) makes the processor the prewarm's way
-    /// (`export_processing::make_export_processor`), never uncounted as the
+    /// (`export_processing::make_export_processor`), not uncounted as the
     /// render made it lazily: beside a model load nobody asked for that the
     /// export passed (the process-wide turn, `AiRun::Load`), it waits for
     /// the processor's grant with the slot taken; once the room holds it,

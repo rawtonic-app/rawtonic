@@ -1358,9 +1358,18 @@ pub(crate) enum ProcessorMaker {
 /// until `stop` (G74/AILP1b). The run's prewarm makes it ahead, beside the
 /// decodes; a photo whose render comes first (the prewarm still waits for
 /// compiles, or memory pressure released the processor between photos)
-/// makes it the same way before it renders, so the render does not make it
+/// makes it the same way before it renders, instead of its render making it
 /// without the grant (G74/AILPB2 review r1). Without a model load nothing
-/// waits.
+/// waits. The render still makes it itself when making it here failed, and
+/// rebuilds it in place after a render ran out of graphics memory or the
+/// device was lost.
+///
+/// A photo makes it as its render would (`prepare_export_render`): under a
+/// compile limit not beside a running shader compile (the prewarm waited
+/// for them before it took the slot; G76/WCC8, WCC9). Its allocations are
+/// checked as a render's are (`gpu_scoped`): a processor whose textures the
+/// device could not allocate is not kept, the render makes it again and
+/// reports the error, which the export's retry knows (G66).
 fn make_export_processor(
     slot: &crate::gpu_processing::GpuProcessorSlot,
     context: &GpuContext,
@@ -1370,8 +1379,18 @@ fn make_export_processor(
     make_with_memory(
         slot,
         maker,
-        || crate::memory_broker::hold_export_processor(stop),
-        || crate::gpu_processing::processor_ahead(slot, context),
+        || {
+            if maker == ProcessorMaker::Photo {
+                rawtonic_gpu::gpu_processing::wait_for_running_compiles("export processor");
+            }
+            crate::memory_broker::hold_export_processor(stop)
+        },
+        || {
+            crate::gpu_processing::gpu_scoped(&context.device, || {
+                crate::gpu_processing::processor_ahead(slot, context)
+            })
+            .unwrap_or(None)
+        },
     );
 }
 
