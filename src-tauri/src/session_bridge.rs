@@ -2401,6 +2401,23 @@ pub(crate) fn companions_in_folder(folder: &Path) -> HashSet<PathBuf> {
         .collect()
 }
 
+/// The files at or below `folder` whose photographs were removed from the
+/// library managing it (Remove from Library, files kept): a listing leaves
+/// them out. Under `folder` as given, as the listing's own paths.
+pub(crate) fn removed_in_folder(folder: &Path) -> HashSet<PathBuf> {
+    let Some(dir) = library_for(&folder.join("_")) else {
+        return HashSet::new();
+    };
+    let Ok(lib) = Library::open(&dir) else {
+        return HashSet::new();
+    };
+    lib.removed_below(folder)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|below| folder.join(below))
+        .collect()
+}
+
 /// The companion file of the photograph at `photo` (it moves and goes to
 /// the Trash with it), if its library records one and it is there.
 pub(crate) fn companion_of(photo: &Path) -> Option<PathBuf> {

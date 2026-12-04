@@ -631,6 +631,9 @@ pub fn list_images_in_dir(path: String, app_handle: AppHandle) -> Result<Vec<Ima
     // A RAW's companion JPEG is part of the RAW's photograph.
     let companions = crate::session_bridge::companions_in_folder(Path::new(&path));
     images.retain(|(_, path)| !companions.contains(path));
+    // Photographs removed from the library (files kept) are not listed.
+    let removed = crate::session_bridge::removed_in_folder(Path::new(&path));
+    images.retain(|(_, path)| !removed.contains(path));
 
     let metadata_snapshot = listing_metadata_snapshot(
         &images
@@ -753,10 +756,12 @@ pub fn list_images_recursive(
     let sources = rawtonic_export::sidecars::sources_with_copies(Path::new(&path));
     // A RAW's companion JPEG is part of the RAW's photograph.
     let companions = crate::session_bridge::companions_in_folder(Path::new(&path));
+    // Photographs removed from the library (files kept) are not listed.
+    let removed = crate::session_bridge::removed_in_folder(Path::new(&path));
     let images: Vec<PathBuf> = sources
         .iter()
         .map(|(image, _)| image.clone())
-        .filter(|image| !companions.contains(image))
+        .filter(|image| !companions.contains(image) && !removed.contains(image))
         .collect();
     let mut sidecars_by_path: HashMap<PathBuf, Vec<Option<String>>> = sources.into_iter().collect();
 

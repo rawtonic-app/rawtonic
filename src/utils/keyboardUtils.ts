@@ -146,6 +146,14 @@ export const KEYBIND_DEFINITIONS: KeybindDefinition[] = [
     section: 'library'
   },
   {
+    // Lightroom's Remove from Catalog and Capture One's Remove from
+    // Catalog: the file stays on disk (RFL1).
+    action: 'remove_from_library',
+    description: 'settings.keybinds.actions.remove_from_library',
+    defaultCombo: ['alt', 'Delete'],
+    section: 'library'
+  },
+  {
     action: 'preview_prev',
     description: 'settings.keybinds.actions.preview_prev',
     defaultCombo: ['ArrowLeft'],

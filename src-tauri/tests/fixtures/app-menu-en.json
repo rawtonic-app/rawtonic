@@ -796,6 +796,17 @@
             "key": "Backspace"
           },
           "shortcutLabel": "⌫"
+        },
+        {
+          "kind": "item",
+          "id": "cmd:remove_from_library",
+          "label": "Remove from Library…",
+          "enabled": false,
+          "shortcut": {
+            "key": "Backspace",
+            "option": true
+          },
+          "shortcutLabel": "⌥⌫"
         }
       ]
     },
