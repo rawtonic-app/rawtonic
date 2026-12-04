@@ -1808,6 +1808,10 @@ pub(crate) fn describe(wait: Wait) -> String {
         Wait::Visible => "the photo's decode or a frame of it is under way".into(),
         Wait::Asked => "a request of the photographer waits or runs".into(),
         Wait::Stopping => "speculative work cancelled for it is stopping".into(),
+        Wait::LoadAhead => {
+            "its model's load made ahead is under way; it takes the loaded model when that ends"
+                .into()
+        }
         Wait::Memory { room, need } => {
             format!("{} MB free for it of {} MB needed", room / MB, need / MB)
         }

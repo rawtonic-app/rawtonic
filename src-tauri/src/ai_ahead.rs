@@ -221,6 +221,34 @@ pub async fn admit_cancellable(
     .map(|granted| granted.reservation)
 }
 
+/// Subject model loads made ahead under way (`subject_load_ahead`).
+static SUBJECT_LOADS_AHEAD: AtomicU64 = AtomicU64::new(0);
+
+/// A Subject model load nobody asked for runs while this lives: the
+/// warm-up's graph build (launch, after the low-peak fetch) and the model
+/// loaded as Develop opens. It holds the model's loader, so a Subject click
+/// meanwhile cannot run before it ends; the click takes the loaded model
+/// over (`Request::after_load_ahead`, G74/AILPB3).
+#[must_use]
+pub struct SubjectLoadAhead(());
+
+impl Drop for SubjectLoadAhead {
+    fn drop(&mut self) {
+        SUBJECT_LOADS_AHEAD.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+/// Marks a Subject model load made ahead until the guard drops.
+pub fn subject_load_ahead() -> SubjectLoadAhead {
+    SUBJECT_LOADS_AHEAD.fetch_add(1, Ordering::SeqCst);
+    SubjectLoadAhead(())
+}
+
+/// Whether a Subject model load made ahead runs now (`subject_load_ahead`).
+pub fn subject_load_ahead_running() -> bool {
+    SUBJECT_LOADS_AHEAD.load(Ordering::SeqCst) > 0
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
