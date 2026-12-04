@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.1.0-alpha.25 — 2026-12-04
+
 The twenty-fifth alpha. New: Slider Keys (hold a letter, then the arrow keys or the wheel change that slider), Remove from Library that keeps the files on disk, an Alt-drag clipping view on the tone sliders, Lightroom's tone-curve keys and a curve menu, up to 20 sample points, scopes for one layer and a vectorscope reference photo, a quicker Super Resolution default on Windows and Linux graphics cards, and quicker removal of photos from large libraries.
 
 ### Highlights
