@@ -166,7 +166,7 @@ describe() {
   case $1 in
     preflight) echo "check tools (git gh node npm cargo hdiutil spctl xcrun python3), gh auth, $SIGNING_ENV (Apple credentials and TAURI_SIGNING_PRIVATE_KEY_PATH/_PASSWORD, key file mode 600), photos, recipes, the website branch $WEB_BRANCH in ${WEBSITE:-\$RAWTONIC_WEBSITE_DIR} (not checked out elsewhere, whatsNew of $VERSION), Linux host (ssh), free disk; find the previous release";;
     bump) if [ "$BUMP" = 0 ]; then echo "skipped (--no-bump): SHA = ${SHA_ARG:-origin/main}; check package.json = $VERSION and '## $VERSION — ' in its CHANGELOG"; else
-          echo "git worktree add -b release-$VERSION $WORK/bump origin/main; set $VERSION in package.json, package-lock.json (top entries), src-tauri/Cargo.toml, src-tauri/tauri.conf.json, Cargo.lock (cargo update -p rawtonic-app --offline), both THIRD_PARTY_NOTICES.md rows; CHANGELOG '## Unreleased' → '## $VERSION — $DATE'; commit; scripts/ship.sh --title 'chore(release): $VERSION' → merged SHA"; fi;;
+          echo "git worktree add -b release-$VERSION $WORK/bump origin/main; set $VERSION in package.json, package-lock.json (top entries), src-tauri/Cargo.toml, src-tauri/tauri.conf.json, Cargo.lock (cargo update -p rawtonic-app --offline), both THIRD_PARTY_NOTICES.md rows; collect changelog.d fragments and turn CHANGELOG '## Unreleased' → '## $VERSION — $DATE'; commit; scripts/ship.sh --title 'chore(release): $VERSION' → merged SHA"; fi;;
     docs) echo "website clone: the docs branches to carry ($DOCS_DESC; local or origin, the newer commit) → $STATE/docs-branches (name, commit); scripts/release/docs_check.py: tools changed v<prev>..SHA (ToolGroup blocks in src/components/studio, docs_map.json paths and CHANGELOG terms) against the docs pages (front matter tool) the website changed since the previous release on $WEB_BRANCH + those branches + origin/main; fails when a changed tool's page (en or de) was not updated${DOCS_REVIEWED:+ — reviewed: $DOCS_REVIEWED}";;
     source) echo "git worktree add --detach $WT SHA; git worktree add --detach $WTQA SHA; npm ci in both";;
     prev) echo "gh release download v<prev> (both DMGs, AppImage, LGPL source tarballs) → $PREVD; mount each DMG read-only, ditto Rawtonic.app out";;
@@ -275,11 +275,11 @@ st_bump() {
     python3 "$SCRIPTS/bump.py" "$VERSION" "$DATE" || fail "bump"
     cargo update -p rawtonic-app --offline || fail "Cargo.lock"
     git add -A || fail "git add"
-    git commit -q -m "chore(release): $VERSION" || fail "commit"
+    git commit -q -m "chore(release): $VERSION" -m "Changelog: none" || fail "commit"
   fi
   npm ci --no-audit --no-fund >/dev/null || fail "npm ci"
   cat > "$WORK/bump-pr.md" <<EOF
-Version $VERSION: version bump and the CHANGELOG heading \`## $VERSION — $DATE\`.
+Version $VERSION: version bump and collection of changelog fragments into \`## $VERSION — $DATE\`.
 
 Made by \`scripts/release.sh\`; the release assets are built from the merge commit.
 EOF
