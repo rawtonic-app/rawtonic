@@ -181,6 +181,10 @@ class Smoke:
         self.wait_state("editor.hasRenderedFirstFrame", True, 60000)
         selected = self.qa.call("state.get", {"path": "editor.selectedImage.path"})
         time.sleep(3)  # the full-quality frame after the first one
+        # The window server composites a window that is not in front (behind another
+        # app's window, e.g. on a shared Mac) as an empty white frame: activate first.
+        self.qa.bring_to_front()
+        time.sleep(1)
         shot = self.run / "develop.png"
         self.qa.screenshot(str(shot))
         stats = viewer_stats(shot.read_bytes())
