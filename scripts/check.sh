@@ -117,6 +117,17 @@ PARALLEL=$BRIEF
 run "legal: notices shipped with the app" legal
 run "changelog: entry for user-facing changes" python3 scripts/changelog_gate.py
 
+# Only when the change touches the UI (scripts/ui_scope.py, always against origin/main;
+# RAWTONIC_UI_SHOTS=1 forces it, also with --changed; CI always runs it). The skip is
+# printed, never silent.
+ui_shots_step() {
+  if [ "${UI_SHOTS_VERDICT%%:*}" = run ] && { [ "$FRONTEND" = 1 ] || [ "${RAWTONIC_UI_SHOTS:-}" = 1 ]; }; then
+    run "frontend: UI shots" ui_shots
+  elif [ "${UI_SHOTS_VERDICT%%:*}" = skip ]; then
+    printf 'SKIP frontend: UI shots — %s\n' "${UI_SHOTS_VERDICT#skip: }"
+  fi
+}
+
 frontend_gates() {
   if [ "$FRONTEND" = 1 ]; then
     run "frontend: formatting" npm run -s format:check
@@ -124,15 +135,9 @@ frontend_gates() {
     run "frontend: lint (errors only)" npm run -s lint -- --quiet
     run "frontend: tests" npm test --silent
     run "frontend: i18n" npm run -s i18n:check
-    # Only when the change touches the UI (scripts/ui_scope.py; RAWTONIC_UI_SHOTS=1
-    # forces it, CI always runs it). The skip is printed, never silent.
-    if [ "${UI_SHOTS_VERDICT%%:*}" = run ]; then
-      run "frontend: UI shots" ui_shots
-    else
-      printf 'SKIP frontend: UI shots — %s\n' "${UI_SHOTS_VERDICT#skip: }"
-    fi
-    run "frontend: production build" frontend_build
   fi
+  ui_shots_step
+  [ "$FRONTEND" != 1 ] || run "frontend: production build" frontend_build
 }
 
 rust_gates() {
