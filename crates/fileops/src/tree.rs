@@ -141,11 +141,13 @@ pub(crate) fn size(root: &Path) -> Result<(u64, usize)> {
 
 /// The Unix permission bits of everything below `root`, when its volume
 /// supplies them (none for FAT-family volumes): the ceilings its copies
-/// keep across undo and redo.
+/// keep across undo and redo. `posix`: whether that volume supplies Unix
+/// modes at all, so the caller's lookup of `root`'s volume is not repeated
+/// here.
 #[cfg(unix)]
-pub(crate) fn modes(root: &Path) -> Result<BTreeMap<PathBuf, u32>> {
+pub(crate) fn modes(root: &Path, posix: bool) -> Result<BTreeMap<PathBuf, u32>> {
     use std::os::unix::fs::PermissionsExt;
-    if volume::unix_mode(root)?.is_none() {
+    if !posix {
         return Ok(BTreeMap::new());
     }
     list(root)?
@@ -163,12 +165,13 @@ pub(crate) fn modes(root: &Path) -> Result<BTreeMap<PathBuf, u32>> {
 /// in it, each file as [`volume::copy_verified`] copies one (synced, read
 /// back from the drive and compared), then syncs the folders and lists the
 /// source again: a file added, removed or changed meanwhile fails the
-/// copy. Folders get their source's permission bits (bounded by `modes`
-/// and the umask, which no longer applies once they are set), keeping the
-/// owner's access so that the copy can be managed; files get theirs as a
-/// single copy does. Returns the
-/// entries with both stamps. On failure what was made is left for the
-/// caller's staging cleanup.
+/// copy. On a source volume that supplies Unix modes, folders get their
+/// source's permission bits, bounded by `modes` and set outright once the
+/// folder exists, so that the umask does not apply to them; elsewhere they
+/// keep the mode they were created with. Both keep the owner's access so
+/// that the copy can be managed; files get theirs as a single copy does.
+/// Returns the entries with both stamps. On failure what was made is left
+/// for the caller's staging cleanup.
 pub(crate) fn copy_verified(
     source: &Path,
     staged: &Path,
@@ -284,8 +287,9 @@ fn make_folder(
 
 /// A copied folder's mode before the umask: its recorded and live modes
 /// as ceilings, without special bits, always with the owner's access.
-/// [`make_folder`] sets this mode outright once the folder exists,
-/// so that the umask cannot take group or other permission bits from it.
+/// Where the source volume supplies Unix modes, [`make_folder`] sets this
+/// mode outright once the folder exists, so that the umask cannot take
+/// group or other permission bits from it.
 #[cfg(unix)]
 fn folder_mode(recorded: Option<u32>, live: Option<u32>) -> u32 {
     (recorded.unwrap_or(0o777) & live.unwrap_or(0o777) & 0o777) | 0o700
