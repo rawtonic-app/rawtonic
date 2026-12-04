@@ -1,0 +1,3 @@
+### Fixes
+
+- Computers with little memory where AI selections run on the processor: **a Select Subject click made while the app prepares the Subject model in the background (for example during an export) now uses that preparation instead of starting a slower second one.** Before, the click settled for the slower memory-saving mode beside the preparation, then waited for it anyway and loaded the model a second time. It now waits for the preparation to end (it could not start earlier) and runs with the prepared model in the normal mode when the memory is there. When there is room for the normal mode at once, nothing changes.
