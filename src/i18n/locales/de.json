@@ -5922,6 +5922,7 @@
       },
       "footer": {
         "addToLibrary": "Zur Bibliothek hinzufügen…",
+        "addToLibraryBusy": "Nicht möglich, solange die Bibliothek beschäftigt ist: Ein Import oder eine andere Bibliotheksaktion läuft gerade.",
         "alreadyInLibrary": "Bereits in der Bibliothek als {{name}}",
         "copy": "Kopieren",
         "copyAdjustments": "Anpassungen kopieren",

@@ -5770,6 +5770,7 @@
       },
       "footer": {
         "addToLibrary": "加入圖庫…",
+        "addToLibraryBusy": "圖庫忙碌時無法使用：正在匯入或有其他圖庫操作進行中。",
         "alreadyInLibrary": "已在圖庫中，名稱為 {{name}}",
         "copy": "複製",
         "copyAdjustments": "複製調整",

@@ -6148,6 +6148,7 @@
       },
       "footer": {
         "addToLibrary": "Ajouter à la bibliothèque…",
+        "addToLibraryBusy": "Indisponible tant que la bibliothèque est occupée : un import ou une autre action sur la bibliothèque est en cours.",
         "alreadyInLibrary": "Déjà dans la bibliothèque sous {{name}}",
         "copy": "Copier",
         "copyAdjustments": "Copier les réglages",
