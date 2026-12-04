@@ -2228,6 +2228,12 @@ pub(crate) fn start(app: &tauri::AppHandle) {
 mod tests {
     use super::*;
 
+    /// `rawtonic_gpu::memory_turns` is one process-wide scheduler for the
+    /// whole test binary: the tests that take real turns run one after
+    /// another, so an asked run of one cannot refuse another's photo and
+    /// the other's run cannot be refused by one (G74/MEMT1 review r1).
+    static TURNS_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
     /// The run-time guard stops the run when the available memory comes
     /// within the margin of the floor (WBRK4 L85_c20_r1: 3934 → 1294 MiB in
     /// 9 s after a 2563 MB grant), and says nothing for a run that ended
@@ -3382,6 +3388,7 @@ mod tests {
     /// asked run, not an answer the test gives (G74/MEMNR2 review r3).
     #[test]
     fn a_click_comes_before_the_next_photo_of_an_export() {
+        let _turns = crate::state::lock::lock_recover(&TURNS_TEST_LOCK);
         rawtonic_gpu::memory_turns::enable();
         // Whether a run the photographer asked for comes first: the check
         // the export itself asks (`admit_export_photo`), not a test's.
@@ -3707,7 +3714,9 @@ mod tests {
     #[test]
     fn a_photo_refused_by_its_turn_gives_its_grant_back_and_waits_again() {
         // The process-wide turns, so the photo's second try takes a real
-        // guard (`try_export_photo`) and the asked run is real.
+        // guard (`try_export_photo`) and the asked run is real; one at a
+        // time with the other test that takes turns (`TURNS_TEST_LOCK`).
+        let _turns = crate::state::lock::lock_recover(&TURNS_TEST_LOCK);
         rawtonic_gpu::memory_turns::enable();
         let broker: &'static Broker = Box::leak(Box::new(Broker::new()));
         let room: &'static AtomicU64 = Box::leak(Box::new(AtomicU64::new(4_000)));
