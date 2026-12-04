@@ -188,12 +188,6 @@ pub struct Request {
     /// Fixed bytes in `need` (and `reduced`) that do not scale with `pixels`
     /// (`per_pixels_above`; 0: the whole estimate scales with `pixels`).
     pub fixed_need: u64,
-    /// Export work that a request of the photographer waits for itself (an
-    /// export holding the masking computations' turn where they take turns,
-    /// `asked_waits_for_it`): it is not held back by a P1 that waits or holds
-    /// its grant, which cannot run before this work ends (G74/MEMNR2 review:
-    /// a waiting Subject click held each photo of such an export back).
-    pub asked_waits: bool,
 }
 
 impl Request {
@@ -211,13 +205,7 @@ impl Request {
             more: 0,
             pixels: 0,
             fixed_need: 0,
-            asked_waits: false,
         }
-    }
-
-    pub fn asked_waits_for_it(mut self) -> Self {
-        self.asked_waits = true;
-        self
     }
 
     pub fn per_pixels(self, pixels: u64) -> Self {
@@ -453,11 +441,11 @@ pub fn decide(request: &Request, situation: &Situation) -> Decision {
             grant(Plan::Full, situation.reclaimable)
         }
         Class::Export => {
-            // Also a P1 held after its answer (`Broker::settle`).
-            if !request.asked_waits
-                && (situation.asked_waiting
-                    || situation.held.iter().any(|h| h.class == Class::Asked))
-            {
+            // Also a P1 held after its answer (`Broker::settle`). Where
+            // masking computations and exports take turns, the click waits
+            // only for the export's photos in flight, so the next photo
+            // waiting here lets it run first (G74/AISUB1).
+            if situation.asked_waiting || situation.held.iter().any(|h| h.class == Class::Asked) {
                 return Decision::Wait(Wait::Asked);
             }
             let need = request.need.saturating_add(request.reserve);
@@ -1172,7 +1160,6 @@ impl Broker {
                     sum.saturating_add(request.need)
                         .saturating_add(request.reserve)
                 }),
-                asked_waits: requests.iter().flatten().all(|request| request.asked_waits),
                 ..Request::new(Class::Export, "export", 0)
             };
             if !hold && let Decision::Wait(wait) = decide(&combined, &situation) {
@@ -2400,48 +2387,6 @@ mod tests {
         }
         drop(subject);
         assert!(!b.asked_active());
-    }
-
-    /// An export a click waits for itself (it holds the masking
-    /// computations' turn, `Request::asked_waits_for_it`) is not held back by
-    /// that click, waiting or held, but still counts its reservation in the
-    /// room; another export is (G74/MEMNR2 review).
-    #[test]
-    fn an_export_a_click_waits_for_is_not_held_back_by_it() {
-        let floor = floor(LENOVO);
-        let r = reading(floor + 4 * GB, 3 * GB);
-        let click = held(1, Class::Asked, 2 * GB, 3 * GB);
-        let mut waiting = situation(&[], r);
-        waiting.asked_waiting = true;
-        let plain = Request::new(Class::Export, "export of a photo", GB);
-        let turn = plain.asked_waits_for_it();
-        assert_eq!(decide(&plain, &waiting), Decision::Wait(Wait::Asked));
-        assert_eq!(
-            decide(&turn, &waiting),
-            Decision::Grant {
-                plan: Plan::Full,
-                reclaim: 0
-            }
-        );
-        let holding = [click];
-        let held_click = situation(&holding, r);
-        assert_eq!(decide(&plain, &held_click), Decision::Wait(Wait::Asked));
-        assert_eq!(
-            decide(&turn, &held_click),
-            Decision::Grant {
-                plan: Plan::Full,
-                reclaim: 0
-            }
-        );
-        // The click's 2 GB still count: 4 − 2 = 2 GB of room.
-        let big = Request::new(Class::Export, "export of a photo", 3 * GB).asked_waits_for_it();
-        assert_eq!(
-            decide(&big, &held_click),
-            Decision::Wait(Wait::Memory {
-                room: 2 * GB,
-                need: 3 * GB
-            })
-        );
     }
 
     fn release_report(reservation: Reservation) -> Released {
