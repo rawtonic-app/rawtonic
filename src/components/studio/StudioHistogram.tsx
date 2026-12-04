@@ -106,7 +106,10 @@ export function histogramPaths(histogram: unknown): (string | null)[] {
  * the photograph (the vectorscope's ring shows their colour). */
 function PointerTick() {
   const generation = useEditorStore((s) => s.histogram?.generation ?? null);
-  const luma = useScopePointerStore((s) => (s.pointer?.generation === generation ? s.pointer.sample.luma : undefined));
+  const luma = useScopePointerStore((s) => {
+    const pointer = s.pointer;
+    return pointer && pointer.generation === generation ? pointer.sample.luma : undefined;
+  });
   if (luma === undefined) return null;
   const x = histogramX(luma);
   return <line className="studio-histogram-pointer" data-luma={Math.round(luma)} x1={x} x2={x} y1={70} y2={84} />;

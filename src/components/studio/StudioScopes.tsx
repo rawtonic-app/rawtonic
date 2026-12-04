@@ -187,13 +187,17 @@ const PointerRing = memo(function PointerRing({
         if (active && pending.current === next) setDecoded(next);
       };
       if (typeof element.decode === 'function') {
-        setDecoded(null);
+        // Stay on the last decoded frame until the replacement is really
+        // decoded; a decode error keeps that frame too, so the ring is never
+        // stuck hidden and recovers on the next successful load.
         void element.decode().then(commit, () => {});
       } else {
         commit();
       }
     };
-    const onError = () => setDecoded(null);
+    // An unreadable image keeps the last decoded frame; the next successful
+    // load replaces it (no stuck state).
+    const onError = () => {};
     element.addEventListener('load', onLoad);
     element.addEventListener('error', onError);
     if (element.complete && element.naturalWidth > 0) onLoad();
@@ -205,7 +209,12 @@ const PointerRing = memo(function PointerRing({
   }, [img, pending]);
 
   const pointer = useScopePointerStore((s) => s.pointer);
-  if (!decoded || !pointer || decoded.generation !== pointer.generation) return null;
+  // While a newer PNG is still loading/decoding, the decoded frame stays the
+  // one on screen, so the ring keeps drawing at its zoom; it hides only when
+  // the pointer belongs to a frame the scopes on screen do not show at all.
+  const loading = !!(decoded && pending.current && decoded.generation !== pending.current.generation);
+  if (!decoded || !pointer) return null;
+  if (decoded.generation !== pointer.generation && !loading) return null;
   const view = vectorscopeView(pointer.sample.vector, decoded.zoom);
   if (view.inside) {
     return (
