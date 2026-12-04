@@ -196,9 +196,7 @@ pub fn try_export_photo() -> Option<ExportPhotoTurn> {
     if !enabled() {
         return Some(ExportPhotoTurn(None));
     }
-    TURNS
-        .try_export_photo()
-        .then_some(ExportPhotoTurn(Some(&TURNS)))
+    TURNS.export_photo_turn()
 }
 
 /// Whether the next photo of an export waits: a run the photographer asked
@@ -378,6 +376,12 @@ impl Turns {
         state.exports -= 1;
         drop(state);
         self.changed.notify_all();
+    }
+
+    /// The guard of `try_export_photo`: built only when the photo was
+    /// counted, so a refused photo's drop subtracts nothing (review r2).
+    fn export_photo_turn(&'static self) -> Option<ExportPhotoTurn> {
+        self.try_export_photo().then(|| ExportPhotoTurn(Some(self)))
     }
 
     fn try_export_photo(&self) -> bool {
@@ -598,6 +602,16 @@ mod tests {
             std::thread::sleep(Duration::from_millis(5));
         }
         assert!(!turns.try_export_photo(), "the pending run comes first");
+        // The refused guard counts nothing, also when dropped (review r2).
+        let leaked: &'static Turns = Box::leak(Box::new(Turns::default()));
+        leaked.lock().first_waiting = 1;
+        assert!(leaked.export_photo_turn().is_none());
+        assert_eq!(leaked.lock().export_photos, 0);
+        leaked.lock().first_waiting = 0;
+        let counted = leaked.export_photo_turn().expect("nothing comes first");
+        assert_eq!(leaked.lock().export_photos, 1);
+        drop(counted);
+        assert_eq!(leaked.lock().export_photos, 0);
         assert!(
             pending.recv_timeout(NOT_YET).is_err(),
             "a photo is in flight"
