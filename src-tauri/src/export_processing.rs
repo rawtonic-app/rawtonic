@@ -1364,9 +1364,11 @@ pub(crate) enum ProcessorMaker {
 /// rebuilds it in place after a render ran out of graphics memory or the
 /// device was lost.
 ///
-/// A photo makes it as its render would (`prepare_export_render`): under a
-/// compile limit not beside a running shader compile (the prewarm waited
-/// for them before it took the slot; G76/WCC8, WCC9). Its allocations are
+/// It is made as a render makes its textures (`prepare_export_render`):
+/// under a compile limit not beside a running shader compile, checked right
+/// before it is made, after any wait for memory, during which a compile may
+/// have started (G76/WCC8, WCC9; the prewarm also waits before it takes the
+/// slot, so it does not hold the slot meanwhile). Its allocations are
 /// checked as a render's are (`gpu_scoped`): a processor whose textures the
 /// device could not allocate is not kept, the render makes it again and
 /// reports the error, which the export's retry knows (G66).
@@ -1379,13 +1381,9 @@ fn make_export_processor(
     make_with_memory(
         slot,
         maker,
+        || crate::memory_broker::hold_export_processor(stop),
         || {
-            if maker == ProcessorMaker::Photo {
-                rawtonic_gpu::gpu_processing::wait_for_running_compiles("export processor");
-            }
-            crate::memory_broker::hold_export_processor(stop)
-        },
-        || {
+            rawtonic_gpu::gpu_processing::wait_for_running_compiles("export processor");
             crate::gpu_processing::gpu_scoped(&context.device, || {
                 crate::gpu_processing::processor_ahead(slot, context)
             })

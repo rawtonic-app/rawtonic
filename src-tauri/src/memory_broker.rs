@@ -3873,11 +3873,21 @@ mod tests {
                 .expect("room for the load")
         };
         let slot = ProcessorSlot::background(None::<&str>);
+        // Made only with the processor's memory held (what comes first in
+        // making it, the wait for running compiles, comes after the wait
+        // for memory).
         let made = AtomicUsize::new(0);
-        let make = || {
-            made.fetch_add(1, Ordering::SeqCst);
-            Some("export processor")
-        };
+        let made_with_memory = AtomicUsize::new(0);
+        let make =
+            || {
+                made.fetch_add(1, Ordering::SeqCst);
+                if broker.held().iter().any(|held| {
+                    held.class == Class::Export && held.estimate == EXPORT_PROCESSOR_BYTES
+                }) {
+                    made_with_memory.fetch_add(1, Ordering::SeqCst);
+                }
+                Some("export processor")
+            };
         // The photo's grant, asked again every millisecond while the load
         // runs; each ask counted.
         let photo_asks = AtomicUsize::new(0);
@@ -3967,6 +3977,7 @@ mod tests {
         let asked = photo_asks.load(Ordering::SeqCst);
         make_with_memory(&slot, ProcessorMaker::Photo, photo_hold, make);
         assert_eq!(made.load(Ordering::SeqCst), 2);
+        assert_eq!(made_with_memory.load(Ordering::SeqCst), 2);
         assert_eq!(photo_asks.load(Ordering::SeqCst), asked, "no wait");
         drop(load);
         assert!(broker.held().is_empty());
