@@ -264,3 +264,21 @@ export const KELVIN_SCALE = {
       position <= knee ? Math.max(position, 1) ** (1 / POWER) : KNEE * Math.exp(((position - knee) * tail) / TAIL_UNITS)
     )
 };
+
+/** A Kelvin white balance: temperature in K, tint on the −150…150 scale. */
+export interface Balance {
+  temperature: number;
+  tint: number;
+}
+
+/** The Kelvin balance the white balance tool shows for a recipe: its own
+ * custom or auto values, a light preset's, else the camera's As Shot. */
+export function shownBalance(
+  values: { whiteBalance?: string; wbTemperature?: number; wbTint?: number },
+  asShot: Balance
+): Balance {
+  const mode = values.whiteBalance ?? 'asShot';
+  if ((mode === 'custom' || mode === 'auto') && values.wbTemperature !== undefined)
+    return { temperature: values.wbTemperature, tint: values.wbTint ?? 0 };
+  return mode in WHITE_BALANCE_PRESETS ? WHITE_BALANCE_PRESETS[mode as keyof typeof WHITE_BALANCE_PRESETS] : asShot;
+}

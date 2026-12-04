@@ -2777,6 +2777,7 @@
         "library": "Biblioteca",
         "panels": "Taulers",
         "rating": "Puntuacions i etiquetes",
+        "sliders": "Tecles de control lliscant (mantén la lletra, després ↑ ↓ o la roda)",
         "tools": "Eines del cursor",
         "view": "Visualització"
       }
@@ -3182,6 +3183,11 @@
     "adjustment": {
       "scrubHint": "Arrossega per ajustar · doble clic per restablir",
       "scrubHintPeek": "Arrossega per ajustar · doble clic per restablir · mantén premut el nom per veure la foto amb el valor per defecte",
+      "sliderKeyHint": "Mantén {{key}} i usa ↑ ↓ o la roda",
+      "sliderKeyMode": {
+        "coarse": "gruixut",
+        "fine": "fi"
+      },
       "trackHint": "Arrossega per ajustar; allunya el punter del control per a passos més fins · Alt (⌥): una desena part · doble clic per restablir",
       "trackHintClipHighlights": "Arrossega per ajustar; allunya el punter del control per a passos més fins · Alt (⌥) mentre arrossegues: mostra les llums retallades (negre = cap) · doble clic per restablir",
       "trackHintClipShadows": "Arrossega per ajustar; allunya el punter del control per a passos més fins · Alt (⌥) mentre arrossegues: mostra les ombres retallades (blanc = cap) · doble clic per restablir",

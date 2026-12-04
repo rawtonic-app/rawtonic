@@ -10,9 +10,13 @@ import {
   comboKeyLabels,
   formatCombo,
   eventCode,
+  isSliderKeyAction,
   normalizeCombo,
   shortcutHint,
-  splitByView
+  sliderKeyLabel,
+  sliderKeyMap,
+  splitByView,
+  validSliderKeyCombo
 } from './keyboardUtils';
 import { setLayoutChars } from './keyboardLayout';
 import { paletteCommands } from './commandPalette';
@@ -392,4 +396,80 @@ it('binds Z to the zoom toggle and ⌥⇧⌘E to Export with Previous, each alon
   // Undo and redo keep ⌘Z and ⇧⌘Z; Export keeps ⇧⌘E.
   expect(map.get('ctrl+KeyZ')).toEqual(['undo']);
   expect(map.get('ctrl+shift+KeyE')).toEqual(['toggle_export']);
+});
+
+// SLK2 (G53): Slider Keys are holds that share their letters with the taps.
+describe('Slider Keys', () => {
+  const sliderActions = () => KEYBIND_DEFINITIONS.filter((def) => isSliderKeyAction(def.action));
+
+  it('hold Q W E R A S D F Z and T by default; Tint, Vibrance, Structure and Dehaze are free', () => {
+    const map = sliderKeyMap(null);
+    expect(Object.fromEntries(map)).toEqual({
+      KeyQ: 'slider_exposure',
+      KeyW: 'slider_contrast',
+      KeyE: 'slider_brightness',
+      KeyR: 'slider_saturation',
+      KeyA: 'slider_highlights',
+      KeyS: 'slider_shadows',
+      KeyD: 'slider_whites',
+      KeyF: 'slider_blacks',
+      KeyZ: 'slider_clarity',
+      KeyT: 'slider_temperature'
+    });
+    for (const name of ['tint', 'vibrance', 'structure', 'dehaze'])
+      expect(KEYBIND_DEFINITIONS.find((def) => def.action === `slider_${name}`)?.defaultCombo).toEqual([]);
+  });
+
+  it('are no tap shortcuts: the tap map and the conflict check leave the shared letters alone', () => {
+    const map = buildComboMap(null);
+    expect(sliderActions().length).toBe(14);
+    expect([...map.values()].flat().filter(isSliderKeyAction)).toEqual([]);
+    expect(map.get('KeyQ')).toEqual(['tool_spot']);
+    expect(map.get('KeyT')).toEqual(['tool_radial']);
+    expect(conflictingActions(null).size).toBe(0);
+  });
+
+  it('conflict only with each other, in the shortcut editor too', () => {
+    const own = { slider_tint: ['KeyQ'] };
+    expect(conflictingActions(own)).toEqual(new Set(['slider_exposure', 'slider_tint']));
+    expect(sliderKeyMap(own).get('KeyQ')).toBe('slider_tint');
+    // A key the user took first wins over a default, whatever the table's order.
+    expect(sliderKeyMap({ slider_vibrance: ['KeyW'] }).get('KeyW')).toBe('slider_vibrance');
+    // Moving a slider away frees its old letter.
+    expect(sliderKeyMap({ slider_exposure: ['KeyK'] }).has('KeyQ')).toBe(false);
+    expect(sliderKeyMap({ slider_exposure: [] }).has('KeyQ')).toBe(false);
+  });
+
+  it('start only on a plain letter, never on P, U, X, digits, arrows or with a modifier', () => {
+    expect(validSliderKeyCombo(['KeyK'])).toBe(true);
+    for (const combo of [
+      ['KeyP'],
+      ['KeyU'],
+      ['KeyX'],
+      ['Digit1'],
+      ['ArrowUp'],
+      ['shift', 'KeyK'],
+      ['ctrl', 'KeyK'],
+      []
+    ])
+      expect(validSliderKeyCombo(combo)).toBe(false);
+    // A hand-edited settings file cannot make a hold of them either.
+    expect(sliderKeyMap({ slider_tint: ['KeyX'], slider_dehaze: ['ctrl', 'KeyK'] }).has('KeyX')).toBe(false);
+    expect([...sliderKeyMap({ slider_dehaze: ['ctrl', 'KeyK'] }).keys()]).not.toContain('ctrl');
+  });
+
+  it("name their key by its keycap: Z where a QWERTZ keyboard types it, A on an AZERTY keyboard's Q place", () => {
+    expect(sliderKeyLabel('clarity', null, 'macos', 'de')).toBe('Z');
+    expect(sliderKeyLabel('exposure', null, 'windows', 'en')).toBe('Q');
+    expect(sliderKeyLabel('tint', null, 'windows', 'en')).toBeNull();
+    expect(sliderKeyLabel('tint', { slider_tint: ['KeyK'] }, 'windows', 'en')).toBe('K');
+    expect(sliderKeyLabel('exposure', { slider_exposure: [] }, 'windows', 'en')).toBeNull();
+    // The key at the QWERTZ Y place types z: it holds what Z holds, as its tap does.
+    const press = (key: string, code: string) => normalizeCombo(new KeyboardEvent('keydown', { key, code }), 'windows');
+    expect(sliderKeyMap(null).get(press('z', 'KeyY')[0])).toBe('slider_clarity');
+    // AZERTY's Q place types a.
+    expect(sliderKeyMap(null).get(press('a', 'KeyQ')[0])).toBe('slider_highlights');
+    // Another script holds by place.
+    expect(sliderKeyMap(null).get(press('й', 'KeyQ')[0])).toBe('slider_exposure');
+  });
 });

@@ -1,4 +1,10 @@
-import { KEYBIND_DEFINITIONS, effectiveCombos, splitByView } from '../utils/keyboardUtils';
+import {
+  KEYBIND_DEFINITIONS,
+  effectiveCombos,
+  isSliderKeyAction,
+  splitByView,
+  validSliderKeyCombo
+} from '../utils/keyboardUtils';
 import { create } from 'zustand';
 import { invoke } from '@tauri-apps/api/core';
 import { platform } from '@tauri-apps/plugin-os';
@@ -147,10 +153,14 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
   assignKeybind: async (action, combo) => {
     const settings = get().appSettings;
     if (!settings) return;
+    // A Slider Key is a plain letter, never P, U or X (their tap changes data).
+    if (isSliderKeyAction(action) && combo.length && !validSliderKeyCombo(combo)) return;
     const keybinds = { ...settings.keybinds, [action]: combo };
     const displaced: string[] = [];
     for (const def of KEYBIND_DEFINITIONS) {
       if (def.action === action || splitByView([action, def.action]) || !combo.length) continue;
+      // Holds and taps share letters; only a slider displaces a slider.
+      if (isSliderKeyAction(def.action) !== isSliderKeyAction(action)) continue;
       const previous = effectiveCombos(def, settings.keybinds);
       if (previous.some((key) => key.join('+') === combo.join('+'))) {
         keybinds[def.action] = previous.find((key) => key.join('+') !== combo.join('+')) ?? [];

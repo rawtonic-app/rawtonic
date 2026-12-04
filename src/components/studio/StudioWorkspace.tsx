@@ -1361,7 +1361,7 @@ export default function StudioWorkspace(props: Props) {
           {infoOverlay && (develop || isFullScreen) && <ViewerInfoOverlay />}
           <GraphicsPreparingNotice />
           {quickAdjust && (
-            // Capture One's Quick Adjust info box beside the pointer.
+            // Slider Keys' info box beside the pointer.
             <div
               className="studio-quick-adjust"
               role="status"
@@ -1369,9 +1369,11 @@ export default function StudioWorkspace(props: Props) {
             >
               {quickAdjust.label}
               <strong>
-                {quickAdjust.value > 0 ? '+' : ''}
+                {quickAdjust.value > 0 && !quickAdjust.unit ? '+' : ''}
                 {quickAdjust.value}
+                {quickAdjust.unit ? ` ${quickAdjust.unit}` : ''}
               </strong>
+              {quickAdjust.mode && <em>{t(`studio.adjustment.sliderKeyMode.${quickAdjust.mode}`)}</em>}
             </div>
           )}
         </>

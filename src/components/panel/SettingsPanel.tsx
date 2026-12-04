@@ -35,6 +35,8 @@ import {
   conflictingActions,
   KeybindDefinition,
   KEYBIND_DEFINITIONS,
+  isSliderKeyAction,
+  validSliderKeyCombo,
   KEYBIND_SECTIONS,
   normalizeCombo
 } from '../../utils/keyboardUtils';
@@ -223,6 +225,8 @@ const KeybindRow = ({
       }
       e.preventDefault();
       const parts = normalizeCombo(e, osPlatform);
+      // A Slider Key is held down, so only a plain letter can be one (not P, U, X).
+      if (isSliderKeyAction(def.action) && !validSliderKeyCombo(parts)) return;
       if (parts.length > 0 && !['ctrl', 'shift', 'alt'].includes(parts[parts.length - 1])) {
         onSave(def.action, parts);
         onStartRecording('');

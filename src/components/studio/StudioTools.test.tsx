@@ -747,15 +747,15 @@ describe('radial panel', () => {
   });
 });
 
-describe('Quick Adjust (Capture One)', () => {
+describe('Slider Keys in the workspace', () => {
   it('changes a control while its key is held and the wheel turns over the photo', () => {
     workspace();
     const photo = screen.getByTestId('photo');
     fireEvent.keyDown(document.body, { key: 'q', code: 'KeyQ' });
     fireEvent.wheel(photo, { deltaY: -100, clientX: 300, clientY: 200 });
     fireEvent.wheel(photo, { deltaY: -100, clientX: 300, clientY: 200 });
-    expect(editor().adjustments.exposure).toBeCloseTo(0.1);
-    expect(screen.getByRole('status').textContent).toBe('Exposure+0.1');
+    expect(editor().adjustments.exposure).toBeCloseTo(0.2);
+    expect(screen.getByRole('status').textContent).toBe('Exposure+0.2');
     expect(editor().isSliderDragging).toBe(true);
     fireEvent.keyUp(document.body, { key: 'q', code: 'KeyQ' });
     expect(screen.queryByRole('status')).toBeNull();
@@ -773,10 +773,10 @@ describe('Quick Adjust (Capture One)', () => {
       fireEvent.keyDown(document.body, { key: 'q', code: 'KeyQ' });
       fireEvent.wheel(photo, { deltaY: -100, clientX: 300, clientY: 200 });
       fireEvent.wheel(photo, { deltaY: -100, clientX: 300, clientY: 200 });
-      expect(result.current?.value).toBeCloseTo(0.1);
+      expect(result.current?.value).toBeCloseTo(0.2);
       expect(editor().adjustments.exposure).toBe(0);
       fireEvent.keyUp(document.body, { key: 'q', code: 'KeyQ' });
-      expect(editor().adjustments.exposure).toBeCloseTo(0.1);
+      expect(editor().adjustments.exposure).toBeCloseTo(0.2);
     } finally {
       stop();
     }
@@ -807,7 +807,7 @@ describe('Quick Adjust (Capture One)', () => {
     fireEvent.keyDown(document.body, { key: 'r', code: 'KeyR' });
     fireEvent.wheel(photo, { deltaY: -100 });
     fireEvent.keyUp(document.body, { key: 'r', code: 'KeyR' });
-    expect(editor().adjustments.masks[0].adjustments.saturation).toBe(1);
+    expect(editor().adjustments.masks[0].adjustments.saturation).toBe(5);
     expect(editor().adjustments.saturation).toBe(0);
   });
 });

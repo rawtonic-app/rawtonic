@@ -44,6 +44,37 @@ it('clears reassignment notices when a displaced command changes and on reset', 
   expect(useSettingsStore.getState().keybindReassigned).toEqual({});
 });
 
+it('lets a Slider Key share its letter with a tap shortcut, but not with another Slider Key', async () => {
+  vi.mocked(invoke).mockResolvedValue(undefined);
+  useSettingsStore.setState({ appSettings: { keybinds: {} } as AppSettings, keybindReassigned: {} });
+  // G is the grid: Vibrance on G leaves it be. A tool on Q takes it from the
+  // Spot tool (a tap shortcut), but leaves Exposure be.
+  await useSettingsStore.getState().assignKeybind('slider_vibrance', ['KeyG']);
+  await useSettingsStore.getState().assignKeybind('tool_crop', ['KeyQ']);
+  let keybinds = useSettingsStore.getState().appSettings?.keybinds;
+  expect(keybinds).toEqual({ slider_vibrance: ['KeyG'], tool_crop: ['KeyQ'], tool_spot: ['KeyO'] });
+  expect(useSettingsStore.getState().keybindReassigned).toEqual({ tool_crop: ['tool_spot'], slider_vibrance: [] });
+  // Dehaze on Q takes the key from Exposure, as two shortcuts would.
+  await useSettingsStore.getState().assignKeybind('slider_dehaze', ['KeyQ']);
+  keybinds = useSettingsStore.getState().appSettings?.keybinds;
+  expect(keybinds?.slider_dehaze).toEqual(['KeyQ']);
+  expect(keybinds?.slider_exposure).toEqual([]);
+  expect(useSettingsStore.getState().keybindReassigned.slider_dehaze).toEqual(['slider_exposure']);
+});
+
+it('refuses a Slider Key that is no plain letter, or one that rejects or flags on an aborted hold', async () => {
+  vi.mocked(invoke).mockResolvedValue(undefined);
+  useSettingsStore.setState({ appSettings: { keybinds: {} } as AppSettings, keybindReassigned: {} });
+  for (const combo of [['KeyX'], ['KeyP'], ['KeyU'], ['Digit3'], ['shift', 'KeyK'], ['ctrl', 'KeyK'], ['ArrowUp']])
+    await useSettingsStore.getState().assignKeybind('slider_tint', combo);
+  expect(useSettingsStore.getState().appSettings?.keybinds).toEqual({});
+  await useSettingsStore.getState().assignKeybind('slider_tint', ['KeyK']);
+  expect(useSettingsStore.getState().appSettings?.keybinds).toEqual({ slider_tint: ['KeyK'] });
+  // Clearing is fine.
+  await useSettingsStore.getState().assignKeybind('slider_tint', []);
+  expect(useSettingsStore.getState().appSettings?.keybinds).toEqual({ slider_tint: [] });
+});
+
 it('sends a save at once, and the next only after the earlier one finished', async () => {
   const finish: Array<(value?: unknown) => void> = [];
   const fail: Array<(reason: unknown) => void> = [];
