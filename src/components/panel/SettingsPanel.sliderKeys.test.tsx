@@ -1,7 +1,7 @@
 // SLK3 (G53): the Slider keys row in Preferences, as a user meets it.
 import '../../i18n';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, render, screen, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import i18next from 'i18next';
 import type { ParseKeys } from 'i18next';
@@ -161,14 +161,16 @@ describe('Slider keys in Preferences', () => {
     ).toBeTruthy();
   });
 
-  it('clears an assigned hold letter with Escape', async () => {
+  it('clears an assigned hold letter with Escape, which does not reach Preferences', async () => {
     const user = userEvent.setup();
     await openSliders(user);
     await user.click(sliderRow('vibrance'));
     await user.keyboard('g');
     expect(keybinds()).toEqual({ slider_vibrance: ['KeyG'] });
     await user.click(sliderRow('vibrance'));
-    await user.keyboard('{Escape}');
+    // The row consumes the Escape (useKeyboardShortcuts skips a prevented
+    // Escape): clearing a hold letter must not also close Preferences.
+    expect(fireEvent.keyDown(window, { key: 'Escape', code: 'Escape' })).toBe(false);
     expect(keybinds()).toEqual({ slider_vibrance: [] });
     expect(keycap('vibrance')).toBe(t('settings.controls.notAssigned'));
   });
