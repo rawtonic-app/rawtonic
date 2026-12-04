@@ -46,7 +46,7 @@ import { aiMaskModeKey, useProcessStore } from '../store/useProcessStore';
 import { useUIStore } from '../store/useUIStore';
 import { Panel } from '../components/ui/AppProperties';
 import { INITIAL_ADJUSTMENTS } from '../utils/adjustments';
-import { updateAdjustments } from './useEditorActions';
+import { updateAdjustments, useEditorActions } from './useEditorActions';
 import { registerSliderDraftRenderer } from '../utils/sliderDraft';
 
 const layer = (type: string, parameters: Record<string, unknown>) => ({
@@ -146,6 +146,46 @@ describe('automatic AI masks from imported presets', () => {
     await waitFor(() => expect(calls('generate_ai_foreground_mask')).toHaveLength(2));
     expect(calls('generate_ai_foreground_mask')[1]).toMatchObject({ pending: false, taskId: 'sub-new' });
   });
+
+  it.each(['preset', 'paste', 'sync'] as const)(
+    'asks for Sky from a %s as pending on an open photo, and a direct Sky selection as a click',
+    async (source) => {
+      const path = '/s/a.NEF';
+      useUIStore.setState({ activeView: 'editor' });
+      useEditorStore.setState({
+        selectedImage: { path, isReady: true, isRaw: true } as never,
+        adjustments: structuredClone(INITIAL_ADJUSTMENTS)
+      });
+      const calls = () => invoke.mock.calls.filter(([command]) => command === 'generate_ai_sky_mask');
+      const sky = layer('ai-sky', { maskDataBase64: null });
+      const { result } = renderHook(() => {
+        useAiMasking();
+        return useEditorActions();
+      });
+
+      await act(async () => {
+        await result.current.applyAdjustmentsToPaths(
+          { masks: [sky] as never },
+          [path],
+          source === 'preset' ? {} : { pasteFrom: '/s/b.NEF', asChosen: true, label: source }
+        );
+      });
+      expect(calls()).toHaveLength(1);
+      expect(calls()[0][1]).toMatchObject({ path, pending: true });
+
+      act(() =>
+        updateAdjustments((current) => ({
+          ...current,
+          masks: [
+            ...current.masks,
+            { ...sky, id: 'direct', subMasks: [{ ...sky.subMasks[0], id: 'direct-sky' }] } as never
+          ]
+        }))
+      );
+      await waitFor(() => expect(calls()).toHaveLength(2));
+      expect(calls()[1][1]).toMatchObject({ path, taskId: 'direct-sky', pending: false });
+    }
+  );
 
   it('tells the photographer when a pending Subject layer waits for memory, and settles it when the mask comes', async () => {
     // G74/BRK2: the backend does not start a run no plan of which fits; the

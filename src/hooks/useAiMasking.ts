@@ -3,7 +3,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { isModelsMissing, isPhotoChanged, noteBackgroundAiError, toastAiError } from '../utils/aiErrors';
 import { errorMessage } from '../shared/ipc/errors';
-import { DETECT_PENDING } from '../utils/settingsClipboard';
+import { DETECT_PENDING, detectionPending } from '../utils/settingsClipboard';
 import {
   selectionsToDetectAgain,
   settleMigrated,
@@ -1161,11 +1161,13 @@ export function useAiMasking() {
         updateSubMask(sub.id, { parameters: { maskDataBase64: null, grow: 0, feather: 0 } });
       }
       const atOpen = pendingAtOpen.current.has(key);
+      // Presets and pasted/synced settings already mark fresh detections.
+      // In the backend only a direct Sky selection may prefetch Subject.
       const run =
         sub.type === 'ai-depth'
           ? handleGenerateAiDepthMask(sub.id, sub.parameters as AiDepthMaskSettings)
           : sub.type === 'ai-sky'
-            ? handleGenerateAiSkyMask(sub.id, atOpen)
+            ? handleGenerateAiSkyMask(sub.id, atOpen || detectionPending(sub))
             : handleGenerateAiForegroundMask(sub.id, atOpen);
       // A result dropped because the photo changed is asked for again when
       // the photo opens again, or now when it is open again already.
