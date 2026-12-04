@@ -15,7 +15,13 @@ import { useEditorStoreDom } from '../../hooks/useEditorStoreDom';
 import { useSettingsStore } from '../../store/useSettingsStore';
 import { useUIStore } from '../../store/useUIStore';
 import { Panel, type WaveformData } from '../ui/AppProperties';
-import { VECTOR_CENTER, VECTOR_RADIUS, useScopePointerStore, vectorscopeView } from '../../utils/scopeSamples';
+import {
+  VECTOR_CENTER,
+  VECTOR_RADIUS,
+  useScopePointerStore,
+  vectorscopeView,
+  type ScopeSample
+} from '../../utils/scopeSamples';
 import { placeLabels, pointsOf, useSamplePointsStore } from '../../utils/samplePoints';
 import { hasTemporaryDevelopPreview, useScopeReferenceStore } from '../../utils/scopeReference';
 
@@ -176,24 +182,32 @@ const PointerRing = memo(function PointerRing({
   pending: RefObject<ScopeImageFrame | null>;
 }) {
   const [decoded, setDecoded] = useState<ScopeImageFrame | null>(null);
+  const [shown, setShown] = useState<{ generation: number; sample: ScopeSample; zoom: number } | null>(null);
   useLayoutEffect(() => {
     const element = img.current;
     if (!element) return;
     let active = true;
+    let decodeAttempt = 0;
     const onLoad = () => {
       const next = pending.current;
       if (!next || element.currentSrc !== element.src) return;
-      const commit = () => {
-        if (active && pending.current === next) setDecoded(next);
+      const attempt = ++decodeAttempt;
+      const commit = (frame: ScopeImageFrame | null) => {
+        if (active && attempt === decodeAttempt && pending.current === next) setDecoded(frame);
       };
       if (typeof element.decode === 'function') {
-        setDecoded(null);
-        void element.decode().then(commit, () => {});
+        void element.decode().then(
+          () => commit(next),
+          () => commit(null)
+        );
       } else {
-        commit();
+        commit(next);
       }
     };
-    const onError = () => setDecoded(null);
+    const onError = () => {
+      decodeAttempt++;
+      setDecoded(null);
+    };
     element.addEventListener('load', onLoad);
     element.addEventListener('error', onError);
     if (element.complete && element.naturalWidth > 0) onLoad();
@@ -205,8 +219,16 @@ const PointerRing = memo(function PointerRing({
   }, [img, pending]);
 
   const pointer = useScopePointerStore((s) => s.pointer);
-  if (!decoded || !pointer || decoded.generation !== pointer.generation) return null;
-  const view = vectorscopeView(pointer.sample.vector, decoded.zoom);
+  // Keep the matching sample and zoom together while the next PNG decodes.
+  useLayoutEffect(() => {
+    if (!pointer) {
+      setShown(null);
+    } else if (decoded && decoded.generation === pointer.generation) {
+      setShown({ generation: pointer.generation, sample: pointer.sample, zoom: decoded.zoom });
+    }
+  }, [decoded, pointer]);
+  if (!shown || !decoded || shown.generation !== decoded.generation) return null;
+  const view = vectorscopeView(shown.sample.vector, shown.zoom);
   if (view.inside) {
     return (
       <g className="studio-scope-pointer" data-pointer="inside">
