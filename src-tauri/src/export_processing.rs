@@ -1536,6 +1536,7 @@ pub(crate) async fn export_images_impl(
     let prewarm = {
         let app_handle = app_handle.clone();
         let context = context.clone();
+        let cancellation_token = Arc::clone(&cancellation_token);
         tokio::task::spawn_blocking(move || {
             // Under a compile limit the processor's textures (~1 GB) are not
             // made beside a running compile: WGT21's Glow 30 export peaked
@@ -1543,20 +1544,23 @@ pub(crate) async fn export_images_impl(
             // (G76/WCC9).
             rawtonic_gpu::gpu_processing::wait_for_running_compiles("export processor");
             // Made now unless an earlier run kept it: its textures count in
-            // the memory budget meanwhile.
-            let slot = &app_handle
-                .state::<crate::state::gpu::GpuState>()
-                .export_processor;
-            let _memory = slot
-                .try_lock()
-                .is_ok_and(|processor| processor.is_none())
-                .then(crate::memory_broker::hold_export_processor);
-            crate::gpu_processing::prewarm_gpu_processor(
+            // the memory budget meanwhile. Beside a model load the export
+            // passed, they wait for their grant with the slot taken, so a
+            // photo does not make the processor without them (G74/AILP1b).
+            let mut memory = None;
+            crate::gpu_processing::prewarm_gpu_processor_if(
                 &app_handle
                     .state::<crate::state::gpu::GpuState>()
                     .export_processor,
                 &context,
+                || {
+                    memory = crate::memory_broker::hold_export_processor(|| {
+                        cancellation_token.load(Ordering::SeqCst)
+                    });
+                    memory.is_some()
+                },
             );
+            drop(memory);
         })
     };
     let context = Arc::new(context);

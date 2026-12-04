@@ -617,8 +617,9 @@ pub fn prewarm_gpu_processor(slot: &GpuProcessorSlot, context: &GpuContext) {
 }
 
 /// [`prewarm_gpu_processor`] when `current` still holds once the slot is
-/// taken.
-fn prewarm_gpu_processor_if(
+/// taken and found empty (`current` may take what the processor needs
+/// first, as an export's prewarm takes its memory).
+pub(crate) fn prewarm_gpu_processor_if(
     slot: &GpuProcessorSlot,
     context: &GpuContext,
     current: impl FnOnce() -> bool,

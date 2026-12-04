@@ -792,8 +792,74 @@ pub(crate) fn export_requests(photo: ExportPhoto) -> (Request, Option<Request>) 
 /// Holds the export processor's memory (`EXPORT_PROCESSOR_BYTES`) while it
 /// is made at an export's start, as export work that never waits: the
 /// photos admitted meanwhile count it.
-pub(crate) fn hold_export_processor() -> rawtonic_runtime::memory_budget::Reservation {
-    held_for(Class::Export, "export processor", EXPORT_PROCESSOR_BYTES)
+///
+/// Except beside a model load nobody asked for, which the export passes
+/// (`rawtonic_gpu::memory_turns::model_load_in_progress`, G74/AILP1b): then
+/// it waits for its grant, as an export photo with nothing in flight does
+/// (`admit_export_photo_with_subject`), until the room holds it beside the
+/// load or the load ended; it does not wait for the load itself when the
+/// room holds both. `None` when `cancelled` while it waits.
+pub(crate) fn hold_export_processor(
+    cancelled: impl Fn() -> bool,
+) -> Option<rawtonic_runtime::memory_budget::Reservation> {
+    let held = hold_export_processor_with(
+        &BROKER,
+        &crate::memory_pressure::reading,
+        POLL,
+        &rawtonic_gpu::memory_turns::model_load_in_progress,
+        cancelled,
+    );
+    if held.is_some() {
+        ensure_sampler();
+    }
+    held
+}
+
+/// [`hold_export_processor`] on `broker` with the memory `read` gives,
+/// asking again every `poll` while `load_beside` says a model load runs.
+fn hold_export_processor_with(
+    broker: &'static Broker,
+    read: &dyn Fn() -> rawtonic_runtime::memory_budget::Reading,
+    poll: Duration,
+    load_beside: &dyn Fn() -> bool,
+    cancelled: impl Fn() -> bool,
+) -> Option<rawtonic_runtime::memory_budget::Reservation> {
+    const LABEL: &str = "export processor";
+    let start = Instant::now();
+    let mut held_for_load = false;
+    while load_beside() {
+        if cancelled() {
+            return None;
+        }
+        let request = Request::new(Class::Export, LABEL, EXPORT_PROCESSOR_BYTES);
+        match broker.try_reserve(request, read, false, start.elapsed(), None) {
+            Ok(granted) => {
+                if held_for_load {
+                    log_grant(&granted, start.elapsed());
+                }
+                return Some(granted.reservation);
+            }
+            Err(_) => {
+                if !held_for_load {
+                    log::info!(
+                        "memory broker: {LABEL} ({}) waits for its grant beside a model load; {}",
+                        Class::Export.name(),
+                        crate::memory_pressure::memory_line()
+                    );
+                    held_for_load = true;
+                }
+                std::thread::sleep(poll);
+            }
+        }
+    }
+    let hold = broker.hold(Class::Export, LABEL, EXPORT_PROCESSOR_BYTES, read().app);
+    log::info!(
+        "memory broker: {LABEL} ({}) holds {} MB; {}",
+        Class::Export.name(),
+        EXPORT_PROCESSOR_BYTES / MB,
+        crate::memory_pressure::memory_line()
+    );
+    Some(hold)
 }
 
 /// How long the only photo of an export in flight waits at most for a run
@@ -3699,6 +3765,75 @@ mod tests {
         let full = admit_denoised(1).expect("room once the load ended");
         assert!(full.first_run_counted(), "its full grant");
         drop(full);
+    }
+
+    /// AILP1b review r2 should_fix: the export processor's memory, held at a
+    /// session's first export while the processor is made, does not start
+    /// without its grant beside a model load nobody asked for that the
+    /// export passed (the process-wide turn, `AiRun::Load`): where the room
+    /// does not hold it beside the load, it waits; once the room holds it
+    /// (the load gave memory back) it is granted while the load still runs,
+    /// so it never waits for the load itself; after the load it is held at
+    /// once as before, and so it is without a load. A cancelled export stops
+    /// waiting.
+    #[test]
+    fn the_export_processor_does_not_start_beside_a_model_load_without_its_grant() {
+        use rawtonic_gpu::memory_turns::{AiRun, ai_run, model_load_in_progress};
+        let _turns = crate::state::lock::lock_recover(&TURNS_TEST_LOCK);
+        rawtonic_gpu::memory_turns::enable();
+        let broker: &'static Broker = Box::leak(Box::new(Broker::new()));
+        let room: &'static AtomicU64 = Box::leak(Box::new(AtomicU64::new(2_500)));
+        let read = room_of(room);
+        let reserve_load = || {
+            broker
+                .try_reserve(
+                    Request::new(
+                        Class::Speculative,
+                        "AI subject graph built ahead",
+                        2_300 * MB,
+                    ),
+                    &read,
+                    false,
+                    Duration::ZERO,
+                    None,
+                )
+                .expect("room for the load")
+        };
+        let hold = |polls: usize| {
+            let tried = std::cell::Cell::new(0);
+            hold_export_processor_with(
+                broker,
+                &read,
+                Duration::ZERO,
+                &model_load_in_progress,
+                || {
+                    tried.set(tried.get() + 1);
+                    tried.get() > polls
+                },
+            )
+        };
+        let load_turn = ai_run(AiRun::Load);
+        let load = reserve_load();
+        assert!(hold(50).is_none(), "no processor beside the load");
+        assert_eq!(
+            broker.held().len(),
+            1,
+            "the waiting processor holds nothing"
+        );
+        // The load gave memory back while it still runs: granted, not
+        // waiting for its end.
+        drop(load);
+        let granted = hold(1).expect("room beside the running load");
+        assert_eq!(broker.held().len(), 1);
+        drop(granted);
+        // The load ended: held at once, whatever the room.
+        let load = reserve_load();
+        drop(load_turn);
+        let held = hold(0).expect("held after the load");
+        assert_eq!(broker.held().len(), 2);
+        drop(held);
+        drop(load);
+        assert!(broker.held().is_empty());
     }
 
     /// Admits a photo of `run` on `broker` with `waits`, without pauses,
