@@ -165,12 +165,12 @@ pub(crate) fn modes(root: &Path, posix: bool) -> Result<BTreeMap<PathBuf, u32>> 
 /// in it, each file as [`volume::copy_verified`] copies one (synced, read
 /// back from the drive and compared), then syncs the folders and lists the
 /// source again: a file added, removed or changed meanwhile fails the
-/// copy. Folders get their source's permission bits (bounded by `modes`
-/// and the umask, which no longer applies once they are set), keeping the
-/// owner's access so that the copy can be managed; files get theirs as a
-/// single copy does. Returns the
-/// entries with both stamps. On failure what was made is left for the
-/// caller's staging cleanup.
+/// copy. Folders get their source's permission bits, bounded by `modes`
+/// and set outright once the folder exists, so that the umask does not
+/// apply to them, keeping the owner's access so that the copy can be
+/// managed; files get theirs as a single copy does. Returns the entries
+/// with both stamps. On failure what was made is left for the caller's
+/// staging cleanup.
 pub(crate) fn copy_verified(
     source: &Path,
     staged: &Path,
