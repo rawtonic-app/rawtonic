@@ -164,7 +164,14 @@ rust_gates() {
     else
       printf 'skip %-45s (rustup target add x86_64-pc-windows-gnu)\n' "rust: windows clippy"
     fi
-    if [ "$QUICK" = 0 ]; then run "rust: tests" rust_tests; fi
+    if [ "$QUICK" = 0 ]; then
+      if cargo nextest --version >/dev/null 2>&1; then
+        runner="nextest $(cargo nextest --version | awk 'NR==1{print $2}')"
+      else
+        runner="cargo test; no nextest, see docs/DEVELOPMENT.md"
+      fi
+      run "rust: tests ($runner)" rust_tests
+    fi
   fi
   if [ "$QUICK" = 0 ]; then
     reason=''
