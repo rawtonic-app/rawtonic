@@ -185,9 +185,9 @@ it('draws the resting pointer on the matching histogram and decoded vectorscope'
   load();
   // The 2× PNG has arrived, its decode() is still running: the layer on screen keeps the
   // plot the ring is drawn for, and the ring stays on it. The browser cannot show the new
-  // plot before the decode commits it, whatever it does with the image and its load
-  // event (measured: a PNG put into the visible element is on screen a frame before its
-  // decode ends in 11 of 1231 painted frames over 200 plot swaps;
+  // plot before the render that commits it, whatever it does with the image and its load
+  // event (measured: a PNG put into the visible element is on screen before the overlays
+  // follow it in 11 of 1231 painted frames over 200 plot swaps;
   // notes: benchmark-results/vscf3-2026-12-04/REPORT.md).
   expect(ring()?.getAttribute('cx')).toBe('110');
   expect(onScreen()!.getAttribute('src')).toBe(firstSrc);
@@ -298,14 +298,81 @@ it('keeps the pointer ring at the on-screen zoom and sample while a zoomed repla
   fireEvent.load(loading());
   // The 2× PNG has arrived, its decode() is still running: the layer on screen keeps the
   // plot the ring is drawn for, so the ring stays on it, and the browser cannot show the
-  // new plot before the decode commits it (before this change a PNG put into the visible
-  // element was on screen a frame before its decode ended in 11 of 1231 painted frames
-  // over 200 plot swaps; notes: benchmark-results/vscf3-2026-12-04/REPORT.md).
+  // new plot before the render that commits it (before this change a PNG put into the
+  // visible element was on screen before the overlays followed it in 11 of 1231 painted
+  // frames over 200 plot swaps; notes: benchmark-results/vscf3-2026-12-04/REPORT.md).
   expect(ring()?.getAttribute('cx')).toBe('110');
   expect(onScreen()!.getAttribute('src')).toBe(firstSrc);
   await act(async () => runDecode());
   expect(ring()?.getAttribute('cx')).toBe('152');
   expect(onScreen()!.getAttribute('src')).not.toBe(firstSrc);
+});
+
+it('never writes the next PNG into the layer that is still on screen', async () => {
+  const waveform = {
+    width: 256,
+    height: 256,
+    luma: '',
+    rgb: '',
+    parade: '',
+    vectorscope: '1b5f2c1e-8d3a-4f6b-9c2d-7e1a3b5c9d0f',
+    vectorscopeZoom: 1,
+    generation: 1
+  };
+  const histogram = { red: [], green: [], blue: [], luma: [], generation: 1 };
+  useEditorStore.setState({ waveform, histogram, activeWaveformChannel: 'vectorscope', scopesGeneration: 1 });
+  setup();
+  const { container } = render(<StudioScopes />);
+  const layers = () => [...container.querySelectorAll('img')];
+  const onScreen = () => layers().find((layer) => layer.style.visibility !== 'hidden')!;
+  const offScreen = () => layers().find((layer) => layer.style.visibility === 'hidden')!;
+  const ring = () => container.querySelector('[data-pointer] circle');
+  Object.defineProperty(offScreen(), 'decode', { configurable: true, value: () => Promise.resolve() });
+  fireEvent.load(offScreen());
+  await act(async () => {});
+  act(() => useScopePointerStore.setState({ pointer: { generation: 1, sample } }));
+  expect(ring()?.getAttribute('cx')).toBe('110');
+  // The 2× PNG arrives and its decode() resolves; the render that puts it on screen is
+  // queued, not committed (no act around it).
+  vi.mocked(invoke).mockImplementationOnce(() => new Promise(() => {}));
+  let runDecode!: () => void;
+  Object.defineProperty(offScreen(), 'decode', {
+    configurable: true,
+    value: () =>
+      new Promise<void>((resolve) => {
+        runDecode = resolve;
+      })
+  });
+  act(() =>
+    useEditorStore.setState({
+      histogram: { ...histogram, generation: 2 },
+      waveform: { ...waveform, vectorscope: '2b5f2c1e-8d3a-4f6b-9c2d-7e1a3b5c9d0f', vectorscopeZoom: 2, generation: 2 },
+      scopesGeneration: 2
+    })
+  );
+  fireEvent.load(offScreen());
+  act(() =>
+    useScopePointerStore.setState({
+      pointer: { generation: 2, sample: { ...sample, vector: [140, 100], luma: 90 } }
+    })
+  );
+  const zoomedSrc = offScreen().getAttribute('src');
+  runDecode();
+  // Let the decode's own callback run: it schedules the render, it does not commit it.
+  await Promise.resolve();
+  await Promise.resolve();
+  // A newer PNG arrives before that render commits: it belongs to the layer that is off
+  // screen once the render is through, never to the one it is about to put on screen.
+  act(() =>
+    useEditorStore.setState({
+      histogram: { ...histogram, generation: 3 },
+      waveform: { ...waveform, vectorscope: '3b5f2c1e-8d3a-4f6b-9c2d-7e1a3b5c9d0f', generation: 3 },
+      scopesGeneration: 3
+    })
+  );
+  expect(onScreen().getAttribute('src')).toBe(zoomedSrc);
+  expect(offScreen().getAttribute('src')).toBe('rawtonic-scope://localhost/3b5f2c1e-8d3a-4f6b-9c2d-7e1a3b5c9d0f');
+  expect(ring()?.getAttribute('cx')).toBe('152');
 });
 
 it('keeps the ring at the zoom of the plot on screen when a sample of the same generation arrives', async () => {
