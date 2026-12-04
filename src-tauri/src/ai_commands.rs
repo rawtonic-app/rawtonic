@@ -2345,9 +2345,10 @@ impl Origin {
 /// when another AI mask tool was used first (G74/AILP1: the first-session
 /// click under an export waited 61-67 s for that fetch and the graph's
 /// build, about 31 s with both done). Never for a Sky mask made ahead or a
-/// pending one computed as a photo opens; opening the masking tools
-/// fetches nothing (PRIVACY.md). Once fetched, Subject masks computed
-/// later (also a pending one at export) run the low-peak graph, as after a
+/// pending one from opening a photo, applying a preset or pasting/syncing
+/// settings; opening the masking tools fetches nothing (PRIVACY.md).
+/// After the fetch, later Subject masks (also a pending one at export)
+/// run the low-peak graph, as after a
 /// Subject request's fetch before: which file is installed decides the
 /// graph, and the same installed files give the same masks and exports;
 /// the two graphs' full-size selections differ in 0-37 pixels by at most
@@ -3907,13 +3908,18 @@ mod tests {
                 "{origin:?}"
             );
         }
-        // The webview's flags: a new Sky layer, a pending one at open.
-        assert!(starts(AutoMask::Sky, true, Some(Origin::asked(None))));
-        assert!(!starts(
-            AutoMask::Sky,
-            true,
-            Some(Origin::asked(Some(true)))
-        ));
+    }
+
+    #[test]
+    fn a_pending_sky_layer_does_not_prefetch_subject_but_a_direct_selection_does() {
+        // The command maps the webview's pending flag through Origin::asked.
+        // Both requests may download Sky; only the direct selection fetches Subject.
+        let fetches_subject = |pending| {
+            super::starts_low_peak_fetch(super::AutoMask::Sky, true, Some(Origin::asked(pending)))
+        };
+        assert!(!fetches_subject(Some(true))); // preset, paste, sync or photo open
+        assert!(fetches_subject(Some(false))); // direct Sky selection
+        assert!(fetches_subject(None)); // callers that omit the flag
     }
 
     /// A pending Subject layer of the 51 MP RAF on the Lenovo (low-peak CPU
