@@ -61,7 +61,8 @@ rawtonic_sccache_setup() {
   # Start the shared server now (a running one is kept), so a failure falls
   # back to a plain build instead of failing every rustc call.
   SCCACHE_BASEDIRS=$rs_dirs SCCACHE_CACHE_SIZE=${SCCACHE_CACHE_SIZE:-15G} \
-    SCCACHE_IDLE_TIMEOUT=${SCCACHE_IDLE_TIMEOUT:-120} sccache --start-server >/dev/null 2>&1
+    SCCACHE_IDLE_TIMEOUT=${SCCACHE_IDLE_TIMEOUT:-120} sccache --start-server >/dev/null 2>&1 ||
+    true # fails when a server already runs; callers may have `set -e`
   if ! rs_stats=$(sccache --show-stats 2>/dev/null); then
     echo "sccache: no server; building without the cache" >&2
     return 0
