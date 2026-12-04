@@ -1344,12 +1344,17 @@ pub(crate) fn release_processor_under_pressure(app_handle: &tauri::AppHandle) {
 /// leave it allocated for as long as memory stays short.
 /// The run's prewarm goes first: while it builds the processor holds its
 /// lock and looks in use, so a run that failed or was cancelled before the
-/// prewarm finished would leave the processor it then stores.
+/// prewarm finished would leave the processor it then stores. The prewarm
+/// is told first that the run's photos ended (`photos_ended`): one still
+/// waiting for its memory beside a model load stops waiting, so a job
+/// paused before its first photo does not wait for the load (G74/AILPB1).
 async fn release_after_run<T, E>(
     processor: &crate::gpu_processing::ProcessorSlot<Option<T>>,
+    photos_ended: &AtomicBool,
     prewarm: impl std::future::Future<Output = Result<(), E>>,
     short_of_memory: impl FnOnce() -> bool,
 ) -> bool {
+    photos_ended.store(true, Ordering::SeqCst);
     let _ = prewarm.await;
     short_of_memory() && processor.take_if_idle().is_some()
 }
@@ -1533,10 +1538,13 @@ pub(crate) async fn export_images_impl(
     // Under a compile limit the export can wait for the shown photo's
     // display variant before allocating its textures.
     rawtonic_gpu::gpu_processing::export_of_shown_photo_starts();
+    // Set once the run's photo workers ended (`release_after_run`).
+    let photos_ended = Arc::new(AtomicBool::new(false));
     let prewarm = {
         let app_handle = app_handle.clone();
         let context = context.clone();
         let cancellation_token = Arc::clone(&cancellation_token);
+        let photos_ended = Arc::clone(&photos_ended);
         tokio::task::spawn_blocking(move || {
             // Under a compile limit the processor's textures (~1 GB) are not
             // made beside a running compile: WGT21's Glow 30 export peaked
@@ -1556,6 +1564,7 @@ pub(crate) async fn export_images_impl(
                 || {
                     memory = crate::memory_broker::hold_export_processor(|| {
                         cancellation_token.load(Ordering::SeqCst)
+                            || photos_ended.load(Ordering::SeqCst)
                     });
                     memory.is_some()
                 },
@@ -1811,6 +1820,7 @@ pub(crate) async fn export_images_impl(
             &app_handle
                 .state::<crate::state::gpu::GpuState>()
                 .export_processor,
+            &photos_ended,
             prewarm,
             // Under a compile limit the processor is not kept for the next
             // run: every later compile (4–6 GB there) would come on top of
@@ -5264,12 +5274,28 @@ mod tests {
         assert_eq!(processor.take_if_idle(), None, "the watch leaves it");
         drop(render);
         let prewarmed = || std::future::ready(Ok::<(), ()>(()));
-        assert!(!super::release_after_run(&processor, prewarmed(), || false).await);
+        assert!(
+            !super::release_after_run(
+                &processor,
+                &std::sync::atomic::AtomicBool::new(false),
+                prewarmed(),
+                || false
+            )
+            .await
+        );
         assert!(
             processor.lock().unwrap().is_some(),
             "kept with memory to spare"
         );
-        assert!(super::release_after_run(&processor, prewarmed(), || true).await);
+        assert!(
+            super::release_after_run(
+                &processor,
+                &std::sync::atomic::AtomicBool::new(false),
+                prewarmed(),
+                || true
+            )
+            .await
+        );
         assert!(processor.lock().unwrap().is_none());
     }
 
@@ -5294,7 +5320,13 @@ mod tests {
             })
         };
         locked_rx.recv().unwrap();
-        let mut end = Box::pin(super::release_after_run(&processor, prewarm, || true));
+        let photos_ended = std::sync::atomic::AtomicBool::new(false);
+        let mut end = Box::pin(super::release_after_run(
+            &processor,
+            &photos_ended,
+            prewarm,
+            || true,
+        ));
         assert_eq!(
             end.as_mut().poll(&mut Context::from_waker(Waker::noop())),
             Poll::Pending,
@@ -5303,6 +5335,36 @@ mod tests {
         built_tx.send(()).unwrap();
         assert!(end.await);
         assert!(processor.lock().unwrap().is_none());
+    }
+
+    /// AILPB2 review r1: a prewarm that waits for its memory beside a model
+    /// load (`memory_broker::hold_export_processor`, which stops when told
+    /// to) is told that the run's photos ended before the end of the run
+    /// waits for it: a job paused before its first photo got memory does
+    /// not wait for the load.
+    #[tokio::test]
+    async fn the_end_of_a_run_stops_a_prewarm_waiting_for_its_memory() {
+        use crate::gpu_processing::ProcessorSlot;
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let processor = ProcessorSlot::background(None::<&str>);
+        let photos_ended = std::sync::Arc::new(AtomicBool::new(false));
+        let prewarm = {
+            let photos_ended = photos_ended.clone();
+            // Waits as the memory hold does until it is stopped.
+            tokio::task::spawn_blocking(move || {
+                while !photos_ended.load(Ordering::SeqCst) {
+                    std::thread::sleep(std::time::Duration::from_millis(1));
+                }
+            })
+        };
+        let ended = tokio::time::timeout(
+            std::time::Duration::from_secs(10),
+            super::release_after_run(&processor, &photos_ended, prewarm, || false),
+        )
+        .await;
+        // Lets a prewarm left waiting end, so the runtime can shut down.
+        photos_ended.store(true, Ordering::SeqCst);
+        assert!(ended.is_ok(), "the end of the run waited for the prewarm");
     }
 
     #[test]

@@ -1,0 +1,3 @@
+### Fixes
+
+- Windows, computers where AI selections and exports take turns (integrated AMD graphics): **an export that starts while the app prepares an AI model in the background now sets up its graphics only once their memory is free.** Since the export no longer waits for that preparation, its graphics setup (about 400 MB, made at the first export after launch) could take its memory beside the preparation without checking for room. It now waits for room, as the export's photos already did, but not for the preparation to end when room is there; pausing or cancelling the export stops that wait. Exported files do not change.
