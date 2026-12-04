@@ -580,6 +580,9 @@ struct LedgerEntry {
     order: u8,
     bytes: Bytes,
     release: Callback,
+    /// Offered and let go only while no export work is held
+    /// ([`Broker::register_reclaim_between_exports`]).
+    between_exports: bool,
 }
 
 struct MeasuredPeak {
@@ -835,15 +838,49 @@ impl Broker {
         bytes: impl Fn() -> u64 + Send + Sync + 'static,
         release: impl Fn() + Send + Sync + 'static,
     ) {
+        self.add_reclaim(name, order, Arc::new(bytes), Arc::new(release), false);
+    }
+
+    /// [`register_reclaim`](Self::register_reclaim) for memory export work
+    /// uses while it runs (the export's GPU processor, G74/AIMEM8): offered
+    /// only while no [`Class::Export`] reservation is held, i.e. between an
+    /// export's photos or after it, and not let go if one was recorded
+    /// between the grant and its release. So a run that takes it never slows
+    /// or stops a photo in flight; the export's next photo waits for that
+    /// run anyway (`decide`) and makes it again.
+    pub fn register_reclaim_between_exports(
+        &self,
+        name: &'static str,
+        order: u8,
+        bytes: impl Fn() -> u64 + Send + Sync + 'static,
+        release: impl Fn() + Send + Sync + 'static,
+    ) {
+        self.add_reclaim(name, order, Arc::new(bytes), Arc::new(release), true);
+    }
+
+    fn add_reclaim(
+        &self,
+        name: &'static str,
+        order: u8,
+        bytes: Bytes,
+        release: Callback,
+        between_exports: bool,
+    ) {
         self.with(|inner| {
             inner.ledger.retain(|e| e.name != name);
             inner.ledger.push(LedgerEntry {
                 name,
                 order,
-                bytes: Arc::new(bytes),
-                release: Arc::new(release),
+                bytes,
+                release,
+                between_exports,
             });
         });
+    }
+
+    /// Whether export work is held now (`Class::Export`).
+    fn exports_held(&self) -> bool {
+        self.with(|inner| inner.held.iter().any(|e| e.held.class == Class::Export))
     }
 
     /// A P1 request counts as waiting while the returned guard lives: P2/P3
@@ -1127,10 +1164,14 @@ impl Broker {
             let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             let inner = guard.get_or_insert_with(Inner::default);
             let held: Vec<Held> = inner.held.iter().map(Entry::snapshot).collect();
+            let exports_held = held.iter().any(|h| h.class == Class::Export);
             let ledger_bytes: Vec<(u8, u64)> = inner
                 .ledger
                 .iter()
-                .map(|e| (e.order, (e.bytes)()))
+                .map(|e| {
+                    let offered = !(e.between_exports && exports_held);
+                    (e.order, if offered { (e.bytes)() } else { 0 })
+                })
                 .collect();
             let situation = Situation {
                 held: &held,
@@ -1179,12 +1220,17 @@ impl Broker {
                     Err(cancels)
                 }
                 Decision::Grant { plan, reclaim } => {
-                    let releases: Vec<(&'static str, u64, Callback)> = if reclaim > 0 {
+                    let releases: Vec<(&'static str, u64, Callback, bool)> = if reclaim > 0 {
                         reclaim_plan(&ledger_bytes, reclaim)
                             .into_iter()
                             .map(|i| {
                                 let e = &inner.ledger[i];
-                                (e.name, ledger_bytes[i].1, e.release.clone())
+                                (
+                                    e.name,
+                                    ledger_bytes[i].1,
+                                    e.release.clone(),
+                                    e.between_exports,
+                                )
                             })
                             .collect()
                     } else {
@@ -1206,7 +1252,12 @@ impl Broker {
             }
         };
         let mut reclaimed = Vec::new();
-        for (name, bytes, release) in releases {
+        for (name, bytes, release, between_exports) in releases {
+            // An export photo recorded since the decision (one that starts
+            // alone after its bounded wait, `Broker::hold`) keeps it.
+            if between_exports && self.exports_held() {
+                continue;
+            }
             release();
             reclaimed.push((name, bytes));
         }
@@ -2077,6 +2128,99 @@ mod tests {
         assert_eq!(granted.reclaimed, vec![("shared cache", GB)]);
         assert_eq!(granted.reservation.plan(), Plan::Reduced);
         assert_eq!(granted.reservation.estimate(), 2 * GB);
+    }
+
+    /// G74/AIMEM8: the export's GPU processor (`register_reclaim_between_exports`)
+    /// is offered to a waiting click only while no export photo is in flight:
+    /// with one held, neither the click nor the model fetch beside it (the
+    /// AIMEM7 hack's hk1 run released it there and slowed the photos) let it
+    /// go; once the photo ended, the click takes it with the bytes the entry
+    /// measured (612 MB here, not a fixed size) and gets its full plan.
+    #[test]
+    fn the_export_processor_goes_only_with_no_export_photo_in_flight() {
+        let b = broker();
+        static AVAILABLE: AtomicU64 = AtomicU64::new(0);
+        static PROCESSOR: AtomicU64 = AtomicU64::new(612 * MB);
+        static RELEASED: AtomicUsize = AtomicUsize::new(0);
+        let fl = floor(LENOVO);
+        // 500 MB short of the click's 4700 MB with no photo in flight.
+        AVAILABLE.store(fl + 4200 * MB, Ordering::SeqCst);
+        b.register_reclaim_between_exports(
+            "export processor",
+            2,
+            || PROCESSOR.load(Ordering::SeqCst),
+            || {
+                RELEASED.fetch_add(1, Ordering::SeqCst);
+                AVAILABLE.fetch_add(PROCESSOR.swap(0, Ordering::SeqCst), Ordering::SeqCst);
+            },
+        );
+        let r = || reading(AVAILABLE.load(Ordering::SeqCst), 3 * GB);
+        let click = Request::new(Class::Asked, "subject click", 4700 * MB)
+            .reduced(2392 * MB)
+            .only_when_it_fits()
+            .exclusive();
+        // A photo in flight: 2 GB of it still to come.
+        let photo = b.hold(Class::Export, "photo", 2 * GB, Some(3 * GB));
+        let waiting = b.waiting_asked();
+        assert_eq!(
+            b.try_reserve_waiting(click, &waiting, &r, false, Duration::ZERO, None)
+                .unwrap_err(),
+            Wait::Memory {
+                room: 2200 * MB,
+                need: 2392 * MB
+            },
+            "the processor is not offered beside a photo in flight"
+        );
+        let fetch = Request::new(Class::Speculative, "model fetch", 2500 * MB).serves_asked();
+        assert!(matches!(
+            b.try_reserve(fetch, &r, false, Duration::ZERO, None),
+            Err(Wait::Memory { .. })
+        ));
+        assert_eq!(RELEASED.load(Ordering::SeqCst), 0);
+        assert_eq!(PROCESSOR.load(Ordering::SeqCst), 612 * MB);
+        drop(photo);
+        let granted = b
+            .try_reserve_waiting(click, &waiting, &r, false, Duration::ZERO, None)
+            .expect("fits with the processor let go");
+        assert_eq!(granted.reclaimed, vec![("export processor", 612 * MB)]);
+        assert_eq!(granted.reservation.plan(), Plan::Full);
+        assert_eq!(RELEASED.load(Ordering::SeqCst), 1);
+    }
+
+    /// G74/AIMEM8: an export photo recorded between a grant that planned to
+    /// let the export processor go and its release (one that starts alone
+    /// after its bounded wait) keeps the processor.
+    #[test]
+    fn an_export_photo_recorded_after_the_grant_keeps_the_processor() {
+        let b = broker();
+        static RELEASED: AtomicUsize = AtomicUsize::new(0);
+        static PHOTO: Mutex<Option<Reservation>> = Mutex::new(None);
+        let fl = floor(LENOVO);
+        b.register_reclaim(
+            "held decodes",
+            0,
+            || 100 * MB,
+            move || {
+                *PHOTO.lock().unwrap() = Some(b.hold(Class::Export, "photo", GB, Some(3 * GB)));
+            },
+        );
+        b.register_reclaim_between_exports(
+            "export processor",
+            2,
+            || 612 * MB,
+            || {
+                RELEASED.fetch_add(1, Ordering::SeqCst);
+            },
+        );
+        let r = || reading(fl + 4050 * MB, 3 * GB);
+        let click = Request::new(Class::Asked, "subject click", 4700 * MB).exclusive();
+        let granted = b
+            .try_reserve(click, &r, false, Duration::ZERO, None)
+            .expect("never refused");
+        assert_eq!(granted.reclaimed, vec![("held decodes", 100 * MB)]);
+        assert_eq!(RELEASED.load(Ordering::SeqCst), 0);
+        drop(granted);
+        drop(PHOTO.lock().unwrap().take());
     }
 
     #[test]

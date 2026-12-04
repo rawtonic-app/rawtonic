@@ -2183,8 +2183,9 @@ impl Drop for Stage {
 /// broker reads the memory again after releasing. Not the open photo's warped or
 /// transformed images: a click's new layer renders from them (REV1 review:
 /// dropping them made the frame rebuild the full-resolution transform beside
-/// the network). Idle models other than the one asked for and the GPU export
-/// processor come with step 2.
+/// the network). Last the export's idle GPU processor, only with no photo
+/// of the export in flight (`release_export_processor`, G74/AIMEM8). Idle
+/// models other than the one asked for come with step 2.
 /// Registers the broker's release log (also for headless exports).
 pub(crate) fn enable_release_log() {
     Broker::set_release_log(log_release);
@@ -2221,6 +2222,64 @@ pub(crate) fn start(app: &tauri::AppHandle) {
             rayon::spawn_broadcast(|_| rawtonic_runtime::allocator::release_freed_memory());
             rawtonic_runtime::allocator::release_freed_memory();
         },
+    );
+    let bytes_app = app.clone();
+    let release_app = app.clone();
+    BROKER.register_reclaim_between_exports(
+        EXPORT_PROCESSOR_RECLAIM,
+        2,
+        move || {
+            let gpu = bytes_app.state::<crate::state::gpu::GpuState>();
+            export_processor_held_bytes(&gpu.export_processor)
+        },
+        move || release_export_processor(&release_app),
+    );
+}
+
+/// The reclaim ledger's name of the export's idle GPU processor.
+const EXPORT_PROCESSOR_RECLAIM: &str = "the export's idle GPU processor";
+
+/// What the export's GPU processor in `slot` holds on the graphics card, as
+/// it measured it (`GpuProcessor::held_bytes`): 0 when there is none, a
+/// render holds it, or the backend reports no allocations (then it is not
+/// offered: a size not measured is not promised).
+fn export_processor_held_bytes(slot: &crate::gpu_processing::GpuProcessorSlot) -> u64 {
+    slot.try_lock()
+        .ok()
+        .and_then(|state| state.as_ref()?.processor.held_bytes())
+        .unwrap_or(0)
+}
+
+/// Lets the export's idle GPU processor go for a run the photographer asked
+/// for that waits for room, with no photo of the export in flight (the
+/// broker offers it only then, `register_reclaim_between_exports`;
+/// G74/AIMEM8): its textures and caches, and the memory the export's
+/// photos left with the allocator. The export's next photo waits for that
+/// run and makes the processor again (its pipelines come from the pipeline
+/// cache), as after `release_processor_under_pressure`. Logs what it held
+/// and what the device's allocator gave back.
+fn release_export_processor(app: &tauri::AppHandle) {
+    let gpu = app.state::<crate::state::gpu::GpuState>();
+    let Some(context) = gpu.context() else {
+        return;
+    };
+    let before = crate::gpu_processing::allocated_bytes(&context.device);
+    let Some(taken) = gpu.export_processor.take_if_idle() else {
+        return;
+    };
+    let held = taken.processor.held_bytes();
+    drop(taken);
+    // wgpu frees dropped resources once the device is polled.
+    let _ = context.device.poll(wgpu::PollType::wait_indefinitely());
+    let after = crate::gpu_processing::allocated_bytes(&context.device);
+    rayon::spawn_broadcast(|_| rawtonic_runtime::allocator::release_freed_memory());
+    rawtonic_runtime::allocator::release_freed_memory();
+    let mb = |bytes: Option<u64>| bytes.map_or_else(|| "?".to_owned(), |b| (b / MB).to_string());
+    log::info!(
+        "memory broker: let the export's idle GPU processor go for a run that waits (held {} MB measured, the allocator gave back {} MB); {}",
+        mb(held),
+        mb(before.zip(after).map(|(b, a)| b.saturating_sub(a))),
+        crate::memory_pressure::memory_line()
     );
 }
 

@@ -5005,6 +5005,10 @@ pub struct GpuProcessor {
     layer_sums: Mutex<Option<LayerSumsCache>>,
     blur_cache: Mutex<BlurCache>,
     readback_pool: ReadbackPool,
+    /// What the device's memory allocator gave out while this processor
+    /// was made (`create_processor`; `None` where the backend reports no
+    /// allocations): part of [`held_bytes`](Self::held_bytes).
+    made_bytes: Option<u64>,
     /// The multi-scale colour noise reduction's passes (None if they failed
     /// to compile: the cross-bilateral filter runs).
     chroma_pipelines: Option<ChromaPipelines>,
@@ -8723,6 +8727,40 @@ impl GpuProcessor {
         Arc::ptr_eq(&self.context.device, &context.device)
     }
 
+    /// The graphics memory this processor holds, measured (G74/AIMEM8):
+    /// what the device's allocator gave out while it was made (its
+    /// textures and buffers; the driver's pipeline memory is not in the
+    /// allocator) and what its caches keep now from the photos it rendered
+    /// (the mask array, the blur tiles, the layer sums, the pooled
+    /// readbacks; Relight's depth views are not counted). `None` where the
+    /// backend reports no allocations (Metal, GL). A cache a render holds
+    /// right now counts nothing: this never waits.
+    pub fn held_bytes(&self) -> Option<u64> {
+        let made = self.made_bytes?;
+        let mask = self
+            .mask_cache
+            .try_lock()
+            .ok()
+            .and_then(|cache| cache.as_ref().map(|cache| cache.bytes as u64))
+            .unwrap_or(0);
+        let blur = self
+            .blur_cache
+            .try_lock()
+            .map_or(0, |cache| cache.bytes as u64);
+        let sums = self
+            .layer_sums
+            .try_lock()
+            .ok()
+            .and_then(|sums| sums.as_ref()?.buffer.as_ref().map(wgpu::Buffer::size))
+            .unwrap_or(0);
+        let readbacks = self
+            .readback_pool
+            .0
+            .try_lock()
+            .map_or(0, |buffers| buffers.iter().map(wgpu::Buffer::size).sum());
+        Some(made + mask + blur + sums + readbacks)
+    }
+
     pub fn new(context: GpuContext, max_width: u32, max_height: u32) -> Result<Self, String> {
         Self::with_shader_source(
             context,
@@ -9751,6 +9789,7 @@ impl GpuProcessor {
             layer_sums: Mutex::new(None),
             blur_cache: Mutex::new(BlurCache::default()),
             readback_pool: ReadbackPool::default(),
+            made_bytes: None,
             chroma_pipelines,
             pauses_for_foreground: false,
             #[cfg(test)]
@@ -15166,17 +15205,34 @@ pub fn on_sharpen_view_ready(callback: impl Fn() + Send + Sync + 'static) {
 }
 
 /// A processor for `slot`: one for exports only on a background-only slot.
+/// What the device's allocator gave out meanwhile is kept as the
+/// processor's own (`GpuProcessor::held_bytes`): other work allocating or
+/// freeing at the same moment moves it, so it is a measurement, not an
+/// exact account.
 pub fn create_processor(
     slot: &GpuProcessorSlot,
     context: &GpuContext,
     max_width: u32,
     max_height: u32,
 ) -> Result<GpuProcessor, String> {
-    if slot.background_only() {
+    let before = allocated_bytes(&context.device);
+    let mut processor = if slot.background_only() {
         GpuProcessor::for_exports(context.clone(), max_width, max_height)
     } else {
         GpuProcessor::new(context.clone(), max_width, max_height)
+    }?;
+    if let (Some(before), Some(after)) = (before, allocated_bytes(&context.device)) {
+        processor.made_bytes = Some(after.saturating_sub(before));
     }
+    Ok(processor)
+}
+
+/// The bytes `device`'s memory allocator has given out (its textures and
+/// buffers), where the backend reports them (Vulkan, DX12; not Metal, GL).
+pub fn allocated_bytes(device: &wgpu::Device) -> Option<u64> {
+    device
+        .generate_allocator_report()
+        .map(|report| report.total_allocated_bytes)
 }
 
 /// The caller's processor, created (or replaced by a larger one) for a

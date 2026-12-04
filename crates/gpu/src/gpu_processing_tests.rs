@@ -32375,3 +32375,116 @@ fn path_to_white_adds_little_to_display_variants() {
         assert!(with > without && with - without < 200, "{without} → {with}");
     }
 }
+
+/// G74/AIMEM8: an export processor measures what it holds on the graphics
+/// card (`held_bytes`: its allocation while it was made, and its caches
+/// after a render), within a tenth of what the device's allocator gives
+/// back when it is dropped; and one made again after that renders the same
+/// bytes, so letting it go between an export's photos changes no export.
+#[test]
+#[ignore = "requires a native GPU"]
+fn an_export_processor_measures_what_it_holds_and_renders_the_same_when_made_again() {
+    let context = context();
+    let (width, height) = (1531, 1021);
+    let view = input(&context, width, height, 47);
+    let profile = json!({
+        "exposure": 0.4, "clarity": 35, "structure": 20,
+        "masks": [local_mask("lum", json!({"exposure": -0.5, "clarity": 20}))]
+    });
+    let adjustments = get_all_adjustments_from_json(&profile, true, Some(1));
+    let masks = generated_profile_masks(&profile, width, height);
+    let slot = ProcessorSlot::background(None);
+    let render = |processor: &GpuProcessor| {
+        let (pixels, ..) = processor
+            .run(
+                &view,
+                width,
+                height,
+                RenderRequest {
+                    adjustments: adjustments.clone(),
+                    mask_bitmaps: &masks,
+                    lut: None,
+                    roi: None,
+                },
+                false,
+                RenderOutputPrecision::SixteenBit,
+            )
+            .unwrap();
+        match pixels {
+            RenderedPixels::U16(values) => values,
+            RenderedPixels::U8(bytes) => bytes.into_iter().map(u16::from).collect(),
+        }
+    };
+    let processor = create_processor(&slot, &context, width, height).unwrap();
+    let first = render(&processor);
+    let poll = || {
+        let _ = context.device.poll(wgpu::PollType::wait_indefinitely());
+    };
+    poll();
+    let Some(held) = processor.held_bytes() else {
+        assert!(
+            allocated_bytes(&context.device).is_none(),
+            "a backend that reports its allocations measures the processor"
+        );
+        eprintln!("no allocator report on this backend: nothing measured");
+        drop(processor);
+        let again = create_processor(&slot, &context, width, height).unwrap();
+        assert!(
+            first == render(&again),
+            "the processor made again changed the render"
+        );
+        return;
+    };
+    let before = allocated_bytes(&context.device).unwrap();
+    drop(processor);
+    poll();
+    let freed = before.saturating_sub(allocated_bytes(&context.device).unwrap());
+    eprintln!("export processor: held {held} bytes measured, dropping it freed {freed}");
+    assert!(held > 0);
+    assert!(
+        held.abs_diff(freed) <= freed / 10,
+        "measured {held} bytes, dropping it freed {freed}"
+    );
+    let again = create_processor(&slot, &context, width, height).unwrap();
+    assert!(
+        first == render(&again),
+        "the processor made again changed the render"
+    );
+}
+
+/// G74/AIMEM8: `allocated_bytes` measures what a texture takes on the
+/// device (no shader is compiled: cheap on the Lenovo's Radeon 680M, where
+/// every processor's cold compile takes gigabytes).
+#[test]
+#[ignore = "requires a native GPU"]
+fn allocated_bytes_follow_a_texture_made_and_dropped() {
+    let context = context();
+    let Some(before) = allocated_bytes(&context.device) else {
+        eprintln!("no allocator report on this backend");
+        return;
+    };
+    let texture = context.device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("allocated_bytes test"),
+        size: wgpu::Extent3d {
+            width: 4096,
+            height: 4096,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba16Float,
+        usage: wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::TEXTURE_BINDING,
+        view_formats: &[],
+    });
+    let made = allocated_bytes(&context.device).unwrap().saturating_sub(before);
+    let texels: u64 = 4096 * 4096 * 8;
+    assert!(
+        made >= texels && made <= texels + texels / 10,
+        "made {made} bytes for {texels} bytes of texels"
+    );
+    drop(texture);
+    let _ = context.device.poll(wgpu::PollType::wait_indefinitely());
+    let after = allocated_bytes(&context.device).unwrap();
+    assert!(after <= before + texels / 100, "{before} → {after}");
+}
