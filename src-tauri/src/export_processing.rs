@@ -1339,6 +1339,64 @@ pub(crate) fn release_processor_under_pressure(app_handle: &tauri::AppHandle) {
     }));
 }
 
+/// Who makes the exports' processor (`make_export_processor`).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum ProcessorMaker {
+    /// The run's prewarm: it waits for the slot.
+    Prewarm,
+    /// A photo before its render: a slot another holds is left as it is (a
+    /// render uses the processor in it, or one is being made with its
+    /// memory, which the photo's render then waits for), so the photo's
+    /// work never waits for another photo's render here.
+    Photo,
+}
+
+/// Makes the exports' GPU processor in `slot` unless it holds one, with its
+/// memory held while it is made (`memory_broker::hold_export_processor`):
+/// its textures count in the memory budget meanwhile, and beside a model
+/// load the export passed they wait for their grant with the slot taken,
+/// until `stop` (G74/AILP1b). The run's prewarm makes it ahead, beside the
+/// decodes; a photo whose render comes first (the prewarm still waits for
+/// compiles, or memory pressure released the processor between photos)
+/// makes it the same way before it renders, so the render does not make it
+/// without the grant (G74/AILPB2 review r1). Without a model load nothing
+/// waits.
+fn make_export_processor(
+    slot: &crate::gpu_processing::GpuProcessorSlot,
+    context: &GpuContext,
+    maker: ProcessorMaker,
+    stop: impl Fn() -> bool,
+) {
+    make_with_memory(
+        slot,
+        maker,
+        || crate::memory_broker::hold_export_processor(stop),
+        || crate::gpu_processing::processor_ahead(slot, context),
+    );
+}
+
+/// [`make_export_processor`] with the memory `hold` gives, taken once the
+/// slot is found empty and held until what `make` made is in it; nothing is
+/// made when `hold` gives nothing.
+pub(crate) fn make_with_memory<T, M>(
+    slot: &crate::gpu_processing::ProcessorSlot<Option<T>>,
+    maker: ProcessorMaker,
+    hold: impl FnOnce() -> Option<M>,
+    make: impl FnOnce() -> Option<T>,
+) {
+    let mut memory = None;
+    crate::gpu_processing::fill_slot_if(
+        slot,
+        maker == ProcessorMaker::Prewarm,
+        || {
+            memory = hold();
+            memory.is_some()
+        },
+        make,
+    );
+    drop(memory);
+}
+
 /// At the end of an export run: pressure is reported once on entering it,
 /// so pressure that came while a render held the processor would otherwise
 /// leave it allocated for as long as memory stays short.
@@ -1551,25 +1609,16 @@ pub(crate) async fn export_images_impl(
             // at 6.8 GB on a Radeon 680M, the Glow compile alone at 5.8 GB
             // (G76/WCC9).
             rawtonic_gpu::gpu_processing::wait_for_running_compiles("export processor");
-            // Made now unless an earlier run kept it: its textures count in
-            // the memory budget meanwhile. Beside a model load the export
-            // passed, they wait for their grant with the slot taken, so a
-            // photo does not make the processor without them (G74/AILP1b).
-            let mut memory = None;
-            crate::gpu_processing::prewarm_gpu_processor_if(
+            // Made now unless an earlier run kept it or a photo made it
+            // first (`make_export_processor`).
+            make_export_processor(
                 &app_handle
                     .state::<crate::state::gpu::GpuState>()
                     .export_processor,
                 &context,
-                || {
-                    memory = crate::memory_broker::hold_export_processor(|| {
-                        cancellation_token.load(Ordering::SeqCst)
-                            || photos_ended.load(Ordering::SeqCst)
-                    });
-                    memory.is_some()
-                },
+                ProcessorMaker::Prewarm,
+                || cancellation_token.load(Ordering::SeqCst) || photos_ended.load(Ordering::SeqCst),
             );
-            drop(memory);
         })
     };
     let context = Arc::new(context);
@@ -3343,6 +3392,18 @@ fn export_photo(
         let source =
             prepare_export_source(&source_path_str, pristine_source, measures, &js_adjustments)?
                 .in_library(crate::photo_library::library_of_str(&source_path_str));
+        ensure_export_not_cancelled(cancellation_token)?;
+        Ok(source)
+    });
+    // The processor the render takes: made here as the run's prewarm makes
+    // it, with its memory, when this photo comes first.
+    let source = source.and_then(|source| {
+        make_export_processor(
+            &gpu.export_processor,
+            context,
+            ProcessorMaker::Photo,
+            || cancellation_token.load(Ordering::SeqCst),
+        );
         ensure_export_not_cancelled(cancellation_token)?;
         Ok(source)
     });
