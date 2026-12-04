@@ -41,6 +41,8 @@ if [ "$CHANGED" = 1 ]; then
     "$FRONTEND" "$RUST" "$DEPS" "$RELAY" "${RUST_PKGS:-all}"
 fi
 
+UI_SHOTS_VERDICT=$(python3 scripts/ui_scope.py) || UI_SHOTS_VERDICT='run: ui_scope.py failed'
+
 LOGDIR=$(mktemp -d "${TMPDIR:-/tmp}/rawtonic-check.XXXXXX")
 trap 'rmdir "$LOGDIR" 2>/dev/null || true' EXIT  # keeps a failed --brief log
 run() { # name command...
@@ -122,8 +124,13 @@ frontend_gates() {
     run "frontend: lint (errors only)" npm run -s lint -- --quiet
     run "frontend: tests" npm test --silent
     run "frontend: i18n" npm run -s i18n:check
-    # CHK2 can narrow this step independently of the other frontend gates.
-    run "frontend: UI shots" ui_shots
+    # Only when the change touches the UI (scripts/ui_scope.py; RAWTONIC_UI_SHOTS=1
+    # forces it, CI always runs it). The skip is printed, never silent.
+    if [ "${UI_SHOTS_VERDICT%%:*}" = run ]; then
+      run "frontend: UI shots" ui_shots
+    else
+      printf 'SKIP frontend: UI shots — %s\n' "${UI_SHOTS_VERDICT#skip: }"
+    fi
     run "frontend: production build" frontend_build
   fi
 }
@@ -233,6 +240,7 @@ other_gates() {
   run "scripts: GPU gate path filter" python3 scripts/changed_scope_test.py
   run "scripts: changelog gate test" python3 scripts/changelog_gate_test.py
   run "scripts: ship.sh test" sh scripts/ship_test.sh
+  run "scripts: UI shots path filter" python3 scripts/tests/test_ui_scope.py
   run "scripts: silent revert guard" python3 scripts/tests/test_ship_reverts.py
   run "scripts: macOS packaging test" python3 scripts/package_macos_test.py
   run "scripts: macOS file types test" python3 scripts/macos_file_types_test.py
