@@ -115,6 +115,11 @@ New Rust workspace crates isolate data and file safety.
   plain index that leads with its column (a partial index such as `primary_version` or `versions_copies` cannot serve
   the cascade of a removal: it scanned the whole table before schema 42; `migrations.rs` tests this and a removal's
   step count with saved edits).
+- `removal`: Remove from Library (RFL1, G40). `remove_photos` sets `assets.removed` (schema 43): the photograph leaves
+  every view (`VISIBLE_ASSETS`, folder counts, the hard-link check, folder listings through `removed_below`) while its
+  record stays; `set_removed` is Undo/Redo, and an explicit import (`add_files`, `insert_planned`, Synchronize Folder
+  offers the file as new) brings it back, the implicit registration of an edit (`add_asset`) does not. Files are never
+  touched. App glue `src-tauri/src/library_removal.rs`, UI `useFileOperations` (`handleRemoveFromLibrary`).
 - `Library::forget_at` gathers recipe and snapshot blob hashes for the removed photos before the foreign-key
   cascades. In the same transaction it removes those blobs only once neither reference table contains their hash.
   The other catalog operations that call `prune_blobs` still sweep all unreferenced blobs.
@@ -659,7 +664,8 @@ before it (`tone_split.rs`); a drag's frame (`DragEffects`, set only by the edit
 and, with film grain, a grain field pass over 2 x 2 blocks, which the main and finish passes read per pixel;
 exports without a compile limit keep their own one-pass export variants;
 `memory_turns`: on an integrated GPU under a compile limit an idle compile, an export and a masking network on the CPU
-take turns (`src-tauri/src/ai_lifecycle.rs` `turn`, `export_turn`).
+take turns (`src-tauri/src/ai_lifecycle.rs` `turn`, `export_turn`); a run asked for waits only for the export's photos
+in flight (`memory_turns::try_export_photo`), and the export's next photo waits for it (G74/AISUB1).
 Memory for heavy work (G74/BRK1): `rawtonic_runtime::memory_budget` is one broker in which every heavy consumer reserves
 its estimated peak before it allocates (room = available − max(1.5 GB, 10 % RAM) − unspent reservations), by class: P0
 visible photo, P1 asked (a click, the masking tools, pending AI layers of the open photo; cancels speculative work,

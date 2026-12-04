@@ -579,7 +579,7 @@ pub async fn generate_ai_subject_mask(
     let _running = ai_state.lifecycle.run();
     let generation = ai_state.lifecycle.generation();
     let started = std::time::Instant::now();
-    let _load_turn = sam_load_turn(&ai_state, true).await;
+    let _load_turn = sam_load_turn(&ai_state, rawtonic_gpu::memory_turns::AiRun::Asked).await;
     // A click or box of the photographer: the encoder's load and run
     // reserve their peak in the memory budget unless the photo's encoding
     // is cached (the decoder alone is small).
@@ -609,7 +609,7 @@ pub async fn generate_ai_subject_mask(
         generation,
         cancel_flag,
         Some(&path),
-        false,
+        rawtonic_gpu::memory_turns::AiRun::Asked,
     )
     .await?;
     let ready = started.elapsed().as_millis();
@@ -797,10 +797,12 @@ async fn wait_turn<'a>(
 /// the encoder's ONNX Runtime run.
 /// The turn the SAM models' load takes beside idle shader compiles and
 /// exports (`ai_lifecycle::turn`), held by the caller through its run;
-/// `None` when they are loaded (the embedding's run takes its own).
+/// `None` when they are loaded (the embedding's run takes its own). `kind`:
+/// asked for, made ahead, or made ahead holding the photographer's grant
+/// (`AiRun::Pending`).
 async fn sam_load_turn(
     ai_state: &AiState,
-    asked: bool,
+    kind: rawtonic_gpu::memory_turns::AiRun,
 ) -> Option<rawtonic_gpu::memory_turns::AiRunTurn> {
     let loaded = lock_recover(&ai_state.models)
         .as_ref()
@@ -808,12 +810,14 @@ async fn sam_load_turn(
     if loaded {
         None
     } else {
-        Some(crate::ai_lifecycle::turn(asked).await)
+        Some(crate::ai_lifecycle::turn_of(kind).await)
     }
 }
 
-/// `ahead`: computed ahead of a click (a photo opened), so it waits for an
-/// idle shader compile where they take turns instead of stopping it.
+/// `kind`: `AiRun::Ahead` or `AiRun::Pending` when computed ahead of a click
+/// (a photo opened, the masking tools), so it waits for an idle shader
+/// compile where they take turns instead of stopping it; `Pending` when it
+/// holds the photographer's grant in the memory budget (AISUB1).
 #[allow(clippy::too_many_arguments)]
 async fn sam_embeddings(
     state: &tauri::State<'_, AppState>,
@@ -824,7 +828,7 @@ async fn sam_embeddings(
     generation: u64,
     cancel: Option<&Arc<AiTaskToken>>,
     asked: Option<&str>,
-    ahead: bool,
+    kind: rawtonic_gpu::memory_turns::AiRun,
 ) -> Result<(ImageEmbeddings, Arc<image::DynamicImage>, bool), CommandError> {
     let mut _encode = wait_turn(&ai_state.sam_encode_lock, cancel).await?;
     // Keyed by the photo actually loaded, not the caller's path: a
@@ -859,7 +863,7 @@ async fn sam_embeddings(
     // As `auto_mask`: the wait for a turn is without the encode lock.
     let _turn = if rawtonic_gpu::memory_turns::takes_turns() {
         drop(_encode);
-        let turn = crate::ai_lifecycle::turn(!ahead).await;
+        let turn = crate::ai_lifecycle::turn_of(kind).await;
         _encode = wait_turn(&ai_state.sam_encode_lock, cancel).await?;
         if let Some(embeddings) = cached() {
             return Ok((embeddings, warped_image, source_is_raw));
@@ -898,11 +902,12 @@ async fn sam_embeddings(
     };
     // A failed run of the Core ML program repeats on the ONNX encoder,
     // which then serves this process (an encoding ahead downloads nothing).
+    let download = kind == rawtonic_gpu::memory_turns::AiRun::Asked;
     let fallback = |failed: Arc<SamModels>| {
         let app = app_handle.clone();
         async move {
             let ai_state = app.state::<AiState>();
-            crate::ai_processing::sam_models_on_onnx(&app, &ai_state, &failed, !ahead, generation)
+            crate::ai_processing::sam_models_on_onnx(&app, &ai_state, &failed, download, generation)
                 .await
                 .map_err(|e| e.to_string())
         }
@@ -1096,7 +1101,15 @@ pub async fn precompute_ai_subject_mask(
                 }
             }
         }
-        load_turn = sam_load_turn(&ai_state, false).await;
+        load_turn = sam_load_turn(
+            &ai_state,
+            if _asked.is_some() {
+                rawtonic_gpu::memory_turns::AiRun::Pending
+            } else {
+                rawtonic_gpu::memory_turns::AiRun::Ahead
+            },
+        )
+        .await;
         crate::ai_processing::preload_sam_models(&app_handle, &ai_state)
             .await
             .map_err(|e| e.to_string())?;
@@ -1108,7 +1121,7 @@ pub async fn precompute_ai_subject_mask(
         }
     }
     if load_turn.is_none() {
-        load_turn = sam_load_turn(&ai_state, true).await;
+        load_turn = sam_load_turn(&ai_state, rawtonic_gpu::memory_turns::AiRun::Asked).await;
     }
     let _load_turn = load_turn;
     // Not made ahead (an Object layer or Remove's Detect objects active,
@@ -1170,7 +1183,11 @@ pub async fn precompute_ai_subject_mask(
         generation,
         cancel,
         Some(&path),
-        background == Some(true),
+        match (background == Some(true), _asked.is_some()) {
+            (false, _) => rawtonic_gpu::memory_turns::AiRun::Asked,
+            (true, true) => rawtonic_gpu::memory_turns::AiRun::Pending,
+            (true, false) => rawtonic_gpu::memory_turns::AiRun::Ahead,
+        },
     )
     .await
     {
@@ -1706,10 +1723,18 @@ async fn auto_mask_attempt(
     // Asked for is a request for the open photo (`asked`), whether or not
     // it may download (a pasted mask uses only an installed model); only
     // background requests are runs made ahead, which a compile a frame
-    // waits for does not wait for (`memory_turns`, DVL5 review r1).
+    // waits for does not wait for (`memory_turns`, DVL5 review r1). One of
+    // them that holds the photographer's grant (a pending layer, `origin`)
+    // does not wait with it for a whole export (`AiRun::Pending`, AISUB1).
     let _turn = if rawtonic_gpu::memory_turns::takes_turns() {
         drop(_run);
-        let turn = crate::ai_lifecycle::turn(asked.is_some()).await;
+        use rawtonic_gpu::memory_turns::AiRun;
+        let turn = crate::ai_lifecycle::turn_of(match (&asked, &reservation) {
+            (Some(_), _) => AiRun::Asked,
+            (None, Some(_)) => AiRun::Pending,
+            (None, None) => AiRun::Ahead,
+        })
+        .await;
         _run = kind.lock(ai_state).lock().await;
         if let Some(mask) = cached_mask(ai_state, kind, &key) {
             settle_after_answer(app_handle, &loaded.path, kind, origin, reservation);

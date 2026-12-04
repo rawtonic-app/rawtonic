@@ -1259,7 +1259,9 @@ impl<'a> Compiler<'a> {
                 let wanted = value.as_bool().context("Duplicate is true or false")?;
                 let others = self
                     .library
-                    .map_or("a.trashed=0", |library| library.visible_assets())
+                    .map_or("a.trashed=0 AND a.removed=0", |library| {
+                        library.visible_assets()
+                    })
                     .replace("a.", "d.");
                 let test = format!(
                     "(a.missing=0 AND EXISTS (SELECT 1 FROM image_hashes h \

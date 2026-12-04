@@ -1553,10 +1553,13 @@ fn shared_photos(photos: &[PathBuf]) -> Result<Vec<(PathBuf, PathBuf)>, String> 
         return Ok(Vec::new());
     };
     crate::session_bridge::with_library_blocking(&directory, |lib| {
+        // A name removed from the library (its file kept) is no photo of it.
         let registered: Vec<_> = lib
             .index_entries()
             .map_err(|e| e.to_string())?
-            .into_keys()
+            .into_iter()
+            .filter(|(_, entry)| !entry.removed)
+            .map(|(path, _)| path)
             .collect();
         rawtonic_fileops::shared_photos(photos, &registered).map_err(|e| e.to_string())
     })

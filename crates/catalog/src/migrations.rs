@@ -150,6 +150,13 @@ pub(crate) const MIGRATIONS: &[Migration] = &[
     Migration::sql(41, include_str!("../migrations/0041.sql")),
     // Removing a photograph finds its records by index (VIDX1).
     Migration::sql(42, include_str!("../migrations/0042.sql")),
+    // Photographs removed from the library, their files kept (RFL1).
+    Migration::with_columns(
+        43,
+        "assets",
+        &[("removed", "INTEGER NOT NULL DEFAULT 0")],
+        include_str!("../migrations/0043.sql"),
+    ),
 ];
 
 /// The newest schema: the last migration's.

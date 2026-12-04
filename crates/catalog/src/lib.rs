@@ -43,6 +43,7 @@ pub mod layout;
 mod migrations;
 pub mod one_root;
 pub mod query;
+pub mod removal;
 pub mod sensor_kind;
 pub mod session_folders;
 pub mod session_move;
@@ -68,9 +69,10 @@ pub use xmp_state::{SidecarStamps, UnsavedXmp, XmpCheck, XmpProblem, XmpRetry};
 
 /// Version of the session/catalog manifest (`session.json`).
 pub const SCHEMA_VERSION: u32 = 1;
-/// Photos visible in normal library views. Explicit library Trash listings
-/// use `visible_assets_for_listing` so their metadata remains filterable.
-const VISIBLE_ASSETS: &str = "a.trashed=0 AND NOT (a.root_id='session' AND (a.rel_path='Trash' OR substr(replace(a.rel_path,char(92),'/'),1,6)='Trash/'))";
+/// Photos visible in normal library views: not trashed, not removed from
+/// the library (`remove_photos`). Explicit library Trash listings use
+/// `visible_assets_for_listing` so their metadata remains filterable.
+const VISIBLE_ASSETS: &str = "a.trashed=0 AND a.removed=0 AND NOT (a.root_id='session' AND (a.rel_path='Trash' OR substr(replace(a.rel_path,char(92),'/'),1,6)='Trash/'))";
 
 /// Version of the SQLite schema (the last of `migrations::MIGRATIONS`);
 /// older databases are migrated when opened.
@@ -123,6 +125,10 @@ pub struct Asset {
     /// The file's modification time (seconds) when it was registered.
     #[serde(default)]
     pub mtime: i64,
+    /// Removed from the library, its file kept (`removal`): an import of
+    /// its file brings it back rather than skipping it as held already.
+    #[serde(default)]
+    pub removed: bool,
 }
 
 /// A session album (Capture One) / collection (Lightroom): a named set of
@@ -159,6 +165,10 @@ pub(crate) fn fold(text: &str) -> String {
 pub struct AssetIndexEntry {
     pub id: String,
     pub needs_metadata_adoption: bool,
+    /// Removed from the library, its file kept (`remove_photos`): known,
+    /// so an index of the folder does not add it again, but no photo of
+    /// the library's views.
+    pub removed: bool,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 /// Counts of visible library photographs; registry reads (`assets`) also
@@ -338,10 +348,22 @@ impl Library {
             .and_then(|p| p.canonical().ok())
             .is_some_and(|p| p.starts_with(self.directory.join("Trash")))
         {
-            "a.trashed=0"
+            "a.trashed=0 AND a.removed=0"
         } else {
             self.visible_assets()
         }
+    }
+
+    /// `mark_present` for an explicit import of the file (Import, Add
+    /// Folder, Synchronize Folder): a photograph removed from the library
+    /// comes back with its records (`removal`).
+    /// Returns whether it brought a removed photograph back.
+    fn mark_added(conn: &Connection, id: &str) -> Result<bool> {
+        Self::mark_present(conn, id)?;
+        Ok(conn.execute(
+            "UPDATE assets SET removed=0 WHERE id=? AND removed!=0",
+            [id],
+        )? > 0)
     }
 
     fn mark_present(conn: &Connection, id: &str) -> Result<()> {
@@ -759,9 +781,9 @@ impl Library {
     }
 
     pub fn asset(&self, id: &str) -> Result<Asset, CatalogError> {
-        self.conn.query_row("SELECT a.id,a.rel_path,a.size,a.fingerprint,m.rating,m.label,m.flag,a.missing,r.path,r.external,a.mtime FROM assets a JOIN metadata m ON m.asset_id=a.id JOIN roots r ON r.id=a.root_id WHERE a.id=?", [id], |r| {
+        self.conn.query_row("SELECT a.id,a.rel_path,a.size,a.fingerprint,m.rating,m.label,m.flag,a.missing,r.path,r.external,a.mtime,a.removed FROM assets a JOIN metadata m ON m.asset_id=a.id JOIN roots r ON r.id=a.root_id WHERE a.id=?", [id], |r| {
             let relative: String = r.get(1)?; let root: String = r.get(8)?; let external: bool = r.get(9)?;
-            Ok(Asset { id:r.get(0)?, path: self.join_root(root, external, relative.clone()), rel_path:relative, size:r.get::<_,i64>(2)? as u64, fingerprint:r.get(3)?, rating:r.get(4)?, label:r.get(5)?, flag:r.get(6)?, missing:r.get(7)?, mtime:r.get(10)? })
+            Ok(Asset { id:r.get(0)?, path: self.join_root(root, external, relative.clone()), rel_path:relative, size:r.get::<_,i64>(2)? as u64, fingerprint:r.get(3)?, rating:r.get(4)?, label:r.get(5)?, flag:r.get(6)?, missing:r.get(7)?, mtime:r.get(10)?, removed:r.get(11)? })
         }).map_err(Into::into)
     }
 
@@ -850,7 +872,8 @@ impl Library {
         let mut query = self.conn.prepare(
             "SELECT a.id,a.rel_path,r.path,r.external,
                     CASE WHEN m.data != '{}' AND m.from_camera=0 THEN 0
-                         ELSE p.payload IS NULL OR json_type(p.payload,'$.editor_state') IS NULL END
+                         ELSE p.payload IS NULL OR json_type(p.payload,'$.editor_state') IS NULL END,
+                    a.removed
              FROM assets a JOIN roots r ON r.id=a.root_id
              JOIN metadata m ON m.asset_id=a.id
              JOIN versions v ON v.asset_id=a.id AND v.is_primary=1
@@ -866,6 +889,7 @@ impl Library {
                 AssetIndexEntry {
                     id: row.get(0)?,
                     needs_metadata_adoption: row.get(4)?,
+                    removed: row.get(5)?,
                 },
             ))
         })?;
@@ -2095,9 +2119,10 @@ impl Library {
         Ok(self
             .conn
             .prepare(
-                "SELECT size, fingerprint FROM assets
+                "SELECT size, fingerprint FROM assets WHERE removed=0
                  UNION SELECT companion_size, companion_fingerprint FROM assets
-                 WHERE companion_size IS NOT NULL AND companion_fingerprint IS NOT NULL",
+                 WHERE companion_size IS NOT NULL AND companion_fingerprint IS NOT NULL
+                   AND removed=0",
             )?
             .query_map([], |r| {
                 Ok((r.get::<_, i64>(0)? as u64, r.get::<_, String>(1)?))
@@ -2493,7 +2518,7 @@ impl Library {
             "SELECT r.path,r.volume_id,r.volume_name,r.volume_path,
                     count(a.id),coalesce(sum(a.missing),0),r.volume_kind
              FROM roots r JOIN assets a ON a.root_id=r.id
-             WHERE r.external=1 AND a.trashed=0 GROUP BY r.id ORDER BY r.path",
+             WHERE r.external=1 AND a.trashed=0 AND a.removed=0 GROUP BY r.id ORDER BY r.path",
         )?;
         let rows = query.query_map([], |r| {
             Ok(FolderRecord {
@@ -2517,7 +2542,7 @@ impl Library {
     pub fn internal_folder_counts(&self) -> Result<Vec<(PathBuf, usize)>, CatalogError> {
         let mut query = self.conn.prepare(
             "SELECT a.rel_path FROM assets a JOIN roots r ON r.id=a.root_id
-             WHERE r.external=0 AND a.trashed=0",
+             WHERE r.external=0 AND a.trashed=0 AND a.removed=0",
         )?;
         let mut counts = std::collections::BTreeMap::<PathBuf, usize>::new();
         for relative in query.query_map([], |r| r.get::<_, String>(0))? {

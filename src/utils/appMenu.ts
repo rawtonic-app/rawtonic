@@ -188,7 +188,8 @@ export const MENU_LAYOUT: TopMenu[] = [
       c('move_to_selects'),
       c('show_in_finder'),
       'separator',
-      c('delete_selected')
+      c('delete_selected'),
+      c('remove_from_library')
     ]
   },
   {
