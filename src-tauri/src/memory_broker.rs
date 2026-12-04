@@ -898,7 +898,7 @@ pub(crate) struct ExportAdmission {
     runs_alone: bool,
     subject: Option<ExportSubject>,
     /// Counts the photo in flight where masking computations and exports
-    /// take turns (`rawtonic_gpu::memory_turns::export_photo`): a run asked
+    /// take turns (`rawtonic_gpu::memory_turns::try_export_photo`): a run asked
     /// for waits for it. Dropped after the reservations.
     photo_turn: Option<rawtonic_gpu::memory_turns::ExportPhotoTurn>,
 }
@@ -989,27 +989,43 @@ pub(crate) fn admit_export_photo(
     let (request, alone) = export_requests(photo);
     let ran = || denoise.is_some_and(ai_denoise_ran);
     let network = network_identity(denoise);
-    let admitted = admit_export_photo_with_subject(
-        &BROKER,
-        &crate::memory_pressure::reading,
-        POLL,
-        AloneWaits::APP,
-        &rawtonic_gpu::memory_turns::asked_run_comes_first,
-        run,
-        request,
-        alone.map(|request| WithoutFirstRun {
+    loop {
+        let mut admitted = admit_export_photo_with_subject(
+            &BROKER,
+            &crate::memory_pressure::reading,
+            POLL,
+            AloneWaits::APP,
+            &rawtonic_gpu::memory_turns::asked_run_comes_first,
+            run,
             request,
-            network,
-            ran: &ran,
-        }),
-        subject,
-        cancelled,
-    );
-    admitted.map(|mut admitted| {
+            alone.map(|request| WithoutFirstRun {
+                request,
+                network: network.clone(),
+                ran: &ran,
+            }),
+            subject,
+            &cancelled,
+        )?;
         ensure_sampler();
-        admitted.photo_turn = Some(rawtonic_gpu::memory_turns::export_photo());
-        admitted
-    })
+        // Checked and counted at once: a run that took its turn since the
+        // admission's check (one that holds no grant, as a Landscape mask)
+        // comes first, and the photo releases what it was granted and
+        // waits again (AISUB1 review r1).
+        match rawtonic_gpu::memory_turns::try_export_photo() {
+            Some(turn) => {
+                admitted.photo_turn = Some(turn);
+                return Some(admitted);
+            }
+            None => {
+                log::info!(
+                    "memory broker: {} ({}) admitted, but a run the photographer asked for took its turn first; waits again",
+                    request.label,
+                    Class::Export.name(),
+                );
+                drop(admitted);
+            }
+        }
+    }
 }
 
 /// The identity of the network `denoise` runs, which photos of one export

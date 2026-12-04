@@ -475,8 +475,16 @@ fn keeps_models_beside_helper(helper: Option<u32>, when: &str) -> bool {
 /// Take it before the model loads and before the network runs, not for a
 /// result that is cached. At once on every other computer.
 pub async fn turn(asked: bool) -> rawtonic_gpu::memory_turns::AiRunTurn {
-    use rawtonic_gpu::memory_turns::{AiRun, ai_run, takes_turns};
-    let kind = if asked { AiRun::Asked } else { AiRun::Ahead };
+    use rawtonic_gpu::memory_turns::AiRun;
+    turn_of(if asked { AiRun::Asked } else { AiRun::Ahead }).await
+}
+
+/// As [`turn`], of any kind: `AiRun::Pending` for a run made ahead that
+/// holds a grant of the photographer's class in the memory budget.
+pub async fn turn_of(
+    kind: rawtonic_gpu::memory_turns::AiRun,
+) -> rawtonic_gpu::memory_turns::AiRunTurn {
+    use rawtonic_gpu::memory_turns::{ai_run, takes_turns};
     if !takes_turns() {
         return ai_run(kind);
     }
