@@ -2351,7 +2351,10 @@ impl Origin {
 /// Subject request's fetch before: which file is installed decides the
 /// graph, and the same installed files give the same masks and exports;
 /// the two graphs' full-size selections differ in 0-37 pixels by at most
-/// 1/255 (MEM21, docs/MODELS.md).
+/// 1/255 (MEM21, docs/MODELS.md). Accepted by the coordinator
+/// (2026-12-04, AILP1 review r2): not visible in an export; pinning the
+/// graph per recipe is a design task of its own (should_fix, notes:
+/// parity-gaps/G74).
 fn starts_low_peak_fetch(kind: AutoMask, download: bool, origin: Option<Origin>) -> bool {
     download
         && match kind {
@@ -3227,7 +3230,10 @@ pub async fn preload_ai_mask_models(
 /// check right after taking the turn); one asked for during the load (it
 /// cannot be stopped) waits for it, up to about 13 s on the 680M, as it
 /// waits for the launch's warm-up or a Subject mask computed ahead as a
-/// photo opens (a load and a 17 s run) today.
+/// photo opens (a load and a 17 s run) today. Accepted by the coordinator
+/// (2026-12-04, AILP1 review r2) for the 14 s it saves the first Subject
+/// click; letting an export pass a speculative load is should_fix (notes:
+/// parity-gaps/G74).
 pub(crate) fn build_fetched_low_peak_graph_ahead(app_handle: &tauri::AppHandle) {
     let app = app_handle.clone();
     tauri::async_runtime::spawn(async move {
