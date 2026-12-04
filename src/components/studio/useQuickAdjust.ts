@@ -11,7 +11,14 @@ import { swallowNextClick } from '../../utils/swallowClick';
 import { draftFor, flushSliderDraft } from '../../utils/sliderDraft';
 import { fetchAsShot } from '../../utils/whiteBalance';
 import { stepOf } from './sliderFeel';
-import { kelvinTargetFor, markAltUsed, setKelvinTarget, setSliderKeyHeld, showSliderKey } from './sliderKeyState';
+import {
+  kelvinKey,
+  kelvinTargetFor,
+  markAltUsed,
+  setKelvinTarget,
+  setSliderKeyHeld,
+  showSliderKey
+} from './sliderKeyState';
 import {
   createWheelSteps,
   dragMoved,
@@ -68,6 +75,7 @@ interface Held {
    * keys it writes. */
   start: { value: number; patch: Record<string, unknown> } | null;
   /** Steps pressed before the Kelvin balance arrived; applied when it does. */
+  endAfterRead: boolean;
   waiting: Array<{
     compute: (target: SliderTarget, current: number, defaults: Adjustments) => number;
     event?: { shiftKey: boolean; altKey: boolean };
@@ -104,6 +112,21 @@ export function useQuickAdjust(active: boolean) {
     // Alt was pressed during a hold: its key up is no tap on the menu bar.
     let altGuard = false;
 
+    const kelvinKeyNow = (values: Adjustments) => {
+      const { appSettings } = useSettingsStore.getState();
+      return kelvinKey(
+        values,
+        appSettings?.tonemapperOverrideEnabled ? (appSettings.defaultRawTonemapper ?? 'agx') : null
+      );
+    };
+    /** Rebases a drag on the value an arrow, the wheel or Space set. */
+    const rebased =
+      (compute: (target: SliderTarget, current: number, defaults: Adjustments) => number) =>
+      (target: SliderTarget, current: number, defaults: Adjustments) => {
+        if (drag) drag.raw = undefined;
+        return compute(target, current, defaults);
+      };
+
     const context = () => {
       const editor = useEditorStore.getState();
       const image = editor.selectedImage;
@@ -116,7 +139,7 @@ export function useQuickAdjust(active: boolean) {
           : undefined;
       // The Kelvin balance moves while the white balance tool shows it. A RAW
       // whose tool has not read its balance yet is left alone.
-      const kelvin = layer || !image.isRaw ? null : kelvinTargetFor(image.path);
+      const kelvin = layer || !image.isRaw ? null : kelvinTargetFor(image.path, kelvinKeyNow(adjustments));
       const spec = held!.spec;
       if (kelvin === undefined && (spec.name === 'temperature' || spec.name === 'tint')) return 'unread' as const;
       return { editor, image, adjustments, layer, target: sliderTarget(spec, kelvin ?? null) };
@@ -211,6 +234,11 @@ export function useQuickAdjust(active: boolean) {
     };
     /** Ends the hold; a tap that moved nothing still does what the key did. */
     const end = (replay: boolean) => {
+      // Steps still waiting for the Kelvin balance are applied before it ends.
+      if (replay && held?.waiting.length) {
+        held.endAfterRead = true;
+        return;
+      }
       const done = held;
       finish();
       if (!done || done.used || !replay) return;
@@ -236,15 +264,22 @@ export function useQuickAdjust(active: boolean) {
       if ((spec.name !== 'temperature' && spec.name !== 'tint') || !image?.isRaw) return;
       const path = image.path;
       const mine = held;
+      const key = kelvinKeyNow(adjustments);
       void settingsSavesSettled()
         .then(() => fetchAsShot(path, adjustments))
         .then((balance) => {
-          setKelvinTarget(path, balance);
+          setKelvinTarget(path, key, balance);
           // Presses that came before the balance: now they can act.
           const waiting = held && held === mine ? held.waiting.splice(0) : [];
           for (const step of waiting) change(step.compute, step.event);
         })
-        .catch(() => undefined);
+        .catch(() => undefined)
+        .then(() => {
+          if (!held || held !== mine) return;
+          mine.waiting = [];
+          // A key let go while the balance was read ends the hold now.
+          if (mine.endAfterRead) end(true);
+        });
     };
     const swallow = (e: Event) => {
       e.preventDefault();
@@ -279,14 +314,19 @@ export function useQuickAdjust(active: boolean) {
           return;
         }
         const arrow = ({ ArrowUp: 1, ArrowRight: 1, ArrowDown: -1, ArrowLeft: -1 } as Record<string, 1 | -1>)[code];
-        if (drag) drag.raw = undefined;
         if (arrow) {
-          change((target, current) => {
-            const delta = stepOf(target.keys.slider, e.shiftKey, e.altKey);
-            return steppedValue(target, current, arrow * delta, Math.min(target.spec.step, delta));
-          }, e);
+          change(
+            rebased((target, current) => {
+              const delta = stepOf(target.keys.slider, e.shiftKey, e.altKey);
+              return steppedValue(target, current, arrow * delta, Math.min(target.spec.step, delta));
+            }),
+            e
+          );
         } else if (code === 'Space' && !e.repeat) {
-          change((target, _current, defaults) => steppedValue(target, target.reset(defaults), 0), e);
+          change(
+            rebased((target, _current, defaults) => steppedValue(target, target.reset(defaults), 0)),
+            e
+          );
         }
         return;
       }
@@ -318,6 +358,7 @@ export function useQuickAdjust(active: boolean) {
         before: null,
         start: null,
         waiting: [],
+        endAfterRead: false,
         wheel: createWheelSteps(),
         release: null,
         show: setTimeout(() => showSliderKey(spec.name), SHOW_AFTER_MS)
@@ -350,16 +391,18 @@ export function useQuickAdjust(active: boolean) {
       swallow(e);
       pointer = { x: e.clientX, y: e.clientY };
       if (e.altKey) altGuard = true;
-      if (drag) drag.raw = undefined;
       const steps = held.wheel(e);
       if (!steps) {
         held.used = true;
         return;
       }
-      change((target, current) => {
-        const delta = stepOf(target.keys.slider, e.shiftKey, e.altKey);
-        return steppedValue(target, current, steps * delta, Math.min(target.spec.step, delta));
-      }, e);
+      change(
+        rebased((target, current) => {
+          const delta = stepOf(target.keys.slider, e.shiftKey, e.altKey);
+          return steppedValue(target, current, steps * delta, Math.min(target.spec.step, delta));
+        }),
+        e
+      );
     };
     const onPointerDown = (e: PointerEvent) => {
       if (!held || e.button !== 0 || !inViewer(e.target)) return;

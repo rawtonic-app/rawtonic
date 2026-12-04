@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, renderHook } from '@testing-library/react';
 import { useQuickAdjust } from './useQuickAdjust';
 import { menuBarKeys } from './AppOverflowMenu';
-import { setKelvinTarget } from './sliderKeyState';
+import { kelvinKey, setKelvinTarget as setTarget } from './sliderKeyState';
 import { createWheelSteps, WHEEL_PIXELS_PER_STEP } from './sliderKeys';
 import { useEditorStore, debouncedSetHistory } from '../../store/useEditorStore';
 import { useSettingsStore } from '../../store/useSettingsStore';
@@ -17,6 +17,9 @@ import { Panel, type AppSettings, type SelectedImage } from '../ui/AppProperties
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }));
 
 const PATH = '/qa/photo.dng';
+/** The balance the white balance tool read for the open recipe. */
+const setKelvinTarget = (path: string, balance: { temperature: number; tint: number } | null) =>
+  setTarget(path, kelvinKey(useEditorStore.getState().adjustments, null), balance);
 const flush = () => act(() => new Promise<void>((resolve) => setTimeout(resolve, 0)));
 const editor = () => useEditorStore.getState();
 const down = (key: string, code: string, init: KeyboardEventInit = {}, target: Element = document.body) =>
@@ -704,6 +707,32 @@ describe('what the held key changes', () => {
       expect.any(String),
       expect.objectContaining({ imagePath: '/qa/other.dng' })
     );
+  });
+
+  it('applies a single press even when the key comes up before the balance is read', async () => {
+    useEditorStore.setState({ selectedImage: { path: '/qa/slow.dng', isRaw: true, isReady: true } as SelectedImage });
+    hook();
+    down('t', 'KeyT');
+    arrow('ArrowUp');
+    up('t', 'KeyT');
+    expect(editor().adjustments.wbTemperature).toBeUndefined();
+    await flush();
+    expect(editor().adjustments).toMatchObject({ whiteBalance: 'custom', wbTemperature: 5250 });
+    expect(editor().isSliderDragging).toBe(false);
+    expect(seen).toHaveLength(0);
+  });
+
+  it('does not use a balance read for another camera profile', async () => {
+    // Read for the recipe's profile "old"; the recipe now has another.
+    setRecipe({ cameraProfile: 'old' } as never);
+    setKelvinTarget(PATH, { temperature: 3000, tint: 40 });
+    setRecipe({ cameraProfile: 'new' } as never);
+    hook();
+    down('t', 'KeyT');
+    arrow('ArrowUp');
+    await flush();
+    up('t', 'KeyT');
+    expect(editor().adjustments).toMatchObject({ wbTemperature: 5250, wbTint: 8 });
   });
 
   it('leaves Temperature alone when the balance cannot be read', async () => {

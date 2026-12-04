@@ -1,17 +1,11 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import type { WhiteBalanceMode } from '../../utils/adjustments';
-import {
-  KELVIN_SCALE,
-  WHITE_BALANCE_PRESETS,
-  fetchAsShot,
-  shownBalance,
-  type Balance
-} from '../../utils/whiteBalance';
+import { KELVIN_SCALE, WHITE_BALANCE_PRESETS, fetchAsShot, shownBalance, type Balance } from '../../utils/whiteBalance';
 import { useTranslation } from 'react-i18next';
 import { settingsSavesSettled, useSettingsStore } from '../../store/useSettingsStore';
 import { KELVIN_KEYS } from './sliderFeel';
 import AdjustmentControl from './AdjustmentControl';
-import { setKelvinTarget } from './sliderKeyState';
+import { kelvinKey, setKelvinTarget } from './sliderKeyState';
 
 export interface WhiteBalanceValues {
   whiteBalance?: WhiteBalanceMode;
@@ -92,8 +86,13 @@ export default function StudioWhiteBalance({
   }, [imagePath, renderVersion, cameraProfile, toneMapper, toneMapperOverride, settingsWrites]);
   // Slider Keys edit what this tool shows, also while another tab hides it.
   useEffect(() => {
-    if (imagePath && readout?.path === imagePath) setKelvinTarget(imagePath, readout.balance);
-  }, [imagePath, readout]);
+    if (imagePath && readout?.path === imagePath)
+      setKelvinTarget(
+        imagePath,
+        kelvinKey({ renderVersion, cameraProfile, toneMapper }, toneMapperOverride),
+        readout.balance
+      );
+  }, [imagePath, readout, renderVersion, cameraProfile, toneMapper, toneMapperOverride]);
   if (!asShot) return <>{fallback}</>;
 
   const mode = values.whiteBalance ?? 'asShot';

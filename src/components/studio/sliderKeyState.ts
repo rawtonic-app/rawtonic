@@ -38,17 +38,35 @@ export function useSliderKeyShown(name?: string) {
   );
 }
 
-let kelvin: { path: string; balance: Balance | null } | null = null;
+let kelvin: { path: string; key: string; balance: Balance | null } | null = null;
 
-/** The white balance tool read `balance` (As Shot, in Kelvin) for `path`, or
- * null when the photo has no absolute white balance (the relative sliders). */
-export function setKelvinTarget(path: string, balance: Balance | null) {
-  kelvin = { path, balance };
+/** What decides the Kelvin balance of a photo: the recipe's render version,
+ * camera profile and tone mapper, and Preferences' tone mapper override
+ * (`kelvinRecipe` in utils/whiteBalance.ts). A balance read for other values
+ * is another photo's balance. */
+export function kelvinKey(
+  values: { renderVersion?: number; cameraProfile?: string; toneMapper?: string },
+  override: string | null
+) {
+  return JSON.stringify([
+    values.renderVersion ?? null,
+    values.cameraProfile ?? null,
+    values.toneMapper ?? null,
+    override
+  ]);
 }
 
-/** The balance read for `path`; null: relative sliders; undefined: not read. */
-export function kelvinTargetFor(path: string): Balance | null | undefined {
-  return kelvin?.path === path ? kelvin.balance : undefined;
+/** The white balance tool read `balance` (As Shot, in Kelvin) for `path` and
+ * the inputs `key` (`kelvinKey`), or null when the photo has no absolute white
+ * balance (the relative sliders). */
+export function setKelvinTarget(path: string, key: string, balance: Balance | null) {
+  kelvin = { path, key, balance };
+}
+
+/** The balance read for `path` and `key`; null: relative sliders; undefined:
+ * not read (for these inputs). */
+export function kelvinTargetFor(path: string, key: string): Balance | null | undefined {
+  return kelvin?.path === path && kelvin.key === key ? kelvin.balance : undefined;
 }
 
 let altUsed = false;
