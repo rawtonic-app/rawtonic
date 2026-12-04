@@ -810,12 +810,26 @@ pub(crate) const EXPORT_WAITS_FOR_ASKED: Duration = Duration::from_secs(30);
 /// refused alone), counted in the budget.
 pub(crate) const EXPORT_ALONE_WAIT: Duration = Duration::from_secs(2);
 
+/// How long the export's next photo, with none of its export in flight,
+/// waits at most for a run the photographer asked for that waits for room
+/// and was seen to fit once the export's photos in flight had ended
+/// (`AskedShort::fits_without_exports`): the memory those photos give back
+/// may show in the reading a moment after their release (allocator,
+/// deferred GPU frees). If the run still does not fit then, it does not fit
+/// with no photo of the export running either, and the export goes on as
+/// before for the rest of that wait (G74/AISUB3). A bound, not a
+/// measurement: it only must not deadlock and cost a batch little.
+pub(crate) const EXPORT_WAITS_FOR_ASKED_ROOM: Duration = Duration::from_secs(5);
+
 /// How long the only photo of an export in flight waits
 /// ([`alone_starts_within`]).
 #[derive(Clone, Copy, Debug)]
 struct AloneWaits {
     /// For a run the photographer asked for that holds its grant.
     asked: Duration,
+    /// For a run asked for that waits for room it gets once the photos in
+    /// flight ended.
+    asked_room: Duration,
     /// For anything else.
     other: Duration,
 }
@@ -823,32 +837,45 @@ struct AloneWaits {
 impl AloneWaits {
     const APP: Self = Self {
         asked: EXPORT_WAITS_FOR_ASKED,
+        asked_room: EXPORT_WAITS_FOR_ASKED_ROOM,
         other: EXPORT_ALONE_WAIT,
     };
 }
 
-/// Whether the only photo of an export in flight, waiting for `wait` since
-/// `waited` (and with nothing of its export in flight for `alone_for`),
+/// How long the only photo of an export in flight has waited, by what for.
+#[derive(Clone, Copy, Debug)]
+struct Waited {
+    /// Since it began to wait.
+    photo: Duration,
+    /// Since it saw a run the photographer asked for hold its grant.
+    asked_held: Duration,
+    /// Since nothing of its export is in flight.
+    alone: Duration,
+}
+
+/// Whether the only photo of an export in flight, waiting for `wait`,
 /// starts without its grant: a photo alone is never refused (the
 /// photographer asked for the export, and waiting longer frees nothing of
 /// its own), but gives a run the photographer asked for that holds its grant
-/// (`asked_runs`) up to `waits.asked` ([`EXPORT_WAITS_FOR_ASKED`]), anything
-/// else `waits.other` ([`EXPORT_ALONE_WAIT`]). For a run asked for that
-/// still waits for its grant, `waits.other` counts from when the export's
-/// last photo in flight ended, not from when this photo began to wait: the
-/// run waited for that photo's memory, and the next photo must not take it
-/// first (G74/AISUB1).
+/// (`asked_runs`) up to `waits.asked` ([`EXPORT_WAITS_FOR_ASKED`]) from the
+/// grant, anything else `waits.other` ([`EXPORT_ALONE_WAIT`]). For a run
+/// asked for that still waits for its grant, `waits.other` counts from when
+/// the export's last photo in flight ended, not from when this photo began
+/// to wait: the run waited for that photo's memory, and the next photo must
+/// not take it first (G74/AISUB1); `waits.asked_room` instead when the run
+/// fits once that memory is back (`fits_after_photos`, G74/AISUB3).
 fn alone_starts_within(
     wait: Wait,
-    waited: Duration,
-    alone_for: Duration,
+    waited: Waited,
     asked_runs: bool,
+    fits_after_photos: bool,
     waits: AloneWaits,
 ) -> bool {
     match wait {
-        Wait::Asked if asked_runs => waited >= waits.asked,
-        Wait::Asked => alone_for >= waits.other,
-        _ => waited >= waits.other,
+        Wait::Asked if asked_runs => waited.asked_held >= waits.asked,
+        Wait::Asked if fits_after_photos => waited.alone >= waits.asked_room,
+        Wait::Asked => waited.alone >= waits.other,
+        _ => waited.photo >= waits.other,
     }
 }
 
@@ -875,6 +902,14 @@ struct RunState {
     /// the first such photo admitted reserves it beside its own estimate,
     /// later ones share it; it is released when the last of them ends.
     first_runs: Vec<FirstRunShare>,
+    /// The wait of runs the photographer asked for (`AskedShort::since`)
+    /// seen to fit once the export work then held ended: the next photo
+    /// does not start alone after `EXPORT_ALONE_WAIT` for it (G74/AISUB3).
+    asked_fits_after: Option<Instant>,
+    /// Such a wait that still did not fit `EXPORT_WAITS_FOR_ASKED_ROOM`
+    /// after the last photo in flight ended: the export goes on beside it
+    /// as before.
+    asked_never_fits: Option<Instant>,
 }
 
 /// A first run's reservation shared by an export run's photos: the network
@@ -979,6 +1014,15 @@ impl Drop for ExportAdmission {
 /// before the export's next photo too: the photo waits while such a run
 /// waits for its turn or runs, and counts as in flight once admitted, so
 /// the run waits only for the photos already running (G74/AISUB1).
+///
+/// A run asked for that waits for room and fits once the photos in flight
+/// ended (`AskedShort::fits_without_exports`) gets that room: the next
+/// photo does not start alone after `EXPORT_ALONE_WAIT` but waits up to
+/// `EXPORT_WAITS_FOR_ASKED_ROOM` after the last photo in flight ended; one
+/// that does not fit even then lets the export go on as before (G74/AISUB3:
+/// a Subject click of 4.7 GB waited for a whole eight-photo export on a
+/// 14 GB laptop, as each next photo took the memory the last one gave back,
+/// AICPU3). Photos in flight are never stopped.
 pub(crate) fn admit_export_photo(
     run: &Arc<ExportRun>,
     photo: ExportPhoto,
@@ -1090,6 +1134,7 @@ fn test_admission(
         Duration::ZERO,
         AloneWaits {
             asked: Duration::ZERO,
+            asked_room: Duration::ZERO,
             other: Duration::ZERO,
         },
         &|| false,
@@ -1150,8 +1195,11 @@ fn admit_export_photo_with_subject(
     let mut held_for_solo = false;
     let mut held_for_subject = false;
     let mut held_for_turn = false;
+    let mut held_for_asked_room = false;
     // Since when the photo waits with nothing of its export in flight.
     let mut alone_since: Option<Instant> = None;
+    // Since when it sees a run the photographer asked for hold its grant.
+    let mut asked_held_since: Option<Instant> = None;
     loop {
         if cancelled() {
             return None;
@@ -1370,13 +1418,74 @@ fn admit_export_photo_with_subject(
                     return admitted(&mut state, granted.reservation, None, false, true, subject);
                 }
                 let asked_runs = broker.held().iter().any(|h| h.class == Class::Asked);
+                if !asked_runs {
+                    asked_held_since = None;
+                } else if asked_held_since.is_none() {
+                    asked_held_since = Some(Instant::now());
+                }
                 let need = broker
                     .corrected_need(&own)
                     .saturating_add(first_run_request.map_or(0, |first| first.need))
                     .saturating_add(subject_plan.as_ref().map_or(0, |plan| plan.bytes));
                 let alone_for = alone_since.map_or(Duration::ZERO, |since| since.elapsed());
+                // A run asked for that waits for room and fits once the
+                // export's work held ended: the next photo does not take
+                // that memory (G74/AISUB3). Remembered for the run's wait:
+                // once the photos ended, the reading may not show their
+                // memory yet.
+                let short = (wait == Wait::Asked && !asked_runs)
+                    .then(|| broker.asked_short())
+                    .flatten();
+                if let Some(short) = short
+                    && short.fits_without_exports()
+                {
+                    state.asked_fits_after = Some(short.since);
+                }
+                let mut fits_after_photos = short.filter(|short| {
+                    state.asked_never_fits != Some(short.since)
+                        && state.asked_fits_after == Some(short.since)
+                });
                 if state.running == 0
-                    && alone_starts_within(wait, waited, alone_for, asked_runs, waits)
+                    && let Some(short) = fits_after_photos
+                {
+                    if alone_for >= waits.asked_room {
+                        // It does not fit with no photo of the export
+                        // running either: the export goes on as before for
+                        // the rest of this wait.
+                        state.asked_never_fits = Some(short.since);
+                        fits_after_photos = None;
+                        log::info!(
+                            "memory broker: {} ({}): a run the photographer asked for still does not fit {} ms after the last photo of its export ended (needs {} MB); the export goes on beside it; {}",
+                            request.label,
+                            Class::Export.name(),
+                            alone_for.as_millis(),
+                            short.need / MB,
+                            crate::memory_pressure::memory_line()
+                        );
+                    } else if !held_for_asked_room {
+                        log::info!(
+                            "memory broker: {} ({}) waits, a run the photographer asked for fits once the photos of its export in flight ended (needs {} MB); {}",
+                            request.label,
+                            Class::Export.name(),
+                            short.need / MB,
+                            crate::memory_pressure::memory_line()
+                        );
+                        held_for_asked_room = true;
+                    }
+                }
+                let waited_now = Waited {
+                    photo: waited,
+                    asked_held: asked_held_since.map_or(Duration::ZERO, |since| since.elapsed()),
+                    alone: alone_for,
+                };
+                if state.running == 0
+                    && alone_starts_within(
+                        wait,
+                        waited_now,
+                        asked_runs,
+                        fits_after_photos.is_some(),
+                        waits,
+                    )
                 {
                     log::info!(
                         "memory broker: {} ({}) starts alone after {} ms without its grant ({}; estimate {} MB held); {}",
@@ -2389,6 +2498,7 @@ mod tests {
 
     const TEST_WAITS: AloneWaits = AloneWaits {
         asked: Duration::from_millis(400),
+        asked_room: Duration::from_millis(100),
         other: Duration::from_millis(100),
     };
 
@@ -2418,6 +2528,7 @@ mod tests {
                 Duration::ZERO,
                 AloneWaits {
                     asked: wait,
+                    asked_room: wait,
                     other: wait,
                 },
                 &|| false,
@@ -2507,6 +2618,7 @@ mod tests {
             Duration::ZERO,
             AloneWaits {
                 asked: Duration::ZERO,
+                asked_room: Duration::ZERO,
                 other: Duration::ZERO,
             },
             &|| false,
@@ -2653,43 +2765,91 @@ mod tests {
         let waits = AloneWaits::APP;
         let zero = Duration::ZERO;
         let s = Duration::from_secs;
-        assert!(!alone_starts_within(asked, s(29), s(29), true, waits));
-        assert!(alone_starts_within(
+        let w = |photo, asked_held, alone| Waited {
+            photo,
+            asked_held,
+            alone,
+        };
+        assert!(!alone_starts_within(
             asked,
-            EXPORT_WAITS_FOR_ASKED,
-            zero,
+            w(s(29), s(29), s(29)),
             true,
+            false,
             waits
         ));
-        assert!(!alone_starts_within(asked, s(1), s(1), false, waits));
+        // A granted run gets its wait from its grant, not from when the
+        // photo began to wait (G74/AISUB3).
+        assert!(!alone_starts_within(
+            asked,
+            w(s(60), s(29), s(60)),
+            true,
+            false,
+            waits
+        ));
         assert!(alone_starts_within(
             asked,
-            EXPORT_ALONE_WAIT,
-            EXPORT_ALONE_WAIT,
+            w(zero, EXPORT_WAITS_FOR_ASKED, zero),
+            true,
+            false,
+            waits
+        ));
+        assert!(!alone_starts_within(
+            asked,
+            w(s(1), zero, s(1)),
+            false,
+            false,
+            waits
+        ));
+        assert!(alone_starts_within(
+            asked,
+            w(EXPORT_ALONE_WAIT, zero, EXPORT_ALONE_WAIT),
+            false,
             false,
             waits
         ));
         // A waiting click: the photo waited 30 s while another of its export
         // ran, which just ended; the click gets the idle export first.
-        assert!(!alone_starts_within(asked, s(30), zero, false, waits));
-        assert!(alone_starts_within(
+        assert!(!alone_starts_within(
             asked,
-            s(30),
-            EXPORT_ALONE_WAIT,
+            w(s(30), zero, zero),
+            false,
             false,
             waits
         ));
         assert!(alone_starts_within(
-            short,
-            EXPORT_ALONE_WAIT,
-            zero,
+            asked,
+            w(s(30), zero, EXPORT_ALONE_WAIT),
             false,
+            false,
+            waits
+        ));
+        // One that fits once the photos in flight ended gets longer
+        // (G74/AISUB3).
+        assert!(!alone_starts_within(
+            asked,
+            w(s(30), zero, EXPORT_ALONE_WAIT),
+            false,
+            true,
+            waits
+        ));
+        assert!(alone_starts_within(
+            asked,
+            w(s(30), zero, EXPORT_WAITS_FOR_ASKED_ROOM),
+            false,
+            true,
+            waits
+        ));
+        assert!(alone_starts_within(
+            short,
+            w(EXPORT_ALONE_WAIT, zero, zero),
+            false,
+            true,
             waits
         ));
         assert!(!alone_starts_within(
             short,
-            Duration::from_millis(1_900),
-            s(2),
+            w(Duration::from_millis(1_900), s(2), s(2)),
+            true,
             true,
             waits
         ));
@@ -2713,6 +2873,7 @@ mod tests {
         // the photo is still waiting, whatever the test's own pace is.
         let never = AloneWaits {
             asked: Duration::from_secs(3_600),
+            asked_room: Duration::from_secs(3_600),
             other: Duration::from_secs(3_600),
         };
         let cancel = Arc::new(AtomicBool::new(false));
@@ -3198,6 +3359,7 @@ mod tests {
         // Long waits: these steps must not depend on timing.
         let patient = AloneWaits {
             asked: Duration::from_secs(600),
+            asked_room: Duration::from_secs(600),
             other: Duration::from_secs(600),
         };
         // Admits a photo, giving up after `polls` attempts.
@@ -3235,6 +3397,197 @@ mod tests {
         assert!(broker.held().is_empty());
         let next = admit(&|| false, 1).expect("the click is done");
         assert_eq!(running(&run), 1);
+        drop(next);
+        assert!(broker.held().is_empty());
+    }
+
+    /// Admits a photo of `run` on `broker` with `waits`, without pauses,
+    /// giving up after `polls` attempts (G74/AISUB3 tests: the steps count
+    /// attempts, not time).
+    #[allow(clippy::too_many_arguments)]
+    fn admit_polls(
+        broker: &'static Broker,
+        read: &dyn Fn() -> rawtonic_runtime::memory_budget::Reading,
+        waits: AloneWaits,
+        asked_turn: &dyn Fn() -> bool,
+        run: &Arc<ExportRun>,
+        photo: Request,
+        polls: usize,
+    ) -> Option<ExportAdmission> {
+        let tried = std::cell::Cell::new(0);
+        admit_export_photo_with_subject(
+            broker,
+            read,
+            Duration::ZERO,
+            waits,
+            asked_turn,
+            run,
+            photo,
+            None,
+            None,
+            || {
+                tried.set(tried.get() + 1);
+                tried.get() > polls
+            },
+        )
+    }
+
+    /// The Subject click of G74/AISUB3's tests: one plan of `need` MB,
+    /// started only when it fits.
+    fn click_of(need: u64) -> Request {
+        Request::new(Class::Asked, "AI subject click", need * MB)
+            .exclusive()
+            .only_when_it_fits()
+    }
+
+    /// G74/AISUB3 (AICPU3 paired1: the click waited for the whole batch): a
+    /// click that waits for room and fits once the photos in flight ended
+    /// keeps the next photo back also when that photo is alone, past
+    /// `EXPORT_ALONE_WAIT` and while the memory those photos gave back is
+    /// not in the reading yet; it then takes its grant and runs, and the
+    /// photo starts after it.
+    #[test]
+    fn a_click_that_fits_once_the_photos_in_flight_ended_keeps_the_next_back() {
+        let broker: &'static Broker = Box::leak(Box::new(Broker::new()));
+        let room: &'static AtomicU64 = Box::leak(Box::new(AtomicU64::new(4_000)));
+        let read = room_of(room);
+        let run = Arc::new(ExportRun::default());
+        let photo = Request::new(Class::Export, "export of a photo", 1_000 * MB);
+        // Today's alone wait at once: only the new rule keeps a photo back.
+        let waits = AloneWaits {
+            asked: Duration::from_secs(600),
+            asked_room: Duration::from_secs(600),
+            other: Duration::ZERO,
+        };
+        let admit = |polls| admit_polls(broker, &read, waits, &|| false, &run, photo, polls);
+        let first = admit(1).expect("room");
+        // The click needs 3.5 GB, sees 3 GB beside the photo's 1 GB.
+        let click = click_of(3_500);
+        let waiting = broker.waiting_asked();
+        let attempt = || broker.try_reserve(click, &read, false, Duration::from_secs(10), None);
+        assert!(matches!(attempt(), Err(Wait::Memory { .. })));
+        assert!(broker.asked_short().unwrap().fits_without_exports());
+        assert!(admit(20).is_none(), "a photo is in flight, the click waits");
+        // The photo ends, but the reading does not show its memory yet.
+        drop(first);
+        room.store(3_000, Ordering::SeqCst);
+        assert!(matches!(attempt(), Err(Wait::Memory { .. })));
+        assert!(!broker.asked_short().unwrap().fits_without_exports());
+        assert!(
+            admit(20).is_none(),
+            "alone, but the click fits once that memory is back"
+        );
+        assert!(broker.held().is_empty(), "the waiting photo holds nothing");
+        // It is back: the click takes its grant and runs.
+        room.store(4_000, Ordering::SeqCst);
+        let granted = attempt().expect("the click fits");
+        drop(waiting);
+        assert!(admit(20).is_none(), "the click runs");
+        drop(granted);
+        let next = admit(1).expect("the click is done");
+        assert_eq!(running(&run), 1);
+        drop(next);
+        assert!(broker.held().is_empty());
+    }
+
+    /// G74/AISUB3, no deadlock: a click that does not fit even with no
+    /// photo of the export running lets the export go on as before (the
+    /// photo alone starts after `EXPORT_ALONE_WAIT`), and so does one seen
+    /// to fit that still does not `EXPORT_WAITS_FOR_ASKED_ROOM` after the
+    /// last photo in flight ended, for the rest of its wait.
+    #[test]
+    fn a_click_that_never_fits_beside_the_export_lets_it_go_on() {
+        let broker: &'static Broker = Box::leak(Box::new(Broker::new()));
+        let room: &'static AtomicU64 = Box::leak(Box::new(AtomicU64::new(4_000)));
+        let read = room_of(room);
+        let run = Arc::new(ExportRun::default());
+        let photo = Request::new(Class::Export, "export of a photo", 1_000 * MB);
+        let waits = |asked_room| AloneWaits {
+            asked: Duration::from_secs(600),
+            asked_room,
+            other: Duration::ZERO,
+        };
+        let patient = waits(Duration::from_secs(600));
+        let admit = |waits, polls| admit_polls(broker, &read, waits, &|| false, &run, photo, polls);
+        // Needs 6 GB: 3 GB beside the photo, 4 GB without it.
+        let first = admit(patient, 1).expect("room");
+        let waiting = broker.waiting_asked();
+        let attempt =
+            |click| broker.try_reserve(click, &read, false, Duration::from_secs(10), None);
+        assert!(matches!(attempt(click_of(6_000)), Err(Wait::Memory { .. })));
+        assert!(!broker.asked_short().unwrap().fits_without_exports());
+        assert!(admit(patient, 20).is_none(), "a photo is in flight");
+        drop(first);
+        assert!(matches!(attempt(click_of(6_000)), Err(Wait::Memory { .. })));
+        let alone = admit(patient, 20).expect("the export goes on as before");
+        assert_eq!(running(&run), 1);
+        drop(alone);
+        drop(waiting);
+
+        // Fits once the photo's memory is back, which does not come.
+        let first = admit(patient, 1).expect("room");
+        let waiting = broker.waiting_asked();
+        assert!(matches!(attempt(click_of(3_500)), Err(Wait::Memory { .. })));
+        assert!(broker.asked_short().unwrap().fits_without_exports());
+        drop(first);
+        room.store(3_000, Ordering::SeqCst);
+        assert!(matches!(attempt(click_of(3_500)), Err(Wait::Memory { .. })));
+        let alone = admit(waits(Duration::ZERO), 20).expect("its wait for the room is over");
+        drop(alone);
+        // For the rest of this click's wait the export goes on as before.
+        assert!(matches!(attempt(click_of(3_500)), Err(Wait::Memory { .. })));
+        let alone = admit(patient, 20).expect("the click did not fit without the export");
+        drop(alone);
+        drop(waiting);
+        assert!(broker.held().is_empty());
+    }
+
+    /// G74/AISUB3 with AISUB1's pending path (`AiRun::Pending`, review r1): a
+    /// pending AI layer that holds a P1 grant and waits for its turn or
+    /// runs keeps the next photo back without the photo reserving anything;
+    /// once it ran and only holds its grant, the photo alone waits for it
+    /// up to `waits.asked` from that grant and then starts beside it (no
+    /// deadlock); after its release photos are granted as before.
+    #[test]
+    fn a_pending_layer_with_its_grant_keeps_the_next_photo_back_for_a_bound() {
+        let broker: &'static Broker = Box::leak(Box::new(Broker::new()));
+        let room: &'static AtomicU64 = Box::leak(Box::new(AtomicU64::new(4_000)));
+        let read = room_of(room);
+        let run = Arc::new(ExportRun::default());
+        let photo = Request::new(Class::Export, "export of a photo", 1_000 * MB);
+        let turn = AtomicBool::new(true);
+        let asked_turn = || turn.load(Ordering::SeqCst);
+        let waits = |asked| AloneWaits {
+            asked,
+            asked_room: Duration::ZERO,
+            other: Duration::ZERO,
+        };
+        let admit = |asked, polls| {
+            admit_polls(broker, &read, waits(asked), &asked_turn, &run, photo, polls)
+        };
+        let pending = broker
+            .try_reserve(
+                Request::new(Class::Asked, "AI subject (pending layer)", 2_000 * MB),
+                &read,
+                false,
+                Duration::ZERO,
+                None,
+            )
+            .expect("room");
+        // Waits for its turn or runs: the photo waits, whatever its bounds.
+        assert!(admit(Duration::ZERO, 20).is_none());
+        assert_eq!(broker.held().len(), 1, "the waiting photo holds nothing");
+        // It ran and holds its grant for the answer's frame.
+        turn.store(false, Ordering::SeqCst);
+        assert!(
+            admit(Duration::from_secs(600), 20).is_none(),
+            "within its bound"
+        );
+        let beside = admit(Duration::ZERO, 20).expect("the bound is over: no deadlock");
+        assert_eq!(running(&run), 1);
+        drop(beside);
+        drop(pending);
+        let next = admit(Duration::from_secs(600), 1).expect("granted as before");
         drop(next);
         assert!(broker.held().is_empty());
     }
