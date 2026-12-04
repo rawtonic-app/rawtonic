@@ -2827,14 +2827,14 @@ impl PhotoAdmission<'_> {
     }
 
     /// Keeps an ordinary photo's memory grant across GPU retries; a Subject
-    /// photo drops its grant at the end of the attempt instead.
+    /// photo leaves its grant in `budget` for the duration of the attempt.
     fn keep_ordinary(
         &self,
         needs_subject: bool,
-        budget: Option<crate::memory_broker::ExportAdmission>,
+        budget: &mut Option<crate::memory_broker::ExportAdmission>,
     ) {
         if !needs_subject {
-            *self.ordinary.borrow_mut() = budget;
+            *self.ordinary.borrow_mut() = budget.take();
         }
     }
 }
@@ -3175,7 +3175,7 @@ fn export_photo(
         .as_ref()
         .expect("admitted for writes")
         .first_run_counted();
-    admission.keep_ordinary(needs_subject, budget.take());
+    admission.keep_ordinary(needs_subject, &mut budget);
     if let Err(error) = check_identity() {
         results.extend(
             writes
@@ -6577,7 +6577,7 @@ mod tests {
         let memory_calls = std::cell::Cell::new(0usize);
 
         // Ordinary attempt: acquires grant and keeps it via `keep_ordinary`.
-        let budget = match admission.admit_attempt(
+        let mut budget = match admission.admit_attempt(
             &[0],
             &[0],
             Vec::new(),
@@ -6598,11 +6598,12 @@ mod tests {
         assert!(budget.is_some());
         assert_eq!(memory_calls.get(), 1);
         assert_eq!(broker.held().len(), 1);
-        admission.keep_ordinary(false, budget);
+        admission.keep_ordinary(false, &mut budget);
+        assert!(budget.is_none(), "ordinary grant moved into admission");
         assert_eq!(broker.held().len(), 1, "grant stays held in ordinary");
 
         // Ordinary retry: reuses `admission.ordinary` without calling `admit_memory`.
-        let budget = match admission.admit_attempt(
+        let mut budget = match admission.admit_attempt(
             &[0],
             &[0],
             Vec::new(),
@@ -6623,10 +6624,11 @@ mod tests {
         assert_eq!(memory_calls.get(), 1, "ordinary grant reused on retry");
         assert_eq!(broker.held().len(), 1);
 
-        // Subject attempt: drops the prior ordinary grant BEFORE asking again.
-        admission.keep_ordinary(false, budget);
+        // Subject attempt: drops the prior ordinary grant BEFORE asking again,
+        // and keeps the new grant local in `budget` until the attempt ends.
+        admission.keep_ordinary(false, &mut budget);
         assert_eq!(broker.held().len(), 1);
-        let budget = match admission.admit_attempt(
+        let mut budget = match admission.admit_attempt(
             &[0],
             &[0],
             Vec::new(),
@@ -6649,11 +6651,21 @@ mod tests {
         };
         assert!(budget.is_some());
         assert_eq!(broker.held().len(), 1);
-        admission.keep_ordinary(true, budget);
+        admission.keep_ordinary(true, &mut budget);
+        assert!(
+            budget.is_some(),
+            "subject photo keeps its grant local for the attempt"
+        );
         assert!(
             admission.ordinary.borrow().is_none(),
             "subject photo does not keep ordinary grant"
         );
+        assert_eq!(
+            broker.held().len(),
+            1,
+            "subject grant stays held while attempt runs"
+        );
+        drop(budget);
         assert!(
             broker.held().is_empty(),
             "subject grant dropped at end of attempt"
