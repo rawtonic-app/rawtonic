@@ -52,7 +52,8 @@ import {
   SunMedium,
   Clock,
   Crosshair,
-  Repeat
+  Repeat,
+  FolderMinus
 } from 'lucide-react';
 import { notify } from '../activity/notify';
 import { reportUnresolvedXmp, resolveXmpConflicts } from '../components/session/SessionXmpStatus';
@@ -142,6 +143,8 @@ export interface UseAppContextMenusProps {
   handleLibraryRefresh: () => Promise<void>;
   refreshImageList: () => Promise<void>;
   executeDelete: (paths: string[], options: { includeAssociated: boolean }) => Promise<void>;
+  /** Remove from Library…: asks, then the photos leave the library, files kept. */
+  handleRemoveFromLibrary?: (paths: string[]) => void;
   /** Shows the session's Missing Photographs view. */
   handleShowMissing?: () => void;
   /** After Locate Photo / Locate Folder (else the view is refreshed). */
@@ -1331,7 +1334,20 @@ export function useAppContextMenus(props: UseAppContextMenusProps) {
           icon: Trash2,
           isDestructive: true,
           submenu: deleteSubmenu
-        }
+        },
+        ...(props.handleRemoveFromLibrary && sessionDirectory
+          ? [
+              {
+                // Lightroom's and Capture One's Remove from Catalog: the
+                // files stay on disk; virtual copies go with Move to Trash.
+                label: t('appMenu.items.remove_from_library'),
+                icon: FolderMinus,
+                shortcut: menuKey('remove_from_library'),
+                disabled: finalSelection.every((selected) => isCopy(selected)),
+                onClick: () => props.handleRemoveFromLibrary?.(finalSelection)
+              }
+            ]
+          : [])
       ];
       showContextMenu(event.clientX, event.clientY, options);
     },

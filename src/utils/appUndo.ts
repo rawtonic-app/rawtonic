@@ -10,7 +10,7 @@ import { useUIStore } from '../store/useUIStore';
 import { type Adjustments } from './adjustments';
 import { movedPath, type PathMove } from './pathKeyedState';
 import { invokeInOrder } from './catalogWrites';
-import { catalogChanged, xmpMetadataRead } from './catalogEvents';
+import { FILE_OPERATIONS_CHANGED, catalogChanged, xmpMetadataRead } from './catalogEvents';
 import { sortStoredTags } from '../hooks/useLibraryActions';
 import { photoWorkPending, reservePhotoWrites } from './photoWrites';
 import { writeCaptureTimes, type PlannedChange } from './captureTime';
@@ -89,7 +89,15 @@ export type BatchLabel =
   'matchLight' | 'paste' | 'sync' | 'reset' | 'style' | 'lensCorrection' | 'apply' | 'importEdits' | 'sourceGeometry';
 interface Step {
   order: number;
-  action: CullingValue['kind'] | 'recipes' | 'xmp' | 'captureTime' | 'stacks' | 'catalogImport' | 'keywords';
+  action:
+    | CullingValue['kind']
+    | 'recipes'
+    | 'xmp'
+    | 'captureTime'
+    | 'stacks'
+    | 'catalogImport'
+    | 'keywords'
+    | 'libraryRemoval';
   changes: CullingChange[];
   /** A batch recipe change (series match): one step for all its photos. */
   recipes?: RecipeChange[];
@@ -99,6 +107,9 @@ interface Step {
   /** A stack command (Group, Unstack, Auto-Stack, …): the stacks it
    * touched before and after, put back by `stacks_restore`. */
   stacks?: { library: string; change: StackChange };
+  /** Remove from Library (RFL1): the photographs each library removed,
+   * put back or removed again by `library_set_removed`. */
+  libraryRemoval?: LibraryRemovalStep[];
   /** A batch edit of whole recipes (paste, sync, reset, …). */
   snapshots?: RecipeSnapshot[];
   /** Import from Catalog: the metadata it replaced, put back by
@@ -432,6 +443,64 @@ export async function captureTimeAction(library: string, changes: PlannedChange[
     fileRedoBlocked: true
   }));
   return applied;
+}
+
+/** The photographs one library removed (`LibraryRemovalStep` in
+ * src-tauri/src/library_removal.rs). */
+export interface LibraryRemovalStep {
+  library: string;
+  removed: string[];
+}
+
+/** Records a Remove from Library already written as one undoable step
+ * (nothing when it removed nothing). */
+export function libraryRemovalAction(steps: LibraryRemovalStep[], paths: string[]) {
+  if (!steps.some((s) => s.removed.length > 0)) return;
+  debouncedSetHistory.flush();
+  branch++;
+  const editor = useEditorStore.getState();
+  editor.setEditor({
+    history: editor.history.slice(0, editor.historyIndex + 1)
+  });
+  const step: Step = {
+    order: nextUndoOrder(),
+    action: 'libraryRemoval',
+    changes: [],
+    libraryRemoval: steps,
+    directory: useLibraryStore.getState().sessionDirectory
+  };
+  currentTargets.set(step, paths);
+  useCatalogUndoStore.setState((s) => ({
+    past: [...s.past, step].slice(-100),
+    future: [],
+    filesFuture: [],
+    fileRedoBlocked: true
+  }));
+}
+
+/** Moves the open photo and the selection off photos that left the list
+ * (useFileOperations registers it): Redo of Remove from Library does what
+ * the removal did. */
+let removalFollower: ((paths: string[]) => void) | null = null;
+let removalRefresh: (() => Promise<void>) | null = null;
+export function registerLibraryRemovalFollower(follow: (paths: string[]) => void, refresh?: () => Promise<void>) {
+  removalFollower = follow;
+  removalRefresh = refresh ?? null;
+  return () => {
+    if (removalFollower === follow) {
+      removalFollower = null;
+      removalRefresh = null;
+    }
+  };
+}
+
+/** After Remove from Library or its Undo/Redo: the library's views list
+ * what it holds now (App.tsx lists the shown photographs again; searches,
+ * albums and counts follow the file-operation event). */
+export function libraryRemovalSettled(libraries: string[]) {
+  if (typeof window === 'undefined') return;
+  for (const library of new Set(libraries)) xmpMetadataRead(library);
+  window.dispatchEvent(new Event(FILE_OPERATIONS_CHANGED));
 }
 
 /** Records a stack command already written to `library` as one undoable
@@ -1132,6 +1201,7 @@ function actionLabel(direction: 'undo' | 'redo') {
     if (action === 'xmp') return i18n.t('undoHistory.useXmp');
     if (action === 'captureTime') return i18n.t('undoHistory.captureTime');
     if (action === 'stacks') return i18n.t('undoHistory.stacks');
+    if (action === 'libraryRemoval') return i18n.t('undoHistory.libraryRemoval');
     if (action === 'catalogImport') return i18n.t('undoHistory.catalogImport');
     if (action === 'keywords') {
       return keywordLabel(catalogStep(direction)!.keywords!.label);
@@ -1337,6 +1407,14 @@ async function travel(direction: 'undo' | 'redo', fallback?: () => void | Promis
   if (step.keywords) {
     try {
       await travelKeywords(step, direction, startedOnBranch);
+    } finally {
+      useCatalogUndoStore.setState({ busy: false });
+    }
+    return;
+  }
+  if (step.libraryRemoval) {
+    try {
+      await travelLibraryRemoval(step, direction, startedOnBranch);
     } finally {
       useCatalogUndoStore.setState({ busy: false });
     }
@@ -1590,6 +1668,43 @@ async function travelKeywords(step: Step, direction: 'undo' | 'redo', startedOnB
   }
 }
 
+/** Undo/redo of Remove from Library: the photographs come back to their
+ * libraries' views, or leave them again; their files were never touched. */
+async function travelLibraryRemoval(step: Step, direction: 'undo' | 'redo', startedOnBranch: number) {
+  const from = direction === 'undo' ? 'past' : 'future';
+  const to = direction === 'undo' ? 'future' : 'past';
+  const steps = step.libraryRemoval!;
+  try {
+    await enqueue(
+      async () => {
+        if (!useCatalogUndoStore.getState()[from].includes(step)) return;
+        for (const { library, removed } of steps) {
+          await invokeInOrder(Invokes.LibrarySetRemoved, { library, ids: removed, removed: direction === 'redo' });
+        }
+        if (direction === 'redo') removalFollower?.([...(currentTargets.get(step) ?? [])]);
+        if (useCatalogUndoStore.getState()[from].includes(step))
+          useCatalogUndoStore.setState((s) => ({
+            [from]: s[from].filter((item) => item !== step),
+            [to]: branch === startedOnBranch ? [...s[to], step] : s[to]
+          }));
+      },
+      'catalog',
+      currentTargets.get(step)
+    );
+  } catch (error) {
+    const detail = String((error as { message?: string })?.message ?? error);
+    notify.error(
+      direction === 'undo'
+        ? i18n.t('studio.library.fileOperations.undoFailed', { error: detail })
+        : i18n.t('studio.library.fileOperations.redoFailed', { error: detail })
+    );
+  } finally {
+    libraryRemovalSettled(steps.map((s) => s.library));
+    // The Folders panel's counts follow (it does not listen to the events).
+    await removalRefresh?.().catch(() => {});
+  }
+}
+
 /** Undo/redo of a stack command: its stacks as they were or became. */
 async function travelStacks(step: Step, direction: 'undo' | 'redo', startedOnBranch: number) {
   const from = direction === 'undo' ? 'past' : 'future';
@@ -1740,6 +1855,7 @@ export function followLibraryMove(from: string, to: string, keep = true) {
     }
     if (step.xmp) step.xmp.paths = step.xmp.paths.map(at);
     if (step.stacks) step.stacks.library = at(step.stacks.library);
+    for (const removal of step.libraryRemoval ?? []) removal.library = at(removal.library);
     if (step.keywords) {
       if (step.keywords.library) step.keywords.library = at(step.keywords.library);
       for (const change of step.keywords.changes) change.path = at(change.path);

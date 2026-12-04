@@ -693,7 +693,8 @@ fn index_folder(lib: &Library) -> anyhow::Result<Vec<SkippedDuplicate>> {
     let sidecars = rawtonic_metadata::sidecars::Sidecars::new();
     for photo in session_photos(lib)? {
         if let Some(asset) = known.get(&photo) {
-            if !asset.needs_metadata_adoption {
+            // Removed from the library, its file kept: it stays out.
+            if asset.removed || !asset.needs_metadata_adoption {
                 continue;
             }
             // Neutral files without sidecars need no more per-asset DB
@@ -2398,6 +2399,52 @@ pub(crate) fn companions_in_folder(folder: &Path) -> HashSet<PathBuf> {
                 .map(|below| folder.join(below))
         })
         .collect()
+}
+
+/// The files at or below `folder` whose photographs were removed from the
+/// library managing it (Remove from Library, files kept): a listing leaves
+/// them out. Under `folder` as given, as the listing's own paths.
+pub(crate) fn removed_in_folder(folder: &Path) -> HashSet<PathBuf> {
+    let Some(dir) = library_for(&folder.join("_")) else {
+        return HashSet::new();
+    };
+    let Ok(lib) = Library::open(&dir) else {
+        return HashSet::new();
+    };
+    lib.removed_below(folder)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|below| folder.join(below))
+        .collect()
+}
+
+/// Which of `sources` (photograph files) were removed from the library
+/// managing them (files kept): path-based listings (albums, saved lists)
+/// leave them out.
+pub(crate) fn removed_photos(sources: &[PathBuf]) -> HashSet<PathBuf> {
+    let mut by_library: HashMap<PathBuf, Vec<&PathBuf>> = HashMap::new();
+    for source in sources {
+        if let Some(dir) = library_for(source) {
+            by_library.entry(dir).or_default().push(source);
+        }
+    }
+    let mut removed = HashSet::new();
+    for (dir, sources) in by_library {
+        let Ok(lib) = Library::open(&dir) else {
+            continue;
+        };
+        for source in sources {
+            if lib
+                .asset_at(source)
+                .ok()
+                .flatten()
+                .is_some_and(|asset| asset.removed)
+            {
+                removed.insert(source.clone());
+            }
+        }
+    }
+    removed
 }
 
 /// The companion file of the photograph at `photo` (it moves and goes to
