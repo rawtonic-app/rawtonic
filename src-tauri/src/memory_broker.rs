@@ -1042,6 +1042,7 @@ pub(crate) fn admit_export_photo(
                 POLL,
                 AloneWaits::APP,
                 &rawtonic_gpu::memory_turns::asked_run_comes_first,
+                &rawtonic_gpu::memory_turns::model_load_in_progress,
                 run,
                 request,
                 alone.map(|request| WithoutFirstRun {
@@ -1156,6 +1157,7 @@ fn test_admission(
             other: Duration::ZERO,
         },
         &|| false,
+        &|| false,
         run,
         Request::new(Class::Export, "test photo", 64 * MB),
         None,
@@ -1186,6 +1188,7 @@ fn admit_export_photo_with(
         poll,
         waits,
         &|| false,
+        &|| false,
         run,
         request,
         alone,
@@ -1201,6 +1204,7 @@ fn admit_export_photo_with_subject(
     poll: Duration,
     waits: AloneWaits,
     asked_turn: &dyn Fn() -> bool,
+    load_beside: &dyn Fn() -> bool,
     run: &Arc<ExportRun>,
     request: Request,
     alone: Option<WithoutFirstRun>,
@@ -1210,6 +1214,7 @@ fn admit_export_photo_with_subject(
     use rawtonic_runtime::memory_budget::Reservation;
     let start = Instant::now();
     let mut held: Option<Wait> = None;
+    let mut held_for_load = false;
     let mut held_for_solo = false;
     let mut held_for_subject = false;
     let mut held_for_turn = false;
@@ -1499,7 +1504,24 @@ fn admit_export_photo_with_subject(
                     asked_held: asked_held_since.map_or(Duration::ZERO, |since| since.elapsed()),
                     alone: alone_for,
                 };
+                // A model load nobody asked for that the export passed
+                // (`memory_turns::AiRun::Load`, G74/AILP1 (b)) cannot be
+                // stopped and holds its memory until it ends (a few to
+                // 15 s): no photo starts beside it without its grant; once
+                // the load ended, the alone rule applies as before (AILP1b
+                // review r1).
+                let load_holds = state.running == 0 && load_beside();
+                if load_holds && !held_for_load {
+                    log::info!(
+                        "memory broker: {} ({}) waits for its grant, a model load nobody asked for runs beside the export; {}",
+                        request.label,
+                        Class::Export.name(),
+                        crate::memory_pressure::memory_line()
+                    );
+                    held_for_load = true;
+                }
                 if state.running == 0
+                    && !load_holds
                     && alone_starts_within(wait, waited_now, asked_runs, !fitting.is_empty(), waits)
                 {
                     log::info!(
@@ -2562,6 +2584,7 @@ mod tests {
                     other: wait,
                 },
                 &|| false,
+                &|| false,
                 &run,
                 Request::new(Class::Export, "photo", bytes * MB),
                 None,
@@ -2651,6 +2674,7 @@ mod tests {
                 asked_room: Duration::ZERO,
                 other: Duration::ZERO,
             },
+            &|| false,
             &|| false,
             &run,
             Request::new(Class::Export, "photo", 1100 * MB),
@@ -3413,6 +3437,7 @@ mod tests {
                 Duration::ZERO,
                 patient,
                 asked_turn,
+                &|| false,
                 &run,
                 photo,
                 None,
@@ -3537,6 +3562,85 @@ mod tests {
         assert!(broker.held().is_empty());
     }
 
+    /// AILP1b review r1: where the room does not hold a photo beside a
+    /// model load nobody asked for that the export passed (16 GB laptop,
+    /// 1.9 GB load, a photo that does not fit beside it), the photo does
+    /// not start alone without its grant while the load runs, however long
+    /// it waited (the production fallback would start it after
+    /// `EXPORT_ALONE_WAIT`); without the load it would. Once the load ended
+    /// and gave its memory back, the photo gets its grant.
+    #[test]
+    fn an_export_photo_does_not_start_alone_beside_a_model_load() {
+        let broker: &'static Broker = Box::leak(Box::new(Broker::new()));
+        let room: &'static AtomicU64 = Box::leak(Box::new(AtomicU64::new(2_500)));
+        let read = room_of(room);
+        let run = Arc::new(ExportRun::default());
+        let photo = Request::new(Class::Export, "export of a photo", 1_000 * MB);
+        let load = broker
+            .try_reserve(
+                Request::new(
+                    Class::Speculative,
+                    "AI subject graph built ahead",
+                    1_900 * MB,
+                ),
+                &read,
+                false,
+                Duration::ZERO,
+                None,
+            )
+            .expect("room for the load");
+        // The alone rule at once: only the load keeps the photo back.
+        let at_once = AloneWaits {
+            asked: Duration::ZERO,
+            asked_room: Duration::ZERO,
+            other: Duration::ZERO,
+        };
+        let loading = std::sync::atomic::AtomicBool::new(true);
+        let admit = |polls: usize| {
+            let tried = std::cell::Cell::new(0);
+            admit_export_photo_with_subject(
+                broker,
+                &read,
+                Duration::ZERO,
+                at_once,
+                &|| false,
+                &|| loading.load(Ordering::SeqCst),
+                &run,
+                photo,
+                None,
+                None,
+                || {
+                    tried.set(tried.get() + 1);
+                    tried.get() > polls
+                },
+            )
+        };
+        assert!(admit(50).is_none(), "the photo waits for the load");
+        assert_eq!(running(&run), 0);
+        assert_eq!(broker.held().len(), 1, "the waiting photo holds nothing");
+        // The load ended and gave its memory back: granted, not alone.
+        loading.store(false, Ordering::SeqCst);
+        drop(load);
+        let granted = admit(1).expect("room once the load ended");
+        assert_eq!(broker.held().len(), 1, "the photo holds its grant");
+        drop(granted);
+        // Without a load the same shortage starts the photo alone (the
+        // fallback this rule holds back).
+        let held = broker
+            .try_reserve(
+                Request::new(Class::Speculative, "a decode", 1_900 * MB),
+                &read,
+                false,
+                Duration::ZERO,
+                None,
+            )
+            .expect("room");
+        let alone = admit(1).expect("alone without a load");
+        assert_eq!(running(&run), 1);
+        drop(alone);
+        drop(held);
+    }
+
     /// Admits a photo of `run` on `broker` with `waits`, without pauses,
     /// giving up after `polls` attempts (G74/AISUB3 tests: the steps count
     /// attempts, not time).
@@ -3557,6 +3661,7 @@ mod tests {
             Duration::ZERO,
             waits,
             asked_turn,
+            &|| false,
             run,
             photo,
             None,
@@ -3854,6 +3959,7 @@ mod tests {
                 &read,
                 Duration::ZERO,
                 patient,
+                &|| false,
                 &|| false,
                 &run,
                 photo,

@@ -225,6 +225,14 @@ pub fn asked_run_comes_first() -> bool {
     enabled() && TURNS.asked_run_comes_first()
 }
 
+/// Whether a model load nobody asked for (`AiRun::Load`) is in progress,
+/// which an export does not wait for: its memory stays held until it ends,
+/// so an export's photo does not start beside it without its grant (the
+/// app's memory budget). False where turns are not enabled.
+pub fn model_load_in_progress() -> bool {
+    enabled() && TURNS.lock().loads > 0
+}
+
 /// Waits until no AI network run is in progress (a model load nobody asked
 /// for, `AiRun::Load`, does not count) and takes an export's turn: runs
 /// made ahead and such loads wait while it lives, runs asked for only while
