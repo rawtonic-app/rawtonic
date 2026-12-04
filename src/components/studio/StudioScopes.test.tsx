@@ -76,7 +76,10 @@ it("switches modes and draws the backend's vectorscope targets and skin line", (
   useEditorStore.setState({ waveform: data });
   const { container } = render(<StudioScopes />);
   expect(screen.getByRole('img', { name: 'Luma waveform of the shown photo' })).toBeTruthy();
-  expect(container.querySelector('.studio-scope-plot > img')?.getAttribute('src')).toBe(
+  // The plot has two layers; the PNG goes into the one that is not on screen yet.
+  const plotLayers = () => [...container.querySelectorAll('.studio-scope-plot > img')];
+  expect(plotLayers().length).toBe(2);
+  expect(plotLayers().map((layer) => layer.getAttribute('src'))).toContain(
     'rawtonic-scope://localhost/0b5f2c1e-8d3a-4f6b-9c2d-7e1a3b5c9d0f'
   );
   expect(container.querySelectorAll('[data-percent]').length).toBe(5);
@@ -84,7 +87,7 @@ it("switches modes and draws the backend's vectorscope targets and skin line", (
   expect(useEditorStore.getState().activeWaveformChannel).toBe('vectorscope');
   // Not computed yet: the plot says so instead of showing a stale mode.
   expect(screen.getByRole('img', { name: 'Scopes available after opening a photo' })).toBeTruthy();
-  expect(container.querySelector('.studio-scope-plot > img')).toBeNull();
+  expect(plotLayers().length).toBe(0);
   const red = container.querySelector('[data-target="R100"]')!;
   expect(Number(red.getAttribute('x')) + Number(red.getAttribute('width')) / 2).toBeCloseTo(104.9);
   expect(container.querySelector('[data-target="R75"]')).not.toBeNull();
@@ -142,9 +145,9 @@ it('puts the ring where the pointer colour lies, and an edge arrow beyond the zo
     scopesGeneration: 1
   });
   const { container } = render(<StudioScopes />);
-  const img = container.querySelector('img')!;
-  Object.defineProperty(img, 'currentSrc', { get: () => img.src });
-  fireEvent.load(img);
+  // The plot's two layers: the PNG goes into the one that is not on screen.
+  const loading = () => [...container.querySelectorAll('img')].find((layer) => layer.style.visibility === 'hidden')!;
+  fireEvent.load(loading());
   expect(container.querySelector('[data-pointer]')).toBeNull();
   act(() =>
     useScopePointerStore.setState({
@@ -162,7 +165,7 @@ it('puts the ring where the pointer colour lies, and an edge arrow beyond the zo
       waveform: { ...vector, vectorscope: '2b5f2c1e-8d3a-4f6b-9c2d-7e1a3b5c9d0f', vectorscopeZoom: 2, generation: 1 }
     })
   );
-  fireEvent.load(img);
+  fireEvent.load(loading());
   act(() =>
     useScopePointerStore.setState({
       pointer: {

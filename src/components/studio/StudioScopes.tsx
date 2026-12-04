@@ -1,5 +1,6 @@
 import {
   memo,
+  useCallback,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -170,67 +171,71 @@ const RimGauge = memo(function RimGauge({ sharesKey }: { sharesKey: string }) {
 interface ScopeImageFrame {
   generation: number | null;
   zoom: number;
+  /** The PNG this frame was counted into. */
+  src: string;
 }
 
 /** The ring at the pointer's colour on the photograph, or an arrow at the
  * rim in its direction when it lies beyond the zoomed view. */
 const PointerRing = memo(function PointerRing({
-  img,
-  pending
+  layers,
+  pending,
+  onShown
 }: {
-  img: RefObject<HTMLImageElement | null>;
+  /** The two plot layers: one is on screen, the other takes the next PNG. */
+  layers: readonly RefObject<HTMLImageElement | null>[];
   pending: RefObject<ScopeImageFrame | null>;
+  /** Puts the layer that took the PNG on screen, in the ring's own render. */
+  onShown: () => void;
 }) {
   const [decoded, setDecoded] = useState<ScopeImageFrame | null>(null);
   const [shown, setShown] = useState<{ generation: number; sample: ScopeSample; zoom: number } | null>(null);
-  const ring = useRef<SVGGElement | null>(null);
   useLayoutEffect(() => {
-    const element = img.current;
-    if (!element) return;
+    const elements = layers.map((ref) => ref.current).filter((element): element is HTMLImageElement => !!element);
+    if (!elements.length) return;
     let active = true;
     let decodeAttempt = 0;
-    const onLoad = () => {
-      const next = pending.current;
-      if (!next || element.currentSrc !== element.src) return;
-      // The new plot has arrived. The browser updates what it shows in this same task
-      // (before the load event) and can put the new image on screen in the next frame,
-      // so the ring of the previous plot must be off the screen by then. React's own
-      // update for `shown` is queued and could be painted later than that frame: take
-      // the ring out here, in this task, and let the render remove it for good. A ring
-      // missing for the decode is never wrong, one that belongs to the previous plot is
-      // (measured in Chromium at 60 Hz: 11 of 1231 painted frames over 200 plot swaps;
-      // notes: benchmark-results/vscf3-2026-12-04/REPORT.md).
-      if (ring.current) ring.current.style.display = 'none';
-      // The decoded frame goes with it: a sample of the same generation arriving while
-      // the new PNG decodes must not build the ring back from the old zoom.
-      setDecoded(null);
-      setShown(null);
-      const attempt = ++decodeAttempt;
-      const commit = (frame: ScopeImageFrame | null) => {
-        if (active && attempt === decodeAttempt && pending.current === next) setDecoded(frame);
+    const off = elements.map((element) => {
+      const onLoad = () => {
+        const next = pending.current;
+        // Only the layer that took the newest PNG reports it; the layer on screen keeps
+        // the plot the ring was drawn for until this one is decoded.
+        if (!next || element.getAttribute('src') !== next.src) return;
+        const attempt = ++decodeAttempt;
+        const commit = (frame: ScopeImageFrame | null) => {
+          if (!active || attempt !== decodeAttempt || pending.current !== next) return;
+          setDecoded(frame);
+          // The new plot and the ring change in this one render (the ring's position
+          // follows in a layout effect of the same commit), so no frame can show one of
+          // them without the other — in any browser, whatever its `load` timing is.
+          if (frame) onShown();
+        };
+        if (typeof element.decode === 'function') {
+          void element.decode().then(
+            () => commit(next),
+            () => commit(null)
+          );
+        } else {
+          commit(next);
+        }
       };
-      if (typeof element.decode === 'function') {
-        void element.decode().then(
-          () => commit(next),
-          () => commit(null)
-        );
-      } else {
-        commit(next);
-      }
-    };
-    const onError = () => {
-      decodeAttempt++;
-      setDecoded(null);
-    };
-    element.addEventListener('load', onLoad);
-    element.addEventListener('error', onError);
-    if (element.complete && element.naturalWidth > 0) onLoad();
+      const onError = () => {
+        decodeAttempt++;
+        setDecoded(null);
+      };
+      element.addEventListener('load', onLoad);
+      element.addEventListener('error', onError);
+      if (element.complete && element.naturalWidth > 0) onLoad();
+      return () => {
+        element.removeEventListener('load', onLoad);
+        element.removeEventListener('error', onError);
+      };
+    });
     return () => {
       active = false;
-      element.removeEventListener('load', onLoad);
-      element.removeEventListener('error', onError);
+      off.forEach((stop) => stop());
     };
-  }, [img, pending]);
+  }, [layers, pending, onShown]);
 
   const pointer = useScopePointerStore((s) => s.pointer);
   // Keep the matching sample and zoom together while the next PNG decodes.
@@ -245,7 +250,7 @@ const PointerRing = memo(function PointerRing({
   const view = vectorscopeView(shown.sample.vector, shown.zoom);
   if (view.inside) {
     return (
-      <g ref={ring} className="studio-scope-pointer" data-pointer="inside">
+      <g className="studio-scope-pointer" data-pointer="inside">
         <circle cx={view.x} cy={view.y} r={5} className="is-halo" />
         <circle cx={view.x} cy={view.y} r={5} />
       </g>
@@ -254,7 +259,6 @@ const PointerRing = memo(function PointerRing({
   const degrees = (view.angle * 180) / Math.PI;
   return (
     <g
-      ref={ring}
       className="studio-scope-pointer"
       data-pointer="edge"
       transform={`translate(${view.x} ${view.y}) rotate(${degrees})`}
@@ -428,23 +432,37 @@ export default memo(function StudioScopes() {
   const rimKey = useEditorStore((s) => JSON.stringify(s.waveform?.rimClipping ?? []));
   const zoom = useSettingsStore((s) => (s.appSettings?.vectorscopeZoom === 2 ? 2 : 1));
   const showSkinRange = useSettingsStore((s) => s.appSettings?.vectorscopeSkinRange === true);
-  const img = useRef<HTMLImageElement>(null);
+  // The plot has two layers. The one on screen keeps the plot the ring is drawn for; the
+  // other one takes the next PNG, off screen. When that PNG is decoded, one render puts
+  // it on screen and moves the ring: the browser never shows a plot the ring is not
+  // drawn for, whatever it does with an image and its `load` event (measured: a PNG put
+  // into the visible element is on screen a frame before its decode ends in about 5 % of
+  // plot updates; notes: benchmark-results/vscf3-2026-12-04/REPORT.md).
+  const layerA = useRef<HTMLImageElement>(null);
+  const layerB = useRef<HTMLImageElement>(null);
+  const layers = useMemo(() => [layerA, layerB], [layerA, layerB]);
+  const [front, setFront] = useState(0);
+  const frontRef = useRef(0);
+  const showNewLayer = useCallback(() => {
+    frontRef.current = 1 - frontRef.current;
+    setFront(frontRef.current);
+  }, []);
   const pending = useRef<ScopeImageFrame | null>(null);
   useEditorStoreDom(
     selectWaveform,
     (waveform) => {
       const src = scopeImage(waveform, mode);
-      // Within a mode the old image stays until the next is decoded.
-      const element = img.current;
+      const element = layers[1 - frontRef.current].current;
       if (!src || !element || element.getAttribute('src') === src) return;
-      // Keep the PNG's generation and zoom until the browser displays it.
+      // Keep the PNG's generation, zoom and URL until that layer is on screen.
       pending.current = {
         generation: waveform?.generation ?? null,
-        zoom: waveform?.vectorscopeZoom ?? 1
+        zoom: waveform?.vectorscopeZoom ?? 1,
+        src
       };
       element.src = src;
     },
-    [mode, hasImage]
+    [mode, hasImage, layers]
   );
 
   const choose = (next: ScopeMode) => {
@@ -494,9 +512,20 @@ export default memo(function StudioScopes() {
         onDoubleClick={vectorscope ? toggleZoom : undefined}
       >
         {/* Keyed by mode: a switch never shows the last mode's image while
-            the new one decodes; within a mode the old image stays until the
-            next is decoded. */}
-        {hasImage && <img ref={img} key={mode} alt="" decoding="async" draggable={false} aria-hidden="true" />}
+            the new one decodes; within a mode the layer on screen keeps its
+            image until the next one has been decoded. */}
+        {hasImage &&
+          layers.map((ref, i) => (
+            <img
+              key={`${mode}-${i}`}
+              ref={ref}
+              alt=""
+              decoding="async"
+              draggable={false}
+              aria-hidden="true"
+              style={{ visibility: i === front ? 'visible' : 'hidden' }}
+            />
+          ))}
         <svg
           viewBox={`0 0 ${SIZE} ${SIZE}`}
           preserveAspectRatio="none"
@@ -514,7 +543,7 @@ export default memo(function StudioScopes() {
               <RimGauge sharesKey={rimKey} />
               <SampleMarkers zoom={imageZoom} />
               <ReferenceMarker zoom={imageZoom} />
-              {hasImage && <PointerRing img={img} pending={pending} />}
+              {hasImage && <PointerRing layers={layers} pending={pending} onShown={showNewLayer} />}
             </>
           ) : (
             <WaveformGraticule parade={mode === 'parade'} />
