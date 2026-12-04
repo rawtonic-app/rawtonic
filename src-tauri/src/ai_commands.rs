@@ -576,6 +576,10 @@ pub async fn generate_ai_subject_mask(
     }
 
     ai_state.lifecycle.touch();
+    // A click or box that may download the object model: the low-peak
+    // Subject file is fetched in the background where it is missing
+    // (`starts_low_peak_fetch`).
+    crate::ai_processing::fetch_low_peak_subject_in_background(&app_handle);
     let _running = ai_state.lifecycle.run();
     let generation = ai_state.lifecycle.generation();
     let started = std::time::Instant::now();
@@ -1538,9 +1542,10 @@ async fn auto_mask_attempt(
     }
     // Each Select Subject or Select Sky version is its own mask.
     let key = format!("{}:v{version}", geometry_key(&loaded, js_adjustments));
-    // Also for a mask computed ahead: a request that may download fetches
-    // the low-peak Subject file in the background.
-    if download && kind == AutoMask::Subject {
+    // Also for a mask computed ahead: a Subject request that may download,
+    // or a click on Sky that may download its model, fetches the low-peak
+    // Subject file in the background where it is missing.
+    if starts_low_peak_fetch(kind, download, origin) {
         crate::ai_processing::fetch_low_peak_subject_in_background(app_handle);
     }
     if let Some(mask) = cached_mask(ai_state, kind, &key) {
@@ -2327,6 +2332,27 @@ impl Origin {
             Origin::Click
         }
     }
+}
+
+/// Whether an AI mask request of `kind` starts the background fetch of the
+/// low-peak Subject file (`ai_processing::fetch_low_peak_subject_in_background`,
+/// which fetches only where that file is preferred and only the usual one
+/// is installed): a Subject request that may download (`download`; the
+/// file is its run's prerequisite), and the photographer's click on Sky
+/// that may download its model, as an object selection does
+/// (`generate_ai_subject_mask`). So an install from before the low-peak
+/// file has it, and its graph built ahead, before the first Subject click
+/// when another AI mask tool was used first (G74/AILP1: the first-session
+/// click under an export waited 61-67 s for that fetch and the graph's
+/// build, about 31 s with both done). Never for a Sky mask made ahead or a
+/// pending one computed as a photo opens; opening the masking tools
+/// fetches nothing (PRIVACY.md).
+fn starts_low_peak_fetch(kind: AutoMask, download: bool, origin: Option<Origin>) -> bool {
+    download
+        && match kind {
+            AutoMask::Subject => true,
+            AutoMask::Sky => origin == Some(Origin::Click),
+        }
 }
 
 /// What an asked AI mask run's estimate depends on (`asked_request`).
@@ -3179,14 +3205,39 @@ pub async fn preload_ai_mask_models(
     Ok(())
 }
 
+/// After the background fetch installed the low-peak Subject file
+/// (`ai_processing::fetch_low_peak_subject_in_background`): its optimized
+/// CPU graph is built ahead as the launch's warm-up builds it
+/// (`warm_up_ai_mask_models`: only once no export runs and the open
+/// photo is quiet, with memory for it, as work made ahead; memory
+/// pressure or an export's turn cancels it, `mask-warm-up-` task), so the
+/// first Subject click after the fetch loads the saved graph instead of
+/// building it (Lenovo 680M: model load 3.1-3.6 s instead of 14 s, click
+/// under an export about 31 s instead of 61-67 s; notes:
+/// benchmark-results/aimem8-2026-12-04, ceiling (b)). Before, only the
+/// next launch built it. Local work, no network; a click that loads the
+/// model first builds it itself and this finds nothing left to build.
+pub(crate) fn build_fetched_low_peak_graph_ahead(app_handle: &tauri::AppHandle) {
+    let app = app_handle.clone();
+    tauri::async_runtime::spawn(async move {
+        let task_id = format!("mask-warm-up-low-peak-{}", uuid::Uuid::new_v4());
+        let ai_state = app.state::<AiState>();
+        if let Err(e) = warm_up_ai_mask_models(task_id, ai_state, app.clone()).await {
+            log::warn!("AI subject mask: building the fetched low-peak graph ahead failed: {e}");
+        }
+    });
+}
+
 /// Builds Core ML's GPU kernels for Subject, then Sky, once per app and
 /// macOS build, so the first click on Subject no longer waits for them: on
 /// a fresh install Core ML compiles the program on its first load and
 /// Metal its kernels on the first run (Subject 5-9 s + 14-20 s on a Mac
 /// mini M4 Pro, AIMF1; Lightroom's first Subject took ~2 s). Asked for
 /// once per launch (the Library or Develop, after the start's own shader
-/// compile) and again when a photo is ready in Develop for someone who has
-/// not masked yet; one at a time. Installed models only, not at macOS's
+/// compile), again when a photo is ready in Develop for someone who has
+/// not masked yet, and by the backend once the low-peak Subject file was
+/// fetched (`build_fetched_low_peak_graph_ahead`); one at a time. Installed
+/// models only, not at macOS's
 /// critical memory level or in Low Power Mode, and only for a model that
 /// has not run here yet (`core_ml_first_run_pending`; always false away
 /// from macOS). Away from macOS the same request prepares the CPU
@@ -3807,6 +3858,40 @@ mod tests {
     use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::time::Duration;
+
+    /// G74/AILP1: which AI mask requests start the low-peak Subject file's
+    /// background fetch. A Subject request that may download (any origin,
+    /// as before); a click on Sky that may download its model; never a
+    /// request that may not download (work made ahead, opening the masking
+    /// tools), a Sky mask made ahead or a pending Sky layer computed as a
+    /// photo opens.
+    #[test]
+    fn the_low_peak_fetch_starts_only_on_a_request_that_may_download() {
+        use super::{AutoMask, starts_low_peak_fetch as starts};
+        let origins = [
+            None,
+            Some(Origin::Click),
+            Some(Origin::Tools),
+            Some(Origin::Pending),
+        ];
+        for origin in origins {
+            assert!(starts(AutoMask::Subject, true, origin), "{origin:?}");
+            assert!(!starts(AutoMask::Subject, false, origin), "{origin:?}");
+            assert!(!starts(AutoMask::Sky, false, origin), "{origin:?}");
+            assert_eq!(
+                starts(AutoMask::Sky, true, origin),
+                origin == Some(Origin::Click),
+                "{origin:?}"
+            );
+        }
+        // The webview's flags: a new Sky layer, a pending one at open.
+        assert!(starts(AutoMask::Sky, true, Some(Origin::asked(None))));
+        assert!(!starts(
+            AutoMask::Sky,
+            true,
+            Some(Origin::asked(Some(true)))
+        ));
+    }
 
     /// A pending Subject layer of the 51 MP RAF on the Lenovo (low-peak CPU
     /// graph, model not loaded), as `generate_ai_foreground_mask` builds it

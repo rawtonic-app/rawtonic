@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Fixes
+
+- Windows and Linux, computers with up to 16 GB that run AI on the processor: **the memory-saving Subject model is fetched and prepared before your first Subject selection when you used another AI selection first.** Where only the usual Subject model was installed, the memory-saving version was fetched only by a Subject selection, which then also waited for its one-time preparation (about 14 s on a 14 GB laptop with integrated graphics; during an eight-photo export the selection took 61–67 s, against about 31 s once the version was installed and prepared). Now a Sky selection or an object selection (a click or a box on the photo) also fetches it in the background, and once it is fetched the app prepares it as soon as it is idle, as it already did at launch, not during the next Subject selection. Opening the masking tools still fetches nothing. A first install on such a computer already fetched only the memory-saving version. Exports and rendering do not change. Not measured yet in the app: the 31 s comes from a run where the prepared version was already installed.
+
 ## 0.1.0-alpha.25 — 2026-12-04
 
 The twenty-fifth alpha. New: Slider Keys (hold a letter, then the arrow keys or the wheel change that slider), Remove from Library that keeps the files on disk, an Alt-drag clipping view on the tone sliders, Lightroom's tone-curve keys and a curve menu, up to 20 sample points, scopes for one layer and a vectorscope reference photo, a quicker Super Resolution default on Windows and Linux graphics cards, and quicker removal of photos from large libraries.
