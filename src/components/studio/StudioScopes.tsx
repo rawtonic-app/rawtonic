@@ -191,6 +191,13 @@ const PointerRing = memo(function PointerRing({
     const onLoad = () => {
       const next = pending.current;
       if (!next || element.currentSrc !== element.src) return;
+      // The new plot has arrived: the browser may put it on screen in the very next
+      // frame, while the ring follows only once `decode()` has resolved. So the frame
+      // the ring was drawn for stops being the one shown here: a ring missing for the
+      // decode is never wrong, one that belongs to the previous plot is (measured: a
+      // frame falls between the two in ~2 % of plot updates;
+      // notes: benchmark-results/vscf3-2026-12-04/REPORT.md).
+      setShown(null);
       const attempt = ++decodeAttempt;
       const commit = (frame: ScopeImageFrame | null) => {
         if (active && attempt === decodeAttempt && pending.current === next) setDecoded(frame);

@@ -182,7 +182,11 @@ it('draws the resting pointer on the matching histogram and decoded vectorscope'
       })
   });
   load(img.src);
-  expect(ring()?.getAttribute('cx')).toBe('110');
+  // The 2× PNG has arrived, its decode() is still running: the browser may show it
+  // in the very next frame, so the ring of the plot before it is not drawn any more
+  // (a frame falls between the two in about 2 % of plot updates, measured in
+  // Chromium; notes: benchmark-results/vscf3-2026-12-04/REPORT.md).
+  expect(ring()).toBeNull();
   await act(async () => finishDecode());
   expect(ring()?.getAttribute('cx')).toBe('152');
 
@@ -199,10 +203,12 @@ it('draws the resting pointer on the matching histogram and decoded vectorscope'
       scopesGeneration: 3
     })
   );
-  load(img.src);
-  // The decoded (2×) frame is still on screen while gen3 loads; the ring stays
-  // there until the new generation decodes and the pointer catches up.
+  // The decoded (2×) frame is still on screen while gen3's PNG loads, so the ring
+  // keeps its place on it; once that PNG has arrived the ring goes, until gen3 has
+  // decoded and the pointer's own sample has caught up.
   expect(ring()?.getAttribute('cx')).toBe('152');
+  load(img.src);
+  expect(ring()).toBeNull();
   expect(tick()).toBeNull();
   await act(async () => finishDecode());
   expect(ring()).toBeNull();
@@ -234,7 +240,7 @@ it('draws the resting pointer on the matching histogram and decoded vectorscope'
   expect(tick()).toBeNull();
 });
 
-it('keeps the pointer ring at the on-screen zoom and sample while a zoomed replacement is still decoding', async () => {
+it('keeps the pointer ring at the on-screen zoom and sample while a zoomed replacement loads, and hides it until that replacement is decoded', async () => {
   const waveform = {
     width: 256,
     height: 256,
@@ -278,13 +284,18 @@ it('keeps the pointer ring at the on-screen zoom and sample while a zoomed repla
       scopesGeneration: 2
     })
   );
-  load(img.src);
   act(() =>
     useScopePointerStore.setState({
       pointer: { generation: 2, sample: { ...sample, vector: [140, 100], luma: 90 } }
     })
   );
   expect(ring()?.getAttribute('cx')).toBe('110');
+  // The new PNG has arrived but its decode() is still running: the browser may put
+  // it on screen in the very next frame, so the ring of the plot before it must not
+  // be drawn any more. A frame falls between the two in about 2 % of plot updates
+  // (measured in Chromium; notes: benchmark-results/vscf3-2026-12-04/REPORT.md).
+  load(img.src);
+  expect(ring()).toBeNull();
   await act(async () => runDecode());
   expect(ring()?.getAttribute('cx')).toBe('152');
 });
