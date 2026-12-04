@@ -28,7 +28,6 @@ import {
 } from './ctx';
 import type { MockLibrary } from './defaultHandlers';
 import type { WaveformData } from '../components/ui/AppProperties';
-import { useScopePointerStore } from '../utils/scopeSamples';
 import { useSamplePointsStore } from '../utils/samplePoints';
 
 export interface UiState {
@@ -526,14 +525,11 @@ export const STATES: UiState[] = [
     const settings = stores.settings.getState().appSettings;
     if (settings) stores.settings.setState({ appSettings: { ...settings, vectorscopeSkinRange: true } });
     // The scope image itself is served by the native side; its overlays
-    // (targets, skin line and range, rim gauge, pointer ring) are drawn here.
+    // (targets, skin line and range, rim gauge) are drawn here.
     stores.editor.setState({
       isWaveformVisible: true,
       activeWaveformChannel: 'vectorscope',
       waveform: VECTORSCOPE_FIXTURE
-    });
-    useScopePointerStore.setState({
-      pointer: { rgb: [214, 160, 128], luma: 172, vector: [114, 104], srgb: [214, 160, 128], lab: [69.5, 15.6, 22.9] }
     });
     await wait(300);
   }),

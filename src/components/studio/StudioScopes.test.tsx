@@ -24,7 +24,13 @@ vi.mock('@tauri-apps/api/core', () => ({
 
 afterEach(() => {
   cleanup();
-  useEditorStore.setState({ waveform: null, activeWaveformChannel: 'luma', selectedImage: null, showOriginal: false });
+  useEditorStore.setState({
+    waveform: null,
+    activeWaveformChannel: 'luma',
+    selectedImage: null,
+    showOriginal: false,
+    scopesGeneration: null
+  });
   useScopePointerStore.setState({ pointer: null });
   useScopeReferenceStore.setState(useScopeReferenceStore.getInitialState());
   useSettingsStore.setState({ appSettings: null });
@@ -130,21 +136,35 @@ it('puts the ring where the pointer colour lies, and an edge arrow beyond the zo
   expect(beyond.x).toBeGreaterThan(230);
   expect(beyond.x).toBeLessThan(255);
 
-  useEditorStore.setState({ waveform: vector, activeWaveformChannel: 'vectorscope' });
+  useEditorStore.setState({ waveform: vector, activeWaveformChannel: 'vectorscope', scopesGeneration: 1 });
   const { container } = render(<StudioScopes />);
+  const img = container.querySelector('img')!;
+  Object.defineProperty(img, 'currentSrc', { get: () => img.src });
+  fireEvent.load(img);
   expect(container.querySelector('[data-pointer]')).toBeNull();
   act(() =>
     useScopePointerStore.setState({
-      pointer: { rgb: [200, 150, 120], luma: 160, vector: [110, 100], srgb: [200, 150, 120], lab: [65, 12, 18] }
+      pointer: {
+        generation: 1,
+        sample: { rgb: [200, 150, 120], luma: 160, vector: [110, 100], srgb: [200, 150, 120], lab: [65, 12, 18] }
+      }
     })
   );
   const ring = container.querySelector('[data-pointer="inside"] circle')!;
   expect([Number(ring.getAttribute('cx')), Number(ring.getAttribute('cy'))]).toEqual([110, 100]);
   // A colour beyond the 2× view: an arrow at the rim.
-  act(() => useEditorStore.setState({ waveform: { ...vector, vectorscopeZoom: 2 } }));
+  act(() =>
+    useEditorStore.setState({
+      waveform: { ...vector, vectorscope: '2b5f2c1e-8d3a-4f6b-9c2d-7e1a3b5c9d0f', vectorscopeZoom: 2 }
+    })
+  );
+  fireEvent.load(img);
   act(() =>
     useScopePointerStore.setState({
-      pointer: { rgb: [255, 0, 0], luma: 54, vector: [104, 28], srgb: [255, 0, 0], lab: [54.3, 80.8, 69.9] }
+      pointer: {
+        generation: 1,
+        sample: { rgb: [255, 0, 0], luma: 54, vector: [104, 28], srgb: [255, 0, 0], lab: [54.3, 80.8, 69.9] }
+      }
     })
   );
   expect(container.querySelector('[data-pointer="edge"]')).not.toBeNull();

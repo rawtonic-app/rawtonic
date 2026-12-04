@@ -1,4 +1,12 @@
-import { memo, useMemo, useRef, type KeyboardEvent as ReactKeyboardEvent } from 'react';
+import {
+  memo,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type RefObject,
+  type KeyboardEvent as ReactKeyboardEvent
+} from 'react';
 import { convertFileSrc } from '@tauri-apps/api/core';
 import { X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
@@ -153,12 +161,41 @@ const RimGauge = memo(function RimGauge({ sharesKey }: { sharesKey: string }) {
   );
 });
 
+interface ScopeImageFrame {
+  generation: number | null;
+  zoom: number;
+}
+
 /** The ring at the pointer's colour on the photograph, or an arrow at the
  * rim in its direction when it lies beyond the zoomed view. */
-function PointerRing({ zoom }: { zoom: number }) {
+const PointerRing = memo(function PointerRing({
+  img,
+  pending
+}: {
+  img: RefObject<HTMLImageElement | null>;
+  pending: RefObject<ScopeImageFrame | null>;
+}) {
+  const [decoded, setDecoded] = useState<ScopeImageFrame | null>(null);
+  useLayoutEffect(() => {
+    const element = img.current;
+    if (!element) return;
+    const onLoad = () => {
+      const next = pending.current;
+      if (next && element.currentSrc === element.src) setDecoded(next);
+    };
+    const onError = () => setDecoded(null);
+    element.addEventListener('load', onLoad);
+    element.addEventListener('error', onError);
+    if (element.complete && element.naturalWidth > 0) onLoad();
+    return () => {
+      element.removeEventListener('load', onLoad);
+      element.removeEventListener('error', onError);
+    };
+  }, [img, pending]);
+
   const pointer = useScopePointerStore((s) => s.pointer);
-  if (!pointer) return null;
-  const view = vectorscopeView(pointer.vector, zoom);
+  if (!decoded || !pointer || decoded.generation !== pointer.generation) return null;
+  const view = vectorscopeView(pointer.sample.vector, decoded.zoom);
   if (view.inside) {
     return (
       <g className="studio-scope-pointer" data-pointer="inside">
@@ -177,7 +214,7 @@ function PointerRing({ zoom }: { zoom: number }) {
       <polygon points="5,0 -3,-4 -3,4" />
     </g>
   );
-}
+});
 
 /** The sample points' markers: each point where its colour lies, or at the
  * rim in its direction beyond a zoomed view, numbered. */
@@ -344,12 +381,21 @@ export default memo(function StudioScopes() {
   const zoom = useSettingsStore((s) => (s.appSettings?.vectorscopeZoom === 2 ? 2 : 1));
   const showSkinRange = useSettingsStore((s) => s.appSettings?.vectorscopeSkinRange === true);
   const img = useRef<HTMLImageElement>(null);
+  const pending = useRef<ScopeImageFrame | null>(null);
   useEditorStoreDom(
     selectWaveform,
     (waveform) => {
       const src = scopeImage(waveform, mode);
       // Within a mode the old image stays until the next is decoded.
-      if (src && img.current && img.current.getAttribute('src') !== src) img.current.src = src;
+      const element = img.current;
+      if (!src || !element || element.getAttribute('src') === src) return;
+      // Record the generation when assigning the URL. A later histogram-only
+      // update can advance the store's generation before this PNG loads.
+      pending.current = {
+        generation: useEditorStore.getState().scopesGeneration,
+        zoom: waveform?.vectorscopeZoom ?? 1
+      };
+      element.src = src;
     },
     [mode, hasImage]
   );
@@ -421,7 +467,7 @@ export default memo(function StudioScopes() {
               <RimGauge sharesKey={rimKey} />
               <SampleMarkers zoom={imageZoom} />
               <ReferenceMarker zoom={imageZoom} />
-              <PointerRing zoom={imageZoom} />
+              {hasImage && <PointerRing img={img} pending={pending} />}
             </>
           ) : (
             <WaveformGraticule parade={mode === 'parade'} />
