@@ -392,14 +392,23 @@ impl Library {
         for asset in planned {
             insert_root(&tx, &asset.root, &asset.root_path)?;
             if let Some(id) = registered_id(&tx, &asset.root, &asset.rel)? {
-                // A photograph removed from the library comes back with its
-                // records, as an import of this batch (Previous Import).
-                let restored = Self::mark_added(&tx, &id)?;
-                if restored {
-                    record_import(&tx, &mut batch, &id)?;
+                if crate::removal::replaced_since_removal(&tx, &id, asset.size, &asset.fingerprint)?
+                {
+                    // Another file now has the removed photograph's name
+                    // (a camera's reused file name): its record describes a
+                    // file that is gone, so the new file comes in as a new
+                    // photograph rather than inheriting its edit.
+                    crate::removal::forget_removed(&tx, &id)?;
+                } else {
+                    // A photograph removed from the library comes back with
+                    // its records, as an import of this batch (Previous Import).
+                    let restored = Self::mark_added(&tx, &id)?;
+                    if restored {
+                        record_import(&tx, &mut batch, &id)?;
+                    }
+                    result.push((id, restored));
+                    continue;
                 }
-                result.push((id, restored));
-                continue;
             }
             let id = Uuid::new_v4().to_string();
             tx.execute(

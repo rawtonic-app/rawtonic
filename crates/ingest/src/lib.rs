@@ -1077,8 +1077,17 @@ pub(crate) fn import_pair(
             ..Default::default()
         })
     };
+    // The source is itself a photograph removed from this library (its
+    // file kept, e.g. one name of a hard link): that record, not a twin with
+    // the same bytes, is what comes back.
+    let removed_here = library
+        .asset_at(source)?
+        .filter(|asset| asset.removed && asset.path.is_file());
     // Detect duplicates by sampled fingerprint then full SHA, never by sampled hash alone.
-    let held = match library_copy(library, source)? {
+    let held = match removed_here
+        .map(Held::Photo)
+        .map_or_else(|| library_copy(library, source), |held| Ok(Some(held)))?
+    {
         Some(Held::Photo(asset)) => Some(asset),
         Some(Held::LostCompanion(owner, path)) => {
             return Ok(PairResult {
@@ -1131,7 +1140,9 @@ pub(crate) fn import_pair(
                 destination: Some(asset.path.clone()),
                 duplicate_of: (!restored).then(|| asset.path.clone()),
                 asset_id: Some(asset.id),
-                skipped: !restored,
+                // Nothing was copied (nor a backup made): a restored record
+                // counts as held, never as a verified copy (card eject).
+                skipped: true,
                 companion: kept,
                 ..Default::default()
             },
@@ -1843,7 +1854,9 @@ mod tests {
         let id = lib.asset_at(&copied).unwrap().unwrap().id;
         lib.remove_photos(std::slice::from_ref(&copied)).unwrap();
         let again = import_one(&lib, &source, "{orig}", 2, None, &AtomicBool::new(false)).unwrap();
-        assert!(!again.skipped, "brought back");
+        // Nothing was copied: a restore counts as held (never a verified
+        // copy that would let the card be ejected).
+        assert!(again.skipped, "restored, not copied");
         assert_eq!(again.asset_id.as_deref(), Some(id.as_str()));
         assert_eq!(again.duplicate_of, None);
         assert!(!lib.asset(&id).unwrap().removed);

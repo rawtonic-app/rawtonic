@@ -267,3 +267,31 @@ fn a_removed_photos_companion_leaves_the_listing_with_it() {
         vec![Path::new("A.ARW").to_path_buf(), "A.JPG".into()]
     );
 }
+
+#[test]
+fn another_file_at_a_removed_photos_place_comes_in_as_a_new_photo() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("Catalog");
+    let lib = Library::create(&dir, "Catalog", Mode::Catalog).unwrap();
+    fs::create_dir_all(tmp.path().join("Shoot")).unwrap();
+    let shoot = tmp.path().join("Shoot").canonical().unwrap();
+    let a = shoot.join("DSC_0001.NEF");
+    photo(&a, 5);
+    let asset = lib.add_asset(&a).unwrap();
+    let mut metadata = lib.metadata(&asset.id).unwrap();
+    metadata.rating = 5;
+    lib.set_metadata(&asset.id, &metadata).unwrap();
+    lib.remove_photos(std::slice::from_ref(&a)).unwrap();
+    // The camera reuses the file name for another picture.
+    photo(&a, 6);
+    let report = lib.add_files(std::slice::from_ref(&a)).unwrap();
+    assert_eq!(report.added.len(), 1);
+    let now = lib.asset_at(&a).unwrap().unwrap();
+    assert_ne!(now.id, asset.id, "a new photograph, not the removed one");
+    assert_eq!(
+        lib.metadata(&now.id).unwrap().rating,
+        0,
+        "no inherited edit"
+    );
+    assert_eq!(visible(&lib), 1);
+}
