@@ -97,14 +97,18 @@ else
   fi
   {
     cat "$DIR/prompt.md"
-    # shellcheck disable=SC2016  # backticks are Markdown here
-    printf '\n## The change\n\nReview the commits `%s..HEAD` (HEAD %s). Read them with `git log %s..HEAD` and `git diff %s...HEAD`.\n\n' \
-      "$BASE" "$HEAD_SHA" "$BASE" "$BASE"
-    git log --format='- %s' "$BASE"..HEAD
-    printf '\n'
-    git diff --stat "$BASE"...HEAD
-    # A later round checks the earlier findings and the commits since then.
-    [ "$FULL" != 1 ] || python3 "$DIR/earlier_round.py" "$(git rev-parse --git-dir)/rawtonic-review" "$HEAD_SHA"
+    if [ -n "$PREVIOUS" ]; then
+      python3 "$DIR/earlier_round.py" "$(git rev-parse --git-dir)/rawtonic-review" "$HEAD_SHA"
+      printf '\n## Commits since earlier review\n\n'
+      git log --format='- %h %s' "$PREVIOUS..$HEAD_SHA"
+    else
+      # shellcheck disable=SC2016  # backticks are Markdown here
+      printf '\n## The change\n\nReview the commits `%s..HEAD` (HEAD %s). Read them with `git log %s..HEAD` and `git diff %s...HEAD`.\n\n' \
+        "$BASE" "$HEAD_SHA" "$BASE" "$BASE"
+      git log --format='- %s' "$BASE"..HEAD
+      printf '\n'
+      git diff --stat "$BASE"...HEAD
+    fi
   } >"$PROMPT"
 fi
 
@@ -112,6 +116,13 @@ case "${REVIEWER:=codex}" in
   codex|claude) ;;
   *) echo "review: unknown reviewer: $REVIEWER" >&2; exit 2 ;;
 esac
+
+if [ -n "$PREVIOUS" ]; then
+  python3 "$DIR/verified_diff.py" --base "$PREVIOUS" --head "$HEAD_SHA" --exact-base >"$DIFF" || {
+    echo "review: incremental input verification failed; no review was requested" >&2; exit 3;
+  }
+  { printf '\n## Incremental diff since earlier review (%s to %s)\n\n' "$PREVIOUS" "$HEAD_SHA"; cat "$DIFF"; } >>"$PROMPT"
+fi
 
 if [ -n "${RAWTONIC_REVIEWER:-}" ]; then
   # shellcheck disable=SC2086  # a command with arguments on purpose
@@ -123,17 +134,11 @@ elif [ "$REVIEWER" = claude ]; then
   # Read-only by construction: only the read-only built-in tools (no Bash: even
   # `git diff --output` writes), no MCP servers, no user/project settings and
   # their permission allowances; the commits and the diff go into the prompt.
-  if [ -z "$PLAN" ]; then
+  if [ -z "$PLAN" ] && [ -z "$PREVIOUS" ]; then
     python3 "$DIR/verified_diff.py" --base "$BASE" --head "$HEAD_SHA" >"$DIFF" || {
       echo "review: input verification failed; no review was requested" >&2; exit 3;
     }
     { printf '\n## Commits\n\n'; git log "$BASE"..HEAD; printf '\n## Diff\n\n'; cat "$DIFF"; } >>"$PROMPT"
-  fi
-  if [ -n "$PREVIOUS" ]; then
-    python3 "$DIR/verified_diff.py" --base "$PREVIOUS" --head "$HEAD_SHA" --exact-base >"$DIFF" || {
-      echo "review: incremental input verification failed; no review was requested" >&2; exit 3;
-    }
-    { printf '\n## Incremental diff since earlier review (%s to %s)\n\n' "$PREVIOUS" "$HEAD_SHA"; cat "$DIFF"; } >>"$PROMPT"
   fi
   # shellcheck disable=SC2015  # the || branch handles a failure of either step
   claude -p --model "$MODEL" --tools Read,Grep,Glob --setting-sources '' --strict-mcp-config \

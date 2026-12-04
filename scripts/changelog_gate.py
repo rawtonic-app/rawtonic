@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""A change to user-facing code needs a CHANGELOG.md entry (gate of scripts/check.sh).
+"""A change to user-facing code needs a changelog fragment (gate of scripts/check.sh).
 
 Compares $(git merge-base $CHECK_BASE HEAD)..HEAD (default $CHECK_BASE:
-origin/main) and fails when that diff changes user-facing code but not
-CHANGELOG.md. User-facing is decided by path only:
+origin/main) and fails when that diff changes user-facing code without
+adding or updating a valid changelog.d/<ticket>.md fragment. User-facing is decided by path only:
 
   src/**            except *.test.ts(x) and src/test/
   src-tauri/src/**
@@ -24,17 +24,18 @@ import subprocess
 import sys
 from pathlib import Path
 
+from release.changelog_fragments import FRAGMENT, FRAGMENT_LOCATION, parse
+
 ROOT = Path(__file__).resolve().parent.parent
 
-CHANGELOG = "CHANGELOG.md"
 USER_FACING_FILES = {"src-tauri/tauri.conf.json"}
 TEST_DIRS = ("src/test/",)
 LICENCE_PREFIX = "src-tauri/resources/licenses/"
 OPT_OUT = "changelog: none"
 
 MESSAGE = (
-    "CHANGELOG.md is not changed but the branch changes user-facing code: "
-    "add an entry under '## Unreleased' (or put a line 'Changelog: none' in "
+    "The branch changes user-facing code without a changelog fragment: "
+    "add changelog.d/<ticket>.md (or put a line 'Changelog: none' in "
     "a commit message when the change has no user-visible effect)."
 )
 
@@ -71,7 +72,19 @@ def report():
     base = git("merge-base", os.environ.get("CHECK_BASE", "origin/main"), "HEAD").strip()
     files = git("diff", "--no-renames", "--name-only", "-z", f"{base}..HEAD").split("\0")
     user_facing = sorted(f for f in files if f and is_user_facing(f))
-    logged = CHANGELOG in files
+    fragments = git("diff", "--no-renames", "--diff-filter=AMT", "--name-only",
+                    "-z", f"{base}..HEAD", "--", "changelog.d/").split("\0")
+    logged = False
+    for path in fragments:
+        if not FRAGMENT_LOCATION.fullmatch(path):
+            continue
+        if not FRAGMENT.fullmatch(path):
+            raise ValueError(f"{path}: expected changelog.d/<ticket>.md")
+        try:
+            parse(git("show", f"HEAD:{path}"))
+        except ValueError as exc:
+            raise ValueError(f"{path}: {exc}") from exc
+        logged = True
     messages = git("log", "--format=%B", f"{base}..HEAD")
     opt_out = any(line.strip().lower() == OPT_OUT for line in messages.splitlines())
     return user_facing, logged, opt_out
@@ -83,14 +96,11 @@ def main():
     except GitError as exc:
         print(f"changelog gate: {exc}", file=sys.stderr)
         return 2
+    except ValueError as exc:
+        print(f"changelog gate: {exc}", file=sys.stderr)
+        return 1
     if not user_facing or logged or opt_out:
         return 0
-    if len(user_facing) == 1:
-        print(f"CHANGELOG.md is not changed but the branch changes user-facing code "
-              f"({user_facing[0]}): add an entry under '## Unreleased' (or put a line "
-              f"'Changelog: none' in a commit message when the change has no "
-              f"user-visible effect).", file=sys.stderr)
-        return 1
     print(MESSAGE, file=sys.stderr)
     for path in user_facing[:20]:
         print(f"  user-facing: {path}", file=sys.stderr)

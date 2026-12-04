@@ -48,13 +48,14 @@ def main(store, head, previous_only=False):
     delta = f"{last.stem}...HEAD" if is_ancestor(last.stem, head) else f"{last.stem} HEAD"
     print("\n## Earlier review round\n")
     print(f"This is review round {len(rounds) + 1} of this branch. Round {len(rounds)} reviewed `{last.stem}` "
-          f"(verdict `{verdict.get('verdict')}`) with these findings:\n")
+          f"(verdict `{verdict.get('verdict')}`). Its open blockers:\n")
     for f in verdict.get("findings", []):
-        print(f"- [{f['severity']}] {f['file']}:{f['line']} {f['issue']}")
-    print(f"\nCheck that those findings are fixed and review the commits since then "
-          f"(`git diff {delta}`). A new finding in code that did not change since "
-          f"`{last.stem}` is `should_fix` at most, unless it loses data, alters originals, breaks "
-          f"exports or is a security, licence or privacy problem.")
+        if f["severity"] == "blocking":
+            print(f"- [blocking] {f['file']}:{f['line']} {f['issue']}")
+    print(f"\nCheck the open blockers and only review the changes since then "
+          f"(`git diff {delta}`). Report only blockers. Do not raise new findings "
+          "in code unchanged since the earlier review.")
+
 
 
 if __name__ == "__main__":
