@@ -33,7 +33,7 @@ RUST_GLOBAL_PREFIXES = ("vendor/", ".cargo/", ".config/")
 RUST_GLOBAL_FILES = {"Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "deny.toml"}
 DEPS_FILES = {"Cargo.toml", "Cargo.lock", "deny.toml"}
 # Need no gate beyond the legal step check.sh always runs.
-DOC_PREFIXES = ("docs/", "licenses/", "third_party/", "packaging/", ".github/")
+DOC_PREFIXES = ("docs/", "changelog.d/", "licenses/", "third_party/", "packaging/", ".github/")
 
 
 def git(*args):
@@ -43,10 +43,11 @@ def git(*args):
 def changed_files():
     try:
         base = git("merge-base", os.environ.get("CHECK_BASE", "origin/main"), "HEAD").strip()
+        files = set(git("diff", "--no-renames", "--name-only", "-z", base).split("\0"))
+        files.update(git("ls-files", "--others", "--exclude-standard", "-z").split("\0"))
     except subprocess.CalledProcessError:
         return None
-    files = set(git("diff", "--name-only", base).split())
-    files |= set(git("ls-files", "--others", "--exclude-standard").split())
+    files.discard("")
     return sorted(files)
 
 
@@ -63,6 +64,42 @@ def workspace():
             if d["name"] in names:
                 users.setdefault(d["name"], set()).add(p["name"])
     return dirs, users
+
+
+ARTEFACT_PACKAGES = {"rawtonic-engine", "rawtonic-gpu", "rawtonic-rawdecode"}
+ARTEFACT_PREFIXES = ("crates/engine/", "crates/gpu/", "crates/rawdecode/")
+
+
+def artefact_needed(files):
+    if files is None:
+        return True
+    for path in files:
+        if (path.startswith(ARTEFACT_PREFIXES + RUST_GLOBAL_PREFIXES)
+                or path in RUST_GLOBAL_FILES
+                or path == "scripts/artefact_gate.sh"
+                or "shaders" in Path(path).parts
+                or Path(path).suffix.lower() in {".wgsl", ".glsl", ".hlsl", ".metal", ".vert", ".frag", ".spv"}):
+            return True
+    # Local dependencies such as rawler and recipe also feed the test. Look up
+    # their current dependency graph so a newly added crate is covered too.
+    package_paths = [p for p in files if p.startswith(("crates/", "third_party/"))]
+    if not package_paths:
+        return False
+    try:
+        dirs, users = workspace()
+    except (OSError, ValueError, subprocess.CalledProcessError):
+        return True
+    todo = [name for directory, name in dirs.items()
+            if any(p.startswith(directory + "/") for p in package_paths)]
+    seen = set()
+    while todo:
+        package = todo.pop()
+        if package in ARTEFACT_PACKAGES:
+            return True
+        if package not in seen:
+            seen.add(package)
+            todo.extend(users.get(package, ()))
+    return False
 
 
 def main():
@@ -113,4 +150,9 @@ def main():
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    if sys.argv[1:] == ["--artefact-skip-reason"]:
+        if not artefact_needed(changed_files()):
+            print("no rendering, shader, or rendering dependency changes against " +
+                  os.environ.get("CHECK_BASE", "origin/main"))
+    else:
+        sys.exit(main())
