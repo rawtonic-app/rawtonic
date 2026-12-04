@@ -1,0 +1,167 @@
+//! Remove from Library (RFL1, G40): photographs leave the library, their
+//! files and sidecars stay untouched; Undo and an explicit import bring
+//! them back with their records.
+use rawtonic_catalog::folder_sync::{SyncOptions, is_photo};
+use rawtonic_catalog::{Library, Mode, Rule};
+use rawtonic_fs::Canonical;
+use std::{fs, path::Path, sync::atomic::AtomicBool};
+
+fn photo(path: &Path, seed: u8) {
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let mut bytes = vec![seed; 300_000];
+    bytes[150_000] = seed.wrapping_add(1);
+    fs::write(path, bytes).unwrap();
+}
+
+fn visible(lib: &Library) -> usize {
+    lib.summary().unwrap().assets
+}
+
+#[test]
+fn removed_photos_keep_their_files_and_come_back_on_undo_with_their_records() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("Job");
+    let lib = Library::create(&dir, "Job", Mode::Session).unwrap();
+    let a = dir.join("Capture/A.ARW");
+    let b = dir.join("Capture/B.ARW");
+    photo(&a, 1);
+    photo(&b, 2);
+    let sidecar = dir.join("Capture/A.ARW.rrdata");
+    fs::write(&sidecar, b"{\"keep\":true}").unwrap();
+    let xmp = dir.join("Capture/A.xmp");
+    fs::write(&xmp, b"<x/>").unwrap();
+    let asset = lib.add_asset(&a).unwrap();
+    lib.add_asset(&b).unwrap();
+    let mut metadata = lib.metadata(&asset.id).unwrap();
+    metadata.rating = 4;
+    lib.set_metadata(&asset.id, &metadata).unwrap();
+    lib.save_editor_state(
+        &asset.id,
+        &serde_json::json!({"adjustments":{"exposure":1}}),
+    )
+    .unwrap();
+    let album = lib.create_collection("Picks", None).unwrap();
+    lib.add_to_collection(&album.id, std::slice::from_ref(&asset.id))
+        .unwrap();
+    let before: Vec<_> = [&a, &sidecar, &xmp]
+        .iter()
+        .map(|p| fs::read(p).unwrap())
+        .collect();
+    assert_eq!(visible(&lib), 2);
+
+    let removal = lib.remove_photos(&[a.clone()]).unwrap();
+    assert_eq!(removal.removed, vec![asset.id.clone()]);
+    assert!(removal.not_in_library.is_empty());
+
+    // The file, its sidecar and its XMP are untouched.
+    let after: Vec<_> = [&a, &sidecar, &xmp]
+        .iter()
+        .map(|p| fs::read(p).unwrap())
+        .collect();
+    assert_eq!(before, after);
+    // Gone from every view: counts, searches, albums; listed as removed.
+    assert_eq!(visible(&lib), 1);
+    assert!(lib.search(&Rule::text("A.ARW")).unwrap().is_empty());
+    assert!(lib.collection_assets(&album.id).unwrap().is_empty());
+    assert_eq!(
+        lib.removed_below(&dir.join("Capture")).unwrap(),
+        vec![Path::new("A.ARW").to_path_buf()]
+    );
+    let index = lib.index_entries().unwrap();
+    assert!(index.values().any(|e| e.id == asset.id && e.removed));
+    // Removing it again changes nothing (no second Undo step).
+    assert!(lib.remove_photos(&[a.clone()]).unwrap().removed.is_empty());
+    // An edit's implicit registration does not bring it back.
+    lib.add_asset(&a).unwrap();
+    assert_eq!(visible(&lib), 1);
+
+    // Undo: back with its rating, edit and album.
+    assert_eq!(
+        lib.set_removed(&removal.removed, false).unwrap(),
+        removal.removed
+    );
+    assert_eq!(visible(&lib), 2);
+    let back = lib.asset_at(&a).unwrap().unwrap();
+    assert_eq!(back.id, asset.id);
+    assert_eq!(back.rating, 4);
+    assert!(lib.editor_state(&asset.id).unwrap().is_some());
+    assert_eq!(lib.collection_assets(&album.id).unwrap().len(), 1);
+    assert!(lib.removed_below(&dir).unwrap().is_empty());
+    // Redo.
+    assert_eq!(
+        lib.set_removed(&removal.removed, true).unwrap(),
+        removal.removed
+    );
+    assert_eq!(visible(&lib), 1);
+}
+
+#[test]
+fn an_import_of_a_removed_photo_brings_it_back_and_synchronize_offers_it_as_new() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("Catalog");
+    let lib = Library::create(&dir, "Catalog", Mode::Catalog).unwrap();
+    fs::create_dir_all(tmp.path().join("Shoot")).unwrap();
+    let shoot = tmp.path().join("Shoot").canonical().unwrap();
+    let a = shoot.join("A.NEF");
+    let never = shoot.join("B.NEF");
+    photo(&a, 3);
+    photo(&never, 4);
+    let asset = lib.add_asset(&a).unwrap();
+    assert_eq!(lib.folders().unwrap()[0].photos, 1);
+
+    // A listed file never registered leaves the views too; a path that is
+    // no file is left alone.
+    let gone = shoot.join("Gone.NEF");
+    let removal = lib
+        .remove_photos(&[a.clone(), never.clone(), gone.clone()])
+        .unwrap();
+    assert_eq!(removal.removed.len(), 2);
+    assert_eq!(removal.not_in_library, vec![gone]);
+    assert!(a.is_file() && never.is_file());
+    assert_eq!(visible(&lib), 0);
+    assert!(lib.folders().unwrap().iter().all(|f| f.photos == 0));
+    let mut listed = lib.removed_below(&shoot).unwrap();
+    listed.sort();
+    assert_eq!(
+        listed,
+        vec![Path::new("A.NEF").to_path_buf(), "B.NEF".into()]
+    );
+    // Synchronize Folder offers the files as new, as Lightroom does.
+    let cancel = AtomicBool::new(false);
+    let plan = lib
+        .scan_folder_sync(
+            Some(&shoot),
+            &SyncOptions {
+                accept: &is_photo,
+                cancel: &cancel,
+                progress: &|_| {},
+            },
+        )
+        .unwrap();
+    let mut new: Vec<_> = plan.new_files.iter().map(|f| f.path.clone()).collect();
+    new.sort();
+    assert_eq!(new, vec![a.clone(), never.clone()]);
+    assert!(plan.removed.is_empty());
+    // Nor is a removed photograph offline when its file goes.
+    fs::remove_file(&never).unwrap();
+    lib.check_files().unwrap();
+    assert!(lib.offline_in(&shoot, false).unwrap().is_empty());
+
+    // Importing the file brings the photograph back with its record.
+    let report = lib.add_files(std::slice::from_ref(&a)).unwrap();
+    assert_eq!(report.known.len(), 1);
+    assert_eq!(lib.asset_at(&a).unwrap().unwrap().id, asset.id);
+    assert_eq!(visible(&lib), 1);
+}
+
+#[test]
+fn a_session_does_not_take_a_file_outside_it_to_remove() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("Job");
+    let lib = Library::create(&dir, "Job", Mode::Session).unwrap();
+    let outside = tmp.path().join("Elsewhere/C.ARW");
+    photo(&outside, 5);
+    let removal = lib.remove_photos(&[outside.clone()]).unwrap();
+    assert!(removal.removed.is_empty());
+    assert_eq!(removal.not_in_library, vec![outside]);
+}

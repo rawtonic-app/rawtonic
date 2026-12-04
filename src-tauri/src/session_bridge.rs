@@ -693,7 +693,8 @@ fn index_folder(lib: &Library) -> anyhow::Result<Vec<SkippedDuplicate>> {
     let sidecars = rawtonic_metadata::sidecars::Sidecars::new();
     for photo in session_photos(lib)? {
         if let Some(asset) = known.get(&photo) {
-            if !asset.needs_metadata_adoption {
+            // Removed from the library, its file kept: it stays out.
+            if asset.removed || !asset.needs_metadata_adoption {
                 continue;
             }
             // Neutral files without sidecars need no more per-asset DB

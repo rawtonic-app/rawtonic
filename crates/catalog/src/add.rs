@@ -392,7 +392,7 @@ impl Library {
         for asset in planned {
             insert_root(&tx, &asset.root, &asset.root_path)?;
             if let Some(id) = registered_id(&tx, &asset.root, &asset.rel)? {
-                Self::mark_present(&tx, &id)?;
+                Self::mark_added(&tx, &id)?;
                 result.push((id, false));
                 continue;
             }
@@ -542,7 +542,7 @@ impl Library {
                     return Ok(None);
                 }
                 if let Some(id) = self.registered_id(&place.root, &place.rel)? {
-                    Self::mark_present(&self.conn, &id)?;
+                    Self::mark_added(&self.conn, &id)?;
                     report.known.push(self.asset(&id)?);
                     return Ok(None);
                 }
