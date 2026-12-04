@@ -222,6 +222,8 @@ export default memo(function AdjustmentControl({
     const key = (event: globalThis.KeyboardEvent) => {
       if (event.key !== 'Alt') return;
       event.preventDefault();
+      // Option takes over a held label: no peek at the default under the view.
+      if (event.type === 'keydown') stopPeekRef.current();
       showView(event.type === 'keydown');
     };
     const hide = () => showView(false);

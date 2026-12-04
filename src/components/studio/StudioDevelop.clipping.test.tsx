@@ -122,6 +122,30 @@ describe('Option-drag clipping view on the tone sliders (CLP1)', () => {
     expect(view()).toBeNull();
   });
 
+  it('cancels the held label peek at the default when Option takes over', () => {
+    useEditorStore.setState((state) => ({ adjustments: { ...state.adjustments, whites: 30 } }));
+    mount();
+    openGroups();
+    const light = screen.getByRole('slider', { name: 'Exposure' }).closest('details') as HTMLElement;
+    const label = within(light).getByText('Whites');
+    label.setPointerCapture = vi.fn();
+    const row = label.closest('.adjustment-control')!;
+    fireEvent.pointerDown(label, { button: 0, clientX: 10, pointerId: 9 });
+    fireEvent.keyDown(window, { key: 'Alt' });
+    expect(view()).toBe('highlights');
+    // The hold's time passes: no peek at the default starts under the view.
+    vi.advanceTimersByTime(1000);
+    expect(row.classList.contains('is-peeking')).toBe(false);
+    expect(useEditorStore.getState().previewOverride).toBeNull();
+    // Moving scrubs, with the view still shown.
+    fireEvent.pointerMove(label, { clientX: 30, altKey: true, pointerId: 9 });
+    vi.advanceTimersByTime(50);
+    expect(value('whites')).not.toBe(30);
+    expect(view()).toBe('highlights');
+    fireEvent.pointerUp(label, { pointerId: 9 });
+    expect(view()).toBeNull();
+  });
+
   it('keeps Option for fine control where Develop renders without the display variants', () => {
     const settings = useSettingsStore.getState();
     useSettingsStore.setState({
