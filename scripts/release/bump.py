@@ -6,7 +6,7 @@
 Sets VERSION in package.json, the two top entries of package-lock.json,
 src-tauri/Cargo.toml, src-tauri/tauri.conf.json and the `rawtonic-app` rows of
 both THIRD_PARTY_NOTICES.md copies, and turns the CHANGELOG's `## Unreleased`
-text into `## VERSION — DATE` under a new, empty `## Unreleased`. Workspace
+text and ticket fragments into `## VERSION — DATE` under a new, empty `## Unreleased`. Workspace
 crates stay 0.1.0. Cargo.lock is left to `cargo update -p rawtonic-app --offline`.
 Fails without changing anything when a spot is not found or Unreleased is empty.
 """
@@ -15,6 +15,8 @@ import json
 import re
 import sys
 from pathlib import Path
+
+from changelog_fragments import collect
 
 
 def bump(root: Path, version: str, date: str) -> dict:
@@ -42,15 +44,15 @@ def bump(root: Path, version: str, date: str) -> dict:
     m = re.search(r"^## Unreleased\n(.*?)(?=^## )", changelog, re.S | re.M)
     if not m:
         raise ValueError("CHANGELOG.md has no '## Unreleased' section followed by a release")
-    text = m.group(1).strip()
+    text, fragments = collect(root, m.group(1))
     if not text:
-        raise ValueError("CHANGELOG.md: '## Unreleased' is empty; write the release's section first")
+        raise ValueError("CHANGELOG.md: '## Unreleased' is empty and no fragments were found")
     if re.search(rf"^## {re.escape(version)} ", changelog, re.M):
         raise ValueError(f"CHANGELOG.md has a {version} section already")
     edits["CHANGELOG.md"] = (
         changelog[: m.start()] + f"## Unreleased\n\n## {version} — {date}\n\n{text}\n\n" + changelog[m.end():]
     )
-    return {"old": old, "edits": edits}
+    return {"old": old, "edits": edits, "fragments": fragments}
 
 
 def main():
@@ -67,6 +69,8 @@ def main():
         sys.exit(f"bump: {error}")
     for rel, text in result["edits"].items():
         (args.root / rel).write_text(text)
+    for rel in result["fragments"]:
+        (args.root / rel).unlink()
     print(f"bump: {result['old']} -> {args.version} in {', '.join(sorted(result['edits']))}")
 
 

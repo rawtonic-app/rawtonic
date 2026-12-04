@@ -175,6 +175,26 @@ class Bump(unittest.TestCase):
         self.assertTrue(edits["CHANGELOG.md"].startswith(
             "# Changelog\n\n## Unreleased\n\n## 0.2.0 — 2026-11-02\n\nText.\n\n### Highlights\n\n- x\n\n## 0.1.0 — "))
 
+    def test_bump_collects_fragments_in_ticket_order_and_consumes_them(self):
+        root = self.tree()
+        folder = root / "changelog.d"
+        folder.mkdir()
+        (folder / "Z2.md").write_text("### Highlights\n\n- Later.\n")
+        (folder / "A1.md").write_text("### Highlights\n\n- Earlier.\n")
+        (folder / "B1.md").write_text("### Fixes\n\n- Fixed.\n")
+        subprocess.run([sys.executable, bump.__file__, "0.2.0", "2026-11-02",
+                        "--root", str(root)], check=True, capture_output=True, text=True)
+        log = (root / "CHANGELOG.md").read_text()
+        self.assertIn("Text.\n\n### Highlights\n\n- x\n\n- Earlier.\n\n- Later.\n\n### Fixes\n\n- Fixed.", log)
+        self.assertEqual(list(folder.iterdir()), [])
+
+    def test_fragments_can_supply_the_whole_unreleased_section(self):
+        root = self.tree(unreleased="")
+        folder = root / "changelog.d"
+        folder.mkdir()
+        (folder / "A1.md").write_text("### Fixes\n\n- Fixed.\n")
+        self.assertIn("- Fixed.", bump.bump(root, "0.2.0", "2026-11-02")["edits"]["CHANGELOG.md"])
+
     def test_empty_unreleased_fails(self):
         with self.assertRaisesRegex(ValueError, "empty"):
             bump.bump(self.tree(unreleased=""), "0.2.0", "2026-11-02")
