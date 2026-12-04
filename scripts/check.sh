@@ -16,6 +16,8 @@
 # Rust tests use cargo-nextest when installed (faster), else cargo test.
 set -eu
 cd "$(dirname "$0")/.."
+# Compiler cache on hosts that opt in (RAWTONIC_SCCACHE=1); no-op elsewhere.
+. scripts/sccache_env.sh
 QUICK=0; BRIEF=0; CHANGED=0; BENCH=0
 for arg in "$@"; do
   case "$arg" in
