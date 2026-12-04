@@ -274,7 +274,8 @@ describe('scope updates', () => {
     update(10);
     const plot = () => document.querySelector('.studio-histogram-plot .histogram-red')!.getAttribute('d');
     const curve = () => document.querySelector('.curve-histogram')!.getAttribute('d');
-    const scope = () => document.querySelector('.studio-scope-plot img')!.getAttribute('src');
+    // The plot has two layers; the newest PNG goes into the one not on screen.
+    const scope = () => document.querySelector('.studio-scope-plot img[src]')?.getAttribute('src');
     const before = [plot(), curve(), scope()];
     expect(before.every(Boolean)).toBe(true);
 

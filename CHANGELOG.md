@@ -3,6 +3,7 @@
 ## Unreleased
 
 - **A photo outside the library now says why "Add to library" is greyed out.** In the filmstrip's right-click menu for such a photo, the action waits while a library is open and busy (being created, opened or imported into), and the row now names the reason in its tooltip, in all 13 languages, also while the pointer rests on the row's text; before, the greyed-out row said nothing. Without a library the action stays available and offers to create or open one first, as before.
+- **The scope plot and the vectorscope pointer ring now change together, in one render.** In alpha.25 the ring could still sit over a new plot for one frame (11 of 1231 painted frames over 200 plot swaps, measured in Chromium). The plot now keeps the image the ring is drawn for until the new image is decoded, then one render puts the new plot on screen and moves the ring, in every scope mode. The overlays that follow the zoom (the graticule's targets, the sample points and the reference point) are drawn at the zoom of the plot on screen too, not of the one still being decoded. If loading or decoding fails, the plot stays as it was.
 
 ## 0.1.0-alpha.25 — 2026-12-04
 
