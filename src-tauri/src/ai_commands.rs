@@ -2346,7 +2346,12 @@ impl Origin {
 /// click under an export waited 61-67 s for that fetch and the graph's
 /// build, about 31 s with both done). Never for a Sky mask made ahead or a
 /// pending one computed as a photo opens; opening the masking tools
-/// fetches nothing (PRIVACY.md).
+/// fetches nothing (PRIVACY.md). Once fetched, Subject masks computed
+/// later (also a pending one at export) run the low-peak graph, as after a
+/// Subject request's fetch before: which file is installed decides the
+/// graph, and the same installed files give the same masks and exports;
+/// the two graphs' full-size selections differ in 0-37 pixels by at most
+/// 1/255 (MEM21, docs/MODELS.md).
 fn starts_low_peak_fetch(kind: AutoMask, download: bool, origin: Option<Origin>) -> bool {
     download
         && match kind {
@@ -3217,6 +3222,12 @@ pub async fn preload_ai_mask_models(
 /// benchmark-results/aimem8-2026-12-04, ceiling (b)). Before, only the
 /// next launch built it. Local work, no network; a click that loads the
 /// model first builds it itself and this finds nothing left to build.
+/// Where AI runs and exports take turns (`memory_turns`), an export
+/// asked for before the load starts cancels it (the warm-up's task, its
+/// check right after taking the turn); one asked for during the load (it
+/// cannot be stopped) waits for it, up to about 13 s on the 680M, as it
+/// waits for the launch's warm-up or a Subject mask computed ahead as a
+/// photo opens (a load and a 17 s run) today.
 pub(crate) fn build_fetched_low_peak_graph_ahead(app_handle: &tauri::AppHandle) {
     let app = app_handle.clone();
     tauri::async_runtime::spawn(async move {
