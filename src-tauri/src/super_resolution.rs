@@ -32,7 +32,7 @@ async fn model(
         &ai_state.super_resolution,
         &REFRESH,
         async || {
-            download && shared_attempt(&GPU_FETCH, async || fetch_full_gpu_graph(app_handle, &models_dir).await).await
+            download && shared_attempt(&GPU_FETCH, async || fetch_gpu_graph(app_handle, &models_dir).await).await
         },
         async |current: Arc<Model>| {
             Ok(tokio::task::spawn_blocking(move || current.gpu_graph_ready()).await?)
@@ -93,7 +93,7 @@ async fn model(
         )
         .await?;
         shared_attempt(&GPU_FETCH, async || {
-            fetch_full_gpu_graph(app_handle, &models_dir).await
+            fetch_gpu_graph(app_handle, &models_dir).await
         })
         .await;
     }
@@ -209,7 +209,6 @@ static REFRESH: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 /// The fp16 graph's download, shared by calls that overlap (`shared_attempt`).
 static GPU_FETCH: Attempts = Attempts::new();
-static FAST_GPU_FETCH: Attempts = Attempts::new();
 
 /// The loaded model (`None`: nothing loaded yet), replaced by `reload`'s
 /// when `fetch` (the optional fp16 download; `false` for export workers)
@@ -285,34 +284,29 @@ async fn shared_attempt(attempts: &Attempts, attempt: impl AsyncFnOnce() -> bool
 /// lack it, and without it the original graph runs. An unreadable
 /// installed copy counts as missing (replaced only after the download's
 /// SHA-256 check). PRIVACY.md names this download.
-async fn fetch_full_gpu_graph(app_handle: &tauri::AppHandle, models_dir: &std::path::Path) -> bool {
-    fetch_gpu_graph(
-        app_handle,
-        models_dir,
-        rawtonic_superres::GPU_ONNX_FILE,
-        rawtonic_superres::GPU_ONNX_SHA256,
-        "Super Resolution GPU Model",
-    )
-    .await
-}
-
-async fn fetch_gpu_graph(
-    app_handle: &tauri::AppHandle,
-    models_dir: &std::path::Path,
-    file: &str,
-    sha: &str,
-    name: &str,
-) -> bool {
+async fn fetch_gpu_graph(app_handle: &tauri::AppHandle, models_dir: &std::path::Path) -> bool {
+    let file = rawtonic_superres::GPU_ONNX_FILE;
+    let sha = rawtonic_superres::GPU_ONNX_SHA256;
     if !cfg!(any(target_os = "windows", target_os = "linux"))
         || rawtonic_onnx::models_run_on_cpu_only()
         || verify_sha256(&models_dir.join(file), sha).unwrap_or(false)
     {
         return false;
     }
-    match download_verified(app_handle, models_dir, file, sha, name).await {
+    match download_verified(
+        app_handle,
+        models_dir,
+        file,
+        sha,
+        "Super Resolution GPU Model",
+    )
+    .await
+    {
         Ok(()) => true,
         Err(error) => {
-            log::warn!("Optional {name} unavailable; using the original graph: {error:#}");
+            log::warn!(
+                "Optional Super Resolution GPU graph unavailable; using the original graph: {error:#}"
+            );
             false
         }
     }
@@ -351,17 +345,8 @@ pub async fn prepare_super_resolution(app_handle: tauri::AppHandle) -> Result<Pr
         .map_err(|e| format!("Super Resolution model unavailable: {e:#}"))?;
     let mut fast_error = install_fast(&app_handle, &models_dir, &model).await.err();
     if fast_error.is_none() && model.uses_onnx() {
-        shared_attempt(&FAST_GPU_FETCH, async || {
-            fetch_gpu_graph(
-                &app_handle,
-                &models_dir,
-                rawtonic_superres::SINGLE_GPU_ONNX_FILE,
-                rawtonic_superres::SINGLE_GPU_ONNX_SHA256,
-                "Super Resolution Fast GPU Model",
-            )
-            .await
-        })
-        .await;
+        // Fast fp16 can be installed locally. The pinned pack does not
+        // carry it yet, so preparation only downloads the required fp32 graph.
         // Loaded (and on a GPU checked) now, not at the first Fast tile of
         // an export (`Model::load_fast`); a graph that does not load counts
         // as unavailable, so a new recipe starts with Full.
