@@ -285,6 +285,23 @@ describe('History after a hold that came back', () => {
     expect(redoable()).toBe(true);
   });
 
+  it('also keeps the recipe as it was for Kelvin, which first switches the white balance to Custom', () => {
+    setKelvinTarget(PATH, { temperature: 5200, tint: 8 });
+    hook();
+    const first = { ...structuredClone(INITIAL_ADJUSTMENTS), contrast: 10 };
+    editor().pushHistory(first);
+    editor().undo();
+    down('t', 'KeyT');
+    arrow('ArrowUp');
+    expect(editor().adjustments.whiteBalance).toBe('custom');
+    arrow('ArrowDown');
+    up('t', 'KeyT');
+    debouncedSetHistory.flush();
+    expect(editor().adjustments.whiteBalance).toBeUndefined();
+    expect(editor().historyIndex).toBe(0);
+    expect(editor().historyIndex < editor().history.length - 1).toBe(true);
+  });
+
   it('still makes a step when the hold ends elsewhere', () => {
     hook();
     const steps = editor().history.length;
@@ -545,6 +562,51 @@ describe('a drag in many small moves', () => {
   });
 });
 
+describe('a Kelvin drag', () => {
+  it('adds up on the slider track, not on rounded Kelvin', () => {
+    setKelvinTarget(PATH, { temperature: 5200, tint: 8 });
+    hook();
+    const viewer = document.createElement('div');
+    viewer.className = 'studio-viewer';
+    document.body.append(viewer);
+    const dragged = (moves: number[]) => {
+      setRecipe({});
+      down('t', 'KeyT');
+      fireEvent.pointerDown(viewer, { button: 0, clientX: 0, clientY: 10 });
+      let x = 0;
+      for (const move of moves) fireEvent.pointerMove(viewer, { clientX: (x += move), clientY: 10, altKey: true });
+      fireEvent.pointerUp(viewer, { clientX: x });
+      up('t', 'KeyT');
+      return editor().adjustments.wbTemperature;
+    };
+    const big = dragged([40]);
+    const small = dragged(Array(40).fill(1));
+    expect(small).toBe(big);
+    viewer.remove();
+  });
+
+  it('starts again from a value an arrow, the wheel or Space set during the drag', () => {
+    hook();
+    const viewer = document.createElement('div');
+    viewer.className = 'studio-viewer';
+    document.body.append(viewer);
+    down('w', 'KeyW');
+    fireEvent.pointerDown(viewer, { button: 0, clientX: 0, clientY: 10 });
+    fireEvent.pointerMove(viewer, { clientX: 40, clientY: 10 });
+    expect(editor().adjustments.contrast).toBe(10);
+    down(' ', 'Space');
+    expect(editor().adjustments.contrast).toBe(0);
+    fireEvent.pointerMove(viewer, { clientX: 44, clientY: 10 });
+    expect(editor().adjustments.contrast).toBe(1);
+    arrow('ArrowUp');
+    fireEvent.pointerMove(viewer, { clientX: 48, clientY: 10 });
+    expect(editor().adjustments.contrast).toBe(7);
+    fireEvent.pointerUp(viewer, { clientX: 48 });
+    up('w', 'KeyW');
+    viewer.remove();
+  });
+});
+
 describe('what the held key changes', () => {
   it('is the selected layer in Masks, else the photo', () => {
     const linear = createSubMask(Mask.Linear, { width: 6000, height: 4000 } as SelectedImage);
@@ -588,9 +650,10 @@ describe('what the held key changes', () => {
     arrow('ArrowDown', { altKey: true });
     expect(editor().adjustments.wbTemperature).toBe(5440);
     expect(editor().adjustments.temperature).toBe(0);
-    // Space goes back to As Shot's Kelvin.
+    // Space goes back to where the hold began: As Shot again.
     down(' ', 'Space');
-    expect(editor().adjustments.wbTemperature).toBe(5200);
+    expect(editor().adjustments.wbTemperature).toBeUndefined();
+    expect(editor().adjustments.whiteBalance).toBeUndefined();
     up('t', 'KeyT');
   });
 
@@ -630,11 +693,10 @@ describe('what the held key changes', () => {
     useEditorStore.setState({ selectedImage: { path: '/qa/other.dng', isRaw: true, isReady: true } as SelectedImage });
     hook();
     down('t', 'KeyT');
-    // Not read yet: the first press waits for it.
+    // Not read yet: the press waits for it, and is not lost.
     arrow('ArrowUp');
     expect(editor().adjustments.wbTemperature).toBeUndefined();
     await flush();
-    arrow('ArrowUp');
     up('t', 'KeyT');
     expect(editor().adjustments).toMatchObject({ whiteBalance: 'custom', wbTemperature: 5250, wbTint: 8 });
     expect(editor().adjustments.temperature).toBe(0);

@@ -14,11 +14,12 @@ import { stepOf } from './sliderFeel';
 import { kelvinTargetFor, markAltUsed, setKelvinTarget, setSliderKeyHeld, showSliderKey } from './sliderKeyState';
 import {
   createWheelSteps,
-  draggedRaw,
+  dragMoved,
+  dragStart,
+  dragValue,
   photoDefaultsFor,
   sliderKeySpec,
   sliderTarget,
-  roundedValue,
   steppedValue,
   type SliderKeySpec,
   type SliderTarget
@@ -63,6 +64,14 @@ interface Held {
   show: ReturnType<typeof setTimeout> | null;
   /** The recipe before the first change, to tell a hold that ended where it began. */
   before: string | null;
+  /** What the slider held before the first change: its value and the recipe
+   * keys it writes. */
+  start: { value: number; patch: Record<string, unknown> } | null;
+  /** Steps pressed before the Kelvin balance arrived; applied when it does. */
+  waiting: Array<{
+    compute: (target: SliderTarget, current: number, defaults: Adjustments) => number;
+    event?: { shiftKey: boolean; altKey: boolean };
+  }>;
   /** The wheel's pixels of this hold only. */
   wheel: ReturnType<typeof createWheelSteps>;
 }
@@ -109,7 +118,7 @@ export function useQuickAdjust(active: boolean) {
       // whose tool has not read its balance yet is left alone.
       const kelvin = layer || !image.isRaw ? null : kelvinTargetFor(image.path);
       const spec = held!.spec;
-      if (kelvin === undefined && (spec.name === 'temperature' || spec.name === 'tint')) return null;
+      if (kelvin === undefined && (spec.name === 'temperature' || spec.name === 'tint')) return 'unread' as const;
       return { editor, image, adjustments, layer, target: sliderTarget(spec, kelvin ?? null) };
     };
     const place = () => {
@@ -140,6 +149,10 @@ export function useQuickAdjust(active: boolean) {
       held.used = true;
       showSliderKey(held.spec.name);
       const ctx = context();
+      if (ctx === 'unread') {
+        held.waiting.push({ compute, event });
+        return;
+      }
       if (!ctx) return;
       const { editor, image, adjustments, layer, target } = ctx;
       const values = (layer?.adjustments ?? adjustments) as Adjustments;
@@ -149,6 +162,16 @@ export function useQuickAdjust(active: boolean) {
       if (event?.altKey) altGuard = true;
       if (next !== current) {
         held.before ??= JSON.stringify(draftFor(image.path) || editor.adjustments);
+        held.start ??= {
+          value: current,
+          patch: Object.fromEntries(
+            target.fields.map((key) => [key, (values as unknown as Record<string, unknown>)[key]])
+          )
+        };
+        const start = held.start;
+        // Back at the start value: the recipe as it was, not "Custom" white balance.
+        const write = (v: Adjustments): Adjustments =>
+          next === start.value ? ({ ...v, ...start.patch } as Adjustments) : target.write(v, next);
         held.changed = true;
         if (!editor.isSliderDragging) editor.setEditor({ isSliderDragging: true });
         setRef.current((prev) =>
@@ -156,10 +179,10 @@ export function useQuickAdjust(active: boolean) {
             ? {
                 ...prev,
                 masks: prev.masks.map((m) =>
-                  m.id === layer.id ? { ...m, adjustments: target.write(m.adjustments as Adjustments, next) } : m
+                  m.id === layer.id ? { ...m, adjustments: write(m.adjustments as Adjustments) } : m
                 )
               }
-            : target.write(prev, next)
+            : write(prev)
         );
       }
       show(target, next, event);
@@ -212,9 +235,15 @@ export function useQuickAdjust(active: boolean) {
       const { selectedImage: image, adjustments } = useEditorStore.getState();
       if ((spec.name !== 'temperature' && spec.name !== 'tint') || !image?.isRaw) return;
       const path = image.path;
+      const mine = held;
       void settingsSavesSettled()
         .then(() => fetchAsShot(path, adjustments))
-        .then((balance) => setKelvinTarget(path, balance))
+        .then((balance) => {
+          setKelvinTarget(path, balance);
+          // Presses that came before the balance: now they can act.
+          const waiting = held && held === mine ? held.waiting.splice(0) : [];
+          for (const step of waiting) change(step.compute, step.event);
+        })
         .catch(() => undefined);
     };
     const swallow = (e: Event) => {
@@ -250,6 +279,7 @@ export function useQuickAdjust(active: boolean) {
           return;
         }
         const arrow = ({ ArrowUp: 1, ArrowRight: 1, ArrowDown: -1, ArrowLeft: -1 } as Record<string, 1 | -1>)[code];
+        if (drag) drag.raw = undefined;
         if (arrow) {
           change((target, current) => {
             const delta = stepOf(target.keys.slider, e.shiftKey, e.altKey);
@@ -286,6 +316,8 @@ export function useQuickAdjust(active: boolean) {
         used: false,
         changed: false,
         before: null,
+        start: null,
+        waiting: [],
         wheel: createWheelSteps(),
         release: null,
         show: setTimeout(() => showSliderKey(spec.name), SHOW_AFTER_MS)
@@ -318,6 +350,7 @@ export function useQuickAdjust(active: boolean) {
       swallow(e);
       pointer = { x: e.clientX, y: e.clientY };
       if (e.altKey) altGuard = true;
+      if (drag) drag.raw = undefined;
       const steps = held.wheel(e);
       if (!steps) {
         held.used = true;
@@ -344,10 +377,8 @@ export function useQuickAdjust(active: boolean) {
       drag.x = e.clientX;
       const moving = drag;
       change((target, current) => {
-        // The unrounded travel carries on, so many small moves and one big
-        // one end at the same value.
-        moving.raw = draggedRaw(target, moving.raw ?? current, dx, e.altKey);
-        return roundedValue(target, moving.raw, e.altKey);
+        moving.raw = dragMoved(target, moving.raw ?? dragStart(target, current), dx, e.altKey);
+        return dragValue(target, moving.raw, e.altKey);
       }, e);
     };
     const onPointerUp = (e: PointerEvent) => {

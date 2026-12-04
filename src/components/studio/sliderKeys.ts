@@ -101,6 +101,9 @@ export interface SliderTarget {
   keys: KeySteps;
   /** Non-linear drag track (Kelvin), as the slider's. */
   scale?: { toTrack(value: number): number; fromTrack(position: number): number };
+  /** The recipe keys `write` sets: a hold that ends at its start value puts
+   * them back as they were, so it leaves the recipe as it found it. */
+  fields: string[];
   /** The value the target holds in `values` (a photo's or a layer's). */
   read(values: Adjustments): number;
   /** `values` with the value changed. */
@@ -112,6 +115,8 @@ export interface SliderTarget {
 /** The photo's Kelvin white balance moves with Temperature and Tint while the
  * white balance tool shows it (a RAW with camera calibration, no layer):
  * otherwise the relative sliders do, as the panel shows. */
+const KELVIN_FIELDS = ['whiteBalance', 'wbTemperature', 'wbTint'];
+
 export function sliderTarget(spec: SliderKeySpec, asShot: Balance | null): SliderTarget {
   const relative: SliderTarget = {
     spec,
@@ -119,6 +124,7 @@ export function sliderTarget(spec: SliderKeySpec, asShot: Balance | null): Slide
     min: spec.min,
     max: spec.max,
     keys: spec.keys,
+    fields: [spec.key],
     read: (values) => Number((values as unknown as Record<string, number>)[spec.key] ?? 0),
     write: (values, value) => ({ ...values, [spec.key]: value }),
     reset: (defaults) => Number((defaults as unknown as Record<string, number>)[spec.key] ?? 0)
@@ -128,6 +134,7 @@ export function sliderTarget(spec: SliderKeySpec, asShot: Balance | null): Slide
     return {
       ...relative,
       unit: 'K',
+      fields: KELVIN_FIELDS,
       min: 2000,
       max: 50000,
       keys: KELVIN_KEYS,
@@ -144,6 +151,7 @@ export function sliderTarget(spec: SliderKeySpec, asShot: Balance | null): Slide
   if (spec.name === 'tint')
     return {
       ...relative,
+      fields: KELVIN_FIELDS,
       min: -150,
       max: 150,
       read: (values) => shownBalance(values, asShot).tint,
@@ -170,23 +178,28 @@ export function steppedValue(target: SliderTarget, current: number, delta: numbe
   return Number(Math.min(target.max, Math.max(target.min, current + delta)).toFixed(digits));
 }
 
-/** The value after a drag of `dx` px (Alt: a tenth), on the target's track,
- * unrounded: a drag adds its moves up on this, so the way the device groups
- * them does not change where it ends. */
-export function draggedRaw(target: SliderTarget, current: number, dx: number, alt: boolean) {
+/** Where a drag stands, unrounded, in the target's own coordinates (the
+ * value, or the position on Kelvin's track). A drag adds its moves up here,
+ * so the way the device groups them does not change where it ends. */
+export function dragStart(target: SliderTarget, value: number) {
+  return target.scale ? target.scale.toTrack(value) : value;
+}
+
+/** `raw` moved by `dx` px (Alt: a tenth), kept within the range. */
+export function dragMoved(target: SliderTarget, raw: number, dx: number, alt: boolean) {
   const fine = alt ? 0.1 : 1;
   if (target.scale) {
     const low = target.scale.toTrack(target.min);
     const high = target.scale.toTrack(target.max);
-    const at = target.scale.toTrack(current) + (dx * fine * (high - low)) / 800;
-    return Math.min(target.max, Math.max(target.min, target.scale.fromTrack(Math.min(high, Math.max(low, at)))));
+    return Math.min(high, Math.max(low, raw + (dx * fine * (high - low)) / 800));
   }
-  return Math.min(target.max, Math.max(target.min, current + dx * target.spec.pixel * fine));
+  return Math.min(target.max, Math.max(target.min, raw + dx * target.spec.pixel * fine));
 }
 
-/** A drag's unrounded value as the slider stores it (Alt: a finer step). */
-export function roundedValue(target: SliderTarget, raw: number, alt: boolean) {
-  return steppedValue(target, raw, 0, alt ? target.spec.step / 10 : target.spec.step);
+/** A drag's unrounded position as the slider stores it (Alt: a finer step). */
+export function dragValue(target: SliderTarget, raw: number, alt: boolean) {
+  const value = target.scale ? target.scale.fromTrack(raw) : raw;
+  return steppedValue(target, value, 0, alt ? target.spec.step / 10 : target.spec.step);
 }
 
 /** The photo's slider defaults: a new edit's with the user's develop defaults,
