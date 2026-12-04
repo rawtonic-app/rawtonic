@@ -1418,8 +1418,11 @@ fn admit_export_photo_with_subject(
                 // Alone and short of AI Denoise's first run only: starts at
                 // once without it (`export_requests`); its decode holds the
                 // first run if the network runs, and nothing starts beside
-                // it meanwhile.
+                // it meanwhile. Not beside a model load nobody asked for
+                // that the export passed: the photo waits for its full grant
+                // then (AILP1b review r2).
                 if state.running == 0
+                    && !load_beside()
                     && first_run_request.is_some()
                     && matches!(wait, Wait::Memory { .. })
                     && let Ok((granted, _, subject_grant)) = try_grant(None)
@@ -3639,6 +3642,63 @@ mod tests {
         assert_eq!(running(&run), 1);
         drop(alone);
         drop(held);
+
+        // AILP1b review r2: a photo whose AI Denoise network has not run
+        // fits beside the load without its first run (400 of 600 MB), not
+        // with it (1500 MB). It does not start at once without its first
+        // run while the load runs; once the load ended, it gets its full
+        // grant.
+        let cold = Request::new(Class::Export, "export of a denoised photo", 1_500 * MB);
+        let warm = Request::new(Class::Export, "export of a denoised photo", 400 * MB);
+        let load = broker
+            .try_reserve(
+                Request::new(
+                    Class::Speculative,
+                    "AI subject graph built ahead",
+                    1_900 * MB,
+                ),
+                &read,
+                false,
+                Duration::ZERO,
+                None,
+            )
+            .expect("room for the load");
+        loading.store(true, Ordering::SeqCst);
+        let not_run = || false;
+        let admit_denoised = |polls: usize| {
+            let tried = std::cell::Cell::new(0);
+            admit_export_photo_with_subject(
+                broker,
+                &read,
+                Duration::ZERO,
+                at_once,
+                &|| false,
+                &|| loading.load(Ordering::SeqCst),
+                &run,
+                cold,
+                Some(WithoutFirstRun {
+                    request: warm,
+                    network: "denoise".to_string(),
+                    ran: &not_run,
+                }),
+                None,
+                || {
+                    tried.set(tried.get() + 1);
+                    tried.get() > polls
+                },
+            )
+        };
+        assert!(
+            admit_denoised(50).is_none(),
+            "no start without its first run beside the load"
+        );
+        assert_eq!(running(&run), 0);
+        assert_eq!(broker.held().len(), 1, "the waiting photo holds nothing");
+        loading.store(false, Ordering::SeqCst);
+        drop(load);
+        let full = admit_denoised(1).expect("room once the load ended");
+        assert!(full.first_run_counted(), "its full grant");
+        drop(full);
     }
 
     /// Admits a photo of `run` on `broker` with `waits`, without pauses,
