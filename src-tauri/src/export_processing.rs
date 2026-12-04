@@ -6625,7 +6625,8 @@ mod tests {
         assert_eq!(broker.held().len(), 1);
 
         // Subject attempt: drops the prior ordinary grant BEFORE asking again,
-        // and keeps the new grant local in `budget` until the attempt ends.
+        // and keeps the new two-part grant local in `budget` until the attempt
+        // ends.
         admission.keep_ordinary(false, &mut budget);
         assert_eq!(broker.held().len(), 1);
         let mut budget = match admission.admit_attempt(
@@ -6643,14 +6644,20 @@ mod tests {
                     "prior ordinary grant released before requesting Subject memory"
                 );
                 memory_calls.set(memory_calls.get() + 1);
-                Some(crate::memory_broker::test_export_admission_on(broker, &run))
+                Some(crate::memory_broker::test_export_admission_on_with_subject(
+                    broker, &run,
+                ))
             },
         ) {
             super::AttemptOutcome::Admitted(admitted) => admitted.budget,
             super::AttemptOutcome::Stopped(_) => panic!("admitted for subject"),
         };
         assert!(budget.is_some());
-        assert_eq!(broker.held().len(), 1);
+        assert_eq!(
+            broker.held().len(),
+            2,
+            "a Subject attempt holds the photo part and the Subject part"
+        );
         admission.keep_ordinary(true, &mut budget);
         assert!(
             budget.is_some(),
@@ -6662,13 +6669,31 @@ mod tests {
         );
         assert_eq!(
             broker.held().len(),
+            2,
+            "both parts stay held while the attempt runs"
+        );
+        // `take_subject` (the call the export path makes on the photo) hands
+        // only the Subject part over to detection; the photo part stays in
+        // `budget` until the photo's files are written and the attempt ends.
+        let subject = budget
+            .as_mut()
+            .and_then(crate::memory_broker::ExportAdmission::take_subject)
+            .expect("two-part grant hands its Subject part over");
+        assert_eq!(
+            broker.held().len(),
+            2,
+            "the Subject part stays reserved while detection runs"
+        );
+        drop(subject);
+        assert_eq!(
+            broker.held().len(),
             1,
-            "subject grant stays held while attempt runs"
+            "Subject released before render, photo part still held"
         );
         drop(budget);
         assert!(
             broker.held().is_empty(),
-            "subject grant dropped at end of attempt"
+            "photo part dropped at end of attempt"
         );
         assert_eq!(memory_calls.get(), 2, "subject photo asks for memory again");
     }
