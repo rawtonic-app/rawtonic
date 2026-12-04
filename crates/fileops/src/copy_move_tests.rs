@@ -1487,7 +1487,7 @@ fn an_unrecorded_mode_uses_default_permissions_and_umask() {
         // then exits 0 with "0 passed", which must not pass as "the umask
         // cannot widen the mode".
         assert!(
-            report.contains("1 passed"),
+            report.contains("test result: ok. 1 passed"),
             "the umask child ran no test (renamed filter?): {report}"
         );
     }

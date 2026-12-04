@@ -681,7 +681,7 @@ fn a_moved_folders_permissions_ignore_the_umask() {
         // then exits 0 with "0 passed", which must not pass as "the umask
         // cannot take the folder's mode".
         assert!(
-            report.contains("1 passed"),
+            report.contains("test result: ok. 1 passed"),
             "the umask child ran no test (renamed filter?): {report}"
         );
         return;
