@@ -2777,6 +2777,7 @@
         "library": "Bibliothèque",
         "panels": "Panneaux",
         "rating": "Notes & Étiquettes",
+        "sliders": "Touches de curseur (maintenir la lettre, puis ↑ ↓ ou la molette)",
         "tools": "Outils du curseur",
         "view": "Affichage"
       }
@@ -3182,6 +3183,11 @@
     "adjustment": {
       "scrubHint": "Faites glisser pour régler · double-clic pour réinitialiser",
       "scrubHintPeek": "Faites glisser pour régler · double-clic pour réinitialiser · maintenez le nom pour voir la photo à la valeur par défaut",
+      "sliderKeyHint": "Maintenir {{key}} puis ↑ ↓ ou la molette",
+      "sliderKeyMode": {
+        "coarse": "grossier",
+        "fine": "fin"
+      },
       "trackHint": "Faites glisser pour régler ; éloignez le pointeur du curseur pour des pas plus fins · Alt (⌥) : un dixième · double-clic pour réinitialiser",
       "trackHintClipHighlights": "Faites glisser pour régler ; éloignez le pointeur du curseur pour des pas plus fins · Alt (⌥) pendant le glissement : montre les hautes lumières écrêtées (noir = aucune) · double-clic pour réinitialiser",
       "trackHintClipShadows": "Faites glisser pour régler ; éloignez le pointeur du curseur pour des pas plus fins · Alt (⌥) pendant le glissement : montre les ombres bouchées (blanc = aucune) · double-clic pour réinitialiser",

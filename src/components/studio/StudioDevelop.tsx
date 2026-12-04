@@ -73,6 +73,8 @@ import {
   maskOpacityOf
 } from '../../utils/maskDisplay';
 import { EXPOSURE_KEYS, HSL_TRAVEL_PT } from './sliderFeel';
+import { SLIDER_KEYS } from './sliderKeys';
+import { useKelvinTarget } from './useKelvinTarget';
 import AdjustmentControl from './AdjustmentControl';
 import StudioProfileBrowser from './StudioProfileBrowser';
 import StudioWhiteBalance from './StudioWhiteBalance';
@@ -1222,6 +1224,8 @@ export default function StudioDevelop() {
   const aiDenoiseDefault = useAiDenoiseDefaultQuality(selectedImage?.path);
   const offline = Boolean(selectedImage?.offline);
   const sensor = useRawSensorKind(selectedImage?.path, selectedImage?.isRaw, offline);
+  // Slider Keys: T and Tint move the Kelvin balance the white balance tool shows.
+  useKelvinTarget(selectedImage?.path, selectedImage?.isRaw && !offline, adjustments);
   // Offline, the session or catalog answers with the kind it remembered;
   // until it has, AI Denoise waits (a move now could keep a version the
   // remembered sensor would change).
@@ -1331,7 +1335,10 @@ export default function StudioDevelop() {
     min = -100,
     max = 100,
     step = 1,
-    track?: 'temperature' | 'tint' | 'hue'
+    track?: 'temperature' | 'tint' | 'hue',
+    // Slider Keys: the letter that holds this control (not the relative
+    // white balance rows beside a Kelvin one).
+    keyed = true
   ) => (
     <AdjustmentControl
       key={key}
@@ -1349,6 +1356,7 @@ export default function StudioDevelop() {
       // AI Denoise lives in the RAW's decode: no held look. (Others whose
       // default would need the RAW developed again are refused at the hold.)
       peek={key !== 'aiDenoise'}
+      sliderKey={keyed && SLIDER_KEYS.some((spec) => spec.key === key) ? key : undefined}
       onChange={changeOf(key)}
       onInteraction={
         key === 'grainAmount'
@@ -1382,10 +1390,10 @@ export default function StudioDevelop() {
       {wbPicker}
     </div>
   );
-  const relativeWhiteBalance = (
+  const relativeWhiteBalance = (keyed: boolean) => (
     <>
-      {control(t('adjustments.color.temperature'), 'temperature', -100, 100, 1, 'temperature')}
-      {control(t('adjustments.color.tint'), 'tint', -100, 100, 1, 'tint')}
+      {control(t('adjustments.color.temperature'), 'temperature', -100, 100, 1, 'temperature', keyed)}
+      {control(t('adjustments.color.tint'), 'tint', -100, 100, 1, 'tint', keyed)}
     </>
   );
   // A refinement under its amount (Lightroom's Detail, Contrast,
@@ -1499,17 +1507,20 @@ export default function StudioDevelop() {
           fallback={
             <>
               {relativePickerRow}
-              {relativeWhiteBalance}
+              {relativeWhiteBalance(true)}
             </>
           }
         />
       ) : (
         <>
           {relativePickerRow}
-          {relativeWhiteBalance}
+          {relativeWhiteBalance(true)}
         </>
       )}
-      {selectedImage?.isRaw && !layer && (!!adjustments.temperature || !!adjustments.tint) && relativeWhiteBalance}
+      {selectedImage?.isRaw &&
+        !layer &&
+        (!!adjustments.temperature || !!adjustments.tint) &&
+        relativeWhiteBalance(false)}
     </ToolGroup>
   );
 

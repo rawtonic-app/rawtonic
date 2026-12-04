@@ -2634,6 +2634,7 @@
         "library": "Library",
         "panels": "Panels",
         "rating": "Rating & Labels",
+        "sliders": "Slider keys (hold the letter, then ↑ ↓ or the wheel)",
         "tools": "Cursor tools",
         "view": "View"
       }
@@ -3024,6 +3025,11 @@
     "adjustment": {
       "scrubHint": "Drag to adjust · double-click to reset",
       "scrubHintPeek": "Drag to adjust · double-click to reset · hold the name to see the photo at the default",
+      "sliderKeyHint": "Hold {{key}} and use ↑ ↓ or the wheel",
+      "sliderKeyMode": {
+        "coarse": "coarse",
+        "fine": "fine"
+      },
       "trackHint": "Drag to adjust; move the pointer away from the slider for finer steps · Alt (⌥): a tenth · double-click to reset",
       "trackHintClipHighlights": "Drag to adjust; move the pointer away from the slider for finer steps · hold Alt (⌥) while dragging to see clipped highlights (black = none) · double-click to reset",
       "trackHintClipShadows": "Drag to adjust; move the pointer away from the slider for finer steps · hold Alt (⌥) while dragging to see clipped shadows (white = none) · double-click to reset",

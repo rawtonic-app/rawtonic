@@ -2919,6 +2919,7 @@
         "library": "Biblioteka",
         "panels": "Panele",
         "rating": "Oceny i Etykiety",
+        "sliders": "Klawisze suwaków (przytrzymaj literę, potem ↑ ↓ lub kółko)",
         "tools": "Narzędzia kursora",
         "view": "Widok"
       }
@@ -3339,6 +3340,11 @@
     "adjustment": {
       "scrubHint": "Przeciągnij, aby dostosować · dwuklik resetuje",
       "scrubHintPeek": "Przeciągnij, aby dostosować · dwuklik resetuje · przytrzymaj nazwę, aby zobaczyć zdjęcie z wartością domyślną",
+      "sliderKeyHint": "Przytrzymaj {{key}} i użyj ↑ ↓ lub kółka",
+      "sliderKeyMode": {
+        "coarse": "grubo",
+        "fine": "dokładnie"
+      },
       "trackHint": "Przeciągnij, aby dostosować; odsuń wskaźnik od suwaka, by uzyskać drobniejsze kroki · Alt (⌥): jedna dziesiąta · dwuklik resetuje",
       "trackHintClipHighlights": "Przeciągnij, aby dostosować; odsuń wskaźnik od suwaka, by uzyskać drobniejsze kroki · Alt (⌥) podczas przeciągania: pokazuje przycięte światła (czarny = brak) · dwuklik resetuje",
       "trackHintClipShadows": "Przeciągnij, aby dostosować; odsuń wskaźnik od suwaka, by uzyskać drobniejsze kroki · Alt (⌥) podczas przeciągania: pokazuje przycięte cienie (biały = brak) · dwuklik resetuje",

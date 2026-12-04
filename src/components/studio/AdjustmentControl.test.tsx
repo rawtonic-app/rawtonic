@@ -8,6 +8,7 @@ import { histogramBins } from './StudioHistogram';
 import { visibleRange } from './StudioBrowser';
 import { EXPOSURE_KEYS, HSL_TRAVEL_PT, KELVIN_KEYS } from './sliderFeel';
 import { KELVIN_SCALE } from '../../utils/whiteBalance';
+import { setSliderKeyHeld, showSliderKey } from './sliderKeyState';
 
 beforeEach(() => vi.stubGlobal('requestAnimationFrame', (fn: FrameRequestCallback) => setTimeout(() => fn(0), 16)));
 afterEach(() => {
@@ -617,6 +618,33 @@ describe('Lightroom keyboard steps and travel', () => {
     fireEvent.pointerLeave(row);
     fireEvent.keyDown(document.body, { key: 'ArrowUp' });
     expect(change).not.toHaveBeenCalled();
+  });
+
+  it('a held Slider Key letter takes the hovered slider arrows, names its letter and lights the row', () => {
+    const change = vi.fn();
+    render(<AdjustmentControl label="Clarity" value={0} sliderKey="clarity" onChange={change} />);
+    const row = screen.getByRole('slider', { name: 'Clarity' }).closest('.adjustment-control')!;
+    // Z is Clarity's key; the keycap is named in the label's tooltip.
+    expect(screen.getByText('Clarity').getAttribute('title')).toContain('Hold Z');
+    fireEvent.pointerEnter(row);
+    setSliderKeyHeld(true);
+    fireEvent.keyDown(document.body, { key: 'ArrowUp' });
+    expect(change).not.toHaveBeenCalled();
+    act(() => showSliderKey('clarity'));
+    expect(row.classList.contains('is-key-held')).toBe(true);
+    act(() => showSliderKey('exposure'));
+    expect(row.classList.contains('is-key-held')).toBe(false);
+    setSliderKeyHeld(false);
+    fireEvent.keyDown(document.body, { key: 'ArrowUp' });
+    expect(change).toHaveBeenLastCalledWith(5);
+  });
+
+  it('names no letter for a control without a Slider Key or whose key was taken away', () => {
+    render(<AdjustmentControl label="Radius" value={0} onChange={vi.fn()} />);
+    expect(screen.getByText('Radius').getAttribute('title')).not.toContain('Hold');
+    cleanup();
+    render(<AdjustmentControl label="Tint" value={0} sliderKey="tint" onChange={vi.fn()} />);
+    expect(screen.getByText('Tint').getAttribute('title')).not.toContain('Hold');
   });
 
   it('a focused slider keeps its arrow keys while the pointer rests on another row', () => {

@@ -7,6 +7,7 @@ import { useUIStore } from '../../store/useUIStore';
 import { historyMenuLabels, menuCommandEnabled } from '../../hooks/useAppMenu';
 import { hasOverflowMenu, overflowCommands } from '../../utils/commandPalette';
 import { type Translate } from '../../utils/appMenu';
+import { takeAltUsed } from './sliderKeyState';
 
 /** Whether a dialog holds the app (its menu waits, as a menu bar does). */
 const dialogOpen = () =>
@@ -39,7 +40,8 @@ export function menuBarKeys(toggle: () => void): () => void {
     if (event.key !== 'Alt') return;
     const wasArmed = armed;
     armed = false;
-    if (!wasArmed) return;
+    // Alt that stepped a held Slider Key finer is no menu tap.
+    if (takeAltUsed() || !wasArmed) return;
     // Chromium (WebView2) would otherwise hand Alt to the window's own menu.
     event.preventDefault();
     toggle();
