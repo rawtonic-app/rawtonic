@@ -45,7 +45,8 @@ export interface AdjustmentControlProps {
    * moved or reset. */
   wholeSteps?: boolean;
   /** Option (Alt) held during a drag shows a view of this control's effect
-   * (the sharpening view, utils/sharpenView): called with true when it
+   * (the sharpening view, utils/sharpenView, or the tone sliders' clipping
+   * view, utils/clippingView): called with true when it
    * should show and false when it ends (Option let go, or the drag). Option
    * then keeps the drag's speed instead of slowing it to a tenth. */
   optionView?: { onChange(shown: boolean): void; hint: string };
@@ -221,6 +222,8 @@ export default memo(function AdjustmentControl({
     const key = (event: globalThis.KeyboardEvent) => {
       if (event.key !== 'Alt') return;
       event.preventDefault();
+      // Option takes over a held label: no peek at the default under the view.
+      if (event.type === 'keydown') stopPeekRef.current();
       showView(event.type === 'keydown');
     };
     const hide = () => showView(false);
@@ -231,6 +234,9 @@ export default memo(function AdjustmentControl({
       window.removeEventListener('keydown', key, true);
       window.removeEventListener('keyup', key, true);
       window.removeEventListener('blur', hide);
+      // However the press ends (also a held label let go without a scrub),
+      // the view ends with it.
+      hide();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- showView reads refs only
   }, [dragging, !!optionView]);

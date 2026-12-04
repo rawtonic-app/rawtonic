@@ -53,6 +53,7 @@ import { previewBuffer } from '../utils/previewBuffer';
 import { dragTargetResolution, needsFrameSize, previewTargetResolution } from '../utils/previews';
 import { applyLayerSolo } from '../utils/layerSolo';
 import { onSharpenViewReady, type SharpenView } from '../utils/sharpenView';
+import type { ClippingView } from '../utils/clippingView';
 import { onGpuRecovered } from '../utils/gpuRecovery';
 import { onMonitorColourChanged } from '../utils/thumbnailUrl';
 import { onColorNoiseViewReady } from '../utils/colorNoiseView';
@@ -601,7 +602,8 @@ export function useImageProcessing(
       }),
     [previewQueue, currentResRef]
   );
-  // The sharpening view follows Option during a drag (utils/sharpenView):
+  // The sharpening and clipping views follow Option during a drag
+  // (utils/sharpenView, utils/clippingView):
   // its frame renders at once, with the drag's latest values, also while
   // the slider holds still.
   // Its variant compiles on first use: the frame meanwhile shows the photo,
@@ -621,9 +623,12 @@ export function useImageProcessing(
       });
     };
     const unsubscribe = useEditorStore.subscribe((state, previous) => {
-      if (state.sharpenView !== previous.sharpenView) renderView();
+      if (state.sharpenView !== previous.sharpenView || state.clippingView !== previous.clippingView) renderView();
     });
-    const stopReady = onSharpenViewReady(() => useEditorStore.getState().sharpenView !== null, renderView);
+    const stopReady = onSharpenViewReady(() => {
+      const { sharpenView, clippingView } = useEditorStore.getState();
+      return sharpenView !== null || clippingView !== null;
+    }, renderView);
     // A new GPU device after a lost one (utils/gpuRecovery): the frame
     // renders again on it; until then the window keeps the last frame.
     // The split's before texture was on the lost device too.
@@ -1206,6 +1211,9 @@ export function withViewStates(adjustments: Adjustments): Adjustments {
   payload.colorRangeShow = view.colorRangeShow;
   // The sharpening view while Option drags a Sharpening slider (utils/sharpenView).
   if (view.sharpenView) (payload as Adjustments & { sharpenView?: SharpenView }).sharpenView = view.sharpenView;
+  // The clipping view while Option drags a tone slider (utils/clippingView);
+  // the renderer shows it instead of the warnings, which stay as they were.
+  if (view.clippingView) (payload as Adjustments & { clippingView?: ClippingView }).clippingView = view.clippingView;
   // Layer solo shows one layer (or component) without changing the recipe.
   if (view.layerSolo && Array.isArray(payload.masks)) payload.masks = applyLayerSolo(payload.masks, view.layerSolo);
   // Relight's solo view shows one light without changing the recipe.

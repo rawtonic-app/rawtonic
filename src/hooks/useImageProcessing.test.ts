@@ -5,6 +5,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { nextAnalyticsTime, useImageProcessing, withViewStates } from './useImageProcessing';
 import browserFullZoomArgs from '../contracts/browserFullZoom.json';
 import sharpenViewPayloads from '../../crates/engine/tests/fixtures/sharpen-view-payloads.json';
+import clippingViewPayloads from '../../crates/engine/tests/fixtures/clipping-view-payloads.json';
 import { useEditorStore } from '../store/useEditorStore';
 import { useUIStore } from '../store/useUIStore';
 import { useSettingsStore } from '../store/useSettingsStore';
@@ -991,6 +992,30 @@ describe('sharpening view payload', () => {
     expect('sharpenView' in withViewStates(INITIAL_ADJUSTMENTS)).toBe(false);
     // The recipe itself never carries it.
     expect('sharpenView' in useEditorStore.getState().adjustments).toBe(false);
+  });
+});
+
+describe('clipping view payload', () => {
+  afterEach(() =>
+    useEditorStore.getState().setEditor({ clippingView: null, clipHighlights: false, clipShadows: false })
+  );
+  it('sends the view as the engine reads it (crates/engine view_value) and nothing without it', () => {
+    const sent = () => {
+      const payload = withViewStates(INITIAL_ADJUSTMENTS) as unknown as Record<string, unknown>;
+      return { clippingView: payload.clippingView, showClipping: payload.showClipping };
+    };
+    for (const view of ['highlights', 'shadows'] as const) {
+      useEditorStore.getState().setEditor({ clippingView: view, clipHighlights: false, clipShadows: false });
+      expect(sent()).toEqual(clippingViewPayloads[view]);
+    }
+    // With the J warnings on, the warnings stay as they are: the engine
+    // shows the view instead and the warnings again once it ends.
+    useEditorStore.getState().setEditor({ clippingView: 'highlights', clipHighlights: true, clipShadows: true });
+    expect(sent()).toEqual(clippingViewPayloads.highlightsWithWarnings);
+    useEditorStore.getState().setEditor({ clippingView: null });
+    expect('clippingView' in withViewStates(INITIAL_ADJUSTMENTS)).toBe(false);
+    expect(sent().showClipping).toBe(1);
+    expect('clippingView' in useEditorStore.getState().adjustments).toBe(false);
   });
 });
 

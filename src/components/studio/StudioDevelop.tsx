@@ -22,6 +22,7 @@ import {
 } from 'lucide-react';
 import { debouncedSetHistory, panelsShowReady, useEditorStore } from '../../store/useEditorStore';
 import { sharpenViewFor } from '../../utils/sharpenView';
+import { clippingViewFor } from '../../utils/clippingView';
 import { layersInToneVersion, toneSliderIn, toneVersionAfterReset } from '../../utils/pastedVersions';
 import { storedSliderValue, withAiDenoiseQualityOnTurnOn, withXTransAiDenoiseVersion } from '../../utils/aiDenoise';
 import { useRawSensorKind } from '../../hooks/useRawSensorKind';
@@ -1266,20 +1267,38 @@ export default function StudioDevelop() {
     return onChange;
   };
   // Option while dragging a Sharpening slider shows the sharpening view
-  // (utils/sharpenView); one object per slider and hint, so the memoized
-  // controls keep it between renders.
+  // (utils/sharpenView), while dragging Exposure, Highlights, Whites,
+  // Shadows or Blacks the clipping view (utils/clippingView); one object per
+  // slider and hint, so the memoized controls keep it between renders. On
+  // these sliders Option no longer slows the drag (as in Lightroom): moving
+  // the pointer away from the track does (`dragPrecision`), and the arrow
+  // keys step finely.
   const optionViews = useRef(new Map<string, { onChange(shown: boolean): void; hint: string }>());
+  const displayVariants = osPlatform === 'linux' || appSettings?.useWgpuRenderer !== false;
   const optionViewOf = (key: string) => {
-    const view = layer ? null : sharpenViewFor(key);
-    if (!view) return undefined;
+    const sharpen = layer ? null : sharpenViewFor(key);
+    // The clipping view needs the display variants: without the native
+    // renderer (macOS, Windows) Develop renders with the export shader, which
+    // would show only the warning, so Option keeps slowing the drag there.
+    const clipping = layer || sharpen || !displayVariants ? null : clippingViewFor(key);
+    if (!sharpen && !clipping) return undefined;
     const hint = t(
-      view === 'mask' ? 'studio.adjustment.trackHintSharpenMask' : 'studio.adjustment.trackHintSharpenGrey'
+      sharpen === 'mask'
+        ? 'studio.adjustment.trackHintSharpenMask'
+        : sharpen
+          ? 'studio.adjustment.trackHintSharpenGrey'
+          : clipping === 'highlights'
+            ? 'studio.adjustment.trackHintClipHighlights'
+            : 'studio.adjustment.trackHintClipShadows'
     );
     const cached = optionViews.current.get(key);
     if (cached?.hint === hint) return cached;
     const next = {
       hint,
-      onChange: (shown: boolean) => useEditorStore.getState().setEditor({ sharpenView: shown ? view : null })
+      onChange: (shown: boolean) =>
+        useEditorStore
+          .getState()
+          .setEditor(sharpen ? { sharpenView: shown ? sharpen : null } : { clippingView: shown ? clipping : null })
     };
     optionViews.current.set(key, next);
     return next;
