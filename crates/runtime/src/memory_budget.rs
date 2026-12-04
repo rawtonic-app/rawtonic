@@ -357,6 +357,36 @@ pub fn room(situation: &Situation) -> u64 {
         .saturating_sub(unspent(situation.held, r.app))
 }
 
+/// The room a P1 would see once the export reservations held ended, with
+/// what the reclaim ledger can let go (G74/AISUB3): what the exports grew
+/// the app by comes back to `available` and their unspent part stops
+/// counting; computed before the room is clamped at zero (export holds
+/// beyond the memory left do not count twice, review r1). The growth the
+/// app shows is shared between reservations (`unspent`): the exports' part
+/// is what all held have spent less what the others have spent alone, so
+/// growth shared with a visible frame is not credited to both (review r2).
+fn room_without_exports(situation: &Situation) -> u64 {
+    let r = situation.reading;
+    let others: Vec<Held> = situation
+        .held
+        .iter()
+        .filter(|h| h.class != Class::Export)
+        .copied()
+        .collect();
+    let spent = |held: &[Held]| {
+        held.iter()
+            .fold(0u64, |sum, h| sum.saturating_add(h.estimate))
+            .saturating_sub(unspent(held, r.app))
+    };
+    let others_unspent = unspent(&others, r.app);
+    let grown = spent(situation.held).saturating_sub(spent(&others));
+    r.available
+        .saturating_add(grown)
+        .saturating_sub(floor(r.total))
+        .saturating_sub(others_unspent)
+        .saturating_add(situation.reclaimable)
+}
+
 /// The room for speculative work: `room`, and the app within
 /// `SPECULATIVE_SHARE` of the physical memory.
 fn speculative_room(situation: &Situation) -> u64 {
@@ -560,6 +590,50 @@ struct MeasuredPeak {
     fixed_need: u64,
 }
 
+/// A waiting request of the photographer (P1), as its last attempt through
+/// [`Broker::try_reserve_waiting`] saw it (`Broker::asked_short`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AskedShort {
+    /// The wait it belongs to ([`AskedWaiting::id`]): kept until that guard
+    /// drops.
+    pub waiter: u64,
+    /// Its last attempt missed the room for its smallest plan.
+    pub short: bool,
+    /// Its smallest plan's need (after the measured-peak correction).
+    pub need: u64,
+    /// The room it saw, with what the reclaim ledger could let go.
+    pub room: u64,
+    /// The room it would have seen without the export reservations held
+    /// then ([`Class::Export`]): what each counts in the room (its unspent
+    /// part, or what the app grew by for it) comes back with its release.
+    pub room_without_exports: u64,
+    /// Whether one of its attempts short of room in this wait saw it fit
+    /// without the export reservations held then (G74/AISUB3): its next
+    /// attempt, made right after a photo released, may already see that
+    /// photo gone but not its memory back yet.
+    pub fitted: bool,
+    /// When it was seen last.
+    pub at: Instant,
+}
+
+impl AskedShort {
+    /// Whether it fits once the exports' work held then has ended.
+    pub fn fits_without_exports(&self) -> bool {
+        self.room_without_exports >= self.need
+    }
+
+    /// Whether it waits short of room now: its last attempt was short and
+    /// recent (a P1 waiting asks again every quarter second).
+    pub fn waits_for_room(&self) -> bool {
+        self.short && self.at.elapsed() < ASKED_SHORT_SEEN
+    }
+}
+
+/// How long a P1 attempt short of room counts after it was made: a P1
+/// waiting asks again every quarter second, so an older one gave up or was
+/// granted.
+const ASKED_SHORT_SEEN: Duration = Duration::from_secs(2);
+
 #[derive(Default)]
 struct Inner {
     next_id: u64,
@@ -569,6 +643,11 @@ struct Inner {
     held: Vec<Entry>,
     /// P1 requests waiting for their start (`Broker::waiting_asked`).
     asked_waiting: u32,
+    /// The id of the next `AskedWaiting`.
+    next_waiter: u64,
+    /// The last attempt of each waiting P1 request that tried through
+    /// `try_reserve_waiting`, until its guard drops.
+    asked_short: Vec<AskedShort>,
     /// Last measured peak growth per (label, plan, pixel-scaled?), with the
     /// pixels and fixed base its request scaled with (pixels == 0: none).
     measured: Vec<MeasuredPeak>,
@@ -695,12 +774,21 @@ impl Drop for Reservation {
 /// Counts a P1 request as waiting while it lives (`Broker::waiting_asked`).
 pub struct AskedWaiting {
     broker: &'static Broker,
+    id: u64,
+}
+
+impl AskedWaiting {
+    /// This wait, as `AskedShort::waiter` names it.
+    pub fn id(&self) -> u64 {
+        self.id
+    }
 }
 
 impl Drop for AskedWaiting {
     fn drop(&mut self) {
         self.broker.with(|inner| {
             inner.asked_waiting = inner.asked_waiting.saturating_sub(1);
+            inner.asked_short.retain(|short| short.waiter != self.id);
         });
     }
 }
@@ -761,8 +849,22 @@ impl Broker {
     /// A P1 request counts as waiting while the returned guard lives: P2/P3
     /// requests do not start meanwhile.
     pub fn waiting_asked(&'static self) -> AskedWaiting {
-        self.with(|inner| inner.asked_waiting += 1);
-        AskedWaiting { broker: self }
+        let id = self.with(|inner| {
+            inner.asked_waiting += 1;
+            inner.next_waiter += 1;
+            inner.next_waiter
+        });
+        AskedWaiting { broker: self, id }
+    }
+
+    /// The last attempt of each waiting P1 request that tried through
+    /// [`try_reserve_waiting`](Self::try_reserve_waiting), until its guard
+    /// drops: an export's next photo waits for one that waits for room
+    /// ([`AskedShort::waits_for_room`]) rather than take the memory its
+    /// photos in flight give back, if it fits then ([`AskedShort::fitted`],
+    /// G74/AISUB3).
+    pub fn asked_short(&self) -> Vec<AskedShort> {
+        self.with(|inner| inner.asked_short.clone())
     }
 
     /// Whether any reservation is held (the app samples its memory then).
@@ -973,6 +1075,39 @@ impl Broker {
         waited: Duration,
         cancel: Option<Arc<dyn Fn() + Send + Sync>>,
     ) -> Result<Granted, Wait> {
+        self.try_reserve_for(request, None, read, visible_busy, waited, cancel)
+    }
+
+    /// [`try_reserve`](Self::try_reserve) for a P1 request that waits under
+    /// `waiting`: its attempt is kept for that wait ([`asked_short`](Self::asked_short)).
+    pub fn try_reserve_waiting(
+        &'static self,
+        request: Request,
+        waiting: &AskedWaiting,
+        read: &dyn Fn() -> Reading,
+        visible_busy: bool,
+        waited: Duration,
+        cancel: Option<Arc<dyn Fn() + Send + Sync>>,
+    ) -> Result<Granted, Wait> {
+        self.try_reserve_for(
+            request,
+            Some(waiting.id),
+            read,
+            visible_busy,
+            waited,
+            cancel,
+        )
+    }
+
+    fn try_reserve_for(
+        &'static self,
+        request: Request,
+        waiter: Option<u64>,
+        read: &dyn Fn() -> Reading,
+        visible_busy: bool,
+        waited: Duration,
+        cancel: Option<Arc<dyn Fn() + Send + Sync>>,
+    ) -> Result<Granted, Wait> {
         let mut request = request;
         request.need = self.corrected_need(&request);
         if let Some(reduced) = request.reduced {
@@ -1006,7 +1141,29 @@ impl Broker {
                 reclaimable: ledger_bytes.iter().map(|(_, b)| b).sum(),
             };
             let room = room(&situation);
-            match decide(&request, &situation) {
+            let decision = decide(&request, &situation);
+            if let Some(waiter) = waiter.filter(|_| request.class == Class::Asked) {
+                let smallest = request.reduced.unwrap_or(request.need).min(request.need);
+                let seen = room.saturating_add(situation.reclaimable);
+                let short = !matches!(decision, Decision::Grant { .. }) && seen < smallest;
+                let room_without_exports = room_without_exports(&situation);
+                let fits = short && room_without_exports >= smallest;
+                let previous = inner
+                    .asked_short
+                    .iter()
+                    .position(|entry| entry.waiter == waiter)
+                    .map(|at| inner.asked_short.remove(at));
+                inner.asked_short.push(AskedShort {
+                    waiter,
+                    short,
+                    need: smallest,
+                    room: seen,
+                    room_without_exports,
+                    fitted: fits || previous.is_some_and(|p| p.fitted),
+                    at: Instant::now(),
+                });
+            }
+            match decision {
                 Decision::Wait(wait) => return Err(wait),
                 Decision::Cancel(ids) => {
                     let now = Instant::now();
@@ -1654,6 +1811,134 @@ mod tests {
     // The stateful broker, each test with its own (leaked) instance.
     fn broker() -> &'static Broker {
         Box::leak(Box::new(Broker::new()))
+    }
+
+    /// G74/AISUB3: a P1 that waits under a guard tells, per wait, whether
+    /// its last attempt was short of room, its smallest plan's need, the
+    /// room it saw and the room it would see without the export reservations
+    /// held (computed before clamping at zero, review r1; growth shared with
+    /// other holds credited once, review r2); once an attempt short of room
+    /// saw it fit without them it stays `fitted` for that wait (an attempt
+    /// right after a photo released may not see that memory back yet,
+    /// review r1); it is kept until that guard drops, also when another
+    /// request is granted or two requests share a label (review r2).
+    #[test]
+    fn a_waiting_click_tells_what_it_needs_beside_the_exports() {
+        let b = broker();
+        let r = reading(6 * GB, 3 * GB);
+        let photo = b
+            .try_reserve(
+                Request::new(Class::Export, "photo", 1100 * MB),
+                &|| r,
+                false,
+                Duration::ZERO,
+                None,
+            )
+            .expect("room for it");
+        let click = Request::new(Class::Asked, "subject click", 4700 * MB)
+            .reduced(3600 * MB)
+            .exclusive()
+            .only_when_it_fits();
+        let waiting = b.waiting_asked();
+        assert!(b.asked_short().is_empty(), "no attempt yet");
+        let attempt = |request, waiting: &AskedWaiting, r: Reading| {
+            b.try_reserve_waiting(
+                request,
+                waiting,
+                &|| r,
+                false,
+                Duration::from_secs(10),
+                None,
+            )
+        };
+        let of = |waiting: &AskedWaiting| {
+            *b.asked_short()
+                .iter()
+                .find(|s| s.waiter == waiting.id())
+                .expect("its attempt is kept")
+        };
+        assert!(matches!(
+            attempt(click, &waiting, r),
+            Err(Wait::Memory { .. })
+        ));
+        let short = of(&waiting);
+        assert!(short.short && short.waits_for_room());
+        assert_eq!(short.need, 3600 * MB, "its reduced plan");
+        assert_eq!(short.room, 6 * GB - floor(LENOVO) - 1100 * MB);
+        assert_eq!(short.room_without_exports, 6 * GB - floor(LENOVO));
+        assert!(short.fits_without_exports() && short.fitted);
+        // Another wait with the same label, which does not fit even with
+        // the photo's memory back, is told apart.
+        let other = b.waiting_asked();
+        let big = Request::new(Class::Asked, "subject click", 6 * GB)
+            .exclusive()
+            .only_when_it_fits();
+        assert!(matches!(attempt(big, &other, r), Err(Wait::Memory { .. })));
+        assert!(!of(&other).fitted);
+        assert!(of(&waiting).fitted);
+        // The photo ended, its memory is not back in the reading yet: the
+        // click's attempt does not fit now, but it fitted in this wait.
+        drop(photo);
+        let lagging = reading(6 * GB - 1100 * MB, 3 * GB);
+        assert!(matches!(
+            attempt(click, &waiting, lagging),
+            Err(Wait::Memory { .. })
+        ));
+        let after = of(&waiting);
+        assert!(!after.fits_without_exports());
+        assert!(after.fitted);
+        // Granted: no longer short; the other's entry stays, also after this
+        // grant; each goes with its guard.
+        let granted = attempt(click, &waiting, r).expect("its reduced plan fits");
+        assert_eq!(granted.reservation.plan(), Plan::Reduced);
+        assert!(!of(&waiting).short);
+        assert!(of(&other).waits_for_room());
+        drop(waiting);
+        assert_eq!(b.asked_short().len(), 1);
+        drop(other);
+        assert!(b.asked_short().is_empty());
+        // Without a guard nothing is kept.
+        assert!(
+            b.try_reserve(big, &|| r, false, Duration::ZERO, None)
+                .is_err()
+        );
+        assert!(b.asked_short().is_empty());
+        drop(granted);
+
+        // Export holds beyond the memory left count once: 2 GB above the
+        // floor beside 3 GB held but not grown into leaves 2 GB without them.
+        let b = broker();
+        let r = reading(floor(LENOVO) + 2 * GB, 3 * GB);
+        let held = b.hold(Class::Export, "photo", 3 * GB, Some(3 * GB));
+        let waiting = b.waiting_asked();
+        let click = Request::new(Class::Asked, "subject click", 2500 * MB).only_when_it_fits();
+        assert!(matches!(
+            b.try_reserve_waiting(click, &waiting, &|| r, false, Duration::from_secs(10), None),
+            Err(Wait::Memory { .. })
+        ));
+        let short = b.asked_short()[0];
+        assert_eq!(short.room, 0);
+        assert_eq!(short.room_without_exports, 2 * GB);
+        assert!(!short.fitted);
+        drop((held, waiting));
+
+        // Growth shared with a visible frame is credited once: 4 GB above
+        // the floor, a 1 GB frame and a 1 GB export photo that grew the app
+        // by 1 GB together give at most the 4 GB back.
+        let b = broker();
+        let r = reading(floor(LENOVO) + 4 * GB, 4 * GB);
+        let frame = b.hold(Class::Visible, "frame", GB, Some(3 * GB));
+        let photo = b.hold(Class::Export, "photo", GB, Some(3 * GB));
+        let waiting = b.waiting_asked();
+        let click = Request::new(Class::Asked, "subject click", 4500 * MB).only_when_it_fits();
+        assert!(matches!(
+            b.try_reserve_waiting(click, &waiting, &|| r, false, Duration::from_secs(10), None),
+            Err(Wait::Memory { .. })
+        ));
+        let short = b.asked_short()[0];
+        assert_eq!(short.room_without_exports, 4 * GB);
+        assert!(!short.fitted);
+        drop((frame, photo, waiting));
     }
 
     #[test]
