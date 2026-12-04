@@ -3170,7 +3170,10 @@ pub async fn preload_ai_mask_models(
                 return Ok(());
             }
         };
-        let _turn = crate::ai_lifecycle::turn(false).await;
+        // A load nobody asked for (`AiRun::Load`): it waits for an export,
+        // and an export asked for during it does not wait for it (G74/AILP1
+        // (b)); the masks computed with it wait for the export.
+        let _turn = crate::ai_lifecycle::turn_of(rawtonic_gpu::memory_turns::AiRun::Load).await;
         // Unloaded while it waited for its turn: nothing is loaded again.
         if ai_state.lifecycle.generation() != generation {
             log::info!("AI {name} mask: model not loaded ahead, the models were unloaded");
@@ -3228,12 +3231,12 @@ pub async fn preload_ai_mask_models(
 /// Where AI runs and exports take turns (`memory_turns`), an export
 /// asked for before the load starts cancels it (the warm-up's task, its
 /// check right after taking the turn); one asked for during the load (it
-/// cannot be stopped) waits for it, up to about 13 s on the 680M, as it
-/// waits for the launch's warm-up or a Subject mask computed ahead as a
-/// photo opens (a load and a 17 s run) today. Accepted by the coordinator
-/// (2026-12-04, AILP1 review r2) for the 14 s it saves the first Subject
-/// click; letting an export pass a speculative load is should_fix (notes:
-/// parity-gaps/G74).
+/// cannot be stopped) does not wait for it (`AiRun::Load`): the load goes
+/// on beside the export, whose photos the memory budget admits beside the
+/// load's reservation, and Sky's step after it does not start beside the
+/// export (G74/AILP1 (b); before, the export waited up to 13-15 s on the
+/// 680M). A Subject mask computed ahead (a load and a 17 s run) is still
+/// waited for.
 pub(crate) fn build_fetched_low_peak_graph_ahead(app_handle: &tauri::AppHandle) {
     let app = app_handle.clone();
     tauri::async_runtime::spawn(async move {
@@ -3381,12 +3384,15 @@ pub async fn warm_up_ai_mask_models(
                     return Ok(());
                 }
             };
-            // The CPU graph's load (8-12 s on the 680M) takes a run made
-            // ahead's turn beside idle shader compiles and exports, as the
-            // masks made ahead do (`ai_lifecycle::turn`): it waits for them,
-            // and what stopped it meanwhile is looked at again.
+            // The CPU graph's load (8-15 s on the 680M) takes the turn of a
+            // load nobody asked for beside idle shader compiles and exports
+            // (`AiRun::Load`): it waits for a compile or an export, and what
+            // stopped it meanwhile is looked at again; an export asked for
+            // during the load does not wait for it (G74/AILP1 (b)), and the
+            // export's turn cancels this task, so the next model is not
+            // built beside the export.
             let _turn = if graph_only {
-                Some(crate::ai_lifecycle::turn(false).await)
+                Some(crate::ai_lifecycle::turn_of(rawtonic_gpu::memory_turns::AiRun::Load).await)
             } else {
                 None
             };
