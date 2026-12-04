@@ -348,8 +348,7 @@ function MenuItem({ option, path, hideContextMenu }: MenuItemProps) {
             // else its own title would hide the one on the row.
             onMouseEnter={(e) => {
               const label = e.currentTarget;
-              label.title =
-                option.title ?? (label.scrollWidth > label.clientWidth ? (option.label ?? '') : '');
+              label.title = option.title ?? (label.scrollWidth > label.clientWidth ? (option.label ?? '') : '');
             }}
           >
             {option.label}
