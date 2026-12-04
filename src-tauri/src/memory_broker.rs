@@ -1025,12 +1025,37 @@ pub(crate) fn test_export_admission_on(
     broker: &'static Broker,
     run: &Arc<ExportRun>,
 ) -> ExportAdmission {
+    test_admission(broker, run, None)
+}
+
+#[cfg(test)]
+pub(crate) fn test_export_admission(run: &Arc<ExportRun>) -> ExportAdmission {
+    test_export_admission_on(test_broker(), run)
+}
+
+/// A photo admission that also carries the Subject part, so the export tests
+/// can exercise `take_subject` on a two-part grant (photo part + Subject
+/// part) instead of the photo-only one `test_export_admission_on` builds.
+#[cfg(test)]
+pub(crate) fn test_export_admission_on_with_subject(
+    broker: &'static Broker,
+    run: &Arc<ExportRun>,
+) -> ExportAdmission {
+    test_admission(broker, run, Some(32 * MB))
+}
+
+#[cfg(test)]
+fn test_admission(
+    broker: &'static Broker,
+    run: &Arc<ExportRun>,
+    subject_bytes: Option<u64>,
+) -> ExportAdmission {
     let read = || rawtonic_runtime::memory_budget::Reading {
         total: 16 * 1024 * MB,
         available: 8 * 1024 * MB,
         app: Some(512 * MB),
     };
-    admit_export_photo_with(
+    admit_export_photo_with_subject(
         broker,
         &read,
         Duration::ZERO,
@@ -1041,14 +1066,13 @@ pub(crate) fn test_export_admission_on(
         run,
         Request::new(Class::Export, "test photo", 64 * MB),
         None,
+        subject_bytes
+            .map(|bytes| move || ExportSubjectRequest { bytes, model: None })
+            .as_ref()
+            .map(|f| f as &dyn Fn() -> ExportSubjectRequest),
         || false,
     )
     .expect("test admission granted")
-}
-
-#[cfg(test)]
-pub(crate) fn test_export_admission(run: &Arc<ExportRun>) -> ExportAdmission {
-    test_export_admission_on(test_broker(), run)
 }
 
 #[allow(clippy::too_many_arguments)]
