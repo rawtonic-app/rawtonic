@@ -1,4 +1,5 @@
 import '../../i18n';
+import { invoke } from '@tauri-apps/api/core';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, renderHook } from '@testing-library/react';
 import { useQuickAdjust } from './useQuickAdjust';
@@ -13,7 +14,10 @@ import { createSubMask } from '../../utils/maskUtils';
 import { Mask } from '../panel/right/Masks';
 import { Panel, type AppSettings, type SelectedImage } from '../ui/AppProperties';
 
+vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }));
+
 const PATH = '/qa/photo.dng';
+const flush = () => act(() => new Promise<void>((resolve) => setTimeout(resolve, 0)));
 const editor = () => useEditorStore.getState();
 const down = (key: string, code: string, init: KeyboardEventInit = {}, target: Element = document.body) =>
   fireEvent.keyDown(target, { key, code, ...init });
@@ -38,6 +42,8 @@ beforeEach(() => {
     selectedImage: { path: PATH, width: 6000, height: 4000, isRaw: true, isReady: true } as SelectedImage
   });
   useSettingsStore.setState({ appSettings: null, osPlatform: '' });
+  vi.mocked(invoke).mockReset();
+  vi.mocked(invoke).mockResolvedValue({ temperature: 5200, tint: 8 });
 });
 afterEach(() => {
   window.removeEventListener('keydown', record);
@@ -261,6 +267,37 @@ describe('History', () => {
   });
 });
 
+describe('History after a hold that came back', () => {
+  it('adds no step and keeps the Redo list when the value ends where it began', () => {
+    hook();
+    const first = { ...structuredClone(INITIAL_ADJUSTMENTS), contrast: 10 };
+    editor().pushHistory(first);
+    editor().undo();
+    const redoable = () => editor().historyIndex < editor().history.length - 1;
+    expect(redoable()).toBe(true);
+    down('q', 'KeyQ');
+    arrow('ArrowUp');
+    arrow('ArrowDown');
+    up('q', 'KeyQ');
+    debouncedSetHistory.flush();
+    expect(editor().adjustments.exposure).toBeCloseTo(0);
+    expect(editor().historyIndex).toBe(0);
+    expect(redoable()).toBe(true);
+  });
+
+  it('still makes a step when the hold ends elsewhere', () => {
+    hook();
+    const steps = editor().history.length;
+    down('q', 'KeyQ');
+    arrow('ArrowUp');
+    arrow('ArrowUp');
+    arrow('ArrowDown');
+    up('q', 'KeyQ');
+    debouncedSetHistory.flush();
+    expect(editor().history).toHaveLength(steps + 1);
+  });
+});
+
 describe('keys pressed during a hold', () => {
   it('swallows a second letter, so the white balance picker does not start under Q', () => {
     hook();
@@ -424,6 +461,18 @@ describe('the wheel', () => {
     up('q', 'KeyQ');
   });
 
+  it('starts every hold with an empty wheel: a trackpad remainder does not carry to the next slider', () => {
+    hook();
+    down('q', 'KeyQ');
+    fireEvent.wheel(document.body, { deltaY: -30 });
+    up('q', 'KeyQ');
+    down('w', 'KeyW');
+    fireEvent.wheel(document.body, { deltaY: -10 });
+    up('w', 'KeyW');
+    expect(editor().adjustments.exposure).toBe(0);
+    expect(editor().adjustments.contrast).toBe(0);
+  });
+
   describe('createWheelSteps', () => {
     it('gives one step per notch or line, whatever its size', () => {
       const steps = createWheelSteps();
@@ -474,6 +523,24 @@ describe('a drag over the photo', () => {
     expect(clicks).not.toHaveBeenCalled();
     up('w', 'KeyW');
     window.removeEventListener('click', clicks);
+    viewer.remove();
+  });
+});
+
+describe('a drag in many small moves', () => {
+  it('ends where one big move ends, and back again', () => {
+    hook();
+    const viewer = document.createElement('div');
+    viewer.className = 'studio-viewer';
+    document.body.append(viewer);
+    down('w', 'KeyW');
+    fireEvent.pointerDown(viewer, { button: 0, clientX: 0, clientY: 10 });
+    for (let x = 1; x <= 40; x++) fireEvent.pointerMove(viewer, { clientX: x, clientY: 10 });
+    expect(editor().adjustments.contrast).toBe(10);
+    for (let x = 39; x >= 0; x--) fireEvent.pointerMove(viewer, { clientX: x, clientY: 10 });
+    expect(editor().adjustments.contrast).toBe(0);
+    fireEvent.pointerUp(viewer, { clientX: 0 });
+    up('w', 'KeyW');
     viewer.remove();
   });
 });
@@ -551,6 +618,7 @@ describe('what the held key changes', () => {
     expect(editor().adjustments.wbTemperature).toBeUndefined();
     useEditorStore.setState({ selectedImage: { path: PATH, isRaw: true, isReady: true } as SelectedImage });
     setRecipe({});
+    vi.mocked(invoke).mockResolvedValue(null);
     setKelvinTarget(PATH, null);
     down('t', 'KeyT');
     arrow('ArrowUp');
@@ -558,10 +626,30 @@ describe('what the held key changes', () => {
     expect(editor().adjustments.temperature).toBe(5);
   });
 
-  it('leaves Temperature alone until the white balance tool has read the RAW', () => {
-    useEditorStore.setState({ selectedImage: { path: '/qa/unread.dng', isRaw: true, isReady: true } as SelectedImage });
+  it("reads the RAW's Kelvin balance itself when the white balance tool is not shown (Color tab)", async () => {
+    useEditorStore.setState({ selectedImage: { path: '/qa/other.dng', isRaw: true, isReady: true } as SelectedImage });
     hook();
     down('t', 'KeyT');
+    // Not read yet: the first press waits for it.
+    arrow('ArrowUp');
+    expect(editor().adjustments.wbTemperature).toBeUndefined();
+    await flush();
+    arrow('ArrowUp');
+    up('t', 'KeyT');
+    expect(editor().adjustments).toMatchObject({ whiteBalance: 'custom', wbTemperature: 5250, wbTint: 8 });
+    expect(editor().adjustments.temperature).toBe(0);
+    expect(vi.mocked(invoke)).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.objectContaining({ imagePath: '/qa/other.dng' })
+    );
+  });
+
+  it('leaves Temperature alone when the balance cannot be read', async () => {
+    useEditorStore.setState({ selectedImage: { path: '/qa/broken.dng', isRaw: true, isReady: true } as SelectedImage });
+    vi.mocked(invoke).mockRejectedValue(new Error('offline'));
+    hook();
+    down('t', 'KeyT');
+    await flush();
     arrow('ArrowUp');
     up('t', 'KeyT');
     expect(editor().adjustments.temperature).toBe(0);
@@ -601,6 +689,20 @@ describe('what the held key changes', () => {
 });
 
 describe('the readout', () => {
+  it('follows Shift and Alt coming and going while the letter is held', () => {
+    const { result } = hook();
+    down('q', 'KeyQ');
+    arrow('ArrowUp', { shiftKey: true });
+    expect(result.current?.mode).toBe('coarse');
+    up('Shift', 'ShiftLeft');
+    expect(result.current?.mode).toBeNull();
+    down('Alt', 'AltLeft', { altKey: true });
+    expect(result.current?.mode).toBe('fine');
+    up('Alt', 'AltLeft');
+    expect(result.current?.mode).toBeNull();
+    up('q', 'KeyQ');
+  });
+
   it('shows value, unit and the Shift or Alt mode', () => {
     setKelvinTarget(PATH, { temperature: 5200, tint: 8 });
     const { result } = hook();

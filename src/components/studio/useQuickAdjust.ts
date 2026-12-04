@@ -1,22 +1,24 @@
 import { useEffect, useRef, useState } from 'react';
 import i18n from 'i18next';
-import { useEditorStore } from '../../store/useEditorStore';
-import { useSettingsStore } from '../../store/useSettingsStore';
+import { debouncedSetHistory, useEditorStore } from '../../store/useEditorStore';
+import { settingsSavesSettled, useSettingsStore } from '../../store/useSettingsStore';
 import { useUIStore } from '../../store/useUIStore';
 import { useEditorActions } from '../../hooks/useEditorActions';
 import { Panel } from '../ui/AppProperties';
 import { INITIAL_ADJUSTMENTS, type Adjustments } from '../../utils/adjustments';
 import { eventCode, normalizeCombo, sliderKeyMap } from '../../utils/keyboardUtils';
 import { swallowNextClick } from '../../utils/swallowClick';
-import { draftFor } from '../../utils/sliderDraft';
+import { draftFor, flushSliderDraft } from '../../utils/sliderDraft';
+import { fetchAsShot } from '../../utils/whiteBalance';
 import { stepOf } from './sliderFeel';
-import { kelvinTargetFor, markAltUsed, setSliderKeyHeld, showSliderKey } from './sliderKeyState';
+import { kelvinTargetFor, markAltUsed, setKelvinTarget, setSliderKeyHeld, showSliderKey } from './sliderKeyState';
 import {
   createWheelSteps,
-  draggedValue,
+  draggedRaw,
   photoDefaultsFor,
   sliderKeySpec,
   sliderTarget,
+  roundedValue,
   steppedValue,
   type SliderKeySpec,
   type SliderTarget
@@ -59,6 +61,10 @@ interface Held {
   changed: boolean;
   release: ReturnType<typeof setTimeout> | null;
   show: ReturnType<typeof setTimeout> | null;
+  /** The recipe before the first change, to tell a hold that ended where it began. */
+  before: string | null;
+  /** The wheel's pixels of this hold only. */
+  wheel: ReturnType<typeof createWheelSteps>;
 }
 
 function inViewer(target: EventTarget | null) {
@@ -83,10 +89,11 @@ export function useQuickAdjust(active: boolean) {
     if (!active) return;
     let held: Held | null = null;
     let pointer: { x: number; y: number } | null = null;
-    let drag: { x: number } | null = null;
+    let drag: { x: number; raw?: number } | null = null;
+    /** What the readout shows, to update its Shift/Alt mode when they change. */
+    let shownNow: { target: SliderTarget; value: number } | null = null;
     // Alt was pressed during a hold: its key up is no tap on the menu bar.
     let altGuard = false;
-    const wheelSteps = createWheelSteps();
 
     const context = () => {
       const editor = useEditorStore.getState();
@@ -113,6 +120,7 @@ export function useQuickAdjust(active: boolean) {
         : { x: window.innerWidth / 2, y: window.innerHeight / 2 };
     };
     const show = (target: SliderTarget, value: number, event?: { shiftKey: boolean; altKey: boolean }) => {
+      shownNow = { target, value };
       const where = place();
       setReadout({
         label: i18n.t(target.spec.label),
@@ -140,6 +148,7 @@ export function useQuickAdjust(active: boolean) {
       const next = compute(target, current, defaults);
       if (event?.altKey) altGuard = true;
       if (next !== current) {
+        held.before ??= JSON.stringify(draftFor(image.path) || editor.adjustments);
         held.changed = true;
         if (!editor.isSliderDragging) editor.setEditor({ isSliderDragging: true });
         setRef.current((prev) =>
@@ -159,10 +168,20 @@ export function useQuickAdjust(active: boolean) {
       if (held) {
         if (held.release) clearTimeout(held.release);
         if (held.show) clearTimeout(held.show);
-        if (held.changed) useEditorStore.getState().setEditor({ isSliderDragging: false });
+        if (held.changed) {
+          const editor = useEditorStore.getState();
+          // A drag's draft commits first, so the hold ends on what it made.
+          flushSliderDraft();
+          const returned = held.before === JSON.stringify(useEditorStore.getState().adjustments);
+          editor.setEditor({ isSliderDragging: false });
+          // Up and back down to where it began is no step: it would also
+          // cut off the Redo list.
+          if (returned) debouncedSetHistory.cancel();
+        }
       }
       held = null;
       drag = null;
+      shownNow = null;
       setSliderKeyHeld(false);
       showSliderKey(null);
       setReadout(null);
@@ -182,6 +201,22 @@ export function useQuickAdjust(active: boolean) {
       (again as KeyboardEvent & { [REPLAYED]?: boolean })[REPLAYED] = true;
       (event.target instanceof EventTarget ? event.target : window).dispatchEvent(again);
     };
+    /** Shift or Alt came or went: the readout names the step the next one takes. */
+    const modifiers = (e: KeyboardEvent) => {
+      if (held && shownNow && (e.key === 'Shift' || e.key === 'Alt'))
+        show(shownNow.target, shownNow.value, { shiftKey: e.shiftKey, altKey: e.altKey });
+    };
+    /** The Kelvin balance of the photo is read again for T and Tint: the white
+     * balance tool reads it only while its tab shows. */
+    const readKelvin = (spec: SliderKeySpec) => {
+      const { selectedImage: image, adjustments } = useEditorStore.getState();
+      if ((spec.name !== 'temperature' && spec.name !== 'tint') || !image?.isRaw) return;
+      const path = image.path;
+      void settingsSavesSettled()
+        .then(() => fetchAsShot(path, adjustments))
+        .then((balance) => setKelvinTarget(path, balance))
+        .catch(() => undefined);
+    };
     const swallow = (e: Event) => {
       e.preventDefault();
       e.stopImmediatePropagation();
@@ -200,9 +235,10 @@ export function useQuickAdjust(active: boolean) {
           // an arrow, goes back (Alt+←).
           altGuard = true;
           markAltUsed();
+          modifiers(e);
           return;
         }
-        if (MODIFIER_KEYS.has(e.key) || e.key === 'Escape') return;
+        if (MODIFIER_KEYS.has(e.key) || e.key === 'Escape') return modifiers(e);
         swallow(e);
         const code = eventCode(e);
         if (code === held.physical) {
@@ -249,17 +285,22 @@ export function useQuickAdjust(active: boolean) {
         startedAt: performance.now(),
         used: false,
         changed: false,
+        before: null,
+        wheel: createWheelSteps(),
         release: null,
         show: setTimeout(() => showSliderKey(spec.name), SHOW_AFTER_MS)
       };
       setSliderKeyHeld(true);
+      readKelvin(spec);
     };
     const onKeyUp = (e: KeyboardEvent) => {
       if (e.key === 'Alt' && altGuard) {
         altGuard = false;
         e.preventDefault();
+        modifiers(e);
         return;
       }
+      if (e.key === 'Shift') modifiers(e);
       if (!held || eventCode(e) !== held.physical) return;
       if (held.release) return;
       if (performance.now() - held.startedAt < REPEAT_AFTER_MS) return end(true);
@@ -277,7 +318,7 @@ export function useQuickAdjust(active: boolean) {
       swallow(e);
       pointer = { x: e.clientX, y: e.clientY };
       if (e.altKey) altGuard = true;
-      const steps = wheelSteps(e);
+      const steps = held.wheel(e);
       if (!steps) {
         held.used = true;
         return;
@@ -301,7 +342,13 @@ export function useQuickAdjust(active: boolean) {
       const dx = e.clientX - drag.x;
       if (dx === 0) return;
       drag.x = e.clientX;
-      change((target, current) => draggedValue(target, current, dx, e.altKey), e);
+      const moving = drag;
+      change((target, current) => {
+        // The unrounded travel carries on, so many small moves and one big
+        // one end at the same value.
+        moving.raw = draggedRaw(target, moving.raw ?? current, dx, e.altKey);
+        return roundedValue(target, moving.raw, e.altKey);
+      }, e);
     };
     const onPointerUp = (e: PointerEvent) => {
       if (!drag) return;

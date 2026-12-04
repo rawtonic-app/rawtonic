@@ -170,8 +170,10 @@ export function steppedValue(target: SliderTarget, current: number, delta: numbe
   return Number(Math.min(target.max, Math.max(target.min, current + delta)).toFixed(digits));
 }
 
-/** The value after a drag of `dx` px (Alt: a tenth), on the target's track. */
-export function draggedValue(target: SliderTarget, current: number, dx: number, alt: boolean) {
+/** The value after a drag of `dx` px (Alt: a tenth), on the target's track,
+ * unrounded: a drag adds its moves up on this, so the way the device groups
+ * them does not change where it ends. */
+export function draggedRaw(target: SliderTarget, current: number, dx: number, alt: boolean) {
   const fine = alt ? 0.1 : 1;
   if (target.scale) {
     const low = target.scale.toTrack(target.min);
@@ -179,7 +181,12 @@ export function draggedValue(target: SliderTarget, current: number, dx: number, 
     const at = target.scale.toTrack(current) + (dx * fine * (high - low)) / 800;
     return Math.min(target.max, Math.max(target.min, target.scale.fromTrack(Math.min(high, Math.max(low, at)))));
   }
-  return steppedValue(target, current, dx * target.spec.pixel * fine, alt ? target.spec.step / 10 : target.spec.step);
+  return Math.min(target.max, Math.max(target.min, current + dx * target.spec.pixel * fine));
+}
+
+/** A drag's unrounded value as the slider stores it (Alt: a finer step). */
+export function roundedValue(target: SliderTarget, raw: number, alt: boolean) {
+  return steppedValue(target, raw, 0, alt ? target.spec.step / 10 : target.spec.step);
 }
 
 /** The photo's slider defaults: a new edit's with the user's develop defaults,

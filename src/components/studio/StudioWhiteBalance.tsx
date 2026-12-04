@@ -1,15 +1,13 @@
-import { invoke } from '@tauri-apps/api/core';
 import { useEffect, useState, type ReactNode } from 'react';
 import type { WhiteBalanceMode } from '../../utils/adjustments';
 import {
   KELVIN_SCALE,
   WHITE_BALANCE_PRESETS,
-  kelvinRecipe,
+  fetchAsShot,
   shownBalance,
   type Balance
 } from '../../utils/whiteBalance';
 import { useTranslation } from 'react-i18next';
-import { Invokes } from '../ui/AppProperties';
 import { settingsSavesSettled, useSettingsStore } from '../../store/useSettingsStore';
 import { KELVIN_KEYS } from './sliderFeel';
 import AdjustmentControl from './AdjustmentControl';
@@ -82,10 +80,9 @@ export default function StudioWhiteBalance({
     settingsSavesSettled()
       .then(() =>
         current
-          ? invoke<Balance | null>(Invokes.WhiteBalanceInfo, {
-              imagePath,
-              recipe: kelvinRecipe({ renderVersion, cameraProfile, toneMapper })
-            }).then((info) => current && setReadout({ path: imagePath, balance: info ?? null }))
+          ? fetchAsShot(imagePath, { renderVersion, cameraProfile, toneMapper }).then(
+              (balance) => current && setReadout({ path: imagePath, balance })
+            )
           : undefined
       )
       .catch(() => current && setReadout({ path: imagePath, balance: null }));

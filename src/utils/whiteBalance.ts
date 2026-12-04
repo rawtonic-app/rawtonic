@@ -282,3 +282,15 @@ export function shownBalance(
     return { temperature: values.wbTemperature, tint: values.wbTint ?? 0 };
   return mode in WHITE_BALANCE_PRESETS ? WHITE_BALANCE_PRESETS[mode as keyof typeof WHITE_BALANCE_PRESETS] : asShot;
 }
+
+/** The camera's As Shot balance in the Kelvin of the matrices that solve the
+ * recipe's balance (a camera profile's own from renderVersion 24); null for
+ * photos without an absolute white balance. */
+export function fetchAsShot(
+  imagePath: string,
+  recipe: { renderVersion?: number; cameraProfile?: string; toneMapper?: string }
+): Promise<Balance | null> {
+  return invoke<Balance | null>(Invokes.WhiteBalanceInfo, { imagePath, recipe: kelvinRecipe(recipe) }).then(
+    (info) => info ?? null
+  );
+}
