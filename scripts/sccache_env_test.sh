@@ -29,8 +29,10 @@ case ":${SCCACHE_BASEDIRS:-}:" in *":$ROOT:"*) rs_in=root ;; *) rs_in=- ;; esac
 printf '%s|%s|%s|%s' "${RUSTC_WRAPPER:-}" "${CARGO_INCREMENTAL-unset}" "${SCCACHE_CACHE_SIZE:-}" "$rs_in"
 EOF
 export PATH="$T/bin:$PATH" STUB_STATE="$T/state" ROOT
-unset RUSTC_WRAPPER SCCACHE_BASEDIRS SCCACHE_CACHE_SIZE SCCACHE_IDLE_TIMEOUT RAWTONIC_SCCACHE_ACTIVE \
-  RAWTONIC_SCCACHE_PREV_INCREMENTAL RAWTONIC_SCCACHE_DEFAULTED RAWTONIC_SCCACHE_VERSION
+# check.sh itself may have sourced the helper: start from a plain environment.
+unset RUSTC_WRAPPER CARGO_INCREMENTAL SCCACHE_BASEDIRS SCCACHE_CACHE_SIZE SCCACHE_IDLE_TIMEOUT \
+  RAWTONIC_SCCACHE RAWTONIC_SCCACHE_ACTIVE RAWTONIC_SCCACHE_PREV_INCREMENTAL \
+  RAWTONIC_SCCACHE_DEFAULT_SIZE RAWTONIC_SCCACHE_DEFAULT_IDLE RAWTONIC_SCCACHE_VERSION
 FAILS=0
 # check NAME SCRIPT EXPECTED: SCRIPT runs under `set -eu` in $ROOT and prints a state line.
 check() {
@@ -62,4 +64,14 @@ case "$got" in
   *"predates this checkout"*sccache) echo "ok   older server is used and named" ;;
   *) echo "FAIL older server: got '$got'"; FAILS=$((FAILS + 1)) ;;
 esac
+# zsh (the macOS login shell) sources it too: on, then off, under `set -e`.
+if command -v zsh >/dev/null 2>&1; then
+  rm -f "$T/state/running"
+  got=$(cd "$ROOT" && H="$HELPER" R="$T/report.sh" zsh -c 'set -eu; RAWTONIC_SCCACHE=1; . "$H"; RAWTONIC_SCCACHE=0; . "$H"; . "$R"' 2>&1) ||
+    got="aborted rc=$? $got"
+  if [ "$got" = '|unset||-' ]; then echo "ok   zsh: fallback clears the defaults"; else
+    echo "FAIL zsh fallback: got '$got'"; FAILS=$((FAILS + 1)); fi
+else
+  echo "skip zsh: fallback clears the defaults (no zsh)"
+fi
 [ "$FAILS" = 0 ]
