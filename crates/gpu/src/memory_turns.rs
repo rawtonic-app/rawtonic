@@ -642,14 +642,16 @@ mod tests {
         assert_eq!(turns.compile(true), (false, 0), "an asked run waits");
     }
 
-    /// An asked run that waits for an export does not hold the compile the
-    /// export (or a frame) waits for: the run cannot start before the
-    /// export ends, and the export may wait for that compile (DVL5 review
-    /// r3). A compile nobody waits for still gives way to it.
+    /// An asked run that waits for an export's photo does not hold the
+    /// compile the export (or a frame) waits for: the run cannot start
+    /// before the photo ends, and the photo may wait for that compile (DVL5
+    /// review r3). A compile nobody waits for still gives way to it.
     #[test]
     fn an_asked_run_behind_an_export_does_not_hold_an_awaited_compile() {
         let turns = turns();
         turns.export();
+        // A photo of the export is in flight: the run waits for it.
+        turns.export_photo();
         let asked = start_run(&turns, AiRun::Asked);
         let seen = Instant::now();
         while turns.lock().asked_waiting == 0 {
@@ -659,6 +661,7 @@ mod tests {
         assert_eq!(turns.compile(false), (false, 0), "nobody waits for it");
         assert_eq!(turns.compile(true), (true, 0), "the export waits for it");
         turns.compile_ended();
+        turns.export_photo_ended();
         turns.export_ended();
         assert_eq!(asked.recv_timeout(SOON), Ok(true));
         turns.run_ended(AiRun::Asked);
