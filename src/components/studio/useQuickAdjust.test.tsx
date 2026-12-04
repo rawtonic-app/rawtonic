@@ -3,8 +3,9 @@ import { invoke } from '@tauri-apps/api/core';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, renderHook } from '@testing-library/react';
 import { useQuickAdjust } from './useQuickAdjust';
+import { useKelvinTarget } from './useKelvinTarget';
 import { menuBarKeys } from './AppOverflowMenu';
-import { kelvinKey, setKelvinTarget as setTarget } from './sliderKeyState';
+import { kelvinKey, kelvinTargetFor, setKelvinTarget as setTarget } from './sliderKeyState';
 import { createWheelSteps, WHEEL_PIXELS_PER_STEP } from './sliderKeys';
 import { useEditorStore, debouncedSetHistory } from '../../store/useEditorStore';
 import { useSettingsStore } from '../../store/useSettingsStore';
@@ -692,60 +693,26 @@ describe('what the held key changes', () => {
     expect(editor().adjustments.temperature).toBe(5);
   });
 
-  it("reads the RAW's Kelvin balance itself when the white balance tool is not shown (Color tab)", async () => {
+  it('leaves Temperature alone while the balance of a just opened RAW is not read (no queue, no relative change)', () => {
     useEditorStore.setState({ selectedImage: { path: '/qa/other.dng', isRaw: true, isReady: true } as SelectedImage });
     hook();
     down('t', 'KeyT');
-    // Not read yet: the press waits for it, and is not lost.
     arrow('ArrowUp');
-    expect(editor().adjustments.wbTemperature).toBeUndefined();
-    await flush();
     up('t', 'KeyT');
-    expect(editor().adjustments).toMatchObject({ whiteBalance: 'custom', wbTemperature: 5250, wbTint: 8 });
     expect(editor().adjustments.temperature).toBe(0);
-    expect(vi.mocked(invoke)).toHaveBeenCalledWith(
-      expect.any(String),
-      expect.objectContaining({ imagePath: '/qa/other.dng' })
-    );
-  });
-
-  it('applies a single press even when the key comes up before the balance is read', async () => {
-    useEditorStore.setState({ selectedImage: { path: '/qa/slow.dng', isRaw: true, isReady: true } as SelectedImage });
-    hook();
-    down('t', 'KeyT');
-    arrow('ArrowUp');
-    up('t', 'KeyT');
     expect(editor().adjustments.wbTemperature).toBeUndefined();
-    await flush();
-    expect(editor().adjustments).toMatchObject({ whiteBalance: 'custom', wbTemperature: 5250 });
-    expect(editor().isSliderDragging).toBe(false);
     expect(seen).toHaveLength(0);
   });
 
-  it('does not use a balance read for another camera profile', async () => {
-    // Read for the recipe's profile "old"; the recipe now has another.
+  it('does not use a balance read for another camera profile', () => {
     setRecipe({ cameraProfile: 'old' } as never);
     setKelvinTarget(PATH, { temperature: 3000, tint: 40 });
     setRecipe({ cameraProfile: 'new' } as never);
     hook();
     down('t', 'KeyT');
     arrow('ArrowUp');
-    await flush();
     up('t', 'KeyT');
-    expect(editor().adjustments).toMatchObject({ wbTemperature: 5250, wbTint: 8 });
-  });
-
-  it('leaves Temperature alone when the balance cannot be read', async () => {
-    useEditorStore.setState({ selectedImage: { path: '/qa/broken.dng', isRaw: true, isReady: true } as SelectedImage });
-    vi.mocked(invoke).mockRejectedValue(new Error('offline'));
-    hook();
-    down('t', 'KeyT');
-    await flush();
-    arrow('ArrowUp');
-    up('t', 'KeyT');
-    expect(editor().adjustments.temperature).toBe(0);
     expect(editor().adjustments.wbTemperature).toBeUndefined();
-    expect(seen).toHaveLength(0);
   });
 
   it('has Tint, Vibrance, Structure and Dehaze free by default, assignable in Preferences', () => {
@@ -837,5 +804,48 @@ describe('the row of the held slider', () => {
     down('w', 'KeyW');
     act(() => void up('w', 'KeyW'));
     expect(row.result.current).toBe(false);
+  });
+});
+
+describe('the Kelvin balance read while Develop is open', () => {
+  const recipe = { renderVersion: 24, cameraProfile: 'a', toneMapper: 'agx' };
+  const read = (path: string, isRaw: boolean, values = recipe) =>
+    renderHook((props) => useKelvinTarget(props.path, props.isRaw, props.values), {
+      initialProps: { path, isRaw, values }
+    });
+
+  it("is stored for the photo and the recipe's inputs, whichever tab is shown", async () => {
+    read('/qa/read.dng', true);
+    await flush();
+    expect(vi.mocked(invoke)).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.objectContaining({ imagePath: '/qa/read.dng' })
+    );
+    expect(kelvinTargetFor('/qa/read.dng', kelvinKey(recipe, null))).toEqual({ temperature: 5200, tint: 8 });
+    // Another profile is another reading.
+    expect(kelvinTargetFor('/qa/read.dng', kelvinKey({ ...recipe, cameraProfile: 'b' }, null))).toBeUndefined();
+  });
+
+  it('is read again for a changed camera profile, and stores the new reading', async () => {
+    const { rerender } = read('/qa/profile.dng', true);
+    await flush();
+    vi.mocked(invoke).mockResolvedValue({ temperature: 4100, tint: -3 });
+    rerender({ path: '/qa/profile.dng', isRaw: true, values: { ...recipe, cameraProfile: 'b' } });
+    await flush();
+    expect(kelvinTargetFor('/qa/profile.dng', kelvinKey({ ...recipe, cameraProfile: 'b' }, null))).toEqual({
+      temperature: 4100,
+      tint: -3
+    });
+  });
+
+  it('stores nothing for a JPEG, and the relative sliders (null) when the read fails', async () => {
+    vi.mocked(invoke).mockClear();
+    read('/qa/pic.jpg', false);
+    await flush();
+    expect(vi.mocked(invoke)).not.toHaveBeenCalled();
+    vi.mocked(invoke).mockRejectedValue(new Error('offline'));
+    read('/qa/fail.dng', true);
+    await flush();
+    expect(kelvinTargetFor('/qa/fail.dng', kelvinKey(recipe, null))).toBeNull();
   });
 });

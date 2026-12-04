@@ -74,6 +74,7 @@ import {
 } from '../../utils/maskDisplay';
 import { EXPOSURE_KEYS, HSL_TRAVEL_PT } from './sliderFeel';
 import { SLIDER_KEYS } from './sliderKeys';
+import { useKelvinTarget } from './useKelvinTarget';
 import AdjustmentControl from './AdjustmentControl';
 import StudioProfileBrowser from './StudioProfileBrowser';
 import StudioWhiteBalance from './StudioWhiteBalance';
@@ -1223,6 +1224,8 @@ export default function StudioDevelop() {
   const aiDenoiseDefault = useAiDenoiseDefaultQuality(selectedImage?.path);
   const offline = Boolean(selectedImage?.offline);
   const sensor = useRawSensorKind(selectedImage?.path, selectedImage?.isRaw, offline);
+  // Slider Keys: T and Tint move the Kelvin balance the white balance tool shows.
+  useKelvinTarget(selectedImage?.path, selectedImage?.isRaw && !offline, adjustments);
   // Offline, the session or catalog answers with the kind it remembered;
   // until it has, AI Denoise waits (a move now could keep a version the
   // remembered sensor would change).
