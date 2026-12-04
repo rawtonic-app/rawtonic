@@ -22,6 +22,9 @@ pub struct LibraryRemoval {
     pub steps: Vec<LibraryRemovalStep>,
     /// Paths no library manages or can hold: left as they were.
     pub not_in_library: Vec<String>,
+    /// Libraries that could not be changed, with why; the steps of the
+    /// others stand (and can be undone).
+    pub failed: Vec<String>,
 }
 
 /// Removes the photographs at `paths` from their libraries, files kept.
@@ -42,9 +45,17 @@ pub(crate) fn remove_photos(
         }
     }
     for (library, paths) in by_library {
-        let removal = crate::session_bridge::with_library_blocking(&library, |lib| {
+        let removal = match crate::session_bridge::with_library_blocking(&library, |lib| {
             lib.remove_photos(&paths).map_err(|e| e.to_string())
-        })?;
+        }) {
+            Ok(removal) => removal,
+            Err(error) => {
+                result
+                    .failed
+                    .push(format!("{}: {error}", library.display()));
+                continue;
+            }
+        };
         result.not_in_library.extend(
             removal
                 .not_in_library

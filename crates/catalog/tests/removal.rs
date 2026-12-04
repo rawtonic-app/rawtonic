@@ -2,7 +2,7 @@
 //! files and sidecars stay untouched; Undo and an explicit import bring
 //! them back with their records.
 use rawtonic_catalog::folder_sync::{SyncOptions, is_photo};
-use rawtonic_catalog::{Library, Mode, Rule};
+use rawtonic_catalog::{ImportKind, Library, Mode, Rule};
 use rawtonic_fs::Canonical;
 use std::{fs, path::Path, sync::atomic::AtomicBool};
 
@@ -49,7 +49,7 @@ fn removed_photos_keep_their_files_and_come_back_on_undo_with_their_records() {
         .collect();
     assert_eq!(visible(&lib), 2);
 
-    let removal = lib.remove_photos(&[a.clone()]).unwrap();
+    let removal = lib.remove_photos(std::slice::from_ref(&a)).unwrap();
     assert_eq!(removal.removed, vec![asset.id.clone()]);
     assert!(removal.not_in_library.is_empty());
 
@@ -70,7 +70,12 @@ fn removed_photos_keep_their_files_and_come_back_on_undo_with_their_records() {
     let index = lib.index_entries().unwrap();
     assert!(index.values().any(|e| e.id == asset.id && e.removed));
     // Removing it again changes nothing (no second Undo step).
-    assert!(lib.remove_photos(&[a.clone()]).unwrap().removed.is_empty());
+    assert!(
+        lib.remove_photos(std::slice::from_ref(&a))
+            .unwrap()
+            .removed
+            .is_empty()
+    );
     // An edit's implicit registration does not bring it back.
     lib.add_asset(&a).unwrap();
     assert_eq!(visible(&lib), 1);
@@ -148,8 +153,14 @@ fn an_import_of_a_removed_photo_brings_it_back_and_synchronize_offers_it_as_new(
     assert!(lib.offline_in(&shoot, false).unwrap().is_empty());
 
     // Importing the file brings the photograph back with its record.
-    let report = lib.add_files(std::slice::from_ref(&a)).unwrap();
-    assert_eq!(report.known.len(), 1);
+    let report = {
+        let _batch = lib.import_batch(ImportKind::Sync);
+        lib.add_files(std::slice::from_ref(&a)).unwrap()
+    };
+    // Counted as added (Synchronize Folder's summary) and Previous Import.
+    assert_eq!(report.added.len(), 1);
+    assert!(report.known.is_empty());
+    assert_eq!(lib.previous_import().unwrap().unwrap().count, 1);
     assert_eq!(lib.asset_at(&a).unwrap().unwrap().id, asset.id);
     assert_eq!(visible(&lib), 1);
 }
@@ -161,7 +172,40 @@ fn a_session_does_not_take_a_file_outside_it_to_remove() {
     let lib = Library::create(&dir, "Job", Mode::Session).unwrap();
     let outside = tmp.path().join("Elsewhere/C.ARW");
     photo(&outside, 5);
-    let removal = lib.remove_photos(&[outside.clone()]).unwrap();
+    let removal = lib.remove_photos(std::slice::from_ref(&outside)).unwrap();
     assert!(removal.removed.is_empty());
     assert_eq!(removal.not_in_library, vec![outside]);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_removed_hard_link_name_is_new_to_synchronize_not_a_copy_of_the_other() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("Job");
+    let lib = Library::create(&dir, "Job", Mode::Session).unwrap();
+    let capture = dir.join("Capture/A.ARW");
+    let selects = dir.join("Selects/A.ARW");
+    photo(&capture, 6);
+    fs::create_dir_all(selects.parent().unwrap()).unwrap();
+    fs::hard_link(&capture, &selects).unwrap();
+    lib.add_asset(&capture).unwrap();
+    let id = lib.add_asset(&selects).unwrap().id;
+    lib.remove_photos(std::slice::from_ref(&selects)).unwrap();
+    let cancel = AtomicBool::new(false);
+    let plan = lib
+        .scan_folder_sync(
+            None,
+            &SyncOptions {
+                accept: &is_photo,
+                cancel: &cancel,
+                progress: &|_| {},
+            },
+        )
+        .unwrap();
+    let new: Vec<_> = plan.new_files.iter().map(|f| f.path.clone()).collect();
+    assert_eq!(new, vec![selects.canonical().unwrap()]);
+    assert!(plan.copies.is_empty());
+    let report = lib.add_files(&new).unwrap();
+    assert_eq!(report.added.len(), 1);
+    assert_eq!(lib.asset_at(&selects).unwrap().unwrap().id, id);
 }

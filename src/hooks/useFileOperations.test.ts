@@ -1673,7 +1673,7 @@ describe('Remove from Library (RFL1, G40)', () => {
         list
       )
     ).result.current;
-  const removal = { steps: [{ library: '/job', removed: ['id-a'] }], notInLibrary: [] };
+  const removal = { steps: [{ library: '/job', removed: ['id-a'] }], notInLibrary: [], failed: [] };
 
   beforeEach(() => {
     vi.mocked(invoke).mockReset();
@@ -1721,6 +1721,29 @@ describe('Remove from Library (RFL1, G40)', () => {
     await appRedo();
     expect(invoke).toHaveBeenCalledWith(Invokes.LibrarySetRemoved, { library: '/job', ids: ['id-a'], removed: true });
     expect(useCatalogUndoStore.getState().past).toContain(step);
+  });
+
+  it('Redo in Develop leaves the photo it removes again, as the removal did', async () => {
+    const select = vi.fn();
+    const ops = renderHook(() =>
+      useFileOperations(
+        vi.fn(() => Promise.resolve()),
+        vi.fn(() => Promise.resolve()),
+        select,
+        vi.fn(),
+        list
+      )
+    ).result.current;
+    ops.handleRemoveFromLibrary(['/job/Capture/B.ARW']);
+    useUIStore.getState().confirmModalState.onConfirm?.();
+    await waitFor(() => expect(useCatalogUndoStore.getState().past.at(-1)?.action).toBe('libraryRemoval'));
+    await appUndo();
+    // Back in Develop on the restored photo, then Redo.
+    useUIStore.setState({ activeView: 'editor' });
+    useEditorStore.setState({ selectedImage: { path: '/job/Capture/B.ARW' } as SelectedImage });
+    select.mockClear();
+    await appRedo();
+    expect(select).toHaveBeenCalledWith('/job/Capture/C.ARW');
   });
 
   it('leaves virtual copies to Move to Trash and says so when only copies are selected', async () => {

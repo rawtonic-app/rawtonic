@@ -394,7 +394,9 @@ pub fn add_batch_with_metadata(
         );
     }
     let mut known: HashMap<(u64, String), Vec<PathBuf>> = HashMap::new();
-    for asset in library.assets(None)? {
+    // A photograph removed from the library (its file kept) holds nothing:
+    // adding its file brings it back.
+    for asset in library.assets(None)?.into_iter().filter(|a| !a.removed) {
         known
             .entry((asset.size, asset.fingerprint))
             .or_default()
@@ -501,7 +503,9 @@ fn add_one(
         ..Default::default()
     };
     crate::error::ensure!(source.is_file(), "Not a file: {}", source.display());
-    if let Some(asset) = library.asset_at(source)? {
+    if let Some(asset) = library.asset_at(source)?
+        && !asset.removed
+    {
         return Ok(skipped(asset));
     }
     // A registered photograph's companion is part of it.
@@ -879,6 +883,54 @@ mod tests {
         }
         found.sort_by(|a, b| a.0.cmp(&b.0));
         found
+    }
+
+    /// A photograph removed from the library (its file kept, RFL1) is no
+    /// file the catalog holds: Add Folder plans it and Add brings it back
+    /// with its record, as a photograph of the new Previous Import.
+    #[test]
+    fn adding_a_removed_photograph_brings_it_back() {
+        let d = tempfile::tempdir().unwrap();
+        let lib = Library::create(&d.path().join("Main.catalog"), "Main", Mode::Catalog).unwrap();
+        let drive = d.path().join("Archive/2026");
+        fs::create_dir_all(&drive).unwrap();
+        let a = drive.join("A.NEF");
+        let b = drive.join("B.NEF");
+        fs::write(&a, vec![1u8; 200_000]).unwrap();
+        fs::write(&b, vec![2u8; 210_000]).unwrap();
+        let add = |sources: &[PathBuf]| {
+            add_batch(
+                &lib,
+                sources,
+                Some(raw),
+                |_| Medium::Disk,
+                &AtomicBool::new(false),
+                |_| {},
+            )
+            .unwrap()
+        };
+        add(&[a.clone(), b.clone()]);
+        let id = lib.asset_at(&a).unwrap().unwrap().id;
+        lib.remove_photos(std::slice::from_ref(&a)).unwrap();
+
+        assert_eq!(
+            known_in_library(&lib, &[a.clone(), b.clone()]).unwrap(),
+            vec![false, true]
+        );
+        let plan =
+            crate::folder_add::plan_folder_add(&lib, &drive, false, |_| true, Some(raw), 100)
+                .unwrap();
+        assert_eq!(plan.files, vec![a.canonical().unwrap()]);
+        assert_eq!(plan.registered, 1);
+
+        let results = add(&[a.clone(), b.clone()]);
+        assert!(!results[0].skipped, "brought back, not skipped");
+        assert_eq!(results[0].asset_id.as_deref(), Some(id.as_str()));
+        assert!(results[1].skipped);
+        let back = lib.asset_at(&a).unwrap().unwrap();
+        assert!(!back.removed);
+        let batch = lib.previous_import().unwrap().unwrap();
+        assert_eq!(batch.count, 1);
     }
 
     /// Adding where they are registers the photographs and writes nothing

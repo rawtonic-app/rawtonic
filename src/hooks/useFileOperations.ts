@@ -29,6 +29,7 @@ import {
   useCatalogUndoStore,
   libraryRemovalAction,
   libraryRemovalSettled,
+  registerLibraryRemovalFollower,
   type LibraryRemovalStep
 } from '../utils/appUndo';
 
@@ -36,6 +37,8 @@ import {
 interface LibraryRemoval {
   steps: LibraryRemovalStep[];
   notInLibrary: string[];
+  /** Libraries that could not be changed, with why (the others' steps stand). */
+  failed: string[];
 }
 import { isBelow } from '../utils/catalogFolders';
 import { openExportQueue } from '../utils/catalogEvents';
@@ -669,6 +672,20 @@ export function useFileOperations(
     [handleImageSelect, handleBackToLibrary]
   );
 
+  /** What `followRemoval` does once `removed` left the list, the next photo
+   * chosen now, while the list still holds them. */
+  const followerFor = useCallback(
+    (removed: string[]) => {
+      const { libraryActivePath } = useLibraryStore.getState();
+      const { selectedImage } = useEditorStore.getState();
+      const { activeView } = useUIStore.getState();
+      const activePath = selectedImage && viewerShown(useUIStore.getState()) ? selectedImage.path : libraryActivePath;
+      const nextImagePath = activePath ? photoAfterRemoval(sortedImageList, activePath, removed) : null;
+      return () => followRemoval(removed, nextImagePath, selectedImage?.path ?? null, activeView);
+    },
+    [sortedImageList, followRemoval]
+  );
+
   /** Remove from Library (RFL1, G40): the photos at `paths` leave the
    * library, their files and sidecars stay untouched; one Undo step. A
    * virtual copy is no photo of its own here (Move to Trash deletes it). */
@@ -676,11 +693,7 @@ export function useFileOperations(
     async (paths: string[]): Promise<void> => {
       const originals = paths.filter((path) => !isCopy(path));
       if (originals.length === 0) return;
-      const { libraryActivePath } = useLibraryStore.getState();
-      const { selectedImage } = useEditorStore.getState();
-      const { activeView } = useUIStore.getState();
-      const activePath = selectedImage && viewerShown(useUIStore.getState()) ? selectedImage.path : libraryActivePath;
-      const nextImagePath = activePath ? photoAfterRemoval(sortedImageList, activePath, originals) : null;
+      const follow = followerFor(originals);
       try {
         if (!(await saveEditsFirst())) return;
         const removal = await invoke<LibraryRemoval>(Invokes.LibraryRemovePhotos, { paths: originals });
@@ -689,15 +702,19 @@ export function useFileOperations(
         libraryRemovalSettled(removal.steps.map((step) => step.library));
         if (count > 0) notify.success(`${opsCount('removedFromLibrary', count)} ${undoHint()}`);
         if (removal.notInLibrary.length > 0) notify.info(opsCount('removeNotInLibrary', removal.notInLibrary.length));
+        for (const error of removal.failed) notify.error(ops('removeFailed', { error }));
         await refreshImageList();
         await refreshAllFolderTrees();
-        if (count > 0) followRemoval(originals, nextImagePath, selectedImage?.path ?? null, activeView);
+        if (count > 0) follow();
       } catch (err) {
         notify.error(ops('removeFailed', { error: errorMessage(err) }));
       }
     },
-    [refreshImageList, refreshAllFolderTrees, sortedImageList, followRemoval]
+    [refreshImageList, refreshAllFolderTrees, followerFor]
   );
+
+  // Redo of Remove from Library moves on from the photos as the removal did.
+  useEffect(() => registerLibraryRemovalFollower((paths) => followerFor(paths)()), [followerFor]);
 
   /** Remove from Library… (menu, ⌥⌫, context menu): asks first, naming
    * what stays (the files) and how to get the photos back. */

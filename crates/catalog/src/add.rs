@@ -392,8 +392,13 @@ impl Library {
         for asset in planned {
             insert_root(&tx, &asset.root, &asset.root_path)?;
             if let Some(id) = registered_id(&tx, &asset.root, &asset.rel)? {
-                Self::mark_added(&tx, &id)?;
-                result.push((id, false));
+                // A photograph removed from the library comes back with its
+                // records, as an import of this batch (Previous Import).
+                let restored = Self::mark_added(&tx, &id)?;
+                if restored {
+                    record_import(&tx, &mut batch, &id)?;
+                }
+                result.push((id, restored));
                 continue;
             }
             let id = Uuid::new_v4().to_string();
@@ -459,31 +464,7 @@ impl Library {
             if asset.xmp_digest.is_some() {
                 crate::capture_time::adopt_sidecar(&tx, &id, asset.sidecar_capture.as_ref())?;
             }
-            if let Some((kind, batch_id)) = &mut batch {
-                if matches!(kind, ImportKind::HotFolder | ImportKind::Tether)
-                    && let Some(id) = *batch_id
-                {
-                    let newest: i64 =
-                        tx.query_row("SELECT max(id) FROM import_batches", [], |r| r.get(0))?;
-                    if newest != id {
-                        *batch_id = None;
-                    }
-                }
-                let batch_id = match batch_id {
-                    Some(batch_id) => *batch_id,
-                    None => {
-                        tx.execute(
-                            "INSERT INTO import_batches(kind) VALUES(?)",
-                            [kind.as_str()],
-                        )?;
-                        *batch_id.insert(tx.last_insert_rowid())
-                    }
-                };
-                tx.execute(
-                    "INSERT INTO asset_imports(asset_id,batch_id) VALUES(?,?)",
-                    params![id, batch_id],
-                )?;
-            }
+            record_import(&tx, &mut batch, &id)?;
             log::info!(
                 "Registered photograph {id}: {} in record {}",
                 asset.rel,
@@ -542,9 +523,14 @@ impl Library {
                     return Ok(None);
                 }
                 if let Some(id) = self.registered_id(&place.root, &place.rel)? {
-                    Self::mark_added(&self.conn, &id)?;
-                    report.known.push(self.asset(&id)?);
-                    return Ok(None);
+                    let asset = self.asset(&id)?;
+                    // A removed photograph goes on to `insert_planned`,
+                    // which brings it back and counts it added.
+                    if !asset.removed {
+                        Self::mark_present(&self.conn, &id)?;
+                        report.known.push(asset);
+                        return Ok(None);
+                    }
                 }
                 // A RAW's companion JPEG is part of that photograph.
                 if let Some(owner) = companions.get(&place.path) {
@@ -764,6 +750,43 @@ impl Library {
         }
         Ok(())
     }
+}
+
+/// Records photograph `id` in the running import batch (`Library::import_batch`),
+/// starting the batch's row on its first photograph; nothing outside a batch.
+fn record_import(
+    tx: &rusqlite::Transaction<'_>,
+    batch: &mut Option<(ImportKind, Option<i64>)>,
+    id: &str,
+) -> Result<()> {
+    let Some((kind, batch_id)) = batch else {
+        return Ok(());
+    };
+    if matches!(kind, ImportKind::HotFolder | ImportKind::Tether)
+        && let Some(current) = *batch_id
+    {
+        let newest: i64 = tx.query_row("SELECT max(id) FROM import_batches", [], |r| r.get(0))?;
+        if newest != current {
+            *batch_id = None;
+        }
+    }
+    let batch_id = match batch_id {
+        Some(batch_id) => *batch_id,
+        None => {
+            tx.execute(
+                "INSERT INTO import_batches(kind) VALUES(?)",
+                [kind.as_str()],
+            )?;
+            *batch_id.insert(tx.last_insert_rowid())
+        }
+    };
+    tx.execute(
+        // A photograph brought back (it was removed) moves to this batch.
+        "INSERT INTO asset_imports(asset_id,batch_id) VALUES(?,?)
+         ON CONFLICT(asset_id) DO UPDATE SET batch_id=excluded.batch_id",
+        params![id, batch_id],
+    )?;
+    Ok(())
 }
 
 fn registered_id(conn: &Connection, root: &str, rel: &str) -> Result<Option<String>> {

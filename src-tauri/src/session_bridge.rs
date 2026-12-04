@@ -2418,6 +2418,35 @@ pub(crate) fn removed_in_folder(folder: &Path) -> HashSet<PathBuf> {
         .collect()
 }
 
+/// Which of `sources` (photograph files) were removed from the library
+/// managing them (files kept): path-based listings (albums, saved lists)
+/// leave them out.
+pub(crate) fn removed_photos(sources: &[PathBuf]) -> HashSet<PathBuf> {
+    let mut by_library: HashMap<PathBuf, Vec<&PathBuf>> = HashMap::new();
+    for source in sources {
+        if let Some(dir) = library_for(source) {
+            by_library.entry(dir).or_default().push(source);
+        }
+    }
+    let mut removed = HashSet::new();
+    for (dir, sources) in by_library {
+        let Ok(lib) = Library::open(&dir) else {
+            continue;
+        };
+        for source in sources {
+            if lib
+                .asset_at(source)
+                .ok()
+                .flatten()
+                .is_some_and(|asset| asset.removed)
+            {
+                removed.insert(source.clone());
+            }
+        }
+    }
+    removed
+}
+
 /// The companion file of the photograph at `photo` (it moves and goes to
 /// the Trash with it), if its library records one and it is there.
 pub(crate) fn companion_of(photo: &Path) -> Option<PathBuf> {

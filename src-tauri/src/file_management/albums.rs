@@ -556,6 +556,22 @@ fn album_images(paths: Vec<String>, app_handle: AppHandle) -> Result<Vec<ImageFi
     let settings = crate::state::settings::current(&app_handle);
     let enable_xmp_sync = settings.enable_xmp_sync.unwrap_or(false);
 
+    // Photographs removed from the library (files kept), with their
+    // virtual copies, are no longer listed (RFL1).
+    let sources: Vec<PathBuf> = paths
+        .iter()
+        .map(|path| parse_virtual_path(path).0)
+        .collect();
+    let removed = crate::session_bridge::removed_photos(&sources);
+    let paths: Vec<String> = if removed.is_empty() {
+        paths
+    } else {
+        paths
+            .into_iter()
+            .filter(|path| !removed.contains(&parse_virtual_path(path).0))
+            .collect()
+    };
+
     // Photographs a library holds whose file is offline stay in their
     // albums (and make up the Missing Photographs view).
     // Virtual copies of offline photographs stay too (listed from the

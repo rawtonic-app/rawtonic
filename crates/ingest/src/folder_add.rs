@@ -99,7 +99,8 @@ pub fn plan_folder_add(
     // held and does not take a place in the limit (adding the folder again
     // reaches the files after it).
     let mut by_content: HashMap<(u64, String), Vec<PathBuf>> = HashMap::new();
-    for asset in library.assets(None)? {
+    // Removed photographs (files kept) hold nothing: Add Folder brings them back.
+    for asset in library.assets(None)?.into_iter().filter(|a| !a.removed) {
         by_content
             .entry((asset.size, asset.fingerprint))
             .or_default()
@@ -147,7 +148,7 @@ pub fn plan_folder_add(
         }
         let known = companions.contains_key(path)
             || match library.asset_at(path) {
-                Ok(asset) => asset.is_some(),
+                Ok(asset) => asset.is_some_and(|asset| !asset.removed),
                 Err(e) => {
                     *failure.borrow_mut() = Some(e.into());
                     return false;

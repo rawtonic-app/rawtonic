@@ -125,6 +125,10 @@ pub struct Asset {
     /// The file's modification time (seconds) when it was registered.
     #[serde(default)]
     pub mtime: i64,
+    /// Removed from the library, its file kept (`removal`): an import of
+    /// its file brings it back rather than skipping it as held already.
+    #[serde(default)]
+    pub removed: bool,
 }
 
 /// A session album (Capture One) / collection (Lightroom): a named set of
@@ -353,13 +357,13 @@ impl Library {
     /// `mark_present` for an explicit import of the file (Import, Add
     /// Folder, Synchronize Folder): a photograph removed from the library
     /// comes back with its records (`removal`).
-    fn mark_added(conn: &Connection, id: &str) -> Result<()> {
+    /// Returns whether it brought a removed photograph back.
+    fn mark_added(conn: &Connection, id: &str) -> Result<bool> {
         Self::mark_present(conn, id)?;
-        conn.execute(
+        Ok(conn.execute(
             "UPDATE assets SET removed=0 WHERE id=? AND removed!=0",
             [id],
-        )?;
-        Ok(())
+        )? > 0)
     }
 
     fn mark_present(conn: &Connection, id: &str) -> Result<()> {
@@ -777,9 +781,9 @@ impl Library {
     }
 
     pub fn asset(&self, id: &str) -> Result<Asset, CatalogError> {
-        self.conn.query_row("SELECT a.id,a.rel_path,a.size,a.fingerprint,m.rating,m.label,m.flag,a.missing,r.path,r.external,a.mtime FROM assets a JOIN metadata m ON m.asset_id=a.id JOIN roots r ON r.id=a.root_id WHERE a.id=?", [id], |r| {
+        self.conn.query_row("SELECT a.id,a.rel_path,a.size,a.fingerprint,m.rating,m.label,m.flag,a.missing,r.path,r.external,a.mtime,a.removed FROM assets a JOIN metadata m ON m.asset_id=a.id JOIN roots r ON r.id=a.root_id WHERE a.id=?", [id], |r| {
             let relative: String = r.get(1)?; let root: String = r.get(8)?; let external: bool = r.get(9)?;
-            Ok(Asset { id:r.get(0)?, path: self.join_root(root, external, relative.clone()), rel_path:relative, size:r.get::<_,i64>(2)? as u64, fingerprint:r.get(3)?, rating:r.get(4)?, label:r.get(5)?, flag:r.get(6)?, missing:r.get(7)?, mtime:r.get(10)? })
+            Ok(Asset { id:r.get(0)?, path: self.join_root(root, external, relative.clone()), rel_path:relative, size:r.get::<_,i64>(2)? as u64, fingerprint:r.get(3)?, rating:r.get(4)?, label:r.get(5)?, flag:r.get(6)?, missing:r.get(7)?, mtime:r.get(10)?, removed:r.get(11)? })
         }).map_err(Into::into)
     }
 
@@ -2115,9 +2119,10 @@ impl Library {
         Ok(self
             .conn
             .prepare(
-                "SELECT size, fingerprint FROM assets
+                "SELECT size, fingerprint FROM assets WHERE removed=0
                  UNION SELECT companion_size, companion_fingerprint FROM assets
-                 WHERE companion_size IS NOT NULL AND companion_fingerprint IS NOT NULL",
+                 WHERE companion_size IS NOT NULL AND companion_fingerprint IS NOT NULL
+                   AND removed=0",
             )?
             .query_map([], |r| {
                 Ok((r.get::<_, i64>(0)? as u64, r.get::<_, String>(1)?))

@@ -478,6 +478,17 @@ export function libraryRemovalAction(steps: LibraryRemovalStep[], paths: string[
   }));
 }
 
+/** Moves the open photo and the selection off photos that left the list
+ * (useFileOperations registers it): Redo of Remove from Library does what
+ * the removal did. */
+let removalFollower: ((paths: string[]) => void) | null = null;
+export function registerLibraryRemovalFollower(follow: (paths: string[]) => void) {
+  removalFollower = follow;
+  return () => {
+    if (removalFollower === follow) removalFollower = null;
+  };
+}
+
 /** After Remove from Library or its Undo/Redo: the library's views list
  * what it holds now (App.tsx lists the shown photographs again; searches,
  * albums and counts follow the file-operation event). */
@@ -1665,6 +1676,7 @@ async function travelLibraryRemoval(step: Step, direction: 'undo' | 'redo', star
         for (const { library, removed } of steps) {
           await invokeInOrder(Invokes.LibrarySetRemoved, { library, ids: removed, removed: direction === 'redo' });
         }
+        if (direction === 'redo') removalFollower?.(currentTargets.get(step) ?? []);
         if (useCatalogUndoStore.getState()[from].includes(step))
           useCatalogUndoStore.setState((s) => ({
             [from]: s[from].filter((item) => item !== step),
