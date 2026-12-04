@@ -342,10 +342,14 @@ function MenuItem({ option, path, hideContextMenu }: MenuItemProps) {
           <span
             className="truncate"
             // Only a label the menu's widest size still cuts off gets its
-            // full text as a tooltip.
+            // full text as a tooltip. A row's own tooltip (why it is greyed
+            // out, or what it will repeat) wins over that, also while it is
+            // disabled: the label then carries the row's reason itself,
+            // else its own title would hide the one on the row.
             onMouseEnter={(e) => {
               const label = e.currentTarget;
-              label.title = label.scrollWidth > label.clientWidth ? (option.label ?? '') : '';
+              label.title =
+                option.title ?? (label.scrollWidth > label.clientWidth ? (option.label ?? '') : '');
             }}
           >
             {option.label}

@@ -381,19 +381,22 @@ it('shows a loose photo alone and highlighted, then restores the library on retu
   fireEvent.contextMenu(film.querySelector('[role="option"]')!);
   const available = screen.getAllByText('Add to library…').at(-1)!;
   expect(available.closest('button')?.disabled).toBe(false);
-  // Nothing to explain while it runs.
-  expect(available.closest('button')?.parentElement?.getAttribute('title')).toBeNull();
+  // Nothing to explain while it runs, also under the pointer on its label.
+  fireEvent.mouseEnter(available);
+  expect(available.getAttribute('title')).toBe('');
   fireEvent.click(screen.getAllByText('Add to library…').at(-1)!);
   expect(importing).toHaveBeenCalledOnce();
   expect((importing.mock.calls[0][0] as CustomEvent).detail.paths).toEqual(['/qa/current.dng']);
-  // A library that is busy (import unavailable) waits, and the row says why.
+  // A library that is busy (import unavailable) waits, and the row says why:
+  // on the row and, under the pointer, on the label itself.
   act(() => useLibraryStore.getState().setLibrary({ sessionDirectory: '/library' }));
   fireEvent.contextMenu(film.querySelector('[role="option"]')!);
   const waiting = screen.getAllByText('Add to library…').at(-1)!;
+  const reason = 'Not available while the library is busy: an import or another library action is running.';
   expect(waiting.closest('button')?.disabled).toBe(true);
-  expect(waiting.closest('button')?.parentElement?.getAttribute('title')).toBe(
-    'Not available while the library is busy: an import or another library action is running.'
-  );
+  expect(waiting.closest('button')?.parentElement?.getAttribute('title')).toBe(reason);
+  fireEvent.mouseEnter(waiting);
+  expect(waiting.getAttribute('title')).toBe(reason);
   const unregister = registerAppCommands({ import_photos: { run: noop } });
   fireEvent.contextMenu(film.querySelector('[role="option"]')!);
   fireEvent.click(screen.getAllByText('Add to library…').at(-1)!);
