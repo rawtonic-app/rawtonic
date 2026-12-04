@@ -1258,6 +1258,16 @@ impl Broker {
                 .saturating_sub(unspent(&others, now.app));
             if reservation.plan == Plan::Full
                 && room_now < request.need
+                && request.reduced.is_some()
+                && request.load_ahead
+            {
+                // Only the reduced plan's room came back: it waits for the
+                // load made ahead as `decide` has it (G74/AILPB3).
+                self.withdraw(reservation);
+                return Err(Wait::LoadAhead);
+            }
+            if reservation.plan == Plan::Full
+                && room_now < request.need
                 && let Some(reduced) = request.reduced
             {
                 self.with(|inner| {
@@ -2172,6 +2182,32 @@ mod tests {
         assert_eq!(granted.reclaimed, vec![("shared cache", GB)]);
         assert_eq!(granted.reservation.plan(), Plan::Reduced);
         assert_eq!(granted.reservation.estimate(), 2 * GB);
+    }
+
+    /// G74/AILPB3 review r1: while its model's load made ahead runs, a click
+    /// whose reclaim brings back only the reduced plan's room waits for the
+    /// load rather than keep the reduced plan, and holds nothing meanwhile.
+    #[test]
+    fn a_reclaim_short_of_the_full_plan_waits_for_a_load_made_ahead() {
+        let b = broker();
+        static PROMISED: AtomicU64 = AtomicU64::new(GB);
+        b.register_reclaim(
+            "shared cache",
+            1,
+            || PROMISED.load(Ordering::SeqCst),
+            || PROMISED.store(0, Ordering::SeqCst),
+        );
+        let r = || reading(4 * GB, 3 * GB);
+        let click = Request::new(Class::Asked, "subject click", 3 * GB)
+            .reduced(2 * GB)
+            .exclusive()
+            .after_load_ahead(true);
+        assert_eq!(
+            b.try_reserve(click, &r, false, Duration::ZERO, None)
+                .unwrap_err(),
+            Wait::LoadAhead
+        );
+        assert!(b.held().is_empty());
     }
 
     #[test]
