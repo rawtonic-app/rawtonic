@@ -3547,6 +3547,257 @@ fn sharpening_view_shows_the_applied_mask_and_leaves_other_renders_alone() {
 }
 
 #[test]
+#[ignore = "requires a native GPU; the clipping view draws the warnings' own marks"]
+fn clipping_view_draws_the_clipped_channels_and_leaves_other_renders_alone() {
+    use rawtonic_engine::image_processing::{
+        CLIPPING_VIEW_HIGHLIGHTS, CLIPPING_VIEW_SHADOWS, SHOW_CLIPPING_HIGHLIGHTS,
+        SHOW_CLIPPING_SHADOWS,
+    };
+    const WIDTH: u32 = 256;
+    const HEIGHT: u32 = 4;
+    let context = context();
+    let processor = GpuProcessor::new(context.clone(), WIDTH, HEIGHT).unwrap();
+    // Ramps across the highlight (row 0) and shadow threshold (row 1), and
+    // colours with one or two channels beyond an end (rows 2 and 3).
+    let pixels: Vec<[f32; 3]> = (0..HEIGHT)
+        .flat_map(|y| {
+            (0..WIDTH).map(move |x| {
+                let t = x as f32 / (WIDTH - 1) as f32;
+                match y {
+                    0 => [0.98 + 0.03 * t; 3],
+                    1 => [0.004 * t; 3],
+                    2 => [1.2 * t, 0.5, 0.02 * t],
+                    _ => [0.3, 1.1 * t, 0.003 * t],
+                }
+            })
+        })
+        .collect();
+    let view = linear_texture(&context, &pixels, WIDTH, HEIGHT);
+    let extent = wgpu::Extent3d {
+        width: WIDTH,
+        height: HEIGHT,
+        depth_or_array_layers: 1,
+    };
+    let read = |texture: &wgpu::Texture| {
+        read_texture_data_roi(
+            &context.device,
+            &context.queue,
+            texture,
+            wgpu::Origin3d::ZERO,
+            extent,
+            4,
+        )
+        .unwrap()
+    };
+    // With grain the frame's end runs in the finish pass (its own pipeline
+    // with the view, effect_passes.rs `finish_pipeline`).
+    let recipe_with = |grain: bool, clipping_view: Option<&str>| {
+        let mut recipe = if grain {
+            json!({"grainAmount": 40, "grainVersion": 4})
+        } else {
+            json!({})
+        };
+        if let Some(side) = clipping_view {
+            recipe["clippingView"] = json!(side);
+        }
+        get_all_adjustments_from_json(&recipe, false, None)
+    };
+    let adjustments = |clipping_view: Option<&str>| recipe_with(false, clipping_view);
+    let request = |adjustments| RenderRequest {
+        adjustments,
+        mask_bitmaps: &[],
+        lut: None,
+        roi: None,
+    };
+    // (display, analytics) of a display frame.
+    let display = |adjustments| {
+        processor
+            .run(
+                &view,
+                WIDTH,
+                HEIGHT,
+                request(adjustments),
+                true,
+                RenderOutputPrecision::EightBit,
+            )
+            .unwrap();
+        *processor.display_render_state.lock().unwrap() = None;
+        (
+            read(&processor.test_working_texture()),
+            read(&processor.test_analytics_texture()),
+        )
+    };
+    let with_warning = |show_clipping| {
+        let mut adjustments = adjustments(None);
+        adjustments.global.show_clipping = show_clipping;
+        display(adjustments)
+    };
+    let highlights = adjustments(Some("highlights"));
+    assert_eq!(highlights.global.show_clipping, CLIPPING_VIEW_HIGHLIGHTS);
+    let features = preview_features(&highlights);
+    prepare_preview_pipeline(&processor, features);
+    // Until the view's variant is compiled the frame shows that side's
+    // clipping warning.
+    assert!(
+        processor.sharpen_view_pipelines[sharpen_view_features(features)]
+            .get()
+            .is_none()
+    );
+    assert_eq!(
+        display(highlights).0,
+        with_warning(SHOW_CLIPPING_HIGHLIGHTS).0,
+        "a highlights view frame before its variant is ready shows the highlight warning"
+    );
+    assert_eq!(
+        display(adjustments(Some("shadows"))).0,
+        with_warning(SHOW_CLIPPING_SHADOWS).0,
+        "a shadows view frame before its variant is ready shows the shadow warning"
+    );
+    for grain in [false, true] {
+        let features = preview_features(&recipe_with(grain, Some("highlights")));
+        prepare_preview_pipeline(&processor, features);
+        let started = Instant::now();
+        while processor
+            .sharpen_view_pipeline(sharpen_view_features(features))
+            .is_none()
+        {
+            assert!(
+                started.elapsed().as_secs() < 120,
+                "the view variant did not compile"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let (plain, plain_analytics) = display(recipe_with(grain, None));
+        let marks: Vec<u8> = plain_analytics
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|p| p[3])
+            .collect();
+        for (side, shift, value) in [
+            ("highlights", 2u8, CLIPPING_VIEW_HIGHLIGHTS),
+            ("shadows", 5u8, CLIPPING_VIEW_SHADOWS),
+        ] {
+            let shown = recipe_with(grain, Some(side));
+            assert_eq!(shown.global.show_clipping, value);
+            let (frame, analytics) = display(shown);
+            // The histogram's image and its clipping marks stay the photo's.
+            assert_eq!(
+                analytics, plain_analytics,
+                "{side} (grain {grain}): analytics changed"
+            );
+            let (mut lit, mut dark, mut partial) = (0, 0, 0);
+            for (i, mark) in marks.iter().enumerate() {
+                let bits = (mark >> shift) & 7;
+                for c in 0..3 {
+                    let clipped = bits >> c & 1 == 1;
+                    // Highlights: the clipped channels light on black; shadows:
+                    // they go dark on white (the display dither moves an end by
+                    // at most one code).
+                    let on = if side == "highlights" {
+                        clipped
+                    } else {
+                        !clipped
+                    };
+                    let code = frame[i * 4 + c];
+                    assert!(
+                        if on { code >= 254 } else { code <= 1 },
+                        "{side} (grain {grain}): pixel {i} channel {c} is {code} with marks {mark:#010b}"
+                    );
+                }
+                match bits {
+                    0 => dark += 1,
+                    7 => lit += 1,
+                    _ => partial += 1,
+                }
+            }
+            assert!(
+                lit > 0 && dark > 0 && partial > 0,
+                "{side} (grain {grain}): all {lit}, none {dark}, some channels {partial}"
+            );
+        }
+        assert!(plain.iter().any(|&c| c > 1 && c < 254));
+    }
+    // Other renders never draw the map: a CPU readback shows that side's
+    // warning, bit for bit (exports set every view off before, as
+    // `exports_never_carry_the_sharpening_view` checks).
+    let export = |adjustments| {
+        let (pixels, ..) = processor
+            .run(
+                &view,
+                WIDTH,
+                HEIGHT,
+                request(adjustments),
+                false,
+                RenderOutputPrecision::SixteenBit,
+            )
+            .unwrap();
+        match pixels {
+            RenderedPixels::U16(pixels) => pixels,
+            _ => unreachable!(),
+        }
+    };
+    for (side, warning) in [
+        ("highlights", SHOW_CLIPPING_HIGHLIGHTS),
+        ("shadows", SHOW_CLIPPING_SHADOWS),
+    ] {
+        let mut warned = adjustments(None);
+        warned.global.show_clipping = warning;
+        assert!(
+            export(adjustments(Some(side))) == export(warned),
+            "the {side} clipping view reached a CPU readback"
+        );
+    }
+}
+
+#[test]
+#[ignore = "requires a native GPU; measurement: how long the view variant takes to compile"]
+fn clipping_view_variant_compile_times() {
+    // Until the view's variant is compiled, an Option-drag shows the
+    // warning instead (CLP1). Prints the time from the first request to the
+    // ready variant for a new RAW edit and a few typical feature sets; each
+    // in a fresh processor, so nothing is ready from before (the driver's
+    // own shader cache may still hold an earlier run's).
+    let new_edit: serde_json::Value = serde_json::from_str(include_str!(
+        "../../engine/tests/fixtures/new-edit-recipe.raw.json"
+    ))
+    .unwrap();
+    let with = |extra: serde_json::Value| {
+        let mut recipe = new_edit.clone();
+        for (key, value) in extra.as_object().unwrap() {
+            recipe[key] = value.clone();
+        }
+        recipe["clippingView"] = json!("highlights");
+        recipe
+    };
+    let context = context();
+    for (name, recipe) in [
+        ("new RAW edit", with(json!({}))),
+        (
+            "tone + highlights",
+            with(json!({"exposure": 0.7, "highlights": -60, "whites": 20})),
+        ),
+        (
+            "tone + clarity + grain",
+            with(json!({"exposure": 0.7, "clarity": 30, "grainAmount": 30})),
+        ),
+    ] {
+        let processor = GpuProcessor::new(context.clone(), 64, 64).unwrap();
+        let adjustments = get_all_adjustments_from_json(&recipe, true, Some(1));
+        let features = sharpen_view_features(preview_features(&adjustments));
+        let started = Instant::now();
+        while processor.sharpen_view_pipeline(features).is_none() {
+            assert!(started.elapsed().as_secs() < 300, "{name}: no variant");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        eprintln!(
+            "clipping view variant, {name} (features {features}): ready after {:.2} s",
+            started.elapsed().as_secs_f64()
+        );
+    }
+}
+
+#[test]
 #[ignore = "requires a native GPU; compares sharpening responses 6 and 7"]
 fn sharpen_version_7_masks_bright_flat_noise() {
     // Left half: a bright flat area with noise (σ 0.02 in square-root
