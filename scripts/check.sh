@@ -41,6 +41,8 @@ if [ "$CHANGED" = 1 ]; then
     "$FRONTEND" "$RUST" "$DEPS" "$RELAY" "${RUST_PKGS:-all}"
 fi
 
+UI_SHOTS_VERDICT=$(python3 scripts/ui_scope.py) || UI_SHOTS_VERDICT='run: ui_scope.py failed'
+
 LOGDIR=$(mktemp -d "${TMPDIR:-/tmp}/rawtonic-check.XXXXXX")
 trap 'rmdir "$LOGDIR" 2>/dev/null || true' EXIT  # keeps a failed --brief log
 run() { # name command...
@@ -115,6 +117,17 @@ PARALLEL=$BRIEF
 run "legal: notices shipped with the app" legal
 run "changelog: entry for user-facing changes" python3 scripts/changelog_gate.py
 
+# Only when the change touches the UI (scripts/ui_scope.py, always against origin/main;
+# RAWTONIC_UI_SHOTS=1 forces it, also with --changed; CI always runs it). The skip is
+# printed, never silent.
+ui_shots_step() {
+  if [ "${UI_SHOTS_VERDICT%%:*}" = run ] && { [ "$FRONTEND" = 1 ] || [ "${RAWTONIC_UI_SHOTS:-}" = 1 ]; }; then
+    run "frontend: UI shots" ui_shots
+  elif [ "${UI_SHOTS_VERDICT%%:*}" = skip ]; then
+    printf 'SKIP frontend: UI shots — %s\n' "${UI_SHOTS_VERDICT#skip: }"
+  fi
+}
+
 frontend_gates() {
   if [ "$FRONTEND" = 1 ]; then
     run "frontend: formatting" npm run -s format:check
@@ -122,10 +135,9 @@ frontend_gates() {
     run "frontend: lint (errors only)" npm run -s lint -- --quiet
     run "frontend: tests" npm test --silent
     run "frontend: i18n" npm run -s i18n:check
-    # CHK2 can narrow this step independently of the other frontend gates.
-    run "frontend: UI shots" ui_shots
-    run "frontend: production build" frontend_build
   fi
+  ui_shots_step
+  [ "$FRONTEND" != 1 ] || run "frontend: production build" frontend_build
 }
 
 rust_gates() {
@@ -233,6 +245,7 @@ other_gates() {
   run "scripts: GPU gate path filter" python3 scripts/changed_scope_test.py
   run "scripts: changelog gate test" python3 scripts/changelog_gate_test.py
   run "scripts: ship.sh test" sh scripts/ship_test.sh
+  run "scripts: UI shots path filter" python3 scripts/tests/test_ui_scope.py
   run "scripts: silent revert guard" python3 scripts/tests/test_ship_reverts.py
   run "scripts: macOS packaging test" python3 scripts/package_macos_test.py
   run "scripts: macOS file types test" python3 scripts/macos_file_types_test.py
