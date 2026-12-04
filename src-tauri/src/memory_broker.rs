@@ -2742,6 +2742,10 @@ mod tests {
             admission.take_subject().is_none(),
             "a second call hands out nothing"
         );
+        // Taking the Subject does not end it: the run is still counting the
+        // handed-out guard, so the next photo with a Subject mask still waits
+        // for this one's detection.
+        assert!(run.state.lock().unwrap().subject_running);
 
         // The handed-out Subject releases its reservation; only the photo remains.
         drop(subject);
