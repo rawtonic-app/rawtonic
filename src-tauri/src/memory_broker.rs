@@ -1016,8 +1016,15 @@ struct WithoutFirstRun<'a> {
 }
 
 #[cfg(test)]
-pub(crate) fn test_export_admission(run: &Arc<ExportRun>) -> ExportAdmission {
-    let broker = Box::leak(Box::new(Broker::new())) as &'static Broker;
+pub(crate) fn test_broker() -> &'static Broker {
+    Box::leak(Box::new(Broker::new()))
+}
+
+#[cfg(test)]
+pub(crate) fn test_export_admission_on(
+    broker: &'static Broker,
+    run: &Arc<ExportRun>,
+) -> ExportAdmission {
     let read = || rawtonic_runtime::memory_budget::Reading {
         total: 16 * 1024 * MB,
         available: 8 * 1024 * MB,
@@ -1037,6 +1044,11 @@ pub(crate) fn test_export_admission(run: &Arc<ExportRun>) -> ExportAdmission {
         || false,
     )
     .expect("test admission granted")
+}
+
+#[cfg(test)]
+pub(crate) fn test_export_admission(run: &Arc<ExportRun>) -> ExportAdmission {
+    test_export_admission_on(test_broker(), run)
 }
 
 #[allow(clippy::too_many_arguments)]

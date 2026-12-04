@@ -2825,6 +2825,18 @@ impl PhotoAdmission<'_> {
             budget: budget.flatten(),
         }))
     }
+
+    /// Keeps an ordinary photo's memory grant across GPU retries; a Subject
+    /// photo drops its grant at the end of the attempt instead.
+    fn keep_ordinary(
+        &self,
+        needs_subject: bool,
+        budget: Option<crate::memory_broker::ExportAdmission>,
+    ) {
+        if !needs_subject {
+            *self.ordinary.borrow_mut() = budget;
+        }
+    }
 }
 
 fn publish_skips(
@@ -3163,9 +3175,7 @@ fn export_photo(
         .as_ref()
         .expect("admitted for writes")
         .first_run_counted();
-    if !needs_subject {
-        *admission.ordinary.borrow_mut() = budget.take();
-    }
+    admission.keep_ordinary(needs_subject, budget.take());
     if let Err(error) = check_identity() {
         results.extend(
             writes
@@ -6561,11 +6571,12 @@ mod tests {
 
     #[test]
     fn photo_admission_reuses_ordinary_grant_across_retries_unless_subject_needed() {
+        let broker = crate::memory_broker::test_broker();
         let run = std::sync::Arc::new(crate::memory_broker::ExportRun::default());
         let admission = test_photo_admission(&run);
         let memory_calls = std::cell::Cell::new(0usize);
 
-        // Ordinary attempt: acquires grant and keeps it in `admission.ordinary`.
+        // Ordinary attempt: acquires grant and keeps it via `keep_ordinary`.
         let budget = match admission.admit_attempt(
             &[0],
             &[0],
@@ -6576,8 +6587,9 @@ mod tests {
             |_| {},
             |_| Ok(()),
             || {
+                assert!(broker.held().is_empty(), "no prior hold before first admit");
                 memory_calls.set(memory_calls.get() + 1);
-                Some(crate::memory_broker::test_export_admission(&run))
+                Some(crate::memory_broker::test_export_admission_on(broker, &run))
             },
         ) {
             super::AttemptOutcome::Admitted(admitted) => admitted.budget,
@@ -6585,7 +6597,9 @@ mod tests {
         };
         assert!(budget.is_some());
         assert_eq!(memory_calls.get(), 1);
-        *admission.ordinary.borrow_mut() = budget;
+        assert_eq!(broker.held().len(), 1);
+        admission.keep_ordinary(false, budget);
+        assert_eq!(broker.held().len(), 1, "grant stays held in ordinary");
 
         // Ordinary retry: reuses `admission.ordinary` without calling `admit_memory`.
         let budget = match admission.admit_attempt(
@@ -6599,7 +6613,7 @@ mod tests {
             |_| Ok(()),
             || {
                 memory_calls.set(memory_calls.get() + 1);
-                Some(crate::memory_broker::test_export_admission(&run))
+                Some(crate::memory_broker::test_export_admission_on(broker, &run))
             },
         ) {
             super::AttemptOutcome::Admitted(admitted) => admitted.budget,
@@ -6607,9 +6621,11 @@ mod tests {
         };
         assert!(budget.is_some());
         assert_eq!(memory_calls.get(), 1, "ordinary grant reused on retry");
+        assert_eq!(broker.held().len(), 1);
 
-        // Subject attempt: drops any prior ordinary grant and asks again.
-        *admission.ordinary.borrow_mut() = budget;
+        // Subject attempt: drops the prior ordinary grant BEFORE asking again.
+        admission.keep_ordinary(false, budget);
+        assert_eq!(broker.held().len(), 1);
         let budget = match admission.admit_attempt(
             &[0],
             &[0],
@@ -6620,18 +6636,50 @@ mod tests {
             |_| {},
             |_| Ok(()),
             || {
+                assert!(
+                    broker.held().is_empty(),
+                    "prior ordinary grant released before requesting Subject memory"
+                );
                 memory_calls.set(memory_calls.get() + 1);
-                Some(crate::memory_broker::test_export_admission(&run))
+                Some(crate::memory_broker::test_export_admission_on(broker, &run))
             },
         ) {
             super::AttemptOutcome::Admitted(admitted) => admitted.budget,
             super::AttemptOutcome::Stopped(_) => panic!("admitted for subject"),
         };
         assert!(budget.is_some());
+        assert_eq!(broker.held().len(), 1);
+        admission.keep_ordinary(true, budget);
         assert!(
             admission.ordinary.borrow().is_none(),
             "subject photo does not keep ordinary grant"
         );
+        assert!(
+            broker.held().is_empty(),
+            "subject grant dropped at end of attempt"
+        );
         assert_eq!(memory_calls.get(), 2, "subject photo asks for memory again");
+    }
+
+    #[test]
+    fn finish_target_results_records_only_completed_targets_when_run_cancelled() {
+        let mut finished = Vec::new();
+        let results = super::finish_target_results(
+            vec![(0, Ok(())), (1, Err("interrupted".to_string()))],
+            true,
+            |target, _| finished.push(target),
+        );
+        assert_eq!(
+            finished,
+            vec![0],
+            "unfinished target stays pending for resume"
+        );
+        assert_eq!(
+            results,
+            vec![
+                Err("Export cancelled".to_string()),
+                Err("Export cancelled".to_string()),
+            ]
+        );
     }
 }
