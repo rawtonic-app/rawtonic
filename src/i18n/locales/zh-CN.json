@@ -5770,6 +5770,7 @@
       },
       "footer": {
         "addToLibrary": "添加到图库…",
+        "addToLibraryBusy": "图库正忙时不可用：正在导入或有其他图库操作在进行。",
         "alreadyInLibrary": "已在图库中，名称为 {{name}}",
         "copy": "复制",
         "copyAdjustments": "复制调整",

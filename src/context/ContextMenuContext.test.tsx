@@ -1,4 +1,4 @@
-import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { ContextMenuProvider, useContextMenu } from './ContextMenuContext';
 import { OPTION_HEADER } from '../components/ui/AppProperties';
@@ -199,6 +199,32 @@ it('shows text without icons and states as checks: choices as radio items, indep
   expect(screen.getByRole('menuitemradio', { name: 'By name' }).getAttribute('aria-checked')).toBe('true');
   expect(screen.getByRole('menuitemradio', { name: 'By date' }).getAttribute('aria-checked')).toBe('false');
   expect(screen.getByRole('menuitemcheckbox', { name: 'Invert' }).getAttribute('aria-checked')).toBe('true');
+});
+
+it('keeps a row’s own tooltip under the pointer, also while the row is greyed out', () => {
+  render(
+    <ContextMenuProvider>
+      <Opener />
+    </ContextMenuProvider>
+  );
+  act(() =>
+    show(10, 10, [
+      { label: 'Add to library…', disabled: true, title: 'The library is busy', onClick: () => {} },
+      { label: 'Export with Previous', title: 'Repeats JPEG and TIFF16', onClick: () => {} },
+      { label: 'Plain', onClick: () => {} }
+    ])
+  );
+  // The label's own (truncation) tooltip must not hide the row's reason.
+  const greyed = screen.getByText('Add to library…');
+  fireEvent.mouseEnter(greyed);
+  expect(greyed.getAttribute('title')).toBe('The library is busy');
+  const repeating = screen.getByText('Export with Previous');
+  fireEvent.mouseEnter(repeating);
+  expect(repeating.getAttribute('title')).toBe('Repeats JPEG and TIFF16');
+  // A row without one stays without a tooltip.
+  const plain = screen.getByText('Plain');
+  fireEvent.mouseEnter(plain);
+  expect(plain.getAttribute('title')).toBe('');
 });
 
 it('stays open when scrolling inside a tall menu and closes on outside scroll', async () => {
