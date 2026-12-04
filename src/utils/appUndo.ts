@@ -1676,7 +1676,7 @@ async function travelLibraryRemoval(step: Step, direction: 'undo' | 'redo', star
         for (const { library, removed } of steps) {
           await invokeInOrder(Invokes.LibrarySetRemoved, { library, ids: removed, removed: direction === 'redo' });
         }
-        if (direction === 'redo') removalFollower?.(currentTargets.get(step) ?? []);
+        if (direction === 'redo') removalFollower?.([...(currentTargets.get(step) ?? [])]);
         if (useCatalogUndoStore.getState()[from].includes(step))
           useCatalogUndoStore.setState((s) => ({
             [from]: s[from].filter((item) => item !== step),
