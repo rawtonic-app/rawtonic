@@ -1803,6 +1803,15 @@ pub(crate) async fn export_images_impl(
             }
         }
 
+        // What the processor holds at the run's end, as it measured it, and
+        // what the app's memory reads before a release: the size the
+        // broker offers a waiting click between photos (G74/AIMEM8).
+        let held = crate::memory_broker::export_processor_held_bytes(
+            &app_handle
+                .state::<crate::state::gpu::GpuState>()
+                .export_processor,
+        );
+        let before = crate::memory_pressure::memory_line();
         if release_after_run(
             &app_handle
                 .state::<crate::state::gpu::GpuState>()
@@ -1820,7 +1829,9 @@ pub(crate) async fn export_images_impl(
         .await
         {
             log::info!(
-                "Released the exports' GPU processor after the run (memory pressure or compile limit)"
+                "Released the exports' GPU processor after the run (memory pressure or compile limit); it held {} MB measured; before: {before}; after: {}",
+                held / 1_000_000,
+                crate::memory_pressure::memory_line()
             );
         }
         *crate::state::lock::lock_recover(

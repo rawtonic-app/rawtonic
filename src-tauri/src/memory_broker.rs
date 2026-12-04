@@ -2243,7 +2243,7 @@ const EXPORT_PROCESSOR_RECLAIM: &str = "the export's idle GPU processor";
 /// it measured it (`GpuProcessor::held_bytes`): 0 when there is none, a
 /// render holds it, or the backend reports no allocations (then it is not
 /// offered: a size not measured is not promised).
-fn export_processor_held_bytes(slot: &crate::gpu_processing::GpuProcessorSlot) -> u64 {
+pub(crate) fn export_processor_held_bytes(slot: &crate::gpu_processing::GpuProcessorSlot) -> u64 {
     slot.try_lock()
         .ok()
         .and_then(|state| state.as_ref()?.processor.held_bytes())

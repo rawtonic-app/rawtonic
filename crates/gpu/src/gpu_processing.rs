@@ -15223,6 +15223,11 @@ pub fn create_processor(
     }?;
     if let (Some(before), Some(after)) = (before, allocated_bytes(&context.device)) {
         processor.made_bytes = Some(after.saturating_sub(before));
+        log::info!(
+            "GPU processor made ({}): the allocator gave out {} MB for it",
+            if slot.background_only() { "exports" } else { "display" },
+            after.saturating_sub(before) / 1_000_000
+        );
     }
     Ok(processor)
 }
