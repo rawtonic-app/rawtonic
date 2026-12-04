@@ -1177,6 +1177,8 @@ export interface VectorscopeTarget {
 
 /** Scope images from `analytics-update`: each the id of its PNG on the `rawtonic-scope` scheme, empty when not computed (`WaveformUpdate` in scope_images.rs). */
 export interface WaveformData {
+  /** Analytics generation of this plot, attached when the event arrives. */
+  generation?: number;
   height: number;
   luma: string;
   rgb: string;
@@ -1204,6 +1206,8 @@ export interface WaveformData {
 
 /** Per-channel 256-bin histogram of the rendered preview (`HistogramData` in scopes.rs). */
 export interface HistogramData {
+  /** Analytics generation of this plot, attached when the event arrives. */
+  generation?: number;
   blue: Array<number>;
   green: Array<number>;
   luma: Array<number>;
