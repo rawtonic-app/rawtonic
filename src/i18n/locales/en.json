@@ -5922,6 +5922,7 @@
       },
       "footer": {
         "addToLibrary": "Add to library…",
+        "addToLibraryBusy": "Not available while the library is busy: an import or another library action is running.",
         "alreadyInLibrary": "Already in library as {{name}}",
         "copy": "Copy",
         "copyAdjustments": "Copy adjustments",
