@@ -493,7 +493,9 @@ pub async fn turn(asked: bool) -> rawtonic_gpu::memory_turns::AiRunTurn {
 /// take turns, the runs made ahead of a click stop now (a click computes
 /// that mask; the next photo opened gets its own ahead again), the export
 /// waits for a run the
-/// photographer asked for, and masking computations wait for the export.
+/// photographer asked for, and masking computations made ahead wait for the
+/// export; one asked for waits only for its photos in flight, and its next
+/// photo waits for it (`memory_broker::admit_export_photo`, G74/AISUB1).
 /// The export's own networks (a selection computed for an export, AI
 /// Denoise, Super Resolution) take no turn. At once on every other
 /// computer.
