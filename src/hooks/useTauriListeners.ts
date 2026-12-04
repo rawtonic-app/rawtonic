@@ -535,9 +535,10 @@ export function useTauriListeners({
             Partial<EditorState>,
             'histogram' | 'waveform' | 'scopesGeneration' | 'scopesLayer' | 'scopesAskedLayer'
           > = {};
-          if (event.payload.histogram != null) update.histogram = event.payload.histogram;
-          if (event.payload.waveform != null) update.waveform = event.payload.waveform;
-          if (typeof event.payload.generation === 'number') update.scopesGeneration = event.payload.generation;
+          const { histogram, waveform, generation } = event.payload;
+          if (histogram != null) update.histogram = { ...histogram, generation };
+          if (waveform != null) update.waveform = { ...waveform, generation };
+          if (typeof generation === 'number') update.scopesGeneration = generation;
           if (event.payload.layer !== undefined) update.scopesLayer = event.payload.layer;
           if (event.payload.askedLayer !== undefined) update.scopesAskedLayer = event.payload.askedLayer;
           useEditorStore.getState().setEditor(update);

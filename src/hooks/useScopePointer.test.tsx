@@ -122,9 +122,10 @@ it('draws the resting pointer on the matching histogram and decoded vectorscope'
     rgb: '',
     parade: '',
     vectorscope: '1b5f2c1e-8d3a-4f6b-9c2d-7e1a3b5c9d0f',
-    vectorscopeZoom: 1
+    vectorscopeZoom: 1,
+    generation: 1
   };
-  const histogram = { red: [], green: [], blue: [], luma: [] } as HistogramData;
+  const histogram = { red: [], green: [], blue: [], luma: [], generation: 1 };
   useEditorStore.setState({ waveform, histogram, activeWaveformChannel: 'vectorscope', scopesGeneration: 1 });
   setup();
   const { container } = render(
@@ -156,8 +157,8 @@ it('draws the resting pointer on the matching histogram and decoded vectorscope'
   );
   act(() =>
     useEditorStore.setState({
-      histogram: { ...histogram },
-      waveform: { ...waveform, vectorscope: '2b5f2c1e-8d3a-4f6b-9c2d-7e1a3b5c9d0f', vectorscopeZoom: 2 },
+      histogram: { ...histogram, generation: 2 },
+      waveform: { ...waveform, vectorscope: '2b5f2c1e-8d3a-4f6b-9c2d-7e1a3b5c9d0f', vectorscopeZoom: 2, generation: 2 },
       scopesGeneration: 2
     })
   );
@@ -181,8 +182,8 @@ it('draws the resting pointer on the matching histogram and decoded vectorscope'
   );
   act(() =>
     useEditorStore.setState({
-      histogram: { ...histogram },
-      waveform: { ...waveform, vectorscope: '3b5f2c1e-8d3a-4f6b-9c2d-7e1a3b5c9d0f' },
+      histogram: { ...histogram, generation: 3 },
+      waveform: { ...waveform, vectorscope: '3b5f2c1e-8d3a-4f6b-9c2d-7e1a3b5c9d0f', generation: 3 },
       scopesGeneration: 3
     })
   );
@@ -193,9 +194,25 @@ it('draws the resting pointer on the matching histogram and decoded vectorscope'
   expect(ring()?.getAttribute('cx')).toBe('110');
   expect(tick()?.getAttribute('data-luma')).toBe('160');
 
+  // Reopening the plot after a histogram-only frame retains the PNG's generation.
+  vi.mocked(invoke).mockResolvedValue({ generation: 4, samples: [{ ...sample, luma: 90 }] });
+  await act(async () =>
+    useEditorStore.setState({
+      histogram: { ...histogram, generation: 4 },
+      scopesGeneration: 4,
+      activeWaveformChannel: 'luma'
+    })
+  );
+  act(() => useEditorStore.setState({ activeWaveformChannel: 'vectorscope' }));
+  const reopened = container.querySelector('img')!;
+  Object.defineProperty(reopened, 'currentSrc', { value: reopened.src });
+  fireEvent.load(reopened);
+  expect(ring()).toBeNull();
+  expect(tick()?.getAttribute('data-luma')).toBe('90');
+
   fireEvent.pointerDown(screen.getByTestId('root'), { clientX: 300, clientY: 125 });
   vi.mocked(invoke).mockClear();
-  act(() => useEditorStore.setState({ histogram: { ...histogram }, scopesGeneration: 4 }));
+  act(() => useEditorStore.setState({ histogram: { ...histogram, generation: 5 }, scopesGeneration: 5 }));
   expect(invoke).not.toHaveBeenCalled();
   expect(ring()).toBeNull();
   expect(tick()).toBeNull();
@@ -230,7 +247,7 @@ it('does nothing while switched off', async () => {
 
 it('marks the pointer luma on the histogram baseline', () => {
   useEditorStore.setState({
-    histogram: { red: [], green: [], blue: [], luma: [] } as HistogramData,
+    histogram: { red: [], green: [], blue: [], luma: [], generation: 1 },
     scopesGeneration: 1
   });
   const { container } = render(<StudioHistogram />);

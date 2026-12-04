@@ -105,7 +105,7 @@ export function histogramPaths(histogram: unknown): (string | null)[] {
 /** A tick on the baseline at the luma of the pixels under the pointer on
  * the photograph (the vectorscope's ring shows their colour). */
 function PointerTick() {
-  const generation = useEditorStore((s) => (s.histogram ? s.scopesGeneration : null));
+  const generation = useEditorStore((s) => s.histogram?.generation ?? null);
   const luma = useScopePointerStore((s) => (s.pointer?.generation === generation ? s.pointer.sample.luma : undefined));
   if (luma === undefined) return null;
   const x = histogramX(luma);

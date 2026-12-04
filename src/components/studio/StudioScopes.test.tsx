@@ -136,7 +136,11 @@ it('puts the ring where the pointer colour lies, and an edge arrow beyond the zo
   expect(beyond.x).toBeGreaterThan(230);
   expect(beyond.x).toBeLessThan(255);
 
-  useEditorStore.setState({ waveform: vector, activeWaveformChannel: 'vectorscope', scopesGeneration: 1 });
+  useEditorStore.setState({
+    waveform: { ...vector, generation: 1 },
+    activeWaveformChannel: 'vectorscope',
+    scopesGeneration: 1
+  });
   const { container } = render(<StudioScopes />);
   const img = container.querySelector('img')!;
   Object.defineProperty(img, 'currentSrc', { get: () => img.src });
@@ -155,7 +159,7 @@ it('puts the ring where the pointer colour lies, and an edge arrow beyond the zo
   // A colour beyond the 2× view: an arrow at the rim.
   act(() =>
     useEditorStore.setState({
-      waveform: { ...vector, vectorscope: '2b5f2c1e-8d3a-4f6b-9c2d-7e1a3b5c9d0f', vectorscopeZoom: 2 }
+      waveform: { ...vector, vectorscope: '2b5f2c1e-8d3a-4f6b-9c2d-7e1a3b5c9d0f', vectorscopeZoom: 2, generation: 1 }
     })
   );
   fireEvent.load(img);

@@ -389,10 +389,9 @@ export default memo(function StudioScopes() {
       // Within a mode the old image stays until the next is decoded.
       const element = img.current;
       if (!src || !element || element.getAttribute('src') === src) return;
-      // Record the generation when assigning the URL. A later histogram-only
-      // update can advance the store's generation before this PNG loads.
+      // Keep the PNG's generation and zoom until the browser displays it.
       pending.current = {
-        generation: useEditorStore.getState().scopesGeneration,
+        generation: waveform?.generation ?? null,
         zoom: waveform?.vectorscopeZoom ?? 1
       };
       element.src = src;
