@@ -828,14 +828,26 @@ impl AloneWaits {
 }
 
 /// Whether the only photo of an export in flight, waiting for `wait` since
-/// `waited`, starts without its grant: a photo alone is never refused (the
+/// `waited` (and with nothing of its export in flight for `alone_for`),
+/// starts without its grant: a photo alone is never refused (the
 /// photographer asked for the export, and waiting longer frees nothing of
 /// its own), but gives a run the photographer asked for that holds its grant
 /// (`asked_runs`) up to `waits.asked` ([`EXPORT_WAITS_FOR_ASKED`]), anything
-/// else `waits.other` ([`EXPORT_ALONE_WAIT`]).
-fn alone_starts_within(wait: Wait, waited: Duration, asked_runs: bool, waits: AloneWaits) -> bool {
+/// else `waits.other` ([`EXPORT_ALONE_WAIT`]). For a run asked for that
+/// still waits for its grant, `waits.other` counts from when the export's
+/// last photo in flight ended, not from when this photo began to wait: the
+/// run waited for that photo's memory, and the next photo must not take it
+/// first (G74/AISUB1).
+fn alone_starts_within(
+    wait: Wait,
+    waited: Duration,
+    alone_for: Duration,
+    asked_runs: bool,
+    waits: AloneWaits,
+) -> bool {
     match wait {
         Wait::Asked if asked_runs => waited >= waits.asked,
+        Wait::Asked => alone_for >= waits.other,
         _ => waited >= waits.other,
     }
 }
@@ -885,6 +897,10 @@ pub(crate) struct ExportAdmission {
     first_run_counted: bool,
     runs_alone: bool,
     subject: Option<ExportSubject>,
+    /// Counts the photo in flight where masking computations and exports
+    /// take turns (`rawtonic_gpu::memory_turns::try_export_photo`): a run asked
+    /// for waits for it. Dropped after the reservations.
+    photo_turn: Option<rawtonic_gpu::memory_turns::ExportPhotoTurn>,
 }
 
 /// The Subject part of a photo's admission ends at detection, before render.
@@ -957,6 +973,12 @@ impl Drop for ExportAdmission {
 /// (`EXPORT_MEMORY_RESERVE`), and the work decided beside a photo counts
 /// what it will allocate. A photo that needs Subject asks for both costs
 /// together, including when it starts alone after a bounded wait.
+///
+/// Where masking computations and exports take turns
+/// (`rawtonic_gpu::memory_turns`) a run the photographer asked for comes
+/// before the export's next photo too: the photo waits while such a run
+/// waits for its turn or runs, and counts as in flight once admitted, so
+/// the run waits only for the photos already running (G74/AISUB1).
 pub(crate) fn admit_export_photo(
     run: &Arc<ExportRun>,
     photo: ExportPhoto,
@@ -964,39 +986,46 @@ pub(crate) fn admit_export_photo(
     subject: Option<&dyn Fn() -> ExportSubjectRequest>,
     cancelled: impl Fn() -> bool,
 ) -> Option<ExportAdmission> {
-    // Where masking computations and exports take turns, a request of the
-    // photographer waits for this export's turn: its photos do not wait for
-    // one (it counts in the room meanwhile).
-    let turns = rawtonic_gpu::memory_turns::takes_turns();
-    let with_turns = |request: Request| {
-        if turns {
-            request.asked_waits_for_it()
-        } else {
-            request
-        }
-    };
     let (request, alone) = export_requests(photo);
     let ran = || denoise.is_some_and(ai_denoise_ran);
     let network = network_identity(denoise);
-    let admitted = admit_export_photo_with_subject(
-        &BROKER,
-        &crate::memory_pressure::reading,
-        POLL,
-        AloneWaits::APP,
-        run,
-        with_turns(request),
-        alone.map(|request| WithoutFirstRun {
-            request: with_turns(request),
-            network,
-            ran: &ran,
-        }),
-        subject,
-        cancelled,
-    );
-    if admitted.is_some() {
+    loop {
+        let mut admitted = admit_export_photo_with_subject(
+            &BROKER,
+            &crate::memory_pressure::reading,
+            POLL,
+            AloneWaits::APP,
+            &rawtonic_gpu::memory_turns::asked_run_comes_first,
+            run,
+            request,
+            alone.map(|request| WithoutFirstRun {
+                request,
+                network: network.clone(),
+                ran: &ran,
+            }),
+            subject,
+            &cancelled,
+        )?;
         ensure_sampler();
+        // Checked and counted at once: a run that took its turn since the
+        // admission's check (one that holds no grant, as a Landscape mask)
+        // comes first, and the photo releases what it was granted and
+        // waits again (AISUB1 review r1).
+        match rawtonic_gpu::memory_turns::try_export_photo() {
+            Some(turn) => {
+                admitted.photo_turn = Some(turn);
+                return Some(admitted);
+            }
+            None => {
+                log::info!(
+                    "memory broker: {} ({}) admitted, but a run the photographer asked for took its turn first; waits again",
+                    request.label,
+                    Class::Export.name(),
+                );
+                drop(admitted);
+            }
+        }
     }
-    admitted
 }
 
 /// The identity of the network `denoise` runs, which photos of one export
@@ -1063,6 +1092,7 @@ fn test_admission(
             asked: Duration::ZERO,
             other: Duration::ZERO,
         },
+        &|| false,
         run,
         Request::new(Class::Export, "test photo", 64 * MB),
         None,
@@ -1088,7 +1118,16 @@ fn admit_export_photo_with(
     cancelled: impl Fn() -> bool,
 ) -> Option<ExportAdmission> {
     admit_export_photo_with_subject(
-        broker, read, poll, waits, run, request, alone, None, cancelled,
+        broker,
+        read,
+        poll,
+        waits,
+        &|| false,
+        run,
+        request,
+        alone,
+        None,
+        cancelled,
     )
 }
 
@@ -1098,6 +1137,7 @@ fn admit_export_photo_with_subject(
     read: &dyn Fn() -> rawtonic_runtime::memory_budget::Reading,
     poll: Duration,
     waits: AloneWaits,
+    asked_turn: &dyn Fn() -> bool,
     run: &Arc<ExportRun>,
     request: Request,
     alone: Option<WithoutFirstRun>,
@@ -1109,12 +1149,35 @@ fn admit_export_photo_with_subject(
     let mut held: Option<Wait> = None;
     let mut held_for_solo = false;
     let mut held_for_subject = false;
+    let mut held_for_turn = false;
+    // Since when the photo waits with nothing of its export in flight.
+    let mut alone_since: Option<Instant> = None;
     loop {
         if cancelled() {
             return None;
         }
+        // A run the photographer asked for waits for its turn or runs: it
+        // comes before this photo (it waits only for the photos in flight).
+        if asked_turn() {
+            if !held_for_turn {
+                log::info!(
+                    "memory broker: {} ({}) waits for a run the photographer asked for; {}",
+                    request.label,
+                    Class::Export.name(),
+                    crate::memory_pressure::memory_line()
+                );
+                held_for_turn = true;
+            }
+            std::thread::sleep(poll);
+            continue;
+        }
         let mut state = crate::state::lock::lock_recover(&run.state);
         let waited = start.elapsed();
+        if state.running > 0 {
+            alone_since = None;
+        } else if alone_since.is_none() {
+            alone_since = Some(Instant::now());
+        }
         let admitted =
             |state: &mut RunState,
              reservation: Reservation,
@@ -1130,6 +1193,7 @@ fn admit_export_photo_with_subject(
                     run: Arc::clone(run),
                     first_run_counted,
                     runs_alone,
+                    photo_turn: None,
                     subject: subject.map(|(reservation, plan)| {
                         state.subject_running = true;
                         state.subject_generation = state.subject_generation.wrapping_add(1);
@@ -1208,16 +1272,12 @@ fn admit_export_photo_with_subject(
             Some(without) => without.request,
             None => request,
         };
-        // As the photo's own request: where masking and exports take turns
-        // it is not held back by a click waiting for this export (review r2).
         let first_run_request = pending.filter(|_| shared.is_none()).map(|_| {
-            let mut first = Request::new(
+            Request::new(
                 Class::Export,
                 "AI Denoise's first run in an export",
                 first_run_bytes,
-            );
-            first.asked_waits = own.asked_waits;
-            first
+            )
         });
         let carry = |state: &mut RunState, reservation: Reservation| {
             let reservation = Arc::new(reservation);
@@ -1231,13 +1291,11 @@ fn admit_export_photo_with_subject(
             reservation
         };
         let subject_request = subject_plan.as_ref().map(|plan| {
-            let mut request = Request::new(
+            Request::new(
                 Class::Export,
                 "AI Subject selection in an export",
                 plan.bytes,
-            );
-            request.asked_waits = own.asked_waits;
-            request
+            )
         });
         let try_grant = |first_run: Option<Request>| {
             if let Some(subject) = subject_request {
@@ -1265,7 +1323,7 @@ fn admit_export_photo_with_subject(
         let decided = try_grant(first_run_request);
         match decided {
             Ok((granted, first_run, subject_grant)) => {
-                if held.is_some() || held_for_solo || held_for_subject {
+                if held.is_some() || held_for_solo || held_for_subject || held_for_turn {
                     log_grant(&granted, waited);
                 }
                 let first_run = match first_run {
@@ -1316,7 +1374,10 @@ fn admit_export_photo_with_subject(
                     .corrected_need(&own)
                     .saturating_add(first_run_request.map_or(0, |first| first.need))
                     .saturating_add(subject_plan.as_ref().map_or(0, |plan| plan.bytes));
-                if state.running == 0 && alone_starts_within(wait, waited, asked_runs, waits) {
+                let alone_for = alone_since.map_or(Duration::ZERO, |since| since.elapsed());
+                if state.running == 0
+                    && alone_starts_within(wait, waited, alone_for, asked_runs, waits)
+                {
                     log::info!(
                         "memory broker: {} ({}) starts alone after {} ms without its grant ({}; estimate {} MB held); {}",
                         request.label,
@@ -2359,6 +2420,7 @@ mod tests {
                     asked: wait,
                     other: wait,
                 },
+                &|| false,
                 &run,
                 Request::new(Class::Export, "photo", bytes * MB),
                 None,
@@ -2425,7 +2487,7 @@ mod tests {
     }
 
     #[test]
-    fn a_click_waiting_for_the_export_turn_cannot_stop_its_alone_subject_photo() {
+    fn a_click_holding_its_grant_does_not_stop_an_alone_subject_photo_past_its_wait() {
         let broker = Box::leak(Box::new(Broker::new())) as &'static Broker;
         let room = Box::leak(Box::new(AtomicU64::new(6200))) as &'static AtomicU64;
         let read = room_of(room);
@@ -2447,8 +2509,9 @@ mod tests {
                 asked: Duration::ZERO,
                 other: Duration::ZERO,
             },
+            &|| false,
             &run,
-            Request::new(Class::Export, "photo", 1100 * MB).asked_waits_for_it(),
+            Request::new(Class::Export, "photo", 1100 * MB),
             None,
             Some(&|| ExportSubjectRequest {
                 bytes: 4700 * MB,
@@ -2577,7 +2640,9 @@ mod tests {
     }
 
     /// A photo alone gives a run the photographer asked for up to
-    /// `waits.asked`, anything else `waits.other`; and a photo waiting for
+    /// `waits.asked`, a run asked for that waits for its grant `waits.other`
+    /// from when the export's last photo in flight ended (G74/AISUB1),
+    /// anything else `waits.other`; and a photo waiting for
     /// its room never holds back the open photo's frame or decode holds,
     /// nor a run the photographer asks for meanwhile (no deadlock between
     /// visible work and the export's wait).
@@ -2586,29 +2651,45 @@ mod tests {
         let asked = Wait::Asked;
         let short = Wait::Memory { room: 0, need: MB };
         let waits = AloneWaits::APP;
-        assert!(!alone_starts_within(
-            asked,
-            Duration::from_secs(29),
-            true,
-            waits
-        ));
+        let zero = Duration::ZERO;
+        let s = Duration::from_secs;
+        assert!(!alone_starts_within(asked, s(29), s(29), true, waits));
         assert!(alone_starts_within(
             asked,
             EXPORT_WAITS_FOR_ASKED,
+            zero,
             true,
             waits
         ));
-        assert!(!alone_starts_within(
+        assert!(!alone_starts_within(asked, s(1), s(1), false, waits));
+        assert!(alone_starts_within(
             asked,
-            Duration::from_secs(1),
+            EXPORT_ALONE_WAIT,
+            EXPORT_ALONE_WAIT,
             false,
             waits
         ));
-        assert!(alone_starts_within(asked, EXPORT_ALONE_WAIT, false, waits));
-        assert!(alone_starts_within(short, EXPORT_ALONE_WAIT, false, waits));
+        // A waiting click: the photo waited 30 s while another of its export
+        // ran, which just ended; the click gets the idle export first.
+        assert!(!alone_starts_within(asked, s(30), zero, false, waits));
+        assert!(alone_starts_within(
+            asked,
+            s(30),
+            EXPORT_ALONE_WAIT,
+            false,
+            waits
+        ));
+        assert!(alone_starts_within(
+            short,
+            EXPORT_ALONE_WAIT,
+            zero,
+            false,
+            waits
+        ));
         assert!(!alone_starts_within(
             short,
             Duration::from_millis(1_900),
+            s(2),
             true,
             waits
         ));
@@ -3100,91 +3181,61 @@ mod tests {
         assert!(broker.held().is_empty());
     }
 
-    /// Where masking and exports take turns, a Subject click waits for the
-    /// export's turn (`ai_lifecycle::export_turn`): a second photo of the
-    /// export is admitted at once with room beside a running one, the
-    /// waiting click notwithstanding (review r1/r2), while a photo of an
-    /// export the click does not wait for waits for it.
+    /// G74/AISUB1: a click comes before the next photo of an export. While
+    /// it waits for its grant, a photo beside one in flight waits, and so
+    /// does the photo that is alone once the last in flight ended, however
+    /// long it waited before (the click needs that photo's memory); while a
+    /// run asked for waits for its turn or runs where masking computations
+    /// and exports take turns (`asked_turn`), the photo waits without
+    /// reserving anything. The photos already admitted are not stopped.
     #[test]
-    fn an_export_holding_the_turn_admits_photos_beside_a_waiting_click() {
+    fn a_click_comes_before_the_next_photo_of_an_export() {
         let broker: &'static Broker = Box::leak(Box::new(Broker::new()));
         let room: &'static AtomicU64 = Box::leak(Box::new(AtomicU64::new(4_000)));
         let read = room_of(room);
         let run = Arc::new(ExportRun::default());
-        let plain = Request::new(Class::Export, "export of a photo", 1_000 * MB);
-        let turn = plain.asked_waits_for_it();
-        let first = admit_export_photo_with(
-            broker,
-            &read,
-            Duration::from_millis(5),
-            TEST_WAITS,
-            &run,
-            turn,
-            None,
-            || false,
-        )
-        .expect("room");
-        // The click asks now and waits for the export's turn.
+        let photo = Request::new(Class::Export, "export of a photo", 1_000 * MB);
+        // Long waits: these steps must not depend on timing.
+        let patient = AloneWaits {
+            asked: Duration::from_secs(600),
+            other: Duration::from_secs(600),
+        };
+        // Admits a photo, giving up after `polls` attempts.
+        let admit = |asked_turn: &dyn Fn() -> bool, polls: usize| {
+            let tried = std::cell::Cell::new(0);
+            admit_export_photo_with_subject(
+                broker,
+                &read,
+                Duration::ZERO,
+                patient,
+                asked_turn,
+                &run,
+                photo,
+                None,
+                None,
+                || {
+                    tried.set(tried.get() + 1);
+                    tried.get() > polls
+                },
+            )
+        };
+        let first = admit(&|| false, 1).expect("room");
+        // The click asks now and waits for its grant.
         let click = broker.waiting_asked();
-        let start = Instant::now();
-        let second = admit_export_photo_with(
-            broker,
-            &read,
-            Duration::from_millis(5),
-            TEST_WAITS,
-            &run,
-            turn,
-            None,
-            || false,
-        )
-        .expect("granted beside the waiting click");
-        assert!(start.elapsed() < TEST_WAITS.other);
-        assert_eq!(running(&run), 2);
-        // A photo whose AI Denoise network has not run reserves its first
-        // run apart: beside the waiting click too (G74/MEMNR3 review r2).
-        room.store(12_000, Ordering::SeqCst);
-        fn not_run() -> bool {
-            false
-        }
-        let start = Instant::now();
-        let cold = admit_export_photo_with(
-            broker,
-            &read,
-            Duration::from_millis(5),
-            TEST_WAITS,
-            &run,
-            Request::new(Class::Export, "export of a photo", 8_000 * MB).asked_waits_for_it(),
-            Some(WithoutFirstRun {
-                request: turn,
-                network: "1".to_string(),
-                ran: &not_run,
-            }),
-            // Gives up instead of hanging if it waits for the click.
-            || start.elapsed() > TEST_WAITS.asked,
-        )
-        .expect("granted beside the waiting click");
-        assert!(start.elapsed() < TEST_WAITS.other);
-        assert!(cold.first_run_counted());
-        assert_eq!(running(&run), 3);
-        drop(cold);
-        room.store(4_000, Ordering::SeqCst);
-        let other_run = Arc::new(ExportRun::default());
-        // An export without the turn: its photo waits for the click, then
-        // (alone in its run) starts after `waits.other`.
-        let start = Instant::now();
-        let third = admit_export_photo_with(
-            broker,
-            &read,
-            Duration::from_millis(5),
-            TEST_WAITS,
-            &other_run,
-            plain,
-            None,
-            || false,
-        )
-        .expect("alone");
-        assert!(start.elapsed() >= TEST_WAITS.other);
-        drop((first, second, third, click));
+        assert!(admit(&|| false, 20).is_none(), "the click comes first");
+        assert_eq!(running(&run), 1);
+        assert_eq!(broker.held().len(), 1, "the waiting photo holds nothing");
+        // The photo in flight ends: the next photo, alone now, still waits.
+        drop(first);
+        assert!(admit(&|| false, 20).is_none(), "the click comes first");
+        assert!(broker.held().is_empty());
+        // The click was granted and runs (here: only waits for its turn).
+        drop(click);
+        assert!(admit(&|| true, 20).is_none(), "the click's run comes first");
+        assert!(broker.held().is_empty());
+        let next = admit(&|| false, 1).expect("the click is done");
+        assert_eq!(running(&run), 1);
+        drop(next);
         assert!(broker.held().is_empty());
     }
 
