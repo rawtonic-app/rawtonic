@@ -115,6 +115,11 @@ New Rust workspace crates isolate data and file safety.
   plain index that leads with its column (a partial index such as `primary_version` or `versions_copies` cannot serve
   the cascade of a removal: it scanned the whole table before schema 42; `migrations.rs` tests this and a removal's
   step count with saved edits).
+- `removal`: Remove from Library (RFL1, G40). `remove_photos` sets `assets.removed` (schema 43): the photograph leaves
+  every view (`VISIBLE_ASSETS`, folder counts, the hard-link check, folder listings through `removed_below`) while its
+  record stays; `set_removed` is Undo/Redo, and an explicit import (`add_files`, `insert_planned`, Synchronize Folder
+  offers the file as new) brings it back, the implicit registration of an edit (`add_asset`) does not. Files are never
+  touched. App glue `src-tauri/src/library_removal.rs`, UI `useFileOperations` (`handleRemoveFromLibrary`).
 - `Library::forget_at` gathers recipe and snapshot blob hashes for the removed photos before the foreign-key
   cascades. In the same transaction it removes those blobs only once neither reference table contains their hash.
   The other catalog operations that call `prune_blobs` still sweep all unreferenced blobs.
