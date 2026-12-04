@@ -4,6 +4,7 @@ import { useRef } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { invoke } from '@tauri-apps/api/core';
 import { useScopePointer } from './useScopePointer';
+import StudioScopes from '../components/studio/StudioScopes';
 import StudioHistogram from '../components/studio/StudioHistogram';
 import { useEditorStore } from '../store/useEditorStore';
 import {
@@ -15,7 +16,10 @@ import {
 } from '../utils/scopeSamples';
 import { Invokes, type HistogramData } from '../components/ui/AppProperties';
 
-vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }));
+vi.mock('@tauri-apps/api/core', () => ({
+  invoke: vi.fn(),
+  convertFileSrc: (id: string, scheme: string) => `${scheme}://localhost/${id}`
+}));
 
 const sample: ScopeSample = {
   rgb: [200, 150, 120],
@@ -72,7 +76,7 @@ it('samples the 3 × 3 pixels under the pointer of the frame the scopes counted'
     fireEvent.pointerMove(screen.getByTestId('root'), { clientX: 300, clientY: 125, buttons: 0 });
   });
   expect(invoke).toHaveBeenCalledWith(Invokes.SampleScopePoints, { path: '/a.raw', points: [[0.5, 0.25]], radius: 1 });
-  expect(useScopePointerStore.getState().pointer).toEqual(sample);
+  expect(useScopePointerStore.getState().pointer?.sample).toEqual(sample);
   // Off the photograph, a press (a stroke, a pan) and leaving hide it.
   await act(async () => {
     fireEvent.pointerMove(screen.getByTestId('root'), { clientX: 20, clientY: 20, buttons: 0 });
@@ -81,7 +85,7 @@ it('samples the 3 × 3 pixels under the pointer of the frame the scopes counted'
   await act(async () => {
     fireEvent.pointerMove(screen.getByTestId('root'), { clientX: 300, clientY: 125, buttons: 0 });
   });
-  expect(useScopePointerStore.getState().pointer).toEqual(sample);
+  expect(useScopePointerStore.getState().pointer?.sample).toEqual(sample);
   await act(async () => {
     fireEvent.pointerDown(screen.getByTestId('root'), { clientX: 300, clientY: 125 });
   });
@@ -107,7 +111,123 @@ it('samples again when new scopes arrive under a resting pointer', async () => {
     });
   });
   expect(invoke).toHaveBeenCalledTimes(1);
-  expect(useScopePointerStore.getState().pointer).toEqual(later);
+  expect(useScopePointerStore.getState().pointer?.sample).toEqual(later);
+});
+
+it('draws the resting pointer on the matching histogram and decoded vectorscope', async () => {
+  const waveform = {
+    width: 256,
+    height: 256,
+    luma: '',
+    rgb: '',
+    parade: '',
+    vectorscope: '1b5f2c1e-8d3a-4f6b-9c2d-7e1a3b5c9d0f',
+    vectorscopeZoom: 1,
+    generation: 1
+  };
+  const histogram = { red: [], green: [], blue: [], luma: [], generation: 1 };
+  useEditorStore.setState({ waveform, histogram, activeWaveformChannel: 'vectorscope', scopesGeneration: 1 });
+  setup();
+  const { container } = render(
+    <>
+      <StudioScopes />
+      <StudioHistogram />
+    </>
+  );
+  const img = container.querySelector('img')!;
+  const ring = () => container.querySelector('[data-pointer] circle');
+  const tick = () => container.querySelector('.studio-histogram-pointer');
+  const load = (src: string) => {
+    Object.defineProperty(img, 'currentSrc', { configurable: true, value: src });
+    fireEvent.load(img);
+  };
+  load(img.src);
+  await act(async () => {
+    fireEvent.pointerMove(screen.getByTestId('root'), { clientX: 300, clientY: 125, buttons: 0 });
+  });
+  expect(ring()?.getAttribute('cx')).toBe('110');
+  expect(tick()?.getAttribute('data-luma')).toBe('160');
+
+  let reply!: (response: ScopeSamples) => void;
+  vi.mocked(invoke).mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        reply = resolve;
+      })
+  );
+  act(() =>
+    useEditorStore.setState({
+      histogram: { ...histogram, generation: 2 },
+      waveform: { ...waveform, vectorscope: '2b5f2c1e-8d3a-4f6b-9c2d-7e1a3b5c9d0f', vectorscopeZoom: 2, generation: 2 },
+      scopesGeneration: 2
+    })
+  );
+  expect(tick()).toBeNull();
+  // While the replacement loads, the old plot still uses the old zoom.
+  expect(ring()?.getAttribute('cx')).toBe('110');
+  const previousSrc = img.currentSrc;
+  await act(async () => reply({ generation: 2, samples: [{ ...sample, vector: [140, 100], luma: 90 }] }));
+  expect(tick()?.getAttribute('data-luma')).toBe('90');
+  expect(ring()).toBeNull();
+  load(previousSrc);
+  expect(ring()).toBeNull();
+  let finishDecode!: () => void;
+  Object.defineProperty(img, 'decode', {
+    configurable: true,
+    value: () =>
+      new Promise<void>((resolve) => {
+        finishDecode = resolve;
+      })
+  });
+  load(img.src);
+  expect(ring()).toBeNull();
+  await act(async () => finishDecode());
+  expect(ring()?.getAttribute('cx')).toBe('152');
+
+  vi.mocked(invoke).mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        reply = resolve;
+      })
+  );
+  act(() =>
+    useEditorStore.setState({
+      histogram: { ...histogram, generation: 3 },
+      waveform: { ...waveform, vectorscope: '3b5f2c1e-8d3a-4f6b-9c2d-7e1a3b5c9d0f', generation: 3 },
+      scopesGeneration: 3
+    })
+  );
+  load(img.src);
+  expect(ring()).toBeNull();
+  expect(tick()).toBeNull();
+  await act(async () => finishDecode());
+  expect(ring()).toBeNull();
+  await act(async () => reply({ generation: 3, samples: [sample] }));
+  expect(ring()?.getAttribute('cx')).toBe('110');
+  expect(tick()?.getAttribute('data-luma')).toBe('160');
+
+  // Reopening the plot after a histogram-only frame retains the PNG's generation.
+  vi.mocked(invoke).mockResolvedValue({ generation: 4, samples: [{ ...sample, luma: 90 }] });
+  await act(async () =>
+    useEditorStore.setState({
+      histogram: { ...histogram, generation: 4 },
+      scopesGeneration: 4,
+      activeWaveformChannel: 'luma'
+    })
+  );
+  act(() => useEditorStore.setState({ activeWaveformChannel: 'vectorscope' }));
+  const reopened = container.querySelector('img')!;
+  Object.defineProperty(reopened, 'currentSrc', { value: reopened.src });
+  fireEvent.load(reopened);
+  expect(ring()).toBeNull();
+  expect(tick()?.getAttribute('data-luma')).toBe('90');
+
+  fireEvent.pointerDown(screen.getByTestId('root'), { clientX: 300, clientY: 125 });
+  vi.mocked(invoke).mockClear();
+  act(() => useEditorStore.setState({ histogram: { ...histogram, generation: 5 }, scopesGeneration: 5 }));
+  expect(invoke).not.toHaveBeenCalled();
+  expect(ring()).toBeNull();
+  expect(tick()).toBeNull();
 });
 
 it('drops a sample of a frame whose scopes are not the shown ones', async () => {
@@ -126,7 +246,7 @@ it('drops a sample of a frame whose scopes are not the shown ones', async () => 
       histogram: { red: [], green: [], blue: [], luma: [] } as HistogramData
     });
   });
-  expect(useScopePointerStore.getState().pointer?.luma).toBe(30);
+  expect(useScopePointerStore.getState().pointer?.sample.luma).toBe(30);
 });
 
 it('does nothing while switched off', async () => {
@@ -138,9 +258,13 @@ it('does nothing while switched off', async () => {
 });
 
 it('marks the pointer luma on the histogram baseline', () => {
+  useEditorStore.setState({
+    histogram: { red: [], green: [], blue: [], luma: [], generation: 1 },
+    scopesGeneration: 1
+  });
   const { container } = render(<StudioHistogram />);
   expect(container.querySelector('.studio-histogram-pointer')).toBeNull();
-  act(() => useScopePointerStore.setState({ pointer: sample }));
+  act(() => useScopePointerStore.setState({ pointer: { sample, generation: 1 } }));
   const tick = container.querySelector('.studio-histogram-pointer')!;
   expect(Number(tick.getAttribute('x1'))).toBeCloseTo(histogramX(160.4));
   expect(tick.getAttribute('data-luma')).toBe('160');
