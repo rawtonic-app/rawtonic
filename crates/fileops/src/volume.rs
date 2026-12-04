@@ -214,10 +214,14 @@ pub(crate) const BLOCK: usize = 1 << 20;
 
 /// Copies `source` into a new file `staged` (never an existing one) with
 /// its recorded permissions (without execute/special bits), or 0644 masked
-/// by umask when unrecorded, its modification time and the extended
-/// attributes a copy keeps ([`xattr`]), syncs it and its folder, then
-/// reads it back from the drive and compares it byte for byte (and its
-/// attributes) with `source`. Returns the source's stamp, unchanged through the copy, and
+/// by umask when unrecorded. Either way the mode applied is a ceiling of
+/// the recorded mode and, where the source's volume supplies POSIX modes,
+/// of the source's live mode (see [`safe_copy_mode`]): a copy never gets
+/// read or write permission its original does not carry, and a synthesized
+/// source mode imposes no ceiling. It also copies the modification time
+/// and the extended attributes a copy keeps ([`xattr`]), syncs it and its
+/// folder, then reads it back from the drive and compares it byte for byte
+/// (and its attributes) with `source`. Returns the source's stamp, unchanged through the copy, and
 /// the copy's. Stop is honoured while copying and comparing. On failure
 /// the incomplete copy is left for the caller's staging cleanup.
 pub(crate) fn copy_verified(

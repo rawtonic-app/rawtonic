@@ -670,7 +670,20 @@ fn a_moved_folders_permissions_ignore_the_umask() {
                 Ok(())
             });
         }
-        assert!(child.status().unwrap().success());
+        let output = child.output().unwrap();
+        let report = format!(
+            "{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(output.status.success(), "the umask child failed: {report}");
+        // A renamed test or module would match no test at all: the child
+        // then exits 0 with "0 passed", which must not pass as "the umask
+        // cannot take the folder's mode".
+        assert!(
+            report.contains("1 passed"),
+            "the umask child ran no test (renamed filter?): {report}"
+        );
         return;
     }
     a_folders_permissions_travel_with_it();

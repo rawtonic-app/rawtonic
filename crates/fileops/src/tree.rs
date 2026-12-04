@@ -141,11 +141,13 @@ pub(crate) fn size(root: &Path) -> Result<(u64, usize)> {
 
 /// The Unix permission bits of everything below `root`, when its volume
 /// supplies them (none for FAT-family volumes): the ceilings its copies
-/// keep across undo and redo.
+/// keep across undo and redo. `posix`: whether that volume supplies Unix
+/// modes at all, so the caller's lookup of `root`'s volume is not repeated
+/// here.
 #[cfg(unix)]
-pub(crate) fn modes(root: &Path) -> Result<BTreeMap<PathBuf, u32>> {
+pub(crate) fn modes(root: &Path, posix: bool) -> Result<BTreeMap<PathBuf, u32>> {
     use std::os::unix::fs::PermissionsExt;
-    if volume::unix_mode(root)?.is_none() {
+    if !posix {
         return Ok(BTreeMap::new());
     }
     list(root)?
