@@ -168,11 +168,11 @@ it('draws the resting pointer on the matching histogram and decoded vectorscope'
   const previousSrc = img.currentSrc;
   await act(async () => reply({ generation: 2, samples: [{ ...sample, vector: [140, 100], luma: 90 }] }));
   expect(tick()?.getAttribute('data-luma')).toBe('90');
-  // The 2× replacement is still loading, so the ring stays at the 1× zoom of
-  // the PNG still on screen until it is actually decoded.
-  expect(ring()?.getAttribute('cx')).toBe('140');
+  // The 2× replacement is still loading, so the ring keeps the sample and
+  // zoom of the PNG still on screen.
+  expect(ring()?.getAttribute('cx')).toBe('110');
   load(previousSrc);
-  expect(ring()?.getAttribute('cx')).toBe('140');
+  expect(ring()?.getAttribute('cx')).toBe('110');
   let finishDecode!: () => void;
   Object.defineProperty(img, 'decode', {
     configurable: true,
@@ -182,7 +182,7 @@ it('draws the resting pointer on the matching histogram and decoded vectorscope'
       })
   });
   load(img.src);
-  expect(ring()?.getAttribute('cx')).toBe('140');
+  expect(ring()?.getAttribute('cx')).toBe('110');
   await act(async () => finishDecode());
   expect(ring()?.getAttribute('cx')).toBe('152');
 
@@ -234,7 +234,7 @@ it('draws the resting pointer on the matching histogram and decoded vectorscope'
   expect(tick()).toBeNull();
 });
 
-it('keeps the pointer ring at the on-screen zoom while a zoomed replacement is still decoding', async () => {
+it('keeps the pointer ring at the on-screen zoom and sample while a zoomed replacement is still decoding', async () => {
   const waveform = {
     width: 256,
     height: 256,
@@ -284,13 +284,12 @@ it('keeps the pointer ring at the on-screen zoom while a zoomed replacement is s
       pointer: { generation: 2, sample: { ...sample, vector: [140, 100], luma: 90 } }
     })
   );
-  expect(ring()).not.toBeNull();
-  expect(ring()?.getAttribute('cx')).toBe('140');
+  expect(ring()?.getAttribute('cx')).toBe('110');
   await act(async () => runDecode());
   expect(ring()?.getAttribute('cx')).toBe('152');
 });
 
-it('recovers from a vectorscope PNG that fails to decode without a stuck, hidden ring', async () => {
+it.each(['decode rejection', 'image error'])('restores the vectorscope ring after %s', async (failure) => {
   const waveform = {
     width: 256,
     height: 256,
@@ -316,14 +315,15 @@ it('recovers from a vectorscope PNG that fails to decode without a stuck, hidden
   await act(async () => {});
   act(() => useScopePointerStore.setState({ pointer: { generation: 1, sample } }));
   expect(ring()?.getAttribute('cx')).toBe('110');
-  // The replacement PNG fails to decode: the ring must keep the last decoded
-  // frame (no stuck, hidden state) and recover on the next successful load.
+  // An image failure hides the ring until a successful load.
   vi.mocked(invoke).mockImplementationOnce(() => new Promise(() => {}));
+  let resolveDecode!: () => void;
   let rejectDecode!: () => void;
   Object.defineProperty(img, 'decode', {
     configurable: true,
     value: () =>
-      new Promise<void>((_, reject) => {
+      new Promise<void>((resolve, reject) => {
+        resolveDecode = resolve;
         rejectDecode = reject;
       })
   });
@@ -340,9 +340,14 @@ it('recovers from a vectorscope PNG that fails to decode without a stuck, hidden
       pointer: { generation: 2, sample: { ...sample, vector: [140, 100], luma: 90 } }
     })
   );
-  await act(async () => rejectDecode());
-  expect(ring()).not.toBeNull();
-  expect(ring()?.getAttribute('cx')).toBe('140');
+  if (failure === 'decode rejection') {
+    await act(async () => rejectDecode());
+  } else {
+    fireEvent.error(img);
+    expect(ring()).toBeNull();
+    await act(async () => resolveDecode());
+  }
+  expect(ring()).toBeNull();
   // A later successful load recovers the ring on the fresh decoded frame.
   Object.defineProperty(img, 'decode', { configurable: true, value: () => Promise.resolve() });
   load(img.src);
