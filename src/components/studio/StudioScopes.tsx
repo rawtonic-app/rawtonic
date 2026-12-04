@@ -179,15 +179,26 @@ const PointerRing = memo(function PointerRing({
   useLayoutEffect(() => {
     const element = img.current;
     if (!element) return;
+    let active = true;
     const onLoad = () => {
       const next = pending.current;
-      if (next && element.currentSrc === element.src) setDecoded(next);
+      if (!next || element.currentSrc !== element.src) return;
+      const commit = () => {
+        if (active && pending.current === next) setDecoded(next);
+      };
+      if (typeof element.decode === 'function') {
+        setDecoded(null);
+        void element.decode().then(commit, () => {});
+      } else {
+        commit();
+      }
     };
     const onError = () => setDecoded(null);
     element.addEventListener('load', onLoad);
     element.addEventListener('error', onError);
     if (element.complete && element.naturalWidth > 0) onLoad();
     return () => {
+      active = false;
       element.removeEventListener('load', onLoad);
       element.removeEventListener('error', onError);
     };

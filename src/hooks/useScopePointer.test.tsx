@@ -171,7 +171,17 @@ it('draws the resting pointer on the matching histogram and decoded vectorscope'
   expect(ring()).toBeNull();
   load(previousSrc);
   expect(ring()).toBeNull();
+  let finishDecode!: () => void;
+  Object.defineProperty(img, 'decode', {
+    configurable: true,
+    value: () =>
+      new Promise<void>((resolve) => {
+        finishDecode = resolve;
+      })
+  });
   load(img.src);
+  expect(ring()).toBeNull();
+  await act(async () => finishDecode());
   expect(ring()?.getAttribute('cx')).toBe('152');
 
   vi.mocked(invoke).mockImplementationOnce(
@@ -190,6 +200,8 @@ it('draws the resting pointer on the matching histogram and decoded vectorscope'
   load(img.src);
   expect(ring()).toBeNull();
   expect(tick()).toBeNull();
+  await act(async () => finishDecode());
+  expect(ring()).toBeNull();
   await act(async () => reply({ generation: 3, samples: [sample] }));
   expect(ring()?.getAttribute('cx')).toBe('110');
   expect(tick()?.getAttribute('data-luma')).toBe('160');
