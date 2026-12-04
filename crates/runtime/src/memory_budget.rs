@@ -357,6 +357,30 @@ pub fn room(situation: &Situation) -> u64 {
         .saturating_sub(unspent(situation.held, r.app))
 }
 
+/// The room a P1 would see once the export reservations held ended, with
+/// what the reclaim ledger can let go (G74/AISUB3): `room` plus each
+/// export's estimate (what it counts in the room now, unspent or grown),
+/// added before the room is clamped at zero, so export holds beyond the
+/// memory left do not count twice.
+fn room_without_exports(situation: &Situation) -> u64 {
+    let r = situation.reading;
+    let (exports, others): (Vec<Held>, Vec<Held>) = situation
+        .held
+        .iter()
+        .partition(|h| h.class == Class::Export);
+    let estimates = exports
+        .iter()
+        .fold(0u64, |sum, h| sum.saturating_add(h.estimate));
+    // What the exports grew the app by comes back to `available`; their
+    // unspent part simply stops counting.
+    let grown = estimates.saturating_sub(unspent(&exports, r.app));
+    r.available
+        .saturating_add(grown)
+        .saturating_sub(floor(r.total))
+        .saturating_sub(unspent(&others, r.app))
+        .saturating_add(situation.reclaimable)
+}
+
 /// The room for speculative work: `room`, and the app within
 /// `SPECULATIVE_SHARE` of the physical memory.
 fn speculative_room(situation: &Situation) -> u64 {
@@ -565,24 +589,39 @@ struct MeasuredPeak {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct AskedShort {
     /// Since when P1 requests wait without a break: the same while one
-    /// keeps waiting, new once none waited.
+    /// keeps waiting, new once none waited. With `label` it names this
+    /// request's wait.
     pub since: Instant,
+    /// The request's label (one P1 per label waits at a time).
+    pub label: &'static str,
     /// Its smallest plan's need (after the measured-peak correction).
     pub need: u64,
     /// The room it saw, with what the reclaim ledger could let go.
     pub room: u64,
-    /// The estimates of the export reservations held then ([`Class::Export`]).
-    pub exports: u64,
+    /// The room it would have seen without the export reservations held
+    /// then ([`Class::Export`]): what each counts in the room (its unspent
+    /// part, or what the app grew by for it) comes back with its release.
+    pub room_without_exports: u64,
+    /// Whether one of its attempts in this wait saw it fit without the
+    /// export reservations held then (G74/AISUB3): its next attempt, made
+    /// right after a photo released, may already see that photo gone but
+    /// not its memory back yet.
+    pub fitted: bool,
+    /// When it was seen last.
+    pub at: Instant,
 }
 
 impl AskedShort {
-    /// Whether it fits once the exports' work held then has ended: what
-    /// each held counts in the room now (its unspent part, or what the app
-    /// grew by for it) comes back with its release (G74/AISUB3).
+    /// Whether it fits once the exports' work held then has ended.
     pub fn fits_without_exports(&self) -> bool {
-        self.room.saturating_add(self.exports) >= self.need
+        self.room_without_exports >= self.need
     }
 }
+
+/// How long a P1 attempt short of room counts after it was made: a P1
+/// waiting asks again every quarter second, so an older one gave up or was
+/// granted.
+const ASKED_SHORT_SEEN: Duration = Duration::from_secs(2);
 
 #[derive(Default)]
 struct Inner {
@@ -595,8 +634,9 @@ struct Inner {
     asked_waiting: u32,
     /// Since when `asked_waiting` is above zero.
     asked_since: Option<Instant>,
-    /// The last P1 attempt short of room while P1 requests wait.
-    asked_short: Option<AskedShort>,
+    /// The last attempt short of room of each P1 request (by label) while
+    /// P1 requests wait.
+    asked_short: Vec<AskedShort>,
     /// Last measured peak growth per (label, plan, pixel-scaled?), with the
     /// pixels and fixed base its request scaled with (pixels == 0: none).
     measured: Vec<MeasuredPeak>,
@@ -731,7 +771,7 @@ impl Drop for AskedWaiting {
             inner.asked_waiting = inner.asked_waiting.saturating_sub(1);
             if inner.asked_waiting == 0 {
                 inner.asked_since = None;
-                inner.asked_short = None;
+                inner.asked_short.clear();
             }
         });
     }
@@ -802,13 +842,23 @@ impl Broker {
         AskedWaiting { broker: self }
     }
 
-    /// The last attempt of a P1 request that waits short of room for its
-    /// smallest plan, while P1 requests wait (`waiting_asked`): an export's
-    /// next photo waits for it rather than take the memory its photos in
-    /// flight give back, if it fits then ([`AskedShort::fits_without_exports`],
-    /// G74/AISUB3).
-    pub fn asked_short(&self) -> Option<AskedShort> {
-        self.with(|inner| inner.asked_short.filter(|_| inner.asked_waiting > 0))
+    /// The last attempt of each P1 request that waits short of room for its
+    /// smallest plan, while P1 requests wait (`waiting_asked`; attempts
+    /// older than `ASKED_SHORT_SEEN` left out): an export's next photo waits
+    /// for one rather than take the memory its photos in flight give back,
+    /// if it fits then ([`AskedShort::fitted`], G74/AISUB3).
+    pub fn asked_short(&self) -> Vec<AskedShort> {
+        self.with(|inner| {
+            if inner.asked_waiting == 0 {
+                return Vec::new();
+            }
+            inner
+                .asked_short
+                .iter()
+                .filter(|short| short.at.elapsed() < ASKED_SHORT_SEEN)
+                .copied()
+                .collect()
+        })
     }
 
     /// Whether any reservation is held (the app samples its memory then).
@@ -1057,15 +1107,25 @@ impl Broker {
                 let smallest = request.reduced.unwrap_or(request.need).min(request.need);
                 let seen = room.saturating_add(situation.reclaimable);
                 let granted = matches!(decision, Decision::Grant { .. });
-                inner.asked_short = (!granted && seen < smallest).then(|| AskedShort {
-                    since: inner.asked_since.unwrap_or_else(Instant::now),
-                    need: smallest,
-                    room: seen,
-                    exports: held
-                        .iter()
-                        .filter(|h| h.class == Class::Export)
-                        .fold(0u64, |sum, h| sum.saturating_add(h.estimate)),
-                });
+                let previous = inner
+                    .asked_short
+                    .iter()
+                    .position(|short| short.label == request.label)
+                    .map(|at| inner.asked_short.remove(at));
+                if !granted && seen < smallest {
+                    let since = inner.asked_since.unwrap_or_else(Instant::now);
+                    let room_without_exports = room_without_exports(&situation);
+                    let fits = room_without_exports >= smallest;
+                    inner.asked_short.push(AskedShort {
+                        since,
+                        label: request.label,
+                        need: smallest,
+                        room: seen,
+                        room_without_exports,
+                        fitted: fits || previous.is_some_and(|p| p.since == since && p.fitted),
+                        at: Instant::now(),
+                    });
+                }
             }
             match decision {
                 Decision::Wait(wait) => return Err(wait),
@@ -1717,9 +1777,12 @@ mod tests {
         Box::leak(Box::new(Broker::new()))
     }
 
-    /// G74/AISUB3: a P1 that waits short of room tells its smallest plan's
-    /// need, the room it saw and the export estimates held then, while P1
-    /// requests wait; whether it fits once those exports' work ended; a grant
+    /// G74/AISUB3: a P1 that waits short of room tells, per request, its
+    /// smallest plan's need, the room it saw and the room it would see
+    /// without the export reservations held (computed before clamping at
+    /// zero, review r1), while P1 requests wait; once an attempt saw it fit
+    /// without them it stays `fitted` for its wait (an attempt right after a
+    /// photo released may not see that memory back yet, review r1); a grant
     /// or the end of the wait clears it.
     #[test]
     fn a_waiting_click_tells_what_it_needs_beside_the_exports() {
@@ -1739,34 +1802,67 @@ mod tests {
             .exclusive()
             .only_when_it_fits();
         let waiting = b.waiting_asked();
-        assert_eq!(b.asked_short(), None, "no attempt yet");
-        let attempt = |request| b.try_reserve(request, &|| r, false, Duration::from_secs(10), None);
-        assert!(matches!(attempt(click), Err(Wait::Memory { .. })));
-        let short = b.asked_short().expect("short of room");
+        assert!(b.asked_short().is_empty(), "no attempt yet");
+        let attempt = |request, r: Reading| {
+            b.try_reserve(request, &|| r, false, Duration::from_secs(10), None)
+        };
+        assert!(matches!(attempt(click, r), Err(Wait::Memory { .. })));
+        let short = b.asked_short()[0];
+        assert_eq!(short.label, "subject click");
         assert_eq!(short.need, 3600 * MB, "its reduced plan");
         assert_eq!(short.room, 6 * GB - floor(LENOVO) - 1100 * MB);
-        assert_eq!(short.exports, 1100 * MB);
-        assert!(short.fits_without_exports());
-        // One that does not fit even with the photo's memory back.
-        let big = Request::new(Class::Asked, "subject click", 6 * GB)
+        assert_eq!(short.room_without_exports, 6 * GB - floor(LENOVO));
+        assert!(short.fits_without_exports() && short.fitted);
+        // Another request, which does not fit even with the photo's memory
+        // back, is told apart.
+        let sky = Request::new(Class::Asked, "sky click", 6 * GB)
             .exclusive()
             .only_when_it_fits();
-        assert!(matches!(attempt(big), Err(Wait::Memory { .. })));
-        let never = b.asked_short().expect("short of room");
-        assert_eq!(never.since, short.since, "the same wait");
-        assert!(!never.fits_without_exports());
-        // The wait ended: nothing told.
-        drop(waiting);
-        assert_eq!(b.asked_short(), None);
-        let waiting = b.waiting_asked();
-        assert!(matches!(attempt(click), Err(Wait::Memory { .. })));
-        assert!(b.asked_short().is_some());
-        // The photo ended: the click is granted its reduced plan.
+        assert!(matches!(attempt(sky, r), Err(Wait::Memory { .. })));
+        let shorts = b.asked_short();
+        assert_eq!(shorts.len(), 2);
+        let sky_short = shorts.iter().find(|s| s.label == "sky click").unwrap();
+        assert_eq!(sky_short.since, short.since, "the same wait");
+        assert!(!sky_short.fits_without_exports() && !sky_short.fitted);
+        // The photo ended, its memory is not back in the reading yet: the
+        // click's attempt does not fit now, but it fitted in this wait.
         drop(photo);
-        let granted = attempt(click).expect("its reduced plan fits");
+        let lagging = reading(6 * GB - 1100 * MB, 3 * GB);
+        assert!(matches!(attempt(click, lagging), Err(Wait::Memory { .. })));
+        let after = *b
+            .asked_short()
+            .iter()
+            .find(|s| s.label == "subject click")
+            .unwrap();
+        assert!(!after.fits_without_exports());
+        assert!(after.fitted);
+        // Granted: its entry goes, the other's stays.
+        let granted = attempt(click, r).expect("its reduced plan fits");
         assert_eq!(granted.reservation.plan(), Plan::Reduced);
-        assert_eq!(b.asked_short(), None, "granted");
+        let shorts = b.asked_short();
+        assert_eq!(shorts.len(), 1);
+        assert_eq!(shorts[0].label, "sky click");
+        // The wait ended: nothing told.
+        drop(granted);
         drop(waiting);
+        assert!(b.asked_short().is_empty());
+
+        // Export holds beyond the memory left count once: 2 GB above the
+        // floor beside 3 GB held but not grown into leaves 2 GB without them.
+        let b = broker();
+        let r = reading(floor(LENOVO) + 2 * GB, 3 * GB);
+        let held = b.hold(Class::Export, "photo", 3 * GB, Some(3 * GB));
+        let waiting = b.waiting_asked();
+        let click = Request::new(Class::Asked, "subject click", 2500 * MB).only_when_it_fits();
+        assert!(matches!(
+            b.try_reserve(click, &|| r, false, Duration::from_secs(10), None),
+            Err(Wait::Memory { .. })
+        ));
+        let short = b.asked_short()[0];
+        assert_eq!(short.room, 0);
+        assert_eq!(short.room_without_exports, 2 * GB);
+        assert!(!short.fitted);
+        drop((held, waiting));
     }
 
     #[test]

@@ -902,14 +902,13 @@ struct RunState {
     /// the first such photo admitted reserves it beside its own estimate,
     /// later ones share it; it is released when the last of them ends.
     first_runs: Vec<FirstRunShare>,
-    /// The wait of runs the photographer asked for (`AskedShort::since`)
-    /// seen to fit once the export work then held ended: the next photo
-    /// does not start alone after `EXPORT_ALONE_WAIT` for it (G74/AISUB3).
-    asked_fits_after: Option<Instant>,
-    /// Such a wait that still did not fit `EXPORT_WAITS_FOR_ASKED_ROOM`
-    /// after the last photo in flight ended: the export goes on beside it
-    /// as before.
-    asked_never_fits: Option<Instant>,
+    /// The waits of runs the photographer asked for (`AskedShort::since`
+    /// and `label`) seen to fit without the export's work (`fitted`) that
+    /// still did not fit `EXPORT_WAITS_FOR_ASKED_ROOM` after the last photo
+    /// in flight ended: the export goes on beside them as before
+    /// (G74/AISUB3). Per request: another one asked meanwhile gets its own
+    /// wait (review r1).
+    asked_never_fits: Vec<(Instant, &'static str)>,
 }
 
 /// A first run's reservation shared by an export run's photos: the network
@@ -1433,33 +1432,39 @@ fn admit_export_photo_with_subject(
                 // that memory (G74/AISUB3). Remembered for the run's wait:
                 // once the photos ended, the reading may not show their
                 // memory yet.
-                let short = (wait == Wait::Asked && !asked_runs)
-                    .then(|| broker.asked_short())
-                    .flatten();
-                if let Some(short) = short
-                    && short.fits_without_exports()
-                {
-                    state.asked_fits_after = Some(short.since);
+                let shorts = if wait == Wait::Asked && !asked_runs {
+                    broker.asked_short()
+                } else {
+                    Vec::new()
+                };
+                let key = |short: &rawtonic_runtime::memory_budget::AskedShort| {
+                    (short.since, short.label)
+                };
+                if wait == Wait::Asked {
+                    state
+                        .asked_never_fits
+                        .retain(|never| shorts.iter().any(|short| key(short) == *never));
                 }
-                let mut fits_after_photos = short.filter(|short| {
-                    state.asked_never_fits != Some(short.since)
-                        && state.asked_fits_after == Some(short.since)
-                });
-                if state.running == 0
-                    && let Some(short) = fits_after_photos
-                {
+                let mut fitting: Vec<_> = shorts
+                    .iter()
+                    .filter(|short| short.fitted && !state.asked_never_fits.contains(&key(short)))
+                    .copied()
+                    .collect();
+                if state.running == 0 && !fitting.is_empty() {
+                    let need = fitting.iter().map(|short| short.need).max().unwrap_or(0);
                     if alone_for >= waits.asked_room {
-                        // It does not fit with no photo of the export
+                        // They do not fit with no photo of the export
                         // running either: the export goes on as before for
-                        // the rest of this wait.
-                        state.asked_never_fits = Some(short.since);
-                        fits_after_photos = None;
+                        // the rest of their waits.
+                        state
+                            .asked_never_fits
+                            .extend(fitting.drain(..).map(|short| key(&short)));
                         log::info!(
                             "memory broker: {} ({}): a run the photographer asked for still does not fit {} ms after the last photo of its export ended (needs {} MB); the export goes on beside it; {}",
                             request.label,
                             Class::Export.name(),
                             alone_for.as_millis(),
-                            short.need / MB,
+                            need / MB,
                             crate::memory_pressure::memory_line()
                         );
                     } else if !held_for_asked_room {
@@ -1467,7 +1472,7 @@ fn admit_export_photo_with_subject(
                             "memory broker: {} ({}) waits, a run the photographer asked for fits once the photos of its export in flight ended (needs {} MB); {}",
                             request.label,
                             Class::Export.name(),
-                            short.need / MB,
+                            need / MB,
                             crate::memory_pressure::memory_line()
                         );
                         held_for_asked_room = true;
@@ -1479,13 +1484,7 @@ fn admit_export_photo_with_subject(
                     alone: alone_for,
                 };
                 if state.running == 0
-                    && alone_starts_within(
-                        wait,
-                        waited_now,
-                        asked_runs,
-                        fits_after_photos.is_some(),
-                        waits,
-                    )
+                    && alone_starts_within(wait, waited_now, asked_runs, !fitting.is_empty(), waits)
                 {
                     log::info!(
                         "memory broker: {} ({}) starts alone after {} ms without its grant ({}; estimate {} MB held); {}",
@@ -3466,13 +3465,15 @@ mod tests {
         let waiting = broker.waiting_asked();
         let attempt = || broker.try_reserve(click, &read, false, Duration::from_secs(10), None);
         assert!(matches!(attempt(), Err(Wait::Memory { .. })));
-        assert!(broker.asked_short().unwrap().fits_without_exports());
-        assert!(admit(20).is_none(), "a photo is in flight, the click waits");
-        // The photo ends, but the reading does not show its memory yet.
+        assert!(broker.asked_short()[0].fitted);
+        // One export worker: the next photo asks only once the photo in
+        // flight ended, and the click asked again first, while the reading
+        // did not show that photo's memory yet (review r1).
         drop(first);
         room.store(3_000, Ordering::SeqCst);
         assert!(matches!(attempt(), Err(Wait::Memory { .. })));
-        assert!(!broker.asked_short().unwrap().fits_without_exports());
+        let short = broker.asked_short()[0];
+        assert!(!short.fits_without_exports() && short.fitted);
         assert!(
             admit(20).is_none(),
             "alone, but the click fits once that memory is back"
@@ -3515,7 +3516,7 @@ mod tests {
         let attempt =
             |click| broker.try_reserve(click, &read, false, Duration::from_secs(10), None);
         assert!(matches!(attempt(click_of(6_000)), Err(Wait::Memory { .. })));
-        assert!(!broker.asked_short().unwrap().fits_without_exports());
+        assert!(!broker.asked_short()[0].fitted);
         assert!(admit(patient, 20).is_none(), "a photo is in flight");
         drop(first);
         assert!(matches!(attempt(click_of(6_000)), Err(Wait::Memory { .. })));
@@ -3528,7 +3529,8 @@ mod tests {
         let first = admit(patient, 1).expect("room");
         let waiting = broker.waiting_asked();
         assert!(matches!(attempt(click_of(3_500)), Err(Wait::Memory { .. })));
-        assert!(broker.asked_short().unwrap().fits_without_exports());
+        assert!(broker.asked_short()[0].fitted);
+        assert!(admit(patient, 20).is_none(), "a photo is in flight");
         drop(first);
         room.store(3_000, Ordering::SeqCst);
         assert!(matches!(attempt(click_of(3_500)), Err(Wait::Memory { .. })));
@@ -3537,7 +3539,20 @@ mod tests {
         // For the rest of this click's wait the export goes on as before.
         assert!(matches!(attempt(click_of(3_500)), Err(Wait::Memory { .. })));
         let alone = admit(patient, 20).expect("the click did not fit without the export");
+        // Another request asked meanwhile gets its own wait (review r1): a
+        // Sky click that fits once this photo ended keeps the next back.
+        room.store(4_000, Ordering::SeqCst);
+        let sky = Request::new(Class::Asked, "AI sky click", 3_800 * MB)
+            .exclusive()
+            .only_when_it_fits();
+        assert!(matches!(attempt(sky), Err(Wait::Memory { .. })));
         drop(alone);
+        room.store(3_000, Ordering::SeqCst);
+        assert!(matches!(attempt(sky), Err(Wait::Memory { .. })));
+        assert!(
+            admit(patient, 20).is_none(),
+            "the Sky click fits once that memory is back"
+        );
         drop(waiting);
         assert!(broker.held().is_empty());
     }
