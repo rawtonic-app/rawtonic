@@ -183,6 +183,7 @@ const PointerRing = memo(function PointerRing({
 }) {
   const [decoded, setDecoded] = useState<ScopeImageFrame | null>(null);
   const [shown, setShown] = useState<{ generation: number; sample: ScopeSample; zoom: number } | null>(null);
+  const ring = useRef<SVGGElement | null>(null);
   useLayoutEffect(() => {
     const element = img.current;
     if (!element) return;
@@ -191,12 +192,18 @@ const PointerRing = memo(function PointerRing({
     const onLoad = () => {
       const next = pending.current;
       if (!next || element.currentSrc !== element.src) return;
-      // The new plot has arrived: the browser may put it on screen in the very next
-      // frame, while the ring follows only once `decode()` has resolved. So the frame
-      // the ring was drawn for stops being the one shown here: a ring missing for the
-      // decode is never wrong, one that belongs to the previous plot is (measured: a
-      // frame falls between the two in ~2 % of plot updates;
+      // The new plot has arrived. The browser updates what it shows in this same task
+      // (before the load event) and can put the new image on screen in the next frame,
+      // so the ring of the previous plot must be off the screen by then. React's own
+      // update for `shown` is queued and could be painted later than that frame: take
+      // the ring out here, in this task, and let the render remove it for good. A ring
+      // missing for the decode is never wrong, one that belongs to the previous plot is
+      // (measured in Chromium at 60 Hz: 11 of 1231 painted frames over 200 plot swaps;
       // notes: benchmark-results/vscf3-2026-12-04/REPORT.md).
+      if (ring.current) ring.current.style.display = 'none';
+      // The decoded frame goes with it: a sample of the same generation arriving while
+      // the new PNG decodes must not build the ring back from the old zoom.
+      setDecoded(null);
       setShown(null);
       const attempt = ++decodeAttempt;
       const commit = (frame: ScopeImageFrame | null) => {
@@ -238,7 +245,7 @@ const PointerRing = memo(function PointerRing({
   const view = vectorscopeView(shown.sample.vector, shown.zoom);
   if (view.inside) {
     return (
-      <g className="studio-scope-pointer" data-pointer="inside">
+      <g ref={ring} className="studio-scope-pointer" data-pointer="inside">
         <circle cx={view.x} cy={view.y} r={5} className="is-halo" />
         <circle cx={view.x} cy={view.y} r={5} />
       </g>
@@ -247,6 +254,7 @@ const PointerRing = memo(function PointerRing({
   const degrees = (view.angle * 180) / Math.PI;
   return (
     <g
+      ref={ring}
       className="studio-scope-pointer"
       data-pointer="edge"
       transform={`translate(${view.x} ${view.y}) rotate(${degrees})`}

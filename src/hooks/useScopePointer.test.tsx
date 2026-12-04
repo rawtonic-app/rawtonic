@@ -184,8 +184,8 @@ it('draws the resting pointer on the matching histogram and decoded vectorscope'
   load(img.src);
   // The 2× PNG has arrived, its decode() is still running: the browser may show it
   // in the very next frame, so the ring of the plot before it is not drawn any more
-  // (a frame falls between the two in about 2 % of plot updates, measured in
-  // Chromium; notes: benchmark-results/vscf3-2026-12-04/REPORT.md).
+  // (measured in Chromium at 60 Hz: 11 of 1231 painted frames over 200 plot swaps;
+  // notes: benchmark-results/vscf3-2026-12-04/REPORT.md).
   expect(ring()).toBeNull();
   await act(async () => finishDecode());
   expect(ring()?.getAttribute('cx')).toBe('152');
@@ -292,9 +292,107 @@ it('keeps the pointer ring at the on-screen zoom and sample while a zoomed repla
   expect(ring()?.getAttribute('cx')).toBe('110');
   // The new PNG has arrived but its decode() is still running: the browser may put
   // it on screen in the very next frame, so the ring of the plot before it must not
-  // be drawn any more. A frame falls between the two in about 2 % of plot updates
-  // (measured in Chromium; notes: benchmark-results/vscf3-2026-12-04/REPORT.md).
+  // be drawn any more (measured in Chromium at 60 Hz: 11 of 1231 painted frames over
+  // 200 plot swaps; notes: benchmark-results/vscf3-2026-12-04/REPORT.md).
   load(img.src);
+  expect(ring()).toBeNull();
+  await act(async () => runDecode());
+  expect(ring()?.getAttribute('cx')).toBe('152');
+});
+
+it('takes the ring off the screen in the load event’s own task, before React renders', async () => {
+  const waveform = {
+    width: 256,
+    height: 256,
+    luma: '',
+    rgb: '',
+    parade: '',
+    vectorscope: '1b5f2c1e-8d3a-4f6b-9c2d-7e1a3b5c9d0f',
+    vectorscopeZoom: 1,
+    generation: 1
+  };
+  const histogram = { red: [], green: [], blue: [], luma: [], generation: 1 };
+  useEditorStore.setState({ waveform, histogram, activeWaveformChannel: 'vectorscope', scopesGeneration: 1 });
+  setup();
+  const { container } = render(<StudioScopes />);
+  const img = container.querySelector('img')!;
+  const ring = () => container.querySelector('[data-pointer] circle');
+  Object.defineProperty(img, 'decode', { configurable: true, value: () => Promise.resolve() });
+  Object.defineProperty(img, 'currentSrc', { configurable: true, value: img.src });
+  fireEvent.load(img);
+  await act(async () => {});
+  act(() => useScopePointerStore.setState({ pointer: { generation: 1, sample } }));
+  expect(ring()?.getAttribute('cx')).toBe('110');
+  Object.defineProperty(img, 'decode', { configurable: true, value: () => new Promise<void>(() => {}) });
+  act(() =>
+    useEditorStore.setState({
+      histogram: { ...histogram, generation: 2 },
+      waveform: { ...waveform, vectorscope: '2b5f2c1e-8d3a-4f6b-9c2d-7e1a3b5c9d0f', vectorscopeZoom: 2, generation: 2 },
+      scopesGeneration: 2
+    })
+  );
+  // The replacement's load is no React event, so React's render for it is only queued:
+  // inside this task the ring must already be off the screen, or a frame between here
+  // and that render would paint it over the new plot.
+  let hiddenInTheLoadTask = false;
+  act(() => {
+    Object.defineProperty(img, 'currentSrc', { configurable: true, value: img.src });
+    img.dispatchEvent(new Event('load'));
+    hiddenInTheLoadTask = (container.querySelector('[data-pointer]') as SVGElement | null)?.style.display === 'none';
+  });
+  expect(hiddenInTheLoadTask).toBe(true);
+  expect(ring()).toBeNull();
+});
+
+it('does not build the ring back from the old frame while the replacement decodes', async () => {
+  // A recount of the same generation (a zoom change) asks for the pointer's sample
+  // again; that answer can arrive while the new PNG is still decoding. It belongs to
+  // the frame that is leaving the screen, so it must not draw the ring at its zoom.
+  const waveform = {
+    width: 256,
+    height: 256,
+    luma: '',
+    rgb: '',
+    parade: '',
+    vectorscope: '1b5f2c1e-8d3a-4f6b-9c2d-7e1a3b5c9d0f',
+    vectorscopeZoom: 1,
+    generation: 1
+  };
+  const histogram = { red: [], green: [], blue: [], luma: [], generation: 1 };
+  useEditorStore.setState({ waveform, histogram, activeWaveformChannel: 'vectorscope', scopesGeneration: 1 });
+  setup();
+  const { container } = render(<StudioScopes />);
+  const img = container.querySelector('img')!;
+  const ring = () => container.querySelector('[data-pointer] circle');
+  Object.defineProperty(img, 'decode', { configurable: true, value: () => Promise.resolve() });
+  Object.defineProperty(img, 'currentSrc', { configurable: true, value: img.src });
+  fireEvent.load(img);
+  await act(async () => {});
+  act(() => useScopePointerStore.setState({ pointer: { generation: 1, sample } }));
+  expect(ring()?.getAttribute('cx')).toBe('110');
+  vi.mocked(invoke).mockImplementationOnce(() => new Promise(() => {}));
+  let runDecode!: () => void;
+  Object.defineProperty(img, 'decode', {
+    configurable: true,
+    value: () =>
+      new Promise<void>((resolve) => {
+        runDecode = resolve;
+      })
+  });
+  act(() =>
+    useEditorStore.setState({
+      waveform: { ...waveform, vectorscope: '2b5f2c1e-8d3a-4f6b-9c2d-7e1a3b5c9d0f', vectorscopeZoom: 2 },
+      scopesGeneration: 2
+    })
+  );
+  Object.defineProperty(img, 'currentSrc', { configurable: true, value: img.src });
+  fireEvent.load(img);
+  expect(ring()).toBeNull();
+  act(() =>
+    useScopePointerStore.setState({
+      pointer: { generation: 1, sample: { ...sample, vector: [140, 100], luma: 90 } }
+    })
+  );
   expect(ring()).toBeNull();
   await act(async () => runDecode());
   expect(ring()?.getAttribute('cx')).toBe('152');
