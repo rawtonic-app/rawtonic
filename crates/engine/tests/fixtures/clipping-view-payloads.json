@@ -1,0 +1,5 @@
+{
+  "highlights": { "clippingView": "highlights", "showClipping": 0 },
+  "shadows": { "clippingView": "shadows", "showClipping": 0 },
+  "highlightsWithWarnings": { "clippingView": "highlights", "showClipping": 1 }
+}

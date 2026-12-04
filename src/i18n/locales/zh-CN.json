@@ -2924,6 +2924,8 @@
       "scrubHint": "拖动以调整 · 双击重置",
       "scrubHintPeek": "拖动以调整 · 双击重置 · 按住名称可查看默认值下的照片",
       "trackHint": "拖动以调整；将指针移离滑块可更精细调整 · Alt (⌥)：十分之一 · 双击重置",
+      "trackHintClipHighlights": "拖动以调整；将指针移离滑块可更精细调整 · 拖动时按住 Alt (⌥)：显示高光溢出（黑色 = 无） · 双击重置",
+      "trackHintClipShadows": "拖动以调整；将指针移离滑块可更精细调整 · 拖动时按住 Alt (⌥)：显示暗部溢出（白色 = 无） · 双击重置",
       "trackHintSharpenGrey": "拖动以调整；将指针移离滑块可更精细调整 · 拖动时按住 Alt (⌥)：以灰度显示照片 · 双击重置",
       "trackHintSharpenMask": "拖动以调整；将指针移离滑块可更精细调整 · 拖动时按住 Alt (⌥)：显示被锐化的部分（白色） · 双击重置",
       "value": "{{name}}值",

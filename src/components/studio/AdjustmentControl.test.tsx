@@ -297,7 +297,8 @@ describe('professional adjustment control', () => {
     expect(shown).toHaveBeenLastCalledWith(true);
     fireEvent.pointerUp(label, { pointerId: 6 });
     expect(shown).toHaveBeenLastCalledWith(false);
-    // Exposure has no view: Option keeps slowing its drag (above).
+    // A control without a view: Option keeps slowing its drag (above; Develop
+    // gives Exposure the clipping view, StudioDevelop.clipping.test.tsx).
     const { slider: exposureSlider } = exposure();
     expect(exposureSlider.title).not.toBe('h');
   });

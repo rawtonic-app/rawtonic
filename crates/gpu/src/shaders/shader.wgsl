@@ -164,6 +164,10 @@ const COLOR_RANGE_INPUT_PROBE: u32 = 4u;
 const LEVELS_PRECISE_PROBE: u32 = 5u;
 const SHARPEN_VIEW_MASK: u32 = 0x40000004u;
 const SHARPEN_VIEW_GREY: u32 = 0x40000008u;
+// The clipping view (Lightroom's Option-drag on the tone sliders), drawn by
+// the same `SHARPEN_VIEW` variants: crates/engine `CLIPPING_VIEW_*`.
+const CLIPPING_VIEW_HIGHLIGHTS: u32 = 0x40000010u;
+const CLIPPING_VIEW_SHADOWS: u32 = 0x40000020u;
 // In the mask view the sharpening returns its Masking factor m (0–1) as
 // SHARPEN_VIEW_MARK - m, below any colour, and `main` reads it from there.
 const SHARPEN_VIEW_MARK: f32 = -4.0;
@@ -13642,6 +13646,14 @@ fn main(
         final_rgb = vec3<f32>(sharpen_view_mask);
     } else if (SHARPEN_VIEW && adjustments.global.show_clipping == SHARPEN_VIEW_GREY) {
         final_rgb = vec3<f32>(get_luma(clamp(final_rgb, vec3<f32>(0.0), vec3<f32>(1.0))));
+    } else if (SHARPEN_VIEW && adjustments.global.show_clipping == CLIPPING_VIEW_HIGHLIGHTS) {
+        // Black; a channel that clips at white lights in its colour, all
+        // three white (the warnings' own test, `clipping_channels`).
+        final_rgb = vec3<f32>((vec3<u32>(clip_channels) >> vec3<u32>(0u, 1u, 2u)) & vec3<u32>(1u));
+    } else if (SHARPEN_VIEW && adjustments.global.show_clipping == CLIPPING_VIEW_SHADOWS) {
+        // White; a channel that clips at black is taken out (blue alone
+        // leaves yellow), all three black.
+        final_rgb = vec3<f32>(1.0) - vec3<f32>((vec3<u32>(clip_channels) >> vec3<u32>(3u, 4u, 5u)) & vec3<u32>(1u));
     }
 
     if (DEFER_OUTPUT) {

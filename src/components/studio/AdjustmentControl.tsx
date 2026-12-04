@@ -45,7 +45,8 @@ export interface AdjustmentControlProps {
    * moved or reset. */
   wholeSteps?: boolean;
   /** Option (Alt) held during a drag shows a view of this control's effect
-   * (the sharpening view, utils/sharpenView): called with true when it
+   * (the sharpening view, utils/sharpenView, or the tone sliders' clipping
+   * view, utils/clippingView): called with true when it
    * should show and false when it ends (Option let go, or the drag). Option
    * then keeps the drag's speed instead of slowing it to a tenth. */
   optionView?: { onChange(shown: boolean): void; hint: string };

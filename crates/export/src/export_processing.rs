@@ -5213,6 +5213,15 @@ mod view_state_tests {
                 "the {view} view reached an export"
             );
         }
+        // Nor the clipping view of an Option drag on a tone slider.
+        for view in ["highlights", "shadows"] {
+            let mut payload = recipe.clone();
+            payload["clippingView"] = serde_json::json!(view);
+            assert!(
+                uniforms(&payload) == plain,
+                "the {view} clipping view reached an export"
+            );
+        }
     }
 }
 
