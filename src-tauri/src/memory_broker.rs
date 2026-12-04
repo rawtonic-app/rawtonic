@@ -3258,13 +3258,13 @@ mod tests {
         assert!(broker.held().is_empty());
     }
 
-    /// G74/AISUB1 review r1: a run the photographer asked for that takes its
-    /// turn between the admission's check and the photo's own turn refuses a
-    /// photo that already holds its grant. The refusal releases the grant at
-    /// once (the broker holds what it held before) and leaves nothing of the
-    /// photo in flight, so the photo asks again and is admitted; afterwards
-    /// an asked run starts at once, no turn guard of the refused photo
-    /// staying registered.
+    /// G74: a run the photographer asked for that takes its turn between the
+    /// admission's check and the photo's own turn refuses a photo that
+    /// already holds its grant (AISUB1 review r1, tested here in AISUB2). The
+    /// refusal releases the grant at once (the broker holds what it held
+    /// before) and leaves nothing of the photo in flight, so the photo asks
+    /// again and is admitted; afterwards an asked run starts at once, no turn
+    /// guard of the refused photo staying registered.
     #[test]
     fn a_photo_refused_by_its_turn_gives_its_grant_back_and_waits_again() {
         // The process-wide turns, so the photo's second try takes a real
@@ -3282,11 +3282,12 @@ mod tests {
         };
         let held_bytes = || broker.held().iter().map(|h| h.estimate).sum::<u64>();
         let before = held_bytes();
-        // The run got in first once (the admission's check saw none and
-        // granted the photo), then the real check.
+        // The run got in first once, then the real check.
         let refused = std::cell::Cell::new(true);
         let photo_turn = || {
             if refused.replace(false) {
+                assert_eq!(held_bytes(), photo.need, "the refused photo held its grant");
+                assert_eq!(running(&run), 1, "the refused photo counted as in flight");
                 None
             } else {
                 rawtonic_gpu::memory_turns::try_export_photo()
