@@ -32477,7 +32477,9 @@ fn allocated_bytes_follow_a_texture_made_and_dropped() {
         usage: wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::TEXTURE_BINDING,
         view_formats: &[],
     });
-    let made = allocated_bytes(&context.device).unwrap().saturating_sub(before);
+    let made = allocated_bytes(&context.device)
+        .unwrap()
+        .saturating_sub(before);
     let texels: u64 = 4096 * 4096 * 8;
     assert!(
         made >= texels && made <= texels + texels / 10,

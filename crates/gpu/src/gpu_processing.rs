@@ -15225,7 +15225,11 @@ pub fn create_processor(
         processor.made_bytes = Some(after.saturating_sub(before));
         log::info!(
             "GPU processor made ({}): the allocator gave out {} MB for it",
-            if slot.background_only() { "exports" } else { "display" },
+            if slot.background_only() {
+                "exports"
+            } else {
+                "display"
+            },
             after.saturating_sub(before) / 1_000_000
         );
     }
