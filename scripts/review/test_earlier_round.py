@@ -3,6 +3,7 @@
 """Checks for the earlier-round section of the review prompt."""
 import json
 import os
+import shutil
 from pathlib import Path
 import subprocess
 import sys
@@ -59,6 +60,39 @@ class EarlierRoundTest(unittest.TestCase):
         self.assertIn("[blocking] y.ts:2 race", out)
         self.assertIn(f"git diff {b}...HEAD", out)
         self.assertNotIn("old", out)
+
+    def test_review_sends_only_changes_since_previous_head_and_open_blockers(self):
+        scripts = self.root / "scripts"
+        shutil.copytree(HELPER.parent, scripts / "review", ignore=shutil.ignore_patterns("__pycache__"))
+        shutil.copy(HELPER.parent.parent / "review.sh", scripts)
+        base = self.commit("initial")
+        self.git("branch", "origin/main", base)
+        previous = self.commit("FIRST_ROUND_FILE")
+        self.store = self.root / ".git/rawtonic-review"
+        self.store.mkdir()
+        self.verdict(previous, 1000, [
+            {"severity": "blocking", "file": "a", "line": 1, "issue": "OPEN_BLOCKER"},
+            {"severity": "should_fix", "file": "b", "line": 2, "issue": "FOLLOW_UP_ONLY"},
+        ])
+        self.commit("SECOND_ROUND_FILE")
+        reviewer = self.root.parent / "reviewer"
+        prompt = reviewer.with_suffix(".prompt")
+        reviewer.write_text("""#!/bin/sh
+cat > "$0.prompt"
+cat > "$1" <<'EOF'
+{"verdict":"approve","summary":"OK","findings":[]}
+EOF
+""")
+        reviewer.chmod(0o755)
+        subprocess.run(["sh", str(scripts / "review.sh"), "--author", "codex"],
+                       cwd=self.root, env={**os.environ, "RAWTONIC_REVIEWER": str(reviewer)},
+                       check=True, capture_output=True, text=True)
+        text = prompt.read_text()
+        self.assertIn("OPEN_BLOCKER", text)
+        self.assertIn("## Commits since earlier review", text)
+        self.assertIn("+++ b/SECOND_ROUND_FILE", text)
+        self.assertNotIn("FIRST_ROUND_FILE", text)
+        self.assertNotIn("FOLLOW_UP_ONLY", text)
 
     def test_ignores_verdicts_of_other_branches(self):
         base = self.commit("a")

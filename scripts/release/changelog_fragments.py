@@ -6,6 +6,7 @@ from pathlib import Path
 
 SECTIONS = ("Highlights", "Fixes", "Changes to existing edits", "Known gaps")
 FRAGMENT = re.compile(r"changelog\.d/[A-Za-z0-9][A-Za-z0-9._-]*\.md")
+FRAGMENT_LOCATION = re.compile(r"changelog\.d/[^/]+\.md")
 
 
 def parse(text):
@@ -37,6 +38,9 @@ def collect(root: Path, unreleased: str):
             raise ValueError(f"{rel}: {exc}") from exc
         additions.setdefault(heading, []).append(body)
         fragments.append(rel)
+
+    if not fragments:
+        return unreleased.strip(), fragments
 
     parts = re.split(r"^### (.+)\n", unreleased, flags=re.M)
     sections = [(parts[i].strip(), parts[i + 1].strip()) for i in range(1, len(parts), 2)]

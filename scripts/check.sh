@@ -167,7 +167,14 @@ rust_gates() {
     if [ "$QUICK" = 0 ]; then run "rust: tests" rust_tests; fi
   fi
   if [ "$QUICK" = 0 ]; then
-    reason=$(python3 scripts/changed_scope.py --artefact-skip-reason)
+    reason=''
+    if [ -z "${CI:-}" ]; then
+      if [ "$CHANGED" = 1 ]; then
+        reason=$(python3 scripts/changed_scope.py --artefact-skip-reason) || reason=''
+      else
+        reason=$(CHECK_BASE=origin/main python3 scripts/changed_scope.py --artefact-skip-reason) || reason=''
+      fi
+    fi
     if [ -n "${CI:-}" ]; then
       run "rust: artefact gate (GPU)" scripts/artefact_gate.sh
     elif [ -n "$reason" ]; then

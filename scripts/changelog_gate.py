@@ -24,7 +24,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from release.changelog_fragments import FRAGMENT, parse
+from release.changelog_fragments import FRAGMENT, FRAGMENT_LOCATION, parse
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -76,8 +76,10 @@ def report():
                     "-z", f"{base}..HEAD", "--", "changelog.d/").split("\0")
     logged = False
     for path in fragments:
-        if not FRAGMENT.fullmatch(path):
+        if not FRAGMENT_LOCATION.fullmatch(path):
             continue
+        if not FRAGMENT.fullmatch(path):
+            raise ValueError(f"{path}: expected changelog.d/<ticket>.md")
         try:
             parse(git("show", f"HEAD:{path}"))
         except ValueError as exc:

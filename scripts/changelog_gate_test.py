@@ -118,6 +118,13 @@ class GateTest(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn("changelog.d/IMP1.md", result.stderr)
 
+    def test_invalid_fragment_name_fails_before_release(self):
+        self.write("changelog.d/two words.md", "### Fixes\n\n- Fixed.\n")
+        self.commit("chore: malformed fragment name")
+        result = self.gate()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("expected changelog.d/<ticket>.md", result.stderr)
+
     def test_only_docs_pass(self):
         self.write("docs/guide.md", "more\n")
         self.write("README.md", "more\n")
