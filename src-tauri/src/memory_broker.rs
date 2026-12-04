@@ -3163,9 +3163,13 @@ mod tests {
         // Cancelled before it ran: nothing seen.
         drop(count(&denoise));
         assert!(!ai_denoise_warm(&denoise));
-        // A cached result: developed, the network did not run.
+        // A development that found its result cached: it ran the denoiser,
+        // which reported no progress (its result came from its own cache).
+        // The development sets `applied` itself (`mosaic_denoise::apply`),
+        // so the decode is what this drives, not the flag (review r3).
         let cached = count(&denoise);
-        cached.applied.store(true, Ordering::SeqCst);
+        crate::image_loader::develop_with_denoise(&cached);
+        assert!(cached.was_applied());
         drop(cached);
         assert!(
             ai_denoise_warm(&denoise),
@@ -3371,10 +3375,17 @@ mod tests {
     /// does the photo that is alone once the last in flight ended, however
     /// long it waited before (the click needs that photo's memory); while a
     /// run asked for waits for its turn or runs where masking computations
-    /// and exports take turns (`asked_turn`), the photo waits without
-    /// reserving anything. The photos already admitted are not stopped.
+    /// and exports take turns, the photo waits without reserving anything.
+    /// The photos already admitted are not stopped.
+    ///
+    /// The turn is the process-wide one (`memory_turns`), taken by a real
+    /// asked run, not an answer the test gives (G74/MEMNR2 review r3).
     #[test]
     fn a_click_comes_before_the_next_photo_of_an_export() {
+        rawtonic_gpu::memory_turns::enable();
+        // Whether a run the photographer asked for comes first: the check
+        // the export itself asks (`admit_export_photo`), not a test's.
+        use rawtonic_gpu::memory_turns::asked_run_comes_first;
         let broker: &'static Broker = Box::leak(Box::new(Broker::new()));
         let room: &'static AtomicU64 = Box::leak(Box::new(AtomicU64::new(4_000)));
         let read = room_of(room);
@@ -3405,21 +3416,33 @@ mod tests {
                 },
             )
         };
-        let first = admit(&|| false, 1).expect("room");
+        let first = admit(&asked_run_comes_first, 1).expect("room");
         // The click asks now and waits for its grant.
         let click = broker.waiting_asked();
-        assert!(admit(&|| false, 20).is_none(), "the click comes first");
+        assert!(
+            admit(&asked_run_comes_first, 20).is_none(),
+            "the click comes first"
+        );
         assert_eq!(running(&run), 1);
         assert_eq!(broker.held().len(), 1, "the waiting photo holds nothing");
         // The photo in flight ends: the next photo, alone now, still waits.
         drop(first);
-        assert!(admit(&|| false, 20).is_none(), "the click comes first");
+        assert!(
+            admit(&asked_run_comes_first, 20).is_none(),
+            "the click comes first"
+        );
         assert!(broker.held().is_empty());
-        // The click was granted and runs (here: only waits for its turn).
+        // The click was granted and runs: the run the photographer asked
+        // for holds its turn, so the photo waits for it.
         drop(click);
-        assert!(admit(&|| true, 20).is_none(), "the click's run comes first");
+        let asked = rawtonic_gpu::memory_turns::ai_run(rawtonic_gpu::memory_turns::AiRun::Asked);
+        assert!(
+            admit(&asked_run_comes_first, 20).is_none(),
+            "the click's run comes first"
+        );
         assert!(broker.held().is_empty());
-        let next = admit(&|| false, 1).expect("the click is done");
+        drop(asked);
+        let next = admit(&asked_run_comes_first, 1).expect("the click is done");
         assert_eq!(running(&run), 1);
         drop(next);
         assert!(broker.held().is_empty());
