@@ -1657,17 +1657,25 @@ pub(crate) async fn export_images_impl(
     sys.refresh_memory();
 
     let available_ram_gb = sys.available_memory() as f64 / 1024.0 / 1024.0 / 1024.0;
+    // Work made ahead (a model load, a prefetch decode) holds memory now that
+    // comes back when it ends or stops, seconds into the export: counted as
+    // free, not to freeze the whole batch to one worker (G74/AILPB5: a
+    // Subject load made ahead took ~2 GB on a 14 GB laptop at the start,
+    // 4.7 GB free -> 1 worker, 71 s; the same export after the load 2
+    // workers, 58 s). Each photo still starts only with its broker grant.
+    let coming_back = crate::memory_broker::coming_back_from_speculative_work();
     let num_threads = rawtonic_export::workers::export_workers(
         paths.len(),
         available_cores,
-        sys.available_memory(),
+        sys.available_memory().saturating_add(coming_back),
     )
     .min(max_jobs.unwrap_or(usize::MAX));
 
     log::info!(
-        "Batch Export: {} cores, {:.1} GB free RAM -> {} threads, {} recipes",
+        "Batch Export: {} cores, {:.1} GB free RAM (+{:.1} GB coming back from work made ahead) -> {} threads, {} recipes",
         available_cores,
         available_ram_gb,
+        coming_back as f64 / 1024.0 / 1024.0 / 1024.0,
         num_threads,
         targets.len()
     );

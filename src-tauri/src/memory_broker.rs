@@ -1787,6 +1787,17 @@ pub(crate) async fn reserve_moebius_fill(
         .map(|granted| granted.reservation)
 }
 
+/// The memory work made ahead (P3) has taken now and gives back when it
+/// ends or stops (`memory_budget::spent_by_speculative`): a batch export
+/// counts it as free when it picks its workers (G74/AILPB5). Each photo
+/// still starts only with its grant.
+pub(crate) fn coming_back_from_speculative_work() -> u64 {
+    rawtonic_runtime::memory_budget::spent_by_speculative(
+        &BROKER.held(),
+        crate::memory_pressure::reading().app,
+    )
+}
+
 /// Whether the open photo's full-resolution decode or a frame of it is under
 /// way (or ended less than `ai_ahead::QUIET` ago).
 pub(crate) fn visible_busy() -> bool {
