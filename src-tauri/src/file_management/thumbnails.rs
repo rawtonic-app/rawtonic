@@ -2006,13 +2006,55 @@ fn decodes_as_tile(header: &turbojpeg::DecompressHeader) -> bool {
         )
 }
 
+/// Whether `jpeg` holds one scan (one SOS marker after its header
+/// segments), as a camera's baseline preview does. libjpeg keeps the
+/// coefficients of a JPEG written in several scans (progressive, or
+/// sequential with its components in separate scans) at full size whatever
+/// the decode's scale; such JPEGs are left to the full read.
+fn single_scan(jpeg: &[u8]) -> bool {
+    if !jpeg.starts_with(&[0xFF, 0xD8]) {
+        return false;
+    }
+    // Header segments up to the first scan, by their lengths (an EXIF
+    // thumbnail inside APP1 is skipped with it).
+    let mut at = 2;
+    loop {
+        match jpeg.get(at..at + 4) {
+            Some([0xFF, 0xFF, ..]) => at += 1,
+            Some([0xFF, 0xDA, high, low]) => {
+                at += 2 + usize::from(u16::from_be_bytes([*high, *low]));
+                break;
+            }
+            Some([0xFF, marker, high, low]) if !matches!(marker, 0xD8 | 0xD9) => {
+                at += 2 + usize::from(u16::from_be_bytes([*high, *low]));
+            }
+            _ => return false,
+        }
+    }
+    // In entropy-coded data 0xFF is followed by 0x00 (stuffed) or a
+    // restart marker; any other marker before the end is another scan's
+    // tables or the scan itself.
+    let mut data = jpeg.get(at..).unwrap_or_default().iter();
+    while let Some(&byte) = data.next() {
+        if byte != 0xFF {
+            continue;
+        }
+        match data.as_slice().first() {
+            Some(0x00 | 0xD0..=0xD7 | 0xFF) => {}
+            Some(0xD9) | None => return true,
+            Some(_) => return false,
+        }
+    }
+    true
+}
+
 /// `jpeg` decoded to RGB by libjpeg-turbo at the smallest DCT scale (k/8)
 /// whose image still covers its fit into a `size` × `size` square (at full
 /// size when that is smaller); `None` for a JPEG it does not decode
-/// (`decodes_as_tile`).
+/// (`decodes_as_tile`, `single_scan`).
 fn decode_jpeg_covering(jpeg: &[u8], size: u32) -> Option<DynamicImage> {
     let header = turbojpeg::read_header(jpeg).ok()?;
-    if !decodes_as_tile(&header) {
+    if !decodes_as_tile(&header) || !single_scan(jpeg) {
         return None;
     }
     let (width, height) = (header.width as f64, header.height as f64);
@@ -4652,6 +4694,15 @@ mod source_preview_tests {
         let mut huge = header;
         (huge.width, huge.height) = (20_000, 20_000);
         assert!(!decodes_as_tile(&huge));
+        // One scan; a second scan before the end (components in separate
+        // sequential scans) is left to the full read.
+        assert!(single_scan(&baseline));
+        let mut two_scans = baseline[..baseline.len() - 2].to_vec();
+        two_scans.extend([0xFF, 0xDA, 0x00, 0x08, 0x01, 0x01, 0x00, 0x00, 0x3F, 0x00]);
+        two_scans.extend([0x12, 0x34, 0xFF, 0xD9]);
+        assert!(!single_scan(&two_scans));
+        assert!(decode_jpeg_covering(&two_scans, 320).is_none());
+        assert!(!single_scan(b"not a jpeg"));
 
         let pixels = image::RgbImage::from_pixel(640, 480, image::Rgb([40, 80, 120]));
         let mut compressor = turbojpeg::Compressor::new().unwrap();
@@ -4919,8 +4970,16 @@ mod source_preview_tests {
                 old.dimensions()
             );
             if let Some(out) = &out {
-                new.save(out.join(format!("{name}.ranges.png"))).unwrap();
-                old.save(out.join(format!("{name}.full.png"))).unwrap();
+                // Published without replacing anything (two names that
+                // differ in case only on a case-insensitive volume fail).
+                for (image, kind) in [(&new, "ranges"), (&old, "full")] {
+                    let mut png = Cursor::new(Vec::new());
+                    image.write_to(&mut png, image::ImageFormat::Png).unwrap();
+                    let mut temp = tempfile::NamedTempFile::new_in(out).unwrap();
+                    std::io::Write::write_all(&mut temp, png.get_ref()).unwrap();
+                    rawtonic_fs::no_clobber::persist(temp, &out.join(format!("{name}.{kind}.png")))
+                        .expect("comparison file not written over another");
+                }
             }
         }
     }
