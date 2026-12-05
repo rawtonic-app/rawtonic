@@ -2647,6 +2647,10 @@ fn object_encoding_peak(model_loaded: bool, pixels: u64, warp_shared: bool) -> u
     encoder.saturating_add(warp)
 }
 
+/// The memory budget's label of a click or box on a photo whose encoding is
+/// cached: only its warped image is built (`object_click_request`).
+const OBJECT_CLICK_WARP_LABEL: &str = "AI object selection warped image";
+
 /// The memory budget's request of a click or box on the photo
 /// (`admit_object_encoding`) for a photo of `pixels` whose warped image is
 /// `warp_shared` or not: the encoding's peak (`object_encoding_peak`), one
@@ -2654,6 +2658,9 @@ fn object_encoding_peak(model_loaded: bool, pixels: u64, warp_shared: bool) -> u
 /// full-resolution warped image the decoder refines with, which
 /// `sam_embeddings` builds again once the caches let it go (G74 AIOBJ1,
 /// 12 B/px as the encoding counts it), and nothing when that is shared.
+/// The warped image alone has its own label (`OBJECT_CLICK_WARP_LABEL`):
+/// the broker corrects an estimate by the peak last measured for its label,
+/// and an encoder run's must not raise it (review r1).
 fn object_click_request(
     label: &'static str,
     cached: bool,
@@ -2666,7 +2673,7 @@ fn object_click_request(
         return (!warp_shared).then(|| {
             Request::new(
                 Class::Asked,
-                label,
+                OBJECT_CLICK_WARP_LABEL,
                 pixels.saturating_mul(WARP_BYTES_PER_PIXEL),
             )
         });
@@ -4675,6 +4682,7 @@ mod tests {
             .expect("the warped image it builds again is reserved");
         assert_eq!(cached_rebuilt.need, 288 * MB);
         assert_eq!(cached_rebuilt.class, Class::Asked);
+        assert_ne!(cached_rebuilt.label, LABEL);
         assert!(!cached_rebuilt.exclusive && !cached_rebuilt.fits_only);
         assert_eq!(object_click_request(LABEL, true, true, pixels, true), None);
         let encoding = object_click_request(LABEL, false, false, pixels, false).unwrap();
