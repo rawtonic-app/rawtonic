@@ -118,6 +118,10 @@ interface Props {
   loadFullSize?: (path: string) => Promise<Size | null>;
   loadRegion?: (path: string, focus: ZoomFocus, view: Size) => Promise<RegionPreview | null>;
   cancelRegion?: (path: string) => void;
+  /** Tells the parent the photographs' shown order (capture time or file
+   * name, whatever the sort chose; for the import's copy order and `{seq}`),
+   * always in full, whenever it changes. Optional. */
+  onOrderChange?: (order: string[]) => void;
 }
 
 const storedTileSize = () => {
@@ -154,7 +158,8 @@ export default function IngestPreviewGrid({
   loadFullPreview,
   loadFullSize,
   loadRegion,
-  cancelRegion
+  cancelRegion,
+  onOrderChange
 }: Props) {
   const { t, i18n } = useTranslation();
   const scroller = useRef<HTMLDivElement>(null);
@@ -187,6 +192,11 @@ export default function IngestPreviewGrid({
     shownOrder.current = result.ordered.map((file) => file.path);
     return { files: result.ordered, groups: result.groups };
   }, [listed, sort, ready, stamps]);
+  // The shown order is the order an import copies (and sequences) in; say it
+  // whenever it changes, so the chosen photographs come off the card as shown.
+  useEffect(() => {
+    onOrderChange?.(files.map((file) => file.path));
+  }, [files, onOrderChange]);
   const indexOf = useMemo(() => new Map(files.map((file, i) => [file.path, i])), [files]);
   const [tileSize, setTileSize] = useState(storedTileSize);
   // The large view holds its photograph by path: the order can change

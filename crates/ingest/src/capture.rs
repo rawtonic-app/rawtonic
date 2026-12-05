@@ -21,6 +21,7 @@ use std::{
     fs,
     io::{Read, Seek, SeekFrom},
     path::{Path, PathBuf},
+    sync::atomic::{AtomicBool, Ordering},
     sync::Arc,
 };
 
@@ -80,6 +81,33 @@ pub fn capture_stamp(path: &Path) -> Option<CaptureStamp> {
             .filter(|digits| !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit())),
         date_source: capture.date_source,
     })
+}
+
+/// The capture time of every `path`, in order, stopping between files once
+/// `abort` is set (the import started or the card is ejected): a running read
+/// must not keep the card busy past its first told-to-stop file. Paths after
+/// the stop are unknown (`None`), so the result keeps `paths`' length. A file
+/// read before the stop is reported as usual.
+pub fn capture_stamps(paths: &[PathBuf], abort: &AtomicBool) -> Vec<Option<CaptureStamp>> {
+    capture_stamps_with(paths, abort, capture_stamp)
+}
+
+/// `capture_stamps` with the per-photograph reader injected (tests count or
+/// stop the reads deterministically).
+fn capture_stamps_with(
+    paths: &[PathBuf],
+    abort: &AtomicBool,
+    read: impl Fn(&Path) -> Option<CaptureStamp>,
+) -> Vec<Option<CaptureStamp>> {
+    let mut out = Vec::with_capacity(paths.len());
+    for path in paths {
+        if abort.load(Ordering::Relaxed) {
+            break;
+        }
+        out.push(read(path));
+    }
+    out.resize(paths.len(), None);
+    out
 }
 
 /// Rights and descriptive metadata embedded in the photograph's own XMP
