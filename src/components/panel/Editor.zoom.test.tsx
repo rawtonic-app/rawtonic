@@ -428,6 +428,101 @@ describe('Editor zoom', () => {
     delete (HTMLElement.prototype as { clientHeight?: number }).clientHeight;
   });
 
+  describe('bounds follow the photograph (ZOOM1 review)', () => {
+    // A 500 x 300 photograph centred in an 800 x 300 viewer (150 px of canvas each side).
+    const setUp = () => {
+      Object.assign(fit, {
+        width: 500,
+        height: 300,
+        offsetX: 150,
+        offsetY: 0,
+        containerWidth: 800,
+        containerHeight: 300
+      });
+      for (const dim of ['clientWidth', 'clientHeight'] as const)
+        Object.defineProperty(HTMLElement.prototype, dim, {
+          configurable: true,
+          get: () => (dim === 'clientWidth' ? fit.containerWidth : fit.containerHeight)
+        });
+    };
+    afterEach(() => {
+      // The shared fit back to the file's default for the tests that follow.
+      Object.assign(fit, {
+        width: 400,
+        height: 300,
+        offsetX: 0,
+        offsetY: 0,
+        containerWidth: 400,
+        containerHeight: 300
+      });
+      delete (HTMLElement.prototype as { clientWidth?: number }).clientWidth;
+      delete (HTMLElement.prototype as { clientHeight?: number }).clientHeight;
+    });
+
+    it('holds every frame of a click zoom to the photograph, not only its end', () => {
+      setUp();
+      const frames: FrameRequestCallback[] = [];
+      vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => frames.push(cb));
+      vi.spyOn(performance, 'now').mockReturnValue(1000);
+      const ref = createRef<TransformWrapperHandle>();
+      render(<Editor onContextMenu={() => {}} transformWrapperRef={ref} />);
+      const wrapper = ref.current!.instance.wrapperComponent!;
+      vi.spyOn(wrapper, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 800, 300));
+      act(() => {
+        fireEvent.pointerDown(wrapper, { button: 0, clientX: 50, clientY: 150 });
+      });
+      act(() => {
+        fireEvent.pointerUp(wrapper, { button: 0, clientX: 50, clientY: 150 });
+        fireEvent.click(wrapper, { button: 0, clientX: 50, clientY: 150 });
+      });
+      // The destination: 2x, the photograph's left edge at the viewer's (x = -300).
+      expect(ref.current!.instance.targetTransformState).toMatchObject({ scale: 2, positionX: -300 });
+      // A frame 60 % of the way in scale (1.6x): the straight line would put
+      // the photograph's left edge at 240 - 180 = 60 px, canvas beside it.
+      const step = frames.at(-1)!;
+      const lastEdge = (state = ref.current!.instance.transformState) => 150 * state.scale + state.positionX;
+      let progress = 0;
+      for (const t of [0.05, 0.1, 0.2, 0.264, 0.4, 0.7, 1]) {
+        act(() => step(1000 + 250 * t));
+        const state = ref.current!.instance.transformState;
+        // Never canvas left of the photograph while it is wider than the viewer
+        // or centred (edge at 0 or beyond the left of the viewer).
+        const wide = 500 * state.scale >= 800;
+        if (wide) expect(lastEdge(state)).toBeLessThanOrEqual(1e-6);
+        else expect(lastEdge(state)).toBeCloseTo((800 - 500 * state.scale) / 2, 6);
+        progress = state.scale;
+      }
+      expect(progress).toBeCloseTo(2);
+    });
+
+    it('holds the view in place to the photograph again when the viewer widens', () => {
+      setUp();
+      const ref = createRef<TransformWrapperHandle>();
+      const view = render(<Editor onContextMenu={() => {}} transformWrapperRef={ref} />);
+      // 3x panned to the photograph's left edge: 450 + x = 0 -> x = -450.
+      act(() => ref.current!.setTransform(-450, 0, 3));
+      expect(ref.current!.instance.transformState.positionX).toBe(-450);
+      // The viewer widens to 1000 px: the photograph (fitted by height) moves
+      // inward by 100 px, its left edge now at 3 * 250 + x.
+      Object.assign(fit, { offsetX: 250, containerWidth: 1000 });
+      act(() => view.rerender(<Editor onContextMenu={() => {}} transformWrapperRef={ref} />));
+      expect(ref.current!.instance.transformState).toMatchObject({ positionX: -750, scale: 3 });
+    });
+
+    it('keeps the viewer as the bound while cropping (the tool shows the whole frame)', () => {
+      setUp();
+      useUIStore.setState({ activeView: 'editor', activePanel: 'crop' as never });
+      const ref = createRef<TransformWrapperHandle>();
+      render(<Editor onContextMenu={() => {}} transformWrapperRef={ref} />);
+      // The viewer's own box: 3x allows x down to -1600, up to 0 (no photograph rectangle).
+      act(() => ref.current!.setTransform(0, 0, 3));
+      expect(ref.current!.instance.transformState.positionX).toBe(0);
+      act(() => ref.current!.setTransform(-5000, 0, 3));
+      expect(ref.current!.instance.transformState.positionX).toBe(-1600);
+      useUIStore.setState({ activePanel: null });
+    });
+  });
+
   describe('camera preview (Shift+\\)', () => {
     const rotated = { ...INITIAL_ADJUSTMENTS, rotation: 5 };
 
