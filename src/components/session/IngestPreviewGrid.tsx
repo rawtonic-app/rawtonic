@@ -27,9 +27,21 @@ export async function loadIngestThumbnail(path: string): Promise<string | null> 
   return URL.createObjectURL(new Blob([data], { type: 'image/jpeg' }));
 }
 
+/** How many previews are made at once: one per core but one (the
+ * interface's), 2 to 8. Each reads only its embedded JPEG and decodes it
+ * scaled: from fast storage the cores set the pace (56 RAFs 0.75 s with 4,
+ * 0.52 s with 8); a card's read speed caps it either way (2.65 s for both at
+ * 90 MB/s; notes: benchmark-results/impv1-2026-12-05). */
+export function thumbnailConcurrency(cores = globalThis.navigator?.hardwareConcurrency): number {
+  return Math.min(8, Math.max(2, (cores || 4) - 1));
+}
+
 /** Previews are made a few at a time (each reads one file), visible tiles
  * first: a tile scrolled away before its turn is dropped from the queue. */
-export function createThumbnailQueue(load: (path: string) => Promise<string | null>, concurrency = 4) {
+export function createThumbnailQueue(
+  load: (path: string) => Promise<string | null>,
+  concurrency = thumbnailConcurrency()
+) {
   const waiting: { path: string; resolve: (url: string | null) => void }[] = [];
   let active = 0;
   const next = () => {
