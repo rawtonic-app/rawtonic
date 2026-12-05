@@ -140,9 +140,12 @@ impl Guard {
             let holds = !matches!(lib.asset_at(path), Ok(None))
                 || lib.companion_records().map_or(true, |records| {
                     records.iter().any(|record| {
-                        // The recorded file, or the same file reached through
-                        // another path (a folder mounted twice, a hard link):
-                        // the path string decides first, its identity then.
+                        // The recorded file, or the same file reached
+                        // through another path (a folder mounted twice, a
+                        // hard link). The path string decides first; the
+                        // identity is read only for a companion of the same
+                        // file name, so a library with many companions does
+                        // not pay one stat per companion at every ask.
                         record.path == target
                             || (record.path.file_name() == Some(name)
                                 && rawtonic_fs::same_file(&record.path, &target))
