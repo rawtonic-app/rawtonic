@@ -1042,39 +1042,61 @@ pub fn prepare_shared_warped_mask_image(
     )
 }
 
-/// The full-resolution float RGB buffers (12 bytes per pixel each) that
-/// `prepare_shared_warped_mask_image` allocates beside `source`.
+/// The memory `prepare_shared_warped_mask_image` allocates beside `source`,
+/// in bytes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct WarpedMaskBuffers {
+pub struct WarpedMaskBytes {
     /// Live at once while it builds: a RAW's processed copy and the warp's
-    /// output, or a non-float photo's float copy and the output (G74 OBJW2).
+    /// output, or a non-float photo's float copy and the output (G74
+    /// OBJW2), with the system memory of the warp's buffers where it runs
+    /// on the GPU (OBJW3).
     pub peak: u64,
     /// Kept as its result: none when that is `source` itself.
     pub kept: u64,
 }
 
 /// What `prepare_shared_warped_mask_image(source, is_raw, adjustments)`
-/// allocates, by the same steps: a RAW is processed into a copy, the warp
-/// (unless its geometry is the identity) reads that copy or a float copy of
-/// a photo that is not float RGB already and writes a new image. With
-/// automatic lateral CA correction it first measures the CA on what it
-/// reads (`MeasuredCa`, before the output exists): version 1 at up to
-/// 4800 px on the long edge copies that image whole and splits the copy
-/// into three float planes, two buffers more (OBJW2 review r2); the later
-/// versions hold less, so two bound them too. These are the host buffers
-/// of the warp on the CPU; where the warp runs on the GPU
-/// (`WarpKernel::on_gpu`) its device buffers come on top and are not
-/// counted here.
-pub fn warped_mask_image_buffers(
+/// allocates, by the same steps, in full-resolution float RGB buffers (12
+/// bytes per pixel each): a RAW is processed into a copy, the warp (unless
+/// its geometry is the identity) reads that copy or a float copy of a photo
+/// that is not float RGB already and writes a new image. With automatic
+/// lateral CA correction it first measures the CA on what it reads
+/// (`MeasuredCa`, before the output exists): version 1 at up to 4800 px on
+/// the long edge copies that image whole and splits the copy into three
+/// float planes, two buffers more (OBJW2 review r2); the later versions
+/// hold less, so two bound them too. Where the warp runs on the GPU
+/// (`WarpKernel::on_gpu`) its buffers' system memory
+/// (`warp_gpu::whole_frame_system_bytes`; on a discrete GPU only the
+/// copies the CPU maps) is taken beside the output once the CA is measured
+/// (G74 OBJW3).
+pub fn warped_mask_image_bytes(
     source: &DynamicImage,
     is_raw: bool,
     adjustments: &Value,
-) -> WarpedMaskBuffers {
-    let processed = u64::from(is_raw);
+) -> WarpedMaskBytes {
+    warped_mask_image_bytes_with(
+        source,
+        is_raw,
+        adjustments,
+        crate::warp_gpu::whole_frame_system_bytes,
+    )
+}
+
+/// [`warped_mask_image_bytes`] with the system memory of a whole frame's
+/// warp on the GPU from `device` (`None`: it runs on the CPU).
+fn warped_mask_image_bytes_with(
+    source: &DynamicImage,
+    is_raw: bool,
+    adjustments: &Value,
+    device: impl FnOnce(u32, u32) -> Option<u64>,
+) -> WarpedMaskBytes {
+    let (width, height) = source.dimensions();
+    let buffer = u64::from(width) * u64::from(height) * 12;
+    let processed = u64::from(is_raw) * buffer;
     let params = crate::image_processing::geometry_params_for(adjustments, is_raw);
     let warps = !crate::image_processing::is_geometry_identity(&params);
     if !warps {
-        return WarpedMaskBuffers {
+        return WarpedMaskBytes {
             peak: processed,
             kept: processed,
         };
@@ -1083,12 +1105,17 @@ pub fn warped_mask_image_buffers(
     let read = if is_raw || source.as_rgb32f().is_some() {
         processed
     } else {
-        1
+        buffer
     };
-    let ca_estimate = if params.auto_ca { 2 } else { 0 };
-    WarpedMaskBuffers {
-        peak: read + ca_estimate.max(1),
-        kept: 1,
+    let ca_estimate = if params.auto_ca { 2 * buffer } else { 0 };
+    let on_gpu = if params.gpu_warp {
+        device(width, height).unwrap_or(0)
+    } else {
+        0
+    };
+    WarpedMaskBytes {
+        peak: read + ca_estimate.max(buffer + on_gpu),
+        kept: buffer,
     }
 }
 
@@ -7467,9 +7494,13 @@ mod mask_bitmap_cache_tests {
         let bytes = DynamicImage::new_rgb8(8, 6);
         let warp = json!({"transformDistortion": 12.0});
         let none = json!({});
+        // In float RGB buffers of the photo (12 bytes a pixel), the warp on
+        // the CPU.
+        const BUFFER: u64 = 8 * 6 * 12;
         let buffers = |source: &DynamicImage, is_raw, adjustments: &Value| {
-            let b = warped_mask_image_buffers(source, is_raw, adjustments);
-            (b.peak, b.kept)
+            let b = warped_mask_image_bytes_with(source, is_raw, adjustments, |_, _| None);
+            assert_eq!((b.peak % BUFFER, b.kept % BUFFER), (0, 0));
+            (b.peak / BUFFER, b.kept / BUFFER)
         };
         assert_eq!(buffers(&float, true, &warp), (2, 1));
         assert_eq!(buffers(&float, true, &none), (1, 1));
@@ -7498,6 +7529,58 @@ mod mask_bitmap_cache_tests {
                 buffers(&source, is_raw, adjustments).1
             );
         }
+    }
+
+    /// G74 OBJW3: where the warp runs on the GPU (a `renderVersion` 7
+    /// recipe and a registered device) its buffers' system memory counts
+    /// beside the output, once the automatic CA is measured; a recipe the
+    /// CPU warps and a geometry without a warp ask nothing of the device.
+    #[test]
+    fn warped_mask_image_bytes_count_the_warp_on_the_gpu() {
+        const BUFFER: u64 = 8 * 6 * 12;
+        // A GPU sharing the system's memory: the source and more
+        // (`warp_gpu::system_bytes`).
+        const DEVICE: u64 = 3 * BUFFER + 7;
+        // A discrete GPU: only its read-back copies.
+        const READ_BACK: u64 = BUFFER / 2;
+        let float = DynamicImage::ImageRgb32F(image::Rgb32FImage::new(8, 6));
+        let bytes = DynamicImage::new_rgb8(8, 6);
+        let with = |system: u64| {
+            move |source: &DynamicImage, is_raw, adjustments: &Value| {
+                let b = warped_mask_image_bytes_with(source, is_raw, adjustments, |w, h| {
+                    assert_eq!((w, h), (8, 6), "the warp's frame is the photo's");
+                    Some(system)
+                });
+                (b.peak, b.kept)
+            }
+        };
+        let on_gpu = with(DEVICE);
+        let gpu = json!({"renderVersion": 7, "transformDistortion": 12.0});
+        assert!(crate::image_processing::geometry_params_for(&gpu, true).gpu_warp);
+        assert_eq!(on_gpu(&float, true, &gpu), (2 * BUFFER + DEVICE, BUFFER));
+        assert_eq!(on_gpu(&bytes, false, &gpu), (2 * BUFFER + DEVICE, BUFFER));
+        assert_eq!(on_gpu(&float, false, &gpu), (BUFFER + DEVICE, BUFFER));
+        // Version 1's CA measure ends before the device buffers exist.
+        let ca = json!({
+            "renderVersion": 7, "transformDistortion": 12.0,
+            "autoChromaticAberration": true, "autoCaVersion": 1,
+        });
+        assert!(crate::image_processing::geometry_params_for(&ca, true).auto_ca);
+        assert_eq!(on_gpu(&float, true, &ca), (2 * BUFFER + DEVICE, BUFFER));
+        // On a discrete GPU the CA measure can be the larger phase.
+        let discrete = with(READ_BACK);
+        assert_eq!(
+            discrete(&float, true, &gpu),
+            (2 * BUFFER + READ_BACK, BUFFER)
+        );
+        assert_eq!(discrete(&float, true, &ca), (3 * BUFFER, BUFFER));
+        // Before `renderVersion` 7 the CPU warps: nothing on the device.
+        let cpu = json!({"renderVersion": 6, "transformDistortion": 12.0});
+        assert!(!crate::image_processing::geometry_params_for(&cpu, true).gpu_warp);
+        assert_eq!(on_gpu(&float, true, &cpu), (2 * BUFFER, BUFFER));
+        // No warp: nothing to run anywhere.
+        let none = json!({"renderVersion": 7});
+        assert_eq!(on_gpu(&float, true, &none), (BUFFER, BUFFER));
     }
 
     #[test]

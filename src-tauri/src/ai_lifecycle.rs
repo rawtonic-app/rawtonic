@@ -665,12 +665,12 @@ mod tests {
     fn filled_state() -> AiModels {
         let zeros = |shape: &[usize]| ndarray::Array::zeros(ndarray::IxDyn(shape));
         AiModels {
-            embeddings: Some(ImageEmbeddings {
+            embeddings: Some(Arc::new(ImageEmbeddings {
                 path_hash: "a".into(),
                 embeddings: zeros(&[1, 4]),
                 high_res_feats: [zeros(&[1, 2]), zeros(&[1, 2])],
                 original_size: (10, 10),
-            }),
+            })),
             depth_map: Some(CachedDepthMap {
                 path_hash: "a".into(),
                 depth_image: image::GrayImage::new(4, 4),
