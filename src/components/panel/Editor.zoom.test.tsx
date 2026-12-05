@@ -336,6 +336,63 @@ describe('Editor zoom', () => {
     expect(ref.current!.instance.targetTransformState).toMatchObject({ scale: 2, positionX: -100, positionY: -75 });
   });
 
+  it('zooms about the nearest point inside the photograph on a click on empty canvas (ZOOM1)', () => {
+    // A 400 x 300 photograph centred in an 800 x 300 viewer: 200 px of empty
+    // canvas sit on each side of it (fit.offsetX = 200).
+    Object.assign(fit, {
+      width: 400,
+      height: 300,
+      offsetX: 200,
+      offsetY: 0,
+      containerWidth: 800,
+      containerHeight: 300
+    });
+    const size = (dim: 'clientWidth' | 'clientHeight') =>
+      Object.defineProperty(HTMLElement.prototype, dim, {
+        configurable: true,
+        get: () => (dim === 'clientWidth' ? fit.containerWidth : fit.containerHeight)
+      });
+    size('clientWidth');
+    size('clientHeight');
+    const ref = createRef<TransformWrapperHandle>();
+    render(<Editor onContextMenu={() => {}} transformWrapperRef={ref} />);
+    const wrapper = ref.current!.instance.wrapperComponent!;
+    vi.spyOn(wrapper, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 800, 300));
+    const click = (x: number, y: number) => {
+      act(() => {
+        fireEvent.pointerDown(wrapper, { button: 0, clientX: x, clientY: y });
+      });
+      act(() => {
+        fireEvent.pointerUp(wrapper, { button: 0, clientX: x, clientY: y });
+        fireEvent.click(wrapper, { button: 0, clientX: x, clientY: y });
+      });
+    };
+    // Click in the empty canvas left of the photograph (basis point (100,150)
+    // sits outside it). The zoom keeps the photograph edge (basis x = 200)
+    // under the pointer instead of centring on the empty spot: at 2x the
+    // target pan moves the pointer's basis point to 100.
+    click(100, 150);
+    expect(ref.current!.instance.targetTransformState).toMatchObject({
+      scale: 2,
+      positionX: -300,
+      positionY: -150
+    });
+    // A click inside the photograph keeps its own point fixed, as before.
+    // The zoom-in click's one-shot guard must expire before the second click.
+    act(() => {
+      vi.advanceTimersByTime(1000);
+      ref.current!.setTransform(0, 0, 1);
+    });
+    click(400, 150);
+    expect(ref.current!.instance.targetTransformState).toMatchObject({
+      scale: 2,
+      positionX: -400,
+      positionY: -150
+    });
+    delete (HTMLElement.prototype as { clientWidth?: number }).clientWidth;
+    delete (HTMLElement.prototype as { clientHeight?: number }).clientHeight;
+  });
+
   describe('camera preview (Shift+\\)', () => {
     const rotated = { ...INITIAL_ADJUSTMENTS, rotation: 5 };
 

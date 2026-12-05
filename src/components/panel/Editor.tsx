@@ -46,6 +46,7 @@ import {
   maskOpacityOf
 } from '../../utils/maskDisplay';
 import { splitScreenX } from '../../utils/beforeAfter';
+import { clampPointerToPhoto } from '../../utils/zoomClamp';
 import { lockedAxes, panStep } from '../../utils/panBounds';
 import { isLevelsPicker } from '../../utils/targetedAdjustment';
 import SplitViewOverlay, { ViewerBeforeBadge } from './editor/SplitViewOverlay';
@@ -948,9 +949,12 @@ export default function Editor({ onContextMenu, transformWrapperRef }: EditorPro
   zoomAboutRef.current = (factor, mouseX, mouseY) => {
     const { scale, positionX, positionY } = transformStateRef.current;
     const newScale = Math.max(minScaleRef.current, Math.min(maxScaleRef.current, scale * factor));
-    const ratio = newScale / scale;
-    const newX = mouseX - (mouseX - positionX) * ratio;
-    const newY = mouseY - (mouseY - positionY) * ratio;
+    // The zoom follows the point nearest to the pointer inside the
+    // photograph, never the empty canvas beside it (ZOOM1): a wheel, pinch or
+    // click over the letterbox keeps the photograph's edge under the pointer.
+    const base = clampPointerToPhoto(mouseX, mouseY, { positionX, positionY, scale }, imageRenderSizeRef.current);
+    const newX = mouseX - base.x * newScale;
+    const newY = mouseY - base.y * newScale;
     const bounded = clampToBounds(newX, newY, newScale);
     applyTransform(bounded.x, bounded.y, bounded.scale);
   };
@@ -1525,10 +1529,18 @@ export default function Editor({ onContextMenu, transformWrapperRef }: EditorPro
         } else {
           zoomTarget = savedZoomState.current ? savedZoomState.current.scale : zoomTarget;
         }
-        const ratio = zoomTarget / currentScale;
+        // A click on the empty canvas beside the photograph keeps the
+        // photograph's point nearest to it fixed instead of centring the zoom
+        // on empty space (ZOOM1, Lightroom's click rule).
+        const base = clampPointerToPhoto(
+          mouseX,
+          mouseY,
+          { positionX: currentPositionX, positionY: currentPositionY, scale: currentScale },
+          imageRenderSizeRef.current
+        );
 
-        const newPositionX = mouseX - (mouseX - currentPositionX) * ratio;
-        const newPositionY = mouseY - (mouseY - currentPositionY) * ratio;
+        const newPositionX = mouseX - base.x * zoomTarget;
+        const newPositionY = mouseY - base.y * zoomTarget;
 
         animateTransform(newPositionX, newPositionY, zoomTarget, clickAnimationTime);
       }
