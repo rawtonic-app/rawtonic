@@ -147,13 +147,20 @@ export function toggleDay(selected: Set<string>, paths: string[]): Set<string> {
 }
 
 /** Reads capture times in small batches (two at a time) in the background:
- * the grid shows at once and sorts when they are in. */
-export async function loadCaptureTimes(paths: string[], generation = 0): Promise<(CaptureStamp | null)[]> {
-  const stamps = await invoke<(CaptureStamp | null)[] | undefined>(Invokes.SessionIngestCaptureTimes, {
-    paths,
-    generation
-  });
-  return Array.isArray(stamps) ? stamps : [];
+ * the grid shows at once and sorts when they are in. Returns `null` when
+ * a newer scan superseded `generation`, so the caller keeps those paths
+ * eligible for retry under the new generation. */
+export async function loadCaptureTimes(paths: string[], generation = 0): Promise<(CaptureStamp | null)[] | null> {
+  try {
+    const stamps = await invoke<(CaptureStamp | null)[] | undefined>(Invokes.SessionIngestCaptureTimes, {
+      paths,
+      generation
+    });
+    return Array.isArray(stamps) ? stamps : [];
+  } catch (err) {
+    if (String(err).includes('stale')) return null;
+    throw err;
+  }
 }
 
 /** Small, so a read under way when the card is ejected is short. */
@@ -165,7 +172,7 @@ const PARALLEL = 2;
  * readable. `stamps` only changes while `ready` is false. */
 export function useCaptureTimes(
   files: readonly Listed[],
-  load: (paths: string[], generation?: number) => Promise<(CaptureStamp | null)[]> = loadCaptureTimes,
+  load: (paths: string[], generation?: number) => Promise<(CaptureStamp | null)[] | null> = loadCaptureTimes,
   generation?: number
 ) {
   const known = useRef<CaptureStamps>({});
@@ -180,7 +187,7 @@ export function useCaptureTimes(
         const batch = waiting.splice(0, BATCH);
         if (!batch.length) return;
         const stamps = await load(batch, generation).catch(() => []);
-        if (stopped) return;
+        if (stopped || stamps === null) return;
         batch.forEach((path, i) => {
           known.current[path] = stamps[i] ?? null;
         });

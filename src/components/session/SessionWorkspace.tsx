@@ -1890,7 +1890,7 @@ export default function SessionWorkspace({ onNavigate, onSelectAlbum, nativeTitl
         paths
       });
       if (list !== scanList.current) return;
-      setScanGeneration(scan.generation ?? 0);
+      setScanGeneration((current) => Math.max(current, scan.generation ?? 0));
       const known = new Set(listed.current.map((file) => file.path));
       const added = scan.files.filter((file) => !known.has(file.path));
       listed.current = [...listed.current, ...added];

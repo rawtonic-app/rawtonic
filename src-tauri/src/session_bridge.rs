@@ -1547,10 +1547,13 @@ pub async fn session_ingest_capture_times(
     paths: Vec<String>,
     generation: u64,
 ) -> Result<Vec<Option<rawtonic_ingest::capture::CaptureStamp>>, String> {
+    if generation < CAPTURE_GRID.load(Ordering::Acquire) {
+        return Err("stale".into());
+    }
     if capture_read_stopped(generation) {
         return Ok(vec![None; paths.len()]);
     }
-    tauri::async_runtime::spawn_blocking(move || {
+    let stamps = tauri::async_runtime::spawn_blocking(move || {
         let paths: Vec<PathBuf> = paths.into_iter().map(PathBuf::from).collect();
         // Registered before the stop signal is looked at, so an eject that
         // stops the reads and then waits never misses this one.
@@ -1558,7 +1561,11 @@ pub async fn session_ingest_capture_times(
         rawtonic_ingest::capture::capture_stamps(&paths, || capture_read_stopped(generation))
     })
     .await
-    .map_err(|e| e.to_string())
+    .map_err(|e| e.to_string())?;
+    if generation < CAPTURE_GRID.load(Ordering::Acquire) {
+        return Err("stale".into());
+    }
+    Ok(stamps)
 }
 
 /// The name the ingest would give `source` with `template` (counter
@@ -2993,9 +3000,12 @@ mod tests {
         let stale = tauri::async_runtime::block_on(super::session_ingest_capture_times(
             vec![path.clone()],
             old.generation,
-        ))
-        .unwrap();
-        assert_eq!(stale, vec![None], "stale token: dropped without reading");
+        ));
+        assert_eq!(
+            stale.as_deref(),
+            Err("stale"),
+            "stale token: dropped without reading"
+        );
         let current = tauri::async_runtime::block_on(super::session_ingest_capture_times(
             vec![path],
             new.generation,

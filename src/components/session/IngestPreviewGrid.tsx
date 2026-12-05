@@ -109,7 +109,7 @@ interface Props {
   /** Capture-time generation of the scan (`IngestScan.generation`). */
   generation?: number;
   /** For tests; defaults to `loadCaptureTimes`. */
-  loadTimes?: (paths: string[], generation?: number) => Promise<(CaptureStamp | null)[]>;
+  loadTimes?: (paths: string[], generation?: number) => Promise<(CaptureStamp | null)[] | null>;
   /** For tests; defaults to `loadIngestThumbnail`. */
   loadThumbnail?: (path: string) => Promise<string | null>;
   /** For tests; defaults to `loadIngestPreview`. */
