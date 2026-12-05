@@ -89,10 +89,13 @@ impl Mount {
     /// Whether the medium is removable (a memory card, a card reader's
     /// slot, a USB stick): macOS `MNT_REMOVABLE`, on Linux the disk's
     /// `removable` attribute in sysfs for a device mount; `None` when the
-    /// system does not say.
+    /// system does not say. On macOS a mount without `MNT_REMOVABLE` is
+    /// `None`, not "fixed": file systems mounted through FSKit (exFAT and
+    /// FAT cards in a Mac's own SD slot on macOS 26) lack the flag although
+    /// the medium is removable.
     pub fn removable(&self) -> Option<bool> {
         #[cfg(target_vendor = "apple")]
-        return Some(self.flags & macos::MNT_REMOVABLE != 0);
+        return (self.flags & macos::MNT_REMOVABLE != 0).then_some(true);
         #[cfg(target_os = "linux")]
         return self
             .is_device()
@@ -100,6 +103,16 @@ impl Mount {
             .flatten();
         #[cfg(not(any(target_vendor = "apple", target_os = "linux")))]
         None
+    }
+
+    /// Whether the mount is hidden from the user: macOS `MNT_DONTBROWSE`
+    /// (system volumes, Time Machine snapshots, drives or disk images
+    /// mounted without a Finder icon); never elsewhere.
+    pub fn hidden(&self) -> bool {
+        #[cfg(target_vendor = "apple")]
+        return self.flags & macos::MNT_DONTBROWSE != 0;
+        #[cfg(not(target_vendor = "apple"))]
+        false
     }
 
     /// Whether a device (`/dev/…`) is mounted, not a server's share or a
@@ -524,7 +537,7 @@ mod macos {
 
     /// `MNT_DONTBROWSE` (sys/mount.h): system volumes, Time Machine snapshot
     /// mounts, and drives or disk images mounted without a Finder icon.
-    const MNT_DONTBROWSE: u32 = 0x0010_0000;
+    pub(super) const MNT_DONTBROWSE: u32 = 0x0010_0000;
 
     fn c_text(bytes: &[libc::c_char]) -> PathBuf {
         // SAFETY: the kernel fills statfs's name fields as NUL-terminated

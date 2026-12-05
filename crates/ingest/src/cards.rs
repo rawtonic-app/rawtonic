@@ -62,10 +62,10 @@ pub fn connected_cards() -> Vec<Card> {
     cards_among(mount_points())
 }
 
-/// Where a memory card could be mounted now: local volumes on removable
-/// media (or where the system does not say), not the system's own; on
-/// Windows the drive letters from D:. Only the system's mount list is read,
-/// nothing on the volumes.
+/// Where a memory card could be mounted now: every local volume the user
+/// sees ([`card_candidate`]), not the system's own; on Windows the drive
+/// letters from D:. Only the system's mount list is read, nothing on the
+/// volumes.
 pub fn mount_points() -> Vec<PathBuf> {
     candidate_mounts()
 }
@@ -81,13 +81,24 @@ pub fn inserted_cards(before: &[PathBuf], now: &[PathBuf]) -> Vec<Card> {
 fn candidate_mounts() -> Vec<PathBuf> {
     rawtonic_fs::volume::mounts()
         .into_iter()
-        .filter(|mount| mount.is_storage() && !mount.network)
-        // An internal or external drive is no card (statfs flags / sysfs).
-        .filter(|mount| mount.removable() != Some(false))
-        // macOS's own system and data volumes.
-        .filter(|mount| !mount.mount_point.starts_with("/System"))
+        .filter(|mount| {
+            mount.is_storage() && card_candidate(&mount.mount_point, mount.network, mount.hidden())
+        })
         .map(|mount| mount.mount_point)
         .collect()
+}
+
+/// Whether a mount could be a memory card: a local volume the user sees.
+/// Whether its medium is removable does not count, as in Lightroom: the
+/// system's flag is missing for real cards (macOS mounts exFAT cards in a
+/// Mac's own SD slot through FSKit without `MNT_REMOVABLE`; Linux gives a
+/// built-in reader's `mmcblk` disk `removable` 0), so any such volume with
+/// `DCIM` at its top is a card ([`cards_among`]). Not the system's volume
+/// (`/`) or macOS's own system and data volumes (`/System…`), not a network
+/// share, not a hidden mount (macOS `MNT_DONTBROWSE`).
+#[cfg_attr(windows, allow(dead_code))]
+fn card_candidate(mount_point: &Path, network: bool, hidden: bool) -> bool {
+    !network && !hidden && mount_point != Path::new("/") && !mount_point.starts_with("/System")
 }
 
 #[cfg(windows)]
@@ -213,6 +224,84 @@ mod tests {
                 },
             ]
         );
+    }
+
+    #[test]
+    fn a_local_visible_volume_with_dcim_is_a_card_whatever_the_removable_flag_says() {
+        let d = tempfile::tempdir().unwrap();
+        let card = d.path().join("Untitled");
+        std::fs::create_dir_all(card.join("DCIM/100MSDCF")).unwrap();
+        // The candidate test takes no removable flag: a card the system
+        // does not mark removable (an FSKit exFAT mount) is still one.
+        assert!(card_candidate(&card, false, false));
+        let found = cards_among(
+            [card.clone()]
+                .into_iter()
+                .filter(|m| card_candidate(m, false, false)),
+        );
+        assert_eq!(
+            found,
+            [Card {
+                mount_point: card.clone(),
+                name: "Untitled".into()
+            }]
+        );
+        // A network share, a hidden mount, the system's volume and macOS's
+        // system volumes are never candidates, DCIM or not.
+        assert!(!card_candidate(&card, true, false));
+        assert!(!card_candidate(&card, false, true));
+        assert!(!card_candidate(Path::new("/"), false, false));
+        assert!(!card_candidate(
+            Path::new("/System/Volumes/Data"),
+            false,
+            false
+        ));
+        assert!(card_candidate(
+            Path::new("/Volumes/EOS_DIGITAL"),
+            false,
+            false
+        ));
+        assert!(card_candidate(
+            Path::new("/media/me/EOS_DIGITAL"),
+            false,
+            false
+        ));
+    }
+
+    /// A real card on this computer: `RAWTONIC_CARD_MOUNT=/Volumes/Untitled
+    /// cargo test -p rawtonic-ingest --lib -- --ignored --nocapture
+    /// a_connected_card_is_found`. Only reads the card's top folder.
+    #[test]
+    #[cfg(not(windows))]
+    #[ignore = "needs a connected memory card named in RAWTONIC_CARD_MOUNT"]
+    fn a_connected_card_is_found() {
+        let mount = PathBuf::from(
+            std::env::var_os("RAWTONIC_CARD_MOUNT").expect("RAWTONIC_CARD_MOUNT is not set"),
+        );
+        let info = rawtonic_fs::volume::mount_of(&mount).unwrap();
+        println!(
+            "{}: {} on {}, network {}, hidden {}, removable {:?}",
+            mount.display(),
+            info.file_system,
+            info.source.display(),
+            info.network,
+            info.hidden(),
+            info.removable()
+        );
+        let now = mount_points();
+        assert!(
+            now.contains(&mount),
+            "{} not among {now:?}",
+            mount.display()
+        );
+        let connected = connected_cards();
+        println!("connected_cards: {connected:?}");
+        assert!(connected.iter().any(|card| card.mount_point == mount));
+        let before: Vec<PathBuf> = now.iter().filter(|m| **m != mount).cloned().collect();
+        let inserted = inserted_cards(&before, &now);
+        println!("inserted_cards: {inserted:?}");
+        assert_eq!(inserted.len(), 1);
+        assert_eq!(inserted[0].mount_point, mount);
     }
 
     #[test]
