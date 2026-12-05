@@ -124,6 +124,10 @@ impl CachedPreview {
     }
 }
 
+/// The source it was reduced from (weak), its size and the reduced scan
+/// (`DevelopSession::negative_draft_scan`).
+pub type NegativeDraftScan = (std::sync::Weak<DynamicImage>, (u32, u32), Arc<DynamicImage>);
+
 /// The develop caches of the open photograph. Locks: `README.md` here.
 pub struct DevelopSession {
     /// The decodes of recently opened photographs, by decode key.
@@ -175,8 +179,7 @@ pub struct DevelopSession {
     /// (`negative::DRAFT_KEY`): every frame of a drag over a film negative
     /// control converts it again instead of reducing the whole scan (about
     /// 20 ms at 24 MP), keyed by weak source pointer and size.
-    pub negative_draft_scan:
-        Mutex<Option<(std::sync::Weak<DynamicImage>, (u32, u32), Arc<DynamicImage>)>>,
+    pub negative_draft_scan: Mutex<Option<NegativeDraftScan>>,
     /// The fit view's full-resolution colour noise correction.
     pub color_noise_view: crate::color_noise_view::ColorNoiseView,
 }
