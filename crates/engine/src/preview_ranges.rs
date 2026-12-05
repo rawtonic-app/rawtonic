@@ -91,6 +91,87 @@ pub fn read_ahead(file: &File, len: u64) -> ReadAhead {
     }
 }
 
+/// A RAW's embedded camera JPEG for a tile, read from the file without a
+/// mapping ([`tile_jpeg`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TileJpeg {
+    /// The JPEG's bytes as stored.
+    pub jpeg: Vec<u8>,
+    /// The orientation (1–8) to turn it by: the JPEG's own EXIF for a RAF,
+    /// the file's first IFD for a TIFF-based RAW (`exif_orientation`).
+    pub orientation: Option<u16>,
+    /// Reads and bytes it took in all.
+    pub reads: usize,
+    pub bytes: u64,
+}
+
+/// The embedded JPEG a tile of `min_side` pixels on its short side is made
+/// from, chosen as the import dialog's preview of the mapped file chooses
+/// it (`file_management::quick_source_preview`): of a TIFF-based RAW the
+/// smallest JPEG (not lossless raw data) whose short side is at least half
+/// of `min_side`, else a RAF's JPEG. Reads only the file's head, the
+/// structure the parsers ask for and that JPEG, in a few reads through
+/// `pread`, never a mapping: on a memory card a mapping read after the card
+/// is pulled kills the app (SIGBUS), so there the whole file was read
+/// before (33 MB of an X100V RAF for its 4.6 MB JPEG, notes:
+/// benchmark-results/impv1-2026-12-05). `None` for other containers (CR3,
+/// RW2, ORF's maker-note JPEG…), a TIFF without a large enough JPEG, a
+/// structure needing more reads than the probe allows, or a failed read:
+/// the caller reads the file as before.
+pub fn tile_jpeg(file: &File, len: u64, min_side: u32) -> Option<TileJpeg> {
+    let _guard = SequentialReadAheadOff::new(file);
+    let probe = Probe::new(file, len);
+    // A range within the file, at most `MAX_RANGE_BYTES` (a longer one is
+    // a damaged length, no camera preview).
+    let read = |(offset, length): (u64, u64)| -> Option<Vec<u8>> {
+        let end = offset.checked_add(length)?;
+        (length > 0 && end <= len && length <= MAX_RANGE_BYTES).then_some(())?;
+        probe
+            .at(offset as usize, length as usize)
+            .map(Cow::into_owned)
+    };
+    let found = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        if let Some(candidates) = image_loader::tiff_jpeg_candidate_ranges(&probe) {
+            let within = |&(offset, length): &(u64, u64)| {
+                offset.checked_add(length).is_some_and(|end| end <= len)
+            };
+            let large_enough = |jpeg: &[u8]| {
+                image::ImageReader::with_format(
+                    std::io::Cursor::new(jpeg),
+                    image::ImageFormat::Jpeg,
+                )
+                .into_dimensions()
+                .is_ok_and(|(w, h)| w.min(h) >= min_side / 2)
+            };
+            // Candidates come largest first: the smallest that suffices.
+            for (offset, length) in candidates.into_iter().filter(within).rev() {
+                if image_loader::lossless_jpeg_at(&probe, offset as usize, length as usize) {
+                    continue;
+                }
+                let jpeg = read((offset, length))?;
+                if large_enough(&jpeg) {
+                    let orientation = image_loader::tiff_orientation(&probe).flatten();
+                    return Some((jpeg, orientation));
+                }
+            }
+            return None;
+        }
+        let (offset, length) = image_loader::raf_jpeg_range(&probe)?;
+        let jpeg = read((offset as u64, length as u64))?;
+        let orientation = image_loader::exif_orientation(&jpeg);
+        Some((jpeg, orientation))
+    }))
+    .ok()
+    .flatten()
+    .filter(|_| !probe.failed.get())?;
+    Some(TileJpeg {
+        jpeg: found.0,
+        orientation: found.1,
+        reads: probe.reads.get(),
+        bytes: probe.bytes.get(),
+    })
+}
+
 /// Reads through the probe what rawler's decoder parses of the file's
 /// structure, for the camera crop (`camera_crop::crops_in`) and the
 /// preview of formats it gives: the whole TIFF tree with its values (an
@@ -376,35 +457,23 @@ impl io::Seek for ProbeReader<'_, '_> {
 /// takes a read right after the previous one (the head, then a preview
 /// starting where it ends) as a sequential read and reads up to as much
 /// again beyond it: 3.4 instead of 2.2 MB per file of a share's folder
-/// (notes: benchmark-results/grd3-2026-11-24).
+/// (notes: benchmark-results/grd3-2026-11-24). Linux reads on the same way
+/// (with `formats::raster_content_type`'s read): 11.0 instead of 4.2 MB per
+/// X100V RAF for its tile JPEG (notes: benchmark-results/impv1-2026-12-05).
 struct SequentialReadAheadOff<'f> {
-    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     file: &'f File,
 }
 
 impl<'f> SequentialReadAheadOff<'f> {
     fn new(file: &'f File) -> Self {
-        #[cfg(target_os = "macos")]
-        set_read_ahead(file, false);
+        crate::file_io::set_read_ahead(file, false);
         SequentialReadAheadOff { file }
     }
 }
 
 impl Drop for SequentialReadAheadOff<'_> {
     fn drop(&mut self) {
-        #[cfg(target_os = "macos")]
-        set_read_ahead(self.file, true);
-    }
-}
-
-/// `F_RDAHEAD` of `file`'s descriptor (on by default for a file opened).
-#[cfg(target_os = "macos")]
-fn set_read_ahead(file: &File, on: bool) {
-    use std::os::fd::AsRawFd;
-    // SAFETY: an fcntl of an open descriptor with an int argument; a
-    // failure leaves the read-ahead as it was.
-    unsafe {
-        libc::fcntl(file.as_raw_fd(), libc::F_RDAHEAD, libc::c_int::from(on));
+        crate::file_io::set_read_ahead(self.file, true);
     }
 }
 
@@ -584,6 +653,81 @@ mod tests {
         assert_eq!(done.reads, 3);
         assert_eq!(done.bytes, ((HEAD_BLOCKS + 2) * BLOCK) as u64);
         assert!(done.bytes < raw_len as u64);
+    }
+
+    /// `tile_jpeg` of `bytes` written to a file.
+    fn tile_of(bytes: &[u8], min_side: u32) -> Option<TileJpeg> {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("photo.raw");
+        std::fs::write(&path, bytes).unwrap();
+        let file = File::open(&path).unwrap();
+        tile_jpeg(&file, bytes.len() as u64, min_side)
+    }
+
+    /// A JPEG of `width` × `height` carrying EXIF `orientation`.
+    fn jpeg_with_orientation(width: u32, height: u32, orientation: u16) -> Vec<u8> {
+        let plain = jpeg(width, height);
+        let mut exif = b"Exif\0\0MM\0\x2a\0\0\0\x08\0\x01\x01\x12\0\x03\0\0\0\x01".to_vec();
+        exif.extend(orientation.to_be_bytes());
+        exif.extend([0, 0, 0, 0, 0, 0]);
+        let mut out = plain[..2].to_vec();
+        out.extend([0xFF, 0xE1]);
+        out.extend(((exif.len() + 2) as u16).to_be_bytes());
+        out.extend(exif);
+        out.extend(&plain[2..]);
+        out
+    }
+
+    /// The import grid's tile of a RAF: its JPEG and the JPEG's orientation,
+    /// as the slice parsers read them, from the head and the JPEG alone, not
+    /// the raw data after it (a card's file was read whole for it).
+    #[test]
+    fn a_raf_tile_jpeg_is_read_without_the_raw_data() {
+        let preview = jpeg_with_orientation(64, 48, 6);
+        let mut raf = raf_with_jpeg(&preview);
+        let at = 300 << 10;
+        raf.truncate(raf.len() - preview.len());
+        raf[84..88].copy_from_slice(&(at as u32).to_be_bytes());
+        raf.resize(at, 0);
+        raf.extend_from_slice(&preview);
+        raf.resize(raf.len() + (20 << 20), 7);
+        let embedded = image_loader::raf_embedded_jpeg(&raf).unwrap();
+        assert_eq!(image_loader::exif_orientation(embedded), Some(6));
+
+        let tile = tile_of(&raf, 320).unwrap();
+        assert_eq!(tile.jpeg, embedded);
+        assert_eq!(tile.orientation, Some(6));
+        // The head, then the JPEG past it: two reads, not the 20 MB.
+        assert_eq!(tile.reads, 2);
+        assert!(tile.bytes < 1 << 20, "{} bytes read", tile.bytes);
+    }
+
+    /// Of a TIFF-based RAW the smallest JPEG large enough for the tile (as
+    /// `quick_source_preview` takes it) with IFD0's orientation, never the
+    /// larger lossless raw strip; none when no JPEG is large enough.
+    #[test]
+    fn a_tiff_tile_jpeg_is_the_preview_large_enough_with_the_files_orientation() {
+        let preview = jpeg(64, 48);
+        let (mut tiff, raw_len) = tiff_with(&preview, 1 << 20, 4 << 20, 6 << 20);
+        // IFD0's first entry is the orientation: 8 turned.
+        tiff[18..20].copy_from_slice(&8u16.to_le_bytes());
+        assert_eq!(image_loader::exif_orientation(&tiff), Some(8));
+
+        let tile = tile_of(&tiff, 96).unwrap();
+        assert_eq!(tile.jpeg, preview);
+        assert_eq!(tile.orientation, Some(8));
+        assert!(tile.bytes < raw_len as u64, "{} bytes read", tile.bytes);
+        // 48 pixels are less than half of a 320 tile: left to the full read.
+        assert_eq!(tile_of(&tiff, 320), None);
+    }
+
+    #[test]
+    fn other_containers_give_no_tile_jpeg() {
+        let mut cr3 = vec![0, 0, 0, 24];
+        cr3.extend(b"ftypcrx ");
+        cr3.resize(1 << 20, 0);
+        assert_eq!(tile_of(&cr3, 320), None);
+        assert_eq!(tile_of(b"not a raw file", 320), None);
     }
 
     #[test]

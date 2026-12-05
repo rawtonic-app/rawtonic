@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
-import IngestPreviewGrid, { createThumbnailQueue, type IngestCandidate } from './IngestPreviewGrid';
+import IngestPreviewGrid, { createThumbnailQueue, thumbnailConcurrency, type IngestCandidate } from './IngestPreviewGrid';
 
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }));
 
@@ -111,6 +111,13 @@ describe('thumbnail queue', () => {
       resolvers.shift()!();
     });
     expect(done).toEqual(['blob:a', 'blob:b', 'blob:d']);
+  });
+
+  it('makes one preview per core but one, 2 to 8 at a time', () => {
+    expect(thumbnailConcurrency(12)).toBe(8);
+    expect(thumbnailConcurrency(6)).toBe(5);
+    expect(thumbnailConcurrency(2)).toBe(2);
+    expect(thumbnailConcurrency(0)).toBe(3);
   });
 });
 

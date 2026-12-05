@@ -1121,21 +1121,40 @@ pub fn source_orientation(bytes: &[u8], path: &str) -> u16 {
 pub fn exif_orientation(bytes: &[u8]) -> Option<u16> {
     // The generic EXIF reader copies the entire TIFF container. Reading this
     // inline primary-IFD tag avoids copying a complete RAW just for orientation.
-    let endian = match bytes.get(..4) {
-        Some([0x49, 0x49, 0x2a, 0]) => Some(true),
-        Some([0x4d, 0x4d, 0, 0x2a]) => Some(false),
-        _ => None,
+    if let Some(orientation) = tiff_orientation(bytes) {
+        return orientation;
+    }
+    ExifReader::new()
+        .read_from_container(&mut Cursor::new(bytes))
+        .ok()
+        .and_then(|exif| {
+            exif.get_field(Tag::Orientation, exif::In::PRIMARY)?
+                .value
+                .get_uint(0)
+        })
+        .filter(|value| (1..=8).contains(value))
+        .map(|value| value as u16)
+}
+
+/// [`exif_orientation`] of a TIFF-based file (its first IFD's inline
+/// Orientation tag): `None` when `file` is no TIFF, `Some(None)` when it has
+/// no valid orientation there.
+pub fn tiff_orientation<B: FileBytes + ?Sized>(file: &B) -> Option<Option<u16>> {
+    let little_endian = match bytes_at::<4, _>(file, 0)? {
+        [0x49, 0x49, 0x2a, 0] => true,
+        [0x4d, 0x4d, 0, 0x2a] => false,
+        _ => return None,
     };
-    if let Some(little_endian) = endian {
-        let read16 = |offset: usize| -> Option<u16> {
-            let value = bytes.get(offset..offset.checked_add(2)?)?.try_into().ok()?;
-            Some(if little_endian {
-                u16::from_le_bytes(value)
-            } else {
-                u16::from_be_bytes(value)
-            })
-        };
-        let value = bytes.get(4..8)?.try_into().ok()?;
+    let read16 = |offset: usize| -> Option<u16> {
+        let value = bytes_at(file, offset)?;
+        Some(if little_endian {
+            u16::from_le_bytes(value)
+        } else {
+            u16::from_be_bytes(value)
+        })
+    };
+    let orientation = || {
+        let value = bytes_at(file, 4)?;
         let offset = if little_endian {
             u32::from_le_bytes(value)
         } else {
@@ -1148,18 +1167,9 @@ pub fn exif_orientation(bytes: &[u8]) -> Option<u16> {
                 return read16(entry + 8).filter(|value| (1..=8).contains(value));
             }
         }
-        return None;
-    }
-    ExifReader::new()
-        .read_from_container(&mut Cursor::new(bytes))
-        .ok()
-        .and_then(|exif| {
-            exif.get_field(Tag::Orientation, exif::In::PRIMARY)?
-                .value
-                .get_uint(0)
-        })
-        .filter(|value| (1..=8).contains(value))
-        .map(|value| value as u16)
+        None
+    };
+    Some(orientation())
 }
 
 pub fn raf_embedded_jpeg(bytes: &[u8]) -> Option<&[u8]> {
