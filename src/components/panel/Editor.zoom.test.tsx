@@ -162,6 +162,39 @@ describe('Editor zoom', () => {
     }
   });
 
+  it('names the photograph a held placement is for, so a late frame of the one left keeps its own (ASPF1)', async () => {
+    vi.useRealTimers();
+    vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => setTimeout(() => callback(0), 0));
+    vi.stubGlobal('cancelAnimationFrame', (id: number) => clearTimeout(id));
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(new DOMRect(10, 20, 500, 300));
+    useSettingsStore.setState({ osPlatform: 'macos', appSettings: { keybinds: {} } as AppSettings });
+    // Stepped to /a.raw: the previous photograph's frame is held until its first frame.
+    useEditorStore.setState({ hasRenderedFirstFrame: false, holdingNativeFrame: true });
+    vi.mocked(invoke).mockClear();
+    const { unmount } = render(
+      <ContextMenuProvider>
+        <Editor onContextMenu={() => {}} transformWrapperRef={createRef<TransformWrapperHandle>()} />
+      </ContextMenuProvider>
+    );
+    try {
+      const payloads = () =>
+        vi
+          .mocked(invoke)
+          .mock.calls.filter(([command]) => command === Invokes.UpdateWgpuTransform)
+          .map(([, args]) => (args as { payload: Record<string, unknown> }).payload);
+      await vi.waitFor(() => expect(payloads().some((p) => p.hold)).toBe(true));
+      expect(payloads().find((p) => p.hold)?.path).toBe('/a.raw');
+      // Its first frame is in: the placement applies at once, for no photograph in particular.
+      act(() => useEditorStore.setState({ hasRenderedFirstFrame: true, holdingNativeFrame: false }));
+      await vi.waitFor(() => expect(payloads().at(-1)?.hold).toBe(false));
+      expect(payloads().at(-1)?.path).toBeNull();
+    } finally {
+      unmount();
+      useEditorStore.setState({ hasRenderedFirstFrame: false, holdingNativeFrame: false });
+      useSettingsStore.setState({ appSettings: null });
+    }
+  });
+
   it('draws the photograph beside the zoomed viewer on Linux, moved with it', () => {
     useSettingsStore.setState({ osPlatform: 'linux' });
     const ref = createRef<TransformWrapperHandle>();

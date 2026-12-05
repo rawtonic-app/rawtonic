@@ -103,6 +103,9 @@ pub struct WgpuTransformPayload {
     /// with the next frame bound (the next photograph's first frame).
     #[serde(default)]
     pub hold: bool,
+    /// The photograph a held placement is for: only its frames take it.
+    #[serde(default)]
+    pub path: Option<String>,
     /// The viewer's area while the photograph is shown to fit (see
     /// `WgpuDisplay::viewport`).
     #[serde(default)]
@@ -1170,8 +1173,10 @@ pub(crate) async fn update_wgpu_transform(
             }
             if payload.hold {
                 display.pending_geometry = Some(geometry);
+                display.pending_for = payload.path;
             } else {
                 display.pending_geometry = None;
+                display.pending_for = None;
                 display.geometry = geometry;
                 display.apply_geometry();
                 display.follow_primary_stand_in();
@@ -4053,6 +4058,7 @@ pub(crate) async fn activate_photo(
         recipe,
         full_size,
         viewport,
+        &path,
     );
     #[cfg(feature = "performance-profiling")]
     log::info!(
@@ -4098,6 +4104,7 @@ fn submit_activation_frame(
     recipe: serde_json::Value,
     (full_width, full_height): (u32, u32),
     viewport: [f32; 4],
+    path: &str,
 ) {
     // Shown size: the crop, else the photograph turned by its orientation.
     let crop: Option<image_processing::Crop> =
@@ -4124,6 +4131,7 @@ fn submit_activation_frame(
             crop_rotation: 0.0,
             crop_selection: None,
         });
+        display.pending_for = Some(path.to_string());
     }
     let preview_dim = match state.preview.last_preview_dim.load(Ordering::Relaxed) {
         0 => None,
@@ -4236,6 +4244,7 @@ async fn develop_kept_decode(
         recipe,
         opened.size(),
         viewport,
+        path,
     );
     let (app, opened_path) = (app_handle.clone(), path.to_string());
     tokio::task::spawn_blocking(move || {

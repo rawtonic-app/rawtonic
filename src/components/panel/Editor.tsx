@@ -1912,7 +1912,9 @@ export default function Editor({ onContextMenu, transformWrapperRef }: EditorPro
         Math.max(ch - 2 * margin, 1) * dpr
       ];
 
-      const currentTransform = `${windowWidth},${windowHeight},${screenX},${screenY},${screenW},${screenH},${clipX},${clipY},${clipW},${clipH},${state.bgPrimary?.join(',')},${state.bgSecondary?.join(',')},${cropRect?.join(',')},${state.cropRotation},${holding},${state.isCropping},${split},${splitOrientation},${paneOffset},${viewerArea.join(',')}`;
+      // A held placement is for the photograph opening: only its frames take it.
+      const holdFor = holding ? (useEditorStore.getState().selectedImage?.path ?? null) : null;
+      const currentTransform = `${holdFor},${windowWidth},${windowHeight},${screenX},${screenY},${screenW},${screenH},${clipX},${clipY},${clipW},${clipH},${state.bgPrimary?.join(',')},${state.bgSecondary?.join(',')},${cropRect?.join(',')},${state.cropRotation},${holding},${state.isCropping},${split},${splitOrientation},${paneOffset},${viewerArea.join(',')}`;
 
       // The crop selection moves with every drag step while the frame stays:
       // the display only keeps it (a stand-in after a lost device) and
@@ -1946,6 +1948,7 @@ export default function Editor({ onContextMenu, transformWrapperRef }: EditorPro
             selectionOnly: !transformChanged,
             cropRotation: state.cropRotation,
             hold: holding,
+            path: holdFor,
             split,
             splitVertical: splitOrientation === 'top-bottom',
             splitOffset: sideBySide && split !== null ? paneOffset : null,

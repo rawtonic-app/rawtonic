@@ -2800,6 +2800,9 @@ pub struct WgpuDisplay {
     /// with its first frame, so the viewer never shows a gap or a stretched
     /// frame between them.
     pub pending_geometry: Option<DisplayGeometry>,
+    /// The photograph `pending_geometry` was sent for (None: the next frame
+    /// of any photograph takes it).
+    pub pending_for: Option<String>,
     /// The viewer's area (device pixels) while it shows the photograph to
     /// fit, so a native activation can place the next one exactly as the
     /// webview does (contain, centred); None while zoomed or cropping.
@@ -2942,6 +2945,45 @@ pub fn fit_placement(viewport: [f32; 4], width: f32, height: f32) -> [f32; 4] {
     [x + (w - fit_w) / 2.0, y + (h - fit_h) / 2.0, fit_w, fit_h]
 }
 
+/// Whether a frame of the photograph `frame` takes the placement waiting for
+/// `owner`: a frame of that photograph, or either unknown.
+pub fn pending_taken_by(owner: Option<&str>, frame: Option<&str>) -> bool {
+    match (owner, frame) {
+        (Some(owner), Some(frame)) => owner == frame,
+        _ => true,
+    }
+}
+
+/// Where a frame of `image` (width, height) is drawn when the placement
+/// `rect` has another shape: None when its shape fits (within rounding), else
+/// the frame fitted to `viewport` (the viewer at fit) or, zoomed, contained
+/// and centred in `rect`. A placement and a frame of different photographs
+/// (one stepped to and one still on screen, or the reverse) can meet for a
+/// moment; the display never stretches a frame into the other's shape (ASPF1).
+/// A hidden placement (far off screen) stays as it is.
+pub fn unstretched_rect(
+    rect: [f32; 4],
+    image: [f32; 2],
+    viewport: Option<[f32; 4]>,
+) -> Option<[f32; 4]> {
+    let [x, _, w, h] = rect;
+    let [iw, ih] = image;
+    if x < -1.0e5 || w <= 1.0 || h <= 1.0 || iw <= 0.0 || ih <= 0.0 {
+        return None;
+    }
+    let fitted = fit_placement(rect, iw, ih);
+    // Rounding of the frame's size or of the webview's crop is not a
+    // different shape: tolerate 2 % and two device pixels.
+    let gap = (w - fitted[2]).max(h - fitted[3]);
+    if gap <= 2.0 || gap <= 0.02 * w.max(h) {
+        return None;
+    }
+    Some(match viewport {
+        Some(viewport) if viewport[2] > 1.0 && viewport[3] > 1.0 => fit_placement(viewport, iw, ih),
+        _ => fitted,
+    })
+}
+
 /// The split divider's screen x once the photograph moved from `old` to
 /// `new` (x, y, w, h): the same point of the photograph.
 pub fn split_x_resized(x: f32, old: [f32; 4], new: [f32; 4]) -> f32 {
@@ -3081,6 +3123,7 @@ impl WgpuDisplay {
                 crop_selection: None,
             },
             pending_geometry: None,
+            pending_for: None,
             viewport: None,
             next_frame_uncropped: false,
             frame_uncropped: false,
@@ -3125,15 +3168,40 @@ impl WgpuDisplay {
     }
 
     /// Write the placement for the frame on screen into the uniforms.
+    /// A normal frame whose shape differs from its placement (a placement
+    /// and a frame of different photographs) is fitted, never stretched
+    /// (`unstretched_rect`); the crop-editing frame keeps the crop tool's box.
     pub fn apply_geometry(&mut self) {
         let t = &mut self.latest_transform;
         (t.rect, t.rotation, t.box_rect) = self.geometry.placement(self.frame_uncropped);
+        if self.frame_uncropped {
+            return;
+        }
+        if let Some(rect) = unstretched_rect(t.rect, t.image_size, self.viewport) {
+            #[cfg(feature = "performance-profiling")]
+            log::info!(
+                "[PERF] {}",
+                serde_json::json!({
+                    "stage": "display_aspect_mismatch", "epoch_ms": crate::performance::epoch_ms(),
+                    "frame": self.frame_serial,
+                    "rect": t.rect, "image": t.image_size, "fitted": rect
+                })
+            );
+            t.rect = rect;
+        }
     }
 
-    /// Called when a new frame is bound for presentation.
-    pub fn present_frame_geometry(&mut self) {
-        if let Some(geometry) = self.pending_geometry.take() {
-            self.geometry = geometry;
+    /// Called when a new frame of the photograph `frame` is bound for
+    /// presentation. A waiting placement is taken only by a frame of the
+    /// photograph it was sent for: a late frame of the photograph left keeps
+    /// that photograph's placement (ASPF1: a landscape frame finishing after
+    /// the step to a portrait took the portrait's placement, stretched).
+    pub fn present_frame_geometry(&mut self, frame: Option<&str>) {
+        if pending_taken_by(self.pending_for.as_deref(), frame) {
+            if let Some(geometry) = self.pending_geometry.take() {
+                self.geometry = geometry;
+            }
+            self.pending_for = None;
         }
         self.frame_uncropped = self.next_frame_uncropped;
         self.frame_split_key = self.next_frame_split_key;
@@ -16633,7 +16701,11 @@ fn render_dynamic_image(
         let targets = display_targets.as_ref().unwrap();
         display.latest_transform.texture_size = [targets.width as f32, targets.height as f32];
         let overlay_view = display.prepare_overlay(device, queue, width, height);
-        display.present_frame_geometry();
+        display.present_frame_geometry(
+            display_identity
+                .as_ref()
+                .map(|identity| identity.path.as_str()),
+        );
 
         queue.write_buffer(
             &display.transform_buffer,
@@ -16918,6 +16990,70 @@ mod display_geometry_tests {
                 }
             );
         }
+    }
+
+    #[test]
+    fn a_frame_is_never_stretched_into_another_photos_placement() {
+        use super::unstretched_rect;
+        // The webview placed a landscape photograph (3:2) at fit while the
+        // portrait frame (2:3) of the photograph left is still bound (ASPF1).
+        let viewer = [40.0, 30.0, 1800.0, 1200.0];
+        let landscape = fit_placement(viewer, 6000.0, 4000.0);
+        let portrait = [1280.0, 1920.0];
+        // At fit: the frame is fitted to the viewer as its own placement.
+        assert_eq!(
+            unstretched_rect(landscape, portrait, Some(viewer)),
+            Some(fit_placement(viewer, 1280.0, 1920.0))
+        );
+        // Zoomed (no viewport): contained and centred in the placement.
+        let zoomed = [-500.0, -300.0, 3600.0, 2400.0];
+        let rect = unstretched_rect(zoomed, portrait, None).unwrap();
+        assert!(
+            (rect[2] / rect[3] - 1280.0 / 1920.0).abs() < 1e-4,
+            "keeps the frame's shape"
+        );
+        assert_eq!(rect[3], 2400.0);
+        assert!((rect[0] + rect[2] / 2.0 - 1300.0).abs() < 1e-3, "centred");
+        // And the reverse: a landscape frame in a portrait placement.
+        let portrait_rect = fit_placement(viewer, 4000.0, 6000.0);
+        let rect = unstretched_rect(portrait_rect, [1920.0, 1280.0], Some(viewer)).unwrap();
+        assert_eq!(rect, fit_placement(viewer, 1920.0, 1280.0));
+    }
+
+    #[test]
+    fn a_waiting_placement_is_taken_only_by_its_own_photos_frame() {
+        use super::pending_taken_by;
+        // Stepped from a landscape to a portrait: a late landscape frame
+        // keeps its own placement, the portrait's first frame takes it.
+        assert!(!pending_taken_by(
+            Some("/b/portrait.raf"),
+            Some("/a/landscape.raf")
+        ));
+        assert!(pending_taken_by(
+            Some("/b/portrait.raf"),
+            Some("/b/portrait.raf")
+        ));
+        // A placement or frame of no known photograph: as before.
+        assert!(pending_taken_by(None, Some("/a/landscape.raf")));
+        assert!(pending_taken_by(Some("/b/portrait.raf"), None));
+    }
+
+    #[test]
+    fn a_frame_of_the_placements_shape_is_drawn_where_it_was_placed() {
+        use super::unstretched_rect;
+        // Same shape, rounded frame sizes, a tiny crop and a hidden frame.
+        let viewer = [40.0, 30.0, 1800.0, 1200.0];
+        let rect = fit_placement(viewer, 6000.0, 4001.0);
+        assert_eq!(unstretched_rect(rect, [1920.0, 1280.0], Some(viewer)), None);
+        assert_eq!(
+            unstretched_rect([0.0, 0.0, 31.0, 20.0], [30.0, 20.0], None),
+            None
+        );
+        assert_eq!(
+            unstretched_rect([-999_999.0, -999_999.0, 1.0, 1.0], [1920.0, 1280.0], None),
+            None
+        );
+        assert_eq!(unstretched_rect(rect, [0.0, 0.0], Some(viewer)), None);
     }
 
     #[test]
