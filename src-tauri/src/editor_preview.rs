@@ -2940,6 +2940,11 @@ fn process_preview_job(
             || Some(c.preview_dim) == draft_dim
             || reduced_drag_divisor(is_interactive, c.preview_dim, preview_dim).is_some())
     });
+    // A settled change's draft only when the base is rebuilt (the frame
+    // after a drag already shows that draft).
+    if pass == FramePass::NegativeDraftFirst && (base_valid || !negative_draft) {
+        return Ok(Vec::new());
+    }
     // The live quality's divisor applies to the requested size, the
     // reduction on top of it to the larger base.
     let interactive_divisor = match cached_preview_lock.as_ref() {
@@ -3602,6 +3607,11 @@ pub(crate) enum FramePass {
     /// frame rendered once more for its analytics only (not encoded or
     /// sent; [`analytics_pass_of`]).
     AnalyticsOnly,
+    /// A settled frame's draft of a film negative, rendered as a drag frame
+    /// and shown before the full frame (`negative_draft_first_pass`). Renders
+    /// nothing (an empty reply) when the base is not rebuilt anyway: a
+    /// valid base renders the full frame about as fast.
+    NegativeDraftFirst,
     /// Linux's drag-draft warm-up: nobody sees the frame
     /// (`warm_draft_source`), so it writes none of what a shown frame does
     /// (`color_noise_view::ColorNoiseView::render_unseen`, which also
@@ -3891,6 +3901,7 @@ pub(crate) fn start_preview_worker(app_handle: tauri::AppHandle) {
             );
             let interactive = job.is_interactive;
             let region_first = region_first_pass(&app_handle, &job);
+            let draft_first = !region_first && negative_draft_first_pass(&app_handle, &job);
             let responder = job.responder;
             let frame = crate::multi_view_prefetch::PreviewFrame::start(job.is_interactive);
             // A settled frame of the full decode holds what it may add in the
@@ -3989,9 +4000,43 @@ pub(crate) fn start_preview_worker(app_handle: tauri::AppHandle) {
                     );
                 }
             }
-            // A newer request (the release of a held before) waiting after
-            // the region pass takes the worker before this whole frame.
-            let result = if region_first && newer() {
+            // A settled change of a film negative (a typed value, an arrow
+            // key) rebuilds its base from the whole scan (about 200 ms at
+            // 24 MP, NG2B): the drag's draft of the same recipe goes out
+            // first (`FramePass::NegativeDraftFirst`), then the full frame,
+            // as Lightroom refines a draft. The draft pass renders nothing
+            // when the base needs no rebuild (the frame after a drag).
+            let drafted = draft_first && {
+                let check = Arc::clone(&newer);
+                gpu_processing::supersedable(
+                    move || check(),
+                    || {
+                        process_editor_preview_job(
+                            &app_handle,
+                            app_handle.state::<AppState>(),
+                            app_handle.state::<DevelopSession>(),
+                            job.adjustments.clone(),
+                            true,
+                            false,
+                            job.target_resolution,
+                            job.roi,
+                            false,
+                            false,
+                            None,
+                            job.mask_overlay.as_ref(),
+                            false,
+                            job.browser_full_zoom,
+                            job.generation,
+                            FramePass::NegativeDraftFirst,
+                        )
+                    },
+                )
+                .is_ok_and(|bytes| !bytes.is_empty())
+            };
+            // A newer request (the release of a held before, the next arrow
+            // key) waiting after the region or draft pass takes the worker
+            // before this whole frame.
+            let result = if (region_first || drafted) && newer() {
                 Err(CommandError::cancelled(
                     "Superseded after the visible region".to_string(),
                 ))
@@ -4254,6 +4299,18 @@ fn region_first_pass(app_handle: &tauri::AppHandle, job: &PreviewJob) -> bool {
 
 fn region_first_eligible(job: &PreviewJob) -> bool {
     job.region_first && !job.is_interactive && job.roi.is_some() && !job.crop_edit
+}
+
+/// Whether `job` may show a film negative's draft before its full frame
+/// (`FramePass::NegativeDraftFirst`): a settled frame of an active negative
+/// on the native display (the browser renderer shows each reply as the
+/// frame), not while cropping.
+fn negative_draft_first_pass(app_handle: &tauri::AppHandle, job: &PreviewJob) -> bool {
+    negative_draft_first_eligible(job) && native_display(app_handle)
+}
+
+fn negative_draft_first_eligible(job: &PreviewJob) -> bool {
+    !job.is_interactive && !job.crop_edit && rawtonic_engine::negative::is_active(&job.adjustments)
 }
 
 #[cfg(not(target_os = "linux"))]
@@ -6107,6 +6164,37 @@ mod preview_memory_tests {
         assert!(!region_first_eligible(&job(true, false, zoomed, true)));
     }
 
+    #[test]
+    fn only_a_settled_negative_frame_outside_the_crop_view_drafts_first() {
+        let job = |negative: bool, is_interactive: bool, crop_edit: bool| PreviewJob {
+            generation: 1,
+            sequence: None,
+            adjustments: if negative {
+                serde_json::json!({"negative": {"version": 1, "enabled": true,
+                    "type": "color", "base": [0.7, 0.42, 0.25],
+                    "highlight": [0.05, 0.03, 0.017]}})
+            } else {
+                serde_json::json!({"exposure": 0.5})
+            },
+            is_interactive,
+            grain_drag: false,
+            browser_full_zoom: false,
+            target_resolution: Some(4000),
+            roi: None,
+            request_analytics: true,
+            compute_waveform: false,
+            active_waveform_channel: None,
+            mask_overlay: None,
+            crop_edit,
+            region_first: false,
+            responder: tokio::sync::oneshot::channel().0,
+        };
+        assert!(negative_draft_first_eligible(&job(true, false, false)));
+        assert!(!negative_draft_first_eligible(&job(false, false, false)));
+        assert!(!negative_draft_first_eligible(&job(true, true, false)));
+        assert!(!negative_draft_first_eligible(&job(true, false, true)));
+    }
+
     #[cfg(target_os = "linux")]
     #[test]
     fn a_settled_full_zoom_frame_asking_for_analytics_gets_the_whole_frame_s() {
@@ -7776,6 +7864,97 @@ mod negative_before_after_tests {
             ok.is_ok(),
             "offline Before with matching normal proxy should render: {ok:?}"
         );
+    }
+
+    /// NG2C: a settled change of a film negative shows the drag's draft
+    /// first, but only when its base is rebuilt; the full frame after it
+    /// builds the finished base (not the draft) as exports do.
+    #[test]
+    fn a_settled_negative_change_drafts_first_only_when_its_base_is_rebuilt() {
+        use super::{FramePass, PreviewJobContext, process_preview_job};
+
+        let Ok(context) = crate::gpu_processing::GpuContext::headless() else {
+            return;
+        };
+        let state = AppState::default();
+        let develop = DevelopSession::default();
+        let gpu = crate::state::gpu::GpuState::default();
+        let settings = AppSettings::default();
+        let scan = Arc::new(DynamicImage::ImageRgb32F(Rgb32FImage::from_fn(
+            96,
+            64,
+            |x, y| {
+                let t = 0.1 + 0.5 * (x as f32 / 96.0) * (0.8 + 0.2 * (y as f32 / 64.0));
+                Rgb([t, 0.6 * t, 0.35 * t])
+            },
+        )));
+        *state.source.original_image.lock().unwrap() = Some(LoadedImage {
+            path: "/ng2c/scan.dng".to_string(),
+            image: scan,
+            is_raw: true,
+            decode: None,
+            preview_decode: Some(DecodeVariant {
+                raw_transmission: true,
+                ..DecodeVariant::default()
+            }),
+            ai_denoise: None,
+            decoder: None,
+            measures: None,
+        });
+        let recipe = |exposure: f64| {
+            serde_json::json!({"negative": {"version": 1, "enabled": true, "type": "color",
+                "base": [0.7, 0.42, 0.25], "highlight": [0.05, 0.03, 0.017],
+                "exposure": exposure}})
+        };
+        let render = |recipe: serde_json::Value, interactive: bool, pass: FramePass| {
+            process_preview_job(
+                PreviewJobContext {
+                    app_handle: None,
+                    gpu: &gpu,
+                    context: &context,
+                    settings: &settings,
+                },
+                &state,
+                &develop,
+                recipe,
+                interactive,
+                false,
+                Some(64),
+                None,
+                false,
+                false,
+                None,
+                None,
+                false,
+                false,
+                1,
+                pass,
+            )
+            .unwrap()
+        };
+        let cached_draft = || {
+            develop
+                .cached_preview
+                .lock()
+                .unwrap()
+                .as_ref()
+                .unwrap()
+                .draft
+        };
+        let draft = |recipe| render(recipe, true, FramePass::NegativeDraftFirst);
+
+        // A new value: the draft renders and leaves the draft base.
+        assert!(!draft(recipe(0.2)).is_empty());
+        assert!(cached_draft());
+        // The full frame after it builds the finished base.
+        assert!(!render(recipe(0.2), false, FramePass::Requested).is_empty());
+        assert!(!cached_draft());
+        // The same recipe again (as the frame after a drag): no draft.
+        assert!(draft(recipe(0.2)).is_empty());
+        // The next value drafts again (a recipe without a negative never
+        // asks: `only_a_settled_negative_frame_outside_the_crop_view_drafts_first`).
+        assert!(!draft(recipe(0.5)).is_empty());
+        assert!(cached_draft());
     }
 
     /// A RAW opened online whose drive went away since (review NG2B r1): a
