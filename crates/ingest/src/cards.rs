@@ -89,11 +89,11 @@ fn candidate_mounts() -> Vec<PathBuf> {
 }
 
 /// Whether a mount could be a memory card: a local volume the user sees.
-/// Whether its medium is removable does not count, as in Lightroom: the
-/// system's flag is missing for real cards (macOS mounts exFAT cards in a
-/// Mac's own SD slot through FSKit without `MNT_REMOVABLE`; Linux gives a
-/// built-in reader's `mmcblk` disk `removable` 0), so any such volume with
-/// `DCIM` at its top is a card ([`cards_among`]). Not the system's volume
+/// Whether its medium is removable does not count (product decision
+/// CARD1, 2026-12-05): the system's flag is missing for real cards (macOS 26
+/// mounts an exFAT card in a Mac's own SD slot through FSKit without
+/// `MNT_REMOVABLE`, seen on a MacBook), so any such volume with `DCIM` at
+/// its top is a card ([`cards_among`]). Not the system's volume
 /// (`/`) or macOS's own system and data volumes (`/System…`), not a network
 /// share, not a hidden mount (macOS `MNT_DONTBROWSE`).
 #[cfg_attr(windows, allow(dead_code))]
