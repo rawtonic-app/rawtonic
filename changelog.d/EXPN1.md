@@ -1,0 +1,3 @@
+### Fixes
+
+- **Photos of one export that get the same file name are now numbered in the order of the batch.** With "If a file exists: Keep both" (or another choice that numbers a name the export already used), two photos named alike, such as `x.CR3` from two cards, became `x.jpg` and `x_1.jpg` in the order they finished when several photos exported side by side, so the second photo could end up as `x.jpg`. Now the first photo of the batch gets `x.jpg` and the next `x_1.jpg` whatever the number of photos exported at once, as with one at a time. A photo that fails before its file is written gives its name back, as before. No file was lost or written over before either, and the exported files do not change.
