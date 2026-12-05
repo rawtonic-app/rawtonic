@@ -1078,7 +1078,11 @@ pub(crate) fn save_as_protected_in(
 
 /// A photo of a library the app knows, or a file one keeps with a photo
 /// (the camera JPEG of a RAW+JPEG pair).
-fn library_file(path: &Path, known: &[std::path::PathBuf]) -> bool {
+/// Whether `path` is a photo of a library or a file one keeps with a photo
+/// (the camera JPEG of a RAW+JPEG pair): never replaced, by Save As nor by
+/// Replace if changed (asked when it is planned and again right before the
+/// swap).
+pub(crate) fn library_file(path: &Path, known: &[std::path::PathBuf]) -> bool {
     crate::session_bridge::is_library_photo(path, known)
         || crate::session_bridge::is_library_companion(path, known)
 }
@@ -3257,21 +3261,37 @@ fn export_photo(
     // A replacement is planned only with a key (`plan_target`).
     let photo = photo_key.as_deref().unwrap_or_default();
     // The libraries the app knows besides the one managing a folder: a file
-    // any of them lists is a photo, never replaced.
-    let known_libraries = known_libraries(settings);
+    // any of them lists is a photo (or kept with one), never replaced. Read
+    // when asked, not when the export began: a library opened during a long
+    // render counts at the swap (besides those known when it began).
+    let known_at_start = known_libraries(settings);
+    let known_now = || {
+        let mut known = known_at_start.clone();
+        if app_handle
+            .try_state::<crate::state::settings::SettingsStore>()
+            .is_some()
+        {
+            known.extend(known_libraries(&crate::state::settings::current(
+                app_handle,
+            )));
+        }
+        known
+    };
     let records = std::cell::OnceCell::new();
     let records = || {
         records
             .get_or_init(|| open_export_records(app_handle))
             .as_ref()
     };
+    // Asked when a replacement is planned and again right before the swap.
+    let is_original = |path: &Path| library_file(path, &known_now());
     let history = History {
         records: &records,
-        is_original: &|path| crate::session_bridge::is_library_photo(path, &known_libraries),
+        is_original: &is_original,
     };
     // What Save As never replaces, even confirmed (checked again right
     // before the file is swapped in).
-    let protected = |path: &Path| save_as_protected_in(path, original_path, &known_libraries);
+    let protected = |path: &Path| save_as_protected_in(path, original_path, &known_now());
     // A confirmed replace asks right before the swap: a cancelled export
     // replaces nothing.
     let cancelled = || cancellation_token.load(Ordering::SeqCst);
@@ -6880,7 +6900,7 @@ mod tests {
             tracking: None,
         };
         // The guard the export uses (`History::is_original` in the run).
-        let is_original = |path: &Path| crate::session_bridge::is_library_photo(path, &[]);
+        let is_original = |path: &Path| super::library_file(path, &[]);
         let date = jiff::Timestamp::now();
         let plan = || {
             let used = std::sync::Mutex::new(std::collections::HashSet::new());
@@ -6910,35 +6930,39 @@ mod tests {
             )
             .unwrap()
         };
-        let planned = plan();
-        assert_eq!(planned.outcome(), Outcome::Replaced);
-        let Planned::Write {
-            replace: Some(previous),
-            ..
-        } = &planned
-        else {
-            unreachable!()
-        };
         // While it renders: the old JPEG is opened in Develop and an edit
-        // saved (its sidecar written, the JPEG's bytes unchanged).
-        let sidecar = crate::exif_processing::get_primary_sidecar_path(&own);
-        rawtonic_fs::atomic_write(&sidecar, b"{\"adjustments\":{\"exposure\":1}}").unwrap();
-        let error =
-            super::publish_with(Some(previous), raw_key, &is_original, &|_| false, &|| false)
-                .write_with(&own, |file| std::io::Write::write_all(file, b"export v2"))
-                .unwrap_err();
-        assert!(error.to_string().contains("not replaced"), "{error}");
-        assert_eq!(std::fs::read(&own).unwrap(), b"export v1");
-        let temps: Vec<_> = std::fs::read_dir(dir.path())
-            .unwrap()
-            .map(|e| e.unwrap().file_name())
-            .filter(|name| rawtonic_fs::temp::is_temp_name(name))
-            .collect();
-        assert!(temps.is_empty(), "{temps:?}");
-        // Exported again: planning keeps both, as for any photo.
-        let again = plan();
-        assert_eq!(again.outcome(), Outcome::KeptOriginal);
-        assert_eq!(again.path(), dir.path().join("a-edited_1.jpg"));
+        // saved (its sidecar written, the JPEG's bytes unchanged), on the
+        // photo itself or on a virtual copy of it.
+        for sidecar in ["a-edited.jpg.rrdata", "a-edited.jpg.0f1e2d.rrdata"] {
+            let planned = plan();
+            assert_eq!(planned.outcome(), Outcome::Replaced, "{sidecar}");
+            let Planned::Write {
+                replace: Some(previous),
+                ..
+            } = &planned
+            else {
+                unreachable!()
+            };
+            let sidecar = dir.path().join(sidecar);
+            rawtonic_fs::atomic_write(&sidecar, b"{\"adjustments\":{\"exposure\":1}}").unwrap();
+            let error =
+                super::publish_with(Some(previous), raw_key, &is_original, &|_| false, &|| false)
+                    .write_with(&own, |file| std::io::Write::write_all(file, b"export v2"))
+                    .unwrap_err();
+            assert!(error.to_string().contains("not replaced"), "{error}");
+            assert_eq!(std::fs::read(&own).unwrap(), b"export v1");
+            let temps: Vec<_> = std::fs::read_dir(dir.path())
+                .unwrap()
+                .map(|e| e.unwrap().file_name())
+                .filter(|name| rawtonic_fs::temp::is_temp_name(name))
+                .collect();
+            assert!(temps.is_empty(), "{temps:?}");
+            // Exported again: planning keeps both, as for any photo.
+            let again = plan();
+            assert_eq!(again.outcome(), Outcome::KeptOriginal);
+            assert_eq!(again.path(), dir.path().join("a-edited_1.jpg"));
+            std::fs::remove_file(&sidecar).unwrap();
+        }
         assert_eq!(std::fs::read(&raw).unwrap(), b"original RAW");
     }
 

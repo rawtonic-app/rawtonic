@@ -200,6 +200,33 @@ pub fn source_path_of_sidecar(sidecar: &Path) -> Option<PathBuf> {
     Some(sidecar.with_file_name(sidecar_name_parts(name)?.0))
 }
 
+/// Whether `source` has an editor sidecar beside it: its own
+/// (`<file>.rrdata`) or a virtual copy's (`<file>.<copy id>.rrdata`), i.e.
+/// whether it was edited as a photo. A folder that cannot be listed counts
+/// as holding one (never taken for a plain file by mistake).
+pub fn has_editor_sidecar(source: &Path) -> bool {
+    if source.with_file_name(sidecar_name(source, None)).exists() {
+        return true;
+    }
+    let Some(file) = source.file_name() else {
+        return false;
+    };
+    let folder = match source.parent() {
+        Some(parent) if parent.as_os_str().is_empty() => Path::new("."),
+        Some(parent) => parent,
+        None => return false,
+    };
+    let Ok(entries) = std::fs::read_dir(folder) else {
+        return folder.exists();
+    };
+    entries.flatten().any(|entry| {
+        let name = entry.file_name();
+        name.to_str()
+            .and_then(sidecar_name_parts)
+            .is_some_and(|(of, copy)| copy.is_some() && std::ffi::OsStr::new(of) == file)
+    })
+}
+
 /// The source file's path of a stored path.
 pub fn source_of(text: &str) -> &str {
     split(text).0
@@ -225,6 +252,24 @@ mod tests {
         text: String,
         source: String,
         copy: Option<String>,
+    }
+
+    #[test]
+    fn a_photo_has_an_editor_sidecar_of_its_own_or_of_a_virtual_copy() {
+        let dir = tempfile::tempdir().unwrap();
+        let photo = dir.path().join("a.jpg");
+        std::fs::write(&photo, b"jpeg").unwrap();
+        // Other files' sidecars and a middle part that is no copy id: none.
+        std::fs::write(dir.path().join("a.jpg.backup.rrdata"), b"{}").unwrap();
+        std::fs::write(dir.path().join("b.jpg.0f1e2d.rrdata"), b"{}").unwrap();
+        std::fs::write(dir.path().join("a.jpg.xmp"), b"").unwrap();
+        assert!(!has_editor_sidecar(&photo));
+        let copy = dir.path().join("a.jpg.0f1e2d.rrdata");
+        std::fs::write(&copy, b"{}").unwrap();
+        assert!(has_editor_sidecar(&photo));
+        std::fs::remove_file(&copy).unwrap();
+        std::fs::write(dir.path().join("a.jpg.rrdata"), b"{}").unwrap();
+        assert!(has_editor_sidecar(&photo));
     }
 
     /// The vectors the frontend's `photoRef.ts` tests read too.

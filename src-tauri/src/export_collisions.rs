@@ -187,7 +187,7 @@ pub(crate) fn plan_collisions(
     let mut summary = CollisionSummary::default();
     let history = History {
         records: &|| records,
-        is_original: &|path| crate::session_bridge::is_library_photo(path, known_libraries),
+        is_original: &|path| crate::export_processing::library_file(path, known_libraries),
     };
     // Recipes of one photo set read each photo once, as the queue does.
     let mut groups: Vec<Vec<&ExportRequest>> = Vec::new();

@@ -2244,7 +2244,7 @@ fn library_of(path: &std::path::Path) -> Option<std::path::PathBuf> {
 /// session, or edited as a photo: an editor sidecar beside it): an export
 /// there is never replaced.
 fn is_library_photo(path: &std::path::Path) -> bool {
-    if rawtonic_export::exif_processing::get_primary_sidecar_path(path).exists() {
+    if rawtonic_metadata::photo_ref::has_editor_sidecar(path) {
         return true;
     }
     rawtonic_catalog::session_for(path).is_some_and(|session| match Library::open(&session) {

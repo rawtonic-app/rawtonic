@@ -51,8 +51,9 @@ pub fn write_new_output_with(
 
 /// Replaces the previous export at `path` (`previous`, of `source`) with
 /// the content `fill` writes into a synced temporary file beside it, in one
-/// atomic rename (`rawtonic_fs::replace_existing`). Right before the rename
-/// the file must still be that export, byte for byte, and not have become a
+/// atomic rename (`rawtonic_fs::replace_existing_while`). The file must
+/// still be that export, byte for byte, and, right before each rename
+/// attempt (after that check, however long it took), not have become a
 /// photo since it was planned (`is_original`, the rule planning used:
 /// edited with a sidecar or added to a library while the export rendered);
 /// otherwise, or when `fill` fails, nothing changes at `path` and the
@@ -70,25 +71,22 @@ pub fn replace_previous_output_with(
         .tempfile_in(parent)?;
     fill(temp.as_file_mut())?;
     temp.as_file().sync_all()?;
-    let became_photo = std::cell::Cell::new(false);
-    rawtonic_fs::replace_existing(temp, path, |path| {
-        if is_original(path) {
-            became_photo.set(true);
-            return false;
-        }
-        previous.is_export_of(path, source)
-    })
-    .map_err(|e| {
-        if became_photo.get() {
-            io::Error::other(format!(
-                "{} became a photo of a library or got a saved edit while it was exported; \
-                 it is not replaced. Export again to keep both",
-                path.display()
-            ))
-        } else {
-            io::Error::other(e)
-        }
-    })
+    rawtonic_fs::replace_existing_while(
+        temp,
+        path,
+        |path| previous.is_export_of(path, source),
+        &|| {
+            if is_original(path) {
+                anyhow::bail!(
+                    "{} became a photo of a library or got a saved edit while it was \
+                     exported; it is not replaced. Export again to keep both",
+                    path.display()
+                );
+            }
+            Ok(())
+        },
+    )
+    .map_err(io::Error::other)
 }
 
 /// Replaces the file at `path` the user confirmed replacing (Save As, the

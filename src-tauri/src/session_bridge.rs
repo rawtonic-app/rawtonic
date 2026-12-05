@@ -130,11 +130,12 @@ pub(crate) fn library_dir_for(path: &Path) -> Option<PathBuf> {
 
 /// Whether the file at `path` is a photograph by now: an asset of the
 /// session or catalog managing its folder, or a file with an editor
-/// sidecar beside it (edited as a photo). An export there is never
-/// replaced ("If a file exists": Replace if changed). `known`: the other
+/// sidecar beside it, its own or a virtual copy's (edited as a photo). An
+/// export there is never replaced ("If a file exists": Replace if
+/// changed). `known`: the other
 /// libraries the app knows (its recent libraries).
 pub(crate) fn is_library_photo(path: &Path, known: &[PathBuf]) -> bool {
-    if crate::exif_processing::get_primary_sidecar_path(path).exists() {
+    if rawtonic_metadata::photo_ref::has_editor_sidecar(path) {
         return true;
     }
     in_libraries(path, known, |lib, path| {
