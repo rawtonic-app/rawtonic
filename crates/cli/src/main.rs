@@ -1517,6 +1517,15 @@ fn export(args: ExportArgs) -> Result<()> {
     // The app's list is read again at every ask (planning and right before
     // each swap), so a library listed during a long export is seen too.
     let settings_file = app_data_dir().ok().map(|dir| dir.join("settings.json"));
+    // What the list held at the start protects too, also with --catalog
+    // (which skips it for resolving edits) or after the list was cleared.
+    let startup_list = settings_file
+        .as_deref()
+        .and_then(|file| export_library::registered(file).ok())
+        .unwrap_or_default();
+    if catalog.is_some() {
+        known.extend(startup_list);
+    }
     let is_library_photo = |path: &Path| {
         is_library_photo(path) || export_library::manages(path, &known, settings_file.as_deref())
     };

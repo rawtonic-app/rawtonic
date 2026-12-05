@@ -21,10 +21,11 @@ pub fn registered(settings: &Path) -> Result<Vec<PathBuf>> {
 }
 
 /// Whether a library of `known` (the list read when the export started) or
-/// one the app's list names *now* manages `path`. Asked again right before
-/// a file is replaced: a library opened or given the output folder during a
-/// long export is seen then. A list that cannot be read keeps `known` alone
-/// (said once in the log); an unreadable library counts as managing it.
+/// one the app's list names *now* holds `path` as a photo or as the camera
+/// JPEG it keeps with a RAW. Asked again right before a file is replaced: a
+/// library opened, or given the output folder, during a long export is seen
+/// then. Whatever cannot be checked protects the file: a list that cannot
+/// be read (said once in the log) or a library that cannot be opened.
 pub fn manages(path: &Path, known: &[PathBuf], settings: Option<&Path>) -> bool {
     let mut all = known.to_vec();
     let now = settings
@@ -35,14 +36,40 @@ pub fn manages(path: &Path, known: &[PathBuf], settings: Option<&Path>) -> bool 
         Err(e) => {
             static SAID: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
             if !SAID.swap(true, std::sync::atomic::Ordering::Relaxed) {
-                eprintln!(
+                rawtonic_runtime::cli_eprintln!(
                     "Rawtonic: the app's list of recent libraries cannot be read ({e:#}); \
-                     only the libraries known at the start are checked before replacing a file"
+                     the file is kept, as the libraries cannot be checked"
                 );
             }
+            return true;
         }
     }
-    owner(path, None, &all).map_or(true, |owner| owner.is_some())
+    let target = rawtonic_fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let mut seen = Vec::new();
+    for directory in all {
+        // Offline recent libraries are normal.
+        if !directory.exists() {
+            continue;
+        }
+        let Ok(directory) = directory.canonical() else {
+            return true;
+        };
+        if seen.contains(&directory) {
+            continue;
+        }
+        let Ok(lib) = Library::open(&directory) else {
+            return true;
+        };
+        let holds = !matches!(lib.asset_at(path), Ok(None))
+            || lib
+                .companion_records()
+                .map_or(true, |records| records.iter().any(|r| r.path == target));
+        if holds {
+            return true;
+        }
+        seen.push(directory);
+    }
+    false
 }
 
 pub fn owner(source: &Path, selected: Option<&Path>, known: &[PathBuf]) -> Result<Option<PathBuf>> {
@@ -134,20 +161,35 @@ mod tests {
         .unwrap();
         assert!(manages(&source, &[], Some(&listed)));
         assert!(!manages(&unrelated, &[], Some(&listed)));
-        // Without the list the start's libraries still decide; never fewer.
-        assert!(!manages(&source, &[], None));
-        assert!(manages(&source, &known, None));
-        std::fs::write(&listed, "{broken").unwrap();
-        assert!(!manages(&source, &[], Some(&listed)));
-        assert!(manages(&source, &known, Some(&listed)));
-        let settings = tmp.path().join("settings.json");
+        // The camera JPEG a library keeps with a RAW counts too.
+        let capture = tmp.path().join("capture");
+        std::fs::create_dir_all(&capture).unwrap();
+        let raw = capture.join("A.RAF");
+        std::fs::write(&raw, b"raw").unwrap();
+        let jpeg = capture.join("A.JPG");
+        std::fs::write(&jpeg, b"camera jpeg").unwrap();
+        let c =
+            Library::create(&tmp.path().join("c"), "c", rawtonic_catalog::Mode::Catalog).unwrap();
+        let planned = c
+            .plan_add(&raw, Default::default())
+            .unwrap()
+            .with_companion("A.JPG")
+            .unwrap();
+        c.insert_planned(vec![planned]).unwrap();
         std::fs::write(
-            &settings,
-            serde_json::json!({"recentLibraries": known}).to_string(),
+            &listed,
+            serde_json::json!({"recentLibraries": [c.directory]}).to_string(),
         )
         .unwrap();
-        assert_eq!(registered(&settings).unwrap(), known);
-        std::fs::write(&settings, r#"{"recentLibraries": false}"#).unwrap();
-        assert!(registered(&settings).is_err());
+        assert!(manages(&jpeg, &[], Some(&listed)));
+        assert!(!manages(&unrelated, &[], Some(&listed)));
+        // The start's libraries decide even when the list is empty now.
+        std::fs::write(&listed, r#"{"recentLibraries": []}"#).unwrap();
+        assert!(manages(&source, &known, Some(&listed)));
+        assert!(!manages(&source, &[], Some(&listed)));
+        // A list that cannot be read, or none: the file is kept.
+        std::fs::write(&listed, "{broken").unwrap();
+        assert!(manages(&unrelated, &[], Some(&listed)));
+        assert!(manages(&unrelated, &[], None));
     }
 }
