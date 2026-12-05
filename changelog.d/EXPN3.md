@@ -1,0 +1,3 @@
+### Fixes
+
+- **Photos named alike are now numbered in batch order also when one recipe makes a folder named like a file.** With "If a file exists: Keep both", an export with two recipes, one writing into a folder named after the original (such as `client.jpg/`) and one writing `client.jpg` beside that folder, could swap the `_1` and `_2` of two photos named alike when several photos exported side by side. A recipe now reserves the folders it will create together with its file names, so the numbers come out as with one photo at a time. No file was lost or written over before either, and the exported files do not change.

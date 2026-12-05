@@ -11,7 +11,6 @@ use crate::export_processing::{
 use crate::export_queue::ExportRequest;
 use rawtonic_export::existing_files::{ExistingFiles, ExportRecords, History, Outcome};
 use serde::Serialize;
-use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use tauri::Manager;
@@ -78,7 +77,7 @@ fn collide_photo(
     item: &PhotoItem,
     pinned: &crate::export_processing::PinnedPhoto,
     settings: &crate::app_settings::AppSettings,
-    used: &Mutex<HashSet<PathBuf>>,
+    used: &Mutex<crate::export_processing::UsedPaths>,
     history: &History<'_>,
 ) -> Result<(), String> {
     let (source_path, _) = crate::file_management::parse_virtual_path(item.image_path_str);
@@ -213,7 +212,7 @@ pub(crate) fn plan_collisions(
             .collect();
         let targets: Vec<&ExportTarget> = targets.iter().collect();
         let items = rawtonic_export::sidecars::plan_export_items(first.paths.clone());
-        let used = Mutex::new(HashSet::new());
+        let used = Mutex::new(crate::export_processing::UsedPaths::default());
         for chunk in items.chunks(PIN_CHUNK) {
             let paths: Vec<String> = chunk.iter().map(|item| item.1.clone()).collect();
             let photos = pin_photos(
