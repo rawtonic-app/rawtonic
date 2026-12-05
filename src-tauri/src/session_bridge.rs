@@ -1553,7 +1553,10 @@ pub async fn session_ingest_capture_times(
 /// The name the ingest would give `source` with `template` (counter
 /// `sequence`, first `sequence_start`) in a library named `job`, filled from
 /// its EXIF and card sidecar, and where its capture date came from: the
-/// import dialog's preview. Reads the file's header and sidecar only.
+/// import dialog's preview. Reads the file's header and sidecar, and, to
+/// tell a RAW from a raster file for the pairing below, as much of the
+/// files of its name as the import's own RAW test reads (a TIFF's
+/// directories); no decode.
 /// `same_name` are the chosen files that share `source`'s folder and name
 /// (letter case aside): when the import brings `source` in as the companion
 /// of a RAW among them, the example is made from that RAW, as the import
