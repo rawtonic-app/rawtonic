@@ -1849,6 +1849,7 @@ export default function SessionWorkspace({ onNavigate, onSelectAlbum, nativeTitl
     if (replace) {
       listed.current = [];
       setSources([]);
+      setIngestOrder(null);
       setChosen(new Set());
       setRatings({});
       scansRunning.current = 0;

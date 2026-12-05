@@ -2843,6 +2843,34 @@ pub async fn session_relink_folder(
 
 #[cfg(test)]
 mod tests {
+    /// An import or an eject stops the grid's capture-time read; the next
+    /// scan (a new dialog) lets it read again (IMPD2).
+    #[test]
+    fn a_new_scan_clears_the_capture_time_abort() {
+        use std::sync::atomic::Ordering;
+        let tmp = tempfile::tempdir().unwrap();
+        let photo = tmp.path().join("a.jpg");
+        std::fs::write(&photo, b"not a real photograph").unwrap();
+        let path = photo.to_string_lossy().into_owned();
+        let times = |paths: Vec<String>| {
+            tauri::async_runtime::block_on(super::session_ingest_capture_times(paths)).unwrap()
+        };
+        super::CAPTURE_TIMES_ABORT.store(true, Ordering::Release);
+        assert_eq!(
+            times(vec![path.clone()]),
+            vec![None],
+            "stopped: nothing read"
+        );
+        tauri::async_runtime::block_on(super::session_ingest_scan(
+            None,
+            vec![tmp.path().to_string_lossy().into_owned()],
+            None,
+        ))
+        .unwrap();
+        assert!(!super::CAPTURE_TIMES_ABORT.load(Ordering::Acquire));
+        assert!(times(vec![path])[0].is_some(), "read again after the scan");
+    }
+
     /// A delivered JPEG some library known to the app lists as a photo
     /// (registered in place in a catalog elsewhere) is someone's original:
     /// Replace if changed never replaces it, whichever library the export

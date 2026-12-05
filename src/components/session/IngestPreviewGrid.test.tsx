@@ -378,6 +378,54 @@ describe('ordering helpers', () => {
     expect(groups).toEqual([{ key: null, start: 0, count: 3, fileDates: false }]);
   });
 
+  it('asks once per batch and stops when the backend returns nothing after an abort (import or eject)', async () => {
+    const list = files(40);
+    const aborted = vi.fn(async () => [] as (CaptureStamp | null)[]);
+    const order = vi.fn();
+    render(
+      <IngestPreviewGrid
+        files={list}
+        selected={new Set()}
+        loadTimes={aborted}
+        loadThumbnail={async () => null}
+        onSelectedChange={() => {}}
+        onOrderChange={order}
+      />
+    );
+    // 40 photographs in batches of 16: three asks, then the times count as unreadable.
+    await waitFor(() => expect(screen.queryByText(/Reading capture times/)).toBeNull());
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
+    expect(aborted).toHaveBeenCalledTimes(3);
+    // Nothing read: the scan order stays the shown (and import) order.
+    expect(order).toHaveBeenLastCalledWith(list.map((file) => file.path));
+  });
+
+  it('tells the parent the shown order whenever the sort changes it (capture time before the scan order)', async () => {
+    const order = vi.fn();
+    render(
+      <IngestPreviewGrid
+        files={files(6)}
+        selected={new Set()}
+        loadTimes={readTimes}
+        loadThumbnail={async () => null}
+        onSelectedChange={() => {}}
+        onOrderChange={order}
+      />
+    );
+    await waitFor(() => expect(tileNames()).toEqual(['DSC00003', 'DSC00001', 'DSC00002', 'DSC00000', 'DSC00004']));
+    const shown = order.mock.calls.at(-1)![0] as string[];
+    expect(shown.map((path) => path.replace(/.*\/|\.ARW$/g, ''))).toEqual([
+      'DSC00003',
+      'DSC00001',
+      'DSC00002',
+      'DSC00000',
+      'DSC00004',
+      'DSC00005'
+    ]);
+  });
+
   it('toggles a day: all of it on, unless it is all on already', () => {
     expect([...toggleDay(new Set(['x', 'a']), ['a', 'b'])].sort()).toEqual(['a', 'b', 'x']);
     expect([...toggleDay(new Set(['x', 'a', 'b']), ['a', 'b'])]).toEqual(['x']);
