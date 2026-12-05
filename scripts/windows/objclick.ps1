@@ -18,7 +18,7 @@ open sessions or photos itself):
 
   . .\qa_control.ps1
   .\objclick.ps1 -Name obj-paired1 -OutDir C:\Users\rawtonic\rawtonic-scratch\<task>\obj-paired1 `
-      -ExportDir <the session's Output folder the export writes into> -Identifier <the build's identifier>
+      -ExportDir <a new, empty folder the export writes into (Export panel: choose it as destination)> -Identifier <the build's identifier>
   .\objclick.ps1 -Name obj-solo1 -Solo -OutDir ...          # click only, no export
   .\objclick.ps1 -Name obj-box1 -Gesture box -X 0.3 -Y 0.3 -X2 0.7 -Y2 0.7 ...
 
@@ -97,7 +97,10 @@ function Log-Since([long]$Offset) {
 
 Wait-Qa $Port 30
 # The app that serves this QA port, by its PID: an installed Rawtonic runs under the same exe name and is never touched.
-$appPid = (Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1).OwningProcess
+$appPid = (Get-NetTCPConnection -LocalAddress 127.0.0.1 -LocalPort $Port -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1).OwningProcess
+$appProc = if ($appPid) { Get-Process -Id $appPid -ErrorAction SilentlyContinue }
+$appExe = Join-Path $here 'rawtonic-app.exe'
+if ($appProc -and $appProc.Path -ne $appExe) { Fail "the process on QA port $Port is $($appProc.Path), not $appExe; run this script from the folder of the QA app" }
 if (-not $appPid) { Fail "no process listens on QA port $Port" }
 $photo = Invoke-Qa state.get @{ path = 'editor.selectedImage.path' }
 $ready = Invoke-Qa state.get @{ path = 'editor.selectedImage.isReady' }
@@ -107,6 +110,11 @@ if ($SelectAll -and -not $Solo) {
     Start-Sleep -Milliseconds 500
 }
 if (-not $Solo) {
+    if (-not $ExportDir -or -not (Test-Path $ExportDir)) { Fail '-ExportDir must name an existing, empty folder the export writes into (a fresh one per run)' }
+    $old = @(Get-ChildItem $ExportDir -Recurse -Filter '*.jpg').Count
+    if ($old -gt 0) { Fail "-ExportDir holds $old JPEGs already; use a fresh, empty folder so only this run's files are hashed" }
+    $before = Invoke-Qa state.get @{ path = 'process.exportState.status' }
+    if ($before -eq 'exporting') { Fail 'an export is still running; wait for it before measuring' }
     $selected = Invoke-Qa state.get @{ path = 'library.multiSelectedPaths'; max_array = 100 }
     $count = @($selected).Count
     if ($count -ne $Photos) { Fail "library.multiSelectedPaths holds $count photos, the export needs $Photos (select them, or -SelectAll)" }
@@ -243,12 +251,12 @@ if (-not $Solo) {
     if ($ExportDir -and (Test-Path $ExportDir)) {
         $jpegs = @(Get-ChildItem $ExportDir -Recurse -Filter '*.jpg' | Sort-Object Name)
         $jpegs | ForEach-Object { '{0}  {1}' -f (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower(), $_.Name } | Set-Content "$prefix-jpeg-sha256.txt"
-        Note "export JPEGs: $($jpegs.Count) hashed in $prefix-jpeg-sha256.txt (an ExportDir that held earlier runs' files counts them too: use a fresh one per run)"
+        Note "export JPEGs: $($jpegs.Count) hashed in $prefix-jpeg-sha256.txt, expected $Photos (the folder was empty before the run)"
     } else {
         Note 'export JPEGs: not hashed (-ExportDir missing)'
     }
 }
 Note "files: $prefix-markers.txt -memory.csv -applog.txt -jpeg-sha256.txt"
 $report | Set-Content $summary
-$ok = $clickResult -and ($Solo -or $exportStatus -eq 'success')
+$ok = $clickResult -and ($Solo -or ($exportStatus -eq 'success' -and @($jpegs).Count -eq $Photos))
 exit $(if ($ok) { 0 } else { 1 })
