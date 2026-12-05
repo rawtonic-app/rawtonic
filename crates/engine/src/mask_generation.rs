@@ -1056,7 +1056,10 @@ pub struct WarpedMaskBuffers {
 /// What `prepare_shared_warped_mask_image(source, is_raw, adjustments)`
 /// allocates, by the same steps: a RAW is processed into a copy, the warp
 /// (unless its geometry is the identity) reads that copy or a float copy of
-/// a photo that is not float RGB already and writes a new image.
+/// a photo that is not float RGB already and writes a new image. These are
+/// the host buffers of the warp on the CPU; where the warp runs on the GPU
+/// (`WarpKernel::on_gpu`) its device buffers come on top and are not
+/// counted here.
 pub fn warped_mask_image_buffers(
     source: &DynamicImage,
     is_raw: bool,

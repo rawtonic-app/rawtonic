@@ -623,10 +623,9 @@ pub async fn generate_ai_subject_mask(
         cancel_flag,
         Some(&path),
         rawtonic_gpu::memory_turns::AiRun::Asked,
-        Some(&held),
+        Some(held),
     )
     .await?;
-    drop(held);
     let ready = started.elapsed().as_millis();
 
     if cancel_flag.as_ref().is_some_and(|t| t.is_cancelled()) {
@@ -833,8 +832,8 @@ async fn sam_load_turn(
 /// (a photo opened, the masking tools), so it waits for an idle shader
 /// compile where they take turns instead of stopping it; `Pending` when it
 /// holds the photographer's grant in the memory budget (AISUB1). `held`: the
-/// inputs a click holds (`ObjectClickInputs`), used before the caches for
-/// the same decoded photo.
+/// inputs a click holds (`ObjectClickInputs`), used before the caches; held
+/// for a decode that was replaced since, the click is stale.
 #[allow(clippy::too_many_arguments)]
 async fn sam_embeddings(
     state: &tauri::State<'_, AppState>,
@@ -846,7 +845,7 @@ async fn sam_embeddings(
     cancel: Option<&Arc<AiTaskToken>>,
     asked: Option<&str>,
     kind: rawtonic_gpu::memory_turns::AiRun,
-    held: Option<&ObjectClickInputs>,
+    held: Option<ObjectClickInputs>,
 ) -> Result<(ImageEmbeddings, Arc<image::DynamicImage>, bool), CommandError> {
     let mut _encode = wait_turn(&ai_state.sam_encode_lock, cancel).await?;
     // Keyed by the photo actually loaded, not the caller's path: a
@@ -858,18 +857,26 @@ async fn sam_embeddings(
         ensure_photo(&loaded.path, asked)?;
     }
     let path_hash = geometry_key(&loaded, js_adjustments);
-    let held = held.filter(|held| Arc::ptr_eq(&held.image, &loaded.image));
+    // Held for another decode of the photo (AI Denoise replaced it since):
+    // what this one needs was not granted, so it is asked for again
+    // (`PHOTO_CHANGED`, as a click whose wait sees the decode replaced).
+    if held
+        .as_ref()
+        .is_some_and(|held| !Arc::ptr_eq(&held.image, &loaded.image))
+    {
+        return Err(CommandError::new(ErrorCode::Stale, PHOTO_CHANGED));
+    }
+    let (held_embeddings, held_warped) =
+        held.map_or((None, None), |held| (held.embeddings, held.warped));
     let (mask_source, source_is_raw) = (loaded.image, loaded.is_raw);
     let cached = || {
-        let held = held.and_then(|held| held.embeddings.clone());
-        held.filter(|e| e.path_hash == path_hash).or_else(|| {
-            lock_recover(&ai_state.models)
-                .as_ref()
-                .and_then(|ai| ai.embeddings.clone())
-                .filter(|e| e.path_hash == path_hash)
-        })
+        lock_recover(&ai_state.models)
+            .as_ref()
+            .and_then(|ai| ai.embeddings.as_ref())
+            .filter(|e| e.path_hash == path_hash)
+            .cloned()
     };
-    let warped_image = match held.and_then(|held| held.warped.clone()) {
+    let warped_image = match held_warped {
         Some(warped) => warped,
         None => {
             crate::editor_preview::cached_full_warped_image(
@@ -881,7 +888,10 @@ async fn sam_embeddings(
             .await?
         }
     };
-    if let Some(embeddings) = cached() {
+    if let Some(embeddings) = held_embeddings
+        .filter(|e| e.path_hash == path_hash)
+        .or_else(cached)
+    {
         return Ok((embeddings, warped_image, source_is_raw));
     }
     if cancel.is_some_and(|t| t.is_cancelled()) {
@@ -2702,16 +2712,29 @@ fn warp_build(
 /// runs, beside the model: the peak is the larger of the build and the run
 /// with the image it keeps.
 fn object_encoding_peak(model_loaded: bool, warp: WarpBuild) -> u64 {
-    let peak = |loaded| {
-        crate::ai_ahead::estimated_peak(
-            crate::ai_ahead::AheadJob::ObjectEncoding,
-            rawtonic_onnx::models_run_on_cpu_only(),
-            loaded,
-        )
+    let run = object_encoding_estimate(true);
+    let model = if model_loaded {
+        0
+    } else {
+        object_models_load()
     };
-    let run = peak(true);
-    let model = if model_loaded { 0 } else { peak(false) - run };
     model.saturating_add(run.saturating_add(warp.kept).max(warp.peak))
+}
+
+/// `ai_ahead::estimated_peak` of the object encoding, its models `loaded`
+/// or not.
+fn object_encoding_estimate(loaded: bool) -> u64 {
+    crate::ai_ahead::estimated_peak(
+        crate::ai_ahead::AheadJob::ObjectEncoding,
+        rawtonic_onnx::models_run_on_cpu_only(),
+        loaded,
+    )
+}
+
+/// What loading the SAM models adds (`object_encoding_estimate` cold over
+/// loaded).
+fn object_models_load() -> u64 {
+    object_encoding_estimate(false).saturating_sub(object_encoding_estimate(true))
 }
 
 /// The memory budget's label of the warped-image rebuild a click or box on
@@ -2720,14 +2743,20 @@ fn object_encoding_peak(model_loaded: bool, warp: WarpBuild) -> u64 {
 /// unreserved as on main (not estimated here).
 const OBJECT_CLICK_WARP_LABEL: &str = "AI object selection warped image";
 
+/// The memory budget's label of the same click whose SAM models are not
+/// loaded either: it loads them beside the rebuild (an encoding kept while
+/// the models were let go, e.g. by a Core ML fallback).
+const OBJECT_CLICK_MODELS_LABEL: &str = "AI object selection models and warped image";
+
 /// The memory budget's request of a click or box on the photo
 /// (`admit_object_click`) whose warped image takes `warp` to build (nothing
 /// when it is shared): the encoding's peak (`object_encoding_peak`), one
 /// heavy run at a time; with the photo's encoding `cached` the rebuild of
 /// the full-resolution warped image the decoder refines with, which
 /// `sam_embeddings` builds again once the caches let it go (G74 AIOBJ1), at
-/// its build's peak (two buffers for a RAW whose geometry warps, OBJW2),
-/// and nothing when that is shared or is the photo itself.
+/// its build's peak (two buffers for a RAW whose geometry warps, OBJW2)
+/// and the SAM models' load unless they are loaded (review r1), and nothing
+/// when both are there (the warped image shared or the photo itself).
 /// The warped image alone has its own label (`OBJECT_CLICK_WARP_LABEL`):
 /// the broker corrects an estimate by the peak last measured for its label,
 /// and an encoder run's must not raise it (review r1).
@@ -2743,10 +2772,18 @@ fn object_click_request(
 ) -> Option<rawtonic_runtime::memory_budget::Request> {
     use rawtonic_runtime::memory_budget::{ASKED_WAITS_FOR_VISIBLE, Class, Request};
     let request = if cached {
-        if warp.peak == 0 {
+        if model_loaded && warp.peak == 0 {
             return None;
         }
-        Request::new(Class::Asked, OBJECT_CLICK_WARP_LABEL, warp.peak)
+        if model_loaded {
+            Request::new(Class::Asked, OBJECT_CLICK_WARP_LABEL, warp.peak)
+        } else {
+            Request::new(
+                Class::Asked,
+                OBJECT_CLICK_MODELS_LABEL,
+                object_models_load().saturating_add(warp.peak),
+            )
+        }
     } else {
         Request::new(
             Class::Asked,
@@ -2813,8 +2850,9 @@ impl ObjectClickInputs {
         let models = ai.as_ref().and_then(|ai| ai.sam_models.clone());
         let embeddings = ai
             .as_ref()
-            .and_then(|ai| ai.embeddings.clone())
-            .filter(|e| e.path_hash == path_hash);
+            .and_then(|ai| ai.embeddings.as_ref())
+            .filter(|e| e.path_hash == path_hash)
+            .cloned();
         drop(ai);
         Self {
             image: loaded.image.clone(),
@@ -4994,6 +5032,19 @@ mod tests {
             object_click_request(LABEL, true, true, WarpBuild::SHARED),
             None
         );
+        // Review r1: an encoding kept while the models were let go loads
+        // them again beside the rebuild, under a label of its own.
+        let models = object_click_request(LABEL, true, false, WarpBuild::SHARED).unwrap();
+        assert_eq!(models.need, 400 * MB);
+        assert!(!models.exclusive && models.fits_only);
+        assert_ne!(models.label, cached_rebuilt.label);
+        assert_ne!(models.label, LABEL);
+        assert_eq!(
+            object_click_request(LABEL, true, false, geometry)
+                .unwrap()
+                .need,
+            400 * MB + 576 * MB
+        );
         let encoding = object_click_request(LABEL, false, false, raw).unwrap();
         assert_eq!(encoding.need, 1800 * MB + 288 * MB);
         assert!(encoding.exclusive && encoding.fits_only);
@@ -5051,9 +5102,13 @@ mod tests {
             warped: warped.then(|| image.clone()),
         };
         let build = warp_of(2, 1);
-        assert_eq!(inputs(true, true).request(LABEL, build), None);
+        // Models not held (a test cannot load them): their load counts.
+        assert_eq!(
+            inputs(true, true).request(LABEL, build).unwrap().need,
+            400 * MB
+        );
         let rebuild = inputs(true, false).request(LABEL, build).unwrap();
-        assert_eq!(rebuild.need, 576 * MB);
+        assert_eq!(rebuild.need, 400 * MB + 576 * MB);
         assert!(!rebuild.exclusive);
         let encoding = inputs(false, true).request(LABEL, build).unwrap();
         assert_eq!(encoding.need, 1800 * MB);
