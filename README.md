@@ -52,23 +52,23 @@ Rawtonic is vibe-coded: almost all of its code is written by AI coding agents (C
 
 ## Download
 
-Download [**Rawtonic 0.1.0-alpha.25**](https://github.com/rawtonic-app/rawtonic/releases/tag/v0.1.0-alpha.25) or browse [all releases](https://github.com/rawtonic-app/rawtonic/releases).
+Download [**Rawtonic 0.1.0-alpha.26**](https://github.com/rawtonic-app/rawtonic/releases/tag/v0.1.0-alpha.26) or browse [all releases](https://github.com/rawtonic-app/rawtonic/releases).
 
 Rawtonic runs on **macOS** (Apple Silicon; Intel experimental), **Linux** (x86-64) and **Windows** (x64, unsigned).
 
 ### macOS
 
-Download `Rawtonic_0.1.0-alpha.25_aarch64.dmg` for Apple Silicon (M1 and later), macOS 14 Sonoma or later. Open it and drag **Rawtonic** to **Applications**. The app is signed with an Apple Developer ID and notarized by Apple, so it opens with a double-click.
+Download `Rawtonic_0.1.0-alpha.26_aarch64.dmg` for Apple Silicon (M1 and later), macOS 14 Sonoma or later. Open it and drag **Rawtonic** to **Applications**. The app is signed with an Apple Developer ID and notarized by Apple, so it opens with a double-click.
 
-For Intel Macs (macOS 13 or later) there is an experimental `Rawtonic_0.1.0-alpha.25_x86_64.dmg`. So far it has run only under Rosetta 2 on Apple Silicon, not on an Intel Mac; please [report](https://github.com/rawtonic-app/rawtonic/issues) how it runs on yours.
+For Intel Macs (macOS 13 or later) there is an experimental `Rawtonic_0.1.0-alpha.26_x86_64.dmg`. So far it has run only under Rosetta 2 on Apple Silicon, not on an Intel Mac; please [report](https://github.com/rawtonic-app/rawtonic/issues) how it runs on yours.
 
 ### Linux
 
-Download `Rawtonic_0.1.0-alpha.25_amd64.AppImage` for x86-64, make it executable and start it:
+Download `Rawtonic_0.1.0-alpha.26_amd64.AppImage` for x86-64, make it executable and start it:
 
 ```sh
-chmod +x Rawtonic_0.1.0-alpha.25_amd64.AppImage
-./Rawtonic_0.1.0-alpha.25_amd64.AppImage
+chmod +x Rawtonic_0.1.0-alpha.26_amd64.AppImage
+./Rawtonic_0.1.0-alpha.26_amd64.AppImage
 ```
 
 It runs on current distributions (Ubuntu 22.04 or later, Debian 12, Fedora and others with glibc 2.35 or later). If it does not start, install FUSE 2 (`sudo apt install libfuse2t64` on Ubuntu 24.04, `libfuse2` on older Ubuntu and Debian) or start it with `--appimage-extract-and-run`. The very first start can take a minute or two before the first photo appears while the graphics driver prepares Rawtonic's shaders; later starts are quick.
@@ -79,11 +79,11 @@ To update, use [AppImageUpdate](https://github.com/AppImageCommunity/AppImageUpd
 
 Choose one of these downloads for Windows 10 or 11 (x64, tested on Windows 11).
 
-- `Rawtonic_0.1.0-alpha.25_x64.msi` — **the recommended download.** It installs for all users into Program Files, so Windows asks for administrator permission. If you installed Rawtonic earlier with the `-setup.exe`, uninstall that copy first in Settings → Apps (your libraries, edits and settings stay); the MSI says so and stops otherwise.
-- `Rawtonic_0.1.0-alpha.25_x64-setup.exe` — installs for your user only, without administrator rights.
-- `Rawtonic_0.1.0-alpha.25_x64-portable.zip` — portable, no installation: unpack it anywhere (a USB drive works) and start `Rawtonic\rawtonic-app.exe`. It needs the Microsoft Edge WebView2 Runtime, which Windows 11 includes and Edge installs on Windows 10. Settings and libraries are kept in your user profile, not beside the app.
+- `Rawtonic_0.1.0-alpha.26_x64.msi` — **the recommended download.** It installs for all users into Program Files, so Windows asks for administrator permission. If you installed Rawtonic earlier with the `-setup.exe`, uninstall that copy first in Settings → Apps (your libraries, edits and settings stay); the MSI says so and stops otherwise.
+- `Rawtonic_0.1.0-alpha.26_x64-setup.exe` — installs for your user only, without administrator rights.
+- `Rawtonic_0.1.0-alpha.26_x64-portable.zip` — portable, no installation: unpack it anywhere (a USB drive works) and start `Rawtonic\rawtonic-app.exe`. It needs the Microsoft Edge WebView2 Runtime, which Windows 11 includes and Edge installs on Windows 10. Settings and libraries are kept in your user profile, not beside the app.
 
-The downloads are **unsigned**. To check a download before running it: in PowerShell, `Get-FileHash .\Rawtonic_0.1.0-alpha.25_x64.msi` (or the file you chose) must print the same SHA-256 as `SHA256SUMS-windows.txt` (upper- or lower-case does not matter). This catches download corruption; it does not verify the publisher. Uninstall an installed Rawtonic in Settings → Apps.
+The downloads are **unsigned**. To check a download before running it: in PowerShell, `Get-FileHash .\Rawtonic_0.1.0-alpha.26_x64.msi` (or the file you chose) must print the same SHA-256 as `SHA256SUMS-windows.txt` (upper- or lower-case does not matter). This catches download corruption; it does not verify the publisher. Uninstall an installed Rawtonic in Settings → Apps.
 
 Rawtonic needs a GPU with a Vulkan or DirectX 12 driver; PCs with only Microsoft's software renderer are not supported yet. On a laptop with a Radeon 680M integrated GPU, the first use of some slider combinations took up to about a minute to compile graphics pipelines with AMD’s Windows driver, and exporting two photos at a time used more memory than exporting one at a time.
 
@@ -110,7 +110,7 @@ Other systems are not supported yet; you can try to [build from source](docs/DEV
 
 ### 1 · Bring the shoot in
 
-Start a **session** for a portrait sitting, a wedding or a product shoot. **Import** copies the photographs from the card, checks every copy against the original before it counts as safe, and can write a backup to a second drive at the same time. In the import dialog you can check photos at 100 % for focus (Z or a click, real pixels, not an enlarged preview) rate them and choose which to import before anything is copied; inserting a memory card opens the import with that card, and it can be ejected once every photo is copied and verified. The card is never changed. You can also drag photographs from the Finder or your file manager straight onto the window. Besides RAW files, Rawtonic opens JPEG, TIFF, PNG, WebP, JPEG XL and AVIF, and on macOS HEIC/HEIF (iPhone `.heic`, camera `.hif`). JPEG, PNG and TIFF files with a camera RAW extension open by their contents, as do HEIF files on macOS. Shooting tethered into a folder? **Hot folder** picks up each new file as it arrives (optionally from subfolders too) and can apply a preset or the previous photo's settings, a rating and keywords straight away; it keeps watching when you reopen the session, and picks up what arrived while Rawtonic was closed.
+Start a **session** for a portrait sitting, a wedding or a product shoot. **Import** copies the photographs from the card, checks every copy against the original before it counts as safe, and can write a backup to a second drive at the same time. The import dialog shows the photos in the order they were taken, under a header for each day (a click on a day's header picks all of its photos; sorting by file name is one menu away), and imports them in the order you see. You can check photos at 100 % for focus (Z or a click, real pixels, not an enlarged preview) rate them and choose which to import before anything is copied; inserting a memory card opens the import with that card, and it can be ejected once every photo is copied and verified. The card is never changed. You can also drag photographs from the Finder or your file manager straight onto the window. Besides RAW files, Rawtonic opens JPEG, TIFF, PNG, WebP, JPEG XL and AVIF, and on macOS HEIC/HEIF (iPhone `.heic`, camera `.hif`). JPEG, PNG and TIFF files with a camera RAW extension open by their contents, as do HEIF files on macOS. Shooting tethered into a folder? **Hot folder** picks up each new file as it arrives (optionally from subfolders too) and can apply a preset or the previous photo's settings, a rating and keywords straight away; it keeps watching when you reopen the session, and picks up what arrived while Rawtonic was closed.
 
 Use a **catalog** for a growing photo collection. Imports copy into its own `Photos/year/date` folders by default; you can also keep photos in their existing folders. Albums organize photographs without moving them. Moved, renamed, added or deleted files outside Rawtonic? **Synchronize Folder** finds the changes, follows moved photos with their edits and lets you review everything before it is applied. The library menu can create a **portable copy** for another computer, make a **full verified backup**, or **restore a backup** into a new folder—including external originals and required edit resources.
 
@@ -191,7 +191,7 @@ Save **export recipes** for full-size delivery, web sizes, social media or TIFFs
 - **Retouch.** Heal and clone with spots or brush strokes, Find dust, object removal\*, automatic face retouch\* with Eyes and Teeth and a protection brush for freckles and moles.
 - **Relight\*** _(experimental)_. Up to four added lights with patterns; the photo's own light can be turned down.
 - **Merge.** HDR, panorama, HDR panorama and focus stacking to a DNG; collages.
-- **Film.** Convert scanned negatives; grain with five structures (even, soft, clumped, speckled, gritty) and vignette.
+- **Film.** The Negative tool turns a scanned colour or black-and-white negative into a positive in Develop, without extra copies (film base found automatically or picked, print exposure, print grade, density balance); grain with five structures (even, soft, clumped, speckled, gritty) and vignette.
 - **Library.** A metadata browser (capture date, camera, lens and a column of your choice); ratings, flags, labels, keywords (hierarchies such as Animals > Dogs, with a Keyword List and drag-and-drop onto a keyword) and IPTC in XMP sidecars; stacks and Auto-Stack; find duplicates; Culling suggestions\* for misfires, documents and closed eyes; Shift Capture Time; Match Light; catalogs, albums and smart albums; removing photos from the library while their files stay on disk; search by what a photo shows (Content search\*, sorts by match); import from Lightroom Classic and Capture One.
 - **Output.** Super Resolution (2× enlargement at export\*); proof sheets (File › Proof Sheet…: numbered contact sheets as PDF or JPEG for clients); JPEG, TIFF, PNG, WebP, JPEG XL and AVIF in sRGB, Display P3, Adobe RGB or ProPhoto RGB; output sharpening for screen and print; watermarks and borders; metadata you choose to keep and optional signed provenance (C2PA).
 - **Private by design.** No account or telemetry. An optional startup update check is the only automatic network access ([privacy](PRIVACY.md)).
