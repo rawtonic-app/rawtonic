@@ -166,7 +166,8 @@ pub struct TextEncoder {
 }
 
 /// Not `Clone`: 16 MiB of features, shared through an `Arc` (`AiModels::embeddings`)
-/// so a click holding it holds no second copy (G74 OBJW3).
+/// so a click holding it holds no second copy (the decoder copies it into
+/// its input tensors per run, as before; G74 OBJW3).
 pub struct ImageEmbeddings {
     pub path_hash: String,
     /// SAM 2's image embedding [1, 256, 64, 64].

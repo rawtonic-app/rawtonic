@@ -226,33 +226,49 @@ fn band_rows(out: OutputRows, max_workgroups: u32) -> u32 {
         .clamp(1, out.rows.max(1))
 }
 
-/// The device memory [`warp`] of a whole `width × height` frame
-/// (`OutputRows::whole`, as `image_processing::warp_image_geometry`
-/// does) allocates on the registered device, live beside its output on the
-/// host: `None` where it does not run on the GPU ([`runs_for`]).
-pub fn whole_frame_device_bytes(width: u32, height: u32) -> Option<u64> {
+/// The system memory the buffers of [`warp`] of a whole `width × height`
+/// frame (`OutputRows::whole`, as `image_processing::warp_image_geometry`
+/// does) take on the registered device at their peak, live beside its
+/// output on the host ([`system_bytes`]): `None` where it does not run on
+/// the GPU ([`runs_for`]).
+pub fn whole_frame_system_bytes(width: u32, height: u32) -> Option<u64> {
     if !runs_for(width, height) {
         return None;
     }
     let (device, _) = crate::edge_fringe::gpu::device()?;
-    Some(device_bytes(
+    Some(system_bytes(
         OutputRows::whole(width, height),
         device.limits().max_compute_workgroups_per_dimension,
+        shares_system_memory(device.adapter_info().device_type),
     ))
 }
 
-/// The buffers [`warp`] of the whole frame `out` creates at once, by their
-/// sizes: the source (`upload_source`, as large as the frame) with the
-/// staged copies of its upload bands (`queue.write_buffer`, one band in
-/// flight while the next is written), and two slots of a band's output and
-/// read-back copy each (`Prepared::read_back`). The lens table, the
-/// uniforms and the four-byte checks are left out (a few kilobytes).
-fn device_bytes(out: OutputRows, max_workgroups: u32) -> u64 {
+/// Whether a GPU of `device_type` keeps its buffers in the system's memory:
+/// all but a discrete GPU, whose own memory holds the buffers the CPU does
+/// not map (an unknown kind counts as sharing it).
+fn shares_system_memory(device_type: wgpu::DeviceType) -> bool {
+    device_type != wgpu::DeviceType::DiscreteGpu
+}
+
+/// The system memory the buffers [`warp`] of the whole frame `out` creates
+/// take at once, by their sizes, in its two phases: while the source
+/// uploads (`upload_source`) the source buffer (as large as the frame) and
+/// the staged copies of its upload bands (`queue.write_buffer`, one band in
+/// flight while the next is written); once the last band is written, while
+/// it warps (`Prepared::read_back`), the source and two slots of a band's
+/// output and read-back copy each. With a GPU that does not `share` the
+/// system's memory only the staged and read-back copies, which the CPU
+/// maps, are in it. The lens table, the uniforms and the four-byte checks
+/// are left out (a few kilobytes).
+fn system_bytes(out: OutputRows, max_workgroups: u32, share: bool) -> u64 {
     let row_bytes = u64::from(out.width) * 12;
     let source = (u64::from(out.rows) * row_bytes).max(wgpu::COPY_BUFFER_ALIGNMENT);
     let staged = 2 * source.min(SOURCE_UPLOAD_BAND_BYTES as u64);
     let band = u64::from(band_rows(out, max_workgroups)) * row_bytes;
-    source + staged + 2 * 2 * band
+    let on_gpu = |bytes: u64| if share { bytes } else { 0 };
+    let upload = on_gpu(source) + staged;
+    let warp = on_gpu(source + 2 * band) + 2 * band;
+    upload.max(warp)
 }
 
 /// Polls the device until `done` receives, sleeping between polls: a
@@ -976,26 +992,46 @@ mod tests {
         assert!(shader.contains(&format!("const TCA_LINEAR: u32 = {TCA_LINEAR}u;")));
     }
 
-    /// G74 OBJW3: the device memory of a whole frame's warp is its buffers'
-    /// sizes: the source (12 bytes a pixel), two staged upload bands, and
-    /// two slots of a band's output and read-back copy.
+    /// G74 OBJW3: the system memory of a whole frame's warp is its buffers'
+    /// sizes in the larger of its two phases: the source (12 bytes a pixel)
+    /// with two staged upload bands, then the source with two slots of a
+    /// band's output and read-back copy. On a discrete GPU only the staged
+    /// and read-back copies are in it (review r1).
     #[test]
-    fn a_whole_frame_warp_counts_its_device_buffers() {
+    fn a_whole_frame_warp_counts_its_buffers_in_system_memory() {
         let whole = |w, h| OutputRows::whole(w, h);
         // 24 MP: 699 rows a band (4 Mpx), bands of 50.3 MB.
         let row = 6000 * 12;
+        let (source, staged, band) = (4000 * row, 2 * (32 << 20), 699 * row);
         assert_eq!(band_rows(whole(6000, 4000), 65_535), 699);
+        assert!(source + 4 * band > source + staged);
         assert_eq!(
-            device_bytes(whole(6000, 4000), 65_535),
-            4000 * row + 2 * (32 << 20) + 4 * 699 * row
+            system_bytes(whole(6000, 4000), 65_535, true),
+            source + 4 * band
         );
+        assert!(2 * band > staged);
+        assert_eq!(system_bytes(whole(6000, 4000), 65_535, false), 2 * band);
         // A small frame: one band of the whole frame, staged whole.
-        assert_eq!(device_bytes(whole(100, 10), 65_535), 7 * 100 * 10 * 12);
-        // Bands no taller than one dispatch.
+        let frame = 100 * 10 * 12;
+        assert_eq!(system_bytes(whole(100, 10), 65_535, true), 5 * frame);
+        assert_eq!(system_bytes(whole(100, 10), 65_535, false), 2 * frame);
+        // Bands no taller than one dispatch: the upload is the peak.
         assert_eq!(band_rows(whole(1, 1000), 2), 2 * WORKGROUP);
-        assert_eq!(
-            device_bytes(whole(1, 1000), 2),
-            1000 * 12 + 2 * 1000 * 12 + 4 * 32 * 12
-        );
+        assert_eq!(system_bytes(whole(1, 1000), 2, true), 3 * 1000 * 12);
+        assert_eq!(system_bytes(whole(1, 1000), 2, false), 2 * 1000 * 12);
+    }
+
+    /// Only a discrete GPU keeps buffers out of the system's memory.
+    #[test]
+    fn only_discrete_gpus_have_memory_of_their_own() {
+        assert!(!shares_system_memory(wgpu::DeviceType::DiscreteGpu));
+        for shared in [
+            wgpu::DeviceType::IntegratedGpu,
+            wgpu::DeviceType::VirtualGpu,
+            wgpu::DeviceType::Cpu,
+            wgpu::DeviceType::Other,
+        ] {
+            assert!(shares_system_memory(shared));
+        }
     }
 }

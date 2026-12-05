@@ -2649,7 +2649,8 @@ fn sam_models_loaded(ai_state: &AiState) -> bool {
 struct WarpBuild {
     /// While it builds: a RAW whose geometry warps holds its processed copy
     /// beside the warp's output, two buffers (G74 OBJW2, AIOBJ1 should_fix),
-    /// and the warp's device buffers where it runs on the GPU (OBJW3).
+    /// and the warp's buffers in system memory where it runs on the GPU
+    /// (OBJW3).
     peak: u64,
     /// Its result, kept while the image is used.
     kept: u64,
@@ -2670,8 +2671,8 @@ impl WarpBuild {
 
 /// The build of the decoded photo `loaded`'s full-resolution warped image
 /// with `js_adjustments`' geometry (`WarpBuild::of`), built from scratch:
-/// its host buffers and, where the warp runs on the GPU, its device buffers
-/// (G74 OBJW3).
+/// its host buffers and, where the warp runs on the GPU, its buffers in system
+/// memory (G74 OBJW3).
 fn warp_build_unshared(
     loaded: &crate::state::source::LoadedImage,
     js_adjustments: &serde_json::Value,

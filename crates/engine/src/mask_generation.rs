@@ -1048,8 +1048,8 @@ pub fn prepare_shared_warped_mask_image(
 pub struct WarpedMaskBytes {
     /// Live at once while it builds: a RAW's processed copy and the warp's
     /// output, or a non-float photo's float copy and the output (G74
-    /// OBJW2), with the warp's device buffers where it runs on the GPU
-    /// (OBJW3).
+    /// OBJW2), with the system memory of the warp's buffers where it runs
+    /// on the GPU (OBJW3).
     pub peak: u64,
     /// Kept as its result: none when that is `source` itself.
     pub kept: u64,
@@ -1065,9 +1065,10 @@ pub struct WarpedMaskBytes {
 /// the long edge copies that image whole and splits the copy into three
 /// float planes, two buffers more (OBJW2 review r2); the later versions
 /// hold less, so two bound them too. Where the warp runs on the GPU
-/// (`WarpKernel::on_gpu`) its device buffers
-/// (`warp_gpu::whole_frame_device_bytes`) are live beside the output once
-/// the CA is measured (G74 OBJW3).
+/// (`WarpKernel::on_gpu`) its buffers' system memory
+/// (`warp_gpu::whole_frame_system_bytes`; on a discrete GPU only the
+/// copies the CPU maps) is taken beside the output once the CA is measured
+/// (G74 OBJW3).
 pub fn warped_mask_image_bytes(
     source: &DynamicImage,
     is_raw: bool,
@@ -1077,11 +1078,11 @@ pub fn warped_mask_image_bytes(
         source,
         is_raw,
         adjustments,
-        crate::warp_gpu::whole_frame_device_bytes,
+        crate::warp_gpu::whole_frame_system_bytes,
     )
 }
 
-/// [`warped_mask_image_bytes`] with the device memory of a whole frame's
+/// [`warped_mask_image_bytes`] with the system memory of a whole frame's
 /// warp on the GPU from `device` (`None`: it runs on the CPU).
 fn warped_mask_image_bytes_with(
     source: &DynamicImage,
@@ -7531,23 +7532,29 @@ mod mask_bitmap_cache_tests {
     }
 
     /// G74 OBJW3: where the warp runs on the GPU (a `renderVersion` 7
-    /// recipe and a registered device) its device buffers count beside the
-    /// output, once the automatic CA is measured; a recipe the CPU warps and
-    /// a geometry without a warp ask nothing of the device.
+    /// recipe and a registered device) its buffers' system memory counts
+    /// beside the output, once the automatic CA is measured; a recipe the
+    /// CPU warps and a geometry without a warp ask nothing of the device.
     #[test]
     fn warped_mask_image_bytes_count_the_warp_on_the_gpu() {
         const BUFFER: u64 = 8 * 6 * 12;
-        // The source's size and more (`warp_gpu::device_bytes`).
+        // A GPU sharing the system's memory: the source and more
+        // (`warp_gpu::system_bytes`).
         const DEVICE: u64 = 3 * BUFFER + 7;
+        // A discrete GPU: only its read-back copies.
+        const READ_BACK: u64 = BUFFER / 2;
         let float = DynamicImage::ImageRgb32F(image::Rgb32FImage::new(8, 6));
         let bytes = DynamicImage::new_rgb8(8, 6);
-        let on_gpu = |source: &DynamicImage, is_raw, adjustments: &Value| {
-            let b = warped_mask_image_bytes_with(source, is_raw, adjustments, |w, h| {
-                assert_eq!((w, h), (8, 6), "the warp's frame is the photo's");
-                Some(DEVICE)
-            });
-            (b.peak, b.kept)
+        let with = |system: u64| {
+            move |source: &DynamicImage, is_raw, adjustments: &Value| {
+                let b = warped_mask_image_bytes_with(source, is_raw, adjustments, |w, h| {
+                    assert_eq!((w, h), (8, 6), "the warp's frame is the photo's");
+                    Some(system)
+                });
+                (b.peak, b.kept)
+            }
         };
+        let on_gpu = with(DEVICE);
         let gpu = json!({"renderVersion": 7, "transformDistortion": 12.0});
         assert!(crate::image_processing::geometry_params_for(&gpu, true).gpu_warp);
         assert_eq!(on_gpu(&float, true, &gpu), (2 * BUFFER + DEVICE, BUFFER));
@@ -7560,6 +7567,13 @@ mod mask_bitmap_cache_tests {
         });
         assert!(crate::image_processing::geometry_params_for(&ca, true).auto_ca);
         assert_eq!(on_gpu(&float, true, &ca), (2 * BUFFER + DEVICE, BUFFER));
+        // On a discrete GPU the CA measure can be the larger phase.
+        let discrete = with(READ_BACK);
+        assert_eq!(
+            discrete(&float, true, &gpu),
+            (2 * BUFFER + READ_BACK, BUFFER)
+        );
+        assert_eq!(discrete(&float, true, &ca), (3 * BUFFER, BUFFER));
         // Before `renderVersion` 7 the CPU warps: nothing on the device.
         let cpu = json!({"renderVersion": 6, "transformDistortion": 12.0});
         assert!(!crate::image_processing::geometry_params_for(&cpu, true).gpu_warp);
