@@ -612,6 +612,7 @@ pub fn resize_display(gpu: &GpuState, context: GpuContext, width: u32, height: u
 /// drawable while it was hidden is made now, so the screen shows the last
 /// placement (FSZ2: leaving the photo-only full screen left the photograph
 /// at an earlier, larger size).
+#[cfg(target_os = "macos")]
 pub fn redraw_missed_present(context: GpuContext) {
     on_display(context, |display, context| {
         if let Some(display) = display.as_mut()

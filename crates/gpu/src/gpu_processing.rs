@@ -3675,13 +3675,14 @@ impl WgpuDisplay {
     /// the window is visible again (macOS: the end of the full screen
     /// animation, during which the last placement — Fit for the new size —
     /// was dropped and the photograph stayed at an earlier size, FSZ2).
-    /// Whether it drew.
+    /// Whether a frame went to the window server (false: nothing was
+    /// missed, or the window still gave no drawable and the draw stays due).
     pub fn redraw_missed(&mut self, device: &wgpu::Device, queue: &wgpu::Queue) -> bool {
         if !self.missed_present {
             return false;
         }
         self.render(device, queue);
-        true
+        !self.missed_present
     }
 
     pub fn render(&mut self, device: &wgpu::Device, queue: &wgpu::Queue) {
