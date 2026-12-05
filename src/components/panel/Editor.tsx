@@ -608,26 +608,31 @@ export default function Editor({ onContextMenu, transformWrapperRef }: EditorPro
 
     const cw = container.clientWidth;
     const ch = container.clientHeight;
-    const scaledW = cw * scale;
-    const scaledH = ch * scale;
+    // The view is bounded by the photograph's displayed rectangle after the
+    // crop, not by the viewer around it (ZOOM1): the photograph's edge never
+    // moves past the viewer's edge more than the viewer requires, so no empty
+    // canvas shows beside a zoomed photograph. On an axis where the zoomed
+    // photograph is smaller than the viewer it stays centred. (The fit centres
+    // the photograph, so this equals the viewer's centring there.) Before a
+    // photograph is laid out the viewer's own box bounds the view.
+    const photo = imageRenderSizeRef.current;
+    const hasPhoto = photo.width > 0 && photo.height > 0;
+    const [photoX, photoW, photoY, photoH] = hasPhoto
+      ? [photo.offsetX, photo.width, photo.offsetY, photo.height]
+      : [0, cw, 0, ch];
+    const axis = (viewer: number, offset: number, size: number) => {
+      const scaled = size * scale;
+      // Photograph left edge on screen: position + scale * offset.
+      if (scaled <= viewer) {
+        const centred = (viewer - scaled) / 2 - scale * offset;
+        return { min: centred, max: centred };
+      }
+      return { min: viewer - scale * (offset + size), max: 0 - scale * offset };
+    };
+    const x = axis(cw, photoX, photoW);
+    const y = axis(ch, photoY, photoH);
 
-    let minX, maxX, minY, maxY;
-
-    if (scaledW <= cw) {
-      minX = maxX = (cw - scaledW) / 2;
-    } else {
-      minX = cw - scaledW;
-      maxX = 0;
-    }
-
-    if (scaledH <= ch) {
-      minY = maxY = (ch - scaledH) / 2;
-    } else {
-      minY = ch - scaledH;
-      maxY = 0;
-    }
-
-    return { minX, maxX, minY, maxY };
+    return { minX: x.min, maxX: x.max, minY: y.min, maxY: y.max };
   }, []);
 
   const clampToBounds = useCallback(

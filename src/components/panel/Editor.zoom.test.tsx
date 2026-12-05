@@ -369,12 +369,12 @@ describe('Editor zoom', () => {
     };
     // Click in the empty canvas left of the photograph (basis point (100,150)
     // sits outside it). The zoom keeps the photograph edge (basis x = 200)
-    // under the pointer instead of centring on the empty spot: at 2x the
-    // target pan moves the pointer's basis point to 100.
+    // under the pointer; at 2x the photograph is exactly the viewer's 800 px
+    // wide, so the view shows the photograph's width with no canvas beside it.
     click(100, 150);
     expect(ref.current!.instance.targetTransformState).toMatchObject({
       scale: 2,
-      positionX: -300,
+      positionX: -400,
       positionY: -150
     });
     // A click inside the photograph keeps its own point fixed, as before.
@@ -389,6 +389,41 @@ describe('Editor zoom', () => {
       positionX: -400,
       positionY: -150
     });
+    delete (HTMLElement.prototype as { clientWidth?: number }).clientWidth;
+    delete (HTMLElement.prototype as { clientHeight?: number }).clientHeight;
+  });
+
+  it('never pans past the photograph more than the viewer requires (ZOOM1)', () => {
+    // The 400 x 300 photograph centred in an 800 x 300 viewer.
+    Object.assign(fit, {
+      width: 400,
+      height: 300,
+      offsetX: 200,
+      offsetY: 0,
+      containerWidth: 800,
+      containerHeight: 300
+    });
+    for (const dim of ['clientWidth', 'clientHeight'] as const)
+      Object.defineProperty(HTMLElement.prototype, dim, {
+        configurable: true,
+        get: () => (dim === 'clientWidth' ? fit.containerWidth : fit.containerHeight)
+      });
+    const ref = createRef<TransformWrapperHandle>();
+    render(<Editor onContextMenu={() => {}} transformWrapperRef={ref} />);
+    const state = () => ref.current!.instance.transformState;
+    // 3x: the photograph is 1200 x 900 on screen, wider and taller than the
+    // viewer. Its left edge sits at 600 + x: at most 0, so no canvas shows
+    // left of it (the old viewer-wide bound allowed x = 0, 600 px of canvas).
+    act(() => ref.current!.setTransform(0, 0, 3));
+    expect(state()).toMatchObject({ positionX: -600, positionY: 0, scale: 3 });
+    // Far right/down: the photograph's right/bottom edge stops at the viewer's
+    // edge (1800 + x >= 800, 900 + y >= 300).
+    act(() => ref.current!.setTransform(-5000, -5000, 3));
+    expect(state()).toMatchObject({ positionX: -1000, positionY: -600, scale: 3 });
+    // 1.5x: the photograph is 600 px wide, narrower than the 800 px viewer, so
+    // it stays centred there (but fills the height 450 > 300 and pans).
+    act(() => ref.current!.setTransform(300, -300, 1.5));
+    expect(state()).toMatchObject({ positionX: -200, positionY: -150, scale: 1.5 });
     delete (HTMLElement.prototype as { clientWidth?: number }).clientWidth;
     delete (HTMLElement.prototype as { clientHeight?: number }).clientHeight;
   });
@@ -528,8 +563,10 @@ describe('Editor zoom', () => {
     size('clientHeight');
     const ref = createRef<TransformWrapperHandle>();
     const view = render(<Editor onContextMenu={() => {}} transformWrapperRef={ref} />);
-    // Zoom to 3x with the photo point (0.25, 0.5) at the viewer's centre.
-    const [a, b] = [0.25, 0.5];
+    // Zoom to 3x with the photo point (0.4, 0.3) at the viewer's centre.
+    // (The detail is one the zoomed photograph can centre: at 3x the 800 px
+    // viewer shows only 267 photo px, so it stays inside the photograph.)
+    const [a, b] = [0.4, 0.3];
     act(() => ref.current!.setTransform(400 - 3 * (200 + a * 400), 150 - 3 * (0 + b * 300), 3));
     expect(ref.current!.instance.transformState.scale).toBe(3);
     // The before pane opens: the layout flips first, the viewer's new size arrives after it.
