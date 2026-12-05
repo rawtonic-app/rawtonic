@@ -2605,23 +2605,70 @@ fn output_family(
 /// from its photo's naming turn on, before the folder is created, so a
 /// file of another recipe meets it as it would meet the folder on disk
 /// (numbered past it in batch order with Keep both). A folder stays held
-/// while any file reserved inside it does. Names are compared without
-/// case, as macOS and Windows volumes do (`client.JPG/` holds
-/// `client.jpg`); on a case-sensitive volume this only numbers a name that
-/// differs from a reserved one by case alone.
+/// while any file reserved inside it does. A held folder whose name differs
+/// from a path's by case alone holds that path only on a volume that
+/// ignores case (macOS and Windows by default: `client.JPG/` holds
+/// `client.jpg` there), as the folder on disk would. File names are
+/// compared as named, as before.
 #[derive(Default)]
 pub(crate) struct UsedPaths {
     /// The reserved files, as named.
     files: std::collections::HashSet<std::path::PathBuf>,
-    /// The reserved files' paths without case, with how many of them.
-    names: std::collections::HashMap<std::path::PathBuf, usize>,
-    /// The folders reserved files lie in, without case, with how many.
+    /// The folders reserved files lie in, as named, with how many.
     folders: std::collections::HashMap<std::path::PathBuf, usize>,
+    /// The same folders without case, with how many.
+    folders_without_case: std::collections::HashMap<std::path::PathBuf, usize>,
+    /// The Ask preflight's planning: it meets what is on disk before the
+    /// export, so it holds no folders.
+    holds_no_folders: bool,
 }
 
-/// `path` without case, the key of [`UsedPaths`].
+/// `path` without case, the key of [`UsedPaths::folders_without_case`].
 fn without_case(path: &Path) -> std::path::PathBuf {
     path.to_string_lossy().to_lowercase().into()
+}
+
+/// Whether the volume `path` lies on treats names alike but for case as
+/// one name, probed at the nearest existing folder above it whose name has
+/// letters: its name in swapped case finds the same folder.
+fn ignores_case(path: &Path) -> bool {
+    #[cfg(windows)]
+    {
+        let _ = path;
+        true
+    }
+    #[cfg(not(windows))]
+    {
+        use std::os::unix::fs::MetadataExt;
+        for folder in path.ancestors().skip(1) {
+            let Some(name) = folder.file_name().map(|name| name.to_string_lossy()) else {
+                continue;
+            };
+            let swapped: String = name
+                .chars()
+                .flat_map(|c| {
+                    if c.is_lowercase() {
+                        c.to_uppercase().collect::<Vec<_>>()
+                    } else {
+                        c.to_lowercase().collect()
+                    }
+                })
+                .collect();
+            if swapped == name {
+                continue;
+            }
+            let Ok(folder_metadata) = folder.metadata() else {
+                continue;
+            };
+            return folder
+                .with_file_name(swapped)
+                .metadata()
+                .is_ok_and(|other| {
+                    other.dev() == folder_metadata.dev() && other.ino() == folder_metadata.ino()
+                });
+        }
+        false
+    }
 }
 
 fn count_down(counts: &mut std::collections::HashMap<std::path::PathBuf, usize>, key: &Path) {
@@ -2634,39 +2681,47 @@ fn count_down(counts: &mut std::collections::HashMap<std::path::PathBuf, usize>,
 }
 
 impl UsedPaths {
-    /// Whether a file of `path`'s name (whatever its case) is reserved.
+    /// For the Ask preflight: no folders are held.
+    pub(crate) fn holding_no_folders() -> Self {
+        Self {
+            holds_no_folders: true,
+            ..Self::default()
+        }
+    }
+
+    /// Whether a file of `path`'s name is reserved.
     #[cfg(test)]
     fn contains(&self, path: &Path) -> bool {
-        self.names.contains_key(&without_case(path))
+        self.files.contains(path)
     }
 
     /// Whether a file of `path`'s name is reserved by another output than
     /// the one that reserved `own`.
     fn taken_by_others(&self, path: &Path, own: &[std::path::PathBuf]) -> bool {
-        let key = without_case(path);
-        let reserved = self.names.get(&key).copied().unwrap_or_default();
-        let own = own
-            .iter()
-            .filter(|own| self.files.contains(*own) && without_case(own) == key)
-            .count();
-        reserved > own
+        self.files.contains(path) && !own.iter().any(|own| own == path)
     }
 
-    /// Whether a reserved file lies in a folder at `path`: the run creates
-    /// that folder.
+    /// Whether a reserved file lies in a folder at `path` (the run creates
+    /// that folder), on a volume that ignores case also in a folder named
+    /// so but for case.
     fn holds_folder(&self, path: &Path) -> bool {
-        self.folders.contains_key(&without_case(path))
+        !self.holds_no_folders
+            && (self.folders.contains_key(path)
+                || self.folders_without_case.contains_key(&without_case(path))
+                    && ignores_case(path))
     }
 
     pub(crate) fn insert(&mut self, file: std::path::PathBuf) {
         if self.files.contains(&file) {
             return;
         }
-        let key = without_case(&file);
-        for folder in key.ancestors().skip(1) {
+        for folder in file.ancestors().skip(1) {
             *self.folders.entry(folder.to_path_buf()).or_default() += 1;
+            *self
+                .folders_without_case
+                .entry(without_case(folder))
+                .or_default() += 1;
         }
-        *self.names.entry(key).or_default() += 1;
         self.files.insert(file);
     }
 
@@ -2674,11 +2729,10 @@ impl UsedPaths {
         if !self.files.remove(file) {
             return;
         }
-        let key = without_case(file);
-        for folder in key.ancestors().skip(1) {
+        for folder in file.ancestors().skip(1) {
             count_down(&mut self.folders, folder);
+            count_down(&mut self.folders_without_case, &without_case(folder));
         }
-        count_down(&mut self.names, &key);
     }
 
     #[cfg(test)]
@@ -6319,11 +6373,20 @@ mod tests {
         ];
         let named = |files: [&str; 2]| files.map(|file| Some(file.to_string())).to_vec();
         // A camera's upper-case extension: the folder `client.JPG/` holds
-        // `client.jpg` (one name on macOS and Windows volumes).
+        // `client.jpg` where they are one name (macOS and Windows volumes);
+        // on a case-sensitive volume the second photo's root file is
+        // numbered past the first one's alone.
+        let probe = tempfile::tempdir().unwrap();
+        let one_name = super::ignores_case(&probe.path().join("x"));
         for original in ["client.jpg", "client.JPG"] {
+            let roots = if original == "client.JPG" && !one_name {
+                ["client.jpg", "client_1.jpg"]
+            } else {
+                ["client_1.jpg", "client_2.jpg"]
+            };
             let in_batch_order = vec![
-                named([&format!("{original}/client.jpg"), "client_1.jpg"]),
-                named([&format!("{original}/client_1.jpg"), "client_2.jpg"]),
+                named([&format!("{original}/client.jpg"), roots[0]]),
+                named([&format!("{original}/client_1.jpg"), roots[1]]),
             ];
             for workers in [1, 2] {
                 assert_eq!(
@@ -6373,8 +6436,8 @@ mod tests {
             tracking: None,
         };
         // Recipe `{orig}` (folder `client.jpg/`), then one at the root.
-        let plan_root = |policy: ExistingFiles| {
-            let used = std::sync::Mutex::new(UsedPaths::default());
+        let plan_root = |policy: ExistingFiles, used: UsedPaths| {
+            let used = std::sync::Mutex::new(used);
             let plan = |target: &ExportTarget| {
                 super::plan_output_path(
                     target,
@@ -6400,27 +6463,40 @@ mod tests {
         // Only the folder: Skip skips the root recipe, as when the folder
         // was created first; Keep both numbers it.
         assert!(matches!(
-            plan_root(ExistingFiles::Skip),
+            plan_root(ExistingFiles::Skip, UsedPaths::default()),
             Planned::Skip {
                 outcome: Outcome::SkippedExists,
                 ..
             }
         ));
         assert_eq!(
-            plan_root(ExistingFiles::KeepBoth).path(),
+            plan_root(ExistingFiles::KeepBoth, UsedPaths::default()).path(),
             out.join("client_1.jpg")
         );
-        // An earlier export's `client.jpg` on disk (the folder cannot be
-        // created): the preflight's plan reports it as an existing file,
-        // so Ask asks about it.
-        std::fs::write(out.join("client.jpg"), b"earlier").unwrap();
-        let Planned::Write { kept, path, .. } = plan_root(ExistingFiles::ReplaceIfChanged) else {
-            panic!("an unknown file is kept");
+        // The Ask preflight meets what is on disk before the export: no
+        // folder yet, nothing to ask about (review r2 of EXPN3).
+        let Planned::Write { kept, path, .. } = plan_root(
+            ExistingFiles::ReplaceIfChanged,
+            UsedPaths::holding_no_folders(),
+        ) else {
+            panic!("a free name is written");
         };
-        assert_eq!(kept, Some(Outcome::KeptBoth));
-        assert_eq!(path, out.join("client_1.jpg"));
+        assert_eq!((kept, path), (None, out.join("client.jpg")));
+        // An earlier export's `client.jpg` on disk (the folder cannot be
+        // created): it is met as an existing file, in the run and in the
+        // preflight, so Ask asks about it.
+        std::fs::write(out.join("client.jpg"), b"earlier").unwrap();
+        for used in [UsedPaths::default(), UsedPaths::holding_no_folders()] {
+            let Planned::Write { kept, path, .. } =
+                plan_root(ExistingFiles::ReplaceIfChanged, used)
+            else {
+                panic!("an unknown file is kept");
+            };
+            assert_eq!(kept, Some(Outcome::KeptBoth));
+            assert_eq!(path, out.join("client_1.jpg"));
+        }
         assert!(matches!(
-            plan_root(ExistingFiles::Skip),
+            plan_root(ExistingFiles::Skip, UsedPaths::default()),
             Planned::Skip {
                 outcome: Outcome::SkippedExists,
                 ..
@@ -6432,13 +6508,16 @@ mod tests {
     #[test]
     fn used_paths_reserve_the_folders_of_their_files() {
         let mut used = UsedPaths::default();
-        let (a, b) = (Path::new("/out/F/a.jpg"), Path::new("/out/f/b.jpg"));
+        let (a, b) = (Path::new("/out/f/a.jpg"), Path::new("/out/f/b.jpg"));
         used.insert(a.to_path_buf());
         used.insert(a.to_path_buf());
         used.insert(b.to_path_buf());
-        assert!(used.holds_folder(Path::new("/out/f")), "without case");
+        assert!(used.holds_folder(Path::new("/out/f")));
         assert!(!used.contains(Path::new("/out/f")), "a folder, not a file");
-        assert!(used.contains(Path::new("/out/f/A.JPG")), "without case");
+        assert!(
+            !UsedPaths::holding_no_folders().holds_folder(Path::new("/out/f")),
+            "the preflight holds no folders"
+        );
         used.remove(a);
         assert!(used.holds_folder(Path::new("/out/f")), "b is still inside");
         used.remove(a);
@@ -6450,14 +6529,21 @@ mod tests {
         assert!(!used.holds_folder(Path::new("/out/f")));
         assert!(!used.holds_folder(Path::new("/out")));
         assert_eq!(used.len(), 0);
-        // Names alike but for case, reserved by two outputs: each is taken
-        // for the other.
-        let (upper, lower) = (Path::new("/out/X.jpg"), Path::new("/out/x.jpg"));
-        used.insert(upper.to_path_buf());
-        assert!(!used.taken_by_others(upper, &[upper.to_path_buf()]));
-        used.insert(lower.to_path_buf());
-        assert!(used.taken_by_others(upper, &[upper.to_path_buf()]));
-        assert!(used.taken_by_others(lower, &[lower.to_path_buf()]));
+        // Alike but for case: held as the folder on disk would hold it.
+        let dir = tempfile::tempdir().unwrap();
+        let out = dir.path().join("Out");
+        std::fs::create_dir(&out).unwrap();
+        used.insert(out.join("client.JPG").join("client.jpg"));
+        let folder_on_disk = {
+            std::fs::create_dir(out.join("client.JPG")).unwrap();
+            let met = out.join("client.jpg").symlink_metadata().is_ok();
+            std::fs::remove_dir(out.join("client.JPG")).unwrap();
+            met
+        };
+        assert_eq!(super::ignores_case(&out.join("client.jpg")), folder_on_disk);
+        assert_eq!(used.holds_folder(&out.join("client.jpg")), folder_on_disk);
+        // File names are compared as named.
+        assert!(!used.contains(&out.join("client.JPG").join("CLIENT.jpg")));
     }
 
     /// Names reserved ahead are planned again right before the file is

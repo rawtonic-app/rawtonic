@@ -212,7 +212,9 @@ pub(crate) fn plan_collisions(
             .collect();
         let targets: Vec<&ExportTarget> = targets.iter().collect();
         let items = rawtonic_export::sidecars::plan_export_items(first.paths.clone());
-        let used = Mutex::new(crate::export_processing::UsedPaths::default());
+        // What is on disk before the export: folders the export will create
+        // are not asked about (EXPN3).
+        let used = Mutex::new(crate::export_processing::UsedPaths::holding_no_folders());
         for chunk in items.chunks(PIN_CHUNK) {
             let paths: Vec<String> = chunk.iter().map(|item| item.1.clone()).collect();
             let photos = pin_photos(
