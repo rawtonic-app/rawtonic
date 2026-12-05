@@ -102,6 +102,7 @@ import {
   cardToEject,
   companionRaws,
   onCard,
+  sameNameFiles,
   withImportKeywords,
   withRatings,
   type MemoryCard
@@ -694,7 +695,14 @@ export default function SessionWorkspace({ onNavigate, onSelectAlbum, nativeTitl
     ];
   }, [ingestOrder, sources, chosen]);
   const previewSource = form === 'ingest' ? (chosenInOrder[0] ?? null) : null;
-  const previewKey = `${previewSource}\n${template}\n${sequenceStart}\n${session?.manifest.name ?? ''}`;
+  // A RAW+JPEG pair comes in as one photograph named after its RAW: the
+  // backend makes the example from the RAW when the first file is the pair's
+  // JPEG, from the chosen files of that name (`session_naming_preview`).
+  const previewSameName = useMemo(
+    () => (previewSource ? sameNameFiles(previewSource, chosenInOrder) : []),
+    [previewSource, chosenInOrder]
+  );
+  const previewKey = `${previewSource}\n${previewSameName.join('\n')}\n${separateJpeg}\n${template}\n${sequenceStart}\n${session?.manifest.name ?? ''}`;
   useEffect(() => {
     if (!previewSource || !isTauri() || !validNamingTemplate(template, 'ingest') || !validSequenceStart(sequenceStart))
       return;
@@ -705,7 +713,9 @@ export default function SessionWorkspace({ onNavigate, onSelectAlbum, nativeTitl
         template,
         job: session?.manifest.name ?? '',
         sequence: sequenceStart,
-        sequenceStart
+        sequenceStart,
+        sameName: previewSameName,
+        separateJpeg
       })
         .then((result) => current && setNamePreview({ key: previewKey, result }))
         .catch(() => current && setNamePreview(null));
@@ -714,7 +724,7 @@ export default function SessionWorkspace({ onNavigate, onSelectAlbum, nativeTitl
       current = false;
       window.clearTimeout(timer);
     };
-  }, [previewKey, previewSource, template, sequenceStart, session?.manifest.name]);
+  }, [previewKey, previewSource, previewSameName, separateJpeg, template, sequenceStart, session?.manifest.name]);
   const [busy, setBusy] = useState(false);
   const [importing, setImporting] = useState(false);
   const [progress, setProgress] = useState<Progress | null>(null);

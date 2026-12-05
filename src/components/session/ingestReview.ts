@@ -70,6 +70,23 @@ export function companionRaws(files: string[], raw: string[]): Map<string, strin
   return pairs;
 }
 
+/** The files of `files` that share `first`'s folder and name (letter case
+ * aside, extensions apart), `first` included. The import dialog's example
+ * name sends them with the first photograph so the backend can tell, with
+ * the import's own pairing (`ingest::batch::pair_sources`, RAW told by
+ * content), whether `first` comes in as a RAW's companion and the example
+ * is made from that RAW (`session_naming_preview`). */
+export function sameNameFiles(first: string, files: string[]): string[] {
+  const key = (path: string) => {
+    const cut = Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\'));
+    const dot = path.lastIndexOf('.');
+    return `${path.slice(0, cut)}\n${(dot > cut + 1 ? path.slice(cut + 1, dot) : path.slice(cut + 1)).toLowerCase()}`;
+  };
+  const wanted = key(first);
+  const same = files.filter((path) => path === first || key(path) === wanted);
+  return same.includes(first) ? same : [first, ...same];
+}
+
 /** The import's metadata with the ratings of the photographs being imported
  * (`files`); the chosen preset as it is when nothing is rated, and null
  * when there is neither. A companion imported with its RAW (`pairs`,

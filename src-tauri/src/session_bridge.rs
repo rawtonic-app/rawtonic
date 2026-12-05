@@ -10,7 +10,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         Mutex, OnceLock,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
 };
 use tauri::{Emitter, Manager};
@@ -18,10 +18,41 @@ use tauri::{Emitter, Manager};
 static WRITE_LOCK: Mutex<()> = Mutex::new(());
 static CANCEL_IMPORT: AtomicBool = AtomicBool::new(false);
 static IMPORT_RUNNING: AtomicBool = AtomicBool::new(false);
-/// Set while an ingest runs (or the card is ejected) so the import grid's
-/// background capture-time read stops between files and never keeps a card
-/// busy (`session_ingest_capture_times`; `session_ingest_scan` clears it).
-static CAPTURE_TIMES_ABORT: AtomicBool = AtomicBool::new(false);
+/// The import grid's background capture-time reads (`session_ingest_capture_times`)
+/// belong to the dialog that listed the photographs: each dialog scan
+/// (`session_ingest_scan`, not the duplicate check of a photograph opened in
+/// Develop) starts a new generation in `CAPTURE_GRID`, a read keeps the
+/// generation it was asked in, and an import or an eject stops every read up
+/// to the current generation (`CAPTURE_STOPPED`). So a later scan of
+/// another dialog reads on while a read of the stopped dialog stays
+/// stopped, and a scan that is not a dialog's changes nothing.
+static CAPTURE_GRID: AtomicU64 = AtomicU64::new(1);
+static CAPTURE_STOPPED: AtomicU64 = AtomicU64::new(0);
+/// The capture-time reads running now, so an eject waits for their file.
+static CAPTURE_READS: rawtonic_ingest::capture::CaptureReads =
+    rawtonic_ingest::capture::CaptureReads::new();
+/// The longest an eject waits for a capture-time read under way, as a
+/// budget (not a measured read time: the reads of a CR3's boxes and a
+/// TIFF's late IFDs are unmeasured on real cards, `capture::capture_stamp`):
+/// a card that stalls must not hold the eject for good.
+const EJECT_READ_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// Stops the capture-time reads of the current dialog between files.
+fn stop_capture_reads() {
+    CAPTURE_STOPPED.fetch_max(CAPTURE_GRID.load(Ordering::Acquire), Ordering::AcqRel);
+}
+
+/// Whether a read asked in dialog generation `grid` is stopped.
+fn capture_read_stopped(grid: u64) -> bool {
+    CAPTURE_STOPPED.load(Ordering::Acquire) >= grid
+}
+
+/// `stop_capture_reads`, then waits (at most `limit`) for the file a read
+/// has open to be released. False when a read was still running at the limit.
+fn stop_capture_reads_and_wait(limit: std::time::Duration) -> bool {
+    stop_capture_reads();
+    CAPTURE_READS.wait_idle(limit)
+}
 static ACTIVE_LIBRARY: OnceLock<Mutex<Option<PathBuf>>> = OnceLock::new();
 
 fn active() -> &'static Mutex<Option<PathBuf>> {
@@ -1262,9 +1293,14 @@ pub async fn session_ingest_scan(
     paths: Vec<String>,
     resolve_duplicates: Option<bool>,
 ) -> Result<IngestScan, String> {
-    // A fresh dialog reads the card's times again: whatever a last import or
-    // eject stopped is no longer stopping the grid.
-    CAPTURE_TIMES_ABORT.store(false, Ordering::Release);
+    // A dialog's scan starts a new generation of capture-time reads: what a
+    // last import or eject stopped is no longer stopping this grid, and a
+    // read of the old one stays stopped. The duplicate check of a photograph
+    // opened in Develop (`resolve_duplicates`) is no dialog and leaves the
+    // reads of a running one alone.
+    if resolve_duplicates != Some(true) {
+        CAPTURE_GRID.fetch_add(1, Ordering::AcqRel);
+    }
     tauri::async_runtime::spawn_blocking(move || {
         let paths: Vec<PathBuf> = paths.into_iter().map(PathBuf::from).collect();
         let (files, truncated) = rawtonic_ingest::batch::expand_sources(
@@ -1495,15 +1531,20 @@ pub async fn session_ingest_capture_info(
 /// the file's modification time (marked in `dateSource`); null for a file that
 /// cannot be read. The grid asks in small batches in the background, so the
 /// scan itself never waits for it. A batch stops between files once an import
-/// begins or the card is ejected (`CAPTURE_TIMES_ABORT`), so a read never
+/// begins or the card is ejected (`stop_capture_reads`), so a read never
 /// keeps the card busy; paths after the stop are `null`. Read-only.
 #[tauri::command]
 pub async fn session_ingest_capture_times(
     paths: Vec<String>,
 ) -> Result<Vec<Option<rawtonic_ingest::capture::CaptureStamp>>, String> {
+    // The dialog this read is for: the current generation as it is asked.
+    let grid = CAPTURE_GRID.load(Ordering::Acquire);
     tauri::async_runtime::spawn_blocking(move || {
         let paths: Vec<PathBuf> = paths.into_iter().map(PathBuf::from).collect();
-        rawtonic_ingest::capture::capture_stamps(&paths, &CAPTURE_TIMES_ABORT)
+        // Registered before the stop signal is looked at, so an eject that
+        // stops the reads and then waits never misses this one.
+        let _running = CAPTURE_READS.enter();
+        rawtonic_ingest::capture::capture_stamps(&paths, || capture_read_stopped(grid))
     })
     .await
     .map_err(|e| e.to_string())
@@ -1512,7 +1553,14 @@ pub async fn session_ingest_capture_times(
 /// The name the ingest would give `source` with `template` (counter
 /// `sequence`, first `sequence_start`) in a library named `job`, filled from
 /// its EXIF and card sidecar, and where its capture date came from: the
-/// import dialog's preview. Reads the file's header and sidecar only.
+/// import dialog's preview. Reads the file's header and sidecar, and, to
+/// tell a RAW from a raster file for the pairing below, as much of the
+/// files of its name as the import's own RAW test reads (a TIFF's
+/// directories); no decode.
+/// `same_name` are the chosen files that share `source`'s folder and name
+/// (letter case aside): when the import brings `source` in as the companion
+/// of a RAW among them, the example is made from that RAW, as the import
+/// names the photograph (`example_photo`).
 #[tauri::command]
 pub async fn session_naming_preview(
     source: String,
@@ -1520,20 +1568,40 @@ pub async fn session_naming_preview(
     job: String,
     sequence: Option<u64>,
     sequence_start: Option<u64>,
+    same_name: Option<Vec<String>>,
+    separate_jpeg: Option<bool>,
 ) -> Result<rawtonic_ingest::NamePreview, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let start = sequence_start.unwrap_or(1);
-        rawtonic_ingest::preview_name(
-            &job,
+        let source = example_photo(
             Path::new(&source),
-            &template,
-            sequence.unwrap_or(start),
-            start,
-        )
-        .map_err(|e| format!("{e:#}"))
+            &same_name.unwrap_or_default(),
+            pair_raw(separate_jpeg),
+        );
+        rawtonic_ingest::preview_name(&job, &source, &template, sequence.unwrap_or(start), start)
+            .map_err(|e| format!("{e:#}"))
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+/// The file the import names the photograph `source` belongs to after: the
+/// RAW when `source` comes in as that RAW's companion (the import's own
+/// pairing, `batch::pair_sources`, over the chosen files of its name), else
+/// `source`.
+fn example_photo(
+    source: &Path,
+    same_name: &[String],
+    is_raw: Option<fn(&Path) -> bool>,
+) -> PathBuf {
+    let mut files: Vec<PathBuf> = same_name.iter().map(PathBuf::from).collect();
+    if !files.iter().any(|file| file == source) {
+        files.insert(0, source.to_path_buf());
+    }
+    rawtonic_ingest::batch::pair_sources(&files, is_raw)
+        .into_iter()
+        .find(|group| group.photo == source || group.companion.as_deref() == Some(source))
+        .map_or_else(|| source.to_path_buf(), |group| group.photo)
 }
 
 /// What `session-ingest-imported` reports for each photograph of an ingest,
@@ -1612,7 +1680,7 @@ pub async fn session_ingest(
     }
     // The import reads the card now; the grid's capture-time read must stop
     // between files, so eject (below) never finds the card busy.
-    CAPTURE_TIMES_ABORT.store(true, Ordering::Release);
+    stop_capture_reads();
     // The cancel flag is cleared when a run ends, not when it starts: a
     // Cancel pressed while this call was on its way still stops it.
     let library = PathBuf::from(&directory);
@@ -1733,7 +1801,7 @@ pub async fn session_ingest_resume(
         return Err("An ingest is already running".into());
     }
     // The card is being read again; the grid's capture-time read stops between files.
-    CAPTURE_TIMES_ABORT.store(true, Ordering::Release);
+    stop_capture_reads();
     let result = tauri::async_runtime::spawn_blocking(move || {
         let lib = Library::open(Path::new(&directory)).map_err(|e| e.to_string())?;
         // No ingest runs: jobs cut off after their last photograph are done.
@@ -2571,14 +2639,18 @@ pub async fn session_ingest_cards() -> Result<Vec<rawtonic_ingest::cards::Card>,
 
 /// Ejects the memory card mounted at `mount_point` (after an import, when
 /// the import dialog's option asks for it). Only a connected card; the
-/// system refuses while a file on it is open.
+/// system refuses while a file on it is open. A capture-time read under
+/// way is stopped and waited for (at most `EJECT_READ_WAIT`); other
+/// programs' open files are not ours to wait for.
 #[tauri::command]
 pub async fn session_eject_card(mount_point: String) -> Result<(), String> {
     // Nothing may read the card while it is being ejected: the running
     // capture-time read stops between files (the import itself set the same
-    // signal, in case the user ejects from elsewhere).
-    CAPTURE_TIMES_ABORT.store(true, Ordering::Release);
+    // signal, in case the user ejects from elsewhere) and the eject waits
+    // for the file it has open.
+    stop_capture_reads();
     tauri::async_runtime::spawn_blocking(move || {
+        stop_capture_reads_and_wait(EJECT_READ_WAIT);
         rawtonic_ingest::cards::eject(Path::new(&mount_point))
     })
     .await
@@ -2843,11 +2915,25 @@ pub async fn session_relink_folder(
 
 #[cfg(test)]
 mod tests {
+    /// The capture-time statics are process-wide: the tests that stop and
+    /// restart reads run one after the other.
+    static CAPTURE_STATE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    fn dialog_scan(dir: &std::path::Path, resolve_duplicates: Option<bool>) {
+        tauri::async_runtime::block_on(super::session_ingest_scan(
+            None,
+            vec![dir.to_string_lossy().into_owned()],
+            resolve_duplicates,
+        ))
+        .unwrap();
+    }
+
     /// An import or an eject stops the grid's capture-time read; the next
-    /// scan (a new dialog) lets it read again (IMPD2).
+    /// dialog scan lets it read again, the duplicate check of a photograph
+    /// opened in Develop does not (IMPD2, IMPD3).
     #[test]
-    fn a_new_scan_clears_the_capture_time_abort() {
-        use std::sync::atomic::Ordering;
+    fn only_a_dialog_scan_lets_stopped_capture_time_reads_go_on() {
+        let _serial = CAPTURE_STATE.lock().unwrap_or_else(|e| e.into_inner());
         let tmp = tempfile::tempdir().unwrap();
         let photo = tmp.path().join("a.jpg");
         std::fs::write(&photo, b"not a real photograph").unwrap();
@@ -2855,20 +2941,108 @@ mod tests {
         let times = |paths: Vec<String>| {
             tauri::async_runtime::block_on(super::session_ingest_capture_times(paths)).unwrap()
         };
-        super::CAPTURE_TIMES_ABORT.store(true, Ordering::Release);
+        dialog_scan(tmp.path(), None);
+        assert!(
+            times(vec![path.clone()])[0].is_some(),
+            "a fresh dialog reads"
+        );
+        super::stop_capture_reads();
         assert_eq!(
             times(vec![path.clone()]),
             vec![None],
             "stopped: nothing read"
         );
-        tauri::async_runtime::block_on(super::session_ingest_scan(
-            None,
-            vec![tmp.path().to_string_lossy().into_owned()],
-            None,
-        ))
-        .unwrap();
-        assert!(!super::CAPTURE_TIMES_ABORT.load(Ordering::Acquire));
-        assert!(times(vec![path])[0].is_some(), "read again after the scan");
+        // Develop's duplicate check of an external photo is no dialog.
+        dialog_scan(tmp.path(), Some(true));
+        assert_eq!(
+            times(vec![path.clone()]),
+            vec![None],
+            "a foreign scan does not lift the stop"
+        );
+        dialog_scan(tmp.path(), None);
+        assert!(
+            times(vec![path])[0].is_some(),
+            "read again after a dialog's scan"
+        );
+    }
+
+    /// The example name of a RAW+JPEG pair is made from the RAW the import
+    /// pairs it with, however the grid orders them or the RAW is told (the
+    /// import's own classification, injected here), IMPD3.
+    #[test]
+    fn the_example_of_a_pair_takes_the_raw() {
+        use std::path::{Path, PathBuf};
+        fn is_raw(path: &Path) -> bool {
+            // A `.tif` that is a camera RAW: told by content in the app,
+            // by extension plus the name here.
+            path.extension()
+                .and_then(|e| e.to_str())
+                .is_some_and(|e| matches!(e.to_ascii_lowercase().as_str(), "nef" | "tif"))
+        }
+        let same = |files: &[&str]| files.iter().map(|f| f.to_string()).collect::<Vec<_>>();
+        let jpg = Path::new("/c/A.JPG");
+        let pair = same(&["/c/A.JPG", "/c/a.TIF"]);
+        assert_eq!(
+            super::example_photo(jpg, &pair, Some(is_raw)),
+            PathBuf::from("/c/a.TIF")
+        );
+        // The RAW's own example, and a source without a partner.
+        assert_eq!(
+            super::example_photo(Path::new("/c/a.TIF"), &pair, Some(is_raw)),
+            PathBuf::from("/c/a.TIF")
+        );
+        assert_eq!(
+            super::example_photo(jpg, &same(&["/c/A.JPG"]), Some(is_raw)),
+            jpg
+        );
+        // Imported as separate photographs (no pairing): the JPEG is its own.
+        assert_eq!(super::example_photo(jpg, &pair, None), jpg);
+        // Two RAWs of the name are no pair.
+        let two = same(&["/c/A.JPG", "/c/A.NEF", "/c/A.TIF"]);
+        assert_eq!(super::example_photo(jpg, &two, Some(is_raw)), jpg);
+    }
+
+    /// A read asked in the stopped dialog stays stopped when another dialog
+    /// has scanned meanwhile (IMPD3).
+    #[test]
+    fn a_read_of_a_stopped_dialog_stays_stopped_after_a_new_scan() {
+        use std::sync::atomic::Ordering;
+        let _serial = CAPTURE_STATE.lock().unwrap_or_else(|e| e.into_inner());
+        let tmp = tempfile::tempdir().unwrap();
+        dialog_scan(tmp.path(), None);
+        let old = super::CAPTURE_GRID.load(Ordering::Acquire);
+        assert!(!super::capture_read_stopped(old));
+        super::stop_capture_reads();
+        dialog_scan(tmp.path(), None);
+        let new = super::CAPTURE_GRID.load(Ordering::Acquire);
+        assert!(super::capture_read_stopped(old), "the old dialog's read");
+        assert!(!super::capture_read_stopped(new), "the new dialog's read");
+    }
+
+    /// An eject waits for the read under way, no longer than its limit
+    /// (IMPD3).
+    #[test]
+    fn an_eject_waits_for_a_running_capture_time_read() {
+        use std::time::{Duration, Instant};
+        let _serial = CAPTURE_STATE.lock().unwrap_or_else(|e| e.into_inner());
+        assert!(super::stop_capture_reads_and_wait(Duration::ZERO), "idle");
+        // A read that holds its file past the limit: the eject goes on.
+        let read = super::CAPTURE_READS.enter();
+        let started = Instant::now();
+        assert!(!super::stop_capture_reads_and_wait(Duration::from_millis(
+            50
+        )));
+        assert!(started.elapsed() >= Duration::from_millis(50));
+        // A read that ends meanwhile: the eject goes on as soon as it has.
+        let started = Instant::now();
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                std::thread::sleep(Duration::from_millis(50));
+                drop(read);
+            });
+            assert!(super::stop_capture_reads_and_wait(Duration::from_secs(30)));
+        });
+        assert!(started.elapsed() < Duration::from_secs(20));
     }
 
     /// A delivered JPEG some library known to the app lists as a photo
@@ -3243,6 +3417,8 @@ mod tests {
 
     #[test]
     fn sony_hif_is_discovered_in_import_and_indexed_as_a_session_image() {
+        // Its dialog scan starts a capture-time generation (`CAPTURE_STATE`).
+        let _serial = CAPTURE_STATE.lock().unwrap_or_else(|e| e.into_inner());
         let temp = tempfile::tempdir().unwrap();
         let lib = Library::create(temp.path(), "Sony HEIF", Mode::Session).unwrap();
         let capture = lib.directory.join("Capture");

@@ -273,6 +273,43 @@ describe('Dropping photographs onto the window', () => {
     ]);
   });
 
+  it('asks for the example name of a RAW+JPEG pair with both files, the JPEG first in the grid (IMPD3)', async () => {
+    const base = vi.mocked(invoke).getMockImplementation()!;
+    vi.mocked(invoke).mockImplementation(async (command, args) => {
+      // The JPEG was taken first: the grid shows it before its RAW.
+      if (command === 'session_ingest_capture_times')
+        return (args as { paths: string[] }).paths.map((path) => ({
+          time: path.endsWith('.JPG') ? '2026-10-01T09:00:00' : '2026-10-01T09:00:01',
+          subsec: null,
+          dateSource: 'original'
+        }));
+      if (command === 'session_ingest_scan')
+        return {
+          files: [
+            { path: '/Volumes/CARD/DCIM/A.JPG', size: 10, duplicate: false },
+            { path: '/Volumes/CARD/DCIM/A.ARW', size: 1_000_000, duplicate: false }
+          ],
+          truncated: false
+        };
+      return base(command, args);
+    });
+    await open();
+    drop(['/Volumes/CARD/DCIM']);
+    await waitFor(() => expect(screen.getAllByRole('checkbox', { name: /^A\./ })).toHaveLength(2));
+    // The backend gets the JPEG first with the files of its name, and makes
+    // the example from the RAW it pairs it with.
+    await waitFor(() =>
+      expect(invoke).toHaveBeenCalledWith(
+        'session_naming_preview',
+        expect.objectContaining({
+          source: '/Volumes/CARD/DCIM/A.JPG',
+          sameName: ['/Volumes/CARD/DCIM/A.JPG', '/Volumes/CARD/DCIM/A.ARW'],
+          separateJpeg: false
+        })
+      )
+    );
+  });
+
   it("opens the ingest dialog with the dropped files' previews, and copies only the checked ones", async () => {
     const user = userEvent.setup();
     const navigate = await open();

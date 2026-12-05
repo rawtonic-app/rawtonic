@@ -4,6 +4,7 @@ import {
   cardInsertAction,
   cardToEject,
   companionRaws,
+  sameNameFiles,
   onCard,
   reviewKey,
   withRatings
@@ -59,6 +60,16 @@ describe('RAW+JPEG pairs', () => {
     });
     // Imported as separate photos: each keeps its own.
     expect(withRatings(null, ratings, files)!.ratings).toEqual(ratings);
+  });
+
+  it('the example name asks about the files of the first photograph’s name (IMPD3)', () => {
+    // File-name order puts A.JPG before A.NEF; the backend pairs them (the
+    // RAW is told by content there) and makes the example from the RAW.
+    const files = ['/c/A.JPG', '/c/a.tif', '/c/B.NEF', '/d/A.NEF', '/c/A.b.NEF'];
+    expect(sameNameFiles('/c/A.JPG', files)).toEqual(['/c/A.JPG', '/c/a.tif']);
+    expect(sameNameFiles('/c/B.NEF', files)).toEqual(['/c/B.NEF']);
+    expect(sameNameFiles('/c/A.JPG', [])).toEqual(['/c/A.JPG']);
+    expect(sameNameFiles('C:\\c\\A.JPG', ['C:\\c\\A.JPG', 'C:\\c\\a.nef'])).toEqual(['C:\\c\\A.JPG', 'C:\\c\\a.nef']);
   });
 });
 
