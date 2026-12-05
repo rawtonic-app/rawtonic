@@ -40,7 +40,7 @@ import {
   useAiModelLifecycle,
   warmUpAiMaskModelsAtLaunch
 } from './useAiMasking';
-import { computingLabelKey } from '../utils/aiMaskMode';
+import { aiMaskModeOf, computingLabelKey } from '../utils/aiMaskMode';
 import { debouncedSetHistory, useEditorStore } from '../store/useEditorStore';
 import { aiMaskModeKey, useProcessStore } from '../store/useProcessStore';
 import { useUIStore } from '../store/useUIStore';
@@ -610,6 +610,46 @@ describe('automatic AI masks from imported presets', () => {
     expect(useEditorStore.getState().history.map(promptsOf)).toEqual([undefined, [a], [a, b]]);
     act(() => useEditorStore.getState().undo());
     expect(promptsOf(useEditorStore.getState().adjustments)).toEqual([a]);
+    expect(subOf('sub-ai-subject')?.parameters.maskDataBase64).toBe('data:image/png;base64,AAAA');
+  });
+
+  it('tells the photographer when an Object click waits for memory, on the layer too, and ends it when it starts', async () => {
+    // G74 OBJW1: a click or box on an object starts only when it fits, as
+    // Subject and Sky; the backend says so with kind "object".
+    const pending = deferredMasks();
+    const object = layer('ai-subject', { maskDataBase64: null, grow: 0, feather: 0 });
+    useEditorStore.setState({
+      selectedImage: { path: '/s/a.NEF', isReady: true, isRaw: true, width: 3000, height: 2000 } as never,
+      adjustments: { ...structuredClone(INITIAL_ADJUSTMENTS), masks: [object] as never }
+    });
+    toast.warn.mockClear();
+    toast.dismiss.mockClear();
+    renderHook(() => useAiModelLifecycle(true));
+    const { result } = renderHook(() => useAiMasking());
+    await waitFor(() => expect(listeners.has(AI_MASK_MEMORY_WAIT_EVENT)).toBe(true));
+    const a = { type: 'point' as const, x: 10, y: 10 };
+    let click!: Promise<boolean>;
+    act(() => {
+      click = result.current.handleGenerateAiMask('sub-ai-subject', a, a, [a]);
+    });
+    await waitFor(() => expect(pending).toHaveLength(1));
+    const wait = { payload: { path: '/s/a.NEF', kind: 'object' } };
+    act(() => listeners.get(AI_MASK_MEMORY_WAIT_EVENT)?.(wait));
+    expect(toast.warn).toHaveBeenCalledTimes(1);
+    expect(toast.warn.mock.calls[0][0]).toMatch(/Not enough memory to select the object/);
+    expect(toast.warn.mock.calls[0][1]).toMatchObject({ toastId: 'ai-mask-memory-wait-object' });
+    // The layer computing says it waits for memory.
+    const modes = useProcessStore.getState().aiMaskModes;
+    expect(computingLabelKey(aiMaskModeOf('ai-subject', '/s/a.NEF', modes))).toBe('studio.masks.waitingForMemory');
+    // A Subject layer of the photo does not wait because the object does.
+    expect(aiMaskModeOf('ai-foreground', '/s/a.NEF', modes)).toBeUndefined();
+    act(() => listeners.get(AI_MASK_MEMORY_WAIT_END_EVENT)?.(wait));
+    expect(toast.dismiss).toHaveBeenCalledWith('ai-mask-memory-wait-object');
+    expect(aiMaskModeOf('ai-subject', '/s/a.NEF', useProcessStore.getState().aiMaskModes)).toBeUndefined();
+    await act(async () => {
+      pending[0]({ maskDataBase64: 'data:image/png;base64,AAAA' });
+      await click;
+    });
     expect(subOf('sub-ai-subject')?.parameters.maskDataBase64).toBe('data:image/png;base64,AAAA');
   });
 

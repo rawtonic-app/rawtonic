@@ -1,0 +1,3 @@
+### Fixes
+
+- **An object click or box waits for free memory and says so, as Subject and Sky already do.** On a computer short of memory, selecting an object could start anyway and push the system into swapping. It now waits until there is room: a notice says why, the layer shows "waiting for memory", and the selection is made by itself as soon as memory is free. Your click is never dropped; switching to another photo stops the wait. If the app lets the photo's prepared object data go while the click waits, the click now plans for rebuilding it instead of running short. The selection itself does not change.

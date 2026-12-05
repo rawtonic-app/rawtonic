@@ -14,7 +14,7 @@ import {
 import i18n from 'i18next';
 import { notify } from '../activity/notify';
 import { debouncedSetHistory, useEditorStore } from '../store/useEditorStore';
-import { aiMaskModeKey, useProcessStore } from '../store/useProcessStore';
+import { aiMaskModeKey, type AiMaskModeKind, useProcessStore } from '../store/useProcessStore';
 import { useUIStore } from '../store/useUIStore';
 import { useEditorActions } from './useEditorActions';
 import { Adjustments, MaskContainer, Coord } from '../utils/adjustments';
@@ -118,15 +118,21 @@ const USE_REPORT_INTERVAL_MS = 30_000;
 /** Event of `ai_lifecycle::UNLOADED_EVENT`. */
 export const AI_MODELS_UNLOADED_EVENT = 'ai-models-unloaded';
 
-/** `ai_commands::MEMORY_WAIT_EVENT`: a Subject or Sky mask asked for does not
- * start for want of memory; it starts by itself when memory is free (G74/BRK2).
+/** `ai_commands::MEMORY_WAIT_EVENT`: a Subject or Sky mask, or an Object click
+ * or box (OBJW1), asked for does not start for want of memory; it starts by
+ * itself when memory is free (G74/BRK2).
  * `MEMORY_WAIT_END_EVENT` follows when that wait ends, however it ends. */
 export const AI_MASK_MEMORY_WAIT_EVENT = 'ai-mask-memory-wait';
 export const AI_MASK_MEMORY_WAIT_END_EVENT = 'ai-mask-memory-wait-end';
 export interface AiMaskMemoryWait {
   path: string;
-  kind: 'subject' | 'sky';
+  kind: AiMaskModeKind;
 }
+const MEMORY_WAIT_TEXT = {
+  subject: 'editor.ai.memoryWaitSubject',
+  sky: 'editor.ai.memoryWaitSky',
+  object: 'editor.ai.memoryWaitObject'
+} as const satisfies Record<AiMaskModeKind, string>;
 const memoryWaitNotice = (kind: AiMaskMemoryWait['kind']) => `ai-mask-memory-wait-${kind}`;
 /** Waits for memory under way, by kind and photo. */
 const memoryWaits = new Map<string, number>();
@@ -142,7 +148,7 @@ export function noteAiMaskMemoryWait(wait: AiMaskMemoryWait) {
   useProcessStore.getState().setAiMaskMode(aiMaskModeKey(wait.kind, wait.path), 'waitingMemory');
   if (useEditorStore.getState().selectedImage?.path !== wait.path) return;
   noticeFor.set(wait.kind, wait.path);
-  notify.warn(i18n.t(wait.kind === 'sky' ? 'editor.ai.memoryWaitSky' : 'editor.ai.memoryWaitSubject'), {
+  notify.warn(i18n.t(MEMORY_WAIT_TEXT[wait.kind]), {
     toastId: memoryWaitNotice(wait.kind),
     source: 'ai'
   });
