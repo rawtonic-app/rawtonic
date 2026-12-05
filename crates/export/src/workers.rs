@@ -130,6 +130,39 @@ mod tests {
     }
 
     #[test]
+    fn memory_work_made_ahead_has_taken_counts_as_free() {
+        use rawtonic_runtime::memory_budget::{Class, Held, MB, spent_by_speculative};
+        // G74/AILPB3M e1 (Lenovo, 14 GB): the export of 8 photos started
+        // with 4.7 GB free while the Subject load made ahead (granted 2017 MB
+        // with the app at 2233 MB, the app ~4650 MB then) ran; it ended 15 s
+        // later. Counted on what is free alone the whole batch ran on one
+        // worker (71 s); the cold runs after the load had 6.5-6.8 GB free
+        // and 2 workers (58-59 s).
+        let free = 47 * (1u64 << 30) / 10;
+        let ahead = Held {
+            id: 1,
+            class: Class::Speculative,
+            estimate: 2017 * MB,
+            app_at_start: Some(2233 * MB),
+            exclusive: true,
+            cancellable: false,
+            cancelled_for: None,
+        };
+        assert_eq!(export_workers(8, 12, free), 1);
+        let coming_back = spent_by_speculative(&[ahead], Some(4650 * MB));
+        assert_eq!(coming_back, 2017 * MB);
+        assert_eq!(export_workers(8, 12, free + coming_back), 2);
+        // A run the photographer asked for does not end on its own: the
+        // same memory held by it leaves the batch at one worker.
+        let asked = Held {
+            class: Class::Asked,
+            ..ahead
+        };
+        let held_by_asked = spent_by_speculative(&[asked], Some(4650 * MB));
+        assert_eq!(export_workers(8, 12, free + held_by_asked), 1);
+    }
+
+    #[test]
     fn every_job_runs_once_and_results_keep_their_order() {
         let pools = lane_pools(3, 2, "test-lane", || {});
         let ran = std::sync::atomic::AtomicUsize::new(0);

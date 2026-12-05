@@ -354,6 +354,28 @@ pub fn unspent(held: &[Held], app_now: Option<u64>) -> u64 {
     total.saturating_sub(per.min(since_oldest))
 }
 
+/// What the speculative (P3) reservations in `held` have already taken of
+/// the app's memory at `app_now`, counted like `unspent` (per reservation at
+/// most its estimate, growth shared between them once): work made ahead
+/// that ends by itself or is told to stop, so this memory comes back. A
+/// batch export counts it as free when it picks its workers: a Subject
+/// load made ahead took ~2 GB at the start of a Lenovo export and froze
+/// the whole batch to one worker although it ended 15 s later (G74/AILPB5).
+/// Unknown app memory: nothing counts as taken.
+pub fn spent_by_speculative(held: &[Held], app_now: Option<u64>) -> u64 {
+    let Some(now) = app_now else {
+        return 0;
+    };
+    let speculative: Vec<&Held> = held
+        .iter()
+        .filter(|h| h.class == Class::Speculative)
+        .collect();
+    let growth = |h: &Held| h.app_at_start.map_or(0, |start| now.saturating_sub(start));
+    let per: u64 = speculative.iter().map(|h| h.estimate.min(growth(h))).sum();
+    let since_oldest = speculative.iter().map(|h| growth(h)).max().unwrap_or(0);
+    per.min(since_oldest)
+}
+
 /// What `decide` reads besides the request.
 #[derive(Clone, Copy, Debug)]
 pub struct Situation<'a> {
@@ -1576,6 +1598,34 @@ mod tests {
             held(2, Class::Asked, 2 * GB, 3 * GB),
         ];
         assert_eq!(unspent(&h, Some(4 * GB)), 3 * GB);
+    }
+
+    #[test]
+    fn only_what_speculative_work_has_taken_comes_back() {
+        // G74/AILPB3M e1 on the Lenovo: the Subject load made ahead was
+        // granted 2017 MB with the app at 2233 MB; at the export's start
+        // the app was ~4650 MB: all 2017 MB of it are taken and come back.
+        let ahead = held(1, Class::Speculative, 2017 * MB, 2233 * MB);
+        assert_eq!(spent_by_speculative(&[ahead], Some(4650 * MB)), 2017 * MB);
+        // Just started: only what it took so far.
+        assert_eq!(spent_by_speculative(&[ahead], Some(2733 * MB)), 500 * MB);
+        // A run the photographer asked for and photos of an export do not
+        // end on their own: they never count.
+        let click = held(2, Class::Asked, 3492 * MB, 2233 * MB);
+        let photo = held(3, Class::Export, 1100 * MB, 2233 * MB);
+        assert_eq!(spent_by_speculative(&[click, photo], Some(6 * GB)), 0);
+        assert_eq!(
+            spent_by_speculative(&[ahead, click, photo], Some(4650 * MB)),
+            2017 * MB
+        );
+        // Growth two speculative jobs share counts once.
+        let decode = held(4, Class::Speculative, 2440 * MB, 2233 * MB);
+        assert_eq!(
+            spent_by_speculative(&[ahead, decode], Some(3233 * MB)),
+            1000 * MB
+        );
+        // App memory unknown: nothing.
+        assert_eq!(spent_by_speculative(&[ahead], None), 0);
     }
 
     #[test]
