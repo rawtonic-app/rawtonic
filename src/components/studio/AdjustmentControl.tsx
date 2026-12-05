@@ -530,8 +530,14 @@ export default memo(function AdjustmentControl({
             // up to half a thumb), and the drag can slow down.
             e.preventDefault();
             // Commit an edited number field before the drag reads pending.current.
-            e.currentTarget.focus();
             e.currentTarget.setPointerCapture(e.pointerId);
+            // The drag keeps the track focused (edits, keys, Arrow still work),
+            // but a pointer drag must not draw the keyboard's focus ring: WebKit
+            // treats the script focus below as :focus-visible. The attribute is
+            // the robust view of how focus was reached; the CSS clears the ring
+            // for it in every browser (styles.css .adjustment-track[data-pointer-focus]).
+            e.currentTarget.setAttribute('data-pointer-focus', '');
+            e.currentTarget.focus({ focusVisible: false });
             const left = (box.left || 0) + THUMB / 2;
             // The interaction starts before any value is sent: a jump to the
             // pointer is part of the drag (one history step), not a step of
@@ -587,7 +593,10 @@ export default memo(function AdjustmentControl({
           if (dragged) e.currentTarget.blur();
         }}
         onPointerCancel={end}
-        onBlur={() => {
+        onBlur={(e) => {
+          // A focus reached by pointer no longer applies once the track loses
+          // focus: a later Tab-in shows the keyboard ring again.
+          e.currentTarget.removeAttribute('data-pointer-focus');
           settleClick.current();
           if (active.current) end();
         }}

@@ -41,6 +41,25 @@ describe('professional adjustment control', () => {
     expect(document.activeElement).toBe(document.body);
     expect(slider.closest('.adjustment-control')!.classList.contains('is-active')).toBe(false);
   });
+  it('marks a pointer press on the track so its focus never draws a ring', () => {
+    const { slider, change } = exposure();
+    const focusSpy = vi.spyOn(slider, 'focus');
+    fireEvent.pointerDown(slider, { button: 0, clientX: 57.5, clientY: 10, pointerId: 1 });
+    expect(change).not.toHaveBeenCalled();
+    // A pointer drag focuses the track without :focus-visible and marks it so
+    // the CSS can suppress the ring (WebKit that ignored the focus options
+    // still matches data-pointer-focus in styles.css).
+    expect(focusSpy).toHaveBeenCalledWith({ focusVisible: false });
+    expect(slider.getAttribute('data-pointer-focus')).toBe('');
+    // Any blur clears the marker: Tab/Arrow back in shows the keyboard ring.
+    fireEvent.blur(slider);
+    expect(slider.hasAttribute('data-pointer-focus')).toBe(false);
+  });
+  it('leaves no pointer-focus marker for a purely keyboard focus', () => {
+    const { slider } = exposure();
+    slider.focus();
+    expect(slider.hasAttribute('data-pointer-focus')).toBe(false);
+  });
   it('moves the thumb to a press beside it, then drags from there', () => {
     const calls: string[] = [];
     const change = vi.fn((v: number) => calls.push(`change ${v}`));

@@ -211,6 +211,14 @@
     outline: 2px solid var(--studio-accent, #8fb4cf);
     outline-offset: 2px;
   }
+  /* A track whose focus came from a pointer drag (data-pointer-focus set in
+     AdjustmentControl.tsx and cleared on blur) shows no ring: Lightroom and
+     Capture One show none after a click. Tab or Arrow focus keeps the ring.
+     The checkbox/radio ring (a box-shadow) is untouched. The :where() selector
+     above has no specificity, so this always wins over it. */
+  input.adjustment-track[data-pointer-focus]:focus-visible {
+    outline: none;
+  }
 
   .enable-color-transitions *,
   .enable-color-transitions *::before,
