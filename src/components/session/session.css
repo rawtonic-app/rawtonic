@@ -807,6 +807,7 @@
   display: grid;
   gap: 8px;
   justify-content: space-between;
+  align-content: start;
 }
 .session-ingest-tile {
   display: grid;
@@ -1034,6 +1035,57 @@
   width: 72px;
   accent-color: var(--studio-accent-fill);
   cursor: pointer;
+}
+.session-ingest-sort {
+  padding: 2px 6px;
+  background: var(--app-bg-primary);
+  border: 1px solid var(--app-border-color);
+  border-radius: 5px;
+  color: var(--app-text-primary);
+  font-size: 12px;
+}
+.session-ingest-preview-bar > .session-ingest-reading {
+  margin-right: 0;
+  color: var(--studio-shade-muted);
+}
+/* A day's header in the import grid: a checkbox with the day, its photo count
+   and a note when some times are file dates. */
+.session-ingest-day {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  box-sizing: border-box;
+  padding-bottom: 6px;
+  font-size: 12px;
+  color: var(--app-text-secondary);
+}
+.session-ingest-day-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--app-text-primary);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+.session-ingest-day-check .session-ingest-check {
+  position: static;
+  flex: none;
+}
+.session-ingest-day-check.is-checked .session-ingest-check {
+  border-color: var(--studio-accent);
+  background: var(--studio-accent-fill);
+}
+.session-ingest-day-check:focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+.session-ingest-day-note {
+  color: var(--studio-shade-warning);
 }
 /* The import dialog's large view: over the dialog, nearly window-sized. */
 /* The large view fills the window less a margin. The dialog, which clips

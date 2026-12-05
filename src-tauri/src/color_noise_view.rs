@@ -460,6 +460,7 @@ pub(crate) fn applies(
                     .gpu_pyramid))
         && (filtered || rawtonic_engine::recipe_versions::FringeVersion::of(recipe).enabled())
         && !crate::image_loader::has_base_retouch(recipe)
+        && !rawtonic_engine::negative::is_active(recipe)
         && adjustments.mask_adjustments
             [..(adjustments.mask_count as usize).min(adjustments.mask_adjustments.len())]
             .iter()

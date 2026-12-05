@@ -471,10 +471,16 @@ export function useImageProcessing(
         else if (errorCode(err) !== 'cancelled') {
           console.error('Failed to apply adjustments:', err);
         }
-        // The native worker could not render at all (e.g. an invalid GPU shader).
-        // Say so instead of leaving a stale or black frame; one toast at a time.
+        // The native worker could not render at all (e.g. an invalid GPU shader,
+        // or an offline RAW whose Before comparison has no matching stored proxy).
+        // Say so instead of leaving a stale frame or false Before badge; one toast at a time.
         if (errorCode(err) === 'render_failed') {
           notify.error(errorMessage(err), { toastId: PREVIEW_RENDER_FAILED });
+          setEditor((state) =>
+            state.showOriginal || state.toolBefore
+              ? { showOriginal: false, toolBefore: null, previewOverride: null }
+              : state
+          );
         }
         if (!dragging) {
           setEditor((state) => {
@@ -711,6 +717,7 @@ export function useImageProcessing(
   const developWideBlack = sourceDevelop?.wideBlack;
   const developHighlightRatios = sourceDevelop?.highlightRatios;
   const developCameraPlaneWarp = sourceDevelop?.cameraPlaneWarp;
+  const developRawTransmission = sourceDevelop?.rawTransmission;
   // The preferences' revision a develop is for: a change while it runs asks
   // for another one (`decode-preferences-changed`).
   const staleRevision = selectedImage?.decoderStale ?? 0;
@@ -737,6 +744,7 @@ export function useImageProcessing(
     const wideBlack = developWideBlack;
     const highlightRatios = developHighlightRatios;
     const cameraPlaneWarp = developCameraPlaneWarp;
+    const rawTransmission = developRawTransmission;
     const revision = current.decoderStale ?? 0;
     const changesAiDenoise =
       !sameAiDenoiseAmount(amount, current.aiDenoise ?? 0) ||
@@ -755,6 +763,7 @@ export function useImageProcessing(
     const changesWideBlack = wideBlack !== current.wideBlack;
     const changesHighlights = highlightRatios !== current.highlightRatios;
     const changesWarp = cameraPlaneWarp !== current.cameraPlaneWarp;
+    const changesTransmission = rawTransmission !== current.rawTransmission;
     const request = ++sourceDevelopRequestRef.current;
     const settleBusy = () => {
       if (request === sourceDevelopRequestRef.current && useEditorStore.getState().aiDenoiseBusy)
@@ -777,7 +786,8 @@ export function useImageProcessing(
       borderBlack,
       wideBlack,
       highlightRatios,
-      cameraPlaneWarp
+      cameraPlaneWarp,
+      rawTransmission
     })
       .then((applied) => {
         const editor = useEditorStore.getState();
@@ -809,7 +819,8 @@ export function useImageProcessing(
             ...(borderBlack === undefined ? {} : { borderBlack }),
             ...(wideBlack === undefined ? {} : { wideBlack }),
             ...(highlightRatios === undefined ? {} : { highlightRatios }),
-            ...(cameraPlaneWarp === undefined ? {} : { cameraPlaneWarp })
+            ...(cameraPlaneWarp === undefined ? {} : { cameraPlaneWarp }),
+            ...(rawTransmission === undefined ? {} : { rawTransmission })
           }
         });
         const targetRes = currentResRef.current;
@@ -856,7 +867,8 @@ export function useImageProcessing(
                   ...(!changesAiDenoise && changesBorderBlack ? { borderBlackFailed: borderBlack } : {}),
                   ...(!changesAiDenoise && changesWideBlack ? { wideBlackFailed: wideBlack } : {}),
                   ...(!changesAiDenoise && changesHighlights ? { highlightRatiosFailed: highlightRatios } : {}),
-                  ...(!changesAiDenoise && changesWarp ? { cameraPlaneWarpFailed: cameraPlaneWarp } : {})
+                  ...(!changesAiDenoise && changesWarp ? { cameraPlaneWarpFailed: cameraPlaneWarp } : {}),
+                  ...(!changesAiDenoise && changesTransmission ? { rawTransmissionFailed: rawTransmission } : {})
                 }
               }
             : {})
@@ -891,6 +903,7 @@ export function useImageProcessing(
     developWideBlack,
     developHighlightRatios,
     developCameraPlaneWarp,
+    developRawTransmission,
     staleRevision,
     setEditor,
     previewQueue,

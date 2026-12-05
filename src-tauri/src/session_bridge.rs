@@ -18,6 +18,10 @@ use tauri::{Emitter, Manager};
 static WRITE_LOCK: Mutex<()> = Mutex::new(());
 static CANCEL_IMPORT: AtomicBool = AtomicBool::new(false);
 static IMPORT_RUNNING: AtomicBool = AtomicBool::new(false);
+/// Set while an ingest runs (or the card is ejected) so the import grid's
+/// background capture-time read stops between files and never keeps a card
+/// busy (`session_ingest_capture_times`; `session_ingest_scan` clears it).
+static CAPTURE_TIMES_ABORT: AtomicBool = AtomicBool::new(false);
 static ACTIVE_LIBRARY: OnceLock<Mutex<Option<PathBuf>>> = OnceLock::new();
 
 fn active() -> &'static Mutex<Option<PathBuf>> {
@@ -622,7 +626,7 @@ fn with_library_snapshots<'a>(
 
 /// The folder an output is written into; "." for a bare file name (a relative
 /// `--output` of the headless export), whose parent is the empty path.
-pub use rawtonic_export::output::{output_folder, write_new_output};
+pub use rawtonic_export::output::write_new_output;
 
 /// The photographs in a session folder (its working folders, not caches,
 /// Trash or outputs), in walk order. Hidden files and folders are skipped,
@@ -1258,6 +1262,9 @@ pub async fn session_ingest_scan(
     paths: Vec<String>,
     resolve_duplicates: Option<bool>,
 ) -> Result<IngestScan, String> {
+    // A fresh dialog reads the card's times again: whatever a last import or
+    // eject stopped is no longer stopping the grid.
+    CAPTURE_TIMES_ABORT.store(false, Ordering::Release);
     tauri::async_runtime::spawn_blocking(move || {
         let paths: Vec<PathBuf> = paths.into_iter().map(PathBuf::from).collect();
         let (files, truncated) = rawtonic_ingest::batch::expand_sources(
@@ -1483,6 +1490,25 @@ pub async fn session_ingest_capture_info(
     .map_err(|e| e.to_string())
 }
 
+/// When each of `paths` was taken, in the same order, for the import grid's
+/// sort and day groups: the EXIF capture time from the start of the file, else
+/// the file's modification time (marked in `dateSource`); null for a file that
+/// cannot be read. The grid asks in small batches in the background, so the
+/// scan itself never waits for it. A batch stops between files once an import
+/// begins or the card is ejected (`CAPTURE_TIMES_ABORT`), so a read never
+/// keeps the card busy; paths after the stop are `null`. Read-only.
+#[tauri::command]
+pub async fn session_ingest_capture_times(
+    paths: Vec<String>,
+) -> Result<Vec<Option<rawtonic_ingest::capture::CaptureStamp>>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let paths: Vec<PathBuf> = paths.into_iter().map(PathBuf::from).collect();
+        rawtonic_ingest::capture::capture_stamps(&paths, &CAPTURE_TIMES_ABORT)
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
 /// The name the ingest would give `source` with `template` (counter
 /// `sequence`, first `sequence_start`) in a library named `job`, filled from
 /// its EXIF and card sidecar, and where its capture date came from: the
@@ -1584,6 +1610,9 @@ pub async fn session_ingest(
     if IMPORT_RUNNING.swap(true, Ordering::AcqRel) {
         return Err("An ingest is already running".into());
     }
+    // The import reads the card now; the grid's capture-time read must stop
+    // between files, so eject (below) never finds the card busy.
+    CAPTURE_TIMES_ABORT.store(true, Ordering::Release);
     // The cancel flag is cleared when a run ends, not when it starts: a
     // Cancel pressed while this call was on its way still stops it.
     let library = PathBuf::from(&directory);
@@ -1703,6 +1732,8 @@ pub async fn session_ingest_resume(
     if IMPORT_RUNNING.swap(true, Ordering::AcqRel) {
         return Err("An ingest is already running".into());
     }
+    // The card is being read again; the grid's capture-time read stops between files.
+    CAPTURE_TIMES_ABORT.store(true, Ordering::Release);
     let result = tauri::async_runtime::spawn_blocking(move || {
         let lib = Library::open(Path::new(&directory)).map_err(|e| e.to_string())?;
         // No ingest runs: jobs cut off after their last photograph are done.
@@ -2543,6 +2574,10 @@ pub async fn session_ingest_cards() -> Result<Vec<rawtonic_ingest::cards::Card>,
 /// system refuses while a file on it is open.
 #[tauri::command]
 pub async fn session_eject_card(mount_point: String) -> Result<(), String> {
+    // Nothing may read the card while it is being ejected: the running
+    // capture-time read stops between files (the import itself set the same
+    // signal, in case the user ejects from elsewhere).
+    CAPTURE_TIMES_ABORT.store(true, Ordering::Release);
     tauri::async_runtime::spawn_blocking(move || {
         rawtonic_ingest::cards::eject(Path::new(&mount_point))
     })
@@ -2806,19 +2841,36 @@ pub async fn session_relink_folder(
     .map_err(|e| e.to_string())?
 }
 
-/// Encode generated images into a temporary file without ever replacing a source.
-pub fn save_new_image(image: &image::DynamicImage, path: &Path) -> anyhow::Result<()> {
-    let parent = output_folder(path).ok_or_else(|| anyhow::anyhow!("No output folder"))?;
-    let mut temp = rawtonic_fs::temp::file_for(path)?;
-    image.write_to(temp.as_file_mut(), image::ImageFormat::from_path(path)?)?;
-    temp.as_file().sync_all()?;
-    rawtonic_fs::no_clobber::persist(temp, path)?;
-    rawtonic_fs::sync_dir(parent)?;
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
+    /// An import or an eject stops the grid's capture-time read; the next
+    /// scan (a new dialog) lets it read again (IMPD2).
+    #[test]
+    fn a_new_scan_clears_the_capture_time_abort() {
+        use std::sync::atomic::Ordering;
+        let tmp = tempfile::tempdir().unwrap();
+        let photo = tmp.path().join("a.jpg");
+        std::fs::write(&photo, b"not a real photograph").unwrap();
+        let path = photo.to_string_lossy().into_owned();
+        let times = |paths: Vec<String>| {
+            tauri::async_runtime::block_on(super::session_ingest_capture_times(paths)).unwrap()
+        };
+        super::CAPTURE_TIMES_ABORT.store(true, Ordering::Release);
+        assert_eq!(
+            times(vec![path.clone()]),
+            vec![None],
+            "stopped: nothing read"
+        );
+        tauri::async_runtime::block_on(super::session_ingest_scan(
+            None,
+            vec![tmp.path().to_string_lossy().into_owned()],
+            None,
+        ))
+        .unwrap();
+        assert!(!super::CAPTURE_TIMES_ABORT.load(Ordering::Acquire));
+        assert!(times(vec![path])[0].is_some(), "read again after the scan");
+    }
+
     /// A delivered JPEG some library known to the app lists as a photo
     /// (registered in place in a catalog elsewhere) is someone's original:
     /// Replace if changed never replaces it, whichever library the export
@@ -3923,9 +3975,15 @@ mod tests {
 
     #[test]
     fn outputs_with_a_bare_file_name_are_written_into_the_current_folder() {
-        assert_eq!(output_folder(Path::new("out.jpg")), Some(Path::new(".")));
-        assert_eq!(output_folder(Path::new("a/out.jpg")), Some(Path::new("a")));
-        assert_eq!(output_folder(Path::new("/")), None);
+        assert_eq!(
+            rawtonic_export::output::output_folder(Path::new("out.jpg")),
+            Some(Path::new("."))
+        );
+        assert_eq!(
+            rawtonic_export::output::output_folder(Path::new("a/out.jpg")),
+            Some(Path::new("a"))
+        );
+        assert_eq!(rawtonic_export::output::output_folder(Path::new("/")), None);
     }
 
     /// UXR3 D2 review round 1: Undo of an import puts a photograph back to
@@ -4096,8 +4154,6 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let output = temp.path().join("original.png");
         fs::write(&output, b"existing original").unwrap();
-        let img = image::DynamicImage::new_rgb8(2, 2);
-        assert!(save_new_image(&img, &output).is_err());
         assert!(write_new_output(&output, b"replacement").is_err());
         assert_eq!(fs::read(&output).unwrap(), b"existing original");
         assert_eq!(fs::read_dir(temp.path()).unwrap().count(), 1);

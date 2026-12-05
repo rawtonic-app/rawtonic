@@ -646,6 +646,10 @@ export default function SessionWorkspace({ onNavigate, onSelectAlbum, nativeTitl
   const [importAfterCreate, setImportAfterCreate] = useState(false);
   const [sources, setSources] = useState<IngestCandidate[]>([]);
   const [chosen, setChosen] = useState<Set<string>>(new Set());
+  // The grid's shown order (capture time or file name, whatever the sort
+  // chose), which the import copies and sequences in; null: the grid has not
+  // mounted yet, keep the scan order rather than an empty list.
+  const [ingestOrder, setIngestOrder] = useState<string[] | null>(null);
   // Star ratings given in the import dialog, applied to the imported copies.
   const [ratings, setRatings] = useState<Record<string, number>>({});
   // Memory cards connected now, offered as one-click sources.
@@ -676,7 +680,20 @@ export default function SessionWorkspace({ onNavigate, onSelectAlbum, nativeTitl
   // chosen photograph's own EXIF and card sidecar, for the template,
   // counter and photograph it was made for.
   const [namePreview, setNamePreview] = useState<{ key: string; result: NamePreview } | null>(null);
-  const previewSource = form === 'ingest' ? (sources.find((file) => chosen.has(file.path))?.path ?? null) : null;
+  // The chosen photographs in the order the grid shows them (capture time or
+  // file name, whatever the sort chose): the order the import copies and
+  // numbers (`{seq}`) them in, and the first one is the example name's.
+  // Photographs not in the grid's list (the grid mounted after this) keep the
+  // scan order, last.
+  const chosenInOrder = useMemo(() => {
+    const ordered = ingestOrder ?? [];
+    const shown = new Set(ordered);
+    return [
+      ...ordered.filter((path) => chosen.has(path)),
+      ...sources.filter((file) => chosen.has(file.path) && !shown.has(file.path)).map((file) => file.path)
+    ];
+  }, [ingestOrder, sources, chosen]);
+  const previewSource = form === 'ingest' ? (chosenInOrder[0] ?? null) : null;
   const previewKey = `${previewSource}\n${template}\n${sequenceStart}\n${session?.manifest.name ?? ''}`;
   useEffect(() => {
     if (!previewSource || !isTauri() || !validNamingTemplate(template, 'ingest') || !validSequenceStart(sequenceStart))
@@ -1845,6 +1862,7 @@ export default function SessionWorkspace({ onNavigate, onSelectAlbum, nativeTitl
     if (replace) {
       listed.current = [];
       setSources([]);
+      setIngestOrder(null);
       setChosen(new Set());
       setRatings({});
       scansRunning.current = 0;
@@ -2054,7 +2072,7 @@ export default function SessionWorkspace({ onNavigate, onSelectAlbum, nativeTitl
   const ingest = async (event: React.FormEvent) => {
     event.preventDefault();
     if (!session) return;
-    const files = sources.filter((file) => chosen.has(file.path)).map((file) => file.path);
+    const files = chosenInOrder;
     if (!files.length) return;
     const adding = ingestMode === 'add';
     try {
@@ -3041,6 +3059,7 @@ export default function SessionWorkspace({ onNavigate, onSelectAlbum, nativeTitl
                     onSelectedChange={setChosen}
                     ratings={ratings}
                     onRatingsChange={setRatings}
+                    onOrderChange={setIngestOrder}
                   />
                 ) : (
                   <div className="session-ingest-empty">

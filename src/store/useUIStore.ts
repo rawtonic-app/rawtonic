@@ -79,11 +79,6 @@ export const CLOSED_MERGE_MODAL: MergeModalState = {
   sourcePaths: []
 };
 
-interface NegativeConversionModalState {
-  isOpen: boolean;
-  targetPaths: Array<string>;
-}
-
 const ALL_PANELS: Panel[] = [
   Panel.Metadata,
   Panel.FolderTree,
@@ -271,7 +266,6 @@ export interface UIState {
    * it got (`LibrarySwitchShield`); null when no quit holds the app. */
   quitSaving: string | null;
   mergeModalState: MergeModalState;
-  negativeModalState: NegativeConversionModalState;
   collageModalState: CollageModalState;
 
   setUI: (updater: Partial<UIState> | ((state: UIState) => Partial<UIState>)) => void;
@@ -385,7 +379,6 @@ export const useUIStore = create<UIState>((set, get) => ({
   switchingLibrary: false,
   quitSaving: null,
   mergeModalState: CLOSED_MERGE_MODAL,
-  negativeModalState: { isOpen: false, targetPaths: [] },
   collageModalState: { isOpen: false, sourceImages: [] },
 
   setUI: (updater) => set((state) => (typeof updater === 'function' ? updater(state) : updater)),

@@ -64,8 +64,20 @@ pub fn calculate_geometry_hash(adjustments: &serde_json::Value) -> u64 {
         frame.to_string().hash(&mut hasher);
     }
     hash_resampling(adjustments, &mut hasher);
+    hash_negative(adjustments, &mut hasher);
 
     hasher.finish()
+}
+
+/// The film negative conversion runs on the base (`negative::apply_for_recipe`);
+/// recipes without it leave the hash as it was.
+fn hash_negative(adjustments: &serde_json::Value, hasher: &mut DefaultHasher) {
+    if let Some(negative) = crate::negative::settings(adjustments) {
+        crate::negative::KEY.hash(hasher);
+        serde_json::to_string(&negative)
+            .unwrap_or_default()
+            .hash(hasher);
+    }
 }
 
 /// The warps' and straightening's resampling differs by render version
@@ -133,11 +145,13 @@ pub fn calculate_thumbnail_base_hash(adjustments: &serde_json::Value) -> u64 {
 /// Key of the uncropped preview's base (the photo before its geometry), so
 /// crop-mode geometry changes reuse it. Leaves the crop and the geometry out
 /// unless the base carries retouching placed in the mask frame (patches,
-/// spots, face retouch), which moves with the geometry.
+/// spots, face retouch), which moves with the geometry, or a film negative
+/// (its conversion corrects the lens vignetting on the scan).
 pub fn calculate_visual_hash(path: &str, adjustments: &serde_json::Value) -> u64 {
     let mut hasher = DefaultHasher::new();
     path.hash(&mut hasher);
-    let placed = crate::image_loader::has_base_retouch(adjustments);
+    let placed = crate::image_loader::has_base_retouch(adjustments)
+        || crate::negative::is_active(adjustments);
 
     if let Some(obj) = adjustments.as_object() {
         for (key, value) in obj {
@@ -234,6 +248,7 @@ pub fn calculate_transform_hash(adjustments: &serde_json::Value) -> u64 {
         }
     }
     hash_resampling(adjustments, &mut hasher);
+    hash_negative(adjustments, &mut hasher);
 
     if let Some(eyes) = adjustments.get("redEyes") {
         eyes.to_string().hash(&mut hasher);
@@ -625,6 +640,41 @@ mod tests {
         assert_eq!(
             calculate_visual_hash("/a.CR3", &spotted),
             calculate_visual_hash("/a.CR3", &cropped)
+        );
+    }
+
+    #[test]
+    fn geometry_and_transform_hashes_follow_the_negative_conversion() {
+        let plain = json!({"rotation": 2.0});
+        let negative = |exposure: f64, enabled: bool| {
+            let mut recipe = plain.clone();
+            recipe["negative"] = json!({"version": 1, "enabled": enabled,
+                "base": [0.8, 0.5, 0.3], "highlight": [0.1, 0.05, 0.02], "exposure": exposure});
+            recipe
+        };
+        for hash in [
+            calculate_geometry_hash,
+            calculate_transform_hash,
+            calculate_patched_warped_hash,
+        ] {
+            assert_eq!(hash(&plain), hash(&negative(0.0, false)));
+            assert_ne!(hash(&plain), hash(&negative(0.0, true)));
+            assert_ne!(hash(&negative(0.0, true)), hash(&negative(0.5, true)));
+        }
+        let vignette = |amount: f64| {
+            let mut recipe = negative(0.0, true);
+            recipe["lensVignetteAmount"] = json!(amount);
+            recipe
+        };
+        assert_ne!(
+            calculate_visual_hash("/a.CR3", &vignette(50.0)),
+            calculate_visual_hash("/a.CR3", &vignette(100.0))
+        );
+        let mut plain_vignette = plain.clone();
+        plain_vignette["lensVignetteAmount"] = json!(50.0);
+        assert_eq!(
+            calculate_visual_hash("/a.CR3", &plain),
+            calculate_visual_hash("/a.CR3", &plain_vignette)
         );
     }
 }

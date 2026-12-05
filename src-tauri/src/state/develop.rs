@@ -62,20 +62,24 @@ pub struct CachedPreview {
     /// Built from a reduced source shown only until the decode is in
     /// (`editor_preview::interim_source`).
     pub interim: bool,
-    /// Built while a control was dragged, without the edge-fringe pass's
-    /// chromatic-aberration stage (`edge_fringe::DRAFT_KEY`).
-    pub fringe_draft: bool,
+    /// Built while a control was dragged as a draft: without the edge-fringe
+    /// pass's chromatic-aberration stage (`edge_fringe::DRAFT_KEY`) or with a
+    /// film negative converted at the preview's size (`negative::DRAFT_KEY`).
+    pub draft: bool,
     /// The full preparation key of the recipe it was built for
     /// (`preview_cache::preparation_key`, draft keys included): checked where
     /// another recipe would take it (`serves_recipe`).
     pub preparation_key: u64,
+    /// Positive-base `DecodeMeasures` when the recipe converts a film negative;
+    /// None otherwise (`LoadedImage::measures` applies).
+    pub measures: Option<crate::image_loader::DecodeMeasures>,
 }
 
 impl CachedPreview {
     /// Whether this base serves a frame of `source` with `transform_hash`.
     /// An interim base never serves a lasting source: the same Standard
     /// proxy may turn out to be an offline photograph's only source. A
-    /// fringe draft serves only frames while a control is dragged.
+    /// draft serves only frames while a control is dragged.
     pub fn serves(
         &self,
         source: &Arc<DynamicImage>,
@@ -86,7 +90,7 @@ impl CachedPreview {
         self.source.ptr_eq(&Arc::downgrade(source))
             && self.transform_hash == transform_hash
             && self.interim == interim
-            && (interactive || !self.fringe_draft)
+            && (interactive || !self.draft)
     }
 
     /// Whether this base serves a preview frame with `transform_hash`: a
@@ -119,6 +123,10 @@ impl CachedPreview {
             && self.preparation_key == preparation_key
     }
 }
+
+/// The source it was reduced from (weak), its size and the reduced scan
+/// (`DevelopSession::negative_draft_scan`).
+pub type NegativeDraftScan = (std::sync::Weak<DynamicImage>, (u32, u32), Arc<DynamicImage>);
 
 /// The develop caches of the open photograph. Locks: `README.md` here.
 pub struct DevelopSession {
@@ -156,6 +164,22 @@ pub struct DevelopSession {
     pub patched_warped_cache: Mutex<Option<(u64, Arc<DynamicImage>)>>,
     /// The transformed full-resolution source.
     pub full_transformed_cache: Mutex<Option<TransformedImageCache>>,
+    /// Cached positive-base `DecodeMeasures` (converted, warped and spatially
+    /// transformed before retouching and edge-fringe), keyed by weak source
+    /// pointer and `negative::positive_measures_key`. Shared across fit view,
+    /// 100 % zoom and crop view so Face Retouch / Edge Fringe edits reuse it.
+    pub negative_measures_cache: Mutex<
+        Option<(
+            std::sync::Weak<DynamicImage>,
+            u64,
+            crate::image_loader::DecodeMeasures,
+        )>,
+    >,
+    /// The open scan reduced to a drag's draft size, not yet converted
+    /// (`negative::DRAFT_KEY`): every frame of a drag over a film negative
+    /// control converts it again instead of reducing the whole scan (about
+    /// 20 ms at 24 MP), keyed by weak source pointer and size.
+    pub negative_draft_scan: Mutex<Option<NegativeDraftScan>>,
     /// The fit view's full-resolution colour noise correction.
     pub color_noise_view: crate::color_noise_view::ColorNoiseView,
 }
@@ -177,6 +201,8 @@ impl Default for DevelopSession {
             mask_source_recipe: Mutex::new(None),
             patched_warped_cache: Mutex::new(None),
             full_transformed_cache: Mutex::new(None),
+            negative_measures_cache: Mutex::new(None),
+            negative_draft_scan: Mutex::new(None),
             color_noise_view: Default::default(),
         }
     }
@@ -213,6 +239,7 @@ impl DevelopSession {
         }
         *lock_recover(&self.patched_warped_cache) = None;
         *lock_recover(&self.full_transformed_cache) = None;
+        *lock_recover(&self.negative_draft_scan) = None;
         if !keep_warp {
             self.color_noise_view.clear();
         }
@@ -231,6 +258,8 @@ impl DevelopSession {
                 *lock_recover(&self.full_warped_cache) = None;
                 *lock_recover(&self.full_transformed_cache) = None;
                 *lock_recover(&self.patched_warped_cache) = None;
+                *lock_recover(&self.negative_measures_cache) = None;
+                *lock_recover(&self.negative_draft_scan) = None;
                 lock_recover(&self.mask_cache).clear();
                 lock_recover(&self.mask_thumbnail_cache).clear();
                 lock_recover(&self.geometry_cache).clear();
@@ -245,6 +274,8 @@ impl DevelopSession {
                 *lock_recover(&self.full_warped_cache) = None;
                 *lock_recover(&self.patched_warped_cache) = None;
                 *lock_recover(&self.full_transformed_cache) = None;
+                *lock_recover(&self.negative_measures_cache) = None;
+                *lock_recover(&self.negative_draft_scan) = None;
                 self.color_noise_view.clear();
                 // The multi view's decodes held for its 1:1 previews.
                 crate::multi_view_prefetch::forget_decodes();
@@ -365,8 +396,9 @@ mod cached_preview_tests {
             preview_dim: 2,
             interactive_divisor: 1.0,
             interim: true,
-            fringe_draft: false,
+            draft: false,
             preparation_key: 0,
+            measures: None,
         };
         assert!(cached.serves(&proxy, 7, true, false));
         assert!(!cached.serves(&proxy, 7, false, false));
@@ -375,7 +407,7 @@ mod cached_preview_tests {
     }
 
     #[test]
-    fn a_fringe_draft_serves_only_frames_of_a_drag() {
+    fn a_draft_serves_only_frames_of_a_drag() {
         let source = Arc::new(DynamicImage::new_rgb32f(4, 4));
         let cached = CachedPreview {
             source: Arc::downgrade(&source),
@@ -387,13 +419,14 @@ mod cached_preview_tests {
             preview_dim: 2,
             interactive_divisor: 1.0,
             interim: false,
-            fringe_draft: true,
+            draft: true,
             preparation_key: 0,
+            measures: None,
         };
         assert!(cached.serves(&source, 7, false, true));
         assert!(!cached.serves(&source, 7, false, false));
         let finished = CachedPreview {
-            fringe_draft: false,
+            draft: false,
             ..cached
         };
         assert!(finished.serves(&source, 7, false, true));
@@ -430,8 +463,9 @@ mod serves_recipe_tests {
             preview_dim: 2,
             interactive_divisor: 1.0,
             interim: false,
-            fringe_draft: false,
+            draft: false,
             preparation_key: key(&edit),
+            measures: None,
         };
         assert!(cached.serves_recipe(&source, (transform(&edit), key(&edit)), false));
         assert!(!cached.serves_recipe(&source, (transform(&snapshot), key(&snapshot)), false));

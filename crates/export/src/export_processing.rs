@@ -1453,18 +1453,23 @@ pub fn prepare_export_source(
             layers.join("; ")
         ));
     }
-    let patched = match rawtonic_engine::image_loader::composite_patches_for_render(
+    let is_raw = rawtonic_engine::formats::is_raw_file(source_path_str);
+    let converted = rawtonic_engine::negative::is_active(js_adjustments);
+    let patched = match rawtonic_engine::image_loader::prepare_render_base(
         &pristine_source,
         js_adjustments,
+        is_raw,
     )
     .map_err(|e| format!("Failed to composite AI patches: {}", e))?
     {
         Cow::Borrowed(_) => None,
         Cow::Owned(image) => Some(Arc::new(image)),
     };
+    let measures = if converted { None } else { measures };
     Ok(ExportSource {
         pristine: pristine_source,
         patched,
+        converted,
         measures,
         library: None,
     })
@@ -1984,10 +1989,15 @@ fn with_provenance<'a>(
 #[derive(Clone)]
 pub struct ExportSource {
     pub pristine: Arc<DynamicImage>,
-    /// AI patches composited over `pristine`, when the recipe has any.
+    /// AI patches composited over `pristine` (a film negative converted
+    /// first), when the recipe has any.
     pub patched: Option<Arc<DynamicImage>>,
-    /// The measures of the decode `pristine` is
-    /// (`image_loader::DecodeMeasures`).
+    /// `patched` holds a film negative's conversion
+    /// (`image_loader::prepare_render_base`): render with
+    /// [`render_recipe`](Self::render_recipe).
+    pub converted: bool,
+    /// The measures of the decode `pristine` is (`image_loader::DecodeMeasures`),
+    /// or of the converted (and cropped) positive when `converted` is true.
     pub measures: Option<DecodeMeasures>,
     /// The library folder the photo belongs to, whose files its recipe names
     /// (a camera profile in `profiles/`); None for a photo of no library.
@@ -2003,6 +2013,15 @@ impl ExportSource {
 
     pub fn base(&self) -> &DynamicImage {
         self.patched.as_deref().unwrap_or(&self.pristine)
+    }
+
+    /// The recipe [`base`](Self::base) renders with.
+    pub fn render_recipe<'a>(&self, js_adjustments: &'a Value) -> Cow<'a, Value> {
+        if self.converted {
+            rawtonic_engine::negative::converted_base_recipe(js_adjustments)
+        } else {
+            Cow::Borrowed(js_adjustments)
+        }
     }
 }
 
@@ -2032,6 +2051,14 @@ pub struct PreparedExport {
     /// Before the output colour space, which each render sets.
     adjustments: PreparedAdjustments,
     lut: Option<Arc<Lut>>,
+}
+
+impl PreparedExport {
+    /// Global shader uniforms prepared for this export (including resolved
+    /// `DecodeMeasures` such as `noise_level` and `luma_nr_noise`).
+    pub fn global_adjustments(&self) -> &rawtonic_engine::image_processing::GlobalAdjustments {
+        &self.adjustments.global
+    }
 }
 
 enum PreparedTarget {
@@ -2097,15 +2124,18 @@ pub fn prepare_export_render(
     let context = env.context;
     let mask_definitions = mask_definitions_from_json(js_adjustments);
     let tm_override = (env.tonemapper_override)(is_raw);
-    let all_adjustments = export_adjustments(
+    let negative_active = source.converted || rawtonic_engine::negative::is_active(js_adjustments);
+    let source_measures = source.measures;
+    let source_library = source.library.clone();
+    let mut all_adjustments = export_adjustments(
         path,
         js_adjustments,
         versions,
         is_raw,
         tm_override,
         &mask_definitions,
-        source.measures.as_ref(),
-        source.library.as_deref(),
+        source_measures.as_ref(),
+        source_library.as_deref(),
     );
 
     let lut_path = js_adjustments[effects::LUT_PATH.into_name()].as_str();
@@ -2136,25 +2166,58 @@ pub fn prepare_export_render(
     // BX7, GW). The warp keeps the frame's size.
     let (source_w, source_h) = source.base().dimensions();
     let (photo_w, photo_h) = source.pristine.dimensions();
-    let after_fringe = crop_after_fringe(js_adjustments, source_w, source_h);
+    // Active film negatives compute positive `DecodeMeasures` on the actual
+    // warped and cropped frame (`positive_measures_of_frame`), matching Develop
+    // previews even when perspective/lens distortion moves pixels across the
+    // crop boundary. Non-negative exports keep the GPU-only shortcut untouched.
+    let after_fringe = if negative_active {
+        None
+    } else {
+        crop_after_fringe(js_adjustments, source_w, source_h)
+    };
     // The pixels the transform reads. Only parametric mask layers read the
     // photo again (as decoded); otherwise this export's references go with
     // the upload, so a source loaded for this export alone is freed before
     // the warped frame is allocated (notes: benchmark-results/mem11-2026-11-17).
+    let render_recipe = source.render_recipe(js_adjustments);
+    // Keep a reference to the unretouched pristine decode only when an active
+    // film negative also has base retouching (Face Retouch / AI patches / spots)
+    // so `DecodeMeasures` is measured on the pre-retouch, pre-fringe warped +
+    // cropped positive, matching Develop fit view and 100 % zoom.
+    let unretouched_negative_pristine =
+        (negative_active && source.patched.is_some()).then(|| Arc::clone(&source.pristine));
     let ExportSource {
-        pristine, patched, ..
+        pristine,
+        patched,
+        converted,
+        ..
     } = source;
     let mask_source = mask_definitions
         .iter()
         .any(MaskDefinition::requires_warped_image)
         .then(|| pristine.clone());
     let base = patched.unwrap_or(pristine);
+    let (base, render_recipe) =
+        if !converted && rawtonic_engine::negative::is_active(js_adjustments) {
+            let pos = rawtonic_engine::negative::apply_for_recipe(
+                Cow::Borrowed(base.as_ref()),
+                js_adjustments,
+                is_raw,
+            )
+            .into_owned();
+            (
+                Arc::new(pos),
+                rawtonic_engine::negative::converted_base_recipe(js_adjustments),
+            )
+        } else {
+            (base, render_recipe)
+        };
     let mut transform_path = "gpu_warp";
     let (base, on_gpu) = match after_fringe {
         Some((window, offset)) => match upload_warped_render_source(
             context,
             base,
-            js_adjustments,
+            &render_recipe,
             is_raw,
             window,
             unique_hash,
@@ -2169,7 +2232,7 @@ pub fn prepare_export_render(
         (Some(uploaded), _) => (None, Some(uploaded)),
         (None, Some(base)) => {
             transform_path = "gpu_fringe";
-            let warped = apply_warp(Cow::Borrowed(&**base), js_adjustments, is_raw)?;
+            let warped = apply_warp(Cow::Borrowed(&**base), &render_recipe, is_raw)?;
             let fringed = after_fringe
                 .map(|(window, offset)| {
                     upload_fringed_render_source(
@@ -2188,6 +2251,7 @@ pub fn prepare_export_render(
         }
         (None, None) => unreachable!("the source unless uploaded"),
     };
+    let mut negative_positive_measures = None;
     let (transformed_image, uploaded, (img_w, img_h), unscaled_crop_offset) = match fringed {
         Some((uploaded, [_, _, width, height], offset)) => {
             drop(warped);
@@ -2196,6 +2260,33 @@ pub fn prepare_export_render(
         None => {
             transform_path = "cpu";
             let warped = warped.expect("warped on the CPU unless uploaded");
+            if negative_active {
+                negative_positive_measures =
+                    Some(if let Some(pristine) = unretouched_negative_pristine {
+                        let unretouched_positive = rawtonic_engine::negative::apply_for_recipe(
+                            Cow::Borrowed(pristine.as_ref()),
+                            js_adjustments,
+                            is_raw,
+                        );
+                        rawtonic_engine::negative::positive_measures(
+                            &unretouched_positive,
+                            js_adjustments,
+                            is_raw,
+                        )
+                    } else {
+                        // Without base retouching, `warped` is already the full-resolution
+                        // converted + geometry-warped positive before edge-fringe and lens blur.
+                        let (pre_fringe_framed, _) =
+                            rawtonic_engine::adjustment_utils::apply_spatial_transformations(
+                                Cow::Borrowed(warped.as_ref()),
+                                js_adjustments,
+                            );
+                        rawtonic_engine::negative::positive_measures_of_frame(
+                            &pre_fringe_framed,
+                            is_raw,
+                        )
+                    });
+            }
             let (transformed, offset) = apply_transformations_after_warp(warped, js_adjustments)?;
             let size = transformed.dimensions();
             (Some(transformed), None, size, offset)
@@ -2203,6 +2294,19 @@ pub fn prepare_export_render(
     };
     #[cfg(feature = "performance-profiling")]
     drop(transform_stage);
+
+    if let Some(positive_measures) = negative_positive_measures {
+        all_adjustments = export_adjustments(
+            path,
+            js_adjustments,
+            versions,
+            is_raw,
+            tm_override,
+            &mask_definitions,
+            Some(&positive_measures),
+            source_library.as_deref(),
+        );
+    }
 
     let warped_image = mask_source
         .as_deref()

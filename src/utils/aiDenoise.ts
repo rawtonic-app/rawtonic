@@ -13,6 +13,7 @@ import {
   defectsCross,
   defectsMedian,
   highlightRatios,
+  isNegativeActive,
   unbiasedBlack,
   type Adjustments
 } from './adjustments';
@@ -193,6 +194,9 @@ export interface SourceDevelop {
   /** With a DNG lens warp of the camera planes (`renderVersion` 14;
    * undefined: the stored recipe's). */
   cameraPlaneWarp?: boolean;
+  /** In non-negative sensor-linear camera RGB (`DecodeVariant::raw_transmission`,
+   * active film negative conversion; undefined: the stored recipe's). */
+  rawTransmission?: boolean;
 }
 
 /**
@@ -243,10 +247,12 @@ export function sourceDevelopToApply(
     | 'highlightRatiosFailed'
     | 'cameraPlaneWarp'
     | 'cameraPlaneWarpFailed'
+    | 'rawTransmission'
+    | 'rawTransmissionFailed'
     | 'offline'
   > | null,
   adjustments: Pick<Adjustments, 'aiDenoise' | 'aiDenoiseVersion' | 'aiDenoiseQuality'> &
-    Pick<Partial<Adjustments>, 'colorNoiseVersion' | 'colorNoiseReduction' | 'renderVersion'> & {
+    Pick<Partial<Adjustments>, 'colorNoiseVersion' | 'colorNoiseReduction' | 'renderVersion' | 'negative'> & {
       sectionVisibility?: Record<string, boolean | undefined>;
     },
   dragging: boolean
@@ -305,6 +311,10 @@ export function sourceDevelopToApply(
   const haveWarp = image.cameraPlaneWarp;
   const wantedWarp = haveWarp === undefined ? haveWarp : cameraPlaneWarp(adjustments);
   const warp = wantedWarp === image.cameraPlaneWarpFailed ? haveWarp : wantedWarp;
+  // And for film negative camera-RGB transmission (`DecodeVariant::raw_transmission`).
+  const haveTransmission = image.rawTransmission;
+  const wantedTransmission = haveTransmission === undefined ? haveTransmission : isNegativeActive(adjustments);
+  const transmission = wantedTransmission === image.rawTransmissionFailed ? haveTransmission : wantedTransmission;
   if (
     aiDenoise === null &&
     multiscale === have &&
@@ -318,7 +328,8 @@ export function sourceDevelopToApply(
     border === haveBorder &&
     wide === haveWide &&
     ratios === haveRatios &&
-    warp === haveWarp
+    warp === haveWarp &&
+    transmission === haveTransmission
   )
     return null;
   const version = aiDenoise === null ? image.aiDenoiseVersion : adjustments.aiDenoiseVersion;
@@ -339,7 +350,8 @@ export function sourceDevelopToApply(
     borderBlack: border,
     wideBlack: wide,
     highlightRatios: ratios,
-    cameraPlaneWarp: warp
+    cameraPlaneWarp: warp,
+    ...(transmission === undefined ? {} : { rawTransmission: transmission })
   };
 }
 
@@ -371,7 +383,7 @@ export const warpPlanesMatter = (
  */
 export function developmentSignature(
   adjustments: Pick<Adjustments, 'aiDenoise' | 'aiDenoiseVersion' | 'aiDenoiseQuality'> &
-    Pick<Partial<Adjustments>, 'colorNoiseVersion' | 'colorNoiseReduction' | 'renderVersion'> & {
+    Pick<Partial<Adjustments>, 'colorNoiseVersion' | 'colorNoiseReduction' | 'renderVersion' | 'negative'> & {
       sectionVisibility?: Record<string, boolean | undefined>;
     },
   isRaw: boolean,
@@ -395,6 +407,8 @@ export function developmentSignature(
     // Appended only when set, so earlier recipes keep their signature.
     ...(wideBlack(adjustments) ? ['wide-black'] : []),
     // Full (also a recipe without the key) keeps the signature it had.
-    ...(amount > 0 && aiDenoiseQualityOf(adjustments) === 'fast' ? ['fast'] : [])
+    ...(amount > 0 && aiDenoiseQualityOf(adjustments) === 'fast' ? ['fast'] : []),
+    // Film negative camera-RGB transmission decode (appended only when active).
+    ...(isNegativeActive(adjustments) ? ['raw-transmission'] : [])
   ]);
 }
