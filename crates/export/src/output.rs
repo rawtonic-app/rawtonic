@@ -51,13 +51,18 @@ pub fn write_new_output_with(
 
 /// Replaces the previous export at `path` (`previous`, of `source`) with
 /// the content `fill` writes into a synced temporary file beside it, in one
-/// atomic rename (`rawtonic_fs::replace_existing`). Right before the rename
-/// the file must still be that export, byte for byte; otherwise, or when
-/// `fill` fails, nothing changes at `path` and the temporary file is gone.
+/// atomic rename (`rawtonic_fs::replace_existing_while`). The file must
+/// still be that export, byte for byte, and, right before each rename
+/// attempt (after that check, however long it took), not have become a
+/// photo since it was planned (`is_original`, the rule planning used:
+/// edited with a sidecar or added to a library while the export rendered);
+/// otherwise, or when `fill` fails, nothing changes at `path` and the
+/// temporary file is gone.
 pub fn replace_previous_output_with(
     path: &Path,
     previous: &crate::existing_files::Recorded,
     source: &str,
+    is_original: &dyn Fn(&Path) -> bool,
     fill: impl FnOnce(&mut fs::File) -> io::Result<()>,
 ) -> io::Result<()> {
     let parent = output_folder(path).ok_or_else(|| io::Error::other("Missing output folder"))?;
@@ -66,8 +71,22 @@ pub fn replace_previous_output_with(
         .tempfile_in(parent)?;
     fill(temp.as_file_mut())?;
     temp.as_file().sync_all()?;
-    rawtonic_fs::replace_existing(temp, path, |path| previous.is_export_of(path, source))
-        .map_err(io::Error::other)
+    rawtonic_fs::replace_existing_while(
+        temp,
+        path,
+        |path| previous.is_export_of(path, source),
+        &|| {
+            if is_original(path) {
+                anyhow::bail!(
+                    "{} became a photo of a library or got a saved edit while it was \
+                     exported; it is not replaced. Export again to keep both",
+                    path.display()
+                );
+            }
+            Ok(())
+        },
+    )
+    .map_err(io::Error::other)
 }
 
 /// Replaces the file at `path` the user confirmed replacing (Save As, the
@@ -108,9 +127,12 @@ pub fn replace_confirmed_output_with(
 #[derive(Clone, Copy)]
 pub enum Publish<'a> {
     New,
+    /// `is_original`: the library-photo guard planning used
+    /// (`History::is_original`), asked again right before the swap.
     Replace {
         previous: &'a crate::existing_files::Recorded,
         source: &'a str,
+        is_original: &'a dyn Fn(&Path) -> bool,
     },
     /// `cancelled`: asked right before the swap (a cancelled export
     /// replaces nothing).
@@ -158,9 +180,11 @@ impl Publish<'_> {
         };
         match self {
             Publish::New => write_new_output_with(path, fill)?,
-            Publish::Replace { previous, source } => {
-                replace_previous_output_with(path, previous, source, fill)?
-            }
+            Publish::Replace {
+                previous,
+                source,
+                is_original,
+            } => replace_previous_output_with(path, previous, source, is_original, fill)?,
             Publish::Confirmed {
                 confirmed,
                 protected,
@@ -231,6 +255,7 @@ mod tests {
         let replace = Publish::Replace {
             previous: &previous,
             source: "/a.raf",
+            is_original: &|_| false,
         };
         replace
             .write_with(&path, |file| file.write_all(b"export two"))
@@ -249,16 +274,30 @@ mod tests {
         let other = Publish::Replace {
             previous: &previous,
             source: "/b.raf",
+            is_original: &|_| false,
         };
         assert!(other.write_with(&path, |f| f.write_all(b"b")).is_err());
         let own = Publish::Replace {
             previous: &previous,
             source: "/a.raf",
+            is_original: &|_| false,
         };
         assert!(
             own.write_with(&path, |_| Err(io::Error::other("encoder failed")))
                 .is_err()
         );
+        assert_eq!(fs::read(&path).unwrap(), b"export two");
+        // Became a photo while it rendered (an edit saved on it, the
+        // bytes unchanged): asked right before the swap, not replaced.
+        let edited = Publish::Replace {
+            previous: &previous,
+            source: "/a.raf",
+            is_original: &|p| p == path,
+        };
+        let error = edited
+            .write_with(&path, |f| f.write_all(b"export three"))
+            .unwrap_err();
+        assert!(error.to_string().contains("not replaced"), "{error}");
         assert_eq!(fs::read(&path).unwrap(), b"export two");
         let names: Vec<_> = fs::read_dir(dir.path())
             .unwrap()

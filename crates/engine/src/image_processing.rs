@@ -4691,7 +4691,8 @@ pub struct GlobalAdjustments {
     /// (shadows); see `show_clipping_value`. Also carries the colour
     /// editor's range view (`2 + index`), which `color_range_view_index`
     /// tells apart from the side flags, and the sharpening view
-    /// (`SHARPEN_VIEW_MASK`, `SHARPEN_VIEW_GREY`; `view_value`).
+    /// (`SHARPEN_VIEW_MASK`, `SHARPEN_VIEW_GREY`) and the clipping view
+    /// (`CLIPPING_VIEW_HIGHLIGHTS`, `CLIPPING_VIEW_SHADOWS`; `view_value`).
     pub show_clipping: u32,
     pub is_raw_image: u32,
     /// Grain structure (recipe key `grainStructure`, see
@@ -6305,20 +6306,51 @@ pub fn show_clipping_value(value: &serde_json::Value) -> u32 {
 pub const SHARPEN_VIEW_MASK: u32 = 0x4000_0004;
 pub const SHARPEN_VIEW_GREY: u32 = 0x4000_0008;
 
+/// The clipping view's values of `show_clipping` (shader.wgsl
+/// `CLIPPING_VIEW_HIGHLIGHTS` / `CLIPPING_VIEW_SHADOWS`), Lightroom's
+/// threshold view while Option drags a tone slider
+/// (`src/utils/clippingView.ts`): black with the channels that clip at
+/// white in their colour (white where all three do), or white with the
+/// channels that clip at black taken out (black where all three do). Above
+/// any range index and apart from the other views' values.
+pub const CLIPPING_VIEW_HIGHLIGHTS: u32 = 0x4000_0010;
+pub const CLIPPING_VIEW_SHADOWS: u32 = 0x4000_0020;
+
 /// The view the display shows (`show_clipping`): the payload's
-/// `sharpenView` (`"mask"` or `"grey"`, view only, never in a recipe) before
-/// the clipping warnings (`showClipping`), which the sharpening view hides.
+/// `sharpenView` (`"mask"` or `"grey"`) or `clippingView` (`"highlights"`
+/// or `"shadows"`), both view only and never in a recipe, before the
+/// clipping warnings (`showClipping`), which either view hides.
 pub fn view_value(js_adjustments: &serde_json::Value) -> u32 {
     match js_adjustments["sharpenView"].as_str() {
         Some("mask") => SHARPEN_VIEW_MASK,
         Some("grey") => SHARPEN_VIEW_GREY,
-        _ => show_clipping_value(&js_adjustments["showClipping"]),
+        _ => match js_adjustments["clippingView"].as_str() {
+            Some("highlights") => CLIPPING_VIEW_HIGHLIGHTS,
+            Some("shadows") => CLIPPING_VIEW_SHADOWS,
+            _ => show_clipping_value(&js_adjustments["showClipping"]),
+        },
     }
 }
 
 /// Whether `show_clipping` asks for the sharpening view.
 pub fn is_sharpen_view(show_clipping: u32) -> bool {
     matches!(show_clipping, SHARPEN_VIEW_MASK | SHARPEN_VIEW_GREY)
+}
+
+/// Whether `show_clipping` asks for the clipping view.
+pub fn is_clipping_view(show_clipping: u32) -> bool {
+    matches!(
+        show_clipping,
+        CLIPPING_VIEW_HIGHLIGHTS | CLIPPING_VIEW_SHADOWS
+    )
+}
+
+/// Whether `show_clipping` asks for a view drawn by the display variant
+/// compiled with shader.wgsl's `SHARPEN_VIEW` and `CLIPPING_VIEW` (the sharpening and
+/// the clipping view): only display frames showing one use it; exports and
+/// other frames keep pipelines without them.
+pub fn uses_view_variant(show_clipping: u32) -> bool {
+    is_sharpen_view(show_clipping) || is_clipping_view(show_clipping)
 }
 
 /// The index of the colour range whose selection view `show_clipping` shows,
@@ -10267,6 +10299,51 @@ mod editing_tool_tests {
             assert!(value != SHOW_CLIPPING_HIGHLIGHTS && value != SHOW_CLIPPING_SHADOWS);
         }
         assert!(!is_sharpen_view(0) && !is_sharpen_view(1) && !is_sharpen_view(2));
+    }
+
+    #[test]
+    fn clipping_view_is_read_from_the_editor_payload() {
+        let view = |payload: serde_json::Value| {
+            get_global_adjustments_from_json(&payload, true, None).show_clipping
+        };
+        // The exact payloads `withViewStates` sends (its test compares them
+        // with this fixture: src/hooks/useImageProcessing.test.ts), also
+        // with the clipping warnings (J) on: the view hides them.
+        let sent: serde_json::Value = serde_json::from_str(include_str!(
+            "../tests/fixtures/clipping-view-payloads.json"
+        ))
+        .unwrap();
+        assert_eq!(view(sent["highlights"].clone()), CLIPPING_VIEW_HIGHLIGHTS);
+        assert_eq!(view(sent["shadows"].clone()), CLIPPING_VIEW_SHADOWS);
+        assert_eq!(
+            view(sent["highlightsWithWarnings"].clone()),
+            CLIPPING_VIEW_HIGHLIGHTS
+        );
+        // Absent, null or unknown: the clipping warnings as before.
+        assert_eq!(view(json!({"clippingView": null, "showClipping": true})), 1);
+        assert_eq!(view(json!({"clippingView": "other"})), 0);
+        // The sharpening view wins (only one slider drags at a time).
+        assert_eq!(
+            view(json!({"sharpenView": "grey", "clippingView": "shadows"})),
+            SHARPEN_VIEW_GREY
+        );
+        for value in [CLIPPING_VIEW_HIGHLIGHTS, CLIPPING_VIEW_SHADOWS] {
+            assert!(is_clipping_view(value) && uses_view_variant(value));
+            assert!(!is_sharpen_view(value));
+            assert_eq!(color_range_view_index(value), None);
+            assert!(
+                ![
+                    1,
+                    SHOW_CLIPPING_HIGHLIGHTS,
+                    SHOW_CLIPPING_SHADOWS,
+                    SHARPEN_VIEW_MASK,
+                    SHARPEN_VIEW_GREY
+                ]
+                .contains(&value)
+            );
+        }
+        assert!(uses_view_variant(SHARPEN_VIEW_MASK) && uses_view_variant(SHARPEN_VIEW_GREY));
+        assert!(!uses_view_variant(0) && !uses_view_variant(1) && !uses_view_variant(2));
     }
 
     #[test]

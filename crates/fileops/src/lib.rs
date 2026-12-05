@@ -501,9 +501,12 @@ impl Journal {
         #[cfg(unix)]
         for step in &mut steps {
             if let Target::OtherVolume { copy, .. } = &mut step.to {
-                copy.original_mode = volume::unix_mode(&step.from)?;
+                // One lookup of the source's volume for both: the recorded
+                // mode and the ceilings of everything in the folder.
+                let source = volume::unix_mode(&step.from)?;
+                copy.original_mode = source;
                 if copy.folder {
-                    copy.modes = tree::modes(&step.from)?;
+                    copy.modes = tree::modes(&step.from, source.is_some())?;
                 }
             }
         }

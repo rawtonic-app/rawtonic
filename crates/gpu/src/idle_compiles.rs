@@ -385,6 +385,26 @@ impl Queue {
         !self.frame_jobs.is_empty() && self.frame_asked(job).is_none()
     }
 
+    /// Whether the slot must allow an awaited compile, and whether the
+    /// worker skips its idle and memory waits.
+    fn priority(&self) -> (bool, bool) {
+        let awaited = self.export_job.is_some() || !self.frame_jobs.is_empty();
+        (awaited, awaited || self.rush)
+    }
+
+    /// Remove a selected background job if it is still next in its queue.
+    /// Frame and export jobs stay visible until served.
+    fn take(&mut self, job: IdleJob, source: Source) {
+        let jobs = match source {
+            Source::Plan => &mut self.plan,
+            Source::Later => &mut self.later,
+            Source::Export | Source::Frame => return,
+        };
+        if jobs.front() == Some(&job) {
+            jobs.pop_front();
+        }
+    }
+
     /// Replaces the planned supersets with `plan` unless it is the plan
     /// made last; whether it did.
     fn replan(&mut self, (plan, exact): (Vec<usize>, usize)) -> bool {
@@ -730,14 +750,63 @@ impl IdleCompiles {
         true
     }
 
-    /// The next job of the plan (a planned superset: a compiled superset
-    /// can make it needless), else of the ones for later.
-    fn next(queue: &mut Queue) -> Option<(IdleJob, Source)> {
-        queue
-            .plan
-            .pop_front()
-            .map(|job| (job, Source::Plan))
-            .or_else(|| queue.later.pop_front().map(|job| (job, Source::Later)))
+    /// Select a job with the slot and memory turn already held. The app's
+    /// callbacks can take other locks, so reserve the job with the queue
+    /// locked and then unlock before asking for memory or releasing caches.
+    fn admit(
+        &self,
+        priority: (bool, bool),
+        needed: impl FnOnce(&Queue, IdleJob, Source) -> bool,
+        memory_guard: impl FnOnce() -> Result<(), String>,
+        release: impl FnOnce(),
+    ) -> Result<Option<(IdleJob, Source)>, String> {
+        let mut queue = self.lock();
+        queue.frames_moved_on(now_ms());
+        // A frame or export may have arrived (or moved on) while we got
+        // the slot and turn. Retry with the current priority in that case.
+        if queue.cancelled || queue.priority() != priority {
+            return Ok(None);
+        }
+        let next = queue
+            .export_job
+            .map(|job| (job, Source::Export))
+            .or_else(|| {
+                queue
+                    .frame_jobs
+                    .first()
+                    .map(|&(job, _)| (job, Source::Frame))
+            })
+            .or_else(|| queue.plan.front().map(|&job| (job, Source::Plan)))
+            .or_else(|| queue.later.front().map(|&job| (job, Source::Later)));
+        let Some((job, source)) = next else {
+            return Ok(None);
+        };
+        queue.rush = false;
+        if !needed(&queue, job, source) {
+            queue.take(job, source);
+            Self::served(&mut queue, job, source);
+            return Ok(None);
+        }
+        queue.running = Some(job);
+        drop(queue);
+
+        let allowed = match source {
+            Source::Export | Source::Frame => {
+                release();
+                Ok(())
+            }
+            _ if priority.1 => Ok(()), // A frame rushed the planned variant.
+            _ => memory_guard(),
+        };
+        let mut queue = self.lock();
+        if queue.cancelled || allowed.is_err() {
+            // Keep a held job queued, unless a concurrent replan already
+            // replaced it. Never put an old plan back after the callback.
+            queue.running = None;
+            return allowed.map(|()| None);
+        }
+        queue.take(job, source);
+        Ok(Some((job, source)))
     }
 
     /// Whether an idle compile may start: `IDLE_QUIET` after the last heavy
@@ -773,7 +842,7 @@ impl IdleCompiles {
         let mut held: Option<String> = None;
         loop {
             // Wait for a job, then for idle time and a free slot.
-            let (slot, turn) = {
+            let (slot, turn, priority) = {
                 let mut queue = self.lock();
                 loop {
                     if queue.cancelled {
@@ -789,8 +858,7 @@ impl IdleCompiles {
                     queue = self.changed.wait(queue).unwrap_or_else(|e| e.into_inner());
                 }
                 queue.frames_moved_on(now_ms());
-                let awaited = queue.export_job.is_some() || !queue.frame_jobs.is_empty();
-                let urgent = awaited || queue.rush;
+                let priority @ (awaited, urgent) = queue.priority();
                 drop(queue);
                 // Not before the first frame has what it needs (`StartWindow`);
                 // a job a frame or an export waits for goes all the same.
@@ -819,32 +887,6 @@ impl IdleCompiles {
                         .unwrap_or_else(|e| e.into_inner());
                     continue;
                 };
-                // Asked with the slot held, so only right before a compile
-                // (the app's guard drops memory it can rebuild when it
-                // allows one).
-                // An export waits for this compile before it makes its
-                // textures: the guard would hold it for that export.
-                let allowed = if urgent { Ok(()) } else { memory_allows() };
-                match allowed {
-                    Ok(()) => {
-                        if let Some(reason) = held.take() {
-                            log::info!("GPU idle compiles resumed (held: {reason})");
-                        }
-                    }
-                    Err(reason) => {
-                        drop(slot);
-                        if held.is_none() {
-                            log::warn!("GPU idle compiles held: {reason}");
-                        }
-                        held = Some(reason);
-                        let queue = self.lock();
-                        let _ = self
-                            .changed
-                            .wait_timeout(queue, MEMORY_HOLD_POLL)
-                            .unwrap_or_else(|e| e.into_inner());
-                        continue;
-                    }
-                }
                 // Not beside an AI network run on the CPU where the two
                 // take turns (`memory_turns`): asked again after the poll,
                 // without the slot, which a frame's compile may need. One a
@@ -866,64 +908,63 @@ impl IdleCompiles {
                         .unwrap_or_else(|e| e.into_inner());
                     continue;
                 };
-                (slot, turn)
+                (slot, turn, priority)
             };
-            let (job, source) = {
-                let mut queue = self.lock();
-                if queue.cancelled {
-                    return;
-                }
-                // The slot is held from here on.
-                queue.rush = false;
-                // The variant an export waits for goes first, then a
-                // frame's.
-                queue.frames_moved_on(now_ms());
-                let frame = queue.frame_jobs.first().map(|(job, _)| *job);
-                let next = match (queue.export_job, frame) {
-                    (Some(job), _) => Some((job, Source::Export)),
-                    (None, Some(job)) => Some((job, Source::Frame)),
-                    (None, None) => Self::next(&mut queue),
-                };
-                let Some((job, source)) = next else {
-                    continue;
-                };
-                // Already compiled or compiling; the planned superset that
-                // serves the frames also when a compiled one covers it.
-                let needless = match job {
-                    IdleJob::Display(features) => {
-                        source == Source::Plan
-                            && covered_is_enough(
-                                features,
-                                queue
-                                    .planned
-                                    .as_ref()
-                                    .and_then(|plan| plan.first().copied()),
-                                queue.exact,
-                                || {
-                                    target
-                                        .pipelines
-                                        .supersets(features)
-                                        .any(|p| p.get().is_some())
-                                },
-                            )
+            let next = self.admit(
+                priority,
+                |queue, job, source| {
+                    if !Self::unclaimed(target, job) {
+                        return false;
                     }
-                    _ => false,
-                };
-                if needless || !Self::unclaimed(target, job) {
-                    // The export or the frame has what it waited for.
-                    Self::served(&mut queue, job, source);
+                    match job {
+                        IdleJob::Display(features) if source == Source::Plan => !covered_is_enough(
+                            features,
+                            queue
+                                .planned
+                                .as_ref()
+                                .and_then(|plan| plan.first().copied()),
+                            queue.exact,
+                            || {
+                                target
+                                    .pipelines
+                                    .supersets(features)
+                                    .any(|p| p.get().is_some())
+                            },
+                        ),
+                        _ => true,
+                    }
+                },
+                memory_allows,
+                || {
+                    if let Some(release) = BEFORE_EXPORT_COMPILE.get() {
+                        release();
+                    }
+                },
+            );
+            let (job, source) = match next {
+                Ok(Some(next)) => {
+                    if let Some(reason) = held.take() {
+                        log::info!("GPU idle compiles resumed (held: {reason})");
+                    }
+                    next
+                }
+                Ok(None) => continue,
+                Err(reason) => {
+                    drop(turn);
+                    drop(slot);
+                    if held.is_none() {
+                        log::warn!("GPU idle compiles held: {reason}");
+                    }
+                    held = Some(reason);
+                    let queue = self.lock();
+                    if !queue.cancelled && !queue.priority().1 {
+                        let _ = self
+                            .changed
+                            .wait_timeout(queue, MEMORY_HOLD_POLL)
+                            .unwrap_or_else(|e| e.into_inner());
+                    }
                     continue;
                 }
-                queue.running = Some(job);
-                // Neither waited for idle time nor asked the memory guard:
-                // the app gives back what it can rebuild all the same.
-                if matches!(source, Source::Export | Source::Frame)
-                    && let Some(release) = BEFORE_EXPORT_COMPILE.get()
-                {
-                    drop(queue);
-                    release();
-                }
-                (job, source)
             };
             let work = CompileWork::new();
             // In a helper process first, which a compile or an export that
@@ -2103,6 +2144,93 @@ mod tests {
         drop(processor);
         std::thread::sleep(IDLE_QUIET + Duration::from_secs(2));
         set_compile_limit(None);
+    }
+
+    #[test]
+    fn idle_compile_checks_memory_only_for_work_it_can_start() {
+        let idle = IdleCompiles::new();
+        let job = IdleJob::Display(BASIC);
+        let priority = (false, false);
+        let cached = std::cell::Cell::new(true);
+        let check_and_release = || {
+            // Same order as the app callback: check memory, then release.
+            assert_eq!(idle.lock().running, Some(job));
+            cached.set(false);
+            Ok(())
+        };
+        let release = || panic!("no urgent compile");
+        let needed = |_: &Queue, _, _| true;
+
+        assert_eq!(
+            idle.admit(priority, needed, check_and_release, release),
+            Ok(None)
+        );
+        idle.lock().plan.push_back(job);
+        assert_eq!(
+            idle.admit(priority, |_, _, _| false, check_and_release, release),
+            Ok(None)
+        );
+        assert!(idle.lock().plan.is_empty());
+        assert!(cached.get());
+
+        idle.lock().plan.push_back(job);
+        assert_eq!(
+            idle.admit(priority, needed, || Err("memory pressure".into()), release),
+            Err("memory pressure".into())
+        );
+        assert_eq!(idle.lock().running, None);
+        assert_eq!(idle.lock().plan.front(), Some(&job));
+        assert!(cached.get());
+        assert_eq!(
+            idle.admit(priority, needed, check_and_release, release),
+            Ok(Some((job, Source::Plan)))
+        );
+        assert!(!cached.get());
+        assert!(idle.lock().plan.is_empty());
+    }
+
+    #[test]
+    fn idle_compile_admission_keeps_urgent_release_and_live_queue_changes() {
+        let idle = IdleCompiles::new();
+        let job = IdleJob::Display(BASIC);
+        let replacement = IdleJob::Display(BASIC_GLOW);
+        idle.lock().plan.push_back(job);
+        let needed = |_: &Queue, _, _| true;
+        let denied = idle.admit(
+            (false, false),
+            needed,
+            || {
+                idle.lock().replan((vec![BASIC_GLOW], BASIC_GLOW));
+                Err("memory pressure".into())
+            },
+            || panic!("no urgent compile"),
+        );
+        assert!(denied.is_err());
+        assert_eq!(idle.lock().plan, [replacement]);
+
+        for source in [Source::Export, Source::Frame] {
+            match source {
+                Source::Export => idle.lock().export_job = Some(job),
+                Source::Frame => idle.lock().frame_jobs.push((job, now_ms())),
+                _ => unreachable!(),
+            }
+            let released = std::cell::Cell::new(false);
+            let release = || {
+                assert_eq!(idle.lock().running, Some(job));
+                released.set(true);
+            };
+            let guard = || panic!("an urgent compile bypasses the idle memory check");
+            assert_eq!(idle.admit((false, false), needed, guard, release), Ok(None));
+            assert!(!released.get());
+            assert_eq!(
+                idle.admit((true, true), needed, guard, release),
+                Ok(Some((job, source)))
+            );
+            assert!(released.get());
+            let mut queue = idle.lock();
+            IdleCompiles::served(&mut queue, job, source);
+            queue.running = None;
+        }
     }
 
     /// An export of the shown photo names the variant it renders with for

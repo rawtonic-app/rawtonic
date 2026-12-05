@@ -7,7 +7,7 @@ export interface KeybindDefinition {
   /** Further default combos (another editor's key for the same action);
    * dropped once the user assigns their own combo. */
   aliasCombos?: string[][];
-  section: 'library' | 'tools' | 'view' | 'rating' | 'panels' | 'editing';
+  section: 'library' | 'tools' | 'view' | 'rating' | 'panels' | 'editing' | 'sliders';
 }
 
 export interface KeybindSection {
@@ -19,6 +19,7 @@ export const KEYBIND_SECTIONS: KeybindSection[] = [
   { id: 'library', label: 'settings.keybinds.sections.library' },
   { id: 'tools', label: 'settings.keybinds.sections.tools' },
   { id: 'editing', label: 'settings.keybinds.sections.editing' },
+  { id: 'sliders', label: 'settings.keybinds.sections.sliders' },
   { id: 'view', label: 'settings.keybinds.sections.view' },
   { id: 'rating', label: 'settings.keybinds.sections.rating' },
   { id: 'panels', label: 'settings.keybinds.sections.panels' }
@@ -143,6 +144,14 @@ export const KEYBIND_DEFINITIONS: KeybindDefinition[] = [
     action: 'delete_selected',
     description: 'settings.keybinds.actions.delete_selected',
     defaultCombo: ['Delete'],
+    section: 'library'
+  },
+  {
+    // Lightroom's Remove from Catalog and Capture One's Remove from
+    // Catalog: the file stays on disk (RFL1).
+    action: 'remove_from_library',
+    description: 'settings.keybinds.actions.remove_from_library',
+    defaultCombo: ['alt', 'Delete'],
     section: 'library'
   },
   {
@@ -793,8 +802,81 @@ export const KEYBIND_DEFINITIONS: KeybindDefinition[] = [
     description: 'settings.keybinds.actions.brush_size_down',
     defaultCombo: ['ctrl', 'ArrowDown'],
     section: 'editing'
-  }
+  },
+  // Slider Keys (SLK2, G53): hold the letter, then ↑ ↓ ← → or the wheel change
+  // the slider; a tap keeps the letter's own action. They are no tap shortcuts
+  // (`buildComboMap` leaves them out) and share letters with them by design.
+  ...(
+    [
+      ['exposure', 'KeyQ', 'studio.develop.sliders.exposure'],
+      ['contrast', 'KeyW', 'studio.develop.sliders.contrast'],
+      ['brightness', 'KeyE', 'studio.develop.sliders.brightness'],
+      ['saturation', 'KeyR', 'adjustments.color.saturation'],
+      ['highlights', 'KeyA', 'studio.develop.sliders.highlights'],
+      ['shadows', 'KeyS', 'studio.develop.sliders.shadows'],
+      ['whites', 'KeyD', 'studio.develop.sliders.whites'],
+      ['blacks', 'KeyF', 'studio.develop.sliders.blacks'],
+      ['clarity', 'KeyZ', 'adjustments.details.clarity'],
+      ['temperature', 'KeyT', 'adjustments.color.temperature'],
+      // Assignable, free by default: X and the digits would reject or rate on
+      // an aborted hold, and the other free letters are left to the user.
+      ['tint', null, 'adjustments.color.tint'],
+      ['vibrance', null, 'adjustments.color.vibrance'],
+      ['structure', null, 'adjustments.details.structure'],
+      ['dehaze', null, 'adjustments.details.dehaze']
+    ] as const
+  ).map(([name, code, description]): KeybindDefinition => ({
+    action: `slider_${name}`,
+    description,
+    defaultCombo: code ? [code] : [],
+    section: 'sliders'
+  }))
 ];
+
+/** Whether `action` is a Slider Key (a hold, not a tap shortcut). */
+export function isSliderKeyAction(action: string): boolean {
+  return action.startsWith('slider_');
+}
+
+/** Letters whose tap changes data (Pick, Unflag, Reject): a hold that is
+ * aborted replays the tap, so a slider never sits on them. */
+const SLIDER_KEY_RESERVED = new Set(['KeyP', 'KeyU', 'KeyX']);
+
+/** Whether `combo` can start a hold: one plain letter, none of P U X (the
+ * digits are no letters). Shift and Alt only ever step a hold already begun. */
+export function validSliderKeyCombo(combo: string[]): boolean {
+  return combo.length === 1 && /^Key[A-Z]$/.test(combo[0]) && !SLIDER_KEY_RESERVED.has(combo[0]);
+}
+
+/** Combo ("KeyQ") → the Slider Key action it holds, the user's own bindings
+ * first. Two actions on one key (an edited settings file) leave the first. */
+export function sliderKeyMap(keybinds?: Record<string, string[]> | null): Map<string, string> {
+  const own = new Map<string, string>();
+  const rest = new Map<string, string>();
+  for (const def of KEYBIND_DEFINITIONS) {
+    if (!isSliderKeyAction(def.action)) continue;
+    const mine = keybinds?.[def.action]?.length;
+    for (const combo of effectiveCombos(def, keybinds)) {
+      if (!validSliderKeyCombo(combo)) continue;
+      const target = mine ? own : rest;
+      if (!target.has(combo[0])) target.set(combo[0], def.action);
+    }
+  }
+  return new Map([...rest, ...own]);
+}
+
+/** The keycap text of the key that holds Slider Key `name` ("exposure"), or
+ * null when it has none. */
+export function sliderKeyLabel(
+  name: string,
+  keybinds: Record<string, string[]> | null | undefined,
+  osPlatform: string,
+  language = 'en'
+): string | null {
+  const def = KEYBIND_DEFINITIONS.find((d) => d.action === `slider_${name}`);
+  const combo = def && effectiveCombos(def, keybinds).find(validSliderKeyCombo);
+  return combo ? formatCombo(combo, osPlatform, language) : null;
+}
 
 /** Combos that trigger an action: the user's own, else the default and its
  * aliases. An empty user combo disables the action. */
@@ -851,6 +933,8 @@ export function effectiveCombos(def: KeybindDefinition, keybinds?: Record<string
 export function buildComboMap(keybinds?: Record<string, string[]> | null): Map<string, string[]> {
   const groups = new Map<string, { own: string[]; rest: string[] }>();
   for (const def of KEYBIND_DEFINITIONS) {
+    // Slider Keys are holds, handled by useQuickAdjust, not tap shortcuts.
+    if (isSliderKeyAction(def.action)) continue;
     const own = keybinds?.[def.action];
     for (const combo of effectiveCombos(def, keybinds)) {
       const key = combo.join('+');
@@ -884,6 +968,16 @@ export function conflictingActions(keybinds?: Record<string, string[]> | null): 
       bound.forEach((action) => actions.add(action));
     }
   }
+  // Slider Keys only conflict among themselves: a letter may be a slider and a
+  // tool at once (tap or hold), but not two sliders.
+  const sliderKeys = new Map<string, string[]>();
+  for (const def of KEYBIND_DEFINITIONS) {
+    if (!isSliderKeyAction(def.action)) continue;
+    for (const combo of effectiveCombos(def, keybinds)) {
+      sliderKeys.set(combo.join('+'), [...(sliderKeys.get(combo.join('+')) ?? []), def.action]);
+    }
+  }
+  for (const bound of sliderKeys.values()) if (bound.length > 1) bound.forEach((action) => actions.add(action));
   return actions;
 }
 

@@ -125,7 +125,8 @@ function recipeHeld(action: string, state: ShortcutState): boolean {
 const KEY_ONLY_ACTIONS = new Set(['show_original']);
 
 /** Photo menu items that act on photographs: greyed out without one. */
-const PHOTO_ACTIONS = /^(rate_\d|color_label_\w+|delete_selected|move_to_selects|copy_adjustments|paste_adjustments)$/;
+const PHOTO_ACTIONS =
+  /^(rate_\d|color_label_\w+|delete_selected|remove_from_library|move_to_selects|copy_adjustments|paste_adjustments)$/;
 /** The photographs a Reset from the keys or the menu resets: the open one
  * in Develop (as the tool bar's Reset), else the Library's selection. */
 const resetTargets = (s: ShortcutState): string[] =>
@@ -178,6 +179,8 @@ interface KeyboardShortcutsProps {
   sortedImageList: Array<ImageFile>;
   handleBackToLibrary(): void;
   handleDeleteSelected(): void;
+  /** Remove from Library…: the selection leaves the library, files kept. */
+  handleRemoveFromLibrary?(): void;
   /** Undoes the last rename, move or delete (Library). */
   handleUndoFileOperation?(): void;
   /** Redoes the file operation undone last (Library). */
@@ -232,6 +235,7 @@ export const useKeyboardShortcuts = ({
   sortedImageList,
   handleBackToLibrary,
   handleDeleteSelected,
+  handleRemoveFromLibrary,
   handleUndoFileOperation,
   handleRedoFileOperation,
   handleMoveToSelects,
@@ -575,6 +579,13 @@ export const useKeyboardShortcuts = ({
         execute: (e) => {
           e.preventDefault();
           handleDeleteSelected();
+        }
+      },
+      remove_from_library: {
+        shouldFire: (s) => !!handleRemoveFromLibrary && !!s.library.sessionDirectory && !s.editor.activeMaskContainerId,
+        execute: (e) => {
+          e.preventDefault();
+          handleRemoveFromLibrary?.();
         }
       },
       preview_prev: {
@@ -1644,6 +1655,7 @@ export const useKeyboardShortcuts = ({
   }, [
     handleBackToLibrary,
     handleDeleteSelected,
+    handleRemoveFromLibrary,
     handleUndoFileOperation,
     handleRedoFileOperation,
     handleMoveToSelects,

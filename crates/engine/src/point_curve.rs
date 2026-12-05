@@ -168,6 +168,7 @@ pub fn curve_input_probe(adjustments: &Value) -> Value {
         "softProofWarning",
         "colorRangeShow",
         "sharpenView",
+        "clippingView",
     ] {
         recipe.remove(key);
     }

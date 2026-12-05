@@ -3,7 +3,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { isModelsMissing, isPhotoChanged, noteBackgroundAiError, toastAiError } from '../utils/aiErrors';
 import { errorMessage } from '../shared/ipc/errors';
-import { DETECT_PENDING } from '../utils/settingsClipboard';
+import { DETECT_PENDING, detectionPending } from '../utils/settingsClipboard';
 import {
   selectionsToDetectAgain,
   settleMigrated,
@@ -14,7 +14,7 @@ import {
 import i18n from 'i18next';
 import { notify } from '../activity/notify';
 import { debouncedSetHistory, useEditorStore } from '../store/useEditorStore';
-import { aiMaskModeKey, useProcessStore } from '../store/useProcessStore';
+import { aiMaskModeKey, type AiMaskModeKind, useProcessStore } from '../store/useProcessStore';
 import { useUIStore } from '../store/useUIStore';
 import { useEditorActions } from './useEditorActions';
 import { Adjustments, MaskContainer, Coord } from '../utils/adjustments';
@@ -118,15 +118,21 @@ const USE_REPORT_INTERVAL_MS = 30_000;
 /** Event of `ai_lifecycle::UNLOADED_EVENT`. */
 export const AI_MODELS_UNLOADED_EVENT = 'ai-models-unloaded';
 
-/** `ai_commands::MEMORY_WAIT_EVENT`: a Subject or Sky mask asked for does not
- * start for want of memory; it starts by itself when memory is free (G74/BRK2).
+/** `ai_commands::MEMORY_WAIT_EVENT`: a Subject or Sky mask, or an Object click
+ * or box (OBJW1), asked for does not start for want of memory; it starts by
+ * itself when memory is free (G74/BRK2).
  * `MEMORY_WAIT_END_EVENT` follows when that wait ends, however it ends. */
 export const AI_MASK_MEMORY_WAIT_EVENT = 'ai-mask-memory-wait';
 export const AI_MASK_MEMORY_WAIT_END_EVENT = 'ai-mask-memory-wait-end';
 export interface AiMaskMemoryWait {
   path: string;
-  kind: 'subject' | 'sky';
+  kind: AiMaskModeKind;
 }
+const MEMORY_WAIT_TEXT = {
+  subject: 'editor.ai.memoryWaitSubject',
+  sky: 'editor.ai.memoryWaitSky',
+  object: 'editor.ai.memoryWaitObject'
+} as const satisfies Record<AiMaskModeKind, string>;
 const memoryWaitNotice = (kind: AiMaskMemoryWait['kind']) => `ai-mask-memory-wait-${kind}`;
 /** Waits for memory under way, by kind and photo. */
 const memoryWaits = new Map<string, number>();
@@ -142,7 +148,7 @@ export function noteAiMaskMemoryWait(wait: AiMaskMemoryWait) {
   useProcessStore.getState().setAiMaskMode(aiMaskModeKey(wait.kind, wait.path), 'waitingMemory');
   if (useEditorStore.getState().selectedImage?.path !== wait.path) return;
   noticeFor.set(wait.kind, wait.path);
-  notify.warn(i18n.t(wait.kind === 'sky' ? 'editor.ai.memoryWaitSky' : 'editor.ai.memoryWaitSubject'), {
+  notify.warn(i18n.t(MEMORY_WAIT_TEXT[wait.kind]), {
     toastId: memoryWaitNotice(wait.kind),
     source: 'ai'
   });
@@ -557,6 +563,27 @@ interface AiDepthMaskSettings {
   feather?: number;
 }
 
+/** Whether the open recipe holds the mask component `subMaskId`. */
+const hasComponent = (subMaskId: string) =>
+  (useEditorStore.getState().adjustments.masks ?? []).some((c: MaskContainer) =>
+    c.subMasks.some((sm: SubMask) => sm.id === subMaskId)
+  );
+
+/** Cancels the backend task `subMaskId` once its component leaves the recipe
+ * of photo `path` while that photo stays open (another photo stops it in the
+ * backend). Returns the function that stops watching. */
+function cancelWhenComponentGoes(path: string, subMaskId: string): () => void {
+  if (!hasComponent(subMaskId)) return () => {};
+  const unsubscribe = useEditorStore.subscribe((state) => {
+    if (state.selectedImage?.path !== path || hasComponent(subMaskId)) return;
+    unsubscribe();
+    invoke(Invokes.CancelAiTask, { taskId: subMaskId }).catch((err) =>
+      console.error('Failed to cancel the object selection:', err)
+    );
+  });
+  return unsubscribe;
+}
+
 /** The command and task of each migrated selection (`useAiMasking` above
  * the same requests: handleGenerateAiSkyMask and the others). */
 const AGAIN_COMMANDS: Record<MigratedKind, Invokes> = {
@@ -667,6 +694,10 @@ export function useAiMasking() {
     const pressedOn = objectSelection(subMaskId);
     objectSelectionsComputing.add(computing);
     registerAiTask(subMaskId, 'subject');
+    // The backend may wait for memory (G74 OBJW1): a component deleted
+    // meanwhile (or undone away) on this photo stops its request, so nothing
+    // runs for it and its notice goes.
+    const stopWhenGone = cancelWhenComponentGoes(path, subMaskId);
 
     try {
       const transformAdjustments = getTransformAdjustments(adjustments);
@@ -708,6 +739,7 @@ export function useAiMasking() {
       toastAiError(error, `AI Mask Failed: ${errorMessage(error)}`);
       return false;
     } finally {
+      stopWhenGone();
       objectSelectionsComputing.delete(computing);
       unregisterAiTask(subMaskId);
     }
@@ -1161,11 +1193,13 @@ export function useAiMasking() {
         updateSubMask(sub.id, { parameters: { maskDataBase64: null, grow: 0, feather: 0 } });
       }
       const atOpen = pendingAtOpen.current.has(key);
+      // Presets and pasted/synced settings already mark fresh detections.
+      // In the backend only a direct Sky selection may prefetch Subject.
       const run =
         sub.type === 'ai-depth'
           ? handleGenerateAiDepthMask(sub.id, sub.parameters as AiDepthMaskSettings)
           : sub.type === 'ai-sky'
-            ? handleGenerateAiSkyMask(sub.id, atOpen)
+            ? handleGenerateAiSkyMask(sub.id, atOpen || detectionPending(sub))
             : handleGenerateAiForegroundMask(sub.id, atOpen);
       // A result dropped because the photo changed is asked for again when
       // the photo opens again, or now when it is open again already.

@@ -1,6 +1,6 @@
 #!/bin/sh
 # Every quality gate, run locally before a merge into main (the same checks
-# as Linux CI after the merge). Stops at the first failure.
+# as Linux CI after the merge). Independent gate groups run concurrently.
 # Usage: scripts/check.sh [--quick] [--brief] [--changed] [--bench]
 #   --quick    skip the Rust test suite
 #   --brief    one line per step; a failing step prints only its last 40 lines
@@ -16,6 +16,8 @@
 # Rust tests use cargo-nextest when installed (faster), else cargo test.
 set -eu
 cd "$(dirname "$0")/.."
+# Compiler cache on hosts that opt in (RAWTONIC_SCCACHE=1); no-op elsewhere.
+. scripts/sccache_env.sh
 QUICK=0; BRIEF=0; CHANGED=0; BENCH=0
 for arg in "$@"; do
   case "$arg" in
@@ -41,6 +43,8 @@ if [ "$CHANGED" = 1 ]; then
     "$FRONTEND" "$RUST" "$DEPS" "$RELAY" "${RUST_PKGS:-all}"
 fi
 
+UI_SHOTS_VERDICT=$(python3 scripts/ui_scope.py) || UI_SHOTS_VERDICT='run: ui_scope.py failed'
+
 LOGDIR=$(mktemp -d "${TMPDIR:-/tmp}/rawtonic-check.XXXXXX")
 trap 'rmdir "$LOGDIR" 2>/dev/null || true' EXIT  # keeps a failed --brief log
 run() { # name command...
@@ -51,9 +55,8 @@ run() { # name command...
     if "$@" >"$log" 2>&1; then
       printf 'ok   %-45s %4ss\n' "$name" "$(($(date +%s) - start))"
     else
-      printf 'FAIL %-45s %4ss\n' "$name" "$(($(date +%s) - start))"
-      tail -n 40 "$log"
-      printf '(full log: %s)\n' "$log"
+      printf 'FAIL %-45s %4ss\n%s\n(full log: %s)\n' \
+        "$name" "$(($(date +%s) - start))" "$(tail -n 40 "$log")" "$log"
       exit 1
     fi
   else
@@ -111,132 +114,174 @@ rust_tests() {
   cargo nextest run --workspace --locked --no-fail-fast --no-tests=pass -E "$filter"
 }
 
-# The artefact gate (ARTG1, crates/gpu/src/artefact_gate_tests.rs) renders
-# generated charts on the GPU: halos, rims, outlines, blotches, banding and
-# hue shifts of every local operator. It needs a native GPU (macOS: Metal;
-# elsewhere set RAWTONIC_GPU_TESTS=1), so CI skips it.
-artefact_gate_wanted() {
-  [ -z "${CI:-}" ] || return 1
-  [ "$(uname -s)" = Darwin ] || [ "${RAWTONIC_GPU_TESTS:-}" = 1 ] || return 1
-  [ "$CHANGED" = 1 ] && [ -n "$RUST_PKGS" ] || return 0
-  # shellcheck disable=SC2086  # one package per word
-  printf '%s\n' $RUST_PKGS | grep -qx -e rawtonic-gpu -e rawtonic-engine -e rawtonic-rawdecode
-}
-artefact_gate() {
-  # The full grid, whatever a diagnostic run left in the shell.
-  env -u ARTEFACT_GATE_ROWS -u ARTEFACT_GATE_OUT -u ARTEFACT_GATE_DUMP \
-    cargo test --workspace --locked --lib -- --ignored --exact \
-    gpu_processing::preview_tests::slider_response::artefact_gate::artefact_gate \
-    gpu_processing::preview_tests::slider_response::artefact_gate::lifted_high_iso_blacks_stay_neutral
+# A non-brief run streams output and stops on failure as before.
+PARALLEL=$BRIEF
+run "legal: notices shipped with the app" legal
+run "changelog: entry for user-facing changes" python3 scripts/changelog_gate.py
+
+# Only when the change touches the UI (scripts/ui_scope.py, always against origin/main;
+# RAWTONIC_UI_SHOTS=1 forces it, also with --changed; CI always runs it). The skip is
+# printed, never silent.
+ui_shots_step() {
+  if [ "${UI_SHOTS_VERDICT%%:*}" = run ] && { [ "$FRONTEND" = 1 ] || [ "${RAWTONIC_UI_SHOTS:-}" = 1 ]; }; then
+    run "frontend: UI shots" ui_shots
+  elif [ "${UI_SHOTS_VERDICT%%:*}" = skip ]; then
+    printf 'SKIP frontend: UI shots — %s\n' "${UI_SHOTS_VERDICT#skip: }"
+  fi
 }
 
-run "legal: notices shipped with the app" legal
-# A user-facing change needs a CHANGELOG.md entry, or a commit message line
-# `Changelog: none` (scripts/changelog_gate.py); empty on main, so CI passes.
-run "changelog: entry for user-facing changes" python3 scripts/changelog_gate.py
-if [ "$FRONTEND" = 1 ]; then
-  run "frontend: formatting" npm run -s format:check
-  run "frontend: typecheck" npm run -s typecheck
-  run "frontend: lint (errors only)" npm run -s lint -- --quiet
-  run "frontend: tests" npm test --silent
-  run "frontend: i18n" npm run -s i18n:check
-  run "frontend: UI shots" ui_shots
-  run "frontend: production build" frontend_build
-fi
-if [ "$RUST" = 1 ]; then
-  run "rust: format" cargo fmt --all --check
-  run "rust: clippy" cargo clippy --workspace --all-targets --locked -- -D warnings
-  run "rust: layering" scripts/check_layering.sh
-  # The tether helper with camera support links libgphoto2, which only some
-  # machines have; CI installs it, so there the step is required.
-  if pkg-config --exists libgphoto2 2>/dev/null || [ -n "${GPHOTO2_LIB_DIR:-}" ]; then
-    run "rust: tether helper with libgphoto2" \
-      cargo clippy -p rawtonic-tether --all-targets --locked --features gphoto2 -- -D warnings
-  elif [ -n "${CI:-}" ]; then
-    echo "FAIL rust: tether helper with libgphoto2 — libgphoto2 not found in CI" >&2
-    exit 1
-  else
-    printf 'skip %-45s (no libgphoto2; brew install libgphoto2 / apt install libgphoto2-dev)\n' "rust: tether helper with libgphoto2"
+frontend_gates() {
+  if [ "$FRONTEND" = 1 ]; then
+    run "frontend: formatting" npm run -s format:check
+    run "frontend: typecheck" npm run -s typecheck
+    run "frontend: lint (errors only)" npm run -s lint -- --quiet
+    run "frontend: tests" npm test --silent
+    run "frontend: i18n" npm run -s i18n:check
   fi
-  # Windows-only code: catches cfg(windows) slips that Linux/macOS never compile.
-  if rustup target list --installed 2>/dev/null | grep -qx x86_64-pc-windows-gnu; then
-    run "rust: windows clippy (fs, tether, display-profile)" \
-      cargo clippy -p rawtonic-fs -p rawtonic-tether -p rawtonic-display-profile \
-      --features rawtonic-display-profile/system-lookup \
-      --all-targets --locked --target x86_64-pc-windows-gnu -- -D warnings
-    # The crates with C dependencies (bundled SQLite, aws-lc; metadata reaches
-    # libmimalloc-sys through raw-format -> rawler -> runtime) need a MinGW C
-    # compiler for the Windows target. Local hosts only: CI runs no Windows
-    # GNU clippy, so this needs the x86_64-pc-windows-gnu target and MinGW.
-    if command -v x86_64-w64-mingw32-gcc >/dev/null 2>&1; then
-      run "rust: windows clippy (metadata, fileops, catalog, ingest, contribute)" \
-        cargo clippy -p rawtonic-metadata -p rawtonic-fileops -p rawtonic-catalog -p rawtonic-ingest -p rawtonic-contribute \
-        --all-targets --locked --target x86_64-pc-windows-gnu -- -D warnings
-    else
-      printf 'skip %-45s (brew install mingw-w64 / apt install gcc-mingw-w64-x86-64)\n' "rust: windows clippy (C crates)"
-    fi
-  else
-    printf 'skip %-45s (rustup target add x86_64-pc-windows-gnu)\n' "rust: windows clippy"
-  fi
-  if [ "$QUICK" = 0 ]; then run "rust: tests" rust_tests; fi
-  if [ "$QUICK" = 0 ]; then
-    if ! artefact_gate_wanted; then
-      printf 'skip %-45s (no native GPU here, or the change touches neither engine nor GPU crate)\n' "rust: artefact gate (GPU)"
-    else
-      run "rust: artefact gate (GPU)" artefact_gate
-    fi
-  fi
-fi
-# The frontend's recipe type is generated from the recipe crate's key
-# registry (crates/recipe/src/ts.rs); fails when src/generated/recipeKeys.ts
-# is stale.
-if [ "$FRONTEND" = 1 ] || [ "$RUST" = 1 ]; then
-  run "recipe: generated TS recipe type is current" \
-    cargo run --quiet --locked -p rawtonic-recipe --example ts_type -- --check
-fi
-if [ "$RELAY" = 1 ]; then
-  run "relay: install" relay_install
-  run "relay: typecheck" npm --prefix services/relay run -s typecheck
-  run "relay: tests" npm --prefix services/relay test --silent
-fi
-run "scripts: changelog gate test" python3 scripts/changelog_gate_test.py
-run "scripts: ship.sh test" sh scripts/ship_test.sh
-run "scripts: silent revert guard" python3 scripts/tests/test_ship_reverts.py
-run "scripts: macOS packaging test" python3 scripts/package_macos_test.py
-run "scripts: macOS file types test" python3 scripts/macos_file_types_test.py
-run "scripts: verified review input" python3 scripts/review/test_verified_diff.py
-run "scripts: earlier review round" python3 scripts/review/test_earlier_round.py
-run "scripts: release helpers" python3 scripts/release/test_release.py
-run "scripts: docs screenshot list" python3 scripts/docs-shots/test_shots.py
-run "scripts: photo gate decisions and set" python3 scripts/photo-gate/test_logic.py
-run "scripts: photo gate geometry check (skipped without numpy and OpenCV)" python3 scripts/photo-gate/test_measure.py
-run "scripts: dependency report" node --test scripts/dependency_report.test.mjs
-if command -v shellcheck >/dev/null 2>&1; then
-  run "scripts: shellcheck" shellcheck scripts/*.sh scripts/release/*.sh scripts/git-hooks/pre-push
-fi
-if [ "$DEPS" = 1 ]; then
-  if command -v cargo-deny >/dev/null 2>&1; then
-    run "dependencies: licenses, bans, sources" cargo deny check licenses bans sources
-    # Vulnerabilities and unsound crates fail; unmaintained crates only warn here
-    # (they often need an upstream release first) and block releases instead
-    # (ADR 0005: the release workflows run the full check).
-    run "dependencies: advisories (unmaintained warns)" cargo deny check -W unmaintained advisories
-    # Unused dependencies (reads the sources, under a second; CI installs it).
-    if command -v cargo-shear >/dev/null 2>&1; then
-      run "dependencies: unused (cargo-shear)" cargo shear
+  ui_shots_step
+  [ "$FRONTEND" != 1 ] || run "frontend: production build" frontend_build
+}
+
+rust_gates() {
+  if [ "$RUST" = 1 ]; then
+    run "rust: format" cargo fmt --all --check
+    run "rust: clippy" cargo clippy --workspace --all-targets --locked -- -D warnings
+    run "rust: layering" scripts/check_layering.sh
+    # The tether helper with camera support links libgphoto2, which only some
+    # machines have; CI installs it, so there the step is required.
+    if pkg-config --exists libgphoto2 2>/dev/null || [ -n "${GPHOTO2_LIB_DIR:-}" ]; then
+      run "rust: tether helper with libgphoto2" \
+        cargo clippy -p rawtonic-tether --all-targets --locked --features gphoto2 -- -D warnings
     elif [ -n "${CI:-}" ]; then
-      echo "FAIL dependencies: unused — cargo-shear not installed in CI" >&2
+      echo "FAIL rust: tether helper with libgphoto2 — libgphoto2 not found in CI" >&2
       exit 1
     else
-      printf 'skip %-45s (cargo install --locked cargo-shear)\n' "dependencies: unused (cargo-shear)"
+      printf 'skip %-45s (no libgphoto2; brew install libgphoto2 / apt install libgphoto2-dev)\n' "rust: tether helper with libgphoto2"
     fi
-  elif [ "$CHANGED" = 1 ]; then
-    printf '\n== dependencies: skipped (cargo-deny not installed)\n'
-  else
-    echo "dependencies: cargo-deny not installed; the full check needs it (cargo install --locked cargo-deny)" >&2
-    exit 1
+    # Windows-only code: catches cfg(windows) slips that Linux/macOS never compile.
+    if rustup target list --installed 2>/dev/null | grep -qx x86_64-pc-windows-gnu; then
+      run "rust: windows clippy (fs, tether, display-profile)" \
+        cargo clippy -p rawtonic-fs -p rawtonic-tether -p rawtonic-display-profile \
+        --features rawtonic-display-profile/system-lookup \
+        --all-targets --locked --target x86_64-pc-windows-gnu -- -D warnings
+      # The crates with C dependencies (bundled SQLite, aws-lc; metadata reaches
+      # libmimalloc-sys through raw-format -> rawler -> runtime) need a MinGW C
+      # compiler for the Windows target. Local hosts only: CI runs no Windows
+      # GNU clippy, so this needs the x86_64-pc-windows-gnu target and MinGW.
+      if command -v x86_64-w64-mingw32-gcc >/dev/null 2>&1; then
+        run "rust: windows clippy (metadata, fileops, catalog, ingest, contribute)" \
+          cargo clippy -p rawtonic-metadata -p rawtonic-fileops -p rawtonic-catalog -p rawtonic-ingest -p rawtonic-contribute \
+          --all-targets --locked --target x86_64-pc-windows-gnu -- -D warnings
+      else
+        printf 'skip %-45s (brew install mingw-w64 / apt install gcc-mingw-w64-x86-64)\n' "rust: windows clippy (C crates)"
+      fi
+    else
+      printf 'skip %-45s (rustup target add x86_64-pc-windows-gnu)\n' "rust: windows clippy"
+    fi
+    if [ "$QUICK" = 0 ]; then
+      if cargo nextest --version >/dev/null 2>&1; then
+        runner="nextest $(cargo nextest --version | awk 'NR==1{print $2}')"
+      else
+        runner="cargo test; no nextest, see docs/DEVELOPMENT.md"
+      fi
+      run "rust: tests ($runner)" rust_tests
+    fi
   fi
+  if [ "$QUICK" = 0 ]; then
+    reason=''
+    if [ -z "${CI:-}" ]; then
+      if [ "$CHANGED" = 1 ]; then
+        reason=$(python3 scripts/changed_scope.py --artefact-skip-reason) || reason=''
+      else
+        reason=$(CHECK_BASE=origin/main python3 scripts/changed_scope.py --artefact-skip-reason) || reason=''
+      fi
+    fi
+    if [ -n "${CI:-}" ]; then
+      run "rust: artefact gate (GPU)" scripts/artefact_gate.sh
+    elif [ -n "$reason" ]; then
+      printf 'SKIP %-45s (%s)\n' "rust: artefact gate (GPU)" "$reason"
+    elif [ "$(uname -s)" = Darwin ] || [ "${RAWTONIC_GPU_TESTS:-}" = 1 ]; then
+      run "rust: artefact gate (GPU)" scripts/artefact_gate.sh
+    else
+      printf 'SKIP %-45s (no native GPU configured, set RAWTONIC_GPU_TESTS=1)\n' "rust: artefact gate (GPU)"
+    fi
+  fi
+  # The frontend's recipe type is generated from the recipe crate's key
+  # registry (crates/recipe/src/ts.rs); fails when src/generated/recipeKeys.ts
+  # is stale.
+  if [ "$FRONTEND" = 1 ] || [ "$RUST" = 1 ]; then
+    run "recipe: generated TS recipe type is current" \
+      cargo run --quiet --locked -p rawtonic-recipe --example ts_type -- --check
+  fi
+  if [ "$DEPS" = 1 ]; then
+    if command -v cargo-deny >/dev/null 2>&1; then
+      run "dependencies: licenses, bans, sources" cargo deny check licenses bans sources
+      # Vulnerabilities and unsound crates fail; unmaintained crates only warn here
+      # (they often need an upstream release first) and block releases instead
+      # (ADR 0005: the release workflows run the full check).
+      run "dependencies: advisories (unmaintained warns)" cargo deny check -W unmaintained advisories
+      # Unused dependencies (reads the sources, under a second; CI installs it).
+      if command -v cargo-shear >/dev/null 2>&1; then
+        run "dependencies: unused (cargo-shear)" cargo shear
+      elif [ -n "${CI:-}" ]; then
+        echo "FAIL dependencies: unused — cargo-shear not installed in CI" >&2
+        exit 1
+      else
+        printf 'skip %-45s (cargo install --locked cargo-shear)\n' "dependencies: unused (cargo-shear)"
+      fi
+    elif [ "$CHANGED" = 1 ]; then
+      printf '\n== dependencies: skipped (cargo-deny not installed)\n'
+    else
+      echo "dependencies: cargo-deny not installed; the full check needs it (cargo install --locked cargo-deny)" >&2
+      exit 1
+    fi
+  fi
+}
+
+other_gates() {
+  if [ "$RELAY" = 1 ]; then
+    run "relay: install" relay_install
+    run "relay: typecheck" npm --prefix services/relay run -s typecheck
+    run "relay: tests" npm --prefix services/relay test --silent
+  fi
+  run "scripts: GPU gate path filter" python3 scripts/changed_scope_test.py
+  run "scripts: changelog gate test" python3 scripts/changelog_gate_test.py
+  run "scripts: ship.sh test" sh scripts/ship_test.sh
+  run "scripts: compiler cache helper" sh scripts/sccache_env_test.sh
+  run "scripts: UI shots path filter" python3 scripts/tests/test_ui_scope.py
+  run "scripts: silent revert guard" python3 scripts/tests/test_ship_reverts.py
+  run "scripts: macOS packaging test" python3 scripts/package_macos_test.py
+  run "scripts: macOS file types test" python3 scripts/macos_file_types_test.py
+  run "scripts: verified review input" python3 scripts/review/test_verified_diff.py
+  run "scripts: earlier review round" python3 scripts/review/test_earlier_round.py
+  run "scripts: release helpers" python3 scripts/release/test_release.py
+  run "scripts: docs screenshot list" python3 scripts/docs-shots/test_shots.py
+  run "scripts: photo gate decisions and set" python3 scripts/photo-gate/test_logic.py
+  run "scripts: photo gate geometry check (skipped without numpy and OpenCV)" python3 scripts/photo-gate/test_measure.py
+  run "scripts: dependency report" node --test scripts/dependency_report.test.mjs
+  if command -v shellcheck >/dev/null 2>&1; then
+    run "scripts: shellcheck" shellcheck scripts/*.sh scripts/release/*.sh scripts/git-hooks/pre-push
+  fi
+}
+
+if [ "$PARALLEL" = 1 ]; then
+  # Cargo stays in one lane, inheriting CARGO_BUILD_JOBS and the caller's
+  # host build lock. Each lane stops on failure. Join every lane before
+  # benchmarks, log cleanup, or writing the full-check stamp.
+  frontend_gates & frontend_pid=$!
+  rust_gates & rust_pid=$!
+  other_gates & other_pid=$!
+  failed=0
+  wait "$frontend_pid" || failed=1
+  wait "$rust_pid" || failed=1
+  wait "$other_pid" || failed=1
+  [ "$failed" = 0 ] || exit 1
+else
+  frontend_gates
+  rust_gates
+  other_gates
 fi
+
 if [ "$BENCH" = 1 ]; then
   run "benchmarks: A/B against ${CHECK_BASE:-origin/main}" \
     scripts/bench/ab.sh --base "${CHECK_BASE:-origin/main}" --fail-on-slower

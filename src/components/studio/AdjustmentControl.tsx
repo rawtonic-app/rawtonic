@@ -15,6 +15,9 @@ import { endToolBefore, startValuePeek } from '../../hooks/useEditorActions';
 import { selectOnFocus } from '../../utils/selectOnFocus';
 import { MIN_SEND_INTERVAL_MS } from '../../hooks/useDragSend';
 import { resolveKeySteps, stepOf, type KeySteps, type StepSet } from './sliderFeel';
+import { sliderKeyHeld, useSliderKeyShown } from './sliderKeyState';
+import { useSettingsStore } from '../../store/useSettingsStore';
+import { sliderKeyLabel } from '../../utils/keyboardUtils';
 
 export interface AdjustmentControlProps {
   label: string;
@@ -45,7 +48,8 @@ export interface AdjustmentControlProps {
    * moved or reset. */
   wholeSteps?: boolean;
   /** Option (Alt) held during a drag shows a view of this control's effect
-   * (the sharpening view, utils/sharpenView): called with true when it
+   * (the sharpening view, utils/sharpenView, or the tone sliders' clipping
+   * view, utils/clippingView): called with true when it
    * should show and false when it ends (Option let go, or the drag). Option
    * then keeps the drag's speed instead of slowing it to a tenth. */
   optionView?: { onChange(shown: boolean): void; hint: string };
@@ -55,6 +59,9 @@ export interface AdjustmentControlProps {
    * caught (`adjustmentsAfter`), so any other write (a preference, a brush
    * setting) would really happen. */
   peek?: boolean;
+  /** The Slider Key that moves this control ("exposure"): its letter is named
+   * in the tooltip and its row lights up while the letter is held. */
+  sliderKey?: string;
   onChange(value: number): void;
   onInteraction?(active: boolean): void;
 }
@@ -132,10 +139,15 @@ export default memo(function AdjustmentControl({
   wholeSteps = false,
   optionView,
   peek = false,
+  sliderKey,
   onChange,
   onInteraction
 }: AdjustmentControlProps) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const keyHeld = useSliderKeyShown(sliderKey);
+  const keyLetter = useSettingsStore((state) =>
+    sliderKey ? sliderKeyLabel(sliderKey, state.appSettings?.keybinds, state.osPlatform, i18n.resolvedLanguage) : null
+  );
   const id = useId();
   const [local, setLocal] = useState(value);
   const shown = (v: number) => shownValue(wholeSteps ? Math.round(v) : v, step);
@@ -221,6 +233,8 @@ export default memo(function AdjustmentControl({
     const key = (event: globalThis.KeyboardEvent) => {
       if (event.key !== 'Alt') return;
       event.preventDefault();
+      // Option takes over a held label: no peek at the default under the view.
+      if (event.type === 'keydown') stopPeekRef.current();
       showView(event.type === 'keydown');
     };
     const hide = () => showView(false);
@@ -231,6 +245,9 @@ export default memo(function AdjustmentControl({
       window.removeEventListener('keydown', key, true);
       window.removeEventListener('keyup', key, true);
       window.removeEventListener('blur', hide);
+      // However the press ends (also a held label let go without a scrub),
+      // the view ends with it.
+      hide();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- showView reads refs only
   }, [dragging, !!optionView]);
@@ -370,7 +387,9 @@ export default memo(function AdjustmentControl({
   // the focus: the hovered slider steps as a focused one does.
   const hoverKeys = useRef<(event: globalThis.KeyboardEvent) => void>(() => {});
   hoverKeys.current = (event) => {
-    if (disabled || event.ctrlKey || event.metaKey || !['ArrowUp', 'ArrowDown'].includes(event.key)) return;
+    // A held Slider Key letter owns the arrows (useQuickAdjust).
+    if (disabled || sliderKeyHeld() || event.ctrlKey || event.metaKey || !['ArrowUp', 'ArrowDown'].includes(event.key))
+      return;
     const target = event.target as HTMLElement | null;
     // A focused field or slider (also another one's) owns the arrow keys.
     if (target?.closest('input, textarea, select, [contenteditable="true"]')) return;
@@ -441,13 +460,16 @@ export default memo(function AdjustmentControl({
   };
   return (
     <div
-      className={`adjustment-control ${disabled ? 'is-disabled' : ''} ${dragging || peeking ? 'is-active' : ''} ${peeking ? 'is-peeking' : ''}`}
+      className={`adjustment-control ${disabled ? 'is-disabled' : ''} ${dragging || peeking ? 'is-active' : ''} ${peeking ? 'is-peeking' : ''} ${keyHeld ? 'is-key-held' : ''}`}
       onPointerEnter={() => setHovered(true)}
       onPointerLeave={() => setHovered(false)}
     >
       <label
         htmlFor={id}
-        title={peek ? t('studio.adjustment.scrubHintPeek') : t('studio.adjustment.scrubHint')}
+        title={
+          (peek ? t('studio.adjustment.scrubHintPeek') : t('studio.adjustment.scrubHint')) +
+          (keyLetter ? ` · ${t('studio.adjustment.sliderKeyHint', { key: keyLetter })}` : '')
+        }
         onPointerDown={scrubStart}
         onPointerMove={(e) => {
           if (!scrub.current || peekingRef.current) return;

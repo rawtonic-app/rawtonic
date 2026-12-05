@@ -1476,7 +1476,20 @@ fn an_unrecorded_mode_uses_default_permissions_and_umask() {
                 Ok(())
             });
         }
-        assert!(child.status().unwrap().success());
+        let output = child.output().unwrap();
+        let report = format!(
+            "{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(output.status.success(), "the umask child failed: {report}");
+        // A renamed test or module would match no test at all: the child
+        // then exits 0 with "0 passed", which must not pass as "the umask
+        // cannot widen the mode".
+        assert!(
+            report.contains("test result: ok. 1 passed"),
+            "the umask child ran no test (renamed filter?): {report}"
+        );
     }
     let world = World::new();
     let journal = world.journal();
@@ -1583,6 +1596,7 @@ fn an_old_journal_never_widens_a_private_posix_source() {
     use std::os::unix::fs::PermissionsExt;
     let world = World::new();
     if volume::unix_mode(&world.target).unwrap().is_none() {
+        eprintln!("SKIP: the target volume has no Unix modes");
         return;
     }
     let journal = world.journal();
@@ -1625,6 +1639,7 @@ fn redo_never_widens_a_source_tightened_since_undo() {
     use std::os::unix::fs::PermissionsExt;
     let world = World::new();
     if volume::unix_mode(&world.target).unwrap().is_none() {
+        eprintln!("SKIP: the target volume has no Unix modes");
         return;
     }
     for (name, _) in FILES {

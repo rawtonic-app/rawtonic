@@ -1383,6 +1383,34 @@ pub async fn get_or_init_sam_models(
     sam_models(app_handle, ai_state, true, true).await
 }
 
+/// `get_or_init_sam_models` for a click that holds the models its memory
+/// grant counted as loaded (`held`): those, even when the cache let them go
+/// meanwhile, so it loads nothing beyond its grant (G74 OBJW2).
+pub async fn sam_models_held(
+    app_handle: &tauri::AppHandle,
+    ai_state: &AiState,
+    held: Option<Arc<SamModels>>,
+) -> Result<Arc<SamModels>> {
+    match held {
+        Some(models) => {
+            prepare_beside(app_handle, &models, true);
+            Ok(models)
+        }
+        None => get_or_init_sam_models(app_handle, ai_state).await,
+    }
+}
+
+/// On the ONNX encoder (macOS): its Core ML program is prepared beside the
+/// loaded `models` (`prepare_sam_core_ml`; `fetch`: its files may be
+/// downloaded).
+fn prepare_beside(app_handle: &tauri::AppHandle, models: &SamModels, fetch: bool) {
+    #[cfg(target_os = "macos")]
+    if matches!(models.encoder, SamEncoder::Onnx(_)) {
+        prepare_sam_core_ml(app_handle, fetch);
+    }
+    let _ = (app_handle, models, fetch);
+}
+
 /// `get_or_init_sam_models`; with `download` false only installed files
 /// are loaded (an error when one is missing), with `fetch_core_ml` false
 /// the Core ML program is prepared only from installed files.
@@ -1398,14 +1426,8 @@ pub(crate) async fn sam_models(
             .as_ref()
             .and_then(|state| state.sam_models.clone())
     };
-    // On the ONNX encoder (macOS): its Core ML program is prepared beside it.
-    let prepare = |models: &SamModels| {
-        #[cfg(target_os = "macos")]
-        if matches!(models.encoder, SamEncoder::Onnx(_)) {
-            prepare_sam_core_ml(app_handle, download && fetch_core_ml);
-        }
-        let _ = (models, fetch_core_ml);
-    };
+    let prepare =
+        |models: &SamModels| prepare_beside(app_handle, models, download && fetch_core_ml);
     if let Some(models) = loaded() {
         prepare(&models);
         return Ok(models);
@@ -1543,14 +1565,43 @@ fn subject_onnx_file(models_dir: &Path) -> SubjectOnnxFile {
 /// that may download fetches it).
 fn subject_onnx_to_load(models_dir: &Path) -> SubjectOnnxFile {
     let preferred = subject_onnx_file(models_dir);
-    if preferred.low_peak
-        && !preferred.installed(models_dir)
-        && SubjectOnnxFile::USUAL.installed(models_dir)
-    {
+    subject_file_to_load(
+        preferred,
+        || preferred.installed(models_dir),
+        || SubjectOnnxFile::USUAL.installed(models_dir),
+    )
+}
+
+/// `subject_onnx_to_load` of the `preferred` file (installed checks asked
+/// only when needed): the usual file while the background fetch still has
+/// the low-peak one to get (`low_peak_fetch_needed`), else `preferred`. So
+/// a model install (the first request that may download, or a Relight
+/// light) on a machine that prefers the low-peak graph downloads the
+/// low-peak file itself, not the usual one first (G74/AILP1).
+fn subject_file_to_load(
+    preferred: SubjectOnnxFile,
+    preferred_installed: impl FnOnce() -> bool,
+    usual_installed: impl FnOnce() -> bool,
+) -> SubjectOnnxFile {
+    if low_peak_fetch_needed(preferred, preferred_installed, usual_installed) {
         SubjectOnnxFile::USUAL
     } else {
         preferred
     }
+}
+
+/// Whether the background fetch (`fetch_low_peak_subject_in_background`)
+/// has the low-peak file to get: the machine prefers it (`preferred`), it
+/// is not installed and the usual one is (an install from before the
+/// low-peak file, or from before the GPU check sent Subject to the CPU).
+/// With neither installed, the request that may download fetches the
+/// preferred file itself (`subject_file_to_load`).
+fn low_peak_fetch_needed(
+    preferred: SubjectOnnxFile,
+    preferred_installed: impl FnOnce() -> bool,
+    usual_installed: impl FnOnce() -> bool,
+) -> bool {
+    preferred.low_peak && !preferred_installed() && usual_installed()
 }
 
 impl SubjectOnnxFile {
@@ -1690,16 +1741,21 @@ pub(crate) fn settle_superseded_subject(app_handle: &tauri::AppHandle, ai_state:
     }
 }
 
-/// For a Subject request that may download, on a machine that prefers the
-/// low-peak graph (`subject_onnx_file`) with only the usual one installed
-/// (installed before this graph existed): fetches the low-peak file in the
+/// For a Subject request that may download, or the photographer's click on
+/// another AI mask tool that may download its model (`ai_commands::
+/// starts_low_peak_fetch`, the object selection), on a machine that prefers
+/// the low-peak graph (`subject_onnx_file`) with only the usual one
+/// installed (`low_peak_fetch_needed`): fetches the low-peak file in the
 /// background, one fetch at a time and at most every 10 minutes after a
 /// failure, while the installed model serves (masking never waits for it).
 /// Once fetched, the next mask loads the low-peak graph in place of a
 /// cached usual model (also one whose load the fetch's end overtook) as
-/// soon as no run holds it (`cached_subject`; never two sessions at once). With no Subject
+/// soon as no run holds it (`cached_subject`; never two sessions at once),
+/// and its optimized CPU graph is built ahead once the app is quiet
+/// (`ai_commands::build_fetched_low_peak_graph_ahead`). With no Subject
 /// model installed the request downloads the low-peak file itself, as any
-/// model on its first use.
+/// model on its first use. Never at launch, when the masking tools open or
+/// for work made ahead (PRIVACY.md).
 pub(crate) fn fetch_low_peak_subject_in_background(app_handle: &tauri::AppHandle) {
     let Ok(models_dir) = get_models_dir(app_handle) else {
         return;
@@ -1713,10 +1769,11 @@ pub(crate) fn fetch_low_peak_subject_in_background(app_handle: &tauri::AppHandle
         return;
     }
     let preferred = subject_onnx_file(&models_dir);
-    if !preferred.low_peak
-        || preferred.installed(&models_dir)
-        || !SubjectOnnxFile::USUAL.installed(&models_dir)
-    {
+    if !low_peak_fetch_needed(
+        preferred,
+        || preferred.installed(&models_dir),
+        || SubjectOnnxFile::USUAL.installed(&models_dir),
+    ) {
         return;
     }
     {
@@ -1758,6 +1815,9 @@ pub(crate) fn fetch_low_peak_subject_in_background(app_handle: &tauri::AppHandle
                 log::info!(
                     "AI subject mask: low-peak model fetched; the next mask loads it once no run holds the usual one"
                 );
+                // Its optimized graph is built ahead once the app is quiet,
+                // as at launch, not by the first Subject click.
+                crate::ai_commands::build_fetched_low_peak_graph_ahead(&app);
                 LowPeakFetch::Idle
             }
             Err(e) => {
@@ -5312,8 +5372,65 @@ mod download_tests {
 
 #[cfg(test)]
 mod model_fetch_tests {
+    use super::{SubjectOnnxFile, low_peak_fetch_needed, subject_file_to_load};
     use std::sync::Arc;
     use std::time::{Duration, Instant};
+
+    const LOW_PEAK: SubjectOnnxFile = SubjectOnnxFile {
+        name: rawtonic_segment::SUBJECT_LOW_PEAK_FILENAME,
+        sha256: rawtonic_segment::SUBJECT_LOW_PEAK_SHA256,
+        low_peak: true,
+    };
+    const USUAL: SubjectOnnxFile = SubjectOnnxFile::USUAL;
+
+    /// G74/AILP1: on a machine that prefers the low-peak graph, a model
+    /// install (nothing installed, a request that may download) downloads
+    /// the low-peak file itself, so the background fetch has nothing to
+    /// get; an install that has only the usual file keeps running it while
+    /// the background fetch gets the low-peak one; with the low-peak file
+    /// installed nothing is fetched.
+    #[test]
+    fn a_low_peak_machine_installs_the_low_peak_file_and_fetches_it_beside_the_usual_one() {
+        // (low-peak installed, usual installed) → (file loaded, fetch).
+        for (low_peak_installed, usual_installed, loaded, fetch) in [
+            (false, false, LOW_PEAK, false),
+            (false, true, USUAL, true),
+            (true, false, LOW_PEAK, false),
+            (true, true, LOW_PEAK, false),
+        ] {
+            let case = format!("low-peak {low_peak_installed}, usual {usual_installed}");
+            assert_eq!(
+                subject_file_to_load(LOW_PEAK, || low_peak_installed, || usual_installed),
+                loaded,
+                "{case}"
+            );
+            assert_eq!(
+                low_peak_fetch_needed(LOW_PEAK, || low_peak_installed, || usual_installed),
+                fetch,
+                "{case}"
+            );
+        }
+    }
+
+    /// A machine that prefers the usual graph (more than 16 GB, or Subject
+    /// on a GPU) never fetches the low-peak file, and its files are not
+    /// even looked at for it.
+    #[test]
+    fn a_machine_preferring_the_usual_graph_never_fetches_the_low_peak_file() {
+        assert!(!low_peak_fetch_needed(
+            USUAL,
+            || unreachable!("not looked at"),
+            || unreachable!("not looked at"),
+        ));
+        assert_eq!(
+            subject_file_to_load(
+                USUAL,
+                || unreachable!("not looked at"),
+                || unreachable!("not looked at"),
+            ),
+            USUAL
+        );
+    }
 
     /// A stand-in for a loaded Subject model: the usual graph or the
     /// low-peak one.

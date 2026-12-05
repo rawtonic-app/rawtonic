@@ -6,6 +6,7 @@
 type Handler = (args: Record<string, unknown> | undefined) => unknown;
 
 export const handlers: Record<string, Handler> = {};
+export const fileSources = new Map<string, string>();
 export const unmocked = new Set<string>();
 export const calls: Array<{ cmd: string; args: unknown }> = [];
 
@@ -25,7 +26,7 @@ export function installMockIpc(): void {
       return id;
     },
     unregisterCallback() {},
-    convertFileSrc: (path: string) => path,
+    convertFileSrc: (path: string) => fileSources.get(path) ?? path,
     async invoke(cmd: string, args?: Record<string, unknown>) {
       calls.push({ cmd, args });
       if (cmd === 'plugin:event|listen') {

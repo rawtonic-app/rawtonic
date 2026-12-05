@@ -13,6 +13,7 @@ import { useEditorStore } from '../../store/useEditorStore';
 import { useLibraryStore } from '../../store/useLibraryStore';
 import { useMultiViewStore } from '../../store/useMultiViewStore';
 import { useUpdateStore } from '../../store/useUpdateStore';
+import { scrollWithin } from '../../utils/scrollWithin';
 
 const paletteCommandEnabled = (command: string) => menuCommandEnabled(command, true);
 
@@ -83,7 +84,7 @@ function PaletteDialog({ close }: { close(): void }) {
   );
   const selected = Math.min(active, Math.max(0, commands.length - 1));
   useEffect(() => {
-    document.getElementById(`${id}-option-${selected}`)?.scrollIntoView?.({ block: 'nearest' });
+    scrollWithin(document.getElementById(`${id}-option-${selected}`));
   }, [id, selected, query]);
   const execute = (command: PaletteCommand | undefined) => {
     if (!command?.enabled || !paletteCommandEnabled(command.id)) return;

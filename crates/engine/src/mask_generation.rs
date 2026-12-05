@@ -1048,6 +1048,56 @@ pub fn prepare_shared_warped_mask_image(
     )
 }
 
+/// The full-resolution float RGB buffers (12 bytes per pixel each) that
+/// `prepare_shared_warped_mask_image` allocates beside `source`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WarpedMaskBuffers {
+    /// Live at once while it builds: a RAW's processed copy and the warp's
+    /// output, or a non-float photo's float copy and the output (G74 OBJW2).
+    pub peak: u64,
+    /// Kept as its result: none when that is `source` itself.
+    pub kept: u64,
+}
+
+/// What `prepare_shared_warped_mask_image(source, is_raw, adjustments)`
+/// allocates, by the same steps: a RAW is processed into a copy, the warp
+/// (unless its geometry is the identity) reads that copy or a float copy of
+/// a photo that is not float RGB already and writes a new image. With
+/// automatic lateral CA correction it first measures the CA on what it
+/// reads (`MeasuredCa`, before the output exists): version 1 at up to
+/// 4800 px on the long edge copies that image whole and splits the copy
+/// into three float planes, two buffers more (OBJW2 review r2); the later
+/// versions hold less, so two bound them too. These are the host buffers
+/// of the warp on the CPU; where the warp runs on the GPU
+/// (`WarpKernel::on_gpu`) its device buffers come on top and are not
+/// counted here.
+pub fn warped_mask_image_buffers(
+    source: &DynamicImage,
+    is_raw: bool,
+    adjustments: &Value,
+) -> WarpedMaskBuffers {
+    let processed = u64::from(is_raw);
+    let params = crate::image_processing::geometry_params_for(adjustments, is_raw);
+    let warps = !crate::image_processing::is_geometry_identity(&params);
+    if !warps {
+        return WarpedMaskBuffers {
+            peak: processed,
+            kept: processed,
+        };
+    }
+    // `warp_whole_image` converts a source that is not float RGB.
+    let read = if is_raw || source.as_rgb32f().is_some() {
+        processed
+    } else {
+        1
+    };
+    let ca_estimate = if params.auto_ca { 2 } else { 0 };
+    WarpedMaskBuffers {
+        peak: read + ca_estimate.max(1),
+        kept: 1,
+    }
+}
+
 pub fn validate_source_scale(scale: f32) -> Result<(), String> {
     if !scale.is_finite() || scale <= 0.0 {
         return Err("Parametric mask source scale must be finite and positive".into());
@@ -7411,6 +7461,49 @@ mod mask_bitmap_cache_tests {
         ));
         let identity = prepare_shared_warped_mask_image(&editor, false, &json!({})).unwrap();
         assert!(Arc::ptr_eq(&identity, &editor));
+    }
+
+    /// G74 OBJW2: a RAW whose geometry warps holds its processed copy and
+    /// the warp's output at once (two buffers), a non-float photo its float
+    /// copy and the output; without a warp a RAW holds one, any other photo
+    /// none (the warped image is the photo itself).
+    #[test]
+    fn warped_mask_image_buffers_follow_the_build() {
+        let float = DynamicImage::ImageRgb32F(image::Rgb32FImage::new(8, 6));
+        let bytes = DynamicImage::new_rgb8(8, 6);
+        let warp = json!({"transformDistortion": 12.0});
+        let none = json!({});
+        let buffers = |source: &DynamicImage, is_raw, adjustments: &Value| {
+            let b = warped_mask_image_buffers(source, is_raw, adjustments);
+            (b.peak, b.kept)
+        };
+        assert_eq!(buffers(&float, true, &warp), (2, 1));
+        assert_eq!(buffers(&float, true, &none), (1, 1));
+        assert_eq!(buffers(&float, false, &warp), (1, 1));
+        assert_eq!(buffers(&bytes, false, &warp), (2, 1));
+        assert_eq!(buffers(&bytes, false, &none), (0, 0));
+        // Review r2: automatic lateral CA measured before the warp (a saved
+        // version 1 recipe copies the read image and splits it in planes).
+        let ca = json!({"autoChromaticAberration": true, "autoCaVersion": 1});
+        assert!(
+            crate::image_processing::geometry_params_for(&ca, true).auto_ca,
+            "the recipe key turns automatic CA on"
+        );
+        assert_eq!(buffers(&float, true, &ca), (3, 1));
+        // The build it describes: a copy exactly when it keeps one.
+        for (source, is_raw, adjustments) in [
+            (&float, true, &warp),
+            (&float, true, &none),
+            (&bytes, false, &warp),
+            (&bytes, false, &none),
+        ] {
+            let source = Arc::new(source.clone());
+            let warped = prepare_shared_warped_mask_image(&source, is_raw, adjustments).unwrap();
+            assert_eq!(
+                u64::from(!Arc::ptr_eq(&warped, &source)),
+                buffers(&source, is_raw, adjustments).1
+            );
+        }
     }
 
     #[test]

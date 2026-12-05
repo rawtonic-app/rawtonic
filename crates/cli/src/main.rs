@@ -1448,6 +1448,12 @@ fn export(args: ExportArgs) -> Result<()> {
         max_file_kb,
     };
 
+    // The app's list of recent libraries, read before the batch is prepared:
+    // a library that is registered while the run is still being set up, and
+    // dropped from the list again before the list is read the next time, is
+    // seen by the replace guard as well.
+    let settings_file = app_data_dir().ok().map(|dir| dir.join("settings.json"));
+    let guard = export_library::Guard::read(settings_file.clone());
     // (photo path, output) pairs. A folder exports every supported image below
     // it and each virtual copy, in the app's library order, named like the
     // app's folder export ("<name>_edited.<format>", "_VC01"… for copies,
@@ -1575,10 +1581,20 @@ fn export(args: ExportArgs) -> Result<()> {
     if let Some(selected) = &catalog {
         known.push(selected.clone());
     }
-    let is_library_photo = |path: &Path| {
-        is_library_photo(path)
-            || export_library::owner(path, None, &known).map_or(true, |owner| owner.is_some())
-    };
+    // The app's list is read again at every ask (planning and right before
+    // each swap), so a library listed during a long export is seen too.
+    // What the list holds right now protects as well, also with --catalog
+    // (which skips it for resolving edits); what it held when the export
+    // started protects in any case: the guard read it before the batch was
+    // prepared.
+    let listed_now = settings_file
+        .as_deref()
+        .and_then(|file| export_library::registered(file).ok())
+        .unwrap_or_default();
+    if catalog.is_some() {
+        known.extend(listed_now);
+    }
+    let is_library_photo = |path: &Path| is_library_photo(path) || guard.manages(path, &known);
     let library_of = |source: &Path| owners.get(source).cloned().flatten();
     let photo_metadata = |photo: &str, source: &Path, sidecar: &Path| {
         let metadata = managed.get(source)?.0.clone();
@@ -1909,6 +1925,9 @@ fn export(args: ExportArgs) -> Result<()> {
                             rawtonic_export::output::Publish::Replace {
                                 previous,
                                 source: photo_key,
+                                // Planning's guard, asked again right before
+                                // the swap.
+                                is_original: &is_library_photo,
                             }
                         }
                         _ => rawtonic_export::output::Publish::New,
@@ -2313,14 +2332,22 @@ fn library_of(path: &std::path::Path) -> Option<std::path::PathBuf> {
         .map(rawtonic_catalog::layout::LibraryLayout::into_directory)
 }
 /// Whether the file at `path` is a photograph by now (an asset of its
-/// session, or edited as a photo: an editor sidecar beside it): an export
-/// there is never replaced.
+/// session or a camera JPEG it keeps with a RAW, or edited as a photo: an
+/// editor sidecar beside it, its own or a virtual copy's): an export there
+/// is never replaced.
 fn is_library_photo(path: &std::path::Path) -> bool {
-    if rawtonic_export::exif_processing::get_primary_sidecar_path(path).exists() {
+    if rawtonic_metadata::photo_ref::has_editor_sidecar(path) {
         return true;
     }
     rawtonic_catalog::session_for(path).is_some_and(|session| match Library::open(&session) {
-        Ok(lib) => !matches!(lib.asset_at(path), Ok(None)),
+        Ok(lib) => {
+            !matches!(lib.asset_at(path), Ok(None))
+                // The camera JPEG it keeps with a RAW (unreadable: kept).
+                || lib.companion_records().map_or(true, |records| {
+                    let path = rawtonic_fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+                    records.iter().any(|record| record.path == path)
+                })
+        }
         Err(_) => true,
     })
 }

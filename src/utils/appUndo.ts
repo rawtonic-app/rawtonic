@@ -7,9 +7,10 @@ import { notify } from '../activity/notify';
 import { debouncedSetHistory, useEditorStore } from '../store/useEditorStore';
 import { useLibraryStore } from '../store/useLibraryStore';
 import { useUIStore } from '../store/useUIStore';
+import { type Adjustments } from './adjustments';
 import { movedPath, type PathMove } from './pathKeyedState';
 import { invokeInOrder } from './catalogWrites';
-import { catalogChanged, xmpMetadataRead } from './catalogEvents';
+import { FILE_OPERATIONS_CHANGED, catalogChanged, xmpMetadataRead } from './catalogEvents';
 import { sortStoredTags } from '../hooks/useLibraryActions';
 import { photoWorkPending, reservePhotoWrites } from './photoWrites';
 import { writeCaptureTimes, type PlannedChange } from './captureTime';
@@ -88,7 +89,15 @@ export type BatchLabel =
   'matchLight' | 'paste' | 'sync' | 'reset' | 'style' | 'lensCorrection' | 'apply' | 'importEdits' | 'sourceGeometry';
 interface Step {
   order: number;
-  action: CullingValue['kind'] | 'recipes' | 'xmp' | 'captureTime' | 'stacks' | 'catalogImport' | 'keywords';
+  action:
+    | CullingValue['kind']
+    | 'recipes'
+    | 'xmp'
+    | 'captureTime'
+    | 'stacks'
+    | 'catalogImport'
+    | 'keywords'
+    | 'libraryRemoval';
   changes: CullingChange[];
   /** A batch recipe change (series match): one step for all its photos. */
   recipes?: RecipeChange[];
@@ -98,6 +107,9 @@ interface Step {
   /** A stack command (Group, Unstack, Auto-Stack, …): the stacks it
    * touched before and after, put back by `stacks_restore`. */
   stacks?: { library: string; change: StackChange };
+  /** Remove from Library (RFL1): the photographs each library removed,
+   * put back or removed again by `library_set_removed`. */
+  libraryRemoval?: LibraryRemovalStep[];
   /** A batch edit of whole recipes (paste, sync, reset, …). */
   snapshots?: RecipeSnapshot[];
   /** Import from Catalog: the metadata it replaced, put back by
@@ -431,6 +443,64 @@ export async function captureTimeAction(library: string, changes: PlannedChange[
     fileRedoBlocked: true
   }));
   return applied;
+}
+
+/** The photographs one library removed (`LibraryRemovalStep` in
+ * src-tauri/src/library_removal.rs). */
+export interface LibraryRemovalStep {
+  library: string;
+  removed: string[];
+}
+
+/** Records a Remove from Library already written as one undoable step
+ * (nothing when it removed nothing). */
+export function libraryRemovalAction(steps: LibraryRemovalStep[], paths: string[]) {
+  if (!steps.some((s) => s.removed.length > 0)) return;
+  debouncedSetHistory.flush();
+  branch++;
+  const editor = useEditorStore.getState();
+  editor.setEditor({
+    history: editor.history.slice(0, editor.historyIndex + 1)
+  });
+  const step: Step = {
+    order: nextUndoOrder(),
+    action: 'libraryRemoval',
+    changes: [],
+    libraryRemoval: steps,
+    directory: useLibraryStore.getState().sessionDirectory
+  };
+  currentTargets.set(step, paths);
+  useCatalogUndoStore.setState((s) => ({
+    past: [...s.past, step].slice(-100),
+    future: [],
+    filesFuture: [],
+    fileRedoBlocked: true
+  }));
+}
+
+/** Moves the open photo and the selection off photos that left the list
+ * (useFileOperations registers it): Redo of Remove from Library does what
+ * the removal did. */
+let removalFollower: ((paths: string[]) => void) | null = null;
+let removalRefresh: (() => Promise<void>) | null = null;
+export function registerLibraryRemovalFollower(follow: (paths: string[]) => void, refresh?: () => Promise<void>) {
+  removalFollower = follow;
+  removalRefresh = refresh ?? null;
+  return () => {
+    if (removalFollower === follow) {
+      removalFollower = null;
+      removalRefresh = null;
+    }
+  };
+}
+
+/** After Remove from Library or its Undo/Redo: the library's views list
+ * what it holds now (App.tsx lists the shown photographs again; searches,
+ * albums and counts follow the file-operation event). */
+export function libraryRemovalSettled(libraries: string[]) {
+  if (typeof window === 'undefined') return;
+  for (const library of new Set(libraries)) xmpMetadataRead(library);
+  window.dispatchEvent(new Event(FILE_OPERATIONS_CHANGED));
 }
 
 /** Records a stack command already written to `library` as one undoable
@@ -863,6 +933,84 @@ export function clearFileUndoHistory() {
     fileRedoBlocked: true
   });
 }
+/** The Redo lists a file action clears at input time. */
+interface RedoSnapshot {
+  filesFuture: FileStep[];
+  future: Step[];
+  fileRedoBlocked: boolean;
+  fileUndoEmpty: boolean;
+}
+/** What one run of queued file actions took away: the native journal keeps
+ * its Redo list when a run is refused or rolled back, so the lists come
+ * back — but only for a run whose every action was refused, and only once.
+ * A run shares one snapshot, because a second refusal must give back the
+ * lists the first action cleared, not the already-cleared ones it saw. */
+interface FileRedoRun {
+  snapshot: RedoSnapshot;
+  /** Counts the histories: another library's lists are not these. */
+  generation: number;
+  /** `branch` before the run's first step and how many steps it took: a
+   * step that branched in between (a catalog edit, a new library) makes
+   * the snapshot stale. */
+  branch: number;
+  steps: number;
+  failed: number;
+  open: number;
+  /** By photograph: its History before a run action cut its redo part, and
+   * the cut itself. One entry per photograph, since the open one can change
+   * between the actions (switching photographs does not branch). */
+  editorHistory: Map<string, { before: Adjustments[]; cut: Adjustments[] }>;
+}
+let fileRedoRun: FileRedoRun | null = null;
+/** Joins the run of queued file actions (or opens one) and returns it. */
+function joinFileRedoRun(branchBefore: number, historyBefore: Adjustments[], historyCut: Adjustments[] | null) {
+  const previous = fileRedoRun;
+  // Only the run whose own steps are the only ones since it began: anything
+  // else that branched meanwhile (a rating, another edit) took the Redo
+  // lists with it, so its snapshot is not what a refusal gives back.
+  const run: FileRedoRun =
+    previous &&
+    previous.open > 0 &&
+    previous.generation === historyGeneration &&
+    branchBefore === previous.branch + previous.steps
+      ? previous
+      : {
+          snapshot: (({ filesFuture, future, fileRedoBlocked, fileUndoEmpty }) => ({
+            filesFuture,
+            future,
+            fileRedoBlocked,
+            fileUndoEmpty
+          }))(useCatalogUndoStore.getState()),
+          generation: historyGeneration,
+          branch: branchBefore,
+          steps: 0,
+          failed: 0,
+          open: 0,
+          editorHistory: new Map()
+        };
+  fileRedoRun = run;
+  run.steps++;
+  run.open++;
+  const open = useEditorStore.getState().selectedImage?.path;
+  if (historyCut && open) run.editorHistory.set(open, { before: historyBefore, cut: historyCut });
+  return run;
+}
+/** An action of the run is over. The last one hands back what the run took
+ * when every action of it was refused; one that committed cleared the
+ * native journal's Redo list for real and keeps the lists empty. */
+function leaveFileRedoRun(run: FileRedoRun, failed: boolean) {
+  if (failed) run.failed++;
+  run.open--;
+  if (run.open > 0) return;
+  if (fileRedoRun === run) fileRedoRun = null;
+  if (run.failed < run.steps) return;
+  if (run.generation !== historyGeneration || branch !== run.branch + run.steps) return;
+  useCatalogUndoStore.setState(run.snapshot);
+  const now = useEditorStore.getState();
+  const open = now.selectedImage?.path;
+  const cut = open ? run.editorHistory.get(open) : undefined;
+  if (cut && now.history === cut.cut) now.setEditor({ history: cut.before });
+}
 export function fileAction<T>(
   work: () => Promise<T>,
   kind = 'file',
@@ -871,25 +1019,22 @@ export function fileAction<T>(
   paths?: readonly string[]
 ): Promise<T> {
   debouncedSetHistory.flush();
+  const branchBefore = branch;
   branch++;
   const actionBranch = branch;
-  const actionHistory = historyGeneration;
   const editor = useEditorStore.getState();
-  // What a failed action gives back (the native journal keeps its Redo
-  // list when a run is refused or rolled back): the Redo lists and the open
-  // photo's redo history, unless something else happened meanwhile.
-  const redoBefore = (({ filesFuture, future, fileRedoBlocked, fileUndoEmpty }) => ({
-    filesFuture,
-    future,
-    fileRedoBlocked,
-    fileUndoEmpty
-  }))(useCatalogUndoStore.getState());
   const historyBefore = editor.history;
   let historyCut: typeof editor.history | null = null;
   if (editor.historyIndex < editor.history.length - 1) {
     historyCut = editor.history.slice(0, editor.historyIndex + 1);
     editor.setEditor({ history: historyCut });
   }
+  // What a failed action gives back (the native journal keeps its Redo
+  // list when a run is refused or rolled back): the Redo lists and the open
+  // photo's redo history, unless something else happened meanwhile. Queued
+  // actions share one run, so a second refusal gives back the lists the
+  // first one cleared instead of the snapshot it took of them.
+  const run = joinFileRedoRun(branchBefore, historyBefore, historyCut);
   const step: FileStep = { order: nextUndoOrder(), kind };
   useCatalogUndoStore.setState((s) => ({
     filesPast: [...s.filesPast, step],
@@ -928,12 +1073,7 @@ export function fileAction<T>(
                 ...(committed ? { fileRedoBlocked: actionBranch !== branch } : {})
               }
         );
-        // Only into the history it was taken from (no other library opened).
-        if (failed && actionBranch === branch && actionHistory === historyGeneration) {
-          useCatalogUndoStore.setState(redoBefore);
-          const now = useEditorStore.getState();
-          if (historyCut && now.history === historyCut) now.setEditor({ history: historyBefore });
-        }
+        leaveFileRedoRun(run, failed);
       }
     },
     'file',
@@ -1061,6 +1201,7 @@ function actionLabel(direction: 'undo' | 'redo') {
     if (action === 'xmp') return i18n.t('undoHistory.useXmp');
     if (action === 'captureTime') return i18n.t('undoHistory.captureTime');
     if (action === 'stacks') return i18n.t('undoHistory.stacks');
+    if (action === 'libraryRemoval') return i18n.t('undoHistory.libraryRemoval');
     if (action === 'catalogImport') return i18n.t('undoHistory.catalogImport');
     if (action === 'keywords') {
       return keywordLabel(catalogStep(direction)!.keywords!.label);
@@ -1266,6 +1407,14 @@ async function travel(direction: 'undo' | 'redo', fallback?: () => void | Promis
   if (step.keywords) {
     try {
       await travelKeywords(step, direction, startedOnBranch);
+    } finally {
+      useCatalogUndoStore.setState({ busy: false });
+    }
+    return;
+  }
+  if (step.libraryRemoval) {
+    try {
+      await travelLibraryRemoval(step, direction, startedOnBranch);
     } finally {
       useCatalogUndoStore.setState({ busy: false });
     }
@@ -1519,6 +1668,43 @@ async function travelKeywords(step: Step, direction: 'undo' | 'redo', startedOnB
   }
 }
 
+/** Undo/redo of Remove from Library: the photographs come back to their
+ * libraries' views, or leave them again; their files were never touched. */
+async function travelLibraryRemoval(step: Step, direction: 'undo' | 'redo', startedOnBranch: number) {
+  const from = direction === 'undo' ? 'past' : 'future';
+  const to = direction === 'undo' ? 'future' : 'past';
+  const steps = step.libraryRemoval!;
+  try {
+    await enqueue(
+      async () => {
+        if (!useCatalogUndoStore.getState()[from].includes(step)) return;
+        for (const { library, removed } of steps) {
+          await invokeInOrder(Invokes.LibrarySetRemoved, { library, ids: removed, removed: direction === 'redo' });
+        }
+        if (direction === 'redo') removalFollower?.([...(currentTargets.get(step) ?? [])]);
+        if (useCatalogUndoStore.getState()[from].includes(step))
+          useCatalogUndoStore.setState((s) => ({
+            [from]: s[from].filter((item) => item !== step),
+            [to]: branch === startedOnBranch ? [...s[to], step] : s[to]
+          }));
+      },
+      'catalog',
+      currentTargets.get(step)
+    );
+  } catch (error) {
+    const detail = String((error as { message?: string })?.message ?? error);
+    notify.error(
+      direction === 'undo'
+        ? i18n.t('studio.library.fileOperations.undoFailed', { error: detail })
+        : i18n.t('studio.library.fileOperations.redoFailed', { error: detail })
+    );
+  } finally {
+    libraryRemovalSettled(steps.map((s) => s.library));
+    // The Folders panel's counts follow (it does not listen to the events).
+    await removalRefresh?.().catch(() => {});
+  }
+}
+
 /** Undo/redo of a stack command: its stacks as they were or became. */
 async function travelStacks(step: Step, direction: 'undo' | 'redo', startedOnBranch: number) {
   const from = direction === 'undo' ? 'past' : 'future';
@@ -1669,6 +1855,7 @@ export function followLibraryMove(from: string, to: string, keep = true) {
     }
     if (step.xmp) step.xmp.paths = step.xmp.paths.map(at);
     if (step.stacks) step.stacks.library = at(step.stacks.library);
+    for (const removal of step.libraryRemoval ?? []) removal.library = at(removal.library);
     if (step.keywords) {
       if (step.keywords.library) step.keywords.library = at(step.keywords.library);
       for (const change of step.keywords.changes) change.path = at(change.path);

@@ -966,16 +966,23 @@ fn save_image_with_metadata(
 
 /// How a recipe's file is published: new, over the recorded previous
 /// export of `source` (Replace if changed), or over the file the user
-/// confirmed replacing in Save As, never over a `protected` one.
+/// confirmed replacing in Save As, never over a `protected` one. A previous
+/// export that became a photo while this one rendered (`is_original`, the
+/// guard planning used: `History::is_original`) is not replaced either.
 fn publish_with<'a>(
     replacing: Option<&'a Replacing>,
     source: &'a str,
+    is_original: &'a dyn Fn(&Path) -> bool,
     protected: &'a dyn Fn(&Path) -> bool,
     cancelled: &'a dyn Fn() -> bool,
 ) -> rawtonic_export::output::Publish<'a> {
     use rawtonic_export::output::Publish;
     match replacing {
-        Some(Replacing::Previous(previous)) => Publish::Replace { previous, source },
+        Some(Replacing::Previous(previous)) => Publish::Replace {
+            previous,
+            source,
+            is_original,
+        },
         Some(Replacing::Confirmed(confirmed)) => Publish::Confirmed {
             confirmed,
             protected,
@@ -1070,7 +1077,11 @@ pub(crate) fn save_as_protected_in(
 
 /// A photo of a library the app knows, or a file one keeps with a photo
 /// (the camera JPEG of a RAW+JPEG pair).
-fn library_file(path: &Path, known: &[std::path::PathBuf]) -> bool {
+/// Whether `path` is a photo of a library or a file one keeps with a photo
+/// (the camera JPEG of a RAW+JPEG pair): never replaced, by Save As nor by
+/// Replace if changed (asked when it is planned and again right before the
+/// swap).
+pub(crate) fn library_file(path: &Path, known: &[std::path::PathBuf]) -> bool {
     crate::session_bridge::is_library_photo(path, known)
         || crate::session_bridge::is_library_companion(path, known)
 }
@@ -1338,17 +1349,97 @@ pub(crate) fn release_processor_under_pressure(app_handle: &tauri::AppHandle) {
     }));
 }
 
+/// Who makes the exports' processor (`make_export_processor`).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum ProcessorMaker {
+    /// The run's prewarm: it waits for the slot.
+    Prewarm,
+    /// A photo before its render: a slot another holds is left as it is (a
+    /// render uses the processor in it, or one is being made with its
+    /// memory, which the photo's render then waits for), so the photo's
+    /// work never waits for another photo's render here.
+    Photo,
+}
+
+/// Makes the exports' GPU processor in `slot` unless it holds one, with its
+/// memory held while it is made (`memory_broker::hold_export_processor`):
+/// its textures count in the memory budget meanwhile, and beside a model
+/// load the export passed they wait for their grant with the slot taken,
+/// until `stop` (G74/AILP1b). The run's prewarm makes it ahead, beside the
+/// decodes; a photo whose render comes first (the prewarm still waits for
+/// compiles, or memory pressure released the processor between photos)
+/// makes it the same way before it renders, instead of its render making it
+/// without the grant (G74/AILPB2 review r1). Without a model load nothing
+/// waits. The render still makes it itself when making it here failed, and
+/// rebuilds it in place after a render ran out of graphics memory or the
+/// device was lost.
+///
+/// It is made as a render makes its textures (`prepare_export_render`):
+/// under a compile limit not beside a running shader compile, checked right
+/// before it is made, after any wait for memory, during which a compile may
+/// have started (G76/WCC8, WCC9; the prewarm also waits before it takes the
+/// slot, so it does not hold the slot meanwhile). Its allocations are
+/// checked as a render's are (`gpu_scoped`): a processor whose textures the
+/// device could not allocate is not kept, the render makes it again and
+/// reports the error, which the export's retry knows (G66).
+fn make_export_processor(
+    slot: &crate::gpu_processing::GpuProcessorSlot,
+    context: &GpuContext,
+    maker: ProcessorMaker,
+    stop: impl Fn() -> bool,
+) {
+    make_with_memory(
+        slot,
+        maker,
+        || crate::memory_broker::hold_export_processor(stop),
+        || {
+            rawtonic_gpu::gpu_processing::wait_for_running_compiles("export processor");
+            crate::gpu_processing::gpu_scoped(&context.device, || {
+                crate::gpu_processing::processor_ahead(slot, context)
+            })
+            .unwrap_or(None)
+        },
+    );
+}
+
+/// [`make_export_processor`] with the memory `hold` gives, taken once the
+/// slot is found empty and held until what `make` made is in it; nothing is
+/// made when `hold` gives nothing.
+pub(crate) fn make_with_memory<T, M>(
+    slot: &crate::gpu_processing::ProcessorSlot<Option<T>>,
+    maker: ProcessorMaker,
+    hold: impl FnOnce() -> Option<M>,
+    make: impl FnOnce() -> Option<T>,
+) {
+    let mut memory = None;
+    crate::gpu_processing::fill_slot_if(
+        slot,
+        maker == ProcessorMaker::Prewarm,
+        || {
+            memory = hold();
+            memory.is_some()
+        },
+        make,
+    );
+    drop(memory);
+}
+
 /// At the end of an export run: pressure is reported once on entering it,
 /// so pressure that came while a render held the processor would otherwise
 /// leave it allocated for as long as memory stays short.
 /// The run's prewarm goes first: while it builds the processor holds its
 /// lock and looks in use, so a run that failed or was cancelled before the
-/// prewarm finished would leave the processor it then stores.
+/// prewarm finished would leave the processor it then stores. The prewarm
+/// is told first that the run's photos ended (`photos_ended`): one still
+/// waiting for its memory beside a model load stops waiting, so a job
+/// paused before its first photo does not wait for the load (G74/AILPB1).
 async fn release_after_run<T, E>(
     processor: &crate::gpu_processing::ProcessorSlot<Option<T>>,
+    photos_ended: &AtomicBool,
     prewarm: impl std::future::Future<Output = Result<(), E>>,
     short_of_memory: impl FnOnce() -> bool,
 ) -> bool {
+    photos_ended.store(true, Ordering::SeqCst);
     let _ = prewarm.await;
     short_of_memory() && processor.take_if_idle().is_some()
 }
@@ -1532,29 +1623,28 @@ pub(crate) async fn export_images_impl(
     // Under a compile limit the export can wait for the shown photo's
     // display variant before allocating its textures.
     rawtonic_gpu::gpu_processing::export_of_shown_photo_starts();
+    // Set once the run's photo workers ended (`release_after_run`).
+    let photos_ended = Arc::new(AtomicBool::new(false));
     let prewarm = {
         let app_handle = app_handle.clone();
         let context = context.clone();
+        let cancellation_token = Arc::clone(&cancellation_token);
+        let photos_ended = Arc::clone(&photos_ended);
         tokio::task::spawn_blocking(move || {
             // Under a compile limit the processor's textures (~1 GB) are not
             // made beside a running compile: WGT21's Glow 30 export peaked
             // at 6.8 GB on a Radeon 680M, the Glow compile alone at 5.8 GB
             // (G76/WCC9).
             rawtonic_gpu::gpu_processing::wait_for_running_compiles("export processor");
-            // Made now unless an earlier run kept it: its textures count in
-            // the memory budget meanwhile.
-            let slot = &app_handle
-                .state::<crate::state::gpu::GpuState>()
-                .export_processor;
-            let _memory = slot
-                .try_lock()
-                .is_ok_and(|processor| processor.is_none())
-                .then(crate::memory_broker::hold_export_processor);
-            crate::gpu_processing::prewarm_gpu_processor(
+            // Made now unless an earlier run kept it or a photo made it
+            // first (`make_export_processor`).
+            make_export_processor(
                 &app_handle
                     .state::<crate::state::gpu::GpuState>()
                     .export_processor,
                 &context,
+                ProcessorMaker::Prewarm,
+                || cancellation_token.load(Ordering::SeqCst) || photos_ended.load(Ordering::SeqCst),
             );
         })
     };
@@ -1577,17 +1667,25 @@ pub(crate) async fn export_images_impl(
     sys.refresh_memory();
 
     let available_ram_gb = sys.available_memory() as f64 / 1024.0 / 1024.0 / 1024.0;
+    // Work made ahead (a model load, a prefetch decode) holds memory now that
+    // comes back when it ends or stops, seconds into the export: counted as
+    // free, not to freeze the whole batch to one worker (G74/AILPB5: a
+    // Subject load made ahead took ~2 GB on a 14 GB laptop at the start,
+    // 4.7 GB free -> 1 worker, 71 s; the same export after the load 2
+    // workers, 58 s). Each photo still starts only with its broker grant.
+    let coming_back = crate::memory_broker::coming_back_from_speculative_work();
     let num_threads = rawtonic_export::workers::export_workers(
         paths.len(),
         available_cores,
-        sys.available_memory(),
+        sys.available_memory().saturating_add(coming_back),
     )
     .min(max_jobs.unwrap_or(usize::MAX));
 
     log::info!(
-        "Batch Export: {} cores, {:.1} GB free RAM -> {} threads, {} recipes",
+        "Batch Export: {} cores, {:.1} GB free RAM (+{:.1} GB coming back from work made ahead) -> {} threads, {} recipes",
         available_cores,
         available_ram_gb,
+        coming_back as f64 / 1024.0 / 1024.0 / 1024.0,
         num_threads,
         targets.len()
     );
@@ -1617,7 +1715,9 @@ pub(crate) async fn export_images_impl(
         // photos run side by side and each opens it.
         drop(open_export_records(&app_handle));
 
-        let used_paths = Arc::new(Mutex::new(std::collections::HashSet::new()));
+        let used_paths = Arc::new(Mutex::new(UsedPaths::default()));
+        let name_turns = Arc::new(NameTurns::default());
+        let mut dispatched = 0;
         let memory_run = Arc::new(crate::memory_broker::ExportRun::default());
         let lanes = ExportLanes::new(num_threads, available_cores);
         let semaphore = Arc::new(tokio::sync::Semaphore::new(num_threads));
@@ -1657,6 +1757,9 @@ pub(crate) async fn export_images_impl(
             let lane = lanes.take();
             let denoise_failed = Arc::clone(&denoise_failed);
             let memory_run = Arc::clone(&memory_run);
+            // Taken in dispatch order: the photos' names follow the batch.
+            let name_turn = NameTurn::new(&name_turns, dispatched);
+            dispatched += 1;
 
             let handle = tokio::task::spawn_blocking(move || {
                 let results = lane.install(|| {
@@ -1671,10 +1774,6 @@ pub(crate) async fn export_images_impl(
                         &denoise_failed,
                         || cancellation_token_clone.load(Ordering::SeqCst),
                     );
-                    // Not started before the memory budget has room for it
-                    // (or it is the only photo in flight), counted until its
-                    // files are written; it stops waiting when no job of it
-                    // goes on (paused or cancelled meanwhile).
                     let (memory, denoise) = export_photo_memory(
                         &app_handle_clone,
                         &image_path_str,
@@ -1682,29 +1781,13 @@ pub(crate) async fn export_images_impl(
                         &targets,
                         &wanted,
                     );
-                    let Some(admission) = crate::memory_broker::admit_export_photo(
-                        &memory_run,
+                    let admission = PhotoAdmission {
+                        run: &memory_run,
                         memory,
-                        denoise.as_ref(),
-                        || {
-                            cancellation_token_clone.load(Ordering::SeqCst)
-                                || !wanted.iter().any(|&i| {
-                                    targets[i].tracking.as_ref().is_none_or(|t| t.goes_on())
-                                })
-                        },
-                    ) else {
-                        return Vec::new();
+                        denoise: denoise.as_ref(),
+                        registered: std::cell::Cell::new(false),
+                        ordinary: std::cell::RefCell::new(None),
                     };
-                    // Admitted only into jobs still going on (one paused or
-                    // cancelled while this photo waited starts it not),
-                    // reserved atomically so such a job cannot settle before
-                    // it is done.
-                    let wanted = admitted(wanted, |i| {
-                        targets[i].tracking.as_ref().is_none_or(|t| t.admit())
-                    });
-                    if wanted.is_empty() {
-                        return Vec::new();
-                    }
                     let owner = pinned.as_ref().ok().and_then(|p| p.owner.clone());
                     crate::session_bridge::with_culling_owner(owner.as_deref(), || {
                         // A retry exports the same snapshot of the photo
@@ -1727,6 +1810,7 @@ pub(crate) async fn export_images_impl(
                                     pinned.clone(),
                                     &used_paths_clone,
                                     &planned,
+                                    &name_turn,
                                     &cancellation_token_clone,
                                     PhotoItem {
                                         global_index,
@@ -1735,7 +1819,7 @@ pub(crate) async fn export_images_impl(
                                         explicit_vc,
                                         total_paths,
                                     },
-                                    admission.first_run_counted(),
+                                    &admission,
                                 )
                             },
                             |target| planned.unpublished(target),
@@ -1754,7 +1838,7 @@ pub(crate) async fn export_images_impl(
                             },
                         )
                         };
-                        rawtonic_runtime::gpu_memory::retry_after_device_loss(
+                        let results = rawtonic_runtime::gpu_memory::retry_after_device_loss(
                             &wanted,
                             export_context(
                                 &app_handle_clone.state::<crate::state::gpu::GpuState>(),
@@ -1777,7 +1861,9 @@ pub(crate) async fn export_images_impl(
                                     DEVICE_RECOVERY_WAIT,
                                 )
                             },
-                        )
+                        );
+                        name_turn.release_unclaimed(&planned, &used_paths_clone);
+                        results
                     })
                 });
                 drop(lane);
@@ -1801,21 +1887,11 @@ pub(crate) async fn export_images_impl(
                 drop(permit);
                 // A photo completed before the cancel is recorded as done;
                 // an unfinished one stays for a resume.
-                results
-                    .into_iter()
-                    .map(|(target, result)| {
-                        if let Some(tracking) = &targets[target].tracking
-                            && (result.is_ok() || !cancelled)
-                        {
-                            tracking.finished(global_index, &result);
-                        }
-                        if cancelled {
-                            Err("Export cancelled".to_string())
-                        } else {
-                            result
-                        }
-                    })
-                    .collect::<Vec<_>>()
+                finish_target_results(results, cancelled, |target, result| {
+                    if let Some(tracking) = &targets[target].tracking {
+                        tracking.finished(global_index, result);
+                    }
+                })
             });
 
             join_handles.push(handle);
@@ -1836,6 +1912,7 @@ pub(crate) async fn export_images_impl(
             &app_handle
                 .state::<crate::state::gpu::GpuState>()
                 .export_processor,
+            &photos_ended,
             prewarm,
             // Under a compile limit the processor is not kept for the next
             // run: every later compile (4–6 GB there) would come on top of
@@ -2112,6 +2189,28 @@ fn admitted(wanted: Vec<usize>, mut admit: impl FnMut(usize) -> bool) -> Vec<usi
     wanted.into_iter().filter(|&i| admit(i)).collect()
 }
 
+/// Records each finished target (unless the whole run was cancelled with an
+/// error, leaving unfinished items for resume) and maps errors on cancel.
+fn finish_target_results(
+    results: Vec<(usize, Result<(), String>)>,
+    cancelled: bool,
+    mut finish: impl FnMut(usize, &Result<(), String>),
+) -> Vec<Result<(), String>> {
+    results
+        .into_iter()
+        .map(|(target, result)| {
+            if result.is_ok() || !cancelled {
+                finish(target, &result);
+            }
+            if cancelled {
+                Err("Export cancelled".to_string())
+            } else {
+                result
+            }
+        })
+        .collect()
+}
+
 /// Whether a run ended short of its photos without being cancelled as a
 /// whole: some job was paused or cancelled on its own (not "complete").
 fn stopped_short(jobs_going_on: impl IntoIterator<Item = bool>) -> bool {
@@ -2138,9 +2237,76 @@ struct PlannedState {
     planned: std::collections::HashMap<usize, Planned>,
     /// Recipes whose file was published (a replaced file existed before).
     published: std::collections::HashSet<usize>,
+    /// The names reserved in the photo's turn, before it waited for memory,
+    /// by recipe (`NameTurn`).
+    ahead: std::collections::HashMap<usize, Vec<std::path::PathBuf>>,
+    /// Recipes whose plan was used to export them.
+    claimed: std::collections::HashSet<usize>,
 }
 
 impl PlannedFiles {
+    /// Notes the files whose names `target` reserved ahead of its export.
+    fn reserved_ahead(&self, target: usize, files: Vec<std::path::PathBuf>) {
+        self.0.lock().unwrap().ahead.entry(target).or_insert(files);
+    }
+
+    fn reserved_ahead_for(&self, target: usize) -> bool {
+        self.0.lock().unwrap().ahead.contains_key(&target)
+    }
+
+    /// The plan `target` is exported with. The first time it is made again
+    /// (`replan`, given the names it reserved ahead as its own), right
+    /// before the file is written, as before names were reserved ahead: it
+    /// sees what is on disk and in the library now (a folder an earlier
+    /// recipe created, a file that became a library photo) and keeps its
+    /// reserved name unless that changed. Names it no longer needs are
+    /// given back; the rest stay reserved. A retry gets the same plan.
+    fn claim(
+        &self,
+        target: usize,
+        used_paths: &Mutex<UsedPaths>,
+        replan: impl FnOnce(&[std::path::PathBuf]) -> Result<Planned, String>,
+        files: impl Fn(&Planned) -> Vec<std::path::PathBuf>,
+    ) -> Result<Planned, String> {
+        let own = {
+            let state = self.0.lock().unwrap();
+            if state.claimed.contains(&target)
+                && let Some(planned) = state.planned.get(&target)
+            {
+                return Ok(planned.clone());
+            }
+            state.ahead.get(&target).cloned().unwrap_or_default()
+        };
+        let planned = replan(&own)?;
+        let kept = files(&planned);
+        {
+            let mut used = used_paths.lock().unwrap();
+            for file in own.iter().filter(|file| !kept.contains(file)) {
+                used.remove(file);
+            }
+        }
+        let mut state = self.0.lock().unwrap();
+        state.planned.insert(target, planned.clone());
+        state.claimed.insert(target);
+        Ok(planned)
+    }
+
+    /// Gives back the names reserved ahead for recipes that never got to
+    /// their file (the photo failed before, stopped waiting for memory or
+    /// was cancelled): as before, only a recipe that came to be written
+    /// keeps a later photo from its name.
+    fn release_unclaimed(&self, used_paths: &Mutex<UsedPaths>) {
+        let state = self.0.lock().unwrap();
+        let mut used = used_paths.lock().unwrap();
+        for (target, files) in &state.ahead {
+            if !state.claimed.contains(target) {
+                for file in files {
+                    used.remove(file);
+                }
+            }
+        }
+    }
+
     /// The plan of `target`: the one made before, or `plan`'s.
     fn once(
         &self,
@@ -2390,11 +2556,354 @@ pub(crate) fn plan_output_path<'a>(
     file_date: &jiff::Timestamp,
     capture: Option<&rawtonic_naming::Capture>,
     mask_layers: usize,
-    used_paths: &Mutex<std::collections::HashSet<std::path::PathBuf>>,
+    used_paths: &Mutex<UsedPaths>,
     source: &str,
     inputs: impl Fn() -> &'a str,
     history: &History<'_>,
     create_folders: bool,
+) -> Result<Planned, String> {
+    plan_output_path_with_reservation(
+        target,
+        item,
+        source_path,
+        file_date,
+        capture,
+        mask_layers,
+        used_paths,
+        source,
+        inputs,
+        history,
+        create_folders,
+        true,
+        &[],
+    )
+}
+
+/// The files a recipe writes at `output_path`: the main file and, with
+/// separate mask files, those of its `mask_layers` layers (a CUBE LUT is
+/// written alone).
+fn output_family(
+    target: &ExportTarget,
+    mask_layers: usize,
+    output_path: &Path,
+) -> Vec<std::path::PathBuf> {
+    let settings = &target.export_settings;
+    let mask_layers = if settings.export_masks && target.output_format.to_lowercase() != "cube" {
+        mask_layers
+    } else {
+        0
+    };
+    std::iter::once(output_path.to_path_buf())
+        .chain((0..mask_layers).flat_map(|layer| mask_file_paths(output_path, layer)))
+        .collect()
+}
+
+/// The file names the outputs of an export run reserved, and with them the
+/// folders those files lie in (G74 EXPN3): a recipe whose subfolder is
+/// named like a file (a `{orig}` folder `client.jpg/`) holds that folder
+/// from its photo's naming turn on, before the folder is created, so a
+/// file of another recipe meets it as it would meet the folder on disk
+/// (numbered past it in batch order with Keep both). A folder stays held
+/// while any file reserved inside it does. A held folder whose name differs
+/// from a path's by case alone holds that path only on a volume that
+/// ignores case (macOS and Windows by default: `client.JPG/` holds
+/// `client.jpg` there), as the folder on disk would. File names are
+/// compared as named, as before.
+#[derive(Default)]
+pub(crate) struct UsedPaths {
+    /// The reserved files, as named.
+    files: std::collections::HashSet<std::path::PathBuf>,
+    /// The folders reserved files lie in, as named, with how many.
+    folders: std::collections::HashMap<std::path::PathBuf, usize>,
+    /// The same folders without case, with how many.
+    folders_without_case: std::collections::HashMap<std::path::PathBuf, usize>,
+    /// The Ask preflight's planning: it meets what is on disk before the
+    /// export, so it holds no folders.
+    holds_no_folders: bool,
+}
+
+/// `path` without case, the key of [`UsedPaths::folders_without_case`].
+fn without_case(path: &Path) -> std::path::PathBuf {
+    path.to_string_lossy().to_lowercase().into()
+}
+
+/// Whether the volume `path` lies on treats names alike but for case as
+/// one name, probed at the nearest existing folder above it whose name has
+/// letters: its name in swapped case finds the same folder.
+fn ignores_case(path: &Path) -> bool {
+    #[cfg(windows)]
+    {
+        let _ = path;
+        true
+    }
+    #[cfg(not(windows))]
+    {
+        use std::os::unix::fs::MetadataExt;
+        for folder in path.ancestors().skip(1) {
+            let Some(name) = folder.file_name().map(|name| name.to_string_lossy()) else {
+                continue;
+            };
+            let swapped: String = name
+                .chars()
+                .flat_map(|c| {
+                    if c.is_lowercase() {
+                        c.to_uppercase().collect::<Vec<_>>()
+                    } else {
+                        c.to_lowercase().collect()
+                    }
+                })
+                .collect();
+            if swapped == name {
+                continue;
+            }
+            let Ok(folder_metadata) = folder.metadata() else {
+                continue;
+            };
+            return folder
+                .with_file_name(swapped)
+                .metadata()
+                .is_ok_and(|other| {
+                    other.dev() == folder_metadata.dev() && other.ino() == folder_metadata.ino()
+                });
+        }
+        false
+    }
+}
+
+fn count_down(counts: &mut std::collections::HashMap<std::path::PathBuf, usize>, key: &Path) {
+    if let Some(count) = counts.get_mut(key) {
+        *count -= 1;
+        if *count == 0 {
+            counts.remove(key);
+        }
+    }
+}
+
+impl UsedPaths {
+    /// For the Ask preflight: no folders are held.
+    pub(crate) fn holding_no_folders() -> Self {
+        Self {
+            holds_no_folders: true,
+            ..Self::default()
+        }
+    }
+
+    /// Whether a file of `path`'s name is reserved.
+    #[cfg(test)]
+    fn contains(&self, path: &Path) -> bool {
+        self.files.contains(path)
+    }
+
+    /// Whether a file of `path`'s name is reserved by another output than
+    /// the one that reserved `own`.
+    fn taken_by_others(&self, path: &Path, own: &[std::path::PathBuf]) -> bool {
+        self.files.contains(path) && !own.iter().any(|own| own == path)
+    }
+
+    /// Whether a reserved file lies in a folder at `path` (the run creates
+    /// that folder), on a volume that ignores case also in a folder named
+    /// so but for case.
+    fn holds_folder(&self, path: &Path) -> bool {
+        !self.holds_no_folders
+            && (self.folders.contains_key(path)
+                || self.folders_without_case.contains_key(&without_case(path))
+                    && ignores_case(path))
+    }
+
+    pub(crate) fn insert(&mut self, file: std::path::PathBuf) {
+        if self.files.contains(&file) {
+            return;
+        }
+        for folder in file.ancestors().skip(1) {
+            *self.folders.entry(folder.to_path_buf()).or_default() += 1;
+            *self
+                .folders_without_case
+                .entry(without_case(folder))
+                .or_default() += 1;
+        }
+        self.files.insert(file);
+    }
+
+    pub(crate) fn remove(&mut self, file: &Path) {
+        if !self.files.remove(file) {
+            return;
+        }
+        for folder in file.ancestors().skip(1) {
+            count_down(&mut self.folders, folder);
+            count_down(&mut self.folders_without_case, &without_case(folder));
+        }
+    }
+
+    #[cfg(test)]
+    fn len(&self) -> usize {
+        self.files.len()
+    }
+
+    #[cfg(test)]
+    fn clear(&mut self) {
+        *self = Self::default();
+    }
+}
+
+impl Extend<std::path::PathBuf> for UsedPaths {
+    fn extend<I: IntoIterator<Item = std::path::PathBuf>>(&mut self, files: I) {
+        for file in files {
+            self.insert(file);
+        }
+    }
+}
+
+/// Creates the subfolder a recipe's file at `slot` goes into (its naming
+/// template's folders, or the photo's folder beside the original). Not the
+/// export folder itself, nor anything for a file named in Save As.
+fn create_export_folder(target: &ExportTarget, slot: &Path) -> Result<(), String> {
+    let root = Path::new(&target.output_folder_or_file);
+    match slot.parent() {
+        Some(dir) if slot != root && dir != root => std::fs::create_dir_all(dir).map_err(|e| {
+            format!(
+                "Failed to create export subdirectory '{}': {}",
+                dir.display(),
+                e
+            )
+        }),
+        _ => Ok(()),
+    }
+}
+
+/// The turns in which the photos of an export run reserve their files'
+/// names: in the order they were dispatched (batch order), whatever order
+/// their workers reach it in, so two photos named alike get `_1`, `_2`
+/// as with one worker. A photo takes its turn before it waits for memory
+/// (a fast photo waits for an earlier one's naming only, holding nothing),
+/// and a photo that ends before naming passes its turn without waiting.
+#[derive(Default)]
+struct NameTurns {
+    state: Mutex<NameTurnState>,
+    next_changed: std::sync::Condvar,
+}
+
+#[derive(Default)]
+struct NameTurnState {
+    /// The first turn not passed yet.
+    next: usize,
+    /// Whether the photo of turn `next` is naming its files now.
+    naming: bool,
+    /// Turns passed out of order, waiting for the ones before them.
+    passed: BTreeSet<usize>,
+}
+
+impl NameTurns {
+    /// Runs `release` (giving back names `turn` reserved) unless a later
+    /// photo is naming or has named its files: one named after these names
+    /// were taken must not be passed by an even later photo taking them.
+    /// With one worker the next photo starts only after this one ended, so
+    /// its names always come back, as when names were given right before
+    /// each file.
+    fn release_unless_overtaken(&self, turn: usize, release: impl FnOnce()) {
+        let state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if state.next == turn + 1 && !state.naming {
+            release();
+        }
+    }
+
+    fn pass(&self, turn: usize) {
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if state.next == turn {
+            state.naming = false;
+        }
+        state.passed.insert(turn);
+        let mut moved = false;
+        while let Some(next) = state.passed.first().copied()
+            && next == state.next
+        {
+            state.passed.remove(&next);
+            state.next += 1;
+            moved = true;
+        }
+        if moved {
+            self.next_changed.notify_all();
+        }
+    }
+
+    /// Waits until every turn before `turn` passed; `turn` is naming then.
+    fn begin(&self, turn: usize) {
+        let state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let mut state = self
+            .next_changed
+            .wait_while(state, |state| state.next < turn)
+            .unwrap_or_else(|e| e.into_inner());
+        state.naming = true;
+    }
+}
+
+/// One photo's turn in [`NameTurns`]: taken once (a retry of the photo
+/// reuses the names it reserved), passed when dropped at the latest.
+struct NameTurn {
+    turns: Arc<NameTurns>,
+    index: usize,
+    done: AtomicBool,
+}
+
+impl NameTurn {
+    fn new(turns: &Arc<NameTurns>, index: usize) -> Self {
+        Self {
+            turns: Arc::clone(turns),
+            index,
+            done: AtomicBool::new(false),
+        }
+    }
+
+    /// Runs `reserve` in this photo's turn the first time, after every
+    /// photo dispatched before it reserved its names; later calls run it
+    /// at once.
+    fn in_turn<T>(&self, reserve: impl FnOnce() -> T) -> T {
+        if self.done.load(Ordering::SeqCst) {
+            return reserve();
+        }
+        self.turns.begin(self.index);
+        let result = reserve();
+        self.pass();
+        result
+    }
+
+    /// Gives back the names the photo reserved for recipes that never got
+    /// to their file, unless a later photo was named since
+    /// (`NameTurns::release_unless_overtaken`). After the photo ended.
+    fn release_unclaimed(&self, planned: &PlannedFiles, used_paths: &Mutex<UsedPaths>) {
+        self.pass();
+        self.turns
+            .release_unless_overtaken(self.index, || planned.release_unclaimed(used_paths));
+    }
+
+    /// Ends the turn without reserving (or after it).
+    fn pass(&self) {
+        if !self.done.swap(true, Ordering::SeqCst) {
+            self.turns.pass(self.index);
+        }
+    }
+}
+
+impl Drop for NameTurn {
+    fn drop(&mut self) {
+        self.pass();
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn plan_output_path_with_reservation<'a>(
+    target: &ExportTarget,
+    item: &PhotoItem,
+    source_path: &Path,
+    file_date: &jiff::Timestamp,
+    capture: Option<&rawtonic_naming::Capture>,
+    mask_layers: usize,
+    used_paths: &Mutex<UsedPaths>,
+    source: &str,
+    inputs: impl Fn() -> &'a str,
+    history: &History<'_>,
+    create_folders: bool,
+    reserve_name: bool,
+    own: &[std::path::PathBuf],
 ) -> Result<Planned, String> {
     let export_settings = &target.export_settings;
     let output_folder_path = Path::new(&target.output_folder_or_file);
@@ -2438,18 +2947,11 @@ pub(crate) fn plan_output_path<'a>(
             &target.base_origin_folders,
             &naming,
         )?;
-        if create_folders
-            && dir != output_folder_path
-            && let Err(e) = std::fs::create_dir_all(&dir)
-        {
-            return Err(format!(
-                "Failed to create export subdirectory '{}': {}",
-                dir.display(),
-                e
-            ));
-        }
         dir.join(&new_filename)
     };
+    if create_folders {
+        create_export_folder(target, &slot)?;
+    }
 
     let extension = target.output_format.to_lowercase();
     let policy = export_settings.existing_files;
@@ -2459,17 +2961,21 @@ pub(crate) fn plan_output_path<'a>(
     } else {
         0
     };
-    let family = |output_path: &Path| {
-        std::iter::once(output_path.to_path_buf())
-            .chain((0..mask_layers).flat_map(|layer| mask_file_paths(output_path, layer)))
-            .collect::<Vec<_>>()
-    };
+    let family = |output_path: &Path| output_family(target, mask_layers, output_path);
 
     // Any directory entry, a dangling link included, which no-clobber
     // publication would refuse after the render.
     let occupied = |path: &Path| path.symlink_metadata().is_ok();
     let mut used = used_paths.lock().unwrap();
-    let taken = |path: &Path| family(path).iter().any(|path| used.contains(path));
+    // Taken by another output of the run: the names this recipe reserved
+    // itself (`own`, in its photo's turn) are its own to plan again.
+    let in_use = |used: &UsedPaths, path: &Path| used.taken_by_others(path, own);
+    // On disk, or a folder the run will create there (a recipe's `{orig}`
+    // subfolder named like a file, EXPN3): met as that folder on disk
+    // would be, so the choice for existing files applies, as when it was
+    // created first.
+    let present = |used: &UsedPaths, path: &Path| occupied(path) || used.holds_folder(path);
+    let taken = |path: &Path| family(path).iter().any(|path| in_use(&used, path));
     // Save As over a file the user confirmed replacing in the save panel:
     // that file, while it is still as it was then, is replaced whatever
     // "If a file exists" says (the panel asked). Never the photo, its
@@ -2499,7 +3005,7 @@ pub(crate) fn plan_output_path<'a>(
     // their names beside it, as a folder export does: a mask image of
     // another export there numbers the whole family before anything is
     // written, instead of failing after the main file was published.
-    let exists = family(&slot).iter().any(|path| occupied(path));
+    let exists = family(&slot).iter().any(|path| present(&used, path));
     let (mut output_path, decision) = history.decide(
         policy,
         &slot,
@@ -2535,7 +3041,7 @@ pub(crate) fn plan_output_path<'a>(
             let mut counter = 1;
             while family(&output_path)
                 .iter()
-                .any(|path| occupied(path) || used.contains(path))
+                .any(|path| present(&used, path) || in_use(&used, path))
             {
                 output_path = slot.with_file_name(format!("{stem}_{counter}.{extension}"));
                 counter += 1;
@@ -2543,7 +3049,7 @@ pub(crate) fn plan_output_path<'a>(
             (None, reported)
         }
     };
-    if !explicit || output_path != slot {
+    if reserve_name && (!explicit || output_path != slot) {
         used.extend(family(&output_path));
     }
     Ok(Planned::Write {
@@ -2720,6 +3226,120 @@ fn export_in_turn(
         .collect()
 }
 
+struct PhotoAdmission<'a> {
+    run: &'a Arc<crate::memory_broker::ExportRun>,
+    memory: crate::memory_broker::ExportPhoto,
+    denoise: Option<&'a rawtonic_rawdecode::mosaic_denoise::MosaicDenoise>,
+    /// Jobs are registered once, even when a GPU failure retries the photo.
+    registered: std::cell::Cell<bool>,
+    /// Ordinary photos keep their grant across GPU retries. A retry that
+    /// needs Subject asks for both costs again with no outstanding hold.
+    ordinary: std::cell::RefCell<Option<crate::memory_broker::ExportAdmission>>,
+}
+
+struct AdmittedAttempt {
+    wanted: Vec<usize>,
+    results: Vec<(usize, Result<(), String>)>,
+    budget: Option<crate::memory_broker::ExportAdmission>,
+}
+
+enum AttemptOutcome {
+    Admitted(Box<AdmittedAttempt>),
+    Stopped(Vec<(usize, Result<(), String>)>),
+}
+
+impl PhotoAdmission<'_> {
+    /// Registers each target in `wanted` with its job on the first attempt,
+    /// returning the admitted targets; retries reuse `wanted` without calling
+    /// `admit` again.
+    fn register(&self, wanted: &[usize], admit: impl FnMut(usize) -> bool) -> Vec<usize> {
+        if self.registered.replace(true) {
+            return wanted.to_vec();
+        }
+        admitted(wanted.to_vec(), admit)
+    }
+
+    /// Admits one attempt of `wanted` against the photo's memory budget and
+    /// each target's job state. Returns `AttemptOutcome::Stopped(results)`
+    /// when waiting for memory stopped (`Some(None)`): preflight skips are
+    /// published and unstarted writes stay in the queue on the first attempt
+    /// or fail as cancelled on a retry.
+    #[allow(clippy::too_many_arguments)]
+    fn admit_attempt(
+        &self,
+        wanted: &[usize],
+        writes: &[usize],
+        skipped: Vec<(usize, Result<(), String>)>,
+        needs_memory: bool,
+        needs_subject: bool,
+        admit_job: impl FnMut(usize) -> bool,
+        on_began: impl FnOnce(&[usize]),
+        plan_skip: impl FnMut(usize) -> Result<(), String>,
+        admit_memory: impl FnOnce() -> Option<crate::memory_broker::ExportAdmission>,
+    ) -> AttemptOutcome {
+        let previous = self.ordinary.borrow_mut().take();
+        let previous = previous.filter(|_| !needs_subject);
+        let budget = needs_memory.then(|| previous.or_else(admit_memory));
+        if matches!(budget, Some(None)) {
+            // Publish outcomes of preflight skips even when the remaining jobs
+            // stopped waiting for memory. Unstarted writes stay in the queue.
+            let retry = self.registered.get();
+            let candidates: Vec<_> = skipped.iter().map(|(target, _)| *target).collect();
+            let registered = self.register(&candidates, admit_job);
+            let mut results = publish_skips(skipped, &registered, plan_skip);
+            if retry {
+                // These targets were registered on the first attempt.
+                results.extend(
+                    writes
+                        .iter()
+                        .copied()
+                        .map(|target| (target, Err("Export cancelled".into()))),
+                );
+            }
+            return AttemptOutcome::Stopped(results);
+        }
+        let wanted = self.register(wanted, admit_job);
+        on_began(&wanted);
+        let results = publish_skips(skipped, &wanted, plan_skip);
+        AttemptOutcome::Admitted(Box::new(AdmittedAttempt {
+            wanted,
+            results,
+            budget: budget.flatten(),
+        }))
+    }
+
+    /// Keeps an ordinary photo's memory grant across GPU retries; a Subject
+    /// photo leaves its grant in `budget` for the duration of the attempt.
+    fn keep_ordinary(
+        &self,
+        needs_subject: bool,
+        budget: &mut Option<crate::memory_broker::ExportAdmission>,
+    ) {
+        if !needs_subject {
+            *self.ordinary.borrow_mut() = budget.take();
+        }
+    }
+}
+
+fn publish_skips(
+    skipped: Vec<(usize, Result<(), String>)>,
+    registered: &[usize],
+    mut plan_skip: impl FnMut(usize) -> Result<(), String>,
+) -> Vec<(usize, Result<(), String>)> {
+    skipped
+        .into_iter()
+        .filter(|(target, _)| registered.contains(target))
+        .map(|(target, result)| (target, result.and_then(|()| plan_skip(target))))
+        .collect()
+}
+
+fn needs_export_subject(adjustments: &Value) -> bool {
+    use rawtonic_engine::ai_selections::{AutoSelection, undetected};
+    undetected(adjustments)
+        .iter()
+        .any(|&(_, _, selection)| selection == AutoSelection::Subject)
+}
+
 /// Exports one photo with the recipes `wanted` (indices into `targets`):
 /// the source is loaded once and developed once per kind of main file (with
 /// or without its mask layers), the recipes of each kind render together
@@ -2734,29 +3354,26 @@ fn export_photo(
     wanted: &[usize],
     open_path: Option<&str>,
     pinned: Result<PinnedPhoto, String>,
-    used_paths: &Mutex<std::collections::HashSet<std::path::PathBuf>>,
+    used_paths: &Mutex<UsedPaths>,
     planned: &PlannedFiles,
+    name_turn: &NameTurn,
     cancellation_token: &AtomicBool,
     item: PhotoItem,
-    first_run_counted: bool,
+    admission: &PhotoAdmission<'_>,
 ) -> Vec<(usize, Result<(), String>)> {
+    let admit_job = |i: usize| targets[i].tracking.as_ref().is_none_or(|t| t.admit());
     let fail_all = |error: String| {
-        wanted
-            .iter()
-            .map(|&target| (target, Err(error.clone())))
+        // Nothing to name: later photos need not wait for this one.
+        name_turn.pass();
+        admission
+            .register(wanted, admit_job)
+            .into_iter()
+            .map(|target| (target, Err(error.clone())))
             .collect::<Vec<_>>()
     };
     if let Err(e) = ensure_export_not_cancelled(cancellation_token) {
         return fail_all(e);
     }
-    let trackings: Vec<_> = wanted
-        .iter()
-        .filter_map(|&target| targets[target].tracking.clone())
-        .collect();
-    for tracking in &trackings {
-        tracking.began(item.global_index);
-    }
-
     let state = app_handle.state::<AppState>();
     let gpu = app_handle.state::<crate::state::gpu::GpuState>();
     let develop = app_handle.state::<DevelopSession>();
@@ -2797,21 +3414,37 @@ fn export_photo(
     // A replacement is planned only with a key (`plan_target`).
     let photo = photo_key.as_deref().unwrap_or_default();
     // The libraries the app knows besides the one managing a folder: a file
-    // any of them lists is a photo, never replaced.
-    let known_libraries = known_libraries(settings);
+    // any of them lists is a photo (or kept with one), never replaced. Read
+    // when asked, not when the export began: a library opened during a long
+    // render counts at the swap (besides those known when it began).
+    let known_at_start = known_libraries(settings);
+    let known_now = || {
+        let mut known = known_at_start.clone();
+        if app_handle
+            .try_state::<crate::state::settings::SettingsStore>()
+            .is_some()
+        {
+            known.extend(known_libraries(&crate::state::settings::current(
+                app_handle,
+            )));
+        }
+        known
+    };
     let records = std::cell::OnceCell::new();
     let records = || {
         records
             .get_or_init(|| open_export_records(app_handle))
             .as_ref()
     };
+    // Asked when a replacement is planned and again right before the swap.
+    let is_original = |path: &Path| library_file(path, &known_now());
     let history = History {
         records: &records,
-        is_original: &|path| crate::session_bridge::is_library_photo(path, &known_libraries),
+        is_original: &is_original,
     };
     // What Save As never replaces, even confirmed (checked again right
     // before the file is swapped in).
-    let protected = |path: &Path| save_as_protected_in(path, original_path, &known_libraries);
+    let protected = |path: &Path| save_as_protected_in(path, original_path, &known_now());
     // A confirmed replace asks right before the swap: a cancelled export
     // replaces nothing.
     let cancelled = || cancellation_token.load(Ordering::SeqCst);
@@ -2823,32 +3456,34 @@ fn export_photo(
         .any(|&t| targets[t].export_settings.naming_needs_capture())
         .then(|| naming_capture(original_path, pinned.metadata.as_ref()));
 
-    // Each recipe's file is named (and recorded) right before it is
-    // written, as when each recipe was its own export.
+    // Each recipe's file is named in the photo's turn, in batch order
+    // (`NameTurns`), and recorded right before it is written; its folder is
+    // created then too.
     let mask_layers =
         rawtonic_engine::image_processing::mask_definitions_from_json(&pinned.adjustments)
             .iter()
             .filter(|definition| definition.produces_bitmap())
             .take(crate::image_processing::MAX_MASKS)
             .count();
-    let plan_target = |target: usize| {
-        planned.once(target, || {
-            let inputs = inputs(target);
-            plan_output_path(
-                &targets[target],
-                &item,
-                original_path,
-                &file_date,
-                capture.as_ref(),
-                mask_layers,
-                used_paths,
-                photo,
-                || inputs,
-                &history,
-                true,
-            )
-        })
+    let compute_plan = |target, reserve_name, own: &[std::path::PathBuf]| {
+        let inputs = inputs(target);
+        plan_output_path_with_reservation(
+            &targets[target],
+            &item,
+            original_path,
+            &file_date,
+            capture.as_ref(),
+            mask_layers,
+            used_paths,
+            photo,
+            || inputs,
+            &history,
+            false,
+            reserve_name,
+            own,
+        )
     };
+    let plan_target = |target| planned.once(target, || compute_plan(target, true, &[]));
     let report_outcome = |target: usize, outcome: Outcome, path: &Path| {
         if let Some(tracking) = &targets[target].tracking {
             tracking.outcome(item.global_index, outcome, path);
@@ -2857,7 +3492,20 @@ fn export_photo(
         }
     };
     let plan = |target: usize| {
-        let planned = plan_target(target)?;
+        let plan = if planned.reserved_ahead_for(target) {
+            planned.claim(
+                target,
+                used_paths,
+                |own| compute_plan(target, true, own),
+                |plan| output_family(&targets[target], mask_layers, plan.path()),
+            )?
+        } else {
+            plan_target(target)?
+        };
+        if let Planned::Write { slot, .. } = &plan {
+            create_export_folder(&targets[target], slot)?;
+        }
+        let planned = plan;
         let tracking = targets[target].tracking.as_ref();
         match &planned {
             Planned::Skip { path, outcome } => {
@@ -2913,63 +3561,160 @@ fn export_photo(
     // checked or decoded: a photo every recipe skips is not decoded (an
     // offline drive does not fail it). Only its name may read the
     // original's capture date or facts, as before.
-    let mut results = Vec::new();
-    let mut wanted = wanted.to_vec();
-    wanted.retain(|&target| {
-        if matches!(
-            targets[target].export_settings.existing_files,
-            ExistingFiles::KeepBoth | ExistingFiles::Ask
-        ) {
-            return true;
-        }
-        match plan_target(target) {
-            Ok(Planned::Skip { .. }) => {
-                results.push((target, plan(target).map(|_| ())));
-                false
+    // In the photo's turn, before it waits for memory: names are given in
+    // batch order whatever order the photos' workers get here in. Each
+    // recipe is planned again right before its file (`PlannedFiles::claim`);
+    // what a recipe that never gets to its file reserved is given back when
+    // the photo ends (`NameTurn::release_unclaimed`).
+    let (mut writes, skipped) = name_turn.in_turn(|| {
+        let (mut writes, mut skipped) = (Vec::new(), Vec::new());
+        for &target in wanted {
+            if matches!(
+                targets[target].export_settings.existing_files,
+                ExistingFiles::KeepBoth | ExistingFiles::Ask
+            ) {
+                writes.push(target);
+                continue;
             }
-            Ok(Planned::Write { .. }) => true,
-            Err(e) => {
-                results.push((target, Err(e)));
-                false
+            // Look up existing-file policies without holding paths or creating
+            // directories for a photo that might stop while waiting for memory.
+            let inspected = match planned.get(target) {
+                Some(previous) => Ok(previous),
+                None => compute_plan(target, false, &[]),
+            };
+            match inspected {
+                Ok(skip @ Planned::Skip { .. }) => {
+                    let result = planned.once(target, || Ok(skip)).map(|_| ());
+                    skipped.push((target, result));
+                }
+                Ok(Planned::Write { .. }) => writes.push(target),
+                Err(e) => skipped.push((target, Err(e))),
             }
         }
+        // A plan that fails here fails again when its recipe is written.
+        for &target in &writes {
+            if let Ok(Planned::Write { path, .. }) = plan_target(target) {
+                planned.reserved_ahead(target, output_family(&targets[target], mask_layers, &path));
+            }
+        }
+        (writes, skipped)
     });
-    if wanted.is_empty() {
+    let check_identity = || {
+        // A queued recipe belongs to this original, even if a sync tool has
+        // published another file at the same path.
+        if let Some(identity) = &pinned.source_identity
+            && !crate::session_bridge::file_is(&source_path, identity)
+        {
+            return Err(crate::session_bridge::FILE_REPLACED.to_string());
+        }
+        Ok(())
+    };
+    let recipe = || {
+        if let Some(error) = missing_source(&source_path) {
+            return Err(error);
+        }
+        require_local_tiff(&source_path)?;
+        check_identity()?;
+        let mut adjustments = std::mem::take(&mut pinned.adjustments);
+        let normalized = rawtonic_export::normalize::normalize(
+            &mut adjustments,
+            &rawtonic_export::normalize::RecipeSource::file(&source_path),
+            rawtonic_export::normalize::Bitmaps::Queued(&develop.patch_cache),
+            rawtonic_export::normalize::Defaults::Render,
+        );
+        let versions = normalized.file_versions();
+        normalized.lens?;
+        Ok((adjustments, versions))
+    };
+    let is_cube = |target: usize| targets[target].output_format.to_lowercase() == "cube";
+    let recipe = (!writes.is_empty()).then(recipe);
+    let needs_subject = recipe.as_ref().is_some_and(|recipe| {
+        recipe.as_ref().is_ok_and(|(adjustments, _)| {
+            writes.iter().any(|&target| !is_cube(target)) && needs_export_subject(adjustments)
+        })
+    });
+    let subject_request = || {
+        crate::ai_commands::export_subject_request(
+            app_handle,
+            admission
+                .memory
+                .pixels
+                .unwrap_or(crate::memory_broker::EXPORT_UNKNOWN_PIXELS),
+        )
+    };
+    let mut trackings = Vec::new();
+    let AdmittedAttempt {
+        wanted,
+        mut results,
+        mut budget,
+    } = match admission.admit_attempt(
+        wanted,
+        &writes,
+        skipped,
+        recipe.as_ref().is_some_and(Result::is_ok),
+        needs_subject,
+        admit_job,
+        |wanted| {
+            trackings = wanted
+                .iter()
+                .filter_map(|&target| targets[target].tracking.clone())
+                .collect();
+            for tracking in &trackings {
+                tracking.began(item.global_index);
+            }
+        },
+        |target| plan(target).map(|_| ()),
+        || {
+            crate::memory_broker::admit_export_photo(
+                admission.run,
+                admission.memory,
+                admission.denoise,
+                needs_subject.then_some(&subject_request as &dyn Fn() -> _),
+                || {
+                    cancelled()
+                        || (!admission.registered.get()
+                            && !writes.iter().any(|&target| {
+                                targets[target]
+                                    .tracking
+                                    .as_ref()
+                                    .is_none_or(|t| t.goes_on())
+                            }))
+                },
+            )
+        },
+    ) {
+        AttemptOutcome::Admitted(admitted) => *admitted,
+        AttemptOutcome::Stopped(results) => return results,
+    };
+    writes.retain(|target| wanted.contains(target));
+    if writes.is_empty() {
         return results;
     }
-    let fail_rest = |mut results: Vec<(usize, Result<(), String>)>, error: String| {
-        results.extend(wanted.iter().map(|&target| (target, Err(error.clone()))));
-        results
+    let (mut js_adjustments, versions) = match recipe.expect("prepared for writes") {
+        Ok(recipe) => recipe,
+        Err(error) => {
+            results.extend(
+                writes
+                    .into_iter()
+                    .map(|target| (target, Err(error.clone()))),
+            );
+            return results;
+        }
     };
-    if let Some(error) = missing_source(&source_path) {
-        return fail_rest(results, error);
+    let first_run_counted = budget
+        .as_ref()
+        .expect("admitted for writes")
+        .first_run_counted();
+    admission.keep_ordinary(needs_subject, &mut budget);
+    if let Err(error) = check_identity() {
+        results.extend(
+            writes
+                .into_iter()
+                .map(|target| (target, Err(error.clone()))),
+        );
+        return results;
     }
-    if let Err(error) = require_local_tiff(&source_path) {
-        return fail_rest(results, error);
-    }
-    // The file is another one than the user saw when the export was queued
-    // (a sync tool replaced it): the recipe of the old image is not
-    // exported from the new one. The rest of the queue goes on.
-    if let Some(identity) = &pinned.source_identity
-        && !crate::session_bridge::file_is(&source_path, identity)
-    {
-        return fail_rest(results, crate::session_bridge::FILE_REPLACED.to_string());
-    }
-    let mut js_adjustments = std::mem::take(&mut pinned.adjustments);
-
-    // A never-edited photo exports with the camera's lens data,
-    // as Develop shows it (profile corrections on by default).
-    let normalized = rawtonic_export::normalize::normalize(
-        &mut js_adjustments,
-        &rawtonic_export::normalize::RecipeSource::file(&source_path),
-        rawtonic_export::normalize::Bitmaps::Queued(&develop.patch_cache),
-        rawtonic_export::normalize::Defaults::Render,
-    );
-    let versions = normalized.file_versions();
-    if let Err(e) = normalized.lens {
-        return fail_rest(results, e);
-    }
-    let is_cube = |target: usize| targets[target].output_format.to_lowercase() == "cube";
+    let wanted = writes;
     results.extend(export_in_turn(
         wanted.iter().copied().filter(|&t| is_cube(t)),
         plan,
@@ -2985,11 +3730,17 @@ fn export_photo(
             )?;
             ensure_export_not_cancelled(cancellation_token)?;
             let previous = replacing(target);
-            let written = publish_with(previous.as_ref(), photo, &protected, &cancelled)
-                .write_with(output_path, |file| {
-                    std::io::Write::write_all(file, &cube_bytes)
-                })
-                .map_err(|e| e.to_string())?;
+            let written = publish_with(
+                previous.as_ref(),
+                photo,
+                history.is_original,
+                &protected,
+                &cancelled,
+            )
+            .write_with(output_path, |file| {
+                std::io::Write::write_all(file, &cube_bytes)
+            })
+            .map_err(|e| e.to_string())?;
             published(target, output_path, Some(written));
             Ok(())
         },
@@ -3000,6 +3751,7 @@ fn export_photo(
     }
 
     let source = (|| {
+        ensure_export_not_cancelled(cancellation_token)?;
         // An offline RAW is shown from its preview proxy; exports
         // are made from the RAW only, never from preview data.
         // (A cloud file not downloaded yet is read, which
@@ -3074,11 +3826,18 @@ fn export_photo(
     // opened: an import, a preset, pasted settings) are computed as the
     // editor computes them when it opens, and kept in its recipe.
     let source = source.and_then(|(pristine_source, measures)| {
+        ensure_export_not_cancelled(cancellation_token)?;
+        let subject = budget
+            .as_mut()
+            .and_then(crate::memory_broker::ExportAdmission::take_subject);
         let detected = rawtonic_engine::ai_selections::detect_missing(
             &mut js_adjustments,
             &pristine_source,
             is_raw,
-            Some(&crate::ai_commands::ExportSelections { app_handle }),
+            Some(&crate::ai_commands::ExportSelections {
+                app_handle,
+                subject: subject.as_ref(),
+            }),
             &mut || {
                 for tracking in &trackings {
                     tracking.stage(
@@ -3089,8 +3848,9 @@ fn export_photo(
                 }
                 let _ = app_handle.emit("export-selecting", image_path_str);
             },
-        )
-        .map_err(|e| format!("{source_path_str}: not exported, {e}"))?;
+        );
+        drop(subject);
+        let detected = detected.map_err(|e| format!("{source_path_str}: not exported, {e}"))?;
         ensure_export_not_cancelled(cancellation_token)?;
         // Only into a recipe still developed with the AI Denoise the
         // selections were computed on (one pasted onto it while this export
@@ -3105,6 +3865,18 @@ fn export_photo(
         let source =
             prepare_export_source(&source_path_str, pristine_source, measures, &js_adjustments)?
                 .in_library(crate::photo_library::library_of_str(&source_path_str));
+        ensure_export_not_cancelled(cancellation_token)?;
+        Ok(source)
+    });
+    // The processor the render takes: made here as the run's prewarm makes
+    // it, with its memory, when this photo comes first.
+    let source = source.and_then(|source| {
+        make_export_processor(
+            &gpu.export_processor,
+            context,
+            ProcessorMaker::Photo,
+            || cancellation_token.load(Ordering::SeqCst),
+        );
         ensure_export_not_cancelled(cancellation_token)?;
         Ok(source)
     });
@@ -3229,8 +4001,14 @@ fn export_photo(
              _extension: &str,
              encoded: rawtonic_export::export_processing::EncodedExport| {
                 let miss = encoded.size_limit_miss();
-                let file = publish_with(previous.as_ref(), photo, &protected, &cancelled)
-                    .write_export(path, encoded)?;
+                let file = publish_with(
+                    previous.as_ref(),
+                    photo,
+                    history.is_original,
+                    &protected,
+                    &cancelled,
+                )
+                .write_export(path, encoded)?;
                 *lock_recover(&written) = Some(file);
                 if let Some(miss) = miss {
                     let notice = miss.for_file(path);
@@ -4217,6 +4995,19 @@ fn estimate_sizes(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn only_an_undetected_subject_needs_export_admission() {
+        use serde_json::json;
+        let recipe = |kind, parameters| json!({"masks": [{"subMasks": [{"type": kind, "parameters": parameters}]}]});
+        let subject =
+            |parameters| super::needs_export_subject(&recipe("ai-foreground", parameters));
+        assert!(subject(json!({"maskDataBase64": null})));
+        assert!(!subject(
+            json!({"maskDataBase64": "data:image/png;base64,AA=="})
+        ));
+        assert!(!super::needs_export_subject(&recipe("ai-sky", json!({}))));
+    }
+
     /// G74/MEMUNL2 (review r1): a photo loads again every model of its
     /// recipe that is not loaded when it starts. One that failed when the
     /// run began (a download or a drive that was missing then) is tried once
@@ -4370,8 +5161,8 @@ mod tests {
     }
 
     use super::{
-        ExportTarget, History, PhotoItem, PlannedFiles, crashed_export_error, export_in_turn,
-        is_open_edit, render_groups_for_streaming_tiffs,
+        ExportTarget, History, PhotoItem, PlannedFiles, UsedPaths, crashed_export_error,
+        export_in_turn, is_open_edit, render_groups_for_streaming_tiffs,
     };
 
     /// The file `plan_output_path` names for a recipe whose choice writes
@@ -4383,7 +5174,7 @@ mod tests {
         date: &jiff::Timestamp,
         capture: Option<&rawtonic_naming::Capture>,
         mask_layers: usize,
-        used: &std::sync::Mutex<std::collections::HashSet<std::path::PathBuf>>,
+        used: &std::sync::Mutex<UsedPaths>,
     ) -> Result<std::path::PathBuf, String> {
         super::plan_output_path(
             target,
@@ -5037,12 +5828,28 @@ mod tests {
         assert_eq!(processor.take_if_idle(), None, "the watch leaves it");
         drop(render);
         let prewarmed = || std::future::ready(Ok::<(), ()>(()));
-        assert!(!super::release_after_run(&processor, prewarmed(), || false).await);
+        assert!(
+            !super::release_after_run(
+                &processor,
+                &std::sync::atomic::AtomicBool::new(false),
+                prewarmed(),
+                || false
+            )
+            .await
+        );
         assert!(
             processor.lock().unwrap().is_some(),
             "kept with memory to spare"
         );
-        assert!(super::release_after_run(&processor, prewarmed(), || true).await);
+        assert!(
+            super::release_after_run(
+                &processor,
+                &std::sync::atomic::AtomicBool::new(false),
+                prewarmed(),
+                || true
+            )
+            .await
+        );
         assert!(processor.lock().unwrap().is_none());
     }
 
@@ -5067,7 +5874,13 @@ mod tests {
             })
         };
         locked_rx.recv().unwrap();
-        let mut end = Box::pin(super::release_after_run(&processor, prewarm, || true));
+        let photos_ended = std::sync::atomic::AtomicBool::new(false);
+        let mut end = Box::pin(super::release_after_run(
+            &processor,
+            &photos_ended,
+            prewarm,
+            || true,
+        ));
         assert_eq!(
             end.as_mut().poll(&mut Context::from_waker(Waker::noop())),
             Poll::Pending,
@@ -5076,6 +5889,36 @@ mod tests {
         built_tx.send(()).unwrap();
         assert!(end.await);
         assert!(processor.lock().unwrap().is_none());
+    }
+
+    /// AILPB2 review r1: a prewarm that waits for its memory beside a model
+    /// load (`memory_broker::hold_export_processor`, which stops when told
+    /// to) is told that the run's photos ended before the end of the run
+    /// waits for it: a job paused before its first photo got memory does
+    /// not wait for the load.
+    #[tokio::test]
+    async fn the_end_of_a_run_stops_a_prewarm_waiting_for_its_memory() {
+        use crate::gpu_processing::ProcessorSlot;
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let processor = ProcessorSlot::background(None::<&str>);
+        let photos_ended = std::sync::Arc::new(AtomicBool::new(false));
+        let prewarm = {
+            let photos_ended = photos_ended.clone();
+            // Waits as the memory hold does until it is stopped.
+            tokio::task::spawn_blocking(move || {
+                while !photos_ended.load(Ordering::SeqCst) {
+                    std::thread::sleep(std::time::Duration::from_millis(1));
+                }
+            })
+        };
+        let ended = tokio::time::timeout(
+            std::time::Duration::from_secs(10),
+            super::release_after_run(&processor, &photos_ended, prewarm, || false),
+        )
+        .await;
+        // Lets a prewarm left waiting end, so the runtime can shut down.
+        photos_ended.store(true, Ordering::SeqCst);
+        assert!(ended.is_ok(), "the end of the run waited for the prewarm");
     }
 
     #[test]
@@ -5183,7 +6026,7 @@ mod tests {
             explicit_vc: None,
             total_paths: 2,
         };
-        let used = std::sync::Mutex::new(std::collections::HashSet::new());
+        let used = std::sync::Mutex::new(UsedPaths::default());
         let date = jiff::Timestamp::now();
         let mut written = Vec::new();
         let results = export_in_turn(
@@ -5246,7 +6089,7 @@ mod tests {
             explicit_vc: None,
             total_paths: 2,
         };
-        let used = std::sync::Mutex::new(std::collections::HashSet::new());
+        let used = std::sync::Mutex::new(UsedPaths::default());
         let date = jiff::Timestamp::now();
         let mut written = Vec::new();
         let results = export_in_turn(
@@ -5286,6 +6129,529 @@ mod tests {
         );
     }
 
+    /// A photo of [`export_side_by_side`].
+    struct SideBySidePhoto {
+        /// Before the photo reaches its naming (loading, its denoise model).
+        before_naming: std::time::Duration,
+        /// Its render.
+        render: std::time::Duration,
+        fails_before_writing: bool,
+    }
+
+    /// Exports `photos`, each an original named `source_name` on its own
+    /// card, with one Keep both recipe per entry of `subfolders` (`{orig_base}`
+    /// into the export folder `out`), at most `workers` photos at once.
+    /// Each photo goes through what `export_photo` does with its names:
+    /// reserved in its turn, each recipe claimed and its folder created
+    /// right before its file is written, the unclaimed given back at its
+    /// end. Returns each photo's files by recipe, relative to `out`.
+    fn export_side_by_side(
+        workers: usize,
+        photos: &[SideBySidePhoto],
+        source_name: &str,
+        subfolders: &[Option<&str>],
+    ) -> Vec<Vec<Option<String>>> {
+        use super::{NameTurn, NameTurns, Planned, create_export_folder, output_family};
+
+        let dir = tempfile::tempdir().unwrap();
+        let out = dir.path().join("out");
+        std::fs::create_dir(&out).unwrap();
+        let targets: Vec<_> = subfolders
+            .iter()
+            .map(|subfolder| ExportTarget {
+                output_folder_or_file: out.to_string_lossy().into_owned(),
+                is_explicit_file_path: false,
+                confirmed: None,
+                base_origin_folders: Vec::new(),
+                export_settings: serde_json::from_value(serde_json::json!({
+                    "jpegQuality": 90, "keepMetadata": false, "stripGps": false,
+                    "existingFiles": "keepBoth", "nameTemplate": "{orig_base}",
+                    "subfolder": subfolder,
+                }))
+                .unwrap(),
+                output_format: "jpg".to_string(),
+                tracking: None,
+            })
+            .collect();
+        let used = std::sync::Mutex::new(UsedPaths::default());
+        let turns = std::sync::Arc::new(NameTurns::default());
+        let sources: Vec<_> = (0..photos.len())
+            .map(|i| dir.path().join(format!("card{i}")).join(source_name))
+            .collect();
+        let date = jiff::Timestamp::now();
+        let export = |index: usize, turn: NameTurn| {
+            let photo = &photos[index];
+            let source = &sources[index];
+            let item = PhotoItem {
+                global_index: index,
+                image_path_str: source.to_str().unwrap(),
+                appearance_count: 1,
+                explicit_vc: None,
+                total_paths: photos.len(),
+            };
+            let planned = PlannedFiles::default();
+            let compute = |recipe: usize, own: &[std::path::PathBuf]| {
+                super::plan_output_path_with_reservation(
+                    &targets[recipe],
+                    &item,
+                    source,
+                    &date,
+                    None,
+                    0,
+                    &used,
+                    "",
+                    || "inputs",
+                    &History {
+                        records: &|| None,
+                        is_original: &|_| false,
+                    },
+                    false,
+                    true,
+                    own,
+                )
+            };
+            std::thread::sleep(photo.before_naming);
+            turn.in_turn(|| {
+                for (recipe, target) in targets.iter().enumerate() {
+                    if let Ok(Planned::Write { path, .. }) =
+                        planned.once(recipe, || compute(recipe, &[]))
+                    {
+                        planned.reserved_ahead(recipe, output_family(target, 0, &path));
+                    }
+                }
+            });
+            std::thread::sleep(photo.render);
+            let written = targets
+                .iter()
+                .enumerate()
+                .map(|(recipe, target)| {
+                    (!photo.fails_before_writing).then(|| {
+                        let plan = planned
+                            .claim(
+                                recipe,
+                                &used,
+                                |own| compute(recipe, own),
+                                |plan| output_family(target, 0, plan.path()),
+                            )
+                            .unwrap();
+                        let Planned::Write { path, slot, .. } = plan else {
+                            panic!("Keep both writes");
+                        };
+                        create_export_folder(target, &slot).unwrap();
+                        std::fs::write(&path, format!("photo {index}")).unwrap();
+                        path.strip_prefix(&out)
+                            .unwrap()
+                            .to_string_lossy()
+                            .into_owned()
+                    })
+                })
+                .collect();
+            turn.release_unclaimed(&planned, &used);
+            written
+        };
+        // As the dispatch loop: photos start in batch order, at most
+        // `workers` at once, each taking its turn as it is dispatched.
+        let slots = std::sync::Mutex::new(workers);
+        let freed = std::sync::Condvar::new();
+        std::thread::scope(|scope| {
+            let handles: Vec<_> = (0..photos.len())
+                .map(|index| {
+                    *freed
+                        .wait_while(slots.lock().unwrap(), |free| *free == 0)
+                        .unwrap() -= 1;
+                    let turn = NameTurn::new(&turns, index);
+                    let (export, slots, freed) = (&export, &slots, &freed);
+                    scope.spawn(move || {
+                        let written = export(index, turn);
+                        *slots.lock().unwrap() += 1;
+                        freed.notify_all();
+                        written
+                    })
+                })
+                .collect();
+            handles.into_iter().map(|h| h.join().unwrap()).collect()
+        })
+    }
+
+    /// Photos of one batch named alike (`x.CR3` from two folders, Keep
+    /// both) get their `_1` in batch order whatever the number of workers
+    /// and whichever photo reaches its naming or finishes first; a photo
+    /// that fails before its file gives its name back, as with one worker
+    /// (G74 EXPN1).
+    #[test]
+    fn photos_named_alike_are_numbered_in_batch_order_with_any_number_of_workers() {
+        use SideBySidePhoto as Photo;
+        use std::time::Duration;
+
+        let run = |workers: usize, photos: &[Photo]| -> Vec<Option<String>> {
+            export_side_by_side(workers, photos, "x.CR3", &[Some("web")])
+                .into_iter()
+                .map(|mut recipes| recipes.remove(0))
+                .collect()
+        };
+        let quick = Duration::from_millis(0);
+        let slow = Duration::from_millis(150);
+        // The first photo reaches its naming and finishes after the second.
+        let first_slow = [
+            Photo {
+                before_naming: slow,
+                render: slow,
+                fails_before_writing: false,
+            },
+            Photo {
+                before_naming: quick,
+                render: quick,
+                fails_before_writing: false,
+            },
+        ];
+        let in_batch_order = [
+            Some("web/x.jpg".to_string()),
+            Some("web/x_1.jpg".to_string()),
+        ];
+        for workers in [1, 2] {
+            assert_eq!(
+                run(workers, &first_slow),
+                in_batch_order,
+                "{workers} worker(s)"
+            );
+        }
+        // The first fails before its file: with one worker the second
+        // takes the free name, as before.
+        let first_fails = [
+            Photo {
+                before_naming: quick,
+                render: quick,
+                fails_before_writing: true,
+            },
+            Photo {
+                before_naming: quick,
+                render: quick,
+                fails_before_writing: false,
+            },
+        ];
+        assert_eq!(run(1, &first_fails), [None, Some("web/x.jpg".to_string())]);
+        // With two workers the first fails while the second, named after
+        // it, still renders: the third must not take the first's name and
+        // come before the second.
+        let first_fails_beside_second = [
+            Photo {
+                before_naming: quick,
+                render: slow,
+                fails_before_writing: true,
+            },
+            Photo {
+                before_naming: quick,
+                render: slow * 3,
+                fails_before_writing: false,
+            },
+            Photo {
+                before_naming: quick,
+                render: quick,
+                fails_before_writing: false,
+            },
+        ];
+        assert_eq!(
+            run(2, &first_fails_beside_second),
+            [
+                None,
+                Some("web/x_1.jpg".to_string()),
+                Some("web/x_2.jpg".to_string())
+            ]
+        );
+    }
+
+    /// A recipe whose subfolder is named like a file (`{orig}` of
+    /// `client.jpg`: a folder `client.jpg/`) reserves that folder with its
+    /// file's name, so a second recipe writing `client.jpg` to the export
+    /// folder is numbered past it in batch order, with two workers as with
+    /// one, also when the first photo reaches its naming and finishes after
+    /// the second (G74 EXPN3).
+    #[test]
+    fn folders_a_recipe_creates_are_reserved_with_its_names_with_any_number_of_workers() {
+        use std::time::Duration;
+
+        let slow = Duration::from_millis(150);
+        let quick = Duration::from_millis(0);
+        let first_slow = [
+            SideBySidePhoto {
+                before_naming: slow,
+                render: slow,
+                fails_before_writing: false,
+            },
+            SideBySidePhoto {
+                before_naming: quick,
+                render: quick,
+                fails_before_writing: false,
+            },
+        ];
+        let named = |files: [&str; 2]| files.map(|file| Some(file.to_string())).to_vec();
+        // A camera's upper-case extension: the folder `client.JPG/` holds
+        // `client.jpg` where they are one name (macOS and Windows volumes);
+        // on a case-sensitive volume the second photo's root file is
+        // numbered past the first one's alone.
+        let probe = tempfile::tempdir().unwrap();
+        let one_name = super::ignores_case(&probe.path().join("x"));
+        for original in ["client.jpg", "client.JPG"] {
+            let roots = if original == "client.JPG" && !one_name {
+                ["client.jpg", "client_1.jpg"]
+            } else {
+                ["client_1.jpg", "client_2.jpg"]
+            };
+            let in_batch_order = vec![
+                named([&format!("{original}/client.jpg"), roots[0]]),
+                named([&format!("{original}/client_1.jpg"), roots[1]]),
+            ];
+            for workers in [1, 2] {
+                assert_eq!(
+                    export_side_by_side(workers, &first_slow, original, &[Some("{orig}"), None]),
+                    in_batch_order,
+                    "{original}, {workers} worker(s)"
+                );
+            }
+        }
+    }
+
+    /// A folder the run will create is met as that folder on disk would
+    /// be, not as a name another photo of the run took (review of EXPN3):
+    /// the choice for existing files applies to it, and a file already on
+    /// disk at its name is still reported to the Ask preflight as existing.
+    #[test]
+    fn a_folder_the_run_creates_is_met_as_one_on_disk() {
+        use super::{ExistingFiles, Outcome, Planned};
+        let dir = tempfile::tempdir().unwrap();
+        let out = dir.path().join("out");
+        std::fs::create_dir(&out).unwrap();
+        let source = dir.path().join("card").join("client.jpg");
+        let item = PhotoItem {
+            global_index: 0,
+            image_path_str: source.to_str().unwrap(),
+            appearance_count: 1,
+            explicit_vc: None,
+            total_paths: 1,
+        };
+        let date = jiff::Timestamp::now();
+        let target = |subfolder: Option<&str>, policy: ExistingFiles| ExportTarget {
+            output_folder_or_file: out.to_string_lossy().into_owned(),
+            is_explicit_file_path: false,
+            confirmed: None,
+            base_origin_folders: Vec::new(),
+            export_settings: {
+                let mut settings: rawtonic_export::export_processing::ExportSettings =
+                    serde_json::from_value(serde_json::json!({
+                        "jpegQuality": 90, "keepMetadata": false, "stripGps": false,
+                        "nameTemplate": "{orig_base}", "subfolder": subfolder,
+                    }))
+                    .unwrap();
+                settings.existing_files = policy;
+                settings
+            },
+            output_format: "jpg".to_string(),
+            tracking: None,
+        };
+        // Recipe `{orig}` (folder `client.jpg/`), then one at the root.
+        let plan_root = |policy: ExistingFiles, used: UsedPaths| {
+            let used = std::sync::Mutex::new(used);
+            let plan = |target: &ExportTarget| {
+                super::plan_output_path(
+                    target,
+                    &item,
+                    &source,
+                    &date,
+                    None,
+                    0,
+                    &used,
+                    "",
+                    || "inputs",
+                    &History {
+                        records: &|| None,
+                        is_original: &|_| false,
+                    },
+                    false,
+                )
+                .unwrap()
+            };
+            plan(&target(Some("{orig}"), policy));
+            plan(&target(None, policy))
+        };
+        // Only the folder: Skip skips the root recipe, as when the folder
+        // was created first; Keep both numbers it.
+        assert!(matches!(
+            plan_root(ExistingFiles::Skip, UsedPaths::default()),
+            Planned::Skip {
+                outcome: Outcome::SkippedExists,
+                ..
+            }
+        ));
+        assert_eq!(
+            plan_root(ExistingFiles::KeepBoth, UsedPaths::default()).path(),
+            out.join("client_1.jpg")
+        );
+        // The Ask preflight meets what is on disk before the export: no
+        // folder yet, nothing to ask about (review r2 of EXPN3).
+        let Planned::Write { kept, path, .. } = plan_root(
+            ExistingFiles::ReplaceIfChanged,
+            UsedPaths::holding_no_folders(),
+        ) else {
+            panic!("a free name is written");
+        };
+        assert_eq!((kept, path), (None, out.join("client.jpg")));
+        // An earlier export's `client.jpg` on disk (the folder cannot be
+        // created): it is met as an existing file, in the run and in the
+        // preflight, so Ask asks about it.
+        std::fs::write(out.join("client.jpg"), b"earlier").unwrap();
+        for used in [UsedPaths::default(), UsedPaths::holding_no_folders()] {
+            let Planned::Write { kept, path, .. } =
+                plan_root(ExistingFiles::ReplaceIfChanged, used)
+            else {
+                panic!("an unknown file is kept");
+            };
+            assert_eq!(kept, Some(Outcome::KeptBoth));
+            assert_eq!(path, out.join("client_1.jpg"));
+        }
+        assert!(matches!(
+            plan_root(ExistingFiles::Skip, UsedPaths::default()),
+            Planned::Skip {
+                outcome: Outcome::SkippedExists,
+                ..
+            }
+        ));
+    }
+
+    /// A folder stays reserved while any file reserved inside it does.
+    #[test]
+    fn used_paths_reserve_the_folders_of_their_files() {
+        let mut used = UsedPaths::default();
+        let (a, b) = (Path::new("/out/f/a.jpg"), Path::new("/out/f/b.jpg"));
+        used.insert(a.to_path_buf());
+        used.insert(a.to_path_buf());
+        used.insert(b.to_path_buf());
+        assert!(used.holds_folder(Path::new("/out/f")));
+        assert!(!used.contains(Path::new("/out/f")), "a folder, not a file");
+        assert!(
+            !UsedPaths::holding_no_folders().holds_folder(Path::new("/out/f")),
+            "the preflight holds no folders"
+        );
+        used.remove(a);
+        assert!(used.holds_folder(Path::new("/out/f")), "b is still inside");
+        used.remove(a);
+        assert!(
+            used.holds_folder(Path::new("/out/f")),
+            "a was given back once"
+        );
+        used.remove(b);
+        assert!(!used.holds_folder(Path::new("/out/f")));
+        assert!(!used.holds_folder(Path::new("/out")));
+        assert_eq!(used.len(), 0);
+        // Alike but for case: held as the folder on disk would hold it.
+        let dir = tempfile::tempdir().unwrap();
+        let out = dir.path().join("Out");
+        std::fs::create_dir(&out).unwrap();
+        used.insert(out.join("client.JPG").join("client.jpg"));
+        let folder_on_disk = {
+            std::fs::create_dir(out.join("client.JPG")).unwrap();
+            let met = out.join("client.jpg").symlink_metadata().is_ok();
+            std::fs::remove_dir(out.join("client.JPG")).unwrap();
+            met
+        };
+        assert_eq!(super::ignores_case(&out.join("client.jpg")), folder_on_disk);
+        assert_eq!(used.holds_folder(&out.join("client.jpg")), folder_on_disk);
+        // File names are compared as named.
+        assert!(!used.contains(&out.join("client.JPG").join("CLIENT.jpg")));
+    }
+
+    /// Names reserved ahead are planned again right before the file is
+    /// written (review of EXPN1): a folder created at a recipe's reserved
+    /// name since it was reserved (by another program; the run's own
+    /// folders are reserved with their files, EXPN3) numbers that recipe,
+    /// as when names were given right before each file, instead of failing
+    /// its publication; a reserved name nothing else took is kept.
+    #[test]
+    fn a_name_reserved_ahead_is_planned_again_before_its_file_is_written() {
+        use super::{Planned, create_export_folder, output_family};
+        let dir = tempfile::tempdir().unwrap();
+        let out = dir.path().join("out");
+        std::fs::create_dir(&out).unwrap();
+        let target = |subfolder: Option<&str>| ExportTarget {
+            output_folder_or_file: out.to_string_lossy().into_owned(),
+            is_explicit_file_path: false,
+            confirmed: None,
+            base_origin_folders: Vec::new(),
+            export_settings: serde_json::from_value(serde_json::json!({
+                "jpegQuality": 90, "keepMetadata": false, "stripGps": false,
+                "existingFiles": "keepBoth", "nameTemplate": "{orig_base}",
+                "subfolder": subfolder,
+            }))
+            .unwrap(),
+            output_format: "jpg".to_string(),
+            tracking: None,
+        };
+        let targets = [target(Some("{orig}")), target(None)];
+        let source = dir.path().join("client.jpg");
+        let item = PhotoItem {
+            global_index: 0,
+            image_path_str: source.to_str().unwrap(),
+            appearance_count: 1,
+            explicit_vc: None,
+            total_paths: 1,
+        };
+        let used = std::sync::Mutex::new(UsedPaths::default());
+        let date = jiff::Timestamp::now();
+        let planned = PlannedFiles::default();
+        let compute = |recipe: usize, own: &[std::path::PathBuf]| {
+            super::plan_output_path_with_reservation(
+                &targets[recipe],
+                &item,
+                &source,
+                &date,
+                None,
+                0,
+                &used,
+                "",
+                || "inputs",
+                &History {
+                    records: &|| None,
+                    is_original: &|_| false,
+                },
+                false,
+                true,
+                own,
+            )
+        };
+        for (recipe, target) in targets.iter().enumerate() {
+            let plan = planned.once(recipe, || compute(recipe, &[])).unwrap();
+            planned.reserved_ahead(recipe, output_family(target, 0, plan.path()));
+        }
+        assert_eq!(
+            planned.get(1).unwrap().path(),
+            out.join("client_1.jpg"),
+            "the folder recipe 0 will create is reserved with its file"
+        );
+        let claim = |recipe: usize| {
+            planned
+                .claim(
+                    recipe,
+                    &used,
+                    |own| compute(recipe, own),
+                    |plan| output_family(&targets[recipe], 0, plan.path()),
+                )
+                .unwrap()
+        };
+        let Planned::Write { path, slot, .. } = claim(0) else {
+            panic!("Keep both writes");
+        };
+        assert_eq!(path, out.join("client.jpg").join("client.jpg"));
+        create_export_folder(&targets[0], &slot).unwrap();
+        std::fs::write(&path, b"first").unwrap();
+        // Another program creates a folder at recipe 1's reserved name.
+        std::fs::create_dir(out.join("client_1.jpg")).unwrap();
+        assert_eq!(claim(1).path(), out.join("client_2.jpg"));
+        assert!(
+            !used.lock().unwrap().contains(&out.join("client_1.jpg")),
+            "the name it no longer needs is given back"
+        );
+        assert_eq!(claim(1).path(), out.join("client_2.jpg"), "a retry");
+    }
+
     /// Photos export side by side: a recipe of a later photo may be named
     /// before an earlier photo's recipe wrote its mask files. Their names are
     /// reserved with the main file, so neither takes the other's (review of
@@ -5294,7 +6660,7 @@ mod tests {
     #[test]
     fn a_retry_exports_into_the_file_its_first_attempt_reserved() {
         let dir = tempfile::tempdir().unwrap();
-        let used = std::sync::Mutex::new(std::collections::HashSet::new());
+        let used = std::sync::Mutex::new(UsedPaths::default());
         let target = ExportTarget {
             output_folder_or_file: dir.path().to_string_lossy().into_owned(),
             is_explicit_file_path: false,
@@ -5419,7 +6785,7 @@ mod tests {
         };
         let date = jiff::Timestamp::now();
         let plan = |target: &ExportTarget, masks: usize| {
-            let used = std::sync::Mutex::new(std::collections::HashSet::new());
+            let used = std::sync::Mutex::new(UsedPaths::default());
             let item = PhotoItem {
                 global_index: 0,
                 image_path_str: raw.to_str().unwrap(),
@@ -5493,9 +6859,15 @@ mod tests {
         // the file stays as it is and no temporary file is left.
         std::fs::write(&print, b"retouched meanwhile, longer").unwrap();
         assert!(
-            super::publish_with(replace.as_ref(), "a.CR3\nkey", &protected, &|| false)
-                .write_export(&print, encode(&save_as))
-                .is_err()
+            super::publish_with(
+                replace.as_ref(),
+                "a.CR3\nkey",
+                &|_| false,
+                &protected,
+                &|| false
+            )
+            .write_export(&print, encode(&save_as))
+            .is_err()
         );
         assert_eq!(
             std::fs::read(&print).unwrap(),
@@ -5514,9 +6886,15 @@ mod tests {
         let Planned::Write { replace, .. } = &planned else {
             unreachable!()
         };
-        super::publish_with(replace.as_ref(), "a.CR3\nkey", &protected, &|| false)
-            .write_export(&print, encode(&save_as))
-            .unwrap();
+        super::publish_with(
+            replace.as_ref(),
+            "a.CR3\nkey",
+            &|_| false,
+            &protected,
+            &|| false,
+        )
+        .write_export(&print, encode(&save_as))
+        .unwrap();
         let folder = ExportTarget {
             output_folder_or_file: delivery.to_string_lossy().into_owned(),
             is_explicit_file_path: false,
@@ -5524,7 +6902,7 @@ mod tests {
         };
         let folder_output = plan(&folder, 0).unwrap();
         assert_eq!(folder_output.path(), delivery.join("a.jpg"));
-        super::publish_with(None, "a.CR3\nkey", &|_| false, &|| false)
+        super::publish_with(None, "a.CR3\nkey", &|_| false, &|_| false, &|| false)
             .write_export(folder_output.path(), encode(&folder))
             .unwrap();
         assert_eq!(
@@ -5616,6 +6994,7 @@ mod tests {
                 super::publish_with(
                     Some(&Replacing::Confirmed(stamp)),
                     "a.CR3\nkey",
+                    &|_| false,
                     &protected,
                     &|| false
                 )
@@ -5692,7 +7071,7 @@ mod tests {
         };
         let date = jiff::Timestamp::now();
         let plan = |target: &ExportTarget| {
-            let used = std::sync::Mutex::new(std::collections::HashSet::new());
+            let used = std::sync::Mutex::new(UsedPaths::default());
             let item = PhotoItem {
                 global_index: 0,
                 image_path_str: raw.to_str().unwrap(),
@@ -5724,7 +7103,7 @@ mod tests {
         // the worker's publication refuses it and leaves it as it is.
         std::fs::write(&named, b"other program").unwrap();
         assert!(
-            super::publish_with(None, key, &|_| false, &|| false)
+            super::publish_with(None, key, &|_| false, &|_| false, &|| false)
                 .write_export(&output, encode(&save_as))
                 .is_err()
         );
@@ -5732,12 +7111,12 @@ mod tests {
         std::fs::remove_file(&named).unwrap();
 
         // Free again: written, byte for byte the folder export's file.
-        super::publish_with(None, key, &|_| false, &|| false)
+        super::publish_with(None, key, &|_| false, &|_| false, &|| false)
             .write_export(&plan(&save_as), encode(&save_as))
             .unwrap();
         let folder_output = plan(&folder_target);
         assert_eq!(folder_output, delivery.join("a.jpg"));
-        super::publish_with(None, key, &|_| false, &|| false)
+        super::publish_with(None, key, &|_| false, &|_| false, &|| false)
             .write_export(&folder_output, encode(&folder_target))
             .unwrap();
         assert_eq!(
@@ -5760,7 +7139,7 @@ mod tests {
         masked.output_folder_or_file = delivery.join("client b.jpg").to_string_lossy().into_owned();
         let foreign_alpha = delivery.join("client b_mask_0_alpha.png");
         std::fs::write(&foreign_alpha, b"other export's mask").unwrap();
-        let used = std::sync::Mutex::new(std::collections::HashSet::new());
+        let used = std::sync::Mutex::new(UsedPaths::default());
         let item = PhotoItem {
             global_index: 0,
             image_path_str: raw.to_str().unwrap(),
@@ -5782,7 +7161,7 @@ mod tests {
             std::os::unix::fs::symlink(delivery.join("gone.png"), &link).unwrap();
             masked.output_folder_or_file =
                 delivery.join("client c.jpg").to_string_lossy().into_owned();
-            let used = std::sync::Mutex::new(std::collections::HashSet::new());
+            let used = std::sync::Mutex::new(UsedPaths::default());
             let output = plan_output_path(&masked, &item, &raw, &date, None, 1, &used).unwrap();
             assert_eq!(output, delivery.join("client c_1.jpg"));
         }
@@ -5793,7 +7172,7 @@ mod tests {
             .join("client b.cube")
             .to_string_lossy()
             .into_owned();
-        let used = std::sync::Mutex::new(std::collections::HashSet::new());
+        let used = std::sync::Mutex::new(UsedPaths::default());
         let output = plan_output_path(&lut, &item, &raw, &date, None, 1, &used).unwrap();
         assert_eq!(output, delivery.join("client b.cube"));
         // The template only proposes the name: one that cannot name this
@@ -5848,7 +7227,7 @@ mod tests {
             output_format: "jpg".to_string(),
             tracking: None,
         };
-        let used = std::sync::Mutex::new(std::collections::HashSet::new());
+        let used = std::sync::Mutex::new(UsedPaths::default());
         let date = jiff::Timestamp::now();
         let plan = |target: &ExportTarget, source: &Path, global_index, total_paths| {
             let item = PhotoItem {
@@ -5900,6 +7279,104 @@ mod tests {
         }
     }
 
+    /// Replace if changed asks planning's library-photo guard again right
+    /// before the swap: a previous export opened in Develop and given a
+    /// saved edit while the new export rendered (its bytes unchanged) is
+    /// not replaced, and the next export keeps both (G74 EXPN2).
+    #[test]
+    fn a_previous_export_edited_while_rendering_is_not_replaced() {
+        use super::{Planned, plan_output_path as plan_with};
+        use rawtonic_export::existing_files::{ExportRecords, Outcome};
+
+        let dir = tempfile::tempdir().unwrap();
+        let raw = dir.path().join("a.CR3");
+        rawtonic_fs::atomic_write(&raw, b"original RAW").unwrap();
+        let own = dir.path().join("a-edited.jpg");
+        rawtonic_fs::atomic_write(&own, b"export v1").unwrap();
+        let raw_key = raw.to_str().unwrap();
+        let records = ExportRecords::open(&dir.path().join("records.sqlite")).unwrap();
+        records.record(&own, raw_key, "v1").unwrap();
+        let target = ExportTarget {
+            output_folder_or_file: dir.path().to_string_lossy().into_owned(),
+            is_explicit_file_path: false,
+            confirmed: None,
+            base_origin_folders: Vec::new(),
+            export_settings: serde_json::from_value(serde_json::json!({
+                "jpegQuality": 90, "keepMetadata": false, "stripGps": false,
+                "nameTemplate": "{orig_base}-edited", "destinationType": "originalFolder",
+                "existingFiles": "replaceIfChanged",
+            }))
+            .unwrap(),
+            output_format: "jpg".to_string(),
+            tracking: None,
+        };
+        // The guard the export uses (`History::is_original` in the run).
+        let is_original = |path: &Path| super::library_file(path, &[]);
+        let date = jiff::Timestamp::now();
+        let plan = || {
+            let used = std::sync::Mutex::new(UsedPaths::default());
+            let item = PhotoItem {
+                global_index: 0,
+                image_path_str: raw_key,
+                appearance_count: 1,
+                explicit_vc: None,
+                total_paths: 1,
+            };
+            let history = History {
+                records: &|| Some(&records),
+                is_original: &is_original,
+            };
+            plan_with(
+                &target,
+                &item,
+                &raw,
+                &date,
+                None,
+                0,
+                &used,
+                raw_key,
+                || "v2",
+                &history,
+                true,
+            )
+            .unwrap()
+        };
+        // While it renders: the old JPEG is opened in Develop and an edit
+        // saved (its sidecar written, the JPEG's bytes unchanged), on the
+        // photo itself or on a virtual copy of it.
+        for sidecar in ["a-edited.jpg.rrdata", "a-edited.jpg.0f1e2d.rrdata"] {
+            let planned = plan();
+            assert_eq!(planned.outcome(), Outcome::Replaced, "{sidecar}");
+            let Planned::Write {
+                replace: Some(previous),
+                ..
+            } = &planned
+            else {
+                unreachable!()
+            };
+            let sidecar = dir.path().join(sidecar);
+            rawtonic_fs::atomic_write(&sidecar, b"{\"adjustments\":{\"exposure\":1}}").unwrap();
+            let error =
+                super::publish_with(Some(previous), raw_key, &is_original, &|_| false, &|| false)
+                    .write_with(&own, |file| std::io::Write::write_all(file, b"export v2"))
+                    .unwrap_err();
+            assert!(error.to_string().contains("not replaced"), "{error}");
+            assert_eq!(std::fs::read(&own).unwrap(), b"export v1");
+            let temps: Vec<_> = std::fs::read_dir(dir.path())
+                .unwrap()
+                .map(|e| e.unwrap().file_name())
+                .filter(|name| rawtonic_fs::temp::is_temp_name(name))
+                .collect();
+            assert!(temps.is_empty(), "{temps:?}");
+            // Exported again: planning keeps both, as for any photo.
+            let again = plan();
+            assert_eq!(again.outcome(), Outcome::KeptOriginal);
+            assert_eq!(again.path(), dir.path().join("a-edited_1.jpg"));
+            std::fs::remove_file(&sidecar).unwrap();
+        }
+        assert_eq!(std::fs::read(&raw).unwrap(), b"original RAW");
+    }
+
     /// "If a file exists": Skip is decided from the folder alone; Replace
     /// if changed replaces only the recorded, unchanged export of the same
     /// photo, and never an original, its camera JPEG or another file.
@@ -5936,7 +7413,7 @@ mod tests {
         };
         let date = jiff::Timestamp::now();
         let plan = |target: &ExportTarget, source: &Path, inputs: &str| {
-            let used = std::sync::Mutex::new(std::collections::HashSet::new());
+            let used = std::sync::Mutex::new(UsedPaths::default());
             let item = PhotoItem {
                 global_index: 0,
                 image_path_str: source.to_str().unwrap(),
@@ -6036,9 +7513,10 @@ mod tests {
         else {
             unreachable!()
         };
-        let written = super::publish_with(Some(previous), raw_key, &|_| false, &|| false)
-            .write_with(&own, |file| std::io::Write::write_all(file, b"export v2"))
-            .unwrap();
+        let written =
+            super::publish_with(Some(previous), raw_key, &|_| false, &|_| false, &|| false)
+                .write_with(&own, |file| std::io::Write::write_all(file, b"export v2"))
+                .unwrap();
         assert_eq!(std::fs::read(&own).unwrap(), b"export v2");
         records
             .record_written(&own, &own, raw_key, "v2", &written)
@@ -6054,6 +7532,7 @@ mod tests {
                     records.get(&own).unwrap().unwrap()
                 )),
                 "other\nkey",
+                &|_| false,
                 &|_| false,
                 &|| false
             )
@@ -6131,7 +7610,7 @@ mod tests {
                 total_paths: 2,
             }
         }
-        let used = std::sync::Mutex::new(std::collections::HashSet::new());
+        let used = std::sync::Mutex::new(UsedPaths::default());
         let date = jiff::Timestamp::now();
         let plan = |t: &ExportTarget, index, path: &str| {
             let planned = plan_output_path(
@@ -6175,5 +7654,325 @@ mod tests {
         assert!(!is_open_edit("/p/a.RAF?vc=1a2b3c", Some("/p/a.RAF")));
         assert!(!is_open_edit("/p/a.RAF", Some("/p/a.RAF?vc=1a2b3c")));
         assert!(!is_open_edit("/p/a.RAF", None));
+    }
+
+    fn test_photo_admission(
+        run: &std::sync::Arc<crate::memory_broker::ExportRun>,
+    ) -> super::PhotoAdmission<'_> {
+        super::PhotoAdmission {
+            run,
+            memory: crate::memory_broker::ExportPhoto {
+                pixels: None,
+                recipes: 1,
+                ai_denoise: crate::memory_broker::ExportDenoise::None,
+                super_resolution: false,
+            },
+            denoise: None,
+            registered: std::cell::Cell::new(false),
+            ordinary: std::cell::RefCell::new(None),
+        }
+    }
+
+    #[test]
+    fn photo_admission_registers_jobs_once_across_oom_and_device_loss_retries() {
+        let run = std::sync::Arc::new(crate::memory_broker::ExportRun::default());
+        let admission = test_photo_admission(&run);
+        let admits = std::cell::RefCell::new([0usize; 2]);
+        let finishes = std::cell::RefCell::new([0usize; 2]);
+        let attempt_num = std::cell::Cell::new(0usize);
+
+        let attempt = |ctx: &usize, wanted: &[usize]| -> Vec<(usize, Result<(), String>)> {
+            let n = attempt_num.get();
+            attempt_num.set(n + 1);
+            let super::AdmittedAttempt {
+                wanted: admitted,
+                mut results,
+                ..
+            } = match admission.admit_attempt(
+                wanted,
+                wanted,
+                Vec::new(),
+                true,
+                false,
+                |i| {
+                    admits.borrow_mut()[i] += 1;
+                    true
+                },
+                |_| {},
+                |_| Ok(()),
+                || Some(crate::memory_broker::test_export_admission(&run)),
+            ) {
+                super::AttemptOutcome::Admitted(admitted) => *admitted,
+                super::AttemptOutcome::Stopped(_) => panic!("admitted"),
+            };
+            for target in admitted {
+                let res = match (ctx, n, target) {
+                    (0, 0, 1) => Err(rawtonic_runtime::gpu_memory::GPU_OUT_OF_MEMORY.to_string()),
+                    (0, 1, 1) => Err(rawtonic_runtime::gpu_memory::GPU_DEVICE_LOST.to_string()),
+                    _ => Ok(()),
+                };
+                results.push((target, res));
+            }
+            results
+        };
+
+        let raw = rawtonic_runtime::gpu_memory::retry_after_device_loss(
+            &[0, 1],
+            0usize,
+            |ctx, wanted| {
+                rawtonic_runtime::gpu_memory::retry_out_of_memory(
+                    wanted,
+                    |w| attempt(ctx, w),
+                    |_| true,
+                    |_, _| true,
+                )
+            },
+            |_| true,
+            |ctx, err| *ctx == 0 && err == rawtonic_runtime::gpu_memory::GPU_DEVICE_LOST,
+            |_| Some(1usize),
+        );
+        let final_results = super::finish_target_results(raw, false, |target, _| {
+            finishes.borrow_mut()[target] += 1;
+        });
+
+        assert_eq!(
+            attempt_num.get(),
+            3,
+            "initial + OOM retry + device-loss retry"
+        );
+        assert_eq!(*admits.borrow(), [1, 1], "each job admitted exactly once");
+        assert_eq!(*finishes.borrow(), [1, 1], "each job finished exactly once");
+        assert!(final_results.iter().all(Result::is_ok));
+    }
+
+    #[test]
+    fn photo_admission_some_none_handles_skips_and_unstarted_writes() {
+        let run = std::sync::Arc::new(crate::memory_broker::ExportRun::default());
+
+        // First attempt stops waiting for memory (`Some(None)`):
+        // skip outcomes are published and finished, unstarted writes are not
+        // registered and stay out of results.
+        let admission = test_photo_admission(&run);
+        let admits = std::cell::RefCell::new([0usize; 2]);
+        let finishes = std::cell::RefCell::new([0usize; 2]);
+        let planned_skips = std::cell::RefCell::new(Vec::new());
+        let results = match admission.admit_attempt(
+            &[0, 1],
+            &[0],
+            vec![(1, Ok(()))],
+            true,
+            false,
+            |i| {
+                admits.borrow_mut()[i] += 1;
+                true
+            },
+            |_| panic!("began must not run on Some(None)"),
+            |target| {
+                planned_skips.borrow_mut().push(target);
+                Ok(())
+            },
+            || None,
+        ) {
+            super::AttemptOutcome::Stopped(results) => results,
+            super::AttemptOutcome::Admitted(_) => panic!("Some(None) returns Stopped(results)"),
+        };
+
+        assert_eq!(results, vec![(1, Ok(()))]);
+        assert_eq!(*planned_skips.borrow(), vec![1]);
+        assert_eq!(*admits.borrow(), [0, 1], "unstarted write not registered");
+        let _ = super::finish_target_results(results, false, |target, _| {
+            finishes.borrow_mut()[target] += 1;
+        });
+        assert_eq!(*finishes.borrow(), [0, 1], "skip finished, write untouched");
+
+        // Retry after the first attempt already registered all targets:
+        // skips are not admitted again and registered writes become
+        // "Export cancelled" so they are finished once.
+        let admission = test_photo_admission(&run);
+        admission.registered.set(true);
+        let admits = std::cell::RefCell::new([1usize; 2]);
+        let finishes = std::cell::RefCell::new([0usize; 2]);
+        let results = match admission.admit_attempt(
+            &[0, 1],
+            &[0],
+            vec![(1, Ok(()))],
+            true,
+            false,
+            |i| {
+                admits.borrow_mut()[i] += 1;
+                true
+            },
+            |_| panic!("began must not run on Some(None)"),
+            |_| Ok(()),
+            || None,
+        ) {
+            super::AttemptOutcome::Stopped(results) => results,
+            super::AttemptOutcome::Admitted(_) => panic!("Some(None) returns Stopped(results)"),
+        };
+
+        assert_eq!(
+            results,
+            vec![(1, Ok(())), (0, Err("Export cancelled".to_string()))]
+        );
+        assert_eq!(*admits.borrow(), [1, 1], "no extra admit on retry");
+        let _ = super::finish_target_results(results, false, |target, _| {
+            finishes.borrow_mut()[target] += 1;
+        });
+        assert_eq!(
+            *finishes.borrow(),
+            [1, 1],
+            "both registered targets finished"
+        );
+    }
+
+    #[test]
+    fn photo_admission_reuses_ordinary_grant_across_retries_unless_subject_needed() {
+        let broker = crate::memory_broker::test_broker();
+        let run = std::sync::Arc::new(crate::memory_broker::ExportRun::default());
+        let admission = test_photo_admission(&run);
+        let memory_calls = std::cell::Cell::new(0usize);
+
+        // Ordinary attempt: acquires grant and keeps it via `keep_ordinary`.
+        let mut budget = match admission.admit_attempt(
+            &[0],
+            &[0],
+            Vec::new(),
+            true,
+            false,
+            |_| true,
+            |_| {},
+            |_| Ok(()),
+            || {
+                assert!(broker.held().is_empty(), "no prior hold before first admit");
+                memory_calls.set(memory_calls.get() + 1);
+                Some(crate::memory_broker::test_export_admission_on(broker, &run))
+            },
+        ) {
+            super::AttemptOutcome::Admitted(admitted) => admitted.budget,
+            super::AttemptOutcome::Stopped(_) => panic!("admitted"),
+        };
+        assert!(budget.is_some());
+        assert_eq!(memory_calls.get(), 1);
+        assert_eq!(broker.held().len(), 1);
+        admission.keep_ordinary(false, &mut budget);
+        assert!(budget.is_none(), "ordinary grant moved into admission");
+        assert_eq!(broker.held().len(), 1, "grant stays held in ordinary");
+
+        // Ordinary retry: reuses `admission.ordinary` without calling `admit_memory`.
+        let mut budget = match admission.admit_attempt(
+            &[0],
+            &[0],
+            Vec::new(),
+            true,
+            false,
+            |_| true,
+            |_| {},
+            |_| Ok(()),
+            || {
+                memory_calls.set(memory_calls.get() + 1);
+                Some(crate::memory_broker::test_export_admission_on(broker, &run))
+            },
+        ) {
+            super::AttemptOutcome::Admitted(admitted) => admitted.budget,
+            super::AttemptOutcome::Stopped(_) => panic!("reused ordinary grant"),
+        };
+        assert!(budget.is_some());
+        assert_eq!(memory_calls.get(), 1, "ordinary grant reused on retry");
+        assert_eq!(broker.held().len(), 1);
+
+        // Subject attempt: drops the prior ordinary grant BEFORE asking again,
+        // and keeps the new two-part grant local in `budget` until the attempt
+        // ends.
+        admission.keep_ordinary(false, &mut budget);
+        assert_eq!(broker.held().len(), 1);
+        let mut budget = match admission.admit_attempt(
+            &[0],
+            &[0],
+            Vec::new(),
+            true,
+            true,
+            |_| true,
+            |_| {},
+            |_| Ok(()),
+            || {
+                assert!(
+                    broker.held().is_empty(),
+                    "prior ordinary grant released before requesting Subject memory"
+                );
+                memory_calls.set(memory_calls.get() + 1);
+                Some(crate::memory_broker::test_export_admission_on_with_subject(
+                    broker, &run,
+                ))
+            },
+        ) {
+            super::AttemptOutcome::Admitted(admitted) => admitted.budget,
+            super::AttemptOutcome::Stopped(_) => panic!("admitted for subject"),
+        };
+        assert!(budget.is_some());
+        assert_eq!(
+            broker.held().len(),
+            2,
+            "a Subject attempt holds the photo part and the Subject part"
+        );
+        admission.keep_ordinary(true, &mut budget);
+        assert!(
+            budget.is_some(),
+            "subject photo keeps its grant local for the attempt"
+        );
+        assert!(
+            admission.ordinary.borrow().is_none(),
+            "subject photo does not keep ordinary grant"
+        );
+        assert_eq!(
+            broker.held().len(),
+            2,
+            "both parts stay held while the attempt runs"
+        );
+        // `take_subject` (the call the export path makes on the photo) hands
+        // only the Subject part over to detection; the photo part stays in
+        // `budget` until the photo's files are written and the attempt ends.
+        let subject = budget
+            .as_mut()
+            .and_then(crate::memory_broker::ExportAdmission::take_subject)
+            .expect("two-part grant hands its Subject part over");
+        assert_eq!(
+            broker.held().len(),
+            2,
+            "the Subject part stays reserved while detection runs"
+        );
+        drop(subject);
+        assert_eq!(
+            broker.held().len(),
+            1,
+            "Subject released before render, photo part still held"
+        );
+        drop(budget);
+        assert!(
+            broker.held().is_empty(),
+            "photo part dropped at end of attempt"
+        );
+        assert_eq!(memory_calls.get(), 2, "subject photo asks for memory again");
+    }
+
+    #[test]
+    fn finish_target_results_records_only_completed_targets_when_run_cancelled() {
+        let mut finished = Vec::new();
+        let results = super::finish_target_results(
+            vec![(0, Ok(())), (1, Err("interrupted".to_string()))],
+            true,
+            |target, _| finished.push(target),
+        );
+        assert_eq!(
+            finished,
+            vec![0],
+            "unfinished target stays pending for resume"
+        );
+        assert_eq!(
+            results,
+            vec![
+                Err("Export cancelled".to_string()),
+                Err("Export cancelled".to_string()),
+            ]
+        );
     }
 }

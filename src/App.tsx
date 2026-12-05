@@ -424,6 +424,7 @@ function App() {
   const {
     executeDelete,
     handleDeleteSelected,
+    handleRemoveFromLibrary,
     handleUndoFileOperation,
     handleRedoFileOperation,
     handleEmptySessionTrash,
@@ -456,6 +457,7 @@ function App() {
     handleMoveToFolder,
     refreshImageList: handleLibraryRefresh,
     executeDelete,
+    handleRemoveFromLibrary,
     handleShowMissing: () => {
       const { sessionDirectory } = useLibraryStore.getState();
       if (!sessionDirectory) return;
@@ -482,6 +484,7 @@ function App() {
     sortedImageList,
     handleBackToLibrary,
     handleDeleteSelected,
+    handleRemoveFromLibrary,
     handleUndoFileOperation,
     handleRedoFileOperation,
     handleMoveToSelects,

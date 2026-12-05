@@ -2232,6 +2232,32 @@ async fn open_offline(
     }))
 }
 
+/// Develops the synthetic DNG with `denoise` through the decode the app
+/// and an export run (`rawtonic_engine::image_loader::load_base_image`,
+/// `develop_raw_image`): its `mosaic_denoise::apply` sets
+/// `MosaicDenoise::applied`, which is what a development reports. Tests
+/// that need a denoise that ran take this path instead of setting the flag
+/// themselves, so the production path is what they assert on
+/// (G74/MEMNR2 review r3).
+#[cfg(test)]
+pub(crate) fn develop_with_denoise(denoise: &rawtonic_rawdecode::mosaic_denoise::MosaicDenoise) {
+    rawtonic_engine::image_loader::load_base_image(
+        &rawtonic_rawdecode::fingerprint::synthetic::synthetic_dng(),
+        "synthetic.dng",
+        false,
+        &rawtonic_engine::image_loader::BaseImageOptions {
+            mosaic_denoise: Some(denoise.clone()),
+            ..Default::default()
+        },
+        None,
+    )
+    .expect("the synthetic DNG develops");
+    assert!(
+        denoise.was_applied(),
+        "the decode ran the denoiser; a development that reports nothing applied did not"
+    );
+}
+
 #[cfg(test)]
 mod activation_tests {
     use super::*;
@@ -3186,8 +3212,10 @@ mod decode_identity_tests {
         assert!(!cached("skipped"));
 
         // A denoiser that ran, or none asked for: cached, nothing reported.
+        // It ran through a development, which sets `applied` itself
+        // (`develop_with_denoise`; review r3).
         let ran = denoise();
-        ran.applied.store(true, Ordering::SeqCst);
+        develop_with_denoise(&ran);
         assert_eq!(settle(Some(&ran), &apple, "ran"), None);
         assert!(cached("ran"));
         assert_eq!(settle(None, &apple, "plain"), None);

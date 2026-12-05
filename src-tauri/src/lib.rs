@@ -79,6 +79,7 @@ mod legal;
 mod lens_correction;
 mod library_import;
 mod library_listing;
+mod library_removal;
 mod library_search;
 mod live_stroke;
 mod load_cancel;
@@ -1184,6 +1185,8 @@ fn start(args: Vec<String>) {
             file_management::delete_files_from_disk,
             file_management::delete_files_with_associated,
             file_management::shared_trash_refusal,
+            library_removal::library_remove_photos,
+            library_removal::library_set_removed,
             ai_commands::generate_ai_subject_mask,
             ai_commands::precompute_ai_subject_mask,
             ai_commands::precompute_ai_foreground_mask,

@@ -424,6 +424,24 @@ pub fn replace_existing(
     Ok(())
 }
 
+/// [`replace_existing`] that also asks `still_allowed` right before each
+/// rename attempt (after `still_expected`, however long that took): once it
+/// fails, nothing is replaced and its error is returned. For a condition
+/// the file's own stamp does not show (a sidecar written beside it).
+pub fn replace_existing_while(
+    temp: tempfile::NamedTempFile,
+    path: &Path,
+    still_expected: impl FnOnce(&Path) -> bool,
+    still_allowed: &dyn Fn() -> Result<()>,
+) -> Result<()> {
+    ensure!(
+        replace_matching_unless(temp, path, |path| Ok(still_expected(path)), still_allowed)?,
+        "{} changed since it was checked; it is not replaced",
+        path.display()
+    );
+    Ok(())
+}
+
 fn replace_matching(
     temp: tempfile::NamedTempFile,
     path: &Path,
@@ -981,6 +999,40 @@ mod tests {
             std::os::unix::fs::symlink(dir.path(), &folder).unwrap();
             assert!(same_file(&photo, &folder.join("photo.jpg")));
         }
+    }
+
+    /// What the file's stamp does not show (a sidecar saved beside it while
+    /// its digest was read) is asked after `still_expected`, right before
+    /// the rename: once refused, nothing is replaced, no temporary file left.
+    #[test]
+    fn replace_existing_while_asks_again_after_the_file_was_checked() {
+        use std::io::Write as _;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("photo.jpg");
+        fs::write(&path, b"old").unwrap();
+        let edited = std::cell::Cell::new(false);
+        let mut temp = temp::file_for(&path).unwrap();
+        temp.write_all(b"new").unwrap();
+        let error = replace_existing_while(
+            temp,
+            &path,
+            |_| {
+                edited.set(true);
+                true
+            },
+            &|| {
+                ensure!(!edited.get(), "edited meanwhile");
+                Ok(())
+            },
+        )
+        .unwrap_err();
+        assert!(error.to_string().contains("edited meanwhile"), "{error}");
+        assert_eq!(fs::read(&path).unwrap(), b"old");
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+        let mut temp = temp::file_for(&path).unwrap();
+        temp.write_all(b"new").unwrap();
+        replace_existing_while(temp, &path, |_| true, &|| Ok(())).unwrap();
+        assert_eq!(fs::read(&path).unwrap(), b"new");
     }
 
     #[test]

@@ -22,6 +22,7 @@ import {
 } from 'lucide-react';
 import { debouncedSetHistory, panelsShowReady, useEditorStore } from '../../store/useEditorStore';
 import { sharpenViewFor } from '../../utils/sharpenView';
+import { clippingViewFor } from '../../utils/clippingView';
 import { layersInToneVersion, toneSliderIn, toneVersionAfterReset } from '../../utils/pastedVersions';
 import { storedSliderValue, withAiDenoiseQualityOnTurnOn, withXTransAiDenoiseVersion } from '../../utils/aiDenoise';
 import { useRawSensorKind } from '../../hooks/useRawSensorKind';
@@ -72,6 +73,8 @@ import {
   maskOpacityOf
 } from '../../utils/maskDisplay';
 import { EXPOSURE_KEYS, HSL_TRAVEL_PT } from './sliderFeel';
+import { SLIDER_KEYS } from './sliderKeys';
+import { useKelvinTarget } from './useKelvinTarget';
 import AdjustmentControl from './AdjustmentControl';
 import StudioProfileBrowser from './StudioProfileBrowser';
 import StudioWhiteBalance from './StudioWhiteBalance';
@@ -1224,6 +1227,8 @@ export default function StudioDevelop() {
   const aiDenoiseDefault = useAiDenoiseDefaultQuality(selectedImage?.path);
   const offline = Boolean(selectedImage?.offline);
   const sensor = useRawSensorKind(selectedImage?.path, selectedImage?.isRaw, offline);
+  // Slider Keys: T and Tint move the Kelvin balance the white balance tool shows.
+  useKelvinTarget(selectedImage?.path, selectedImage?.isRaw && !offline, adjustments);
   // Offline, the session or catalog answers with the kind it remembered;
   // until it has, AI Denoise waits (a move now could keep a version the
   // remembered sensor would change).
@@ -1269,20 +1274,38 @@ export default function StudioDevelop() {
     return onChange;
   };
   // Option while dragging a Sharpening slider shows the sharpening view
-  // (utils/sharpenView); one object per slider and hint, so the memoized
-  // controls keep it between renders.
+  // (utils/sharpenView), while dragging Exposure, Highlights, Whites,
+  // Shadows or Blacks the clipping view (utils/clippingView); one object per
+  // slider and hint, so the memoized controls keep it between renders. On
+  // these sliders Option no longer slows the drag (as in Lightroom): moving
+  // the pointer away from the track does (`dragPrecision`), and the arrow
+  // keys step finely.
   const optionViews = useRef(new Map<string, { onChange(shown: boolean): void; hint: string }>());
+  const displayVariants = osPlatform === 'linux' || appSettings?.useWgpuRenderer !== false;
   const optionViewOf = (key: string) => {
-    const view = layer ? null : sharpenViewFor(key);
-    if (!view) return undefined;
+    const sharpen = layer ? null : sharpenViewFor(key);
+    // The clipping view needs the display variants: without the native
+    // renderer (macOS, Windows) Develop renders with the export shader, which
+    // would show only the warning, so Option keeps slowing the drag there.
+    const clipping = layer || sharpen || !displayVariants ? null : clippingViewFor(key);
+    if (!sharpen && !clipping) return undefined;
     const hint = t(
-      view === 'mask' ? 'studio.adjustment.trackHintSharpenMask' : 'studio.adjustment.trackHintSharpenGrey'
+      sharpen === 'mask'
+        ? 'studio.adjustment.trackHintSharpenMask'
+        : sharpen
+          ? 'studio.adjustment.trackHintSharpenGrey'
+          : clipping === 'highlights'
+            ? 'studio.adjustment.trackHintClipHighlights'
+            : 'studio.adjustment.trackHintClipShadows'
     );
     const cached = optionViews.current.get(key);
     if (cached?.hint === hint) return cached;
     const next = {
       hint,
-      onChange: (shown: boolean) => useEditorStore.getState().setEditor({ sharpenView: shown ? view : null })
+      onChange: (shown: boolean) =>
+        useEditorStore
+          .getState()
+          .setEditor(sharpen ? { sharpenView: shown ? sharpen : null } : { clippingView: shown ? clipping : null })
     };
     optionViews.current.set(key, next);
     return next;
@@ -1315,7 +1338,10 @@ export default function StudioDevelop() {
     min = -100,
     max = 100,
     step = 1,
-    track?: 'temperature' | 'tint' | 'hue'
+    track?: 'temperature' | 'tint' | 'hue',
+    // Slider Keys: the letter that holds this control (not the relative
+    // white balance rows beside a Kelvin one).
+    keyed = true
   ) => (
     <AdjustmentControl
       key={key}
@@ -1333,6 +1359,7 @@ export default function StudioDevelop() {
       // AI Denoise lives in the RAW's decode: no held look. (Others whose
       // default would need the RAW developed again are refused at the hold.)
       peek={key !== 'aiDenoise'}
+      sliderKey={keyed && SLIDER_KEYS.some((spec) => spec.key === key) ? key : undefined}
       onChange={changeOf(key)}
       onInteraction={
         key === 'grainAmount'
@@ -1366,10 +1393,10 @@ export default function StudioDevelop() {
       {wbPicker}
     </div>
   );
-  const relativeWhiteBalance = (
+  const relativeWhiteBalance = (keyed: boolean) => (
     <>
-      {control(t('adjustments.color.temperature'), 'temperature', -100, 100, 1, 'temperature')}
-      {control(t('adjustments.color.tint'), 'tint', -100, 100, 1, 'tint')}
+      {control(t('adjustments.color.temperature'), 'temperature', -100, 100, 1, 'temperature', keyed)}
+      {control(t('adjustments.color.tint'), 'tint', -100, 100, 1, 'tint', keyed)}
     </>
   );
   // A refinement under its amount (Lightroom's Detail, Contrast,
@@ -1483,17 +1510,20 @@ export default function StudioDevelop() {
           fallback={
             <>
               {relativePickerRow}
-              {relativeWhiteBalance}
+              {relativeWhiteBalance(true)}
             </>
           }
         />
       ) : (
         <>
           {relativePickerRow}
-          {relativeWhiteBalance}
+          {relativeWhiteBalance(true)}
         </>
       )}
-      {selectedImage?.isRaw && !layer && (!!adjustments.temperature || !!adjustments.tint) && relativeWhiteBalance}
+      {selectedImage?.isRaw &&
+        !layer &&
+        (!!adjustments.temperature || !!adjustments.tint) &&
+        relativeWhiteBalance(false)}
     </ToolGroup>
   );
 

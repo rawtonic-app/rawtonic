@@ -1,4 +1,12 @@
-import { memo, useMemo, useRef, type KeyboardEvent as ReactKeyboardEvent } from 'react';
+import {
+  memo,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type RefObject,
+  type KeyboardEvent as ReactKeyboardEvent
+} from 'react';
 import { convertFileSrc } from '@tauri-apps/api/core';
 import { X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
@@ -7,7 +15,13 @@ import { useEditorStoreDom } from '../../hooks/useEditorStoreDom';
 import { useSettingsStore } from '../../store/useSettingsStore';
 import { useUIStore } from '../../store/useUIStore';
 import { Panel, type WaveformData } from '../ui/AppProperties';
-import { VECTOR_CENTER, VECTOR_RADIUS, useScopePointerStore, vectorscopeView } from '../../utils/scopeSamples';
+import {
+  VECTOR_CENTER,
+  VECTOR_RADIUS,
+  useScopePointerStore,
+  vectorscopeView,
+  type ScopeSample
+} from '../../utils/scopeSamples';
 import { placeLabels, pointsOf, useSamplePointsStore } from '../../utils/samplePoints';
 import { hasTemporaryDevelopPreview, useScopeReferenceStore } from '../../utils/scopeReference';
 
@@ -153,12 +167,113 @@ const RimGauge = memo(function RimGauge({ sharesKey }: { sharesKey: string }) {
   );
 });
 
+interface ScopeImageFrame {
+  generation: number | null;
+  zoom: number;
+  /** The PNG this frame was counted into. */
+  src: string;
+}
+
+/** Keeps the plot's two layers in step with the PNGs the scopes send: the layer on screen
+ * keeps its image, the other one takes the next PNG off screen, and once that PNG is
+ * decoded one render puts it on screen and returns its frame. So a plot is only ever on
+ * screen together with the frame the overlays are drawn for, whatever the browser does
+ * with an image and its `load` event (measured: a PNG put into the visible element can be
+ * on screen before the overlays follow it in 11 of 1231 painted frames over 200 plot
+ * swaps; notes: benchmark-results/vscf3-2026-12-04/REPORT.md). Every mode goes through
+ * this, so the image is put on screen here, not by a component of one mode. */
+function useScopePlotFrame(
+  layers: readonly RefObject<HTMLImageElement | null>[],
+  pending: RefObject<ScopeImageFrame | null>
+): {
+  frame: ScopeImageFrame | null;
+  front: number;
+  hidden: RefObject<number>;
+  /** Set while a decoded frame is on its way to the screen: that layer must not take
+   * another PNG before it is the one on screen. */
+  frozen: RefObject<HTMLImageElement | null>;
+} {
+  const [front, setFront] = useState(0);
+  const [frame, setFrame] = useState<ScopeImageFrame | null>(null);
+  // The layer that is off screen, as committed: a write must never land in the layer that
+  // is on screen, and this may only change once the new visibility is on screen too.
+  const hidden = useRef(1);
+  const frozen = useRef<HTMLImageElement | null>(null);
+  useLayoutEffect(() => {
+    hidden.current = 1 - front;
+    frozen.current = null;
+    // A PNG that arrived while that commit was on its way goes into the layer that is off
+    // screen now, never into the one it just put on screen.
+    const next = pending.current;
+    const element = layers[hidden.current]?.current;
+    if (next && element && element.getAttribute('src') !== next.src) element.src = next.src;
+  }, [front, layers, pending]);
+  useLayoutEffect(() => {
+    const elements = layers.map((ref) => ref.current).filter((element): element is HTMLImageElement => !!element);
+    if (!elements.length) return;
+    let active = true;
+    let decodeAttempt = 0;
+    const off = elements.map((element) => {
+      const onLoad = () => {
+        const next = pending.current;
+        // Only the layer that took the newest PNG reports it; the layer on screen keeps
+        // the plot the overlays were drawn for until this one is decoded.
+        if (!next || element.getAttribute('src') !== next.src) return;
+        const attempt = ++decodeAttempt;
+        const commit = (decoded: ScopeImageFrame | null) => {
+          if (!active || attempt !== decodeAttempt || pending.current !== next) return;
+          setFrame(decoded);
+          if (decoded) {
+            // From here to the render that puts this layer on screen it takes no other
+            // PNG (see `frozen`); that render is also the one that moves the overlays.
+            frozen.current = element;
+            setFront((shown) => 1 - shown);
+          }
+        };
+        if (typeof element.decode === 'function') {
+          void element.decode().then(
+            () => commit(next),
+            () => commit(null)
+          );
+        } else {
+          commit(next);
+        }
+      };
+      const onError = () => {
+        decodeAttempt++;
+        setFrame(null);
+      };
+      element.addEventListener('load', onLoad);
+      element.addEventListener('error', onError);
+      if (element.complete && element.naturalWidth > 0) onLoad();
+      return () => {
+        element.removeEventListener('load', onLoad);
+        element.removeEventListener('error', onError);
+      };
+    });
+    return () => {
+      active = false;
+      off.forEach((stop) => stop());
+    };
+  }, [layers, pending]);
+  return { frame, front, hidden, frozen };
+}
+
 /** The ring at the pointer's colour on the photograph, or an arrow at the
  * rim in its direction when it lies beyond the zoomed view. */
-function PointerRing({ zoom }: { zoom: number }) {
+const PointerRing = memo(function PointerRing({ frame }: { frame: ScopeImageFrame | null }) {
+  const [shown, setShown] = useState<{ generation: number; sample: ScopeSample; zoom: number } | null>(null);
   const pointer = useScopePointerStore((s) => s.pointer);
-  if (!pointer) return null;
-  const view = vectorscopeView(pointer.vector, zoom);
+  // Keep the matching sample and zoom together while the next PNG decodes.
+  useLayoutEffect(() => {
+    if (!pointer) {
+      setShown(null);
+    } else if (frame && frame.generation === pointer.generation) {
+      setShown({ generation: pointer.generation, sample: pointer.sample, zoom: frame.zoom });
+    }
+  }, [frame, pointer]);
+  if (!shown || !frame || shown.generation !== frame.generation) return null;
+  const view = vectorscopeView(shown.sample.vector, shown.zoom);
   if (view.inside) {
     return (
       <g className="studio-scope-pointer" data-pointer="inside">
@@ -177,7 +292,7 @@ function PointerRing({ zoom }: { zoom: number }) {
       <polygon points="5,0 -3,-4 -3,4" />
     </g>
   );
-}
+});
 
 /** The sample points' markers: each point where its colour lies, or at the
  * rim in its direction beyond a zoomed view, numbered. */
@@ -343,16 +458,37 @@ export default memo(function StudioScopes() {
   const rimKey = useEditorStore((s) => JSON.stringify(s.waveform?.rimClipping ?? []));
   const zoom = useSettingsStore((s) => (s.appSettings?.vectorscopeZoom === 2 ? 2 : 1));
   const showSkinRange = useSettingsStore((s) => s.appSettings?.vectorscopeSkinRange === true);
-  const img = useRef<HTMLImageElement>(null);
+  // The plot's two layers, and the frame the layer on screen shows (useScopePlotFrame):
+  // the overlays are drawn for that frame, not for the newest PNG the scopes sent.
+  const layerA = useRef<HTMLImageElement>(null);
+  const layerB = useRef<HTMLImageElement>(null);
+  const layers = useMemo(() => [layerA, layerB], [layerA, layerB]);
+  const pending = useRef<ScopeImageFrame | null>(null);
+  const { frame, front, hidden, frozen } = useScopePlotFrame(layers, pending);
   useEditorStoreDom(
     selectWaveform,
     (waveform) => {
       const src = scopeImage(waveform, mode);
-      // Within a mode the old image stays until the next is decoded.
-      if (src && img.current && img.current.getAttribute('src') !== src) img.current.src = src;
+      if (!src) return;
+      // Keep the PNG's generation, zoom and URL until the layer carrying it is on screen.
+      pending.current = {
+        generation: waveform?.generation ?? null,
+        zoom: waveform?.vectorscopeZoom ?? 1,
+        src
+      };
+      // The layer holding a frame on its way to the screen takes no other PNG; the render
+      // that puts it on screen writes this one into the layer that is off screen then.
+      if (frozen.current) return;
+      const element = layers[hidden.current].current;
+      if (!element || element.getAttribute('src') === src) return;
+      element.src = src;
     },
-    [mode, hasImage]
+    [mode, hasImage, layers]
   );
+  // The zoom the overlays are drawn at is the one of the plot on screen, not the one the
+  // newest PNG was counted at: while a replacement loads (and after a failed one) the
+  // plot on screen is still the old one.
+  const plotZoom = frame?.zoom ?? imageZoom;
 
   const choose = (next: ScopeMode) => {
     setEditor({ activeWaveformChannel: next });
@@ -401,9 +537,20 @@ export default memo(function StudioScopes() {
         onDoubleClick={vectorscope ? toggleZoom : undefined}
       >
         {/* Keyed by mode: a switch never shows the last mode's image while
-            the new one decodes; within a mode the old image stays until the
-            next is decoded. */}
-        {hasImage && <img ref={img} key={mode} alt="" decoding="async" draggable={false} aria-hidden="true" />}
+            the new one decodes; within a mode the layer on screen keeps its
+            image until the next one has been decoded. */}
+        {hasImage &&
+          layers.map((ref, i) => (
+            <img
+              key={`${mode}-${i}`}
+              ref={ref}
+              alt=""
+              decoding="async"
+              draggable={false}
+              aria-hidden="true"
+              style={{ visibility: i === front ? 'visible' : 'hidden' }}
+            />
+          ))}
         <svg
           viewBox={`0 0 ${SIZE} ${SIZE}`}
           preserveAspectRatio="none"
@@ -416,12 +563,12 @@ export default memo(function StudioScopes() {
                 skinLineDegrees={skinLineDegrees}
                 skinRange={showSkinRange ? (skinRange ?? undefined) : undefined}
                 targets={targets}
-                zoom={imageZoom}
+                zoom={plotZoom}
               />
               <RimGauge sharesKey={rimKey} />
-              <SampleMarkers zoom={imageZoom} />
-              <ReferenceMarker zoom={imageZoom} />
-              <PointerRing zoom={imageZoom} />
+              <SampleMarkers zoom={plotZoom} />
+              <ReferenceMarker zoom={plotZoom} />
+              {hasImage && <PointerRing frame={frame} />}
             </>
           ) : (
             <WaveformGraticule parade={mode === 'parade'} />

@@ -24,7 +24,13 @@ vi.mock('@tauri-apps/api/core', () => ({
 
 afterEach(() => {
   cleanup();
-  useEditorStore.setState({ waveform: null, activeWaveformChannel: 'luma', selectedImage: null, showOriginal: false });
+  useEditorStore.setState({
+    waveform: null,
+    activeWaveformChannel: 'luma',
+    selectedImage: null,
+    showOriginal: false,
+    scopesGeneration: null
+  });
   useScopePointerStore.setState({ pointer: null });
   useScopeReferenceStore.setState(useScopeReferenceStore.getInitialState());
   useSettingsStore.setState({ appSettings: null });
@@ -70,7 +76,10 @@ it("switches modes and draws the backend's vectorscope targets and skin line", (
   useEditorStore.setState({ waveform: data });
   const { container } = render(<StudioScopes />);
   expect(screen.getByRole('img', { name: 'Luma waveform of the shown photo' })).toBeTruthy();
-  expect(container.querySelector('.studio-scope-plot > img')?.getAttribute('src')).toBe(
+  // The plot has two layers; the PNG goes into the one that is not on screen yet.
+  const plotLayers = () => [...container.querySelectorAll('.studio-scope-plot > img')];
+  expect(plotLayers().length).toBe(2);
+  expect(plotLayers().map((layer) => layer.getAttribute('src'))).toContain(
     'rawtonic-scope://localhost/0b5f2c1e-8d3a-4f6b-9c2d-7e1a3b5c9d0f'
   );
   expect(container.querySelectorAll('[data-percent]').length).toBe(5);
@@ -78,7 +87,7 @@ it("switches modes and draws the backend's vectorscope targets and skin line", (
   expect(useEditorStore.getState().activeWaveformChannel).toBe('vectorscope');
   // Not computed yet: the plot says so instead of showing a stale mode.
   expect(screen.getByRole('img', { name: 'Scopes available after opening a photo' })).toBeTruthy();
-  expect(container.querySelector('.studio-scope-plot > img')).toBeNull();
+  expect(plotLayers().length).toBe(0);
   const red = container.querySelector('[data-target="R100"]')!;
   expect(Number(red.getAttribute('x')) + Number(red.getAttribute('width')) / 2).toBeCloseTo(104.9);
   expect(container.querySelector('[data-target="R75"]')).not.toBeNull();
@@ -130,27 +139,68 @@ it('puts the ring where the pointer colour lies, and an edge arrow beyond the zo
   expect(beyond.x).toBeGreaterThan(230);
   expect(beyond.x).toBeLessThan(255);
 
-  useEditorStore.setState({ waveform: vector, activeWaveformChannel: 'vectorscope' });
+  useEditorStore.setState({
+    waveform: { ...vector, generation: 1 },
+    activeWaveformChannel: 'vectorscope',
+    scopesGeneration: 1
+  });
   const { container } = render(<StudioScopes />);
+  // The plot's two layers: the PNG goes into the one that is not on screen.
+  const loading = () => [...container.querySelectorAll('img')].find((layer) => layer.style.visibility === 'hidden')!;
+  fireEvent.load(loading());
   expect(container.querySelector('[data-pointer]')).toBeNull();
   act(() =>
     useScopePointerStore.setState({
-      pointer: { rgb: [200, 150, 120], luma: 160, vector: [110, 100], srgb: [200, 150, 120], lab: [65, 12, 18] }
+      pointer: {
+        generation: 1,
+        sample: { rgb: [200, 150, 120], luma: 160, vector: [110, 100], srgb: [200, 150, 120], lab: [65, 12, 18] }
+      }
     })
   );
   const ring = container.querySelector('[data-pointer="inside"] circle')!;
   expect([Number(ring.getAttribute('cx')), Number(ring.getAttribute('cy'))]).toEqual([110, 100]);
   // A colour beyond the 2× view: an arrow at the rim.
-  act(() => useEditorStore.setState({ waveform: { ...vector, vectorscopeZoom: 2 } }));
+  act(() =>
+    useEditorStore.setState({
+      waveform: { ...vector, vectorscope: '2b5f2c1e-8d3a-4f6b-9c2d-7e1a3b5c9d0f', vectorscopeZoom: 2, generation: 1 }
+    })
+  );
+  fireEvent.load(loading());
   act(() =>
     useScopePointerStore.setState({
-      pointer: { rgb: [255, 0, 0], luma: 54, vector: [104, 28], srgb: [255, 0, 0], lab: [54.3, 80.8, 69.9] }
+      pointer: {
+        generation: 1,
+        sample: { rgb: [255, 0, 0], luma: 54, vector: [104, 28], srgb: [255, 0, 0], lab: [54.3, 80.8, 69.9] }
+      }
     })
   );
   expect(container.querySelector('[data-pointer="edge"]')).not.toBeNull();
   // The rim gauge and, at 2×, only the targets inside the view.
   expect(container.querySelectorAll('[data-rim-bin]').length).toBe(1);
   expect(container.querySelector('[data-target="R100"]')).toBeNull();
+});
+
+it.each(['luma', 'rgb', 'parade'] as const)('shows the %s waveform PNG on the layer that is on screen', (mode) => {
+  const ids = {
+    luma: '0b5f2c1e-8d3a-4f6b-9c2d-7e1a3b5c9d0f',
+    rgb: '1b5f2c1e-8d3a-4f6b-9c2d-7e1a3b5c9d0f',
+    parade: '2b5f2c1e-8d3a-4f6b-9c2d-7e1a3b5c9d0f'
+  };
+  useEditorStore.setState({
+    waveform: { ...data, ...ids, generation: 1 },
+    activeWaveformChannel: mode,
+    scopesGeneration: 1
+  });
+  const { container } = render(<StudioScopes />);
+  const layers = () => [...container.querySelectorAll<HTMLImageElement>('.studio-scope-plot > img')];
+  const onScreen = () => layers().find((layer) => layer.style.visibility !== 'hidden');
+  const offScreen = () => layers().find((layer) => layer.style.visibility === 'hidden')!;
+  // The PNG goes into the layer that is not on screen …
+  expect(offScreen().getAttribute('src')).toBe(`rawtonic-scope://localhost/${ids[mode]}`);
+  expect(onScreen()?.getAttribute('src') ?? null).toBeNull();
+  // … and the decoded PNG is what the plot shows, in every mode, not only the vectorscope.
+  fireEvent.load(offScreen());
+  expect(onScreen()!.getAttribute('src')).toBe(`rawtonic-scope://localhost/${ids[mode]}`);
 });
 
 it('switches the skin range and the 2× zoom, kept in the settings', async () => {

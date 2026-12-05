@@ -7,9 +7,13 @@ const { invoke, listeners } = vi.hoisted(() => ({
   listeners: new Map<string, (event: { payload: unknown }) => void>()
 }));
 vi.mock('@tauri-apps/api/core', () => ({ invoke }));
-const { toastWarn, toastInfo } = vi.hoisted(() => ({ toastWarn: vi.fn(), toastInfo: vi.fn() }));
+const { toastWarn, toastInfo, toastError } = vi.hoisted(() => ({
+  toastWarn: vi.fn(),
+  toastInfo: vi.fn(),
+  toastError: vi.fn()
+}));
 vi.mock('../../../activity/notify', () => ({
-  notify: Object.assign(vi.fn(), { warn: toastWarn, info: toastInfo, error: vi.fn() })
+  notify: Object.assign(vi.fn(), { warn: toastWarn, info: toastInfo, error: toastError })
 }));
 vi.mock('@tauri-apps/api/event', () => ({
   listen: (name: string, handler: (event: { payload: unknown }) => void) => {
@@ -807,6 +811,29 @@ describe('spot removal overlay', () => {
     );
     const [patch] = useEditorStore.getState().adjustments.aiPatches;
     expect(patch.subMasks[0].parameters).toMatchObject({ startX: 200, startY: 130, endX: 280, endY: 190 });
+  });
+
+  it('drops an object removal without a failure when another photo opened while its selection waited', async () => {
+    // G74 OBJW1: the selection waits for memory and the photographer steps
+    // on; the backend answers PHOTO_CHANGED, which is no failure.
+    invoke.mockImplementation((command: string) =>
+      command === 'generate_ai_subject_mask'
+        ? Promise.reject({ code: 'stale', message: 'The photo changed while its mask was asked for' })
+        : Promise.resolve(JSON.stringify({ color: 'c' }))
+    );
+    useEditorStore.setState({
+      spotSettings: { mode: 'remove', size: 20, feather: 0, opacity: 100, detectObjects: true, objectSelect: 'box' }
+    });
+    toastError.mockClear();
+    const el = overlay();
+    await act(async () => {
+      fireEvent.pointerDown(el, { button: 0, clientX: 50, clientY: 40, pointerId: 1 });
+      fireEvent.pointerMove(el, { clientX: 90, clientY: 70, pointerId: 1 });
+      fireEvent.pointerUp(el, { clientX: 90, clientY: 70, pointerId: 1 });
+    });
+    expect(invoke).toHaveBeenCalledWith('generate_ai_subject_mask', expect.anything());
+    expect(useEditorStore.getState().adjustments.aiPatches ?? []).toHaveLength(0);
+    expect(toastError).not.toHaveBeenCalled();
   });
 
   it('selects an object brushed over loosely by the box around the stroke', async () => {

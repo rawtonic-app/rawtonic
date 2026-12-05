@@ -105,7 +105,7 @@ function shown(generation: number): boolean {
  * comes. `cancel` drops what is queued and any answer on its way; so is an
  * answer of a frame whose scopes are not the shown ones. */
 export function createScopeSampler(
-  onSamples: (samples: (ScopeSample | null)[] | null, request: Request) => void,
+  onSamples: (samples: (ScopeSample | null)[] | null, request: Request, generation: number | null) => void,
   fetch: ScopeFetch = fetchScopeSamples
 ) {
   let pending: Request | null = null;
@@ -128,7 +128,7 @@ export function createScopeSampler(
       .then((answered) => {
         busy = false;
         if (asked === generation && (!answered || shown(answered.generation)))
-          onSamples(answered?.samples ?? null, request);
+          onSamples(answered?.samples ?? null, request, answered?.generation ?? null);
         pump();
       });
   };
@@ -144,10 +144,15 @@ export function createScopeSampler(
   };
 }
 
+interface ScopePointer {
+  sample: ScopeSample;
+  generation: number;
+}
+
 interface ScopePointerState {
   /** The sample under the pointer on the photograph; null off it. */
-  pointer: ScopeSample | null;
-  set(pointer: ScopeSample | null): void;
+  pointer: ScopePointer | null;
+  set(pointer: ScopePointer | null): void;
 }
 
 /** The pointer's sample, which the vectorscope's ring and the histogram's

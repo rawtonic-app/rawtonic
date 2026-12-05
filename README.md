@@ -52,23 +52,23 @@ Rawtonic is vibe-coded: almost all of its code is written by AI coding agents (C
 
 ## Download
 
-Download [**Rawtonic 0.1.0-alpha.24**](https://github.com/rawtonic-app/rawtonic/releases/tag/v0.1.0-alpha.24) or browse [all releases](https://github.com/rawtonic-app/rawtonic/releases).
+Download [**Rawtonic 0.1.0-alpha.25**](https://github.com/rawtonic-app/rawtonic/releases/tag/v0.1.0-alpha.25) or browse [all releases](https://github.com/rawtonic-app/rawtonic/releases).
 
 Rawtonic runs on **macOS** (Apple Silicon; Intel experimental), **Linux** (x86-64) and **Windows** (x64, unsigned).
 
 ### macOS
 
-Download `Rawtonic_0.1.0-alpha.24_aarch64.dmg` for Apple Silicon (M1 and later), macOS 14 Sonoma or later. Open it and drag **Rawtonic** to **Applications**. The app is signed with an Apple Developer ID and notarized by Apple, so it opens with a double-click.
+Download `Rawtonic_0.1.0-alpha.25_aarch64.dmg` for Apple Silicon (M1 and later), macOS 14 Sonoma or later. Open it and drag **Rawtonic** to **Applications**. The app is signed with an Apple Developer ID and notarized by Apple, so it opens with a double-click.
 
-For Intel Macs (macOS 13 or later) there is an experimental `Rawtonic_0.1.0-alpha.24_x86_64.dmg`. So far it has run only under Rosetta 2 on Apple Silicon, not on an Intel Mac; please [report](https://github.com/rawtonic-app/rawtonic/issues) how it runs on yours.
+For Intel Macs (macOS 13 or later) there is an experimental `Rawtonic_0.1.0-alpha.25_x86_64.dmg`. So far it has run only under Rosetta 2 on Apple Silicon, not on an Intel Mac; please [report](https://github.com/rawtonic-app/rawtonic/issues) how it runs on yours.
 
 ### Linux
 
-Download `Rawtonic_0.1.0-alpha.24_amd64.AppImage` for x86-64, make it executable and start it:
+Download `Rawtonic_0.1.0-alpha.25_amd64.AppImage` for x86-64, make it executable and start it:
 
 ```sh
-chmod +x Rawtonic_0.1.0-alpha.24_amd64.AppImage
-./Rawtonic_0.1.0-alpha.24_amd64.AppImage
+chmod +x Rawtonic_0.1.0-alpha.25_amd64.AppImage
+./Rawtonic_0.1.0-alpha.25_amd64.AppImage
 ```
 
 It runs on current distributions (Ubuntu 22.04 or later, Debian 12, Fedora and others with glibc 2.35 or later). If it does not start, install FUSE 2 (`sudo apt install libfuse2t64` on Ubuntu 24.04, `libfuse2` on older Ubuntu and Debian) or start it with `--appimage-extract-and-run`. The very first start can take a minute or two before the first photo appears while the graphics driver prepares Rawtonic's shaders; later starts are quick.
@@ -79,11 +79,11 @@ To update, use [AppImageUpdate](https://github.com/AppImageCommunity/AppImageUpd
 
 Choose one of these downloads for Windows 10 or 11 (x64, tested on Windows 11).
 
-- `Rawtonic_0.1.0-alpha.24_x64.msi` — **the recommended download.** It installs for all users into Program Files, so Windows asks for administrator permission. If you installed Rawtonic earlier with the `-setup.exe`, uninstall that copy first in Settings → Apps (your libraries, edits and settings stay); the MSI says so and stops otherwise.
-- `Rawtonic_0.1.0-alpha.24_x64-setup.exe` — installs for your user only, without administrator rights.
-- `Rawtonic_0.1.0-alpha.24_x64-portable.zip` — portable, no installation: unpack it anywhere (a USB drive works) and start `Rawtonic\rawtonic-app.exe`. It needs the Microsoft Edge WebView2 Runtime, which Windows 11 includes and Edge installs on Windows 10. Settings and libraries are kept in your user profile, not beside the app.
+- `Rawtonic_0.1.0-alpha.25_x64.msi` — **the recommended download.** It installs for all users into Program Files, so Windows asks for administrator permission. If you installed Rawtonic earlier with the `-setup.exe`, uninstall that copy first in Settings → Apps (your libraries, edits and settings stay); the MSI says so and stops otherwise.
+- `Rawtonic_0.1.0-alpha.25_x64-setup.exe` — installs for your user only, without administrator rights.
+- `Rawtonic_0.1.0-alpha.25_x64-portable.zip` — portable, no installation: unpack it anywhere (a USB drive works) and start `Rawtonic\rawtonic-app.exe`. It needs the Microsoft Edge WebView2 Runtime, which Windows 11 includes and Edge installs on Windows 10. Settings and libraries are kept in your user profile, not beside the app.
 
-The downloads are **unsigned**. To check a download before running it: in PowerShell, `Get-FileHash .\Rawtonic_0.1.0-alpha.24_x64.msi` (or the file you chose) must print the same SHA-256 as `SHA256SUMS-windows.txt` (upper- or lower-case does not matter). This catches download corruption; it does not verify the publisher. Uninstall an installed Rawtonic in Settings → Apps.
+The downloads are **unsigned**. To check a download before running it: in PowerShell, `Get-FileHash .\Rawtonic_0.1.0-alpha.25_x64.msi` (or the file you chose) must print the same SHA-256 as `SHA256SUMS-windows.txt` (upper- or lower-case does not matter). This catches download corruption; it does not verify the publisher. Uninstall an installed Rawtonic in Settings → Apps.
 
 Rawtonic needs a GPU with a Vulkan or DirectX 12 driver; PCs with only Microsoft's software renderer are not supported yet. On a laptop with a Radeon 680M integrated GPU, the first use of some slider combinations took up to about a minute to compile graphics pipelines with AMD’s Windows driver, and exporting two photos at a time used more memory than exporting one at a time.
 
@@ -128,7 +128,7 @@ The **Library** shows the whole shoot. Rate with 1–5, pick and reject with P a
 
 ### 3 · Develop
 
-The **Develop** room uses neutral greys around the photo, with a filmstrip (under the photo, or docked beside it as a vertical grid with its own quick filter), a histogram, a vectorscope (A) that shows where the colour under the pointer lies and which hues clip, and compact tool tabs. Point at a tool section header to see its presets, copy and targeted adjustment controls where available. Work from the overall light and colour down to the details, compare with **Before/After** (Y), line up a series side by side in the **multi view** (N) and edit them all at once, see the photograph alone in **full screen** (F, also from the Library; I shows its facts), step back through **History** (⌥/Alt-click a tool group's name to open just that group), copy settings across a series and save your own presets. Adaptive presets compute selections such as sky, subject and people for each photo, including photos you apply the preset to in the Library and never open in Develop. Drag a slider to explore, move the pointer away from it while dragging for a finer drag, step it with the arrow keys, or type a number to be exact (Tab commits it and moves to the next value). Hold a supported adjustment slider’s name to preview its default until you let go. Switch **Styles & presets** to Grid to see thumbnails of the open photo with each preset applied. In Develop and the Library loupe, press **Z** to switch between Fit and your last chosen zoom level (100 % by default). The zoom levels in the viewer’s **⋯** menu range from 25 to 1600 %. On a Mac a two-finger swipe pans the zoomed photo and a pinch zooms. A **second window** (Window ▸ Second Window, ⇧F) shows the photo live on another display, with its own zoom and a lock that keeps one photo while you move on. The **Profile** browser shows the open photo with every camera profile and look; hover to preview, click to apply. **Match Light** gives a series the exposure and white balance that make it look lit like a reference photo. **Develop defaults** set what unedited photos start with — globally, per camera model or per single camera body — and Reset goes back to them.
+The **Develop** room uses neutral greys around the photo, with a filmstrip (under the photo, or docked beside it as a vertical grid with its own quick filter), a histogram, a vectorscope (A) that shows where the colour under the pointer lies and which hues clip, up to 20 numbered sample points with live readings and a photo you pin as the reference for a signed colour comparison, and compact tool tabs. Point at a tool section header to see its presets, copy and targeted adjustment controls where available. Work from the overall light and colour down to the details, compare with **Before/After** (Y), line up a series side by side in the **multi view** (N) and edit them all at once, see the photograph alone in **full screen** (F, also from the Library; I shows its facts), step back through **History** (⌥/Alt-click a tool group's name to open just that group), copy settings across a series and save your own presets. Adaptive presets compute selections such as sky, subject and people for each photo, including photos you apply the preset to in the Library and never open in Develop. Drag a slider to explore, move the pointer away from it while dragging for a finer drag, step it with the arrow keys, or type a number to be exact (Tab commits it and moves to the next value); hold a slider's letter key, shown in its tooltip, to step that slider with the arrow keys or the wheel. Hold a supported adjustment slider’s name to preview its default until you let go. Switch **Styles & presets** to Grid to see thumbnails of the open photo with each preset applied. In Develop and the Library loupe, press **Z** to switch between Fit and your last chosen zoom level (100 % by default). The zoom levels in the viewer’s **⋯** menu range from 25 to 1600 %. On a Mac a two-finger swipe pans the zoomed photo and a pinch zooms. A **second window** (Window ▸ Second Window, ⇧F) shows the photo live on another display, with its own zoom and a lock that keeps one photo while you move on. The **Profile** browser shows the open photo with every camera profile and look; hover to preview, click to apply. **Match Light** gives a series the exposure and white balance that make it look lit like a reference photo. **Develop defaults** set what unedited photos start with — globally, per camera model or per single camera body — and Reset goes back to them.
 
 <p align="center">
   <a href="docs/images/readme-filmstrip.jpg"><img src="docs/images/readme-filmstrip.jpg" alt="Develop with the filmstrip docked to the right of the photo as a two-column grid with its quick filter, a cat photograph open" width="860"></a>
@@ -192,7 +192,7 @@ Save **export recipes** for full-size delivery, web sizes, social media or TIFFs
 - **Relight\*** _(experimental)_. Up to four added lights with patterns; the photo's own light can be turned down.
 - **Merge.** HDR, panorama, HDR panorama and focus stacking to a DNG; collages.
 - **Film.** Convert scanned negatives; grain with five structures (even, soft, clumped, speckled, gritty) and vignette.
-- **Library.** A metadata browser (capture date, camera, lens and a column of your choice); ratings, flags, labels, keywords (hierarchies such as Animals > Dogs, with a Keyword List and drag-and-drop onto a keyword) and IPTC in XMP sidecars; stacks and Auto-Stack; find duplicates; Culling suggestions\* for misfires, documents and closed eyes; Shift Capture Time; Match Light; catalogs, albums and smart albums; search by what a photo shows (Content search\*, sorts by match); import from Lightroom Classic and Capture One.
+- **Library.** A metadata browser (capture date, camera, lens and a column of your choice); ratings, flags, labels, keywords (hierarchies such as Animals > Dogs, with a Keyword List and drag-and-drop onto a keyword) and IPTC in XMP sidecars; stacks and Auto-Stack; find duplicates; Culling suggestions\* for misfires, documents and closed eyes; Shift Capture Time; Match Light; catalogs, albums and smart albums; removing photos from the library while their files stay on disk; search by what a photo shows (Content search\*, sorts by match); import from Lightroom Classic and Capture One.
 - **Output.** Super Resolution (2× enlargement at export\*); proof sheets (File › Proof Sheet…: numbered contact sheets as PDF or JPEG for clients); JPEG, TIFF, PNG, WebP, JPEG XL and AVIF in sRGB, Display P3, Adobe RGB or ProPhoto RGB; output sharpening for screen and print; watermarks and borders; metadata you choose to keep and optional signed provenance (C2PA).
 - **Private by design.** No account or telemetry. An optional startup update check is the only automatic network access ([privacy](PRIVACY.md)).
 

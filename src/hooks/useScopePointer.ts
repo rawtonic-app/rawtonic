@@ -25,9 +25,10 @@ export function useScopePointer(
     }
     let last: { clientX: number; clientY: number } | null = null;
     let held = false;
-    const sampler = createScopeSampler((samples) => {
+    const sampler = createScopeSampler((samples, _request, generation) => {
       if (!last || held) return;
-      set(samples?.[0] ?? null);
+      const sample = samples?.[0];
+      set(sample && generation !== null ? { sample, generation } : null);
     }, fetch);
     const stop = () => {
       last = null;
@@ -65,7 +66,12 @@ export function useScopePointer(
     // New scopes (an edit, the before view) change what lies under a
     // resting pointer.
     const unsubscribe = useEditorStore.subscribe((state, previous) => {
-      if (state.histogram !== previous.histogram || state.waveform !== previous.waveform) ask();
+      if (
+        state.scopesGeneration !== previous.scopesGeneration ||
+        state.histogram !== previous.histogram ||
+        state.waveform !== previous.waveform
+      )
+        ask();
     });
     return () => {
       unsubscribe();

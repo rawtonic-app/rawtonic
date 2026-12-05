@@ -520,12 +520,15 @@ export default function StudioWorkspace(props: Props) {
   };
   const externalContextMenu = (event: MouseEvent) => {
     event.preventDefault();
+    // Without a library the action offers to create or open one first
+    // (SessionWorkspace); with one, it waits while the library is busy
+    // (creating, opening or importing) and says so.
+    const addToLibraryBusy = !!sessionDirectory && !appCommandEnabled('import_photos');
     showContextMenu(event.clientX, event.clientY, [
       {
         label: duplicatePath ? t('studio.workspace.footer.showInLibrary') : t('studio.workspace.footer.addToLibrary'),
-        // Without a library the action offers to create or open one first
-        // (SessionWorkspace); with one, it waits while an import runs.
-        disabled: !duplicatePath && !!sessionDirectory && !appCommandEnabled('import_photos'),
+        disabled: !duplicatePath && addToLibraryBusy,
+        title: !duplicatePath && addToLibraryBusy ? t('studio.workspace.footer.addToLibraryBusy') : undefined,
         onClick: () =>
           duplicatePath
             ? showDuplicate()
@@ -1362,7 +1365,7 @@ export default function StudioWorkspace(props: Props) {
           {infoOverlay && (develop || isFullScreen) && <ViewerInfoOverlay />}
           <GraphicsPreparingNotice />
           {quickAdjust && (
-            // Capture One's Quick Adjust info box beside the pointer.
+            // Slider Keys' info box beside the pointer.
             <div
               className="studio-quick-adjust"
               role="status"
@@ -1370,9 +1373,11 @@ export default function StudioWorkspace(props: Props) {
             >
               {quickAdjust.label}
               <strong>
-                {quickAdjust.value > 0 ? '+' : ''}
+                {quickAdjust.value > 0 && !quickAdjust.unit ? '+' : ''}
                 {quickAdjust.value}
+                {quickAdjust.unit ? ` ${quickAdjust.unit}` : ''}
               </strong>
+              {quickAdjust.mode && <em>{t(`studio.adjustment.sliderKeyMode.${quickAdjust.mode}`)}</em>}
             </div>
           )}
         </>

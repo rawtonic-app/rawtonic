@@ -8,7 +8,7 @@ import { useCopySettingsDialog } from '../components/studio/CopySettingsDialog';
 import { INITIAL_ADJUSTMENTS, INITIAL_MASK_CONTAINER } from '../utils/adjustments';
 import { createSubMask } from '../utils/maskUtils';
 import { Mask, SubMaskMode } from '../components/panel/right/Masks';
-import { handlers } from './mockIpc';
+import { fileSources, handlers } from './mockIpc';
 import { useUpdateStore } from '../store/useUpdateStore';
 import {
   openDevelop,
@@ -28,8 +28,8 @@ import {
 } from './ctx';
 import type { MockLibrary } from './defaultHandlers';
 import type { WaveformData } from '../components/ui/AppProperties';
-import { useScopePointerStore } from '../utils/scopeSamples';
 import { useSamplePointsStore } from '../utils/samplePoints';
+import { useScopePointerStore } from '../utils/scopeSamples';
 
 export interface UiState {
   id: string;
@@ -519,17 +519,24 @@ export const STATES: UiState[] = [
     await openDevelop(Panel.Adjustments);
     const settings = stores.settings.getState().appSettings;
     if (settings) stores.settings.setState({ appSettings: { ...settings, vectorscopeSkinRange: true } });
-    // The scope image itself is served by the native side; its overlays
-    // (targets, skin line and range, rim gauge, pointer ring) are drawn here.
+    // Serve a blank scope PNG so the ring takes the same load path as in the app.
+    const id = '1b5f2c1e-8d3a-4f6b-9c2d-7e1a3b5c9d0f';
+    const png = document.createElement('canvas');
+    png.width = png.height = 256;
+    fileSources.set(id, png.toDataURL());
     stores.editor.setState({
       isWaveformVisible: true,
       activeWaveformChannel: 'vectorscope',
-      waveform: VECTORSCOPE_FIXTURE
+      waveform: { ...VECTORSCOPE_FIXTURE, vectorscope: id, generation: 1 },
+      scopesGeneration: 1
     });
     useScopePointerStore.setState({
-      pointer: { rgb: [214, 160, 128], luma: 172, vector: [114, 104], srgb: [214, 160, 128], lab: [69.5, 15.6, 22.9] }
+      pointer: {
+        generation: 1,
+        sample: { rgb: [214, 160, 128], luma: 172, vector: [114, 104], srgb: [214, 160, 128], lab: [69.5, 15.6, 22.9] }
+      }
     });
-    await wait(300);
+    await waitFor(() => document.querySelector('.studio-scope-pointer'), 'vectorscope pointer ring');
   }),
   state('Develop', 'develop-crop', () => openDevelop(Panel.Crop)),
   state('Develop', 'develop-masks', () => openDevelop(Panel.Masks)),

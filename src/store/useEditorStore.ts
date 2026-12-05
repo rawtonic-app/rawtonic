@@ -9,6 +9,7 @@ import { maskOverlayAfterEdit, type MaskOverlayAuto, type NativeMaskOverlay } fr
 import type { OutputColorSpace } from '../components/ui/ExportImportProperties';
 import type { LayerSolo } from '../utils/layerSolo';
 import type { SharpenView } from '../utils/sharpenView';
+import type { ClippingView } from '../utils/clippingView';
 import { referenceForHistoryEntry, rememberCropReference, type CropReference } from '../utils/cropReference';
 import type { ColorRangePick, ColorTarget, ColorTargetMeasure } from '../utils/colorTarget';
 import { DEFAULT_SPLIT_POSITION, type SplitOrientation } from '../utils/beforeAfter';
@@ -224,6 +225,9 @@ interface EditorState {
   /** View only: the sharpening view while Option drags a Sharpening slider
    * (utils/sharpenView). */
   sharpenView: SharpenView | null;
+  /** View only: the clipping view while Option drags a tone slider
+   * (utils/clippingView); it hides the clipping warnings while it shows. */
+  clippingView: ClippingView | null;
   /** View only: soft proofing (Lightroom's Soft Proofing) shows the photo as
    * an export in `softProofSpace` would look; the warning marks colours
    * outside that space. */
@@ -413,6 +417,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   colorRangeShow: null,
   layerSolo: null,
   sharpenView: null,
+  clippingView: null,
   clipHighlights: false,
   clipShadows: false,
   softProof: false,

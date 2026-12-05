@@ -1,5 +1,11 @@
 // @vitest-environment jsdom
-import { catalogAction, undo as appUndo, useCatalogUndoStore, fileOperationTravel } from '../utils/appUndo';
+import {
+  catalogAction,
+  undo as appUndo,
+  redo as appRedo,
+  useCatalogUndoStore,
+  fileOperationTravel
+} from '../utils/appUndo';
 import { cleanup, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
 import type { ReactElement } from 'react';
 import { listen } from '@tauri-apps/api/event';
@@ -20,6 +26,8 @@ import {
   type MovePlan,
   type SessionMoveOffer,
   noTrashOnDrive,
+  noSafeTrashMove,
+  trashRefusal,
   sharedFileRefusal,
   showKeptCopies,
   undoHint,
@@ -571,6 +579,38 @@ describe('emptying the session Trash', () => {
     useLibraryStore.setState({ libraryKind: null });
   });
 
+  it('an Empty Trash entry on a drive that cannot take a free name says why it stayed (G40/HLT3)', async () => {
+    useLibraryStore.setState({ libraryKind: 'session' });
+    vi.mocked(invoke).mockResolvedValueOnce(contents);
+    const { result } = renderHook(() =>
+      useFileOperations(
+        vi.fn(async () => {}),
+        vi.fn(async () => {}),
+        vi.fn(),
+        vi.fn(),
+        []
+      )
+    );
+    await result.current.handleEmptySessionTrash();
+    const failure =
+      '/job/Trash/Capture: Nothing was changed: Cannot move /job/Trash/Capture to the Trash: ' +
+      '/job/Trash/Capture cannot be moved to the Trash: this drive’s file system cannot move a file into ' +
+      'the Trash without the risk of replacing another file that is already there';
+    const remaining = { photos: 1, files: 1, entries: 1 };
+    vi.mocked(invoke).mockResolvedValueOnce({ ...contents, failures: [failure], remaining });
+    await useUIStore.getState().confirmModalState.onConfirm?.();
+    const fallback = useUIStore.getState().confirmModalState;
+    expect(fallback.message).toContain(
+      'This drive’s file system cannot move files into the Trash safely, and Rawtonic never replaces a file ' +
+        'that is already there.'
+    );
+    expect(fallback.message).not.toContain('has no Trash that Rawtonic can use');
+    const message = fallback.message ?? '';
+    expect(message.indexOf('cannot move files into the Trash safely')).toBeGreaterThan(message.indexOf('A.RAF'));
+    useUIStore.getState().setUI({ confirmModalState: { isOpen: false } });
+    useLibraryStore.setState({ libraryKind: null });
+  });
+
   it.each([
     ['/job', '/job/Trash/Capture/A.RAF', '/job/Trash/B.RAF'],
     ['C:\\job', '\\\\?\\C:\\job\\Trash\\Capture\\A.RAF', 'C:\\job\\Trash\\B.RAF']
@@ -829,6 +869,33 @@ describe('moving to the Trash', () => {
       sharedFileRefusal('/Job A/Capture/IMG.CR2 shares its file with /Job B/Capture/IMG.CR2; nothing was trashed')
     ).toEqual({ name: 'Job A/Capture/IMG.CR2', other: 'Job B/Capture/IMG.CR2' });
     expect(sharedFileRefusal('Could not delete it')).toBeNull();
+  });
+
+  it('a drive that cannot take a free name says so instead of risking a file (G40/HLT3)', async () => {
+    useLibraryStore.setState({ sessionDirectory: '/job' });
+    const unsafe =
+      'Nothing was changed: Cannot move /lib/A.CR2 to the Trash: /lib/A.CR2 cannot be moved to the Trash: ' +
+      "this drive's file system cannot move a file into the Trash without the risk of replacing another " +
+      'file that is already there, and Rawtonic never replaces one';
+    vi.mocked(invoke).mockImplementation((command) =>
+      command === 'delete_files_from_disk' ? Promise.reject(unsafe) : Promise.resolve(undefined)
+    );
+    await hook().executeDelete(['/lib/A.CR2'], { includeAssociated: false, onlyTheseNames: true });
+    expect(vi.mocked(toast.error).mock.calls.at(-1)?.[0]).toBe(
+      '“A.CR2” cannot go to the Trash: this drive’s file system cannot move a file into the Trash safely, ' +
+        'and Rawtonic never replaces a file that is already there. Nothing was moved.'
+    );
+    expect(noSafeTrashMove({ code: 'internal', message: unsafe })).toBe('A.CR2');
+    expect(
+      noSafeTrashMove('/job/Trash/Capture: Nothing was changed: x: /job/Trash/Capture cannot be moved to the Trash')
+    ).toBe('Capture');
+    expect(noSafeTrashMove('disk full')).toBeNull();
+    expect(trashRefusal(unsafe)).toEqual({ key: 'noSafeTrashMove', name: 'A.CR2' });
+    expect(trashRefusal('/lib/A.CR2 has no usable Trash on its drive')).toEqual({
+      key: 'noTrashOnDrive',
+      name: 'A.CR2'
+    });
+    expect(trashRefusal('disk full')).toBeNull();
   });
 
   it('a failed save of another photo does not hold the operation up', async () => {
@@ -1590,4 +1657,126 @@ it('creates a folder below a Windows drive root using its native separator', asy
   } finally {
     useUIStore.setState({ folderActionTarget: null });
   }
+});
+
+describe('Remove from Library (RFL1, G40)', () => {
+  const list = ['/job/Capture/A.ARW', '/job/Capture/B.ARW', '/job/Capture/C.ARW'].map(
+    (path) => ({ path }) as ImageFile
+  );
+  const trees = vi.fn(() => Promise.resolve());
+  const hook = (refresh = vi.fn(() => Promise.resolve())) =>
+    renderHook(() => useFileOperations(refresh, trees, vi.fn(), vi.fn(), list)).result.current;
+  const removal = { steps: [{ library: '/job', removed: ['id-a'] }], notInLibrary: [], failed: [] };
+
+  beforeEach(() => {
+    vi.mocked(invoke).mockReset();
+    vi.mocked(invoke).mockImplementation((command) =>
+      Promise.resolve(command === Invokes.LibraryRemovePhotos ? removal : undefined)
+    );
+    vi.mocked(toast.success).mockClear();
+    vi.mocked(toast.info).mockClear();
+    useCatalogUndoStore.setState({ past: [], future: [] });
+    useEditorStore.setState({ selectedImage: null });
+    useUIStore.setState({ activeView: 'library', confirmModalState: { isOpen: false } });
+    useLibraryStore.setState({
+      sessionDirectory: '/job',
+      libraryActivePath: '/job/Capture/A.ARW',
+      multiSelectedPaths: ['/job/Capture/A.ARW']
+    });
+  });
+
+  it('asks, saying the files stay, then removes the selection, moves on and is one Undo step', async () => {
+    const refresh = vi.fn(() => Promise.resolve());
+    const ops = hook(refresh);
+    ops.handleRemoveFromLibrary();
+    const dialog = useUIStore.getState().confirmModalState;
+    expect(dialog.title).toBe('Remove 1 Photo from the Library?');
+    expect(dialog.confirmText).toBe('Remove from Library');
+    expect(dialog.confirmVariant).toBe('primary');
+    expect(dialog.message).toContain('The files stay where they are on disk, untouched');
+    // Nothing changes before the answer.
+    expect(invoke).not.toHaveBeenCalledWith(Invokes.LibraryRemovePhotos, expect.anything());
+
+    dialog.onConfirm?.();
+    await waitFor(() => expect(toast.success).toHaveBeenCalled());
+    expect(invoke).toHaveBeenCalledWith(Invokes.LibraryRemovePhotos, { paths: ['/job/Capture/A.ARW'] });
+    expect(vi.mocked(toast.success).mock.calls[0][0]).toContain('Removed 1 photo from the library');
+    expect(refresh).toHaveBeenCalled();
+    // The next photo is selected.
+    expect(useLibraryStore.getState().multiSelectedPaths).toEqual(['/job/Capture/B.ARW']);
+    const step = useCatalogUndoStore.getState().past.at(-1);
+    expect(step?.action).toBe('libraryRemoval');
+
+    // Undo puts it back, Redo removes it again: the same records; the
+    // Folders panel's counts follow.
+    trees.mockClear();
+    await appUndo();
+    expect(trees).toHaveBeenCalled();
+    expect(invoke).toHaveBeenCalledWith(Invokes.LibrarySetRemoved, { library: '/job', ids: ['id-a'], removed: false });
+    expect(useCatalogUndoStore.getState().future).toContain(step);
+    await appRedo();
+    expect(invoke).toHaveBeenCalledWith(Invokes.LibrarySetRemoved, { library: '/job', ids: ['id-a'], removed: true });
+    expect(useCatalogUndoStore.getState().past).toContain(step);
+  });
+
+  it('Redo in Develop leaves the photo it removes again, as the removal did', async () => {
+    const select = vi.fn();
+    const ops = renderHook(() =>
+      useFileOperations(
+        vi.fn(() => Promise.resolve()),
+        vi.fn(() => Promise.resolve()),
+        select,
+        vi.fn(),
+        list
+      )
+    ).result.current;
+    ops.handleRemoveFromLibrary(['/job/Capture/B.ARW']);
+    useUIStore.getState().confirmModalState.onConfirm?.();
+    await waitFor(() => expect(useCatalogUndoStore.getState().past.at(-1)?.action).toBe('libraryRemoval'));
+    await appUndo();
+    // Back in Develop on the restored photo, then Redo.
+    useUIStore.setState({ activeView: 'editor' });
+    useEditorStore.setState({ selectedImage: { path: '/job/Capture/B.ARW' } as SelectedImage });
+    select.mockClear();
+    await appRedo();
+    expect(select).toHaveBeenCalledWith('/job/Capture/C.ARW');
+  });
+
+  it('leaves virtual copies to Move to Trash and says so when only copies are selected', async () => {
+    const ops = hook();
+    ops.handleRemoveFromLibrary(['/job/Capture/A.ARW?vc=1']);
+    expect(useUIStore.getState().confirmModalState.isOpen).toBe(false);
+    expect(toast.info).toHaveBeenCalledWith(expect.stringContaining('Move to Trash'));
+
+    ops.handleRemoveFromLibrary(['/job/Capture/A.ARW?vc=1', '/job/Capture/C.ARW']);
+    useUIStore.getState().confirmModalState.onConfirm?.();
+    await waitFor(() =>
+      expect(invoke).toHaveBeenCalledWith(Invokes.LibraryRemovePhotos, { paths: ['/job/Capture/C.ARW'] })
+    );
+  });
+
+  it('offers Remove from Library in the hard-link trash dialog as the way that keeps every file (HLT1)', async () => {
+    const refusal = '/job/Capture/A.ARW shares its file with /job/Selects/A.ARW; nothing was trashed';
+    vi.mocked(invoke).mockImplementation((command) =>
+      Promise.resolve(
+        command === 'shared_trash_refusal'
+          ? { refusal, photos: 1 }
+          : command === Invokes.LibraryRemovePhotos
+            ? removal
+            : undefined
+      )
+    );
+    await hook().executeDelete(['/job/Capture/A.ARW']);
+    const dialog = useUIStore.getState().confirmModalState;
+    expect(dialog.title).toBe('Move Only This Name to the Trash?');
+    expect(dialog.secondaryText).toBe('Remove This Name from the Library');
+    expect(dialog.message).toContain('Or remove it from the library instead');
+    dialog.onSecondary?.();
+    await waitFor(() =>
+      expect(invoke).toHaveBeenCalledWith(Invokes.LibraryRemovePhotos, { paths: ['/job/Capture/A.ARW'] })
+    );
+    // Nothing went to the Trash.
+    expect(vi.mocked(invoke).mock.calls.some((call) => call[0] === 'delete_files_from_disk')).toBe(false);
+    expect(useCatalogUndoStore.getState().past.at(-1)?.action).toBe('libraryRemoval');
+  });
 });

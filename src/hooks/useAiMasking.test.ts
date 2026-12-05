@@ -40,13 +40,13 @@ import {
   useAiModelLifecycle,
   warmUpAiMaskModelsAtLaunch
 } from './useAiMasking';
-import { computingLabelKey } from '../utils/aiMaskMode';
+import { aiMaskModeOf, computingLabelKey } from '../utils/aiMaskMode';
 import { debouncedSetHistory, useEditorStore } from '../store/useEditorStore';
 import { aiMaskModeKey, useProcessStore } from '../store/useProcessStore';
 import { useUIStore } from '../store/useUIStore';
 import { Panel } from '../components/ui/AppProperties';
 import { INITIAL_ADJUSTMENTS } from '../utils/adjustments';
-import { updateAdjustments } from './useEditorActions';
+import { updateAdjustments, useEditorActions } from './useEditorActions';
 import { registerSliderDraftRenderer } from '../utils/sliderDraft';
 
 const layer = (type: string, parameters: Record<string, unknown>) => ({
@@ -146,6 +146,46 @@ describe('automatic AI masks from imported presets', () => {
     await waitFor(() => expect(calls('generate_ai_foreground_mask')).toHaveLength(2));
     expect(calls('generate_ai_foreground_mask')[1]).toMatchObject({ pending: false, taskId: 'sub-new' });
   });
+
+  it.each(['preset', 'paste', 'sync'] as const)(
+    'asks for Sky from a %s as pending on an open photo, and a direct Sky selection as a click',
+    async (source) => {
+      const path = '/s/a.NEF';
+      useUIStore.setState({ activeView: 'editor' });
+      useEditorStore.setState({
+        selectedImage: { path, isReady: true, isRaw: true } as never,
+        adjustments: structuredClone(INITIAL_ADJUSTMENTS)
+      });
+      const calls = () => invoke.mock.calls.filter(([command]) => command === 'generate_ai_sky_mask');
+      const sky = layer('ai-sky', { maskDataBase64: null });
+      const { result } = renderHook(() => {
+        useAiMasking();
+        return useEditorActions();
+      });
+
+      await act(async () => {
+        await result.current.applyAdjustmentsToPaths(
+          { masks: [sky] as never },
+          [path],
+          source === 'preset' ? {} : { pasteFrom: '/s/b.NEF', asChosen: true, label: source }
+        );
+      });
+      expect(calls()).toHaveLength(1);
+      expect(calls()[0][1]).toMatchObject({ path, pending: true });
+
+      act(() =>
+        updateAdjustments((current) => ({
+          ...current,
+          masks: [
+            ...current.masks,
+            { ...sky, id: 'direct', subMasks: [{ ...sky.subMasks[0], id: 'direct-sky' }] } as never
+          ]
+        }))
+      );
+      await waitFor(() => expect(calls()).toHaveLength(2));
+      expect(calls()[1][1]).toMatchObject({ path, taskId: 'direct-sky', pending: false });
+    }
+  );
 
   it('tells the photographer when a pending Subject layer waits for memory, and settles it when the mask comes', async () => {
     // G74/BRK2: the backend does not start a run no plan of which fits; the
@@ -571,6 +611,77 @@ describe('automatic AI masks from imported presets', () => {
     act(() => useEditorStore.getState().undo());
     expect(promptsOf(useEditorStore.getState().adjustments)).toEqual([a]);
     expect(subOf('sub-ai-subject')?.parameters.maskDataBase64).toBe('data:image/png;base64,AAAA');
+  });
+
+  it('tells the photographer when an Object click waits for memory, on the layer too, and ends it when it starts', async () => {
+    // G74 OBJW1: a click or box on an object starts only when it fits, as
+    // Subject and Sky; the backend says so with kind "object".
+    const pending = deferredMasks();
+    const object = layer('ai-subject', { maskDataBase64: null, grow: 0, feather: 0 });
+    useEditorStore.setState({
+      selectedImage: { path: '/s/a.NEF', isReady: true, isRaw: true, width: 3000, height: 2000 } as never,
+      adjustments: { ...structuredClone(INITIAL_ADJUSTMENTS), masks: [object] as never }
+    });
+    toast.warn.mockClear();
+    toast.dismiss.mockClear();
+    renderHook(() => useAiModelLifecycle(true));
+    const { result } = renderHook(() => useAiMasking());
+    await waitFor(() => expect(listeners.has(AI_MASK_MEMORY_WAIT_EVENT)).toBe(true));
+    const a = { type: 'point' as const, x: 10, y: 10 };
+    let click!: Promise<boolean>;
+    act(() => {
+      click = result.current.handleGenerateAiMask('sub-ai-subject', a, a, [a]);
+    });
+    await waitFor(() => expect(pending).toHaveLength(1));
+    const wait = { payload: { path: '/s/a.NEF', kind: 'object' } };
+    act(() => listeners.get(AI_MASK_MEMORY_WAIT_EVENT)?.(wait));
+    expect(toast.warn).toHaveBeenCalledTimes(1);
+    expect(toast.warn.mock.calls[0][0]).toMatch(/Not enough memory to select the object/);
+    expect(toast.warn.mock.calls[0][1]).toMatchObject({ toastId: 'ai-mask-memory-wait-object' });
+    // The layer computing says it waits for memory.
+    const modes = useProcessStore.getState().aiMaskModes;
+    expect(computingLabelKey(aiMaskModeOf('ai-subject', '/s/a.NEF', modes))).toBe('studio.masks.waitingForMemory');
+    // A Subject layer of the photo does not wait because the object does.
+    expect(aiMaskModeOf('ai-foreground', '/s/a.NEF', modes)).toBeUndefined();
+    act(() => listeners.get(AI_MASK_MEMORY_WAIT_END_EVENT)?.(wait));
+    expect(toast.dismiss).toHaveBeenCalledWith('ai-mask-memory-wait-object');
+    expect(aiMaskModeOf('ai-subject', '/s/a.NEF', useProcessStore.getState().aiMaskModes)).toBeUndefined();
+    await act(async () => {
+      pending[0]({ maskDataBase64: 'data:image/png;base64,AAAA' });
+      await click;
+    });
+    expect(subOf('sub-ai-subject')?.parameters.maskDataBase64).toBe('data:image/png;base64,AAAA');
+  });
+
+  it('stops an Object click waiting for memory when its layer is deleted', async () => {
+    // G74 OBJW1 review r1: the backend waits until memory is free; a layer
+    // deleted meanwhile cancels the request instead of leaving it queued.
+    const pending = deferredMasks();
+    const object = layer('ai-subject', { maskDataBase64: null, grow: 0, feather: 0 });
+    useEditorStore.setState({
+      selectedImage: { path: '/s/a.NEF', isReady: true, isRaw: true, width: 3000, height: 2000 } as never,
+      adjustments: { ...structuredClone(INITIAL_ADJUSTMENTS), masks: [object] as never }
+    });
+    const { result } = renderHook(() => useAiMasking());
+    const a = { type: 'point' as const, x: 10, y: 10 };
+    let click!: Promise<boolean>;
+    act(() => {
+      click = result.current.handleGenerateAiMask('sub-ai-subject', a, a, [a]);
+    });
+    await waitFor(() => expect(pending).toHaveLength(1));
+    const cancels = () => invoke.mock.calls.filter((c) => c[0] === 'cancel_ai_task');
+    // Another edit keeps it.
+    act(() => useEditorStore.setState({ adjustments: { ...useEditorStore.getState().adjustments, exposure: 1 } }));
+    expect(cancels()).toHaveLength(0);
+    act(() => useEditorStore.setState({ adjustments: { ...useEditorStore.getState().adjustments, masks: [] } }));
+    expect(cancels()).toEqual([['cancel_ai_task', { taskId: 'sub-ai-subject' }]]);
+    await act(async () => {
+      pending[0]({ maskDataBase64: 'data:image/png;base64,AAAA' });
+      await click;
+    });
+    // Watching ends with the request: a later change cancels nothing.
+    act(() => useEditorStore.setState({ adjustments: { ...useEditorStore.getState().adjustments, exposure: 2 } }));
+    expect(cancels()).toHaveLength(1);
   });
 
   it('computes migrated thumbnail selections again on the full frame as one undo step', async () => {

@@ -14,6 +14,7 @@ use wgpu::util::{DeviceExt, TextureDataOrder};
 use crate::display_variant_ir::{DisplayShader, ExportShaders};
 use crate::image_processing::{
     AllAdjustments, MAX_MASKS, Point, SHARPEN_VIEW_MASK, boxed_uniforms, is_sharpen_view,
+    uses_view_variant,
 };
 use crate::lut::Lut;
 use crate::mask_generation::MaskBitmap;
@@ -8493,6 +8494,7 @@ fn create_sharpen_view_pipeline(
     let mut constants = variant_constants(features, true, true, false, false);
     constants.extend(display_effect_constants(features));
     constants.push(("SHARPEN_VIEW", 1.0));
+    constants.push(("CLIPPING_VIEW", 1.0));
     create_display_pipeline(
         device,
         shader_module,
@@ -11006,10 +11008,11 @@ impl GpuProcessor {
             .load(std::sync::atomic::Ordering::Relaxed);
         #[cfg(not(test))]
         let general_display = false;
-        // The sharpening view while Option drags a Sharpening slider: its own
-        // variant; until that is compiled the frame shows the photo.
+        // The sharpening or clipping view while Option drags a Sharpening or
+        // tone slider: its own variant; until that is compiled the frame
+        // shows the photo (`render`).
         if !general_display
-            && is_sharpen_view(adjustments.global.show_clipping)
+            && uses_view_variant(adjustments.global.show_clipping)
             && let Some(pipeline) = self.sharpen_view_pipeline(sharpen_view_features(features))
         {
             return Ok((pipeline, true));
@@ -12245,16 +12248,27 @@ impl GpuProcessor {
             .load(std::sync::atomic::Ordering::Relaxed);
         #[cfg(not(test))]
         let force_general_pipeline = false;
-        // The sharpening view only with its own display variant: until that
-        // is compiled (or on any other path) the frame shows the photo, and
-        // the detail pass and its cache key must not produce the mask marks.
-        if is_sharpen_view(request.adjustments.uniforms.global.show_clipping)
+        // The sharpening and clipping views only with their own display
+        // variant: until that is compiled (or on any other path) the frame
+        // shows the photo, and the detail pass and its cache key must not
+        // produce the mask marks. The clipping view shows that side's
+        // clipping warning meanwhile, which every variant draws.
+        let view = request.adjustments.uniforms.global.show_clipping;
+        if uses_view_variant(view)
             && !(display_shader
                 && !force_full_preparation
                 && !force_general_pipeline
                 && self.sharpen_view_ready(&request.adjustments.uniforms))
         {
-            request.adjustments.uniforms.global.show_clipping = 0;
+            request.adjustments.uniforms.global.show_clipping = match view {
+                crate::image_processing::CLIPPING_VIEW_HIGHLIGHTS => {
+                    crate::image_processing::SHOW_CLIPPING_HIGHLIGHTS
+                }
+                crate::image_processing::CLIPPING_VIEW_SHADOWS => {
+                    crate::image_processing::SHOW_CLIPPING_SHADOWS
+                }
+                _ => 0,
+            };
         }
         if output_precision == RenderOutputPrecision::SixteenBit && output_to_display {
             return Err(
@@ -12658,7 +12672,7 @@ impl GpuProcessor {
                     && !force_general_pipeline
                     && !test_override
                     // The sharpening view's variant reads the layers one by one.
-                    && !is_sharpen_view(adjustments.global.show_clipping);
+                    && !uses_view_variant(adjustments.global.show_clipping);
                 // A frame with nothing to render needs no sums.
                 let renders = dirty.as_ref().is_none_or(|regions| !regions.is_empty());
                 let summed = (specialised && renders)
@@ -12748,7 +12762,13 @@ impl GpuProcessor {
         let block_shift = terms_shift.max(grain_shift);
         let finish_pass = match passes {
             Some(passes) if grain || deferred => Some((
-                passes.finish_pipeline(device, grain, deferred, half_grain)?,
+                passes.finish_pipeline(
+                    device,
+                    grain,
+                    deferred,
+                    half_grain,
+                    crate::image_processing::is_clipping_view(adjustments.global.show_clipping),
+                )?,
                 passes.colour_tile(self),
                 passes.views(self, adjustments.global.show_clipping != 0),
                 passes,

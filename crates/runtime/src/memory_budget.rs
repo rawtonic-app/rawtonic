@@ -176,6 +176,10 @@ pub struct Request {
     /// leaves no click reserve then (G74/BRK2 review: a click waiting for
     /// memory blocked the download that would have let it fit).
     pub serves_asked: bool,
+    /// The model this request loads is being loaded by work made ahead
+    /// (`after_load_ahead`): with its full plan short it waits for that load
+    /// rather than run its reduced plan (`Wait::LoadAhead`).
+    pub load_ahead: bool,
     /// Bytes both plans need beyond their corrected estimates (`more`).
     pub more: u64,
     /// The photo pixels its estimate scales with (`per_pixels` /
@@ -188,12 +192,6 @@ pub struct Request {
     /// Fixed bytes in `need` (and `reduced`) that do not scale with `pixels`
     /// (`per_pixels_above`; 0: the whole estimate scales with `pixels`).
     pub fixed_need: u64,
-    /// Export work that a request of the photographer waits for itself (an
-    /// export holding the masking computations' turn where they take turns,
-    /// `asked_waits_for_it`): it is not held back by a P1 that waits or holds
-    /// its grant, which cannot run before this work ends (G74/MEMNR2 review:
-    /// a waiting Subject click held each photo of such an export back).
-    pub asked_waits: bool,
 }
 
 impl Request {
@@ -208,16 +206,11 @@ impl Request {
             visible_wait: ASKED_WAITS_FOR_VISIBLE,
             fits_only: false,
             serves_asked: false,
+            load_ahead: false,
             more: 0,
             pixels: 0,
             fixed_need: 0,
-            asked_waits: false,
         }
-    }
-
-    pub fn asked_waits_for_it(mut self) -> Self {
-        self.asked_waits = true;
-        self
     }
 
     pub fn per_pixels(self, pixels: u64) -> Self {
@@ -236,6 +229,18 @@ impl Request {
 
     pub fn serves_asked(mut self) -> Self {
         self.serves_asked = true;
+        self
+    }
+
+    /// A P1 whose model a load made ahead is loading now (G74/AILPB3): it
+    /// cannot run before that load ends (the model's loader is held), and
+    /// what the load allocates while it builds its session is out of the
+    /// room only until it ends. With the full plan short it waits for the
+    /// load's end, then takes the loaded model with the room that comes back,
+    /// instead of starting on the reduced plan beside the load and loading
+    /// the model a second time for it. A full plan that fits starts at once.
+    pub fn after_load_ahead(mut self, running: bool) -> Self {
+        self.load_ahead = running;
         self
     }
 
@@ -294,6 +299,9 @@ pub enum Wait {
     Asked,
     /// Speculative work cancelled for this request has not stopped yet.
     Stopping,
+    /// A load made ahead of the model this request loads is under way, and
+    /// only its reduced plan would fit beside it (`Request::after_load_ahead`).
+    LoadAhead,
     /// The room is below the request's need (estimate + reserve).
     Memory { room: u64, need: u64 },
 }
@@ -346,6 +354,28 @@ pub fn unspent(held: &[Held], app_now: Option<u64>) -> u64 {
     total.saturating_sub(per.min(since_oldest))
 }
 
+/// What the speculative (P3) reservations in `held` have already taken of
+/// the app's memory at `app_now`, counted like `unspent` (per reservation at
+/// most its estimate, growth shared between them once): work made ahead
+/// that ends by itself or is told to stop, so this memory comes back. A
+/// batch export counts it as free when it picks its workers: a Subject
+/// load made ahead took ~2 GB at the start of a Lenovo export and froze
+/// the whole batch to one worker although it ended 15 s later (G74/AILPB5).
+/// Unknown app memory: nothing counts as taken.
+pub fn spent_by_speculative(held: &[Held], app_now: Option<u64>) -> u64 {
+    let Some(now) = app_now else {
+        return 0;
+    };
+    let speculative: Vec<&Held> = held
+        .iter()
+        .filter(|h| h.class == Class::Speculative)
+        .collect();
+    let growth = |h: &Held| h.app_at_start.map_or(0, |start| now.saturating_sub(start));
+    let per: u64 = speculative.iter().map(|h| h.estimate.min(growth(h))).sum();
+    let since_oldest = speculative.iter().map(|h| growth(h)).max().unwrap_or(0);
+    per.min(since_oldest)
+}
+
 /// What `decide` reads besides the request.
 #[derive(Clone, Copy, Debug)]
 pub struct Situation<'a> {
@@ -367,6 +397,36 @@ pub fn room(situation: &Situation) -> u64 {
     r.available
         .saturating_sub(floor(r.total))
         .saturating_sub(unspent(situation.held, r.app))
+}
+
+/// The room a P1 would see once the export reservations held ended, with
+/// what the reclaim ledger can let go (G74/AISUB3): what the exports grew
+/// the app by comes back to `available` and their unspent part stops
+/// counting; computed before the room is clamped at zero (export holds
+/// beyond the memory left do not count twice, review r1). The growth the
+/// app shows is shared between reservations (`unspent`): the exports' part
+/// is what all held have spent less what the others have spent alone, so
+/// growth shared with a visible frame is not credited to both (review r2).
+fn room_without_exports(situation: &Situation) -> u64 {
+    let r = situation.reading;
+    let others: Vec<Held> = situation
+        .held
+        .iter()
+        .filter(|h| h.class != Class::Export)
+        .copied()
+        .collect();
+    let spent = |held: &[Held]| {
+        held.iter()
+            .fold(0u64, |sum, h| sum.saturating_add(h.estimate))
+            .saturating_sub(unspent(held, r.app))
+    };
+    let others_unspent = unspent(&others, r.app);
+    let grown = spent(situation.held).saturating_sub(spent(&others));
+    r.available
+        .saturating_add(grown)
+        .saturating_sub(floor(r.total))
+        .saturating_sub(others_unspent)
+        .saturating_add(situation.reclaimable)
 }
 
 /// The room for speculative work: `room`, and the app within
@@ -437,6 +497,10 @@ pub fn decide(request: &Request, situation: &Situation) -> Decision {
             if let Some(reduced) = request.reduced {
                 let short = reduced.saturating_sub(room);
                 if situation.reclaimable >= short || !request.fits_only {
+                    // It could not run before the load ends anyway.
+                    if request.load_ahead {
+                        return Decision::Wait(Wait::LoadAhead);
+                    }
                     return grant(Plan::Reduced, short.min(situation.reclaimable));
                 }
             }
@@ -453,11 +517,11 @@ pub fn decide(request: &Request, situation: &Situation) -> Decision {
             grant(Plan::Full, situation.reclaimable)
         }
         Class::Export => {
-            // Also a P1 held after its answer (`Broker::settle`).
-            if !request.asked_waits
-                && (situation.asked_waiting
-                    || situation.held.iter().any(|h| h.class == Class::Asked))
-            {
+            // Also a P1 held after its answer (`Broker::settle`). Where
+            // masking computations and exports take turns, the click waits
+            // only for the export's photos in flight, so the next photo
+            // waiting here lets it run first (G74/AISUB1).
+            if situation.asked_waiting || situation.held.iter().any(|h| h.class == Class::Asked) {
                 return Decision::Wait(Wait::Asked);
             }
             let need = request.need.saturating_add(request.reserve);
@@ -572,12 +636,64 @@ struct MeasuredPeak {
     fixed_need: u64,
 }
 
+/// A waiting request of the photographer (P1), as its last attempt through
+/// [`Broker::try_reserve_waiting`] saw it (`Broker::asked_short`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AskedShort {
+    /// The wait it belongs to ([`AskedWaiting::id`]): kept until that guard
+    /// drops.
+    pub waiter: u64,
+    /// Its last attempt missed the room for its smallest plan.
+    pub short: bool,
+    /// Its smallest plan's need (after the measured-peak correction).
+    pub need: u64,
+    /// The room it saw, with what the reclaim ledger could let go.
+    pub room: u64,
+    /// The room it would have seen without the export reservations held
+    /// then ([`Class::Export`]): what each counts in the room (its unspent
+    /// part, or what the app grew by for it) comes back with its release.
+    pub room_without_exports: u64,
+    /// Whether one of its attempts short of room in this wait saw it fit
+    /// without the export reservations held then (G74/AISUB3): its next
+    /// attempt, made right after a photo released, may already see that
+    /// photo gone but not its memory back yet.
+    pub fitted: bool,
+    /// When it was seen last.
+    pub at: Instant,
+}
+
+impl AskedShort {
+    /// Whether it fits once the exports' work held then has ended.
+    pub fn fits_without_exports(&self) -> bool {
+        self.room_without_exports >= self.need
+    }
+
+    /// Whether it waits short of room now: its last attempt was short and
+    /// recent (a P1 waiting asks again every quarter second).
+    pub fn waits_for_room(&self) -> bool {
+        self.short && self.at.elapsed() < ASKED_SHORT_SEEN
+    }
+}
+
+/// How long a P1 attempt short of room counts after it was made: a P1
+/// waiting asks again every quarter second, so an older one gave up or was
+/// granted.
+const ASKED_SHORT_SEEN: Duration = Duration::from_secs(2);
+
 #[derive(Default)]
 struct Inner {
     next_id: u64,
+    /// Incremented whenever `held` changes (membership or estimate), so a
+    /// sampler reading memory outside the broker lock can reject stale samples.
+    epoch: u64,
     held: Vec<Entry>,
     /// P1 requests waiting for their start (`Broker::waiting_asked`).
     asked_waiting: u32,
+    /// The id of the next `AskedWaiting`.
+    next_waiter: u64,
+    /// The last attempt of each waiting P1 request that tried through
+    /// `try_reserve_waiting`, until its guard drops.
+    asked_short: Vec<AskedShort>,
     /// Last measured peak growth per (label, plan, pixel-scaled?), with the
     /// pixels and fixed base its request scaled with (pixels == 0: none).
     measured: Vec<MeasuredPeak>,
@@ -589,6 +705,19 @@ impl Inner {
         self.held
             .iter()
             .fold(0u64, |acc, e| acc.saturating_add(e.held.estimate))
+    }
+
+    fn observe(&mut self, app_now: u64) {
+        let held_sum = self.held_estimate_sum();
+        for entry in &mut self.held {
+            if let Some(start) = entry.held.app_at_start {
+                let growth = app_now.saturating_sub(start);
+                if growth > entry.peak_growth {
+                    entry.peak_growth = growth;
+                    entry.held_estimate_at_peak = held_sum;
+                }
+            }
+        }
     }
 }
 
@@ -691,12 +820,21 @@ impl Drop for Reservation {
 /// Counts a P1 request as waiting while it lives (`Broker::waiting_asked`).
 pub struct AskedWaiting {
     broker: &'static Broker,
+    id: u64,
+}
+
+impl AskedWaiting {
+    /// This wait, as `AskedShort::waiter` names it.
+    pub fn id(&self) -> u64 {
+        self.id
+    }
 }
 
 impl Drop for AskedWaiting {
     fn drop(&mut self) {
         self.broker.with(|inner| {
             inner.asked_waiting = inner.asked_waiting.saturating_sub(1);
+            inner.asked_short.retain(|short| short.waiter != self.id);
         });
     }
 }
@@ -757,8 +895,22 @@ impl Broker {
     /// A P1 request counts as waiting while the returned guard lives: P2/P3
     /// requests do not start meanwhile.
     pub fn waiting_asked(&'static self) -> AskedWaiting {
-        self.with(|inner| inner.asked_waiting += 1);
-        AskedWaiting { broker: self }
+        let id = self.with(|inner| {
+            inner.asked_waiting += 1;
+            inner.next_waiter += 1;
+            inner.next_waiter
+        });
+        AskedWaiting { broker: self, id }
+    }
+
+    /// The last attempt of each waiting P1 request that tried through
+    /// [`try_reserve_waiting`](Self::try_reserve_waiting), until its guard
+    /// drops: an export's next photo waits for one that waits for room
+    /// ([`AskedShort::waits_for_room`]) rather than take the memory its
+    /// photos in flight give back, if it fits then ([`AskedShort::fitted`],
+    /// G74/AISUB3).
+    pub fn asked_short(&self) -> Vec<AskedShort> {
+        self.with(|inner| inner.asked_short.clone())
     }
 
     /// Whether any reservation is held (the app samples its memory then).
@@ -766,22 +918,36 @@ impl Broker {
         self.with(|inner| !inner.held.is_empty())
     }
 
+    /// Returns the current reservation epoch if any reservation is held, so a
+    /// sampler reading memory outside the broker lock can detect whether the
+    /// held set changed before applying the sample.
+    pub fn sample_epoch(&self) -> Option<u64> {
+        self.with(|inner| (!inner.held.is_empty()).then_some(inner.epoch))
+    }
+
     /// Notes the app's memory now for the peaks of the reservations held,
     /// recording the combined estimate held at the same sample when a new
     /// peak is reached.
     pub fn observe(&self, app_now: u64) {
+        self.with(|inner| inner.observe(app_now));
+    }
+
+    /// Like [`observe`](Self::observe), but ignores the sample if the held
+    /// reservations changed since `epoch` was read (preventing a sample
+    /// captured before a release or grant from being applied to changed
+    /// reservations). Returns `true` if the sample matched `epoch` or nothing
+    /// is held.
+    pub fn observe_epoch(&self, app_now: u64, epoch: u64) -> bool {
         self.with(|inner| {
-            let held_sum = inner.held_estimate_sum();
-            for entry in &mut inner.held {
-                if let Some(start) = entry.held.app_at_start {
-                    let growth = app_now.saturating_sub(start);
-                    if growth > entry.peak_growth {
-                        entry.peak_growth = growth;
-                        entry.held_estimate_at_peak = held_sum;
-                    }
-                }
+            if inner.held.is_empty() {
+                return true;
             }
-        });
+            if inner.epoch != epoch {
+                return false;
+            }
+            inner.observe(app_now);
+            true
+        })
     }
 
     /// The reservations held, as `decide` sees them.
@@ -815,6 +981,7 @@ impl Broker {
                     _ => 0,
                 };
                 e.held.estimate = grown.saturating_add(still_to_come);
+                inner.epoch = inner.epoch.wrapping_add(1);
             }
         });
     }
@@ -841,6 +1008,7 @@ impl Broker {
             }
             .max(e.peak_growth);
             e.alone = false;
+            inner.epoch = inner.epoch.wrapping_add(1);
             grown
                 .saturating_sub(reservation.estimate)
                 .saturating_add(GUARD_MARGIN)
@@ -953,6 +1121,39 @@ impl Broker {
         waited: Duration,
         cancel: Option<Arc<dyn Fn() + Send + Sync>>,
     ) -> Result<Granted, Wait> {
+        self.try_reserve_for(request, None, read, visible_busy, waited, cancel)
+    }
+
+    /// [`try_reserve`](Self::try_reserve) for a P1 request that waits under
+    /// `waiting`: its attempt is kept for that wait ([`asked_short`](Self::asked_short)).
+    pub fn try_reserve_waiting(
+        &'static self,
+        request: Request,
+        waiting: &AskedWaiting,
+        read: &dyn Fn() -> Reading,
+        visible_busy: bool,
+        waited: Duration,
+        cancel: Option<Arc<dyn Fn() + Send + Sync>>,
+    ) -> Result<Granted, Wait> {
+        self.try_reserve_for(
+            request,
+            Some(waiting.id),
+            read,
+            visible_busy,
+            waited,
+            cancel,
+        )
+    }
+
+    fn try_reserve_for(
+        &'static self,
+        request: Request,
+        waiter: Option<u64>,
+        read: &dyn Fn() -> Reading,
+        visible_busy: bool,
+        waited: Duration,
+        cancel: Option<Arc<dyn Fn() + Send + Sync>>,
+    ) -> Result<Granted, Wait> {
         let mut request = request;
         request.need = self.corrected_need(&request);
         if let Some(reduced) = request.reduced {
@@ -986,7 +1187,29 @@ impl Broker {
                 reclaimable: ledger_bytes.iter().map(|(_, b)| b).sum(),
             };
             let room = room(&situation);
-            match decide(&request, &situation) {
+            let decision = decide(&request, &situation);
+            if let Some(waiter) = waiter.filter(|_| request.class == Class::Asked) {
+                let smallest = request.reduced.unwrap_or(request.need).min(request.need);
+                let seen = room.saturating_add(situation.reclaimable);
+                let short = !matches!(decision, Decision::Grant { .. }) && seen < smallest;
+                let room_without_exports = room_without_exports(&situation);
+                let fits = short && room_without_exports >= smallest;
+                let previous = inner
+                    .asked_short
+                    .iter()
+                    .position(|entry| entry.waiter == waiter)
+                    .map(|at| inner.asked_short.remove(at));
+                inner.asked_short.push(AskedShort {
+                    waiter,
+                    short,
+                    need: smallest,
+                    room: seen,
+                    room_without_exports,
+                    fitted: fits || previous.is_some_and(|p| p.fitted),
+                    at: Instant::now(),
+                });
+            }
+            match decision {
                 Decision::Wait(wait) => return Err(wait),
                 Decision::Cancel(ids) => {
                     let now = Instant::now();
@@ -1013,45 +1236,7 @@ impl Broker {
                     } else {
                         Vec::new()
                     };
-                    let estimate = match plan {
-                        Plan::Full => request.need,
-                        Plan::Reduced => request.reduced.unwrap_or(request.need),
-                    };
-                    inner.next_id += 1;
-                    let id = inner.next_id;
-                    let alone = inner.held.is_empty();
-                    for other in &mut inner.held {
-                        other.alone = false;
-                    }
-                    inner.held.push(Entry {
-                        held: Held {
-                            id,
-                            class: request.class,
-                            estimate,
-                            app_at_start: reading.app,
-                            exclusive: request.exclusive,
-                            cancellable: cancel.is_some(),
-                            cancelled_for: None,
-                        },
-                        label: request.label,
-                        plan,
-                        cancel,
-                        cancelled_at: None,
-                        peak_growth: 0,
-                        held_estimate_at_peak: estimate,
-                        alone,
-                        pixels: request.pixels,
-                        fixed_need: request.fixed_need,
-                    });
-                    let reservation = Reservation {
-                        broker: self,
-                        id,
-                        plan,
-                        estimate,
-                        label: request.label,
-                        class: request.class,
-                        started: Instant::now(),
-                    };
+                    let reservation = self.record_grant(inner, request, plan, reading.app, cancel);
                     Ok((reservation, room, releases))
                 }
             }
@@ -1095,6 +1280,16 @@ impl Broker {
                 .saturating_sub(unspent(&others, now.app));
             if reservation.plan == Plan::Full
                 && room_now < request.need
+                && request.reduced.is_some()
+                && request.load_ahead
+            {
+                // Only the reduced plan's room came back: it waits for the
+                // load made ahead as `decide` has it (G74/AILPB3).
+                self.withdraw(reservation);
+                return Err(Wait::LoadAhead);
+            }
+            if reservation.plan == Plan::Full
+                && room_now < request.need
                 && let Some(reduced) = request.reduced
             {
                 self.with(|inner| {
@@ -1104,6 +1299,7 @@ impl Broker {
                         if e.peak_growth == 0 {
                             e.held_estimate_at_peak = reduced;
                         }
+                        inner.epoch = inner.epoch.wrapping_add(1);
                     }
                 });
                 reservation.plan = Plan::Reduced;
@@ -1124,6 +1320,124 @@ impl Broker {
             need: request.need,
             room,
         })
+    }
+
+    /// Decides related export costs against one reading, then records all of
+    /// them together. The photo and a stage can release their separate
+    /// reservations at different times. No hold changes when they do not fit.
+    pub fn try_reserve_exports<const N: usize>(
+        &'static self,
+        requests: [Option<Request>; N],
+        read: &dyn Fn() -> Reading,
+    ) -> Result<[Option<Granted>; N], Wait> {
+        self.reserve_exports(requests, read, false)
+    }
+
+    /// Records all costs of a photo that starts alone after waiting even
+    /// when the available memory stays short, like `hold_request`.
+    pub fn hold_exports<const N: usize>(
+        &'static self,
+        requests: [Option<Request>; N],
+        read: &dyn Fn() -> Reading,
+    ) -> [Option<Granted>; N] {
+        self.reserve_exports(requests, read, true)
+            .expect("holds do not wait")
+    }
+
+    fn reserve_exports<const N: usize>(
+        &'static self,
+        requests: [Option<Request>; N],
+        read: &dyn Fn() -> Reading,
+        hold: bool,
+    ) -> Result<[Option<Granted>; N], Wait> {
+        let requests = requests.map(|request| {
+            request.map(|mut request| {
+                assert_eq!(request.class, Class::Export);
+                request.need = self.corrected_need(&request);
+                request
+            })
+        });
+        let reading = read();
+        self.with(|inner| {
+            let held: Vec<_> = inner.held.iter().map(Entry::snapshot).collect();
+            let situation = Situation {
+                held: &held,
+                reading,
+                visible_busy: false,
+                waited: Duration::ZERO,
+                asked_waiting: inner.asked_waiting > 0,
+                reclaimable: 0,
+            };
+            let combined = Request {
+                need: requests.iter().flatten().fold(0u64, |sum, request| {
+                    sum.saturating_add(request.need)
+                        .saturating_add(request.reserve)
+                }),
+                ..Request::new(Class::Export, "export", 0)
+            };
+            if !hold && let Decision::Wait(wait) = decide(&combined, &situation) {
+                return Err(wait);
+            }
+            let room = room(&situation);
+            Ok(requests.map(|request| {
+                request.map(|request| Granted {
+                    reservation: self.record_grant(inner, request, Plan::Full, reading.app, None),
+                    reclaimed: Vec::new(),
+                    need: request.need,
+                    room,
+                })
+            }))
+        })
+    }
+
+    fn record_grant(
+        &'static self,
+        inner: &mut Inner,
+        request: Request,
+        plan: Plan,
+        app_at_start: Option<u64>,
+        cancel: Option<Arc<dyn Fn() + Send + Sync>>,
+    ) -> Reservation {
+        let estimate = match plan {
+            Plan::Full => request.need,
+            Plan::Reduced => request.reduced.unwrap_or(request.need),
+        };
+        inner.next_id += 1;
+        let id = inner.next_id;
+        let alone = inner.held.is_empty();
+        for other in &mut inner.held {
+            other.alone = false;
+        }
+        inner.held.push(Entry {
+            held: Held {
+                id,
+                class: request.class,
+                estimate,
+                app_at_start,
+                exclusive: request.exclusive,
+                cancellable: cancel.is_some(),
+                cancelled_for: None,
+            },
+            label: request.label,
+            plan,
+            cancel,
+            cancelled_at: None,
+            peak_growth: 0,
+            held_estimate_at_peak: estimate,
+            alone,
+            pixels: request.pixels,
+            fixed_need: request.fixed_need,
+        });
+        inner.epoch = inner.epoch.wrapping_add(1);
+        Reservation {
+            broker: self,
+            id,
+            plan,
+            estimate,
+            label: request.label,
+            class: request.class,
+            started: Instant::now(),
+        }
     }
 
     /// Records `estimate` as held for visible work (P0: the open photo's
@@ -1167,43 +1481,12 @@ impl Broker {
         pixels: u64,
         fixed_need: u64,
     ) -> Reservation {
-        self.with(|inner| {
-            inner.next_id += 1;
-            let id = inner.next_id;
-            let alone = inner.held.is_empty();
-            for other in &mut inner.held {
-                other.alone = false;
-            }
-            inner.held.push(Entry {
-                held: Held {
-                    id,
-                    class,
-                    estimate,
-                    app_at_start: app_now,
-                    exclusive: false,
-                    cancellable: false,
-                    cancelled_for: None,
-                },
-                label,
-                plan: Plan::Full,
-                cancel: None,
-                cancelled_at: None,
-                peak_growth: 0,
-                held_estimate_at_peak: estimate,
-                alone,
-                pixels,
-                fixed_need,
-            });
-            Reservation {
-                broker: self,
-                id,
-                plan: Plan::Full,
-                estimate,
-                label,
-                class,
-                started: Instant::now(),
-            }
-        })
+        let request = Request {
+            pixels,
+            fixed_need,
+            ..Request::new(class, label, estimate)
+        };
+        self.with(|inner| self.record_grant(inner, request, Plan::Full, app_now, None))
     }
 
     /// Takes back a grant that is not started after all, without a release
@@ -1211,13 +1494,17 @@ impl Broker {
     fn withdraw(&self, reservation: Reservation) {
         let id = reservation.id;
         std::mem::forget(reservation);
-        self.with(|inner| inner.held.retain(|e| e.held.id != id));
+        self.with(|inner| {
+            inner.held.retain(|e| e.held.id != id);
+            inner.epoch = inner.epoch.wrapping_add(1);
+        });
     }
 
     fn release(&self, id: u64, started: Instant) -> Option<Released> {
         self.with(|inner| {
             let at = inner.held.iter().position(|e| e.held.id == id)?;
             let entry = inner.held.remove(at);
+            inner.epoch = inner.epoch.wrapping_add(1);
             if entry.alone && entry.held.app_at_start.is_some() && entry.peak_growth > 0 {
                 let scaled = entry.pixels > 0;
                 inner.measured.retain(|m| {
@@ -1311,6 +1598,34 @@ mod tests {
             held(2, Class::Asked, 2 * GB, 3 * GB),
         ];
         assert_eq!(unspent(&h, Some(4 * GB)), 3 * GB);
+    }
+
+    #[test]
+    fn only_what_speculative_work_has_taken_comes_back() {
+        // G74/AILPB3M e1 on the Lenovo: the Subject load made ahead was
+        // granted 2017 MB with the app at 2233 MB; at the export's start
+        // the app was ~4650 MB: all 2017 MB of it are taken and come back.
+        let ahead = held(1, Class::Speculative, 2017 * MB, 2233 * MB);
+        assert_eq!(spent_by_speculative(&[ahead], Some(4650 * MB)), 2017 * MB);
+        // Just started: only what it took so far.
+        assert_eq!(spent_by_speculative(&[ahead], Some(2733 * MB)), 500 * MB);
+        // A run the photographer asked for and photos of an export do not
+        // end on their own: they never count.
+        let click = held(2, Class::Asked, 3492 * MB, 2233 * MB);
+        let photo = held(3, Class::Export, 1100 * MB, 2233 * MB);
+        assert_eq!(spent_by_speculative(&[click, photo], Some(6 * GB)), 0);
+        assert_eq!(
+            spent_by_speculative(&[ahead, click, photo], Some(4650 * MB)),
+            2017 * MB
+        );
+        // Growth two speculative jobs share counts once.
+        let decode = held(4, Class::Speculative, 2440 * MB, 2233 * MB);
+        assert_eq!(
+            spent_by_speculative(&[ahead, decode], Some(3233 * MB)),
+            1000 * MB
+        );
+        // App memory unknown: nothing.
+        assert_eq!(spent_by_speculative(&[ahead], None), 0);
     }
 
     #[test]
@@ -1462,6 +1777,77 @@ mod tests {
         ));
     }
 
+    /// G74/AILPB3 (Lenovo 680M, AILPBM e1/e2): a Subject click during an
+    /// export while the low-peak graph's build made ahead was loading got its
+    /// reduced plan beside the load after 7.7-10.9 s, then waited for the
+    /// load anyway (the loader is held), loaded the model again without its
+    /// arena and ran 25 s instead of 17.5 s. It waits for the load instead.
+    #[test]
+    fn a_click_waits_for_its_model_loaded_ahead_rather_than_run_reduced() {
+        let click = Request::new(Class::Asked, "AI subject click", 3492 * MB)
+            .reduced(2392 * MB)
+            .exclusive()
+            .only_when_it_fits();
+        // The load made ahead: non-cancellable speculative work.
+        let load = [held(1, Class::Speculative, 1962 * MB, 3000 * MB)];
+        // AILPBM e1 at the grant: room 2421 MB (4010 available).
+        let r = reading(4010 * MB, 5489 * MB);
+        let s = situation(&load, r);
+        assert_eq!(
+            decide(&click, &s),
+            Decision::Grant {
+                plan: Plan::Reduced,
+                reclaim: 0
+            }
+        );
+        assert_eq!(
+            decide(&click.after_load_ahead(true), &s),
+            Decision::Wait(Wait::LoadAhead)
+        );
+        // Not delayed when the full plan fits beside the load.
+        let roomy = reading(6000 * MB, 5489 * MB);
+        assert_eq!(
+            decide(&click.after_load_ahead(true), &situation(&load, roomy)),
+            Decision::Grant {
+                plan: Plan::Full,
+                reclaim: 0
+            }
+        );
+        // Reclaiming covers the full plan: it starts with it.
+        let mut s = situation(&load, r);
+        s.reclaimable = 1100 * MB;
+        assert_eq!(
+            decide(&click.after_load_ahead(true), &s),
+            Decision::Grant {
+                plan: Plan::Full,
+                reclaim: 1_067_900_000
+            }
+        );
+        // Neither plan fits: it waits for memory as before (the
+        // photographer is told).
+        let short = reading(3000 * MB, 5489 * MB);
+        assert!(matches!(
+            decide(&click.after_load_ahead(true), &situation(&load, short)),
+            Decision::Wait(Wait::Memory { .. })
+        ));
+        // The load ended: the model is loaded, the click asks without it
+        // (−1000 MB) and the load's transient is back in `available`
+        // (AILPBM e1: 5561 MB 2 s later): the full plan.
+        let after = reading(5561 * MB, 4282 * MB);
+        let loaded = Request::new(Class::Asked, "AI subject click", 2492 * MB)
+            .reduced(1392 * MB)
+            .exclusive()
+            .only_when_it_fits()
+            .after_load_ahead(false);
+        assert_eq!(
+            decide(&loaded, &situation(&[], after)),
+            Decision::Grant {
+                plan: Plan::Full,
+                reclaim: 0
+            }
+        );
+    }
+
     #[test]
     fn a_click_reclaims_then_falls_back_to_its_reduced_plan() {
         let click = Request::new(Class::Asked, "subject", 3 * GB)
@@ -1580,6 +1966,134 @@ mod tests {
     // The stateful broker, each test with its own (leaked) instance.
     fn broker() -> &'static Broker {
         Box::leak(Box::new(Broker::new()))
+    }
+
+    /// G74/AISUB3: a P1 that waits under a guard tells, per wait, whether
+    /// its last attempt was short of room, its smallest plan's need, the
+    /// room it saw and the room it would see without the export reservations
+    /// held (computed before clamping at zero, review r1; growth shared with
+    /// other holds credited once, review r2); once an attempt short of room
+    /// saw it fit without them it stays `fitted` for that wait (an attempt
+    /// right after a photo released may not see that memory back yet,
+    /// review r1); it is kept until that guard drops, also when another
+    /// request is granted or two requests share a label (review r2).
+    #[test]
+    fn a_waiting_click_tells_what_it_needs_beside_the_exports() {
+        let b = broker();
+        let r = reading(6 * GB, 3 * GB);
+        let photo = b
+            .try_reserve(
+                Request::new(Class::Export, "photo", 1100 * MB),
+                &|| r,
+                false,
+                Duration::ZERO,
+                None,
+            )
+            .expect("room for it");
+        let click = Request::new(Class::Asked, "subject click", 4700 * MB)
+            .reduced(3600 * MB)
+            .exclusive()
+            .only_when_it_fits();
+        let waiting = b.waiting_asked();
+        assert!(b.asked_short().is_empty(), "no attempt yet");
+        let attempt = |request, waiting: &AskedWaiting, r: Reading| {
+            b.try_reserve_waiting(
+                request,
+                waiting,
+                &|| r,
+                false,
+                Duration::from_secs(10),
+                None,
+            )
+        };
+        let of = |waiting: &AskedWaiting| {
+            *b.asked_short()
+                .iter()
+                .find(|s| s.waiter == waiting.id())
+                .expect("its attempt is kept")
+        };
+        assert!(matches!(
+            attempt(click, &waiting, r),
+            Err(Wait::Memory { .. })
+        ));
+        let short = of(&waiting);
+        assert!(short.short && short.waits_for_room());
+        assert_eq!(short.need, 3600 * MB, "its reduced plan");
+        assert_eq!(short.room, 6 * GB - floor(LENOVO) - 1100 * MB);
+        assert_eq!(short.room_without_exports, 6 * GB - floor(LENOVO));
+        assert!(short.fits_without_exports() && short.fitted);
+        // Another wait with the same label, which does not fit even with
+        // the photo's memory back, is told apart.
+        let other = b.waiting_asked();
+        let big = Request::new(Class::Asked, "subject click", 6 * GB)
+            .exclusive()
+            .only_when_it_fits();
+        assert!(matches!(attempt(big, &other, r), Err(Wait::Memory { .. })));
+        assert!(!of(&other).fitted);
+        assert!(of(&waiting).fitted);
+        // The photo ended, its memory is not back in the reading yet: the
+        // click's attempt does not fit now, but it fitted in this wait.
+        drop(photo);
+        let lagging = reading(6 * GB - 1100 * MB, 3 * GB);
+        assert!(matches!(
+            attempt(click, &waiting, lagging),
+            Err(Wait::Memory { .. })
+        ));
+        let after = of(&waiting);
+        assert!(!after.fits_without_exports());
+        assert!(after.fitted);
+        // Granted: no longer short; the other's entry stays, also after this
+        // grant; each goes with its guard.
+        let granted = attempt(click, &waiting, r).expect("its reduced plan fits");
+        assert_eq!(granted.reservation.plan(), Plan::Reduced);
+        assert!(!of(&waiting).short);
+        assert!(of(&other).waits_for_room());
+        drop(waiting);
+        assert_eq!(b.asked_short().len(), 1);
+        drop(other);
+        assert!(b.asked_short().is_empty());
+        // Without a guard nothing is kept.
+        assert!(
+            b.try_reserve(big, &|| r, false, Duration::ZERO, None)
+                .is_err()
+        );
+        assert!(b.asked_short().is_empty());
+        drop(granted);
+
+        // Export holds beyond the memory left count once: 2 GB above the
+        // floor beside 3 GB held but not grown into leaves 2 GB without them.
+        let b = broker();
+        let r = reading(floor(LENOVO) + 2 * GB, 3 * GB);
+        let held = b.hold(Class::Export, "photo", 3 * GB, Some(3 * GB));
+        let waiting = b.waiting_asked();
+        let click = Request::new(Class::Asked, "subject click", 2500 * MB).only_when_it_fits();
+        assert!(matches!(
+            b.try_reserve_waiting(click, &waiting, &|| r, false, Duration::from_secs(10), None),
+            Err(Wait::Memory { .. })
+        ));
+        let short = b.asked_short()[0];
+        assert_eq!(short.room, 0);
+        assert_eq!(short.room_without_exports, 2 * GB);
+        assert!(!short.fitted);
+        drop((held, waiting));
+
+        // Growth shared with a visible frame is credited once: 4 GB above
+        // the floor, a 1 GB frame and a 1 GB export photo that grew the app
+        // by 1 GB together give at most the 4 GB back.
+        let b = broker();
+        let r = reading(floor(LENOVO) + 4 * GB, 4 * GB);
+        let frame = b.hold(Class::Visible, "frame", GB, Some(3 * GB));
+        let photo = b.hold(Class::Export, "photo", GB, Some(3 * GB));
+        let waiting = b.waiting_asked();
+        let click = Request::new(Class::Asked, "subject click", 4500 * MB).only_when_it_fits();
+        assert!(matches!(
+            b.try_reserve_waiting(click, &waiting, &|| r, false, Duration::from_secs(10), None),
+            Err(Wait::Memory { .. })
+        ));
+        let short = b.asked_short()[0];
+        assert_eq!(short.room_without_exports, 4 * GB);
+        assert!(!short.fitted);
+        drop((frame, photo, waiting));
     }
 
     #[test]
@@ -1718,6 +2232,32 @@ mod tests {
         assert_eq!(granted.reclaimed, vec![("shared cache", GB)]);
         assert_eq!(granted.reservation.plan(), Plan::Reduced);
         assert_eq!(granted.reservation.estimate(), 2 * GB);
+    }
+
+    /// G74/AILPB3 review r1: while its model's load made ahead runs, a click
+    /// whose reclaim brings back only the reduced plan's room waits for the
+    /// load rather than keep the reduced plan, and holds nothing meanwhile.
+    #[test]
+    fn a_reclaim_short_of_the_full_plan_waits_for_a_load_made_ahead() {
+        let b = broker();
+        static PROMISED: AtomicU64 = AtomicU64::new(GB);
+        b.register_reclaim(
+            "shared cache",
+            1,
+            || PROMISED.load(Ordering::SeqCst),
+            || PROMISED.store(0, Ordering::SeqCst),
+        );
+        let r = || reading(4 * GB, 3 * GB);
+        let click = Request::new(Class::Asked, "subject click", 3 * GB)
+            .reduced(2 * GB)
+            .exclusive()
+            .after_load_ahead(true);
+        assert_eq!(
+            b.try_reserve(click, &r, false, Duration::ZERO, None)
+                .unwrap_err(),
+            Wait::LoadAhead
+        );
+        assert!(b.held().is_empty());
     }
 
     #[test]
@@ -2315,48 +2855,6 @@ mod tests {
         assert!(!b.asked_active());
     }
 
-    /// An export a click waits for itself (it holds the masking
-    /// computations' turn, `Request::asked_waits_for_it`) is not held back by
-    /// that click, waiting or held, but still counts its reservation in the
-    /// room; another export is (G74/MEMNR2 review).
-    #[test]
-    fn an_export_a_click_waits_for_is_not_held_back_by_it() {
-        let floor = floor(LENOVO);
-        let r = reading(floor + 4 * GB, 3 * GB);
-        let click = held(1, Class::Asked, 2 * GB, 3 * GB);
-        let mut waiting = situation(&[], r);
-        waiting.asked_waiting = true;
-        let plain = Request::new(Class::Export, "export of a photo", GB);
-        let turn = plain.asked_waits_for_it();
-        assert_eq!(decide(&plain, &waiting), Decision::Wait(Wait::Asked));
-        assert_eq!(
-            decide(&turn, &waiting),
-            Decision::Grant {
-                plan: Plan::Full,
-                reclaim: 0
-            }
-        );
-        let holding = [click];
-        let held_click = situation(&holding, r);
-        assert_eq!(decide(&plain, &held_click), Decision::Wait(Wait::Asked));
-        assert_eq!(
-            decide(&turn, &held_click),
-            Decision::Grant {
-                plan: Plan::Full,
-                reclaim: 0
-            }
-        );
-        // The click's 2 GB still count: 4 − 2 = 2 GB of room.
-        let big = Request::new(Class::Export, "export of a photo", 3 * GB).asked_waits_for_it();
-        assert_eq!(
-            decide(&big, &held_click),
-            Decision::Wait(Wait::Memory {
-                room: 2 * GB,
-                need: 3 * GB
-            })
-        );
-    }
-
     fn release_report(reservation: Reservation) -> Released {
         let report = reservation
             .broker
@@ -2534,5 +3032,77 @@ mod tests {
             )),
             1_600 * MB
         );
+    }
+
+    #[test]
+    fn observe_epoch_rejects_stale_samples_when_reservations_change() {
+        let b = broker();
+        assert_eq!(b.sample_epoch(), None);
+
+        let r_high = reading(20 * GB, 10 * GB);
+        let req_a = Request::new(Class::Export, "job a", 1_000 * MB);
+        let a = b
+            .try_reserve(req_a, &|| r_high, false, Duration::ZERO, None)
+            .unwrap()
+            .reservation;
+        let epoch_a = b.sample_epoch().expect("epoch while A is held");
+
+        // A releases and B starts at lower memory before the stale 10 GB sample
+        // is applied.
+        drop(a);
+        let r_low = reading(20 * GB, 2 * GB);
+        let req_b = Request::new(Class::Export, "job b", 1_000 * MB);
+        let b_res = b
+            .try_reserve(req_b, &|| r_low, false, Duration::ZERO, None)
+            .unwrap()
+            .reservation;
+        assert!(!b.observe_epoch(10 * GB, epoch_a));
+
+        // A fresh sample with the current epoch applies normally.
+        let epoch_b = b.sample_epoch().expect("epoch while B is held");
+        assert!(b.observe_epoch(3_200 * MB, epoch_b));
+        drop(b_res);
+        assert_eq!(b.corrected_need(&req_b), 1_200 * MB);
+
+        // If another reservation joins while a sample is in flight, the stale
+        // epoch is also rejected so held_estimate_at_peak is not skewed.
+        let c = b
+            .try_reserve(
+                Request::new(Class::Export, "job c", 1_000 * MB),
+                &|| r_low,
+                false,
+                Duration::ZERO,
+                None,
+            )
+            .unwrap()
+            .reservation;
+        let epoch_c = b.sample_epoch().expect("epoch while C is held");
+        let d = b
+            .try_reserve(
+                Request::new(Class::Export, "job d", 2_000 * MB),
+                &|| r_low,
+                false,
+                Duration::ZERO,
+                None,
+            )
+            .unwrap()
+            .reservation;
+        assert!(!b.observe_epoch(4 * GB, epoch_c));
+
+        // Releasing neighbor D while C survives must also invalidate the epoch
+        // so a sample captured while both ran is not paired with C's alone sum.
+        let epoch_cd = b.sample_epoch().expect("epoch while C and D are held");
+        drop(d);
+        assert!(!b.observe_epoch(4 * GB, epoch_cd));
+
+        // Settling C changes its estimate without changing membership; the
+        // pre-settle epoch must be rejected.
+        let epoch_c_only = b.sample_epoch().expect("epoch while C is held");
+        b.settle(&c, 750 * MB, Some(2_500 * MB));
+        assert_eq!(b.held()[0].estimate, 1_250 * MB);
+        assert!(!b.observe_epoch(4 * GB, epoch_c_only));
+
+        drop(c);
+        assert_eq!(b.sample_epoch(), None);
     }
 }

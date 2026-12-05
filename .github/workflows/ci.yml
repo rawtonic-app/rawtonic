@@ -70,7 +70,7 @@ jobs:
           tool: cargo-shear@1.14.0
       - run: cargo shear
       - name: Linux native dependencies
-        run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libssl-dev librsvg2-dev patchelf libxdo-dev cmake nasm libgphoto2-dev
+        run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libssl-dev librsvg2-dev patchelf libxdo-dev cmake nasm libgphoto2-dev mesa-vulkan-drivers
       - run: npm ci
       - name: Notices shipped with the app
         run: |
@@ -97,13 +97,21 @@ jobs:
       - run: cargo clippy -p rawtonic-tether --all-targets --locked --features gphoto2 -- -D warnings
       - run: scripts/check_layering.sh
       - run: cargo test --workspace --locked
+      - name: Render artefact charts (software Vulkan)
+        env:
+          WGPU_BACKEND: vulkan
+          XDG_RUNTIME_DIR: ${{ runner.temp }}
+          # Keep the software renderer within the runner's memory budget.
+          RUST_TEST_THREADS: "1"
+          RAWTONIC_GPU_COMPILE_CONCURRENCY: "1"
+          LP_NUM_THREADS: "4"
+        run: scripts/artefact_gate.sh
       - run: sh scripts/ship_test.sh
       - if: always()
         run: df -h /
   # The file-safety and core crates on Windows (G77): rename over existing or
   # open files, sharing violations, read-only attributes, reserved names, long
-  # paths and the recycle bin behave differently there. GPU tests are
-  # #[ignore]d and stay out.
+  # paths and the recycle bin behave differently there.
   windows-core:
     if: ${{ github.event_name != 'pull_request' && !inputs.windows_app_only }}
     runs-on: windows-2025

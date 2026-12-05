@@ -26,8 +26,20 @@ import {
   registerFileUndoHandlers,
   clearFileUndoHistory,
   undoBranchId,
-  useCatalogUndoStore
+  useCatalogUndoStore,
+  libraryRemovalAction,
+  libraryRemovalSettled,
+  registerLibraryRemovalFollower,
+  type LibraryRemovalStep
 } from '../utils/appUndo';
+
+/** Mirrors `LibraryRemoval` in src-tauri/src/library_removal.rs. */
+interface LibraryRemoval {
+  steps: LibraryRemovalStep[];
+  notInLibrary: string[];
+  /** Libraries that could not be changed, with why (the others' steps stand). */
+  failed: string[];
+}
 import { isBelow } from '../utils/catalogFolders';
 import { openExportQueue } from '../utils/catalogEvents';
 import type { PlannedFile } from '../components/modals/RenameFileModal';
@@ -299,6 +311,25 @@ export function noTrashOnDrive(err: unknown): string | null {
   return match ? (match[1].split(/[\\/]/).filter(Boolean).pop() ?? match[1]) : null;
 }
 
+/** The name the system Trash refused because its drive cannot take a file
+ * into the Trash without the risk of replacing one that is already there
+ * (HLT3: its file system has no atomic no-replace rename, for example
+ * ntfs-3g), from the backend's wording (`no_safe_trash_move` in
+ * file_operations.rs); null for other errors. */
+export function noSafeTrashMove(err: unknown): string | null {
+  const match = /(?:^|: |\n)([^\n]+?) cannot be moved to the Trash/.exec(errorMessage(err));
+  return match ? (match[1].split(/[\\/]/).filter(Boolean).pop() ?? match[1]) : null;
+}
+
+/** Which of the two refusals Rawtonic names itself this error is, and the
+ * file it is about (null for every other failure). */
+export function trashRefusal(err: unknown): { key: 'noTrashOnDrive' | 'noSafeTrashMove'; name: string } | null {
+  const drive = noTrashOnDrive(err);
+  if (drive) return { key: 'noTrashOnDrive', name: drive };
+  const safe = noSafeTrashMove(err);
+  return safe ? { key: 'noSafeTrashMove', name: safe } : null;
+}
+
 /** A toast naming the copies a move left, each with Show in Finder and
  * Move to Trash (only for these very copies: the backend refuses any other
  * file; not undoable: it is taken back by dragging it out of the Trash). `onTrashed` runs
@@ -388,6 +419,7 @@ type FileOperationText =
   | 'createFolderFailed'
   | 'deleteFailed'
   | 'noTrashOnDrive'
+  | 'noSafeTrashMove'
   | 'keptCopyIncomplete'
   | 'keptCopyTrashed'
   | 'keptCopyTrashFailed'
@@ -399,6 +431,10 @@ type FileOperationText =
   | 'renameFilesFailed'
   | 'renameFolderFailed'
   | 'renamed'
+  | 'removeConfirm'
+  | 'removeCopiesOnly'
+  | 'removeFailed'
+  | 'removeMessage'
   | 'selectForSelects'
   | 'selectsNeedSession'
   | 'trashConfirm'
@@ -418,6 +454,8 @@ type FileOperationText =
   | 'trashSelectedOnly'
   | 'trashSharedConfirm'
   | 'trashSharedMessage'
+  | 'trashSharedRemove'
+  | 'trashSharedRemoveHint'
   | 'trashSharedTitle'
   | 'trashTitle'
   | 'undoFailed'
@@ -432,6 +470,9 @@ const kind = () => ({ context: useLibraryStore.getState().libraryKind ?? undefin
 type FileOperationCount =
   | 'keptCopies'
   | 'movedTo'
+  | 'removeNotInLibrary'
+  | 'removeTitle'
+  | 'removedFromLibrary'
   | 'trashManyMessage'
   | 'trashSharedOthers'
   | 'trashSharedTitleMany'
@@ -598,6 +639,110 @@ export function useFileOperations(
   // native plan exposes their exact set, protect each source folder as well.
   const withSourceParents = (paths: string[]) => [...paths, ...paths.map(dirname)];
 
+  /** After photos left the list (Move to Trash, Remove from Library): the
+   * open photo and the selection go on to `nextImagePath`, the next one
+   * that stays. */
+  const followRemoval = useCallback(
+    (removed: string[], nextImagePath: string | null, openPath: string | null, activeView: string) => {
+      const { setLibrary } = useLibraryStore.getState();
+      const openGone = !!openPath && removed.some((p) => p === openPath || p === sourceOf(openPath));
+      if (openPath && activeView === 'editor') {
+        if (openGone) {
+          if (nextImagePath) {
+            handleImageSelect(nextImagePath);
+          } else {
+            handleBackToLibrary();
+          }
+        }
+        return;
+      }
+      if (nextImagePath) {
+        setLibrary({ multiSelectedPaths: [nextImagePath], libraryActivePath: nextImagePath });
+      } else {
+        setLibrary({ multiSelectedPaths: [], libraryActivePath: null });
+      }
+      if (openGone) {
+        // UXR4M-20 / UX4-03: the loupe and full screen stay open on the
+        // next photo (the previous one at the end), as Develop does
+        // and as in Lightroom and Capture One; the grid when none is left.
+        if (nextImagePath && libraryViewer(useUIStore.getState())) handleImageSelect(nextImagePath, false);
+        else useEditorStore.getState().setEditor({ selectedImage: null });
+      }
+    },
+    [handleImageSelect, handleBackToLibrary]
+  );
+
+  /** What `followRemoval` does once `removed` left the list, the next photo
+   * chosen now, while the list still holds them. */
+  const followerFor = useCallback(
+    (removed: string[]) => {
+      const { libraryActivePath } = useLibraryStore.getState();
+      const { selectedImage } = useEditorStore.getState();
+      const { activeView } = useUIStore.getState();
+      const activePath = selectedImage && viewerShown(useUIStore.getState()) ? selectedImage.path : libraryActivePath;
+      const nextImagePath = activePath ? photoAfterRemoval(sortedImageList, activePath, removed) : null;
+      return () => followRemoval(removed, nextImagePath, selectedImage?.path ?? null, activeView);
+    },
+    [sortedImageList, followRemoval]
+  );
+
+  /** Remove from Library (RFL1, G40): the photos at `paths` leave the
+   * library, their files and sidecars stay untouched; one Undo step. A
+   * virtual copy is no photo of its own here (Move to Trash deletes it). */
+  const removeFromLibrary = useCallback(
+    async (paths: string[]): Promise<void> => {
+      const originals = paths.filter((path) => !isCopy(path));
+      if (originals.length === 0) return;
+      const follow = followerFor(originals);
+      try {
+        if (!(await saveEditsFirst())) return;
+        const removal = await invoke<LibraryRemoval>(Invokes.LibraryRemovePhotos, { paths: originals });
+        const count = removal.steps.reduce((sum, step) => sum + step.removed.length, 0);
+        libraryRemovalAction(removal.steps, originals);
+        libraryRemovalSettled(removal.steps.map((step) => step.library));
+        if (count > 0) notify.success(`${opsCount('removedFromLibrary', count)} ${undoHint()}`);
+        if (removal.notInLibrary.length > 0) notify.info(opsCount('removeNotInLibrary', removal.notInLibrary.length));
+        for (const error of removal.failed) notify.error(ops('removeFailed', { error }));
+        await refreshImageList();
+        await refreshAllFolderTrees();
+        if (count > 0) follow();
+      } catch (err) {
+        notify.error(ops('removeFailed', { error: errorMessage(err) }));
+      }
+    },
+    [refreshImageList, refreshAllFolderTrees, followerFor]
+  );
+
+  // Redo of Remove from Library moves on from the photos as the removal did.
+  useEffect(
+    () => registerLibraryRemovalFollower((paths) => followerFor(paths)(), refreshAllFolderTrees),
+    [followerFor, refreshAllFolderTrees]
+  );
+
+  /** Remove from Library… (menu, ⌥⌫, context menu): asks first, naming
+   * what stays (the files) and how to get the photos back. */
+  const handleRemoveFromLibrary = useCallback(
+    (paths: string[] = useLibraryStore.getState().multiSelectedPaths) => {
+      const originals = paths.filter((path) => !isCopy(path));
+      if (originals.length === 0) {
+        if (paths.length > 0) notify.info(ops('removeCopiesOnly'));
+        return;
+      }
+      useUIStore.getState().setUI({
+        confirmModalState: {
+          confirmText: ops('removeConfirm'),
+          // Undoable and no file changes: not destructive.
+          confirmVariant: 'primary',
+          isOpen: true,
+          message: ops('removeMessage', { hint: undoHint() }),
+          onConfirm: () => void removeFromLibrary(originals),
+          title: opsCount('removeTitle', originals.length)
+        }
+      });
+    },
+    [removeFromLibrary]
+  );
+
   /** Trashes photos; `onlyTheseNames` after the user chose, in the dialog
    * that names a photo sharing its file (a hard link) with another photo of
    * the library, to move only the selected name (G40): the other keeps it. */
@@ -608,7 +753,7 @@ export function useFileOperations(
     ): Promise<void> {
       if (!pathsToDelete || pathsToDelete.length === 0) return;
 
-      const { libraryActivePath, setLibrary } = useLibraryStore.getState();
+      const { libraryActivePath } = useLibraryStore.getState();
       const { selectedImage } = useEditorStore.getState();
       const { activeView } = useUIStore.getState();
 
@@ -630,8 +775,13 @@ export function useFileOperations(
             // Undoable, and the other name keeps the file: not destructive.
             confirmVariant: 'primary',
             isOpen: true,
-            message: `${ops('trashSharedMessage', { ...names, hint: undoHint() })}${others}`,
+            message: `${ops('trashSharedMessage', { ...names, hint: undoHint() })}${others} ${ops('trashSharedRemoveHint')}`,
             onConfirm: () => trash(pathsToDelete, { ...options, onlyTheseNames: true }),
+            // The way forward that keeps every file (HLT1): the selected
+            // names leave the library, the other name keeps showing the photo.
+            onSecondary: () => void removeFromLibrary(pathsToDelete),
+            secondaryText: several ? ops('removeConfirm') : ops('trashSharedRemove'),
+            secondaryVariant: 'secondary',
             title: several ? opsCount('trashSharedTitleMany', photos) : ops('trashSharedTitle')
           }
         });
@@ -671,35 +821,7 @@ export function useFileOperations(
         await refreshAllFolderTrees();
         void recountAfterFileOperation();
 
-        if (selectedImage && activeView === 'editor') {
-          const physicalPath = sourceOf(selectedImage.path);
-          const isFileBeingEditedDeleted = pathsToDelete.some((p) => p === selectedImage.path || p === physicalPath);
-
-          if (isFileBeingEditedDeleted) {
-            if (nextImagePath) {
-              handleImageSelect(nextImagePath);
-            } else {
-              handleBackToLibrary();
-            }
-          }
-        } else {
-          if (nextImagePath) {
-            setLibrary({ multiSelectedPaths: [nextImagePath], libraryActivePath: nextImagePath });
-          } else {
-            setLibrary({ multiSelectedPaths: [], libraryActivePath: null });
-          }
-
-          if (selectedImage) {
-            const physicalPath = sourceOf(selectedImage.path);
-            if (pathsToDelete.some((p) => p === selectedImage.path || p === physicalPath)) {
-              // UXR4M-20 / UX4-03: the loupe and full screen stay open on the
-              // next photo (the previous one at the end), as Develop does
-              // and as in Lightroom and Capture One; the grid when none is left.
-              if (nextImagePath && libraryViewer(useUIStore.getState())) handleImageSelect(nextImagePath, false);
-              else useEditorStore.getState().setEditor({ selectedImage: null });
-            }
-          }
-        }
+        followRemoval(pathsToDelete, nextImagePath, selectedImage?.path ?? null, activeView);
       } catch (err) {
         console.error('Failed to delete files:', err);
         const shared = sharedFileRefusal(err);
@@ -710,11 +832,11 @@ export function useFileOperations(
         }
         // "Nothing was moved" only when the run was fully rolled back; an
         // incomplete rollback keeps the journal's own warning and paths.
-        const stays = /Not everything was put back/.test(errorMessage(err)) ? null : noTrashOnDrive(err);
-        notify.error(stays ? ops('noTrashOnDrive', { name: stays }) : ops('deleteFailed', { error: String(err) }));
+        const stays = /Not everything was put back/.test(errorMessage(err)) ? null : trashRefusal(err);
+        notify.error(stays ? ops(stays.key, { name: stays.name }) : ops('deleteFailed', { error: String(err) }));
       }
     },
-    [refreshImageList, refreshAllFolderTrees, handleBackToLibrary, sortedImageList, handleImageSelect]
+    [refreshImageList, refreshAllFolderTrees, sortedImageList, followRemoval, removeFromLibrary]
   );
 
   const handleUndoFileOperation = useCallback(async () => {
@@ -823,10 +945,19 @@ export function useFileOperations(
             }
             if (result?.failures?.length) {
               const remaining = result.remaining;
-              // Why they stayed, when their drive has no Trash (Linux, G40).
-              const noTrash = result.failures.some((failure) => noTrashOnDrive(failure))
-                ? `${t('studio.library.trash.noTrashOnDrive')}\n`
-                : '';
+              // Why they stayed: their drive has no Trash Rawtonic can use,
+              // or it cannot take a free name atomically (Linux, G40/HLT3).
+              const why = [
+                result.failures.some((failure) => noTrashOnDrive(failure))
+                  ? t('studio.library.trash.noTrashOnDrive')
+                  : '',
+                result.failures.some((failure) => noSafeTrashMove(failure))
+                  ? t('studio.library.trash.noSafeTrashMove')
+                  : ''
+              ]
+                .filter(Boolean)
+                .join('\n');
+              const noTrash = why ? `${why}\n` : '';
               useUIStore.getState().setUI({
                 confirmModalState: {
                   isOpen: true,
@@ -1414,6 +1545,7 @@ export function useFileOperations(
   return {
     executeDelete,
     handleDeleteSelected,
+    handleRemoveFromLibrary,
     handleUndoFileOperation,
     handleRedoFileOperation,
     handleEmptySessionTrash,

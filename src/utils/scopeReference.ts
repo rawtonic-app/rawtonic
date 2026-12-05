@@ -78,7 +78,7 @@ export function referenceDisplayName(path: string): string {
 /** True when the Develop canvas is showing a temporary comparison/overlay
  * frame instead of the photo's actual edited rendition (Before view, slider
  * label hold / per-tool Before, camera JPEG preview, colour range mask, layer
- * solo, Option-drag sharpening, or Visualize Spots). */
+ * solo, Option-drag sharpening or clipping view, or Visualize Spots). */
 export function hasTemporaryDevelopPreview(state: {
   showOriginal: boolean;
   previewOverride: unknown | null;
@@ -86,6 +86,7 @@ export function hasTemporaryDevelopPreview(state: {
   colorRangeShow: string | null;
   layerSolo: unknown | null;
   sharpenView: unknown | null;
+  clippingView: unknown | null;
   spotVisualize: { on: boolean };
 }): boolean {
   return (
@@ -95,6 +96,7 @@ export function hasTemporaryDevelopPreview(state: {
     state.colorRangeShow !== null ||
     state.layerSolo !== null ||
     state.sharpenView !== null ||
+    state.clippingView !== null ||
     state.spotVisualize.on
   );
 }

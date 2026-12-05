@@ -123,8 +123,12 @@ export interface AiTask {
  * (`firstUse`, AIMF1). */
 export type AiMaskMode = 'waitingMemory' | 'slow' | 'firstUse';
 
-/** The key of a photo's Subject or Sky masks in `aiMaskModes`. */
-export const aiMaskModeKey = (kind: 'subject' | 'sky', path: string) => JSON.stringify([kind, path]);
+/** The AI masks whose computation can wait for memory: Subject, Sky and an
+ * Object click or box (OBJW1). */
+export type AiMaskModeKind = 'subject' | 'sky' | 'object';
+
+/** The key of a photo's Subject, Sky or Object masks in `aiMaskModes`. */
+export const aiMaskModeKey = (kind: AiMaskModeKind, path: string) => JSON.stringify([kind, path]);
 
 interface ProcessState {
   exportState: ExportState;

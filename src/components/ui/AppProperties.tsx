@@ -53,6 +53,8 @@ export enum Invokes {
   SharedTrashRefusal = 'shared_trash_refusal',
   AnalyzeNegative = 'analyze_negative',
   SampleFilmBase = 'sample_film_base',
+  LibraryRemovePhotos = 'library_remove_photos',
+  LibrarySetRemoved = 'library_set_removed',
   ClearImageCaches = 'clear_image_caches',
   CalculateGuidedPerspective = 'calculate_guided_perspective',
   SessionIngestPreview = 'session_ingest_preview',
@@ -1186,6 +1188,8 @@ export interface VectorscopeTarget {
 
 /** Scope images from `analytics-update`: each the id of its PNG on the `rawtonic-scope` scheme, empty when not computed (`WaveformUpdate` in scope_images.rs). */
 export interface WaveformData {
+  /** Analytics generation of this plot, attached when the event arrives. */
+  generation?: number;
   height: number;
   luma: string;
   rgb: string;
@@ -1213,6 +1217,8 @@ export interface WaveformData {
 
 /** Per-channel 256-bin histogram of the rendered preview (`HistogramData` in scopes.rs). */
 export interface HistogramData {
+  /** Analytics generation of this plot, attached when the event arrives. */
+  generation?: number;
   blue: Array<number>;
   green: Array<number>;
   luma: Array<number>;

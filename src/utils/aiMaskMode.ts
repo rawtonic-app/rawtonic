@@ -1,8 +1,13 @@
-import { aiMaskModeKey, type AiMaskMode } from '../store/useProcessStore';
+import { aiMaskModeKey, type AiMaskMode, type AiMaskModeKind } from '../store/useProcessStore';
 
 /** The kind of a component whose computation can wait for memory or run
- * the slower low-memory plan: Subject (`ai-foreground`) and Sky. */
-const MODE_KINDS: Record<string, 'subject' | 'sky'> = { 'ai-foreground': 'subject', 'ai-sky': 'sky' };
+ * the slower low-memory plan: Subject (`ai-foreground`), Sky, and an Object
+ * selection (`ai-subject`), which only waits for memory (OBJW1). */
+const MODE_KINDS: Record<string, AiMaskModeKind> = {
+  'ai-foreground': 'subject',
+  'ai-sky': 'sky',
+  'ai-subject': 'object'
+};
 
 /** Why the component `type` of the photo `path` takes longer to compute
  * (G74/BRK3), when it does. */

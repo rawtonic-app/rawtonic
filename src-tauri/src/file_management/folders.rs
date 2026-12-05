@@ -3,7 +3,7 @@
 use rayon::prelude::*;
 use serde::Serialize;
 use std::collections::HashSet;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use walkdir::WalkDir;
 
 #[derive(Serialize, Debug)]
@@ -40,6 +40,7 @@ pub(crate) fn scan_dir_lazy(
     expanded_folders: &HashSet<&str>,
     show_image_counts: bool,
     prefetch_one_level: bool,
+    removed: &HashSet<PathBuf>,
 ) -> Result<(Vec<FolderNode>, usize), std::io::Error> {
     let mut children_folders = Vec::new();
     let mut current_dir_image_count = 0;
@@ -95,6 +96,7 @@ pub(crate) fn scan_dir_lazy(
                     expanded_folders,
                     show_image_counts,
                     next_prefetch,
+                    removed,
                 )?
             } else {
                 let count = if show_image_counts {
@@ -104,6 +106,7 @@ pub(crate) fn scan_dir_lazy(
                         .filter(|e| {
                             e.file_type().is_file()
                                 && crate::formats::is_supported_image_file(e.path())
+                                && !removed.contains(e.path())
                         })
                         .count()
                 } else {
@@ -134,6 +137,7 @@ pub(crate) fn scan_dir_lazy(
         } else if show_image_counts
             && file_type.is_file()
             && crate::formats::is_supported_image_file(&current_path)
+            && !removed.contains(&current_path)
         {
             current_dir_image_count += 1;
         }
@@ -142,6 +146,16 @@ pub(crate) fn scan_dir_lazy(
     children_folders.sort_by_key(|a| a.name.to_lowercase());
 
     Ok((children_folders, current_dir_image_count))
+}
+
+/// The files below `root` whose photographs were removed from the library
+/// (files kept): the counts leave them out, as the grid does.
+fn removed_for_counts(root: &Path, counted: bool) -> HashSet<PathBuf> {
+    if counted {
+        crate::session_bridge::removed_in_folder(root)
+    } else {
+        HashSet::new()
+    }
 }
 
 /// Folders of a Rawtonic session always carry image counts: the session's
@@ -186,8 +200,10 @@ pub(crate) fn get_folder_tree_sync(
 
     let expanded_set: HashSet<&str> = expanded_folders.iter().map(|s| s.as_str()).collect();
 
-    let (children, own_count) = scan_dir_lazy(root_path, &expanded_set, show_image_counts, true)
-        .map_err(|e| e.to_string())?;
+    let removed = removed_for_counts(root_path, show_image_counts);
+    let (children, own_count) =
+        scan_dir_lazy(root_path, &expanded_set, show_image_counts, true, &removed)
+            .map_err(|e| e.to_string())?;
 
     let children_sum: usize = children.iter().map(|c| c.image_count).sum();
     let has_subdirs = children.iter().any(|c| c.is_dir);
@@ -228,8 +244,10 @@ pub async fn get_folder_children(
         }
         let empty_set = HashSet::new();
         let show_image_counts = counts_wanted(root_path, show_image_counts);
-        let (children, _) = scan_dir_lazy(root_path, &empty_set, show_image_counts, false)
-            .map_err(|e| e.to_string())?;
+        let removed = removed_for_counts(root_path, show_image_counts);
+        let (children, _) =
+            scan_dir_lazy(root_path, &empty_set, show_image_counts, false, &removed)
+                .map_err(|e| e.to_string())?;
 
         Ok(children)
     })

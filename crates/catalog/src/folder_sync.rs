@@ -473,7 +473,7 @@ impl Library {
     fn known_assets(&self) -> Result<Vec<Known>> {
         let mut query = self.conn.prepare(
             "SELECT a.id,a.rel_path,r.path,r.external,a.size,a.mtime,a.fingerprint,a.sha256
-             FROM assets a JOIN roots r ON r.id=a.root_id WHERE a.trashed=0 ORDER BY a.rowid",
+             FROM assets a JOIN roots r ON r.id=a.root_id WHERE a.trashed=0 AND a.removed=0 ORDER BY a.rowid",
         )?;
         let mut parents = HashMap::<PathBuf, PathBuf>::new();
         let rows = query.query_map([], |r| {
@@ -496,6 +496,25 @@ impl Library {
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// The places of the photographs removed from the library (files
+    /// kept), spelled as `known_assets` spells its paths.
+    fn removed_paths(&self) -> Result<HashSet<PathBuf>> {
+        let mut query = self.conn.prepare(
+            "SELECT a.rel_path,r.path,r.external FROM assets a JOIN roots r ON r.id=a.root_id
+             WHERE a.removed=1",
+        )?;
+        let rows = query.query_map([], |r| Ok(self.join_root(r.get(1)?, r.get(2)?, r.get(0)?)))?;
+        let mut paths = HashSet::new();
+        for path in rows {
+            let path = path?;
+            paths.insert(match (path.parent(), path.file_name()) {
+                (Some(parent), Some(name)) => resolve_moved(parent).join(name),
+                _ => path,
+            });
+        }
+        Ok(paths)
     }
 
     /// The library folders a removal must see (see [`Anchors`]).
@@ -687,6 +706,10 @@ impl Library {
         // an unfinished ingest made is recorded by it.
         let companions = self.companions()?;
         let planned = self.planned_ingest_copies()?;
+        // A photograph removed from the library (its file kept) is new at
+        // its own place, even when another photograph has its bytes (a
+        // hard link's other name): adding it brings its record back.
+        let removed = self.removed_paths()?;
         let unknown: Vec<PathBuf> = files
             .into_iter()
             .filter(|f| {
@@ -787,6 +810,7 @@ impl Library {
                 }
             }
             let what = match (moves.is_empty(), copies.is_empty()) {
+                _ if removed.contains(&file) => Found::New,
                 (true, true) => Found::New,
                 (true, false) => Found::Copy(copies),
                 (false, true) => Found::Moved(moves),
@@ -995,7 +1019,8 @@ impl Library {
                             continue;
                         }
                     }
-                    if self.asset_at(path)?.is_some() {
+                    // A photograph removed from the library comes back.
+                    if self.asset_at(path)?.is_some_and(|asset| !asset.removed) {
                         skip(path, "The file is in the library already");
                         continue;
                     }
