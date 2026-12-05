@@ -400,6 +400,7 @@ pub mod synthetic {
             &samples,
             None,
             Some(default_scale),
+            &[],
         )
     }
 
@@ -413,7 +414,37 @@ pub mod synthetic {
         samples: &[u16],
         opcode_list3: Option<&[u8]>,
     ) -> Vec<u8> {
-        mosaic_dng_tagged(width, height, cfa_size, cfa, samples, opcode_list3, None)
+        mosaic_dng_tagged(
+            width,
+            height,
+            cfa_size,
+            cfa,
+            samples,
+            opcode_list3,
+            None,
+            &[],
+        )
+    }
+
+    /// `mosaic_dng` with a DNG 1.6 ProfileGainTableMap (`map`, the tag's bytes).
+    pub fn mosaic_dng_with_gain_table_map(
+        width: u32,
+        height: u32,
+        cfa_size: (u16, u16),
+        cfa: &[u8],
+        samples: &[u16],
+        map: &[u8],
+    ) -> Vec<u8> {
+        mosaic_dng_tagged(
+            width,
+            height,
+            cfa_size,
+            cfa,
+            samples,
+            None,
+            None,
+            &[(52525, map)],
+        )
     }
 
     fn mosaic_dng_tagged(
@@ -424,6 +455,7 @@ pub mod synthetic {
         samples: &[u16],
         opcode_list3: Option<&[u8]>,
         default_scale: Option<[(u32, u32); 2]>,
+        undefined: &[(u16, &[u8])],
     ) -> Vec<u8> {
         assert_eq!(samples.len(), (width * height) as usize);
         assert_eq!(cfa.len(), cfa_size.0 as usize * cfa_size.1 as usize);
@@ -479,6 +511,9 @@ pub mod synthetic {
         }
         if let Some(scale) = default_scale {
             tags.push((50718, V::Rational(scale.to_vec())));
+        }
+        for (tag, bytes) in undefined {
+            tags.push((*tag, V::Undefined(bytes.to_vec())));
         }
         tags.sort_by_key(|(tag, _)| *tag);
         let ifd_size = 2 + tags.len() * 12 + 4;

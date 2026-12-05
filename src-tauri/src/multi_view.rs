@@ -1542,8 +1542,13 @@ fn load_source(
     // A film negative converts the full-resolution decode (the conversion is
     // not linear: a reduced proxy or fast decode averages transmittance first).
     let negative = !reduced_source_allowed(recipe);
+    // Offline the RAW cannot be decoded: a stored preview of the wanted
+    // decode (a negative's transmission) stands in, as in the fit view.
+    let stored = stored_source_allowed(recipe, || {
+        !is_raw || crate::preview_proxy::source_available(&source_path)
+    });
     let proxy_fits =
-        !negative && (!is_raw || crate::preview_proxy::may_stand_for_variant(&source_path, wanted));
+        stored && (!is_raw || crate::preview_proxy::may_stand_for_variant(&source_path, wanted));
     if let Some(proxy) = state
         .source
         .proxy_memory
@@ -1563,8 +1568,8 @@ fn load_source(
     }
     let settings = crate::state::settings::current(app_handle);
     if is_raw
-        && !negative
-        && let Some(found) = preview_on_disk(&source_path, recipe, &settings)
+        && stored
+        && let Some(found) = preview_on_disk(&source_path, recipe, wanted, &settings)
     {
         return Ok(found);
     }
@@ -1585,6 +1590,14 @@ fn reduced_source_allowed(recipe: &serde_json::Value) -> bool {
     !rawtonic_engine::negative::is_active(recipe)
 }
 
+/// Whether a cell of `recipe` may show a stored preview instead of a
+/// decode: when it may develop from a reduced source, or when its RAW is
+/// offline (`available` false), where a negative takes a stored preview of
+/// its transmission decode rather than failing (review NG2B r1).
+fn stored_source_allowed(recipe: &serde_json::Value, available: impl FnOnce() -> bool) -> bool {
+    reduced_source_allowed(recipe) || !available()
+}
+
 /// A RAW cell's source from the previews on disk (`load_source`): the
 /// Standard one when it stands for `recipe`, else offline a 1:1 preview
 /// made for the recipe's variant and frame (the Standard one
@@ -1593,8 +1606,14 @@ fn reduced_source_allowed(recipe: &serde_json::Value) -> bool {
 fn preview_on_disk(
     source_path: &Path,
     recipe: &serde_json::Value,
+    wanted: crate::image_loader::DecodeVariant,
     settings: &crate::app_settings::AppSettings,
 ) -> Option<(Arc<DynamicImage>, f32, Facts, &'static str)> {
+    // A negative's preview must be of its transmission decode.
+    let fits = |proxy: &crate::preview_proxy::Proxy| {
+        !wanted.raw_transmission
+            || crate::preview_proxy::variant_of_key(&proxy.key.decoder).raw_transmission
+    };
     let found = |proxy: crate::preview_proxy::Proxy, how| {
         let scale = proxy.image.width() as f32 / proxy.full_width.max(1) as f32;
         let facts = Facts {
@@ -1610,7 +1629,9 @@ fn preview_on_disk(
         crate::preview_proxy::ProxyKind::Standard,
         settings,
         Some(recipe),
-    ) {
+    )
+    .filter(fits)
+    {
         return Some(found(proxy, "proxy-disk"));
     }
     if crate::preview_proxy::source_available(source_path) {
@@ -1622,6 +1643,7 @@ fn preview_on_disk(
         settings,
         Some(recipe),
     )
+    .filter(fits)
     .map(|proxy| found(proxy, "proxy-1:1"))
 }
 
@@ -5387,12 +5409,63 @@ mod tests {
         std::fs::rename(&photo, dir.path().join("elsewhere.ORF")).unwrap();
         rawtonic_engine::source_facts::forget(&path);
         let cell = |recipe: &serde_json::Value| {
-            preview_on_disk(&photo, recipe, &settings).map(|found| found.3)
+            preview_on_disk(&photo, recipe, Default::default(), &settings).map(|found| found.3)
         };
         assert_eq!(cell(&at(15)), Some("proxy-1:1"));
         assert_eq!(cell(&serde_json::Value::Null), Some("proxy-disk"));
         assert_eq!(cell(&at(14)), None);
         rawtonic_engine::source_facts::forget(&path);
+    }
+
+    /// Review NG2B r1: offline, an edited negative's cell shows the 1:1
+    /// preview of its transmission decode instead of decoding the missing
+    /// RAW, and never a preview of the normal decode.
+    #[test]
+    fn an_offline_negative_cell_shows_its_transmission_preview() {
+        let dir = tempfile::tempdir().unwrap();
+        let session = dir.path().join("Job");
+        std::fs::create_dir_all(session.join("Capture")).unwrap();
+        std::fs::write(session.join("session.json"), "{}").unwrap();
+        std::fs::write(session.join("session.sqlite"), "").unwrap();
+        let settings = crate::app_settings::AppSettings::default();
+        let negative = serde_json::json!({"negative": {"version": 1, "enabled": true,
+            "base": [0.7, 0.4, 0.2], "highlight": [0.07, 0.04, 0.02]}});
+        let image = DynamicImage::ImageRgb32F(image::Rgb32FImage::from_pixel(
+            80,
+            60,
+            image::Rgb([0.6, 0.3, 0.2]),
+        ));
+        for (name, transmission_preview) in [("T.ORF", true), ("N.ORF", false)] {
+            let photo = session.join("Capture").join(name);
+            std::fs::write(&photo, b"raw bytes").unwrap();
+            let path = photo.to_string_lossy().to_string();
+            let wanted = crate::image_loader::decode_variant_for_frame(&negative, &path, 0);
+            assert!(wanted.raw_transmission);
+            let stored_variant = crate::image_loader::DecodeVariant {
+                raw_transmission: transmission_preview,
+                ..wanted
+            };
+            crate::preview_proxy::write(&photo, &image, 40, &settings, stored_variant, None)
+                .unwrap();
+            crate::preview_proxy::write_full(&photo, &image, &settings, stored_variant, None)
+                .unwrap();
+            // Online the negative decodes its RAW.
+            assert!(!stored_source_allowed(&negative, || {
+                crate::preview_proxy::source_available(&photo)
+            }));
+            std::fs::rename(&photo, dir.path().join(name)).unwrap();
+            rawtonic_engine::source_facts::forget(&path);
+            assert!(stored_source_allowed(&negative, || {
+                crate::preview_proxy::source_available(&photo)
+            }));
+            let shown = preview_on_disk(&photo, &negative, wanted, &settings).map(|found| found.3);
+            if transmission_preview {
+                assert!(shown.is_some(), "{name}");
+            } else {
+                assert_eq!(shown, None, "{name}");
+            }
+            rawtonic_engine::source_facts::forget(&path);
+        }
     }
 
     #[test]
@@ -5809,7 +5882,10 @@ mod tests {
                     .is_some(),
                 shown
             );
-            assert_eq!(preview_on_disk(&photo, &copy, &settings).is_some(), !shown);
+            assert_eq!(
+                preview_on_disk(&photo, &copy, Default::default(), &settings).is_some(),
+                !shown
+            );
             assert_eq!(
                 crate::preview_proxy::read_full_rows(
                     &photo,
@@ -6189,8 +6265,12 @@ mod tests {
         assert!(!reduced_source_allowed(&negative));
         assert!(!region_from_rows_possible(&negative));
         assert!(!interim_region_possible(&negative));
+        // Offline (review NG2B r1) a negative cell takes a stored preview.
+        assert!(!stored_source_allowed(&negative, || true));
+        assert!(stored_source_allowed(&negative, || false));
         let off = serde_json::json!({"negative": {"version": 1, "enabled": false}});
         assert!(reduced_source_allowed(&off));
+        assert!(stored_source_allowed(&off, || true));
         assert!(reduced_source_allowed(&serde_json::json!({})));
     }
 

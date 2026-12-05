@@ -324,8 +324,12 @@ fn develop_internal(
     }
     // Camera Raw applies the map by default (ProfileGainTableMap 100) with
     // the file's embedded profile: ProRAW, Pixel 8 Pro and Galaxy DNGs.
+    // A film negative's transmission decode leaves it out: the map's gain
+    // depends on position and brightness, so equal film densities would
+    // invert to different tones (review NG2B r1).
     let gain_table_map = gain_table_map_bytes
         .as_deref()
+        .filter(|_| !raw_transmission)
         .and_then(crate::dng_opcodes::parse_gain_table_map);
 
     let (apply_ungamma, apply_calibration) = match linear_mode {
@@ -2681,6 +2685,61 @@ mod frame_tests {
             &samples,
             list.as_deref(),
         )
+    }
+
+    /// A film negative's transmission decode leaves out a DNG's local tone
+    /// map (ProfileGainTableMap): its gain depends on brightness, so equal
+    /// film densities would invert to different tones (review NG2B r1). A
+    /// normal decode keeps applying it.
+    #[test]
+    fn a_transmission_decode_leaves_out_the_profile_gain_table_map() {
+        let (w, h) = (64u32, 48u32);
+        let samples: Vec<u16> = (0..h)
+            .flat_map(|_| (0..w).map(move |x| if x < w / 2 { 700 } else { 2600 }))
+            .collect();
+        // 1x1 map, 2 table points on the max channel: gain 3 at 0, 1 at 1.
+        let mut map = Vec::new();
+        for value in [1u32, 1] {
+            map.extend(value.to_be_bytes());
+        }
+        for value in [1.0f64, 1.0, 0.0, 0.0] {
+            map.extend(value.to_be_bytes());
+        }
+        map.extend(2u32.to_be_bytes());
+        for weight in [0.0f32, 0.0, 0.0, 0.0, 1.0] {
+            map.extend(weight.to_be_bytes());
+        }
+        for gain in [3.0f32, 1.0] {
+            map.extend(gain.to_be_bytes());
+        }
+        assert!(crate::dng_opcodes::parse_gain_table_map(&map).is_some());
+        let synthetic = |map: Option<&[u8]>| match map {
+            Some(map) => crate::fingerprint::synthetic::mosaic_dng_with_gain_table_map(
+                w,
+                h,
+                (2, 2),
+                &[0, 1, 1, 2],
+                &samples,
+                map,
+            ),
+            None => {
+                crate::fingerprint::synthetic::mosaic_dng(w, h, (2, 2), &[0, 1, 1, 2], &samples)
+            }
+        };
+        let (plain, mapped) = (synthetic(None), synthetic(Some(&map)));
+        let normal = |bytes: &[u8]| {
+            develop_raw_image(bytes, &DecodeOptions::default())
+                .unwrap()
+                .to_rgb32f()
+        };
+        assert_ne!(normal(&plain), normal(&mapped));
+        let transmission = |bytes: &[u8]| {
+            develop_raw_image_transmission(bytes, &DecodeOptions::default(), false)
+                .unwrap()
+                .0
+                .to_rgb32f()
+        };
+        assert_eq!(transmission(&plain), transmission(&mapped));
     }
 
     #[test]

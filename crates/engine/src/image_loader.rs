@@ -1663,6 +1663,11 @@ pub fn load_image_with_orientation(
     Ok(DynamicImage::ImageRgb32F(oriented_image.to_rgb32f()))
 }
 
+/// Why a RAW's negative conversion fails when its decoder cannot develop
+/// the sensor data (the embedded preview is no transmission).
+pub const NO_TRANSMISSION: &str =
+    "This RAW file cannot be converted as a negative: its sensor data could not be developed";
+
 /// Loads a RAW source directly in non-negative sensor-linear camera RGB
 /// (`raw_transmission = true`) together with its sensor-level clipping data
 /// (`SensorClip`, with exact pre-demosaic clip mask when `with_clip_mask` is
@@ -1719,21 +1724,18 @@ pub fn load_base_image_transmission(
             if classified.to_string().contains("Load cancelled") {
                 return Err(classified);
             }
-            if let Some(preview) = safe_embedded_preview_fallback(bytes, path_for_ext_check) {
-                return Ok((linearize_embedded_preview(preview), None));
-            }
-            Err(classified)
+            // No embedded-preview fallback: its rendered JPEG colours are not
+            // the sensor's transmission, and a film base or highlight found
+            // in them would be saved in the wrong basis (review NG2B r1).
+            Err(classified.context(NO_TRANSMISSION))
         }
         Err(_) => {
             log::error!(
                 "Panic while processing RAW transmission: {}",
                 path_for_ext_check
             );
-            if let Some(preview) = safe_embedded_preview_fallback(bytes, path_for_ext_check) {
-                return Ok((linearize_embedded_preview(preview), None));
-            }
             Err(anyhow!(
-                "Failed to process RAW file: {}",
+                "{NO_TRANSMISSION}: the RAW decoder failed on {}",
                 path_for_ext_check
             ))
         }
@@ -3464,5 +3466,30 @@ mod lossless_jpeg_tests {
                 .map(|jpeg| image::load_from_memory(&jpeg).unwrap().to_rgb8()),
             Some(image.to_rgb8())
         );
+    }
+}
+
+#[cfg(test)]
+mod transmission_fallback_tests {
+    use super::*;
+
+    /// A RAW whose sensor data cannot be developed has no transmission: the
+    /// negative's decode fails with a clear reason instead of standing in a
+    /// rendered embedded preview (review NG2B r1). The real case (a RAW
+    /// that only opens through its embedded JPEG) needs a camera file the
+    /// decoder rejects; this covers the error path the loader takes for it.
+    #[test]
+    fn an_undevelopable_raw_has_no_transmission_and_says_why() {
+        let bytes = vec![0u8; 4096];
+        let err = load_base_image_transmission(
+            &bytes,
+            "/scratch/undevelopable.NEF",
+            &BaseImageOptions::default(),
+            false,
+            None,
+        )
+        .err()
+        .expect("no transmission");
+        assert!(format!("{err:#}").contains(NO_TRANSMISSION), "{err:#}");
     }
 }

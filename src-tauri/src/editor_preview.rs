@@ -1475,6 +1475,84 @@ pub(crate) fn preview_source(state: &AppState) -> Result<(LoadedImage, f32, (u32
     })
 }
 
+/// A stored preview (in memory, else on disk) of `open_loaded`'s photo
+/// decoded as `variant`, at its full size `full_dims`: what a comparison
+/// shows when the RAW cannot be read (`preview_source_for_recipe`).
+fn stored_comparison_source(
+    state: &AppState,
+    open_loaded: &LoadedImage,
+    variant: crate::image_loader::DecodeVariant,
+    settings: &crate::app_settings::AppSettings,
+    recipe: &serde_json::Value,
+    source_scale: f32,
+    full_dims: (u32, u32),
+) -> Option<(LoadedImage, f32, (u32, u32))> {
+    let (source_path, _) = parse_virtual_path(&open_loaded.path);
+    let want_transmission = variant.raw_transmission;
+    if let Some(proxy) = state
+        .source
+        .proxy_memory
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(&open_loaded.path, variant)
+        .filter(|p| (p.full_width, p.full_height) == full_dims)
+    {
+        let scale = proxy.image.width() as f32 / proxy.full_width.max(1) as f32;
+        return Some((
+            LoadedImage {
+                path: open_loaded.path.clone(),
+                image: proxy.image,
+                is_raw: true,
+                decode: None,
+                preview_decode: proxy.made_for,
+                ai_denoise: None,
+                decoder: None,
+                measures: proxy.measures,
+            },
+            scale,
+            (proxy.full_width, proxy.full_height),
+        ));
+    }
+    let kinds = if source_scale >= 1.0 {
+        [
+            crate::preview_proxy::ProxyKind::Full,
+            crate::preview_proxy::ProxyKind::Standard,
+        ]
+    } else {
+        [
+            crate::preview_proxy::ProxyKind::Standard,
+            crate::preview_proxy::ProxyKind::Full,
+        ]
+    };
+    for kind in kinds {
+        if let Some(proxy) =
+            crate::preview_proxy::read_kind(&source_path, kind, settings, Some(recipe))
+        {
+            let proxy_variant = crate::preview_proxy::variant_of_key(&proxy.key.decoder);
+            if proxy_variant.raw_transmission == want_transmission
+                && (proxy.full_width, proxy.full_height) == full_dims
+            {
+                let scale = proxy.image.width() as f32 / proxy.full_width.max(1) as f32;
+                return Some((
+                    LoadedImage {
+                        path: open_loaded.path.clone(),
+                        image: Arc::new(proxy.image),
+                        is_raw: true,
+                        decode: None,
+                        preview_decode: Some(proxy_variant),
+                        ai_denoise: None,
+                        decoder: None,
+                        measures: proxy.measures,
+                    },
+                    scale,
+                    (proxy.full_width, proxy.full_height),
+                ));
+            }
+        }
+    }
+    None
+}
+
 /// `preview_source` matched to `recipe`'s RAW decode mode.
 ///
 /// When the open RAW was decoded in camera-RGB transmission for an active
@@ -1505,69 +1583,24 @@ fn preview_source_for_recipe(
     };
     variant.raw_transmission = want_transmission;
     let (source_path, _) = parse_virtual_path(&open_loaded.path);
+    // Offline, or gone since it opened (a drive disconnected): a matching
+    // stored preview, else an error, never the open decode of the other mode.
+    let stored = |open_loaded: &LoadedImage| {
+        stored_comparison_source(
+            state,
+            open_loaded,
+            variant,
+            settings,
+            recipe,
+            source_scale,
+            full_dims,
+        )
+        .ok_or_else(|| {
+            "Before comparison is unavailable while this RAW file is offline".to_string()
+        })
+    };
     if is_offline(state, &open_loaded) {
-        if let Some(proxy) = state
-            .source
-            .proxy_memory
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .get(&open_loaded.path, variant)
-            .filter(|p| (p.full_width, p.full_height) == full_dims)
-        {
-            let scale = proxy.image.width() as f32 / proxy.full_width.max(1) as f32;
-            return Ok((
-                LoadedImage {
-                    path: open_loaded.path,
-                    image: proxy.image,
-                    is_raw: true,
-                    decode: None,
-                    preview_decode: proxy.made_for,
-                    ai_denoise: None,
-                    decoder: None,
-                    measures: proxy.measures,
-                },
-                scale,
-                (proxy.full_width, proxy.full_height),
-            ));
-        }
-        let kinds = if source_scale >= 1.0 {
-            [
-                crate::preview_proxy::ProxyKind::Full,
-                crate::preview_proxy::ProxyKind::Standard,
-            ]
-        } else {
-            [
-                crate::preview_proxy::ProxyKind::Standard,
-                crate::preview_proxy::ProxyKind::Full,
-            ]
-        };
-        for kind in kinds {
-            if let Some(proxy) =
-                crate::preview_proxy::read_kind(&source_path, kind, settings, Some(recipe))
-            {
-                let proxy_variant = crate::preview_proxy::variant_of_key(&proxy.key.decoder);
-                if proxy_variant.raw_transmission == want_transmission
-                    && (proxy.full_width, proxy.full_height) == full_dims
-                {
-                    let scale = proxy.image.width() as f32 / proxy.full_width.max(1) as f32;
-                    return Ok((
-                        LoadedImage {
-                            path: open_loaded.path,
-                            image: Arc::new(proxy.image),
-                            is_raw: true,
-                            decode: None,
-                            preview_decode: Some(proxy_variant),
-                            ai_denoise: None,
-                            decoder: None,
-                            measures: proxy.measures,
-                        },
-                        scale,
-                        (proxy.full_width, proxy.full_height),
-                    ));
-                }
-            }
-        }
-        return Err("Before comparison is unavailable while this RAW file is offline".to_string());
+        return stored(&open_loaded);
     }
     let source_str = source_path.to_string_lossy().to_string();
     let decoder = open_loaded
@@ -1584,7 +1617,7 @@ fn preview_source_for_recipe(
         (image, measures)
     } else {
         let Ok(bytes) = read_file_mapped(&source_path) else {
-            return Ok((open_loaded, source_scale, full_dims));
+            return stored(&open_loaded);
         };
         let Ok((image, measures)) = crate::image_loader::load_base_image_measured_for(
             &bytes,
@@ -1596,7 +1629,7 @@ fn preview_source_for_recipe(
             None,
             Some(variant),
         ) else {
-            return Ok((open_loaded, source_scale, full_dims));
+            return stored(&open_loaded);
         };
         let exif = crate::exif_processing::read_exif_data(&source_str, &bytes);
         let image = Arc::new(image);
@@ -7734,6 +7767,80 @@ mod negative_before_after_tests {
             ok.is_ok(),
             "offline Before with matching normal proxy should render: {ok:?}"
         );
+    }
+
+    /// A RAW opened online whose drive went away since (review NG2B r1): a
+    /// Before of the other decode mode is a matching stored preview or an
+    /// error, never the open transmission decode under the Before label.
+    #[test]
+    fn a_disconnected_raw_s_before_is_a_stored_preview_or_an_error() {
+        let state = AppState::default();
+        let develop = DevelopSession::default();
+        let settings = AppSettings::default();
+        let path = "/disconnected-drive-ng2b/scan.dng";
+        let transmission = DecodeVariant {
+            raw_transmission: true,
+            ..DecodeVariant::default()
+        };
+        let normal = DecodeVariant {
+            raw_transmission: false,
+            ..DecodeVariant::default()
+        };
+        let open = LoadedImage {
+            path: path.to_string(),
+            image: Arc::new(DynamicImage::ImageRgb32F(Rgb32FImage::from_pixel(
+                32,
+                24,
+                Rgb([0.8, 0.4, 0.2]),
+            ))),
+            is_raw: true,
+            decode: Some(transmission),
+            preview_decode: None,
+            ai_denoise: None,
+            decoder: None,
+            measures: None,
+        };
+        assert!(!super::is_offline(&state, &open));
+        let before = serde_json::json!({});
+        let err = super::preview_source_for_recipe(
+            &state,
+            &develop,
+            &settings,
+            &before,
+            (open.clone(), 1.0, (32, 24)),
+        )
+        .err()
+        .expect("the open transmission decode must not stand in");
+        assert!(err.contains("offline"), "{err}");
+        let stored = Arc::new(DynamicImage::ImageRgb32F(Rgb32FImage::from_pixel(
+            16,
+            12,
+            Rgb([0.5, 0.5, 0.5]),
+        )));
+        state
+            .source
+            .proxy_memory
+            .lock()
+            .unwrap()
+            .insert(crate::state::source::LoadedProxy {
+                path: path.to_string(),
+                image: Arc::clone(&stored),
+                full_width: 32,
+                full_height: 24,
+                is_raw: true,
+                made_for: Some(normal),
+                measures: None,
+            });
+        let (shown, scale, dims) = super::preview_source_for_recipe(
+            &state,
+            &develop,
+            &settings,
+            &before,
+            (open, 1.0, (32, 24)),
+        )
+        .expect("the stored normal preview");
+        assert!(Arc::ptr_eq(&shown.image, &stored));
+        assert_eq!((scale, dims), (0.5, (32, 24)));
     }
 
     #[test]
