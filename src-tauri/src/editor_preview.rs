@@ -513,6 +513,28 @@ fn reduced_base_dims((full_width, full_height): (u32, u32), scale: f32) -> (u32,
     )
 }
 
+/// `source` (the open scan, unconverted) reduced to `dims` for a drag's
+/// negative draft, kept for the drag's next frames.
+fn negative_draft_scan(
+    develop: &DevelopSession,
+    source: &Arc<DynamicImage>,
+    dims: (u32, u32),
+) -> Arc<DynamicImage> {
+    let mut kept = develop
+        .negative_draft_scan
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    if let Some((weak, kept_dims, image)) = kept.as_ref()
+        && *kept_dims == dims
+        && weak.ptr_eq(&Arc::downgrade(source))
+    {
+        return Arc::clone(image);
+    }
+    let image = Arc::new(resample_f32_image(source, dims.0, dims.1));
+    *kept = Some((Arc::downgrade(source), dims, Arc::clone(&image)));
+    image
+}
+
 /// `reduced_preview_base` with `interim`: `source` (a reduced copy) stands
 /// in only until the photograph's decode is in, so its warp does not
 /// measure the automatic lateral CA on it (`warp_image_geometry_interim`).
@@ -557,9 +579,14 @@ fn build_reduced_preview_base(
                 rawtonic_engine::lanczos::resize_wide_gamut(input, width, height)
             },
         )),
-        None if width < source.width() || height < source.height() => {
-            Cow::Owned(resample_f32_image(&source, width, height))
-        }
+        None if width < source.width() || height < source.height() => match cached_measures {
+            // A drag's draft reduces the open scan once
+            // (`DevelopSession::negative_draft_scan`).
+            Some((develop, raw_source)) if negative_draft => Cow::Owned(DynamicImage::clone(
+                &negative_draft_scan(develop, raw_source, (width, height)),
+            )),
+            _ => Cow::Owned(resample_f32_image(&source, width, height)),
+        },
         None => source.clone(),
     };
     let reduced = if negative_draft {
@@ -6449,6 +6476,46 @@ mod preview_memory_tests {
         );
         assert_eq!(dm.airlight.is_some(), fm.airlight.is_some());
         assert_eq!(dm.noise_level.is_some(), fm.noise_level.is_some());
+        // The editor's path reduces the scan once per drag and builds the
+        // same draft from it.
+        let develop = DevelopSession::default();
+        let shared = Arc::new(source.clone());
+        let cached = |adjustments: &serde_json::Value| {
+            reduced_preview_base_cached(
+                &develop,
+                &shared,
+                3000,
+                2000,
+                adjustments,
+                true,
+                640,
+                scale,
+            )
+            .unwrap()
+        };
+        let first = cached(&draft_recipe);
+        assert_eq!(first.image.to_rgb32f(), a);
+        let kept = develop
+            .negative_draft_scan
+            .lock()
+            .unwrap()
+            .clone()
+            .unwrap()
+            .2;
+        let mut brighter = draft_recipe.clone();
+        brighter["negative"]["exposure"] = serde_json::json!(0.8);
+        let next = cached(&brighter);
+        assert_ne!(next.image.to_rgb32f(), a);
+        assert!(Arc::ptr_eq(
+            &kept,
+            &develop
+                .negative_draft_scan
+                .lock()
+                .unwrap()
+                .clone()
+                .unwrap()
+                .2
+        ));
         // Kept apart from the finished base and from a fringe draft.
         let key = preview_cache::preparation_key(&recipe);
         assert_ne!(preview_cache::negative_draft_key(key), key);

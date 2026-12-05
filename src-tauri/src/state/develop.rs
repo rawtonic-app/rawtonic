@@ -171,6 +171,12 @@ pub struct DevelopSession {
             crate::image_loader::DecodeMeasures,
         )>,
     >,
+    /// The open scan reduced to a drag's draft size, not yet converted
+    /// (`negative::DRAFT_KEY`): every frame of a drag over a film negative
+    /// control converts it again instead of reducing the whole scan (about
+    /// 20 ms at 24 MP), keyed by weak source pointer and size.
+    pub negative_draft_scan:
+        Mutex<Option<(std::sync::Weak<DynamicImage>, (u32, u32), Arc<DynamicImage>)>>,
     /// The fit view's full-resolution colour noise correction.
     pub color_noise_view: crate::color_noise_view::ColorNoiseView,
 }
@@ -193,6 +199,7 @@ impl Default for DevelopSession {
             patched_warped_cache: Mutex::new(None),
             full_transformed_cache: Mutex::new(None),
             negative_measures_cache: Mutex::new(None),
+            negative_draft_scan: Mutex::new(None),
             color_noise_view: Default::default(),
         }
     }
@@ -229,6 +236,7 @@ impl DevelopSession {
         }
         *lock_recover(&self.patched_warped_cache) = None;
         *lock_recover(&self.full_transformed_cache) = None;
+        *lock_recover(&self.negative_draft_scan) = None;
         if !keep_warp {
             self.color_noise_view.clear();
         }
@@ -248,6 +256,7 @@ impl DevelopSession {
                 *lock_recover(&self.full_transformed_cache) = None;
                 *lock_recover(&self.patched_warped_cache) = None;
                 *lock_recover(&self.negative_measures_cache) = None;
+                *lock_recover(&self.negative_draft_scan) = None;
                 lock_recover(&self.mask_cache).clear();
                 lock_recover(&self.mask_thumbnail_cache).clear();
                 lock_recover(&self.geometry_cache).clear();
@@ -263,6 +272,7 @@ impl DevelopSession {
                 *lock_recover(&self.patched_warped_cache) = None;
                 *lock_recover(&self.full_transformed_cache) = None;
                 *lock_recover(&self.negative_measures_cache) = None;
+                *lock_recover(&self.negative_draft_scan) = None;
                 self.color_noise_view.clear();
                 // The multi view's decodes held for its 1:1 previews.
                 crate::multi_view_prefetch::forget_decodes();
