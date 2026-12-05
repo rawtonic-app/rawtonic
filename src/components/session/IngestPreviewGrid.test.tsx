@@ -8,6 +8,7 @@ import IngestPreviewGrid, {
   thumbnailConcurrency,
   type IngestCandidate
 } from './IngestPreviewGrid';
+import type { LargePreview } from './IngestLoupe';
 import { sortByName, sortByTime, toggleDay, type CaptureStamp } from './ingestOrder';
 
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }));
@@ -29,13 +30,15 @@ function Harness({
   load,
   onChange,
   times,
-  initial
+  initial,
+  preview
 }: {
   list: IngestCandidate[];
   load: (path: string) => Promise<string | null>;
   onChange?: (selected: Set<string>) => void;
   times?: (paths: string[]) => Promise<(CaptureStamp | null)[]>;
   initial?: string[];
+  preview?: (path: string) => Promise<LargePreview>;
 }) {
   const [selected, setSelected] = useState(
     () => new Set(initial ?? list.filter((file) => !file.duplicate).map((file) => file.path))
@@ -46,6 +49,7 @@ function Harness({
       selected={selected}
       loadTimes={times ?? (async (paths) => paths.map(() => null))}
       loadThumbnail={load}
+      loadPreview={preview}
       onSelectedChange={(next) => {
         setSelected(next);
         onChange?.(next);
@@ -253,6 +257,53 @@ describe('Ingest preview grid by capture time', () => {
     await user.click(screen.getByRole('checkbox', { name: 'DSC00003.ARW' }));
     await user.keyboard('{/Shift}');
     expect(screen.getByRole('status').textContent).toContain('4 of 6 photos selected');
+  });
+
+  it('keeps the large view on its photograph when the sort finishes behind it', async () => {
+    const user = userEvent.setup();
+    let finish: () => void = () => {};
+    const slow = (paths: string[]) =>
+      new Promise<void>((resolve) => (finish = resolve)).then(() =>
+        paths.map((p) => STAMPS[Number(p.match(/(\d+)\.ARW$/)![1])])
+      );
+    render(
+      <Harness
+        list={files(6)}
+        load={async () => null}
+        times={slow}
+        preview={async (path) => ({ url: `blob:large${path}`, info: null })}
+      />
+    );
+    await user.dblClick(screen.getByRole('checkbox', { name: 'DSC00000.ARW' }));
+    const view = await screen.findByRole('region', { name: 'Large view' });
+    expect(view.textContent).toContain('DSC00000.ARW');
+    await act(async () => finish());
+    await waitFor(() => expect(tileNames()[0]).toBe('DSC00003'));
+    expect(screen.getByRole('region', { name: 'Large view' }).textContent).toContain('DSC00000.ARW');
+    // Stepping on goes by the new order: after 0 comes 4.
+    await user.click(screen.getByRole('button', { name: 'Next photo' }));
+    expect(screen.getByRole('region', { name: 'Large view' }).textContent).toContain('DSC00004.ARW');
+  });
+
+  it('orders shots of one second by their fractions, then by name', () => {
+    const items = ['/c/B.ARW', '/c/A.ARW', '/c/C.ARW'].map((path) => ({ path }));
+    const { ordered } = sortByTime(items, {
+      '/c/B.ARW': { ...stamp('2026-10-01T10:00:00'), subsec: '5' },
+      '/c/A.ARW': { ...stamp('2026-10-01T10:00:00'), subsec: '42' },
+      '/c/C.ARW': { ...stamp('2026-10-01T10:00:00'), subsec: '420' }
+    });
+    // .5 > .42 = .420; A and C tie (name order).
+    expect(ordered.map((item) => item.path)).toEqual(['/c/A.ARW', '/c/C.ARW', '/c/B.ARW']);
+  });
+
+  it('marks an EXIF save date like a file date', async () => {
+    render(
+      <Harness list={files(1)} load={async () => null} times={async () => [stamp('2026-10-01T10:00:00', 'fileDate')]} />
+    );
+    await screen.findByText('includes file dates');
+    expect(screen.getByRole('checkbox', { name: 'DSC00000.ARW' }).getAttribute('title')).toContain(
+      'File date 2026-10-01 10:00:00'
+    );
   });
 
   it('keeps the sort choice, capture time first', async () => {

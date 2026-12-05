@@ -11,6 +11,7 @@ import {
   UNKNOWN_DAY,
   buildRows,
   dayText,
+  isFileDate,
   saveSort,
   sortByName,
   sortByTime,
@@ -188,7 +189,11 @@ export default function IngestPreviewGrid({
   }, [listed, sort, ready, stamps]);
   const indexOf = useMemo(() => new Map(files.map((file, i) => [file.path, i])), [files]);
   const [tileSize, setTileSize] = useState(storedTileSize);
-  const [loupe, setLoupe] = useState<number | null>(null);
+  // The large view holds its photograph by path: the order can change
+  // (the sort finishing) while it is open, and it must stay on that photograph.
+  const [loupePath, setLoupePath] = useState<string | null>(null);
+  const loupe = loupePath === null ? null : (indexOf.get(loupePath) ?? null);
+  const setLoupe = (index: number | null) => setLoupePath(index === null ? null : (files[index]?.path ?? null));
   /** A tile to focus once it is drawn (after scrolling to it). */
   const pendingFocus = useRef<number | null>(null);
   const [, redraw] = useState(0);
@@ -602,7 +607,7 @@ function IngestTile({
       aria-checked={checked}
       aria-label={name}
       data-index={index}
-      title={`${file.path}\n${formatBytes(file.size)}${stamp ? `\n${t(stamp.dateSource === 'modified' || stamp.dateSource === 'now' ? 'session.ingest.fileDateAt' : 'session.ingest.capturedAt', { time: stamp.time.replace('T', ' ') })}` : ''}${file.duplicate ? `\n${t('session.ingest.inLibraryTitle')}` : ''}\n${t('session.ingest.viewLargeHint')}`}
+      title={`${file.path}\n${formatBytes(file.size)}${stamp ? `\n${t(isFileDate(stamp) ? 'session.ingest.fileDateAt' : 'session.ingest.capturedAt', { time: stamp.time.replace('T', ' ') })}` : ''}${file.duplicate ? `\n${t('session.ingest.inLibraryTitle')}` : ''}\n${t('session.ingest.viewLargeHint')}`}
       className={`session-ingest-tile${checked ? ' is-checked' : ''}${file.duplicate ? ' is-duplicate' : ''}`}
       onClick={(e) => onToggle(index, e.shiftKey)}
       onDoubleClick={() => onOpen(index)}

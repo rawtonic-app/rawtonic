@@ -8,8 +8,19 @@ import { Invokes } from '../ui/AppProperties';
 export interface CaptureStamp {
   /** Local wall time as the camera recorded it, `2026-10-01T14:37:08`. */
   time: string;
+  /** The fraction of a second as written (digits), for shots within one second. */
+  subsec?: string | null;
+  /** `fileDate`: the EXIF date the file was saved; `modified`: its modification time. */
   dateSource: 'original' | 'digitized' | 'fileDate' | 'modified' | 'now';
 }
+
+/** The time is a file date (a save or modification time), not a capture time. */
+export const isFileDate = (stamp: CaptureStamp | null | undefined) =>
+  !!stamp && (stamp.dateSource === 'fileDate' || stamp.dateSource === 'modified' || stamp.dateSource === 'now');
+
+/** Text order of this is time order: seconds, then the fraction as a fixed-width number. */
+const sortKey = (stamp: CaptureStamp) =>
+  `${stamp.time}.${(stamp.subsec ?? '').replace(/\D/g, '').padEnd(9, '0').slice(0, 9)}`;
 
 /** A capture time per path; null: not readable. A path not in it is not read yet. */
 export type CaptureStamps = Record<string, CaptureStamp | null>;
@@ -75,7 +86,7 @@ export function sortByTime<T extends Listed>(
     return { ordered: [...files], groups: [{ key: null, start: 0, count: files.length, fileDates: false }] };
   }
   const unknown = files.filter((file) => !stamps[file.path]);
-  const time = (file: T) => stamps[file.path]!.time;
+  const time = (file: T) => sortKey(stamps[file.path]!);
   known.sort((a, b) => (time(a) < time(b) ? -1 : time(a) > time(b) ? 1 : byName(a.path, b.path)));
   unknown.sort((a, b) => byName(a.path, b.path));
   const ordered = [...known, ...unknown];
@@ -84,7 +95,7 @@ export function sortByTime<T extends Listed>(
     const stamp = stamps[file.path];
     const key = stamp ? stamp.time.slice(0, 10) : UNKNOWN_DAY;
     const last = groups[groups.length - 1];
-    const fileDate = stamp?.dateSource === 'modified' || stamp?.dateSource === 'now';
+    const fileDate = isFileDate(stamp);
     if (last && last.key === key) {
       last.count++;
       last.fileDates ||= fileDate;
@@ -142,7 +153,8 @@ export async function loadCaptureTimes(paths: string[]): Promise<(CaptureStamp |
   return Array.isArray(stamps) ? stamps : [];
 }
 
-const BATCH = 32;
+/** Small, so a read under way when the card is ejected is short. */
+const BATCH = 16;
 const PARALLEL = 2;
 
 /** The capture times of `files`, read in the background in listed order;
