@@ -151,7 +151,37 @@ fn handle(app: &AppHandle, method: &str, params: Value) -> Result<Value, String>
             "device": rawtonic_gpu::device_start::simulate_lost("simulated (qa-control)")
                 .map(|lost| lost.generation),
         })),
+        // The Object click answers long after the channel's reply limit
+        // when the backend waits for memory: `ai.object_click` returns at
+        // once and `ai.object_click_result` reads the outcome. Both leave a
+        // marker in the app log beside the backend's own grant and answer
+        // lines, which measurements line up with.
+        "ai.object_click" | "ai.object_click_result" => {
+            if method == "ai.object_click" {
+                log::info!("{}", object_click_marker(method, &params, None));
+            }
+            let result = forward(app, method, params.clone())?;
+            if method == "ai.object_click_result" && result["status"] != "running" {
+                log::info!("{}", object_click_marker(method, &params, Some(&result)));
+            }
+            Ok(result)
+        }
         _ => forward(app, method, params),
+    }
+}
+
+/// The log line of an `ai.object_click` (`result` is None) or of the
+/// finished run `ai.object_click_result` reports; every line starts with
+/// `[QA] object click`.
+fn object_click_marker(method: &str, params: &Value, result: Option<&Value>) -> String {
+    match result {
+        None => format!("[QA] object click start ({method}): {params}"),
+        Some(result) => format!(
+            "[QA] object click {} after {} ms (error: {})",
+            result["status"].as_str().unwrap_or("unknown"),
+            result["elapsed_ms"],
+            result["error"].as_str().unwrap_or("none"),
+        ),
     }
 }
 
@@ -761,6 +791,29 @@ mod tests {
                 &json!({ "type": "up", "x": 1, "y": 1, "modifiers": ["hyper"] })
             )
             .is_err()
+        );
+    }
+
+    #[test]
+    fn object_click_markers_name_start_and_outcome() {
+        let params = json!({ "x": 0.5, "y": 0.4 });
+        let start = object_click_marker("ai.object_click", &params, None);
+        assert!(start.starts_with("[QA] object click start"));
+        assert!(start.contains("\"x\":0.5"));
+        let done = object_click_marker(
+            "ai.object_click_result",
+            &json!({}),
+            Some(&json!({ "status": "done", "elapsed_ms": 61500 })),
+        );
+        assert_eq!(done, "[QA] object click done after 61500 ms (error: none)");
+        let failed = object_click_marker(
+            "ai.object_click_result",
+            &json!({}),
+            Some(&json!({ "status": "error", "elapsed_ms": 9, "error": "photo changed" })),
+        );
+        assert_eq!(
+            failed,
+            "[QA] object click error after 9 ms (error: photo changed)"
         );
     }
 

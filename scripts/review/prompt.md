@@ -20,4 +20,6 @@ Severity follows what a professional photographer can meet in normal work (user 
 - `should_fix`: real problems outside that: races that need a sub-second timing window or a sequence only a test script produces, extreme values without practical use, performance follow-ups, missing coverage of a variant. They go to the gap file and do not hold the merge.
 - `nit`: small style points.
 
+Reviews never widen the change (user rule 2026-12-05): only `blocking` findings are fixed in this change; `should_fix` and `nit` become follow-up notes. A suggested redesign, refactor or new feature is a `should_fix` note, never `blocking`, unless it names a concrete defect from the `blocking` list. In a second round judge only whether the earlier blockers are fixed and whether the new commits add a blocker.
+
 A finding without user steps that trigger it is `should_fix`, unless it is about data, originals, exports, security, licence or privacy. Verdict `approve` only when there is no blocking finding. Be concrete: file, line, what is wrong and why. Do not invent problems; if the change is good, say so briefly.
