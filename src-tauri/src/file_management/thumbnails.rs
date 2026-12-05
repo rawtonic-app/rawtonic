@@ -1979,20 +1979,40 @@ fn import_tile_image(path: &Path, size: u32) -> Option<DynamicImage> {
     })
 }
 
-/// `jpeg` decoded to RGB by libjpeg-turbo at the smallest DCT scale (k/8)
-/// whose image still covers its fit into a `size` × `size` square (at full
-/// size when that is smaller); `None` for a JPEG it cannot decode to RGB
-/// (lossless, CMYK).
-fn decode_jpeg_covering(jpeg: &[u8], size: u32) -> Option<DynamicImage> {
-    let header = turbojpeg::read_header(jpeg).ok()?;
-    if header.is_lossless
-        || header.width == 0
-        || header.height == 0
-        || matches!(
+/// The most pixels a tile's JPEG may have for `decode_jpeg_covering`: the
+/// `image` decoder's default limit of 512 MiB decoded (RGB), which the full
+/// read decodes such a JPEG under.
+const MAX_TILE_JPEG_PIXELS: usize = (512 << 20) / 3;
+
+/// Whether `decode_jpeg_covering` decodes a JPEG of `header`: a baseline
+/// (sequential) JPEG in RGB or grey of at most `MAX_TILE_JPEG_PIXELS`, as a
+/// camera writes its previews. Anything else (lossless, CMYK, progressive:
+/// libjpeg keeps a progressive JPEG's coefficients at full size whatever the
+/// scale, and has no scan limit by default) is left to the full read and
+/// its decoder's limits, so a crafted RAW in a folder opened for import cannot
+/// make the grid allocate more than before.
+fn decodes_as_tile(header: &turbojpeg::DecompressHeader) -> bool {
+    !header.is_lossless
+        && !header.is_progressive
+        && header.width > 0
+        && header.height > 0
+        && header
+            .width
+            .checked_mul(header.height)
+            .is_some_and(|pixels| pixels <= MAX_TILE_JPEG_PIXELS)
+        && !matches!(
             header.colorspace,
             turbojpeg::Colorspace::CMYK | turbojpeg::Colorspace::YCCK
         )
-    {
+}
+
+/// `jpeg` decoded to RGB by libjpeg-turbo at the smallest DCT scale (k/8)
+/// whose image still covers its fit into a `size` × `size` square (at full
+/// size when that is smaller); `None` for a JPEG it does not decode
+/// (`decodes_as_tile`).
+fn decode_jpeg_covering(jpeg: &[u8], size: u32) -> Option<DynamicImage> {
+    let header = turbojpeg::read_header(jpeg).ok()?;
+    if !decodes_as_tile(&header) {
         return None;
     }
     let (width, height) = (header.width as f64, header.height as f64);
@@ -4620,6 +4640,41 @@ mod source_preview_tests {
         assert!(source_preview_jpeg(&photo, 320).is_some());
     }
 
+    /// The tile decoder takes only what a camera writes and the full read's
+    /// decoder would take: a progressive or oversized JPEG is left to the full
+    /// read with its limits (a crafted RAW in a folder opened for import).
+    #[test]
+    fn the_tile_decoder_leaves_progressive_and_oversized_jpegs_to_the_full_read() {
+        let baseline = jpeg_bytes(640, 480);
+        let header = turbojpeg::read_header(&baseline).unwrap();
+        assert!(decodes_as_tile(&header));
+        assert!(decode_jpeg_covering(&baseline, 320).is_some());
+        let mut huge = header;
+        (huge.width, huge.height) = (20_000, 20_000);
+        assert!(!decodes_as_tile(&huge));
+
+        let pixels = image::RgbImage::from_pixel(640, 480, image::Rgb([40, 80, 120]));
+        let mut compressor = turbojpeg::Compressor::new().unwrap();
+        compressor.set_progressive(true).unwrap();
+        let progressive = compressor
+            .compress_to_vec(turbojpeg::Image {
+                pixels: pixels.as_raw().as_slice(),
+                width: 640,
+                pitch: 640 * 3,
+                height: 480,
+                format: turbojpeg::PixelFormat::RGB,
+            })
+            .unwrap();
+        assert!(turbojpeg::read_header(&progressive).unwrap().is_progressive);
+        assert!(decode_jpeg_covering(&progressive, 320).is_none());
+        // Its RAW still gets a tile, from the full read.
+        let directory = tempfile::tempdir().unwrap();
+        let raw = directory.path().join("DSC00002.DNG");
+        fs::write(&raw, raw_with_embedded_jpeg(&progressive, 1)).unwrap();
+        assert!(import_tile_image(&raw, 320).is_none());
+        assert!(source_preview_jpeg(&raw, 320).is_some());
+    }
+
     /// The import dialog's large view: a RAW's embedded camera JPEG at its
     /// full size (bigger than the grid's preview, upright), a JPEG file's own
     /// bytes, other images scaled to the requested size; sources only read.
@@ -4813,14 +4868,20 @@ mod source_preview_tests {
     /// JPEG's ranges (`import_tile_image`) beside the one the full read makes
     /// (`source_preview_image`): sizes and mean difference per channel
     /// value, or "full read" where the ranges give none. With
-    /// `INGEST_PREVIEW_OUT` both are written there to look at.
+    /// `INGEST_PREVIEW_OUT` (a folder it creates; refused if it exists) both
+    /// are written there to look at.
     /// `cargo test -p rawtonic-app --lib compares_import_tiles -- --ignored
     /// --nocapture`.
     #[test]
     #[ignore = "needs INGEST_PREVIEW_DIR"]
     fn compares_import_tiles() {
         let directory = std::env::var("INGEST_PREVIEW_DIR").expect("INGEST_PREVIEW_DIR");
-        let out = std::env::var("INGEST_PREVIEW_OUT").ok().map(PathBuf::from);
+        // A new folder: nothing in it to overwrite.
+        let out = std::env::var("INGEST_PREVIEW_OUT").ok().map(|out| {
+            let out = PathBuf::from(out);
+            fs::create_dir(&out).expect("INGEST_PREVIEW_OUT must not exist yet");
+            out
+        });
         let mut files: Vec<_> = fs::read_dir(directory)
             .unwrap()
             .flatten()
