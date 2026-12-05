@@ -3,7 +3,11 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
-import IngestPreviewGrid, { createThumbnailQueue, thumbnailConcurrency, type IngestCandidate } from './IngestPreviewGrid';
+import IngestPreviewGrid, {
+  createThumbnailQueue,
+  thumbnailConcurrency,
+  type IngestCandidate
+} from './IngestPreviewGrid';
 
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }));
 
