@@ -2635,7 +2635,8 @@ fn count_down(counts: &mut std::collections::HashMap<std::path::PathBuf, usize>,
 
 impl UsedPaths {
     /// Whether a file of `path`'s name (whatever its case) is reserved.
-    pub(crate) fn contains(&self, path: &Path) -> bool {
+    #[cfg(test)]
+    fn contains(&self, path: &Path) -> bool {
         self.names.contains_key(&without_case(path))
     }
 
