@@ -81,11 +81,32 @@ describe('memory cards', () => {
 
   it('ejects only after every photograph came off the card without an error', () => {
     const files = ['/Volumes/CARD/DCIM/A.NEF', '/Volumes/CARD/DCIM/B.NEF'];
-    const ok = files.map((source) => ({ source, error: null }));
+    const ok = files.map((source) => ({
+      source,
+      error: null,
+      destination: source.replace('/Volumes/CARD/DCIM', '/Users/me/Jobs')
+    }));
     expect(cardToEject('/Volumes/CARD', files, ok)).toBe('/Volumes/CARD');
     expect(cardToEject(null, files, ok)).toBeNull();
     expect(cardToEject('/Volumes/CARD', files, ok.slice(0, 1))).toBeNull();
     expect(cardToEject('/Volumes/CARD', files, [ok[0], { source: files[1], error: 'checksum' }])).toBeNull();
     expect(cardToEject('/Volumes/CARD', [...files, '/Users/me/C.NEF'], ok)).toBeNull();
+    // No place known for a photograph: nothing is ejected.
+    expect(cardToEject('/Volumes/CARD', files, [ok[0], { source: files[1], error: null }])).toBeNull();
+  });
+
+  it('never ejects a drive the photographs were copied onto', () => {
+    // A drive with DCIM at its top counts as a card; a shoot copied into a
+    // folder on that drive would go offline with it.
+    const files = ['/Volumes/Archive/DCIM/A.NEF', '/Volumes/Archive/DCIM/B.NEF'];
+    const results = files.map((source) => ({
+      source,
+      error: null,
+      destination: source.replace('/DCIM/', '/Jobs/')
+    }));
+    expect(cardToEject('/Volumes/Archive', files, results)).toBeNull();
+    // One of them kept on the drive is enough to keep it connected.
+    const mixed = [{ ...results[0], destination: '/Users/me/Jobs/A.NEF' }, results[1]];
+    expect(cardToEject('/Volumes/Archive', files, mixed)).toBeNull();
   });
 });

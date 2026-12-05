@@ -142,14 +142,24 @@ export function onCard(path: string, mount: string): boolean {
 interface Result {
   source: string;
   error?: string | null;
+  /** Where the photograph is kept now: its copy, or for a skipped
+   * duplicate the library's photograph with its content. */
+  destination?: string | null;
 }
 
 /** The card to eject after an import of `files` from it: only when every
  * photograph asked for came through without an error (verified copies; a
- * duplicate already in the library counts as safe) and the import was not
- * cut short; null otherwise. */
+ * duplicate already in the library counts as safe), each is kept off the
+ * card (a drive with `DCIM` at its top counts as a card, and photographs
+ * copied into a folder on that drive would go offline with it) and the
+ * import was not cut short; null otherwise. */
 export function cardToEject(mount: string | null, files: string[], results: Result[]): string | null {
   if (!mount || !files.length || !files.every((file) => onCard(file, mount))) return null;
   const done = new Map(results.map((result) => [result.source, result]));
-  return files.every((file) => done.has(file) && !done.get(file)!.error) ? mount : null;
+  return files.every((file) => {
+    const result = done.get(file);
+    return !!result && !result.error && !!result.destination && !onCard(result.destination, mount);
+  })
+    ? mount
+    : null;
 }
