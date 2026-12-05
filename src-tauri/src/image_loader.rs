@@ -567,7 +567,7 @@ pub async fn load_image_proxy(
     open_source(&state.source, &develop, &path);
     crate::editor_preview::release_still_for(
         &tauri::Manager::state::<crate::state::gpu::GpuState>(&app_handle),
-        &path,
+        &state.source.current_source,
     );
     let settings = crate::state::settings::current(&app_handle);
     let recipe = exif_processing::load_sidecar(&sidecar_path).adjustments;
@@ -1410,7 +1410,7 @@ pub async fn load_image(
     open_source(&state.source, &develop, &path);
     crate::editor_preview::release_still_for(
         &tauri::Manager::state::<crate::state::gpu::GpuState>(&app_handle),
-        &path,
+        &state.source.current_source,
     );
     *state
         .source
