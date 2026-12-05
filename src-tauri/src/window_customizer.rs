@@ -139,6 +139,14 @@ impl FullScreenRequests {
     }
 }
 
+/// Called on the main thread when a window becomes visible again (macOS:
+/// its occlusion state turned visible, as when a full screen animation
+/// ends); set once at startup (lib.rs: draws a placement dropped while the
+/// window was hidden, FSZ2).
+#[cfg(target_os = "macos")]
+pub static WINDOW_VISIBLE: std::sync::OnceLock<Box<dyn Fn() + Send + Sync>> =
+    std::sync::OnceLock::new();
+
 #[cfg(target_os = "macos")]
 static FULL_SCREEN_REQUESTS: std::sync::Mutex<FullScreenRequests> =
     std::sync::Mutex::new(FullScreenRequests {
@@ -199,7 +207,26 @@ mod full_screen {
         }
     }
 
-    /// Follows the window's full screen changes, whoever started them.
+    /// NSWindowOcclusionStateVisible.
+    const OCCLUSION_VISIBLE: usize = 1 << 1;
+
+    extern "C" fn occlusion_changed(_: &Object, _: Sel, notification: *mut Object) {
+        // SAFETY: AppKit posts this on the main thread with the window.
+        let visible = unsafe {
+            let window: *mut Object = msg_send![notification, object];
+            if window.is_null() {
+                return;
+            }
+            let state: usize = msg_send![window, occlusionState];
+            state & OCCLUSION_VISIBLE != 0
+        };
+        if visible && let Some(hook) = super::WINDOW_VISIBLE.get() {
+            hook();
+        }
+    }
+
+    /// Follows the window's full screen changes, whoever started them, and
+    /// tells `WINDOW_VISIBLE` when it becomes visible again.
     /// Main thread, live NSWindow; the observer lives as long as the app.
     pub unsafe fn observe(window: *mut Object) {
         static REGISTER: Once = Once::new();
@@ -214,6 +241,10 @@ mod full_screen {
                     decl.add_method(
                         sel!(didChange:),
                         did_change as extern "C" fn(&Object, Sel, *mut Object),
+                    );
+                    decl.add_method(
+                        sel!(occlusionChanged:),
+                        occlusion_changed as extern "C" fn(&Object, Sel, *mut Object),
                     );
                 }
                 decl.register();
@@ -230,6 +261,10 @@ mod full_screen {
                 ("NSWindowWillExitFullScreenNotification", sel!(willChange:)),
                 ("NSWindowDidEnterFullScreenNotification", sel!(didChange:)),
                 ("NSWindowDidExitFullScreenNotification", sel!(didChange:)),
+                (
+                    "NSWindowDidChangeOcclusionStateNotification",
+                    sel!(occlusionChanged:),
+                ),
             ] {
                 let name = objc2_foundation::NSString::from_str(name);
                 let name = objc2::rc::Retained::as_ptr(&name)
