@@ -52,7 +52,13 @@ pub fn raster_content_type(path: &Path) -> Option<&'static str> {
 fn raster_content_type_local(path: &Path) -> Option<&'static str> {
     use std::io::Read;
     let mut header = [0; 32];
-    let len = std::fs::File::open(path).ok()?.read(&mut header).ok()?;
+    let mut file = std::fs::File::open(path).ok()?;
+    // These 32 bytes only: a scan of a card's folder otherwise read ahead
+    // 128 KB or more of every file, and the import grid's tile read later
+    // grew that read-ahead to 11.0 instead of 4.2 MB per X100V RAF (notes:
+    // benchmark-results/impv1-2026-12-05).
+    crate::file_io::set_read_ahead(&file, false);
+    let len = file.read(&mut header).ok()?;
     let bytes = &header[..len];
     if bytes.starts_with(&[0xff, 0xd8, 0xff]) {
         Some("JPEG")

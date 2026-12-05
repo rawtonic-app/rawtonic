@@ -1992,12 +1992,146 @@ fn develop_thumbnail_with_options(
 /// smallest embedded camera preview that is at least `size / 2` pixels on its
 /// short side, else its small TIFF thumbnail (no RAW decode); other images
 /// decoded and scaled. Only a file without any of these is developed (fast
-/// mode, as the library's thumbnails). Reads the file only (memory-mapped,
-/// read into memory on a card: `read_import_source`); never writes or
-/// caches anything. `None` when nothing could be read, and
-/// for cloud placeholders (no download).
+/// mode, as the library's thumbnails). Reads the file only: a RAF's or
+/// TIFF-based RAW's JPEG from its byte ranges alone (`import_tile_image`),
+/// anything else memory-mapped, or read into memory on a card
+/// (`read_import_source`); never writes or caches anything. `None` when
+/// nothing could be read, and for cloud placeholders (no download).
 pub(crate) fn source_preview_jpeg(path: &Path, size: u32) -> Option<Vec<u8>> {
-    encode_thumbnail(&source_preview_image(path, size)?, size).ok()
+    let image = import_tile_image(path, size).or_else(|| source_preview_image(path, size))?;
+    encode_thumbnail(&image, size).ok()
+}
+
+/// `source_preview_image` of a RAW whose tile JPEG the file's structure
+/// gives (`preview_ranges::tile_jpeg`: the same JPEG, read without a
+/// mapping, from only its byte ranges, a card's file too), decoded by
+/// libjpeg-turbo at the smallest DCT scale (k/8) still covering a
+/// `size` × `size` tile, and turned upright. A full read decoded the
+/// whole JPEG first: on a card all of every file (notes:
+/// benchmark-results/impv1-2026-12-05). `None` where the structure does
+/// not give it or the JPEG does not decode; the caller reads as before.
+fn import_tile_image(path: &Path, size: u32) -> Option<DynamicImage> {
+    if !is_raw_file(path) || !path.is_file() || is_cloud_placeholder(path) {
+        return None;
+    }
+    let file = fs::File::open(path).ok()?;
+    let len = file.metadata().ok().filter(|m| m.is_file())?.len();
+    // Refused like `read_file_mapped`: empty or locked files.
+    if len == 0 || file.try_lock_shared().is_err() {
+        return None;
+    }
+    let tile = rawtonic_engine::preview_ranges::tile_jpeg(&file, len, size)?;
+    let image = decode_jpeg_covering(&tile.jpeg, size)?;
+    Some(match tile.orientation {
+        Some(o) if o > 1 => rawtonic_rawdecode::orientation::apply_orientation(
+            image,
+            rawler::Orientation::from_u16(o),
+        ),
+        _ => image,
+    })
+}
+
+/// The most pixels a tile's JPEG may have for `decode_jpeg_covering`: the
+/// `image` decoder's default limit of 512 MiB decoded (RGB), which the full
+/// read decodes such a JPEG under.
+const MAX_TILE_JPEG_PIXELS: usize = (512 << 20) / 3;
+
+/// Whether `decode_jpeg_covering` decodes a JPEG of `header`: a baseline
+/// (sequential) JPEG in RGB or grey of at most `MAX_TILE_JPEG_PIXELS`, as a
+/// camera writes its previews. Anything else (lossless, CMYK, progressive:
+/// libjpeg keeps a progressive JPEG's coefficients at full size whatever the
+/// scale, and has no scan limit by default) is left to the full read and
+/// its decoder's limits, so a crafted RAW in a folder opened for import cannot
+/// make the grid allocate more than before.
+fn decodes_as_tile(header: &turbojpeg::DecompressHeader) -> bool {
+    !header.is_lossless
+        && !header.is_progressive
+        && header.width > 0
+        && header.height > 0
+        && header
+            .width
+            .checked_mul(header.height)
+            .is_some_and(|pixels| pixels <= MAX_TILE_JPEG_PIXELS)
+        && !matches!(
+            header.colorspace,
+            turbojpeg::Colorspace::CMYK | turbojpeg::Colorspace::YCCK
+        )
+}
+
+/// Whether `jpeg` holds one scan (one SOS marker after its header
+/// segments), as a camera's baseline preview does. libjpeg keeps the
+/// coefficients of a JPEG written in several scans (progressive, or
+/// sequential with its components in separate scans) at full size whatever
+/// the decode's scale; such JPEGs are left to the full read.
+fn single_scan(jpeg: &[u8]) -> bool {
+    if !jpeg.starts_with(&[0xFF, 0xD8]) {
+        return false;
+    }
+    // Header segments up to the first scan, by their lengths (an EXIF
+    // thumbnail inside APP1 is skipped with it).
+    let mut at = 2;
+    loop {
+        match jpeg.get(at..at + 4) {
+            Some([0xFF, 0xFF, ..]) => at += 1,
+            Some([0xFF, 0xDA, high, low]) => {
+                at += 2 + usize::from(u16::from_be_bytes([*high, *low]));
+                break;
+            }
+            Some([0xFF, marker, high, low]) if !matches!(marker, 0xD8 | 0xD9) => {
+                at += 2 + usize::from(u16::from_be_bytes([*high, *low]));
+            }
+            _ => return false,
+        }
+    }
+    // In entropy-coded data 0xFF is followed by 0x00 (stuffed) or a
+    // restart marker; any other marker before the end is another scan's
+    // tables or the scan itself.
+    let mut data = jpeg.get(at..).unwrap_or_default().iter();
+    while let Some(&byte) = data.next() {
+        if byte != 0xFF {
+            continue;
+        }
+        match data.as_slice().first() {
+            Some(0x00 | 0xD0..=0xD7 | 0xFF) => {}
+            Some(0xD9) | None => return true,
+            Some(_) => return false,
+        }
+    }
+    true
+}
+
+/// `jpeg` decoded to RGB by libjpeg-turbo at the smallest DCT scale (k/8)
+/// whose image still covers its fit into a `size` × `size` square (at full
+/// size when that is smaller); `None` for a JPEG it does not decode
+/// (`decodes_as_tile`, `single_scan`).
+fn decode_jpeg_covering(jpeg: &[u8], size: u32) -> Option<DynamicImage> {
+    let header = turbojpeg::read_header(jpeg).ok()?;
+    if !decodes_as_tile(&header) || !single_scan(jpeg) {
+        return None;
+    }
+    let (width, height) = (header.width as f64, header.height as f64);
+    let fit = (f64::from(size) / width).min(f64::from(size) / height);
+    let want = ((width * fit).ceil() as u32, (height * fit).ceil() as u32);
+    let factor =
+        crate::embedded_still::decode_scale((header.width as u32, header.height as u32), want);
+    let scaled = header.scaled(factor);
+    let mut decompressor = turbojpeg::Decompressor::new().ok()?;
+    decompressor.set_scaling_factor(factor).ok()?;
+    let mut pixels = vec![0u8; 3 * scaled.width * scaled.height];
+    decompressor
+        .decompress(
+            jpeg,
+            turbojpeg::Image {
+                pixels: &mut pixels[..],
+                width: scaled.width,
+                pitch: 3 * scaled.width,
+                height: scaled.height,
+                format: turbojpeg::PixelFormat::RGB,
+            },
+        )
+        .ok()?;
+    image::RgbImage::from_raw(scaled.width as u32, scaled.height as u32, pixels)
+        .map(DynamicImage::ImageRgb8)
 }
 
 /// A photograph to import, as the import dialog's previews read it.
@@ -4588,6 +4722,96 @@ mod source_preview_tests {
         assert!(read_import_source(&card.join("GONE.DNG")).is_none());
     }
 
+    /// The import grid's tile of a RAW on a card is made from the embedded
+    /// JPEG's byte ranges alone (`import_tile_image`), decoded at a DCT
+    /// scale: the same photograph, turned and sized as the full read made
+    /// it (`source_preview_image`), and only a few levels apart.
+    #[test]
+    fn a_cards_raw_tile_is_read_from_its_jpeg_alone_and_matches_the_full_read() {
+        let directory = tempfile::tempdir().unwrap();
+        let card = directory.path().join("DCIM/100MSDCF");
+        fs::create_dir_all(&card).unwrap();
+        let raw = card.join("DSC00001.DNG");
+        fs::write(&raw, raw_with_embedded_jpeg(&jpeg_bytes(2400, 1600), 6)).unwrap();
+        assert!(read_import_into_memory(&raw));
+
+        let tile = import_tile_image(&raw, 320).expect("tile from the JPEG's ranges");
+        // At 1/4 (600 × 400 covers a 320 × 214 tile; 1/8 would not), turned.
+        assert_eq!(tile.dimensions(), (400, 600));
+        let full = source_preview_image(&raw, 320).unwrap();
+        let (tile, full) = (
+            encode_thumbnail(&tile, 320).unwrap(),
+            encode_thumbnail(&full, 320).unwrap(),
+        );
+        let (tile, full) = (
+            image::load_from_memory(&tile).unwrap().to_rgb8(),
+            image::load_from_memory(&full).unwrap().to_rgb8(),
+        );
+        assert_eq!(tile.dimensions(), full.dimensions());
+        let difference = tile
+            .as_raw()
+            .iter()
+            .zip(full.as_raw())
+            .map(|(a, b)| f64::from(a.abs_diff(*b)))
+            .sum::<f64>()
+            / tile.as_raw().len() as f64;
+        assert!(difference < 3.0, "mean difference {difference}");
+        assert_eq!(
+            source_preview_jpeg(&raw, 320)
+                .map(|jpeg| image::load_from_memory(&jpeg).unwrap().dimensions()),
+            Some(tile.dimensions())
+        );
+        // Not a RAW, or no JPEG: the full read as before.
+        let photo = card.join("IMG_0001.JPG");
+        fs::write(&photo, jpeg_bytes(1800, 1200)).unwrap();
+        assert!(import_tile_image(&photo, 320).is_none());
+        assert!(source_preview_jpeg(&photo, 320).is_some());
+    }
+
+    /// The tile decoder takes only what a camera writes and the full read's
+    /// decoder would take: a progressive or oversized JPEG is left to the full
+    /// read with its limits (a crafted RAW in a folder opened for import).
+    #[test]
+    fn the_tile_decoder_leaves_progressive_and_oversized_jpegs_to_the_full_read() {
+        let baseline = jpeg_bytes(640, 480);
+        let header = turbojpeg::read_header(&baseline).unwrap();
+        assert!(decodes_as_tile(&header));
+        assert!(decode_jpeg_covering(&baseline, 320).is_some());
+        let mut huge = header;
+        (huge.width, huge.height) = (20_000, 20_000);
+        assert!(!decodes_as_tile(&huge));
+        // One scan; a second scan before the end (components in separate
+        // sequential scans) is left to the full read.
+        assert!(single_scan(&baseline));
+        let mut two_scans = baseline[..baseline.len() - 2].to_vec();
+        two_scans.extend([0xFF, 0xDA, 0x00, 0x08, 0x01, 0x01, 0x00, 0x00, 0x3F, 0x00]);
+        two_scans.extend([0x12, 0x34, 0xFF, 0xD9]);
+        assert!(!single_scan(&two_scans));
+        assert!(decode_jpeg_covering(&two_scans, 320).is_none());
+        assert!(!single_scan(b"not a jpeg"));
+
+        let pixels = image::RgbImage::from_pixel(640, 480, image::Rgb([40, 80, 120]));
+        let mut compressor = turbojpeg::Compressor::new().unwrap();
+        compressor.set_progressive(true).unwrap();
+        let progressive = compressor
+            .compress_to_vec(turbojpeg::Image {
+                pixels: pixels.as_raw().as_slice(),
+                width: 640,
+                pitch: 640 * 3,
+                height: 480,
+                format: turbojpeg::PixelFormat::RGB,
+            })
+            .unwrap();
+        assert!(turbojpeg::read_header(&progressive).unwrap().is_progressive);
+        assert!(decode_jpeg_covering(&progressive, 320).is_none());
+        // Its RAW still gets a tile, from the full read.
+        let directory = tempfile::tempdir().unwrap();
+        let raw = directory.path().join("DSC00002.DNG");
+        fs::write(&raw, raw_with_embedded_jpeg(&progressive, 1)).unwrap();
+        assert!(import_tile_image(&raw, 320).is_none());
+        assert!(source_preview_jpeg(&raw, 320).is_some());
+    }
+
     /// The import dialog's large view: a RAW's embedded camera JPEG at its
     /// full size (bigger than the grid's preview, upright), a JPEG file's own
     /// bytes, other images scaled to the requested size; sources only read.
@@ -4775,6 +4999,149 @@ mod source_preview_tests {
                 times[times.len() - 1]
             );
         }
+    }
+
+    /// Each photograph's import tile in `INGEST_PREVIEW_DIR` made from its
+    /// JPEG's ranges (`import_tile_image`) beside the one the full read makes
+    /// (`source_preview_image`): sizes and mean difference per channel
+    /// value, or "full read" where the ranges give none. With
+    /// `INGEST_PREVIEW_OUT` (a folder it creates; refused if it exists) both
+    /// are written there to look at.
+    /// `cargo test -p rawtonic-app --lib compares_import_tiles -- --ignored
+    /// --nocapture`.
+    #[test]
+    #[ignore = "needs INGEST_PREVIEW_DIR"]
+    fn compares_import_tiles() {
+        let directory = std::env::var("INGEST_PREVIEW_DIR").expect("INGEST_PREVIEW_DIR");
+        // A new folder: nothing in it to overwrite.
+        let out = std::env::var("INGEST_PREVIEW_OUT").ok().map(|out| {
+            let out = PathBuf::from(out);
+            fs::create_dir(&out).expect("INGEST_PREVIEW_OUT must not exist yet");
+            out
+        });
+        let mut files: Vec<_> = fs::read_dir(directory)
+            .unwrap()
+            .flatten()
+            .map(|entry| entry.path())
+            .filter(|path| crate::formats::is_supported_image_file(path))
+            .collect();
+        files.sort();
+        let tile = |image: &DynamicImage| {
+            image::load_from_memory(&encode_thumbnail(image, 320).unwrap())
+                .unwrap()
+                .to_rgb8()
+        };
+        for path in files {
+            let name = path.file_name().unwrap().to_string_lossy().to_string();
+            let Some(new) = import_tile_image(&path, 320) else {
+                println!("{name}: full read");
+                continue;
+            };
+            let Some(old) = source_preview_image(&path, 320) else {
+                println!("{name}: ranges only, the full read gives none");
+                continue;
+            };
+            let (new, old) = (tile(&new), tile(&old));
+            let difference = (new.dimensions() == old.dimensions()).then(|| {
+                new.as_raw()
+                    .iter()
+                    .zip(old.as_raw())
+                    .map(|(a, b)| f64::from(a.abs_diff(*b)))
+                    .sum::<f64>()
+                    / new.as_raw().len() as f64
+            });
+            println!(
+                "{name}: ranges {:?}, full read {:?}, mean difference {difference:?}",
+                new.dimensions(),
+                old.dimensions()
+            );
+            if let Some(out) = &out {
+                // Published without replacing anything (two names that
+                // differ in case only on a case-insensitive volume fail).
+                for (image, kind) in [(&new, "ranges"), (&old, "full")] {
+                    let mut png = Cursor::new(Vec::new());
+                    image.write_to(&mut png, image::ImageFormat::Png).unwrap();
+                    let mut temp = tempfile::NamedTempFile::new_in(out).unwrap();
+                    std::io::Write::write_all(&mut temp, png.get_ref()).unwrap();
+                    rawtonic_fs::no_clobber::persist(temp, &out.join(format!("{name}.{kind}.png")))
+                        .expect("comparison file not written over another");
+                }
+            }
+        }
+    }
+
+    /// The import grid's previews of the photographs in `INGEST_PREVIEW_DIR`
+    /// (use copies; a `DCIM` folder counts as a card) made 4 (`INGEST_PREVIEW_WORKERS`) at a time in
+    /// name order, as the dialog's queue asks for them
+    /// (`createThumbnailQueue`): time to the first and to the last preview
+    /// and the bytes this process read from the disk (`/proc/self/io`,
+    /// Linux; drop the files' cache first for a cold read). Not the IPC or
+    /// the webview's decode. `cargo test -p rawtonic-app --release --lib
+    /// times_import_grid -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "needs INGEST_PREVIEW_DIR"]
+    fn times_import_grid() {
+        let directory = std::env::var("INGEST_PREVIEW_DIR").expect("INGEST_PREVIEW_DIR");
+        let mut files: Vec<_> = fs::read_dir(directory)
+            .unwrap()
+            .flatten()
+            .map(|entry| entry.path())
+            .filter(|path| crate::formats::is_supported_image_file(path))
+            .collect();
+        files.sort();
+        let read_bytes = || {
+            fs::read_to_string("/proc/self/io")
+                .ok()
+                .and_then(|io| {
+                    io.lines()
+                        .find_map(|line| line.strip_prefix("read_bytes: "))
+                        .and_then(|value| value.trim().parse::<u64>().ok())
+                })
+                .unwrap_or(0)
+        };
+        // As many at a time as the dialog's queue (`INGEST_PREVIEW_WORKERS`).
+        let workers = std::env::var("INGEST_PREVIEW_WORKERS")
+            .ok()
+            .and_then(|n| n.parse().ok())
+            .unwrap_or(4);
+        let before = read_bytes();
+        let next = std::sync::atomic::AtomicUsize::new(0);
+        let done = std::sync::Mutex::new(Vec::new());
+        let started = std::time::Instant::now();
+        std::thread::scope(|scope| {
+            for _ in 0..workers {
+                scope.spawn(|| {
+                    loop {
+                        let index = next.fetch_add(1, Ordering::Relaxed);
+                        let Some(path) = files.get(index) else { break };
+                        let own = std::time::Instant::now();
+                        let jpeg = source_preview_jpeg(path, 320);
+                        done.lock().unwrap().push((
+                            started.elapsed().as_secs_f64() * 1000.0,
+                            own.elapsed().as_secs_f64() * 1000.0,
+                            jpeg.map_or(0, |jpeg| jpeg.len()),
+                        ));
+                    }
+                });
+            }
+        });
+        let read = read_bytes() - before;
+        let mut done = done.into_inner().unwrap();
+        done.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let mut own: Vec<f64> = done.iter().map(|d| d.1).collect();
+        own.sort_by(f64::total_cmp);
+        println!(
+            "{} files, {workers} at a time: first {:.0} ms, all {:.0} ms, per file median {:.1} ms max {:.1} ms, \
+             {} empty, read {:.1} MB from disk ({:.2} MB per file)",
+            done.len(),
+            done.first().map_or(0.0, |d| d.0),
+            done.last().map_or(0.0, |d| d.0),
+            own.get(own.len() / 2).copied().unwrap_or(0.0),
+            own.last().copied().unwrap_or(0.0),
+            done.iter().filter(|d| d.2 == 0).count(),
+            read as f64 / 1e6,
+            read as f64 / 1e6 / done.len().max(1) as f64
+        );
     }
 }
 

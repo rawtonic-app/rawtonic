@@ -808,6 +808,35 @@ describe('Copy or add where they are (catalogs)', () => {
     expect(navigate).toHaveBeenLastCalledWith('/Volumes/Archive/2026');
   });
 
+  it('adding photographs where they are never ejects their drive, even one counted as a card', async () => {
+    // A drive with DCIM at its top is listed as a card; "Eject after the
+    // import" was left on from an earlier card import.
+    localStorage.setItem('rawtonic.ingestEjectAfter', '1');
+    const base = vi.mocked(invoke).getMockImplementation()!;
+    vi.mocked(invoke).mockImplementation(async (command, args) => {
+      if (command === 'session_ingest_cards') return [{ mountPoint: '/Volumes/Archive', name: 'Archive' }];
+      if (command === 'session_eject_card') return null;
+      if (command === 'session_ingest')
+        return (args as { sources: string[] }).sources.map((source) => ({ source, destination: source }));
+      return base(command, args);
+    });
+    const user = userEvent.setup();
+    try {
+      await openCatalog();
+      drop(['/Volumes/Archive/2026']);
+      await waitFor(() => expect(radio(/Copy to/).checked).toBe(true));
+      await user.click(radio(/Add where they are/));
+      await user.click(screen.getByRole('button', { name: 'Add 2 photos' }));
+      await waitFor(() => expect(ingestCall()).toBeTruthy());
+      expect(ingestCall()![1]).toMatchObject({ mode: 'add' });
+      await waitFor(() => expect(screen.queryByRole('button', { name: 'Add 2 photos' })).toBeNull());
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(vi.mocked(invoke).mock.calls.some(([command]) => command === 'session_eject_card')).toBe(false);
+    } finally {
+      localStorage.removeItem('rawtonic.ingestEjectAfter');
+    }
+  });
+
   it('photographs on a card are copied; adding them is disabled with the reason', async () => {
     const user = userEvent.setup();
     await openCatalog();

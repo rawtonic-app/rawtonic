@@ -2164,7 +2164,9 @@ export default function SessionWorkspace({ onNavigate, onSelectAlbum, nativeTitl
             albumError = String(e);
           }
       }
-      const card = cancelRequested.current ? null : cardToEject(eject, files, results);
+      // Only a copy ejects: photographs added where they are stay on that
+      // drive, and taking it away would leave them offline.
+      const card = cancelRequested.current || adding ? null : cardToEject(eject, files, results);
       if (card)
         void invoke(Invokes.SessionEjectCard, { mountPoint: card })
           .then(() => notify.success(t('session.ingest.ejected', { name: cardName(card) })))

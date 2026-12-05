@@ -187,8 +187,14 @@ mod full_screen {
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
                 .finished(Instant::now(), is_full_screen(window));
+            // AppKit ignores a toggle from inside its own did-enter/exit
+            // notification (FSZ1: leaving the photo-only F during the enter
+            // animation left the window in full screen): toggle once the
+            // run loop has finished the change.
             if again {
-                toggle(window);
+                let () = msg_send![window, performSelector: sel!(toggleFullScreen:)
+                                                 withObject: std::ptr::null_mut::<Object>()
+                                                 afterDelay: 0.0f64];
             }
         }
     }

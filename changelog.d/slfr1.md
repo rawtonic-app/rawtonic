@@ -1,0 +1,3 @@
+### Fixes
+
+- **A pointer-clicked Develop slider no longer keeps a blue focus box after the drag.** Dragging a tone slider, for example Shadows, focused its track the way the keyboard does, so in WebKit (macOS and other browsers) the blue ring for the keyboard's focus stayed drawn around the track after you let go. Lightroom and Capture One show nothing after a click. The track now remembers that its focus came from the pointer and the app draws no ring for that focus, while a track you reach with Tab or the arrow keys keeps its ring and the arrow keys after a click keep working as before.

@@ -25,6 +25,37 @@ impl fmt::Display for ReadFileError {
     }
 }
 
+/// The system's read-ahead of the open `file` on (as for a file opened) or
+/// off: macOS `F_RDAHEAD`, Linux `POSIX_FADV_RANDOM` / `POSIX_FADV_NORMAL`;
+/// nothing elsewhere. Off for reads of a few known ranges (a header, an
+/// embedded preview): the system otherwise reads on beyond them, on a card
+/// at the card's speed (`preview_ranges`). A failure leaves it as it was.
+pub fn set_read_ahead(file: &fs::File, on: bool) {
+    #[cfg(target_os = "macos")]
+    {
+        use std::os::fd::AsRawFd;
+        // SAFETY: an fcntl of an open descriptor with an int argument.
+        unsafe {
+            libc::fcntl(file.as_raw_fd(), libc::F_RDAHEAD, libc::c_int::from(on));
+        }
+    }
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::fd::AsRawFd;
+        let advice = if on {
+            libc::POSIX_FADV_NORMAL
+        } else {
+            libc::POSIX_FADV_RANDOM
+        };
+        // SAFETY: advice on an open descriptor over its whole length.
+        unsafe {
+            libc::posix_fadvise(file.as_raw_fd(), 0, 0, advice);
+        }
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    let _ = (file, on);
+}
+
 /// Maps a source file read-only, refusing empty, missing or locked files.
 pub fn read_file_mapped(path: &Path) -> Result<Mmap, ReadFileError> {
     read_file_mapped_with_metadata(path).map(|(mmap, _)| mmap)

@@ -340,7 +340,8 @@ pub fn classify_medium(path: &Path, media: &rawtonic_fs::volume::MediaInfo) -> M
     let dcim = path
         .components()
         .any(|c| c.as_os_str().eq_ignore_ascii_case("DCIM"));
-    let removable_mount = media.removable.is_none()
+    let removable_mount = cfg!(target_os = "linux")
+        && media.removable.is_none()
         && media
             .mount_point
             .as_deref()
@@ -1154,20 +1155,27 @@ mod tests {
             ),
             Medium::Disk
         );
-        // Linux: the system does not say; a removable-media mount point is a card.
+        // Linux: the system does not say; a removable-media mount point is a
+        // card. Elsewhere such a path is only a folder name (a macOS drive
+        // without MNT_REMOVABLE also says nothing, and stays a drive).
+        let linux_card = if cfg!(target_os = "linux") {
+            Medium::Card
+        } else {
+            Medium::Disk
+        };
         assert_eq!(
             classify_medium(
                 Path::new("/run/media/me/SD/A.NEF"),
                 &info(None, Some("/run/media/me/SD"))
             ),
-            Medium::Card
+            linux_card
         );
         assert_eq!(
             classify_medium(
                 Path::new("/media/me/CARD/A.NEF"),
                 &info(None, Some("/media/me/CARD"))
             ),
-            Medium::Card
+            linux_card
         );
         // …but sysfs saying "fixed" wins over the mount point.
         assert_eq!(
