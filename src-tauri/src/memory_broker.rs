@@ -1808,6 +1808,10 @@ pub(crate) fn describe(wait: Wait) -> String {
         Wait::Visible => "the photo's decode or a frame of it is under way".into(),
         Wait::Asked => "a request of the photographer waits or runs".into(),
         Wait::Stopping => "speculative work cancelled for it is stopping".into(),
+        Wait::LoadAhead => {
+            "its model's load made ahead is under way; it takes the loaded model when that ends"
+                .into()
+        }
         Wait::Memory { room, need } => {
             format!("{} MB free for it of {} MB needed", room / MB, need / MB)
         }
@@ -2717,6 +2721,46 @@ mod tests {
         drop(alone);
         drop(admit(1100, 1, wait).expect("alone photo finished"));
         assert!(estimates().is_empty());
+    }
+
+    /// G74 should_fix (AIMEM5, PR #1330): `take_subject` on a two-part grant.
+    /// The Subject part is handed out exactly once, the photo part stays with
+    /// the photo (still counted in the broker until the admission is
+    /// dropped), a second call returns `None`, and dropping the handed-out
+    /// Subject releases its part so the broker's ledger ends at zero.
+    #[test]
+    fn take_subject_hands_out_the_subject_exactly_once_and_releases_it_on_drop() {
+        let broker: &'static Broker = Box::leak(Box::new(Broker::new()));
+        let run = Arc::new(ExportRun::default());
+        let mut admission = test_export_admission_on_with_subject(broker, &run);
+        // A two-part grant: the photo and the Subject reservation both count.
+        assert_eq!(broker.held().len(), 2);
+        assert!(run.state.lock().unwrap().subject_running);
+        assert_eq!(running(&run), 1);
+
+        // The Subject part is handed out once and the photo part stays held.
+        let subject = admission.take_subject().expect("Subject part handed out");
+        assert_eq!(broker.held().len(), 2);
+        assert_eq!(running(&run), 1);
+        assert!(
+            admission.take_subject().is_none(),
+            "a second call hands out nothing"
+        );
+        // Taking the Subject does not end it: the run is still counting the
+        // handed-out guard, so the next photo with a Subject mask still waits
+        // for this one's detection.
+        assert!(run.state.lock().unwrap().subject_running);
+
+        // The handed-out Subject releases its reservation; only the photo remains.
+        drop(subject);
+        assert!(!run.state.lock().unwrap().subject_running);
+        assert_eq!(broker.held().len(), 1);
+        assert_eq!(running(&run), 1);
+
+        // Dropping the admission releases the photo part: ledger at zero.
+        drop(admission);
+        assert!(broker.held().is_empty());
+        assert_eq!(running(&run), 0);
     }
 
     #[test]

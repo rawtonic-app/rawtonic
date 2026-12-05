@@ -1603,6 +1603,8 @@ async fn auto_mask_attempt(
                         ),
                     on_cpu: rawtonic_onnx::models_run_on_cpu_only(),
                     loaded: model_loaded(ai_state, kind),
+                    load_ahead: kind == AutoMask::Subject
+                        && crate::ai_ahead::subject_load_ahead_running(),
                     pixels: u64::from(loaded.image.width()) * u64::from(loaded.image.height()),
                     warp_shared: crate::editor_preview::full_warped_image_shared(
                         &app_handle.state::<crate::state::develop::DevelopSession>(),
@@ -2375,6 +2377,10 @@ struct AskedEstimate {
     on_cpu: bool,
     /// The model is loaded already.
     loaded: bool,
+    /// A load of the model made ahead runs now
+    /// (`ai_ahead::subject_load_ahead_running`): the run cannot start before
+    /// it ends and takes the loaded model then (G74/AILPB3).
+    load_ahead: bool,
     /// The open photo's full-resolution pixels.
     pixels: u64,
     /// The photo's full-resolution warped image is cached or being built
@@ -2523,6 +2529,7 @@ fn asked_request(e: &AskedEstimate) -> rawtonic_runtime::memory_budget::Request 
         let after = if after > 0 { base + kept + after } else { 0 };
         Request::new(Class::Asked, label, (base + LOW_PEAK_RUN).max(after))
             .reduced((base + LOW_PEAK_RUN_REDUCED).max(after))
+            .after_load_ahead(e.load_ahead && !e.loaded)
     } else {
         let job = match e.kind {
             AutoMask::Subject => crate::ai_ahead::AheadJob::Subject,
@@ -3192,6 +3199,8 @@ pub async fn preload_ai_mask_models(
             continue;
         }
         let start = std::time::Instant::now();
+        // A click meanwhile takes this load over (G74/AILPB3).
+        let _load_ahead = (kind == AutoMask::Subject).then(crate::ai_ahead::subject_load_ahead);
         let loaded = network(&ai_state, &app_handle, kind, false)
             .await
             .inspect_err(|e| log::warn!("AI {name} mask: ahead model load failed: {e}"))?;
@@ -3402,6 +3411,10 @@ pub async fn warm_up_ai_mask_models(
                 return Ok(());
             }
             let _running = ai_state.lifecycle.run();
+            // A Subject click meanwhile waits for this load rather than run
+            // its reduced plan beside it, and takes the loaded model over
+            // (G74/AILPB3).
+            let _load_ahead = (kind == AutoMask::Subject).then(crate::ai_ahead::subject_load_ahead);
             let outcome = warm_up_model(
                 async {
                     network(&ai_state, &app_handle, kind, false)
@@ -3932,6 +3945,7 @@ mod tests {
             low_peak: true,
             on_cpu: true,
             loaded: false,
+            load_ahead: false,
             pixels: 8256 * 6192,
             warp_shared: false,
             frame_rebuilds: false,
@@ -3984,6 +3998,7 @@ mod tests {
             low_peak: true,
             on_cpu: true,
             loaded: false,
+            load_ahead: false,
             pixels: 8256 * 6192,
             frame_rebuilds: false,
         });
@@ -3997,6 +4012,7 @@ mod tests {
             low_peak: false,
             on_cpu: false,
             loaded: true,
+            load_ahead: false,
             pixels: 45_000_000,
             warp_shared: false,
             frame_rebuilds: false,
@@ -4009,6 +4025,7 @@ mod tests {
             low_peak: true,
             on_cpu: true,
             loaded: false,
+            load_ahead: false,
             pixels: 45_000_000,
             warp_shared: false,
             frame_rebuilds: false,
@@ -4030,6 +4047,7 @@ mod tests {
                 low_peak: true,
                 on_cpu: true,
                 loaded,
+                load_ahead: false,
                 pixels,
                 warp_shared,
                 frame_rebuilds,
@@ -4054,6 +4072,7 @@ mod tests {
             low_peak: true,
             on_cpu: true,
             loaded: true,
+            load_ahead: false,
             pixels,
             warp_shared: false,
             frame_rebuilds: true,
@@ -4080,6 +4099,7 @@ mod tests {
                 low_peak: true,
                 on_cpu: true,
                 loaded: false,
+                load_ahead: false,
                 pixels,
                 warp_shared: false,
                 frame_rebuilds,
@@ -4290,11 +4310,43 @@ mod tests {
             low_peak: true,
             on_cpu: true,
             loaded: false,
+            load_ahead: false,
             pixels,
             warp_shared: false,
             frame_rebuilds: false,
         });
         assert_eq!(click.need, cold);
+    }
+
+    /// G74/AILPB3: a Subject click while a load of its model made ahead runs
+    /// tells the budget so (it waits for that load rather than run its
+    /// reduced plan beside it); with the model loaded, or Sky, it does not.
+    #[test]
+    fn a_click_during_a_subject_load_made_ahead_takes_that_load_over() {
+        let estimate = |kind, low_peak, loaded, load_ahead| AskedEstimate {
+            kind,
+            origin: Origin::Click,
+            low_peak,
+            on_cpu: true,
+            loaded,
+            load_ahead,
+            pixels: 6048 * 4024,
+            warp_shared: false,
+            frame_rebuilds: false,
+        };
+        let click = asked_request(&estimate(AutoMask::Subject, true, false, true));
+        assert!(click.load_ahead);
+        assert!(click.reduced.is_some());
+        assert!(!asked_request(&estimate(AutoMask::Subject, true, false, false)).load_ahead);
+        assert!(!asked_request(&estimate(AutoMask::Subject, true, true, true)).load_ahead);
+        assert!(!asked_request(&estimate(AutoMask::Sky, false, false, true)).load_ahead);
+        // The marker the warm-up and the preload hold while they load.
+        let before = crate::ai_ahead::subject_load_ahead_running();
+        {
+            let _load = crate::ai_ahead::subject_load_ahead();
+            assert!(crate::ai_ahead::subject_load_ahead_running());
+        }
+        assert_eq!(crate::ai_ahead::subject_load_ahead_running(), before);
     }
 
     /// The admission `auto_mask` runs for a pending layer, on the app's

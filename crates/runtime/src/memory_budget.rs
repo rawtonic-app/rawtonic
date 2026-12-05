@@ -176,6 +176,10 @@ pub struct Request {
     /// leaves no click reserve then (G74/BRK2 review: a click waiting for
     /// memory blocked the download that would have let it fit).
     pub serves_asked: bool,
+    /// The model this request loads is being loaded by work made ahead
+    /// (`after_load_ahead`): with its full plan short it waits for that load
+    /// rather than run its reduced plan (`Wait::LoadAhead`).
+    pub load_ahead: bool,
     /// Bytes both plans need beyond their corrected estimates (`more`).
     pub more: u64,
     /// The photo pixels its estimate scales with (`per_pixels` /
@@ -202,6 +206,7 @@ impl Request {
             visible_wait: ASKED_WAITS_FOR_VISIBLE,
             fits_only: false,
             serves_asked: false,
+            load_ahead: false,
             more: 0,
             pixels: 0,
             fixed_need: 0,
@@ -224,6 +229,18 @@ impl Request {
 
     pub fn serves_asked(mut self) -> Self {
         self.serves_asked = true;
+        self
+    }
+
+    /// A P1 whose model a load made ahead is loading now (G74/AILPB3): it
+    /// cannot run before that load ends (the model's loader is held), and
+    /// what the load allocates while it builds its session is out of the
+    /// room only until it ends. With the full plan short it waits for the
+    /// load's end, then takes the loaded model with the room that comes back,
+    /// instead of starting on the reduced plan beside the load and loading
+    /// the model a second time for it. A full plan that fits starts at once.
+    pub fn after_load_ahead(mut self, running: bool) -> Self {
+        self.load_ahead = running;
         self
     }
 
@@ -282,6 +299,9 @@ pub enum Wait {
     Asked,
     /// Speculative work cancelled for this request has not stopped yet.
     Stopping,
+    /// A load made ahead of the model this request loads is under way, and
+    /// only its reduced plan would fit beside it (`Request::after_load_ahead`).
+    LoadAhead,
     /// The room is below the request's need (estimate + reserve).
     Memory { room: u64, need: u64 },
 }
@@ -455,6 +475,10 @@ pub fn decide(request: &Request, situation: &Situation) -> Decision {
             if let Some(reduced) = request.reduced {
                 let short = reduced.saturating_sub(room);
                 if situation.reclaimable >= short || !request.fits_only {
+                    // It could not run before the load ends anyway.
+                    if request.load_ahead {
+                        return Decision::Wait(Wait::LoadAhead);
+                    }
                     return grant(Plan::Reduced, short.min(situation.reclaimable));
                 }
             }
@@ -1234,6 +1258,16 @@ impl Broker {
                 .saturating_sub(unspent(&others, now.app));
             if reservation.plan == Plan::Full
                 && room_now < request.need
+                && request.reduced.is_some()
+                && request.load_ahead
+            {
+                // Only the reduced plan's room came back: it waits for the
+                // load made ahead as `decide` has it (G74/AILPB3).
+                self.withdraw(reservation);
+                return Err(Wait::LoadAhead);
+            }
+            if reservation.plan == Plan::Full
+                && room_now < request.need
                 && let Some(reduced) = request.reduced
             {
                 self.with(|inner| {
@@ -1693,6 +1727,77 @@ mod tests {
         ));
     }
 
+    /// G74/AILPB3 (Lenovo 680M, AILPBM e1/e2): a Subject click during an
+    /// export while the low-peak graph's build made ahead was loading got its
+    /// reduced plan beside the load after 7.7-10.9 s, then waited for the
+    /// load anyway (the loader is held), loaded the model again without its
+    /// arena and ran 25 s instead of 17.5 s. It waits for the load instead.
+    #[test]
+    fn a_click_waits_for_its_model_loaded_ahead_rather_than_run_reduced() {
+        let click = Request::new(Class::Asked, "AI subject click", 3492 * MB)
+            .reduced(2392 * MB)
+            .exclusive()
+            .only_when_it_fits();
+        // The load made ahead: non-cancellable speculative work.
+        let load = [held(1, Class::Speculative, 1962 * MB, 3000 * MB)];
+        // AILPBM e1 at the grant: room 2421 MB (4010 available).
+        let r = reading(4010 * MB, 5489 * MB);
+        let s = situation(&load, r);
+        assert_eq!(
+            decide(&click, &s),
+            Decision::Grant {
+                plan: Plan::Reduced,
+                reclaim: 0
+            }
+        );
+        assert_eq!(
+            decide(&click.after_load_ahead(true), &s),
+            Decision::Wait(Wait::LoadAhead)
+        );
+        // Not delayed when the full plan fits beside the load.
+        let roomy = reading(6000 * MB, 5489 * MB);
+        assert_eq!(
+            decide(&click.after_load_ahead(true), &situation(&load, roomy)),
+            Decision::Grant {
+                plan: Plan::Full,
+                reclaim: 0
+            }
+        );
+        // Reclaiming covers the full plan: it starts with it.
+        let mut s = situation(&load, r);
+        s.reclaimable = 1100 * MB;
+        assert_eq!(
+            decide(&click.after_load_ahead(true), &s),
+            Decision::Grant {
+                plan: Plan::Full,
+                reclaim: 1_067_900_000
+            }
+        );
+        // Neither plan fits: it waits for memory as before (the
+        // photographer is told).
+        let short = reading(3000 * MB, 5489 * MB);
+        assert!(matches!(
+            decide(&click.after_load_ahead(true), &situation(&load, short)),
+            Decision::Wait(Wait::Memory { .. })
+        ));
+        // The load ended: the model is loaded, the click asks without it
+        // (−1000 MB) and the load's transient is back in `available`
+        // (AILPBM e1: 5561 MB 2 s later): the full plan.
+        let after = reading(5561 * MB, 4282 * MB);
+        let loaded = Request::new(Class::Asked, "AI subject click", 2492 * MB)
+            .reduced(1392 * MB)
+            .exclusive()
+            .only_when_it_fits()
+            .after_load_ahead(false);
+        assert_eq!(
+            decide(&loaded, &situation(&[], after)),
+            Decision::Grant {
+                plan: Plan::Full,
+                reclaim: 0
+            }
+        );
+    }
+
     #[test]
     fn a_click_reclaims_then_falls_back_to_its_reduced_plan() {
         let click = Request::new(Class::Asked, "subject", 3 * GB)
@@ -2077,6 +2182,32 @@ mod tests {
         assert_eq!(granted.reclaimed, vec![("shared cache", GB)]);
         assert_eq!(granted.reservation.plan(), Plan::Reduced);
         assert_eq!(granted.reservation.estimate(), 2 * GB);
+    }
+
+    /// G74/AILPB3 review r1: while its model's load made ahead runs, a click
+    /// whose reclaim brings back only the reduced plan's room waits for the
+    /// load rather than keep the reduced plan, and holds nothing meanwhile.
+    #[test]
+    fn a_reclaim_short_of_the_full_plan_waits_for_a_load_made_ahead() {
+        let b = broker();
+        static PROMISED: AtomicU64 = AtomicU64::new(GB);
+        b.register_reclaim(
+            "shared cache",
+            1,
+            || PROMISED.load(Ordering::SeqCst),
+            || PROMISED.store(0, Ordering::SeqCst),
+        );
+        let r = || reading(4 * GB, 3 * GB);
+        let click = Request::new(Class::Asked, "subject click", 3 * GB)
+            .reduced(2 * GB)
+            .exclusive()
+            .after_load_ahead(true);
+        assert_eq!(
+            b.try_reserve(click, &r, false, Duration::ZERO, None)
+                .unwrap_err(),
+            Wait::LoadAhead
+        );
+        assert!(b.held().is_empty());
     }
 
     #[test]

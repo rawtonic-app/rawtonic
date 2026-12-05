@@ -16,6 +16,8 @@
 # Rust tests use cargo-nextest when installed (faster), else cargo test.
 set -eu
 cd "$(dirname "$0")/.."
+# Compiler cache on hosts that opt in (RAWTONIC_SCCACHE=1); no-op elsewhere.
+. scripts/sccache_env.sh
 QUICK=0; BRIEF=0; CHANGED=0; BENCH=0
 for arg in "$@"; do
   case "$arg" in
@@ -245,6 +247,7 @@ other_gates() {
   run "scripts: GPU gate path filter" python3 scripts/changed_scope_test.py
   run "scripts: changelog gate test" python3 scripts/changelog_gate_test.py
   run "scripts: ship.sh test" sh scripts/ship_test.sh
+  run "scripts: compiler cache helper" sh scripts/sccache_env_test.sh
   run "scripts: UI shots path filter" python3 scripts/tests/test_ui_scope.py
   run "scripts: silent revert guard" python3 scripts/tests/test_ship_reverts.py
   run "scripts: macOS packaging test" python3 scripts/package_macos_test.py
