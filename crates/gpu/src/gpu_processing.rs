@@ -16786,6 +16786,13 @@ fn render_dynamic_image(
             "[PERF] {}",
             serde_json::json!({
                 "stage": "display_frame_bound", "frame": display.frame_serial,
+                // Whether the frame is of the photograph asked for last
+                // (None: none asked for, or a frame of no known photograph).
+                "of_asked": display
+                    .asked_for
+                    .as_deref()
+                    .zip(display.frame_path.as_deref())
+                    .map(|(asked, frame)| asked == frame),
                 "epoch_ms": crate::performance::epoch_ms()
             })
         );
