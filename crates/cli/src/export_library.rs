@@ -20,6 +20,31 @@ pub fn registered(settings: &Path) -> Result<Vec<PathBuf>> {
     Ok(registry.recent_libraries.unwrap_or_default())
 }
 
+/// Whether a library of `known` (the list read when the export started) or
+/// one the app's list names *now* manages `path`. Asked again right before
+/// a file is replaced: a library opened or given the output folder during a
+/// long export is seen then. A list that cannot be read keeps `known` alone
+/// (said once in the log); an unreadable library counts as managing it.
+pub fn manages(path: &Path, known: &[PathBuf], settings: Option<&Path>) -> bool {
+    let mut all = known.to_vec();
+    let now = settings
+        .map(registered)
+        .unwrap_or_else(|| Err(anyhow::anyhow!("no application data folder")));
+    match now {
+        Ok(now) => all.extend(now),
+        Err(e) => {
+            static SAID: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+            if !SAID.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                eprintln!(
+                    "Rawtonic: the app's list of recent libraries cannot be read ({e:#}); \
+                     only the libraries known at the start are checked before replacing a file"
+                );
+            }
+        }
+    }
+    owner(path, None, &all).map_or(true, |owner| owner.is_some())
+}
+
 pub fn owner(source: &Path, selected: Option<&Path>, known: &[PathBuf]) -> Result<Option<PathBuf>> {
     let mut matches = Vec::new();
     let containing = rawtonic_catalog::layout::LibraryLayout::holding(source)
@@ -100,6 +125,21 @@ mod tests {
         let unrelated = tmp.path().join("unmanaged.tif");
         std::fs::write(&unrelated, b"synthetic").unwrap();
         assert!(owner(&unrelated, Some(&a.directory), &[]).is_err());
+        // Replace guard: a library listed only now (after the start) counts.
+        let listed = tmp.path().join("listed.json");
+        std::fs::write(
+            &listed,
+            serde_json::json!({"recentLibraries": [b.directory]}).to_string(),
+        )
+        .unwrap();
+        assert!(manages(&source, &[], Some(&listed)));
+        assert!(!manages(&unrelated, &[], Some(&listed)));
+        // Without the list the start's libraries still decide; never fewer.
+        assert!(!manages(&source, &[], None));
+        assert!(manages(&source, &known, None));
+        std::fs::write(&listed, "{broken").unwrap();
+        assert!(!manages(&source, &[], Some(&listed)));
+        assert!(manages(&source, &known, Some(&listed)));
         let settings = tmp.path().join("settings.json");
         std::fs::write(
             &settings,

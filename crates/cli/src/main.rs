@@ -1514,9 +1514,11 @@ fn export(args: ExportArgs) -> Result<()> {
     if let Some(selected) = &catalog {
         known.push(selected.clone());
     }
+    // The app's list is read again at every ask (planning and right before
+    // each swap), so a library listed during a long export is seen too.
+    let settings_file = app_data_dir().ok().map(|dir| dir.join("settings.json"));
     let is_library_photo = |path: &Path| {
-        is_library_photo(path)
-            || export_library::owner(path, None, &known).map_or(true, |owner| owner.is_some())
+        is_library_photo(path) || export_library::manages(path, &known, settings_file.as_deref())
     };
     let library_of = |source: &Path| owners.get(source).cloned().flatten();
     let photo_metadata = |photo: &str, source: &Path, sidecar: &Path| {
