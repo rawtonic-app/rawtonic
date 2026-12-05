@@ -382,6 +382,51 @@ describe('Dropping photographs onto the window', () => {
     await waitFor(() => expect(exampleText()).not.toBe('BACKEND_ONLY.RAF'));
   });
 
+  it('does not keep the JPEG example when the pair becomes one photograph again (G41)', async () => {
+    const base = vi.mocked(invoke).getMockImplementation()!;
+    let namingCalls = 0;
+    vi.mocked(invoke).mockImplementation(async (command, args) => {
+      if (command === 'session_ingest_capture_times')
+        return (args as { paths: string[] }).paths.map((path) => ({
+          time: path.endsWith('.JPG') ? '2026-10-01T09:00:00' : '2026-10-01T09:00:01',
+          subsec: null,
+          dateSource: 'original'
+        }));
+      if (command === 'session_ingest_scan')
+        return {
+          files: [
+            { path: '/Volumes/CARD/DCIM/A.JPG', size: 10, duplicate: false },
+            { path: '/Volumes/CARD/DCIM/A.ARW', size: 1_000_000, duplicate: false }
+          ],
+          truncated: false
+        };
+      if (command === 'session_naming_preview') {
+        namingCalls++;
+        // 1: pair as one photo (RAW name); 2: JPEGs separate (JPEG name);
+        // 3 (pair again) never answers.
+        if (namingCalls === 1) return { name: 'A.ARW', dateSource: 'original', sidecar: false };
+        if (namingCalls === 2) return { name: 'A.JPG', dateSource: 'original', sidecar: false };
+        return new Promise(() => {});
+      }
+      return base(command, args);
+    });
+    await open();
+    drop(['/Volumes/CARD/DCIM']);
+    const label = 'Import JPEGs next to RAW files as separate photos';
+    await screen.findByLabelText(label);
+    await waitFor(() => expect(namingCalls).toBe(1));
+    await waitFor(() => expect(exampleText()).toBe('A.ARW'));
+    fireEvent.click(screen.getByLabelText(label));
+    await waitFor(() => expect((screen.getByLabelText(label) as HTMLInputElement).checked).toBe(true));
+    await waitFor(() => expect(namingCalls).toBe(2));
+    await waitFor(() => expect(exampleText()).toBe('A.JPG'));
+    fireEvent.click(screen.getByLabelText(label));
+    await waitFor(() => expect(namingCalls).toBe(3));
+    // The JPEG example describes another photograph than the pair now: it
+    // must not stay while the pair's new example is on its way.
+    expect(exampleText()).toBe('A.ARW');
+  });
+
   it('falls back to the RAW, not the JPEG, when the naming preview request fails (G41)', async () => {
     const base = vi.mocked(invoke).getMockImplementation()!;
     vi.mocked(invoke).mockImplementation(async (command, args) => {

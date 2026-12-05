@@ -680,7 +680,9 @@ export default function SessionWorkspace({ onNavigate, onSelectAlbum, nativeTitl
   // The ingest dialog's example name made by the backend from the first
   // chosen photograph's own EXIF and card sidecar, for the template,
   // counter and photograph it was made for.
-  const [namePreview, setNamePreview] = useState<{ key: string; result: NamePreview | null } | null>(null);
+  const [namePreview, setNamePreview] = useState<{ key: string; photo: string; result: NamePreview | null } | null>(
+    null
+  );
   // The chosen photographs in the order the grid shows them (capture time or
   // file name, whatever the sort chose): the order the import copies and
   // numbers (`{seq}`) them in, and the first one is the example name's.
@@ -715,9 +717,12 @@ export default function SessionWorkspace({ onNavigate, onSelectAlbum, nativeTitl
   const previewKey = `${previewSource}\n${previewSameName.join('\n')}\n${separateJpeg}\n${template}\n${sequenceStart}\n${session?.manifest.name ?? ''}`;
   const previewWanted =
     !!previewSource && isTauri() && validNamingTemplate(template, 'ingest') && validSequenceStart(sequenceStart);
+  // The photograph the example describes (not the template): the last answer
+  // may stay on screen only while it still describes the same photograph.
+  const previewPhoto = `${previewSource}\n${previewSameName.join('\n')}\n${separateJpeg}`;
   // A request for this key is debounced or running until its answer, success
   // or failure, is stored under the key.
-  const previewPending = previewWanted && namePreview?.key !== previewKey;
+  const previewPending = previewWanted && namePreview?.key !== previewKey && namePreview?.photo === previewPhoto;
   useEffect(() => {
     if (!previewWanted || !previewSource) return;
     let current = true;
@@ -731,8 +736,8 @@ export default function SessionWorkspace({ onNavigate, onSelectAlbum, nativeTitl
         sameName: previewSameName,
         separateJpeg
       })
-        .then((result) => current && setNamePreview({ key: previewKey, result }))
-        .catch(() => current && setNamePreview({ key: previewKey, result: null }));
+        .then((result) => current && setNamePreview({ key: previewKey, photo: previewPhoto, result }))
+        .catch(() => current && setNamePreview({ key: previewKey, photo: previewPhoto, result: null }));
     }, 150);
     return () => {
       current = false;
@@ -740,6 +745,7 @@ export default function SessionWorkspace({ onNavigate, onSelectAlbum, nativeTitl
     };
   }, [
     previewKey,
+    previewPhoto,
     previewWanted,
     previewSource,
     previewSameName,
