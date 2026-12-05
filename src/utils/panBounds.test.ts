@@ -8,10 +8,13 @@ describe('viewer panning', () => {
     expect(panStep(fit, 40, 0, 25, -12)).toEqual({ dx: 0, dy: 0 });
   });
 
-  it('moves only along an axis with room, resisting beyond its edges', () => {
+  it('moves only along an axis with room and stops hard at its edges', () => {
     const wide = { minX: -800, maxX: 0, minY: 30, maxY: 30 };
     expect(panStep(wide, -100, 30, 20, 15)).toEqual({ dx: 20, dy: 0 });
-    expect(panStep(wide, 10, 30, 20, 0)).toEqual({ dx: 7, dy: 0 });
-    expect(panStep(wide, 10, 30, -20, 0)).toEqual({ dx: -20, dy: 0 });
+    expect(panStep(wide, -10, 30, 25, -10)).toEqual({ dx: 10, dy: 0 });
+    expect(panStep(wide, 0, 30, 20, 0)).toEqual({ dx: 0, dy: 0 });
+    expect(panStep(wide, -790, 30, -25, 0)).toEqual({ dx: -10, dy: 0 });
+    expect(panStep(wide, -800, 30, -20, 0)).toEqual({ dx: 0, dy: 0 });
+    expect(panStep(wide, 0, 30, -20, 0)).toEqual({ dx: -20, dy: 0 });
   });
 });

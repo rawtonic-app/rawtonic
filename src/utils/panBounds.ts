@@ -14,13 +14,12 @@ export function lockedAxes(bounds: PanBounds) {
 }
 
 /** One pan step from (`x`, `y`) by the pointer's (`dx`, `dy`): nothing on a
- * locked axis, resisted beyond the edges of a free one. */
+ * locked axis, clamped hard to the edges of a free one. */
 export function panStep(bounds: PanBounds, x: number, y: number, dx: number, dy: number) {
   const locked = lockedAxes(bounds);
-  const resist = (pos: number, d: number, min: number, max: number) =>
-    (pos < min && d < 0) || (pos > max && d > 0) ? d * 0.35 : d;
+  const clamp = (pos: number, d: number, min: number, max: number) => Math.min(max, Math.max(min, pos + d)) - pos;
   return {
-    dx: locked.x ? 0 : resist(x, dx, bounds.minX, bounds.maxX),
-    dy: locked.y ? 0 : resist(y, dy, bounds.minY, bounds.maxY)
+    dx: locked.x ? 0 : clamp(x, dx, bounds.minX, bounds.maxX),
+    dy: locked.y ? 0 : clamp(y, dy, bounds.minY, bounds.maxY)
   };
 }

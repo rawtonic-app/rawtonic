@@ -291,7 +291,6 @@ export default function Editor({ onContextMenu, transformWrapperRef }: EditorPro
   const lastPanPos = useRef<{ x: number; y: number } | null>(null);
   const lastPinch = useRef<{ dist: number; midX: number; midY: number } | null>(null);
   const panVelocityHistory = useRef<{ x: number; y: number; t: number }[]>([]);
-  const wheelSnapTimeout = useRef<number | null>(null);
   const isMiddleMousePanning = useRef(false);
   const wasPanningDisabledOnDown = useRef(false);
   const maskHitTestRef = useRef<((clientX: number, clientY: number) => boolean) | null>(null);
@@ -823,60 +822,47 @@ export default function Editor({ onContextMenu, transformWrapperRef }: EditorPro
         let { positionX: x, positionY: y } = transformStateRef.current;
         const { scale } = transformStateRef.current;
         const bounds = getTransformBounds(scale);
+        const locked = lockedAxes(bounds);
 
-        x += vx * dt;
-        y += vy * dt;
+        if (locked.x) {
+          vx = 0;
+        } else {
+          x += vx * dt;
+          if (x >= bounds.maxX) {
+            x = bounds.maxX;
+            vx = 0;
+          } else if (x <= bounds.minX) {
+            x = bounds.minX;
+            vx = 0;
+          }
+        }
+
+        if (locked.y) {
+          vy = 0;
+        } else {
+          y += vy * dt;
+          if (y >= bounds.maxY) {
+            y = bounds.maxY;
+            vy = 0;
+          } else if (y <= bounds.minY) {
+            y = bounds.minY;
+            vy = 0;
+          }
+        }
 
         const decay = Math.pow(0.994, dt);
         vx *= decay;
         vy *= decay;
 
-        let outOfBounds = false;
-        if (x > bounds.maxX || x < bounds.minX || y > bounds.maxY || y < bounds.minY) {
-          outOfBounds = true;
-        }
-
-        if (outOfBounds) {
-          vx *= 0.5;
-          vy *= 0.5;
-
-          const correction = 0.15;
-          if (x > bounds.maxX) x += (bounds.maxX - x) * correction;
-          else if (x < bounds.minX) x += (bounds.minX - x) * correction;
-
-          if (y > bounds.maxY) y += (bounds.maxY - y) * correction;
-          else if (y < bounds.minY) y += (bounds.minY - y) * correction;
-        }
-
         applyTransform(x, y, scale);
 
-        const speed = Math.hypot(vx, vy);
-
-        if (speed < 0.02 && !outOfBounds) {
-          const finalPos = clampToBounds(x, y, scale);
-          if (Math.abs(x - finalPos.x) > 0.05 || Math.abs(y - finalPos.y) > 0.05) {
-            applyTransform(finalPos.x, finalPos.y, scale);
-          }
-          return;
-        }
-
-        if (outOfBounds && speed < 0.05 && Math.abs(vx) < 0.05 && Math.abs(vy) < 0.05) {
-          const dist = Math.max(
-            x > bounds.maxX ? x - bounds.maxX : x < bounds.minX ? bounds.minX - x : 0,
-            y > bounds.maxY ? y - bounds.maxY : y < bounds.minY ? bounds.minY - y : 0
-          );
-          if (dist < 0.5) {
-            const finalPos = clampToBounds(x, y, scale);
-            applyTransform(finalPos.x, finalPos.y, scale);
-            return;
-          }
-        }
+        if (Math.hypot(vx, vy) < 0.02) return;
 
         physicsFrameId.current = requestAnimationFrame(step);
       };
       physicsFrameId.current = requestAnimationFrame(step);
     },
-    [applyTransform, cancelAnimation, getTransformBounds, clampToBounds]
+    [applyTransform, cancelAnimation, getTransformBounds]
   );
 
   const zoomToCenter = useCallback(
@@ -1119,24 +1105,10 @@ export default function Editor({ onContextMenu, transformWrapperRef }: EditorPro
         const bounds = getTransformBounds(scale);
 
         const { dx, dy } = action;
-
-        let newX = curX - dx;
-        let newY = curY - dy;
-
-        const resistance = 0.5;
-
-        if (newX > bounds.maxX) newX = bounds.maxX + (newX - bounds.maxX) * resistance;
-        else if (newX < bounds.minX) newX = bounds.minX + (newX - bounds.minX) * resistance;
-
-        if (newY > bounds.maxY) newY = bounds.maxY + (newY - bounds.maxY) * resistance;
-        else if (newY < bounds.minY) newY = bounds.minY + (newY - bounds.minY) * resistance;
-
-        applyTransform(newX, newY, scale);
-
-        if (wheelSnapTimeout.current) clearTimeout(wheelSnapTimeout.current);
-        wheelSnapTimeout.current = window.setTimeout(() => {
-          startPhysicsLoop(0, 0);
-        }, 150);
+        const step = panStep(bounds, curX, curY, -dx, -dy);
+        if (step.dx !== 0 || step.dy !== 0) {
+          applyTransform(curX + step.dx, curY + step.dy, scale);
+        }
       }
     };
 
@@ -1147,7 +1119,6 @@ export default function Editor({ onContextMenu, transformWrapperRef }: EditorPro
     cancelAnimation,
     clampToBounds,
     getTransformBounds,
-    startPhysicsLoop,
     appSettings?.canvasInputMode,
     appSettings?.zoomSpeedMultiplier,
     selectedImage,
@@ -1502,15 +1473,21 @@ export default function Editor({ onContextMenu, transformWrapperRef }: EditorPro
         const locked = lockedAxes(bounds);
         if (locked.x) vx = 0;
         if (locked.y) vy = 0;
-        const outOfBounds =
-          positionX > bounds.maxX || positionX < bounds.minX || positionY > bounds.maxY || positionY < bounds.minY;
 
-        if (Math.abs(vx) > 0.05 || Math.abs(vy) > 0.05 || outOfBounds) {
+        if (Math.abs(vx) > 0.05 || Math.abs(vy) > 0.05) {
           startPhysicsLoop(vx, vy);
+        } else if (
+          positionX > bounds.maxX ||
+          positionX < bounds.minX ||
+          positionY > bounds.maxY ||
+          positionY < bounds.minY
+        ) {
+          const clamped = clampToBounds(positionX, positionY, scale);
+          applyTransform(clamped.x, clamped.y, clamped.scale);
         }
       }
     },
-    [getTransformBounds, startPhysicsLoop, handleStraighten, setEditor]
+    [applyTransform, clampToBounds, getTransformBounds, startPhysicsLoop, handleStraighten, setEditor]
   );
 
   const handleClick = useCallback(

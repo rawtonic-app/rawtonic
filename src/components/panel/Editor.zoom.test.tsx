@@ -734,4 +734,157 @@ describe('Editor zoom', () => {
     delete (HTMLElement.prototype as { clientWidth?: number }).clientWidth;
     delete (HTMLElement.prototype as { clientHeight?: number }).clientHeight;
   });
+
+  describe('pan clamp (ZOOM1R)', () => {
+    const setUp = () => {
+      // 400 x 300 photo centred in an 800 x 300 viewer (200 px canvas on each side).
+      Object.assign(fit, {
+        width: 400,
+        height: 300,
+        offsetX: 200,
+        offsetY: 0,
+        containerWidth: 800,
+        containerHeight: 300
+      });
+      for (const dim of ['clientWidth', 'clientHeight'] as const)
+        Object.defineProperty(HTMLElement.prototype, dim, {
+          configurable: true,
+          get: () => (dim === 'clientWidth' ? fit.containerWidth : fit.containerHeight)
+        });
+    };
+
+    afterEach(() => {
+      Object.assign(fit, {
+        width: 400,
+        height: 300,
+        offsetX: 0,
+        offsetY: 0,
+        containerWidth: 400,
+        containerHeight: 300
+      });
+      delete (HTMLElement.prototype as { clientWidth?: number }).clientWidth;
+      delete (HTMLElement.prototype as { clientHeight?: number }).clientHeight;
+      useSettingsStore.setState({ appSettings: null });
+    });
+
+    it('stops trackpad scroll hard at each edge without spring-back or moving a locked axis', () => {
+      setUp();
+      const rafCalls: FrameRequestCallback[] = [];
+      vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => {
+        rafCalls.push(cb);
+        return rafCalls.length;
+      });
+      useSettingsStore.setState({ appSettings: { canvasInputMode: 'trackpad', keybinds: {} } as AppSettings });
+      const ref = createRef<TransformWrapperHandle>();
+      render(<Editor onContextMenu={() => {}} transformWrapperRef={ref} />);
+      const wrapper = ref.current!.instance.wrapperComponent!;
+      const state = () => ref.current!.instance.transformState;
+
+      // At 3x: photo is 1200 x 900. Bounds: x in [-1000, -600], y in [-600, 0].
+      act(() => ref.current!.setTransform(-800, -300, 3));
+      rafCalls.length = 0;
+
+      // Scroll past right edge (negative deltaX moves positionX positive toward maxX = -600).
+      act(() => {
+        fireEvent.wheel(wrapper, { deltaX: -500, deltaY: 0 });
+      });
+      expect(state()).toMatchObject({ positionX: -600, positionY: -300, scale: 3 });
+
+      // Scroll past left edge (minX = -1000).
+      act(() => {
+        fireEvent.wheel(wrapper, { deltaX: 900, deltaY: 0 });
+      });
+      expect(state()).toMatchObject({ positionX: -1000, positionY: -300, scale: 3 });
+
+      // Scroll past top edge (maxY = 0) and bottom edge (minY = -600).
+      act(() => {
+        fireEvent.wheel(wrapper, { deltaX: 0, deltaY: -500 });
+      });
+      expect(state()).toMatchObject({ positionX: -1000, positionY: 0, scale: 3 });
+      act(() => {
+        fireEvent.wheel(wrapper, { deltaX: 0, deltaY: 900 });
+      });
+      expect(state()).toMatchObject({ positionX: -1000, positionY: -600, scale: 3 });
+
+      // No spring-back timer or physics loop scheduled.
+      expect(rafCalls.length).toBe(0);
+      act(() => vi.advanceTimersByTime(500));
+      expect(rafCalls.length).toBe(0);
+      expect(state()).toMatchObject({ positionX: -1000, positionY: -600, scale: 3 });
+
+      // At 1.5x: photo is 600 x 450 in 800 x 300 viewer -> X is locked at -200, Y in [-150, 0].
+      act(() => ref.current!.setTransform(-200, -75, 1.5));
+      rafCalls.length = 0;
+      act(() => {
+        fireEvent.wheel(wrapper, { deltaX: -200, deltaY: -200 });
+      });
+      expect(state()).toMatchObject({ positionX: -200, positionY: 0, scale: 1.5 });
+      expect(rafCalls.length).toBe(0);
+    });
+
+    it('stops mouse drag and momentum hard at each edge without spring-back or moving a locked axis', () => {
+      setUp();
+      const rafCalls: FrameRequestCallback[] = [];
+      vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => {
+        rafCalls.push(cb);
+        return rafCalls.length;
+      });
+      let now = 1000;
+      vi.spyOn(performance, 'now').mockImplementation(() => now);
+      const ref = createRef<TransformWrapperHandle>();
+      render(<Editor onContextMenu={() => {}} transformWrapperRef={ref} />);
+      const wrapper = ref.current!.instance.wrapperComponent!;
+      const state = () => ref.current!.instance.transformState;
+
+      // At 3x: bounds x in [-1000, -600], y in [-600, 0].
+      act(() => ref.current!.setTransform(-800, -300, 3));
+      rafCalls.length = 0;
+
+      // Drag past maxX (-600) and maxY (0).
+      act(() => {
+        fireEvent.pointerDown(wrapper, { button: 0, pointerId: 1, clientX: 100, clientY: 100 });
+      });
+      now += 16;
+      act(() => {
+        fireEvent.pointerMove(wrapper, { button: 0, pointerId: 1, clientX: 600, clientY: 600 });
+      });
+      expect(state()).toMatchObject({ positionX: -600, positionY: 0, scale: 3 });
+
+      // Drag past minX (-1000) and minY (-600).
+      now += 16;
+      act(() => {
+        fireEvent.pointerMove(wrapper, { button: 0, pointerId: 1, clientX: -400, clientY: -400 });
+      });
+      expect(state()).toMatchObject({ positionX: -1000, positionY: -600, scale: 3 });
+
+      // Release with velocity toward minX/minY: physics loop clamps hard at [-1000, -600] and stops.
+      act(() => {
+        fireEvent.pointerUp(wrapper, { button: 0, pointerId: 1, clientX: -400, clientY: -400 });
+      });
+      if (rafCalls.length > 0) {
+        const step = rafCalls.at(-1)!;
+        rafCalls.length = 0;
+        now += 16;
+        act(() => step(now));
+        expect(state()).toMatchObject({ positionX: -1000, positionY: -600, scale: 3 });
+        expect(rafCalls.length).toBe(0);
+      }
+
+      // At 1.5x: X is locked at -200, Y in [-150, 0]. Dragging horizontally must not move X.
+      act(() => ref.current!.setTransform(-200, -75, 1.5));
+      rafCalls.length = 0;
+      act(() => {
+        fireEvent.pointerDown(wrapper, { button: 0, pointerId: 1, clientX: 100, clientY: 100 });
+      });
+      now += 16;
+      act(() => {
+        fireEvent.pointerMove(wrapper, { button: 0, pointerId: 1, clientX: 300, clientY: -100 });
+      });
+      expect(state()).toMatchObject({ positionX: -200, positionY: -150, scale: 1.5 });
+      act(() => {
+        fireEvent.pointerUp(wrapper, { button: 0, pointerId: 1, clientX: 300, clientY: -100 });
+      });
+      expect(state()).toMatchObject({ positionX: -200, positionY: -150, scale: 1.5 });
+    });
+  });
 });
