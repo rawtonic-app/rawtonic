@@ -353,6 +353,35 @@ describe('Dropping photographs onto the window', () => {
     expect(exampleText()).toBe('A.RAF');
   });
 
+  it('drops the backend example when the selection becomes empty (G41)', async () => {
+    const base = vi.mocked(invoke).getMockImplementation()!;
+    vi.mocked(invoke).mockImplementation(async (command, args) => {
+      if (command === 'session_ingest_capture_times')
+        return (args as { paths: string[] }).paths.map(() => ({
+          time: '2026-10-01T09:00:00',
+          subsec: null,
+          dateSource: 'original'
+        }));
+      if (command === 'session_ingest_scan')
+        return {
+          files: [
+            { path: '/Volumes/CARD/DCIM/A.JPG', size: 10, duplicate: false },
+            { path: '/Volumes/CARD/DCIM/A.ARW', size: 1_000_000, duplicate: false }
+          ],
+          truncated: false
+        };
+      if (command === 'session_naming_preview')
+        return { name: 'BACKEND_ONLY.RAF', dateSource: 'original', sidecar: false };
+      return base(command, args);
+    });
+    await open();
+    drop(['/Volumes/CARD/DCIM']);
+    await waitFor(() => expect(exampleText()).toBe('BACKEND_ONLY.RAF'));
+    // Select none: no request is pending, so the old example must not stay.
+    for (const box of screen.getAllByRole('checkbox', { name: /^A\./ })) fireEvent.click(box);
+    await waitFor(() => expect(exampleText()).not.toBe('BACKEND_ONLY.RAF'));
+  });
+
   it('falls back to the RAW, not the JPEG, when the naming preview request fails (G41)', async () => {
     const base = vi.mocked(invoke).getMockImplementation()!;
     vi.mocked(invoke).mockImplementation(async (command, args) => {

@@ -680,7 +680,7 @@ export default function SessionWorkspace({ onNavigate, onSelectAlbum, nativeTitl
   // The ingest dialog's example name made by the backend from the first
   // chosen photograph's own EXIF and card sidecar, for the template,
   // counter and photograph it was made for.
-  const [namePreview, setNamePreview] = useState<{ key: string; result: NamePreview } | null>(null);
+  const [namePreview, setNamePreview] = useState<{ key: string; result: NamePreview | null } | null>(null);
   // The chosen photographs in the order the grid shows them (capture time or
   // file name, whatever the sort chose): the order the import copies and
   // numbers (`{seq}`) them in, and the first one is the example name's.
@@ -713,9 +713,13 @@ export default function SessionWorkspace({ onNavigate, onSelectAlbum, nativeTitl
     return companionRaws(previewSameName, rawTypes).get(previewSource) ?? previewSource;
   }, [previewSource, previewSameName, separateJpeg]);
   const previewKey = `${previewSource}\n${previewSameName.join('\n')}\n${separateJpeg}\n${template}\n${sequenceStart}\n${session?.manifest.name ?? ''}`;
+  const previewWanted =
+    !!previewSource && isTauri() && validNamingTemplate(template, 'ingest') && validSequenceStart(sequenceStart);
+  // A request for this key is debounced or running until its answer, success
+  // or failure, is stored under the key.
+  const previewPending = previewWanted && namePreview?.key !== previewKey;
   useEffect(() => {
-    if (!previewSource || !isTauri() || !validNamingTemplate(template, 'ingest') || !validSequenceStart(sequenceStart))
-      return;
+    if (!previewWanted || !previewSource) return;
     let current = true;
     const timer = window.setTimeout(() => {
       invoke<NamePreview>(Invokes.SessionNamingPreview, {
@@ -728,13 +732,22 @@ export default function SessionWorkspace({ onNavigate, onSelectAlbum, nativeTitl
         separateJpeg
       })
         .then((result) => current && setNamePreview({ key: previewKey, result }))
-        .catch(() => current && setNamePreview(null));
+        .catch(() => current && setNamePreview({ key: previewKey, result: null }));
     }, 150);
     return () => {
       current = false;
       window.clearTimeout(timer);
     };
-  }, [previewKey, previewSource, previewSameName, separateJpeg, template, sequenceStart, session?.manifest.name]);
+  }, [
+    previewKey,
+    previewWanted,
+    previewSource,
+    previewSameName,
+    separateJpeg,
+    template,
+    sequenceStart,
+    session?.manifest.name
+  ]);
   const [busy, setBusy] = useState(false);
   const [importing, setImporting] = useState(false);
   const [progress, setProgress] = useState<Progress | null>(null);
@@ -3246,6 +3259,7 @@ export default function SessionWorkspace({ onNavigate, onSelectAlbum, nativeTitl
                       sequenceStart={sequenceStart}
                       onSequenceStartChange={setSequenceStart}
                       preview={namePreview?.key === previewKey ? namePreview.result : null}
+                      previewPending={previewPending}
                     />
                   </details>
                 )}

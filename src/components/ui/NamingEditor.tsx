@@ -58,6 +58,7 @@ export default function NamingEditor({
   sequenceStart = 1,
   onSequenceStartChange,
   preview,
+  previewPending = false,
   invalidMessage
 }: {
   value: string;
@@ -72,6 +73,9 @@ export default function NamingEditor({
   sequenceStart?: number;
   onSequenceStartChange?: (value: number) => void;
   preview?: NamingPreview | null;
+  /** The caller is waiting for a new `preview` (debounce or request
+   * running): the last one stays shown meanwhile. Off by default. */
+  previewPending?: boolean;
   /** Why the caller refuses the template (shown instead of the editor's
    * own message, and marking it invalid). */
   invalidMessage?: string | null;
@@ -208,13 +212,14 @@ export default function NamingEditor({
   const separators = folder ? ['/', '_', '-', ' '] : ['_', '-', ' ', '.'];
   const separatorName = (separator: string) =>
     separator === ' ' ? t('naming.space') : separator === '/' ? t('naming.folderLevel') : separator;
-  // Keep showing the last backend example while a new one is still on its
-  // way (the caller's 150 ms debounce) or after a failed preview request,
-  // instead of flashing the caller's local example (which, in the import
-  // dialog, is the JPEG of a RAW+JPEG pair). `preview` is the current one;
-  // a null it does not clear the previous value.
+  // While the caller says a new backend example is on its way
+  // (`previewPending`: its debounce or request is running), keep showing the
+  // last one instead of flashing the local example. Without a pending
+  // request a null `preview` (empty selection, failed request, invalid
+  // template) drops the remembered example and the local one shows.
   const lastPreview = useRef<NamingPreview | null>(null);
   if (preview) lastPreview.current = preview;
+  else if (!previewPending) lastPreview.current = null;
   const activePreview = preview ?? lastPreview.current;
   const example =
     activePreview && valid

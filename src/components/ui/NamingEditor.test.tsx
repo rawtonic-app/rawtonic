@@ -202,12 +202,50 @@ it("keeps the backend's RAW example while the new one is debounced, instead of f
   expect(screen.getByText('A.RAF')).toBeTruthy();
   // A template change debounces the backend: the editor still has the last
   // RAW preview, not the local JPEG fallback `A.JPG`.
-  view.rerender(<NamingEditor {...base} value="X_{orig}" preview={null} />);
+  view.rerender(<NamingEditor {...base} value="X_{orig}" preview={null} previewPending />);
   expect(screen.getByText('A.RAF')).toBeTruthy();
   expect(screen.queryByText('A.JPG')).toBeNull();
   // The next preview replaces it once it arrives.
   view.rerender(<NamingEditor {...base} value="X_{orig}" preview={{ name: 'X_A.RAF' }} />);
   expect(screen.getByText('X_A.RAF')).toBeTruthy();
+});
+
+it('drops the remembered backend example once nothing is pending (empty selection, failed request) (G41)', () => {
+  const base = {
+    mode: 'ingest' as NamingMode,
+    label: 'Filename template',
+    value: '{orig}',
+    onChange: () => {},
+    original: 'A.ARW',
+    extension: 'arw'
+  };
+  const view = render(<NamingEditor {...base} preview={{ name: 'OLD.RAF' }} />);
+  expect(screen.getByText('OLD.RAF')).toBeTruthy();
+  view.rerender(<NamingEditor {...base} preview={null} previewPending />);
+  expect(screen.getByText('OLD.RAF')).toBeTruthy();
+  // The request failed or the selection is empty: the local example shows.
+  view.rerender(<NamingEditor {...base} preview={null} previewPending={false} />);
+  expect(screen.queryByText('OLD.RAF')).toBeNull();
+  expect(screen.getByText('A.ARW')).toBeTruthy();
+  // A later pending state must not bring the dropped example back.
+  view.rerender(<NamingEditor {...base} preview={null} previewPending />);
+  expect(screen.queryByText('OLD.RAF')).toBeNull();
+});
+
+it('without previewPending (export, rename) a null preview shows the local example at once (G41)', () => {
+  const base = {
+    mode: 'ingest' as NamingMode,
+    label: 'Filename template',
+    value: '{orig}',
+    onChange: () => {},
+    original: 'A.ARW',
+    extension: 'arw'
+  };
+  const view = render(<NamingEditor {...base} preview={{ name: 'OLD.RAF' }} />);
+  expect(screen.getByText('OLD.RAF')).toBeTruthy();
+  view.rerender(<NamingEditor {...base} preview={null} />);
+  expect(screen.queryByText('OLD.RAF')).toBeNull();
+  expect(screen.getByText('A.ARW')).toBeTruthy();
 });
 
 it('saves, renames and deletes presets, shared by import, rename and export', () => {
