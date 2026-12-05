@@ -45,25 +45,40 @@ export function applyReviewKey(
   return { selected: next, ratings };
 }
 
+/** RAW source paths from the backend scan (`isRaw`), or null when the
+ * candidates do not carry `isRaw` (so callers can fall back to extensions). */
+export function scannedRawPaths(sources: readonly { path: string; isRaw?: boolean }[]): Set<string> | null {
+  if (!sources.some((file) => file.isRaw !== undefined)) return null;
+  return new Set(sources.filter((file) => file.isRaw).map((file) => file.path));
+}
+
 /** For RAW+JPEG pairs imported as one photograph: each companion (JPEG,
  * HEIF) among `files` mapped to its RAW (same folder, same name in any
- * letter case, exactly one RAW and one companion), as `ingest` pairs them. */
-export function companionRaws(files: string[], raw: string[]): Map<string, string> {
-  const raws = new Set(raw.map((e) => e.toLowerCase()));
+ * letter case, exactly one RAW and one companion), as `ingest` pairs them.
+ * `raw` is either the set of RAW file paths from the backend scan
+ * (`IngestCandidate.isRaw`, which also detects TIFF-based RAWs by content)
+ * or a fallback list of RAW extensions. */
+export function companionRaws(files: string[], raw: readonly string[] | ReadonlySet<string>): Map<string, string> {
+  const ext = (path: string) => path.slice(path.lastIndexOf('.') + 1).toLowerCase();
+  const isRaw = Array.isArray(raw)
+    ? (() => {
+        const raws = new Set(raw.map((e) => e.toLowerCase()));
+        return (path: string) => raws.has(ext(path));
+      })()
+    : (path: string) => (raw as ReadonlySet<string>).has(path);
   const byName = new Map<string, string[]>();
   for (const path of files) {
     const cut = Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\'));
     const name = path.slice(cut + 1);
     const dot = name.lastIndexOf('.');
     if (dot <= 0) continue;
-    const key = `${path.slice(0, cut)}\n${name.slice(0, dot).toLowerCase()}`;
+    const key = `${path.slice(0, cut)}\n${name.slice(0, dot).replace(/[A-Z]/g, (c) => c.toLowerCase())}`;
     byName.set(key, [...(byName.get(key) ?? []), path]);
   }
   const pairs = new Map<string, string>();
-  const ext = (path: string) => path.slice(path.lastIndexOf('.') + 1).toLowerCase();
   for (const group of byName.values()) {
     if (group.length !== 2) continue;
-    const rawFile = group.find((path) => raws.has(ext(path)));
+    const rawFile = group.find((path) => isRaw(path));
     const companion = group.find((path) => COMPANIONS.has(ext(path)));
     if (rawFile && companion) pairs.set(companion, rawFile);
   }
@@ -103,10 +118,9 @@ export function withRatings(
   for (const path of files) {
     const rating = ratings[path] ?? 0;
     if (rating <= 0) continue;
+    rated[path] = rating;
     const raw = pairs.get(path);
-    if (raw) {
-      if (!((ratings[raw] ?? 0) > 0)) rated[raw] = rating;
-    } else rated[path] = rating;
+    if (raw && !((ratings[raw] ?? 0) > 0)) rated[raw] = rating;
   }
   if (!Object.keys(rated).length) return metadata;
   return { ...(metadata ?? {}), ratings: rated } as ImportMetadata;

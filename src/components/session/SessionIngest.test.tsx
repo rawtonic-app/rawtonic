@@ -353,6 +353,73 @@ describe('Dropping photographs onto the window', () => {
     expect(exampleText()).toBe('A.RAF');
   });
 
+  it('uses the TIFF-RAW from the scan as the local example even when its extension is not in the RAW list (IMPD6)', async () => {
+    const base = vi.mocked(invoke).getMockImplementation()!;
+    vi.mocked(invoke).mockImplementation(async (command, args) => {
+      if (command === 'session_ingest_capture_times')
+        return (args as { paths: string[] }).paths.map((path) => ({
+          time: path.endsWith('.JPG') ? '2026-10-01T09:00:00' : '2026-10-01T09:00:01',
+          subsec: null,
+          dateSource: 'original'
+        }));
+      if (command === 'session_ingest_scan')
+        return {
+          files: [
+            { path: '/Volumes/CARD/DCIM/A.JPG', size: 10, duplicate: false, isRaw: false },
+            { path: '/Volumes/CARD/DCIM/A.TIF', size: 1_000_000, duplicate: false, isRaw: true }
+          ],
+          truncated: false
+        };
+      if (command === 'session_naming_preview') return new Promise(() => {});
+      return base(command, args);
+    });
+    await open();
+    drop(['/Volumes/CARD/DCIM']);
+    await waitFor(() => expect(screen.getAllByRole('checkbox', { name: /^A\./ })).toHaveLength(2));
+    // With the backend preview pending and no prior backend result, the local
+    // example must use `A.TIF` (marked `isRaw: true` by the scan), not `A.JPG`.
+    await waitFor(() => expect(exampleText()).toBe('A.TIF'));
+    // The separate-JPEG option must also be offered for the TIFF-RAW+JPEG pair.
+    expect(screen.getByLabelText('Import JPEGs next to RAW files as separate photos')).toBeTruthy();
+  });
+
+  it('preserves a companion JPEG rating on its own path when a duplicate TIFF-RAW is selected (IMPD6)', async () => {
+    const base = vi.mocked(invoke).getMockImplementation()!;
+    vi.mocked(invoke).mockImplementation(async (command, args) => {
+      if (command === 'session_ingest_scan')
+        return {
+          files: [
+            { path: '/Volumes/CARD/DCIM/A.TIF', size: 1_000_000, duplicate: true, isRaw: true },
+            { path: '/Volumes/CARD/DCIM/A.JPG', size: 10, duplicate: false, isRaw: false }
+          ],
+          truncated: false
+        };
+      return base(command, args);
+    });
+    const user = userEvent.setup();
+    await open();
+    drop(['/Volumes/CARD/DCIM']);
+    const tile = await screen.findByRole('checkbox', { name: 'A.JPG' });
+    await user.click(screen.getByRole('checkbox', { name: 'A.TIF' }));
+    await screen.findByLabelText('Import JPEGs next to RAW files as separate photos');
+    tile.focus();
+    await user.keyboard('4');
+    await user.click(screen.getByRole('button', { name: /^Copy \d+ photo/ }));
+    await waitFor(() =>
+      expect(invoke).toHaveBeenCalledWith(
+        'session_ingest',
+        expect.objectContaining({
+          metadata: expect.objectContaining({
+            ratings: {
+              '/Volumes/CARD/DCIM/A.TIF': 4,
+              '/Volumes/CARD/DCIM/A.JPG': 4
+            }
+          })
+        })
+      )
+    );
+  });
+
   it('drops the backend example when the selection becomes empty (G41)', async () => {
     const base = vi.mocked(invoke).getMockImplementation()!;
     vi.mocked(invoke).mockImplementation(async (command, args) => {
