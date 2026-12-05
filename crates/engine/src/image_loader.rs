@@ -3488,8 +3488,7 @@ mod transmission_fallback_tests {
             false,
             None,
         )
-        .err()
-        .expect("no transmission");
+        .expect_err("no transmission");
         assert!(format!("{err:#}").contains(NO_TRANSMISSION), "{err:#}");
     }
 }
