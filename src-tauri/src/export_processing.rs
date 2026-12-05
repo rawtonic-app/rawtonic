@@ -6173,9 +6173,9 @@ mod tests {
                 own,
             )
         };
-        for recipe in 0..2 {
+        for (recipe, target) in targets.iter().enumerate() {
             let plan = planned.once(recipe, || compute(recipe, &[])).unwrap();
-            planned.reserved_ahead(recipe, output_family(&targets[recipe], 0, plan.path()));
+            planned.reserved_ahead(recipe, output_family(target, 0, plan.path()));
         }
         assert_eq!(planned.get(1).unwrap().path(), out.join("client.jpg"));
         let claim = |recipe: usize| {
