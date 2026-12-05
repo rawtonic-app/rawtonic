@@ -16,6 +16,8 @@ DEMO is a private folder, never committed (photographs and their licences:
 the website's CREDITS.md):
   DEMO/session/   a Rawtonic session with the photos and a few edits
   DEMO/card/      optional: a memory card's folder to import from (step answer)
+  DEMO/catalog/   optional: a synthetic Lightroom catalog (Catalog.lrcat) for the
+                  catalog-import shot (step "path" is relative to the run folder)
   DEMO/config/    optional files copied into the app's config folder of the
                   fresh profile (settings.json, presets/presets.json)
 Everything runs in a fresh HOME under DIR/run-<time> on a copy of the session
@@ -25,15 +27,28 @@ profile so the AI tools need no download.
 
 --places FILE lists the screenshot places the website has (one id per line).
 Places without a shot in the list and shots that failed are reported; they
-never fail the run (exit 1 only when the app could not be run or no shot
-was made at all; a demo session reaching outside itself stops the run).
+never fail a full run (exit 1 only when the app could not be run or no shot
+was made at all; a demo session reaching outside itself stops the run). With
+--only the named shots were asked for, so one that failed or was skipped
+makes the exit 1.
 DIR/result.json holds every shot and its result.
+
+A shot may name preconditions it cannot make itself ("requires" in shots.json:
+"files" that must exist inside DEMO, "tether_camera": a real camera on USB,
+which the operator confirms with --tether-camera: connecting imports the photos
+in the camera's USB transfer queue and frees them there, so the run keeps that
+shot's library and prints its path instead of removing it). A shot with an unmet
+precondition is skipped before the app starts and writes no picture; a shot
+whose own "expect" step finds the app not in the state to photograph (an error
+dialog, no import preview, no camera) fails without a picture. A shot never
+photographs an error.
 """
 import argparse
 import json
 import os
 import plistlib
 import shutil
+import re
 import socket
 import sqlite3
 import subprocess
@@ -52,6 +67,22 @@ DEVELOP_TABS = ["adjust", "color", "detail", "crop", "retouch", "layers"]
 
 class ShotFailed(RuntimeError):
     pass
+
+
+def unmet(shot, demo, tether_camera=False, exists=os.path.exists):
+    """The preconditions of SHOT that do not hold on this machine (empty: it can run).
+    "files" are paths inside the demo folder DEMO: a working catalog elsewhere on the
+    machine must never supply the content of a public picture."""
+    requires = shot.get("requires", {})
+    reasons = []
+    for f in requires.get("files", []):
+        if os.path.isabs(f) or ".." in Path(f).parts:
+            reasons.append(f"required file {f} is not inside the demo folder")
+        elif not exists(Path(demo) / f):
+            reasons.append(f"missing file {f} in the demo folder")
+    if requires.get("tether_camera") and not tether_camera:
+        reasons.append("needs a camera connected over USB (run with --tether-camera once one is)")
+    return reasons
 
 
 def lookup(tree, key):
@@ -122,7 +153,7 @@ class Capture:
         self.demo = Path(args.demo).resolve()
         if not (self.demo / "session" / "session.json").is_file():
             raise SystemExit(f"docs shots: {self.demo}/session is not a Rawtonic session")
-        for link in (self.demo / "session", self.demo / "card"):
+        for link in (self.demo / "session", self.demo / "card", self.demo / "catalog"):
             if link.is_symlink():
                 raise SystemExit(f"docs shots: {link} is a symbolic link; the demo library must hold its own files")
         self.spec = json.loads(Path(args.shots).read_text())
@@ -161,6 +192,8 @@ class Capture:
                      if os.path.islink(os.path.join(f, n))]
             if links:
                 raise SystemExit(f"docs shots: symbolic links in the demo card: {', '.join(links)}")
+        if (self.demo / "catalog").is_dir():
+            clone_tree(self.demo / "catalog", base / "catalog")
         demo_config = self.demo / "config"
         settings = {}
         if demo_config.is_dir():
@@ -269,6 +302,27 @@ class Capture:
             raise ShotFailed(f"no element {q}")
         return found[step.get("index", 0)]
 
+    def expect(self, step):
+        """The app shows what the shot is to photograph: `selector` is visible (its
+        text matches `text_matches`, a regular expression, when given) within
+        `timeout_ms`. A visible `absent` selector (an error line) fails at once."""
+        deadline = time.monotonic() + step.get("timeout_ms", 20000) / 1000
+        while True:
+            for bad in step.get("absent", []):
+                if self.qa.call("ui.elements", {"selector": bad, "limit": 1}):
+                    text = self.qa.call("ui.text", {"selector": bad, "max": 160})
+                    raise ShotFailed(f"{bad} is shown instead of {step['selector']}: {text}")
+            found = self.qa.call("ui.elements", {"selector": step["selector"], "limit": 1})
+            if found:
+                pattern = step.get("text_matches")
+                if pattern is None or re.search(
+                        pattern, self.qa.call("ui.text", {"selector": step["selector"], "max": 400})):
+                    return
+            if time.monotonic() >= deadline:
+                what = f" with text matching {step['text_matches']!r}" if found else ""
+                raise ShotFailed(f"{step['selector']}{what} not shown within {step.get('timeout_ms', 20000)} ms")
+            time.sleep(0.4)
+
     def open_photo(self, name, session):
         target = str(session / "Capture" / name)
         if (self.qa.call("state.get", {"path": "ui.activeView"}) == "editor"
@@ -324,7 +378,12 @@ class Capture:
             if not self.qa.call("ui.elements", {"selector": f'details[open][data-tool-title="{step["tool"]}"]'}):
                 self.qa.call("ui.click", {"selector": sel})
         elif op == "type":
-            text = lookup(self.strings_for(lang), step["text_key"]) if "text_key" in step else str(step["text"])
+            if "path" in step:  # a file cloned into this shot's folder (DEMO/catalog, DEMO/card)
+                text = str(session.parent / step["path"])
+            elif "text_key" in step:
+                text = lookup(self.strings_for(lang), step["text_key"])
+            else:
+                text = str(step["text"])
             self.qa.call("ui.type", {**self.query(step, lang), "text": text})
             if step.get("enter"):
                 self.qa.call("ui.key", {"key": "Enter", "code": "Enter"})
@@ -349,6 +408,8 @@ class Capture:
             self.qa.call("ui.hover", {"points": step["points"]})
         elif op == "sleep":
             time.sleep(step["ms"] / 1000)
+        elif op == "expect":
+            self.expect(step)
         else:
             raise ShotFailed(f"unknown step {op}")
 
@@ -417,10 +478,17 @@ class Capture:
         (a view, a selection, a zoom, an edit) leaks into it."""
         window = tuple(shot.get("window", self.spec.get("window", [1440, 900])))
         label = f"{lang}-{shot['id']}"
+        entry = {"id": shot["id"], "lang": lang}
+        reasons = unmet(shot, self.demo, self.args.tether_camera)
+        if reasons:
+            # Before the app starts and before any picture: nothing is photographed.
+            entry.update(ok=False, skipped=True, error="; ".join(reasons))
+            print(f"SKIP {lang} {shot['id']}: {entry['error']}", flush=True)
+            self.results.append(entry)
+            return False
         home, session = self.prepare(label, lang, window, shot.get("settings"))
         path = self.out / lang / f"{shot['id']}.png"
         path.parent.mkdir(parents=True, exist_ok=True)
-        entry = {"id": shot["id"], "lang": lang}
         self.launch(home, self.run / f"{label}.stdout.log")
         try:
             self.wait_state("library.sessionDirectory", str(session), 60000)
@@ -446,8 +514,16 @@ class Capture:
         finally:
             self.results.append(entry)
             self.quit()
-            # The profile holds a clone of the models and the session: gone with the shot.
-            shutil.rmtree(home.parent, ignore_errors=True)
+            if shot.get("requires", {}).get("tether_camera"):
+                # Connecting imports the camera's USB queue into this session and frees
+                # the camera's copies (AGENTS.md: test tools never delete downloaded
+                # shots), so the session may hold the only copy: keep it.
+                print(f"kept {home.parent} (may hold photos taken from the camera)", flush=True)
+                entry["kept"] = str(home.parent)
+            else:
+                # The profile holds a clone of the models and the session: gone with the shot.
+                shutil.rmtree(home.parent, ignore_errors=True)
+        return True
 
     def main(self):
         self.run.mkdir(parents=True)
@@ -455,8 +531,8 @@ class Capture:
         started = 0
         for lang, shot in self.jobs():
             try:
-                self.run_shot(lang, shot)
-                started += 1
+                if self.run_shot(lang, shot):
+                    started += 1
             except Exception as error:  # the app could not be run: report, go on
                 fatal = f"{lang} {shot['id']}: {error}"
                 print(f"FAIL {fatal}", flush=True)
@@ -465,19 +541,24 @@ class Capture:
                     self.proc.kill()
         if started:  # one shot that ran is enough to call the app runnable
             fatal = None
-        if self.results and not any(r["ok"] for r in self.results):
+        ran = [r for r in self.results if not r.get("skipped")]
+        if ran and not any(r["ok"] for r in ran):
             fatal = fatal or "no shot was made (the setup, not one shot, is wrong: see the failure-*.png)"
         defined = {s["id"] for s in self.spec["shots"]}
         places = []
         if self.args.places:
             places = sorted({p.strip() for p in Path(self.args.places).read_text().split() if p.strip()})
         no_recipe = [p for p in places if p not in defined]
-        failed = sorted({f"{r['lang']} {r['id']}" for r in self.results if not r["ok"]})
+        failed = sorted({f"{r['lang']} {r['id']}" for r in self.results if not r["ok"] and not r.get("skipped")})
+        skipped = sorted({f"{r['lang']} {r['id']}" for r in self.results if r.get("skipped")})
+        if self.args.only and (failed or skipped):
+            fatal = fatal or "a shot that was asked for was not made"
         summary = {"version": self.version, "ok": fatal is None, "fatal": fatal, "shots": self.results,
-                   "places": places, "places_without_shot": no_recipe, "failed": failed}
+                   "places": places, "places_without_shot": no_recipe, "failed": failed, "skipped": skipped}
         (self.out / "result.json").write_text(json.dumps(summary, indent=2))
         made = sum(1 for r in self.results if r["ok"])
-        print(f"docs shots: {made} made, {len(failed)} failed{': ' + ', '.join(failed) if failed else ''}")
+        print(f"docs shots: {made} made, {len(failed)} failed{': ' + ', '.join(failed) if failed else ''}"
+              f"{', ' + str(len(skipped)) + ' skipped (precondition missing)' if skipped else ''}")
         if no_recipe:
             print(f"docs shots: {len(no_recipe)} place(s) on the website without a shot in "
                   f"{self.args.shots}: {', '.join(no_recipe)}")
@@ -495,6 +576,8 @@ def main():
     parser.add_argument("--only", help="comma-separated shot ids")
     parser.add_argument("--models", help="an installed model folder, cloned into the fresh profile")
     parser.add_argument("--version", help="the version the app reports (default: its Info.plist)")
+    parser.add_argument("--tether-camera", action="store_true",
+                        help="a real camera is connected over USB (runs the shots that require one)")
     parser.add_argument("--port", type=int, default=7988)
     sys.exit(Capture(parser.parse_args()).main())
 
