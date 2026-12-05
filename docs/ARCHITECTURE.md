@@ -43,9 +43,9 @@ of the lists (rawdecode, engine, export, ingest and merge use it).
 | Crate | Owns | Depends on | Key modules | Tests/hooks |
 |---|---|---|---|---|
 | `runtime` | stage timing, allocator release, shared local time, the app-wide memory budget (`memory_budget`: reservations, priority classes, reclaim ledger; pure logic) | none | `performance`, `allocator`, `local_time`, `memory_broker` | Windows zone override regression test, `-p rawtonic-runtime memory_budget` |
-| `rawdecode` | RAW bytes → oriented linear RGB | `rawler`, `runtime` | `raw_processing`, `demosaic` | fixtures |
+| `rawdecode` | RAW bytes → oriented linear RGB (and sensor-linear camera-RGB transmission + `SensorClip` for negatives) | `rawler`, `runtime` | `raw_processing`, `demosaic` | fixtures |
 | `recipe` | stored + resolved develop recipe, typed keys | serde, serde_json only | `stored`, `tone`, `color`, `detail`, `geometry`, `effects`, `lens`, `masks`, `resources` | `-p recipe` |
-| `engine` | develop model, masks, looks, lens | fs, metadata, rawdecode, recipe, runtime | `image_processing` | `-p engine` |
+| `engine` | develop model, masks, looks, lens, negative | fs, metadata, rawdecode, recipe, runtime | `image_processing`, `negative` | `-p engine` |
 | `gpu` | wgpu pipeline, shaders, display | engine, fs, rawdecode, runtime | `gpu_processing` | `--ignored` GPU |
 | `export` | render, encoders, queue | engine, fs, gpu, metadata, naming, rawdecode, recipe, runtime | `file_export` | exports |
 

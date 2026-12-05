@@ -189,6 +189,9 @@ interface EditorState {
    * 'target' samples a target colour, 'target:<id>' also moves that range
    * onto it (utils/colorRanges `isTargetPick`). */
   colorPickerTarget: string | null;
+  /** The Negative tool's film base picker (the white balance picker's
+   * click path). */
+  filmBasePicking: boolean;
   /** The colour editor's target colour (view state, never in the recipe;
    * kept across photographs so a colour sampled in one can be used in
    * another). */
@@ -404,6 +407,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   faceProtect: { painting: false, erase: false, size: 30, feather: 50 },
   showFaceProtection: false,
   colorPickerTarget: null,
+  filmBasePicking: false,
   colorTarget: null,
   colorPicksThroughRanges: [],
   colorRangeInputs: {},

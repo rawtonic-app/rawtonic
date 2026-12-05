@@ -935,6 +935,7 @@ fn render(
     let src = ExportSource {
         pristine: Arc::new(DynamicImage::ImageRgb32F(img.clone())),
         patched: None,
+        converted: false,
         measures: None,
         library: None,
     };

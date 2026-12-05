@@ -1002,12 +1002,18 @@ fn prepare_warped_mask_image<'a>(
     is_raw: bool,
     adjustments: &Value,
 ) -> Result<Cow<'a, DynamicImage>, String> {
+    // Masks read the positive of a film negative, as the render shows it.
+    let source = crate::negative::apply_for_recipe(Cow::Borrowed(source), adjustments, is_raw);
     let image = if is_raw {
-        Cow::Owned(crate::image_processing::cpu_default_raw_processed(source))
+        Cow::Owned(crate::image_processing::cpu_default_raw_processed(&source))
     } else {
-        Cow::Borrowed(source)
+        source
     };
-    crate::image_processing::apply_geometry_warp(image, adjustments, is_raw)
+    crate::image_processing::apply_geometry_warp(
+        image,
+        &crate::negative::converted_base_recipe(adjustments),
+        is_raw,
+    )
 }
 
 pub fn prepare_parametric_mask_source(

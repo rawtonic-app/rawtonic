@@ -57,6 +57,10 @@ pub struct LoadedImage {
     /// dead-photosite test, `image_loader::load_base_image_from_bytes_for`);
     /// None for preview data.
     pub decode: Option<crate::image_loader::DecodeVariant>,
+    /// The decode variant an offline preview proxy (`decode: None`) was built
+    /// for, so Before/After and held Before peek know whether the preview holds
+    /// camera-RGB transmission pixels or a white-balanced RAW decode.
+    pub preview_decode: Option<crate::image_loader::DecodeVariant>,
     /// The AI Denoise its mosaic was developed with
     /// (`image_loader::ai_denoise_settings`: amount, version and so model);
     /// None without it, for a sensor the denoiser skips and for preview

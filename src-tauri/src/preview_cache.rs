@@ -35,11 +35,25 @@ pub(crate) fn fringe_draft_key(preparation_key: u64) -> u64 {
     hash.finish()
 }
 
+/// The key of a base built while a control is dragged with a film negative
+/// converted at the preview's size (`negative::DRAFT_KEY`): never the key
+/// of the finished base.
+pub(crate) fn negative_draft_key(preparation_key: u64) -> u64 {
+    let mut hash = DefaultHasher::new();
+    preparation_key.hash(&mut hash);
+    "negative draft".hash(&mut hash);
+    hash.finish()
+}
+
 #[derive(Clone)]
 pub(crate) struct PreviewBase {
     pub image: Arc<DynamicImage>,
     pub scale: f32,
     pub unscaled_crop_offset: (f32, f32),
+    /// Positive-base `DecodeMeasures` computed for an active film negative
+    /// (inside the crop when cropped); None for non-negative recipes, which
+    /// keep `LoadedImage::measures`.
+    pub measures: Option<crate::image_loader::DecodeMeasures>,
 }
 
 struct Entry {
@@ -149,6 +163,7 @@ mod tests {
             image: Arc::new(DynamicImage::new_rgb8(2, 2)),
             scale: 0.25,
             unscaled_crop_offset: (2.0, 3.0),
+            measures: None,
         }
     }
 

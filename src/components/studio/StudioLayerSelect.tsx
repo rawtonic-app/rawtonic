@@ -38,7 +38,8 @@ export default function StudioLayerSelect() {
           activeMaskContainerId: id || null,
           activeMaskId: null,
           focusedMaskComponentId: null,
-          isWbPickerActive: false
+          isWbPickerActive: false,
+          filmBasePicking: false
         });
         if (id) useUIStore.getState().setPanel(Panel.Masks);
       }}

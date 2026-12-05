@@ -87,15 +87,12 @@ Nested locks in use (earlier one held while the later one is taken):
 
 1. `SourceState.original_image` → `full_warped_cache` (publishing a warp built from the source still
    open, `editor_preview::full_warped_image`)
-2. `geometry_cache` → `SourceState.original_image` (negative preview base,
-   `negative_conversion::preview_negative_conversion`); nothing takes `geometry_cache` while
-   holding `original_image`.
-3. `SourceState.current_source` → `patch_cache` (`image_loader::open_source` makes another
+2. `SourceState.current_source` → `patch_cache` (`image_loader::open_source` makes another
    photograph current under its lock and drops the previous one's bitmaps,
    `invalidate(Scope::OtherPhoto)`).
-4. `cached_preview` → `reusable_previews`, `full_transformed_cache`, `patched_warped_cache`,
-   `gpu_image_cache` (building the preview base under its lock, `editor_preview::process_preview_job`;
-   each taken alone).
+3. `cached_preview` → `reusable_previews`, `full_transformed_cache`, `patched_warped_cache`,
+   `negative_measures_cache`, `negative_draft_scan`, `gpu_image_cache` (building the preview base under its lock,
+   `editor_preview::process_preview_job`; each taken alone).
 
 `color_noise_view` (the fit view's colour noise correction) takes its own locks (`correction`,
 `corrected`, `builds`) each alone, never under another `DevelopSession` lock; its build thread

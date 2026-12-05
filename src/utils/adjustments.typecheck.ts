@@ -17,6 +17,7 @@ import type {
   Hsl,
   Levels,
   MaskContainer,
+  NegativeSettings,
   ParametricCurve,
   RedEye,
   RegionCurve,
@@ -199,6 +200,7 @@ interface OldAdjustments {
   grainStructure?: GrainStructure;
   grainVersion?: number;
   grainColor?: number;
+  negative?: NegativeSettings | null;
   relightLights?: RelightLight[];
   relightDepth?: RelightDepth;
   relightDepthAmount?: number;

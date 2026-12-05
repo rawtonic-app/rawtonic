@@ -386,6 +386,49 @@ fn lateral_ca_is_shared(
 /// Retouching (patches, spots) and lens blur are applied at this resolution:
 /// recipes with them reach this only for an offline photograph's Standard
 /// preview (online they use the full decode).
+/// Cached positive-base `DecodeMeasures` for an active film negative on the
+/// full-resolution unretouched, pre-fringe converted + warped + spatially-
+/// transformed frame, shared across fit view, 100 % zoom and crop view so
+/// Face Retouch / Edge Fringe edits reuse it and every view matches export.
+fn cached_negative_positive_measures(
+    develop: &DevelopSession,
+    raw_source: &Arc<DynamicImage>,
+    converted_full: Option<&DynamicImage>,
+    adjustments: &serde_json::Value,
+    is_raw: bool,
+) -> crate::image_loader::DecodeMeasures {
+    let key = rawtonic_engine::negative::positive_measures_key(adjustments);
+    let source_weak = Arc::downgrade(raw_source);
+    if let Some((weak, cached_key, measures)) = develop
+        .negative_measures_cache
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_ref()
+        && *cached_key == key
+        && weak.ptr_eq(&source_weak)
+    {
+        return *measures;
+    }
+    let measures = match converted_full {
+        Some(positive_full) => {
+            rawtonic_engine::negative::positive_measures(positive_full, adjustments, is_raw)
+        }
+        None => {
+            let positive_full = rawtonic_engine::negative::apply_for_recipe(
+                Cow::Borrowed(raw_source.as_ref()),
+                adjustments,
+                is_raw,
+            );
+            rawtonic_engine::negative::positive_measures(&positive_full, adjustments, is_raw)
+        }
+    };
+    *develop
+        .negative_measures_cache
+        .lock()
+        .unwrap_or_else(|e| e.into_inner()) = Some((source_weak, key, measures));
+    measures
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn reduced_preview_base(
     source: &DynamicImage,
@@ -407,6 +450,32 @@ pub(crate) fn reduced_preview_base(
         scale,
         false,
         None,
+        None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn reduced_preview_base_cached(
+    develop: &DevelopSession,
+    source: &Arc<DynamicImage>,
+    full_width: u32,
+    full_height: u32,
+    adjustments: &serde_json::Value,
+    is_raw: bool,
+    preview_dim: u32,
+    scale: f32,
+) -> Result<preview_cache::PreviewBase, String> {
+    build_reduced_preview_base(
+        source,
+        1.0,
+        (full_width, full_height),
+        adjustments,
+        is_raw,
+        preview_dim,
+        scale,
+        false,
+        None,
+        Some((develop, source)),
     )
 }
 
@@ -434,6 +503,7 @@ pub(crate) fn interim_preview_base(
         scale,
         true,
         None,
+        None,
     )
 }
 
@@ -444,6 +514,28 @@ fn reduced_base_dims((full_width, full_height): (u32, u32), scale: f32) -> (u32,
         ((full_width as f32 * scale).round() as u32).max(1),
         ((full_height as f32 * scale).round() as u32).max(1),
     )
+}
+
+/// `source` (the open scan, unconverted) reduced to `dims` for a drag's
+/// negative draft, kept for the drag's next frames.
+fn negative_draft_scan(
+    develop: &DevelopSession,
+    source: &Arc<DynamicImage>,
+    dims: (u32, u32),
+) -> Arc<DynamicImage> {
+    let mut kept = develop
+        .negative_draft_scan
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    if let Some((weak, kept_dims, image)) = kept.as_ref()
+        && *kept_dims == dims
+        && weak.ptr_eq(&Arc::downgrade(source))
+    {
+        return Arc::clone(image);
+    }
+    let image = Arc::new(resample_f32_image(source, dims.0, dims.1));
+    *kept = Some((Arc::downgrade(source), dims, Arc::clone(&image)));
+    image
 }
 
 /// `reduced_preview_base` with `interim`: `source` (a reduced copy) stands
@@ -464,9 +556,22 @@ fn build_reduced_preview_base(
     scale: f32,
     interim: bool,
     render_input: Option<&image::Rgb32FImage>,
+    cached_measures: Option<(&DevelopSession, &Arc<DynamicImage>)>,
 ) -> Result<preview_cache::PreviewBase, String> {
     let scale = scale.min(source_scale);
     let (width, height) = reduced_base_dims((full_width, full_height), scale);
+    // A film negative is converted first at source resolution before reduction
+    // and retouching, as exports convert the decode before retouching
+    // (`prepare_render_base`): the conversion is nonlinear, so converting
+    // averages would differ from the export's averages of converted pixels.
+    // A drag's draft (`negative::DRAFT_KEY`) converts the reduced scan
+    // instead; the frame after the drag builds the base as above.
+    let negative_draft = render_input.is_none() && rawtonic_engine::negative::is_draft(adjustments);
+    let source = if render_input.is_none() && !negative_draft {
+        rawtonic_engine::negative::apply_for_recipe(Cow::Borrowed(source), adjustments, is_raw)
+    } else {
+        Cow::Borrowed(source)
+    };
     let reduced = match render_input {
         Some(input) => Cow::Owned(DynamicImage::ImageRgb32F(
             if input.dimensions() == (width, height) {
@@ -477,14 +582,24 @@ fn build_reduced_preview_base(
                 rawtonic_engine::lanczos::resize_wide_gamut(input, width, height)
             },
         )),
-        None if width < source.width() || height < source.height() => {
-            Cow::Owned(resample_f32_image(source, width, height))
-        }
-        None => Cow::Borrowed(source),
+        None if width < source.width() || height < source.height() => match cached_measures {
+            // A drag's draft reduces the open scan once
+            // (`DevelopSession::negative_draft_scan`).
+            Some((develop, raw_source)) if negative_draft => Cow::Owned(DynamicImage::clone(
+                &negative_draft_scan(develop, raw_source, (width, height)),
+            )),
+            _ => Cow::Owned(resample_f32_image(&source, width, height)),
+        },
+        None => source.clone(),
+    };
+    let reduced = if negative_draft {
+        rawtonic_engine::negative::apply_for_recipe(reduced, adjustments, is_raw)
+    } else {
+        reduced
     };
     // The actual scale after rounding to whole pixels.
     let scale = reduced.width() as f32 / full_width as f32;
-    let mut scaled = adjustments.clone();
+    let mut scaled = rawtonic_engine::negative::converted_base_recipe(adjustments).into_owned();
     if let Some(crop) = scaled
         .get_mut(geometry::CROP.name())
         .filter(|c| c.is_object())
@@ -508,15 +623,17 @@ fn build_reduced_preview_base(
         // Warped and fringe-treated already, at full resolution.
         retouched
     } else {
-        if source_scale >= 1.0 {
+        // A draft's source is the unconverted scan: its lateral CA is not
+        // the positive's, so the draft warps as an interim base does.
+        if source_scale >= 1.0 && !negative_draft {
             #[cfg(feature = "performance-profiling")]
             let _stage = crate::performance::PerformanceStage::new("preview_base_ca_share");
-            share_lateral_ca(source, &retouched, adjustments);
+            share_lateral_ca(&source, &retouched, adjustments);
         }
         let warped = {
             #[cfg(feature = "performance-profiling")]
             let _stage = crate::performance::PerformanceStage::new("preview_base_warp");
-            if interim {
+            if interim || negative_draft {
                 crate::image_processing::apply_geometry_warp_interim(retouched, &scaled, is_raw)?
             } else {
                 apply_geometry_warp(retouched, &scaled, is_raw)?
@@ -529,6 +646,29 @@ fn build_reduced_preview_base(
     let blurred = crate::lens_blur::apply_lens_blur(warped, adjustments);
     let (transformed, _) = crate::adjustment_utils::apply_spatial_transformations(blurred, &scaled);
     let transformed = transformed.into_owned();
+    let measures = (render_input.is_none() && rawtonic_engine::negative::is_active(adjustments))
+        .then(|| {
+            // Measure on the full-resolution unretouched, pre-fringe converted +
+            // warped + spatially-transformed positive whenever the full source is
+            // available on a settled frame, matching 100 % zoom and export while
+            // keeping fit view's fast reduced path for Face Retouch and Edge Fringe.
+            if source_scale >= 1.0 && !interim && !negative_draft {
+                match cached_measures {
+                    Some((develop, raw_source)) => cached_negative_positive_measures(
+                        develop,
+                        raw_source,
+                        Some(&source),
+                        adjustments,
+                        is_raw,
+                    ),
+                    None => {
+                        rawtonic_engine::negative::positive_measures(&source, adjustments, is_raw)
+                    }
+                }
+            } else {
+                rawtonic_engine::negative::positive_measures_of_frame(&transformed, is_raw)
+            }
+        });
     let unscaled_crop_offset = serde_json::from_value::<image_processing::Crop>(
         adjustments[geometry::CROP.name()].clone(),
     )
@@ -539,6 +679,7 @@ fn build_reduced_preview_base(
         scale: image.width() as f32 * scale / reduced_width as f32,
         image,
         unscaled_crop_offset,
+        measures,
     })
 }
 
@@ -560,9 +701,9 @@ pub(crate) fn generate_shared_transformed_preview(
     {
         #[cfg(feature = "performance-profiling")]
         let _stage = crate::performance::PerformanceStage::new("preview_reduced_base");
-        return reduced_preview_base(
+        return reduced_preview_base_cached(
+            develop,
             &loaded_image.image,
-            1.0,
             full_width,
             full_height,
             adjustments,
@@ -605,10 +746,36 @@ pub(crate) fn generate_shared_transformed_preview(
         1.0
     };
 
+    let measures = rawtonic_engine::negative::is_active(adjustments).then(|| {
+        // Share the exact same unretouched, pre-fringe full-resolution positive
+        // measurement basis as fit view and export. When retouching, edge-fringe
+        // and lens blur are all off, `transformed_full_res` already equals that
+        // frame; otherwise compute/cache from `loaded_image.image`.
+        let post_stages = crate::image_loader::has_base_retouch(adjustments)
+            || rawtonic_engine::recipe_versions::FringeVersion::of(adjustments).enabled()
+            || adjustments[effects::LENS_BLUR_ENABLED.name()]
+                .as_bool()
+                .unwrap_or(false);
+        if post_stages {
+            cached_negative_positive_measures(
+                develop,
+                &loaded_image.image,
+                None,
+                adjustments,
+                loaded_image.is_raw,
+            )
+        } else {
+            rawtonic_engine::negative::positive_measures_of_frame(
+                &transformed_full_res,
+                loaded_image.is_raw,
+            )
+        }
+    });
     Ok(preview_cache::PreviewBase {
         image: final_preview_base,
         scale: scale_for_gpu,
         unscaled_crop_offset,
+        measures,
     })
 }
 
@@ -725,16 +892,29 @@ pub(crate) fn compute_patched_and_warped(
 ) -> Result<Arc<DynamicImage>, String> {
     let has_patches = crate::image_loader::has_base_retouch(adjustments);
 
+    // A film negative converted before its retouching (`prepare_render_base`).
     let patched_image = if has_patches {
         Cow::Owned(
-            composite_patches_on_image(&loaded_image.image, adjustments)
-                .map_err(|e| format!("Failed to composite AI patches: {}", e))?,
+            rawtonic_engine::image_loader::composite_patches_on_source(
+                &loaded_image.image,
+                adjustments,
+                loaded_image.is_raw,
+            )
+            .map_err(|e| format!("Failed to composite AI patches: {}", e))?,
         )
     } else {
-        Cow::Borrowed(loaded_image.image.as_ref())
+        rawtonic_engine::negative::apply_for_recipe(
+            Cow::Borrowed(loaded_image.image.as_ref()),
+            adjustments,
+            loaded_image.is_raw,
+        )
     };
 
-    let warped = apply_geometry_warp(patched_image, adjustments, loaded_image.is_raw)?;
+    let warped = apply_geometry_warp(
+        patched_image,
+        &rawtonic_engine::negative::converted_base_recipe(adjustments),
+        loaded_image.is_raw,
+    )?;
     let warped = rawtonic_engine::edge_fringe::apply_for_recipe(warped, adjustments, 1.0)?;
     let blurred = crate::lens_blur::apply_lens_blur(warped, adjustments);
 
@@ -1288,6 +1468,7 @@ pub(crate) fn preview_source(state: &AppState) -> Result<(LoadedImage, f32, (u32
                     image: proxy.image,
                     is_raw: proxy.is_raw,
                     decode: None,
+                    preview_decode: proxy.made_for,
                     ai_denoise: None,
                     decoder: None,
                     measures: proxy.measures,
@@ -1297,6 +1478,191 @@ pub(crate) fn preview_source(state: &AppState) -> Result<(LoadedImage, f32, (u32
             )
         }
     })
+}
+
+/// A stored preview (in memory, else on disk) of `open_loaded`'s photo
+/// decoded as `variant`, at its full size `full_dims`: what a comparison
+/// shows when the RAW cannot be read (`preview_source_for_recipe`).
+fn stored_comparison_source(
+    state: &AppState,
+    open_loaded: &LoadedImage,
+    variant: crate::image_loader::DecodeVariant,
+    settings: &crate::app_settings::AppSettings,
+    recipe: &serde_json::Value,
+    source_scale: f32,
+    full_dims: (u32, u32),
+) -> Option<(LoadedImage, f32, (u32, u32))> {
+    let (source_path, _) = parse_virtual_path(&open_loaded.path);
+    let want_transmission = variant.raw_transmission;
+    if let Some(proxy) = state
+        .source
+        .proxy_memory
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(&open_loaded.path, variant)
+        .filter(|p| (p.full_width, p.full_height) == full_dims)
+    {
+        let scale = proxy.image.width() as f32 / proxy.full_width.max(1) as f32;
+        return Some((
+            LoadedImage {
+                path: open_loaded.path.clone(),
+                image: proxy.image,
+                is_raw: true,
+                decode: None,
+                preview_decode: proxy.made_for,
+                ai_denoise: None,
+                decoder: None,
+                measures: proxy.measures,
+            },
+            scale,
+            (proxy.full_width, proxy.full_height),
+        ));
+    }
+    let kinds = if source_scale >= 1.0 {
+        [
+            crate::preview_proxy::ProxyKind::Full,
+            crate::preview_proxy::ProxyKind::Standard,
+        ]
+    } else {
+        [
+            crate::preview_proxy::ProxyKind::Standard,
+            crate::preview_proxy::ProxyKind::Full,
+        ]
+    };
+    for kind in kinds {
+        if let Some(proxy) =
+            crate::preview_proxy::read_kind(&source_path, kind, settings, Some(recipe))
+        {
+            let proxy_variant = crate::preview_proxy::variant_of_key(&proxy.key.decoder);
+            if proxy_variant.raw_transmission == want_transmission
+                && (proxy.full_width, proxy.full_height) == full_dims
+            {
+                let scale = proxy.image.width() as f32 / proxy.full_width.max(1) as f32;
+                return Some((
+                    LoadedImage {
+                        path: open_loaded.path.clone(),
+                        image: Arc::new(proxy.image),
+                        is_raw: true,
+                        decode: None,
+                        preview_decode: Some(proxy_variant),
+                        ai_denoise: None,
+                        decoder: None,
+                        measures: proxy.measures,
+                    },
+                    scale,
+                    (proxy.full_width, proxy.full_height),
+                ));
+            }
+        }
+    }
+    None
+}
+
+/// `preview_source` matched to `recipe`'s RAW decode mode.
+///
+/// When the open RAW was decoded in camera-RGB transmission for an active
+/// Negative edit (or vice versa), a comparison recipe with the opposite
+/// Negative state (Before/After split or held `\` Before peek) needs the
+/// matching RAW decode so the original RAW is not shown un-white-balanced
+/// and a Negative recipe is not inverted from a white-balanced decode.
+/// When the RAW is offline, uses a matching stored preview proxy if available
+/// or returns `Err` rather than showing a wrong-mode preview as Before.
+fn preview_source_for_recipe(
+    state: &AppState,
+    develop: &DevelopSession,
+    settings: &crate::app_settings::AppSettings,
+    recipe: &serde_json::Value,
+    open: (LoadedImage, f32, (u32, u32)),
+) -> Result<(LoadedImage, f32, (u32, u32)), String> {
+    let (open_loaded, source_scale, full_dims) = open;
+    if !open_loaded.is_raw {
+        return Ok((open_loaded, source_scale, full_dims));
+    }
+    let want_transmission = rawtonic_engine::negative::is_active(recipe);
+    let Some(mut variant) = open_loaded
+        .decode
+        .or(open_loaded.preview_decode)
+        .filter(|v| v.raw_transmission != want_transmission)
+    else {
+        return Ok((open_loaded, source_scale, full_dims));
+    };
+    variant.raw_transmission = want_transmission;
+    let (source_path, _) = parse_virtual_path(&open_loaded.path);
+    // Offline, or gone since it opened (a drive disconnected): a matching
+    // stored preview, else an error, never the open decode of the other mode.
+    let stored = |open_loaded: &LoadedImage| {
+        stored_comparison_source(
+            state,
+            open_loaded,
+            variant,
+            settings,
+            recipe,
+            source_scale,
+            full_dims,
+        )
+        .ok_or_else(|| {
+            "Before comparison is unavailable while this RAW file is offline".to_string()
+        })
+    };
+    if is_offline(state, &open_loaded) {
+        return stored(&open_loaded);
+    }
+    let source_str = source_path.to_string_lossy().to_string();
+    let decoder = open_loaded
+        .decoder
+        .clone()
+        .unwrap_or_else(|| crate::image_loader::decode_preferences(settings));
+    let key = crate::image_loader::decoded_cache_key_for(&source_str, None, variant, &decoder);
+    let cached = develop
+        .decoded_image_cache
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get_measured(&key);
+    let (image, measures) = if let Some((image, _, measures)) = cached {
+        (image, measures)
+    } else {
+        let Ok(bytes) = read_file_mapped(&source_path) else {
+            return stored(&open_loaded);
+        };
+        let Ok((image, measures)) = crate::image_loader::load_base_image_measured_for(
+            &bytes,
+            &source_str,
+            false,
+            settings,
+            None,
+            None,
+            None,
+            Some(variant),
+        ) else {
+            return stored(&open_loaded);
+        };
+        let exif = crate::exif_processing::read_exif_data(&source_str, &bytes);
+        let image = Arc::new(image);
+        develop
+            .decoded_image_cache
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(key, Arc::clone(&image), exif, measures);
+        (image, measures)
+    };
+    if image.dimensions() != open_loaded.image.dimensions() {
+        return Ok((open_loaded, source_scale, full_dims));
+    }
+    let dims = image.dimensions();
+    Ok((
+        LoadedImage {
+            path: open_loaded.path,
+            image,
+            is_raw: true,
+            decode: Some(variant),
+            preview_decode: None,
+            ai_denoise: None,
+            decoder: Some(decoder),
+            measures,
+        },
+        1.0,
+        dims,
+    ))
 }
 
 /// `geometry` with the photo's size for a render from `preview_source`:
@@ -1384,6 +1750,7 @@ fn preview_base(
         // retouched and blurred at its own resolution.
         let (full_width, full_height) = full_dims;
         let needs_full = crate::image_loader::has_base_retouch(adjustments)
+            || rawtonic_engine::negative::is_active(adjustments)
             || adjustments[effects::LENS_BLUR_ENABLED.name()]
                 .as_bool()
                 .unwrap_or(false);
@@ -1403,6 +1770,7 @@ fn preview_base(
             build_dim,
             scale,
             interim,
+            None,
             None,
         )?
     } else {
@@ -2065,19 +2433,36 @@ fn render_probes(
     let gpu = app_handle.state::<crate::state::gpu::GpuState>();
     let context = get_or_init_gpu_context(&gpu, app_handle)?;
     normalize_editor_recipe(&develop, &mut recipe);
-    let (loaded_image, source_scale, full_dims) = preview_source(&state)?;
-    if loaded_image.path != path {
+    let (open_loaded, open_scale, open_dims) = preview_source(&state)?;
+    if open_loaded.path != path {
         return Ok(None);
     }
+    let settings = crate::state::settings::current(app_handle);
+    let Ok((loaded_image, source_scale, full_dims)) = preview_source_for_recipe(
+        &state,
+        &develop,
+        &settings,
+        &recipe,
+        (open_loaded, open_scale, open_dims),
+    ) else {
+        return Ok(None);
+    };
     let transform_hash = calculate_transform_hash(&recipe);
-    let Some((base, scale, unscaled_crop_offset)) = develop
+    let Some((base, scale, unscaled_crop_offset, preview_measures)) = develop
         .cached_preview
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .as_ref()
         .filter(|c| c.source.ptr_eq(&Arc::downgrade(&loaded_image.image)))
         .filter(|c| c.transform_hash == transform_hash)
-        .map(|c| (Arc::clone(&c.image), c.scale, c.unscaled_crop_offset))
+        .map(|c| {
+            (
+                Arc::clone(&c.image),
+                c.scale,
+                c.unscaled_crop_offset,
+                c.measures,
+            )
+        })
     else {
         return Ok(None);
     };
@@ -2114,7 +2499,7 @@ fn render_probes(
     crate::baseline_exposure::apply_base_look(
         &mut probe.global,
         &loaded_image.path,
-        loaded_image.measures.as_ref(),
+        preview_measures.as_ref().or(loaded_image.measures.as_ref()),
         crate::photo_library::library_of_str(&loaded_image.path).as_deref(),
     );
     probe.global.detail_scale = scale;
@@ -2375,6 +2760,7 @@ fn fit_color_noise_base(
                 scale,
                 false,
                 Some(input),
+                None,
             )
             .map(|base| base.image)
         },
@@ -2469,13 +2855,21 @@ fn process_preview_job(
     normalize_editor_recipe(develop, &mut adjustments_json);
     let adjustments_clone = adjustments_json;
 
-    let (loaded_image, source_scale, full_dims) = preview_source(state)?;
+    let (open_loaded, open_scale, open_dims) = preview_source(state)?;
     let display_identity = gpu_processing::DisplayFrameIdentity {
-        path: loaded_image.path.clone(),
-        source: Arc::downgrade(&loaded_image.image),
+        path: open_loaded.path.clone(),
+        source: Arc::downgrade(&open_loaded.image),
         load_generation: state.source.load_image_generation.load(Ordering::SeqCst),
         render_generation,
     };
+    let (loaded_image, source_scale, full_dims) = preview_source_for_recipe(
+        state,
+        develop,
+        settings,
+        &adjustments_clone,
+        (open_loaded, open_scale, open_dims),
+    )
+    .map_err(render_failed)?;
 
     let new_transform_hash = calculate_transform_hash(&adjustments_clone);
     let live_quality = settings.live_preview_quality.as_deref().unwrap_or("high");
@@ -2526,6 +2920,11 @@ fn process_preview_job(
     // the drag builds it again with it.
     let fringe_draft =
         is_interactive && rawtonic_engine::edge_fringe::has_draft(&adjustments_clone);
+    // A film negative's base converts the whole scan and measures the
+    // positive at full resolution (about 200 ms for 24 MP on an M4 Pro,
+    // NG2B): a drag's base converts the reduced scan and measures that frame
+    // (`negative::DRAFT_KEY`); the frame after the drag builds it in full.
+    let negative_draft = is_interactive && rawtonic_engine::negative::is_active(&adjustments_clone);
     let interim = interim_source(state, &loaded_image, source_scale);
     // A lasting frame checks the whole preparation too (`serves_frame`): a
     // recipe shown in place of the edit (a snapshot in the held peek, undo)
@@ -2558,8 +2957,9 @@ fn process_preview_job(
         scale_for_gpu,
         unscaled_crop_offset,
         base_dim,
-        base_fringe_draft,
+        base_draft,
         base_preparation_key,
+        base_measures,
     ) = if base_valid {
         let cached = cached_preview_lock.as_ref().unwrap();
         (
@@ -2567,8 +2967,9 @@ fn process_preview_job(
             cached.scale,
             cached.unscaled_crop_offset,
             cached.preview_dim,
-            cached.fringe_draft,
+            cached.draft,
             cached.preparation_key,
+            cached.measures,
         )
     } else {
         develop.invalidate(Scope::PreviewUpload);
@@ -2579,16 +2980,25 @@ fn process_preview_job(
         } else {
             preparation_key
         };
-        // The quick preview heals crowded blemishes once (draft), and
-        // leaves out the fringe pass's chromatic-aberration stage.
+        let preparation_key = if negative_draft {
+            preview_cache::negative_draft_key(preparation_key)
+        } else {
+            preparation_key
+        };
+        // The quick preview heals crowded blemishes once (draft), leaves
+        // out the fringe pass's chromatic-aberration stage and converts a
+        // negative at the preview's size.
         let draft_adjustments;
-        let base_adjustments = if draft_dim.is_some() || fringe_draft {
+        let base_adjustments = if draft_dim.is_some() || fringe_draft || negative_draft {
             let mut draft = adjustments_clone.clone();
             if draft_dim.is_some() {
                 draft["faceRetouch"]["draft"] = serde_json::json!(true);
             }
             if fringe_draft {
                 draft[rawtonic_engine::edge_fringe::DRAFT_KEY] = serde_json::json!(true);
+            }
+            if negative_draft {
+                draft[rawtonic_engine::negative::DRAFT_KEY] = serde_json::json!(true);
             }
             draft_adjustments = draft;
             &draft_adjustments
@@ -2611,8 +3021,9 @@ fn process_preview_job(
             preview.scale,
             preview.unscaled_crop_offset,
             build_dim,
-            fringe_draft,
+            fringe_draft || negative_draft,
             preparation_key,
+            preview.measures,
         )
     };
 
@@ -2637,8 +3048,9 @@ fn process_preview_job(
         preview_dim: base_dim,
         interactive_divisor,
         interim,
-        fringe_draft: base_fringe_draft,
+        draft: base_draft,
         preparation_key: base_preparation_key,
+        measures: base_measures,
     });
 
     drop(cached_preview_lock);
@@ -2792,7 +3204,7 @@ fn process_preview_job(
     crate::baseline_exposure::apply_base_look(
         &mut final_adjustments.global,
         &loaded_image.path,
-        loaded_image.measures.as_ref(),
+        base_measures.as_ref().or(loaded_image.measures.as_ref()),
         crate::photo_library::library_of_str(&loaded_image.path).as_deref(),
     );
     final_adjustments.global.detail_scale = effective_scale;
@@ -2815,7 +3227,7 @@ fn process_preview_job(
                 && source_scale >= 1.0
                 && !interim
                 && draft_dim.is_none()
-                && !base_fringe_draft,
+                && !base_draft,
         },
         || crate::color_noise_view::Refresh {
             adjustments: adjustments_clone.clone(),
@@ -4602,10 +5014,32 @@ fn render_split_before_blocking(
         });
     normalize_editor_recipe(&develop, &mut adjustments);
     let load_generation = state.source.load_image_generation.load(Ordering::SeqCst);
-    let (loaded_image, source_scale, full_dims) = preview_source(&state)?;
-    if loaded_image.path != path {
+    let (open_loaded, open_scale, open_dims) = preview_source(&state)?;
+    if open_loaded.path != path {
         return Ok(false);
     }
+    let open_image = Arc::clone(&open_loaded.image);
+    let (loaded_image, source_scale, full_dims) = match preview_source_for_recipe(
+        &state,
+        &develop,
+        &settings,
+        &adjustments,
+        (open_loaded, open_scale, open_dims),
+    ) {
+        Ok(source) => source,
+        Err(msg) => {
+            if let Some(display) = context
+                .display
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .as_mut()
+            {
+                display.clear_split_before();
+                display.render(&context.device, &context.queue);
+            }
+            return Err(render_failed(msg));
+        }
+    };
     let preview_dim = preview_dim_within_limit(
         target_resolution.unwrap_or(settings.editor_preview_resolution.unwrap_or(1920)),
         context.limits.max_texture_dimension_2d,
@@ -4642,9 +5076,8 @@ fn render_split_before_blocking(
     // Another photograph or decode meanwhile: this before is not wanted.
     let still_current = state.source.load_image_generation.load(Ordering::SeqCst)
         == load_generation
-        && preview_source(&state).is_ok_and(|(now, _, _)| {
-            now.path == path && Arc::ptr_eq(&now.image, &loaded_image.image)
-        });
+        && preview_source(&state)
+            .is_ok_and(|(now, _, _)| now.path == path && Arc::ptr_eq(&now.image, &open_image));
     if !still_current {
         return Ok(false);
     }
@@ -4701,8 +5134,15 @@ fn develop_split_before(
                 interim,
             ) && c.preview_dim == preview_dim
         })
-        .map(|c| (Arc::clone(&c.image), c.scale, c.unscaled_crop_offset));
-    let (base, scale, unscaled_crop_offset) = match cached {
+        .map(|c| {
+            (
+                Arc::clone(&c.image),
+                c.scale,
+                c.unscaled_crop_offset,
+                c.measures,
+            )
+        });
+    let (base, scale, unscaled_crop_offset, preview_measures) = match cached {
         Some(cached) => cached,
         None => {
             // Its own base counts in the memory budget while it is built
@@ -4721,7 +5161,12 @@ fn develop_split_before(
                 preview_dim,
                 preparation_key,
             )?;
-            (preview.image, preview.scale, preview.unscaled_crop_offset)
+            (
+                preview.image,
+                preview.scale,
+                preview.unscaled_crop_offset,
+                preview.measures,
+            )
         }
     };
     // A snapshot's local adjustments, as the preview frame draws them.
@@ -4748,7 +5193,7 @@ fn develop_split_before(
     crate::baseline_exposure::apply_base_look(
         &mut all_adjustments.global,
         &loaded_image.path,
-        loaded_image.measures.as_ref(),
+        preview_measures.as_ref().or(loaded_image.measures.as_ref()),
         crate::photo_library::library_of_str(&loaded_image.path).as_deref(),
     );
     all_adjustments.global.detail_scale = scale;
@@ -4956,6 +5401,7 @@ pub(crate) async fn generate_uncropped_preview(
         let is_raw = loaded_image.is_raw;
         let visual_hash = calculate_visual_hash(&path, &adjustments_clone);
 
+        let mut positive_measures = None;
         let pre_geometry_base = {
             let mut cache = develop.geometry_cache.lock().unwrap();
             // The visual hash leaves the geometry out, so a hit may lack the
@@ -4966,16 +5412,40 @@ pub(crate) async fn generate_uncropped_preview(
                 .filter(|cached| lateral_ca_is_shared(cached, full_dims, &adjustments_clone))
                 .cloned()
             {
+                if rawtonic_engine::negative::is_active(&adjustments_clone) {
+                    positive_measures = develop
+                        .cached_preview
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .as_ref()
+                        .and_then(|c| c.measures);
+                }
                 cached
             } else {
                 let has_patches = crate::image_loader::has_base_retouch(&adjustments_clone);
+                // A film negative converted at full resolution before its
+                // retouching, as the export converts (`prepare_render_base`).
+                let positive = rawtonic_engine::negative::apply_for_recipe(
+                    Cow::Borrowed(loaded_image.image.as_ref()),
+                    &adjustments_clone,
+                    is_raw,
+                );
+                if rawtonic_engine::negative::is_active(&adjustments_clone) {
+                    positive_measures = Some(cached_negative_positive_measures(
+                        &develop,
+                        &loaded_image.image,
+                        Some(&positive),
+                        &adjustments_clone,
+                        is_raw,
+                    ));
+                }
                 let patched_image = if has_patches {
                     Cow::Owned(
-                        composite_patches_on_image(&loaded_image.image, &adjustments_clone)
-                            .unwrap_or_else(|_| loaded_image.image.as_ref().clone()),
+                        composite_patches_on_image(&positive, &adjustments_clone)
+                            .unwrap_or_else(|_| positive.as_ref().clone()),
                     )
                 } else {
-                    Cow::Borrowed(loaded_image.image.as_ref())
+                    positive
                 };
 
                 let blurred_image =
@@ -5001,7 +5471,10 @@ pub(crate) async fn generate_uncropped_preview(
             1.0
         };
 
-        let params = crate::image_processing::geometry_params_for(&adjustments_clone, is_raw);
+        let params = crate::image_processing::geometry_params_for(
+            &rawtonic_engine::negative::converted_base_recipe(&adjustments_clone),
+            is_raw,
+        );
         let mut adjusted_params = params;
         adjusted_params.lens_vignette_amount *= if is_raw { 0.4 } else { 0.8 };
 
@@ -5068,7 +5541,9 @@ pub(crate) async fn generate_uncropped_preview(
         crate::baseline_exposure::apply_base_look(
             &mut uncropped_adjustments.global,
             &path,
-            loaded_image.measures.as_ref(),
+            positive_measures
+                .as_ref()
+                .or(loaded_image.measures.as_ref()),
             crate::photo_library::library_of_str(&path).as_deref(),
         );
         uncropped_adjustments.global.detail_scale = scale_for_gpu;
@@ -5184,12 +5659,27 @@ pub(crate) async fn generate_preview_for_path(
             }
         };
 
-        let base_image =
-            crate::image_loader::composite_patches_for_render(&pristine_source, &js_adjustments)
-                .map_err(|e| e.to_string())?;
+        let base_image = rawtonic_engine::image_loader::prepare_render_base(
+            &pristine_source,
+            &js_adjustments,
+            is_raw,
+        )
+        .map_err(|e| e.to_string())?;
+        let measures = if rawtonic_engine::negative::is_active(&js_adjustments) {
+            Some(rawtonic_engine::negative::positive_measures(
+                &base_image,
+                &js_adjustments,
+                is_raw,
+            ))
+        } else {
+            measures
+        };
 
-        let (transformed_image, unscaled_crop_offset) =
-            apply_all_transformations(base_image, &js_adjustments, is_raw)?;
+        let (transformed_image, unscaled_crop_offset) = apply_all_transformations(
+            base_image,
+            &rawtonic_engine::negative::converted_base_recipe(&js_adjustments),
+            is_raw,
+        )?;
         let (img_w, img_h) = transformed_image.dimensions();
         let mask_definitions: Vec<MaskDefinition> = js_adjustments
             .get(masks::MASKS.name())
@@ -5412,6 +5902,7 @@ mod split_view_tests {
             ))),
             is_raw: false,
             decode: None,
+            preview_decode: None,
             ai_denoise: None,
             decoder: None,
             measures: None,
@@ -5701,6 +6192,7 @@ mod preview_memory_tests {
             image: Arc::new(DynamicImage::new_rgb32f(2400, 1200)),
             is_raw: false,
             decode: None,
+            preview_decode: None,
             ai_denoise: None,
             decoder: None,
             measures: None,
@@ -5811,7 +6303,14 @@ mod preview_memory_tests {
         adjustments: &serde_json::Value,
         preview_dim: u32,
     ) -> preview_cache::PreviewBase {
-        let warped = apply_geometry_warp(source, adjustments, true).unwrap();
+        let source =
+            rawtonic_engine::image_loader::prepare_render_base(source, adjustments, true).unwrap();
+        let warped = apply_geometry_warp(
+            source,
+            &rawtonic_engine::negative::converted_base_recipe(adjustments),
+            true,
+        )
+        .unwrap();
         let warped =
             rawtonic_engine::edge_fringe::apply_for_recipe(warped, adjustments, 1.0).unwrap();
         let (transformed, offset) =
@@ -5822,6 +6321,7 @@ mod preview_memory_tests {
             scale: image.width() as f32 / full_width as f32,
             image,
             unscaled_crop_offset: offset,
+            measures: None,
         }
     }
 
@@ -5906,6 +6406,167 @@ mod preview_memory_tests {
         }
     }
 
+    /// A film negative's reduced preview converts before reducing (and
+    /// corrects vignetting on the scan once), recomputes positive
+    /// `DecodeMeasures`, and matches what the full-resolution path shows,
+    /// grain included, also retouched (converted, then retouched, as exports).
+    #[test]
+    fn reduced_negative_previews_match_full_resolution_previews() {
+        // A negative with pixel-sized grain (±30 % transmittance) over a
+        // density ramp, 3000 × 2000.
+        let source = DynamicImage::ImageRgb32F(image::Rgb32FImage::from_fn(3000, 2000, |x, y| {
+            let grain = if (x + y) % 2 == 0 { 1.3 } else { 0.7 };
+            let t = 0.05 + 0.6 * (x as f32 / 3000.0);
+            image::Rgb([t * grain, 0.6 * t * grain, 0.35 * t * grain])
+        }));
+        let negative = serde_json::json!({"version": 1, "enabled": true, "type": "color",
+            "base": [0.7, 0.42, 0.25], "highlight": [0.05, 0.03, 0.017]});
+        let mut plain = serde_json::json!({ "negative": negative.clone() });
+        let mut lens = serde_json::json!({
+            "lensVignetteEnabled": true,
+            "lensDistortionParams": {"vig_k1": -0.3, "vig_k2": 0.05, "vig_k3": 0.0},
+            "lensVignetteAmount": 100,
+            "crop": {"x": 300.0, "y": 200.0, "width": 2100.0, "height": 1400.0},
+        });
+        lens["negative"] = negative;
+        // Retouched too: the reduced preview converts, then retouches, as
+        // the export (`prepare_render_base`).
+        let mut spotted = lens.clone();
+        spotted["spots"] = serde_json::json!([{"x": 900.0, "y": 700.0, "radius": 40.0,
+            "sourceX": 1300.0, "sourceY": 700.0, "mode": "heal"}]);
+        assert!(rawtonic_engine::spot_removal::has_spots(&spotted));
+        for adjustments in [&mut plain, &mut lens, &mut spotted] {
+            // (The editor builds healed spots at full resolution; the
+            // reduced path, for proxies and cells, retouches at its scale.)
+            let mut unspotted = adjustments.clone();
+            unspotted.as_object_mut().unwrap().remove("spots");
+            let scale = reduced_preview_scale(3000, 2000, &unspotted, 640).expect("reduced");
+            let reduced =
+                reduced_preview_base(&source, 1.0, 3000, 2000, adjustments, true, 640, scale)
+                    .unwrap();
+            assert!(
+                reduced.measures.is_some(),
+                "positive DecodeMeasures must be recomputed for active negative"
+            );
+            let full = full_resolution_preview(&source, adjustments, 640);
+            let (a, b) = (reduced.image.to_rgb32f(), full.image.to_rgb32f());
+            let (w, h) = (a.width().min(b.width()), a.height().min(b.height()));
+            let mut sum = 0.0f64;
+            for y in 0..h {
+                for x in 0..w {
+                    let (p, q) = (a.get_pixel(x, y).0, b.get_pixel(x, y).0);
+                    sum += (0..3).map(|c| (p[c] / q[c]).ln().abs() as f64).sum::<f64>() / 3.0;
+                }
+            }
+            let mean = sum / (w * h) as f64;
+            assert!(mean < 0.02, "mean log difference {mean} for {adjustments}");
+        }
+    }
+
+    /// A drag's draft of a film negative (`negative::DRAFT_KEY`) converts
+    /// the reduced scan and measures that frame: same size, placement and
+    /// scale as the finished base, close to it in pixels and measures, and
+    /// never cached as the finished base.
+    #[test]
+    fn a_negative_drag_draft_converts_the_reduced_scan_close_to_the_finished_base() {
+        let source = DynamicImage::ImageRgb32F(image::Rgb32FImage::from_fn(3000, 2000, |x, y| {
+            let t = 0.05 + 0.6 * (x as f32 / 3000.0) * (0.8 + 0.2 * (y as f32 / 2000.0));
+            image::Rgb([t, 0.6 * t, 0.35 * t])
+        }));
+        let mut recipe = serde_json::json!({
+            "lensVignetteEnabled": true,
+            "lensDistortionParams": {"vig_k1": -0.3, "vig_k2": 0.05, "vig_k3": 0.0},
+            "lensVignetteAmount": 100,
+            "crop": {"x": 300.0, "y": 200.0, "width": 2100.0, "height": 1400.0},
+            "rotation": 1.5,
+        });
+        recipe["negative"] = serde_json::json!({"version": 1, "enabled": true, "type": "color",
+            "base": [0.7, 0.42, 0.25], "highlight": [0.05, 0.03, 0.017], "exposure": 0.4});
+        let mut draft_recipe = recipe.clone();
+        draft_recipe[rawtonic_engine::negative::DRAFT_KEY] = serde_json::json!(true);
+        assert!(rawtonic_engine::negative::is_draft(&draft_recipe));
+        assert!(!rawtonic_engine::negative::is_draft(&recipe));
+        let scale = reduced_preview_scale(3000, 2000, &recipe, 640).expect("reduced");
+        let base = |adjustments: &serde_json::Value| {
+            reduced_preview_base(&source, 1.0, 3000, 2000, adjustments, true, 640, scale).unwrap()
+        };
+        let (finished, draft) = (base(&recipe), base(&draft_recipe));
+        assert_eq!(draft.image.dimensions(), finished.image.dimensions());
+        assert_eq!(draft.unscaled_crop_offset, finished.unscaled_crop_offset);
+        assert!((draft.scale - finished.scale).abs() / finished.scale < 1e-6);
+        let (a, b) = (draft.image.to_rgb32f(), finished.image.to_rgb32f());
+        let mut sum = 0.0f64;
+        for (p, q) in a.pixels().zip(b.pixels()) {
+            sum += (0..3)
+                .map(|c| (p.0[c].max(1e-6) / q.0[c].max(1e-6)).ln().abs() as f64)
+                .sum::<f64>()
+                / 3.0;
+        }
+        let mean = sum / (a.width() * a.height()) as f64;
+        assert!(mean < 0.02, "mean log difference {mean}");
+        // The draft's measures are its frame's, the finished base's the
+        // full-resolution positive's (as exports measure).
+        let (dm, fm) = (
+            draft.measures.expect("draft"),
+            finished.measures.expect("finished"),
+        );
+        let positive =
+            rawtonic_engine::negative::apply_for_recipe(Cow::Borrowed(&source), &recipe, true);
+        assert_eq!(
+            fm,
+            rawtonic_engine::negative::positive_measures(&positive, &recipe, true)
+        );
+        assert_eq!(dm.airlight.is_some(), fm.airlight.is_some());
+        assert_eq!(dm.noise_level.is_some(), fm.noise_level.is_some());
+        // The editor's path reduces the scan once per drag and builds the
+        // same draft from it.
+        let develop = DevelopSession::default();
+        let shared = Arc::new(source.clone());
+        let cached = |adjustments: &serde_json::Value| {
+            reduced_preview_base_cached(
+                &develop,
+                &shared,
+                3000,
+                2000,
+                adjustments,
+                true,
+                640,
+                scale,
+            )
+            .unwrap()
+        };
+        let first = cached(&draft_recipe);
+        assert_eq!(first.image.to_rgb32f(), a);
+        let kept = develop
+            .negative_draft_scan
+            .lock()
+            .unwrap()
+            .clone()
+            .unwrap()
+            .2;
+        let mut brighter = draft_recipe.clone();
+        brighter["negative"]["exposure"] = serde_json::json!(0.8);
+        let next = cached(&brighter);
+        assert_ne!(next.image.to_rgb32f(), a);
+        assert!(Arc::ptr_eq(
+            &kept,
+            &develop
+                .negative_draft_scan
+                .lock()
+                .unwrap()
+                .clone()
+                .unwrap()
+                .2
+        ));
+        // Kept apart from the finished base and from a fringe draft.
+        let key = preview_cache::preparation_key(&recipe);
+        assert_ne!(preview_cache::negative_draft_key(key), key);
+        assert_ne!(
+            preview_cache::negative_draft_key(key),
+            preview_cache::fringe_draft_key(key)
+        );
+    }
+
     /// Timing of a fit-view preview with face retouch on a 51 MP source:
     /// `FACE_RECIPE` = a render harness JSON (ai_faces'
     /// renders_face_retouch_of_real_photos) of a 4000 px wide photo,
@@ -5986,6 +6647,7 @@ mod preview_memory_tests {
             image: Arc::new(DynamicImage::ImageRgb32F(image::Rgb32FImage::new(12, 8))),
             is_raw: true,
             decode: None,
+            preview_decode: None,
             ai_denoise: None,
             decoder: None,
             measures: None,
@@ -6149,6 +6811,7 @@ mod lateral_ca_sharing_tests {
                 1400,
                 scale,
                 interim,
+                None,
                 None,
             )
             .unwrap()
@@ -6778,5 +7441,688 @@ mod levels_picker_tests {
             levels_input_codes(levels_probe_marked(&high).unwrap(), &other),
             None
         );
+    }
+}
+
+#[cfg(test)]
+mod negative_before_after_tests {
+    use super::{preview_source_for_recipe, split_frame_key, split_render_key};
+    use crate::app_settings::AppSettings;
+    use crate::app_state::AppState;
+    use crate::image_loader::{
+        DecodeMeasures, DecodeVariant, decode_preferences, decoded_cache_key_for,
+    };
+    use crate::state::develop::DevelopSession;
+    use crate::state::source::LoadedImage;
+    use image::{DynamicImage, Rgb, Rgb32FImage};
+    use std::collections::HashMap;
+    use std::sync::Arc;
+
+    #[test]
+    fn split_before_and_held_peek_select_matching_raw_decode_variant() {
+        let state = AppState::default();
+        let develop = DevelopSession::default();
+        let settings = AppSettings::default();
+        let decoder = decode_preferences(&settings);
+        let path = "/virtual/film_scan.dng";
+
+        let normal_img = Arc::new(DynamicImage::ImageRgb32F(Rgb32FImage::from_pixel(
+            8,
+            8,
+            Rgb([0.5, 0.5, 0.5]),
+        )));
+        let transmission_img = Arc::new(DynamicImage::ImageRgb32F(Rgb32FImage::from_pixel(
+            8,
+            8,
+            Rgb([0.8, 0.4, 0.2]),
+        )));
+        let normal_variant = DecodeVariant {
+            raw_transmission: false,
+            ..DecodeVariant::default()
+        };
+        let transmission_variant = DecodeVariant {
+            raw_transmission: true,
+            ..DecodeVariant::default()
+        };
+        let normal_measures = DecodeMeasures {
+            noise_level: Some(0.02),
+            ..DecodeMeasures::default()
+        };
+        let transmission_measures = DecodeMeasures {
+            noise_level: Some(0.05),
+            ..DecodeMeasures::default()
+        };
+
+        // Cache the normal white-balanced RAW decode, as exists after opening a RAW
+        // and then enabling Negative (or after the first Before view decodes it).
+        let normal_key = decoded_cache_key_for(path, None, normal_variant, &decoder);
+        develop.decoded_image_cache.lock().unwrap().insert(
+            normal_key,
+            Arc::clone(&normal_img),
+            HashMap::new(),
+            Some(normal_measures),
+        );
+
+        let open_loaded = LoadedImage {
+            path: path.to_string(),
+            image: Arc::clone(&transmission_img),
+            is_raw: true,
+            decode: Some(transmission_variant),
+            preview_decode: None,
+            ai_denoise: None,
+            decoder: Some(decoder.clone()),
+            measures: Some(transmission_measures),
+        };
+
+        // 1. Active Negative edit keeps the open camera-RGB transmission decode.
+        let active_recipe = serde_json::json!({
+            "negative": { "enabled": true, "mode": "color" }
+        });
+        let (matched_active, _, _) = preview_source_for_recipe(
+            &state,
+            &develop,
+            &settings,
+            &active_recipe,
+            (open_loaded.clone(), 1.0, (8, 8)),
+        )
+        .unwrap();
+        assert!(Arc::ptr_eq(&matched_active.image, &transmission_img));
+        assert_eq!(matched_active.decode, Some(transmission_variant));
+
+        // 2. Before recipe (used by both native Before/After split and held `\` peek)
+        //    selects the normal white-balanced RAW decode and its DecodeMeasures.
+        let before_recipe = serde_json::json!({});
+        let (matched_before, scale, dims) = preview_source_for_recipe(
+            &state,
+            &develop,
+            &settings,
+            &before_recipe,
+            (open_loaded.clone(), 1.0, (8, 8)),
+        )
+        .unwrap();
+        assert!(Arc::ptr_eq(&matched_before.image, &normal_img));
+        assert_eq!(matched_before.decode, Some(normal_variant));
+        assert_eq!(matched_before.measures, Some(normal_measures));
+        assert_eq!(scale, 1.0);
+        assert_eq!(dims, (8, 8));
+
+        // 3. Split render keys distinguish the normal Before decode from the transmission decode.
+        let frame_key = split_frame_key(path, &before_recipe);
+        let key_transmission =
+            split_render_key(frame_key, &transmission_img, 1, 512, &before_recipe, false);
+        let key_normal = split_render_key(frame_key, &normal_img, 1, 512, &before_recipe, false);
+        assert_ne!(key_transmission, key_normal);
+
+        // 4. Reverse direction: when open RAW is normal and a comparison recipe has Negative on,
+        //    the transmission decode is selected from cache.
+        let transmission_key = decoded_cache_key_for(path, None, transmission_variant, &decoder);
+        develop.decoded_image_cache.lock().unwrap().insert(
+            transmission_key,
+            Arc::clone(&transmission_img),
+            HashMap::new(),
+            Some(transmission_measures),
+        );
+        let (matched_reverse, _, _) = preview_source_for_recipe(
+            &state,
+            &develop,
+            &settings,
+            &active_recipe,
+            (matched_before, 1.0, (8, 8)),
+        )
+        .unwrap();
+        assert!(Arc::ptr_eq(&matched_reverse.image, &transmission_img));
+        assert_eq!(matched_reverse.decode, Some(transmission_variant));
+    }
+
+    #[test]
+    fn offline_before_uses_matching_stored_proxy_or_reports_unavailable() {
+        let state = AppState::default();
+        let develop = DevelopSession::default();
+        let settings = AppSettings::default();
+        let path = "/offline-drive/film_scan.dng";
+        *state.source.offline_source.lock().unwrap() = Some(path.to_string());
+
+        let transmission_img = Arc::new(DynamicImage::ImageRgb32F(Rgb32FImage::from_pixel(
+            16,
+            12,
+            Rgb([0.8, 0.4, 0.2]),
+        )));
+        let normal_proxy_img = Arc::new(DynamicImage::ImageRgb32F(Rgb32FImage::from_pixel(
+            8,
+            6,
+            Rgb([0.5, 0.5, 0.5]),
+        )));
+        let transmission_variant = DecodeVariant {
+            raw_transmission: true,
+            ..DecodeVariant::default()
+        };
+        let normal_variant = DecodeVariant {
+            raw_transmission: false,
+            ..DecodeVariant::default()
+        };
+        let offline_open = LoadedImage {
+            path: path.to_string(),
+            image: Arc::clone(&transmission_img),
+            is_raw: true,
+            decode: None,
+            preview_decode: Some(transmission_variant),
+            ai_denoise: None,
+            decoder: None,
+            measures: None,
+        };
+        let before_recipe = serde_json::json!({});
+
+        // Without a normal stored proxy, offline Before must fail rather than show
+        // the un-white-balanced transmission preview.
+        let err = preview_source_for_recipe(
+            &state,
+            &develop,
+            &settings,
+            &before_recipe,
+            (offline_open.clone(), 1.0, (16, 12)),
+        )
+        .err()
+        .expect("offline Before without matching proxy must report unavailable");
+        assert!(err.contains("offline"), "{err}");
+
+        // With a matching normal stored proxy in proxy_memory, offline Before uses it.
+        state
+            .source
+            .proxy_memory
+            .lock()
+            .unwrap()
+            .insert(crate::state::source::LoadedProxy {
+                path: path.to_string(),
+                image: Arc::clone(&normal_proxy_img),
+                full_width: 16,
+                full_height: 12,
+                is_raw: true,
+                made_for: Some(normal_variant),
+                measures: None,
+            });
+        let (matched, scale, full_dims) = preview_source_for_recipe(
+            &state,
+            &develop,
+            &settings,
+            &before_recipe,
+            (offline_open, 1.0, (16, 12)),
+        )
+        .unwrap();
+        assert!(Arc::ptr_eq(&matched.image, &normal_proxy_img));
+        assert_eq!(matched.preview_decode, Some(normal_variant));
+        assert!((scale - 0.5).abs() < 1e-6);
+        assert_eq!(full_dims, (16, 12));
+    }
+
+    #[test]
+    fn offline_held_before_returns_typed_render_failed_while_working_before_succeeds() {
+        use super::{FramePass, PREVIEW_RENDER_FAILED, PreviewJobContext, process_preview_job};
+        use crate::ipc::ErrorCode;
+
+        let Ok(context) = crate::gpu_processing::GpuContext::headless() else {
+            return;
+        };
+        let state = AppState::default();
+        let develop = DevelopSession::default();
+        let gpu = crate::state::gpu::GpuState::default();
+        let settings = AppSettings::default();
+        let path = "/offline-drive/held_before_scan.dng";
+        *state.source.offline_source.lock().unwrap() = Some(path.to_string());
+
+        let transmission_img = Arc::new(DynamicImage::ImageRgb32F(Rgb32FImage::from_pixel(
+            32,
+            24,
+            Rgb([0.8, 0.4, 0.2]),
+        )));
+        let normal_proxy_img = Arc::new(DynamicImage::ImageRgb32F(Rgb32FImage::from_pixel(
+            16,
+            12,
+            Rgb([0.5, 0.5, 0.5]),
+        )));
+        let transmission_variant = DecodeVariant {
+            raw_transmission: true,
+            ..DecodeVariant::default()
+        };
+        let normal_variant = DecodeVariant {
+            raw_transmission: false,
+            ..DecodeVariant::default()
+        };
+        *state.source.original_image.lock().unwrap() = Some(LoadedImage {
+            path: path.to_string(),
+            image: Arc::clone(&transmission_img),
+            is_raw: true,
+            decode: None,
+            preview_decode: Some(transmission_variant),
+            ai_denoise: None,
+            decoder: None,
+            measures: None,
+        });
+
+        let before_recipe = serde_json::json!({});
+        // 1. Offline held Before with only a transmission preview must return typed
+        //    ErrorCode::RenderFailed (not Internal) so the frontend shows a toast and
+        //    clears the Before badge instead of showing the edited image as Before.
+        let err = process_preview_job(
+            PreviewJobContext {
+                app_handle: None,
+                gpu: &gpu,
+                context: &context,
+                settings: &settings,
+            },
+            &state,
+            &develop,
+            before_recipe.clone(),
+            false,
+            false,
+            Some(256),
+            None,
+            false,
+            false,
+            None,
+            None,
+            false,
+            false,
+            1,
+            FramePass::Requested,
+        )
+        .unwrap_err();
+        assert_eq!(err.code, ErrorCode::RenderFailed);
+        assert!(
+            err.message.starts_with(PREVIEW_RENDER_FAILED),
+            "{}",
+            err.message
+        );
+        assert!(err.message.contains("offline"), "{}", err.message);
+
+        // 2. Working offline Before when a matching normal stored proxy exists succeeds.
+        state
+            .source
+            .proxy_memory
+            .lock()
+            .unwrap()
+            .insert(crate::state::source::LoadedProxy {
+                path: path.to_string(),
+                image: Arc::clone(&normal_proxy_img),
+                full_width: 32,
+                full_height: 24,
+                is_raw: true,
+                made_for: Some(normal_variant),
+                measures: None,
+            });
+        let ok = process_preview_job(
+            PreviewJobContext {
+                app_handle: None,
+                gpu: &gpu,
+                context: &context,
+                settings: &settings,
+            },
+            &state,
+            &develop,
+            before_recipe,
+            false,
+            false,
+            Some(256),
+            None,
+            false,
+            false,
+            None,
+            None,
+            false,
+            false,
+            2,
+            FramePass::Requested,
+        );
+        assert!(
+            ok.is_ok(),
+            "offline Before with matching normal proxy should render: {ok:?}"
+        );
+    }
+
+    /// A RAW opened online whose drive went away since (review NG2B r1): a
+    /// Before of the other decode mode is a matching stored preview or an
+    /// error, never the open transmission decode under the Before label.
+    #[test]
+    fn a_disconnected_raw_s_before_is_a_stored_preview_or_an_error() {
+        let state = AppState::default();
+        let develop = DevelopSession::default();
+        let settings = AppSettings::default();
+        let path = "/disconnected-drive-ng2b/scan.dng";
+        let transmission = DecodeVariant {
+            raw_transmission: true,
+            ..DecodeVariant::default()
+        };
+        let normal = DecodeVariant {
+            raw_transmission: false,
+            ..DecodeVariant::default()
+        };
+        let open = LoadedImage {
+            path: path.to_string(),
+            image: Arc::new(DynamicImage::ImageRgb32F(Rgb32FImage::from_pixel(
+                32,
+                24,
+                Rgb([0.8, 0.4, 0.2]),
+            ))),
+            is_raw: true,
+            decode: Some(transmission),
+            preview_decode: None,
+            ai_denoise: None,
+            decoder: None,
+            measures: None,
+        };
+        assert!(!super::is_offline(&state, &open));
+        let before = serde_json::json!({});
+        let err = super::preview_source_for_recipe(
+            &state,
+            &develop,
+            &settings,
+            &before,
+            (open.clone(), 1.0, (32, 24)),
+        )
+        .err()
+        .expect("the open transmission decode must not stand in");
+        assert!(err.contains("offline"), "{err}");
+        let stored = Arc::new(DynamicImage::ImageRgb32F(Rgb32FImage::from_pixel(
+            16,
+            12,
+            Rgb([0.5, 0.5, 0.5]),
+        )));
+        state
+            .source
+            .proxy_memory
+            .lock()
+            .unwrap()
+            .insert(crate::state::source::LoadedProxy {
+                path: path.to_string(),
+                image: Arc::clone(&stored),
+                full_width: 32,
+                full_height: 24,
+                is_raw: true,
+                made_for: Some(normal),
+                measures: None,
+            });
+        let (shown, scale, dims) = super::preview_source_for_recipe(
+            &state,
+            &develop,
+            &settings,
+            &before,
+            (open, 1.0, (32, 24)),
+        )
+        .expect("the stored normal preview");
+        assert!(Arc::ptr_eq(&shown.image, &stored));
+        assert_eq!((scale, dims), (0.5, (32, 24)));
+    }
+
+    #[test]
+    fn fit_view_100pct_zoom_and_export_share_luma_nr_measures_with_face_retouch_and_edge_fringe() {
+        use super::{generate_shared_transformed_preview, reduced_preview_scale};
+        use crate::image_processing::get_all_adjustments_from_json;
+        use base64::Engine as _;
+
+        // Initialise headless GPU upfront so Edge Fringe v7 (GPU) is registered
+        // whenever a GPU is available; fall back to CPU Edge Fringe v4 in
+        // headless CI without a GPU adapter.
+        let gpu_ctx = crate::gpu_processing::GpuContext::headless().ok();
+        let fringe_version = if gpu_ctx.is_some() { 7 } else { 4 };
+
+        let (w, h) = (640u32, 480u32);
+        let base = [0.70f32, 0.42, 0.20];
+        let dmax = [1.0f32, 1.1, 1.2];
+        // Synthetic grainy portrait negative scan with:
+        // - opaque film holder border outside crop (x < 40 || x >= 600 || y < 30 || y >= 450),
+        // - realistic per-pixel grain across the whole frame + skin patch inside the face,
+        // - high-contrast chromatic edge so Edge Fringe v7 is exercised as well.
+        let scan = Arc::new(DynamicImage::ImageRgb32F(Rgb32FImage::from_fn(
+            w,
+            h,
+            |x, y| {
+                if x < 40 || x >= w - 40 || y < 30 || y >= h - 30 {
+                    return Rgb([0.0, 0.0, 0.0]);
+                }
+                let u = (x - 40) as f32 / (w - 80) as f32;
+                let v = (y - 30) as f32 / (h - 60) as f32;
+                let hash = x
+                    .wrapping_mul(374_761_393)
+                    .wrapping_add(y.wrapping_mul(668_265_263));
+                let hash = (hash ^ (hash >> 13)).wrapping_mul(1_274_126_177);
+                let n = (((hash >> 16) & 0xff) as f32 / 255.0) * 2.0 - 1.0;
+                let step = if (x / 16 + y / 16) % 2 == 0 {
+                    0.02
+                } else {
+                    -0.02
+                };
+                // Warm skin-like tint in the face region (100..500, 60..420) plus
+                // sharp coloured edge near x = 520 for Edge Fringe.
+                let (dr, dg, db) = if (100..500).contains(&x) && (60..420).contains(&y) {
+                    (0.05, 0.0, -0.04)
+                } else if x > 520 {
+                    (-0.18, 0.0, 0.18)
+                } else {
+                    (0.0, 0.0, 0.0)
+                };
+                let base_share = 0.42 + 0.20 * (0.5 * u + 0.5 * v) + step + 0.024 * n;
+                let shares = [
+                    (base_share + dr).clamp(0.05, 0.95),
+                    (base_share + dg).clamp(0.05, 0.95),
+                    (base_share + db).clamp(0.05, 0.95),
+                ];
+                Rgb(std::array::from_fn(|c| {
+                    base[c] / 10f32.powf(dmax[c] * shares[c])
+                }))
+            },
+        )));
+
+        // Build a real Face Retouch skin mask covering the portrait face region
+        // (crop maps 100x100 mask to 400x360 pixels inside the frame).
+        let skin_mask = image::GrayImage::from_pixel(100, 100, image::Luma([255]));
+        let mut png = std::io::Cursor::new(Vec::new());
+        DynamicImage::ImageLuma8(skin_mask)
+            .write_to(&mut png, image::ImageFormat::Png)
+            .unwrap();
+        let skin_url = format!(
+            "data:image/png;base64,{}",
+            base64::engine::general_purpose::STANDARD.encode(png.into_inner())
+        );
+
+        let recipe = serde_json::json!({
+            "negative": {
+                "version": 1,
+                "enabled": true,
+                "type": "color",
+                "base": base,
+                "highlight": [0.07, 0.033, 0.012],
+                "balance": [0, 0, 0],
+                "exposure": 0,
+                "grade": 0
+            },
+            "crop": { "x": 40.0, "y": 30.0, "width": 560.0, "height": 420.0 },
+            "faceRetouch": {
+                "settings": { "evenSkin": 95.0, "texture": -90.0 },
+                "faces": [{
+                    "crop": [4.0, 0.0, 100.0, 0.0, 3.6, 60.0],
+                    "size": 100,
+                    "eyeDistance": 120.0,
+                    "skin": skin_url,
+                    "blemishes": [],
+                    "kept": []
+                }]
+            },
+            "fringeVersion": fringe_version,
+            "lumaNoiseReduction": 55.0,
+            "lumaNoiseVersion": 3
+        });
+
+        // 1. Verify fit view STILL takes the fast reduced path (fit-view latency
+        //    protected) while 100 % zoom takes the full-resolution path.
+        assert!(
+            reduced_preview_scale(w, h, &recipe, 220).is_some(),
+            "fit view with Negative + Face Retouch + Edge Fringe must keep reduced preview path"
+        );
+        assert!(
+            reduced_preview_scale(w, h, &recipe, 640).is_none(),
+            "100 % zoom must take the full-resolution preview path"
+        );
+
+        let loaded = LoadedImage {
+            path: "/virtual/grainy_portrait.dng".into(),
+            image: Arc::clone(&scan),
+            is_raw: true,
+            decode: Some(DecodeVariant {
+                raw_transmission: true,
+                ..DecodeVariant::default()
+            }),
+            preview_decode: None,
+            ai_denoise: None,
+            decoder: None,
+            measures: None,
+        };
+
+        // Use SEPARATE DevelopSessions so fit view and 100 % zoom compute
+        // independently (proving mathematical identity, not merely cache reuse).
+        let develop_fit = DevelopSession::default();
+        let develop_zoom = DevelopSession::default();
+        let prep_key = crate::preview_cache::preparation_key(&recipe);
+        let fit =
+            generate_shared_transformed_preview(&develop_fit, &loaded, &recipe, 220, prep_key)
+                .unwrap();
+        let zoom =
+            generate_shared_transformed_preview(&develop_zoom, &loaded, &recipe, 640, prep_key)
+                .unwrap();
+
+        let fit_measures = fit.measures.expect("fit view measures");
+        let zoom_measures = zoom.measures.expect("100 % zoom measures");
+        assert_eq!(fit_measures, zoom_measures);
+
+        // 2. Verify Face Retouch (Even Skin) + Edge Fringe actually modified the
+        //    full-res prepared frame and lowered its post-retouch block noise
+        //    (proving the differing stages really ran and would have diverged).
+        let zoom_post_retouch_measures =
+            rawtonic_engine::negative::positive_measures_of_frame(&zoom.image, true);
+        let pre_block = zoom_measures
+            .block_noise_level
+            .expect("pre-retouch block_noise_level");
+        let post_block = zoom_post_retouch_measures
+            .block_noise_level
+            .expect("post-retouch block_noise_level");
+        assert!(
+            post_block < pre_block * 0.85,
+            "Even Skin must visibly smooth the portrait face so post-retouch block noise drops: pre={pre_block}, post={post_block}"
+        );
+        let naive_downsampled =
+            rawtonic_engine::negative::positive_measures_of_frame(&fit.image, true);
+        assert!(
+            zoom_measures.noise_level.unwrap() > naive_downsampled.noise_level.unwrap() * 1.5,
+            "fit-view downsampling must cut grain on fit.image"
+        );
+
+        // 3. Verify shared cache reuse on the same DevelopSession across fit view
+        //    and 100 % zoom (and across Even Skin slider changes!).
+        let zoom_same_session =
+            generate_shared_transformed_preview(&develop_fit, &loaded, &recipe, 640, prep_key)
+                .unwrap();
+        assert_eq!(zoom_same_session.measures, Some(fit_measures));
+
+        // 4. Verify GPU Luminance NR uniforms match across fit view, 100 % zoom,
+        //    AND the real Export pipeline (`prepare_export_render`)!
+        let mut adj_fit = get_all_adjustments_from_json(&recipe, true, None);
+        let mut adj_zoom = get_all_adjustments_from_json(&recipe, true, None);
+        crate::baseline_exposure::apply_base_look(
+            &mut adj_fit.global,
+            &loaded.path,
+            Some(&fit_measures),
+            None,
+        );
+        crate::baseline_exposure::apply_base_look(
+            &mut adj_zoom.global,
+            &loaded.path,
+            Some(&zoom_measures),
+            None,
+        );
+        assert_eq!(adj_fit.global.noise_level, adj_zoom.global.noise_level);
+        assert_eq!(adj_fit.global.luma_nr_noise, adj_zoom.global.luma_nr_noise);
+        assert!(adj_fit.global.luma_nr_noise > 0.0);
+
+        if let Some(ctx) = gpu_ctx {
+            // Exercise the real Export preparation path with Face Retouch + Edge Fringe!
+            let patched =
+                rawtonic_engine::image_loader::composite_patches_on_source(&scan, &recipe, true)
+                    .unwrap();
+            let export_source = rawtonic_export::export_processing::ExportSource {
+                pristine: Arc::clone(&scan),
+                patched: Some(Arc::new(patched)),
+                converted: true,
+                measures: None,
+                library: None,
+            };
+            let versions = rawtonic_engine::recipe_versions::RecipeVersions::of(&recipe, true);
+            let export_proc = rawtonic_gpu::gpu_processing::GpuProcessorSlot::new(None);
+            let export_cache = std::sync::Mutex::new(None);
+            let env = rawtonic_export::export_processing::RenderEnv {
+                context: &ctx,
+                processor: &export_proc,
+                image_cache: &export_cache,
+                tonemapper_override: &|_| None,
+                load_lut: &|_| None,
+                render_inputs: None,
+            };
+            let prepared_export = rawtonic_export::export_processing::prepare_export_render(
+                &loaded.path,
+                export_source,
+                &recipe,
+                &versions,
+                &env,
+                true,
+            )
+            .unwrap();
+            let export_global = prepared_export.global_adjustments();
+            assert_eq!(export_global.noise_level, adj_fit.global.noise_level);
+            assert_eq!(export_global.luma_nr_noise, adj_fit.global.luma_nr_noise);
+            assert_eq!(export_global.image_key, adj_fit.global.image_key);
+            assert_eq!(export_global.airlight, adj_fit.global.airlight);
+
+            // Also verify real GPU-rendered pixels with Luminance NR respond to
+            // the shared pre-retouch noise level vs post-retouch collapsed noise.
+            let gpu = crate::state::gpu::GpuState::default();
+            let develop_gpu = DevelopSession::default();
+            let mut adj_fit_gpu = adj_fit.clone();
+            adj_fit_gpu.global.detail_scale = fit.scale;
+            let mut adj_post_retouch = get_all_adjustments_from_json(&recipe, true, None);
+            crate::baseline_exposure::apply_base_look(
+                &mut adj_post_retouch.global,
+                &loaded.path,
+                Some(&zoom_post_retouch_measures),
+                None,
+            );
+            adj_post_retouch.global.detail_scale = fit.scale;
+            let render = |hash, adj| {
+                crate::gpu_processing::process_and_get_dynamic_image(
+                    &ctx,
+                    &gpu,
+                    &develop_gpu,
+                    &fit.image,
+                    hash,
+                    crate::image_processing::RenderRequest {
+                        adjustments: adj,
+                        mask_bitmaps: &[],
+                        lut: None,
+                        roi: None,
+                    },
+                    "test_fit_luma_nr",
+                )
+                .unwrap()
+            };
+            let rendered_shared = render(1, adj_fit_gpu).to_rgba8();
+            let rendered_post_retouch = render(2, adj_post_retouch).to_rgba8();
+            let max_diff = rendered_shared
+                .as_raw()
+                .iter()
+                .zip(rendered_post_retouch.as_raw().iter())
+                .map(|(a, b)| a.abs_diff(*b))
+                .max()
+                .unwrap_or(0);
+            assert!(
+                max_diff > 0,
+                "shared pre-retouch measures must produce a visibly different Luminance NR render than post-Even-Skin measures (pre_block={pre_block}, post_block={post_block})"
+            );
+        }
     }
 }
