@@ -22,7 +22,6 @@ use std::{
     io::{Read, Seek, SeekFrom},
     path::{Path, PathBuf},
     sync::Arc,
-    sync::atomic::{AtomicBool, Ordering},
 };
 
 mod late_ifds;
@@ -84,30 +83,79 @@ pub fn capture_stamp(path: &Path) -> Option<CaptureStamp> {
 }
 
 /// The capture time of every `path`, in order, stopping between files once
-/// `abort` is set (the import started or the card is ejected): a running read
-/// must not keep the card busy past its first told-to-stop file. Paths after
-/// the stop are unknown (`None`), so the result keeps `paths`' length. A file
-/// read before the stop is reported as usual.
-pub fn capture_stamps(paths: &[PathBuf], abort: &AtomicBool) -> Vec<Option<CaptureStamp>> {
-    capture_stamps_with(paths, abort, capture_stamp)
+/// `stopped()` is true (the import started or the card is ejected): a running
+/// read must not keep the card busy past its first told-to-stop file. Paths
+/// after the stop are unknown (`None`), so the result keeps `paths`' length. A
+/// file read before the stop is reported as usual.
+pub fn capture_stamps(paths: &[PathBuf], stopped: impl Fn() -> bool) -> Vec<Option<CaptureStamp>> {
+    capture_stamps_with(paths, stopped, capture_stamp)
 }
 
 /// `capture_stamps` with the per-photograph reader injected (tests count or
 /// stop the reads deterministically).
 fn capture_stamps_with(
     paths: &[PathBuf],
-    abort: &AtomicBool,
+    stopped: impl Fn() -> bool,
     read: impl Fn(&Path) -> Option<CaptureStamp>,
 ) -> Vec<Option<CaptureStamp>> {
     let mut out = Vec::with_capacity(paths.len());
     for path in paths {
-        if abort.load(Ordering::Relaxed) {
+        if stopped() {
             break;
         }
         out.push(read(path));
     }
     out.resize(paths.len(), None);
     out
+}
+
+/// Which capture-time reads are running, so an eject can wait for the file a
+/// read has open (the system refuses to eject a card with an open file). A
+/// read registers with `enter` before it looks at the stop signal and holds
+/// the returned guard until it has returned; `wait_idle` then returns when
+/// none is left.
+#[derive(Default)]
+pub struct CaptureReads {
+    running: std::sync::Mutex<usize>,
+    idle: std::sync::Condvar,
+}
+
+/// One running read of a `CaptureReads` (leaves it when dropped).
+pub struct CaptureRead<'a>(&'a CaptureReads);
+
+impl CaptureReads {
+    pub const fn new() -> Self {
+        Self {
+            running: std::sync::Mutex::new(0),
+            idle: std::sync::Condvar::new(),
+        }
+    }
+
+    pub fn enter(&self) -> CaptureRead<'_> {
+        *self.running.lock().unwrap_or_else(|e| e.into_inner()) += 1;
+        CaptureRead(self)
+    }
+
+    /// Waits until no read is running, at most `limit`: a card that stalls
+    /// inside one read must not hold an eject for good. True when idle.
+    pub fn wait_idle(&self, limit: std::time::Duration) -> bool {
+        let running = self.running.lock().unwrap_or_else(|e| e.into_inner());
+        let (running, _) = self
+            .idle
+            .wait_timeout_while(running, limit, |running| *running > 0)
+            .unwrap_or_else(|e| e.into_inner());
+        *running == 0
+    }
+}
+
+impl Drop for CaptureRead<'_> {
+    fn drop(&mut self) {
+        let mut running = self.0.running.lock().unwrap_or_else(|e| e.into_inner());
+        *running -= 1;
+        if *running == 0 {
+            self.0.idle.notify_all();
+        }
+    }
 }
 
 /// Rights and descriptive metadata embedded in the photograph's own XMP
@@ -1461,15 +1509,19 @@ pub(crate) mod tests {
         let paths: Vec<PathBuf> = (0..5)
             .map(|i| PathBuf::from(format!("/card/{i}")))
             .collect();
-        let abort = AtomicBool::new(false);
+        let abort = std::cell::Cell::new(false);
         let reads = std::cell::Cell::new(0u32);
-        let stamps = capture_stamps_with(&paths, &abort, |_| {
-            reads.set(reads.get() + 1);
-            if reads.get() == 2 {
-                abort.store(true, Ordering::Relaxed);
-            }
-            Some(stamp(reads.get()))
-        });
+        let stamps = capture_stamps_with(
+            &paths,
+            || abort.get(),
+            |_| {
+                reads.set(reads.get() + 1);
+                if reads.get() == 2 {
+                    abort.set(true);
+                }
+                Some(stamp(reads.get()))
+            },
+        );
         assert_eq!(reads.get(), 2, "no file is read after the stop");
         assert_eq!(stamps.len(), 5);
         assert_eq!(stamps[0], Some(stamp(1)));
@@ -1482,20 +1534,44 @@ pub(crate) mod tests {
         let paths: Vec<PathBuf> = (0..3)
             .map(|i| PathBuf::from(format!("/card/{i}")))
             .collect();
-        let abort = AtomicBool::new(true);
         let read = |_: &Path| Some(stamp(7));
-        assert_eq!(capture_stamps_with(&paths, &abort, read), vec![None; 3]);
-        // The next scan clears the flag (`session_ingest_scan`): reads go on.
-        abort.store(false, Ordering::Relaxed);
+        assert_eq!(capture_stamps_with(&paths, || true, read), vec![None; 3]);
         assert_eq!(
-            capture_stamps_with(&paths, &abort, read),
+            capture_stamps_with(&paths, || false, read),
             vec![Some(stamp(7)); 3]
         );
         // Real files: the public entry reads nothing once aborted.
-        assert_eq!(
-            capture_stamps(&paths, &AtomicBool::new(true)),
-            vec![None; 3]
-        );
+        assert_eq!(capture_stamps(&paths, || true), vec![None; 3]);
+    }
+
+    /// An eject waits for a read under way and not longer than its limit
+    /// (IMPD3).
+    #[test]
+    fn waiting_for_the_running_reads_ends_when_they_end_or_at_the_limit() {
+        use std::time::{Duration, Instant};
+        let reads = CaptureReads::new();
+        assert!(reads.wait_idle(Duration::ZERO), "nothing reads");
+        let read = reads.enter();
+        let started = Instant::now();
+        assert!(!reads.wait_idle(Duration::from_millis(50)), "still reading");
+        assert!(started.elapsed() >= Duration::from_millis(50));
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                std::thread::sleep(Duration::from_millis(50));
+                drop(read);
+            });
+            assert!(
+                reads.wait_idle(Duration::from_secs(30)),
+                "returns once the read has ended, not at the limit"
+            );
+        });
+        assert!(started.elapsed() < Duration::from_secs(20));
+        // Two reads: idle only after both.
+        let (a, b) = (reads.enter(), reads.enter());
+        drop(a);
+        assert!(!reads.wait_idle(Duration::from_millis(10)));
+        drop(b);
+        assert!(reads.wait_idle(Duration::ZERO));
     }
 
     #[test]

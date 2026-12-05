@@ -101,6 +101,7 @@ import {
   cardInsertAction,
   cardToEject,
   companionRaws,
+  exampleNameSource,
   onCard,
   withImportKeywords,
   withRatings,
@@ -693,7 +694,11 @@ export default function SessionWorkspace({ onNavigate, onSelectAlbum, nativeTitl
       ...sources.filter((file) => chosen.has(file.path) && !shown.has(file.path)).map((file) => file.path)
     ];
   }, [ingestOrder, sources, chosen]);
-  const previewSource = form === 'ingest' ? (chosenInOrder[0] ?? null) : null;
+  // A RAW+JPEG pair comes in as one photograph named after its RAW, so the
+  // example takes the RAW when the pair's JPEG is shown first.
+  const rawTypes = useSettingsStore((state) => state.supportedTypes?.raw) ?? FALLBACK_RAW;
+  const previewSource =
+    form === 'ingest' ? exampleNameSource(chosenInOrder, rawTypes, separateJpeg) : null;
   const previewKey = `${previewSource}\n${template}\n${sequenceStart}\n${session?.manifest.name ?? ''}`;
   useEffect(() => {
     if (!previewSource || !isTauri() || !validNamingTemplate(template, 'ingest') || !validSequenceStart(sequenceStart))

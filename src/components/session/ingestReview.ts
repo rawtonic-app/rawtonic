@@ -70,6 +70,18 @@ export function companionRaws(files: string[], raw: string[]): Map<string, strin
   return pairs;
 }
 
+/** The file the import dialog's example name is made from: the first chosen
+ * photograph in the shown order. A RAW+JPEG pair imported as one photograph
+ * is named after its RAW (`ingest::batch::pair_sources`), so when the first
+ * file is the pair's JPEG the example takes the RAW instead; with
+ * `separateJpeg` every file is a photograph of its own. */
+export function exampleNameSource(files: string[], raw: string[], separateJpeg: boolean): string | null {
+  const first = files[0];
+  if (first === undefined) return null;
+  if (separateJpeg) return first;
+  return companionRaws(files, raw).get(first) ?? first;
+}
+
 /** The import's metadata with the ratings of the photographs being imported
  * (`files`); the chosen preset as it is when nothing is rated, and null
  * when there is neither. A companion imported with its RAW (`pairs`,

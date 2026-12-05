@@ -4,6 +4,7 @@ import {
   cardInsertAction,
   cardToEject,
   companionRaws,
+  exampleNameSource,
   onCard,
   reviewKey,
   withRatings
@@ -59,6 +60,18 @@ describe('RAW+JPEG pairs', () => {
     });
     // Imported as separate photos: each keeps its own.
     expect(withRatings(null, ratings, files)!.ratings).toEqual(ratings);
+  });
+
+  it('the example name takes the RAW of a pair even when its JPEG is shown first (IMPD3)', () => {
+    // File-name order puts A.JPG before A.NEF; the import names the pair after the RAW.
+    const files = ['/c/A.JPG', '/c/A.NEF', '/c/B.NEF'];
+    expect(exampleNameSource(files, ['nef'], false)).toBe('/c/A.NEF');
+    // Imported as separate photographs: the JPEG is its own, first photograph.
+    expect(exampleNameSource(files, ['nef'], true)).toBe('/c/A.JPG');
+    // A JPEG without a RAW, or a RAW first, stays as it is.
+    expect(exampleNameSource(['/c/C.JPG', '/c/A.NEF'], ['nef'], false)).toBe('/c/C.JPG');
+    expect(exampleNameSource(['/c/A.NEF', '/c/A.JPG'], ['nef'], false)).toBe('/c/A.NEF');
+    expect(exampleNameSource([], ['nef'], false)).toBeNull();
   });
 });
 
