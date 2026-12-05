@@ -2647,15 +2647,17 @@ fn object_encoding_peak(model_loaded: bool, pixels: u64, warp_shared: bool) -> u
     encoder.saturating_add(warp)
 }
 
-/// The memory budget's label of a click or box on a photo whose encoding is
-/// cached: only its warped image is built (`object_click_request`).
+/// The memory budget's label of the warped-image rebuild a click or box on
+/// a photo whose encoding is cached reserves (`object_click_request`); the
+/// decoder's own full-resolution guide and mask, and the PNG, stay
+/// unreserved as on main (not estimated here).
 const OBJECT_CLICK_WARP_LABEL: &str = "AI object selection warped image";
 
 /// The memory budget's request of a click or box on the photo
 /// (`admit_object_encoding`) for a photo of `pixels` whose warped image is
 /// `warp_shared` or not: the encoding's peak (`object_encoding_peak`), one
-/// heavy run at a time; with the photo's encoding `cached` only the
-/// full-resolution warped image the decoder refines with, which
+/// heavy run at a time; with the photo's encoding `cached` the rebuild of
+/// the full-resolution warped image the decoder refines with, which
 /// `sam_embeddings` builds again once the caches let it go (G74 AIOBJ1,
 /// 12 B/px as the encoding counts it), and nothing when that is shared.
 /// The warped image alone has its own label (`OBJECT_CLICK_WARP_LABEL`):
