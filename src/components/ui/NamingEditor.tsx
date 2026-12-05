@@ -208,9 +208,17 @@ export default function NamingEditor({
   const separators = folder ? ['/', '_', '-', ' '] : ['_', '-', ' ', '.'];
   const separatorName = (separator: string) =>
     separator === ' ' ? t('naming.space') : separator === '/' ? t('naming.folderLevel') : separator;
+  // Keep showing the last backend example while a new one is still on its
+  // way (the caller's 150 ms debounce) or after a failed preview request,
+  // instead of flashing the caller's local example (which, in the import
+  // dialog, is the JPEG of a RAW+JPEG pair). `preview` is the current one;
+  // a null it does not clear the previous value.
+  const lastPreview = useRef<NamingPreview | null>(null);
+  if (preview) lastPreview.current = preview;
+  const activePreview = preview ?? lastPreview.current;
   const example =
-    preview && valid
-      ? [preview.folder, preview.name].filter(Boolean).join('/')
+    activePreview && valid
+      ? [activePreview.folder, activePreview.name].filter(Boolean).join('/')
       : namingExample(
           value,
           mode,
@@ -517,10 +525,10 @@ export default function NamingEditor({
         <div className="naming-example" id={`${id}-example`} aria-live="polite">
           <span>{t(folder ? 'naming.exampleFolder' : 'naming.example')}</span>
           <code>{example || t('naming.noFolder')}</code>
-          {preview?.dateSource && valid && (
+          {activePreview?.dateSource && valid && (
             <small className="naming-date-source">
-              {t(`naming.dateSources.${preview.dateSource}`)}
-              {preview.sidecar ? ` · ${t('naming.sidecarCopied')}` : ''}
+              {t(`naming.dateSources.${activePreview.dateSource}`)}
+              {activePreview.sidecar ? ` · ${t('naming.sidecarCopied')}` : ''}
             </small>
           )}
         </div>

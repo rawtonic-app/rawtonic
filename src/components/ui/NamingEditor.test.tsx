@@ -185,6 +185,31 @@ it("shows the backend's name for the selected photo when it has one", () => {
   expect(screen.getByText('Date from the capture time (EXIF)')).toBeTruthy();
 });
 
+it("keeps the backend's RAW example while the new one is debounced, instead of flashing the JPEG fallback (G41)", () => {
+  // `original`/`extension` are the first chosen file's, the JPEG of a
+  // RAW+JPEG pair; the backend preview is made from its RAW (IMP D3). A
+  // null `preview` (a new request debounced, or a failed one) must not make
+  // the editor fall back to the JPEG for a moment.
+  const base = {
+    mode: 'ingest' as NamingMode,
+    label: 'Filename template',
+    value: '{orig}',
+    onChange: () => {},
+    original: 'A.JPG',
+    extension: 'jpg'
+  };
+  const view = render(<NamingEditor {...base} preview={{ name: 'A.RAF' }} />);
+  expect(screen.getByText('A.RAF')).toBeTruthy();
+  // A template change debounces the backend: the editor still has the last
+  // RAW preview, not the local JPEG fallback `A.JPG`.
+  view.rerender(<NamingEditor {...base} value="X_{orig}" preview={null} />);
+  expect(screen.getByText('A.RAF')).toBeTruthy();
+  expect(screen.queryByText('A.JPG')).toBeNull();
+  // The next preview replaces it once it arrives.
+  view.rerender(<NamingEditor {...base} value="X_{orig}" preview={{ name: 'X_A.RAF' }} />);
+  expect(screen.getByText('X_A.RAF')).toBeTruthy();
+});
+
 it('saves, renames and deletes presets, shared by import, rename and export', () => {
   const view = render(<Editor />);
   fireEvent.change(screen.getByLabelText('Filename template'), { target: { value: 'Web_{orig_base}' } });

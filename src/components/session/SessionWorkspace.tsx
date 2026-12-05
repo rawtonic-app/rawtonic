@@ -702,6 +702,16 @@ export default function SessionWorkspace({ onNavigate, onSelectAlbum, nativeTitl
     () => (previewSource ? sameNameFiles(previewSource, chosenInOrder) : []),
     [previewSource, chosenInOrder]
   );
+  // The local naming example (while the backend's preview is debounced or
+  // failed) must come from the same photograph the backend uses: the RAW of
+  // a RAW+JPEG pair, never the pair's JPEG. `companionRaws` maps a companion
+  // to its RAW the way `rawtonic_ingest` pairs them (unless the JPEGs are
+  // imported separately, when the companion is a photograph of its own).
+  const fallbackOriginal = useMemo(() => {
+    if (!previewSource || separateJpeg) return previewSource;
+    const rawTypes = useSettingsStore.getState().supportedTypes?.raw ?? FALLBACK_RAW;
+    return companionRaws(previewSameName, rawTypes).get(previewSource) ?? previewSource;
+  }, [previewSource, previewSameName, separateJpeg]);
   const previewKey = `${previewSource}\n${previewSameName.join('\n')}\n${separateJpeg}\n${template}\n${sequenceStart}\n${session?.manifest.name ?? ''}`;
   useEffect(() => {
     if (!previewSource || !isTauri() || !validNamingTemplate(template, 'ingest') || !validSequenceStart(sequenceStart))
@@ -3229,7 +3239,8 @@ export default function SessionWorkspace({ onNavigate, onSelectAlbum, nativeTitl
                       value={template}
                       onChange={setTemplate}
                       label={t('session.fields.filenameTemplate')}
-                      original={sources.find((file) => chosen.has(file.path))?.path ?? sources[0]?.path}
+                      original={fallbackOriginal ?? sources[0]?.path}
+                      extension={fallbackOriginal?.slice(fallbackOriginal.lastIndexOf('.') + 1)?.toLowerCase() || 'jpg'}
                       job={session?.manifest.name}
                       total={chosen.size}
                       sequenceStart={sequenceStart}
