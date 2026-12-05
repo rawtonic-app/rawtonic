@@ -682,7 +682,9 @@ export default function SessionWorkspace({ onNavigate, onSelectAlbum, nativeTitl
   // The ingest dialog's example name made by the backend from the first
   // chosen photograph's own EXIF and card sidecar, for the template,
   // counter and photograph it was made for.
-  const [namePreview, setNamePreview] = useState<{ key: string; result: NamePreview } | null>(null);
+  const [namePreview, setNamePreview] = useState<{ key: string; photo: string; result: NamePreview | null } | null>(
+    null
+  );
   // The chosen photographs in the order the grid shows them (capture time or
   // file name, whatever the sort chose): the order the import copies and
   // numbers (`{seq}`) them in, and the first one is the example name's.
@@ -704,10 +706,27 @@ export default function SessionWorkspace({ onNavigate, onSelectAlbum, nativeTitl
     () => (previewSource ? sameNameFiles(previewSource, chosenInOrder) : []),
     [previewSource, chosenInOrder]
   );
+  // The local naming example (while the backend's preview is debounced or
+  // failed) must come from the same photograph the backend uses: the RAW of
+  // a RAW+JPEG pair, never the pair's JPEG. `companionRaws` maps a companion
+  // to its RAW the way `rawtonic_ingest` pairs them (unless the JPEGs are
+  // imported separately, when the companion is a photograph of its own).
+  const fallbackOriginal = useMemo(() => {
+    if (!previewSource || separateJpeg) return previewSource;
+    const rawTypes = useSettingsStore.getState().supportedTypes?.raw ?? FALLBACK_RAW;
+    return companionRaws(previewSameName, rawTypes).get(previewSource) ?? previewSource;
+  }, [previewSource, previewSameName, separateJpeg]);
   const previewKey = `${previewSource}\n${previewSameName.join('\n')}\n${separateJpeg}\n${template}\n${sequenceStart}\n${session?.manifest.name ?? ''}`;
+  const previewWanted =
+    !!previewSource && isTauri() && validNamingTemplate(template, 'ingest') && validSequenceStart(sequenceStart);
+  // The photograph the example describes (not the template): the last answer
+  // may stay on screen only while it still describes the same photograph.
+  const previewPhoto = `${previewSource}\n${previewSameName.join('\n')}\n${separateJpeg}`;
+  // A request for this key is debounced or running until its answer, success
+  // or failure, is stored under the key.
+  const previewPending = previewWanted && namePreview?.key !== previewKey && namePreview?.photo === previewPhoto;
   useEffect(() => {
-    if (!previewSource || !isTauri() || !validNamingTemplate(template, 'ingest') || !validSequenceStart(sequenceStart))
-      return;
+    if (!previewWanted || !previewSource) return;
     let current = true;
     const timer = window.setTimeout(() => {
       invoke<NamePreview>(Invokes.SessionNamingPreview, {
@@ -719,14 +738,24 @@ export default function SessionWorkspace({ onNavigate, onSelectAlbum, nativeTitl
         sameName: previewSameName,
         separateJpeg
       })
-        .then((result) => current && setNamePreview({ key: previewKey, result }))
-        .catch(() => current && setNamePreview(null));
+        .then((result) => current && setNamePreview({ key: previewKey, photo: previewPhoto, result }))
+        .catch(() => current && setNamePreview({ key: previewKey, photo: previewPhoto, result: null }));
     }, 150);
     return () => {
       current = false;
       window.clearTimeout(timer);
     };
-  }, [previewKey, previewSource, previewSameName, separateJpeg, template, sequenceStart, session?.manifest.name]);
+  }, [
+    previewKey,
+    previewPhoto,
+    previewWanted,
+    previewSource,
+    previewSameName,
+    separateJpeg,
+    template,
+    sequenceStart,
+    session?.manifest.name
+  ]);
   const [busy, setBusy] = useState(false);
   const [importing, setImporting] = useState(false);
   const [progress, setProgress] = useState<Progress | null>(null);
@@ -3234,12 +3263,14 @@ export default function SessionWorkspace({ onNavigate, onSelectAlbum, nativeTitl
                       value={template}
                       onChange={setTemplate}
                       label={t('session.fields.filenameTemplate')}
-                      original={sources.find((file) => chosen.has(file.path))?.path ?? sources[0]?.path}
+                      original={fallbackOriginal ?? sources[0]?.path}
+                      extension={fallbackOriginal?.slice(fallbackOriginal.lastIndexOf('.') + 1)?.toLowerCase() || 'jpg'}
                       job={session?.manifest.name}
                       total={chosen.size}
                       sequenceStart={sequenceStart}
                       onSequenceStartChange={setSequenceStart}
                       preview={namePreview?.key === previewKey ? namePreview.result : null}
+                      previewPending={previewPending}
                     />
                   </details>
                 )}

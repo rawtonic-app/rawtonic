@@ -58,6 +58,7 @@ export default function NamingEditor({
   sequenceStart = 1,
   onSequenceStartChange,
   preview,
+  previewPending = false,
   invalidMessage
 }: {
   value: string;
@@ -72,6 +73,9 @@ export default function NamingEditor({
   sequenceStart?: number;
   onSequenceStartChange?: (value: number) => void;
   preview?: NamingPreview | null;
+  /** The caller is waiting for a new `preview` (debounce or request
+   * running): the last one stays shown meanwhile. Off by default. */
+  previewPending?: boolean;
   /** Why the caller refuses the template (shown instead of the editor's
    * own message, and marking it invalid). */
   invalidMessage?: string | null;
@@ -208,9 +212,18 @@ export default function NamingEditor({
   const separators = folder ? ['/', '_', '-', ' '] : ['_', '-', ' ', '.'];
   const separatorName = (separator: string) =>
     separator === ' ' ? t('naming.space') : separator === '/' ? t('naming.folderLevel') : separator;
+  // While the caller says a new backend example is on its way
+  // (`previewPending`: its debounce or request is running), keep showing the
+  // last one instead of flashing the local example. Without a pending
+  // request a null `preview` (empty selection, failed request, invalid
+  // template) drops the remembered example and the local one shows.
+  const lastPreview = useRef<NamingPreview | null>(null);
+  if (preview) lastPreview.current = preview;
+  else if (!previewPending) lastPreview.current = null;
+  const activePreview = preview ?? lastPreview.current;
   const example =
-    preview && valid
-      ? [preview.folder, preview.name].filter(Boolean).join('/')
+    activePreview && valid
+      ? [activePreview.folder, activePreview.name].filter(Boolean).join('/')
       : namingExample(
           value,
           mode,
@@ -517,10 +530,10 @@ export default function NamingEditor({
         <div className="naming-example" id={`${id}-example`} aria-live="polite">
           <span>{t(folder ? 'naming.exampleFolder' : 'naming.example')}</span>
           <code>{example || t('naming.noFolder')}</code>
-          {preview?.dateSource && valid && (
+          {activePreview?.dateSource && valid && (
             <small className="naming-date-source">
-              {t(`naming.dateSources.${preview.dateSource}`)}
-              {preview.sidecar ? ` · ${t('naming.sidecarCopied')}` : ''}
+              {t(`naming.dateSources.${activePreview.dateSource}`)}
+              {activePreview.sidecar ? ` · ${t('naming.sidecarCopied')}` : ''}
             </small>
           )}
         </div>

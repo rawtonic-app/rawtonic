@@ -164,6 +164,8 @@ function drop(paths: string[], element: Element | null = null) {
 }
 
 const ingestCall = () => vi.mocked(invoke).mock.calls.find(([command]) => command === 'session_ingest');
+/** The text of the naming editor's example (the back-end or local name). */
+const exampleText = () => document.querySelector('.naming-example code')?.textContent;
 
 describe('Dropping photographs onto the window', () => {
   it('offers the import metadata preset to the hot folder', async () => {
@@ -308,6 +310,149 @@ describe('Dropping photographs onto the window', () => {
         })
       )
     );
+  });
+
+  it('keeps the RAW example while the naming preview is debounced, not the JPEG fallback (G41)', async () => {
+    const base = vi.mocked(invoke).getMockImplementation()!;
+    let namingCalls = 0;
+    vi.mocked(invoke).mockImplementation(async (command, args) => {
+      if (command === 'session_ingest_capture_times')
+        return (args as { paths: string[] }).paths.map((path) => ({
+          time: path.endsWith('.JPG') ? '2026-10-01T09:00:00' : '2026-10-01T09:00:01',
+          subsec: null,
+          dateSource: 'original'
+        }));
+      if (command === 'session_ingest_scan')
+        return {
+          files: [
+            { path: '/Volumes/CARD/DCIM/A.JPG', size: 10, duplicate: false },
+            { path: '/Volumes/CARD/DCIM/A.ARW', size: 1_000_000, duplicate: false }
+          ],
+          truncated: false
+        };
+      if (command === 'session_naming_preview') {
+        namingCalls++;
+        // The first request answers with the pair's RAW name; every later one
+        // stays pending, as if the new template's preview had not arrived yet.
+        if (namingCalls === 1) return { name: 'A.RAF', dateSource: 'original', sidecar: false };
+        return new Promise(() => {});
+      }
+      return base(command, args);
+    });
+    await open();
+    drop(['/Volumes/CARD/DCIM']);
+    await waitFor(() => expect(exampleText()).toBe('A.RAF'));
+    // Editing the template starts a new preview request that never resolves:
+    // during its debounce the editor must show the last RAW example, never the
+    // local JPEG fallback (`A.JPG`) of the pair's first file.
+    fireEvent.change(screen.getByLabelText('Filename template'), { target: { value: 'X_{orig}' } });
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(namingCalls).toBeGreaterThanOrEqual(2);
+    // The example block still shows the last RAW name, not the local fallback
+    // `A.JPG` of the pair's first (JPEG) file.
+    expect(exampleText()).toBe('A.RAF');
+  });
+
+  it('drops the backend example when the selection becomes empty (G41)', async () => {
+    const base = vi.mocked(invoke).getMockImplementation()!;
+    vi.mocked(invoke).mockImplementation(async (command, args) => {
+      if (command === 'session_ingest_capture_times')
+        return (args as { paths: string[] }).paths.map(() => ({
+          time: '2026-10-01T09:00:00',
+          subsec: null,
+          dateSource: 'original'
+        }));
+      if (command === 'session_ingest_scan')
+        return {
+          files: [
+            { path: '/Volumes/CARD/DCIM/A.JPG', size: 10, duplicate: false },
+            { path: '/Volumes/CARD/DCIM/A.ARW', size: 1_000_000, duplicate: false }
+          ],
+          truncated: false
+        };
+      if (command === 'session_naming_preview')
+        return { name: 'BACKEND_ONLY.RAF', dateSource: 'original', sidecar: false };
+      return base(command, args);
+    });
+    await open();
+    drop(['/Volumes/CARD/DCIM']);
+    await waitFor(() => expect(exampleText()).toBe('BACKEND_ONLY.RAF'));
+    // Select none: no request is pending, so the old example must not stay.
+    for (const box of screen.getAllByRole('checkbox', { name: /^A\./ })) fireEvent.click(box);
+    await waitFor(() => expect(exampleText()).not.toBe('BACKEND_ONLY.RAF'));
+  });
+
+  it('does not keep the JPEG example when the pair becomes one photograph again (G41)', async () => {
+    const base = vi.mocked(invoke).getMockImplementation()!;
+    let namingCalls = 0;
+    vi.mocked(invoke).mockImplementation(async (command, args) => {
+      if (command === 'session_ingest_capture_times')
+        return (args as { paths: string[] }).paths.map((path) => ({
+          time: path.endsWith('.JPG') ? '2026-10-01T09:00:00' : '2026-10-01T09:00:01',
+          subsec: null,
+          dateSource: 'original'
+        }));
+      if (command === 'session_ingest_scan')
+        return {
+          files: [
+            { path: '/Volumes/CARD/DCIM/A.JPG', size: 10, duplicate: false },
+            { path: '/Volumes/CARD/DCIM/A.ARW', size: 1_000_000, duplicate: false }
+          ],
+          truncated: false
+        };
+      if (command === 'session_naming_preview') {
+        namingCalls++;
+        // 1: pair as one photo (RAW name); 2: JPEGs separate (JPEG name);
+        // 3 (pair again) never answers.
+        if (namingCalls === 1) return { name: 'A.ARW', dateSource: 'original', sidecar: false };
+        if (namingCalls === 2) return { name: 'A.JPG', dateSource: 'original', sidecar: false };
+        return new Promise(() => {});
+      }
+      return base(command, args);
+    });
+    await open();
+    drop(['/Volumes/CARD/DCIM']);
+    const label = 'Import JPEGs next to RAW files as separate photos';
+    await screen.findByLabelText(label);
+    await waitFor(() => expect(namingCalls).toBe(1));
+    await waitFor(() => expect(exampleText()).toBe('A.ARW'));
+    fireEvent.click(screen.getByLabelText(label));
+    await waitFor(() => expect((screen.getByLabelText(label) as HTMLInputElement).checked).toBe(true));
+    await waitFor(() => expect(namingCalls).toBe(2));
+    await waitFor(() => expect(exampleText()).toBe('A.JPG'));
+    fireEvent.click(screen.getByLabelText(label));
+    await waitFor(() => expect(namingCalls).toBe(3));
+    // The JPEG example describes another photograph than the pair now: it
+    // must not stay while the pair's new example is on its way.
+    expect(exampleText()).toBe('A.ARW');
+  });
+
+  it('falls back to the RAW, not the JPEG, when the naming preview request fails (G41)', async () => {
+    const base = vi.mocked(invoke).getMockImplementation()!;
+    vi.mocked(invoke).mockImplementation(async (command, args) => {
+      if (command === 'session_ingest_capture_times')
+        return (args as { paths: string[] }).paths.map((path) => ({
+          time: path.endsWith('.JPG') ? '2026-10-01T09:00:00' : '2026-10-01T09:00:01',
+          subsec: null,
+          dateSource: 'original'
+        }));
+      if (command === 'session_ingest_scan')
+        return {
+          files: [
+            { path: '/Volumes/CARD/DCIM/A.JPG', size: 10, duplicate: false },
+            { path: '/Volumes/CARD/DCIM/A.ARW', size: 1_000_000, duplicate: false }
+          ],
+          truncated: false
+        };
+      if (command === 'session_naming_preview') throw new Error('preview request failed');
+      return base(command, args);
+    });
+    await open();
+    drop(['/Volumes/CARD/DCIM']);
+    await waitFor(() => expect(screen.getAllByRole('checkbox', { name: /^A\./ })).toHaveLength(2));
+    // With no back-end preview the local example must use the pair's RAW, so the
+    // template `{orig}` renders the RAW name, never the JPEG that sorts first.
+    await waitFor(() => expect(exampleText()).toBe('A.ARW'));
   });
 
   it('passes the scan generation token with capture-time requests (IMPD5T)', async () => {
