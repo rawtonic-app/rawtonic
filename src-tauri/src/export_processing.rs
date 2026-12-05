@@ -1716,7 +1716,7 @@ pub(crate) async fn export_images_impl(
         // photos run side by side and each opens it.
         drop(open_export_records(&app_handle));
 
-        let used_paths = Arc::new(Mutex::new(std::collections::HashSet::new()));
+        let used_paths = Arc::new(Mutex::new(UsedPaths::default()));
         let name_turns = Arc::new(NameTurns::default());
         let mut dispatched = 0;
         let memory_run = Arc::new(crate::memory_broker::ExportRun::default());
@@ -2265,7 +2265,7 @@ impl PlannedFiles {
     fn claim(
         &self,
         target: usize,
-        used_paths: &Mutex<std::collections::HashSet<std::path::PathBuf>>,
+        used_paths: &Mutex<UsedPaths>,
         replan: impl FnOnce(&[std::path::PathBuf]) -> Result<Planned, String>,
         files: impl Fn(&Planned) -> Vec<std::path::PathBuf>,
     ) -> Result<Planned, String> {
@@ -2296,7 +2296,7 @@ impl PlannedFiles {
     /// their file (the photo failed before, stopped waiting for memory or
     /// was cancelled): as before, only a recipe that came to be written
     /// keeps a later photo from its name.
-    fn release_unclaimed(&self, used_paths: &Mutex<std::collections::HashSet<std::path::PathBuf>>) {
+    fn release_unclaimed(&self, used_paths: &Mutex<UsedPaths>) {
         let state = self.0.lock().unwrap();
         let mut used = used_paths.lock().unwrap();
         for (target, files) in &state.ahead {
@@ -2557,7 +2557,7 @@ pub(crate) fn plan_output_path<'a>(
     file_date: &jiff::Timestamp,
     capture: Option<&rawtonic_naming::Capture>,
     mask_layers: usize,
-    used_paths: &Mutex<std::collections::HashSet<std::path::PathBuf>>,
+    used_paths: &Mutex<UsedPaths>,
     source: &str,
     inputs: impl Fn() -> &'a str,
     history: &History<'_>,
@@ -2597,6 +2597,161 @@ fn output_family(
     std::iter::once(output_path.to_path_buf())
         .chain((0..mask_layers).flat_map(|layer| mask_file_paths(output_path, layer)))
         .collect()
+}
+
+/// The file names the outputs of an export run reserved, and with them the
+/// folders those files lie in (G74 EXPN3): a recipe whose subfolder is
+/// named like a file (a `{orig}` folder `client.jpg/`) holds that folder
+/// from its photo's naming turn on, before the folder is created, so a
+/// file of another recipe meets it as it would meet the folder on disk
+/// (numbered past it in batch order with Keep both). A folder stays held
+/// while any file reserved inside it does. A held folder whose name differs
+/// from a path's by case alone holds that path only on a volume that
+/// ignores case (macOS and Windows by default: `client.JPG/` holds
+/// `client.jpg` there), as the folder on disk would. File names are
+/// compared as named, as before.
+#[derive(Default)]
+pub(crate) struct UsedPaths {
+    /// The reserved files, as named.
+    files: std::collections::HashSet<std::path::PathBuf>,
+    /// The folders reserved files lie in, as named, with how many.
+    folders: std::collections::HashMap<std::path::PathBuf, usize>,
+    /// The same folders without case, with how many.
+    folders_without_case: std::collections::HashMap<std::path::PathBuf, usize>,
+    /// The Ask preflight's planning: it meets what is on disk before the
+    /// export, so it holds no folders.
+    holds_no_folders: bool,
+}
+
+/// `path` without case, the key of [`UsedPaths::folders_without_case`].
+fn without_case(path: &Path) -> std::path::PathBuf {
+    path.to_string_lossy().to_lowercase().into()
+}
+
+/// Whether the volume `path` lies on treats names alike but for case as
+/// one name, probed at the nearest existing folder above it whose name has
+/// letters: its name in swapped case finds the same folder.
+fn ignores_case(path: &Path) -> bool {
+    #[cfg(windows)]
+    {
+        let _ = path;
+        true
+    }
+    #[cfg(not(windows))]
+    {
+        use std::os::unix::fs::MetadataExt;
+        for folder in path.ancestors().skip(1) {
+            let Some(name) = folder.file_name().map(|name| name.to_string_lossy()) else {
+                continue;
+            };
+            let swapped: String = name
+                .chars()
+                .flat_map(|c| {
+                    if c.is_lowercase() {
+                        c.to_uppercase().collect::<Vec<_>>()
+                    } else {
+                        c.to_lowercase().collect()
+                    }
+                })
+                .collect();
+            if swapped == name {
+                continue;
+            }
+            let Ok(folder_metadata) = folder.metadata() else {
+                continue;
+            };
+            return folder
+                .with_file_name(swapped)
+                .metadata()
+                .is_ok_and(|other| {
+                    other.dev() == folder_metadata.dev() && other.ino() == folder_metadata.ino()
+                });
+        }
+        false
+    }
+}
+
+fn count_down(counts: &mut std::collections::HashMap<std::path::PathBuf, usize>, key: &Path) {
+    if let Some(count) = counts.get_mut(key) {
+        *count -= 1;
+        if *count == 0 {
+            counts.remove(key);
+        }
+    }
+}
+
+impl UsedPaths {
+    /// For the Ask preflight: no folders are held.
+    pub(crate) fn holding_no_folders() -> Self {
+        Self {
+            holds_no_folders: true,
+            ..Self::default()
+        }
+    }
+
+    /// Whether a file of `path`'s name is reserved.
+    #[cfg(test)]
+    fn contains(&self, path: &Path) -> bool {
+        self.files.contains(path)
+    }
+
+    /// Whether a file of `path`'s name is reserved by another output than
+    /// the one that reserved `own`.
+    fn taken_by_others(&self, path: &Path, own: &[std::path::PathBuf]) -> bool {
+        self.files.contains(path) && !own.iter().any(|own| own == path)
+    }
+
+    /// Whether a reserved file lies in a folder at `path` (the run creates
+    /// that folder), on a volume that ignores case also in a folder named
+    /// so but for case.
+    fn holds_folder(&self, path: &Path) -> bool {
+        !self.holds_no_folders
+            && (self.folders.contains_key(path)
+                || self.folders_without_case.contains_key(&without_case(path))
+                    && ignores_case(path))
+    }
+
+    pub(crate) fn insert(&mut self, file: std::path::PathBuf) {
+        if self.files.contains(&file) {
+            return;
+        }
+        for folder in file.ancestors().skip(1) {
+            *self.folders.entry(folder.to_path_buf()).or_default() += 1;
+            *self
+                .folders_without_case
+                .entry(without_case(folder))
+                .or_default() += 1;
+        }
+        self.files.insert(file);
+    }
+
+    pub(crate) fn remove(&mut self, file: &Path) {
+        if !self.files.remove(file) {
+            return;
+        }
+        for folder in file.ancestors().skip(1) {
+            count_down(&mut self.folders, folder);
+            count_down(&mut self.folders_without_case, &without_case(folder));
+        }
+    }
+
+    #[cfg(test)]
+    fn len(&self) -> usize {
+        self.files.len()
+    }
+
+    #[cfg(test)]
+    fn clear(&mut self) {
+        *self = Self::default();
+    }
+}
+
+impl Extend<std::path::PathBuf> for UsedPaths {
+    fn extend<I: IntoIterator<Item = std::path::PathBuf>>(&mut self, files: I) {
+        for file in files {
+            self.insert(file);
+        }
+    }
 }
 
 /// Creates the subfolder a recipe's file at `slot` goes into (its naming
@@ -2715,11 +2870,7 @@ impl NameTurn {
     /// Gives back the names the photo reserved for recipes that never got
     /// to their file, unless a later photo was named since
     /// (`NameTurns::release_unless_overtaken`). After the photo ended.
-    fn release_unclaimed(
-        &self,
-        planned: &PlannedFiles,
-        used_paths: &Mutex<std::collections::HashSet<std::path::PathBuf>>,
-    ) {
+    fn release_unclaimed(&self, planned: &PlannedFiles, used_paths: &Mutex<UsedPaths>) {
         self.pass();
         self.turns
             .release_unless_overtaken(self.index, || planned.release_unclaimed(used_paths));
@@ -2747,7 +2898,7 @@ fn plan_output_path_with_reservation<'a>(
     file_date: &jiff::Timestamp,
     capture: Option<&rawtonic_naming::Capture>,
     mask_layers: usize,
-    used_paths: &Mutex<std::collections::HashSet<std::path::PathBuf>>,
+    used_paths: &Mutex<UsedPaths>,
     source: &str,
     inputs: impl Fn() -> &'a str,
     history: &History<'_>,
@@ -2819,9 +2970,12 @@ fn plan_output_path_with_reservation<'a>(
     let mut used = used_paths.lock().unwrap();
     // Taken by another output of the run: the names this recipe reserved
     // itself (`own`, in its photo's turn) are its own to plan again.
-    let in_use = |used: &std::collections::HashSet<std::path::PathBuf>, path: &Path| {
-        used.contains(path) && !own.iter().any(|own| own == path)
-    };
+    let in_use = |used: &UsedPaths, path: &Path| used.taken_by_others(path, own);
+    // On disk, or a folder the run will create there (a recipe's `{orig}`
+    // subfolder named like a file, EXPN3): met as that folder on disk
+    // would be, so the choice for existing files applies, as when it was
+    // created first.
+    let present = |used: &UsedPaths, path: &Path| occupied(path) || used.holds_folder(path);
     let taken = |path: &Path| family(path).iter().any(|path| in_use(&used, path));
     // Save As over a file the user confirmed replacing in the save panel:
     // that file, while it is still as it was then, is replaced whatever
@@ -2852,7 +3006,7 @@ fn plan_output_path_with_reservation<'a>(
     // their names beside it, as a folder export does: a mask image of
     // another export there numbers the whole family before anything is
     // written, instead of failing after the main file was published.
-    let exists = family(&slot).iter().any(|path| occupied(path));
+    let exists = family(&slot).iter().any(|path| present(&used, path));
     let (mut output_path, decision) = history.decide(
         policy,
         &slot,
@@ -2888,7 +3042,7 @@ fn plan_output_path_with_reservation<'a>(
             let mut counter = 1;
             while family(&output_path)
                 .iter()
-                .any(|path| occupied(path) || in_use(&used, path))
+                .any(|path| present(&used, path) || in_use(&used, path))
             {
                 output_path = slot.with_file_name(format!("{stem}_{counter}.{extension}"));
                 counter += 1;
@@ -3201,7 +3355,7 @@ fn export_photo(
     wanted: &[usize],
     open_path: Option<&str>,
     pinned: Result<PinnedPhoto, String>,
-    used_paths: &Mutex<std::collections::HashSet<std::path::PathBuf>>,
+    used_paths: &Mutex<UsedPaths>,
     planned: &PlannedFiles,
     name_turn: &NameTurn,
     cancellation_token: &AtomicBool,
@@ -4995,8 +5149,8 @@ mod tests {
     }
 
     use super::{
-        ExportTarget, History, PhotoItem, PlannedFiles, crashed_export_error, export_in_turn,
-        is_open_edit, render_groups_for_streaming_tiffs,
+        ExportTarget, History, PhotoItem, PlannedFiles, UsedPaths, crashed_export_error,
+        export_in_turn, is_open_edit, render_groups_for_streaming_tiffs,
     };
 
     /// The file `plan_output_path` names for a recipe whose choice writes
@@ -5008,7 +5162,7 @@ mod tests {
         date: &jiff::Timestamp,
         capture: Option<&rawtonic_naming::Capture>,
         mask_layers: usize,
-        used: &std::sync::Mutex<std::collections::HashSet<std::path::PathBuf>>,
+        used: &std::sync::Mutex<UsedPaths>,
     ) -> Result<std::path::PathBuf, String> {
         super::plan_output_path(
             target,
@@ -5859,7 +6013,7 @@ mod tests {
             explicit_vc: None,
             total_paths: 2,
         };
-        let used = std::sync::Mutex::new(std::collections::HashSet::new());
+        let used = std::sync::Mutex::new(UsedPaths::default());
         let date = jiff::Timestamp::now();
         let mut written = Vec::new();
         let results = export_in_turn(
@@ -5922,7 +6076,7 @@ mod tests {
             explicit_vc: None,
             total_paths: 2,
         };
-        let used = std::sync::Mutex::new(std::collections::HashSet::new());
+        let used = std::sync::Mutex::new(UsedPaths::default());
         let date = jiff::Timestamp::now();
         let mut written = Vec::new();
         let results = export_in_turn(
@@ -5962,127 +6116,165 @@ mod tests {
         );
     }
 
-    /// Photos of one batch named alike (`x.CR3` from two folders, Keep
-    /// both) get their `_1` in batch order whatever the number of workers
-    /// and whichever photo reaches its naming or finishes first; a photo
-    /// that fails before its file gives its name back, as with one worker
-    /// (G74 EXPN1). Each photo goes through what `export_photo` does with
-    /// its name: reserved in its turn, claimed and its folder created right
-    /// before its file is written, the unclaimed given back at its end.
-    #[test]
-    fn photos_named_alike_are_numbered_in_batch_order_with_any_number_of_workers() {
-        use super::{NameTurn, NameTurns, Planned, create_export_folder, output_family};
-        use std::time::Duration;
+    /// A photo of [`export_side_by_side`].
+    struct SideBySidePhoto {
+        /// Before the photo reaches its naming (loading, its denoise model).
+        before_naming: std::time::Duration,
+        /// Its render.
+        render: std::time::Duration,
+        fails_before_writing: bool,
+    }
 
-        struct Photo {
-            /// Before the photo reaches its naming (loading, its denoise model).
-            before_naming: Duration,
-            /// Its render.
-            render: Duration,
-            fails_before_writing: bool,
-        }
-        let run = |workers: usize, photos: &[Photo]| -> Vec<Option<String>> {
-            let dir = tempfile::tempdir().unwrap();
-            let out = dir.path().join("out");
-            std::fs::create_dir(&out).unwrap();
-            let target = ExportTarget {
+    /// Exports `photos`, each an original named `source_name` on its own
+    /// card, with one Keep both recipe per entry of `subfolders` (`{orig_base}`
+    /// into the export folder `out`), at most `workers` photos at once.
+    /// Each photo goes through what `export_photo` does with its names:
+    /// reserved in its turn, each recipe claimed and its folder created
+    /// right before its file is written, the unclaimed given back at its
+    /// end. Returns each photo's files by recipe, relative to `out`.
+    fn export_side_by_side(
+        workers: usize,
+        photos: &[SideBySidePhoto],
+        source_name: &str,
+        subfolders: &[Option<&str>],
+    ) -> Vec<Vec<Option<String>>> {
+        use super::{NameTurn, NameTurns, Planned, create_export_folder, output_family};
+
+        let dir = tempfile::tempdir().unwrap();
+        let out = dir.path().join("out");
+        std::fs::create_dir(&out).unwrap();
+        let targets: Vec<_> = subfolders
+            .iter()
+            .map(|subfolder| ExportTarget {
                 output_folder_or_file: out.to_string_lossy().into_owned(),
                 is_explicit_file_path: false,
                 confirmed: None,
                 base_origin_folders: Vec::new(),
                 export_settings: serde_json::from_value(serde_json::json!({
                     "jpegQuality": 90, "keepMetadata": false, "stripGps": false,
-                    "existingFiles": "keepBoth", "nameTemplate": "{orig_base}", "subfolder": "web",
+                    "existingFiles": "keepBoth", "nameTemplate": "{orig_base}",
+                    "subfolder": subfolder,
                 }))
                 .unwrap(),
                 output_format: "jpg".to_string(),
                 tracking: None,
-            };
-            let used = std::sync::Mutex::new(std::collections::HashSet::new());
-            let turns = std::sync::Arc::new(NameTurns::default());
-            let sources: Vec<_> = (0..photos.len())
-                .map(|i| dir.path().join(format!("card{i}")).join("x.CR3"))
-                .collect();
-            let date = jiff::Timestamp::now();
-            let export = |index: usize, turn: NameTurn| {
-                let photo = &photos[index];
-                let source = &sources[index];
-                let item = PhotoItem {
-                    global_index: index,
-                    image_path_str: source.to_str().unwrap(),
-                    appearance_count: 1,
-                    explicit_vc: None,
-                    total_paths: photos.len(),
-                };
-                let planned = PlannedFiles::default();
-                let compute = |own: &[std::path::PathBuf]| {
-                    super::plan_output_path_with_reservation(
-                        &target,
-                        &item,
-                        source,
-                        &date,
-                        None,
-                        0,
-                        &used,
-                        "",
-                        || "inputs",
-                        &History {
-                            records: &|| None,
-                            is_original: &|_| false,
-                        },
-                        false,
-                        true,
-                        own,
-                    )
-                };
-                std::thread::sleep(photo.before_naming);
-                turn.in_turn(|| {
-                    if let Ok(Planned::Write { path, .. }) = planned.once(0, || compute(&[])) {
-                        planned.reserved_ahead(0, output_family(&target, 0, &path));
-                    }
-                });
-                std::thread::sleep(photo.render);
-                let written = (!photo.fails_before_writing).then(|| {
-                    let plan = planned
-                        .claim(0, &used, compute, |plan| {
-                            output_family(&target, 0, plan.path())
-                        })
-                        .unwrap();
-                    let Planned::Write { path, slot, .. } = plan else {
-                        panic!("Keep both writes");
-                    };
-                    create_export_folder(&target, &slot).unwrap();
-                    std::fs::write(&path, format!("photo {index}")).unwrap();
-                    path.strip_prefix(&out)
-                        .unwrap()
-                        .to_string_lossy()
-                        .into_owned()
-                });
-                turn.release_unclaimed(&planned, &used);
-                written
-            };
-            // As the dispatch loop: photos start in batch order, at most
-            // `workers` at once, each taking its turn as it is dispatched.
-            let slots = std::sync::Mutex::new(workers);
-            let freed = std::sync::Condvar::new();
-            std::thread::scope(|scope| {
-                let handles: Vec<_> = (0..photos.len())
-                    .map(|index| {
-                        *freed
-                            .wait_while(slots.lock().unwrap(), |free| *free == 0)
-                            .unwrap() -= 1;
-                        let turn = NameTurn::new(&turns, index);
-                        let (export, slots, freed) = (&export, &slots, &freed);
-                        scope.spawn(move || {
-                            let written = export(index, turn);
-                            *slots.lock().unwrap() += 1;
-                            freed.notify_all();
-                            written
-                        })
-                    })
-                    .collect();
-                handles.into_iter().map(|h| h.join().unwrap()).collect()
             })
+            .collect();
+        let used = std::sync::Mutex::new(UsedPaths::default());
+        let turns = std::sync::Arc::new(NameTurns::default());
+        let sources: Vec<_> = (0..photos.len())
+            .map(|i| dir.path().join(format!("card{i}")).join(source_name))
+            .collect();
+        let date = jiff::Timestamp::now();
+        let export = |index: usize, turn: NameTurn| {
+            let photo = &photos[index];
+            let source = &sources[index];
+            let item = PhotoItem {
+                global_index: index,
+                image_path_str: source.to_str().unwrap(),
+                appearance_count: 1,
+                explicit_vc: None,
+                total_paths: photos.len(),
+            };
+            let planned = PlannedFiles::default();
+            let compute = |recipe: usize, own: &[std::path::PathBuf]| {
+                super::plan_output_path_with_reservation(
+                    &targets[recipe],
+                    &item,
+                    source,
+                    &date,
+                    None,
+                    0,
+                    &used,
+                    "",
+                    || "inputs",
+                    &History {
+                        records: &|| None,
+                        is_original: &|_| false,
+                    },
+                    false,
+                    true,
+                    own,
+                )
+            };
+            std::thread::sleep(photo.before_naming);
+            turn.in_turn(|| {
+                for (recipe, target) in targets.iter().enumerate() {
+                    if let Ok(Planned::Write { path, .. }) =
+                        planned.once(recipe, || compute(recipe, &[]))
+                    {
+                        planned.reserved_ahead(recipe, output_family(target, 0, &path));
+                    }
+                }
+            });
+            std::thread::sleep(photo.render);
+            let written = targets
+                .iter()
+                .enumerate()
+                .map(|(recipe, target)| {
+                    (!photo.fails_before_writing).then(|| {
+                        let plan = planned
+                            .claim(
+                                recipe,
+                                &used,
+                                |own| compute(recipe, own),
+                                |plan| output_family(target, 0, plan.path()),
+                            )
+                            .unwrap();
+                        let Planned::Write { path, slot, .. } = plan else {
+                            panic!("Keep both writes");
+                        };
+                        create_export_folder(target, &slot).unwrap();
+                        std::fs::write(&path, format!("photo {index}")).unwrap();
+                        path.strip_prefix(&out)
+                            .unwrap()
+                            .to_string_lossy()
+                            .into_owned()
+                    })
+                })
+                .collect();
+            turn.release_unclaimed(&planned, &used);
+            written
+        };
+        // As the dispatch loop: photos start in batch order, at most
+        // `workers` at once, each taking its turn as it is dispatched.
+        let slots = std::sync::Mutex::new(workers);
+        let freed = std::sync::Condvar::new();
+        std::thread::scope(|scope| {
+            let handles: Vec<_> = (0..photos.len())
+                .map(|index| {
+                    *freed
+                        .wait_while(slots.lock().unwrap(), |free| *free == 0)
+                        .unwrap() -= 1;
+                    let turn = NameTurn::new(&turns, index);
+                    let (export, slots, freed) = (&export, &slots, &freed);
+                    scope.spawn(move || {
+                        let written = export(index, turn);
+                        *slots.lock().unwrap() += 1;
+                        freed.notify_all();
+                        written
+                    })
+                })
+                .collect();
+            handles.into_iter().map(|h| h.join().unwrap()).collect()
+        })
+    }
+
+    /// Photos of one batch named alike (`x.CR3` from two folders, Keep
+    /// both) get their `_1` in batch order whatever the number of workers
+    /// and whichever photo reaches its naming or finishes first; a photo
+    /// that fails before its file gives its name back, as with one worker
+    /// (G74 EXPN1).
+    #[test]
+    fn photos_named_alike_are_numbered_in_batch_order_with_any_number_of_workers() {
+        use SideBySidePhoto as Photo;
+        use std::time::Duration;
+
+        let run = |workers: usize, photos: &[Photo]| -> Vec<Option<String>> {
+            export_side_by_side(workers, photos, "x.CR3", &[Some("web")])
+                .into_iter()
+                .map(|mut recipes| recipes.remove(0))
+                .collect()
         };
         let quick = Duration::from_millis(0);
         let slow = Duration::from_millis(150);
@@ -6155,10 +6347,210 @@ mod tests {
         );
     }
 
+    /// A recipe whose subfolder is named like a file (`{orig}` of
+    /// `client.jpg`: a folder `client.jpg/`) reserves that folder with its
+    /// file's name, so a second recipe writing `client.jpg` to the export
+    /// folder is numbered past it in batch order, with two workers as with
+    /// one, also when the first photo reaches its naming and finishes after
+    /// the second (G74 EXPN3).
+    #[test]
+    fn folders_a_recipe_creates_are_reserved_with_its_names_with_any_number_of_workers() {
+        use std::time::Duration;
+
+        let slow = Duration::from_millis(150);
+        let quick = Duration::from_millis(0);
+        let first_slow = [
+            SideBySidePhoto {
+                before_naming: slow,
+                render: slow,
+                fails_before_writing: false,
+            },
+            SideBySidePhoto {
+                before_naming: quick,
+                render: quick,
+                fails_before_writing: false,
+            },
+        ];
+        let named = |files: [&str; 2]| files.map(|file| Some(file.to_string())).to_vec();
+        // A camera's upper-case extension: the folder `client.JPG/` holds
+        // `client.jpg` where they are one name (macOS and Windows volumes);
+        // on a case-sensitive volume the second photo's root file is
+        // numbered past the first one's alone.
+        let probe = tempfile::tempdir().unwrap();
+        let one_name = super::ignores_case(&probe.path().join("x"));
+        for original in ["client.jpg", "client.JPG"] {
+            let roots = if original == "client.JPG" && !one_name {
+                ["client.jpg", "client_1.jpg"]
+            } else {
+                ["client_1.jpg", "client_2.jpg"]
+            };
+            let in_batch_order = vec![
+                named([&format!("{original}/client.jpg"), roots[0]]),
+                named([&format!("{original}/client_1.jpg"), roots[1]]),
+            ];
+            for workers in [1, 2] {
+                assert_eq!(
+                    export_side_by_side(workers, &first_slow, original, &[Some("{orig}"), None]),
+                    in_batch_order,
+                    "{original}, {workers} worker(s)"
+                );
+            }
+        }
+    }
+
+    /// A folder the run will create is met as that folder on disk would
+    /// be, not as a name another photo of the run took (review of EXPN3):
+    /// the choice for existing files applies to it, and a file already on
+    /// disk at its name is still reported to the Ask preflight as existing.
+    #[test]
+    fn a_folder_the_run_creates_is_met_as_one_on_disk() {
+        use super::{ExistingFiles, Outcome, Planned};
+        let dir = tempfile::tempdir().unwrap();
+        let out = dir.path().join("out");
+        std::fs::create_dir(&out).unwrap();
+        let source = dir.path().join("card").join("client.jpg");
+        let item = PhotoItem {
+            global_index: 0,
+            image_path_str: source.to_str().unwrap(),
+            appearance_count: 1,
+            explicit_vc: None,
+            total_paths: 1,
+        };
+        let date = jiff::Timestamp::now();
+        let target = |subfolder: Option<&str>, policy: ExistingFiles| ExportTarget {
+            output_folder_or_file: out.to_string_lossy().into_owned(),
+            is_explicit_file_path: false,
+            confirmed: None,
+            base_origin_folders: Vec::new(),
+            export_settings: {
+                let mut settings: rawtonic_export::export_processing::ExportSettings =
+                    serde_json::from_value(serde_json::json!({
+                        "jpegQuality": 90, "keepMetadata": false, "stripGps": false,
+                        "nameTemplate": "{orig_base}", "subfolder": subfolder,
+                    }))
+                    .unwrap();
+                settings.existing_files = policy;
+                settings
+            },
+            output_format: "jpg".to_string(),
+            tracking: None,
+        };
+        // Recipe `{orig}` (folder `client.jpg/`), then one at the root.
+        let plan_root = |policy: ExistingFiles, used: UsedPaths| {
+            let used = std::sync::Mutex::new(used);
+            let plan = |target: &ExportTarget| {
+                super::plan_output_path(
+                    target,
+                    &item,
+                    &source,
+                    &date,
+                    None,
+                    0,
+                    &used,
+                    "",
+                    || "inputs",
+                    &History {
+                        records: &|| None,
+                        is_original: &|_| false,
+                    },
+                    false,
+                )
+                .unwrap()
+            };
+            plan(&target(Some("{orig}"), policy));
+            plan(&target(None, policy))
+        };
+        // Only the folder: Skip skips the root recipe, as when the folder
+        // was created first; Keep both numbers it.
+        assert!(matches!(
+            plan_root(ExistingFiles::Skip, UsedPaths::default()),
+            Planned::Skip {
+                outcome: Outcome::SkippedExists,
+                ..
+            }
+        ));
+        assert_eq!(
+            plan_root(ExistingFiles::KeepBoth, UsedPaths::default()).path(),
+            out.join("client_1.jpg")
+        );
+        // The Ask preflight meets what is on disk before the export: no
+        // folder yet, nothing to ask about (review r2 of EXPN3).
+        let Planned::Write { kept, path, .. } = plan_root(
+            ExistingFiles::ReplaceIfChanged,
+            UsedPaths::holding_no_folders(),
+        ) else {
+            panic!("a free name is written");
+        };
+        assert_eq!((kept, path), (None, out.join("client.jpg")));
+        // An earlier export's `client.jpg` on disk (the folder cannot be
+        // created): it is met as an existing file, in the run and in the
+        // preflight, so Ask asks about it.
+        std::fs::write(out.join("client.jpg"), b"earlier").unwrap();
+        for used in [UsedPaths::default(), UsedPaths::holding_no_folders()] {
+            let Planned::Write { kept, path, .. } =
+                plan_root(ExistingFiles::ReplaceIfChanged, used)
+            else {
+                panic!("an unknown file is kept");
+            };
+            assert_eq!(kept, Some(Outcome::KeptBoth));
+            assert_eq!(path, out.join("client_1.jpg"));
+        }
+        assert!(matches!(
+            plan_root(ExistingFiles::Skip, UsedPaths::default()),
+            Planned::Skip {
+                outcome: Outcome::SkippedExists,
+                ..
+            }
+        ));
+    }
+
+    /// A folder stays reserved while any file reserved inside it does.
+    #[test]
+    fn used_paths_reserve_the_folders_of_their_files() {
+        let mut used = UsedPaths::default();
+        let (a, b) = (Path::new("/out/f/a.jpg"), Path::new("/out/f/b.jpg"));
+        used.insert(a.to_path_buf());
+        used.insert(a.to_path_buf());
+        used.insert(b.to_path_buf());
+        assert!(used.holds_folder(Path::new("/out/f")));
+        assert!(!used.contains(Path::new("/out/f")), "a folder, not a file");
+        assert!(
+            !UsedPaths::holding_no_folders().holds_folder(Path::new("/out/f")),
+            "the preflight holds no folders"
+        );
+        used.remove(a);
+        assert!(used.holds_folder(Path::new("/out/f")), "b is still inside");
+        used.remove(a);
+        assert!(
+            used.holds_folder(Path::new("/out/f")),
+            "a was given back once"
+        );
+        used.remove(b);
+        assert!(!used.holds_folder(Path::new("/out/f")));
+        assert!(!used.holds_folder(Path::new("/out")));
+        assert_eq!(used.len(), 0);
+        // Alike but for case: held as the folder on disk would hold it.
+        let dir = tempfile::tempdir().unwrap();
+        let out = dir.path().join("Out");
+        std::fs::create_dir(&out).unwrap();
+        used.insert(out.join("client.JPG").join("client.jpg"));
+        let folder_on_disk = {
+            std::fs::create_dir(out.join("client.JPG")).unwrap();
+            let met = out.join("client.jpg").symlink_metadata().is_ok();
+            std::fs::remove_dir(out.join("client.JPG")).unwrap();
+            met
+        };
+        assert_eq!(super::ignores_case(&out.join("client.jpg")), folder_on_disk);
+        assert_eq!(used.holds_folder(&out.join("client.jpg")), folder_on_disk);
+        // File names are compared as named.
+        assert!(!used.contains(&out.join("client.JPG").join("CLIENT.jpg")));
+    }
+
     /// Names reserved ahead are planned again right before the file is
-    /// written (review of EXPN1): a folder an earlier recipe of the photo
-    /// created at a later recipe's reserved name numbers that recipe, as
-    /// when names were given right before each file, instead of failing
+    /// written (review of EXPN1): a folder created at a recipe's reserved
+    /// name since it was reserved (by another program; the run's own
+    /// folders are reserved with their files, EXPN3) numbers that recipe,
+    /// as when names were given right before each file, instead of failing
     /// its publication; a reserved name nothing else took is kept.
     #[test]
     fn a_name_reserved_ahead_is_planned_again_before_its_file_is_written() {
@@ -6189,7 +6581,7 @@ mod tests {
             explicit_vc: None,
             total_paths: 1,
         };
-        let used = std::sync::Mutex::new(std::collections::HashSet::new());
+        let used = std::sync::Mutex::new(UsedPaths::default());
         let date = jiff::Timestamp::now();
         let planned = PlannedFiles::default();
         let compute = |recipe: usize, own: &[std::path::PathBuf]| {
@@ -6216,7 +6608,11 @@ mod tests {
             let plan = planned.once(recipe, || compute(recipe, &[])).unwrap();
             planned.reserved_ahead(recipe, output_family(target, 0, plan.path()));
         }
-        assert_eq!(planned.get(1).unwrap().path(), out.join("client.jpg"));
+        assert_eq!(
+            planned.get(1).unwrap().path(),
+            out.join("client_1.jpg"),
+            "the folder recipe 0 will create is reserved with its file"
+        );
         let claim = |recipe: usize| {
             planned
                 .claim(
@@ -6233,12 +6629,14 @@ mod tests {
         assert_eq!(path, out.join("client.jpg").join("client.jpg"));
         create_export_folder(&targets[0], &slot).unwrap();
         std::fs::write(&path, b"first").unwrap();
-        assert_eq!(claim(1).path(), out.join("client_1.jpg"));
+        // Another program creates a folder at recipe 1's reserved name.
+        std::fs::create_dir(out.join("client_1.jpg")).unwrap();
+        assert_eq!(claim(1).path(), out.join("client_2.jpg"));
         assert!(
-            !used.lock().unwrap().contains(&out.join("client.jpg")),
+            !used.lock().unwrap().contains(&out.join("client_1.jpg")),
             "the name it no longer needs is given back"
         );
-        assert_eq!(claim(1).path(), out.join("client_1.jpg"), "a retry");
+        assert_eq!(claim(1).path(), out.join("client_2.jpg"), "a retry");
     }
 
     /// Photos export side by side: a recipe of a later photo may be named
@@ -6249,7 +6647,7 @@ mod tests {
     #[test]
     fn a_retry_exports_into_the_file_its_first_attempt_reserved() {
         let dir = tempfile::tempdir().unwrap();
-        let used = std::sync::Mutex::new(std::collections::HashSet::new());
+        let used = std::sync::Mutex::new(UsedPaths::default());
         let target = ExportTarget {
             output_folder_or_file: dir.path().to_string_lossy().into_owned(),
             is_explicit_file_path: false,
@@ -6374,7 +6772,7 @@ mod tests {
         };
         let date = jiff::Timestamp::now();
         let plan = |target: &ExportTarget, masks: usize| {
-            let used = std::sync::Mutex::new(std::collections::HashSet::new());
+            let used = std::sync::Mutex::new(UsedPaths::default());
             let item = PhotoItem {
                 global_index: 0,
                 image_path_str: raw.to_str().unwrap(),
@@ -6660,7 +7058,7 @@ mod tests {
         };
         let date = jiff::Timestamp::now();
         let plan = |target: &ExportTarget| {
-            let used = std::sync::Mutex::new(std::collections::HashSet::new());
+            let used = std::sync::Mutex::new(UsedPaths::default());
             let item = PhotoItem {
                 global_index: 0,
                 image_path_str: raw.to_str().unwrap(),
@@ -6728,7 +7126,7 @@ mod tests {
         masked.output_folder_or_file = delivery.join("client b.jpg").to_string_lossy().into_owned();
         let foreign_alpha = delivery.join("client b_mask_0_alpha.png");
         std::fs::write(&foreign_alpha, b"other export's mask").unwrap();
-        let used = std::sync::Mutex::new(std::collections::HashSet::new());
+        let used = std::sync::Mutex::new(UsedPaths::default());
         let item = PhotoItem {
             global_index: 0,
             image_path_str: raw.to_str().unwrap(),
@@ -6750,7 +7148,7 @@ mod tests {
             std::os::unix::fs::symlink(delivery.join("gone.png"), &link).unwrap();
             masked.output_folder_or_file =
                 delivery.join("client c.jpg").to_string_lossy().into_owned();
-            let used = std::sync::Mutex::new(std::collections::HashSet::new());
+            let used = std::sync::Mutex::new(UsedPaths::default());
             let output = plan_output_path(&masked, &item, &raw, &date, None, 1, &used).unwrap();
             assert_eq!(output, delivery.join("client c_1.jpg"));
         }
@@ -6761,7 +7159,7 @@ mod tests {
             .join("client b.cube")
             .to_string_lossy()
             .into_owned();
-        let used = std::sync::Mutex::new(std::collections::HashSet::new());
+        let used = std::sync::Mutex::new(UsedPaths::default());
         let output = plan_output_path(&lut, &item, &raw, &date, None, 1, &used).unwrap();
         assert_eq!(output, delivery.join("client b.cube"));
         // The template only proposes the name: one that cannot name this
@@ -6816,7 +7214,7 @@ mod tests {
             output_format: "jpg".to_string(),
             tracking: None,
         };
-        let used = std::sync::Mutex::new(std::collections::HashSet::new());
+        let used = std::sync::Mutex::new(UsedPaths::default());
         let date = jiff::Timestamp::now();
         let plan = |target: &ExportTarget, source: &Path, global_index, total_paths| {
             let item = PhotoItem {
@@ -6903,7 +7301,7 @@ mod tests {
         let is_original = |path: &Path| super::library_file(path, &[]);
         let date = jiff::Timestamp::now();
         let plan = || {
-            let used = std::sync::Mutex::new(std::collections::HashSet::new());
+            let used = std::sync::Mutex::new(UsedPaths::default());
             let item = PhotoItem {
                 global_index: 0,
                 image_path_str: raw_key,
@@ -7002,7 +7400,7 @@ mod tests {
         };
         let date = jiff::Timestamp::now();
         let plan = |target: &ExportTarget, source: &Path, inputs: &str| {
-            let used = std::sync::Mutex::new(std::collections::HashSet::new());
+            let used = std::sync::Mutex::new(UsedPaths::default());
             let item = PhotoItem {
                 global_index: 0,
                 image_path_str: source.to_str().unwrap(),
@@ -7199,7 +7597,7 @@ mod tests {
                 total_paths: 2,
             }
         }
-        let used = std::sync::Mutex::new(std::collections::HashSet::new());
+        let used = std::sync::Mutex::new(UsedPaths::default());
         let date = jiff::Timestamp::now();
         let plan = |t: &ExportTarget, index, path: &str| {
             let planned = plan_output_path(
