@@ -697,8 +697,7 @@ export default function SessionWorkspace({ onNavigate, onSelectAlbum, nativeTitl
   // A RAW+JPEG pair comes in as one photograph named after its RAW, so the
   // example takes the RAW when the pair's JPEG is shown first.
   const rawTypes = useSettingsStore((state) => state.supportedTypes?.raw) ?? FALLBACK_RAW;
-  const previewSource =
-    form === 'ingest' ? exampleNameSource(chosenInOrder, rawTypes, separateJpeg) : null;
+  const previewSource = form === 'ingest' ? exampleNameSource(chosenInOrder, rawTypes, separateJpeg) : null;
   const previewKey = `${previewSource}\n${template}\n${sequenceStart}\n${session?.manifest.name ?? ''}`;
   useEffect(() => {
     if (!previewSource || !isTauri() || !validNamingTemplate(template, 'ingest') || !validSequenceStart(sequenceStart))
