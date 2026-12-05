@@ -16633,7 +16633,28 @@ fn render_dynamic_image(
         submit_final_encoder = true;
     }
 
-    if output_to_display {
+    // Whether this frame is bound to the display is decided before it is
+    // copied to the output texture, and the display stays locked until it
+    // is bound: the output texture of a frame size is reused and may be the
+    // one shown, so a frame that is not bound (of a photograph left, ASPF2)
+    // never writes it, and no request changes between the check and the bind.
+    let mut display_guard =
+        output_to_display.then(|| context.display.lock().unwrap_or_else(|e| e.into_inner()));
+    let binds = display_guard
+        .as_ref()
+        .and_then(|guard| guard.as_ref())
+        // A frame of a photograph left, finished after the next one was
+        // asked for (its still shown or not), is not presented: the frame
+        // shown stays, pixels included.
+        .is_some_and(|display| {
+            display.shows_frame_of(
+                display_identity
+                    .as_ref()
+                    .map(|identity| identity.path.as_str()),
+            )
+        });
+
+    if binds {
         final_encoder.copy_texture_to_texture(
             wgpu::TexelCopyTextureInfo {
                 texture: &display_targets.as_ref().unwrap().working_texture,
@@ -16674,37 +16695,6 @@ fn render_dynamic_image(
         );
     }
 
-    if let Some(analytics) = analytics_config {
-        if let Some(buffer) = async_readback_buffer {
-            let worker = processor.analytics_readback.get_or_init(|| {
-                let device = Arc::clone(&context.device);
-                start_latest_job_worker(move |job| complete_analytics_readback(&device, job))
-            });
-            worker.send(AnalyticsReadbackJob {
-                buffer,
-                width: out_w,
-                height: out_h,
-                padded_bytes_per_row: async_padded_bpr,
-                analytics,
-                space: analytics_space,
-                proof_space: analytics_proof_space,
-                proof_warning: analytics_proof_warning,
-            });
-        } else if let Some(RenderedPixels::U8(pixels)) = analytics_pixels {
-            send_analytics(
-                analytics,
-                analytics_space,
-                analytics_proof_space,
-                analytics_proof_warning,
-                out_w,
-                out_h,
-                pixels,
-            );
-        } else {
-            log::warn!("Skipping analytics for a high-precision CPU readback");
-        }
-    }
-
     #[cfg(feature = "performance-profiling")]
     if output_to_display {
         let counters = device.get_internal_counters().hal;
@@ -16722,17 +16712,7 @@ fn render_dynamic_image(
 
     let mut bound_uncropped = None;
     let mut bound_path: Option<String> = None;
-    if output_to_display
-        && let Some(display) = context
-            .display
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .as_mut()
-        // A frame of a photograph left, finished after the next one was
-        // asked for (its still shown or not), is not presented: the frame
-        // shown stays (ASPF2).
-        && display.shows_frame_of(display_identity.as_ref().map(|identity| identity.path.as_str()))
-    {
+    if binds && let Some(display) = display_guard.as_mut().and_then(|guard| guard.as_mut()) {
         display.latest_transform.image_size = [width as f32, height as f32];
         let targets = display_targets.as_ref().unwrap();
         display.latest_transform.texture_size = [targets.width as f32, targets.height as f32];
@@ -16812,6 +16792,38 @@ fn render_dynamic_image(
                     height: out_h,
                 },
             });
+    }
+    drop(display_guard);
+
+    if let Some(analytics) = analytics_config {
+        if let Some(buffer) = async_readback_buffer {
+            let worker = processor.analytics_readback.get_or_init(|| {
+                let device = Arc::clone(&context.device);
+                start_latest_job_worker(move |job| complete_analytics_readback(&device, job))
+            });
+            worker.send(AnalyticsReadbackJob {
+                buffer,
+                width: out_w,
+                height: out_h,
+                padded_bytes_per_row: async_padded_bpr,
+                analytics,
+                space: analytics_space,
+                proof_space: analytics_proof_space,
+                proof_warning: analytics_proof_warning,
+            });
+        } else if let Some(RenderedPixels::U8(pixels)) = analytics_pixels {
+            send_analytics(
+                analytics,
+                analytics_space,
+                analytics_proof_space,
+                analytics_proof_warning,
+                out_w,
+                out_h,
+                pixels,
+            );
+        } else {
+            log::warn!("Skipping analytics for a high-precision CPU readback");
+        }
     }
 
     // The second window shows the photograph's whole frame (not a zoomed
