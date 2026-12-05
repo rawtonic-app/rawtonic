@@ -2838,6 +2838,10 @@ pub struct WgpuDisplay {
     /// asked for or its developed frame arrives: no developed frame of
     /// another photograph (one still in flight) replaces it.
     still_of: Option<String>,
+    /// The photograph asked for last (`release_still_for`): only its
+    /// developed frames are bound, so a late frame of a photograph stepped
+    /// past never shows (ASPF2). None until one is asked for.
+    asked_for: Option<String>,
     /// The viewer's area (device pixels, the proof margin left out) at any
     /// zoom: where the camera preview fits.
     pub viewer_area: Option<[f32; 4]>,
@@ -2859,6 +2863,21 @@ pub fn frame_shows(still_of: Option<&str>, frame: Option<&str>) -> bool {
         (Some(still), Some(frame)) => still == frame,
         _ => true,
     }
+}
+
+/// Whether a developed frame of `frame` is bound to the display: only a
+/// frame of the photograph asked for last (`asked`), and while a still of
+/// `still_of` is shown only that photograph's (`frame_shows`). A frame of a
+/// photograph stepped past, rendered before the step and finished after it,
+/// keeps the frame shown in place (ASPF2: stepping at 80 ms showed one late
+/// frame of the previous photograph). A frame or request of no known
+/// photograph binds as before.
+pub fn frame_binds(asked: Option<&str>, still_of: Option<&str>, frame: Option<&str>) -> bool {
+    let of_asked = match (asked, frame) {
+        (Some(asked), Some(frame)) => asked == frame,
+        _ => true,
+    };
+    of_asked && frame_shows(still_of, frame)
 }
 
 /// The still that holds back other frames once `asked` is asked for: its
@@ -3140,6 +3159,7 @@ impl WgpuDisplay {
             frame_path: None,
             frame_texture: None,
             still_of: None,
+            asked_for: None,
             viewer_area: None,
             camera_cover: None,
             multi: MultiView::default(),
@@ -3373,9 +3393,11 @@ impl WgpuDisplay {
     }
 
     /// A photograph is asked for (`path`): a still of another one no longer
-    /// holds back developed frames.
+    /// holds back developed frames, and only frames of `path` are bound from
+    /// now on (`frame_binds`).
     pub fn release_still_for(&mut self, path: &str) {
         self.still_of = still_after_asking(self.still_of.take(), path);
+        self.asked_for = Some(path.to_string());
         // The camera preview shows one photograph only.
         if self.camera_cover_of().is_some_and(|shown| shown != path) {
             self.camera_cover = None;
@@ -3438,9 +3460,21 @@ impl WgpuDisplay {
     }
 
     /// Whether a developed frame of `frame` (its identity's photograph) may
-    /// replace what is shown.
+    /// replace what is shown (`frame_binds`).
     pub fn shows_frame_of(&self, frame: Option<&str>) -> bool {
-        frame_shows(self.still_of.as_deref(), frame)
+        let binds = frame_binds(self.asked_for.as_deref(), self.still_of.as_deref(), frame);
+        #[cfg(feature = "performance-profiling")]
+        if !binds {
+            log::info!(
+                "[PERF] {}",
+                serde_json::json!({
+                    "stage": "display_frame_refused",
+                    "still": self.still_of.is_some(),
+                    "epoch_ms": crate::performance::epoch_ms()
+                })
+            );
+        }
+        binds
     }
 
     /// Whether the frame shown is a still of `path` (no developed frame of
@@ -16694,8 +16728,9 @@ fn render_dynamic_image(
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .as_mut()
-        // A frame of the photograph left, finished after the next one's
-        // still was shown, is not presented over it.
+        // A frame of a photograph left, finished after the next one was
+        // asked for (its still shown or not), is not presented: the frame
+        // shown stays (ASPF2).
         && display.shows_frame_of(display_identity.as_ref().map(|identity| identity.path.as_str()))
     {
         display.latest_transform.image_size = [width as f32, height as f32];

@@ -6391,6 +6391,25 @@ fn a_frame_of_the_photograph_left_never_covers_the_next_ones_still() {
 }
 
 #[test]
+fn only_frames_of_the_photograph_asked_for_last_are_bound() {
+    // Stepping A → B → C at 80 ms without stills (ASPF2): A's and B's
+    // frames, rendered before the steps, finish after C was asked for and
+    // keep the frame shown; C's own frame binds.
+    assert!(!frame_binds(Some("C"), None, Some("A")));
+    assert!(!frame_binds(Some("C"), None, Some("B")));
+    assert!(frame_binds(Some("C"), None, Some("C")));
+    // Stepping back to B: B's frames bind again, C's late ones not.
+    assert!(frame_binds(Some("B"), None, Some("B")));
+    assert!(!frame_binds(Some("B"), None, Some("C")));
+    // With C's still shown, as before: only C's frame replaces it.
+    assert!(!frame_binds(Some("C"), Some("C"), Some("A")));
+    assert!(frame_binds(Some("C"), Some("C"), Some("C")));
+    // Nothing asked for yet, or a frame of no known photograph: binds.
+    assert!(frame_binds(None, None, Some("A")));
+    assert!(frame_binds(Some("C"), None, None));
+}
+
+#[test]
 fn a_camera_jpeg_in_adobe_rgb_is_shown_in_the_display_space() {
     use rawtonic_engine::output_color_space::OutputColorSpace;
     // Adobe RGB's own primaries: pure green lies outside sRGB and Display P3
