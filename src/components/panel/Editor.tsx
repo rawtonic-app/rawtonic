@@ -509,8 +509,22 @@ export default function Editor({ onContextMenu, transformWrapperRef }: EditorPro
   );
   const imageRenderSize = useImageRenderSize(imageContainerRef, croppedDimensions, proofMargin);
   const imageRenderSizeRef = useRef(imageRenderSize);
-  const isCroppingRef = useRef(isCropping);
-  isCroppingRef.current = isCropping;
+  // The rectangle the viewer shows the photograph in, in the viewer's CSS px:
+  // the fitted crop, or in the crop tool the whole turned frame in its own box
+  // (`zoomFrame`, centred). Empty before a photograph is laid out.
+  const photoRect = useMemo(() => {
+    if (!isCropping || !originalSize || !(imageRenderSize.width > 0)) return imageRenderSize;
+    const { fitted } = zoomFrame(originalSize, adjustments, imageRenderSize, true);
+    if (!(fitted.width > 0 && fitted.height > 0)) return NO_PHOTO;
+    return {
+      offsetX: (imageRenderSize.containerWidth - fitted.width) / 2,
+      offsetY: (imageRenderSize.containerHeight - fitted.height) / 2,
+      width: fitted.width,
+      height: fitted.height
+    };
+  }, [isCropping, originalSize, adjustments, imageRenderSize]);
+  const photoRectRef = useRef(photoRect);
+  photoRectRef.current = photoRect;
   // The fit before the before pane opened or closed (side by side), until
   // the viewer's new size arrives.
   const paneChangeRef = useRef<RenderSize | null>(null);
@@ -548,21 +562,20 @@ export default function Editor({ onContextMenu, transformWrapperRef }: EditorPro
     applyTransform(bounded.x, bounded.y, bounded.scale);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- only a new fit after a pane change acts
   }, [imageRenderSize]);
-  // A new fit (the window resized, a crop or a turn changed the displayed
-  // rectangle) moves the photograph's bounds: the view in place is held to
+  // A new rectangle (the window resized, a crop or a turn changed it, the
+  // crop tool opened or closed) moves the photograph's bounds: the view in place is held to
   // them again, so no canvas stays beside a photograph that can still cover
   // the viewer (ZOOM1). Not while an animation is under way (it ends inside).
   useLayoutEffect(() => {
     const container = imageContainerRef.current;
     if (!container || !container.clientWidth || !container.clientHeight || animationTargetRef.current) return;
     const { scale, positionX, positionY } = transformStateRef.current;
-    if (scale <= 1.01) return;
     const bounded = clampToBounds(positionX, positionY, scale);
     if (Math.abs(bounded.x - positionX) > 0.5 || Math.abs(bounded.y - positionY) > 0.5) {
       applyTransform(bounded.x, bounded.y, bounded.scale);
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- only a new fit acts
-  }, [imageRenderSize]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- only a new rectangle acts
+  }, [photoRect]);
   imageRenderSizeRef.current = imageRenderSize;
   /** Tells the preview the size the photograph is shown at with `scale`. */
   const reportDisplaySize = useCallback(
@@ -635,10 +648,8 @@ export default function Editor({ onContextMenu, transformWrapperRef }: EditorPro
     // photograph is smaller than the viewer it stays centred. (The fit centres
     // the photograph, so this equals the viewer's centring there.) Before a
     // photograph is laid out the viewer's own box bounds the view.
-    // The crop tool shows the whole uncropped frame in its own box, not the
-    // fitted crop `imageRenderSize` describes: there the viewer bounds it.
-    const photo = imageRenderSizeRef.current;
-    const hasPhoto = photo.width > 0 && photo.height > 0 && !isCroppingRef.current;
+    const photo = photoRectRef.current;
+    const hasPhoto = photo.width > 0 && photo.height > 0;
     const [photoX, photoW, photoY, photoH] = hasPhoto
       ? [photo.offsetX, photo.width, photo.offsetY, photo.height]
       : [0, cw, 0, ch];
@@ -982,12 +993,7 @@ export default function Editor({ onContextMenu, transformWrapperRef }: EditorPro
     // The zoom follows the point nearest to the pointer inside the
     // photograph, never the empty canvas beside it (ZOOM1): a wheel, pinch or
     // click over the letterbox keeps the photograph's edge under the pointer.
-    const base = clampPointerToPhoto(
-      mouseX,
-      mouseY,
-      { positionX, positionY, scale },
-      isCroppingRef.current ? NO_PHOTO : imageRenderSizeRef.current
-    );
+    const base = clampPointerToPhoto(mouseX, mouseY, { positionX, positionY, scale }, photoRectRef.current);
     const newX = mouseX - base.x * newScale;
     const newY = mouseY - base.y * newScale;
     const bounded = clampToBounds(newX, newY, newScale);
@@ -1571,7 +1577,7 @@ export default function Editor({ onContextMenu, transformWrapperRef }: EditorPro
           mouseX,
           mouseY,
           { positionX: currentPositionX, positionY: currentPositionY, scale: currentScale },
-          isCroppingRef.current ? NO_PHOTO : imageRenderSizeRef.current
+          photoRectRef.current
         );
 
         const newPositionX = mouseX - base.x * zoomTarget;

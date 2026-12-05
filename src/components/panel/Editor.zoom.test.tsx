@@ -10,6 +10,7 @@ import { useSettingsStore } from '../../store/useSettingsStore';
 import { ContextMenuProvider } from '../../context/ContextMenuContext';
 import { Invokes, type AppSettings } from '../ui/AppProperties';
 import { INITIAL_ADJUSTMENTS } from '../../utils/adjustments';
+import { cropModeBox, cropModeMarginPx } from '../../utils/viewerDisplay';
 import { pointsOf, useSamplePointsStore } from '../../utils/samplePoints';
 // @ts-expect-error node:fs is untyped in the frontend tsconfig
 import { readFileSync } from 'node:fs';
@@ -509,16 +510,24 @@ describe('Editor zoom', () => {
       expect(ref.current!.instance.transformState).toMatchObject({ positionX: -750, scale: 3 });
     });
 
-    it('keeps the viewer as the bound while cropping (the tool shows the whole frame)', () => {
+    it("bounds the view by the crop tool's whole frame while cropping, held in place when it opens", () => {
       setUp();
-      useUIStore.setState({ activeView: 'editor', activePanel: 'crop' as never });
+      useEditorStore.setState({ originalSize: { width: 4000, height: 3000 } as never });
+      useUIStore.setState({ activeView: 'editor', activePanel: null });
       const ref = createRef<TransformWrapperHandle>();
-      render(<Editor onContextMenu={() => {}} transformWrapperRef={ref} />);
-      // The viewer's own box: 3x allows x down to -1600, up to 0 (no photograph rectangle).
-      act(() => ref.current!.setTransform(0, 0, 3));
-      expect(ref.current!.instance.transformState.positionX).toBe(0);
+      const view = render(<Editor onContextMenu={() => {}} transformWrapperRef={ref} />);
+      // Develop: the 500 px crop's left edge at the viewer's edge (3 * 150 + x = 0).
+      act(() => ref.current!.setTransform(5000, 0, 3));
+      expect(ref.current!.instance.transformState.positionX).toBe(-450);
+      // The crop tool shows the whole 4:3 frame in its own box, centred in the
+      // 800 x 300 viewer: narrower than the crop, so the view moves in place.
+      useUIStore.setState({ activePanel: 'crop' as never });
+      act(() => view.rerender(<Editor onContextMenu={() => {}} transformWrapperRef={ref} />));
+      const box = cropModeBox(800, 300, 4000, 3000, cropModeMarginPx(800, 300, 0));
+      const left = (800 - box.width) / 2;
+      expect(ref.current!.instance.transformState.positionX).toBeCloseTo(-3 * left);
       act(() => ref.current!.setTransform(-5000, 0, 3));
-      expect(ref.current!.instance.transformState.positionX).toBe(-1600);
+      expect(ref.current!.instance.transformState.positionX).toBeCloseTo(800 - 3 * (left + box.width));
       useUIStore.setState({ activePanel: null });
     });
   });
