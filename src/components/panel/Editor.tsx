@@ -1358,8 +1358,7 @@ export default function Editor({ onContextMenu, transformWrapperRef }: EditorPro
         panVelocityHistory.current.push({ x: nextX, y: nextY, t: now });
         if (panVelocityHistory.current.length > 6) panVelocityHistory.current.shift();
 
-        if (step.dx !== 0 || step.dy !== 0)
-          applyTransform(nextX, nextY, transformStateRef.current.scale);
+        if (step.dx !== 0 || step.dy !== 0) applyTransform(nextX, nextY, transformStateRef.current.scale);
       } else if (activePointers.current.size === 2 && lastPinch.current) {
         const pts = Array.from(activePointers.current.values());
         const dist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
