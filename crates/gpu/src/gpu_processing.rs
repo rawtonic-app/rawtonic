@@ -2973,9 +2973,10 @@ pub fn unstretched_rect(
     }
     let fitted = fit_placement(rect, iw, ih);
     // Rounding of the frame's size or of the webview's crop is not a
-    // different shape: tolerate 2 % and two device pixels.
-    let gap = (w - fitted[2]).max(h - fitted[3]);
-    if gap <= 2.0 || gap <= 0.02 * w.max(h) {
+    // different shape: tolerate 2 % of the side that falls short, and two
+    // device pixels.
+    let short = |gap: f32, side: f32| gap > 2.0 && gap > 0.02 * side;
+    if !short(w - fitted[2], w) && !short(h - fitted[3], h) {
         return None;
     }
     Some(match viewport {
@@ -17054,6 +17055,10 @@ mod display_geometry_tests {
             None
         );
         assert_eq!(unstretched_rect(rect, [0.0, 0.0], Some(viewer)), None);
+        // Two panoramas of different crops: 20 px short on the 300 px side
+        // is a different shape (about 7 %), though under 2 % of the long side.
+        let wide = unstretched_rect([0.0, 100.0, 1200.0, 300.0], [1200.0, 280.0], None).unwrap();
+        assert_eq!(wide, [0.0, 110.0, 1200.0, 280.0]);
     }
 
     #[test]
