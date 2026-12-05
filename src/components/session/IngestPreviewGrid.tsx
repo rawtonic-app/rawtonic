@@ -31,6 +31,8 @@ export interface IngestCandidate {
   duplicate: boolean;
   /** On a memory card or a drive (decides copy or add for a catalog). */
   medium?: Medium;
+  /** Whether the backend considers this file a RAW (including TIFF-based RAWs by content). */
+  isRaw?: boolean;
 }
 
 /** A source photograph's small preview (its embedded camera JPEG) as an

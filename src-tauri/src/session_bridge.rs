@@ -1269,6 +1269,9 @@ pub struct IngestCandidate {
     pub duplicate_path: Option<PathBuf>,
     /// On a memory card or on a drive (decides copy or add for a catalog).
     pub medium: rawtonic_ingest::batch::Medium,
+    /// Whether `formats::is_raw_file` considers this file a RAW (including
+    /// TIFF-based RAWs detected by content).
+    pub is_raw: bool,
 }
 
 #[derive(Debug, Clone, serde::Serialize)]
@@ -1336,6 +1339,7 @@ pub async fn session_ingest_scan(
                     duplicate_path,
                     size: fs::metadata(&path).map(|m| m.len()).unwrap_or(0),
                     medium: rawtonic_ingest::batch::source_medium(&path),
+                    is_raw: crate::formats::is_raw_file(&path),
                     path,
                     duplicate,
                 }
@@ -3516,6 +3520,45 @@ mod tests {
         for path in &images {
             assert!(lib.asset_at(path).unwrap().is_some(), "{}", path.display());
         }
+    }
+
+    #[test]
+    fn ingest_scan_marks_tiff_raw_by_content() {
+        let _serial = CAPTURE_STATE.lock().unwrap_or_else(|e| e.into_inner());
+        let temp = tempfile::tempdir().unwrap();
+        let raw_tif = temp.path().join("A.TIF");
+        let jpg = temp.path().join("A.JPG");
+        let rgb_tif = temp.path().join("B.TIF");
+        // Phase One IIQ TIFF header so `formats::is_raw_file` detects it by content.
+        let mut iiq = b"II*\0\x10\0\0\0IIIICwaR".to_vec();
+        iiq.extend_from_slice(&[0, 0, 0, 0, 0, 0]);
+        fs::write(&raw_tif, iiq).unwrap();
+        image::RgbImage::new(2, 2)
+            .save_with_format(&jpg, image::ImageFormat::Jpeg)
+            .unwrap();
+        image::RgbImage::new(2, 2)
+            .save_with_format(&rgb_tif, image::ImageFormat::Tiff)
+            .unwrap();
+
+        let scan = tauri::async_runtime::block_on(session_ingest_scan(
+            None,
+            vec![temp.path().to_str().unwrap().to_owned()],
+            None,
+        ))
+        .unwrap();
+        let by_name: std::collections::HashMap<_, _> = scan
+            .files
+            .into_iter()
+            .map(|f| {
+                (
+                    f.path.file_name().unwrap().to_string_lossy().into_owned(),
+                    f.is_raw,
+                )
+            })
+            .collect();
+        assert_eq!(by_name.get("A.TIF"), Some(&true));
+        assert_eq!(by_name.get("A.JPG"), Some(&false));
+        assert_eq!(by_name.get("B.TIF"), Some(&false));
     }
 
     #[test]
