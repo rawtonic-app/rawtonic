@@ -967,16 +967,23 @@ fn save_image_with_metadata(
 
 /// How a recipe's file is published: new, over the recorded previous
 /// export of `source` (Replace if changed), or over the file the user
-/// confirmed replacing in Save As, never over a `protected` one.
+/// confirmed replacing in Save As, never over a `protected` one. A previous
+/// export that became a photo while this one rendered (`is_original`, the
+/// guard planning used: `History::is_original`) is not replaced either.
 fn publish_with<'a>(
     replacing: Option<&'a Replacing>,
     source: &'a str,
+    is_original: &'a dyn Fn(&Path) -> bool,
     protected: &'a dyn Fn(&Path) -> bool,
     cancelled: &'a dyn Fn() -> bool,
 ) -> rawtonic_export::output::Publish<'a> {
     use rawtonic_export::output::Publish;
     match replacing {
-        Some(Replacing::Previous(previous)) => Publish::Replace { previous, source },
+        Some(Replacing::Previous(previous)) => Publish::Replace {
+            previous,
+            source,
+            is_original,
+        },
         Some(Replacing::Confirmed(confirmed)) => Publish::Confirmed {
             confirmed,
             protected,
@@ -1071,7 +1078,11 @@ pub(crate) fn save_as_protected_in(
 
 /// A photo of a library the app knows, or a file one keeps with a photo
 /// (the camera JPEG of a RAW+JPEG pair).
-fn library_file(path: &Path, known: &[std::path::PathBuf]) -> bool {
+/// Whether `path` is a photo of a library or a file one keeps with a photo
+/// (the camera JPEG of a RAW+JPEG pair): never replaced, by Save As nor by
+/// Replace if changed (asked when it is planned and again right before the
+/// swap).
+pub(crate) fn library_file(path: &Path, known: &[std::path::PathBuf]) -> bool {
     crate::session_bridge::is_library_photo(path, known)
         || crate::session_bridge::is_library_companion(path, known)
 }
@@ -3250,21 +3261,37 @@ fn export_photo(
     // A replacement is planned only with a key (`plan_target`).
     let photo = photo_key.as_deref().unwrap_or_default();
     // The libraries the app knows besides the one managing a folder: a file
-    // any of them lists is a photo, never replaced.
-    let known_libraries = known_libraries(settings);
+    // any of them lists is a photo (or kept with one), never replaced. Read
+    // when asked, not when the export began: a library opened during a long
+    // render counts at the swap (besides those known when it began).
+    let known_at_start = known_libraries(settings);
+    let known_now = || {
+        let mut known = known_at_start.clone();
+        if app_handle
+            .try_state::<crate::state::settings::SettingsStore>()
+            .is_some()
+        {
+            known.extend(known_libraries(&crate::state::settings::current(
+                app_handle,
+            )));
+        }
+        known
+    };
     let records = std::cell::OnceCell::new();
     let records = || {
         records
             .get_or_init(|| open_export_records(app_handle))
             .as_ref()
     };
+    // Asked when a replacement is planned and again right before the swap.
+    let is_original = |path: &Path| library_file(path, &known_now());
     let history = History {
         records: &records,
-        is_original: &|path| crate::session_bridge::is_library_photo(path, &known_libraries),
+        is_original: &is_original,
     };
     // What Save As never replaces, even confirmed (checked again right
     // before the file is swapped in).
-    let protected = |path: &Path| save_as_protected_in(path, original_path, &known_libraries);
+    let protected = |path: &Path| save_as_protected_in(path, original_path, &known_now());
     // A confirmed replace asks right before the swap: a cancelled export
     // replaces nothing.
     let cancelled = || cancellation_token.load(Ordering::SeqCst);
@@ -3550,11 +3577,17 @@ fn export_photo(
             )?;
             ensure_export_not_cancelled(cancellation_token)?;
             let previous = replacing(target);
-            let written = publish_with(previous.as_ref(), photo, &protected, &cancelled)
-                .write_with(output_path, |file| {
-                    std::io::Write::write_all(file, &cube_bytes)
-                })
-                .map_err(|e| e.to_string())?;
+            let written = publish_with(
+                previous.as_ref(),
+                photo,
+                history.is_original,
+                &protected,
+                &cancelled,
+            )
+            .write_with(output_path, |file| {
+                std::io::Write::write_all(file, &cube_bytes)
+            })
+            .map_err(|e| e.to_string())?;
             published(target, output_path, Some(written));
             Ok(())
         },
@@ -3815,8 +3848,14 @@ fn export_photo(
              _extension: &str,
              encoded: rawtonic_export::export_processing::EncodedExport| {
                 let miss = encoded.size_limit_miss();
-                let file = publish_with(previous.as_ref(), photo, &protected, &cancelled)
-                    .write_export(path, encoded)?;
+                let file = publish_with(
+                    previous.as_ref(),
+                    photo,
+                    history.is_original,
+                    &protected,
+                    &cancelled,
+                )
+                .write_export(path, encoded)?;
                 *lock_recover(&written) = Some(file);
                 if let Some(miss) = miss {
                     let notice = miss.for_file(path);
@@ -6409,9 +6448,15 @@ mod tests {
         // the file stays as it is and no temporary file is left.
         std::fs::write(&print, b"retouched meanwhile, longer").unwrap();
         assert!(
-            super::publish_with(replace.as_ref(), "a.CR3\nkey", &protected, &|| false)
-                .write_export(&print, encode(&save_as))
-                .is_err()
+            super::publish_with(
+                replace.as_ref(),
+                "a.CR3\nkey",
+                &|_| false,
+                &protected,
+                &|| false
+            )
+            .write_export(&print, encode(&save_as))
+            .is_err()
         );
         assert_eq!(
             std::fs::read(&print).unwrap(),
@@ -6430,9 +6475,15 @@ mod tests {
         let Planned::Write { replace, .. } = &planned else {
             unreachable!()
         };
-        super::publish_with(replace.as_ref(), "a.CR3\nkey", &protected, &|| false)
-            .write_export(&print, encode(&save_as))
-            .unwrap();
+        super::publish_with(
+            replace.as_ref(),
+            "a.CR3\nkey",
+            &|_| false,
+            &protected,
+            &|| false,
+        )
+        .write_export(&print, encode(&save_as))
+        .unwrap();
         let folder = ExportTarget {
             output_folder_or_file: delivery.to_string_lossy().into_owned(),
             is_explicit_file_path: false,
@@ -6440,7 +6491,7 @@ mod tests {
         };
         let folder_output = plan(&folder, 0).unwrap();
         assert_eq!(folder_output.path(), delivery.join("a.jpg"));
-        super::publish_with(None, "a.CR3\nkey", &|_| false, &|| false)
+        super::publish_with(None, "a.CR3\nkey", &|_| false, &|_| false, &|| false)
             .write_export(folder_output.path(), encode(&folder))
             .unwrap();
         assert_eq!(
@@ -6532,6 +6583,7 @@ mod tests {
                 super::publish_with(
                     Some(&Replacing::Confirmed(stamp)),
                     "a.CR3\nkey",
+                    &|_| false,
                     &protected,
                     &|| false
                 )
@@ -6640,7 +6692,7 @@ mod tests {
         // the worker's publication refuses it and leaves it as it is.
         std::fs::write(&named, b"other program").unwrap();
         assert!(
-            super::publish_with(None, key, &|_| false, &|| false)
+            super::publish_with(None, key, &|_| false, &|_| false, &|| false)
                 .write_export(&output, encode(&save_as))
                 .is_err()
         );
@@ -6648,12 +6700,12 @@ mod tests {
         std::fs::remove_file(&named).unwrap();
 
         // Free again: written, byte for byte the folder export's file.
-        super::publish_with(None, key, &|_| false, &|| false)
+        super::publish_with(None, key, &|_| false, &|_| false, &|| false)
             .write_export(&plan(&save_as), encode(&save_as))
             .unwrap();
         let folder_output = plan(&folder_target);
         assert_eq!(folder_output, delivery.join("a.jpg"));
-        super::publish_with(None, key, &|_| false, &|| false)
+        super::publish_with(None, key, &|_| false, &|_| false, &|| false)
             .write_export(&folder_output, encode(&folder_target))
             .unwrap();
         assert_eq!(
@@ -6816,6 +6868,104 @@ mod tests {
         }
     }
 
+    /// Replace if changed asks planning's library-photo guard again right
+    /// before the swap: a previous export opened in Develop and given a
+    /// saved edit while the new export rendered (its bytes unchanged) is
+    /// not replaced, and the next export keeps both (G74 EXPN2).
+    #[test]
+    fn a_previous_export_edited_while_rendering_is_not_replaced() {
+        use super::{Planned, plan_output_path as plan_with};
+        use rawtonic_export::existing_files::{ExportRecords, Outcome};
+
+        let dir = tempfile::tempdir().unwrap();
+        let raw = dir.path().join("a.CR3");
+        rawtonic_fs::atomic_write(&raw, b"original RAW").unwrap();
+        let own = dir.path().join("a-edited.jpg");
+        rawtonic_fs::atomic_write(&own, b"export v1").unwrap();
+        let raw_key = raw.to_str().unwrap();
+        let records = ExportRecords::open(&dir.path().join("records.sqlite")).unwrap();
+        records.record(&own, raw_key, "v1").unwrap();
+        let target = ExportTarget {
+            output_folder_or_file: dir.path().to_string_lossy().into_owned(),
+            is_explicit_file_path: false,
+            confirmed: None,
+            base_origin_folders: Vec::new(),
+            export_settings: serde_json::from_value(serde_json::json!({
+                "jpegQuality": 90, "keepMetadata": false, "stripGps": false,
+                "nameTemplate": "{orig_base}-edited", "destinationType": "originalFolder",
+                "existingFiles": "replaceIfChanged",
+            }))
+            .unwrap(),
+            output_format: "jpg".to_string(),
+            tracking: None,
+        };
+        // The guard the export uses (`History::is_original` in the run).
+        let is_original = |path: &Path| super::library_file(path, &[]);
+        let date = jiff::Timestamp::now();
+        let plan = || {
+            let used = std::sync::Mutex::new(std::collections::HashSet::new());
+            let item = PhotoItem {
+                global_index: 0,
+                image_path_str: raw_key,
+                appearance_count: 1,
+                explicit_vc: None,
+                total_paths: 1,
+            };
+            let history = History {
+                records: &|| Some(&records),
+                is_original: &is_original,
+            };
+            plan_with(
+                &target,
+                &item,
+                &raw,
+                &date,
+                None,
+                0,
+                &used,
+                raw_key,
+                || "v2",
+                &history,
+                true,
+            )
+            .unwrap()
+        };
+        // While it renders: the old JPEG is opened in Develop and an edit
+        // saved (its sidecar written, the JPEG's bytes unchanged), on the
+        // photo itself or on a virtual copy of it.
+        for sidecar in ["a-edited.jpg.rrdata", "a-edited.jpg.0f1e2d.rrdata"] {
+            let planned = plan();
+            assert_eq!(planned.outcome(), Outcome::Replaced, "{sidecar}");
+            let Planned::Write {
+                replace: Some(previous),
+                ..
+            } = &planned
+            else {
+                unreachable!()
+            };
+            let sidecar = dir.path().join(sidecar);
+            rawtonic_fs::atomic_write(&sidecar, b"{\"adjustments\":{\"exposure\":1}}").unwrap();
+            let error =
+                super::publish_with(Some(previous), raw_key, &is_original, &|_| false, &|| false)
+                    .write_with(&own, |file| std::io::Write::write_all(file, b"export v2"))
+                    .unwrap_err();
+            assert!(error.to_string().contains("not replaced"), "{error}");
+            assert_eq!(std::fs::read(&own).unwrap(), b"export v1");
+            let temps: Vec<_> = std::fs::read_dir(dir.path())
+                .unwrap()
+                .map(|e| e.unwrap().file_name())
+                .filter(|name| rawtonic_fs::temp::is_temp_name(name))
+                .collect();
+            assert!(temps.is_empty(), "{temps:?}");
+            // Exported again: planning keeps both, as for any photo.
+            let again = plan();
+            assert_eq!(again.outcome(), Outcome::KeptOriginal);
+            assert_eq!(again.path(), dir.path().join("a-edited_1.jpg"));
+            std::fs::remove_file(&sidecar).unwrap();
+        }
+        assert_eq!(std::fs::read(&raw).unwrap(), b"original RAW");
+    }
+
     /// "If a file exists": Skip is decided from the folder alone; Replace
     /// if changed replaces only the recorded, unchanged export of the same
     /// photo, and never an original, its camera JPEG or another file.
@@ -6952,9 +7102,10 @@ mod tests {
         else {
             unreachable!()
         };
-        let written = super::publish_with(Some(previous), raw_key, &|_| false, &|| false)
-            .write_with(&own, |file| std::io::Write::write_all(file, b"export v2"))
-            .unwrap();
+        let written =
+            super::publish_with(Some(previous), raw_key, &|_| false, &|_| false, &|| false)
+                .write_with(&own, |file| std::io::Write::write_all(file, b"export v2"))
+                .unwrap();
         assert_eq!(std::fs::read(&own).unwrap(), b"export v2");
         records
             .record_written(&own, &own, raw_key, "v2", &written)
@@ -6970,6 +7121,7 @@ mod tests {
                     records.get(&own).unwrap().unwrap()
                 )),
                 "other\nkey",
+                &|_| false,
                 &|_| false,
                 &|| false
             )
