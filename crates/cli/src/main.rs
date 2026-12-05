@@ -1387,6 +1387,12 @@ fn export(args: ExportArgs) -> Result<()> {
         max_file_kb,
     };
 
+    // The app's list of recent libraries, read before the batch is prepared:
+    // a library that is registered while the run is still being set up, and
+    // dropped from the list again before the list is read the next time, is
+    // seen by the replace guard as well.
+    let settings_file = app_data_dir().ok().map(|dir| dir.join("settings.json"));
+    let guard = export_library::Guard::read(settings_file.clone());
     // (photo path, output) pairs. A folder exports every supported image below
     // it and each virtual copy, in the app's library order, named like the
     // app's folder export ("<name>_edited.<format>", "_VC01"… for copies,
@@ -1516,19 +1522,18 @@ fn export(args: ExportArgs) -> Result<()> {
     }
     // The app's list is read again at every ask (planning and right before
     // each swap), so a library listed during a long export is seen too.
-    let settings_file = app_data_dir().ok().map(|dir| dir.join("settings.json"));
-    // What the list held at the start protects too, also with --catalog
-    // (which skips it for resolving edits) or after the list was cleared.
-    let startup_list = settings_file
+    // What the list holds right now protects as well, also with --catalog
+    // (which skips it for resolving edits); what it held when the export
+    // started protects in any case: the guard read it before the batch was
+    // prepared.
+    let listed_now = settings_file
         .as_deref()
         .and_then(|file| export_library::registered(file).ok())
         .unwrap_or_default();
     if catalog.is_some() {
-        known.extend(startup_list);
+        known.extend(listed_now);
     }
-    let is_library_photo = |path: &Path| {
-        is_library_photo(path) || export_library::manages(path, &known, settings_file.as_deref())
-    };
+    let is_library_photo = |path: &Path| is_library_photo(path) || guard.manages(path, &known);
     let library_of = |source: &Path| owners.get(source).cloned().flatten();
     let photo_metadata = |photo: &str, source: &Path, sidecar: &Path| {
         let metadata = managed.get(source)?.0.clone();
