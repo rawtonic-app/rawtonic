@@ -3002,8 +3002,8 @@ mod tests {
             old.generation,
         ));
         assert_eq!(
-            stale.as_deref(),
-            Err("stale"),
+            stale,
+            Err("stale".to_string()),
             "stale token: dropped without reading"
         );
         let current = tauri::async_runtime::block_on(super::session_ingest_capture_times(
