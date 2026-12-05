@@ -242,8 +242,17 @@ Note "waiting-for-memory notice: $(if ($noticeAt) { "shown $([math]::Round(($not
 Note "backend grant line: $(if ($grant) { $grant } else { 'none (it was granted at once, or the run never waited)' })"
 Note "backend answer line: $(if ($answer) { $answer } else { 'none' })"
 Note "asked again (caches let go while waiting): $again time(s)"
-if (-not $Solo) { Note "export: $(if ($exportStatus) { "$exportStatus after $([math]::Round($exportSeconds, 1)) s (request to status; polled every 0.5 s)" } else { "no finish seen (the status never went through exporting to success or error)" }) }
-Note "free RAM minimum $([math]::Round($minFree / 1MB, 2)) GiB, app Private Bytes peak $([math]::Round($peak / 1GB, 2)) GiB ($($rows.Count) samples)"
+if (-not $Solo) {
+    if ($exportStatus) {
+        $secs = [math]::Round($exportSeconds, 1)
+        Note ('export: {0} after {1} s (request to status; polled every 0.5 s)' -f $exportStatus, $secs)
+    } else {
+        Note 'export: no finish seen (the status never went through exporting to success or error)'
+    }
+}
+$minGiB = [math]::Round($minFree / 1MB, 2)
+$peakGiB = [math]::Round($peak / 1GB, 2)
+Note ('free RAM minimum {0} GiB, app Private Bytes peak {1} GiB ({2} samples)' -f $minGiB, $peakGiB, $rows.Count)
 Note "panic lines in this run's log: $panics"
 
 # The export's JPEGs, per file name.
