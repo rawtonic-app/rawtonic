@@ -2103,9 +2103,9 @@ export default function SessionWorkspace({ onNavigate, onSelectAlbum, nativeTitl
     () =>
       hasRawJpegPairs(
         sources.filter((file) => chosen.has(file.path)).map((file) => file.path),
-        supportedTypes?.raw ?? FALLBACK_RAW
+        rawSources ?? supportedTypes?.raw ?? FALLBACK_RAW
       ),
-    [sources, chosen, supportedTypes]
+    [sources, chosen, rawSources, supportedTypes]
   );
 
   // The card the listed photographs all come from (for Eject after import).

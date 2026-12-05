@@ -72,7 +72,7 @@ export function companionRaws(files: string[], raw: readonly string[] | Readonly
     const name = path.slice(cut + 1);
     const dot = name.lastIndexOf('.');
     if (dot <= 0) continue;
-    const key = `${path.slice(0, cut)}\n${name.slice(0, dot).toLowerCase()}`;
+    const key = `${path.slice(0, cut)}\n${name.slice(0, dot).replace(/[A-Z]/g, (c) => c.toLowerCase())}`;
     byName.set(key, [...(byName.get(key) ?? []), path]);
   }
   const pairs = new Map<string, string>();
@@ -118,10 +118,9 @@ export function withRatings(
   for (const path of files) {
     const rating = ratings[path] ?? 0;
     if (rating <= 0) continue;
+    rated[path] = rating;
     const raw = pairs.get(path);
-    if (raw) {
-      if (!((ratings[raw] ?? 0) > 0)) rated[raw] = rating;
-    } else rated[path] = rating;
+    if (raw && !((ratings[raw] ?? 0) > 0)) rated[raw] = rating;
   }
   if (!Object.keys(rated).length) return metadata;
   return { ...(metadata ?? {}), ratings: rated } as ImportMetadata;

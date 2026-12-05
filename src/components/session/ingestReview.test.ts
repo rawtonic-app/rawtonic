@@ -57,7 +57,7 @@ describe('RAW+JPEG pairs', () => {
     ]);
     const ratings = { '/c/a.JPG': 5, '/c/B.JPG': 2, '/c/B.NEF': 4, '/c/C.JPG': 3 };
     expect(withRatings(null, ratings, files, pairs)).toEqual({
-      ratings: { '/c/A.NEF': 5, '/c/B.NEF': 4, '/c/C.JPG': 3 }
+      ratings: { '/c/A.NEF': 5, '/c/a.JPG': 5, '/c/B.NEF': 4, '/c/B.JPG': 2, '/c/C.JPG': 3 }
     });
     // Imported as separate photos: each keeps its own.
     expect(withRatings(null, ratings, files)!.ratings).toEqual(ratings);
@@ -71,8 +71,15 @@ describe('RAW+JPEG pairs', () => {
       { path: '/c/B.JPG', isRaw: false }
     ]);
     expect(rawPaths).not.toBeNull();
-    const pairs = companionRaws(['/c/A.TIF', '/c/A.JPG', '/c/B.TIF', '/c/B.JPG'], rawPaths!);
-    expect([...pairs]).toEqual([['/c/A.JPG', '/c/A.TIF']]);
+    expect(companionRaws(['/c/A.TIF', '/c/A.JPG', '/c/B.TIF', '/c/B.JPG'], rawPaths!)).toEqual(
+      new Map([['/c/A.JPG', '/c/A.TIF']])
+    );
+    // ASCII-only stem folding matches the backend (`to_ascii_lowercase`).
+    const unicodeRaw = scannedRawPaths([
+      { path: '/c/É.TIF', isRaw: true },
+      { path: '/c/é.JPG', isRaw: false }
+    ]);
+    expect(companionRaws(['/c/É.TIF', '/c/é.JPG'], unicodeRaw!)).toEqual(new Map());
   });
 
   it('the example name asks about the files of the first photograph’s name (IMPD3)', () => {
