@@ -229,6 +229,27 @@
       ],
       "settle_ms": 1500,
       "crop": {"rect": [1111, 52, 318, 822]}
+    },
+    {
+      "id": "masks-people-parts",
+      "requires": {"files": ["session/Capture/Portrait_Bois_de_Roly.jpg"]},
+      "steps": [
+        {"op": "click", "selector": "button", "name": "Portrait_Bois_de_Roly.jpg", "exact": false},
+        {"op": "key", "key": "Enter", "code": "Enter"},
+        {"op": "state", "path": "ui.activeView", "equals": "editor", "timeout_ms": 30000},
+        {"op": "state", "path": "editor.hasRenderedFirstFrame", "equals": true, "timeout_ms": 60000},
+        {"op": "tab", "tab": "layers"},
+        {"op": "sleep", "ms": 800},
+        {"op": "click", "selector": ".studio-layer-tile", "name_key": "studio.develop.layers.newKind.people"},
+        {"op": "expect", "selector": ".studio-people-parts", "absent": [".studio-people .studio-hint[role=alert]"], "timeout_ms": 60000},
+        {"op": "click", "selector": ".studio-people-parts label", "name_key": "studio.people.parts.entirePerson"},
+        {"op": "click", "selector": ".studio-people-parts label", "name_key": "studio.people.parts.faceSkin"},
+        {"op": "click", "selector": ".studio-people-parts label", "name_key": "studio.people.parts.hair"},
+        {"op": "click", "selector": ".studio-people-parts label", "name_key": "studio.people.parts.lips"},
+        {"op": "sleep", "ms": 6000}
+      ],
+      "settle_ms": 6000,
+      "crop": {"rect": [0, 40, 1440, 730]}
     }
   ]
 }
