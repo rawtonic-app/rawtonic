@@ -8,7 +8,7 @@ It measures, it does not judge: the numbers go into the report by hand.
 Run it on the machine itself (the channel listens on 127.0.0.1 only), in
 Windows PowerShell 5.1, from the folder of rawtonic-app.exe and the helpers.
 
-State it expects (the same as before a Subject click run; this script does not
+State it expects (UI language English: the notice probe reads its English text) (the same as before a Subject click run; this script does not
 open sessions or photos itself):
   - the QA app is running with RAWTONIC_QA_PORT set (default 7991),
   - a session with the eight scratch photos is open, the test photo is open in
@@ -36,7 +36,6 @@ param(
     [double]$Y = 0.5,
     [double]$X2 = 0.7,
     [double]$Y2 = 0.7,
-    [switch]$Exclude,
     [double]$ClickDelaySec = 3,
     [int]$Photos = 8,
     [switch]$Solo,
@@ -56,7 +55,7 @@ $prefix = Join-Path $OutDir $Name
 $markers = "$prefix-markers.txt"
 $memCsv = "$prefix-memory.csv"
 $summary = "$prefix-summary.txt"
-if ((Test-Path $markers) -or (Test-Path $memCsv)) { throw "$Name already has results in $OutDir; pick a new -Name" }
+if ((Test-Path $markers) -or (Test-Path $memCsv) -or (Test-Path $summary)) { throw "$Name already has results in $OutDir; pick a new -Name" }
 
 function Now { (Get-Date).ToString('yyyy-MM-ddTHH:mm:ss.fff') }
 function Epoch { [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() }
@@ -97,6 +96,9 @@ function Log-Since([long]$Offset) {
 }
 
 Wait-Qa $Port 30
+# The app that serves this QA port, by its PID: an installed Rawtonic runs under the same exe name and is never touched.
+$appPid = (Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1).OwningProcess
+if (-not $appPid) { Fail "no process listens on QA port $Port" }
 $photo = Invoke-Qa state.get @{ path = 'editor.selectedImage.path' }
 $ready = Invoke-Qa state.get @{ path = 'editor.selectedImage.isReady' }
 if (-not $photo -or $ready -ne $true) { Fail 'no photo is open and ready in Develop (editor.selectedImage)' }
@@ -116,14 +118,14 @@ Note "app log $LogFile"
 $stopFile = "$prefix-sampler.stop"
 $floorFile = "$prefix-sampler.floor"
 $floorKB = [int64]($FloorGiB * 1024 * 1024)
-$sampler = Start-Job -ArgumentList $memCsv, $stopFile, $floorFile, $floorKB -ScriptBlock {
-    param($csv, $stop, $floorFlag, $floor)
+$sampler = Start-Job -ArgumentList $memCsv, $stopFile, $floorFile, $floorKB, $appPid -ScriptBlock {
+    param($csv, $stop, $floorFlag, $floor, $appPid)
     'time,free_kb,private_bytes' | Set-Content $csv
     while (-not (Test-Path $stop)) {
         $free = (Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory
-        $private = (Get-Process rawtonic-app -ErrorAction SilentlyContinue | Measure-Object PrivateMemorySize64 -Sum).Sum
+        $private = (Get-Process -Id $appPid -ErrorAction SilentlyContinue | Measure-Object PrivateMemorySize64 -Sum).Sum
         '{0},{1},{2}' -f (Get-Date).ToString('HH:mm:ss.fff'), $free, [int64]$private | Add-Content $csv
-        if ($free -lt $floor) { 'floor' | Set-Content $floorFlag }
+        if ($free -lt $floor) { 'floor' | Set-Content $floorFlag; Stop-Process -Id $appPid -Force -ErrorAction SilentlyContinue }
         Start-Sleep -Milliseconds 500
     }
 }
@@ -142,6 +144,8 @@ $noticeAt = $null
 $noticeText = 'Not enough memory to select the object'
 $floorHit = $false
 $exportAskedAt = $null
+# The status of an earlier export stays "success" until this one runs: only a finish after "exporting" counts.
+$sawExporting = $false
 try {
     if (-not $Solo) {
         Invoke-Qa ui.click @{ selector = '.studio-export-button' } | Out-Null
@@ -159,7 +163,6 @@ try {
         if (-not $clickedAt -and ((Get-Date) - $exportAskedAt).TotalSeconds -ge $ClickDelaySec) {
             $clickArgs = @{ x = $X; y = $Y }
             if ($Gesture -eq 'box') { $clickArgs.x2 = $X2; $clickArgs.y2 = $Y2 }
-            if ($Exclude) { $clickArgs.exclude = $true }
             Mark "click ($Gesture $X,$Y)"
             $clickedAt = Get-Date
             Invoke-Qa ai.object_click $clickArgs | Out-Null
@@ -179,7 +182,8 @@ try {
         if (-not $Solo -and -not $exportStatus) {
             try {
                 $s = Invoke-Qa state.get @{ path = 'process.exportState.status' }
-                if ($s -eq 'success' -or $s -eq 'error') {
+                if ($s -eq 'exporting') { $sawExporting = $true }
+                if ($sawExporting -and ($s -eq 'success' -or $s -eq 'error')) {
                     $exportStatus = $s
                     $exportSeconds = ((Get-Date) - $exportAskedAt).TotalSeconds
                     Mark "export $s"
@@ -189,12 +193,15 @@ try {
         if ($clickResult -and ($Solo -or $exportStatus)) { break }
         Start-Sleep -Milliseconds 500
     }
+} catch {
+    # The floor ends the app under the channel: its errors are then the floor's.
+    if (-not (Test-Path $floorFile)) { throw }
 } finally {
     Stop-Sampler
 }
-if ($floorHit) {
+if ($floorHit -or (Test-Path $floorFile)) {
     Note "free RAM fell below $FloorGiB GiB: the app is closed"
-    Get-Process rawtonic-app -ErrorAction SilentlyContinue | Stop-Process
+    # (the sampler already ended the QA app by its PID, independent of the webview)
     Fail "stopped at the free-RAM floor of $FloorGiB GiB" 2
 }
 
@@ -223,11 +230,11 @@ if ($clickResult) {
 } else {
     Note 'object click: no result before the timeout'
 }
-Note "waiting-for-memory notice: $(if ($noticeAt) { "shown $([math]::Round(($noticeAt - $clickedAt).TotalSeconds, 1)) s after the click" } else { 'not seen (sampled every 0.5 s while the click ran)' })"
+Note "waiting-for-memory notice: $(if ($noticeAt) { "shown $([math]::Round(($noticeAt - $clickedAt).TotalSeconds, 1)) s after the click" } else { 'not seen (sampled every 0.5 s while the click ran; the probe reads the English notice, so the UI language must be English)' })"
 Note "backend grant line: $(if ($grant) { $grant } else { 'none (it was granted at once, or the run never waited)' })"
 Note "backend answer line: $(if ($answer) { $answer } else { 'none' })"
 Note "asked again (caches let go while waiting): $again time(s)"
-if (-not $Solo) { Note "export: $exportStatus after $([math]::Round($exportSeconds, 1)) s (request to status; polled every 0.5 s)" }
+if (-not $Solo) { Note "export: $(if ($exportStatus) { "$exportStatus after $([math]::Round($exportSeconds, 1)) s (request to status; polled every 0.5 s)" } else { "no finish seen (the status never went through exporting to success or error)" }) }
 Note "free RAM minimum $([math]::Round($minFree / 1MB, 2)) GiB, app Private Bytes peak $([math]::Round($peak / 1GB, 2)) GiB ($($rows.Count) samples)"
 Note "panic lines in this run's log: $panics"
 

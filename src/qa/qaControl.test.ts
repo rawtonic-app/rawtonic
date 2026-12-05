@@ -222,14 +222,14 @@ describe('ai.object_click', () => {
   it('draws a box in the turned photo and keeps a failure for the reader', async () => {
     vi.mocked(invoke).mockRejectedValue('waiting for memory gave up');
     open(photo(), { orientationSteps: 1 });
-    await handleQaRequest('ai.object_click', { x: 0.1, y: 0.2, x2: 0.6, y2: 0.8, exclude: true });
+    await handleQaRequest('ai.object_click', { x: 0.1, y: 0.2, x2: 0.6, y2: 0.8 });
     expect(invoke).toHaveBeenCalledWith(
       'generate_ai_subject_mask',
       expect.objectContaining({
         startPoint: [400, 1200],
         endPoint: [2400, 4800],
         orientationSteps: 1,
-        prompts: [{ type: 'box', startX: 400, startY: 1200, endX: 2400, endY: 4800, exclude: true }]
+        prompts: [{ type: 'box', startX: 400, startY: 1200, endX: 2400, endY: 4800 }]
       })
     );
     await vi.waitFor(async () =>

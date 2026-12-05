@@ -575,8 +575,8 @@ const share = (value: unknown, name: string) => {
 };
 
 /** An Object click (`x`, `y`) or box (`x`, `y`, `x2`, `y2`) on the open photo,
- * as shares (0 to 1) of the photo as shown, uncropped; `exclude: true` takes
- * the region out. It asks the backend as the editor does when the
+ * as shares (0 to 1) of the photo as shown, uncropped. It asks the backend
+ * as the editor does when the
  * photographer presses on the photo (`generate_ai_subject_mask` with the
  * photo's geometry), so the backend's memory wait, its notice and its asking
  * again are the ones of a real click. Unlike a press it does not add the
@@ -589,19 +589,17 @@ async function objectClick(params: Params) {
   const width = turned ? selectedImage.height : selectedImage.width;
   const height = turned ? selectedImage.width : selectedImage.height;
   if (!(width > 0 && height > 0)) throw new Error('the open photo has no size yet');
-  const exclude = params.exclude === true ? { exclude: true } : {};
   const x = share(params.x, 'x') * width;
   const y = share(params.y, 'y') * height;
   const prompt: ObjectPrompt =
     params.x2 === undefined && params.y2 === undefined
-      ? { type: 'point', x, y, ...exclude }
+      ? { type: 'point', x, y }
       : {
           type: 'box',
           startX: x,
           startY: y,
           endX: share(params.x2, 'x2') * width,
-          endY: share(params.y2, 'y2') * height,
-          ...exclude
+          endY: share(params.y2, 'y2') * height
         };
   const [start, end] =
     prompt.type === 'point'
