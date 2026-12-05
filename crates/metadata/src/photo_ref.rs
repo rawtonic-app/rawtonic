@@ -223,7 +223,14 @@ pub fn has_editor_sidecar(source: &Path) -> bool {
         let name = entry.file_name();
         name.to_str()
             .and_then(sidecar_name_parts)
-            .is_some_and(|(of, copy)| copy.is_some() && std::ffi::OsStr::new(of) == file)
+            // Without case: on a case-insensitive volume the copy may name
+            // the file in another spelling (a false match only keeps both).
+            .is_some_and(|(of, copy)| {
+                copy.is_some()
+                    && file
+                        .to_str()
+                        .is_some_and(|file| of.to_lowercase() == file.to_lowercase())
+            })
     })
 }
 
@@ -267,7 +274,13 @@ mod tests {
         let copy = dir.path().join("a.jpg.0f1e2d.rrdata");
         std::fs::write(&copy, b"{}").unwrap();
         assert!(has_editor_sidecar(&photo));
+        // Another spelling of the name (a case-insensitive volume).
         std::fs::remove_file(&copy).unwrap();
+        let other_case = dir.path().join("A.JPG.0f1e2d.rrdata");
+        std::fs::write(&other_case, b"{}").unwrap();
+        assert!(has_editor_sidecar(&photo));
+        std::fs::remove_file(&other_case).unwrap();
+        assert!(!has_editor_sidecar(&photo));
         std::fs::write(dir.path().join("a.jpg.rrdata"), b"{}").unwrap();
         assert!(has_editor_sidecar(&photo));
     }

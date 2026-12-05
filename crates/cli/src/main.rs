@@ -2241,14 +2241,22 @@ fn library_of(path: &std::path::Path) -> Option<std::path::PathBuf> {
         .map(rawtonic_catalog::layout::LibraryLayout::into_directory)
 }
 /// Whether the file at `path` is a photograph by now (an asset of its
-/// session, or edited as a photo: an editor sidecar beside it): an export
-/// there is never replaced.
+/// session or a camera JPEG it keeps with a RAW, or edited as a photo: an
+/// editor sidecar beside it, its own or a virtual copy's): an export there
+/// is never replaced.
 fn is_library_photo(path: &std::path::Path) -> bool {
     if rawtonic_metadata::photo_ref::has_editor_sidecar(path) {
         return true;
     }
     rawtonic_catalog::session_for(path).is_some_and(|session| match Library::open(&session) {
-        Ok(lib) => !matches!(lib.asset_at(path), Ok(None)),
+        Ok(lib) => {
+            !matches!(lib.asset_at(path), Ok(None))
+                // The camera JPEG it keeps with a RAW (unreadable: kept).
+                || lib.companion_records().map_or(true, |records| {
+                    let path = rawtonic_fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+                    records.iter().any(|record| record.path == path)
+                })
+        }
         Err(_) => true,
     })
 }
