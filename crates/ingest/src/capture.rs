@@ -41,6 +41,33 @@ pub fn read_capture(path: &Path) -> Capture {
     read_capture_within(path, WHOLE_FILE_LIMIT)
 }
 
+/// When a photograph was taken, as the import grid sorts and groups by it.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CaptureStamp {
+    /// Local wall time as the camera recorded it, `2026-10-01T14:37:08`
+    /// (fixed width, so text order is time order).
+    pub time: String,
+    /// Where it came from: `Modified` means the file had no capture date
+    /// and this is its modification time.
+    pub date_source: DateSource,
+}
+
+/// The capture time of `path` from the first `READ_STEPS[0]` bytes of the
+/// file only (the grid reads this for every photograph of a card, so a file
+/// without a date is not read further), else its modification time. None
+/// when the file cannot be read at all. Read-only.
+pub fn capture_stamp(path: &Path) -> Option<CaptureStamp> {
+    let capture = read_capture_within(path, READ_STEPS[0]);
+    if capture.date_source == DateSource::Now {
+        return None;
+    }
+    Some(CaptureStamp {
+        time: capture.captured?.strftime("%Y-%m-%dT%H:%M:%S").to_string(),
+        date_source: capture.date_source,
+    })
+}
+
 /// Rights and descriptive metadata embedded in the photograph's own XMP
 /// packet (not its thumbnail's), with EXIF creator/copyright as fallback.
 /// Used only when an import preset is selected, after verified publication.
@@ -2087,6 +2114,52 @@ pub(crate) mod tests {
         let capture = read_capture(&plain);
         assert_eq!(capture.date_source, DateSource::Modified);
         assert!(capture.captured.is_some());
+    }
+
+    /// The import grid's capture time: the EXIF original date as fixed-width
+    /// text, the file's modification time (marked) for a file without EXIF,
+    /// nothing for a file that is not there, and never more than the first
+    /// read step of a file without a date.
+    #[test]
+    fn the_grid_stamp_is_the_capture_time_or_the_marked_file_time() {
+        let d = tempfile::tempdir().unwrap();
+        let shot = d.path().join("shot.jpg");
+        fs::write(&shot, jpeg_with_exif(&tiff_exif("2025:12:24 18:30:15"))).unwrap();
+        assert_eq!(
+            capture_stamp(&shot),
+            Some(CaptureStamp {
+                time: "2025-12-24T18:30:15".into(),
+                date_source: DateSource::Original,
+            })
+        );
+
+        // No EXIF at all (bigger than the read step): the modification time.
+        let plain = d.path().join("plain.ARW");
+        fs::write(&plain, vec![7u8; 3 << 20]).unwrap();
+        let stamp = capture_stamp(&plain).unwrap();
+        assert_eq!(stamp.date_source, DateSource::Modified);
+        let modified = fs::metadata(&plain).unwrap().modified().unwrap();
+        assert_eq!(
+            stamp.time,
+            local(modified).strftime("%Y-%m-%dT%H:%M:%S").to_string()
+        );
+
+        // An EXIF date past the first read step is not looked for.
+        let mut late = vec![0xFF, 0xD8];
+        for _ in 0..40 {
+            late.extend([0xFF, 0xE2]);
+            late.extend(60_000u16.to_be_bytes());
+            late.extend(vec![0u8; 59_998]);
+        }
+        late.extend(&jpeg_with_exif(&tiff_exif("2024:05:06 07:08:09"))[2..]);
+        let late_shot = d.path().join("late.jpg");
+        fs::write(&late_shot, &late).unwrap();
+        assert_eq!(
+            capture_stamp(&late_shot).unwrap().date_source,
+            DateSource::Modified
+        );
+
+        assert_eq!(capture_stamp(&d.path().join("missing.ARW")), None);
     }
 
     /// A TIFF-based file whose EXIF is past the first read step is read

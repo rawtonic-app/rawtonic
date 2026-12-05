@@ -1024,6 +1024,7 @@ fn start(args: Vec<String>) {
             session_bridge::session_ingest_thumbnail,
             session_bridge::session_ingest_preview,
             session_bridge::session_ingest_capture_info,
+            session_bridge::session_ingest_capture_times,
             session_bridge::session_ingest_full_preview,
             session_bridge::session_ingest_full_size,
             session_bridge::session_ingest_full_region,
