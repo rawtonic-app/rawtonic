@@ -48,8 +48,11 @@ pub fn manages(path: &Path, known: &[PathBuf], settings: Option<&Path>) -> bool 
     let mut seen = Vec::new();
     for directory in all {
         // Offline recent libraries are normal.
-        if !directory.exists() {
-            continue;
+        match directory.try_exists() {
+            Ok(true) => {}
+            Ok(false) => continue,
+            // A folder that cannot be looked up may hold the photo.
+            Err(_) => return true,
         }
         let Ok(directory) = directory.canonical() else {
             return true;
