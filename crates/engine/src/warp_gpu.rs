@@ -218,6 +218,43 @@ pub fn runs_for(width: u32, height: u32) -> bool {
         })
 }
 
+/// Output rows per band of `out` ([`BAND_PIXELS`], at most one dispatch of
+/// `max_workgroups` along a side).
+fn band_rows(out: OutputRows, max_workgroups: u32) -> u32 {
+    (BAND_PIXELS / out.width.max(1))
+        .min(max_workgroups.saturating_mul(WORKGROUP))
+        .clamp(1, out.rows.max(1))
+}
+
+/// The device memory [`warp`] of a whole `width × height` frame
+/// (`OutputRows::whole`, as `image_processing::warp_image_geometry`
+/// does) allocates on the registered device, live beside its output on the
+/// host: `None` where it does not run on the GPU ([`runs_for`]).
+pub fn whole_frame_device_bytes(width: u32, height: u32) -> Option<u64> {
+    if !runs_for(width, height) {
+        return None;
+    }
+    let (device, _) = crate::edge_fringe::gpu::device()?;
+    Some(device_bytes(
+        OutputRows::whole(width, height),
+        device.limits().max_compute_workgroups_per_dimension,
+    ))
+}
+
+/// The buffers [`warp`] of the whole frame `out` creates at once, by their
+/// sizes: the source (`upload_source`, as large as the frame) with the
+/// staged copies of its upload bands (`queue.write_buffer`, one band in
+/// flight while the next is written), and two slots of a band's output and
+/// read-back copy each (`Prepared::read_back`). The lens table, the
+/// uniforms and the four-byte checks are left out (a few kilobytes).
+fn device_bytes(out: OutputRows, max_workgroups: u32) -> u64 {
+    let row_bytes = u64::from(out.width) * 12;
+    let source = (u64::from(out.rows) * row_bytes).max(wgpu::COPY_BUFFER_ALIGNMENT);
+    let staged = 2 * source.min(SOURCE_UPLOAD_BAND_BYTES as u64);
+    let band = u64::from(band_rows(out, max_workgroups)) * row_bytes;
+    source + staged + 2 * 2 * band
+}
+
 /// Polls the device until `done` receives, sleeping between polls: a
 /// blocking poll holds wgpu's fence lock and stalls other threads'
 /// submissions (display frames, other export workers) meanwhile.
@@ -684,14 +721,10 @@ impl<'a> Prepared<'a> {
 
     /// Output rows per band.
     fn band_rows(&self) -> u32 {
-        let dispatch = self
-            .device
-            .limits()
-            .max_compute_workgroups_per_dimension
-            .saturating_mul(WORKGROUP);
-        (BAND_PIXELS / self.out.width.max(1))
-            .min(dispatch)
-            .clamp(1, self.out.rows.max(1))
+        band_rows(
+            self.out,
+            self.device.limits().max_compute_workgroups_per_dimension,
+        )
     }
 
     /// The bands: first output row and rows.
@@ -941,5 +974,28 @@ mod tests {
         assert!(shader.contains(&format!("const LENS_CENTRE: u32 = {LENS_CENTRE}u;")));
         assert!(shader.contains(&format!("const LENSFUN: u32 = {LENSFUN}u;")));
         assert!(shader.contains(&format!("const TCA_LINEAR: u32 = {TCA_LINEAR}u;")));
+    }
+
+    /// G74 OBJW3: the device memory of a whole frame's warp is its buffers'
+    /// sizes: the source (12 bytes a pixel), two staged upload bands, and
+    /// two slots of a band's output and read-back copy.
+    #[test]
+    fn a_whole_frame_warp_counts_its_device_buffers() {
+        let whole = |w, h| OutputRows::whole(w, h);
+        // 24 MP: 699 rows a band (4 Mpx), bands of 50.3 MB.
+        let row = 6000 * 12;
+        assert_eq!(band_rows(whole(6000, 4000), 65_535), 699);
+        assert_eq!(
+            device_bytes(whole(6000, 4000), 65_535),
+            4000 * row + 2 * (32 << 20) + 4 * 699 * row
+        );
+        // A small frame: one band of the whole frame, staged whole.
+        assert_eq!(device_bytes(whole(100, 10), 65_535), 7 * 100 * 10 * 12);
+        // Bands no taller than one dispatch.
+        assert_eq!(band_rows(whole(1, 1000), 2), 2 * WORKGROUP);
+        assert_eq!(
+            device_bytes(whole(1, 1000), 2),
+            1000 * 12 + 2 * 1000 * 12 + 4 * 32 * 12
+        );
     }
 }

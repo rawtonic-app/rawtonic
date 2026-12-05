@@ -1,0 +1,3 @@
+### Fixes
+
+- **A click or box on an object now also counts the graphics memory of correcting the photo for it, and keeps no second copy of the photo's object analysis.** When the click has to rebuild the corrected photo and the lens or geometry correction runs on the graphics card (edits made since alpha.8, on a computer whose graphics card the app uses), the card's copy of the photo and its working bands (about 0.56 GB for a 24 MP photo) were left out of the memory the click waits for. They now count, by the size of the buffers the correction creates. The stored object analysis of the photo (16 MB) is now shared by the clicks that use it instead of copied for each. Selections and exports do not change.

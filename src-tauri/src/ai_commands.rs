@@ -846,7 +846,7 @@ async fn sam_embeddings(
     asked: Option<&str>,
     kind: rawtonic_gpu::memory_turns::AiRun,
     held: Option<ObjectClickInputs>,
-) -> Result<(ImageEmbeddings, Arc<image::DynamicImage>, bool), CommandError> {
+) -> Result<(Arc<ImageEmbeddings>, Arc<image::DynamicImage>, bool), CommandError> {
     let mut _encode = wait_turn(&ai_state.sam_encode_lock, cancel).await?;
     // Keyed by the photo actually loaded, not the caller's path: a
     // background encode that outlives a photo switch cannot file the new
@@ -869,13 +869,7 @@ async fn sam_embeddings(
     let (held_embeddings, held_warped) =
         held.map_or((None, None), |held| (held.embeddings, held.warped));
     let (mask_source, source_is_raw) = (loaded.image, loaded.is_raw);
-    let cached = || {
-        lock_recover(&ai_state.models)
-            .as_ref()
-            .and_then(|ai| ai.embeddings.as_ref())
-            .filter(|e| e.path_hash == path_hash)
-            .cloned()
-    };
+    let cached = || kept_encoding(lock_recover(&ai_state.models).as_ref(), &path_hash);
     let warped_image = match held_warped {
         Some(warped) => warped,
         None => {
@@ -964,6 +958,7 @@ async fn sam_embeddings(
     }
     let mut embeddings = result?;
     embeddings.path_hash = path_hash;
+    let embeddings = Arc::new(embeddings);
     // An encoding whose request overlapped an unload is used once, not kept.
     let mut ai = lock_recover(&ai_state.models);
     if ai_state.lifecycle.keep(generation) {
@@ -992,10 +987,19 @@ fn sam_encoding_cached_for(
     js_adjustments: &serde_json::Value,
 ) -> bool {
     let path_hash = geometry_key(loaded, js_adjustments);
-    lock_recover(&ai_state.models)
-        .as_ref()
-        .and_then(|ai| ai.embeddings.as_ref())
-        .is_some_and(|e| e.path_hash == path_hash)
+    kept_encoding(lock_recover(&ai_state.models).as_ref(), &path_hash).is_some()
+}
+
+/// The kept SAM encoding of the photo and geometry `path_hash`, shared with
+/// the cache (not copied): a click holding it holds no second copy (G74
+/// OBJW3).
+fn kept_encoding(
+    ai: Option<&crate::ai_processing::AiModels>,
+    path_hash: &str,
+) -> Option<Arc<ImageEmbeddings>> {
+    ai.and_then(|ai| ai.embeddings.as_ref())
+        .filter(|e| e.path_hash == path_hash)
+        .map(Arc::clone)
 }
 
 /// SAM's encoding of the open photo for object clicks, computed before the
@@ -2639,12 +2643,13 @@ fn sam_models_loaded(ai_state: &AiState) -> bool {
 }
 
 /// What building the photo's full-resolution warped image adds to memory
-/// (`mask_generation::prepare_shared_warped_mask_image`), each of its
-/// buffers counted as for Subject (`WARP_BYTES_PER_PIXEL`).
+/// (`mask_generation::prepare_shared_warped_mask_image`), by the sizes of
+/// its buffers (`mask_generation::warped_mask_image_bytes`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct WarpBuild {
     /// While it builds: a RAW whose geometry warps holds its processed copy
-    /// beside the warp's output, two buffers (G74 OBJW2, AIOBJ1 should_fix).
+    /// beside the warp's output, two buffers (G74 OBJW2, AIOBJ1 should_fix),
+    /// and the warp's device buffers where it runs on the GPU (OBJW3).
     peak: u64,
     /// Its result, kept while the image is used.
     kept: u64,
@@ -2654,34 +2659,28 @@ impl WarpBuild {
     /// Cached or being built: nothing to build.
     const SHARED: Self = Self { peak: 0, kept: 0 };
 
-    /// The build of a photo of `pixels` with `buffers`.
-    fn of(pixels: u64, buffers: crate::mask_generation::WarpedMaskBuffers) -> Self {
-        let bytes = |n: u64| {
-            pixels
-                .saturating_mul(WARP_BYTES_PER_PIXEL)
-                .saturating_mul(n)
-        };
+    /// The build that allocates `bytes`.
+    fn of(bytes: crate::mask_generation::WarpedMaskBytes) -> Self {
         Self {
-            peak: bytes(buffers.peak),
-            kept: bytes(buffers.kept),
+            peak: bytes.peak,
+            kept: bytes.kept,
         }
     }
 }
 
 /// The build of the decoded photo `loaded`'s full-resolution warped image
-/// with `js_adjustments`' geometry (`WarpBuild::of`), built from scratch.
+/// with `js_adjustments`' geometry (`WarpBuild::of`), built from scratch:
+/// its host buffers and, where the warp runs on the GPU, its device buffers
+/// (G74 OBJW3).
 fn warp_build_unshared(
     loaded: &crate::state::source::LoadedImage,
     js_adjustments: &serde_json::Value,
 ) -> WarpBuild {
-    WarpBuild::of(
-        u64::from(loaded.image.width()) * u64::from(loaded.image.height()),
-        crate::mask_generation::warped_mask_image_buffers(
-            &loaded.image,
-            loaded.is_raw,
-            js_adjustments,
-        ),
-    )
+    WarpBuild::of(crate::mask_generation::warped_mask_image_bytes(
+        &loaded.image,
+        loaded.is_raw,
+        js_adjustments,
+    ))
 }
 
 /// `warp_build_unshared`, or nothing when that warped image is shared
@@ -2827,8 +2826,9 @@ struct ObjectClickInputs {
     /// The decoded photo they were read for.
     image: Arc<image::DynamicImage>,
     models: Option<Arc<SamModels>>,
-    /// The photo's SAM encoding with the click's geometry.
-    embeddings: Option<ImageEmbeddings>,
+    /// The photo's SAM encoding with the click's geometry, shared with the
+    /// cache (OBJW3).
+    embeddings: Option<Arc<ImageEmbeddings>>,
     /// The photo's full-resolution warped image with the click's geometry.
     warped: Option<Arc<image::DynamicImage>>,
 }
@@ -2848,11 +2848,7 @@ impl ObjectClickInputs {
         let path_hash = geometry_key(loaded, js_adjustments);
         let ai = lock_recover(&ai_state.models);
         let models = ai.as_ref().and_then(|ai| ai.sam_models.clone());
-        let embeddings = ai
-            .as_ref()
-            .and_then(|ai| ai.embeddings.as_ref())
-            .filter(|e| e.path_hash == path_hash)
-            .cloned();
+        let embeddings = kept_encoding(ai.as_ref(), &path_hash);
         drop(ai);
         Self {
             image: loaded.image.clone(),
@@ -4999,10 +4995,11 @@ mod tests {
     /// A 24 MP photo's warped-image build: a RAW without a geometry warp
     /// (one buffer), with one (two at once, one kept), or shared.
     fn warp_of(peak: u64, kept: u64) -> super::WarpBuild {
-        super::WarpBuild::of(
-            24_000_000,
-            crate::mask_generation::WarpedMaskBuffers { peak, kept },
-        )
+        let buffer = 24_000_000 * 12;
+        super::WarpBuild::of(crate::mask_generation::WarpedMaskBytes {
+            peak: peak * buffer,
+            kept: kept * buffer,
+        })
     }
 
     /// G74 AIOBJ1: a click or box on a photo whose encoding is cached still
@@ -5068,11 +5065,11 @@ mod tests {
     #[test]
     fn an_object_encoding_counts_a_build_larger_than_its_run() {
         use super::{WarpBuild, object_encoding_peak};
-        let pixels = 150_000_000;
-        let build = WarpBuild::of(
-            pixels,
-            crate::mask_generation::WarpedMaskBuffers { peak: 2, kept: 1 },
-        );
+        let buffer = 150_000_000 * 12;
+        let build = WarpBuild::of(crate::mask_generation::WarpedMaskBytes {
+            peak: 2 * buffer,
+            kept: buffer,
+        });
         assert_eq!(build.peak, 3600 * MB);
         assert_eq!(object_encoding_peak(true, build), 3600 * MB);
         assert_eq!(object_encoding_peak(false, build), 400 * MB + 3600 * MB);
@@ -5093,11 +5090,13 @@ mod tests {
         let inputs = |encoded: bool, warped: bool| ObjectClickInputs {
             image: image.clone(),
             models: None,
-            embeddings: encoded.then(|| ImageEmbeddings {
-                path_hash: "photo".into(),
-                embeddings: zeros(),
-                high_res_feats: [zeros(), zeros()],
-                original_size: (2, 2),
+            embeddings: encoded.then(|| {
+                Arc::new(ImageEmbeddings {
+                    path_hash: "photo".into(),
+                    embeddings: zeros(),
+                    high_res_feats: [zeros(), zeros()],
+                    original_size: (2, 2),
+                })
             }),
             warped: warped.then(|| image.clone()),
         };
@@ -5113,6 +5112,33 @@ mod tests {
         let encoding = inputs(false, true).request(LABEL, build).unwrap();
         assert_eq!(encoding.need, 1800 * MB);
         assert!(encoding.exclusive);
+    }
+
+    /// G74 OBJW3: a click holds the kept SAM encoding itself, shared with
+    /// the cache, not a copy of it (`kept_encoding`, read by
+    /// `ObjectClickInputs::hold` and `sam_embeddings`); another photo's or
+    /// geometry's encoding is not held.
+    #[test]
+    fn an_object_click_shares_the_kept_encoding() {
+        use super::kept_encoding;
+        use crate::ai_processing::{AiModels, ImageEmbeddings};
+        use ndarray::{ArrayD, IxDyn};
+        let zeros = || ArrayD::<f32>::zeros(IxDyn(&[1]));
+        let kept = Arc::new(ImageEmbeddings {
+            path_hash: "photo".into(),
+            embeddings: zeros(),
+            high_res_feats: [zeros(), zeros()],
+            original_size: (64, 64),
+        });
+        let ai = AiModels {
+            embeddings: Some(kept.clone()),
+            ..Default::default()
+        };
+        let held = kept_encoding(Some(&ai), "photo").expect("the photo's encoding is kept");
+        assert!(Arc::ptr_eq(&held, &kept), "a click holds no second copy");
+        assert_eq!(Arc::strong_count(&kept), 3);
+        assert!(kept_encoding(Some(&ai), "other geometry").is_none());
+        assert!(kept_encoding(None, "photo").is_none());
     }
 
     /// OBJW1: a click or box on an object, on a 16 GB machine (floor 1.6 GB)

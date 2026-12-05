@@ -165,7 +165,8 @@ pub struct TextEncoder {
     pub tokenizer: Tokenizer,
 }
 
-#[derive(Clone)]
+/// Not `Clone`: 16 MiB of features, shared through an `Arc` (`AiModels::embeddings`)
+/// so a click holding it holds no second copy (G74 OBJW3).
 pub struct ImageEmbeddings {
     pub path_hash: String,
     /// SAM 2's image embedding [1, 256, 64, 64].
@@ -209,7 +210,9 @@ pub struct AiModels {
     pub inpaint_model: Option<Arc<rawtonic_onnx::Model>>,
     /// Moebius, the guide of Remove's large holes (`moebius`).
     pub moebius: Option<Arc<crate::moebius::Moebius>>,
-    pub embeddings: Option<ImageEmbeddings>,
+    /// The open photo's SAM encoding with its geometry, shared with the
+    /// clicks that use it.
+    pub embeddings: Option<Arc<ImageEmbeddings>>,
     pub depth_map: Option<CachedDepthMap>,
     pub subject_model: Option<Arc<SubjectModel>>,
     /// Finished Subject masks, newest last (`AI_MASKS_KEPT`).
