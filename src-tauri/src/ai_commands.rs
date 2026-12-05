@@ -2717,23 +2717,29 @@ fn object_click_needs_more(
 }
 
 /// Admits a click's request (`request_now`, None: nothing to reserve) with
-/// `admit`, which returns its grant and the request it was granted on, then
-/// reads the request again: while it needs more (`object_click_needs_more`)
-/// the grant goes and it asks again with what the caches hold now.
+/// `admit`, which returns its grant and the request it was granted on, or
+/// None when it stopped waiting because the request came to need nothing
+/// (the masking tools' encoding cached the photo's inputs meanwhile, review
+/// r1). Once granted it reads the request again: while it needs more
+/// (`object_click_needs_more`) the grant goes and it asks again with what
+/// the caches hold now.
 async fn admit_object_click_checked<G, Admitted>(
     request_now: impl Fn() -> Option<rawtonic_runtime::memory_budget::Request>,
     mut admit: impl FnMut(rawtonic_runtime::memory_budget::Request) -> Admitted,
 ) -> Result<Option<G>, CommandError>
 where
     Admitted: std::future::Future<
-            Output = Result<(G, rawtonic_runtime::memory_budget::Request), CommandError>,
+            Output = Result<Option<(G, rawtonic_runtime::memory_budget::Request)>, CommandError>,
         >,
 {
     loop {
         let Some(first) = request_now() else {
             return Ok(None);
         };
-        let (granted, asked) = admit(first).await?;
+        // Nothing needed any more: read again (None ends it).
+        let Some((granted, asked)) = admit(first).await? else {
+            continue;
+        };
         let now = request_now();
         if !object_click_needs_more(&asked, now.as_ref()) {
             return Ok(Some(granted));
@@ -2797,16 +2803,17 @@ async fn admit_object_click(
     };
     // A click whose photo is no longer the one loaded stops waiting (as a
     // Subject click): it would keep that decode alive for nothing.
-    let gone = || {
-        cancelled()
-            || !lock_recover(&state.source.original_image)
-                .as_ref()
-                .is_some_and(|now| {
-                    now.path == loaded.path && Arc::ptr_eq(&now.image, &loaded.image)
-                })
+    let photo_gone = || {
+        !lock_recover(&state.source.original_image)
+            .as_ref()
+            .is_some_and(|now| now.path == loaded.path && Arc::ptr_eq(&now.image, &loaded.image))
     };
+    // The wait also ends once the caches came to need nothing (the masking
+    // tools' encoding of this photo finished meanwhile): no run waits for
+    // room it does not use (review r1).
+    let stop = || cancelled() || photo_gone() || request_now().is_none();
     let waited_since = std::time::Instant::now();
-    let (request_now, gone) = (&request_now, &gone);
+    let (request_now, photo_gone, stop) = (&request_now, &photo_gone, &stop);
     let admitted = admit_object_click_checked(request_now, |first| async move {
         // The request granted: the last one made (the one before when the
         // caches came to need nothing meanwhile).
@@ -2818,20 +2825,21 @@ async fn admit_object_click(
                 *lock_recover(&last) = request;
                 request
             },
-            gone,
+            stop,
             &mut tell,
         )
         .await;
         let reservation = match reservation {
             Ok(reservation) => reservation,
-            Err(_) if !cancelled() => {
+            Err(e) if cancelled() => return Err(e),
+            Err(_) if photo_gone() => {
                 return Err(CommandError::new(ErrorCode::Stale, PHOTO_CHANGED));
             }
-            Err(e) => return Err(e),
+            Err(_) => return Ok(None),
         };
         let turn = sam_load_turn(ai_state, rawtonic_gpu::memory_turns::AiRun::Asked).await;
         let granted = *lock_recover(&last);
-        Ok(((reservation, turn), granted))
+        Ok(Some(((reservation, turn), granted)))
     })
     .await;
     if told.load(Ordering::SeqCst) {
@@ -4922,7 +4930,7 @@ mod tests {
                 if n == 1 {
                     caches.set((false, true));
                 }
-                async move { Ok((n, first)) }
+                async move { Ok(Some((n, first))) }
             },
         )
         .await
@@ -4938,16 +4946,37 @@ mod tests {
             |first| {
                 asked.borrow_mut().push(first);
                 let n = asked.borrow().len();
-                async move { Ok((n, first)) }
+                async move { Ok(Some((n, first))) }
             },
         )
         .await
         .unwrap();
         assert_eq!(granted, Some(1));
+        // The masking tools' encoding cached the inputs while it waited: the
+        // wait ends without a grant and nothing is asked again (review r1).
+        asked.borrow_mut().clear();
+        caches.set((false, true));
+        let shared = Cell::new(false);
+        let granted = admit_object_click_checked(
+            || {
+                let (cached, loaded) = caches.get();
+                request(cached, loaded, shared.get())
+            },
+            |first| {
+                asked.borrow_mut().push(first);
+                caches.set((true, true));
+                shared.set(true);
+                async move { Ok::<Option<(usize, _)>, CommandError>(None) }
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(granted, None);
+        assert_eq!(*asked.borrow(), vec![encoding]);
         // Nothing to reserve: no admission.
         let granted = admit_object_click_checked(
             || request(true, true, true),
-            |first| async move { Ok::<_, CommandError>((0, first)) },
+            |first| async move { Ok::<_, CommandError>(Some((0, first))) },
         )
         .await
         .unwrap();

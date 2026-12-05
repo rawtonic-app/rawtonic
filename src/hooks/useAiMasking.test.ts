@@ -653,6 +653,37 @@ describe('automatic AI masks from imported presets', () => {
     expect(subOf('sub-ai-subject')?.parameters.maskDataBase64).toBe('data:image/png;base64,AAAA');
   });
 
+  it('stops an Object click waiting for memory when its layer is deleted', async () => {
+    // G74 OBJW1 review r1: the backend waits until memory is free; a layer
+    // deleted meanwhile cancels the request instead of leaving it queued.
+    const pending = deferredMasks();
+    const object = layer('ai-subject', { maskDataBase64: null, grow: 0, feather: 0 });
+    useEditorStore.setState({
+      selectedImage: { path: '/s/a.NEF', isReady: true, isRaw: true, width: 3000, height: 2000 } as never,
+      adjustments: { ...structuredClone(INITIAL_ADJUSTMENTS), masks: [object] as never }
+    });
+    const { result } = renderHook(() => useAiMasking());
+    const a = { type: 'point' as const, x: 10, y: 10 };
+    let click!: Promise<boolean>;
+    act(() => {
+      click = result.current.handleGenerateAiMask('sub-ai-subject', a, a, [a]);
+    });
+    await waitFor(() => expect(pending).toHaveLength(1));
+    const cancels = () => invoke.mock.calls.filter((c) => c[0] === 'cancel_ai_task');
+    // Another edit keeps it.
+    act(() => useEditorStore.setState({ adjustments: { ...useEditorStore.getState().adjustments, exposure: 1 } }));
+    expect(cancels()).toHaveLength(0);
+    act(() => useEditorStore.setState({ adjustments: { ...useEditorStore.getState().adjustments, masks: [] } }));
+    expect(cancels()).toEqual([['cancel_ai_task', { taskId: 'sub-ai-subject' }]]);
+    await act(async () => {
+      pending[0]({ maskDataBase64: 'data:image/png;base64,AAAA' });
+      await click;
+    });
+    // Watching ends with the request: a later change cancels nothing.
+    act(() => useEditorStore.setState({ adjustments: { ...useEditorStore.getState().adjustments, exposure: 2 } }));
+    expect(cancels()).toHaveLength(1);
+  });
+
   it('computes migrated thumbnail selections again on the full frame as one undo step', async () => {
     const pending: ((value: unknown) => void)[] = [];
     invoke.mockImplementation((command: string) =>

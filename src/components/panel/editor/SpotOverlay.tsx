@@ -8,7 +8,7 @@ import type { AiPatch, Spot } from '../../../utils/adjustments';
 import { Invokes } from '../../ui/AppProperties';
 import { Mask, SubMaskMode } from '../right/Masks';
 import { useProcessStore } from '../../../store/useProcessStore';
-import { isAiTaskCancelled, toastAiError } from '../../../utils/aiErrors';
+import { isAiTaskCancelled, isPhotoChanged, toastAiError } from '../../../utils/aiErrors';
 import { errorMessage } from '../../../shared/ipc/errors';
 import { notify } from '../../../activity/notify';
 import { getTransformAdjustments } from '../../../hooks/useAiMasking';
@@ -335,6 +335,12 @@ export default function SpotOverlay({ rect, cropX, cropY, scale, zoom }: Props) 
       });
       useEditorStore.getState().setEditor({ activeSpotId: patch.id });
     } catch (error) {
+      // Another photo opened while its object selection waited (for memory,
+      // G74 OBJW1): the removal is dropped with that photo, not failed.
+      if (isPhotoChanged(error)) {
+        console.info('Remove dropped: the photo changed');
+        return;
+      }
       // A cancel is the user's choice, not a failure.
       if (isAiTaskCancelled(error)) console.info('Remove cancelled');
       else console.error('Remove failed:', error);

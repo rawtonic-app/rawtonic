@@ -563,6 +563,27 @@ interface AiDepthMaskSettings {
   feather?: number;
 }
 
+/** Whether the open recipe holds the mask component `subMaskId`. */
+const hasComponent = (subMaskId: string) =>
+  (useEditorStore.getState().adjustments.masks ?? []).some((c: MaskContainer) =>
+    c.subMasks.some((sm: SubMask) => sm.id === subMaskId)
+  );
+
+/** Cancels the backend task `subMaskId` once its component leaves the recipe
+ * of photo `path` while that photo stays open (another photo stops it in the
+ * backend). Returns the function that stops watching. */
+function cancelWhenComponentGoes(path: string, subMaskId: string): () => void {
+  if (!hasComponent(subMaskId)) return () => {};
+  const unsubscribe = useEditorStore.subscribe((state) => {
+    if (state.selectedImage?.path !== path || hasComponent(subMaskId)) return;
+    unsubscribe();
+    invoke(Invokes.CancelAiTask, { taskId: subMaskId }).catch((err) =>
+      console.error('Failed to cancel the object selection:', err)
+    );
+  });
+  return unsubscribe;
+}
+
 /** The command and task of each migrated selection (`useAiMasking` above
  * the same requests: handleGenerateAiSkyMask and the others). */
 const AGAIN_COMMANDS: Record<MigratedKind, Invokes> = {
@@ -673,6 +694,10 @@ export function useAiMasking() {
     const pressedOn = objectSelection(subMaskId);
     objectSelectionsComputing.add(computing);
     registerAiTask(subMaskId, 'subject');
+    // The backend may wait for memory (G74 OBJW1): a component deleted
+    // meanwhile (or undone away) on this photo stops its request, so nothing
+    // runs for it and its notice goes.
+    const stopWhenGone = cancelWhenComponentGoes(path, subMaskId);
 
     try {
       const transformAdjustments = getTransformAdjustments(adjustments);
@@ -714,6 +739,7 @@ export function useAiMasking() {
       toastAiError(error, `AI Mask Failed: ${errorMessage(error)}`);
       return false;
     } finally {
+      stopWhenGone();
       objectSelectionsComputing.delete(computing);
       unregisterAiTask(subMaskId);
     }
