@@ -234,6 +234,45 @@ describe('Dropping photographs onto the window', () => {
     });
   });
 
+  it('copies the chosen photographs in the order the grid shows them (capture time), so {seq} follows it', async () => {
+    const user = userEvent.setup();
+    const base = vi.mocked(invoke).getMockImplementation()!;
+    // C was taken before A: the grid lists C first, the file names say A first.
+    vi.mocked(invoke).mockImplementation(async (command, args) => {
+      if (command === 'session_ingest_capture_times')
+        return (args as { paths: string[] }).paths.map((path) => ({
+          time: path.endsWith('C.ARW') ? '2026-10-01T09:00:00' : '2026-10-01T10:00:00',
+          subsec: null,
+          dateSource: 'original'
+        }));
+      return base(command, args);
+    });
+    await open();
+    drop(['/Volumes/CARD/DCIM']);
+    await waitFor(() => expect(screen.getAllByRole('checkbox', { name: /\.ARW$/ })).toHaveLength(3));
+    await waitFor(() =>
+      expect(screen.getAllByRole('checkbox', { name: /\.ARW$/ }).map((box) => box.getAttribute('aria-label'))).toEqual([
+        'C.ARW',
+        'A.ARW',
+        'B.ARW'
+      ])
+    );
+    // The example name is made for the photograph that gets the first number: C, not A.
+    await waitFor(() =>
+      expect(invoke).toHaveBeenCalledWith(
+        'session_naming_preview',
+        expect.objectContaining({ source: '/Volumes/CARD/DCIM/C.ARW' })
+      )
+    );
+    // B is a duplicate and stays unchecked: A and C are copied, C first.
+    await user.click(screen.getByRole('button', { name: 'Copy 2 photos' }));
+    await waitFor(() => expect(ingestCall()).toBeTruthy());
+    expect((ingestCall()![1] as { sources: string[] }).sources).toEqual([
+      '/Volumes/CARD/DCIM/C.ARW',
+      '/Volumes/CARD/DCIM/A.ARW'
+    ]);
+  });
+
   it("opens the ingest dialog with the dropped files' previews, and copies only the checked ones", async () => {
     const user = userEvent.setup();
     const navigate = await open();

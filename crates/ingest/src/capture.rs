@@ -22,6 +22,7 @@ use std::{
     io::{Read, Seek, SeekFrom},
     path::{Path, PathBuf},
     sync::Arc,
+    sync::atomic::{AtomicBool, Ordering},
 };
 
 mod late_ifds;
@@ -80,6 +81,33 @@ pub fn capture_stamp(path: &Path) -> Option<CaptureStamp> {
             .filter(|digits| !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit())),
         date_source: capture.date_source,
     })
+}
+
+/// The capture time of every `path`, in order, stopping between files once
+/// `abort` is set (the import started or the card is ejected): a running read
+/// must not keep the card busy past its first told-to-stop file. Paths after
+/// the stop are unknown (`None`), so the result keeps `paths`' length. A file
+/// read before the stop is reported as usual.
+pub fn capture_stamps(paths: &[PathBuf], abort: &AtomicBool) -> Vec<Option<CaptureStamp>> {
+    capture_stamps_with(paths, abort, capture_stamp)
+}
+
+/// `capture_stamps` with the per-photograph reader injected (tests count or
+/// stop the reads deterministically).
+fn capture_stamps_with(
+    paths: &[PathBuf],
+    abort: &AtomicBool,
+    read: impl Fn(&Path) -> Option<CaptureStamp>,
+) -> Vec<Option<CaptureStamp>> {
+    let mut out = Vec::with_capacity(paths.len());
+    for path in paths {
+        if abort.load(Ordering::Relaxed) {
+            break;
+        }
+        out.push(read(path));
+    }
+    out.resize(paths.len(), None);
+    out
 }
 
 /// Rights and descriptive metadata embedded in the photograph's own XMP
@@ -1417,6 +1445,58 @@ pub fn apply_sidecar(capture: &mut Capture, metadata: &rawtonic_metadata::Metada
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+
+    fn stamp(second: u32) -> CaptureStamp {
+        CaptureStamp {
+            time: format!("2026-10-01T10:00:{second:02}"),
+            subsec: None,
+            date_source: DateSource::Original,
+        }
+    }
+
+    /// The abort stops the read between files: what was read stays, the rest
+    /// is unknown, and the answer keeps the length of the question.
+    #[test]
+    fn an_abort_stops_the_capture_time_read_between_files() {
+        let paths: Vec<PathBuf> = (0..5)
+            .map(|i| PathBuf::from(format!("/card/{i}")))
+            .collect();
+        let abort = AtomicBool::new(false);
+        let reads = std::cell::Cell::new(0u32);
+        let stamps = capture_stamps_with(&paths, &abort, |_| {
+            reads.set(reads.get() + 1);
+            if reads.get() == 2 {
+                abort.store(true, Ordering::Relaxed);
+            }
+            Some(stamp(reads.get()))
+        });
+        assert_eq!(reads.get(), 2, "no file is read after the stop");
+        assert_eq!(stamps.len(), 5);
+        assert_eq!(stamps[0], Some(stamp(1)));
+        assert_eq!(stamps[1], Some(stamp(2)), "the read under way is kept");
+        assert!(stamps[2..].iter().all(Option::is_none));
+    }
+
+    #[test]
+    fn a_set_abort_reads_no_file_and_a_cleared_one_reads_all() {
+        let paths: Vec<PathBuf> = (0..3)
+            .map(|i| PathBuf::from(format!("/card/{i}")))
+            .collect();
+        let abort = AtomicBool::new(true);
+        let read = |_: &Path| Some(stamp(7));
+        assert_eq!(capture_stamps_with(&paths, &abort, read), vec![None; 3]);
+        // The next scan clears the flag (`session_ingest_scan`): reads go on.
+        abort.store(false, Ordering::Relaxed);
+        assert_eq!(
+            capture_stamps_with(&paths, &abort, read),
+            vec![Some(stamp(7)); 3]
+        );
+        // Real files: the public entry reads nothing once aborted.
+        assert_eq!(
+            capture_stamps(&paths, &AtomicBool::new(true)),
+            vec![None; 3]
+        );
+    }
 
     #[test]
     fn a_fujifilm_maker_note_gives_the_burst_frame_number() {

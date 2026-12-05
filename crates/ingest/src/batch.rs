@@ -691,6 +691,53 @@ mod tests {
         assert!(events.windows(2).all(|w| w[1].3 > w[0].3), "bytes grow");
     }
 
+    /// The batch copies, reports and numbers (`{seq}`) in the order it is
+    /// given, not in the order of the file names: the import grid hands over
+    /// the order it shows (capture time), and the first photograph shown
+    /// gets the first number (IMPD2).
+    #[test]
+    fn seq_follows_the_order_the_sources_are_given_in() {
+        let d = tempfile::tempdir().unwrap();
+        let lib = library(d.path());
+        let files = photos(d.path(), 3);
+        // The grid shows the last file name first (taken earliest).
+        let sources = vec![files[2].clone(), files[0].clone(), files[1].clone()];
+        let mut reported = Vec::new();
+        let results = import_batch(
+            &lib,
+            &sources,
+            &options("S_{seq:2}"),
+            &AtomicBool::new(false),
+            |done| reported.push(done.result.source.clone()),
+        )
+        .unwrap();
+        assert_eq!(reported, sources, "copied in the given order");
+        let numbered: Vec<(PathBuf, String)> = results
+            .iter()
+            .map(|result| {
+                (
+                    result.source.clone(),
+                    result
+                        .destination
+                        .as_ref()
+                        .unwrap()
+                        .file_name()
+                        .unwrap()
+                        .to_string_lossy()
+                        .into_owned(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            numbered,
+            vec![
+                (files[2].clone(), "S_01.ARW".to_string()),
+                (files[0].clone(), "S_02.ARW".to_string()),
+                (files[1].clone(), "S_03.ARW".to_string()),
+            ]
+        );
+    }
+
     /// A cancel during the batch stops before the next file: the files done
     /// stay (reported and registered), nothing after is copied, no partial
     /// file is left and the originals are untouched.
