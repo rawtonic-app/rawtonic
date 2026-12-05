@@ -10,6 +10,7 @@ import { useSettingsStore } from '../../store/useSettingsStore';
 import { ContextMenuProvider } from '../../context/ContextMenuContext';
 import { Invokes, type AppSettings } from '../ui/AppProperties';
 import { INITIAL_ADJUSTMENTS } from '../../utils/adjustments';
+import { cropModeBox, cropModeMarginPx } from '../../utils/viewerDisplay';
 import { pointsOf, useSamplePointsStore } from '../../utils/samplePoints';
 // @ts-expect-error node:fs is untyped in the frontend tsconfig
 import { readFileSync } from 'node:fs';
@@ -158,6 +159,39 @@ describe('Editor zoom', () => {
       unmount();
       useEditorStore.setState({ hasRenderedFirstFrame: false });
       useUIStore.setState({ activeView: 'editor', libraryLoupe: false, surroundings: 'normal' });
+      useSettingsStore.setState({ appSettings: null });
+    }
+  });
+
+  it('names the photograph a held placement is for, so a late frame of the one left keeps its own (ASPF1)', async () => {
+    vi.useRealTimers();
+    vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => setTimeout(() => callback(0), 0));
+    vi.stubGlobal('cancelAnimationFrame', (id: number) => clearTimeout(id));
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(new DOMRect(10, 20, 500, 300));
+    useSettingsStore.setState({ osPlatform: 'macos', appSettings: { keybinds: {} } as AppSettings });
+    // Stepped to /a.raw: the previous photograph's frame is held until its first frame.
+    useEditorStore.setState({ hasRenderedFirstFrame: false, holdingNativeFrame: true });
+    vi.mocked(invoke).mockClear();
+    const { unmount } = render(
+      <ContextMenuProvider>
+        <Editor onContextMenu={() => {}} transformWrapperRef={createRef<TransformWrapperHandle>()} />
+      </ContextMenuProvider>
+    );
+    try {
+      const payloads = () =>
+        vi
+          .mocked(invoke)
+          .mock.calls.filter(([command]) => command === Invokes.UpdateWgpuTransform)
+          .map(([, args]) => (args as { payload: Record<string, unknown> }).payload);
+      await vi.waitFor(() => expect(payloads().some((p) => p.hold)).toBe(true));
+      expect(payloads().find((p) => p.hold)?.path).toBe('/a.raw');
+      // Its first frame is in: the placement applies at once, for no photograph in particular.
+      act(() => useEditorStore.setState({ hasRenderedFirstFrame: true, holdingNativeFrame: false }));
+      await vi.waitFor(() => expect(payloads().at(-1)?.hold).toBe(false));
+      expect(payloads().at(-1)?.path).toBeNull();
+    } finally {
+      unmount();
+      useEditorStore.setState({ hasRenderedFirstFrame: false, holdingNativeFrame: false });
       useSettingsStore.setState({ appSettings: null });
     }
   });
@@ -336,6 +370,201 @@ describe('Editor zoom', () => {
     expect(ref.current!.instance.targetTransformState).toMatchObject({ scale: 2, positionX: -100, positionY: -75 });
   });
 
+  it('zooms about the nearest point inside the photograph on a click on empty canvas (ZOOM1)', () => {
+    // A 400 x 300 photograph centred in an 800 x 300 viewer: 200 px of empty
+    // canvas sit on each side of it (fit.offsetX = 200).
+    Object.assign(fit, {
+      width: 400,
+      height: 300,
+      offsetX: 200,
+      offsetY: 0,
+      containerWidth: 800,
+      containerHeight: 300
+    });
+    const size = (dim: 'clientWidth' | 'clientHeight') =>
+      Object.defineProperty(HTMLElement.prototype, dim, {
+        configurable: true,
+        get: () => (dim === 'clientWidth' ? fit.containerWidth : fit.containerHeight)
+      });
+    size('clientWidth');
+    size('clientHeight');
+    const ref = createRef<TransformWrapperHandle>();
+    render(<Editor onContextMenu={() => {}} transformWrapperRef={ref} />);
+    const wrapper = ref.current!.instance.wrapperComponent!;
+    vi.spyOn(wrapper, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 800, 300));
+    const click = (x: number, y: number) => {
+      act(() => {
+        fireEvent.pointerDown(wrapper, { button: 0, clientX: x, clientY: y });
+      });
+      act(() => {
+        fireEvent.pointerUp(wrapper, { button: 0, clientX: x, clientY: y });
+        fireEvent.click(wrapper, { button: 0, clientX: x, clientY: y });
+      });
+    };
+    // Click in the empty canvas left of the photograph (basis point (100,150)
+    // sits outside it). The zoom keeps the photograph edge (basis x = 200)
+    // under the pointer; at 2x the photograph is exactly the viewer's 800 px
+    // wide, so the view shows the photograph's width with no canvas beside it.
+    click(100, 150);
+    expect(ref.current!.instance.targetTransformState).toMatchObject({
+      scale: 2,
+      positionX: -400,
+      positionY: -150
+    });
+    // A click inside the photograph keeps its own point fixed, as before.
+    // The zoom-in click's one-shot guard must expire before the second click.
+    act(() => {
+      vi.advanceTimersByTime(1000);
+      ref.current!.setTransform(0, 0, 1);
+    });
+    click(400, 150);
+    expect(ref.current!.instance.targetTransformState).toMatchObject({
+      scale: 2,
+      positionX: -400,
+      positionY: -150
+    });
+    delete (HTMLElement.prototype as { clientWidth?: number }).clientWidth;
+    delete (HTMLElement.prototype as { clientHeight?: number }).clientHeight;
+  });
+
+  it('never pans past the photograph more than the viewer requires (ZOOM1)', () => {
+    // The 400 x 300 photograph centred in an 800 x 300 viewer.
+    Object.assign(fit, {
+      width: 400,
+      height: 300,
+      offsetX: 200,
+      offsetY: 0,
+      containerWidth: 800,
+      containerHeight: 300
+    });
+    for (const dim of ['clientWidth', 'clientHeight'] as const)
+      Object.defineProperty(HTMLElement.prototype, dim, {
+        configurable: true,
+        get: () => (dim === 'clientWidth' ? fit.containerWidth : fit.containerHeight)
+      });
+    const ref = createRef<TransformWrapperHandle>();
+    render(<Editor onContextMenu={() => {}} transformWrapperRef={ref} />);
+    const state = () => ref.current!.instance.transformState;
+    // 3x: the photograph is 1200 x 900 on screen, wider and taller than the
+    // viewer. Its left edge sits at 600 + x: at most 0, so no canvas shows
+    // left of it (the old viewer-wide bound allowed x = 0, 600 px of canvas).
+    act(() => ref.current!.setTransform(0, 0, 3));
+    expect(state()).toMatchObject({ positionX: -600, positionY: 0, scale: 3 });
+    // Far right/down: the photograph's right/bottom edge stops at the viewer's
+    // edge (1800 + x >= 800, 900 + y >= 300).
+    act(() => ref.current!.setTransform(-5000, -5000, 3));
+    expect(state()).toMatchObject({ positionX: -1000, positionY: -600, scale: 3 });
+    // 1.5x: the photograph is 600 px wide, narrower than the 800 px viewer, so
+    // it stays centred there (but fills the height 450 > 300 and pans).
+    act(() => ref.current!.setTransform(300, -300, 1.5));
+    expect(state()).toMatchObject({ positionX: -200, positionY: -150, scale: 1.5 });
+    delete (HTMLElement.prototype as { clientWidth?: number }).clientWidth;
+    delete (HTMLElement.prototype as { clientHeight?: number }).clientHeight;
+  });
+
+  describe('bounds follow the photograph (ZOOM1 review)', () => {
+    // A 500 x 300 photograph centred in an 800 x 300 viewer (150 px of canvas each side).
+    const setUp = () => {
+      Object.assign(fit, {
+        width: 500,
+        height: 300,
+        offsetX: 150,
+        offsetY: 0,
+        containerWidth: 800,
+        containerHeight: 300
+      });
+      for (const dim of ['clientWidth', 'clientHeight'] as const)
+        Object.defineProperty(HTMLElement.prototype, dim, {
+          configurable: true,
+          get: () => (dim === 'clientWidth' ? fit.containerWidth : fit.containerHeight)
+        });
+    };
+    afterEach(() => {
+      // The shared fit back to the file's default for the tests that follow.
+      Object.assign(fit, {
+        width: 400,
+        height: 300,
+        offsetX: 0,
+        offsetY: 0,
+        containerWidth: 400,
+        containerHeight: 300
+      });
+      delete (HTMLElement.prototype as { clientWidth?: number }).clientWidth;
+      delete (HTMLElement.prototype as { clientHeight?: number }).clientHeight;
+    });
+
+    it('holds every frame of a click zoom to the photograph, not only its end', () => {
+      setUp();
+      const frames: FrameRequestCallback[] = [];
+      vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => frames.push(cb));
+      vi.spyOn(performance, 'now').mockReturnValue(1000);
+      const ref = createRef<TransformWrapperHandle>();
+      render(<Editor onContextMenu={() => {}} transformWrapperRef={ref} />);
+      const wrapper = ref.current!.instance.wrapperComponent!;
+      vi.spyOn(wrapper, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 800, 300));
+      act(() => {
+        fireEvent.pointerDown(wrapper, { button: 0, clientX: 50, clientY: 150 });
+      });
+      act(() => {
+        fireEvent.pointerUp(wrapper, { button: 0, clientX: 50, clientY: 150 });
+        fireEvent.click(wrapper, { button: 0, clientX: 50, clientY: 150 });
+      });
+      // The destination: 2x, the photograph's left edge at the viewer's (x = -300).
+      expect(ref.current!.instance.targetTransformState).toMatchObject({ scale: 2, positionX: -300 });
+      // A frame 60 % of the way in scale (1.6x): the straight line would put
+      // the photograph's left edge at 240 - 180 = 60 px, canvas beside it.
+      const step = frames.at(-1)!;
+      const lastEdge = (state = ref.current!.instance.transformState) => 150 * state.scale + state.positionX;
+      let progress = 0;
+      for (const t of [0.05, 0.1, 0.2, 0.264, 0.4, 0.7, 1]) {
+        act(() => step(1000 + 250 * t));
+        const state = ref.current!.instance.transformState;
+        // Never canvas left of the photograph while it is wider than the viewer
+        // or centred (edge at 0 or beyond the left of the viewer).
+        const wide = 500 * state.scale >= 800;
+        if (wide) expect(lastEdge(state)).toBeLessThanOrEqual(1e-6);
+        else expect(lastEdge(state)).toBeCloseTo((800 - 500 * state.scale) / 2, 6);
+        progress = state.scale;
+      }
+      expect(progress).toBeCloseTo(2);
+    });
+
+    it('holds the view in place to the photograph again when the viewer widens', () => {
+      setUp();
+      const ref = createRef<TransformWrapperHandle>();
+      const view = render(<Editor onContextMenu={() => {}} transformWrapperRef={ref} />);
+      // 3x panned to the photograph's left edge: 450 + x = 0 -> x = -450.
+      act(() => ref.current!.setTransform(-450, 0, 3));
+      expect(ref.current!.instance.transformState.positionX).toBe(-450);
+      // The viewer widens to 1000 px: the photograph (fitted by height) moves
+      // inward by 100 px, its left edge now at 3 * 250 + x.
+      Object.assign(fit, { offsetX: 250, containerWidth: 1000 });
+      act(() => view.rerender(<Editor onContextMenu={() => {}} transformWrapperRef={ref} />));
+      expect(ref.current!.instance.transformState).toMatchObject({ positionX: -750, scale: 3 });
+    });
+
+    it("bounds the view by the crop tool's whole frame while cropping, held in place when it opens", () => {
+      setUp();
+      useEditorStore.setState({ originalSize: { width: 4000, height: 3000 } as never });
+      useUIStore.setState({ activeView: 'editor', activePanel: null });
+      const ref = createRef<TransformWrapperHandle>();
+      const view = render(<Editor onContextMenu={() => {}} transformWrapperRef={ref} />);
+      // Develop: the 500 px crop's left edge at the viewer's edge (3 * 150 + x = 0).
+      act(() => ref.current!.setTransform(5000, 0, 3));
+      expect(ref.current!.instance.transformState.positionX).toBe(-450);
+      // The crop tool shows the whole 4:3 frame in its own box, centred in the
+      // 800 x 300 viewer: narrower than the crop, so the view moves in place.
+      useUIStore.setState({ activePanel: 'crop' as never });
+      act(() => view.rerender(<Editor onContextMenu={() => {}} transformWrapperRef={ref} />));
+      const box = cropModeBox(800, 300, 4000, 3000, cropModeMarginPx(800, 300, 0));
+      const left = (800 - box.width) / 2;
+      expect(ref.current!.instance.transformState.positionX).toBeCloseTo(-3 * left);
+      act(() => ref.current!.setTransform(-5000, 0, 3));
+      expect(ref.current!.instance.transformState.positionX).toBeCloseTo(800 - 3 * (left + box.width));
+      useUIStore.setState({ activePanel: null });
+    });
+  });
+
   describe('camera preview (Shift+\\)', () => {
     const rotated = { ...INITIAL_ADJUSTMENTS, rotation: 5 };
 
@@ -471,8 +700,10 @@ describe('Editor zoom', () => {
     size('clientHeight');
     const ref = createRef<TransformWrapperHandle>();
     const view = render(<Editor onContextMenu={() => {}} transformWrapperRef={ref} />);
-    // Zoom to 3x with the photo point (0.25, 0.5) at the viewer's centre.
-    const [a, b] = [0.25, 0.5];
+    // Zoom to 3x with the photo point (0.4, 0.3) at the viewer's centre.
+    // (The detail is one the zoomed photograph can centre: at 3x the 800 px
+    // viewer shows only 267 photo px, so it stays inside the photograph.)
+    const [a, b] = [0.4, 0.3];
     act(() => ref.current!.setTransform(400 - 3 * (200 + a * 400), 150 - 3 * (0 + b * 300), 3));
     expect(ref.current!.instance.transformState.scale).toBe(3);
     // The before pane opens: the layout flips first, the viewer's new size arrives after it.
