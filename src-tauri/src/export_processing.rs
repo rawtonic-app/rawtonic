@@ -1706,6 +1706,8 @@ pub(crate) async fn export_images_impl(
         drop(open_export_records(&app_handle));
 
         let used_paths = Arc::new(Mutex::new(std::collections::HashSet::new()));
+        let name_turns = Arc::new(NameTurns::default());
+        let mut dispatched = 0;
         let memory_run = Arc::new(crate::memory_broker::ExportRun::default());
         let lanes = ExportLanes::new(num_threads, available_cores);
         let semaphore = Arc::new(tokio::sync::Semaphore::new(num_threads));
@@ -1745,6 +1747,9 @@ pub(crate) async fn export_images_impl(
             let lane = lanes.take();
             let denoise_failed = Arc::clone(&denoise_failed);
             let memory_run = Arc::clone(&memory_run);
+            // Taken in dispatch order: the photos' names follow the batch.
+            let name_turn = NameTurn::new(&name_turns, dispatched);
+            dispatched += 1;
 
             let handle = tokio::task::spawn_blocking(move || {
                 let results = lane.install(|| {
@@ -1795,6 +1800,7 @@ pub(crate) async fn export_images_impl(
                                     pinned.clone(),
                                     &used_paths_clone,
                                     &planned,
+                                    &name_turn,
                                     &cancellation_token_clone,
                                     PhotoItem {
                                         global_index,
@@ -1822,7 +1828,7 @@ pub(crate) async fn export_images_impl(
                             },
                         )
                         };
-                        rawtonic_runtime::gpu_memory::retry_after_device_loss(
+                        let results = rawtonic_runtime::gpu_memory::retry_after_device_loss(
                             &wanted,
                             export_context(
                                 &app_handle_clone.state::<crate::state::gpu::GpuState>(),
@@ -1845,7 +1851,9 @@ pub(crate) async fn export_images_impl(
                                     DEVICE_RECOVERY_WAIT,
                                 )
                             },
-                        )
+                        );
+                        name_turn.release_unclaimed(&planned, &used_paths_clone);
+                        results
                     })
                 });
                 drop(lane);
@@ -2219,9 +2227,76 @@ struct PlannedState {
     planned: std::collections::HashMap<usize, Planned>,
     /// Recipes whose file was published (a replaced file existed before).
     published: std::collections::HashSet<usize>,
+    /// The names reserved in the photo's turn, before it waited for memory,
+    /// by recipe (`NameTurn`).
+    ahead: std::collections::HashMap<usize, Vec<std::path::PathBuf>>,
+    /// Recipes whose plan was used to export them.
+    claimed: std::collections::HashSet<usize>,
 }
 
 impl PlannedFiles {
+    /// Notes the files whose names `target` reserved ahead of its export.
+    fn reserved_ahead(&self, target: usize, files: Vec<std::path::PathBuf>) {
+        self.0.lock().unwrap().ahead.entry(target).or_insert(files);
+    }
+
+    fn reserved_ahead_for(&self, target: usize) -> bool {
+        self.0.lock().unwrap().ahead.contains_key(&target)
+    }
+
+    /// The plan `target` is exported with. The first time it is made again
+    /// (`replan`, given the names it reserved ahead as its own), right
+    /// before the file is written, as before names were reserved ahead: it
+    /// sees what is on disk and in the library now (a folder an earlier
+    /// recipe created, a file that became a library photo) and keeps its
+    /// reserved name unless that changed. Names it no longer needs are
+    /// given back; the rest stay reserved. A retry gets the same plan.
+    fn claim(
+        &self,
+        target: usize,
+        used_paths: &Mutex<std::collections::HashSet<std::path::PathBuf>>,
+        replan: impl FnOnce(&[std::path::PathBuf]) -> Result<Planned, String>,
+        files: impl Fn(&Planned) -> Vec<std::path::PathBuf>,
+    ) -> Result<Planned, String> {
+        let own = {
+            let state = self.0.lock().unwrap();
+            if state.claimed.contains(&target)
+                && let Some(planned) = state.planned.get(&target)
+            {
+                return Ok(planned.clone());
+            }
+            state.ahead.get(&target).cloned().unwrap_or_default()
+        };
+        let planned = replan(&own)?;
+        let kept = files(&planned);
+        {
+            let mut used = used_paths.lock().unwrap();
+            for file in own.iter().filter(|file| !kept.contains(file)) {
+                used.remove(file);
+            }
+        }
+        let mut state = self.0.lock().unwrap();
+        state.planned.insert(target, planned.clone());
+        state.claimed.insert(target);
+        Ok(planned)
+    }
+
+    /// Gives back the names reserved ahead for recipes that never got to
+    /// their file (the photo failed before, stopped waiting for memory or
+    /// was cancelled): as before, only a recipe that came to be written
+    /// keeps a later photo from its name.
+    fn release_unclaimed(&self, used_paths: &Mutex<std::collections::HashSet<std::path::PathBuf>>) {
+        let state = self.0.lock().unwrap();
+        let mut used = used_paths.lock().unwrap();
+        for (target, files) in &state.ahead {
+            if !state.claimed.contains(target) {
+                for file in files {
+                    used.remove(file);
+                }
+            }
+        }
+    }
+
     /// The plan of `target`: the one made before, or `plan`'s.
     fn once(
         &self,
@@ -2490,7 +2565,167 @@ pub(crate) fn plan_output_path<'a>(
         history,
         create_folders,
         true,
+        &[],
     )
+}
+
+/// The files a recipe writes at `output_path`: the main file and, with
+/// separate mask files, those of its `mask_layers` layers (a CUBE LUT is
+/// written alone).
+fn output_family(
+    target: &ExportTarget,
+    mask_layers: usize,
+    output_path: &Path,
+) -> Vec<std::path::PathBuf> {
+    let settings = &target.export_settings;
+    let mask_layers = if settings.export_masks && target.output_format.to_lowercase() != "cube" {
+        mask_layers
+    } else {
+        0
+    };
+    std::iter::once(output_path.to_path_buf())
+        .chain((0..mask_layers).flat_map(|layer| mask_file_paths(output_path, layer)))
+        .collect()
+}
+
+/// Creates the subfolder a recipe's file at `slot` goes into (its naming
+/// template's folders, or the photo's folder beside the original). Not the
+/// export folder itself, nor anything for a file named in Save As.
+fn create_export_folder(target: &ExportTarget, slot: &Path) -> Result<(), String> {
+    let root = Path::new(&target.output_folder_or_file);
+    match slot.parent() {
+        Some(dir) if slot != root && dir != root => std::fs::create_dir_all(dir).map_err(|e| {
+            format!(
+                "Failed to create export subdirectory '{}': {}",
+                dir.display(),
+                e
+            )
+        }),
+        _ => Ok(()),
+    }
+}
+
+/// The turns in which the photos of an export run reserve their files'
+/// names: in the order they were dispatched (batch order), whatever order
+/// their workers reach it in, so two photos named alike get `_1`, `_2`
+/// as with one worker. A photo takes its turn before it waits for memory
+/// (a fast photo waits for an earlier one's naming only, holding nothing),
+/// and a photo that ends before naming passes its turn without waiting.
+#[derive(Default)]
+struct NameTurns {
+    state: Mutex<NameTurnState>,
+    next_changed: std::sync::Condvar,
+}
+
+#[derive(Default)]
+struct NameTurnState {
+    /// The first turn not passed yet.
+    next: usize,
+    /// Whether the photo of turn `next` is naming its files now.
+    naming: bool,
+    /// Turns passed out of order, waiting for the ones before them.
+    passed: BTreeSet<usize>,
+}
+
+impl NameTurns {
+    /// Runs `release` (giving back names `turn` reserved) unless a later
+    /// photo is naming or has named its files: one named after these names
+    /// were taken must not be passed by an even later photo taking them.
+    /// With one worker the next photo starts only after this one ended, so
+    /// its names always come back, as when names were given right before
+    /// each file.
+    fn release_unless_overtaken(&self, turn: usize, release: impl FnOnce()) {
+        let state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if state.next == turn + 1 && !state.naming {
+            release();
+        }
+    }
+
+    fn pass(&self, turn: usize) {
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if state.next == turn {
+            state.naming = false;
+        }
+        state.passed.insert(turn);
+        let mut moved = false;
+        while let Some(next) = state.passed.first().copied()
+            && next == state.next
+        {
+            state.passed.remove(&next);
+            state.next += 1;
+            moved = true;
+        }
+        if moved {
+            self.next_changed.notify_all();
+        }
+    }
+
+    /// Waits until every turn before `turn` passed; `turn` is naming then.
+    fn begin(&self, turn: usize) {
+        let state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let mut state = self
+            .next_changed
+            .wait_while(state, |state| state.next < turn)
+            .unwrap_or_else(|e| e.into_inner());
+        state.naming = true;
+    }
+}
+
+/// One photo's turn in [`NameTurns`]: taken once (a retry of the photo
+/// reuses the names it reserved), passed when dropped at the latest.
+struct NameTurn {
+    turns: Arc<NameTurns>,
+    index: usize,
+    done: AtomicBool,
+}
+
+impl NameTurn {
+    fn new(turns: &Arc<NameTurns>, index: usize) -> Self {
+        Self {
+            turns: Arc::clone(turns),
+            index,
+            done: AtomicBool::new(false),
+        }
+    }
+
+    /// Runs `reserve` in this photo's turn the first time, after every
+    /// photo dispatched before it reserved its names; later calls run it
+    /// at once.
+    fn in_turn<T>(&self, reserve: impl FnOnce() -> T) -> T {
+        if self.done.load(Ordering::SeqCst) {
+            return reserve();
+        }
+        self.turns.begin(self.index);
+        let result = reserve();
+        self.pass();
+        result
+    }
+
+    /// Gives back the names the photo reserved for recipes that never got
+    /// to their file, unless a later photo was named since
+    /// (`NameTurns::release_unless_overtaken`). After the photo ended.
+    fn release_unclaimed(
+        &self,
+        planned: &PlannedFiles,
+        used_paths: &Mutex<std::collections::HashSet<std::path::PathBuf>>,
+    ) {
+        self.pass();
+        self.turns
+            .release_unless_overtaken(self.index, || planned.release_unclaimed(used_paths));
+    }
+
+    /// Ends the turn without reserving (or after it).
+    fn pass(&self) {
+        if !self.done.swap(true, Ordering::SeqCst) {
+            self.turns.pass(self.index);
+        }
+    }
+}
+
+impl Drop for NameTurn {
+    fn drop(&mut self) {
+        self.pass();
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2507,6 +2742,7 @@ fn plan_output_path_with_reservation<'a>(
     history: &History<'_>,
     create_folders: bool,
     reserve_name: bool,
+    own: &[std::path::PathBuf],
 ) -> Result<Planned, String> {
     let export_settings = &target.export_settings;
     let output_folder_path = Path::new(&target.output_folder_or_file);
@@ -2550,18 +2786,11 @@ fn plan_output_path_with_reservation<'a>(
             &target.base_origin_folders,
             &naming,
         )?;
-        if create_folders
-            && dir != output_folder_path
-            && let Err(e) = std::fs::create_dir_all(&dir)
-        {
-            return Err(format!(
-                "Failed to create export subdirectory '{}': {}",
-                dir.display(),
-                e
-            ));
-        }
         dir.join(&new_filename)
     };
+    if create_folders {
+        create_export_folder(target, &slot)?;
+    }
 
     let extension = target.output_format.to_lowercase();
     let policy = export_settings.existing_files;
@@ -2571,17 +2800,18 @@ fn plan_output_path_with_reservation<'a>(
     } else {
         0
     };
-    let family = |output_path: &Path| {
-        std::iter::once(output_path.to_path_buf())
-            .chain((0..mask_layers).flat_map(|layer| mask_file_paths(output_path, layer)))
-            .collect::<Vec<_>>()
-    };
+    let family = |output_path: &Path| output_family(target, mask_layers, output_path);
 
     // Any directory entry, a dangling link included, which no-clobber
     // publication would refuse after the render.
     let occupied = |path: &Path| path.symlink_metadata().is_ok();
     let mut used = used_paths.lock().unwrap();
-    let taken = |path: &Path| family(path).iter().any(|path| used.contains(path));
+    // Taken by another output of the run: the names this recipe reserved
+    // itself (`own`, in its photo's turn) are its own to plan again.
+    let in_use = |used: &std::collections::HashSet<std::path::PathBuf>, path: &Path| {
+        used.contains(path) && !own.iter().any(|own| own == path)
+    };
+    let taken = |path: &Path| family(path).iter().any(|path| in_use(&used, path));
     // Save As over a file the user confirmed replacing in the save panel:
     // that file, while it is still as it was then, is replaced whatever
     // "If a file exists" says (the panel asked). Never the photo, its
@@ -2647,7 +2877,7 @@ fn plan_output_path_with_reservation<'a>(
             let mut counter = 1;
             while family(&output_path)
                 .iter()
-                .any(|path| occupied(path) || used.contains(path))
+                .any(|path| occupied(path) || in_use(&used, path))
             {
                 output_path = slot.with_file_name(format!("{stem}_{counter}.{extension}"));
                 counter += 1;
@@ -2962,12 +3192,15 @@ fn export_photo(
     pinned: Result<PinnedPhoto, String>,
     used_paths: &Mutex<std::collections::HashSet<std::path::PathBuf>>,
     planned: &PlannedFiles,
+    name_turn: &NameTurn,
     cancellation_token: &AtomicBool,
     item: PhotoItem,
     admission: &PhotoAdmission<'_>,
 ) -> Vec<(usize, Result<(), String>)> {
     let admit_job = |i: usize| targets[i].tracking.as_ref().is_none_or(|t| t.admit());
     let fail_all = |error: String| {
+        // Nothing to name: later photos need not wait for this one.
+        name_turn.pass();
         admission
             .register(wanted, admit_job)
             .into_iter()
@@ -3043,15 +3276,16 @@ fn export_photo(
         .any(|&t| targets[t].export_settings.naming_needs_capture())
         .then(|| naming_capture(original_path, pinned.metadata.as_ref()));
 
-    // Each recipe's file is named (and recorded) right before it is
-    // written, as when each recipe was its own export.
+    // Each recipe's file is named in the photo's turn, in batch order
+    // (`NameTurns`), and recorded right before it is written; its folder is
+    // created then too.
     let mask_layers =
         rawtonic_engine::image_processing::mask_definitions_from_json(&pinned.adjustments)
             .iter()
             .filter(|definition| definition.produces_bitmap())
             .take(crate::image_processing::MAX_MASKS)
             .count();
-    let compute_plan = |target, commit_plan| {
+    let compute_plan = |target, reserve_name, own: &[std::path::PathBuf]| {
         let inputs = inputs(target);
         plan_output_path_with_reservation(
             &targets[target],
@@ -3064,11 +3298,12 @@ fn export_photo(
             photo,
             || inputs,
             &history,
-            commit_plan,
-            commit_plan,
+            false,
+            reserve_name,
+            own,
         )
     };
-    let plan_target = |target| planned.once(target, || compute_plan(target, true));
+    let plan_target = |target| planned.once(target, || compute_plan(target, true, &[]));
     let report_outcome = |target: usize, outcome: Outcome, path: &Path| {
         if let Some(tracking) = &targets[target].tracking {
             tracking.outcome(item.global_index, outcome, path);
@@ -3077,7 +3312,20 @@ fn export_photo(
         }
     };
     let plan = |target: usize| {
-        let planned = plan_target(target)?;
+        let plan = if planned.reserved_ahead_for(target) {
+            planned.claim(
+                target,
+                used_paths,
+                |own| compute_plan(target, true, own),
+                |plan| output_family(&targets[target], mask_layers, plan.path()),
+            )?
+        } else {
+            plan_target(target)?
+        };
+        if let Planned::Write { slot, .. } = &plan {
+            create_export_folder(&targets[target], slot)?;
+        }
+        let planned = plan;
         let tracking = targets[target].tracking.as_ref();
         match &planned {
             Planned::Skip { path, outcome } => {
@@ -3133,30 +3381,44 @@ fn export_photo(
     // checked or decoded: a photo every recipe skips is not decoded (an
     // offline drive does not fail it). Only its name may read the
     // original's capture date or facts, as before.
-    let (mut writes, mut skipped) = (Vec::new(), Vec::new());
-    for &target in wanted {
-        if matches!(
-            targets[target].export_settings.existing_files,
-            ExistingFiles::KeepBoth | ExistingFiles::Ask
-        ) {
-            writes.push(target);
-            continue;
-        }
-        // Look up existing-file policies without holding paths or creating
-        // directories for a photo that might stop while waiting for memory.
-        let inspected = match planned.get(target) {
-            Some(previous) => Ok(previous),
-            None => compute_plan(target, false),
-        };
-        match inspected {
-            Ok(skip @ Planned::Skip { .. }) => {
-                let result = planned.once(target, || Ok(skip)).map(|_| ());
-                skipped.push((target, result));
+    // In the photo's turn, before it waits for memory: names are given in
+    // batch order whatever order the photos' workers get here in. Each
+    // recipe is planned again right before its file (`PlannedFiles::claim`);
+    // what a recipe that never gets to its file reserved is given back when
+    // the photo ends (`NameTurn::release_unclaimed`).
+    let (mut writes, skipped) = name_turn.in_turn(|| {
+        let (mut writes, mut skipped) = (Vec::new(), Vec::new());
+        for &target in wanted {
+            if matches!(
+                targets[target].export_settings.existing_files,
+                ExistingFiles::KeepBoth | ExistingFiles::Ask
+            ) {
+                writes.push(target);
+                continue;
             }
-            Ok(Planned::Write { .. }) => writes.push(target),
-            Err(e) => skipped.push((target, Err(e))),
+            // Look up existing-file policies without holding paths or creating
+            // directories for a photo that might stop while waiting for memory.
+            let inspected = match planned.get(target) {
+                Some(previous) => Ok(previous),
+                None => compute_plan(target, false, &[]),
+            };
+            match inspected {
+                Ok(skip @ Planned::Skip { .. }) => {
+                    let result = planned.once(target, || Ok(skip)).map(|_| ());
+                    skipped.push((target, result));
+                }
+                Ok(Planned::Write { .. }) => writes.push(target),
+                Err(e) => skipped.push((target, Err(e))),
+            }
         }
-    }
+        // A plan that fails here fails again when its recipe is written.
+        for &target in &writes {
+            if let Ok(Planned::Write { path, .. }) = plan_target(target) {
+                planned.reserved_ahead(target, output_family(&targets[target], mask_layers, &path));
+            }
+        }
+        (writes, skipped)
+    });
     let check_identity = || {
         // A queued recipe belongs to this original, even if a sync tool has
         // published another file at the same path.
@@ -5659,6 +5921,285 @@ mod tests {
             written,
             ["foo.jpg", "foo_mask_0_image.jpg", "foo_mask_0_image_1.jpg"]
         );
+    }
+
+    /// Photos of one batch named alike (`x.CR3` from two folders, Keep
+    /// both) get their `_1` in batch order whatever the number of workers
+    /// and whichever photo reaches its naming or finishes first; a photo
+    /// that fails before its file gives its name back, as with one worker
+    /// (G74 EXPN1). Each photo goes through what `export_photo` does with
+    /// its name: reserved in its turn, claimed and its folder created right
+    /// before its file is written, the unclaimed given back at its end.
+    #[test]
+    fn photos_named_alike_are_numbered_in_batch_order_with_any_number_of_workers() {
+        use super::{NameTurn, NameTurns, Planned, create_export_folder, output_family};
+        use std::time::Duration;
+
+        struct Photo {
+            /// Before the photo reaches its naming (loading, its denoise model).
+            before_naming: Duration,
+            /// Its render.
+            render: Duration,
+            fails_before_writing: bool,
+        }
+        let run = |workers: usize, photos: &[Photo]| -> Vec<Option<String>> {
+            let dir = tempfile::tempdir().unwrap();
+            let out = dir.path().join("out");
+            std::fs::create_dir(&out).unwrap();
+            let target = ExportTarget {
+                output_folder_or_file: out.to_string_lossy().into_owned(),
+                is_explicit_file_path: false,
+                confirmed: None,
+                base_origin_folders: Vec::new(),
+                export_settings: serde_json::from_value(serde_json::json!({
+                    "jpegQuality": 90, "keepMetadata": false, "stripGps": false,
+                    "existingFiles": "keepBoth", "nameTemplate": "{orig_base}", "subfolder": "web",
+                }))
+                .unwrap(),
+                output_format: "jpg".to_string(),
+                tracking: None,
+            };
+            let used = std::sync::Mutex::new(std::collections::HashSet::new());
+            let turns = std::sync::Arc::new(NameTurns::default());
+            let sources: Vec<_> = (0..photos.len())
+                .map(|i| dir.path().join(format!("card{i}")).join("x.CR3"))
+                .collect();
+            let date = jiff::Timestamp::now();
+            let export = |index: usize, turn: NameTurn| {
+                let photo = &photos[index];
+                let source = &sources[index];
+                let item = PhotoItem {
+                    global_index: index,
+                    image_path_str: source.to_str().unwrap(),
+                    appearance_count: 1,
+                    explicit_vc: None,
+                    total_paths: photos.len(),
+                };
+                let planned = PlannedFiles::default();
+                let compute = |own: &[std::path::PathBuf]| {
+                    super::plan_output_path_with_reservation(
+                        &target,
+                        &item,
+                        source,
+                        &date,
+                        None,
+                        0,
+                        &used,
+                        "",
+                        || "inputs",
+                        &History {
+                            records: &|| None,
+                            is_original: &|_| false,
+                        },
+                        false,
+                        true,
+                        own,
+                    )
+                };
+                std::thread::sleep(photo.before_naming);
+                turn.in_turn(|| {
+                    if let Ok(Planned::Write { path, .. }) = planned.once(0, || compute(&[])) {
+                        planned.reserved_ahead(0, output_family(&target, 0, &path));
+                    }
+                });
+                std::thread::sleep(photo.render);
+                let written = (!photo.fails_before_writing).then(|| {
+                    let plan = planned
+                        .claim(0, &used, compute, |plan| {
+                            output_family(&target, 0, plan.path())
+                        })
+                        .unwrap();
+                    let Planned::Write { path, slot, .. } = plan else {
+                        panic!("Keep both writes");
+                    };
+                    create_export_folder(&target, &slot).unwrap();
+                    std::fs::write(&path, format!("photo {index}")).unwrap();
+                    path.strip_prefix(&out)
+                        .unwrap()
+                        .to_string_lossy()
+                        .into_owned()
+                });
+                turn.release_unclaimed(&planned, &used);
+                written
+            };
+            // As the dispatch loop: photos start in batch order, at most
+            // `workers` at once, each taking its turn as it is dispatched.
+            let slots = std::sync::Mutex::new(workers);
+            let freed = std::sync::Condvar::new();
+            std::thread::scope(|scope| {
+                let handles: Vec<_> = (0..photos.len())
+                    .map(|index| {
+                        *freed
+                            .wait_while(slots.lock().unwrap(), |free| *free == 0)
+                            .unwrap() -= 1;
+                        let turn = NameTurn::new(&turns, index);
+                        let (export, slots, freed) = (&export, &slots, &freed);
+                        scope.spawn(move || {
+                            let written = export(index, turn);
+                            *slots.lock().unwrap() += 1;
+                            freed.notify_all();
+                            written
+                        })
+                    })
+                    .collect();
+                handles.into_iter().map(|h| h.join().unwrap()).collect()
+            })
+        };
+        let quick = Duration::from_millis(0);
+        let slow = Duration::from_millis(150);
+        // The first photo reaches its naming and finishes after the second.
+        let first_slow = [
+            Photo {
+                before_naming: slow,
+                render: slow,
+                fails_before_writing: false,
+            },
+            Photo {
+                before_naming: quick,
+                render: quick,
+                fails_before_writing: false,
+            },
+        ];
+        let in_batch_order = [
+            Some("web/x.jpg".to_string()),
+            Some("web/x_1.jpg".to_string()),
+        ];
+        for workers in [1, 2] {
+            assert_eq!(
+                run(workers, &first_slow),
+                in_batch_order,
+                "{workers} worker(s)"
+            );
+        }
+        // The first fails before its file: with one worker the second
+        // takes the free name, as before.
+        let first_fails = [
+            Photo {
+                before_naming: quick,
+                render: quick,
+                fails_before_writing: true,
+            },
+            Photo {
+                before_naming: quick,
+                render: quick,
+                fails_before_writing: false,
+            },
+        ];
+        assert_eq!(run(1, &first_fails), [None, Some("web/x.jpg".to_string())]);
+        // With two workers the first fails while the second, named after
+        // it, still renders: the third must not take the first's name and
+        // come before the second.
+        let first_fails_beside_second = [
+            Photo {
+                before_naming: quick,
+                render: slow,
+                fails_before_writing: true,
+            },
+            Photo {
+                before_naming: quick,
+                render: slow * 3,
+                fails_before_writing: false,
+            },
+            Photo {
+                before_naming: quick,
+                render: quick,
+                fails_before_writing: false,
+            },
+        ];
+        assert_eq!(
+            run(2, &first_fails_beside_second),
+            [
+                None,
+                Some("web/x_1.jpg".to_string()),
+                Some("web/x_2.jpg".to_string())
+            ]
+        );
+    }
+
+    /// Names reserved ahead are planned again right before the file is
+    /// written (review of EXPN1): a folder an earlier recipe of the photo
+    /// created at a later recipe's reserved name numbers that recipe, as
+    /// when names were given right before each file, instead of failing
+    /// its publication; a reserved name nothing else took is kept.
+    #[test]
+    fn a_name_reserved_ahead_is_planned_again_before_its_file_is_written() {
+        use super::{Planned, create_export_folder, output_family};
+        let dir = tempfile::tempdir().unwrap();
+        let out = dir.path().join("out");
+        std::fs::create_dir(&out).unwrap();
+        let target = |subfolder: Option<&str>| ExportTarget {
+            output_folder_or_file: out.to_string_lossy().into_owned(),
+            is_explicit_file_path: false,
+            confirmed: None,
+            base_origin_folders: Vec::new(),
+            export_settings: serde_json::from_value(serde_json::json!({
+                "jpegQuality": 90, "keepMetadata": false, "stripGps": false,
+                "existingFiles": "keepBoth", "nameTemplate": "{orig_base}",
+                "subfolder": subfolder,
+            }))
+            .unwrap(),
+            output_format: "jpg".to_string(),
+            tracking: None,
+        };
+        let targets = [target(Some("{orig}")), target(None)];
+        let source = dir.path().join("client.jpg");
+        let item = PhotoItem {
+            global_index: 0,
+            image_path_str: source.to_str().unwrap(),
+            appearance_count: 1,
+            explicit_vc: None,
+            total_paths: 1,
+        };
+        let used = std::sync::Mutex::new(std::collections::HashSet::new());
+        let date = jiff::Timestamp::now();
+        let planned = PlannedFiles::default();
+        let compute = |recipe: usize, own: &[std::path::PathBuf]| {
+            super::plan_output_path_with_reservation(
+                &targets[recipe],
+                &item,
+                &source,
+                &date,
+                None,
+                0,
+                &used,
+                "",
+                || "inputs",
+                &History {
+                    records: &|| None,
+                    is_original: &|_| false,
+                },
+                false,
+                true,
+                own,
+            )
+        };
+        for (recipe, target) in targets.iter().enumerate() {
+            let plan = planned.once(recipe, || compute(recipe, &[])).unwrap();
+            planned.reserved_ahead(recipe, output_family(target, 0, plan.path()));
+        }
+        assert_eq!(planned.get(1).unwrap().path(), out.join("client.jpg"));
+        let claim = |recipe: usize| {
+            planned
+                .claim(
+                    recipe,
+                    &used,
+                    |own| compute(recipe, own),
+                    |plan| output_family(&targets[recipe], 0, plan.path()),
+                )
+                .unwrap()
+        };
+        let Planned::Write { path, slot, .. } = claim(0) else {
+            panic!("Keep both writes");
+        };
+        assert_eq!(path, out.join("client.jpg").join("client.jpg"));
+        create_export_folder(&targets[0], &slot).unwrap();
+        std::fs::write(&path, b"first").unwrap();
+        assert_eq!(claim(1).path(), out.join("client_1.jpg"));
+        assert!(
+            !used.lock().unwrap().contains(&out.join("client.jpg")),
+            "the name it no longer needs is given back"
+        );
+        assert_eq!(claim(1).path(), out.join("client_1.jpg"), "a retry");
     }
 
     /// Photos export side by side: a recipe of a later photo may be named
