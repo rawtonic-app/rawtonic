@@ -1,5 +1,5 @@
 {
-  "about": "One entry per screenshot place on rawtonic.cc/docs ({{shot \"id\" …}} in the website's pages). Coordinates and crops are CSS pixels of the 1440 × 900 window; names through the app's i18n keys (name_key) so one entry serves en and de. Not here, so listed by every run: catalog-import (needs a Lightroom or Capture One catalog in the demo library), tether-panel (needs a connected camera), masks-people-parts (needs a licence-cleared portrait of a person). See docs/RELEASING.md.",
+  "about": "One entry per screenshot place on rawtonic.cc/docs ({{shot \"id\" …}} in the website's pages). Coordinates and crops are CSS pixels of the 1440 × 900 window; names through the app's i18n keys (name_key) so one entry serves en and de. Not here, so listed by every run: masks-people-parts (needs a licence-cleared portrait of a person). catalog-import needs a Lightroom or Capture One catalog in the demo library; capture.py supports no fixture for it yet, so it is prepared for the extra fixture the current run history uses (a synthetic Lightroom Catalog.lrcat under /Users/Shared/Lightroom/). tether-panel needs a connected camera; capture.py supports no mock yet, so it is prepared for a run with RAWTONIC_TETHER_MOCK='{}' and rawtonic-tether --mock (capture.py does not set it). See docs/RELEASING.md.",
   "window": [1440, 900],
   "shade": "darkest",
   "shots": [
@@ -196,6 +196,33 @@
       ],
       "settle_ms": 2500,
       "crop": {"rect": [0, 40, 1440, 730]}
+    },
+    {
+      "id": "catalog-import",
+      "steps": [
+        {"op": "click", "selector": ".session-identity"},
+        {"op": "click", "name_key": "session.menu.importFrom"},
+        {"op": "wait", "name_key": "session.create.createCatalog"},
+        {"op": "answer", "path": "."},
+        {"op": "click", "name_key": "session.create.chooseParent"},
+        {"op": "sleep", "ms": 1000},
+        {"op": "click", "name_key": "session.create.createCatalog"},
+        {"op": "wait", "name_key": "session.import.sourceAria"},
+        {"op": "type", "name_key": "session.import.sourceAria", "text": "/Users/Shared/Lightroom/Catalog.lrcat"},
+        {"op": "click", "name_key": "session.import.check"},
+        {"op": "sleep", "ms": 3000}
+      ],
+      "crop": {"union": [{"selector": "dialog[open]"}], "pad": 12},
+      "settle_ms": 1500
+    },
+    {
+      "id": "tether-panel",
+      "steps": [
+        {"op": "click", "selector": "button.session-action[aria-pressed][title*='ether']"},
+        {"op": "sleep", "ms": 6000}
+      ],
+      "settle_ms": 1500,
+      "crop": {"rect": [1111, 52, 318, 822]}
     }
   ]
 }
