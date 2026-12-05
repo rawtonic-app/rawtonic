@@ -4690,6 +4690,75 @@ mod source_preview_tests {
             );
         }
     }
+
+    /// The import grid's previews of the photographs in `INGEST_PREVIEW_DIR`
+    /// (use copies; a `DCIM` folder counts as a card) made 4 at a time in
+    /// name order, as the dialog's queue asks for them
+    /// (`createThumbnailQueue`): time to the first and to the last preview
+    /// and the bytes this process read from the disk (`/proc/self/io`,
+    /// Linux; drop the files' cache first for a cold read). Not the IPC or
+    /// the webview's decode. `cargo test -p rawtonic-app --release --lib
+    /// times_import_grid -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "needs INGEST_PREVIEW_DIR"]
+    fn times_import_grid() {
+        let directory = std::env::var("INGEST_PREVIEW_DIR").expect("INGEST_PREVIEW_DIR");
+        let mut files: Vec<_> = fs::read_dir(directory)
+            .unwrap()
+            .flatten()
+            .map(|entry| entry.path())
+            .filter(|path| crate::formats::is_supported_image_file(path))
+            .collect();
+        files.sort();
+        let read_bytes = || {
+            fs::read_to_string("/proc/self/io")
+                .ok()
+                .and_then(|io| {
+                    io.lines()
+                        .find_map(|line| line.strip_prefix("read_bytes: "))
+                        .and_then(|value| value.trim().parse::<u64>().ok())
+                })
+                .unwrap_or(0)
+        };
+        let before = read_bytes();
+        let next = std::sync::atomic::AtomicUsize::new(0);
+        let done = std::sync::Mutex::new(Vec::new());
+        let started = std::time::Instant::now();
+        std::thread::scope(|scope| {
+            for _ in 0..4 {
+                scope.spawn(|| {
+                    loop {
+                        let index = next.fetch_add(1, Ordering::Relaxed);
+                        let Some(path) = files.get(index) else { break };
+                        let own = std::time::Instant::now();
+                        let jpeg = source_preview_jpeg(path, 320);
+                        done.lock().unwrap().push((
+                            started.elapsed().as_secs_f64() * 1000.0,
+                            own.elapsed().as_secs_f64() * 1000.0,
+                            jpeg.map_or(0, |jpeg| jpeg.len()),
+                        ));
+                    }
+                });
+            }
+        });
+        let read = read_bytes() - before;
+        let mut done = done.into_inner().unwrap();
+        done.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let mut own: Vec<f64> = done.iter().map(|d| d.1).collect();
+        own.sort_by(f64::total_cmp);
+        println!(
+            "{} files: first {:.0} ms, all {:.0} ms, per file median {:.1} ms max {:.1} ms, \
+             {} empty, read {:.1} MB from disk ({:.2} MB per file)",
+            done.len(),
+            done.first().map_or(0.0, |d| d.0),
+            done.last().map_or(0.0, |d| d.0),
+            own.get(own.len() / 2).copied().unwrap_or(0.0),
+            own.last().copied().unwrap_or(0.0),
+            done.iter().filter(|d| d.2 == 0).count(),
+            read as f64 / 1e6,
+            read as f64 / 1e6 / done.len().max(1) as f64
+        );
+    }
 }
 
 #[cfg(test)]
