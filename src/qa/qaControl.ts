@@ -2,6 +2,7 @@
 // Loaded only in builds with VITE_RAWTONIC_QA=1; ordinary builds drop it.
 // Methods inspect the interface or act on it as a user could; none of them
 // writes files or changes stores directly.
+import { invoke } from '@tauri-apps/api/core';
 import { emit, listen } from '@tauri-apps/api/event';
 import { clearDialogAnswers, type DialogAnswer, dialogState, queueDialogAnswers } from './dialogAnswers';
 import { useActivityStore } from '../store/useActivityStore';
@@ -12,6 +13,8 @@ import { useProcessStore } from '../store/useProcessStore';
 import { useSettingsStore } from '../store/useSettingsStore';
 import { useUIStore } from '../store/useUIStore';
 import { errorMessage } from '../shared/ipc/errors';
+import { Invokes } from '../components/ui/AppProperties';
+import type { ObjectPrompt } from '../utils/objectPrompts';
 import { preciseScrollReport, wheelAction } from '../utils/viewerWheel';
 
 type Params = Record<string, unknown>;
@@ -550,6 +553,92 @@ async function previewImage() {
   return { path, previewFrames, jpeg: await base64Of(finalPreview.url), region };
 }
 
+/** The Object click or box of the last `ai.object_click`: it runs for as long
+ * as the backend waits for memory, longer than the channel's 30 s reply
+ * limit, so the call returns at once and `ai.object_click_result` reads it. */
+interface ObjectClickRun {
+  status: 'running' | 'done' | 'error';
+  prompt: ObjectPrompt;
+  started_epoch_ms: number;
+  ended_epoch_ms?: number;
+  elapsed_ms?: number;
+  /** The fields of the answer (its mask data stays out of the reply). */
+  answer_keys?: string[];
+  error?: string;
+}
+let objectClickRun: ObjectClickRun | null = null;
+
+const share = (value: unknown, name: string) => {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0 || value > 1)
+    throw new Error(`${name} must be a number from 0 to 1 (a share of the photo)`);
+  return value;
+};
+
+/** An Object click (`x`, `y`) or box (`x`, `y`, `x2`, `y2`) on the open photo,
+ * as shares (0 to 1) of the photo as shown, uncropped. It asks the backend
+ * as the editor does when the
+ * photographer presses on the photo (`generate_ai_subject_mask` with the
+ * photo's geometry), so the backend's memory wait, its notice and its asking
+ * again are the ones of a real click. Unlike a press it does not add the
+ * mask to the recipe: the photo stays as it is. */
+async function objectClick(params: Params) {
+  if (objectClickRun?.status === 'running') throw new Error('an object click is still running');
+  const { selectedImage, adjustments } = useEditorStore.getState();
+  if (!selectedImage?.path || !selectedImage.isReady) throw new Error('no photo is open and ready in Develop');
+  const turned = adjustments.orientationSteps % 2 === 1;
+  const width = turned ? selectedImage.height : selectedImage.width;
+  const height = turned ? selectedImage.width : selectedImage.height;
+  if (!(width > 0 && height > 0)) throw new Error('the open photo has no size yet');
+  const x = share(params.x, 'x') * width;
+  const y = share(params.y, 'y') * height;
+  const prompt: ObjectPrompt =
+    params.x2 === undefined && params.y2 === undefined
+      ? { type: 'point', x, y }
+      : {
+          type: 'box',
+          startX: x,
+          startY: y,
+          endX: share(params.x2, 'x2') * width,
+          endY: share(params.y2, 'y2') * height
+        };
+  const [start, end] =
+    prompt.type === 'point'
+      ? [prompt, prompt]
+      : [
+          { x: prompt.startX, y: prompt.startY },
+          { x: prompt.endX, y: prompt.endY }
+        ];
+  const { getTransformAdjustments } = await import('../hooks/useAiMasking');
+  const run: ObjectClickRun = { status: 'running', prompt, started_epoch_ms: Date.now() };
+  objectClickRun = run;
+  const began = performance.now();
+  void invoke<Record<string, unknown>>(Invokes.GenerateAiSubjectMask, {
+    jsAdjustments: getTransformAdjustments(adjustments),
+    endPoint: [end.x, end.y],
+    flipHorizontal: adjustments.flipHorizontal,
+    flipVertical: adjustments.flipVertical,
+    orientationSteps: adjustments.orientationSteps,
+    path: selectedImage.path,
+    prompts: [prompt],
+    rotation: adjustments.rotation,
+    startPoint: [start.x, start.y],
+    taskId: `qa-object-click-${run.started_epoch_ms}`
+  })
+    .then((answer) => {
+      run.answer_keys = Object.keys(answer ?? {});
+      run.status = 'done';
+    })
+    .catch((error) => {
+      run.error = errorMessage(error);
+      run.status = 'error';
+    })
+    .finally(() => {
+      run.ended_epoch_ms = Date.now();
+      run.elapsed_ms = Math.round(performance.now() - began);
+    });
+  return { status: run.status, prompt, started_epoch_ms: run.started_epoch_ms };
+}
+
 export async function handleQaRequest(method: string, params: Params): Promise<unknown> {
   const maxArray = typeof params.max_array === 'number' ? params.max_array : 50;
   switch (method) {
@@ -626,6 +715,10 @@ export async function handleQaRequest(method: string, params: Params): Promise<u
       return wheelLogRequest(params);
     case 'editor.preview_image':
       return previewImage();
+    case 'ai.object_click':
+      return objectClick(params);
+    case 'ai.object_click_result':
+      return objectClickRun;
     default:
       throw new Error(`unknown method ${method}`);
   }

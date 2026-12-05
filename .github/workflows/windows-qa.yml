@@ -66,7 +66,7 @@ jobs:
           Copy-Item target\release\rawtonic-app.exe $dir
           Copy-Item src-tauri\resources "$dir\resources" -Recurse
           Copy-Item src-tauri\lensfun_db "$dir\lensfun_db" -Recurse
-          Copy-Item scripts\windows\qa_control.ps1, scripts\windows\qa_click.ps1 $dir
+          Copy-Item scripts\windows\qa_control.ps1, scripts\windows\qa_click.ps1, scripts\windows\objclick.ps1 $dir
           foreach ($need in 'resources\onnxruntime.dll', 'resources\onnxruntime_providers_webgpu.dll', 'lensfun_db') {
             if (-not (Test-Path (Join-Path $dir $need))) { Write-Error "the QA folder lacks $need"; exit 1 }
           }
@@ -76,7 +76,7 @@ jobs:
           # The pinned DirectX Shader Compiler beside the WebGPU plugin (gap G76).
           & pwsh -NoProfile -File scripts\windows\check_dxc.ps1 -Root $dir
           if ($LASTEXITCODE -ne 0) { exit 1 }
-          "commit $env:GITHUB_SHA" | Set-Content "$dir\QA-BUILD.txt"
+          @("commit $env:GITHUB_SHA", "identifier cc.rawtonic.qa") | Set-Content "$dir\QA-BUILD.txt"
           Compress-Archive -Path $dir -DestinationPath qa-out\RawtonicQA-portable.zip -CompressionLevel Optimal
           Remove-Item $dir -Recurse
           Get-ChildItem qa-out | ForEach-Object { "{0}: {1} bytes" -f $_.Name, $_.Length }
