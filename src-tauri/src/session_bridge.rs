@@ -31,8 +31,10 @@ static CAPTURE_STOPPED: AtomicU64 = AtomicU64::new(0);
 /// The capture-time reads running now, so an eject waits for their file.
 static CAPTURE_READS: rawtonic_ingest::capture::CaptureReads =
     rawtonic_ingest::capture::CaptureReads::new();
-/// The longest an eject waits for a capture-time read under way: one file's
-/// header step ends in far less; a card that stalls must not hold the eject.
+/// The longest an eject waits for a capture-time read under way, as a
+/// budget (not a measured read time: the reads of a CR3's boxes and a
+/// TIFF's late IFDs are unmeasured on real cards, `capture::capture_stamp`):
+/// a card that stalls must not hold the eject for good.
 const EJECT_READ_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// Stops the capture-time reads of the current dialog between files.
@@ -1552,6 +1554,10 @@ pub async fn session_ingest_capture_times(
 /// `sequence`, first `sequence_start`) in a library named `job`, filled from
 /// its EXIF and card sidecar, and where its capture date came from: the
 /// import dialog's preview. Reads the file's header and sidecar only.
+/// `same_name` are the chosen files that share `source`'s folder and name
+/// (letter case aside): when the import brings `source` in as the companion
+/// of a RAW among them, the example is made from that RAW, as the import
+/// names the photograph (`example_photo`).
 #[tauri::command]
 pub async fn session_naming_preview(
     source: String,
@@ -1559,20 +1565,40 @@ pub async fn session_naming_preview(
     job: String,
     sequence: Option<u64>,
     sequence_start: Option<u64>,
+    same_name: Option<Vec<String>>,
+    separate_jpeg: Option<bool>,
 ) -> Result<rawtonic_ingest::NamePreview, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let start = sequence_start.unwrap_or(1);
-        rawtonic_ingest::preview_name(
-            &job,
+        let source = example_photo(
             Path::new(&source),
-            &template,
-            sequence.unwrap_or(start),
-            start,
-        )
-        .map_err(|e| format!("{e:#}"))
+            &same_name.unwrap_or_default(),
+            pair_raw(separate_jpeg),
+        );
+        rawtonic_ingest::preview_name(&job, &source, &template, sequence.unwrap_or(start), start)
+            .map_err(|e| format!("{e:#}"))
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+/// The file the import names the photograph `source` belongs to after: the
+/// RAW when `source` comes in as that RAW's companion (the import's own
+/// pairing, `batch::pair_sources`, over the chosen files of its name), else
+/// `source`.
+fn example_photo(
+    source: &Path,
+    same_name: &[String],
+    is_raw: Option<fn(&Path) -> bool>,
+) -> PathBuf {
+    let mut files: Vec<PathBuf> = same_name.iter().map(PathBuf::from).collect();
+    if !files.iter().any(|file| file == source) {
+        files.insert(0, source.to_path_buf());
+    }
+    rawtonic_ingest::batch::pair_sources(&files, is_raw)
+        .into_iter()
+        .find(|group| group.photo == source || group.companion.as_deref() == Some(source))
+        .map_or_else(|| source.to_path_buf(), |group| group.photo)
 }
 
 /// What `session-ingest-imported` reports for each photograph of an ingest,
@@ -2611,8 +2637,8 @@ pub async fn session_ingest_cards() -> Result<Vec<rawtonic_ingest::cards::Card>,
 /// Ejects the memory card mounted at `mount_point` (after an import, when
 /// the import dialog's option asks for it). Only a connected card; the
 /// system refuses while a file on it is open. A capture-time read under
-/// way is stopped and waited for (at most `EJECT_READ_WAIT`, one file's
-/// header step); other programs' open files are not ours to wait for.
+/// way is stopped and waited for (at most `EJECT_READ_WAIT`); other
+/// programs' open files are not ours to wait for.
 #[tauri::command]
 pub async fn session_eject_card(mount_point: String) -> Result<(), String> {
     // Nothing may read the card while it is being ejected: the running
@@ -2935,6 +2961,42 @@ mod tests {
             times(vec![path])[0].is_some(),
             "read again after a dialog's scan"
         );
+    }
+
+    /// The example name of a RAW+JPEG pair is made from the RAW the import
+    /// pairs it with, however the grid orders them or the RAW is told (the
+    /// import's own classification, injected here), IMPD3.
+    #[test]
+    fn the_example_of_a_pair_takes_the_raw() {
+        use std::path::{Path, PathBuf};
+        fn is_raw(path: &Path) -> bool {
+            // A `.tif` that is a camera RAW: told by content in the app,
+            // by extension plus the name here.
+            path.extension()
+                .and_then(|e| e.to_str())
+                .is_some_and(|e| matches!(e.to_ascii_lowercase().as_str(), "nef" | "tif"))
+        }
+        let same = |files: &[&str]| files.iter().map(|f| f.to_string()).collect::<Vec<_>>();
+        let jpg = Path::new("/c/A.JPG");
+        let pair = same(&["/c/A.JPG", "/c/a.TIF"]);
+        assert_eq!(
+            super::example_photo(jpg, &pair, Some(is_raw)),
+            PathBuf::from("/c/a.TIF")
+        );
+        // The RAW's own example, and a source without a partner.
+        assert_eq!(
+            super::example_photo(Path::new("/c/a.TIF"), &pair, Some(is_raw)),
+            PathBuf::from("/c/a.TIF")
+        );
+        assert_eq!(
+            super::example_photo(jpg, &same(&["/c/A.JPG"]), Some(is_raw)),
+            jpg
+        );
+        // Imported as separate photographs (no pairing): the JPEG is its own.
+        assert_eq!(super::example_photo(jpg, &pair, None), jpg);
+        // Two RAWs of the name are no pair.
+        let two = same(&["/c/A.JPG", "/c/A.NEF", "/c/A.TIF"]);
+        assert_eq!(super::example_photo(jpg, &two, Some(is_raw)), jpg);
     }
 
     /// A read asked in the stopped dialog stays stopped when another dialog
@@ -3352,6 +3414,8 @@ mod tests {
 
     #[test]
     fn sony_hif_is_discovered_in_import_and_indexed_as_a_session_image() {
+        // Its dialog scan starts a capture-time generation (`CAPTURE_STATE`).
+        let _serial = CAPTURE_STATE.lock().unwrap_or_else(|e| e.into_inner());
         let temp = tempfile::tempdir().unwrap();
         let lib = Library::create(temp.path(), "Sony HEIF", Mode::Session).unwrap();
         let capture = lib.directory.join("Capture");

@@ -4,7 +4,7 @@ import {
   cardInsertAction,
   cardToEject,
   companionRaws,
-  exampleNameSource,
+  sameNameFiles,
   onCard,
   reviewKey,
   withRatings
@@ -62,16 +62,14 @@ describe('RAW+JPEG pairs', () => {
     expect(withRatings(null, ratings, files)!.ratings).toEqual(ratings);
   });
 
-  it('the example name takes the RAW of a pair even when its JPEG is shown first (IMPD3)', () => {
-    // File-name order puts A.JPG before A.NEF; the import names the pair after the RAW.
-    const files = ['/c/A.JPG', '/c/A.NEF', '/c/B.NEF'];
-    expect(exampleNameSource(files, ['nef'], false)).toBe('/c/A.NEF');
-    // Imported as separate photographs: the JPEG is its own, first photograph.
-    expect(exampleNameSource(files, ['nef'], true)).toBe('/c/A.JPG');
-    // A JPEG without a RAW, or a RAW first, stays as it is.
-    expect(exampleNameSource(['/c/C.JPG', '/c/A.NEF'], ['nef'], false)).toBe('/c/C.JPG');
-    expect(exampleNameSource(['/c/A.NEF', '/c/A.JPG'], ['nef'], false)).toBe('/c/A.NEF');
-    expect(exampleNameSource([], ['nef'], false)).toBeNull();
+  it('the example name asks about the files of the first photograph’s name (IMPD3)', () => {
+    // File-name order puts A.JPG before A.NEF; the backend pairs them (the
+    // RAW is told by content there) and makes the example from the RAW.
+    const files = ['/c/A.JPG', '/c/a.tif', '/c/B.NEF', '/d/A.NEF', '/c/A.b.NEF'];
+    expect(sameNameFiles('/c/A.JPG', files)).toEqual(['/c/A.JPG', '/c/a.tif']);
+    expect(sameNameFiles('/c/B.NEF', files)).toEqual(['/c/B.NEF']);
+    expect(sameNameFiles('/c/A.JPG', [])).toEqual(['/c/A.JPG']);
+    expect(sameNameFiles('C:\\c\\A.JPG', ['C:\\c\\A.JPG', 'C:\\c\\a.nef'])).toEqual(['C:\\c\\A.JPG', 'C:\\c\\a.nef']);
   });
 });
 
