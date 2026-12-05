@@ -1335,9 +1335,6 @@ export default function Editor({ onContextMenu, transformWrapperRef }: EditorPro
       const canPan = !isPanningDisabled || isMiddleMousePanning.current;
 
       if (activePointers.current.size === 1 && lastPanPos.current && isPanningState && canPan) {
-        panVelocityHistory.current.push({ x: e.clientX, y: e.clientY, t: performance.now() });
-        if (panVelocityHistory.current.length > 6) panVelocityHistory.current.shift();
-
         const dx = e.clientX - lastPanPos.current.x;
         const dy = e.clientY - lastPanPos.current.y;
         lastPanPos.current = { x: e.clientX, y: e.clientY };
@@ -1347,8 +1344,22 @@ export default function Editor({ onContextMenu, transformWrapperRef }: EditorPro
         const curY = transformStateRef.current.positionY;
         // A photograph that fits the viewer (on an axis) stays put.
         const step = panStep(bounds, curX, curY, dx, dy);
+        const nextX = curX + step.dx;
+        const nextY = curY + step.dy;
+        const now = performance.now();
+        // Clear stale velocity samples on an axis that hit its edge so a
+        // subsequent pull-back does not inherit discarded travel toward the edge.
+        if (step.dx !== dx) {
+          for (const sample of panVelocityHistory.current) sample.x = nextX;
+        }
+        if (step.dy !== dy) {
+          for (const sample of panVelocityHistory.current) sample.y = nextY;
+        }
+        panVelocityHistory.current.push({ x: nextX, y: nextY, t: now });
+        if (panVelocityHistory.current.length > 6) panVelocityHistory.current.shift();
+
         if (step.dx !== 0 || step.dy !== 0)
-          applyTransform(curX + step.dx, curY + step.dy, transformStateRef.current.scale);
+          applyTransform(nextX, nextY, transformStateRef.current.scale);
       } else if (activePointers.current.size === 2 && lastPinch.current) {
         const pts = Array.from(activePointers.current.values());
         const dist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);

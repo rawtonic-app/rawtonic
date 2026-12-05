@@ -858,7 +858,7 @@ describe('Editor zoom', () => {
       expect(state()).toMatchObject({ positionX: -1000, positionY: -600, scale: 3 });
 
       // Release from inside bounds with diagonal velocity toward minX (-1000) and minY (-600):
-      // X hits minX on the next frame and stops there while Y keeps moving.
+      // coast hits minX during physics, stops X at -1000 while Y keeps moving until rest.
       act(() => ref.current!.setTransform(-960, -300, 3));
       rafCalls.length = 0;
       act(() => {
@@ -870,22 +870,60 @@ describe('Editor zoom', () => {
       });
       now += 16;
       act(() => {
-        fireEvent.pointerMove(wrapper, { button: 0, pointerId: 1, clientX: 150, clientY: 180 });
+        fireEvent.pointerMove(wrapper, { button: 0, pointerId: 1, clientX: 170, clientY: 184 });
       });
-      // After move: X hit minX (-1000), Y is at -320 (inside [-600, 0]).
-      expect(state()).toMatchObject({ positionX: -1000, positionY: -320, scale: 3 });
+      expect(state()).toMatchObject({ positionX: -990, positionY: -316, scale: 3 });
       act(() => {
-        fireEvent.pointerUp(wrapper, { button: 0, pointerId: 1, clientX: 150, clientY: 180 });
+        fireEvent.pointerUp(wrapper, { button: 0, pointerId: 1, clientX: 170, clientY: 184 });
       });
       expect(rafCalls.length).toBeGreaterThan(0);
-      const step = rafCalls.at(-1)!;
-      rafCalls.length = 0;
-      now += 16;
-      act(() => step(now));
+
+      // Step through the X edge hit and all the way to rest.
+      let yAfterHit = state().positionY;
+      let hitXEdge = false;
+      for (let i = 0; i < 600 && rafCalls.length > 0; i++) {
+        const step = rafCalls.at(-1)!;
+        rafCalls.length = 0;
+        now += 16;
+        act(() => step(now));
+        if (!hitXEdge && state().positionX === -1000) {
+          hitXEdge = true;
+          yAfterHit = state().positionY;
+          expect(yAfterHit).toBeGreaterThan(-600);
+        }
+      }
+      expect(hitXEdge).toBe(true);
+      expect(rafCalls.length).toBe(0);
       expect(state().positionX).toBe(-1000);
-      expect(state().positionY).toBeLessThan(-320);
-      expect(state().positionY).toBeGreaterThan(-600);
-      expect(rafCalls.length).toBeGreaterThan(0);
+      expect(state().positionY).toBeLessThan(yAfterHit);
+      expect(state().positionY).toBeGreaterThanOrEqual(-600);
+
+      // Drag against minX (-1000), pull back slightly, and release: momentum must not pull back toward the edge.
+      act(() => ref.current!.setTransform(-960, -300, 3));
+      rafCalls.length = 0;
+      act(() => {
+        fireEvent.pointerDown(wrapper, { button: 0, pointerId: 1, clientX: 200, clientY: 200 });
+      });
+      now += 16;
+      act(() => {
+        fireEvent.pointerMove(wrapper, { button: 0, pointerId: 1, clientX: 50, clientY: 200 });
+      });
+      expect(state()).toMatchObject({ positionX: -1000, positionY: -300, scale: 3 });
+      now += 16;
+      act(() => {
+        fireEvent.pointerMove(wrapper, { button: 0, pointerId: 1, clientX: 60, clientY: 200 });
+      });
+      expect(state()).toMatchObject({ positionX: -990, positionY: -300, scale: 3 });
+      act(() => {
+        fireEvent.pointerUp(wrapper, { button: 0, pointerId: 1, clientX: 60, clientY: 200 });
+      });
+      for (let i = 0; i < 600 && rafCalls.length > 0; i++) {
+        const step = rafCalls.at(-1)!;
+        rafCalls.length = 0;
+        now += 16;
+        act(() => step(now));
+      }
+      expect(state().positionX).toBeGreaterThanOrEqual(-990);
 
       // At 1.5x: X is locked at -200, Y in [-150, 0]. Dragging horizontally must not move X.
       act(() => ref.current!.setTransform(-200, -75, 1.5));
