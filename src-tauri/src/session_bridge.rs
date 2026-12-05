@@ -1296,16 +1296,6 @@ pub async fn session_ingest_scan(
     paths: Vec<String>,
     resolve_duplicates: Option<bool>,
 ) -> Result<IngestScan, String> {
-    // A dialog's scan starts a new generation of capture-time reads: what a
-    // last import or eject stopped is no longer stopping this grid, and a
-    // read of the old one stays stopped. The duplicate check of a photograph
-    // opened in Develop (`resolve_duplicates`) is no dialog and leaves the
-    // reads of a running one alone.
-    let generation = if resolve_duplicates != Some(true) {
-        CAPTURE_GRID.fetch_add(1, Ordering::AcqRel) + 1
-    } else {
-        CAPTURE_GRID.load(Ordering::Acquire)
-    };
     tauri::async_runtime::spawn_blocking(move || {
         let paths: Vec<PathBuf> = paths.into_iter().map(PathBuf::from).collect();
         let (files, truncated) = rawtonic_ingest::batch::expand_sources(
@@ -1351,6 +1341,13 @@ pub async fn session_ingest_scan(
                 }
             })
             .collect();
+        // Bump only after the scan succeeds so a failing scan (e.g. offline
+        // catalog) does not make the still-open grid's generation stale.
+        let generation = if resolve_duplicates != Some(true) {
+            CAPTURE_GRID.fetch_add(1, Ordering::AcqRel) + 1
+        } else {
+            CAPTURE_GRID.load(Ordering::Acquire)
+        };
         Ok(IngestScan {
             files,
             truncated,
@@ -3012,6 +3009,34 @@ mod tests {
         ))
         .unwrap();
         assert!(current[0].is_some(), "current token: reads as normal");
+    }
+
+    /// A failing scan (for instance an offline catalog) leaves `CAPTURE_GRID`
+    /// unchanged, so capture-time requests for the open grid do not turn stale.
+    #[test]
+    fn a_failing_scan_keeps_the_previous_capture_time_generation_valid() {
+        let _serial = CAPTURE_STATE.lock().unwrap_or_else(|e| e.into_inner());
+        let tmp = tempfile::tempdir().unwrap();
+        let photo = tmp.path().join("a.jpg");
+        std::fs::write(&photo, b"not a real photograph").unwrap();
+        let path = photo.to_string_lossy().into_owned();
+        let first = dialog_scan(tmp.path(), None);
+        let missing_library = tmp.path().join("missing-library");
+        let failed = tauri::async_runtime::block_on(super::session_ingest_scan(
+            Some(missing_library.to_string_lossy().into_owned()),
+            vec![tmp.path().to_string_lossy().into_owned()],
+            None,
+        ));
+        assert!(failed.is_err(), "missing library should fail the scan");
+        let current = tauri::async_runtime::block_on(super::session_ingest_capture_times(
+            vec![path],
+            first.generation,
+        ))
+        .unwrap();
+        assert!(
+            current[0].is_some(),
+            "previous generation stays valid after a failed scan"
+        );
     }
 
     /// The example name of a RAW+JPEG pair is made from the RAW the import
