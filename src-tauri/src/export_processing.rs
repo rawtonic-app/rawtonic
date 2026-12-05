@@ -2600,31 +2600,72 @@ fn output_family(
 }
 
 /// The file names the outputs of an export run reserved, and with them the
-/// folders those files lie in: a recipe whose subfolder is named like a
-/// file (a `{orig}` folder `client.jpg/`) takes that name from the run as
-/// its file would, before the folder is created, so a file of another
-/// recipe is numbered past it in batch order (G74 EXPN3). A folder stays
-/// taken while any file reserved inside it does.
+/// folders those files lie in (G74 EXPN3): a recipe whose subfolder is
+/// named like a file (a `{orig}` folder `client.jpg/`) holds that folder
+/// from its photo's naming turn on, before the folder is created, so a
+/// file of another recipe meets it as it would meet the folder on disk
+/// (numbered past it in batch order with Keep both). A folder stays held
+/// while any file reserved inside it does. Names are compared without
+/// case, as macOS and Windows volumes do (`client.JPG/` holds
+/// `client.jpg`); on a case-sensitive volume this only numbers a name that
+/// differs from a reserved one by case alone.
 #[derive(Default)]
 pub(crate) struct UsedPaths {
+    /// The reserved files, as named.
     files: std::collections::HashSet<std::path::PathBuf>,
-    /// Every folder a reserved file lies in, with the number of such files.
+    /// The reserved files' paths without case, with how many of them.
+    names: std::collections::HashMap<std::path::PathBuf, usize>,
+    /// The folders reserved files lie in, without case, with how many.
     folders: std::collections::HashMap<std::path::PathBuf, usize>,
 }
 
+/// `path` without case, the key of [`UsedPaths`].
+fn without_case(path: &Path) -> std::path::PathBuf {
+    path.to_string_lossy().to_lowercase().into()
+}
+
+fn count_down(counts: &mut std::collections::HashMap<std::path::PathBuf, usize>, key: &Path) {
+    if let Some(count) = counts.get_mut(key) {
+        *count -= 1;
+        if *count == 0 {
+            counts.remove(key);
+        }
+    }
+}
+
 impl UsedPaths {
-    /// Whether `path` is a reserved file or a folder one lies in.
+    /// Whether a file of `path`'s name (whatever its case) is reserved.
     pub(crate) fn contains(&self, path: &Path) -> bool {
-        self.files.contains(path) || self.folders.contains_key(path)
+        self.names.contains_key(&without_case(path))
+    }
+
+    /// Whether a file of `path`'s name is reserved by another output than
+    /// the one that reserved `own`.
+    fn taken_by_others(&self, path: &Path, own: &[std::path::PathBuf]) -> bool {
+        let key = without_case(path);
+        let reserved = self.names.get(&key).copied().unwrap_or_default();
+        let own = own
+            .iter()
+            .filter(|own| self.files.contains(*own) && without_case(own) == key)
+            .count();
+        reserved > own
+    }
+
+    /// Whether a reserved file lies in a folder at `path`: the run creates
+    /// that folder.
+    fn holds_folder(&self, path: &Path) -> bool {
+        self.folders.contains_key(&without_case(path))
     }
 
     pub(crate) fn insert(&mut self, file: std::path::PathBuf) {
         if self.files.contains(&file) {
             return;
         }
-        for folder in file.ancestors().skip(1) {
+        let key = without_case(&file);
+        for folder in key.ancestors().skip(1) {
             *self.folders.entry(folder.to_path_buf()).or_default() += 1;
         }
+        *self.names.entry(key).or_default() += 1;
         self.files.insert(file);
     }
 
@@ -2632,14 +2673,11 @@ impl UsedPaths {
         if !self.files.remove(file) {
             return;
         }
-        for folder in file.ancestors().skip(1) {
-            if let Some(count) = self.folders.get_mut(folder) {
-                *count -= 1;
-                if *count == 0 {
-                    self.folders.remove(folder);
-                }
-            }
+        let key = without_case(file);
+        for folder in key.ancestors().skip(1) {
+            count_down(&mut self.folders, folder);
         }
+        count_down(&mut self.names, &key);
     }
 
     #[cfg(test)]
@@ -2877,8 +2915,12 @@ fn plan_output_path_with_reservation<'a>(
     let mut used = used_paths.lock().unwrap();
     // Taken by another output of the run: the names this recipe reserved
     // itself (`own`, in its photo's turn) are its own to plan again.
-    let in_use =
-        |used: &UsedPaths, path: &Path| used.contains(path) && !own.iter().any(|own| own == path);
+    let in_use = |used: &UsedPaths, path: &Path| used.taken_by_others(path, own);
+    // On disk, or a folder the run will create there (a recipe's `{orig}`
+    // subfolder named like a file, EXPN3): met as that folder on disk
+    // would be, so the choice for existing files applies, as when it was
+    // created first.
+    let present = |used: &UsedPaths, path: &Path| occupied(path) || used.holds_folder(path);
     let taken = |path: &Path| family(path).iter().any(|path| in_use(&used, path));
     // Save As over a file the user confirmed replacing in the save panel:
     // that file, while it is still as it was then, is replaced whatever
@@ -2909,7 +2951,7 @@ fn plan_output_path_with_reservation<'a>(
     // their names beside it, as a folder export does: a mask image of
     // another export there numbers the whole family before anything is
     // written, instead of failing after the main file was published.
-    let exists = family(&slot).iter().any(|path| occupied(path));
+    let exists = family(&slot).iter().any(|path| present(&used, path));
     let (mut output_path, decision) = history.decide(
         policy,
         &slot,
@@ -2945,7 +2987,7 @@ fn plan_output_path_with_reservation<'a>(
             let mut counter = 1;
             while family(&output_path)
                 .iter()
-                .any(|path| occupied(path) || in_use(&used, path))
+                .any(|path| present(&used, path) || in_use(&used, path))
             {
                 output_path = slot.with_file_name(format!("{stem}_{counter}.{extension}"));
                 counter += 1;
@@ -6275,36 +6317,146 @@ mod tests {
             },
         ];
         let named = |files: [&str; 2]| files.map(|file| Some(file.to_string())).to_vec();
-        let in_batch_order = vec![
-            named(["client.jpg/client.jpg", "client_1.jpg"]),
-            named(["client.jpg/client_1.jpg", "client_2.jpg"]),
-        ];
-        for workers in [1, 2] {
-            assert_eq!(
-                export_side_by_side(workers, &first_slow, "client.jpg", &[Some("{orig}"), None]),
-                in_batch_order,
-                "{workers} worker(s)"
-            );
+        // A camera's upper-case extension: the folder `client.JPG/` holds
+        // `client.jpg` (one name on macOS and Windows volumes).
+        for original in ["client.jpg", "client.JPG"] {
+            let in_batch_order = vec![
+                named([&format!("{original}/client.jpg"), "client_1.jpg"]),
+                named([&format!("{original}/client_1.jpg"), "client_2.jpg"]),
+            ];
+            for workers in [1, 2] {
+                assert_eq!(
+                    export_side_by_side(workers, &first_slow, original, &[Some("{orig}"), None]),
+                    in_batch_order,
+                    "{original}, {workers} worker(s)"
+                );
+            }
         }
+    }
+
+    /// A folder the run will create is met as that folder on disk would
+    /// be, not as a name another photo of the run took (review of EXPN3):
+    /// the choice for existing files applies to it, and a file already on
+    /// disk at its name is still reported to the Ask preflight as existing.
+    #[test]
+    fn a_folder_the_run_creates_is_met_as_one_on_disk() {
+        use super::{ExistingFiles, Outcome, Planned};
+        let dir = tempfile::tempdir().unwrap();
+        let out = dir.path().join("out");
+        std::fs::create_dir(&out).unwrap();
+        let source = dir.path().join("card").join("client.jpg");
+        let item = PhotoItem {
+            global_index: 0,
+            image_path_str: source.to_str().unwrap(),
+            appearance_count: 1,
+            explicit_vc: None,
+            total_paths: 1,
+        };
+        let date = jiff::Timestamp::now();
+        let target = |subfolder: Option<&str>, policy: ExistingFiles| ExportTarget {
+            output_folder_or_file: out.to_string_lossy().into_owned(),
+            is_explicit_file_path: false,
+            confirmed: None,
+            base_origin_folders: Vec::new(),
+            export_settings: {
+                let mut settings: rawtonic_export::export_processing::ExportSettings =
+                    serde_json::from_value(serde_json::json!({
+                        "jpegQuality": 90, "keepMetadata": false, "stripGps": false,
+                        "nameTemplate": "{orig_base}", "subfolder": subfolder,
+                    }))
+                    .unwrap();
+                settings.existing_files = policy;
+                settings
+            },
+            output_format: "jpg".to_string(),
+            tracking: None,
+        };
+        // Recipe `{orig}` (folder `client.jpg/`), then one at the root.
+        let plan_root = |policy: ExistingFiles| {
+            let used = std::sync::Mutex::new(UsedPaths::default());
+            let plan = |target: &ExportTarget| {
+                super::plan_output_path(
+                    target,
+                    &item,
+                    &source,
+                    &date,
+                    None,
+                    0,
+                    &used,
+                    "",
+                    || "inputs",
+                    &History {
+                        records: &|| None,
+                        is_original: &|_| false,
+                    },
+                    false,
+                )
+                .unwrap()
+            };
+            plan(&target(Some("{orig}"), policy));
+            plan(&target(None, policy))
+        };
+        // Only the folder: Skip skips the root recipe, as when the folder
+        // was created first; Keep both numbers it.
+        assert!(matches!(
+            plan_root(ExistingFiles::Skip),
+            Planned::Skip {
+                outcome: Outcome::SkippedExists,
+                ..
+            }
+        ));
+        assert_eq!(
+            plan_root(ExistingFiles::KeepBoth).path(),
+            out.join("client_1.jpg")
+        );
+        // An earlier export's `client.jpg` on disk (the folder cannot be
+        // created): the preflight's plan reports it as an existing file,
+        // so Ask asks about it.
+        std::fs::write(out.join("client.jpg"), b"earlier").unwrap();
+        let Planned::Write { kept, path, .. } = plan_root(ExistingFiles::ReplaceIfChanged) else {
+            panic!("an unknown file is kept");
+        };
+        assert_eq!(kept, Some(Outcome::KeptBoth));
+        assert_eq!(path, out.join("client_1.jpg"));
+        assert!(matches!(
+            plan_root(ExistingFiles::Skip),
+            Planned::Skip {
+                outcome: Outcome::SkippedExists,
+                ..
+            }
+        ));
     }
 
     /// A folder stays reserved while any file reserved inside it does.
     #[test]
     fn used_paths_reserve_the_folders_of_their_files() {
         let mut used = UsedPaths::default();
-        let (a, b) = (Path::new("/out/f/a.jpg"), Path::new("/out/f/b.jpg"));
+        let (a, b) = (Path::new("/out/F/a.jpg"), Path::new("/out/f/b.jpg"));
         used.insert(a.to_path_buf());
         used.insert(a.to_path_buf());
         used.insert(b.to_path_buf());
-        assert!(used.contains(Path::new("/out/f")));
+        assert!(used.holds_folder(Path::new("/out/f")), "without case");
+        assert!(!used.contains(Path::new("/out/f")), "a folder, not a file");
+        assert!(used.contains(Path::new("/out/f/A.JPG")), "without case");
         used.remove(a);
-        assert!(used.contains(Path::new("/out/f")), "b is still inside");
+        assert!(used.holds_folder(Path::new("/out/f")), "b is still inside");
         used.remove(a);
-        assert!(used.contains(Path::new("/out/f")), "a was given back once");
+        assert!(
+            used.holds_folder(Path::new("/out/f")),
+            "a was given back once"
+        );
         used.remove(b);
-        assert!(!used.contains(Path::new("/out/f")));
-        assert!(!used.contains(Path::new("/out")));
+        assert!(!used.holds_folder(Path::new("/out/f")));
+        assert!(!used.holds_folder(Path::new("/out")));
         assert_eq!(used.len(), 0);
+        // Names alike but for case, reserved by two outputs: each is taken
+        // for the other.
+        let (upper, lower) = (Path::new("/out/X.jpg"), Path::new("/out/x.jpg"));
+        used.insert(upper.to_path_buf());
+        assert!(!used.taken_by_others(upper, &[upper.to_path_buf()]));
+        used.insert(lower.to_path_buf());
+        assert!(used.taken_by_others(upper, &[upper.to_path_buf()]));
+        assert!(used.taken_by_others(lower, &[lower.to_path_buf()]));
     }
 
     /// Names reserved ahead are planned again right before the file is
