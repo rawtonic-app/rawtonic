@@ -680,7 +680,20 @@ export default function SessionWorkspace({ onNavigate, onSelectAlbum, nativeTitl
   // chosen photograph's own EXIF and card sidecar, for the template,
   // counter and photograph it was made for.
   const [namePreview, setNamePreview] = useState<{ key: string; result: NamePreview } | null>(null);
-  const previewSource = form === 'ingest' ? (sources.find((file) => chosen.has(file.path))?.path ?? null) : null;
+  // The chosen photographs in the order the grid shows them (capture time or
+  // file name, whatever the sort chose): the order the import copies and
+  // numbers (`{seq}`) them in, and the first one is the example name's.
+  // Photographs not in the grid's list (the grid mounted after this) keep the
+  // scan order, last.
+  const chosenInOrder = useMemo(() => {
+    const ordered = ingestOrder ?? [];
+    const shown = new Set(ordered);
+    return [
+      ...ordered.filter((path) => chosen.has(path)),
+      ...sources.filter((file) => chosen.has(file.path) && !shown.has(file.path)).map((file) => file.path)
+    ];
+  }, [ingestOrder, sources, chosen]);
+  const previewSource = form === 'ingest' ? (chosenInOrder[0] ?? null) : null;
   const previewKey = `${previewSource}\n${template}\n${sequenceStart}\n${session?.manifest.name ?? ''}`;
   useEffect(() => {
     if (!previewSource || !isTauri() || !validNamingTemplate(template, 'ingest') || !validSequenceStart(sequenceStart))
@@ -2059,15 +2072,7 @@ export default function SessionWorkspace({ onNavigate, onSelectAlbum, nativeTitl
   const ingest = async (event: React.FormEvent) => {
     event.preventDefault();
     if (!session) return;
-    // The chosen photographs in the order the grid shows them (capture time
-    // or file name, whatever the sort chose), so copying and `{seq}` follow
-    // the grid; photographs not in the grid's list (the grid mounted after
-    // this call) keep the scan order, last.
-    const ordered = ingestOrder ?? [];
-    const files = [
-      ...ordered.filter((path) => chosen.has(path)),
-      ...sources.filter((file) => chosen.has(file.path) && !ordered.includes(file.path)).map((file) => file.path)
-    ];
+    const files = chosenInOrder;
     if (!files.length) return;
     const adding = ingestMode === 'add';
     try {

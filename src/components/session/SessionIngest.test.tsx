@@ -257,6 +257,13 @@ describe('Dropping photographs onto the window', () => {
         'B.ARW'
       ])
     );
+    // The example name is made for the photograph that gets the first number: C, not A.
+    await waitFor(() =>
+      expect(invoke).toHaveBeenCalledWith(
+        'session_naming_preview',
+        expect.objectContaining({ source: '/Volumes/CARD/DCIM/C.ARW' })
+      )
+    );
     // B is a duplicate and stays unchecked: A and C are copied, C first.
     await user.click(screen.getByRole('button', { name: 'Copy 2 photos' }));
     await waitFor(() => expect(ingestCall()).toBeTruthy());
