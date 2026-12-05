@@ -1,6 +1,7 @@
 #!/bin/sh
 # Tests scripts/sccache_env.sh against a stub sccache, so it runs on hosts and
 # CI without sccache. Run from the repository root: sh scripts/sccache_env_test.sh
+# shellcheck disable=SC2016  # the check scripts expand $H in the inner shell
 set -eu
 ROOT=$(git rev-parse --show-toplevel)
 HELPER="$ROOT/scripts/sccache_env.sh"
