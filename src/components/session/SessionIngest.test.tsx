@@ -353,6 +353,34 @@ describe('Dropping photographs onto the window', () => {
     expect(exampleText()).toBe('A.RAF');
   });
 
+  it('uses the TIFF-RAW from the scan as the local example even when its extension is not in the RAW list (IMPD6)', async () => {
+    const base = vi.mocked(invoke).getMockImplementation()!;
+    vi.mocked(invoke).mockImplementation(async (command, args) => {
+      if (command === 'session_ingest_capture_times')
+        return (args as { paths: string[] }).paths.map((path) => ({
+          time: path.endsWith('.JPG') ? '2026-10-01T09:00:00' : '2026-10-01T09:00:01',
+          subsec: null,
+          dateSource: 'original'
+        }));
+      if (command === 'session_ingest_scan')
+        return {
+          files: [
+            { path: '/Volumes/CARD/DCIM/A.JPG', size: 10, duplicate: false, isRaw: false },
+            { path: '/Volumes/CARD/DCIM/A.TIF', size: 1_000_000, duplicate: false, isRaw: true }
+          ],
+          truncated: false
+        };
+      if (command === 'session_naming_preview') return new Promise(() => {});
+      return base(command, args);
+    });
+    await open();
+    drop(['/Volumes/CARD/DCIM']);
+    await waitFor(() => expect(screen.getAllByRole('checkbox', { name: /^A\./ })).toHaveLength(2));
+    // With the backend preview pending and no prior backend result, the local
+    // example must use `A.TIF` (marked `isRaw: true` by the scan), not `A.JPG`.
+    await waitFor(() => expect(exampleText()).toBe('A.TIF'));
+  });
+
   it('drops the backend example when the selection becomes empty (G41)', async () => {
     const base = vi.mocked(invoke).getMockImplementation()!;
     vi.mocked(invoke).mockImplementation(async (command, args) => {

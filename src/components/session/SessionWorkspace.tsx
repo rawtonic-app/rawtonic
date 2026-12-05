@@ -103,6 +103,7 @@ import {
   companionRaws,
   onCard,
   sameNameFiles,
+  scannedRawPaths,
   withImportKeywords,
   withRatings,
   type MemoryCard
@@ -711,11 +712,12 @@ export default function SessionWorkspace({ onNavigate, onSelectAlbum, nativeTitl
   // a RAW+JPEG pair, never the pair's JPEG. `companionRaws` maps a companion
   // to its RAW the way `rawtonic_ingest` pairs them (unless the JPEGs are
   // imported separately, when the companion is a photograph of its own).
+  const rawSources = useMemo(() => scannedRawPaths(sources), [sources]);
   const fallbackOriginal = useMemo(() => {
     if (!previewSource || separateJpeg) return previewSource;
-    const rawTypes = useSettingsStore.getState().supportedTypes?.raw ?? FALLBACK_RAW;
-    return companionRaws(previewSameName, rawTypes).get(previewSource) ?? previewSource;
-  }, [previewSource, previewSameName, separateJpeg]);
+    const raw = rawSources ?? useSettingsStore.getState().supportedTypes?.raw ?? FALLBACK_RAW;
+    return companionRaws(previewSameName, raw).get(previewSource) ?? previewSource;
+  }, [previewSource, previewSameName, separateJpeg, rawSources]);
   const previewKey = `${previewSource}\n${previewSameName.join('\n')}\n${separateJpeg}\n${template}\n${sequenceStart}\n${session?.manifest.name ?? ''}`;
   const previewWanted =
     !!previewSource && isTauri() && validNamingTemplate(template, 'ingest') && validSequenceStart(sequenceStart);
@@ -2133,7 +2135,9 @@ export default function SessionWorkspace({ onNavigate, onSelectAlbum, nativeTitl
         withImportKeywords(importMetadata, importKeywords, knownImportKeywords),
         ratings,
         files,
-        separateJpeg ? undefined : companionRaws(files, useSettingsStore.getState().supportedTypes?.raw ?? FALLBACK_RAW)
+        separateJpeg
+          ? undefined
+          : companionRaws(files, rawSources ?? useSettingsStore.getState().supportedTypes?.raw ?? FALLBACK_RAW)
       ),
       eject: ejectAfter ? (sourceCard?.mountPoint ?? null) : null
     });

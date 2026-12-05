@@ -5,6 +5,7 @@ import {
   cardToEject,
   companionRaws,
   sameNameFiles,
+  scannedRawPaths,
   onCard,
   reviewKey,
   withRatings
@@ -60,6 +61,18 @@ describe('RAW+JPEG pairs', () => {
     });
     // Imported as separate photos: each keeps its own.
     expect(withRatings(null, ratings, files)!.ratings).toEqual(ratings);
+  });
+
+  it('pairs a TIFF-RAW whose extension is not in the RAW list when the scan marks isRaw (IMPD6)', () => {
+    const rawPaths = scannedRawPaths([
+      { path: '/c/A.TIF', isRaw: true },
+      { path: '/c/A.JPG', isRaw: false },
+      { path: '/c/B.TIF', isRaw: false },
+      { path: '/c/B.JPG', isRaw: false }
+    ]);
+    expect(rawPaths).not.toBeNull();
+    const pairs = companionRaws(['/c/A.TIF', '/c/A.JPG', '/c/B.TIF', '/c/B.JPG'], rawPaths!);
+    expect([...pairs]).toEqual([['/c/A.JPG', '/c/A.TIF']]);
   });
 
   it('the example name asks about the files of the first photograph’s name (IMPD3)', () => {
