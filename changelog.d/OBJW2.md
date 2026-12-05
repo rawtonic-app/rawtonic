@@ -1,3 +1,0 @@
-### Fixes
-
-- **A click or box on an object now holds what it checked until it uses it, and counts the real memory of rebuilding a corrected RAW.** Once memory was granted, the click looked at the photo's stored object analysis, the loaded models and the corrected image again, but did not keep them: if the app let one of them go just then, the click rebuilt it under the smaller grant. It now keeps them through the selection. Rebuilding a RAW with lens or geometry corrections briefly holds two full-size copies of the photo, three while automatic chromatic aberration correction measures the photo; the click now reserves these instead of one copy, and reserves nothing for a JPEG or TIFF without corrections, whose image is used as it is.
