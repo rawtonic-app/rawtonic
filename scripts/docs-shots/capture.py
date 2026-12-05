@@ -16,6 +16,8 @@ DEMO is a private folder, never committed (photographs and their licences:
 the website's CREDITS.md):
   DEMO/session/   a Rawtonic session with the photos and a few edits
   DEMO/card/      optional: a memory card's folder to import from (step answer)
+  DEMO/catalog/   optional: a synthetic Lightroom catalog (Catalog.lrcat) for the
+                  catalog-import shot (step "path" is relative to the run folder)
   DEMO/config/    optional files copied into the app's config folder of the
                   fresh profile (settings.json, presets/presets.json)
 Everything runs in a fresh HOME under DIR/run-<time> on a copy of the session
@@ -32,8 +34,9 @@ makes the exit 1.
 DIR/result.json holds every shot and its result.
 
 A shot may name preconditions it cannot make itself ("requires" in shots.json:
-"files" that must exist on this machine, "tether_camera": a real camera on USB,
-which the operator confirms with --tether-camera). A shot with an unmet
+"files" that must exist inside DEMO, "tether_camera": a real camera on USB,
+which the operator confirms with --tether-camera: its photos must not live only
+in the camera's USB transfer queue, because connecting imports and frees them). A shot with an unmet
 precondition is skipped before the app starts and writes no picture; a shot
 whose own "expect" step finds the app not in the state to photograph (an error
 dialog, no import preview, no camera) fails without a picture. A shot never
@@ -65,10 +68,17 @@ class ShotFailed(RuntimeError):
     pass
 
 
-def unmet(shot, tether_camera=False, exists=os.path.exists):
-    """The preconditions of SHOT that do not hold on this machine (empty: it can run)."""
+def unmet(shot, demo, tether_camera=False, exists=os.path.exists):
+    """The preconditions of SHOT that do not hold on this machine (empty: it can run).
+    "files" are paths inside the demo folder DEMO: a working catalog elsewhere on the
+    machine must never supply the content of a public picture."""
     requires = shot.get("requires", {})
-    reasons = [f"missing file {f}" for f in requires.get("files", []) if not exists(os.path.expanduser(f))]
+    reasons = []
+    for f in requires.get("files", []):
+        if os.path.isabs(f) or ".." in Path(f).parts:
+            reasons.append(f"required file {f} is not inside the demo folder")
+        elif not exists(Path(demo) / f):
+            reasons.append(f"missing file {f} in the demo folder")
     if requires.get("tether_camera") and not tether_camera:
         reasons.append("needs a camera connected over USB (run with --tether-camera once one is)")
     return reasons
@@ -142,7 +152,7 @@ class Capture:
         self.demo = Path(args.demo).resolve()
         if not (self.demo / "session" / "session.json").is_file():
             raise SystemExit(f"docs shots: {self.demo}/session is not a Rawtonic session")
-        for link in (self.demo / "session", self.demo / "card"):
+        for link in (self.demo / "session", self.demo / "card", self.demo / "catalog"):
             if link.is_symlink():
                 raise SystemExit(f"docs shots: {link} is a symbolic link; the demo library must hold its own files")
         self.spec = json.loads(Path(args.shots).read_text())
@@ -181,6 +191,8 @@ class Capture:
                      if os.path.islink(os.path.join(f, n))]
             if links:
                 raise SystemExit(f"docs shots: symbolic links in the demo card: {', '.join(links)}")
+        if (self.demo / "catalog").is_dir():
+            clone_tree(self.demo / "catalog", base / "catalog")
         demo_config = self.demo / "config"
         settings = {}
         if demo_config.is_dir():
@@ -365,7 +377,12 @@ class Capture:
             if not self.qa.call("ui.elements", {"selector": f'details[open][data-tool-title="{step["tool"]}"]'}):
                 self.qa.call("ui.click", {"selector": sel})
         elif op == "type":
-            text = lookup(self.strings_for(lang), step["text_key"]) if "text_key" in step else str(step["text"])
+            if "path" in step:  # a file cloned into this shot's folder (DEMO/catalog, DEMO/card)
+                text = str(session.parent / step["path"])
+            elif "text_key" in step:
+                text = lookup(self.strings_for(lang), step["text_key"])
+            else:
+                text = str(step["text"])
             self.qa.call("ui.type", {**self.query(step, lang), "text": text})
             if step.get("enter"):
                 self.qa.call("ui.key", {"key": "Enter", "code": "Enter"})
@@ -461,7 +478,7 @@ class Capture:
         window = tuple(shot.get("window", self.spec.get("window", [1440, 900])))
         label = f"{lang}-{shot['id']}"
         entry = {"id": shot["id"], "lang": lang}
-        reasons = unmet(shot, self.args.tether_camera)
+        reasons = unmet(shot, self.demo, self.args.tether_camera)
         if reasons:
             # Before the app starts and before any picture: nothing is photographed.
             entry.update(ok=False, skipped=True, error="; ".join(reasons))

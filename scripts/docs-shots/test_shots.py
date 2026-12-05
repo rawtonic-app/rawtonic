@@ -80,14 +80,14 @@ class ShotList(unittest.TestCase):
         for shot in self.spec["shots"]:
             self.assertLessEqual(set(shot.get("requires", {})), {"files", "tether_camera"}, shot["id"])
         catalog = by_id["catalog-import"]
-        self.assertIn("/Users/Shared/Lightroom/Catalog.lrcat", catalog["requires"]["files"])
-        typed = [s["text"] for s in catalog["steps"] if s["op"] == "type"]
+        self.assertEqual(catalog["requires"]["files"], ["catalog/Catalog.lrcat"])
+        typed = [s["path"] for s in catalog["steps"] if s["op"] == "type"]
         self.assertEqual(typed, catalog["requires"]["files"])
         # The picture is taken only after the preview (an error line aborts the shot).
         last = catalog["steps"][-1]
         self.assertEqual((last["op"], last["selector"], last["absent"]), ("expect", ".session-import-preview", [".session-error"]))
         self.assertTrue(by_id["tether-panel"]["requires"]["tether_camera"])
-        self.assertEqual(by_id["tether-panel"]["steps"][-2]["selector"], ".tether-panel .tether-camera")
+        self.assertEqual(by_id["tether-panel"]["steps"][-1]["selector"], ".tether-panel .tether-camera")
 
 
 class Preconditions(unittest.TestCase):
@@ -95,17 +95,21 @@ class Preconditions(unittest.TestCase):
 
     def test_missing_file_and_camera_are_reported(self):
         shot = {"id": "x", "requires": {"files": ["/nope/a.lrcat"], "tether_camera": True}}
-        reasons = capture.unmet(shot, exists=lambda p: False)
+        shot["requires"]["files"] = ["catalog/a.lrcat"]
+        reasons = capture.unmet(shot, "/demo", exists=lambda p: False)
         self.assertEqual(len(reasons), 2)
-        self.assertIn("/nope/a.lrcat", reasons[0])
-        self.assertEqual(capture.unmet(shot, tether_camera=True, exists=lambda p: True), [])
-        self.assertEqual(capture.unmet({"id": "plain"}), [])
+        self.assertIn("catalog/a.lrcat", reasons[0])
+        self.assertEqual(capture.unmet(shot, "/demo", tether_camera=True, exists=lambda p: True), [])
+        self.assertEqual(capture.unmet({"id": "plain"}, "/demo"), [])
+        # A file outside the demo folder (a working catalog) is never accepted.
+        for outside in ("/Users/Shared/Lightroom/Catalog.lrcat", "../x.lrcat"):
+            self.assertTrue(capture.unmet({"requires": {"files": [outside]}}, "/demo", exists=lambda p: True))
 
     def test_a_skipped_shot_writes_nothing_and_does_not_start_the_app(self):
         with tempfile.TemporaryDirectory() as d:
             args = type("A", (), {"tether_camera": False})()
             cap = capture.Capture.__new__(capture.Capture)
-            cap.args, cap.results, cap.out, cap.spec = args, [], Path(d), {}
+            cap.args, cap.results, cap.out, cap.spec, cap.demo = args, [], Path(d), {}, Path(d)
             cap.prepare = lambda *a, **k: self.fail("the app profile was prepared")
             ran = cap.run_shot("en", {"id": "tether-panel", "requires": {"tether_camera": True}})
             self.assertFalse(ran)
@@ -125,12 +129,12 @@ class Preconditions(unittest.TestCase):
         return cap
 
     def test_expect_passes_on_the_preview_and_fails_on_an_error_or_a_zero_count(self):
-        step = {"op": "expect", "selector": ".p", "text_matches": "^[^:]*:.*[1-9]", "absent": [".err"], "timeout_ms": 50}
+        step = {"op": "expect", "selector": ".p", "text_matches": "^[^:]*:\\s*[1-9]", "absent": [".err"], "timeout_ms": 50}
         self.fake({".p": "Catalog: 12 photos, 0 albums."}).expect(step)
         with self.assertRaisesRegex(capture.ShotFailed, "err is shown"):
             self.fake({".p": "Catalog: 12 photos", ".err": "cannot open"}).expect(step)
         with self.assertRaisesRegex(capture.ShotFailed, "not shown"):
-            self.fake({".p": "Catalog: 0 photos, 0 albums."}).expect(step)
+            self.fake({".p": "Catalog: 0 photos, 0 with edits, 3 albums."}).expect(step)
         with self.assertRaisesRegex(capture.ShotFailed, "not shown"):
             self.fake({}).expect(step)
 

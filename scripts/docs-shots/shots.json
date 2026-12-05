@@ -1,5 +1,5 @@
 {
-  "about": "One entry per screenshot place on rawtonic.cc/docs ({{shot \"id\" …}} in the website's pages). Coordinates and crops are CSS pixels of the 1440 × 900 window; names through the app's i18n keys (name_key) so one entry serves en and de. Not here, so listed by every run: masks-people-parts (needs a licence-cleared portrait of a person). Shots may name preconditions in \"requires\": catalog-import needs the Lightroom catalog Catalog.lrcat at the path given (outside the demo library; capture.py skips the shot without writing a picture when it is missing, and its expect step fails the shot when the check shows no preview with photos or shows an error). tether-panel shows the connected-camera panel and needs a real camera on USB (run capture.py with --tether-camera; without it the shot is skipped, and a connect that does not show the camera fails it). No mock is used. A skipped or failed shot named with --only makes the exit code 1. See docs/RELEASING.md.",
+  "about": "One entry per screenshot place on rawtonic.cc/docs ({{shot \"id\" …}} in the website's pages). Coordinates and crops are CSS pixels of the 1440 × 900 window; names through the app's i18n keys (name_key) so one entry serves en and de. Not here, so listed by every run: masks-people-parts (needs a licence-cleared portrait of a person). Shots may name preconditions in \"requires\": catalog-import needs a synthetic Lightroom catalog at DEMO/catalog/Catalog.lrcat (inside the private demo folder, never a working catalog; capture.py skips the shot without writing a picture when it is missing, and its expect step fails the shot when the check shows no preview with photos or shows an error). tether-panel shows the connected-camera panel and needs a real camera on USB (run capture.py with --tether-camera only when no photo is held solely in the camera's USB transfer queue, because connecting imports them and frees them from the queue into the disposable library; without the flag the shot is skipped, and a connect that does not show the camera fails it). No mock is used. A skipped or failed shot named with --only makes the exit code 1. See docs/RELEASING.md.",
   "window": [1440, 900],
   "shade": "darkest",
   "shots": [
@@ -199,7 +199,7 @@
     },
     {
       "id": "catalog-import",
-      "requires": {"files": ["/Users/Shared/Lightroom/Catalog.lrcat"]},
+      "requires": {"files": ["catalog/Catalog.lrcat"]},
       "steps": [
         {"op": "click", "selector": ".session-identity"},
         {"op": "click", "name_key": "session.menu.importFrom"},
@@ -209,9 +209,9 @@
         {"op": "sleep", "ms": 1000},
         {"op": "click", "name_key": "session.create.createCatalog"},
         {"op": "wait", "name_key": "session.import.sourceAria"},
-        {"op": "type", "name_key": "session.import.sourceAria", "text": "/Users/Shared/Lightroom/Catalog.lrcat"},
+        {"op": "type", "name_key": "session.import.sourceAria", "path": "catalog/Catalog.lrcat"},
         {"op": "click", "name_key": "session.import.check"},
-        {"op": "expect", "selector": ".session-import-preview", "text_matches": "^[^:]*:.*[1-9]", "absent": [".session-error"], "timeout_ms": 30000}
+        {"op": "expect", "selector": ".session-import-preview", "text_matches": "^[^:]*:\\s*[1-9]", "absent": [".session-error"], "timeout_ms": 30000}
       ],
       "crop": {"union": [{"selector": "dialog[open]"}], "pad": 12},
       "settle_ms": 1500
@@ -224,7 +224,8 @@
         {"op": "expect", "selector": ".tether-panel button.tether-wide:not([disabled])", "absent": [".tether-panel .session-error"], "timeout_ms": 30000},
         {"op": "click", "selector": ".tether-panel button.tether-wide"},
         {"op": "expect", "selector": ".tether-panel .tether-camera", "absent": [".tether-panel .session-error"], "timeout_ms": 30000},
-        {"op": "sleep", "ms": 1500}
+        {"op": "sleep", "ms": 3000},
+        {"op": "expect", "selector": ".tether-panel .tether-camera", "absent": [".tether-panel .session-error"], "timeout_ms": 5000}
       ],
       "settle_ms": 1500,
       "crop": {"rect": [1111, 52, 318, 822]}
