@@ -42,9 +42,10 @@ fn stop_capture_reads() {
     CAPTURE_STOPPED.fetch_max(CAPTURE_GRID.load(Ordering::Acquire), Ordering::AcqRel);
 }
 
-/// Whether a read asked in dialog generation `grid` is stopped.
+/// Whether a read asked in dialog generation `grid` is stopped (either an
+/// import/eject stopped it, or a newer dialog scan has superseded it).
 fn capture_read_stopped(grid: u64) -> bool {
-    CAPTURE_STOPPED.load(Ordering::Acquire) >= grid
+    grid < CAPTURE_GRID.load(Ordering::Acquire) || CAPTURE_STOPPED.load(Ordering::Acquire) >= grid
 }
 
 /// `stop_capture_reads`, then waits (at most `limit`) for the file a read
@@ -1276,6 +1277,8 @@ pub struct IngestScan {
     pub files: Vec<IngestCandidate>,
     /// More photographs were there than the dialog lists (`SCAN_LIMIT`).
     pub truncated: bool,
+    /// Capture-time generation of this scan (`CAPTURE_GRID`).
+    pub generation: u64,
 }
 
 /// The most photographs one import dialog lists (a drop of a whole drive
@@ -1293,14 +1296,6 @@ pub async fn session_ingest_scan(
     paths: Vec<String>,
     resolve_duplicates: Option<bool>,
 ) -> Result<IngestScan, String> {
-    // A dialog's scan starts a new generation of capture-time reads: what a
-    // last import or eject stopped is no longer stopping this grid, and a
-    // read of the old one stays stopped. The duplicate check of a photograph
-    // opened in Develop (`resolve_duplicates`) is no dialog and leaves the
-    // reads of a running one alone.
-    if resolve_duplicates != Some(true) {
-        CAPTURE_GRID.fetch_add(1, Ordering::AcqRel);
-    }
     tauri::async_runtime::spawn_blocking(move || {
         let paths: Vec<PathBuf> = paths.into_iter().map(PathBuf::from).collect();
         let (files, truncated) = rawtonic_ingest::batch::expand_sources(
@@ -1346,7 +1341,18 @@ pub async fn session_ingest_scan(
                 }
             })
             .collect();
-        Ok(IngestScan { files, truncated })
+        // Bump only after the scan succeeds so a failing scan (e.g. offline
+        // catalog) does not make the still-open grid's generation stale.
+        let generation = if resolve_duplicates != Some(true) {
+            CAPTURE_GRID.fetch_add(1, Ordering::AcqRel) + 1
+        } else {
+            CAPTURE_GRID.load(Ordering::Acquire)
+        };
+        Ok(IngestScan {
+            files,
+            truncated,
+            generation,
+        })
     })
     .await
     .map_err(|e| e.to_string())?
@@ -1536,18 +1542,27 @@ pub async fn session_ingest_capture_info(
 #[tauri::command]
 pub async fn session_ingest_capture_times(
     paths: Vec<String>,
+    generation: u64,
 ) -> Result<Vec<Option<rawtonic_ingest::capture::CaptureStamp>>, String> {
-    // The dialog this read is for: the current generation as it is asked.
-    let grid = CAPTURE_GRID.load(Ordering::Acquire);
-    tauri::async_runtime::spawn_blocking(move || {
+    if generation < CAPTURE_GRID.load(Ordering::Acquire) {
+        return Err("stale".into());
+    }
+    if capture_read_stopped(generation) {
+        return Ok(vec![None; paths.len()]);
+    }
+    let stamps = tauri::async_runtime::spawn_blocking(move || {
         let paths: Vec<PathBuf> = paths.into_iter().map(PathBuf::from).collect();
         // Registered before the stop signal is looked at, so an eject that
         // stops the reads and then waits never misses this one.
         let _running = CAPTURE_READS.enter();
-        rawtonic_ingest::capture::capture_stamps(&paths, || capture_read_stopped(grid))
+        rawtonic_ingest::capture::capture_stamps(&paths, || capture_read_stopped(generation))
     })
     .await
-    .map_err(|e| e.to_string())
+    .map_err(|e| e.to_string())?;
+    if generation < CAPTURE_GRID.load(Ordering::Acquire) {
+        return Err("stale".into());
+    }
+    Ok(stamps)
 }
 
 /// The name the ingest would give `source` with `template` (counter
@@ -2919,13 +2934,13 @@ mod tests {
     /// restart reads run one after the other.
     static CAPTURE_STATE: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-    fn dialog_scan(dir: &std::path::Path, resolve_duplicates: Option<bool>) {
+    fn dialog_scan(dir: &std::path::Path, resolve_duplicates: Option<bool>) -> super::IngestScan {
         tauri::async_runtime::block_on(super::session_ingest_scan(
             None,
             vec![dir.to_string_lossy().into_owned()],
             resolve_duplicates,
         ))
-        .unwrap();
+        .unwrap()
     }
 
     /// An import or an eject stops the grid's capture-time read; the next
@@ -2938,31 +2953,89 @@ mod tests {
         let photo = tmp.path().join("a.jpg");
         std::fs::write(&photo, b"not a real photograph").unwrap();
         let path = photo.to_string_lossy().into_owned();
-        let times = |paths: Vec<String>| {
-            tauri::async_runtime::block_on(super::session_ingest_capture_times(paths)).unwrap()
+        let times = |paths: Vec<String>, generation: u64| {
+            tauri::async_runtime::block_on(super::session_ingest_capture_times(paths, generation))
+                .unwrap()
         };
-        dialog_scan(tmp.path(), None);
+        let first = dialog_scan(tmp.path(), None);
         assert!(
-            times(vec![path.clone()])[0].is_some(),
+            times(vec![path.clone()], first.generation)[0].is_some(),
             "a fresh dialog reads"
         );
         super::stop_capture_reads();
         assert_eq!(
-            times(vec![path.clone()]),
+            times(vec![path.clone()], first.generation),
             vec![None],
             "stopped: nothing read"
         );
         // Develop's duplicate check of an external photo is no dialog.
         dialog_scan(tmp.path(), Some(true));
         assert_eq!(
-            times(vec![path.clone()]),
+            times(vec![path.clone()], first.generation),
             vec![None],
             "a foreign scan does not lift the stop"
         );
-        dialog_scan(tmp.path(), None);
+        let second = dialog_scan(tmp.path(), None);
         assert!(
-            times(vec![path])[0].is_some(),
+            times(vec![path], second.generation)[0].is_some(),
             "read again after a dialog's scan"
+        );
+    }
+
+    /// A capture-time request queued under an older scan's generation is
+    /// dropped without reading any files once a newer scan has started (IMPD5T).
+    #[test]
+    fn a_stale_generation_capture_time_request_reads_no_files() {
+        let _serial = CAPTURE_STATE.lock().unwrap_or_else(|e| e.into_inner());
+        let tmp = tempfile::tempdir().unwrap();
+        let photo = tmp.path().join("a.jpg");
+        std::fs::write(&photo, b"not a real photograph").unwrap();
+        let path = photo.to_string_lossy().into_owned();
+        let old = dialog_scan(tmp.path(), None);
+        let new = dialog_scan(tmp.path(), None);
+        assert!(new.generation > old.generation);
+        let stale = tauri::async_runtime::block_on(super::session_ingest_capture_times(
+            vec![path.clone()],
+            old.generation,
+        ));
+        assert_eq!(
+            stale,
+            Err("stale".to_string()),
+            "stale token: dropped without reading"
+        );
+        let current = tauri::async_runtime::block_on(super::session_ingest_capture_times(
+            vec![path],
+            new.generation,
+        ))
+        .unwrap();
+        assert!(current[0].is_some(), "current token: reads as normal");
+    }
+
+    /// A failing scan (for instance an offline catalog) leaves `CAPTURE_GRID`
+    /// unchanged, so capture-time requests for the open grid do not turn stale.
+    #[test]
+    fn a_failing_scan_keeps_the_previous_capture_time_generation_valid() {
+        let _serial = CAPTURE_STATE.lock().unwrap_or_else(|e| e.into_inner());
+        let tmp = tempfile::tempdir().unwrap();
+        let photo = tmp.path().join("a.jpg");
+        std::fs::write(&photo, b"not a real photograph").unwrap();
+        let path = photo.to_string_lossy().into_owned();
+        let first = dialog_scan(tmp.path(), None);
+        let missing_library = tmp.path().join("missing-library");
+        let failed = tauri::async_runtime::block_on(super::session_ingest_scan(
+            Some(missing_library.to_string_lossy().into_owned()),
+            vec![tmp.path().to_string_lossy().into_owned()],
+            None,
+        ));
+        assert!(failed.is_err(), "missing library should fail the scan");
+        let current = tauri::async_runtime::block_on(super::session_ingest_capture_times(
+            vec![path],
+            first.generation,
+        ))
+        .unwrap();
+        assert!(
+            current[0].is_some(),
+            "previous generation stays valid after a failed scan"
         );
     }
 

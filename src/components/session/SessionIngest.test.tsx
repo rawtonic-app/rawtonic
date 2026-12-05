@@ -310,6 +310,120 @@ describe('Dropping photographs onto the window', () => {
     );
   });
 
+  it('passes the scan generation token with capture-time requests (IMPD5T)', async () => {
+    const base = vi.mocked(invoke).getMockImplementation()!;
+    vi.mocked(invoke).mockImplementation(async (command, args) => {
+      if (command === 'session_ingest_scan') {
+        return { files: scanned, truncated: false, generation: 42 };
+      }
+      if (command === 'session_ingest_capture_times') {
+        return (args as { paths: string[] }).paths.map(() => ({
+          time: '2026-10-01T09:00:00',
+          subsec: null,
+          dateSource: 'original'
+        }));
+      }
+      return base(command, args);
+    });
+    await open();
+    drop(['/Volumes/CARD/DCIM']);
+    await waitFor(() =>
+      expect(invoke).toHaveBeenCalledWith('session_ingest_capture_times', expect.objectContaining({ generation: 42 }))
+    );
+  });
+
+  it('retries paths whose capture-time batch was rejected as stale when a newer scan arrives (IMPD5T)', async () => {
+    const base = vi.mocked(invoke).getMockImplementation()!;
+    let scanCount = 0;
+    vi.mocked(invoke).mockImplementation(async (command, args) => {
+      if (command === 'session_ingest_scan') {
+        scanCount++;
+        return scanCount === 1
+          ? { files: scanned, truncated: false, generation: 10 }
+          : {
+              files: [{ path: '/Volumes/CARD2/D.ARW', size: 1_000_000, duplicate: false }],
+              truncated: false,
+              generation: 11
+            };
+      }
+      if (command === 'session_ingest_capture_times') {
+        const { paths, generation } = args as { paths: string[]; generation: number };
+        if (generation < 11) throw 'stale';
+        return paths.map((path) => ({
+          time: path.endsWith('C.ARW') ? '2026-10-01T09:00:00' : '2026-10-01T10:00:00',
+          subsec: null,
+          dateSource: 'original'
+        }));
+      }
+      return base(command, args);
+    });
+    await open();
+    drop(['/Volumes/CARD/DCIM']);
+    await waitFor(() => expect(screen.getAllByRole('checkbox', { name: /\.ARW$/ })).toHaveLength(3));
+    await waitFor(() =>
+      expect(invoke).toHaveBeenCalledWith('session_ingest_capture_times', expect.objectContaining({ generation: 10 }))
+    );
+    drop(['/Volumes/CARD2']);
+    await waitFor(() =>
+      expect(screen.getAllByRole('checkbox', { name: /\.ARW$/ }).map((box) => box.getAttribute('aria-label'))).toEqual([
+        'C.ARW',
+        'A.ARW',
+        'B.ARW',
+        'D.ARW'
+      ])
+    );
+  });
+
+  it('keeps the newest scan generation when overlapping scans finish out of order (IMPD5T)', async () => {
+    const base = vi.mocked(invoke).getMockImplementation()!;
+    let finishFirst!: (value: unknown) => void;
+    let scanCount = 0;
+    vi.mocked(invoke).mockImplementation(async (command, args) => {
+      if (command === 'session_ingest_scan') {
+        scanCount++;
+        if (scanCount === 1) {
+          return await new Promise((resolve) => {
+            finishFirst = resolve;
+          });
+        }
+        return {
+          files: [{ path: '/Volumes/CARD2/D.ARW', size: 1_000_000, duplicate: false }],
+          truncated: false,
+          generation: 21
+        };
+      }
+      if (command === 'session_ingest_capture_times') {
+        return (args as { paths: string[] }).paths.map(() => ({
+          time: '2026-10-01T09:00:00',
+          subsec: null,
+          dateSource: 'original'
+        }));
+      }
+      return base(command, args);
+    });
+    await open();
+    drop(['/Volumes/CARD/DCIM']);
+    await waitFor(() => expect(finishFirst).toBeTypeOf('function'));
+    drop(['/Volumes/CARD2']);
+    await waitFor(() =>
+      expect(invoke).toHaveBeenCalledWith('session_ingest_capture_times', expect.objectContaining({ generation: 21 }))
+    );
+    finishFirst({ files: scanned, truncated: false, generation: 20 });
+    await waitFor(() =>
+      expect(invoke).toHaveBeenCalledWith(
+        'session_ingest_capture_times',
+        expect.objectContaining({
+          paths: expect.arrayContaining(['/Volumes/CARD/DCIM/A.ARW']),
+          generation: 21
+        })
+      )
+    );
+    expect(invoke).not.toHaveBeenCalledWith(
+      'session_ingest_capture_times',
+      expect.objectContaining({ generation: 20 })
+    );
+  });
+
   it("opens the ingest dialog with the dropped files' previews, and copies only the checked ones", async () => {
     const user = userEvent.setup();
     const navigate = await open();
