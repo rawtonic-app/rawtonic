@@ -7567,6 +7567,93 @@ fn display_targets_follow_current_image_without_retaining_peak() {
 }
 
 #[test]
+#[ignore = "requires a native GPU; a display render that is not bound leaves the shown texture"]
+fn a_display_frame_that_is_not_bound_never_writes_the_shown_texture() {
+    // ASPF2 review r1: the output texture of a frame size is reused and may
+    // be the one shown. A frame not bound to the display (here: there is no
+    // display; in the app: a frame of a photograph stepped past) must leave
+    // its pixels, or the next redraw of the shown frame draws the refused one.
+    let context = context();
+    let (width, height) = (64, 48);
+    let photo = DynamicImage::ImageRgba32F(ImageBuffer::from_fn(width, height, |x, y| {
+        Rgba([x as f32 / 64.0, y as f32 / 48.0, 0.4, 1.0])
+    }));
+    let slot = ProcessorSlot::new(None);
+    let cache = Mutex::new(None);
+    // A frame for the display, through the path Develop frames take.
+    let render = || {
+        process_and_get_dynamic_image_inner(
+            &context,
+            &slot,
+            &cache,
+            RenderSource::Image {
+                image: &photo,
+                transform_hash: 1,
+            },
+            RenderRequest {
+                adjustments: get_all_adjustments_from_json(&json!({"exposure":0.7}), true, Some(1)),
+                mask_bitmaps: &[],
+                lut: None,
+                roi: None,
+            },
+            "aspf2_test",
+            RenderOutputPrecision::EightBit,
+            true,
+            None,
+            None,
+            ReadbackShader::Export,
+        )
+        .unwrap();
+    };
+    render();
+    let targets = {
+        let state = slot.lock().unwrap();
+        state
+            .as_ref()
+            .unwrap()
+            .processor
+            .display_targets(width, height)
+    };
+    let shown: Vec<u8> = (0..width * height)
+        .flat_map(|i| [(i % 251) as u8, 17, 99, 255])
+        .collect();
+    let extent = wgpu::Extent3d {
+        width,
+        height,
+        depth_or_array_layers: 1,
+    };
+    context.queue.write_texture(
+        targets.output_texture.as_image_copy(),
+        &shown,
+        wgpu::TexelCopyBufferLayout {
+            offset: 0,
+            bytes_per_row: Some(width * 4),
+            rows_per_image: Some(height),
+        },
+        extent,
+    );
+    render();
+    {
+        let state = slot.lock().unwrap();
+        let processor = &state.as_ref().unwrap().processor;
+        assert!(
+            Arc::ptr_eq(&targets, &processor.display_targets(width, height)),
+            "the second frame reuses the first one's output texture"
+        );
+    }
+    let after = read_texture_data_roi(
+        &context.device,
+        &context.queue,
+        &targets.output_texture,
+        wgpu::Origin3d::ZERO,
+        extent,
+        4,
+    )
+    .unwrap();
+    assert_eq!(after, shown, "a frame not bound wrote the shown texture");
+}
+
+#[test]
 fn latest_analytics_worker_replaces_pending_and_drains_final() {
     use std::sync::mpsc;
     use std::time::Duration;
