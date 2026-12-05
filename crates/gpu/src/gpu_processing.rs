@@ -2838,6 +2838,10 @@ pub struct WgpuDisplay {
     /// asked for or its developed frame arrives: no developed frame of
     /// another photograph (one still in flight) replaces it.
     still_of: Option<String>,
+    /// The photograph asked for last (`release_still_for`): only its
+    /// developed frames are bound, so a late frame of a photograph stepped
+    /// past never shows (ASPF2). None until one is asked for.
+    asked_for: Option<String>,
     /// The viewer's area (device pixels, the proof margin left out) at any
     /// zoom: where the camera preview fits.
     pub viewer_area: Option<[f32; 4]>,
@@ -2859,6 +2863,21 @@ pub fn frame_shows(still_of: Option<&str>, frame: Option<&str>) -> bool {
         (Some(still), Some(frame)) => still == frame,
         _ => true,
     }
+}
+
+/// Whether a developed frame of `frame` is bound to the display: only a
+/// frame of the photograph asked for last (`asked`), and while a still of
+/// `still_of` is shown only that photograph's (`frame_shows`). A frame of a
+/// photograph stepped past, rendered before the step and finished after it,
+/// keeps the frame shown in place (ASPF2: stepping at 80 ms showed one late
+/// frame of the previous photograph). A frame or request of no known
+/// photograph binds as before.
+pub fn frame_binds(asked: Option<&str>, still_of: Option<&str>, frame: Option<&str>) -> bool {
+    let of_asked = match (asked, frame) {
+        (Some(asked), Some(frame)) => asked == frame,
+        _ => true,
+    };
+    of_asked && frame_shows(still_of, frame)
 }
 
 /// The still that holds back other frames once `asked` is asked for: its
@@ -3140,6 +3159,7 @@ impl WgpuDisplay {
             frame_path: None,
             frame_texture: None,
             still_of: None,
+            asked_for: None,
             viewer_area: None,
             camera_cover: None,
             multi: MultiView::default(),
@@ -3373,9 +3393,11 @@ impl WgpuDisplay {
     }
 
     /// A photograph is asked for (`path`): a still of another one no longer
-    /// holds back developed frames.
+    /// holds back developed frames, and only frames of `path` are bound from
+    /// now on (`frame_binds`).
     pub fn release_still_for(&mut self, path: &str) {
         self.still_of = still_after_asking(self.still_of.take(), path);
+        self.asked_for = Some(path.to_string());
         // The camera preview shows one photograph only.
         if self.camera_cover_of().is_some_and(|shown| shown != path) {
             self.camera_cover = None;
@@ -3438,9 +3460,21 @@ impl WgpuDisplay {
     }
 
     /// Whether a developed frame of `frame` (its identity's photograph) may
-    /// replace what is shown.
+    /// replace what is shown (`frame_binds`).
     pub fn shows_frame_of(&self, frame: Option<&str>) -> bool {
-        frame_shows(self.still_of.as_deref(), frame)
+        let binds = frame_binds(self.asked_for.as_deref(), self.still_of.as_deref(), frame);
+        #[cfg(feature = "performance-profiling")]
+        if !binds {
+            log::info!(
+                "[PERF] {}",
+                serde_json::json!({
+                    "stage": "display_frame_refused",
+                    "still": self.still_of.is_some(),
+                    "epoch_ms": crate::performance::epoch_ms()
+                })
+            );
+        }
+        binds
     }
 
     /// Whether the frame shown is a still of `path` (no developed frame of
@@ -16599,7 +16633,28 @@ fn render_dynamic_image(
         submit_final_encoder = true;
     }
 
-    if output_to_display {
+    // Whether this frame is bound to the display is decided before it is
+    // copied to the output texture, and the display stays locked until it
+    // is bound: the output texture of a frame size is reused and may be the
+    // one shown, so a frame that is not bound (of a photograph left, ASPF2)
+    // never writes it, and no request changes between the check and the bind.
+    let mut display_guard =
+        output_to_display.then(|| context.display.lock().unwrap_or_else(|e| e.into_inner()));
+    let binds = display_guard
+        .as_ref()
+        .and_then(|guard| guard.as_ref())
+        // A frame of a photograph left, finished after the next one was
+        // asked for (its still shown or not), is not presented: the frame
+        // shown stays, pixels included.
+        .is_some_and(|display| {
+            display.shows_frame_of(
+                display_identity
+                    .as_ref()
+                    .map(|identity| identity.path.as_str()),
+            )
+        });
+
+    if binds {
         final_encoder.copy_texture_to_texture(
             wgpu::TexelCopyTextureInfo {
                 texture: &display_targets.as_ref().unwrap().working_texture,
@@ -16640,37 +16695,6 @@ fn render_dynamic_image(
         );
     }
 
-    if let Some(analytics) = analytics_config {
-        if let Some(buffer) = async_readback_buffer {
-            let worker = processor.analytics_readback.get_or_init(|| {
-                let device = Arc::clone(&context.device);
-                start_latest_job_worker(move |job| complete_analytics_readback(&device, job))
-            });
-            worker.send(AnalyticsReadbackJob {
-                buffer,
-                width: out_w,
-                height: out_h,
-                padded_bytes_per_row: async_padded_bpr,
-                analytics,
-                space: analytics_space,
-                proof_space: analytics_proof_space,
-                proof_warning: analytics_proof_warning,
-            });
-        } else if let Some(RenderedPixels::U8(pixels)) = analytics_pixels {
-            send_analytics(
-                analytics,
-                analytics_space,
-                analytics_proof_space,
-                analytics_proof_warning,
-                out_w,
-                out_h,
-                pixels,
-            );
-        } else {
-            log::warn!("Skipping analytics for a high-precision CPU readback");
-        }
-    }
-
     #[cfg(feature = "performance-profiling")]
     if output_to_display {
         let counters = device.get_internal_counters().hal;
@@ -16688,16 +16712,7 @@ fn render_dynamic_image(
 
     let mut bound_uncropped = None;
     let mut bound_path: Option<String> = None;
-    if output_to_display
-        && let Some(display) = context
-            .display
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .as_mut()
-        // A frame of the photograph left, finished after the next one's
-        // still was shown, is not presented over it.
-        && display.shows_frame_of(display_identity.as_ref().map(|identity| identity.path.as_str()))
-    {
+    if binds && let Some(display) = display_guard.as_mut().and_then(|guard| guard.as_mut()) {
         display.latest_transform.image_size = [width as f32, height as f32];
         let targets = display_targets.as_ref().unwrap();
         display.latest_transform.texture_size = [targets.width as f32, targets.height as f32];
@@ -16751,6 +16766,13 @@ fn render_dynamic_image(
             "[PERF] {}",
             serde_json::json!({
                 "stage": "display_frame_bound", "frame": display.frame_serial,
+                // Whether the frame is of the photograph asked for last
+                // (None: none asked for, or a frame of no known photograph).
+                "of_asked": display
+                    .asked_for
+                    .as_deref()
+                    .zip(display.frame_path.as_deref())
+                    .map(|(asked, frame)| asked == frame),
                 "epoch_ms": crate::performance::epoch_ms()
             })
         );
@@ -16770,6 +16792,38 @@ fn render_dynamic_image(
                     height: out_h,
                 },
             });
+    }
+    drop(display_guard);
+
+    if let Some(analytics) = analytics_config {
+        if let Some(buffer) = async_readback_buffer {
+            let worker = processor.analytics_readback.get_or_init(|| {
+                let device = Arc::clone(&context.device);
+                start_latest_job_worker(move |job| complete_analytics_readback(&device, job))
+            });
+            worker.send(AnalyticsReadbackJob {
+                buffer,
+                width: out_w,
+                height: out_h,
+                padded_bytes_per_row: async_padded_bpr,
+                analytics,
+                space: analytics_space,
+                proof_space: analytics_proof_space,
+                proof_warning: analytics_proof_warning,
+            });
+        } else if let Some(RenderedPixels::U8(pixels)) = analytics_pixels {
+            send_analytics(
+                analytics,
+                analytics_space,
+                analytics_proof_space,
+                analytics_proof_warning,
+                out_w,
+                out_h,
+                pixels,
+            );
+        } else {
+            log::warn!("Skipping analytics for a high-precision CPU readback");
+        }
     }
 
     // The second window shows the photograph's whole frame (not a zoomed

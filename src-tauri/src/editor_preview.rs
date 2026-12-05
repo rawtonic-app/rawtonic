@@ -4391,7 +4391,10 @@ pub(crate) async fn activate_photo(
         return Ok(Activation::None);
     }
     crate::image_loader::open_source(&state.source, &develop, &path);
-    release_still_for(&app_handle.state::<crate::state::gpu::GpuState>(), &path);
+    release_still_for(
+        &app_handle.state::<crate::state::gpu::GpuState>(),
+        &state.source.current_source,
+    );
     // Its decode kept ahead: developed from it at once (not its proxy).
     if let Some(shown) =
         develop_kept_decode(&app_handle, &path, wanted, viewport, adjustments.clone()).await
@@ -4871,10 +4874,16 @@ fn present_still_of(
     shown
 }
 
-/// A photograph is asked for (`current_source` set to `path`): a still of
-/// another one no longer holds back developed frames
-/// (`WgpuDisplay::release_still_for`).
-pub(crate) fn release_still_for(gpu: &crate::state::gpu::GpuState, path: &str) {
+/// A photograph was asked for (`open_source` set `current`): a still of
+/// another one no longer holds back developed frames, and only frames of it
+/// are bound (`WgpuDisplay::release_still_for`). `current` is read while the
+/// display is locked (the order `present_if_current` takes them in), so of
+/// two photographs opened at once the display ends with the one that is
+/// open, whichever call comes last (ASPF2).
+pub(crate) fn release_still_for(
+    gpu: &crate::state::gpu::GpuState,
+    current: &std::sync::Mutex<String>,
+) {
     if let Some(context) = gpu.context_lock().as_ref()
         && let Some(display) = context
             .display
@@ -4882,7 +4891,8 @@ pub(crate) fn release_still_for(gpu: &crate::state::gpu::GpuState, path: &str) {
             .unwrap_or_else(|e| e.into_inner())
             .as_mut()
     {
-        display.release_still_for(path);
+        let path = current.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        display.release_still_for(&path);
     }
 }
 
