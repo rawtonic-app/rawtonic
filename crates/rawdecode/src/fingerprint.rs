@@ -398,7 +398,6 @@ pub mod synthetic {
             (2, 2),
             &[0, 1, 1, 2],
             &samples,
-            None,
             Some(default_scale),
             &[],
         )
@@ -420,9 +419,11 @@ pub mod synthetic {
             cfa_size,
             cfa,
             samples,
-            opcode_list3,
             None,
-            &[],
+            &opcode_list3
+                .map(|list| (51022, list))
+                .into_iter()
+                .collect::<Vec<_>>(),
         )
     }
 
@@ -435,16 +436,7 @@ pub mod synthetic {
         samples: &[u16],
         map: &[u8],
     ) -> Vec<u8> {
-        mosaic_dng_tagged(
-            width,
-            height,
-            cfa_size,
-            cfa,
-            samples,
-            None,
-            None,
-            &[(52525, map)],
-        )
+        mosaic_dng_tagged(width, height, cfa_size, cfa, samples, None, &[(52525, map)])
     }
 
     fn mosaic_dng_tagged(
@@ -453,8 +445,8 @@ pub mod synthetic {
         cfa_size: (u16, u16),
         cfa: &[u8],
         samples: &[u16],
-        opcode_list3: Option<&[u8]>,
         default_scale: Option<[(u32, u32); 2]>,
+        // Tags of type UNDEFINED (OpcodeList3, ProfileGainTableMap, ...).
         undefined: &[(u16, &[u8])],
     ) -> Vec<u8> {
         assert_eq!(samples.len(), (width * height) as usize);
@@ -506,9 +498,6 @@ pub mod synthetic {
             (50730, V::SRational(vec![(1, 2)])),
             (50778, V::Short(vec![21])),
         ];
-        if let Some(list) = opcode_list3 {
-            tags.push((51022, V::Undefined(list.to_vec())));
-        }
         if let Some(scale) = default_scale {
             tags.push((50718, V::Rational(scale.to_vec())));
         }
