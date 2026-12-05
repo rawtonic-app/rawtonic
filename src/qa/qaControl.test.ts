@@ -1,9 +1,14 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { elementName, findElements, handleQaRequest, snapshot } from './qaControl';
+import { invoke } from '@tauri-apps/api/core';
 import { useEditorStore } from '../store/useEditorStore';
 
 vi.mock('@tauri-apps/api/event', () => ({ emit: vi.fn(), listen: vi.fn() }));
+vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }));
+vi.mock('../hooks/useAiMasking', () => ({
+  getTransformAdjustments: (adjustments: object) => ({ ...adjustments })
+}));
 
 function layout(element: Element, x: number, y: number, width: number, height: number) {
   element.getBoundingClientRect = () =>
@@ -159,6 +164,91 @@ describe('QA control bridge', () => {
       bytes: '[Uint8Array 8 bytes]',
       set: ['x']
     });
+  });
+});
+
+describe('ai.object_click', () => {
+  const photo = (over: object = {}) =>
+    ({ path: '/QA/ZZZ.NEF', width: 6000, height: 4000, isReady: true, ...over }) as never;
+  const open = (image: unknown, adjustments: object = {}) =>
+    useEditorStore.setState({
+      selectedImage: image as never,
+      adjustments: {
+        orientationSteps: 0,
+        rotation: 0,
+        flipHorizontal: false,
+        flipVertical: false,
+        ...adjustments
+      } as never
+    });
+  afterEach(() => {
+    vi.mocked(invoke).mockReset();
+    useEditorStore.setState({ selectedImage: null });
+  });
+
+  it('asks the backend as a click on the photo does, at once, and reports the answer later', async () => {
+    let answer!: (value: unknown) => void;
+    vi.mocked(invoke).mockImplementation(() => new Promise((resolve) => (answer = resolve)));
+    open(photo());
+    const started = await handleQaRequest('ai.object_click', { x: 0.5, y: 0.25 });
+    expect(started).toMatchObject({ status: 'running', prompt: { type: 'point', x: 3000, y: 1000 } });
+    expect(invoke).toHaveBeenCalledWith(
+      'generate_ai_subject_mask',
+      expect.objectContaining({
+        path: '/QA/ZZZ.NEF',
+        startPoint: [3000, 1000],
+        endPoint: [3000, 1000],
+        prompts: [{ type: 'point', x: 3000, y: 1000 }],
+        orientationSteps: 0
+      })
+    );
+    await expect(handleQaRequest('ai.object_click', { x: 0.1, y: 0.1 })).rejects.toThrow(/still running/);
+    expect(await handleQaRequest('ai.object_click_result', {})).toMatchObject({ status: 'running' });
+    answer({ maskDataBase64: 'AAAA', startX: 3000 });
+    await vi.waitFor(async () =>
+      expect(await handleQaRequest('ai.object_click_result', {})).toMatchObject({
+        status: 'done',
+        answer_keys: ['maskDataBase64', 'startX']
+      })
+    );
+    const done = (await handleQaRequest('ai.object_click_result', {})) as {
+      elapsed_ms: number;
+      ended_epoch_ms: number;
+    };
+    expect(done.elapsed_ms).toBeGreaterThanOrEqual(0);
+    expect(done.ended_epoch_ms).toBeGreaterThanOrEqual(0);
+  });
+
+  it('draws a box in the turned photo and keeps a failure for the reader', async () => {
+    vi.mocked(invoke).mockRejectedValue('waiting for memory gave up');
+    open(photo(), { orientationSteps: 1 });
+    await handleQaRequest('ai.object_click', { x: 0.1, y: 0.2, x2: 0.6, y2: 0.8, exclude: true });
+    expect(invoke).toHaveBeenCalledWith(
+      'generate_ai_subject_mask',
+      expect.objectContaining({
+        startPoint: [400, 1200],
+        endPoint: [2400, 4800],
+        orientationSteps: 1,
+        prompts: [{ type: 'box', startX: 400, startY: 1200, endX: 2400, endY: 4800, exclude: true }]
+      })
+    );
+    await vi.waitFor(async () =>
+      expect(await handleQaRequest('ai.object_click_result', {})).toMatchObject({
+        status: 'error',
+        error: 'waiting for memory gave up'
+      })
+    );
+  });
+
+  it('refuses without a ready photo or with points outside the photo', async () => {
+    useEditorStore.setState({ selectedImage: null });
+    await expect(handleQaRequest('ai.object_click', { x: 0.5, y: 0.5 })).rejects.toThrow(/no photo/);
+    open(photo({ isReady: false }));
+    await expect(handleQaRequest('ai.object_click', { x: 0.5, y: 0.5 })).rejects.toThrow(/no photo/);
+    open(photo());
+    await expect(handleQaRequest('ai.object_click', { x: 1.5, y: 0.5 })).rejects.toThrow(/x must be/);
+    await expect(handleQaRequest('ai.object_click', { x: 0.5, y: 0.5, x2: 0.7 })).rejects.toThrow(/y2 must be/);
+    expect(invoke).not.toHaveBeenCalled();
   });
 });
 
