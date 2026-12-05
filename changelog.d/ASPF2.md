@@ -1,3 +1,0 @@
-### Fixes
-
-- **Stepping quickly through photos in Develop no longer flashes the photo you just left.** A frame of the previous photo that was still being developed when you stepped on could appear for a moment (fitted since the previous fix). Now the viewer only shows frames of the photo you asked for last and keeps the current frame otherwise. In the app's display log on a Mac mini (frames handed to the window server, not a screen recording), 300 steps at 80 and 150 ms between portrait and landscape X-H2S, X-H1 and X-S10 photos showed 46 frames of another photo than the one asked for before and none after. The check is in display code shared by macOS, Windows and Linux; it was measured on macOS only.

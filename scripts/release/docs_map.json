@@ -85,6 +85,10 @@
     },
     "shortcuts": {
       "paths": ["src/utils/keyboardUtils.ts"]
+    },
+    "negative": {
+      "paths": ["src/components/studio/StudioNegative.tsx", "crates/engine/src/negative.rs"],
+      "terms": ["Negative", "Film base", "Print exposure", "Print grade", "Density balance"]
     }
   }
 }
