@@ -1383,6 +1383,34 @@ pub async fn get_or_init_sam_models(
     sam_models(app_handle, ai_state, true, true).await
 }
 
+/// `get_or_init_sam_models` for a click that holds the models its memory
+/// grant counted as loaded (`held`): those, even when the cache let them go
+/// meanwhile, so it loads nothing beyond its grant (G74 OBJW2).
+pub async fn sam_models_held(
+    app_handle: &tauri::AppHandle,
+    ai_state: &AiState,
+    held: Option<Arc<SamModels>>,
+) -> Result<Arc<SamModels>> {
+    match held {
+        Some(models) => {
+            prepare_beside(app_handle, &models, true);
+            Ok(models)
+        }
+        None => get_or_init_sam_models(app_handle, ai_state).await,
+    }
+}
+
+/// On the ONNX encoder (macOS): its Core ML program is prepared beside the
+/// loaded `models` (`prepare_sam_core_ml`; `fetch`: its files may be
+/// downloaded).
+fn prepare_beside(app_handle: &tauri::AppHandle, models: &SamModels, fetch: bool) {
+    #[cfg(target_os = "macos")]
+    if matches!(models.encoder, SamEncoder::Onnx(_)) {
+        prepare_sam_core_ml(app_handle, fetch);
+    }
+    let _ = (app_handle, models, fetch);
+}
+
 /// `get_or_init_sam_models`; with `download` false only installed files
 /// are loaded (an error when one is missing), with `fetch_core_ml` false
 /// the Core ML program is prepared only from installed files.
@@ -1398,14 +1426,8 @@ pub(crate) async fn sam_models(
             .as_ref()
             .and_then(|state| state.sam_models.clone())
     };
-    // On the ONNX encoder (macOS): its Core ML program is prepared beside it.
-    let prepare = |models: &SamModels| {
-        #[cfg(target_os = "macos")]
-        if matches!(models.encoder, SamEncoder::Onnx(_)) {
-            prepare_sam_core_ml(app_handle, download && fetch_core_ml);
-        }
-        let _ = (models, fetch_core_ml);
-    };
+    let prepare =
+        |models: &SamModels| prepare_beside(app_handle, models, download && fetch_core_ml);
     if let Some(models) = loaded() {
         prepare(&models);
         return Ok(models);

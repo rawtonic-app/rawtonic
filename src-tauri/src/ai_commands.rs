@@ -12,8 +12,8 @@ use crate::ai_processing::{
     AI_MASKS_KEPT, AiDepthMaskParameters, AiForegroundMaskParameters, AiSkyMaskParameters,
     AiSubjectMaskParameters, CachedDepthMap, CachedLandscape, CachedMask, ImageEmbeddings,
     SamModels, SamPrompt, generate_image_embeddings, get_or_init_depth_model,
-    get_or_init_sam_models, get_or_init_sky_model, mask_model_installed, run_depth_anything_model,
-    run_sam_decoder, run_sam_decoder_prompts, run_sky_seg_model, subject_selection,
+    get_or_init_sky_model, mask_model_installed, run_depth_anything_model, run_sam_decoder,
+    run_sam_decoder_prompts, run_sky_seg_model, subject_selection,
 };
 use crate::app_state::{AiTaskGuard, AiTaskToken, AppState};
 use crate::cache_utils::GEOMETRY_KEYS;
@@ -594,7 +594,8 @@ pub async fn generate_ai_subject_mask(
     // It starts only when that fits, telling the photographer while it
     // waits (G74 OBJW1, as Subject and Sky), and takes the models' load
     // turn only once granted (a wait for memory holds no turn).
-    let (_reservation, _load_turn) = admit_object_click(
+    // The inputs it was granted on stay held through their use (OBJW2).
+    let (_reservation, _load_turn, held) = admit_object_click(
         &app_handle,
         &state,
         &ai_state,
@@ -604,7 +605,7 @@ pub async fn generate_ai_subject_mask(
         &|| cancel_flag.is_some_and(|t| t.is_cancelled()),
     )
     .await?;
-    let models = get_or_init_sam_models(&app_handle, &ai_state)
+    let models = crate::ai_processing::sam_models_held(&app_handle, &ai_state, held.models.clone())
         .await
         .map_err(CommandError::from)?;
 
@@ -622,8 +623,10 @@ pub async fn generate_ai_subject_mask(
         cancel_flag,
         Some(&path),
         rawtonic_gpu::memory_turns::AiRun::Asked,
+        Some(&held),
     )
     .await?;
+    drop(held);
     let ready = started.elapsed().as_millis();
 
     if cancel_flag.as_ref().is_some_and(|t| t.is_cancelled()) {
@@ -829,7 +832,9 @@ async fn sam_load_turn(
 /// `kind`: `AiRun::Ahead` or `AiRun::Pending` when computed ahead of a click
 /// (a photo opened, the masking tools), so it waits for an idle shader
 /// compile where they take turns instead of stopping it; `Pending` when it
-/// holds the photographer's grant in the memory budget (AISUB1).
+/// holds the photographer's grant in the memory budget (AISUB1). `held`: the
+/// inputs a click holds (`ObjectClickInputs`), used before the caches for
+/// the same decoded photo.
 #[allow(clippy::too_many_arguments)]
 async fn sam_embeddings(
     state: &tauri::State<'_, AppState>,
@@ -841,6 +846,7 @@ async fn sam_embeddings(
     cancel: Option<&Arc<AiTaskToken>>,
     asked: Option<&str>,
     kind: rawtonic_gpu::memory_turns::AiRun,
+    held: Option<&ObjectClickInputs>,
 ) -> Result<(ImageEmbeddings, Arc<image::DynamicImage>, bool), CommandError> {
     let mut _encode = wait_turn(&ai_state.sam_encode_lock, cancel).await?;
     // Keyed by the photo actually loaded, not the caller's path: a
@@ -852,20 +858,29 @@ async fn sam_embeddings(
         ensure_photo(&loaded.path, asked)?;
     }
     let path_hash = geometry_key(&loaded, js_adjustments);
+    let held = held.filter(|held| Arc::ptr_eq(&held.image, &loaded.image));
     let (mask_source, source_is_raw) = (loaded.image, loaded.is_raw);
     let cached = || {
-        lock_recover(&ai_state.models)
-            .as_ref()
-            .and_then(|ai| ai.embeddings.clone())
-            .filter(|e| e.path_hash == path_hash)
+        let held = held.and_then(|held| held.embeddings.clone());
+        held.filter(|e| e.path_hash == path_hash).or_else(|| {
+            lock_recover(&ai_state.models)
+                .as_ref()
+                .and_then(|ai| ai.embeddings.clone())
+                .filter(|e| e.path_hash == path_hash)
+        })
     };
-    let warped_image = crate::editor_preview::cached_full_warped_image(
-        app_handle,
-        mask_source,
-        source_is_raw,
-        js_adjustments.clone(),
-    )
-    .await?;
+    let warped_image = match held.and_then(|held| held.warped.clone()) {
+        Some(warped) => warped,
+        None => {
+            crate::editor_preview::cached_full_warped_image(
+                app_handle,
+                mask_source,
+                source_is_raw,
+                js_adjustments.clone(),
+            )
+            .await?
+        }
+    };
     if let Some(embeddings) = cached() {
         return Ok((embeddings, warped_image, source_is_raw));
     }
@@ -1208,6 +1223,7 @@ pub async fn precompute_ai_subject_mask(
             (true, true) => rawtonic_gpu::memory_turns::AiRun::Pending,
             (true, false) => rawtonic_gpu::memory_turns::AiRun::Ahead,
         },
+        None,
     )
     .await
     {
@@ -2600,10 +2616,10 @@ fn object_encoding_need(
     js_adjustments: &serde_json::Value,
 ) -> u64 {
     let photo = lock_recover(&state.source.original_image).clone();
-    let (pixels, warp_shared) = photo.map_or((0, true), |loaded| {
-        warped_image_size(app_handle, &loaded, js_adjustments)
+    let warp = photo.map_or(WarpBuild::SHARED, |loaded| {
+        warp_build(app_handle, &loaded, js_adjustments)
     });
-    object_encoding_peak(sam_models_loaded(ai_state), pixels, warp_shared)
+    object_encoding_peak(sam_models_loaded(ai_state), warp)
 }
 
 fn sam_models_loaded(ai_state: &AiState) -> bool {
@@ -2612,43 +2628,90 @@ fn sam_models_loaded(ai_state: &AiState) -> bool {
         .is_some_and(|ai| ai.sam_models.is_some())
 }
 
-/// The decoded photo `loaded`'s pixels and whether its full-resolution
-/// warped image with `js_adjustments`' geometry is shared (cached or being
-/// built), so nothing builds it again.
-fn warped_image_size(
-    app_handle: &tauri::AppHandle,
+/// What building the photo's full-resolution warped image adds to memory
+/// (`mask_generation::prepare_shared_warped_mask_image`), each of its
+/// buffers counted as for Subject (`WARP_BYTES_PER_PIXEL`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct WarpBuild {
+    /// While it builds: a RAW whose geometry warps holds its processed copy
+    /// beside the warp's output, two buffers (G74 OBJW2, AIOBJ1 should_fix).
+    peak: u64,
+    /// Its result, kept while the image is used.
+    kept: u64,
+}
+
+impl WarpBuild {
+    /// Cached or being built: nothing to build.
+    const SHARED: Self = Self { peak: 0, kept: 0 };
+
+    /// The build of a photo of `pixels` with `buffers`.
+    fn of(pixels: u64, buffers: crate::mask_generation::WarpedMaskBuffers) -> Self {
+        let bytes = |n: u64| {
+            pixels
+                .saturating_mul(WARP_BYTES_PER_PIXEL)
+                .saturating_mul(n)
+        };
+        Self {
+            peak: bytes(buffers.peak),
+            kept: bytes(buffers.kept),
+        }
+    }
+}
+
+/// The build of the decoded photo `loaded`'s full-resolution warped image
+/// with `js_adjustments`' geometry (`WarpBuild::of`), built from scratch.
+fn warp_build_unshared(
     loaded: &crate::state::source::LoadedImage,
     js_adjustments: &serde_json::Value,
-) -> (u64, bool) {
-    (
+) -> WarpBuild {
+    WarpBuild::of(
         u64::from(loaded.image.width()) * u64::from(loaded.image.height()),
-        crate::editor_preview::full_warped_image_shared(
-            &app_handle.state::<crate::state::develop::DevelopSession>(),
-            loaded,
+        crate::mask_generation::warped_mask_image_buffers(
+            &loaded.image,
+            loaded.is_raw,
             js_adjustments,
         ),
     )
 }
 
-/// `object_encoding_need` from whether the model is loaded, the photo's
-/// `pixels` and whether its warped image is shared (cached or being built).
-/// The warped image counts as for Subject (`WARP_BYTES_PER_PIXEL`): with
-/// Subject and Sky absent or not run yet the encoding builds it, and it was
-/// not counted (MEMOE1: 24 MP CR3, ONNX Runtime CPU encoder on a Mac mini
-/// M4 Pro, +1.26–1.87 GB cold beside nothing else, against 1.0 GB
-/// estimated).
-fn object_encoding_peak(model_loaded: bool, pixels: u64, warp_shared: bool) -> u64 {
-    let encoder = crate::ai_ahead::estimated_peak(
-        crate::ai_ahead::AheadJob::ObjectEncoding,
-        rawtonic_onnx::models_run_on_cpu_only(),
-        model_loaded,
+/// `warp_build_unshared`, or nothing when that warped image is shared
+/// (cached or being built).
+fn warp_build(
+    app_handle: &tauri::AppHandle,
+    loaded: &crate::state::source::LoadedImage,
+    js_adjustments: &serde_json::Value,
+) -> WarpBuild {
+    let shared = crate::editor_preview::full_warped_image_shared(
+        &app_handle.state::<crate::state::develop::DevelopSession>(),
+        loaded,
+        js_adjustments,
     );
-    let warp = if warp_shared {
-        0
+    if shared {
+        WarpBuild::SHARED
     } else {
-        pixels.saturating_mul(WARP_BYTES_PER_PIXEL)
+        warp_build_unshared(loaded, js_adjustments)
+    }
+}
+
+/// `object_encoding_need` from whether the model is loaded and the warped
+/// image's build (`WarpBuild`). The warped image counts as for Subject
+/// (`WARP_BYTES_PER_PIXEL`): with Subject and Sky absent or not run yet the
+/// encoding builds it, and it was not counted (MEMOE1: 24 MP CR3, ONNX
+/// Runtime CPU encoder on a Mac mini M4 Pro, +1.26–1.87 GB cold beside
+/// nothing else, against 1.0 GB estimated). It is built before the encoder
+/// runs, beside the model: the peak is the larger of the build and the run
+/// with the image it keeps.
+fn object_encoding_peak(model_loaded: bool, warp: WarpBuild) -> u64 {
+    let peak = |loaded| {
+        crate::ai_ahead::estimated_peak(
+            crate::ai_ahead::AheadJob::ObjectEncoding,
+            rawtonic_onnx::models_run_on_cpu_only(),
+            loaded,
+        )
     };
-    encoder.saturating_add(warp)
+    let run = peak(true);
+    let model = if model_loaded { 0 } else { peak(false) - run };
+    model.saturating_add(run.saturating_add(warp.kept).max(warp.peak))
 }
 
 /// The memory budget's label of the warped-image rebuild a click or box on
@@ -2658,12 +2721,13 @@ fn object_encoding_peak(model_loaded: bool, pixels: u64, warp_shared: bool) -> u
 const OBJECT_CLICK_WARP_LABEL: &str = "AI object selection warped image";
 
 /// The memory budget's request of a click or box on the photo
-/// (`admit_object_click`) for a photo of `pixels` whose warped image is
-/// `warp_shared` or not: the encoding's peak (`object_encoding_peak`), one
+/// (`admit_object_click`) whose warped image takes `warp` to build (nothing
+/// when it is shared): the encoding's peak (`object_encoding_peak`), one
 /// heavy run at a time; with the photo's encoding `cached` the rebuild of
 /// the full-resolution warped image the decoder refines with, which
-/// `sam_embeddings` builds again once the caches let it go (G74 AIOBJ1,
-/// 12 B/px as the encoding counts it), and nothing when that is shared.
+/// `sam_embeddings` builds again once the caches let it go (G74 AIOBJ1), at
+/// its build's peak (two buffers for a RAW whose geometry warps, OBJW2),
+/// and nothing when that is shared or is the photo itself.
 /// The warped image alone has its own label (`OBJECT_CLICK_WARP_LABEL`):
 /// the broker corrects an estimate by the peak last measured for its label,
 /// and an encoder run's must not raise it (review r1).
@@ -2675,24 +2739,19 @@ fn object_click_request(
     label: &'static str,
     cached: bool,
     model_loaded: bool,
-    pixels: u64,
-    warp_shared: bool,
+    warp: WarpBuild,
 ) -> Option<rawtonic_runtime::memory_budget::Request> {
     use rawtonic_runtime::memory_budget::{ASKED_WAITS_FOR_VISIBLE, Class, Request};
     let request = if cached {
-        if warp_shared {
+        if warp.peak == 0 {
             return None;
         }
-        Request::new(
-            Class::Asked,
-            OBJECT_CLICK_WARP_LABEL,
-            pixels.saturating_mul(WARP_BYTES_PER_PIXEL),
-        )
+        Request::new(Class::Asked, OBJECT_CLICK_WARP_LABEL, warp.peak)
     } else {
         Request::new(
             Class::Asked,
             label,
-            object_encoding_peak(model_loaded, pixels, warp_shared),
+            object_encoding_peak(model_loaded, warp),
         )
         .exclusive()
     };
@@ -2703,53 +2762,128 @@ fn object_click_request(
     )
 }
 
-/// Whether a click granted `granted` must ask again because the photo's
-/// caches changed since: `now` (`object_click_request` read again) needs
-/// more, or is an encoder run (exclusive) where the grant was only the
-/// warped image. The SAM encoding or the warped image let go while the
-/// click waited would otherwise run under the smaller grant (G74 OBJW1,
+/// Whether a click granted `granted` (None: it reserved nothing) must ask
+/// again because the photo's caches changed since: `now`
+/// (`object_click_request` from what it holds) needs more, or is an
+/// encoder run (exclusive) where the grant was only the warped image. The
+/// SAM encoding, the models or the warped image let go while the click
+/// waited would otherwise be built under the smaller grant (G74 OBJW1,
 /// AIOBJ1 should_fix); nothing to reserve any more, or less, keeps it.
 fn object_click_needs_more(
-    granted: &rawtonic_runtime::memory_budget::Request,
+    granted: Option<&rawtonic_runtime::memory_budget::Request>,
     now: Option<&rawtonic_runtime::memory_budget::Request>,
 ) -> bool {
-    now.is_some_and(|now| now.need > granted.need || (now.exclusive && !granted.exclusive))
+    match (granted, now) {
+        (_, None) => false,
+        (None, Some(_)) => true,
+        (Some(granted), Some(now)) => {
+            now.need > granted.need || (now.exclusive && !granted.exclusive)
+        }
+    }
+}
+
+/// The open photo's object-selection inputs a click checked once granted,
+/// held from then through their use (`generate_ai_subject_mask`): the cache
+/// letting one go meanwhile frees nothing and builds nothing beyond the
+/// click's grant (G74 OBJW2, OBJW1 should_fix).
+struct ObjectClickInputs {
+    /// The decoded photo they were read for.
+    image: Arc<image::DynamicImage>,
+    models: Option<Arc<SamModels>>,
+    /// The photo's SAM encoding with the click's geometry.
+    embeddings: Option<ImageEmbeddings>,
+    /// The photo's full-resolution warped image with the click's geometry.
+    warped: Option<Arc<image::DynamicImage>>,
+}
+
+impl ObjectClickInputs {
+    /// Holds what the caches keep now for `loaded` and `js_adjustments`; a
+    /// warped image being built is waited for (`shared_full_warped_image`).
+    async fn hold(
+        app_handle: &tauri::AppHandle,
+        ai_state: &AiState,
+        loaded: &crate::state::source::LoadedImage,
+        js_adjustments: &serde_json::Value,
+    ) -> Self {
+        let warped =
+            crate::editor_preview::shared_full_warped_image(app_handle, loaded, js_adjustments)
+                .await;
+        let path_hash = geometry_key(loaded, js_adjustments);
+        let ai = lock_recover(&ai_state.models);
+        let models = ai.as_ref().and_then(|ai| ai.sam_models.clone());
+        let embeddings = ai
+            .as_ref()
+            .and_then(|ai| ai.embeddings.clone())
+            .filter(|e| e.path_hash == path_hash);
+        drop(ai);
+        Self {
+            image: loaded.image.clone(),
+            models,
+            embeddings,
+            warped,
+        }
+    }
+
+    /// The click's request with only these inputs (`object_click_request`);
+    /// `warp`: the warped image's build when it is not held.
+    fn request(
+        &self,
+        label: &'static str,
+        warp: WarpBuild,
+    ) -> Option<rawtonic_runtime::memory_budget::Request> {
+        object_click_request(
+            label,
+            self.embeddings.is_some(),
+            self.models.is_some(),
+            if self.warped.is_some() {
+                WarpBuild::SHARED
+            } else {
+                warp
+            },
+        )
+    }
 }
 
 /// Admits a click's request (`request_now`, None: nothing to reserve) with
 /// `admit`, which returns its grant and the request it was granted on, or
 /// None when it stopped waiting because the request came to need nothing
 /// (the masking tools' encoding cached the photo's inputs meanwhile, review
-/// r1). Once granted it reads the request again: while it needs more
-/// (`object_click_needs_more`) the grant goes and it asks again with what
-/// the caches hold now.
-async fn admit_object_click_checked<G, Admitted>(
+/// r1). Granted (or with nothing to reserve) it holds the inputs (`hold`,
+/// with the request they need): while that needs more
+/// (`object_click_needs_more`) inputs and grant go and it asks again with
+/// what the caches hold now; otherwise it returns both, so nothing it was
+/// granted on can go before it runs.
+async fn admit_object_click_checked<G, H, Admitted, Held>(
     request_now: impl Fn() -> Option<rawtonic_runtime::memory_budget::Request>,
     mut admit: impl FnMut(rawtonic_runtime::memory_budget::Request) -> Admitted,
-) -> Result<Option<G>, CommandError>
+    mut hold: impl FnMut() -> Held,
+) -> Result<(Option<G>, H), CommandError>
 where
     Admitted: std::future::Future<
             Output = Result<Option<(G, rawtonic_runtime::memory_budget::Request)>, CommandError>,
         >,
+    Held: std::future::Future<Output = (H, Option<rawtonic_runtime::memory_budget::Request>)>,
 {
     loop {
-        let Some(first) = request_now() else {
-            return Ok(None);
+        let granted = match request_now() {
+            None => None,
+            // Nothing needed any more: read again.
+            Some(first) => match admit(first).await? {
+                None => continue,
+                granted => granted,
+            },
         };
-        // Nothing needed any more: read again (None ends it).
-        let Some((granted, asked)) = admit(first).await? else {
-            continue;
-        };
-        let now = request_now();
-        if !object_click_needs_more(&asked, now.as_ref()) {
-            return Ok(Some(granted));
+        let (held, now) = hold().await;
+        let asked = granted.as_ref().map(|(_, asked)| *asked);
+        if !object_click_needs_more(asked.as_ref(), now.as_ref()) {
+            return Ok((granted.map(|(granted, _)| granted), held));
         }
         log::info!(
             "AI object selection: the photo's caches were let go while it waited ({} MB granted, {} MB needed now); asks again",
-            asked.need / MB,
+            asked.map_or(0, |asked| asked.need) / MB,
             now.map_or(0, |now| now.need) / MB
         );
-        drop(granted);
+        drop((held, granted));
     }
 }
 
@@ -2760,8 +2894,9 @@ where
 /// (`sam_load_turn`). It waits until it fits, telling the photographer
 /// (`MEMORY_WAIT_EVENT`, kind "object") and again when the wait ends; a
 /// cancel or a step to another photo stops the wait (`PHOTO_CHANGED`). Once
-/// granted and holding its turn it reads the caches again and asks again
-/// when they were let go meanwhile (`admit_object_click_checked`). The
+/// granted and holding its turn it holds the inputs the caches keep and
+/// asks again when they were let go meanwhile
+/// (`admit_object_click_checked`); the caller uses those inputs. The
 /// encoding computed before the click takes `admit_tools_encoding`.
 async fn admit_object_click(
     app_handle: &tauri::AppHandle,
@@ -2775,19 +2910,23 @@ async fn admit_object_click(
     (
         Option<rawtonic_runtime::memory_budget::Reservation>,
         Option<rawtonic_gpu::memory_turns::AiRunTurn>,
+        ObjectClickInputs,
     ),
     CommandError,
 > {
     use std::sync::atomic::{AtomicBool, Ordering};
     let request_now = || {
-        let (pixels, warp_shared) = warped_image_size(app_handle, loaded, js_adjustments);
         object_click_request(
             label,
             sam_encoding_cached_for(ai_state, loaded, js_adjustments),
             sam_models_loaded(ai_state),
-            pixels,
-            warp_shared,
+            warp_build(app_handle, loaded, js_adjustments),
         )
+    };
+    let hold = || async {
+        let inputs = ObjectClickInputs::hold(app_handle, ai_state, loaded, js_adjustments).await;
+        let now = inputs.request(label, warp_build_unshared(loaded, js_adjustments));
+        (inputs, now)
     };
     let notice = MemoryWait {
         path: loaded.path.clone(),
@@ -2814,33 +2953,37 @@ async fn admit_object_click(
     let stop = || cancelled() || photo_gone() || request_now().is_none();
     let waited_since = std::time::Instant::now();
     let (request_now, photo_gone, stop) = (&request_now, &photo_gone, &stop);
-    let admitted = admit_object_click_checked(request_now, |first| async move {
-        // The request granted: the last one made (the one before when the
-        // caches came to need nothing meanwhile).
-        let last = std::sync::Mutex::new(first);
-        let mut tell = tell;
-        let reservation = admit_asked(
-            || {
-                let request = request_now().unwrap_or(*lock_recover(&last));
-                *lock_recover(&last) = request;
-                request
-            },
-            stop,
-            &mut tell,
-        )
-        .await;
-        let reservation = match reservation {
-            Ok(reservation) => reservation,
-            Err(e) if cancelled() => return Err(e),
-            Err(_) if photo_gone() => {
-                return Err(CommandError::new(ErrorCode::Stale, PHOTO_CHANGED));
-            }
-            Err(_) => return Ok(None),
-        };
-        let turn = sam_load_turn(ai_state, rawtonic_gpu::memory_turns::AiRun::Asked).await;
-        let granted = *lock_recover(&last);
-        Ok(Some(((reservation, turn), granted)))
-    })
+    let admitted = admit_object_click_checked(
+        request_now,
+        |first| async move {
+            // The request granted: the last one made (the one before when the
+            // caches came to need nothing meanwhile).
+            let last = std::sync::Mutex::new(first);
+            let mut tell = tell;
+            let reservation = admit_asked(
+                || {
+                    let request = request_now().unwrap_or(*lock_recover(&last));
+                    *lock_recover(&last) = request;
+                    request
+                },
+                stop,
+                &mut tell,
+            )
+            .await;
+            let reservation = match reservation {
+                Ok(reservation) => reservation,
+                Err(e) if cancelled() => return Err(e),
+                Err(_) if photo_gone() => {
+                    return Err(CommandError::new(ErrorCode::Stale, PHOTO_CHANGED));
+                }
+                Err(_) => return Ok(None),
+            };
+            let turn = sam_load_turn(ai_state, rawtonic_gpu::memory_turns::AiRun::Asked).await;
+            let granted = *lock_recover(&last);
+            Ok(Some(((reservation, turn), granted)))
+        },
+        hold,
+    )
     .await;
     if told.load(Ordering::SeqCst) {
         let _ = app_handle.emit(MEMORY_WAIT_END_EVENT, notice.clone());
@@ -2851,12 +2994,14 @@ async fn admit_object_click(
             );
         }
     }
-    Ok(match admitted? {
-        Some((reservation, turn)) => (Some(reservation), turn),
+    let (granted, inputs) = admitted?;
+    Ok(match granted {
+        Some((reservation, turn)) => (Some(reservation), turn, inputs),
         // Nothing to reserve: the models' load turn still, as before.
         None => (
             None,
             sam_load_turn(ai_state, rawtonic_gpu::memory_turns::AiRun::Asked).await,
+            inputs,
         ),
     })
 }
@@ -4813,32 +4958,106 @@ mod tests {
         );
     }
 
+    /// A 24 MP photo's warped-image build: a RAW without a geometry warp
+    /// (one buffer), with one (two at once, one kept), or shared.
+    fn warp_of(peak: u64, kept: u64) -> super::WarpBuild {
+        super::WarpBuild::of(
+            24_000_000,
+            crate::mask_generation::WarpedMaskBuffers { peak, kept },
+        )
+    }
+
     /// G74 AIOBJ1: a click or box on a photo whose encoding is cached still
     /// builds the full-resolution warped image once the caches let it go
-    /// (`sam_embeddings`): it reserves that, 12 B/px, never refused and not
-    /// as a heavy run; nothing when the warped image is shared. Uncached it
+    /// (`sam_embeddings`): it reserves that, never refused and not as a
+    /// heavy run; nothing when the warped image is shared. Uncached it
     /// reserves the encoding's peak with the decoded photo's warped image.
+    /// OBJW2: a RAW whose geometry warps holds its processed copy beside the
+    /// warp's output, 24 B/px, which the rebuild reserves; the encoding's
+    /// run outweighs that second buffer, built before it runs.
     #[test]
     fn an_object_click_reserves_the_warped_image_it_rebuilds() {
-        use super::object_click_request;
+        use super::{WarpBuild, object_click_request};
         const LABEL: &str = "AI object selection";
-        let pixels = 24_000_000;
-        let cached_rebuilt = object_click_request(LABEL, true, true, pixels, false)
+        let (raw, geometry) = (warp_of(1, 1), warp_of(2, 1));
+        let cached_rebuilt = object_click_request(LABEL, true, true, raw)
             .expect("the warped image it builds again is reserved");
         assert_eq!(cached_rebuilt.need, 288 * MB);
         assert_eq!(cached_rebuilt.class, Class::Asked);
         assert_ne!(cached_rebuilt.label, LABEL);
         assert!(!cached_rebuilt.exclusive && cached_rebuilt.fits_only);
-        assert_eq!(object_click_request(LABEL, true, true, pixels, true), None);
-        let encoding = object_click_request(LABEL, false, false, pixels, false).unwrap();
+        let with_geometry = object_click_request(LABEL, true, true, geometry).unwrap();
+        assert_eq!(with_geometry.need, 576 * MB);
+        assert_eq!(with_geometry.label, cached_rebuilt.label);
+        assert!(!with_geometry.exclusive && with_geometry.fits_only);
+        assert_eq!(
+            object_click_request(LABEL, true, true, WarpBuild::SHARED),
+            None
+        );
+        let encoding = object_click_request(LABEL, false, false, raw).unwrap();
         assert_eq!(encoding.need, 1800 * MB + 288 * MB);
         assert!(encoding.exclusive && encoding.fits_only);
         assert_eq!(
-            object_click_request(LABEL, false, true, pixels, true)
+            object_click_request(LABEL, false, false, geometry)
+                .unwrap()
+                .need,
+            1800 * MB + 288 * MB
+        );
+        assert_eq!(
+            object_click_request(LABEL, false, true, WarpBuild::SHARED)
                 .unwrap()
                 .need,
             1400 * MB
         );
+    }
+
+    /// OBJW2: the encoding builds the warped image before its run, beside
+    /// the model: a build larger than the run with the image it keeps (a
+    /// 150 MP RAW with a geometry warp) sets the peak.
+    #[test]
+    fn an_object_encoding_counts_a_build_larger_than_its_run() {
+        use super::{WarpBuild, object_encoding_peak};
+        let pixels = 150_000_000;
+        let build = WarpBuild::of(
+            pixels,
+            crate::mask_generation::WarpedMaskBuffers { peak: 2, kept: 1 },
+        );
+        assert_eq!(build.peak, 3600 * MB);
+        assert_eq!(object_encoding_peak(true, build), 3600 * MB);
+        assert_eq!(object_encoding_peak(false, build), 400 * MB + 3600 * MB);
+    }
+
+    /// OBJW2: a click's request after its grant counts only what it holds:
+    /// a warped image it holds is not built again, one it does not hold is
+    /// (even if the cache had one when it was granted), and so is an
+    /// encoding it does not hold.
+    #[test]
+    fn an_object_click_counts_only_the_inputs_it_holds() {
+        use super::ObjectClickInputs;
+        use crate::ai_processing::ImageEmbeddings;
+        use ndarray::{ArrayD, IxDyn};
+        const LABEL: &str = "AI object selection";
+        let image = Arc::new(image::DynamicImage::new_rgb8(2, 2));
+        let zeros = || ArrayD::<f32>::zeros(IxDyn(&[1]));
+        let inputs = |encoded: bool, warped: bool| ObjectClickInputs {
+            image: image.clone(),
+            models: None,
+            embeddings: encoded.then(|| ImageEmbeddings {
+                path_hash: "photo".into(),
+                embeddings: zeros(),
+                high_res_feats: [zeros(), zeros()],
+                original_size: (2, 2),
+            }),
+            warped: warped.then(|| image.clone()),
+        };
+        let build = warp_of(2, 1);
+        assert_eq!(inputs(true, true).request(LABEL, build), None);
+        let rebuild = inputs(true, false).request(LABEL, build).unwrap();
+        assert_eq!(rebuild.need, 576 * MB);
+        assert!(!rebuild.exclusive);
+        let encoding = inputs(false, true).request(LABEL, build).unwrap();
+        assert_eq!(encoding.need, 1800 * MB);
+        assert!(encoding.exclusive);
     }
 
     /// OBJW1: a click or box on an object, on a 16 GB machine (floor 1.6 GB)
@@ -4850,7 +5069,6 @@ mod tests {
         use super::object_click_request;
         use rawtonic_runtime::memory_budget::{Decision, Held, Situation, decide};
         const LABEL: &str = "AI object selection";
-        let pixels = 24_000_000;
         let situation = |available| Situation {
             held: &[] as &[Held],
             reading: Reading {
@@ -4863,8 +5081,8 @@ mod tests {
             asked_waiting: false,
             reclaimable: 0,
         };
-        let encoding = object_click_request(LABEL, false, false, pixels, false).unwrap();
-        let rebuild = object_click_request(LABEL, true, true, pixels, false).unwrap();
+        let encoding = object_click_request(LABEL, false, false, warp_of(1, 1)).unwrap();
+        let rebuild = object_click_request(LABEL, true, true, warp_of(1, 1)).unwrap();
         // ~1.2 GB available: the encoding waits; 0.1 GB: so does the
         // warped image's rebuild.
         for (request, available) in [(encoding, 1_200 * MB), (rebuild, 1_700 * MB)] {
@@ -4897,33 +5115,54 @@ mod tests {
     /// OBJW1 (AIOBJ1 should_fix): a click granted while the photo's SAM
     /// encoding was cached (only the warped image reserved) whose encoding
     /// was let go before it ran asks again for the encoder's run; one whose
-    /// caches stayed, or now need less, runs on its grant.
+    /// caches stayed, or now need less, runs on its grant. OBJW2: what it
+    /// checks after the grant is what it holds and uses, read once.
     #[tokio::test]
     async fn an_object_click_asks_again_when_its_caches_were_let_go() {
         use super::{
-            CommandError, admit_object_click_checked, object_click_needs_more, object_click_request,
+            CommandError, WarpBuild, admit_object_click_checked, object_click_needs_more,
+            object_click_request,
         };
         use std::cell::Cell;
         const LABEL: &str = "AI object selection";
-        let pixels = 24_000_000;
         let request = |cached: bool, loaded: bool, shared: bool| {
-            object_click_request(LABEL, cached, loaded, pixels, shared)
+            object_click_request(
+                LABEL,
+                cached,
+                loaded,
+                if shared {
+                    WarpBuild::SHARED
+                } else {
+                    warp_of(1, 1)
+                },
+            )
         };
         let rebuild = request(true, true, false).unwrap();
         let encoding = request(false, true, false).unwrap();
         let cold = request(false, false, false).unwrap();
-        assert!(object_click_needs_more(&rebuild, Some(&encoding)));
-        assert!(object_click_needs_more(&encoding, Some(&cold)));
-        assert!(!object_click_needs_more(&encoding, Some(&encoding)));
-        assert!(!object_click_needs_more(&cold, Some(&encoding)));
-        assert!(!object_click_needs_more(&rebuild, None));
+        assert!(object_click_needs_more(Some(&rebuild), Some(&encoding)));
+        assert!(object_click_needs_more(Some(&encoding), Some(&cold)));
+        assert!(!object_click_needs_more(Some(&encoding), Some(&encoding)));
+        assert!(!object_click_needs_more(Some(&cold), Some(&encoding)));
+        assert!(!object_click_needs_more(Some(&rebuild), None));
+        assert!(object_click_needs_more(None, Some(&rebuild)));
+        assert!(!object_click_needs_more(None, None));
 
         // (cached, models loaded) now; the admission lets the encoding go
         // the first time, as memory pressure or an idle unload would.
         let caches = Cell::new((true, true));
+        let now = || request(caches.get().0, caches.get().1, false);
+        // What a click holds: the caches when it looks, and the request
+        // they need.
+        let held = Cell::new(0);
+        let hold = || {
+            held.set(held.get() + 1);
+            let inputs = caches.get();
+            async move { (inputs, now()) }
+        };
         let asked = std::cell::RefCell::new(Vec::new());
         let granted = admit_object_click_checked(
-            || request(caches.get().0, caches.get().1, false),
+            now,
             |first| {
                 asked.borrow_mut().push(first);
                 let n = asked.borrow().len();
@@ -4932,55 +5171,83 @@ mod tests {
                 }
                 async move { Ok(Some((n, first))) }
             },
+            hold,
         )
         .await
         .unwrap();
-        assert_eq!(granted, Some(2));
+        assert_eq!(granted, (Some(2), (false, true)));
         assert_eq!(*asked.borrow(), vec![rebuild, encoding]);
+        assert_eq!(held.get(), 2);
 
-        // Caches that stayed: one admission.
+        // Caches that stayed: one admission, inputs held once.
         asked.borrow_mut().clear();
+        held.set(0);
         caches.set((true, true));
         let granted = admit_object_click_checked(
-            || request(caches.get().0, caches.get().1, false),
+            now,
             |first| {
                 asked.borrow_mut().push(first);
                 let n = asked.borrow().len();
                 async move { Ok(Some((n, first))) }
             },
+            hold,
         )
         .await
         .unwrap();
-        assert_eq!(granted, Some(1));
+        assert_eq!(granted, (Some(1), (true, true)));
+        assert_eq!(held.get(), 1);
         // The masking tools' encoding cached the inputs while it waited: the
         // wait ends without a grant and nothing is asked again (review r1).
         asked.borrow_mut().clear();
         caches.set((false, true));
         let shared = Cell::new(false);
+        let now_shared = || {
+            let (cached, loaded) = caches.get();
+            request(cached, loaded, shared.get())
+        };
         let granted = admit_object_click_checked(
-            || {
-                let (cached, loaded) = caches.get();
-                request(cached, loaded, shared.get())
-            },
+            now_shared,
             |first| {
                 asked.borrow_mut().push(first);
                 caches.set((true, true));
                 shared.set(true);
                 async move { Ok::<Option<(usize, _)>, CommandError>(None) }
             },
+            || async { ((), now_shared()) },
         )
         .await
         .unwrap();
-        assert_eq!(granted, None);
+        assert_eq!(granted, (None, ()));
         assert_eq!(*asked.borrow(), vec![encoding]);
         // Nothing to reserve: no admission.
         let granted = admit_object_click_checked(
             || request(true, true, true),
             |first| async move { Ok::<_, CommandError>(Some((0, first))) },
+            || async { ((), request(true, true, true)) },
         )
         .await
         .unwrap();
-        assert_eq!(granted, None);
+        assert_eq!(granted, (None, ()));
+
+        // OBJW2: nothing to reserve, but the warped image went before the
+        // click held it: it asks for the rebuild, and runs on that grant.
+        let gone = Cell::new(false);
+        let asked = std::cell::RefCell::new(Vec::new());
+        let granted = admit_object_click_checked(
+            || request(true, true, !gone.get()),
+            |first| {
+                asked.borrow_mut().push(first);
+                async move { Ok::<_, CommandError>(Some((7, first))) }
+            },
+            || {
+                let first = !gone.replace(true);
+                async move { (first, request(true, true, !first)) }
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(granted, (Some(7), false));
+        assert_eq!(*asked.borrow(), vec![rebuild]);
     }
 
     /// Opening the masking tools computes the photo's masks ahead at macOS's
@@ -4997,10 +5264,16 @@ mod tests {
         use rawtonic_runtime::memory_budget::{Decision, Held, Situation, decide};
         // A 24 MP photo whose warped image the encoding builds, model not
         // loaded: the peak measured beside nothing else was up to 1.87 GB.
-        let need = object_encoding_peak(false, 24_000_000, false);
+        let need = object_encoding_peak(false, warp_of(1, 1));
         assert_eq!(need, 1800 * MB + 288 * MB);
-        assert_eq!(object_encoding_peak(false, 24_000_000, true), 1800 * MB);
-        assert_eq!(object_encoding_peak(true, 24_000_000, true), 1400 * MB);
+        assert_eq!(
+            object_encoding_peak(false, super::WarpBuild::SHARED),
+            1800 * MB
+        );
+        assert_eq!(
+            object_encoding_peak(true, super::WarpBuild::SHARED),
+            1400 * MB
+        );
         let total = 16_000 * MB;
         let reading = |available| Reading {
             total,

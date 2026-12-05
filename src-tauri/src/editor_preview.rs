@@ -896,6 +896,21 @@ impl<K: PartialEq> BuildSlot<K> {
             .contains(key)
     }
 
+    /// What `lookup` finds, after the build of `key` in progress (if any)
+    /// ended; never builds.
+    fn after_build<T>(&self, key: &K, lookup: impl Fn() -> Option<T>) -> Option<T> {
+        let mut building = self.building.lock().unwrap_or_else(|e| e.into_inner());
+        loop {
+            if let Some(found) = lookup() {
+                return Some(found);
+            }
+            if !building.contains(key) {
+                return None;
+            }
+            building = self.done.wait(building).unwrap_or_else(|e| e.into_inner());
+        }
+    }
+
     /// Whether build `ticket` may publish its result: no build that started
     /// after it (a newer geometry) has. Call it under the lock the result is
     /// stored with, so the decision and the store are one step.
@@ -1025,6 +1040,35 @@ pub(crate) fn full_warped_image_shared(
         .is_some_and(|cache| cache.get(&loaded.image, loaded.is_raw, geo_hash).is_some());
     let key = (Arc::as_ptr(&loaded.image) as usize, loaded.is_raw, geo_hash);
     cached || develop.full_warped_build.is_building(&key)
+}
+
+/// The decoded photo `loaded`'s full-resolution warped image with
+/// `js_adjustments`' geometry when it is shared (`full_warped_image_shared`):
+/// the cached one, or the one being built once that build ends. Builds
+/// nothing; `None` when nothing holds it (G74 OBJW2: a click holds what it
+/// was granted on).
+pub(crate) async fn shared_full_warped_image(
+    app_handle: &tauri::AppHandle,
+    loaded: &LoadedImage,
+    js_adjustments: &serde_json::Value,
+) -> Option<Arc<DynamicImage>> {
+    let (app_handle, image, is_raw) = (app_handle.clone(), loaded.image.clone(), loaded.is_raw);
+    let geo_hash = calculate_geometry_hash(js_adjustments);
+    tauri::async_runtime::spawn_blocking(move || {
+        let develop = app_handle.state::<DevelopSession>();
+        let key = (Arc::as_ptr(&image) as usize, is_raw, geo_hash);
+        develop.full_warped_build.after_build(&key, || {
+            develop
+                .full_warped_cache
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .as_ref()
+                .and_then(|cache| cache.get(&image, is_raw, geo_hash))
+        })
+    })
+    .await
+    .ok()
+    .flatten()
 }
 
 /// After a final preview: keeps its recipe for `prewarm_mask_source`, and
@@ -6274,6 +6318,34 @@ mod mask_source_build_tests {
         };
         assert!(failed.join().is_err());
         assert_eq!(editor.get((1, 0), false, None), Some((1, 0)));
+    }
+
+    /// G74 OBJW2: what an object click holds (`shared_full_warped_image`):
+    /// the cached source, or the one being built once its build ends; it
+    /// builds nothing itself.
+    #[test]
+    fn a_held_source_waits_for_its_build_and_builds_nothing() {
+        let editor = Editor::new(1);
+        let held = |editor: &Editor| {
+            editor
+                .slot
+                .after_build(&(1, 0), || *editor.cached.lock().unwrap())
+        };
+        assert_eq!(held(&editor), None);
+        let (release, gate) = mpsc::channel();
+        let prewarm = editor.spawn((1, 0), true, Some(gate));
+        editor.wait_for_builds(1);
+        let click = {
+            let editor = Arc::clone(&editor);
+            std::thread::spawn(move || held(&editor))
+        };
+        std::thread::sleep(Duration::from_millis(30));
+        assert!(!click.is_finished());
+        release.send(()).unwrap();
+        prewarm.join().unwrap();
+        assert_eq!(click.join().unwrap(), Some((1, 0)));
+        assert_eq!(held(&editor), Some((1, 0)));
+        assert_eq!(editor.builds.load(Ordering::SeqCst), 1);
     }
 }
 
