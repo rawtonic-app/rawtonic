@@ -41,6 +41,47 @@ pub fn read_capture(path: &Path) -> Capture {
     read_capture_within(path, WHOLE_FILE_LIMIT)
 }
 
+/// When a photograph was taken, as the import grid sorts and groups by it.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CaptureStamp {
+    /// Local wall time as the camera recorded it, `2026-10-01T14:37:08`
+    /// (fixed width, so text order is time order).
+    pub time: String,
+    /// The fraction of a second as the camera wrote it (digits), to order
+    /// shots of one second.
+    pub subsec: Option<String>,
+    /// Where it came from: `FileDate` is the EXIF date the file was saved
+    /// (a camera's own write, or an editor's later one), `Modified` means
+    /// the file had no date at all and this is its modification time.
+    pub date_source: DateSource,
+}
+
+/// The capture time of `path` for the import grid, which reads it for every
+/// photograph of a card: the header reader without its separate walk to
+/// the XMP packet, reading at most the first `READ_STEPS[0]` bytes in
+/// sequence (a file without a date there is not read further). Two formats
+/// are read by seeking to their metadata instead, as for every import: a
+/// CR3's boxes besides its image data (including the XMP box inside them,
+/// at most `BMFF_METADATA_LIMIT` of a damaged file) and the late IFDs of a
+/// TIFF-based file whose EXIF is not in the first step. Those reads are
+/// bounded by the metadata, not by the file, and are not measured on a real
+/// card here. Else the file's modification time. None when the file cannot
+/// be read at all. Read-only.
+pub fn capture_stamp(path: &Path) -> Option<CaptureStamp> {
+    let capture = read_capture_scoped(path, READ_STEPS[0], false);
+    if capture.date_source == DateSource::Now {
+        return None;
+    }
+    Some(CaptureStamp {
+        time: capture.captured?.strftime("%Y-%m-%dT%H:%M:%S").to_string(),
+        subsec: capture
+            .subsec
+            .filter(|digits| !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit())),
+        date_source: capture.date_source,
+    })
+}
+
 /// Rights and descriptive metadata embedded in the photograph's own XMP
 /// packet (not its thumbnail's), with EXIF creator/copyright as fallback.
 /// Used only when an import preset is selected, after verified publication.
@@ -111,13 +152,19 @@ const FACTS_LIMIT: u64 = READ_STEPS[READ_STEPS.len() - 1];
 
 /// `read_capture` reading at most `most` bytes of the file.
 fn read_capture_within(path: &Path, most: u64) -> Capture {
+    read_capture_scoped(path, most, true)
+}
+
+/// `read_capture_within`; `with_xmp` false leaves out the walk to the
+/// file's own XMP packet (rating, source type), which the date does not need.
+fn read_capture_scoped(path: &Path, most: u64, with_xmp: bool) -> Capture {
     let mut capture = fs::File::open(path)
         .and_then(|file| {
             let meta = file.metadata()?;
             if !meta.is_file() {
                 return Err(std::io::Error::other("not a file"));
             }
-            Ok(read_header(file, meta.len(), most).0)
+            Ok(read_header_scoped(file, meta.len(), most, with_xmp).0)
         })
         .unwrap_or_default();
     if capture.captured.is_none() {
@@ -140,10 +187,17 @@ fn read_capture_within(path: &Path, most: u64) -> Capture {
 /// metadata boxes wherever they are (`bmff_metadata`). A read error gives
 /// what was read before it with the error: the caller decides whether a
 /// part will do.
-fn read_header(
+fn read_header(file: impl Read + Seek, len: u64, most: u64) -> (Capture, Option<std::io::Error>) {
+    read_header_scoped(file, len, most, true)
+}
+
+/// `read_header`; without `with_xmp` the file's own XMP packet is not looked
+/// for (it can lie anywhere in the file).
+fn read_header_scoped(
     mut file: impl Read + Seek,
     len: u64,
     most: u64,
+    with_xmp: bool,
 ) -> (Capture, Option<std::io::Error>) {
     let mut capture = Capture::default();
     let mut buffer = Vec::new();
@@ -200,6 +254,9 @@ fn read_header(
     // embedded previews do not count. Formats this does not know: the
     // first packet with a rating in what was read.
     // Its IPTC Digital Source Type likewise (the file's own packet only).
+    if !with_xmp {
+        return (capture, None);
+    }
     match container_xmp(&mut file, len, &buffer) {
         Err(error) => return (capture, Some(error)),
         Ok(Container::Packet(packet)) => {
@@ -2087,6 +2144,98 @@ pub(crate) mod tests {
         let capture = read_capture(&plain);
         assert_eq!(capture.date_source, DateSource::Modified);
         assert!(capture.captured.is_some());
+    }
+
+    /// The import grid's capture time: the EXIF original date as fixed-width
+    /// text, the file's modification time (marked) for a file without EXIF,
+    /// nothing for a file that is not there, and never more than the first
+    /// read step of a file without a date.
+    #[test]
+    fn the_grid_stamp_is_the_capture_time_or_the_marked_file_time() {
+        let d = tempfile::tempdir().unwrap();
+        let shot = d.path().join("shot.jpg");
+        fs::write(&shot, jpeg_with_exif(&tiff_exif("2025:12:24 18:30:15"))).unwrap();
+        assert_eq!(
+            capture_stamp(&shot),
+            Some(CaptureStamp {
+                time: "2025-12-24T18:30:15".into(),
+                subsec: Some("042".into()),
+                date_source: DateSource::Original,
+            })
+        );
+
+        // No EXIF at all (bigger than the read step): the modification time.
+        let plain = d.path().join("plain.ARW");
+        fs::write(&plain, vec![7u8; 3 << 20]).unwrap();
+        let stamp = capture_stamp(&plain).unwrap();
+        assert_eq!(stamp.date_source, DateSource::Modified);
+        let modified = fs::metadata(&plain).unwrap().modified().unwrap();
+        assert_eq!(
+            stamp.time,
+            local(modified).strftime("%Y-%m-%dT%H:%M:%S").to_string()
+        );
+
+        // An EXIF date past the first read step is not looked for.
+        let mut late = vec![0xFF, 0xD8];
+        for _ in 0..40 {
+            late.extend([0xFF, 0xE2]);
+            late.extend(60_000u16.to_be_bytes());
+            late.extend(vec![0u8; 59_998]);
+        }
+        late.extend(&jpeg_with_exif(&tiff_exif("2024:05:06 07:08:09"))[2..]);
+        let late_shot = d.path().join("late.jpg");
+        fs::write(&late_shot, &late).unwrap();
+        assert_eq!(
+            capture_stamp(&late_shot).unwrap().date_source,
+            DateSource::Modified
+        );
+
+        assert_eq!(capture_stamp(&d.path().join("missing.ARW")), None);
+    }
+
+    /// A date from the EXIF save date (no original date in the file) is
+    /// marked as such, as the modification time is, so the grid can say it
+    /// is no capture time.
+    #[test]
+    fn the_grid_stamp_marks_an_exif_save_date() {
+        let d = tempfile::tempdir().unwrap();
+        let saved = d.path().join("saved.jpg");
+        fs::write(&saved, jpeg_with_exif(&tiff_exif("not a date"))).unwrap();
+        let stamp = capture_stamp(&saved).unwrap();
+        assert_eq!(stamp.date_source, DateSource::FileDate);
+        assert_eq!(stamp.time, "2026-01-02T03:04:05");
+        assert_eq!(stamp.subsec, None);
+    }
+
+    /// The grid's read stops at the date: a file's XMP packet, which can lie
+    /// anywhere, is not walked to (the header reader does it for a rating).
+    #[test]
+    fn the_grid_read_does_not_walk_to_the_xmp_packet() {
+        let early = jpeg_with_exif(&tiff_exif("2025:12:24 18:30:15"));
+        let mut bytes = early[..early.len() - 2].to_vec();
+        for _ in 0..40 {
+            bytes.extend([0xFF, 0xE2]);
+            bytes.extend(60_000u16.to_be_bytes());
+            bytes.extend(vec![0u8; 59_998]);
+        }
+        let late = jpeg_with_xmp(&[], &camera_xmp("<xmp:Rating>2</xmp:Rating>"));
+        bytes.extend(&late[2 + 2 + 2 + 6..]);
+        let len = bytes.len() as u64;
+        assert!(len > 2 << 20);
+        let read = |with_xmp| {
+            let mut file = Counted(std::io::Cursor::new(&bytes), 0);
+            let (capture, error) = read_header_scoped(&mut file, len, READ_STEPS[0], with_xmp);
+            assert!(error.is_none());
+            (capture, file.1)
+        };
+        let (capture, count) = read(false);
+        assert_eq!(
+            capture.captured.map(wall_text).as_deref(),
+            Some("2025-12-24 18:30:15")
+        );
+        assert_eq!(count, READ_STEPS[0], "only the first step is read");
+        assert_eq!(read(true).0.rating, Some(2));
+        assert!(read(true).1 > READ_STEPS[0], "the packet is read to rate");
     }
 
     /// A TIFF-based file whose EXIF is past the first read step is read

@@ -68,7 +68,7 @@ beforeEach(() => {
   HTMLDialogElement.prototype.close = function () {
     this.removeAttribute('open');
   };
-  vi.mocked(invoke).mockImplementation(async (command) => {
+  vi.mocked(invoke).mockImplementation(async (command, args) => {
     switch (command) {
       case 'session_last':
       case 'session_summary':
@@ -80,6 +80,12 @@ beforeEach(() => {
       case 'session_ingest_thumbnail':
       case 'session_ingest_preview':
         return new ArrayBuffer(0);
+      case 'session_ingest_capture_times':
+        // Two days, so the grid draws day headers (a mixed one: B is checked off as a duplicate).
+        return (args as { paths: string[] }).paths.map((path) => ({
+          time: path.endsWith('C.ARW') ? '2026-10-02T09:00:00' : '2026-10-01T09:00:00',
+          dateSource: 'original'
+        }));
       case 'session_ingest_capture_info':
         return { iso: 'ISO 200', exposure: '1/500 s', aperture: 'f/4', focalLength: '85 mm' };
       default:
@@ -101,6 +107,7 @@ it('Import dialog (card dropped on the window) has no new accessibility violatio
   document.elementFromPoint = (() => null) as unknown as typeof document.elementFromPoint;
   act(() => drag.handler!({ payload: { type: 'drop', paths: ['/Volumes/CARD/DCIM'], position: { x: 10, y: 10 } } }));
   await screen.findByRole('button', { name: 'Copy 2 photos' });
+  await screen.findByRole('checkbox', { name: /Select all photos of .*October 2, 2026/ });
   await act(async () => {});
   await expectNoNewViolations('import', ALLOWED);
 });

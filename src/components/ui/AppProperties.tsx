@@ -59,6 +59,7 @@ export enum Invokes {
   CalculateGuidedPerspective = 'calculate_guided_perspective',
   SessionIngestPreview = 'session_ingest_preview',
   SessionIngestCaptureInfo = 'session_ingest_capture_info',
+  SessionIngestCaptureTimes = 'session_ingest_capture_times',
   SessionIngestFullPreview = 'session_ingest_full_preview',
   SessionIngestFullRegion = 'session_ingest_full_region',
   SessionIngestFullRegionCancel = 'session_ingest_full_region_cancel',

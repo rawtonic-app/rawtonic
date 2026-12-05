@@ -1483,6 +1483,25 @@ pub async fn session_ingest_capture_info(
     .map_err(|e| e.to_string())
 }
 
+/// When each of `paths` was taken, in the same order, for the import grid's
+/// sort and day groups: the EXIF capture time from the start of the file, else
+/// the file's modification time (marked in `dateSource`); null for a file that
+/// cannot be read. The grid asks in small batches in the background, so the
+/// scan itself never waits for it. Read-only.
+#[tauri::command]
+pub async fn session_ingest_capture_times(
+    paths: Vec<String>,
+) -> Result<Vec<Option<rawtonic_ingest::capture::CaptureStamp>>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        paths
+            .iter()
+            .map(|path| rawtonic_ingest::capture::capture_stamp(Path::new(path)))
+            .collect()
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
 /// The name the ingest would give `source` with `template` (counter
 /// `sequence`, first `sequence_start`) in a library named `job`, filled from
 /// its EXIF and card sidecar, and where its capture date came from: the
