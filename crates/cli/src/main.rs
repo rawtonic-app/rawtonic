@@ -1834,6 +1834,9 @@ fn export(args: ExportArgs) -> Result<()> {
                             rawtonic_export::output::Publish::Replace {
                                 previous,
                                 source: photo_key,
+                                // Planning's guard, asked again right before
+                                // the swap.
+                                is_original: &is_library_photo,
                             }
                         }
                         _ => rawtonic_export::output::Publish::New,
