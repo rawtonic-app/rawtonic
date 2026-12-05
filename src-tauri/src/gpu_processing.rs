@@ -570,6 +570,15 @@ pub(crate) fn configure_display(
 /// dropped, which left the photograph on a surface of an earlier size.
 pub fn resize_display(gpu: &GpuState, context: GpuContext, width: u32, height: u32) {
     use std::sync::atomic::Ordering;
+    #[cfg(feature = "performance-profiling")]
+    log::info!(
+        "[PERF] {}",
+        serde_json::json!({
+            "stage": "display_resize_event",
+            "epoch_ms": crate::performance::epoch_ms(),
+            "size": [width, height]
+        })
+    );
     let window_size = Arc::clone(&gpu.window_size);
     window_size.store(
         (u64::from(width) << 32) | u64::from(height),
@@ -578,34 +587,72 @@ pub fn resize_display(gpu: &GpuState, context: GpuContext, width: u32, height: u
     let apply = move |display: &mut Option<WgpuDisplay>, context: &GpuContext| {
         let size = window_size.load(Ordering::SeqCst);
         let (width, height) = ((size >> 32) as u32, size as u32);
-        if let Some(display) = display.as_mut()
-            && (display.config.width, display.config.height) != (width.max(1), height.max(1))
-        {
+        let Some(display) = display.as_mut() else {
+            return;
+        };
+        if (display.config.width, display.config.height) != (width.max(1), height.max(1)) {
             display.resize(&context.device, &context.queue, width, height);
+        } else {
+            // The same size again (macOS repeats the final size when a full
+            // screen animation ends): a placement dropped meanwhile is drawn.
+            display.redraw_missed(&context.device, &context.queue);
         }
     };
-    let busy = match context.display.try_lock() {
-        Ok(mut display) => {
-            apply(&mut display, &context);
-            false
-        }
-        Err(std::sync::TryLockError::Poisoned(e)) => {
-            apply(&mut e.into_inner(), &context);
-            false
-        }
-        Err(std::sync::TryLockError::WouldBlock) => true,
-    };
-    if busy {
+    if on_display(context, apply) {
         #[cfg(feature = "performance-profiling")]
         log::info!(
             "[PERF] {}",
             serde_json::json!({ "stage": "display_resize_deferred", "size": [width, height] })
         );
-        tauri::async_runtime::spawn_blocking(move || {
-            let mut display = context.display.lock().unwrap_or_else(|e| e.into_inner());
-            apply(&mut display, &context);
-        });
     }
+}
+
+/// The main window is visible again (macOS: its occlusion state changed to
+/// visible, as at the end of a full screen animation): a draw that found no
+/// drawable while it was hidden is made now, so the screen shows the last
+/// placement (FSZ2: leaving the photo-only full screen left the photograph
+/// at an earlier, larger size).
+#[cfg(target_os = "macos")]
+pub fn redraw_missed_present(context: GpuContext) {
+    on_display(context, |display, context| {
+        if let Some(display) = display.as_mut()
+            && display.redraw_missed(&context.device, &context.queue)
+        {
+            #[cfg(feature = "performance-profiling")]
+            log::info!(
+                "[PERF] {}",
+                serde_json::json!({
+                    "stage": "display_redrawn_when_visible",
+                    "epoch_ms": crate::performance::epoch_ms()
+                })
+            );
+        }
+    });
+}
+
+/// Runs `apply` on the display now, or, while a frame or placement holds
+/// it, on a worker once it is free (the main thread must not block; the
+/// work then takes the newest state). Whether it was deferred.
+fn on_display(
+    context: GpuContext,
+    apply: impl FnOnce(&mut Option<WgpuDisplay>, &GpuContext) + Send + 'static,
+) -> bool {
+    let apply = match context.display.try_lock() {
+        Ok(mut display) => {
+            apply(&mut display, &context);
+            return false;
+        }
+        Err(std::sync::TryLockError::Poisoned(e)) => {
+            apply(&mut e.into_inner(), &context);
+            return false;
+        }
+        Err(std::sync::TryLockError::WouldBlock) => apply,
+    };
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut display = context.display.lock().unwrap_or_else(|e| e.into_inner());
+        apply(&mut display, &context);
+    });
+    true
 }
 
 /// Builds the processing pipelines ahead of the first render (shader

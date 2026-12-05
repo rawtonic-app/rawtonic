@@ -430,6 +430,20 @@ fn start(args: Vec<String>) {
             gpu_processing::notify_sharpen_view_ready(app.handle());
             gpu_processing::notify_compile_activity(app.handle());
             gpu_processing::hold_ai_checks_during_compiles();
+            // A draw dropped while the window was hidden (the full screen
+            // animation) is made when it is visible again (FSZ2).
+            #[cfg(target_os = "macos")]
+            {
+                let handle = app.handle().clone();
+                let _ = window_customizer::WINDOW_VISIBLE.set(Box::new(move || {
+                    let gpu = handle.state::<state::gpu::GpuState>();
+                    if let Some(context) = gpu.context() {
+                        gpu_processing::redraw_missed_present(context);
+                    }
+                    // The second window draws on a surface of its own.
+                    second_window::repaint(&handle);
+                }));
+            }
             gpu_idle_helper::register();
             // The AppImage file as it was at the start: an update replaces
             // only that file, never one put there since.

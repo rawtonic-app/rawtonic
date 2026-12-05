@@ -2814,6 +2814,11 @@ pub struct WgpuDisplay {
     /// Counts frames bound for presentation (profiling joins a preview job's
     /// frame to the present that shows it).
     frame_serial: u64,
+    /// The last draw found no drawable (macOS: the window counted as
+    /// occluded, as during the full screen animation), so the screen still
+    /// shows an earlier placement: drawn again when the window is visible
+    /// (`redraw_missed`, FSZ2).
+    missed_present: bool,
     /// The before/after divider's screen coordinate (device pixels); `None` = no split.
     pub split_x: Option<f32>,
     pub split_vertical: bool,
@@ -3004,6 +3009,23 @@ pub fn unstretched_rect(
     })
 }
 
+/// Why the window gave a draw no drawable, when that draw is to be repeated
+/// once the window is visible (`WgpuDisplay::redraw_missed`): occluded
+/// (wgpu's macOS answer while the window is not visible, as for the whole
+/// full screen animation), timed out or refused. None when a drawable came
+/// or the surface is configured again on the spot (outdated, lost).
+pub fn missed_draw_reason(acquired: &wgpu::CurrentSurfaceTexture) -> Option<&'static str> {
+    match acquired {
+        wgpu::CurrentSurfaceTexture::Success(_)
+        | wgpu::CurrentSurfaceTexture::Suboptimal(_)
+        | wgpu::CurrentSurfaceTexture::Outdated
+        | wgpu::CurrentSurfaceTexture::Lost => None,
+        wgpu::CurrentSurfaceTexture::Occluded => Some("occluded"),
+        wgpu::CurrentSurfaceTexture::Timeout => Some("timeout"),
+        wgpu::CurrentSurfaceTexture::Validation => Some("validation"),
+    }
+}
+
 /// The split divider's screen x once the photograph moved from `old` to
 /// `new` (x, y, w, h): the same point of the photograph.
 pub fn split_x_resized(x: f32, old: [f32; 4], new: [f32; 4]) -> f32 {
@@ -3148,6 +3170,7 @@ impl WgpuDisplay {
             next_frame_uncropped: false,
             frame_uncropped: false,
             frame_serial: 0,
+            missed_present: false,
             split_x: None,
             split_vertical: false,
             split_offset: 0.0,
@@ -3682,6 +3705,20 @@ impl WgpuDisplay {
             && self.latest_transform.rect[0] > -1.0e5
     }
 
+    /// Draws again when the last draw found no drawable (`missed_present`):
+    /// the window is visible again (macOS: the end of the full screen
+    /// animation, during which the last placement — Fit for the new size —
+    /// was dropped and the photograph stayed at an earlier size, FSZ2).
+    /// Whether a frame went to the window server (false: nothing was
+    /// missed, or the window still gave no drawable and the draw stays due).
+    pub fn redraw_missed(&mut self, device: &wgpu::Device, queue: &wgpu::Queue) -> bool {
+        if !self.missed_present {
+            return false;
+        }
+        self.render(device, queue);
+        !self.missed_present
+    }
+
     pub fn render(&mut self, device: &wgpu::Device, queue: &wgpu::Queue) {
         let multi = self.multi.is_active();
         if self.current_bind_group.is_none() && self.camera_cover.is_none() && !multi {
@@ -3707,7 +3744,21 @@ impl WgpuDisplay {
                     _ => panic!("Failed to acquire surface texture"),
                 }
             }
-            _ => return,
+            skipped => {
+                // Nothing reaches the screen, which keeps showing an earlier
+                // placement: drawn again once the window is visible.
+                let reason = missed_draw_reason(&skipped);
+                self.missed_present = reason.is_some();
+                #[cfg(feature = "performance-profiling")]
+                log::info!(
+                    "[PERF] {}",
+                    serde_json::json!({
+                        "stage": "display_present_missed", "epoch_ms": crate::performance::epoch_ms(),
+                        "frame": self.frame_serial, "reason": reason
+                    })
+                );
+                return;
+            }
         };
         #[cfg(feature = "performance-profiling")]
         drop(acquire_stage);
@@ -3791,6 +3842,7 @@ impl WgpuDisplay {
         );
         gpu_submit::submit(device, queue, "display draw", 0, Some(encoder.finish()));
         queue.present(output);
+        self.missed_present = false;
         // Handed to the window server, not yet on screen. Pointer
         // sessions in the webview log join these by wall-clock time.
         #[cfg(feature = "performance-profiling")]
@@ -16980,7 +17032,7 @@ mod display_geometry_tests {
         assert_eq!(primary_placement_of(&empty, true), None);
     }
 
-    use super::{DisplayPlacement, fit_placement, split_x_resized};
+    use super::{DisplayPlacement, fit_placement, missed_draw_reason, split_x_resized};
 
     #[test]
     fn the_split_divider_stays_on_the_same_photo_point_when_refitted() {
@@ -17005,6 +17057,24 @@ mod display_geometry_tests {
                 crop_selection: None,
             },
         }
+    }
+
+    #[test]
+    fn a_draw_the_hidden_window_refused_is_kept_for_a_redraw() {
+        // FSZ2: during macOS's full screen animation the window counts as
+        // occluded and wgpu gives no drawable; the last placement (Fit for
+        // the new size) must be drawn again once the window is visible, not
+        // dropped, or the photograph stays at the full screen size.
+        use wgpu::CurrentSurfaceTexture as Acquired;
+        assert_eq!(missed_draw_reason(&Acquired::Occluded), Some("occluded"));
+        assert_eq!(missed_draw_reason(&Acquired::Timeout), Some("timeout"));
+        assert_eq!(
+            missed_draw_reason(&Acquired::Validation),
+            Some("validation")
+        );
+        // Configured again and drawn on the spot: nothing to repeat.
+        assert_eq!(missed_draw_reason(&Acquired::Outdated), None);
+        assert_eq!(missed_draw_reason(&Acquired::Lost), None);
     }
 
     #[test]

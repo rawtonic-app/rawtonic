@@ -1320,6 +1320,7 @@ pub(crate) async fn update_wgpu_transform(
             "[PERF] {}",
             serde_json::json!({
                 "stage": "display_transform_update",
+                "epoch_ms": crate::performance::epoch_ms(),
                 "rect": [payload.x, payload.y, payload.width, payload.height],
                 "clip": [payload.clip_x, payload.clip_y, payload.clip_width, payload.clip_height],
                 "window": [payload.window_width, payload.window_height],
