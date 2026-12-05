@@ -627,6 +627,7 @@ pub fn analysis_image_with_clip(
     let uncorrected = (clip_mask.is_none() && vignetting).then(|| {
         let mut no_vig = recipe.clone();
         no_vig["lensVignetteEnabled"] = Value::Bool(false);
+        no_vig["lensManualVignetteAmount"] = Value::from(0.0);
         shown(&no_vig, &reduced)
     });
     let clip_thresholds = sensor_clip.map_or([SCAN_WHITE; 3], |clip| clip.thresholds);
@@ -1631,5 +1632,91 @@ mod tests {
             "Auto tone source must evaluate crop in warped coordinates, max={auto_max}"
         );
         recipe["negative"]["enabled"] = Value::Bool(true);
+    }
+}
+
+#[cfg(test)]
+mod manual_vignette_tests {
+    use super::*;
+    use image::{DynamicImage, Rgb, Rgb32FImage};
+    use serde_json::json;
+
+    fn spread(image: &Rgb32FImage) -> f32 {
+        let (w, h) = image.dimensions();
+        let at = |x: u32, y: u32| image.get_pixel(x, y).0[1];
+        let centre = at(w / 2, h / 2);
+        [
+            at(2, 2),
+            at(w - 3, 2),
+            at(2, h - 3),
+            at(w - 3, h - 3),
+            at(w / 2, 2),
+        ]
+        .iter()
+        .map(|v| (v / centre).ln().abs())
+        .fold(0.0, f32::max)
+    }
+
+    /// Review NG2B r1: manual lens vignetting corrects the scan before the
+    /// conversion, as the lens profile's does, so the film base picker and
+    /// Auto (which look at the corrected scan) and the conversion share one
+    /// transmission: a scan darkened by exactly the falloff the setting
+    /// corrects shows flat before and after the conversion.
+    #[test]
+    fn manual_lens_vignetting_corrects_the_scan_before_the_conversion() {
+        let (w, h) = (300u32, 200u32);
+        let lens = json!({"lensManualVignetteAmount": 60.0, "lensManualVignetteMidpoint": 50.0});
+        let gain = crate::image_processing::VignetteGain::of(
+            &crate::image_processing::get_geometry_params_from_json(&lens),
+            w,
+            h,
+        )
+        .expect("manual vignetting");
+        assert!(gain.at(0.0, 0.0) > 1.2, "the corners are brightened");
+        let scan = Rgb32FImage::from_fn(w, h, |x, y| {
+            let g = gain.at(x as f32 + 0.5, y as f32 + 0.5);
+            Rgb([0.30 / g, 0.20 / g, 0.10 / g])
+        });
+        let shown = crate::image_processing::apply_geometry_warp(
+            Cow::Owned(DynamicImage::ImageRgb32F(scan.clone())),
+            &lens,
+            true,
+        )
+        .unwrap()
+        .to_rgb32f();
+        assert!(spread(&shown) < 0.02, "scan as shown: {}", spread(&shown));
+        let mut recipe = lens.clone();
+        recipe[KEY] = json!({"version": 1, "enabled": true, "type": "color",
+            "base": [0.30, 0.20, 0.10], "highlight": [0.02, 0.015, 0.01]});
+        // A thinner, exposed frame so the positive is not black.
+        let frame = Rgb32FImage::from_fn(w, h, |x, y| {
+            let p = scan.get_pixel(x, y).0;
+            Rgb([p[0] * 0.3, p[1] * 0.3, p[2] * 0.3])
+        });
+        let convert = |recipe: &Value| {
+            let positive = apply_for_recipe(
+                Cow::Owned(DynamicImage::ImageRgb32F(frame.clone())),
+                recipe,
+                true,
+            );
+            crate::image_processing::apply_geometry_warp(
+                positive,
+                &converted_base_recipe(recipe),
+                true,
+            )
+            .unwrap()
+            .to_rgb32f()
+        };
+        // The conversion's contrast steepens the scan's small sampling
+        // residue (`shown`), so the positive is held against the falloff it
+        // would keep without the correction, not against zero.
+        let corrected = spread(&convert(&recipe));
+        let mut uncorrected_recipe = recipe.clone();
+        uncorrected_recipe["lensManualVignetteAmount"] = json!(0.0);
+        let uncorrected = spread(&convert(&uncorrected_recipe));
+        assert!(
+            corrected < 0.03 && corrected * 5.0 < uncorrected,
+            "positive: {corrected} corrected, {uncorrected} without"
+        );
     }
 }
