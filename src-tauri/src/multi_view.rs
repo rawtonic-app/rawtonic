@@ -1549,6 +1549,16 @@ fn load_source(
     });
     let proxy_fits =
         stored && (!is_raw || crate::preview_proxy::may_stand_for_variant(&source_path, wanted));
+    let settings = crate::state::settings::current(app_handle);
+    // An offline negative takes its previews on disk (the 1:1 one first,
+    // `preview_on_disk`) before a reduced one in memory.
+    if is_raw
+        && negative
+        && stored
+        && let Some(found) = preview_on_disk(&source_path, recipe, wanted, &settings)
+    {
+        return Ok(found);
+    }
     if let Some(proxy) = state
         .source
         .proxy_memory
@@ -1566,8 +1576,8 @@ fn load_source(
         };
         return Ok((proxy.image, scale, facts, "proxy-memory"));
     }
-    let settings = crate::state::settings::current(app_handle);
     if is_raw
+        && !negative
         && stored
         && let Some(found) = preview_on_disk(&source_path, recipe, wanted, &settings)
     {
@@ -1624,6 +1634,27 @@ fn preview_on_disk(
         };
         (Arc::new(proxy.image), scale, facts, how)
     };
+    let full = || {
+        if crate::preview_proxy::source_available(source_path) {
+            return None;
+        }
+        crate::preview_proxy::read_kind(
+            source_path,
+            crate::preview_proxy::ProxyKind::Full,
+            settings,
+            Some(recipe),
+        )
+        .filter(fits)
+        .map(|proxy| found(proxy, "proxy-1:1"))
+    };
+    // A negative's conversion is not linear: a reduced preview averages
+    // transmittance first, so offline its 1:1 preview comes first and Fit
+    // matches 100 % (review NG2B r2).
+    if wanted.raw_transmission
+        && let Some(found) = full()
+    {
+        return Some(found);
+    }
     if let Some(proxy) = crate::preview_proxy::read_kind(
         source_path,
         crate::preview_proxy::ProxyKind::Standard,
@@ -1634,17 +1665,7 @@ fn preview_on_disk(
     {
         return Some(found(proxy, "proxy-disk"));
     }
-    if crate::preview_proxy::source_available(source_path) {
-        return None;
-    }
-    crate::preview_proxy::read_kind(
-        source_path,
-        crate::preview_proxy::ProxyKind::Full,
-        settings,
-        Some(recipe),
-    )
-    .filter(fits)
-    .map(|proxy| found(proxy, "proxy-1:1"))
+    full()
 }
 
 fn decode(
@@ -5460,7 +5481,9 @@ mod tests {
             }));
             let shown = preview_on_disk(&photo, &negative, wanted, &settings).map(|found| found.3);
             if transmission_preview {
-                assert!(shown.is_some(), "{name}");
+                // Fit shows what 100 % shows: the 1:1 preview, not the
+                // Standard one (review NG2B r2).
+                assert_eq!(shown, Some("proxy-1:1"), "{name}");
             } else {
                 assert_eq!(shown, None, "{name}");
             }

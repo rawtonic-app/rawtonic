@@ -743,6 +743,11 @@ pub fn load_base_image_measured(
                     path_for_ext_check,
                     classified
                 );
+                // A negative's decode has no embedded-preview fallback, as in
+                // `load_base_image_transmission` (review NG2B r2).
+                if raw_transmission {
+                    return Err(classified.context(NO_TRANSMISSION));
+                }
                 if let Some(preview) = safe_embedded_preview_fallback(bytes, path_for_ext_check) {
                     log::warn!(
                         "Using embedded preview fallback for '{}' ({}x{})",
@@ -763,6 +768,12 @@ pub fn load_base_image_measured(
             }
             Err(_) => {
                 log::error!("Panic while processing RAW file: {}", path_for_ext_check);
+                if raw_transmission {
+                    return Err(anyhow!(
+                        "{NO_TRANSMISSION}: the RAW decoder failed on {}",
+                        path_for_ext_check
+                    ));
+                }
                 if let Some(preview) = safe_embedded_preview_fallback(bytes, path_for_ext_check) {
                     log::warn!(
                         "Using embedded preview fallback for '{}' after RAW decoder panic ({}x{})",
@@ -3490,5 +3501,54 @@ mod transmission_fallback_tests {
         )
         .expect_err("no transmission");
         assert!(format!("{err:#}").contains(NO_TRANSMISSION), "{err:#}");
+    }
+
+    /// A RAF container whose embedded JPEG decodes but whose sensor data
+    /// does not: the browser preview exists, the transmission does not.
+    fn raf_with_only_a_jpeg() -> Vec<u8> {
+        let mut jpeg = Vec::new();
+        DynamicImage::ImageRgb8(image::RgbImage::from_pixel(
+            64,
+            48,
+            image::Rgb([200, 120, 60]),
+        ))
+        .write_to(
+            &mut std::io::Cursor::new(&mut jpeg),
+            image::ImageFormat::Jpeg,
+        )
+        .unwrap();
+        let mut bytes = vec![0u8; 128];
+        bytes[..16].copy_from_slice(b"FUJIFILMCCD-RAW ");
+        bytes[84..88].copy_from_slice(&128u32.to_be_bytes());
+        bytes[88..92].copy_from_slice(&(jpeg.len() as u32).to_be_bytes());
+        bytes.extend_from_slice(&jpeg);
+        bytes
+    }
+
+    /// Review NG2B r2: every transmission loader, also the measured one a
+    /// pasted Negative recipe reaches, refuses the embedded JPEG; the
+    /// ordinary decode keeps its preview fallback.
+    #[test]
+    fn no_transmission_loader_stands_in_the_embedded_jpeg() {
+        let bytes = raf_with_only_a_jpeg();
+        let path = "/scratch/undevelopable.RAF";
+        assert!(
+            safe_embedded_preview_fallback(&bytes, path).is_some(),
+            "the fixture's JPEG is usable"
+        );
+        let transmission = BaseImageOptions {
+            raw_transmission: true,
+            ..Default::default()
+        };
+        let err = load_base_image_measured(&bytes, path, false, &transmission, None)
+            .expect_err("measured: no transmission");
+        assert!(format!("{err:#}").contains(NO_TRANSMISSION), "{err:#}");
+        let err = load_base_image_transmission(&bytes, path, &transmission, false, None)
+            .expect_err("direct: no transmission");
+        assert!(format!("{err:#}").contains(NO_TRANSMISSION), "{err:#}");
+        let (shown, _) =
+            load_base_image_measured(&bytes, path, false, &BaseImageOptions::default(), None)
+                .expect("the ordinary decode shows the embedded preview");
+        assert_eq!((shown.width(), shown.height()), (64, 48));
     }
 }
