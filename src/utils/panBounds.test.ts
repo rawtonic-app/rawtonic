@@ -16,5 +16,6 @@ describe('viewer panning', () => {
     expect(panStep(wide, -790, 30, -25, 0)).toEqual({ dx: -10, dy: 0 });
     expect(panStep(wide, -800, 30, -20, 0)).toEqual({ dx: 0, dy: 0 });
     expect(panStep(wide, 0, 30, -20, 0)).toEqual({ dx: -20, dy: 0 });
+    expect(panStep(wide, -100, 10, 5, 25)).toEqual({ dx: 5, dy: 20 });
   });
 });

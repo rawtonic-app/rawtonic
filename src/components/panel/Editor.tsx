@@ -826,6 +826,7 @@ export default function Editor({ onContextMenu, transformWrapperRef }: EditorPro
 
         if (locked.x) {
           vx = 0;
+          x = Math.min(bounds.maxX, Math.max(bounds.minX, x));
         } else {
           x += vx * dt;
           if (x >= bounds.maxX) {
@@ -839,6 +840,7 @@ export default function Editor({ onContextMenu, transformWrapperRef }: EditorPro
 
         if (locked.y) {
           vy = 0;
+          y = Math.min(bounds.maxY, Math.max(bounds.minY, y));
         } else {
           y += vy * dt;
           if (y >= bounds.maxY) {

@@ -857,18 +857,35 @@ describe('Editor zoom', () => {
       });
       expect(state()).toMatchObject({ positionX: -1000, positionY: -600, scale: 3 });
 
-      // Release with velocity toward minX/minY: physics loop clamps hard at [-1000, -600] and stops.
+      // Release from inside bounds with diagonal velocity toward minX (-1000) and minY (-600):
+      // X hits minX on the next frame and stops there while Y keeps moving.
+      act(() => ref.current!.setTransform(-960, -300, 3));
+      rafCalls.length = 0;
       act(() => {
-        fireEvent.pointerUp(wrapper, { button: 0, pointerId: 1, clientX: -400, clientY: -400 });
+        fireEvent.pointerDown(wrapper, { button: 0, pointerId: 1, clientX: 200, clientY: 200 });
       });
-      if (rafCalls.length > 0) {
-        const step = rafCalls.at(-1)!;
-        rafCalls.length = 0;
-        now += 16;
-        act(() => step(now));
-        expect(state()).toMatchObject({ positionX: -1000, positionY: -600, scale: 3 });
-        expect(rafCalls.length).toBe(0);
-      }
+      now += 16;
+      act(() => {
+        fireEvent.pointerMove(wrapper, { button: 0, pointerId: 1, clientX: 180, clientY: 192 });
+      });
+      now += 16;
+      act(() => {
+        fireEvent.pointerMove(wrapper, { button: 0, pointerId: 1, clientX: 150, clientY: 180 });
+      });
+      // After move: X hit minX (-1000), Y is at -320 (inside [-600, 0]).
+      expect(state()).toMatchObject({ positionX: -1000, positionY: -320, scale: 3 });
+      act(() => {
+        fireEvent.pointerUp(wrapper, { button: 0, pointerId: 1, clientX: 150, clientY: 180 });
+      });
+      expect(rafCalls.length).toBeGreaterThan(0);
+      const step = rafCalls.at(-1)!;
+      rafCalls.length = 0;
+      now += 16;
+      act(() => step(now));
+      expect(state().positionX).toBe(-1000);
+      expect(state().positionY).toBeLessThan(-320);
+      expect(state().positionY).toBeGreaterThan(-600);
+      expect(rafCalls.length).toBeGreaterThan(0);
 
       // At 1.5x: X is locked at -200, Y in [-150, 0]. Dragging horizontally must not move X.
       act(() => ref.current!.setTransform(-200, -75, 1.5));
@@ -885,6 +902,25 @@ describe('Editor zoom', () => {
         fireEvent.pointerUp(wrapper, { button: 0, pointerId: 1, clientX: 300, clientY: -100 });
       });
       expect(state()).toMatchObject({ positionX: -200, positionY: -150, scale: 1.5 });
+    });
+
+    it('clamps an off-center locked axis back to center on wheel scroll (e.g. after viewer widens)', () => {
+      setUp();
+      useSettingsStore.setState({ appSettings: { canvasInputMode: 'trackpad', keybinds: {} } as AppSettings });
+      const ref = createRef<TransformWrapperHandle>();
+      render(<Editor onContextMenu={() => {}} transformWrapperRef={ref} />);
+      const wrapper = ref.current!.instance.wrapperComponent!;
+      // At 1.5x in 800 x 300 viewer: X is locked at -200, Y in [-150, 0].
+      // Simulate an off-center X left over from a narrower viewer before widening.
+      act(() => {
+        ref.current!.instance.transformState.scale = 1.5;
+        ref.current!.instance.transformState.positionX = -120;
+        ref.current!.instance.transformState.positionY = -75;
+      });
+      act(() => {
+        fireEvent.wheel(wrapper, { deltaX: 0, deltaY: 20 });
+      });
+      expect(ref.current!.instance.transformState).toMatchObject({ positionX: -200, positionY: -95, scale: 1.5 });
     });
   });
 });
