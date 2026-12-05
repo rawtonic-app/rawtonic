@@ -58,11 +58,16 @@ pub struct CaptureStamp {
 }
 
 /// The capture time of `path` for the import grid, which reads it for every
-/// photograph of a card: the header reader without its walk to the XMP
-/// packet, reading at most the first `READ_STEPS[0]` bytes in sequence (a
-/// file without a date there is not read further), plus what it finds by
-/// seeking to a CR3's metadata boxes or a TIFF's late IFDs; else the file's
-/// modification time. None when the file cannot be read at all. Read-only.
+/// photograph of a card: the header reader without its separate walk to
+/// the XMP packet, reading at most the first `READ_STEPS[0]` bytes in
+/// sequence (a file without a date there is not read further). Two formats
+/// are read by seeking to their metadata instead, as for every import: a
+/// CR3's boxes besides its image data (including the XMP box inside them,
+/// at most `BMFF_METADATA_LIMIT` of a damaged file) and the late IFDs of a
+/// TIFF-based file whose EXIF is not in the first step. Those reads are
+/// bounded by the metadata, not by the file, and are not measured on a real
+/// card here. Else the file's modification time. None when the file cannot
+/// be read at all. Read-only.
 pub fn capture_stamp(path: &Path) -> Option<CaptureStamp> {
     let capture = read_capture_scoped(path, READ_STEPS[0], false);
     if capture.date_source == DateSource::Now {
