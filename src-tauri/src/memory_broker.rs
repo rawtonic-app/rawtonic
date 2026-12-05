@@ -3880,6 +3880,153 @@ mod tests {
         assert!(broker.held().is_empty());
     }
 
+    /// AILPB2 review r1 should_fix: a photo whose render takes the exports'
+    /// processor slot before the run's prewarm does (the prewarm still
+    /// waits for compiles) makes the processor the prewarm's way
+    /// (`export_processing::make_export_processor`), not uncounted as the
+    /// render made it lazily: beside a model load nobody asked for that the
+    /// export passed (the process-wide turn, `AiRun::Load`), it waits for
+    /// the processor's grant with the slot taken; once the room holds it,
+    /// it makes it, and the prewarm coming after finds it made and holds
+    /// nothing. Another photo meanwhile does not wait for the slot (its
+    /// render does). After the load a photo makes it at once, as before.
+    #[test]
+    fn a_photo_before_the_prewarm_makes_the_export_processor_only_with_its_grant() {
+        use crate::export_processing::{ProcessorMaker, make_with_memory};
+        use crate::gpu_processing::ProcessorSlot;
+        use rawtonic_gpu::memory_turns::{AiRun, ai_run, model_load_in_progress};
+        use std::sync::atomic::AtomicUsize;
+        let _turns = crate::state::lock::lock_recover(&TURNS_TEST_LOCK);
+        rawtonic_gpu::memory_turns::enable();
+        let broker: &'static Broker = Box::leak(Box::new(Broker::new()));
+        let room: &'static AtomicU64 = Box::leak(Box::new(AtomicU64::new(2_500)));
+        let read = room_of(room);
+        let reserve_load = || {
+            broker
+                .try_reserve(
+                    Request::new(
+                        Class::Speculative,
+                        "AI subject graph built ahead",
+                        2_300 * MB,
+                    ),
+                    &read,
+                    false,
+                    Duration::ZERO,
+                    None,
+                )
+                .expect("room for the load")
+        };
+        let slot = ProcessorSlot::background(None::<&str>);
+        // Made only with the processor's memory held (what comes first in
+        // making it, the wait for running compiles, comes after the wait
+        // for memory).
+        let made = AtomicUsize::new(0);
+        let made_with_memory = AtomicUsize::new(0);
+        let make =
+            || {
+                made.fetch_add(1, Ordering::SeqCst);
+                if broker.held().iter().any(|held| {
+                    held.class == Class::Export && held.estimate == EXPORT_PROCESSOR_BYTES
+                }) {
+                    made_with_memory.fetch_add(1, Ordering::SeqCst);
+                }
+                Some("export processor")
+            };
+        // The photo's grant, asked again every millisecond while the load
+        // runs; each ask counted.
+        let photo_asks = AtomicUsize::new(0);
+        let photo_hold = || {
+            hold_export_processor_with(
+                broker,
+                &read,
+                Duration::from_millis(1),
+                &model_load_in_progress,
+                || {
+                    photo_asks.fetch_add(1, Ordering::SeqCst);
+                    false
+                },
+            )
+        };
+        let prewarm_asked = AtomicBool::new(false);
+        let other_asked = AtomicBool::new(false);
+        let (returned, other_returned) = std::sync::mpsc::channel();
+        let load_turn = ai_run(AiRun::Load);
+        let load = reserve_load();
+        std::thread::scope(|s| {
+            let photo =
+                s.spawn(|| make_with_memory(&slot, ProcessorMaker::Photo, photo_hold, make));
+            // Until the photo waits for its grant (or made the processor).
+            let start = Instant::now();
+            while photo_asks.load(Ordering::SeqCst) < 5
+                && made.load(Ordering::SeqCst) == 0
+                && start.elapsed() < Duration::from_secs(10)
+            {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            assert_eq!(
+                made.load(Ordering::SeqCst),
+                0,
+                "no processor beside the load"
+            );
+            assert_eq!(
+                broker.held().len(),
+                1,
+                "the waiting processor holds nothing"
+            );
+            // Another photo goes on at once: the slot is taken.
+            s.spawn(|| {
+                make_with_memory(
+                    &slot,
+                    ProcessorMaker::Photo,
+                    || {
+                        other_asked.store(true, Ordering::SeqCst);
+                        Some(())
+                    },
+                    make,
+                );
+                let _ = returned.send(());
+            });
+            assert!(
+                other_returned.recv_timeout(Duration::from_secs(10)).is_ok(),
+                "another photo does not wait for the slot"
+            );
+            assert!(!other_asked.load(Ordering::SeqCst));
+            assert_eq!(made.load(Ordering::SeqCst), 0);
+            let prewarm = s.spawn(|| {
+                make_with_memory(
+                    &slot,
+                    ProcessorMaker::Prewarm,
+                    || {
+                        prewarm_asked.store(true, Ordering::SeqCst);
+                        Some(())
+                    },
+                    make,
+                )
+            });
+            // The load gave memory back while it still runs: granted.
+            drop(load);
+            photo.join().unwrap();
+            prewarm.join().unwrap();
+        });
+        assert_eq!(made.load(Ordering::SeqCst), 1, "made once, by the photo");
+        assert!(
+            !prewarm_asked.load(Ordering::SeqCst),
+            "the prewarm found it made"
+        );
+        assert!(broker.held().is_empty(), "held only while it was made");
+        // The load ended: a photo makes it at once, whatever the room.
+        *slot.lock().unwrap() = None;
+        let load = reserve_load();
+        drop(load_turn);
+        let asked = photo_asks.load(Ordering::SeqCst);
+        make_with_memory(&slot, ProcessorMaker::Photo, photo_hold, make);
+        assert_eq!(made.load(Ordering::SeqCst), 2);
+        assert_eq!(made_with_memory.load(Ordering::SeqCst), 2);
+        assert_eq!(photo_asks.load(Ordering::SeqCst), asked, "no wait");
+        drop(load);
+        assert!(broker.held().is_empty());
+    }
+
     /// Admits a photo of `run` on `broker` with `waits`, without pauses,
     /// giving up after `polls` attempts (G74/AISUB3 tests: the steps count
     /// attempts, not time).

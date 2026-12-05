@@ -617,33 +617,62 @@ pub fn prewarm_gpu_processor(slot: &GpuProcessorSlot, context: &GpuContext) {
 }
 
 /// [`prewarm_gpu_processor`] when `current` still holds once the slot is
-/// taken and found empty (`current` may take what the processor needs
-/// first, as an export's prewarm takes its memory).
-pub(crate) fn prewarm_gpu_processor_if(
+/// taken and found empty. (An export's prewarm takes its memory first:
+/// `export_processing::make_export_processor`.)
+fn prewarm_gpu_processor_if(
     slot: &GpuProcessorSlot,
     context: &GpuContext,
     current: impl FnOnce() -> bool,
 ) {
-    let mut processor_lock = match slot.lock() {
-        Ok(guard) => guard,
-        Err(poisoned) => poisoned.into_inner(),
-    };
-    if processor_lock.is_some() || !current() {
-        return;
-    }
+    fill_slot_if(slot, true, current, || processor_ahead(slot, context));
+}
+
+/// A processor for `slot` made ahead of its first render, at the size the
+/// render makes it (`lock_processor`); `None` when it could not be made
+/// (the render then tries again and reports why).
+pub(crate) fn processor_ahead(
+    slot: &GpuProcessorSlot,
+    context: &GpuContext,
+) -> Option<crate::app_state::GpuProcessorState> {
     let max_dim = context.limits.max_texture_dimension_2d;
     match create_processor(slot, context, max_dim, max_dim) {
-        Ok(processor) => {
-            *processor_lock = Some(crate::app_state::GpuProcessorState {
-                processor,
-                width: max_dim,
-                height: max_dim,
-            });
-        }
+        Ok(processor) => Some(crate::app_state::GpuProcessorState {
+            processor,
+            width: max_dim,
+            height: max_dim,
+        }),
         Err(error) => {
             log::warn!("GPU processor prewarm failed: {error}");
             first_display_variant_settled();
+            None
         }
+    }
+}
+
+/// Puts what `make` makes into `slot` when the slot, once taken, holds
+/// nothing and `current` still holds; the slot stays taken meanwhile, so
+/// a render waits for it rather than making its own. Unless `wait`, a slot
+/// another thread holds is left as it is: a render uses the processor in
+/// it, or one is being made.
+pub(crate) fn fill_slot_if<T>(
+    slot: &ProcessorSlot<Option<T>>,
+    wait: bool,
+    current: impl FnOnce() -> bool,
+    make: impl FnOnce() -> Option<T>,
+) {
+    use std::sync::TryLockError;
+    let taken = if wait {
+        slot.lock().map_err(TryLockError::from)
+    } else {
+        slot.try_lock()
+    };
+    let mut held = match taken {
+        Ok(guard) => guard,
+        Err(TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
+        Err(TryLockError::WouldBlock) => return,
+    };
+    if held.is_none() && current() {
+        *held = make();
     }
 }
 
