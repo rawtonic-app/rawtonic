@@ -116,6 +116,26 @@ class Preconditions(unittest.TestCase):
             self.assertTrue(cap.results[0]["skipped"])
             self.assertEqual(list(Path(d).iterdir()), [])
 
+    def test_a_tether_shot_keeps_its_library_and_others_remove_theirs(self):
+        """Connecting frees the camera's queued photos into the shot's library, so that
+        library may hold their only copy: it is never removed (AGENTS.md)."""
+        for shot, kept in (({"id": "tether-panel", "requires": {"tether_camera": True}}, True),
+                           ({"id": "plain"}, False)):
+            with tempfile.TemporaryDirectory() as d:
+                home = Path(d) / "profile" / "home"
+                home.mkdir(parents=True)
+                cap = capture.Capture.__new__(capture.Capture)
+                cap.args = type("A", (), {"tether_camera": True})()
+                cap.results, cap.out, cap.spec, cap.demo, cap.run = [], Path(d) / "out", {}, Path(d), Path(d)
+                cap.prepare = lambda *a, **k: (home, home / "session")
+                cap.launch = lambda *a, **k: None
+                cap.quit = lambda: None
+                cap.wait_state = lambda *a: (_ for _ in ()).throw(capture.ShotFailed("no app"))
+                cap.qa = type("Q", (), {"screenshot": staticmethod(lambda p: None)})()
+                cap.run_shot("en", shot)
+                self.assertEqual(home.parent.exists(), kept, shot["id"])
+                self.assertEqual("kept" in cap.results[0], kept)
+
     def fake(self, elements):
         """A Capture whose QA channel answers from ELEMENTS (selector -> text)."""
         def call(method, params=None):

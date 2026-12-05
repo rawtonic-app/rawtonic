@@ -35,8 +35,9 @@ DIR/result.json holds every shot and its result.
 
 A shot may name preconditions it cannot make itself ("requires" in shots.json:
 "files" that must exist inside DEMO, "tether_camera": a real camera on USB,
-which the operator confirms with --tether-camera: its photos must not live only
-in the camera's USB transfer queue, because connecting imports and frees them). A shot with an unmet
+which the operator confirms with --tether-camera: connecting imports the photos
+in the camera's USB transfer queue and frees them there, so the run keeps that
+shot's library and prints its path instead of removing it). A shot with an unmet
 precondition is skipped before the app starts and writes no picture; a shot
 whose own "expect" step finds the app not in the state to photograph (an error
 dialog, no import preview, no camera) fails without a picture. A shot never
@@ -513,8 +514,15 @@ class Capture:
         finally:
             self.results.append(entry)
             self.quit()
-            # The profile holds a clone of the models and the session: gone with the shot.
-            shutil.rmtree(home.parent, ignore_errors=True)
+            if shot.get("requires", {}).get("tether_camera"):
+                # Connecting imports the camera's USB queue into this session and frees
+                # the camera's copies (AGENTS.md: test tools never delete downloaded
+                # shots), so the session may hold the only copy: keep it.
+                print(f"kept {home.parent} (may hold photos taken from the camera)", flush=True)
+                entry["kept"] = str(home.parent)
+            else:
+                # The profile holds a clone of the models and the session: gone with the shot.
+                shutil.rmtree(home.parent, ignore_errors=True)
         return True
 
     def main(self):
