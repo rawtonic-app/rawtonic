@@ -1169,7 +1169,7 @@ mod wb_sampler_tests {
             preview_dim: 16,
             interactive_divisor: 1.0,
             interim: false,
-            fringe_draft: false,
+            draft: false,
             preparation_key: 0,
             measures: None,
         });

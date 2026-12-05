@@ -62,9 +62,10 @@ pub struct CachedPreview {
     /// Built from a reduced source shown only until the decode is in
     /// (`editor_preview::interim_source`).
     pub interim: bool,
-    /// Built while a control was dragged, without the edge-fringe pass's
-    /// chromatic-aberration stage (`edge_fringe::DRAFT_KEY`).
-    pub fringe_draft: bool,
+    /// Built while a control was dragged as a draft: without the edge-fringe
+    /// pass's chromatic-aberration stage (`edge_fringe::DRAFT_KEY`) or with a
+    /// film negative converted at the preview's size (`negative::DRAFT_KEY`).
+    pub draft: bool,
     /// The full preparation key of the recipe it was built for
     /// (`preview_cache::preparation_key`, draft keys included): checked where
     /// another recipe would take it (`serves_recipe`).
@@ -78,7 +79,7 @@ impl CachedPreview {
     /// Whether this base serves a frame of `source` with `transform_hash`.
     /// An interim base never serves a lasting source: the same Standard
     /// proxy may turn out to be an offline photograph's only source. A
-    /// fringe draft serves only frames while a control is dragged.
+    /// draft serves only frames while a control is dragged.
     pub fn serves(
         &self,
         source: &Arc<DynamicImage>,
@@ -89,7 +90,7 @@ impl CachedPreview {
         self.source.ptr_eq(&Arc::downgrade(source))
             && self.transform_hash == transform_hash
             && self.interim == interim
-            && (interactive || !self.fringe_draft)
+            && (interactive || !self.draft)
     }
 
     /// Whether this base serves a preview frame with `transform_hash`: a
@@ -382,7 +383,7 @@ mod cached_preview_tests {
             preview_dim: 2,
             interactive_divisor: 1.0,
             interim: true,
-            fringe_draft: false,
+            draft: false,
             preparation_key: 0,
             measures: None,
         };
@@ -393,7 +394,7 @@ mod cached_preview_tests {
     }
 
     #[test]
-    fn a_fringe_draft_serves_only_frames_of_a_drag() {
+    fn a_draft_serves_only_frames_of_a_drag() {
         let source = Arc::new(DynamicImage::new_rgb32f(4, 4));
         let cached = CachedPreview {
             source: Arc::downgrade(&source),
@@ -405,14 +406,14 @@ mod cached_preview_tests {
             preview_dim: 2,
             interactive_divisor: 1.0,
             interim: false,
-            fringe_draft: true,
+            draft: true,
             preparation_key: 0,
             measures: None,
         };
         assert!(cached.serves(&source, 7, false, true));
         assert!(!cached.serves(&source, 7, false, false));
         let finished = CachedPreview {
-            fringe_draft: false,
+            draft: false,
             ..cached
         };
         assert!(finished.serves(&source, 7, false, true));
@@ -449,7 +450,7 @@ mod serves_recipe_tests {
             preview_dim: 2,
             interactive_divisor: 1.0,
             interim: false,
-            fringe_draft: false,
+            draft: false,
             preparation_key: key(&edit),
             measures: None,
         };

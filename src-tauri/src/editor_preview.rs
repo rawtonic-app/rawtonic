@@ -539,7 +539,10 @@ fn build_reduced_preview_base(
     // and retouching, as exports convert the decode before retouching
     // (`prepare_render_base`): the conversion is nonlinear, so converting
     // averages would differ from the export's averages of converted pixels.
-    let source = if render_input.is_none() {
+    // A drag's draft (`negative::DRAFT_KEY`) converts the reduced scan
+    // instead; the frame after the drag builds the base as above.
+    let negative_draft = render_input.is_none() && rawtonic_engine::negative::is_draft(adjustments);
+    let source = if render_input.is_none() && !negative_draft {
         rawtonic_engine::negative::apply_for_recipe(Cow::Borrowed(source), adjustments, is_raw)
     } else {
         Cow::Borrowed(source)
@@ -558,6 +561,11 @@ fn build_reduced_preview_base(
             Cow::Owned(resample_f32_image(&source, width, height))
         }
         None => source.clone(),
+    };
+    let reduced = if negative_draft {
+        rawtonic_engine::negative::apply_for_recipe(reduced, adjustments, is_raw)
+    } else {
+        reduced
     };
     // The actual scale after rounding to whole pixels.
     let scale = reduced.width() as f32 / full_width as f32;
@@ -585,7 +593,9 @@ fn build_reduced_preview_base(
         // Warped and fringe-treated already, at full resolution.
         retouched
     } else {
-        if source_scale >= 1.0 {
+        // A draft's source is the unconverted scan: its lateral CA is not
+        // the positive's, so the draft warps as an interim base does.
+        if source_scale >= 1.0 && !negative_draft {
             #[cfg(feature = "performance-profiling")]
             let _stage = crate::performance::PerformanceStage::new("preview_base_ca_share");
             share_lateral_ca(&source, &retouched, adjustments);
@@ -593,7 +603,7 @@ fn build_reduced_preview_base(
         let warped = {
             #[cfg(feature = "performance-profiling")]
             let _stage = crate::performance::PerformanceStage::new("preview_base_warp");
-            if interim {
+            if interim || negative_draft {
                 crate::image_processing::apply_geometry_warp_interim(retouched, &scaled, is_raw)?
             } else {
                 apply_geometry_warp(retouched, &scaled, is_raw)?
@@ -612,7 +622,7 @@ fn build_reduced_preview_base(
             // warped + spatially-transformed positive whenever the full source is
             // available on a settled frame, matching 100 % zoom and export while
             // keeping fit view's fast reduced path for Face Retouch and Edge Fringe.
-            if source_scale >= 1.0 && !interim {
+            if source_scale >= 1.0 && !interim && !negative_draft {
                 match cached_measures {
                     Some((develop, raw_source)) => cached_negative_positive_measures(
                         develop,
@@ -2845,6 +2855,11 @@ fn process_preview_job(
     // the drag builds it again with it.
     let fringe_draft =
         is_interactive && rawtonic_engine::edge_fringe::has_draft(&adjustments_clone);
+    // A film negative's base converts the whole scan and measures the
+    // positive at full resolution (about 200 ms for 24 MP on an M4 Pro,
+    // NG2B): a drag's base converts the reduced scan and measures that frame
+    // (`negative::DRAFT_KEY`); the frame after the drag builds it in full.
+    let negative_draft = is_interactive && rawtonic_engine::negative::is_active(&adjustments_clone);
     let interim = interim_source(state, &loaded_image, source_scale);
     // A lasting frame checks the whole preparation too (`serves_frame`): a
     // recipe shown in place of the edit (a snapshot in the held peek, undo)
@@ -2877,7 +2892,7 @@ fn process_preview_job(
         scale_for_gpu,
         unscaled_crop_offset,
         base_dim,
-        base_fringe_draft,
+        base_draft,
         base_preparation_key,
         base_measures,
     ) = if base_valid {
@@ -2887,7 +2902,7 @@ fn process_preview_job(
             cached.scale,
             cached.unscaled_crop_offset,
             cached.preview_dim,
-            cached.fringe_draft,
+            cached.draft,
             cached.preparation_key,
             cached.measures,
         )
@@ -2900,16 +2915,25 @@ fn process_preview_job(
         } else {
             preparation_key
         };
-        // The quick preview heals crowded blemishes once (draft), and
-        // leaves out the fringe pass's chromatic-aberration stage.
+        let preparation_key = if negative_draft {
+            preview_cache::negative_draft_key(preparation_key)
+        } else {
+            preparation_key
+        };
+        // The quick preview heals crowded blemishes once (draft), leaves
+        // out the fringe pass's chromatic-aberration stage and converts a
+        // negative at the preview's size.
         let draft_adjustments;
-        let base_adjustments = if draft_dim.is_some() || fringe_draft {
+        let base_adjustments = if draft_dim.is_some() || fringe_draft || negative_draft {
             let mut draft = adjustments_clone.clone();
             if draft_dim.is_some() {
                 draft["faceRetouch"]["draft"] = serde_json::json!(true);
             }
             if fringe_draft {
                 draft[rawtonic_engine::edge_fringe::DRAFT_KEY] = serde_json::json!(true);
+            }
+            if negative_draft {
+                draft[rawtonic_engine::negative::DRAFT_KEY] = serde_json::json!(true);
             }
             draft_adjustments = draft;
             &draft_adjustments
@@ -2932,7 +2956,7 @@ fn process_preview_job(
             preview.scale,
             preview.unscaled_crop_offset,
             build_dim,
-            fringe_draft,
+            fringe_draft || negative_draft,
             preparation_key,
             preview.measures,
         )
@@ -2959,7 +2983,7 @@ fn process_preview_job(
         preview_dim: base_dim,
         interactive_divisor,
         interim,
-        fringe_draft: base_fringe_draft,
+        draft: base_draft,
         preparation_key: base_preparation_key,
         measures: base_measures,
     });
@@ -3138,7 +3162,7 @@ fn process_preview_job(
                 && source_scale >= 1.0
                 && !interim
                 && draft_dim.is_none()
-                && !base_fringe_draft,
+                && !base_draft,
         },
         || crate::color_noise_view::Refresh {
             adjustments: adjustments_clone.clone(),
@@ -6368,6 +6392,70 @@ mod preview_memory_tests {
             let mean = sum / (w * h) as f64;
             assert!(mean < 0.02, "mean log difference {mean} for {adjustments}");
         }
+    }
+
+    /// A drag's draft of a film negative (`negative::DRAFT_KEY`) converts
+    /// the reduced scan and measures that frame: same size, placement and
+    /// scale as the finished base, close to it in pixels and measures, and
+    /// never cached as the finished base.
+    #[test]
+    fn a_negative_drag_draft_converts_the_reduced_scan_close_to_the_finished_base() {
+        let source = DynamicImage::ImageRgb32F(image::Rgb32FImage::from_fn(3000, 2000, |x, y| {
+            let t = 0.05 + 0.6 * (x as f32 / 3000.0) * (0.8 + 0.2 * (y as f32 / 2000.0));
+            image::Rgb([t, 0.6 * t, 0.35 * t])
+        }));
+        let mut recipe = serde_json::json!({
+            "lensVignetteEnabled": true,
+            "lensDistortionParams": {"vig_k1": -0.3, "vig_k2": 0.05, "vig_k3": 0.0},
+            "lensVignetteAmount": 100,
+            "crop": {"x": 300.0, "y": 200.0, "width": 2100.0, "height": 1400.0},
+            "rotation": 1.5,
+        });
+        recipe["negative"] = serde_json::json!({"version": 1, "enabled": true, "type": "color",
+            "base": [0.7, 0.42, 0.25], "highlight": [0.05, 0.03, 0.017], "exposure": 0.4});
+        let mut draft_recipe = recipe.clone();
+        draft_recipe[rawtonic_engine::negative::DRAFT_KEY] = serde_json::json!(true);
+        assert!(rawtonic_engine::negative::is_draft(&draft_recipe));
+        assert!(!rawtonic_engine::negative::is_draft(&recipe));
+        let scale = reduced_preview_scale(3000, 2000, &recipe, 640).expect("reduced");
+        let base = |adjustments: &serde_json::Value| {
+            reduced_preview_base(&source, 1.0, 3000, 2000, adjustments, true, 640, scale).unwrap()
+        };
+        let (finished, draft) = (base(&recipe), base(&draft_recipe));
+        assert_eq!(draft.image.dimensions(), finished.image.dimensions());
+        assert_eq!(draft.unscaled_crop_offset, finished.unscaled_crop_offset);
+        assert!((draft.scale - finished.scale).abs() / finished.scale < 1e-6);
+        let (a, b) = (draft.image.to_rgb32f(), finished.image.to_rgb32f());
+        let mut sum = 0.0f64;
+        for (p, q) in a.pixels().zip(b.pixels()) {
+            sum += (0..3)
+                .map(|c| (p.0[c].max(1e-6) / q.0[c].max(1e-6)).ln().abs() as f64)
+                .sum::<f64>()
+                / 3.0;
+        }
+        let mean = sum / (a.width() * a.height()) as f64;
+        assert!(mean < 0.02, "mean log difference {mean}");
+        // The draft's measures are its frame's, the finished base's the
+        // full-resolution positive's (as exports measure).
+        let (dm, fm) = (
+            draft.measures.expect("draft"),
+            finished.measures.expect("finished"),
+        );
+        let positive =
+            rawtonic_engine::negative::apply_for_recipe(Cow::Borrowed(&source), &recipe, true);
+        assert_eq!(
+            fm,
+            rawtonic_engine::negative::positive_measures(&positive, &recipe, true)
+        );
+        assert_eq!(dm.airlight.is_some(), fm.airlight.is_some());
+        assert_eq!(dm.noise_level.is_some(), fm.noise_level.is_some());
+        // Kept apart from the finished base and from a fringe draft.
+        let key = preview_cache::preparation_key(&recipe);
+        assert_ne!(preview_cache::negative_draft_key(key), key);
+        assert_ne!(
+            preview_cache::negative_draft_key(key),
+            preview_cache::fringe_draft_key(key)
+        );
     }
 
     /// Timing of a fit-view preview with face retouch on a 51 MP source:

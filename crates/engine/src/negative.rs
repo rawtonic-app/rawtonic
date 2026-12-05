@@ -155,6 +155,19 @@ pub fn converted_base_recipe(adjustments: &Value) -> Cow<'_, Value> {
     Cow::Owned(recipe)
 }
 
+/// A transient key (never saved) of the recipe a preview base is built from
+/// while a control is dragged: the scan is converted after it is reduced to
+/// the preview's size, and the positive's measures come from that frame,
+/// instead of converting and measuring at full resolution (about 150 ms of
+/// a 200 ms base for a 24 MP scan, measured in NG2B). The frame after the
+/// drag builds the base again as exports do.
+pub const DRAFT_KEY: &str = "negativeDraft";
+
+/// Whether `adjustments` is such a draft of an active conversion.
+pub fn is_draft(adjustments: &Value) -> bool {
+    adjustments.get(DRAFT_KEY).and_then(Value::as_bool) == Some(true) && is_active(adjustments)
+}
+
 /// Whether `adjustments` is a recipe from [`converted_base_recipe`].
 pub fn is_converted(adjustments: &Value) -> bool {
     adjustments.get(CONVERTED_KEY).and_then(Value::as_bool) == Some(true) && is_active(adjustments)
