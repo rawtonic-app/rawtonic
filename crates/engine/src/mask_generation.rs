@@ -1056,8 +1056,13 @@ pub struct WarpedMaskBuffers {
 /// What `prepare_shared_warped_mask_image(source, is_raw, adjustments)`
 /// allocates, by the same steps: a RAW is processed into a copy, the warp
 /// (unless its geometry is the identity) reads that copy or a float copy of
-/// a photo that is not float RGB already and writes a new image. These are
-/// the host buffers of the warp on the CPU; where the warp runs on the GPU
+/// a photo that is not float RGB already and writes a new image. With
+/// automatic lateral CA correction it first measures the CA on what it
+/// reads (`MeasuredCa`, before the output exists): version 1 at up to
+/// 4800 px on the long edge copies that image whole and splits the copy
+/// into three float planes, two buffers more (OBJW2 review r2); the later
+/// versions hold less, so two bound them too. These are the host buffers
+/// of the warp on the CPU; where the warp runs on the GPU
 /// (`WarpKernel::on_gpu`) its device buffers come on top and are not
 /// counted here.
 pub fn warped_mask_image_buffers(
@@ -1066,9 +1071,8 @@ pub fn warped_mask_image_buffers(
     adjustments: &Value,
 ) -> WarpedMaskBuffers {
     let processed = u64::from(is_raw);
-    let warps = !crate::image_processing::is_geometry_identity(
-        &crate::image_processing::geometry_params_for(adjustments, is_raw),
-    );
+    let params = crate::image_processing::geometry_params_for(adjustments, is_raw);
+    let warps = !crate::image_processing::is_geometry_identity(&params);
     if !warps {
         return WarpedMaskBuffers {
             peak: processed,
@@ -1081,8 +1085,9 @@ pub fn warped_mask_image_buffers(
     } else {
         1
     };
+    let ca_estimate = if params.auto_ca { 2 } else { 0 };
     WarpedMaskBuffers {
-        peak: read + 1,
+        peak: read + ca_estimate.max(1),
         kept: 1,
     }
 }
@@ -7471,6 +7476,14 @@ mod mask_bitmap_cache_tests {
         assert_eq!(buffers(&float, false, &warp), (1, 1));
         assert_eq!(buffers(&bytes, false, &warp), (2, 1));
         assert_eq!(buffers(&bytes, false, &none), (0, 0));
+        // Review r2: automatic lateral CA measured before the warp (a saved
+        // version 1 recipe copies the read image and splits it in planes).
+        let ca = json!({"autoChromaticAberration": true, "autoCaVersion": 1});
+        assert!(
+            crate::image_processing::geometry_params_for(&ca, true).auto_ca,
+            "the recipe key turns automatic CA on"
+        );
+        assert_eq!(buffers(&float, true, &ca), (3, 1));
         // The build it describes: a copy exactly when it keeps one.
         for (source, is_raw, adjustments) in [
             (&float, true, &warp),
