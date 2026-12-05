@@ -583,14 +583,19 @@ pub async fn generate_ai_subject_mask(
     let _running = ai_state.lifecycle.run();
     let generation = ai_state.lifecycle.generation();
     let started = std::time::Instant::now();
+    // The photo's full decode first, before any turn is held: the estimate
+    // counts its warped image, unknown before it (G74 AIOBJ1; as
+    // `precompute_ai_subject_mask`).
+    let loaded = crate::image_loader::original_image(&state.source).await?;
+    ensure_photo(&loaded.path, &path)?;
     let _load_turn = sam_load_turn(&ai_state, rawtonic_gpu::memory_turns::AiRun::Asked).await;
     // A click or box of the photographer: the encoder's load and run
-    // reserve their peak in the memory budget unless the photo's encoding
-    // is cached (the decoder alone is small).
+    // reserve their peak in the memory budget, or only the warped image
+    // when the photo's encoding is cached (the decoder alone is small).
     let _reservation = admit_object_encoding(
         &app_handle,
-        &state,
         &ai_state,
+        &loaded,
         &js_adjustments,
         "AI object selection",
         &|| cancel_flag.is_some_and(|t| t.is_cancelled()),
@@ -947,10 +952,18 @@ fn sam_encoding_cached(
     ai_state: &AiState,
     js_adjustments: &serde_json::Value,
 ) -> bool {
-    let Some(loaded) = lock_recover(&state.source.original_image).clone() else {
-        return false;
-    };
-    let path_hash = geometry_key(&loaded, js_adjustments);
+    lock_recover(&state.source.original_image)
+        .clone()
+        .is_some_and(|loaded| sam_encoding_cached_for(ai_state, &loaded, js_adjustments))
+}
+
+/// `sam_encoding_cached` for the decoded photo `loaded`.
+fn sam_encoding_cached_for(
+    ai_state: &AiState,
+    loaded: &crate::state::source::LoadedImage,
+    js_adjustments: &serde_json::Value,
+) -> bool {
+    let path_hash = geometry_key(loaded, js_adjustments);
     lock_recover(&ai_state.models)
         .as_ref()
         .and_then(|ai| ai.embeddings.as_ref())
@@ -2582,21 +2595,35 @@ fn object_encoding_need(
     ai_state: &AiState,
     js_adjustments: &serde_json::Value,
 ) -> u64 {
-    let model_loaded = lock_recover(&ai_state.models)
-        .as_ref()
-        .is_some_and(|ai| ai.sam_models.is_some());
     let photo = lock_recover(&state.source.original_image).clone();
     let (pixels, warp_shared) = photo.map_or((0, true), |loaded| {
-        (
-            u64::from(loaded.image.width()) * u64::from(loaded.image.height()),
-            crate::editor_preview::full_warped_image_shared(
-                &app_handle.state::<crate::state::develop::DevelopSession>(),
-                &loaded,
-                js_adjustments,
-            ),
-        )
+        warped_image_size(app_handle, &loaded, js_adjustments)
     });
-    object_encoding_peak(model_loaded, pixels, warp_shared)
+    object_encoding_peak(sam_models_loaded(ai_state), pixels, warp_shared)
+}
+
+fn sam_models_loaded(ai_state: &AiState) -> bool {
+    lock_recover(&ai_state.models)
+        .as_ref()
+        .is_some_and(|ai| ai.sam_models.is_some())
+}
+
+/// The decoded photo `loaded`'s pixels and whether its full-resolution
+/// warped image with `js_adjustments`' geometry is shared (cached or being
+/// built), so nothing builds it again.
+fn warped_image_size(
+    app_handle: &tauri::AppHandle,
+    loaded: &crate::state::source::LoadedImage,
+    js_adjustments: &serde_json::Value,
+) -> (u64, bool) {
+    (
+        u64::from(loaded.image.width()) * u64::from(loaded.image.height()),
+        crate::editor_preview::full_warped_image_shared(
+            &app_handle.state::<crate::state::develop::DevelopSession>(),
+            loaded,
+            js_adjustments,
+        ),
+    )
 }
 
 /// `object_encoding_need` from whether the model is loaded, the photo's
@@ -2620,31 +2647,66 @@ fn object_encoding_peak(model_loaded: bool, pixels: u64, warp_shared: bool) -> u
     encoder.saturating_add(warp)
 }
 
-/// Reserves the object encoder's load and run for a click or box on the
-/// photo (`object_encoding_need`), None when the photo's encoding is
-/// cached: as a click on Subject before G74/BRK2, never refused (no
-/// memory-wait notice for object layers yet). The encoding computed before
-/// the click takes `admit_tools_encoding`.
+/// The memory budget's request of a click or box on the photo
+/// (`admit_object_encoding`) for a photo of `pixels` whose warped image is
+/// `warp_shared` or not: the encoding's peak (`object_encoding_peak`), one
+/// heavy run at a time; with the photo's encoding `cached` only the
+/// full-resolution warped image the decoder refines with, which
+/// `sam_embeddings` builds again once the caches let it go (G74 AIOBJ1,
+/// 12 B/px as the encoding counts it), and nothing when that is shared.
+fn object_click_request(
+    label: &'static str,
+    cached: bool,
+    model_loaded: bool,
+    pixels: u64,
+    warp_shared: bool,
+) -> Option<rawtonic_runtime::memory_budget::Request> {
+    use rawtonic_runtime::memory_budget::{Class, Request};
+    if cached {
+        return (!warp_shared).then(|| {
+            Request::new(
+                Class::Asked,
+                label,
+                pixels.saturating_mul(WARP_BYTES_PER_PIXEL),
+            )
+        });
+    }
+    Some(
+        Request::new(
+            Class::Asked,
+            label,
+            object_encoding_peak(model_loaded, pixels, warp_shared),
+        )
+        .exclusive(),
+    )
+}
+
+/// Reserves a click or box on the decoded photo `loaded`
+/// (`object_click_request`), None when it builds nothing: as a click on
+/// Subject before G74/BRK2, never refused (no memory-wait notice for object
+/// layers yet). The encoding computed before the click takes
+/// `admit_tools_encoding`.
 async fn admit_object_encoding(
     app_handle: &tauri::AppHandle,
-    state: &AppState,
     ai_state: &AiState,
+    loaded: &crate::state::source::LoadedImage,
     js_adjustments: &serde_json::Value,
     label: &'static str,
     cancelled: &impl Fn() -> bool,
 ) -> Result<Option<rawtonic_runtime::memory_budget::Reservation>, CommandError> {
-    use rawtonic_runtime::memory_budget::{Class, Request};
-    if sam_encoding_cached(state, ai_state, js_adjustments) {
+    let (pixels, warp_shared) = warped_image_size(app_handle, loaded, js_adjustments);
+    let Some(request) = object_click_request(
+        label,
+        sam_encoding_cached_for(ai_state, loaded, js_adjustments),
+        sam_models_loaded(ai_state),
+        pixels,
+        warp_shared,
+    ) else {
         return Ok(None);
-    }
-    let need = object_encoding_need(app_handle, state, ai_state, js_adjustments);
-    admit_asked(
-        || Request::new(Class::Asked, label, need).exclusive(),
-        cancelled,
-        &mut |_| {},
-    )
-    .await
-    .map(Some)
+    };
+    admit_asked(|| request, cancelled, &mut |_| {})
+        .await
+        .map(Some)
 }
 
 /// What the object encoding the masking tools ask for came to in the memory
@@ -4596,6 +4658,33 @@ mod tests {
                 rawtonic_runtime::memory_budget::Wait::Visible
             )),
             AheadMask::Dropped
+        );
+    }
+
+    /// G74 AIOBJ1: a click or box on a photo whose encoding is cached still
+    /// builds the full-resolution warped image once the caches let it go
+    /// (`sam_embeddings`): it reserves that, 12 B/px, never refused and not
+    /// as a heavy run; nothing when the warped image is shared. Uncached it
+    /// reserves the encoding's peak with the decoded photo's warped image.
+    #[test]
+    fn an_object_click_reserves_the_warped_image_it_rebuilds() {
+        use super::object_click_request;
+        const LABEL: &str = "AI object selection";
+        let pixels = 24_000_000;
+        let cached_rebuilt = object_click_request(LABEL, true, true, pixels, false)
+            .expect("the warped image it builds again is reserved");
+        assert_eq!(cached_rebuilt.need, 288 * MB);
+        assert_eq!(cached_rebuilt.class, Class::Asked);
+        assert!(!cached_rebuilt.exclusive && !cached_rebuilt.fits_only);
+        assert_eq!(object_click_request(LABEL, true, true, pixels, true), None);
+        let encoding = object_click_request(LABEL, false, false, pixels, false).unwrap();
+        assert_eq!(encoding.need, 1800 * MB + 288 * MB);
+        assert!(encoding.exclusive && !encoding.fits_only);
+        assert_eq!(
+            object_click_request(LABEL, false, true, pixels, true)
+                .unwrap()
+                .need,
+            1400 * MB
         );
     }
 
