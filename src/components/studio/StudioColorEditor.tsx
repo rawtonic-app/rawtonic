@@ -113,7 +113,8 @@ export default function StudioColorEditor({ values, layerId, disabled, change, o
     setEditor({
       colorPickerTarget: pickerTarget === target ? null : target,
       colorPickerLayer: layerId ?? null,
-      isWbPickerActive: false
+      isWbPickerActive: false,
+      filmBasePicking: false
     });
   /** A press on the wheel while picking (or with no range yet). */
   const pickOnWheel = (hue: number, chroma: number) => {

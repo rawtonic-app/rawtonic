@@ -251,7 +251,7 @@ pub async fn auto_gray_mix(
         let state = app_handle.state::<crate::app_state::AppState>();
         let develop = app_handle.state::<crate::state::develop::DevelopSession>();
         let gpu = app_handle.state::<crate::state::gpu::GpuState>();
-        let Some((source, is_raw, measures)) = state
+        let Some((source, is_raw, decode, measures)) = state
             .source
             .original_image
             .lock()
@@ -262,23 +262,8 @@ pub async fn auto_gray_mix(
                 (
                     std::sync::Arc::clone(&image.image),
                     image.is_raw,
+                    image.decode,
                     image.measures,
-                )
-            })
-        else {
-            return Ok(None);
-        };
-        let Some((base, transform_hash, scale)) = develop
-            .cached_preview
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .as_ref()
-            .filter(|preview| preview.source.ptr_eq(&std::sync::Arc::downgrade(&source)))
-            .map(|preview| {
-                (
-                    std::sync::Arc::clone(&preview.image),
-                    preview.transform_hash,
-                    preview.scale,
                 )
             })
         else {
@@ -287,6 +272,31 @@ pub async fn auto_gray_mix(
         let mut recipe = js_adjustments;
         let version = crate::image_processing::bw_version(&recipe);
         crate::adjustment_utils::normalize_editor_recipe(&develop, &mut recipe);
+        let expected_hash = rawtonic_engine::cache_utils::calculate_transform_hash(&recipe);
+        let want_negative = rawtonic_engine::negative::is_active(&recipe);
+        if is_raw && decode.is_some_and(|variant| variant.raw_transmission != want_negative) {
+            return Ok(None);
+        }
+        let Some((base, transform_hash, scale, preview_measures)) = develop
+            .cached_preview
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+            .filter(|preview| {
+                preview.source.ptr_eq(&std::sync::Arc::downgrade(&source))
+                    && preview.transform_hash == expected_hash
+            })
+            .map(|preview| {
+                (
+                    std::sync::Arc::clone(&preview.image),
+                    preview.transform_hash,
+                    preview.scale,
+                    preview.measures,
+                )
+            })
+        else {
+            return Ok(None);
+        };
         recipe[recipe_color::BLACK_AND_WHITE.name()] = serde_json::Value::Bool(false);
         recipe[masks::MASKS.name()] = serde_json::json!([]);
         let tone_mapper =
@@ -296,7 +306,7 @@ pub async fn auto_gray_mix(
         crate::baseline_exposure::apply_base_look(
             &mut adjustments.global,
             &path,
-            measures.as_ref(),
+            preview_measures.as_ref().or(measures.as_ref()),
             crate::photo_library::library_of_str(&path).as_deref(),
         );
         adjustments.global.detail_scale = scale;

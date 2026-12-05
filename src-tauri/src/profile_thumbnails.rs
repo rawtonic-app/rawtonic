@@ -176,14 +176,21 @@ fn render_tiles(
         return Ok(Vec::new());
     }
     let transform_hash = calculate_transform_hash(&recipe);
-    let Some((base, scale, unscaled_crop_offset)) = develop
+    let Some((base, scale, unscaled_crop_offset, preview_measures)) = develop
         .cached_preview
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .as_ref()
         .filter(|c| c.source.ptr_eq(&Arc::downgrade(&loaded_image.image)))
         .filter(|c| c.transform_hash == transform_hash)
-        .map(|c| (Arc::clone(&c.image), c.scale, c.unscaled_crop_offset))
+        .map(|c| {
+            (
+                Arc::clone(&c.image),
+                c.scale,
+                c.unscaled_crop_offset,
+                c.measures,
+            )
+        })
     else {
         return Ok(Vec::new());
     };
@@ -246,10 +253,11 @@ fn render_tiles(
             tile_definitions,
             &rawtonic_engine::recipe_versions::RecipeVersions::of(&tile, loaded_image.is_raw),
         );
+        let measures = preview_measures.or(loaded_image.measures);
         crate::baseline_exposure::apply_base_look(
             &mut probe.global,
             &loaded_image.path,
-            loaded_image.measures.as_ref(),
+            measures.as_ref(),
             crate::photo_library::library_of_str(&loaded_image.path).as_deref(),
         );
         probe.global.detail_scale = small_scale;

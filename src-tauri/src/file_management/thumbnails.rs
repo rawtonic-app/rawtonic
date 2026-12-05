@@ -930,18 +930,27 @@ fn retouched_base<'a>(
     pristine_source: &'a DynamicImage,
     adjustments: &serde_json::Value,
     scale: f32,
+    is_raw: bool,
 ) -> anyhow::Result<Cow<'a, DynamicImage>> {
     if scale == 1.0 {
-        return image_loader::composite_patches_for_render(pristine_source, adjustments);
+        return rawtonic_engine::image_loader::prepare_render_base(
+            pristine_source,
+            adjustments,
+            is_raw,
+        );
     }
+    let source = rawtonic_engine::negative::apply_for_recipe(
+        Cow::Borrowed(pristine_source),
+        adjustments,
+        is_raw,
+    );
     // A reduced source leaves Lightroom's spots and red eyes not yet placed
     // out, and places patches, spots and faces (in full-resolution pixels)
     // at its scale, as reduced copies do.
     if image_loader::has_base_retouch(adjustments) {
-        image_loader::composite_patches_on_scaled_image(pristine_source, adjustments, scale)
-            .map(Cow::Owned)
+        image_loader::composite_patches_on_scaled_image(&source, adjustments, scale).map(Cow::Owned)
     } else {
-        Ok(Cow::Borrowed(pristine_source))
+        Ok(source)
     }
 }
 
@@ -970,25 +979,43 @@ struct MappedRaw {
     stamp: Option<rawtonic_engine::camera_crop::FileStamp>,
 }
 
+/// A preloaded full-resolution decode reused by a thumbnail render, together
+/// with whether that decode is a RAW camera-RGB transmission decode (`Some(true)`),
+/// a normal white-balanced RAW decode (`Some(false)`), or non-RAW / unknown (`None`).
+#[derive(Clone, Copy)]
+pub(crate) struct PreloadedThumbnailSource<'a> {
+    pub image: &'a DynamicImage,
+    pub raw_transmission: Option<bool>,
+}
+
+/// Whether a preloaded decode matches the recipe snapshot being rendered for a
+/// thumbnail (prevents a queued open-photo thumbnail job from applying an old
+/// RAW decode variant after Negative was toggled or pasted).
+pub(crate) fn preloaded_source_matches_snapshot(
+    is_raw: bool,
+    raw_transmission: Option<bool>,
+    negative_active: bool,
+) -> bool {
+    !is_raw || raw_transmission == Some(negative_active)
+}
+
 pub fn generate_thumbnail_data(
     path_str: &str,
     gpu_context: Option<&GpuContext>,
     preloaded_image: Option<&DynamicImage>,
     app_handle: &AppHandle,
 ) -> anyhow::Result<DynamicImage> {
-    generate_thumbnail_with_source(
-        path_str,
-        gpu_context,
-        preloaded_image,
-        app_handle,
-        &mut false,
-    )
+    let preloaded = preloaded_image.map(|image| PreloadedThumbnailSource {
+        image,
+        raw_transmission: None,
+    });
+    generate_thumbnail_with_source(path_str, gpu_context, preloaded, app_handle, &mut false)
 }
 
 fn generate_thumbnail_with_source(
     path_str: &str,
     gpu_context: Option<&GpuContext>,
-    preloaded_image: Option<&DynamicImage>,
+    preloaded_image: Option<PreloadedThumbnailSource<'_>>,
     app_handle: &AppHandle,
     embedded: &mut bool,
 ) -> anyhow::Result<DynamicImage> {
@@ -1205,7 +1232,7 @@ pub(crate) fn develop_thumbnail(
     cache_key: &str,
     metadata: Option<ImageMetadata>,
     gpu_context: Option<&GpuContext>,
-    preloaded_image: Option<&DynamicImage>,
+    preloaded_image: Option<PreloadedThumbnailSource<'_>>,
     app_handle: &AppHandle,
 ) -> anyhow::Result<DynamicImage> {
     develop_thumbnail_with_source(
@@ -1347,7 +1374,7 @@ fn develop_thumbnail_with_source(
     cache_key: &str,
     metadata: Option<ImageMetadata>,
     gpu_context: Option<&GpuContext>,
-    preloaded_image: Option<&DynamicImage>,
+    preloaded_image: Option<PreloadedThumbnailSource<'_>>,
     app_handle: &AppHandle,
     embedded: &mut bool,
 ) -> anyhow::Result<DynamicImage> {
@@ -1369,7 +1396,7 @@ fn develop_thumbnail_with_options(
     cache_key: &str,
     metadata: Option<ImageMetadata>,
     gpu_context: Option<&GpuContext>,
-    preloaded_image: Option<&DynamicImage>,
+    preloaded_source: Option<PreloadedThumbnailSource<'_>>,
     app_handle: &AppHandle,
     embedded: &mut bool,
     options: DevelopOptions,
@@ -1393,10 +1420,24 @@ fn develop_thumbnail_with_options(
     // A preview proxy (preview_proxy.rs) develops the thumbnail like the
     // editor does, also for never-edited RAWs (RAW defaults and the camera's
     // lens data), so the Library and the placeholder show the edited look.
+    // A film negative converts the full-resolution decode, as the editor and
+    // the export do (the conversion is not linear: a reduced proxy or fast
+    // decode would average transmittance before converting).
+    let negative = rawtonic_engine::negative::is_active(&adjustments);
+    // Validate any preloaded open-photo decode against the exact recipe
+    // snapshot being rendered and keyed (a newer save may have toggled
+    // Negative while this thumbnail job was queued).
+    let preloaded_image = preloaded_source
+        .filter(|src| preloaded_source_matches_snapshot(is_raw, src.raw_transmission, negative))
+        .map(|src| src.image);
     // Skip the undenoised proxy when AI mosaic denoising is requested.
     let mut mosaic_denoise = options.mosaic_denoise;
     let use_ai_denoise = mosaic_denoise.is_some();
-    let proxy = (is_raw && preloaded_image.is_none() && gpu_context.is_some() && !use_ai_denoise)
+    let proxy = (is_raw
+        && !negative
+        && preloaded_image.is_none()
+        && gpu_context.is_some()
+        && !use_ai_denoise)
         .then(|| stored_proxy(&source_path, &adjustments, &settings))
         .flatten();
     let (metadata, adjustments) = match (&proxy, metadata) {
@@ -1572,7 +1613,7 @@ fn develop_thumbnail_with_options(
                     }
                 };
 
-                let fast_dev = !use_ai_denoise;
+                let fast_dev = !use_ai_denoise && !negative;
                 let denoise = mosaic_denoise.take();
                 let decode = || {
                     image_loader::load_base_image_for_recipe(
@@ -1610,7 +1651,8 @@ fn develop_thumbnail_with_options(
                 Cow::Owned(img)
             };
 
-            let composite_image = retouched_base(&pristine_source, &adjustments, raw_scale_factor)?;
+            let composite_image =
+                retouched_base(&pristine_source, &adjustments, raw_scale_factor, is_raw)?;
             // A full decode's size places Lightroom masks still in their
             // imported form, as for exports (`lightroom_masks`).
             let decoded_size = (raw_scale_factor == 1.0).then(|| pristine_source.dimensions());
@@ -1622,8 +1664,12 @@ fn develop_thumbnail_with_options(
                     warped_scale_factor = input.width() as f32 / proxy.full_width.max(1) as f32;
                     Cow::Owned(DynamicImage::ImageRgb32F((**input).clone()))
                 }
-                _ => apply_geometry_warp(composite_image, &meta.adjustments, is_raw)
-                    .map_err(anyhow::Error::msg)?,
+                _ => apply_geometry_warp(
+                    composite_image,
+                    &rawtonic_engine::negative::converted_base_recipe(&meta.adjustments),
+                    is_raw,
+                )
+                .map_err(anyhow::Error::msg)?,
             };
 
             let blurred_image = crate::lens_blur::apply_lens_blur(warped_image, &meta.adjustments);
@@ -1795,12 +1841,18 @@ fn develop_thumbnail_with_options(
         let tm_override = crate::image_processing::resolve_tonemapper_override(&settings, is_raw);
         let mut gpu_adjustments =
             get_all_adjustments_from_json(&meta.adjustments, is_raw, tm_override);
-        // A preview: the measures of the decode it was made from; a fast
-        // development: the last full decode's.
+        // A film negative's measures belong to the converted positive (already
+        // cropped in `cropped_preview`), not the scan. Otherwise: a preview's
+        // decode measures, or a fast development's last full decode's.
+        let positive_measures = negative.then(|| {
+            rawtonic_engine::negative::positive_measures_of_frame(&cropped_preview, is_raw)
+        });
+        let measures =
+            positive_measures.or_else(|| proxy.as_ref().and_then(|proxy| proxy.measures));
         crate::baseline_exposure::apply_base_look(
             &mut gpu_adjustments.global,
             &source_path_str,
-            proxy.as_ref().and_then(|proxy| proxy.measures).as_ref(),
+            measures.as_ref(),
             crate::photo_library::library_of_str(&source_path_str).as_deref(),
         );
         gpu_adjustments.global.detail_scale = total_scale;
@@ -1873,14 +1925,14 @@ fn develop_thumbnail_with_options(
     }
 
     let mut final_image = if let Some(img) = preloaded_image {
-        image_loader::composite_patches_on_image(img, &adjustments)?
+        rawtonic_engine::image_loader::composite_patches_on_source(img, &adjustments, is_raw)?
     } else {
         match read_file_mapped(&source_path) {
             Ok(mmap) => image_loader::load_and_composite(
                 &mmap,
                 &source_path_str,
                 &adjustments,
-                true,
+                !negative,
                 &settings,
                 None,
             )?,
@@ -1891,7 +1943,7 @@ fn develop_thumbnail_with_options(
                     &bytes,
                     &source_path_str,
                     &adjustments,
-                    true,
+                    !negative,
                     &settings,
                     None,
                 )?
@@ -3043,10 +3095,37 @@ pub(crate) fn generate_single_thumbnail_and_cache(
     path_str: &str,
     thumb_cache_dir: &Path,
     gpu_context: Option<&GpuContext>,
-    preloaded_image: Option<&DynamicImage>,
+    preloaded_image: Option<PreloadedThumbnailSource<'_>>,
     force_regenerate: bool,
     app_handle: &AppHandle,
     settings: &AppSettings,
+) -> Option<CachedThumbnails> {
+    generate_single_thumbnail_and_publish(
+        path_str,
+        thumb_cache_dir,
+        gpu_context,
+        preloaded_image,
+        force_regenerate,
+        app_handle,
+        settings,
+        |save| save(),
+    )
+}
+
+/// Like [`generate_single_thumbnail_and_cache`], but runs the cache write,
+/// `.latest` pointer update and caller publication inside `publish`, so an
+/// open-photo save can atomically verify its ticket is still newest before
+/// writing or announcing tiles.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn generate_single_thumbnail_and_publish(
+    path_str: &str,
+    thumb_cache_dir: &Path,
+    gpu_context: Option<&GpuContext>,
+    preloaded_image: Option<PreloadedThumbnailSource<'_>>,
+    force_regenerate: bool,
+    app_handle: &AppHandle,
+    settings: &AppSettings,
+    publish: impl FnOnce(&mut dyn FnMut() -> Option<CachedThumbnails>) -> Option<CachedThumbnails>,
 ) -> Option<CachedThumbnails> {
     // One read of each sidecar for the lookup and the render (CRD6).
     rawtonic_export::sidecars::with_sidecars_kept(|| {
@@ -3058,6 +3137,7 @@ pub(crate) fn generate_single_thumbnail_and_cache(
             force_regenerate,
             app_handle,
             settings,
+            publish,
         )
     })
 }
@@ -3067,10 +3147,11 @@ fn cache_or_make_thumbnail(
     path_str: &str,
     thumb_cache_dir: &Path,
     gpu_context: Option<&GpuContext>,
-    preloaded_image: Option<&DynamicImage>,
+    preloaded_image: Option<PreloadedThumbnailSource<'_>>,
     force_regenerate: bool,
     app_handle: &AppHandle,
     settings: &AppSettings,
+    publish: impl FnOnce(&mut dyn FnMut() -> Option<CachedThumbnails>) -> Option<CachedThumbnails>,
 ) -> Option<CachedThumbnails> {
     // Developing again needs the file; an evicted original is not downloaded
     // for it (and the cache entry itself would open it for its camera).
@@ -3089,13 +3170,13 @@ fn cache_or_make_thumbnail(
     }
 
     let mut embedded = false;
-    let made = generate_thumbnail_with_source(
+    let mut made = Some(generate_thumbnail_with_source(
         path_str,
         gpu_context,
         preloaded_image,
         app_handle,
         &mut embedded,
-    );
+    ));
     // The render took the recipe's LUT from the same cache.
     entry.lut_missing = entry.lut.as_deref().is_some_and(|lut| {
         crate::lut_processing::get_or_load_lut(
@@ -3104,13 +3185,18 @@ fn cache_or_make_thumbnail(
         )
         .is_err()
     });
-    let made = made.and_then(|image| entry.save(path_str, &image, embedded, settings));
-    if let Err(error) = made {
-        emit_thumbnail_cache_setup_error(app_handle, path_str, &format!("{error:#}"));
-        log::warn!("Thumbnail of {path_str} not made: {error:#}");
-        return None;
-    }
-    Some(entry.paths())
+    publish(&mut || {
+        let made = made
+            .take()
+            .expect("thumbnail publish callback invoked once")
+            .and_then(|image| entry.save(path_str, &image, embedded, settings));
+        if let Err(error) = made {
+            emit_thumbnail_cache_setup_error(app_handle, path_str, &format!("{error:#}"));
+            log::warn!("Thumbnail of {path_str} not made: {error:#}");
+            return None;
+        }
+        Some(entry.paths())
+    })
 }
 
 /// Makes `path`'s thumbnails again after its preview proxy was written (the
@@ -5687,7 +5773,7 @@ mod face_retouch_thumbnail_tests {
     #[test]
     fn a_reduced_proxy_places_the_face_retouch_where_the_full_render_does() {
         let (full, recipe) = skin_and_recipe();
-        let on_full = retouched_base(&full, &recipe, 1.0).unwrap();
+        let on_full = retouched_base(&full, &recipe, 1.0, true).unwrap();
         assert!(
             luma_at(&on_full, 60, 70) > 0.2,
             "the full render heals the spot"
@@ -5696,7 +5782,7 @@ mod face_retouch_thumbnail_tests {
         let proxy = full.resize_exact(100, 80, image::imageops::FilterType::Triangle);
         let spot = luma_at(&proxy, 30, 35);
         assert!(spot < 0.2, "the proxy shows the spot ({spot})");
-        let on_proxy = retouched_base(&proxy, &recipe, 0.5).unwrap();
+        let on_proxy = retouched_base(&proxy, &recipe, 0.5, true).unwrap();
         let healed = luma_at(&on_proxy, 30, 35);
         assert!(healed > 0.2, "the proxy heals the same spot ({healed})");
         // Nothing is retouched where the full render leaves the skin alone.

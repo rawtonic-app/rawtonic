@@ -288,6 +288,9 @@ pub struct BaseImageOptions {
     pub highlights: HighlightRebuild,
     /// The planes a DNG lens warp moves (`DecodeVariant::warp_planes`).
     pub warp_planes: WarpPlanes,
+    /// Develop RAWs in non-negative sensor-linear camera RGB (`DecodeVariant::raw_transmission`)
+    /// for active film negative conversions.
+    pub raw_transmission: bool,
 }
 
 /// What a recipe asks of the RAW decode beyond the app's preferences. Bases
@@ -328,6 +331,10 @@ pub struct DecodeVariant {
     /// its lateral chromatic aberration correction acts on the camera
     /// colours as the DNG specification defines it.
     pub warp_planes: WarpPlanes,
+    /// Non-negative sensor-linear camera RGB before WB, camera matrix,
+    /// highlight reconstruction and gamut clipping: used for active RAW film
+    /// negatives (`negative::is_active`).
+    pub raw_transmission: bool,
 }
 
 /// The render version from which dead photosites must also be darker than
@@ -479,6 +486,7 @@ pub fn decode_variant_for_frame(adjustments: &Value, source: &str, frame: u32) -
         } else {
             WarpPlanes::Output
         },
+        raw_transmission: is_raw && crate::negative::is_active(adjustments),
     }
 }
 
@@ -513,6 +521,7 @@ impl BaseImageOptions {
             black: BlackLevels::Clipped,
             highlights: HighlightRebuild::Offsets,
             warp_planes: WarpPlanes::Output,
+            raw_transmission: false,
         }
     }
 
@@ -537,6 +546,7 @@ impl BaseImageOptions {
         self.black = variant.black;
         self.highlights = variant.highlights;
         self.warp_planes = variant.warp_planes;
+        self.raw_transmission = variant.raw_transmission;
         self.for_color_noise(variant.multiscale)
     }
 
@@ -656,6 +666,7 @@ pub fn load_base_image_measured(
         black,
         highlights,
         warp_planes,
+        raw_transmission,
     } = options.clone();
     if is_raw_file(path_for_ext_check) {
         let cancelled = cancel_token
@@ -670,17 +681,20 @@ pub fn load_base_image_measured(
                     linear_mode: linear_mode.into(),
                     cancel_token,
                     denoise: mosaic_denoise.as_ref().filter(|_| !use_fast_raw_dev),
-                    draft: draft.as_deref(),
+                    draft: draft.as_deref().filter(|_| !raw_transmission),
                     dead_test,
                     frame_version: frame,
                     black,
                     highlights,
                     warp_planes,
+                    raw_transmission,
                 },
             )
         })) {
             Ok(Ok(mut image)) => {
-                let measures = (!use_fast_raw_dev).then(|| {
+                // Transmission decodes hold the negative scan; measures of a
+                // negative belong to its converted positive (`negative::positive_measures`).
+                let measures = (!use_fast_raw_dev && !raw_transmission).then(|| {
                     let measures = DecodeMeasures::of(&image);
                     measures.record(path_for_ext_check);
                     measures
@@ -688,7 +702,10 @@ pub fn load_base_image_measured(
                 if cancelled.as_ref().is_some_and(|cancelled| cancelled()) {
                     return Err(anyhow!("Load cancelled"));
                 }
-                if !use_fast_raw_dev && (color_nr_amount > 0.0 || sharpening_amount > 0.0) {
+                if !use_fast_raw_dev
+                    && !raw_transmission
+                    && (color_nr_amount > 0.0 || sharpening_amount > 0.0)
+                {
                     let start = Instant::now();
                     {
                         #[cfg(feature = "performance-profiling")]
@@ -726,6 +743,11 @@ pub fn load_base_image_measured(
                     path_for_ext_check,
                     classified
                 );
+                // A negative's decode has no embedded-preview fallback, as in
+                // `load_base_image_transmission` (review NG2B r2).
+                if raw_transmission {
+                    return Err(classified.context(NO_TRANSMISSION));
+                }
                 if let Some(preview) = safe_embedded_preview_fallback(bytes, path_for_ext_check) {
                     log::warn!(
                         "Using embedded preview fallback for '{}' ({}x{})",
@@ -746,6 +768,12 @@ pub fn load_base_image_measured(
             }
             Err(_) => {
                 log::error!("Panic while processing RAW file: {}", path_for_ext_check);
+                if raw_transmission {
+                    return Err(anyhow!(
+                        "{NO_TRANSMISSION}: the RAW decoder failed on {}",
+                        path_for_ext_check
+                    ));
+                }
                 if let Some(preview) = safe_embedded_preview_fallback(bytes, path_for_ext_check) {
                     log::warn!(
                         "Using embedded preview fallback for '{}' after RAW decoder panic ({}x{})",
@@ -1654,6 +1682,117 @@ pub fn load_image_with_orientation(
     };
 
     Ok(DynamicImage::ImageRgb32F(oriented_image.to_rgb32f()))
+}
+
+/// Why a RAW's negative conversion fails when its decoder cannot develop
+/// the sensor data (the embedded preview is no transmission).
+pub const NO_TRANSMISSION: &str =
+    "This RAW file cannot be converted as a negative: its sensor data could not be developed";
+
+/// Loads a RAW source directly in non-negative sensor-linear camera RGB
+/// (`raw_transmission = true`) together with its sensor-level clipping data
+/// (`SensorClip`, with exact pre-demosaic clip mask when `with_clip_mask` is
+/// true). Non-RAW files decode normally with `None` for `SensorClip`.
+pub fn load_base_image_transmission(
+    bytes: &[u8],
+    path_for_ext_check: &str,
+    options: &BaseImageOptions,
+    with_clip_mask: bool,
+    cancel_token: Option<rawtonic_runtime::CancelToken>,
+) -> Result<(
+    DynamicImage,
+    Option<rawtonic_rawdecode::raw_processing::SensorClip>,
+)> {
+    if !is_raw_file(path_for_ext_check) {
+        let img = load_base_image(bytes, path_for_ext_check, false, options, cancel_token)?;
+        return Ok((img, None));
+    }
+    let BaseImageOptions {
+        linear_mode,
+        mosaic_denoise,
+        dead_test,
+        frame,
+        black,
+        highlights,
+        warp_planes,
+        ..
+    } = options.clone();
+    match panic::catch_unwind(panic::AssertUnwindSafe(move || {
+        crate::raw_processing::develop_raw_image_transmission(
+            bytes,
+            &rawtonic_rawdecode::raw_processing::DecodeOptions {
+                fast_demosaic: false,
+                linear_mode: linear_mode.into(),
+                cancel_token,
+                denoise: mosaic_denoise.as_ref(),
+                draft: None,
+                dead_test,
+                frame_version: frame,
+                black,
+                highlights,
+                warp_planes,
+                raw_transmission: true,
+            },
+            with_clip_mask,
+        )
+    })) {
+        Ok(Ok((image, clip))) => {
+            crate::allocator::release_freed_memory();
+            Ok((image, Some(clip)))
+        }
+        Ok(Err(e)) => {
+            let classified = classify_raw_develop_error(path_for_ext_check, e);
+            if classified.to_string().contains("Load cancelled") {
+                return Err(classified);
+            }
+            // No embedded-preview fallback: its rendered JPEG colours are not
+            // the sensor's transmission, and a film base or highlight found
+            // in them would be saved in the wrong basis (review NG2B r1).
+            Err(classified.context(NO_TRANSMISSION))
+        }
+        Err(_) => {
+            log::error!(
+                "Panic while processing RAW transmission: {}",
+                path_for_ext_check
+            );
+            Err(anyhow!(
+                "{NO_TRANSMISSION}: the RAW decoder failed on {}",
+                path_for_ext_check
+            ))
+        }
+    }
+}
+
+/// The base a render develops from `pristine` (the decode): a film negative
+/// converted first (`negative::apply_for_recipe`, so retouching, red-eye
+/// detection and correction work on the positive), then the retouching
+/// composited (`composite_patches_for_render`). Render it with
+/// `negative::converted_base_recipe`.
+pub fn prepare_render_base<'a>(
+    pristine: &'a DynamicImage,
+    adjustments: &Value,
+    is_raw: bool,
+) -> Result<Cow<'a, DynamicImage>> {
+    match crate::negative::apply_for_recipe(Cow::Borrowed(pristine), adjustments, is_raw) {
+        Cow::Borrowed(pristine) => composite_patches_for_render(pristine, adjustments),
+        Cow::Owned(positive) => Ok(Cow::Owned(
+            match composite_patches_for_render(&positive, adjustments)? {
+                Cow::Borrowed(_) => positive,
+                Cow::Owned(composited) => composited,
+            },
+        )),
+    }
+}
+
+/// `composite_patches_on_image` of a decode: a film negative converted
+/// first, as [`prepare_render_base`] does.
+pub fn composite_patches_on_source(
+    pristine: &DynamicImage,
+    adjustments: &Value,
+    is_raw: bool,
+) -> Result<DynamicImage> {
+    let positive = crate::negative::apply_for_recipe(Cow::Borrowed(pristine), adjustments, is_raw);
+    composite_patches_on_image(&positive, adjustments)
 }
 
 /// Keep the decoded source available for parametric mask sampling while patches
@@ -3348,5 +3487,78 @@ mod lossless_jpeg_tests {
                 .map(|jpeg| image::load_from_memory(&jpeg).unwrap().to_rgb8()),
             Some(image.to_rgb8())
         );
+    }
+}
+
+#[cfg(test)]
+mod transmission_fallback_tests {
+    use super::*;
+
+    /// A RAW whose sensor data cannot be developed has no transmission: the
+    /// negative's decode fails with a clear reason instead of standing in a
+    /// rendered embedded preview (review NG2B r1). The real case (a RAW
+    /// that only opens through its embedded JPEG) needs a camera file the
+    /// decoder rejects; this covers the error path the loader takes for it.
+    #[test]
+    fn an_undevelopable_raw_has_no_transmission_and_says_why() {
+        let bytes = vec![0u8; 4096];
+        let err = load_base_image_transmission(
+            &bytes,
+            "/scratch/undevelopable.NEF",
+            &BaseImageOptions::default(),
+            false,
+            None,
+        )
+        .expect_err("no transmission");
+        assert!(format!("{err:#}").contains(NO_TRANSMISSION), "{err:#}");
+    }
+
+    /// A RAF container whose embedded JPEG decodes but whose sensor data
+    /// does not: the browser preview exists, the transmission does not.
+    fn raf_with_only_a_jpeg() -> Vec<u8> {
+        let mut jpeg = Vec::new();
+        DynamicImage::ImageRgb8(image::RgbImage::from_pixel(
+            64,
+            48,
+            image::Rgb([200, 120, 60]),
+        ))
+        .write_to(
+            &mut std::io::Cursor::new(&mut jpeg),
+            image::ImageFormat::Jpeg,
+        )
+        .unwrap();
+        let mut bytes = vec![0u8; 128];
+        bytes[..16].copy_from_slice(b"FUJIFILMCCD-RAW ");
+        bytes[84..88].copy_from_slice(&128u32.to_be_bytes());
+        bytes[88..92].copy_from_slice(&(jpeg.len() as u32).to_be_bytes());
+        bytes.extend_from_slice(&jpeg);
+        bytes
+    }
+
+    /// Review NG2B r2: every transmission loader, also the measured one a
+    /// pasted Negative recipe reaches, refuses the embedded JPEG; the
+    /// ordinary decode keeps its preview fallback.
+    #[test]
+    fn no_transmission_loader_stands_in_the_embedded_jpeg() {
+        let bytes = raf_with_only_a_jpeg();
+        let path = "/scratch/undevelopable.RAF";
+        assert!(
+            safe_embedded_preview_fallback(&bytes, path).is_some(),
+            "the fixture's JPEG is usable"
+        );
+        let transmission = BaseImageOptions {
+            raw_transmission: true,
+            ..Default::default()
+        };
+        let err = load_base_image_measured(&bytes, path, false, &transmission, None)
+            .expect_err("measured: no transmission");
+        assert!(format!("{err:#}").contains(NO_TRANSMISSION), "{err:#}");
+        let err = load_base_image_transmission(&bytes, path, &transmission, false, None)
+            .expect_err("direct: no transmission");
+        assert!(format!("{err:#}").contains(NO_TRANSMISSION), "{err:#}");
+        let (shown, _) =
+            load_base_image_measured(&bytes, path, false, &BaseImageOptions::default(), None)
+                .expect("the ordinary decode shows the embedded preview");
+        assert_eq!((shown.width(), shown.height()), (64, 48));
     }
 }

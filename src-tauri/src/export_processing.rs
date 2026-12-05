@@ -31,7 +31,6 @@ use crate::app_state::AppState;
 use crate::exif_processing;
 use crate::file_management::{parse_virtual_path, read_file_mapped};
 use crate::formats::is_raw_file;
-use crate::image_loader::load_base_image_from_bytes;
 use crate::image_processing::{
     Crop, GpuContext, RenderRequest, downscale_f32_image, get_all_adjustments_from_json,
     get_or_init_gpu_context, process_and_get_dynamic_image,
@@ -4115,7 +4114,7 @@ fn export_photo(
                 export_masks_for_image(
                     source.base(),
                     &source.pristine,
-                    &js_adjustments,
+                    &source.render_recipe(&js_adjustments),
                     export_settings,
                     output_path,
                     &source_path_str,
@@ -4734,10 +4733,13 @@ fn estimate_sizes(
         let tm_override = resolve_tonemapper_override_from_handle(&app_handle, is_raw);
         let mut all_adjustments =
             get_all_adjustments_from_json(&adjustments_clone, is_raw, tm_override);
+        let positive_measures = rawtonic_engine::negative::is_active(&adjustments_clone)
+            .then(|| rawtonic_engine::negative::positive_measures_of_frame(&preview_image, is_raw));
+        let measures = positive_measures.or(loaded_image.measures);
         crate::baseline_exposure::apply_base_look(
             &mut all_adjustments.global,
             &source_path_str,
-            loaded_image.measures.as_ref(),
+            measures.as_ref(),
             crate::photo_library::library_of_str(&source_path_str).as_deref(),
         );
         all_adjustments.global.detail_scale = scale;
@@ -4824,11 +4826,19 @@ fn estimate_sizes(
             }
         };
 
-        let original_image =
-            load_base_image_from_bytes(file_data, &source_path_str, true, &settings, None)
-                .map_err(|e| e.to_string())?;
+        let negative = rawtonic_engine::negative::is_active(&js_adjustments);
+        let original_image = crate::image_loader::load_base_image_for_recipe(
+            file_data,
+            &source_path_str,
+            !negative,
+            &settings,
+            None,
+            None,
+            &js_adjustments,
+        )
+        .map_err(|e| e.to_string())?;
 
-        let raw_scale_factor = if is_raw {
+        let raw_scale_factor = if is_raw && !negative {
             crate::raw_processing::get_fast_demosaic_scale_factor(
                 file_data,
                 original_image.width(),
@@ -4914,10 +4924,12 @@ fn estimate_sizes(
         let tm_override = resolve_tonemapper_override_from_handle(&app_handle, is_raw);
         let mut all_adjustments =
             get_all_adjustments_from_json(&js_adjustments, is_raw, tm_override);
+        let positive_measures = negative
+            .then(|| rawtonic_engine::negative::positive_measures_of_frame(&preview_base, is_raw));
         crate::baseline_exposure::apply_base_look(
             &mut all_adjustments.global,
             &source_path_str,
-            None,
+            positive_measures.as_ref(),
             crate::photo_library::library_of_str(&source_path_str).as_deref(),
         );
         all_adjustments.global.detail_scale = total_scale;
@@ -5259,6 +5271,7 @@ mod tests {
             image: std::sync::Arc::new(image::DynamicImage::new_rgb8(2, 1)),
             is_raw,
             decode: Some(decode_variant(recipe, source)),
+            preview_decode: None,
             ai_denoise: ai_denoise_settings(recipe).filter(|_| is_raw),
             decoder: Some(crate::image_loader::decode_preferences(&settings)),
             measures: None,

@@ -1365,7 +1365,8 @@ export const useKeyboardShortcuts = ({
           else if (s.ui.isFullScreen) s.ui.toggleFullScreen();
           else if (s.editor.isStraightenActive) s.editor.setEditor({ isStraightenActive: false });
           else if (s.editor.colorPickerTarget !== null) s.editor.setEditor({ colorPickerTarget: null });
-          else if (s.editor.isWbPickerActive) s.editor.setEditor({ isWbPickerActive: false });
+          else if (s.editor.filmBasePicking) s.editor.setEditor({ filmBasePicking: false });
+          else if (s.editor.isWbPickerActive) s.editor.setEditor({ isWbPickerActive: false, filmBasePicking: false });
           // The spot tool's overlay deselects first; then Escape ends the tool.
           else if (s.editor.isSpotToolActive) s.editor.setEditor({ isSpotToolActive: false, activeSpotId: null });
           else if (s.editor.lumaPickerLayer) s.editor.setEditor({ lumaPickerLayer: null });

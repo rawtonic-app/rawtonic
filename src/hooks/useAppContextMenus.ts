@@ -36,7 +36,6 @@ import {
   Users,
   Gauge,
   Layers,
-  Film,
   Plane,
   Mountain,
   Sun,
@@ -203,14 +202,6 @@ export function useAppContextMenus(props: UseAppContextMenusProps) {
           paletteLabel: t('contextMenus.thumbnail.autoLensCorrection', { count: 2 }),
           enabled: () => useLibraryStore.getState().multiSelectedPaths.length > 0,
           run: () => handleAutoLensCorrection(useLibraryStore.getState().multiSelectedPaths)
-        },
-        convert_negative: {
-          paletteLabel: t('contextMenus.thumbnail.convertNegative', { count: 2 }),
-          enabled: () => useLibraryStore.getState().multiSelectedPaths.length > 0,
-          run: () =>
-            useUIStore.getState().setUI({
-              negativeModalState: { isOpen: true, targetPaths: [...useLibraryStore.getState().multiSelectedPaths] }
-            })
         },
         ...Object.fromEntries(
           (
@@ -552,15 +543,6 @@ export function useAppContextMenus(props: UseAppContextMenusProps) {
               disabled: !selectedImage?.isReady
             },
             {
-              label: t('contextMenus.editor.convertNegative'),
-              icon: Film,
-              onClick: () => {
-                if (selectedImage) {
-                  setUI({ negativeModalState: { isOpen: true, targetPaths: [selectedImage.path] } });
-                }
-              }
-            },
-            {
               icon: LayoutTemplate,
               label: t('contextMenus.editor.frameImage'),
               onClick: () => {
@@ -846,7 +828,6 @@ export function useAppContextMenus(props: UseAppContextMenusProps) {
         : null;
       const collageLabel = t('contextMenus.thumbnail.collage', { count: selectionCount });
       const stitchLabel = t('contextMenus.editor.stitchPanorama');
-      const conversionLabel = t('contextMenus.thumbnail.convertNegative', { count: selectionCount });
       const mergeLabel = t('contextMenus.editor.mergeHdr');
 
       // As ⌘' does: saved edits first, then the copy selected and named.
@@ -1030,14 +1011,6 @@ export function useAppContextMenus(props: UseAppContextMenusProps) {
               label: t('contextMenus.thumbnail.autoLensCorrection', { count: selectionCount }),
               icon: Aperture,
               onClick: () => handleAutoLensCorrection(finalSelection)
-            },
-            {
-              label: conversionLabel,
-              icon: Film,
-              disabled: selectionCount === 0,
-              onClick: () => {
-                setUI({ negativeModalState: { isOpen: true, targetPaths: finalSelection } });
-              }
             },
             {
               icon: LayoutTemplate,

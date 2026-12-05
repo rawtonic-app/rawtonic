@@ -227,34 +227,6 @@ fn load_primary_metadata(image_path: &Path) -> ImageMetadata {
     load_sidecar(&primary)
 }
 
-/// Fill the EXIF cache in the physical sidecar of an image the app made
-/// itself (`write_rrexif_sidecar`), leaving all edit fields and any EXIF
-/// already saved there alone. A photograph's own sidecar never takes it:
-/// reading EXIF keeps it in the app's cache (`save_exif_to_rrcache`), so a
-/// sidecar beside an original changes only with an edit (WQA7: the cache
-/// grew a rated photo's sidecar from 72 B to 12 KB).
-fn cache_primary_exif(image_path: &Path, exif: &HashMap<String, String>) -> anyhow::Result<bool> {
-    let primary = get_primary_sidecar_path(image_path);
-    let snapshot = rawtonic_fs::read_optional(&primary)?;
-    let mut state: serde_json::Value = match &snapshot {
-        Some(bytes) => serde_json::from_slice(bytes)?,
-        None => serde_json::to_value(ImageMetadata::default())?,
-    };
-    let Some(fields) = state.as_object_mut() else {
-        return Ok(false);
-    };
-    if fields.get("exif").is_some_and(serde_json::Value::is_object)
-        || fields.contains_key("exifOverrides")
-    {
-        return Ok(true);
-    }
-    fields.insert("exif".into(), serde_json::to_value(exif)?);
-    let bytes = serde_json::to_vec_pretty(&state)?;
-    let _turn = crate::session_bridge::write_turn();
-    forget_kept_sidecar(&primary);
-    rawtonic_fs::write_if_unchanged(&primary, snapshot.as_deref(), &bytes)
-}
-
 pub fn read_rrexif_sidecar(image_path: &Path) -> Option<HashMap<String, String>> {
     let primary = get_primary_sidecar_path(image_path);
 
@@ -362,26 +334,6 @@ pub fn persist_exif_if_missing(source_path: &Path, source_path_str: &str, file_b
     save_exif_to_rrcache(source_path, exif_map);
 }
 
-pub fn write_rrexif_sidecar(source_path_str: &str, target_image_path: &Path) -> Result<(), String> {
-    let source_path = Path::new(source_path_str);
-
-    let exif_data = if let Some(existing) = read_rrexif_sidecar(source_path) {
-        existing
-    } else if let Ok(bytes) = fs::read(source_path) {
-        read_exif_data_from_bytes(source_path_str, &bytes)
-    } else {
-        return Ok(());
-    };
-
-    if exif_data.is_empty() {
-        return Ok(());
-    }
-
-    cache_primary_exif(target_image_path, &exif_data)
-        .map(|_| ())
-        .map_err(|e| format!("Failed to write sidecar: {}", e))
-}
-
 #[cfg(test)]
 mod sidecar_write_tests {
     use super::*;
@@ -452,32 +404,5 @@ mod sidecar_write_tests {
 
         assert_eq!(fs::read(&sidecar).unwrap(), rated);
         assert_eq!(fs::read(&photo).unwrap(), b"original");
-    }
-
-    #[test]
-    fn exif_cache_preserves_edit_fields_in_the_primary_sidecar() {
-        let dir = tempfile::tempdir().unwrap();
-        let photo = dir.path().join("photo.raf");
-        fs::write(&photo, b"original").unwrap();
-        let sidecar = get_primary_sidecar_path(&photo);
-        rawtonic_fs::atomic_write(&sidecar, br#"{"rating":4,"extra":{"kept":true}}"#).unwrap();
-        let exif = HashMap::from([("Model".into(), "Camera".into())]);
-        assert!(cache_primary_exif(&photo, &exif).unwrap());
-
-        let saved: serde_json::Value =
-            serde_json::from_slice(&fs::read(&sidecar).unwrap()).unwrap();
-        assert_eq!(
-            saved,
-            serde_json::json!({
-                "rating": 4, "extra": {"kept": true}, "exif": {"Model": "Camera"}
-            })
-        );
-        assert_eq!(fs::read(&photo).unwrap(), b"original");
-        let mut names: Vec<_> = fs::read_dir(dir.path())
-            .unwrap()
-            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
-            .collect();
-        names.sort();
-        assert_eq!(names, ["photo.raf", "photo.raf.rrdata"]);
     }
 }

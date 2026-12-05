@@ -831,7 +831,12 @@ pub fn process_and_get_dynamic_image_with_analytics(
 /// Mean linear RGB of the preview's input around a point, before any
 /// adjustment (exposure, white balance, tone): what the shader's white balance
 /// multiplies. Values are scene-linear for RAW and linearised sRGB otherwise.
-fn mean_linear_rgb(image: &DynamicImage, is_raw: bool, x: f64, y: f64) -> Option<[f64; 3]> {
+pub(crate) fn mean_linear_rgb(
+    image: &DynamicImage,
+    is_raw: bool,
+    x: f64,
+    y: f64,
+) -> Option<[f64; 3]> {
     let roi = preview_sample_roi(image.width(), image.height(), x, y)?;
     linear_mean(&image.crop_imm(roi.x, roi.y, roi.width, roi.height), is_raw)
 }
@@ -868,64 +873,87 @@ fn linear_mean(image: &DynamicImage, is_raw: bool) -> Option<[f64; 3]> {
 }
 
 /// The cached preview base of `path` (and whether it is a RAW), or `None`
-/// when no current preview exists.
+/// when no current preview exists or when `js_adjustments` names a transform
+/// or negative conversion that does not match the cached preview base.
 fn current_preview_base(
     state: &AppState,
     develop: &DevelopSession,
     path: &str,
+    js_adjustments: Option<&serde_json::Value>,
 ) -> Option<(Arc<DynamicImage>, bool)> {
-    let (source, is_raw) = {
+    let (source, is_raw, decode) = {
         let original = state
             .source
             .original_image
             .lock()
             .unwrap_or_else(|error| error.into_inner());
         let image = original.as_ref().filter(|image| image.path == path)?;
-        (Arc::clone(&image.image), image.is_raw)
+        (Arc::clone(&image.image), image.is_raw, image.decode)
     };
+    let expected_hash = js_adjustments.map(|recipe| {
+        let mut normalized = recipe.clone();
+        crate::adjustment_utils::normalize_editor_recipe(develop, &mut normalized);
+        (
+            rawtonic_engine::cache_utils::calculate_transform_hash(&normalized),
+            rawtonic_engine::negative::is_active(&normalized),
+        )
+    });
+    if let Some((_, want_negative)) = expected_hash
+        && is_raw
+        && decode.is_some_and(|variant| variant.raw_transmission != want_negative)
+    {
+        return None;
+    }
     develop
         .cached_preview
         .lock()
         .unwrap_or_else(|error| error.into_inner())
         .as_ref()
         .filter(|preview| preview.source.ptr_eq(&Arc::downgrade(&source)))
+        .filter(|preview| expected_hash.is_none_or(|(hash, _)| preview.transform_hash == hash))
         .map(|preview| (Arc::clone(&preview.image), is_raw))
 }
 
 /// The white balance picker's sample: [`mean_linear_rgb`] of the cached
-/// preview base of `path`, or `None` when no current preview exists.
+/// preview base of `path`, or `None` when no current preview exists (or when
+/// the preview's transform/negative conversion does not match `js_adjustments`).
 #[tauri::command]
 pub async fn sample_preview_white_balance(
     path: String,
     normalized_x: f64,
     normalized_y: f64,
+    js_adjustments: Option<serde_json::Value>,
     app_handle: tauri::AppHandle,
 ) -> Result<Option<[f64; 3]>, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let state = app_handle.state::<AppState>();
         let develop = app_handle.state::<DevelopSession>();
         Ok(
-            current_preview_base(&state, &develop, &path).and_then(|(image, is_raw)| {
-                mean_linear_rgb(&image, is_raw, normalized_x, normalized_y)
-            }),
+            current_preview_base(&state, &develop, &path, js_adjustments.as_ref()).and_then(
+                |(image, is_raw)| mean_linear_rgb(&image, is_raw, normalized_x, normalized_y),
+            ),
         )
     })
     .await
     .map_err(|error| format!("White balance sampling task failed: {error}"))?
 }
 
-/// Auto white balance's sample for files without a camera calibration:
-/// [`grey_world_rgb`] of the cached preview base of `path`.
+/// Auto white balance's sample for files without a camera calibration (and for
+/// film negatives): [`grey_world_rgb`] of the cached preview base of `path`,
+/// validated against `js_adjustments` when provided.
 #[tauri::command]
 pub async fn sample_preview_grey_world(
     path: String,
+    js_adjustments: Option<serde_json::Value>,
     app_handle: tauri::AppHandle,
 ) -> Result<Option<[f64; 3]>, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let state = app_handle.state::<AppState>();
         let develop = app_handle.state::<DevelopSession>();
-        Ok(current_preview_base(&state, &develop, &path)
-            .and_then(|(image, is_raw)| grey_world_rgb(&image, is_raw)))
+        Ok(
+            current_preview_base(&state, &develop, &path, js_adjustments.as_ref())
+                .and_then(|(image, is_raw)| grey_world_rgb(&image, is_raw)),
+        )
     })
     .await
     .map_err(|error| format!("Auto white balance sampling task failed: {error}"))?
@@ -1090,5 +1118,93 @@ fn display_surface_color_space() -> wgpu::SurfaceColorSpace {
         wgpu::SurfaceColorSpace::DisplayP3
     } else {
         wgpu::SurfaceColorSpace::Srgb
+    }
+}
+
+#[cfg(test)]
+mod wb_sampler_tests {
+    use super::*;
+    use crate::state::develop::CachedPreview;
+    use crate::state::source::LoadedImage;
+
+    #[test]
+    fn current_preview_base_rejects_stale_preview_when_negative_changes() {
+        let state = AppState::default();
+        let develop = DevelopSession::default();
+        let source = Arc::new(DynamicImage::new_rgb32f(16, 16));
+        let preview_img = Arc::new(DynamicImage::new_rgb32f(16, 16));
+        let path = "/tmp/neg.raf";
+
+        let base_recipe = serde_json::json!({});
+        let mut neg_recipe = serde_json::json!({
+            "negative": {
+                "version": 1,
+                "enabled": true,
+                "type": "color",
+                "base": [0.7, 0.4, 0.2],
+                "highlight": [0.07, 0.04, 0.02]
+            }
+        });
+        let mut base_norm = base_recipe.clone();
+        crate::adjustment_utils::normalize_editor_recipe(&develop, &mut base_norm);
+        let base_hash = rawtonic_engine::cache_utils::calculate_transform_hash(&base_norm);
+
+        *state.source.original_image.lock().unwrap() = Some(LoadedImage {
+            path: path.into(),
+            image: Arc::clone(&source),
+            is_raw: true,
+            decode: Some(crate::image_loader::DecodeVariant::default()),
+            preview_decode: None,
+            ai_denoise: None,
+            decoder: None,
+            measures: None,
+        });
+        *develop.cached_preview.lock().unwrap() = Some(CachedPreview {
+            source: Arc::downgrade(&source),
+            image: Arc::clone(&preview_img),
+            small_image: None,
+            transform_hash: base_hash,
+            scale: 1.0,
+            unscaled_crop_offset: (0.0, 0.0),
+            preview_dim: 16,
+            interactive_divisor: 1.0,
+            interim: false,
+            draft: false,
+            preparation_key: 0,
+            measures: None,
+        });
+
+        // Matching non-negative recipe hits the cached preview.
+        assert!(current_preview_base(&state, &develop, path, Some(&base_recipe)).is_some());
+        // Enabling Negative rejects the stale non-negative preview (both hash and raw_transmission).
+        assert!(current_preview_base(&state, &develop, path, Some(&neg_recipe)).is_none());
+
+        // Switching to a raw_transmission decode + matching negative preview hash accepts it.
+        let mut neg_norm = neg_recipe.clone();
+        crate::adjustment_utils::normalize_editor_recipe(&develop, &mut neg_norm);
+        let neg_hash = rawtonic_engine::cache_utils::calculate_transform_hash(&neg_norm);
+        state
+            .source
+            .original_image
+            .lock()
+            .unwrap()
+            .as_mut()
+            .unwrap()
+            .decode = Some(crate::image_loader::DecodeVariant {
+            raw_transmission: true,
+            ..Default::default()
+        });
+        develop
+            .cached_preview
+            .lock()
+            .unwrap()
+            .as_mut()
+            .unwrap()
+            .transform_hash = neg_hash;
+        assert!(current_preview_base(&state, &develop, path, Some(&neg_recipe)).is_some());
+
+        // Changing a negative parameter rejects the previous conversion's preview.
+        neg_recipe["negative"]["exposure"] = serde_json::json!(1.0);
+        assert!(current_preview_base(&state, &develop, path, Some(&neg_recipe)).is_none());
     }
 }

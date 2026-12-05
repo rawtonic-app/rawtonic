@@ -1539,7 +1539,26 @@ fn load_source(
         return Ok((image, 1.0, facts, "decoded"));
     }
     let wanted = crate::image_loader::decode_variant(recipe, &source_str);
-    let proxy_fits = !is_raw || crate::preview_proxy::may_stand_for_variant(&source_path, wanted);
+    // A film negative converts the full-resolution decode (the conversion is
+    // not linear: a reduced proxy or fast decode averages transmittance first).
+    let negative = !reduced_source_allowed(recipe);
+    // Offline the RAW cannot be decoded: a stored preview of the wanted
+    // decode (a negative's transmission) stands in, as in the fit view.
+    let stored = stored_source_allowed(recipe, || {
+        !is_raw || crate::preview_proxy::source_available(&source_path)
+    });
+    let proxy_fits =
+        stored && (!is_raw || crate::preview_proxy::may_stand_for_variant(&source_path, wanted));
+    let settings = crate::state::settings::current(app_handle);
+    // An offline negative takes its previews on disk (the 1:1 one first,
+    // `preview_on_disk`) before a reduced one in memory.
+    if is_raw
+        && negative
+        && stored
+        && let Some(found) = preview_on_disk(&source_path, recipe, wanted, &settings)
+    {
+        return Ok(found);
+    }
     if let Some(proxy) = state
         .source
         .proxy_memory
@@ -1557,11 +1576,36 @@ fn load_source(
         };
         return Ok((proxy.image, scale, facts, "proxy-memory"));
     }
-    let settings = crate::state::settings::current(app_handle);
-    if is_raw && let Some(found) = preview_on_disk(&source_path, recipe, &settings) {
+    if is_raw
+        && !negative
+        && stored
+        && let Some(found) = preview_on_disk(&source_path, recipe, wanted, &settings)
+    {
         return Ok(found);
     }
-    decode(&source_path, &source_str, is_raw, &settings, recipe)
+    decode(
+        &source_path,
+        &source_str,
+        is_raw,
+        is_raw && !negative,
+        &settings,
+        recipe,
+    )
+}
+
+/// Whether a cell of `recipe` may develop from a reduced source (a preview
+/// proxy, a fast decode): not a film negative, whose conversion is not
+/// linear and reads the full-resolution decode, as the export does.
+fn reduced_source_allowed(recipe: &serde_json::Value) -> bool {
+    !rawtonic_engine::negative::is_active(recipe)
+}
+
+/// Whether a cell of `recipe` may show a stored preview instead of a
+/// decode: when it may develop from a reduced source, or when its RAW is
+/// offline (`available` false), where a negative takes a stored preview of
+/// its transmission decode rather than failing (review NG2B r1).
+fn stored_source_allowed(recipe: &serde_json::Value, available: impl FnOnce() -> bool) -> bool {
+    reduced_source_allowed(recipe) || !available()
 }
 
 /// A RAW cell's source from the previews on disk (`load_source`): the
@@ -1572,8 +1616,14 @@ fn load_source(
 fn preview_on_disk(
     source_path: &Path,
     recipe: &serde_json::Value,
+    wanted: crate::image_loader::DecodeVariant,
     settings: &crate::app_settings::AppSettings,
 ) -> Option<(Arc<DynamicImage>, f32, Facts, &'static str)> {
+    // A negative's preview must be of its transmission decode.
+    let fits = |proxy: &crate::preview_proxy::Proxy| {
+        !wanted.raw_transmission
+            || crate::preview_proxy::variant_of_key(&proxy.key.decoder).raw_transmission
+    };
     let found = |proxy: crate::preview_proxy::Proxy, how| {
         let scale = proxy.image.width() as f32 / proxy.full_width.max(1) as f32;
         let facts = Facts {
@@ -1584,40 +1634,55 @@ fn preview_on_disk(
         };
         (Arc::new(proxy.image), scale, facts, how)
     };
+    let full = || {
+        if crate::preview_proxy::source_available(source_path) {
+            return None;
+        }
+        crate::preview_proxy::read_kind(
+            source_path,
+            crate::preview_proxy::ProxyKind::Full,
+            settings,
+            Some(recipe),
+        )
+        .filter(fits)
+        .map(|proxy| found(proxy, "proxy-1:1"))
+    };
+    // A negative's conversion is not linear: a reduced preview averages
+    // transmittance first, so offline its 1:1 preview comes first and Fit
+    // matches 100 % (review NG2B r2).
+    if wanted.raw_transmission
+        && let Some(found) = full()
+    {
+        return Some(found);
+    }
     if let Some(proxy) = crate::preview_proxy::read_kind(
         source_path,
         crate::preview_proxy::ProxyKind::Standard,
         settings,
         Some(recipe),
-    ) {
+    )
+    .filter(fits)
+    {
         return Some(found(proxy, "proxy-disk"));
     }
-    if crate::preview_proxy::source_available(source_path) {
-        return None;
-    }
-    crate::preview_proxy::read_kind(
-        source_path,
-        crate::preview_proxy::ProxyKind::Full,
-        settings,
-        Some(recipe),
-    )
-    .map(|proxy| found(proxy, "proxy-1:1"))
+    full()
 }
 
 fn decode(
     source_path: &Path,
     source_str: &str,
     is_raw: bool,
+    fast: bool,
     settings: &crate::app_settings::AppSettings,
     recipe: &serde_json::Value,
 ) -> Result<(Arc<DynamicImage>, f32, Facts, &'static str), String> {
     let bytes = read_file_mapped(source_path).map_err(|e| e.to_string())?;
     let image = crate::image_loader::load_base_image_for_recipe(
-        &bytes, source_str, is_raw, settings, None, None, recipe,
+        &bytes, source_str, fast, settings, None, None, recipe,
     )
     .map_err(|e| e.to_string())?;
     let (width, height) = image.dimensions();
-    let scale = if is_raw {
+    let scale = if fast {
         crate::raw_processing::get_fast_demosaic_scale_factor(
             &bytes,
             width,
@@ -1808,6 +1873,7 @@ fn prepare_in(
             } else {
                 None
             };
+            let measures = base.measures.or(facts.measures);
             memory
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
@@ -1819,10 +1885,10 @@ fn prepare_in(
                         dim,
                         base: base.clone(),
                         mask_source: mask_source.clone(),
-                        measures: facts.measures,
+                        measures,
                     },
                 );
-            (base, mask_source, facts.measures, kind)
+            (base, mask_source, measures, kind)
         }
     };
     Ok(Some(Prepared {
@@ -3095,6 +3161,10 @@ fn prepare_region_unstamped(
         dim,
         scale,
     )?;
+    let mut facts = facts;
+    if let Some(measures) = base.measures {
+        facts.measures = Some(measures);
+    }
     let s = base.scale;
     let (base_w, base_h) = base.image.dimensions();
     let [x, y, w, h] = reduced_region_rect(&base, facts, area, zoom, recipe);
@@ -3175,7 +3245,9 @@ pub(crate) fn full_size_of(path: &str) -> Option<(u32, u32)> {
 /// says the rest): retouching and masks that read the warped photograph
 /// need all of it.
 fn region_from_rows_possible(recipe: &serde_json::Value) -> bool {
+    // A film negative converts the whole full-resolution decode.
     if crate::image_loader::has_base_retouch(recipe)
+        || rawtonic_engine::negative::is_active(recipe)
         || crate::image_loader::retouch_needs_full_resolution(recipe)
     {
         return false;
@@ -4380,7 +4452,7 @@ fn develop_interim_region(
     interim: &Interim,
 ) -> Result<Region, String> {
     let start = Instant::now();
-    let facts = interim.facts;
+    let mut facts = interim.facts;
     let scale = zoom.scale.min(interim.scale).min(1.0);
     let dim = ((facts.full_width.max(facts.full_height) as f32 * scale).ceil() as u32).max(1) + 2;
     let base = crate::editor_preview::interim_preview_base(
@@ -4393,6 +4465,9 @@ fn develop_interim_region(
         dim,
         scale,
     )?;
+    if let Some(measures) = base.measures {
+        facts.measures = Some(measures);
+    }
     let (shown_w, shown_h) = shown_size(recipe, facts);
     let visible =
         gpu_processing::multi_view::zoomed_region(area, [shown_w, shown_h], zoom, REGION_MARGIN);
@@ -5167,6 +5242,7 @@ mod tests {
                 image: Arc::clone(image),
                 scale: 0.2,
                 unscaled_crop_offset: (0.0, 0.0),
+                measures: None,
             },
             mask_source: None,
             source_kind: "base-cache",
@@ -5354,12 +5430,65 @@ mod tests {
         std::fs::rename(&photo, dir.path().join("elsewhere.ORF")).unwrap();
         rawtonic_engine::source_facts::forget(&path);
         let cell = |recipe: &serde_json::Value| {
-            preview_on_disk(&photo, recipe, &settings).map(|found| found.3)
+            preview_on_disk(&photo, recipe, Default::default(), &settings).map(|found| found.3)
         };
         assert_eq!(cell(&at(15)), Some("proxy-1:1"));
         assert_eq!(cell(&serde_json::Value::Null), Some("proxy-disk"));
         assert_eq!(cell(&at(14)), None);
         rawtonic_engine::source_facts::forget(&path);
+    }
+
+    /// Review NG2B r1: offline, an edited negative's cell shows the 1:1
+    /// preview of its transmission decode instead of decoding the missing
+    /// RAW, and never a preview of the normal decode.
+    #[test]
+    fn an_offline_negative_cell_shows_its_transmission_preview() {
+        let dir = tempfile::tempdir().unwrap();
+        let session = dir.path().join("Job");
+        std::fs::create_dir_all(session.join("Capture")).unwrap();
+        std::fs::write(session.join("session.json"), "{}").unwrap();
+        std::fs::write(session.join("session.sqlite"), "").unwrap();
+        let settings = crate::app_settings::AppSettings::default();
+        let negative = serde_json::json!({"negative": {"version": 1, "enabled": true,
+            "base": [0.7, 0.4, 0.2], "highlight": [0.07, 0.04, 0.02]}});
+        let image = DynamicImage::ImageRgb32F(image::Rgb32FImage::from_pixel(
+            80,
+            60,
+            image::Rgb([0.6, 0.3, 0.2]),
+        ));
+        for (name, transmission_preview) in [("T.ORF", true), ("N.ORF", false)] {
+            let photo = session.join("Capture").join(name);
+            std::fs::write(&photo, b"raw bytes").unwrap();
+            let path = photo.to_string_lossy().to_string();
+            let wanted = crate::image_loader::decode_variant_for_frame(&negative, &path, 0);
+            assert!(wanted.raw_transmission);
+            let stored_variant = crate::image_loader::DecodeVariant {
+                raw_transmission: transmission_preview,
+                ..wanted
+            };
+            crate::preview_proxy::write(&photo, &image, 40, &settings, stored_variant, None)
+                .unwrap();
+            crate::preview_proxy::write_full(&photo, &image, &settings, stored_variant, None)
+                .unwrap();
+            // Online the negative decodes its RAW.
+            assert!(!stored_source_allowed(&negative, || {
+                crate::preview_proxy::source_available(&photo)
+            }));
+            std::fs::rename(&photo, dir.path().join(name)).unwrap();
+            rawtonic_engine::source_facts::forget(&path);
+            assert!(stored_source_allowed(&negative, || {
+                crate::preview_proxy::source_available(&photo)
+            }));
+            let shown = preview_on_disk(&photo, &negative, wanted, &settings).map(|found| found.3);
+            if transmission_preview {
+                // Fit shows what 100 % shows: the 1:1 preview, not the
+                // Standard one (review NG2B r2).
+                assert_eq!(shown, Some("proxy-1:1"), "{name}");
+            } else {
+                assert_eq!(shown, None, "{name}");
+            }
+            rawtonic_engine::source_facts::forget(&path);
+        }
     }
 
     #[test]
@@ -5776,7 +5905,10 @@ mod tests {
                     .is_some(),
                 shown
             );
-            assert_eq!(preview_on_disk(&photo, &copy, &settings).is_some(), !shown);
+            assert_eq!(
+                preview_on_disk(&photo, &copy, Default::default(), &settings).is_some(),
+                !shown
+            );
             assert_eq!(
                 crate::preview_proxy::read_full_rows(
                     &photo,
@@ -6147,6 +6279,22 @@ mod tests {
         .map(|(path, ..)| path)
         .collect();
         assert_eq!(order, ["large", "small", "unknown", "pending"]);
+    }
+
+    #[test]
+    fn negative_cells_develop_from_the_full_decode() {
+        let negative = serde_json::json!({"negative": {"version": 1, "enabled": true,
+            "base": [0.7, 0.4, 0.2], "highlight": [0.07, 0.04, 0.02]}});
+        assert!(!reduced_source_allowed(&negative));
+        assert!(!region_from_rows_possible(&negative));
+        assert!(!interim_region_possible(&negative));
+        // Offline (review NG2B r1) a negative cell takes a stored preview.
+        assert!(!stored_source_allowed(&negative, || true));
+        assert!(stored_source_allowed(&negative, || false));
+        let off = serde_json::json!({"negative": {"version": 1, "enabled": false}});
+        assert!(reduced_source_allowed(&off));
+        assert!(stored_source_allowed(&off, || true));
+        assert!(reduced_source_allowed(&serde_json::json!({})));
     }
 
     #[test]

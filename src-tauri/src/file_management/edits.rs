@@ -174,26 +174,165 @@ fn write_editor_save(
     ))
 }
 
-/// The newest save's ticket per photo whose thumbnail renders from the open
-/// photo's decode (`save_metadata_and_update_thumbnail_blocking`).
-static OPEN_PHOTO_THUMBNAILS: std::sync::Mutex<Option<(String, u64)>> = std::sync::Mutex::new(None);
+/// The newest save's ticket per recently saved open photo whose thumbnail
+/// renders from the open photo's decode or its full-RAW fallback
+/// (`save_metadata_and_update_thumbnail_blocking`). Bounded so switching
+/// photos never loses an in-flight photo's supersession state or grows
+/// unbounded.
+static OPEN_PHOTO_THUMBNAILS: std::sync::Mutex<Vec<(String, u64)>> =
+    std::sync::Mutex::new(Vec::new());
 static OPEN_PHOTO_THUMBNAIL_TICKETS: std::sync::atomic::AtomicU64 =
     std::sync::atomic::AtomicU64::new(0);
+/// Serialises the final ticket check, cache/`.latest` write and
+/// `thumbnail-generated` emission of saved open-photo thumbnails so an
+/// already-running older save can never overtake a newer save between check
+/// and publication.
+static OPEN_PHOTO_THUMBNAIL_PUBLISH: std::sync::Mutex<()> = std::sync::Mutex::new(());
+const MAX_TRACKED_OPEN_PHOTO_THUMBNAILS: usize = 16;
 
 /// A new ticket for `path`'s saved thumbnail; it supersedes earlier ones.
 fn open_photo_thumbnail_ticket(path: &str) -> u64 {
     let ticket = OPEN_PHOTO_THUMBNAIL_TICKETS.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
-    *crate::state::lock::lock_recover(&OPEN_PHOTO_THUMBNAILS) = Some((path.to_string(), ticket));
+    let mut tracked = crate::state::lock::lock_recover(&OPEN_PHOTO_THUMBNAILS);
+    if let Some(entry) = tracked
+        .iter_mut()
+        .find(|(tracked_path, _)| tracked_path == path)
+    {
+        entry.1 = ticket;
+    } else {
+        if tracked.len() >= MAX_TRACKED_OPEN_PHOTO_THUMBNAILS {
+            tracked.remove(0);
+        }
+        tracked.push((path.to_string(), ticket));
+    }
     ticket
 }
 
 /// Whether `ticket` is still the newest saved thumbnail of `path` (a save
 /// of another photo since does not supersede it).
 fn is_newest_open_photo_thumbnail(path: &str, ticket: u64) -> bool {
-    match crate::state::lock::lock_recover(&OPEN_PHOTO_THUMBNAILS).as_ref() {
-        Some((newest, newest_ticket)) if newest == path => *newest_ticket == ticket,
-        _ => true,
+    match crate::state::lock::lock_recover(&OPEN_PHOTO_THUMBNAILS)
+        .iter()
+        .find(|(tracked_path, _)| tracked_path == path)
+    {
+        Some((_, newest_ticket)) => *newest_ticket == ticket,
+        None => true,
     }
+}
+
+/// Runs the admission, optional decode reuse, render and gated publication of
+/// one saved-thumbnail worker job. Separated from `AppHandle` so the worker
+/// admission and publish-gate invariants can be tested deterministically
+/// without a GUI event loop.
+#[allow(clippy::too_many_arguments)]
+fn run_saved_thumbnail_job<R>(
+    path: &str,
+    want_negative: bool,
+    ticket: Option<u64>,
+    open_photo_pixels: Option<u64>,
+    mut preloaded_option: Option<(std::sync::Arc<DynamicImage>, Option<bool>)>,
+    load_matching_preloaded: impl Fn() -> Option<(std::sync::Arc<DynamicImage>, Option<bool>)>,
+    is_photo_left: impl Fn(Option<&std::sync::Arc<DynamicImage>>) -> bool,
+    cached_base: impl Fn() -> Option<u64>,
+    render_and_publish: impl FnOnce(
+        Option<super::thumbnails::PreloadedThumbnailSource<'_>>,
+        &mut dyn FnMut(&mut dyn FnMut() -> Option<R>) -> Option<R>,
+    ),
+    on_done: impl FnOnce(),
+) {
+    // The open photo's thumbnail renders from its full decode (or, if a
+    // mismatched RAW decode is still waiting on its replacement, reuses the
+    // replacement once it lands or admits the full-RAW fallback conservatively
+    // through the broker): after its frame and a request of the photographer,
+    // not beside them, one at a time and counted while it renders (G74/BRK3).
+    // Saves meanwhile come to one render, the newest one's; once a non-negative
+    // RAW is left it renders from its stored preview as any other.
+    let _admitted = match ticket {
+        Some(ticket) => {
+            let started = std::time::Instant::now();
+            let initial_decode = preloaded_option.as_ref().map(|(image, _)| image.clone());
+            let pixels = match preloaded_option.as_ref() {
+                Some((image, _)) => u64::from(image.width()) * u64::from(image.height()),
+                None => {
+                    let header_pixels =
+                        crate::memory_broker::photo_pixels(&parse_virtual_path(path).0);
+                    open_photo_pixels
+                        .unwrap_or(0)
+                        .max(header_pixels.unwrap_or(0))
+                }
+            };
+            // Only a non-negative RAW renders from its stored preview once its
+            // photo is left; a negative RAW or any other file would be decoded
+            // and warped in full again, outside this admission (review r3): it
+            // keeps its turn under the broker.
+            let from_preview = is_raw_file(parse_virtual_path(path).0) && !want_negative;
+            let left = || {
+                if !from_preview {
+                    return false;
+                }
+                is_photo_left(initial_decode.as_ref())
+            };
+            let needs_full_decode = || {
+                if preloaded_option.is_some() {
+                    return false;
+                }
+                if let Some(matched) = load_matching_preloaded() {
+                    preloaded_option = Some(matched);
+                    return false;
+                }
+                true
+            };
+            match crate::memory_broker::admit_open_photo_thumbnail(
+                pixels,
+                &cached_base,
+                needs_full_decode,
+                || !is_newest_open_photo_thumbnail(path, ticket),
+                left,
+            ) {
+                crate::memory_broker::ThumbnailAdmission::Admitted(reservation, turn) => {
+                    if started.elapsed().as_millis() >= 100 {
+                        log::info!(
+                            "Saved thumbnail of the open photo waited {} ms for its frame, a request of the photographer or memory",
+                            started.elapsed().as_millis()
+                        );
+                    }
+                    Some((reservation, turn))
+                }
+                crate::memory_broker::ThumbnailAdmission::Superseded => {
+                    on_done();
+                    return;
+                }
+                crate::memory_broker::ThumbnailAdmission::Left => {
+                    preloaded_option = None;
+                    None
+                }
+            }
+        }
+        None => None,
+    };
+
+    if ticket.is_some_and(|t| !is_newest_open_photo_thumbnail(path, t)) {
+        on_done();
+        return;
+    }
+
+    let preloaded_source = preloaded_option.as_ref().map(|(image, raw_transmission)| {
+        super::thumbnails::PreloadedThumbnailSource {
+            image: image.as_ref(),
+            raw_transmission: *raw_transmission,
+        }
+    });
+
+    let mut publish_gate = |commit: &mut dyn FnMut() -> Option<R>| -> Option<R> {
+        let _publish = crate::state::lock::lock_recover(&OPEN_PHOTO_THUMBNAIL_PUBLISH);
+        if ticket.is_some_and(|t| !is_newest_open_photo_thumbnail(path, t)) {
+            return None;
+        }
+        commit()
+    };
+
+    render_and_publish(preloaded_source, &mut publish_gate);
+    on_done();
 }
 
 pub(crate) fn save_metadata_and_update_thumbnail_blocking(
@@ -202,6 +341,7 @@ pub(crate) fn save_metadata_and_update_thumbnail_blocking(
     camera_crop_known: Option<bool>,
     app_handle: AppHandle,
 ) -> Result<EditorSave, String> {
+    let want_negative = rawtonic_engine::negative::is_active(&adjustments);
     let saved = save_metadata_blocking(&path, adjustments, camera_crop_known, &app_handle)?;
     if saved.sidecar_unwritten.is_some() {
         // A thumbnail is drawn from the sidecar file, which kept the edit
@@ -212,15 +352,22 @@ pub(crate) fn save_metadata_and_update_thumbnail_blocking(
     let state = app_handle.state::<AppState>();
 
     let loaded_image_lock = state.source.original_image.lock().unwrap();
-    let preloaded_image_option = if let Some(loaded_image) = loaded_image_lock.as_ref() {
-        if loaded_image.path == path {
-            Some(loaded_image.image.clone())
-        } else {
-            None
-        }
-    } else {
-        None
-    };
+    let is_open_photo = loaded_image_lock
+        .as_ref()
+        .is_some_and(|loaded| loaded.path == path);
+    let open_photo_pixels = loaded_image_lock
+        .as_ref()
+        .filter(|loaded| loaded.path == path)
+        .map(|loaded| u64::from(loaded.image.width()) * u64::from(loaded.image.height()));
+    let preloaded_option = loaded_image_lock
+        .as_ref()
+        .filter(|loaded| preloaded_source_matches_recipe(loaded, &path, want_negative))
+        .map(|loaded| {
+            (
+                loaded.image.clone(),
+                loaded.decode.map(|variant| variant.raw_transmission),
+            )
+        });
     drop(loaded_image_lock);
 
     let gpu_context = gpu_processing::get_or_init_gpu_context(
@@ -233,120 +380,94 @@ pub(crate) fn save_metadata_and_update_thumbnail_blocking(
 
     add_to_thumbnail_queue(&app_handle.state::<ThumbnailState>(), 1, &app_handle);
 
-    // Taken now, in the order of the saves.
-    let ticket = preloaded_image_option
-        .is_some()
-        .then(|| open_photo_thumbnail_ticket(&path));
+    // Taken now, in the order of the saves. Even when the open decode does not
+    // match this save (for example right after Negative was toggled or pasted),
+    // advance the ticket so any earlier queued job holding the old decode is
+    // superseded.
+    let ticket =
+        (is_open_photo || preloaded_option.is_some()).then(|| open_photo_thumbnail_ticket(&path));
 
     rawtonic_runtime::spawn_render_thread("saved-thumbnail", move || {
-        let mut preloaded_image_option = preloaded_image_option;
-        // The open photo's thumbnail renders from its full decode: after
-        // its frame and a request of the photographer, not beside them, one
-        // at a time and counted while it renders (G74/BRK3: beside the frame
-        // with a new Subject mask the two full-resolution warps took a 14 GB
-        // laptop past its watchdog). Saves meanwhile come to one render, the
-        // newest one's; once the photo is left it renders as any other.
-        let _admitted = match (preloaded_image_option.as_deref(), ticket) {
-            (Some(image), Some(ticket)) => {
-                let started = std::time::Instant::now();
-                let decode = preloaded_image_option.clone();
-                // Only a RAW renders from its stored preview once its photo is
-                // left; any other file would be decoded and warped in full
-                // again, outside this admission (review r3): it keeps its
-                // decode and waits its turn.
-                let from_preview = is_raw_file(parse_virtual_path(&path_clone).0);
-                let left = || {
-                    if !from_preview {
-                        return false;
-                    }
-                    let state = app_handle_clone.state::<AppState>();
-                    !crate::state::lock::lock_recover(&state.source.original_image)
-                        .as_ref()
-                        .is_some_and(|now| {
-                            now.path == path_clone
-                                && decode
-                                    .as_ref()
-                                    .is_some_and(|d| std::sync::Arc::ptr_eq(&now.image, d))
-                        })
-                };
-                match crate::memory_broker::admit_open_photo_thumbnail(
-                    u64::from(image.width()) * u64::from(image.height()),
-                    || {
-                        super::thumbnails::open_photo_thumbnail_cached_base(
-                            &path_clone,
-                            &app_handle_clone,
+        run_saved_thumbnail_job(
+            &path_clone,
+            want_negative,
+            ticket,
+            open_photo_pixels,
+            preloaded_option,
+            || {
+                let state = app_handle_clone.state::<AppState>();
+                let guard = crate::state::lock::lock_recover(&state.source.original_image);
+                guard
+                    .as_ref()
+                    .filter(|loaded| {
+                        preloaded_source_matches_recipe(loaded, &path_clone, want_negative)
+                    })
+                    .map(|loaded| {
+                        (
+                            loaded.image.clone(),
+                            loaded.decode.map(|variant| variant.raw_transmission),
                         )
-                    },
-                    || !is_newest_open_photo_thumbnail(&path_clone, ticket),
-                    left,
-                ) {
-                    crate::memory_broker::ThumbnailAdmission::Admitted(reservation, turn) => {
-                        if started.elapsed().as_millis() >= 100 {
-                            log::info!(
-                                "Saved thumbnail of the open photo waited {} ms for its frame, a request of the photographer or memory",
-                                started.elapsed().as_millis()
-                            );
-                        }
-                        Some((reservation, turn))
+                    })
+            },
+            |initial_decode| {
+                let state = app_handle_clone.state::<AppState>();
+                let guard = crate::state::lock::lock_recover(&state.source.original_image);
+                match (guard.as_ref(), initial_decode) {
+                    (Some(now), Some(decode)) => {
+                        !(now.path == path_clone && std::sync::Arc::ptr_eq(&now.image, decode))
                     }
-                    crate::memory_broker::ThumbnailAdmission::Superseded => {
-                        increment_thumbnail_progress(
-                            &app_handle_clone.state::<ThumbnailState>(),
-                            &app_handle_clone,
+                    (Some(now), None) => now.path != path_clone,
+                    (None, _) => true,
+                }
+            },
+            || super::thumbnails::open_photo_thumbnail_cached_base(&path_clone, &app_handle_clone),
+            |preloaded_source, publish_gate| {
+                let settings = crate::state::settings::current(&app_handle_clone);
+
+                let thumb_cache_dir = match resolve_thumbnail_cache_dir(&app_handle_clone) {
+                    Ok(dir) => dir,
+                    Err(e) => {
+                        log::warn!(
+                            "Unable to initialize thumbnail cache directory for '{}': {}",
+                            path_clone,
+                            e
                         );
+                        emit_thumbnail_cache_setup_error(&app_handle_clone, &path_clone, &e);
                         return;
                     }
-                    crate::memory_broker::ThumbnailAdmission::Left => {
-                        preloaded_image_option = None;
-                        None
-                    }
-                }
-            }
-            _ => None,
-        };
-        let settings = crate::state::settings::current(&app_handle_clone);
+                };
 
-        let thumb_cache_dir = match resolve_thumbnail_cache_dir(&app_handle_clone) {
-            Ok(dir) => dir,
-            Err(e) => {
-                log::warn!(
-                    "Unable to initialize thumbnail cache directory for '{}': {}",
-                    path_clone,
-                    e
+                super::thumbnails::generate_single_thumbnail_and_publish(
+                    &path_clone,
+                    &thumb_cache_dir,
+                    gpu_context.as_ref(),
+                    preloaded_source,
+                    true,
+                    &app_handle_clone,
+                    &settings,
+                    |save| {
+                        publish_gate(&mut || {
+                            let result = save()?;
+                            let (small_path, medium_path, rating, is_edited) = &result;
+                            emit_thumbnail_generated(
+                                &app_handle_clone,
+                                &path_clone,
+                                small_path,
+                                medium_path,
+                                *rating,
+                                *is_edited,
+                            );
+                            Some(result)
+                        })
+                    },
                 );
-                emit_thumbnail_cache_setup_error(&app_handle_clone, &path_clone, &e);
+            },
+            || {
                 increment_thumbnail_progress(
                     &app_handle_clone.state::<ThumbnailState>(),
                     &app_handle_clone,
                 );
-                return;
-            }
-        };
-
-        let result = generate_single_thumbnail_and_cache(
-            &path_clone,
-            &thumb_cache_dir,
-            gpu_context.as_ref(),
-            preloaded_image_option.as_deref(),
-            true,
-            &app_handle_clone,
-            &settings,
-        );
-
-        if let Some((small_path, medium_path, rating, is_edited)) = result {
-            emit_thumbnail_generated(
-                &app_handle_clone,
-                &path_clone,
-                &small_path,
-                &medium_path,
-                rating,
-                is_edited,
-            );
-        }
-
-        increment_thumbnail_progress(
-            &app_handle_clone.state::<ThumbnailState>(),
-            &app_handle_clone,
+            },
         );
     });
 
@@ -1548,21 +1669,30 @@ pub async fn apply_auto_adjustments_to_paths(
         paths
             .par_iter()
             .filter_map(|path| {
-                let applied = (|| -> Result<DynamicImage, String> {
+                let applied = (|| -> Result<(DynamicImage, Option<bool>), String> {
                     let (source_path, sidecar_path) = parse_virtual_path(path);
                     let source_path_str = source_path.to_string_lossy().to_string();
 
+                    let recipe = crate::exif_processing::load_sidecar(&sidecar_path).adjustments;
+                    let is_raw = crate::formats::is_raw_file(&source_path_str);
+                    // A film negative's Auto reads its positive from the full
+                    // transmission decode; a cropped photo also needs full
+                    // resolution so full-res crop coordinates align.
+                    let needs_full = rawtonic_engine::negative::is_active(&recipe)
+                        || rawtonic_engine::negative::has_crop(&recipe);
                     let file_bytes = fs::read(&source_path).map_err(|e| e.to_string())?;
-                    let image = image_loader::load_base_image_from_bytes(
+                    let image = image_loader::load_base_image_for_recipe(
                         &file_bytes,
                         &source_path_str,
-                        true,
+                        !needs_full,
                         &settings,
                         None,
+                        None,
+                        &recipe,
                     )
                     .map_err(|e| e.to_string())?;
-
-                    let recipe = crate::exif_processing::load_sidecar(&sidecar_path).adjustments;
+                    let source =
+                        rawtonic_engine::negative::auto_tone_source(&image, &recipe, is_raw);
                     let tone_mapper = recipe
                         .get("toneMapper")
                         .and_then(|value| value.as_str())
@@ -1572,9 +1702,9 @@ pub async fn apply_auto_adjustments_to_paths(
                         .and_then(|value| value.as_str())
                         .map(str::to_string);
                     let auto_adjustments_json = crate::image_processing::auto_adjustments_json(
-                        &image,
+                        &source,
                         &source_path_str,
-                        crate::formats::is_raw_file(&source_path_str),
+                        is_raw,
                         tone_mapper.as_deref(),
                         base_curve.as_deref(),
                         crate::image_processing::effective_render_version(&recipe),
@@ -1611,7 +1741,10 @@ pub async fn apply_auto_adjustments_to_paths(
                             create_xmp_if_missing,
                         );
                     }
-                    Ok(image)
+                    Ok((
+                        image,
+                        is_raw.then(|| rawtonic_engine::negative::is_active(&recipe)),
+                    ))
                 })();
                 if let Err(e) = &applied {
                     log::warn!("Failed to apply auto adjustments to {}: {}", path, e);
@@ -1619,11 +1752,17 @@ pub async fn apply_auto_adjustments_to_paths(
 
                 match &thumb_cache_dir {
                     Ok(thumb_cache_dir) => {
+                        let preloaded = applied.as_ref().ok().map(|(image, raw_transmission)| {
+                            super::thumbnails::PreloadedThumbnailSource {
+                                image,
+                                raw_transmission: *raw_transmission,
+                            }
+                        });
                         let result = generate_single_thumbnail_and_cache(
                             path,
                             thumb_cache_dir,
                             gpu_context.as_ref(),
-                            applied.as_ref().ok(),
+                            preloaded,
                             true,
                             &app_handle,
                             &settings,
@@ -2190,6 +2329,27 @@ pub(crate) fn load_metadata_blocking(
         &source_path,
     );
     Ok(metadata)
+}
+
+/// Whether `loaded` (`original_image`) may stand in for the saved recipe's
+/// thumbnail decode: the path must match and, for a RAW, its `raw_transmission`
+/// decode mode must match whether the saved recipe has Negative active (so a
+/// 300 ms autosave after pasting or toggling Negative never caches a thumbnail
+/// inverted from the old white-balanced decode or vice versa).
+fn preloaded_source_matches_recipe(
+    loaded: &crate::state::source::LoadedImage,
+    path: &str,
+    want_negative: bool,
+) -> bool {
+    if loaded.path != path {
+        return false;
+    }
+    if loaded.is_raw {
+        return loaded
+            .decode
+            .is_some_and(|variant| variant.raw_transmission == want_negative);
+    }
+    true
 }
 
 #[cfg(test)]
@@ -5753,5 +5913,371 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn preloaded_thumbnail_source_requires_matching_raw_transmission_variant() {
+        let make = |is_raw: bool, decode: Option<crate::image_loader::DecodeVariant>| {
+            crate::state::source::LoadedImage {
+                path: "/tmp/film.nef".into(),
+                image: std::sync::Arc::new(image::DynamicImage::new_rgb32f(4, 4)),
+                is_raw,
+                decode,
+                preview_decode: None,
+                ai_denoise: None,
+                decoder: None,
+                measures: None,
+            }
+        };
+        let normal = make(true, Some(crate::image_loader::DecodeVariant::default()));
+        let tx = make(
+            true,
+            Some(crate::image_loader::DecodeVariant {
+                raw_transmission: true,
+                ..Default::default()
+            }),
+        );
+        let unknown = make(true, None);
+        let jpeg = make(false, None);
+
+        // Matching RAW variants reuse preloaded image; mismatched or unknown do not.
+        assert!(preloaded_source_matches_recipe(
+            &normal,
+            "/tmp/film.nef",
+            false
+        ));
+        assert!(!preloaded_source_matches_recipe(
+            &normal,
+            "/tmp/film.nef",
+            true
+        ));
+        assert!(preloaded_source_matches_recipe(&tx, "/tmp/film.nef", true));
+        assert!(!preloaded_source_matches_recipe(
+            &tx,
+            "/tmp/film.nef",
+            false
+        ));
+        assert!(!preloaded_source_matches_recipe(
+            &unknown,
+            "/tmp/film.nef",
+            true
+        ));
+        assert!(!preloaded_source_matches_recipe(
+            &unknown,
+            "/tmp/film.nef",
+            false
+        ));
+        // Wrong path never reuses; non-RAWs have no transmission decode split.
+        assert!(!preloaded_source_matches_recipe(
+            &normal,
+            "/tmp/other.nef",
+            false
+        ));
+        assert!(preloaded_source_matches_recipe(
+            &jpeg,
+            "/tmp/film.nef",
+            true
+        ));
+        assert!(preloaded_source_matches_recipe(
+            &jpeg,
+            "/tmp/film.nef",
+            false
+        ));
+
+        // Render-time validation against the exact recipe snapshot rejects stale
+        // RAW decodes even if a queued job starts after Negative was toggled.
+        use super::super::thumbnails::preloaded_source_matches_snapshot;
+        assert!(preloaded_source_matches_snapshot(true, Some(false), false));
+        assert!(!preloaded_source_matches_snapshot(true, Some(false), true));
+        assert!(preloaded_source_matches_snapshot(true, Some(true), true));
+        assert!(!preloaded_source_matches_snapshot(true, Some(true), false));
+        assert!(!preloaded_source_matches_snapshot(true, None, false));
+        assert!(preloaded_source_matches_snapshot(false, None, true));
+
+        // A later save for the open photo supersedes an earlier queued ticket.
+        let t1 = open_photo_thumbnail_ticket("/tmp/film-ticket.nef");
+        assert!(is_newest_open_photo_thumbnail("/tmp/film-ticket.nef", t1));
+        let t2 = open_photo_thumbnail_ticket("/tmp/film-ticket.nef");
+        assert!(!is_newest_open_photo_thumbnail("/tmp/film-ticket.nef", t1));
+        assert!(is_newest_open_photo_thumbnail("/tmp/film-ticket.nef", t2));
+    }
+
+    static OPEN_PHOTO_THUMBNAIL_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    #[test]
+    fn superseded_open_raw_fallback_thumbnail_job_stops_before_render() {
+        let _serial = crate::state::lock::lock_recover(&OPEN_PHOTO_THUMBNAIL_TEST_LOCK);
+        let path = "/tmp/ng2-autosave-stop.dng".to_string();
+        let t1 = open_photo_thumbnail_ticket(&path);
+        let _primary = crate::multi_view_prefetch::PrimaryDecode::start();
+        assert!(crate::memory_broker::visible_busy());
+
+        let render_called = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let (done_tx, done_rx) = std::sync::mpsc::channel();
+        let render_flag = std::sync::Arc::clone(&render_called);
+        let worker_path = path.clone();
+
+        let handle = std::thread::spawn(move || {
+            run_saved_thumbnail_job::<()>(
+                &worker_path,
+                true,
+                Some(t1),
+                Some(4096 * 3072),
+                None,
+                || None,
+                |_| false,
+                || None,
+                |_, _| {
+                    render_flag.store(true, std::sync::atomic::Ordering::SeqCst);
+                },
+                || {
+                    let _ = done_tx.send(());
+                },
+            );
+        });
+
+        // Supersede t1 while PrimaryDecode is still active, and also record a
+        // save for another photo to verify per-photo supersession is retained.
+        let t2 = open_photo_thumbnail_ticket(&path);
+        assert!(t2 > t1);
+        let _other = open_photo_thumbnail_ticket("/tmp/ng2-autosave-other.dng");
+        assert!(!is_newest_open_photo_thumbnail(&path, t1));
+
+        done_rx
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .expect("superseded fallback job should exit promptly while PrimaryDecode is busy");
+        handle.join().expect("worker thread");
+        assert!(
+            !render_called.load(std::sync::atomic::Ordering::SeqCst),
+            "superseded open-RAW fallback job must stop before rendering"
+        );
+    }
+
+    #[test]
+    fn running_stale_open_photo_thumbnail_cannot_overwrite_newer_cache_or_event() {
+        let _serial = crate::state::lock::lock_recover(&OPEN_PHOTO_THUMBNAIL_TEST_LOCK);
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("scan.dng").to_string_lossy().into_owned();
+        let cache_dir = dir.path().join("thumbnails");
+        fs::create_dir_all(&cache_dir).expect("cache dir");
+        let latest_file = cache_dir.join("owner.latest");
+
+        let t1 = open_photo_thumbnail_ticket(&path);
+        let (entered_tx, entered_rx) = std::sync::mpsc::channel();
+        let (release_tx, release_rx) = std::sync::mpsc::channel();
+        let events = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+
+        let path_1 = path.clone();
+        let cache_1 = cache_dir.clone();
+        let latest_1 = latest_file.clone();
+        let events_1 = std::sync::Arc::clone(&events);
+        let job1 = std::thread::spawn(move || {
+            run_saved_thumbnail_job::<String>(
+                &path_1,
+                true,
+                Some(t1),
+                Some(2048 * 1536),
+                None,
+                || None,
+                |_| false,
+                || None,
+                |_, publish_gate| {
+                    let _ = entered_tx.send(());
+                    release_rx.recv().expect("release job 1");
+                    publish_gate(&mut || {
+                        if let Ok(prev) = fs::read_to_string(&latest_1) {
+                            let _ = fs::remove_file(cache_1.join(format!("{prev}_small.jpg")));
+                        }
+                        fs::write(cache_1.join("stale_s1_small.jpg"), b"stale").ok()?;
+                        fs::write(&latest_1, b"stale_s1").ok()?;
+                        events_1.lock().unwrap().push("stale_s1".into());
+                        Some("stale_s1".into())
+                    });
+                },
+                || {},
+            );
+        });
+
+        // Wait deterministically until Job 1 is mid-render (past admission).
+        entered_rx
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .expect("job 1 enters render");
+
+        // A newer save arrives while Job 1 is still rendering.
+        let t2 = open_photo_thumbnail_ticket(&path);
+        assert!(t2 > t1);
+        let matching = std::sync::Arc::new(DynamicImage::new_rgb32f(16, 16));
+        let path_2 = path.clone();
+        let cache_2 = cache_dir.clone();
+        let latest_2 = latest_file.clone();
+        let events_2 = std::sync::Arc::clone(&events);
+        let job2 = std::thread::spawn(move || {
+            run_saved_thumbnail_job::<String>(
+                &path_2,
+                false,
+                Some(t2),
+                Some(16 * 16),
+                Some((matching, Some(false))),
+                || None,
+                |_| false,
+                || None,
+                |_, publish_gate| {
+                    publish_gate(&mut || {
+                        fs::write(cache_2.join("fresh_s2_small.jpg"), b"fresh").ok()?;
+                        fs::write(&latest_2, b"fresh_s2").ok()?;
+                        events_2.lock().unwrap().push("fresh_s2".into());
+                        Some("fresh_s2".into())
+                    });
+                },
+                || {},
+            );
+        });
+
+        // Allow Job 1 to reach the publish gate; it must be rejected so Job 2's
+        // cache files, latest pointer and published event remain intact.
+        release_tx.send(()).expect("signal job 1");
+        job1.join().expect("job 1");
+        job2.join().expect("job 2");
+
+        assert_eq!(
+            *events.lock().unwrap(),
+            vec!["fresh_s2".to_string()],
+            "only the newest save may publish a thumbnail event"
+        );
+        assert!(
+            cache_dir.join("fresh_s2_small.jpg").exists(),
+            "newest thumbnail cache file must remain present"
+        );
+        assert!(
+            !cache_dir.join("stale_s1_small.jpg").exists(),
+            "stale running job must not write its thumbnail into the cache"
+        );
+        assert_eq!(
+            fs::read_to_string(&latest_file).expect("latest pointer"),
+            "fresh_s2",
+            "latest pointer must keep the newest save's hash"
+        );
+    }
+
+    #[test]
+    fn open_raw_fallback_waits_for_primary_decode_reuses_matching_decode_and_reserves_broker_fallback()
+     {
+        let _serial = crate::state::lock::lock_recover(&OPEN_PHOTO_THUMBNAIL_TEST_LOCK);
+        let pixels: u64 = 4096 * 3072;
+
+        // Part 1: while PrimaryDecode is active, an open RAW with mismatched
+        // decode waits; once the matching decode lands and PrimaryDecode clears,
+        // it reuses that decode and reserves the standard 42 B/px thumbnail budget.
+        let path_reuse = "/tmp/ng2-autosave-reuse.dng".to_string();
+        let t_reuse = open_photo_thumbnail_ticket(&path_reuse);
+        type PreloadedDecode = (std::sync::Arc<DynamicImage>, Option<bool>);
+        let shared_decode: std::sync::Arc<std::sync::Mutex<Option<PreloadedDecode>>> =
+            std::sync::Arc::new(std::sync::Mutex::new(None));
+        let matching_img = std::sync::Arc::new(DynamicImage::new_rgb32f(8, 8));
+
+        let primary = crate::multi_view_prefetch::PrimaryDecode::start();
+        assert!(crate::memory_broker::visible_busy());
+
+        let (reuse_tx, reuse_rx) = std::sync::mpsc::channel();
+        let loader_decode = std::sync::Arc::clone(&shared_decode);
+        let expected_ptr = matching_img.as_ref() as *const DynamicImage as usize;
+        let reuse_path = path_reuse.clone();
+        let job_reuse = std::thread::spawn(move || {
+            run_saved_thumbnail_job::<()>(
+                &reuse_path,
+                true,
+                Some(t_reuse),
+                Some(pixels),
+                None,
+                move || loader_decode.lock().unwrap().clone(),
+                |_| false,
+                || None,
+                |preloaded, _| {
+                    let matched_ptr = preloaded.map(|src| {
+                        (
+                            src.image as *const DynamicImage as usize,
+                            src.raw_transmission,
+                        )
+                    });
+                    let held: Vec<u64> = crate::memory_broker::BROKER
+                        .held()
+                        .into_iter()
+                        .map(|h| h.estimate)
+                        .collect();
+                    let _ = reuse_tx.send((matched_ptr, held));
+                },
+                || {},
+            );
+        });
+
+        // Must not enter render while PrimaryDecode is still held.
+        assert!(
+            reuse_rx
+                .recv_timeout(std::time::Duration::from_millis(250))
+                .is_err(),
+            "open-RAW fallback must wait while PrimaryDecode is busy"
+        );
+
+        // Replacement transmission decode lands and PrimaryDecode finishes.
+        *shared_decode.lock().unwrap() = Some((std::sync::Arc::clone(&matching_img), Some(true)));
+        drop(primary);
+
+        let (matched_ptr, held_reuse) = reuse_rx
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .expect("job should run once PrimaryDecode settles");
+        job_reuse.join().expect("reuse job");
+        assert_eq!(
+            matched_ptr,
+            Some((expected_ptr, Some(true))),
+            "job must reuse the matching replacement decode once available"
+        );
+        assert!(
+            held_reuse.contains(&(pixels * crate::memory_broker::THUMBNAIL_BYTES_PER_PIXEL)),
+            "reused decode must hold the standard thumbnail reservation ({:?})",
+            held_reuse
+        );
+
+        // Part 2: when no matching decode arrives, the full-RAW fallback still
+        // enters through the broker and reserves the conservative decode+thumbnail
+        // estimate (42 + 20 = 62 B/px).
+        let path_fallback = "/tmp/ng2-autosave-fallback.dng".to_string();
+        let t_fallback = open_photo_thumbnail_ticket(&path_fallback);
+        let (fb_tx, fb_rx) = std::sync::mpsc::channel();
+        let job_fallback = std::thread::spawn(move || {
+            run_saved_thumbnail_job::<()>(
+                &path_fallback,
+                true,
+                Some(t_fallback),
+                Some(pixels),
+                None,
+                || None,
+                |_| false,
+                || None,
+                |preloaded, _| {
+                    let has_preloaded = preloaded.is_some();
+                    let held: Vec<u64> = crate::memory_broker::BROKER
+                        .held()
+                        .into_iter()
+                        .map(|h| h.estimate)
+                        .collect();
+                    let _ = fb_tx.send((has_preloaded, held));
+                },
+                || {},
+            );
+        });
+
+        let (has_preloaded, held_fallback) = fb_rx
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .expect("fallback job should run after broker admission");
+        job_fallback.join().expect("fallback job");
+        assert!(!has_preloaded);
+        let expected_fallback_bytes = pixels
+            * (crate::memory_broker::THUMBNAIL_BYTES_PER_PIXEL
+                + crate::memory_broker::THUMBNAIL_DECODE_BYTES_PER_PIXEL);
+        assert!(
+            held_fallback.contains(&expected_fallback_bytes),
+            "full-RAW fallback must hold conservative decode+thumbnail broker reservation ({:?})",
+            held_fallback
+        );
     }
 }
