@@ -310,6 +310,7 @@ interface IngestJobSummary {
 interface IngestScan {
   files: IngestCandidate[];
   truncated: boolean;
+  generation?: number;
 }
 /** Mirrors `session_bridge::IngestedFile` (`session-ingest-imported`). */
 export interface IngestedFile {
@@ -668,6 +669,7 @@ export default function SessionWorkspace({ onNavigate, onSelectAlbum, nativeTitl
   // The ingest dialog's list as scans add to it (`addSources`).
   const listed = useRef<IngestCandidate[]>([]);
   const scanList = useRef(0);
+  const [scanGeneration, setScanGeneration] = useState(0);
   const scansRunning = useRef(0);
   const [backup, setBackup] = useState<string | null>(null);
   const [importMetadata, setImportMetadata] = useState<ImportMetadata | null>(null);
@@ -1872,6 +1874,7 @@ export default function SessionWorkspace({ onNavigate, onSelectAlbum, nativeTitl
     if (replace) {
       listed.current = [];
       setSources([]);
+      setScanGeneration(0);
       setIngestOrder(null);
       setChosen(new Set());
       setRatings({});
@@ -1887,6 +1890,7 @@ export default function SessionWorkspace({ onNavigate, onSelectAlbum, nativeTitl
         paths
       });
       if (list !== scanList.current) return;
+      setScanGeneration(scan.generation ?? 0);
       const known = new Set(listed.current.map((file) => file.path));
       const added = scan.files.filter((file) => !known.has(file.path));
       listed.current = [...listed.current, ...added];
@@ -3065,6 +3069,7 @@ export default function SessionWorkspace({ onNavigate, onSelectAlbum, nativeTitl
                 {sources.length ? (
                   <IngestPreviewGrid
                     files={sources}
+                    generation={scanGeneration}
                     selected={chosen}
                     onSelectedChange={setChosen}
                     ratings={ratings}

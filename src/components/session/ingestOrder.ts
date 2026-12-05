@@ -148,8 +148,11 @@ export function toggleDay(selected: Set<string>, paths: string[]): Set<string> {
 
 /** Reads capture times in small batches (two at a time) in the background:
  * the grid shows at once and sorts when they are in. */
-export async function loadCaptureTimes(paths: string[]): Promise<(CaptureStamp | null)[]> {
-  const stamps = await invoke<(CaptureStamp | null)[] | undefined>(Invokes.SessionIngestCaptureTimes, { paths });
+export async function loadCaptureTimes(paths: string[], generation = 0): Promise<(CaptureStamp | null)[]> {
+  const stamps = await invoke<(CaptureStamp | null)[] | undefined>(Invokes.SessionIngestCaptureTimes, {
+    paths,
+    generation
+  });
   return Array.isArray(stamps) ? stamps : [];
 }
 
@@ -162,7 +165,8 @@ const PARALLEL = 2;
  * readable. `stamps` only changes while `ready` is false. */
 export function useCaptureTimes(
   files: readonly Listed[],
-  load: (paths: string[]) => Promise<(CaptureStamp | null)[]> = loadCaptureTimes
+  load: (paths: string[], generation?: number) => Promise<(CaptureStamp | null)[]> = loadCaptureTimes,
+  generation?: number
 ) {
   const known = useRef<CaptureStamps>({});
   const [, setVersion] = useState(0);
@@ -175,7 +179,7 @@ export function useCaptureTimes(
       while (!stopped) {
         const batch = waiting.splice(0, BATCH);
         if (!batch.length) return;
-        const stamps = await load(batch).catch(() => []);
+        const stamps = await load(batch, generation).catch(() => []);
         if (stopped) return;
         batch.forEach((path, i) => {
           known.current[path] = stamps[i] ?? null;
@@ -187,7 +191,7 @@ export function useCaptureTimes(
     return () => {
       stopped = true;
     };
-  }, [files, load]);
+  }, [files, load, generation]);
 
   const done = files.reduce((count, file) => count + (file.path in known.current ? 1 : 0), 0);
   return { stamps: known.current, done, ready: done === files.length };

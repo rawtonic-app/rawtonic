@@ -106,8 +106,10 @@ interface Props {
   /** Star ratings given before the import, by path (0 or missing: none). */
   ratings?: Record<string, number>;
   onRatingsChange?: (next: Record<string, number>) => void;
+  /** Capture-time generation of the scan (`IngestScan.generation`). */
+  generation?: number;
   /** For tests; defaults to `loadCaptureTimes`. */
-  loadTimes?: (paths: string[]) => Promise<(CaptureStamp | null)[]>;
+  loadTimes?: (paths: string[], generation?: number) => Promise<(CaptureStamp | null)[]>;
   /** For tests; defaults to `loadIngestThumbnail`. */
   loadThumbnail?: (path: string) => Promise<string | null>;
   /** For tests; defaults to `loadIngestPreview`. */
@@ -152,6 +154,7 @@ export default function IngestPreviewGrid({
   onSelectedChange,
   ratings = {},
   onRatingsChange,
+  generation,
   loadTimes,
   loadThumbnail,
   loadPreview,
@@ -169,7 +172,7 @@ export default function IngestPreviewGrid({
   /** The photograph a Shift-click range starts from, by path (the order can change). */
   const anchor = useRef<string | null>(null);
   const [sort, setSort] = useState<IngestSort>(storedSort);
-  const { stamps, done, ready } = useCaptureTimes(listed, loadTimes);
+  const { stamps, done, ready } = useCaptureTimes(listed, loadTimes, generation);
   /** What is shown, last: while capture times are still being read, the
    * order stays as it is, new photographs after it. */
   const shownOrder = useRef<string[]>([]);

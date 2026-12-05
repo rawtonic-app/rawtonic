@@ -310,6 +310,28 @@ describe('Dropping photographs onto the window', () => {
     );
   });
 
+  it('passes the scan generation token with capture-time requests (IMPD5T)', async () => {
+    const base = vi.mocked(invoke).getMockImplementation()!;
+    vi.mocked(invoke).mockImplementation(async (command, args) => {
+      if (command === 'session_ingest_scan') {
+        return { files: scanned, truncated: false, generation: 42 };
+      }
+      if (command === 'session_ingest_capture_times') {
+        return (args as { paths: string[] }).paths.map(() => ({
+          time: '2026-10-01T09:00:00',
+          subsec: null,
+          dateSource: 'original'
+        }));
+      }
+      return base(command, args);
+    });
+    await open();
+    drop(['/Volumes/CARD/DCIM']);
+    await waitFor(() =>
+      expect(invoke).toHaveBeenCalledWith('session_ingest_capture_times', expect.objectContaining({ generation: 42 }))
+    );
+  });
+
   it("opens the ingest dialog with the dropped files' previews, and copies only the checked ones", async () => {
     const user = userEvent.setup();
     const navigate = await open();
