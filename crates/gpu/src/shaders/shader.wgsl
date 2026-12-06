@@ -9317,12 +9317,14 @@ fn apply_dehaze_raise_v5(color: vec3<f32>, blurred_color_input_space: vec3<f32>,
 // pixel's L* without Clarity and Dehaze, estimated as the look of its input
 // colour at its Exposure (the other steps before the look left out). S is
 // fitted on the photo gate's 45 tuning photos to Camera Raw's remaining tone
-// error of version 5 at Clarity +50 / Dehaze +50. CLDH2's rule also scaled
+// error of version 5 at Clarity +50 / Dehaze +50, then set to 0 from L* 60
+// up (the fitted upper knots darkened highlights the gate measures as
+// further from Camera Raw: highlight windows 4.51 → 5.09). CLDH2's rule also scaled
 // our own Clarity change (by 1–2), which scaled Clarity's halos too (rims of
 // 3–4.6 L* on the artefact gate's LED wall). Other amounts are NOT
 // measured: the product scaling is assumed. Clarity or Dehaze at 0 or below,
 // and Clarity alone or Dehaze alone, render as version 5.
-const CLDH6_S = array<f32, 11>(1.11, -0.49, -3.74, -2.43, -2.73, -1.85, -1.33, -2.54, -1.28, -1.32, -1.61);
+const CLDH6_S = array<f32, 11>(1.11, -0.49, -3.74, -2.43, -2.73, -1.85, 0.0, 0.0, 0.0, 0.0, 0.0);
 
 // Whether a pixel takes `apply_clarity_dehaze_v6`: both slider values
 // (renderer value × 125 / × 750) raised, Clarity version 5, Dehaze 6, a RAW

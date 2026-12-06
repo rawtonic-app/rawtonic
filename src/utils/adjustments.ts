@@ -866,7 +866,7 @@ export interface Adjustments extends Omit<RecipeKeys, HeldRecipeKey>, Required<P
   structureVersion?: number;
   /** Dehaze response (crates/engine/src/image_processing.rs
    * `DEHAZE_VERSION`): 6 = as 5, and where Clarity (version 5) and Dehaze
-   * are both raised on a RAW under the Camera Raw look, L* 20–50 darken as
+   * are both raised on a RAW under the Camera Raw look, L* 10–60 darken as
    * Camera Raw's combination does (more than its two parts; measured only at
    * +50 / +50); 5 = as 4, with raising's colour boost at 0.6 of its
    * strength for colours of little chroma, saturated ones keeping all of it
@@ -1833,7 +1833,7 @@ export const VIBRANCE_VERSION = 3;
 export const STRUCTURE_VERSION = 3;
 /** The Dehaze response new edits start with (notes: benchmark-results/atf1-dehaze-negative-2026-11-10,
  * benchmark-results/dhz3-dehaze-airlight-2026-11-12, benchmark-results/dhh1-2026-11-29,
- * benchmark-results/dhcast1-2026-11-30, benchmark-results/dhz3-2026-11-30, benchmark-results/cldh2-2026-12-06). */
+ * benchmark-results/dhcast1-2026-11-30, benchmark-results/dhz3-2026-11-30, benchmark-results/cldh3-2026-12-06). */
 export const DEHAZE_VERSION = 6;
 
 /** The edge-fringe pass new RAW edits start with (notes: reference/edge-fringes.md):

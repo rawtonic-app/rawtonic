@@ -29882,7 +29882,10 @@ fn dehaze_version_6_darkens_raised_clarity_with_dehaze_only() {
         }
     };
     let both = json!({"clarity": 50, "dehaze": 50});
-    let (v5, v6) = (render(both.clone(), 5, camera_raw), render(both, 6, camera_raw));
+    let (v5, v6) = (
+        render(both.clone(), 5, camera_raw),
+        render(both, 6, camera_raw),
+    );
     let mut darker = Vec::new();
     for x in (0..width as usize).step_by(8) {
         let l5 = lstar(&v5, x);
@@ -29892,13 +29895,20 @@ fn dehaze_version_6_darkens_raised_clarity_with_dehaze_only() {
     }
     assert!(!darker.is_empty(), "the ramp reaches L* 20–50");
     let mean = darker.iter().sum::<f64>() / darker.len() as f64;
-    println!("L* 20–50: version 6 darker by {mean:.2} on average over {} columns", darker.len());
+    println!(
+        "L* 20–50: version 6 darker by {mean:.2} on average over {} columns",
+        darker.len()
+    );
     assert!(
         (1.0..6.0).contains(&mean) && darker.iter().all(|d| *d > 0.0),
         "version 6 darkens L* 20–50 by a few L* ({mean:.2})"
     );
-    if let Some((excess, x, k, c, ev)) = worst_tone_reversal(&v6[..width as usize], 16..width as usize, 64) {
-        panic!("version 6 reverses tones: channel {c} falls {ev:.3} EV over {k} steps at {x} ({excess:.1}× the limit)");
+    if let Some((excess, x, k, c, ev)) =
+        worst_tone_reversal(&v6[..width as usize], 16..width as usize, 64)
+    {
+        panic!(
+            "version 6 reverses tones: channel {c} falls {ev:.3} EV over {k} steps at {x} ({excess:.1}× the limit)"
+        );
     }
 }
 
