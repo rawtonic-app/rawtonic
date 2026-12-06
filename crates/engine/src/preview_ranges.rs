@@ -109,15 +109,17 @@ pub struct TileJpeg {
 /// from, chosen as the import dialog's preview of the mapped file chooses
 /// it (`file_management::quick_source_preview`): of a TIFF-based RAW the
 /// smallest JPEG (not lossless raw data) whose short side is at least half
-/// of `min_side`, else a RAF's JPEG. Reads only the file's head, the
+/// of `min_side`, else a RAF's JPEG, a Panasonic RW2's JPEG (the one its
+/// full read takes) or a CR3's PRVW preview when large enough, else its
+/// preview track's JPEG (`cr3_tile_ranges`). Reads only the file's head, the
 /// structure the parsers ask for and that JPEG, in a few reads through
 /// `pread`, never a mapping: on a memory card a mapping read after the card
 /// is pulled kills the app (SIGBUS), so there the whole file was read
 /// before (33 MB of an X100V RAF for its 4.6 MB JPEG, notes:
-/// benchmark-results/impv1-2026-12-05). `None` for other containers (CR3,
-/// RW2, ORF's maker-note JPEG…), a TIFF without a large enough JPEG, a
-/// structure needing more reads than the probe allows, or a failed read:
-/// the caller reads the file as before.
+/// benchmark-results/impv1-2026-12-05 and impv2-2026-12-06). `None` for
+/// other containers (an ORF's maker-note JPEG: [`orf_head`]), a TIFF
+/// without a large enough JPEG, a structure needing more reads than the
+/// probe allows, or a failed read: the caller reads the file as before.
 pub fn tile_jpeg(file: &File, len: u64, min_side: u32) -> Option<TileJpeg> {
     let _guard = SequentialReadAheadOff::new(file);
     let probe = Probe::new(file, len);
@@ -156,9 +158,20 @@ pub fn tile_jpeg(file: &File, len: u64, min_side: u32) -> Option<TileJpeg> {
             }
             return None;
         }
-        let (offset, length) = image_loader::raf_jpeg_range(&probe)?;
-        let jpeg = read((offset as u64, length as u64))?;
-        let orientation = image_loader::exif_orientation(&jpeg);
+        if let Some((offset, length)) = image_loader::raf_jpeg_range(&probe) {
+            let jpeg = read((offset as u64, length as u64))?;
+            let orientation = image_loader::exif_orientation(&jpeg);
+            return Some((jpeg, orientation));
+        }
+        if let Some((range, orientation)) = rw2_jpeg(&probe) {
+            return Some((read(range)?, orientation));
+        }
+        let (ranges, orientation) = cr3_tile_ranges(&probe, min_side)?;
+        // The first range that holds a JPEG (a preview track of an HDR
+        // photograph holds HEIF: left to the full read).
+        let jpeg = ranges
+            .into_iter()
+            .find_map(|range| read(range).filter(|jpeg| jpeg.starts_with(&[0xFF, 0xD8])))?;
         Some((jpeg, orientation))
     }))
     .ok()
@@ -267,6 +280,207 @@ fn cr3_ranges(probe: &Probe) -> Option<Vec<(u64, u64)>> {
         ranges.push((offset as u64, length as u64));
     }
     Some(ranges)
+}
+
+/// A byte range of a file: offset, length.
+type Range = (u64, u64);
+
+/// The uuid of a CR3's top-level box holding its PRVW preview (a JPEG of
+/// 1620 × 1080 on the R-series bodies).
+const CR3_PREVIEW_UUID: [u8; 16] = [
+    0xea, 0xf4, 0x2b, 0x5e, 0x1c, 0x98, 0x4b, 0x88, 0xb9, 0xfb, 0xb7, 0xdc, 0x40, 0x6e, 0x4d, 0x16,
+];
+
+/// The ranges a CR3's tile JPEG is read from, in the order to try them, and
+/// the photograph's orientation (its CMT1 box, IFD0: rawler's
+/// `Cr3Decoder::raw_metadata`): the PRVW preview when its short side is at
+/// least half of `min_side` (the smallest JPEG large enough, as of a
+/// TIFF-based RAW), then the preview track's full-size JPEG the full read
+/// takes (`cr3_ranges`). `None` for other files.
+fn cr3_tile_ranges(probe: &Probe, min_side: u32) -> Option<(Vec<Range>, Option<u16>)> {
+    let track = cr3_ranges(probe)?.into_iter().next()?;
+    let bmff = rawler::formats::bmff::Bmff::new(ProbeReader { probe, at: 0 }).ok()?;
+    let orientation = bmff.filebox.moov.cr3desc.as_ref().and_then(|desc| {
+        use rawler::formats::tiff::reader::TiffReader;
+        match &desc
+            .cmt1
+            .tiff
+            .root_ifd()
+            .get_entry(rawler::tags::TiffCommonTag::Orientation)?
+            .value
+        {
+            rawler::formats::tiff::Value::Short(values) => values.first().copied(),
+            _ => None,
+        }
+    });
+    let mut ranges = Vec::new();
+    if let Some((range, (width, height))) = cr3_prvw(probe)
+        && u32::from(width.min(height)) >= min_side / 2
+    {
+        ranges.push(range);
+    }
+    ranges.push(track);
+    Some((ranges, orientation))
+}
+
+/// A CR3's PRVW JPEG: where it lies and its size as the box states it,
+/// from the file's top-level boxes (`uuid` [`CR3_PREVIEW_UUID`]: 8 bytes,
+/// then the PRVW box: size, "PRVW", 4 bytes, 2, width, height, 2, the JPEG's
+/// length, the JPEG).
+fn cr3_prvw(probe: &Probe) -> Option<((u64, u64), (u16, u16))> {
+    let u32_at = |at: u64| bytes_at::<4>(probe, at as usize).map(u32::from_be_bytes);
+    let u16_at = |at: u64| bytes_at::<2>(probe, at as usize).map(u16::from_be_bytes);
+    let mut at = 0u64;
+    // The few boxes before the media data (ftyp, moov, uuids, free).
+    for _ in 0..16 {
+        let size = match u32_at(at)? {
+            1 => u64::from_be_bytes(bytes_at::<8>(probe, at as usize + 8)?),
+            0 => return None,
+            size => u64::from(size),
+        };
+        let kind = probe.at(at as usize + 4, 4)?;
+        if kind.as_ref() == b"mdat" || size < 8 {
+            return None;
+        }
+        if kind.as_ref() == b"uuid" && probe.at(at as usize + 8, 16)?.as_ref() == CR3_PREVIEW_UUID {
+            let prvw = at + 24 + 8;
+            if probe.at(prvw as usize + 4, 4)?.as_ref() != b"PRVW" {
+                return None;
+            }
+            let (width, height) = (u16_at(prvw + 14)?, u16_at(prvw + 16)?);
+            let (jpeg, length) = (prvw + 24, u64::from(u32_at(prvw + 20)?));
+            let box_end = at.checked_add(size)?;
+            return (jpeg.checked_add(length)? <= box_end)
+                .then_some(((jpeg, length), (width, height)));
+        }
+        at = at.checked_add(size)?;
+    }
+    None
+}
+
+/// A Panasonic RW2's (or Leica RWL's) embedded JPEG, which the full read
+/// takes (rawler's `Rw2Decoder::full_image`: IFD0's JpegData, tag 0x2E), and
+/// IFD0's orientation (`raw_metadata`). `None` for other files.
+fn rw2_jpeg(probe: &Probe) -> Option<((u64, u64), Option<u16>)> {
+    if probe.at(0, 4)?.as_ref() != b"IIU\0" {
+        return None;
+    }
+    let ifd = Ifd0::new(probe)?;
+    let (_, count, at) = ifd.entry(0x002E)?;
+    let offset = ifd.u32(at)?;
+    Some(((u64::from(offset), u64::from(count)), ifd.short(0x0112)))
+}
+
+/// The first IFD of a TIFF-like RAW: TIFF's own magic, an ORF's ("IIRO",
+/// "IISR", "MMOR") or a Panasonic RW2's ("IIU\0").
+struct Ifd0<'p, 'f> {
+    probe: &'p Probe<'f>,
+    little: bool,
+    at: usize,
+}
+
+impl<'p, 'f> Ifd0<'p, 'f> {
+    fn new(probe: &'p Probe<'f>) -> Option<Self> {
+        let little = match &bytes_at::<4>(probe, 0)? {
+            b"II\x2a\0" | b"IIRO" | b"IISR" | b"IIU\0" => true,
+            b"MM\0\x2a" | b"MMOR" => false,
+            _ => return None,
+        };
+        let mut ifd = Ifd0 {
+            probe,
+            little,
+            at: 0,
+        };
+        ifd.at = ifd.u32(4)? as usize;
+        Some(ifd)
+    }
+
+    fn u16(&self, at: usize) -> Option<u16> {
+        let b = bytes_at::<2>(self.probe, at)?;
+        Some(if self.little {
+            u16::from_le_bytes(b)
+        } else {
+            u16::from_be_bytes(b)
+        })
+    }
+
+    fn u32(&self, at: usize) -> Option<u32> {
+        let b = bytes_at::<4>(self.probe, at)?;
+        Some(if self.little {
+            u32::from_le_bytes(b)
+        } else {
+            u32::from_be_bytes(b)
+        })
+    }
+
+    /// `tag`'s type, count and where its value (or its value's offset) lies.
+    fn entry(&self, tag: u16) -> Option<(u16, u32, usize)> {
+        let count = usize::from(self.u16(self.at)?).min(512);
+        (0..count).find_map(|i| {
+            let at = self.at + 2 + i * 12;
+            (self.u16(at)? == tag).then(|| Some((self.u16(at + 2)?, self.u32(at + 4)?, at + 8)))?
+        })
+    }
+
+    /// `tag`'s SHORT value.
+    fn short(&self, tag: u16) -> Option<u16> {
+        match self.entry(tag)? {
+            (3, 1.., at) => self.u16(at),
+            _ => None,
+        }
+    }
+
+    /// `tag`'s SHORT or LONG values (at most 4096).
+    fn values(&self, tag: u16) -> Option<Vec<u32>> {
+        let (kind, count, at) = self.entry(tag)?;
+        let (count, size) = (count.min(4096) as usize, if kind == 3 { 2 } else { 4 });
+        if !matches!(kind, 3 | 4) || count == 0 {
+            return None;
+        }
+        let at = if count * size <= 4 {
+            at
+        } else {
+            self.u32(at)? as usize
+        };
+        (0..count)
+            .map(|i| match kind {
+                3 => self.u16(at + i * 2).map(u32::from),
+                _ => self.u32(at + i * 4),
+            })
+            .collect()
+    }
+}
+
+/// An ORF's bytes before its sensor data (IFD0's first strip): its
+/// structure, maker note and the maker note's preview JPEG, which the full
+/// read's preview (`image_loader::orf_embedded_image`) reads from, in one
+/// read after the head, never a mapping (the card-safe read of
+/// [`tile_jpeg`]). `None` for other files, a head over
+/// `MAX_STRUCTURE_BYTES` or a failed read.
+pub fn orf_head(file: &File, len: u64) -> Option<FileHead> {
+    let _guard = SequentialReadAheadOff::new(file);
+    let probe = Probe::new(file, len);
+    image_loader::orf_preview_parts(&probe)?;
+    let end = Ifd0::new(&probe)?
+        .values(0x0111)?
+        .into_iter()
+        .min()
+        .map(u64::from)
+        .filter(|&end| end > 8 && end <= len && end <= MAX_STRUCTURE_BYTES)?;
+    let bytes = probe.at(0, end as usize)?.into_owned();
+    (!probe.failed.get()).then(|| FileHead {
+        bytes,
+        reads: probe.reads.get(),
+        read: probe.bytes.get(),
+    })
+}
+
+/// The start of a file ([`orf_head`]) and the reads and bytes it took.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileHead {
+    pub bytes: Vec<u8>,
+    pub reads: usize,
+    pub read: u64,
 }
 
 /// A file read in `BLOCK`s as the parsers ask for its bytes: the head at
@@ -901,6 +1115,17 @@ mod tests {
     /// holding the preview JPEG at `preview_at` and 100 KB of metadata at
     /// its end, `len` bytes in all.
     fn cr3_with(preview: &[u8], preview_at: usize, len: usize) -> (Vec<u8>, (u64, u64)) {
+        cr3_with_prvw(preview, preview_at, None, len)
+    }
+
+    /// `cr3_with` and, with `prvw` (a JPEG and the size its box states), a
+    /// PRVW preview box after the moov box.
+    fn cr3_with_prvw(
+        preview: &[u8],
+        preview_at: usize,
+        prvw: Option<(&[u8], (u16, u16))>,
+        len: usize,
+    ) -> (Vec<u8>, (u64, u64)) {
         let ftyp = boxed(b"ftyp", b"crx \0\0\0\x01crx isom");
         let ctmd = ((len - (100 << 10)) as u64, 100 << 10);
         let moov = boxed(
@@ -913,6 +1138,21 @@ mod tests {
             .concat(),
         );
         let mut cr3 = [ftyp, moov].concat();
+        if let Some((jpeg, (width, height))) = prvw {
+            let mut inner = (24 + jpeg.len() as u32).to_be_bytes().to_vec();
+            inner.extend(b"PRVW\0\0\0\0\0\x01");
+            inner.extend(width.to_be_bytes());
+            inner.extend(height.to_be_bytes());
+            inner.extend(1u16.to_be_bytes());
+            inner.extend((jpeg.len() as u32).to_be_bytes());
+            inner.extend(jpeg);
+            let mut uuid = (24 + 8 + inner.len() as u32).to_be_bytes().to_vec();
+            uuid.extend(b"uuid");
+            uuid.extend(CR3_PREVIEW_UUID);
+            uuid.extend([0, 0, 0, 0, 0, 0, 0, 1]);
+            uuid.extend(inner);
+            cr3.extend(uuid);
+        }
         let mdat_len = len - cr3.len();
         cr3.extend((mdat_len as u32).to_be_bytes());
         cr3.extend(b"mdat");
@@ -939,6 +1179,122 @@ mod tests {
         // The head (ftyp, moov, mdat's header), the preview, the metadata.
         assert_eq!(done.reads, 3);
         assert_eq!(done.bytes, read_for(&[], &done.ranges, len as u64));
+    }
+
+    /// The import grid's tile of a CR3: its PRVW preview (1620 × 1080 on
+    /// the R bodies, the smallest JPEG large enough) from the head alone, not
+    /// the preview track's full-size JPEG the full read decoded, which it
+    /// still takes where the PRVW is too small.
+    #[test]
+    fn a_cr3_tile_jpeg_is_its_prvw_preview_when_large_enough() {
+        let (track, prvw) = (jpeg(640, 480), jpeg(320, 240));
+        let (cr3, _) = cr3_with_prvw(&track, 3 << 20, Some((&prvw, (320, 240))), 30 << 20);
+        let tile = tile_of(&cr3, 320).unwrap();
+        assert_eq!(tile.jpeg, prvw);
+        // Everything within the head: one read of the 30 MB.
+        assert_eq!((tile.reads, tile.bytes), (1, (HEAD_BLOCKS * BLOCK) as u64));
+        // A PRVW of less than half the tile: the track's JPEG, read alone.
+        let tile = tile_of(&cr3, 640).unwrap();
+        assert_eq!(tile.jpeg, track);
+        assert!(tile.bytes < 1 << 20, "{} bytes read", tile.bytes);
+        // No PRVW at all: the track's JPEG.
+        let (cr3, _) = cr3_with(&track, 3 << 20, 30 << 20);
+        assert_eq!(tile_of(&cr3, 320).unwrap().jpeg, track);
+        // A PRVW box whose JPEG would run past it: the track's JPEG.
+        let (mut cr3, _) = cr3_with_prvw(&track, 3 << 20, Some((&prvw, (320, 240))), 30 << 20);
+        let at = cr3.windows(4).position(|w| w == b"PRVW").unwrap();
+        cr3[at + 16..at + 20].copy_from_slice(&(1u32 << 20).to_be_bytes());
+        assert_eq!(tile_of(&cr3, 320).unwrap().jpeg, track);
+    }
+
+    /// A Panasonic RW2: "IIU\0", IFD0 with the orientation and the JPEG
+    /// (JpegData, 0x2E) at `jpeg_at`, padded to `len` with raw data.
+    fn rw2_with(jpeg: &[u8], jpeg_at: usize, orientation: u16, len: usize) -> Vec<u8> {
+        let mut rw2 = b"IIU\0\x08\0\0\0".to_vec();
+        rw2.extend(2u16.to_le_bytes());
+        for (tag, kind, count, value) in [
+            (0x002Eu16, 7u16, jpeg.len() as u32, jpeg_at as u32),
+            (0x0112, 3, 1, u32::from(orientation)),
+        ] {
+            rw2.extend(tag.to_le_bytes());
+            rw2.extend(kind.to_le_bytes());
+            rw2.extend(count.to_le_bytes());
+            rw2.extend(value.to_le_bytes());
+        }
+        rw2.extend(0u32.to_le_bytes());
+        rw2.resize(jpeg_at, 0);
+        rw2.extend(jpeg);
+        rw2.resize(len, 4);
+        rw2
+    }
+
+    /// The import grid's tile of a RW2: its embedded JPEG (the one rawler's
+    /// decoder gives the full read) and IFD0's orientation, read without the
+    /// raw data after it.
+    #[test]
+    fn a_rw2_tile_jpeg_is_read_without_the_raw_data() {
+        let preview = jpeg(320, 240);
+        let rw2 = rw2_with(&preview, 400 << 10, 6, 20 << 20);
+        let tile = tile_of(&rw2, 320).unwrap();
+        assert_eq!(tile.jpeg, preview);
+        assert_eq!(tile.orientation, Some(6));
+        // The head, then the JPEG past it: two reads, not the 20 MB.
+        assert_eq!(tile.reads, 2);
+        assert!(tile.bytes < 1 << 20, "{} bytes read", tile.bytes);
+        // A JPEG past the end of the file: left to the full read.
+        let mut short = rw2_with(&preview, 400 << 10, 1, 20 << 20);
+        short.truncate((400 << 10) + 100);
+        assert_eq!(tile_of(&short, 320), None);
+    }
+
+    /// `orf_head` of `bytes` written to a file.
+    fn orf_head_of(bytes: &[u8]) -> Option<FileHead> {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("photo.orf");
+        std::fs::write(&path, bytes).unwrap();
+        let file = File::open(&path).unwrap();
+        orf_head(&file, bytes.len() as u64)
+    }
+
+    /// An ORF's tile is decoded from its bytes before the sensor data (IFD0's
+    /// first strip), the same preview as of the whole file, without the raw
+    /// data; a file without strips or with them beyond the cap is left to the
+    /// full read.
+    #[test]
+    fn an_orf_head_ends_where_its_sensor_data_begins() {
+        let preview = jpeg(320, 240);
+        let mut orf = orf_with_jpeg(&preview, b"OLYMPUS\0", 13, 1, None);
+        // IFD0's first entry (the orientation) becomes StripOffsets.
+        let strip = orf.len() + 1000;
+        orf[10..22].copy_from_slice(
+            &[
+                &0x0111u16.to_le_bytes()[..],
+                &4u16.to_le_bytes(),
+                &1u32.to_le_bytes(),
+                &(strip as u32).to_le_bytes(),
+            ]
+            .concat(),
+        );
+        orf.resize(16 << 20, 5);
+        let head = orf_head_of(&orf).unwrap();
+        assert_eq!(head.bytes, orf[..strip]);
+        assert_eq!(head.reads, 1);
+        assert!(head.read < 1 << 20, "{} bytes read", head.read);
+        let (from_head, _) = image_loader::orf_embedded_image(&head.bytes).unwrap();
+        let (from_file, _) = image_loader::orf_embedded_image(&orf).unwrap();
+        assert_eq!(from_head.as_bytes(), from_file.as_bytes());
+        // Strips past the cap, or none: no head.
+        let mut far = orf.clone();
+        far[18..22].copy_from_slice(&((MAX_STRUCTURE_BYTES + 1) as u32).to_le_bytes());
+        far.resize(MAX_STRUCTURE_BYTES as usize + (1 << 20), 5);
+        assert_eq!(orf_head_of(&far), None);
+        let plain = orf_with_jpeg(&preview, b"OLYMPUS\0", 13, 1, None);
+        assert_eq!(orf_head_of(&plain), None);
+        // Not an ORF.
+        assert_eq!(
+            orf_head_of(&rw2_with(&preview, 400 << 10, 1, 2 << 20)),
+            None
+        );
     }
 
     #[test]
