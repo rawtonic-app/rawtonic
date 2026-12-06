@@ -3702,27 +3702,11 @@ const DRAG_SCOPE_THREADS: usize = 2;
 const DRAG_SCOPE_ROW_STEP: usize = 2;
 
 /// Puts a drag-scope thread below the editor's threads, so a busy scope
-/// waits for the drag's frame rather than the frame for the scope. Linux
-/// as the export threads (`lower_thread_priority`); Windows two steps
-/// below normal (`THREAD_PRIORITY_LOWEST`, on the same cores; it was left
-/// at normal before). macOS keeps the
-/// default: its lower classes move threads to the efficiency cores, and
-/// the Mac met the scope budget without it (G23, SCP2).
+/// waits for the drag's frame rather than the frame for the scope, as the
+/// export threads (`below_editor_priority`; on Windows it was left at
+/// normal before). The Mac met the scope budget without it (G23, SCP2).
 fn lower_drag_scope_priority() {
-    #[cfg(target_os = "linux")]
-    crate::export_processing::lower_thread_priority();
-    #[cfg(windows)]
-    {
-        use windows::Win32::System::Threading::{
-            GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_LOWEST,
-        };
-        // SAFETY: changes the calling thread's own priority; the
-        // pseudo-handle needs no closing.
-        if let Err(error) = unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_LOWEST) }
-        {
-            log::warn!("Could not lower a drag-scope thread's priority: {error}");
-        }
-    }
+    crate::export_processing::below_editor_priority();
 }
 
 /// Rows a scope update counts: every one once the frame has settled.
