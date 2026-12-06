@@ -185,7 +185,7 @@
         {"op": "wait", "selector": "details[data-tool-title=\"Styles & presets\"] > summary > button[aria-pressed=true]"}
       ],
       "settle_ms": 8000,
-      "crop": {"rect": [0, 40, 1100, 780]}
+      "crop": {"rect": [0, 40, 1440, 780]}
     },
     {
       "id": "masks-layers-panel",
