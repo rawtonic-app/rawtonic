@@ -135,6 +135,13 @@ async fn load_denoiser(
     if let Some(denoiser) = loaded(&ai_state, slot, Instant::now()) {
         return Ok(denoiser);
     }
+    // The Fast network's cold load grew the app by 114–624 MB (G74/AIMEM9):
+    // reserved before the lock, held until the load ends.
+    let _load_memory = if slot == FAST_AI_DENOISE_MODEL {
+        reserve_fast_load(app_handle, cancelled).await
+    } else {
+        None
+    };
     let initialised = crate::load_cancel::serialised(
         &ai_state.init_lock,
         cancelled,
@@ -148,6 +155,34 @@ async fn load_denoiser(
     )
     .await;
     initialised.unwrap_or_else(|| Err("the export was cancelled".to_string().into()))
+}
+
+/// The memory of the Fast network's load (`memory_broker::
+/// reserve_fast_denoise_load`): the CPU figure when the network will not run
+/// on a GPU (`on_cpu_of`), else the one for CUDA.
+async fn reserve_fast_load(
+    app_handle: &tauri::AppHandle,
+    cancelled: fn() -> bool,
+) -> Option<rawtonic_runtime::memory_budget::Reservation> {
+    let models = crate::ai_processing::models_dir(app_handle).ok()?;
+    let cpu_only = tokio::task::spawn_blocking(move || {
+        on_cpu_of(
+            cfg!(target_os = "macos"),
+            rawtonic_onnx::models_run_on_cpu_only(),
+            || {
+                rawtonic_onnx::runs_on_gpu(
+                    &models.join(rawtonic_denoise::FAST_ONNX_MODEL),
+                    rawtonic_onnx::ModelKind::Denoise,
+                )
+            },
+        )
+    })
+    .await
+    .unwrap_or(false);
+    crate::memory_broker::reserve_fast_denoise_load(cpu_only, || {
+        cancelled().then_some("cancelled")
+    })
+    .await
 }
 
 /// Downloads (when `download` is true) and loads the network of `slot`, with
