@@ -2,10 +2,6 @@
 
 ## Unreleased
 
-### Fixes
-
-- **An export running in the background no longer stalls after an object selection.** After a click or box with the Object selection, Rawtonic keeps the selection's memory for up to 15 s so a follow-up click is quick, and the export's next photo waited all that time even when there was room for it. Now the photo starts at once when it fits, and when it does not, Rawtonic lets that memory go so the export goes on. Measured before the fix on a 14 GB Windows laptop: an eight-photo export took 57.5–59.6 s with one object click instead of 35.6 s without (the next photo waited about 22 s with 3.4 GB free); the export with the fix is not measured yet. The selection itself is unchanged.
-
 ## 0.1.0-alpha.26 — 2026-12-06
 
 The twenty-sixth alpha. New: an import grid sorted by capture time where a click on a day picks all of its photos, imports copied in the order you see them, a non-destructive Negative tool for scanned film, import thumbnails of Fujifilm RAF and many TIFF-based RAWs made several times faster to generate, a zoomed photo that stops at its edge when you pan, and memory cards in a Mac's own SD slot found again on macOS 26. Many fixes make exports with "Keep both" and "Replace if changed" safer, object selections wait for memory instead of running short, and stepping through photos in Develop no longer flashes or stretches the previous one.
