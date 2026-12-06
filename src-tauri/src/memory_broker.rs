@@ -743,6 +743,46 @@ fn ai_denoise_bytes(pixels: u64, fast: bool, warm: bool) -> u64 {
     first.saturating_add(pixels.saturating_mul(AI_DENOISE_BYTES_PER_PIXEL))
 }
 
+/// What loading the Fast network adds in a fresh process (G74/AIMEM9, Linux,
+/// 3 runs each: RSS at the setup's peak, ONNX Runtime's own start included):
+/// 624 MB with CUDA (+294 MB VRAM, not counted here) and 114 MB on the CPU;
+/// a reload 48–94 MB. One figure per provider with room for spread.
+const FAST_DENOISE_LOAD_CUDA_BYTES: u64 = 750 * MB;
+const FAST_DENOISE_LOAD_CPU_BYTES: u64 = 150 * MB;
+
+/// What the Fast network's load reserves. macOS keeps none (AIMEM4: the
+/// session stayed inside the allowance); elsewhere `cpu_only` (models kept
+/// on the CPU by policy) picks the CPU figure, else the one for CUDA, the
+/// upper bound while the provider is not yet chosen.
+fn fast_denoise_load_bytes(macos: bool, cpu_only: bool) -> u64 {
+    if macos {
+        0
+    } else if cpu_only {
+        FAST_DENOISE_LOAD_CPU_BYTES
+    } else {
+        FAST_DENOISE_LOAD_CUDA_BYTES
+    }
+}
+
+/// Reserves the Fast network's load (`fast_denoise_load_bytes`) as a
+/// request of the photographer, like a fill: None
+/// when `give_up` says so first or where nothing is reserved. The caller
+/// holds the reservation until the load ends.
+pub(crate) async fn reserve_fast_denoise_load(
+    cpu_only: bool,
+    give_up: impl FnMut() -> Option<&'static str>,
+) -> Option<rawtonic_runtime::memory_budget::Reservation> {
+    let bytes = fast_denoise_load_bytes(cfg!(target_os = "macos"), cpu_only);
+    if bytes == 0 {
+        return None;
+    }
+    let request = Request::new(Class::Asked, "AI Denoise load (Fast)", bytes);
+    reserve(request, || Class::Asked, give_up, None, None)
+        .await
+        .ok()
+        .map(|granted| granted.reservation)
+}
+
 /// The estimate of a photo whose pixels its header does not tell: the
 /// measured worker bound of `rawtonic_export::workers::EXPORT_WORKER_BYTES`.
 const EXPORT_UNKNOWN_BYTES: u64 = rawtonic_export::workers::EXPORT_WORKER_BYTES;
@@ -4054,6 +4094,17 @@ mod tests {
         let full = admit_denoised(1).expect("room once the load ended");
         assert!(full.first_run_counted(), "its full grant");
         drop(full);
+    }
+
+    /// Loading Fast Denoise reserves what AIMEM9 measured of a cold setup:
+    /// 750 MB where CUDA may be used, 150 MB on the CPU, nothing on macOS
+    /// (AIMEM4: its session stayed inside the allowance).
+    #[test]
+    fn the_fast_denoise_load_reserves_by_provider() {
+        assert_eq!(fast_denoise_load_bytes(false, false), 750 * MB);
+        assert_eq!(fast_denoise_load_bytes(false, true), 150 * MB);
+        assert_eq!(fast_denoise_load_bytes(true, false), 0);
+        assert_eq!(fast_denoise_load_bytes(true, true), 0);
     }
 
     /// AILP1b review r2 should_fix: the export processor's memory, held at a
