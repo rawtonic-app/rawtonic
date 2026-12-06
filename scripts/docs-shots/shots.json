@@ -178,10 +178,11 @@
     {
       "id": "presets-grid",
       "photo": "Mt_Cook.ARW",
+      "settings": {"presetLayout": "grid"},
       "steps": [
         {"op": "tab", "tab": "adjust"},
         {"op": "tool", "tool": "Styles & presets"},
-        {"op": "click", "name_key": "studio.presets.showGrid"}
+        {"op": "wait", "selector": "details[data-tool-title=\"Styles & presets\"] > summary > button[aria-pressed=true]"}
       ],
       "settle_ms": 8000,
       "crop": {"rect": [0, 40, 1100, 780]}

@@ -344,8 +344,26 @@ class Capture:
             time.sleep(0.5)
         if not tiles:
             raise ShotFailed(f"no library tile for {name}")
+        # A tile in a row that is only partly in view scrolls into view when it is
+        # selected, so its place moves: a double click at the place measured before
+        # would then hit what lies there now (the rating stars under the picture, a
+        # change to the demo's ratings). Select it first, measure it again, then open.
         t = tiles[0]
-        self.qa.call("input.click", {"x": t["x"] + t["width"] / 2, "y": t["y"] + t["height"] / 2, "count": 2})
+        self.qa.call("input.click", {"x": t["x"] + t["width"] / 2, "y": t["y"] + t["height"] / 2, "count": 1})
+        # Until its place no longer changes (the scroll has ended).
+        place = None
+        for _ in range(40):
+            again = [e for e in self.qa.call("ui.elements", {"name": name, "limit": 50}) if e["tag"] == "button"]
+            if not again:
+                raise ShotFailed(f"the library tile for {name} is gone after selecting it")
+            t = again[0]
+            if place == (t["x"], t["y"]):
+                break
+            place = (t["x"], t["y"])
+            time.sleep(0.2)
+        else:
+            raise ShotFailed(f"the library tile for {name} keeps moving")
+        self.qa.call("input.click", {"x": t["x"] + t["width"] / 2, "y": t["y"] + t["height"] / 4, "count": 2})
         self.wait_state("ui.activeView", "editor", 20000)
         self.wait_state("editor.selectedImage.path", target, 30000)
         self.wait_state("editor.hasRenderedFirstFrame", True, 60000)
