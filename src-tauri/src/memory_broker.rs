@@ -751,9 +751,9 @@ const FAST_DENOISE_LOAD_CUDA_BYTES: u64 = 750 * MB;
 const FAST_DENOISE_LOAD_CPU_BYTES: u64 = 150 * MB;
 
 /// What the Fast network's load reserves. macOS keeps none (AIMEM4: the
-/// session stayed inside the allowance); elsewhere `cpu_only` picks the
-/// CPU figure, else the one for CUDA, the upper bound while the provider
-/// is not yet chosen.
+/// session stayed inside the allowance); elsewhere `cpu_only` (models kept
+/// on the CPU by policy) picks the CPU figure, else the one for CUDA, the
+/// upper bound while the provider is not yet chosen.
 fn fast_denoise_load_bytes(macos: bool, cpu_only: bool) -> u64 {
     if macos {
         0
@@ -765,7 +765,7 @@ fn fast_denoise_load_bytes(macos: bool, cpu_only: bool) -> u64 {
 }
 
 /// Reserves the Fast network's load (`fast_denoise_load_bytes`) as a
-/// request of the photographer, before the model lock, like a fill: None
+/// request of the photographer, like a fill: None
 /// when `give_up` says so first or where nothing is reserved. The caller
 /// holds the reservation until the load ends.
 pub(crate) async fn reserve_fast_denoise_load(
