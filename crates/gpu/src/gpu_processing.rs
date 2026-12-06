@@ -7729,7 +7729,12 @@ fn checked<T>(device: &wgpu::Device, what: &str, create: impl FnOnce() -> T) -> 
     let internal = device.push_error_scope(wgpu::ErrorFilter::Internal);
     let validation = device.push_error_scope(wgpu::ErrorFilter::Validation);
     let started = std::time::Instant::now();
-    let value = create();
+    // A driver that aborts in this compile is left out at the next start
+    // (the app's start guard keeps its flag while one runs).
+    let value = {
+        let _compile = rawtonic_runtime::driver_compile::running();
+        create()
+    };
     let validation = pollster::block_on(validation.pop());
     let internal = pollster::block_on(internal.pop());
     // Driver compiles without a warm shader cache take seconds (NVIDIA on

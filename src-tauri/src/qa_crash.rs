@@ -5,7 +5,9 @@
 //! start. Kinds: `access-violation`, `stack-overflow`, `abort`, `panic`.
 //! Points: `start` (before Tauri builds the app, the crash records armed
 //! early), `setup` (before the log exists), `gpu-adapter`, `gpu-device`,
-//! `gpu-compile` (the GPU start's steps, its flag written).
+//! `gpu-compile` (the GPU start's steps, its flag written),
+//! `gpu-compile-after-start` (the first driver compile that starts after
+//! the first display variant settled, its flag written: issue #1403).
 //! `RAWTONIC_TEST_GPU_OOM=<n>` fails export renders out of graphics memory
 //! (`gpu_out_of_memory`).
 
