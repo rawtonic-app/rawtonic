@@ -248,8 +248,8 @@ impl Thread {
             ..self.all
         };
         // SAFETY: `handle` stays open while `self` lives; `affinity`
-        // outlives the call.
-        unsafe { SetThreadGroupAffinity(self.handle, &affinity, None) };
+        // outlives the call. Its result is not needed (see above).
+        let _ = unsafe { SetThreadGroupAffinity(self.handle, &affinity, None) };
     }
 }
 
