@@ -2081,6 +2081,53 @@ fn write_text_metadata(
         .collect())
 }
 
+/// An edit of a photograph's EXIF Artist or Copyright (`update_exif_of`):
+/// for a photograph a library manages, the library's creator and copyright
+/// take it, so the library stays the one place that says them (G42). Text
+/// sets the field; an empty value clears it, also where the library never
+/// held the camera's value the EXIF field showed. Nothing for a photograph
+/// no library manages (its edit stays an EXIF override).
+pub(crate) fn write_exif_rights(
+    source: &Path,
+    creator: Option<&str>,
+    copyright: Option<&str>,
+) -> Result<(), String> {
+    if creator.is_none() && copyright.is_none() {
+        return Ok(());
+    }
+    let Some(directory) = library_for(source) else {
+        return Ok(());
+    };
+    let _lock = WRITE_LOCK.lock().map_err(|e| e.to_string())?;
+    let lib = Library::open(&directory).map_err(|e| e.to_string())?;
+    let Some(asset) = lib.asset_at(source).map_err(|e| e.to_string())? else {
+        return Ok(());
+    };
+    lib.adopt_editor_sidecar(&asset.id)
+        .map_err(|e| e.to_string())?;
+    let mut meta = lib.metadata(&asset.id).map_err(|e| e.to_string())?;
+    for (text, cleared, value) in [
+        (&mut meta.creator, &mut meta.rights_cleared.creator, creator),
+        (
+            &mut meta.copyright,
+            &mut meta.rights_cleared.copyright,
+            copyright,
+        ),
+    ] {
+        if let Some(value) = value {
+            *text = value.trim().to_string();
+            *cleared = text.is_empty();
+        }
+    }
+    meta.validate().map_err(|e| e.to_string())?;
+    lib.set_metadata(&asset.id, &meta)
+        .map_err(|e| e.to_string())?;
+    if let Err(e) = lib.sync_xmp(&asset.id) {
+        log::warn!("Metadata saved; XMP pending: {e}");
+    }
+    Ok(())
+}
+
 /// Title, description, creator and copyright of every photograph in the
 /// session, by path; `None` where all four are empty.
 #[tauri::command]

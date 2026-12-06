@@ -1767,8 +1767,7 @@ impl ExportMetadata {
 /// when metadata is stripped (and its provenance manifest's author): the
 /// catalog's, else the source's EXIF Artist and Copyright as the user
 /// edited them (`exif_edits`), else as the file holds them; except a field
-/// the user cleared in the library (`RightsCleared`), which stays empty
-/// unless the EXIF edits give it text.
+/// the user cleared in the library (`RightsCleared`), which stays empty.
 pub fn export_rights(
     source: &str,
     exif_sidecar: &dyn Fn() -> Option<HashMap<String, String>>,
@@ -1820,15 +1819,15 @@ pub fn export_rights(
             )
         };
         // A camera pads an unset field with spaces: none is kept. A field
-        // the user cleared in the library stays empty: only a later edit of
-        // the EXIF field (`exif_edits`) brings text back, never the camera's
-        // value (G42).
+        // the user cleared in the library stays empty, whatever the camera
+        // or an older EXIF edit says: the clear is the later decision (an
+        // EXIF edit of a photo in a library is written to the library,
+        // `session_bridge::write_exif_rights`) (G42).
         let cleared = kept.rights_cleared;
-        if kept.creator.trim().is_empty() && !(cleared.creator && edited("Artist").is_none()) {
+        if kept.creator.trim().is_empty() && !cleared.creator {
             kept.creator = artist.trim().to_string();
         }
-        if kept.copyright.trim().is_empty() && !(cleared.copyright && edited("Copyright").is_none())
-        {
+        if kept.copyright.trim().is_empty() && !cleared.copyright {
             kept.copyright = copyright.trim().to_string();
         }
     }
@@ -2245,8 +2244,8 @@ pub fn export_metadata_with(
     // inherited sidecar's values, as in Lightroom: Creator → Artist,
     // Copyright → Copyright, Description → ImageDescription. Empty fields keep
     // what the file already carries, except a creator or copyright the user
-    // cleared in the library: the camera's is not written then, unless the
-    // EXIF edits (a later edit of the field) give it text (G42).
+    // cleared in the library: neither the camera's nor an older EXIF edit's
+    // is written then (G42).
     let catalog = catalog().unwrap_or_default();
     for (value, tag) in [
         (&catalog.creator, ExifTag::Artist as fn(String) -> ExifTag),
@@ -2257,14 +2256,10 @@ pub fn export_metadata_with(
             metadata.set_tag(tag(value.trim().to_string()));
         }
     }
-    let edited = |key: &str| edits.as_ref().is_some_and(|edits| edits.contains_key(key));
-    if catalog.creator.trim().is_empty() && catalog.rights_cleared.creator && !edited("Artist") {
+    if catalog.creator.trim().is_empty() && catalog.rights_cleared.creator {
         metadata.remove_tag(ExifTag::Artist(String::new()));
     }
-    if catalog.copyright.trim().is_empty()
-        && catalog.rights_cleared.copyright
-        && !edited("Copyright")
-    {
+    if catalog.copyright.trim().is_empty() && catalog.rights_cleared.copyright {
         metadata.remove_tag(ExifTag::Copyright(String::new()));
     }
 
@@ -3889,8 +3884,9 @@ mod tests {
             rights(library_rights("Ada", "© Ada", (true, true))),
             ("Ada".to_string(), "© Ada".to_string())
         );
-        // A later EXIF edit of the field (Develop) brings text back, and an
-        // edit that empties a field keeps it empty.
+        // An EXIF edit saved before the clear (the photo was edited outside
+        // a library, then added) does not bring the text back; with no clear
+        // recorded it still applies, as before.
         let edits = || {
             Some(std::collections::HashMap::from([
                 ("Artist".to_string(), "Ana".to_string()),
@@ -3898,6 +3894,8 @@ mod tests {
             ]))
         };
         let kept = super::export_rights(&path, &edits, &|| library_rights("", "", (true, true)));
+        assert_eq!((kept.creator.as_str(), kept.copyright.as_str()), ("", ""));
+        let kept = super::export_rights(&path, &edits, &|| library_rights("", "", (false, false)));
         assert_eq!(
             (kept.creator.as_str(), kept.copyright.as_str()),
             ("Ana", "")
@@ -3941,7 +3939,7 @@ mod tests {
         );
         let typed = full(library_rights("Ada", "", (true, true)));
         assert_eq!(rights_written(&typed), (Some("Ada".to_string()), None));
-        // An EXIF edit of the field wins over the clear.
+        // An EXIF edit saved before the clear does not bring the text back.
         let edited = super::export_metadata_with(
             &path,
             "jpeg",
@@ -3961,7 +3959,7 @@ mod tests {
             &|| library_rights("", "", (true, true)),
         )
         .unwrap();
-        assert_eq!(rights_written(&edited), (Some("Ana".to_string()), None));
+        assert_eq!(rights_written(&edited), (None, None));
     }
 
     fn jpeg_exif_tags(jpeg: &[u8]) -> exif::Exif {

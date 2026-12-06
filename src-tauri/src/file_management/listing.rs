@@ -485,7 +485,7 @@ pub(crate) fn update_exif_of(path: &str, updates: &HashMap<String, String>) -> R
     use rawtonic_export::exif_processing::CAPTURE_TIME_FIELDS;
     let original_path = Path::new(path);
     let primary_path = crate::exif_processing::get_primary_sidecar_path(original_path);
-    let _turn = super::sidecar_field_edit();
+    let turn = super::sidecar_field_edit();
     let mut metadata = crate::exif_processing::load_sidecar(&primary_path);
     crate::exif_processing::keep_own_exif(&mut metadata, original_path);
     let is_capture = |key: &str| CAPTURE_TIME_FIELDS.contains(&key);
@@ -537,7 +537,16 @@ pub(crate) fn update_exif_of(path: &str, updates: &HashMap<String, String>) -> R
 
     let json = serde_json::to_string_pretty(&metadata).map_err(|e| format!("{path}: {e}"))?;
     crate::session_bridge::write_editor_sidecar(&primary_path, json)
-        .map_err(|e| format!("{path}: {e}"))
+        .map_err(|e| format!("{path}: {e}"))?;
+    drop(turn);
+    // A photograph a library manages says its creator and copyright there
+    // (G42): the library takes this edit, a clear included.
+    crate::session_bridge::write_exif_rights(
+        original_path,
+        updates.get("Artist").map(String::as_str),
+        updates.get("Copyright").map(String::as_str),
+    )
+    .map_err(|e| format!("{path}: {e}"))
 }
 
 pub(crate) fn match_disk_kind(disks: &Disks, canonical: &Path) -> Option<bool> {
@@ -901,6 +910,52 @@ mod listing_metadata_tests {
             updates,
         ));
         assert!(result.is_err(), "{result:?}");
+    }
+
+    /// G42: an edit of Artist or Copyright for a photograph a library
+    /// manages is written to the library, a clear of a field the library
+    /// never held included, so it wins over the camera's value and over an
+    /// older edit.
+    #[test]
+    fn an_exif_artist_edit_of_a_managed_photo_goes_to_the_library() {
+        let temp = tempfile::tempdir().unwrap();
+        let lib = Library::create(temp.path(), "Rights", Mode::Session).unwrap();
+        let photo = lib.directory.join("Capture/managed.arw");
+        fs::write(&photo, b"fixture original").unwrap();
+        let id = lib.add_asset(&photo).unwrap().id;
+        let path = photo.to_string_lossy().to_string();
+        let edit = |updates: &[(&str, &str)]| {
+            let updates: HashMap<String, String> = updates
+                .iter()
+                .map(|(key, value)| (key.to_string(), value.to_string()))
+                .collect();
+            update_exif_of(&path, &updates).unwrap();
+            lib.metadata(&id).unwrap()
+        };
+        let meta = edit(&[("Artist", " Ana ")]);
+        assert_eq!(meta.creator, "Ana");
+        assert!(meta.rights_cleared.is_none());
+        // Emptied in the EXIF field: the library clears it (it held text).
+        let meta = edit(&[("Artist", "")]);
+        assert_eq!(meta.creator, "");
+        assert!(meta.rights_cleared.creator);
+        // Emptying a field the library never held clears it too: the EXIF
+        // field showed the camera's value.
+        let meta = edit(&[("Copyright", "")]);
+        assert!(meta.rights_cleared.copyright && meta.copyright.is_empty());
+        // Text again sets the field and forgets the clear.
+        let meta = edit(&[("Copyright", "© Ana"), ("UserComment", "x")]);
+        assert_eq!(meta.copyright, "© Ana");
+        assert!(!meta.rights_cleared.copyright && meta.rights_cleared.creator);
+        // A photograph in no library keeps its edit as an EXIF override only.
+        let loose = temp.path().join("loose.jpg");
+        write_sidecar(&loose, 1);
+        update_exif_of(
+            &loose.to_string_lossy(),
+            &HashMap::from([("Artist".to_string(), "Ben".to_string())]),
+        )
+        .unwrap();
+        assert_eq!(lib.assets(None).unwrap().len(), 1);
     }
 
     #[test]

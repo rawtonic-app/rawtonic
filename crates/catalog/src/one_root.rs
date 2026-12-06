@@ -369,6 +369,12 @@ impl Library {
                 ours != other,
             ) {
                 *ours = other.clone();
+                // A clear of the field goes with its value (G42).
+                match field {
+                    "creator" => meta.rights_cleared.creator = theirs.rights_cleared.creator,
+                    "copyright" => meta.rights_cleared.copyright = theirs.rights_cleared.copyright,
+                    _ => {}
+                }
             }
         }
         match looked_up {

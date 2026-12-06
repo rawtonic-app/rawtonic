@@ -222,13 +222,15 @@ impl RightsCleared {
 
     /// The record after `new` replaced `previous` as the user's write: a
     /// field that held text and is empty now is cleared, one with text is
-    /// not, an empty one that was empty keeps what `previous` recorded.
+    /// not, an empty one that was empty keeps what `previous` or `new`
+    /// itself records (a caller that clears a field the library never held,
+    /// as the EXIF field of a photo shows the camera's value, sets it).
     pub fn after(previous: &Metadata, new: &Metadata) -> Self {
-        let step = |was: &str, is: &str, recorded: bool| {
+        let step = |was: &str, is: &str, recorded: bool, requested: bool| {
             if !is.trim().is_empty() {
                 false
             } else {
-                recorded || !was.trim().is_empty()
+                recorded || requested || !was.trim().is_empty()
             }
         };
         Self {
@@ -236,13 +238,20 @@ impl RightsCleared {
                 &previous.creator,
                 &new.creator,
                 previous.rights_cleared.creator,
+                new.rights_cleared.creator,
             ),
             copyright: step(
                 &previous.copyright,
                 &new.copyright,
                 previous.rights_cleared.copyright,
+                new.rights_cleared.copyright,
             ),
         }
+    }
+
+    /// Whether `other` records the same clears (`==` ignores them).
+    pub fn same_as(&self, other: &Self) -> bool {
+        self.creator == other.creator && self.copyright == other.copyright
     }
 }
 
