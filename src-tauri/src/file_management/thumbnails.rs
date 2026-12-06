@@ -1992,8 +1992,9 @@ fn develop_thumbnail_with_options(
 /// smallest embedded camera preview that is at least `size / 2` pixels on its
 /// short side, else its small TIFF thumbnail (no RAW decode); other images
 /// decoded and scaled. Only a file without any of these is developed (fast
-/// mode, as the library's thumbnails). Reads the file only: a RAF's or
-/// TIFF-based RAW's JPEG from its byte ranges alone (`import_tile_image`),
+/// mode, as the library's thumbnails). Reads the file only: the JPEG of a
+/// RAF, TIFF-based RAW, CR3, RW2 or ORF from its byte ranges alone
+/// (`import_tile_image`),
 /// anything else memory-mapped, or read into memory on a card
 /// (`read_import_source`); never writes or caches anything. `None` when
 /// nothing could be read, and for cloud placeholders (no download).
@@ -2008,8 +2009,11 @@ pub(crate) fn source_preview_jpeg(path: &Path, size: u32) -> Option<Vec<u8>> {
 /// libjpeg-turbo at the smallest DCT scale (k/8) still covering a
 /// `size` × `size` tile, and turned upright. A full read decoded the
 /// whole JPEG first: on a card all of every file (notes:
-/// benchmark-results/impv1-2026-12-05). `None` where the structure does
-/// not give it or the JPEG does not decode; the caller reads as before.
+/// benchmark-results/impv1-2026-12-05). An ORF's maker-note JPEG is decoded
+/// and cut to the frame set in the camera as the full read does it, from
+/// the bytes before its sensor data alone (`preview_ranges::orf_head`:
+/// 1.6 of 18 MB, impv2-2026-12-06). `None` where the structure does not
+/// give it or the JPEG does not decode; the caller reads as before.
 fn import_tile_image(path: &Path, size: u32) -> Option<DynamicImage> {
     if !is_raw_file(path) || !path.is_file() || is_cloud_placeholder(path) {
         return None;
@@ -2020,9 +2024,18 @@ fn import_tile_image(path: &Path, size: u32) -> Option<DynamicImage> {
     if len == 0 || file.try_lock_shared().is_err() {
         return None;
     }
-    let tile = rawtonic_engine::preview_ranges::tile_jpeg(&file, len, size)?;
-    let image = decode_jpeg_covering(&tile.jpeg, size)?;
-    Some(match tile.orientation {
+    let (image, orientation) = match rawtonic_engine::preview_ranges::tile_jpeg(&file, len, size) {
+        Some(tile) => (decode_jpeg_covering(&tile.jpeg, size)?, tile.orientation),
+        None => {
+            let head = rawtonic_engine::preview_ranges::orf_head(&file, len)?;
+            // rawler-free, but the slice parsers stay guarded as in the
+            // full read (`catch_preview_panic`).
+            std::panic::catch_unwind(|| image_loader::orf_embedded_image(&head.bytes))
+                .ok()
+                .flatten()?
+        }
+    };
+    Some(match orientation {
         Some(o) if o > 1 => rawtonic_rawdecode::orientation::apply_orientation(
             image,
             rawler::Orientation::from_u16(o),

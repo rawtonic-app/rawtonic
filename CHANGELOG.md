@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **The import dialog's thumbnails of Canon CR3, Panasonic RW2 and Olympus/OM System ORF RAWs read only their embedded preview from a memory card instead of the whole file.** For example 0.5 instead of 41 MB for a Canon EOS R5 CR3 (its thumbnail now comes from the small preview the camera stores beside the large one), about 1 instead of 15–24 MB for a Panasonic RW2 and 1.6 instead of 18 MB for an Olympus ORF; on a slow card reader the thumbnails of these photos appear correspondingly sooner. Canon CR3s shot in HDR (HEIF) mode are made as before.
+
 ## 0.1.0-alpha.26 — 2026-12-06
 
 The twenty-sixth alpha. New: an import grid sorted by capture time where a click on a day picks all of its photos, imports copied in the order you see them, a non-destructive Negative tool for scanned film, import thumbnails of Fujifilm RAF and many TIFF-based RAWs made several times faster to generate, a zoomed photo that stops at its edge when you pan, and memory cards in a Mac's own SD slot found again on macOS 26. Many fixes make exports with "Keep both" and "Replace if changed" safer, object selections wait for memory instead of running short, and stepping through photos in Develop no longer flashes or stretches the previous one.
