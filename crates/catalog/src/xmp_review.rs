@@ -138,9 +138,12 @@ impl Library {
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
         )?;
         let capture_before = crate::capture_time::override_of(&tx, asset)?;
+        let previous = serde_json::from_str::<Metadata>(&before)?;
         if !carries_flag {
-            metadata.flag = serde_json::from_str::<Metadata>(&before)?.flag;
+            metadata.flag = previous.flag;
         }
+        // Taking the sidecar's empty creator or copyright is a clear (G42).
+        metadata.rights_cleared = rawtonic_metadata::RightsCleared::after(&previous, &metadata);
         metadata.validate()?;
         crate::write_metadata(&tx, asset, &metadata)?;
         tx.execute(

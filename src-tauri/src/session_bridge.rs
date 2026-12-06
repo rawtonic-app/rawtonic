@@ -4167,6 +4167,105 @@ mod tests {
         assert!(xmp.contains(crate::exif_processing::SOFTWARE));
     }
 
+    /// G42 from the Metadata tool to the file: a creator and copyright the
+    /// camera wrote and import copied into the library, cleared there, are
+    /// not exported again from the camera's EXIF, and not named again.
+    #[test]
+    fn a_creator_and_copyright_cleared_in_the_library_stay_out_of_exports() {
+        use little_exif::exif_tag::ExifTag;
+        let temp = tempfile::tempdir().unwrap();
+        let lib = Library::create(temp.path(), "Cleared", Mode::Session).unwrap();
+        let source = lib.directory.join("Capture/camera.jpg");
+        let mut bytes = Vec::new();
+        image::DynamicImage::new_rgb8(8, 8)
+            .write_to(&mut io::Cursor::new(&mut bytes), image::ImageFormat::Jpeg)
+            .unwrap();
+        let mut exif = little_exif::metadata::Metadata::new();
+        exif.set_tag(ExifTag::Artist("Camera Artist".into()));
+        exif.set_tag(ExifTag::Copyright("Camera Copyright".into()));
+        crate::exif_processing::embed_export_metadata(
+            &mut bytes,
+            "jpeg",
+            &crate::exif_processing::ExportMetadata {
+                exif,
+                xmp: None,
+                generated: false,
+            },
+        )
+        .unwrap();
+        fs::write(&source, &bytes).unwrap();
+        let asset = lib.add_asset(&source).unwrap();
+        let path = source.to_string_lossy().into_owned();
+        let rights = || {
+            let source = Path::new(&path);
+            let metadata = crate::exif_processing::export_metadata_with(
+                &path,
+                "jpeg",
+                rawtonic_engine::output_color_space::OutputColorSpace::Srgb,
+                true,
+                false,
+                false,
+                8,
+                8,
+                false,
+                &|| crate::exif_processing::read_rrexif_sidecar(source),
+                &|| catalog_metadata(source),
+            )
+            .unwrap();
+            let mut found = (None, None);
+            for ifd in metadata.exif.get_ifds() {
+                for tag in ifd.get_tags() {
+                    match tag {
+                        ExifTag::Artist(text) => found.0 = Some(text.clone()),
+                        ExifTag::Copyright(text) => found.1 = Some(text.clone()),
+                        _ => {}
+                    }
+                }
+            }
+            let capture =
+                crate::export_processing::naming_capture(source, catalog_metadata(source).as_ref());
+            (found, (capture.creator, capture.copyright))
+        };
+        let camera = |text: &str| Some(text.to_string());
+        // Registered, the fields as import left them (here empty): the
+        // camera's values apply, in the file and in names.
+        assert_eq!(
+            rights(),
+            (
+                (camera("Camera Artist"), camera("Camera Copyright")),
+                (camera("Camera Artist"), camera("Camera Copyright"))
+            )
+        );
+        // Import copied them once; the user clears the copyright.
+        write_text_metadata(
+            &lib,
+            vec![path.clone()],
+            &TextMetadataUpdate {
+                creator: Some("Camera Artist".into()),
+                copyright: Some("Camera Copyright".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        write_text_metadata(
+            &lib,
+            vec![path.clone()],
+            &TextMetadataUpdate {
+                copyright: Some(String::new()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert!(lib.metadata(&asset.id).unwrap().rights_cleared.copyright);
+        assert_eq!(
+            rights(),
+            (
+                (camera("Camera Artist"), None),
+                (camera("Camera Artist"), None)
+            )
+        );
+    }
+
     #[test]
     fn albums_from_a_selection_resolve_virtual_copies_and_list_their_photographs() {
         use tauri::async_runtime::block_on;

@@ -268,6 +268,7 @@ pub fn read_with_mask_observer(
             creator: text(10)?,
             copyright: text(11)?,
             iptc: Default::default(),
+            rights_cleared: Default::default(),
             capture: Default::default(),
         };
         let mut metadata = metadata;

@@ -100,8 +100,12 @@ pub fn naming_capture(
         capture.rating = Some(metadata.rating);
         capture.label = text(&metadata.label);
         capture.title = text(&metadata.title).or(capture.title);
-        capture.creator = text(&metadata.creator).or(capture.creator);
-        capture.copyright = text(&metadata.copyright).or(capture.copyright);
+        // A creator or copyright the user cleared in the library stays
+        // empty in names; the file's does not come back (G42).
+        let cleared = metadata.rights_cleared;
+        capture.creator = text(&metadata.creator).or(capture.creator.filter(|_| !cleared.creator));
+        capture.copyright =
+            text(&metadata.copyright).or(capture.copyright.filter(|_| !cleared.copyright));
     }
     capture
 }
