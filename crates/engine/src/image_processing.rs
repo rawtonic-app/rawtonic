@@ -8321,8 +8321,16 @@ pub const DEHAZE_VERSION_KEY: &str = "dehazeVersion";
 /// version 4's; colours whose brightest channel is near white keep version
 /// 4's darkening and colour boost (with Clarity +50 the photo gate's
 /// clipping stays within budget).
+/// 6 (2026-12-06) adds Clarity and Dehaze's interaction: where both are
+/// raised (Clarity version 5, a RAW under the Camera Raw look), a per-pixel
+/// tone shift after Dehaze darkens L* 20–50 as Camera Raw's combination
+/// does, which is more than its two parts (shader
+/// `apply_clarity_dehaze_v6`; task CLDH3, notes:
+/// benchmark-results/cldh2-2026-12-06). Measured only at Clarity +50 with
+/// Dehaze +50; other amounts follow an assumed scaling. Either alone renders
+/// as version 5.
 /// Recipes without the key keep version 1.
-pub const DEHAZE_VERSION: u64 = 5;
+pub const DEHAZE_VERSION: u64 = 6;
 
 /// The recipe key naming the Clarity response it was made with.
 pub const CLARITY_VERSION_KEY: &str = "clarityVersion";
