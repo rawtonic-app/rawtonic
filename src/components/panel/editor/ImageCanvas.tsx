@@ -24,6 +24,7 @@ import { RenderSize } from '../../../hooks/useImageRenderSize';
 import { useTranslation } from 'react-i18next';
 import { useEditorStore } from '../../../store/useEditorStore';
 import { useSettingsStore } from '../../../store/useSettingsStore';
+import { useUIStore } from '../../../store/useUIStore';
 import type { OverlayMode } from './overlays/CompositionOverlays';
 import { calculateStraightenAngle } from '../../../utils/cropUtils';
 import { pickColorRange } from '../../../utils/colorRanges';
@@ -64,7 +65,7 @@ import { useStore } from 'zustand';
 import { DEFAULT_BRUSH_SIZE } from '../../../utils/brushSize';
 import { GUIDE_COLORS, guideOrientation, guideRejection } from '../../../utils/guideLines';
 import { useContextMenu } from '../../../context/ContextMenuContext';
-import { Invokes, OPTION_SEPARATOR, canRenderSource } from '../../ui/AppProperties';
+import { Invokes, OPTION_SEPARATOR, Panel, canRenderSource } from '../../ui/AppProperties';
 import { DEFAULT_COLOR_RANGE } from '../../../utils/maskKinds';
 import {
   FrameGeometry,
@@ -2016,6 +2017,12 @@ const ImageCanvas = memo(
       setIsCropDragging(false);
       cropGestureEnd();
     }, [cropGestureEnd]);
+    // A double click in the frame is Enter: the same way out of the tool
+    // (useKeyboardShortcuts), not while Straighten or Guided perspective draw.
+    const handleCropFrameApply = useCallback(() => {
+      if (isStraightenActive || isGuidedPerspectiveActive) return;
+      useUIStore.getState().setPanel(Panel.Adjustments);
+    }, [isStraightenActive, isGuidedPerspectiveActive]);
     const cropGrid = appSettings?.cropGrid ?? 'drag';
     const cropShade = (appSettings?.cropShade ?? 50) / 100;
     useEffect(() => {
@@ -4010,6 +4017,7 @@ const ImageCanvas = memo(
                 aspect={adjustments.aspectRatio ?? undefined}
                 onChange={setCrop}
                 onComplete={handleCropComplete}
+                onApply={handleCropFrameApply}
                 onDragStart={handleCropFrameDragStart}
                 onDragEnd={handleCropFrameDragEnd}
                 shade={cropShade}
