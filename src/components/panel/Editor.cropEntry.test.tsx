@@ -109,3 +109,45 @@ it('a drag step moves the frame without rendering the editor again (CRP1)', () =
   expect(useEditorStore.getState().adjustments.crop).toBeNull();
   expect(canvas.renders).toBe(renders);
 });
+
+it('switching photo with the Crop tool open keeps the next photo its own ratio and frame', () => {
+  // A square crop on photo A must not be carried onto B (Lightroom browsing).
+  const squareA = { unit: 'px' as const, x: 500, y: 0, width: 3000, height: 3000 };
+  useEditorStore.setState({
+    adjustments: { ...INITIAL_ADJUSTMENTS, aspectRatio: 1, crop: squareA },
+    history: [{ ...INITIAL_ADJUSTMENTS, aspectRatio: 1, crop: squareA }]
+  });
+  render(<Editor onContextMenu={() => {}} transformWrapperRef={createRef<TransformWrapperHandle>()} />);
+  act(() => useUIStore.setState({ activePanel: Panel.Crop }));
+  const shownA = canvas.props!.cropSelection.getState().crop as PercentCrop;
+  expect(Math.round(shownA.width)).toBe(75);
+
+  // B: 3:2 frame with its own crop; then C: no crop and no ratio at all.
+  const cropB = { unit: 'px' as const, x: 400, y: 300, width: 3000, height: 2000 };
+  const adjustmentsB = { ...INITIAL_ADJUSTMENTS, aspectRatio: 1.5, crop: cropB };
+  act(() =>
+    useEditorStore.setState({
+      selectedImage: { path: '/b.raw', width: 4000, height: 3000, isReady: true } as never,
+      adjustments: adjustmentsB,
+      history: [adjustmentsB],
+      historyIndex: 0
+    })
+  );
+  const shownB = canvas.props!.cropSelection.getState().crop as PercentCrop;
+  expect([shownB.x, shownB.y, shownB.width, shownB.height].map(Math.round)).toEqual([10, 10, 75, 67]);
+  expect(useEditorStore.getState().adjustments.aspectRatio).toBe(1.5);
+  expect(useEditorStore.getState().adjustments.crop).toEqual(cropB);
+
+  act(() =>
+    useEditorStore.setState({
+      selectedImage: { path: '/c.raw', width: 4000, height: 3000, isReady: true } as never,
+      adjustments: INITIAL_ADJUSTMENTS,
+      history: [INITIAL_ADJUSTMENTS],
+      historyIndex: 0
+    })
+  );
+  const shownC = canvas.props!.cropSelection.getState().crop as PercentCrop;
+  expect([shownC.x, shownC.y, shownC.width, shownC.height].map(Math.round)).toEqual([0, 0, 100, 100]);
+  expect(useEditorStore.getState().adjustments.aspectRatio).toBeNull();
+  expect(useEditorStore.getState().adjustments.crop).toBeNull();
+});

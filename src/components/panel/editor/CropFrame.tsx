@@ -10,6 +10,8 @@ interface CropFrameProps {
   aspect: number | undefined;
   onChange(crop: Crop, percentCrop: PercentCrop): void;
   onComplete(crop: Crop, percentCrop: PercentCrop): void;
+  /** A double click inside the frame: keep the crop and leave the tool. */
+  onApply(): void;
   onDragStart(): void;
   onDragEnd(): void;
   shade: number;
@@ -33,6 +35,7 @@ const CropFrame = memo(function CropFrame({
   aspect,
   onChange,
   onComplete,
+  onApply,
   onDragStart,
   onDragEnd,
   shade,
@@ -48,40 +51,48 @@ const CropFrame = memo(function CropFrame({
 }: CropFrameProps) {
   const crop = useStore(cropSelection, (state) => state.crop);
   return (
-    <ReactCrop
-      aspect={aspect}
-      crop={crop ?? undefined}
-      onChange={onChange}
-      onComplete={onComplete}
-      onDragStart={onDragStart}
-      onDragEnd={onDragEnd}
-      style={{ '--crop-shade': shade } as CSSProperties}
-      ruleOfThirds={false}
-      renderSelectionAddon={() => {
-        if (!crop || !boxWidth || !boxHeight) return null;
-        const percent = crop.unit === '%';
-        const width = percent ? boxWidth * (crop.width / 100) : crop.width;
-        const height = percent ? boxHeight * (crop.height / 100) : crop.height;
-        if (width <= 0 || height <= 0) return null;
-        const sizeLabel = percent
-          ? `${Math.round((crop.width / 100) * photoWidth)} × ${Math.round((crop.height / 100) * photoHeight)}`
-          : `${Math.round(crop.width)} × ${Math.round(crop.height)}`;
-        return (
-          <>
-            <CompositionOverlays
-              width={width}
-              height={height}
-              mode={overlayMode}
-              rotation={overlayRotation}
-              denseVisible={denseGrid}
-            />
-            {dragging && <div className="crop-size-label">{sizeLabel} px</div>}
-          </>
-        );
+    // display: contents keeps the layout; the handler only reacts to the frame.
+    <div
+      style={{ display: 'contents' }}
+      onDoubleClick={(e) => {
+        if ((e.target as Element).closest('.ReactCrop__crop-selection')) onApply();
       }}
     >
-      {children}
-    </ReactCrop>
+      <ReactCrop
+        aspect={aspect}
+        crop={crop ?? undefined}
+        onChange={onChange}
+        onComplete={onComplete}
+        onDragStart={onDragStart}
+        onDragEnd={onDragEnd}
+        style={{ '--crop-shade': shade } as CSSProperties}
+        ruleOfThirds={false}
+        renderSelectionAddon={() => {
+          if (!crop || !boxWidth || !boxHeight) return null;
+          const percent = crop.unit === '%';
+          const width = percent ? boxWidth * (crop.width / 100) : crop.width;
+          const height = percent ? boxHeight * (crop.height / 100) : crop.height;
+          if (width <= 0 || height <= 0) return null;
+          const sizeLabel = percent
+            ? `${Math.round((crop.width / 100) * photoWidth)} × ${Math.round((crop.height / 100) * photoHeight)}`
+            : `${Math.round(crop.width)} × ${Math.round(crop.height)}`;
+          return (
+            <>
+              <CompositionOverlays
+                width={width}
+                height={height}
+                mode={overlayMode}
+                rotation={overlayRotation}
+                denseVisible={denseGrid}
+              />
+              {dragging && <div className="crop-size-label">{sizeLabel} px</div>}
+            </>
+          );
+        }}
+      >
+        {children}
+      </ReactCrop>
+    </div>
   );
 });
 
