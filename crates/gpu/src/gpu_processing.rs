@@ -3051,9 +3051,10 @@ impl DisplayPlacement {
     /// surface). A viewer filling the whole window at fit (the photo alone,
     /// F) grows with it and the image is fitted again, as the webview will
     /// place it, so entering or leaving full screen shows no frame of the
-    /// wrong size.
-    pub fn resized(self, width: u32, height: u32, uncropped: bool) -> Self {
-        let (width, height) = (width.max(1) as f32, height.max(1) as f32);
+    /// wrong size. `width` × `height` is the new window in the page's device
+    /// pixels (`page_after_resize`).
+    pub fn resized(self, width: f32, height: f32, uncropped: bool) -> Self {
+        let (width, height) = (width.max(1.0), height.max(1.0));
         let [old_w, old_h] = self.window;
         let near = |a: f32, b: f32| (a - b).abs() <= 1.0;
         let fills_window = self.viewport.filter(|&[x, y, w, h]| {
@@ -3083,6 +3084,24 @@ impl DisplayPlacement {
             },
         }
     }
+}
+
+/// The webview's page size (device px) once a surface of `old` device px is
+/// resized to `new` at the same scale factor, for a page of `window` device
+/// px: the new size itself when page and surface were the same
+/// (`multi_view::page_size`), else scaled as the page relates to the
+/// surface, so placements in the page's pixels keep their place (DSHOTG4:
+/// a hidden window's surface at factor 1 under a page at factor 2).
+pub fn page_after_resize(window: [f32; 2], old: [u32; 2], new: [u32; 2]) -> [f32; 2] {
+    let page = multi_view::page_size(window, old);
+    let new_size = [new[0].max(1) as f32, new[1].max(1) as f32];
+    if page == [old[0] as f32, old[1] as f32] {
+        return new_size;
+    }
+    [
+        new_size[0] * page[0] / old[0].max(1) as f32,
+        new_size[1] * page[1] / old[1].max(1) as f32,
+    ]
 }
 
 impl WgpuDisplay {
@@ -3137,6 +3156,8 @@ impl WgpuDisplay {
             }],
         });
 
+        let page = [config.width as f32, config.height as f32];
+
         Ok(WgpuDisplay {
             surface,
             config,
@@ -3146,7 +3167,8 @@ impl WgpuDisplay {
             latest_transform: DisplayTransform {
                 rect: [0.0, 0.0, 100.0, 100.0],
                 clip: [0.0, 0.0, 10000.0, 10000.0],
-                window: [1280.0, 720.0],
+                // The surface until the webview sends its page (no scaling).
+                window: page,
                 image_size: [100.0, 100.0],
                 texture_size: [100.0, 100.0],
                 pixelated: 0.0,
@@ -3622,11 +3644,18 @@ impl WgpuDisplay {
     /// The single view at fit is fitted again (a split divider keeps its
     /// place on the photograph); the multi view keeps its cells where they
     /// are (nothing stretched) until the webview packs the grid for the new
-    /// size and sends the cells and the primary's placement.
+    /// size and sends the cells and the primary's placement. Placements stay
+    /// in the webview's device pixels (`page_after_resize`).
     pub fn resize(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, width: u32, height: u32) {
+        let old = [self.config.width, self.config.height];
         self.config.width = width.max(1);
         self.config.height = height.max(1);
         self.surface.configure(device, &self.config);
+        let [page_w, page_h] = page_after_resize(
+            self.latest_transform.window,
+            old,
+            [self.config.width, self.config.height],
+        );
         let current = DisplayPlacement {
             window: self.latest_transform.window,
             clip: self.latest_transform.clip,
@@ -3635,11 +3664,11 @@ impl WgpuDisplay {
         };
         let placement = if self.multi.is_active() {
             DisplayPlacement {
-                window: [self.config.width as f32, self.config.height as f32],
+                window: [page_w, page_h],
                 ..current
             }
         } else {
-            current.resized(width, height, self.frame_uncropped)
+            current.resized(page_w, page_h, self.frame_uncropped)
         };
         // Side by side, the divider is the panes' layout edge (the webview
         // sends it again for the new size), not a point of the photograph.
@@ -3671,6 +3700,22 @@ impl WgpuDisplay {
             0,
             bytemuck::bytes_of(&self.latest_transform),
         );
+        self.render(device, queue);
+    }
+
+    /// The window's scale factor changed and it is now `width` × `height`
+    /// device pixels at the same size in points (moved to a display of
+    /// another scale; a macOS window shown at factor 2 after it was made
+    /// hidden at factor 1, DSHOTG4): reconfigures the surface and draws
+    /// again. The placement stays as the webview sent it, in its own
+    /// device pixels, which the draw scales onto the surface
+    /// (`multi_view::page_to_target`): the layout in points has not
+    /// changed, so the photograph stays where it is on screen until the
+    /// webview places it at its new scale.
+    pub fn rescale(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, width: u32, height: u32) {
+        self.config.width = width.max(1);
+        self.config.height = height.max(1);
+        self.surface.configure(device, &self.config);
         self.render(device, queue);
     }
 
@@ -3769,14 +3814,15 @@ impl WgpuDisplay {
             .create_view(&wgpu::TextureViewDescriptor::default());
         let mut encoder =
             device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: None });
+        // Cells and clips are in the webview's device pixels, drawn to the
+        // same place on a surface of another scale (DSHOTG4).
+        let size = [self.config.width, self.config.height];
+        let page = multi_view::page_size(self.latest_transform.window, size);
         // The multi view's gaps take the viewer's background, as the area
         // around a single photograph does.
         let clear = if multi {
-            self.multi.prepare(
-                queue,
-                [self.config.width as f32, self.config.height as f32],
-                self.latest_transform.bg_secondary,
-            );
+            self.multi
+                .prepare(queue, page, self.latest_transform.bg_secondary);
             self.latest_transform.bg_secondary
         } else {
             self.latest_transform.bg_primary
@@ -3830,7 +3876,8 @@ impl WgpuDisplay {
         encode_display_pass(
             &mut encoder,
             &view,
-            [self.config.width, self.config.height],
+            size,
+            page,
             DisplayPass {
                 pipeline: &self.pipeline,
                 empty_before: &self.empty_split_bind_group,
@@ -17032,7 +17079,9 @@ mod display_geometry_tests {
         assert_eq!(primary_placement_of(&empty, true), None);
     }
 
-    use super::{DisplayPlacement, fit_placement, missed_draw_reason, split_x_resized};
+    use super::{
+        DisplayPlacement, fit_placement, missed_draw_reason, page_after_resize, split_x_resized,
+    };
 
     #[test]
     fn the_split_divider_stays_on_the_same_photo_point_when_refitted() {
@@ -17084,7 +17133,7 @@ mod display_geometry_tests {
             Some([0.0, 0.0, 2000.0, 1200.0]),
             [100.0, 0.0, 1800.0, 1200.0],
         );
-        let after = before.resized(3024, 1964, false);
+        let after = before.resized(3024.0, 1964.0, false);
         assert_eq!(after.window, [3024.0, 1964.0]);
         assert_eq!(after.viewport, Some([0.0, 0.0, 3024.0, 1964.0]));
         assert_eq!(after.clip, [-4.0, -4.0, 3032.0, 1972.0]);
@@ -17108,13 +17157,37 @@ mod display_geometry_tests {
         ] {
             let before = placement(viewport, rect);
             assert_eq!(
-                before.resized(3024, 1964, uncropped),
+                before.resized(3024.0, 1964.0, uncropped),
                 DisplayPlacement {
                     window: [3024.0, 1964.0],
                     ..before
                 }
             );
         }
+    }
+
+    #[test]
+    fn a_resize_keeps_the_pages_scale() {
+        // The same pixels (every window that kept its scale): the new size.
+        assert_eq!(
+            page_after_resize([2000.0, 1200.0], [2000, 1200], [2200, 1300]),
+            [2200.0, 1300.0]
+        );
+        // Off by a fraction (a page at 125 %): still the new size.
+        assert_eq!(
+            page_after_resize([1599.6, 1000.4], [1600, 1000], [1700, 1100]),
+            [1700.0, 1100.0]
+        );
+        // DSHOTG4, the hidden Mac window: surface at factor 1, page at
+        // factor 2; 100 points wider is 200 page px wider, and the photo
+        // keeps its place in the page (not moved to its 1× place).
+        let page = page_after_resize([2000.0, 1200.0], [1000, 600], [1100, 600]);
+        assert_eq!(page, [2200.0, 1200.0]);
+        let before = placement(None, [676.0, 156.0, 1200.0, 800.0]);
+        assert_eq!(
+            before.resized(page[0], page[1], false).geometry,
+            before.geometry
+        );
     }
 
     #[test]

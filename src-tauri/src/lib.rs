@@ -415,13 +415,17 @@ fn start(args: Vec<String>) {
             {
                 monitor_profile::refresh(window.app_handle(), "main");
             }
-            let tauri::WindowEvent::Resized(size) = event else { return };
+            // A new scale factor too: on macOS it comes without a Resized
+            // (DSHOTG4, the surface stayed at the hidden window's factor 1).
+            let Some((width, height, change)) = gpu_processing::surface_change(event) else {
+                return;
+            };
             if window.label() != "main" {
                 return;
             }
             let gpu = window.state::<state::gpu::GpuState>();
             let Some(ctx) = gpu.context() else { return };
-            gpu_processing::resize_display(&gpu, ctx, size.width, size.height);
+            gpu_processing::resize_display(&gpu, ctx, width, height, change);
         })
         .setup(move |app| {
             // Before anything reads settings or user content (see the module).
@@ -867,6 +871,10 @@ fn start(args: Vec<String>) {
                             "Frontend failed to report ready within timeout. Forcing window visibility."
                         );
                         let _ = window_failsafe.show();
+                        #[cfg(not(target_os = "linux"))]
+                        if let Ok(size) = window_failsafe.inner_size() {
+                            gpu_processing::fit_shown_window(window_failsafe.app_handle(), size);
+                        }
                         let _ = window_failsafe.set_focus();
                     }
                 });

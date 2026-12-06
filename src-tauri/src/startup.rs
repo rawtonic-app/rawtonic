@@ -643,6 +643,14 @@ pub(crate) fn frontend_ready(
         if let Err(e) = window.show() {
             log::error!("Failed to show window: {}", e);
         }
+        // The surface was made while the window was hidden, which on macOS
+        // reads scale factor 1 (DSHOTG4).
+        #[cfg(not(target_os = "linux"))]
+        if window.label() == "main"
+            && let Ok(size) = window.inner_size()
+        {
+            crate::gpu_processing::fit_shown_window(&app_handle, size);
+        }
         if let Err(e) = window.set_focus() {
             log::error!("Failed to focus window: {}", e);
         }
