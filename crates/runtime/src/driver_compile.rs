@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Graphics driver compiles running in this process (task INTEL2): every
-//! shader-module and pipeline creation of the engine layers counts while it
-//! runs (`running`), and one listener hears when the first starts and the
-//! last ends (`on_running`). The app's GPU start guard keeps its crash flag
-//! on disk while any runs: a driver that aborts compiling a pipeline after
-//! the start's first display variant (issue #1403, Mesa on an Intel
-//! Iris Xe, twice in a row) is left out at the next start like one that
-//! aborts compiling that variant.
+//! pipeline creation of the engine layers (where wgpu's Vulkan, DX12 and
+//! Metal backends have the driver compile) and the GPU crate's shader
+//! modules count while they run (`running`), and one listener hears when
+//! the first starts and the last ends (`on_running`). The app's GPU start
+//! guard keeps its crash flag on disk while any runs: a driver that aborts
+//! compiling a pipeline after the start's first display variant (issue
+//! #1403, Mesa on an Intel Iris Xe, twice in a row) is noticed at the next
+//! start like one that aborts compiling that variant.
 
 use std::sync::{Mutex, OnceLock, PoisonError};
 
