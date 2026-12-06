@@ -1,0 +1,2 @@
+### Fixes
+- **A never-edited RAW whose drive was reconnected exports with the camera's crop read from the file itself.** While the original was disconnected, the Library took the crop (for example a Fujifilm RAF set to 16:9) from what its previews kept. After the reconnect an export of a photo nobody had opened since could still use that older answer and come out in the wrong frame. The previews of a disconnected photo keep their framing; exporting it still needs the original.
