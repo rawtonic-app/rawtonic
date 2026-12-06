@@ -5143,6 +5143,54 @@ mod source_preview_tests {
             read as f64 / 1e6 / done.len().max(1) as f64
         );
     }
+
+    /// Each photograph in `INGEST_PREVIEW_DIR` (use copies; a `DCIM`
+    /// folder counts as a card) read one after another as the import dialog
+    /// reads it: `INGEST_MEASURE=tile` its grid tile (`source_preview_jpeg`
+    /// at 320), `loupe` a step of the large view (`source_large_preview_jpeg`
+    /// and `source_capture_info` at the same time, as `loadIngestPreview`
+    /// asks for both). Prints the time per file; the bytes read from the
+    /// disk are counted outside (page-cache residency after dropping the
+    /// files' cache, notes: benchmark-results/impv2-2026-12-06).
+    /// `cargo test -p rawtonic-app --lib measures_import_reads -- --ignored
+    /// --nocapture`.
+    #[test]
+    #[ignore = "needs INGEST_PREVIEW_DIR"]
+    fn measures_import_reads() {
+        let directory = std::env::var("INGEST_PREVIEW_DIR").expect("INGEST_PREVIEW_DIR");
+        let loupe = std::env::var("INGEST_MEASURE").is_ok_and(|mode| mode == "loupe");
+        let mut files: Vec<_> = fs::read_dir(directory)
+            .unwrap()
+            .flatten()
+            .map(|entry| entry.path())
+            .filter(|path| crate::formats::is_supported_image_file(path))
+            .collect();
+        files.sort();
+        for path in files {
+            let started = std::time::Instant::now();
+            let (size, info) = if loupe {
+                std::thread::scope(|scope| {
+                    let info = scope.spawn(|| source_capture_info(&path));
+                    let jpeg = source_large_preview_jpeg(&path, 2560);
+                    (
+                        jpeg.map_or(0, |jpeg| jpeg.len()),
+                        format!("{:?}", info.join().unwrap()),
+                    )
+                })
+            } else {
+                (
+                    source_preview_jpeg(&path, 320).map_or(0, |jpeg| jpeg.len()),
+                    String::new(),
+                )
+            };
+            println!(
+                "{:>8.1} ms {:>9} B {} {info}",
+                started.elapsed().as_secs_f64() * 1000.0,
+                size,
+                path.file_name().unwrap().to_string_lossy()
+            );
+        }
+    }
 }
 
 #[cfg(test)]
