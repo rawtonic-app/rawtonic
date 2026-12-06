@@ -563,12 +563,66 @@ pub(crate) fn configure_display(
     WgpuDisplay::new(device, surface, config)
 }
 
+/// Why the main window's surface changes size.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SurfaceChange {
+    /// The window was resized (its size in points changed).
+    Resized,
+    /// Its scale factor changed at the same size in points
+    /// (`WgpuDisplay::rescale`).
+    Rescaled,
+}
+
+/// The surface size for the main window's `event`, or None when the event
+/// does not change it. A changed scale factor comes alone on macOS (tao
+/// sends no Resized with it): the surface must follow it too, or it stays
+/// at the size of the factor before (DSHOTG4: made while the window was
+/// hidden at factor 1, the photograph showed at twice its place).
+pub fn surface_change(event: &tauri::WindowEvent) -> Option<(u32, u32, SurfaceChange)> {
+    match event {
+        tauri::WindowEvent::Resized(size) => {
+            Some((size.width, size.height, SurfaceChange::Resized))
+        }
+        tauri::WindowEvent::ScaleFactorChanged { new_inner_size, .. } => Some((
+            new_inner_size.width,
+            new_inner_size.height,
+            SurfaceChange::Rescaled,
+        )),
+        _ => None,
+    }
+}
+
+/// The newest surface size and why, in one atomic word (width in the high
+/// half, height and the change in the low half), so a waiting resize
+/// never reads the size of one event with the change of another.
+fn pack_surface_size(width: u32, height: u32, change: SurfaceChange) -> u64 {
+    let rescaled = u64::from(change == SurfaceChange::Rescaled);
+    (u64::from(width) << 32) | (u64::from(height.min(u32::MAX >> 1)) << 1) | rescaled
+}
+
+fn unpack_surface_size(packed: u64) -> (u32, u32, SurfaceChange) {
+    let change = if packed & 1 == 1 {
+        SurfaceChange::Rescaled
+    } else {
+        SurfaceChange::Resized
+    };
+    ((packed >> 32) as u32, (packed as u32) >> 1, change)
+}
+
 /// Fits the window surface to a window now `width` × `height` device pixels.
 /// While a frame or placement holds the display, the resize waits for it on
 /// a worker (the main thread must not block) and then takes the newest size:
 /// the window's last resize event — the end of a zoom animation — is never
 /// dropped, which left the photograph on a surface of an earlier size.
-pub fn resize_display(gpu: &GpuState, context: GpuContext, width: u32, height: u32) {
+/// After a new scale factor (`change` Rescaled) the placement is kept
+/// (`WgpuDisplay::rescale`).
+pub fn resize_display(
+    gpu: &GpuState,
+    context: GpuContext,
+    width: u32,
+    height: u32,
+    change: SurfaceChange,
+) {
     use std::sync::atomic::Ordering;
     #[cfg(feature = "performance-profiling")]
     log::info!(
@@ -576,22 +630,26 @@ pub fn resize_display(gpu: &GpuState, context: GpuContext, width: u32, height: u
         serde_json::json!({
             "stage": "display_resize_event",
             "epoch_ms": crate::performance::epoch_ms(),
-            "size": [width, height]
+            "size": [width, height],
+            "rescaled": change == SurfaceChange::Rescaled
         })
     );
     let window_size = Arc::clone(&gpu.window_size);
-    window_size.store(
-        (u64::from(width) << 32) | u64::from(height),
-        Ordering::SeqCst,
-    );
+    window_size.store(pack_surface_size(width, height, change), Ordering::SeqCst);
     let apply = move |display: &mut Option<WgpuDisplay>, context: &GpuContext| {
-        let size = window_size.load(Ordering::SeqCst);
-        let (width, height) = ((size >> 32) as u32, size as u32);
+        let (width, height, change) = unpack_surface_size(window_size.load(Ordering::SeqCst));
         let Some(display) = display.as_mut() else {
             return;
         };
         if (display.config.width, display.config.height) != (width.max(1), height.max(1)) {
-            display.resize(&context.device, &context.queue, width, height);
+            match change {
+                SurfaceChange::Resized => {
+                    display.resize(&context.device, &context.queue, width, height)
+                }
+                SurfaceChange::Rescaled => {
+                    display.rescale(&context.device, &context.queue, width, height)
+                }
+            }
         } else {
             // The same size again (macOS repeats the final size when a full
             // screen animation ends): a placement dropped meanwhile is drawn.
@@ -605,6 +663,26 @@ pub fn resize_display(gpu: &GpuState, context: GpuContext, width: u32, height: u
             serde_json::json!({ "stage": "display_resize_deferred", "size": [width, height] })
         );
     }
+}
+
+/// The main window was just shown: its surface, made while it was hidden,
+/// takes the size the window has now. A hidden macOS window reads scale
+/// factor 1; shown on a Retina display it is at 2, and tao may report that
+/// before the listener runs or not at all (DSHOTG4). Same size: nothing
+/// changes but a missed draw is made.
+#[cfg(not(target_os = "linux"))]
+pub fn fit_shown_window(app_handle: &tauri::AppHandle, size: tauri::PhysicalSize<u32>) {
+    let gpu = app_handle.state::<GpuState>();
+    let Some(context) = gpu.context() else {
+        return;
+    };
+    resize_display(
+        &gpu,
+        context,
+        size.width,
+        size.height,
+        SurfaceChange::Rescaled,
+    );
 }
 
 /// The main window is visible again (macOS: its occlusion state changed to
@@ -1253,5 +1331,54 @@ mod wb_sampler_tests {
         // Changing a negative parameter rejects the previous conversion's preview.
         neg_recipe["negative"]["exposure"] = serde_json::json!(1.0);
         assert!(current_preview_base(&state, &develop, path, Some(&neg_recipe)).is_none());
+    }
+}
+
+#[cfg(test)]
+mod surface_change_tests {
+    use super::{SurfaceChange, pack_surface_size, surface_change, unpack_surface_size};
+
+    #[test]
+    fn a_new_scale_factor_alone_brings_the_surface_to_it() {
+        // DSHOTG4: made hidden at factor 1 (1000 × 600 points = px), shown
+        // on a Retina display at factor 2. tao reports only the new factor,
+        // no Resized: the surface must still go to 2000 × 1200 px, keeping
+        // the webview's placement (Rescaled), not the 1× size. (tauri's
+        // ScaleFactorChanged cannot be built outside tauri: the size it
+        // carries is built here as tao computes it, and goes through the
+        // word a waiting resize reads.)
+        let logical = tauri::LogicalSize::new(1000.0, 600.0);
+        let hidden: tauri::PhysicalSize<u32> = logical.to_physical(1.0);
+        let shown: tauri::PhysicalSize<u32> = logical.to_physical(2.0);
+        assert_eq!((hidden.width, hidden.height), (1000, 600));
+        assert_eq!(
+            unpack_surface_size(pack_surface_size(
+                shown.width,
+                shown.height,
+                SurfaceChange::Rescaled
+            )),
+            (2000, 1200, SurfaceChange::Rescaled)
+        );
+        let resized = tauri::WindowEvent::Resized(tauri::PhysicalSize::new(2200, 1200));
+        assert_eq!(
+            surface_change(&resized),
+            Some((2200, 1200, SurfaceChange::Resized))
+        );
+        assert_eq!(surface_change(&tauri::WindowEvent::Focused(true)), None);
+    }
+
+    #[test]
+    fn a_waiting_resize_reads_size_and_change_of_one_event() {
+        for (width, height, change) in [
+            (2000, 1200, SurfaceChange::Rescaled),
+            (2200, 1300, SurfaceChange::Resized),
+            (1, 1, SurfaceChange::Rescaled),
+            (15360, 8640, SurfaceChange::Resized),
+        ] {
+            assert_eq!(
+                unpack_surface_size(pack_surface_size(width, height, change)),
+                (width, height, change)
+            );
+        }
     }
 }

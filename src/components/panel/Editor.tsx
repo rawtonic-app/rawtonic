@@ -73,6 +73,7 @@ import {
 import { useContextMenu } from '../../context/ContextMenuContext';
 import { viewerBackgroundMenu } from './editor/viewerBackgroundMenu';
 import { createCropSelection } from './editor/cropSelection';
+import { watchDevicePixelRatio } from '../../hooks/useDevicePixelRatio';
 
 /** A CSS colour token as normalised RGBA: `#rrggbb` (the shade tokens) or `rgb(r, g, b)`. */
 const parseRgb = (rgbStr: string): [number, number, number, number] => {
@@ -2059,12 +2060,17 @@ export default function Editor({ onContextMenu, transformWrapperRef }: EditorPro
       scheduleSync();
     });
 
+    // A new display scale changes the device pixels the placement is sent in,
+    // not the layout: no resize need come with it (DSHOTG4).
+    const stopScale = watchDevicePixelRatio(scheduleSync);
+
     return () => {
       isEffectActive = false;
       unsubscribeCrop();
       unsubscribeSplit();
       unsubscribeLayout();
       stopRecovered();
+      stopScale();
       if (wgpuSyncRef.current !== null) {
         cancelAnimationFrame(wgpuSyncRef.current);
         wgpuSyncRef.current = null;

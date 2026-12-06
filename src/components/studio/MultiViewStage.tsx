@@ -31,6 +31,7 @@ import { useEditAllSelected } from '../../hooks/useEditAllSelected';
 import { proofMarginPx } from '../../utils/viewerDisplay';
 import { imageFlag } from '../../utils/culling';
 import BrowserViewCell from './BrowserViewCell';
+import { useDevicePixelRatio } from '../../hooks/useDevicePixelRatio';
 import { PhotoEyesBadge } from './StudioEyes';
 import './multiView.css';
 
@@ -295,6 +296,9 @@ export default function MultiViewStage({ files, onOpen, onRate, children, transf
   const wasActive = useRef(false);
   /** The zooms a layout carries (set below, from useMultiViewZoom). */
   const zoomsForRef = useRef<((primary: string | null) => CellZoomsPayload) | null>(null);
+  // The cells go again at a new display scale: they are sent in device
+  // pixels, which change without a new layout (DSHOTG4).
+  const dpr = useDevicePixelRatio();
   useEffect(() => {
     if (osPlatform === 'linux') return;
     if (!active) {
@@ -306,7 +310,6 @@ export default function MultiViewStage({ files, onOpen, onRate, children, transf
     }
     if (box.width <= 0 || box.height <= 0 || grid.cells.length === 0) return;
     wasActive.current = true;
-    const dpr = window.devicePixelRatio || 1;
     const stage = { x: box.left, y: box.top, width: box.width, height: box.height };
     const cells = cellAreas(shown, grid, stage, dpr);
     // The zooms go with the layout: the photograph leaving the primary
@@ -317,7 +320,7 @@ export default function MultiViewStage({ files, onOpen, onRate, children, transf
         if (shownNatively === false) setUnavailable(true);
       })
       .catch((err) => console.warn('Multi view:', err));
-  }, [active, box, grid, shown, primary, revision, setUnavailable, osPlatform]);
+  }, [active, box, grid, shown, primary, revision, setUnavailable, osPlatform, dpr]);
   useEffect(
     () => () => {
       if (wasActive.current) void invoke(Invokes.SetMultiView, { primary: null, cells: [] }).catch(() => {});

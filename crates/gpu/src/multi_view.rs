@@ -236,9 +236,41 @@ pub fn region_covers(region: [f32; 4], area: [f32; 4], shown: [f32; 2], zoom: Ce
         && region[1] + region[3] + eps >= needed[1] + needed[3]
 }
 
-/// `rect` (x, y, w, h) as a scissor rectangle inside a `size` target, or
-/// None when nothing of it is inside.
-fn scissor(rect: [f32; 4], size: [u32; 2]) -> Option<[u32; 4]> {
+/// The size the display's placements are in: the webview's page in its
+/// device pixels (`window`, as `DisplayTransform::window`), or the `size`
+/// target itself when the two are the same up to a device pixel (rounding
+/// of a fractional page size). They differ while a window's scale factor
+/// changed and the surface or the webview has not followed yet: a hidden
+/// macOS window reads factor 1 and its surface is made at that size
+/// (DSHOTG4).
+pub(crate) fn page_size(window: [f32; 2], size: [u32; 2]) -> [f32; 2] {
+    let same = |page: f32, target: u32| {
+        page.is_nan() || page <= 0.0 || (page - target as f32).abs() <= 1.0
+    };
+    if same(window[0], size[0]) && same(window[1], size[1]) {
+        [size[0] as f32, size[1] as f32]
+    } else {
+        window
+    }
+}
+
+/// `rect` (x, y, w, h) in page pixels of a `window` page (`page_size`) in
+/// the pixels of a `size` target, the same place on screen.
+pub(crate) fn page_to_target(rect: [f32; 4], window: [f32; 2], size: [u32; 2]) -> [f32; 4] {
+    let page = page_size(window, size);
+    if page == [size[0] as f32, size[1] as f32] {
+        return rect;
+    }
+    let (sx, sy) = (size[0] as f32 / page[0], size[1] as f32 / page[1]);
+    [rect[0] * sx, rect[1] * sy, rect[2] * sx, rect[3] * sy]
+}
+
+/// `rect` (x, y, w, h, page pixels of a `window` page) as a scissor
+/// rectangle inside a `size` target, or None when nothing of it is inside.
+/// The shader places by the ratio to `window` (display.wgsl), the scissor
+/// must too, or the photograph is cut at a scaled place (DSHOTG4).
+fn scissor(rect: [f32; 4], window: [f32; 2], size: [u32; 2]) -> Option<[u32; 4]> {
+    let rect = page_to_target(rect, window, size);
     let x1 = rect[0].max(0.0).floor() as u32;
     let y1 = rect[1].max(0.0).floor() as u32;
     let x2 = ((rect[0] + rect[2]).max(0.0).ceil() as u32).min(size[0]);
@@ -1089,11 +1121,14 @@ pub(crate) struct DisplayPass<'a> {
 /// a frame, then the live primary frame within its clip. In multi view the
 /// primary's own cell is drawn from its texture only while the live frame
 /// does not show it (`primary` is None), e.g. while the next photograph's
-/// first frame is on its way.
+/// first frame is on its way. Cells and clips are in pixels of a `window`
+/// page (`page_size`).
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn encode_display_pass(
     encoder: &mut wgpu::CommandEncoder,
     view: &wgpu::TextureView,
     size: [u32; 2],
+    window: [f32; 2],
     display: DisplayPass,
     clear: [f32; 4],
     multi: Option<&MultiView>,
@@ -1136,9 +1171,11 @@ pub(crate) fn encode_display_pass(
                 }
             }
             for (texture, layer) in multi.layers(&cell.path) {
-                let Some([x, y, w, h]) =
-                    scissor(multi.clip(&cell.path, cell.area, texture, layer), size)
-                else {
+                let Some([x, y, w, h]) = scissor(
+                    multi.clip(&cell.path, cell.area, texture, layer),
+                    window,
+                    size,
+                ) else {
                     continue;
                 };
                 rpass.set_scissor_rect(x, y, w, h);
@@ -1148,7 +1185,7 @@ pub(crate) fn encode_display_pass(
         }
     }
     if let (Some(primary), Some(clip)) = (primary, primary_clip)
-        && let Some([x, y, w, h]) = scissor(clip, size)
+        && let Some([x, y, w, h]) = scissor(clip, window, size)
     {
         rpass.set_scissor_rect(x, y, w, h);
         rpass.set_bind_group(0, primary.bind_group, &[]);
@@ -1304,6 +1341,20 @@ mod tests {
         rgba: &[u8],
         pixelated: bool,
     ) -> wgpu::BindGroup {
+        let page = [SIZE[0] as f32, SIZE[1] as f32];
+        live_frame_in(gpu, page, rect, clip, size, rgba, pixelated)
+    }
+
+    /// [`live_frame_of`] placed by a webview whose page is `page` device px.
+    fn live_frame_in(
+        gpu: &Offscreen,
+        page: [f32; 2],
+        rect: [f32; 4],
+        clip: [f32; 4],
+        size: (u32, u32),
+        rgba: &[u8],
+        pixelated: bool,
+    ) -> wgpu::BindGroup {
         let (width, height) = size;
         let mut primary = MultiView::default();
         primary.set_layout(
@@ -1334,7 +1385,7 @@ mod tests {
         let transform = DisplayTransform {
             rect,
             clip,
-            window: [SIZE[0] as f32, SIZE[1] as f32],
+            window: page,
             image_size: [width as f32, height as f32],
             texture_size: [width as f32, height as f32],
             pixelated: f32::from(pixelated),
@@ -1355,10 +1406,37 @@ mod tests {
         present_through(gpu, multi, primary, &gpu.monitor)
     }
 
+    /// [`present`] of cells and clips placed in a `page` of other device px
+    /// than the target (a surface not yet at the window's scale factor).
+    fn present_in(
+        gpu: &Offscreen,
+        page: [f32; 2],
+        multi: &MultiView,
+        primary: Option<PrimaryDraw>,
+    ) -> Vec<u8> {
+        present_page(gpu, page, multi, primary, &gpu.monitor)
+    }
+
     /// [`present`] through the monitor transform `monitor`, its background
     /// converted as `WgpuDisplay::render` converts it.
     fn present_through(
         gpu: &Offscreen,
+        multi: &MultiView,
+        primary: Option<PrimaryDraw>,
+        monitor: &super::super::monitor_transform::MonitorBinding,
+    ) -> Vec<u8> {
+        present_page(
+            gpu,
+            [SIZE[0] as f32, SIZE[1] as f32],
+            multi,
+            primary,
+            monitor,
+        )
+    }
+
+    fn present_page(
+        gpu: &Offscreen,
+        page: [f32; 2],
         multi: &MultiView,
         primary: Option<PrimaryDraw>,
         monitor: &super::super::monitor_transform::MonitorBinding,
@@ -1377,12 +1455,13 @@ mod tests {
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
             view_formats: &[],
         });
-        multi.prepare(&gpu.queue, [SIZE[0] as f32, SIZE[1] as f32], BG);
+        multi.prepare(&gpu.queue, page, BG);
         let mut encoder = gpu.device.create_command_encoder(&Default::default());
         encode_display_pass(
             &mut encoder,
             &target.create_view(&Default::default()),
             SIZE,
+            page,
             DisplayPass {
                 pipeline: &gpu.pipeline,
                 empty_before: &gpu.empty_before,
@@ -1503,6 +1582,88 @@ mod tests {
         let pixels = present(&gpu, &multi, None);
         assert!(close(pixel(&pixels, 105, 50), [255, 255, 0]));
         assert!(close(pixel(&pixels, 35, 50), [255, 0, 0]));
+    }
+
+    #[test]
+    #[ignore = "requires a native GPU; placements of a page at another scale than the surface"]
+    fn a_surface_at_another_scale_shows_everything_where_the_page_put_it() {
+        // DSHOTG4: the webview places at factor 2 (a 400 × 200 page) while
+        // the surface is still at factor 1 (200 × 100). Every cell, the live
+        // frame and its clip land where they would at the surface's own
+        // scale, not at double their place.
+        let gpu = offscreen();
+        let double = |r: [f32; 4]| r.map(|v| v * 2.0);
+        let page = [SIZE[0] as f32 * 2.0, SIZE[1] as f32 * 2.0];
+        let mut multi = layout(&gpu);
+        let cells = multi
+            .cells()
+            .iter()
+            .map(|cell| MultiViewCell {
+                path: cell.path.clone(),
+                area: double(cell.area),
+            })
+            .collect();
+        multi.set_layout(Some("primary".into()), cells);
+        assert_eq!(multi.texture_count(), 3);
+        let live = live_frame_in(
+            &gpu,
+            page,
+            double([75.0, 10.0, 60.0, 80.0]),
+            double([0.0, 0.0, 200.0, 100.0]),
+            (8, 8),
+            &solid(8, 8, [0, 0, 255]),
+            false,
+        );
+        let pixels = present_in(
+            &gpu,
+            page,
+            &multi,
+            Some(PrimaryDraw {
+                bind_group: &live,
+                before: &gpu.empty_before,
+                clip: double([70.0, 5.0, 70.0, 90.0]),
+            }),
+        );
+        let bg = [35, 35, 35];
+        assert!(close(pixel(&pixels, 35, 50), [255, 0, 0]));
+        assert!(close(pixel(&pixels, 35, 15), bg), "letterbox");
+        assert!(close(pixel(&pixels, 70, 50), bg), "gap between cells");
+        assert!(close(pixel(&pixels, 2, 2), bg), "outside every cell");
+        assert!(
+            close(pixel(&pixels, 78, 12), [0, 0, 255]),
+            "live frame from its corner"
+        );
+        assert!(close(pixel(&pixels, 105, 50), [0, 0, 255]));
+        assert!(close(pixel(&pixels, 137, 50), bg));
+        assert!(close(pixel(&pixels, 170, 30), [0, 255, 0]));
+
+        // The single view: the photograph and its clip, no cells.
+        let single = MultiView::default();
+        let live = live_frame_in(
+            &gpu,
+            page,
+            [100.0, 40.0, 120.0, 80.0],
+            [96.0, 36.0, 128.0, 88.0],
+            (8, 8),
+            &solid(8, 8, [0, 0, 255]),
+            false,
+        );
+        let pixels = present_in(
+            &gpu,
+            page,
+            &single,
+            Some(PrimaryDraw {
+                bind_group: &live,
+                before: &gpu.empty_before,
+                clip: [96.0, 36.0, 128.0, 88.0],
+            }),
+        );
+        // At [50, 20, 60, 40] on the surface: from its top left corner on.
+        assert!(close(pixel(&pixels, 52, 22), [0, 0, 255]));
+        assert!(close(pixel(&pixels, 80, 40), [0, 0, 255]));
+        assert!(close(pixel(&pixels, 108, 58), [0, 0, 255]));
+        assert!(close(pixel(&pixels, 30, 40), bg));
+        assert!(close(pixel(&pixels, 150, 40), bg));
     }
 
     #[test]
@@ -2101,6 +2262,7 @@ mod tests {
                     &mut encoder,
                     &view,
                     window,
+                    [window[0] as f32, window[1] as f32],
                     DisplayPass {
                         pipeline: &gpu.pipeline,
                         empty_before: &gpu.empty_before,
@@ -2206,6 +2368,7 @@ mod tests {
                     &mut encoder,
                     &view,
                     window,
+                    [window[0] as f32, window[1] as f32],
                     DisplayPass {
                         pipeline: &gpu.pipeline,
                         empty_before: &gpu.empty_before,
@@ -2939,15 +3102,48 @@ mod tests {
 
     #[test]
     fn scissors_stay_inside_the_target() {
+        let page = [100.0, 100.0];
         assert_eq!(
-            scissor([-5.0, 10.5, 30.0, 20.0], [100, 100]),
+            scissor([-5.0, 10.5, 30.0, 20.0], page, [100, 100]),
             Some([0, 10, 25, 21])
         );
-        assert_eq!(scissor([120.0, 0.0, 10.0, 10.0], [100, 100]), None);
+        assert_eq!(scissor([120.0, 0.0, 10.0, 10.0], page, [100, 100]), None);
         assert_eq!(
             intersect([0.0, 0.0, 10.0, 10.0], [5.0, 5.0, 10.0, 10.0]),
             [5.0, 5.0, 5.0, 5.0]
         );
+    }
+
+    #[test]
+    fn a_scissor_follows_the_page_onto_a_surface_of_another_scale() {
+        // DSHOTG4: the Mac mini's hidden window made its surface at factor 1
+        // (1000 × 600) while the webview placed the photograph in device
+        // pixels at factor 2 (a 2000 × 1200 page; container at CSS 340/80,
+        // clip from 676/156). The cut starts at the same place on screen.
+        assert_eq!(
+            scissor(
+                [676.0, 156.0, 2208.0, 1390.0],
+                [2000.0, 1200.0],
+                [1000, 600]
+            ),
+            Some([338, 78, 662, 522])
+        );
+        // The other way round (the surface followed first): doubled.
+        assert_eq!(
+            scissor([338.0, 78.0, 200.0, 100.0], [1000.0, 600.0], [2000, 1200]),
+            Some([676, 156, 400, 200])
+        );
+        // The same page up to a device pixel (a fractional page size at 125 %)
+        // is the target itself: the clip is used as it is.
+        let clip = [300.4, 80.6, 1000.2, 700.7];
+        assert_eq!(page_size([1599.6, 1000.4], [1600, 1000]), [1600.0, 1000.0]);
+        assert_eq!(page_to_target(clip, [1599.6, 1000.4], [1600, 1000]), clip);
+        assert_eq!(
+            scissor(clip, [1599.6, 1000.4], [1600, 1000]),
+            scissor(clip, [1600.0, 1000.0], [1600, 1000])
+        );
+        // No page yet: the target.
+        assert_eq!(page_size([0.0, 0.0], [800, 600]), [800.0, 600.0]);
     }
 
     #[test]

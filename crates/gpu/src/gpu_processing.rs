@@ -3137,6 +3137,8 @@ impl WgpuDisplay {
             }],
         });
 
+        let page = [config.width as f32, config.height as f32];
+
         Ok(WgpuDisplay {
             surface,
             config,
@@ -3146,7 +3148,8 @@ impl WgpuDisplay {
             latest_transform: DisplayTransform {
                 rect: [0.0, 0.0, 100.0, 100.0],
                 clip: [0.0, 0.0, 10000.0, 10000.0],
-                window: [1280.0, 720.0],
+                // The surface until the webview sends its page (no scaling).
+                window: page,
                 image_size: [100.0, 100.0],
                 texture_size: [100.0, 100.0],
                 pixelated: 0.0,
@@ -3674,6 +3677,22 @@ impl WgpuDisplay {
         self.render(device, queue);
     }
 
+    /// The window's scale factor changed and it is now `width` × `height`
+    /// device pixels at the same size in points (moved to a display of
+    /// another scale; a macOS window shown at factor 2 after it was made
+    /// hidden at factor 1, DSHOTG4): reconfigures the surface and draws
+    /// again. The placement stays as the webview sent it, in its own
+    /// device pixels, which the draw scales onto the surface
+    /// (`multi_view::page_to_target`): the layout in points has not
+    /// changed, so the photograph stays where it is on screen until the
+    /// webview places it at its new scale.
+    pub fn rescale(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, width: u32, height: u32) {
+        self.config.width = width.max(1);
+        self.config.height = height.max(1);
+        self.surface.configure(device, &self.config);
+        self.render(device, queue);
+    }
+
     /// Whether the bound frame is drawn: always in the single view; in the
     /// multi view only when it shows the primary photograph where the
     /// webview placed it (not the previous primary held while the next one's
@@ -3769,14 +3788,15 @@ impl WgpuDisplay {
             .create_view(&wgpu::TextureViewDescriptor::default());
         let mut encoder =
             device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: None });
+        // Cells and clips are in the webview's device pixels, drawn to the
+        // same place on a surface of another scale (DSHOTG4).
+        let size = [self.config.width, self.config.height];
+        let page = multi_view::page_size(self.latest_transform.window, size);
         // The multi view's gaps take the viewer's background, as the area
         // around a single photograph does.
         let clear = if multi {
-            self.multi.prepare(
-                queue,
-                [self.config.width as f32, self.config.height as f32],
-                self.latest_transform.bg_secondary,
-            );
+            self.multi
+                .prepare(queue, page, self.latest_transform.bg_secondary);
             self.latest_transform.bg_secondary
         } else {
             self.latest_transform.bg_primary
@@ -3830,7 +3850,8 @@ impl WgpuDisplay {
         encode_display_pass(
             &mut encoder,
             &view,
-            [self.config.width, self.config.height],
+            size,
+            page,
             DisplayPass {
                 pipeline: &self.pipeline,
                 empty_before: &self.empty_split_bind_group,
