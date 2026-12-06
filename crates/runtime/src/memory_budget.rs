@@ -1014,6 +1014,20 @@ impl Broker {
         })
     }
 
+    /// Whether a request of the photographer (a P1) runs and is not yet
+    /// answered (`settle`): an export keeps to few CPUs meanwhile, so a
+    /// click computing on the processor answers about as fast as alone
+    /// (G74/OBJW7). One that waits for room computes nothing yet; one held
+    /// after its answer only keeps memory.
+    pub fn asked_computing(&self) -> bool {
+        self.with(|inner| {
+            inner
+                .held
+                .iter()
+                .any(|e| e.held.class == Class::Asked && !e.held.answered)
+        })
+    }
+
     /// How often P2 work that passes answers ([`Request::passes_answers`]:
     /// an export's photo) was refused for room beside a P1 held after its
     /// answer (`settle`). A hold after an answer that sees it change yields:
@@ -2900,8 +2914,10 @@ mod tests {
         // Answered: the app kept 1.6 GB of it (model, warp), the frame of
         // 1 GB is still to come.
         let r = reading(4400 * MB, 4600 * MB);
+        assert!(b.asked_computing(), "computing until its answer");
         b.settle(&subject.reservation, GB, r.app);
         assert!(b.asked_active(), "held after its answer");
+        assert!(!b.asked_computing(), "answered");
         // Room 4.4 − 1.59 − 1 (the frame) = 1.81 GB ≥ 1.5: Sky starts. With
         // Subject's whole 3 GB still counted (1.4 GB unspent) it would not.
         let second = b
@@ -2924,6 +2940,41 @@ mod tests {
         }
         drop(subject);
         assert!(!b.asked_active());
+    }
+
+    /// G74/OBJW7: only the photographer's request counts as computing, not
+    /// an export's or speculative work, and no longer once it is released.
+    #[test]
+    fn only_an_unanswered_asked_request_computes() {
+        let b: &'static Broker = Box::leak(Box::new(Broker::new()));
+        let r = reading(8 * GB, GB);
+        let others: Vec<_> = [Class::Export, Class::Speculative]
+            .into_iter()
+            .map(|class| {
+                b.try_reserve(
+                    Request::new(class, "work", MB),
+                    &|| r,
+                    false,
+                    Duration::ZERO,
+                    None,
+                )
+                .expect("fits")
+            })
+            .collect();
+        assert!(!b.asked_computing(), "export and speculative work");
+        let click = b
+            .try_reserve(
+                Request::new(Class::Asked, "click", MB).exclusive(),
+                &|| r,
+                false,
+                Duration::ZERO,
+                None,
+            )
+            .expect("fits");
+        assert!(b.asked_computing());
+        drop(click);
+        assert!(!b.asked_computing(), "released");
+        drop(others);
     }
 
     /// G74/OBJW4: an export's photo (it passes answers) is not held back by
