@@ -3791,7 +3791,16 @@ impl WgpuDisplay {
         // Cells and clips are in the webview's device pixels, drawn to the
         // same place on a surface of another scale (DSHOTG4).
         let size = [self.config.width, self.config.height];
-        let page = multi_view::page_size(self.latest_transform.window, size);
+        let page = if multi {
+            // The multi view's cells carry the webview page they were
+            // measured in: they are re-scaled with exactly that page, so a
+            // cell message that follows the editor's placement (or precedes
+            // it) during a move between displays of another scale shows the
+            // cells in their own scale, not the editor's (DSHOTG follow-up).
+            multi_view::cell_page(self.multi.view_window(), self.latest_transform.window, size)
+        } else {
+            multi_view::page_size(self.latest_transform.window, size)
+        };
         // The multi view's gaps take the viewer's background, as the area
         // around a single photograph does.
         let clear = if multi {
@@ -3808,6 +3817,9 @@ impl WgpuDisplay {
         let mut transform = self.latest_transform;
         if let Some(cell) = self.multi.primary().and_then(|path| self.multi.cell(path)) {
             transform.clip = cell.area;
+            // The primary's clip and the shader's `window` are both in the
+            // page the cells were measured in (DSHOTG follow-up).
+            transform.window = page;
         }
         let split_active = self.split_active();
         transform.split = split_uniform(
@@ -3893,7 +3905,10 @@ impl WgpuDisplay {
     /// (no cells: back to the single view, releasing every cell texture),
     /// zoomed to `zooms` in the same step (None: as they are). When the
     /// primary changes, the old primary's live frame stays as its cell's
-    /// frame, where it was on screen, until that cell is rendered.
+    /// frame, where it was on screen, until that cell is rendered. `window`
+    /// is the webview page size the cells were measured in; the cells are
+    /// re-scaled onto the surface with exactly it, independent of the
+    /// editor's own placement (DSHOTG follow-up).
     pub fn set_multi_view(
         &mut self,
         device: &wgpu::Device,
@@ -3901,6 +3916,7 @@ impl WgpuDisplay {
         primary: Option<String>,
         cells: Vec<MultiViewCell>,
         zooms: Option<CellZooms>,
+        window: Option<[f32; 2]>,
     ) {
         if cells.is_empty() {
             self.multi.clear();
@@ -3908,6 +3924,7 @@ impl WgpuDisplay {
         }
         self.camera_cover = None;
         let mut multi = std::mem::take(&mut self.multi);
+        multi.set_view_window(window);
         // Where the live frame is drawn: its normal placement (not the
         // crop-editing frame, not a split).
         let placed =

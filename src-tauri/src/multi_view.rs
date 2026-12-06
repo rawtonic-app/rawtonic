@@ -57,6 +57,21 @@ pub struct CellPayload {
     pub area: [f32; 4],
 }
 
+/// The webview page the cells of a layout were measured in (device px, the
+/// window's size at the layout's devicePixelRatio; `DisplayTransform::window`).
+#[derive(Clone, Debug, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PagePayload {
+    pub width: f32,
+    pub height: f32,
+}
+
+impl PagePayload {
+    fn window(self) -> [f32; 2] {
+        [self.width, self.height]
+    }
+}
+
 struct Job {
     generation: usize,
     primary: Option<String>,
@@ -237,6 +252,7 @@ pub(crate) async fn set_multi_view(
     primary: Option<String>,
     cells: Vec<CellPayload>,
     zooms: Option<ZoomsPayload>,
+    page: Option<PagePayload>,
     app_handle: tauri::AppHandle,
 ) -> Result<bool, String> {
     let zooms = zooms.map(|zooms| {
@@ -245,8 +261,9 @@ pub(crate) async fn set_multi_view(
             ZOOM_SEQ.fetch_add(1, Ordering::SeqCst) + 1,
         )
     });
+    let page = page.map(PagePayload::window);
     tauri::async_runtime::spawn_blocking(move || {
-        show_cells(&app_handle, primary, cells, zooms, None)
+        show_cells(&app_handle, primary, cells, zooms, page, None)
     })
     .await
     .map_err(|e| format!("Multi view task failed: {e}"))
@@ -356,6 +373,8 @@ pub(crate) struct Shown {
     cell_zooms: HashMap<String, CellZoom>,
     /// Where the primary's live frame was placed (window device px).
     primary_placed: Option<gpu_processing::PrimaryPlacement>,
+    /// The page the cells were measured in, to show them again scaled with it.
+    view_window: Option<[f32; 2]>,
 }
 
 /// What `display`'s multi view shows, when it is active.
@@ -374,6 +393,7 @@ pub(crate) fn shown_on(display: &gpu_processing::WgpuDisplay) -> Option<Shown> {
         zoom: multi.zoom(),
         cell_zooms: multi.cell_zooms().clone(),
         primary_placed: display.primary_placement(),
+        view_window: multi.view_window(),
     })
 }
 
@@ -394,6 +414,7 @@ pub(crate) fn show_again(app_handle: &tauri::AppHandle, shown: Shown) {
         shown.primary,
         shown.cells,
         Some((zooms, seq)),
+        shown.view_window,
         shown.primary_placed,
     );
 }
@@ -403,6 +424,7 @@ fn show_cells(
     primary: Option<String>,
     cells: Vec<CellPayload>,
     zooms: Option<(CellZooms, u64)>,
+    window: Option<[f32; 2]>,
     primary_placed: Option<gpu_processing::PrimaryPlacement>,
 ) -> bool {
     let Ok(context) = gpu_processing::get_or_init_gpu_context(
@@ -454,6 +476,7 @@ fn show_cells(
                 })
                 .collect(),
             zooms,
+            window,
         );
         // The zooms the webview sent for this layout before it was shown
         // (the incoming primary's held zoom was taken in the step above).

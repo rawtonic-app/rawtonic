@@ -113,6 +113,12 @@ pub struct MultiView {
     /// frames are drawn at it until its live frame shows it at that zoom
     /// (the zooms sent with a layout leave the primary out).
     primary_hold: Option<PrimaryHold>,
+    /// The webview page size the cells were measured in (sent with the
+    /// layout's cells, `DisplayTransform::window` device px). The cells and
+    /// their clips are re-scaled onto a surface of another size with exactly
+    /// this page, independent of the arrival order of the editor's own
+    /// placement (DSHOTG follow-up).
+    view_window: Option<[f32; 2]>,
 }
 
 /// How long a primary's own zoomed frames may stand in for a live frame
@@ -254,6 +260,24 @@ pub(crate) fn page_size(window: [f32; 2], size: [u32; 2]) -> [f32; 2] {
     }
 }
 
+/// The page the multi view's cells are drawn in: the webview page they were
+/// measured in (`cell_window`, sent with them), scaled onto a `size`
+/// surface. The editor's own page (`editor_window`, its "main" message)
+/// serves only as the fallback when the cells carry no page. During a move
+/// between displays of another scale the two pages differ for a frame (the
+/// cell message and the editor's message arrive separately): the cells are
+/// re-scaled with exactly their own page, so they stay in their own scale
+/// whichever of the two messages arrives first (DSHOTG follow-up).
+pub(crate) fn cell_page(
+    cell_window: Option<[f32; 2]>,
+    editor_window: [f32; 2],
+    size: [u32; 2],
+) -> [f32; 2] {
+    cell_window.map_or(page_size(editor_window, size), |window| {
+        page_size(window, size)
+    })
+}
+
 /// `rect` (x, y, w, h) in page pixels of a `window` page (`page_size`) in
 /// the pixels of a `size` target, the same place on screen.
 pub(crate) fn page_to_target(rect: [f32; 4], window: [f32; 2], size: [u32; 2]) -> [f32; 4] {
@@ -332,6 +356,21 @@ impl MultiView {
 
     pub fn cell(&self, path: &str) -> Option<&MultiViewCell> {
         self.cells.iter().find(|cell| cell.path == path)
+    }
+
+    /// The webview page size the cells were measured in (see the `Primary`
+    /// note on `view_window`), or None before a layout sent them.
+    pub fn view_window(&self) -> Option<[f32; 2]> {
+        self.view_window
+    }
+
+    /// Sets the page size the cells of the next layout were measured in.
+    /// Stays until the next layout, so the cells are always re-scaled with
+    /// exactly the page they came in, not the editor's page (which the
+    /// editor sends separately and may follow a different scale for a frame
+    /// during a move between displays; DSHOTG follow-up).
+    pub(crate) fn set_view_window(&mut self, window: Option<[f32; 2]>) {
+        self.view_window = window;
     }
 
     /// The zoom all secondaries share (the zoom lock is on).
@@ -486,6 +525,7 @@ impl MultiView {
         self.zoom = None;
         self.cell_zooms.clear();
         self.primary_hold = None;
+        self.view_window = None;
     }
 
     /// The render key of the whole-photograph texture kept for `path` (0: a
@@ -1197,6 +1237,44 @@ pub(crate) fn encode_display_pass(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_cells_are_scaled_with_their_own_page_in_either_arrival_order() {
+        // DSHOTG follow-up: a move from a 1x to a 2x display. The cell
+        // message and the editor's "main" message arrive separately, so for
+        // one frame one of them still carries the 1x page while the surface
+        // is already at 1x. The cells must keep their own page (and stay in
+        // their own scale on the surface), whichever message arrived first.
+        let size = [200u32, 100u32];
+        let page_1x = [200.0f32, 100.0f32];
+        let page_2x = [400.0f32, 200.0f32];
+
+        // Cells first: they already carry the 2x page, the editor's message
+        // still the 1x. The cells are scaled with their own 2x page, not
+        // the editor's 1x (which the render used before).
+        assert_eq!(
+            cell_page(Some(page_2x), page_1x, size),
+            page_2x,
+            "cells arrived first: keep the cells' 2x page"
+        );
+
+        // Main first: the editor already carries the 2x page, the cells
+        // still the 1x. The cells are scaled with their own 1x page, not
+        // the editor's 2x.
+        assert_eq!(
+            cell_page(Some(page_1x), page_2x, size),
+            page_1x,
+            "main arrived first: keep the cells' 1x page"
+        );
+
+        // Both carry the same page (the settled state): the cells' own page.
+        assert_eq!(cell_page(Some(page_2x), page_2x, size), page_2x);
+
+        // No page sent with the cells: the editor's page (the pre-fix
+        // behaviour, and the single-view page).
+        assert_eq!(cell_page(None, page_1x, size), page_1x);
+        assert_eq!(cell_page(None, page_2x, size), page_2x);
+    }
 
     #[test]
     fn a_cell_samples_sharp_pixels_from_200_percent_only() {
