@@ -9312,19 +9312,19 @@ fn apply_dehaze_raise_v5(color: vec3<f32>, blurred_color_input_space: vec3<f32>,
 // Raw's Clarity +50 with Dehaze +50 darkens L* 20–50 by about 2.7 L* more
 // than the two alone (90 photos, sd 1.4 between photos); ours adds them.
 // Where both are raised, a RAW under the Camera Raw look moves its output L*
-// by a gain (hue kept), per pixel and without a blur, by a tone curve S(L0)
-// (`CLDH6_S`) times (Clarity / 50)·(Dehaze / 50), at most 4×. L0 is the
-// pixel's L* without Clarity and Dehaze, estimated as the look of its input
-// colour at its Exposure (the other steps before the look left out). S is
-// fitted on the photo gate's 45 tuning photos to Camera Raw's remaining tone
-// error of version 5 at Clarity +50 / Dehaze +50, then set to 0 from L* 60
-// up (the fitted upper knots darkened highlights the gate measures as
-// further from Camera Raw: highlight windows 4.51 → 5.09). CLDH2's rule also scaled
-// our own Clarity change (by 1–2), which scaled Clarity's halos too (rims of
-// 3–4.6 L* on the artefact gate's LED wall). Other amounts are NOT
-// measured: the product scaling is assumed. Clarity or Dehaze at 0 or below,
-// and Clarity alone or Dehaze alone, render as version 5.
-const CLDH6_S = array<f32, 11>(1.11, -0.49, -3.74, -2.43, -2.73, -1.85, 0.0, 0.0, 0.0, 0.0, 0.0);
+// by a gain on its linear colour (hue kept), per pixel and without a blur,
+// by a tone curve S(L) of that L* (`CLDH6_S`) times (Clarity / 50)·(Dehaze
+// / 50), at most 1×. S is fitted on the photo gate's 45 tuning photos to
+// Camera Raw's remaining tone error of version 5 at Clarity +50 / Dehaze
+// +50, with black and L* 60 and up held at 0 (fitted there, it made the
+// gate's highlight windows worse). Its slope stays within ±0.2, so tones
+// keep their order. CLDH2's rule also scaled our own Clarity change (by
+// 1–2), which scaled Clarity's halos too (rims of 3–4.6 L* on the artefact
+// gate's LED wall). Only +50 / +50 is measured: below it the product
+// scaling is assumed, beyond it the shift is held, not extrapolated.
+// Clarity or Dehaze at 0 or below, and Clarity alone or Dehaze alone,
+// render as version 5.
+const CLDH6_S = array<f32, 11>(0.0, -2.00, -3.77, -2.01, -2.77, -1.29, 0.0, 0.0, 0.0, 0.0, 0.0);
 
 // Whether a pixel takes `apply_clarity_dehaze_v6`: both slider values
 // (renderer value × 125 / × 750) raised, Clarity version 5, Dehaze 6, a RAW
@@ -9334,54 +9334,21 @@ fn clarity_dehaze_v6_active(clarity: f32, dehaze: f32, is_raw: u32) -> bool {
         && is_raw == 1u && adjustments.global.tonemapper_mode >= 2u && clarity > 0.0 && dehaze > 0.0;
 }
 
-fn clarity_dehaze_v6_tone(l: f32) -> f32 {
-    let x = clamp(l, 0.0, 100.0) / 10.0;
-    let i = min(u32(x), 9u);
-    return mix(CLDH6_S[i], CLDH6_S[i + 1u], x - f32(i));
-}
-
-// The RAW look's output L* of a scene colour: `main`'s steps for a RAW
-// under the Camera Raw look up to the curve choice, kept apart so pipelines
-// without Dehaze 6 compile the code they always had.
-fn clarity_dehaze_v6_lstar(scene: vec3<f32>, t_whites: f32, t_blacks: f32, is_raw: u32) -> f32 {
-    var d = camera_raw_tonemap(scene * exp2(adjustments.global.baseline_exposure));
-    if (ENABLE_TONE && t_whites > 0.0 && adjustments.global.tone_version > 7.5 && base_look_is_camera_raw()) {
-        d = whites_v8_white_point(d, clamp(t_whites * 0.3, 0.0, 1.0));
-    }
-    if (ENABLE_TONE && blacks_v9_active(t_blacks, is_raw)) {
-        if (BLACKS_V16 && adjustments.global.tone_version > 17.5) {
-            d = blacks_v18_black_point(d, clamp(-t_blacks * 0.4, 0.0, 2.0));
-        } else if (BLACKS_V16 && adjustments.global.tone_version > 15.5) {
-            d = blacks_v16_black_point(d, clamp(-t_blacks * 0.4, 0.0, 1.0));
-        } else {
-            d = blacks_v9_black_point(d, clamp(-t_blacks * 0.4, 0.0, 1.0));
-        }
-    }
-    // The base colour table (`apply_base_colour`) keeps L*.
-    d = apply_base_curve(d, u32(adjustments.global.base_curve + 0.5));
-    return lstar_of_luma(get_luma(decode_signed(d)));
-}
-
-// `display`: the look's output; `input` the pixel's input colour (before
-// Clarity and Dehaze); `clarity` and `dehaze` slider values (both above 0).
-fn apply_clarity_dehaze_v6(display: vec3<f32>, input: vec3<f32>, exposure: f32,
-        clarity: f32, dehaze: f32, t_whites: f32, t_blacks: f32, is_raw: u32) -> vec3<f32> {
-    var neutral = input;
-    if (adjustments.global.camera_profile.w != 0u) {
-        neutral = apply_camera_profile(neutral);
-    }
-    let l0 = clarity_dehaze_v6_lstar(apply_linear_exposure(neutral, exposure), t_whites, t_blacks, is_raw);
-    let shift = min((clarity / 50.0) * (dehaze / 50.0), 4.0) * clarity_dehaze_v6_tone(l0);
-    // A gain on the display's linear colour: hue and chromaticity stay (a
-    // CIELAB move with a* and b* kept turned saturated blues and reds by up
-    // to 9° Oklab hue on the artefact gate's LED patches).
+// `display`: the look's output; `clarity` and `dehaze` slider values (both
+// above 0).
+fn apply_clarity_dehaze_v6(display: vec3<f32>, clarity: f32, dehaze: f32) -> vec3<f32> {
     let rgb = decode_signed(display);
     let y = get_luma(rgb);
     let l = lstar_of_luma(y);
-    // Never below black; black stays.
     if (l <= 0.0) {
         return display;
     }
+    let x = min(l, 100.0) / 10.0;
+    let i = min(u32(x), 9u);
+    let shift = min((clarity / 50.0) * (dehaze / 50.0), 1.0) * mix(CLDH6_S[i], CLDH6_S[i + 1u], x - f32(i));
+    // A gain on the linear colour: hue and chromaticity stay (a CIELAB move
+    // with a* and b* kept turned saturated blues and reds by up to 9° Oklab
+    // hue on the artefact gate's LED patches).
     return encode_signed(rgb * (luma_of_lstar(max(l + shift, 0.0)) / y));
 }
 
@@ -13454,8 +13421,7 @@ fn main(
     if (is_raw == 1u && adjustments.global.tonemapper_mode >= 2u) {
         default_tonemapped = apply_base_curve(default_tonemapped, u32(adjustments.global.base_curve + 0.5));
         if (clarity_dehaze_v6_active(t_clarity * 125.0, t_dehaze * 750.0, is_raw)) {
-            default_tonemapped = apply_clarity_dehaze_v6(default_tonemapped, initial_linear_rgb, t_exposure,
-                t_clarity * 125.0, t_dehaze * 750.0, t_whites, t_blacks, is_raw);
+            default_tonemapped = apply_clarity_dehaze_v6(default_tonemapped, t_clarity * 125.0, t_dehaze * 750.0);
         }
     }
     var range_view = -1.0;

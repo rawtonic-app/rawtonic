@@ -8323,7 +8323,7 @@ pub const DEHAZE_VERSION_KEY: &str = "dehazeVersion";
 /// clipping stays within budget).
 /// 6 (2026-12-06) adds Clarity and Dehaze's interaction: where both are
 /// raised (Clarity version 5, a RAW under the Camera Raw look), a per-pixel
-/// tone curve by the pixel's L* without them darkens L* 10–60 as Camera
+/// tone curve by the pixel's L* darkens L* 10–60 as Camera
 /// Raw's combination does, which is more than its two parts (shader
 /// `apply_clarity_dehaze_v6`; tasks CLDH2/CLDH3, notes:
 /// benchmark-results/cldh3-2026-12-06). Measured only at Clarity +50 with
