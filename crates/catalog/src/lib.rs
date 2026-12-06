@@ -1057,7 +1057,13 @@ impl Library {
     pub fn set_metadata(&self, id: &str, metadata: &Metadata) -> Result<(), CatalogError> {
         metadata.validate()?;
         let tx = self.conn.unchecked_transaction()?;
-        write_metadata(&tx, id, metadata)?;
+        // A creator or copyright the write empties is the user's clear: it
+        // stays empty, the camera's value does not come back (G42).
+        let mut metadata = metadata.clone();
+        if let Ok(previous) = self.metadata(id) {
+            metadata.rights_cleared = rawtonic_metadata::RightsCleared::after(&previous, &metadata);
+        }
+        write_metadata(&tx, id, &metadata)?;
         tx.commit()?;
         Ok(())
     }

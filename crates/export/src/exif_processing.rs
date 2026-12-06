@@ -1766,7 +1766,8 @@ impl ExportMetadata {
 /// The photo's metadata with the creator and copyright its exports write
 /// when metadata is stripped (and its provenance manifest's author): the
 /// catalog's, else the source's EXIF Artist and Copyright as the user
-/// edited them (`exif_edits`), else as the file holds them.
+/// edited them (`exif_edits`), else as the file holds them; except a field
+/// the user cleared in the library (`RightsCleared`), which stays empty.
 pub fn export_rights(
     source: &str,
     exif_sidecar: &dyn Fn() -> Option<HashMap<String, String>>,
@@ -1817,11 +1818,16 @@ pub fn export_rights(
                 edited("Copyright").unwrap_or(rights.1),
             )
         };
-        // A camera pads an unset field with spaces: none is kept.
-        if kept.creator.trim().is_empty() {
+        // A camera pads an unset field with spaces: none is kept. A field
+        // the user cleared in the library stays empty, whatever the camera
+        // or an older EXIF edit says: the clear is the later decision (an
+        // EXIF edit of a photo in a library is written to the library,
+        // `session_bridge::write_exif_rights`) (G42).
+        let cleared = kept.rights_cleared;
+        if kept.creator.trim().is_empty() && !cleared.creator {
             kept.creator = artist.trim().to_string();
         }
-        if kept.copyright.trim().is_empty() {
+        if kept.copyright.trim().is_empty() && !cleared.copyright {
             kept.copyright = copyright.trim().to_string();
         }
     }
@@ -2229,14 +2235,17 @@ pub fn export_metadata_with(
         }
     }
 
-    if let Some(edits) = exif_sidecar() {
-        apply_exif_edits(&mut metadata, &edits);
-        apply_corrected_capture_time(&mut metadata, &edits);
+    let edits = exif_sidecar();
+    if let Some(edits) = &edits {
+        apply_exif_edits(&mut metadata, edits);
+        apply_corrected_capture_time(&mut metadata, edits);
     }
     // Session metadata (the Metadata tool) wins over the camera's and the
     // inherited sidecar's values, as in Lightroom: Creator → Artist,
     // Copyright → Copyright, Description → ImageDescription. Empty fields keep
-    // what the file already carries.
+    // what the file already carries, except a creator or copyright the user
+    // cleared in the library: neither the camera's nor an older EXIF edit's
+    // is written then (G42).
     let catalog = catalog().unwrap_or_default();
     for (value, tag) in [
         (&catalog.creator, ExifTag::Artist as fn(String) -> ExifTag),
@@ -2246,6 +2255,12 @@ pub fn export_metadata_with(
         if !value.trim().is_empty() {
             metadata.set_tag(tag(value.trim().to_string()));
         }
+    }
+    if catalog.creator.trim().is_empty() && catalog.rights_cleared.creator {
+        metadata.remove_tag(ExifTag::Artist(String::new()));
+    }
+    if catalog.copyright.trim().is_empty() && catalog.rights_cleared.copyright {
+        metadata.remove_tag(ExifTag::Copyright(String::new()));
     }
 
     metadata.set_tag(ExifTag::Software(SOFTWARE.to_string()));
@@ -3787,6 +3802,164 @@ mod tests {
             .write_to(&mut Cursor::new(&mut bytes), image::ImageFormat::Jpeg)
             .unwrap();
         bytes
+    }
+
+    /// A JPEG whose own EXIF holds the camera's Artist and Copyright.
+    fn camera_rights_jpeg(dir: &Path) -> String {
+        let mut exif = Metadata::new();
+        exif.set_tag(ExifTag::Artist("Camera Artist".to_string()));
+        exif.set_tag(ExifTag::Copyright("Camera Copyright".to_string()));
+        let mut jpeg = small_jpeg();
+        embed_export_metadata(
+            &mut jpeg,
+            "jpg",
+            &ExportMetadata {
+                exif,
+                xmp: None,
+                generated: false,
+            },
+        )
+        .unwrap();
+        let path = dir.join("camera.jpg");
+        std::fs::write(&path, jpeg).unwrap();
+        path.to_string_lossy().into_owned()
+    }
+
+    /// The Artist and Copyright an export writes into its EXIF.
+    fn rights_written(metadata: &ExportMetadata) -> (Option<String>, Option<String>) {
+        let (mut artist, mut copyright) = (None, None);
+        for ifd in metadata.exif.get_ifds() {
+            for tag in ifd.get_tags() {
+                match tag {
+                    ExifTag::Artist(text) => artist = Some(text.clone()),
+                    ExifTag::Copyright(text) => copyright = Some(text.clone()),
+                    _ => {}
+                }
+            }
+        }
+        (artist, copyright)
+    }
+
+    fn library_rights(
+        creator: &str,
+        copyright: &str,
+        cleared: (bool, bool),
+    ) -> Option<rawtonic_metadata::Metadata> {
+        let mut meta = rawtonic_metadata::Metadata {
+            creator: creator.into(),
+            copyright: copyright.into(),
+            ..Default::default()
+        };
+        meta.rights_cleared.creator = cleared.0;
+        meta.rights_cleared.copyright = cleared.1;
+        Some(meta)
+    }
+
+    /// G42: a creator or copyright the user cleared in the library stays
+    /// empty in both export paths; a field never filled (a library from
+    /// before the record) and a photo of no library take the camera's.
+    #[test]
+    fn a_cleared_creator_or_copyright_is_not_taken_from_the_camera() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = camera_rights_jpeg(temp.path());
+        let no_edits = || None;
+        let rights = |catalog: Option<rawtonic_metadata::Metadata>| {
+            let kept = super::export_rights(&path, &no_edits, &|| catalog.clone());
+            (kept.creator, kept.copyright)
+        };
+        let camera = ("Camera Artist".to_string(), "Camera Copyright".to_string());
+        let none = (String::new(), String::new());
+        // Stripped path (and the provenance author): the camera's without a
+        // clear, whether the photo is in a library or not.
+        assert_eq!(rights(None), camera);
+        assert_eq!(rights(library_rights("", "", (false, false))), camera);
+        // Cleared: stays empty, field by field.
+        assert_eq!(rights(library_rights("", "", (true, true))), none);
+        assert_eq!(
+            rights(library_rights("", "", (false, true))),
+            ("Camera Artist".to_string(), String::new())
+        );
+        // Text in the library always wins; a cleared record beside text is moot.
+        assert_eq!(
+            rights(library_rights("Ada", "© Ada", (true, true))),
+            ("Ada".to_string(), "© Ada".to_string())
+        );
+        // An EXIF edit saved before the clear (the photo was edited outside
+        // a library, then added) does not bring the text back; with no clear
+        // recorded it still applies, as before.
+        let edits = || {
+            Some(std::collections::HashMap::from([
+                ("Artist".to_string(), "Ana".to_string()),
+                ("Copyright".to_string(), String::new()),
+            ]))
+        };
+        let kept = super::export_rights(&path, &edits, &|| library_rights("", "", (true, true)));
+        assert_eq!((kept.creator.as_str(), kept.copyright.as_str()), ("", ""));
+        let kept = super::export_rights(&path, &edits, &|| library_rights("", "", (false, false)));
+        assert_eq!(
+            (kept.creator.as_str(), kept.copyright.as_str()),
+            ("Ana", "")
+        );
+
+        // Full metadata path: the camera's tags are copied, then removed for
+        // a cleared field; the XMP carries none either.
+        let full = |catalog: Option<rawtonic_metadata::Metadata>| {
+            super::export_metadata_with(
+                &path,
+                "jpeg",
+                rawtonic_engine::output_color_space::OutputColorSpace::Srgb,
+                true,
+                false,
+                false,
+                8,
+                8,
+                false,
+                &no_edits,
+                &|| catalog.clone(),
+            )
+            .unwrap()
+        };
+        let camera_tags = (
+            Some("Camera Artist".to_string()),
+            Some("Camera Copyright".to_string()),
+        );
+        assert_eq!(rights_written(&full(None)), camera_tags);
+        assert_eq!(
+            rights_written(&full(library_rights("", "", (false, false)))),
+            camera_tags
+        );
+        let cleared = full(library_rights("", "", (true, true)));
+        assert_eq!(rights_written(&cleared), (None, None));
+        let (xmp, _) = rawtonic_metadata::read_xmp(&cleared.xmp.unwrap()).unwrap();
+        assert!(xmp.creator.is_empty() && xmp.copyright.is_empty());
+        let one = full(library_rights("", "", (true, false)));
+        assert_eq!(
+            rights_written(&one),
+            (None, Some("Camera Copyright".to_string()))
+        );
+        let typed = full(library_rights("Ada", "", (true, true)));
+        assert_eq!(rights_written(&typed), (Some("Ada".to_string()), None));
+        // An EXIF edit saved before the clear does not bring the text back.
+        let edited = super::export_metadata_with(
+            &path,
+            "jpeg",
+            rawtonic_engine::output_color_space::OutputColorSpace::Srgb,
+            true,
+            false,
+            false,
+            8,
+            8,
+            false,
+            &|| {
+                Some(std::collections::HashMap::from([(
+                    "Artist".to_string(),
+                    "Ana".to_string(),
+                )]))
+            },
+            &|| library_rights("", "", (true, true)),
+        )
+        .unwrap();
+        assert_eq!(rights_written(&edited), (None, None));
     }
 
     fn jpeg_exif_tags(jpeg: &[u8]) -> exif::Exif {

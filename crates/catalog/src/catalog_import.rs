@@ -1016,7 +1016,12 @@ impl Library {
             {
                 changes.push("copyFlags");
             }
-            if theirs.metadata != ours.metadata {
+            if theirs.metadata != ours.metadata
+                || !theirs
+                    .metadata
+                    .rights_cleared
+                    .same_as(&ours.metadata.rights_cleared)
+            {
                 changes.push("metadata");
             }
             if theirs.capture != ours.capture {

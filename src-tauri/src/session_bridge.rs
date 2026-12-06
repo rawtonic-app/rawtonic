@@ -2081,6 +2081,53 @@ fn write_text_metadata(
         .collect())
 }
 
+/// An edit of a photograph's EXIF Artist or Copyright (`update_exif_of`):
+/// for a photograph a library manages, the library's creator and copyright
+/// take it, so the library stays the one place that says them (G42). Text
+/// sets the field; an empty value clears it, also where the library never
+/// held the camera's value the EXIF field showed. Nothing for a photograph
+/// no library manages (its edit stays an EXIF override).
+pub(crate) fn write_exif_rights(
+    source: &Path,
+    creator: Option<&str>,
+    copyright: Option<&str>,
+) -> Result<(), String> {
+    if creator.is_none() && copyright.is_none() {
+        return Ok(());
+    }
+    let Some(directory) = library_for(source) else {
+        return Ok(());
+    };
+    let _lock = WRITE_LOCK.lock().map_err(|e| e.to_string())?;
+    let lib = Library::open(&directory).map_err(|e| e.to_string())?;
+    let Some(asset) = lib.asset_at(source).map_err(|e| e.to_string())? else {
+        return Ok(());
+    };
+    lib.adopt_editor_sidecar(&asset.id)
+        .map_err(|e| e.to_string())?;
+    let mut meta = lib.metadata(&asset.id).map_err(|e| e.to_string())?;
+    for (text, cleared, value) in [
+        (&mut meta.creator, &mut meta.rights_cleared.creator, creator),
+        (
+            &mut meta.copyright,
+            &mut meta.rights_cleared.copyright,
+            copyright,
+        ),
+    ] {
+        if let Some(value) = value {
+            *text = value.trim().to_string();
+            *cleared = text.is_empty();
+        }
+    }
+    meta.validate().map_err(|e| e.to_string())?;
+    lib.set_metadata(&asset.id, &meta)
+        .map_err(|e| e.to_string())?;
+    if let Err(e) = lib.sync_xmp(&asset.id) {
+        log::warn!("Metadata saved; XMP pending: {e}");
+    }
+    Ok(())
+}
+
 /// Title, description, creator and copyright of every photograph in the
 /// session, by path; `None` where all four are empty.
 #[tauri::command]
@@ -4165,6 +4212,105 @@ mod tests {
             ("Pier", "N. F.")
         );
         assert!(xmp.contains(crate::exif_processing::SOFTWARE));
+    }
+
+    /// G42 from the Metadata tool to the file: a creator and copyright the
+    /// camera wrote and import copied into the library, cleared there, are
+    /// not exported again from the camera's EXIF, and not named again.
+    #[test]
+    fn a_creator_and_copyright_cleared_in_the_library_stay_out_of_exports() {
+        use little_exif::exif_tag::ExifTag;
+        let temp = tempfile::tempdir().unwrap();
+        let lib = Library::create(temp.path(), "Cleared", Mode::Session).unwrap();
+        let source = lib.directory.join("Capture/camera.jpg");
+        let mut bytes = Vec::new();
+        image::DynamicImage::new_rgb8(8, 8)
+            .write_to(&mut io::Cursor::new(&mut bytes), image::ImageFormat::Jpeg)
+            .unwrap();
+        let mut exif = little_exif::metadata::Metadata::new();
+        exif.set_tag(ExifTag::Artist("Camera Artist".into()));
+        exif.set_tag(ExifTag::Copyright("Camera Copyright".into()));
+        crate::exif_processing::embed_export_metadata(
+            &mut bytes,
+            "jpeg",
+            &crate::exif_processing::ExportMetadata {
+                exif,
+                xmp: None,
+                generated: false,
+            },
+        )
+        .unwrap();
+        fs::write(&source, &bytes).unwrap();
+        let asset = lib.add_asset(&source).unwrap();
+        let path = source.to_string_lossy().into_owned();
+        let rights = || {
+            let source = Path::new(&path);
+            let metadata = crate::exif_processing::export_metadata_with(
+                &path,
+                "jpeg",
+                rawtonic_engine::output_color_space::OutputColorSpace::Srgb,
+                true,
+                false,
+                false,
+                8,
+                8,
+                false,
+                &|| crate::exif_processing::read_rrexif_sidecar(source),
+                &|| catalog_metadata(source),
+            )
+            .unwrap();
+            let mut found = (None, None);
+            for ifd in metadata.exif.get_ifds() {
+                for tag in ifd.get_tags() {
+                    match tag {
+                        ExifTag::Artist(text) => found.0 = Some(text.clone()),
+                        ExifTag::Copyright(text) => found.1 = Some(text.clone()),
+                        _ => {}
+                    }
+                }
+            }
+            let capture =
+                crate::export_processing::naming_capture(source, catalog_metadata(source).as_ref());
+            (found, (capture.creator, capture.copyright))
+        };
+        let camera = |text: &str| Some(text.to_string());
+        // Registered, the fields as import left them (here empty): the
+        // camera's values apply, in the file and in names.
+        assert_eq!(
+            rights(),
+            (
+                (camera("Camera Artist"), camera("Camera Copyright")),
+                (camera("Camera Artist"), camera("Camera Copyright"))
+            )
+        );
+        // Import copied them once; the user clears the copyright.
+        write_text_metadata(
+            &lib,
+            vec![path.clone()],
+            &TextMetadataUpdate {
+                creator: Some("Camera Artist".into()),
+                copyright: Some("Camera Copyright".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        write_text_metadata(
+            &lib,
+            vec![path.clone()],
+            &TextMetadataUpdate {
+                copyright: Some(String::new()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert!(lib.metadata(&asset.id).unwrap().rights_cleared.copyright);
+        assert_eq!(
+            rights(),
+            (
+                (camera("Camera Artist"), None),
+                (camera("Camera Artist"), None)
+            )
+        );
     }
 
     #[test]

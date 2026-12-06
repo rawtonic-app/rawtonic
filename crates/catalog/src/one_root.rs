@@ -369,6 +369,12 @@ impl Library {
                 ours != other,
             ) {
                 *ours = other.clone();
+                // A clear of the field goes with its value (G42).
+                match field {
+                    "creator" => meta.rights_cleared.creator = theirs.rights_cleared.creator,
+                    "copyright" => meta.rights_cleared.copyright = theirs.rights_cleared.copyright,
+                    _ => {}
+                }
             }
         }
         match looked_up {
@@ -384,6 +390,27 @@ impl Library {
                         meta.iptc.insert(key.clone(), value.clone());
                     }
                 }
+            }
+        }
+        // A field both rows leave empty is cleared if either row says so
+        // (the row that held the clear is deleted).
+        for (field, empty, ours, other) in [
+            (
+                "creator",
+                meta.creator.trim().is_empty(),
+                &mut meta.rights_cleared.creator,
+                theirs.rights_cleared.creator,
+            ),
+            (
+                "copyright",
+                meta.copyright.trim().is_empty(),
+                &mut meta.rights_cleared.copyright,
+                theirs.rights_cleared.copyright,
+            ),
+        ] {
+            if empty && other && !*ours {
+                *ours = true;
+                merged.taken.push(format!("{field} <- {from}"));
             }
         }
         if !merged.taken.is_empty() {

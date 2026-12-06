@@ -1993,3 +1993,35 @@ fn a_file_the_catalog_holds_is_never_added_again() {
     assert_eq!(w.main.asset_at(&w.files[0]).unwrap().unwrap().id, w.ids[0]);
     assert_eq!(exposure(&w.main, &w.ids[0]), json!(0.0), "a's own edit");
 }
+
+/// G42: a creator cleared in the exported catalog (the text is the same as
+/// here, empty) comes back as a change, with its clear, so the export of the
+/// photograph here does not take the camera's value again.
+#[test]
+fn a_clear_of_creator_there_comes_back_with_the_same_text() {
+    let (_tmp, w) = world();
+    let mut meta = w.laptop.metadata(&w.ids[1]).unwrap();
+    meta.creator = "Camera Artist".into();
+    w.laptop.set_metadata(&w.ids[1], &meta).unwrap();
+    meta.creator.clear();
+    w.laptop.set_metadata(&w.ids[1], &meta).unwrap();
+    let there = w.laptop.metadata(&w.ids[1]).unwrap();
+    assert!(there.rights_cleared.creator);
+    assert_eq!(there, w.main.metadata(&w.ids[1]).unwrap(), "same text");
+
+    let source = open_source(&w.main, &w.laptop.directory).unwrap();
+    let seen = review(&w.main, &source).unwrap();
+    drop(source);
+    let b = seen.photos.iter().find(|p| p.id == w.ids[1]).unwrap();
+    assert_eq!(b.status, Status::Changed);
+    assert_eq!(b.changes, ["metadata"]);
+    import(
+        &w.main,
+        &w.laptop.directory,
+        &options(NewPhotos::Reference),
+        &go(),
+        |_| {},
+    )
+    .unwrap();
+    assert!(w.main.metadata(&w.ids[1]).unwrap().rights_cleared.creator);
+}

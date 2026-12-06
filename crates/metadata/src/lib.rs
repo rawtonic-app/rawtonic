@@ -194,6 +194,73 @@ fn contact_key(namespace: Option<&str>, name: &str) -> Option<&'static str> {
 /// The most keywords one photograph holds (`Metadata::validate`).
 pub const MAX_KEYWORDS: usize = 10_000;
 
+/// Which of a photograph's creator and copyright the user cleared in the
+/// library after it held a value (G42). A cleared field stays empty in
+/// names and exports: the camera's Artist and Copyright (which import copied
+/// into the library once) do not come back. A field never filled (a library
+/// from before this record, a camera without it) takes the camera's value as
+/// before. A record of the library, not part of what the photograph says:
+/// stored beside the fields, never written to XMP, and never compared, so
+/// two metadata with the same text are equal.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RightsCleared {
+    #[serde(skip_serializing_if = "is_false")]
+    pub creator: bool,
+    #[serde(skip_serializing_if = "is_false")]
+    pub copyright: bool,
+}
+
+fn is_false(value: &bool) -> bool {
+    !*value
+}
+
+impl RightsCleared {
+    pub fn is_none(&self) -> bool {
+        !self.creator && !self.copyright
+    }
+
+    /// The record after `new` replaced `previous` as the user's write: a
+    /// field that held text and is empty now is cleared, one with text is
+    /// not, an empty one that was empty keeps what `previous` or `new`
+    /// itself records (a caller that clears a field the library never held,
+    /// as the EXIF field of a photo shows the camera's value, sets it).
+    pub fn after(previous: &Metadata, new: &Metadata) -> Self {
+        let step = |was: &str, is: &str, recorded: bool, requested: bool| {
+            if !is.trim().is_empty() {
+                false
+            } else {
+                recorded || requested || !was.trim().is_empty()
+            }
+        };
+        Self {
+            creator: step(
+                &previous.creator,
+                &new.creator,
+                previous.rights_cleared.creator,
+                new.rights_cleared.creator,
+            ),
+            copyright: step(
+                &previous.copyright,
+                &new.copyright,
+                previous.rights_cleared.copyright,
+                new.rights_cleared.copyright,
+            ),
+        }
+    }
+
+    /// Whether `other` records the same clears (`==` ignores them).
+    pub fn same_as(&self, other: &Self) -> bool {
+        self.creator == other.creator && self.copyright == other.copyright
+    }
+}
+
+impl PartialEq for RightsCleared {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct Metadata {
@@ -205,6 +272,9 @@ pub struct Metadata {
     pub description: String,
     pub creator: String,
     pub copyright: String,
+    /// Creator or copyright the user cleared (`RightsCleared`).
+    #[serde(skip_serializing_if = "RightsCleared::is_none")]
+    pub rights_cleared: RightsCleared,
     /// IPTC fields by [`IPTC_FIELDS`]. An absent key preserves the sidecar's
     /// value; an explicit empty string clears it on every write.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]

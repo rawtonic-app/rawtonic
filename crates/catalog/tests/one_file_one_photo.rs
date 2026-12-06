@@ -418,6 +418,35 @@ fn a_cleared_flag_and_a_cleared_rating_stay_cleared() {
     assert!(!taken.iter().any(|t| t.starts_with("rating")), "{taken:?}");
 }
 
+/// G42: a creator the photographer cleared in the row that is merged away
+/// (both rows then have a blank creator) stays cleared in the kept row.
+#[test]
+fn a_cleared_creator_of_the_merged_row_stays_cleared() {
+    let w = world(
+        |lib, id| {
+            let mut meta = lib.metadata(id).unwrap();
+            meta.creator = "Camera Artist".into();
+            lib.set_metadata(id, &meta).unwrap();
+            meta.creator.clear();
+            lib.set_metadata(id, &meta).unwrap();
+        },
+        |_, _| {},
+    );
+    let lib = Library::open(&w.catalog).unwrap();
+    let meta = lib.metadata(&w.new).unwrap();
+    assert_eq!(meta.creator, "");
+    assert!(meta.rights_cleared.creator && !meta.rights_cleared.copyright);
+    let report = lib.take_duplicate_repair().unwrap().unwrap();
+    assert!(
+        report.photos[0]
+            .taken
+            .iter()
+            .any(|t| t.starts_with("creator <- ")),
+        "{:?}",
+        report.photos[0].taken
+    );
+}
+
 /// A virtual copy both rows have: the kept row's copy keeps its edit, the
 /// other's different edit is a snapshot of it; a copy only the other row
 /// has comes over with its stack.
