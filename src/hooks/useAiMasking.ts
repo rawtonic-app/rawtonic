@@ -452,6 +452,9 @@ export function precomputeAiMasks(asked = false) {
  * selection buttons, a component menu): masking use, and the masks
  * computed at once (asked for: nothing waits for the decodes or memory). */
 export function openMaskingTools() {
+  // An explicit opening can fetch the Subject upgrade, even if the photo
+  // is still loading or its masks were already computed ahead.
+  invoke(Invokes.PrefetchLowPeakSubject).catch((err) => console.warn('Subject model prefetch failed:', err));
   noteMaskingToolsUsed();
   precomputeAiMasks(true);
 }
@@ -1351,8 +1354,8 @@ export function useAiMasking() {
       return;
     }
     if (masksPanelOpen) {
-      if (masksPanelOpenedFor.current === selectedImagePathKey) openMaskingTools();
-      else pointAtMaskingTools();
+      noteMaskingToolsUsed();
+      precomputeAiMasks(masksPanelOpenedFor.current === selectedImagePathKey);
       return;
     }
     if (maskingUsedRecently()) {

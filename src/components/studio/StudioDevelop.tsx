@@ -1556,7 +1556,10 @@ export default function StudioDevelop() {
               aria-pressed={tab === id}
               // The Layers tab starts Subject on the press, not the release.
               onPointerDown={id === 'layers' ? () => openMaskingTools() : undefined}
-              onClick={() => selectTab(id as string)}
+              onClick={(event) => {
+                if (id === 'layers' && event.detail === 0) openMaskingTools();
+                selectTab(id as string);
+              }}
             >
               <ToolIcon size={16} />
               <span>{label as string}</span>

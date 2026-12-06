@@ -1628,6 +1628,21 @@ enum LowPeakFetch {
     Failed(std::time::Instant),
 }
 
+impl LowPeakFetch {
+    fn try_start(&mut self, needed: impl FnOnce() -> bool) -> bool {
+        match *self {
+            Self::Running => return false,
+            Self::Failed(at) if at.elapsed() < LOW_PEAK_FETCH_RETRY => return false,
+            _ => {}
+        }
+        if !needed() {
+            return false;
+        }
+        *self = Self::Running;
+        true
+    }
+}
+
 static LOW_PEAK_FETCH: std::sync::Mutex<LowPeakFetch> = std::sync::Mutex::new(LowPeakFetch::Idle);
 
 /// After a failed fetch, the next one waits this long.
@@ -1758,8 +1773,9 @@ pub(crate) fn settle_superseded_subject(app_handle: &tauri::AppHandle, ai_state:
 /// and its optimized CPU graph is built ahead once the app is quiet
 /// (`ai_commands::build_fetched_low_peak_graph_ahead`). With no Subject
 /// model installed the request downloads the low-peak file itself, as any
-/// model on its first use. Never at launch, when the masking tools open or
-/// for work made ahead (PRIVACY.md).
+/// model on its first use. Explicitly opening the masking tools also starts
+/// the upgrade. Launch and automatic mask precomputes never start it
+/// (PRIVACY.md).
 pub(crate) fn fetch_low_peak_subject_in_background(app_handle: &tauri::AppHandle) {
     let Ok(models_dir) = get_models_dir(app_handle) else {
         return;
@@ -1773,20 +1789,14 @@ pub(crate) fn fetch_low_peak_subject_in_background(app_handle: &tauri::AppHandle
         return;
     }
     let preferred = subject_onnx_file(&models_dir);
-    if !low_peak_fetch_needed(
-        preferred,
-        || preferred.installed(&models_dir),
-        || SubjectOnnxFile::USUAL.installed(&models_dir),
-    ) {
+    if !lock_recover(&LOW_PEAK_FETCH).try_start(|| {
+        low_peak_fetch_needed(
+            preferred,
+            || preferred.installed(&models_dir),
+            || SubjectOnnxFile::USUAL.installed(&models_dir),
+        )
+    }) {
         return;
-    }
-    {
-        let mut fetch = lock_recover(&LOW_PEAK_FETCH);
-        match *fetch {
-            LowPeakFetch::Running => return,
-            LowPeakFetch::Failed(at) if at.elapsed() < LOW_PEAK_FETCH_RETRY => return,
-            _ => *fetch = LowPeakFetch::Running,
-        }
     }
     let app = app_handle.clone();
     tauri::async_runtime::spawn(async move {
@@ -5376,7 +5386,7 @@ mod download_tests {
 
 #[cfg(test)]
 mod model_fetch_tests {
-    use super::{SubjectOnnxFile, low_peak_fetch_needed, subject_file_to_load};
+    use super::{LowPeakFetch, SubjectOnnxFile, low_peak_fetch_needed, subject_file_to_load};
     use std::sync::Arc;
     use std::time::{Duration, Instant};
 
@@ -5414,6 +5424,24 @@ mod model_fetch_tests {
                 "{case}"
             );
         }
+    }
+
+    #[test]
+    fn an_upgrade_starts_once_and_does_not_restart_after_installation() {
+        let mut fetch = LowPeakFetch::Idle;
+        assert!(fetch.try_start(|| low_peak_fetch_needed(LOW_PEAK, || false, || true)));
+        assert!(!fetch.try_start(|| panic!("a fetch is already running")));
+        fetch = LowPeakFetch::Idle;
+        assert!(!fetch.try_start(|| low_peak_fetch_needed(LOW_PEAK, || true, || true)));
+    }
+
+    #[test]
+    fn a_failed_upgrade_backs_off_and_the_installed_model_is_still_selected() {
+        let mut fetch = LowPeakFetch::Failed(Instant::now());
+        assert!(!fetch.try_start(|| panic!("the retry delay has not expired")));
+        assert_eq!(subject_file_to_load(LOW_PEAK, || false, || true), USUAL);
+        fetch = LowPeakFetch::Failed(Instant::now() - super::LOW_PEAK_FETCH_RETRY);
+        assert!(fetch.try_start(|| low_peak_fetch_needed(LOW_PEAK, || false, || true)));
     }
 
     /// A machine that prefers the usual graph (more than 16 GB, or Subject

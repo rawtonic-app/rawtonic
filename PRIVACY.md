@@ -89,11 +89,13 @@ Rawtonic otherwise goes online only when you ask it to:
   computed ahead of your click, and when a photo with a not yet computed one
   (pasted, synced, from a preset) opens. Where the usual version is installed
   it downloads in the background while the installed version keeps working,
-  also when you pick Sky in the masking tools or make an object selection
+  also when you open the masking tools, pick Sky, or make an object selection
   (a click or a box on the photo), so that it is ready before your next Subject
-  selection. A Sky layer computed when you open a photo, apply a preset, or
-  paste or sync settings may download the Sky model it needs.
-  Work done ahead of a click (opening the masking tools) fetches nothing.
+  selection. Opening the masking tools fetches the upgrade only when the usual
+  Subject model is already installed. Hovering over the tools or keeping them
+  open as you switch photos does not start this download. A Sky layer computed
+  when you open a photo, apply a preset, or paste or sync settings may download
+  the Sky model it needs.
   The Landscape mask downloads its model (119 MB) only when you open a Landscape
   mask's settings in Develop. Until then a Landscape layer that was pasted, synced
   or came with a preset stays without its mask (opening its photo downloads
