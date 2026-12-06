@@ -21,6 +21,9 @@ open sessions or photos itself):
       -ExportDir <a new, empty folder the export writes into (Export panel: choose it as destination)> -Identifier <the build's identifier>
   .\objclick.ps1 -Name obj-solo1 -Solo -OutDir ...          # click only, no export
   .\objclick.ps1 -Name obj-box1 -Gesture box -X 0.3 -Y 0.3 -X2 0.7 -Y2 0.7 ...
+  .\objclick.ps1 -Name export1 -ExportOnly ...                # export alone, the control run
+  -SettleExport waits up to 30 s with the export dialog open until free RAM stays
+  at -SettleFreeGiB (default 6.15) for three readings, so runs start alike.
 
 -X/-Y (and -X2/-Y2 for a box) are shares 0 to 1 of the photo as shown. Put them
 on the photo's subject; the default is its centre. Exit 0 = measured; 1 = the
@@ -39,6 +42,9 @@ param(
     [double]$ClickDelaySec = 3,
     [int]$Photos = 8,
     [switch]$Solo,
+    [switch]$ExportOnly,
+    [switch]$SettleExport,
+    [double]$SettleFreeGiB = 6.15,
     [switch]$SelectAll,
     [string]$ExportDir = '',
     [string]$Identifier = '',
@@ -104,6 +110,7 @@ if ($appProc -and $appProc.Path -ne $appExe) { Fail "the process on QA port $Por
 if (-not $appPid) { Fail "no process listens on QA port $Port" }
 $photo = Invoke-Qa state.get @{ path = 'editor.selectedImage.path' }
 $ready = Invoke-Qa state.get @{ path = 'editor.selectedImage.isReady' }
+if ($Solo -and $ExportOnly) { Fail '-Solo and -ExportOnly exclude each other' }
 if (-not $photo -or $ready -ne $true) { Fail 'no photo is open and ready in Develop (editor.selectedImage)' }
 if ($SelectAll -and -not $Solo) {
     Invoke-Qa ui.key @{ key = 'a'; code = 'KeyA'; modifiers = @('control') } | Out-Null
@@ -158,6 +165,21 @@ try {
     if (-not $Solo) {
         Invoke-Qa ui.click @{ selector = '.studio-export-button' } | Out-Null
         Invoke-Qa ui.wait @{ selector = '.studio-export-submit'; timeout_ms = 10000 } | Out-Null
+        if ($SettleExport) {
+            $until = (Get-Date).AddSeconds(30)
+            $stable = 0
+            do {
+                $free = (Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory
+                if ($free -ge [int64]($SettleFreeGiB * 1MB)) { $stable++ } else { $stable = 0 }
+                if ($stable -ge 3 -or (Test-Path $floorFile)) { break }
+                Start-Sleep -Seconds 1
+            } until ((Get-Date) -ge $until)
+            Mark "export-dialog settle free_kb=$free stable=$stable"
+            if ($stable -lt 3 -and -not (Test-Path $floorFile)) {
+                Fail "free RAM did not settle at $SettleFreeGiB GiB within 30 s (-SettleExport); not a settled run"
+            }
+        }
+        if (Test-Path $floorFile) { throw 'RAM floor before export' }
         Mark 'export-request'
         $exportAskedAt = Get-Date
         Invoke-Qa ui.click @{ selector = '.studio-export-submit' } | Out-Null
@@ -168,7 +190,7 @@ try {
     $deadline = (Get-Date).AddSeconds($TimeoutSec)
     while ((Get-Date) -lt $deadline) {
         if (Test-Path $floorFile) { $floorHit = $true; break }
-        if (-not $clickedAt -and ((Get-Date) - $exportAskedAt).TotalSeconds -ge $ClickDelaySec) {
+        if (-not $ExportOnly -and -not $clickedAt -and ((Get-Date) - $exportAskedAt).TotalSeconds -ge $ClickDelaySec) {
             $clickArgs = @{ x = $X; y = $Y }
             if ($Gesture -eq 'box') { $clickArgs.x2 = $X2; $clickArgs.y2 = $Y2 }
             Mark "click ($Gesture $X,$Y)"
@@ -198,7 +220,7 @@ try {
                 }
             } catch { if ($_ -notmatch 'no webview reply') { throw } }
         }
-        if ($clickResult -and ($Solo -or $exportStatus)) { break }
+        if (($clickResult -or $ExportOnly) -and ($Solo -or $exportStatus)) { break }
         Start-Sleep -Milliseconds 500
     }
 } catch {
@@ -217,7 +239,7 @@ if ($floorHit -or (Test-Path $floorFile)) {
 $pattern = 'object|Object|memory broker|Batch Export|starts alone|waits for|asks again|\[QA\]|Subject|PANIC|panicked'
 $lines = @(Log-Since $logFrom) | Where-Object { $_ -match $pattern }
 $lines | Set-Content "$prefix-applog.txt"
-$grant = @($lines | Where-Object { $_ -match 'memory is free now after waiting' }) | Select-Object -First 1
+$grant = @($lines | Where-Object { $_ -match 'memory is free now after waiting|memory broker: AI object selection .* granted after' }) | Select-Object -First 1
 $answer = @($lines | Where-Object { $_ -match 'AI object mask: .*total' }) | Select-Object -First 1
 $again = @($lines | Where-Object { $_ -match 'asks again' }).Count
 $panics = @($lines | Where-Object { $_ -match 'PANIC|panicked' }).Count
@@ -229,7 +251,7 @@ $peak = ($rows | ForEach-Object { [int64]$_.private_bytes } | Measure-Object -Ma
 
 Note ''
 Note "== $Name =="
-if ($clickResult) {
+if ($ExportOnly) { Note 'object click: skipped (export-only control)' } elseif ($clickResult) {
     $elapsed = $clickResult.elapsed_ms
     $started = $clickResult.started_epoch_ms
     $afterRequest = if ($exportAskedAt) { [math]::Round(($clickedAt - $exportAskedAt).TotalSeconds, 1) } else { 'n/a' }
@@ -267,5 +289,5 @@ if (-not $Solo) {
 }
 Note "files: $prefix-markers.txt -memory.csv -applog.txt -jpeg-sha256.txt"
 $report | Set-Content $summary
-$ok = $clickResult -and ($Solo -or ($exportStatus -eq 'success' -and @($jpegs).Count -eq $Photos))
+$ok = ($clickResult -or $ExportOnly) -and ($Solo -or ($exportStatus -eq 'success' -and @($jpegs).Count -eq $Photos))
 exit $(if ($ok) { 0 } else { 1 })
