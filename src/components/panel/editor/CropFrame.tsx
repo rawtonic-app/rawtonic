@@ -55,7 +55,14 @@ const CropFrame = memo(function CropFrame({
     <div
       style={{ display: 'contents' }}
       onDoubleClick={(e) => {
-        if ((e.target as Element).closest('.ReactCrop__crop-selection')) onApply();
+        // Cmd/Ctrl-double-click resets the frame (Editor); the resize hit
+        // areas reach past the frame, so the point must lie inside it.
+        if (e.metaKey || e.ctrlKey) return;
+        const selection = (e.target as Element).closest('.ReactCrop__crop-selection');
+        if (!selection) return;
+        const box = selection.getBoundingClientRect();
+        if (e.clientX < box.left || e.clientX > box.right || e.clientY < box.top || e.clientY > box.bottom) return;
+        onApply();
       }}
     >
       <ReactCrop

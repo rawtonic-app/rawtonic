@@ -70,4 +70,15 @@ it('a double click inside the frame applies the crop, one in the shaded part doe
   expect(onApply).not.toHaveBeenCalled();
   fireEvent.doubleClick(container.querySelector('.ReactCrop__crop-selection')!);
   expect(onApply).toHaveBeenCalledTimes(1);
+
+  // Cmd/Ctrl-double-click resets the frame instead.
+  const selectionEl = container.querySelector<HTMLElement>('.ReactCrop__crop-selection')!;
+  fireEvent.doubleClick(selectionEl, { ctrlKey: true });
+  fireEvent.doubleClick(selectionEl, { metaKey: true });
+  // A resize hit area reaches past the frame: a point outside its box does nothing.
+  selectionEl.getBoundingClientRect = () => new DOMRect(100, 100, 50, 50);
+  fireEvent.doubleClick(selectionEl, { clientX: 120, clientY: 90 });
+  expect(onApply).toHaveBeenCalledTimes(1);
+  fireEvent.doubleClick(selectionEl, { clientX: 120, clientY: 120 });
+  expect(onApply).toHaveBeenCalledTimes(2);
 });
