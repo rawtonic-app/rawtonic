@@ -1434,7 +1434,7 @@ pub fn orf_embedded_jpeg(bytes: &[u8]) -> Option<(&[u8], Option<u16>)> {
 /// An ORF's maker-note preview decoded and cut to the decode's frame (an
 /// aspect ratio set in the camera, e.g. 16:9 of the JPEG's 4:3), with the
 /// file's orientation (not applied).
-fn orf_embedded_image(bytes: &[u8]) -> Option<(DynamicImage, Option<u16>)> {
+pub fn orf_embedded_image(bytes: &[u8]) -> Option<(DynamicImage, Option<u16>)> {
     let preview = orf_preview(bytes)?;
     let image = image::load_from_memory_with_format(preview.jpeg, image::ImageFormat::Jpeg).ok()?;
     let frame = orf_preview_frame(bytes, &preview, image.dimensions())?;
