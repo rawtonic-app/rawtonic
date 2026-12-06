@@ -79,6 +79,8 @@ use `--workspace` or `-p <crate>` for them.
 | `store`, `hooks`, `utils` | zustand stores, IPC hooks | `Invokes` enum | `useImageLoader` | `npx vitest run` |
 | `activity` | activity centre, `notify` | `store` | `bridges.ts`, `notify.ts` | `noToastFailures.test.ts` |
 
+Native multi-view layouts send their webview page size in device pixels with the cells. The editor placement arrives separately and is converted to the cells’ page for drawing.
+
 Tauri command names are collected in the `Invokes` enum in `src/components/ui/AppProperties.tsx`.
 
 ## Crate details

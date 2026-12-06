@@ -315,7 +315,12 @@ export default function MultiViewStage({ files, onOpen, onRate, children, transf
     // The zooms go with the layout: the photograph leaving the primary
     // keeps its zoom from the first frame (useMultiViewZoom).
     const zooms = zoomsForRef.current?.(primary) ?? null;
-    invoke<boolean>(Invokes.SetMultiView, { primary, cells, zooms })
+    // The page the cells are measured in: the window at the current device
+    // pixel ratio. The native side re-scales the cells with exactly it, so
+    // a cell message that reaches it before or after the editor's own
+    // placement shows the cells in their own scale, not the editor's.
+    const page = { width: Math.max(window.innerWidth * dpr, 1), height: Math.max(window.innerHeight * dpr, 1) };
+    invoke<boolean>(Invokes.SetMultiView, { primary, cells, zooms, page })
       .then((shownNatively) => {
         if (shownNatively === false) setUnavailable(true);
       })
