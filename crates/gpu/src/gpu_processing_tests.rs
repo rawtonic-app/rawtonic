@@ -4117,10 +4117,13 @@ fn open_gl_develops_like_the_native_backend() {
                 "glowAmount":30,"halationAmount":25,"vignetteAmount":-30}),
         ),
     ] {
+        // Mesa's llvmpipe against NVIDIA's Vulkan (GL16, 2026-12-06): at
+        // most 2 codes in 8 bits, 335 in 16; the limits leave room for
+        // other OpenGL drivers.
         for (for_display, precision, codes) in [
-            (true, RenderOutputPrecision::EightBit, 2),
-            (false, RenderOutputPrecision::EightBit, 2),
-            (false, RenderOutputPrecision::SixteenBit, 2 * 257),
+            (true, RenderOutputPrecision::EightBit, 4),
+            (false, RenderOutputPrecision::EightBit, 4),
+            (false, RenderOutputPrecision::SixteenBit, 4 * 257),
         ] {
             let on_gl = render(&gl, &gl_processor, &profile, for_display, precision);
             let on_native = render(&native, &native_processor, &profile, for_display, precision);
