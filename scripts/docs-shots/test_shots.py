@@ -196,6 +196,21 @@ class DemoSession(unittest.TestCase):
                 self.assertTrue(self.make(Path(d), **kwargs))
 
 
+class PresetsGridShot(unittest.TestCase):
+    """DSHOTF1: a Develop tool group's header buttons are invisible (opacity 0) until
+    the header is pointed at, and the QA channel finds visible elements only (a
+    synthetic pointer move gives no :hover). The presets grid is therefore set
+    through its stored setting, never by clicking the switch."""
+
+    def test_the_grid_is_a_setting_not_a_click(self):
+        shot = next(s for s in json.loads((HERE / "shots.json").read_text())["shots"] if s["id"] == "presets-grid")
+        self.assertEqual(shot["settings"]["presetLayout"], "grid")
+        for step in shot["steps"]:
+            self.assertNotEqual(step.get("name_key"), "studio.presets.showGrid", step)
+        source = (REPO / "src/components/studio/StudioPresets.tsx").read_text()
+        self.assertIn("presetLayout === 'grid'", source)
+
+
 capture_problems = capture.self_contained
 
 
