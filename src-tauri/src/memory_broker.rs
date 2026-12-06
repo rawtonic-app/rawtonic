@@ -212,11 +212,18 @@ fn frame_after_settled(started_before: u64) -> bool {
 /// answered with it does not count it again), is not exclusive (another
 /// selection of the photo may start beside it) and keeps speculative work,
 /// the open photo's saved thumbnail and idle compiles back
-/// (`memory_pressure::guard_idle_compiles` reads `asked_active`); an export
-/// the photographer starts meanwhile is not held back by it. It is held
-/// on a task until a frame started after the answer has ended, the photo is
-/// quiet (`ai_ahead::QUIET`) and no colour noise build of it is wanted or
-/// running, at most [`AFTER_ANSWER_HOLD`], or until the photo is left.
+/// (`memory_pressure::guard_idle_compiles` reads `asked_active`); an
+/// export's photo is not held back by it (`Request::passes_answers`): it
+/// starts beside it when the room (with the frame still counted) covers
+/// it; when not, a hold that counts no frame yields, and one that counts
+/// the frame keeps the photo from starting without its grant as a running
+/// click does (G74/OBJW4: an export's next photo waited the whole 15 s
+/// hold after an object click with room to spare, 22.5 s on the Lenovo).
+/// It is held on a task until a frame started after the answer has ended,
+/// the photo is quiet (`ai_ahead::QUIET`) and no colour noise build of it
+/// is wanted or running, at most [`AFTER_ANSWER_HOLD`], until the photo is
+/// left, or (counting no frame) until an export's photo is refused for
+/// room beside it (`Broker::answer_yields`).
 /// `asked`: the photo the mask is for (None: the open one); when another
 /// photo is open by now, the webview drops the answer and nothing is held
 /// (review r1).
@@ -245,6 +252,7 @@ pub(crate) fn after_answer(
     let develop_app = app.clone();
     let gone_app = app.clone();
     let (path, image) = (loaded.path, loaded.image);
+    let yields_at = BROKER.answer_yields();
     hold_after_answer(
         held.reservation,
         held.counts_frame,
@@ -264,6 +272,7 @@ pub(crate) fn after_answer(
             .as_ref()
             .is_some_and(|now| now.path == path && Arc::ptr_eq(&now.image, &image))
         },
+        move || BROKER.answer_yields() != yields_at,
     );
 }
 
@@ -296,7 +305,13 @@ fn answer_hold(
             BROKER.settle(&reservation, still_to_come, app_now);
             reservation
         }
-        None => BROKER.hold(Class::Asked, label, still_to_come, app_now),
+        None => {
+            // Held after its answer like a settled run's (an export's photo
+            // passes it).
+            let held = BROKER.hold(Class::Asked, label, still_to_come, app_now);
+            BROKER.settle(&held, still_to_come, app_now);
+            held
+        }
     };
     AnswerHold {
         reservation,
@@ -307,14 +322,20 @@ fn answer_hold(
 /// Holds `held` (a reservation, or in tests anything) on a task until a
 /// frame started after now has ended, the photo is quiet and `building`
 /// says no more of its caches are being built, at most
-/// [`AFTER_ANSWER_HOLD`], or until `gone` says the photo was left
-/// (`counts_frame`: `held` counts the frame, `frame_counted_by_an_answer`
-/// says so meanwhile).
+/// [`AFTER_ANSWER_HOLD`], until `gone` says the photo was left, or, when it
+/// does not count the frame, until `yields` says an export's photo was
+/// refused for room beside it (`Broker::answer_yields`, G74/OBJW4: then it
+/// only keeps background work back for a follow-up click, and the photo
+/// must not wait for that; one that counts the frame keeps that room for
+/// the frame, which starts without a grant, review r1)
+/// (`counts_frame`: `held` counts the frame,
+/// `frame_counted_by_an_answer` says so meanwhile).
 fn hold_after_answer<T: HeldAnswer>(
     held: T,
     counts_frame: bool,
     building: impl Fn() -> bool + Send + 'static,
     gone: impl Fn() -> bool + Send + 'static,
+    yields: impl Fn() -> bool + Send + 'static,
 ) {
     let started_before = FRAMES_STARTED.load(Ordering::SeqCst);
     let start = Instant::now();
@@ -328,6 +349,9 @@ fn hold_after_answer<T: HeldAnswer>(
             }
             if gone() {
                 break "the photo was left";
+            }
+            if !counts_frame && yields() {
+                break "an export's photo waits for its room";
             }
             if start.elapsed() >= AFTER_ANSWER_HOLD {
                 break "time limit";
@@ -854,7 +878,7 @@ fn hold_export_processor_with(
         if cancelled() {
             return None;
         }
-        let request = Request::new(Class::Export, LABEL, EXPORT_PROCESSOR_BYTES);
+        let request = Request::new(Class::Export, LABEL, EXPORT_PROCESSOR_BYTES).passes_answers();
         match broker.try_reserve(request, read, false, start.elapsed(), None) {
             Ok(granted) => {
                 if held_for_load {
@@ -953,6 +977,12 @@ struct Waited {
 /// to wait: the run waited for that photo's memory, and the next photo must
 /// not take it first (G74/AISUB1); `waits.asked_room` instead when the run
 /// fits once that memory is back (`fits_after_photos`, G74/AISUB3).
+/// `asked_runs` counts a run held after its answer too: a photo that
+/// passes that hold (`Request::passes_answers`) and is short of room
+/// beside it waits the same `waits.asked` before it starts without its
+/// grant, as the hold still counts the frame with the mask (G74/OBJW4
+/// review r1: the photo had waited past `waits.other` for the run and
+/// would have started ungranted beside that frame at once).
 fn alone_starts_within(
     wait: Wait,
     waited: Waited,
@@ -961,7 +991,7 @@ fn alone_starts_within(
     waits: AloneWaits,
 ) -> bool {
     match wait {
-        Wait::Asked if asked_runs => waited.asked_held >= waits.asked,
+        Wait::Asked | Wait::Memory { .. } if asked_runs => waited.asked_held >= waits.asked,
         Wait::Asked if fits_after_photos => waited.alone >= waits.asked_room,
         Wait::Asked => waited.alone >= waits.other,
         _ => waited.photo >= waits.other,
@@ -1301,6 +1331,13 @@ fn admit_export_photo_with_subject(
     cancelled: impl Fn() -> bool,
 ) -> Option<ExportAdmission> {
     use rawtonic_runtime::memory_budget::Reservation;
+    // The photographer started the export: a click only held after its
+    // answer does not hold its photos back (G74/OBJW4).
+    let request = request.passes_answers();
+    let alone = alone.map(|without| WithoutFirstRun {
+        request: without.request.passes_answers(),
+        ..without
+    });
     let start = Instant::now();
     let mut held: Option<Wait> = None;
     let mut held_for_load = false;
@@ -1438,6 +1475,7 @@ fn admit_export_photo_with_subject(
                 "AI Denoise's first run in an export",
                 first_run_bytes,
             )
+            .passes_answers()
         });
         let carry = |state: &mut RunState, reservation: Reservation| {
             let reservation = Arc::new(reservation);
@@ -1456,6 +1494,7 @@ fn admit_export_photo_with_subject(
                 "AI Subject selection in an export",
                 plan.bytes,
             )
+            .passes_answers()
         });
         let try_grant = |first_run: Option<Request>| {
             if let Some(subject) = subject_request {
@@ -1532,6 +1571,9 @@ fn admit_export_photo_with_subject(
                     });
                     return admitted(&mut state, granted.reservation, None, false, true, subject);
                 }
+                // Also one held after its answer: a photo short of room
+                // beside it does not start without its grant before
+                // `waits.asked` (`alone_starts_within`, OBJW4 review r1).
                 let asked_runs = broker.held().iter().any(|h| h.class == Class::Asked);
                 if !asked_runs {
                     asked_held_since = None;
@@ -2559,6 +2601,7 @@ mod tests {
             true,
             move || still_building.load(Ordering::SeqCst),
             || false,
+            || false,
         );
         assert!(frame_counted_by_an_answer());
         // The frame under way at the answer ends: it was not the mask's.
@@ -2645,10 +2688,149 @@ mod tests {
             false,
             || false,
             move || gone_now.load(Ordering::SeqCst),
+            || false,
         );
         assert!(!dropped_within(&left, Duration::from_millis(300)).await);
         gone.store(true, Ordering::SeqCst);
         assert!(dropped_within(&left, Duration::from_secs(2)).await);
+    }
+
+    /// G74/OBJW4: an export's next photo is not held back by an object
+    /// click held after its answer. With room it is granted at once beside
+    /// the hold (not after the alone wait for a run asked for, and not
+    /// started alone without its grant). Short of room, a hold that counts
+    /// the frame with the mask keeps the photo from starting without its
+    /// grant beside it until it ends (review r1); one that counts no frame
+    /// yields at once and the photo goes on as with nothing held. Lenovo, OBJW1Q2
+    /// pair1: the photo (1108 MB) waited 22.5 s for the 15 s hold with
+    /// 3456 MB free, an 8-photo export took 59 s instead of 35.6 s.
+    #[tokio::test]
+    async fn an_export_photo_passes_a_held_answer_and_a_short_one_ends_the_hold() {
+        let broker = test_broker();
+        let room: &'static AtomicU64 = Box::leak(Box::new(AtomicU64::new(3_400)));
+        let read = room_of(room);
+        let click = broker
+            .try_reserve(
+                Request::new(Class::Asked, "AI object selection", 2_092 * MB)
+                    .exclusive()
+                    .only_when_it_fits(),
+                &read,
+                false,
+                Duration::ZERO,
+                None,
+            )
+            .expect("the click fits")
+            .reservation;
+        let click_id = click.id();
+        // Answered; the frame with the mask (500 MB) is still to come.
+        broker.settle(&click, 500 * MB, read().app);
+        // Long alone waits: a photo held back by the click would show.
+        let waits = AloneWaits {
+            asked: Duration::from_secs(30),
+            asked_room: Duration::from_secs(30),
+            other: Duration::from_millis(100),
+        };
+        let run = Arc::new(ExportRun::default());
+        let photo = Request::new(Class::Export, "export of a photo", 1_108 * MB);
+        // 3400 − 500 still to come ≥ 1108: granted at once beside the hold.
+        let started = Instant::now();
+        let admitted = admit_export_photo_with(
+            broker,
+            &read,
+            Duration::from_millis(5),
+            waits,
+            &run,
+            photo,
+            None,
+            || false,
+        )
+        .expect("granted");
+        assert!(
+            started.elapsed() < Duration::from_secs(2),
+            "the photo waited {:?} for the held answer",
+            started.elapsed()
+        );
+        assert!(!run.state.lock().unwrap().runs_alone, "granted, not alone");
+        assert!(
+            broker.held().iter().any(|h| h.id == click_id),
+            "the click keeps its hold while the photo fits"
+        );
+        drop(admitted);
+
+        let admit_on_a_thread = |started: Arc<AtomicBool>| {
+            let run = Arc::clone(&run);
+            std::thread::spawn(move || {
+                let admitted = admit_export_photo_with(
+                    broker,
+                    &room_of(room),
+                    Duration::from_millis(5),
+                    waits,
+                    &run,
+                    photo,
+                    None,
+                    || false,
+                );
+                started.store(true, Ordering::SeqCst);
+                admitted
+            })
+        };
+
+        // Short of room (1000 − 500 < 1108) beside a hold that counts the
+        // frame with the mask: the photo, alone, does not start without
+        // its grant beside that frame past the alone wait (review r1); it
+        // starts once the hold ends.
+        room.store(1_000, Ordering::SeqCst);
+        let started = Arc::new(AtomicBool::new(false));
+        let waiting = admit_on_a_thread(started.clone());
+        std::thread::sleep(waits.other * 4);
+        assert!(!started.load(Ordering::SeqCst), "started beside the frame");
+        drop(click);
+        let admitted = waiting.join().unwrap().expect("starts");
+        assert!(started.load(Ordering::SeqCst));
+        drop(admitted);
+        assert!(broker.held().is_empty());
+
+        // A hold that counts no frame only keeps background work back for
+        // a follow-up click: short of room (500 < 1108), it yields and the
+        // photo goes on as with nothing held.
+        room.store(500, Ordering::SeqCst);
+        let answer = broker.hold(Class::Asked, "AI object selection", 0, read().app);
+        broker.settle(&answer, 0, read().app);
+        let answer_id = answer.id();
+        let dropped = Arc::new(AtomicBool::new(false));
+        struct HeldClick(
+            Option<rawtonic_runtime::memory_budget::Reservation>,
+            Arc<AtomicBool>,
+        );
+        impl Drop for HeldClick {
+            fn drop(&mut self) {
+                // Released before it says so.
+                drop(self.0.take());
+                self.1.store(true, Ordering::SeqCst);
+            }
+        }
+        impl HeldAnswer for HeldClick {
+            fn label(&self) -> &'static str {
+                "AI object selection"
+            }
+        }
+        let yields_at = broker.answer_yields();
+        // The frame never settles here: only the yield ends the hold.
+        hold_after_answer(
+            HeldClick(Some(answer), dropped.clone()),
+            false,
+            || true,
+            || false,
+            move || broker.answer_yields() != yields_at,
+        );
+        assert!(!dropped_within(&dropped, Duration::from_millis(300)).await);
+        let waiting = admit_on_a_thread(Arc::new(AtomicBool::new(false)));
+        assert!(dropped_within(&dropped, Duration::from_secs(2)).await);
+        assert!(!broker.held().iter().any(|h| h.id == answer_id));
+        // Nothing of its export runs: it starts alone as without the hold.
+        let admitted = waiting.join().unwrap().expect("starts");
+        drop(admitted);
+        assert!(broker.held().is_empty());
     }
 
     /// A memory reading for the export admission's tests: `room` MB above
@@ -3063,6 +3245,24 @@ mod tests {
             w(Duration::from_millis(1_900), s(2), s(2)),
             true,
             true,
+            waits
+        ));
+        // Short of room beside a run held after its answer (an export's
+        // photo passes the hold, G74/OBJW4): the wait for a run asked for,
+        // from when it saw it, however long the photo waited before
+        // (review r1).
+        assert!(!alone_starts_within(
+            short,
+            w(s(20), s(1), s(20)),
+            true,
+            false,
+            waits
+        ));
+        assert!(alone_starts_within(
+            short,
+            w(s(40), EXPORT_WAITS_FOR_ASKED, s(40)),
+            true,
+            false,
             waits
         ));
 
