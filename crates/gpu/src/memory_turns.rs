@@ -316,6 +316,14 @@ pub(crate) fn compile_waits() {
     }
 }
 
+/// Whether a run of the photographer (asked for, or on their grant: a
+/// pending layer) waits for its turn, for an export's photos in flight or a
+/// compile. The app's export does not keep to few CPUs meanwhile: the run
+/// waits for the export's photo to end (G74/OBJW7 review r1).
+pub fn photographer_run_waits() -> bool {
+    enabled() && TURNS.first_run_waits()
+}
+
 /// Whether a run the photographer asked for waits for the compile in
 /// progress: an idle compile nobody waits for stops for it.
 pub(crate) fn asked_run_waits() -> bool {
@@ -436,6 +444,10 @@ impl Turns {
         state.export_photos -= 1;
         drop(state);
         self.changed.notify_all();
+    }
+
+    fn first_run_waits(&self) -> bool {
+        self.lock().first_waiting > 0
     }
 
     fn asked_run_comes_first(&self) -> bool {
@@ -730,6 +742,7 @@ mod tests {
             std::thread::sleep(Duration::from_millis(5));
         }
         assert!(!turns.try_export_photo(), "the pending run comes first");
+        assert!(turns.first_run_waits(), "it waits for the photo in flight");
         // The refused guard counts nothing, also when dropped (review r2).
         let leaked: &'static Turns = Box::leak(Box::new(Turns::default()));
         leaked.lock().first_waiting = 1;
@@ -746,6 +759,7 @@ mod tests {
         );
         turns.export_photo_ended();
         assert_eq!(pending.recv_timeout(SOON), Ok(true));
+        assert!(!turns.first_run_waits(), "it runs");
         assert!(turns.asked_run_comes_first());
         assert!(!turns.try_export_photo());
         // Toward a compile a frame waits for it is a run made ahead.

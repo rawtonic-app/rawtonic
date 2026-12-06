@@ -13,7 +13,8 @@
 //!
 //! The same holds for an AI run the photographer asked for (an object
 //! click, Subject, Sky; `Broker::asked_computing`) until its answer, on
-//! Linux and Windows: on a 12-thread PC a CPU object click's model load and
+//! Linux and Windows (with one processor group), unless it waits for an
+//! export's photo to end (`memory_turns`): on a 12-thread PC a CPU object click's model load and
 //! first encode took 2.6 s alone, 4.1 s beside a 2-worker export on idle
 //! time (the lowest priority, as Windows' export threads have since OBJW6),
 //! and 2.9 s with the export on the last sixth of the CPUs while it
@@ -56,7 +57,16 @@ fn wanted() -> bool {
     let editing = crate::gpu_processing::foreground_rendered_within(EDITING_HOLD);
     #[cfg(not(target_os = "linux"))]
     let editing = false;
-    editing || crate::memory_broker::BROKER.asked_computing()
+    editing || asked_computes()
+}
+
+/// An asked AI run computes: granted and not answered, and not waiting for
+/// its turn behind the export's photo in flight (where AI runs and exports
+/// take turns, `memory_turns`), which it would only slow down.
+#[cfg(any(target_os = "linux", windows))]
+fn asked_computes() -> bool {
+    crate::memory_broker::BROKER.asked_computing()
+        && !rawtonic_gpu::memory_turns::photographer_run_waits()
 }
 
 /// The threads of one export run.
@@ -189,10 +199,18 @@ struct Thread {
 impl Thread {
     fn current() -> Option<Self> {
         use windows::Win32::System::SystemInformation::GROUP_AFFINITY;
+        use windows::Win32::System::Threading::GetActiveProcessorGroupCount;
         use windows::Win32::System::Threading::{
             GetCurrentThread, GetCurrentThreadId, GetThreadGroupAffinity, OpenThread,
             THREAD_QUERY_INFORMATION, THREAD_SET_INFORMATION,
         };
+        // With several processor groups (more than 64 CPUs) a thread may be
+        // scheduled across them, which setting its group affinity back
+        // would end: such a machine keeps all CPUs (review r1).
+        // SAFETY: no arguments.
+        if unsafe { GetActiveProcessorGroupCount() } != 1 {
+            return None;
+        }
         let mut all = GROUP_AFFINITY::default();
         // SAFETY: the pseudo-handle is the calling thread's; `all` outlives
         // the call.
@@ -371,7 +389,8 @@ mod tests {
                 None,
             )
             .expect("fits");
-        assert!(wanted(), "computing");
+        assert!(asked_computes(), "computing");
+        assert!(wanted());
         drop(click);
     }
 }
