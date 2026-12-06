@@ -1461,7 +1461,8 @@ async fn release_after_run<T, E>(
 struct ExportLanes {
     pools: Vec<rayon::ThreadPool>,
     free: Mutex<Vec<usize>>,
-    /// Their threads, on few CPUs while the user edits.
+    /// Their threads, on few CPUs while the user edits or an asked AI run
+    /// computes.
     _cpus: Arc<crate::export_cpus::ExportCpus>,
 }
 
@@ -1485,7 +1486,7 @@ impl ExportLanes {
                 cpus.add_current_thread();
             }
         });
-        cpus.follow_editing();
+        cpus.follow_editor();
         Arc::new(Self {
             free: Mutex::new((0..workers).rev().collect()),
             pools,
