@@ -392,6 +392,27 @@ impl Library {
                 }
             }
         }
+        // A field both rows leave empty is cleared if either row says so
+        // (the row that held the clear is deleted).
+        for (field, empty, ours, other) in [
+            (
+                "creator",
+                meta.creator.trim().is_empty(),
+                &mut meta.rights_cleared.creator,
+                theirs.rights_cleared.creator,
+            ),
+            (
+                "copyright",
+                meta.copyright.trim().is_empty(),
+                &mut meta.rights_cleared.copyright,
+                theirs.rights_cleared.copyright,
+            ),
+        ] {
+            if empty && other && !*ours {
+                *ours = true;
+                merged.taken.push(format!("{field} <- {from}"));
+            }
+        }
         if !merged.taken.is_empty() {
             write_metadata(tx, into, &meta)?;
         }
