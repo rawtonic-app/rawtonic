@@ -176,14 +176,17 @@ fn pipeline_for(device: &Arc<wgpu::Device>) -> Arc<Pipeline> {
         bind_group_layouts: &[Some(&layout)],
         immediate_size: 0,
     });
-    let warp = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-        label: Some("warp"),
-        layout: Some(&pipeline_layout),
-        module: &module,
-        entry_point: Some("warp"),
-        compilation_options: Default::default(),
-        cache: None,
-    });
+    let warp = {
+        let _compile = rawtonic_runtime::driver_compile::running();
+        device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: Some("warp"),
+            layout: Some(&pipeline_layout),
+            module: &module,
+            entry_point: Some("warp"),
+            compilation_options: Default::default(),
+            cache: None,
+        })
+    };
     let p = Arc::new(Pipeline {
         device: device.clone(),
         layout,

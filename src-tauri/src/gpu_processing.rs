@@ -69,7 +69,9 @@ pub fn start_early(app_handle: &tauri::AppHandle) {
                     }
                     prewarm_gpu_processor_if(&gpu.processor, &context, || is_current(&gpu, &context));
                     compile_ahead_for_new_raw(&gpu.processor, &app_handle);
-                    // Up to the first display variant (at most 30 s).
+                    // Up to the first display variant (at most 30 s); the
+                    // compiles after it keep the flag while they run
+                    // (`gpu_start_guard::set_flag_path`).
                     after_first_display_variant();
                     if let Some(flag) = &flag {
                         crate::gpu_start_guard::clear_flag(flag);
@@ -442,7 +444,10 @@ fn create_context(
         log::error!("[wgpu-error] {}", err);
     }));
 
-    remove_flag();
+    // The device's step ends; its compiles keep the flag while they run.
+    if let Some(p) = &flag_path {
+        crate::gpu_start_guard::device_started(p, wgpu::Backends::from(info.backend));
+    }
 
     if let Ok(cache_dir) = app_handle.path().app_cache_dir() {
         rawtonic_gpu::pipeline_cache::open(

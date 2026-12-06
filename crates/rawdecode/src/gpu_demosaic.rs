@@ -113,6 +113,7 @@ impl Pipelines {
             immediate_size: 0,
         });
         let pipeline = |entry: &str| {
+            let _compile = rawtonic_runtime::driver_compile::running();
             device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
                 label: Some(entry),
                 layout: Some(&pipeline_layout),
@@ -149,14 +150,17 @@ impl Pipelines {
             bind_group_layouts: &[Some(&pad_layout)],
             immediate_size: 0,
         });
-        let pad = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-            label: Some("pad_pass"),
-            layout: Some(&pad_pipeline_layout),
-            module: &pad_module,
-            entry_point: Some("pad_pass"),
-            compilation_options: Default::default(),
-            cache: None,
-        });
+        let pad = {
+            let _compile = rawtonic_runtime::driver_compile::running();
+            device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                label: Some("pad_pass"),
+                layout: Some(&pad_pipeline_layout),
+                module: &pad_module,
+                entry_point: Some("pad_pass"),
+                compilation_options: Default::default(),
+                cache: None,
+            })
+        };
         Self {
             device: device.clone(),
             pad_layout,

@@ -109,6 +109,7 @@ impl Pipelines {
         // zero fill of them (one invocation writes all 1008 row sums while
         // the group waits) is left out: 16 % of the pass's GPU time.
         let pipeline = |entry: &str| {
+            let _compile = rawtonic_runtime::driver_compile::running();
             device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
                 label: Some(entry),
                 layout: Some(&pipeline_layout),

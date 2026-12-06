@@ -494,7 +494,9 @@ Engine layers are extracted from the adapter per ADR 0009, dependencies pointing
 `scripts/check_layering.sh` in CI. Extracted, lowest first: `runtime` (opt-in stage timing, allocator release)
 
 Engine layers extracted from the adapter (ADR 0009), lowest first: `runtime` (stage timing behind
-`performance-profiling`, allocator release);
+`performance-profiling`, allocator release, `driver_compile`: every pipeline creation of the engine layers (where the
+driver compiles) and the GPU crate's shader modules count while they run, one listener hears the first start and the
+last end, for the app's GPU start guard);
 
 
 #### `rawdecode`
@@ -637,9 +639,16 @@ per input and read into each tile's large blur alpha, where the main shader read
 Vulkan/DX12 and never OpenGL (`usable_backends`: wgpu's WGL backend panics on a context lock held over 1 s), every
 failure named, backends to leave out (`avoid`) and each step announced (`on_step`) for the app's start guard
 `src-tauri/src/gpu_start_guard.rs` (a flag naming backends and step while a windowed start's device starts and its first
-processor compiles; after a crash the next start leaves those backends out with a notice, the one after retries the
+processor compiles, and naming the compile step on the device's backend whenever a driver compile runs in the window's
+process after that (`runtime::driver_compile`: the pipelines compiled after the first display variant, a photo's own
+variants; step `compile` until no compile ran for 5 s after the start's own step, `compile-later` after that; issue
+#1403, Mesa's Vulkan driver on an Intel Iris Xe, Linux, ended the app twice right after the first display variant,
+after the flag was gone); after a crash the next start leaves those backends out with a notice, the one after retries the
 choice once, a second crash keeps the fallback until Preferences → Processing → Use automatic again; a run that
-ended in the first processor's compile keeps it at once when another backend is left (a retry there would meet the same
+ended in a driver compile keeps it at once when another backend that can develop photos is left and starts (OpenGL
+never: wgpu's OpenGL backend allows 16 sampled textures per shader stage, the processor's main layout uses 21, so on
+Linux a crash in the start's compiles gets one start on OpenGL, the retry and then OpenGL kept, while a crash in a
+later compile never keeps OpenGL, so one photo does not take every photo away; a retry there would meet the same
 shader and driver; the flag records only where the run ended, so a kill there counts the same; issue #1168, Intel's
 Windows Vulkan driver; also a `fellBack` state an earlier version saved after such a crash; intended: exports then render
 on the kept backend and can differ slightly from Vulkan's, DXF1), and a start where the fallback cannot start releases
