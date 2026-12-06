@@ -147,6 +147,7 @@ mod tests {
             exclusive: true,
             cancellable: false,
             cancelled_for: None,
+            answered: false,
         };
         assert_eq!(export_workers(8, 12, free), 1);
         let coming_back = spent_by_speculative(&[ahead], Some(4650 * MB));

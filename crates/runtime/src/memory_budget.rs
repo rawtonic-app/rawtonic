@@ -41,7 +41,11 @@
 //!   (`Wait::Memory`) until a plan fits (G74/BRK2).
 //! - [`Class::Export`] (P2): exports and batch AI (step 2 wires them; the
 //!   rule is here): a new unit does not start while a P1 waits or runs, nor
-//!   if it would leave less than the click reserve.
+//!   if it would leave less than the click reserve. A P1 only held after its
+//!   answer ([`Broker::settle`]) holds back only P2 work that does not pass
+//!   answers ([`Request::passes_answers`]: an export's photos do); such work
+//!   starts beside it when it fits, and when it does not, the held answer is
+//!   asked to yield ([`Broker::answer_yields`], G74/OBJW4).
 //! - [`Class::Speculative`] (P3): step prefetch, multi-view decodes, AI masks
 //!   and model loads made ahead, the model fetch. Start only when the room
 //!   covers their estimate plus the **click reserve** (what a click on
@@ -192,6 +196,10 @@ pub struct Request {
     /// Fixed bytes in `need` (and `reduced`) that do not scale with `pixels`
     /// (`per_pixels_above`; 0: the whole estimate scales with `pixels`).
     pub fixed_need: u64,
+    /// P2 work the photographer started (an export's photos): a P1 that is
+    /// only held after its answer (`Broker::settle`) does not hold it back
+    /// (`passes_answers`).
+    pub passes_answers: bool,
 }
 
 impl Request {
@@ -210,7 +218,21 @@ impl Request {
             more: 0,
             pixels: 0,
             fixed_need: 0,
+            passes_answers: false,
         }
+    }
+
+    /// P2 work the photographer started and waits for (an export's photos,
+    /// G74/OBJW4): a run the photographer asked for that is only held after
+    /// its answer (`Broker::settle`: the frame with its mask, the caches a
+    /// follow-up click reuses) does not hold it back. It starts beside that
+    /// hold when the room, which counts what the hold still expects, covers
+    /// it; when it does not, the hold is asked to yield
+    /// ([`Broker::answer_yields`]). Work the app makes in the background as
+    /// P2 (the open photo's saved thumbnail) still waits for the hold.
+    pub fn passes_answers(mut self) -> Self {
+        self.passes_answers = true;
+        self
     }
 
     pub fn per_pixels(self, pixels: u64) -> Self {
@@ -335,6 +357,9 @@ pub struct Held {
     /// How long ago it was cancelled (None: not cancelled). It counts until
     /// it is released: it may still be allocating.
     pub cancelled_for: Option<Duration>,
+    /// Its work is answered and it is only held for what follows
+    /// (`Broker::settle`).
+    pub answered: bool,
 }
 
 /// The unspent part of the reservations `held` with the app at `app_now`:
@@ -517,11 +542,19 @@ pub fn decide(request: &Request, situation: &Situation) -> Decision {
             grant(Plan::Full, situation.reclaimable)
         }
         Class::Export => {
-            // Also a P1 held after its answer (`Broker::settle`). Where
+            // Also a P1 held after its answer (`Broker::settle`), unless this
+            // work passes answers: an export's photo starts beside the
+            // hold when the room (which counts what the hold still expects)
+            // covers it (G74/OBJW4: the next photo waited the whole 15 s
+            // hold after an object click with room to spare). Where
             // masking computations and exports take turns, the click waits
             // only for the export's photos in flight, so the next photo
             // waiting here lets it run first (G74/AISUB1).
-            if situation.asked_waiting || situation.held.iter().any(|h| h.class == Class::Asked) {
+            let asked_holds = situation
+                .held
+                .iter()
+                .any(|h| h.class == Class::Asked && !(request.passes_answers && h.answered));
+            if situation.asked_waiting || asked_holds {
                 return Decision::Wait(Wait::Asked);
             }
             let need = request.need.saturating_add(request.reserve);
@@ -698,9 +731,25 @@ struct Inner {
     /// pixels and fixed base its request scaled with (pixels == 0: none).
     measured: Vec<MeasuredPeak>,
     ledger: Vec<LedgerEntry>,
+    /// How often P2 work that passes answers was short of room beside a P1
+    /// held after its answer (`Broker::answer_yields`).
+    answer_yields: u64,
 }
 
 impl Inner {
+    /// Notes `decision` for `request` with `held`: P2 work that passes
+    /// answers and waits for room beside a P1 held after its answer asks
+    /// that hold to yield (`Broker::answer_yields`).
+    fn note_answer_yield(&mut self, request: &Request, held: &[Held], decision: &Decision) {
+        if request.class == Class::Export
+            && request.passes_answers
+            && matches!(decision, Decision::Wait(Wait::Memory { .. }))
+            && held.iter().any(|h| h.class == Class::Asked && h.answered)
+        {
+            self.answer_yields = self.answer_yields.wrapping_add(1);
+        }
+    }
+
     fn held_estimate_sum(&self) -> u64 {
         self.held
             .iter()
@@ -965,9 +1014,21 @@ impl Broker {
         })
     }
 
+    /// How often P2 work that passes answers ([`Request::passes_answers`]:
+    /// an export's photo) was refused for room beside a P1 held after its
+    /// answer (`settle`). A hold after an answer that sees it change yields:
+    /// it ends and gives back what it counted, so the photo is not held
+    /// back by caches kept for a follow-up click that may never come
+    /// (G74/OBJW4).
+    pub fn answer_yields(&self) -> u64 {
+        self.with(|inner| inner.answer_yields)
+    }
+
     /// `reservation`'s work is answered but what follows it still runs under
     /// it (an AI mask's frame, G74/BRK3): it stays counted and keeps
-    /// speculative work and exports back, but no longer holds back another
+    /// speculative work and P2 work that does not pass answers back
+    /// ([`Request::passes_answers`]: an export's photos start beside it when
+    /// they fit, G74/OBJW4), but no longer holds back another
     /// exclusive request of its class (a second selection of the same
     /// photo the webview waits for before it shows either), and counts only
     /// `still_to_come` beyond what the app grew by since it started (with
@@ -976,6 +1037,7 @@ impl Broker {
         self.with(|inner| {
             if let Some(e) = inner.held.iter_mut().find(|e| e.held.id == reservation.id) {
                 e.held.exclusive = false;
+                e.held.answered = true;
                 let grown = match (e.held.app_at_start, app_now) {
                     (Some(start), Some(now)) => now.saturating_sub(start),
                     _ => 0,
@@ -1188,6 +1250,7 @@ impl Broker {
             };
             let room = room(&situation);
             let decision = decide(&request, &situation);
+            inner.note_answer_yield(&request, &held, &decision);
             if let Some(waiter) = waiter.filter(|_| request.class == Class::Asked) {
                 let smallest = request.reduced.unwrap_or(request.need).min(request.need);
                 let seen = room.saturating_add(situation.reclaimable);
@@ -1373,10 +1436,16 @@ impl Broker {
                     sum.saturating_add(request.need)
                         .saturating_add(request.reserve)
                 }),
+                // They pass answers together or not at all.
+                passes_answers: requests.iter().flatten().all(|r| r.passes_answers),
                 ..Request::new(Class::Export, "export", 0)
             };
-            if !hold && let Decision::Wait(wait) = decide(&combined, &situation) {
-                return Err(wait);
+            if !hold {
+                let decision = decide(&combined, &situation);
+                inner.note_answer_yield(&combined, &held, &decision);
+                if let Decision::Wait(wait) = decision {
+                    return Err(wait);
+                }
             }
             let room = room(&situation);
             Ok(requests.map(|request| {
@@ -1417,6 +1486,7 @@ impl Broker {
                 exclusive: request.exclusive,
                 cancellable: cancel.is_some(),
                 cancelled_for: None,
+                answered: false,
             },
             label: request.label,
             plan,
@@ -1568,6 +1638,7 @@ mod tests {
             exclusive: false,
             cancellable: false,
             cancelled_for: None,
+            answered: false,
         }
     }
 
@@ -2853,6 +2924,81 @@ mod tests {
         }
         drop(subject);
         assert!(!b.asked_active());
+    }
+
+    /// G74/OBJW4: an export's photo (it passes answers) is not held back by
+    /// a click only held after its answer: with room it starts beside the
+    /// hold at once; short of room it waits and asks the hold to yield. The
+    /// click still comes first while it runs or waits, and the open
+    /// photo's saved thumbnail (P2 that does not pass answers) still waits
+    /// for the hold. Lenovo, OBJW1Q2 pair1: the next photo (1108 MB) waited
+    /// 22.5 s for the 15 s hold with 3456 MB free.
+    #[test]
+    fn an_export_photo_passes_a_held_answer_and_asks_it_to_yield_when_short() {
+        let b: &'static Broker = Box::leak(Box::new(Broker::new()));
+        let start = reading(5 * GB, 3 * GB);
+        let click = b
+            .try_reserve(
+                Request::new(Class::Asked, "AI object selection", 2092 * MB)
+                    .exclusive()
+                    .only_when_it_fits(),
+                &|| start,
+                false,
+                Duration::ZERO,
+                None,
+            )
+            .expect("fits");
+        let photo = || Request::new(Class::Export, "export of a photo", 1108 * MB).passes_answers();
+        let thumbnail = Request::new(Class::Export, "saved thumbnail of the open photo", MB);
+        let try_photo = |r: Reading| b.try_reserve(photo(), &|| r, false, Duration::ZERO, None);
+        // While the click runs, the photo waits for it and asks nothing.
+        assert_eq!(try_photo(start).unwrap_err(), Wait::Asked);
+        assert_eq!(b.answer_yields(), 0);
+
+        // Answered: the app kept 1.2 GB (model, encoding, warp), 0.5 GB
+        // (the frame with the mask) is still to come. Room 3.8 − 1.59 − 0.5
+        // = 1.71 GB ≥ 1.108 GB: the photo starts at once beside the hold.
+        let answered = reading(3800 * MB, 4200 * MB);
+        b.settle(&click.reservation, 500 * MB, answered.app);
+        assert!(b.asked_active(), "still held after its answer");
+        let granted = try_photo(answered).expect("an export's photo passes the held answer");
+        assert_eq!(b.answer_yields(), 0, "it fit: the hold keeps its caches");
+        drop(granted);
+        // Background P2 work still waits for the hold.
+        assert_eq!(
+            b.try_reserve(thumbnail, &|| answered, false, Duration::ZERO, None)
+                .unwrap_err(),
+            Wait::Asked
+        );
+        assert_eq!(b.answer_yields(), 0);
+
+        // Short of room (2.9 − 1.59 − 0.5 = 0.81 GB): it waits for memory
+        // and asks the hold to yield, each attempt.
+        let short = reading(2900 * MB, 4200 * MB);
+        assert!(matches!(try_photo(short).unwrap_err(), Wait::Memory { .. }));
+        assert_eq!(b.answer_yields(), 1);
+        // The same through the joint grant of a photo and its Subject part.
+        let subject =
+            Request::new(Class::Export, "AI Subject selection in an export", MB).passes_answers();
+        assert!(matches!(
+            b.try_reserve_exports([Some(photo()), Some(subject)], &|| short)
+                .unwrap_err(),
+            Wait::Memory { .. }
+        ));
+        assert_eq!(b.answer_yields(), 2);
+
+        // A second click that waits comes first again, and asks nothing.
+        let waiting = b.waiting_asked();
+        assert_eq!(try_photo(answered).unwrap_err(), Wait::Asked);
+        drop(waiting);
+        assert_eq!(b.answer_yields(), 2);
+        drop(click);
+        // Without a held answer a short photo asks no hold to yield.
+        assert!(matches!(
+            try_photo(reading(2000 * MB, 3 * GB)).unwrap_err(),
+            Wait::Memory { .. }
+        ));
+        assert_eq!(b.answer_yields(), 2);
     }
 
     fn release_report(reservation: Reservation) -> Released {
