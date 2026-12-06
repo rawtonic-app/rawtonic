@@ -362,14 +362,6 @@ pub struct Held {
     pub answered: bool,
 }
 
-impl Held {
-    /// A run the photographer asked for (P1) that runs, not one only held
-    /// after its answer (`Broker::settle`).
-    pub fn asked_running(&self) -> bool {
-        self.class == Class::Asked && !self.answered
-    }
-}
-
 /// The unspent part of the reservations `held` with the app at `app_now`:
 /// Σ estimates minus what the app grew by since they started. Growth is
 /// shared between reservations that run at once, so it counts once: at
