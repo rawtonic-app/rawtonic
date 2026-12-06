@@ -2515,6 +2515,15 @@ pub fn resolve_unresolved_lens(recipe: &mut Value, source: &Path) -> Result<(), 
 pub fn prepare_recipe_lens(recipe: &mut Value, source: &Path) -> Result<(), String> {
     let new = rawtonic_engine::image_processing::is_new_recipe(recipe);
     let resolved = resolve_unresolved_lens(recipe, source);
+    // A new recipe takes the camera's crop from the file. Facts the previews
+    // registered while the original was disconnected (older than what the
+    // file says, e.g. a Fujifilm RAF's aspect ratio before facts version 23)
+    // end with its reconnect, even if nothing opened the photo since: the
+    // direct export of a never-edited photo never goes through Develop's
+    // `prepare_offline`. A cloud file waiting for its download is not back.
+    if new && rawtonic_engine::lens_recipe::readable(source) {
+        rawtonic_engine::source_facts::forget(&source.to_string_lossy());
+    }
     rawtonic_engine::camera_crop::apply_default(recipe, source);
     let defaults = rawtonic_engine::embedded_lens::apply_default_checked(recipe, source, new);
     record_lightroom_orientation(recipe, source);
@@ -2733,6 +2742,61 @@ mod tests {
         // An edit keeps its own crop.
         let edit = prepared(serde_json::json!({"exposure": 1.0}));
         assert!(edit.get("crop").is_none());
+    }
+
+    /// G28 (CCL1 should_fix): the direct export of a never-edited RAW that
+    /// was disconnected and is back takes the camera's crop from its file,
+    /// not from the facts its previews registered meanwhile (here a crop
+    /// the file does not have, as an older RAF's empty crop is the other
+    /// way round). A photo still offline keeps its previews' facts.
+    #[test]
+    fn a_reconnected_raw_takes_its_new_recipes_crop_from_the_file() {
+        use rawtonic_engine::source_facts::{SourceFacts, VERSION, forget, register, registered};
+        let dir = tempfile::tempdir().unwrap();
+        let photo = dir.path().join("reconnected.dng");
+        std::fs::write(
+            &photo,
+            include_bytes!("../../../third_party/rawler/src/decoders/dng_lossy_jpeg_test.dng"),
+        )
+        .unwrap();
+        let key = photo.to_string_lossy().into_owned();
+        let prepared = || {
+            let mut recipe = serde_json::json!({});
+            let _ = super::prepare_recipe_lens(&mut recipe, &photo);
+            recipe
+        };
+        let from_the_file = prepared();
+        let stale = SourceFacts {
+            version: VERSION,
+            frames: Some(vec![0, 1]),
+            camera_crop: Some(vec![0, 376, 4000, 2248]),
+            ..Default::default()
+        };
+        register(&key, stale);
+        let after_reconnect = prepared();
+        forget(&key);
+        assert_eq!(
+            after_reconnect["crop"], from_the_file["crop"],
+            "the crop of the file, not of the facts registered while it was away"
+        );
+        assert_ne!(after_reconnect["crop"]["y"], 376);
+        assert!(registered(&key).is_none(), "back online: the file again");
+
+        // Still disconnected: what the previews keep stands in for the file.
+        let away = dir.path().join("away.dng");
+        std::fs::rename(&photo, &away).unwrap();
+        register(
+            &key,
+            SourceFacts {
+                version: VERSION,
+                frames: Some(vec![0, 1]),
+                camera_crop: Some(vec![0, 376, 4000, 2248]),
+                ..Default::default()
+            },
+        );
+        let offline = prepared();
+        forget(&key);
+        assert_eq!(offline["crop"]["y"], 376);
     }
 
     #[test]
