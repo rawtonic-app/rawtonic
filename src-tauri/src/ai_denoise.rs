@@ -179,10 +179,8 @@ async fn reserve_fast_load(
     })
     .await
     .unwrap_or(false);
-    crate::memory_broker::reserve_fast_denoise_load(cpu_only, || {
-        cancelled().then_some("cancelled")
-    })
-    .await
+    crate::memory_broker::reserve_fast_denoise_load(cpu_only, || cancelled().then_some("cancelled"))
+        .await
 }
 
 /// Downloads (when `download` is true) and loads the network of `slot`, with
