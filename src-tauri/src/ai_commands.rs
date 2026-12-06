@@ -5408,6 +5408,7 @@ mod tests {
             exclusive: true,
             cancellable: true,
             cancelled_for: None,
+            answered: false,
         }];
         assert_eq!(
             decide(&request, &situation(&ahead, 1_200 * MB)),

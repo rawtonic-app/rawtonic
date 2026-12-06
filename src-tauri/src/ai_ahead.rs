@@ -313,6 +313,7 @@ mod tests {
             exclusive: false,
             cancellable: true,
             cancelled_for: None,
+            answered: false,
         }];
         assert!(matches!(
             decide(&sky, &situation(&decode, lenovo(4 * GB, 2 * GB))),
@@ -350,6 +351,7 @@ mod tests {
             exclusive: true,
             cancellable: false,
             cancelled_for: None,
+            answered: false,
         }];
         assert_eq!(
             decide(&fetch, &situation(&click, lenovo(20 * GB, 3 * GB))),
