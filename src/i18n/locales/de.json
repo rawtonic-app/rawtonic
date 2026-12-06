@@ -2371,6 +2371,7 @@
         "Tauri bundler": "Vorlage für den Windows-NSIS-Installer, angepasst für parallele Installationen für ein einzelnes Konto und für alle Benutzer.",
         "Tauri updater plugin": "„Update installieren“: lädt Manifest und Paket der Version, prüft die Signatur und ersetzt die macOS-App.",
         "trash": "Papierkorb des Systems unter Windows und Linux, mit einer Rawtonic-Änderung, damit der Linux-Papierkorb eine Datei nur auf ihrem eigenen Laufwerk verschiebt und nie auf ein anderes kopiert.",
+        "wgpu-hal": "Grafik-Backends von wgpu, mit einer Rawtonic-Änderung, damit OpenGL so viele Texturen pro Shader anbietet, wie der Treiber hat, und auf lange Shader-Kompilate wartet.",
         "x509-parser": "Lesen von Signaturzertifikaten (Unterzeichner, Gültigkeit, erlaubte Verwendungen).",
         "YuNet": "Findet Gesichter für Personenmasken (Shiqi Yu und andere).",
         "zune-jpegxl": "Verlustfreier JPEG-XL-Export (Caleb Etemesi)."

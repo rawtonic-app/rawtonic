@@ -2272,6 +2272,7 @@
         "Tauri bundler": "Windows NSIS 安装程序模板，经过调整，支持仅为当前用户安装的版本与为所有用户安装的版本并存。",
         "Tauri updater plugin": "“安装更新”：获取版本的清单和更新包，检查其签名并替换 macOS 应用。",
         "trash": "Windows 和 Linux 的系统废纸篓，含 Rawtonic 的修改：Linux 废纸篓只在文件所在的驱动器内移动文件，绝不复制到其他驱动器。",
+        "wgpu-hal": "wgpu 的图形后端，包含 Rawtonic 的修改，使 OpenGL 按驱动程序的能力提供每个着色器的纹理数量，并等待耗时较长的着色器编译。",
         "x509-parser": "读取签名证书（签名者、有效期、允许的用途）。",
         "YuNet": "Finds faces for People masks (Shiqi Yu et al.).",
         "zune-jpegxl": "Lossless JPEG XL export (Caleb Etemesi)."
