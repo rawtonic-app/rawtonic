@@ -345,7 +345,7 @@ export function useQuickAdjust(active: boolean) {
         return;
       }
       if (e.key === 'Shift') modifiers(e);
-      if (ended && !held && eventCode(e) === ended.code) {
+      if (ended && eventCode(e) === ended.code) {
         if (ended.clear) clearTimeout(ended.clear);
         ended.clear = setTimeout(forgetEnded, REPEAT_GAP_MS);
         return;

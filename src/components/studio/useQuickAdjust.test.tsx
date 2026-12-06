@@ -385,6 +385,24 @@ describe('keys pressed during a hold', () => {
     vi.advanceTimersByTime(100);
   });
 
+  it('sees the letter let go while another slider key is held, so the next press holds again', () => {
+    vi.useFakeTimers();
+    hook();
+    down('q', 'KeyQ');
+    down('Control', 'ControlLeft', { ctrlKey: true });
+    up('Control', 'ControlLeft');
+    down('w', 'KeyW');
+    up('q', 'KeyQ');
+    arrow('ArrowUp');
+    up('w', 'KeyW');
+    vi.advanceTimersByTime(100);
+    down('q', 'KeyQ');
+    arrow('ArrowUp');
+    expect(editor().adjustments.exposure).toBeCloseTo(0.1);
+    up('q', 'KeyQ');
+    vi.advanceTimersByTime(100);
+  });
+
   it('lets a letter start a hold again after Ctrl ended it and the letter was let go', () => {
     vi.useFakeTimers();
     hook();
