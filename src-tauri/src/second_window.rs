@@ -511,6 +511,7 @@ fn set_photo(
                     area: inner.area,
                 }],
                 None,
+                None,
             );
             display.set_multi_view_zoom(inner.zoom);
         }
@@ -1540,6 +1541,7 @@ pub(crate) fn resized(
                         &context.queue,
                         None,
                         vec![MultiViewCell { path, area }],
+                        None,
                         None,
                     );
                     display.set_multi_view_zoom(zoom);

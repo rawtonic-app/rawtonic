@@ -184,6 +184,13 @@ describe('multi view', () => {
     expect(sent[0].area[2]).toBeCloseTo(parseFloat(first.style.width) * 2);
   });
 
+  it('sends the webview page in the same device pixels as the native cells', () => {
+    stage();
+    expect(setMultiViewCalls().at(-1)?.[1]).toMatchObject({
+      page: { width: window.innerWidth * 2, height: window.innerHeight * 2 }
+    });
+  });
+
   it('shows one photograph alone and tells the display to leave the multi view', () => {
     const { container, rerender } = stage();
     expect(cells(container)).toHaveLength(3);

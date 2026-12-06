@@ -133,6 +133,7 @@ impl BrowserView {
         _primary: Option<String>,
         cells: Vec<MultiViewCell>,
         _zooms: Option<CellZooms>,
+        _page: Option<[f32; 2]>,
     ) {
         self.show(cells.into_iter().next().map(|cell| cell.path));
     }
