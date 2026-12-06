@@ -2774,13 +2774,14 @@ mod tests {
         };
         register(&key, stale);
         let after_reconnect = prepared();
+        let dropped = registered(&key).is_none();
         forget(&key);
         assert_eq!(
             after_reconnect["crop"], from_the_file["crop"],
             "the crop of the file, not of the facts registered while it was away"
         );
         assert_ne!(after_reconnect["crop"]["y"], 376);
-        assert!(registered(&key).is_none(), "back online: the file again");
+        assert!(dropped, "back online: the file again");
 
         // Still disconnected: what the previews keep stands in for the file.
         let away = dir.path().join("away.dng");
