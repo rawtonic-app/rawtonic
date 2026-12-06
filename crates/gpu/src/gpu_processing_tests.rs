@@ -29831,6 +29831,120 @@ fn dehaze_version_5_boosts_warm_neutrals_less() {
     );
 }
 
+/// Dehaze version 6 (`apply_clarity_dehaze_v6`, task CLDH3): with Clarity
+/// and Dehaze both raised a RAW under the Camera Raw look darkens its darker
+/// mid tones (L* 20–50) by a few L* more than version 5 and keeps the order
+/// of tones; every other combination, and Classic and AgX, render exactly as
+/// version 5 (notes: benchmark-results/cldh2-2026-12-06).
+#[test]
+#[ignore = "requires a native GPU; Clarity × Dehaze of Dehaze version 6"]
+fn dehaze_version_6_darkens_raised_clarity_with_dehaze_only() {
+    let context = context();
+    let (width, height) = (2048u32, 8u32);
+    let processor = GpuProcessor::new(context.clone(), width, height).unwrap();
+    // A grey ramp over 12 EV.
+    let levels: Vec<f32> = (0..height)
+        .flat_map(|_| 0..width)
+        .map(|x| (2.0f32).powf(-11.0 + 12.0 * x as f32 / (width - 1) as f32))
+        .collect();
+    let view = grey_texture(&context, width, height, &levels);
+    let render = |recipe: serde_json::Value, version: u64, look: (u32, f32)| {
+        let mut recipe = recipe;
+        recipe["clarityVersion"] = json!(5);
+        recipe["dehazeVersion"] = json!(version);
+        render_raw_look(&processor, &view, (width, height), &recipe, look)
+    };
+    let camera_raw = (3, 2.0);
+    for (recipe, look) in [
+        (json!({}), camera_raw),
+        (json!({"clarity": 50}), camera_raw),
+        (json!({"dehaze": 50}), camera_raw),
+        (json!({"clarity": -50, "dehaze": 50}), camera_raw),
+        (json!({"clarity": 50, "dehaze": -50}), camera_raw),
+        (json!({"clarity": 50, "dehaze": 50}), (0, 0.0)),
+        (json!({"clarity": 50, "dehaze": 50}), (1, 0.0)),
+    ] {
+        assert!(
+            render(recipe.clone(), 5, look) == render(recipe.clone(), 6, look),
+            "{recipe} under look {look:?} renders as version 5"
+        );
+    }
+    // Row 0's L* per column (16-bit sRGB codes).
+    let lstar = |pixels: &[[u16; 3]], x: usize| {
+        let p = pixels[x];
+        let y = 0.2126 * srgb_code_to_linear(p[0])
+            + 0.7152 * srgb_code_to_linear(p[1])
+            + 0.0722 * srgb_code_to_linear(p[2]);
+        if y > 0.008856 {
+            116.0 * y.cbrt() - 16.0
+        } else {
+            903.3 * y
+        }
+    };
+    let both = json!({"clarity": 50, "dehaze": 50});
+    let (v5, v6) = (
+        render(both.clone(), 5, camera_raw),
+        render(both, 6, camera_raw),
+    );
+    let mut darker = Vec::new();
+    for x in (0..width as usize).step_by(8) {
+        let l5 = lstar(&v5, x);
+        if (20.0..50.0).contains(&l5) {
+            darker.push(l5 - lstar(&v6, x));
+        }
+    }
+    assert!(!darker.is_empty(), "the ramp reaches L* 20–50");
+    let mean = darker.iter().sum::<f64>() / darker.len() as f64;
+    println!(
+        "L* 20–50: version 6 darker by {mean:.2} on average over {} columns",
+        darker.len()
+    );
+    assert!(
+        (1.0..6.0).contains(&mean) && darker.iter().all(|d| *d > 0.0),
+        "version 6 darkens L* 20–50 by a few L* ({mean:.2})"
+    );
+    // Also strong and mixed amounts (not measured; review CLDH3 r1: scaled 4×
+    // the curve turned shadows over and crushed them to black): tones keep
+    // their order, and nothing version 5 leaves above black goes to black.
+    for both in [
+        json!({"clarity": 50, "dehaze": 50}),
+        json!({"clarity": 75, "dehaze": 75}),
+        json!({"clarity": 100, "dehaze": 100}),
+        json!({"clarity": 100, "dehaze": 25}),
+        json!({"clarity": 25, "dehaze": 100}),
+    ] {
+        let (v5, v6) = (
+            render(both.clone(), 5, camera_raw),
+            render(both.clone(), 6, camera_raw),
+        );
+        if let Some((excess, x, k, c, ev)) =
+            worst_tone_reversal(&v6[..width as usize], 16..width as usize, 64)
+        {
+            panic!(
+                "{both}: version 6 reverses tones: channel {c} falls {ev:.3} EV over {k} steps at {x} ({excess:.1}× the limit)"
+            );
+        }
+        // Near black (L* below 10) stays as version 5 leaves it (review
+        // CLDH3 r2: darkening there clipped detail).
+        for x in 0..width as usize {
+            if lstar(&v5, x) < 9.5 {
+                assert!(
+                    (lstar(&v6, x) - lstar(&v5, x)).abs() < 0.05,
+                    "{both}: column {x} near black moves (version 5 L* {:.2}, version 6 {:.2})",
+                    lstar(&v5, x),
+                    lstar(&v6, x)
+                );
+            }
+            assert!(
+                lstar(&v5, x) < 2.0 || lstar(&v6, x) > 0.5 * lstar(&v5, x),
+                "{both}: column {x} goes to black (version 5 L* {:.2}, version 6 {:.2})",
+                lstar(&v5, x),
+                lstar(&v6, x)
+            );
+        }
+    }
+}
+
 /// Lowered Dehaze of version 2 (`dehazeVersion`): the key alone and raised
 /// Dehaze render exactly as version 1; lowering lifts black much further,
 /// keeps flattening fine contrast below −50 (version 1 stops there), fades

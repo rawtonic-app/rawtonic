@@ -24,8 +24,8 @@ afterEach(() => {
 });
 
 it.each([
-  { name: 'Lightroom travel', dehaze: 35, shadows: 95, whites: 100, localDehaze: undefined, own: {}, version: 5 },
-  { name: 'Lightroom mask travel', dehaze: 0, shadows: 0, whites: 0, localDehaze: 95, own: {}, version: 5 },
+  { name: 'Lightroom travel', dehaze: 35, shadows: 95, whites: 100, localDehaze: undefined, own: {}, version: 6 },
+  { name: 'Lightroom mask travel', dehaze: 0, shadows: 0, whites: 0, localDehaze: 95, own: {}, version: 6 },
   // An edit saved with Clarity 2–4 renders Dehaze as version 3: the layer's
   // Lightroom +100 lands at version 3's +65, as it did before Dehaze 5.
   {
