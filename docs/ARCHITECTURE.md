@@ -641,7 +641,9 @@ process after that (`runtime::driver_compile`: the pipelines compiled after the 
 variants; issue #1403, Mesa's Vulkan driver on an Intel Iris Xe, Linux, ended the app twice right after the
 first display variant, after the flag was gone); after a crash the next start leaves those backends out with a notice, the one after retries the
 choice once, a second crash keeps the fallback until Preferences → Processing → Use automatic again; a run that
-ended in a driver compile keeps it at once when another backend is left (a retry there would meet the same
+ended in a driver compile keeps it at once when another backend that can develop photos is left (not OpenGL: wgpu's
+OpenGL backend allows 16 sampled textures per shader stage, the processor's main layout uses 21, so on Linux such a
+crash keeps its one retry; a retry there would meet the same
 shader and driver; the flag records only where the run ended, so a kill there counts the same; issue #1168, Intel's
 Windows Vulkan driver; also a `fellBack` state an earlier version saved after such a crash; intended: exports then render
 on the kept backend and can differ slightly from Vulkan's, DXF1), and a start where the fallback cannot start releases

@@ -28,7 +28,9 @@
 //! and driver again too (issue #1403: Mesa's Vulkan driver on an
 //! Intel Iris Xe, Linux, ended the app twice right after the first display
 //! variant, when the flag was already gone, so the guard never saw it). Any
-//! end of the run during such a compile counts the same as at start.
+//! end of the run during such a compile counts the same as at start. OpenGL
+//! is no backend to keep at once (`repeats_at_every_start`: its pipelines
+//! cannot be created), so on Linux such a crash keeps its one retry.
 //!
 //! A start where the guard left backends out and no backend started
 //! (`note_fallback_failed`) releases the exclusion: the next start tries
@@ -505,13 +507,23 @@ pub(crate) fn decide(
 /// A quit during the compile is no crash (`quit_requested`); a kill then
 /// (Task Manager) looks the same as a crash, and the fallback stays until
 /// Preferences → Use automatic again.
+///
+/// OpenGL does not count as such a backend: a device starts there, but
+/// wgpu's OpenGL backend allows 16 sampled textures per shader stage
+/// (wgpu-hal 30, `MAX_TEXTURE_SLOTS`) and the processor's main layout uses
+/// 21 (more than 16 since 2026-11-30, V25P1), so its processing pipelines
+/// cannot be created and photos are not developed (INTEL2: Mesa's OpenGL,
+/// llvmpipe). Where OpenGL is all that is left (Linux), a compile crash
+/// keeps its one retry: a run that ended in a compile for another reason
+/// (a kill) costs one start, a driver that crashes again keeps OpenGL,
+/// which at least does not crash.
 fn repeats_at_every_start(
     stage: &str,
     crashed: Backends,
     left_out: Backends,
     usable: Backends,
 ) -> bool {
-    stage == COMPILE_STAGE && !crashed.is_empty() && !(usable - left_out).is_empty()
+    stage == COMPILE_STAGE && !crashed.is_empty() && !(usable - left_out - Backends::GL).is_empty()
 }
 
 /// The start could start no backend while the guard left some out: the
@@ -985,30 +997,18 @@ mod tests {
             ]
         );
 
-        // The next start (Linux: Vulkan and OpenGL; Vulkan chosen).
+        // The next start (Linux: Vulkan and OpenGL; Vulkan chosen) leaves
+        // Vulkan out although it is the choice, and says so.
         let linux = Backends::VULKAN | Backends::GL;
         let (decision, log) = at_start(dir.path(), Some("vulkan"), true, linux, TODAY, |_| false);
         assert!(!flag.exists(), "the ended run's flag is read once");
         assert_eq!(decision.avoid, Backends::VULKAN);
-        assert_eq!(decision.next.step, Step::Kept);
-        assert!(decision.next.kept_at_once);
         assert_eq!(decision.next.preference.as_deref(), Some("vulkan"));
-        assert_eq!(
-            decision.notice,
-            Some(Notice::FellBack {
-                crashed: "vulkan".into(),
-                stage: COMPILE_STAGE.into(),
-                avoid: "vulkan".into(),
-                kept: true,
-                kept_at_once: true
-            })
-        );
         assert!(
             log.iter()
                 .any(|line| line.contains("compile step, backends: vulkan")),
             "{log:?}"
         );
-        // The device then starts on OpenGL although Vulkan is the choice.
         #[cfg(not(target_os = "windows"))]
         assert_eq!(
             rawtonic_gpu::device_start::backend_tiers(
@@ -1017,11 +1017,100 @@ mod tests {
             ),
             [Backends::GL]
         );
-        // Kept at the starts after, quietly, until the user turns it back.
+        // OpenGL cannot develop photos (`repeats_at_every_start`): not kept
+        // at once; the start after tries Vulkan again, once.
+        assert_eq!(decision.next.step, Step::FellBack);
+        assert_eq!(
+            decision.notice,
+            Some(Notice::FellBack {
+                crashed: "vulkan".into(),
+                stage: COMPILE_STAGE.into(),
+                avoid: "vulkan".into(),
+                kept: false,
+                kept_at_once: false
+            })
+        );
+        let (retry, _) = at_start(dir.path(), Some("vulkan"), true, linux, TODAY, |_| false);
+        assert_eq!(retry.avoid, Backends::empty());
+        assert_eq!(retry.next.step, Step::Retrying);
+        // The retry ends in a compile again (the second crash of #1403):
+        // OpenGL is kept from then on, until the user turns it back.
+        on(&keeper, &flag, |s| s.compiling = false);
+        on(&keeper, &flag, |s| s.compiling = true);
+        let (kept, _) = at_start(dir.path(), Some("vulkan"), true, linux, TODAY, |_| false);
+        assert_eq!(kept.avoid, Backends::VULKAN);
+        assert_eq!(kept.next.step, Step::Kept);
+        assert!(matches!(
+            kept.notice,
+            Some(Notice::FellBack {
+                kept: true,
+                kept_at_once: false,
+                ..
+            })
+        ));
         let (later, _) = at_start(dir.path(), Some("vulkan"), true, linux, TODAY, |_| false);
         assert_eq!(later.avoid, Backends::VULKAN);
         assert_eq!(later.next.step, Step::Kept);
         assert_eq!(later.notice, None);
+        // Where a backend that develops photos is left (Windows: DX12), the
+        // same run is kept at once.
+        on(&keeper, &flag, |s| s.compiling = false);
+        on(&keeper, &flag, |s| s.compiling = true);
+        let windows = tempfile::tempdir().unwrap();
+        std::fs::rename(&flag, windows.path().join(FLAG_FILE)).unwrap();
+        let (dx12, _) = at_start(
+            windows.path(),
+            Some("vulkan"),
+            false,
+            WINDOWS,
+            TODAY,
+            |_| false,
+        );
+        assert_eq!(dx12.avoid, Backends::VULKAN);
+        assert_eq!(dx12.next.step, Step::Kept);
+        assert!(dx12.next.kept_at_once);
+    }
+
+    /// OpenGL is never what a compile crash is kept on at once (its
+    /// pipelines cannot be created); with DX12 or Vulkan left it is.
+    #[test]
+    fn open_gl_alone_is_no_backend_to_keep_at_once() {
+        let compile = crash_in(COMPILE_STAGE, Backends::VULKAN);
+        let all = Backends::VULKAN | Backends::GL | Backends::DX12;
+        for (usable, at_once) in [
+            (Backends::VULKAN | Backends::GL, false),
+            (Backends::VULKAN | Backends::DX12, true),
+            (all, true),
+        ] {
+            let decision = decide(
+                &GuardState::default(),
+                Some(&compile),
+                None,
+                true,
+                usable,
+                TODAY,
+            );
+            assert_eq!(decision.avoid, Backends::VULKAN, "{usable:?}");
+            assert_eq!(decision.next.kept_at_once, at_once, "{usable:?}");
+        }
+        // An earlier version's saved compile crash with only OpenGL left
+        // keeps its retry too.
+        let saved = GuardState {
+            step: Step::FellBack,
+            avoid: "vulkan".into(),
+            crashed: "vulkan".into(),
+            crashed_stage: COMPILE_STAGE.into(),
+            ..GuardState::default()
+        };
+        let linux = decide(
+            &saved,
+            None,
+            None,
+            true,
+            Backends::VULKAN | Backends::GL,
+            TODAY,
+        );
+        assert_eq!(linux.next.step, Step::Retrying);
     }
 
     /// A new device's steps (after a lost device) name the flag while they
