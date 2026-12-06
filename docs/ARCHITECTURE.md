@@ -645,10 +645,11 @@ variants; step `compile` until no compile ran for 5 s after the start's own step
 #1403, Mesa's Vulkan driver on an Intel Iris Xe, Linux, ended the app twice right after the first display variant,
 after the flag was gone); after a crash the next start leaves those backends out with a notice, the one after retries the
 choice once, a second crash keeps the fallback until Preferences → Processing → Use automatic again; a run that
-ended in a driver compile keeps it at once when another backend that can develop photos is left and starts (OpenGL
-never: wgpu's OpenGL backend allows 16 sampled textures per shader stage, the processor's main layout uses 21, so on
+ended in a driver compile keeps it at once when another backend than OpenGL is left and starts (OpenGL never: the
+last resort, and the processor's main layout binds 21 sampled textures per shader stage, which a driver with fewer
+texture units cannot run; wgpu offered 16 on every OpenGL driver until the `vendor/wgpu-hal` patch, GL16; so on
 Linux a crash in the start's compiles gets one start on OpenGL, the retry and then OpenGL kept, while a crash in a
-later compile never keeps OpenGL, so one photo does not take every photo away; a retry there would meet the same
+later compile never keeps OpenGL, so one photo does not move every photo to it; a retry there would meet the same
 shader and driver; the flag records only where the run ended, so a kill there counts the same; issue #1168, Intel's
 Windows Vulkan driver; also a `fellBack` state an earlier version saved after such a crash; intended: exports then render
 on the kept backend and can differ slightly from Vulkan's, DXF1), and a start where the fallback cannot start releases

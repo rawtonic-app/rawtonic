@@ -31,11 +31,12 @@
 //! end of the run during such a compile counts the same as at start. The
 //! start's compiles (up to `START_COMPILES_QUIET` without one) are named
 //! `COMPILE_STAGE`, later ones (a photo's own variant) `LATER_COMPILE_STAGE`.
-//! OpenGL develops no photo (its pipelines cannot be created), so it is
-//! never kept at once: on Linux a crash in the start's compiles gets one
-//! start on OpenGL, the retry, and OpenGL after a second one (no crash at
-//! every start); a crash in a later compile never keeps OpenGL
-//! (`only_open_gl_left`), so one photo does not take every photo away.
+//! OpenGL is Linux's last resort (and develops nothing on a driver
+//! with too few texture units, `repeats_at_every_start`), so it is never
+//! kept at once: on Linux a crash in the start's compiles gets one start on
+//! OpenGL, the retry, and OpenGL after a second one (no crash at every
+//! start); a crash in a later compile never keeps OpenGL
+//! (`only_open_gl_left`), so one photo does not move every photo to it.
 //!
 //! A start where the guard left backends out and no backend started
 //! (`note_fallback_failed`) releases the exclusion: the next start tries
@@ -508,7 +509,7 @@ pub(crate) fn decide(
                 // the next start tries the user's choice again.
                 Step::Clean | Step::FellBack => (Step::FellBack, false),
                 // A later compile crashed again where only OpenGL is left:
-                // one start on it, never kept (it develops no photo, and
+                // one start on it, never kept (the last resort, and
                 // the crash may belong to one photo's own variant).
                 Step::Retrying if open_gl_only => (Step::FellBack, false),
                 // The user's choice crashed again: kept.
@@ -587,15 +588,14 @@ pub(crate) fn decide(
 /// (Task Manager) looks the same as a crash, and the fallback stays until
 /// Preferences → Use automatic again.
 ///
-/// OpenGL does not count as such a backend: a device starts there, but
-/// wgpu's OpenGL backend allows 16 sampled textures per shader stage
-/// (wgpu-hal 30, `MAX_TEXTURE_SLOTS`) and the processor's main layout uses
-/// 21 (more than 16 since 2026-11-30, V25P1), so its processing pipelines
-/// cannot be created and photos are not developed (INTEL2: Mesa's OpenGL,
-/// llvmpipe). Where OpenGL is all that is left (Linux), a crash in the
-/// start's compiles keeps its one retry and then OpenGL, which does not
-/// crash at every start; a crash in a later compile (a photo's own
-/// variant) never keeps it (`only_open_gl_left`).
+/// OpenGL does not count as such a backend: it is the last resort,
+/// and the processor's main layout binds 21 sampled textures per shader
+/// stage, which an OpenGL driver with fewer texture units cannot run
+/// (Mesa's and NVIDIA's have 32; wgpu offered 16 on every driver until
+/// GL16 patched it, `vendor/wgpu-hal`). Where OpenGL is all that is left
+/// (Linux), a crash in the start's compiles keeps its one retry and then
+/// OpenGL, which does not crash at every start; a crash in a later compile
+/// (a photo's own variant) never keeps it (`only_open_gl_left`).
 fn repeats_at_every_start(
     stage: &str,
     crashed: Backends,
@@ -1112,8 +1112,8 @@ mod tests {
     /// issue #1403 (Linux, Mesa's Vulkan driver on an Intel Iris Xe,
     /// Vulkan chosen in Preferences): the app ended right after the first
     /// display variant compiled, twice, while the pipelines held for it
-    /// compiled. The flag now names that compile. OpenGL develops no photo,
-    /// so it is not kept at once, but after the retry crashed too it is:
+    /// compiled. The flag now names that compile. OpenGL, the last
+    /// resort, is not kept at once, but after the retry crashed too it is:
     /// the app no longer ends at every second start.
     #[test]
     fn a_crash_in_the_start_compiles_after_the_first_display_variant_is_noticed() {
@@ -1239,8 +1239,8 @@ mod tests {
         assert!(dx12.next.kept_at_once);
     }
 
-    /// OpenGL is never what a compile crash is kept on at once (its
-    /// pipelines cannot be created); with DX12 or Vulkan left it is.
+    /// OpenGL is never what a compile crash is kept on at once (the
+    /// last resort); with DX12 or Vulkan left it is.
     #[test]
     fn open_gl_alone_is_no_backend_to_keep_at_once() {
         let all = Backends::VULKAN | Backends::GL | Backends::DX12;

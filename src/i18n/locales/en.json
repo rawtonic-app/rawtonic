@@ -2371,6 +2371,7 @@
         "Tauri bundler": "Windows NSIS installer template, adapted for side-by-side per-user and all-users installs.",
         "Tauri updater plugin": "Install update: fetches the release manifest and package, checks its signature and replaces the macOS app.",
         "trash": "System Trash on Windows and Linux, with a Rawtonic change so Linux's Trash moves a file only on its own drive and never copies it to another.",
+        "wgpu-hal": "wgpu's graphics backends, with a Rawtonic change so OpenGL offers as many textures per shader as the driver has and waits for long shader compiles.",
         "x509-parser": "Reading signing certificates (signer, validity, allowed uses).",
         "YuNet": "Finds faces for People masks (Shiqi Yu et al.).",
         "zune-jpegxl": "Lossless JPEG XL export (Caleb Etemesi)."

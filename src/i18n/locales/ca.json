@@ -2510,6 +2510,7 @@
         "Tauri bundler": "Plantilla de l’instal·lador NSIS per a Windows, adaptada perquè una instal·lació individual pugui coexistir amb una per a tots els usuaris.",
         "Tauri updater plugin": "«Instal·la l’actualització»: obté el manifest i el paquet de la versió, en comprova la signatura i substitueix l’app de macOS.",
         "trash": "Paperera del sistema a Windows i Linux, amb un canvi de Rawtonic perquè la paperera de Linux només mogui un fitxer dins de la seva unitat i mai no el copiï a una altra.",
+        "wgpu-hal": "Backends gràfics de wgpu, amb un canvi de Rawtonic perquè OpenGL ofereixi tantes textures per shader com té el controlador i esperi les compilacions llargues de shaders.",
         "x509-parser": "Lectura de certificats de signatura (signant, validesa, usos permesos).",
         "YuNet": "Finds faces for People masks (Shiqi Yu et al.).",
         "zune-jpegxl": "Lossless JPEG XL export (Caleb Etemesi)."
