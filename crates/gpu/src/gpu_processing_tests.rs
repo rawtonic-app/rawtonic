@@ -29924,7 +29924,17 @@ fn dehaze_version_6_darkens_raised_clarity_with_dehaze_only() {
                 "{both}: version 6 reverses tones: channel {c} falls {ev:.3} EV over {k} steps at {x} ({excess:.1}× the limit)"
             );
         }
+        // Near black (L* below 10) stays as version 5 leaves it (review
+        // CLDH3 r2: darkening there clipped detail).
         for x in 0..width as usize {
+            if lstar(&v5, x) < 9.5 {
+                assert!(
+                    (lstar(&v6, x) - lstar(&v5, x)).abs() < 0.05,
+                    "{both}: column {x} near black moves (version 5 L* {:.2}, version 6 {:.2})",
+                    lstar(&v5, x),
+                    lstar(&v6, x)
+                );
+            }
             assert!(
                 lstar(&v5, x) < 2.0 || lstar(&v6, x) > 0.5 * lstar(&v5, x),
                 "{both}: column {x} goes to black (version 5 L* {:.2}, version 6 {:.2})",
