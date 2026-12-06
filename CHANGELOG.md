@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- **The import dialog's thumbnails of Canon CR3, Panasonic RW2 and Olympus/OM System ORF RAWs read only their embedded preview from a memory card instead of the whole file.** For example 0.5 instead of 41 MB for a Canon EOS R5 CR3 (its thumbnail now comes from the small preview the camera stores beside the large one), about 1 instead of 15–24 MB for a Panasonic RW2 and 1.6 instead of 18 MB for an Olympus ORF; on a slow card reader the thumbnails of these photos appear correspondingly sooner. Canon CR3s shot in HDR (HEIF) mode are made as before.
+- **The import dialog's thumbnails of Canon CR3, Panasonic RW2 and Olympus/OM System ORF RAWs on a memory card are made from the file's structure and embedded preview instead of the whole file.** Measured with copies in a card-like folder on a USB drive, read cold one after another: about 0.5 instead of 41 MB read for a Canon EOS R5 CR3 (its thumbnail now comes from the smaller preview the camera stores beside the large one), about 0.7–1 instead of 15–24 MB for a Panasonic RW2 and 1.6 instead of 18 MB for an Olympus ORF. From a slow card reader these thumbnails should appear sooner; that was not timed on a real card. Canon CR3s shot in HDR (HEIF) mode are made as before.
 
 ## 0.1.0-alpha.26 — 2026-12-06
 
