@@ -2401,7 +2401,7 @@ impl Origin {
 /// click under an export waited 61-67 s for that fetch and the graph's
 /// build, about 31 s with both done). Never for a Sky mask made ahead or a
 /// pending one from opening a photo, applying a preset or pasting/syncing
-/// settings; opening the masking tools fetches nothing (PRIVACY.md).
+/// settings. An explicit tool opening uses `prefetch_low_peak_subject`.
 /// After the fetch, later Subject masks (also a pending one at export)
 /// run the low-peak graph, as after a
 /// Subject request's fetch before: which file is installed decides the
@@ -3426,6 +3426,13 @@ async fn precompute(
             Err(e.into())
         }
     }
+}
+
+/// The photographer opened the masking tools. The installed model continues
+/// to serve while its upgrade downloads under the existing background budget.
+#[tauri::command]
+pub async fn prefetch_low_peak_subject(app_handle: tauri::AppHandle) {
+    crate::ai_processing::fetch_low_peak_subject_in_background(&app_handle);
 }
 
 /// Subject/Background ahead of the click (`precompute`): asked for when the

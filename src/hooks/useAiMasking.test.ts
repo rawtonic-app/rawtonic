@@ -1491,6 +1491,27 @@ describe('Subject computed ahead when the masking tools open', () => {
     expect(info).toHaveBeenCalledWith('AI masks: not requested ahead, the photo is not ready');
   });
 
+  it('requests the Subject upgrade only on explicit tool opening and keeps computing masks on failure', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const failure = new Error('offline');
+    invoke.mockImplementation((command: string) =>
+      command === 'prefetch_low_peak_subject' ? Promise.reject(failure) : Promise.resolve('ready')
+    );
+    photo('/s/a.NEF');
+    useUIStore.setState({ activePanel: Panel.Masks });
+    renderHook(() => useAiMasking());
+    pointAtMaskingTools();
+    await waitFor(() => expect(calls('precompute_ai_subject_mask')).toHaveLength(1));
+    expect(calls('prefetch_low_peak_subject')).toHaveLength(0);
+
+    act(() => photo('/s/b.NEF'));
+    openMaskingTools();
+    expect(calls('prefetch_low_peak_subject')).toEqual([['prefetch_low_peak_subject']]);
+    await waitFor(() => expect(warn).toHaveBeenCalledWith('Subject model prefetch failed:', failure));
+    await waitFor(() => expect(pathsOf('precompute_ai_subject_mask')).toContain('/s/b.NEF'));
+    warn.mockRestore();
+  });
+
   it('starts once the masking tools open, not on opening a photo', async () => {
     // The background run stays open until the photo changes.
     invoke.mockImplementation((command: string) =>

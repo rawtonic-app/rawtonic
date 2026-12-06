@@ -191,6 +191,7 @@ export enum Invokes {
   ApplyFaceRetouchToPaths = 'apply_face_retouch_to_paths',
   GenerateAiSubjectMask = 'generate_ai_subject_mask',
   PrecomputeAiSubjectMask = 'precompute_ai_subject_mask',
+  PrefetchLowPeakSubject = 'prefetch_low_peak_subject',
   PrecomputeAiForegroundMask = 'precompute_ai_foreground_mask',
   PrecomputeAiSkyMask = 'precompute_ai_sky_mask',
   PreloadAiMaskModels = 'preload_ai_mask_models',

@@ -1212,6 +1212,7 @@ fn start(args: Vec<String>) {
             library_removal::library_set_removed,
             ai_commands::generate_ai_subject_mask,
             ai_commands::precompute_ai_subject_mask,
+            ai_commands::prefetch_low_peak_subject,
             ai_commands::precompute_ai_foreground_mask,
             ai_commands::precompute_ai_sky_mask,
             ai_commands::admit_ai_ahead_work,
