@@ -1480,7 +1480,7 @@ impl ExportLanes {
         // The render stack, not the 2 MiB default: renders on RADV
         // overflowed it (`RENDER_STACK_SIZE`, gap G74).
         let pools = rawtonic_export::workers::lane_pools(workers, threads, "export", move || {
-            lower_thread_priority();
+            below_editor_priority();
             if let Some(cpus) = run.upgrade() {
                 cpus.add_current_thread();
             }
@@ -1548,6 +1548,36 @@ pub(crate) fn lower_thread_priority() {
 
 #[cfg(not(target_os = "linux"))]
 pub(crate) fn lower_thread_priority() {}
+
+/// Puts the calling thread below the editor's threads, on the same cores:
+/// Linux as `lower_thread_priority`, Windows two steps below normal
+/// (`THREAD_PRIORITY_LOWEST`). macOS keeps the default: its lower classes
+/// move threads to the efficiency cores.
+///
+/// The export's workers: on Windows they ran at normal priority, and an AI
+/// object click's CPU encoder beside two of them took 13–15 s to its
+/// models and encoding against 6 s alone (Lenovo, SAM2.1 Tiny). On a
+/// 12-thread PC the same encoder beside a 2-worker export of 8 RAWs took
+/// 5.9 s at normal priority, 4.2 s on idle time, 2.6 s alone; the export
+/// without the click took 11.6 and 11.8 s (notes:
+/// benchmark-results/objw6-2026-12-06). Also the drag scopes' threads
+/// (`editor_preview`).
+pub(crate) fn below_editor_priority() {
+    #[cfg(target_os = "linux")]
+    lower_thread_priority();
+    #[cfg(windows)]
+    {
+        use windows::Win32::System::Threading::{
+            GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_LOWEST,
+        };
+        // SAFETY: changes the calling thread's own priority; the
+        // pseudo-handle needs no closing.
+        if let Err(error) = unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_LOWEST) }
+        {
+            log::warn!("Could not lower a thread's priority: {error}");
+        }
+    }
+}
 
 /// One recipe of an export run: its settings, where its files go and the
 /// queued job that records its photos.
@@ -5947,6 +5977,44 @@ mod tests {
         assert_eq!(policy, libc::SCHED_IDLE);
         // SAFETY: as above, for this thread, which keeps its policy.
         assert_eq!(unsafe { libc::sched_getscheduler(0) }, libc::SCHED_OTHER);
+    }
+
+    /// The calling thread's priority as `below_editor_priority` sets it
+    /// (Linux the policy, Windows the priority level).
+    #[cfg(target_os = "linux")]
+    fn thread_priority() -> i32 {
+        // SAFETY: reads the calling thread's own policy.
+        unsafe { libc::sched_getscheduler(0) }
+    }
+
+    #[cfg(windows)]
+    fn thread_priority() -> i32 {
+        use windows::Win32::System::Threading::{GetCurrentThread, GetThreadPriority};
+        // SAFETY: reads the calling thread's own priority; the
+        // pseudo-handle needs no closing.
+        unsafe { GetThreadPriority(GetCurrentThread()) }
+    }
+
+    /// An export's workers run below the editor's threads, so an AI object
+    /// click beside a batch export gets the cores first (G74/OBJW6); the
+    /// thread that starts the run keeps its priority.
+    #[cfg(any(target_os = "linux", windows))]
+    #[test]
+    fn export_workers_run_below_the_editor() {
+        #[cfg(target_os = "linux")]
+        let (normal, below) = (libc::SCHED_OTHER, libc::SCHED_IDLE);
+        #[cfg(windows)]
+        let (normal, below) = {
+            use windows::Win32::System::Threading::{
+                THREAD_PRIORITY_LOWEST, THREAD_PRIORITY_NORMAL,
+            };
+            (THREAD_PRIORITY_NORMAL.0, THREAD_PRIORITY_LOWEST.0)
+        };
+        let lanes = super::ExportLanes::new(2, 2);
+        let (first, second) = (lanes.take(), lanes.take());
+        assert_eq!(first.install(thread_priority), below);
+        assert_eq!(second.install(thread_priority), below);
+        assert_eq!(thread_priority(), normal);
     }
 
     #[test]
