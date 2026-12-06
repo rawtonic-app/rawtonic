@@ -2,7 +2,6 @@
 
 ## Unreleased
 
-- **A never-edited RAW whose drive was reconnected exports with the camera's crop from the file itself.** While the original was disconnected, the Library took the crop (for example a Fujifilm RAF set to 16:9) from what its previews kept; after the reconnect an export of a photo nobody had opened since could still use that older answer and come out in the wrong frame. A photo that is still disconnected keeps using its previews' answer.
 - **A double click inside the crop frame applies the crop and leaves the Crop tool**, the same as pressing Enter. A double click outside the frame does nothing extra, and Cmd/Ctrl double click still resets as before.
 - **The import dialog's thumbnails of Canon CR3, Panasonic RW2 and Olympus/OM System ORF RAWs on a memory card are made from the file's structure and embedded preview instead of the whole file.** Measured with copies in a card-like folder on a USB drive, read cold one after another: about 0.5 instead of 41 MB read for a Canon EOS R5 CR3 (its thumbnail now comes from the smaller preview the camera stores beside the large one), about 0.7–1 instead of 15–24 MB for a Panasonic RW2 and 1.6 instead of 18 MB for an Olympus ORF. From a slow card reader these thumbnails should appear sooner; that was not timed on a real card. Canon CR3s shot in HDR (HEIF) mode are made as before.
 
