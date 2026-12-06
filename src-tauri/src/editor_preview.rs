@@ -1360,7 +1360,6 @@ pub(crate) async fn update_wgpu_transform(
                 display.pending_for = None;
                 display.geometry = geometry;
                 display.apply_geometry();
-                display.follow_primary_stand_in();
             }
             display.latest_transform.clip = [
                 payload.clip_x,
@@ -1369,6 +1368,9 @@ pub(crate) async fn update_wgpu_transform(
                 payload.clip_height,
             ];
             display.latest_transform.window = [payload.window_width, payload.window_height];
+            if !payload.hold {
+                display.follow_primary_stand_in();
+            }
             display.latest_transform.bg_primary = payload.bg_primary;
             display.latest_transform.bg_secondary = payload.bg_secondary;
             display.latest_transform.pixelated = if payload.pixelated { 1.0 } else { 0.0 };

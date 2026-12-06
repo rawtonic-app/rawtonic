@@ -3636,7 +3636,11 @@ impl WgpuDisplay {
             viewport: self.viewport,
             geometry: self.geometry,
         };
-        let placement = if self.multi.is_active() {
+        let placement = if self.multi.view_window().is_some() {
+            // The surface changed, but the current editor geometry and
+            // cell layout still belong to the pages they were sent with.
+            current
+        } else if self.multi.is_active() {
             DisplayPlacement {
                 window: [self.config.width as f32, self.config.height as f32],
                 ..current
@@ -3705,12 +3709,26 @@ impl WgpuDisplay {
         (self.multi.is_active() && self.live_frame_shown())
             .then(|| primary_placement_of(&self.geometry, self.frame_uncropped))
             .flatten()
+            .map(|mut placement| {
+                placement.rect = self.rect_in_cell_page(placement.rect, self.multi.view_window());
+                placement
+            })
+    }
+
+    fn rect_in_cell_page(&self, rect: [f32; 4], cell_window: Option<[f32; 2]>) -> [f32; 4] {
+        let editor_window = self.latest_transform.window;
+        multi_view::between_pages(rect, editor_window, cell_window.unwrap_or(editor_window))
     }
 
     /// Moves the primary's stand-in after a lost device with the frame or
     /// crop selection it stands for (a pan, a crop drag): whether it moved.
     pub fn follow_primary_stand_in(&mut self) -> bool {
-        let geometry = self.geometry;
+        let mut geometry = self.geometry;
+        let window = self.multi.view_window();
+        geometry.rect = self.rect_in_cell_page(geometry.rect, window);
+        geometry.crop_selection = geometry
+            .crop_selection
+            .map(|rect| self.rect_in_cell_page(rect, window));
         self.multi.follow_stand_in(&geometry)
     }
 
@@ -3746,8 +3764,8 @@ impl WgpuDisplay {
         // A zoomed cell that just became the primary keeps its own frames at
         // its zoom until its live frame is placed there (multi_view).
         let held = multi && self.live_frame_shown() && {
-            let placed =
-                (!self.frame_uncropped && self.split_x.is_none()).then_some(self.geometry.rect);
+            let placed = (!self.frame_uncropped && self.split_x.is_none())
+                .then(|| self.rect_in_cell_page(self.geometry.rect, self.multi.view_window()));
             self.multi.holds_primary(placed, std::time::Instant::now())
         };
         #[cfg(feature = "performance-profiling")]
@@ -3817,9 +3835,11 @@ impl WgpuDisplay {
         let mut transform = self.latest_transform;
         if let Some(cell) = self.multi.primary().and_then(|path| self.multi.cell(path)) {
             transform.clip = cell.area;
-            // The primary's clip and the shader's `window` are both in the
-            // page the cells were measured in (DSHOTG follow-up).
-            transform.window = page;
+            if let Some(window) = self.multi.view_window() {
+                transform.rect = self.rect_in_cell_page(transform.rect, Some(window));
+                transform.box_rect = self.rect_in_cell_page(transform.box_rect, Some(window));
+                transform.window = window;
+            }
         }
         let split_active = self.split_active();
         transform.split = split_uniform(
@@ -3927,8 +3947,8 @@ impl WgpuDisplay {
         multi.set_view_window(window);
         // Where the live frame is drawn: its normal placement (not the
         // crop-editing frame, not a split).
-        let placed =
-            (!self.frame_uncropped && self.split_x.is_none()).then_some(self.geometry.rect);
+        let placed = (!self.frame_uncropped && self.split_x.is_none())
+            .then(|| self.rect_in_cell_page(self.geometry.rect, window));
         let live = match (self.frame_path.as_deref(), &self.frame_texture) {
             (Some(path), Some((texture, width, height))) => Some(multi_view::LiveFrame {
                 path,
@@ -3971,6 +3991,14 @@ impl WgpuDisplay {
         {
             return false;
         }
+        // Keep the editor geometry in the editor's page, including when
+        // the cell layout reaches us before the editor's new placement.
+        let editor_window = self.latest_transform.window;
+        let area = multi_view::between_pages(
+            area,
+            self.multi.view_window().unwrap_or(editor_window),
+            editor_window,
+        );
         let rect = fit_placement(area, width, height);
         self.geometry = DisplayGeometry {
             rect,

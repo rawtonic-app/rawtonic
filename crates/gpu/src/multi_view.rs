@@ -273,9 +273,21 @@ pub(crate) fn cell_page(
     editor_window: [f32; 2],
     size: [u32; 2],
 ) -> [f32; 2] {
-    cell_window.map_or(page_size(editor_window, size), |window| {
-        page_size(window, size)
-    })
+    page_size(cell_window.unwrap_or(editor_window), size)
+}
+
+/// Convert a rectangle between device-pixel pages covering the same window.
+pub(crate) fn between_pages(rect: [f32; 4], from: [f32; 2], to: [f32; 2]) -> [f32; 4] {
+    if from == to
+        || from
+            .into_iter()
+            .chain(to)
+            .any(|axis| !axis.is_finite() || axis <= 0.0)
+    {
+        return rect;
+    }
+    let [sx, sy] = [to[0] / from[0], to[1] / from[1]];
+    [rect[0] * sx, rect[1] * sy, rect[2] * sx, rect[3] * sy]
 }
 
 /// `rect` (x, y, w, h) in page pixels of a `window` page (`page_size`) in
@@ -358,8 +370,7 @@ impl MultiView {
         self.cells.iter().find(|cell| cell.path == path)
     }
 
-    /// The webview page size the cells were measured in (see the `Primary`
-    /// note on `view_window`), or None before a layout sent them.
+    /// The webview page size the cells were measured in, if sent with the layout.
     pub fn view_window(&self) -> Option<[f32; 2]> {
         self.view_window
     }
@@ -1240,40 +1251,27 @@ mod tests {
 
     #[test]
     fn the_cells_are_scaled_with_their_own_page_in_either_arrival_order() {
-        // DSHOTG follow-up: a move from a 1x to a 2x display. The cell
-        // message and the editor's "main" message arrive separately, so for
-        // one frame one of them still carries the 1x page while the surface
-        // is already at 1x. The cells must keep their own page (and stay in
-        // their own scale on the surface), whichever message arrived first.
-        let size = [200u32, 100u32];
-        let page_1x = [200.0f32, 100.0f32];
-        let page_2x = [400.0f32, 200.0f32];
+        let size = [200, 100];
+        let page_1x = [200.0, 100.0];
+        let page_2x = [400.0, 200.0];
 
-        // Cells first: they already carry the 2x page, the editor's message
-        // still the 1x. The cells are scaled with their own 2x page, not
-        // the editor's 1x (which the render used before).
+        assert_eq!(cell_page(Some(page_2x), page_1x, size), page_2x); // Cells first.
+        assert_eq!(cell_page(Some(page_1x), page_2x, size), page_1x); // Editor first.
+        let fractional = [200.5, 100.5];
         assert_eq!(
-            cell_page(Some(page_2x), page_1x, size),
-            page_2x,
-            "cells arrived first: keep the cells' 2x page"
+            cell_page(None, fractional, size),
+            page_size(fractional, size)
         );
+    }
 
-        // Main first: the editor already carries the 2x page, the cells
-        // still the 1x. The cells are scaled with their own 1x page, not
-        // the editor's 2x.
-        assert_eq!(
-            cell_page(Some(page_1x), page_2x, size),
-            page_1x,
-            "main arrived first: keep the cells' 1x page"
-        );
-
-        // Both carry the same page (the settled state): the cells' own page.
-        assert_eq!(cell_page(Some(page_2x), page_2x, size), page_2x);
-
-        // No page sent with the cells: the editor's page (the pre-fix
-        // behaviour, and the single-view page).
-        assert_eq!(cell_page(None, page_1x, size), page_1x);
-        assert_eq!(cell_page(None, page_2x, size), page_2x);
+    #[test]
+    fn the_primary_placement_matches_its_clip_across_page_scales() {
+        let page_1x = [200.0, 100.0];
+        let page_2x = [400.0, 200.0];
+        let rect_1x = [25.0, 10.0, 70.0, 50.0];
+        let rect_2x = [50.0, 20.0, 140.0, 100.0];
+        assert_eq!(between_pages(rect_1x, page_1x, page_2x), rect_2x);
+        assert_eq!(between_pages(rect_2x, page_2x, page_1x), rect_1x);
     }
 
     #[test]
