@@ -24,12 +24,14 @@ Only the OpenGL backend (`src/gles/`) changes, in three places:
    creation holds it while the driver compiles and links the program.
 
 Why: wgpu-hal reported 16 sampled textures whatever the driver had.
-Rawtonic's processing pipeline binds 21 to one compute stage (17 for
-exports, 21 for the display variants with their effect and tone passes, since
-V25P1, 2026-11-30), so on OpenGL, Linux's only fallback when a Vulkan driver
-crashes (INTEL2, issue #1403), no processing pipeline could be created and no
-photo developed. Mesa's OpenGL drivers (llvmpipe, iris, radeonsi, …) have 32
-texture units per stage, NVIDIA's too. With that fixed, the first export on
+The main layouts of Rawtonic's processing pipeline bind 21 to one compute
+stage, for Develop and for exports alike (every processor carries the effect
+and tone passes' bindings; above 16 since V25P1, 2026-11-30), so on OpenGL,
+Linux's only fallback when a Vulkan driver crashes (INTEL2, issue #1403), no
+processing pipeline could be created and no photo developed or exported. A
+driver with fewer than 21 texture units per stage still can do neither.
+Mesa's OpenGL drivers (llvmpipe, iris, radeonsi, …) have 32 texture units per
+stage, NVIDIA's too. With that fixed, the first export on
 Mesa's software renderer (llvmpipe) panicked: one compile of the processing
 shader held the context longer than 6 s while an export thread waited to
 create a texture, and compiles queued on other threads add up.

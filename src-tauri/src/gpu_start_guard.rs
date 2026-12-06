@@ -31,7 +31,7 @@
 //! end of the run during such a compile counts the same as at start. The
 //! start's compiles (up to `START_COMPILES_QUIET` without one) are named
 //! `COMPILE_STAGE`, later ones (a photo's own variant) `LATER_COMPILE_STAGE`.
-//! OpenGL is Linux's slow last resort (and develops nothing on a driver
+//! OpenGL is Linux's last resort (and develops nothing on a driver
 //! with too few texture units, `repeats_at_every_start`), so it is never
 //! kept at once: on Linux a crash in the start's compiles gets one start on
 //! OpenGL, the retry, and OpenGL after a second one (no crash at every
@@ -509,7 +509,7 @@ pub(crate) fn decide(
                 // the next start tries the user's choice again.
                 Step::Clean | Step::FellBack => (Step::FellBack, false),
                 // A later compile crashed again where only OpenGL is left:
-                // one start on it, never kept (the slow last resort, and
+                // one start on it, never kept (the last resort, and
                 // the crash may belong to one photo's own variant).
                 Step::Retrying if open_gl_only => (Step::FellBack, false),
                 // The user's choice crashed again: kept.
@@ -588,7 +588,7 @@ pub(crate) fn decide(
 /// (Task Manager) looks the same as a crash, and the fallback stays until
 /// Preferences → Use automatic again.
 ///
-/// OpenGL does not count as such a backend: it is the slow last resort,
+/// OpenGL does not count as such a backend: it is the last resort,
 /// and the processor's main layout binds 21 sampled textures per shader
 /// stage, which an OpenGL driver with fewer texture units cannot run
 /// (Mesa's and NVIDIA's have 32; wgpu offered 16 on every driver until
@@ -1112,7 +1112,7 @@ mod tests {
     /// issue #1403 (Linux, Mesa's Vulkan driver on an Intel Iris Xe,
     /// Vulkan chosen in Preferences): the app ended right after the first
     /// display variant compiled, twice, while the pipelines held for it
-    /// compiled. The flag now names that compile. OpenGL, the slow last
+    /// compiled. The flag now names that compile. OpenGL, the last
     /// resort, is not kept at once, but after the retry crashed too it is:
     /// the app no longer ends at every second start.
     #[test]
@@ -1239,7 +1239,7 @@ mod tests {
         assert!(dx12.next.kept_at_once);
     }
 
-    /// OpenGL is never what a compile crash is kept on at once (the slow
+    /// OpenGL is never what a compile crash is kept on at once (the
     /// last resort); with DX12 or Vulkan left it is.
     #[test]
     fn open_gl_alone_is_no_backend_to_keep_at_once() {

@@ -646,7 +646,7 @@ variants; step `compile` until no compile ran for 5 s after the start's own step
 after the flag was gone); after a crash the next start leaves those backends out with a notice, the one after retries the
 choice once, a second crash keeps the fallback until Preferences → Processing → Use automatic again; a run that
 ended in a driver compile keeps it at once when another backend than OpenGL is left and starts (OpenGL never: the
-slow last resort, and the processor's main layout binds 21 sampled textures per shader stage, which a driver with fewer
+last resort, and the processor's main layout binds 21 sampled textures per shader stage, which a driver with fewer
 texture units cannot run; wgpu offered 16 on every OpenGL driver until the `vendor/wgpu-hal` patch, GL16; so on
 Linux a crash in the start's compiles gets one start on OpenGL, the retry and then OpenGL kept, while a crash in a
 later compile never keeps OpenGL, so one photo does not move every photo to it; a retry there would meet the same
