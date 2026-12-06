@@ -4007,8 +4007,12 @@ fn sharpen_version_8_gates_flat_noise() {
 /// The default adapter of the backends `WGPU_BACKEND` names (all when unset),
 /// so a run can test DX12 where Vulkan is the default.
 pub(super) fn context() -> GpuContext {
-    let instance =
-        wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
+    context_with(wgpu::InstanceDescriptor::new_without_display_handle_from_env())
+}
+
+/// The default adapter of `descriptor`'s backends.
+fn context_with(descriptor: wgpu::InstanceDescriptor) -> GpuContext {
+    let instance = wgpu::Instance::new(descriptor);
     let adapter =
         pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))
             .unwrap();
@@ -4026,6 +4030,119 @@ pub(super) fn context() -> GpuContext {
         limits,
         display: Arc::new(Mutex::new(None)),
         display_space: Default::default(),
+    }
+}
+
+/// OpenGL is Linux's fallback after a Vulkan driver crash (INTEL2, GL16).
+/// Every pipeline a display frame and an export use builds there: the main
+/// layouts bind 21 sampled textures per shader stage, and wgpu offered 16
+/// on every OpenGL driver before the `vendor/wgpu-hal` patch, so no photo
+/// developed. Its pixels stay within a few codes of the native backend's
+/// (OpenGL's shaders round differently). Needs an OpenGL driver beside the
+/// native one; Mesa's on a PC whose EGL is NVIDIA's:
+/// `__EGL_VENDOR_LIBRARY_FILENAMES=/usr/share/glvnd/egl_vendor.d/50_mesa.json`.
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "requires a native GPU and an OpenGL driver; compares OpenGL with the native backend"]
+fn open_gl_develops_like_the_native_backend() {
+    let on = |backends| {
+        let mut descriptor = wgpu::InstanceDescriptor::new_without_display_handle_from_env();
+        descriptor.backends = backends;
+        context_with(descriptor)
+    };
+    let gl = on(wgpu::Backends::GL);
+    let native = on(wgpu::Backends::PRIMARY);
+    assert!(
+        gl.limits.max_sampled_textures_per_shader_stage > 16,
+        "OpenGL offers {} sampled textures per stage",
+        gl.limits.max_sampled_textures_per_shader_stage
+    );
+    let (width, height) = (160, 96);
+    let render = |context: &GpuContext,
+                  processor: &GpuProcessor,
+                  profile: &serde_json::Value,
+                  for_display: bool,
+                  precision| {
+        let view = input(context, width, height, 5);
+        let adjustments = get_all_adjustments_from_json(profile, true, Some(1));
+        if for_display {
+            prepare_preview_pipeline(processor, preview_features(&adjustments));
+        }
+        let (pixels, w, h, x, y) = processor
+            .run(
+                &view,
+                width,
+                height,
+                RenderRequest {
+                    adjustments,
+                    mask_bitmaps: &[],
+                    lut: None,
+                    roi: None,
+                },
+                for_display,
+                precision,
+            )
+            .unwrap();
+        if for_display {
+            let bytes = read_texture_data_roi(
+                &context.device,
+                &context.queue,
+                &processor.test_working_texture(),
+                wgpu::Origin3d { x, y, z: 0 },
+                wgpu::Extent3d {
+                    width: w,
+                    height: h,
+                    depth_or_array_layers: 1,
+                },
+                4,
+            )
+            .unwrap();
+            bytes.into_iter().map(u16::from).collect::<Vec<_>>()
+        } else {
+            match pixels {
+                RenderedPixels::U8(pixels) => pixels.into_iter().map(u16::from).collect(),
+                RenderedPixels::U16(pixels) => pixels,
+            }
+        }
+    };
+    let gl_processor = GpuProcessor::new(gl.clone(), width, height).unwrap();
+    let native_processor = GpuProcessor::new(native.clone(), width, height).unwrap();
+    for (label, profile) in [
+        ("default", json!({})),
+        (
+            "many tools",
+            json!({"exposure":0.6,"contrast":25,"highlights":-60,"shadows":55,"whites":15,
+                "blacks":-10,"clarity":35,"structure":30,"dehaze":20,"vibrance":25,
+                "sharpness":70,"lumaNoiseReduction":40,"colorNoiseReduction":50,
+                "glowAmount":30,"halationAmount":25,"vignetteAmount":-30}),
+        ),
+    ] {
+        for (for_display, precision, codes) in [
+            (true, RenderOutputPrecision::EightBit, 2),
+            (false, RenderOutputPrecision::EightBit, 2),
+            (false, RenderOutputPrecision::SixteenBit, 2 * 257),
+        ] {
+            let on_gl = render(&gl, &gl_processor, &profile, for_display, precision);
+            let on_native = render(&native, &native_processor, &profile, for_display, precision);
+            assert_eq!(on_gl.len(), on_native.len());
+            let differences = on_gl
+                .iter()
+                .zip(&on_native)
+                .map(|(a, b)| a.abs_diff(*b))
+                .collect::<Vec<_>>();
+            let worst = differences.iter().copied().max().unwrap();
+            let off = differences.iter().filter(|&&d| d > 0).count();
+            println!(
+                "{label}, display={for_display}, {precision:?}: OpenGL at most {worst} codes \
+                 off, {off} of {} values differ",
+                differences.len()
+            );
+            assert!(
+                worst <= codes,
+                "{label}, display={for_display}, {precision:?}: OpenGL is {worst} codes off"
+            );
+            assert!(on_gl.iter().any(|&code| code > 0), "OpenGL rendered black");
+        }
     }
 }
 

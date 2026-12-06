@@ -103,6 +103,11 @@ strip = true
 # textures of formats sharing an HLSL type; DXC rejects that
 # (vendor/naga/RAWTONIC_PATCH.md). Remove when upstream fixes it.
 naga = { path = "vendor/naga" }
+# wgpu's OpenGL backend offered 16 sampled textures per stage whatever the
+# driver has, and gave up on its context after 6 s; the processing pipeline
+# needs 21 and compiles longer, so OpenGL (Linux's fallback) developed nothing
+# (vendor/wgpu-hal/RAWTONIC_PATCH.md). Remove when upstream fixes both.
+wgpu-hal = { path = "vendor/wgpu-hal" }
 # Serialize the shared-handle Windows WAL lock transition (see patch note).
 libsqlite3-sys = { path = "vendor/libsqlite3-sys" }
 # jxl-oxide reads no ANS state for an empty Modular stream, as libjxl

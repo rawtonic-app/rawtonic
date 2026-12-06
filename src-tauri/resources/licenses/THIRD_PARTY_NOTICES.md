@@ -29,6 +29,8 @@ AVIF sources are decoded with [rav1d](https://github.com/memorysafety/rav1d) 1.1
 
 `vendor/naga` contains naga 30.0.1, part of wgpu 30 (Copyright the gfx-rs developers, MIT OR Apache-2.0; both license texts are preserved there). Rawtonic's correction, that the HLSL backend writes each image-size helper once per HLSL signature (DXC rejected the duplicates), is AGPL-3.0-or-later; see `RAWTONIC_PATCH.md` and `LICENSE_RAWTONIC_AGPL-3.0` in that directory. It is patched through the workspace Cargo.toml.
 
+`vendor/wgpu-hal` contains wgpu-hal 30.0.1, part of wgpu 30 (Copyright the gfx-rs developers, MIT OR Apache-2.0; both license texts are preserved there). Rawtonic's change, that the OpenGL backend offers as many sampled textures per shader stage as the driver's texture units allow (up to 32) instead of always 16, is AGPL-3.0-or-later; see `RAWTONIC_PATCH.md` and `LICENSE_RAWTONIC_AGPL-3.0` in that directory. It is patched through the workspace Cargo.toml.
+
 `vendor/kamadak-exif` contains kamadak-exif 0.6.1 (Copyright KAMADA Ken'ichi, BSD-2-Clause; the license text is preserved there). Rawtonic's correction, that a HEIF Exif item may exceed 64 KiB (the limit is 16 MiB), is AGPL-3.0-or-later; see `RAWTONIC_PATCH.md` in that directory. It is patched through the workspace Cargo.toml.
 
 `vendor/trash` contains trash 5.4.0 (Copyright Artúr Barnabás Kovács and contributors, MIT; the license text is preserved there). Rawtonic's change, that the Linux (freedesktop) Trash moves an item only by a rename on its own drive and refuses it instead of copying it to another drive's Trash, is AGPL-3.0-or-later; see `RAWTONIC_PATCH.md` and `LICENSE_RAWTONIC_AGPL-3.0` in that directory. It is patched through the workspace Cargo.toml.
