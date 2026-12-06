@@ -97,6 +97,16 @@ export function useQuickAdjust(active: boolean) {
     let shownNow: { target: SliderTarget; value: number } | null = null;
     // Alt was pressed during a hold: its key up is no tap on the menu bar.
     let altGuard = false;
+    // A hold that Ctrl ended while its letter is still down: the letter must
+    // not start a new hold until it was let go. Linux X11 auto-repeat sends a
+    // key up and a key down (no `repeat` flag) for the held letter, which
+    // looks like a fresh press; a key up with no key down within REPEAT_GAP_MS
+    // is the real release.
+    let ended: { code: string; clear: ReturnType<typeof setTimeout> | null } | null = null;
+    const forgetEnded = () => {
+      if (ended?.clear) clearTimeout(ended.clear);
+      ended = null;
+    };
 
     const kelvinKeyNow = (values: Adjustments) => {
       const { appSettings } = useSettingsStore.getState();
@@ -245,7 +255,10 @@ export function useQuickAdjust(active: boolean) {
       if (held) {
         if (e.key === 'Control' || e.key === 'Meta' || e.ctrlKey || e.metaKey) {
           // A command starts: macOS drops the letter's key up after ⌘.
+          const letter = held.physical;
           end(false);
+          // Not after ⌘: its key up never comes, the letter would stay blocked.
+          if (!e.metaKey && e.key !== 'Meta') ended = { code: letter, clear: null };
           return;
         }
         if (e.key === 'Alt') {
@@ -282,6 +295,13 @@ export function useQuickAdjust(active: boolean) {
             e
           );
         }
+        return;
+      }
+      if (ended && !e.repeat && eventCode(e) === ended.code) {
+        // The letter's auto-repeat (key up and down), not a new press.
+        if (ended.clear) clearTimeout(ended.clear);
+        ended.clear = null;
+        swallow(e);
         return;
       }
       const settings = useSettingsStore.getState();
@@ -325,6 +345,11 @@ export function useQuickAdjust(active: boolean) {
         return;
       }
       if (e.key === 'Shift') modifiers(e);
+      if (ended && eventCode(e) === ended.code) {
+        if (ended.clear) clearTimeout(ended.clear);
+        ended.clear = setTimeout(forgetEnded, REPEAT_GAP_MS);
+        return;
+      }
       if (!held || eventCode(e) !== held.physical) return;
       if (held.release) return;
       if (performance.now() - held.startedAt < REPEAT_AFTER_MS) return end(true);
@@ -332,6 +357,7 @@ export function useQuickAdjust(active: boolean) {
     };
     const onBlur = () => {
       altGuard = false;
+      forgetEnded();
       end(false);
     };
     const onHidden = () => {
@@ -391,6 +417,7 @@ export function useQuickAdjust(active: boolean) {
     window.addEventListener('pointerup', onPointerUp, true);
     return () => {
       finish();
+      forgetEnded();
       window.removeEventListener('keydown', onKeyDown, true);
       window.removeEventListener('keyup', onKeyUp, true);
       window.removeEventListener('blur', onBlur);

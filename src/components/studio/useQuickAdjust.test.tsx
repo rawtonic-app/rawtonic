@@ -353,6 +353,71 @@ describe('keys pressed during a hold', () => {
     expect(seen).toHaveLength(3);
   });
 
+  it('does not start a new hold from the auto-repeat of a letter that Ctrl ended (X11), but from a fresh press', () => {
+    vi.useFakeTimers();
+    let now = 1000;
+    vi.spyOn(performance, 'now').mockImplementation(() => now);
+    const { result } = hook();
+    down('q', 'KeyQ');
+    down('Control', 'ControlLeft', { ctrlKey: true });
+    up('Control', 'ControlLeft');
+    expect(result.current).toBeNull();
+    // X11: after the repeat delay, a key up and down (no `repeat` flag) for the held Q.
+    now += 700;
+    up('q', 'KeyQ');
+    down('q', 'KeyQ');
+    vi.advanceTimersByTime(100);
+    // No new hold: ↑ is the arrow of the app (zoom), not Exposure.
+    arrow('ArrowUp');
+    expect(editor().adjustments.exposure).toBe(0);
+    expect(seen.map((e) => e.code)).toEqual(['ControlLeft', 'ArrowUp']);
+    // More repeats, and a repeat flagged by the browser, change nothing either.
+    up('q', 'KeyQ');
+    down('q', 'KeyQ');
+    down('q', 'KeyQ', { repeat: true });
+    // Let go for real, then press again: a hold.
+    up('q', 'KeyQ');
+    vi.advanceTimersByTime(100);
+    down('q', 'KeyQ');
+    arrow('ArrowUp');
+    expect(editor().adjustments.exposure).toBeCloseTo(0.1);
+    up('q', 'KeyQ');
+    vi.advanceTimersByTime(100);
+  });
+
+  it('sees the letter let go while another slider key is held, so the next press holds again', () => {
+    vi.useFakeTimers();
+    hook();
+    down('q', 'KeyQ');
+    down('Control', 'ControlLeft', { ctrlKey: true });
+    up('Control', 'ControlLeft');
+    down('w', 'KeyW');
+    up('q', 'KeyQ');
+    arrow('ArrowUp');
+    up('w', 'KeyW');
+    vi.advanceTimersByTime(100);
+    down('q', 'KeyQ');
+    arrow('ArrowUp');
+    expect(editor().adjustments.exposure).toBeCloseTo(0.1);
+    up('q', 'KeyQ');
+    vi.advanceTimersByTime(100);
+  });
+
+  it('lets a letter start a hold again after Ctrl ended it and the letter was let go', () => {
+    vi.useFakeTimers();
+    hook();
+    down('q', 'KeyQ');
+    down('Control', 'ControlLeft', { ctrlKey: true });
+    up('q', 'KeyQ');
+    vi.advanceTimersByTime(100);
+    up('Control', 'ControlLeft');
+    down('q', 'KeyQ');
+    arrow('ArrowUp');
+    expect(editor().adjustments.exposure).toBeCloseTo(0.1);
+    up('q', 'KeyQ');
+    vi.advanceTimersByTime(100);
+  });
+
   it('ends on blur and when the window is hidden, without a tap', () => {
     const { result } = hook();
     down('r', 'KeyR');
