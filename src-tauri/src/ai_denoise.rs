@@ -505,7 +505,6 @@ async fn load_fast(
     cache: PathBuf,
     download: bool,
 ) -> Result<rawtonic_denoise::MatchFilter, CommandError> {
-    crate::ai_processing::ensure_runtime()?;
     let file = rawtonic_denoise::FAST_ONNX_MODEL;
     ensure_onnx_file(
         app_handle,
@@ -526,6 +525,13 @@ async fn load_fast(
         || crate::load_cancel::load_cancelled().then_some("cancelled"),
     )
     .await;
+    // No grant because the wait was cancelled: the load does not start
+    // (macOS has none to take and goes on).
+    if _load_memory.is_none() && !cfg!(target_os = "macos") {
+        return Err(CommandError::from("the export was cancelled".to_string()));
+    }
+    // After the grant: ONNX Runtime's own start is part of the measured load.
+    crate::ai_processing::ensure_runtime()?;
     let model = models.join(file);
     tokio::task::spawn_blocking(move || {
         rawtonic_denoise::MatchFilter::fast_onnx(&model, Some(cache))
