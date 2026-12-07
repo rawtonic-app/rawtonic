@@ -27,6 +27,7 @@ import { layersInToneVersion, toneSliderIn, toneVersionAfterReset } from '../../
 import { storedSliderValue, withAiDenoiseQualityOnTurnOn, withXTransAiDenoiseVersion } from '../../utils/aiDenoise';
 import { useRawSensorKind } from '../../hooks/useRawSensorKind';
 import { useAiDenoiseDefaultQuality } from '../../hooks/useAiDenoiseDefaultQuality';
+import { useAiDenoiseFullMemory } from '../../hooks/useAiDenoiseFullMemory';
 import type { AiDenoiseQuality } from '../ui/AppProperties';
 import { useUIStore } from '../../store/useUIStore';
 import { useSettingsStore } from '../../store/useSettingsStore';
@@ -1081,7 +1082,7 @@ export function PointCurve({
 }
 
 export default function StudioDevelop() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   // The open photo's camera, for the "Set as default for <camera>" menus.
   useOpenPhotoCamera();
   const appSettings = useSettingsStore((s) => s.appSettings);
@@ -1260,6 +1261,20 @@ export default function StudioDevelop() {
   // without one renders Full; otherwise what turning it on will give.
   const shownAiDenoiseQuality: AiDenoiseQuality =
     adjustments.aiDenoiseQuality ?? ((adjustments.aiDenoise ?? 0) > 0 ? 'full' : (aiDenoiseDefault ?? 'full'));
+  // The quality choice on a Bayer RAW: told when Full would need more memory
+  // than is free now (WINMEM1), whichever quality is chosen, so Fast can be
+  // kept or picked before choosing Full starts the run. The version is the
+  // one the decode runs (`useImageProcessing`: 1 without the key).
+  const { memory: fullDenoiseMemory, refresh: refreshFullDenoiseMemory } = useAiDenoiseFullMemory(
+    selectedImage?.path,
+    adjustments.aiDenoiseVersion ?? 1,
+    Boolean(selectedImage?.isRaw) && sensor === 'bayer'
+  );
+  // Asked again when the noise controls show (WINMEM1 review r2).
+  useEffect(() => {
+    if (tab === 'detail' || tab === 'all') void refreshFullDenoiseMemory();
+  }, [tab, refreshFullDenoiseMemory]);
+  const gigabytes = (mb: number) => (mb / 1000).toLocaleString(i18n.language, { maximumFractionDigits: 1 });
   // One callback per value for the sliders, calling this render's `change`:
   // the memoized controls then skip re-rendering while another slider moves.
   const latestChange = useRef(change);
@@ -2238,6 +2253,7 @@ export default function StudioDevelop() {
               label={t('studio.develop.groups.noiseReduction')}
               toggle={toolSwitch('noiseReduction')}
               open
+              onUserOpen={() => void refreshFullDenoiseMemory()}
               copy={photoOnly([
                 ['aiDenoise', t('studio.develop.sliders.aiDenoise')],
                 ['lumaNoiseReduction', t('adjustments.details.luminance')],
@@ -2289,7 +2305,21 @@ export default function StudioDevelop() {
                           aria-label={t('studio.develop.noise.qualityAria')}
                           value={shownAiDenoiseQuality}
                           disabled={!panelsReady}
-                          onChange={(e) => change({ aiDenoiseQuality: e.target.value as AiDenoiseQuality })}
+                          onChange={(e) => {
+                            const quality = e.target.value as AiDenoiseQuality;
+                            if (quality !== 'full') {
+                              change({ aiDenoiseQuality: quality });
+                              return;
+                            }
+                            // Choosing Full starts its run at once: its
+                            // memory note is asked and shown first (WINMEM1).
+                            const path = selectedImage?.path;
+                            void refreshFullDenoiseMemory().then(() => {
+                              if (useEditorStore.getState().selectedImage?.path === path) {
+                                latestChange.current({ aiDenoiseQuality: 'full' });
+                              }
+                            });
+                          }}
                         >
                           <option value="full">{t('studio.develop.noise.qualityFull')}</option>
                           <option value="fast">{t('studio.develop.noise.qualityFast')}</option>
@@ -2302,6 +2332,14 @@ export default function StudioDevelop() {
                               ? 'studio.develop.noise.qualityFastHint'
                               : 'studio.develop.noise.qualityFullHint'
                           )}
+                        </p>
+                      )}
+                      {!sensorDeferred && fullDenoiseMemory && (
+                        <p className="studio-help" role="status">
+                          {t('studio.develop.noise.fullMemoryHint', {
+                            need: gigabytes(fullDenoiseMemory.needMb),
+                            free: gigabytes(fullDenoiseMemory.availableMb)
+                          })}
                         </p>
                       )}
                     </>

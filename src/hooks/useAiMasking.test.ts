@@ -32,6 +32,7 @@ import {
   AI_MODELS_UNLOADED_EVENT,
   AI_WARM_UP_AT_LAUNCH_MS,
   AI_WARM_UP_DELAY_MS,
+  handleAiModelsUnloaded,
   objectSelectionBusy,
   openMaskingTools,
   pointAtMaskingTools,
@@ -1762,10 +1763,16 @@ describe('masking models loaded with Develop and dropped again', () => {
     act(() => decodedPhoto('/s/c.NEF'));
     await act(async () => vi.advanceTimersByTimeAsync(AI_MASKS_AHEAD_DELAY_MS * 4 + AI_WARM_UP_DELAY_MS));
     // Only the kernels' check (the backend loads nothing once they are
-    // built, and drops what it built them with); no model loaded for a
-    // photo, no mask computed, no masking use reported or remembered.
+    // built, and drops what it built them with) and that the masking tools
+    // are closed (WINMEM1); no model loaded for a photo, no mask computed,
+    // no masking use reported or remembered.
     const asked = new Set(invoke.mock.calls.map(([command]) => command));
-    expect([...asked].filter((command) => command !== 'warm_up_ai_mask_models')).toEqual([]);
+    expect(
+      [...asked].filter((command) => command !== 'warm_up_ai_mask_models' && command !== 'note_ai_masking_tools')
+    ).toEqual([]);
+    expect(
+      invoke.mock.calls.filter(([command]) => command === 'note_ai_masking_tools').map(([, args]) => args)
+    ).toEqual([{ open: false }]);
     expect(localStorage.getItem('rawtonic.masks.used')).toBeNull();
     // The Library: nothing to unload but the call itself; nothing loaded again.
     workspace.rerender({ develop: false });
@@ -1921,6 +1928,58 @@ describe('masking models loaded with Develop and dropped again', () => {
     act(() => photo('/s/c.NEF'));
     await wait(AFTER_DELAY);
     expect(pathsOf('precompute_ai_foreground_mask')).not.toContain('/s/c.NEF');
+  });
+
+  it('after an idle unload, recent masking use no longer computes ahead on the next photo (WINMEM1)', async () => {
+    invoke.mockResolvedValue(null);
+    photo('/s/a.NEF');
+    renderHook(() => useAiMasking());
+    act(() => useUIStore.setState({ activePanel: Panel.Masks }));
+    act(() => useUIStore.setState({ activePanel: Panel.Adjustments }));
+    // The backend dropped the models a minute after the tools closed.
+    act(() => handleAiModelsUnloaded('idle'));
+    act(() => photo('/s/b.NEF'));
+    await wait(AFTER_DELAY + 1000);
+    expect(pathsOf('precompute_ai_foreground_mask')).not.toContain('/s/b.NEF');
+  });
+
+  it('stepping through photos after closing the masks computes ahead only briefly (WINMEM1 review r1)', async () => {
+    invoke.mockResolvedValue(null);
+    const start = Date.now();
+    const now = vi.spyOn(Date, 'now').mockReturnValue(start);
+    photo('/s/a.NEF');
+    renderHook(() => useAiMasking());
+    // Masked for a while, then closed the tools three minutes in.
+    act(() => useUIStore.setState({ activePanel: Panel.Masks }));
+    now.mockReturnValue(start + 180_000);
+    act(() => useUIStore.setState({ activePanel: Panel.Adjustments }));
+    // A photo soon after closing still gets its masks ahead...
+    now.mockReturnValue(start + 180_000 + AI_MASKING_RECENT_MS - 1000);
+    act(() => photo('/s/b.NEF'));
+    await wait(AFTER_DELAY + 1000);
+    await waitFor(() => expect(pathsOf('precompute_ai_foreground_mask')).toContain('/s/b.NEF'));
+    // ...later ones do not, so no run keeps the models loaded.
+    now.mockReturnValue(start + 180_000 + AI_MASKING_RECENT_MS + 1000);
+    act(() => photo('/s/c.NEF'));
+    await wait(AFTER_DELAY);
+    expect(pathsOf('precompute_ai_foreground_mask')).not.toContain('/s/c.NEF');
+  });
+
+  it('tells the backend when the masking tools open and close in Develop (WINMEM1)', () => {
+    invoke.mockResolvedValue(null);
+    useUIStore.setState({ activePanel: Panel.Adjustments });
+    const workspace = renderHook(({ develop }) => useAiModelLifecycle(develop), { initialProps: { develop: true } });
+    act(() => useUIStore.setState({ activePanel: Panel.Masks }));
+    act(() => useUIStore.setState({ activePanel: Panel.Crop }));
+    act(() => useUIStore.setState({ activePanel: Panel.Masks }));
+    workspace.rerender({ develop: false });
+    expect(calls('note_ai_masking_tools').map(([, args]) => args)).toEqual([
+      { open: false },
+      { open: true },
+      { open: false },
+      { open: true },
+      { open: false }
+    ]);
   });
 
   it('reports masking use to the backend at most every half minute', () => {

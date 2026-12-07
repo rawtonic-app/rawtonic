@@ -3588,6 +3588,7 @@
         "colorDetailAria": "Details Farbrauschen",
         "colorSmoothnessAria": "Glättung Farbrauschen",
         "denoising": "RAW wird entrauscht … Beim ersten Mal dauert das etwa eine halbe Minute.",
+        "fullMemoryHint": "Voll braucht für dieses Foto etwa {{need}} GB Arbeitsspeicher, mehr als die {{free}} GB, die gerade frei sind: Der Computer kann währenddessen langsam werden. Schnell braucht viel weniger.",
         "lumaContrastAria": "Kontrast Luminanzrauschen",
         "lumaDetailAria": "Details Luminanzrauschen",
         "quality": "Qualität",

@@ -3483,6 +3483,7 @@
         "colorDetailAria": "カラーノイズのディテール",
         "colorSmoothnessAria": "カラーノイズの滑らかさ",
         "denoising": "RAW のノイズを除去しています… 初回は 30 秒ほどかかります。",
+        "fullMemoryHint": "このフォトのフル品質には約 {{need}} GB のメモリが必要で、現在の空き {{free}} GB を超えています。処理中はコンピュータが遅くなることがあります。高速はずっと少なくて済みます。",
         "lumaContrastAria": "輝度ノイズのコントラスト",
         "lumaDetailAria": "輝度ノイズのディテール",
         "quality": "品質",

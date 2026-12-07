@@ -3483,6 +3483,7 @@
         "colorDetailAria": "颜色噪点细节",
         "colorSmoothnessAria": "颜色噪点平滑度",
         "denoising": "正在对 RAW 降噪… 首次约需半分钟。",
+        "fullMemoryHint": "完整质量处理这张照片约需 {{need}} GB 内存，超过当前可用的 {{free}} GB：处理期间电脑可能变慢。快速所需内存少得多。",
         "lumaContrastAria": "亮度噪点对比度",
         "lumaDetailAria": "亮度噪点细节",
         "quality": "质量",

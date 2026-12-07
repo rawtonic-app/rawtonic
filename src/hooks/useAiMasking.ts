@@ -107,12 +107,15 @@ export const AI_WARM_UP_DELAY_MS = 1000;
  * built. */
 export const AI_WARM_UP_AT_LAUNCH_MS = 3000;
 /** The backend drops the masking models after this long without masking use
- * (`ai_lifecycle::IDLE_UNLOAD`). */
-export const AI_MODELS_IDLE_UNLOAD_MS = 5 * 60_000;
-/** Masking use this recent computes ahead on every photo opened in Develop.
- * A minute shorter than the backend's idle time, so nothing is loaded again
- * just before it would be dropped. */
-export const AI_MASKING_RECENT_MS = AI_MODELS_IDLE_UNLOAD_MS - 60_000;
+ * while the masking tools are closed (`ai_lifecycle::IDLE_UNLOAD_TOOLS_CLOSED`;
+ * five minutes while they are open, WINMEM1). */
+export const AI_MODELS_IDLE_UNLOAD_MS = 60_000;
+/** A photo opened in Develop this soon after the last masking use or the
+ * masking tools' closing, whichever is later, gets its masks computed ahead
+ * (with the tools open every photo does). Half the backend's idle time, so
+ * stepping through photos after masking does not keep loading the models
+ * that time would drop (WINMEM1 review r1). */
+export const AI_MASKING_RECENT_MS = AI_MODELS_IDLE_UNLOAD_MS / 2;
 /** Masking use is reported to the backend at most this often. */
 const USE_REPORT_INTERVAL_MS = 30_000;
 /** Event of `ai_lifecycle::UNLOADED_EVENT`. */
@@ -211,6 +214,8 @@ export type AiModelsUnloadReason = 'idle' | 'library' | 'memoryPressure';
 
 /** Last masking use in this session (`Date.now()`), or null. */
 let lastMaskingUse: number | null = null;
+/** When the masking tools last closed in Develop (`Date.now()`), or null. */
+let maskingToolsClosedAt: number | null = null;
 let lastUseReported = 0;
 /** The first photo of a Develop visit loads the models and gets its masks
  * ahead as soon as it is ready, for someone who used the masking tools before.
@@ -254,7 +259,8 @@ function maskingToolsUsedBefore() {
 }
 
 function maskingUsedRecently() {
-  return lastMaskingUse !== null && Date.now() - lastMaskingUse < AI_MASKING_RECENT_MS;
+  if (lastMaskingUse === null) return false;
+  return Date.now() - Math.max(lastMaskingUse, maskingToolsClosedAt ?? 0) < AI_MASKING_RECENT_MS;
 }
 
 /** Whether the photo that just opened in Develop gets its masks computed
@@ -266,12 +272,17 @@ function computeAheadOnOpen() {
 
 /** The backend dropped the models (`ai-models-unloaded`). After an idle or
  * memory-pressure unload, opening photos no longer loads them again until
- * the masking tools are used (or the next Develop visit after the Library);
- * under memory pressure recent use no longer counts either. */
+ * the masking tools are used (or the next Develop visit after the Library),
+ * and recent use no longer counts either. */
 export function handleAiModelsUnloaded(reason: AiModelsUnloadReason) {
   maskPrecompute = null;
-  if (reason === 'idle' || reason === 'memoryPressure') firstPhotoOfVisit = false;
-  if (reason === 'memoryPressure') lastMaskingUse = null;
+  if (reason === 'idle' || reason === 'memoryPressure') {
+    firstPhotoOfVisit = false;
+    // The backend's idle time ended masking for now; outside the masking
+    // tools it is a minute (WINMEM1): the next photos would otherwise load
+    // the models again while the use still counts as recent.
+    lastMaskingUse = null;
+  }
 }
 
 /** The Library is shown: background runs stop, the backend drops the masking
@@ -341,6 +352,7 @@ export function resetAiMaskSession() {
   landscapeWaitingForModel.clear();
   cancelAiMaskPrecompute();
   lastMaskingUse = null;
+  maskingToolsClosedAt = null;
   lastUseReported = 0;
   firstPhotoOfVisit = true;
   firstPhotoStarted = false;
@@ -504,6 +516,14 @@ export function useAiModelLifecycle(develop: boolean) {
     const timer = window.setTimeout(warmUpAiMaskModels, AI_WARM_UP_DELAY_MS);
     return () => window.clearTimeout(timer);
   }, [develop, masksPanelOpen, photoDecoded, photoPath]);
+  // The backend keeps the models longer while the masking tools are open
+  // (`ai_lifecycle::IDLE_UNLOAD_TOOLS_CLOSED` otherwise, WINMEM1).
+  const maskingToolsOpen = develop && masksPanelOpen;
+  useEffect(() => {
+    invoke(Invokes.NoteAiMaskingTools, { open: maskingToolsOpen }).catch((err) =>
+      console.error('Failed to report the masking tools:', err)
+    );
+  }, [maskingToolsOpen]);
   useEffect(() => {
     if (wasDevelop.current && !develop) leaveDevelop();
     // Entering Develop (or starting in it): the models start loading at once,
@@ -1343,8 +1363,12 @@ export function useAiMasking() {
   // The photo the masking tools were opened on: its masks are asked for;
   // a photo opened while they stay open gets them made ahead.
   const masksPanelOpenedFor = useRef<string | null>(null);
+  const masksPanelWasOpen = useRef(masksPanelOpen);
   useEffect(() => {
     masksPanelOpenedFor.current = masksPanelOpen ? (useEditorStore.getState().selectedImage?.path ?? null) : null;
+    // Recent use counts from the tools' closing at most (`maskingUsedRecently`).
+    if (masksPanelWasOpen.current && !masksPanelOpen) maskingToolsClosedAt = Date.now();
+    masksPanelWasOpen.current = masksPanelOpen;
   }, [masksPanelOpen]);
   useEffect(() => {
     if (!selectedImageReady || !selectedImagePathKey) {

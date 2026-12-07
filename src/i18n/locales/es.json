@@ -3750,6 +3750,7 @@
         "colorDetailAria": "Detalle del ruido de color",
         "colorSmoothnessAria": "Suavidad del ruido de color",
         "denoising": "Reduciendo el ruido del RAW… La primera vez tarda unos treinta segundos.",
+        "fullMemoryHint": "Completa necesita unos {{need}} GB de memoria para esta foto, más que los {{free}} GB libres ahora: el ordenador puede ir más lento mientras se ejecuta. Rápida necesita mucha menos.",
         "lumaContrastAria": "Contraste del ruido de luminancia",
         "lumaDetailAria": "Detalle del ruido de luminancia",
         "quality": "Calidad",

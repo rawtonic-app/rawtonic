@@ -20,6 +20,7 @@ import { registerSliderDraftRenderer } from '../../utils/sliderDraft';
 import { INITIAL_MASK_CONTAINER } from '../../utils/adjustments';
 import { invoke } from '@tauri-apps/api/core';
 import { Invokes } from '../ui/AppProperties';
+import { FULL_DENOISE_MEMORY_REFRESH_MS } from '../../hooks/useAiDenoiseFullMemory';
 import sensorWire from '../../contracts/rawSensorKind.json';
 import { setupDevelopTest, mount, openLayersTab, openGroups, edit } from './StudioDevelop.testSupport';
 
@@ -104,6 +105,80 @@ describe('Develop tool contracts', () => {
       expect(useEditorStore.getState().adjustments).toMatchObject({ aiDenoise: 43, aiDenoiseVersion: expected });
     }
   );
+  it('tells before Full is chosen when it needs more memory than is free (WINMEM1)', async () => {
+    const original = vi.mocked(invoke).getMockImplementation()!;
+    let available = 2480;
+    vi.mocked(invoke).mockImplementation((name, args) =>
+      name === Invokes.RawSensorKind
+        ? Promise.resolve(sensorWire[0])
+        : name === Invokes.AiDenoiseFullMemory
+          ? Promise.resolve(available < 3970 ? { needMb: 3970, availableMb: available } : null)
+          : original(name, args)
+    );
+    onTestFinished(() => {
+      vi.mocked(invoke).mockImplementation(original);
+    });
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
+    // Fast applied: the note is there before the photographer picks Full.
+    useEditorStore.setState((state) => ({
+      selectedImage: { ...state.selectedImage!, isDecoded: true },
+      adjustments: { ...state.adjustments, aiDenoise: 20, aiDenoiseVersion: 3, aiDenoiseQuality: 'fast' }
+    }));
+    mount();
+    fireEvent.click(within(screen.getByRole('navigation')).getByRole('button', { name: 'Detail' }));
+    openGroups();
+    await act(async () => {});
+    expect(invoke).toHaveBeenCalledWith(Invokes.AiDenoiseFullMemory, { path: '/qa/photo.dng', version: 3 });
+    expect(
+      screen.getByText(/Full needs about 4 GB of memory for this photo, more than the 2.5 GB free now/)
+    ).toBeTruthy();
+    // Memory freed meanwhile: asked again, the note goes.
+    available = 9000;
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(FULL_DENOISE_MEMORY_REFRESH_MS);
+    });
+    expect(screen.queryByText(/Full needs about/)).toBeNull();
+  });
+
+  it('chooses Full only once its memory note is in, for the version the decode runs (WINMEM1 review r2)', async () => {
+    const original = vi.mocked(invoke).getMockImplementation()!;
+    let answer: ((value: unknown) => void) | null = null;
+    vi.mocked(invoke).mockImplementation((name, args) =>
+      name === Invokes.RawSensorKind
+        ? Promise.resolve(sensorWire[0])
+        : name === Invokes.AiDenoiseFullMemory
+          ? new Promise((resolve) => {
+              answer = resolve;
+            })
+          : original(name, args)
+    );
+    onTestFinished(() => {
+      vi.mocked(invoke).mockImplementation(original);
+    });
+    // An older edit without the version key: the decode runs version 1.
+    useEditorStore.setState((state) => ({
+      selectedImage: { ...state.selectedImage!, isDecoded: true },
+      adjustments: { ...state.adjustments, aiDenoise: 20, aiDenoiseVersion: undefined, aiDenoiseQuality: 'fast' }
+    }));
+    mount();
+    fireEvent.click(within(screen.getByRole('navigation')).getByRole('button', { name: 'Detail' }));
+    openGroups();
+    await act(async () => {});
+    expect(invoke).toHaveBeenCalledWith(Invokes.AiDenoiseFullMemory, { path: '/qa/photo.dng', version: 1 });
+    fireEvent.change(screen.getByRole('combobox', { name: 'AI Denoise quality' }), { target: { value: 'full' } });
+    await act(async () => {});
+    // Not chosen while the note is asked for.
+    expect(useEditorStore.getState().adjustments.aiDenoiseQuality).toBe('fast');
+    await act(async () => {
+      answer!({ needMb: 3970, availableMb: 2480 });
+    });
+    expect(screen.getByText(/Full needs about 4 GB of memory/)).toBeTruthy();
+    expect(useEditorStore.getState().adjustments.aiDenoiseQuality).toBe('full');
+  });
+
   it('keeps AI Denoise waiting while an offline photo asks for its remembered sensor', async () => {
     const original = vi.mocked(invoke).getMockImplementation()!;
     vi.mocked(invoke).mockImplementation((name, args) =>

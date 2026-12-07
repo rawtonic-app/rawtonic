@@ -579,7 +579,17 @@ pub(crate) const AI_DENOISE_BYTES_PER_PIXEL: u64 = 20;
 /// quality (ONNX Runtime) 1.1–1.2 GB beyond the export, Develop's decode
 /// 1.76 GB in all at 24 MP → 1.5 GB. The X-Trans network counts as Full
 /// (not measured).
+///
+/// Elsewhere Full is MatchFilter on ONNX Runtime, which needs far less
+/// (WINMEM1): Develop's decode of a 24.3 MP NEF with it grew the app by
+/// 3452 MB at its peak on the Linux CPU runtime (the broker's sampled peak),
+/// and a 24 MP Full run took a 15 GB Windows laptop from 2.7 to 5.9 GiB
+/// private (WINRAM1, ≈ 3.4 GB); less the decode's per-pixel parts (40
+/// bytes per pixel, 0.97 GB) that leaves ≈ 2.5 GB → 3.0 GB.
+#[cfg(target_os = "macos")]
 pub(crate) const AI_DENOISE_FIRST_RUN_FULL_BYTES: u64 = 7_500 * MB;
+#[cfg(not(target_os = "macos"))]
+pub(crate) const AI_DENOISE_FIRST_RUN_FULL_BYTES: u64 = 3_000 * MB;
 pub(crate) const AI_DENOISE_FIRST_RUN_FAST_BYTES: u64 = 1_500 * MB;
 
 /// What the decode itself adds per pixel of the open photo when AI Denoise
@@ -654,7 +664,12 @@ pub(crate) fn ai_denoise_warm(denoise: &rawtonic_rawdecode::mosaic_denoise::Mosa
 /// the first run out (G74/MEMNR3; a cached result says nothing about the
 /// next photo's).
 pub(crate) fn ai_denoise_ran(denoise: &rawtonic_rawdecode::mosaic_denoise::MosaicDenoise) -> bool {
-    seen(&denoise.denoiser) == Some(Seen::Ran)
+    denoiser_ran(&denoise.denoiser)
+}
+
+/// Whether `denoiser`'s network ran this session (`ai_denoise_ran`).
+pub(crate) fn denoiser_ran(denoiser: &Denoiser) -> bool {
+    seen(denoiser) == Some(Seen::Ran)
 }
 
 /// Watches a decode's AI Denoise for the budget ([`counting_ai_denoise`]).
@@ -750,33 +765,53 @@ fn ai_denoise_bytes(pixels: u64, fast: bool, warm: bool) -> u64 {
 const FAST_DENOISE_LOAD_CUDA_BYTES: u64 = 750 * MB;
 const FAST_DENOISE_LOAD_CPU_BYTES: u64 = 150 * MB;
 
-/// What the Fast network's load reserves. macOS keeps none (AIMEM4: the
-/// session stayed inside the allowance); elsewhere `cpu_only` (models kept
-/// on the CPU by policy) picks the CPU figure, else the one for CUDA, the
-/// upper bound while the provider is not yet chosen.
-fn fast_denoise_load_bytes(macos: bool, cpu_only: bool) -> u64 {
-    if macos {
-        0
-    } else if cpu_only {
-        FAST_DENOISE_LOAD_CPU_BYTES
-    } else {
-        FAST_DENOISE_LOAD_CUDA_BYTES
+/// What loading the Full network (MatchFilter on ONNX Runtime, every
+/// platform but macOS) adds in a fresh process, measured as the Fast one
+/// (WINMEM1, Linux, 3 runs each, the provider's verdict already saved):
+/// 671 MB with CUDA and 124 MB on the CPU (the same probe gave Fast 625
+/// and 115 MB, as AIMEM9). One figure per provider with room for spread.
+const FULL_DENOISE_LOAD_CUDA_BYTES: u64 = 800 * MB;
+const FULL_DENOISE_LOAD_CPU_BYTES: u64 = 150 * MB;
+
+/// The AI Denoise network a load reserves for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum DenoiseLoad {
+    Full,
+    Fast,
+}
+
+/// What a network's load reserves. macOS keeps none (AIMEM4: the session
+/// stayed inside the allowance; Core ML loads Full there); elsewhere
+/// `cpu_only` (models kept on the CPU by policy) picks the CPU figure, else
+/// the one for CUDA, the upper bound while the provider is not yet chosen.
+fn denoise_load_bytes(network: DenoiseLoad, macos: bool, cpu_only: bool) -> u64 {
+    match (macos, network, cpu_only) {
+        (true, _, _) => 0,
+        (false, DenoiseLoad::Fast, true) => FAST_DENOISE_LOAD_CPU_BYTES,
+        (false, DenoiseLoad::Fast, false) => FAST_DENOISE_LOAD_CUDA_BYTES,
+        (false, DenoiseLoad::Full, true) => FULL_DENOISE_LOAD_CPU_BYTES,
+        (false, DenoiseLoad::Full, false) => FULL_DENOISE_LOAD_CUDA_BYTES,
     }
 }
 
-/// Reserves the Fast network's load (`fast_denoise_load_bytes`) as a
-/// request of the photographer, like a fill: None
-/// when `give_up` says so first or where nothing is reserved. The caller
-/// holds the reservation until the load ends.
-pub(crate) async fn reserve_fast_denoise_load(
+/// Reserves a network's load (`denoise_load_bytes`) as a request of the
+/// photographer, like a fill: None when `give_up` says so first or where
+/// nothing is reserved. The caller holds the reservation until the load
+/// ends.
+pub(crate) async fn reserve_denoise_load(
+    network: DenoiseLoad,
     cpu_only: bool,
     give_up: impl FnMut() -> Option<&'static str>,
 ) -> Option<rawtonic_runtime::memory_budget::Reservation> {
-    let bytes = fast_denoise_load_bytes(cfg!(target_os = "macos"), cpu_only);
+    let bytes = denoise_load_bytes(network, cfg!(target_os = "macos"), cpu_only);
     if bytes == 0 {
         return None;
     }
-    let request = Request::new(Class::Asked, "AI Denoise load (Fast)", bytes);
+    let label = match network {
+        DenoiseLoad::Full => "AI Denoise load (Full)",
+        DenoiseLoad::Fast => "AI Denoise load (Fast)",
+    };
+    let request = Request::new(Class::Asked, label, bytes);
     reserve(request, || Class::Asked, give_up, None, None)
         .await
         .ok()
@@ -1777,9 +1812,15 @@ pub(crate) fn hold_ai_denoise_decode(
     held_for(
         Class::Visible,
         "AI Denoise decode of the open photo",
-        ai_denoise_bytes(pixels, fast, warm)
-            .saturating_add(pixels.saturating_mul(AI_DENOISE_DECODE_BYTES_PER_PIXEL)),
+        ai_denoise_decode_bytes(pixels, fast, warm),
     )
+}
+
+/// What `hold_ai_denoise_decode` holds for a decode of `pixels`: also what
+/// Develop tells the photographer a Full run needs (WINMEM1).
+pub(crate) fn ai_denoise_decode_bytes(pixels: u64, fast: bool, warm: bool) -> u64 {
+    ai_denoise_bytes(pixels, fast, warm)
+        .saturating_add(pixels.saturating_mul(AI_DENOISE_DECODE_BYTES_PER_PIXEL))
 }
 
 /// A hold (`Broker::hold`) of `estimate` for work that never waits, logged
@@ -3660,9 +3701,6 @@ mod tests {
     #[test]
     fn a_cached_ai_denoise_keeps_its_first_run_for_further_photos() {
         let broker: &'static Broker = Box::leak(Box::new(Broker::new()));
-        // About 7 GB free beside the floor: room for a photo without the
-        // first run (≈ 1.6 GB at 24 MP), not with it (≈ 9.1 GB).
-        let room: &'static AtomicU64 = Box::leak(Box::new(AtomicU64::new(7_000)));
         let photo = ExportPhoto {
             pixels: Some(24_000_000),
             recipes: 1,
@@ -3673,7 +3711,15 @@ mod tests {
         let (cold, warm) = export_requests(photo);
         let warm = warm.expect("a request without the first run");
         assert_eq!(cold.need - warm.need, AI_DENOISE_FIRST_RUN_FULL_BYTES);
-        assert!(cold.need > 7_000 * MB && warm.need < 2_000 * MB);
+        assert!(warm.need < 2_000 * MB);
+        // The rooms below in MB, from the platform's first run (WINMEM1:
+        // 7.5 GB on macOS, 3 GB elsewhere) and the photo without it.
+        let (first_mb, warm_mb) = (AI_DENOISE_FIRST_RUN_FULL_BYTES / MB, warm.need / MB);
+        // Free beside the floor: room for a photo without the first run
+        // (≈ 1.6 GB at 24 MP), two of them side by side, not one with it.
+        let free_mb = warm_mb + (first_mb + warm_mb) / 2;
+        assert!(cold.need > free_mb * MB && warm.need * 2 < free_mb * MB);
+        let room: &'static AtomicU64 = Box::leak(Box::new(AtomicU64::new(free_mb)));
         assert_eq!(
             export_requests(ExportPhoto {
                 ai_denoise: ExportDenoise::Full { warm: true },
@@ -3743,11 +3789,12 @@ mod tests {
         assert!(broker.held().is_empty());
         ran.store(false, Ordering::SeqCst);
 
-        // With room for the first run (12 GB): the first photo reserves it
-        // beside its own estimate; the next shares it and reserves only its
-        // own part (12000 - 9080 unspent = 2920 MB); a third waits for room.
+        // With room for the first run and two and a half photos without it
+        // (12 GB on macOS): the first photo reserves it beside its own
+        // estimate; the next shares it and reserves only its own part; a
+        // third waits for room.
         let first_run = AI_DENOISE_FIRST_RUN_FULL_BYTES;
-        room.store(12_000, Ordering::SeqCst);
+        room.store(first_mb + warm_mb * 5 / 2, Ordering::SeqCst);
         let first = admit(&run).expect("room for it");
         assert!(first.first_run_counted());
         assert_eq!(estimates(), [warm.need, first_run]);
@@ -4101,10 +4148,22 @@ mod tests {
     /// (AIMEM4: its session stayed inside the allowance).
     #[test]
     fn the_fast_denoise_load_reserves_by_provider() {
-        assert_eq!(fast_denoise_load_bytes(false, false), 750 * MB);
-        assert_eq!(fast_denoise_load_bytes(false, true), 150 * MB);
-        assert_eq!(fast_denoise_load_bytes(true, false), 0);
-        assert_eq!(fast_denoise_load_bytes(true, true), 0);
+        let fast = DenoiseLoad::Fast;
+        assert_eq!(denoise_load_bytes(fast, false, false), 750 * MB);
+        assert_eq!(denoise_load_bytes(fast, false, true), 150 * MB);
+        assert_eq!(denoise_load_bytes(fast, true, false), 0);
+        assert_eq!(denoise_load_bytes(fast, true, true), 0);
+    }
+
+    /// WINMEM1: the Full network's load reserves its own measured figure
+    /// per provider beside the Fast one's, none on macOS.
+    #[test]
+    fn the_full_denoise_load_reserves_by_provider() {
+        let full = DenoiseLoad::Full;
+        assert_eq!(denoise_load_bytes(full, false, false), 800 * MB);
+        assert_eq!(denoise_load_bytes(full, false, true), 150 * MB);
+        assert_eq!(denoise_load_bytes(full, true, false), 0);
+        assert_eq!(denoise_load_bytes(full, true, true), 0);
     }
 
     /// AILP1b review r2 should_fix: the export processor's memory, held at a
