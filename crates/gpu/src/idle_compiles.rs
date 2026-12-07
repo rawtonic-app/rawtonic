@@ -327,8 +327,8 @@ struct Queue {
     /// The planned display variant exports of the shown photo render with
     /// (`planned_jobs`): compiled even when a compiled superset covers it.
     exact: Option<usize>,
-    /// The planned supersets (replaced when another photo is shown).
-    plan: VecDeque<IdleJob>,
+    /// The planned supersets and whether each is part of the app's start.
+    plan: VecDeque<(IdleJob, bool)>,
     /// Layer-sum variants that frames need (the per-layer loop serves them
     /// until then).
     later: VecDeque<IdleJob>,
@@ -395,13 +395,19 @@ impl Queue {
     /// Remove a selected background job if it is still next in its queue.
     /// Frame and export jobs stay visible until served.
     fn take(&mut self, job: IdleJob, source: Source) {
-        let jobs = match source {
-            Source::Plan => &mut self.plan,
-            Source::Later => &mut self.later,
-            Source::Export | Source::Frame => return,
-        };
-        if jobs.front() == Some(&job) {
-            jobs.pop_front();
+        match source {
+            Source::Plan
+                if self
+                    .plan
+                    .front()
+                    .is_some_and(|&(planned, _)| planned == job) =>
+            {
+                self.plan.pop_front();
+            }
+            Source::Later if self.later.front() == Some(&job) => {
+                self.later.pop_front();
+            }
+            _ => {}
         }
     }
 
@@ -411,7 +417,11 @@ impl Queue {
         if self.planned.as_ref() == Some(&plan) && self.exact == Some(exact) {
             return false;
         }
-        self.plan = plan.iter().copied().map(IdleJob::Display).collect();
+        let start_work = rawtonic_runtime::driver_compile::in_start_work();
+        self.plan = plan
+            .iter()
+            .map(|&features| (IdleJob::Display(features), start_work))
+            .collect();
         self.planned = Some(plan);
         self.exact = Some(exact);
         true
@@ -661,7 +671,7 @@ impl IdleCompiles {
         let next = match covers(queue.export_job) {
             Some(next) => next,
             None => {
-                let next = covers(queue.plan.front().copied())?;
+                let next = covers(queue.plan.front().map(|&(job, _)| job))?;
                 if !queue.rush {
                     queue.rush = true;
                     self.changed.notify_all();
@@ -743,7 +753,7 @@ impl IdleCompiles {
             return false;
         }
         let job = IdleJob::Display(exact);
-        queue.plan.retain(|planned| *planned != job);
+        queue.plan.retain(|&(planned, _)| planned != job);
         queue.export_job = Some(job);
         drop(queue);
         self.changed.notify_all();
@@ -759,7 +769,7 @@ impl IdleCompiles {
         needed: impl FnOnce(&Queue, IdleJob, Source) -> bool,
         memory_guard: impl FnOnce() -> Result<(), String>,
         release: impl FnOnce(),
-    ) -> Result<Option<(IdleJob, Source)>, String> {
+    ) -> Result<Option<(IdleJob, Source, bool)>, String> {
         let mut queue = self.lock();
         queue.frames_moved_on(now_ms());
         // A frame or export may have arrived (or moved on) while we got
@@ -769,16 +779,21 @@ impl IdleCompiles {
         }
         let next = queue
             .export_job
-            .map(|job| (job, Source::Export))
+            .map(|job| (job, Source::Export, false))
             .or_else(|| {
                 queue
                     .frame_jobs
                     .first()
-                    .map(|&(job, _)| (job, Source::Frame))
+                    .map(|&(job, _)| (job, Source::Frame, false))
             })
-            .or_else(|| queue.plan.front().map(|&job| (job, Source::Plan)))
-            .or_else(|| queue.later.front().map(|&job| (job, Source::Later)));
-        let Some((job, source)) = next else {
+            .or_else(|| {
+                queue
+                    .plan
+                    .front()
+                    .map(|&(job, start_work)| (job, Source::Plan, start_work))
+            })
+            .or_else(|| queue.later.front().map(|&job| (job, Source::Later, false)));
+        let Some((job, source, start_work)) = next else {
             return Ok(None);
         };
         queue.rush = false;
@@ -806,7 +821,7 @@ impl IdleCompiles {
             return allowed.map(|()| None);
         }
         queue.take(job, source);
-        Ok(Some((job, source)))
+        Ok(Some((job, source, start_work)))
     }
 
     /// Whether an idle compile may start: `IDLE_QUIET` after the last heavy
@@ -941,7 +956,7 @@ impl IdleCompiles {
                     }
                 },
             );
-            let (job, source) = match next {
+            let (job, source, start_work) = match next {
                 Ok(Some(next)) => {
                     if let Some(reason) = held.take() {
                         log::info!("GPU idle compiles resumed (held: {reason})");
@@ -966,6 +981,9 @@ impl IdleCompiles {
                     continue;
                 }
             };
+            // This worker also serves later photos and exports. Mark this
+            // job only, even if the worker was started during app startup.
+            let _start = start_work.then(rawtonic_runtime::driver_compile::start_work);
             let work = CompileWork::new();
             // In a helper process first, which a compile or an export that
             // waits for the slot stops (`idle_compile_child`); the job is
@@ -995,7 +1013,9 @@ impl IdleCompiles {
                         queue.export_job = None;
                     }
                     match source {
-                        Source::Export | Source::Plan => queue.plan.push_front(job),
+                        Source::Export | Source::Plan => {
+                            queue.plan.push_front((job, start_work));
+                        }
                         Source::Later => queue.later.push_front(job),
                         // Still a frame's (`frame_jobs`): next again,
                         // unless its frame moved on (`frames_moved_on`,
@@ -1621,7 +1641,7 @@ mod tests {
             queue
                 .plan
                 .iter()
-                .map(|job| match job {
+                .map(|(job, _)| match job {
                     IdleJob::Display(features) => *features,
                     IdleJob::LayerSums(_) => unreachable!(),
                 })
@@ -2147,6 +2167,26 @@ mod tests {
     }
 
     #[test]
+    fn idle_compile_keeps_the_origin_of_each_plan() {
+        let idle = IdleCompiles::new();
+        {
+            let _start = rawtonic_runtime::driver_compile::start_work();
+            idle.lock().replan((vec![BASIC], BASIC));
+        }
+        let admit = || idle.admit((false, false), |_, _, _| true, || Ok(()), || {});
+        assert_eq!(
+            admit(),
+            Ok(Some((IdleJob::Display(BASIC), Source::Plan, true)))
+        );
+
+        idle.lock().replan((vec![BASIC_GLOW], BASIC_GLOW));
+        assert_eq!(
+            admit(),
+            Ok(Some((IdleJob::Display(BASIC_GLOW), Source::Plan, false)))
+        );
+    }
+
+    #[test]
     fn idle_compile_checks_memory_only_for_work_it_can_start() {
         let idle = IdleCompiles::new();
         let job = IdleJob::Display(BASIC);
@@ -2165,7 +2205,7 @@ mod tests {
             idle.admit(priority, needed, check_and_release, release),
             Ok(None)
         );
-        idle.lock().plan.push_back(job);
+        idle.lock().plan.push_back((job, false));
         assert_eq!(
             idle.admit(priority, |_, _, _| false, check_and_release, release),
             Ok(None)
@@ -2173,17 +2213,17 @@ mod tests {
         assert!(idle.lock().plan.is_empty());
         assert!(cached.get());
 
-        idle.lock().plan.push_back(job);
+        idle.lock().plan.push_back((job, false));
         assert_eq!(
             idle.admit(priority, needed, || Err("memory pressure".into()), release),
             Err("memory pressure".into())
         );
         assert_eq!(idle.lock().running, None);
-        assert_eq!(idle.lock().plan.front(), Some(&job));
+        assert_eq!(idle.lock().plan.front(), Some(&(job, false)));
         assert!(cached.get());
         assert_eq!(
             idle.admit(priority, needed, check_and_release, release),
-            Ok(Some((job, Source::Plan)))
+            Ok(Some((job, Source::Plan, false)))
         );
         assert!(!cached.get());
         assert!(idle.lock().plan.is_empty());
@@ -2194,7 +2234,7 @@ mod tests {
         let idle = IdleCompiles::new();
         let job = IdleJob::Display(BASIC);
         let replacement = IdleJob::Display(BASIC_GLOW);
-        idle.lock().plan.push_back(job);
+        idle.lock().plan.push_back((job, false));
         let needed = |_: &Queue, _, _| true;
         let denied = idle.admit(
             (false, false),
@@ -2206,7 +2246,7 @@ mod tests {
             || panic!("no urgent compile"),
         );
         assert!(denied.is_err());
-        assert_eq!(idle.lock().plan, [replacement]);
+        assert_eq!(idle.lock().plan, [(replacement, false)]);
 
         for source in [Source::Export, Source::Frame] {
             match source {
@@ -2224,7 +2264,7 @@ mod tests {
             assert!(!released.get());
             assert_eq!(
                 idle.admit((true, true), needed, guard, release),
-                Ok(Some((job, source)))
+                Ok(Some((job, source, false)))
             );
             assert!(released.get());
             let mut queue = idle.lock();
@@ -2244,7 +2284,11 @@ mod tests {
         {
             let mut queue = idle.lock();
             queue.exact = Some(5238847);
-            queue.plan = [IdleJob::Display(7335999), IdleJob::Display(5238847)].into();
+            queue.plan = [
+                (IdleJob::Display(7335999), false),
+                (IdleJob::Display(5238847), false),
+            ]
+            .into();
         }
         assert!(!idle.export_starts(), "no worker");
         idle.lock().worker = true;
@@ -2252,7 +2296,7 @@ mod tests {
         {
             let queue = idle.lock();
             assert_eq!(queue.export_job, Some(IdleJob::Display(5238847)));
-            assert_eq!(queue.plan, [IdleJob::Display(7335999)]);
+            assert_eq!(queue.plan, [(IdleJob::Display(7335999), false)]);
         }
         // A processor that ends no longer holds an export.
         idle.cancel();
@@ -2272,7 +2316,11 @@ mod tests {
         {
             let mut queue = idle.lock();
             queue.worker = true;
-            queue.plan = [IdleJob::Display(BASIC_GLOW), IdleJob::Display(BASIC)].into();
+            queue.plan = [
+                (IdleJob::Display(BASIC_GLOW), false),
+                (IdleJob::Display(BASIC), false),
+            ]
+            .into();
         }
         assert_eq!(idle.covering(contrast), Some(BASIC_GLOW));
         assert!(idle.lock().rush, "the worker starts it now");
