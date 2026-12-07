@@ -677,8 +677,9 @@ pub(crate) fn denoiser_ran(denoiser: &Denoiser) -> bool {
 }
 
 /// Whether AI Denoise of quality `fast` keeps its first run's working
-/// memory for its next runs, so a network that ran counts as run
-/// (`Seen::Ran`) and later estimates leave the first run out. Full on
+/// memory for its next runs, so a network that ran or found its result
+/// cached is noted (`Seen`) and later estimates leave the first run out
+/// (one that does not is never noted: every estimate counts it). Full on
 /// macOS (Core ML) does. Elsewhere Full is MatchFilter on ONNX Runtime,
 /// which takes it again for every run (WINMEM1X, Linux CPU, a 24.3 MP NEF
 /// in Develop, 5 runs each: the first run grew the app by 3.74–3.84 GB, the
@@ -696,7 +697,7 @@ struct DenoiseWatch {
     applied: Arc<AtomicBool>,
     ran: AtomicBool,
     /// Its network keeps its first run's working memory
-    /// ([`keeps_first_run`]): only then a run is noted as `Seen::Ran`.
+    /// ([`keeps_first_run`]): only then a run or a cache hit is noted (`Seen`).
     keeps_first_run: bool,
     /// Its estimate left the first run out: held when the network runs
     /// after all, unless another decode's run took it first.
@@ -723,8 +724,14 @@ impl DenoiseWatch {
 
 impl Drop for DenoiseWatch {
     fn drop(&mut self) {
-        // Developed without its network: the result was cached.
-        if self.applied.load(Ordering::SeqCst) && !self.ran.load(Ordering::SeqCst) {
+        // Developed without its network: the result was cached. A network
+        // that takes its first run's working memory again for every run is
+        // not noted: each decode's estimate counts it before the network
+        // starts (WINMEM1X review r1), browsing cached photos included.
+        if self.keeps_first_run
+            && self.applied.load(Ordering::SeqCst)
+            && !self.ran.load(Ordering::SeqCst)
+        {
             note_seen(&self.denoiser, Seen::Cached);
         }
     }
@@ -3744,8 +3751,8 @@ mod tests {
     /// WINMEM1X: off macOS Full is MatchFilter on ONNX Runtime, which takes
     /// its first run's working memory again for every run (a second 24 MP
     /// run grew the app by 3.75–4.04 GB, its estimate left 3 GB of it out).
-    /// Such a network never counts as run: every decode and export photo
-    /// counts the first run, and after a cache hit each run holds it again.
+    /// Such a network never counts as run or cached: every decode and
+    /// export photo counts the first run in its estimate.
     #[test]
     fn a_full_onnx_run_counts_its_first_run_every_time() {
         use rawtonic_rawdecode::mosaic_denoise::{MosaicDenoise, MosaicDenoiser};
@@ -3806,19 +3813,21 @@ mod tests {
             assert!(!ai_denoise_ran(&denoise));
             assert!(!denoiser_ran(&network));
         }
-        // A cache hit still lets Develop leave it out of its estimate, so
-        // each run after it holds the first run while it runs.
+        // A cache hit does not let the next estimate leave it out either
+        // (review r1): a later cache miss's run is counted before its
+        // network starts, not only once its first tile reports.
         let cached = count(&denoise);
         crate::image_loader::develop_with_denoise(&cached);
+        assert!(cached.was_applied());
         drop(cached);
-        assert!(ai_denoise_warm(&denoise));
+        assert!(!ai_denoise_warm(&denoise));
         for _ in 0..2 {
             let before = first_runs();
             let counting = count(&MosaicDenoise::new(network.clone(), 1.0));
             (counting.progress.as_ref().unwrap())(1, 10);
-            assert_eq!(first_runs(), before + 1);
+            assert_eq!(first_runs(), before, "its estimate counted it");
             drop(counting);
-            assert_eq!(first_runs(), before);
+            assert!(!ai_denoise_warm(&denoise));
             assert!(!ai_denoise_ran(&denoise), "an export counts it too");
         }
     }
