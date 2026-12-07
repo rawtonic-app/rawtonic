@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Improved French and Spanish wording for EXIF, crop and tethering.
+
 ## 0.1.0-alpha.27 — 2026-12-07
 
 The twenty-seventh alpha. New: in new edits, raised Shadows after lowered Exposure looks much closer to Lightroom/Camera Raw, and on RAW photos with the Standard tone mapper (the default) raised Clarity with raised Dehaze darkens the darker tones more like Camera Raw (measured at +50 / +50), a double click inside the crop frame applies the crop, import thumbnails of Canon CR3, Panasonic RW2 and Olympus ORF files from a memory card read far less of each file, and a creator or copyright you clear in the Library stays cleared in exports. Develop says before a long AI Denoise at Full quality when it needs more memory than is free, and the masking models leave memory sooner. On Linux, Rawtonic develops photos again on OpenGL, and on Windows and Linux an export holds back while an AI selection you asked for computes. Saved edits render as before on our test set (see Changes to existing edits); a creator or copyright cleared in the Library now also leaves the embedded EXIF and file names of new exports.
