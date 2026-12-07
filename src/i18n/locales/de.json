@@ -539,7 +539,7 @@
       "redo": "Wiederholen",
       "resetAdjustments": "Anpassungen zurücksetzen",
       "stitchPanorama": "Panorama zusammenfügen",
-      "tagging": "Tagging",
+      "tagging": "Verschlagwortung",
       "undo": "Rückgängig",
       "useAsScopeReference": "Als Messfeld-Referenz verwenden"
     },
@@ -2070,6 +2070,12 @@
     "tether": {
       "battery": "Akku {{level}}",
       "camera": "Kamera",
+      "cameraNotes": {
+        "Fujifilm GFX 50R": "Keine Live-Ansicht. Etwa drei Sekunden nach dem Verbinden lehnt die Kamera Aufnahmen als beschäftigt ab. Im USB-Tether-Modus schreibt sie keine Kartenkopie; die Bibliothekskopie ist die einzige.",
+        "Fujifilm X-H2S": "Die Live-Ansicht zeigt etwa drei Bilder pro Sekunde und endet nach einer Aufnahme. Bei dauerhafter Bildkontrolle ist die nächste Fernauslösung erst nach deren Schließen möglich. Jedes Foto bleibt auf der Karte.",
+        "Sony α7 III": "Im AF-S-Modus wird ohne Scharfstellung nicht ausgelöst; die Kamera meldet dazu nichts.",
+        "Sony α7 IV": "Die ISO-Liste zeigt die erweiterten Werte als „Multi Frame Noise Reduction“; ihre Auswahl ändert nichts."
+      },
       "canon": {
         "badge": "Experimentell",
         "connectedNote": "Experimentell: Wenn ein Foto hier nicht erscheint, ist es nicht verloren – es ist auf der Speicherkarte. Lass die Karte in der Kamera. Rawtonic sagt dir Bescheid, wenn ein aus Rawtonic ausgelöstes Foto nicht ankommt – außer es kommt in der Zwischenzeit ein an der Kamera aufgenommenes Foto an und nimmt seinen Platz ein. Vergleiche nach dem Shooting die Karte mit den Fotos, die Rawtonic importiert hat.",
@@ -2087,6 +2093,7 @@
       "focus": "Fokus",
       "freeCopies": "Fotos auf der Kamera freigeben, sobald sie in der Bibliothek sind",
       "freeCopiesHint": "Diese Kamera behält jedes gesendete Foto, bis der Computer es freigibt, und löst nicht mehr aus, wenn sie zu viele hält. Ein Foto wird erst freigegeben, wenn es geprüft in der Bibliothek ist. Manche Kameras speichern in diesem Modus keine Kopie auf der Karte (eine GFX 50R nicht): dann ist die Kopie in der Bibliothek die einzige.",
+      "helperUnavailable": "Tethering ist in dieser Version nicht verfügbar (Tether-Hilfsprogramm fehlt).",
       "importFailed": "{{file}} konnte nicht übernommen werden: {{error}}",
       "incomplete": "Ein abgebrochener Download liegt unter {{path}}; er wurde nicht übernommen.",
       "lastFailed": "{{file}} konnte nicht übernommen werden",
@@ -2621,7 +2628,7 @@
       "sections": {
         "editing": "Bearbeitung",
         "library": "Bibliothek",
-        "panels": "Panels",
+        "panels": "Bedienfelder",
         "rating": "Bewertungen & Markierungen",
         "sliders": "Regler-Tasten (Buchstabe halten, dann ↑ ↓ oder Mausrad)",
         "tools": "Mauszeiger-Werkzeuge",
@@ -2681,7 +2688,7 @@
       },
       "dynamicDesc": "Der Editor rendert die Vorschau passend zur tatsächlichen Pixeldichte deines Bildschirms. Dies sorgt für 1:1 Pixelgenauigkeit und maximale Klarheit beim Zoomen.",
       "enableLivePreviews": "Live-Vorschauen aktivieren",
-      "highDpi": "High-DPI Rendering",
+      "highDpi": "Hochauflösende Darstellung",
       "highDpiDesc": "Rendere Vorschauen in der nativen {{dpr}}x-Auflösung deines Bildschirms. Das erzeugt die schärfste Vorschau, verbraucht aber mehr Speicher.",
       "highDpiDescStandard": "Diese Einstellung betrifft nur hochauflösende Bildschirme. Dein Bildschirm hat Standardauflösung.",
       "imageCache": "Dekodierter Bild-Cache",
@@ -2788,7 +2795,7 @@
       "removeShortcutTooltip": "Shortcut \"{{shortcut}}\" entfernen",
       "shortcuts": "Tagging-Shortcuts",
       "shortcutsDesc": "Eine Liste von Tags, die als Shortcuts im Kontextmenü erscheinen.",
-      "title": "Tagging"
+      "title": "Verschlagwortung"
     },
     "tethering": {
       "camerasLink": "Welche Kameras funktionieren und wie du deine meldest",
@@ -3261,6 +3268,17 @@
         "always": "Immer",
         "drag": "Beim Ziehen",
         "label": "Raster"
+      },
+      "handles": {
+        "cropArea": "Zuschnitt mit den Pfeiltasten verschieben",
+        "eDragHandle": "Rechten Rand mit den Pfeiltasten verschieben",
+        "nDragHandle": "Oberen Rand mit den Pfeiltasten verschieben",
+        "neDragHandle": "Obere rechte Ecke mit den Pfeiltasten verschieben",
+        "nwDragHandle": "Obere linke Ecke mit den Pfeiltasten verschieben",
+        "sDragHandle": "Unteren Rand mit den Pfeiltasten verschieben",
+        "seDragHandle": "Untere rechte Ecke mit den Pfeiltasten verschieben",
+        "swDragHandle": "Untere linke Ecke mit den Pfeiltasten verschieben",
+        "wDragHandle": "Linken Rand mit den Pfeiltasten verschieben"
       },
       "landscape": "Querformat",
       "levelByLine": "An Linie ausrichten",
@@ -5098,10 +5116,12 @@
         "selectPhoto": "Wähle ein Foto aus.",
         "showOnMap": "Auf Karte zeigen",
         "tags": {
+          "ApertureValue": "Blendenwert",
           "Artist": "Urheber",
           "BodySerialNumber": "Seriennummer der Kamera",
           "ColorSpace": "Farbraum",
           "Copyright": "Copyright",
+          "CreateDate": "Erstellungszeit",
           "DateTime": "Dateiänderung",
           "DateTimeDigitized": "Digitalisierungszeit",
           "DateTimeOriginal": "Aufnahmezeit",
@@ -5117,20 +5137,84 @@
           "GPSAltitude": "GPS-Höhe",
           "GPSLatitude": "GPS-Breitengrad",
           "GPSLongitude": "GPS-Längengrad",
+          "ISOSpeed": "ISO-Empfindlichkeit",
           "ISOSpeedRatings": "ISO-Empfindlichkeit",
           "LensMake": "Objektivhersteller",
           "LensModel": "Objektivmodell",
           "LensSerialNumber": "Seriennummer des Objektivs",
+          "LensSpecification": "Objektivdaten",
+          "LightSource": "Lichtquelle",
           "Make": "Kamerahersteller",
           "MeteringMode": "Messmethode",
           "Model": "Kameramodell",
+          "ModifyDate": "Änderungszeit",
           "Orientation": "Ausrichtung",
           "PhotographicSensitivity": "ISO-Empfindlichkeit",
           "PixelXDimension": "Breite (px)",
           "PixelYDimension": "Höhe (px)",
           "SceneCaptureType": "Szenentyp",
+          "ShutterSpeedValue": "Verschlusszeitwert",
           "Software": "Software",
           "WhiteBalance": "Weißabgleich"
+        },
+        "values": {
+          "ColorSpace": {
+            "uncalibrated": "Nicht kalibriert"
+          },
+          "DigitalZoomRatio": {
+            "unused": "Nicht verwendet"
+          },
+          "ExposureMode": {
+            "auto bracket": "Belichtungsreihe",
+            "auto exposure": "Automatische Belichtung",
+            "manual exposure": "Manuelle Belichtung"
+          },
+          "ExposureProgram": {
+            "action program": "Sportprogramm",
+            "aperture priority": "Zeitautomatik",
+            "creative program": "Kreativprogramm",
+            "landscape mode": "Landschaft",
+            "manual": "Manuell",
+            "normal program": "Programmautomatik",
+            "not defined": "Nicht definiert",
+            "portrait mode": "Porträt",
+            "shutter priority": "Blendenautomatik"
+          },
+          "Flash": {
+            "auto": "Automatisch",
+            "auto mode 0 (unknown)": "Automatikmodus 0 (unbekannt)",
+            "fired": "Ausgelöst",
+            "forced": "Erzwungen",
+            "no function present": "Keine Blitzfunktion",
+            "no return light detection function": "Keine Rücklichterkennung",
+            "not fired": "Nicht ausgelöst",
+            "red-eye reduction": "Rote-Augen-Reduktion",
+            "return light detected": "Rücklicht erkannt",
+            "return light not detected": "Kein Rücklicht erkannt",
+            "return light status 1 (reserved)": "Rücklichtstatus 1 (reserviert)",
+            "suppressed": "Unterdrückt",
+            "unknown MSB bits": "Unbekannte höherwertige Bits"
+          },
+          "MeteringMode": {
+            "average": "Integralmessung",
+            "center-weighted average": "Mittenbetont",
+            "multi-spot": "Mehrfeld-Spotmessung",
+            "other": "Andere",
+            "partial": "Selektivmessung",
+            "pattern": "Mehrfeldmessung",
+            "spot": "Spotmessung",
+            "unknown": "Unbekannt"
+          },
+          "SceneCaptureType": {
+            "landscape": "Landschaft",
+            "night scene": "Nachtaufnahme",
+            "portrait": "Porträt",
+            "standard": "Standard"
+          },
+          "WhiteBalance": {
+            "auto white balance": "Automatischer Weißabgleich",
+            "manual white balance": "Manueller Weißabgleich"
+          }
         }
       },
       "fields": {

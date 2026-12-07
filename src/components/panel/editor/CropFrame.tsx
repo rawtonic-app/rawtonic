@@ -2,6 +2,7 @@ import { memo, type CSSProperties, type ReactNode } from 'react';
 import ReactCrop, { type Crop, type PercentCrop } from 'react-image-crop';
 import 'react-image-crop/dist/ReactCrop.css';
 import { useStore } from 'zustand';
+import { useTranslation } from 'react-i18next';
 import CompositionOverlays, { type OverlayMode } from './overlays/CompositionOverlays';
 import type { CropSelection } from './cropSelection';
 
@@ -49,6 +50,7 @@ const CropFrame = memo(function CropFrame({
   dragging,
   children
 }: CropFrameProps) {
+  const { t } = useTranslation();
   const crop = useStore(cropSelection, (state) => state.crop);
   return (
     // display: contents keeps the layout; the handler only reacts to the frame.
@@ -66,6 +68,17 @@ const CropFrame = memo(function CropFrame({
       }}
     >
       <ReactCrop
+        ariaLabels={{
+          cropArea: t('studio.crop.handles.cropArea'),
+          nwDragHandle: t('studio.crop.handles.nwDragHandle'),
+          nDragHandle: t('studio.crop.handles.nDragHandle'),
+          neDragHandle: t('studio.crop.handles.neDragHandle'),
+          eDragHandle: t('studio.crop.handles.eDragHandle'),
+          seDragHandle: t('studio.crop.handles.seDragHandle'),
+          sDragHandle: t('studio.crop.handles.sDragHandle'),
+          swDragHandle: t('studio.crop.handles.swDragHandle'),
+          wDragHandle: t('studio.crop.handles.wDragHandle')
+        }}
         aspect={aspect}
         crop={crop ?? undefined}
         onChange={onChange}

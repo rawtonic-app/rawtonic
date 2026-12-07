@@ -135,7 +135,9 @@ function Compatibility({ model }: { model: string }) {
   return (
     <p className="tether-note" data-level={entry?.level ?? 'unlisted'}>
       {level}
-      {entry?.notes && entry.level !== 'experimental' && <> {entry.notes}</>}
+      {entry?.notes && entry.level !== 'experimental' && (
+        <> {t(`session.tether.cameraNotes.${entry.name}` as never, { defaultValue: entry.notes })}</>
+      )}
     </p>
   );
 }
@@ -571,7 +573,7 @@ export default function TetherPanel({
           </p>
           {error && (
             <p className="session-error" role="alert">
-              {error}
+              {error.startsWith('TETHER_HELPER_UNAVAILABLE:') ? t('session.tether.helperUnavailable') : error}
             </p>
           )}
           {waiting && <p className="tether-note">{t('session.tether.reconnecting')}</p>}
@@ -689,7 +691,7 @@ export default function TetherPanel({
           </details>
           {error && (
             <p className="session-error" role="alert">
-              {error}
+              {error.startsWith('TETHER_HELPER_UNAVAILABLE:') ? t('session.tether.helperUnavailable') : error}
             </p>
           )}
           <button

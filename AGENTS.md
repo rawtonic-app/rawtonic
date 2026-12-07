@@ -93,6 +93,8 @@ Two halves, mid-migration (ADR 0001). **Before changing a crate, read its part o
 
 **Session layout on disk:** `session.json`, `session.sqlite` (WAL), `Capture/`, `Selects/`, `Output/`, `Trash/`, `masks/`, `.cache/`. Asset paths are relative so closed sessions can be moved. Catalog SQLite connections are never shared across threads; catalog work runs in blocking workers for IPC.
 
+EXIF display values come from `kamadak-exif` as English text; translate only known values in the UI and preserve unknown values. Camera compatibility notes live in `tetherCameras.json` and need matching UI translations.
+
 ## Key docs
 
 `docs/ARCHITECTURE.md`, `docs/DEVELOPMENT.md`, `docs/RECIPE_SCHEMA.md`, `docs/MODELS.md` (AI models, origins and licenses), `docs/RELEASING.md` (scripts/release.sh), `docs/testing/README.md` (fixture manifest format), `docs/decisions/` (ADRs), `CONTRIBUTING.md`, `PRIVACY.md`, `TRADEMARKS.md`, `THIRD_PARTY_NOTICES.md`.

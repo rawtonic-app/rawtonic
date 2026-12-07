@@ -211,7 +211,7 @@ fn helper_command(app: &AppHandle) -> Result<HelperCommand, String> {
         .map(PathBuf::from)
         .unwrap_or_else(|| dir.join(rawtonic_tether::HELPER));
     if !path.is_file() {
-        return Err("Tethering is not available in this build (no tether helper).".into());
+        return Err("TETHER_HELPER_UNAVAILABLE: Tethering is not available in this build (no tether helper).".into());
     }
     let args = if std::env::var_os("RAWTONIC_TETHER_MOCK").is_some() {
         vec!["--mock".into()]
