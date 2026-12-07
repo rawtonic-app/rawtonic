@@ -200,6 +200,7 @@ export enum Invokes {
   WarmUpAiMaskModels = 'warm_up_ai_mask_models',
   UnloadAiModels = 'unload_ai_models',
   NoteAiMaskUse = 'note_ai_mask_use',
+  NoteAiMaskingTools = 'note_ai_masking_tools',
   GeneratePreviewForPath = 'generate_preview_for_path',
   GenerateMaskOverlay = 'generate_mask_overlay',
   SetWindowFullScreen = 'set_window_full_screen',

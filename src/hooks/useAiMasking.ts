@@ -266,12 +266,17 @@ function computeAheadOnOpen() {
 
 /** The backend dropped the models (`ai-models-unloaded`). After an idle or
  * memory-pressure unload, opening photos no longer loads them again until
- * the masking tools are used (or the next Develop visit after the Library);
- * under memory pressure recent use no longer counts either. */
+ * the masking tools are used (or the next Develop visit after the Library),
+ * and recent use no longer counts either. */
 export function handleAiModelsUnloaded(reason: AiModelsUnloadReason) {
   maskPrecompute = null;
-  if (reason === 'idle' || reason === 'memoryPressure') firstPhotoOfVisit = false;
-  if (reason === 'memoryPressure') lastMaskingUse = null;
+  if (reason === 'idle' || reason === 'memoryPressure') {
+    firstPhotoOfVisit = false;
+    // The backend's idle time ended masking for now; outside the masking
+    // tools it is a minute (WINMEM1): the next photos would otherwise load
+    // the models again for the rest of `AI_MASKING_RECENT_MS`.
+    lastMaskingUse = null;
+  }
 }
 
 /** The Library is shown: background runs stop, the backend drops the masking
@@ -504,6 +509,14 @@ export function useAiModelLifecycle(develop: boolean) {
     const timer = window.setTimeout(warmUpAiMaskModels, AI_WARM_UP_DELAY_MS);
     return () => window.clearTimeout(timer);
   }, [develop, masksPanelOpen, photoDecoded, photoPath]);
+  // The backend keeps the models longer while the masking tools are open
+  // (`ai_lifecycle::IDLE_UNLOAD_TOOLS_CLOSED` otherwise, WINMEM1).
+  const maskingToolsOpen = develop && masksPanelOpen;
+  useEffect(() => {
+    invoke(Invokes.NoteAiMaskingTools, { open: maskingToolsOpen }).catch((err) =>
+      console.error('Failed to report the masking tools:', err)
+    );
+  }, [maskingToolsOpen]);
   useEffect(() => {
     if (wasDevelop.current && !develop) leaveDevelop();
     // Entering Develop (or starting in it): the models start loading at once,

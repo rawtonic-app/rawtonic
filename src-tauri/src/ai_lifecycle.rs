@@ -10,7 +10,12 @@
 //! (`warm_up_ai_mask_models`). They are
 //! dropped again, with what was computed from them (SAM's embedding, the
 //! depth map, the faces found):
-//! - after `IDLE_UNLOAD` without masking use, when no computation runs;
+//! - after `IDLE_UNLOAD` without masking use while the masking tools are
+//!   open, after `IDLE_UNLOAD_TOOLS_CLOSED` while they are not (WINMEM1:
+//!   on a 15 GB Windows laptop the models held 0.5–0.7 GB, on the
+//!   Linux CPU runtime about 2 GB, for five minutes after the photographer
+//!   had left the masks or had not opened them at all), when no
+//!   computation runs; the finished Subject/Sky masks stay;
 //! - when the Library is shown (the webview asks: `unload_ai_models`);
 //! - at once on memory pressure (`memory_pressure`), then also the tagging
 //!   models and the finished Subject/Sky masks, and background runs are
@@ -34,8 +39,15 @@ use tauri::{Emitter, Manager};
 
 use crate::ai_processing::AiModels;
 
-/// Models unused this long are dropped.
+/// Models unused this long while the masking tools are open are dropped.
 pub const IDLE_UNLOAD: Duration = Duration::from_secs(5 * 60);
+/// Models unused this long while the masking tools are closed (the
+/// photographer left them, or loaded ahead on a photo's opening without
+/// opening them) are dropped: a mask made after that loads its model again
+/// (WINMEM1, Linux CPU runtime: the Subject model ~1.9 s from its saved
+/// graph beside a ~15 s run), while Subject and Sky masks already computed
+/// for the photo still answer at once.
+pub const IDLE_UNLOAD_TOOLS_CLOSED: Duration = Duration::from_secs(60);
 /// How often the idle time is checked.
 const IDLE_CHECK: Duration = Duration::from_secs(15);
 /// Event sent to the webview after an unload, with the `UnloadReason`.
@@ -66,6 +78,8 @@ struct Usage {
     pressure_unloads: u64,
     /// Counts masking uses (`touch`).
     uses: u64,
+    /// The masking tools are open in the webview (`note_ai_masking_tools`).
+    tools_open: bool,
 }
 
 /// Use, running computations and unloads of the masking models.
@@ -101,6 +115,7 @@ impl Lifecycle {
                 generation: 0,
                 pressure_unloads: 0,
                 uses: 0,
+                tools_open: false,
             }),
         }
     }
@@ -168,6 +183,33 @@ impl Lifecycle {
             lifecycle: Arc::clone(self),
             generation: usage.generation,
         }
+    }
+
+    /// The masking tools opened or closed in the webview. Closing them
+    /// restarts the idle time of models kept (`IDLE_UNLOAD_TOOLS_CLOSED`
+    /// from now) without counting as masking use.
+    pub fn set_tools_open(&self, open: bool) {
+        self.set_tools_open_at(open, Instant::now());
+    }
+
+    fn set_tools_open_at(&self, open: bool, now: Instant) {
+        let mut usage = self.usage();
+        if usage.tools_open && !open && usage.last_use.is_some() {
+            usage.last_use = Some(now);
+        }
+        usage.tools_open = open;
+    }
+
+    /// Whether the models are due for the idle unload: unused for
+    /// `IDLE_UNLOAD` while the masking tools are open, else for
+    /// `IDLE_UNLOAD_TOOLS_CLOSED`, and nothing runs.
+    fn due_at(&self, now: Instant) -> bool {
+        let idle = if self.usage().tools_open {
+            IDLE_UNLOAD
+        } else {
+            IDLE_UNLOAD_TOOLS_CLOSED
+        };
+        self.idle_at(now, idle)
     }
 
     /// Whether the models have been unused for `idle` and nothing runs.
@@ -586,7 +628,7 @@ pub fn start(app: &tauri::AppHandle) {
                         .unwrap_or_default()
                 );
             }
-            if ai_state.lifecycle.idle_at(Instant::now(), IDLE_UNLOAD) {
+            if ai_state.lifecycle.due_at(Instant::now()) {
                 if models_loaded(&ai_state) {
                     unload_and_notify(&idle_app, UnloadReason::Idle);
                 } else {
@@ -637,6 +679,14 @@ pub fn release_after_warm_up(
 #[tauri::command]
 pub fn note_ai_mask_use(ai_state: tauri::State<'_, AiState>) {
     ai_state.lifecycle.touch();
+}
+
+/// The webview reports the masking tools opened or closed in Develop (the
+/// Layers tab or a selected layer): while they are closed, models unused for
+/// `IDLE_UNLOAD_TOOLS_CLOSED` are dropped (WINMEM1).
+#[tauri::command]
+pub fn note_ai_masking_tools(open: bool, ai_state: tauri::State<'_, AiState>) {
+    ai_state.lifecycle.set_tools_open(open);
 }
 
 #[cfg(test)]
@@ -699,6 +749,34 @@ mod tests {
         // A second load does not restart it (loading ahead is not use).
         assert!(lifecycle.keep_at(lifecycle.generation(), t0 + Duration::from_secs(499)));
         assert!(lifecycle.idle_at(t0 + Duration::from_secs(500), idle));
+    }
+
+    /// WINMEM1: models loaded ahead with the masking tools closed go after
+    /// `IDLE_UNLOAD_TOOLS_CLOSED`; with the tools open after `IDLE_UNLOAD`;
+    /// closing them restarts the shorter time from then; nothing loaded
+    /// stays nothing to unload.
+    #[test]
+    fn models_go_sooner_while_the_masking_tools_are_closed() {
+        let lifecycle = Arc::new(Lifecycle::new());
+        let t0 = Instant::now();
+        let s = Duration::from_secs;
+        lifecycle.set_tools_open_at(false, t0);
+        assert!(!lifecycle.due_at(t0 + s(600)));
+        // Loaded ahead on a photo's opening, tools never opened.
+        assert!(lifecycle.keep_at(lifecycle.generation(), t0));
+        assert!(!lifecycle.due_at(t0 + IDLE_UNLOAD_TOOLS_CLOSED - s(1)));
+        assert!(lifecycle.due_at(t0 + IDLE_UNLOAD_TOOLS_CLOSED));
+        // Tools open: the long idle time.
+        lifecycle.set_tools_open_at(true, t0 + s(10));
+        lifecycle.touch_at(t0 + s(10));
+        assert!(!lifecycle.due_at(t0 + s(10) + IDLE_UNLOAD - s(1)));
+        assert!(lifecycle.due_at(t0 + s(10) + IDLE_UNLOAD));
+        // Closed at 200 s: the short time counts from the closing.
+        lifecycle.set_tools_open_at(false, t0 + s(200));
+        assert!(!lifecycle.due_at(t0 + s(200) + IDLE_UNLOAD_TOOLS_CLOSED - s(1)));
+        assert!(lifecycle.due_at(t0 + s(200) + IDLE_UNLOAD_TOOLS_CLOSED));
+        // Closing them does not count as masking use.
+        assert_eq!(lifecycle.uses(), 1);
     }
 
     #[test]
