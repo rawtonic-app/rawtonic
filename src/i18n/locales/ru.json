@@ -2290,10 +2290,10 @@
       "battery": "Батарея {{level}}",
       "camera": "Камера",
       "cameraNotes": {
-        "Fujifilm GFX 50R": "No live view. Refuses shots as busy for about 3 seconds after connecting. Writes no card copy in USB tether mode: the library copy is the only one.",
-        "Fujifilm X-H2S": "Live view shows about 3 frames a second and stops after a shot. With image review set to Continuous the camera refuses the next remote shot until the review is dismissed. Keeps its card copy of each photo.",
-        "Sony α7 III": "In AF-S a shot that finds no focus is not exposed; the camera reports nothing for it.",
-        "Sony α7 IV": "The ISO list shows the extended values as \"Multi Frame Noise Reduction\"; choosing one changes nothing."
+        "Fujifilm GFX 50R": "Просмотр в реальном времени недоступен. Около 3 секунд после подключения камера занята и отклоняет команды спуска. При съёмке с подключением по USB камера не сохраняет копию на карту памяти. Единственная копия находится в библиотеке.",
+        "Fujifilm X-H2S": "Камера показывает около 3 кадров в секунду в режиме просмотра в реальном времени и прекращает показ после спуска. Если включён непрерывный просмотр отснятого кадра, следующий дистанционный спуск возможен только после закрытия просмотра. Копия каждого снимка сохраняется на карте памяти.",
+        "Sony α7 III": "В режиме AF-S, если фокус не найден, камера не делает снимок и не сообщает об этом.",
+        "Sony α7 IV": "В списке ISO расширенные значения отображаются как «Multi Frame Noise Reduction». Их выбор ничего не меняет."
       },
       "canon": {
         "badge": "Экспериментально",
@@ -2312,7 +2312,7 @@
       "focus": "Фокус",
       "freeCopies": "Освобождать фото в камере, когда они уже в библиотеке",
       "freeCopiesHint": "Эта камера хранит каждое отправленное фото, пока компьютер его не освободит, и перестаёт снимать, когда их слишком много. Фото освобождается только после проверки в библиотеке. Некоторые камеры в этом режиме не сохраняют копию на карту (GFX 50R — нет): тогда копия в библиотеке единственная.",
-      "helperUnavailable": "Tethering is not available in this build (no tether helper).",
+      "helperUnavailable": "Съёмка с привязкой недоступна в этой сборке (отсутствует вспомогательная программа).",
       "importFailed": "Не удалось добавить {{file}}: {{error}}",
       "incomplete": "Прерванная загрузка сохранена в {{path}}; она не добавлена.",
       "lastFailed": "Не удалось добавить {{file}}",
@@ -3585,15 +3585,15 @@
         "label": "Сетка"
       },
       "handles": {
-        "cropArea": "Move the crop with the arrow keys",
-        "eDragHandle": "Move the right edge with the arrow keys",
-        "nDragHandle": "Move the top edge with the arrow keys",
-        "neDragHandle": "Move the top right corner with the arrow keys",
-        "nwDragHandle": "Move the top left corner with the arrow keys",
-        "sDragHandle": "Move the bottom edge with the arrow keys",
-        "seDragHandle": "Move the bottom right corner with the arrow keys",
-        "swDragHandle": "Move the bottom left corner with the arrow keys",
-        "wDragHandle": "Move the left edge with the arrow keys"
+        "cropArea": "Перемещайте рамку кадрирования клавишами со стрелками",
+        "eDragHandle": "Перемещайте правый край клавишами со стрелками",
+        "nDragHandle": "Перемещайте верхний край клавишами со стрелками",
+        "neDragHandle": "Перемещайте верхний правый угол клавишами со стрелками",
+        "nwDragHandle": "Перемещайте верхний левый угол клавишами со стрелками",
+        "sDragHandle": "Перемещайте нижний край клавишами со стрелками",
+        "seDragHandle": "Перемещайте нижний правый угол клавишами со стрелками",
+        "swDragHandle": "Перемещайте нижний левый угол клавишами со стрелками",
+        "wDragHandle": "Перемещайте левый край клавишами со стрелками"
       },
       "landscape": "Альбомная",
       "levelByLine": "Выровнять по линии",
@@ -5541,10 +5541,12 @@
         "selectPhoto": "Выберите фотографию.",
         "showOnMap": "Показать на карте",
         "tags": {
+          "ApertureValue": "Значение диафрагмы",
           "Artist": "Автор",
           "BodySerialNumber": "Серийный номер камеры",
           "ColorSpace": "Цветовое пространство",
           "Copyright": "Авторские права",
+          "CreateDate": "Дата создания",
           "DateTime": "Изменение файла",
           "DateTimeDigitized": "Время оцифровки",
           "DateTimeOriginal": "Время съёмки",
@@ -5560,78 +5562,83 @@
           "GPSAltitude": "Высота GPS",
           "GPSLatitude": "Широта GPS",
           "GPSLongitude": "Долгота GPS",
+          "ISOSpeed": "Чувствительность ISO",
           "ISOSpeedRatings": "Чувствительность ISO",
           "LensMake": "Производитель объектива",
           "LensModel": "Модель объектива",
           "LensSerialNumber": "Серийный номер объектива",
+          "LensSpecification": "Характеристики объектива",
+          "LightSource": "Источник света",
           "Make": "Производитель камеры",
           "MeteringMode": "Режим замера",
           "Model": "Модель камеры",
+          "ModifyDate": "Дата изменения",
           "Orientation": "Ориентация",
           "PhotographicSensitivity": "Чувствительность ISO",
           "PixelXDimension": "Ширина (px)",
           "PixelYDimension": "Высота (px)",
           "SceneCaptureType": "Тип сцены",
+          "ShutterSpeedValue": "Значение выдержки",
           "Software": "Программа",
           "WhiteBalance": "Баланс белого"
         },
         "values": {
           "ColorSpace": {
-            "uncalibrated": "uncalibrated"
+            "uncalibrated": "Без калибровки"
           },
           "DigitalZoomRatio": {
-            "unused": "unused"
+            "unused": "Не использовано"
           },
           "ExposureMode": {
-            "auto bracket": "auto bracket",
-            "auto exposure": "auto exposure",
-            "manual exposure": "manual exposure"
+            "auto bracket": "Автоматический брекетинг",
+            "auto exposure": "Автоматическая экспозиция",
+            "manual exposure": "Ручная экспозиция"
           },
           "ExposureProgram": {
-            "action program": "action program",
-            "aperture priority": "aperture priority",
-            "creative program": "creative program",
-            "landscape mode": "landscape mode",
-            "manual": "manual",
-            "normal program": "normal program",
-            "not defined": "not defined",
-            "portrait mode": "portrait mode",
-            "shutter priority": "shutter priority"
+            "action program": "Программа для съёмки движения",
+            "aperture priority": "Приоритет диафрагмы",
+            "creative program": "Творческая программа",
+            "landscape mode": "Режим «Пейзаж»",
+            "manual": "Ручной режим",
+            "normal program": "Программная автоэкспозиция",
+            "not defined": "Не определено",
+            "portrait mode": "Режим «Портрет»",
+            "shutter priority": "Приоритет выдержки"
           },
           "Flash": {
-            "auto": "auto",
-            "auto mode 0 (unknown)": "auto mode 0 (unknown)",
-            "fired": "fired",
-            "forced": "forced",
-            "no function present": "no function present",
-            "no return light detection function": "no return light detection function",
-            "not fired": "not fired",
-            "red-eye reduction": "red-eye reduction",
-            "return light detected": "return light detected",
-            "return light not detected": "return light not detected",
-            "return light status 1 (reserved)": "return light status 1 (reserved)",
-            "suppressed": "suppressed",
-            "unknown MSB bits": "unknown MSB bits"
+            "auto": "Автоматически",
+            "auto mode 0 (unknown)": "Автоматический режим 0 (неизвестно)",
+            "fired": "Сработала",
+            "forced": "Принудительное срабатывание",
+            "no function present": "Вспышка отсутствует",
+            "no return light detection function": "Нет функции определения отражённого света",
+            "not fired": "Не сработала",
+            "red-eye reduction": "Подавление эффекта красных глаз",
+            "return light detected": "Отражённый свет обнаружен",
+            "return light not detected": "Отражённый свет не обнаружен",
+            "return light status 1 (reserved)": "Состояние отражённого света 1 (зарезервировано)",
+            "suppressed": "Отключена",
+            "unknown MSB bits": "Неизвестные старшие биты"
           },
           "MeteringMode": {
-            "average": "average",
-            "center-weighted average": "center-weighted average",
-            "multi-spot": "multi-spot",
-            "other": "other",
-            "partial": "partial",
-            "pattern": "pattern",
-            "spot": "spot",
-            "unknown": "unknown"
+            "average": "Усреднённый",
+            "center-weighted average": "Центровзвешенный",
+            "multi-spot": "Многоточечный",
+            "other": "Другой",
+            "partial": "Частичный",
+            "pattern": "Матричный",
+            "spot": "Точечный",
+            "unknown": "Неизвестный"
           },
           "SceneCaptureType": {
-            "landscape": "landscape",
-            "night scene": "night scene",
-            "portrait": "portrait",
-            "standard": "standard"
+            "landscape": "Пейзаж",
+            "night scene": "Ночная сцена",
+            "portrait": "Портрет",
+            "standard": "Стандартный"
           },
           "WhiteBalance": {
-            "auto white balance": "auto white balance",
-            "manual white balance": "manual white balance"
+            "auto white balance": "Автоматический баланс белого",
+            "manual white balance": "Ручной баланс белого"
           }
         }
       },
