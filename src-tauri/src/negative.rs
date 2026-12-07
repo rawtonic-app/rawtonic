@@ -200,7 +200,9 @@ mod tests {
             let path = dir.path().join(name);
             image::RgbImage::from_fn(128, 128, |x, y| {
                 if (12..116).contains(&x) && (12..116).contains(&y) {
-                    image::Rgb([density; 3])
+                    // Each frame has a sparse low-density area next to its
+                    // denser subject, so the shared rebate qualifies as film.
+                    image::Rgb([if x < 30 { 180 } else { density }; 3])
                 } else {
                     image::Rgb([210; 3])
                 }
@@ -211,6 +213,7 @@ mod tests {
         };
         let first = read_frame("first.png", 45);
         let second = read_frame("second.png", 110);
+        assert!(first.base_from_border && second.base_from_border);
         assert_eq!(first.base, second.base);
         assert!(first.highlight[0] < second.highlight[0]);
         assert!(analyze_raster(&dir.path().join("missing.png"), &recipe, &settings).is_err());
