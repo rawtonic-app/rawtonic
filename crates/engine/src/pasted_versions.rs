@@ -203,6 +203,19 @@ const KEYS: &[VersionKey] = &[
         translated: &[],
         translate: None,
     },
+    VersionKey {
+        key: ip::MANUAL_CA_VERSION_KEY,
+        effective: |r, _| rv::ManualCaVersion::of(r).get(),
+        users: Users::Sliders {
+            global: &[
+                "chromaticAberrationRedCyan",
+                "chromaticAberrationBlueYellow",
+            ],
+            layer: &[],
+        },
+        translated: &[],
+        translate: None,
+    },
 ];
 
 /// Sliders a RAW file renders with a default when its recipe has none.
@@ -310,6 +323,7 @@ fn kept_moves(global: &[&str], layer: &[&str], pasted: &Value, target: &PasteTar
 /// (always carried as amounts) in the tone version and look the photograph
 /// ends up with ([`ip::express_pasted_blacks`]).
 pub fn express_pasted(pasted: &mut Value, target: &PasteTarget) {
+    state_keyless_manual_ca(pasted);
     ip::express_pasted_whites(pasted, target.recipe);
     if !target.is_new {
         express_versions(pasted, target);
@@ -318,6 +332,27 @@ pub fn express_pasted(pasted: &mut Value, target: &PasteTarget) {
     // own new-edit Dehaze 4 stays beside a pasted Clarity 2–4.
     state_dehaze_beside_clarity(pasted, target);
     ip::express_pasted_blacks(pasted, target.recipe, target.is_raw);
+}
+
+/// Manual CA values that come without `manualCaVersion` (a RapidRAW style
+/// or preset, settings from before the key) were made with whole-pixel
+/// sampling: the paste states version 1, so the open photograph (whose
+/// loaded recipe may already read the newest) and the other photographs of
+/// a selection (whose saved recipes read 1 without the key) render them
+/// alike; the version-key rules then decide what each one keeps.
+fn state_keyless_manual_ca(pasted: &mut Value) {
+    let Some(map) = pasted.as_object_mut() else {
+        return;
+    };
+    let moves = [
+        rawtonic_recipe::detail::CHROMATIC_ABERRATION_RED_CYAN.name(),
+        rawtonic_recipe::detail::CHROMATIC_ABERRATION_BLUE_YELLOW.name(),
+    ]
+    .iter()
+    .any(|slider| map.get(*slider).is_some_and(moved));
+    if moves && !map.contains_key(ip::MANUAL_CA_VERSION_KEY) {
+        map.insert(ip::MANUAL_CA_VERSION_KEY.to_string(), serde_json::json!(1));
+    }
 }
 
 /// The version keys of [`express_pasted`].

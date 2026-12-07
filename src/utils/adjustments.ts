@@ -897,6 +897,11 @@ export interface Adjustments extends Omit<RecipeKeys, HeldRecipeKey>, Required<P
    * the layers' Defringe; 1 or missing on recipes that used Defringe before
    * it = every colour in range near an edge loses chroma. Photo-wide. */
   defringeVersion?: number;
+  /** How the manual chromatic aberration sliders sample red and blue
+   * (crates/engine/src/image_processing.rs `MANUAL_CA_VERSION`): 2 = bilinearly
+   * at the shifted position; 1 or missing on recipes that used them before
+   * it = at that position rounded to a whole pixel. Photo-wide. */
+  manualCaVersion?: number;
   /** B&W mix response (crates/engine/src/image_processing.rs
    * `BW_VERSION`): 2 = each channel lowers more strongly the further it is
    * pulled, windows and gains fitted to Camera Raw on 15 photographs; the
@@ -1855,6 +1860,10 @@ export const KEYLESS_EDIT_FRINGE_VERSION = 6;
 /** The Defringe detector new edits start with (notes: reference/defringe.md). */
 export const DEFRINGE_VERSION = 2;
 
+/** The manual chromatic aberration sampling new edits start with (notes:
+ * benchmark-results/g20ca1-2026-12-07). */
+export const MANUAL_CA_VERSION = 2;
+
 /** The B&W mix response new edits start with (notes:
  * benchmark-results/bw2-black-white-2026-11-03). */
 export const BW_VERSION = 2;
@@ -2064,6 +2073,7 @@ export const initialAdjustmentsFor = (isRaw: boolean): Adjustments =>
         cameraGeometryVersion: CAMERA_GEOMETRY_VERSION,
         autoCaVersion: AUTO_CA_VERSION,
         defringeVersion: DEFRINGE_VERSION,
+        manualCaVersion: MANUAL_CA_VERSION,
         bwVersion: BW_VERSION,
         hslVersion: HSL_VERSION,
         colorGradingVersion: COLOR_GRADING_VERSION,
@@ -2086,6 +2096,7 @@ export const initialAdjustmentsFor = (isRaw: boolean): Adjustments =>
         structureVersion: STRUCTURE_VERSION,
         dehazeVersion: DEHAZE_VERSION,
         defringeVersion: DEFRINGE_VERSION,
+        manualCaVersion: MANUAL_CA_VERSION,
         bwVersion: BW_VERSION,
         hslVersion: HSL_VERSION,
         colorGradingVersion: COLOR_GRADING_VERSION,
@@ -2139,6 +2150,17 @@ const loadedDefringeVersion = (loaded: Partial<Adjustments>): number | undefined
     (loaded.defringeGreenAmount ?? 0) > 0 ||
     (loaded.masks ?? []).some((mask) => ((mask?.adjustments?.defringe as number | undefined) ?? 0) > 0);
   return used ? undefined : DEFRINGE_VERSION;
+};
+
+/** The manual chromatic aberration sampling of a saved recipe: its own; else
+ * the current one when the recipe does not use the sliders, the earlier one
+ * otherwise (missing key). */
+const loadedManualCaVersion = (loaded: Partial<Adjustments>): number | undefined => {
+  if (loaded.manualCaVersion !== undefined && loaded.manualCaVersion !== null) {
+    return loaded.manualCaVersion;
+  }
+  const used = (loaded.chromaticAberrationRedCyan ?? 0) !== 0 || (loaded.chromaticAberrationBlueYellow ?? 0) !== 0;
+  return used ? undefined : MANUAL_CA_VERSION;
 };
 
 /** The B&W mix response of a saved recipe: its own; else the current one
@@ -2883,6 +2905,7 @@ export const normalizeLoadedAdjustments = (loadedAdjustments: Adjustments, isRaw
       structureVersion: loadedStructureVersion(loadedAdjustments),
       dehazeVersion: loadedDehazeVersion(loadedAdjustments),
       defringeVersion: loadedDefringeVersion(loadedAdjustments),
+      manualCaVersion: loadedManualCaVersion(loadedAdjustments),
       bwVersion: loadedBwVersion(loadedAdjustments),
       hslVersion: loadedHslVersion(loadedAdjustments),
       colorGradingVersion: loadedColorGradingVersion(loadedAdjustments),
@@ -3098,7 +3121,8 @@ export const ADJUSTMENT_GROUPS: Record<string, AdjustmentGroup[]> = {
         'moireAmount',
         'moirePattern',
         'fringeVersion',
-        'defringeVersion'
+        'defringeVersion',
+        'manualCaVersion'
       ]
     }
   ],

@@ -12,6 +12,7 @@ import {
   COLOR_NOISE_VERSION,
   KEYLESS_EDIT_COLOR_NOISE_VERSION,
   DEFRINGE_VERSION,
+  MANUAL_CA_VERSION,
   DEHAZE_VERSION,
   HSL_VERSION,
   COLOR_GRADING_VERSION,
@@ -231,6 +232,12 @@ const KEYS: VersionKey[] = [
     key: 'defringeVersion',
     newest: DEFRINGE_VERSION,
     users: { global: ['defringePurpleAmount', 'defringeGreenAmount'], layer: ['defringe'] },
+    translated: []
+  },
+  {
+    key: 'manualCaVersion',
+    newest: MANUAL_CA_VERSION,
+    users: { global: ['chromaticAberrationRedCyan', 'chromaticAberrationBlueYellow'], layer: [] },
     translated: []
   }
 ];
@@ -457,7 +464,18 @@ const keptMoves = (global: string[], layer: string[], pasted: Values, recipe: Va
  * amounts) in the tone version and look the photograph ends up with
  * (`withCarriedBlacksFor`).
  */
-export function expressPastedSettings<T extends Partial<Adjustments>>(settings: T, target: PasteTarget): T {
+/** Manual CA values without `manualCaVersion` (a RapidRAW style or preset,
+ * settings from before the key) were made with whole-pixel sampling: the
+ * paste states version 1, so the open photograph and the rest of a selection
+ * render them alike (the backend's `state_keyless_manual_ca`). */
+const withKeylessManualCa = <T extends Partial<Adjustments>>(settings: T): T => {
+  const values = settings as unknown as Values;
+  const moves = moved(values.chromaticAberrationRedCyan) || moved(values.chromaticAberrationBlueYellow);
+  return moves && !('manualCaVersion' in values) ? ({ ...settings, manualCaVersion: 1 } as T) : settings;
+};
+
+export function expressPastedSettings<T extends Partial<Adjustments>>(pasted: T, target: PasteTarget): T {
+  const settings = withKeylessManualCa(pasted);
   const recipe = (target.recipe ?? {}) as Values;
   const carried = withCarriedWhitesFor(settings, target.recipe ?? undefined);
   // A photo without an edit takes the paste's keys; its own new-edit

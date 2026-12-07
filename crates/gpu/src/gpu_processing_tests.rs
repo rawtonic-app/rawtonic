@@ -1098,13 +1098,20 @@ fn variant_table_directories_stay_small() {
         let _ = &table[features];
     }
     let used = table.directory_bytes();
-    // Three directories touched (the first two variants share one).
+    // Three directories touched (the first two variants share one), each a
+    // list of `VARIANT_DIRECTORY_SLOTS` pages: 2^9 at 2^38 variants, 2^10
+    // since manual CA version 2's bit (24 KB).
+    let directory = VARIANT_DIRECTORY_SLOTS
+        * std::mem::size_of::<std::sync::OnceLock<Box<[std::sync::OnceLock<wgpu::ComputePipeline>]>>>(
+        );
+    assert!(directory <= 24 << 10, "one directory {directory} B");
     assert!(
-        used <= fresh + 3 * (16 << 10),
+        used <= fresh + 3 * directory,
         "used table directory {used} B"
     );
-    // Twelve such tables in a processor stay under 1 MB of directories.
-    assert!(12 * used < 1 << 20, "12 tables: {} B", 12 * used);
+    // Twelve such tables in a processor stay near 1 MB of directories (a
+    // flat directory took 6 MB each).
+    assert!(12 * used < 5 << 18, "12 tables: {} B", 12 * used);
 }
 
 /// `features` without the tone-version-5 bit, which every keyless recipe of
@@ -2283,6 +2290,39 @@ fn bw_scene_look_compiles_only_for_its_recipes() {
         let off = with(extra.clone());
         assert_eq!(preview_features(&off) & BW_SCENE_LOOK_FEATURE, 0, "{extra}");
         assert_eq!(tone_level(&off) & 16384, 0, "{extra}");
+    }
+}
+
+/// Manual CA sampled between pixels compiles its code (`CA_SUBPIXEL`) only
+/// for recipes of `manualCaVersion` 2 that move a slider; the general path
+/// takes a feature pipeline with it (tone level 32768). Saved recipes of
+/// version 1 or without the key, and recipes without manual CA, keep the
+/// pipelines they had.
+#[test]
+fn ca_subpixel_compiles_only_for_its_recipes() {
+    let with = |recipe: serde_json::Value| get_all_adjustments_from_json(&recipe, true, Some(2));
+    for recipe in [
+        json!({"manualCaVersion": 2, "chromaticAberrationRedCyan": -3}),
+        json!({"manualCaVersion": 2, "chromaticAberrationBlueYellow": 1}),
+    ] {
+        let on = with(recipe.clone());
+        assert_eq!(
+            preview_features(&on) & CA_SUBPIXEL_FEATURE,
+            CA_SUBPIXEL_FEATURE,
+            "{recipe}"
+        );
+        assert_eq!(tone_level(&on) & 32768, 32768, "{recipe}");
+        assert!(needs_feature_pipeline(&on), "{recipe}");
+    }
+    for recipe in [
+        json!({"manualCaVersion": 2}),
+        json!({"manualCaVersion": 1, "chromaticAberrationRedCyan": -3}),
+        json!({"chromaticAberrationRedCyan": -3, "chromaticAberrationBlueYellow": 2}),
+        json!({}),
+    ] {
+        let off = with(recipe.clone());
+        assert_eq!(preview_features(&off) & CA_SUBPIXEL_FEATURE, 0, "{recipe}");
+        assert_eq!(tone_level(&off) & 32768, 0, "{recipe}");
     }
 }
 
@@ -10472,6 +10512,10 @@ fn cached_detail_matches_inline_detail() {
         json!({"sharpness":40,"colorNoiseReduction":25}),
         json!({"sharpness":45,"lumaNoiseReduction":30,"colorNoiseReduction":60,"shadows":40}),
         json!({"sharpness":-30,"chromaticAberrationRedCyan":0.002}),
+        // Manual CA between pixels: the detail pass reads the centre as the
+        // main pass does (`DETAIL_CA_SLOT`).
+        json!({"sharpness":40,"lumaNoiseReduction":20,"chromaticAberrationRedCyan":-3,
+            "chromaticAberrationBlueYellow":2,"manualCaVersion":2}),
         // A layer changing sharpening keeps the inline stage where it applies.
         json!({"sharpness":40,"colorNoiseReduction":25,
             "masks":[local_mask("detail-layer", json!({"sharpness":30,"exposure":0.4}))]}),
@@ -10566,7 +10610,7 @@ fn cached_detail_matches_inline_detail() {
             checked += 1;
         }
     }
-    assert_eq!(checked, 25);
+    assert_eq!(checked, 30);
 }
 
 #[test]
@@ -21171,9 +21215,13 @@ fn chunk_test_profiles() -> Vec<(&'static str, serde_json::Value)> {
     // A noisy photo: the luminance noise reduction's edge-preserving pass.
     let mut noisy_masked = masked.clone();
     noisy_masked["testNoiseLevel"] = json!(0.02);
+    // Bilinear manual CA reads one pixel beyond the rounded position.
+    let mut subpixel_ca = neighbourhood.clone();
+    subpixel_ca["manualCaVersion"] = json!(2);
     vec![
         ("plain", json!({})),
         ("neighbourhood", neighbourhood),
+        ("subpixel_ca", subpixel_ca),
         ("masked", masked),
         ("noisy_masked", noisy_masked),
         (
@@ -22024,6 +22072,134 @@ fn render_window_margin_covers_the_widest_read() {
     let wide = render_window_margin(&shifted.uniforms, 60_000, 2000);
     assert!(wide > 300, "{wide}");
     assert!(wide > render_window_margin(&plain.uniforms, 60_000, 2000));
+}
+
+/// The manual chromatic aberration sliders read red and blue at
+/// `p - (p - centre) * k`: recipes without `manualCaVersion` (or 1) at that
+/// position rounded to a whole pixel, as before; version 2 bilinearly. Each
+/// render equals a render without the sliders of an input whose red and blue
+/// were moved that way on the CPU (G20CA1).
+#[test]
+#[ignore = "requires a native GPU; manual CA sampling of versions 1 and 2"]
+fn manual_ca_version_2_samples_between_pixels() {
+    let (width, height) = (384u32, 256u32);
+    let channel = |x: f32, y: f32, c: usize| -> f32 {
+        let phase = c as f32 * 1.3;
+        0.5 + 0.35 * (x * 0.71 + phase).sin() * (y * 0.53 - phase).cos()
+    };
+    let at = |x: i32, y: i32, c: usize| {
+        channel(
+            x.clamp(0, width as i32 - 1) as f32,
+            y.clamp(0, height as i32 - 1) as f32,
+            c,
+        )
+    };
+    let (k_red, k_blue) = (-0.0042f32, 0.0031f32);
+    let source = |x: u32, y: u32, k: f32, bilinear: bool, c: usize| -> f32 {
+        let (cx, cy) = (width as f32 / 2.0, height as f32 / 2.0);
+        let (px, py) = (x as f32, y as f32);
+        let (sx, sy) = (px - (px - cx) * k, py - (py - cy) * k);
+        if !bilinear {
+            return at(sx.round_ties_even() as i32, sy.round_ties_even() as i32, c);
+        }
+        let (x0, y0) = (sx.floor(), sy.floor());
+        let (fx, fy) = (sx - x0, sy - y0);
+        let (x0, y0) = (x0 as i32, y0 as i32);
+        let top = at(x0, y0, c) * (1.0 - fx) + at(x0 + 1, y0, c) * fx;
+        let bottom = at(x0, y0 + 1, c) * (1.0 - fx) + at(x0 + 1, y0 + 1, c) * fx;
+        top * (1.0 - fy) + bottom * fy
+    };
+    let texture = |shift: Option<bool>| -> Vec<f16> {
+        (0..height)
+            .flat_map(|y| (0..width).map(move |x| (x, y)))
+            .flat_map(|(x, y)| {
+                let (r, b) = match shift {
+                    Some(bilinear) => (
+                        source(x, y, k_red, bilinear, 0),
+                        source(x, y, k_blue, bilinear, 2),
+                    ),
+                    None => (at(x as i32, y as i32, 0), at(x as i32, y as i32, 2)),
+                };
+                [
+                    f16::from_f32(r),
+                    f16::from_f32(at(x as i32, y as i32, 1)),
+                    f16::from_f32(b),
+                    f16::ONE,
+                ]
+            })
+            .collect()
+    };
+    let context = context();
+    let processor = GpuProcessor::new(context.clone(), width, height).unwrap();
+    let render = |data: &[f16], profile: serde_json::Value| {
+        let view = input_from(&context, width, height, data);
+        let adjustments = get_all_adjustments_from_json(&profile, false, Some(1));
+        let (pixels, ..) = processor
+            .run(
+                &view,
+                width,
+                height,
+                RenderRequest {
+                    adjustments,
+                    mask_bitmaps: &[],
+                    lut: None,
+                    roi: None,
+                },
+                false,
+                RenderOutputPrecision::SixteenBit,
+            )
+            .unwrap();
+        match pixels {
+            RenderedPixels::U16(pixels) => pixels,
+            _ => unreachable!(),
+        }
+    };
+    let flat = json!({"sharpness": 0, "lumaNoiseReduction": 0, "colorNoiseReduction": 0});
+    let mut sliders = flat.clone();
+    sliders["chromaticAberrationRedCyan"] = json!(k_red * 10_000.0);
+    sliders["chromaticAberrationBlueYellow"] = json!(k_blue * 10_000.0);
+    let plain = texture(None);
+    let keyless = render(&plain, sliders.clone());
+    let mut v1 = sliders.clone();
+    v1["manualCaVersion"] = json!(1);
+    let mut v2 = sliders.clone();
+    v2["manualCaVersion"] = json!(2);
+    assert_eq!(
+        keyless,
+        render(&plain, v1),
+        "version 1 is the keyless sampling"
+    );
+    let subpixel = render(&plain, v2);
+    let nearest_ref = render(&texture(Some(false)), flat.clone());
+    let bilinear_ref = render(&texture(Some(true)), flat);
+    let differ = |a: &[u16], b: &[u16]| {
+        let mut over = 0usize;
+        let mut max = 0u16;
+        for (i, (a, b)) in a.iter().zip(b).enumerate() {
+            if i % 4 == 3 {
+                continue;
+            }
+            let d = a.abs_diff(*b);
+            max = max.max(d);
+            over += usize::from(d > 64);
+        }
+        (over, max)
+    };
+    // Whole pixels: identical but where the GPU's arithmetic lands a
+    // position on the other side of a half pixel.
+    let (over, _) = differ(&keyless, &nearest_ref);
+    assert!(
+        over * 1000 < keyless.len(),
+        "version 1 off whole-pixel sampling in {over} values"
+    );
+    // Between pixels: within the f16 rounding of the moved input.
+    let (over, max) = differ(&subpixel, &bilinear_ref);
+    assert_eq!(over, 0, "version 2 off bilinear sampling (max {max})");
+    let (whole_off, _) = differ(&keyless, &bilinear_ref);
+    assert!(
+        whole_off > keyless.len() / 20,
+        "the versions differ visibly: {whole_off}"
+    );
 }
 
 /// A context whose texture limit is lowered to `max_dim`.
