@@ -2180,6 +2180,12 @@
     "tether": {
       "battery": "Batería {{level}}",
       "camera": "Cámara",
+      "cameraNotes": {
+        "Fujifilm GFX 50R": "No live view. Refuses shots as busy for about 3 seconds after connecting. Writes no card copy in USB tether mode: the library copy is the only one.",
+        "Fujifilm X-H2S": "Live view shows about 3 frames a second and stops after a shot. With image review set to Continuous the camera refuses the next remote shot until the review is dismissed. Keeps its card copy of each photo.",
+        "Sony α7 III": "In AF-S a shot that finds no focus is not exposed; the camera reports nothing for it.",
+        "Sony α7 IV": "The ISO list shows the extended values as \"Multi Frame Noise Reduction\"; choosing one changes nothing."
+      },
       "canon": {
         "badge": "Experimental",
         "connectedNote": "Experimental: si una foto no aparece aquí, no se ha perdido: está en la tarjeta de memoria. Deja la tarjeta en la cámara. Rawtonic te avisa cuando una foto disparada desde Rawtonic no llega, salvo que mientras tanto llegue una foto hecha en la cámara y ocupe su lugar. Después de la sesión de fotos, compara la tarjeta con las fotos que importó Rawtonic.",
@@ -2197,6 +2203,7 @@
       "focus": "Enfocar",
       "freeCopies": "Liberar las fotos en la cámara cuando estén en la biblioteca",
       "freeCopiesHint": "Esta cámara conserva cada foto que envía hasta que el ordenador la libera, y deja de disparar cuando guarda demasiadas. Una foto solo se libera cuando está verificada en la biblioteca. Algunas cámaras no guardan copia en la tarjeta en este modo (una GFX 50R no): entonces la copia de la biblioteca es la única.",
+      "helperUnavailable": "Tethering is not available in this build (no tether helper).",
       "importFailed": "No se pudo añadir {{file}}: {{error}}",
       "incomplete": "Una descarga interrumpida se guardó en {{path}}; no se añadió.",
       "lastFailed": "No se pudo añadir {{file}}",
@@ -3420,6 +3427,17 @@
         "drag": "Al arrastrar",
         "label": "Cuadrícula"
       },
+      "handles": {
+        "cropArea": "Move the crop with the arrow keys",
+        "eDragHandle": "Move the right edge with the arrow keys",
+        "nDragHandle": "Move the top edge with the arrow keys",
+        "neDragHandle": "Move the top right corner with the arrow keys",
+        "nwDragHandle": "Move the top left corner with the arrow keys",
+        "sDragHandle": "Move the bottom edge with the arrow keys",
+        "seDragHandle": "Move the bottom right corner with the arrow keys",
+        "swDragHandle": "Move the bottom left corner with the arrow keys",
+        "wDragHandle": "Move the left edge with the arrow keys"
+      },
       "landscape": "Horizontal",
       "levelByLine": "Nivelar con una línea",
       "off": "No",
@@ -3707,6 +3725,7 @@
         "title": "Superposición de máscara: cuándo y cómo se muestran las máscaras"
       },
       "negative": {
+        "analysing": "Buscando la base de la película y las altas luces…",
         "analyzeFailed": "No se pudo analizar el negativo: {{error}}",
         "auto": "Buscar base y altas luces",
         "autoHint": "Buscar la base de la película en el borde del fotograma y las altas luces en el fotograma",
@@ -3719,6 +3738,7 @@
         "convertColor": "Negativo color",
         "densityBalance": "Equilibrio de densidad",
         "filmBase": "Base de la película",
+        "noAnalysis": "No se han encontrado la base de la película y las altas luces. Comprueba que el recorte incluya el fotograma del negativo y vuelve a intentarlo.",
         "off": "Negativo de película",
         "pickBase": "Tomar la base de la película en una zona sin exponer (el espacio entre fotogramas)",
         "printExposure": "Exposición de copia",
@@ -5343,6 +5363,65 @@
           "SceneCaptureType": "Tipo de escena",
           "Software": "Software",
           "WhiteBalance": "Balance de blancos"
+        },
+        "values": {
+          "ColorSpace": {
+            "uncalibrated": "uncalibrated"
+          },
+          "DigitalZoomRatio": {
+            "unused": "unused"
+          },
+          "ExposureMode": {
+            "auto bracket": "auto bracket",
+            "auto exposure": "auto exposure",
+            "manual exposure": "manual exposure"
+          },
+          "ExposureProgram": {
+            "action program": "action program",
+            "aperture priority": "aperture priority",
+            "creative program": "creative program",
+            "landscape mode": "landscape mode",
+            "manual": "manual",
+            "normal program": "normal program",
+            "not defined": "not defined",
+            "portrait mode": "portrait mode",
+            "shutter priority": "shutter priority"
+          },
+          "Flash": {
+            "auto": "auto",
+            "auto mode 0 (unknown)": "auto mode 0 (unknown)",
+            "fired": "fired",
+            "forced": "forced",
+            "no function present": "no function present",
+            "no return light detection function": "no return light detection function",
+            "not fired": "not fired",
+            "red-eye reduction": "red-eye reduction",
+            "return light detected": "return light detected",
+            "return light not detected": "return light not detected",
+            "return light status 1 (reserved)": "return light status 1 (reserved)",
+            "suppressed": "suppressed",
+            "unknown MSB bits": "unknown MSB bits"
+          },
+          "MeteringMode": {
+            "average": "average",
+            "center-weighted average": "center-weighted average",
+            "multi-spot": "multi-spot",
+            "other": "other",
+            "partial": "partial",
+            "pattern": "pattern",
+            "spot": "spot",
+            "unknown": "unknown"
+          },
+          "SceneCaptureType": {
+            "landscape": "landscape",
+            "night scene": "night scene",
+            "portrait": "portrait",
+            "standard": "standard"
+          },
+          "WhiteBalance": {
+            "auto white balance": "auto white balance",
+            "manual white balance": "manual white balance"
+          }
         }
       },
       "fields": {

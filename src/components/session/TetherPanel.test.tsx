@@ -1,4 +1,5 @@
 import '../../i18n';
+import i18n from 'i18next';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { useState } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -78,6 +79,34 @@ function Harness({ initial = null as TetherStatus | null, onStatus = vi.fn(), hi
     />
   );
 }
+
+it('translates the missing tether helper error while leaving other errors intact', async () => {
+  await act(async () => {
+    await i18n.changeLanguage('de');
+  });
+  try {
+    const base = invoke.getMockImplementation()!;
+    invoke.mockImplementation((command: string, args?: unknown) =>
+      command === 'tether_cameras'
+        ? Promise.reject('TETHER_HELPER_UNAVAILABLE: Tethering is not available in this build (no tether helper).')
+        : base(command, args)
+    );
+    render(<Harness />);
+    expect(
+      await screen.findByText('Tethering ist in dieser Version nicht verfügbar (Tether-Hilfsprogramm fehlt).')
+    ).toBeTruthy();
+    invoke.mockImplementation((command: string, args?: unknown) =>
+      command === 'tether_cameras' ? Promise.reject('Camera error 42') : base(command, args)
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Erneut nach Kameras suchen' }));
+    expect(await screen.findByText('Camera error 42')).toBeTruthy();
+  } finally {
+    cleanup();
+    await act(async () => {
+      await i18n.changeLanguage('en');
+    });
+  }
+});
 
 it('connects the camera found on USB for this library, with the next-capture settings', async () => {
   const onStatus = vi.fn();
@@ -293,6 +322,21 @@ it('shows what the compatibility list says of the connected camera model', async
   await waitFor(() => expect(screen.getByLabelText('ISO')).toBeTruthy());
   expect(screen.queryByText(/Not tested with this camera model yet/)).toBeNull();
   expect(screen.getByText(/Tested with this camera model on macOS 26 \(2026-10-19\)/)).toBeTruthy();
+});
+
+it('shows the camera compatibility note in German', async () => {
+  await act(async () => {
+    await i18n.changeLanguage('de');
+  });
+  try {
+    render(<Harness initial={{ ...STATUS, camera: { ...STATUS.camera, model: 'Fuji Fujifilm X-H2S' } }} />);
+    expect(await screen.findByText(/Die Live-Ansicht zeigt etwa drei Bilder pro Sekunde/)).toBeTruthy();
+  } finally {
+    cleanup();
+    await act(async () => {
+      await i18n.changeLanguage('en');
+    });
+  }
 });
 
 it('says before connecting a Canon that it is experimental and needs the opt-in in Preferences', async () => {

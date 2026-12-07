@@ -8552,9 +8552,15 @@ pub const TONE_VERSION_KEY: &str = "toneVersion";
 /// beside clipped white 5.6 → 0.1 L*, Whites −100 inside a white bar 2.6 →
 /// 0.9 L*; slider atlas Blacks +100 tone and halo amber → green; notes:
 /// benchmark-results/shbw1-2026-11-29).
+/// 26 (2026-12-07) lifts raised Shadows less after lowered Exposure:
+/// Shadows' share of the tone gain is raised to the power
+/// clamp(2^(1.3 · Exposure), 0.25, 1) for Exposure below 0, as Camera Raw's
+/// lift at one display level falls with negative Exposure (90 photo-gate
+/// photos at Exposure −1, held-out half: Shadows +100 median dE00 8.0 → 3.1;
+/// notes: benchmark-results/shrc-2026-12-06).
 /// New edits record it; recipes without the key keep version 1, the
 /// response they were made with.
-pub const TONE_VERSION: u64 = 25;
+pub const TONE_VERSION: u64 = 26;
 
 /// Whites up to tone version 16: the slider value is the amount.
 pub fn whites_amount_v1(value: f64) -> f64 {

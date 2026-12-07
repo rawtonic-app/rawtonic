@@ -62,6 +62,18 @@ it("turns a colour or black-and-white negative on from the photo's analysis", as
   });
 });
 
+it.each(['Color negative', 'B&W negative'])('explains an unsuccessful %s analysis', async (name) => {
+  let answer: (value: unknown) => void = () => {};
+  invoke.mockImplementation(() => new Promise((resolve) => (answer = resolve)));
+  render(<StudioNegative disabled={false} onInteraction={vi.fn()} />);
+  fireEvent.click(screen.getByRole('button', { name }));
+  expect(screen.getByRole('status').textContent).toContain('Finding the film base and highlights');
+  await act(async () => answer(null));
+  expect(notify.warn).toHaveBeenCalledWith(expect.stringContaining('film base'));
+  expect(useEditorStore.getState().adjustments.negative).toBeUndefined();
+  expect((screen.getByRole('button', { name }) as HTMLButtonElement).disabled).toBe(false);
+});
+
 it('keeps the print settings when the film base is found again', async () => {
   useEditorStore.setState({
     adjustments: {
@@ -91,6 +103,7 @@ it('drops an analysis that arrives after another photo was opened', async () => 
     fireEvent.click(screen.getByRole('button', { name: 'Color negative' }));
   });
   expect(useEditorStore.getState().adjustments.negative).toBeUndefined();
+  expect(notify.warn).not.toHaveBeenCalled();
 });
 
 it("changes one channel's density balance and arms the film base picker", () => {

@@ -2000,6 +2000,12 @@
     "tether": {
       "battery": "电池 {{level}}",
       "camera": "相机",
+      "cameraNotes": {
+        "Fujifilm GFX 50R": "No live view. Refuses shots as busy for about 3 seconds after connecting. Writes no card copy in USB tether mode: the library copy is the only one.",
+        "Fujifilm X-H2S": "Live view shows about 3 frames a second and stops after a shot. With image review set to Continuous the camera refuses the next remote shot until the review is dismissed. Keeps its card copy of each photo.",
+        "Sony α7 III": "In AF-S a shot that finds no focus is not exposed; the camera reports nothing for it.",
+        "Sony α7 IV": "The ISO list shows the extended values as \"Multi Frame Noise Reduction\"; choosing one changes nothing."
+      },
       "canon": {
         "badge": "实验性",
         "connectedNote": "实验性：如果某张照片没有出现在这里，它并没有丢失——它在存储卡上。请让存储卡一直留在相机里。从 Rawtonic 触发的照片没有传到时，Rawtonic 会告诉你——除非期间有一张在相机上拍的照片传了过来并占了它的位置。拍摄结束后，请把存储卡与图库对照一下。",
@@ -2017,6 +2023,7 @@
       "focus": "对焦",
       "freeCopies": "照片进入图库后在相机上释放",
       "freeCopiesHint": "此相机会保留发送的每张照片，直到电脑将其释放；保留过多时会停止拍摄。照片仅在图库中验证后才会释放。有些机身在此模式下不在存储卡上保存副本（GFX 50R 不保存）：此时图库中的副本是唯一的副本。",
+      "helperUnavailable": "Tethering is not available in this build (no tether helper).",
       "importFailed": "{{file}} 无法添加：{{error}}",
       "incomplete": "中断的下载已保存在 {{path}}，未添加。",
       "lastFailed": "{{file}} 无法添加",
@@ -3161,6 +3168,17 @@
         "drag": "拖动时",
         "label": "网格"
       },
+      "handles": {
+        "cropArea": "Move the crop with the arrow keys",
+        "eDragHandle": "Move the right edge with the arrow keys",
+        "nDragHandle": "Move the top edge with the arrow keys",
+        "neDragHandle": "Move the top right corner with the arrow keys",
+        "nwDragHandle": "Move the top left corner with the arrow keys",
+        "sDragHandle": "Move the bottom edge with the arrow keys",
+        "seDragHandle": "Move the bottom right corner with the arrow keys",
+        "swDragHandle": "Move the bottom left corner with the arrow keys",
+        "wDragHandle": "Move the left edge with the arrow keys"
+      },
       "landscape": "横向",
       "levelByLine": "按直线校平",
       "off": "关",
@@ -3440,6 +3458,7 @@
         "title": "蒙版叠加：何时以及如何显示蒙版"
       },
       "negative": {
+        "analysing": "正在查找片基和高光…",
         "analyzeFailed": "无法分析负片：{{error}}",
         "auto": "查找片基和高光",
         "autoHint": "在画幅边缘查找片基，在画幅内查找高光",
@@ -3452,6 +3471,7 @@
         "convertColor": "彩色负片",
         "densityBalance": "密度平衡",
         "filmBase": "片基",
+        "noAnalysis": "未能找到片基和高光。请检查裁剪区域是否包含底片画幅，然后重试。",
         "off": "胶片负片",
         "pickBase": "在未曝光的胶片（画幅之间）上吸取片基",
         "printExposure": "印放曝光",
@@ -4986,6 +5006,65 @@
           "SceneCaptureType": "场景类型",
           "Software": "软件",
           "WhiteBalance": "白平衡"
+        },
+        "values": {
+          "ColorSpace": {
+            "uncalibrated": "uncalibrated"
+          },
+          "DigitalZoomRatio": {
+            "unused": "unused"
+          },
+          "ExposureMode": {
+            "auto bracket": "auto bracket",
+            "auto exposure": "auto exposure",
+            "manual exposure": "manual exposure"
+          },
+          "ExposureProgram": {
+            "action program": "action program",
+            "aperture priority": "aperture priority",
+            "creative program": "creative program",
+            "landscape mode": "landscape mode",
+            "manual": "manual",
+            "normal program": "normal program",
+            "not defined": "not defined",
+            "portrait mode": "portrait mode",
+            "shutter priority": "shutter priority"
+          },
+          "Flash": {
+            "auto": "auto",
+            "auto mode 0 (unknown)": "auto mode 0 (unknown)",
+            "fired": "fired",
+            "forced": "forced",
+            "no function present": "no function present",
+            "no return light detection function": "no return light detection function",
+            "not fired": "not fired",
+            "red-eye reduction": "red-eye reduction",
+            "return light detected": "return light detected",
+            "return light not detected": "return light not detected",
+            "return light status 1 (reserved)": "return light status 1 (reserved)",
+            "suppressed": "suppressed",
+            "unknown MSB bits": "unknown MSB bits"
+          },
+          "MeteringMode": {
+            "average": "average",
+            "center-weighted average": "center-weighted average",
+            "multi-spot": "multi-spot",
+            "other": "other",
+            "partial": "partial",
+            "pattern": "pattern",
+            "spot": "spot",
+            "unknown": "unknown"
+          },
+          "SceneCaptureType": {
+            "landscape": "landscape",
+            "night scene": "night scene",
+            "portrait": "portrait",
+            "standard": "standard"
+          },
+          "WhiteBalance": {
+            "auto white balance": "auto white balance",
+            "manual white balance": "manual white balance"
+          }
         }
       },
       "fields": {

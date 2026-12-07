@@ -2070,6 +2070,12 @@
     "tether": {
       "battery": "Battery {{level}}",
       "camera": "Camera",
+      "cameraNotes": {
+        "Fujifilm GFX 50R": "No live view. Refuses shots as busy for about 3 seconds after connecting. Writes no card copy in USB tether mode: the library copy is the only one.",
+        "Fujifilm X-H2S": "Live view shows about 3 frames a second and stops after a shot. With image review set to Continuous the camera refuses the next remote shot until the review is dismissed. Keeps its card copy of each photo.",
+        "Sony α7 III": "In AF-S a shot that finds no focus is not exposed; the camera reports nothing for it.",
+        "Sony α7 IV": "The ISO list shows the extended values as \"Multi Frame Noise Reduction\"; choosing one changes nothing."
+      },
       "canon": {
         "badge": "Experimental",
         "connectedNote": "Experimental: if a shot does not show up here, it is not lost — it is on the memory card. Keep the card in the camera. Rawtonic tells you when a shot fired from Rawtonic does not arrive — unless a photo taken on the camera arrives meanwhile and takes its place. After the shoot, compare the card with the photos Rawtonic imported.",
@@ -2087,6 +2093,7 @@
       "focus": "Focus",
       "freeCopies": "Free photos on the camera once they are in the library",
       "freeCopiesHint": "This camera keeps every photo it sends until the computer frees it, and stops shooting when it holds too many. A photo is freed only after it is verified in the library. Some bodies keep no card copy in this mode (a GFX 50R does not): then the library copy is the only one.",
+      "helperUnavailable": "Tethering is not available in this build (no tether helper).",
       "importFailed": "{{file}} could not be added: {{error}}",
       "incomplete": "An interrupted download was kept at {{path}}; it was not added.",
       "lastFailed": "{{file}} could not be added",
@@ -3262,6 +3269,17 @@
         "drag": "While dragging",
         "label": "Grid"
       },
+      "handles": {
+        "cropArea": "Move the crop with the arrow keys",
+        "eDragHandle": "Move the right edge with the arrow keys",
+        "nDragHandle": "Move the top edge with the arrow keys",
+        "neDragHandle": "Move the top right corner with the arrow keys",
+        "nwDragHandle": "Move the top left corner with the arrow keys",
+        "sDragHandle": "Move the bottom edge with the arrow keys",
+        "seDragHandle": "Move the bottom right corner with the arrow keys",
+        "swDragHandle": "Move the bottom left corner with the arrow keys",
+        "wDragHandle": "Move the left edge with the arrow keys"
+      },
       "landscape": "Landscape",
       "levelByLine": "Level by a line",
       "off": "Off",
@@ -3545,6 +3563,7 @@
         "title": "Mask overlay: when and how masks are shown"
       },
       "negative": {
+        "analysing": "Finding the film base and highlights…",
         "analyzeFailed": "Could not analyze the negative: {{error}}",
         "auto": "Find film base and highlights",
         "autoHint": "Find the film base on the frame border and the highlights in the frame",
@@ -3557,6 +3576,7 @@
         "convertColor": "Color negative",
         "densityBalance": "Density balance",
         "filmBase": "Film base",
+        "noAnalysis": "Could not find the film base and highlights. Check that the crop includes the negative frame and try again.",
         "off": "Film negative",
         "pickBase": "Pick the film base on unexposed film (the rebate between frames)",
         "printExposure": "Print exposure",
@@ -5130,6 +5150,65 @@
           "SceneCaptureType": "Scene Capture Type",
           "Software": "Software",
           "WhiteBalance": "White Balance"
+        },
+        "values": {
+          "ColorSpace": {
+            "uncalibrated": "uncalibrated"
+          },
+          "DigitalZoomRatio": {
+            "unused": "unused"
+          },
+          "ExposureMode": {
+            "auto bracket": "auto bracket",
+            "auto exposure": "auto exposure",
+            "manual exposure": "manual exposure"
+          },
+          "ExposureProgram": {
+            "action program": "action program",
+            "aperture priority": "aperture priority",
+            "creative program": "creative program",
+            "landscape mode": "landscape mode",
+            "manual": "manual",
+            "normal program": "normal program",
+            "not defined": "not defined",
+            "portrait mode": "portrait mode",
+            "shutter priority": "shutter priority"
+          },
+          "Flash": {
+            "auto": "auto",
+            "auto mode 0 (unknown)": "auto mode 0 (unknown)",
+            "fired": "fired",
+            "forced": "forced",
+            "no function present": "no function present",
+            "no return light detection function": "no return light detection function",
+            "not fired": "not fired",
+            "red-eye reduction": "red-eye reduction",
+            "return light detected": "return light detected",
+            "return light not detected": "return light not detected",
+            "return light status 1 (reserved)": "return light status 1 (reserved)",
+            "suppressed": "suppressed",
+            "unknown MSB bits": "unknown MSB bits"
+          },
+          "MeteringMode": {
+            "average": "average",
+            "center-weighted average": "center-weighted average",
+            "multi-spot": "multi-spot",
+            "other": "other",
+            "partial": "partial",
+            "pattern": "pattern",
+            "spot": "spot",
+            "unknown": "unknown"
+          },
+          "SceneCaptureType": {
+            "landscape": "landscape",
+            "night scene": "night scene",
+            "portrait": "portrait",
+            "standard": "standard"
+          },
+          "WhiteBalance": {
+            "auto white balance": "auto white balance",
+            "manual white balance": "manual white balance"
+          }
         }
       },
       "fields": {

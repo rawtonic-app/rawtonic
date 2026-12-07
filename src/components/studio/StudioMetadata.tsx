@@ -769,13 +769,21 @@ export function StudioExif() {
   // The tag's name in the UI language where the app has one (a handful of the common tags),
   // else the tag name split into words.
   const label = (key: string) => t(`studio.metadata.exif.tags.${key}` as ParseKeys, { defaultValue: exifLabel(key) });
+  const displayValue = (key: string, value: string) => {
+    const parts = key === 'Flash' ? value.split(', ') : [value];
+    return parts
+      .map((part) => t(`studio.metadata.exif.values.${key}.${part}` as ParseKeys, { defaultValue: part }))
+      .join(', ');
+  };
   const entries = Object.entries(exif)
     .filter(([key, value]) => {
       const text = filter.trim().toLowerCase();
       // The name shown, the tag split into words (what English shows) and the raw tag name all find it.
       return (
         !text ||
-        [label(key), exifLabel(key), key, String(value)].some((candidate) => candidate.toLowerCase().includes(text))
+        [label(key), exifLabel(key), key, String(value), displayValue(key, String(value))].some((candidate) =>
+          candidate.toLowerCase().includes(text)
+        )
       );
     })
     .sort(([a], [b]) => a.localeCompare(b));
@@ -828,7 +836,7 @@ export function StudioExif() {
             {entries.map(([key, value]) => (
               <div key={key}>
                 <dt title={key}>{label(key)}</dt>
-                <dd title={String(value)}>{String(value)}</dd>
+                <dd title={String(value)}>{displayValue(key, String(value))}</dd>
               </div>
             ))}
           </dl>

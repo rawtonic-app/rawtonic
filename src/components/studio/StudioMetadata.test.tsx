@@ -631,7 +631,17 @@ describe('EXIF tool', () => {
     useEditorStore.setState({
       selectedImage: {
         path: '/job/Capture/a.arw',
-        exif: { Make: 'NIKON', DateTimeOriginal: '2026:11:20 10:00:00', ExposureBiasValue: '0 EV', MakerNoteThing: '1' }
+        exif: {
+          Make: 'NIKON',
+          DateTimeOriginal: '2026:11:20 10:00:00',
+          ExposureBiasValue: '0 EV',
+          MakerNoteThing: '1',
+          ExposureProgram: 'aperture priority',
+          MeteringMode: 'spot',
+          Flash: 'fired, auto',
+          WhiteBalance: 'auto white balance',
+          ISOSpeed: '400'
+        }
       } as never
     });
     await act(async () => {
@@ -643,6 +653,11 @@ describe('EXIF tool', () => {
       expect(screen.getByText('Aufnahmezeit')).toBeTruthy();
       expect(screen.getByText('Belichtungskorrektur')).toBeTruthy();
       expect(screen.getByText('Maker Note Thing')).toBeTruthy();
+      expect(screen.getByText('Zeitautomatik')).toBeTruthy();
+      expect(screen.getByText('Spotmessung')).toBeTruthy();
+      expect(screen.getByText('Ausgelöst, Automatisch')).toBeTruthy();
+      expect(screen.getByText('Automatischer Weißabgleich')).toBeTruthy();
+      expect(screen.getByText('400')).toBeTruthy();
       expect(screen.queryByText('DateTimeOriginal')).toBeNull();
       // The filter also finds a field by the English words and by the raw tag name.
       fireEvent.change(screen.getByLabelText('EXIF-Felder suchen'), { target: { value: 'exposure bias' } });

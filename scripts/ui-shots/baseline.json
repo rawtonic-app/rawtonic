@@ -2,5 +2,9 @@
   "untranslated|li \"naga: Shader-Übersetzer von wgpu, mit ei\"": {
     "note": "licence expressions are kept as the licence writes them (English by design)",
     "detail": "\"MIT OR Apache-2.0; Rawtonic correction: AGPL-3.0-or-later\" looks like English with no translation key"
+  },
+  "untranslated|span \"portrait\"": {
+    "note": "user keyword data, not UI text",
+    "detail": "\"portrait\" is the English text of a string the German file translates"
   }
 }

@@ -14,6 +14,7 @@ import { resetBuiltinPresets } from '../../utils/builtinPresets';
 import { useSettingsStore } from '../../store/useSettingsStore';
 import type { AppSettings } from '../ui/AppProperties';
 import { recordStyle } from '../../utils/appliedStyle';
+import { handleQaRequest } from '../../qa/qaControl';
 
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }));
 const openDialog = vi.fn();
@@ -315,6 +316,30 @@ describe('preset amount', () => {
     });
     // Layers are the photo's own: a style's Amount leaves them.
     expect(next.masks).toBe(useEditorStore.getState().adjustments.masks);
+  });
+
+  it('restores the preset recipe after a timed QA drag and keeps a persistent input', async () => {
+    const base = { ...INITIAL_ADJUSTMENTS, contrast: 0 };
+    const full = recordStyle(base, { ...base, contrast: 40 }, { contrast: 40 }, 'hc');
+    useEditorStore.setState({ adjustments: full });
+    setAdjustments.mockImplementation((update) => useEditorStore.setState({ adjustments: update() }));
+    await renderTool();
+
+    const slider = screen.getByLabelText('Preset amount');
+    vi.spyOn(slider, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 100, 10));
+    const target = { name: 'Preset amount', selector: 'input[type="range"]', exact: true };
+    await act(async () => {
+      expect(await handleQaRequest('ui.range_sequence', { ...target, values: [50], interval_ms: 4 })).toMatchObject({
+        restored: true
+      });
+    });
+    expect(setAdjustments).toHaveBeenCalledTimes(2);
+    expect(useEditorStore.getState().adjustments).toMatchObject({ contrast: 40, appliedStyle: { amount: 100 } });
+
+    await act(async () => {
+      await handleQaRequest('ui.type', { ...target, text: '50' });
+    });
+    expect(useEditorStore.getState().adjustments).toMatchObject({ contrast: 20, appliedStyle: { amount: 50 } });
   });
 
   it('offers no amount when a preset goes to several photographs', async () => {

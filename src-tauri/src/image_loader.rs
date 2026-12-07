@@ -6,7 +6,7 @@ use crate::app_settings::AppSettings;
 use crate::app_state::AppState;
 use crate::exif_processing;
 use crate::file_management::{parse_virtual_path, read_file_mapped};
-use crate::formats::is_raw_file;
+use crate::formats::{is_raw_file, unsupported_raw_format};
 use crate::image_processing::ImageMetadata;
 use crate::ipc::{CommandError, ErrorCode};
 use crate::state::develop::{DevelopSession, Scope};
@@ -352,13 +352,15 @@ pub fn load_base_image_measured_for(
     // AI Denoise works on Rawtonic's own mosaic, and film negative conversion
     // needs sensor-linear camera-RGB transmission before white balance, camera
     // matrix and gamut clipping, so both develop with rawler.
-    if should_use_apple_raw9(
-        is_raw_file(path_for_ext_check),
-        use_fast_raw_dev,
-        settings,
-        options.mosaic_denoise.is_some(),
-        variant,
-    ) {
+    if unsupported_raw_format(Path::new(path_for_ext_check)).is_none()
+        && should_use_apple_raw9(
+            is_raw_file(path_for_ext_check),
+            use_fast_raw_dev,
+            settings,
+            options.mosaic_denoise.is_some(),
+            variant,
+        )
+    {
         if cancel_token
             .as_ref()
             .is_some_and(rawtonic_runtime::CancelToken::is_cancelled)
