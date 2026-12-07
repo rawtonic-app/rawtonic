@@ -31,7 +31,9 @@ describe('export queue labels', () => {
         ['de', '2 Fotos · benutzerdefiniert · JPG · Volle Auflösung · /out']
       ]) {
         await i18n.changeLanguage(language);
-        expect(exportJobLabel(i18n.t('studio.export.dialogs.customName'), DEFAULT_RECIPE_DRAFT, 'jpg', '/out', ['a', 'b'])).toBe(expected);
+        expect(
+          exportJobLabel(i18n.t('studio.export.dialogs.customName'), DEFAULT_RECIPE_DRAFT, 'jpg', '/out', ['a', 'b'])
+        ).toBe(expected);
       }
     } finally {
       await i18n.changeLanguage(previous);
