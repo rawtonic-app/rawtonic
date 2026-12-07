@@ -905,8 +905,10 @@
         "upgradeRequired": "Upgrade Required"
       },
       "createNewTitle": "Create New Generative Edit",
+      "depthMaskFailed": "The depth mask could not be computed.",
       "downloadFailed": "The model could not be downloaded. Check the internet connection and try again.",
       "generatingDepthMap": "Calculating AI Depth Map...",
+      "landscapeMaskFailed": "The landscape mask could not be computed.",
       "memoryWaitObject": "Not enough memory to select the object right now. Close other apps or switch to a single photo view; it will be selected when memory is free.",
       "memoryWaitSky": "Not enough memory to compute the Sky mask right now. Close other apps or switch to a single photo view; it will be computed when memory is free.",
       "memoryWaitSubject": "Not enough memory to compute the Subject mask right now. Close other apps or switch to a single photo view; it will be computed when memory is free.",
@@ -916,7 +918,10 @@
         "intensity": "Intensity",
         "pressure": "Pressure"
       },
-      "runtimeUnavailable": "The AI runtime could not be loaded. Tools that use it are unavailable; other tools may still work. Reinstall Rawtonic and, if the problem remains, choose Report a problem in Help or the … menu."
+      "peopleMaskFailed": "The people mask could not be computed.",
+      "runtimeUnavailable": "The AI runtime could not be loaded. Tools that use it are unavailable; other tools may still work. Reinstall Rawtonic and, if the problem remains, choose Report a problem in Help or the … menu.",
+      "skyMaskFailed": "The sky mask could not be computed.",
+      "subjectMaskFailed": "The subject mask could not be computed."
     },
     "externalEdit": {
       "done": "Done",

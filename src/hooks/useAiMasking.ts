@@ -759,7 +759,7 @@ export function useAiMasking() {
       return !applied;
     } catch (error) {
       if (isPhotoChanged(error)) return true;
-      toastAiError(error, `AI Mask Failed: ${errorMessage(error)}`);
+      toastAiError(error, i18n.t('editor.ai.subjectMaskFailed'));
       return false;
     } finally {
       stopWhenGone();
@@ -797,7 +797,7 @@ export function useAiMasking() {
       return !applyAiResult(selectedImage.path, subMaskId, newParameters, DEPTH_LIMITS);
     } catch (error) {
       if (isPhotoChanged(error)) return true;
-      toastAiError(error, `AI Depth Mask Failed: ${errorMessage(error)}`);
+      toastAiError(error, i18n.t('editor.ai.depthMaskFailed'));
       return false;
     } finally {
       unregisterAiTask(subMaskId);
@@ -835,7 +835,7 @@ export function useAiMasking() {
       return !applyAiResult(selectedImage.path, subMaskId, newParameters);
     } catch (error) {
       if (isPhotoChanged(error)) return true;
-      toastAiError(error, `AI Foreground Mask Failed: ${errorMessage(error)}`);
+      toastAiError(error, i18n.t('editor.ai.subjectMaskFailed'));
       return false;
     } finally {
       unregisterAiTask(subMaskId);
@@ -871,7 +871,7 @@ export function useAiMasking() {
       return !applyAiResult(selectedImage.path, subMaskId, newParameters);
     } catch (error) {
       if (isPhotoChanged(error)) return true;
-      toastAiError(error, `AI Sky Mask Failed: ${errorMessage(error)}`);
+      toastAiError(error, i18n.t('editor.ai.skyMaskFailed'));
       return false;
     } finally {
       unregisterAiTask(subMaskId);
@@ -913,7 +913,7 @@ export function useAiMasking() {
       applyAiResult(selectedImage.path, subMaskId, newParameters);
       return true;
     } catch (error) {
-      toastAiError(error, `People mask failed: ${errorMessage(error)}`);
+      toastAiError(error, i18n.t('editor.ai.peopleMaskFailed'));
       return false;
     } finally {
       unregisterAiTask(subMaskId);
@@ -1004,7 +1004,7 @@ export function useAiMasking() {
     } catch (error) {
       if (isPhotoChanged(error)) return 'dropped';
       if (isModelsMissing(error)) return 'missing';
-      toastAiError(error, `Landscape mask failed: ${errorMessage(error)}`);
+      toastAiError(error, i18n.t('editor.ai.landscapeMaskFailed'));
       return 'failed';
     } finally {
       unregisterAiTask(subMaskId);

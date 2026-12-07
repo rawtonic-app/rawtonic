@@ -953,8 +953,10 @@
         "upgradeRequired": "Mejora requerida"
       },
       "createNewTitle": "Crear nueva edición generativa",
+      "depthMaskFailed": "No se pudo calcular la máscara de profundidad.",
       "downloadFailed": "No se pudo descargar el modelo. Comprueba la conexión a internet y vuelve a intentarlo.",
       "generatingDepthMap": "Calculando mapa de profundidad IA...",
+      "landscapeMaskFailed": "No se pudo calcular la máscara de paisaje.",
       "memoryWaitObject": "No hay memoria suficiente para seleccionar el objeto ahora. Cierra otras aplicaciones o cambia a la vista de una sola foto; se seleccionará cuando haya memoria libre.",
       "memoryWaitSky": "No hay memoria suficiente para calcular la máscara del cielo ahora. Cierra otras aplicaciones o cambia a la vista de una sola foto; se calculará cuando haya memoria libre.",
       "memoryWaitSubject": "No hay memoria suficiente para calcular la máscara del sujeto ahora. Cierra otras aplicaciones o cambia a la vista de una sola foto; se calculará cuando haya memoria libre.",
@@ -964,7 +966,10 @@
         "intensity": "Intensidad",
         "pressure": "Presión"
       },
-      "runtimeUnavailable": "No se pudo cargar el entorno de ejecución de IA, por lo que las herramientas de IA no están disponibles. Todo lo demás funciona con normalidad."
+      "peopleMaskFailed": "No se pudo calcular la máscara de personas.",
+      "runtimeUnavailable": "No se pudo cargar el entorno de ejecución de IA, por lo que las herramientas de IA no están disponibles. Todo lo demás funciona con normalidad.",
+      "skyMaskFailed": "No se pudo calcular la máscara del cielo.",
+      "subjectMaskFailed": "No se pudo calcular la máscara del sujeto."
     },
     "externalEdit": {
       "done": "Listo",
