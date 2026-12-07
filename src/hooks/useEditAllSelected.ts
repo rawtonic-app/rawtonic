@@ -17,7 +17,6 @@ import { registerLibrarySwitchReset, registerRetryAfterAsking } from '../utils/q
 import {
   sameAdjustmentValue,
   withLutSelection,
-  onlyLookReadingMoved,
   LUT_SELECTION_KEYS,
   withBwVersion,
   withColourVersions,
@@ -401,12 +400,8 @@ export function useEditAllSelected(enabled: boolean, selection: string[]) {
       }
       // A LUT choice goes whole: its reading (which a new edit has already,
       // so the diff may leave it out) with its file, and a reading changed
-      // on its own only with the primary's LUT. A reading the edit moved
-      // its look to (black and white turned on, grading or vignette set:
-      // `withCurrentLookReading`) is no LUT choice and stays the primary's.
-      const diff = changedCopyableKeys(previous.adjustments, state.adjustments);
-      if (onlyLookReadingMoved(previous.adjustments, state.adjustments)) delete diff.lutVersion;
-      const changed = withLutSelection(diff, state.adjustments);
+      // on its own only with the primary's LUT.
+      const changed = withLutSelection(changedCopyableKeys(previous.adjustments, state.adjustments), state.adjustments);
       // A setting the primary no longer has (As Shot over a custom white
       // balance) is taken away from the others too: `null` reaches them.
       for (const key of Object.keys(changed) as (keyof Adjustments)[]) {

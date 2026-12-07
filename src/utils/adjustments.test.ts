@@ -59,8 +59,6 @@ import {
   effectiveGrainStructure,
   withGrainStructure,
   withNewGrainStructure,
-  withCurrentLookReading,
-  onlyLookReadingMoved,
   withGrainVersion,
   withLegacyGrainVersion,
   GRAIN_VERSION,
@@ -395,44 +393,6 @@ describe('RAW detail defaults', () => {
     // A new LUT whose reading is the new-edit default the diff left out.
     expect(withLutSelection({ lutPath: '/new.cube' }, { lutPath: '/new.cube', lutVersion: 2 }).lutVersion).toBe(2);
     expect(withLutSelection({ exposure: 1 }, primary)).toEqual({ exposure: 1 });
-  });
-
-  it('move a built-in look of an older reading to the current one only when an edit asks for what it hid', () => {
-    // A saved edit with a built-in look of lutVersion 2 (LOOKGR1).
-    const saved = {
-      ...INITIAL_ADJUSTMENTS,
-      lutPath: '/res/Warm 200.cube',
-      lutIsSceneReferred: true,
-      lutVersion: 2
-    } as Adjustments;
-    const read = (next: Partial<Adjustments>, previous: Adjustments = saved) =>
-      withCurrentLookReading(previous, { ...previous, ...next }).lutVersion;
-    // Black and white turned on: a chosen B&W stays B&W.
-    expect(read({ blackAndWhite: true })).toBe(LUT_VERSION);
-    // Grading set on the photo or a layer, a vignette set.
-    const grading = { ...saved.colorGrading, midtones: { hue: 40, saturation: 30, luminance: 0 } };
-    expect(read({ colorGrading: grading })).toBe(LUT_VERSION);
-    expect(read({ vignetteAmount: -30 })).toBe(LUT_VERSION);
-    const layer = { id: 'l1', adjustments: { colorGrading: grading } } as unknown as Adjustments['masks'][number];
-    expect(read({ masks: [layer] })).toBe(LUT_VERSION);
-    // Other edits, black and white turned off, a neutral grading, the
-    // vignette's shape without an amount: the saved reading stays.
-    expect(read({ exposure: 1 })).toBe(2);
-    expect(read({ blackAndWhite: false }, { ...saved, blackAndWhite: true })).toBe(2);
-    expect(read({ colorGrading: { ...saved.colorGrading, balance: 20 } })).toBe(2);
-    expect(read({ vignetteMidpoint: 30 })).toBe(2);
-    // An update that changes nothing returns the same recipe.
-    expect(withCurrentLookReading(saved, saved)).toBe(saved);
-    // Display LUTs, recipes without a LUT and current readings are left alone.
-    expect(read({ blackAndWhite: true }, { ...saved, lutIsSceneReferred: false })).toBe(2);
-    expect(read({ blackAndWhite: true }, { ...saved, lutPath: null })).toBe(2);
-    expect(read({ blackAndWhite: true, lutVersion: LUT_VERSION })).toBe(LUT_VERSION);
-    // Edit all selected: such a moved reading is no LUT choice of its own.
-    const bw = withCurrentLookReading(saved, { ...saved, blackAndWhite: true });
-    expect(onlyLookReadingMoved(saved, bw)).toBe(true);
-    // The same look picked again is one (it goes with its LUT).
-    expect(onlyLookReadingMoved(saved, { ...saved, lutVersion: LUT_VERSION })).toBe(false);
-    expect(onlyLookReadingMoved(saved, { ...bw, lutPath: '/res/Cool.cube' })).toBe(false);
   });
 
   it('keep the AI Denoise version a saved recipe rendered with', () => {
