@@ -4908,8 +4908,9 @@ const VARIANT_PAGES: usize = PREVIEW_PIPELINE_COUNT / VARIANT_PAGE_SLOTS;
 /// every feature bit (notes: benchmark-results/varsz1-2026-12-07). The page
 /// number splits into a directory (high bits) and a page within it (low
 /// bits), each about half of the page number's bits, so a fresh table holds
-/// one small directory list and each further bit adds at most a factor of
-/// about 1.4 to it (notes: benchmark-results/varsz2-2026-12-07).
+/// one small directory list that grows with the square root of the page
+/// count: its top level doubles every second feature bit (notes:
+/// benchmark-results/varsz2-2026-12-07).
 struct VariantTable<T> {
     directories: Box<[std::sync::OnceLock<VariantDirectory<T>>]>,
 }
