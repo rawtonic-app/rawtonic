@@ -29,10 +29,12 @@
 //! Intel Iris Xe, Linux, ended the app twice right after the first display
 //! variant, when the flag was already gone, so the guard never saw it). Any
 //! end of the run during such a compile counts the same as at start. The
-//! start's compiles (up to `START_COMPILES_QUIET` without one) are named
-//! `COMPILE_STAGE`, later ones (a photo's own variant) `LATER_COMPILE_STAGE`.
-//! OpenGL is Linux's last resort (and develops nothing on a driver
-//! with too few texture units, `repeats_at_every_start`), so it is never
+//! start's own compiles (`rawtonic_runtime::driver_compile::Origin::Start`:
+//! the start thread's and the compile threads it starts) are named
+//! `COMPILE_STAGE`, every other one (a photo's own variant, also one opened
+//! with the app within the start's first seconds) `LATER_COMPILE_STAGE`.
+//! OpenGL is Linux's last resort (a driver with too few texture units does
+//! not start at all, `repeats_at_every_start`), so it is never
 //! kept at once: on Linux a crash in the start's compiles gets one start on
 //! OpenGL, the retry, and OpenGL after a second one (no crash at every
 //! start); a crash in a later compile never keeps OpenGL
@@ -47,19 +49,20 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock, PoisonError};
-use std::time::{Duration, Instant};
 
+use rawtonic_runtime::driver_compile::Origin;
 use serde::{Deserialize, Serialize};
 use wgpu::Backends;
 
 pub(crate) const FLAG_FILE: &str = ".gpu_init_crash_flag";
 pub(crate) const STATE_FILE: &str = "gpu-start.json";
-/// The flag's step while the start compiles: the first processor, and the
-/// pipelines compiled after its first display variant until no compile
-/// runs for the first time (`FlagState::start_compiles_over`).
+/// The flag's step while the start compiles its own pipelines: the first
+/// processor, and the pipelines it holds for its first display variant
+/// (`Origin::Start`).
 pub(crate) const COMPILE_STAGE: &str = "compile";
-/// The flag's step while a driver compile runs later in the run (a photo's
-/// own variant, an export's pipelines).
+/// The flag's step while another driver compile runs (a photo's own
+/// variant, an export's pipelines; `Origin::Later`), also beside the
+/// start's: then the crash may be that photo's.
 pub(crate) const LATER_COMPILE_STAGE: &str = "compile-later";
 
 /// What the flag holds while a device starts.
@@ -137,22 +140,16 @@ struct FlagState {
     /// The app ends cleanly: no flag is written again (a quit during a
     /// compile is not a crash).
     exiting: bool,
+    /// The quit request the user made, while it lasts (`quit_requested`):
+    /// no flag meanwhile; a cancelled quit (`quit_cancelled`) brings it back.
+    quitting: Option<u64>,
     /// The device start's step and the backends it tries, while it runs.
     start: Option<(Backends, String)>,
-    /// A driver compile runs in this process (`rawtonic_runtime::
-    /// driver_compile`): the start's first processor, the pipelines compiled
-    /// after its first display variant, a photo's own variant.
-    compiling: bool,
+    /// The driver compiles running in this process (`rawtonic_runtime::
+    /// driver_compile`): the start's own only, or another one too.
+    compiling: Option<Origin>,
     /// The backend this process's device runs on, which the compiles use.
     device: Backends,
-    /// The start's own compile step ran (`start_early`).
-    start_compiled: bool,
-    /// Since when no compile has run after the start's own step ended.
-    quiet_since: Option<Instant>,
-    /// After it, no compile ran for `START_COMPILES_QUIET`: compiles from
-    /// then on are a photo's or an export's, not the start's
-    /// (`LATER_COMPILE_STAGE`).
-    start_compiles_over: bool,
     /// What our flag on disk says now (none: no flag of ours).
     written: Option<(Backends, String)>,
 }
@@ -161,54 +158,26 @@ impl FlagState {
     /// What the flag names now: the start's step first, else a running
     /// compile on the device's backend, else nothing.
     fn wanted(&self) -> Option<(Backends, String)> {
-        if self.exiting {
+        if self.exiting || self.quitting.is_some() {
             return None;
         }
         self.start.clone().or_else(|| {
-            let stage = if self.start_compiles_over {
-                LATER_COMPILE_STAGE
-            } else {
-                COMPILE_STAGE
+            let stage = match self.compiling? {
+                Origin::Start => COMPILE_STAGE,
+                Origin::Later => LATER_COMPILE_STAGE,
             };
-            (self.compiling && !self.device.is_empty()).then(|| (self.device, stage.to_string()))
+            (!self.device.is_empty()).then(|| (self.device, stage.to_string()))
         })
     }
 
-    /// Notes the end of the start's compiles: a compile that begins after
-    /// `START_COMPILES_QUIET` without one, once the start's own compile step
-    /// ended, is a later one. The pipelines held for the first display
-    /// variant begin a moment after that step ends (the start thread and
-    /// their gate wake together), so the first quiet moment alone is no end.
-    fn note_start_compiles(&mut self, now: Instant) {
-        if self
-            .start
-            .as_ref()
-            .is_some_and(|(_, stage)| stage == COMPILE_STAGE)
-        {
-            self.start_compiled = true;
-            self.quiet_since = None;
-            return;
-        }
-        if !self.start_compiled || self.start_compiles_over || self.start.is_some() {
-            return;
-        }
-        if self.compiling {
-            if self
-                .quiet_since
-                .is_some_and(|quiet| now.saturating_duration_since(quiet) >= START_COMPILES_QUIET)
-            {
-                self.start_compiles_over = true;
-            }
-            self.quiet_since = None;
-        } else if self.quiet_since.is_none() {
-            self.quiet_since = Some(now);
+    /// Quit request `id` ended without quitting: unless a newer request
+    /// took its place, the flag names what runs again.
+    fn quit_cancelled(&mut self, id: u64) {
+        if self.quitting == Some(id) {
+            self.quitting = None;
         }
     }
 }
-
-/// How long no compile runs before the start's compiles count as over
-/// (`FlagState::note_start_compiles`).
-const START_COMPILES_QUIET: Duration = Duration::from_secs(5);
 
 /// Keeps a window run's flag on disk while the device starts and while any
 /// driver compile runs, so a driver that aborts compiling a pipeline after
@@ -223,12 +192,10 @@ impl FlagKeeper {
     const fn new() -> Self {
         Self(Mutex::new(FlagState {
             exiting: false,
+            quitting: None,
             start: None,
-            compiling: false,
+            compiling: None,
             device: Backends::empty(),
-            start_compiled: false,
-            quiet_since: None,
-            start_compiles_over: false,
             written: None,
         }))
     }
@@ -241,13 +208,11 @@ impl FlagKeeper {
     fn update(
         &self,
         path: &Path,
-        now: Instant,
         change: impl FnOnce(&mut FlagState),
         note: impl FnOnce(Option<String>),
     ) {
         let mut state = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         change(&mut state);
-        state.note_start_compiles(now);
         let wanted = state.wanted();
         if wanted == state.written {
             return;
@@ -305,12 +270,7 @@ pub(crate) fn set_flag_path(path: PathBuf) {
 
 /// `KEEPER.update` with the crash records told the new GPU phase.
 fn update(path: &Path, change: impl FnOnce(&mut FlagState)) {
-    KEEPER.update(
-        path,
-        Instant::now(),
-        change,
-        crate::contribute::note_gpu_phase,
-    );
+    KEEPER.update(path, change, crate::contribute::note_gpu_phase);
     // QA: a driver that aborts in a compile after the first display variant
     // (issue #1403): once the start's own step has ended and a compile runs,
     // whichever comes last, so only the compiles' flag covers it.
@@ -318,7 +278,7 @@ fn update(path: &Path, change: impl FnOnce(&mut FlagState)) {
     {
         let after_start = {
             let state = KEEPER.0.lock().unwrap_or_else(PoisonError::into_inner);
-            state.start.is_none() && state.compiling && state.written.is_some()
+            state.start.is_none() && state.compiling.is_some() && state.written.is_some()
         };
         if after_start
             && rawtonic_gpu::gpu_processing::wait_for_first_display_variant(
@@ -337,20 +297,29 @@ pub(crate) fn clean_exit() {
     }
 }
 
-/// The user asked to quit: the start flag goes as at a clean exit, so a
-/// process that ends during its first compile after the window was closed
-/// (G76: a close 60 s into a 62–69 s cold compile left a fallback) is not
-/// taken for a crash. Should the quit be cancelled, a crash later in this
-/// start is not recorded either; the next start's own flag covers its own.
-pub(crate) fn quit_requested() {
-    if let Some(path) = FLAG_PATH.get()
-        && path.exists()
-    {
-        log::info!(
-            "Quit requested while the GPU starts or compiles: not a GPU crash if it ends now."
-        );
+/// The user asked to quit (request `id`): the flag goes, and none is
+/// written while the request lasts, so a process that ends during its first
+/// compile after the window was closed (G76: a close 60 s into a 62–69 s
+/// cold compile left a fallback) is not taken for a crash.
+pub(crate) fn quit_requested(id: u64) {
+    if let Some(path) = FLAG_PATH.get() {
+        if path.exists() {
+            log::info!(
+                "Quit requested while the GPU starts or compiles: not a GPU crash if it ends now."
+            );
+        }
+        update(path, |state| state.quitting = Some(id));
     }
-    clean_exit();
+}
+
+/// Quit request `id` ended without quitting (the user cancelled it, a save
+/// failed, the editor did not answer): the app goes on, and its compiles
+/// keep the flag again, the one running now too. A newer request's own
+/// quit stays (`quit_requested`).
+pub(crate) fn quit_cancelled(id: u64) {
+    if let Some(path) = FLAG_PATH.get() {
+        update(path, |state| state.quit_cancelled(id));
+    }
 }
 
 /// The device start's step about to run: the flag names it (nothing after
@@ -592,7 +561,9 @@ pub(crate) fn decide(
 /// and the processor's main layout binds 21 sampled textures per shader
 /// stage, which an OpenGL driver with fewer texture units cannot run
 /// (Mesa's and NVIDIA's have 32; wgpu offered 16 on every driver until
-/// GL16 patched it, `vendor/wgpu-hal`). Where OpenGL is all that is left
+/// GL16 patched it, `vendor/wgpu-hal`); such a driver is refused at device
+/// start (`device_start::too_few_textures`), and the start that left the
+/// crashed backend out then fails (`note_fallback_failed`). Where OpenGL is all that is left
 /// (Linux), a crash in the start's compiles keeps its one retry and then
 /// OpenGL, which does not crash at every start; a crash in a later compile
 /// (a photo's own variant) never keeps it (`only_open_gl_left`).
@@ -956,18 +927,9 @@ mod tests {
         path: &Path,
         change: impl FnOnce(&mut FlagState),
     ) {
-        on_at(keeper, path, Instant::now(), change);
-    }
-
-    fn on_at(
-        keeper: &(FlagKeeper, Mutex<Vec<Option<String>>>),
-        path: &Path,
-        now: Instant,
-        change: impl FnOnce(&mut FlagState),
-    ) {
-        keeper.0.update(path, now, change, |phase| {
-            keeper.1.lock().unwrap().push(phase)
-        });
+        keeper
+            .0
+            .update(path, change, |phase| keeper.1.lock().unwrap().push(phase));
     }
 
     fn phases(keeper: &(FlagKeeper, Mutex<Vec<Option<String>>>)) -> Vec<Option<String>> {
@@ -1038,7 +1000,7 @@ mod tests {
         on(&keeper, &flag, |s| {
             s.start = None;
             s.device = Backends::VULKAN;
-            s.compiling = true;
+            s.compiling = Some(Origin::Later);
         });
         assert_eq!(check_flag(&flag, |_| false), FlagCheck::Clean);
         // The exit tells the crash records nothing more.
@@ -1056,57 +1018,147 @@ mod tests {
     /// One window run that ends inside a driver compile, with its own
     /// keeper (each run has one): the device start, the first processor's
     /// compile, the first display variant settling while the pipelines held
-    /// for it compile, and, for `later`, a compile after the start's
-    /// compiles went quiet (a photo's own variant). Returns the phases told.
+    /// for it compile, and, for `later`, a photo's own variant compiling
+    /// beside them (a RAW opened with the app, a moment after the first
+    /// display variant). Returns the phases told.
     fn run_ending_in_compile(config: &Path, later: bool) -> Vec<Option<String>> {
         let flag = config.join(FLAG_FILE);
         let keeper = keeper();
-        let t0 = Instant::now();
-        let at = |s: u64| t0 + Duration::from_millis(s);
-        on_at(&keeper, &flag, at(0), |s| {
+        on(&keeper, &flag, |s| {
             s.start = Some((Backends::VULKAN, "adapter".into()))
         });
-        on_at(&keeper, &flag, at(10), |s| {
+        on(&keeper, &flag, |s| {
             s.start = Some((Backends::VULKAN, "device".into()))
         });
-        on_at(&keeper, &flag, at(20), |s| {
+        on(&keeper, &flag, |s| {
             s.start = None;
             s.device = Backends::VULKAN;
         });
         assert!(!flag.exists(), "no compile runs yet");
-        on_at(&keeper, &flag, at(30), |s| {
+        on(&keeper, &flag, |s| {
             s.start = Some((Backends::VULKAN, COMPILE_STAGE.into()))
         });
-        on_at(&keeper, &flag, at(40), |s| s.compiling = true);
-        on_at(&keeper, &flag, at(500), |s| s.compiling = false);
+        on(&keeper, &flag, |s| s.compiling = Some(Origin::Start));
+        on(&keeper, &flag, |s| s.compiling = None);
         // The first display variant settled: the start thread ends its step
         // a moment before the held pipelines begin (they wake together).
-        on_at(&keeper, &flag, at(510), |s| s.start = None);
+        on(&keeper, &flag, |s| s.start = None);
         assert!(!flag.exists());
-        on_at(&keeper, &flag, at(515), |s| s.compiling = true);
+        on(&keeper, &flag, |s| s.compiling = Some(Origin::Start));
         assert_eq!(
             check_flag(&flag, |_| false),
             crashed_in(COMPILE_STAGE, Backends::VULKAN),
             "the start's compiles"
         );
         if later {
-            on_at(&keeper, &flag, at(3_000), |s| s.compiling = false);
-            assert_eq!(check_flag(&flag, |_| false), FlagCheck::Clean);
-            // A compile within the quiet time still counts as the start's.
-            on_at(&keeper, &flag, at(4_000), |s| s.compiling = true);
-            assert_eq!(
-                check_flag(&flag, |_| false),
-                crashed_in(COMPILE_STAGE, Backends::VULKAN)
-            );
-            on_at(&keeper, &flag, at(4_500), |s| s.compiling = false);
-            // A photo opened after the start's compiles went quiet.
-            on_at(&keeper, &flag, at(9_600), |s| s.compiling = true);
+            // The photo's own variant begins while the held pipelines still
+            // compile: a crash now may be the photo's.
+            on(&keeper, &flag, |s| s.compiling = Some(Origin::Later));
             assert_eq!(
                 check_flag(&flag, |_| false),
                 crashed_in(LATER_COMPILE_STAGE, Backends::VULKAN)
             );
         }
         phases(&keeper)
+    }
+
+    /// The start's own compiles and the others are told apart by whose they
+    /// are, not by the time since the start: a RAW opened with the app
+    /// ("Open with", a file handed over at launch) compiles its own variant
+    /// within the start's first seconds, and a driver crash there must not
+    /// count as a start crash (on Linux that would keep OpenGL for every
+    /// photo after the retry). The start's pipelines stay start compiles
+    /// however late they run (under a compile limit they wait until a
+    /// render needs them).
+    #[test]
+    fn a_photo_opened_with_the_app_compiles_as_a_later_compile() {
+        let dir = tempfile::tempdir().unwrap();
+        let flag = dir.path().join(FLAG_FILE);
+        let keeper = keeper();
+        on(&keeper, &flag, |s| {
+            s.start = None;
+            s.device = Backends::VULKAN;
+        });
+        on(&keeper, &flag, |s| {
+            s.start = Some((Backends::VULKAN, COMPILE_STAGE.into()))
+        });
+        on(&keeper, &flag, |s| s.start = None);
+        // The photo's variant, alone, at once after the start's step.
+        on(&keeper, &flag, |s| s.compiling = Some(Origin::Later));
+        assert_eq!(
+            check_flag(&flag, |_| false),
+            crashed_in(LATER_COMPILE_STAGE, Backends::VULKAN)
+        );
+        on(&keeper, &flag, |s| s.compiling = None);
+        assert_eq!(check_flag(&flag, |_| false), FlagCheck::Clean);
+        // A held start pipeline after it is still the start's.
+        on(&keeper, &flag, |s| s.compiling = Some(Origin::Start));
+        assert_eq!(
+            check_flag(&flag, |_| false),
+            crashed_in(COMPILE_STAGE, Backends::VULKAN)
+        );
+        assert_eq!(
+            phases(&keeper),
+            [
+                Some("compile on vulkan".into()),
+                None,
+                Some("compile-later on vulkan".into()),
+                None,
+                Some("compile on vulkan".into()),
+            ]
+        );
+
+        // On Linux the photo's crash never keeps OpenGL: the retry after
+        // OpenGL's one start crashes in that photo again, and still only one
+        // start goes to OpenGL.
+        let config = tempfile::tempdir().unwrap();
+        let linux = Backends::VULKAN | Backends::GL;
+        run_ending_in_compile(config.path(), true);
+        let (fell_back, _) = at_start(config.path(), Some("vulkan"), true, linux, TODAY, |_| false);
+        assert_eq!(fell_back.next.step, Step::FellBack);
+        let (retry, _) = at_start(config.path(), Some("vulkan"), true, linux, TODAY, |_| false);
+        assert_eq!(retry.next.step, Step::Retrying);
+        run_ending_in_compile(config.path(), true);
+        let (again, _) = at_start(config.path(), Some("vulkan"), true, linux, TODAY, |_| false);
+        assert_eq!(again.next.step, Step::FellBack, "not kept");
+    }
+
+    /// A quit request that ends without quitting (cancelled, a save failed,
+    /// the editor did not answer) gives the flag back: the compile running
+    /// then is named again, and later ones are too. Only the request that
+    /// took the flag away gives it back.
+    #[test]
+    fn a_cancelled_quit_keeps_naming_compiles() {
+        let dir = tempfile::tempdir().unwrap();
+        let flag = dir.path().join(FLAG_FILE);
+        let keeper = keeper();
+        on(&keeper, &flag, |s| s.device = Backends::VULKAN);
+        on(&keeper, &flag, |s| s.compiling = Some(Origin::Later));
+        on(&keeper, &flag, |s| s.quitting = Some(1));
+        assert!(!flag.exists(), "a quit during a compile is no crash");
+        on(&keeper, &flag, |s| s.compiling = None);
+        on(&keeper, &flag, |s| s.compiling = Some(Origin::Later));
+        assert!(!flag.exists());
+        // Request 1 ends without quitting: the running compile counts again.
+        on(&keeper, &flag, |s| s.quit_cancelled(1));
+        assert_eq!(
+            check_flag(&flag, |_| false),
+            crashed_in(LATER_COMPILE_STAGE, Backends::VULKAN)
+        );
+        on(&keeper, &flag, |s| s.compiling = None);
+        assert!(!flag.exists());
+        on(&keeper, &flag, |s| s.compiling = Some(Origin::Later));
+        assert!(flag.exists(), "and every later one");
+        // A newer request's quit is not ended by an older one's cancel.
+        on(&keeper, &flag, |s| s.quitting = Some(2));
+        assert!(!flag.exists());
+        on(&keeper, &flag, |s| s.quit_cancelled(1));
+        assert!(!flag.exists());
+        // A clean exit after a cancelled quit still writes nothing again.
+        on(&keeper, &flag, |s| s.quitting = None);
+        on(&keeper, &flag, |s| s.exiting = true);
+        on(&keeper, &flag, |s| s.compiling = Some(Origin::Start));
+        assert!(!flag.exists());
     }
 
     /// issue #1403 (Linux, Mesa's Vulkan driver on an Intel Iris Xe,
@@ -1199,8 +1251,8 @@ mod tests {
         assert!(dx12.next.kept_at_once);
     }
 
-    /// A photo whose own variant crashes the driver (a compile after the
-    /// start's went quiet): on Linux one start on OpenGL after each crash,
+    /// A photo whose own variant crashes the driver (not a compile of the
+    /// start's own): on Linux one start on OpenGL after each crash,
     /// never kept, so that photo does not take every other photo away; on
     /// Windows DX12 is kept at once, as after a start compile.
     #[test]
@@ -1306,7 +1358,7 @@ mod tests {
         let keeper = keeper();
         on(&keeper, &flag, |s| {
             s.device = Backends::VULKAN;
-            s.compiling = true;
+            s.compiling = Some(Origin::Start);
         });
         on(&keeper, &flag, |s| {
             s.start = Some((Backends::VULKAN | Backends::GL, "adapter".into()))
@@ -1326,7 +1378,7 @@ mod tests {
         // Without a known backend a compile names nothing.
         let unknown = self::keeper();
         let other = dir.path().join("other-flag");
-        on(&unknown, &other, |s| s.compiling = true);
+        on(&unknown, &other, |s| s.compiling = Some(Origin::Later));
         assert!(!other.exists());
     }
 

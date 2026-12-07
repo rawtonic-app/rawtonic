@@ -815,7 +815,14 @@ fn start(args: Vec<String>) {
                 // The device and processor were started before the window
                 // (`start_early`); presenting needs the window.
                 #[cfg(not(target_os = "linux"))]
-                gpu_processing::attach_display(&app.state::<state::gpu::GpuState>(), app.handle());
+                {
+                    // The window's display pipeline is the start's own.
+                    let _start = rawtonic_runtime::driver_compile::start_work();
+                    gpu_processing::attach_display(
+                        &app.state::<state::gpu::GpuState>(),
+                        app.handle(),
+                    );
+                }
                 second_window::install(app.handle());
                 second_window::restore(app.handle());
 

@@ -22,6 +22,11 @@
 //! crash instead of a message. Notes:
 //! parity-gaps/G57-dependency-and-distribution-qualification.md (WW).
 //!
+//! An adapter with fewer sampled textures per shader stage than the
+//! processing layouts bind (`too_few_textures`; an OpenGL driver may offer
+//! 16, they bind 21) is refused the same way: it would start and develop
+//! nothing.
+//!
 //! Backends an earlier start crashed on are left out (`avoid`, the app's
 //! start guard); `on_step` hears each step before it runs, so the next
 //! start knows which backend a crash inside it belongs to.
@@ -165,6 +170,27 @@ pub fn unsupported_adapter(info: &wgpu::AdapterInfo) -> Option<&'static str> {
     )
 }
 
+/// The most sampled textures per shader stage the processing layouts bind
+/// (the main pass with the effect passes, Develop and export alike; 17
+/// without them; `GpuProcessor` checks its own against the device).
+pub const PROCESSING_SAMPLED_TEXTURES: u32 = 21;
+
+/// Why the adapter's limits cannot run the processing pipeline, if they
+/// cannot: fewer sampled textures per shader stage than the processing
+/// layouts bind. Every pipeline on them would be invalid and no photo would
+/// develop (GL16: an OpenGL driver may offer as few as 16), so such an
+/// adapter is refused like a device that does not start: the next backend
+/// is tried, or the start fails with this reason in its message.
+pub fn too_few_textures(limits: &wgpu::Limits) -> Option<String> {
+    let offered = limits.max_sampled_textures_per_shader_stage;
+    (offered < PROCESSING_SAMPLED_TEXTURES).then(|| {
+        format!(
+            "the driver offers {offered} textures per shader; Rawtonic's processing needs \
+             {PROCESSING_SAMPLED_TEXTURES}"
+        )
+    })
+}
+
 fn names(backends: wgpu::Backends) -> String {
     wgpu::Backend::ALL
         .into_iter()
@@ -270,6 +296,9 @@ pub fn start_device(
         |(_, adapter, _)| {
             if let Some(reason) = unsupported_adapter(&adapter.get_info()) {
                 return Err(reason.into());
+            }
+            if let Some(reason) = too_few_textures(&adapter.limits()) {
+                return Err(reason);
             }
             on_step(StartStep::Device(adapter.get_info().backend));
             if failing.contains(adapter.get_info().backend.into()) {
@@ -515,6 +544,52 @@ mod tests {
             transient_saves_memory: Some(false),
             limit_bucket: None,
         }
+    }
+
+    /// GL16 follow-up: an OpenGL driver with fewer texture units per shader
+    /// stage than the processing layouts bind started and developed nothing.
+    /// It is refused like a device that does not start: the next backend is
+    /// tried, and where none is left the start's error says why.
+    #[test]
+    fn an_adapter_with_too_few_textures_is_refused() {
+        let with = |textures| wgpu::Limits {
+            max_sampled_textures_per_shader_stage: textures,
+            ..wgpu::Limits::default()
+        };
+        let refused = too_few_textures(&with(16)).expect("16 < 21");
+        assert!(refused.contains("offers 16 textures"), "{refused}");
+        assert!(refused.contains("needs 21"), "{refused}");
+        assert_eq!(too_few_textures(&with(PROCESSING_SAMPLED_TEXTURES)), None);
+        assert_eq!(too_few_textures(&with(32)), None, "Mesa's and NVIDIA's GL");
+        // Linux with Vulkan left out after a crash: OpenGL is all there is.
+        let offered = |backend: &Backend| match backend {
+            Backend::Gl => with(16),
+            _ => with(32),
+        };
+        let device_for =
+            |backend: &Backend| too_few_textures(&offered(backend)).map_or(Ok(()), Err);
+        let gl_only = start_with_fallback(
+            &[Backends::GL],
+            |_| Ok(Backend::Gl),
+            |backend| *backend,
+            |_| "llvmpipe".to_string(),
+            device_for,
+        );
+        let error = gl_only.map(|_| ()).unwrap_err();
+        assert!(
+            error.contains("gl (llvmpipe): the driver offers 16 textures per shader"),
+            "{error}"
+        );
+        // With Vulkan usable, an undersized OpenGL is never what starts.
+        let mut picks = vec![Backend::Gl, Backend::Vulkan].into_iter();
+        let started = start_with_fallback(
+            &[Backends::VULKAN | Backends::GL],
+            |_| picks.next().ok_or_else(|| "none".to_string()),
+            |backend| *backend,
+            |_| "adapter".to_string(),
+            device_for,
+        );
+        assert_eq!(started.map(|(backend, ())| backend), Ok(Backend::Vulkan));
     }
 
     #[test]
