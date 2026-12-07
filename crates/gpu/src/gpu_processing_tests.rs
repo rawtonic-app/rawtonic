@@ -1027,7 +1027,7 @@ fn variant_table_allocates_only_the_pages_in_use() {
         RAW_DEFAULT_PREVIEW_FEATURES | TONE_PREVIEW_FEATURE | SHADOWS_V20_FEATURE,
         ALL_PREVIEW_FEATURES,
         TONE_PREVIEW_FEATURE | VIBRANCE_V2_FEATURE,
-        BW_SCENE_LOOK_FEATURE | 1,
+        SCENE_LOOK_FIRST_FEATURE | 1,
         SHADOWS_EXPOSURE_V26_FEATURE | (1 << 25) | 16,
     ];
     for features in used {
@@ -1059,9 +1059,9 @@ fn variant_table_allocates_only_the_pages_in_use() {
         COLOR_NR_V12_FEATURE,
         COLOR_NR_V12_FEATURE | 16,
         1 << 25,
-        BW_SCENE_LOOK_FEATURE,
+        SCENE_LOOK_FIRST_FEATURE,
         SHADOWS_EXPOSURE_V26_FEATURE | 16,
-        BW_SCENE_LOOK_FEATURE | SHADOWS_EXPOSURE_V26_FEATURE,
+        SCENE_LOOK_FIRST_FEATURE | SHADOWS_EXPOSURE_V26_FEATURE,
     ] {
         // The variants set above, in ascending order: what a scan of every
         // variant would find (2^32 of them since tone version 24's bit).
@@ -1093,7 +1093,7 @@ fn variant_table_directories_stay_small() {
         RAW_DEFAULT_PREVIEW_FEATURES,
         RAW_DEFAULT_PREVIEW_FEATURES | TONE_PREVIEW_FEATURE,
         ALL_PREVIEW_FEATURES,
-        BW_SCENE_LOOK_FEATURE | RAW_DEFAULT_PREVIEW_FEATURES,
+        SCENE_LOOK_FIRST_FEATURE | RAW_DEFAULT_PREVIEW_FEATURES,
     ] {
         let _ = &table[features];
     }
