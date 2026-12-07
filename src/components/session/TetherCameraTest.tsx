@@ -1,3 +1,4 @@
+import { errorMessage } from '../../shared/ipc/errors';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
@@ -105,7 +106,7 @@ interface Failure {
   reason: string;
   detail?: string;
 }
-const refused = (e: unknown): Failure => ({ reason: 'refused by the camera or the helper', detail: String(e) });
+const refused = (e: unknown): Failure => ({ reason: 'refused by the camera or the helper', detail: errorMessage(e) });
 const notDelivered = (payload: unknown): Failure => {
   const { kind, message } = payload as { kind?: string; message?: string };
   // The helper's timeout: no photo, which on a body is mostly a shot not

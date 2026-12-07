@@ -23,7 +23,8 @@ export type ErrorCode =
   | 'live_stroke_resync'
   | 'render_failed'
   | 'exports_pending'
-  | 'download_failed';
+  | 'download_failed'
+  | 'tether_helper_unavailable';
 
 export interface CommandError {
   code: ErrorCode;

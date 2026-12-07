@@ -23,6 +23,7 @@ import './tether.css';
 import { noteTool } from '../contribute/usageStats';
 import { useSettingsStore } from '../../store/useSettingsStore';
 import { useUIStore } from '../../store/useUIStore';
+import { errorCode, errorMessage } from '../../shared/ipc/errors';
 import { shortcutHint } from '../../utils/keyboardUtils';
 
 /** Mirrors `rawtonic_tether::protocol::CameraInfo`. */
@@ -175,7 +176,9 @@ export default function TetherPanel({
   const [cameras, setCameras] = useState<CameraInfo[] | null>(null);
   const [port, setPort] = useState('');
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
+  const [error, setError] = useState<unknown>('');
+  const displayedError =
+    errorCode(error) === 'tether_helper_unavailable' ? t('session.tether.helperUnavailable') : errorMessage(error);
   // The camera went away; the backend connects it again when it is back.
   const [waiting, setWaiting] = useState(false);
   const [template, setTemplate] = useState(remembered.template);
@@ -206,7 +209,7 @@ export default function TetherPanel({
       setPort((current) => (found.cameras.some((c) => c.port === current) ? current : (found.cameras[0]?.port ?? '')));
     } catch (e) {
       setCameras([]);
-      setError(String(e));
+      setError(e);
     }
   }, []);
 
@@ -230,7 +233,7 @@ export default function TetherPanel({
     try {
       setSettings(await invoke<CameraSetting[]>(Invokes.TetherSettings));
     } catch (e) {
-      setError(String(e));
+      setError(e);
     }
   }, []);
 
@@ -343,7 +346,7 @@ export default function TetherPanel({
       onStatus(status);
       await readSettings();
     } catch (e) {
-      setError(String(e));
+      setError(e);
     } finally {
       setBusy(false);
     }
@@ -369,10 +372,10 @@ export default function TetherPanel({
       await invoke(Invokes.TetherCapture);
     } catch (e) {
       setCapturing((n) => Math.max(0, n - 1));
-      setError(String(e));
+      setError(e);
       // The panel may be closed (it still handles the shortcut).
       if (hiddenRef.current)
-        notify.error(i18n.t('session.tether.captureFailed', { error: String(e) }), { source: 'tether' });
+        notify.error(i18n.t('session.tether.captureFailed', { error: errorMessage(e) }), { source: 'tether' });
     }
   }, []);
 
@@ -392,7 +395,7 @@ export default function TetherPanel({
     try {
       await invoke(Invokes.TetherAutofocus);
     } catch (e) {
-      setError(String(e));
+      setError(e);
     }
   };
 
@@ -406,7 +409,7 @@ export default function TetherPanel({
       setLiveView(!liveView);
       if (liveView) setFrame(null);
     } catch (e) {
-      setError(String(e));
+      setError(e);
     } finally {
       liveViewStarting.current = false;
     }
@@ -439,7 +442,7 @@ export default function TetherPanel({
     try {
       await invoke(Invokes.TetherSetSetting, { key, value });
     } catch (e) {
-      setError(String(e));
+      setError(e);
     }
     await readSettings();
   };
@@ -454,7 +457,7 @@ export default function TetherPanel({
         freeCameraCopies: freeCopies
       });
     } catch (e) {
-      setError(String(e));
+      setError(e);
     }
   };
 
@@ -473,7 +476,7 @@ export default function TetherPanel({
         freeCameraCopies: on
       });
     } catch (e) {
-      setError(String(e));
+      setError(e);
     }
   };
 
@@ -571,9 +574,9 @@ export default function TetherPanel({
               components={{ strong: <strong /> }}
             />
           </p>
-          {error && (
+          {displayedError && (
             <p className="session-error" role="alert">
-              {error.startsWith('TETHER_HELPER_UNAVAILABLE:') ? t('session.tether.helperUnavailable') : error}
+              {displayedError}
             </p>
           )}
           {waiting && <p className="tether-note">{t('session.tether.reconnecting')}</p>}
@@ -689,9 +692,9 @@ export default function TetherPanel({
               presets={presets}
             />
           </details>
-          {error && (
+          {displayedError && (
             <p className="session-error" role="alert">
-              {error.startsWith('TETHER_HELPER_UNAVAILABLE:') ? t('session.tether.helperUnavailable') : error}
+              {displayedError}
             </p>
           )}
           <button
