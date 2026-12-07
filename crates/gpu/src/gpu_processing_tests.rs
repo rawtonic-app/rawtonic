@@ -2436,22 +2436,37 @@ fn a_built_in_look_tints_the_grey_of_a_black_and_white_photo_from_lut_version_3(
     let (_, graded_off) = tint(&render(recipe(true, 2, 100.0, true, true)));
     assert!(graded_off > 0.05, "saved recipe: {graded_off}");
 
-    // The Classic and AgX looks grade before black and white: their tint
-    // reaches the look on the grey too (review r1 of BWLUT2).
+    // The Classic and AgX looks grade the scene colour before black and
+    // white, which drops the grading's tint without a look (as before this
+    // version); with the look the grey carries only the look's tint too, never
+    // the colour (reviews r1 and r2 of BWLUT2: a tint put back onto the grey
+    // there banded in deep shadows and faded with Amount).
     for mode in [0, 1] {
-        let classic = |graded: bool| {
-            let mut recipe = json!({"exposure": -0.5, "blackAndWhite": true, "bwVersion": 2,
-                "lutPath": "/look.cube", "lutIntensity": 100.0, "lutIsSceneReferred": true, "lutVersion": 3});
+        let classic = |graded: bool, with_look: bool| {
+            let mut recipe = json!({"exposure": -0.5, "blackAndWhite": true, "bwVersion": 2});
+            if with_look {
+                recipe["lutPath"] = json!("/look.cube");
+                recipe["lutIntensity"] = json!(100.0);
+                recipe["lutIsSceneReferred"] = json!(true);
+                recipe["lutVersion"] = json!(3);
+            }
             if graded {
                 recipe["colorGrading"] = grading.clone();
             }
             let adjustments = get_all_adjustments_from_json(&recipe, true, Some(mode));
             assert_eq!(adjustments.global.tonemapper_mode, mode);
-            tint(&render(adjustments)).0
+            tint(&render(adjustments))
         };
-        let (plain, graded) = (classic(false), classic(true));
-        eprintln!("mode {mode}: look red-blue {plain:.4}, with grading {graded:.4}");
-        assert!(graded > plain + 0.01, "mode {mode}: {graded} vs {plain}");
+        let (bw_graded, bw_graded_off) = classic(true, false);
+        assert!(bw_graded.abs() < 0.002 && bw_graded_off <= BW_LOOK_TINT + 0.002);
+        for graded in [false, true] {
+            let (red_blue, off_grey) = classic(graded, true);
+            eprintln!(
+                "mode {mode}, grading {graded}: look red-blue {red_blue:.4}, worst off the tinted grey {off_grey:.5}"
+            );
+            assert!((red_blue - 2.0 * BW_LOOK_TINT).abs() < 0.002, "{red_blue}");
+            assert!(off_grey < 1.5 / 255.0, "{off_grey}");
+        }
     }
 
     // A look whose file did not load leaves the plain black and white, also

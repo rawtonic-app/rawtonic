@@ -11785,7 +11785,7 @@ fn scene_look_black_point(lut_color: vec3<f32>, t_blacks: f32, is_raw: u32) -> v
 // by Amount as on a colour photo; colour grading follows (the caller).
 // Earlier recipes' looks read the scene colour after grading and brought the
 // colour back (notes: benchmark-results/bwlut1-2026-12-07).
-fn bw_scene_look(display: vec3<f32>, scene: vec3<f32>, t_blacks: f32, is_raw: u32, coord: vec2<u32>) -> vec3<f32> {
+fn bw_scene_look(display: vec3<f32>, scene: vec3<f32>, t_blacks: f32, is_raw: u32) -> vec3<f32> {
     var grey: vec3<f32>;
     if (adjustments.global.bw_enabled == 1u) {
         grey = apply_black_and_white(display);
@@ -11797,38 +11797,11 @@ fn bw_scene_look(display: vec3<f32>, scene: vec3<f32>, t_blacks: f32, is_raw: u3
     let scene_y = max(get_luma(scene), 0.0);
     // Where the colour is black the grey's own linear value stands in.
     let scene_grey = select(grey_y, scene_y * grey_y / colour_y, colour_y > 1.0e-6);
-    var look_input = vec3<f32>(scene_grey);
     // The Classic and AgX looks grade the scene colour before black and
-    // white (`apply_color_grading`, the photo's and the layers'), where the
-    // grey drops its tint: the look reads the grey with that tint instead.
-    if (adjustments.global.tonemapper_mode < 2u) {
-        look_input = bw_classic_grading_tint(look_input, coord);
-    }
-    let look = sample_lut_tetrahedral(lut_table_input(linear_to_vlog(look_input)));
+    // white, which drops that grading's tint with or without a look (as
+    // before lutVersion 3); the look reads the plain grey there too.
+    let look = sample_lut_tetrahedral(lut_table_input(linear_to_vlog(vec3<f32>(scene_grey))));
     return lut_amount(grey, scene_look_black_point(look, t_blacks, is_raw), adjustments.global.lut_intensity);
-}
-
-// The Classic and AgX looks' grading (photo, then layers) on a neutral scene
-// colour, at that colour's luminance: its brightness change is in the grey
-// already (`bw_scene_look`), its tint is not.
-fn bw_classic_grading_tint(grey: vec3<f32>, coord: vec2<u32>) -> vec3<f32> {
-    var graded = apply_color_grading(
-        grey,
-        adjustments.global.color_grading_shadows, adjustments.global.color_grading_midtones, adjustments.global.color_grading_highlights, adjustments.global.color_grading_global, adjustments.global.color_grading_blending, adjustments.global.color_grading_balance
-    );
-    for (var i = 0u; ENABLE_MASKS && any_layer_has(2u) && i < adjustments.mask_count; i = i + 1u) {
-        if (PREPARED_LAYERS && (prepared_layers[i + 1u].flags.x & 2u) == 0u) { continue; }
-        let influence = get_mask_influence(i, coord);
-        if (influence > 0.001) {
-            let mask_graded = apply_color_grading(
-                graded,
-                adjustments.mask_adjustments[i].color_grading_shadows, adjustments.mask_adjustments[i].color_grading_midtones, adjustments.mask_adjustments[i].color_grading_highlights, adjustments.mask_adjustments[i].color_grading_global, adjustments.mask_adjustments[i].color_grading_blending, adjustments.mask_adjustments[i].color_grading_balance
-            );
-            graded = mix(graded, mask_graded, influence);
-        }
-    }
-    let y = get_luma(graded);
-    return select(grey, graded * (grey.x / y), y > 1.0e-6);
 }
 
 fn apply_glow_bloom(
@@ -13592,7 +13565,7 @@ fn main(
         // lutVersion 3: grey, then the look on the grey, then grading (the
         // look block after grading leaves uniform 2 alone). A look whose
         // file did not load (`has_lut` 0) leaves the plain B&W below.
-        default_tonemapped = bw_scene_look(default_tonemapped, composite_rgb_linear, t_blacks, is_raw, absolute_coord);
+        default_tonemapped = bw_scene_look(default_tonemapped, composite_rgb_linear, t_blacks, is_raw);
     } else if (adjustments.global.bw_enabled == 1u) {
         default_tonemapped = apply_black_and_white(default_tonemapped);
     } else if (adjustments.global.bw_enabled != 0u) {
