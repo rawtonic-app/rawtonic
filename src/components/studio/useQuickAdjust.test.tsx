@@ -375,6 +375,8 @@ describe('keys pressed during a hold', () => {
     up('q', 'KeyQ');
     down('q', 'KeyQ');
     down('q', 'KeyQ', { repeat: true });
+    // None of them reaches the app's own Q key (the spot tool).
+    expect(seen.map((e) => e.code)).toEqual(['ControlLeft', 'ArrowUp']);
     // Let go for real, then press again: a hold.
     up('q', 'KeyQ');
     vi.advanceTimersByTime(100);
@@ -383,6 +385,30 @@ describe('keys pressed during a hold', () => {
     expect(editor().adjustments.exposure).toBeCloseTo(0.1);
     up('q', 'KeyQ');
     vi.advanceTimersByTime(100);
+  });
+
+  it('keeps the auto-repeat of a letter that Ctrl ended away from the app keys (WebKitGTK on X11: first repeat without the flag, then repeat: true)', () => {
+    vi.useFakeTimers();
+    const { result } = hook();
+    down('q', 'KeyQ');
+    down('Control', 'ControlLeft', { ctrlKey: true });
+    up('Control', 'ControlLeft');
+    expect(result.current).toBeNull();
+    // Measured in WebKitGTK 2.54 under Xvfb: the repeat after Ctrl starts
+    // without the flag, the following ones carry it.
+    down('q', 'KeyQ');
+    for (let i = 0; i < 20; i++) down('q', 'KeyQ', { repeat: true });
+    arrow('ArrowUp');
+    // Neither a hold nor the spot tool's Q: only Ctrl and ↑ reach the app.
+    expect(editor().adjustments.exposure).toBe(0);
+    expect(seen.map((e) => e.code)).toEqual(['ControlLeft', 'ArrowUp']);
+    up('q', 'KeyQ');
+    vi.advanceTimersByTime(100);
+    // The letter let go: a tap on it is the app's again.
+    down('q', 'KeyQ');
+    up('q', 'KeyQ');
+    vi.advanceTimersByTime(100);
+    expect(seen.map((e) => e.code)).toEqual(['ControlLeft', 'ArrowUp', 'KeyQ']);
   });
 
   it('sees the letter let go while another slider key is held, so the next press holds again', () => {
