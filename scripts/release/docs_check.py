@@ -19,7 +19,7 @@ previous release when
     (docs_map.json; whole words, case as written).
 
 A docs page (website `pages/docs/*.html` and `pages/de/docs/*.html`, front matter
-`"docs": {"tool": KEY}`) covers the tool KEY and, for a key `group.control`,
+`"docs": {"tool": KEY, "also": [KEY …]}`) covers the tool KEY (and the "also" keys of a combined page) and, for a key `group.control`,
 changes of the group too. A page counts as updated when its content on one of the
 --site-ref refs the release ships (its website branch, the docs branches it
 carries, origin/main) differs from the website the previous release shipped (its
@@ -152,9 +152,10 @@ def doc_pages(site, refs):
         for path in git(site, "ls-tree", "-r", "--name-only", ref, "--", *DOC_DIRS).split():
             if not path.endswith(".html"):
                 continue
-            tool = front_matter(git(site, "show", f"{ref}:{path}")).get("docs", {}).get("tool")
-            if tool:
-                pages.setdefault(tool, {})["de" if path.startswith("pages/de/") else "en"] = path
+            d = front_matter(git(site, "show", f"{ref}:{path}")).get("docs", {})
+            for tool in [d.get("tool"), *d.get("also", [])]:
+                if tool:
+                    pages.setdefault(tool, {})["de" if path.startswith("pages/de/") else "en"] = path
     return pages
 
 
