@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-The twenty-seventh alpha. New: raised Shadows after lowered Exposure and Clarity with Dehaze together now look much closer to Lightroom/Camera Raw in new edits, a double click inside the crop frame applies the crop, import thumbnails of Canon CR3, Panasonic RW2 and Olympus ORF files from a memory card read far less of each file, and a creator or copyright you clear in the Library stays cleared in exports. Develop says before a long AI Denoise at Full quality when it needs more memory than is free, and the masking models leave memory sooner. On Linux, Rawtonic develops photos again on OpenGL, and on Windows and Linux an export holds back while an AI selection you asked for computes. Saved edits export as before.
+The twenty-seventh alpha. New: in new edits, raised Shadows after lowered Exposure looks much closer to Lightroom/Camera Raw, and on RAW photos under the Camera Raw look raised Clarity with raised Dehaze darkens the darker tones more like it (measured at +50 / +50), a double click inside the crop frame applies the crop, import thumbnails of Canon CR3, Panasonic RW2 and Olympus ORF files from a memory card read far less of each file, and a creator or copyright you clear in the Library stays cleared in exports. Develop says before a long AI Denoise at Full quality when it needs more memory than is free, and the masking models leave memory sooner. On Linux, Rawtonic develops photos again on OpenGL, and on Windows and Linux an export holds back while an AI selection you asked for computes. Saved edits render as before on our test set (see Changes to existing edits); a creator or copyright cleared in the Library now also leaves the embedded EXIF and file names of new exports.
 
 ### Highlights
 
@@ -38,6 +38,7 @@ The twenty-seventh alpha. New: raised Shadows after lowered Exposure and Clarity
 - **Saved edits export as in alpha.26, as far as measured** (Mac mini M4 Pro with Metal, 16-bit TIFF): a release command line and app of alpha.26's code against those of this version, on a matrix of samples of each tool family and the oldest value of each tested processing version, are byte-identical on our private test set of camera files. Not covered: AI Denoise, LUTs and face retouch, among other tools the matrix leaves out, the Negative tool, and Windows and Linux.
 - **Photos you have never edited export as in alpha.26** in the same measurement.
 - **New edits** get the new Shadows response (tone version 26) and the new Clarity with Dehaze interaction (Dehaze version 6) described above; they only differ where Exposure is lowered with Shadows raised, or Clarity and Dehaze are raised together.
+- **Metadata:** a Library photo whose creator or copyright was cleared after the import copied the camera's value now exports without that value in its embedded EXIF and in file name tokens (see Highlights); its pixels do not change.
 
 ### Known gaps
 
