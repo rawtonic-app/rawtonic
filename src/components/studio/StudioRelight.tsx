@@ -35,7 +35,7 @@ import RelightPatternPreview from './RelightPatternPreview';
 import RelightDirectionBall from './RelightDirectionBall';
 import AdjustmentControl from './AdjustmentControl';
 import { Invokes } from '../ui/AppProperties';
-import { isAiTaskCancelled, isDownloadFailed } from '../../utils/aiErrors';
+import { isAiTaskCancelled, isDownloadFailed, notifyDownloadFailed } from '../../utils/aiErrors';
 import { errorMessage } from '../../shared/ipc/errors';
 
 // Double-click resets a light's slider to the value a new light starts with.
@@ -141,6 +141,8 @@ export default function StudioRelight({
       if (id === request.current && !isAiTaskCancelled(e)) {
         setDownloadFailed(isDownloadFailed(e));
         setError(errorMessage(e));
+        // Also in the Activity, with the technical text under Copy details.
+        if (isDownloadFailed(e)) notifyDownloadFailed(e);
       }
     } finally {
       if (id === request.current) setBusy(false);

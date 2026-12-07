@@ -242,6 +242,8 @@ pub(crate) async fn portrait_model(
     let model = match core_ml {
         Some(model) => model,
         None => {
+            // Its Core ML download cancelled: no ONNX model instead (MODELDL1).
+            crate::model_cancel::stop_if_cancelled()?;
             let path = dir.join(portrait::FILE);
             if download {
                 crate::ai_processing::ensure_runtime()?;

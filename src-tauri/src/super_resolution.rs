@@ -79,6 +79,8 @@ async fn model(
         attach_core_ml_fast(app_handle, &models_dir, &model, download).await;
         return Ok(Some(slot.insert(Arc::new(model)).clone()));
     }
+    // The Core ML download was cancelled: no ONNX model instead (MODELDL1).
+    crate::model_cancel::stop_if_cancelled()?;
     let path = models_dir.join(rawtonic_superres::ONNX_FILE);
     if !download && !verify_sha256(&path, rawtonic_superres::ONNX_SHA256)? {
         return Ok(None);

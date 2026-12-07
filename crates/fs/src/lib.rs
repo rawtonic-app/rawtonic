@@ -331,6 +331,11 @@ impl AtomicWriter {
         self.file.write_all(bytes)
     }
 
+    /// The temporary file being written (to lock it while it is written).
+    pub fn temp_file(&self) -> &fs::File {
+        self.file.as_file()
+    }
+
     /// Syncs the temporary file, keeps a replaced file's permissions and
     /// renames it over `path`, then syncs the folder.
     pub fn commit(self) -> Result<()> {

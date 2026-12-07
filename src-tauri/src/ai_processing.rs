@@ -407,8 +407,12 @@ impl VerifiedDownload {
         // Temporary files of an earlier download a crash or a kill left (a
         // live download writes its own all along).
         remove_download_leftovers(parent, std::time::SystemTime::now());
+        let file = rawtonic_fs::AtomicWriter::new(dest)?;
+        // Held while it is written: a sweep of another process (or after a
+        // sleep that aged the file) sees a live download (MODELDL1).
+        file.temp_file().try_lock().map_err(std::io::Error::other)?;
         Ok(Self {
-            file: rawtonic_fs::AtomicWriter::new(dest)?,
+            file,
             hash: sha2::Sha256::new(),
             received: 0,
             dest: dest.to_path_buf(),
@@ -449,10 +453,12 @@ const DOWNLOAD_ABANDONED_AGE: std::time::Duration =
     std::time::Duration::from_secs(2 * MODEL_READ_TIMEOUT.as_secs());
 
 /// Removes the temporary download files of ours directly in `models_dir`
-/// that no download writes to any more (`DOWNLOAD_ABANDONED_AGE` as of
-/// `now`): what a quit, kill or crash left. Run at the start of the app and
-/// before each download. Other files are never touched (our
-/// `rawtonic_fs::temp::TEMP_PREFIX`, plain files only).
+/// that no download writes to any more: idle for `DOWNLOAD_ABANDONED_AGE`
+/// as of `now` and not locked by a download (`VerifiedDownload` holds its
+/// file's lock while it runs, in any process; a quit, kill or crash
+/// releases it). Run at the start of the app and before each download.
+/// Other files are never touched (our `rawtonic_fs::temp::TEMP_PREFIX`,
+/// plain files only).
 pub(crate) fn remove_download_leftovers(
     models_dir: &Path,
     now: std::time::SystemTime,
@@ -474,6 +480,7 @@ pub(crate) fn remove_download_leftovers(
             .and_then(|modified| now.duration_since(modified).ok());
         if meta.file_type().is_file()
             && idle.is_some_and(|idle| idle >= DOWNLOAD_ABANDONED_AGE)
+            && unlocked(&entry.path())
             && fs::remove_file(entry.path()).is_ok()
         {
             removed.add(rawtonic_fs::temp::Removed {
@@ -491,6 +498,12 @@ pub(crate) fn remove_download_leftovers(
         );
     }
     removed
+}
+
+/// Whether no download holds the lock of the file at `path` (checked by
+/// taking it for a moment).
+fn unlocked(path: &Path) -> bool {
+    fs::File::open(path).is_ok_and(|file| file.try_lock().is_ok())
 }
 
 /// The download URL of a file of the model pack.
@@ -1069,6 +1082,7 @@ pub async fn get_or_init_sky_model(
         });
         return Ok(Some(model));
     }
+    crate::model_cancel::stop_if_cancelled()?;
     if download {
         ensure_local_runtime()?;
         download_verified(
@@ -2042,6 +2056,9 @@ pub async fn get_or_init_subject_model_planned(
     let start = std::time::Instant::now();
     #[cfg(target_os = "macos")]
     let core_ml = load_subject_core_ml(app_handle, &models_dir, download).await;
+    if core_ml.is_none() {
+        crate::model_cancel::stop_if_cancelled()?;
+    }
     #[cfg(not(target_os = "macos"))]
     let core_ml: Option<SubjectModel> = None;
     let model = match core_ml {
@@ -5834,6 +5851,12 @@ mod model_fetch_tests {
         std::fs::write(&leftover, b"partial").unwrap();
         let live = dir.path().join(".rawtonic-tmp-sky.onnx-XyZ789");
         std::fs::write(&live, b"live").unwrap();
+        // A download of another process, idle for long (a sleep aged it):
+        // its lock keeps it.
+        let locked = dir.path().join(".rawtonic-tmp-depth.onnx-LoCk12");
+        std::fs::write(&locked, b"locked").unwrap();
+        let holder = std::fs::File::open(&locked).unwrap();
+        holder.lock().unwrap();
         for other in ["model.onnx", ".tmpAbC123", "verified-files.tsv"] {
             std::fs::write(dir.path().join(other), b"keep").unwrap();
         }
@@ -5842,6 +5865,7 @@ mod model_fetch_tests {
         let old = now - super::DOWNLOAD_ABANDONED_AGE - Duration::from_secs(1);
         for name in [
             ".rawtonic-tmp-siglip2_text_ext.onnx.data-AbC123",
+            ".rawtonic-tmp-depth.onnx-LoCk12",
             ".tmpAbC123",
             "model.onnx",
         ] {
@@ -5857,7 +5881,10 @@ mod model_fetch_tests {
         assert_eq!(removed.bytes, 7);
         assert!(!leftover.exists());
         assert!(live.exists(), "a download still writing keeps its file");
+        assert!(locked.exists(), "a locked download keeps its file");
         std::fs::remove_file(&live).unwrap();
+        drop(holder);
+        std::fs::remove_file(&locked).unwrap();
         let mut names: Vec<String> = std::fs::read_dir(dir.path())
             .unwrap()
             .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
