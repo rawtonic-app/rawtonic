@@ -47,7 +47,8 @@ impl Active {
     }
 
     /// Whether Cancel was asked for this download: after it started, or
-    /// less than [`HOLD`] before.
+    /// less than [`HOLD`] before (tests; downloads poll `cancelled_flag`).
+    #[cfg(test)]
     pub fn cancelled(&self) -> bool {
         Self::cancelled_at(&self.name, self.started)
     }
