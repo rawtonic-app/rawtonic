@@ -58,7 +58,6 @@ import {
   layersUseMixer,
   layersUseVibrance,
   LUT_VERSION,
-  AI_DENOISE_VERSION,
   type RegionCurve
 } from '../../utils/adjustments';
 import { withDevelopDefaults } from '../../utils/developDefaults';
@@ -1265,12 +1264,16 @@ export default function StudioDevelop() {
   // The quality choice on a Bayer RAW: told when Full would need more memory
   // than is free now (WINMEM1), whichever quality is chosen, so Fast can be
   // kept or picked before choosing Full starts the run. The version is the
-  // recipe's, or the one a recipe without it gets (`withAiDenoiseVersion`).
-  const fullDenoiseMemory = useAiDenoiseFullMemory(
+  // one the decode runs (`useImageProcessing`: 1 without the key).
+  const { memory: fullDenoiseMemory, refresh: refreshFullDenoiseMemory } = useAiDenoiseFullMemory(
     selectedImage?.path,
-    adjustments.aiDenoiseVersion ?? ((adjustments.aiDenoise ?? 0) > 0 ? 1 : AI_DENOISE_VERSION),
+    adjustments.aiDenoiseVersion ?? 1,
     Boolean(selectedImage?.isRaw) && sensor === 'bayer'
   );
+  // Asked again when the noise controls show (WINMEM1 review r2).
+  useEffect(() => {
+    if (tab === 'detail' || tab === 'all') void refreshFullDenoiseMemory();
+  }, [tab, refreshFullDenoiseMemory]);
   const gigabytes = (mb: number) => (mb / 1000).toLocaleString(i18n.language, { maximumFractionDigits: 1 });
   // One callback per value for the sliders, calling this render's `change`:
   // the memoized controls then skip re-rendering while another slider moves.
@@ -2250,6 +2253,7 @@ export default function StudioDevelop() {
               label={t('studio.develop.groups.noiseReduction')}
               toggle={toolSwitch('noiseReduction')}
               open
+              onUserOpen={() => void refreshFullDenoiseMemory()}
               copy={photoOnly([
                 ['aiDenoise', t('studio.develop.sliders.aiDenoise')],
                 ['lumaNoiseReduction', t('adjustments.details.luminance')],
@@ -2301,7 +2305,21 @@ export default function StudioDevelop() {
                           aria-label={t('studio.develop.noise.qualityAria')}
                           value={shownAiDenoiseQuality}
                           disabled={!panelsReady}
-                          onChange={(e) => change({ aiDenoiseQuality: e.target.value as AiDenoiseQuality })}
+                          onChange={(e) => {
+                            const quality = e.target.value as AiDenoiseQuality;
+                            if (quality !== 'full') {
+                              change({ aiDenoiseQuality: quality });
+                              return;
+                            }
+                            // Choosing Full starts its run at once: its
+                            // memory note is asked and shown first (WINMEM1).
+                            const path = selectedImage?.path;
+                            void refreshFullDenoiseMemory().then(() => {
+                              if (useEditorStore.getState().selectedImage?.path === path) {
+                                latestChange.current({ aiDenoiseQuality: 'full' });
+                              }
+                            });
+                          }}
                         >
                           <option value="full">{t('studio.develop.noise.qualityFull')}</option>
                           <option value="fast">{t('studio.develop.noise.qualityFast')}</option>

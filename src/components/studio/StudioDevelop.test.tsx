@@ -143,6 +143,42 @@ describe('Develop tool contracts', () => {
     expect(screen.queryByText(/Full needs about/)).toBeNull();
   });
 
+  it('chooses Full only once its memory note is in, for the version the decode runs (WINMEM1 review r2)', async () => {
+    const original = vi.mocked(invoke).getMockImplementation()!;
+    let answer: ((value: unknown) => void) | null = null;
+    vi.mocked(invoke).mockImplementation((name, args) =>
+      name === Invokes.RawSensorKind
+        ? Promise.resolve(sensorWire[0])
+        : name === Invokes.AiDenoiseFullMemory
+          ? new Promise((resolve) => {
+              answer = resolve;
+            })
+          : original(name, args)
+    );
+    onTestFinished(() => {
+      vi.mocked(invoke).mockImplementation(original);
+    });
+    // An older edit without the version key: the decode runs version 1.
+    useEditorStore.setState((state) => ({
+      selectedImage: { ...state.selectedImage!, isDecoded: true },
+      adjustments: { ...state.adjustments, aiDenoise: 20, aiDenoiseVersion: undefined, aiDenoiseQuality: 'fast' }
+    }));
+    mount();
+    fireEvent.click(within(screen.getByRole('navigation')).getByRole('button', { name: 'Detail' }));
+    openGroups();
+    await act(async () => {});
+    expect(invoke).toHaveBeenCalledWith(Invokes.AiDenoiseFullMemory, { path: '/qa/photo.dng', version: 1 });
+    fireEvent.change(screen.getByRole('combobox', { name: 'AI Denoise quality' }), { target: { value: 'full' } });
+    await act(async () => {});
+    // Not chosen while the note is asked for.
+    expect(useEditorStore.getState().adjustments.aiDenoiseQuality).toBe('fast');
+    await act(async () => {
+      answer!({ needMb: 3970, availableMb: 2480 });
+    });
+    expect(screen.getByText(/Full needs about 4 GB of memory/)).toBeTruthy();
+    expect(useEditorStore.getState().adjustments.aiDenoiseQuality).toBe('full');
+  });
+
   it('keeps AI Denoise waiting while an offline photo asks for its remembered sensor', async () => {
     const original = vi.mocked(invoke).getMockImplementation()!;
     vi.mocked(invoke).mockImplementation((name, args) =>
