@@ -2001,10 +2001,10 @@
       "battery": "电池 {{level}}",
       "camera": "相机",
       "cameraNotes": {
-        "Fujifilm GFX 50R": "No live view. Refuses shots as busy for about 3 seconds after connecting. Writes no card copy in USB tether mode: the library copy is the only one.",
-        "Fujifilm X-H2S": "Live view shows about 3 frames a second and stops after a shot. With image review set to Continuous the camera refuses the next remote shot until the review is dismissed. Keeps its card copy of each photo.",
-        "Sony α7 III": "In AF-S a shot that finds no focus is not exposed; the camera reports nothing for it.",
-        "Sony α7 IV": "The ISO list shows the extended values as \"Multi Frame Noise Reduction\"; choosing one changes nothing."
+        "Fujifilm GFX 50R": "不支持实时取景。连接后约 3 秒内，相机处于忙碌状态，无法拍摄。通过 USB 联机拍摄时，相机不会在存储卡上保存副本，照片只保存在图库中。",
+        "Fujifilm X-H2S": "实时取景约为每秒 3 帧，拍摄后会停止。如果照片回放设为连续显示，需关闭回放后才能再次遥控拍摄。每张照片都会在存储卡上保留一份副本。",
+        "Sony α7 III": "在 AF-S 模式下，如果未能对焦，相机不会拍摄，也不会发出提示。",
+        "Sony α7 IV": "ISO 列表将扩展感光度显示为“Multi Frame Noise Reduction”。选中这些值不会更改设置。"
       },
       "canon": {
         "badge": "实验性",
@@ -2023,7 +2023,7 @@
       "focus": "对焦",
       "freeCopies": "照片进入图库后在相机上释放",
       "freeCopiesHint": "此相机会保留发送的每张照片，直到电脑将其释放；保留过多时会停止拍摄。照片仅在图库中验证后才会释放。有些机身在此模式下不在存储卡上保存副本（GFX 50R 不保存）：此时图库中的副本是唯一的副本。",
-      "helperUnavailable": "Tethering is not available in this build (no tether helper).",
+      "helperUnavailable": "此版本无法进行联机拍摄（缺少联机拍摄辅助程序）。",
       "importFailed": "{{file}} 无法添加：{{error}}",
       "incomplete": "中断的下载已保存在 {{path}}，未添加。",
       "lastFailed": "{{file}} 无法添加",
@@ -3169,15 +3169,15 @@
         "label": "网格"
       },
       "handles": {
-        "cropArea": "Move the crop with the arrow keys",
-        "eDragHandle": "Move the right edge with the arrow keys",
-        "nDragHandle": "Move the top edge with the arrow keys",
-        "neDragHandle": "Move the top right corner with the arrow keys",
-        "nwDragHandle": "Move the top left corner with the arrow keys",
-        "sDragHandle": "Move the bottom edge with the arrow keys",
-        "seDragHandle": "Move the bottom right corner with the arrow keys",
-        "swDragHandle": "Move the bottom left corner with the arrow keys",
-        "wDragHandle": "Move the left edge with the arrow keys"
+        "cropArea": "使用方向键移动裁剪区域",
+        "eDragHandle": "使用方向键移动右边缘",
+        "nDragHandle": "使用方向键移动上边缘",
+        "neDragHandle": "使用方向键移动右上角",
+        "nwDragHandle": "使用方向键移动左上角",
+        "sDragHandle": "使用方向键移动下边缘",
+        "seDragHandle": "使用方向键移动右下角",
+        "swDragHandle": "使用方向键移动左下角",
+        "wDragHandle": "使用方向键移动左边缘"
       },
       "landscape": "横向",
       "levelByLine": "按直线校平",
@@ -4972,10 +4972,12 @@
         "selectPhoto": "请选择一张照片。",
         "showOnMap": "在地图上显示",
         "tags": {
+          "ApertureValue": "光圈值",
           "Artist": "作者",
           "BodySerialNumber": "相机序列号",
           "ColorSpace": "色彩空间",
           "Copyright": "版权",
+          "CreateDate": "创建日期",
           "DateTime": "文件修改时间",
           "DateTimeDigitized": "数字化时间",
           "DateTimeOriginal": "拍摄时间",
@@ -4991,78 +4993,83 @@
           "GPSAltitude": "GPS 海拔",
           "GPSLatitude": "GPS 纬度",
           "GPSLongitude": "GPS 经度",
+          "ISOSpeed": "ISO 感光度",
           "ISOSpeedRatings": "ISO 感光度",
           "LensMake": "镜头品牌",
           "LensModel": "镜头型号",
           "LensSerialNumber": "镜头序列号",
+          "LensSpecification": "镜头规格",
+          "LightSource": "光源",
           "Make": "相机品牌",
           "MeteringMode": "测光模式",
           "Model": "相机型号",
+          "ModifyDate": "修改日期",
           "Orientation": "方向",
           "PhotographicSensitivity": "ISO 感光度",
           "PixelXDimension": "宽度（px）",
           "PixelYDimension": "高度（px）",
           "SceneCaptureType": "场景类型",
+          "ShutterSpeedValue": "快门速度值",
           "Software": "软件",
           "WhiteBalance": "白平衡"
         },
         "values": {
           "ColorSpace": {
-            "uncalibrated": "uncalibrated"
+            "uncalibrated": "未校准"
           },
           "DigitalZoomRatio": {
-            "unused": "unused"
+            "unused": "未使用"
           },
           "ExposureMode": {
-            "auto bracket": "auto bracket",
-            "auto exposure": "auto exposure",
-            "manual exposure": "manual exposure"
+            "auto bracket": "自动包围曝光",
+            "auto exposure": "自动曝光",
+            "manual exposure": "手动曝光"
           },
           "ExposureProgram": {
-            "action program": "action program",
-            "aperture priority": "aperture priority",
-            "creative program": "creative program",
-            "landscape mode": "landscape mode",
-            "manual": "manual",
-            "normal program": "normal program",
-            "not defined": "not defined",
-            "portrait mode": "portrait mode",
-            "shutter priority": "shutter priority"
+            "action program": "运动优先程序",
+            "aperture priority": "光圈优先",
+            "creative program": "创意程序",
+            "landscape mode": "风光模式",
+            "manual": "手动",
+            "normal program": "程序自动曝光",
+            "not defined": "未定义",
+            "portrait mode": "人像模式",
+            "shutter priority": "快门优先"
           },
           "Flash": {
-            "auto": "auto",
-            "auto mode 0 (unknown)": "auto mode 0 (unknown)",
-            "fired": "fired",
-            "forced": "forced",
-            "no function present": "no function present",
-            "no return light detection function": "no return light detection function",
-            "not fired": "not fired",
-            "red-eye reduction": "red-eye reduction",
-            "return light detected": "return light detected",
-            "return light not detected": "return light not detected",
-            "return light status 1 (reserved)": "return light status 1 (reserved)",
-            "suppressed": "suppressed",
-            "unknown MSB bits": "unknown MSB bits"
+            "auto": "自动",
+            "auto mode 0 (unknown)": "自动模式 0（未知）",
+            "fired": "已闪光",
+            "forced": "强制闪光",
+            "no function present": "无闪光功能",
+            "no return light detection function": "无反射光检测功能",
+            "not fired": "未闪光",
+            "red-eye reduction": "减轻红眼",
+            "return light detected": "检测到反射光",
+            "return light not detected": "未检测到反射光",
+            "return light status 1 (reserved)": "反射光检测状态 1（保留）",
+            "suppressed": "禁止闪光",
+            "unknown MSB bits": "未知高位比特"
           },
           "MeteringMode": {
-            "average": "average",
-            "center-weighted average": "center-weighted average",
-            "multi-spot": "multi-spot",
-            "other": "other",
-            "partial": "partial",
-            "pattern": "pattern",
-            "spot": "spot",
-            "unknown": "unknown"
+            "average": "平均测光",
+            "center-weighted average": "中央重点平均测光",
+            "multi-spot": "多点测光",
+            "other": "其他",
+            "partial": "局部测光",
+            "pattern": "多区测光",
+            "spot": "点测光",
+            "unknown": "未知"
           },
           "SceneCaptureType": {
-            "landscape": "landscape",
-            "night scene": "night scene",
-            "portrait": "portrait",
-            "standard": "standard"
+            "landscape": "风光",
+            "night scene": "夜景",
+            "portrait": "人像",
+            "standard": "标准"
           },
           "WhiteBalance": {
-            "auto white balance": "auto white balance",
-            "manual white balance": "manual white balance"
+            "auto white balance": "自动白平衡",
+            "manual white balance": "手动白平衡"
           }
         }
       },
