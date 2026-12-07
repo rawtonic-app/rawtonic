@@ -400,6 +400,7 @@ export default function SettingsPanel({
   const [restartRequired, setRestartRequired] = useState(false);
   const [relaunchFailed, setRelaunchFailed] = useState(false);
   const [activeCategory, setActiveCategory] = useState('general');
+  const contentRef = useRef<HTMLDivElement>(null);
   // A page asked for from outside (the menu bar's About, Keyboard Shortcuts).
   const requestedCategory = useUIStore((state) => state.settingsCategory);
   useEffect(() => {
@@ -859,8 +860,16 @@ export default function SettingsPanel({
               <span>{t('session.dialogs.close')}</span>
             </button>
           </nav>
-          <div className="pref-content custom-scrollbar">
-            <AnimatePresence mode="wait">
+          <div className="pref-content custom-scrollbar" ref={contentRef}>
+            {/* A page opens at its top: the pane keeps its scroll offset across pages, so the
+                next tab would open part-way down (or at its end) after a long one (SETSCRQ2).
+                Reset when the old page is gone, before the new one fades in. */}
+            <AnimatePresence
+              mode="wait"
+              onExitComplete={() => {
+                if (contentRef.current) contentRef.current.scrollTop = 0;
+              }}
+            >
               {activeCategory === 'interface' && (
                 <motion.div key="interface" className="pref-page">
                   <div className="pref-section">
