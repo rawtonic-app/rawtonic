@@ -1770,9 +1770,9 @@ describe('masking models loaded with Develop and dropped again', () => {
     expect(
       [...asked].filter((command) => command !== 'warm_up_ai_mask_models' && command !== 'note_ai_masking_tools')
     ).toEqual([]);
-    expect(invoke.mock.calls.filter(([command]) => command === 'note_ai_masking_tools').map(([, args]) => args)).toEqual(
-      [{ open: false }]
-    );
+    expect(
+      invoke.mock.calls.filter(([command]) => command === 'note_ai_masking_tools').map(([, args]) => args)
+    ).toEqual([{ open: false }]);
     expect(localStorage.getItem('rawtonic.masks.used')).toBeNull();
     // The Library: nothing to unload but the call itself; nothing loaded again.
     workspace.rerender({ develop: false });
@@ -1941,6 +1941,28 @@ describe('masking models loaded with Develop and dropped again', () => {
     act(() => photo('/s/b.NEF'));
     await wait(AFTER_DELAY + 1000);
     expect(pathsOf('precompute_ai_foreground_mask')).not.toContain('/s/b.NEF');
+  });
+
+  it('stepping through photos after closing the masks computes ahead only briefly (WINMEM1 review r1)', async () => {
+    invoke.mockResolvedValue(null);
+    const start = Date.now();
+    const now = vi.spyOn(Date, 'now').mockReturnValue(start);
+    photo('/s/a.NEF');
+    renderHook(() => useAiMasking());
+    // Masked for a while, then closed the tools three minutes in.
+    act(() => useUIStore.setState({ activePanel: Panel.Masks }));
+    now.mockReturnValue(start + 180_000);
+    act(() => useUIStore.setState({ activePanel: Panel.Adjustments }));
+    // A photo soon after closing still gets its masks ahead...
+    now.mockReturnValue(start + 180_000 + AI_MASKING_RECENT_MS - 1000);
+    act(() => photo('/s/b.NEF'));
+    await wait(AFTER_DELAY + 1000);
+    await waitFor(() => expect(pathsOf('precompute_ai_foreground_mask')).toContain('/s/b.NEF'));
+    // ...later ones do not, so no run keeps the models loaded.
+    now.mockReturnValue(start + 180_000 + AI_MASKING_RECENT_MS + 1000);
+    act(() => photo('/s/c.NEF'));
+    await wait(AFTER_DELAY);
+    expect(pathsOf('precompute_ai_foreground_mask')).not.toContain('/s/c.NEF');
   });
 
   it('tells the backend when the masking tools open and close in Develop (WINMEM1)', () => {

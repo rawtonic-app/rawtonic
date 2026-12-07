@@ -676,37 +676,46 @@ fn full_memory_short(need: u64, available: u64) -> Option<FullDenoiseMemory> {
     })
 }
 
-/// Whether a Full network loaded now has run this session (its first run's
-/// working memory is taken already, `memory_broker::denoiser_ran`).
-fn full_network_ran(ai_state: &AiState) -> bool {
-    let full_slots = if cfg!(target_os = "macos") {
-        0..=1
-    } else {
-        0..=0
-    };
-    let denoisers = lock_recover(&ai_state.denoisers);
-    full_slots
-        .filter_map(|slot| denoisers[slot].as_ref())
-        .any(crate::memory_broker::denoiser_ran)
+/// The slot of the Full network a recipe of AI Denoise `version` runs
+/// (`AiDenoiseSettings::model`: on macOS version 3 and later the
+/// mixed-precision package, else the first one; one ONNX model elsewhere).
+fn full_slot(version: u8) -> usize {
+    let version = rawtonic_engine::recipe_versions::AiDenoiseVersion::of(
+        &serde_json::json!({ "aiDenoiseVersion": version }),
+    );
+    slot(usize::from(version.mixed_precision()))
+}
+
+/// Whether the Full network of AI Denoise `version` is loaded and has run
+/// this session (its first run's working memory is taken already,
+/// `memory_broker::denoiser_ran`).
+fn full_network_ran(ai_state: &AiState, version: u8) -> bool {
+    lock_recover(&ai_state.denoisers)[full_slot(version)]
+        .as_ref()
+        .is_some_and(crate::memory_broker::denoiser_ran)
 }
 
 /// Whether AI Denoise at Full quality would need more memory for the photo
 /// at `path` than is free now (WINMEM1: on a 15 GB Windows laptop a 24 MP
 /// Full run took the app to 5.9 GiB for 9 minutes without a word): the
 /// estimate Develop's decode holds (`memory_broker::hold_ai_denoise_decode`)
-/// against the system's available memory. None when it fits or the photo's
-/// size is unknown. The editor shows it beside the quality choice, so the
-/// photographer can pick Fast before the run squeezes the computer.
+/// against the system's available memory. `version` is the recipe's AI
+/// Denoise version (the one a new edit gets when it has none), which picks
+/// the network on macOS. None when it fits or the photo's size is unknown.
+/// The editor shows it beside the quality choice, whichever is chosen, so
+/// the photographer can pick Fast before choosing Full starts the run.
 #[tauri::command]
 pub async fn ai_denoise_full_memory(
     path: String,
+    version: u8,
     app_handle: tauri::AppHandle,
 ) -> Option<FullDenoiseMemory> {
-    let warm = full_network_ran(&app_handle.state::<AiState>());
-    let pixels =
-        tokio::task::spawn_blocking(move || crate::memory_broker::photo_pixels(Path::new(&path)))
-            .await
-            .ok()??;
+    let warm = full_network_ran(&app_handle.state::<AiState>(), version);
+    // A virtual copy reads its original's header.
+    let (source, _) = crate::file_management::parse_virtual_path(&path);
+    let pixels = tokio::task::spawn_blocking(move || crate::memory_broker::photo_pixels(&source))
+        .await
+        .ok()??;
     let need = crate::memory_broker::ai_denoise_decode_bytes(pixels, false, warm);
     full_memory_short(need, crate::memory_pressure::reading().available)
 }
@@ -1218,6 +1227,17 @@ mod tests {
                 available_mb: 5_590
             })
         );
+    }
+
+    /// WINMEM1 review r1: the memory note checks the Full network the
+    /// recipe's version runs, not any Full network loaded (macOS keeps two).
+    #[test]
+    fn the_memory_note_checks_the_full_network_of_the_recipe_version() {
+        let mixed = usize::from(cfg!(target_os = "macos"));
+        assert_eq!(super::full_slot(1), 0);
+        assert_eq!(super::full_slot(2), 0);
+        assert_eq!(super::full_slot(3), mixed);
+        assert_eq!(super::full_slot(6), mixed);
     }
 
     #[test]

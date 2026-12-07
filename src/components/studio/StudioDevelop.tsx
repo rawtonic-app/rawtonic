@@ -58,6 +58,7 @@ import {
   layersUseMixer,
   layersUseVibrance,
   LUT_VERSION,
+  AI_DENOISE_VERSION,
   type RegionCurve
 } from '../../utils/adjustments';
 import { withDevelopDefaults } from '../../utils/developDefaults';
@@ -1261,11 +1262,14 @@ export default function StudioDevelop() {
   // without one renders Full; otherwise what turning it on will give.
   const shownAiDenoiseQuality: AiDenoiseQuality =
     adjustments.aiDenoiseQuality ?? ((adjustments.aiDenoise ?? 0) > 0 ? 'full' : (aiDenoiseDefault ?? 'full'));
-  // Full shown on a Bayer RAW: told when it would need more memory than is
-  // free now (WINMEM1), so Fast can be picked before the run.
+  // The quality choice on a Bayer RAW: told when Full would need more memory
+  // than is free now (WINMEM1), whichever quality is chosen, so Fast can be
+  // kept or picked before choosing Full starts the run. The version is the
+  // recipe's, or the one a recipe without it gets (`withAiDenoiseVersion`).
   const fullDenoiseMemory = useAiDenoiseFullMemory(
     selectedImage?.path,
-    Boolean(selectedImage?.isRaw) && sensor === 'bayer' && shownAiDenoiseQuality === 'full'
+    adjustments.aiDenoiseVersion ?? ((adjustments.aiDenoise ?? 0) > 0 ? 1 : AI_DENOISE_VERSION),
+    Boolean(selectedImage?.isRaw) && sensor === 'bayer'
   );
   const gigabytes = (mb: number) => (mb / 1000).toLocaleString(i18n.language, { maximumFractionDigits: 1 });
   // One callback per value for the sliders, calling this render's `change`:
@@ -2312,7 +2316,7 @@ export default function StudioDevelop() {
                           )}
                         </p>
                       )}
-                      {!sensorDeferred && shownAiDenoiseQuality === 'full' && fullDenoiseMemory && (
+                      {!sensorDeferred && fullDenoiseMemory && (
                         <p className="studio-help" role="status">
                           {t('studio.develop.noise.fullMemoryHint', {
                             need: gigabytes(fullDenoiseMemory.needMb),

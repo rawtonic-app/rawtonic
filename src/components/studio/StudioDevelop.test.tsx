@@ -20,6 +20,7 @@ import { registerSliderDraftRenderer } from '../../utils/sliderDraft';
 import { INITIAL_MASK_CONTAINER } from '../../utils/adjustments';
 import { invoke } from '@tauri-apps/api/core';
 import { Invokes } from '../ui/AppProperties';
+import { FULL_DENOISE_MEMORY_REFRESH_MS } from '../../hooks/useAiDenoiseFullMemory';
 import sensorWire from '../../contracts/rawSensorKind.json';
 import { setupDevelopTest, mount, openLayersTab, openGroups, edit } from './StudioDevelop.testSupport';
 
@@ -104,30 +105,41 @@ describe('Develop tool contracts', () => {
       expect(useEditorStore.getState().adjustments).toMatchObject({ aiDenoise: 43, aiDenoiseVersion: expected });
     }
   );
-  it('tells when Full needs more memory than is free, and not for Fast (WINMEM1)', async () => {
+  it('tells before Full is chosen when it needs more memory than is free (WINMEM1)', async () => {
     const original = vi.mocked(invoke).getMockImplementation()!;
+    let available = 2480;
     vi.mocked(invoke).mockImplementation((name, args) =>
       name === Invokes.RawSensorKind
         ? Promise.resolve(sensorWire[0])
         : name === Invokes.AiDenoiseFullMemory
-          ? Promise.resolve({ needMb: 3970, availableMb: 2480 })
+          ? Promise.resolve(available < 3970 ? { needMb: 3970, availableMb: available } : null)
           : original(name, args)
     );
     onTestFinished(() => {
       vi.mocked(invoke).mockImplementation(original);
     });
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
+    // Fast applied: the note is there before the photographer picks Full.
     useEditorStore.setState((state) => ({
       selectedImage: { ...state.selectedImage!, isDecoded: true },
-      adjustments: { ...state.adjustments, aiDenoise: 20, aiDenoiseVersion: 3, aiDenoiseQuality: 'full' }
+      adjustments: { ...state.adjustments, aiDenoise: 20, aiDenoiseVersion: 3, aiDenoiseQuality: 'fast' }
     }));
     mount();
     fireEvent.click(within(screen.getByRole('navigation')).getByRole('button', { name: 'Detail' }));
     openGroups();
     await act(async () => {});
-    expect(invoke).toHaveBeenCalledWith(Invokes.AiDenoiseFullMemory, { path: '/qa/photo.dng' });
-    expect(screen.getByText(/Full needs about 4 GB of memory for this photo, more than the 2.5 GB free now/)).toBeTruthy();
-    fireEvent.change(screen.getByRole('combobox', { name: 'AI Denoise quality' }), { target: { value: 'fast' } });
-    await act(async () => {});
+    expect(invoke).toHaveBeenCalledWith(Invokes.AiDenoiseFullMemory, { path: '/qa/photo.dng', version: 3 });
+    expect(
+      screen.getByText(/Full needs about 4 GB of memory for this photo, more than the 2.5 GB free now/)
+    ).toBeTruthy();
+    // Memory freed meanwhile: asked again, the note goes.
+    available = 9000;
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(FULL_DENOISE_MEMORY_REFRESH_MS);
+    });
     expect(screen.queryByText(/Full needs about/)).toBeNull();
   });
 
