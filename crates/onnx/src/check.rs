@@ -861,9 +861,7 @@ mod tests {
             assert!(!stopped());
             IdleCheckStart::Now(Some(Box::new(7u32)))
         }
-        let held = hold_for(&check, Some(granted), &stop)
-            .ok()
-            .expect("goes on");
+        let held = hold_for(&check, Some(granted), &stop).expect("goes on");
         assert_eq!(held.unwrap().downcast_ref::<u32>(), Some(&7));
 
         fn not_free(
