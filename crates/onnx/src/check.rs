@@ -612,22 +612,27 @@ pub(crate) struct Job {
     cpu: Mutex<Option<Arc<CpuRun>>>,
 }
 
-/// What an idle check holds while it runs (`IdleCheckHold`): `Some` to go
-/// on (`Some(None)`: nothing held), `None` when the check was stopped while
-/// the hold waited.
+/// What an idle check holds while it runs (`IdleCheckHold`; `None`:
+/// nothing).
 type CheckHeld = Option<Box<dyn std::any::Any + Send>>;
 
+/// `Ok` with what the check holds to go on; else how its run ends: stopped
+/// while the hold waited (`Ran::Stopped`) or not now (`Ran::Later`).
 fn hold_for(
     check: &crate::IdleCheck<'_>,
     hold: Option<crate::IdleCheckHold>,
     stop: &Arc<Stop>,
-) -> Option<CheckHeld> {
+) -> Result<CheckHeld, Ran> {
     let Some(hold) = hold else {
-        return Some(None);
+        return Ok(None);
     };
     let stopper = stop.clone();
-    let held = hold(check, &|| stop.stopped(), Arc::new(move || stopper.stop()));
-    (!stop.stopped()).then_some(held)
+    let start = hold(check, &|| stop.stopped(), Arc::new(move || stopper.stop()));
+    match start {
+        _ if stop.stopped() => Err(Ran::Stopped),
+        crate::IdleCheckStart::Now(held) => Ok(held),
+        crate::IdleCheckStart::Later => Err(Ran::Later),
+    }
 }
 
 fn run_job(job: &Job, stop: &Arc<Stop>) -> Ran {
@@ -641,8 +646,9 @@ fn run_job(job: &Job, stop: &Arc<Stop>) -> Ran {
         kind: job.kind,
         provider: job.device.provider,
     };
-    let Some(_held) = hold_for(&check, crate::IDLE_CHECK_HOLD.get().copied(), stop) else {
-        return Ran::Stopped;
+    let _held = match hold_for(&check, crate::IDLE_CHECK_HOLD.get().copied(), stop) {
+        Ok(held) => held,
+        Err(ran) => return ran,
     };
     let key = key(&job.path, job.kind, &job.device);
     log::info!(
@@ -826,9 +832,11 @@ mod tests {
     use super::*;
 
     /// WINMEM1C: an idle check runs while the app's hold lives; one stopped
-    /// while its hold waited does not run (it is queued again).
+    /// while its hold waited does not run (it runs again first), one whose
+    /// memory is not free goes behind the others.
     #[test]
     fn an_idle_check_runs_only_with_its_hold() {
+        use crate::IdleCheckStart;
         let path = Path::new("fast_denoise_v1.onnx");
         let check = crate::IdleCheck {
             path,
@@ -836,36 +844,53 @@ mod tests {
             provider: Provider::Cuda,
         };
         let stop = Stop::new();
-        assert!(matches!(hold_for(&check, None, &stop), Some(None)));
+        assert!(matches!(hold_for(&check, None, &stop), Ok(None)));
 
         fn granted(
             check: &crate::IdleCheck<'_>,
             stopped: &dyn Fn() -> bool,
             _: Arc<dyn Fn() + Send + Sync>,
-        ) -> Option<Box<dyn std::any::Any + Send>> {
+        ) -> IdleCheckStart {
             assert_eq!(check.path, Path::new("fast_denoise_v1.onnx"));
             assert_eq!(
                 (check.kind, check.provider),
                 (ModelKind::Denoise, Provider::Cuda)
             );
             assert!(!stopped());
-            Some(Box::new(7u32))
+            IdleCheckStart::Now(Some(Box::new(7u32)))
         }
-        let held = hold_for(&check, Some(granted), &stop).expect("goes on");
+        let held = hold_for(&check, Some(granted), &stop)
+            .ok()
+            .expect("goes on");
         assert_eq!(held.unwrap().downcast_ref::<u32>(), Some(&7));
+
+        fn not_free(
+            _: &crate::IdleCheck<'_>,
+            _: &dyn Fn() -> bool,
+            _: Arc<dyn Fn() + Send + Sync>,
+        ) -> IdleCheckStart {
+            IdleCheckStart::Later
+        }
+        assert!(matches!(
+            hold_for(&check, Some(not_free), &stop),
+            Err(Ran::Later)
+        ));
 
         // The photographer's work stopped the check while its hold waited.
         fn stopped_while_waiting(
             _: &crate::IdleCheck<'_>,
             stopped: &dyn Fn() -> bool,
             stop: Arc<dyn Fn() + Send + Sync>,
-        ) -> Option<Box<dyn std::any::Any + Send>> {
+        ) -> IdleCheckStart {
             stop();
             assert!(stopped(), "the hold sees the stop and gives up");
-            None
+            IdleCheckStart::Later
         }
         let stop = Stop::new();
-        assert!(hold_for(&check, Some(stopped_while_waiting), &stop).is_none());
+        assert!(matches!(
+            hold_for(&check, Some(stopped_while_waiting), &stop),
+            Err(Ran::Stopped)
+        ));
         assert!(stop.stopped());
     }
 

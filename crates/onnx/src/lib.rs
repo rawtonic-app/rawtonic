@@ -419,18 +419,27 @@ pub struct IdleCheck<'a> {
     pub provider: Provider,
 }
 
+/// Whether an idle GPU check starts (`IdleCheckHold`).
+pub enum IdleCheckStart {
+    /// Now, holding this (if anything) until it ends.
+    Now(Option<Box<dyn std::any::Any + Send>>),
+    /// Not now (its memory is not free): it is queued again behind the
+    /// other checks, so they are not held up by it.
+    Later,
+}
+
 /// What the app holds while an idle GPU check runs (its memory, WINMEM1C:
 /// the first check of AI Denoise's Full network on CUDA grew the app by
 /// several GB). Called on the checks' thread before the check starts; it
-/// may wait, and gives up when `stopped` says the check was stopped
-/// meanwhile (the check then runs again later). `stop` stops the check
-/// (when the photographer's work needs the room). What it returns is
-/// dropped when the check ends.
+/// may wait a while, and gives up when `stopped` says the check was
+/// stopped meanwhile (the check then runs again first when the app is
+/// idle). `stop` stops the check (when the photographer's work needs the
+/// room).
 pub type IdleCheckHold = fn(
     &IdleCheck<'_>,
     stopped: &dyn Fn() -> bool,
     stop: Arc<dyn Fn() + Send + Sync>,
-) -> Option<Box<dyn std::any::Any + Send>>;
+) -> IdleCheckStart;
 
 pub(crate) static IDLE_CHECK_HOLD: std::sync::OnceLock<IdleCheckHold> = std::sync::OnceLock::new();
 

@@ -1004,23 +1004,28 @@ fn idle_check_bytes(file: &str, macos: bool) -> u64 {
 }
 
 /// The request an idle GPU check of `file` waits for (`idle_check_bytes`):
-/// work nobody asked for (P3), one at a time beside other such work, leaving
-/// the click reserve (`reserve`). None when it holds nothing.
-fn idle_check_request(file: &str, macos: bool, reserve: u64) -> Option<Request> {
+/// work nobody asked for (P3), one at a time beside other such work. It
+/// leaves no click reserve: any click or edit stops the check and frees its
+/// memory (`rawtonic_onnx::note_activity`, a model's load or run). None
+/// when it holds nothing.
+fn idle_check_request(file: &str, macos: bool) -> Option<Request> {
     let bytes = idle_check_bytes(file, macos);
     (bytes > 0).then(|| {
         Request::new(Class::Speculative, "AI Denoise GPU check", bytes)
             .only_when_it_fits()
             .exclusive()
-            .reserve(reserve)
     })
 }
 
-static IDLE_CHECK_APP: std::sync::OnceLock<tauri::AppHandle> = std::sync::OnceLock::new();
+/// How long an idle check waits for its memory before it goes behind the
+/// other queued checks (WINMEM1C review r1: a Full check that does not fit
+/// must not hold up the smaller ones).
+const IDLE_CHECK_WAIT: Duration = Duration::from_secs(60);
 
 /// `rawtonic_onnx::IdleCheckHold` for the app: an idle GPU check of an AI
-/// Denoise network waits for its memory (`idle_check_request`) and holds it
-/// while it runs; the photographer's work stops it meanwhile (`stopped`)
+/// Denoise network waits for its memory (`idle_check_request`), at most
+/// `IDLE_CHECK_WAIT` before it is queued again behind the others, and holds
+/// it while it runs; the photographer's work stops it meanwhile (`stopped`)
 /// and, when it needs the room, while it runs (`stop`: it runs again when
 /// the app is idle). The first CUDA check of the Full network grew the app
 /// by several GB without a word before (WINMEM1C).
@@ -1028,21 +1033,25 @@ fn hold_idle_check(
     check: &rawtonic_onnx::IdleCheck<'_>,
     stopped: &dyn Fn() -> bool,
     stop: Arc<dyn Fn() + Send + Sync>,
-) -> Option<Box<dyn std::any::Any + Send>> {
-    if check.kind != rawtonic_onnx::ModelKind::Denoise {
-        return None;
-    }
-    let file = check.path.file_name()?.to_str()?;
-    let reserve = IDLE_CHECK_APP.get().map_or(0, click_reserve);
-    let request = idle_check_request(file, cfg!(target_os = "macos"), reserve)?;
-    let granted = reserve_blocking(
+) -> rawtonic_onnx::IdleCheckStart {
+    use rawtonic_onnx::IdleCheckStart;
+    let file = check.path.file_name().and_then(|f| f.to_str());
+    let request = file
+        .filter(|_| check.kind == rawtonic_onnx::ModelKind::Denoise)
+        .and_then(|file| idle_check_request(file, cfg!(target_os = "macos")));
+    let Some(request) = request else {
+        return IdleCheckStart::Now(None);
+    };
+    match reserve_blocking(
         request,
         || stopped().then_some("the photographer's work came first"),
         Some(stop),
-        None,
-    )
-    .ok()?;
-    Some(Box::new(granted.reservation))
+        Some(IDLE_CHECK_WAIT),
+    ) {
+        Ok(granted) => IdleCheckStart::Now(Some(Box::new(granted.reservation))),
+        // Stopped meanwhile (the check sees it), or not free in time.
+        Err(_) => IdleCheckStart::Later,
+    }
 }
 
 /// The estimate of a photo whose pixels its header does not tell: the
@@ -2678,7 +2687,6 @@ pub(crate) fn enable_release_log() {
 
 pub(crate) fn start(app: &tauri::AppHandle) {
     enable_release_log();
-    let _ = IDLE_CHECK_APP.set(app.clone());
     rawtonic_onnx::on_idle_check(hold_idle_check);
     BROKER.register_reclaim(
         "decodes held for neighbours",
@@ -3924,14 +3932,14 @@ mod tests {
             ),
         ];
         for (file, bytes) in files {
-            let request = idle_check_request(file, false, 3_000 * MB).expect(file);
+            let request = idle_check_request(file, false).expect(file);
             assert_eq!(request.need, bytes);
             assert_eq!(request.class, Class::Speculative);
             assert!(request.fits_only && request.exclusive);
-            assert_eq!(request.reserve, 3_000 * MB);
-            assert!(idle_check_request(file, true, 0).is_none(), "macOS: {file}");
+            assert_eq!(request.reserve, 0, "a click stops the check: no reserve");
+            assert!(idle_check_request(file, true).is_none(), "macOS: {file}");
         }
-        assert!(idle_check_request("birefnet_subject.onnx", false, 0).is_none());
+        assert!(idle_check_request("birefnet_subject.onnx", false).is_none());
         // Each figure covers what its check was measured to take.
         const { assert!(FAST_DENOISE_CHECK_BYTES > 700 * MB) };
         const { assert!(XTRANS_DENOISE_CHECK_BYTES > 796 * MB) };

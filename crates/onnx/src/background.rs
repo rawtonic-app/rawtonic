@@ -30,6 +30,9 @@ pub(crate) enum Ran {
     Done,
     /// Stopped by activity, a hold or the quit: run again later.
     Stopped,
+    /// Could not start now (its memory was not free, WINMEM1C): queued
+    /// again behind the other jobs, so they are not held up by it.
+    Later,
 }
 
 type Callback = Box<dyn FnOnce() + Send>;
@@ -245,10 +248,12 @@ impl<J: Send + Sync + 'static> Scheduler<J> {
             let ran = (self.run)(&job, &stop);
             let mut state = self.lock();
             state.running = None;
-            if ran == Ran::Stopped && !state.shut {
-                state.queue.push_front((key, job));
-            } else {
-                state.keys.remove(&key);
+            match ran {
+                Ran::Stopped if !state.shut => state.queue.push_front((key, job)),
+                Ran::Later if !state.shut => state.queue.push_back((key, job)),
+                _ => {
+                    state.keys.remove(&key);
+                }
             }
         }
     }
@@ -352,6 +357,28 @@ mod tests {
         assert!(released.elapsed() >= IDLE);
         assert_eq!(queued.runs.load(Ordering::SeqCst), 1);
         assert_eq!(*queued.results.lock().unwrap(), ["verdict"]);
+    }
+
+    /// WINMEM1C: a job whose memory is not free (`Ran::Later`) goes behind
+    /// the jobs queued after it, which run first; it runs again after them.
+    #[test]
+    fn a_job_that_cannot_start_now_goes_behind_the_others() {
+        static ORDER: Mutex<Vec<u64>> = Mutex::new(Vec::new());
+        fn later_once(job: &Job, _: &Arc<Stop>) -> Ran {
+            let first = job.runs.fetch_add(1, Ordering::SeqCst) == 0;
+            if job.ms == 1 && first {
+                return Ran::Later;
+            }
+            ORDER.lock().unwrap().push(job.ms);
+            Ran::Done
+        }
+        let checks = Arc::new(Scheduler::new(IDLE, later_once));
+        let busy = checks.busy();
+        assert!(checks.enqueue("full".into(), Job::new(1)));
+        assert!(checks.enqueue("fast".into(), Job::new(2)));
+        drop(busy);
+        assert!(wait_until(|| checks.pending() == 0));
+        assert_eq!(*ORDER.lock().unwrap(), [2, 1]);
     }
 
     #[test]
