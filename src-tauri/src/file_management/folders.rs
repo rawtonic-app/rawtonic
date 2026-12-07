@@ -166,12 +166,30 @@ fn excluded_for_counts(root: &Path, counted: bool) -> HashSet<PathBuf> {
     excluded
 }
 
-/// Trash has its own folder view, outside the session root's photo total.
-pub(super) fn is_session_trash(root: &Path, path: &Path) -> bool {
-    path.starts_with(root.join("Trash"))
-        && root
-            .join(rawtonic_catalog::layout::SESSION_MANIFEST)
-            .is_file()
+/// When browsing the session root, omit the app's internal directories and
+/// keep Trash as a separate source. This is the same scope as the folder badge.
+pub(super) fn session_root_exclusion(root: &Path) -> impl Fn(&Path) -> bool + '_ {
+    let is_session_root = root
+        .join(rawtonic_catalog::layout::SESSION_MANIFEST)
+        .is_file();
+    move |path| {
+        if !is_session_root {
+            return false;
+        }
+        let Ok(relative) = path.strip_prefix(root) else {
+            return false;
+        };
+        let mut parts = relative.iter();
+        let Some(first) = parts.next() else {
+            return false;
+        };
+        // The internal directory names also filtered in sessionFolders.ts.
+        matches!(
+            first.to_str(),
+            Some("Trash" | "masks" | "previews" | "smart-previews")
+        ) || first.to_string_lossy().starts_with('.')
+            || parts.any(|part| part.to_string_lossy().starts_with('.'))
+    }
 }
 
 /// Folders of a Rawtonic session always carry image counts: the session's
@@ -221,9 +239,10 @@ pub(crate) fn get_folder_tree_sync(
         scan_dir_lazy(root_path, &expanded_set, show_image_counts, true, &removed)
             .map_err(|e| e.to_string())?;
 
+    let excluded = session_root_exclusion(root_path);
     let children_sum: usize = children
         .iter()
-        .filter(|child| !is_session_trash(root_path, Path::new(&child.path)))
+        .filter(|child| !excluded(Path::new(&child.path)))
         .map(|child| child.image_count)
         .sum();
     let has_subdirs = children.iter().any(|c| c.is_dir);
@@ -343,6 +362,16 @@ mod tests {
         fs::write(session.join("Capture/a.dng"), "").unwrap();
         fs::create_dir_all(session.join("Trash/Capture")).unwrap();
         fs::write(session.join("Trash/Capture/trashed.dng"), "").unwrap();
+        fs::create_dir_all(session.join("masks")).unwrap();
+        fs::write(session.join("masks/brush.png"), "").unwrap();
+        let excluded = session_root_exclusion(&session);
+        assert!(!excluded(&session.join("Capture/a.dng")));
+        assert!(excluded(&session.join("masks/brush.png")));
+        assert!(excluded(&session.join("Trash/Capture/trashed.dng")));
+        assert!(excluded(&session.join("Capture/.hidden/a.jpg")));
+        assert!(!session_root_exclusion(&session.join("Trash"))(
+            &session.join("Trash/Capture/trashed.dng")
+        ));
         let plain = temp.path().join("Plain");
         fs::create_dir_all(plain.join("Sub")).unwrap();
         fs::write(plain.join("Sub/b.dng"), "").unwrap();

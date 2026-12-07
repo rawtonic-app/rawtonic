@@ -764,6 +764,7 @@ pub fn list_images_recursive(
 
     let root = Path::new(&path);
     let sources = rawtonic_export::sidecars::sources_with_copies(root);
+    let excluded = super::folders::session_root_exclusion(root);
     // A RAW's companion JPEG is part of the RAW's photograph.
     let companions = crate::session_bridge::companions_in_folder(Path::new(&path));
     // Photographs removed from the library (files kept) are not listed.
@@ -771,11 +772,7 @@ pub fn list_images_recursive(
     let images: Vec<PathBuf> = sources
         .iter()
         .map(|(image, _)| image.clone())
-        .filter(|image| {
-            !companions.contains(image)
-                && !removed.contains(image)
-                && !super::folders::is_session_trash(root, image)
-        })
+        .filter(|image| !companions.contains(image) && !removed.contains(image) && !excluded(image))
         .collect();
     let mut sidecars_by_path: HashMap<PathBuf, Vec<Option<String>>> = sources.into_iter().collect();
 
@@ -868,7 +865,10 @@ pub fn list_images_recursive(
         .collect();
 
     result_list.extend(offline_image_files(
-        crate::session_bridge::offline_in_folder(Path::new(&path), true),
+        crate::session_bridge::offline_in_folder(root, true)
+            .into_iter()
+            .filter(|entry| !excluded(&entry.path))
+            .collect(),
         &settings,
     ));
     assign_group_ids(&mut result_list, &settings);
