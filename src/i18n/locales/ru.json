@@ -5715,6 +5715,10 @@
           "ColorSpace": {
             "uncalibrated": "Без калибровки"
           },
+          "CustomRendered": {
+            "custom process": "Пользовательская обработка",
+            "normal process": "Обычная обработка"
+          },
           "DigitalZoomRatio": {
             "unused": "Не использовано"
           },

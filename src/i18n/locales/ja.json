@@ -5146,6 +5146,10 @@
           "ColorSpace": {
             "uncalibrated": "未キャリブレーション"
           },
+          "CustomRendered": {
+            "custom process": "カスタム処理",
+            "normal process": "通常処理"
+          },
           "DigitalZoomRatio": {
             "unused": "未使用"
           },
