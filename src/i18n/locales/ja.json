@@ -2001,10 +2001,10 @@
       "battery": "バッテリー {{level}}",
       "camera": "カメラ",
       "cameraNotes": {
-        "Fujifilm GFX 50R": "No live view. Refuses shots as busy for about 3 seconds after connecting. Writes no card copy in USB tether mode: the library copy is the only one.",
-        "Fujifilm X-H2S": "Live view shows about 3 frames a second and stops after a shot. With image review set to Continuous the camera refuses the next remote shot until the review is dismissed. Keeps its card copy of each photo.",
-        "Sony α7 III": "In AF-S a shot that finds no focus is not exposed; the camera reports nothing for it.",
-        "Sony α7 IV": "The ISO list shows the extended values as \"Multi Frame Noise Reduction\"; choosing one changes nothing."
+        "Fujifilm GFX 50R": "ライブビューには対応していません。接続後約3秒間はカメラがビジー状態になり、撮影できません。USBテザー撮影ではカードに保存されず、写真はライブラリにのみ保存されます。",
+        "Fujifilm X-H2S": "ライブビューは毎秒約3フレームで表示され、撮影すると停止します。撮影後の画像確認を連続表示に設定している場合は、その表示を閉じるまで次のリモート撮影はできません。各写真のコピーはカードにも保存されます。",
+        "Sony α7 III": "AF-Sではピントが合わないと撮影されず、カメラからの通知もありません。",
+        "Sony α7 IV": "ISO一覧には拡張感度が「Multi Frame Noise Reduction」と表示されます。選択しても設定は変わりません。"
       },
       "canon": {
         "badge": "試験的",
@@ -2023,7 +2023,7 @@
       "focus": "ピント",
       "freeCopies": "ライブラリに入った写真をカメラ上で解放する",
       "freeCopiesHint": "このカメラは送信した写真をコンピューターが解放するまで保持し、保持数が多すぎると撮影できなくなります。写真はライブラリで検証された後にのみ解放されます。このモードでカードにコピーを保存しない機種もあります（GFX 50R は保存しません）：その場合ライブラリのコピーが唯一のものです。",
-      "helperUnavailable": "Tethering is not available in this build (no tether helper).",
+      "helperUnavailable": "このビルドではテザー撮影を利用できません（テザー撮影用の補助プログラムがありません）。",
       "importFailed": "{{file}} を追加できませんでした：{{error}}",
       "incomplete": "中断したダウンロードを {{path}} に保存しました（追加されていません）。",
       "lastFailed": "{{file}} を追加できませんでした",
@@ -3169,15 +3169,15 @@
         "label": "グリッド"
       },
       "handles": {
-        "cropArea": "Move the crop with the arrow keys",
-        "eDragHandle": "Move the right edge with the arrow keys",
-        "nDragHandle": "Move the top edge with the arrow keys",
-        "neDragHandle": "Move the top right corner with the arrow keys",
-        "nwDragHandle": "Move the top left corner with the arrow keys",
-        "sDragHandle": "Move the bottom edge with the arrow keys",
-        "seDragHandle": "Move the bottom right corner with the arrow keys",
-        "swDragHandle": "Move the bottom left corner with the arrow keys",
-        "wDragHandle": "Move the left edge with the arrow keys"
+        "cropArea": "矢印キーで切り抜き範囲を移動",
+        "eDragHandle": "矢印キーで右辺を移動",
+        "nDragHandle": "矢印キーで上辺を移動",
+        "neDragHandle": "矢印キーで右上の角を移動",
+        "nwDragHandle": "矢印キーで左上の角を移動",
+        "sDragHandle": "矢印キーで下辺を移動",
+        "seDragHandle": "矢印キーで右下の角を移動",
+        "swDragHandle": "矢印キーで左下の角を移動",
+        "wDragHandle": "矢印キーで左辺を移動"
       },
       "landscape": "横位置",
       "levelByLine": "線で水平補正",
@@ -4972,10 +4972,12 @@
         "selectPhoto": "写真を選択してください。",
         "showOnMap": "地図に表示",
         "tags": {
+          "ApertureValue": "絞り値",
           "Artist": "作者",
           "BodySerialNumber": "カメラのシリアル番号",
           "ColorSpace": "色空間",
           "Copyright": "著作権",
+          "CreateDate": "作成日時",
           "DateTime": "ファイル更新日時",
           "DateTimeDigitized": "デジタル化日時",
           "DateTimeOriginal": "撮影日時",
@@ -4991,78 +4993,83 @@
           "GPSAltitude": "GPS高度",
           "GPSLatitude": "GPS緯度",
           "GPSLongitude": "GPS経度",
+          "ISOSpeed": "ISO感度",
           "ISOSpeedRatings": "ISO感度",
           "LensMake": "レンズのメーカー",
           "LensModel": "レンズの機種",
           "LensSerialNumber": "レンズのシリアル番号",
+          "LensSpecification": "レンズ仕様",
+          "LightSource": "光源",
           "Make": "カメラのメーカー",
           "MeteringMode": "測光モード",
           "Model": "カメラの機種",
+          "ModifyDate": "更新日時",
           "Orientation": "向き",
           "PhotographicSensitivity": "ISO感度",
           "PixelXDimension": "幅（px）",
           "PixelYDimension": "高さ（px）",
           "SceneCaptureType": "シーンタイプ",
+          "ShutterSpeedValue": "シャッタースピード値",
           "Software": "ソフトウェア",
           "WhiteBalance": "ホワイトバランス"
         },
         "values": {
           "ColorSpace": {
-            "uncalibrated": "uncalibrated"
+            "uncalibrated": "未キャリブレーション"
           },
           "DigitalZoomRatio": {
-            "unused": "unused"
+            "unused": "未使用"
           },
           "ExposureMode": {
-            "auto bracket": "auto bracket",
-            "auto exposure": "auto exposure",
-            "manual exposure": "manual exposure"
+            "auto bracket": "オートブラケット",
+            "auto exposure": "自動露出",
+            "manual exposure": "マニュアル露出"
           },
           "ExposureProgram": {
-            "action program": "action program",
-            "aperture priority": "aperture priority",
-            "creative program": "creative program",
-            "landscape mode": "landscape mode",
-            "manual": "manual",
-            "normal program": "normal program",
-            "not defined": "not defined",
-            "portrait mode": "portrait mode",
-            "shutter priority": "shutter priority"
+            "action program": "動体優先プログラム",
+            "aperture priority": "絞り優先",
+            "creative program": "クリエイティブプログラム",
+            "landscape mode": "風景モード",
+            "manual": "マニュアル",
+            "normal program": "プログラムAE",
+            "not defined": "未定義",
+            "portrait mode": "ポートレートモード",
+            "shutter priority": "シャッタースピード優先"
           },
           "Flash": {
-            "auto": "auto",
-            "auto mode 0 (unknown)": "auto mode 0 (unknown)",
-            "fired": "fired",
-            "forced": "forced",
-            "no function present": "no function present",
-            "no return light detection function": "no return light detection function",
-            "not fired": "not fired",
-            "red-eye reduction": "red-eye reduction",
-            "return light detected": "return light detected",
-            "return light not detected": "return light not detected",
-            "return light status 1 (reserved)": "return light status 1 (reserved)",
-            "suppressed": "suppressed",
-            "unknown MSB bits": "unknown MSB bits"
+            "auto": "自動",
+            "auto mode 0 (unknown)": "自動モード 0（不明）",
+            "fired": "発光",
+            "forced": "強制発光",
+            "no function present": "フラッシュ機能なし",
+            "no return light detection function": "反射光検出機能なし",
+            "not fired": "発光せず",
+            "red-eye reduction": "赤目軽減",
+            "return light detected": "反射光を検出",
+            "return light not detected": "反射光を検出せず",
+            "return light status 1 (reserved)": "反射光の検出状態 1（予約済み）",
+            "suppressed": "発光禁止",
+            "unknown MSB bits": "上位ビット不明"
           },
           "MeteringMode": {
-            "average": "average",
-            "center-weighted average": "center-weighted average",
-            "multi-spot": "multi-spot",
-            "other": "other",
-            "partial": "partial",
-            "pattern": "pattern",
-            "spot": "spot",
-            "unknown": "unknown"
+            "average": "平均測光",
+            "center-weighted average": "中央部重点平均測光",
+            "multi-spot": "マルチスポット測光",
+            "other": "その他",
+            "partial": "部分測光",
+            "pattern": "多分割測光",
+            "spot": "スポット測光",
+            "unknown": "不明"
           },
           "SceneCaptureType": {
-            "landscape": "landscape",
-            "night scene": "night scene",
-            "portrait": "portrait",
-            "standard": "standard"
+            "landscape": "風景",
+            "night scene": "夜景",
+            "portrait": "ポートレート",
+            "standard": "標準"
           },
           "WhiteBalance": {
-            "auto white balance": "auto white balance",
-            "manual white balance": "manual white balance"
+            "auto white balance": "オートホワイトバランス",
+            "manual white balance": "マニュアルホワイトバランス"
           }
         }
       },

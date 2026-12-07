@@ -2181,10 +2181,10 @@
       "battery": "Batteria {{level}}",
       "camera": "Fotocamera",
       "cameraNotes": {
-        "Fujifilm GFX 50R": "No live view. Refuses shots as busy for about 3 seconds after connecting. Writes no card copy in USB tether mode: the library copy is the only one.",
-        "Fujifilm X-H2S": "Live view shows about 3 frames a second and stops after a shot. With image review set to Continuous the camera refuses the next remote shot until the review is dismissed. Keeps its card copy of each photo.",
-        "Sony α7 III": "In AF-S a shot that finds no focus is not exposed; the camera reports nothing for it.",
-        "Sony α7 IV": "The ISO list shows the extended values as \"Multi Frame Noise Reduction\"; choosing one changes nothing."
+        "Fujifilm GFX 50R": "Nessuna visualizzazione live. Per circa 3 secondi dopo la connessione, la fotocamera risulta occupata e rifiuta gli scatti. Nello scatto collegato via USB non salva una copia sulla scheda: l’unica copia è quella nella libreria.",
+        "Fujifilm X-H2S": "La visualizzazione live mostra circa 3 fotogrammi al secondo e si interrompe dopo uno scatto. Se la revisione delle immagini è impostata su Continua, la fotocamera rifiuta il successivo scatto remoto finché non si chiude la revisione. Salva una copia di ogni foto sulla scheda.",
+        "Sony α7 III": "In AF-S, se la messa a fuoco non riesce, la fotocamera non scatta e non mostra alcun avviso.",
+        "Sony α7 IV": "L’elenco ISO mostra i valori estesi come «Multi Frame Noise Reduction». Selezionarne uno non cambia nulla."
       },
       "canon": {
         "badge": "Sperimentale",
@@ -2203,7 +2203,7 @@
       "focus": "Messa a fuoco",
       "freeCopies": "Libera le foto sulla fotocamera quando sono nella libreria",
       "freeCopiesHint": "Questa fotocamera conserva ogni foto inviata finché il computer non la libera e smette di scattare quando ne tiene troppe. Una foto viene liberata solo dopo la verifica nella libreria. Alcuni corpi in questa modalità non salvano una copia sulla scheda (una GFX 50R no): allora la copia nella libreria è l’unica.",
-      "helperUnavailable": "Tethering is not available in this build (no tether helper).",
+      "helperUnavailable": "Lo scatto collegato non è disponibile in questa versione (manca il programma ausiliario).",
       "importFailed": "Impossibile aggiungere {{file}}: {{error}}",
       "incomplete": "Un download interrotto è stato conservato in {{path}}; non è stato aggiunto.",
       "lastFailed": "Impossibile aggiungere {{file}}",
@@ -3428,15 +3428,15 @@
         "label": "Griglia"
       },
       "handles": {
-        "cropArea": "Move the crop with the arrow keys",
-        "eDragHandle": "Move the right edge with the arrow keys",
-        "nDragHandle": "Move the top edge with the arrow keys",
-        "neDragHandle": "Move the top right corner with the arrow keys",
-        "nwDragHandle": "Move the top left corner with the arrow keys",
-        "sDragHandle": "Move the bottom edge with the arrow keys",
-        "seDragHandle": "Move the bottom right corner with the arrow keys",
-        "swDragHandle": "Move the bottom left corner with the arrow keys",
-        "wDragHandle": "Move the left edge with the arrow keys"
+        "cropArea": "Sposta il ritaglio con i tasti freccia",
+        "eDragHandle": "Sposta il bordo destro con i tasti freccia",
+        "nDragHandle": "Sposta il bordo superiore con i tasti freccia",
+        "neDragHandle": "Sposta l’angolo in alto a destra con i tasti freccia",
+        "nwDragHandle": "Sposta l’angolo in alto a sinistra con i tasti freccia",
+        "sDragHandle": "Sposta il bordo inferiore con i tasti freccia",
+        "seDragHandle": "Sposta l’angolo in basso a destra con i tasti freccia",
+        "swDragHandle": "Sposta l’angolo in basso a sinistra con i tasti freccia",
+        "wDragHandle": "Sposta il bordo sinistro con i tasti freccia"
       },
       "landscape": "Orizzontale",
       "levelByLine": "Livella con una linea",
@@ -5329,10 +5329,12 @@
         "selectPhoto": "Seleziona una foto.",
         "showOnMap": "Mostra sulla mappa",
         "tags": {
+          "ApertureValue": "Valore di apertura",
           "Artist": "Autore",
           "BodySerialNumber": "Numero di serie della fotocamera",
           "ColorSpace": "Spazio colore",
           "Copyright": "Copyright",
+          "CreateDate": "Data di creazione",
           "DateTime": "Modifica del file",
           "DateTimeDigitized": "Ora di digitalizzazione",
           "DateTimeOriginal": "Ora di scatto",
@@ -5348,78 +5350,83 @@
           "GPSAltitude": "Altitudine GPS",
           "GPSLatitude": "Latitudine GPS",
           "GPSLongitude": "Longitudine GPS",
+          "ISOSpeed": "Sensibilità ISO",
           "ISOSpeedRatings": "Sensibilità ISO",
           "LensMake": "Produttore dell'obiettivo",
           "LensModel": "Modello dell'obiettivo",
           "LensSerialNumber": "Numero di serie dell'obiettivo",
+          "LensSpecification": "Specifiche dell’obiettivo",
+          "LightSource": "Sorgente luminosa",
           "Make": "Produttore della fotocamera",
           "MeteringMode": "Modalità di misurazione",
           "Model": "Modello della fotocamera",
+          "ModifyDate": "Data di modifica",
           "Orientation": "Orientamento",
           "PhotographicSensitivity": "Sensibilità ISO",
           "PixelXDimension": "Larghezza (px)",
           "PixelYDimension": "Altezza (px)",
           "SceneCaptureType": "Tipo di scena",
+          "ShutterSpeedValue": "Valore del tempo di posa",
           "Software": "Software",
           "WhiteBalance": "Bilanciamento del bianco"
         },
         "values": {
           "ColorSpace": {
-            "uncalibrated": "uncalibrated"
+            "uncalibrated": "Non calibrato"
           },
           "DigitalZoomRatio": {
-            "unused": "unused"
+            "unused": "Non utilizzato"
           },
           "ExposureMode": {
-            "auto bracket": "auto bracket",
-            "auto exposure": "auto exposure",
-            "manual exposure": "manual exposure"
+            "auto bracket": "Bracketing automatico",
+            "auto exposure": "Esposizione automatica",
+            "manual exposure": "Esposizione manuale"
           },
           "ExposureProgram": {
-            "action program": "action program",
-            "aperture priority": "aperture priority",
-            "creative program": "creative program",
-            "landscape mode": "landscape mode",
-            "manual": "manual",
-            "normal program": "normal program",
-            "not defined": "not defined",
-            "portrait mode": "portrait mode",
-            "shutter priority": "shutter priority"
+            "action program": "Programma azione",
+            "aperture priority": "Priorità di diaframma",
+            "creative program": "Programma creativo",
+            "landscape mode": "Modalità paesaggio",
+            "manual": "Manuale",
+            "normal program": "Programma normale",
+            "not defined": "Non definito",
+            "portrait mode": "Modalità ritratto",
+            "shutter priority": "Priorità di tempi"
           },
           "Flash": {
-            "auto": "auto",
-            "auto mode 0 (unknown)": "auto mode 0 (unknown)",
-            "fired": "fired",
-            "forced": "forced",
-            "no function present": "no function present",
-            "no return light detection function": "no return light detection function",
-            "not fired": "not fired",
-            "red-eye reduction": "red-eye reduction",
-            "return light detected": "return light detected",
-            "return light not detected": "return light not detected",
-            "return light status 1 (reserved)": "return light status 1 (reserved)",
-            "suppressed": "suppressed",
-            "unknown MSB bits": "unknown MSB bits"
+            "auto": "Automatico",
+            "auto mode 0 (unknown)": "Modalità automatica 0 (sconosciuta)",
+            "fired": "Scattato",
+            "forced": "Forzato",
+            "no function present": "Funzione flash assente",
+            "no return light detection function": "Nessuna funzione di rilevamento della luce di ritorno",
+            "not fired": "Non scattato",
+            "red-eye reduction": "Riduzione occhi rossi",
+            "return light detected": "Luce di ritorno rilevata",
+            "return light not detected": "Luce di ritorno non rilevata",
+            "return light status 1 (reserved)": "Stato della luce di ritorno 1 (riservato)",
+            "suppressed": "Disattivato",
+            "unknown MSB bits": "Bit più significativi sconosciuti"
           },
           "MeteringMode": {
-            "average": "average",
-            "center-weighted average": "center-weighted average",
-            "multi-spot": "multi-spot",
-            "other": "other",
-            "partial": "partial",
-            "pattern": "pattern",
-            "spot": "spot",
-            "unknown": "unknown"
+            "average": "Media",
+            "center-weighted average": "Media ponderata al centro",
+            "multi-spot": "Multi-spot",
+            "other": "Altro",
+            "partial": "Parziale",
+            "pattern": "Valutativa",
+            "spot": "Spot",
+            "unknown": "Sconosciuto"
           },
           "SceneCaptureType": {
-            "landscape": "landscape",
-            "night scene": "night scene",
-            "portrait": "portrait",
-            "standard": "standard"
+            "landscape": "Paesaggio",
+            "night scene": "Scena notturna",
+            "portrait": "Ritratto",
+            "standard": "Standard"
           },
           "WhiteBalance": {
-            "auto white balance": "auto white balance",
-            "manual white balance": "manual white balance"
+            "auto white balance": "Bilanciamento del bianco automatico",
+            "manual white balance": "Bilanciamento del bianco manuale"
           }
         }
       },

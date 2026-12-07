@@ -2001,10 +2001,10 @@
       "battery": "배터리 {{level}}",
       "camera": "카메라",
       "cameraNotes": {
-        "Fujifilm GFX 50R": "No live view. Refuses shots as busy for about 3 seconds after connecting. Writes no card copy in USB tether mode: the library copy is the only one.",
-        "Fujifilm X-H2S": "Live view shows about 3 frames a second and stops after a shot. With image review set to Continuous the camera refuses the next remote shot until the review is dismissed. Keeps its card copy of each photo.",
-        "Sony α7 III": "In AF-S a shot that finds no focus is not exposed; the camera reports nothing for it.",
-        "Sony α7 IV": "The ISO list shows the extended values as \"Multi Frame Noise Reduction\"; choosing one changes nothing."
+        "Fujifilm GFX 50R": "라이브 뷰를 지원하지 않습니다. 연결 후 약 3초 동안 카메라가 사용 중 상태여서 촬영할 수 없습니다. USB 테더링 모드에서는 카드에 저장하지 않으므로 사진은 라이브러리에만 남습니다.",
+        "Fujifilm X-H2S": "라이브 뷰는 초당 약 3프레임을 표시하며 촬영하면 멈춥니다. 촬영 이미지 확인을 연속 표시로 설정하면 확인 화면을 닫을 때까지 다음 원격 촬영을 할 수 없습니다. 각 사진의 사본은 카드에도 저장됩니다.",
+        "Sony α7 III": "AF-S에서 초점을 맞추지 못하면 촬영되지 않으며 카메라가 별도로 알리지 않습니다.",
+        "Sony α7 IV": "ISO 목록에서 확장 감도가 “Multi Frame Noise Reduction”으로 표시됩니다. 선택해도 설정은 바뀌지 않습니다."
       },
       "canon": {
         "badge": "실험적",
@@ -2023,7 +2023,7 @@
       "focus": "초점",
       "freeCopies": "라이브러리에 들어간 사진을 카메라에서 해제",
       "freeCopiesHint": "이 카메라는 보낸 사진을 컴퓨터가 해제할 때까지 보관하며, 너무 많이 보관하면 촬영을 멈춥니다. 사진은 라이브러리에서 확인된 후에만 해제됩니다. 일부 기종은 이 모드에서 카드에 사본을 저장하지 않습니다(GFX 50R은 저장하지 않음): 이 경우 라이브러리의 사본이 유일한 사본입니다.",
-      "helperUnavailable": "Tethering is not available in this build (no tether helper).",
+      "helperUnavailable": "이 빌드에서는 테더링을 사용할 수 없습니다(테더링 보조 프로그램이 없습니다).",
       "importFailed": "{{file}}을(를) 추가할 수 없습니다: {{error}}",
       "incomplete": "중단된 다운로드를 {{path}}에 보관했습니다. 추가되지 않았습니다.",
       "lastFailed": "{{file}}을(를) 추가할 수 없습니다",
@@ -3169,15 +3169,15 @@
         "label": "격자"
       },
       "handles": {
-        "cropArea": "Move the crop with the arrow keys",
-        "eDragHandle": "Move the right edge with the arrow keys",
-        "nDragHandle": "Move the top edge with the arrow keys",
-        "neDragHandle": "Move the top right corner with the arrow keys",
-        "nwDragHandle": "Move the top left corner with the arrow keys",
-        "sDragHandle": "Move the bottom edge with the arrow keys",
-        "seDragHandle": "Move the bottom right corner with the arrow keys",
-        "swDragHandle": "Move the bottom left corner with the arrow keys",
-        "wDragHandle": "Move the left edge with the arrow keys"
+        "cropArea": "방향키로 자르기 영역 이동",
+        "eDragHandle": "방향키로 오른쪽 가장자리 이동",
+        "nDragHandle": "방향키로 위쪽 가장자리 이동",
+        "neDragHandle": "방향키로 오른쪽 위 모서리 이동",
+        "nwDragHandle": "방향키로 왼쪽 위 모서리 이동",
+        "sDragHandle": "방향키로 아래쪽 가장자리 이동",
+        "seDragHandle": "방향키로 오른쪽 아래 모서리 이동",
+        "swDragHandle": "방향키로 왼쪽 아래 모서리 이동",
+        "wDragHandle": "방향키로 왼쪽 가장자리 이동"
       },
       "landscape": "가로",
       "levelByLine": "선으로 수평 맞추기",
@@ -4972,10 +4972,12 @@
         "selectPhoto": "사진을 선택하세요.",
         "showOnMap": "지도에 표시",
         "tags": {
+          "ApertureValue": "조리개 값",
           "Artist": "작성자",
           "BodySerialNumber": "카메라 일련번호",
           "ColorSpace": "색 공간",
           "Copyright": "저작권",
+          "CreateDate": "생성 날짜",
           "DateTime": "파일 수정 시각",
           "DateTimeDigitized": "디지털화 시각",
           "DateTimeOriginal": "촬영 시각",
@@ -4991,78 +4993,83 @@
           "GPSAltitude": "GPS 고도",
           "GPSLatitude": "GPS 위도",
           "GPSLongitude": "GPS 경도",
+          "ISOSpeed": "ISO 감도",
           "ISOSpeedRatings": "ISO 감도",
           "LensMake": "렌즈 제조사",
           "LensModel": "렌즈 모델",
           "LensSerialNumber": "렌즈 일련번호",
+          "LensSpecification": "렌즈 사양",
+          "LightSource": "광원",
           "Make": "카메라 제조사",
           "MeteringMode": "측광 모드",
           "Model": "카메라 모델",
+          "ModifyDate": "수정 날짜",
           "Orientation": "방향",
           "PhotographicSensitivity": "ISO 감도",
           "PixelXDimension": "너비(px)",
           "PixelYDimension": "높이(px)",
           "SceneCaptureType": "장면 유형",
+          "ShutterSpeedValue": "셔터 속도 값",
           "Software": "소프트웨어",
           "WhiteBalance": "화이트 밸런스"
         },
         "values": {
           "ColorSpace": {
-            "uncalibrated": "uncalibrated"
+            "uncalibrated": "보정되지 않음"
           },
           "DigitalZoomRatio": {
-            "unused": "unused"
+            "unused": "사용하지 않음"
           },
           "ExposureMode": {
-            "auto bracket": "auto bracket",
-            "auto exposure": "auto exposure",
-            "manual exposure": "manual exposure"
+            "auto bracket": "자동 브라케팅",
+            "auto exposure": "자동 노출",
+            "manual exposure": "수동 노출"
           },
           "ExposureProgram": {
-            "action program": "action program",
-            "aperture priority": "aperture priority",
-            "creative program": "creative program",
-            "landscape mode": "landscape mode",
-            "manual": "manual",
-            "normal program": "normal program",
-            "not defined": "not defined",
-            "portrait mode": "portrait mode",
-            "shutter priority": "shutter priority"
+            "action program": "동작 우선 프로그램",
+            "aperture priority": "조리개 우선",
+            "creative program": "크리에이티브 프로그램",
+            "landscape mode": "풍경 모드",
+            "manual": "수동",
+            "normal program": "프로그램 자동 노출",
+            "not defined": "정의되지 않음",
+            "portrait mode": "인물 모드",
+            "shutter priority": "셔터 속도 우선"
           },
           "Flash": {
-            "auto": "auto",
-            "auto mode 0 (unknown)": "auto mode 0 (unknown)",
-            "fired": "fired",
-            "forced": "forced",
-            "no function present": "no function present",
-            "no return light detection function": "no return light detection function",
-            "not fired": "not fired",
-            "red-eye reduction": "red-eye reduction",
-            "return light detected": "return light detected",
-            "return light not detected": "return light not detected",
-            "return light status 1 (reserved)": "return light status 1 (reserved)",
-            "suppressed": "suppressed",
-            "unknown MSB bits": "unknown MSB bits"
+            "auto": "자동",
+            "auto mode 0 (unknown)": "자동 모드 0(알 수 없음)",
+            "fired": "발광함",
+            "forced": "강제 발광",
+            "no function present": "플래시 기능 없음",
+            "no return light detection function": "반사광 감지 기능 없음",
+            "not fired": "발광하지 않음",
+            "red-eye reduction": "적목 감소",
+            "return light detected": "반사광 감지됨",
+            "return light not detected": "반사광 감지되지 않음",
+            "return light status 1 (reserved)": "반사광 감지 상태 1(예약됨)",
+            "suppressed": "발광 금지",
+            "unknown MSB bits": "알 수 없는 상위 비트"
           },
           "MeteringMode": {
-            "average": "average",
-            "center-weighted average": "center-weighted average",
-            "multi-spot": "multi-spot",
-            "other": "other",
-            "partial": "partial",
-            "pattern": "pattern",
-            "spot": "spot",
-            "unknown": "unknown"
+            "average": "평균 측광",
+            "center-weighted average": "중앙부 중점 평균 측광",
+            "multi-spot": "멀티 스팟 측광",
+            "other": "기타",
+            "partial": "부분 측광",
+            "pattern": "다분할 측광",
+            "spot": "스팟 측광",
+            "unknown": "알 수 없음"
           },
           "SceneCaptureType": {
-            "landscape": "landscape",
-            "night scene": "night scene",
-            "portrait": "portrait",
-            "standard": "standard"
+            "landscape": "풍경",
+            "night scene": "야경",
+            "portrait": "인물",
+            "standard": "표준"
           },
           "WhiteBalance": {
-            "auto white balance": "auto white balance",
-            "manual white balance": "manual white balance"
+            "auto white balance": "자동 화이트 밸런스",
+            "manual white balance": "수동 화이트 밸런스"
           }
         }
       },
