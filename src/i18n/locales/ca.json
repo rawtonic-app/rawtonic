@@ -2181,10 +2181,10 @@
       "battery": "Bateria {{level}}",
       "camera": "Càmera",
       "cameraNotes": {
-        "Fujifilm GFX 50R": "No live view. Refuses shots as busy for about 3 seconds after connecting. Writes no card copy in USB tether mode: the library copy is the only one.",
-        "Fujifilm X-H2S": "Live view shows about 3 frames a second and stops after a shot. With image review set to Continuous the camera refuses the next remote shot until the review is dismissed. Keeps its card copy of each photo.",
-        "Sony α7 III": "In AF-S a shot that finds no focus is not exposed; the camera reports nothing for it.",
-        "Sony α7 IV": "The ISO list shows the extended values as \"Multi Frame Noise Reduction\"; choosing one changes nothing."
+        "Fujifilm GFX 50R": "Sense visualització en directe. Durant uns 3 segons després de connectar-se, la càmera rebutja els dispars perquè està ocupada. En mode de captura connectada per USB no desa cap còpia a la targeta: la de la biblioteca és l’única.",
+        "Fujifilm X-H2S": "La visualització en directe mostra uns 3 fotogrames per segon i s’atura després d’un dispar. Si la revisió d’imatges està en mode continu, la càmera rebutja el següent dispar remot fins que es tanca la revisió. Desa una còpia de cada foto a la targeta.",
+        "Sony α7 III": "En mode AF-S, si no s’aconsegueix enfocar, la càmera no fa la foto ni n’informa.",
+        "Sony α7 IV": "La llista d’ISO mostra els valors ampliats com a «Multi Frame Noise Reduction». Seleccionar-ne un no canvia res."
       },
       "canon": {
         "badge": "Experimental",
@@ -2203,7 +2203,7 @@
       "focus": "Enfoca",
       "freeCopies": "Allibera les fotos a la càmera quan siguin a la biblioteca",
       "freeCopiesHint": "Aquesta càmera conserva cada foto que envia fins que l’ordinador l’allibera, i deixa de disparar quan en guarda massa. Una foto només s’allibera després de verificar-la a la biblioteca. Alguns cossos no desen cap còpia a la targeta en aquest mode (una GFX 50R no): llavors la còpia de la biblioteca és l’única.",
-      "helperUnavailable": "Tethering is not available in this build (no tether helper).",
+      "helperUnavailable": "La captura connectada no està disponible en aquesta versió (falta el programa auxiliar).",
       "importFailed": "No s’ha pogut afegir {{file}}: {{error}}",
       "incomplete": "Una baixada interrompuda s’ha desat a {{path}}; no s’ha afegit.",
       "lastFailed": "No s’ha pogut afegir {{file}}",
@@ -3428,15 +3428,15 @@
         "label": "Quadrícula"
       },
       "handles": {
-        "cropArea": "Move the crop with the arrow keys",
-        "eDragHandle": "Move the right edge with the arrow keys",
-        "nDragHandle": "Move the top edge with the arrow keys",
-        "neDragHandle": "Move the top right corner with the arrow keys",
-        "nwDragHandle": "Move the top left corner with the arrow keys",
-        "sDragHandle": "Move the bottom edge with the arrow keys",
-        "seDragHandle": "Move the bottom right corner with the arrow keys",
-        "swDragHandle": "Move the bottom left corner with the arrow keys",
-        "wDragHandle": "Move the left edge with the arrow keys"
+        "cropArea": "Mou el retall amb les tecles de fletxa",
+        "eDragHandle": "Mou la vora dreta amb les tecles de fletxa",
+        "nDragHandle": "Mou la vora superior amb les tecles de fletxa",
+        "neDragHandle": "Mou la cantonada superior dreta amb les tecles de fletxa",
+        "nwDragHandle": "Mou la cantonada superior esquerra amb les tecles de fletxa",
+        "sDragHandle": "Mou la vora inferior amb les tecles de fletxa",
+        "seDragHandle": "Mou la cantonada inferior dreta amb les tecles de fletxa",
+        "swDragHandle": "Mou la cantonada inferior esquerra amb les tecles de fletxa",
+        "wDragHandle": "Mou la vora esquerra amb les tecles de fletxa"
       },
       "landscape": "Horitzontal",
       "levelByLine": "Anivella amb una línia",
@@ -5329,10 +5329,12 @@
         "selectPhoto": "Selecciona una foto.",
         "showOnMap": "Mostra al mapa",
         "tags": {
+          "ApertureValue": "Valor d’obertura",
           "Artist": "Autor",
           "BodySerialNumber": "Número de sèrie de la càmera",
           "ColorSpace": "Espai de color",
           "Copyright": "Copyright",
+          "CreateDate": "Data de creació",
           "DateTime": "Modificació del fitxer",
           "DateTimeDigitized": "Hora de digitalització",
           "DateTimeOriginal": "Hora de captura",
@@ -5348,78 +5350,83 @@
           "GPSAltitude": "Altitud GPS",
           "GPSLatitude": "Latitud GPS",
           "GPSLongitude": "Longitud GPS",
+          "ISOSpeed": "Sensibilitat ISO",
           "ISOSpeedRatings": "Sensibilitat ISO",
           "LensMake": "Fabricant de l'objectiu",
           "LensModel": "Model de l'objectiu",
           "LensSerialNumber": "Número de sèrie de l'objectiu",
+          "LensSpecification": "Especificacions de l’objectiu",
+          "LightSource": "Font de llum",
           "Make": "Fabricant de la càmera",
           "MeteringMode": "Mode de mesura",
           "Model": "Model de la càmera",
+          "ModifyDate": "Data de modificació",
           "Orientation": "Orientació",
           "PhotographicSensitivity": "Sensibilitat ISO",
           "PixelXDimension": "Amplada (px)",
           "PixelYDimension": "Alçada (px)",
           "SceneCaptureType": "Tipus d'escena",
+          "ShutterSpeedValue": "Valor de velocitat d’obturació",
           "Software": "Programari",
           "WhiteBalance": "Balanç de blancs"
         },
         "values": {
           "ColorSpace": {
-            "uncalibrated": "uncalibrated"
+            "uncalibrated": "Sense calibrar"
           },
           "DigitalZoomRatio": {
-            "unused": "unused"
+            "unused": "No utilitzat"
           },
           "ExposureMode": {
-            "auto bracket": "auto bracket",
-            "auto exposure": "auto exposure",
-            "manual exposure": "manual exposure"
+            "auto bracket": "Bràqueting automàtic",
+            "auto exposure": "Exposició automàtica",
+            "manual exposure": "Exposició manual"
           },
           "ExposureProgram": {
-            "action program": "action program",
-            "aperture priority": "aperture priority",
-            "creative program": "creative program",
-            "landscape mode": "landscape mode",
-            "manual": "manual",
-            "normal program": "normal program",
-            "not defined": "not defined",
-            "portrait mode": "portrait mode",
-            "shutter priority": "shutter priority"
+            "action program": "Programa d’acció",
+            "aperture priority": "Prioritat d’obertura",
+            "creative program": "Programa creatiu",
+            "landscape mode": "Mode paisatge",
+            "manual": "Manual",
+            "normal program": "Programa normal",
+            "not defined": "No definit",
+            "portrait mode": "Mode retrat",
+            "shutter priority": "Prioritat d’obturació"
           },
           "Flash": {
-            "auto": "auto",
-            "auto mode 0 (unknown)": "auto mode 0 (unknown)",
-            "fired": "fired",
-            "forced": "forced",
-            "no function present": "no function present",
-            "no return light detection function": "no return light detection function",
-            "not fired": "not fired",
-            "red-eye reduction": "red-eye reduction",
-            "return light detected": "return light detected",
-            "return light not detected": "return light not detected",
-            "return light status 1 (reserved)": "return light status 1 (reserved)",
-            "suppressed": "suppressed",
-            "unknown MSB bits": "unknown MSB bits"
+            "auto": "Automàtic",
+            "auto mode 0 (unknown)": "Mode automàtic 0 (desconegut)",
+            "fired": "Disparat",
+            "forced": "Forçat",
+            "no function present": "Sense funció de flaix",
+            "no return light detection function": "Sense funció de detecció de llum de retorn",
+            "not fired": "No disparat",
+            "red-eye reduction": "Reducció d’ulls vermells",
+            "return light detected": "Llum de retorn detectada",
+            "return light not detected": "Llum de retorn no detectada",
+            "return light status 1 (reserved)": "Estat de la llum de retorn 1 (reservat)",
+            "suppressed": "Desactivat",
+            "unknown MSB bits": "Bits més significatius desconeguts"
           },
           "MeteringMode": {
-            "average": "average",
-            "center-weighted average": "center-weighted average",
-            "multi-spot": "multi-spot",
-            "other": "other",
-            "partial": "partial",
-            "pattern": "pattern",
-            "spot": "spot",
-            "unknown": "unknown"
+            "average": "Mitjana",
+            "center-weighted average": "Mitjana ponderada al centre",
+            "multi-spot": "Multipunt",
+            "other": "Altres",
+            "partial": "Parcial",
+            "pattern": "Matricial",
+            "spot": "Puntual",
+            "unknown": "Desconegut"
           },
           "SceneCaptureType": {
-            "landscape": "landscape",
-            "night scene": "night scene",
-            "portrait": "portrait",
-            "standard": "standard"
+            "landscape": "Paisatge",
+            "night scene": "Escena nocturna",
+            "portrait": "Retrat",
+            "standard": "Estàndard"
           },
           "WhiteBalance": {
-            "auto white balance": "auto white balance",
-            "manual white balance": "manual white balance"
+            "auto white balance": "Balanç de blancs automàtic",
+            "manual white balance": "Balanç de blancs manual"
           }
         }
       },
