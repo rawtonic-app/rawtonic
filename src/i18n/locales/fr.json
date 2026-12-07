@@ -2181,9 +2181,9 @@
       "battery": "Batterie {{level}}",
       "camera": "Appareil",
       "cameraNotes": {
-        "Fujifilm GFX 50R": "Pas de visée en direct. Pendant environ 3 secondes après la connexion, l’appareil refuse les prises de vue car il est occupé. En mode connecté USB, aucune copie n’est enregistrée sur la carte : celle de la bibliothèque est la seule.",
-        "Fujifilm X-H2S": "La visée en direct affiche environ 3 images par seconde et s’arrête après une prise de vue. Si l’affichage des images est réglé sur Continu, l’appareil refuse le déclenchement à distance suivant tant que l’image est affichée. Il conserve une copie de chaque photo sur la carte.",
-        "Sony α7 III": "En mode AF-S, si la mise au point échoue, la photo n’est pas prise et l’appareil ne signale rien.",
+        "Fujifilm GFX 50R": "Pas de visée en direct. L’appareil reste occupé pendant environ 3 secondes après la connexion et refuse tout déclenchement. En prise de vue connectée par USB, la photo est enregistrée uniquement dans la bibliothèque.",
+        "Fujifilm X-H2S": "La visée en direct affiche environ 3 images par seconde et s’arrête après le déclenchement. Si l’affichage après la prise de vue est réglé sur Continu, il faut fermer l’image affichée pour pouvoir déclencher à nouveau à distance. Une copie de chaque photo reste sur la carte.",
+        "Sony α7 III": "En mode AF-S, si la mise au point échoue, l’appareil ne déclenche pas et ne signale pas l’échec.",
         "Sony α7 IV": "La liste ISO affiche les valeurs étendues sous le nom \"Multi Frame Noise Reduction\" ; leur sélection ne change rien."
       },
       "canon": {
@@ -2203,7 +2203,7 @@
       "focus": "Mise au point",
       "freeCopies": "Libérer les photos dans l’appareil une fois dans la bibliothèque",
       "freeCopiesHint": "Cet appareil conserve chaque photo envoyée jusqu’à ce que l’ordinateur la libère, et cesse de déclencher quand il en garde trop. Une photo n’est libérée qu’après vérification dans la bibliothèque. Certains boîtiers ne gardent aucune copie sur la carte dans ce mode (un GFX 50R non) : la copie de la bibliothèque est alors la seule.",
-      "helperUnavailable": "La prise de vue connectée n’est pas disponible dans cette version (programme auxiliaire absent).",
+      "helperUnavailable": "La prise de vue connectée n’est pas disponible dans cette version (le programme auxiliaire est manquant).",
       "importFailed": "{{file}} n’a pas pu être ajouté : {{error}}",
       "incomplete": "Un téléchargement interrompu a été conservé dans {{path}} ; il n’a pas été ajouté.",
       "lastFailed": "{{file}} n’a pas pu être ajouté",
@@ -3428,7 +3428,7 @@
         "label": "Grille"
       },
       "handles": {
-        "cropArea": "Déplacer le recadrage avec les touches fléchées",
+        "cropArea": "Déplacer le cadre de recadrage avec les touches fléchées",
         "eDragHandle": "Déplacer le bord droit avec les touches fléchées",
         "nDragHandle": "Déplacer le bord supérieur avec les touches fléchées",
         "neDragHandle": "Déplacer le coin supérieur droit avec les touches fléchées",
@@ -5427,7 +5427,7 @@
           "LensModel": "Modèle de l'objectif",
           "LensSerialNumber": "Numéro de série de l'objectif",
           "LensSpecification": "Caractéristiques de l’objectif",
-          "LightSource": "Source lumineuse",
+          "LightSource": "Source de lumière",
           "Make": "Fabricant de l'appareil",
           "MakerNote": "Données du fabricant",
           "MakerNoteLensRead": "Objectif lu dans les données du fabricant",
@@ -5465,7 +5465,7 @@
           "SensitivityType": "Type de sensibilité",
           "SerialNumber": "Numéro de série",
           "Sharpness": "Netteté",
-          "ShutterSpeedValue": "Valeur de vitesse d’obturation",
+          "ShutterSpeedValue": "Vitesse d’obturation",
           "Software": "Logiciel",
           "SourceExposureTimesOfCompositeImage": "Temps de pose des images sources",
           "SourceImageNumberOfCompositeImage": "Nombre d’images sources",
@@ -5519,12 +5519,12 @@
             "shutter priority": "Priorité à la vitesse"
           },
           "Flash": {
-            "auto": "auto",
+            "auto": "Auto",
             "auto mode 0 (unknown)": "Mode automatique 0 (inconnu)",
             "fired": "Déclenché",
             "forced": "Forcé",
-            "no function present": "Fonction absente",
-            "no return light detection function": "Détection du retour de lumière absente",
+            "no function present": "Flash indisponible",
+            "no return light detection function": "Pas de détection du retour de lumière",
             "not fired": "Non déclenché",
             "red-eye reduction": "Réduction des yeux rouges",
             "return light detected": "Retour de lumière détecté",
@@ -5540,14 +5540,14 @@
             "other": "Autre",
             "partial": "Partielle",
             "pattern": "Évaluative",
-            "spot": "spot",
+            "spot": "Spot",
             "unknown": "Inconnu"
           },
           "SceneCaptureType": {
             "landscape": "Paysage",
             "night scene": "Scène de nuit",
             "portrait": "Portrait",
-            "standard": "standard"
+            "standard": "Standard"
           },
           "WhiteBalance": {
             "auto white balance": "Balance des blancs automatique",

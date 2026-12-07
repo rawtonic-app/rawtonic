@@ -2181,9 +2181,9 @@
       "battery": "Batería {{level}}",
       "camera": "Cámara",
       "cameraNotes": {
-        "Fujifilm GFX 50R": "Sin vista en directo. Durante unos 3 segundos después de conectar, la cámara rechaza los disparos porque está ocupada. En modo conectado USB no guarda copia en la tarjeta: la copia de la biblioteca es la única.",
-        "Fujifilm X-H2S": "La vista en directo muestra unas 3 imágenes por segundo y se detiene después de disparar. Si la revisión de imagen está en Continuo, la cámara rechaza el siguiente disparo remoto hasta cerrar la revisión. Conserva una copia de cada foto en la tarjeta.",
-        "Sony α7 III": "En AF-S, si no se logra enfocar, no se toma la foto y la cámara no informa del fallo.",
+        "Fujifilm GFX 50R": "Sin vista en directo. La cámara permanece ocupada durante unos 3 segundos tras conectarse y no permite disparar. Con el disparo conectado por USB, la foto solo se guarda en la biblioteca.",
+        "Fujifilm X-H2S": "La vista en directo muestra unas 3 imágenes por segundo y se detiene después de disparar. Si la revisión de imágenes está ajustada en «Continuo», hay que cerrar la imagen en pantalla para volver a disparar a distancia. Se conserva una copia de cada foto en la tarjeta.",
+        "Sony α7 III": "En modo AF-S, si la cámara no logra enfocar, no dispara ni avisa del fallo.",
         "Sony α7 IV": "La lista ISO muestra los valores ampliados como \"Multi Frame Noise Reduction\"; seleccionarlos no cambia nada."
       },
       "canon": {
@@ -2203,7 +2203,7 @@
       "focus": "Enfocar",
       "freeCopies": "Liberar las fotos en la cámara cuando estén en la biblioteca",
       "freeCopiesHint": "Esta cámara conserva cada foto que envía hasta que el ordenador la libera, y deja de disparar cuando guarda demasiadas. Una foto solo se libera cuando está verificada en la biblioteca. Algunas cámaras no guardan copia en la tarjeta en este modo (una GFX 50R no): entonces la copia de la biblioteca es la única.",
-      "helperUnavailable": "La captura conectada no está disponible en esta versión (falta el programa auxiliar).",
+      "helperUnavailable": "El disparo conectado no está disponible en esta versión (falta el programa auxiliar).",
       "importFailed": "No se pudo añadir {{file}}: {{error}}",
       "incomplete": "Una descarga interrumpida se guardó en {{path}}; no se añadió.",
       "lastFailed": "No se pudo añadir {{file}}",
@@ -3428,7 +3428,7 @@
         "label": "Cuadrícula"
       },
       "handles": {
-        "cropArea": "Mover el recorte con las teclas de flecha",
+        "cropArea": "Mover el marco de recorte con las teclas de flecha",
         "eDragHandle": "Mover el borde derecho con las teclas de flecha",
         "nDragHandle": "Mover el borde superior con las teclas de flecha",
         "neDragHandle": "Mover la esquina superior derecha con las teclas de flecha",
@@ -5465,7 +5465,7 @@
           "SensitivityType": "Tipo de sensibilidad",
           "SerialNumber": "Número de serie",
           "Sharpness": "Nitidez",
-          "ShutterSpeedValue": "Valor de velocidad de obturación",
+          "ShutterSpeedValue": "Velocidad de obturación",
           "Software": "Software",
           "SourceExposureTimesOfCompositeImage": "Tiempos de exposición de las imágenes de origen",
           "SourceImageNumberOfCompositeImage": "Número de imágenes de origen",
@@ -5508,7 +5508,7 @@
             "manual exposure": "Exposición manual"
           },
           "ExposureProgram": {
-            "action program": "Programa de acción",
+            "action program": "Programa para escenas de acción",
             "aperture priority": "Prioridad de apertura",
             "creative program": "Programa creativo",
             "landscape mode": "Modo paisaje",
@@ -5519,11 +5519,11 @@
             "shutter priority": "Prioridad de obturación"
           },
           "Flash": {
-            "auto": "auto",
+            "auto": "Auto",
             "auto mode 0 (unknown)": "Modo automático 0 (desconocido)",
             "fired": "Disparado",
             "forced": "Forzado",
-            "no function present": "Función ausente",
+            "no function present": "Flash no disponible",
             "no return light detection function": "Sin detección de luz de retorno",
             "not fired": "No disparado",
             "red-eye reduction": "Reducción de ojos rojos",
@@ -5535,7 +5535,7 @@
           },
           "MeteringMode": {
             "average": "Promedio",
-            "center-weighted average": "Promedio ponderado al centro",
+            "center-weighted average": "Medición ponderada al centro",
             "multi-spot": "Multipunto",
             "other": "Otro",
             "partial": "Parcial",
