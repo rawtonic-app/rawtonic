@@ -1,7 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
-import { isModelsMissing, isPhotoChanged, noteBackgroundAiError, toastAiError } from '../utils/aiErrors';
+import {
+  isAiTaskCancelled,
+  isModelsMissing,
+  isPhotoChanged,
+  noteBackgroundAiError,
+  toastAiError
+} from '../utils/aiErrors';
+import { historyOrders, setHistoryOrders } from '../utils/undoOrder';
 import { errorMessage } from '../shared/ipc/errors';
 import { DETECT_PENDING, detectionPending } from '../utils/settingsClipboard';
 import {
@@ -17,7 +24,7 @@ import { debouncedSetHistory, useEditorStore } from '../store/useEditorStore';
 import { aiMaskModeKey, type AiMaskModeKind, useProcessStore } from '../store/useProcessStore';
 import { useUIStore } from '../store/useUIStore';
 import { useEditorActions } from './useEditorActions';
-import { Adjustments, MaskContainer, Coord } from '../utils/adjustments';
+import { Adjustments, INITIAL_MASK_ADJUSTMENTS, MaskContainer, Coord } from '../utils/adjustments';
 import { SubMask } from '../components/panel/right/Masks';
 import { Invokes, Panel } from '../components/ui/AppProperties';
 import { GEOMETRY_KEYS, ORIENTATION_KEYS } from '../utils/geometryKeys';
@@ -592,6 +599,62 @@ const hasComponent = (subMaskId: string) =>
     c.subMasks.some((sm: SubMask) => sm.id === subMaskId)
   );
 
+/** `recipe` without component `subMaskId`; a layer left without components
+ * and still at its starting settings goes with it (a layer the user already
+ * adjusted stays, empty, so no work is lost). */
+function withoutComponent(recipe: Adjustments, subMaskId: string): Adjustments {
+  if (!recipe.masks?.some((c: MaskContainer) => c.subMasks.some((sm: SubMask) => sm.id === subMaskId))) return recipe;
+  const untouched = JSON.stringify(INITIAL_MASK_ADJUSTMENTS);
+  const masks = recipe.masks.flatMap((c: MaskContainer) => {
+    if (!c.subMasks.some((sm: SubMask) => sm.id === subMaskId)) return [c];
+    const subMasks = c.subMasks.filter((sm: SubMask) => sm.id !== subMaskId);
+    if (subMasks.length === 0 && JSON.stringify(c.adjustments) === untouched) return [];
+    return [{ ...c, subMasks }];
+  });
+  return { ...recipe, masks };
+}
+
+/** An AI mask that failed leaves nothing behind: its component (and its
+ * empty layer) leaves the recipe and every undo step, and the steps that
+ * only added it are dropped, so the history reads as if the attempt never
+ * happened. Nothing changes when another photo is open by now. One path for
+ * every AI mask kind. */
+function discardFailedMask(path: string, subMaskId: string) {
+  debouncedSetHistory.flush();
+  const editor = useEditorStore.getState();
+  if (editor.selectedImage?.path !== path) return;
+  editor.patchesSentToBackend.delete(subMaskId);
+  editor.setEditor((state) => {
+    if (state.selectedImage?.path !== path) return state;
+    const adjustments = withoutComponent(state.adjustments, subMaskId);
+    const orders = historyOrders(state.history);
+    const history: Adjustments[] = [];
+    const keptOrders: number[] = [];
+    let historyIndex = state.historyIndex;
+    let previous: string | null = null;
+    state.history.forEach((step: Adjustments, i: number) => {
+      const stripped = withoutComponent(step, subMaskId);
+      const text = stripped === step ? null : JSON.stringify(stripped);
+      // A step that only differed by the failed component is no step now.
+      if (text !== null && text === previous && history.length > 0) {
+        if (i <= state.historyIndex) historyIndex--;
+        return;
+      }
+      history.push(stripped);
+      keptOrders.push(orders[i] ?? 0);
+      previous = JSON.stringify(stripped);
+    });
+    setHistoryOrders(history, keptOrders);
+    const clearActive = state.activeMaskId === subMaskId;
+    return {
+      adjustments,
+      history,
+      historyIndex: Math.max(0, Math.min(historyIndex, history.length - 1)),
+      ...(clearActive ? { activeMaskId: null } : {})
+    };
+  });
+}
+
 /** Cancels the backend task `subMaskId` once its component leaves the recipe
  * of photo `path` while that photo stays open (another photo stops it in the
  * backend). Returns the function that stops watching. */
@@ -798,6 +861,7 @@ export function useAiMasking() {
     } catch (error) {
       if (isPhotoChanged(error)) return true;
       toastAiError(error, i18n.t('editor.ai.depthMaskFailed'));
+      if (!isAiTaskCancelled(error)) discardFailedMask(selectedImage.path, subMaskId);
       return false;
     } finally {
       unregisterAiTask(subMaskId);
@@ -836,6 +900,7 @@ export function useAiMasking() {
     } catch (error) {
       if (isPhotoChanged(error)) return true;
       toastAiError(error, i18n.t('editor.ai.subjectMaskFailed'));
+      if (!isAiTaskCancelled(error)) discardFailedMask(selectedImage.path, subMaskId);
       return false;
     } finally {
       unregisterAiTask(subMaskId);
@@ -872,6 +937,7 @@ export function useAiMasking() {
     } catch (error) {
       if (isPhotoChanged(error)) return true;
       toastAiError(error, i18n.t('editor.ai.skyMaskFailed'));
+      if (!isAiTaskCancelled(error)) discardFailedMask(selectedImage.path, subMaskId);
       return false;
     } finally {
       unregisterAiTask(subMaskId);
@@ -913,7 +979,9 @@ export function useAiMasking() {
       applyAiResult(selectedImage.path, subMaskId, newParameters);
       return true;
     } catch (error) {
+      if (isPhotoChanged(error)) return true;
       toastAiError(error, i18n.t('editor.ai.peopleMaskFailed'));
+      if (!isAiTaskCancelled(error)) discardFailedMask(selectedImage.path, subMaskId);
       return false;
     } finally {
       unregisterAiTask(subMaskId);
@@ -1005,6 +1073,7 @@ export function useAiMasking() {
       if (isPhotoChanged(error)) return 'dropped';
       if (isModelsMissing(error)) return 'missing';
       toastAiError(error, i18n.t('editor.ai.landscapeMaskFailed'));
+      if (!isAiTaskCancelled(error)) discardFailedMask(selectedImage.path, subMaskId);
       return 'failed';
     } finally {
       unregisterAiTask(subMaskId);

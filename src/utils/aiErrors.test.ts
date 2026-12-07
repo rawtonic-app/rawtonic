@@ -84,7 +84,7 @@ describe('AI errors', () => {
       'editor.ai.skyMaskFailed',
       'editor.ai.peopleMaskFailed',
       'editor.ai.landscapeMaskFailed'
-    ]) {
+    ] as const) {
       const value = i18n.t(key) as string;
       expect(value, key).not.toBe(key);
       // The old hard-coded titles carried a technical "Failed: <error>" prefix.
