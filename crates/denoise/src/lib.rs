@@ -73,7 +73,7 @@ const MODEL_ID: &str = "nonlocal-matchfilter-rawnoise_25_15_9nbr-v1";
 /// The same for the Fast network.
 const FAST_MODEL_ID: &str = "rawtonic-fast-denoise-l48-v1";
 /// The same for the X-Trans network.
-const XTRANS_MODEL_ID: &str = "rawtonic-xtrans-denoise-l48-v1";
+pub const XTRANS_MODEL_ID: &str = "rawtonic-xtrans-denoise-l48-v1";
 
 /// One inference: `[8, TILE, TILE]` in (packed planes, then their noise
 /// standard deviations), `[4, TILE, TILE]` out; the X-Trans network takes

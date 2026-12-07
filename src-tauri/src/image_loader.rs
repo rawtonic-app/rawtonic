@@ -1189,17 +1189,23 @@ pub async fn apply_ai_denoise(
                 let warm = denoise
                     .as_ref()
                     .is_some_and(crate::memory_broker::ai_denoise_warm);
-                let denoise = denoise.map(|denoise| {
-                    crate::memory_broker::counting_ai_denoise(
+                let network = denoise.as_ref().map(|denoise| {
+                    crate::memory_broker::Network::of_denoise(
                         denoise,
                         denoise_fast.unwrap_or(false),
+                    )
+                });
+                let denoise = denoise.zip(network).map(|(denoise, network)| {
+                    crate::memory_broker::counting_ai_denoise(
+                        denoise,
+                        network,
                         rawtonic_runtime::memory_budget::Class::Visible,
                         !warm,
                     )
                 });
-                let _denoise_memory = denoise_fast.and_then(|fast| {
+                let _denoise_memory = denoise_fast.and(network).and_then(|network| {
                     crate::memory_broker::photo_pixels(Path::new(&decode_source)).map(|pixels| {
-                        crate::memory_broker::hold_ai_denoise_decode(pixels, fast, warm)
+                        crate::memory_broker::hold_ai_denoise_decode(pixels, network, warm)
                     })
                 });
                 let bytes = fs::read(&decode_source).map_err(|e| e.to_string())?;
@@ -1543,10 +1549,13 @@ pub async fn load_image(
         .as_ref()
         .is_some_and(crate::memory_broker::ai_denoise_warm);
     let denoise_fast = applied_ai.map(|ai| ai.fast);
-    let decode_denoise = denoise.clone().map(|denoise| {
+    let network = denoise.as_ref().map(|denoise| {
+        crate::memory_broker::Network::of_denoise(denoise, denoise_fast.unwrap_or(false))
+    });
+    let decode_denoise = denoise.clone().zip(network).map(|(denoise, network)| {
         crate::memory_broker::counting_ai_denoise(
             denoise,
-            denoise_fast.unwrap_or(false),
+            network,
             rawtonic_runtime::memory_budget::Class::Visible,
             !denoise_warm,
         )
@@ -1613,9 +1622,10 @@ pub async fn load_image(
             // Its decode goes first (the background work waits).
             let _decoding = held.is_none().then(crate::multi_view_prefetch::PrimaryDecode::start);
             // AI Denoise counts in the memory budget while it runs.
-            let _denoise_memory = denoise_fast.filter(|_| held.is_none()).and_then(|fast| {
+            let network = denoise_fast.and(network).filter(|_| held.is_none());
+            let _denoise_memory = network.and_then(|network| {
                 crate::memory_broker::photo_pixels(Path::new(&path_clone)).map(|pixels| {
-                    crate::memory_broker::hold_ai_denoise_decode(pixels, fast, denoise_warm)
+                    crate::memory_broker::hold_ai_denoise_decode(pixels, network, denoise_warm)
                 })
             });
 

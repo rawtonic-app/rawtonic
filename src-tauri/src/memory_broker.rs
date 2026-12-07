@@ -577,10 +577,8 @@ pub(crate) const AI_DENOISE_BYTES_PER_PIXEL: u64 = 20;
 /// MP on the Mac mini, and Develop's decode with it 8.4 / 9.2 GB in all at
 /// 24 / 61.2 MP (with `AI_DENOISE_DECODE_BYTES_PER_PIXEL`) → 7.5 GB; Fast
 /// quality (ONNX Runtime) 1.1–1.2 GB beyond the export, Develop's decode
-/// 1.76 GB in all at 24 MP → 1.5 GB. The X-Trans network counts as the
-/// recipe's quality: on the Linux CPU runtime Develop's decode of a 24 MP
-/// X-Trans RAF with it grew the app by 0.87–0.99 GB in every run (WINMEM1X,
-/// 10 first and 10 second runs), within the per-pixel parts alone.
+/// 1.76 GB in all at 24 MP → 1.5 GB. The X-Trans network has a figure of
+/// its own off macOS ([`Network::XTrans`]).
 ///
 /// Elsewhere Full is MatchFilter on ONNX Runtime, which needs far less
 /// (WINMEM1): Develop's decode of a 24.3 MP NEF with it grew the app by
@@ -594,6 +592,95 @@ pub(crate) const AI_DENOISE_FIRST_RUN_FULL_BYTES: u64 = 7_500 * MB;
 #[cfg(not(target_os = "macos"))]
 pub(crate) const AI_DENOISE_FIRST_RUN_FULL_BYTES: u64 = 3_000 * MB;
 pub(crate) const AI_DENOISE_FIRST_RUN_FAST_BYTES: u64 = 1_500 * MB;
+
+/// What the X-Trans network takes beyond the decode's per-pixel parts in
+/// every run, first or not (it keeps nothing of a run for the next): a 24 MP
+/// X-Trans RAF in Develop grew the app by 0.87–0.99 GB on the Linux CPU
+/// runtime (WINMEM1X, 10 first and 10 second runs) and by 0.91–1.03 GB on
+/// CUDA (WINMEM1C, 3 runs, the network loaded again for each), against the
+/// 0.94 GB of its 40 bytes per pixel (+0.08 GB at most) → 150 MB. Before, it
+/// was counted with the recipe's quality: 2.4 or 3.9 GB for one run.
+const AI_DENOISE_EVERY_RUN_XTRANS_BYTES: u64 = 150 * MB;
+
+/// What the Fast network takes again in a later run, beyond its per-pixel
+/// part, after its first run's working memory was kept: on ONNX Runtime's
+/// CPU provider Develop's later runs of a 24.3 MP NEF grew the app by
+/// 1.10–1.14 GB (WINMEM1X 2 runs, WINMEM1C 5 runs) against the 0.97 GB of
+/// its 40 bytes per pixel (+13 to +17 %) → 200 MB. With CUDA they stayed
+/// within the per-pixel parts (0.90–0.96 GB, WINMEM1C). macOS unchanged
+/// (not measured there).
+#[cfg(not(target_os = "macos"))]
+const AI_DENOISE_LATER_RUN_FAST_BYTES: u64 = 200 * MB;
+#[cfg(target_os = "macos")]
+const AI_DENOISE_LATER_RUN_FAST_BYTES: u64 = 0;
+
+/// The AI Denoise network a decode runs, for its memory.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Network {
+    /// Full quality: Core ML on macOS, MatchFilter on ONNX Runtime elsewhere.
+    Full,
+    Fast,
+    /// The X-Trans network (an X-Trans photo, AI Denoise from version 6),
+    /// off macOS; on macOS it is still counted as the recipe's quality (not
+    /// measured there).
+    XTrans,
+}
+
+impl Network {
+    /// The recipe's quality (`fast`), or the X-Trans network when it alone
+    /// denoises the photo (`xtrans_only`) off macOS.
+    pub(crate) fn of(xtrans_only: bool, fast: bool) -> Self {
+        Self::of_on(cfg!(target_os = "macos"), xtrans_only, fast)
+    }
+
+    fn of_on(macos: bool, xtrans_only: bool, fast: bool) -> Self {
+        match (xtrans_only && !macos, fast) {
+            (true, _) => Network::XTrans,
+            (false, true) => Network::Fast,
+            (false, false) => Network::Full,
+        }
+    }
+
+    /// The network `denoise` runs: [`Network::of`] with `xtrans_only` from
+    /// its denoiser (one for a photo whose sensor is not known ahead holds
+    /// both networks and counts as the recipe's quality).
+    pub(crate) fn of_denoise(
+        denoise: &rawtonic_rawdecode::mosaic_denoise::MosaicDenoise,
+        fast: bool,
+    ) -> Self {
+        let identity = denoise.denoiser.result_identity();
+        Self::of(
+            identity.starts_with(rawtonic_denoise::XTRANS_MODEL_ID),
+            fast,
+        )
+    }
+
+    /// Its first run's working memory ([`keeps_first_run`]).
+    fn first_run_bytes(self) -> u64 {
+        match self {
+            Network::Full => AI_DENOISE_FIRST_RUN_FULL_BYTES,
+            Network::Fast => AI_DENOISE_FIRST_RUN_FAST_BYTES,
+            Network::XTrans => 0,
+        }
+    }
+
+    /// What a later run takes again beyond its per-pixel part once its
+    /// first run's working memory is kept (`warm`).
+    fn later_run_bytes(self) -> u64 {
+        match self {
+            Network::Fast => AI_DENOISE_LATER_RUN_FAST_BYTES,
+            Network::Full | Network::XTrans => 0,
+        }
+    }
+
+    /// What every run takes beyond its per-pixel part, first or not.
+    fn every_run_bytes(self) -> u64 {
+        match self {
+            Network::Full | Network::Fast => 0,
+            Network::XTrans => AI_DENOISE_EVERY_RUN_XTRANS_BYTES,
+        }
+    }
+}
 
 /// What the decode itself adds per pixel of the open photo when AI Denoise
 /// runs in it (Develop's hold counts the whole decode: no other reservation
@@ -676,7 +763,7 @@ pub(crate) fn denoiser_ran(denoiser: &Denoiser) -> bool {
     seen(denoiser) == Some(Seen::Ran)
 }
 
-/// Whether AI Denoise of quality `fast` keeps its first run's working
+/// Whether AI Denoise's `network` keeps its first run's working
 /// memory for its next runs, so a network that ran or found its result
 /// cached is noted (`Seen`) and later estimates leave the first run out
 /// (one that does not is never noted: every estimate counts it). Full on
@@ -685,10 +772,17 @@ pub(crate) fn denoiser_ran(denoiser: &Denoiser) -> bool {
 /// in Develop, 5 runs each: the first run grew the app by 3.74–3.84 GB, the
 /// next one in the same process, the network loaded, by 3.75–4.04 GB
 /// again, falling back to the start between). Fast's later runs there grew
-/// it by 1.10 GB against the 0.97 GB of its per-pixel parts (2 runs), so it
-/// still counts as keeping it (a follow-up, not 1.5 GB more each time).
-fn keeps_first_run(macos: bool, fast: bool) -> bool {
-    macos || fast
+/// it by 1.10–1.14 GB against the 0.97 GB of its per-pixel parts, so it
+/// still counts as keeping it, with what a later run takes again
+/// (`AI_DENOISE_LATER_RUN_FAST_BYTES`), not 1.5 GB more each time.
+/// The X-Trans network has no first run of its own to keep
+/// (`AI_DENOISE_EVERY_RUN_XTRANS_BYTES`).
+fn keeps_first_run(macos: bool, network: Network) -> bool {
+    match network {
+        Network::Full => macos,
+        Network::Fast => true,
+        Network::XTrans => false,
+    }
 }
 
 /// Watches a decode's AI Denoise for the budget ([`counting_ai_denoise`]).
@@ -737,7 +831,7 @@ impl Drop for DenoiseWatch {
     }
 }
 
-/// `denoise` (AI Denoise of quality `fast`) for a decode: the budget learns
+/// `denoise` (AI Denoise's `network`) for a decode: the budget learns
 /// when its network runs (its first progress report) or that the decode
 /// found its result cached. Unless the decode's estimate counted the first
 /// run (`first_run_counted`), the first run is held as `class` work (it
@@ -745,16 +839,16 @@ impl Drop for DenoiseWatch {
 /// run before. Its earlier progress reports still arrive.
 pub(crate) fn counting_ai_denoise(
     denoise: rawtonic_rawdecode::mosaic_denoise::MosaicDenoise,
-    fast: bool,
+    network: Network,
     class: Class,
     first_run_counted: bool,
 ) -> rawtonic_rawdecode::mosaic_denoise::MosaicDenoise {
     counting_ai_denoise_keeping(
         denoise,
-        fast,
+        network,
         class,
         first_run_counted,
-        keeps_first_run(cfg!(target_os = "macos"), fast),
+        keeps_first_run(cfg!(target_os = "macos"), network),
     )
 }
 
@@ -762,17 +856,13 @@ pub(crate) fn counting_ai_denoise(
 /// working memory (`keeps_first_run`) given.
 fn counting_ai_denoise_keeping(
     mut denoise: rawtonic_rawdecode::mosaic_denoise::MosaicDenoise,
-    fast: bool,
+    network: Network,
     class: Class,
     first_run_counted: bool,
     keeps_first_run: bool,
 ) -> rawtonic_rawdecode::mosaic_denoise::MosaicDenoise {
-    let first_run = if fast {
-        AI_DENOISE_FIRST_RUN_FAST_BYTES
-    } else {
-        AI_DENOISE_FIRST_RUN_FULL_BYTES
-    };
-    let hold_first_run = (!first_run_counted).then_some((class, first_run));
+    let first_run = network.first_run_bytes();
+    let hold_first_run = (!first_run_counted && first_run > 0).then_some((class, first_run));
     let watch = Arc::new(DenoiseWatch {
         denoiser: Arc::clone(&denoise.denoiser),
         applied: Arc::clone(&denoise.applied),
@@ -791,20 +881,21 @@ fn counting_ai_denoise_keeping(
     denoise
 }
 
-/// What AI Denoise of quality `fast` adds to a decode of `pixels`: its first
-/// run's working memory unless it is left out (`warm`, `ai_denoise_warm`),
-/// and its per-pixel part. Two first-run photos of an export side by side grew the app by
-/// 9.1 GB, one alone by 8.1 GB: a second one beside the first is counted
-/// with the first run again (an overestimate on the safe side).
-fn ai_denoise_bytes(pixels: u64, fast: bool, warm: bool) -> u64 {
+/// What AI Denoise's `network` adds to a decode of `pixels`: its first
+/// run's working memory unless it is left out (`warm`, `ai_denoise_warm`:
+/// then what a later run takes again), what it takes in every run and its
+/// per-pixel part. Two first-run photos of an export side by side grew the
+/// app by 9.1 GB, one alone by 8.1 GB: a second one beside the first is
+/// counted with the first run again (an overestimate on the safe side).
+fn ai_denoise_bytes(pixels: u64, network: Network, warm: bool) -> u64 {
     let first = if warm {
-        0
-    } else if fast {
-        AI_DENOISE_FIRST_RUN_FAST_BYTES
+        network.later_run_bytes()
     } else {
-        AI_DENOISE_FIRST_RUN_FULL_BYTES
+        network.first_run_bytes()
     };
-    first.saturating_add(pixels.saturating_mul(AI_DENOISE_BYTES_PER_PIXEL))
+    first
+        .saturating_add(network.every_run_bytes())
+        .saturating_add(pixels.saturating_mul(AI_DENOISE_BYTES_PER_PIXEL))
 }
 
 /// What loading the Fast network adds in a fresh process (G74/AIMEM9, Linux,
@@ -822,6 +913,13 @@ const FAST_DENOISE_LOAD_CPU_BYTES: u64 = 150 * MB;
 const FULL_DENOISE_LOAD_CUDA_BYTES: u64 = 800 * MB;
 const FULL_DENOISE_LOAD_CPU_BYTES: u64 = 150 * MB;
 
+/// What loading the X-Trans network adds in a fresh process, measured as
+/// the Full one (WINMEM1C, Linux, 3 runs each, the verdict saved): 642 MB
+/// with CUDA and 137 MB on the CPU. It stays loaded with its denoiser (the
+/// app ~0.3 GB above its start after a run on the CPU, WINMEM1X).
+const XTRANS_DENOISE_LOAD_CUDA_BYTES: u64 = 750 * MB;
+const XTRANS_DENOISE_LOAD_CPU_BYTES: u64 = 150 * MB;
+
 /// The AI Denoise network a load reserves for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum DenoiseLoad {
@@ -829,6 +927,7 @@ pub(crate) enum DenoiseLoad {
     #[cfg_attr(target_os = "macos", allow(dead_code))]
     Full,
     Fast,
+    XTrans,
 }
 
 /// What a network's load reserves. macOS keeps none (AIMEM4: the session
@@ -842,6 +941,8 @@ fn denoise_load_bytes(network: DenoiseLoad, macos: bool, cpu_only: bool) -> u64 
         (false, DenoiseLoad::Fast, false) => FAST_DENOISE_LOAD_CUDA_BYTES,
         (false, DenoiseLoad::Full, true) => FULL_DENOISE_LOAD_CPU_BYTES,
         (false, DenoiseLoad::Full, false) => FULL_DENOISE_LOAD_CUDA_BYTES,
+        (false, DenoiseLoad::XTrans, true) => XTRANS_DENOISE_LOAD_CPU_BYTES,
+        (false, DenoiseLoad::XTrans, false) => XTRANS_DENOISE_LOAD_CUDA_BYTES,
     }
 }
 
@@ -861,12 +962,86 @@ pub(crate) async fn reserve_denoise_load(
     let label = match network {
         DenoiseLoad::Full => "AI Denoise load (Full)",
         DenoiseLoad::Fast => "AI Denoise load (Fast)",
+        DenoiseLoad::XTrans => "AI Denoise load (X-Trans)",
     };
     let request = Request::new(Class::Asked, label, bytes);
     reserve(request, || Class::Asked, give_up, None, None)
         .await
         .ok()
         .map(|granted| granted.reservation)
+}
+
+/// What an idle GPU check of an AI Denoise network (`rawtonic_onnx`'s
+/// `on_idle_check`, once per network, GPU and install: its CPU run, its GPU
+/// session and run) grows the app by while it runs, measured in Develop
+/// with the network loaded on the CPU, whose session the check's CPU run
+/// borrows (WINMEM1C, Linux, RTX 3080, the CUDA check and the WebGPU check
+/// one after the other, the two together over the app before them): Fast
+/// 0.64–0.70 GB, X-Trans 0.65–0.68 GB (3 runs each), Full 3.52–3.76 GB (2
+/// runs; the CUDA check alone 3.02–3.04 GB, the WebGPU check up to 3.43
+/// GB). A fresh process that checks inside its first load grew by 1.14 /
+/// 1.20 / 3.53 GB, ONNX Runtime's start and a CPU session of its own
+/// included (the CLI's way).
+const FAST_DENOISE_CHECK_BYTES: u64 = 800 * MB;
+const XTRANS_DENOISE_CHECK_BYTES: u64 = 800 * MB;
+const FULL_DENOISE_CHECK_BYTES: u64 = 4_000 * MB;
+
+/// What an idle GPU check of the model file `file` holds: AI Denoise's
+/// networks off macOS (no check runs there: Core ML has none, and ONNX
+/// Runtime has no GPU provider there); nothing for other models (not
+/// measured).
+fn idle_check_bytes(file: &str, macos: bool) -> u64 {
+    if macos {
+        return 0;
+    }
+    match file {
+        rawtonic_denoise::ONNX_MODEL => FULL_DENOISE_CHECK_BYTES,
+        rawtonic_denoise::FAST_ONNX_MODEL => FAST_DENOISE_CHECK_BYTES,
+        rawtonic_denoise::XTRANS_ONNX_MODEL => XTRANS_DENOISE_CHECK_BYTES,
+        _ => 0,
+    }
+}
+
+/// The request an idle GPU check of `file` waits for (`idle_check_bytes`):
+/// work nobody asked for (P3), one at a time beside other such work, leaving
+/// the click reserve (`reserve`). None when it holds nothing.
+fn idle_check_request(file: &str, macos: bool, reserve: u64) -> Option<Request> {
+    let bytes = idle_check_bytes(file, macos);
+    (bytes > 0).then(|| {
+        Request::new(Class::Speculative, "AI Denoise GPU check", bytes)
+            .only_when_it_fits()
+            .exclusive()
+            .reserve(reserve)
+    })
+}
+
+static IDLE_CHECK_APP: std::sync::OnceLock<tauri::AppHandle> = std::sync::OnceLock::new();
+
+/// `rawtonic_onnx::IdleCheckHold` for the app: an idle GPU check of an AI
+/// Denoise network waits for its memory (`idle_check_request`) and holds it
+/// while it runs; the photographer's work stops it meanwhile (`stopped`)
+/// and, when it needs the room, while it runs (`stop`: it runs again when
+/// the app is idle). The first CUDA check of the Full network grew the app
+/// by several GB without a word before (WINMEM1C).
+fn hold_idle_check(
+    check: &rawtonic_onnx::IdleCheck<'_>,
+    stopped: &dyn Fn() -> bool,
+    stop: Arc<dyn Fn() + Send + Sync>,
+) -> Option<Box<dyn std::any::Any + Send>> {
+    if check.kind != rawtonic_onnx::ModelKind::Denoise {
+        return None;
+    }
+    let file = check.path.file_name()?.to_str()?;
+    let reserve = IDLE_CHECK_APP.get().map_or(0, click_reserve);
+    let request = idle_check_request(file, cfg!(target_os = "macos"), reserve)?;
+    let granted = reserve_blocking(
+        request,
+        || stopped().then_some("the photographer's work came first"),
+        Some(stop),
+        None,
+    )
+    .ok()?;
+    Some(Box::new(granted.reservation))
 }
 
 /// The estimate of a photo whose pixels its header does not tell: the
@@ -879,8 +1054,14 @@ pub(crate) const EXPORT_UNKNOWN_PIXELS: u64 = EXPORT_UNKNOWN_BYTES / EXPORT_BYTE
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ExportDenoise {
     None,
-    Full { warm: bool },
-    Fast { warm: bool },
+    Full {
+        warm: bool,
+    },
+    Fast {
+        warm: bool,
+    },
+    /// The X-Trans network ([`Network::XTrans`]): no first run to leave out.
+    XTrans,
 }
 
 /// A photo of an export as the budget sees it (G74/MEMNR2).
@@ -903,10 +1084,11 @@ pub(crate) struct ExportPhoto {
 /// label's measured peak as it is. Labels of their own per kind: a Super
 /// Resolution export's peak must not raise a plain one's estimate.
 pub(crate) fn export_request(photo: ExportPhoto) -> Request {
-    let (denoise, fast, first_denoise) = match photo.ai_denoise {
-        ExportDenoise::None => (false, false, false),
-        ExportDenoise::Full { warm } => (true, false, !warm),
-        ExportDenoise::Fast { warm } => (true, true, !warm),
+    let (denoise, network, first_denoise) = match photo.ai_denoise {
+        ExportDenoise::None => (false, Network::Full, false),
+        ExportDenoise::Full { warm } => (true, Network::Full, !warm),
+        ExportDenoise::Fast { warm } => (true, Network::Fast, !warm),
+        ExportDenoise::XTrans => (true, Network::XTrans, false),
     };
     let label = match (denoise, first_denoise, photo.super_resolution) {
         (false, _, false) => "export of a photo",
@@ -928,7 +1110,7 @@ pub(crate) fn export_request(photo: ExportPhoto) -> Request {
         need = need.saturating_add(source.saturating_mul(SUPER_RESOLUTION_BYTES_PER_PIXEL));
     }
     if denoise {
-        need = need.saturating_add(ai_denoise_bytes(source, fast, !first_denoise));
+        need = need.saturating_add(ai_denoise_bytes(source, network, !first_denoise));
     }
     let request = Request::new(Class::Export, label, need);
     match pixels {
@@ -1846,8 +2028,8 @@ fn admit_export_photo_with_subject(
     }
 }
 
-/// Holds a decode of the open photo's `pixels` that runs AI Denoise of
-/// quality `fast` (`ai_denoise_bytes`, with its first run's working memory
+/// Holds a decode of the open photo's `pixels` that runs AI Denoise's
+/// `network` (`ai_denoise_bytes`, with its first run's working memory
 /// unless it is left out, `warm`,
 /// and the decode's own `AI_DENOISE_DECODE_BYTES_PER_PIXEL`) while it runs,
 /// as visible work: it never waits, and the requests decided meanwhile count it
@@ -1857,20 +2039,20 @@ fn admit_export_photo_with_subject(
 /// soon, and so does its hold.
 pub(crate) fn hold_ai_denoise_decode(
     pixels: u64,
-    fast: bool,
+    network: Network,
     warm: bool,
 ) -> rawtonic_runtime::memory_budget::Reservation {
     held_for(
         Class::Visible,
         "AI Denoise decode of the open photo",
-        ai_denoise_decode_bytes(pixels, fast, warm),
+        ai_denoise_decode_bytes(pixels, network, warm),
     )
 }
 
 /// What `hold_ai_denoise_decode` holds for a decode of `pixels`: also what
 /// Develop tells the photographer a Full run needs (WINMEM1).
-pub(crate) fn ai_denoise_decode_bytes(pixels: u64, fast: bool, warm: bool) -> u64 {
-    ai_denoise_bytes(pixels, fast, warm)
+pub(crate) fn ai_denoise_decode_bytes(pixels: u64, network: Network, warm: bool) -> u64 {
+    ai_denoise_bytes(pixels, network, warm)
         .saturating_add(pixels.saturating_mul(AI_DENOISE_DECODE_BYTES_PER_PIXEL))
 }
 
@@ -2495,6 +2677,8 @@ pub(crate) fn enable_release_log() {
 
 pub(crate) fn start(app: &tauri::AppHandle) {
     enable_release_log();
+    let _ = IDLE_CHECK_APP.set(app.clone());
+    rawtonic_onnx::on_idle_check(hold_idle_check);
     BROKER.register_reclaim(
         "decodes held for neighbours",
         0,
@@ -3569,19 +3753,188 @@ mod tests {
         );
         assert_eq!(warm.pixels, px);
         assert_ne!(warm.label, first.label);
-        let hold = hold_ai_denoise_decode(px, false, true);
+        let hold = hold_ai_denoise_decode(px, Network::Full, true);
         assert_eq!(
             hold.estimate(),
             px * (AI_DENOISE_BYTES_PER_PIXEL + AI_DENOISE_DECODE_BYTES_PER_PIXEL)
         );
         assert_eq!(hold.class(), Class::Visible);
         drop(hold);
-        let cold = hold_ai_denoise_decode(px, true, false);
+        let cold = hold_ai_denoise_decode(px, Network::Fast, false);
         assert_eq!(
             cold.estimate(),
             AI_DENOISE_FIRST_RUN_FAST_BYTES
                 + px * (AI_DENOISE_BYTES_PER_PIXEL + AI_DENOISE_DECODE_BYTES_PER_PIXEL)
         );
+    }
+
+    /// WINMEM1C: off macOS the X-Trans network counts a figure of its own
+    /// (a 24 MP RAF grew the app by at most 1.03 GB per run, its 40 bytes
+    /// per pixel and 0.08 GB), every run, instead of the recipe's quality
+    /// (2.4 or 3.9 GB); macOS keeps counting the recipe's quality.
+    #[test]
+    fn the_xtrans_network_counts_its_own_figure() {
+        let px = 23_600_000;
+        for fast in [false, true] {
+            assert_eq!(Network::of_on(false, true, fast), Network::XTrans);
+            let quality = if fast { Network::Fast } else { Network::Full };
+            assert_eq!(Network::of_on(true, true, fast), quality, "macOS unchanged");
+            assert_eq!(Network::of_on(false, false, fast), quality);
+        }
+        assert!(!keeps_first_run(false, Network::XTrans));
+        let per_run = AI_DENOISE_EVERY_RUN_XTRANS_BYTES
+            + px * (AI_DENOISE_BYTES_PER_PIXEL + AI_DENOISE_DECODE_BYTES_PER_PIXEL);
+        // Cold or warm: the same every run.
+        for warm in [false, true] {
+            assert_eq!(ai_denoise_decode_bytes(px, Network::XTrans, warm), per_run);
+        }
+        assert!(per_run < 1_200 * MB, "{} MB", per_run / MB);
+        assert!(per_run > 1_030 * MB, "above the largest measured run");
+        assert!(ai_denoise_decode_bytes(px, Network::Fast, false) > 2_000 * MB);
+
+        // An export photo: no first run, so no request without it either.
+        let photo = ExportPhoto {
+            pixels: Some(px),
+            recipes: 1,
+            ai_denoise: ExportDenoise::XTrans,
+            super_resolution: false,
+        };
+        let (request, without_first_run) = export_requests(photo);
+        assert_eq!(
+            request.need,
+            EXPORT_PHOTO_BYTES
+                + AI_DENOISE_EVERY_RUN_XTRANS_BYTES
+                + px * (EXPORT_BYTES_PER_PIXEL + AI_DENOISE_BYTES_PER_PIXEL)
+        );
+        assert!(without_first_run.is_none());
+        assert_eq!(request.pixels, px);
+
+        // Its network found by its denoiser's identity.
+        use rawtonic_rawdecode::mosaic_denoise::{MosaicDenoise, MosaicDenoiser};
+        struct Named(&'static str);
+        impl MosaicDenoiser for Named {
+            fn result_identity(&self) -> String {
+                format!("{} cpu", self.0)
+            }
+
+            fn denoise(
+                &self,
+                m: &[f32],
+                _: usize,
+                _: usize,
+                _: [u8; 4],
+            ) -> anyhow::Result<Vec<f32>> {
+                Ok(m.to_vec())
+            }
+        }
+        let xtrans = MosaicDenoise::new(Arc::new(Named(rawtonic_denoise::XTRANS_MODEL_ID)), 1.0);
+        let bayer = MosaicDenoise::new(Arc::new(Named("rawtonic-fast-denoise-l48-v1")), 1.0);
+        let expected = if cfg!(target_os = "macos") {
+            Network::Fast
+        } else {
+            Network::XTrans
+        };
+        assert_eq!(Network::of_denoise(&xtrans, true), expected);
+        assert_eq!(Network::of_denoise(&bayer, true), Network::Fast);
+
+        // A run with nothing of a first run holds nothing more when its
+        // network runs.
+        let _alone = crate::state::lock::lock_recover(&FIRST_RUN_TEST_LOCK);
+        let first_runs = || {
+            BROKER
+                .held()
+                .iter()
+                .filter(|h| {
+                    [
+                        0,
+                        AI_DENOISE_FIRST_RUN_FULL_BYTES,
+                        AI_DENOISE_FIRST_RUN_FAST_BYTES,
+                    ]
+                    .contains(&h.estimate)
+                })
+                .count()
+        };
+        let counting =
+            counting_ai_denoise_keeping(xtrans, Network::XTrans, Class::Export, false, false);
+        let before = first_runs();
+        (counting.progress.as_ref().unwrap())(1, 10);
+        assert_eq!(first_runs(), before);
+    }
+
+    /// WINMEM1C: a later Fast run off macOS counts what it takes again
+    /// (1.10–1.14 GB measured for a 24.3 MP NEF in Develop against the 0.97
+    /// GB of its per-pixel parts); its first run stays as it was, and macOS
+    /// is unchanged.
+    #[test]
+    fn a_later_fast_run_counts_what_it_takes_again() {
+        let px = 24_300_000;
+        let per_pixel = px * (AI_DENOISE_BYTES_PER_PIXEL + AI_DENOISE_DECODE_BYTES_PER_PIXEL);
+        let warm = ai_denoise_decode_bytes(px, Network::Fast, true);
+        let cold = ai_denoise_decode_bytes(px, Network::Fast, false);
+        assert_eq!(cold, AI_DENOISE_FIRST_RUN_FAST_BYTES + per_pixel);
+        if cfg!(target_os = "macos") {
+            assert_eq!(warm, per_pixel);
+        } else {
+            assert_eq!(warm, per_pixel + 200 * MB);
+            assert!(warm > 1_140 * MB, "above the largest measured later run");
+            let photo = |warm| ExportPhoto {
+                pixels: Some(px),
+                recipes: 1,
+                ai_denoise: ExportDenoise::Fast { warm },
+                super_resolution: false,
+            };
+            assert_eq!(
+                export_request(photo(true)).need,
+                EXPORT_PHOTO_BYTES
+                    + 200 * MB
+                    + px * (EXPORT_BYTES_PER_PIXEL + AI_DENOISE_BYTES_PER_PIXEL)
+            );
+        }
+        // Full keeps nothing more for a later run (macOS) or is never warm.
+        assert_eq!(ai_denoise_decode_bytes(px, Network::Full, true), per_pixel);
+    }
+
+    /// WINMEM1C: the X-Trans network's load is reserved like the others'
+    /// (642 MB measured with CUDA, 137 MB on the CPU); none on macOS.
+    #[test]
+    fn the_xtrans_load_is_reserved() {
+        assert_eq!(
+            denoise_load_bytes(DenoiseLoad::XTrans, false, true),
+            150 * MB
+        );
+        assert_eq!(
+            denoise_load_bytes(DenoiseLoad::XTrans, false, false),
+            750 * MB
+        );
+        assert_eq!(denoise_load_bytes(DenoiseLoad::XTrans, true, false), 0);
+    }
+
+    /// WINMEM1C: an idle GPU check of an AI Denoise network waits for its
+    /// measured memory as work nobody asked for; other models' checks and
+    /// macOS hold nothing.
+    #[test]
+    fn an_idle_denoise_check_waits_for_its_memory() {
+        let files = [
+            (rawtonic_denoise::ONNX_MODEL, FULL_DENOISE_CHECK_BYTES),
+            (rawtonic_denoise::FAST_ONNX_MODEL, FAST_DENOISE_CHECK_BYTES),
+            (
+                rawtonic_denoise::XTRANS_ONNX_MODEL,
+                XTRANS_DENOISE_CHECK_BYTES,
+            ),
+        ];
+        for (file, bytes) in files {
+            let request = idle_check_request(file, false, 3_000 * MB).expect(file);
+            assert_eq!(request.need, bytes);
+            assert_eq!(request.class, Class::Speculative);
+            assert!(request.fits_only && request.exclusive);
+            assert_eq!(request.reserve, 3_000 * MB);
+            assert!(idle_check_request(file, true, 0).is_none(), "macOS: {file}");
+        }
+        assert!(idle_check_request("birefnet_subject.onnx", false, 0).is_none());
+        // Each figure covers what its check was measured to take.
+        assert!(FAST_DENOISE_CHECK_BYTES > 700 * MB);
+        assert!(XTRANS_DENOISE_CHECK_BYTES > 680 * MB);
+        assert!(FULL_DENOISE_CHECK_BYTES > 3_760 * MB);
     }
 
     /// G74/MEMUNL2: photos of an export run share a first run's reservation
@@ -3681,7 +4034,7 @@ mod tests {
         let count = |denoise: &MosaicDenoise| {
             counting_ai_denoise_keeping(
                 denoise.clone(),
-                false,
+                Network::Full,
                 Class::Export,
                 !ai_denoise_warm(denoise),
                 true,
@@ -3720,7 +4073,7 @@ mod tests {
         // Once run, a cache hit after it holds nothing, nor does a decode
         // whose estimate left the first run out.
         let left_out =
-            counting_ai_denoise_keeping(denoise.clone(), false, Class::Export, false, true);
+            counting_ai_denoise_keeping(denoise.clone(), Network::Full, Class::Export, false, true);
         (left_out.progress.as_ref().unwrap())(1, 10);
         assert_eq!(first_runs(), before);
         drop(left_out);
@@ -3759,12 +4112,18 @@ mod tests {
     fn a_full_onnx_run_counts_its_first_run_every_time() {
         use rawtonic_rawdecode::mosaic_denoise::{MosaicDenoise, MosaicDenoiser};
         let _alone = crate::state::lock::lock_recover(&FIRST_RUN_TEST_LOCK);
-        assert!(keeps_first_run(true, false), "Core ML's Full on macOS");
-        assert!(keeps_first_run(true, true));
-        assert!(keeps_first_run(false, true), "Fast");
-        assert!(!keeps_first_run(false, false), "MatchFilter on ONNX");
+        assert!(
+            keeps_first_run(true, Network::Full),
+            "Core ML's Full on macOS"
+        );
+        assert!(keeps_first_run(true, Network::Fast));
+        assert!(keeps_first_run(false, Network::Fast), "Fast");
+        assert!(
+            !keeps_first_run(false, Network::Full),
+            "MatchFilter on ONNX"
+        );
         assert_eq!(
-            keeps_first_run(cfg!(target_os = "macos"), false),
+            keeps_first_run(cfg!(target_os = "macos"), Network::Full),
             cfg!(target_os = "macos")
         );
 
@@ -3796,7 +4155,7 @@ mod tests {
         let count = |denoise: &MosaicDenoise| {
             counting_ai_denoise_keeping(
                 denoise.clone(),
-                false,
+                Network::Full,
                 Class::Export,
                 !ai_denoise_warm(denoise),
                 false,

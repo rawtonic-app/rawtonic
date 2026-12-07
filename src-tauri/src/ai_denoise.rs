@@ -568,7 +568,6 @@ async fn load_xtrans(
     cache: PathBuf,
     download: bool,
 ) -> Result<rawtonic_denoise::XTransNet, CommandError> {
-    crate::ai_processing::ensure_runtime()?;
     let file = rawtonic_denoise::XTRANS_ONNX_MODEL;
     ensure_onnx_file(
         app_handle,
@@ -579,6 +578,18 @@ async fn load_xtrans(
         download,
     )
     .await?;
+    // Reserved as the Fast network's load is (`load_fast`; WINMEM1C: 137 MB
+    // on the CPU, 642 MB with CUDA), ONNX Runtime's own start inside it.
+    let _load_memory = crate::memory_broker::reserve_denoise_load(
+        crate::memory_broker::DenoiseLoad::XTrans,
+        rawtonic_onnx::models_run_on_cpu_only(),
+        || crate::load_cancel::load_cancelled().then_some("cancelled"),
+    )
+    .await;
+    if _load_memory.is_none() && !cfg!(target_os = "macos") {
+        return Err(CommandError::from("the export was cancelled".to_string()));
+    }
+    crate::ai_processing::ensure_runtime()?;
     let model = models.join(file);
     tokio::task::spawn_blocking(move || {
         rawtonic_denoise::XTransNet::onnx(&model, Some(cache))
@@ -716,7 +727,11 @@ pub async fn ai_denoise_full_memory(
     let pixels = tokio::task::spawn_blocking(move || crate::memory_broker::photo_pixels(&source))
         .await
         .ok()??;
-    let need = crate::memory_broker::ai_denoise_decode_bytes(pixels, false, warm);
+    let need = crate::memory_broker::ai_denoise_decode_bytes(
+        pixels,
+        crate::memory_broker::Network::Full,
+        warm,
+    );
     full_memory_short(need, crate::memory_pressure::reading().available)
 }
 
