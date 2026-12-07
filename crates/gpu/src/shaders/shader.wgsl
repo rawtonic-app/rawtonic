@@ -9359,8 +9359,8 @@ fn apply_dehaze_raise_v5(color: vec3<f32>, blurred_color_input_space: vec3<f32>,
 // render as version 5.
 const CLDH6_S = array<f32, 11>(0.0, 0.0, -4.32, -1.86, -2.81, -1.28, 0.0, 0.0, 0.0, 0.0, 0.0);
 
-// Whether a pixel takes `apply_clarity_dehaze_v6`: both slider values
-// (renderer value × 125 / × 750) raised, Clarity version 5, Dehaze 6, a RAW
+// Whether a pixel takes `apply_clarity_dehaze_v6` (`_v7` from version 7): both slider values
+// (renderer value × 125 / × 750) raised, Clarity version 5, Dehaze 6 or later, a RAW
 // under the Camera Raw look (the only look the rule was measured on).
 fn clarity_dehaze_v6_active(clarity: f32, dehaze: f32, is_raw: u32) -> bool {
     return DEHAZE_V3 && adjustments.global.dehaze_version >= 6u && adjustments.global.clarity_version >= 5u
@@ -9382,6 +9382,35 @@ fn apply_clarity_dehaze_v6(display: vec3<f32>, clarity: f32, dehaze: f32) -> vec
     // A gain on the linear colour: hue and chromaticity stay (a CIELAB move
     // with a* and b* kept turned saturated blues and reds by up to 9° Oklab
     // hue on the artefact gate's LED patches).
+    return encode_signed(rgb * (luma_of_lstar(max(l + shift, 0.0)) / y));
+}
+
+// Raised Clarity with raised Dehaze of `dehazeVersion` 7 (task CLDH5,
+// notes: benchmark-results/cldh4-2026-12-07, cldh5-2026-12-07): version 6's
+// gain by the output L*, with a reshaped curve (`CLDH7_S`) and a factor that
+// keeps growing beyond +50 / +50. Camera Raw at +100 / +100 darkens L* 20–50
+// by 7–9 L* more than version 6 and pulls the shadows towards black itself
+// (its slope in L* 10–20 is 0.16, 90 photos, Camera Raw 19.0), so this
+// curve moves black's neighbourhood too (L* 10 by −1.76 at +50 / +50) and
+// ends at L* 60 (to L* 70 it made +50 / +50's L* 50–70 1.5 L* too dark).
+// With p = C/50·D/50 (at most 4, +100 / +100) the factor is p up to 1 and
+// p^0.7 above, so the scaled slope stays at least 0.53 and tones keep their
+// order. Shape and exponent were chosen on the photo gate's 45 tuning photos
+// at +50 / +50, +100 / +50, +50 / +100 and +100 / +100.
+const CLDH7_S = array<f32, 11>(0.0, -1.76, -3.51, -3.83, -3.41, -1.89, 0.0, 0.0, 0.0, 0.0, 0.0);
+
+fn apply_clarity_dehaze_v7(display: vec3<f32>, clarity: f32, dehaze: f32) -> vec3<f32> {
+    let rgb = decode_signed(display);
+    let y = get_luma(rgb);
+    let l = lstar_of_luma(y);
+    if (l <= 0.0) {
+        return display;
+    }
+    let x = min(l, 100.0) / 10.0;
+    let i = min(u32(x), 9u);
+    let p = min((clarity / 50.0) * (dehaze / 50.0), 4.0);
+    let g = select(p, pow(p, 0.7), p > 1.0);
+    let shift = g * mix(CLDH7_S[i], CLDH7_S[i + 1u], x - f32(i));
     return encode_signed(rgb * (luma_of_lstar(max(l + shift, 0.0)) / y));
 }
 
@@ -13454,7 +13483,11 @@ fn main(
     if (is_raw == 1u && adjustments.global.tonemapper_mode >= 2u) {
         default_tonemapped = apply_base_curve(default_tonemapped, u32(adjustments.global.base_curve + 0.5));
         if (clarity_dehaze_v6_active(t_clarity * 125.0, t_dehaze * 750.0, is_raw)) {
-            default_tonemapped = apply_clarity_dehaze_v6(default_tonemapped, t_clarity * 125.0, t_dehaze * 750.0);
+            if (adjustments.global.dehaze_version >= 7u) {
+                default_tonemapped = apply_clarity_dehaze_v7(default_tonemapped, t_clarity * 125.0, t_dehaze * 750.0);
+            } else {
+                default_tonemapped = apply_clarity_dehaze_v6(default_tonemapped, t_clarity * 125.0, t_dehaze * 750.0);
+            }
         }
     }
     var range_view = -1.0;

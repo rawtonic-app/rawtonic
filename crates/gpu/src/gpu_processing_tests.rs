@@ -30234,6 +30234,118 @@ fn dehaze_version_6_darkens_raised_clarity_with_dehaze_only() {
     }
 }
 
+/// Dehaze version 7 (`apply_clarity_dehaze_v7`, task CLDH5): the interaction
+/// of raised Clarity and Dehaze keeps growing beyond +50 / +50, so +100 /
+/// +100 darkens L* 20–50 clearly more than version 6; tones keep their order,
+/// nothing goes to black, L* 60 and up stay as version 5 leaves them, and
+/// every combination without the interaction renders as version 6 (notes:
+/// benchmark-results/cldh4-2026-12-07).
+#[test]
+#[ignore = "requires a native GPU; Clarity × Dehaze of Dehaze version 7"]
+fn dehaze_version_7_grows_the_clarity_dehaze_interaction() {
+    let context = context();
+    let (width, height) = (2048u32, 8u32);
+    let processor = GpuProcessor::new(context.clone(), width, height).unwrap();
+    // A grey ramp over 12 EV.
+    let levels: Vec<f32> = (0..height)
+        .flat_map(|_| 0..width)
+        .map(|x| (2.0f32).powf(-11.0 + 12.0 * x as f32 / (width - 1) as f32))
+        .collect();
+    let view = grey_texture(&context, width, height, &levels);
+    let render = |recipe: serde_json::Value, version: u64, look: (u32, f32)| {
+        let mut recipe = recipe;
+        recipe["clarityVersion"] = json!(5);
+        recipe["dehazeVersion"] = json!(version);
+        render_raw_look(&processor, &view, (width, height), &recipe, look)
+    };
+    let camera_raw = (3, 2.0);
+    for (recipe, look) in [
+        (json!({}), camera_raw),
+        (json!({"clarity": 50}), camera_raw),
+        (json!({"dehaze": 50}), camera_raw),
+        (json!({"clarity": -50, "dehaze": 50}), camera_raw),
+        (json!({"clarity": 50, "dehaze": -50}), camera_raw),
+        (json!({"clarity": 100, "dehaze": 100}), (0, 0.0)),
+        (json!({"clarity": 100, "dehaze": 100}), (1, 0.0)),
+    ] {
+        assert!(
+            render(recipe.clone(), 6, look) == render(recipe.clone(), 7, look),
+            "{recipe} under look {look:?} renders as version 6"
+        );
+    }
+    let lstar = |pixels: &[[u16; 3]], x: usize| {
+        let p = pixels[x];
+        let y = 0.2126 * srgb_code_to_linear(p[0])
+            + 0.7152 * srgb_code_to_linear(p[1])
+            + 0.0722 * srgb_code_to_linear(p[2]);
+        if y > 0.008856 {
+            116.0 * y.cbrt() - 16.0
+        } else {
+            903.3 * y
+        }
+    };
+    // Mean darkening of L* 20–50 (by version 5's L*) against version `base`.
+    let darker = |both: &serde_json::Value, base: u64| {
+        let (v5, b, v7) = (
+            render(both.clone(), 5, camera_raw),
+            render(both.clone(), base, camera_raw),
+            render(both.clone(), 7, camera_raw),
+        );
+        let d: Vec<f64> = (0..width as usize)
+            .step_by(8)
+            .filter(|&x| (20.0..50.0).contains(&lstar(&v5, x)))
+            .map(|x| lstar(&b, x) - lstar(&v7, x))
+            .collect();
+        assert!(!d.is_empty(), "the ramp reaches L* 20–50");
+        d.iter().sum::<f64>() / d.len() as f64
+    };
+    let half = darker(&json!({"clarity": 50, "dehaze": 50}), 5);
+    let full = darker(&json!({"clarity": 100, "dehaze": 100}), 6);
+    println!("L* 20–50: +50/+50 {half:.2} below version 5, +100/+100 {full:.2} below version 6");
+    assert!(
+        (1.0..6.0).contains(&half),
+        "+50/+50 darkens L* 20–50 by a few L* ({half:.2})"
+    );
+    assert!(
+        full > 2.0,
+        "+100/+100 darkens L* 20–50 more than version 6 ({full:.2})"
+    );
+    for both in [
+        json!({"clarity": 25, "dehaze": 25}),
+        json!({"clarity": 50, "dehaze": 50}),
+        json!({"clarity": 75, "dehaze": 75}),
+        json!({"clarity": 100, "dehaze": 100}),
+        json!({"clarity": 100, "dehaze": 25}),
+        json!({"clarity": 25, "dehaze": 100}),
+    ] {
+        let (v5, v7) = (
+            render(both.clone(), 5, camera_raw),
+            render(both.clone(), 7, camera_raw),
+        );
+        if let Some((excess, x, k, c, ev)) =
+            worst_tone_reversal(&v7[..width as usize], 16..width as usize, 64)
+        {
+            panic!(
+                "{both}: version 7 reverses tones: channel {c} falls {ev:.3} EV over {k} steps at {x} ({excess:.1}× the limit)"
+            );
+        }
+        for x in 0..width as usize {
+            let (l5, l7) = (lstar(&v5, x), lstar(&v7, x));
+            // The scaled curve's slope stays at least 0.53 (0.5 with margin).
+            assert!(
+                l5 < 2.0 || l7 > 0.5 * l5,
+                "{both}: column {x} goes to black (version 5 L* {l5:.2}, version 7 {l7:.2})"
+            );
+            if l5 >= 60.5 {
+                assert!(
+                    (l7 - l5).abs() < 0.05,
+                    "{both}: column {x} above L* 60 moves (version 5 L* {l5:.2}, version 7 {l7:.2})"
+                );
+            }
+        }
+    }
+}
+
 /// Lowered Dehaze of version 2 (`dehazeVersion`): the key alone and raised
 /// Dehaze render exactly as version 1; lowering lifts black much further,
 /// keeps flattening fine contrast below −50 (version 1 stops there), fades

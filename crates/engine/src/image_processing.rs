@@ -8329,8 +8329,14 @@ pub const DEHAZE_VERSION_KEY: &str = "dehazeVersion";
 /// benchmark-results/cldh3-2026-12-06). Measured only at Clarity +50 with
 /// Dehaze +50; other amounts follow an assumed scaling. Either alone renders
 /// as version 5.
+/// 7 (2026-12-07) reshapes that interaction curve and lets it grow beyond
+/// +50 / +50 (factor p = C/50·D/50 up to 1, p^0.7 above, p at most 4), and
+/// lets it move the tones next to black as Camera Raw does: version 6 left
+/// +100 / +100 7–9 L* lighter than Camera Raw in L* 20–50 (shader
+/// `apply_clarity_dehaze_v7`; tasks CLDH4/CLDH5, notes:
+/// benchmark-results/cldh4-2026-12-07, benchmark-results/cldh5-2026-12-07).
 /// Recipes without the key keep version 1.
-pub const DEHAZE_VERSION: u64 = 6;
+pub const DEHAZE_VERSION: u64 = 7;
 
 /// The recipe key naming the Clarity response it was made with.
 pub const CLARITY_VERSION_KEY: &str = "clarityVersion";
