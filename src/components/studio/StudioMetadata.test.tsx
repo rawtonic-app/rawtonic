@@ -636,6 +636,8 @@ describe('EXIF tool', () => {
           DateTimeOriginal: '2026:11:20 10:00:00',
           ExposureBiasValue: '0 EV',
           MakerNoteThing: '1',
+          ComponentsConfiguration: 'Y Cb Cr',
+          CustomRendered: 'unrecognized mode',
           ExposureProgram: 'aperture priority',
           MeteringMode: 'spot',
           Flash: 'fired, auto',
@@ -653,6 +655,9 @@ describe('EXIF tool', () => {
       expect(screen.getByText('Aufnahmezeit')).toBeTruthy();
       expect(screen.getByText('Belichtungskorrektur')).toBeTruthy();
       expect(screen.getByText('Maker Note Thing')).toBeTruthy();
+      expect(screen.getByText('Komponentenanordnung')).toBeTruthy();
+      expect(screen.getByText('Benutzerdefinierte Bildverarbeitung')).toBeTruthy();
+      expect(screen.getByText('unrecognized mode')).toBeTruthy();
       expect(screen.getByText('Zeitautomatik')).toBeTruthy();
       expect(screen.getByText('Spotmessung')).toBeTruthy();
       expect(screen.getByText('Ausgelöst, Automatisch')).toBeTruthy();

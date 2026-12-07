@@ -36,11 +36,14 @@ const folder = (path: string, imageCount = 0, children: object[] = [], extra = {
   path,
   isDir: true,
   imageCount,
+  directImageCount: imageCount,
   hasSubdirs: children.length > 0,
   children,
   ...extra
 });
-const tree = folder('/job', 0, [folder('/job/Capture', 2), folder('/job/Selects', 0, [folder('/job/Selects/Day 1')])]);
+const tree = folder('/job', 2, [folder('/job/Capture', 2), folder('/job/Selects', 0, [folder('/job/Selects/Day 1')])], {
+  directImageCount: 0
+});
 
 const actions = {
   moveHere: vi.fn(),
@@ -68,6 +71,7 @@ beforeEach(() => {
   useProcessStore.setState({ copiedFilePaths: [] });
   useLibraryStore.setState({
     sessionDirectory: '/job',
+    subfolderDefaultRoot: '/job',
     rootPaths: ['/job'],
     currentFolderPath: '/job/Capture',
     multiSelectedPaths: ['/job/Capture/A.RAF', '/job/Capture/A.RAF?vc=abc123'],
@@ -277,6 +281,14 @@ describe('folders in the library', () => {
       order: SortDirection.Descending
     });
     expect(shownFolders()).toEqual(['/job', '/job/B', '/job/A', '/job/C']);
+  });
+
+  it('uses the direct count when the session root excludes subfolders', () => {
+    renderNavigation();
+    expect(row('/job').querySelector('small')?.textContent).toBe('2');
+    act(() => settings({ subfolderViews: { '/job': false } }));
+    expect(row('/job').querySelector('small')).toBeNull();
+    expect(row('/job/Capture').querySelector('small')?.textContent).toBe('2');
   });
 
   it('shows photo counts in sessions and elsewhere only when asked for', () => {

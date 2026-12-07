@@ -766,8 +766,7 @@ export function StudioExif() {
   const [mapFor, setMapFor] = useState<string | null>(null);
   const lat = gpsDegrees(exif.GPSLatitude, exif.GPSLatitudeRef);
   const lon = gpsDegrees(exif.GPSLongitude, exif.GPSLongitudeRef);
-  // The tag's name in the UI language where the app has one (a handful of the common tags),
-  // else the tag name split into words.
+  // Numeric/private tags can come from the file without a known tag name.
   const label = (key: string) => t(`studio.metadata.exif.tags.${key}` as ParseKeys, { defaultValue: exifLabel(key) });
   const displayValue = (key: string, value: string) => {
     const parts = key === 'Flash' ? value.split(', ') : [value];

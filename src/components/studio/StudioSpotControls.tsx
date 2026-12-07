@@ -611,34 +611,38 @@ export default function StudioSpotControls() {
           )}
         </>
       )}
-      {selectedId && (
-        <button
-          type="button"
-          className="studio-text-button"
-          title={t('spotRemoval.deleteSelectedHint')}
-          onClick={() => {
-            resetTurnedDown(selectedId);
-            updateAdjustments((prev) => withoutSpotItems(prev, new Set([selectedId])));
-            useEditorStore.getState().setEditor({ activeSpotId: null });
-          }}
-        >
-          {t('spotRemoval.deleteSelected')}
-        </button>
-      )}
-      {selectedSpot && !redEye && spotToolOn && (
-        // Lightroom's Refresh (`/`, the spot list's button) next to the
-        // settings: the right-click on the photograph with the tool opens
-        // this panel, so the item is in the spot's menu there too.
-        <button
-          type="button"
-          className="studio-text-button"
-          title={t('spotRemoval.findAnotherSourceHint')}
-          onClick={() => void findAnotherSource(selectedSpot.id)}
-        >
-          {newSourceKey
-            ? t('studio.spot.withShortcut', { text: t('spotRemoval.findAnotherSource'), key: newSourceKey })
-            : t('spotRemoval.findAnotherSource')}
-        </button>
+      {(selectedId || (selectedSpot && !redEye && spotToolOn)) && (
+        <div className="studio-inline studio-inline-wrap">
+          {selectedId && (
+            <button
+              type="button"
+              className="studio-text-button"
+              title={t('spotRemoval.deleteSelectedHint')}
+              onClick={() => {
+                resetTurnedDown(selectedId);
+                updateAdjustments((prev) => withoutSpotItems(prev, new Set([selectedId])));
+                useEditorStore.getState().setEditor({ activeSpotId: null });
+              }}
+            >
+              {t('spotRemoval.deleteSelected')}
+            </button>
+          )}
+          {selectedSpot && !redEye && spotToolOn && (
+            // Lightroom's Refresh (`/`, the spot list's button) next to the
+            // settings: the right-click on the photograph with the tool opens
+            // this panel, so the item is in the spot's menu there too.
+            <button
+              type="button"
+              className="studio-text-button"
+              title={t('spotRemoval.findAnotherSourceHint')}
+              onClick={() => void findAnotherSource(selectedSpot.id)}
+            >
+              {newSourceKey
+                ? t('studio.spot.withShortcut', { text: t('spotRemoval.findAnotherSource'), key: newSourceKey })
+                : t('spotRemoval.findAnotherSource')}
+            </button>
+          )}
+        </div>
       )}
       {!redEye && hasRemovals && (
         // The tool's eye: hides every removal in the

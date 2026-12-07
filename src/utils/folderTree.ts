@@ -11,6 +11,7 @@ export interface FolderTree {
   name: string;
   path: string;
   imageCount?: number;
+  directImageCount?: number;
   hasSubdirs?: boolean;
   modified?: number;
   created?: number;
@@ -50,18 +51,22 @@ export function filterFolderTree(node: FolderTree, query: string): FolderTree | 
 }
 
 /** Every level of the trees in the chosen order. */
-export function sortFolderTree(nodes: FolderTree[], sort: FolderTreeSort): FolderTree[] {
+export function sortFolderTree(
+  nodes: FolderTree[],
+  sort: FolderTreeSort,
+  photoCount: (node: FolderTree) => number = (node) => node.imageCount ?? 0
+): FolderTree[] {
   const sorted = [...(nodes ?? [])].sort((a, b) => {
     let comparison = 0;
     if (sort.key === 'name')
       comparison = a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' });
     else if (sort.key === 'modified') comparison = (a.modified || 0) - (b.modified || 0);
     else if (sort.key === 'created') comparison = (a.created || 0) - (b.created || 0);
-    else if (sort.key === 'imageCount') comparison = (a.imageCount || 0) - (b.imageCount || 0);
+    else if (sort.key === 'imageCount') comparison = photoCount(a) - photoCount(b);
     return sort.order === SortDirection.Ascending ? comparison : -comparison;
   });
   return sorted.map((node) =>
-    node.children?.length ? { ...node, children: sortFolderTree(node.children, sort) } : node
+    node.children?.length ? { ...node, children: sortFolderTree(node.children, sort, photoCount) } : node
   );
 }
 
