@@ -867,6 +867,44 @@ fn tone_version_26_lifts_raised_shadows_less_after_lowered_exposure() {
         new < 0.75 * old,
         "Shadows +100 at Exposure -1 lifts {new} against version 25's {old}"
     );
+    // With Blacks raised, the first Shadows steps keep Blacks' lift on dark
+    // texture (review r1): no pixel darker than at Shadows 0.
+    // Bright bars 16 px wide every 48 px, dark texture between them on four
+    // grounds (one per quarter of the rows): the wide level lies well above
+    // the tonal level there.
+    let textured: Vec<f32> = (0..height)
+        .flat_map(|y| {
+            let ground = [0.002, 0.005, 0.012, 0.03][(y * 4 / height) as usize];
+            (0..width).map(move |x| {
+                if x % 48 < 16 {
+                    0.5
+                } else {
+                    ground * if (x / 2 + y / 2) % 2 == 0 { 1.0 } else { 0.6 }
+                }
+            })
+        })
+        .collect();
+    let view = grey_texture(&context, width, height, &textured);
+    let luma = |recipe: serde_json::Value| -> Vec<f64> {
+        render_raw_look(&processor, &view, (width, height), &recipe, (3, 2.0))
+            .iter()
+            .map(|p| srgb_code_to_linear(p[1]))
+            .collect()
+    };
+    let at_0 = luma(json!({"exposure": -1.0, "blacks": 50, "shadows": 0, "toneVersion": 26}));
+    for shadows in [1, 5, 20] {
+        let raised =
+            luma(json!({"exposure": -1.0, "blacks": 50, "shadows": shadows, "toneVersion": 26}));
+        let darker = at_0
+            .iter()
+            .zip(&raised)
+            .filter(|(a, b)| **b < **a - 1.0 / 65535.0)
+            .count();
+        assert_eq!(
+            darker, 0,
+            "Blacks +50, Shadows +{shadows}: {darker} pixels darker than at Shadows 0"
+        );
+    }
 }
 
 #[test]
@@ -18157,13 +18195,19 @@ fn tone_version_20_stage_is_version_13s_but_for_the_gain() {
         &rest[..rest.find("\n}\n").unwrap()]
     };
     let v13_gain = "rgb *= shadows_v13_gain(level_luma * exposure_gain, sh, bl, fade);";
-    // Version 23's anchor follows version 20's gain, behind its own bit.
+    // Version 23's anchor and version 26's Exposure scale follow version
+    // 20's gain, each behind its own bit.
     let v20_gain = concat!(
         "var gain = shadows_v20_gain(level_luma * exposure_gain, tonal_level * exposure_gain, safe_pixel_luma, sh, bl, fade);\n",
         "        // Apart from the line above, so pipelines without ANCHOR_V23\n",
         "        // compile the code they always had.\n",
         "        if (ANCHOR_V23 && adjustments.global.tone_version > 22.5) {\n",
         "            gain = shadows_v23_gain(gain, level_luma * exposure_gain, tonal_level * exposure_gain, safe_pixel_luma, sh, bl);\n",
+        "        }\n",
+        "        // Apart from the lines above, so pipelines without\n",
+        "        // SHADOWS_EXPOSURE_V26 compile the code they always had.\n",
+        "        if (SHADOWS_EXPOSURE_V26 && sh > 0.0 && exposure_gain < 1.0 && adjustments.global.tone_version > 25.5) {\n",
+        "            gain = shadows_v26_exposure(gain, tonal_level * exposure_gain, bl, exposure_gain);\n",
         "        }\n",
         "        rgb *= gain;"
     );

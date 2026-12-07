@@ -3290,16 +3290,18 @@ fn anchor_v23_level(display: f32, scene: f32, slot: u32) -> f32 {
 // at the same display level (its lift follows the scene more than the
 // exposed level); ours, read at the exposed level, lifted dark tones 2–3×
 // as much at Exposure −1. Shadows' share of the gain `gain` (what it adds
-// to Blacks' gain at the level `level`, with Exposure) is raised to the
-// power clamp(exposure_gain^1.3, 0.25, 1). Fitted on the photo gate's 45
+// to Blacks' gain at the tonal level `tonal`, with Exposure, where version
+// 20 puts Blacks' share and its floor) is raised to the power
+// clamp(exposure_gain^1.3, 0.25, 1), so the result never falls below
+// Blacks' own gain and tends to it as Shadows tends to 0. Fitted on the photo gate's 45
 // tuning photos at Exposure −1 (Shadows +50 / +100, against Camera Raw
 // 18.7); the floor, reached below Exposure −1.5, from the SHHC charts at
 // Exposure −2 (notes: benchmark-results/shrc-2026-12-06).
 const SH_V26_EXPOSURE_SLOPE: f32 = 1.3;
 const SH_V26_EXPOSURE_FLOOR: f32 = 0.25;
 
-fn shadows_v26_exposure(gain: f32, level: f32, bl: f32, exposure_gain: f32) -> f32 {
-    let blacks_gain = max(camera_raw_shadows_blacks_gain(level, 0.0, bl), 1e-9);
+fn shadows_v26_exposure(gain: f32, tonal: f32, bl: f32, exposure_gain: f32) -> f32 {
+    let blacks_gain = max(camera_raw_shadows_blacks_gain(tonal, 0.0, bl), 1e-9);
     let shadows_log = log2(max(gain, 1e-9)) - log2(blacks_gain);
     if (shadows_log <= 0.0) {
         return gain;
@@ -4272,7 +4274,7 @@ fn apply_tonal_adjustments_v20(
         // Apart from the lines above, so pipelines without
         // SHADOWS_EXPOSURE_V26 compile the code they always had.
         if (SHADOWS_EXPOSURE_V26 && sh > 0.0 && exposure_gain < 1.0 && adjustments.global.tone_version > 25.5) {
-            gain = shadows_v26_exposure(gain, level_luma * exposure_gain, bl, exposure_gain);
+            gain = shadows_v26_exposure(gain, tonal_level * exposure_gain, bl, exposure_gain);
         }
         rgb *= gain;
     } else if (sh != 0.0 || bl != 0.0) {
