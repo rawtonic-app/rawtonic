@@ -20,6 +20,26 @@ pub(super) fn get_all_adjustments_from_json(
     crate::image_processing::get_all_adjustments_from_json(&profile, is_raw, tonemapper_override)
 }
 
+/// A compile thread the start's own work starts compiles for the start; one
+/// a photo's render starts does not (the app's start guard tells a driver
+/// crash at every start from one photo's, INTEL2/#1403).
+#[test]
+fn compile_threads_take_over_the_start_work_of_the_thread_that_starts_them() {
+    use rawtonic_runtime::driver_compile::{in_start_work, start_work};
+    let on_thread = || {
+        let (send, receive) = std::sync::mpsc::channel();
+        spawn_device_thread("pipeline-compile", move || {
+            send.send(in_start_work()).unwrap();
+        });
+        receive.recv().unwrap()
+    };
+    assert!(!on_thread(), "a photo's render");
+    let start = start_work();
+    assert!(on_thread(), "the start's processor");
+    drop(start);
+    assert!(!on_thread());
+}
+
 #[test]
 fn direct_float_upload_preserves_all_channels_and_alpha() {
     for width in [1, 7, 4097] {

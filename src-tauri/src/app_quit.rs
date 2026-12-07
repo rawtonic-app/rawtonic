@@ -309,8 +309,9 @@ pub fn request_quit<R: Runtime>(app: &AppHandle<R>) {
     };
     // The user ends the app: however it ends from here (its first shader
     // compile may hold the quit, or the system may end it), that is no GPU
-    // start crash (G76).
-    crate::gpu_start_guard::quit_requested();
+    // start crash (G76). A request that ends without quitting gives the
+    // guard back its flag (`emit_cancelled`, `cancel_quit`).
+    crate::gpu_start_guard::quit_requested(id);
     let asked = app.emit_to(
         "main",
         "app-quit-requested",
@@ -362,6 +363,7 @@ fn expire<R: Runtime>(app: &AppHandle<R>, id: u64) {
 /// Tells the editor that request `id` ended without a quit; a termination
 /// AppKit waits for is cancelled with it.
 fn emit_cancelled<R: Runtime>(app: &AppHandle<R>, id: u64, reason: CancelReason) {
+    crate::gpu_start_guard::quit_cancelled(id);
     #[cfg(target_os = "macos")]
     system_terminate::cancel(app);
     let told = app.emit_to(
@@ -403,6 +405,9 @@ pub(crate) fn finish_quit(app_handle: AppHandle, request_id: u64, force: bool) -
 pub(crate) fn cancel_quit(app_handle: AppHandle, request_id: u64, allow_quit_anyway: bool) -> bool {
     let accepted = lock().cancel(request_id, allow_quit_anyway);
     if accepted {
+        // The app stays open (also while "Quit Anyway" waits, whose quit
+        // is a clean exit): a driver crash counts again.
+        crate::gpu_start_guard::quit_cancelled(request_id);
         #[cfg(target_os = "macos")]
         system_terminate::cancel(&app_handle);
         #[cfg(not(target_os = "macos"))]

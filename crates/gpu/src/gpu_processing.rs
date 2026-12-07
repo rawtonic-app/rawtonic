@@ -174,6 +174,16 @@ pub fn processing_device_descriptor(adapter: &wgpu::Adapter) -> wgpu::DeviceDesc
     }
 }
 
+/// The sampled textures a shader stage binds through `entries` (what
+/// `wgpu::Limits::max_sampled_textures_per_shader_stage` limits).
+fn sampled_textures(entries: &[wgpu::BindGroupLayoutEntry]) -> u32 {
+    entries
+        .iter()
+        .filter(|entry| matches!(entry.ty, wgpu::BindingType::Texture { .. }))
+        .map(|entry| entry.count.map_or(1, std::num::NonZeroU32::get))
+        .sum()
+}
+
 impl GpuContext {
     /// A processing context without a window surface, for exports and tools
     /// outside the app. Registers the device for the GPU X-Trans demosaic
@@ -7692,13 +7702,20 @@ impl Drop for DeviceThreadEnd {
 /// thread's, and dropping it unloads the Vulkan driver, which must not run
 /// beside a process exit (NVIDIA: `free(): invalid pointer` at the end of a
 /// test binary, 7 of 10 runs).
+///
+/// A thread the start's own work starts (the pipelines a processor made at
+/// start compiles off its thread) does the start's work too
+/// (`rawtonic_runtime::driver_compile::start_work`); one a photo's render
+/// starts does not.
 fn spawn_device_thread<F>(name: &str, f: F)
 where
     F: FnOnce() + Send + 'static,
 {
     *DEVICE_THREADS.0.lock().unwrap_or_else(|e| e.into_inner()) += 1;
+    let start_work = rawtonic_runtime::driver_compile::in_start_work();
     rawtonic_runtime::spawn_render_thread(name, move || {
         let _end = DeviceThreadEnd;
+        let _start = start_work.then(rawtonic_runtime::driver_compile::start_work);
         f();
     });
 }
@@ -9273,12 +9290,26 @@ impl GpuProcessor {
             });
             entries
         };
+        let main_entries =
+            with_analytics_output(&bind_group_layout_entries, wgpu::TextureFormat::Rgba8Unorm);
+        // A driver with fewer texture units would leave every pipeline on
+        // this layout invalid and develop nothing (GL16): say why instead.
+        let textures = sampled_textures(&main_entries);
+        // The device start refuses adapters with fewer than this layout's
+        // most (with the effect passes, which every app processor has).
+        debug_assert!(
+            textures <= crate::device_start::PROCESSING_SAMPLED_TEXTURES,
+            "the main layout binds {textures} sampled textures; raise PROCESSING_SAMPLED_TEXTURES"
+        );
+        if textures > context.limits.max_sampled_textures_per_shader_stage {
+            return Err(format!(
+                "The graphics driver offers {} textures per shader; Rawtonic's processing needs {textures}",
+                context.limits.max_sampled_textures_per_shader_stage
+            ));
+        }
         let main_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("Main BGL"),
-            entries: &with_analytics_output(
-                &bind_group_layout_entries,
-                wgpu::TextureFormat::Rgba8Unorm,
-            ),
+            entries: &main_entries,
         });
         let encode_bgl = encode_bind_group_layout(device, &bind_group_layout_entries);
         // The detail pass writes the cache that the main pass reads.

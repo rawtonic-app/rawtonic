@@ -46,6 +46,10 @@ pub fn start_early(app_handle: &tauri::AppHandle) {
         .name("gpu-start".into())
         .stack_size(rawtonic_runtime::RENDER_STACK_SIZE)
         .spawn(move || {
+            // The start's own work: its driver compiles, and those of the
+            // compile threads it starts, are the start's (`gpu_start_guard`);
+            // a photo opened with the app compiles on other threads.
+            let _start = rawtonic_runtime::driver_compile::start_work();
             let gpu = app_handle.state::<GpuState>();
             match get_or_init_gpu_context(&gpu, &app_handle) {
                 // A window whose adapter cannot present replaces the context
@@ -349,7 +353,10 @@ pub fn attach_display(gpu: &GpuState, app_handle: &tauri::AppHandle) {
             *context_lock = Some(context.clone());
             crate::monitor_profile::display_created(app_handle, "main");
             let app_handle = app_handle.clone();
+            // At start, the start's own processor (`start_work`).
+            let start_work = rawtonic_runtime::driver_compile::in_start_work();
             rawtonic_runtime::spawn_render_thread("gpu-prewarm", move || {
+                let _start = start_work.then(rawtonic_runtime::driver_compile::start_work);
                 let gpu = app_handle.state::<GpuState>();
                 prewarm_gpu_processor_if(&gpu.processor, &context, || is_current(&gpu, &context));
             });
