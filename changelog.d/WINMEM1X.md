@@ -1,0 +1,2 @@
+### Fixes
+- **AI Denoise at Full quality plans its memory for every photo on Windows and Linux, not only the first.** There Full takes its working memory again for each photo it denoises (measured on Linux: about 4 GB for every 24 MP Bayer photo, not only the first). Develop now counts it for every photo before the denoising starts, and exports count it in the estimate of every photo they start, so other work does not take the memory a later Full run needs; the memory note under the quality choice also stays right after the first run.

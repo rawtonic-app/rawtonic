@@ -577,15 +577,18 @@ pub(crate) const AI_DENOISE_BYTES_PER_PIXEL: u64 = 20;
 /// MP on the Mac mini, and Develop's decode with it 8.4 / 9.2 GB in all at
 /// 24 / 61.2 MP (with `AI_DENOISE_DECODE_BYTES_PER_PIXEL`) → 7.5 GB; Fast
 /// quality (ONNX Runtime) 1.1–1.2 GB beyond the export, Develop's decode
-/// 1.76 GB in all at 24 MP → 1.5 GB. The X-Trans network counts as Full
-/// (not measured).
+/// 1.76 GB in all at 24 MP → 1.5 GB. The X-Trans network counts as the
+/// recipe's quality: on the Linux CPU runtime Develop's decode of a 24 MP
+/// X-Trans RAF with it grew the app by 0.87–0.99 GB in every run (WINMEM1X,
+/// 10 first and 10 second runs), within the per-pixel parts alone.
 ///
 /// Elsewhere Full is MatchFilter on ONNX Runtime, which needs far less
 /// (WINMEM1): Develop's decode of a 24.3 MP NEF with it grew the app by
 /// 3452 MB at its peak on the Linux CPU runtime (the broker's sampled peak),
 /// and a 24 MP Full run took a 15 GB Windows laptop from 2.7 to 5.9 GiB
 /// private (WINRAM1, ≈ 3.4 GB); less the decode's per-pixel parts (40
-/// bytes per pixel, 0.97 GB) that leaves ≈ 2.5 GB → 3.0 GB.
+/// bytes per pixel, 0.97 GB) that leaves ≈ 2.5 GB → 3.0 GB. It takes that
+/// again for every run, not only the first ([`keeps_first_run`]).
 #[cfg(target_os = "macos")]
 pub(crate) const AI_DENOISE_FIRST_RUN_FULL_BYTES: u64 = 7_500 * MB;
 #[cfg(not(target_os = "macos"))]
@@ -603,7 +606,8 @@ pub(crate) const AI_DENOISE_DECODE_BYTES_PER_PIXEL: u64 = 20;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Seen {
     /// Its network ran: its first run's working memory is taken, and stays
-    /// (until the denoiser is unloaded: its entry goes with it).
+    /// (until the denoiser is unloaded: its entry goes with it). Only for
+    /// a network that keeps it ([`keeps_first_run`]).
     Ran,
     /// A decode found its result in AI Denoise's disk cache: the network did
     /// not run. Develop's decode leaves its first run out (browsing cached
@@ -672,11 +676,29 @@ pub(crate) fn denoiser_ran(denoiser: &Denoiser) -> bool {
     seen(denoiser) == Some(Seen::Ran)
 }
 
+/// Whether AI Denoise of quality `fast` keeps its first run's working
+/// memory for its next runs, so a network that ran or found its result
+/// cached is noted (`Seen`) and later estimates leave the first run out
+/// (one that does not is never noted: every estimate counts it). Full on
+/// macOS (Core ML) does. Elsewhere Full is MatchFilter on ONNX Runtime,
+/// which takes it again for every run (WINMEM1X, Linux CPU, a 24.3 MP NEF
+/// in Develop, 5 runs each: the first run grew the app by 3.74–3.84 GB, the
+/// next one in the same process, the network loaded, by 3.75–4.04 GB
+/// again, falling back to the start between). Fast's later runs there grew
+/// it by 1.10 GB against the 0.97 GB of its per-pixel parts (2 runs), so it
+/// still counts as keeping it (a follow-up, not 1.5 GB more each time).
+fn keeps_first_run(macos: bool, fast: bool) -> bool {
+    macos || fast
+}
+
 /// Watches a decode's AI Denoise for the budget ([`counting_ai_denoise`]).
 struct DenoiseWatch {
     denoiser: Denoiser,
     applied: Arc<AtomicBool>,
     ran: AtomicBool,
+    /// Its network keeps its first run's working memory
+    /// ([`keeps_first_run`]): only then a run or a cache hit is noted (`Seen`).
+    keeps_first_run: bool,
     /// Its estimate left the first run out: held when the network runs
     /// after all, unless another decode's run took it first.
     hold_first_run: Option<(Class, u64)>,
@@ -694,14 +716,22 @@ impl DenoiseWatch {
             *crate::state::lock::lock_recover(&self.held) =
                 Some(held_for(class, "AI Denoise's first run", bytes));
         }
-        note_seen(&self.denoiser, Seen::Ran);
+        if self.keeps_first_run {
+            note_seen(&self.denoiser, Seen::Ran);
+        }
     }
 }
 
 impl Drop for DenoiseWatch {
     fn drop(&mut self) {
-        // Developed without its network: the result was cached.
-        if self.applied.load(Ordering::SeqCst) && !self.ran.load(Ordering::SeqCst) {
+        // Developed without its network: the result was cached. A network
+        // that takes its first run's working memory again for every run is
+        // not noted: each decode's estimate counts it before the network
+        // starts (WINMEM1X review r1), browsing cached photos included.
+        if self.keeps_first_run
+            && self.applied.load(Ordering::SeqCst)
+            && !self.ran.load(Ordering::SeqCst)
+        {
             note_seen(&self.denoiser, Seen::Cached);
         }
     }
@@ -714,10 +744,28 @@ impl Drop for DenoiseWatch {
 /// never waits) until the decode ends when the network runs and had not
 /// run before. Its earlier progress reports still arrive.
 pub(crate) fn counting_ai_denoise(
+    denoise: rawtonic_rawdecode::mosaic_denoise::MosaicDenoise,
+    fast: bool,
+    class: Class,
+    first_run_counted: bool,
+) -> rawtonic_rawdecode::mosaic_denoise::MosaicDenoise {
+    counting_ai_denoise_keeping(
+        denoise,
+        fast,
+        class,
+        first_run_counted,
+        keeps_first_run(cfg!(target_os = "macos"), fast),
+    )
+}
+
+/// `counting_ai_denoise` with whether the network keeps its first run's
+/// working memory (`keeps_first_run`) given.
+fn counting_ai_denoise_keeping(
     mut denoise: rawtonic_rawdecode::mosaic_denoise::MosaicDenoise,
     fast: bool,
     class: Class,
     first_run_counted: bool,
+    keeps_first_run: bool,
 ) -> rawtonic_rawdecode::mosaic_denoise::MosaicDenoise {
     let first_run = if fast {
         AI_DENOISE_FIRST_RUN_FAST_BYTES
@@ -729,6 +777,7 @@ pub(crate) fn counting_ai_denoise(
         denoiser: Arc::clone(&denoise.denoiser),
         applied: Arc::clone(&denoise.applied),
         ran: AtomicBool::new(false),
+        keeps_first_run,
         hold_first_run,
         held: std::sync::Mutex::new(None),
     });
@@ -3582,6 +3631,10 @@ mod tests {
         assert_eq!(network_identity(None), "");
     }
 
+    /// The tests that count first-run holds of the shared broker by their
+    /// figure take turns.
+    static FIRST_RUN_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
     /// A denoiser counts as run only once its network reported progress; a
     /// decode that found its result cached leaves the first run out of later
     /// estimates, and when the network then runs its first run is held until
@@ -3590,6 +3643,7 @@ mod tests {
     #[test]
     fn ai_denoise_counts_its_first_run_when_its_network_runs() {
         use rawtonic_rawdecode::mosaic_denoise::{MosaicDenoise, MosaicDenoiser};
+        let _alone = crate::state::lock::lock_recover(&FIRST_RUN_TEST_LOCK);
         struct Network;
         impl MosaicDenoiser for Network {
             fn result_identity(&self) -> String {
@@ -3621,13 +3675,16 @@ mod tests {
                 told_now.store(done as u64, Ordering::SeqCst);
             }));
         // As Develop's decode counts it: the first run is left out of its
-        // estimate once the denoiser was seen.
+        // estimate once the denoiser was seen. A network that keeps its
+        // first run's working memory (Core ML's Full on macOS; elsewhere
+        // `a_full_onnx_run_counts_its_first_run_every_time`).
         let count = |denoise: &MosaicDenoise| {
-            counting_ai_denoise(
+            counting_ai_denoise_keeping(
                 denoise.clone(),
                 false,
                 Class::Export,
                 !ai_denoise_warm(denoise),
+                true,
             )
         };
         assert!(!ai_denoise_warm(&denoise));
@@ -3662,7 +3719,8 @@ mod tests {
         assert!(ai_denoise_ran(&denoise));
         // Once run, a cache hit after it holds nothing, nor does a decode
         // whose estimate left the first run out.
-        let left_out = counting_ai_denoise(denoise.clone(), false, Class::Export, false);
+        let left_out =
+            counting_ai_denoise_keeping(denoise.clone(), false, Class::Export, false, true);
         (left_out.progress.as_ref().unwrap())(1, 10);
         assert_eq!(first_runs(), before);
         drop(left_out);
@@ -3690,6 +3748,90 @@ mod tests {
                 .iter()
                 .any(|(w, _)| std::ptr::addr_eq(w.as_ptr(), weak.as_ptr()))
         );
+    }
+
+    /// WINMEM1X: off macOS Full is MatchFilter on ONNX Runtime, which takes
+    /// its first run's working memory again for every run (a second 24 MP
+    /// run grew the app by 3.75–4.04 GB, its estimate left 3 GB of it out).
+    /// Such a network never counts as run or cached: every decode and
+    /// export photo counts the first run in its estimate.
+    #[test]
+    fn a_full_onnx_run_counts_its_first_run_every_time() {
+        use rawtonic_rawdecode::mosaic_denoise::{MosaicDenoise, MosaicDenoiser};
+        let _alone = crate::state::lock::lock_recover(&FIRST_RUN_TEST_LOCK);
+        assert!(keeps_first_run(true, false), "Core ML's Full on macOS");
+        assert!(keeps_first_run(true, true));
+        assert!(keeps_first_run(false, true), "Fast");
+        assert!(!keeps_first_run(false, false), "MatchFilter on ONNX");
+        assert_eq!(
+            keeps_first_run(cfg!(target_os = "macos"), false),
+            cfg!(target_os = "macos")
+        );
+
+        struct OnnxFull;
+        impl MosaicDenoiser for OnnxFull {
+            fn result_identity(&self) -> String {
+                "onnx full".into()
+            }
+
+            fn denoise(
+                &self,
+                mosaic: &[f32],
+                _: usize,
+                _: usize,
+                _: [u8; 4],
+            ) -> anyhow::Result<Vec<f32>> {
+                Ok(mosaic.to_vec())
+            }
+        }
+        let network: Arc<dyn MosaicDenoiser> = Arc::new(OnnxFull);
+        let denoise = MosaicDenoise::new(network.clone(), 1.0);
+        let first_runs = || {
+            BROKER
+                .held()
+                .iter()
+                .filter(|h| h.estimate == AI_DENOISE_FIRST_RUN_FULL_BYTES)
+                .count()
+        };
+        let count = |denoise: &MosaicDenoise| {
+            counting_ai_denoise_keeping(
+                denoise.clone(),
+                false,
+                Class::Export,
+                !ai_denoise_warm(denoise),
+                false,
+            )
+        };
+        // Its network runs twice: it never counts as run, so the second
+        // decode's estimate counts the first run again (and holds nothing
+        // more itself).
+        for _ in 0..2 {
+            let before = first_runs();
+            let counting = count(&denoise);
+            (counting.progress.as_ref().unwrap())(1, 10);
+            assert_eq!(first_runs(), before, "its estimate counted it");
+            drop(counting);
+            assert!(!ai_denoise_warm(&denoise));
+            assert!(!ai_denoise_ran(&denoise));
+            assert!(!denoiser_ran(&network));
+        }
+        // A cache hit does not let the next estimate leave it out either
+        // (review r1): a later cache miss's run is counted before its
+        // network starts, not only once its first tile reports.
+        let cached = count(&denoise);
+        crate::image_loader::develop_with_denoise(&cached);
+        assert!(cached.was_applied());
+        drop(cached);
+        assert!(!ai_denoise_warm(&denoise));
+        for _ in 0..2 {
+            let before = first_runs();
+            let counting = count(&MosaicDenoise::new(network.clone(), 1.0));
+            (counting.progress.as_ref().unwrap())(1, 10);
+            assert_eq!(first_runs(), before, "its estimate counted it");
+            drop(counting);
+            assert!(!ai_denoise_warm(&denoise));
+            assert!(!ai_denoise_ran(&denoise), "an export counts it too");
+        }
     }
 
     /// G74/MEMNR3: after a cache hit (the network not run yet) an export's
