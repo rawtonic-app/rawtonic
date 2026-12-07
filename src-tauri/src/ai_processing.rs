@@ -404,17 +404,9 @@ impl VerifiedDownload {
             )
         })?;
         fs::create_dir_all(parent)?;
-        // Temporary files of an earlier download a crash or a kill left
-        // (older than `STALE_AGE`; a live download writes its own all along).
-        let removed = rawtonic_fs::temp::sweep_folder(parent, std::time::SystemTime::now());
-        if removed.files > 0 {
-            log::info!(
-                "AI: removed {} abandoned download file(s) ({} bytes) in {}",
-                removed.files,
-                removed.bytes,
-                parent.display()
-            );
-        }
+        // Temporary files of an earlier download a crash or a kill left (a
+        // live download writes its own all along).
+        remove_download_leftovers(parent, std::time::SystemTime::now());
         Ok(Self {
             file: rawtonic_fs::AtomicWriter::new(dest)?,
             hash: sha2::Sha256::new(),
@@ -449,18 +441,53 @@ impl VerifiedDownload {
     }
 }
 
-/// Removes every temporary download file of ours directly in `models_dir`,
-/// whatever its age (MODELDL1): at the start of the app with a window, no
-/// download of this app runs yet (one instance per identifier), so each one
-/// is the leftover of a download a quit, kill or crash cut off. Other files
-/// are never touched (`rawtonic_fs::temp::TEMP_PREFIX` only).
-pub(crate) fn remove_download_leftovers(models_dir: &Path) -> rawtonic_fs::temp::Removed {
-    let removed = rawtonic_fs::temp::remove_leftovers_matching(models_dir, |_| true);
+/// A temporary download file of ours not written to for this long belongs
+/// to no running download (MODELDL1): a live one receives a piece at least
+/// every `MODEL_READ_TIMEOUT` or ends with an error, in this app or in
+/// another process on the same models folder (a headless export).
+const DOWNLOAD_ABANDONED_AGE: std::time::Duration =
+    std::time::Duration::from_secs(2 * MODEL_READ_TIMEOUT.as_secs());
+
+/// Removes the temporary download files of ours directly in `models_dir`
+/// that no download writes to any more (`DOWNLOAD_ABANDONED_AGE` as of
+/// `now`): what a quit, kill or crash left. Run at the start of the app and
+/// before each download. Other files are never touched (our
+/// `rawtonic_fs::temp::TEMP_PREFIX`, plain files only).
+pub(crate) fn remove_download_leftovers(
+    models_dir: &Path,
+    now: std::time::SystemTime,
+) -> rawtonic_fs::temp::Removed {
+    let mut removed = rawtonic_fs::temp::Removed::default();
+    let Ok(entries) = fs::read_dir(models_dir) else {
+        return removed;
+    };
+    for entry in entries.flatten() {
+        if !rawtonic_fs::temp::is_temp_name(&entry.file_name()) {
+            continue;
+        }
+        let Ok(meta) = fs::symlink_metadata(entry.path()) else {
+            continue;
+        };
+        let idle = meta
+            .modified()
+            .ok()
+            .and_then(|modified| now.duration_since(modified).ok());
+        if meta.file_type().is_file()
+            && idle.is_some_and(|idle| idle >= DOWNLOAD_ABANDONED_AGE)
+            && fs::remove_file(entry.path()).is_ok()
+        {
+            removed.add(rawtonic_fs::temp::Removed {
+                files: 1,
+                bytes: meta.len(),
+            });
+        }
+    }
     if removed.files > 0 {
         log::info!(
-            "AI: removed {} unfinished model download file(s) ({} bytes)",
+            "AI: removed {} unfinished model download file(s) ({} bytes) in {}",
             removed.files,
-            removed.bytes
+            removed.bytes,
+            models_dir.display()
         );
     }
     removed
@@ -5794,24 +5821,43 @@ mod model_fetch_tests {
         assert!(failed.is::<super::DownloadFailed>(), "{failed:#}");
     }
 
-    /// MODELDL1: the start sweep removes every temporary download file of
-    /// ours in the models folder, however new (a download a quit cut off a
-    /// moment ago), and nothing else.
+    /// MODELDL1: the sweep removes the temporary download files of ours no
+    /// download has written to for a minute (a download a quit cut off),
+    /// keeps one still being written (a live download, maybe of another
+    /// process) and never touches other files.
     #[test]
-    fn the_start_sweep_removes_only_our_download_leftovers() {
+    fn the_sweep_removes_only_our_abandoned_download_files() {
         let dir = tempfile::tempdir().unwrap();
         let leftover = dir
             .path()
             .join(".rawtonic-tmp-siglip2_text_ext.onnx.data-AbC123");
         std::fs::write(&leftover, b"partial").unwrap();
+        let live = dir.path().join(".rawtonic-tmp-sky.onnx-XyZ789");
+        std::fs::write(&live, b"live").unwrap();
         for other in ["model.onnx", ".tmpAbC123", "verified-files.tsv"] {
             std::fs::write(dir.path().join(other), b"keep").unwrap();
         }
         std::fs::create_dir(dir.path().join(".rawtonic-tmp-folder-x")).unwrap();
-        let removed = super::remove_download_leftovers(dir.path());
+        let now = std::time::SystemTime::now();
+        let old = now - super::DOWNLOAD_ABANDONED_AGE - Duration::from_secs(1);
+        for name in [
+            ".rawtonic-tmp-siglip2_text_ext.onnx.data-AbC123",
+            ".tmpAbC123",
+            "model.onnx",
+        ] {
+            std::fs::File::options()
+                .write(true)
+                .open(dir.path().join(name))
+                .unwrap()
+                .set_modified(old)
+                .unwrap();
+        }
+        let removed = super::remove_download_leftovers(dir.path(), now);
         assert_eq!(removed.files, 1);
         assert_eq!(removed.bytes, 7);
         assert!(!leftover.exists());
+        assert!(live.exists(), "a download still writing keeps its file");
+        std::fs::remove_file(&live).unwrap();
         let mut names: Vec<String> = std::fs::read_dir(dir.path())
             .unwrap()
             .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())

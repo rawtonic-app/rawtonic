@@ -3,88 +3,112 @@
 //! stops the download of that model at its next poll; the dropped download
 //! removes its temporary file (`VerifiedDownload`).
 //!
-//! A tool whose first download fails may fetch another form of the same
-//! model at once (the Core ML program falls back to the ONNX model, under
-//! the same name): a download of a cancelled model that starts within
-//! [`HOLD`] after the Cancel stops too, so one Cancel ends the whole load.
+//! Cancel belongs to the request that started the download: a tool whose
+//! first download stops may fetch another form of the same model in the
+//! same task (the Core ML program falls back to the ONNX model, under the
+//! same name), and that one stops too, so one Cancel ends the whole load.
+//! A new request (the photographer's next click runs in a task of its own)
+//! downloads again at once.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::sync::Mutex;
-use std::time::{Duration, Instant};
+use std::sync::atomic::{AtomicU64, Ordering};
 
-/// How long after a Cancel a new download of the same model is refused.
-pub(crate) const HOLD: Duration = Duration::from_secs(2);
-
-#[derive(Default)]
-struct Model {
-    /// Downloads of this model running now (each Activity entry's span).
-    active: usize,
-    cancelled_at: Option<Instant>,
+/// Which request a download belongs to: its tokio task, or the download
+/// alone outside a task.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum Request {
+    Task(tokio::task::Id),
+    Alone(u64),
 }
 
-static MODELS: Mutex<Option<HashMap<String, Model>>> = Mutex::new(None);
+/// The requests whose download of a model was cancelled kept at most (task
+/// ids are never reused, so an old entry only takes room).
+const CANCELLED_KEPT: usize = 256;
 
-fn with_model<T>(name: &str, f: impl FnOnce(&mut Model) -> T) -> T {
-    let mut models = MODELS.lock().unwrap_or_else(|e| e.into_inner());
-    let models = models.get_or_insert_with(HashMap::new);
-    f(models.entry(name.to_string()).or_default())
+#[derive(Default)]
+struct Downloads {
+    /// Running downloads by their token: the model's name and the request.
+    active: HashMap<u64, (String, Request)>,
+    /// (model, request) pairs cancelled, oldest first.
+    cancelled: VecDeque<(String, Request)>,
+}
+
+static DOWNLOADS: Mutex<Option<Downloads>> = Mutex::new(None);
+static NEXT: AtomicU64 = AtomicU64::new(1);
+
+fn with_downloads<T>(f: impl FnOnce(&mut Downloads) -> T) -> T {
+    let mut downloads = DOWNLOADS.lock().unwrap_or_else(|e| e.into_inner());
+    f(downloads.get_or_insert_with(Downloads::default))
+}
+
+fn is_cancelled(name: &str, request: Request) -> bool {
+    with_downloads(|d| {
+        d.cancelled
+            .iter()
+            .any(|(model, r)| *r == request && model == name)
+    })
 }
 
 /// One running download of a model, from its start event to its finish
 /// event: Cancel finds it by the model's name.
 pub(crate) struct Active {
+    token: u64,
     name: String,
-    started: Instant,
+    request: Request,
 }
 
 impl Active {
     pub fn begin(name: &str) -> Self {
-        with_model(name, |model| model.active += 1);
+        let token = NEXT.fetch_add(1, Ordering::Relaxed);
+        let request = tokio::task::try_id().map_or(Request::Alone(token), Request::Task);
+        with_downloads(|d| d.active.insert(token, (name.to_string(), request)));
         Self {
+            token,
             name: name.to_string(),
-            started: Instant::now(),
+            request,
         }
     }
 
-    /// Whether Cancel was asked for this download: after it started, or
-    /// less than [`HOLD`] before (tests; downloads poll `cancelled_flag`).
+    /// Whether Cancel was asked for this download or an earlier download of
+    /// the same model in the same request.
     #[cfg(test)]
     pub fn cancelled(&self) -> bool {
-        Self::cancelled_at(&self.name, self.started)
+        is_cancelled(&self.name, self.request)
     }
-}
 
-impl Active {
     /// [`Active::cancelled`] as a check of its own, not borrowing `self`.
     pub fn cancelled_flag(&self) -> impl Fn() -> bool + Send + Sync + 'static {
-        let (name, started) = (self.name.clone(), self.started);
-        move || Self::cancelled_at(&name, started)
-    }
-
-    fn cancelled_at(name: &str, started: Instant) -> bool {
-        with_model(name, |model| {
-            model.cancelled_at.is_some_and(|at| at + HOLD > started)
-        })
+        let (name, request) = (self.name.clone(), self.request);
+        move || is_cancelled(&name, request)
     }
 }
 
 impl Drop for Active {
     fn drop(&mut self) {
-        with_model(&self.name, |model| {
-            model.active = model.active.saturating_sub(1);
-        });
+        with_downloads(|d| d.active.remove(&self.token));
     }
 }
 
-/// Cancels the running download of `model` (its name in the download
+/// Cancels the running downloads of `model` (its name in the download
 /// events). Returns false when none runs, so a late click blocks nothing.
 pub(crate) fn cancel(model: &str) -> bool {
-    with_model(model, |entry| {
-        if entry.active == 0 {
-            return false;
+    with_downloads(|d| {
+        let requests: Vec<Request> = d
+            .active
+            .values()
+            .filter(|(name, _)| name == model)
+            .map(|(_, request)| *request)
+            .collect();
+        for request in &requests {
+            if !d.cancelled.iter().any(|(m, r)| r == request && m == model) {
+                d.cancelled.push_back((model.to_string(), *request));
+            }
         }
-        entry.cancelled_at = Some(Instant::now());
-        true
+        while d.cancelled.len() > CANCELLED_KEPT {
+            d.cancelled.pop_front();
+        }
+        !requests.is_empty()
     })
 }
 
@@ -100,35 +124,44 @@ pub fn cancel_model_download(model: String) -> bool {
 mod tests {
     use super::*;
 
-    /// Cancel stops the running download of that model only, and a download
-    /// of it that starts right after (a fallback) too; a Cancel with no
-    /// download running blocks nothing later.
+    /// Cancel stops the running download of that model only; a download of
+    /// it the same request starts next (a fallback) stops too, while a new
+    /// request (the next click) downloads at once; a Cancel with no download
+    /// running blocks nothing later.
     #[test]
-    fn cancel_reaches_the_running_download_and_its_fallback_only() {
-        let other = Active::begin("test other model");
-        assert!(!cancel("test idle model"));
-        let idle_later = Active::begin("test idle model");
-        assert!(!idle_later.cancelled());
+    fn cancel_reaches_the_request_and_its_fallback_but_not_the_next_click() {
+        tauri::async_runtime::block_on(async {
+            tokio::spawn(async {
+                let other = Active::begin("test other model");
+                assert!(!cancel("test idle model"));
+                assert!(!Active::begin("test idle model").cancelled());
 
-        let running = Active::begin("test model");
-        assert!(!running.cancelled());
-        assert!(cancel("test model"));
-        assert!(running.cancelled());
-        assert!(!other.cancelled());
-        drop(running);
-        let fallback = Active::begin("test model");
-        assert!(fallback.cancelled());
+                let running = Active::begin("test model");
+                assert!(!running.cancelled());
+                assert!(cancel("test model"));
+                assert!(running.cancelled());
+                assert!(!other.cancelled());
+                drop(running);
+                // The Core ML download stopped: the ONNX fallback in the
+                // same request stops as well.
+                assert!(Active::begin("test model").cancelled());
+            })
+            .await
+            .unwrap();
+            // The photographer's next click: a new request.
+            tokio::spawn(async { assert!(!Active::begin("test model").cancelled()) })
+                .await
+                .unwrap();
+        });
     }
 
-    /// Once [`HOLD`] has passed, a new download of a cancelled model runs.
+    /// Outside a task each download is its own request.
     #[test]
-    fn a_later_download_runs_after_the_hold() {
-        let first = Active::begin("test held model");
-        assert!(cancel("test held model"));
-        drop(first);
-        with_model("test held model", |model| {
-            model.cancelled_at = Some(Instant::now() - HOLD - Duration::from_millis(10));
-        });
-        assert!(!Active::begin("test held model").cancelled());
+    fn outside_a_task_a_cancel_reaches_that_download_only() {
+        let running = Active::begin("test lone model");
+        assert!(cancel("test lone model"));
+        assert!(running.cancelled());
+        drop(running);
+        assert!(!Active::begin("test lone model").cancelled());
     }
 }

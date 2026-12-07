@@ -30,6 +30,20 @@ function modelsReady() {
   notify.dismiss(EYE_MODELS_NOTICE);
 }
 
+/** Asks the open library's pass to take photographs not read yet (never
+ * downloading): a pass that starts shows the face models are there now
+ * (installed meanwhile, e.g. by Face retouch), and one that cannot shows
+ * they are still missing. */
+function lookAgain(directory: string) {
+  invoke(Invokes.StartEyeCheck, { directory, download: false, resume: false })
+    .then(() => {
+      if (useEyesStore.getState().modelsMissing) modelsReady();
+    })
+    .catch((error) => {
+      if (errorCode(error) === 'models_missing') useEyesStore.getState().setModelsMissing(true);
+    });
+}
+
 /** The photographer asked to check eyes: turns the background check on for
  * every library and starts it here, downloading the face models if they
  * are missing (an explicit request, PRIVACY.md). A failed or cancelled
@@ -93,7 +107,7 @@ export function useEyeCheck() {
   useEffect(() => {
     if (!directory || !enabled) return;
     const timer = setInterval(() => {
-      invoke(Invokes.StartEyeCheck, { directory, download: false, resume: false }).catch(() => {});
+      lookAgain(directory);
     }, BACKLOG_CHECK_MS);
     return () => clearInterval(timer);
   }, [directory, enabled]);
@@ -105,7 +119,7 @@ export function useEyeCheck() {
     }
     if (!directory || !enabled) return;
     const timer = setTimeout(() => {
-      invoke(Invokes.StartEyeCheck, { directory, download: false, resume: false }).catch(() => {});
+      lookAgain(directory);
     }, RESTART_DELAY_MS);
     return () => clearTimeout(timer);
     // `directory` and `enabled` start it above; only a new list asks here.

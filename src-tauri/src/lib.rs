@@ -518,8 +518,8 @@ fn start(args: Vec<String>) {
             if let Err(error) = storage::remove_models_on_start(&app_handle) {
                 log::error!("Pending model removal failed: {error}");
             }
-            if !is_headless && let Ok(models) = ai_processing::models_dir(&app_handle) {
-                ai_processing::remove_download_leftovers(&models);
+            if let Ok(models) = ai_processing::models_dir(&app_handle) {
+                ai_processing::remove_download_leftovers(&models, std::time::SystemTime::now());
             }
             storage::start_maintenance(app_handle.clone());
             if let Ok(cache_dir) = app_handle.path().app_cache_dir() {

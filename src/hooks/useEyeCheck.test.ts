@@ -129,3 +129,16 @@ it('keeps the offer to check eyes after a failed or cancelled model download, an
   expect(useEyesStore.getState().modelsMissing).toBe(false);
   expect(toast.dismiss).toHaveBeenCalledWith(EYE_MODELS_NOTICE);
 });
+
+it('settles the missing-models offer when a later look finds the models installed (MODELDL1 review)', async () => {
+  toast.dismiss.mockReset();
+  useEyesStore.setState({ modelsMissing: false });
+  mockInvoke.mockRejectedValueOnce({ code: 'models_missing', message: 'face-models-missing' });
+  renderHook(() => useEyeCheck());
+  await act(async () => vi.advanceTimersByTimeAsync(0));
+  expect(useEyesStore.getState().modelsMissing).toBe(true);
+  // Face retouch installed the face models meanwhile: the periodic look starts the pass.
+  await act(async () => vi.advanceTimersByTimeAsync(BACKLOG_CHECK_MS));
+  expect(useEyesStore.getState().modelsMissing).toBe(false);
+  expect(toast.dismiss).toHaveBeenCalledWith(EYE_MODELS_NOTICE);
+});
