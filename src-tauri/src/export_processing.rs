@@ -231,12 +231,13 @@ fn load_export_base_image_with_mapping(
                 format!("{source_path} uses AI Denoise, but its model is not available")
             })?;
         // The memory budget learns when its network runs.
+        let network = crate::memory_broker::Network::of_denoise(&denoise, ai.fast);
         Some(crate::memory_broker::counting_ai_denoise(
             match denoise_progress {
                 Some(progress) => denoise.with_progress(progress),
                 None => denoise,
             },
-            ai.fast,
+            network,
             rawtonic_runtime::memory_budget::Class::Export,
             first_run_counted,
         ))
@@ -2072,10 +2073,17 @@ fn export_photo_memory(
             let warm = taken
                 .as_ref()
                 .is_some_and(crate::memory_broker::ai_denoise_ran);
-            if ai.fast {
-                ExportDenoise::Fast { warm }
-            } else {
-                ExportDenoise::Full { warm }
+            // The X-Trans network alone for an X-Trans photo: its own
+            // figure (the denoiser need not be loaded yet).
+            let xtrans_only = ai.models_for_sensor(sensor)
+                == [
+                    Some(rawtonic_engine::image_loader::XTRANS_AI_DENOISE_MODEL),
+                    None,
+                ];
+            match crate::memory_broker::Network::of(xtrans_only, ai.fast) {
+                crate::memory_broker::Network::XTrans => ExportDenoise::XTrans,
+                crate::memory_broker::Network::Fast => ExportDenoise::Fast { warm },
+                crate::memory_broker::Network::Full => ExportDenoise::Full { warm },
             }
         }
     };
