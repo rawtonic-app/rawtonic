@@ -1,7 +1,10 @@
 /* Original Rawtonic workspace. Shade tokens remap chrome neutrals only.
    Per-declaration fallbacks preserve the incumbent Darkest palette exactly,
    including its subtle tints. Colour-wheel gradients encode data and stay fixed. */
-.studio-app {
+/* The top-layer host (notices, activity panel) sits in the body, outside the
+   workspace, while no modal dialog is open: it takes the same tokens. */
+.studio-app,
+.top-layer-host {
   font-family:
     system-ui,
     -apple-system,

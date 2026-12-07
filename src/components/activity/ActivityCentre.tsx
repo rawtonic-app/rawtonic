@@ -6,6 +6,7 @@ import { useTranslation } from 'react-i18next';
 import { activityDetails, activitySections, useActivityStore, type ActivityEntry } from '../../store/useActivityStore';
 import { showPhotos } from '../../activity/showPhotos';
 import { registerAppCommands } from '../../utils/appCommands';
+import { topLayerHost } from '../ui/topLayerHost';
 import { ProgressRing } from './ProgressRing';
 import './activity.css';
 
@@ -268,9 +269,10 @@ export default function ActivityCentre() {
           )}
         </button>
       )}
-      {/* In the page's body, not in the top bar, so that they work while the
-          bar is hidden (full screen). Live regions without a role: the
-          page's own status and alert elements stay the only ones. */}
+      {/* In the shared top-layer host, not in the top bar, so that they work
+          while the bar is hidden (full screen) and above a modal dialog
+          (Export). Live regions without a role: the page's own status and
+          alert elements stay the only ones. */}
       {createPortal(
         <>
           <span className="sr-only" aria-live="polite" aria-atomic="true">
@@ -280,7 +282,7 @@ export default function ActivityCentre() {
             {assertive}
           </span>
         </>,
-        document.body
+        topLayerHost()
       )}
       {open &&
         createPortal(
@@ -337,7 +339,7 @@ export default function ActivityCentre() {
               }
             />
           </div>,
-          document.body
+          topLayerHost()
         )}
     </span>
   );
