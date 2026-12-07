@@ -790,6 +790,46 @@
   }
  },
  {
+  "name": "manual CA without its key keeps whole-pixel sampling",
+  "pasted": {
+   "chromaticAberrationRedCyan": 5
+  },
+  "destination": {
+   "exposure": 1,
+   "manualCaVersion": 2
+  },
+  "expected": {
+   "chromaticAberrationRedCyan": 5,
+   "manualCaVersion": 1
+  }
+ },
+ {
+  "name": "manual CA without its key on a photo without an edit",
+  "pasted": {
+   "chromaticAberrationBlueYellow": -2
+  },
+  "destination": {},
+  "isNew": true,
+  "expected": {
+   "chromaticAberrationBlueYellow": -2,
+   "manualCaVersion": 1
+  }
+ },
+ {
+  "name": "manual CA at zero without its key states nothing",
+  "pasted": {
+   "chromaticAberrationRedCyan": 0,
+   "exposure": 0.5
+  },
+  "destination": {
+   "manualCaVersion": 2
+  },
+  "expected": {
+   "chromaticAberrationRedCyan": 0,
+   "exposure": 0.5
+  }
+ },
+ {
   "name": "manual CA blue/yellow outside the paste keeps the sampling",
   "pasted": {
    "chromaticAberrationRedCyan": 5,
