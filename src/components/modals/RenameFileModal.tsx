@@ -210,6 +210,7 @@ export default function RenameFileModal({ filesToRename, isOpen, onClose, onSave
             </Text>
             <input
               autoFocus
+              aria-label={t('modals.renameFile.newName')}
               className="w-full px-2 py-1.5"
               onChange={(e: React.ChangeEvent<HTMLInputElement>) => setNameTemplate(e.target.value)}
               onKeyDown={handleKeyDown}

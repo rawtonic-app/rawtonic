@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import '../i18n';
+import i18n from 'i18next';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { invoke } from '@tauri-apps/api/core';
 import { notify as toast } from '../activity/notify';
@@ -21,6 +22,20 @@ describe('export queue labels', () => {
     expect(label).toContain('/delivery/web');
     const withSource = exportJobLabel('Web', DEFAULT_RECIPE_DRAFT, 'jpg', '/out', ['C:\\photos\\a.CR3?vc=1']);
     expect(withSource).toBe('a.CR3 · Web · JPG · Full resolution · /out');
+  });
+  it('localizes the queued summary in English and German', async () => {
+    const previous = i18n.language;
+    try {
+      for (const [language, expected] of [
+        ['en', '2 photos · custom · JPG · Full resolution · /out'],
+        ['de', '2 Fotos · benutzerdefiniert · JPG · Volle Auflösung · /out']
+      ]) {
+        await i18n.changeLanguage(language);
+        expect(exportJobLabel(i18n.t('studio.export.dialogs.customName'), DEFAULT_RECIPE_DRAFT, 'jpg', '/out', ['a', 'b'])).toBe(expected);
+      }
+    } finally {
+      await i18n.changeLanguage(previous);
+    }
   });
   it('uses the size actually sent to the export engine', () => {
     const draft = { ...DEFAULT_RECIPE_DRAFT, resize: true, resizeMode: 'longEdge' as const, resizeValue: 9999999 };
