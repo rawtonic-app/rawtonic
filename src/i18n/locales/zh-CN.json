@@ -3440,6 +3440,7 @@
         "title": "蒙版叠加：何时以及如何显示蒙版"
       },
       "negative": {
+        "analysing": "正在查找片基和高光…",
         "analyzeFailed": "无法分析负片：{{error}}",
         "auto": "查找片基和高光",
         "autoHint": "在画幅边缘查找片基，在画幅内查找高光",
@@ -3452,6 +3453,7 @@
         "convertColor": "彩色负片",
         "densityBalance": "密度平衡",
         "filmBase": "片基",
+        "noAnalysis": "未能找到片基和高光。请检查裁剪区域是否包含底片画幅，然后重试。",
         "off": "胶片负片",
         "pickBase": "在未曝光的胶片（画幅之间）上吸取片基",
         "printExposure": "印放曝光",

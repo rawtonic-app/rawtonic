@@ -3545,6 +3545,7 @@
         "title": "Mask overlay: when and how masks are shown"
       },
       "negative": {
+        "analysing": "Finding the film base and highlights…",
         "analyzeFailed": "Could not analyze the negative: {{error}}",
         "auto": "Find film base and highlights",
         "autoHint": "Find the film base on the frame border and the highlights in the frame",
@@ -3557,6 +3558,7 @@
         "convertColor": "Color negative",
         "densityBalance": "Density balance",
         "filmBase": "Film base",
+        "noAnalysis": "Could not find the film base and highlights. Check that the crop includes the negative frame and try again.",
         "off": "Film negative",
         "pickBase": "Pick the film base on unexposed film (the rebate between frames)",
         "printExposure": "Print exposure",

@@ -3707,6 +3707,7 @@
         "title": "Superposició de màscara: quan i com es mostren les màscares"
       },
       "negative": {
+        "analysing": "S’estan cercant la base de la pel·lícula i les llums…",
         "analyzeFailed": "No s’ha pogut analitzar el negatiu: {{error}}",
         "auto": "Troba la base i les llums altes",
         "autoHint": "Troba la base de la pel·lícula a la vora del fotograma i les llums altes al fotograma",
@@ -3719,6 +3720,7 @@
         "convertColor": "Negatiu color",
         "densityBalance": "Equilibri de densitat",
         "filmBase": "Base de la pel·lícula",
+        "noAnalysis": "No s’han trobat la base de la pel·lícula i les llums. Comprova que el retall inclogui el fotograma del negatiu i torna-ho a provar.",
         "off": "Negatiu de pel·lícula",
         "pickBase": "Agafa la base de la pel·lícula en una zona sense exposar (l’espai entre fotogrames)",
         "printExposure": "Exposició de còpia",

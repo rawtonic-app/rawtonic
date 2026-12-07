@@ -3707,6 +3707,7 @@
         "title": "Superposition du masque : quand et comment les masques sont affichés"
       },
       "negative": {
+        "analysing": "Recherche de la base du film et des hautes lumières…",
         "analyzeFailed": "Impossible d’analyser le négatif : {{error}}",
         "auto": "Trouver la base et les hautes lumières",
         "autoHint": "Trouver la base du film sur le bord de la vue et les hautes lumières dans la vue",
@@ -3719,6 +3720,7 @@
         "convertColor": "Négatif couleur",
         "densityBalance": "Équilibre des densités",
         "filmBase": "Base du film",
+        "noAnalysis": "Impossible de trouver la base du film et les hautes lumières. Vérifiez que le recadrage contient le cadre du négatif et réessayez.",
         "off": "Négatif film",
         "pickBase": "Prélever la base du film sur une zone non exposée (l’intervalle entre les vues)",
         "printExposure": "Exposition du tirage",

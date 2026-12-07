@@ -61,10 +61,24 @@ export default function StudioNegative({
     const generation = negativeAnalysisGeneration();
     const started = useEditorStore.getState().adjustments;
     const hadTool = !!started.negative;
+    const stillCurrent = () =>
+      request === autoRequest.current &&
+      generation === negativeAnalysisGeneration() &&
+      useEditorStore.getState().selectedImage?.path === path;
     setAnalysing(true);
     try {
-      const next = await autoNegative(path, useEditorStore.getState().adjustments, type);
-      if (!next || request !== autoRequest.current || generation !== negativeAnalysisGeneration()) return;
+      const next = await autoNegative(path, started, type);
+      if (!stillCurrent()) return;
+      if (!next) {
+        const current = useEditorStore.getState().adjustments;
+        if (
+          current === started ||
+          (sameAnalysisInputs(current, started) && sameFilm(current.negative, started.negative))
+        ) {
+          notify.warn(t('studio.develop.negative.noAnalysis'));
+        }
+        return;
+      }
       setAdjustments((prev) => {
         // A first conversion lands only on the recipe it was asked for: a
         // reset or any other change meanwhile keeps the recipe as it is.
@@ -78,23 +92,32 @@ export default function StudioNegative({
         return { ...prev, negative: { ...prev.negative, base: next.base, highlight: next.highlight } };
       });
     } catch (error) {
-      notify.error(t('studio.develop.negative.analyzeFailed', { error: String(error) }));
+      if (stillCurrent()) notify.error(t('studio.develop.negative.analyzeFailed', { error: String(error) }));
     } finally {
       if (request === autoRequest.current) setAnalysing(false);
     }
   };
 
+  const analysisStatus = analysing && (
+    <p className="studio-metadata-note" role="status">
+      {t('studio.develop.negative.analysing')}
+    </p>
+  );
+
   if (!negative) {
     return (
-      <div className="studio-inline">
-        <span>{t('studio.develop.negative.off')}</span>
-        <button disabled={disabled || analysing || !path} onClick={() => void runAuto('color')}>
-          {t('studio.develop.negative.convertColor')}
-        </button>
-        <button disabled={disabled || analysing || !path} onClick={() => void runAuto('bw')}>
-          {t('studio.develop.negative.convertBw')}
-        </button>
-      </div>
+      <>
+        <div className="studio-inline">
+          <span>{t('studio.develop.negative.off')}</span>
+          <button disabled={disabled || analysing || !path} onClick={() => void runAuto('color')}>
+            {t('studio.develop.negative.convertColor')}
+          </button>
+          <button disabled={disabled || analysing || !path} onClick={() => void runAuto('bw')}>
+            {t('studio.develop.negative.convertBw')}
+          </button>
+        </div>
+        {analysisStatus}
+      </>
     );
   }
 
@@ -149,6 +172,7 @@ export default function StudioNegative({
           <Wand2 size={15} />
         </button>
       </div>
+      {analysisStatus}
       <AdjustmentControl
         label={t('studio.develop.negative.printExposure')}
         value={negative.exposure}
