@@ -596,11 +596,12 @@ pub(crate) const AI_DENOISE_FIRST_RUN_FAST_BYTES: u64 = 1_500 * MB;
 /// What the X-Trans network takes beyond the decode's per-pixel parts in
 /// every run, first or not (it keeps nothing of a run for the next): a 24 MP
 /// X-Trans RAF in Develop grew the app by 0.87–0.99 GB on the Linux CPU
-/// runtime (WINMEM1X, 10 first and 10 second runs) and by 0.91–1.03 GB on
-/// CUDA (WINMEM1C, 3 runs, the network loaded again for each), against the
-/// 0.94 GB of its 40 bytes per pixel (+0.08 GB at most) → 150 MB. Before, it
+/// runtime (WINMEM1X, 10 first and 10 second runs) and by 0.91–1.17 GB on
+/// CUDA (WINMEM1C, 4 runs; 1.17 GB in the first run of the session its GPU
+/// check handed over), against the 0.94 GB of its 40 bytes per pixel (+0.23
+/// GB at most) → 300 MB. Before, it
 /// was counted with the recipe's quality: 2.4 or 3.9 GB for one run.
-const AI_DENOISE_EVERY_RUN_XTRANS_BYTES: u64 = 150 * MB;
+const AI_DENOISE_EVERY_RUN_XTRANS_BYTES: u64 = 300 * MB;
 
 /// What the Fast network takes again in a later run, beyond its per-pixel
 /// part, after its first run's working memory was kept: on ONNX Runtime's
@@ -977,13 +978,13 @@ pub(crate) async fn reserve_denoise_load(
 /// with the network loaded on the CPU, whose session the check's CPU run
 /// borrows (WINMEM1C, Linux, RTX 3080, the CUDA check and the WebGPU check
 /// one after the other, the two together over the app before them): Fast
-/// 0.64–0.70 GB, X-Trans 0.65–0.68 GB (3 runs each), Full 3.52–3.76 GB (2
-/// runs; the CUDA check alone 3.02–3.04 GB, the WebGPU check up to 3.43
+/// 0.64–0.70 GB, X-Trans 0.65–0.80 GB (4 runs each), Full 3.52–3.76 GB (3
+/// runs; the CUDA check alone 3.02–3.21 GB, the WebGPU check up to 3.43
 /// GB). A fresh process that checks inside its first load grew by 1.14 /
 /// 1.20 / 3.53 GB, ONNX Runtime's start and a CPU session of its own
 /// included (the CLI's way).
 const FAST_DENOISE_CHECK_BYTES: u64 = 800 * MB;
-const XTRANS_DENOISE_CHECK_BYTES: u64 = 800 * MB;
+const XTRANS_DENOISE_CHECK_BYTES: u64 = 1_000 * MB;
 const FULL_DENOISE_CHECK_BYTES: u64 = 4_000 * MB;
 
 /// What an idle GPU check of the model file `file` holds: AI Denoise's
@@ -3769,8 +3770,8 @@ mod tests {
     }
 
     /// WINMEM1C: off macOS the X-Trans network counts a figure of its own
-    /// (a 24 MP RAF grew the app by at most 1.03 GB per run, its 40 bytes
-    /// per pixel and 0.08 GB), every run, instead of the recipe's quality
+    /// (a 24 MP RAF grew the app by at most 1.17 GB per run, its 40 bytes
+    /// per pixel and 0.23 GB), every run, instead of the recipe's quality
     /// (2.4 or 3.9 GB); macOS keeps counting the recipe's quality.
     #[test]
     fn the_xtrans_network_counts_its_own_figure() {
@@ -3788,8 +3789,8 @@ mod tests {
         for warm in [false, true] {
             assert_eq!(ai_denoise_decode_bytes(px, Network::XTrans, warm), per_run);
         }
-        assert!(per_run < 1_200 * MB, "{} MB", per_run / MB);
-        assert!(per_run > 1_030 * MB, "above the largest measured run");
+        assert!(per_run < 1_400 * MB, "{} MB", per_run / MB);
+        assert!(per_run > 1_171 * MB, "above the largest measured run");
         assert!(ai_denoise_decode_bytes(px, Network::Fast, false) > 2_000 * MB);
 
         // An export photo: no first run, so no request without it either.
@@ -3932,9 +3933,9 @@ mod tests {
         }
         assert!(idle_check_request("birefnet_subject.onnx", false, 0).is_none());
         // Each figure covers what its check was measured to take.
-        assert!(FAST_DENOISE_CHECK_BYTES > 700 * MB);
-        assert!(XTRANS_DENOISE_CHECK_BYTES > 680 * MB);
-        assert!(FULL_DENOISE_CHECK_BYTES > 3_760 * MB);
+        const { assert!(FAST_DENOISE_CHECK_BYTES > 700 * MB) };
+        const { assert!(XTRANS_DENOISE_CHECK_BYTES > 796 * MB) };
+        const { assert!(FULL_DENOISE_CHECK_BYTES > 3_760 * MB) };
     }
 
     /// G74/MEMUNL2: photos of an export run share a first run's reservation
