@@ -113,6 +113,9 @@ describe('Session workspace keyboard flows', () => {
       })
     );
     await waitFor(() => expect(navigate).toHaveBeenCalledWith(`${directory}${separator}Capture`, true));
+    expect(useLibraryStore.getState().subfolderDefaultRoot).toBe(
+      mode === 'session' ? directory : `${directory}${separator}Capture`
+    );
     expect(screen.getByText('Acme')).toBeTruthy();
     expect(localStorage.getItem('rawtonic.studio.layout')).toBe('tools-left');
   });

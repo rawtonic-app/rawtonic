@@ -42,6 +42,7 @@ import {
   type OfflineEntry,
   type Option
 } from '../ui/AppProperties';
+import { showsSubfolders } from '../../utils/subfolderView';
 import { useSettingsStore } from '../../store/useSettingsStore';
 import { useLibraryStore } from '../../store/useLibraryStore';
 import { useEditorStore } from '../../store/useEditorStore';
@@ -109,11 +110,11 @@ const MIN_FILTER = 2;
 const SORT_KEYS: FolderTreeSort['key'][] = ['name', 'created', 'modified', 'imageCount'];
 
 /** The trees filtered by folder name (when `filter` is set) and sorted. */
-function shapeTrees(list: FolderTree[], filter: string, sort: FolderTreeSort) {
+function shapeTrees(list: FolderTree[], filter: string, sort: FolderTreeSort, photoCount: RowContext['photoCount']) {
   const kept = filter
     ? list.map((tree) => filterFolderTree(tree, filter)).filter((tree): tree is FolderTree => tree !== null)
     : list;
-  return sortFolderTree(kept, sort);
+  return sortFolderTree(kept, sort, photoCount);
 }
 
 interface RowContext {
@@ -124,6 +125,7 @@ interface RowContext {
   /** Every folder is shown open (while a filter is typed). */
   allOpen: boolean;
   showCounts: boolean;
+  photoCount(node: FolderTree): number;
   /** Folders holding offline photographs (Lightroom marks them). */
   offline: OfflineFolder[];
   /** The tooltip of a folder gone from disk. */
@@ -157,6 +159,7 @@ function FolderRow({
   const pinned = useSettingsStore((s) => s.appSettings?.pinnedFolders?.includes(node.path) ?? false);
   const expanded = useLibraryStore((s) => s.expandedFolders.has(node.path));
   const path = node.path;
+  const count = context.photoCount(node);
   const children = (node.children ?? []).filter((child) => !isInternalSessionFolder(path, child.name, sessionRoot));
   const isLibraryTrash = !!sessionRoot && parent === sessionRoot && node.name === 'Trash';
   const open = allOpen || expanded;
@@ -385,7 +388,7 @@ function FolderRow({
             <Folder size={14} />
           )}
           <span>{node.label || node.name || path.split(/[\\/]/).pop()}</span>
-          {showCounts && (node.imageCount ?? 0) > 0 && <small>{node.imageCount}</small>}
+          {showCounts && count > 0 && <small>{count}</small>}
           {missingHere > 0 && (
             <small className="studio-folder-offline" title={t('offline.folders.offlineInside', { count: missingHere })}>
               {`?${missingHere}`}
@@ -595,20 +598,30 @@ export const StudioFolders = memo(function StudioFolders({
     (folder) => !listed.has(folder.path) && ![...listed].some((path) => isBelow(folder.path, path))
   );
 
+  const defaultRoot = useLibraryStore((s) => s.subfolderDefaultRoot);
+  const subfolderViews = useSettingsStore((s) => s.appSettings?.subfolderViews);
+  const libraryViewMode = useSettingsStore((s) => s.appSettings?.libraryViewMode);
+  const photoCount = useCallback(
+    (node: FolderTree) =>
+      (showsSubfolders(node.path, { subfolderViews, libraryViewMode }, defaultRoot)
+        ? node.imageCount
+        : node.directImageCount) ?? 0,
+    [defaultRoot, subfolderViews, libraryViewMode]
+  );
   const shownTrees = useMemo(
-    () => shapeTrees(libraryTrees, filtering ? filter : '', sort),
-    [libraryTrees, filter, filtering, sort]
+    () => shapeTrees(libraryTrees, filtering ? filter : '', sort, photoCount),
+    [libraryTrees, filter, filtering, sort, photoCount]
   );
   const shownPinned = useMemo(
-    () => shapeTrees(pinnedTrees, filtering ? filter : '', sort),
-    [pinnedTrees, filter, filtering, sort]
+    () => shapeTrees(pinnedTrees, filtering ? filter : '', sort, photoCount),
+    [pinnedTrees, filter, filtering, sort, photoCount]
   );
   const shownSections = useMemo(
     () =>
       sections
-        .map((section) => ({ ...section, trees: shapeTrees(section.trees, filtering ? filter : '', sort) }))
+        .map((section) => ({ ...section, trees: shapeTrees(section.trees, filtering ? filter : '', sort, photoCount) }))
         .filter((section) => !filtering || section.trees.length > 0),
-    [sections, filter, filtering, sort]
+    [sections, filter, filtering, sort, photoCount]
   );
 
   const missingTitle = (path: string) => {
@@ -630,6 +643,7 @@ export const StudioFolders = memo(function StudioFolders({
     // A filtered list shows the matches inside their parents.
     allOpen: filtering,
     // Session folders are always counted (folders.rs); elsewhere on request.
+    photoCount,
     showCounts: countsWanted || !!sessionRoot,
     offline,
     missingTitle,

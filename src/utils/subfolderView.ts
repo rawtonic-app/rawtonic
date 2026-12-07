@@ -2,7 +2,7 @@ import { type AppSettings, LibraryViewMode } from '../components/ui/AppPropertie
 
 /** Whether `folder`'s grid includes its subfolders' photos (Lightroom's Show
  * Photos in Subfolders): the user's choice for that folder, else on for
- * `defaultRoot` (a catalog's Photos root, whose photos sit in dated folders),
+ * `defaultRoot` (the session root or the catalog's Photos root),
  * else the inherited global view mode. */
 export function showsSubfolders(
   folder: string,

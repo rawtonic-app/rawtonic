@@ -801,10 +801,10 @@ export default function SessionWorkspace({ onNavigate, onSelectAlbum, nativeTitl
       }
       setSession(summary);
       openedLibrary();
-      // A catalog files its photographs in dated folders under Photos: that
-      // folder's grid includes them (Lightroom's Show Photos in Subfolders).
+      // The session root and the catalog's Photos root show their whole
+      // subtree by default, matching the folder count.
       const subfolderDefaultRoot =
-        summary.manifest.mode === 'catalog' ? await join(root, summary.manifest.capture) : null;
+        summary.manifest.mode === 'catalog' ? await join(root, summary.manifest.capture) : root;
       useLibraryStore.getState().setLibrary({
         sessionDirectory: root,
         libraryKind: summary.manifest.mode,

@@ -56,6 +56,7 @@ export function folderTree(mode: 'session' | 'catalog' = 'session', assets = 48)
     isDir: true,
     children: [],
     imageCount,
+    directImageCount: imageCount,
     hasSubdirs: false
   });
   const names =
@@ -73,7 +74,8 @@ export function folderTree(mode: 'session' | 'catalog' = 'session', assets = 48)
     name: 'Wedding Anna & Tom',
     path: SESSION_DIR,
     isDir: true,
-    imageCount: 0,
+    imageCount: assets + (mode === 'session' ? 10 : 4),
+    directImageCount: 0,
     hasSubdirs: true,
     children: names.map(([n, c]) => dir(n as string, c as number))
   };

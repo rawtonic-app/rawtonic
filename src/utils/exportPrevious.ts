@@ -3,7 +3,7 @@ import type { ExportPreset } from '../components/ui/ExportImportProperties';
 import { useLibraryStore } from '../store/useLibraryStore';
 import { useSettingsStore } from '../store/useSettingsStore';
 import { runExportJobs, type PlannedExport } from './runExportJobs';
-import type { RecipeDraft } from './exportRecipes';
+import { exportRecipeLabel, type RecipeDraft } from './exportRecipes';
 import { dirname } from './path';
 
 /**
@@ -71,8 +71,8 @@ export function exportPreviousState(paths: string[]): { enabled: boolean; hint?:
 export function lastExportSummary(): string | undefined {
   const last = lastExportFor(useLibraryStore.getState().sessionDirectory);
   if (!last) return undefined;
-  const names = last.jobs.map(
-    (job: { recipe: ExportPreset | null }) => job.recipe?.name ?? i18n.t('studio.export.dialogs.customName')
+  const names = last.jobs.map((job: { recipe: ExportPreset | null }) =>
+    job.recipe ? exportRecipeLabel(job.recipe, i18n.t) : i18n.t('studio.export.dialogs.customName')
   );
   return i18n.t('studio.export.previous.repeats', { recipes: names.join(', ') });
 }

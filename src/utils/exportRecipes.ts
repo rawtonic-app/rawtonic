@@ -1,3 +1,4 @@
+import type { TFunction } from 'i18next';
 import { translateLegacyExport, validSequenceStart } from './namingTemplates';
 import {
   BorderBasis,
@@ -208,6 +209,13 @@ export const resizeRange = (mode: ResizeMode) =>
 export const LAST_USED_RECIPE = '__last_used__';
 
 /** Saved recipes (Capture One's process recipes, Lightroom's export presets). */
+// Recipe names remain stable in settings and in filename templates.
+export function exportRecipeLabel(recipe: ExportPreset, t: TFunction): string {
+  if (recipe.id === 'default-hq') return t('studio.export.recipes.builtinHighQuality');
+  if (recipe.id === 'default-fast') return t('studio.export.recipes.builtinFastWeb');
+  return recipe.name;
+}
+
 export const savedRecipes = (presets: ExportPreset[] | undefined) =>
   (presets ?? []).filter((preset) => preset.id !== LAST_USED_RECIPE);
 

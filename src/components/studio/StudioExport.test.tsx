@@ -425,6 +425,22 @@ it('saves the form as a new recipe', () => {
   );
 });
 
+it('localizes built-in recipe names while keeping custom names and stored IDs', async () => {
+  await i18n.changeLanguage('de');
+  onTestFinished(() => i18n.changeLanguage('en').then(() => undefined));
+  const presets = [
+    presetFromDraft(DEFAULT_RECIPE_DRAFT, 'default-hq', 'High Quality'),
+    presetFromDraft(DEFAULT_RECIPE_DRAFT, 'default-fast', 'Fast (Web)'),
+    presetFromDraft(DEFAULT_RECIPE_DRAFT, 'custom', 'High Quality')
+  ];
+  useSettingsStore.setState({ appSettings: { exportPresets: presets } as AppSettings });
+  render(<StudioExport />);
+  for (const name of ['Hohe Qualität', 'Schnell (Web)', 'High Quality']) {
+    expect(screen.getByRole('button', { name })).toBeTruthy();
+  }
+  expect(useSettingsStore.getState().appSettings?.exportPresets).toEqual(presets);
+});
+
 // UXR4M-22: one click on × deleted a recipe at once, with no question and no
 // undo. It asks in the row, as deleting a preset does; Cancel is focused.
 it('asks before deleting a recipe and keeps it on Cancel', () => {

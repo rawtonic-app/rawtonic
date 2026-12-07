@@ -340,7 +340,7 @@ function MenuItem({ option, path, hideContextMenu }: MenuItemProps) {
           )}
           {/* VISCALM1: menus are text-first; only checks and colour labels, which carry state, show a mark. */}
           <span
-            className="truncate"
+            className={option.wrapLabel ? 'whitespace-normal [overflow-wrap:anywhere]' : 'truncate'}
             // Only a label the menu's widest size still cuts off gets its
             // full text as a tooltip. A row's own tooltip (why it is greyed
             // out, or what it will repeat) wins over that, also while it is

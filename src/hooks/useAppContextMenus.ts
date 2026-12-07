@@ -158,6 +158,7 @@ function exportPreviousItem(paths: string[]): Option {
   return {
     icon: Repeat,
     label: i18n.t('appMenu.items.export_previous'),
+    wrapLabel: true,
     shortcut: menuKey('export_previous'),
     disabled: !state.enabled,
     title: state.enabled ? lastExportSummary() : state.hint,

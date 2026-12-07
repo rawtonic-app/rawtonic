@@ -106,7 +106,16 @@ export function catalogTreePaths(view: CatalogFoldersView | null, rootPaths: str
 
 /** A folder known only from the library (not on disk now). */
 export function missingNode(path: string, imageCount?: number): FolderTree {
-  return { path, name: baseName(path), isDir: true, children: [], imageCount, hasSubdirs: false, missing: true };
+  return {
+    path,
+    name: baseName(path),
+    isDir: true,
+    children: [],
+    imageCount,
+    directImageCount: imageCount,
+    hasSubdirs: false,
+    missing: true
+  };
 }
 
 /** What is known of a folder gone from disk: registered photographs (catalog
@@ -125,7 +134,13 @@ interface MissingFolder {
 export function graftMissing(node: FolderTree, folder: MissingFolder): FolderTree {
   const target = pathKey(folder.path);
   if (target === pathKey(node.path)) {
-    return node.missing ? { ...node, imageCount: node.imageCount ?? folder.count } : node;
+    return node.missing
+      ? {
+          ...node,
+          imageCount: node.imageCount ?? folder.count,
+          directImageCount: node.directImageCount ?? folder.count
+        }
+      : node;
   }
   const rest = relativePathBelow(folder.path, node.path);
   if (rest === null) return node;
@@ -212,11 +227,12 @@ export function volumeSections(
  */
 export function withCatalogCounts(node: FolderTree, folders: Pick<CatalogFolder, 'path' | 'photos'>[]): FolderTree {
   const imageCount = folders
-    .filter((folder) => folder.path === node.path || isBelow(folder.path, node.path))
+    .filter((folder) => pathKey(folder.path) === pathKey(node.path) || isBelow(folder.path, node.path))
     .reduce((sum, folder) => sum + folder.photos, 0);
   return {
     ...node,
     imageCount,
+    directImageCount: folders.find((folder) => pathKey(folder.path) === pathKey(node.path))?.photos ?? 0,
     children: node.children?.map((child) => withCatalogCounts(child, folders))
   };
 }

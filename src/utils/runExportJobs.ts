@@ -8,7 +8,14 @@ import { useSettingsStore } from '../store/useSettingsStore';
 import { useLibraryStore } from '../store/useLibraryStore';
 import { useProcessStore } from '../store/useProcessStore';
 import { currentEditForExport, useEditorStore } from '../store/useEditorStore';
-import { exportSettingsFromDraft, savedRecipes, sizeLimitKb, subfolderName, type RecipeDraft } from './exportRecipes';
+import {
+  exportSettingsFromDraft,
+  exportRecipeLabel,
+  savedRecipes,
+  sizeLimitKb,
+  subfolderName,
+  type RecipeDraft
+} from './exportRecipes';
 import { exportJobLabel } from './exportFeedback';
 import { noteTool } from '../components/contribute/usageStats';
 import { flushRecipeSaves } from '../hooks/useEditorActions';
@@ -232,7 +239,7 @@ export async function runExportJobs(
       const destination = await destinationFor(
         job.draft,
         job.outputFormat,
-        job.recipe?.name ?? t('studio.export.dialogs.customName'),
+        job.recipe ? exportRecipeLabel(job.recipe, t) : t('studio.export.dialogs.customName'),
         paths.length === 1 && !job.recipe,
         job.recipe?.name ?? ''
       );
@@ -257,7 +264,7 @@ export async function runExportJobs(
       asked.push({
         paths,
         displayLabel: exportJobLabel(
-          job.recipe?.name ?? t('studio.export.dialogs.customName'),
+          job.recipe ? exportRecipeLabel(job.recipe, t) : t('studio.export.dialogs.customName'),
           { ...job.draft, format: outputFormat },
           outputFormat,
           destination.path,
