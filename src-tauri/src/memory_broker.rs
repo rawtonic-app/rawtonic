@@ -776,6 +776,8 @@ const FULL_DENOISE_LOAD_CPU_BYTES: u64 = 150 * MB;
 /// The AI Denoise network a load reserves for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum DenoiseLoad {
+    // Only the ONNX loader builds it, and macOS loads Full through Core ML.
+    #[cfg_attr(target_os = "macos", allow(dead_code))]
     Full,
     Fast,
 }
