@@ -29,15 +29,19 @@ function isModal(element: Element): element is HTMLDialogElement {
 }
 
 function place(): void {
-  if (!host) return;
-  const open = Array.from(document.querySelectorAll('dialog[open]')).filter(isModal);
+  const own = host;
+  if (!own) return;
+  // Not a dialog the host itself holds (the release notes of the update notice).
+  const open = Array.from(document.querySelectorAll('dialog[open]')).filter(
+    (dialog): dialog is HTMLDialogElement => isModal(dialog) && !own.contains(dialog)
+  );
   stack = stack.filter((dialog) => open.includes(dialog));
   for (const dialog of open) if (!stack.includes(dialog)) stack.push(dialog);
   const target: HTMLElement = stack[stack.length - 1] ?? document.body;
-  if (host.parentElement === target) return;
+  if (own.parentElement === target) return;
   const focused = document.activeElement;
-  const keep = focused instanceof HTMLElement && host.contains(focused) ? focused : null;
-  target.appendChild(host);
+  const keep = focused instanceof HTMLElement && own.contains(focused) ? focused : null;
+  target.appendChild(own);
   keep?.focus({ preventScroll: true });
 }
 

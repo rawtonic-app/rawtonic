@@ -105,3 +105,20 @@ it('keeps keyboard focus inside the notices when the host moves', async () => {
   await waitFor(() => expect(host.parentElement).toBe(dialog));
   expect(document.activeElement).toBe(close);
 });
+
+it('a modal dialog that the host itself holds (release notes of the update notice) leaves it where it is', async () => {
+  render(<AppNotices />);
+  const host = topLayerHost();
+  const notes = document.createElement('dialog');
+  host.appendChild(notes);
+  const failed = vi.fn();
+  window.addEventListener('error', failed);
+  notes.showModal();
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  });
+  window.removeEventListener('error', failed);
+  expect(failed).not.toHaveBeenCalled();
+  expect(host.parentElement).toBe(document.body);
+  expect(notes.parentElement).toBe(host);
+});

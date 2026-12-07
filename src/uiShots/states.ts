@@ -3,6 +3,7 @@
 // else by setting the store the control sets. `settings` are the preferences the app starts with.
 import { Panel } from '../components/ui/AppProperties';
 import { notify } from '../activity/notify';
+import { useActivityStore } from '../store/useActivityStore';
 import { useExportCollisionStore } from '../store/useExportCollisionStore';
 import { useCopySettingsDialog } from '../components/studio/CopySettingsDialog';
 import { INITIAL_ADJUSTMENTS, INITIAL_MASK_CONTAINER } from '../utils/adjustments';
@@ -495,7 +496,9 @@ export const STATES: UiState[] = [
       await command('toggle_export');
       await notify.info('DSC_1001.nefx cannot be opened: this file format is not supported yet.', { autoClose: false });
       await wait(300);
-      await command('show_activity');
+      // As a finished background task does (useTauriListeners): the toolbar button and the
+      // shortcut are blocked behind the modal.
+      useActivityStore.getState().setOpen(true);
     },
     { fixtures: ['cannot be opened'] }
   ),
