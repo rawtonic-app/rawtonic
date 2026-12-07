@@ -9391,13 +9391,22 @@ fn apply_clarity_dehaze_v6(display: vec3<f32>, clarity: f32, dehaze: f32) -> vec
 // keeps growing beyond +50 / +50. Camera Raw at +100 / +100 darkens L* 20–50
 // by 7–9 L* more than version 6 and pulls the shadows towards black itself
 // (its slope in L* 10–20 is 0.16, 90 photos, Camera Raw 19.0), so this
-// curve moves black's neighbourhood too (L* 10 by −1.76 at +50 / +50) and
+// curve moves black's neighbourhood too, but only beyond +50 / +50, and
 // ends at L* 60 (to L* 70 it made +50 / +50's L* 50–70 1.5 L* too dark).
-// With p = C/50·D/50 (at most 4, +100 / +100) the factor is p up to 1 and
-// p^0.7 above, so the scaled slope stays at least 0.53 and tones keep their
-// order. Shape and exponent were chosen on the photo gate's 45 tuning photos
-// at +50 / +50, +100 / +50, +50 / +100 and +100 / +100.
+// With p = C/50·D/50 (at most 4, +100 / +100) the factor g is p up to 1 and
+// p^0.7 above. Every knot is scaled by g except L* 10's, which takes
+// g − 1 (0 up to +50 / +50): there L* 0–10 stay as version 6 leaves them
+// (moving them, CLDH5's first build clipped 1.1 pp more shadows on the
+// gate's c043 at +50 / +50, task CLDH6). The scaled slope stays at least
+// 0.36 (at +100 / +100 in L* 10–20; Camera Raw's own there is 0.16), so
+// tones keep their order. Shape and exponent were chosen on the photo gate's
+// 45 tuning photos at +50 / +50, +100 / +50, +50 / +100 and +100 / +100.
 const CLDH7_S = array<f32, 11>(0.0, -1.76, -3.51, -3.83, -3.41, -1.89, 0.0, 0.0, 0.0, 0.0, 0.0);
+
+// Knot `j` of `CLDH7_S` at factor `g` (L* 10's only beyond +50 / +50).
+fn cldh7_knot(j: u32, g: f32) -> f32 {
+    return CLDH7_S[j] * select(g, max(g - 1.0, 0.0), j == 1u);
+}
 
 fn apply_clarity_dehaze_v7(display: vec3<f32>, clarity: f32, dehaze: f32) -> vec3<f32> {
     let rgb = decode_signed(display);
@@ -9410,7 +9419,7 @@ fn apply_clarity_dehaze_v7(display: vec3<f32>, clarity: f32, dehaze: f32) -> vec
     let i = min(u32(x), 9u);
     let p = min((clarity / 50.0) * (dehaze / 50.0), 4.0);
     let g = select(p, pow(p, 0.7), p > 1.0);
-    let shift = g * mix(CLDH7_S[i], CLDH7_S[i + 1u], x - f32(i));
+    let shift = mix(cldh7_knot(i, g), cldh7_knot(i + 1u, g), x - f32(i));
     return encode_signed(rgb * (luma_of_lstar(max(l + shift, 0.0)) / y));
 }
 

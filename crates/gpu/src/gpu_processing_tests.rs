@@ -30237,7 +30237,8 @@ fn dehaze_version_6_darkens_raised_clarity_with_dehaze_only() {
 /// Dehaze version 7 (`apply_clarity_dehaze_v7`, task CLDH5): the interaction
 /// of raised Clarity and Dehaze keeps growing beyond +50 / +50, so +100 /
 /// +100 darkens L* 20–50 clearly more than version 6; tones keep their order,
-/// nothing goes to black, L* 60 and up stay as version 5 leaves them, and
+/// nothing goes to black, L* 60 and up (and up to +50 / +50 L* 0–10) stay as
+/// version 5 leaves them, and
 /// every combination without the interaction renders as version 6 (notes:
 /// benchmark-results/cldh4-2026-12-07).
 #[test]
@@ -30329,9 +30330,19 @@ fn dehaze_version_7_grows_the_clarity_dehaze_interaction() {
                 "{both}: version 7 reverses tones: channel {c} falls {ev:.3} EV over {k} steps at {x} ({excess:.1}× the limit)"
             );
         }
+        // Up to +50 / +50 near black (L* below 10) stays as version 5 leaves
+        // it (task CLDH6: moving it clipped shadows on the photo gate's c043).
+        let up_to_half =
+            both["clarity"].as_f64().unwrap() * both["dehaze"].as_f64().unwrap() <= 2500.0;
         for x in 0..width as usize {
             let (l5, l7) = (lstar(&v5, x), lstar(&v7, x));
-            // The scaled curve's slope stays at least 0.53 (0.5 with margin).
+            if up_to_half && l5 < 9.5 {
+                assert!(
+                    (l7 - l5).abs() < 0.05,
+                    "{both}: column {x} near black moves (version 5 L* {l5:.2}, version 7 {l7:.2})"
+                );
+            }
+            // The scaled curve's slope stays at least 0.36.
             assert!(
                 l5 < 2.0 || l7 > 0.5 * l5,
                 "{both}: column {x} goes to black (version 5 L* {l5:.2}, version 7 {l7:.2})"

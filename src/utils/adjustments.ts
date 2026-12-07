@@ -866,7 +866,8 @@ export interface Adjustments extends Omit<RecipeKeys, HeldRecipeKey>, Required<P
   structureVersion?: number;
   /** Dehaze response (crates/engine/src/image_processing.rs
    * `DEHAZE_VERSION`): 7 = as 6 with a reshaped interaction curve that keeps
-   * growing beyond +50 / +50 (measured to +100 / +100) and may move black;
+   * growing beyond +50 / +50 (measured to +100 / +100) and there moves the
+   * tones next to black;
    * 6 = as 5, and where Clarity (version 5) and Dehaze
    * are both raised on a RAW under the Camera Raw look, L* 10–60 darken as
    * Camera Raw's combination does (more than its two parts; measured only at
