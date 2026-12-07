@@ -1,0 +1,2 @@
+### Fixes
+- **AI Denoise at Full quality tells you when it needs more memory than your computer has free.** Under the quality choice, Develop now says how much memory Full needs for the open photo when that is more than is free, so you can pick Fast before a long run slows the computer down. On Windows and Linux, the app also plans Full's memory from what it really uses there (about 4 GB for a 24 MP photo instead of the 8.5 GB measured on a Mac), and loading the Full model takes its turn in the app's memory planning like Fast.

@@ -471,7 +471,6 @@ async fn load(
     cache: PathBuf,
     download: bool,
 ) -> Result<rawtonic_denoise::MatchFilter, CommandError> {
-    crate::ai_processing::ensure_runtime()?;
     let file = rawtonic_denoise::ONNX_MODEL;
     ensure_onnx_file(
         app_handle,
@@ -482,6 +481,19 @@ async fn load(
         download,
     )
     .await?;
+    // Reserved as the Fast network's load is (`load_fast`, G74/AIMEM10):
+    // once the file is there, by the policy alone, held to the end of the
+    // load, ONNX Runtime's own start inside the grant (WINMEM1).
+    let _load_memory = crate::memory_broker::reserve_denoise_load(
+        crate::memory_broker::DenoiseLoad::Full,
+        rawtonic_onnx::models_run_on_cpu_only(),
+        || crate::load_cancel::load_cancelled().then_some("cancelled"),
+    )
+    .await;
+    if _load_memory.is_none() {
+        return Err(CommandError::from("the export was cancelled".to_string()));
+    }
+    crate::ai_processing::ensure_runtime()?;
     let model = models.join(file);
     tokio::task::spawn_blocking(move || {
         rawtonic_denoise::MatchFilter::onnx(&model, Some(cache))
@@ -520,7 +532,8 @@ async fn load_fast(
     // the policy alone: asking whether a GPU runs it would start ONNX
     // Runtime and the provider first, which the figure includes. Held to the
     // end of the load.
-    let _load_memory = crate::memory_broker::reserve_fast_denoise_load(
+    let _load_memory = crate::memory_broker::reserve_denoise_load(
+        crate::memory_broker::DenoiseLoad::Fast,
         rawtonic_onnx::models_run_on_cpu_only(),
         || crate::load_cancel::load_cancelled().then_some("cancelled"),
     )
@@ -641,6 +654,61 @@ pub async fn ai_denoise_default_quality(app_handle: tauri::AppHandle) -> Result<
     })
     .await
     .map_err(|e| e.to_string())
+}
+
+/// What AI Denoise at Full quality needs while it runs on a photo in
+/// Develop, beside the memory free now: told to the photographer only when
+/// it is more (`ai_denoise_full_memory`). The run itself is not stopped or
+/// changed: the recipe's quality renders on every machine.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FullDenoiseMemory {
+    pub need_mb: u64,
+    pub available_mb: u64,
+}
+
+/// The note for a Full run that needs `need` bytes with `available` free:
+/// None when it fits.
+fn full_memory_short(need: u64, available: u64) -> Option<FullDenoiseMemory> {
+    (need > available).then_some(FullDenoiseMemory {
+        need_mb: need / 1_000_000,
+        available_mb: available / 1_000_000,
+    })
+}
+
+/// Whether a Full network loaded now has run this session (its first run's
+/// working memory is taken already, `memory_broker::denoiser_ran`).
+fn full_network_ran(ai_state: &AiState) -> bool {
+    let full_slots = if cfg!(target_os = "macos") {
+        0..=1
+    } else {
+        0..=0
+    };
+    let denoisers = lock_recover(&ai_state.denoisers);
+    full_slots
+        .filter_map(|slot| denoisers[slot].as_ref())
+        .any(crate::memory_broker::denoiser_ran)
+}
+
+/// Whether AI Denoise at Full quality would need more memory for the photo
+/// at `path` than is free now (WINMEM1: on a 15 GB Windows laptop a 24 MP
+/// Full run took the app to 5.9 GiB for 9 minutes without a word): the
+/// estimate Develop's decode holds (`memory_broker::hold_ai_denoise_decode`)
+/// against the system's available memory. None when it fits or the photo's
+/// size is unknown. The editor shows it beside the quality choice, so the
+/// photographer can pick Fast before the run squeezes the computer.
+#[tauri::command]
+pub async fn ai_denoise_full_memory(
+    path: String,
+    app_handle: tauri::AppHandle,
+) -> Option<FullDenoiseMemory> {
+    let warm = full_network_ran(&app_handle.state::<AiState>());
+    let pixels =
+        tokio::task::spawn_blocking(move || crate::memory_broker::photo_pixels(Path::new(&path)))
+            .await
+            .ok()??;
+    let need = crate::memory_broker::ai_denoise_decode_bytes(pixels, false, warm);
+    full_memory_short(need, crate::memory_pressure::reading().available)
 }
 
 /// Like [`option_for`], but never downloads missing models (PRIVACY.md): used
@@ -855,7 +923,9 @@ pub async fn sensor_kind(source: &Path) -> SensorKind {
 
 #[cfg(test)]
 mod tests {
-    use super::{IDLE_UNLOAD, keep, keep_for_photo, loaded, unload_at};
+    use super::{
+        FullDenoiseMemory, IDLE_UNLOAD, full_memory_short, keep, keep_for_photo, loaded, unload_at,
+    };
     use crate::state::ai::AiState;
     use crate::state::lock::lock_recover;
     use rawtonic_engine::image_loader::{
@@ -1131,6 +1201,22 @@ mod tests {
         assert_eq!(
             default_quality(None, || on_cpu_of(true, true, unasked)),
             "full"
+        );
+    }
+
+    /// WINMEM1: a Full run is told only when its estimate is more than the
+    /// memory free, in decimal MB; one that fits says nothing.
+    #[test]
+    fn a_full_run_is_told_only_when_it_needs_more_than_is_free() {
+        let gb = 1_000_000_000;
+        assert_eq!(full_memory_short(4 * gb, 9 * gb), None);
+        assert_eq!(full_memory_short(4 * gb, 4 * gb), None);
+        assert_eq!(
+            full_memory_short(8 * gb + 480_000_000, 5 * gb + 590_000_000),
+            Some(FullDenoiseMemory {
+                need_mb: 8_480,
+                available_mb: 5_590
+            })
         );
     }
 

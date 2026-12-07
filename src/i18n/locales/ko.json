@@ -3463,6 +3463,7 @@
         "colorDetailAria": "색상 노이즈 디테일",
         "colorSmoothnessAria": "색상 노이즈 부드럽게",
         "denoising": "RAW 노이즈를 제거하는 중… 처음에는 30초 정도 걸립니다.",
+        "fullMemoryHint": "이 사진의 전체 품질에는 약 {{need}} GB의 메모리가 필요하며, 지금 남은 {{free}} GB보다 많습니다. 처리 중에는 컴퓨터가 느려질 수 있습니다. 빠름은 훨씬 적게 필요합니다.",
         "lumaContrastAria": "휘도 노이즈 대비",
         "lumaDetailAria": "휘도 노이즈 디테일",
         "quality": "품질",

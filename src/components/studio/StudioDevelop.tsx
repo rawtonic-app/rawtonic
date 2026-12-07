@@ -27,6 +27,7 @@ import { layersInToneVersion, toneSliderIn, toneVersionAfterReset } from '../../
 import { storedSliderValue, withAiDenoiseQualityOnTurnOn, withXTransAiDenoiseVersion } from '../../utils/aiDenoise';
 import { useRawSensorKind } from '../../hooks/useRawSensorKind';
 import { useAiDenoiseDefaultQuality } from '../../hooks/useAiDenoiseDefaultQuality';
+import { useAiDenoiseFullMemory } from '../../hooks/useAiDenoiseFullMemory';
 import type { AiDenoiseQuality } from '../ui/AppProperties';
 import { useUIStore } from '../../store/useUIStore';
 import { useSettingsStore } from '../../store/useSettingsStore';
@@ -1081,7 +1082,7 @@ export function PointCurve({
 }
 
 export default function StudioDevelop() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   // The open photo's camera, for the "Set as default for <camera>" menus.
   useOpenPhotoCamera();
   const appSettings = useSettingsStore((s) => s.appSettings);
@@ -1260,6 +1261,13 @@ export default function StudioDevelop() {
   // without one renders Full; otherwise what turning it on will give.
   const shownAiDenoiseQuality: AiDenoiseQuality =
     adjustments.aiDenoiseQuality ?? ((adjustments.aiDenoise ?? 0) > 0 ? 'full' : (aiDenoiseDefault ?? 'full'));
+  // Full shown on a Bayer RAW: told when it would need more memory than is
+  // free now (WINMEM1), so Fast can be picked before the run.
+  const fullDenoiseMemory = useAiDenoiseFullMemory(
+    selectedImage?.path,
+    Boolean(selectedImage?.isRaw) && sensor === 'bayer' && shownAiDenoiseQuality === 'full'
+  );
+  const gigabytes = (mb: number) => (mb / 1000).toLocaleString(i18n.language, { maximumFractionDigits: 1 });
   // One callback per value for the sliders, calling this render's `change`:
   // the memoized controls then skip re-rendering while another slider moves.
   const latestChange = useRef(change);
@@ -2302,6 +2310,14 @@ export default function StudioDevelop() {
                               ? 'studio.develop.noise.qualityFastHint'
                               : 'studio.develop.noise.qualityFullHint'
                           )}
+                        </p>
+                      )}
+                      {!sensorDeferred && shownAiDenoiseQuality === 'full' && fullDenoiseMemory && (
+                        <p className="studio-help" role="status">
+                          {t('studio.develop.noise.fullMemoryHint', {
+                            need: gigabytes(fullDenoiseMemory.needMb),
+                            free: gigabytes(fullDenoiseMemory.availableMb)
+                          })}
                         </p>
                       )}
                     </>
