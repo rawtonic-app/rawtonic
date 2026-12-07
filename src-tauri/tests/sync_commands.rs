@@ -152,6 +152,10 @@ const SYNC_COMMANDS: &[(&str, &str)] = &[
         "in-memory state behind a short lock; no I/O",
     ),
     (
+        "note_ai_masking_tools",
+        "in-memory state behind a short lock; no I/O",
+    ),
+    (
         "prepare_embedded_stills",
         "in-memory state behind a short lock; no I/O",
     ),
