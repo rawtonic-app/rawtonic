@@ -582,6 +582,11 @@ async fn fill_large_hole(
     };
     let model = match loaded {
         Ok(model) => model,
+        // Its download cancelled in the Activity (`model_cancel`): the
+        // removal stops, no other model fills in (MODELDL1).
+        Err(e) if e.chain().any(|c| c.is::<rawtonic_runtime::Cancelled>()) => {
+            return Err(crate::ai_commands::task_cancelled());
+        }
         Err(e) => {
             log::warn!("AI fill: Moebius unavailable ({e:#}); MI-GAN guides the fill");
             let offline = e.downcast_ref::<ai_processing::DownloadFailed>().is_some();

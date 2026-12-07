@@ -3,7 +3,12 @@ import '../i18n';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { act, cleanup, renderHook } from '@testing-library/react';
 import { invoke } from '@tauri-apps/api/core';
-import { CONTENT_DELAY_MS, CONTENT_PROGRESS_RERANK_MS, useContentSearch } from './useContentSearch';
+import {
+  CONTENT_DELAY_MS,
+  CONTENT_PROGRESS_RERANK_MS,
+  downloadSearchModel,
+  useContentSearch
+} from './useContentSearch';
 import { useLibraryStore } from '../store/useLibraryStore';
 import { useSettingsStore } from '../store/useSettingsStore';
 import { Invokes, type AppSettings, type ImageFile } from '../components/ui/AppProperties';
@@ -138,4 +143,24 @@ it('ranks during the first index although no ranking could be made before', asyn
   );
   await act(async () => vi.advanceTimersByTimeAsync(CONTENT_DELAY_MS));
   expect(useLibraryStore.getState().contentRanking?.ranks.size).toBe(2);
+});
+
+it('shows a failed search model download as our sentence, a cancelled one not at all (MODELDL1)', async () => {
+  const raw = 'error sending request for url (https://github.com/x/siglip2_vision.onnx): os error 61';
+  mockInvoke.mockImplementation(async (command) => {
+    if (command === Invokes.ContentSearchDownload) throw { code: 'download_failed', message: raw };
+    return undefined;
+  });
+  await downloadSearchModel('/Job');
+  expect(toast.error).toHaveBeenCalledTimes(1);
+  expect(toast.error.mock.calls[0][0]).toBe(
+    'The model could not be downloaded. Check the internet connection and try again.'
+  );
+  expect(toast.error.mock.calls[0][1]).toMatchObject({ detail: raw });
+  mockInvoke.mockImplementation(async (command) => {
+    if (command === Invokes.ContentSearchDownload) throw { code: 'cancelled', message: 'The download was cancelled' };
+    return undefined;
+  });
+  await downloadSearchModel('/Job');
+  expect(toast.error).toHaveBeenCalledTimes(1);
 });

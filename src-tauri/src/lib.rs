@@ -88,6 +88,7 @@ mod mask_generation;
 mod memory_broker;
 mod memory_pressure;
 mod merges;
+mod model_cancel;
 mod moebius;
 mod monitor_profile;
 mod multi_view;
@@ -516,6 +517,9 @@ fn start(args: Vec<String>) {
             content_search::announce_to(app_handle.clone());
             if let Err(error) = storage::remove_models_on_start(&app_handle) {
                 log::error!("Pending model removal failed: {error}");
+            }
+            if let Ok(models) = ai_processing::models_dir(&app_handle) {
+                ai_processing::remove_download_leftovers(&models, std::time::SystemTime::now());
             }
             storage::start_maintenance(app_handle.clone());
             if let Ok(cache_dir) = app_handle.path().app_cache_dir() {
@@ -1244,6 +1248,7 @@ fn start(args: Vec<String>) {
             content_search::content_search_rank,
             face_eyes::start_eye_check,
             face_eyes::stop_eye_check,
+            model_cancel::cancel_model_download,
             face_eyes::photo_eyes,
             face_eyes::photo_eye_summaries,
             face_eyes::set_face_eyes,

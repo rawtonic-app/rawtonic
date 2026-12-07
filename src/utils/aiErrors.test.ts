@@ -69,6 +69,18 @@ describe('AI errors', () => {
     expect(toast.error).toHaveBeenLastCalledWith('AI Sky Mask Failed: out of memory', { source: 'ai' });
   });
 
+  it('shows a failed model download as our sentence with the technical text as detail (MODELDL1)', () => {
+    const raw = 'error sending request for url (https://github.com/x/sky.onnx): client error (Connect): os error 61';
+    toastAiError({ code: 'download_failed', message: raw }, `AI Sky Mask Failed: ${raw}`);
+    expect(toast.error).toHaveBeenCalledWith(
+      'The model could not be downloaded. Check the internet connection and try again.',
+      { source: 'ai', detail: raw }
+    );
+    toast.error.mockReset();
+    toastAiError({ code: 'cancelled', message: 'The download was cancelled' }, 'AI Sky Mask Failed');
+    expect(toast.error).not.toHaveBeenCalled();
+  });
+
   it('reports a missing runtime for background work once per session, and nothing else', () => {
     noteBackgroundAiError('Failed to read directory');
     expect(toast.error).not.toHaveBeenCalled();

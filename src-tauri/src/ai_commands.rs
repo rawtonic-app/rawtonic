@@ -4087,15 +4087,17 @@ pub async fn generate_relight_depth(
     state: tauri::State<'_, AppState>,
     ai_state: tauri::State<'_, AiState>,
     app_handle: tauri::AppHandle,
-) -> Result<serde_json::Value, String> {
+) -> Result<serde_json::Value, CommandError> {
     // Capture the source before awaiting model initialization.
     let (source, is_raw) = crate::editor_preview::original_source(&state).await?;
     ai_state.lifecycle.touch();
     let running = ai_state.lifecycle.run();
     let _turn = crate::ai_lifecycle::turn(true).await;
+    // Keeps its code: a failed model download shows the tools' one
+    // sentence, a cancelled one nothing (MODELDL1).
     let model = crate::ai_processing::get_or_init_relight_model(&app_handle, &ai_state)
         .await
-        .map_err(|e| e.to_string())?;
+        .map_err(CommandError::chain)?;
     // Facial relief only refines the depth; without the face models (or if
     // they fail on this photo) the scene depth alone still lights it.
     let face_models = crate::ai_faces::models(&app_handle, true)

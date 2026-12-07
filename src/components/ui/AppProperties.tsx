@@ -118,6 +118,7 @@ export enum Invokes {
   BeginImageListing = 'begin_image_listing',
   NextImageListingPage = 'next_image_listing_page',
   CancelImageListing = 'cancel_image_listing',
+  CancelModelDownload = 'cancel_model_download',
   AddTagForPaths = 'add_tag_for_paths',
   ApplyAdjustments = 'apply_adjustments',
   ApplyAdjustmentsToPaths = 'apply_adjustments_to_paths',
