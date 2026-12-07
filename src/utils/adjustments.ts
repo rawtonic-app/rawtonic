@@ -622,6 +622,81 @@ export const withNewGrainStructure = <T extends Partial<Adjustments>>(previous: 
   return grain;
 };
 
+const VIGNETTE_KEYS = [
+  'vignetteAmount',
+  'vignetteFeather',
+  'vignetteMidpoint',
+  'vignetteRoundness',
+  'vignetteStyle',
+  'vignetteHighlights'
+] as const;
+
+/** Colour grading that changes the photo (engine `Grading::is_neutral`). */
+const gradesColour = (grading?: Partial<ColorGradingProps> | null): boolean =>
+  !!grading &&
+  (['shadows', 'midtones', 'highlights', 'global'] as const).some((wheel) => {
+    const value = grading[wheel] as HueSatLum | undefined;
+    return !!value && ((value.saturation ?? 0) > 0 || (value.luminance ?? 0) !== 0);
+  });
+
+/** Whether the edit from `previous` to `next` asks for something a built-in
+ * look of an older reading hides: black and white turned on (the look
+ * brought the colour back before `lutVersion` 3), colour grading of the
+ * photo or a layer set, or a vignette set (both dropped under the look at
+ * Amount 100 % before 4). Values are compared as saved, as the backend
+ * does (engine `recipe_versions::move_look_reading`). */
+const touchesWhatOldLooksHide = (previous: Partial<Adjustments>, next: Partial<Adjustments>): boolean => {
+  if (!previous.blackAndWhite && next.blackAndWhite) return true;
+  if (!sameAdjustmentValue(next.colorGrading, previous.colorGrading) && gradesColour(next.colorGrading)) return true;
+  if ((next.vignetteAmount ?? 0) !== 0 && VIGNETTE_KEYS.some((key) => !sameAdjustmentValue(next[key], previous[key])))
+    return true;
+  if (next.masks === previous.masks || !next.masks) return false;
+  const before = new Map((previous.masks ?? []).map((mask) => [mask.id, mask]));
+  return next.masks.some((mask) => {
+    const grading = mask.adjustments?.colorGrading;
+    return !sameAdjustmentValue(grading, before.get(mask.id)?.adjustments?.colorGrading) && gradesColour(grading);
+  });
+};
+
+/** Whether a pasted or preset patch carries its own LUT choice, whose
+ * reading it keeps. */
+const carriesLutChoice = (patch: Partial<Adjustments>) =>
+  Object.prototype.hasOwnProperty.call(patch, 'lutPath') || Object.prototype.hasOwnProperty.call(patch, 'lutVersion');
+
+/** `next` after an edit of `previous` (LOOKGR2): a recipe whose built-in
+ * look still has an older reading moves to the current one (`LUT_VERSION`)
+ * when the edit turns on black and white or sets colour grading or a
+ * vignette, which that reading hid, so a chosen black and white stays black
+ * and white and grading and vignetting show under the look. `patch`: the
+ * settings a paste, preset or style applies; one that carries a LUT choice
+ * keeps that choice's reading (a pasted look renders as its source). Saved
+ * edits nobody touches keep their reading. The backend applies the same rule
+ * to the photographs it pastes onto (engine
+ * `recipe_versions::move_look_reading`). */
+export const withCurrentLookReading = <T extends Partial<Adjustments>>(
+  previous: Partial<Adjustments>,
+  next: T,
+  patch?: Partial<Adjustments>
+): T => {
+  if (patch && carriesLutChoice(patch)) return next;
+  if (!next.lutPath || !next.lutIsSceneReferred || (next.lutVersion ?? 1) >= LUT_VERSION) return next;
+  return touchesWhatOldLooksHide(previous, next) ? { ...next, lutVersion: LUT_VERSION } : next;
+};
+
+/** Whether `a` and `b` differ in their LUT only by the reading
+ * `withCurrentLookReading` moves between them, in either direction (the edit
+ * that moved it, or its undo): no LUT choice of its own, so Edit all selected
+ * sends the edit and each other photograph moves its own look by the same
+ * rule, never the primary's look or reading. */
+export const onlyLookReadingMoved = (a: Partial<Adjustments>, b: Partial<Adjustments>): boolean => {
+  const moved = (from: Partial<Adjustments>, to: Partial<Adjustments>) =>
+    to.lutVersion === LUT_VERSION &&
+    (from.lutVersion ?? 1) < LUT_VERSION &&
+    LUT_SELECTION_KEYS.every((key) => key === 'lutVersion' || sameAdjustmentValue(to[key], from[key])) &&
+    withCurrentLookReading(from, { ...to, lutVersion: from.lutVersion }).lutVersion === LUT_VERSION;
+  return moved(a, b) || moved(b, a);
+};
+
 /** The generated recipe keys (`RecipeKeys`) every `Adjustments` object holds
  * (`INITIAL_ADJUSTMENTS` sets them); the others stay optional, as saved. */
 type HeldRecipeKey =

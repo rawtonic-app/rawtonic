@@ -727,6 +727,95 @@ pub const BW_GREY_LUT_VERSION: u64 = 3;
 /// `lutVersion` 4).
 pub const COLOUR_LOOK_FIRST_LUT_VERSION: u64 = 4;
 
+/// Colour grading that changes the photo (`color_grading::Grading::is_neutral`
+/// on the recipe's wheels).
+fn grades_colour(grading: Option<&Value>) -> bool {
+    let Some(grading) = grading else {
+        return false;
+    };
+    ["shadows", "midtones", "highlights", "global"]
+        .iter()
+        .any(|wheel| {
+            let value = |key: &str| grading[*wheel][key].as_f64().unwrap_or(0.0);
+            value("saturation") > 0.0 || value("luminance") != 0.0
+        })
+}
+
+/// The vignette keys whose change asks for a vignette (with a non-zero
+/// Amount) under a built-in look.
+const VIGNETTE_KEYS: [&str; 6] = [
+    "vignetteAmount",
+    "vignetteFeather",
+    "vignetteMidpoint",
+    "vignetteRoundness",
+    "vignetteStyle",
+    "vignetteHighlights",
+];
+
+/// Whether going from `before` to `after` asks for something a built-in
+/// look of an older reading hides: black and white turned on (the look
+/// brought the colour back before `lutVersion` 3), colour grading of the
+/// photo or a layer set, or a vignette set (dropped under the look at
+/// Amount 100 % before 4).
+fn touches_what_old_looks_hide(before: &Value, after: &Value) -> bool {
+    let on = |recipe: &Value| recipe["blackAndWhite"].as_bool().unwrap_or(false);
+    if !on(before) && on(after) {
+        return true;
+    }
+    let grading = "colorGrading";
+    if before.get(grading) != after.get(grading) && grades_colour(after.get(grading)) {
+        return true;
+    }
+    if after["vignetteAmount"].as_f64().unwrap_or(0.0) != 0.0
+        && VIGNETTE_KEYS
+            .iter()
+            .any(|key| before.get(*key) != after.get(*key))
+    {
+        return true;
+    }
+    let Some(layers) = after["masks"].as_array() else {
+        return false;
+    };
+    let earlier = |id: &Value| {
+        before["masks"]
+            .as_array()
+            .and_then(|old| old.iter().find(|layer| layer["id"] == *id))
+            .and_then(|layer| layer["adjustments"].get(grading))
+    };
+    layers.iter().any(|layer| {
+        let now = layer["adjustments"].get(grading);
+        now != earlier(&layer["id"]) && grades_colour(now)
+    })
+}
+
+/// LOOKGR2: `after` (the recipe an edit, paste, preset or style makes of
+/// `before`) moves a built-in look of an older reading to the current one
+/// (`lut::LUT_VERSION`) when the edit turns on black and white or sets
+/// colour grading or a vignette, which that reading hid: a chosen black and
+/// white stays black and white, and grading and vignetting show under the
+/// look. A `patch` carrying a LUT choice (`lutPath` or `lutVersion`) keeps
+/// the reading it carries (a pasted look renders as its source). Saved
+/// recipes nobody edits keep theirs. Returns whether it moved. The editor
+/// applies the same rule (`withCurrentLookReading`, src/utils/adjustments.ts).
+pub fn move_look_reading(before: &Value, after: &mut Value, patch: Option<&Value>) -> bool {
+    let key = crate::lut::LUT_VERSION_KEY;
+    if patch.is_some_and(|patch| patch.get("lutPath").is_some() || patch.get(key).is_some()) {
+        return false;
+    }
+    let has_look = after["lutPath"]
+        .as_str()
+        .is_some_and(|path| !path.is_empty())
+        && after["lutIsSceneReferred"].as_bool().unwrap_or(false);
+    if !has_look
+        || LutVersion::of(after).get() >= crate::lut::LUT_VERSION
+        || !touches_what_old_looks_hide(before, after)
+    {
+        return false;
+    }
+    after[key] = Value::from(crate::lut::LUT_VERSION);
+    true
+}
+
 /// `grainVersion` (`image_processing::GRAIN_VERSION`): 1 when missing, never
 /// newer than this renderer knows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -1664,6 +1753,81 @@ mod tests {
     /// Only recipes of `lutVersion` 3 give a built-in look on a black and
     /// white photo the grey; recipes saved with 1, 2 or without the key keep
     /// the reading they were made with (and 2 keeps the .cube's own stage).
+    /// LOOKGR2: a built-in look of an older reading moves to the current one
+    /// only when an edit asks for what it hid; a patch with its own LUT
+    /// choice keeps that choice's reading.
+    #[test]
+    fn a_look_moves_to_the_current_reading_only_when_an_edit_asks_for_what_it_hid() {
+        let saved = json!({
+            "lutPath": "/res/Warm 200.cube", "lutIsSceneReferred": true, "lutVersion": 2,
+            "blackAndWhite": false, "vignetteAmount": 0, "vignetteMidpoint": 50,
+            "colorGrading": {"midtones": {"hue": 0, "saturation": 0, "luminance": 0}, "balance": 0},
+            "masks": [{"id": "l1", "adjustments": {}}],
+        });
+        let moved = |change: Value, patch: Option<&Value>| {
+            let mut after = saved.clone();
+            for (key, value) in change.as_object().unwrap() {
+                after[key] = value.clone();
+            }
+            let did = move_look_reading(&saved, &mut after, patch);
+            assert_eq!(
+                did,
+                after["lutVersion"] == crate::lut::LUT_VERSION,
+                "{change}"
+            );
+            did
+        };
+        let grading =
+            json!({"midtones": {"hue": 40, "saturation": 30, "luminance": 0}, "balance": 0});
+        assert!(moved(json!({"blackAndWhite": true}), None));
+        assert!(moved(json!({"colorGrading": grading}), None));
+        assert!(moved(json!({"vignetteAmount": -30}), None));
+        assert!(moved(
+            json!({"masks": [{"id": "l1", "adjustments": {"colorGrading": grading}}]}),
+            None
+        ));
+        // Other edits, a neutral grading, a vignette shape without Amount.
+        assert!(!moved(json!({"exposure": 1.0}), None));
+        assert!(!moved(
+            json!({"colorGrading": {"midtones": {"hue": 90, "saturation": 0, "luminance": 0}, "balance": 30}}),
+            None
+        ));
+        assert!(!moved(json!({"vignetteMidpoint": 30}), None));
+        // A paste or preset of B&W alone moves the photo's own look; one that
+        // carries a LUT choice keeps that choice's reading.
+        assert!(moved(
+            json!({"blackAndWhite": true}),
+            Some(&json!({"blackAndWhite": true}))
+        ));
+        let look = json!({"lutPath": "/res/Warm 200.cube", "lutVersion": 2, "vignetteAmount": -30});
+        assert!(!moved(json!({"vignetteAmount": -30}), Some(&look)));
+        // Display LUTs, no LUT, the current reading: nothing to move.
+        assert!(!moved(
+            json!({"blackAndWhite": true, "lutIsSceneReferred": false}),
+            None
+        ));
+        assert!(!moved(
+            json!({"blackAndWhite": true, "lutPath": null}),
+            None
+        ));
+        assert!(!moved(
+            json!({"blackAndWhite": true, "lutVersion": crate::lut::LUT_VERSION}),
+            None
+        ));
+        // B&W turned off keeps the reading.
+        let mut bw = saved.clone();
+        bw["blackAndWhite"] = json!(true);
+        let mut off = bw.clone();
+        off["blackAndWhite"] = json!(false);
+        assert!(!move_look_reading(&bw, &mut off, None));
+        // A recipe without the key (a look from before it) reads as 1.
+        let mut keyless = saved.clone();
+        keyless.as_object_mut().unwrap().remove("lutVersion");
+        let mut on = keyless.clone();
+        on["blackAndWhite"] = json!(true);
+        assert!(move_look_reading(&keyless, &mut on, None));
+    }
+
     #[test]
     fn only_lut_version_3_reads_the_grey() {
         let of = |recipe: Value| LutVersion::of(&recipe);

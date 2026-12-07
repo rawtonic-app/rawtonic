@@ -1316,6 +1316,17 @@ fn pasted_into_with(
             source_path,
         );
     }
+    // A built-in look of an older reading moves to the current one where the
+    // paste turns black and white on or sets grading or a vignette (each
+    // photograph by its own look; a pasted LUT choice keeps its reading).
+    // Taking a style back restores the photograph as it was.
+    if style.is_none_or(|op| !op.remove) {
+        rawtonic_engine::recipe_versions::move_look_reading(
+            &previous,
+            &mut new_adjustments,
+            Some(adjustments),
+        );
+    }
     if let (Some(op), Some(reverted)) = (style.filter(|op| !op.remove), reverted.as_ref()) {
         applied_style::record(reverted, &mut new_adjustments, adjustments, &op.id, 100.0);
     }
@@ -2861,6 +2872,74 @@ mod tests {
         // A Reset's recipe keeps its frame through the paste after it.
         assert_eq!(paste(serde_json::json!({KEY: 0}))[KEY], 0);
         assert_eq!(paste(serde_json::json!({}))[KEY], VERSION);
+    }
+
+    /// LOOKGR2 (review r1 of LOOKGR1): a paste, preset or Edit all selected
+    /// write that turns black and white on or sets a vignette moves each
+    /// closed photograph's own built-in look of an older reading to the
+    /// current one; a pasted LUT choice keeps its reading.
+    #[test]
+    fn a_paste_moves_each_photographs_old_look_to_the_current_reading() {
+        use rawtonic_engine::lut::LUT_VERSION;
+        let source = Path::new("/nowhere/photo.CR3");
+        let edit_all = PasteFrom {
+            source: "/nowhere/primary.CR3".into(),
+            replace_layers: true,
+            new_edit: None,
+            as_chosen: false,
+        };
+        let paste = |base: &Value, pasted: Value, from: Option<&PasteFrom>| {
+            pasted_into(
+                base.clone(),
+                &None,
+                "/nowhere/photo.CR3",
+                source,
+                &pasted,
+                from,
+                None,
+                None,
+                None,
+            )
+            .unwrap()
+        };
+        let old = |version: u64| {
+            serde_json::json!({
+                "exposure": 0.2, "lutPath": "/res/Warm 200.cube", "lutIsSceneReferred": true,
+                "lutVersion": version, "blackAndWhite": false, "vignetteAmount": 0,
+            })
+        };
+        // Each photograph by its own look and reading (Edit all selected
+        // sends black and white alone, never the primary's reading).
+        for version in [2, 3] {
+            for from in [None, Some(&edit_all)] {
+                let bw = paste(
+                    &old(version),
+                    serde_json::json!({"blackAndWhite": true}),
+                    from,
+                );
+                assert_eq!(bw["blackAndWhite"], true);
+                assert_eq!(bw["lutVersion"], LUT_VERSION);
+            }
+        }
+        let vignette = paste(&old(3), serde_json::json!({"vignetteAmount": -30}), None);
+        assert_eq!(vignette["lutVersion"], LUT_VERSION);
+        // A pasted look with its vignette keeps the look's own reading.
+        let look = serde_json::json!({
+            "lutPath": "/res/Warm 200.cube", "lutIsSceneReferred": true, "lutVersion": 3,
+            "vignetteAmount": -30,
+        });
+        assert_eq!(paste(&old(3), look, None)["lutVersion"], 3);
+        // Other settings, and photographs without a built-in look, keep theirs.
+        assert_eq!(
+            paste(&old(2), serde_json::json!({"exposure": 1.0}), None)["lutVersion"],
+            2
+        );
+        let display =
+            serde_json::json!({"lutPath": "/a.cube", "lutIsSceneReferred": false, "lutVersion": 2});
+        assert_eq!(
+            paste(&display, serde_json::json!({"blackAndWhite": true}), None)["lutVersion"],
+            2
+        );
     }
 
     /// Whites copied without a tone version carry the amount they render:
