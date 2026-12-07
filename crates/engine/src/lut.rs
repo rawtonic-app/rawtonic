@@ -25,12 +25,16 @@ pub struct Lut {
 
 /// The recipe key naming how a recipe reads its .cube (`lutVersion`).
 pub const LUT_VERSION_KEY: &str = "lutVersion";
-/// The newest reading: 2 (2026-11-18) reads a 3D .cube over the domain it
-/// names (`DOMAIN_MIN`/`DOMAIN_MAX`, `LUT_3D_INPUT_RANGE`; a colour outside
-/// it is clamped to its edge) and a 1D shaper before `LUT_3D_SIZE`, which
-/// the earlier reader ignored ([`Lut::file_stage`]); 1 (missing key) reads
-/// such a table over 0–1. Every other LUT renders alike in both.
-pub const LUT_VERSION: u64 = 2;
+/// The newest reading: 3 (2026-12-07) gives a built-in (scene-referred)
+/// look on a black-and-white photo the photo's grey instead of its colour,
+/// so the look tints the grey and colour grading follows it
+/// (`recipe_versions::LutVersion::bw_reads_grey`); 2 (2026-11-18) reads a
+/// 3D .cube over the domain it names (`DOMAIN_MIN`/`DOMAIN_MAX`,
+/// `LUT_3D_INPUT_RANGE`; a colour outside it is clamped to its edge) and a
+/// 1D shaper before `LUT_3D_SIZE`, which the earlier reader ignored
+/// ([`Lut::file_stage`]); 1 (missing key) reads such a table over 0–1.
+/// Every other LUT renders alike in all three.
+pub const LUT_VERSION: u64 = 3;
 
 /// Why a LUT file is not read, for the import report: `kind` and its
 /// values are what the app translates; the English text is the log's.

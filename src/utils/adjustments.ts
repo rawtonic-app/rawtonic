@@ -503,12 +503,13 @@ export const isNegativeActive = (adjustments: { negative?: NegativeSettings | nu
  * (missing key) the earlier one. */
 export const GRAIN_VERSION = 4;
 
-/** How a recipe reads its .cube (crates/engine/src/lut.rs `LUT_VERSION`): 2
- * over the domain the file names (`DOMAIN_MIN`/`DOMAIN_MAX`,
- * `LUT_3D_INPUT_RANGE`) and through a shaper before `LUT_3D_SIZE`; 1 (missing
- * key) a 3D table over 0–1 as the earlier reader did. Other LUTs render alike
- * in both. */
-export const LUT_VERSION = 2;
+/** How a recipe reads its .cube (crates/engine/src/lut.rs `LUT_VERSION`): 3
+ * as 2, and a built-in look on a black-and-white photo tints its grey (colour
+ * grading after it) instead of bringing the colour back; 2 over the domain the
+ * file names (`DOMAIN_MIN`/`DOMAIN_MAX`, `LUT_3D_INPUT_RANGE`) and through a
+ * shaper before `LUT_3D_SIZE`; 1 (missing key) a 3D table over 0–1 as the
+ * earlier reader did. Other LUTs render alike in all. */
+export const LUT_VERSION = 3;
 
 /** The LUT reading goes with its LUT wherever one is copied (paste, presets,
  * Edit all selected): the source's, else — presets and recipes from before

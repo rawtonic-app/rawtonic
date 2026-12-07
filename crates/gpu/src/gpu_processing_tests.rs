@@ -2222,6 +2222,254 @@ fn a_cube_domain_reads_on_the_gpu_by_the_recipe_lut_version() {
     }
 }
 
+/// A built-in look on a black-and-white photo compiles its code
+/// (`BW_SCENE_LOOK`) only for recipes of `lutVersion` 3 with a shown
+/// scene-referred look; the general path takes a feature pipeline with it
+/// (tone level 16384). Colour photos, display-referred LUTs and saved
+/// recipes of version 1 or 2 keep the pipelines they had.
+#[test]
+fn bw_scene_look_compiles_only_for_its_recipes() {
+    let base = json!({"blackAndWhite": true, "lutPath": "/look.cube", "lutIsSceneReferred": true});
+    let with = |extra: serde_json::Value| {
+        let mut recipe = base.clone();
+        for (key, value) in extra.as_object().unwrap() {
+            recipe[key] = value.clone();
+        }
+        get_all_adjustments_from_json(&recipe, true, Some(2))
+    };
+    let on = with(json!({"lutVersion": 3}));
+    assert_eq!(
+        preview_features(&on) & BW_SCENE_LOOK_FEATURE,
+        BW_SCENE_LOOK_FEATURE
+    );
+    assert_eq!(tone_level(&on) & 16384, 16384);
+    assert!(needs_feature_pipeline(&on));
+    for extra in [
+        json!({"lutVersion": 2}),
+        json!({"lutVersion": 1}),
+        json!({}),
+        json!({"lutVersion": 3, "blackAndWhite": false}),
+        json!({"lutVersion": 3, "lutIsSceneReferred": false}),
+        json!({"lutVersion": 3, "lutPath": null}),
+        json!({"lutVersion": 3, "sectionVisibility": {"effects": false}}),
+    ] {
+        let off = with(extra.clone());
+        assert_eq!(preview_features(&off) & BW_SCENE_LOOK_FEATURE, 0, "{extra}");
+        assert_eq!(tone_level(&off) & 16384, 0, "{extra}");
+    }
+}
+
+/// A scene-referred 17³ look for the black-and-white tests: a tone curve
+/// from V-Log to display that keeps the colour it reads, plus a fixed tint
+/// (`BW_LOOK_TINT` added to red, taken from blue), so on a neutral input its
+/// output is that neutral with exactly the tint.
+const BW_LOOK_TINT: f32 = 0.04;
+
+fn bw_test_look() -> Arc<Lut> {
+    let size = 17usize;
+    let mut text = format!("LUT_3D_SIZE {size}\n");
+    let from_vlog = |v: f32| {
+        if v < 0.181 {
+            (v - 0.125) / 5.6
+        } else {
+            10f32.powf((v - 0.598206) / 0.241514) - 0.00873
+        }
+    };
+    let tone = |v: f32| {
+        let x = from_vlog(v).max(0.0);
+        (1.6 * x / (1.0 + x)).clamp(0.0, 1.0).powf(1.0 / 2.2)
+    };
+    for b in 0..size {
+        for g in 0..size {
+            for r in 0..size {
+                let at = |i: usize| i as f32 / (size - 1) as f32;
+                let (x, y, z) = (
+                    (tone(at(r)) + BW_LOOK_TINT).clamp(0.0, 1.0),
+                    tone(at(g)),
+                    (tone(at(b)) - BW_LOOK_TINT).clamp(0.0, 1.0),
+                );
+                text.push_str(&format!("{x:.7} {y:.7} {z:.7}\n"));
+            }
+        }
+    }
+    Arc::new(crate::lut::parse_lut_bytes_for_import("cube", text.into_bytes()).unwrap())
+}
+
+#[test]
+#[ignore = "requires a native GPU; a built-in look on a black-and-white photo (lutVersion 3)"]
+fn a_built_in_look_tints_the_grey_of_a_black_and_white_photo_from_lut_version_3() {
+    let context = context();
+    let (width, height) = (256, 128);
+    let processor = GpuProcessor::new(context.clone(), width, height).unwrap();
+    let view = input(&context, width, height, 11);
+    let look = bw_test_look();
+    let grading = json!({
+        "midtones": {"hue": 40, "saturation": 40, "luminance": 0},
+        "shadows": {"hue": 220, "saturation": 25, "luminance": 0},
+    });
+    let recipe = |bw: bool, version: u64, amount: f64, graded: bool, with_look: bool| {
+        let mut recipe = json!({"exposure": -0.5, "blackAndWhite": bw, "bwVersion": 2});
+        if with_look {
+            recipe["lutPath"] = json!("/look.cube");
+            recipe["lutIntensity"] = json!(amount);
+            recipe["lutIsSceneReferred"] = json!(true);
+            recipe["lutVersion"] = json!(version);
+        }
+        if graded {
+            recipe["colorGrading"] = grading.clone();
+        }
+        get_all_adjustments_from_json(&recipe, true, Some(2))
+    };
+    let run =
+        |adjustments: crate::image_processing::PreparedAdjustments, display: bool, precision| {
+            processor
+                .run(
+                    &view,
+                    width,
+                    height,
+                    RenderRequest {
+                        adjustments,
+                        mask_bitmaps: &[],
+                        lut: Some(look.clone()),
+                        roi: None,
+                    },
+                    display,
+                    precision,
+                )
+                .unwrap()
+        };
+    let render = |adjustments: crate::image_processing::PreparedAdjustments| {
+        let (pixels, ..) = run(adjustments, false, RenderOutputPrecision::SixteenBit);
+        let RenderedPixels::U16(pixels) = pixels else {
+            unreachable!()
+        };
+        let channels = pixels.len() / (width * height) as usize;
+        pixels
+            .chunks(channels)
+            .map(|p| [0, 1, 2].map(|c| p[c] as f32 / 65535.0))
+            .collect::<Vec<[f32; 3]>>()
+    };
+    let worst = |a: &[[f32; 3]], b: &[[f32; 3]]| {
+        a.iter()
+            .zip(b)
+            .flat_map(|(a, b)| (0..3).map(move |c| (a[c] - b[c]).abs()))
+            .fold(0.0f32, f32::max)
+    };
+    // Mean red-minus-blue (the look's tint is 2 × BW_LOOK_TINT on a grey)
+    // and mean distance from that tinted grey.
+    let tint = |pixels: &[[f32; 3]]| {
+        let mid: Vec<&[f32; 3]> = pixels
+            .iter()
+            .filter(|p| (0.06..0.94).contains(&p[1]))
+            .collect();
+        assert!(
+            mid.len() > pixels.len() / 4,
+            "{} mid-tone pixels",
+            mid.len()
+        );
+        let n = mid.len() as f32;
+        let red_blue = mid.iter().map(|p| p[0] - p[2]).sum::<f32>() / n;
+        let off_grey = mid
+            .iter()
+            .map(|p| {
+                ((p[0] - p[1] - BW_LOOK_TINT).abs() + (p[1] - p[2] - BW_LOOK_TINT).abs()) / 2.0
+            })
+            .fold(0.0f32, f32::max);
+        (red_blue, off_grey)
+    };
+
+    // Version 3: the look reads the grey, so the photo stays black and
+    // white with only the look's own tint.
+    let grey_look = render(recipe(true, 3, 100.0, false, true));
+    let (red_blue, off_grey) = tint(&grey_look);
+    eprintln!("v3 B&W + look: red-blue {red_blue:.4}, worst off the tinted grey {off_grey:.5}");
+    assert!((red_blue - 2.0 * BW_LOOK_TINT).abs() < 0.002, "{red_blue}");
+    assert!(off_grey < 1.5 / 255.0, "{off_grey}");
+    // Saved recipes (version 2) keep their reading: the look reads the
+    // colour before black and white, as on the colour photo.
+    let colour_look = render(recipe(false, 2, 100.0, false, true));
+    let saved = render(recipe(true, 2, 100.0, false, true));
+    let (_, saved_off_grey) = tint(&saved);
+    assert!(saved_off_grey > 0.05, "{saved_off_grey}");
+    eprintln!(
+        "v2 B&W + look against the colour photo with it: worst {}",
+        worst(&saved, &colour_look)
+    );
+    assert!(worst(&saved, &colour_look) <= 1.0 / 255.0);
+    assert!(saved == render(recipe(true, 1, 100.0, false, true)));
+    // Colour photos render alike in versions 2 and 3.
+    assert!(colour_look == render(recipe(false, 3, 100.0, false, true)));
+    let graded_colour = render(recipe(false, 2, 70.0, true, true));
+    assert!(graded_colour == render(recipe(false, 3, 70.0, true, true)));
+
+    // Amount: 0 is the grey alone, 50 % half of the look's change.
+    let grey = render(recipe(true, 3, 0.0, false, false));
+    let at_0 = render(recipe(true, 3, 0.0, false, true));
+    eprintln!("v3 at 0 % against B&W alone: worst {}", worst(&at_0, &grey));
+    assert!(worst(&at_0, &grey) <= 2.0 / 65535.0);
+    let at_50 = render(recipe(true, 3, 50.0, false, true));
+    for ((half, full), grey) in at_50.iter().zip(&grey_look).zip(&grey) {
+        for c in 0..3 {
+            let want = 0.5 * (full[c] + grey[c]);
+            assert!(
+                (half[c] - want).abs() <= 2.0 / 65535.0,
+                "{half:?} {full:?} {grey:?}"
+            );
+        }
+    }
+
+    // Grading follows the look: at 0 % the photo is the graded grey, and at
+    // 100 % the grading's tint sits on top of the look's.
+    let graded_grey = render(recipe(true, 3, 0.0, true, false));
+    assert!(worst(&render(recipe(true, 3, 0.0, true, true)), &graded_grey) <= 2.0 / 65535.0);
+    let graded_look = render(recipe(true, 3, 100.0, true, true));
+    let (graded_red_blue, _) = tint(&graded_look);
+    let (grading_red_blue, _) = tint(&graded_grey);
+    eprintln!(
+        "v3 B&W + grading + look: red-blue {graded_red_blue:.4} (grading alone {grading_red_blue:.4}, look alone {red_blue:.4})"
+    );
+    assert!(grading_red_blue > 0.003, "{grading_red_blue}");
+    assert!(
+        graded_red_blue > red_blue + 0.5 * grading_red_blue,
+        "{graded_red_blue}"
+    );
+    let (_, graded_off) = tint(&render(recipe(true, 2, 100.0, true, true)));
+    assert!(graded_off > 0.05, "saved recipe: {graded_off}");
+
+    // The display path shows what the export writes.
+    let adjustments = recipe(true, 3, 100.0, true, true);
+    let features = preview_features(&adjustments);
+    assert_ne!(features & BW_SCENE_LOOK_FEATURE, 0);
+    prepare_preview_pipeline(&processor, features);
+    let (pixels, ..) = run(adjustments.clone(), false, RenderOutputPrecision::EightBit);
+    let RenderedPixels::U8(export) = pixels else {
+        unreachable!()
+    };
+    let (_, w, h, x, y) = run(adjustments, true, RenderOutputPrecision::EightBit);
+    let display = read_texture_data_roi(
+        &context.device,
+        &context.queue,
+        &processor.test_working_texture(),
+        wgpu::Origin3d { x, y, z: 0 },
+        wgpu::Extent3d {
+            width: w,
+            height: h,
+            depth_or_array_layers: 1,
+        },
+        4,
+    )
+    .unwrap();
+    assert_eq!(display.len(), export.len());
+    let display_worst = display
+        .iter()
+        .zip(&export)
+        .map(|(a, b)| a.abs_diff(*b))
+        .max()
+        .unwrap();
+    eprintln!("display against export: worst {display_worst}");
+    assert!(display_worst <= 1, "display off by {display_worst}");
+}
+
 #[test]
 #[ignore = "requires a native GPU; camera profile matrix and HSV tables"]
 fn camera_profile_matrix_and_tables_act_on_the_gpu() {
