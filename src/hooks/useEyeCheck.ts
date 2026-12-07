@@ -10,6 +10,7 @@ import { useLibraryStore } from '../store/useLibraryStore';
 import { useSettingsStore } from '../store/useSettingsStore';
 import { EYES_CHANGED } from './useCatalogSearch';
 import { errorCode, errorMessage } from '../shared/ipc/errors';
+import { notifyDownloadFailed } from '../utils/aiErrors';
 
 /** How long list changes settle before the summaries are read again. */
 const SUMMARY_DELAY_MS = 300;
@@ -18,16 +19,33 @@ const RESTART_DELAY_MS = 2000;
 /** How often the open library is asked for photographs not read yet. */
 export const BACKLOG_CHECK_MS = 30_000;
 
+/** The notice that the eye check needs the face models: one entry, settled
+ * once the check runs. */
+export const EYE_MODELS_NOTICE = 'library:eyes:models-missing';
+
+/** The eye check runs (the face models are there): the Library's offer to
+ * check and the notice asking for the models go. */
+function modelsReady() {
+  useEyesStore.getState().setModelsMissing(false);
+  notify.dismiss(EYE_MODELS_NOTICE);
+}
+
 /** The photographer asked to check eyes: turns the background check on for
  * every library and starts it here, downloading the face models if they
- * are missing (an explicit request, PRIVACY.md). */
+ * are missing (an explicit request, PRIVACY.md). A failed or cancelled
+ * download leaves the Library's button to ask again. */
 export async function checkEyes(directory: string) {
   const { appSettings, handleSettingsChange } = useSettingsStore.getState();
   if (appSettings && !appSettings.eyeCheck) await handleSettingsChange({ ...appSettings, eyeCheck: true });
   try {
     await invoke(Invokes.StartEyeCheck, { directory, download: true, resume: true });
+    modelsReady();
   } catch (error) {
-    notify.error(i18n.t('studio.eyes.startFailed', { error: errorMessage(error) }));
+    const code = errorCode(error);
+    if (code === 'download_failed' || code === 'cancelled' || code === 'models_missing')
+      useEyesStore.getState().setModelsMissing(true);
+    if (code === 'download_failed') notifyDownloadFailed(error);
+    else if (code !== 'cancelled') notify.error(i18n.t('studio.eyes.startFailed', { error: errorMessage(error) }));
   }
 }
 
@@ -49,14 +67,18 @@ export function useEyeCheck() {
   // the check is turned off.
   useEffect(() => {
     if (!directory || !enabled) return;
-    invoke(Invokes.StartEyeCheck, { directory, download: false, resume: true }).catch((error) => {
-      // The face models are not installed (`ai_faces::FACE_MODELS_MISSING`).
-      if (errorCode(error) === 'models_missing')
-        notify.warn(i18n.t('studio.eyes.modelsMissing'), {
-          actions: [{ label: i18n.t('studio.eyes.download'), run: () => checkEyes(directory), settles: true }]
-        });
-      else notify.warn(i18n.t('studio.eyes.startFailed', { error: errorMessage(error) }));
-    });
+    invoke(Invokes.StartEyeCheck, { directory, download: false, resume: true })
+      .then(modelsReady)
+      .catch((error) => {
+        // The face models are not installed (`ai_faces::FACE_MODELS_MISSING`).
+        if (errorCode(error) === 'models_missing') {
+          useEyesStore.getState().setModelsMissing(true);
+          notify.warn(i18n.t('studio.eyes.modelsMissing'), {
+            toastId: EYE_MODELS_NOTICE,
+            actions: [{ label: i18n.t('studio.eyes.download'), run: () => checkEyes(directory), settles: true }]
+          });
+        } else notify.warn(i18n.t('studio.eyes.startFailed', { error: errorMessage(error) }));
+      });
     return () => {
       // This library's pass only: the next library's may have started.
       invoke(Invokes.StopEyeCheck, { directory }).catch(() => {});

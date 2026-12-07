@@ -3,14 +3,15 @@ import '../i18n';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { act, cleanup, renderHook } from '@testing-library/react';
 import { invoke } from '@tauri-apps/api/core';
-import { BACKLOG_CHECK_MS, useEyeCheck } from './useEyeCheck';
+import { BACKLOG_CHECK_MS, EYE_MODELS_NOTICE, checkEyes, useEyeCheck } from './useEyeCheck';
+import { useEyesStore } from '../store/useEyesStore';
 import { useLibraryStore } from '../store/useLibraryStore';
 import { useSettingsStore } from '../store/useSettingsStore';
 import { Invokes, RawStatus, type AppSettings, type ImageFile } from '../components/ui/AppProperties';
 
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }));
 vi.mock('@tauri-apps/api/event', () => ({ listen: vi.fn(() => Promise.resolve(() => {})) }));
-const { toast } = vi.hoisted(() => ({ toast: { warn: vi.fn(), error: vi.fn() } }));
+const { toast } = vi.hoisted(() => ({ toast: { warn: vi.fn(), error: vi.fn(), dismiss: vi.fn() } }));
 vi.mock('../activity/notify', () => ({ notify: toast }));
 const mockInvoke = vi.mocked(invoke);
 
@@ -96,4 +97,35 @@ it('offers the face models when they are missing, and shows any other failure', 
   expect(toast.warn).toHaveBeenCalledTimes(1);
   expect(toast.warn.mock.calls[0][0]).toContain('Disk full');
   expect(toast.warn.mock.calls[0][1]).toBeUndefined();
+});
+
+it('keeps the offer to check eyes after a failed or cancelled model download, and settles it once they run (MODELDL1)', async () => {
+  toast.warn.mockReset();
+  toast.error.mockReset();
+  toast.dismiss.mockReset();
+  useEyesStore.setState({ modelsMissing: false });
+  // The pass cannot start: the face models are missing.
+  mockInvoke.mockRejectedValueOnce({ code: 'models_missing', message: 'face-models-missing' });
+  renderHook(() => useEyeCheck());
+  await act(async () => vi.advanceTimersByTimeAsync(0));
+  expect(useEyesStore.getState().modelsMissing).toBe(true);
+  expect(toast.warn.mock.calls[0][1].toastId).toBe(EYE_MODELS_NOTICE);
+  // The download fails offline: our sentence, the raw text only as detail.
+  const raw = 'error sending request for url (https://github.com/x/face.onnx): os error 61';
+  mockInvoke.mockRejectedValueOnce({ code: 'download_failed', message: raw });
+  await checkEyes('/A');
+  expect(useEyesStore.getState().modelsMissing).toBe(true);
+  expect(toast.error).toHaveBeenCalledTimes(1);
+  const [text, options] = toast.error.mock.calls[0];
+  expect(text).toBe('The model could not be downloaded. Check the internet connection and try again.');
+  expect(options.detail).toBe(raw);
+  // Cancelled in the Activity entry: no error, the offer stays.
+  mockInvoke.mockRejectedValueOnce({ code: 'cancelled', message: 'The download was cancelled' });
+  await checkEyes('/A');
+  expect(toast.error).toHaveBeenCalledTimes(1);
+  expect(useEyesStore.getState().modelsMissing).toBe(true);
+  // Installed and running: the offer and the notice go.
+  await checkEyes('/A');
+  expect(useEyesStore.getState().modelsMissing).toBe(false);
+  expect(toast.dismiss).toHaveBeenCalledWith(EYE_MODELS_NOTICE);
 });

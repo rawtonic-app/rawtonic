@@ -635,7 +635,9 @@ export function startActivityBridges(): () => void {
       useActivityStore.getState().start({
         id: modelDownloadId(model),
         source: 'download',
-        title: i18n.t('activity.download.model', { name: modelName(model) })
+        title: i18n.t('activity.download.model', { name: modelName(model) }),
+        // Stops the download (`model_cancel`); its temporary file goes.
+        cancel: () => invoke(Invokes.CancelModelDownload, { model }).catch(() => {})
       });
     }),
     listenSafely<DownloadProgress>('ai-model-download-progress', (payload) => {

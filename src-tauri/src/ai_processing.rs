@@ -449,6 +449,23 @@ impl VerifiedDownload {
     }
 }
 
+/// Removes every temporary download file of ours directly in `models_dir`,
+/// whatever its age (MODELDL1): at the start of the app with a window, no
+/// download of this app runs yet (one instance per identifier), so each one
+/// is the leftover of a download a quit, kill or crash cut off. Other files
+/// are never touched (`rawtonic_fs::temp::TEMP_PREFIX` only).
+pub(crate) fn remove_download_leftovers(models_dir: &Path) -> rawtonic_fs::temp::Removed {
+    let removed = rawtonic_fs::temp::remove_leftovers_matching(models_dir, |_| true);
+    if removed.files > 0 {
+        log::info!(
+            "AI: removed {} unfinished model download file(s) ({} bytes)",
+            removed.files,
+            removed.bytes
+        );
+    }
+    removed
+}
+
 /// The download URL of a file of the model pack.
 fn model_url(source: &str) -> String {
     format!("{MODEL_PACK_URL}/{source}")
@@ -771,8 +788,9 @@ pub(crate) struct DownloadBatch {
     /// The model whose download this batch started: its start event goes
     /// out with the first file fetched and its one finish event when the
     /// batch is dropped (all done, failed or cancelled), so the Activity
-    /// shows one entry from the first file to the last.
-    pub started: Option<(tauri::AppHandle, String)>,
+    /// shows one entry from the first file to the last. Its Cancel
+    /// (`model_cancel`) stops the batch's download.
+    pub started: Option<(tauri::AppHandle, String, crate::model_cancel::Active)>,
 }
 
 impl DownloadBatch {
@@ -788,7 +806,7 @@ impl DownloadBatch {
 
 impl Drop for DownloadBatch {
     fn drop(&mut self) {
-        if let Some((app_handle, model_name)) = self.started.take() {
+        if let Some((app_handle, model_name, _active)) = self.started.take() {
             let _ = app_handle.emit("ai-model-download-finish", model_name);
         }
     }
@@ -831,23 +849,25 @@ pub(crate) async fn download_verified_in(
         // The finish event also when the download is dropped (a cancelled
         // removal stops waiting for it); in a batch, once for all its
         // files (`DownloadBatch::started`).
-        struct Finish<'a>(&'a tauri::AppHandle, &'a str);
+        struct Finish<'a>(&'a tauri::AppHandle, &'a str, crate::model_cancel::Active);
         impl Drop for Finish<'_> {
             fn drop(&mut self) {
                 let _ = self.0.emit("ai-model-download-finish", self.1);
             }
         }
-        let _finish = match batch.as_deref_mut() {
+        let finish = match batch.as_deref_mut() {
             Some(batch) => {
                 if batch.started.is_none() {
+                    let active = crate::model_cancel::Active::begin(model_name);
                     let _ = app_handle.emit("ai-model-download-start", model_name);
-                    batch.started = Some((app_handle.clone(), model_name.to_string()));
+                    batch.started = Some((app_handle.clone(), model_name.to_string(), active));
                 }
                 None
             }
             None => {
+                let active = crate::model_cancel::Active::begin(model_name);
                 let _ = app_handle.emit("ai-model-download-start", model_name);
-                Some(Finish(app_handle, model_name))
+                Some(Finish(app_handle, model_name, active))
             }
         };
         let (before, batch_total) = batch.as_ref().map_or((0, 0), |b| (b.done, b.total));
@@ -873,20 +893,69 @@ pub(crate) async fn download_verified_in(
             }
         };
         // Dropped when the export that waits for it is cancelled
-        // (`load_cancel`): a cancelled download leaves no partial file.
-        let download_result = crate::load_cancel::unless_cancelled(
+        // (`load_cancel`) or on the Activity entry's Cancel (`model_cancel`):
+        // a dropped download leaves no partial file (`VerifiedDownload`).
+        let active = match (&finish, batch.as_deref()) {
+            (Some(finish), _) => finish.2.cancelled_flag(),
+            (
+                None,
+                Some(DownloadBatch {
+                    started: Some((.., active)),
+                    ..
+                }),
+            ) => active.cancelled_flag(),
+            (None, _) => unreachable!("a download is either alone or in a started batch"),
+        };
+        let download_result = cancellable_download(
             download_verified_model(file, &dest_path, expected_hash, &mut progress),
+            active,
             crate::load_cancel::load_cancelled,
             crate::load_cancel::POLL,
         )
-        .await
-        .unwrap_or_else(|| Err(anyhow::anyhow!("the download was cancelled")));
+        .await;
+        drop(finish);
         if let Some(batch) = batch {
             batch.done += fetched;
         }
-        download_result.map_err(|e| anyhow::Error::new(DownloadFailed(format!("{e:#}"))))?;
+        download_result?;
     }
     Ok(())
+}
+
+/// `download`, unless the photographer cancels it (`by_user`, the Activity
+/// entry's Cancel: a `rawtonic_runtime::Cancelled` error, which the tools
+/// show as no failure) or the export waiting for it is cancelled
+/// (`for_export`); either drops it, and a dropped download leaves no
+/// partial file (`VerifiedDownload`). A failed download is a
+/// `DownloadFailed`.
+async fn cancellable_download(
+    download: impl std::future::Future<Output = Result<()>>,
+    by_user: impl Fn() -> bool,
+    for_export: impl Fn() -> bool,
+    poll: std::time::Duration,
+) -> Result<()> {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let stopped_by_user = AtomicBool::new(false);
+    let result = crate::load_cancel::unless_cancelled(
+        download,
+        || {
+            if by_user() {
+                stopped_by_user.store(true, Ordering::Relaxed);
+            }
+            stopped_by_user.load(Ordering::Relaxed) || for_export()
+        },
+        poll,
+    )
+    .await;
+    match result {
+        Some(result) => result.map_err(|e| anyhow::Error::new(DownloadFailed(format!("{e:#}")))),
+        None if stopped_by_user.load(Ordering::Relaxed) => Err(anyhow::Error::new(
+            rawtonic_runtime::Cancelled::new("The download was cancelled"),
+        )),
+        None => Err(anyhow::Error::new(DownloadFailed(
+            "the download was cancelled".into(),
+        ))),
+    }
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -5654,6 +5723,109 @@ mod model_fetch_tests {
             .unwrap();
         assert_eq!(names(), ["model.onnx"]);
         assert_eq!(std::fs::read(&model).unwrap(), b"new model");
+    }
+
+    /// MODELDL1: the Activity entry's Cancel stops a running model download
+    /// (one that stalls here, as a slow 1.5 GB one would) at its next poll,
+    /// as a stop, not a failure, and leaves no temporary file; a failed
+    /// download stays a `DownloadFailed`.
+    #[tokio::test]
+    async fn a_cancelled_model_download_stops_and_leaves_no_file() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut request = [0u8; 1024];
+            let _ = socket.read(&mut request).await;
+            let head = b"HTTP/1.1 200 OK\r\nContent-Length: 1000000\r\nConnection: close\r\n\r\n";
+            socket.write_all(head).await.unwrap();
+            socket.write_all(&[7u8; 4096]).await.unwrap();
+            tokio::time::sleep(Duration::from_secs(30)).await;
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let model = dir.path().join("model.onnx");
+        let url = format!("http://{address}/model.onnx");
+        let sha = rawtonic_fs::sha256_hex(b"never");
+        let active = crate::model_cancel::Active::begin("MODELDL1 test model");
+        let flag = active.cancelled_flag();
+        let names = || std::fs::read_dir(dir.path()).unwrap().count();
+        let (received_tx, mut received_rx) = tokio::sync::mpsc::unbounded_channel();
+        let canceller = async {
+            // Cancel once bytes are on disk in the temporary file.
+            received_rx.recv().await.unwrap();
+            assert_eq!(names(), 1, "the download writes its temporary file");
+            assert!(crate::model_cancel::cancel("MODELDL1 test model"));
+        };
+        let mut progress = move |received: u64, _total: u64| {
+            if received > 0 {
+                let _ = received_tx.send(());
+            }
+        };
+        let started = Instant::now();
+        let (result, ()) = tokio::join!(
+            super::cancellable_download(
+                super::download_verified_from(
+                    &url,
+                    &model,
+                    &sha,
+                    Duration::from_secs(20),
+                    &mut progress
+                ),
+                flag,
+                || false,
+                Duration::from_millis(10),
+            ),
+            canceller
+        );
+        let error = result.unwrap_err();
+        assert!(error.is::<rawtonic_runtime::Cancelled>(), "{error:#}");
+        assert!(started.elapsed() < Duration::from_secs(10));
+        assert_eq!(names(), 0, "a cancelled download leaves no file");
+        drop(active);
+
+        let failed = super::cancellable_download(
+            async { Err(anyhow::anyhow!("offline")) },
+            || false,
+            || false,
+            Duration::from_millis(10),
+        )
+        .await
+        .unwrap_err();
+        assert!(failed.is::<super::DownloadFailed>(), "{failed:#}");
+    }
+
+    /// MODELDL1: the start sweep removes every temporary download file of
+    /// ours in the models folder, however new (a download a quit cut off a
+    /// moment ago), and nothing else.
+    #[test]
+    fn the_start_sweep_removes_only_our_download_leftovers() {
+        let dir = tempfile::tempdir().unwrap();
+        let leftover = dir
+            .path()
+            .join(".rawtonic-tmp-siglip2_text_ext.onnx.data-AbC123");
+        std::fs::write(&leftover, b"partial").unwrap();
+        for other in ["model.onnx", ".tmpAbC123", "verified-files.tsv"] {
+            std::fs::write(dir.path().join(other), b"keep").unwrap();
+        }
+        std::fs::create_dir(dir.path().join(".rawtonic-tmp-folder-x")).unwrap();
+        let removed = super::remove_download_leftovers(dir.path());
+        assert_eq!(removed.files, 1);
+        assert_eq!(removed.bytes, 7);
+        assert!(!leftover.exists());
+        let mut names: Vec<String> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        assert_eq!(
+            names,
+            [
+                ".rawtonic-tmp-folder-x",
+                ".tmpAbC123",
+                "model.onnx",
+                "verified-files.tsv"
+            ]
+        );
     }
 
     /// A transfer that stalls ends with an error after the read timeout

@@ -6,6 +6,7 @@ import { notify } from '../activity/notify';
 import { useLibraryStore } from '../store/useLibraryStore';
 import { useSettingsStore } from '../store/useSettingsStore';
 import { errorCode, errorMessage } from '../shared/ipc/errors';
+import { isAiTaskCancelled, isDownloadFailed, notifyDownloadFailed } from '../utils/aiErrors';
 import { photographPath } from '../utils/librarySearch';
 import {
   CONTENT_INDEX_DONE,
@@ -60,7 +61,10 @@ export async function downloadSearchModel(directory: string) {
   try {
     await downloadContentSearch(directory);
   } catch (error) {
-    notify.error(i18n.t('studio.contentSearch.downloadFailed', { error: errorMessage(error) }));
+    // Cancel in the Activity entry stops it quietly; the button offers it again.
+    if (isDownloadFailed(error)) notifyDownloadFailed(error);
+    else if (!isAiTaskCancelled(error))
+      notify.error(i18n.t('studio.contentSearch.downloadFailed', { error: errorMessage(error) }));
   }
   await refreshContentStatus(directory).catch(() => {});
 }

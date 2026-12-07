@@ -35,6 +35,8 @@ import RelightPatternPreview from './RelightPatternPreview';
 import RelightDirectionBall from './RelightDirectionBall';
 import AdjustmentControl from './AdjustmentControl';
 import { Invokes } from '../ui/AppProperties';
+import { aiErrorMessage, isAiTaskCancelled, isDownloadFailed } from '../../utils/aiErrors';
+import { errorMessage } from '../../shared/ipc/errors';
 
 // Double-click resets a light's slider to the value a new light starts with.
 const NEW_LIGHT = createRelightLight();
@@ -131,7 +133,10 @@ export default function StudioRelight({
         };
       });
     } catch (e) {
-      if (id === request.current) setError(errorText(e));
+      // A cancelled model download is no failure; a failed one says why in
+      // the tools' one sentence (the technical text stays in the log).
+      if (id === request.current && !isAiTaskCancelled(e))
+        setError(isDownloadFailed(e) ? aiErrorMessage(e) : errorMessage(e));
     } finally {
       if (id === request.current) setBusy(false);
     }
