@@ -124,6 +124,12 @@ override COLOR_NR_V12: bool = false;
 // for recipes that use it, so older recipes' pipelines keep the code they
 // had (gpu_processing.rs `PATH_TO_WHITE_FEATURE`).
 override PATH_TO_WHITE: bool = false;
+// A built-in (scene-referred) look on a black-and-white photo of
+// `lutVersion` 3 (`lut_is_scene_referred` 2, `bw_scene_look`): the look
+// tints the photo's grey and colour grading follows it. Compiled only for
+// recipes that use it, so other pipelines keep the code they had
+// (gpu_processing.rs `BW_SCENE_LOOK_FEATURE`).
+override BW_SCENE_LOOK: bool = false;
 // The sharpening view (Lightroom's Option-drag on the Sharpening sliders):
 // compiled only into display pipelines made for it (gpu_processing.rs
 // `sharpen_view_pipeline`); exports and other frames never have it, so their
@@ -11756,6 +11762,48 @@ fn lut_amount(base: vec3<f32>, lut: vec3<f32>, amount: f32) -> vec3<f32> {
     return lut + extra * scale;
 }
 
+// The look's black point where version 9's lowered Blacks (or 16's, 18's)
+// no longer darken its input: it acts on the look's colour too.
+fn scene_look_black_point(lut_color: vec3<f32>, t_blacks: f32, is_raw: u32) -> vec3<f32> {
+    if (ENABLE_TONE && blacks_v9_active(t_blacks, is_raw)) {
+        if (BLACKS_V16 && adjustments.global.tone_version > 17.5) {
+            return blacks_v18_black_point(lut_color, clamp(-t_blacks * 0.4, 0.0, 2.0));
+        } else if (BLACKS_V16 && adjustments.global.tone_version > 15.5) {
+            return blacks_v16_black_point(lut_color, clamp(-t_blacks * 0.4, 0.0, 1.0));
+        }
+        return blacks_v9_black_point(lut_color, clamp(-t_blacks * 0.4, 0.0, 1.0));
+    }
+    return lut_color;
+}
+
+// `lutVersion` 3 (`BW_SCENE_LOOK`): a built-in look on a black-and-white
+// photo. The photo turns grey with its mix first; the look then reads a
+// neutral scene colour that is as much brighter or darker than the pixel's
+// scene luminance as the grey is than the colour it came from (linear
+// display luminance), so the look's tone sees the brightness the mix chose
+// and its colour adds only its own tint to the grey. Blended with the grey
+// by Amount as on a colour photo; colour grading follows (the caller).
+// Earlier recipes' looks read the scene colour after grading and brought the
+// colour back (notes: benchmark-results/bwlut1-2026-12-07).
+fn bw_scene_look(display: vec3<f32>, scene: vec3<f32>, t_blacks: f32, is_raw: u32) -> vec3<f32> {
+    var grey: vec3<f32>;
+    if (adjustments.global.bw_enabled == 1u) {
+        grey = apply_black_and_white(display);
+    } else {
+        grey = apply_black_and_white_v2(display);
+    }
+    let colour_y = get_luma(display_to_linear(display));
+    let grey_y = get_luma(display_to_linear(grey));
+    let scene_y = max(get_luma(scene), 0.0);
+    // Where the colour is black the grey's own linear value stands in.
+    let scene_grey = select(grey_y, scene_y * grey_y / colour_y, colour_y > 1.0e-6);
+    // The Classic and AgX looks grade the scene colour before black and
+    // white, which drops that grading's tint with or without a look (as
+    // before lutVersion 3); the look reads the plain grey there too.
+    let look = sample_lut_tetrahedral(lut_table_input(linear_to_vlog(vec3<f32>(scene_grey))));
+    return lut_amount(grey, scene_look_black_point(look, t_blacks, is_raw), adjustments.global.lut_intensity);
+}
+
 fn apply_glow_bloom(
     color: vec3<f32>,
     blurred_color_input_space: vec3<f32>,
@@ -13513,7 +13561,12 @@ fn main(
         textureStore(output_texture, id.xy, mixer_probe_pixel(display_to_linear(default_tonemapped)));
         return;
     }
-    if (adjustments.global.bw_enabled == 1u) {
+    if (BW_SCENE_LOOK && adjustments.global.has_lut == 1u && adjustments.global.lut_is_scene_referred == 2u) {
+        // lutVersion 3: grey, then the look on the grey, then grading (the
+        // look block after grading leaves uniform 2 alone). A look whose
+        // file did not load (`has_lut` 0) leaves the plain B&W below.
+        default_tonemapped = bw_scene_look(default_tonemapped, composite_rgb_linear, t_blacks, is_raw);
+    } else if (adjustments.global.bw_enabled == 1u) {
         default_tonemapped = apply_black_and_white(default_tonemapped);
     } else if (adjustments.global.bw_enabled != 0u) {
         default_tonemapped = apply_black_and_white_v2(default_tonemapped);

@@ -4724,6 +4724,10 @@ pub struct GlobalAdjustments {
     pub has_lut: u32,
     pub lut_intensity: f32,
     pub tonemapper_mode: u32,
+    /// 0 a display-referred LUT (after the tone and colour stages), 1 a
+    /// scene-referred (built-in) look reading the scene colour, 2 such a
+    /// look on a black-and-white photo of `lutVersion` 3, reading the grey
+    /// before colour grading (`lut_scene_uniform`, shader `BW_SCENE_LOOK`).
     pub lut_is_scene_referred: u32,
     /// 90th and 10th percentile of the decode's linear luminance
     /// (image_key.rs), before exposure and baseline; 0 = unknown. Shadows
@@ -5791,6 +5795,23 @@ fn tool_switch(key: &str) -> Option<&'static str> {
     None
 }
 
+/// `GlobalAdjustments::lut_is_scene_referred`: 2 where a shown
+/// scene-referred look meets a black-and-white photo in a recipe of
+/// `lutVersion` 3 (the look reads the grey, `LutVersion::bw_reads_grey`),
+/// else 1 for a scene-referred look and 0 otherwise, as before.
+pub fn lut_scene_uniform(
+    has_lut: bool,
+    scene_referred: bool,
+    black_and_white: bool,
+    version: crate::recipe_versions::LutVersion,
+) -> u32 {
+    if has_lut && scene_referred && black_and_white && version.bw_reads_grey() {
+        2
+    } else {
+        u32::from(scene_referred)
+    }
+}
+
 #[cfg(test)]
 fn get_global_adjustments_from_json(
     js_adjustments: &Value,
@@ -5966,7 +5987,12 @@ fn get_global_adjustments_resolved(
         lut_intensity: (effects.lut_intensity.get() as f32 / 100.0).min(2.0),
 
         tonemapper_mode: tonemapper_override.unwrap_or_else(|| tonemapper_mode_of(tone_mapper)),
-        lut_is_scene_referred: u32::from(effects.lut_is_scene_referred),
+        lut_is_scene_referred: lut_scene_uniform(
+            effects.visible && effects.lut_path.is_some(),
+            effects.lut_is_scene_referred,
+            color.black_and_white,
+            versions.lut,
+        ),
         image_key: 0.0,
         image_key_low: 0.0,
         tone_version: versions.tone.uniform(),
@@ -10093,6 +10119,35 @@ mod editing_tool_tests {
         let colour =
             get_global_adjustments_from_json(&json!({"grayMixer": {"red": 20}}), true, None);
         assert_eq!(colour.bw_enabled, 0);
+    }
+
+    /// A built-in look on a black-and-white photo reads the grey only in
+    /// recipes of `lutVersion` 3 (uniform 2, shader `BW_SCENE_LOOK`); colour
+    /// photos, display-referred LUTs, hidden looks and saved recipes of
+    /// version 1 or 2 keep their uniform.
+    #[test]
+    fn a_built_in_look_reads_the_grey_from_lut_version_3() {
+        let uniform = |extra: Value| {
+            let mut recipe = json!({"lutPath": "/looks/a.cube", "lutIsSceneReferred": true, "blackAndWhite": true});
+            for (key, value) in extra.as_object().unwrap() {
+                recipe[key] = value.clone();
+            }
+            get_global_adjustments_from_json(&recipe, true, None).lut_is_scene_referred
+        };
+        assert_eq!(uniform(json!({"lutVersion": 3})), 2);
+        assert_eq!(uniform(json!({"lutVersion": 2})), 1);
+        assert_eq!(uniform(json!({"lutVersion": 1})), 1);
+        assert_eq!(uniform(json!({})), 1);
+        assert_eq!(uniform(json!({"lutVersion": 3, "blackAndWhite": false})), 1);
+        assert_eq!(
+            uniform(json!({"lutVersion": 3, "lutIsSceneReferred": false})),
+            0
+        );
+        assert_eq!(uniform(json!({"lutVersion": 3, "lutPath": null})), 1);
+        assert_eq!(
+            uniform(json!({"lutVersion": 3, "sectionVisibility": {"effects": false}})),
+            0
+        );
     }
 
     /// The recipe's `colorGradingVersion` chooses the grading table of the

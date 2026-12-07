@@ -207,6 +207,32 @@ describe('profile browser', () => {
     expect(useEditorStore.getState().adjustments.sectionVisibility?.effects).toBe(true);
   });
 
+  it('writes the newest LUT reading with a look picked on a black-and-white photo saved with an older one', async () => {
+    vi.useFakeTimers();
+    // A B&W edit saved before lutVersion 3, whose look brought the colour back.
+    useEditorStore.setState((s) => ({
+      adjustments: {
+        ...s.adjustments,
+        blackAndWhite: true,
+        lutPath: '/luts/Night.cube',
+        lutIsSceneReferred: false,
+        lutVersion: 2
+      } as Adjustments
+    }));
+    const browser = await openBrowser();
+    await renderThumbnails();
+    // The tile previews the look as the click applies it: on the grey.
+    const warm = tileCalls.flatMap((c) => c.variants).find((v) => v.lutPath === '/res/Warm 200.cube');
+    expect(warm).toMatchObject({ lutIsSceneReferred: true, lutVersion: 3 });
+    await act(async () => fireEvent.click(tile(browser, 'Warm')));
+    expect(useEditorStore.getState().adjustments).toMatchObject({
+      blackAndWhite: true,
+      lutPath: '/res/Warm 200.cube',
+      lutIsSceneReferred: true,
+      lutVersion: 3
+    });
+  });
+
   it('applies a click as one history step', async () => {
     const browser = await openBrowser();
     fireEvent.mouseEnter(tile(browser, 'Studio flash'));

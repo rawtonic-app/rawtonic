@@ -4682,7 +4682,7 @@ struct FlareParams {
     _pad: [u32; 2],
 }
 
-const PREVIEW_PIPELINE_COUNT: usize = 1 << 37;
+const PREVIEW_PIPELINE_COUNT: usize = 1 << 38;
 /// The measured noise level above which the luminance noise reduction's
 /// edge-preserving pass fades in (shader.wgsl `LUMA_NR_EDGE_NOISE.x`).
 /// Exports of quieter photos, and of recipes without luminance noise
@@ -4711,7 +4711,8 @@ const LUMA_NR_EDGE_NOISE_START: f32 = 0.005;
 /// 4294967296, the path to white of render version 25 8589934592, Vibrance
 /// of vibrance version 3 17179869184, raised Blacks' and lowered Whites'
 /// side level of tone version 25 34359738368, raised Shadows' smaller lift
-/// after lowered Exposure of tone version 26 68719476736.
+/// after lowered Exposure of tone version 26 68719476736, a built-in look on
+/// a black-and-white photo of LUT version 3 137438953472.
 const ALL_PREVIEW_FEATURES: usize = PREVIEW_PIPELINE_COUNT - 1;
 /// Contrast, Shadows, Whites or Blacks on the photo or a layer. With the
 /// relight bit, the costliest code for a cold NVIDIA driver cache to compile:
@@ -4872,6 +4873,11 @@ const EDGE_LEVEL_V25_FEATURE: usize = 34359738368;
 /// for recipes of that version that raise Shadows and lower Exposure, so
 /// older recipes' pipelines keep the code they had.
 const SHADOWS_EXPOSURE_V26_FEATURE: usize = 68719476736;
+/// A built-in (scene-referred) look on a black-and-white photo of
+/// `lutVersion` 3 (`BW_SCENE_LOOK`, shader `bw_scene_look`: the look tints
+/// the grey, colour grading follows), compiled only for recipes that have
+/// one, so other recipes' pipelines keep the code they had.
+const BW_SCENE_LOOK_FEATURE: usize = 1 << 37;
 
 /// Slots per page of a [`VariantTable`]: features that differ only in the
 /// low bits (detail, noise reduction, tone, relight, sharpening responses)
@@ -4884,7 +4890,8 @@ const SHADOWS_EXPOSURE_V26_FEATURE: usize = 68719476736;
 /// to white (2^19) and vibrance version 3 (2^20) got one. Tone version
 /// 25's side level doubles the pages instead (2^16 empty `OnceLock`s), so
 /// every allocated page keeps its 2^20 slots (review r1 of SHBW1), and so
-/// does tone version 26's Shadows after lowered Exposure (2^17).
+/// do tone version 26's Shadows after lowered Exposure (2^17) and LUT
+/// version 3's look on black and white (2^18).
 const VARIANT_PAGE_BITS: u32 = 20;
 const VARIANT_PAGE_SLOTS: usize = 1 << VARIANT_PAGE_BITS;
 const VARIANT_PAGES: usize = PREVIEW_PIPELINE_COUNT / VARIANT_PAGE_SLOTS;
@@ -6398,6 +6405,13 @@ fn shadows_exposure_v26(adjustments: &AllAdjustments) -> bool {
         && (adjustments.global.exposure < 0.0 || masks().any(|m| m.exposure < 0.0))
 }
 
+/// Whether a built-in look tints a black-and-white photo's grey
+/// (`lutVersion` 3; the engine sets `lut_is_scene_referred` 2 for it,
+/// `lut_scene_uniform`), shader `BW_SCENE_LOOK`.
+fn bw_scene_look(adjustments: &AllAdjustments) -> bool {
+    adjustments.global.has_lut == 1 && adjustments.global.lut_is_scene_referred == 2
+}
+
 /// Whether the recipe raises Blacks or lowers Whites with tone version 25's
 /// side level beside strong edges, on the photo or a layer
 /// (`EDGE_LEVEL_V25`). Both read it only under the Camera Raw look (shader
@@ -6541,8 +6555,10 @@ fn dehaze_v3(adjustments: &AllAdjustments) -> bool {
 /// of such recipes takes a feature pipeline with it, as the base colour
 /// does), the path to white of render version 25 (2048: the base
 /// look's tone curve), raised Blacks' and lowered Whites' side level of
-/// tone version 25 (4096) and raised Shadows' smaller lift after lowered
-/// Exposure of tone version 26 (8192).
+/// tone version 25 (4096), raised Shadows' smaller lift after lowered
+/// Exposure of tone version 26 (8192) and a built-in look on a
+/// black-and-white photo of LUT version 3 (16384: kept here so the general
+/// path of such recipes takes a feature pipeline with it).
 fn tone_level(adjustments: &AllAdjustments) -> usize {
     usize::from(whites_v12(adjustments))
         | (usize::from(shadows_v13(adjustments)) << 1)
@@ -6558,10 +6574,11 @@ fn tone_level(adjustments: &AllAdjustments) -> usize {
         | (usize::from(path_to_white(adjustments)) << 11)
         | (usize::from(edge_level_v25(adjustments)) << 12)
         | (usize::from(shadows_exposure_v26(adjustments)) << 13)
+        | (usize::from(bw_scene_look(adjustments)) << 14)
 }
 
 /// `tone_level`'s values (`Range2Pipelines`, `MIXER_FEATURE_SLOTS`).
-const TONE_LEVELS: usize = 16384;
+const TONE_LEVELS: usize = 32768;
 
 /// Whether lowered Whites of tone version 10 reads the small blur's mean log
 /// luminance (shader.wgsl whites_v10_offset), on the photo or a layer.
@@ -6896,6 +6913,11 @@ fn preview_features(adjustments: &AllAdjustments) -> usize {
         } else {
             0
         }
+        | if bw_scene_look(adjustments) {
+            BW_SCENE_LOOK_FEATURE
+        } else {
+            0
+        }
         | if edge_level_v25(adjustments) {
             EDGE_LEVEL_V25_FEATURE
         } else {
@@ -7197,7 +7219,7 @@ fn export_variant(
 /// `GpuProcessor::range2_pipelines`, one table per main output on the heap:
 /// inline, the tables of all outputs made `GpuProcessor` too large for a
 /// test thread's stack once the tone levels doubled to 32. The tone levels
-/// are a `Vec` of `TONE_LEVELS` entries (16384 since tone version 26),
+/// are a `Vec` of `TONE_LEVELS` entries (32768 since LUT version 3),
 /// each allocated on first use (`range2_tone_slots`): eagerly, every
 /// processor held 2,359,296 empty slots though a session uses a few.
 type Range2Pipelines = Vec<Range2OutputPipelines>;
@@ -8833,6 +8855,7 @@ fn variant_constants(
         ("PATH_TO_WHITE", ((features >> 33) & 1) as f64),
         ("EDGE_LEVEL_V25", ((features >> 35) & 1) as f64),
         ("SHADOWS_EXPOSURE_V26", ((features >> 36) & 1) as f64),
+        ("BW_SCENE_LOOK", ((features >> 37) & 1) as f64),
     ];
     if deferred {
         constants.push(("DEFER_OUTPUT", 1.0));
@@ -12285,6 +12308,7 @@ impl GpuProcessor {
                         ("PATH_TO_WHITE", on(tone & 2048 != 0)),
                         ("EDGE_LEVEL_V25", on(tone & 4096 != 0)),
                         ("SHADOWS_EXPOSURE_V26", on(tone & 8192 != 0)),
+                        ("BW_SCENE_LOOK", on(tone & 16384 != 0)),
                         ("HSL_V2", on(hsl)),
                         ("PRESENCE_V3", on(presence)),
                         ("DEHAZE_V2", on(dehaze)),

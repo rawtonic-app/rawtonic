@@ -289,6 +289,7 @@ fn constants(spec: &Spec) -> naga::back::PipelineConstants {
         ("PATH_TO_WHITE", ((f >> 33) & 1) as f64),
         ("EDGE_LEVEL_V25", ((f >> 35) & 1) as f64),
         ("SHADOWS_EXPOSURE_V26", ((f >> 36) & 1) as f64),
+        ("BW_SCENE_LOOK", ((f >> 37) & 1) as f64),
     ]
     .into_iter()
     .map(|(k, v)| (k.to_string(), v))

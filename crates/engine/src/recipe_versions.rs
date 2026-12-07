@@ -699,7 +699,20 @@ impl LutVersion {
     pub fn file_stage(self) -> bool {
         self.0 >= FILE_STAGE_LUT_VERSION
     }
+
+    /// A built-in (scene-referred) look on a black-and-white photo reads
+    /// the photo's grey and colour grading follows it, so the photo stays
+    /// black and white with the look's tint; earlier recipes' looks read
+    /// the colour before black and white and replaced the grey and the
+    /// grading (BWLUT1).
+    pub fn bw_reads_grey(self) -> bool {
+        self.0 >= BW_GREY_LUT_VERSION
+    }
 }
+
+/// The reading from which a scene-referred look on a black-and-white photo
+/// reads the grey (`LutVersion::bw_reads_grey`; `lutVersion` 3).
+pub const BW_GREY_LUT_VERSION: u64 = 3;
 
 /// `grainVersion` (`image_processing::GRAIN_VERSION`): 1 when missing, never
 /// newer than this renderer knows.
@@ -1634,6 +1647,31 @@ pub fn new_edit_versions(is_raw: bool) -> impl Iterator<Item = &'static PhotoVer
 mod tests {
     use super::*;
     use serde_json::json;
+
+    /// Only recipes of `lutVersion` 3 give a built-in look on a black and
+    /// white photo the grey; recipes saved with 1, 2 or without the key keep
+    /// the reading they were made with (and 2 keeps the .cube's own stage).
+    #[test]
+    fn only_lut_version_3_reads_the_grey() {
+        let of = |recipe: Value| LutVersion::of(&recipe);
+        for (recipe, version, grey, stage) in [
+            (json!({}), 1, false, false),
+            (json!({"lutVersion": 1}), 1, false, false),
+            (json!({"lutVersion": 2}), 2, false, true),
+            (json!({"lutVersion": 3}), 3, true, true),
+            (
+                json!({"lutVersion": 999}),
+                crate::lut::LUT_VERSION,
+                true,
+                true,
+            ),
+        ] {
+            let v = of(recipe.clone());
+            assert_eq!(v.get(), version, "{recipe}");
+            assert_eq!(v.bw_reads_grey(), grey, "{recipe}");
+            assert_eq!(v.file_stage(), stage, "{recipe}");
+        }
+    }
 
     #[test]
     fn each_key_reads_as_its_accessor_did() {
