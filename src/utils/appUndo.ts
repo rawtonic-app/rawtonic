@@ -86,7 +86,16 @@ export interface KeywordLabel {
   keyword?: string;
 }
 export type BatchLabel =
-  'matchLight' | 'paste' | 'sync' | 'reset' | 'style' | 'lensCorrection' | 'apply' | 'importEdits' | 'sourceGeometry';
+  | 'matchLight'
+  | 'paste'
+  | 'sync'
+  | 'reset'
+  | 'style'
+  | 'lensCorrection'
+  | 'apply'
+  | 'importEdits'
+  | 'sourceGeometry'
+  | 'negativeLevels';
 interface Step {
   order: number;
   action:

@@ -1,7 +1,7 @@
 //! Tauri commands of the Negative tool (`rawtonic_engine::negative`): the
 //! automatic film base and highlight, and the film base picked on the photo.
 
-use std::sync::Arc;
+use std::{path::Path, sync::Arc};
 
 use rawtonic_engine::negative::{self, Analysis};
 use tauri::Manager;
@@ -50,16 +50,80 @@ pub(crate) async fn analyze_negative(
         (image, None)
     };
     tauri::async_runtime::spawn_blocking(move || {
-        let scan = negative::analysis_image_with_clip(
-            &image,
-            &js_adjustments,
-            is_raw,
-            sensor_clip.as_ref(),
-        );
-        Ok(negative::analyze_image(&scan, is_raw))
+        analyze(&image, &js_adjustments, is_raw, sensor_clip.as_ref())
     })
     .await
-    .map_err(|error| format!("Negative analysis failed: {error}"))?
+    .map_err(|error| format!("Negative analysis failed: {error}"))
+}
+
+/// Analyze a roll frame without changing the photo loaded in Develop.
+#[tauri::command]
+pub(crate) async fn analyze_negative_at_path(
+    path: String,
+    js_adjustments: serde_json::Value,
+    app_handle: tauri::AppHandle,
+) -> Result<Option<Analysis>, String> {
+    let (source, _) = rawtonic_export::sidecars::parse_virtual_path(&path);
+    let is_raw = tauri::async_runtime::spawn_blocking({
+        let source = source.clone();
+        move || {
+            if crate::file_management::is_cloud_placeholder(&source) {
+                return Err("The original is in the cloud".to_string());
+            }
+            Ok(rawtonic_engine::formats::is_raw_file(&source))
+        }
+    })
+    .await
+    .map_err(|error| error.to_string())??;
+    if is_raw {
+        let (image, clip) = crate::image_loader::load_raw_transmission_for_recipe(
+            &path,
+            &js_adjustments,
+            true,
+            &app_handle,
+        )
+        .await?;
+        return tauri::async_runtime::spawn_blocking(move || {
+            analyze(&image, &js_adjustments, true, clip.as_ref())
+        })
+        .await
+        .map_err(|error| error.to_string());
+    }
+    let settings = crate::state::settings::current(&app_handle);
+    tauri::async_runtime::spawn_blocking(move || {
+        analyze_raster(&source, &js_adjustments, &settings)
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+fn analyze_raster(
+    source: &Path,
+    adjustments: &serde_json::Value,
+    settings: &crate::app_settings::AppSettings,
+) -> Result<Option<Analysis>, String> {
+    let bytes = std::fs::read(source).map_err(|error| error.to_string())?;
+    let image = crate::image_loader::load_base_image_for_recipe(
+        &bytes,
+        &source.to_string_lossy(),
+        false,
+        settings,
+        None,
+        None,
+        adjustments,
+    )
+    .map_err(|error| error.to_string())?;
+    Ok(analyze(&image, adjustments, false, None))
+}
+
+fn analyze(
+    image: &image::DynamicImage,
+    adjustments: &serde_json::Value,
+    is_raw: bool,
+    clip: Option<&rawtonic_rawdecode::raw_processing::SensorClip>,
+) -> Option<Analysis> {
+    let scan = negative::analysis_image_with_clip(image, adjustments, is_raw, clip);
+    negative::analyze_image(&scan, is_raw)
 }
 
 /// The film base under the film base picker: mean linear RGB (11 × 11
@@ -121,4 +185,37 @@ pub(crate) async fn sample_film_base(
     })
     .await
     .map_err(|error| format!("Film base sampling failed: {error}"))?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn two_scans_at_distinct_paths_get_their_own_negative_highlights() {
+        let dir = tempfile::tempdir().unwrap();
+        let settings = crate::app_settings::AppSettings::default();
+        let recipe = serde_json::json!({});
+        let read_frame = |name, density| {
+            let path = dir.path().join(name);
+            image::RgbImage::from_fn(128, 128, |x, y| {
+                if (12..116).contains(&x) && (12..116).contains(&y) {
+                    // Each frame has a sparse low-density area next to its
+                    // denser subject, so the shared rebate qualifies as film.
+                    image::Rgb([if x < 30 { 180 } else { density }; 3])
+                } else {
+                    image::Rgb([210; 3])
+                }
+            })
+            .save(&path)
+            .unwrap();
+            analyze_raster(&path, &recipe, &settings).unwrap().unwrap()
+        };
+        let first = read_frame("first.png", 45);
+        let second = read_frame("second.png", 110);
+        assert!(first.base_from_border && second.base_from_border);
+        assert_eq!(first.base, second.base);
+        assert!(first.highlight[0] < second.highlight[0]);
+        assert!(analyze_raster(&dir.path().join("missing.png"), &recipe, &settings).is_err());
+    }
 }
