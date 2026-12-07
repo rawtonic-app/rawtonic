@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
+import { topLayerHost } from './topLayerHost';
 import { cssTransition, ToastContainer } from 'react-toastify';
 import { X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
@@ -26,7 +28,9 @@ function CloseButton({ closeToast }: { closeToast(): void }) {
  * covering each other. */
 export default function AppNotices({ children }: { children?: ReactNode }) {
   const { t } = useTranslation();
-  return (
+  // In the shared top-layer host, so that a modal dialog (Export) never
+  // covers a notice raised while it is open.
+  return createPortal(
     <div className="app-notices">
       <ToastContainer
         position="bottom-right"
@@ -48,6 +52,7 @@ export default function AppNotices({ children }: { children?: ReactNode }) {
         }
       />
       {children}
-    </div>
+    </div>,
+    topLayerHost()
   );
 }
