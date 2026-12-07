@@ -3545,6 +3545,7 @@
         "title": "Maskenüberlagerung: wann und wie Masken angezeigt werden"
       },
       "negative": {
+        "analysing": "Filmbasis und Lichter werden gesucht…",
         "analyzeFailed": "Das Negativ konnte nicht analysiert werden: {{error}}",
         "auto": "Filmbasis und Lichter finden",
         "autoHint": "Filmbasis am Bildrand und die Lichter im Bild finden",
@@ -3557,6 +3558,7 @@
         "convertColor": "Farbnegativ",
         "densityBalance": "Dichteabgleich",
         "filmBase": "Filmbasis",
+        "noAnalysis": "Filmbasis und Lichter wurden nicht gefunden. Prüfe, ob der Ausschnitt das Negativbild enthält, und versuche es erneut.",
         "off": "Filmnegativ",
         "pickBase": "Filmbasis auf unbelichtetem Film aufnehmen (dem Steg zwischen den Bildern)",
         "printExposure": "Printbelichtung",

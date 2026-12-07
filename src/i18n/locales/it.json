@@ -3707,6 +3707,7 @@
         "title": "Sovrapposizione maschera: quando e come vengono mostrate le maschere"
       },
       "negative": {
+        "analysing": "Ricerca della base della pellicola e delle alte luci…",
         "analyzeFailed": "Impossibile analizzare il negativo: {{error}}",
         "auto": "Trova base e alte luci",
         "autoHint": "Trova la base della pellicola sul bordo del fotogramma e le alte luci nel fotogramma",
@@ -3719,6 +3720,7 @@
         "convertColor": "Negativo colore",
         "densityBalance": "Bilanciamento densità",
         "filmBase": "Base della pellicola",
+        "noAnalysis": "Impossibile trovare la base della pellicola e le alte luci. Verifica che il ritaglio includa il fotogramma del negativo e riprova.",
         "off": "Negativo pellicola",
         "pickBase": "Preleva la base della pellicola su una zona non esposta (lo spazio tra i fotogrammi)",
         "printExposure": "Esposizione di stampa",

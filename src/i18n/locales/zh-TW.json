@@ -3440,6 +3440,7 @@
         "title": "遮色片覆蓋：何時以及如何顯示遮色片"
       },
       "negative": {
+        "analysing": "正在尋找片基與亮部…",
         "analyzeFailed": "無法分析負片：{{error}}",
         "auto": "尋找片基與亮部",
         "autoHint": "在畫格邊緣尋找片基，在畫格內尋找亮部",
@@ -3452,6 +3453,7 @@
         "convertColor": "彩色負片",
         "densityBalance": "密度平衡",
         "filmBase": "片基",
+        "noAnalysis": "找不到片基與亮部。請確認裁切範圍包含底片畫格，然後再試一次。",
         "off": "底片負片",
         "pickBase": "在未曝光的底片（畫格之間）上吸取片基",
         "printExposure": "放相曝光",

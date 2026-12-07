@@ -3707,6 +3707,7 @@
         "title": "Superposición de máscara: cuándo y cómo se muestran las máscaras"
       },
       "negative": {
+        "analysing": "Buscando la base de la película y las altas luces…",
         "analyzeFailed": "No se pudo analizar el negativo: {{error}}",
         "auto": "Buscar base y altas luces",
         "autoHint": "Buscar la base de la película en el borde del fotograma y las altas luces en el fotograma",
@@ -3719,6 +3720,7 @@
         "convertColor": "Negativo color",
         "densityBalance": "Equilibrio de densidad",
         "filmBase": "Base de la película",
+        "noAnalysis": "No se han encontrado la base de la película y las altas luces. Comprueba que el recorte incluya el fotograma del negativo y vuelve a intentarlo.",
         "off": "Negativo de película",
         "pickBase": "Tomar la base de la película en una zona sin exponer (el espacio entre fotogramas)",
         "printExposure": "Exposición de copia",

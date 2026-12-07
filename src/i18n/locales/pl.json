@@ -3868,6 +3868,7 @@
         "title": "Nakładka maski: kiedy i jak maski są wyświetlane"
       },
       "negative": {
+        "analysing": "Wyszukiwanie podłoża filmu i świateł…",
         "analyzeFailed": "Nie udało się przeanalizować negatywu: {{error}}",
         "auto": "Znajdź podłoże i światła",
         "autoHint": "Znajdź podłoże filmu na krawędzi klatki i światła w klatce",
@@ -3880,6 +3881,7 @@
         "convertColor": "Negatyw barwny",
         "densityBalance": "Balans gęstości",
         "filmBase": "Podłoże filmu",
+        "noAnalysis": "Nie znaleziono podłoża filmu i świateł. Sprawdź, czy kadrowanie obejmuje klatkę negatywu, i spróbuj ponownie.",
         "off": "Negatyw filmowy",
         "pickBase": "Pobierz podłoże filmu z nienaświetlonego miejsca (przerwy między klatkami)",
         "printExposure": "Naświetlenie odbitki",

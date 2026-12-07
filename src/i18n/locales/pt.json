@@ -3707,6 +3707,7 @@
         "title": "Sobreposição da máscara: quando e como as máscaras são mostradas"
       },
       "negative": {
+        "analysing": "A procurar a base do filme e as altas luzes…",
         "analyzeFailed": "Não foi possível analisar o negativo: {{error}}",
         "auto": "Encontrar base e altas luzes",
         "autoHint": "Encontrar a base do filme na margem do fotograma e as altas luzes no fotograma",
@@ -3719,6 +3720,7 @@
         "convertColor": "Negativo a cores",
         "densityBalance": "Equilíbrio de densidade",
         "filmBase": "Base do filme",
+        "noAnalysis": "Não foi possível encontrar a base do filme e as altas luzes. Verifique se o recorte inclui o fotograma do negativo e tente novamente.",
         "off": "Negativo de filme",
         "pickBase": "Recolher a base do filme numa zona não exposta (o espaço entre fotogramas)",
         "printExposure": "Exposição de impressão",
