@@ -616,8 +616,11 @@ pub(crate) struct Job {
 /// nothing).
 type CheckHeld = Option<Box<dyn std::any::Any + Send>>;
 
-/// `Ok` with what the check holds to go on; else how its run ends: stopped
-/// while the hold waited (`Ran::Stopped`) or not now (`Ran::Later`).
+/// `Ok` with what the check holds to go on; else `Ran::Later`: not now, or
+/// stopped while its hold waited. Either way it goes behind the other
+/// checks: a check that did not start keeps no place at the front, so one
+/// whose memory never fits between the photographer's edits does not hold
+/// up the others (WINMEM1C review r2).
 fn hold_for(
     check: &crate::IdleCheck<'_>,
     hold: Option<crate::IdleCheckHold>,
@@ -629,9 +632,8 @@ fn hold_for(
     let stopper = stop.clone();
     let start = hold(check, &|| stop.stopped(), Arc::new(move || stopper.stop()));
     match start {
-        _ if stop.stopped() => Err(Ran::Stopped),
-        crate::IdleCheckStart::Now(held) => Ok(held),
-        crate::IdleCheckStart::Later => Err(Ran::Later),
+        crate::IdleCheckStart::Now(held) if !stop.stopped() => Ok(held),
+        _ => Err(Ran::Later),
     }
 }
 
@@ -832,8 +834,8 @@ mod tests {
     use super::*;
 
     /// WINMEM1C: an idle check runs while the app's hold lives; one stopped
-    /// while its hold waited does not run (it runs again first), one whose
-    /// memory is not free goes behind the others.
+    /// while its hold waited does not run, and neither does one whose
+    /// memory is not free: both go behind the other checks (review r2).
     #[test]
     fn an_idle_check_runs_only_with_its_hold() {
         use crate::IdleCheckStart;
@@ -889,9 +891,23 @@ mod tests {
         let stop = Stop::new();
         assert!(matches!(
             hold_for(&check, Some(stopped_while_waiting), &stop),
-            Err(Ran::Stopped)
+            Err(Ran::Later)
         ));
         assert!(stop.stopped());
+
+        // Granted just as the work stopped it: it does not run either.
+        fn granted_as_stopped(
+            _: &crate::IdleCheck<'_>,
+            _: &dyn Fn() -> bool,
+            stop: Arc<dyn Fn() + Send + Sync>,
+        ) -> IdleCheckStart {
+            stop();
+            IdleCheckStart::Now(Some(Box::new(7u32)))
+        }
+        assert!(matches!(
+            hold_for(&check, Some(granted_as_stopped), &Stop::new()),
+            Err(Ran::Later)
+        ));
     }
 
     /// A replaced model file, another ONNX Runtime build or another plugin

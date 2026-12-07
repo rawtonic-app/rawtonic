@@ -432,9 +432,8 @@ pub enum IdleCheckStart {
 /// the first check of AI Denoise's Full network on CUDA grew the app by
 /// several GB). Called on the checks' thread before the check starts; it
 /// may wait a while, and gives up when `stopped` says the check was
-/// stopped meanwhile (the check then runs again first when the app is
-/// idle). `stop` stops the check (when the photographer's work needs the
-/// room).
+/// stopped meanwhile (the check then goes behind the other checks). `stop`
+/// stops the check (when the photographer's work needs the room).
 pub type IdleCheckHold = fn(
     &IdleCheck<'_>,
     stopped: &dyn Fn() -> bool,
