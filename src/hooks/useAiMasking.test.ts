@@ -2137,6 +2137,25 @@ describe('a failed AI mask leaves no layer and no undo step (AIERR1)', () => {
     expect(useEditorStore.getState().adjustments.masks).toHaveLength(1);
   });
 
+  it('keeps a layer whose earlier mask worked when a recomputation fails', async () => {
+    const { added } = open('ai-people', 'sub-x');
+    const worked = structuredClone(added) as unknown as { masks: { subMasks: { parameters: object }[] }[] };
+    (worked.masks[0].subMasks[0].parameters as Record<string, unknown>).maskDataBase64 = 'data:image/png;base64,OLD';
+    const changed = structuredClone(added) as unknown as { masks: { subMasks: { parameters: object }[] }[] };
+    (changed.masks[0].subMasks[0].parameters as Record<string, unknown>).person = 2;
+    useEditorStore.setState({
+      adjustments: changed as never,
+      history: [worked, changed] as never,
+      historyIndex: 1
+    });
+    failWith('ai-people', { code: 'internal', message: 'nope' });
+    renderHook(() => useAiMasking());
+    await waitFor(() => expect(toast.error).toHaveBeenCalled());
+    await act(async () => {});
+    expect(useEditorStore.getState().history).toHaveLength(2);
+    expect(useEditorStore.getState().adjustments.masks).toHaveLength(1);
+  });
+
   it('leaves the layer when the task was cancelled', async () => {
     open('ai-sky', 'sub-x');
     failWith('ai-sky', { code: 'cancelled', message: 'cancelled' });

@@ -623,6 +623,18 @@ function discardFailedMask(path: string, subMaskId: string) {
   debouncedSetHistory.flush();
   const editor = useEditorStore.getState();
   if (editor.selectedImage?.path !== path) return;
+  // A component that held a finished mask in the recipe or any undo step
+  // failed on a recomputation (parts or person changed): it is the
+  // photographer's work, not an attempt to undo, and stays.
+  const holdsMask = (recipe: Adjustments) =>
+    (recipe.masks ?? []).some((c: MaskContainer) =>
+      c.subMasks.some(
+        (sm: SubMask) =>
+          sm.id === subMaskId &&
+          Boolean((sm.parameters as { maskDataBase64?: string | null } | undefined)?.maskDataBase64)
+      )
+    );
+  if (holdsMask(editor.adjustments) || editor.history.some(holdsMask)) return;
   editor.patchesSentToBackend.delete(subMaskId);
   editor.setEditor((state) => {
     if (state.selectedImage?.path !== path) return state;
