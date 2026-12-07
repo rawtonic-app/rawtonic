@@ -19,7 +19,7 @@ import { useMultiViewStore } from '../store/useMultiViewStore';
 import { useSettingsStore } from '../store/useSettingsStore';
 import { Invokes } from '../components/ui/AppProperties';
 import { flushBeforeQuit, switchLibraryAfterSaves, type UnsavedChoice } from '../utils/quit';
-import { INITIAL_ADJUSTMENTS, type Adjustments } from '../utils/adjustments';
+import { INITIAL_ADJUSTMENTS, LUT_SELECTION_KEYS, LUT_VERSION, type Adjustments } from '../utils/adjustments';
 
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn(() => Promise.resolve()) }));
 vi.mock('../activity/notify', () => ({ notify: { error: vi.fn(), success: vi.fn(), dismiss: vi.fn() } }));
@@ -403,6 +403,31 @@ describe('Edit all selected', () => {
       vi.advanceTimersByTime(EDIT_ALL_SETTLE_MS + 10);
     });
     expect(pasted()).toEqual([{ paths: ['/s/a.CR3', '/s/c.CR3'], adjustments: { grayMixer: mix, bwVersion: 2 } }]);
+  });
+
+  it("does not send the primary's look with a reading black and white moved it to", async () => {
+    // A saved edit whose built-in look has an older reading (LOOKGR1).
+    const look = { lutPath: '/res/Warm 200.cube', lutIsSceneReferred: true, lutVersion: 2 };
+    useEditorStore.setState((state) => ({ adjustments: { ...state.adjustments, ...look } as Adjustments }));
+    renderHook(() => useEditAllSelected(true, selection));
+    // Black and white turned on: `updateAdjustments` moves the reading along.
+    edit({ blackAndWhite: true, lutVersion: LUT_VERSION });
+    await act(async () => {
+      vi.advanceTimersByTime(EDIT_ALL_SETTLE_MS + 10);
+    });
+    const sent = (pasted() as { adjustments: Partial<Adjustments> }[]).map((p) => p.adjustments);
+    expect(sent).toHaveLength(1);
+    expect(sent[0].blackAndWhite).toBe(true);
+    for (const key of LUT_SELECTION_KEYS) expect(key in sent[0]).toBe(false);
+    // The same look picked again is a LUT choice: it goes whole.
+    edit({ blackAndWhite: false });
+    edit({ lutVersion: 2 });
+    edit({ lutVersion: LUT_VERSION });
+    await act(async () => {
+      vi.advanceTimersByTime(EDIT_ALL_SETTLE_MS + 10);
+    });
+    const again = (pasted() as { adjustments: Partial<Adjustments> }[]).at(-1)!.adjustments;
+    expect(again).toMatchObject({ lutPath: '/res/Warm 200.cube', lutVersion: LUT_VERSION });
   });
 
   it('does not send a sharpening response live for a mask-only edit', () => {

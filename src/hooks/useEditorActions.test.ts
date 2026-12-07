@@ -31,6 +31,7 @@ import { useMultiViewStore } from '../store/useMultiViewStore';
 import { useLibraryActions } from './useLibraryActions';
 import {
   INITIAL_ADJUSTMENTS,
+  LUT_VERSION,
   PasteMode,
   TONE_VERSION,
   newNegative,
@@ -575,6 +576,28 @@ describe('canvas edits (crop, straighten, drawn masks) in the history', () => {
     act(() => updateAdjustments((prev) => prev));
     expect(useEditorStore.getState().historyPending).toBe(false);
   });
+});
+
+it('moves a saved built-in look to the current reading when black and white is turned on, in one undo step', () => {
+  vi.useFakeTimers();
+  try {
+    // A saved edit whose look (lutVersion 2) brought the colour back.
+    act(() =>
+      useEditorStore.setState((s) => ({
+        adjustments: { ...s.adjustments, lutPath: '/res/Warm 200.cube', lutIsSceneReferred: true, lutVersion: 2 }
+      }))
+    );
+    act(() => updateAdjustments({ exposure: 0.5 }));
+    expect(useEditorStore.getState().adjustments.lutVersion).toBe(2);
+    vi.advanceTimersByTime(1000);
+    act(() => updateAdjustments((prev) => ({ ...prev, blackAndWhite: true })));
+    expect(useEditorStore.getState().adjustments).toMatchObject({ blackAndWhite: true, lutVersion: LUT_VERSION });
+    vi.advanceTimersByTime(1000);
+    act(() => useEditorStore.getState().undo());
+    expect(useEditorStore.getState().adjustments).toMatchObject({ blackAndWhite: false, lutVersion: 2 });
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 it('keeps the edit made just before Reset as its own undo step', async () => {

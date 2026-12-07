@@ -708,11 +708,24 @@ impl LutVersion {
     pub fn bw_reads_grey(self) -> bool {
         self.0 >= BW_GREY_LUT_VERSION
     }
+
+    /// A built-in (scene-referred) look on a colour photo takes the place
+    /// of the base look's colour before colour grading, vignetting and the
+    /// layers' grading, which follow it (Camera Raw's order); earlier
+    /// recipes' looks came after them and replaced them at Amount 100 %
+    /// (BWLUT2, LOOKGR1).
+    pub fn colour_look_first(self) -> bool {
+        self.0 >= COLOUR_LOOK_FIRST_LUT_VERSION
+    }
 }
 
 /// The reading from which a scene-referred look on a black-and-white photo
 /// reads the grey (`LutVersion::bw_reads_grey`; `lutVersion` 3).
 pub const BW_GREY_LUT_VERSION: u64 = 3;
+/// The reading from which a scene-referred look on a colour photo comes
+/// before colour grading and vignetting (`LutVersion::colour_look_first`;
+/// `lutVersion` 4).
+pub const COLOUR_LOOK_FIRST_LUT_VERSION: u64 = 4;
 
 /// `grainVersion` (`image_processing::GRAIN_VERSION`): 1 when missing, never
 /// newer than this renderer knows.
@@ -1654,14 +1667,16 @@ mod tests {
     #[test]
     fn only_lut_version_3_reads_the_grey() {
         let of = |recipe: Value| LutVersion::of(&recipe);
-        for (recipe, version, grey, stage) in [
-            (json!({}), 1, false, false),
-            (json!({"lutVersion": 1}), 1, false, false),
-            (json!({"lutVersion": 2}), 2, false, true),
-            (json!({"lutVersion": 3}), 3, true, true),
+        for (recipe, version, grey, stage, first) in [
+            (json!({}), 1, false, false, false),
+            (json!({"lutVersion": 1}), 1, false, false, false),
+            (json!({"lutVersion": 2}), 2, false, true, false),
+            (json!({"lutVersion": 3}), 3, true, true, false),
+            (json!({"lutVersion": 4}), 4, true, true, true),
             (
                 json!({"lutVersion": 999}),
                 crate::lut::LUT_VERSION,
+                true,
                 true,
                 true,
             ),
@@ -1670,6 +1685,7 @@ mod tests {
             assert_eq!(v.get(), version, "{recipe}");
             assert_eq!(v.bw_reads_grey(), grey, "{recipe}");
             assert_eq!(v.file_stage(), stage, "{recipe}");
+            assert_eq!(v.colour_look_first(), first, "{recipe}");
         }
     }
 

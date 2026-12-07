@@ -503,13 +503,15 @@ export const isNegativeActive = (adjustments: { negative?: NegativeSettings | nu
  * (missing key) the earlier one. */
 export const GRAIN_VERSION = 4;
 
-/** How a recipe reads its .cube (crates/engine/src/lut.rs `LUT_VERSION`): 3
- * as 2, and a built-in look on a black-and-white photo tints its grey (colour
- * grading after it) instead of bringing the colour back; 2 over the domain the
- * file names (`DOMAIN_MIN`/`DOMAIN_MAX`, `LUT_3D_INPUT_RANGE`) and through a
- * shaper before `LUT_3D_SIZE`; 1 (missing key) a 3D table over 0–1 as the
- * earlier reader did. Other LUTs render alike in all. */
-export const LUT_VERSION = 3;
+/** How a recipe reads its .cube (crates/engine/src/lut.rs `LUT_VERSION`): 4
+ * as 3, and a built-in look on a colour photo comes before colour grading and
+ * vignetting, which follow it instead of being replaced by it; 3 as 2, and a
+ * built-in look on a black-and-white photo tints its grey (colour grading
+ * after it) instead of bringing the colour back; 2 over the domain the file
+ * names (`DOMAIN_MIN`/`DOMAIN_MAX`, `LUT_3D_INPUT_RANGE`) and through a shaper
+ * before `LUT_3D_SIZE`; 1 (missing key) a 3D table over 0–1 as the earlier
+ * reader did. Other LUTs render alike in all. */
+export const LUT_VERSION = 4;
 
 /** The LUT reading goes with its LUT wherever one is copied (paste, presets,
  * Edit all selected): the source's, else — presets and recipes from before
@@ -619,6 +621,60 @@ export const withNewGrainStructure = <T extends Partial<Adjustments>>(previous: 
   if (grain.grainVersion == null) grain = { ...grain, grainVersion: GRAIN_VERSION };
   return grain;
 };
+
+const VIGNETTE_KEYS = [
+  'vignetteAmount',
+  'vignetteFeather',
+  'vignetteMidpoint',
+  'vignetteRoundness',
+  'vignetteStyle',
+  'vignetteHighlights'
+] as const;
+
+/** Colour grading that changes the photo (engine `Grading::is_neutral`). */
+const gradesColour = (grading?: Partial<ColorGradingProps> | null): boolean =>
+  !!grading &&
+  (['shadows', 'midtones', 'highlights', 'global'] as const).some((wheel) => {
+    const value = grading[wheel] as HueSatLum | undefined;
+    return !!value && ((value.saturation ?? 0) > 0 || (value.luminance ?? 0) !== 0);
+  });
+
+/** Whether the edit from `previous` to `next` asks for something a built-in
+ * look of an older reading hides: black and white turned on (the look
+ * brought the colour back before `lutVersion` 3), colour grading of the
+ * photo or a layer set, or a vignette set (both dropped under the look at
+ * Amount 100 % before 4). */
+const touchesWhatOldLooksHide = (previous: Partial<Adjustments>, next: Partial<Adjustments>): boolean => {
+  if (!previous.blackAndWhite && next.blackAndWhite) return true;
+  if (next.colorGrading !== previous.colorGrading && gradesColour(next.colorGrading)) return true;
+  if ((next.vignetteAmount ?? 0) !== 0 && VIGNETTE_KEYS.some((key) => next[key] !== previous[key])) return true;
+  if (next.masks === previous.masks || !next.masks) return false;
+  const before = new Map((previous.masks ?? []).map((mask) => [mask.id, mask]));
+  return next.masks.some((mask) => {
+    const grading = mask.adjustments?.colorGrading;
+    return grading !== before.get(mask.id)?.adjustments?.colorGrading && gradesColour(grading);
+  });
+};
+
+/** `next` after an edit of `previous`: a recipe whose built-in look still
+ * has an older reading moves to the current one (`LUT_VERSION`) when the
+ * edit turns on black and white or sets colour grading or a vignette, which
+ * that reading hid, so a chosen black and white stays black and white and
+ * grading and vignetting show under the look (LOOKGR1). Saved edits nobody
+ * touches keep their reading. */
+export const withCurrentLookReading = <T extends Partial<Adjustments>>(previous: Partial<Adjustments>, next: T): T => {
+  if (!next.lutPath || !next.lutIsSceneReferred || (next.lutVersion ?? 1) >= LUT_VERSION) return next;
+  return touchesWhatOldLooksHide(previous, next) ? { ...next, lutVersion: LUT_VERSION } : next;
+};
+
+/** Whether `next` differs from `previous` in its LUT only by the reading
+ * `withCurrentLookReading` moved it to: no LUT choice of its own, so Edit all
+ * selected does not send the primary's look with it. */
+export const onlyLookReadingMoved = (previous: Partial<Adjustments>, next: Partial<Adjustments>): boolean =>
+  next.lutVersion === LUT_VERSION &&
+  (previous.lutVersion ?? 1) < LUT_VERSION &&
+  LUT_SELECTION_KEYS.every((key) => key === 'lutVersion' || next[key] === previous[key]) &&
+  withCurrentLookReading(previous, { ...next, lutVersion: previous.lutVersion }).lutVersion === LUT_VERSION;
 
 /** The generated recipe keys (`RecipeKeys`) every `Adjustments` object holds
  * (`INITIAL_ADJUSTMENTS` sets them); the others stay optional, as saved. */

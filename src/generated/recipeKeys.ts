@@ -163,9 +163,10 @@ export interface RecipeKeys {
   lutIsSceneReferred?: boolean;
   lutPath?: string | null;
   /**
-   * How the recipe reads its .cube (lut.rs LUT_VERSION): 3 = as 2, and a built-in look on a black-and-white photo reads
-   * the grey before colour grading; 2 = over the domain the file names (DOMAIN_MIN/MAX, LUT_3D_INPUT_RANGE), 1
-   * (missing) = a 3D table over 0–1.
+   * How the recipe reads its .cube (lut.rs LUT_VERSION): 4 = as 3, and a built-in look on a colour photo comes before
+   * colour grading and vignetting; 3 = as 2, and a built-in look on a black-and-white photo reads the grey before colour
+   * grading; 2 = over the domain the file names (DOMAIN_MIN/MAX, LUT_3D_INPUT_RANGE), 1 (missing) = a 3D table over
+   * 0–1.
    */
   lutVersion?: number;
   lutName?: string | null;

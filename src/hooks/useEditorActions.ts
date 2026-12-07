@@ -29,6 +29,7 @@ import {
   withVibranceVersion,
   withDiffractionVersion,
   withLutVersion,
+  withCurrentLookReading,
   LUT_VERSION,
   withLumaNoiseVersion,
   withSharpenVersion,
@@ -1236,21 +1237,19 @@ function commitDraft(path: string, adjustments: Adjustments) {
 /** The editor's adjustment update outside React (history included). During a
  * slider drag the moves render as a draft and commit every COMMIT_INTERVAL_MS. */
 export function updateAdjustments(value: AdjustmentsUpdate) {
+  // A built-in look of an older reading moves to the current one when the
+  // edit asks for what that reading hid (black and white, grading, vignette).
+  const apply = (prev: Adjustments) =>
+    withCurrentLookReading(prev, typeof value === 'function' ? value(prev) : { ...prev, ...value });
   if (captured) {
-    const prev = captured.adjustments;
-    captured.adjustments = typeof value === 'function' ? value(prev) : { ...prev, ...value };
+    captured.adjustments = apply(captured.adjustments);
     return;
   }
   const current = useEditorStore.getState();
   const image = current.selectedImage;
   if (image?.isReady && current.isSliderDragging && !current.showOriginal && !current.previewOverride) {
     const prev = draftFor(image.path) ?? current.adjustments;
-    const next = keepDrawnMasksOnPhoto(
-      prev,
-      typeof value === 'function' ? value(prev) : { ...prev, ...value },
-      image.width,
-      image.height
-    );
+    const next = keepDrawnMasksOnPhoto(prev, apply(prev), image.width, image.height);
     if (next === prev || renderDraft(image.path, next, commitDraft)) return;
   }
   flushSliderDraft();
@@ -1260,7 +1259,7 @@ export function updateAdjustments(value: AdjustmentsUpdate) {
     // Drawn masks stay on the photo when this edit turns, flips or straightens it.
     const newAdjustments = keepDrawnMasksOnPhoto(
       prev,
-      typeof value === 'function' ? value(prev) : { ...prev, ...value },
+      apply(prev),
       state.selectedImage.width,
       state.selectedImage.height
     );

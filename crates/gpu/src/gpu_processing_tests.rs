@@ -2222,13 +2222,14 @@ fn a_cube_domain_reads_on_the_gpu_by_the_recipe_lut_version() {
     }
 }
 
-/// A built-in look on a black-and-white photo compiles its code
-/// (`BW_SCENE_LOOK`) only for recipes of `lutVersion` 3 with a shown
-/// scene-referred look; the general path takes a feature pipeline with it
-/// (tone level 16384). Colour photos, display-referred LUTs and saved
-/// recipes of version 1 or 2 keep the pipelines they had.
+/// A built-in look before colour grading compiles its code
+/// (`SCENE_LOOK_FIRST`) only for recipes with a shown scene-referred look of
+/// `lutVersion` 3 on a black-and-white photo or 4 on a colour photo; the
+/// general path takes a feature pipeline with it (tone level 16384).
+/// Display-referred LUTs and saved recipes of version 1 or 2 (3 on a colour
+/// photo) keep the pipelines they had.
 #[test]
-fn bw_scene_look_compiles_only_for_its_recipes() {
+fn scene_look_first_compiles_only_for_its_recipes() {
     let base = json!({"blackAndWhite": true, "lutPath": "/look.cube", "lutIsSceneReferred": true});
     let with = |extra: serde_json::Value| {
         let mut recipe = base.clone();
@@ -2237,24 +2238,38 @@ fn bw_scene_look_compiles_only_for_its_recipes() {
         }
         get_all_adjustments_from_json(&recipe, true, Some(2))
     };
-    let on = with(json!({"lutVersion": 3}));
-    assert_eq!(
-        preview_features(&on) & BW_SCENE_LOOK_FEATURE,
-        BW_SCENE_LOOK_FEATURE
-    );
-    assert_eq!(tone_level(&on) & 16384, 16384);
-    assert!(needs_feature_pipeline(&on));
+    for extra in [
+        json!({"lutVersion": 3}),
+        json!({"lutVersion": 4}),
+        json!({"lutVersion": 4, "blackAndWhite": false}),
+    ] {
+        let on = with(extra.clone());
+        assert_eq!(
+            preview_features(&on) & SCENE_LOOK_FIRST_FEATURE,
+            SCENE_LOOK_FIRST_FEATURE,
+            "{extra}"
+        );
+        assert_eq!(tone_level(&on) & 16384, 16384, "{extra}");
+        assert!(needs_feature_pipeline(&on), "{extra}");
+    }
     for extra in [
         json!({"lutVersion": 2}),
         json!({"lutVersion": 1}),
         json!({}),
         json!({"lutVersion": 3, "blackAndWhite": false}),
+        json!({"lutVersion": 2, "blackAndWhite": false}),
         json!({"lutVersion": 3, "lutIsSceneReferred": false}),
+        json!({"lutVersion": 4, "blackAndWhite": false, "lutIsSceneReferred": false}),
         json!({"lutVersion": 3, "lutPath": null}),
         json!({"lutVersion": 3, "sectionVisibility": {"effects": false}}),
+        json!({"lutVersion": 4, "blackAndWhite": false, "sectionVisibility": {"effects": false}}),
     ] {
         let off = with(extra.clone());
-        assert_eq!(preview_features(&off) & BW_SCENE_LOOK_FEATURE, 0, "{extra}");
+        assert_eq!(
+            preview_features(&off) & SCENE_LOOK_FIRST_FEATURE,
+            0,
+            "{extra}"
+        );
         assert_eq!(tone_level(&off) & 16384, 0, "{extra}");
     }
 }
@@ -2545,7 +2560,7 @@ fn a_built_in_look_tints_the_grey_of_a_black_and_white_photo_from_lut_version_3(
     // The display path shows what the export writes.
     let adjustments = recipe(true, 3, 100.0, true, true);
     let features = preview_features(&adjustments);
-    assert_ne!(features & BW_SCENE_LOOK_FEATURE, 0);
+    assert_ne!(features & SCENE_LOOK_FIRST_FEATURE, 0);
     prepare_preview_pipeline(&processor, features);
     let (pixels, ..) = run(adjustments.clone(), false, RenderOutputPrecision::EightBit);
     let RenderedPixels::U8(export) = pixels else {
@@ -2572,6 +2587,254 @@ fn a_built_in_look_tints_the_grey_of_a_black_and_white_photo_from_lut_version_3(
         .map(|(a, b)| a.abs_diff(*b))
         .max()
         .unwrap();
+    eprintln!("display against export: worst {display_worst}");
+    assert!(display_worst <= 1, "display off by {display_worst}");
+}
+
+#[test]
+#[ignore = "requires a native GPU; a built-in look before grading and vignetting on a colour photo (lutVersion 4)"]
+fn a_built_in_look_comes_before_grading_and_vignetting_on_a_colour_photo_from_lut_version_4() {
+    let context = context();
+    let (width, height) = (256, 128);
+    let processor = GpuProcessor::new(context.clone(), width, height).unwrap();
+    let view = input(&context, width, height, 11);
+    let look = bw_test_look();
+    let grading = json!({
+        "midtones": {"hue": 40, "saturation": 40, "luminance": 0},
+        "shadows": {"hue": 220, "saturation": 25, "luminance": 0},
+    });
+    #[derive(Clone, Copy)]
+    struct Case {
+        version: u64,
+        amount: f64,
+        graded: bool,
+        vignette: bool,
+        with_look: bool,
+        mode: u32,
+    }
+    let case = |version, amount, graded, vignette, with_look| Case {
+        version,
+        amount,
+        graded,
+        vignette,
+        with_look,
+        mode: 2,
+    };
+    let recipe = |c: Case| {
+        let mut recipe = json!({"exposure": -0.5});
+        if c.with_look {
+            recipe["lutPath"] = json!("/look.cube");
+            recipe["lutIntensity"] = json!(c.amount);
+            recipe["lutIsSceneReferred"] = json!(true);
+            recipe["lutVersion"] = json!(c.version);
+        }
+        if c.graded {
+            recipe["colorGrading"] = grading.clone();
+        }
+        if c.vignette {
+            recipe["vignetteAmount"] = json!(-60);
+        }
+        let adjustments = get_all_adjustments_from_json(&recipe, true, Some(c.mode));
+        assert_eq!(adjustments.global.tonemapper_mode, c.mode);
+        adjustments
+    };
+    let run = |adjustments: crate::image_processing::PreparedAdjustments,
+               lut: Option<Arc<Lut>>,
+               display: bool,
+               precision| {
+        processor
+            .run(
+                &view,
+                width,
+                height,
+                RenderRequest {
+                    adjustments,
+                    mask_bitmaps: &[],
+                    lut,
+                    roi: None,
+                },
+                display,
+                precision,
+            )
+            .unwrap()
+    };
+    let to_f32 = |pixels: RenderedPixels| {
+        let RenderedPixels::U16(pixels) = pixels else {
+            unreachable!()
+        };
+        let channels = pixels.len() / (width * height) as usize;
+        pixels
+            .chunks(channels)
+            .map(|p| [0, 1, 2].map(|c| p[c] as f32 / 65535.0))
+            .collect::<Vec<[f32; 3]>>()
+    };
+    let render = |c: Case| {
+        to_f32(
+            run(
+                recipe(c),
+                Some(look.clone()),
+                false,
+                RenderOutputPrecision::SixteenBit,
+            )
+            .0,
+        )
+    };
+    let worst = |a: &[[f32; 3]], b: &[[f32; 3]]| {
+        a.iter()
+            .zip(b)
+            .flat_map(|(a, b)| (0..3).map(move |c| (a[c] - b[c]).abs()))
+            .fold(0.0f32, f32::max)
+    };
+    // Mean red-minus-blue of the mid-tones (the grading warms them).
+    let red_blue = |pixels: &[[f32; 3]]| {
+        let mid: Vec<&[f32; 3]> = pixels
+            .iter()
+            .filter(|p| (0.06..0.94).contains(&p[1]))
+            .collect();
+        assert!(
+            mid.len() > pixels.len() / 8,
+            "{} mid-tone pixels",
+            mid.len()
+        );
+        mid.iter().map(|p| p[0] - p[2]).sum::<f32>() / mid.len() as f32
+    };
+    // Mean brightness of the four corner blocks and of the centre block.
+    let block_mean = |pixels: &[[f32; 3]], x0: u32, y0: u32| {
+        let (bw, bh) = (width / 8, height / 8);
+        let mut sum = 0.0f32;
+        for y in y0..y0 + bh {
+            for x in x0..x0 + bw {
+                let p = pixels[(y * width + x) as usize];
+                sum += (p[0] + p[1] + p[2]) / 3.0;
+            }
+        }
+        sum / (bw * bh) as f32
+    };
+    let corners = |pixels: &[[f32; 3]]| {
+        let (bw, bh) = (width / 8, height / 8);
+        [
+            (0, 0),
+            (width - bw, 0),
+            (0, height - bh),
+            (width - bw, height - bh),
+        ]
+        .iter()
+        .map(|&(x, y)| block_mean(pixels, x, y))
+        .sum::<f32>()
+            / 4.0
+    };
+    let centre =
+        |pixels: &[[f32; 3]]| block_mean(pixels, width / 2 - width / 16, height / 2 - height / 16);
+
+    // Saved recipes (version 3): at 100 % the look replaces grading and
+    // vignetting, pixel for pixel (BWLUT2's find).
+    let v3_look = render(case(3, 100.0, false, false, true));
+    assert!(v3_look == render(case(3, 100.0, true, true, true)));
+    assert!(v3_look == render(case(2, 100.0, true, true, true)));
+
+    // Version 4 without grading or vignetting reads as before.
+    let v4_look = render(case(4, 100.0, false, false, true));
+    eprintln!("v4 look against v3: worst {}", worst(&v4_look, &v3_look));
+    assert!(worst(&v4_look, &v3_look) <= 2.0 / 65535.0);
+    let v4_half = render(case(4, 50.0, false, false, true));
+    assert!(worst(&v4_half, &render(case(3, 50.0, false, false, true))) <= 2.0 / 65535.0);
+
+    // Grading follows the look: its tint sits on top of the look's.
+    let v4_graded = render(case(4, 100.0, true, false, true));
+    let plain = render(case(4, 0.0, false, false, false));
+    let graded_plain = render(case(4, 0.0, true, false, false));
+    let grading_shift = red_blue(&graded_plain) - red_blue(&plain);
+    let look_grading_shift = red_blue(&v4_graded) - red_blue(&v4_look);
+    eprintln!(
+        "grading red-blue shift: without a look {grading_shift:.4}, after the look {look_grading_shift:.4}"
+    );
+    assert!(grading_shift > 0.005, "{grading_shift}");
+    assert!(
+        look_grading_shift > 0.5 * grading_shift,
+        "{look_grading_shift}"
+    );
+    // At 0 % the look leaves the graded photo.
+    assert!(worst(&render(case(4, 0.0, true, false, true)), &graded_plain) <= 2.0 / 65535.0);
+
+    // Vignetting follows the look: the corners darken, the centre stays.
+    let v4_vignette = render(case(4, 100.0, false, true, true));
+    let falloff = |pixels: &[[f32; 3]]| corners(pixels) / centre(pixels);
+    let (look_falloff, vignette_falloff) = (falloff(&v4_look), falloff(&v4_vignette));
+    eprintln!("corner/centre: look {look_falloff:.4}, look + vignette {vignette_falloff:.4}");
+    assert!(
+        vignette_falloff < 0.8 * look_falloff,
+        "{vignette_falloff} {look_falloff}"
+    );
+    assert!((centre(&v4_vignette) - centre(&v4_look)).abs() <= 2.0 / 65535.0);
+
+    // The Classic and AgX looks grade and vignette the scene colour the
+    // look reads, in both versions alike.
+    for mode in [0, 1] {
+        let in_mode = |version| {
+            render(Case {
+                mode,
+                ..case(version, 100.0, true, true, true)
+            })
+        };
+        let (v3, v4) = (in_mode(3), in_mode(4));
+        eprintln!("mode {mode}: v4 against v3 worst {}", worst(&v4, &v3));
+        assert!(worst(&v4, &v3) <= 2.0 / 65535.0);
+    }
+
+    // A look whose file did not load leaves the graded photo, also in the
+    // all-features variant.
+    let graded_8 = |lut: Option<Arc<Lut>>, c: Case| {
+        let (pixels, ..) = run(recipe(c), lut, false, RenderOutputPrecision::EightBit);
+        let RenderedPixels::U8(pixels) = pixels else {
+            unreachable!()
+        };
+        pixels
+    };
+    let want = graded_8(None, case(4, 0.0, true, true, false));
+    assert!(graded_8(None, case(4, 100.0, true, true, true)) == want);
+    let display_8 = |lut: Option<Arc<Lut>>, c: Case| {
+        let (_, w, h, x, y) = run(recipe(c), lut, true, RenderOutputPrecision::EightBit);
+        read_texture_data_roi(
+            &context.device,
+            &context.queue,
+            &processor.test_working_texture(),
+            wgpu::Origin3d { x, y, z: 0 },
+            wgpu::Extent3d {
+                width: w,
+                height: h,
+                depth_or_array_layers: 1,
+            },
+            4,
+        )
+        .unwrap()
+    };
+    let max_diff = |a: &[u8], b: &[u8]| {
+        assert_eq!(a.len(), b.len());
+        a.iter().zip(b).map(|(a, b)| a.abs_diff(*b)).max().unwrap()
+    };
+    prepare_preview_pipeline(&processor, ALL_PREVIEW_FEATURES);
+    processor
+        .force_fallback_variant
+        .store(true, Ordering::Relaxed);
+    let fallback = display_8(None, case(4, 100.0, true, true, true));
+    processor
+        .force_fallback_variant
+        .store(false, Ordering::Relaxed);
+    let fallback_worst = max_diff(&fallback, &want);
+    eprintln!("missing look file in the all-features variant: worst {fallback_worst}");
+    assert!(
+        fallback_worst <= 1,
+        "missing look file: off by {fallback_worst}"
+    );
+
+    // The display path shows what the export writes.
+    let full = case(4, 100.0, true, true, true);
+    let features = preview_features(&recipe(full));
+    assert_ne!(features & SCENE_LOOK_FIRST_FEATURE, 0);
+    prepare_preview_pipeline(&processor, features);
+    let export = graded_8(Some(look.clone()), full);
+    let display = display_8(Some(look.clone()), full);
+    let display_worst = max_diff(&display, &export);
     eprintln!("display against export: worst {display_worst}");
     assert!(display_worst <= 1, "display off by {display_worst}");
 }
