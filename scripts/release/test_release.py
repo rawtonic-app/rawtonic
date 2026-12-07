@@ -504,6 +504,11 @@ class DocsCheck(unittest.TestCase):
         self.assertEqual(docs_check.bullets(docs_check.changelog_section(log, "1.1.0")), ["- this"])
         self.assertEqual(docs_check.bullets(docs_check.changelog_section(log, "1.2.0")), ["- new"])
 
+    def test_front_matter_also_keys(self):
+        fm = docs_check.front_matter('<!--page {"docs": {"tool": "color", "also": ["whiteBalance"]}} -->')
+        self.assertEqual(fm["docs"]["also"], ["whiteBalance"])
+        self.assertTrue(docs_check.covers("whiteBalance", "whiteBalance"))
+
     def repos(self, d):
         """An app repo (tag v1.0.0, then a change in the exposure group and a CHANGELOG
         bullet naming AI Denoise) and a website repo (pages for exposure and
