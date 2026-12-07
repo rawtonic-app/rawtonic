@@ -99,6 +99,7 @@
     },
     "indexing": "Bibliothek wird indiziert",
     "interrupted": {
+      "negativeLevels": "Auto je Bild",
       "applyRest": "Auf die übrigen anwenden",
       "color": "Farbmarkierung",
       "detail": "Ein Beenden oder Absturz hat diesen Stapel angehalten, bevor alle Fotos geschrieben waren. Wende ihn auf die übrigen an, mache den angewendeten Teil rückgängig oder lass die Fotos, wie sie sind. Die Fotos selbst werden nie verändert.",
@@ -3567,6 +3568,9 @@
         "analyzeFailed": "Das Negativ konnte nicht analysiert werden: {{error}}",
         "auto": "Filmbasis und Lichter finden",
         "autoHint": "Filmbasis am Bildrand und die Lichter im Bild finden",
+        "autoPerFrame": "Auto je Bild",
+        "autoPerFrameResult": "{{updated}} von {{total}} Bildern aktualisiert, {{skipped}} übersprungen",
+        "autoPerFrameRunning": "Ausgewählte Bilder werden abgeglichen …",
         "balanceBlue": "Blau",
         "balanceGreen": "Grün",
         "balanceRed": "Rot",
@@ -6288,6 +6292,7 @@
     }
   },
   "undoHistory": {
+    "negativeLevels": "Auto je Bild",
     "apply": "Einstellungen anwenden",
     "captureTime": "Aufnahmezeit verschieben",
     "catalogImport": "Aus Katalog importieren",

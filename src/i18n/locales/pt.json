@@ -109,6 +109,7 @@
     },
     "indexing": "A indexar a biblioteca",
     "interrupted": {
+      "negativeLevels": "Auto por fotograma",
       "applyRest": "Aplicar às restantes",
       "color": "Etiqueta de cor",
       "detail": "Um encerramento ou falha parou este lote antes de todas as fotos serem gravadas. Aplique-o às restantes, anule a parte aplicada ou deixe as fotos como estão. As fotos em si nunca são alteradas.",
@@ -3729,6 +3730,9 @@
         "analyzeFailed": "Não foi possível analisar o negativo: {{error}}",
         "auto": "Encontrar base e altas luzes",
         "autoHint": "Encontrar a base do filme na margem do fotograma e as altas luzes no fotograma",
+        "autoPerFrame": "Auto por fotograma",
+        "autoPerFrameResult": "{{updated}} de {{total}} atualizados, {{skipped}} ignorados",
+        "autoPerFrameRunning": "A nivelar os fotogramas selecionados…",
         "balanceBlue": "Azul",
         "balanceGreen": "Verde",
         "balanceRed": "Vermelho",
@@ -6518,6 +6522,7 @@
     }
   },
   "undoHistory": {
+    "negativeLevels": "Auto por fotograma",
     "apply": "Aplicar ajustes",
     "captureTime": "Deslocar hora de captura",
     "catalogImport": "Importar de catálogo",

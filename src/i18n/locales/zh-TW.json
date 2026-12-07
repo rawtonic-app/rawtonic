@@ -92,6 +92,7 @@
     },
     "indexing": "正在為圖庫建立索引",
     "interrupted": {
+      "negativeLevels": "逐格自動調整",
       "applyRest": "套用到其餘照片",
       "color": "色彩標籤",
       "detail": "結束或當機使此批次作業在所有照片寫入前停止。可將其套用到其餘照片、復原已套用的部分，或保持原狀。照片本身絕不會被變更。",
@@ -3462,6 +3463,9 @@
         "analyzeFailed": "無法分析負片：{{error}}",
         "auto": "尋找片基與亮部",
         "autoHint": "在畫格邊緣尋找片基，在畫格內尋找亮部",
+        "autoPerFrame": "逐格自動調整",
+        "autoPerFrameResult": "已更新 {{total}} 格中的 {{updated}} 格，略過 {{skipped}} 格",
+        "autoPerFrameRunning": "正在調整所選影格…",
         "balanceBlue": "藍",
         "balanceGreen": "綠",
         "balanceRed": "紅",
@@ -6130,6 +6134,7 @@
     }
   },
   "undoHistory": {
+    "negativeLevels": "逐格自動調整",
     "apply": "套用設定",
     "captureTime": "調整拍攝時間",
     "catalogImport": "從目錄匯入",

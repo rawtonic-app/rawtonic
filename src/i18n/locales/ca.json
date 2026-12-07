@@ -109,6 +109,7 @@
     },
     "indexing": "S’està indexant la biblioteca",
     "interrupted": {
+      "negativeLevels": "Auto per fotograma",
       "applyRest": "Aplica a la resta",
       "color": "Etiqueta de color",
       "detail": "Un tancament o una fallada ha aturat aquest lot abans d’escriure totes les fotos. Aplica’l a la resta, desfés la part aplicada o deixa les fotos com són. Les fotos mateixes no es modifiquen mai.",
@@ -3729,6 +3730,9 @@
         "analyzeFailed": "No s’ha pogut analitzar el negatiu: {{error}}",
         "auto": "Troba la base i les llums altes",
         "autoHint": "Troba la base de la pel·lícula a la vora del fotograma i les llums altes al fotograma",
+        "autoPerFrame": "Auto per fotograma",
+        "autoPerFrameResult": "{{updated}} de {{total}} actualitzats, {{skipped}} omesos",
+        "autoPerFrameRunning": "Anivellant els fotogrames seleccionats…",
         "balanceBlue": "Blau",
         "balanceGreen": "Verd",
         "balanceRed": "Vermell",
@@ -6518,6 +6522,7 @@
     }
   },
   "undoHistory": {
+    "negativeLevels": "Auto per fotograma",
     "apply": "Aplica els ajustos",
     "captureTime": "Desplaça l'hora de captura",
     "catalogImport": "Importa des d’un catàleg",

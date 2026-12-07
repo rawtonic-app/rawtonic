@@ -99,6 +99,7 @@
     },
     "indexing": "Indexing the library",
     "interrupted": {
+      "negativeLevels": "Auto per frame",
       "applyRest": "Apply to the rest",
       "color": "Color label",
       "detail": "A quit or crash stopped this batch before every photo was written. Apply it to the rest, undo the part that was applied, or leave the photos as they are. Your photos themselves are never changed.",
@@ -3567,6 +3568,9 @@
         "analyzeFailed": "Could not analyze the negative: {{error}}",
         "auto": "Find film base and highlights",
         "autoHint": "Find the film base on the frame border and the highlights in the frame",
+        "autoPerFrame": "Auto per frame",
+        "autoPerFrameResult": "{{updated}} of {{total}} updated, {{skipped}} skipped",
+        "autoPerFrameRunning": "Levelling selected frames…",
         "balanceBlue": "Blue",
         "balanceGreen": "Green",
         "balanceRed": "Red",
@@ -6288,6 +6292,7 @@
     }
   },
   "undoHistory": {
+    "negativeLevels": "Auto per frame",
     "apply": "Apply Settings",
     "captureTime": "Shift Capture Time",
     "catalogImport": "Import from Catalog",

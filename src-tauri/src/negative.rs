@@ -50,16 +50,72 @@ pub(crate) async fn analyze_negative(
         (image, None)
     };
     tauri::async_runtime::spawn_blocking(move || {
-        let scan = negative::analysis_image_with_clip(
-            &image,
-            &js_adjustments,
-            is_raw,
-            sensor_clip.as_ref(),
-        );
-        Ok(negative::analyze_image(&scan, is_raw))
+        analyze(&image, &js_adjustments, is_raw, sensor_clip.as_ref())
     })
     .await
-    .map_err(|error| format!("Negative analysis failed: {error}"))?
+    .map_err(|error| format!("Negative analysis failed: {error}"))
+}
+
+/// Analyze a roll frame without changing the photo loaded in Develop.
+#[tauri::command]
+pub(crate) async fn analyze_negative_at_path(
+    path: String,
+    js_adjustments: serde_json::Value,
+    app_handle: tauri::AppHandle,
+) -> Result<Option<Analysis>, String> {
+    let (source, _) = rawtonic_export::sidecars::parse_virtual_path(&path);
+    let is_raw = tauri::async_runtime::spawn_blocking({
+        let source = source.clone();
+        move || {
+            if crate::file_management::is_cloud_placeholder(&source) {
+                return Err("The original is in the cloud".to_string());
+            }
+            Ok(rawtonic_engine::formats::is_raw_file(&source))
+        }
+    })
+    .await
+    .map_err(|error| error.to_string())??;
+    if is_raw {
+        let (image, clip) = crate::image_loader::load_raw_transmission_for_recipe(
+            &path,
+            &js_adjustments,
+            true,
+            &app_handle,
+        )
+        .await?;
+        return tauri::async_runtime::spawn_blocking(move || {
+            analyze(&image, &js_adjustments, true, clip.as_ref())
+        })
+        .await
+        .map_err(|error| error.to_string());
+    }
+    let settings = crate::state::settings::current(&app_handle);
+    tauri::async_runtime::spawn_blocking(move || {
+        let bytes = std::fs::read(&source).map_err(|error| error.to_string())?;
+        let image = crate::image_loader::load_base_image_for_recipe(
+            &bytes,
+            &source.to_string_lossy(),
+            false,
+            &settings,
+            None,
+            None,
+            &js_adjustments,
+        )
+        .map_err(|error| error.to_string())?;
+        Ok(analyze(&image, &js_adjustments, false, None))
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+fn analyze(
+    image: &image::DynamicImage,
+    adjustments: &serde_json::Value,
+    is_raw: bool,
+    clip: Option<&rawtonic_rawdecode::raw_processing::SensorClip>,
+) -> Option<Analysis> {
+    let scan = negative::analysis_image_with_clip(image, adjustments, is_raw, clip);
+    negative::analyze_image(&scan, is_raw)
 }
 
 /// The film base under the film base picker: mean linear RGB (11 × 11

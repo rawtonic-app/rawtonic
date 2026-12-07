@@ -3,7 +3,8 @@ import { Pipette, Wand2 } from 'lucide-react';
 import { notify } from '../../activity/notify';
 import { useTranslation } from 'react-i18next';
 import { useEditorStore } from '../../store/useEditorStore';
-import { useEditorActions } from '../../hooks/useEditorActions';
+import { autoNegativePerFrame, useEditorActions } from '../../hooks/useEditorActions';
+import { useLibraryStore } from '../../store/useLibraryStore';
 import type { NegativeKind, NegativeSettings } from '../../utils/adjustments';
 import {
   autoNegative,
@@ -48,6 +49,20 @@ export default function StudioNegative({
   const picking = useEditorStore((s) => s.filmBasePicking);
   const { setAdjustments } = useEditorActions();
   const [analysing, setAnalysing] = useState(false);
+  const [levelling, setLevelling] = useState(false);
+  const selected = useLibraryStore((s) => s.multiSelectedPaths);
+
+  const runAutoPerFrame = async () => {
+    setLevelling(true);
+    try {
+      const result = await autoNegativePerFrame(selected);
+      const message = t('studio.develop.negative.autoPerFrameResult', result);
+      if (result.skipped) notify.warn(message);
+      else notify.info(message);
+    } finally {
+      setLevelling(false);
+    }
+  };
 
   const update = (patch: Partial<NegativeSettings>) =>
     setAdjustments((prev) => (prev.negative ? { ...prev, negative: { ...prev.negative, ...patch } } : prev));
@@ -166,12 +181,21 @@ export default function StudioNegative({
         <button
           aria-label={t('studio.develop.negative.auto')}
           title={t('studio.develop.negative.autoHint')}
-          disabled={disabled || analysing}
+          disabled={disabled || analysing || levelling}
           onClick={() => void runAuto()}
         >
           <Wand2 size={15} />
         </button>
       </div>
+      {selected.length > 1 && (
+        <button
+          className="studio-inline"
+          disabled={disabled || analysing || levelling}
+          onClick={() => void runAutoPerFrame()}
+        >
+          {t(levelling ? 'studio.develop.negative.autoPerFrameRunning' : 'studio.develop.negative.autoPerFrame')}
+        </button>
+      )}
       {analysisStatus}
       <AdjustmentControl
         label={t('studio.develop.negative.printExposure')}

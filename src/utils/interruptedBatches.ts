@@ -29,6 +29,7 @@ export type InterruptedBatchKind =
   | { kind: 'paste' }
   | { kind: 'style' }
   | { kind: 'preset' }
+  | { kind: 'negativeLevels' }
   | { kind: 'rating'; rating: number }
   | { kind: 'color'; color: string | null }
   | { kind: 'keywordAdd'; tag: string }
@@ -130,6 +131,7 @@ async function undoAppliedParts(batch: InterruptedBatch) {
   switch (batch.batch.kind) {
     case 'paste':
     case 'style':
+    case 'negativeLevels':
     case 'preset': {
       const changes = undo.map((entry) => ({ path: entry.path, adjustments: entry.before }));
       allWritten(await writeRecipeRepair(paths, Invokes.ReplaceRecipes, { changes }, { whole: true }));

@@ -92,6 +92,7 @@
     },
     "indexing": "ライブラリをインデックス中",
     "interrupted": {
+      "negativeLevels": "コマごとに自動調整",
       "applyRest": "残りに適用",
       "color": "カラーラベル",
       "detail": "終了またはクラッシュにより、すべての写真が書き込まれる前にこの一括処理が止まりました。残りに適用するか、適用済みの部分を取り消すか、そのままにしてください。写真そのものは変更されません。",
@@ -3462,6 +3463,9 @@
         "analyzeFailed": "ネガを解析できませんでした: {{error}}",
         "auto": "ベースとハイライトを検出",
         "autoHint": "コマの縁でフィルムベースを、コマ内でハイライトを検出",
+        "autoPerFrame": "コマごとに自動調整",
+        "autoPerFrameResult": "{{total}} コマ中 {{updated}} コマを更新、{{skipped}} コマをスキップ",
+        "autoPerFrameRunning": "選択したコマを調整中…",
         "balanceBlue": "ブルー",
         "balanceGreen": "グリーン",
         "balanceRed": "レッド",
@@ -6130,6 +6134,7 @@
     }
   },
   "undoHistory": {
+    "negativeLevels": "コマごとに自動調整",
     "apply": "設定を適用",
     "captureTime": "撮影日時をずらす",
     "catalogImport": "カタログから読み込み",

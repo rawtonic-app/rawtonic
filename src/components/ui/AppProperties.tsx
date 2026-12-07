@@ -52,6 +52,7 @@ export enum Invokes {
   DeleteFilesFromDisk = 'delete_files_from_disk',
   SharedTrashRefusal = 'shared_trash_refusal',
   AnalyzeNegative = 'analyze_negative',
+  AnalyzeNegativeAtPath = 'analyze_negative_at_path',
   SampleFilmBase = 'sample_film_base',
   LibraryRemovePhotos = 'library_remove_photos',
   LibrarySetRemoved = 'library_set_removed',

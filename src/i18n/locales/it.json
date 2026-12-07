@@ -109,6 +109,7 @@
     },
     "indexing": "Indicizzazione della libreria",
     "interrupted": {
+      "negativeLevels": "Auto per fotogramma",
       "applyRest": "Applica alle restanti",
       "color": "Etichetta colore",
       "detail": "Una chiusura o un arresto anomalo ha interrotto questo gruppo prima che tutte le foto fossero scritte. Applicalo alle restanti, annulla la parte applicata o lascia le foto come sono. Le foto stesse non vengono mai modificate.",
@@ -3729,6 +3730,9 @@
         "analyzeFailed": "Impossibile analizzare il negativo: {{error}}",
         "auto": "Trova base e alte luci",
         "autoHint": "Trova la base della pellicola sul bordo del fotogramma e le alte luci nel fotogramma",
+        "autoPerFrame": "Auto per fotogramma",
+        "autoPerFrameResult": "{{updated}} su {{total}} aggiornati, {{skipped}} saltati",
+        "autoPerFrameRunning": "Livellamento dei fotogrammi selezionati…",
         "balanceBlue": "Blu",
         "balanceGreen": "Verde",
         "balanceRed": "Rosso",
@@ -6518,6 +6522,7 @@
     }
   },
   "undoHistory": {
+    "negativeLevels": "Auto per fotogramma",
     "apply": "Applica impostazioni",
     "captureTime": "Sposta ora di scatto",
     "catalogImport": "Importa da catalogo",

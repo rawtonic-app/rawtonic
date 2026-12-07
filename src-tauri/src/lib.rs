@@ -1423,6 +1423,7 @@ fn start(args: Vec<String>) {
             lens_correction::autodetect_lens,
             lens_correction::get_lens_distortion_params,
             negative::analyze_negative,
+            negative::analyze_negative_at_path,
             negative::sample_film_base,
             camera_tethering::tether_cameras,
             camera_tethering::tether_connect,

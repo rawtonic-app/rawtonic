@@ -119,6 +119,7 @@
     },
     "indexing": "Indeksowanie biblioteki",
     "interrupted": {
+      "negativeLevels": "Automatycznie dla każdej klatki",
       "applyRest": "Zastosuj do pozostałych",
       "color": "Etykieta koloru",
       "detail": "Zamknięcie lub awaria przerwały tę partię, zanim zapisano wszystkie zdjęcia. Zastosuj ją do pozostałych, cofnij zastosowaną część albo zostaw zdjęcia bez zmian. Same zdjęcia nigdy nie są zmieniane.",
@@ -3890,6 +3891,9 @@
         "analyzeFailed": "Nie udało się przeanalizować negatywu: {{error}}",
         "auto": "Znajdź podłoże i światła",
         "autoHint": "Znajdź podłoże filmu na krawędzi klatki i światła w klatce",
+        "autoPerFrame": "Automatycznie dla każdej klatki",
+        "autoPerFrameResult": "Zaktualizowano {{updated}} z {{total}}, pominięto {{skipped}}",
+        "autoPerFrameRunning": "Wyrównywanie wybranych klatek…",
         "balanceBlue": "Niebieski",
         "balanceGreen": "Zielony",
         "balanceRed": "Czerwony",
@@ -6747,6 +6751,7 @@
     }
   },
   "undoHistory": {
+    "negativeLevels": "Automatycznie dla każdej klatki",
     "apply": "Zastosuj ustawienia",
     "captureTime": "Przesuń czas wykonania",
     "catalogImport": "Importuj z katalogu",

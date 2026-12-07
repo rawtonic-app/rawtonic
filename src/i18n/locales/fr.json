@@ -109,6 +109,7 @@
     },
     "indexing": "Indexation de la bibliothèque",
     "interrupted": {
+      "negativeLevels": "Auto par vue",
       "applyRest": "Appliquer aux autres",
       "color": "Libellé de couleur",
       "detail": "Une fermeture ou un plantage a arrêté ce lot avant que toutes les photos soient écrites. Appliquez-le aux autres, annulez la partie appliquée ou laissez les photos telles quelles. Les photos elles-mêmes ne sont jamais modifiées.",
@@ -3729,6 +3730,9 @@
         "analyzeFailed": "Impossible d’analyser le négatif : {{error}}",
         "auto": "Trouver la base et les hautes lumières",
         "autoHint": "Trouver la base du film sur le bord de la vue et les hautes lumières dans la vue",
+        "autoPerFrame": "Auto par vue",
+        "autoPerFrameResult": "{{updated}} sur {{total}} mises à jour, {{skipped}} ignorées",
+        "autoPerFrameRunning": "Ajustement des vues sélectionnées…",
         "balanceBlue": "Bleu",
         "balanceGreen": "Vert",
         "balanceRed": "Rouge",
@@ -6518,6 +6522,7 @@
     }
   },
   "undoHistory": {
+    "negativeLevels": "Auto par vue",
     "apply": "Appliquer les réglages",
     "captureTime": "Décaler l'heure de prise de vue",
     "catalogImport": "Importer depuis un catalogue",

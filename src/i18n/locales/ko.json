@@ -92,6 +92,7 @@
     },
     "indexing": "라이브러리 색인 중",
     "interrupted": {
+      "negativeLevels": "프레임별 자동 조정",
       "applyRest": "나머지에 적용",
       "color": "색상 레이블",
       "detail": "종료 또는 충돌로 모든 사진이 기록되기 전에 이 일괄 작업이 중단되었습니다. 나머지에 적용하거나, 적용된 부분을 실행 취소하거나, 그대로 두세요. 사진 자체는 절대 변경되지 않습니다.",
@@ -3462,6 +3463,9 @@
         "analyzeFailed": "네거티브를 분석할 수 없습니다: {{error}}",
         "auto": "베이스와 하이라이트 찾기",
         "autoHint": "프레임 가장자리에서 필름 베이스를, 프레임 안에서 하이라이트를 찾기",
+        "autoPerFrame": "프레임별 자동 조정",
+        "autoPerFrameResult": "총 {{total}}개 중 {{updated}}개 업데이트, {{skipped}}개 건너뜀",
+        "autoPerFrameRunning": "선택한 프레임 조정 중…",
         "balanceBlue": "파랑",
         "balanceGreen": "초록",
         "balanceRed": "빨강",
@@ -6130,6 +6134,7 @@
     }
   },
   "undoHistory": {
+    "negativeLevels": "프레임별 자동 조정",
     "apply": "설정 적용",
     "captureTime": "촬영 시간 이동",
     "catalogImport": "카탈로그에서 가져오기",

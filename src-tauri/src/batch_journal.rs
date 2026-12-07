@@ -36,6 +36,8 @@ pub enum BatchKind {
     Style,
     /// A preset (settings replacing the photographs' own).
     Preset,
+    /// Per-frame negative highlights, using the same recipe batch journal.
+    NegativeLevels,
     Rating {
         rating: u8,
     },
@@ -65,7 +67,9 @@ impl BatchKind {
     pub fn field(&self, metadata: &ImageMetadata) -> Value {
         let tags = metadata.tags.as_deref().unwrap_or_default();
         match self {
-            Self::Paste | Self::Style | Self::Preset => metadata.adjustments.clone(),
+            Self::Paste | Self::Style | Self::Preset | Self::NegativeLevels => {
+                metadata.adjustments.clone()
+            }
             Self::Rating { .. } => json!(metadata.rating),
             Self::Color { .. } => json!(
                 tags.iter()
@@ -98,7 +102,7 @@ impl BatchKind {
     /// value (a photograph that had it already counts as applied).
     fn applied(&self, before: &Value, now: &Value) -> bool {
         match self {
-            Self::Paste | Self::Style | Self::Preset => before != now,
+            Self::Paste | Self::Style | Self::Preset | Self::NegativeLevels => before != now,
             Self::Rating { rating } => *now == json!(rating),
             Self::Color { color } => {
                 *now == json!(color.as_deref().filter(|color| !color.is_empty()))
