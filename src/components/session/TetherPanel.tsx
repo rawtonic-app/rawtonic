@@ -573,7 +573,7 @@ export default function TetherPanel({
           </p>
           {error && (
             <p className="session-error" role="alert">
-              {error}
+              {error.startsWith('TETHER_HELPER_UNAVAILABLE:') ? t('session.tether.helperUnavailable') : error}
             </p>
           )}
           {waiting && <p className="tether-note">{t('session.tether.reconnecting')}</p>}
@@ -691,7 +691,7 @@ export default function TetherPanel({
           </details>
           {error && (
             <p className="session-error" role="alert">
-              {error}
+              {error.startsWith('TETHER_HELPER_UNAVAILABLE:') ? t('session.tether.helperUnavailable') : error}
             </p>
           )}
           <button

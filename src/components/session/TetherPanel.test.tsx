@@ -80,6 +80,34 @@ function Harness({ initial = null as TetherStatus | null, onStatus = vi.fn(), hi
   );
 }
 
+it('translates the missing tether helper error while leaving other errors intact', async () => {
+  await act(async () => {
+    await i18n.changeLanguage('de');
+  });
+  try {
+    const base = invoke.getMockImplementation()!;
+    invoke.mockImplementation((command: string, args?: unknown) =>
+      command === 'tether_cameras'
+        ? Promise.reject('TETHER_HELPER_UNAVAILABLE: Tethering is not available in this build (no tether helper).')
+        : base(command, args)
+    );
+    render(<Harness />);
+    expect(
+      await screen.findByText('Tethering ist in dieser Version nicht verfügbar (Tether-Hilfsprogramm fehlt).')
+    ).toBeTruthy();
+    invoke.mockImplementation((command: string, args?: unknown) =>
+      command === 'tether_cameras' ? Promise.reject('Camera error 42') : base(command, args)
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Erneut nach Kameras suchen' }));
+    expect(await screen.findByText('Camera error 42')).toBeTruthy();
+  } finally {
+    cleanup();
+    await act(async () => {
+      await i18n.changeLanguage('en');
+    });
+  }
+});
+
 it('connects the camera found on USB for this library, with the next-capture settings', async () => {
   const onStatus = vi.fn();
   render(<Harness onStatus={onStatus} />);
