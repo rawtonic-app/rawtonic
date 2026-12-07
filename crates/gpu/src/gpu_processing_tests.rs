@@ -2436,6 +2436,97 @@ fn a_built_in_look_tints_the_grey_of_a_black_and_white_photo_from_lut_version_3(
     let (_, graded_off) = tint(&render(recipe(true, 2, 100.0, true, true)));
     assert!(graded_off > 0.05, "saved recipe: {graded_off}");
 
+    // The Classic and AgX looks grade before black and white: their tint
+    // reaches the look on the grey too (review r1 of BWLUT2).
+    for mode in [0, 1] {
+        let classic = |graded: bool| {
+            let mut recipe = json!({"exposure": -0.5, "blackAndWhite": true, "bwVersion": 2,
+                "lutPath": "/look.cube", "lutIntensity": 100.0, "lutIsSceneReferred": true, "lutVersion": 3});
+            if graded {
+                recipe["colorGrading"] = grading.clone();
+            }
+            let adjustments = get_all_adjustments_from_json(&recipe, true, Some(mode));
+            assert_eq!(adjustments.global.tonemapper_mode, mode);
+            tint(&render(adjustments)).0
+        };
+        let (plain, graded) = (classic(false), classic(true));
+        eprintln!("mode {mode}: look red-blue {plain:.4}, with grading {graded:.4}");
+        assert!(graded > plain + 0.01, "mode {mode}: {graded} vs {plain}");
+    }
+
+    // A look whose file did not load leaves the plain black and white, also
+    // in a variant compiled with the look's code (the all-features fallback
+    // a frame shows while its own variant compiles; review r1 of BWLUT2).
+    let missing = |display: bool| {
+        let adjustments = recipe(true, 3, 100.0, true, true);
+        assert_eq!(adjustments.global.lut_is_scene_referred, 2);
+        let (pixels, w, h, x, y) = processor
+            .run(
+                &view,
+                width,
+                height,
+                RenderRequest {
+                    adjustments,
+                    mask_bitmaps: &[],
+                    lut: None,
+                    roi: None,
+                },
+                display,
+                RenderOutputPrecision::EightBit,
+            )
+            .unwrap();
+        if !display {
+            let RenderedPixels::U8(pixels) = pixels else {
+                unreachable!()
+            };
+            return pixels;
+        }
+        read_texture_data_roi(
+            &context.device,
+            &context.queue,
+            &processor.test_working_texture(),
+            wgpu::Origin3d { x, y, z: 0 },
+            wgpu::Extent3d {
+                width: w,
+                height: h,
+                depth_or_array_layers: 1,
+            },
+            4,
+        )
+        .unwrap()
+    };
+    let (pixels, ..) = run(
+        recipe(true, 3, 0.0, true, false),
+        false,
+        RenderOutputPrecision::EightBit,
+    );
+    let RenderedPixels::U8(graded_grey_8) = pixels else {
+        unreachable!()
+    };
+    assert!(
+        missing(false) == graded_grey_8,
+        "export without the look file"
+    );
+    prepare_preview_pipeline(&processor, ALL_PREVIEW_FEATURES);
+    processor
+        .force_fallback_variant
+        .store(true, Ordering::Relaxed);
+    let fallback = missing(true);
+    processor
+        .force_fallback_variant
+        .store(false, Ordering::Relaxed);
+    let fallback_worst = fallback
+        .iter()
+        .zip(&graded_grey_8)
+        .map(|(a, b)| a.abs_diff(*b))
+        .max()
+        .unwrap();
+    eprintln!("missing look file in the all-features variant: worst {fallback_worst}");
+    assert!(
+        fallback_worst <= 1,
+        "missing look file: off by {fallback_worst}"
+    );
+
     // The display path shows what the export writes.
     let adjustments = recipe(true, 3, 100.0, true, true);
     let features = preview_features(&adjustments);
