@@ -4198,6 +4198,12 @@
 .studio-exif > div {
   grid-template-columns: 110px minmax(0, 1fr);
 }
+/* A long tag name in a language of long words ("Komponentenanordnung") breaks
+   inside the word instead of running under the value. */
+.studio-exif > div > :first-child {
+  hyphens: auto;
+  overflow-wrap: anywhere;
+}
 .studio-workspace .studio-folder.is-drop-target,
 .studio-workspace .studio-album.is-drop-target {
   background: var(--studio-accent-tint);
