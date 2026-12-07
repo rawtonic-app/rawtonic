@@ -31,6 +31,7 @@ import {
   draftFromPreset,
   exportSettingsFromDraft,
   presetFromDraft,
+  exportRecipeLabel,
   printRadius,
   resizeRange,
   savedRecipes,
@@ -538,9 +539,9 @@ export default function StudioExport({ onStarted }: { onStarted?: () => void } =
                     key={recipe.id}
                     className="studio-inline studio-preset-confirm"
                     role="alertdialog"
-                    aria-label={t('studio.export.recipes.delete', { name: recipe.name })}
+                    aria-label={t('studio.export.recipes.delete', { name: exportRecipeLabel(recipe, t) })}
                   >
-                    <span>{t('studio.export.recipes.deleteConfirm', { name: recipe.name })}</span>
+                    <span>{t('studio.export.recipes.deleteConfirm', { name: exportRecipeLabel(recipe, t) })}</span>
                     <span>
                       <button type="button" autoFocus onClick={() => setDeletingRecipe(null)}>
                         {t('studio.presets.cancel')}
@@ -561,18 +562,18 @@ export default function StudioExport({ onStarted }: { onStarted?: () => void } =
                     <input
                       type="checkbox"
                       aria-label={t('studio.export.recipes.exportWith', {
-                        name: recipe.name
+                        name: exportRecipeLabel(recipe, t)
                       })}
                       checked={checkedIds.includes(recipe.id)}
                       onChange={() => toggleRecipe(recipe.id)}
                     />
                     <button type="button" onClick={() => loadRecipe(recipe)} title={t('studio.export.recipes.edit')}>
-                      {recipe.name}
+                      {exportRecipeLabel(recipe, t)}
                     </button>
                     <button
                       type="button"
                       aria-label={t('studio.export.recipes.delete', {
-                        name: recipe.name
+                        name: exportRecipeLabel(recipe, t)
                       })}
                       onClick={() => setDeletingRecipe(recipe.id)}
                     >
@@ -605,7 +606,7 @@ export default function StudioExport({ onStarted }: { onStarted?: () => void } =
         <div className="studio-export-settings">
           <p className="studio-export-editing" role="status">
             {editedRecipe
-              ? t('studio.export.recipes.editingRecipe', { name: editedRecipe.name })
+              ? t('studio.export.recipes.editingRecipe', { name: exportRecipeLabel(editedRecipe, t) })
               : checked.length
                 ? t('studio.export.recipes.currentUnused')
                 : t('studio.export.recipes.editingCurrent')}
@@ -1080,7 +1081,7 @@ export default function StudioExport({ onStarted }: { onStarted?: () => void } =
               .filter((job) => job.draft.provenance)
               .map((job) => ({
                 key: job.recipe?.id ?? 'current',
-                label: job.recipe?.name ?? t('studio.export.recipes.current'),
+                label: job.recipe ? exportRecipeLabel(job.recipe, t) : t('studio.export.recipes.current'),
                 settings: job.settings,
                 outputFormat: job.outputFormat
               }))}
@@ -1393,7 +1394,9 @@ export default function StudioExport({ onStarted }: { onStarted?: () => void } =
           {unsignable.length > 0 && (
             <p className="studio-export-error" role="alert">
               {t('studio.export.provenance.blocked', {
-                recipes: unsignable.map((job) => job.recipe?.name ?? t('studio.export.recipes.current')).join(', ')
+                recipes: unsignable
+                  .map((job) => (job.recipe ? exportRecipeLabel(job.recipe, t) : t('studio.export.recipes.current')))
+                  .join(', ')
               })}
             </p>
           )}
@@ -1406,7 +1409,7 @@ export default function StudioExport({ onStarted }: { onStarted?: () => void } =
           <ul>
             {planned.map((job, index) => (
               <li key={job.recipe?.id ?? 'current'}>
-                <strong>{job.recipe?.name ?? t('studio.export.recipes.current')}</strong>
+                <strong>{job.recipe ? exportRecipeLabel(job.recipe, t) : t('studio.export.recipes.current')}</strong>
                 <span>{describeJob(job.draft, planFolderOf(index))}</span>
               </li>
             ))}

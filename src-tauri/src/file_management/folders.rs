@@ -14,6 +14,7 @@ pub struct FolderNode {
     pub children: Vec<FolderNode>,
     pub is_dir: bool,
     pub image_count: usize,
+    pub direct_image_count: usize,
     pub has_subdirs: bool,
     pub modified: u64,
     pub created: u64,
@@ -90,29 +91,38 @@ pub(crate) fn scan_dir_lazy(
             let should_scan = is_expanded || prefetch_one_level;
             let next_prefetch = is_expanded;
 
-            let (grand_children, sub_dir_own_images) = if should_scan {
-                scan_dir_lazy(
+            let (grand_children, direct_image_count, total_child_count) = if should_scan {
+                let (children, direct) = scan_dir_lazy(
                     &current_path,
                     expanded_folders,
                     show_image_counts,
                     next_prefetch,
                     removed,
-                )?
+                )?;
+                let total = direct
+                    + children
+                        .iter()
+                        .map(|child| child.image_count)
+                        .sum::<usize>();
+                (children, direct, total)
             } else {
-                let count = if show_image_counts {
+                let (direct, total) = if show_image_counts {
                     WalkDir::new(&current_path)
                         .into_iter()
+                        .filter_entry(|entry| !entry.file_name().to_string_lossy().starts_with('.'))
                         .filter_map(Result::ok)
                         .filter(|e| {
                             e.file_type().is_file()
                                 && crate::formats::is_supported_image_file(e.path())
                                 && !removed.contains(e.path())
                         })
-                        .count()
+                        .fold((0, 0), |(direct, total), entry| {
+                            (direct + usize::from(entry.depth() == 1), total + 1)
+                        })
                 } else {
-                    0
+                    (0, 0)
                 };
-                (Vec::new(), count)
+                (Vec::new(), direct, total)
             };
 
             let has_any_subdirs = if should_scan {
@@ -121,15 +131,13 @@ pub(crate) fn scan_dir_lazy(
                 has_subdirs(&current_path)
             };
 
-            let grand_children_sum: usize = grand_children.iter().map(|c| c.image_count).sum();
-            let total_child_count = sub_dir_own_images + grand_children_sum;
-
             children_folders.push(FolderNode {
                 name: name_str.into_owned(),
                 path: path_str,
                 children: grand_children,
                 is_dir: true,
                 image_count: total_child_count,
+                direct_image_count,
                 has_subdirs: has_any_subdirs,
                 modified,
                 created,
@@ -148,14 +156,22 @@ pub(crate) fn scan_dir_lazy(
     Ok((children_folders, current_dir_image_count))
 }
 
-/// The files below `root` whose photographs were removed from the library
-/// (files kept): the counts leave them out, as the grid does.
-fn removed_for_counts(root: &Path, counted: bool) -> HashSet<PathBuf> {
-    if counted {
-        crate::session_bridge::removed_in_folder(root)
-    } else {
-        HashSet::new()
+/// The files the grid leaves out of its photograph count.
+fn excluded_for_counts(root: &Path, counted: bool) -> HashSet<PathBuf> {
+    if !counted {
+        return HashSet::new();
     }
+    let mut excluded = crate::session_bridge::removed_in_folder(root);
+    excluded.extend(crate::session_bridge::companions_in_folder(root));
+    excluded
+}
+
+/// Trash has its own folder view, outside the session root's photo total.
+pub(super) fn is_session_trash(root: &Path, path: &Path) -> bool {
+    path.starts_with(root.join("Trash"))
+        && root
+            .join(rawtonic_catalog::layout::SESSION_MANIFEST)
+            .is_file()
 }
 
 /// Folders of a Rawtonic session always carry image counts: the session's
@@ -200,12 +216,16 @@ pub(crate) fn get_folder_tree_sync(
 
     let expanded_set: HashSet<&str> = expanded_folders.iter().map(|s| s.as_str()).collect();
 
-    let removed = removed_for_counts(root_path, show_image_counts);
+    let removed = excluded_for_counts(root_path, show_image_counts);
     let (children, own_count) =
         scan_dir_lazy(root_path, &expanded_set, show_image_counts, true, &removed)
             .map_err(|e| e.to_string())?;
 
-    let children_sum: usize = children.iter().map(|c| c.image_count).sum();
+    let children_sum: usize = children
+        .iter()
+        .filter(|child| !is_session_trash(root_path, Path::new(&child.path)))
+        .map(|child| child.image_count)
+        .sum();
     let has_subdirs = children.iter().any(|c| c.is_dir);
 
     let name = match root_path.file_name() {
@@ -226,6 +246,7 @@ pub(crate) fn get_folder_tree_sync(
         children,
         is_dir: true,
         image_count: own_count + children_sum,
+        direct_image_count: own_count,
         has_subdirs,
         modified,
         created,
@@ -244,7 +265,7 @@ pub async fn get_folder_children(
         }
         let empty_set = HashSet::new();
         let show_image_counts = counts_wanted(root_path, show_image_counts);
-        let removed = removed_for_counts(root_path, show_image_counts);
+        let removed = excluded_for_counts(root_path, show_image_counts);
         let (children, _) =
             scan_dir_lazy(root_path, &empty_set, show_image_counts, false, &removed)
                 .map_err(|e| e.to_string())?;
@@ -320,6 +341,8 @@ mod tests {
         fs::write(session.join("session.json"), "{}").unwrap();
         fs::write(session.join("session.sqlite"), "").unwrap();
         fs::write(session.join("Capture/a.dng"), "").unwrap();
+        fs::create_dir_all(session.join("Trash/Capture")).unwrap();
+        fs::write(session.join("Trash/Capture/trashed.dng"), "").unwrap();
         let plain = temp.path().join("Plain");
         fs::create_dir_all(plain.join("Sub")).unwrap();
         fs::write(plain.join("Sub/b.dng"), "").unwrap();
@@ -328,6 +351,11 @@ mod tests {
         let tree = get_folder_tree_sync(path(&session), vec![path(&session)], false).unwrap();
         let capture = tree.children.iter().find(|c| c.name == "Capture").unwrap();
         assert_eq!(capture.image_count, 1);
+        assert_eq!(capture.direct_image_count, 1);
+        assert_eq!(tree.image_count, 1);
+        assert_eq!(tree.direct_image_count, 0);
+        let trash = tree.children.iter().find(|c| c.name == "Trash").unwrap();
+        assert_eq!(trash.image_count, 1);
 
         let plain_tree = get_folder_tree_sync(path(&plain), vec![path(&plain)], false).unwrap();
         assert_eq!(

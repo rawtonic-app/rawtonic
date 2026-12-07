@@ -851,6 +851,7 @@ export interface Option {
   icon?: LucideIcon;
   isDestructive?: boolean;
   label?: string;
+  wrapLabel?: boolean;
   onClick?(): void;
   onRightClick?(): void;
   /** The command's key, shown at the row's right ("Ctrl+Shift+E", "P"). */
