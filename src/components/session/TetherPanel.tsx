@@ -135,7 +135,9 @@ function Compatibility({ model }: { model: string }) {
   return (
     <p className="tether-note" data-level={entry?.level ?? 'unlisted'}>
       {level}
-      {entry?.notes && entry.level !== 'experimental' && <> {entry.notes}</>}
+      {entry?.notes && entry.level !== 'experimental' && (
+        <> {t(`session.tether.cameraNotes.${entry.name}` as never, { defaultValue: entry.notes })}</>
+      )}
     </p>
   );
 }

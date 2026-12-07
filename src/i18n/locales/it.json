@@ -2180,6 +2180,12 @@
     "tether": {
       "battery": "Batteria {{level}}",
       "camera": "Fotocamera",
+      "cameraNotes": {
+        "Fujifilm GFX 50R": "No live view. Refuses shots as busy for about 3 seconds after connecting. Writes no card copy in USB tether mode: the library copy is the only one.",
+        "Fujifilm X-H2S": "Live view shows about 3 frames a second and stops after a shot. With image review set to Continuous the camera refuses the next remote shot until the review is dismissed. Keeps its card copy of each photo.",
+        "Sony α7 III": "In AF-S a shot that finds no focus is not exposed; the camera reports nothing for it.",
+        "Sony α7 IV": "The ISO list shows the extended values as \"Multi Frame Noise Reduction\"; choosing one changes nothing."
+      },
       "canon": {
         "badge": "Sperimentale",
         "connectedNote": "Sperimentale: se uno scatto non compare qui, non è perso: è sulla scheda di memoria. Lascia la scheda nella fotocamera. Rawtonic ti avvisa quando uno scatto avviato da Rawtonic non arriva, a meno che nel frattempo arrivi una foto scattata sulla fotocamera e ne prenda il posto. Dopo il servizio, confronta la scheda con le foto importate da Rawtonic.",
@@ -3419,6 +3425,17 @@
         "always": "Sempre",
         "drag": "Durante il trascinamento",
         "label": "Griglia"
+      },
+      "handles": {
+        "cropArea": "Move the crop with the arrow keys",
+        "eDragHandle": "Move the right edge with the arrow keys",
+        "nDragHandle": "Move the top edge with the arrow keys",
+        "neDragHandle": "Move the top right corner with the arrow keys",
+        "nwDragHandle": "Move the top left corner with the arrow keys",
+        "sDragHandle": "Move the bottom edge with the arrow keys",
+        "seDragHandle": "Move the bottom right corner with the arrow keys",
+        "swDragHandle": "Move the bottom left corner with the arrow keys",
+        "wDragHandle": "Move the left edge with the arrow keys"
       },
       "landscape": "Orizzontale",
       "levelByLine": "Livella con una linea",
@@ -5342,6 +5359,65 @@
           "SceneCaptureType": "Tipo di scena",
           "Software": "Software",
           "WhiteBalance": "Bilanciamento del bianco"
+        },
+        "values": {
+          "ColorSpace": {
+            "uncalibrated": "uncalibrated"
+          },
+          "DigitalZoomRatio": {
+            "unused": "unused"
+          },
+          "ExposureMode": {
+            "auto bracket": "auto bracket",
+            "auto exposure": "auto exposure",
+            "manual exposure": "manual exposure"
+          },
+          "ExposureProgram": {
+            "action program": "action program",
+            "aperture priority": "aperture priority",
+            "creative program": "creative program",
+            "landscape mode": "landscape mode",
+            "manual": "manual",
+            "normal program": "normal program",
+            "not defined": "not defined",
+            "portrait mode": "portrait mode",
+            "shutter priority": "shutter priority"
+          },
+          "Flash": {
+            "auto": "auto",
+            "auto mode 0 (unknown)": "auto mode 0 (unknown)",
+            "fired": "fired",
+            "forced": "forced",
+            "no function present": "no function present",
+            "no return light detection function": "no return light detection function",
+            "not fired": "not fired",
+            "red-eye reduction": "red-eye reduction",
+            "return light detected": "return light detected",
+            "return light not detected": "return light not detected",
+            "return light status 1 (reserved)": "return light status 1 (reserved)",
+            "suppressed": "suppressed",
+            "unknown MSB bits": "unknown MSB bits"
+          },
+          "MeteringMode": {
+            "average": "average",
+            "center-weighted average": "center-weighted average",
+            "multi-spot": "multi-spot",
+            "other": "other",
+            "partial": "partial",
+            "pattern": "pattern",
+            "spot": "spot",
+            "unknown": "unknown"
+          },
+          "SceneCaptureType": {
+            "landscape": "landscape",
+            "night scene": "night scene",
+            "portrait": "portrait",
+            "standard": "standard"
+          },
+          "WhiteBalance": {
+            "auto white balance": "auto white balance",
+            "manual white balance": "manual white balance"
+          }
         }
       },
       "fields": {

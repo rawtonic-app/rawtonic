@@ -2000,6 +2000,12 @@
     "tether": {
       "battery": "배터리 {{level}}",
       "camera": "카메라",
+      "cameraNotes": {
+        "Fujifilm GFX 50R": "No live view. Refuses shots as busy for about 3 seconds after connecting. Writes no card copy in USB tether mode: the library copy is the only one.",
+        "Fujifilm X-H2S": "Live view shows about 3 frames a second and stops after a shot. With image review set to Continuous the camera refuses the next remote shot until the review is dismissed. Keeps its card copy of each photo.",
+        "Sony α7 III": "In AF-S a shot that finds no focus is not exposed; the camera reports nothing for it.",
+        "Sony α7 IV": "The ISO list shows the extended values as \"Multi Frame Noise Reduction\"; choosing one changes nothing."
+      },
       "canon": {
         "badge": "실험적",
         "connectedNote": "실험적 기능: 사진이 여기에 나타나지 않아도 사라진 것이 아닙니다. 메모리 카드에 있습니다. 카드를 카메라에 그대로 두세요. Rawtonic에서 촬영한 사진이 도착하지 않으면 Rawtonic이 알려 드립니다. 다만 그사이 카메라에서 직접 찍은 사진이 도착해 그 자리를 대신하면 알려 드리지 못합니다. 세션이 끝나면 카드와 라이브러리를 비교해 보세요.",
@@ -3160,6 +3166,17 @@
         "always": "항상",
         "drag": "드래그하는 동안",
         "label": "격자"
+      },
+      "handles": {
+        "cropArea": "Move the crop with the arrow keys",
+        "eDragHandle": "Move the right edge with the arrow keys",
+        "nDragHandle": "Move the top edge with the arrow keys",
+        "neDragHandle": "Move the top right corner with the arrow keys",
+        "nwDragHandle": "Move the top left corner with the arrow keys",
+        "sDragHandle": "Move the bottom edge with the arrow keys",
+        "seDragHandle": "Move the bottom right corner with the arrow keys",
+        "swDragHandle": "Move the bottom left corner with the arrow keys",
+        "wDragHandle": "Move the left edge with the arrow keys"
       },
       "landscape": "가로",
       "levelByLine": "선으로 수평 맞추기",
@@ -4985,6 +5002,65 @@
           "SceneCaptureType": "장면 유형",
           "Software": "소프트웨어",
           "WhiteBalance": "화이트 밸런스"
+        },
+        "values": {
+          "ColorSpace": {
+            "uncalibrated": "uncalibrated"
+          },
+          "DigitalZoomRatio": {
+            "unused": "unused"
+          },
+          "ExposureMode": {
+            "auto bracket": "auto bracket",
+            "auto exposure": "auto exposure",
+            "manual exposure": "manual exposure"
+          },
+          "ExposureProgram": {
+            "action program": "action program",
+            "aperture priority": "aperture priority",
+            "creative program": "creative program",
+            "landscape mode": "landscape mode",
+            "manual": "manual",
+            "normal program": "normal program",
+            "not defined": "not defined",
+            "portrait mode": "portrait mode",
+            "shutter priority": "shutter priority"
+          },
+          "Flash": {
+            "auto": "auto",
+            "auto mode 0 (unknown)": "auto mode 0 (unknown)",
+            "fired": "fired",
+            "forced": "forced",
+            "no function present": "no function present",
+            "no return light detection function": "no return light detection function",
+            "not fired": "not fired",
+            "red-eye reduction": "red-eye reduction",
+            "return light detected": "return light detected",
+            "return light not detected": "return light not detected",
+            "return light status 1 (reserved)": "return light status 1 (reserved)",
+            "suppressed": "suppressed",
+            "unknown MSB bits": "unknown MSB bits"
+          },
+          "MeteringMode": {
+            "average": "average",
+            "center-weighted average": "center-weighted average",
+            "multi-spot": "multi-spot",
+            "other": "other",
+            "partial": "partial",
+            "pattern": "pattern",
+            "spot": "spot",
+            "unknown": "unknown"
+          },
+          "SceneCaptureType": {
+            "landscape": "landscape",
+            "night scene": "night scene",
+            "portrait": "portrait",
+            "standard": "standard"
+          },
+          "WhiteBalance": {
+            "auto white balance": "auto white balance",
+            "manual white balance": "manual white balance"
+          }
         }
       },
       "fields": {

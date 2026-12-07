@@ -1,3 +1,5 @@
+import '../../../i18n';
+import i18n from 'i18next';
 import { act, cleanup, fireEvent, render } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import CropFrame from './CropFrame';
@@ -5,7 +7,8 @@ import { createCropSelection } from './cropSelection';
 
 afterEach(cleanup);
 
-it('follows the crop selection by itself and shows the size while dragged', () => {
+it('follows the crop selection and translates all handles', async () => {
+  await i18n.changeLanguage('de');
   const selection = createCropSelection();
   selection.setState({ crop: { unit: '%', x: 10, y: 10, width: 50, height: 50 } });
   const noop = () => {};
@@ -32,11 +35,14 @@ it('follows the crop selection by itself and shows the size while dragged', () =
     </CropFrame>
   );
   const frame = () => container.querySelector<HTMLElement>('.ReactCrop__crop-selection')!;
+  expect(container.querySelectorAll('[aria-label*=Pfeiltasten]')).toHaveLength(9);
+  expect(frame().getAttribute('aria-label')).toBe('Zuschnitt mit den Pfeiltasten verschieben');
   expect(frame().style.left).toBe('10%');
   expect(container.querySelector('.crop-size-label')?.textContent).toBe('3000 × 2000 px');
   act(() => selection.setState({ crop: { unit: '%', x: 20, y: 5, width: 40, height: 50 } }));
   expect(frame().style.left).toBe('20%');
   expect(container.querySelector('.crop-size-label')?.textContent).toBe('2400 × 2000 px');
+  await i18n.changeLanguage('en');
 });
 
 it('a double click inside the frame applies the crop, one in the shaded part does nothing', () => {
