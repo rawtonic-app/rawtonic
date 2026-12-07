@@ -21,6 +21,15 @@ it('counts a camera the decoder does not know as unreadable', () => {
   expect(text).toMatch(/damaged|support/i);
 });
 
+it.each([
+  ['clip.GPR', 'GoPro GPR'],
+  ['stack.ARQ', 'Sony Pixel Shift ARQ']
+])('uses the existing unreadable RAW message for %s', (name, format) => {
+  expect(loadErrorText(`Unsupported RAW format: ${format}`, `/p/${name}`)).toBe(
+    loadErrorText('No decoder found', `/p/${name}`)
+  );
+});
+
 it('recognizes the structured rejection even when the NEF has no embedded preview', () => {
   const error = { code: 'unsupported_nikon_high_efficiency', message: 'codec failure' };
   expect(loadErrorText(error, '/p/a.NEF')).toContain('TicoRAW');

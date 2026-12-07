@@ -22,6 +22,8 @@ pub const RAW_EXTENSIONS: &[(&str, &str)] = &[
     ("erf", "Epson Raw"),
     // Fuji
     ("raf", "Fuji Raw"),
+    // GoPro
+    ("gpr", "GoPro Raw"),
     // Hasselblad
     ("3fr", "Hasselblad"),
     ("fff", "Hasselblad"),
@@ -65,6 +67,7 @@ pub const RAW_EXTENSIONS: &[(&str, &str)] = &[
     // Sigma
     ("x3f", "Sigma"),
     // Sony
+    ("arq", "Sony Pixel Shift Raw"),
     ("arw", "Sony Alpha Raw"),
     ("srf", "Sony Raw"),
     ("sr2", "Sony Raw 2"),
@@ -89,4 +92,21 @@ pub fn is_image_extension(ext: &str) -> bool {
         || NON_RAW_EXTENSIONS
             .iter()
             .any(|raster| raster.eq_ignore_ascii_case(ext))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn recognizes_gopro_and_sony_pixel_shift_extensions_as_raw() {
+        for ext in ["gpr", "GPR", "arq", "ARQ"] {
+            assert!(is_image_extension(ext), "{ext}");
+            assert!(
+                RAW_EXTENSIONS
+                    .iter()
+                    .any(|(raw, _)| raw.eq_ignore_ascii_case(ext))
+            );
+        }
+    }
 }

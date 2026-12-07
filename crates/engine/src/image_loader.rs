@@ -1,4 +1,4 @@
-use crate::formats::is_raw_file;
+use crate::formats::{is_raw_file, unsupported_raw_format};
 use crate::image_processing::{
     apply_orientation, apply_srgb_to_linear, remove_raw_artifacts_and_enhance,
 };
@@ -674,6 +674,7 @@ pub fn load_base_image_measured(
             .map(|token| move || token.is_cancelled());
         // The denoiser is only read; a panic leaves nothing half-updated.
         match panic::catch_unwind(panic::AssertUnwindSafe(move || {
+            ensure_raw_format_supported(path_for_ext_check)?;
             crate::raw_processing::develop_raw_image(
                 bytes,
                 &rawtonic_rawdecode::raw_processing::DecodeOptions {
@@ -926,6 +927,13 @@ pub fn preview_fallback_reason(path: &str) -> Option<PreviewFallback> {
         .unwrap_or_else(|e| e.into_inner())
         .get(path)
         .cloned()
+}
+
+fn ensure_raw_format_supported(path: &str) -> Result<()> {
+    if let Some(format) = unsupported_raw_format(std::path::Path::new(path)) {
+        anyhow::bail!("Unsupported RAW format: {format}");
+    }
+    Ok(())
 }
 
 pub fn classify_raw_develop_error(path: &str, err: anyhow::Error) -> anyhow::Error {
@@ -1718,6 +1726,7 @@ pub fn load_base_image_transmission(
         ..
     } = options.clone();
     match panic::catch_unwind(panic::AssertUnwindSafe(move || {
+        ensure_raw_format_supported(path_for_ext_check)?;
         crate::raw_processing::develop_raw_image_transmission(
             bytes,
             &rawtonic_rawdecode::raw_processing::DecodeOptions {
@@ -3493,6 +3502,23 @@ mod lossless_jpeg_tests {
 #[cfg(test)]
 mod transmission_fallback_tests {
     use super::*;
+
+    #[test]
+    fn unsupported_raw_formats_use_the_standard_load_failure() {
+        let options = BaseImageOptions::default();
+        let bytes = [0; 4096];
+        for (path, format) in [
+            ("photo.GPR", "GoPro GPR"),
+            ("photo.aRq", "Sony Pixel Shift ARQ"),
+        ] {
+            let expected = format!("Unsupported RAW format: {format}");
+            let error = load_base_image(&bytes, path, false, &options, None).unwrap_err();
+            assert_eq!(error.to_string(), expected);
+            let error =
+                load_base_image_transmission(&bytes, path, &options, false, None).unwrap_err();
+            assert!(format!("{error:#}").ends_with(&expected));
+        }
+    }
 
     /// A RAW whose sensor data cannot be developed has no transmission: the
     /// negative's decode fails with a clear reason instead of standing in a

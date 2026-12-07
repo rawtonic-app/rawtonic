@@ -4,18 +4,32 @@ use std::path::Path;
 use rawtonic_rawdecode::format_extensions::is_image_extension;
 pub use rawtonic_rawdecode::format_extensions::{NON_RAW_EXTENSIONS, RAW_EXTENSIONS};
 
+/// Recognized RAW containers that cannot currently be developed. In
+/// particular, the Sony decoder can mistake an ARQ for a single mosaic.
+pub fn unsupported_raw_format(path: &Path) -> Option<&'static str> {
+    let ext = path.extension()?.to_str()?;
+    if ext.eq_ignore_ascii_case("gpr") {
+        Some("GoPro GPR")
+    } else if ext.eq_ignore_ascii_case("arq") {
+        Some("Sony Pixel Shift ARQ")
+    } else {
+        None
+    }
+}
+
 /// Raster content wins over a misleading RAW suffix. Other filenames keep
 /// their existing badges and avoid the extra I/O. TIFFs require positive
 /// evidence, since their first image can be a camera preview.
 pub fn raster_content_type(path: &Path) -> Option<&'static str> {
-    if !path
-        .extension()
-        .and_then(|ext| ext.to_str())
-        .is_some_and(|ext| {
-            RAW_EXTENSIONS
-                .iter()
-                .any(|(raw_ext, _)| raw_ext.eq_ignore_ascii_case(ext))
-        })
+    if unsupported_raw_format(path).is_some()
+        || !path
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .is_some_and(|ext| {
+                RAW_EXTENSIONS
+                    .iter()
+                    .any(|(raw_ext, _)| raw_ext.eq_ignore_ascii_case(ext))
+            })
     {
         return None;
     }
