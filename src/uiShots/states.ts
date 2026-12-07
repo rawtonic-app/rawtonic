@@ -485,6 +485,20 @@ export const STATES: UiState[] = [
     await selectPhotos(3);
     await command('toggle_export');
   }),
+  state(
+    'Dialogs',
+    'export-dialog-notice',
+    async () => {
+      // A notice and the activity panel raised while the modal Export dialog is open (TOPL1):
+      // both must show above it.
+      await selectPhotos(3);
+      await command('toggle_export');
+      await notify.info('DSC_1001.nefx cannot be opened: this file format is not supported yet.', { autoClose: false });
+      await wait(300);
+      await command('show_activity');
+    },
+    { fixtures: ['cannot be opened'] }
+  ),
 
   // ── Develop
   state('Develop', 'develop-adjust', () => openDevelop(Panel.Adjustments)),
