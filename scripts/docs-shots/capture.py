@@ -398,6 +398,8 @@ class Capture:
         elif op == "type":
             if "path" in step:  # a file cloned into this shot's folder (DEMO/catalog, DEMO/card)
                 text = str(session.parent / step["path"])
+            elif "text_by_lang" in step:  # text that is content, not interface (a title)
+                text = step["text_by_lang"][lang]
             elif "text_key" in step:
                 text = lookup(self.strings_for(lang), step["text_key"])
             else:
@@ -416,6 +418,29 @@ class Capture:
         elif op == "drag":
             self.qa.call("input.drag", {"points": step["points"], "activate": True,
                                         "interval_ms": step.get("interval_ms", 16.7)})
+        elif op == "curve_drag":
+            # Native drags on a curve plot, given in curve coordinates (0-255, y up:
+            # the plot's own axes), so a shot does not depend on where the plot lies
+            # in the window. A press on the plot adds a point at that place; the drag
+            # moves it. Each drag is [[x0, y0], [x1, y1]] and the plot's box is measured
+            # now. The point count is checked afterwards: a drag that set no point fails.
+            plot = self.qa.call("ui.elements", {"selector": step.get("selector", ".studio-curve svg"), "limit": 1})
+            if not plot:
+                raise ShotFailed("no curve plot")
+            box = plot[0]
+            side = min(box["width"], box["height"])
+            def at(c):
+                return [box["x"] + c[0] / 255 * side, box["y"] + (255 - c[1]) / 255 * side]
+            before = len(self.qa.call("ui.elements", {"selector": f'{step.get("selector", ".studio-curve svg")} [data-curve-point]', "limit": 50}))
+            for start, end in step["drags"]:
+                a, b = at(start), at(end)
+                n = step.get("steps", 12)
+                pts = [[a[0] + (b[0] - a[0]) * i / n, a[1] + (b[1] - a[1]) * i / n] for i in range(n + 1)]
+                self.qa.call("input.drag", {"points": pts, "activate": True, "interval_ms": step.get("interval_ms", 16.7)})
+                time.sleep(0.4)
+            after = len(self.qa.call("ui.elements", {"selector": f'{step.get("selector", ".studio-curve svg")} [data-curve-point]', "limit": 50}))
+            if after - before < len(step["drags"]):
+                raise ShotFailed(f"the curve drags set {after - before} point(s) instead of {len(step['drags'])}")
         elif op == "answer":
             # What the next open dialog returns (a path in this shot's folder: the card).
             self.qa.call("dialog.answer", {"path": str(session.parent / step["path"])})

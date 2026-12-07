@@ -398,6 +398,15 @@ it('shows a model download with its progress', async () => {
   expect(entry('download:ai-model:sky-v2')).toBeUndefined();
 });
 
+it('cancels a model download from its entry (MODELDL1)', async () => {
+  await act(async () => {});
+  handlers.get('ai-model-download-start')!({ payload: 'Content search model' });
+  await entry('download:ai-model:Content search model')!.cancel!();
+  expect(invoke).toHaveBeenCalledWith(Invokes.CancelModelDownload, { model: 'Content search model' });
+  handlers.get('ai-model-download-finish')!({ payload: 'Content search model' });
+  expect(entry('download:ai-model:Content search model')).toBeUndefined();
+});
+
 it("titles a model download in the UI's language, not the backend's English name", async () => {
   await act(async () => {});
   handlers.get('ai-model-download-start')!({ payload: 'Eye and teeth model' });

@@ -599,12 +599,15 @@ export default function StudioFaceRetouch({ onInteraction }: { onInteraction(dra
         setEyesAsked(null);
         if (reparse || fetchingFaces.current) setFetching(null);
         const code = errorCode(error);
+        // A cancelled download (the Activity entry's Cancel) offers it
+        // again, without an error.
+        const cancelled = code === 'cancelled';
         // A failed face model download asks again in place; with the face
         // models there, a failed parser download is the parser's.
-        const facesFailed = code === 'download_failed' && (!reparse || fetchingFaces.current);
+        const facesFailed = (code === 'download_failed' || cancelled) && (!reparse || fetchingFaces.current);
         setFound({
           key: `${path}\n${geometry}`,
-          error: aiErrorMessage(error),
+          error: cancelled && !facesFailed ? '' : aiErrorMessage(error),
           modelsMissing: code === 'models_missing' || facesFailed,
           downloadFailed: code === 'download_failed',
           ...(reparse && code !== 'models_missing' && !facesFailed && { eyesTeethMissing: true })

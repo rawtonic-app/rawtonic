@@ -90,6 +90,12 @@
     },
     {
       "current": 2,
+      "key": "manualCaVersion",
+      "keylessEdit": 1,
+      "newEdit": "all"
+    },
+    {
+      "current": 2,
       "key": "bwVersion",
       "keylessEdit": 1,
       "newEdit": "all"

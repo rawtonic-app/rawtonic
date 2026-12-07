@@ -45,15 +45,26 @@ export function aiErrorMessage(error: unknown, fallback?: string): string {
   return fallback ?? errorMessage(error);
 }
 
-/** Shows an AI tool's failure as a toast; nothing for a cancelled task.
- * `fallback` is the tool's own message for other errors. */
+/** Shows an AI tool's failure as a toast; nothing for a cancelled task
+ * (also a cancelled model download). `fallback` is the tool's own message
+ * for other errors. */
 export function toastAiError(error: unknown, fallback: string) {
   if (isAiTaskCancelled(error)) return;
   if (isAiRuntimeError(error)) {
     notify.error(aiErrorMessage(error), { toastId: RUNTIME_TOAST_ID, source: 'ai' });
     return;
   }
+  if (isDownloadFailed(error)) {
+    notifyDownloadFailed(error);
+    return;
+  }
   notify.error(fallback, { source: 'ai' });
+}
+
+/** A model download failed: our translated sentence, the technical error
+ * (URL, OS error) as the entry's detail for "Copy details". */
+export function notifyDownloadFailed(error: unknown) {
+  notify.error(i18n.t('editor.ai.downloadFailed'), { source: 'ai', detail: errorMessage(error) });
 }
 
 /** Background AI work failed: only a missing or broken runtime is worth a

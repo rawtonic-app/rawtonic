@@ -175,6 +175,19 @@ it('offers the search model when it is missing, the eye check when it is off, an
   expect(useAutoStackDialog.getState().paths).toEqual(['/job/a.arw', '/job/b.arw', '/job/c.arw', '/job/d.arw']);
 });
 
+it('offers the eye check again while it is on but its face models are missing (MODELDL1)', () => {
+  useEyesStore.setState({ modelsMissing: true });
+  try {
+    render(<StudioCulling />);
+    expect(screen.getByRole('button', { name: 'Check eyes…' })).toBeTruthy();
+  } finally {
+    useEyesStore.setState({ modelsMissing: false });
+  }
+  cleanup();
+  render(<StudioCulling />);
+  expect(screen.queryByRole('button', { name: 'Check eyes…' })).toBeNull();
+});
+
 it('says how far the reading is', () => {
   useCullStore.setState({
     photos: { '/job/a.arw': { suggested: [], dismissed: [], scored: false }, '/job/b.arw': photo([]) }

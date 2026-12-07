@@ -143,6 +143,10 @@ const CONVERTED: Record<string, { args: string; ok: string }> = {
     args: `js_adjustments: serde_json::Value, path: String, start_point: (f64, f64), end_point: (f64, f64), prompts: Option<Vec<ObjectPrompt>>, rotation: f32, flip_horizontal: bool, flip_vertical: bool, orientation_steps: u8, task_id: Option<String>, state: tauri::State<'_, AppState>, app_handle: tauri::AppHandle`,
     ok: `AiSubjectMaskParameters`
   },
+  generate_relight_depth: {
+    args: `js_adjustments: serde_json::Value, state: tauri::State<'_, AppState>, ai_state: tauri::State<'_, AiState>, app_handle: tauri::AppHandle`,
+    ok: `serde_json::Value`
+  },
   invoke_generative_replace_with_mask_def: {
     args: `patch_definition: AiPatchDefinition, current_adjustments: Value, task_id: Option<String>, app_handle: tauri::AppHandle, state: tauri::State<'_, AppState>`,
     ok: `String`

@@ -64,6 +64,11 @@ interface EyesState {
   load(directory: string, paths: string[]): Promise<void>;
   changed(): void;
   reset(): void;
+  /** The eye check is on but cannot run: its face models are not installed
+   * (their download failed or was cancelled). The Library offers the check
+   * again while this holds. */
+  modelsMissing: boolean;
+  setModelsMissing(missing: boolean): void;
   /** The Loupe strip's face box (null: none shown). */
   faceMark: FaceMark | null;
   /** The strip's faces of `path` (a new photograph starts unmarked). */
@@ -93,6 +98,8 @@ export const useEyesStore = create<EyesState>((set, get) => ({
   },
   changed: () => set((s) => ({ generation: s.generation + 1 })),
   reset: () => set({ summaries: {} }),
+  modelsMissing: false,
+  setModelsMissing: (modelsMissing) => set({ modelsMissing }),
   faceMark: null,
   showFaces: (path, faces) =>
     set((s) => {

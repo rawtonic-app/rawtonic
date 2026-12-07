@@ -98,10 +98,10 @@ export function useQuickAdjust(active: boolean) {
     // Alt was pressed during a hold: its key up is no tap on the menu bar.
     let altGuard = false;
     // A hold that Ctrl ended while its letter is still down: the letter must
-    // not start a new hold until it was let go. Linux X11 auto-repeat sends a
-    // key up and a key down (no `repeat` flag) for the held letter, which
-    // looks like a fresh press; a key up with no key down within REPEAT_GAP_MS
-    // is the real release.
+    // not start a new hold until it was let go. Linux X11 auto-repeat reaches
+    // the page as key downs (the first without `repeat`, measured in WebKitGTK
+    // 2.54) or as a key up and a key down pair, which look like fresh presses;
+    // a key up with no key down within REPEAT_GAP_MS is the real release.
     let ended: { code: string; clear: ReturnType<typeof setTimeout> | null } | null = null;
     const forgetEnded = () => {
       if (ended?.clear) clearTimeout(ended.clear);
@@ -297,8 +297,12 @@ export function useQuickAdjust(active: boolean) {
         }
         return;
       }
-      if (ended && !e.repeat && eventCode(e) === ended.code) {
-        // The letter's auto-repeat (key up and down), not a new press.
+      if (ended && eventCode(e) === ended.code) {
+        // The letter's auto-repeat, not a new press: on Linux X11 (WebKitGTK)
+        // the first repeat after Ctrl comes without `repeat` (or as a key up
+        // and down pair), the following ones with `repeat`. All of them are
+        // swallowed: a `repeat` key down would otherwise reach the app's own
+        // key for the letter (Q: the spot tool) once per repeat.
         if (ended.clear) clearTimeout(ended.clear);
         ended.clear = null;
         swallow(e);

@@ -5461,6 +5461,10 @@ mod tests {
                 rawtonic_engine::image_processing::DEFRINGE_VERSION,
             ),
             (
+                rawtonic_engine::image_processing::MANUAL_CA_VERSION_KEY,
+                rawtonic_engine::image_processing::MANUAL_CA_VERSION,
+            ),
+            (
                 rawtonic_engine::image_processing::GRAIN_VERSION_KEY,
                 rawtonic_engine::image_processing::GRAIN_VERSION,
             ),

@@ -583,6 +583,31 @@ impl DefringeVersion {
     }
 }
 
+/// `manualCaVersion` (`image_processing::MANUAL_CA_VERSION`): 1 when
+/// missing, never newer than this renderer knows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct ManualCaVersion(u64);
+
+/// The sampling from which the manual chromatic aberration sliders read red
+/// and blue at their sub-pixel position (`manualCaVersion` 2).
+pub const SUBPIXEL_MANUAL_CA_VERSION: u64 = 2;
+
+impl ManualCaVersion {
+    pub fn of(recipe: &Value) -> Self {
+        Self(read(recipe, ip::MANUAL_CA_VERSION_KEY, 1).clamp(1, ip::MANUAL_CA_VERSION))
+    }
+
+    pub fn get(self) -> u64 {
+        self.0
+    }
+
+    /// Red and blue are sampled bilinearly at their shifted position;
+    /// earlier recipes round it to a whole pixel.
+    pub fn subpixel(self) -> bool {
+        self.0 >= SUBPIXEL_MANUAL_CA_VERSION
+    }
+}
+
 /// The B&W mix that lowers more strongly the further a slider is pulled
 /// (`bwVersion` 2).
 pub const STRONG_PULL_BW_VERSION: u64 = 2;
@@ -1307,6 +1332,7 @@ pub struct RecipeVersions {
     pub luma_noise: LumaNoiseVersion,
     pub color_noise: ColorNoiseVersion,
     pub defringe: DefringeVersion,
+    pub manual_ca: ManualCaVersion,
     pub bw: BwVersion,
     pub hsl: HslVersion,
     pub color_grading: ColorGradingVersion,
@@ -1337,6 +1363,7 @@ impl RecipeVersions {
             luma_noise: LumaNoiseVersion::of(recipe),
             color_noise: ColorNoiseVersion::of(recipe, is_raw),
             defringe: DefringeVersion::of(recipe),
+            manual_ca: ManualCaVersion::of(recipe),
             bw: BwVersion::of(recipe),
             hsl: HslVersion::of(recipe),
             color_grading: ColorGradingVersion::of(recipe),
@@ -1578,6 +1605,12 @@ pub const PHOTO_VERSION_KEYS: &[PhotoVersionKey] = &[
         NewEdit::All,
         1,
     ),
+    key(
+        ip::MANUAL_CA_VERSION_KEY,
+        ip::MANUAL_CA_VERSION,
+        NewEdit::All,
+        1,
+    ),
     key(ip::BW_VERSION_KEY, ip::BW_VERSION, NewEdit::All, 1),
     key(ip::HSL_VERSION_KEY, ip::HSL_VERSION, NewEdit::All, 1),
     key(
@@ -1693,7 +1726,7 @@ mod tests {
     fn each_key_reads_as_its_accessor_did() {
         let future = json!({
             "renderVersion": 999, "toneVersion": 999, "sharpenVersion": 999,
-            "lumaNoiseVersion": 999, "colorNoiseVersion": 999, "defringeVersion": 999,
+            "lumaNoiseVersion": 999, "colorNoiseVersion": 999, "defringeVersion": 999, "manualCaVersion": 999,
             "bwVersion": 999, "hslVersion": 999, "colorGradingVersion": 999, "grainVersion": 999, "clarityVersion": 999, "vibranceVersion": 999, "structureVersion": 999, "dehazeVersion": 999,
             "fringeVersion": 999, "autoCaVersion": 999, "cameraCaVersion": 999,
             "cameraGeometryVersion": 999, "diffractionVersion": 999, "aiDenoiseVersion": 999,
@@ -1908,6 +1941,7 @@ mod tests {
                 "colorNoiseVersion" => v.color_noise.get(),
                 "lumaNoiseVersion" => v.luma_noise.get(),
                 "defringeVersion" => v.defringe.get(),
+                "manualCaVersion" => v.manual_ca.get(),
                 "bwVersion" => v.bw.get(),
                 "hslVersion" => v.hsl.get(),
                 "colorGradingVersion" => v.color_grading.get(),
@@ -1936,6 +1970,7 @@ mod tests {
             ("colorNoiseVersion", 11),
             ("lumaNoiseVersion", 1),
             ("defringeVersion", 1),
+            ("manualCaVersion", 1),
             ("bwVersion", 1),
             ("hslVersion", 1),
             ("colorGradingVersion", 1),
