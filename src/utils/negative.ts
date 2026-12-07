@@ -17,6 +17,10 @@ interface NegativeAnalysis {
 export const analyzeNegative = (path: string, adjustments: Adjustments) =>
   invoke<NegativeAnalysis | null>(Invokes.AnalyzeNegative, { path, jsAdjustments: adjustments });
 
+/** The same analysis for a frame which need not be open in Develop. */
+export const analyzeNegativeAtPath = (path: string, adjustments: Adjustments) =>
+  invoke<NegativeAnalysis | null>(Invokes.AnalyzeNegativeAtPath, { path, jsAdjustments: adjustments });
+
 /** The negative conversion of the loaded photo `path` from its analysis
  * with the geometry and crop of `adjustments`, keeping their conversion's
  * type, balance, exposure and grade when they have one; null when the photo

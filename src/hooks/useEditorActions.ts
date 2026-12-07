@@ -43,6 +43,7 @@ import { expressPastedSettings, withKeptVersions } from '../utils/pastedVersions
 import { calculateCenteredCrop, reframingInputs } from '../utils/cropUtils';
 import { cropGestures } from '../utils/cropGesture';
 import { autoWhiteBalance } from '../utils/whiteBalance';
+import { analyzeNegativeAtPath, sameAnalysisInputs, sameFilm } from '../utils/negative';
 import { nextCompareMode, splitViewAvailable, type CompareMode, type SplitOrientation } from '../utils/beforeAfter';
 import { beforeAdjustments } from '../utils/beforeSnapshot';
 import { frameDrawnMasks, keepDrawnMasksOnPhoto } from '../utils/maskGeometry';
@@ -946,6 +947,84 @@ export async function syncDustToPaths(
   written.forEach((path) => unsavedRecipes.delete(path));
   recipeWritten(written, ['spots']);
   return { failed, skipped };
+}
+
+/** Level each selected frame in its own crop. Decode one frame at a time
+ * and journal the successful analyses together, like a settings sync. */
+export async function autoNegativePerFrame(
+  paths: string[]
+): Promise<{ updated: number; total: number; skipped: number }> {
+  const targets = [...new Set(paths)];
+  const total = targets.length;
+  const epoch = libraryEpoch;
+  const analyzed = new Map<string, { recipe: Adjustments; highlight: [number, number, number] }>();
+  const active = () => epoch === libraryEpoch && !switchingLibrary;
+  flushSliderDraft();
+  debouncedSave.flush();
+  // A Film Sync may still be queued even before its first photo write starts.
+  await photoWritesAndStepsSettled();
+  for (const path of targets) {
+    if (!active()) break;
+    try {
+      const pending = await waitForPendingMetadataSave(path);
+      const editor = useEditorStore.getState();
+      const recipe = isCurrentEditorImage(path)
+        ? editor.adjustments
+        : pending === undefined
+          ? (await invoke<ImageMetadata>(Invokes.LoadMetadata, { path })).adjustments
+          : pending;
+      if (!recipe?.negative || !active()) continue;
+      const analysis = await analyzeNegativeAtPath(path, recipe);
+      if (analysis) analyzed.set(path, { recipe, highlight: analysis.highlight });
+    } catch {
+      // An offline, missing or unreadable frame is left untouched.
+    }
+  }
+  if (!active()) return { updated: 0, total, skipped: total };
+  flushSliderDraft();
+  const { selectedImage, adjustments } = useEditorStore.getState();
+  if (selectedImage && analyzed.has(selectedImage.path)) {
+    const { recipe } = analyzed.get(selectedImage.path)!;
+    if (
+      !selectedImage.isReady ||
+      !sameAnalysisInputs(recipe, adjustments) ||
+      !sameFilm(recipe.negative, adjustments.negative) ||
+      recipe.negative?.type !== adjustments.negative?.type
+    )
+      analyzed.delete(selectedImage.path);
+  }
+  const ready = [...analyzed.keys()];
+  if (!ready.length) return { updated: 0, total, skipped: total };
+  const negativeHighlights = Object.fromEntries([...analyzed].map(([path, { highlight }]) => [path, highlight]));
+  let updated = 0;
+  await recipeBatchAction(
+    'negativeLevels',
+    async (order) => {
+      if (!active()) return { failed: ready, changes: [] };
+      ready.forEach((path) => globalImageCache.delete(path));
+      const batch = await recipeWrite(
+        ready,
+        () =>
+          recordedBatch(
+            invoke<RecipeBatch>(Invokes.ApplyAdjustmentsToPaths, { paths: ready, adjustments: {}, negativeHighlights }),
+            ready,
+            'level negative frames',
+            true
+          ),
+        { kind: 'negativeLevels', failedOf: recordedFailed, step: order }
+      );
+      const written = batch.changes.map(({ path }) => path);
+      updated = written.length;
+      written.forEach((path) => unsavedRecipes.delete(path));
+      recipeWritten(written, ['negative']);
+      await showWrittenRecipes(written, { order, skipOpen: false, direction: 'redo' }).catch((error) => {
+        console.error('Could not refresh levelled negative frames:', error);
+      });
+      return batch;
+    },
+    ready
+  ).catch((error) => console.error('Could not level negative frames:', error));
+  return { updated, total, skipped: total - updated };
 }
 
 /** Shows the recipes `written` on the open photograph (unless `shown`

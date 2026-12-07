@@ -612,12 +612,46 @@ pub(crate) struct Job {
     cpu: Mutex<Option<Arc<CpuRun>>>,
 }
 
+/// What an idle check holds while it runs (`IdleCheckHold`; `None`:
+/// nothing).
+type CheckHeld = Option<Box<dyn std::any::Any + Send>>;
+
+/// `Ok` with what the check holds to go on; else `Ran::Later`: not now, or
+/// stopped while its hold waited. Either way it goes behind the other
+/// checks: a check that did not start keeps no place at the front, so one
+/// whose memory never fits between the photographer's edits does not hold
+/// up the others (WINMEM1C review r2).
+fn hold_for(
+    check: &crate::IdleCheck<'_>,
+    hold: Option<crate::IdleCheckHold>,
+    stop: &Arc<Stop>,
+) -> Result<CheckHeld, Ran> {
+    let Some(hold) = hold else {
+        return Ok(None);
+    };
+    let stopper = stop.clone();
+    let start = hold(check, &|| stop.stopped(), Arc::new(move || stopper.stop()));
+    match start {
+        crate::IdleCheckStart::Now(held) if !stop.stopped() => Ok(held),
+        _ => Err(Ran::Later),
+    }
+}
+
 fn run_job(job: &Job, stop: &Arc<Stop>) -> Ran {
     // The models stay on the CPU (`keep_models_on_cpu`): no verdict, so a
     // later process checks as before.
     if crate::models_kept_on_cpu() {
         return Ran::Done;
     }
+    let check = crate::IdleCheck {
+        path: &job.path,
+        kind: job.kind,
+        provider: job.device.provider,
+    };
+    let _held = match hold_for(&check, crate::IDLE_CHECK_HOLD.get().copied(), stop) {
+        Ok(held) => held,
+        Err(ran) => return ran,
+    };
     let key = key(&job.path, job.kind, &job.device);
     log::info!(
         "AI {}: {} check on {} starts (the app is idle)",
@@ -798,6 +832,81 @@ pub(crate) fn known(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// WINMEM1C: an idle check runs while the app's hold lives; one stopped
+    /// while its hold waited does not run, and neither does one whose
+    /// memory is not free: both go behind the other checks (review r2).
+    #[test]
+    fn an_idle_check_runs_only_with_its_hold() {
+        use crate::IdleCheckStart;
+        let path = Path::new("fast_denoise_v1.onnx");
+        let check = crate::IdleCheck {
+            path,
+            kind: ModelKind::Denoise,
+            provider: Provider::Cuda,
+        };
+        let stop = Stop::new();
+        assert!(matches!(hold_for(&check, None, &stop), Ok(None)));
+
+        fn granted(
+            check: &crate::IdleCheck<'_>,
+            stopped: &dyn Fn() -> bool,
+            _: Arc<dyn Fn() + Send + Sync>,
+        ) -> IdleCheckStart {
+            assert_eq!(check.path, Path::new("fast_denoise_v1.onnx"));
+            assert_eq!(
+                (check.kind, check.provider),
+                (ModelKind::Denoise, Provider::Cuda)
+            );
+            assert!(!stopped());
+            IdleCheckStart::Now(Some(Box::new(7u32)))
+        }
+        let held = hold_for(&check, Some(granted), &stop).expect("goes on");
+        assert_eq!(held.unwrap().downcast_ref::<u32>(), Some(&7));
+
+        fn not_free(
+            _: &crate::IdleCheck<'_>,
+            _: &dyn Fn() -> bool,
+            _: Arc<dyn Fn() + Send + Sync>,
+        ) -> IdleCheckStart {
+            IdleCheckStart::Later
+        }
+        assert!(matches!(
+            hold_for(&check, Some(not_free), &stop),
+            Err(Ran::Later)
+        ));
+
+        // The photographer's work stopped the check while its hold waited.
+        fn stopped_while_waiting(
+            _: &crate::IdleCheck<'_>,
+            stopped: &dyn Fn() -> bool,
+            stop: Arc<dyn Fn() + Send + Sync>,
+        ) -> IdleCheckStart {
+            stop();
+            assert!(stopped(), "the hold sees the stop and gives up");
+            IdleCheckStart::Later
+        }
+        let stop = Stop::new();
+        assert!(matches!(
+            hold_for(&check, Some(stopped_while_waiting), &stop),
+            Err(Ran::Later)
+        ));
+        assert!(stop.stopped());
+
+        // Granted just as the work stopped it: it does not run either.
+        fn granted_as_stopped(
+            _: &crate::IdleCheck<'_>,
+            _: &dyn Fn() -> bool,
+            stop: Arc<dyn Fn() + Send + Sync>,
+        ) -> IdleCheckStart {
+            stop();
+            IdleCheckStart::Now(Some(Box::new(7u32)))
+        }
+        assert!(matches!(
+            hold_for(&check, Some(granted_as_stopped), &Stop::new()),
+            Err(Ran::Later)
+        ));
+    }
 
     /// A replaced model file, another ONNX Runtime build or another plugin
     /// version as the runtime reports it gets a check of its own.

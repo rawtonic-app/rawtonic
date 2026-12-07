@@ -83,6 +83,10 @@ Native multi-view layouts send their webview page size in device pixels with the
 
 Tauri command names are collected in the `Invokes` enum in `src/components/ui/AppProperties.tsx`.
 
+Negative’s **Auto per frame** analyzes each selected scan in its own crop before writing.
+`apply_adjustments_to_paths` journals the successful highlights by recipe path, including virtual copies.
+It applies only `negative.highlight` to each recipe, preserving the roll’s film base and type.
+
 ## Crate details
 
 Read the part for the crate you change. The crate map was moved verbatim from AGENTS.md (2026-10-17) so agents load it

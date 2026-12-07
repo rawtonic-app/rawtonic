@@ -36,6 +36,8 @@ pub enum BatchKind {
     Style,
     /// A preset (settings replacing the photographs' own).
     Preset,
+    /// Per-frame negative highlights, using the same recipe batch journal.
+    NegativeLevels,
     Rating {
         rating: u8,
     },
@@ -65,7 +67,9 @@ impl BatchKind {
     pub fn field(&self, metadata: &ImageMetadata) -> Value {
         let tags = metadata.tags.as_deref().unwrap_or_default();
         match self {
-            Self::Paste | Self::Style | Self::Preset => metadata.adjustments.clone(),
+            Self::Paste | Self::Style | Self::Preset | Self::NegativeLevels => {
+                metadata.adjustments.clone()
+            }
             Self::Rating { .. } => json!(metadata.rating),
             Self::Color { .. } => json!(
                 tags.iter()
@@ -98,7 +102,7 @@ impl BatchKind {
     /// value (a photograph that had it already counts as applied).
     fn applied(&self, before: &Value, now: &Value) -> bool {
         match self {
-            Self::Paste | Self::Style | Self::Preset => before != now,
+            Self::Paste | Self::Style | Self::Preset | Self::NegativeLevels => before != now,
             Self::Rating { rating } => *now == json!(rating),
             Self::Color { color } => {
                 *now == json!(color.as_deref().filter(|color| !color.is_empty()))
@@ -471,6 +475,41 @@ mod tests {
         )
         .unwrap();
         assert!(interrupted_in(dir.path(), None, |p| photos.read(p)).is_empty());
+    }
+
+    #[test]
+    fn interrupted_negative_levels_keep_each_frames_own_highlight_and_undo() {
+        let dir = tempfile::tempdir().unwrap();
+        let (photos, paths) = Photos::new(2);
+        let original = json!({"negative": {"base": [0.8, 0.5, 0.3], "type": "bw", "highlight": [0.08, 0.05, 0.03]}});
+        for path in &paths {
+            photos.edit(path, |m| m.adjustments = original.clone());
+        }
+        let highlights = HashMap::from([
+            (paths[0].clone(), [0.1, 0.08, 0.06]),
+            (paths[1].clone(), [0.05, 0.04, 0.03]),
+        ]);
+        let args = json!({"adjustments": {}, "negativeHighlights": highlights});
+        let job = begin_in(
+            dir.path(),
+            BatchKind::NegativeLevels,
+            "apply_adjustments_to_paths",
+            args.clone(),
+            None,
+            &paths,
+            |p| photos.read(p),
+        )
+        .unwrap();
+        photos.edit(&paths[0], |m| {
+            m.adjustments["negative"]["highlight"] = json!(highlights[&paths[0]])
+        });
+        leave_from_earlier_run(job);
+
+        let found = interrupted_in(dir.path(), None, |p| photos.read(p));
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].rest, paths[1..]);
+        assert_eq!(found[0].args, args);
+        assert_eq!(found[0].undo[0].before, original);
     }
 
     #[test]

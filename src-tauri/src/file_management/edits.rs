@@ -889,6 +889,7 @@ pub struct StyleOp {
 pub async fn apply_adjustments_to_paths(
     paths: Vec<String>,
     adjustments: Value,
+    negative_highlights: Option<HashMap<String, [f64; 3]>>,
     paste: Option<PasteFrom>,
     style: Option<StyleOp>,
     open: Option<String>,
@@ -897,15 +898,19 @@ pub async fn apply_adjustments_to_paths(
     let batch = recorded_batch(app_handle, paths, move |app_handle, paths| {
         // A kill before every photograph is written is offered at the next
         // open (crate::batch_journal).
-        let batch = if style.is_some() {
+        let batch = if negative_highlights.is_some() {
+            BatchKind::NegativeLevels
+        } else if style.is_some() {
             BatchKind::Style
         } else if paste.is_some() {
             BatchKind::Paste
         } else {
             BatchKind::Preset
         };
-        let args =
-            serde_json::json!({ "adjustments": adjustments, "paste": paste, "style": style });
+        let args = serde_json::json!({
+            "adjustments": adjustments, "paste": paste, "style": style,
+            "negativeHighlights": negative_highlights,
+        });
         // `open`: the open photograph, which the editor gives the same
         // settings itself; it belongs to the batch the photographer made.
         let members: Vec<String> = paths.iter().cloned().chain(open).collect();
@@ -918,6 +923,14 @@ pub async fn apply_adjustments_to_paths(
             &members,
             batch_journal::current,
         );
+        if let Some(highlights) = negative_highlights {
+            return edit_sidecars_recorded(paths, xmp_sync(app_handle), |path, _, sidecar| {
+                let highlight = highlights.get(path).ok_or("No highlight for this frame")?;
+                let mut metadata = crate::exif_processing::load_sidecar(sidecar);
+                set_negative_highlight(&mut metadata.adjustments, *highlight)?;
+                Ok(metadata)
+            });
+        }
         let settings = crate::state::settings::current(app_handle);
         let lens_db = crate::lens_correction::global_lens_db();
 
@@ -995,6 +1008,17 @@ pub async fn apply_adjustments_to_paths(
     // The open photo is not among `paths`: the editor computes its own.
     queue_selections(&batch);
     Ok(batch)
+}
+
+/// Change only the frame's highlight, including for recipes with older keys
+/// or a disabled conversion. An unconverted photo has nothing to level.
+fn set_negative_highlight(recipe: &mut Value, highlight: [f64; 3]) -> Result<(), String> {
+    let negative = recipe
+        .get_mut(rawtonic_engine::negative::KEY)
+        .and_then(Value::as_object_mut)
+        .ok_or("No negative conversion for this frame")?;
+    negative.insert("highlight".into(), serde_json::json!(highlight));
+    Ok(())
 }
 
 /// AI selections the written photos now wait for (a preset's Sky or People
@@ -2356,6 +2380,25 @@ fn preloaded_source_matches_recipe(
 mod tests {
     use super::*;
     use rawtonic_engine::lens_recipe::{LENS_PROFILE_FOR, LENS_UNRESOLVED, lens_profile_stamp};
+
+    #[test]
+    fn negative_levels_replace_only_the_frame_highlight() {
+        let mut recipe = serde_json::json!({
+            "negative": {
+                "base": [0.8, 0.5, 0.3], "type": "bw", "highlight": [0.07, 0.05, 0.04],
+                "enabled": false, "version": 1, "exposure": 0.5, "grade": -20
+            },
+            "exposure": 1.0
+        });
+        let mut expected = recipe.clone();
+        expected["negative"]["highlight"] = serde_json::json!([0.1, 0.08, 0.06]);
+        set_negative_highlight(&mut recipe, [0.1, 0.08, 0.06]).unwrap();
+        assert_eq!(recipe, expected);
+
+        let mut unconverted = serde_json::json!({"exposure": 1.0});
+        assert!(set_negative_highlight(&mut unconverted, [0.1, 0.08, 0.06]).is_err());
+        assert_eq!(unconverted, serde_json::json!({"exposure": 1.0}));
+    }
 
     #[test]
     fn reset_follows_the_develop_defaults_and_reset_to_neutral_records_none() {

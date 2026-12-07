@@ -412,6 +412,43 @@ pub fn stop_checks() {
     check::CHECKS.shut();
 }
 
+/// A GPU check about to run when the app is idle (`on_idle_check`).
+pub struct IdleCheck<'a> {
+    pub path: &'a Path,
+    pub kind: ModelKind,
+    pub provider: Provider,
+}
+
+/// Whether an idle GPU check starts (`IdleCheckHold`).
+pub enum IdleCheckStart {
+    /// Now, holding this (if anything) until it ends.
+    Now(Option<Box<dyn std::any::Any + Send>>),
+    /// Not now (its memory is not free): it is queued again behind the
+    /// other checks, so they are not held up by it.
+    Later,
+}
+
+/// What the app holds while an idle GPU check runs (its memory, WINMEM1C:
+/// the first check of AI Denoise's Full network on CUDA grew the app by
+/// several GB). Called on the checks' thread before the check starts; it
+/// may wait a while, and gives up when `stopped` says the check was
+/// stopped meanwhile (the check then goes behind the other checks). `stop`
+/// stops the check (when the photographer's work needs the room).
+pub type IdleCheckHold = fn(
+    &IdleCheck<'_>,
+    stopped: &dyn Fn() -> bool,
+    stop: Arc<dyn Fn() + Send + Sync>,
+) -> IdleCheckStart;
+
+pub(crate) static IDLE_CHECK_HOLD: std::sync::OnceLock<IdleCheckHold> = std::sync::OnceLock::new();
+
+/// Sets what every idle GPU check holds while it runs (`IdleCheckHold`;
+/// the first call counts). Checks before a model's use (the CLI, a forced
+/// provider) run inside its load and hold nothing of their own.
+pub fn on_idle_check(hold: IdleCheckHold) {
+    let _ = IDLE_CHECK_HOLD.set(hold);
+}
+
 /// Why the models stay on the CPU for this process whatever the
 /// preference (`keep_models_on_cpu`), once set.
 static CPU_ONLY: std::sync::OnceLock<String> = std::sync::OnceLock::new();
