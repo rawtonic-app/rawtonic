@@ -92,6 +92,10 @@ override HIGHLIGHTS_V24: bool = false;
 // version 25 (`edge_v25_side`), for recipes of that version that raise
 // Blacks or lower Whites (gpu_processing.rs `EDGE_LEVEL_V25_FEATURE`).
 override EDGE_LEVEL_V25: bool = false;
+// Raised Shadows' smaller lift after lowered Exposure of tone version 26
+// (`shadows_v26_exposure`), for recipes of that version that raise Shadows
+// and lower Exposure (gpu_processing.rs `SHADOWS_EXPOSURE_V26_FEATURE`).
+override SHADOWS_EXPOSURE_V26: bool = false;
 // Colour mixer response 2 or 3 (`apply_hsl_panel_v2`, `apply_hsl_panel_v3`)
 // with a slider moved, for the same reason (gpu_processing.rs
 // `HSL_V2_FEATURE`).
@@ -3282,6 +3286,28 @@ fn anchor_v23_level(display: f32, scene: f32, slot: u32) -> f32 {
     return (exp2(scene) * (1.0 - black) + black) / exp2(adjustments.global.baseline_exposure);
 }
 
+// Version 26: after lowered Exposure Camera Raw's raised Shadows lifts less
+// at the same display level (its lift follows the scene more than the
+// exposed level); ours, read at the exposed level, lifted dark tones 2–3×
+// as much at Exposure −1. Shadows' share of the gain `gain` (what it adds
+// to Blacks' gain at the level `level`, with Exposure) is raised to the
+// power clamp(exposure_gain^1.3, 0.25, 1). Fitted on the photo gate's 45
+// tuning photos at Exposure −1 (Shadows +50 / +100, against Camera Raw
+// 18.7); the floor, reached below Exposure −1.5, from the SHHC charts at
+// Exposure −2 (notes: benchmark-results/shrc-2026-12-06).
+const SH_V26_EXPOSURE_SLOPE: f32 = 1.3;
+const SH_V26_EXPOSURE_FLOOR: f32 = 0.25;
+
+fn shadows_v26_exposure(gain: f32, level: f32, bl: f32, exposure_gain: f32) -> f32 {
+    let blacks_gain = max(camera_raw_shadows_blacks_gain(level, 0.0, bl), 1e-9);
+    let shadows_log = log2(max(gain, 1e-9)) - log2(blacks_gain);
+    if (shadows_log <= 0.0) {
+        return gain;
+    }
+    let w = clamp(exp2(SH_V26_EXPOSURE_SLOPE * log2(max(exposure_gain, 1e-9))), SH_V26_EXPOSURE_FLOOR, 1.0);
+    return blacks_gain * exp2(shadows_log * w);
+}
+
 // Version 20's gain `gain` with version 23's anchor: `tonal` is the tonal
 // level (Blacks' share is read there), `pixel` the pixel's luminance, both
 // with Exposure and after Whites.
@@ -4242,6 +4268,11 @@ fn apply_tonal_adjustments_v20(
         // compile the code they always had.
         if (ANCHOR_V23 && adjustments.global.tone_version > 22.5) {
             gain = shadows_v23_gain(gain, level_luma * exposure_gain, tonal_level * exposure_gain, safe_pixel_luma, sh, bl);
+        }
+        // Apart from the lines above, so pipelines without
+        // SHADOWS_EXPOSURE_V26 compile the code they always had.
+        if (SHADOWS_EXPOSURE_V26 && sh > 0.0 && exposure_gain < 1.0 && adjustments.global.tone_version > 25.5) {
+            gain = shadows_v26_exposure(gain, level_luma * exposure_gain, bl, exposure_gain);
         }
         rgb *= gain;
     } else if (sh != 0.0 || bl != 0.0) {

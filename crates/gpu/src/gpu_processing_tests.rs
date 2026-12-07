@@ -765,6 +765,111 @@ fn anchor_version_23_compiles_only_for_its_recipes() {
 }
 
 #[test]
+fn shadows_exposure_version_26_compiles_only_for_its_recipes() {
+    // Version 26 changes the Camera Raw look's raised Shadows after lowered
+    // Exposure only.
+    let adjustments = |profile: serde_json::Value| {
+        let mut a = get_all_adjustments_from_json(&profile, true, Some(1));
+        a.global.tonemapper_mode = 3;
+        a
+    };
+    let features = |profile: serde_json::Value| {
+        preview_features(&adjustments(profile)) & SHADOWS_EXPOSURE_V26_FEATURE
+    };
+    for edit in [
+        json!({"shadows": 30, "exposure": -1.0, "toneVersion": 26}),
+        json!({"shadows": 100, "blacks": 30, "exposure": -0.3, "toneVersion": 26}),
+    ] {
+        assert_eq!(
+            features(edit.clone()),
+            SHADOWS_EXPOSURE_V26_FEATURE,
+            "{edit}"
+        );
+        assert_eq!(
+            tone_level(&adjustments(edit.clone())) & 8192,
+            8192,
+            "{edit}"
+        );
+        for mode in [0, 1, 2, 4] {
+            let mut other = adjustments(edit.clone());
+            other.global.tonemapper_mode = mode;
+            assert_eq!(
+                preview_features(&other) & SHADOWS_EXPOSURE_V26_FEATURE,
+                0,
+                "{edit} {mode}"
+            );
+            assert_eq!(tone_level(&other) & 8192, 0, "{edit} {mode}");
+        }
+    }
+    // A layer that lowers Exposure, or raises Shadows under a photo that
+    // lowers it.
+    let mut layer = local_profile(json!({"shadows": 30, "exposure": -1.0}));
+    layer["toneVersion"] = json!(26);
+    assert_eq!(features(layer), SHADOWS_EXPOSURE_V26_FEATURE);
+    let mut layer = local_profile(json!({"shadows": 30}));
+    layer["toneVersion"] = json!(26);
+    layer["exposure"] = json!(-1.0);
+    assert_eq!(features(layer), SHADOWS_EXPOSURE_V26_FEATURE);
+    // Version 25's recipes, Exposure 0 and above, lowered Shadows and
+    // Exposure alone keep the shader without it: saved edits and edits that
+    // do not lower Exposure compile the code they had.
+    for edit in [
+        json!({"shadows": 30, "exposure": -1.0, "toneVersion": 25}),
+        json!({"shadows": 30, "toneVersion": 26}),
+        json!({"shadows": 30, "exposure": 1.0, "toneVersion": 26}),
+        json!({"shadows": -30, "exposure": -1.0, "toneVersion": 26}),
+        json!({"exposure": -1.0, "blacks": 20, "toneVersion": 26}),
+    ] {
+        assert_eq!(features(edit.clone()), 0, "{edit}");
+    }
+}
+
+#[test]
+#[ignore = "requires a native GPU; tone version 26 lifts raised Shadows less after lowered Exposure, nothing else"]
+fn tone_version_26_lifts_raised_shadows_less_after_lowered_exposure() {
+    let context = context();
+    let (width, height) = (256u32, 64u32);
+    // A ramp of scene levels from deep shadow to the midtones.
+    let levels: Vec<f32> = (0..height)
+        .flat_map(|_| (0..width).map(|x| 0.002 * (1.0 + x as f32 * 0.25)))
+        .collect();
+    let view = grey_texture(&context, width, height, &levels);
+    let processor = GpuProcessor::for_exports(context.clone(), width, height).unwrap();
+    let render = |recipe: serde_json::Value| {
+        render_raw_look(&processor, &view, (width, height), &recipe, (3, 2.0))
+    };
+    let mean = |pixels: &[[u16; 3]]| {
+        pixels
+            .iter()
+            .map(|p| srgb_code_to_linear(p[1]))
+            .sum::<f64>()
+            / pixels.len() as f64
+    };
+    let with = |version: u64, exposure: f64, shadows: f64| {
+        render(json!({"exposure": exposure, "shadows": shadows, "toneVersion": version}))
+    };
+    // Exposure 0 and above, and Shadows 0, render as version 25.
+    for (exposure, shadows) in [(0.0, 100.0), (0.5, 60.0), (-1.0, 0.0)] {
+        assert!(
+            with(26, exposure, shadows) == with(25, exposure, shadows),
+            "Exposure {exposure}, Shadows {shadows}: not as version 25"
+        );
+    }
+    // At Exposure -1 the lift (over Shadows 0) is smaller, and still a lift.
+    let base = mean(&with(26, -1.0, 0.0));
+    let old = mean(&with(25, -1.0, 100.0)) - base;
+    let new = mean(&with(26, -1.0, 100.0)) - base;
+    assert!(
+        new > 0.0,
+        "Shadows +100 at Exposure -1 no longer lifts: {new}"
+    );
+    assert!(
+        new < 0.75 * old,
+        "Shadows +100 at Exposure -1 lifts {new} against version 25's {old}"
+    );
+}
+
+#[test]
 fn highlights_version_24_compiles_only_for_its_recipes() {
     // Version 24 changes the Camera Raw look's lowered Highlights only.
     let adjustments = |profile: serde_json::Value| {
