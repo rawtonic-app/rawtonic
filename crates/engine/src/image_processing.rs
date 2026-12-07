@@ -4993,7 +4993,11 @@ pub struct GlobalAdjustments {
     /// from the blocks (`LumaNoiseVersion::block_level`). Read on the CPU
     /// only (the shader names it `_luma_noise_blocks`).
     pub luma_noise_blocks: u32,
-    _pad_luma_nr: [u32; 2],
+    /// 1 when the manual chromatic aberration sliders sample red and blue
+    /// at their sub-pixel position (`manualCaVersion` 2,
+    /// `ManualCaVersion::subpixel`); 0 rounds it to a whole pixel.
+    pub ca_subpixel: u32,
+    _pad_luma_nr: u32,
     /// B&W Toning as Oklab (dL, da, db) shifts by the grey's Oklab L at
     /// i / (BW_TONING_LUT_SIZE − 1), added after the curves.
     pub bw_toning_lut: [[f32; 4]; crate::bw_toning::BW_TONING_LUT_SIZE],
@@ -6163,7 +6167,8 @@ fn get_global_adjustments_resolved(
         hdr_rolloff: u32::from(!is_raw && versions.render.hdr_rolloff()),
         luma_nr_noise: 0.0,
         luma_noise_blocks: u32::from(versions.luma_noise.block_level()),
-        _pad_luma_nr: [0; 2],
+        ca_subpixel: u32::from(versions.manual_ca.subpixel()),
+        _pad_luma_nr: 0,
         bw_toning_lut: [[0.0; 4]; crate::bw_toning::BW_TONING_LUT_SIZE],
         relight_surface: [
             (js_adjustments["relightDepthAmount"]
@@ -6933,6 +6938,7 @@ pub fn new_edit_responses(is_raw: bool) -> serde_json::Map<String, serde_json::V
     );
     map.insert(LUMA_NOISE_VERSION_KEY.into(), json!(LUMA_NOISE_VERSION));
     map.insert(DEFRINGE_VERSION_KEY.into(), json!(DEFRINGE_VERSION));
+    map.insert(MANUAL_CA_VERSION_KEY.into(), json!(MANUAL_CA_VERSION));
     map.insert(BW_VERSION_KEY.into(), json!(BW_VERSION));
     map.insert(HSL_VERSION_KEY.into(), json!(HSL_VERSION));
     map.insert(
@@ -6964,6 +6970,16 @@ pub const DEFRINGE_VERSION_KEY: &str = "defringeVersion";
 /// desaturates every colour in range near an edge. Recipes without the key
 /// keep version 1.
 pub const DEFRINGE_VERSION: u64 = 2;
+
+/// The recipe key naming how the manual chromatic aberration sliders
+/// (`chromaticAberrationRedCyan`, `chromaticAberrationBlueYellow`) sample.
+pub const MANUAL_CA_VERSION_KEY: &str = "manualCaVersion";
+/// The newest sampling: 2 (2026-12-07) reads red and blue bilinearly at
+/// their shifted position; 1 rounds that position to a whole pixel, which
+/// left the inner frame uncorrected and the outer one shifted by a whole
+/// pixel at small settings (notes: benchmark-results/g20ca1-2026-12-07).
+/// Recipes without the key keep version 1.
+pub const MANUAL_CA_VERSION: u64 = 2;
 
 /// The recipe's Defringe detector, 1 when missing, never newer than this
 /// renderer knows.

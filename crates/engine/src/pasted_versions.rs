@@ -203,6 +203,19 @@ const KEYS: &[VersionKey] = &[
         translated: &[],
         translate: None,
     },
+    VersionKey {
+        key: ip::MANUAL_CA_VERSION_KEY,
+        effective: |r, _| rv::ManualCaVersion::of(r).get(),
+        users: Users::Sliders {
+            global: &[
+                "chromaticAberrationRedCyan",
+                "chromaticAberrationBlueYellow",
+            ],
+            layer: &[],
+        },
+        translated: &[],
+        translate: None,
+    },
 ];
 
 /// Sliders a RAW file renders with a default when its recipe has none.

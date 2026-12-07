@@ -214,7 +214,8 @@ pub(super) const GRAIN_FIELD_OUTPUT_BINDING: u32 = 40;
 pub(super) const GRAIN_FIELD_BINDING: u32 = 41;
 
 /// The feature bits the terms pass's code depends on: layers (their
-/// sliders' sums per pixel) and the tone stage's switches. Every other bit
+/// sliders' sums per pixel), the tone stage's switches and manual CA's
+/// sampling (the pass reads the corrected input). Every other bit
 /// leaves its module as it is
 /// (`the_terms_pass_depends_only_on_its_features`), so edits that change
 /// only those keep the compiled pass. It always holds both effects: a
@@ -226,7 +227,8 @@ pub(super) const TERMS_FEATURES: usize = 8
     | BLACKS_V16_FEATURE
     | SHADOWS_V19_FEATURE
     | SHADOWS_V20_FEATURE
-    | TONE_V5_FEATURE;
+    | TONE_V5_FEATURE
+    | CA_SUBPIXEL_FEATURE;
 
 pub(super) fn float_texture_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {
     wgpu::BindGroupLayoutEntry {
@@ -1048,7 +1050,7 @@ mod tests {
         for layer_sums in [false, true] {
             for base in [0, TERMS_FEATURES] {
                 let own = module(base, layer_sums);
-                for bit in (0..38).map(|bit| 1usize << bit) {
+                for bit in (0..39).map(|bit| 1usize << bit) {
                     if bit & TERMS_FEATURES == 0 {
                         let other = module(base | bit, layer_sums);
                         assert!(

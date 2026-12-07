@@ -142,6 +142,7 @@ interface OldAdjustments {
   dehazeVersion?: number;
   fringeVersion?: number;
   defringeVersion?: number;
+  manualCaVersion?: number;
   bwVersion?: number;
   hslVersion?: number;
   colorGradingVersion?: number;

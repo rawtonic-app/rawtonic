@@ -130,6 +130,11 @@ override PATH_TO_WHITE: bool = false;
 // recipes that use it, so other pipelines keep the code they had
 // (gpu_processing.rs `BW_SCENE_LOOK_FEATURE`).
 override BW_SCENE_LOOK: bool = false;
+// Manual chromatic aberration of `manualCaVersion` 2 (`ca_subpixel`): red
+// and blue read bilinearly. Compiled only for recipes that move the
+// sliders, so other pipelines keep the code they had (gpu_processing.rs
+// `CA_SUBPIXEL_FEATURE`).
+override CA_SUBPIXEL: bool = false;
 // The sharpening view (Lightroom's Option-drag on the Sharpening sliders):
 // compiled only into display pipelines made for it (gpu_processing.rs
 // `sharpen_view_pipeline`); exports and other frames never have it, so their
@@ -450,7 +455,9 @@ struct GlobalAdjustments {
     // keeps noise_level.
     luma_nr_noise: f32,
     _luma_noise_blocks: u32,
-    _pad_luma_nr0: u32,
+    // 1: the manual CA sliders sample red and blue bilinearly (manualCaVersion 2);
+    // 0: at the shifted position rounded to a whole pixel.
+    ca_subpixel: u32,
     _pad_luma_nr1: u32,
     bw_toning_lut: array<vec4<f32>, 32>,
 }
@@ -10611,6 +10618,20 @@ fn apply_noise_reduction(
     return apply_noise_reduction_refined(center_linear, coords_i, luma_amount, color_amount, scale, is_raw);
 }
 
+/// The input bilinearly at a photo position, its taps clamped to the photo
+/// (manual CA of `manualCaVersion` 2; the export tile margin covers the
+/// extra tap, `gpu_processing` `aberration`).
+fn ca_bilinear(pos: vec2<f32>, max_coords: vec2<i32>) -> vec3<f32> {
+    let p0 = floor(pos);
+    let f = pos - p0;
+    let i0 = vec2<i32>(p0);
+    let a = load_input(clamp(i0, vec2<i32>(0), max_coords)).rgb;
+    let b = load_input(clamp(i0 + vec2<i32>(1, 0), vec2<i32>(0), max_coords)).rgb;
+    let c = load_input(clamp(i0 + vec2<i32>(0, 1), vec2<i32>(0), max_coords)).rgb;
+    let d = load_input(clamp(i0 + vec2<i32>(1, 1), vec2<i32>(0), max_coords)).rgb;
+    return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+}
+
 fn apply_ca_correction(coords: vec2<u32>, ca_rc: f32, ca_by: f32) -> vec3<f32> {
     let dims = vec2<f32>(input_dims());
     let center = dims / 2.0;
@@ -10628,11 +10649,19 @@ fn apply_ca_correction(coords: vec2<u32>, ca_rc: f32, ca_by: f32) -> vec3<f32> {
     let red_shift = dir * dist * ca_rc;
     let blue_shift = dir * dist * ca_by;
 
-    let red_coords = vec2<i32>(round(current_pos - red_shift));
-    let blue_coords = vec2<i32>(round(current_pos - blue_shift));
     let green_coords = vec2<i32>(current_pos);
 
     let max_coords = vec2<i32>(dims - 1.0);
+
+    if (CA_SUBPIXEL && adjustments.global.ca_subpixel != 0u) {
+        let r = ca_bilinear(current_pos - red_shift, max_coords).r;
+        let g = load_input(clamp(green_coords, vec2<i32>(0), max_coords)).g;
+        let b = ca_bilinear(current_pos - blue_shift, max_coords).b;
+        return vec3<f32>(r, g, b);
+    }
+
+    let red_coords = vec2<i32>(round(current_pos - red_shift));
+    let blue_coords = vec2<i32>(round(current_pos - blue_shift));
 
     let r = load_input(clamp(red_coords, vec2<i32>(0), max_coords)).r;
     let g = load_input(clamp(green_coords, vec2<i32>(0), max_coords)).g;

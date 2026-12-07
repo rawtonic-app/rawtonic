@@ -12,6 +12,7 @@ import {
   COLOR_NOISE_VERSION,
   KEYLESS_EDIT_COLOR_NOISE_VERSION,
   DEFRINGE_VERSION,
+  MANUAL_CA_VERSION,
   DEHAZE_VERSION,
   HSL_VERSION,
   COLOR_GRADING_VERSION,
@@ -231,6 +232,12 @@ const KEYS: VersionKey[] = [
     key: 'defringeVersion',
     newest: DEFRINGE_VERSION,
     users: { global: ['defringePurpleAmount', 'defringeGreenAmount'], layer: ['defringe'] },
+    translated: []
+  },
+  {
+    key: 'manualCaVersion',
+    newest: MANUAL_CA_VERSION,
+    users: { global: ['chromaticAberrationRedCyan', 'chromaticAberrationBlueYellow'], layer: [] },
     translated: []
   }
 ];
