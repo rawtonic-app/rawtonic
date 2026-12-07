@@ -4034,7 +4034,7 @@ mod tests {
         let count = |denoise: &MosaicDenoise| {
             counting_ai_denoise_keeping(
                 denoise.clone(),
-                Network::Full,
+                super::Network::Full,
                 Class::Export,
                 !ai_denoise_warm(denoise),
                 true,
@@ -4072,8 +4072,13 @@ mod tests {
         assert!(ai_denoise_ran(&denoise));
         // Once run, a cache hit after it holds nothing, nor does a decode
         // whose estimate left the first run out.
-        let left_out =
-            counting_ai_denoise_keeping(denoise.clone(), Network::Full, Class::Export, false, true);
+        let left_out = counting_ai_denoise_keeping(
+            denoise.clone(),
+            super::Network::Full,
+            Class::Export,
+            false,
+            true,
+        );
         (left_out.progress.as_ref().unwrap())(1, 10);
         assert_eq!(first_runs(), before);
         drop(left_out);
