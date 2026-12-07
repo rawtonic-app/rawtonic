@@ -109,7 +109,6 @@
     },
     "indexing": "Indicizzazione della libreria",
     "interrupted": {
-      "negativeLevels": "Auto per fotogramma",
       "applyRest": "Applica alle restanti",
       "color": "Etichetta colore",
       "detail": "Una chiusura o un arresto anomalo ha interrotto questo gruppo prima che tutte le foto fossero scritte. Applicalo alle restanti, annulla la parte applicata o lascia le foto come sono. Le foto stesse non vengono mai modificate.",
@@ -118,6 +117,7 @@
       "keywordDelete": "Eliminazione della parola chiave «{{path}}»",
       "keywordRemove": "Rimozione della parola chiave «{{tag}}»",
       "keywordRename": "Rinomina della parola chiave «{{from}}» in «{{to}}»",
+      "negativeLevels": "Auto per fotogramma",
       "notWritten_one": "Impossibile scrivere {{count}} foto",
       "notWritten_many": "Impossibile scrivere {{count}} foto",
       "notWritten_other": "Impossibile scrivere {{count}} foto",
@@ -6522,7 +6522,6 @@
     }
   },
   "undoHistory": {
-    "negativeLevels": "Auto per fotogramma",
     "apply": "Applica impostazioni",
     "captureTime": "Sposta ora di scatto",
     "catalogImport": "Importa da catalogo",
@@ -6544,6 +6543,7 @@
     "libraryRemoval": "Rimuovi dalla libreria",
     "matchLight": "Uniforma luce",
     "move": "Sposta",
+    "negativeLevels": "Auto per fotogramma",
     "notice": "{{action}}: {{name}}",
     "noticeMany": "{{action}}: {{name}} (+{{remaining}})",
     "paste": "Incolla regolazioni",

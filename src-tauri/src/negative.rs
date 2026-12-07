@@ -1,7 +1,7 @@
 //! Tauri commands of the Negative tool (`rawtonic_engine::negative`): the
 //! automatic film base and highlight, and the film base picked on the photo.
 
-use std::sync::Arc;
+use std::{path::Path, sync::Arc};
 
 use rawtonic_engine::negative::{self, Analysis};
 use tauri::Manager;
@@ -91,21 +91,29 @@ pub(crate) async fn analyze_negative_at_path(
     }
     let settings = crate::state::settings::current(&app_handle);
     tauri::async_runtime::spawn_blocking(move || {
-        let bytes = std::fs::read(&source).map_err(|error| error.to_string())?;
-        let image = crate::image_loader::load_base_image_for_recipe(
-            &bytes,
-            &source.to_string_lossy(),
-            false,
-            &settings,
-            None,
-            None,
-            &js_adjustments,
-        )
-        .map_err(|error| error.to_string())?;
-        Ok(analyze(&image, &js_adjustments, false, None))
+        analyze_raster(&source, &js_adjustments, &settings)
     })
     .await
     .map_err(|error| error.to_string())?
+}
+
+fn analyze_raster(
+    source: &Path,
+    adjustments: &serde_json::Value,
+    settings: &crate::app_settings::AppSettings,
+) -> Result<Option<Analysis>, String> {
+    let bytes = std::fs::read(source).map_err(|error| error.to_string())?;
+    let image = crate::image_loader::load_base_image_for_recipe(
+        &bytes,
+        &source.to_string_lossy(),
+        false,
+        settings,
+        None,
+        None,
+        adjustments,
+    )
+    .map_err(|error| error.to_string())?;
+    Ok(analyze(&image, adjustments, false, None))
 }
 
 fn analyze(
@@ -177,4 +185,34 @@ pub(crate) async fn sample_film_base(
     })
     .await
     .map_err(|error| format!("Film base sampling failed: {error}"))?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn two_scans_at_distinct_paths_get_their_own_negative_highlights() {
+        let dir = tempfile::tempdir().unwrap();
+        let settings = crate::app_settings::AppSettings::default();
+        let recipe = serde_json::json!({});
+        let read_frame = |name, density| {
+            let path = dir.path().join(name);
+            image::RgbImage::from_fn(128, 128, |x, y| {
+                if (12..116).contains(&x) && (12..116).contains(&y) {
+                    image::Rgb([density; 3])
+                } else {
+                    image::Rgb([210; 3])
+                }
+            })
+            .save(&path)
+            .unwrap();
+            analyze_raster(&path, &recipe, &settings).unwrap().unwrap()
+        };
+        let first = read_frame("first.png", 45);
+        let second = read_frame("second.png", 110);
+        assert_eq!(first.base, second.base);
+        assert!(first.highlight[0] < second.highlight[0]);
+        assert!(analyze_raster(&dir.path().join("missing.png"), &recipe, &settings).is_err());
+    }
 }

@@ -109,7 +109,6 @@
     },
     "indexing": "S’està indexant la biblioteca",
     "interrupted": {
-      "negativeLevels": "Auto per fotograma",
       "applyRest": "Aplica a la resta",
       "color": "Etiqueta de color",
       "detail": "Un tancament o una fallada ha aturat aquest lot abans d’escriure totes les fotos. Aplica’l a la resta, desfés la part aplicada o deixa les fotos com són. Les fotos mateixes no es modifiquen mai.",
@@ -118,6 +117,7 @@
       "keywordDelete": "S’està suprimint la paraula clau «{{path}}»",
       "keywordRemove": "Treure la paraula clau «{{tag}}»",
       "keywordRename": "S'està canviant el nom de la paraula clau «{{from}}» a «{{to}}»",
+      "negativeLevels": "Auto per fotograma",
       "notWritten_one": "No s’ha pogut escriure {{count}} foto",
       "notWritten_many": "No s’han pogut escriure {{count}} fotos",
       "notWritten_other": "No s’han pogut escriure {{count}} fotos",
@@ -6522,7 +6522,6 @@
     }
   },
   "undoHistory": {
-    "negativeLevels": "Auto per fotograma",
     "apply": "Aplica els ajustos",
     "captureTime": "Desplaça l'hora de captura",
     "catalogImport": "Importa des d’un catàleg",
@@ -6544,6 +6543,7 @@
     "libraryRemoval": "Treu de la biblioteca",
     "matchLight": "Igualar la llum",
     "move": "Mou",
+    "negativeLevels": "Auto per fotograma",
     "notice": "{{action}}: {{name}}",
     "noticeMany": "{{action}}: {{name}} (+{{remaining}})",
     "paste": "Enganxa els ajustaments",

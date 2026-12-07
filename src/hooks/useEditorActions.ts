@@ -951,7 +951,9 @@ export async function syncDustToPaths(
 
 /** Level each selected frame in its own crop. Decode one frame at a time
  * and journal the successful analyses together, like a settings sync. */
-export async function autoNegativePerFrame(paths: string[]): Promise<{ updated: number; total: number; skipped: number }> {
+export async function autoNegativePerFrame(
+  paths: string[]
+): Promise<{ updated: number; total: number; skipped: number }> {
   const targets = [...new Set(paths)];
   const total = targets.length;
   const epoch = libraryEpoch;
@@ -959,6 +961,8 @@ export async function autoNegativePerFrame(paths: string[]): Promise<{ updated: 
   const active = () => epoch === libraryEpoch && !switchingLibrary;
   flushSliderDraft();
   debouncedSave.flush();
+  // A Film Sync may still be queued even before its first photo write starts.
+  await photoWritesAndStepsSettled();
   for (const path of targets) {
     if (!active()) break;
     try {
@@ -986,7 +990,8 @@ export async function autoNegativePerFrame(paths: string[]): Promise<{ updated: 
       !sameAnalysisInputs(recipe, adjustments) ||
       !sameFilm(recipe.negative, adjustments.negative) ||
       recipe.negative?.type !== adjustments.negative?.type
-    ) analyzed.delete(selectedImage.path);
+    )
+      analyzed.delete(selectedImage.path);
   }
   const ready = [...analyzed.keys()];
   if (!ready.length) return { updated: 0, total, skipped: total };
@@ -999,12 +1004,13 @@ export async function autoNegativePerFrame(paths: string[]): Promise<{ updated: 
       ready.forEach((path) => globalImageCache.delete(path));
       const batch = await recipeWrite(
         ready,
-        () => recordedBatch(
-          invoke<RecipeBatch>(Invokes.ApplyAdjustmentsToPaths, { paths: ready, adjustments: {}, negativeHighlights }),
-          ready,
-          'level negative frames',
-          true
-        ),
+        () =>
+          recordedBatch(
+            invoke<RecipeBatch>(Invokes.ApplyAdjustmentsToPaths, { paths: ready, adjustments: {}, negativeHighlights }),
+            ready,
+            'level negative frames',
+            true
+          ),
         { kind: 'negativeLevels', failedOf: recordedFailed, step: order }
       );
       const written = batch.changes.map(({ path }) => path);

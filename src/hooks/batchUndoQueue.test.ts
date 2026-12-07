@@ -9,6 +9,7 @@ import { act, cleanup, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { invoke } from '@tauri-apps/api/core';
 import {
+  autoNegativePerFrame,
   debouncedSave,
   debouncedSetHistory,
   flushRecipeSaves,
@@ -17,7 +18,7 @@ import {
 } from './useEditorActions';
 import { useEditorStore } from '../store/useEditorStore';
 import { useLibraryStore } from '../store/useLibraryStore';
-import { INITIAL_ADJUSTMENTS } from '../utils/adjustments';
+import { INITIAL_ADJUSTMENTS, newNegative } from '../utils/adjustments';
 import { Invokes } from '../components/ui/AppProperties';
 import { redo, undo, useCatalogUndoStore } from '../utils/appUndo';
 import { PHOTO_WRITES_SETTLED, type PhotoWritesSettled } from '../utils/photoWrites';
@@ -105,6 +106,69 @@ afterEach(async () => {
     await flushRecipeSaves();
   });
   vi.clearAllMocks();
+});
+
+it('levels each film frame separately and undoes only the written frames in one step', async () => {
+  const [first, second, offline] = photos;
+  const negative = newNegative([0.8, 0.6, 0.4], [0.07, 0.06, 0.05], 'bw');
+  const recipes = new Map(photos.map((path) => [path, { ...before(path), negative }]));
+  const open = recipes.get(first)!;
+  useEditorStore.setState((state) => ({
+    selectedImage: { ...state.selectedImage!, path: first },
+    adjustments: open,
+    history: [open]
+  }));
+  const highlights = { [first]: [0.1, 0.07, 0.05], [second]: [0.06, 0.05, 0.04] };
+  vi.mocked(invoke).mockImplementation(async (command, args) => {
+    const { path } = args as { path: string };
+    if (command === Invokes.LoadMetadata) return { adjustments: recipes.get(path) };
+    if (command === Invokes.AnalyzeNegativeAtPath) {
+      if (path === offline) throw new Error('Original offline');
+      return { base: [0.6, 0.4, 0.3], highlight: highlights[path] };
+    }
+    if (command === Invokes.ApplyAdjustmentsToPaths) {
+      const { paths, negativeHighlights } = args as {
+        paths: string[];
+        negativeHighlights: Record<string, [number, number, number]>;
+      };
+      return {
+        changes: paths.map((path) => {
+          const before = recipes.get(path)!;
+          const after = { ...before, negative: { ...before.negative, highlight: negativeHighlights[path] } };
+          recipes.set(path, after);
+          return { path, before, after };
+        })
+      };
+    }
+    if (command === Invokes.ReplaceRecipes) {
+      const { changes } = args as {
+        changes: { path: string; adjustments: typeof recipes extends Map<string, infer R> ? R : never }[];
+      };
+      return {
+        changes: changes.map(({ path, adjustments }) => {
+          const before = recipes.get(path);
+          recipes.set(path, adjustments);
+          return { path, before, after: adjustments };
+        })
+      };
+    }
+    return { changes: [] };
+  });
+  expect(await autoNegativePerFrame(photos)).toEqual({ total: 3, updated: 2, skipped: 1 });
+  expect(invoke).toHaveBeenCalledWith(Invokes.ApplyAdjustmentsToPaths, {
+    paths: [first, second],
+    adjustments: {},
+    negativeHighlights: highlights
+  });
+  expect(recipes.get(first)?.negative).toEqual({ ...negative, highlight: highlights[first] });
+  expect(useEditorStore.getState().adjustments.negative?.highlight).toEqual(highlights[first]);
+  expect(recipes.get(second)?.negative).toEqual({ ...negative, highlight: highlights[second] });
+  expect(recipes.get(offline)?.negative).toBe(negative);
+  expect(useCatalogUndoStore.getState().past).toHaveLength(1);
+  await undo();
+  expect(useCatalogUndoStore.getState().past).toHaveLength(0);
+  for (const path of photos) expect(recipes.get(path)?.negative).toEqual(negative);
+  expect(useEditorStore.getState().adjustments.negative).toEqual(negative);
 });
 
 it('undoes a Sync over three photographs in one step through their write queues, and redoes it', async () => {

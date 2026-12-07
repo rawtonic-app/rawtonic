@@ -92,7 +92,6 @@
     },
     "indexing": "正在為圖庫建立索引",
     "interrupted": {
-      "negativeLevels": "逐格自動調整",
       "applyRest": "套用到其餘照片",
       "color": "色彩標籤",
       "detail": "結束或當機使此批次作業在所有照片寫入前停止。可將其套用到其餘照片、復原已套用的部分，或保持原狀。照片本身絕不會被變更。",
@@ -101,6 +100,7 @@
       "keywordDelete": "正在刪除關鍵字「{{path}}」",
       "keywordRemove": "移除關鍵字「{{tag}}」",
       "keywordRename": "正在將關鍵字「{{from}}」重新命名為「{{to}}」",
+      "negativeLevels": "逐格自動調整",
       "notWritten_other": "有 {{count}} 張照片無法寫入",
       "paste": "貼上調整",
       "preset": "預設集",
@@ -6134,7 +6134,6 @@
     }
   },
   "undoHistory": {
-    "negativeLevels": "逐格自動調整",
     "apply": "套用設定",
     "captureTime": "調整拍攝時間",
     "catalogImport": "從目錄匯入",
@@ -6156,6 +6155,7 @@
     "libraryRemoval": "從圖庫中移除",
     "matchLight": "統一光線",
     "move": "移動",
+    "negativeLevels": "逐格自動調整",
     "notice": "{{action}}: {{name}}",
     "noticeMany": "{{action}}: {{name}} (+{{remaining}})",
     "paste": "貼上調整",

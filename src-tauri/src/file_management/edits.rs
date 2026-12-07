@@ -2382,6 +2382,25 @@ mod tests {
     use rawtonic_engine::lens_recipe::{LENS_PROFILE_FOR, LENS_UNRESOLVED, lens_profile_stamp};
 
     #[test]
+    fn negative_levels_replace_only_the_frame_highlight() {
+        let mut recipe = serde_json::json!({
+            "negative": {
+                "base": [0.8, 0.5, 0.3], "type": "bw", "highlight": [0.07, 0.05, 0.04],
+                "enabled": false, "version": 1, "exposure": 0.5, "grade": -20
+            },
+            "exposure": 1.0
+        });
+        let mut expected = recipe.clone();
+        expected["negative"]["highlight"] = serde_json::json!([0.1, 0.08, 0.06]);
+        set_negative_highlight(&mut recipe, [0.1, 0.08, 0.06]).unwrap();
+        assert_eq!(recipe, expected);
+
+        let mut unconverted = serde_json::json!({"exposure": 1.0});
+        assert!(set_negative_highlight(&mut unconverted, [0.1, 0.08, 0.06]).is_err());
+        assert_eq!(unconverted, serde_json::json!({"exposure": 1.0}));
+    }
+
+    #[test]
     fn reset_follows_the_develop_defaults_and_reset_to_neutral_records_none() {
         let edited = serde_json::json!({"exposure": 1.0, "sourceFrameVersion": 1});
         let reset = reset_recipe(&edited, false);

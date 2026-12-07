@@ -119,7 +119,6 @@
     },
     "indexing": "Indeksowanie biblioteki",
     "interrupted": {
-      "negativeLevels": "Automatycznie dla każdej klatki",
       "applyRest": "Zastosuj do pozostałych",
       "color": "Etykieta koloru",
       "detail": "Zamknięcie lub awaria przerwały tę partię, zanim zapisano wszystkie zdjęcia. Zastosuj ją do pozostałych, cofnij zastosowaną część albo zostaw zdjęcia bez zmian. Same zdjęcia nigdy nie są zmieniane.",
@@ -128,6 +127,7 @@
       "keywordDelete": "Usuwanie słowa kluczowego „{{path}}”",
       "keywordRemove": "Usuwanie słowa kluczowego „{{tag}}”",
       "keywordRename": "Zmiana nazwy słowa kluczowego „{{from}}” na „{{to}}”",
+      "negativeLevels": "Automatycznie dla każdej klatki",
       "notWritten_one": "Nie udało się zapisać {{count}} zdjęcia",
       "notWritten_few": "Nie udało się zapisać {{count}} zdjęć",
       "notWritten_many": "Nie udało się zapisać {{count}} zdjęć",
@@ -6751,7 +6751,6 @@
     }
   },
   "undoHistory": {
-    "negativeLevels": "Automatycznie dla każdej klatki",
     "apply": "Zastosuj ustawienia",
     "captureTime": "Przesuń czas wykonania",
     "catalogImport": "Importuj z katalogu",
@@ -6773,6 +6772,7 @@
     "libraryRemoval": "Usuń z biblioteki",
     "matchLight": "Wyrównaj światło",
     "move": "Przenieś",
+    "negativeLevels": "Automatycznie dla każdej klatki",
     "notice": "{{action}}: {{name}}",
     "noticeMany": "{{action}}: {{name}} (+{{remaining}})",
     "paste": "Wklej korekty",

@@ -92,7 +92,6 @@
     },
     "indexing": "ライブラリをインデックス中",
     "interrupted": {
-      "negativeLevels": "コマごとに自動調整",
       "applyRest": "残りに適用",
       "color": "カラーラベル",
       "detail": "終了またはクラッシュにより、すべての写真が書き込まれる前にこの一括処理が止まりました。残りに適用するか、適用済みの部分を取り消すか、そのままにしてください。写真そのものは変更されません。",
@@ -101,6 +100,7 @@
       "keywordDelete": "キーワード「{{path}}」を削除中",
       "keywordRemove": "キーワード「{{tag}}」の削除",
       "keywordRename": "キーワード「{{from}}」を「{{to}}」に名前変更中",
+      "negativeLevels": "コマごとに自動調整",
       "notWritten_other": "{{count}} 枚の写真を書き込めませんでした",
       "paste": "補正設定を貼り付け",
       "preset": "プリセット",
@@ -6134,7 +6134,6 @@
     }
   },
   "undoHistory": {
-    "negativeLevels": "コマごとに自動調整",
     "apply": "設定を適用",
     "captureTime": "撮影日時をずらす",
     "catalogImport": "カタログから読み込み",
@@ -6156,6 +6155,7 @@
     "libraryRemoval": "ライブラリから削除",
     "matchLight": "光を揃える",
     "move": "移動",
+    "negativeLevels": "コマごとに自動調整",
     "notice": "{{action}}: {{name}}",
     "noticeMany": "{{action}}: {{name}} (+{{remaining}})",
     "paste": "補正設定を貼り付け",

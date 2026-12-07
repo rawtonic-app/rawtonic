@@ -92,7 +92,6 @@
     },
     "indexing": "正在为图库建立索引",
     "interrupted": {
-      "negativeLevels": "逐帧自动调整",
       "applyRest": "应用到其余照片",
       "color": "颜色标签",
       "detail": "退出或崩溃使此批量操作在所有照片写入前停止。可将其应用到其余照片、撤销已应用的部分，或保持现状。照片本身从不会被更改。",
@@ -101,6 +100,7 @@
       "keywordDelete": "正在删除关键词“{{path}}”",
       "keywordRemove": "移除关键词“{{tag}}”",
       "keywordRename": "正在将关键字“{{from}}”重命名为“{{to}}”",
+      "negativeLevels": "逐帧自动调整",
       "notWritten_other": "有 {{count}} 张照片无法写入",
       "paste": "粘贴调整",
       "preset": "预设",
@@ -6134,7 +6134,6 @@
     }
   },
   "undoHistory": {
-    "negativeLevels": "逐帧自动调整",
     "apply": "应用设置",
     "captureTime": "调整拍摄时间",
     "catalogImport": "从目录导入",
@@ -6156,6 +6155,7 @@
     "libraryRemoval": "从资料库中移除",
     "matchLight": "统一光线",
     "move": "移动",
+    "negativeLevels": "逐帧自动调整",
     "notice": "{{action}}: {{name}}",
     "noticeMany": "{{action}}: {{name}} (+{{remaining}})",
     "paste": "粘贴调整",

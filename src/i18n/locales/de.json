@@ -99,7 +99,6 @@
     },
     "indexing": "Bibliothek wird indiziert",
     "interrupted": {
-      "negativeLevels": "Auto je Bild",
       "applyRest": "Auf die übrigen anwenden",
       "color": "Farbmarkierung",
       "detail": "Ein Beenden oder Absturz hat diesen Stapel angehalten, bevor alle Fotos geschrieben waren. Wende ihn auf die übrigen an, mache den angewendeten Teil rückgängig oder lass die Fotos, wie sie sind. Die Fotos selbst werden nie verändert.",
@@ -108,6 +107,7 @@
       "keywordDelete": "Stichwort „{{path}}“ wird gelöscht",
       "keywordRemove": "Entfernen des Stichworts „{{tag}}“",
       "keywordRename": "Stichwort „{{from}}“ wird in „{{to}}“ umbenannt",
+      "negativeLevels": "Auto je Bild",
       "notWritten_one": "{{count}} Foto konnte nicht geschrieben werden",
       "notWritten_other": "{{count}} Fotos konnten nicht geschrieben werden",
       "paste": "Anpassungen einsetzen",
@@ -6292,7 +6292,6 @@
     }
   },
   "undoHistory": {
-    "negativeLevels": "Auto je Bild",
     "apply": "Einstellungen anwenden",
     "captureTime": "Aufnahmezeit verschieben",
     "catalogImport": "Aus Katalog importieren",
@@ -6314,6 +6313,7 @@
     "libraryRemoval": "Aus Bibliothek entfernen",
     "matchLight": "Licht angleichen",
     "move": "Verschieben",
+    "negativeLevels": "Auto je Bild",
     "notice": "{{action}}: {{name}}",
     "noticeMany": "{{action}}: {{name}} (+{{remaining}})",
     "paste": "Anpassungen einsetzen",
