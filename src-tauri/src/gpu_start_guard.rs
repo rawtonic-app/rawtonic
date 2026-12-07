@@ -156,10 +156,20 @@ struct FlagState {
 
 impl FlagState {
     /// What the flag names now: the start's step first, else a running
-    /// compile on the device's backend, else nothing.
+    /// compile on the device's backend, else nothing. While the start's
+    /// own compile step waits for its first display variant, a photo's
+    /// compile beside it (a RAW opened with the app: its X-Trans demosaic,
+    /// its own variant) makes it a later compile: the crash may be the
+    /// photo's.
     fn wanted(&self) -> Option<(Backends, String)> {
         if self.exiting || self.quitting.is_some() {
             return None;
+        }
+        if let Some((backends, stage)) = &self.start
+            && stage == COMPILE_STAGE
+            && self.compiling == Some(Origin::Later)
+        {
+            return Some((*backends, LATER_COMPILE_STAGE.to_string()));
         }
         self.start.clone().or_else(|| {
             let stage = match self.compiling? {
@@ -1082,6 +1092,20 @@ mod tests {
         on(&keeper, &flag, |s| {
             s.start = Some((Backends::VULKAN, COMPILE_STAGE.into()))
         });
+        // While the start's step still waits for its first display variant
+        // (up to 30 s), the photo's own compile begins (an X-Trans RAW's
+        // demosaic, review r1): the photo's.
+        on(&keeper, &flag, |s| s.compiling = Some(Origin::Later));
+        assert_eq!(
+            check_flag(&flag, |_| false),
+            crashed_in(LATER_COMPILE_STAGE, Backends::VULKAN)
+        );
+        on(&keeper, &flag, |s| s.compiling = Some(Origin::Start));
+        assert_eq!(
+            check_flag(&flag, |_| false),
+            crashed_in(COMPILE_STAGE, Backends::VULKAN)
+        );
+        on(&keeper, &flag, |s| s.compiling = None);
         on(&keeper, &flag, |s| s.start = None);
         // The photo's variant, alone, at once after the start's step.
         on(&keeper, &flag, |s| s.compiling = Some(Origin::Later));
@@ -1100,6 +1124,8 @@ mod tests {
         assert_eq!(
             phases(&keeper),
             [
+                Some("compile on vulkan".into()),
+                Some("compile-later on vulkan".into()),
                 Some("compile on vulkan".into()),
                 None,
                 Some("compile-later on vulkan".into()),
