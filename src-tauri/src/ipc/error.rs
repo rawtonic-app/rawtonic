@@ -52,6 +52,8 @@ pub enum ErrorCode {
     /// `ai_processing::DownloadFailed`): the tool shows its own sentence and
     /// offers the download again.
     DownloadFailed,
+    /// This build has no tether helper executable.
+    TetherHelperUnavailable,
 }
 
 /// A command's failure: its `code` and the `message` the user sees.
@@ -354,6 +356,10 @@ mod tests {
             (ErrorCode::RenderFailed, "render_failed"),
             (ErrorCode::ExportsPending, "exports_pending"),
             (ErrorCode::DownloadFailed, "download_failed"),
+            (
+                ErrorCode::TetherHelperUnavailable,
+                "tether_helper_unavailable",
+            ),
         ];
         for (code, name) in names {
             assert_eq!(serde_json::to_value(code).unwrap(), json!(name));

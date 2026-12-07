@@ -1,3 +1,4 @@
+import { errorMessage } from '../../shared/ipc/errors';
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { notify } from '../../activity/notify';
@@ -69,7 +70,7 @@ const install = () => {
   window.addEventListener(TETHER_CAPTURE_EVENT, () => {
     if (panels > 0 || !connected) return;
     invoke(Invokes.TetherCapture).catch((e) =>
-      notify.error(i18n.t('session.tether.captureFailed', { error: String(e) }), { source: 'tether' })
+      notify.error(i18n.t('session.tether.captureFailed', { error: errorMessage(e) }), { source: 'tether' })
     );
   });
 };

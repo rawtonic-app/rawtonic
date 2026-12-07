@@ -14,6 +14,7 @@
 //! is recorded, not copied twice). The transfer copy is removed only once
 //! the photo is in the library. Nothing on the camera is deleted.
 use crate::hot_folder::{self, CaptureSettings, NextCapture, NextCaptureMetadata};
+use crate::ipc::{CommandError, ErrorCode};
 use rawtonic_catalog::{ImportKind, Library};
 use rawtonic_fs::Canonical;
 use rawtonic_tether::client::{Client, Incoming};
@@ -200,19 +201,28 @@ fn text(e: TetherError) -> String {
     e.message
 }
 
+fn check_helper_path(path: PathBuf) -> Result<PathBuf, CommandError> {
+    if !path.is_file() {
+        return Err(CommandError::new(
+            ErrorCode::TetherHelperUnavailable,
+            "Tethering is not available in this build (no tether helper).",
+        ));
+    }
+    Ok(path)
+}
+
 /// The helper's path, its arguments and environment. `RAWTONIC_TETHER_HELPER`
 /// overrides the path; `RAWTONIC_TETHER_MOCK` (a mock script, for tests and
 /// QA without a camera) starts the mock camera. Bundled camera drivers
 /// (packaging) are passed in libgphoto2's variables.
-fn helper_command(app: &AppHandle) -> Result<HelperCommand, String> {
+fn helper_command(app: &AppHandle) -> Result<HelperCommand, CommandError> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let dir = exe.parent().ok_or("no executable folder")?;
-    let path = std::env::var_os("RAWTONIC_TETHER_HELPER")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| dir.join(rawtonic_tether::HELPER));
-    if !path.is_file() {
-        return Err("TETHER_HELPER_UNAVAILABLE: Tethering is not available in this build (no tether helper).".into());
-    }
+    let path = check_helper_path(
+        std::env::var_os("RAWTONIC_TETHER_HELPER")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| dir.join(rawtonic_tether::HELPER)),
+    )?;
     let args = if std::env::var_os("RAWTONIC_TETHER_MOCK").is_some() {
         vec!["--mock".into()]
     } else {
@@ -324,7 +334,7 @@ fn on_incoming(
 
 /// The running helper's client (started when there is none or the last one
 /// ended).
-fn client(app: &AppHandle) -> Result<Arc<Client>, String> {
+fn client(app: &AppHandle) -> Result<Arc<Client>, CommandError> {
     let _starting = STARTING.lock().unwrap();
     // A helper that ended: its ingest finishes the photos it has before a
     // new helper (and a new ingest) may touch the transfer folder.
@@ -557,7 +567,11 @@ fn reconnect<'a>(
 /// A request to the connected camera: sent only while no connection change
 /// runs, and only to the connection that was current when it was asked for
 /// (a command never reaches a camera connected meanwhile).
-fn camera_request(app: &AppHandle, request: Request, timeout: Duration) -> Result<Reply, String> {
+fn camera_request(
+    app: &AppHandle,
+    request: Request,
+    timeout: Duration,
+) -> Result<Reply, CommandError> {
     let current = || {
         HELPER
             .lock()
@@ -577,7 +591,7 @@ fn camera_request(app: &AppHandle, request: Request, timeout: Duration) -> Resul
 
 /// Sends a request to the helper; one that hangs is ended (its next use
 /// starts a new helper).
-fn request(app: &AppHandle, request: Request, timeout: Duration) -> Result<Reply, String> {
+fn request(app: &AppHandle, request: Request, timeout: Duration) -> Result<Reply, CommandError> {
     let client = client(app)?;
     // The connection (and the user's choices) this request is sent on.
     let on = HELPER
@@ -589,10 +603,10 @@ fn request(app: &AppHandle, request: Request, timeout: Duration) -> Result<Reply
     match client.request(request, timeout) {
         Err(e) if e.kind == ErrorKind::Unresponsive => {
             client.kill();
-            Err(format!(
+            Err(CommandError::internal(format!(
                 "{} The tether helper was stopped; connect the camera again.",
                 e.message
-            ))
+            )))
         }
         Err(e) if e.kind == ErrorKind::Disconnected => {
             // The same transition as the helper's Disconnected event (which
@@ -602,15 +616,15 @@ fn request(app: &AppHandle, request: Request, timeout: Duration) -> Result<Reply
                 let app = app.clone();
                 std::thread::spawn(move || reconnect_when_back(app, choice));
             }
-            Err(e.message)
+            Err(CommandError::internal(e.message))
         }
-        other => other.map_err(text),
+        other => other.map_err(|e| CommandError::internal(e.message)),
     }
 }
 
-async fn blocking<T: Send + 'static>(
-    f: impl FnOnce() -> Result<T, String> + Send + 'static,
-) -> Result<T, String> {
+async fn blocking<T: Send + 'static, E: From<String> + Send + 'static>(
+    f: impl FnOnce() -> Result<T, E> + Send + 'static,
+) -> Result<T, E> {
     tauri::async_runtime::spawn_blocking(f)
         .await
         .map_err(|e| e.to_string())?
@@ -627,7 +641,7 @@ pub struct TetherCameras {
 /// Starts the helper if needed and lists the cameras on USB. Fails when
 /// this build has no helper, or the helper does not answer as this app's.
 #[tauri::command]
-pub async fn tether_cameras(app: AppHandle) -> Result<TetherCameras, String> {
+pub async fn tether_cameras(app: AppHandle) -> Result<TetherCameras, CommandError> {
     blocking(move || {
         let Reply::Cameras { cameras } = request(&app, Request::ListCameras, SLOW)? else {
             return Err("Unexpected answer from the tether helper.".into());
@@ -1018,7 +1032,7 @@ pub async fn tether_connect(
     metadata: Option<NextCaptureMetadata>,
     free_camera_copies: Option<bool>,
     app: AppHandle,
-) -> Result<TetherStatus, String> {
+) -> Result<TetherStatus, CommandError> {
     CHOICE.fetch_add(1, Ordering::SeqCst);
     blocking(move || {
         check_template(&template)?;
@@ -1252,7 +1266,7 @@ fn status_of(state: &Mutex<Option<Helper>>) -> Option<TetherStatus> {
 }
 
 #[tauri::command]
-pub async fn tether_settings(app: AppHandle) -> Result<Vec<Setting>, String> {
+pub async fn tether_settings(app: AppHandle) -> Result<Vec<Setting>, CommandError> {
     blocking(
         move || match camera_request(&app, Request::Settings, SLOW)? {
             Reply::Settings { settings } => Ok(settings),
@@ -1269,7 +1283,7 @@ pub async fn tether_set_setting(
     key: String,
     value: String,
     app: AppHandle,
-) -> Result<Option<String>, String> {
+) -> Result<Option<String>, CommandError> {
     blocking(
         move || match camera_request(&app, Request::SetSetting { key, value }, QUICK)? {
             Reply::SettingSet { value } => Ok(value),
@@ -1281,7 +1295,7 @@ pub async fn tether_set_setting(
 
 /// Fires the shutter; the photo arrives as `tether-captured`.
 #[tauri::command]
-pub async fn tether_capture(app: AppHandle) -> Result<Option<u64>, String> {
+pub async fn tether_capture(app: AppHandle) -> Result<Option<u64>, CommandError> {
     blocking(move || {
         camera_request(&app, Request::Capture, CAPTURE).map(|reply| match reply {
             // The request's number, named again by its photo or failure.
@@ -1293,12 +1307,12 @@ pub async fn tether_capture(app: AppHandle) -> Result<Option<u64>, String> {
 }
 
 #[tauri::command]
-pub async fn tether_autofocus(app: AppHandle) -> Result<(), String> {
+pub async fn tether_autofocus(app: AppHandle) -> Result<(), CommandError> {
     blocking(move || camera_request(&app, Request::Autofocus, QUICK).map(|_| ())).await
 }
 
 #[tauri::command]
-pub async fn tether_live_view(on: bool, app: AppHandle) -> Result<(), String> {
+pub async fn tether_live_view(on: bool, app: AppHandle) -> Result<(), CommandError> {
     blocking(move || {
         if !on {
             FRAME.lock().unwrap().take();
@@ -1345,6 +1359,22 @@ mod tests {
     use rawtonic_tether::mock::{MockSpec, QueueState};
     use std::collections::HashSet;
     use std::fs;
+
+    #[test]
+    fn missing_helper_has_a_stable_command_error_code_and_message() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join(rawtonic_tether::HELPER);
+        let error = check_helper_path(path.clone()).unwrap_err();
+        assert_eq!(
+            serde_json::to_value(error).unwrap(),
+            json!({
+                "code": "tether_helper_unavailable",
+                "message": "Tethering is not available in this build (no tether helper)."
+            })
+        );
+        fs::File::create_new(&path).unwrap();
+        assert_eq!(check_helper_path(path.clone()).unwrap(), path);
+    }
 
     /// `link` as a symbolic link to the folder `original`: a symlink on Unix,
     /// a directory symlink on Windows (which needs the privilege to create

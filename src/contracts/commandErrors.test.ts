@@ -64,6 +64,16 @@ function commands(): Map<string, { args: string; returns: string }> {
 /** Each converted command's arguments and result type, as they were while
  * it rejected with a `String` (main at d01b7add). */
 const CONVERTED: Record<string, { args: string; ok: string }> = {
+  tether_cameras: { args: `app: AppHandle`, ok: `TetherCameras` },
+  tether_connect: {
+    args: `directory: String, port: Option<String>, template: String, next_capture: NextCapture, metadata: Option<NextCaptureMetadata>, free_camera_copies: Option<bool>, app: AppHandle`,
+    ok: `TetherStatus`
+  },
+  tether_settings: { args: `app: AppHandle`, ok: `Vec<Setting>` },
+  tether_set_setting: { args: `key: String, value: String, app: AppHandle`, ok: `Option<String>` },
+  tether_capture: { args: `app: AppHandle`, ok: `Option<u64>` },
+  tether_autofocus: { args: `app: AppHandle`, ok: `()` },
+  tether_live_view: { args: `on: bool, app: AppHandle`, ok: `()` },
   // Eyes and Teeth' parser arguments added later (EYE4).
   analyze_face_retouch: {
     args: `js_adjustments: serde_json::Value, path: Option<String>, download: Option<bool>, eyes_teeth: Option<bool>, download_eyes_teeth: Option<bool>, state: tauri::State<'_, AppState>, app_handle: tauri::AppHandle`,

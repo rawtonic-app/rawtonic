@@ -88,7 +88,7 @@ it('translates the missing tether helper error while leaving other errors intact
     const base = invoke.getMockImplementation()!;
     invoke.mockImplementation((command: string, args?: unknown) =>
       command === 'tether_cameras'
-        ? Promise.reject('TETHER_HELPER_UNAVAILABLE: Tethering is not available in this build (no tether helper).')
+        ? Promise.reject({ code: 'tether_helper_unavailable', message: 'Untranslated fallback' })
         : base(command, args)
     );
     render(<Harness />);
@@ -96,7 +96,9 @@ it('translates the missing tether helper error while leaving other errors intact
       await screen.findByText('Tethering ist in dieser Version nicht verfügbar (Tether-Hilfsprogramm fehlt).')
     ).toBeTruthy();
     invoke.mockImplementation((command: string, args?: unknown) =>
-      command === 'tether_cameras' ? Promise.reject('Camera error 42') : base(command, args)
+      command === 'tether_cameras'
+        ? Promise.reject({ code: 'internal', message: 'Camera error 42' })
+        : base(command, args)
     );
     fireEvent.click(screen.getByRole('button', { name: 'Erneut nach Kameras suchen' }));
     expect(await screen.findByText('Camera error 42')).toBeTruthy();
