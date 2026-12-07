@@ -1027,6 +1027,8 @@ fn variant_table_allocates_only_the_pages_in_use() {
         RAW_DEFAULT_PREVIEW_FEATURES | TONE_PREVIEW_FEATURE | SHADOWS_V20_FEATURE,
         ALL_PREVIEW_FEATURES,
         TONE_PREVIEW_FEATURE | VIBRANCE_V2_FEATURE,
+        BW_SCENE_LOOK_FEATURE | 1,
+        SHADOWS_EXPOSURE_V26_FEATURE | (1 << 25) | 16,
     ];
     for features in used {
         table[features].set(features).unwrap();
@@ -1040,11 +1042,7 @@ fn variant_table_allocates_only_the_pages_in_use() {
             .get(VIBRANCE_V2_FEATURE | 1)
             .is_some_and(|slot| slot.get().is_none())
     );
-    let allocated = table
-        .pages
-        .iter()
-        .filter(|page| page.get().is_some())
-        .count();
+    let allocated = table.pages().count();
     // One page per distinct page of the variants set (3 at 2^19 slots a
     // page, since render version 24's path to white).
     let pages: std::collections::BTreeSet<usize> =
@@ -1060,6 +1058,10 @@ fn variant_table_allocates_only_the_pages_in_use() {
         VIBRANCE_V2_FEATURE | 32,
         COLOR_NR_V12_FEATURE,
         COLOR_NR_V12_FEATURE | 16,
+        1 << 25,
+        BW_SCENE_LOOK_FEATURE,
+        SHADOWS_EXPOSURE_V26_FEATURE | 16,
+        BW_SCENE_LOOK_FEATURE | SHADOWS_EXPOSURE_V26_FEATURE,
     ] {
         // The variants set above, in ascending order: what a scan of every
         // variant would find (2^32 of them since tone version 24's bit).
@@ -1075,6 +1077,34 @@ fn variant_table_allocates_only_the_pages_in_use() {
             .collect();
         assert_eq!(sparse, dense, "supersets of {features}");
     }
+}
+
+#[test]
+fn variant_table_directories_stay_small() {
+    // A flat directory of every page took 6 MB a table at 2^38 variants,
+    // 75 MB for a processor's 12 tables (VARSZ1). Two levels of about the
+    // square root of the page count each: a fresh table holds only the top
+    // level, and each directory touched adds one second-level list.
+    let table = variant_table::<std::sync::OnceLock<wgpu::ComputePipeline>>();
+    let fresh = table.directory_bytes();
+    assert!(fresh <= 16 << 10, "fresh table directory {fresh} B");
+    assert!(table.pages().next().is_none());
+    for features in [
+        RAW_DEFAULT_PREVIEW_FEATURES,
+        RAW_DEFAULT_PREVIEW_FEATURES | TONE_PREVIEW_FEATURE,
+        ALL_PREVIEW_FEATURES,
+        BW_SCENE_LOOK_FEATURE | RAW_DEFAULT_PREVIEW_FEATURES,
+    ] {
+        let _ = &table[features];
+    }
+    let used = table.directory_bytes();
+    // Three directories touched (the first two variants share one).
+    assert!(
+        used <= fresh + 3 * (16 << 10),
+        "used table directory {used} B"
+    );
+    // Twelve such tables in a processor stay under 1 MB of directories.
+    assert!(12 * used < 1 << 20, "12 tables: {} B", 12 * used);
 }
 
 /// `features` without the tone-version-5 bit, which every keyless recipe of
@@ -1429,10 +1459,7 @@ fn export_processors_compile_no_display_variant_ahead() {
     let started = |processor: &GpuProcessor| {
         processor
             .preview_compilation
-            .pages
-            .iter()
-            .enumerate()
-            .filter_map(|(page, slots)| slots.get().map(|slots| (page, slots)))
+            .pages()
             .flat_map(|(page, slots)| {
                 slots
                     .iter()

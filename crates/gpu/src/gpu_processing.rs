@@ -4902,17 +4902,72 @@ const VARIANT_PAGES: usize = PREVIEW_PIPELINE_COUNT / VARIANT_PAGE_SLOTS;
 /// though a session uses a handful of variants (notes:
 /// benchmark-results/pvt-variant-tables-2026-11-09).
 /// Indexing allocates the slot's page.
+///
+/// The page directory is two-level and lazy too: a flat directory of
+/// 2^18 empty pages took 6 MB a table, 75 MB a processor, and doubled with
+/// every feature bit (notes: benchmark-results/varsz1-2026-12-07). The page
+/// number splits into a directory (high bits) and a page within it (low
+/// bits), each about half of the page number's bits, so a fresh table holds
+/// one small directory list that grows with the square root of the page
+/// count: its top level doubles every second feature bit (notes:
+/// benchmark-results/varsz2-2026-12-07).
 struct VariantTable<T> {
-    pages: Box<[std::sync::OnceLock<Box<[T]>>]>,
+    directories: Box<[std::sync::OnceLock<VariantDirectory<T>>]>,
 }
+
+/// The pages of one directory of a [`VariantTable`], allocated on first use.
+type VariantDirectory<T> = Box<[std::sync::OnceLock<Box<[T]>>]>;
+
+const _: () = assert!(VARIANT_PAGES.is_power_of_two());
+/// Bits of the page number that select the page within its directory.
+const VARIANT_DIRECTORY_BITS: u32 = VARIANT_PAGES.trailing_zeros().div_ceil(2);
+const VARIANT_DIRECTORY_SLOTS: usize = 1 << VARIANT_DIRECTORY_BITS;
+const VARIANT_DIRECTORIES: usize = VARIANT_PAGES >> VARIANT_DIRECTORY_BITS;
 
 impl<T: Default> VariantTable<T> {
     /// The slot of `features` if its page is allocated.
     #[cfg(test)]
     fn get(&self, features: usize) -> Option<&T> {
-        self.pages[features >> VARIANT_PAGE_BITS]
-            .get()
+        self.page(features >> VARIANT_PAGE_BITS)
             .map(|page| &page[features & (VARIANT_PAGE_SLOTS - 1)])
+    }
+
+    /// Page `page` if it is allocated.
+    #[cfg(test)]
+    fn page(&self, page: usize) -> Option<&[T]> {
+        self.directories[page >> VARIANT_DIRECTORY_BITS].get()?
+            [page & (VARIANT_DIRECTORY_SLOTS - 1)]
+            .get()
+            .map(|page| &**page)
+    }
+
+    /// The allocated pages with their page numbers, in ascending order.
+    #[cfg(test)]
+    fn pages(&self) -> impl Iterator<Item = (usize, &[T])> {
+        self.directories
+            .iter()
+            .enumerate()
+            .filter_map(|(directory, pages)| pages.get().map(|pages| (directory, pages)))
+            .flat_map(|(directory, pages)| {
+                pages.iter().enumerate().filter_map(move |(page, slots)| {
+                    slots
+                        .get()
+                        .map(|slots| ((directory << VARIANT_DIRECTORY_BITS) | page, &**slots))
+                })
+            })
+    }
+
+    /// Bytes of the page directories (top level and the allocated
+    /// directories, not the pages).
+    #[cfg(test)]
+    fn directory_bytes(&self) -> usize {
+        std::mem::size_of_val(&*self.directories)
+            + self
+                .directories
+                .iter()
+                .filter_map(std::sync::OnceLock::get)
+                .map(|pages| std::mem::size_of_val(&**pages))
+                .sum::<usize>()
     }
 
     /// The allocated slots whose features include all of `features`, in
@@ -4920,12 +4975,21 @@ impl<T: Default> VariantTable<T> {
     fn supersets(&self, features: usize) -> impl Iterator<Item = &T> {
         let high = features >> VARIANT_PAGE_BITS;
         let low = features & (VARIANT_PAGE_SLOTS - 1);
-        self.pages
+        let directory_bits = high >> VARIANT_DIRECTORY_BITS;
+        let page_bits = high & (VARIANT_DIRECTORY_SLOTS - 1);
+        self.directories
             .iter()
             .enumerate()
-            .skip(high)
-            .filter(move |&(page, _)| page & high == high)
-            .filter_map(|(_, page)| page.get())
+            .skip(directory_bits)
+            .filter(move |&(directory, _)| directory & directory_bits == directory_bits)
+            .filter_map(|(_, pages)| pages.get())
+            .flat_map(move |pages| {
+                pages
+                    .iter()
+                    .enumerate()
+                    .filter(move |&(page, _)| page & page_bits == page_bits)
+                    .filter_map(|(_, page)| page.get())
+            })
             .flat_map(move |page| {
                 page.iter()
                     .enumerate()
@@ -4939,7 +5003,12 @@ impl<T: Default> std::ops::Index<usize> for VariantTable<T> {
     type Output = T;
 
     fn index(&self, features: usize) -> &T {
-        &self.pages[features >> VARIANT_PAGE_BITS]
+        let page = features >> VARIANT_PAGE_BITS;
+        &self.directories[page >> VARIANT_DIRECTORY_BITS].get_or_init(|| {
+            (0..VARIANT_DIRECTORY_SLOTS)
+                .map(|_| std::sync::OnceLock::new())
+                .collect()
+        })[page & (VARIANT_DIRECTORY_SLOTS - 1)]
             .get_or_init(|| (0..VARIANT_PAGE_SLOTS).map(|_| T::default()).collect())
             [features & (VARIANT_PAGE_SLOTS - 1)]
     }
@@ -4947,7 +5016,7 @@ impl<T: Default> std::ops::Index<usize> for VariantTable<T> {
 
 fn variant_table<T>() -> VariantTable<T> {
     VariantTable {
-        pages: (0..VARIANT_PAGES)
+        directories: (0..VARIANT_DIRECTORIES)
             .map(|_| std::sync::OnceLock::new())
             .collect(),
     }
