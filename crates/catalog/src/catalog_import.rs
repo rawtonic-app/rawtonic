@@ -186,7 +186,9 @@ pub struct Incoming {
     pub matched_by: Option<&'static str>,
     pub status: Status,
     /// For a changed photograph, what differs: "edit", "copies",
-    /// "copyFlags", "metadata", "captureTime", "eyes", "snapshots", "albums".
+    /// "copyFlags", "metadata", "captureTime", "eyes", "snapshots", "albums",
+    /// "provenance" (the other catalog marks it as holding generated
+    /// content, this one does not; Replace adds the mark, never removes it).
     pub changes: Vec<&'static str>,
     /// For a changed photograph, which catalog changed it since their last
     /// common state: the default is Replace only when the other alone did.
@@ -1043,8 +1045,19 @@ impl Library {
                     }
                 }
             }
+            // The mark of generated content is only ever added by an import,
+            // never dropped: it differs when the other catalog has it and
+            // this one does not. It cannot conflict (nothing here is lost),
+            // so it counts as the other catalog's change.
+            let marked_there = other.has_generated_provenance(&asset.id)?
+                && !self.has_generated_provenance(&target)?;
+            if marked_there {
+                changes.push("provenance");
+            }
             let side = if changes.is_empty() {
                 None
+            } else if changes == ["provenance"] {
+                Some(Side::There)
             } else {
                 let baseline = latest(
                     photo_baselines
@@ -1068,6 +1081,10 @@ impl Library {
                         };
                         let (mut there, mut here) = (false, false);
                         for part in &changes {
+                            if *part == "provenance" {
+                                there = true;
+                                continue;
+                            }
                             let then = baseline.get(*part);
                             let there_part =
                                 theirs_now.get(*part) != then && !(*part == "edit" && theirs_seen);
@@ -1132,10 +1149,17 @@ impl Library {
                 }
             }
             for photo in &mut out {
-                if photo.status == Status::Unchanged && offered.contains(&photo.id) {
+                if !offered.contains(&photo.id) {
+                    continue;
+                }
+                if photo.status == Status::Unchanged {
                     photo.status = Status::Changed;
                     photo.changes = vec!["stacks"];
                     photo.side = Some(Side::There);
+                } else if photo.changes == ["provenance"] {
+                    // Only the mark differs besides: the stack is offered
+                    // as for an unchanged photograph.
+                    photo.changes.push("stacks");
                 }
             }
         }
@@ -1520,22 +1544,7 @@ fn replace(
     // The mark of generated content (an Edit With render) comes with the
     // photograph, whatever else differs, and is never cleared by an import,
     // so the export marking does not rest on the file's own XMP.
-    {
-        let theirs: Option<String> = other
-            .conn
-            .query_row(
-                "SELECT source_type FROM assets WHERE id=? AND generated_provenance=1",
-                [incoming],
-                |r| r.get(0),
-            )
-            .optional()?;
-        if let Some(source_type) = theirs {
-            tx.execute(
-                "UPDATE assets SET generated_provenance=1,source_type=? WHERE id=?",
-                rusqlite::params![source_type, target],
-            )?;
-        }
-    }
+    carry_generated_mark(tx, other, incoming, target)?;
     // Their virtual copies (state, flag and snapshots); copies only here stay.
     let copies: Vec<(String, String, Option<String>, i8)> = other
         .conn
@@ -1693,6 +1702,9 @@ fn keep_their_edit(
 /// The incoming photograph's edit as a new virtual copy here; the
 /// photograph's own edit and metadata stay.
 fn as_virtual_copy(tx: &Connection, other: &Library, incoming: &str, target: &str) -> Result<()> {
+    // The copy is a render of their photograph: the mark comes with it too
+    // (the review offers a photograph that differs only by it).
+    carry_generated_mark(tx, other, incoming, target)?;
     let theirs = other.primary_version(incoming)?;
     let state = other
         .recipe(&theirs)?
@@ -1717,6 +1729,31 @@ fn as_virtual_copy(tx: &Connection, other: &Library, incoming: &str, target: &st
             serde_json::to_string(&state)?
         ],
     )?;
+    Ok(())
+}
+
+/// Gives `target` the mark of generated content its photograph `incoming`
+/// has in `other` (never clears one: an import only adds the mark).
+fn carry_generated_mark(
+    tx: &Connection,
+    other: &Library,
+    incoming: &str,
+    target: &str,
+) -> Result<()> {
+    let theirs: Option<String> = other
+        .conn
+        .query_row(
+            "SELECT source_type FROM assets WHERE id=? AND generated_provenance=1",
+            [incoming],
+            |r| r.get(0),
+        )
+        .optional()?;
+    if let Some(source_type) = theirs {
+        tx.execute(
+            "UPDATE assets SET generated_provenance=1,source_type=? WHERE id=?",
+            rusqlite::params![source_type, target],
+        )?;
+    }
     Ok(())
 }
 

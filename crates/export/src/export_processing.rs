@@ -4955,6 +4955,56 @@ mod encoding_input_tests {
         );
     }
 
+    /// A marked source whose recipe also has an AI fill: the manifest names
+    /// the generated content exactly once, the same actions as without the
+    /// source mark (the source mark adds nothing the fill already says).
+    #[test]
+    fn a_marked_source_with_an_ai_fill_names_the_generated_content_once() {
+        let settings: ExportSettings = serde_json::from_value(serde_json::json!({
+            "jpegQuality": 85, "keepMetadata": false, "stripGps": false,
+        }))
+        .unwrap();
+        let plan = |adjustments: &Value, source_generated: bool| {
+            provenance_plan(
+                "/p/x.jpg",
+                adjustments,
+                &settings,
+                &|| None,
+                &|| None,
+                crate::c2pa::OutputChanges::default(),
+                source_generated,
+            )
+        };
+        let generated = |plan: &crate::c2pa::ManifestPlan| {
+            plan.actions
+                .iter()
+                .filter(|a| a.digital_source_type.is_some())
+                .count()
+        };
+        for patches in [1, 2] {
+            let fills = serde_json::json!({
+                "aiPatches": vec![serde_json::json!({"patchData": {"color": "pixels"}}); patches]
+            });
+            let own = plan(&fills, false);
+            let marked = plan(&fills, true);
+            assert_eq!(
+                generated(&own),
+                patches,
+                "{patches} fill(s): one action each"
+            );
+            assert_eq!(
+                generated(&marked),
+                patches,
+                "{patches} fill(s): no duplicate"
+            );
+            assert_eq!(
+                own.actions.len(),
+                marked.actions.len(),
+                "{patches} fill(s): the mark adds no action"
+            );
+        }
+    }
+
     /// A source its library marked as rendered with generated areas (an
     /// Edit With render, `ExportOutput::source_generated`) is exported with
     /// the AI marking although its own recipe has none: with or without its

@@ -2072,3 +2072,127 @@ fn the_generated_content_mark_comes_over_with_a_new_and_a_replaced_photograph() 
     }
     assert!(!w.main.has_generated_provenance(&w.ids[2]).unwrap());
 }
+
+/// A photograph that differs only by the generated-content mark (edit,
+/// metadata and albums equal) is a changed photograph of its own kind, so
+/// the mark travels with the default import; the mark is only ever added
+/// (a mark here that the other catalog lacks is no difference), and the
+/// review's JSON names the kind the dialog translates.
+#[test]
+fn a_photograph_differing_only_by_the_generated_content_mark_is_offered_and_gets_it() {
+    let (_tmp, w) = world();
+    let marker = "compositeWithTrainedAlgorithmicMedia";
+    // a: marked only there. b: marked only here (nothing to bring over).
+    w.laptop
+        .mark_generated_provenance(&w.ids[0], marker)
+        .unwrap();
+    w.main.mark_generated_provenance(&w.ids[1], marker).unwrap();
+    assert!(!w.main.has_generated_provenance(&w.ids[0]).unwrap());
+
+    let source = open_source(&w.main, &w.laptop.directory).unwrap();
+    let seen = review(&w.main, &source).unwrap();
+    drop(source);
+    let a = seen.photos.iter().find(|p| p.id == w.ids[0]).unwrap();
+    assert_eq!(a.status, Status::Changed);
+    assert_eq!(a.changes, ["provenance"]);
+    assert_eq!(a.side, Some(Side::There), "adding the mark cannot conflict");
+    assert_eq!(
+        serde_json::to_value(a).unwrap()["changes"],
+        json!(["provenance"]),
+        "the dialog's change kind"
+    );
+    assert_eq!(
+        serde_json::to_value(a).unwrap()["side"],
+        json!("there"),
+        "the dialog's default is Replace"
+    );
+    assert_eq!(seen.photos.len(), 1, "a mark only here is no difference");
+    assert_eq!(seen.unchanged, 1);
+
+    import(
+        &w.main,
+        &w.laptop.directory,
+        &options(NewPhotos::Reference),
+        &go(),
+        |_| {},
+    )
+    .unwrap();
+    assert!(w.main.has_generated_provenance(&w.ids[0]).unwrap());
+    assert!(
+        w.main.has_generated_provenance(&w.ids[1]).unwrap(),
+        "never dropped"
+    );
+    assert!(!w.main.has_generated_provenance(&w.ids[2]).unwrap());
+    // Brought over, the next review has nothing left to offer for it.
+    let source = open_source(&w.main, &w.laptop.directory).unwrap();
+    let seen = review(&w.main, &source).unwrap();
+    drop(source);
+    assert!(seen.photos.is_empty());
+    assert_eq!(seen.unchanged, 2);
+}
+
+/// The mark's own offer takes nothing else with it: Import as virtual copy
+/// carries the mark too (the export of the asset stays marked), and in a
+/// stack changed there the mark never overrides another member's Keep
+/// current, while the default brings the stack and the mark together.
+#[test]
+fn the_generated_content_mark_goes_with_a_virtual_copy_and_leaves_a_kept_stack_alone() {
+    use rawtonic_catalog::stacks::Member;
+    let marker = "compositeWithTrainedAlgorithmicMedia";
+    // As a virtual copy.
+    let (_tmp, w) = world();
+    w.laptop
+        .mark_generated_provenance(&w.ids[0], marker)
+        .unwrap();
+    let mut copy = options(NewPhotos::Reference);
+    copy.overrides.insert(w.ids[0].clone(), Choice::VirtualCopy);
+    let receipt = import(&w.main, &w.laptop.directory, &copy, &go(), |_| {}).unwrap();
+    assert_eq!(receipt.report.virtual_copies, 1);
+    assert!(w.main.has_generated_provenance(&w.ids[0]).unwrap());
+
+    // In a stack: a marked only there, b unmarked, the stack made there.
+    let (_tmp, w) = world();
+    w.laptop
+        .mark_generated_provenance(&w.ids[0], marker)
+        .unwrap();
+    w.laptop
+        .group_stack(&[
+            Member::photo(w.ids[0].clone()),
+            Member::photo(w.ids[1].clone()),
+        ])
+        .unwrap();
+    let source = open_source(&w.main, &w.laptop.directory).unwrap();
+    let seen = review(&w.main, &source).unwrap();
+    drop(source);
+    let kinds: HashMap<&str, Vec<&str>> = seen
+        .photos
+        .iter()
+        .map(|p| (p.id.as_str(), p.changes.clone()))
+        .collect();
+    assert_eq!(kinds[w.ids[0].as_str()], ["provenance", "stacks"]);
+    assert_eq!(kinds[w.ids[1].as_str()], ["stacks"]);
+    // Keep current for both: two photographs kept, as the dialog listed.
+    let mut keep_all = options(NewPhotos::Reference);
+    keep_all.changed = Some(Choice::Keep);
+    let receipt = import(&w.main, &w.laptop.directory, &keep_all, &go(), |_| {}).unwrap();
+    assert_eq!((receipt.report.kept, receipt.report.stacks), (2, 0));
+    assert!(!w.main.has_generated_provenance(&w.ids[0]).unwrap());
+    let mut keep_b = options(NewPhotos::Reference);
+    keep_b.overrides.insert(w.ids[1].clone(), Choice::Keep);
+    import(&w.main, &w.laptop.directory, &keep_b, &go(), |_| {}).unwrap();
+    assert!(
+        w.main.stacks().unwrap().is_empty(),
+        "b's Keep current stands"
+    );
+    assert!(w.main.has_generated_provenance(&w.ids[0]).unwrap());
+    // Whole default: the stack comes too (a is marked now: only b is offered).
+    import(
+        &w.main,
+        &w.laptop.directory,
+        &options(NewPhotos::Reference),
+        &go(),
+        |_| {},
+    )
+    .unwrap();
+    assert_eq!(w.main.stacks().unwrap(), w.laptop.stacks().unwrap());
+}
