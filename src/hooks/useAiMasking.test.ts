@@ -46,7 +46,7 @@ import { debouncedSetHistory, useEditorStore } from '../store/useEditorStore';
 import { aiMaskModeKey, useProcessStore } from '../store/useProcessStore';
 import { useUIStore } from '../store/useUIStore';
 import { Panel } from '../components/ui/AppProperties';
-import { INITIAL_ADJUSTMENTS } from '../utils/adjustments';
+import { INITIAL_ADJUSTMENTS, INITIAL_MASK_ADJUSTMENTS } from '../utils/adjustments';
 import { updateAdjustments, useEditorActions } from './useEditorActions';
 import { registerSliderDraftRenderer } from '../utils/sliderDraft';
 
@@ -930,7 +930,7 @@ describe('automatic AI masks from imported presets', () => {
     expect(useEditorStore.getState().history).toEqual([older, now]);
   });
 
-  it("shows another failure's message after the tool's name", async () => {
+  it("shows another failure's message as the detail of the tool's own title", async () => {
     toast.error.mockReset();
     useProcessStore.setState({ activeAiTasks: {} });
     useEditorStore.setState({
@@ -949,8 +949,9 @@ describe('automatic AI masks from imported presets', () => {
     await waitFor(() => expect(toast.error).toHaveBeenCalledTimes(1));
     // At the component's own Select Sky version.
     expect(invoke.mock.calls.find((c) => c[0] === 'generate_ai_sky_mask')?.[1]).toMatchObject({ skyVersion: 2 });
-    expect(toast.error).toHaveBeenCalledWith('AI Sky Mask Failed: The sky model is not available', {
-      source: 'ai'
+    expect(toast.error).toHaveBeenCalledWith('The sky mask could not be computed.', {
+      source: 'ai',
+      detail: 'The sky model is not available'
     });
   });
 
@@ -1982,6 +1983,27 @@ describe('masking models loaded with Develop and dropped again', () => {
     ]);
   });
 
+  it('counts the Masks panel as closed on the tabs outside Adjust and Layers, where a selected layer keeps it (MASKUN1)', () => {
+    invoke.mockResolvedValue(null);
+    useUIStore.setState({ activePanel: Panel.Adjustments });
+    useEditorStore.setState({ maskOverlayOutsideMaskTab: false });
+    renderHook(() => useAiModelLifecycle(true));
+    // The Layers tab with a selected layer: open.
+    act(() => useUIStore.setState({ activePanel: Panel.Masks }));
+    // Detail tab with the layer still selected: the panel stays Masks, the tab
+    // is outside the mask tabs (StudioDevelop sets the flag).
+    act(() => useEditorStore.setState({ maskOverlayOutsideMaskTab: true }));
+    // Back to Layers: open again.
+    act(() => useEditorStore.setState({ maskOverlayOutsideMaskTab: false }));
+    expect(calls('note_ai_masking_tools').map(([, args]) => args)).toEqual([
+      { open: false },
+      { open: true },
+      { open: false },
+      { open: true }
+    ]);
+    useEditorStore.setState({ maskOverlayOutsideMaskTab: false });
+  });
+
   it('reports masking use to the backend at most every half minute', () => {
     invoke.mockResolvedValue(null);
     const start = Date.now();
@@ -2067,5 +2089,129 @@ describe('masking models loaded with Develop and dropped again', () => {
     act(() => photo('/s/b.NEF'));
     await wait(AFTER_DELAY);
     expect(pathsOf('precompute_ai_foreground_mask')).toEqual(['/s/a.NEF']);
+  });
+});
+
+describe('a failed AI mask leaves no layer and no undo step (AIERR1)', () => {
+  const path = '/s/a.NEF';
+  const fresh = (type: string, id: string) => ({
+    ...layer(type, { maskDataBase64: null, grow: 0, feather: 0, parts: ['sky'], person: null }),
+    id: `layer-${id}`,
+    adjustments: structuredClone(INITIAL_MASK_ADJUSTMENTS),
+    subMasks: [{ ...layer(type, {}).subMasks[0], id, parameters: { maskDataBase64: null, parts: ['sky'] } }]
+  });
+  // The photo with the layer as the user's click made it: one step before
+  // (the plain photo), one step that added the layer.
+  const open = (type: string, id: string) => {
+    const before = structuredClone(INITIAL_ADJUSTMENTS);
+    const added = { ...structuredClone(INITIAL_ADJUSTMENTS), masks: [fresh(type, id)] as never };
+    useEditorStore.setState({
+      selectedImage: { path, isReady: true, isRaw: true } as never,
+      adjustments: added,
+      history: [before, added],
+      historyIndex: 1,
+      activeMaskId: id
+    });
+    return { before, added };
+  };
+  const commands: Record<string, string> = {
+    'ai-sky': 'generate_ai_sky_mask',
+    'ai-foreground': 'generate_ai_foreground_mask',
+    'ai-depth': 'generate_ai_depth_mask',
+    'ai-people': 'generate_ai_people_mask',
+    'ai-landscape': 'generate_ai_landscape_mask'
+  };
+  const failWith = (type: string, error: unknown) =>
+    invoke.mockImplementation(async (command: string) => {
+      if (command === commands[type]) throw error;
+      return { maskDataBase64: 'data:image/png;base64,AAAA' };
+    });
+
+  it.each(Object.keys(commands))('removes the empty %s layer and its step', async (type) => {
+    const { before } = open(type, 'sub-x');
+    failWith(type, { code: 'internal', message: 'model exploded' });
+    renderHook(() => useAiMasking());
+    await waitFor(() => expect(useEditorStore.getState().adjustments.masks).toHaveLength(0));
+    const state = useEditorStore.getState();
+    expect(state.history).toHaveLength(1);
+    expect(state.history[0].masks ?? []).toHaveLength(0);
+    expect(state.historyIndex).toBe(0);
+    expect(state.history[0]).toEqual(before);
+    expect(state.activeMaskId).toBeNull();
+    expect(toast.error).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps a layer the user already adjusted, and its other components', async () => {
+    const adjusted = fresh('ai-sky', 'sub-x');
+    (adjusted.adjustments as Record<string, unknown>).exposure = 0.5;
+    const added = { ...structuredClone(INITIAL_ADJUSTMENTS), masks: [adjusted] as never };
+    useEditorStore.setState({
+      selectedImage: { path, isReady: true, isRaw: true } as never,
+      adjustments: added,
+      history: [structuredClone(INITIAL_ADJUSTMENTS), added],
+      historyIndex: 1
+    });
+    failWith('ai-sky', { code: 'internal', message: 'nope' });
+    renderHook(() => useAiMasking());
+    await waitFor(() => expect(toast.error).toHaveBeenCalled());
+    await waitFor(() => expect(useEditorStore.getState().adjustments.masks[0].subMasks).toHaveLength(0));
+    expect(useEditorStore.getState().adjustments.masks).toHaveLength(1);
+  });
+
+  it('keeps a layer whose earlier mask worked when a recomputation fails', async () => {
+    const { added } = open('ai-people', 'sub-x');
+    const worked = structuredClone(added) as unknown as { masks: { subMasks: { parameters: object }[] }[] };
+    (worked.masks[0].subMasks[0].parameters as Record<string, unknown>).maskDataBase64 = 'data:image/png;base64,OLD';
+    const changed = structuredClone(added) as unknown as { masks: { subMasks: { parameters: object }[] }[] };
+    (changed.masks[0].subMasks[0].parameters as Record<string, unknown>).person = 2;
+    useEditorStore.setState({
+      adjustments: changed as never,
+      history: [worked, changed] as never,
+      historyIndex: 1
+    });
+    failWith('ai-people', { code: 'internal', message: 'nope' });
+    renderHook(() => useAiMasking());
+    await waitFor(() => expect(toast.error).toHaveBeenCalled());
+    await act(async () => {});
+    expect(useEditorStore.getState().history).toHaveLength(2);
+    expect(useEditorStore.getState().adjustments.masks).toHaveLength(1);
+  });
+
+  it('leaves the layer when the task was cancelled', async () => {
+    open('ai-sky', 'sub-x');
+    failWith('ai-sky', { code: 'cancelled', message: 'cancelled' });
+    renderHook(() => useAiMasking());
+    await waitFor(() => expect(invoke.mock.calls.some((c) => c[0] === 'generate_ai_sky_mask')).toBe(true));
+    await act(async () => {});
+    const state = useEditorStore.getState();
+    expect(state.adjustments.masks).toHaveLength(1);
+    expect(state.history).toHaveLength(2);
+    expect(toast.error).not.toHaveBeenCalled();
+  });
+
+  it('leaves the layer when the photo changed meanwhile', async () => {
+    open('ai-sky', 'sub-x');
+    let asked = 0;
+    // Dropped once; asked again by the hook, which then stays waiting.
+    invoke.mockImplementation((command: string) => {
+      if (command !== 'generate_ai_sky_mask') return Promise.resolve({});
+      return ++asked === 1 ? Promise.reject({ code: 'stale', message: 'another photo' }) : new Promise(() => {});
+    });
+    renderHook(() => useAiMasking());
+    await waitFor(() => expect(asked).toBe(2));
+    await act(async () => {});
+    expect(useEditorStore.getState().adjustments.masks).toHaveLength(1);
+    expect(useEditorStore.getState().history).toHaveLength(2);
+  });
+
+  it('keeps the layer and its step when the mask arrives', async () => {
+    open('ai-sky', 'sub-x');
+    renderHook(() => useAiMasking());
+    await waitFor(() => {
+      const sub = useEditorStore.getState().adjustments.masks[0]?.subMasks[0];
+      expect((sub?.parameters as { maskDataBase64?: string }).maskDataBase64).toBe('data:image/png;base64,AAAA');
+    });
+    expect(useEditorStore.getState().history.length).toBeGreaterThanOrEqual(2);
+    expect(toast.error).not.toHaveBeenCalled();
   });
 });

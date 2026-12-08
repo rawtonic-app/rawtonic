@@ -4725,9 +4725,11 @@ pub struct GlobalAdjustments {
     pub lut_intensity: f32,
     pub tonemapper_mode: u32,
     /// 0 a display-referred LUT (after the tone and colour stages), 1 a
-    /// scene-referred (built-in) look reading the scene colour, 2 such a
-    /// look on a black-and-white photo of `lutVersion` 3, reading the grey
-    /// before colour grading (`lut_scene_uniform`, shader `BW_SCENE_LOOK`).
+    /// scene-referred (built-in) look reading the scene colour after colour
+    /// grading and vignetting, 2 such a look before them: on a
+    /// black-and-white photo of `lutVersion` 3 reading the grey, on a
+    /// colour photo of `lutVersion` 4 the scene colour
+    /// (`lut_scene_uniform`, shader `SCENE_LOOK_FIRST`).
     pub lut_is_scene_referred: u32,
     /// 90th and 10th percentile of the decode's linear luminance
     /// (image_key.rs), before exposure and baseline; 0 = unknown. Shadows
@@ -5800,16 +5802,23 @@ fn tool_switch(key: &str) -> Option<&'static str> {
 }
 
 /// `GlobalAdjustments::lut_is_scene_referred`: 2 where a shown
-/// scene-referred look meets a black-and-white photo in a recipe of
-/// `lutVersion` 3 (the look reads the grey, `LutVersion::bw_reads_grey`),
-/// else 1 for a scene-referred look and 0 otherwise, as before.
+/// scene-referred look comes before colour grading and vignetting: on a
+/// black-and-white photo in a recipe of `lutVersion` 3 or later (the look
+/// reads the grey, `LutVersion::bw_reads_grey`), on a colour photo of
+/// `lutVersion` 4 or later (`LutVersion::colour_look_first`); else 1 for a
+/// scene-referred look and 0 otherwise, as before.
 pub fn lut_scene_uniform(
     has_lut: bool,
     scene_referred: bool,
     black_and_white: bool,
     version: crate::recipe_versions::LutVersion,
 ) -> u32 {
-    if has_lut && scene_referred && black_and_white && version.bw_reads_grey() {
+    let first = if black_and_white {
+        version.bw_reads_grey()
+    } else {
+        version.colour_look_first()
+    };
+    if has_lut && scene_referred && first {
         2
     } else {
         u32::from(scene_referred)
@@ -10138,9 +10147,10 @@ mod editing_tool_tests {
     }
 
     /// A built-in look on a black-and-white photo reads the grey only in
-    /// recipes of `lutVersion` 3 (uniform 2, shader `BW_SCENE_LOOK`); colour
-    /// photos, display-referred LUTs, hidden looks and saved recipes of
-    /// version 1 or 2 keep their uniform.
+    /// recipes of `lutVersion` 3 or later, and on a colour photo comes before
+    /// grading only from 4 on (uniform 2, shader `SCENE_LOOK_FIRST`);
+    /// display-referred LUTs, hidden looks and saved recipes of version 1 or
+    /// 2 (3 for colour photos) keep their uniform.
     #[test]
     fn a_built_in_look_reads_the_grey_from_lut_version_3() {
         let uniform = |extra: Value| {
@@ -10151,10 +10161,22 @@ mod editing_tool_tests {
             get_global_adjustments_from_json(&recipe, true, None).lut_is_scene_referred
         };
         assert_eq!(uniform(json!({"lutVersion": 3})), 2);
+        assert_eq!(uniform(json!({"lutVersion": 4})), 2);
         assert_eq!(uniform(json!({"lutVersion": 2})), 1);
         assert_eq!(uniform(json!({"lutVersion": 1})), 1);
         assert_eq!(uniform(json!({})), 1);
         assert_eq!(uniform(json!({"lutVersion": 3, "blackAndWhite": false})), 1);
+        // lutVersion 4: a look on a colour photo comes before grading too.
+        assert_eq!(uniform(json!({"lutVersion": 4, "blackAndWhite": false})), 2);
+        assert_eq!(uniform(json!({"lutVersion": 2, "blackAndWhite": false})), 1);
+        assert_eq!(
+            uniform(json!({"lutVersion": 4, "blackAndWhite": false, "lutIsSceneReferred": false})),
+            0
+        );
+        assert_eq!(
+            uniform(json!({"lutVersion": 4, "blackAndWhite": false, "lutPath": null})),
+            1
+        );
         assert_eq!(
             uniform(json!({"lutVersion": 3, "lutIsSceneReferred": false})),
             0

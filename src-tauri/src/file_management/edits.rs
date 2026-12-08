@@ -952,25 +952,8 @@ pub async fn apply_adjustments_to_paths(
                     }
                     let bytes = fs::read(&source_path).ok()?;
                     let name = source_path.to_string_lossy();
-                    let image = crate::image_loader::load_base_image_from_bytes(
-                        &bytes, &name, true, &settings, None,
-                    )
-                    .ok()?;
-                    let factor = if is_raw_file(&source_path) {
-                        crate::raw_processing::get_fast_demosaic_scale_factor(
-                            &bytes,
-                            image.width(),
-                            image.height(),
-                            crate::image_loader::stored_decode_variant(&name).frame,
-                        )
-                    } else {
-                        1.0
-                    };
+                    let size = decoded_photo_size(&bytes, &name, &source_path, &settings)?;
                     let mut resolved = adjustments.clone();
-                    let size = (
-                        image.width() as f64 / factor as f64,
-                        image.height() as f64 / factor as f64,
-                    );
                     crate::preset_converter::place_lightroom_geometry(
                         &mut resolved,
                         size.0,
@@ -991,7 +974,12 @@ pub async fn apply_adjustments_to_paths(
                 let (adjustments, size) = placed
                     .get(path)
                     .map_or((&adjustments, None), |(placed, size)| (placed, Some(*size)));
-                pasted_metadata(
+                // Where a Lightroom preset gave no size, a paste that moves
+                // the geometry of a photo with spots decodes it for them.
+                let previous = size
+                    .is_none()
+                    .then(|| crate::exif_processing::load_sidecar(sidecar_path).adjustments);
+                let mut metadata = pasted_metadata(
                     path,
                     source_path,
                     sidecar_path,
@@ -1000,7 +988,11 @@ pub async fn apply_adjustments_to_paths(
                     style.as_ref(),
                     size,
                     lens_db.as_deref(),
-                )
+                )?;
+                if let Some(previous) = previous {
+                    carry_spots_after_paste(&previous, &mut metadata, source_path, &settings);
+                }
+                Ok(metadata)
             },
         )
     })
@@ -1008,6 +1000,64 @@ pub async fn apply_adjustments_to_paths(
     // The open photo is not among `paths`: the editor computes its own.
     queue_selections(&batch);
     Ok(batch)
+}
+
+/// The photo's size from its decode (the full frame: a fast decode's size
+/// is scaled back).
+fn decoded_photo_size(
+    bytes: &[u8],
+    name: &str,
+    source_path: &Path,
+    settings: &crate::app_settings::AppSettings,
+) -> Option<(f64, f64)> {
+    let image =
+        crate::image_loader::load_base_image_from_bytes(bytes, name, true, settings, None).ok()?;
+    let factor = if is_raw_file(source_path) {
+        crate::raw_processing::get_fast_demosaic_scale_factor(
+            bytes,
+            image.width(),
+            image.height(),
+            crate::image_loader::stored_decode_variant(name).frame,
+        )
+    } else {
+        1.0
+    };
+    Some((
+        image.width() as f64 / factor as f64,
+        image.height() as f64 / factor as f64,
+    ))
+}
+
+/// A paste, sync or preset that moves a photo's geometry carries its heal
+/// and clone spots with it (`keep_spots_on_photo`), which needs the photo's
+/// size: decoded only for a photo that has spots and whose geometry the
+/// paste changes. Without a readable original (an evicted placeholder) the
+/// spots stay as they were.
+fn carry_spots_after_paste(
+    previous: &Value,
+    metadata: &mut ImageMetadata,
+    source_path: &Path,
+    settings: &crate::app_settings::AppSettings,
+) {
+    let has_spots = previous
+        .get("spots")
+        .and_then(Value::as_array)
+        .is_some_and(|spots| !spots.is_empty());
+    if !has_spots
+        || rawtonic_engine::mask_generation::SourceGeometry::from_adjustments(previous)
+            == rawtonic_engine::mask_generation::SourceGeometry::from_adjustments(
+                &metadata.adjustments,
+            )
+        || crate::file_management::is_cloud_placeholder(source_path)
+    {
+        return;
+    }
+    let Ok(bytes) = fs::read(source_path) else {
+        return;
+    };
+    let name = source_path.to_string_lossy();
+    let size = decoded_photo_size(&bytes, &name, source_path, settings);
+    rawtonic_engine::spot_removal::keep_spots_on_photo(previous, &mut metadata.adjustments, size);
 }
 
 /// Change only the frame's highlight, including for recipes with older keys
@@ -2380,6 +2430,51 @@ fn preloaded_source_matches_recipe(
 mod tests {
     use super::*;
     use rawtonic_engine::lens_recipe::{LENS_PROFILE_FOR, LENS_UNRESOLVED, lens_profile_stamp};
+
+    /// A paste or sync that straightens or turns a photo with a heal moves
+    /// the heal with the photo (G50SP1); without a readable original the
+    /// spots stay as they were.
+    #[test]
+    fn a_paste_that_moves_the_geometry_carries_the_photos_spots() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("dust.png");
+        image::RgbImage::from_pixel(200, 120, image::Rgb([90, 90, 90]))
+            .save(&path)
+            .unwrap();
+        let spot = serde_json::json!([
+            {"x": 150.0, "y": 60.0, "radius": 10.0, "sourceX": 110.0, "sourceY": 60.0}
+        ]);
+        let previous = serde_json::json!({"spots": spot});
+        let settings = crate::app_settings::AppSettings::default();
+        let pasted = |rotation: f64| {
+            let mut metadata = ImageMetadata {
+                adjustments: serde_json::json!({"rotation": rotation, "spots": spot}),
+                ..Default::default()
+            };
+            carry_spots_after_paste(&previous, &mut metadata, &path, &settings);
+            metadata.adjustments
+        };
+        let moved = pasted(20.0);
+        let (x, y) = (
+            moved["spots"][0]["x"].as_f64().unwrap(),
+            moved["spots"][0]["y"].as_f64().unwrap(),
+        );
+        assert!((x - 150.0).abs() > 5.0 || (y - 60.0).abs() > 5.0, "{moved}");
+        // No change of geometry: the spots are exactly as they were.
+        assert_eq!(pasted(0.0)["spots"], spot);
+        // An original that cannot be read: nothing moves.
+        let mut missing = ImageMetadata {
+            adjustments: serde_json::json!({"rotation": 20.0, "spots": spot}),
+            ..Default::default()
+        };
+        carry_spots_after_paste(
+            &previous,
+            &mut missing,
+            &temp.path().join("gone.png"),
+            &settings,
+        );
+        assert_eq!(missing.adjustments["spots"], spot);
+    }
 
     #[test]
     fn negative_levels_replace_only_the_frame_highlight() {

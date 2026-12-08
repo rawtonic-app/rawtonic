@@ -475,7 +475,9 @@ pub fn shape_frame(adjustments: &Value, size: Option<(f64, f64)>) -> Value {
 /// equal those of a sub-mask before the edit; masks the edit brings along
 /// keep their own frames. `size` is the photo's own size when known; without
 /// it the frame records none and the shape takes the photo's size when it
-/// is drawn. Returns whether anything was stamped.
+/// is drawn. Heal and Clone spots keep no frame: they are carried to the
+/// new geometry (`spot_removal::keep_spots_on_photo`), which needs the
+/// photo's size. Returns whether anything was stamped or moved.
 pub fn keep_drawn_masks_on_photo(
     previous: &Value,
     next: &mut Value,
@@ -487,6 +489,7 @@ pub fn keep_drawn_masks_on_photo(
     {
         return false;
     }
+    let spots_moved = crate::spot_removal::keep_spots_on_photo(previous, next, size);
     let containers = [masks::MASKS.name(), "aiPatches"];
     let sub_masks = |adjustments: &Value| -> Vec<Value> {
         containers
@@ -559,7 +562,7 @@ pub fn keep_drawn_masks_on_photo(
             }
         }
     }
-    stamped
+    stamped || spots_moved
 }
 
 /// Every drawn shape and stroke of `adjustments` (masks and AI patches,

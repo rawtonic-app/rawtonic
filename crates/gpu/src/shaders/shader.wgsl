@@ -124,12 +124,14 @@ override COLOR_NR_V12: bool = false;
 // for recipes that use it, so older recipes' pipelines keep the code they
 // had (gpu_processing.rs `PATH_TO_WHITE_FEATURE`).
 override PATH_TO_WHITE: bool = false;
-// A built-in (scene-referred) look on a black-and-white photo of
-// `lutVersion` 3 (`lut_is_scene_referred` 2, `bw_scene_look`): the look
-// tints the photo's grey and colour grading follows it. Compiled only for
-// recipes that use it, so other pipelines keep the code they had
-// (gpu_processing.rs `BW_SCENE_LOOK_FEATURE`).
-override BW_SCENE_LOOK: bool = false;
+// A built-in (scene-referred) look before colour grading and vignetting
+// (`lut_is_scene_referred` 2): on a black-and-white photo of `lutVersion` 3
+// the look tints the photo's grey (`bw_scene_look`), on a colour photo of
+// `lutVersion` 4 it takes the base look's place (`colour_scene_look`);
+// grading and vignetting follow it. Compiled only for recipes that use it,
+// so other pipelines keep the code they had (gpu_processing.rs
+// `SCENE_LOOK_FIRST_FEATURE`).
+override SCENE_LOOK_FIRST: bool = false;
 // Manual chromatic aberration of `manualCaVersion` 2 (`ca_subpixel`): red
 // and blue read bilinearly. Compiled only for recipes that move the
 // sliders, so other pipelines keep the code they had (gpu_processing.rs
@@ -11805,7 +11807,7 @@ fn scene_look_black_point(lut_color: vec3<f32>, t_blacks: f32, is_raw: u32) -> v
     return lut_color;
 }
 
-// `lutVersion` 3 (`BW_SCENE_LOOK`): a built-in look on a black-and-white
+// `lutVersion` 3 (`SCENE_LOOK_FIRST`): a built-in look on a black-and-white
 // photo. The photo turns grey with its mix first; the look then reads a
 // neutral scene colour that is as much brighter or darker than the pixel's
 // scene luminance as the grey is than the colour it came from (linear
@@ -11831,6 +11833,18 @@ fn bw_scene_look(display: vec3<f32>, scene: vec3<f32>, t_blacks: f32, is_raw: u3
     // before lutVersion 3); the look reads the plain grey there too.
     let look = sample_lut_tetrahedral(lut_table_input(linear_to_vlog(vec3<f32>(scene_grey))));
     return lut_amount(grey, scene_look_black_point(look, t_blacks, is_raw), adjustments.global.lut_intensity);
+}
+
+// `lutVersion` 4 (`SCENE_LOOK_FIRST`): a built-in look on a colour photo.
+// It reads the scene colour as before and is blended by Amount with the
+// base look's colour, but where black and white would turn the photo grey,
+// so colour grading, vignetting and the layers' grading follow it (the
+// caller; Camera Raw's order, as on a black-and-white photo of version 3).
+// Earlier recipes' looks came after them and replaced them at Amount 100 %
+// (notes: benchmark-results/lookgr1-2026-12-07).
+fn colour_scene_look(display: vec3<f32>, scene: vec3<f32>, t_blacks: f32, is_raw: u32) -> vec3<f32> {
+    let look = sample_lut_tetrahedral(lut_table_input(linear_to_vlog(scene)));
+    return lut_amount(display, scene_look_black_point(look, t_blacks, is_raw), adjustments.global.lut_intensity);
 }
 
 fn apply_glow_bloom(
@@ -13590,11 +13604,16 @@ fn main(
         textureStore(output_texture, id.xy, mixer_probe_pixel(display_to_linear(default_tonemapped)));
         return;
     }
-    if (BW_SCENE_LOOK && adjustments.global.has_lut == 1u && adjustments.global.lut_is_scene_referred == 2u) {
-        // lutVersion 3: grey, then the look on the grey, then grading (the
-        // look block after grading leaves uniform 2 alone). A look whose
-        // file did not load (`has_lut` 0) leaves the plain B&W below.
-        default_tonemapped = bw_scene_look(default_tonemapped, composite_rgb_linear, t_blacks, is_raw);
+    if (SCENE_LOOK_FIRST && adjustments.global.has_lut == 1u && adjustments.global.lut_is_scene_referred == 2u) {
+        // lutVersion 3 (black and white): grey, then the look on the grey;
+        // lutVersion 4 (colour): the look. Grading and vignetting follow
+        // (the look block after grading leaves uniform 2 alone). A look
+        // whose file did not load (`has_lut` 0) leaves the plain photo.
+        if (adjustments.global.bw_enabled != 0u) {
+            default_tonemapped = bw_scene_look(default_tonemapped, composite_rgb_linear, t_blacks, is_raw);
+        } else {
+            default_tonemapped = colour_scene_look(default_tonemapped, composite_rgb_linear, t_blacks, is_raw);
+        }
     } else if (adjustments.global.bw_enabled == 1u) {
         default_tonemapped = apply_black_and_white(default_tonemapped);
     } else if (adjustments.global.bw_enabled != 0u) {

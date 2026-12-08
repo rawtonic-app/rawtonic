@@ -268,7 +268,37 @@ fn thumbnail_hash_for_engine(
         true,
         true,
         true,
+        true,
     )
+}
+
+/// The key a tile was cached under before the LUT file stamp joined it
+/// (G28LUT1), for an original that is unavailable. `None` where the key
+/// did not change.
+fn thumbnail_hash_before_lut_stamp(
+    path_str: &str,
+    adjustments_bytes: &[u8],
+    engine: u32,
+) -> Option<String> {
+    let before = thumbnail_hash_with(
+        path_str,
+        adjustments_bytes,
+        engine,
+        true,
+        None,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        false,
+    )?;
+    (Some(&before) != thumbnail_hash_for_engine(path_str, adjustments_bytes, engine).as_ref())
+        .then_some(before)
 }
 
 /// The frame version that stretches non-square photosites
@@ -300,6 +330,7 @@ fn thumbnail_hash_before_pixel_aspect(
         true,
         true,
         false,
+        false,
     )?;
     (Some(&before) != thumbnail_hash_for_engine(path_str, adjustments_bytes, engine).as_ref())
         .then_some(before)
@@ -327,6 +358,7 @@ fn thumbnail_hash_before_base_colour(
         true,
         true,
         true,
+        false,
         false,
         false,
         false,
@@ -363,6 +395,7 @@ fn thumbnail_hash_before_wide_black(
         true,
         false,
         false,
+        false,
     )?;
     (Some(&before) != thumbnail_hash_for_engine(path_str, adjustments_bytes, engine).as_ref())
         .then_some(before)
@@ -391,6 +424,7 @@ fn thumbnail_hash_before_path_to_white(
         true,
         true,
         true,
+        false,
         false,
         false,
         false,
@@ -424,6 +458,7 @@ fn thumbnail_hash_before_colour_noise(
         true,
         true,
         false,
+        false,
     )?;
     (Some(&before) != thumbnail_hash_for_engine(path_str, adjustments_bytes, engine).as_ref())
         .then_some(before)
@@ -453,6 +488,7 @@ fn thumbnail_hash_before_source_gamut(
         true,
         true,
         false,
+        false,
     )?;
     (Some(&before) != thumbnail_hash_for_engine(path_str, adjustments_bytes, engine).as_ref())
         .then_some(before)
@@ -481,6 +517,7 @@ fn thumbnail_hash_before_camera_identity(
         true,
         true,
         false,
+        false,
     )
 }
 
@@ -507,6 +544,7 @@ fn thumbnail_hash_with_display_copy_held(
         true,
         true,
         true,
+        false,
     )
 }
 
@@ -534,6 +572,7 @@ fn thumbnail_hash_with_display_copy_renewed(
         true,
         true,
         true,
+        false,
     )
 }
 
@@ -561,6 +600,7 @@ fn thumbnail_hash_before_refreshes(
         true,
         true,
         false,
+        false,
     )
 }
 
@@ -586,6 +626,7 @@ fn thumbnail_hash_before_orf_preview(
         true,
         true,
         true,
+        false,
         false,
     )
 }
@@ -619,6 +660,7 @@ fn thumbnail_hash_before_hdr_rolloff(
         true,
         true,
         false,
+        false,
     )
 }
 
@@ -649,6 +691,7 @@ fn thumbnail_hash_with(
     path_to_white: bool,
     wide_black: bool,
     frame_v4: bool,
+    lut_stamp: bool,
 ) -> Option<String> {
     let (source_path, _) = parse_virtual_path(path_str);
 
@@ -701,6 +744,45 @@ fn thumbnail_hash_with(
             .is_some_and(|adjustments| adjustments[effects::LUT_PATH.into_name()].is_string())
     {
         hasher.update(b"\0lut-renders-when-missing-v1\0");
+    }
+    // A LUT file replaced or edited in place gives a new tile: the key holds
+    // the stamp Develop and export read it by (`LutCache`). A LUT that is
+    // missing or unreadable adds nothing, so its key stays stable. The LUTs
+    // of the develop defaults count too (a never-edited photo renders with
+    // them); every older key (`lut_stamp` off) stays findable.
+    if lut_stamp {
+        let mut luts: Vec<String> = Vec::new();
+        if let Some(path) = adjustments
+            .as_ref()
+            .and_then(|a| a[effects::LUT_PATH.into_name()].as_str())
+        {
+            luts.push(path.to_string());
+        }
+        if with_defaults
+            && (is_raw_file(&source_path) || !rawtonic_engine::develop_defaults::current().raw_only)
+        {
+            let defaults = rawtonic_engine::develop_defaults::current();
+            let levels = defaults
+                .global
+                .iter()
+                .map(|d| &d.settings)
+                .chain(defaults.cameras.iter().map(|c| &c.settings));
+            for settings in levels {
+                if let Some(path) = settings
+                    .get(effects::LUT_PATH.into_name())
+                    .and_then(|v| v.as_str())
+                {
+                    luts.push(path.to_string());
+                }
+            }
+        }
+        for path in luts {
+            if let Some(stamp) = crate::lut_processing::file_stamp_bytes(&path) {
+                hasher.update(b"\0lut-file-stamp-v1\0");
+                hasher.update(path.as_bytes());
+                hasher.update(&stamp);
+            }
+        }
     }
     // PQ/HLG highlights clipped at diffuse white in every tile until
     // 2026-11-25 (renderVersion 20, rawtonic_engine::hdr_source): HEIF and
@@ -2683,6 +2765,7 @@ fn previous_engine_tile_keys(path_str: &str, adjustments_bytes: &[u8]) -> Vec<St
 
 fn older_tile_keys_of_engine(path_str: &str, adjustments_bytes: &[u8], engine: u32) -> Vec<String> {
     [
+        thumbnail_hash_before_lut_stamp(path_str, adjustments_bytes, engine),
         thumbnail_hash_before_pixel_aspect(path_str, adjustments_bytes, engine),
         thumbnail_hash_before_wide_black(path_str, adjustments_bytes, engine),
         thumbnail_hash_before_path_to_white(path_str, adjustments_bytes, engine),
@@ -4324,10 +4407,27 @@ mod source_preview_tests {
         }))
         .unwrap();
         let key = || super::thumbnail_hash_for_engine(path, &recipe, 1).unwrap();
-        // The key probes no file: the same with the LUT there or not.
+        // A missing LUT file keeps a stable key.
         let missing = key();
-        std::fs::write(&lut, b"LUT_3D_SIZE 2\n").unwrap();
         assert_eq!(missing, key());
+        std::fs::write(&lut, b"LUT_3D_SIZE 2\n").unwrap();
+        let first = key();
+        assert_ne!(missing, first);
+        assert_eq!(first, key());
+        // Edited in place (same size, new mtime) and replaced (new size).
+        let file = std::fs::OpenOptions::new().write(true).open(&lut).unwrap();
+        file.set_modified(std::time::SystemTime::now() + std::time::Duration::from_secs(5))
+            .unwrap();
+        drop(file);
+        let touched = key();
+        assert_ne!(first, touched);
+        std::fs::write(&lut, b"LUT_3D_SIZE 2\n# edited\n").unwrap();
+        assert_ne!(touched, key());
+        // The key made before the stamp stays among the older keys, so a
+        // cloud-only original still finds its tile.
+        let unstamped = super::thumbnail_hash_before_lut_stamp(path, &recipe, 1).unwrap();
+        assert_ne!(unstamped, key());
+        assert!(super::older_tile_keys_of_engine(path, &recipe, 1).contains(&unstamped));
         // Tiles made before 2026-11-22 (black without their LUT) are made
         // again; an offline original still finds its older tile.
         let before = super::thumbnail_hash_before_refreshes(

@@ -400,10 +400,15 @@ function stampFrames<C extends FramedContainer>(
  * mask_generation.rs), where the masks left alone are those whose
  * parameters did not change; here they are the very same objects. */
 export function keepDrawnMasksOnPhoto<
-  T extends Partial<FrameGeometry> & { masks?: FramedContainer[]; aiPatches?: FramedContainer[] }
+  T extends Partial<FrameGeometry> & {
+    masks?: FramedContainer[];
+    aiPatches?: FramedContainer[];
+    spots?: CarriedSpot[];
+  }
 >(previous: T, next: T, width: number | undefined, height: number | undefined): T {
   const geometry = frameGeometry(previous);
-  if (sameFrameGeometry(geometry, frameGeometry(next))) return next;
+  const nextGeometry = frameGeometry(next);
+  if (sameFrameGeometry(geometry, nextGeometry)) return next;
   const before: ShapeFrame = shapeFrame(previous, width, height) ?? geometry;
   const untouched = new Set<unknown>();
   for (const container of [...(previous.masks ?? []), ...(previous.aiPatches ?? [])]) {
@@ -412,8 +417,81 @@ export function keepDrawnMasksOnPhoto<
   const leftAlone = (params: Params) => untouched.has(params);
   const masks = stampFrames(next.masks, before, false, leftAlone);
   const aiPatches = stampFrames(next.aiPatches, before, false, leftAlone);
-  if (masks === next.masks && aiPatches === next.aiPatches) return next;
-  return { ...next, masks, aiPatches };
+  const spots = carrySpots(previous.spots, next.spots, geometry, nextGeometry, width, height);
+  if (masks === next.masks && aiPatches === next.aiPatches && spots === next.spots) return next;
+  return { ...next, masks, aiPatches, ...(spots ? { spots } : {}) };
+}
+
+/** The positions of a heal/clone spot (`Spot`), in the mask frame. */
+interface CarriedSpot {
+  x: number;
+  y: number;
+  sourceX: number;
+  sourceY: number;
+  points?: Point[];
+}
+
+/** `spot` with its points moved from the photo shown in `from` to the one
+ * shown in `to` (the same spots of the photo). */
+function reframeSpot<S extends CarriedSpot>(
+  spot: S,
+  from: FrameGeometry,
+  to: FrameGeometry,
+  width: number,
+  height: number
+): S {
+  const move = (p: Point) => reframePoint(p, from, to, width, height);
+  const at = move({ x: spot.x, y: spot.y });
+  const source = move({ x: spot.sourceX, y: spot.sourceY });
+  return {
+    ...spot,
+    x: at.x,
+    y: at.y,
+    sourceX: source.x,
+    sourceY: source.y,
+    ...(spot.points ? { points: spot.points.map(move) } : {})
+  };
+}
+
+/** The spots of a photo shown in `from`, as they stand in the photo shown
+ * with straightening `to` (the native Crop preview shows the photo unrotated
+ * and turns it itself, so its renderer needs them in that frame). */
+export function spotsInGeometry<S extends CarriedSpot>(
+  spots: S[] | undefined,
+  from: Partial<FrameGeometry>,
+  to: Partial<FrameGeometry>,
+  width: number | undefined,
+  height: number | undefined
+): S[] | undefined {
+  const [a, b] = [frameGeometry(from), frameGeometry(to)];
+  if (!spots?.length || !width || !height || width < 1 || height < 1 || sameFrameGeometry(a, b)) return spots;
+  return spots.map((spot) => reframeSpot(spot, a, b, width, height));
+}
+
+/** Spots have no frame: they are plain mask-frame positions, so an edit that
+ * turns, flips or straightens the photo carries those it left as they were
+ * (equal to one before; the photo's recipe is rebuilt on opening, so they
+ * need not be the same objects) to where their spot of the photo is shown
+ * now. The engine's `keep_spots_on_photo` does this for pasted, synced and
+ * preset settings. Needs the photo's size; without it (and with nothing to
+ * carry) `next` stays. */
+function carrySpots<S extends CarriedSpot>(
+  previous: S[] | undefined,
+  next: S[] | undefined,
+  from: FrameGeometry,
+  to: FrameGeometry,
+  width: number | undefined,
+  height: number | undefined
+): S[] | undefined {
+  if (!previous?.length || !next?.length || !width || !height || width < 1 || height < 1) return next;
+  const before = new Set<string>(previous.map((spot) => JSON.stringify(spot)));
+  let changed = false;
+  const carried = next.map((spot) => {
+    if (!before.has(JSON.stringify(spot))) return spot;
+    changed = true;
+    return reframeSpot(spot, from, to, width, height);
+  });
+  return changed ? carried : next;
 }
 
 /** Drawn masks leaving their photo (copied, synced to other photos, saved in

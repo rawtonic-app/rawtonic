@@ -953,8 +953,10 @@
         "upgradeRequired": "Mise à niveau requise"
       },
       "createNewTitle": "Créer une nouvelle retouche générative",
+      "depthMaskFailed": "Le masque de profondeur n’a pas pu être calculé.",
       "downloadFailed": "Le modèle n’a pas pu être téléchargé. Vérifiez la connexion Internet et réessayez.",
       "generatingDepthMap": "Calcul de la carte de profondeur IA...",
+      "landscapeMaskFailed": "Le masque du paysage n’a pas pu être calculé.",
       "memoryWaitObject": "Mémoire insuffisante pour sélectionner l’objet pour l’instant. Fermez d’autres applications ou passez à l’affichage d’une seule photo ; il sera sélectionné dès que de la mémoire sera libre.",
       "memoryWaitSky": "Mémoire insuffisante pour calculer le masque du ciel pour l’instant. Fermez d’autres applications ou passez à l’affichage d’une seule photo ; il sera calculé dès que de la mémoire sera libre.",
       "memoryWaitSubject": "Mémoire insuffisante pour calculer le masque du sujet pour l’instant. Fermez d’autres applications ou passez à l’affichage d’une seule photo ; il sera calculé dès que de la mémoire sera libre.",
@@ -964,7 +966,10 @@
         "intensity": "Intensité",
         "pressure": "Pression"
       },
-      "runtimeUnavailable": "Impossible de charger l’environnement d’exécution de l’IA : les outils d’IA ne sont pas disponibles. Tout le reste fonctionne normalement."
+      "peopleMaskFailed": "Le masque des personnes n’a pas pu être calculé.",
+      "runtimeUnavailable": "Impossible de charger l’environnement d’exécution de l’IA : les outils d’IA ne sont pas disponibles. Tout le reste fonctionne normalement.",
+      "skyMaskFailed": "Le masque du ciel n’a pas pu être calculé.",
+      "subjectMaskFailed": "Le masque du sujet n’a pas pu être calculé."
     },
     "externalEdit": {
       "done": "Terminé",

@@ -1832,6 +1832,7 @@ pub fn save_rendered_export(
             output.exif_sidecar,
             output.catalog,
             changes,
+            output.source_generated,
         );
         let sign = |bytes: Vec<u8>| crate::c2pa::sign_jpeg(&bytes, &plan, identity);
         encode_export_signing(
@@ -1884,6 +1885,7 @@ pub fn provenance_plan(
     exif_sidecar: &dyn Fn() -> Option<ExifMap>,
     catalog: &dyn Fn() -> Option<rawtonic_metadata::Metadata>,
     changes: crate::c2pa::OutputChanges,
+    source_generated: bool,
 ) -> crate::c2pa::ManifestPlan {
     let author = export_settings
         .provenance
@@ -1892,12 +1894,23 @@ pub fn provenance_plan(
         .map(|_| {
             crate::exif_processing::export_rights(source_path_str, exif_sidecar, catalog).creator
         });
-    crate::c2pa::plan_for(
+    let mut plan = crate::c2pa::plan_for(
         source_path_str,
         &main_export_adjustments(js_adjustments, export_settings),
         changes,
         author.as_deref(),
-    )
+    );
+    // A source that already carries generated content (an Edit With render,
+    // `ExportOutput::source_generated`) is marked in IPTC; the manifest
+    // says so too, even when this recipe fills nothing itself.
+    if source_generated && !plan.actions.iter().any(|a| a.digital_source_type.is_some()) {
+        plan.actions.push(crate::c2pa::Action {
+            action: "c2pa.edited",
+            digital_source_type: Some(rawtonic_metadata::DIGITAL_SOURCE_COMPOSITE_AI),
+            description: Some("The source photo contains generated content".to_string()),
+        });
+    }
+    plan
 }
 
 /// The identity `output` signs a file of `extension` with, when the export
@@ -1954,6 +1967,7 @@ fn with_provenance<'a>(
         output.exif_sidecar,
         output.catalog,
         changes,
+        output.source_generated,
     );
     let miss = encoded.1;
     Ok(EncodedExport(
@@ -4904,6 +4918,40 @@ mod encoding_input_tests {
         assert_eq!(
             image::guess_format(&bytes).unwrap(),
             image::ImageFormat::Png
+        );
+    }
+
+    /// The manifest of a re-export of a marked Edit With render carries the
+    /// generated action although the recipe fills nothing, once.
+    #[test]
+    fn the_manifest_of_a_generated_source_names_the_generated_content() {
+        let settings: ExportSettings = serde_json::from_value(serde_json::json!({
+            "jpegQuality": 85, "keepMetadata": false, "stripGps": false,
+        }))
+        .unwrap();
+        let plan = |adjustments: &Value, source_generated: bool| {
+            provenance_plan(
+                "/p/x.jpg",
+                adjustments,
+                &settings,
+                &|| None,
+                &|| None,
+                crate::c2pa::OutputChanges::default(),
+                source_generated,
+            )
+        };
+        let generated = |plan: &crate::c2pa::ManifestPlan| {
+            plan.actions
+                .iter()
+                .filter(|a| a.digital_source_type.is_some())
+                .count()
+        };
+        assert_eq!(generated(&plan(&serde_json::json!({}), false)), 0);
+        assert_eq!(generated(&plan(&serde_json::json!({}), true)), 1);
+        let filled = plan(&serde_json::json!({}), true);
+        assert_eq!(
+            filled.actions.iter().find_map(|a| a.digital_source_type),
+            Some(rawtonic_metadata::DIGITAL_SOURCE_COMPOSITE_AI)
         );
     }
 

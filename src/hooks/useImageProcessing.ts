@@ -9,6 +9,7 @@ import { useSettingsStore } from '../store/useSettingsStore';
 import { useRelightStore } from '../store/useRelightStore';
 import { useSnapshotStore } from '../store/useSnapshotStore';
 import { stripSentRelightData } from '../utils/relight';
+import { spotsInGeometry } from '../utils/maskGeometry';
 import { Adjustments, AiPatch, MaskContainer } from '../utils/adjustments';
 import { showClippingValue } from '../utils/clippingWarnings';
 import { Invokes, Panel, canRenderSource } from '../components/ui/AppProperties';
@@ -284,6 +285,17 @@ export function useImageProcessing(
         if (cropEdit) {
           payload.crop = null;
           payload.rotation = 0;
+          // Spots are placed in the straightened frame: the unrotated frame
+          // shown here needs them where the same spots of the photo are.
+          const shown = useEditorStore.getState().selectedImage;
+          const spots = spotsInGeometry(
+            payload.spots,
+            currentAdjustments,
+            { ...currentAdjustments, rotation: 0 },
+            shown?.width,
+            shown?.height
+          );
+          if (spots) payload.spots = spots;
         }
 
         stripSentBitmaps(payload, patchesSentToBackend).forEach((id) => newlySentPatches.add(id));

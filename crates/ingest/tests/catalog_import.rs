@@ -2025,3 +2025,50 @@ fn a_clear_of_creator_there_comes_back_with_the_same_text() {
     .unwrap();
     assert!(w.main.metadata(&w.ids[1]).unwrap().rights_cleared.creator);
 }
+
+/// A photograph that carries generated content (an Edit With render) keeps
+/// its mark and its Digital Source Type when it comes over, new or replaced,
+/// without relying on its file's own XMP.
+#[test]
+fn the_generated_content_mark_comes_over_with_a_new_and_a_replaced_photograph() {
+    let (_tmp, w) = world();
+    let type_of = |lib: &Library, id: &str| lib.facts(id).unwrap().unwrap().0.source_type;
+    let marker = "compositeWithTrainedAlgorithmicMedia";
+    // A marked photograph that is new here.
+    let card = w.root.join("Card");
+    fs::create_dir_all(&card).unwrap();
+    let extra = card.join("d.arw");
+    fs::write(&extra, b"a render from another program").unwrap();
+    let d = w.laptop.add_asset(&extra).unwrap().id;
+    w.laptop.mark_generated_provenance(&d, marker).unwrap();
+    // A photograph both catalogs hold, marked only there, with a new edit.
+    w.laptop
+        .mark_generated_provenance(&w.ids[0], marker)
+        .unwrap();
+    w.laptop.save_editor_state(&w.ids[0], &edit(1.5)).unwrap();
+    // And one marked only there whose only difference is an album.
+    w.laptop
+        .mark_generated_provenance(&w.ids[1], marker)
+        .unwrap();
+    let picks = w.laptop.create_collection("Laptop picks", None).unwrap();
+    w.laptop
+        .add_to_collection(&picks.id, &[w.ids[1].clone()])
+        .unwrap();
+    assert!(!w.main.has_generated_provenance(&w.ids[0]).unwrap());
+    assert!(!w.main.has_generated_provenance(&w.ids[1]).unwrap());
+
+    import(
+        &w.main,
+        &w.laptop.directory,
+        &options(NewPhotos::Reference),
+        &go(),
+        |_| {},
+    )
+    .unwrap();
+    for id in [&d, &w.ids[0], &w.ids[1]] {
+        let which = if id == &d { "new" } else { "replaced" };
+        assert!(w.main.has_generated_provenance(id).unwrap(), "{which}");
+        assert!(type_of(&w.main, id).is_some(), "{which}");
+    }
+    assert!(!w.main.has_generated_provenance(&w.ids[2]).unwrap());
+}

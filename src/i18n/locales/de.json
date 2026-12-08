@@ -905,8 +905,10 @@
         "upgradeRequired": "Upgrade erforderlich"
       },
       "createNewTitle": "Neue generative Bearbeitung erstellen",
+      "depthMaskFailed": "Die Tiefenmaske konnte nicht berechnet werden.",
       "downloadFailed": "Das Modell konnte nicht geladen werden. Prüfe die Internetverbindung und versuche es erneut.",
       "generatingDepthMap": "KI-Tiefenkarte wird berechnet...",
+      "landscapeMaskFailed": "Die Landschaftsmaske konnte nicht berechnet werden.",
       "memoryWaitObject": "Gerade ist nicht genug Arbeitsspeicher frei, um das Objekt auszuwählen. Schließen Sie andere Programme oder wechseln Sie zur Einzelansicht; es wird ausgewählt, sobald Speicher frei ist.",
       "memoryWaitSky": "Gerade ist nicht genug Arbeitsspeicher frei, um die Himmelsmaske zu berechnen. Schließen Sie andere Programme oder wechseln Sie zur Einzelansicht; sie wird berechnet, sobald Speicher frei ist.",
       "memoryWaitSubject": "Gerade ist nicht genug Arbeitsspeicher frei, um die Motivmaske zu berechnen. Schließen Sie andere Programme oder wechseln Sie zur Einzelansicht; sie wird berechnet, sobald Speicher frei ist.",
@@ -916,7 +918,10 @@
         "intensity": "Intensität",
         "pressure": "Druck"
       },
-      "runtimeUnavailable": "Die KI-Laufzeitumgebung konnte nicht geladen werden. Werkzeuge, die sie benötigen, sind nicht verfügbar; andere können weiterhin funktionieren. Installiere Rawtonic neu und wähle „Problem melden“ im Hilfe- oder …-Menü, falls es bestehen bleibt."
+      "peopleMaskFailed": "Die Personenmaske konnte nicht berechnet werden.",
+      "runtimeUnavailable": "Die KI-Laufzeitumgebung konnte nicht geladen werden. Werkzeuge, die sie benötigen, sind nicht verfügbar; andere können weiterhin funktionieren. Installiere Rawtonic neu und wähle „Problem melden“ im Hilfe- oder …-Menü, falls es bestehen bleibt.",
+      "skyMaskFailed": "Die Himmelsmaske konnte nicht berechnet werden.",
+      "subjectMaskFailed": "Die Motivmaske konnte nicht berechnet werden."
     },
     "externalEdit": {
       "done": "Fertig",
