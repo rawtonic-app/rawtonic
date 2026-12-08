@@ -422,9 +422,8 @@ pub fn webview_display(icc: &[u8]) -> Result<Option<ColorProfile>, ProfileError>
 fn webview_table_display(system: &ColorProfile) -> Option<ColorProfile> {
     use moxcms::{CicpColorPrimaries, MatrixCoefficients, TransferCharacteristics as Transfer};
     let mut cicp = system.cicp?;
-    if (system.lut_a_to_b_perceptual.is_none()
-        && system.lut_a_to_b_colorimetric.is_none()
-        && system.lut_a_to_b_saturation.is_none())
+    // Chromium’s skcms_Parse selects A2B0 or A2B1 and ignores A2B2.
+    if (system.lut_a_to_b_perceptual.is_none() && system.lut_a_to_b_colorimetric.is_none())
         || !cicp.full_range
         || cicp.matrix_coefficients != MatrixCoefficients::Identity
         || matches!(
@@ -1014,8 +1013,7 @@ mod tests {
         }
     }
 
-    #[test]
-    fn webview_thumbnails_tag_a_cicp_only_monitor_with_its_primaries() {
+    fn table_monitor() -> ColorProfile {
         use moxcms::{LutDataType, LutStore, LutType, LutWarehouse, Matrix3d};
 
         let mut system = ColorProfile::new_display_p3();
@@ -1039,14 +1037,30 @@ mod tests {
             output_table: LutStore::Store16([0, u16::MAX].repeat(3)),
             lut_type: LutType::Lut16,
         }));
-        let mut cicp = moxcms::CicpProfile {
+        system.cicp = Some(moxcms::CicpProfile {
             color_primaries: moxcms::CicpColorPrimaries::Smpte432,
             transfer_characteristics: moxcms::TransferCharacteristics::Linear,
             matrix_coefficients: moxcms::MatrixCoefficients::Identity,
             full_range: true,
-        };
-        system.cicp = Some(cicp);
-        let icc = system.encode().unwrap();
+        });
+        system
+    }
+
+    fn assert_colorants(actual: &ColorProfile, expected: &ColorProfile) {
+        for (actual, expected) in [
+            (actual.red_colorant, expected.red_colorant),
+            (actual.green_colorant, expected.green_colorant),
+            (actual.blue_colorant, expected.blue_colorant),
+        ] {
+            assert!((actual.x - expected.x).abs() < 0.0005);
+            assert!((actual.y - expected.y).abs() < 0.0005);
+            assert!((actual.z - expected.z).abs() < 0.0005);
+        }
+    }
+
+    #[test]
+    fn webview_thumbnails_tag_a_cicp_only_monitor_with_its_primaries() {
+        let icc = table_monitor().encode().unwrap();
         let parsed = rgb_profile(&icc).unwrap();
         assert!(parsed.lut_a_to_b_perceptual.is_some());
         assert!(parsed.cicp.is_some());
@@ -1056,25 +1070,78 @@ mod tests {
             .unwrap();
         let tag = rgb_profile(&thumbnails.tag.expect("Display P3 tag")).unwrap();
         let expected = rgb_profile(&ColorProfile::new_display_p3().encode().unwrap()).unwrap();
-        for (actual, expected) in [
-            (tag.red_colorant, expected.red_colorant),
-            (tag.green_colorant, expected.green_colorant),
-            (tag.blue_colorant, expected.blue_colorant),
-        ] {
-            assert!((actual.x - expected.x).abs() < 0.0005);
-            assert!((actual.y - expected.y).abs() < 0.0005);
-            assert!((actual.z - expected.z).abs() < 0.0005);
-        }
+        assert_colorants(&tag, &expected);
         assert_eq!(tag.red_trc, expected.red_trc);
         assert!(tag.cicp.is_none());
+    }
 
-        cicp.full_range = false;
-        system.cicp = Some(cicp);
-        assert!(
-            webview_display(&system.encode().unwrap())
-                .unwrap()
-                .is_none()
-        );
+    #[test]
+    fn webview_display_uses_a2b1_bt2020_primaries_with_srgb_curves() {
+        let mut system = table_monitor();
+        system.lut_a_to_b_colorimetric = system.lut_a_to_b_perceptual.take();
+        let cicp = system.cicp.as_mut().unwrap();
+        cicp.color_primaries = moxcms::CicpColorPrimaries::Bt2020;
+        cicp.transfer_characteristics = moxcms::TransferCharacteristics::Smpte2084;
+        let display = webview_display(&system.encode().unwrap()).unwrap().unwrap();
+        let expected = ColorProfile::new_bt2020();
+        assert_colorants(&display, &expected);
+        assert_eq!(display.red_trc, ColorProfile::new_srgb().red_trc);
+        assert!(display.cicp.is_none());
+    }
+
+    #[test]
+    fn webview_display_keeps_matrix_primaries_even_with_conflicting_cicp() {
+        let mut matrix = ColorProfile::new_adobe_rgb();
+        matrix.cicp = table_monitor().cicp;
+        let icc = matrix.encode().unwrap();
+        let parsed = rgb_profile(&icc).unwrap();
+        assert!(parsed.cicp.is_some());
+        let display = webview_display(&icc).unwrap().unwrap();
+        assert_eq!(display.red_colorant, parsed.red_colorant);
+        assert_eq!(display.green_colorant, parsed.green_colorant);
+        assert_eq!(display.blue_colorant, parsed.blue_colorant);
+        assert_eq!(display.red_trc, ColorProfile::new_srgb().red_trc);
+        assert!(display.cicp.is_none());
+    }
+
+    #[test]
+    fn webview_display_falls_back_for_unsupported_table_cicp() {
+        let profile = table_monitor();
+        let supported = profile.cicp.unwrap();
+        for cicp in [
+            moxcms::CicpProfile {
+                full_range: false,
+                ..supported
+            },
+            moxcms::CicpProfile {
+                color_primaries: moxcms::CicpColorPrimaries::Unspecified,
+                ..supported
+            },
+            moxcms::CicpProfile {
+                transfer_characteristics: moxcms::TransferCharacteristics::Unspecified,
+                ..supported
+            },
+        ] {
+            let mut system = table_monitor();
+            system.cicp = Some(cicp);
+            assert!(
+                webview_display(&system.encode().unwrap())
+                    .unwrap()
+                    .is_none(),
+                "{cicp:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn webview_display_falls_back_for_a2b2_only() {
+        let mut system = table_monitor();
+        system.lut_a_to_b_saturation = system.lut_a_to_b_perceptual.take();
+        let icc = system.encode().unwrap();
+        let parsed = rgb_profile(&icc).unwrap();
+        assert!(parsed.lut_a_to_b_saturation.is_some());
+        assert!(parsed.cicp.is_some());
+        assert!(webview_display(&icc).unwrap().is_none());
     }
 
     #[test]
