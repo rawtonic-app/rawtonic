@@ -2247,7 +2247,10 @@ pub(crate) async fn load_core_ml_in(
     {
         Ok(true) => {}
         Ok(false) => return None,
-        Err(e) if e.chain().any(|cause| cause.is::<rawtonic_runtime::Cancelled>()) => {
+        Err(e)
+            if e.chain()
+                .any(|cause| cause.is::<rawtonic_runtime::Cancelled>()) =>
+        {
             log::info!("AI {label}: {e}");
             return None;
         }
