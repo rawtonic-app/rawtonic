@@ -67,64 +67,13 @@ pub(crate) fn emit_thumbnail_cache_setup_error(app_handle: &AppHandle, path: &st
     );
 }
 
-thread_local! {
-    /// Inside `with_tile_job`: the library's recipe of each sidecar, read
-    /// once for the lookup and the render of one tile (None: no scope).
-    static RECIPE_SNAPSHOTS: std::cell::RefCell<Option<HashMap<PathBuf, Option<serde_json::Value>>>> =
-        const { std::cell::RefCell::new(None) };
-}
-
-#[cfg(test)]
-thread_local! {
-    /// How often this thread read a library recipe for a tile.
-    static RECIPE_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-/// The library's recipe for `sidecar`, one snapshot per `with_tile_job`.
-fn library_recipe(sidecar: &Path) -> Option<serde_json::Value> {
-    let known = RECIPE_SNAPSHOTS.with(|kept| {
-        kept.borrow()
-            .as_ref()
-            .and_then(|kept| kept.get(sidecar).cloned())
-    });
-    if let Some(known) = known {
-        return known;
-    }
-    #[cfg(test)]
-    RECIPE_READS.with(|reads| reads.set(reads.get() + 1));
-    let state = crate::session_bridge::read_editor_sidecar(sidecar);
-    RECIPE_SNAPSHOTS.with(|kept| {
-        if let Some(kept) = kept.borrow_mut().as_mut() {
-            kept.insert(sidecar.to_path_buf(), state.clone());
-        }
-    });
-    state
-}
-
 /// Runs `f` as one tile job: each sidecar file and each library recipe is
-/// read once for the lookup and the render of the tile (`with_sidecars_kept`
-/// holds the files). The library itself is opened once for the whole batch
-/// when the caller wraps it in `session_bridge::with_libraries_kept`.
-/// Nested scopes share the outer snapshots, which end with it.
+/// read once for the lookup, the proxy checks and the render of the tile
+/// (`with_sidecars_kept`, `with_recipes_kept`). The library itself is opened
+/// once for a lookup batch (`with_libraries_kept`); a render does not hold
+/// it, so a long decode never blocks a session move's exclusive probe.
 fn with_tile_job<R>(f: impl FnOnce() -> R) -> R {
-    struct Scope(bool);
-    impl Drop for Scope {
-        fn drop(&mut self) {
-            if self.0 {
-                RECIPE_SNAPSHOTS.with(|kept| *kept.borrow_mut() = None);
-            }
-        }
-    }
-    let outer = RECIPE_SNAPSHOTS.with(|kept| {
-        let mut kept = kept.borrow_mut();
-        let outer = kept.is_none();
-        if outer {
-            *kept = Some(HashMap::new());
-        }
-        outer
-    });
-    let _scope = Scope(outer);
-    rawtonic_export::sidecars::with_sidecars_kept(f)
+    crate::session_bridge::with_recipes_kept(|| rawtonic_export::sidecars::with_sidecars_kept(f))
 }
 
 /// The editor state for `source`'s thumbnail: its sidecar file, or for an
@@ -138,8 +87,8 @@ fn thumbnail_metadata(source: &Path, sidecar: &Path) -> Option<ImageMetadata> {
     // The library's recipe first, as Develop and export read it
     // (`load_sidecar`): a sidecar write that was refused (read-only folder,
     // denied ACL) leaves the file missing or older than the edit (G53).
-    let from_library: Option<ImageMetadata> =
-        library_recipe(sidecar).and_then(|state| serde_json::from_value(state).ok());
+    let from_library: Option<ImageMetadata> = crate::session_bridge::read_editor_sidecar(sidecar)
+        .and_then(|state| serde_json::from_value(state).ok());
     let from_file: Option<ImageMetadata> = rawtonic_export::sidecars::read_sidecar_text(sidecar)
         .map(|content| serde_json::from_str(&content).ok())
         .unwrap_or(None);
@@ -3301,20 +3250,18 @@ pub(crate) fn generate_single_thumbnail_and_publish(
     publish: impl FnOnce(&mut dyn FnMut() -> Option<CachedThumbnails>) -> Option<CachedThumbnails>,
 ) -> Option<CachedThumbnails> {
     // One read of each sidecar and library recipe for the lookup and the
-    // render (CRD6).
-    crate::session_bridge::with_libraries_kept(|| {
-        with_tile_job(|| {
-            cache_or_make_thumbnail(
-                path_str,
-                thumb_cache_dir,
-                gpu_context,
-                preloaded_image,
-                force_regenerate,
-                app_handle,
-                settings,
-                publish,
-            )
-        })
+    // render (CRD6). No library connection is kept across the render.
+    with_tile_job(|| {
+        cache_or_make_thumbnail(
+            path_str,
+            thumb_cache_dir,
+            gpu_context,
+            preloaded_image,
+            force_regenerate,
+            app_handle,
+            settings,
+            publish,
+        )
     })
 }
 
@@ -3972,8 +3919,10 @@ mod tile_batch_library_tests {
             let sidecar = lib.directory.join("Capture").join(format!("{name}.rrdata"));
             photos.push((source, sidecar));
         }
+        // The last photograph is offline (its original is gone).
+        std::fs::remove_file(&photos[2].0).unwrap();
         crate::session_bridge::KEPT_LIBRARY_OPENS.with(|opens| opens.set(0));
-        super::RECIPE_READS.with(|reads| reads.set(0));
+        crate::session_bridge::KEPT_RECIPE_READS.with(|reads| reads.set(0));
         crate::session_bridge::with_libraries_kept(|| {
             for (index, (source, sidecar)) in photos.iter().enumerate() {
                 // Each tile: its lookup and its render ask twice.
@@ -3981,6 +3930,11 @@ mod tile_batch_library_tests {
                     for _ in 0..2 {
                         let tile = super::thumbnail_metadata(source, sidecar).unwrap();
                         assert_eq!(tile.adjustments["exposure"], f64::from(index as u8) + 0.5);
+                        // The cache key's time stamp (an offline photograph's
+                        // is the library's) and the proxy checks' master recipe.
+                        assert!(super::source_mtime(source).is_some());
+                        let master = crate::exif_processing::load_sidecar(sidecar);
+                        assert_eq!(master.adjustments["exposure"], f64::from(index as u8) + 0.5);
                     }
                 });
             }
@@ -3989,7 +3943,10 @@ mod tile_batch_library_tests {
             crate::session_bridge::KEPT_LIBRARY_OPENS.with(std::cell::Cell::get),
             1
         );
-        assert_eq!(super::RECIPE_READS.with(std::cell::Cell::get), 3);
+        assert_eq!(
+            crate::session_bridge::KEPT_RECIPE_READS.with(std::cell::Cell::get),
+            3
+        );
         // Outside a batch each read opens its own again.
         super::thumbnail_metadata(&photos[0].0, &photos[0].1).unwrap();
         assert_eq!(

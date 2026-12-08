@@ -202,6 +202,44 @@ pub(crate) fn with_libraries_kept<R>(f: impl FnOnce() -> R) -> R {
     f()
 }
 
+thread_local! {
+    /// Inside `with_recipes_kept`: the recipe `read_editor_sidecar` found
+    /// for each sidecar on this thread (None: no scope).
+    static KEPT_RECIPES: RefCell<Option<HashMap<PathBuf, Option<Value>>>> =
+        const { RefCell::new(None) };
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How often this thread read a library recipe (not taken from a snapshot).
+    pub(crate) static KEPT_RECIPE_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Runs `f` with each library recipe read once on this thread: one tile
+/// job (its lookup, the cache key's proxy check, its render) reads the same
+/// photo's recipe several times and must see one snapshot of it, also when
+/// an edit lands meanwhile (G53). Nested scopes share the outer one.
+pub(crate) fn with_recipes_kept<R>(f: impl FnOnce() -> R) -> R {
+    struct Scope(bool);
+    impl Drop for Scope {
+        fn drop(&mut self) {
+            if self.0 {
+                KEPT_RECIPES.with(|kept| *kept.borrow_mut() = None);
+            }
+        }
+    }
+    let outer = KEPT_RECIPES.with(|kept| {
+        let mut kept = kept.borrow_mut();
+        let outer = kept.is_none();
+        if outer {
+            *kept = Some(HashMap::new());
+        }
+        outer
+    });
+    let _scope = Scope(outer);
+    f()
+}
+
 fn open_kept_library(directory: &Path) -> Option<Rc<Library>> {
     let known = KEPT_LIBRARIES.with(|kept| {
         kept.borrow()
@@ -374,6 +412,26 @@ pub(crate) fn copy_exists(sidecar: &Path) -> bool {
 }
 
 pub fn read_editor_sidecar(sidecar: &Path) -> Option<Value> {
+    let known = KEPT_RECIPES.with(|kept| {
+        kept.borrow()
+            .as_ref()
+            .and_then(|kept| kept.get(sidecar).cloned())
+    });
+    if let Some(known) = known {
+        return known;
+    }
+    #[cfg(test)]
+    KEPT_RECIPE_READS.with(|reads| reads.set(reads.get() + 1));
+    let state = read_editor_sidecar_now(sidecar);
+    KEPT_RECIPES.with(|kept| {
+        if let Some(kept) = kept.borrow_mut().as_mut() {
+            kept.insert(sidecar.to_path_buf(), state.clone());
+        }
+    });
+    state
+}
+
+fn read_editor_sidecar_now(sidecar: &Path) -> Option<Value> {
     if let Some((source, copy)) = copy_for_sidecar(sidecar) {
         // A virtual copy: its sidecar file decides while the photograph is
         // there; offline, the copy the library keeps.
@@ -2725,7 +2783,7 @@ pub(crate) fn offline_status(paths: &[PathBuf]) -> HashMap<PathBuf, OfflineEntry
 /// The registered modification time (seconds) of a managed photograph,
 /// for its cached thumbnail while its file is offline.
 pub(crate) fn registered_mtime(source: &Path) -> Option<u64> {
-    let lib = Library::open(&library_for(source)?).ok()?;
+    let lib = open_kept_library(&library_for(source)?)?;
     let asset = lib.asset_at(source).ok()??;
     u64::try_from(asset.mtime).ok()
 }
