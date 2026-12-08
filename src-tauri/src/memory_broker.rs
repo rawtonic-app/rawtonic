@@ -931,6 +931,11 @@ pub(crate) enum DenoiseLoad {
     // Only the ONNX loader builds it, and macOS loads Full through Core ML.
     #[cfg_attr(target_os = "macos", allow(dead_code))]
     Full,
+    /// Full, whose first load also runs the GPU check (GPUCHK1: the check
+    /// before the first run, inside the load): the check's own figure,
+    /// 3.1-3.5 GB measured beside the 0.8 GB of the load.
+    #[cfg_attr(target_os = "macos", allow(dead_code))]
+    FullChecked,
     Fast,
     XTrans,
 }
@@ -946,6 +951,8 @@ fn denoise_load_bytes(network: DenoiseLoad, macos: bool, cpu_only: bool) -> u64 
         (false, DenoiseLoad::Fast, false) => FAST_DENOISE_LOAD_CUDA_BYTES,
         (false, DenoiseLoad::Full, true) => FULL_DENOISE_LOAD_CPU_BYTES,
         (false, DenoiseLoad::Full, false) => FULL_DENOISE_LOAD_CUDA_BYTES,
+        // Only asked where the GPU may be used (`cpu_only` is false).
+        (false, DenoiseLoad::FullChecked, _) => FULL_DENOISE_CHECK_BYTES,
         (false, DenoiseLoad::XTrans, true) => XTRANS_DENOISE_LOAD_CPU_BYTES,
         (false, DenoiseLoad::XTrans, false) => XTRANS_DENOISE_LOAD_CUDA_BYTES,
     }
@@ -966,6 +973,7 @@ pub(crate) async fn reserve_denoise_load(
     }
     let label = match network {
         DenoiseLoad::Full => "AI Denoise load (Full)",
+        DenoiseLoad::FullChecked => "AI Denoise load (Full, GPU check)",
         DenoiseLoad::Fast => "AI Denoise load (Fast)",
         DenoiseLoad::XTrans => "AI Denoise load (X-Trans)",
     };
@@ -4723,6 +4731,10 @@ mod tests {
         assert_eq!(denoise_load_bytes(full, false, true), 150 * MB);
         assert_eq!(denoise_load_bytes(full, true, false), 0);
         assert_eq!(denoise_load_bytes(full, true, true), 0);
+        // GPUCHK1: a first load that also checks the GPU reserves the check.
+        let checked = DenoiseLoad::FullChecked;
+        assert_eq!(denoise_load_bytes(checked, false, false), 4_000 * MB);
+        assert_eq!(denoise_load_bytes(checked, true, false), 0);
     }
 
     /// AILP1b review r2 should_fix: the export processor's memory, held at a

@@ -3761,6 +3761,7 @@
         "colorSmoothnessAria": "Suavitat del soroll de color",
         "denoising": "Reduint el soroll del RAW… La primera vegada triga uns trenta segons.",
         "fullMemoryHint": "Completa necessita uns {{need}} GB de memòria per a aquesta foto, més que els {{free}} GB lliures ara: l'ordinador pot alentir-se mentre s'executa. Ràpida en necessita molta menys.",
+        "fullOnCpuHint": "Completa s'executa al processador d'aquest ordinador: una foto de 24 MP triga diversos minuts. Ràpida triga al voltant d'un minut.",
         "lumaContrastAria": "Contrast del soroll de luminància",
         "lumaDetailAria": "Detall del soroll de luminància",
         "quality": "Qualitat",

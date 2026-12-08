@@ -143,6 +143,33 @@ describe('Develop tool contracts', () => {
     expect(screen.queryByText(/Full needs about/)).toBeNull();
   });
 
+  it('tells that Full runs on the processor here, only while Full is the shown quality (GPUCHK1)', async () => {
+    const original = vi.mocked(invoke).getMockImplementation()!;
+    vi.mocked(invoke).mockImplementation((name, args) =>
+      name === Invokes.RawSensorKind
+        ? Promise.resolve(sensorWire[0])
+        : name === Invokes.AiDenoiseFullOnCpu
+          ? Promise.resolve(true)
+          : original(name, args)
+    );
+    onTestFinished(() => {
+      vi.mocked(invoke).mockImplementation(original);
+    });
+    useEditorStore.setState((state) => ({
+      selectedImage: { ...state.selectedImage!, isDecoded: true },
+      adjustments: { ...state.adjustments, aiDenoise: 20, aiDenoiseVersion: 3, aiDenoiseQuality: 'full' }
+    }));
+    mount();
+    fireEvent.click(within(screen.getByRole('navigation')).getByRole('button', { name: 'Detail' }));
+    openGroups();
+    await act(async () => {});
+    expect(screen.getByText(/Full runs on the processor on this computer/)).toBeTruthy();
+    // Fast shown: nothing to tell.
+    fireEvent.change(screen.getByRole('combobox', { name: 'AI Denoise quality' }), { target: { value: 'fast' } });
+    await act(async () => {});
+    expect(screen.queryByText(/Full runs on the processor/)).toBeNull();
+  });
+
   it('chooses Full only once its memory note is in, for the version the decode runs (WINMEM1 review r2)', async () => {
     const original = vi.mocked(invoke).getMockImplementation()!;
     let answer: ((value: unknown) => void) | null = null;

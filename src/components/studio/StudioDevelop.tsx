@@ -28,6 +28,7 @@ import { storedSliderValue, withAiDenoiseQualityOnTurnOn, withXTransAiDenoiseVer
 import { useRawSensorKind } from '../../hooks/useRawSensorKind';
 import { useAiDenoiseDefaultQuality } from '../../hooks/useAiDenoiseDefaultQuality';
 import { useAiDenoiseFullMemory } from '../../hooks/useAiDenoiseFullMemory';
+import { useAiDenoiseFullOnCpu } from '../../hooks/useAiDenoiseFullOnCpu';
 import type { AiDenoiseQuality } from '../ui/AppProperties';
 import { useUIStore } from '../../store/useUIStore';
 import { useSettingsStore } from '../../store/useSettingsStore';
@@ -1270,6 +1271,11 @@ export default function StudioDevelop() {
     adjustments.aiDenoiseVersion ?? 1,
     Boolean(selectedImage?.isRaw) && sensor === 'bayer'
   );
+  // Full on the processor takes minutes (GPUCHK1): told beside the choice.
+  const fullDenoiseOnCpu = useAiDenoiseFullOnCpu(
+    selectedImage?.path,
+    Boolean(selectedImage?.isRaw) && sensor === 'bayer'
+  );
   // Asked again when the noise controls show (WINMEM1 review r2).
   useEffect(() => {
     if (tab === 'detail' || tab === 'all') void refreshFullDenoiseMemory();
@@ -2332,6 +2338,11 @@ export default function StudioDevelop() {
                               ? 'studio.develop.noise.qualityFastHint'
                               : 'studio.develop.noise.qualityFullHint'
                           )}
+                        </p>
+                      )}
+                      {!sensorDeferred && fullDenoiseOnCpu && shownAiDenoiseQuality === 'full' && (
+                        <p className="studio-help" role="status">
+                          {t('studio.develop.noise.fullOnCpuHint')}
                         </p>
                       )}
                       {!sensorDeferred && fullDenoiseMemory && (

@@ -153,6 +153,53 @@ fn cpu_models_survive_reload_and_shutdown() {
     }
 }
 
+/// GPUCHK1, AI Denoise's Full network: with the app's settings
+/// (`check_when_idle`) `load_checking_now` runs the check before it returns,
+/// so a model without a verdict is on the faster GPU at its first load and
+/// the verdict is written by then; a second load uses it without a check.
+/// `AI_ONLY` picks the model (default `nlmf`).
+#[test]
+#[ignore = "needs ORT_DYLIB_PATH, a GPU plugin and AI_MODELS"]
+fn a_load_checking_now_is_on_the_gpu_at_its_first_load_when_the_gpu_is_faster() {
+    let only = std::env::var("AI_ONLY").unwrap_or_else(|_| "nlmf".to_string());
+    let path = model_files(&models(), false)
+        .unwrap()
+        .into_iter()
+        .find(|p| p.file_name().unwrap().to_string_lossy().starts_with(&only))
+        .expect("the model");
+    let kind = ModelKind::from_file_name(&path.file_name().unwrap().to_string_lossy()).unwrap();
+    let file = std::env::temp_dir().join(format!("rawtonic-check-now-{}.tsv", std::process::id()));
+    rawtonic_onnx::configure(rawtonic_onnx::Settings {
+        gpu: true,
+        plugin_dirs: default_plugin_dirs(),
+        checks_file: Some(file.clone()),
+        check_when_idle: true,
+        optimized_graphs: None,
+    });
+    assert!(Model::gpu_check_pending(&path, kind));
+    let first = Model::load_checking_now(&path, kind).unwrap();
+    let text =
+        std::fs::read_to_string(&file).expect("the verdict is written before the load returns");
+    let verdict = text
+        .lines()
+        .next()
+        .unwrap()
+        .split('\t')
+        .next()
+        .unwrap()
+        .to_string();
+    println!("first load: {} (verdict {verdict})", first.provider());
+    assert_eq!(
+        first.provider() != Provider::Cpu,
+        verdict == "faster",
+        "a faster GPU runs the first load, else the CPU"
+    );
+    assert!(!Model::gpu_check_pending(&path, kind));
+    let second = Model::load_checking_now(&path, kind).unwrap();
+    assert_eq!(second.provider(), first.provider());
+    std::fs::remove_file(&file).unwrap();
+}
+
 /// The app's way (`check_when_idle`): a model without a verdict loads on
 /// the CPU at once and its GPU check runs once nothing happens; a faster
 /// GPU then takes over the loaded model, and the next load uses the
