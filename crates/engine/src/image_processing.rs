@@ -3291,56 +3291,13 @@ pub fn inverse_transform_mask(
 }
 
 pub fn inverse_transform_point(
-    mut x: f64,
-    mut y: f64,
-    mut curr_w: f64,
-    mut curr_h: f64,
+    x: f64,
+    y: f64,
+    curr_w: f64,
+    curr_h: f64,
     adjustments: &serde_json::Value,
 ) -> (f64, f64) {
-    let rotation_degrees = adjustments
-        .get(geometry::ROTATION.name())
-        .and_then(|v| v.as_f64())
-        .unwrap_or(0.0);
-    if rotation_degrees.abs() > 1e-5 {
-        let cx = curr_w / 2.0;
-        let cy = curr_h / 2.0;
-        let theta_rad = -rotation_degrees * std::f64::consts::PI / 180.0;
-        let cos_t = theta_rad.cos();
-        let sin_t = theta_rad.sin();
-
-        let dx = x - cx;
-        let dy = y - cy;
-        x = cx + dx * cos_t - dy * sin_t;
-        y = cy + dx * sin_t + dy * cos_t;
-    }
-
-    let flip_h = adjustments
-        .get(geometry::FLIP_HORIZONTAL.name())
-        .and_then(|v| v.as_bool())
-        .unwrap_or(false);
-    let flip_v = adjustments
-        .get(geometry::FLIP_VERTICAL.name())
-        .and_then(|v| v.as_bool())
-        .unwrap_or(false);
-    if flip_h {
-        x = curr_w - x;
-    }
-    if flip_v {
-        y = curr_h - y;
-    }
-
-    let steps = adjustments
-        .get(geometry::ORIENTATION_STEPS.name())
-        .and_then(|v| v.as_u64())
-        .unwrap_or(0) as u8;
-    let inverse_steps = (4 - (steps % 4)) % 4;
-    for _ in 0..inverse_steps {
-        let new_x = curr_h - y;
-        let new_y = x;
-        x = new_x;
-        y = new_y;
-        std::mem::swap(&mut curr_w, &mut curr_h);
-    }
+    let (x, y, curr_w, curr_h) = inverse_spatial_point(x, y, curr_w, curr_h, adjustments);
 
     let params = get_geometry_params_from_json(adjustments);
     let width = curr_w as f32;
@@ -3432,6 +3389,63 @@ pub fn inverse_transform_point(
     }
 
     (x, y)
+}
+
+/// Undo orientation, flips and straightening while keeping the lens and
+/// perspective warp. Returns the point and the dimensions before orientation.
+pub(crate) fn inverse_spatial_point(
+    mut x: f64,
+    mut y: f64,
+    mut curr_w: f64,
+    mut curr_h: f64,
+    adjustments: &serde_json::Value,
+) -> (f64, f64, f64, f64) {
+    let rotation_degrees = adjustments
+        .get(geometry::ROTATION.name())
+        .and_then(|v| v.as_f64())
+        .unwrap_or(0.0);
+    if rotation_degrees.abs() > 1e-5 {
+        let cx = curr_w / 2.0;
+        let cy = curr_h / 2.0;
+        let theta_rad = -rotation_degrees * std::f64::consts::PI / 180.0;
+        let cos_t = theta_rad.cos();
+        let sin_t = theta_rad.sin();
+
+        let dx = x - cx;
+        let dy = y - cy;
+        x = cx + dx * cos_t - dy * sin_t;
+        y = cy + dx * sin_t + dy * cos_t;
+    }
+
+    let flip_h = adjustments
+        .get(geometry::FLIP_HORIZONTAL.name())
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    let flip_v = adjustments
+        .get(geometry::FLIP_VERTICAL.name())
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    if flip_h {
+        x = curr_w - x;
+    }
+    if flip_v {
+        y = curr_h - y;
+    }
+
+    let steps = adjustments
+        .get(geometry::ORIENTATION_STEPS.name())
+        .and_then(|v| v.as_u64())
+        .unwrap_or(0) as u8;
+    let inverse_steps = (4 - (steps % 4)) % 4;
+    for _ in 0..inverse_steps {
+        let new_x = curr_h - y;
+        let new_y = x;
+        x = new_x;
+        y = new_y;
+        std::mem::swap(&mut curr_w, &mut curr_h);
+    }
+
+    (x, y, curr_w, curr_h)
 }
 
 /// The CPU default raw curve of one channel value.

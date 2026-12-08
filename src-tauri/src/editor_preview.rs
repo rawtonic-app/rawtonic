@@ -610,10 +610,14 @@ fn build_reduced_preview_base(
             }
         }
     }
-    let retouched = if render_input.is_none() && crate::image_loader::has_base_retouch(adjustments)
+    let face_active = rawtonic_engine::face_retouch::is_active(adjustments);
+    let retouched = if render_input.is_none()
+        && crate::image_loader::retouch_needs_full_resolution(adjustments)
     {
+        let mut other_retouch = adjustments.clone();
+        other_retouch.as_object_mut().unwrap().remove("faceRetouch");
         Cow::Owned(
-            crate::image_loader::composite_patches_on_scaled_image(&reduced, adjustments, scale)
+            crate::image_loader::composite_patches_on_scaled_image(&reduced, &other_retouch, scale)
                 .map_err(|e| format!("Failed to composite retouching: {e}"))?,
         )
     } else {
@@ -642,6 +646,17 @@ fn build_reduced_preview_base(
         #[cfg(feature = "performance-profiling")]
         let _stage = crate::performance::PerformanceStage::new("preview_base_fringe");
         rawtonic_engine::edge_fringe::apply_for_recipe(warped, adjustments, scale)?
+    };
+    // Both Fit inputs have the same stage order. The face pass samples the
+    // displayed geometry and never changes the frame-wide fringe or noise
+    // calculation. Apply it before the viewport's orientation and crop.
+    let warped = if face_active {
+        let mut pixels = warped.into_owned().into_rgb32f();
+        let faces = rawtonic_engine::face_retouch::scaled_recipe(adjustments, f64::from(scale));
+        rawtonic_engine::face_retouch::apply_face_retouch_on_warped(&mut pixels, &faces, is_raw);
+        Cow::Owned(DynamicImage::ImageRgb32F(pixels))
+    } else {
+        warped
     };
     let blurred = crate::lens_blur::apply_lens_blur(warped, adjustments);
     let (transformed, _) = crate::adjustment_utils::apply_spatial_transformations(blurred, &scaled);
@@ -6736,7 +6751,6 @@ mod face_path_tests {
     use super::*;
 
     #[test]
-    #[ignore = "FACESH2 reproducer: requires a native GPU and currently fails"]
     fn closed_mouth_teeth_preserves_fit_base_at_color_zero() {
         let dims = (640, 480);
         let source = Arc::new(DynamicImage::ImageRgb32F(image::Rgb32FImage::from_fn(
@@ -6748,7 +6762,7 @@ mod face_path_tests {
             },
         )));
         let off = serde_json::json!({
-            "fringeVersion": 6, "colorNoiseReduction": 0, "lumaNoiseReduction": 0,
+            "fringeVersion": 1, "colorNoiseReduction": 0, "lumaNoiseReduction": 0,
             "lensDistortionEnabled": true, "lensDistortionAmount": 100,
             "lensDistortionParams": {"k1": -0.075, "model": 0}
         });
@@ -6758,7 +6772,6 @@ mod face_path_tests {
             "faces": [{"crop": [1.0, 0.0, 20.0, 0.0, 1.0, 20.0],
                        "size": 100, "eyeDistance": 80.0, "skin": ""}]
         });
-        let ctx = rawtonic_gpu::gpu_processing::GpuContext::headless().unwrap();
         let dim = 256;
         let scale = reduced_preview_scale(dims.0, dims.1, &off, dim).unwrap();
         let build = |recipe: &serde_json::Value, input: Option<&image::Rgb32FImage>| {
@@ -6773,25 +6786,17 @@ mod face_path_tests {
             with_teeth.as_rgb32f() == build(&off, None).as_rgb32f(),
             "the uncorrected base path itself is unchanged"
         );
+        let warped = apply_geometry_warp(Cow::Borrowed(source.as_ref()), &off, true).unwrap();
+        let input = rawtonic_engine::edge_fringe::apply_for_recipe(warped, &off, 1.0).unwrap();
+        let (w, h) = reduced_base_dims(dims, scale);
+        let input = rawtonic_engine::lanczos::resize_wide_gamut(input.as_rgb32f().unwrap(), w, h);
         let effective_base = |recipe: &serde_json::Value| {
             let adjustments = rawtonic_engine::image_processing::get_all_adjustments_from_json(
                 recipe, true, None,
             );
-            let input = crate::color_noise_view::applies(&adjustments, recipe, true).then(|| {
-                rawtonic_gpu::gpu_processing::color_noise_view::reduced_render_input(
-                    &ctx,
-                    &source,
-                    recipe,
-                    &adjustments.global,
-                    reduced_base_dims(dims, scale),
-                    &|| false,
-                    &|f| f(),
-                    None,
-                )
-                .unwrap()
-                .unwrap()
-            });
-            build(recipe, input.as_ref())
+            let input =
+                crate::color_noise_view::applies(&adjustments, recipe, true).then_some(&input);
+            build(recipe, input)
         };
         let baseline = effective_base(&off);
         let baseline = baseline.as_rgb32f().unwrap();
@@ -6802,6 +6807,203 @@ mod face_path_tests {
             .filter(|(x, y, p)| *x >= 160 && *y >= 120 && edited.get_pixel(*x, *y) != *p)
             .count();
         assert_eq!(outside_changed, 0, "pixels far from the face changed");
+        assert_eq!(
+            baseline.as_raw(),
+            edited.as_raw(),
+            "a closed mouth has no effect"
+        );
+
+        // The same base still shows a visible effect when there are teeth.
+        on["faceRetouch"]["faces"][0]["parsedTeeth"] =
+            serde_json::json!([[[35, 36], [104, 36], [104, 88], [35, 88]]]);
+        let open = effective_base(&on);
+        let open = open.as_rgb32f().unwrap();
+        let mut changed = 0;
+        for (x, y, pixel) in baseline.enumerate_pixels() {
+            if pixel != open.get_pixel(x, y) {
+                assert!(x < 70 && y < 60, "change outside the mouth at {x}, {y}");
+                changed += 1;
+            }
+        }
+        assert!(changed > 0, "visible teeth must respond");
+    }
+
+    /// Compare the production corrected Fit base and full export on a private RAW.
+    /// Use FACE_FIT_RAW and FACE_MODELS plus the local ONNX runtime.
+    #[test]
+    #[ignore = "needs a portrait RAW, the face models and a native GPU"]
+    fn face_fit_compares_to_a_reduced_export() {
+        use rawtonic_engine::image_loader::{BaseImageOptions, load_base_image_measured};
+        use rawtonic_engine::output_color_space::OutputColorSpace;
+        use rawtonic_engine::recipe_versions::RecipeVersions;
+        use rawtonic_export::export_processing::{
+            ExportSource, RenderEnv, prepare_export_source, process_image_for_export_pipeline,
+        };
+        use rawtonic_faces::portrait::PortraitModel;
+        use rawtonic_gpu::gpu_processing::{GpuContext, GpuProcessorSlot, RenderOutputPrecision};
+        use serde_json::json;
+
+        let path = std::env::var("FACE_FIT_RAW").expect("portrait RAW");
+        let models = std::path::PathBuf::from(std::env::var_os("FACE_MODELS").expect("models"));
+        let ctx = GpuContext::headless().unwrap();
+        let mut recipe = json!({
+            "renderVersion": 7, "fringeVersion": 6, "colorNoiseVersion": 11,
+            "colorNoiseReduction": 25, "lumaNoiseReduction": 0,
+        });
+        let (decoded, measures) = load_base_image_measured(
+            &std::fs::read(&path).unwrap(),
+            &path,
+            false,
+            &BaseImageOptions::default().for_recipe(&recipe, &path),
+            None,
+        )
+        .unwrap();
+        let source = Arc::new(decoded);
+        let dims = source.dimensions();
+        let image = rawtonic_faces::recipe::display_rgb8(&source, true);
+        let detector = rawtonic_faces::FaceModels::load(&models).unwrap();
+        let portrait = PortraitModel::from_dir(&models).unwrap();
+        let analysis = rawtonic_faces::analyze(&image, &detector).unwrap();
+        let faces =
+            rawtonic_faces::recipe::retouch_faces(&image, &analysis, Some(&portrait)).unwrap();
+        let face = faces
+            .iter()
+            .find(|face| {
+                face["parsedTeeth"]
+                    .as_array()
+                    .is_some_and(|loops| !loops.is_empty())
+            })
+            .expect("a face with visible teeth");
+        let bounds: [f64; 4] = serde_json::from_value(face["box"].clone()).unwrap();
+
+        let display_dim = 1024;
+        let scale = reduced_preview_scale(dims.0, dims.1, &recipe, display_dim).unwrap();
+        let adjustments =
+            rawtonic_engine::image_processing::get_all_adjustments_from_json(&recipe, true, None);
+        let input = rawtonic_gpu::gpu_processing::color_noise_view::reduced_render_input(
+            &ctx,
+            &source,
+            &recipe,
+            &adjustments.global,
+            reduced_base_dims(dims, scale),
+            &|| false,
+            &|work| work(),
+            None,
+        )
+        .unwrap()
+        .unwrap();
+        let fit_processor = GpuProcessorSlot::new(None);
+        let export_processor = GpuProcessorSlot::new(None);
+        let fit_cache = std::sync::Mutex::new(None);
+        let export_cache = std::sync::Mutex::new(None);
+        let env = |processor, image_cache| RenderEnv {
+            context: &ctx,
+            processor,
+            image_cache,
+            tonemapper_override: &|_| None,
+            load_lut: &|_| None,
+            render_inputs: None,
+        };
+        let render = |recipe: &serde_json::Value, source, env: &RenderEnv<'_>| {
+            process_image_for_export_pipeline(
+                &path,
+                source,
+                recipe,
+                &RecipeVersions::of(recipe, true),
+                env,
+                true,
+                "Face Fit measurement",
+                RenderOutputPrecision::SixteenBit,
+                OutputColorSpace::Srgb,
+            )
+            .unwrap()
+        };
+        let fit_recipe = json!({
+            "renderVersion": 7, "colorNoiseVersion": 11,
+            "colorNoiseReduction": 0, "lumaNoiseReduction": 0,
+        });
+        let mut baseline = None;
+        for (name, settings) in [
+            ("Off", json!({})),
+            ("Teeth 100", json!({"teethBrightness": 100})),
+            ("Shine 100", json!({"shine": 100})),
+            ("Blemishes 100", json!({"blemishes": 100})),
+            ("Texture -100", json!({"texture": -100})),
+        ] {
+            if name != "Off" {
+                recipe["faceRetouch"] = json!({
+                    "settings": settings, "faces": [face],
+                    "frame": rawtonic_engine::face_retouch::frame_key(&recipe),
+                    "irisDisk": rawtonic_faces::recipe::iris_disk(Some(&portrait)),
+                });
+            }
+            let base = build_reduced_preview_base(
+                &source,
+                1.0,
+                dims,
+                &recipe,
+                true,
+                display_dim,
+                scale,
+                false,
+                Some(&input),
+                None,
+            )
+            .unwrap();
+            let fit = render(
+                &fit_recipe,
+                ExportSource {
+                    pristine: base.image,
+                    patched: None,
+                    converted: false,
+                    measures,
+                    library: None,
+                },
+                &env(&fit_processor, &fit_cache),
+            );
+            let exported =
+                prepare_export_source(&path, Arc::clone(&source), measures, &recipe).unwrap();
+            let exported = render(&recipe, exported, &env(&export_processor, &export_cache));
+            let (w, h) = reduced_base_dims(dims, display_dim as f32 / dims.0.max(dims.1) as f32);
+            let shrink = |image: &DynamicImage| {
+                rawtonic_engine::lanczos::resize_exact(image, w, h).into_rgb8()
+            };
+            let (fit, exported) = (shrink(&fit), shrink(&exported));
+            let (sx, sy) = (
+                fit.width() as f64 / dims.0 as f64,
+                fit.height() as f64 / dims.1 as f64,
+            );
+            let in_face = |x: u32, y: u32| {
+                let (x, y) = (x as f64 / sx, y as f64 / sy);
+                (bounds[0]..bounds[0] + bounds[2]).contains(&x)
+                    && (bounds[1]..bounds[1] + bounds[3]).contains(&y)
+            };
+            let (mut sum, mut peak, mut count, mut moved) = (0u64, 0u8, 0u64, 0u64);
+            for (x, y, p) in fit.enumerate_pixels().filter(|(x, y, _)| in_face(*x, *y)) {
+                let q = exported.get_pixel(x, y);
+                if let Some(before) = baseline.as_ref() {
+                    let before: &image::RgbImage = before;
+                    moved += u64::from(before.get_pixel(x, y) != p);
+                }
+                for c in 0..3 {
+                    let diff = p[c].abs_diff(q[c]);
+                    sum += u64::from(diff);
+                    peak = peak.max(diff);
+                    count += 1;
+                }
+            }
+            assert!(count > 0);
+            println!(
+                "{name}: mean {:.4}, peak {peak}, {} face pixels, {moved} changed in Fit",
+                sum as f64 / count as f64,
+                count / 3
+            );
+            if name == "Off" {
+                baseline = Some(fit);
+            } else {
+                assert!(moved > 0, "{name} must change captured pixels");
+            }
+        }
     }
 
     #[test]

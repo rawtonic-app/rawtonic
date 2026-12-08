@@ -443,8 +443,8 @@ pub(crate) struct FitFrame<'a> {
 /// or the multi-scale filter the GPU build runs (version 11), with nothing a
 /// local layer adds to it, and there is something the view's own base
 /// leaves out (the filter or an edge-fringe pass); not with retouching
-/// composited into the base (AI patches, spots), which the view composites
-/// at its own scale.
+/// needing the full decode (AI patches, spots, red eyes). Face Retouch
+/// runs locally on the reduced input before the Fit view crops it.
 pub(crate) fn applies(
     adjustments: &AllAdjustments,
     recipe: &serde_json::Value,
@@ -459,7 +459,7 @@ pub(crate) fn applies(
                     .1
                     .gpu_pyramid))
         && (filtered || rawtonic_engine::recipe_versions::FringeVersion::of(recipe).enabled())
-        && !crate::image_loader::has_base_retouch(recipe)
+        && !crate::image_loader::retouch_needs_full_resolution(recipe)
         && !rawtonic_engine::negative::is_active(recipe)
         && adjustments.mask_adjustments
             [..(adjustments.mask_count as usize).min(adjustments.mask_adjustments.len())]
@@ -505,12 +505,22 @@ pub(crate) fn corrected_base(
             .map(|c| Arc::clone(&c.input))
     };
     let Some(input) = input else {
+        let recipe = match frame.recipe.as_object() {
+            Some(recipe) => serde_json::Value::Object(
+                recipe
+                    .iter()
+                    .filter(|(key, _)| key.as_str() != "faceRetouch")
+                    .map(|(key, value)| (key.clone(), value.clone()))
+                    .collect(),
+            ),
+            None => frame.recipe.clone(),
+        };
         view.want(Wanted {
             source,
             path: frame.path.to_string(),
             key,
             global: *global,
-            recipe: frame.recipe.clone(),
+            recipe,
             dims,
             frame: frame.number.map(|number| (number, refresh())),
         });
@@ -1175,7 +1185,8 @@ pub(crate) fn for_thumbnail(
     recipe: &serde_json::Value,
     is_raw: bool,
 ) -> Option<Arc<Rgb32FImage>> {
-    if !applies(adjustments, recipe, is_raw) {
+    // The thumbnail path does not apply Face Retouch on the corrected input.
+    if rawtonic_engine::face_retouch::is_active(recipe) || !applies(adjustments, recipe, is_raw) {
         return None;
     }
     let key = Key::of(&adjustments.global, recipe, is_raw);

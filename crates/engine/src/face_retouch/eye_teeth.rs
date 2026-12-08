@@ -36,10 +36,8 @@
 use image::Rgb32FImage;
 use rayon::prelude::*;
 use serde::Deserialize;
-use serde_json::Value;
 
 use super::{Amounts, decode, encode, smoothstep};
-use crate::spot_removal::to_base;
 
 /// Iris radius (render pixels) below which the eye masks come from the
 /// outlines alone.
@@ -207,10 +205,7 @@ struct Region {
 
 impl Region {
     fn new(loops: &[Vec<[f64; 2]>], place: &Placement) -> Option<Self> {
-        let outlines: Vec<Outline> = loops
-            .iter()
-            .filter_map(|l| Outline::new(l.iter().map(|&p| place.point(p)).collect()))
-            .collect();
+        let outlines: Vec<Outline> = loops.iter().filter_map(|l| place.outline(l)).collect();
         (!outlines.is_empty()).then_some(Self { outlines })
     }
 
@@ -286,8 +281,7 @@ fn recolour(rgb: [f32; 3], y_in: f32, y: f32, colour: impl Fn(usize, f32) -> f32
 
 /// What Eyes and Teeth need of one face, in base pixels.
 pub(super) struct Placement<'a> {
-    pub adjustments: &'a Value,
-    pub frame: (f64, f64),
+    pub map: &'a super::MapPoint<'a>,
     /// Base pixels per mask-frame pixel.
     pub scale: f64,
     /// Full-size pixels per mask-frame pixel (above 1 in a reduced
@@ -301,9 +295,18 @@ pub(super) struct Placement<'a> {
 }
 
 impl Placement<'_> {
-    fn point(&self, p: [f64; 2]) -> [f32; 2] {
-        let (x, y) = to_base(self.adjustments, self.frame, p[0], p[1]);
-        [x as f32, y as f32]
+    fn point(&self, p: [f64; 2]) -> Option<[f32; 2]> {
+        let (x, y) = (self.map)(p[0], p[1])?;
+        Some([x as f32, y as f32])
+    }
+
+    fn outline(&self, points: &[[f64; 2]]) -> Option<Outline> {
+        Outline::new(
+            points
+                .iter()
+                .map(|&p| self.point(p))
+                .collect::<Option<_>>()?,
+        )
     }
 }
 
@@ -733,7 +736,9 @@ fn retouch_eye(
     tune: &Tuning,
 ) {
     let [ix, iy, ir] = eye.iris;
-    let [cx, cy] = place.point([ix, iy]);
+    let Some([cx, cy]) = place.point([ix, iy]) else {
+        return;
+    };
     let r = (ir * place.scale) as f32;
     // By the full-size iris, so a reduced preview fades exactly as the
     // export does.
@@ -741,7 +746,7 @@ fn retouch_eye(
     if fade <= 0.0 {
         return;
     }
-    let Some(lid) = Outline::new(eye.lid.iter().map(|&p| place.point(p)).collect()) else {
+    let Some(lid) = place.outline(&eye.lid) else {
         return;
     };
     let parsed = match (&eye.parsed_eye, &eye.parsed_iris) {
@@ -936,7 +941,7 @@ fn retouch_teeth(
     amounts: &Amounts,
     tune: &Tuning,
 ) {
-    let Some(outline) = Outline::new(mouth.iter().map(|&p| place.point(p)).collect()) else {
+    let Some(outline) = place.outline(mouth) else {
         return;
     };
     let feather = (0.01 * place.eye_distance).max(1.0);
@@ -1073,6 +1078,7 @@ fn whiten_teeth(
 mod tests {
     use super::*;
     use crate::face_retouch::apply_face_retouch;
+    use serde_json::Value;
     use serde_json::json;
 
     const SKIN: [f32; 3] = [0.30, 0.19, 0.13];

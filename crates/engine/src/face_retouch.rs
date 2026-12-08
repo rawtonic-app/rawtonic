@@ -40,7 +40,10 @@ use rayon::prelude::*;
 use serde::Deserialize;
 use serde_json::Value;
 
+use crate::image_processing::{WarpPoints, geometry_params_for, inverse_spatial_point};
 use crate::spot_removal::{mask_frame, to_base};
+
+type MapPoint<'a> = dyn Fn(f64, f64) -> Option<(f64, f64)> + 'a;
 
 mod eye_teeth;
 mod protect;
@@ -1079,7 +1082,7 @@ fn heal_blemish(image: &Rgb32FImage, cx: f64, cy: f64, r: f64) -> Option<HealPat
 
 /// The face's crop → base-image map: the stored crop → mask-frame map
 /// followed by the geometry back to base pixels, fitted on a 5 × 5 grid.
-fn crop_to_base(face: &RetouchFace, adjustments: &Value, frame: (f64, f64)) -> Option<Affine> {
+fn crop_to_base(face: &RetouchFace, map: &MapPoint<'_>) -> Option<Affine> {
     let crop = Affine(face.crop);
     let n = face.size as f64;
     let mut pairs = Vec::with_capacity(25);
@@ -1087,7 +1090,7 @@ fn crop_to_base(face: &RetouchFace, adjustments: &Value, frame: (f64, f64)) -> O
         for i in 0..5 {
             let (u, v) = (n * i as f64 / 4.0, n * j as f64 / 4.0);
             let (mx, my) = crop.apply(u, v);
-            pairs.push(((u, v), to_base(adjustments, frame, mx, my)));
+            pairs.push(((u, v), map(mx, my)?));
         }
     }
     Affine::fit(&pairs)
@@ -1501,16 +1504,56 @@ pub fn apply_face_retouch(image: &mut Rgb32FImage, adjustments: &Value) -> bool 
     let Some(placement) = placement(&retouch, adjustments) else {
         return false;
     };
-    let adjustments = placement.as_ref();
-    let frame = mask_frame(adjustments, image.width(), image.height());
-    let protection = protect::Protection::new(image, &retouch.protect, adjustments, frame);
+    let frame = mask_frame(&placement, image.width(), image.height());
+    apply_in_frame(image, &retouch, &|x, y| {
+        Some(to_base(&placement, frame, x, y))
+    })
+}
+
+/// Retouch the Fit preview's already warped input before orientation,
+/// straightening and crop. The face pass writes only where its local masks
+/// have effect. If the lens or perspective changed since detection, carry
+/// points from the stored warp through the decode into the displayed warp.
+pub fn apply_face_retouch_on_warped(image: &mut Rgb32FImage, adjustments: &Value, is_raw: bool) {
+    let Some(retouch) = from_adjustments(adjustments) else {
+        return;
+    };
+    let Some(placement) = placement(&retouch, adjustments) else {
+        return;
+    };
+    let (w, h) = image.dimensions();
+    let frame = mask_frame(&placement, w, h);
+    let warp_changed = crate::cache_utils::GEOMETRY_KEYS.iter().any(|key| {
+        !COLOUR_ONLY_KEYS.contains(key)
+            && placement.get(*key).filter(|value| !value.is_null())
+                != adjustments.get(*key).filter(|value| !value.is_null())
+    });
+    if warp_changed {
+        let stored = WarpPoints::new(&geometry_params_for(&placement, is_raw), w, h);
+        let current = WarpPoints::new(&geometry_params_for(adjustments, is_raw), w, h);
+        apply_in_frame(image, &retouch, &|x, y| {
+            let (x, y, _, _) = inverse_spatial_point(x, y, frame.0, frame.1, &placement);
+            let (x, y) = stored.to_source(x as f32, y as f32)?;
+            let (x, y) = current.to_output(x, y)?;
+            (x.is_finite() && y.is_finite()).then_some((x.into(), y.into()))
+        });
+    } else {
+        apply_in_frame(image, &retouch, &|x, y| {
+            let (x, y, _, _) = inverse_spatial_point(x, y, frame.0, frame.1, &placement);
+            Some((x, y))
+        });
+    }
+}
+
+fn apply_in_frame(image: &mut Rgb32FImage, retouch: &FaceRetouch, map: &MapPoint<'_>) -> bool {
+    let protection = protect::Protection::new(image, &retouch.protect, map);
     let mut changed = false;
     for face in retouch.faces.iter().filter(|f| f.enabled) {
         let amounts = face.settings.over(retouch.settings).amounts();
         if amounts.is_zero() && face.added.is_empty() {
             continue;
         }
-        let Some(to_base_map) = crop_to_base(face, adjustments, frame) else {
+        let Some(to_base_map) = crop_to_base(face, map) else {
             continue;
         };
         let crop_scale = Affine(face.crop).scale();
@@ -1522,9 +1565,9 @@ pub fn apply_face_retouch(image: &mut Rgb32FImage, adjustments: &Value) -> bool 
         let spots: Vec<(f64, f64, f64)> =
             selected_blemishes(face, amounts.blemishes, amounts.include_neck)
                 .iter()
-                .map(|b| {
-                    let (bx, by) = to_base(adjustments, frame, b.x, b.y);
-                    (bx, by, b.r * base_per_mask)
+                .filter_map(|b| {
+                    let (bx, by) = map(b.x, b.y)?;
+                    Some((bx, by, b.r * base_per_mask))
                 })
                 .collect();
         heal_blemishes(image, &spots, retouch.draft);
@@ -1542,8 +1585,7 @@ pub fn apply_face_retouch(image: &mut Rgb32FImage, adjustments: &Value) -> bool 
                 face.mouth.as_deref(),
                 face.parsed_teeth.as_deref(),
                 &eye_teeth::Placement {
-                    adjustments,
-                    frame,
+                    map,
                     scale: base_per_mask,
                     full_size: 1.0 / retouch.preview_scale.filter(|&s| s > 0.0).unwrap_or(1.0),
                     eye_distance: (face.eye_distance * base_per_mask) as f32,
