@@ -525,7 +525,11 @@ export function useAiModelLifecycle(develop: boolean) {
   }, [develop, masksPanelOpen, photoDecoded, photoPath]);
   // The backend keeps the models longer while the masking tools are open
   // (`ai_lifecycle::IDLE_UNLOAD_TOOLS_CLOSED` otherwise, WINMEM1).
-  const maskingToolsOpen = develop && masksPanelOpen;
+  // A selected layer keeps the Masks panel on the Detail, Color and Retouch
+  // tabs (their sliders act on the layer), but nothing there uses the models:
+  // those tabs count as closed (`maskOverlayOutsideMaskTab`, MASKUN1).
+  const outsideMaskTab = useEditorStore((s) => s.maskOverlayOutsideMaskTab);
+  const maskingToolsOpen = develop && masksPanelOpen && !outsideMaskTab;
   useEffect(() => {
     invoke(Invokes.NoteAiMaskingTools, { open: maskingToolsOpen }).catch((err) =>
       console.error('Failed to report the masking tools:', err)

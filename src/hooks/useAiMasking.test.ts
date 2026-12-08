@@ -1983,6 +1983,27 @@ describe('masking models loaded with Develop and dropped again', () => {
     ]);
   });
 
+  it('counts the Masks panel as closed on the tabs outside Adjust and Layers, where a selected layer keeps it (MASKUN1)', () => {
+    invoke.mockResolvedValue(null);
+    useUIStore.setState({ activePanel: Panel.Adjustments });
+    useEditorStore.setState({ maskOverlayOutsideMaskTab: false });
+    renderHook(() => useAiModelLifecycle(true));
+    // The Layers tab with a selected layer: open.
+    act(() => useUIStore.setState({ activePanel: Panel.Masks }));
+    // Detail tab with the layer still selected: the panel stays Masks, the tab
+    // is outside the mask tabs (StudioDevelop sets the flag).
+    act(() => useEditorStore.setState({ maskOverlayOutsideMaskTab: true }));
+    // Back to Layers: open again.
+    act(() => useEditorStore.setState({ maskOverlayOutsideMaskTab: false }));
+    expect(calls('note_ai_masking_tools').map(([, args]) => args)).toEqual([
+      { open: false },
+      { open: true },
+      { open: false },
+      { open: true }
+    ]);
+    useEditorStore.setState({ maskOverlayOutsideMaskTab: false });
+  });
+
   it('reports masking use to the backend at most every half minute', () => {
     invoke.mockResolvedValue(null);
     const start = Date.now();
