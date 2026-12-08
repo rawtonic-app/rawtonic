@@ -2528,4 +2528,51 @@ mod tests {
     fn original_level() -> f32 {
         0.18 + 0.008
     }
+
+    /// FACESH1: pixels outside every face's crop keep their exact values,
+    /// whichever slider moves. A face retouch's export still differs from
+    /// the one without it by up to a few codes across the frame; that comes
+    /// from the render (the colour noise reduction takes its noise from the
+    /// retouched photo), not from this pass (notes: benchmark-results/
+    /// facesh1-2026-12-08).
+    #[test]
+    fn pixels_outside_the_faces_crop_stay_bit_identical() {
+        let (w, h) = (400u32, 360u32);
+        // Skin with highlights, so Shine, Blemishes and Contouring have work.
+        let image = Rgb32FImage::from_fn(w, h, |x, y| {
+            let t = (((x * 7 + y * 13) % 5) as f32 - 2.0) * 0.004;
+            let glare = if (x / 9 + y / 11) % 4 == 0 { 0.3 } else { 0.0 };
+            let s = (x as f32 / 31.0).sin() * (y as f32 / 23.0).cos() * 0.03;
+            image::Rgb([0.3 + t + glare + s, 0.22 + t + glare, 0.18 + t + glare])
+        });
+        for (name, settings) in [
+            ("shine", json!({"shine": 100})),
+            ("blemishes", json!({"blemishes": 100})),
+            ("evenSkin", json!({"evenSkin": 100})),
+            ("texture", json!({"texture": 100})),
+            ("contouring", json!({"contouring": 100})),
+            ("darkCircles", json!({"darkCircles": 100})),
+            ("neck", json!({"evenSkin": 100, "includeNeck": true})),
+        ] {
+            // The crop covers the photo's top-left 200 × 200 pixels.
+            let r = recipe(vec![face(vec![], Settings::default())], settings);
+            let mut retouched = image.clone();
+            assert!(apply_face_retouch(&mut retouched, &r), "{name}");
+            let mut differing = 0usize;
+            let mut worst = 0.0f32;
+            let mut inside = 0usize;
+            for (x, y, p) in image.enumerate_pixels() {
+                let q = retouched.get_pixel(x, y);
+                let d = (0..3).map(|c| (p[c] - q[c]).abs()).fold(0.0, f32::max);
+                if x < 200 && y < 200 {
+                    inside += usize::from(d > 0.0);
+                } else if d > 0.0 {
+                    differing += 1;
+                    worst = worst.max(d);
+                }
+            }
+            assert!(inside > 0, "{name}: the retouch changed nothing");
+            assert_eq!(differing, 0, "{name}: worst {worst}");
+        }
+    }
 }
