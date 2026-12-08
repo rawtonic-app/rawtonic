@@ -1030,8 +1030,13 @@ pub(crate) async fn reserve_denoise_load(
 /// included (the CLI's way).
 const FAST_DENOISE_CHECK_BYTES: u64 = 800 * MB;
 const XTRANS_DENOISE_CHECK_BYTES: u64 = 1_000 * MB;
-// AIMEMR10W: the Windows Full inline check peaked at 4,585 MB in one
-// forced WebGPU run (notes: benchmark-results/aimemr10w-2026-12-08/REPORT.md).
+// Use 4,600 MB for the shared Full check estimate to cover the largest
+// observed check so far. AIMEMR10W measured one Windows run with a 15.5 GB
+// machine, Radeon 680M and WebGPU forced, on a 26 MP Bayer photo without
+// a saved GPU verdict. The broker observed +4,585 MB while the inline
+// check held 4,000 MB for 16.7 s (CPU then GPU), with 6.3 GB free at start.
+// This is evidence for the inline case only; idle and discrete Windows
+// GPU checks were not measured. See notes: benchmark-results/aimemr10w-2026-12-08/REPORT.md.
 const FULL_DENOISE_CHECK_BYTES: u64 = 4_600 * MB;
 
 /// A provisional reserve for checks without their own RSS measurements.
