@@ -6758,6 +6758,7 @@ mod face_path_tests {
             "faces": [{"crop": [1.0, 0.0, 20.0, 0.0, 1.0, 20.0],
                        "size": 100, "eyeDistance": 80.0, "skin": ""}]
         });
+        let ctx = rawtonic_gpu::gpu_processing::GpuContext::headless().unwrap();
         let dim = 256;
         let scale = reduced_preview_scale(dims.0, dims.1, &off, dim).unwrap();
         let build = |recipe: &serde_json::Value, input: Option<&image::Rgb32FImage>| {
@@ -6772,7 +6773,6 @@ mod face_path_tests {
             with_teeth.as_rgb32f() == build(&off, None).as_rgb32f(),
             "the uncorrected base path itself is unchanged"
         );
-        let ctx = rawtonic_gpu::gpu_processing::GpuContext::headless().unwrap();
         let effective_base = |recipe: &serde_json::Value| {
             let adjustments = rawtonic_engine::image_processing::get_all_adjustments_from_json(
                 recipe, true, None,
