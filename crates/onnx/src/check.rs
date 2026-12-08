@@ -260,21 +260,22 @@ enum GpuEnd<S, O> {
 /// Makes the GPU session (`create`; its creation may compile shaders) and
 /// runs the check's GPU runs (`run`) on a thread of its own, and waits at
 /// most `limit`. When `stop` stops it, it still waits for the thread up to
-/// the limit, so a stopped check never leaves its GPU work running beside
-/// the next one.
+/// the limit. If the thread is left behind, it keeps its share of the
+/// reservation until it exits.
 fn gpu_runs<S, O>(
     create: impl FnOnce() -> Result<S> + Send + 'static,
     run: impl Fn(&mut S) -> Result<O> + Send + 'static,
     cpu: Duration,
     limit: Duration,
     stop: &Arc<Stop>,
+    held: CheckHeld,
 ) -> Result<GpuEnd<S, O>>
 where
     S: Send + 'static,
     O: Send + 'static,
 {
     let epoch = Instant::now();
-    gpu_runs_on(create, run, cpu, limit, stop, move || epoch.elapsed())
+    gpu_runs_on(create, run, cpu, limit, stop, held, move || epoch.elapsed())
 }
 
 /// [`gpu_runs`] with the clock that times the runs (time since a fixed
@@ -285,6 +286,7 @@ fn gpu_runs_on<S, O>(
     cpu: Duration,
     limit: Duration,
     stop: &Arc<Stop>,
+    held: CheckHeld,
     now: impl Fn() -> Duration + Send + 'static,
 ) -> Result<GpuEnd<S, O>>
 where
@@ -296,10 +298,13 @@ where
     std::thread::Builder::new()
         .name("ai-gpu-check".to_string())
         .spawn(move || {
+            // A timed-out worker can still allocate until its GPU calls return.
+            let _held = held;
+            let run_on_gpu = run;
             let runs = (|| {
                 let mut gpu = create()?;
                 let t = now();
-                let outputs = run(&mut gpu)?;
+                let outputs = run_on_gpu(&mut gpu)?;
                 let first = now().saturating_sub(t);
                 // The first GPU run may include its shader compiles: time a
                 // warm one, unless the first was too slow to be accepted.
@@ -308,7 +313,7 @@ where
                     && !stopped.stopped()
                 {
                     let t = now();
-                    run(&mut gpu)?;
+                    run_on_gpu(&mut gpu)?;
                     Some(now().saturating_sub(t))
                 } else {
                     None
@@ -455,7 +460,7 @@ fn measure(
         &Mutex<Option<Arc<CpuRun>>>,
         impl FnOnce() -> Option<Arc<Held<Session>>>,
     ),
-    stop: &Arc<Stop>,
+    (stop, held): (&Arc<Stop>, CheckHeld),
     times: &mut String,
 ) -> Result<Measured> {
     let known = cpu_done.lock().unwrap().clone();
@@ -476,20 +481,21 @@ fn measure(
     let (gpu_path, gpu_device) = (path.to_path_buf(), device.clone());
     let create = move || crate::session(&gpu_path, kind, Some(&gpu_device));
     *times = format!("CPU {} ms", cpu.time.as_millis());
-    let (gpu, (outputs, first, warm)) = match gpu_runs(create, run, cpu.time, CHECK_LIMIT, stop)? {
-        GpuEnd::Ran(gpu, runs) => (gpu, runs),
-        GpuEnd::Failed(e) => return Err(e),
-        GpuEnd::Stopped => return Ok(Measured::Stopped),
-        GpuEnd::TimedOut => {
-            return Ok(Measured::Refused(
-                Verdict::Slower,
-                anyhow!(
-                    "its runs on this device did not finish in {} s and were left behind",
-                    CHECK_LIMIT.as_secs()
-                ),
-            ));
-        }
-    };
+    let (gpu, (outputs, first, warm)) =
+        match gpu_runs(create, run, cpu.time, CHECK_LIMIT, stop, held)? {
+            GpuEnd::Ran(gpu, runs) => (gpu, runs),
+            GpuEnd::Failed(e) => return Err(e),
+            GpuEnd::Stopped => return Ok(Measured::Stopped),
+            GpuEnd::TimedOut => {
+                return Ok(Measured::Refused(
+                    Verdict::Slower,
+                    anyhow!(
+                        "its runs on this device did not finish in {} s and were left behind",
+                        CHECK_LIMIT.as_secs()
+                    ),
+                ));
+            }
+        };
     times.push_str(&format!(", GPU {} ms", first.as_millis()));
     if let Some(warm) = warm {
         times.push_str(&format!(", warm GPU {} ms", warm.as_millis()));
@@ -582,7 +588,7 @@ pub(crate) fn check(
         kind,
         device,
         (&Mutex::new(None), || None),
-        &never,
+        (&never, None),
         &mut times,
     );
     match conclude(
@@ -614,7 +620,7 @@ pub(crate) struct Job {
 
 /// What an idle check holds while it runs (`IdleCheckHold`; `None`:
 /// nothing).
-type CheckHeld = Option<Box<dyn std::any::Any + Send>>;
+type CheckHeld = Option<Arc<dyn std::any::Any + Send + Sync>>;
 
 /// `Ok` with what the check holds to go on; else `Ran::Later`: not now, or
 /// stopped while its hold waited. Either way it goes behind the other
@@ -648,7 +654,7 @@ fn run_job(job: &Job, stop: &Arc<Stop>) -> Ran {
         kind: job.kind,
         provider: job.device.provider,
     };
-    let _held = match hold_for(&check, crate::IDLE_CHECK_HOLD.get().copied(), stop) {
+    let held = match hold_for(&check, crate::IDLE_CHECK_HOLD.get().copied(), stop) {
         Ok(held) => held,
         Err(ran) => return ran,
     };
@@ -668,7 +674,7 @@ fn run_job(job: &Job, stop: &Arc<Stop>) -> Ran {
         job.kind,
         &job.device,
         (&job.cpu, || waiting_cpu_session(&key)),
-        stop,
+        (stop, held.clone()),
         &mut times,
     );
     let stopped = matches!(result, Ok(Measured::Stopped));
@@ -859,7 +865,7 @@ mod tests {
                 (ModelKind::Denoise, Provider::Cuda)
             );
             assert!(!stopped());
-            IdleCheckStart::Now(Some(Box::new(7u32)))
+            IdleCheckStart::Now(Some(Arc::new(7u32)))
         }
         let held = hold_for(&check, Some(granted), &stop).expect("goes on");
         assert_eq!(held.unwrap().downcast_ref::<u32>(), Some(&7));
@@ -900,7 +906,7 @@ mod tests {
             stop: Arc<dyn Fn() + Send + Sync>,
         ) -> IdleCheckStart {
             stop();
-            IdleCheckStart::Now(Some(Box::new(7u32)))
+            IdleCheckStart::Now(Some(Arc::new(7u32)))
         }
         assert!(matches!(
             hold_for(&check, Some(granted_as_stopped), &Stop::new()),
@@ -1017,7 +1023,14 @@ mod tests {
 
     #[test]
     fn a_stalled_gpu_check_is_left_behind() {
-        let (_never, hang) = std::sync::mpsc::channel::<()>();
+        struct Hold(std::sync::mpsc::Sender<()>);
+        impl Drop for Hold {
+            fn drop(&mut self) {
+                let _ = self.0.send(());
+            }
+        }
+        let (released, release) = std::sync::mpsc::channel();
+        let (resume, hang) = std::sync::mpsc::channel::<()>();
         let hang = Mutex::new(hang);
         let started = Instant::now();
         let end = gpu_runs(
@@ -1029,10 +1042,17 @@ mod tests {
             Duration::from_millis(10),
             Duration::from_millis(200),
             &Stop::new(),
+            Some(Arc::new(Hold(released))),
         )
         .unwrap();
         assert!(matches!(end, GpuEnd::TimedOut));
         assert!(started.elapsed() < Duration::from_secs(2));
+        assert!(matches!(
+            release.try_recv(),
+            Err(std::sync::mpsc::TryRecvError::Empty)
+        ));
+        resume.send(()).unwrap();
+        release.recv_timeout(Duration::from_secs(2)).unwrap();
     }
 
     /// A session whose creation hangs (shader compiles) is bounded too.
@@ -1048,6 +1068,7 @@ mod tests {
             Duration::from_millis(10),
             Duration::from_millis(200),
             &Stop::new(),
+            None,
         )
         .unwrap();
         assert!(matches!(end, GpuEnd::TimedOut));
@@ -1080,6 +1101,7 @@ mod tests {
             Duration::from_millis(1),
             Duration::from_secs(5),
             &stop,
+            None,
         )
         .unwrap();
         assert!(matches!(end, GpuEnd::Stopped));
@@ -1110,6 +1132,7 @@ mod tests {
             Duration::from_millis(300),
             Duration::from_secs(5),
             &Stop::new(),
+            None,
             move || Duration::from_millis(reads.load(std::sync::atomic::Ordering::SeqCst)),
         )
         .unwrap() else {
@@ -1135,6 +1158,7 @@ mod tests {
             Duration::from_millis(20),
             Duration::from_secs(5),
             &Stop::new(),
+            None,
         )
         .unwrap() else {
             panic!("the runs did not finish");
@@ -1328,6 +1352,7 @@ mod tests {
             Duration::from_millis(10),
             Duration::from_secs(10),
             &Stop::new(),
+            None,
         )
         .unwrap();
         assert!(matches!(end, GpuEnd::Ran(_, ("gpu", _, _))));

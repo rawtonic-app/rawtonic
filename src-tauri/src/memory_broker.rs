@@ -606,8 +606,9 @@ const AI_DENOISE_EVERY_RUN_XTRANS_BYTES: u64 = 300 * MB;
 /// What the Fast network takes again in a later run, beyond its per-pixel
 /// part, after its first run's working memory was kept: on ONNX Runtime's
 /// CPU provider Develop's later runs of a 24.3 MP NEF grew the app by
-/// 1.10–1.14 GB (WINMEM1X 2 runs, WINMEM1C 5 runs) against the 0.97 GB of
-/// its 40 bytes per pixel (+13 to +17 %) → 200 MB. With CUDA they stayed
+/// 1106–1139 MB against a 973 MB hold (+13–17%); with the extra 200 MB
+/// the validation held 1173 MB and measured 1105 MB. See notes:
+/// benchmark-results/winmem1c-2026-12-07/REPORT.md. With CUDA they stayed
 /// within the per-pixel parts (0.90–0.96 GB, WINMEM1C). macOS unchanged
 /// (not measured there).
 #[cfg(not(target_os = "macos"))]
@@ -916,8 +917,9 @@ const FULL_DENOISE_LOAD_CPU_BYTES: u64 = 150 * MB;
 
 /// What loading the X-Trans network adds in a fresh process, measured as
 /// the Full one (WINMEM1C, Linux, 3 runs each, the verdict saved): 642 MB
-/// with CUDA and 137 MB on the CPU. It stays loaded with its denoiser (the
-/// app ~0.3 GB above its start after a run on the CPU, WINMEM1X).
+/// with CUDA and 137 MB on the CPU, below the 750/150 MB holds. See notes:
+/// benchmark-results/winmem1c-2026-12-07/REPORT.md. It stays loaded with its
+/// denoiser (the app ~0.3 GB above its start after a CPU run, WINMEM1X).
 const XTRANS_DENOISE_LOAD_CUDA_BYTES: u64 = 750 * MB;
 const XTRANS_DENOISE_LOAD_CPU_BYTES: u64 = 150 * MB;
 
@@ -987,34 +989,27 @@ const FAST_DENOISE_CHECK_BYTES: u64 = 800 * MB;
 const XTRANS_DENOISE_CHECK_BYTES: u64 = 1_000 * MB;
 const FULL_DENOISE_CHECK_BYTES: u64 = 4_000 * MB;
 
-/// What an idle GPU check of the model file `file` holds: AI Denoise's
-/// networks off macOS (no check runs there: Core ML has none, and ONNX
-/// Runtime has no GPU provider there); nothing for other models (not
-/// measured).
-fn idle_check_bytes(file: &str, macos: bool) -> u64 {
-    if macos {
-        return 0;
-    }
-    match file {
-        rawtonic_denoise::ONNX_MODEL => FULL_DENOISE_CHECK_BYTES,
-        rawtonic_denoise::FAST_ONNX_MODEL => FAST_DENOISE_CHECK_BYTES,
-        rawtonic_denoise::XTRANS_ONNX_MODEL => XTRANS_DENOISE_CHECK_BYTES,
-        _ => 0,
-    }
-}
-
-/// The request an idle GPU check of `file` waits for (`idle_check_bytes`):
-/// work nobody asked for (P3), one at a time beside other such work. It
-/// leaves no click reserve: any click or edit stops the check and frees its
-/// memory (`rawtonic_onnx::note_activity`, a model's load or run). None
-/// when it holds nothing.
+/// Each network has its own label so the broker corrects its estimate using
+/// its own peaks. Checks go ahead only when they fit and yield to active work.
 fn idle_check_request(file: &str, macos: bool) -> Option<Request> {
-    let bytes = idle_check_bytes(file, macos);
-    (bytes > 0).then(|| {
-        Request::new(Class::Speculative, "AI Denoise GPU check", bytes)
+    if macos {
+        return None;
+    }
+    let (label, bytes) = match file {
+        rawtonic_denoise::ONNX_MODEL => ("AI Denoise GPU check (Full)", FULL_DENOISE_CHECK_BYTES),
+        rawtonic_denoise::FAST_ONNX_MODEL => {
+            ("AI Denoise GPU check (Fast)", FAST_DENOISE_CHECK_BYTES)
+        }
+        rawtonic_denoise::XTRANS_ONNX_MODEL => {
+            ("AI Denoise GPU check (X-Trans)", XTRANS_DENOISE_CHECK_BYTES)
+        }
+        _ => return None,
+    };
+    Some(
+        Request::new(Class::Speculative, label, bytes)
             .only_when_it_fits()
-            .exclusive()
-    })
+            .exclusive(),
+    )
 }
 
 /// How long an idle check waits for its memory before it goes behind the
@@ -1048,7 +1043,7 @@ fn hold_idle_check(
         Some(stop),
         Some(IDLE_CHECK_WAIT),
     ) {
-        Ok(granted) => IdleCheckStart::Now(Some(Box::new(granted.reservation))),
+        Ok(granted) => IdleCheckStart::Now(Some(Arc::new(granted.reservation))),
         // Stopped meanwhile (the check sees it), or not free in time.
         Err(_) => IdleCheckStart::Later,
     }
@@ -3885,7 +3880,7 @@ mod tests {
             assert_eq!(warm, per_pixel);
         } else {
             assert_eq!(warm, per_pixel + 200 * MB);
-            assert!(warm > 1_140 * MB, "above the largest measured later run");
+            assert!(warm >= 1_139 * MB, "covers the largest measured later run");
             let photo = |warm| ExportPhoto {
                 pixels: Some(px),
                 recipes: 1,
@@ -3907,6 +3902,9 @@ mod tests {
     /// (642 MB measured with CUDA, 137 MB on the CPU); none on macOS.
     #[test]
     fn the_xtrans_load_is_reserved() {
+        // WINMEM1C load probe with a saved provider verdict.
+        assert!(denoise_load_bytes(DenoiseLoad::XTrans, false, true) >= 137 * MB);
+        assert!(denoise_load_bytes(DenoiseLoad::XTrans, false, false) >= 642 * MB);
         assert_eq!(
             denoise_load_bytes(DenoiseLoad::XTrans, false, true),
             150 * MB
@@ -3931,9 +3929,11 @@ mod tests {
                 XTRANS_DENOISE_CHECK_BYTES,
             ),
         ];
+        let mut labels = std::collections::HashSet::new();
         for (file, bytes) in files {
             let request = idle_check_request(file, false).expect(file);
             assert_eq!(request.need, bytes);
+            assert!(labels.insert(request.label), "shared label for {file}");
             assert_eq!(request.class, Class::Speculative);
             assert!(request.fits_only && request.exclusive);
             assert_eq!(request.reserve, 0, "a click stops the check: no reserve");

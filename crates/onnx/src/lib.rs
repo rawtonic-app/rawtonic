@@ -422,7 +422,7 @@ pub struct IdleCheck<'a> {
 /// Whether an idle GPU check starts (`IdleCheckHold`).
 pub enum IdleCheckStart {
     /// Now, holding this (if anything) until it ends.
-    Now(Option<Box<dyn std::any::Any + Send>>),
+    Now(Option<Arc<dyn std::any::Any + Send + Sync>>),
     /// Not now (its memory is not free): it is queued again behind the
     /// other checks, so they are not held up by it.
     Later,
