@@ -78,9 +78,16 @@ export default function StudioLandscapeMask({ sub, setParameters, onInteraction 
         </p>
       )}
       {error && (
-        <p className="studio-hint" role="alert">
-          {error}
-        </p>
+        <>
+          <p className="studio-hint" role="alert">
+            {error}
+          </p>
+          {/* The layer stays so this can be asked again (offline on first use);
+              it is deleted like any layer. */}
+          <button type="button" className="studio-button" onClick={() => setAttempt((n) => n + 1)}>
+            {t('studio.landscape.retry')}
+          </button>
+        </>
       )}
       {parts.length === 0 && shares !== null && (
         <p className="studio-hint" role="note">

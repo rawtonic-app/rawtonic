@@ -4270,7 +4270,8 @@
         "vegetation": "Vegetation",
         "water": "Wasser"
       },
-      "partsAria": "Teile der Landschaft"
+      "partsAria": "Teile der Landschaft",
+      "retry": "Erneut versuchen"
     },
     "layers": {
       "bandWidth": "Bandbreite",
