@@ -802,6 +802,130 @@ mod rawtonic_tests {
     }
   }
 
+  /// A dummy decode (frame geometry only, no samples) of a rotated SuperCCD
+  /// RAF is an `Err`, never a panic (SF14, follow-up of the review of
+  /// PR #1465). Without the early return the dummy path reaches
+  /// `rotate_image`, whose `PixU16::pixels()` guards initialization with
+  /// `debug_assert!`. The export run that reported SF14 logged 15 panics on
+  /// the S2Pro sample, so it was a build with debug assertions; with debug
+  /// assertions off the assert is compiled out, `pixels()` returns the empty
+  /// slice of the uninitialized image and `rotate_image` skips its sample
+  /// loops for `dummy`, so the caller silently gets a dummy frame in rotated
+  /// dimensions instead of its previous fallback. The early return avoids
+  /// both.
+  ///
+  /// The rotated bodies are taken from the camera database rather than one
+  /// model, because the early return covers all of them. The private fixtures
+  /// with real frames are not committed, so this builds the frame geometry
+  /// (an IFD with a 64x64 16-bit strip) by hand: it covers the early return
+  /// and its limit to the rotated layout, not the sample layout of a real
+  /// rotated file.
+  #[test]
+  fn a_dummy_decode_of_a_rotated_raf_is_an_error() {
+    use super::{FujiIFD, RafDecoder};
+    use crate::bits::Endian;
+    use crate::decoders::{Decoder, RawDecodeParams};
+    use crate::formats::tiff::{Entry, IFD, Value};
+    use crate::rawsource::RawSource;
+    use std::collections::BTreeMap;
+    use std::sync::Arc;
+
+    fn ifd(entries: &[(u16, Value)]) -> IFD {
+      let entries: BTreeMap<u16, Entry> = entries
+        .iter()
+        .map(|(tag, value)| {
+          (
+            *tag,
+            Entry {
+              tag: *tag,
+              value: value.clone(),
+              embedded: None,
+            },
+          )
+        })
+        .collect();
+      IFD {
+        offset: 0,
+        base: 0,
+        corr: 0,
+        next_ifd: 0,
+        entries,
+        endian: Endian::Little,
+        sub: Default::default(),
+        chain: Default::default(),
+      }
+    }
+
+    /// A decoder whose frame geometry is a 64x64 16-bit strip.
+    fn decoder<'a>(loader: &'a crate::decoders::RawLoader, camera: crate::decoders::Camera) -> RafDecoder<'a> {
+      let (width, height) = (64_u32, 64_u32);
+      let mut main = ifd(&[]);
+      main.sub.insert(
+        FujiIFD::FujiIFD as u16,
+        vec![ifd(&[
+          (FujiIFD::StripOffsets as u16, Value::Long(vec![0])),
+          (FujiIFD::StripByteCounts as u16, Value::Long(vec![width * height * 2])),
+          (FujiIFD::RawImageFullWidth as u16, Value::Long(vec![width])),
+          (FujiIFD::RawImageFullHeight as u16, Value::Long(vec![height])),
+          // White balance the rotated bodies never read (they return above)
+          // but an unrotated body needs: without it `get_wb` stops on the
+          // missing RAF data IFD and the counter-check below would never
+          // reach the frame geometry.
+          (FujiIFD::WB_GRBLevels as u16, Value::Long(vec![1024, 1024, 1024, 1024])),
+        ])],
+      );
+      RafDecoder {
+        rawloader: loader,
+        ifd: main,
+        makernotes: ifd(&[]),
+        camera,
+        camera_compressed: None,
+      }
+    }
+
+    let loader = crate::global_loader();
+    let file = RawSource::new_from_shared_vec(Arc::new(vec![0_u8; 64 * 64 * 2]));
+    let params = RawDecodeParams::default();
+    let is_rotation_error = |err: &crate::RawlerError| matches!(err, crate::RawlerError::Unsupported { what, .. } if what.contains("rotated sensor"));
+
+    // Every body the camera database gives a rotated layout, not one sample.
+    let rotated: Vec<_> = loader
+      .get_cameras()
+      .iter()
+      .filter(|(_, cam)| cam.find_hint("fuji_rotation") || cam.find_hint("fuji_rotation_alt"))
+      .map(|(key, cam)| (key.clone(), cam.clone()))
+      .collect();
+    // Both layout kinds the early return covers, and the body the report came
+    // from, are in the set.
+    assert!(
+      rotated.iter().any(|(key, _)| key.1 == "FinePixS2Pro" && key.2.is_empty()),
+      "no S2Pro in the rotation set"
+    );
+    for hint in ["fuji_rotation", "fuji_rotation_alt"] {
+      assert!(rotated.iter().any(|(_, cam)| cam.find_hint(hint)), "no body with {hint}");
+    }
+    assert!(rotated.len() > 5, "expected more than a handful of rotated bodies, got {}", rotated.len());
+    for (key, camera) in rotated {
+      let err = decoder(loader, camera)
+        .raw_image(&file, &params, true)
+        .expect_err(&format!("dummy decode of {} {} must not succeed", key.0, key.1));
+      assert!(is_rotation_error(&err), "{} {}: {err}", key.0, key.1);
+    }
+
+    // The early return stays limited to the rotated layout: a dummy decode of
+    // an unrotated body still returns its frame geometry.
+    let xt2 = loader
+      .get_cameras()
+      .get(&("FUJIFILM".into(), "X-T2".into(), String::new()))
+      .expect("X-T2")
+      .clone();
+    assert!(!xt2.find_hint("fuji_rotation") && !xt2.find_hint("fuji_rotation_alt"));
+    let xt2_image = decoder(loader, xt2)
+      .raw_image(&file, &params, true)
+      .expect("a dummy decode of an unrotated body must still succeed");
+    assert_eq!((xt2_image.width, xt2_image.height), (64, 64));
+  }
+
   #[test]
   fn fujifilm_x_a20_is_known() {
     let cameras = crate::global_loader().get_cameras();
