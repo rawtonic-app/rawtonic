@@ -7,7 +7,7 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { Invokes } from '../components/ui/AppProperties';
-import type { ErrorCode } from '../shared/ipc/errors';
+import { TETHER_HELPER_UNAVAILABLE, type ErrorCode } from '../shared/ipc/errors';
 
 const read = (path: string): string => readFileSync(path, 'utf8') as string;
 
@@ -279,7 +279,9 @@ describe('typed command errors', () => {
       ts.indexOf('export type ErrorCode ='),
       ts.indexOf(';', ts.indexOf('export type ErrorCode ='))
     );
-    const tsCodes = [...union.matchAll(/'([a-z_]+)'/g)].map(([, code]) => code).sort();
+    const tsCodes = [...union.matchAll(/'([a-z_]+)'/g)].map(([, code]) => code);
+    tsCodes.push(TETHER_HELPER_UNAVAILABLE);
+    tsCodes.sort();
     expect(rustCodes.length).toBeGreaterThan(8);
     expect(tsCodes).toEqual(rustCodes);
     // The type stays tied to the list read here.
