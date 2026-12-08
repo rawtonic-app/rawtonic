@@ -29,43 +29,30 @@ pub fn get_or_init_gpu_context(
     if let Some(context) = &*context_lock {
         return Ok(context.clone());
     }
-    let (context, instance, adapter) = start_unless_failed(&gpu.context_start_failure, || {
-        create_context(gpu, app_handle, None)
-    })?;
+    let (context, instance, adapter) =
+        start_with_initial_verdict(&gpu.initial_context_start, || {
+            create_context(gpu, app_handle, None)
+        })?;
     *lock_recover(&gpu.adapter) = Some((instance, adapter));
     *context_lock = Some(context.clone());
     Ok(context)
 }
 
-/// Backend selection already attempts its fallbacks. Remember a failure
-/// while holding the context lock so later preview jobs stay on their
-/// existing degraded path without starting the drivers again.
-fn start_unless_failed<T>(
-    failure: &std::sync::OnceLock<String>,
+/// Backend selection already attempts its fallbacks. Remember a failed
+/// first start under the context lock so later previews take the degraded
+/// path. Once a device has started, device-loss recovery can retry as usual.
+fn start_with_initial_verdict<T>(
+    initial: &std::sync::OnceLock<Result<(), String>>,
     start: impl FnOnce() -> Result<T, String>,
 ) -> Result<T, String> {
-    if let Some(error) = failure.get() {
-        return Err(error.clone());
-    }
-    start().inspect_err(|error| {
-        let _ = failure.set(error.clone());
-    })
-}
-
-#[cfg(test)]
-mod context_start_tests {
-    #[test]
-    fn later_preview_jobs_do_not_retry_failed_device_selection() {
-        let failure = std::sync::OnceLock::new();
-        assert_eq!(super::start_unless_failed(&failure, || Ok(1)), Ok(1));
-        assert_eq!(
-            super::start_unless_failed::<()>(&failure, || Err("GL device lost".into())),
-            Err("GL device lost".into())
-        );
-        assert_eq!(
-            super::start_unless_failed::<()>(&failure, || panic!("retried device selection")),
-            Err("GL device lost".into())
-        );
+    match initial.get() {
+        Some(Err(error)) => Err(error.clone()),
+        Some(Ok(())) => start(),
+        None => {
+            let result = start();
+            let _ = initial.set(result.as_ref().map(|_| ()).map_err(String::clone));
+            result
+        }
     }
 }
 
@@ -1426,5 +1413,35 @@ mod surface_change_tests {
                 (width, height, change)
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod context_start_tests {
+    use super::start_with_initial_verdict;
+    use std::sync::OnceLock;
+
+    #[test]
+    fn later_preview_jobs_do_not_retry_failed_initial_device_selection() {
+        let initial = OnceLock::new();
+        assert_eq!(
+            start_with_initial_verdict::<()>(&initial, || Err("GL device lost".into())),
+            Err("GL device lost".into())
+        );
+        assert_eq!(
+            start_with_initial_verdict::<()>(&initial, || panic!("retried device selection")),
+            Err("GL device lost".into())
+        );
+    }
+
+    #[test]
+    fn device_loss_recovery_can_retry_after_a_successful_start() {
+        let initial = OnceLock::new();
+        assert_eq!(start_with_initial_verdict(&initial, || Ok(1)), Ok(1));
+        assert_eq!(
+            start_with_initial_verdict::<()>(&initial, || Err("GPU resetting".into())),
+            Err("GPU resetting".into())
+        );
+        assert_eq!(start_with_initial_verdict(&initial, || Ok(2)), Ok(2));
     }
 }

@@ -607,8 +607,9 @@ const AI_DENOISE_EVERY_RUN_XTRANS_BYTES: u64 = 300 * MB;
 /// part, after its first run's working memory was kept: on ONNX Runtime's
 /// CPU provider Develop's later runs of a 24.3 MP NEF grew the app by
 /// 1106–1139 MB against a 973 MB hold (+13–17%); with the extra 200 MB
-/// the validation held 1173 MB and measured 1105 MB. See notes:
-/// benchmark-results/winmem1c-2026-12-07/REPORT.md. With CUDA they stayed
+/// the validation held 1173 MB and measured 1105 MB.
+/// Source in the private notes repository (see CLAUDE.local.md):
+/// notes: benchmark-results/winmem1c-2026-12-07/REPORT.md. With CUDA they stayed
 /// within the per-pixel parts (0.90–0.96 GB, WINMEM1C). macOS unchanged
 /// (not measured there).
 #[cfg(not(target_os = "macos"))]
@@ -917,8 +918,9 @@ const FULL_DENOISE_LOAD_CPU_BYTES: u64 = 150 * MB;
 
 /// What loading the X-Trans network adds in a fresh process, measured as
 /// the Full one (WINMEM1C, Linux, 3 runs each, the verdict saved): 642 MB
-/// with CUDA and 137 MB on the CPU, below the 750/150 MB holds. See notes:
-/// benchmark-results/winmem1c-2026-12-07/REPORT.md. It stays loaded with its
+/// with CUDA and 137 MB on the CPU, below the 750/150 MB holds.
+/// Source in the private notes repository (see CLAUDE.local.md):
+/// notes: benchmark-results/winmem1c-2026-12-07/REPORT.md. It stays loaded with its
 /// denoiser (the app ~0.3 GB above its start after a CPU run, WINMEM1X).
 const XTRANS_DENOISE_LOAD_CUDA_BYTES: u64 = 750 * MB;
 const XTRANS_DENOISE_LOAD_CPU_BYTES: u64 = 150 * MB;
