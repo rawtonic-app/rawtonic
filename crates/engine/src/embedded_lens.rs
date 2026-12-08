@@ -4110,6 +4110,38 @@ mod tests {
         forget(&path);
     }
 
+    /// BETA3b probe (G20): a saved keyless batch edit pinned to a geometry
+    /// version the offline facts do not hold. The checked path refuses; the
+    /// best-effort path (preview) leaves the recipe without a lens mode.
+    #[test]
+    fn beta3b_g20_offline_pinned_keyless_edit_previews_uncorrected_and_export_refuses() {
+        use crate::source_facts::{SourceFacts, VERSION, forget, register};
+        let source = Path::new("/offline/volume/Job/Capture/DSC00002.ARW");
+        let path = source.to_string_lossy();
+        let v1 = LensDistortionParams::ptlens(0.01, -0.02, 0.0, [0.0; 3]).with_zoom(1.05);
+        // Facts from before the geometry versions: they hold version 0 only.
+        register(
+            &path,
+            SourceFacts {
+                version: 6,
+                camera_lens: Some(v1),
+                ..Default::default()
+            },
+        );
+        let saved = serde_json::json!({"exposure": 0.5, GEOMETRY_VERSION_KEY: GEOMETRY_VERSION});
+        let mut checked = saved.clone();
+        let refused = apply_default_checked(&mut checked, source, false);
+        assert!(refused.is_err(), "export path must refuse: {refused:?}");
+        let mut preview = saved.clone();
+        apply_default(&mut preview, source);
+        println!("PROBE preview recipe: {preview}");
+        assert!(
+            preview.get(lens::CORRECTION_MODE.name()).is_none(),
+            "preview renders without a lens mode (uncorrected)"
+        );
+        forget(&path);
+    }
+
     #[test]
     fn recipes_keep_the_camera_geometry_version_they_were_made_with() {
         use crate::source_facts::{SourceFacts, VERSION, forget, register};
