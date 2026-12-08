@@ -3,6 +3,7 @@ use crate::ipc::CommandError;
 use rawtonic_catalog::{Library, Mode, Summary, session_for};
 use rawtonic_fs::Canonical;
 use rawtonic_metadata::photo_ref::{SIDECAR_SUFFIX, sidecar_name};
+use rayon::prelude::*;
 use serde_json::Value;
 use std::{
     collections::{HashMap, HashSet},
@@ -1288,6 +1289,29 @@ pub struct IngestScan {
 /// stops here rather than walking it for minutes).
 const SCAN_LIMIT: usize = 20_000;
 
+/// A small shared pool for the scan's latency-bound header reads. Keeping
+/// these off the global pool leaves the editor's workers available.
+fn ingest_scan_pool() -> Option<&'static rayon::ThreadPool> {
+    static POOL: OnceLock<Option<rayon::ThreadPool>> = OnceLock::new();
+    POOL.get_or_init(|| {
+        rayon::ThreadPoolBuilder::new()
+            .num_threads(2)
+            .thread_name(|index| format!("ingest-scan-{index}"))
+            .start_handler(|_| {
+                crate::export_processing::below_editor_priority();
+                #[cfg(target_os = "macos")]
+                // SAFETY: changes only this worker's scheduling class.
+                unsafe {
+                    libc::pthread_set_qos_class_self_np(libc::qos_class_t::QOS_CLASS_UTILITY, 0);
+                }
+            })
+            .build()
+            .inspect_err(|error| log::warn!("Import scan pool unavailable: {error}"))
+            .ok()
+    })
+    .as_ref()
+}
+
 /// The photographs in what was chosen or dropped for an import: files as
 /// they are, folders opened up recursively, only the formats the library
 /// shows (`formats::is_supported_image_file`, as the file dialog's filter),
@@ -1317,7 +1341,7 @@ pub async fn session_ingest_scan(
             .transpose()
             .map_err(|e| e.to_string())?
             .unwrap_or_else(|| vec![false; files.len()]);
-        let files = files
+        let mut files: Vec<_> = files
             .into_iter()
             .zip(duplicates)
             .map(|(path, duplicate)| {
@@ -1339,12 +1363,24 @@ pub async fn session_ingest_scan(
                     duplicate_path,
                     size: fs::metadata(&path).map(|m| m.len()).unwrap_or(0),
                     medium: rawtonic_ingest::batch::source_medium(&path),
-                    is_raw: crate::formats::is_raw_file(&path),
+                    is_raw: false,
                     path,
                     duplicate,
                 }
             })
             .collect();
+        // Update in place so the walk's order and duplicate matches stay
+        // intact. Catalog work stays on its original blocking thread.
+        let sniff = |file: &mut IngestCandidate| {
+            file.is_raw = crate::formats::is_raw_file(&file.path);
+        };
+        if files.len() > 1
+            && let Some(pool) = ingest_scan_pool()
+        {
+            pool.install(|| files.par_iter_mut().for_each(sniff));
+        } else {
+            files.iter_mut().for_each(sniff);
+        }
         // Bump only after the scan succeeds so a failing scan (e.g. offline
         // catalog) does not make the still-open grid's generation stale.
         let generation = if resolve_duplicates != Some(true) {
@@ -3593,19 +3629,8 @@ mod tests {
             None,
         ))
         .unwrap();
-        let by_name: std::collections::HashMap<_, _> = scan
-            .files
-            .into_iter()
-            .map(|f| {
-                (
-                    f.path.file_name().unwrap().to_string_lossy().into_owned(),
-                    f.is_raw,
-                )
-            })
-            .collect();
-        assert_eq!(by_name.get("A.TIF"), Some(&true));
-        assert_eq!(by_name.get("A.JPG"), Some(&false));
-        assert_eq!(by_name.get("B.TIF"), Some(&false));
+        let files: Vec<_> = scan.files.into_iter().map(|f| (f.path, f.is_raw)).collect();
+        assert_eq!(files, [(jpg, false), (raw_tif, true), (rgb_tif, false)]);
     }
 
     /// Times the import scan on the folder in `INGEST_PREVIEW_DIR` (use copies
