@@ -113,6 +113,29 @@ it.each(['mergeModalState'] as const)('leaves keys to the open %s dialog', (moda
   });
 });
 
+it('keeps the Activity key held behind a dialog: dialogs own the keyboard (TOPL2 decision)', () => {
+  const activity = vi.fn();
+  const stop = registerAppCommands({ show_activity: { run: activity } });
+  document.body.innerHTML = '<dialog open></dialog>';
+  const activityKey = () =>
+    window.dispatchEvent(
+      new KeyboardEvent('keydown', {
+        code: 'KeyA',
+        key: 'a',
+        metaKey: true,
+        altKey: true,
+        bubbles: true,
+        cancelable: true
+      })
+    );
+  activityKey();
+  expect(activity).not.toHaveBeenCalled();
+  document.body.innerHTML = '';
+  activityKey();
+  expect(activity).toHaveBeenCalledOnce();
+  stop();
+});
+
 it('counts every dialog flag of the UI store as a dialog', () => {
   expect(isAnyModalOpen(useUIStore.getState())).toBe(false);
   useUIStore.setState({ isRenameFolderModalOpen: true });

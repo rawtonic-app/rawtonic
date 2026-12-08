@@ -7135,6 +7135,11 @@ button.studio-button.is-destructive:hover:not(:disabled) {
   --toastify-icon-color-warning: #e3c27d;
   --toastify-icon-color-error: #f1abab;
 }
+/* Over a modal dialog (Export): the column stands above the dialog's footer,
+   where its primary buttons are, and never covers them (topLayerHost.ts, TOPL2). */
+.top-layer-host[data-over-dialog] .app-notices {
+  bottom: var(--notices-clearance, 16px);
+}
 .app-notices .Toastify__toast-container {
   position: static;
   transform: none;

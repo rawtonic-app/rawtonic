@@ -239,6 +239,13 @@ describe('the macOS menu bar', () => {
     choose('open_session');
     expect(opened).toBe(1);
     stop();
+    // The Activity panel too (TOPL2 decision): dialogs own the keyboard, the
+    // panel is one keystroke away once the dialog is closed.
+    const stopActivity = registerAppCommands({ show_activity: { run: () => opened++ } });
+    document.body.innerHTML = '<dialog open></dialog>';
+    expect(menuCommandEnabled('show_activity')).toBe(false);
+    document.body.innerHTML = '';
+    stopActivity();
     useUIStore.setState({ isSettingsOpen: true });
     choose('undo');
     press('z', { metaKey: true });
