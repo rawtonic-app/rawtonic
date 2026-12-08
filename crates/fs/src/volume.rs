@@ -87,15 +87,12 @@ pub struct Mount {
 
 impl Mount {
     /// Whether the medium is removable (a memory card, a card reader's
-    /// slot, a USB stick): macOS `MNT_REMOVABLE`, on Linux the disk's
-    /// `removable` attribute in sysfs for a device mount; `None` when the
-    /// system does not say. On macOS a mount without `MNT_REMOVABLE` is
-    /// `None`, not "fixed": file systems mounted through FSKit (exFAT and
-    /// FAT cards in a Mac's own SD slot on macOS 26) lack the flag although
-    /// the medium is removable.
+    /// slot, a USB stick). On macOS, Disk Arbitration supplies the media
+    /// property when FSKit omits `MNT_REMOVABLE`. On Linux, sysfs supplies
+    /// the disk's `removable` attribute. `None` means no system answer.
     pub fn removable(&self) -> Option<bool> {
         #[cfg(target_vendor = "apple")]
-        return (self.flags & macos::MNT_REMOVABLE != 0).then_some(true);
+        return macos::classify_removable(self, macos::media_removable);
         #[cfg(target_os = "linux")]
         return self
             .is_device()
@@ -257,7 +254,7 @@ pub struct MediaInfo {
 }
 
 /// The medium holding `path` (which must exist): macOS `statfs`
-/// (`MNT_REMOVABLE`), Linux sysfs (`/sys/class/block/<disk>/removable`),
+/// and Disk Arbitration, Linux sysfs (`/sys/class/block/<disk>/removable`),
 /// Windows `GetDriveTypeW` (`DRIVE_REMOVABLE`). Reads nothing of the file.
 pub fn media_info(path: &Path) -> MediaInfo {
     #[cfg(windows)]
@@ -527,7 +524,11 @@ use macos as imp;
 mod macos {
     use super::Mount;
     use anyhow::{Context, Result};
-    use std::ffi::{CStr, OsStr};
+    use core_foundation_sys::base::{CFGetTypeID, CFRelease, CFTypeRef};
+    use core_foundation_sys::dictionary::{CFDictionaryGetValue, CFDictionaryRef};
+    use core_foundation_sys::number::{CFBooleanGetTypeID, CFBooleanGetValue};
+    use core_foundation_sys::string::CFStringRef;
+    use std::ffi::{CStr, OsStr, c_char};
     use std::io;
     use std::os::unix::ffi::OsStrExt;
     use std::path::{Path, PathBuf};
@@ -538,6 +539,85 @@ mod macos {
     /// `MNT_DONTBROWSE` (sys/mount.h): system volumes, Time Machine snapshot
     /// mounts, and drives or disk images mounted without a Finder icon.
     pub(super) const MNT_DONTBROWSE: u32 = 0x0010_0000;
+
+    #[link(name = "DiskArbitration", kind = "framework")]
+    unsafe extern "C" {
+        static kDADiskDescriptionMediaRemovableKey: CFStringRef;
+        fn DASessionCreate(allocator: CFTypeRef) -> CFTypeRef;
+        fn DADiskCreateFromBSDName(
+            allocator: CFTypeRef,
+            session: CFTypeRef,
+            name: *const c_char,
+        ) -> CFTypeRef;
+        fn DADiskCopyDescription(disk: CFTypeRef) -> CFDictionaryRef;
+    }
+
+    pub(super) fn classify_removable(
+        mount: &Mount,
+        media: impl FnOnce(&Path) -> Option<bool>,
+    ) -> Option<bool> {
+        if mount.network || !mount.is_device() {
+            return None;
+        }
+        if mount.flags & MNT_REMOVABLE != 0 {
+            return Some(true);
+        }
+        media(&mount.source)
+    }
+
+    pub(super) fn media_removable(source: &Path) -> Option<bool> {
+        let name = crate::c_path(source).ok()?;
+        // SAFETY: NULL selects the default allocator. Each successful Create
+        // or Copy returns one owned reference. The dictionary keeps its
+        // borrowed value alive until after the Boolean read.
+        unsafe {
+            let session = DASessionCreate(std::ptr::null());
+            if session.is_null() {
+                return None;
+            }
+            let disk = DADiskCreateFromBSDName(std::ptr::null(), session, name.as_ptr());
+            if disk.is_null() {
+                CFRelease(session);
+                return None;
+            }
+            let description = DADiskCopyDescription(disk);
+            CFRelease(disk);
+            CFRelease(session);
+            if description.is_null() {
+                return None;
+            }
+            let value =
+                CFDictionaryGetValue(description, kDADiskDescriptionMediaRemovableKey.cast());
+            let removable = (!value.is_null() && CFGetTypeID(value) == CFBooleanGetTypeID())
+                .then(|| CFBooleanGetValue(value.cast()));
+            CFRelease(description.cast());
+            removable
+        }
+    }
+
+    #[test]
+    fn classifies_removable_media_without_a_mount_flag() {
+        let mut mount = Mount {
+            mount_point: "/Volumes/Card".into(),
+            source: "/dev/disk8s1".into(),
+            file_system: "msdos".into(),
+            network: false,
+            flags: 0,
+        };
+        for answer in [Some(true), Some(false), None] {
+            assert_eq!(
+                classify_removable(&mount, |device| {
+                    assert_eq!(device, Path::new("/dev/disk8s1"));
+                    answer
+                }),
+                answer
+            );
+        }
+        mount.flags = MNT_REMOVABLE;
+        assert_eq!(classify_removable(&mount, |_| unreachable!()), Some(true));
+        mount.network = true;
+        assert_eq!(classify_removable(&mount, |_| unreachable!()), None);
+    }
 
     fn c_text(bytes: &[libc::c_char]) -> PathBuf {
         // SAFETY: the kernel fills statfs's name fields as NUL-terminated
