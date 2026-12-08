@@ -1190,7 +1190,7 @@ pub async fn apply_ai_denoise(
                     .as_ref()
                     .is_some_and(crate::memory_broker::ai_denoise_warm);
                 let network = denoise.as_ref().map(|denoise| {
-                    crate::memory_broker::Network::of_denoise(
+                    crate::memory_broker::Network::for_loaded_denoiser(
                         denoise,
                         denoise_fast.unwrap_or(false),
                     )
@@ -1550,7 +1550,7 @@ pub async fn load_image(
         .is_some_and(crate::memory_broker::ai_denoise_warm);
     let denoise_fast = applied_ai.map(|ai| ai.fast);
     let network = denoise.as_ref().map(|denoise| {
-        crate::memory_broker::Network::of_denoise(denoise, denoise_fast.unwrap_or(false))
+        crate::memory_broker::Network::for_loaded_denoiser(denoise, denoise_fast.unwrap_or(false))
     });
     let decode_denoise = denoise.clone().zip(network).map(|(denoise, network)| {
         crate::memory_broker::counting_ai_denoise(
@@ -3069,7 +3069,9 @@ mod decode_identity_tests {
                     &Value::Null,
                     settings,
                     None,
-                    true,
+                    crate::export_processing::DenoiseAdmission::Standard {
+                        first_run_counted: true,
+                    },
                 )
                 .unwrap();
                 assert_eq!(developed.as_bytes(), export.as_bytes(), "{name}");

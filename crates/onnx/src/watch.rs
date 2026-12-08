@@ -223,7 +223,7 @@ impl<S: Send + 'static> Slot<S> {
         }
     }
 
-    /// `run` that never waits for a hung GPU (module comment).
+    #[cfg(test)]
     pub(crate) fn run_watched<T, F>(
         &self,
         f: F,
@@ -234,8 +234,24 @@ impl<S: Send + 'static> Slot<S> {
         T: Send + 'static,
         F: Fn(&mut S) -> Result<T> + Send + Sync + 'static,
     {
+        self.run_watched_observed(f, stopped, cpu, &|| {})
+    }
+
+    /// `run` that never waits for a hung GPU (module comment).
+    pub(crate) fn run_watched_observed<T, F>(
+        &self,
+        f: F,
+        stopped: impl Fn(&anyhow::Error) -> bool,
+        cpu: impl FnOnce() -> Result<S>,
+        before_cpu: &dyn Fn(),
+    ) -> Result<T>
+    where
+        T: Send + 'static,
+        F: Fn(&mut S) -> Result<T> + Send + Sync + 'static,
+    {
         let (session, provider, limit) = self.snapshot();
         if provider == Provider::Cpu {
+            before_cpu();
             return self.run(|s| f(s), stopped, cpu);
         }
         let f = Arc::new(f);
@@ -287,6 +303,7 @@ impl<S: Send + 'static> Slot<S> {
                 );
             }
         };
+        before_cpu();
         let next = self.leave(&session, &why, cpu)?;
         self.run_on_cpu(&next, |s| f(s))
     }
@@ -295,6 +312,26 @@ impl<S: Send + 'static> Slot<S> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cpu_observer_runs_before_the_fallback_session_is_created() {
+        let slot = Slot::new("test", false, Provider::Cuda);
+        let called = std::cell::Cell::new(false);
+        let result = slot.run_watched_observed(
+            |is_cpu| {
+                anyhow::ensure!(*is_cpu, "GPU failed");
+                Ok(42)
+            },
+            |_| false,
+            || {
+                assert!(called.get());
+                Ok(true)
+            },
+            &|| called.set(true),
+        );
+        assert_eq!(result.unwrap(), 42);
+        assert_eq!(slot.provider(), Provider::Cpu);
+    }
     use anyhow::anyhow;
     use std::sync::mpsc;
 

@@ -571,11 +571,12 @@ fn conclude(
 /// Checks `path` on `device` now and returns its GPU session when it may be
 /// used: its output matches the CPU's and a warm run is faster. For the
 /// CLI and a forced provider; the app queues its checks (`queue`).
-pub(crate) fn check(
+fn check(
     path: &Path,
     kind: ModelKind,
     device: &Arc<Device>,
     file: Option<&PathBuf>,
+    held: CheckHeld,
 ) -> Result<Session> {
     let key = key(path, kind, device);
     let started = Instant::now();
@@ -588,7 +589,7 @@ pub(crate) fn check(
         kind,
         device,
         (&Mutex::new(None), || None),
-        (&never, None),
+        (&never, held.clone()),
         &mut times,
     );
     match conclude(
@@ -616,12 +617,26 @@ pub(crate) fn check_once(
     kind: ModelKind,
     device: &Arc<Device>,
     file: Option<&PathBuf>,
+    held: CheckHeld,
 ) -> Result<Session> {
     let (_, key) = known(path, kind, device, file);
     run_once(
         &key,
         || verdict(&key, file),
-        || check(path, kind, device, file),
+        || {
+            let held = match (held, crate::INLINE_CHECK_HOLD.get()) {
+                (None, Some(hold)) => Some(
+                    hold(&crate::IdleCheck {
+                        path,
+                        kind,
+                        provider: device.provider,
+                    })
+                    .ok_or_else(|| anyhow!("not enough room for the GPU check now"))?,
+                ),
+                (held, _) => held,
+            };
+            check(path, kind, device, file, held)
+        },
         || crate::session(path, kind, Some(device)),
     )
 }
@@ -665,7 +680,7 @@ pub(crate) struct Job {
 
 /// What an idle check holds while it runs (`IdleCheckHold`; `None`:
 /// nothing).
-type CheckHeld = Option<Arc<dyn std::any::Any + Send + Sync>>;
+type CheckHeld = Option<crate::CheckReservation>;
 
 /// `Ok` with what the check holds to go on; else `Ran::Later`: not now, or
 /// stopped while its hold waited. Either way it goes behind the other

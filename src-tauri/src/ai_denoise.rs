@@ -485,7 +485,8 @@ async fn load(
     // once the file is there, by the policy alone, held to the end of the
     // load, ONNX Runtime's own start inside the grant (WINMEM1).
     // A GPU not checked yet is checked inside the load, before the first
-    // run (GPUCHK1): the load reserves the check's memory too.
+    // run (GPUCHK1): the load reserves the check's memory too. An unchecked
+    // provider reached after a load failure gets a grant at the check itself.
     let cpu_only = rawtonic_onnx::models_run_on_cpu_only();
     let check_first = !cpu_only && {
         let path = models.join(file);
@@ -495,7 +496,7 @@ async fn load(
         .await
         .unwrap_or(false)
     };
-    let _load_memory = crate::memory_broker::reserve_denoise_load(
+    let load_memory = crate::memory_broker::reserve_denoise_load(
         if check_first {
             crate::memory_broker::DenoiseLoad::FullChecked
         } else {
@@ -505,13 +506,16 @@ async fn load(
         || crate::load_cancel::load_cancelled().then_some("cancelled"),
     )
     .await;
-    if _load_memory.is_none() {
+    let Some(load_memory) = load_memory else {
         return Err(CommandError::from("the export was cancelled".to_string()));
-    }
+    };
     crate::ai_processing::ensure_runtime()?;
     let model = models.join(file);
     tokio::task::spawn_blocking(move || {
-        rawtonic_denoise::MatchFilter::onnx(&model, Some(cache))
+        let load_memory = Arc::new(load_memory);
+        let check_memory =
+            check_first.then(|| load_memory.clone() as rawtonic_onnx::CheckReservation);
+        rawtonic_denoise::MatchFilter::onnx_reserved(&model, Some(cache), check_memory)
             .map(|filter| {
                 filter
                     .with_cache_use_observer(crate::storage_fs::mark_used)
@@ -725,13 +729,16 @@ fn full_slot(version: u8) -> usize {
     slot(usize::from(version.mixed_precision()))
 }
 
-/// Whether the Full network of AI Denoise `version` is loaded and has run
-/// this session (its first run's working memory is taken already,
-/// `memory_broker::denoiser_ran`).
-fn full_network_ran(ai_state: &AiState, version: u8) -> bool {
-    lock_recover(&ai_state.denoisers)[full_slot(version)]
-        .as_ref()
-        .is_some_and(crate::memory_broker::denoiser_ran)
+/// The Full memory estimate uses the loaded provider when known and the
+/// first-run plan otherwise.
+fn full_memory_plan(ai_state: &AiState, version: u8) -> (crate::memory_broker::Network, bool) {
+    use crate::memory_broker::{Network, denoiser_ran};
+    let denoisers = lock_recover(&ai_state.denoisers);
+    match denoisers[full_slot(version)].as_ref() {
+        Some(denoiser) if denoiser.uses_cuda() => (Network::FullCuda, false),
+        Some(denoiser) => (Network::Full, denoiser_ran(denoiser)),
+        None => (Network::Full, false),
+    }
 }
 
 /// Whether AI Denoise at Full quality would need more memory for the photo
@@ -749,17 +756,13 @@ pub async fn ai_denoise_full_memory(
     version: u8,
     app_handle: tauri::AppHandle,
 ) -> Option<FullDenoiseMemory> {
-    let warm = full_network_ran(&app_handle.state::<AiState>(), version);
+    let (network, warm) = full_memory_plan(&app_handle.state::<AiState>(), version);
     // A virtual copy reads its original's header.
     let (source, _) = crate::file_management::parse_virtual_path(&path);
     let pixels = tokio::task::spawn_blocking(move || crate::memory_broker::photo_pixels(&source))
         .await
         .ok()??;
-    let need = crate::memory_broker::ai_denoise_decode_bytes(
-        pixels,
-        crate::memory_broker::Network::Full,
-        warm,
-    );
+    let need = crate::memory_broker::ai_denoise_decode_bytes(pixels, network, warm);
     full_memory_short(need, crate::memory_pressure::reading().available)
 }
 

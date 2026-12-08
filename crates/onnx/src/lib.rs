@@ -421,7 +421,11 @@ pub fn stop_checks() {
     check::CHECKS.shut();
 }
 
-/// A GPU check about to run when the app is idle (`on_idle_check`).
+/// A shareable lease held by both a GPU check and its worker, which can
+/// outlive the check's caller after a timeout.
+pub type CheckReservation = Arc<dyn std::any::Any + Send + Sync>;
+
+/// A GPU check that is about to run.
 pub struct IdleCheck<'a> {
     pub path: &'a Path,
     pub kind: ModelKind,
@@ -431,7 +435,7 @@ pub struct IdleCheck<'a> {
 /// Whether an idle GPU check starts (`IdleCheckHold`).
 pub enum IdleCheckStart {
     /// Now, holding this (if anything) until it ends.
-    Now(Option<Arc<dyn std::any::Any + Send + Sync>>),
+    Now(Option<CheckReservation>),
     /// Not now (its memory is not free): it is queued again behind the
     /// other checks, so they are not held up by it.
     Later,
@@ -452,10 +456,21 @@ pub type IdleCheckHold = fn(
 pub(crate) static IDLE_CHECK_HOLD: std::sync::OnceLock<IdleCheckHold> = std::sync::OnceLock::new();
 
 /// Sets what every idle GPU check holds while it runs (`IdleCheckHold`;
-/// the first call counts). Checks before a model's use (the CLI, a forced
-/// provider) run inside its load and hold nothing of their own.
+/// the first call counts). Checks before a model's use use
+/// `on_inline_check` unless their caller already reserved memory.
 pub fn on_idle_check(hold: IdleCheckHold) {
     let _ = IDLE_CHECK_HOLD.set(hold);
+}
+
+pub(crate) static INLINE_CHECK_HOLD: std::sync::OnceLock<
+    fn(&IdleCheck<'_>) -> Option<CheckReservation>,
+> = std::sync::OnceLock::new();
+
+/// Supplies the lease for a synchronous check when its caller has not
+/// already reserved its memory. Called only before a new measurement.
+/// Returning None defers the check without writing a verdict.
+pub fn on_inline_check(hold: fn(&IdleCheck<'_>) -> Option<CheckReservation>) {
+    let _ = INLINE_CHECK_HOLD.set(hold);
 }
 
 /// Why the models stay on the CPU for this process whatever the
@@ -1427,11 +1442,28 @@ impl Model {
     /// provider candidates (integrated-GPU exception, GPU AI off, a forced
     /// CPU) are the same.
     pub fn load_checking_now(path: &Path, kind: ModelKind) -> Result<Self> {
+        Self::load_checking_now_reserved(path, kind, None)
+    }
+
+    /// Like `load_checking_now`, sharing the caller's reservation with the
+    /// GPU check worker. A timed-out worker keeps it until it exits.
+    pub fn load_checking_now_reserved(
+        path: &Path,
+        kind: ModelKind,
+        reservation: Option<CheckReservation>,
+    ) -> Result<Self> {
         let settings = settings();
         let forced = forced_provider();
         let providers = candidates(kind, &settings, forced);
         let checks = now_for(checks_for(&settings, forced));
-        Self::load_checked(path, kind, &providers, &settings.plugin_dirs, checks)
+        Self::load_checked_reserved(
+            path,
+            kind,
+            &providers,
+            &settings.plugin_dirs,
+            checks,
+            reservation,
+        )
     }
 
     /// Whether `load_checking_now` of `path` would run a GPU check first: a
@@ -1525,7 +1557,7 @@ impl Model {
         let (known, _) = check::known(path, kind, &device, file);
         let session = match check::plan(known, checks, true) {
             Plan::Use => session(path, kind, Some(&device)),
-            Plan::CheckNow => check::check_once(path, kind, &device, file),
+            Plan::CheckNow => check::check_once(path, kind, &device, file, None),
             Plan::Skip => Err(anyhow!("its check on this device did not pass")),
             Plan::Queue => {
                 check::queue(path, kind, &device, file);
@@ -1586,6 +1618,20 @@ impl Model {
         dirs: &[PathBuf],
         checks: check::Checks,
     ) -> Result<Self> {
+        Self::load_checked_reserved(path, kind, providers, dirs, checks, None)
+    }
+
+    fn load_checked_reserved(
+        path: &Path,
+        kind: ModelKind,
+        providers: &[Provider],
+        dirs: &[PathBuf],
+        checks: check::Checks,
+        reservation: Option<CheckReservation>,
+    ) -> Result<Self> {
+        // Only one check can share the load's reservation. A timed-out
+        // worker may still hold it while the next provider checks.
+        let mut reservation = reservation;
         // ONNX Runtime missing or broken: an error saying so, not a panic.
         let setup = Instant::now();
         ensure_runtime()?;
@@ -1619,9 +1665,13 @@ impl Model {
                         Plan::Skip => {
                             return Err(check::outcome(known.unwrap(), &key).unwrap_err());
                         }
-                        Plan::CheckNow => {
-                            check::check_once(path, kind, &device, checks_file.as_ref())?
-                        }
+                        Plan::CheckNow => check::check_once(
+                            path,
+                            kind,
+                            &device,
+                            checks_file.as_ref(),
+                            reservation.take(),
+                        )?,
                         // The first click does not wait for a measurement
                         // (gap G76): the CPU now, the check when idle.
                         // Queued once the CPU model is registered for its
@@ -1703,9 +1753,19 @@ impl Model {
         T: Send + 'static,
         F: Fn(&mut Session) -> Result<T> + Send + Sync + 'static,
     {
+        self.run_watched_observed(&|| {}, f)
+    }
+
+    /// Like `run_watched`, notifying the caller before a CPU session is
+    /// created or run. The callback runs on the original thread.
+    pub fn run_watched_observed<T, F>(&self, before_cpu: &dyn Fn(), f: F) -> Result<T>
+    where
+        T: Send + 'static,
+        F: Fn(&mut Session) -> Result<T> + Send + Sync + 'static,
+    {
         let _busy = self.busy();
         self.state
-            .run_watched(f, is_termination, || self.cpu_session())
+            .run_watched_observed(f, is_termination, || self.cpu_session(), before_cpu)
     }
 
     /// The provider the model runs on now (never waits for a run).

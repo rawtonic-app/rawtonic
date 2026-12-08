@@ -75,6 +75,27 @@ pub trait MosaicDenoiser: Send + Sync {
         self.denoise_scaled(mosaic, width, height, pattern, noise_scale)
     }
 
+    /// Whether the Bayer run uses CUDA at the time of planning.
+    fn uses_cuda(&self) -> bool {
+        false
+    }
+
+    /// Like `denoise_reporting`, with a callback before the CPU is used.
+    /// Backends without a choice of provider use the normal reporting path.
+    #[allow(clippy::too_many_arguments)]
+    fn denoise_observed(
+        &self,
+        mosaic: &[f32],
+        width: usize,
+        height: usize,
+        pattern: [u8; 4],
+        noise_scale: f32,
+        progress: &(dyn Fn(usize, usize) + Sync),
+        _before_cpu: &dyn Fn(),
+    ) -> Result<Vec<f32>> {
+        self.denoise_reporting(mosaic, width, height, pattern, noise_scale, progress)
+    }
+
     /// Denoised samples of an X-Trans mosaic in the layout of `mosaic`;
     /// `pattern` holds the colours of the 6 × 6 block at the origin, rows
     /// top to bottom. `None` when this denoiser does not denoise X-Trans:
@@ -190,6 +211,8 @@ pub struct MosaicDenoise {
     pub applied: Arc<std::sync::atomic::AtomicBool>,
     /// Where the denoiser reports how far it is, if anywhere.
     pub progress: Option<DenoiseProgress>,
+    /// Called before this decode runs a CPU tile, including after GPU failure.
+    pub before_cpu: Option<Arc<dyn Fn() + Send + Sync>>,
 }
 
 impl MosaicDenoise {
@@ -202,6 +225,7 @@ impl MosaicDenoise {
             xtrans_required: false,
             applied: Arc::default(),
             progress: None,
+            before_cpu: None,
         }
     }
 
@@ -269,7 +293,17 @@ pub(crate) fn apply<T: Copy>(
         let row = &data[y * width + left..y * width + left + aw];
         mosaic.extend(row.iter().map(|&v| level(v)));
     }
-    let denoised = if let Some(progress) = &denoise.progress {
+    let denoised = if let Some(before_cpu) = &denoise.before_cpu {
+        denoise.denoiser.denoise_observed(
+            &mosaic,
+            aw,
+            ah,
+            pattern,
+            denoise.noise_scale,
+            denoise.progress.as_deref().unwrap_or(&|_, _| {}),
+            before_cpu.as_ref(),
+        )?
+    } else if let Some(progress) = &denoise.progress {
         denoise.denoiser.denoise_reporting(
             &mosaic,
             aw,

@@ -622,6 +622,9 @@ const AI_DENOISE_LATER_RUN_FAST_BYTES: u64 = 0;
 pub(crate) enum Network {
     /// Full quality: Core ML on macOS, MatchFilter on ONNX Runtime elsewhere.
     Full,
+    /// The loaded Full ONNX model is on CUDA. Its CPU fallback adds a
+    /// separate hold before inference (`counting_ai_denoise`).
+    FullCuda,
     Fast,
     /// The X-Trans network (an X-Trans photo, AI Denoise from version 6),
     /// off macOS; on macOS it is still counted as the recipe's quality (not
@@ -658,12 +661,25 @@ impl Network {
         )
     }
 
+    /// A photo can use the smaller Full plan once its Bayer provider is known.
+    pub(crate) fn for_loaded_denoiser(
+        denoise: &rawtonic_rawdecode::mosaic_denoise::MosaicDenoise,
+        fast: bool,
+    ) -> Self {
+        let network = Self::of_denoise(denoise, fast);
+        if network == Self::Full && denoise.denoiser.uses_cuda() {
+            Self::FullCuda
+        } else {
+            network
+        }
+    }
+
     /// Its first run's working memory ([`keeps_first_run`]).
     fn first_run_bytes(self) -> u64 {
         match self {
             Network::Full => AI_DENOISE_FIRST_RUN_FULL_BYTES,
             Network::Fast => AI_DENOISE_FIRST_RUN_FAST_BYTES,
-            Network::XTrans => 0,
+            Network::FullCuda | Network::XTrans => 0,
         }
     }
 
@@ -672,13 +688,18 @@ impl Network {
     fn later_run_bytes(self) -> u64 {
         match self {
             Network::Fast => AI_DENOISE_LATER_RUN_FAST_BYTES,
-            Network::Full | Network::XTrans => 0,
+            Network::Full | Network::FullCuda | Network::XTrans => 0,
         }
     }
 
     /// What every run takes beyond its per-pixel part, first or not.
     fn every_run_bytes(self) -> u64 {
         match self {
+            // WINMEM1C measured 960–980 MB growth on CUDA for 24.3 MP,
+            // including Develop decode. The per-pixel parts count 972 MB
+            // there; keep 200 MB for provider/allocator variation.
+            // notes: benchmark-results/winmem1c-2026-12-07/REPORT.md
+            Network::FullCuda => 200 * MB,
             Network::Full | Network::Fast => 0,
             Network::XTrans => AI_DENOISE_EVERY_RUN_XTRANS_BYTES,
         }
@@ -784,7 +805,7 @@ fn keeps_first_run(macos: bool, network: Network) -> bool {
     match network {
         Network::Full => macos,
         Network::Fast => true,
-        Network::XTrans => false,
+        Network::FullCuda | Network::XTrans => false,
     }
 }
 
@@ -875,6 +896,18 @@ fn counting_ai_denoise_keeping(
         held: std::sync::Mutex::new(None),
     });
     let told = denoise.progress.take();
+    if network == Network::FullCuda {
+        let hold = std::sync::OnceLock::new();
+        denoise.before_cpu = Some(Arc::new(move || {
+            hold.get_or_init(|| {
+                held_for(
+                    class,
+                    "AI Denoise Full CPU fallback",
+                    AI_DENOISE_FIRST_RUN_FULL_BYTES,
+                )
+            });
+        }));
+    }
     denoise.progress = Some(Arc::new(move |done, total| {
         watch.network_runs();
         if let Some(told) = &told {
@@ -999,13 +1032,12 @@ const FAST_DENOISE_CHECK_BYTES: u64 = 800 * MB;
 const XTRANS_DENOISE_CHECK_BYTES: u64 = 1_000 * MB;
 const FULL_DENOISE_CHECK_BYTES: u64 = 4_000 * MB;
 
-/// Each network has its own label so the broker corrects its estimate using
-/// its own peaks. Checks go ahead only when they fit and yield to active work.
-fn idle_check_request(file: &str, macos: bool) -> Option<Request> {
-    if macos {
-        return None;
-    }
-    let (label, bytes) = match file {
+/// A provisional reserve for checks without their own RSS measurements.
+const UNMEASURED_GPU_CHECK_BYTES: u64 = FULL_DENOISE_CHECK_BYTES;
+
+/// Separate labels keep measurements from one network out of another's estimate.
+fn check_memory(kind: rawtonic_onnx::ModelKind, file: &str) -> (&'static str, u64) {
+    match file {
         rawtonic_denoise::ONNX_MODEL => ("AI Denoise GPU check (Full)", FULL_DENOISE_CHECK_BYTES),
         rawtonic_denoise::FAST_ONNX_MODEL => {
             ("AI Denoise GPU check (Fast)", FAST_DENOISE_CHECK_BYTES)
@@ -1013,13 +1045,56 @@ fn idle_check_request(file: &str, macos: bool) -> Option<Request> {
         rawtonic_denoise::XTRANS_ONNX_MODEL => {
             ("AI Denoise GPU check (X-Trans)", XTRANS_DENOISE_CHECK_BYTES)
         }
-        _ => return None,
-    };
-    Some(
-        Request::new(Class::Speculative, label, bytes)
-            .only_when_it_fits()
-            .exclusive(),
+        rawtonic_segment::SUBJECT_LOW_PEAK_FILENAME => {
+            ("subject GPU check (low peak)", UNMEASURED_GPU_CHECK_BYTES)
+        }
+        rawtonic_superres::CPU_ONNX_FILE => (
+            "super-resolution GPU check (CPU graph)",
+            UNMEASURED_GPU_CHECK_BYTES,
+        ),
+        rawtonic_superres::SINGLE_ONNX_FILE => (
+            "super-resolution GPU check (single graph)",
+            UNMEASURED_GPU_CHECK_BYTES,
+        ),
+        rawtonic_superres::GPU_ONNX_FILE => (
+            "super-resolution GPU check (FP16 graph)",
+            UNMEASURED_GPU_CHECK_BYTES,
+        ),
+        _ => (kind.name(), UNMEASURED_GPU_CHECK_BYTES),
+    }
+}
+
+/// Idle checks go ahead only when they fit and yield to active work.
+fn idle_check_request(kind: rawtonic_onnx::ModelKind, file: &str) -> Request {
+    let (label, bytes) = check_memory(kind, file);
+    Request::new(Class::Speculative, label, bytes)
+        .only_when_it_fits()
+        .exclusive()
+}
+
+fn check_file<'a>(check: &rawtonic_onnx::IdleCheck<'a>) -> &'a str {
+    check
+        .path
+        .file_name()
+        .and_then(|f| f.to_str())
+        .unwrap_or_default()
+}
+
+/// An unchecked fallback provider and callers without a preflight need
+/// their own grant. A short wait lets other work yield without stalling
+/// the load indefinitely. A deferred check leaves no verdict behind.
+fn hold_inline_check(
+    check: &rawtonic_onnx::IdleCheck<'_>,
+) -> Option<rawtonic_onnx::CheckReservation> {
+    let (label, bytes) = check_memory(check.kind, check_file(check));
+    reserve_blocking(
+        Request::new(Class::Asked, label, bytes).only_when_it_fits(),
+        || crate::load_cancel::load_cancelled().then_some("cancelled"),
+        None,
+        Some(Duration::from_secs(2)),
     )
+    .ok()
+    .map(|granted| Arc::new(granted.reservation) as rawtonic_onnx::CheckReservation)
 }
 
 /// How long an idle check waits for its memory before it goes behind the
@@ -1027,8 +1102,8 @@ fn idle_check_request(file: &str, macos: bool) -> Option<Request> {
 /// must not hold up the smaller ones).
 const IDLE_CHECK_WAIT: Duration = Duration::from_secs(60);
 
-/// `rawtonic_onnx::IdleCheckHold` for the app: an idle GPU check of an AI
-/// Denoise network waits for its memory (`idle_check_request`), at most
+/// `rawtonic_onnx::IdleCheckHold` for the app: an idle GPU check
+/// waits for its memory (`idle_check_request`), at most
 /// `IDLE_CHECK_WAIT` before it is queued again behind the others, and holds
 /// it while it runs; the photographer's work stops it meanwhile (`stopped`)
 /// and, when it needs the room, while it runs (`stop`: it runs again when
@@ -1040,13 +1115,7 @@ fn hold_idle_check(
     stop: Arc<dyn Fn() + Send + Sync>,
 ) -> rawtonic_onnx::IdleCheckStart {
     use rawtonic_onnx::IdleCheckStart;
-    let file = check.path.file_name().and_then(|f| f.to_str());
-    let request = file
-        .filter(|_| check.kind == rawtonic_onnx::ModelKind::Denoise)
-        .and_then(|file| idle_check_request(file, cfg!(target_os = "macos")));
-    let Some(request) = request else {
-        return IdleCheckStart::Now(None);
-    };
+    let request = idle_check_request(check.kind, check_file(check));
     match reserve_blocking(
         request,
         || stopped().then_some("the photographer's work came first"),
@@ -1075,6 +1144,7 @@ pub(crate) enum ExportDenoise {
     Fast {
         warm: bool,
     },
+    FullCuda,
     /// The X-Trans network ([`Network::XTrans`]): no first run to leave out.
     XTrans,
 }
@@ -1103,11 +1173,18 @@ pub(crate) fn export_request(photo: ExportPhoto) -> Request {
         ExportDenoise::None => (false, Network::Full, false),
         ExportDenoise::Full { warm } => (true, Network::Full, !warm),
         ExportDenoise::Fast { warm } => (true, Network::Fast, !warm),
+        ExportDenoise::FullCuda => (true, Network::FullCuda, false),
         ExportDenoise::XTrans => (true, Network::XTrans, false),
     };
     let label = match (denoise, first_denoise, photo.super_resolution) {
         (false, _, false) => "export of a photo",
         (false, _, true) => "export of a photo with Super Resolution",
+        (true, false, false) if network == Network::FullCuda => {
+            "export of a photo with AI Denoise Full on CUDA"
+        }
+        (true, false, true) if network == Network::FullCuda => {
+            "export of a photo with AI Denoise Full on CUDA and Super Resolution"
+        }
         (true, false, false) => "export of a photo with AI Denoise",
         (true, false, true) => "export of a photo with AI Denoise and Super Resolution",
         (true, true, false) => "export of a photo with AI Denoise's first run",
@@ -2701,6 +2778,7 @@ pub(crate) fn enable_release_log() {
 pub(crate) fn start(app: &tauri::AppHandle) {
     enable_release_log();
     rawtonic_onnx::on_idle_check(hold_idle_check);
+    rawtonic_onnx::on_inline_check(hold_inline_check);
     BROKER.register_reclaim(
         "decodes held for neighbours",
         0,
@@ -3948,6 +4026,32 @@ mod tests {
         assert_eq!(ai_denoise_decode_bytes(px, Network::Full, true), per_pixel);
     }
 
+    #[test]
+    fn full_cuda_has_a_smaller_run_plan() {
+        let pixels = 24_300_000;
+        let cuda = ai_denoise_decode_bytes(pixels, Network::FullCuda, false);
+        assert_eq!(cuda, 1_172 * MB);
+        assert_eq!(
+            cuda,
+            ai_denoise_decode_bytes(pixels, Network::FullCuda, true)
+        );
+        assert!(cuda < ai_denoise_decode_bytes(pixels, Network::Full, false));
+        let photo = ExportPhoto {
+            pixels: Some(pixels),
+            recipes: 1,
+            ai_denoise: ExportDenoise::FullCuda,
+            super_resolution: false,
+        };
+        let (request, without_first_run) = export_requests(photo);
+        assert!(without_first_run.is_none());
+        assert_eq!(
+            request.need,
+            EXPORT_PHOTO_BYTES
+                + pixels * (AI_DENOISE_BYTES_PER_PIXEL + EXPORT_BYTES_PER_PIXEL)
+                + 200 * MB
+        );
+    }
+
     /// WINMEM1C: the X-Trans network's load is reserved like the others'
     /// (642 MB measured with CUDA, 137 MB on the CPU); none on macOS.
     #[test]
@@ -3967,8 +4071,7 @@ mod tests {
     }
 
     /// WINMEM1C: an idle GPU check of an AI Denoise network waits for its
-    /// measured memory as work nobody asked for; other models' checks and
-    /// macOS hold nothing.
+    /// measured memory as work nobody asked for.
     #[test]
     fn an_idle_denoise_check_waits_for_its_memory() {
         let files = [
@@ -3981,15 +4084,22 @@ mod tests {
         ];
         let mut labels = std::collections::HashSet::new();
         for (file, bytes) in files {
-            let request = idle_check_request(file, false).expect(file);
+            let request = idle_check_request(rawtonic_onnx::ModelKind::Denoise, file);
             assert_eq!(request.need, bytes);
             assert!(labels.insert(request.label), "shared label for {file}");
             assert_eq!(request.class, Class::Speculative);
             assert!(request.fits_only && request.exclusive);
             assert_eq!(request.reserve, 0, "a click stops the check: no reserve");
-            assert!(idle_check_request(file, true).is_none(), "macOS: {file}");
         }
-        assert!(idle_check_request("birefnet_subject.onnx", false).is_none());
+        use rawtonic_onnx::ModelKind;
+        for kind in ModelKind::ALL {
+            if kind != ModelKind::Denoise {
+                let request = idle_check_request(kind, "");
+                assert!(labels.insert(request.label), "shared label for {kind:?}");
+                assert_eq!(request.need, UNMEASURED_GPU_CHECK_BYTES);
+                assert!(request.fits_only && request.exclusive);
+            }
+        }
         // Each figure covers what its check was measured to take.
         const { assert!(FAST_DENOISE_CHECK_BYTES > 700 * MB) };
         const { assert!(XTRANS_DENOISE_CHECK_BYTES > 796 * MB) };

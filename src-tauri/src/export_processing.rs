@@ -180,13 +180,18 @@ fn reusable_for_export(
                 .filter(|_| loaded.is_raw)
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum DenoiseAdmission {
+    Standard { first_run_counted: bool },
+    FullCuda,
+}
+
 /// The pristine source of a full-resolution render, read from disk: RAWs
 /// develop with the recipe's AI Denoise. Every export path (single images,
 /// collages) loads its photos here so the same recipe develops alike; the
 /// denoiser must be loaded beforehand (`ai_denoise::denoiser`), else such a
-/// RAW fails. `first_run_counted`: the photo's memory reservation counts AI
-/// Denoise's first run (else its decode holds it when the network runs,
-/// `memory_broker::counting_ai_denoise`).
+/// RAW fails. `denoise_admission` carries the photo's memory plan into the
+/// decode, which can add the cost of an uncounted first run or CPU fallback.
 pub(crate) fn load_export_base_image(
     ai_state: &AiState,
     source_path: &str,
@@ -194,7 +199,7 @@ pub(crate) fn load_export_base_image(
     adjustments: &Value,
     settings: &crate::app_settings::AppSettings,
     denoise_progress: Option<rawtonic_rawdecode::mosaic_denoise::DenoiseProgress>,
-    first_run_counted: bool,
+    denoise_admission: DenoiseAdmission,
 ) -> Result<(DynamicImage, Option<crate::image_loader::DecodeMeasures>), String> {
     load_export_base_image_with_mapping(
         ai_state,
@@ -203,7 +208,7 @@ pub(crate) fn load_export_base_image(
         adjustments,
         settings,
         denoise_progress,
-        first_run_counted,
+        denoise_admission,
         read_file_mapped(Path::new(source_path)),
     )
 }
@@ -216,7 +221,7 @@ fn load_export_base_image_with_mapping(
     adjustments: &Value,
     settings: &crate::app_settings::AppSettings,
     denoise_progress: Option<rawtonic_rawdecode::mosaic_denoise::DenoiseProgress>,
-    first_run_counted: bool,
+    denoise_admission: DenoiseAdmission,
     mapping: Result<memmap2::Mmap, rawtonic_engine::file_io::ReadFileError>,
 ) -> Result<(DynamicImage, Option<crate::image_loader::DecodeMeasures>), String> {
     let ai = rawtonic_engine::image_loader::ai_denoise_settings(adjustments).filter(|_| is_raw);
@@ -231,7 +236,13 @@ fn load_export_base_image_with_mapping(
                 format!("{source_path} uses AI Denoise, but its model is not available")
             })?;
         // The memory budget learns when its network runs.
-        let network = crate::memory_broker::Network::of_denoise(&denoise, ai.fast);
+        let (network, first_run_counted) = match denoise_admission {
+            DenoiseAdmission::Standard { first_run_counted } => (
+                crate::memory_broker::Network::of_denoise(&denoise, ai.fast),
+                first_run_counted,
+            ),
+            DenoiseAdmission::FullCuda => (crate::memory_broker::Network::FullCuda, true),
+        };
         Some(crate::memory_broker::counting_ai_denoise(
             match denoise_progress {
                 Some(progress) => denoise.with_progress(progress),
@@ -2080,10 +2091,15 @@ fn export_photo_memory(
                     Some(rawtonic_engine::image_loader::XTRANS_AI_DENOISE_MODEL),
                     None,
                 ];
-            match crate::memory_broker::Network::of(xtrans_only, ai.fast) {
+            let network = taken.as_ref().map_or_else(
+                || crate::memory_broker::Network::of(xtrans_only, ai.fast),
+                |denoise| crate::memory_broker::Network::for_loaded_denoiser(denoise, ai.fast),
+            );
+            match network {
                 crate::memory_broker::Network::XTrans => ExportDenoise::XTrans,
                 crate::memory_broker::Network::Fast => ExportDenoise::Fast { warm },
                 crate::memory_broker::Network::Full => ExportDenoise::Full { warm },
+                crate::memory_broker::Network::FullCuda => ExportDenoise::FullCuda,
             }
         }
     };
@@ -3853,7 +3869,11 @@ fn export_photo(
                 (!trackings.is_empty()).then(|| {
                     crate::export_queue::denoise_progress(trackings.clone(), item.global_index)
                 }),
-                first_run_counted,
+                if admission.memory.ai_denoise == crate::memory_broker::ExportDenoise::FullCuda {
+                    DenoiseAdmission::FullCuda
+                } else {
+                    DenoiseAdmission::Standard { first_run_counted }
+                },
             )?;
             (Arc::new(image), measures)
         };
@@ -5256,7 +5276,9 @@ mod tests {
             &serde_json::Value::Null,
             &crate::app_settings::AppSettings::default(),
             None,
-            false,
+            super::DenoiseAdmission::Standard {
+                first_run_counted: false,
+            },
             Err(rawtonic_engine::file_io::ReadFileError::Io(
                 std::io::Error::from(std::io::ErrorKind::PermissionDenied),
             )),
