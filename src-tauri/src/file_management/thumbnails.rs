@@ -67,6 +67,15 @@ pub(crate) fn emit_thumbnail_cache_setup_error(app_handle: &AppHandle, path: &st
     );
 }
 
+/// Runs `f` as one tile job: each sidecar file and each library recipe is
+/// read once for the lookup, the proxy checks and the render of the tile
+/// (`with_sidecars_kept`, `with_recipes_kept`). The library itself is opened
+/// once for a lookup batch (`with_libraries_kept`); a render does not hold
+/// it, so a long decode never blocks a session move's exclusive probe.
+fn with_tile_job<R>(f: impl FnOnce() -> R) -> R {
+    crate::session_bridge::with_recipes_kept(|| rawtonic_export::sidecars::with_sidecars_kept(f))
+}
+
 /// The editor state for `source`'s thumbnail: its sidecar file, or for an
 /// offline photograph (its file and maybe its sidecar are gone) the
 /// library's.
@@ -3198,8 +3207,8 @@ pub(crate) fn cached_thumbnails(
     app_handle: &AppHandle,
     settings: &AppSettings,
 ) -> Option<CachedThumbnails> {
-    // One read of each sidecar for the whole lookup (CRD6).
-    rawtonic_export::sidecars::with_sidecars_kept(|| {
+    // One read of each sidecar and library recipe for the whole lookup (CRD6).
+    with_tile_job(|| {
         ThumbnailCacheEntry::of(path_str, thumb_cache_dir, app_handle, settings)?.cached()
     })
 }
@@ -3240,8 +3249,9 @@ pub(crate) fn generate_single_thumbnail_and_publish(
     settings: &AppSettings,
     publish: impl FnOnce(&mut dyn FnMut() -> Option<CachedThumbnails>) -> Option<CachedThumbnails>,
 ) -> Option<CachedThumbnails> {
-    // One read of each sidecar for the lookup and the render (CRD6).
-    rawtonic_export::sidecars::with_sidecars_kept(|| {
+    // One read of each sidecar and library recipe for the lookup and the
+    // render (CRD6). No library connection is kept across the render.
+    with_tile_job(|| {
         cache_or_make_thumbnail(
             path_str,
             thumb_cache_dir,
@@ -3423,17 +3433,20 @@ pub fn start_thumbnail_workers(app_handle: tauri::AppHandle) {
                         let Ok(cache_dir) = cache_dir else { continue };
                         let mut found = Vec::new();
                         let mut misses = Vec::new();
-                        for path in paths {
-                            match cached_thumbnails(
-                                &path,
-                                &cache_dir,
-                                &app_clone,
-                                &current_settings,
-                            ) {
-                                Some(cached) => found.push((path, cached)),
-                                None => misses.push(path),
+                        // One library open for the whole viewport batch.
+                        crate::session_bridge::with_libraries_kept(|| {
+                            for path in paths {
+                                match cached_thumbnails(
+                                    &path,
+                                    &cache_dir,
+                                    &app_clone,
+                                    &current_settings,
+                                ) {
+                                    Some(cached) => found.push((path, cached)),
+                                    None => misses.push(path),
+                                }
                             }
-                        }
+                        });
                         let current =
                             lock_recover(&manager_clone.queue).queue_misses(generation, misses);
                         if current {
@@ -3876,6 +3889,70 @@ mod library_recipe_tile_tests {
         let tile = super::thumbnail_metadata(&source, &sidecar).unwrap();
         assert!(tile.adjustments.get("colorLabel").is_none());
         assert_eq!(tile.adjustments["exposure"], 0.25);
+    }
+}
+
+#[cfg(test)]
+mod tile_batch_library_tests {
+    use rawtonic_catalog::{Library, Mode};
+
+    /// G53: a viewport batch of managed tiles opens the library once, and
+    /// one tile job (lookup + render) takes one recipe snapshot per photo.
+    /// The tiles' recipes stay each photo's own.
+    #[test]
+    fn a_tile_batch_opens_the_library_once_and_reads_one_recipe_per_tile() {
+        let temp = tempfile::tempdir().unwrap();
+        let lib = Library::create(&temp.path().join("Job"), "Job", Mode::Session).unwrap();
+        let mut photos = Vec::new();
+        for (index, name) in ["A.ARW", "B.ARW", "C.ARW"].iter().enumerate() {
+            let source = lib.directory.join("Capture").join(name);
+            std::fs::write(&source, b"raw").unwrap();
+            let asset = lib.add_asset(&source).unwrap();
+            lib.save_editor_state(
+                &asset.id,
+                &serde_json::json!({
+                    "version": 1, "rating": 1, "tags": [],
+                    "adjustments": { "exposure": f64::from(index as u8) + 0.5 }
+                }),
+            )
+            .unwrap();
+            let sidecar = lib.directory.join("Capture").join(format!("{name}.rrdata"));
+            photos.push((source, sidecar));
+        }
+        // The last photograph is offline (its original is gone).
+        std::fs::remove_file(&photos[2].0).unwrap();
+        crate::session_bridge::KEPT_LIBRARY_OPENS.with(|opens| opens.set(0));
+        crate::session_bridge::KEPT_RECIPE_READS.with(|reads| reads.set(0));
+        crate::session_bridge::with_libraries_kept(|| {
+            for (index, (source, sidecar)) in photos.iter().enumerate() {
+                // Each tile: its lookup and its render ask twice.
+                super::with_tile_job(|| {
+                    for _ in 0..2 {
+                        let tile = super::thumbnail_metadata(source, sidecar).unwrap();
+                        assert_eq!(tile.adjustments["exposure"], f64::from(index as u8) + 0.5);
+                        // The cache key's time stamp (an offline photograph's
+                        // is the library's) and the proxy checks' master recipe.
+                        assert!(super::source_mtime(source).is_some());
+                        let master = crate::exif_processing::load_sidecar(sidecar);
+                        assert_eq!(master.adjustments["exposure"], f64::from(index as u8) + 0.5);
+                    }
+                });
+            }
+        });
+        assert_eq!(
+            crate::session_bridge::KEPT_LIBRARY_OPENS.with(std::cell::Cell::get),
+            1
+        );
+        assert_eq!(
+            crate::session_bridge::KEPT_RECIPE_READS.with(std::cell::Cell::get),
+            3
+        );
+        // Outside a batch each read opens its own again.
+        super::thumbnail_metadata(&photos[0].0, &photos[0].1).unwrap();
+        assert_eq!(
+            crate::session_bridge::KEPT_LIBRARY_OPENS.with(std::cell::Cell::get),
+            2
+        );
     }
 }
 

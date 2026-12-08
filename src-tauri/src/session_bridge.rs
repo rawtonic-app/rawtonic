@@ -5,9 +5,11 @@ use rawtonic_fs::Canonical;
 use rawtonic_metadata::photo_ref::{SIDECAR_SUFFIX, sidecar_name};
 use serde_json::Value;
 use std::{
+    cell::RefCell,
     collections::{HashMap, HashSet},
     fs, io,
     path::{Path, PathBuf},
+    rc::Rc,
     sync::{
         Mutex, OnceLock,
         atomic::{AtomicBool, AtomicU64, Ordering},
@@ -157,6 +159,105 @@ fn library_for(source: &Path) -> Option<PathBuf> {
         return owner;
     }
     culling_library_for(source, active_library_directory().as_deref())
+}
+
+type KeptLibraries = HashMap<PathBuf, Option<Rc<Library>>>;
+
+thread_local! {
+    /// Inside `with_libraries_kept`: the libraries `read_editor_sidecar`
+    /// opened on this thread (None: no scope), also those that did not open.
+    static KEPT_LIBRARIES: RefCell<Option<KeptLibraries>> = const { RefCell::new(None) };
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How often this thread opened a library for `read_editor_sidecar`.
+    pub(crate) static KEPT_LIBRARY_OPENS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Runs `f` with each library `read_editor_sidecar` needs opened once on
+/// this thread: a grid tile batch reads one recipe per managed photo, and
+/// each open of the catalog is a connection plus its manifest and schema
+/// checks (G53). Nested scopes share the outer one; nothing outlives the
+/// outermost scope, also on a panic. The connection never leaves its
+/// thread. Outside a scope every read opens its own.
+pub(crate) fn with_libraries_kept<R>(f: impl FnOnce() -> R) -> R {
+    struct Scope(bool);
+    impl Drop for Scope {
+        fn drop(&mut self) {
+            if self.0 {
+                KEPT_LIBRARIES.with(|kept| *kept.borrow_mut() = None);
+            }
+        }
+    }
+    let outer = KEPT_LIBRARIES.with(|kept| {
+        let mut kept = kept.borrow_mut();
+        let outer = kept.is_none();
+        if outer {
+            *kept = Some(HashMap::new());
+        }
+        outer
+    });
+    let _scope = Scope(outer);
+    f()
+}
+
+thread_local! {
+    /// Inside `with_recipes_kept`: the recipe `read_editor_sidecar` found
+    /// for each sidecar on this thread (None: no scope).
+    static KEPT_RECIPES: RefCell<Option<HashMap<PathBuf, Option<Value>>>> =
+        const { RefCell::new(None) };
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How often this thread read a library recipe (not taken from a snapshot).
+    pub(crate) static KEPT_RECIPE_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Runs `f` with each library recipe read once on this thread: one tile
+/// job (its lookup, the cache key's proxy check, its render) reads the same
+/// photo's recipe several times and must see one snapshot of it, also when
+/// an edit lands meanwhile (G53). Nested scopes share the outer one.
+pub(crate) fn with_recipes_kept<R>(f: impl FnOnce() -> R) -> R {
+    struct Scope(bool);
+    impl Drop for Scope {
+        fn drop(&mut self) {
+            if self.0 {
+                KEPT_RECIPES.with(|kept| *kept.borrow_mut() = None);
+            }
+        }
+    }
+    let outer = KEPT_RECIPES.with(|kept| {
+        let mut kept = kept.borrow_mut();
+        let outer = kept.is_none();
+        if outer {
+            *kept = Some(HashMap::new());
+        }
+        outer
+    });
+    let _scope = Scope(outer);
+    f()
+}
+
+fn open_kept_library(directory: &Path) -> Option<Rc<Library>> {
+    let known = KEPT_LIBRARIES.with(|kept| {
+        kept.borrow()
+            .as_ref()
+            .and_then(|kept| kept.get(directory).cloned())
+    });
+    if let Some(known) = known {
+        return known;
+    }
+    #[cfg(test)]
+    KEPT_LIBRARY_OPENS.with(|opens| opens.set(opens.get() + 1));
+    let opened = Library::open(directory).ok().map(Rc::new);
+    KEPT_LIBRARIES.with(|kept| {
+        if let Some(kept) = kept.borrow_mut().as_mut() {
+            kept.insert(directory.to_path_buf(), opened.clone());
+        }
+    });
+    opened
 }
 
 /// The session or open catalog that manages `path`, if any.
@@ -311,19 +412,39 @@ pub(crate) fn copy_exists(sidecar: &Path) -> bool {
 }
 
 pub fn read_editor_sidecar(sidecar: &Path) -> Option<Value> {
+    let known = KEPT_RECIPES.with(|kept| {
+        kept.borrow()
+            .as_ref()
+            .and_then(|kept| kept.get(sidecar).cloned())
+    });
+    if let Some(known) = known {
+        return known;
+    }
+    #[cfg(test)]
+    KEPT_RECIPE_READS.with(|reads| reads.set(reads.get() + 1));
+    let state = read_editor_sidecar_now(sidecar);
+    KEPT_RECIPES.with(|kept| {
+        if let Some(kept) = kept.borrow_mut().as_mut() {
+            kept.insert(sidecar.to_path_buf(), state.clone());
+        }
+    });
+    state
+}
+
+fn read_editor_sidecar_now(sidecar: &Path) -> Option<Value> {
     if let Some((source, copy)) = copy_for_sidecar(sidecar) {
         // A virtual copy: its sidecar file decides while the photograph is
         // there; offline, the copy the library keeps.
         if source.is_file() {
             return None;
         }
-        let lib = Library::open(&library_for(&source)?).ok()?;
+        let lib = open_kept_library(&library_for(&source)?)?;
         let asset = lib.asset_at(&source).ok()??;
         return lib.copy_state(&asset.id, &copy).ok().flatten();
     }
     let source = source_for_sidecar(sidecar)?;
     let dir = library_for(&source)?;
-    let lib = Library::open(&dir).ok()?;
+    let lib = open_kept_library(&dir)?;
     let asset = lib.asset_at(&source).ok()??;
     lib.editor_state(&asset.id).ok().flatten()
 }
@@ -2662,7 +2783,7 @@ pub(crate) fn offline_status(paths: &[PathBuf]) -> HashMap<PathBuf, OfflineEntry
 /// The registered modification time (seconds) of a managed photograph,
 /// for its cached thumbnail while its file is offline.
 pub(crate) fn registered_mtime(source: &Path) -> Option<u64> {
-    let lib = Library::open(&library_for(source)?).ok()?;
+    let lib = open_kept_library(&library_for(source)?)?;
     let asset = lib.asset_at(source).ok()??;
     u64::try_from(asset.mtime).ok()
 }
