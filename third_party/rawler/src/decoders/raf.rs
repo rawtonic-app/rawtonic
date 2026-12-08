@@ -805,9 +805,11 @@ mod rawtonic_tests {
   /// A dummy decode (frame geometry only, no samples) of a rotated SuperCCD
   /// RAF is an `Err`, never a panic (SF14, follow-up of the review of
   /// PR #1465). Without the early return the dummy path reaches
-  /// `rotate_image`, whose `PixU16::pixels()` asserts on the still
-  /// uninitialized dummy image: a panic for every rotated body, and the
-  /// report came from exports of a real one.
+  /// `rotate_image`, whose `PixU16::pixels()` guards initialization with
+  /// `debug_assert!`: a build with debug assertions panics there (the SF14
+  /// run logged 15 panics on the S2Pro export), while a release build would
+  /// read the uninitialized dummy image instead. The early return avoids
+  /// both.
   ///
   /// The rotated bodies are taken from the camera database rather than one
   /// model, because the early return covers all of them. The private fixtures
@@ -862,6 +864,11 @@ mod rawtonic_tests {
           (FujiIFD::StripByteCounts as u16, Value::Long(vec![width * height * 2])),
           (FujiIFD::RawImageFullWidth as u16, Value::Long(vec![width])),
           (FujiIFD::RawImageFullHeight as u16, Value::Long(vec![height])),
+          // White balance the rotated bodies never read (they return above)
+          // but an unrotated body needs: without it `get_wb` stops on the
+          // missing RAF data IFD and the counter-check below would never
+          // reach the frame geometry.
+          (FujiIFD::WB_GRBLevels as u16, Value::Long(vec![1024, 1024, 1024, 1024])),
         ])],
       );
       RafDecoder {
@@ -903,16 +910,17 @@ mod rawtonic_tests {
     }
 
     // The early return stays limited to the rotated layout: a dummy decode of
-    // an unrotated body is unchanged.
+    // an unrotated body still returns its frame geometry.
     let xt2 = loader
       .get_cameras()
       .get(&("FUJIFILM".into(), "X-T2".into(), String::new()))
       .expect("X-T2")
       .clone();
     assert!(!xt2.find_hint("fuji_rotation") && !xt2.find_hint("fuji_rotation_alt"));
-    if let Err(err) = decoder(loader, xt2).raw_image(&file, &params, true) {
-      assert!(!is_rotation_error(&err), "an unrotated body took the rotated early return: {err}");
-    }
+    let xt2_image = decoder(loader, xt2)
+      .raw_image(&file, &params, true)
+      .expect("a dummy decode of an unrotated body must still succeed");
+    assert_eq!((xt2_image.width, xt2_image.height), (64, 64));
   }
 
   #[test]
