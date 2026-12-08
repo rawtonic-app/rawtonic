@@ -1233,6 +1233,41 @@ function commitDraft(path: string, adjustments: Adjustments) {
   });
 }
 
+/** The editor's own carry of heal and clone spots (`keepDrawnMasksOnPhoto`)
+ * cannot compute the lens and perspective warp, which decides where a spot
+ * stands and how wide it is in the photo. When an edit that turns, flips or
+ * straightens the photo carried spots, the backend carries them again with
+ * the engine's numbers (`keep_spots_on_photo`, as for a paste) and they
+ * replace the editor's, in the recipe and in its history step, unless the
+ * recipe has moved on since. */
+function refineCarriedSpots(
+  path: string,
+  previous: Adjustments,
+  requested: Adjustments,
+  carried: Adjustments,
+  width: number | undefined,
+  height: number | undefined
+) {
+  if (!width || !height || carried === previous || carried.spots === requested.spots || !carried.spots?.length) return;
+  const approximate = JSON.stringify(carried.spots);
+  invoke<unknown[] | null>(Invokes.CarrySpotsForGeometry, { previous, next: requested, width, height })
+    .then((exact) => {
+      if (!exact || JSON.stringify(exact) === approximate) return;
+      useEditorStore.getState().setEditor((state) => {
+        if (state.selectedImage?.path !== path || JSON.stringify(state.adjustments.spots) !== approximate) return state;
+        const fixed = { ...state.adjustments, spots: exact } as Adjustments;
+        const history = state.history.map((entry, index) =>
+          index === state.historyIndex && JSON.stringify(entry.spots) === approximate
+            ? { ...entry, spots: exact }
+            : entry
+        ) as Adjustments[];
+        if (state.historyPending) debouncedSetHistory(fixed);
+        return { adjustments: fixed, history };
+      });
+    })
+    .catch(() => {});
+}
+
 /** The editor's adjustment update outside React (history included). During a
  * slider drag the moves render as a draft and commit every COMMIT_INTERVAL_MS. */
 export function updateAdjustments(value: AdjustmentsUpdate) {
@@ -1245,12 +1280,9 @@ export function updateAdjustments(value: AdjustmentsUpdate) {
   const image = current.selectedImage;
   if (image?.isReady && current.isSliderDragging && !current.showOriginal && !current.previewOverride) {
     const prev = draftFor(image.path) ?? current.adjustments;
-    const next = keepDrawnMasksOnPhoto(
-      prev,
-      typeof value === 'function' ? value(prev) : { ...prev, ...value },
-      image.width,
-      image.height
-    );
+    const requested = typeof value === 'function' ? value(prev) : { ...prev, ...value };
+    const next = keepDrawnMasksOnPhoto(prev, requested, image.width, image.height);
+    refineCarriedSpots(image.path, prev, requested, next, image.width, image.height);
     if (next === prev || renderDraft(image.path, next, commitDraft)) return;
   }
   flushSliderDraft();
@@ -1258,9 +1290,18 @@ export function updateAdjustments(value: AdjustmentsUpdate) {
     if (!state.selectedImage?.isReady) return state;
     const prev = state.adjustments;
     // Drawn masks stay on the photo when this edit turns, flips or straightens it.
+    const requested = typeof value === 'function' ? value(prev) : { ...prev, ...value };
     const newAdjustments = keepDrawnMasksOnPhoto(
       prev,
-      typeof value === 'function' ? value(prev) : { ...prev, ...value },
+      requested,
+      state.selectedImage.width,
+      state.selectedImage.height
+    );
+    refineCarriedSpots(
+      state.selectedImage.path,
+      prev,
+      requested,
+      newAdjustments,
       state.selectedImage.width,
       state.selectedImage.height
     );

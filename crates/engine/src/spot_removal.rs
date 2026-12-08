@@ -243,7 +243,22 @@ fn carried_radius(
     if !(was > 0.0 && unit > 1e-9 && r > 0.0) {
         return None;
     }
-    let radius = was / unit;
+    // The scale of one pixel is a start; under strong perspective it
+    // changes along a large heal, so the radius is fitted over its whole
+    // distance (a fixed point, a few steps).
+    let mut radius = was / unit;
+    for _ in 0..12 {
+        let reached = width(next, to, nx, ny, radius);
+        if !(reached > 1e-9 && reached.is_finite()) {
+            break;
+        }
+        let fitted = radius * was / reached;
+        let done = (fitted - radius).abs() <= 1e-6 * radius;
+        radius = fitted;
+        if done {
+            break;
+        }
+    }
     ((radius - r).abs() > 1e-3 * r && radius.is_finite()).then_some(radius)
 }
 
@@ -2063,6 +2078,35 @@ mod tests {
             (turned["spots"][0]["radius"].as_f64().unwrap() - 10.0).abs() > 0.3,
             "the radius did not need to change: {turned}"
         );
+    }
+
+    /// The radius is fitted over its whole distance, not from the scale of
+    /// one pixel: under strong perspective the scale changes along a large
+    /// heal (G50SP2).
+    #[test]
+    fn a_large_heal_under_strong_perspective_keeps_its_width_in_the_photo() {
+        let size = Some((2000.0, 1200.0));
+        let spot = serde_json::json!([
+            {"x": 1500.0, "y": 300.0, "radius": 120.0, "sourceX": 1300.0, "sourceY": 300.0}
+        ]);
+        let start = serde_json::json!({"transformVertical": -80.0, "spots": spot});
+        let mut turned = start.clone();
+        turned["orientationSteps"] = serde_json::json!(1);
+        assert!(keep_spots_on_photo(&start, &mut turned, size));
+        let reach = |recipe: &Value| {
+            let spot = &recipe["spots"][0];
+            let (x, y, r) = (
+                spot["x"].as_f64().unwrap(),
+                spot["y"].as_f64().unwrap(),
+                spot["radius"].as_f64().unwrap(),
+            );
+            let frame = mask_frame(recipe, 2000, 1200);
+            let (cx, cy) = to_base(recipe, frame, x, y);
+            let (ex, ey) = to_base(recipe, frame, x + r, y);
+            (ex - cx).hypot(ey - cy)
+        };
+        let (was, now) = (reach(&start), reach(&turned));
+        assert!((was - now).abs() < 0.002 * was, "{was} vs {now}");
     }
 
     #[test]

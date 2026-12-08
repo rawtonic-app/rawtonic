@@ -577,6 +577,41 @@ describe('canvas edits (crop, straighten, drawn masks) in the history', () => {
   });
 });
 
+describe('heal spots follow a turn of the editor with the engine numbers (G50SP2)', () => {
+  const spot = { x: 150, y: 60, radius: 10, sourceX: 110, sourceY: 60 };
+  const exact = [{ ...spot, x: 61, y: 151, radius: 12.5 }];
+  const withSpots = () => {
+    const adjustments = { ...INITIAL_ADJUSTMENTS, transformAspect: 50, spots: [spot] } as never;
+    useEditorStore.setState({ adjustments, history: [adjustments], historyIndex: 0 });
+  };
+
+  it('replaces the editor carry by the backend carry, in the recipe and its history step', async () => {
+    withSpots();
+    act(() => updateAdjustments({ orientationSteps: 1 }));
+    // Carried at once as the editor can (no warp), the engine's answer follows.
+    const carried = useEditorStore.getState().adjustments.spots;
+    expect(carried).not.toEqual([spot]);
+    act(() => debouncedSetHistory.flush());
+    await act(async () => {});
+    const call = vi.mocked(invoke).mock.calls.find(([command]) => command === Invokes.CarrySpotsForGeometry)!;
+    expect(call[1]).toMatchObject({ width: 4000, height: 3000, next: { orientationSteps: 1 } });
+    await finish(Invokes.CarrySpotsForGeometry, exact);
+    expect(useEditorStore.getState().adjustments.spots).toEqual(exact);
+    expect(useEditorStore.getState().history.at(-1)?.spots).toEqual(exact);
+    expect(useEditorStore.getState().history).toHaveLength(2);
+  });
+
+  it('drops an answer once the recipe has moved on', async () => {
+    withSpots();
+    act(() => updateAdjustments({ orientationSteps: 1 }));
+    await act(async () => {});
+    act(() => updateAdjustments({ orientationSteps: 2 }));
+    const moved = useEditorStore.getState().adjustments.spots;
+    await finish(Invokes.CarrySpotsForGeometry, exact);
+    expect(useEditorStore.getState().adjustments.spots).toEqual(moved);
+  });
+});
+
 it('keeps the edit made just before Reset as its own undo step', async () => {
   const { result } = renderHook(useEditorActions);
   act(() => result.current.setAdjustments({ exposure: 1 }));
