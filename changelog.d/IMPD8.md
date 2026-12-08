@@ -1,2 +1,2 @@
 ### Highlights
-- Import lists load faster. The import grid reads less data for DNG files without a large enough embedded JPEG preview: it reads only their small TIFF thumbnail.
+- Import lists load faster. For DNG files whose import thumbnail comes from their small TIFF thumbnail, the import grid reads less of the file.
