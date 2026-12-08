@@ -2032,9 +2032,11 @@ describe('masking models loaded with Develop and dropped again', () => {
       act(() => decodedPhoto('/s/b.NEF'));
       expect(reported()).toEqual({ open: false });
       act(() => decodedPhoto('/s/a.NEF'));
-      act(() => useEditorStore.setState((s) => ({
-        adjustments: { ...s.adjustments, masks: [layer('ai-subject', {})] as never }
-      })));
+      act(() =>
+        useEditorStore.setState((s) => ({
+          adjustments: { ...s.adjustments, masks: [layer('ai-subject', {})] as never }
+        }))
+      );
       expect(reported()).toEqual({ open: true });
       workspace.rerender({ develop: false });
       expect(reported()).toEqual({ open: false });
