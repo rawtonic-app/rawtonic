@@ -236,6 +236,13 @@ impl<'a> RafDecoder<'a> {
 
 impl<'a> Decoder for RafDecoder<'a> {
   fn raw_image(&self, file: &RawSource, _params: &RawDecodeParams, dummy: bool) -> Result<RawImage> {
+    let rotated_layout = self.camera.find_hint("fuji_rotation") || self.camera.find_hint("fuji_rotation_alt");
+    if dummy && rotated_layout {
+      // The rotated layout needs real samples. Keep callers on their existing
+      // fallback when they request only frame geometry.
+      return Err(RawlerError::unsupported(&self.camera, "RAF: rotated sensor needs a full decode"));
+    }
+
     let raw = self.ifd.find_first_ifd_with_tag(FujiIFD::StripOffsets).ok_or("No StripOffsets found")?;
     let (width, height) = if raw.has_entry(FujiIFD::RawImageFullWidth) {
       (
@@ -338,7 +345,7 @@ impl<'a> Decoder for RafDecoder<'a> {
     // The code path for staggered data is already implemented here, but remains unused.
     let rotate_for_dng = false;
     let cpp = 1;
-    if self.camera.find_hint("fuji_rotation") || self.camera.find_hint("fuji_rotation_alt") {
+    if rotated_layout {
       log::debug!("Apply Fuji image rotation");
       let rotated = if rotate_for_dng {
         if self.camera.find_hint("fuji_rotation") {
