@@ -2224,6 +2224,10 @@ describe('a failed AI mask leaves no layer and no undo step (AIERR1)', () => {
     // The drag's draft still holds the layer; the store has not committed it.
     move(0.2);
     expect(useEditorStore.getState().adjustments.exposure).not.toBe(0.2);
+    // An interim commit while the pointer is still down (every 250 ms).
+    act(() => flushSliderDraft());
+    expect(useEditorStore.getState().adjustments.exposure).toBe(0.2);
+    move(0.3);
     await act(async () => fail({ code: 'internal', message: 'model exploded' }));
     await waitFor(() => expect(toast.error).toHaveBeenCalledTimes(1));
     move(0.5);
@@ -2241,6 +2245,9 @@ describe('a failed AI mask leaves no layer and no undo step (AIERR1)', () => {
     expect(after.history.every((step) => (step.masks ?? []).length === 0)).toBe(true);
     expect(after.history).toHaveLength(2);
     expect(after.history[0]).toEqual(before);
+    // One Undo undoes the whole drag.
+    act(() => useEditorStore.getState().undo());
+    expect(useEditorStore.getState().adjustments).toEqual(before);
   });
 
   it('keeps the layer and its step when the mask arrives', async () => {
