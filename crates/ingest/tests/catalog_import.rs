@@ -2046,7 +2046,16 @@ fn the_generated_content_mark_comes_over_with_a_new_and_a_replaced_photograph() 
         .mark_generated_provenance(&w.ids[0], marker)
         .unwrap();
     w.laptop.save_editor_state(&w.ids[0], &edit(1.5)).unwrap();
+    // And one marked only there whose only difference is an album.
+    w.laptop
+        .mark_generated_provenance(&w.ids[1], marker)
+        .unwrap();
+    let picks = w.laptop.create_collection("Laptop picks", None).unwrap();
+    w.laptop
+        .add_to_collection(&picks.id, &[w.ids[1].clone()])
+        .unwrap();
     assert!(!w.main.has_generated_provenance(&w.ids[0]).unwrap());
+    assert!(!w.main.has_generated_provenance(&w.ids[1]).unwrap());
 
     import(
         &w.main,
@@ -2056,10 +2065,10 @@ fn the_generated_content_mark_comes_over_with_a_new_and_a_replaced_photograph() 
         |_| {},
     )
     .unwrap();
-    for id in [&d, &w.ids[0]] {
+    for id in [&d, &w.ids[0], &w.ids[1]] {
         let which = if id == &d { "new" } else { "replaced" };
         assert!(w.main.has_generated_provenance(id).unwrap(), "{which}");
         assert!(type_of(&w.main, id).is_some(), "{which}");
     }
-    assert!(!w.main.has_generated_provenance(&w.ids[1]).unwrap());
+    assert!(!w.main.has_generated_provenance(&w.ids[2]).unwrap());
 }

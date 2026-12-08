@@ -1517,10 +1517,10 @@ fn replace(
             xmp_capture: None,
         });
     }
-    // The mark of generated content (an Edit With render) comes with their
-    // edit or metadata, never cleared by an import, so the export marking
-    // does not rest on the file's own XMP.
-    if changes.contains(&"edit") || changes.contains(&"metadata") {
+    // The mark of generated content (an Edit With render) comes with the
+    // photograph, whatever else differs, and is never cleared by an import,
+    // so the export marking does not rest on the file's own XMP.
+    {
         let theirs: Option<String> = other
             .conn
             .query_row(
