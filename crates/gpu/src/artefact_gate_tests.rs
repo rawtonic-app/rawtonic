@@ -308,6 +308,17 @@ fn chart(seed: u64, gain: f32, f: impl Fn(u32, u32) -> [f32; 3]) -> DynamicImage
 /// a lit wall at f/2: BLUE1's heads are about 15 px at 4672 px, 3.5 here).
 const STEP_SIGMAS: [f32; 3] = [1.0, 4.0, 12.0];
 
+/// RWMK1 H2 regression row: an edge whose transition (10 to 90 %, 2.56
+/// sigma) is one cell of the reduced Clarity/Dehaze level grid wide, 8 px
+/// at this chart's 1080 px short side (`level_block_step` of 3 x the 40 px
+/// large radius; 16 px on a 24 MP photo). Under Highlights +-100 a local
+/// tone base upsampled badly across one cell shows as a solarisation band
+/// (an L* turn) at such a bokeh edge; our base has no such upsampling, so
+/// this row only guards it. Measured on the grey and clipped steps, where
+/// the highlights tools act.
+const GRID_CELL_PX: f32 = 8.0;
+const CELL_EDGE_SIGMA: f32 = GRID_CELL_PX / 2.56;
+
 /// The foreground's share of each column after the edge blur.
 fn foreground_share(sigma: f32) -> Vec<f32> {
     let hard: Vec<f32> = (0..W)
@@ -1431,6 +1442,22 @@ fn charts() -> Vec<GateChart> {
             hash,
         ));
     }
+    for (i, (name, top, bottom)) in steps.iter().take(1).enumerate() {
+        hash += 1;
+        out.push(make(
+            step_name(name, CELL_EDGE_SIGMA),
+            Kind::Steps,
+            step_chart(i as u64 + 1, CELL_EDGE_SIGMA, *top, *bottom, 1.0),
+            hash,
+        ));
+    }
+    hash += 1;
+    out.push(make(
+        step_name("clipped highlights", CELL_EDGE_SIGMA),
+        Kind::Steps,
+        clipped_step_chart(5, CELL_EDGE_SIGMA),
+        hash,
+    ));
     let mut narrow = make(
         NARROW_BARS_CHART.into(),
         Kind::Steps,
