@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { afterEach, beforeAll, expect, it, vi } from 'vitest';
 import { toast } from 'react-toastify';
 import AppNotices from './AppNotices';
@@ -121,4 +123,29 @@ it('a modal dialog that the host itself holds (release notes of the update notic
   expect(failed).not.toHaveBeenCalled();
   expect(host.parentElement).toBe(document.body);
   expect(notes.parentElement).toBe(host);
+});
+
+it('marks the host while a dialog holds it, and the notices then keep to the bottom left, clear of its buttons (TOPL2)', async () => {
+  // The studio's own rules, as the notices render with them.
+  const style = document.createElement('style');
+  style.textContent = readFileSync(resolve(__dirname, '../studio/studio.css'), 'utf8');
+  document.head.appendChild(style);
+  render(<AppNotices />);
+  const host = topLayerHost();
+  const column = () => document.querySelector('.app-notices') as HTMLElement;
+  // On the page: the bottom right, as before.
+  expect(host.hasAttribute('data-over-dialog')).toBe(false);
+  expect(getComputedStyle(column()).right).toBe('16px');
+
+  const dialog = openDialog();
+  await waitFor(() => expect(host.parentElement).toBe(dialog));
+  expect(host.hasAttribute('data-over-dialog')).toBe(true);
+  // A dialog's primary buttons sit at its bottom right: not there.
+  expect(getComputedStyle(column()).right).toBe('auto');
+  expect(getComputedStyle(column()).left).toBe('16px');
+
+  act(() => dialog.close());
+  await waitFor(() => expect(host.hasAttribute('data-over-dialog')).toBe(false));
+  expect(getComputedStyle(column()).right).toBe('16px');
+  style.remove();
 });

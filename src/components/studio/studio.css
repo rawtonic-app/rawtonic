@@ -7135,6 +7135,13 @@ button.studio-button.is-destructive:hover:not(:disabled) {
   --toastify-icon-color-warning: #e3c27d;
   --toastify-icon-color-error: #f1abab;
 }
+/* Over a modal dialog (Export): its primary buttons are at the bottom right,
+   so the column moves to the bottom left and never covers them (TOPL2). */
+.top-layer-host[data-over-dialog] .app-notices {
+  right: auto;
+  left: 16px;
+  align-items: flex-start;
+}
 .app-notices .Toastify__toast-container {
   position: static;
   transform: none;

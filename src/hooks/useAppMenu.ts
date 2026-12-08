@@ -8,7 +8,9 @@ import {
   appCommandEnabled,
   COMMAND_DIALOG_SELECTOR,
   appMenuCommands,
+  heldOnlyByNativeDialogs,
   onAppCommandsChanged,
+  OVER_DIALOG_COMMANDS,
   runAppCommand
 } from '../utils/appCommands';
 import {
@@ -84,6 +86,12 @@ function commandsHeld(chooser = false): boolean {
   );
 }
 
+/** Preferences or a modal of the UI store holds the commands. */
+function otherModalOpen(): boolean {
+  const ui = useUIStore.getState();
+  return ui.isSettingsOpen || isAnyModalOpen(ui);
+}
+
 interface MenuDispatch {
   menu: BuiltMenu | null;
   /** ⌘ keys the webview saw lately; their handlers have run by the time a
@@ -110,7 +118,9 @@ export function menuCommandEnabledSnapshot(chooser = false): (command: string) =
     if (!chooser && command in TEXT_ACTIONS && textFieldFocused(command)) return true;
     if (!ALWAYS_AVAILABLE.has(command)) {
       held ??= commandsHeld(chooser);
-      if (held) return false;
+      // Behind a native dialog only (not Preferences), the Activity panel opens
+      // above it (its host moves into the dialog).
+      if (held && !(OVER_DIALOG_COMMANDS.has(command) && heldOnlyByNativeDialogs(otherModalOpen()))) return false;
     }
     return appCommandEnabled(command);
   };

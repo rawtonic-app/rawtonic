@@ -41,7 +41,14 @@ import { isTetherConnected, TETHER_CAPTURE_EVENT } from '../components/session/t
 import { flagTargets, libraryViewer, viewerOnly, viewerShown } from '../utils/viewerMode';
 import { canUndo, canRedo, undo, redo, nonRecipeUndoAvailable, useCatalogUndoStore } from '../utils/appUndo';
 import { pointerHeld } from '../utils/heldPointer';
-import { COMMAND_DIALOG_SELECTOR, registerAppCommands, runAppCommand, type AppCommand } from '../utils/appCommands';
+import {
+  COMMAND_DIALOG_SELECTOR,
+  heldOnlyByNativeDialogs,
+  OVER_DIALOG_COMMANDS,
+  registerAppCommands,
+  runAppCommand,
+  type AppCommand
+} from '../utils/appCommands';
 import {
   cameraPreviewShown,
   cameraPreviewTarget,
@@ -109,6 +116,16 @@ export function uiHoldsShortcuts(ui: ReturnType<typeof useUIStore.getState>, cho
 
 function shortcutsHeld(state: ShortcutState, chooser = false): boolean {
   return uiHoldsShortcuts(state.ui, chooser);
+}
+
+/** A native modal dialog holds the shortcuts, except the keys of the commands
+ * that open above it (the Activity panel, `OVER_DIALOG_COMMANDS`). */
+function runOverDialogShortcut(event: KeyboardEvent, state: ShortcutState): void {
+  if (!heldOnlyByNativeDialogs(state.ui.isSettingsOpen || isAnyModalOpen(state.ui))) return;
+  const comboMap = buildComboMap(state.settings.appSettings?.keybinds);
+  const normalized = normalizeCombo(event, state.settings.osPlatform, state.ui.activeView === 'library');
+  const action = (comboMap.get(normalized.join('+')) ?? []).find((name) => OVER_DIALOG_COMMANDS.has(name));
+  if (action && runAppCommand(action)) event.preventDefault();
 }
 
 /** The loupe and full screen hold recipe shortcuts. Undo and redo of
@@ -1592,7 +1609,10 @@ export const useKeyboardShortcuts = ({
         }
         return;
       }
-      if (shortcutsHeld(state)) return;
+      if (shortcutsHeld(state)) {
+        runOverDialogShortcut(event, state);
+        return;
+      }
 
       // A select's arrows, Enter and type-to-find belong to it, as a text
       // field's keys do; a slider keeps only the keys that move it.

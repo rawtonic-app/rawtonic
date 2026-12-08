@@ -239,6 +239,20 @@ describe('the macOS menu bar', () => {
     choose('open_session');
     expect(opened).toBe(1);
     stop();
+    // The Activity panel opens behind a native dialog (its host moves into
+    // it), but not behind another aria-modal overlay (TOPL2); the other
+    // commands stay held.
+    let shown = 0;
+    const stopActivity = registerAppCommands({ show_activity: { run: () => shown++ } });
+    document.body.innerHTML = '<dialog open></dialog>';
+    expect(menuCommandEnabled('show_activity')).toBe(true);
+    expect(menuCommandEnabled('open_session')).toBe(false);
+    choose('show_activity');
+    expect(shown).toBe(1);
+    document.body.innerHTML = '<dialog open></dialog><div role="dialog" aria-modal="true"></div>';
+    expect(menuCommandEnabled('show_activity')).toBe(false);
+    document.body.innerHTML = '';
+    stopActivity();
     useUIStore.setState({ isSettingsOpen: true });
     choose('undo');
     press('z', { metaKey: true });

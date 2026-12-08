@@ -13,6 +13,10 @@
  * clickable), and back to the page's body when the last one closes. Its
  * children are fixed-positioned and keep their React state: only the host
  * element changes parent. Focus inside the host is kept across the move.
+ *
+ * While a dialog holds it, the host carries `data-over-dialog`: a dialog's
+ * primary buttons sit in its bottom-right corner (the notices' own corner on
+ * the page), so the notices move to the bottom-left (studio.css).
  */
 let host: HTMLElement | null = null;
 /** Modal dialogs in the order they were opened, the last one is on top. */
@@ -38,6 +42,8 @@ function place(): void {
   stack = stack.filter((dialog) => open.includes(dialog));
   for (const dialog of open) if (!stack.includes(dialog)) stack.push(dialog);
   const target: HTMLElement = stack[stack.length - 1] ?? document.body;
+  // The notices' CSS keeps clear of a dialog's buttons while one is open.
+  own.toggleAttribute('data-over-dialog', target !== document.body);
   if (own.parentElement === target) return;
   const focused = document.activeElement;
   const keep = focused instanceof HTMLElement && own.contains(focused) ? focused : null;
