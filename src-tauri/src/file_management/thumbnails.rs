@@ -80,12 +80,31 @@ fn thumbnail_metadata(source: &Path, sidecar: &Path) -> Option<ImageMetadata> {
     // denied ACL) leaves the file missing or older than the edit (G53).
     let from_library: Option<ImageMetadata> = crate::session_bridge::read_editor_sidecar(sidecar)
         .and_then(|state| serde_json::from_value(state).ok());
-    let mut metadata: ImageMetadata = if let Some(metadata) = from_library {
-        metadata
-    } else if let Some(content) = rawtonic_export::sidecars::read_sidecar_text(sidecar) {
-        serde_json::from_str(&content).ok()?
-    } else {
-        return None;
+    let from_file: Option<ImageMetadata> = rawtonic_export::sidecars::read_sidecar_text(sidecar)
+        .map(|content| serde_json::from_str(&content).ok())
+        .unwrap_or(None);
+    // A library that only adds metadata (an empty colorLabel) to the same
+    // edit keeps the file's tile key, so cached tiles of offline originals
+    // stay reachable.
+    let same_edit = |a: &ImageMetadata, b: &ImageMetadata| {
+        let strip = |m: &ImageMetadata| {
+            let mut adjustments = m.adjustments.clone();
+            if let Some(map) = adjustments.as_object_mut()
+                && map
+                    .get("colorLabel")
+                    .is_some_and(|v| v.as_str() == Some(""))
+            {
+                map.remove("colorLabel");
+            }
+            adjustments
+        };
+        strip(a) == strip(b)
+    };
+    let mut metadata: ImageMetadata = match (from_library, from_file) {
+        (Some(library), Some(file)) if same_edit(&library, &file) => file,
+        (Some(library), _) => library,
+        (None, Some(file)) => file,
+        (None, None) => return None,
     };
     let _ = rawtonic_export::exif_processing::resolve_unresolved_lens(
         &mut metadata.adjustments,
