@@ -2056,11 +2056,11 @@ pub async fn get_or_init_subject_model_planned(
     let start = std::time::Instant::now();
     #[cfg(target_os = "macos")]
     let core_ml = load_subject_core_ml(app_handle, &models_dir, download).await;
+    #[cfg(not(target_os = "macos"))]
+    let core_ml: Option<SubjectModel> = None;
     if core_ml.is_none() {
         crate::model_cancel::stop_if_cancelled()?;
     }
-    #[cfg(not(target_os = "macos"))]
-    let core_ml: Option<SubjectModel> = None;
     let model = match core_ml {
         Some(model) => model,
         None => {

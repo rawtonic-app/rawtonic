@@ -11,7 +11,7 @@ import { useEditorStore } from '../../store/useEditorStore';
 import { useSettingsStore } from '../../store/useSettingsStore';
 import { debouncedSave, debouncedSetHistory } from '../../hooks/useEditorActions';
 import { resetBuiltinPresets } from '../../utils/builtinPresets';
-import { INITIAL_ADJUSTMENTS, type Adjustments } from '../../utils/adjustments';
+import { INITIAL_ADJUSTMENTS, LUT_VERSION, type Adjustments } from '../../utils/adjustments';
 import type { AppSettings } from '../ui/AppProperties';
 
 const studio = { value: 'profiles/Studio.dcp', name: 'Studio flash', camera: 'Canon EOS R5' };
@@ -223,13 +223,13 @@ describe('profile browser', () => {
     await renderThumbnails();
     // The tile previews the look as the click applies it: on the grey.
     const warm = tileCalls.flatMap((c) => c.variants).find((v) => v.lutPath === '/res/Warm 200.cube');
-    expect(warm).toMatchObject({ lutIsSceneReferred: true, lutVersion: 3 });
+    expect(warm).toMatchObject({ lutIsSceneReferred: true, lutVersion: LUT_VERSION });
     await act(async () => fireEvent.click(tile(browser, 'Warm')));
     expect(useEditorStore.getState().adjustments).toMatchObject({
       blackAndWhite: true,
       lutPath: '/res/Warm 200.cube',
       lutIsSceneReferred: true,
-      lutVersion: 3
+      lutVersion: LUT_VERSION
     });
   });
 

@@ -4711,9 +4711,10 @@ const LUMA_NR_EDGE_NOISE_START: f32 = 0.005;
 /// 4294967296, the path to white of render version 25 8589934592, Vibrance
 /// of vibrance version 3 17179869184, raised Blacks' and lowered Whites'
 /// side level of tone version 25 34359738368, raised Shadows' smaller lift
-/// after lowered Exposure of tone version 26 68719476736, a built-in look on
-/// a black-and-white photo of LUT version 3 137438953472, manual
-/// chromatic aberration sampled between pixels 274877906944.
+/// after lowered Exposure of tone version 26 68719476736, a built-in look
+/// before colour grading of LUT version 3 (black and white) or 4 (colour)
+/// 137438953472, manual chromatic aberration sampled between pixels
+/// 274877906944.
 const ALL_PREVIEW_FEATURES: usize = PREVIEW_PIPELINE_COUNT - 1;
 /// Contrast, Shadows, Whites or Blacks on the photo or a layer. With the
 /// relight bit, the costliest code for a cold NVIDIA driver cache to compile:
@@ -4874,11 +4875,13 @@ const EDGE_LEVEL_V25_FEATURE: usize = 34359738368;
 /// for recipes of that version that raise Shadows and lower Exposure, so
 /// older recipes' pipelines keep the code they had.
 const SHADOWS_EXPOSURE_V26_FEATURE: usize = 68719476736;
-/// A built-in (scene-referred) look on a black-and-white photo of
-/// `lutVersion` 3 (`BW_SCENE_LOOK`, shader `bw_scene_look`: the look tints
-/// the grey, colour grading follows), compiled only for recipes that have
-/// one, so other recipes' pipelines keep the code they had.
-const BW_SCENE_LOOK_FEATURE: usize = 1 << 37;
+/// A built-in (scene-referred) look before colour grading and vignetting
+/// (`SCENE_LOOK_FIRST`): on a black-and-white photo of `lutVersion` 3 or
+/// later (shader `bw_scene_look`: the look tints the grey), on a colour
+/// photo of `lutVersion` 4 or later (`colour_scene_look`); compiled only for
+/// recipes that have one, so other recipes' pipelines keep the code they
+/// had.
+const SCENE_LOOK_FIRST_FEATURE: usize = 1 << 37;
 /// Manual chromatic aberration of `manualCaVersion` 2 (`CA_SUBPIXEL`,
 /// shader `apply_ca_correction`: red and blue read bilinearly), compiled
 /// only for recipes that move the sliders, so other recipes' pipelines keep
@@ -4898,7 +4901,7 @@ const CA_SUBPIXEL_FEATURE: usize = 1 << 38;
 /// 25's side level doubles the pages instead (2^16 empty `OnceLock`s), so
 /// every allocated page keeps its 2^20 slots (review r1 of SHBW1), and so
 /// do tone version 26's Shadows after lowered Exposure (2^17), LUT
-/// version 3's look on black and white (2^18) and manual CA version 2's
+/// versions 3 and 4's look before grading (2^18) and manual CA version 2's
 /// sampling (2^19).
 const VARIANT_PAGE_BITS: u32 = 20;
 const VARIANT_PAGE_SLOTS: usize = 1 << VARIANT_PAGE_BITS;
@@ -6484,10 +6487,11 @@ fn shadows_exposure_v26(adjustments: &AllAdjustments) -> bool {
         && (adjustments.global.exposure < 0.0 || masks().any(|m| m.exposure < 0.0))
 }
 
-/// Whether a built-in look tints a black-and-white photo's grey
-/// (`lutVersion` 3; the engine sets `lut_is_scene_referred` 2 for it,
-/// `lut_scene_uniform`), shader `BW_SCENE_LOOK`.
-fn bw_scene_look(adjustments: &AllAdjustments) -> bool {
+/// Whether a built-in look comes before colour grading and vignetting
+/// (black and white from `lutVersion` 3, colour from 4; the engine sets
+/// `lut_is_scene_referred` 2 for it, `lut_scene_uniform`), shader
+/// `SCENE_LOOK_FIRST`.
+fn scene_look_first(adjustments: &AllAdjustments) -> bool {
     adjustments.global.has_lut == 1 && adjustments.global.lut_is_scene_referred == 2
 }
 
@@ -6645,10 +6649,10 @@ fn dehaze_v3(adjustments: &AllAdjustments) -> bool {
 /// does), the path to white of render version 25 (2048: the base
 /// look's tone curve), raised Blacks' and lowered Whites' side level of
 /// tone version 25 (4096), raised Shadows' smaller lift after lowered
-/// Exposure of tone version 26 (8192), a built-in look on a
-/// black-and-white photo of LUT version 3 (16384: kept here so the general
-/// path of such recipes takes a feature pipeline with it) and manual
-/// chromatic aberration sampled between pixels (32768, likewise).
+/// Exposure of tone version 26 (8192), a built-in look before colour
+/// grading of LUT version 3 or 4 (16384: kept here so the general path of
+/// such recipes takes a feature pipeline with it) and manual chromatic
+/// aberration sampled between pixels (32768, likewise).
 fn tone_level(adjustments: &AllAdjustments) -> usize {
     usize::from(whites_v12(adjustments))
         | (usize::from(shadows_v13(adjustments)) << 1)
@@ -6664,7 +6668,7 @@ fn tone_level(adjustments: &AllAdjustments) -> usize {
         | (usize::from(path_to_white(adjustments)) << 11)
         | (usize::from(edge_level_v25(adjustments)) << 12)
         | (usize::from(shadows_exposure_v26(adjustments)) << 13)
-        | (usize::from(bw_scene_look(adjustments)) << 14)
+        | (usize::from(scene_look_first(adjustments)) << 14)
         | (usize::from(ca_subpixel(adjustments)) << 15)
 }
 
@@ -7004,8 +7008,8 @@ fn preview_features(adjustments: &AllAdjustments) -> usize {
         } else {
             0
         }
-        | if bw_scene_look(adjustments) {
-            BW_SCENE_LOOK_FEATURE
+        | if scene_look_first(adjustments) {
+            SCENE_LOOK_FIRST_FEATURE
         } else {
             0
         }
@@ -8967,7 +8971,7 @@ fn variant_constants(
         ("PATH_TO_WHITE", ((features >> 33) & 1) as f64),
         ("EDGE_LEVEL_V25", ((features >> 35) & 1) as f64),
         ("SHADOWS_EXPOSURE_V26", ((features >> 36) & 1) as f64),
-        ("BW_SCENE_LOOK", ((features >> 37) & 1) as f64),
+        ("SCENE_LOOK_FIRST", ((features >> 37) & 1) as f64),
         ("CA_SUBPIXEL", ((features >> 38) & 1) as f64),
     ];
     if deferred {
@@ -12422,7 +12426,7 @@ impl GpuProcessor {
                         ("PATH_TO_WHITE", on(tone & 2048 != 0)),
                         ("EDGE_LEVEL_V25", on(tone & 4096 != 0)),
                         ("SHADOWS_EXPOSURE_V26", on(tone & 8192 != 0)),
-                        ("BW_SCENE_LOOK", on(tone & 16384 != 0)),
+                        ("SCENE_LOOK_FIRST", on(tone & 16384 != 0)),
                         ("CA_SUBPIXEL", on(tone & 32768 != 0)),
                         ("HSL_V2", on(hsl)),
                         ("PRESENCE_V3", on(presence)),
