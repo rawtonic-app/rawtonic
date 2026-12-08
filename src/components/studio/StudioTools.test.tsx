@@ -594,6 +594,19 @@ describe('Capture One tool keys', () => {
     }
   });
 
+  it('act once on a held key: its repeating keydowns do not toggle the tool back (G53)', () => {
+    workspace();
+    // C toggles the crop view: a repeat of the held key must not leave it.
+    fireEvent.keyDown(document.body, { key: 'c', code: 'KeyC' });
+    expect(useUIStore.getState().activePanel).toBe(Panel.Crop);
+    for (let n = 0; n < 3; n++) fireEvent.keyDown(document.body, { key: 'c', code: 'KeyC', repeat: true });
+    fireEvent.keyUp(document.body, { key: 'c', code: 'KeyC' });
+    expect(useUIStore.getState().activePanel).toBe(Panel.Crop);
+    // The next press, after the key came up, acts again.
+    press('c', 'KeyC');
+    expect(useUIStore.getState().activePanel).toBe(Panel.Adjustments);
+  });
+
   it('start a Subject or Background layer with Shift+, and Shift+.', () => {
     workspace();
     // German Mac layouts type ; and : there: the key's code decides.
