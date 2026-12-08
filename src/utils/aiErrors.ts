@@ -47,7 +47,8 @@ export function aiErrorMessage(error: unknown, fallback?: string): string {
 
 /** Shows an AI tool's failure as a toast; nothing for a cancelled task
  * (also a cancelled model download). `fallback` is the tool's own message
- * for other errors. */
+ * for other errors; its technical text becomes the entry's detail, as the
+ * other AI failures (MODELDL1). */
 export function toastAiError(error: unknown, fallback: string) {
   if (isAiTaskCancelled(error)) return;
   if (isAiRuntimeError(error)) {
@@ -58,7 +59,7 @@ export function toastAiError(error: unknown, fallback: string) {
     notifyDownloadFailed(error);
     return;
   }
-  notify.error(fallback, { source: 'ai' });
+  notify.error(fallback, { source: 'ai', detail: errorMessage(error) });
 }
 
 /** A model download failed: our translated sentence, the technical error

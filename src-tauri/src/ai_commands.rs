@@ -4150,12 +4150,9 @@ pub async fn generate_relight_depth(
     // light take the photo's own lighting off them. People normals load only
     // for photos with faces; without these models the scene depth alone
     // still lights the photo.
-    let subject_model =
-        crate::ai_processing::get_or_init_subject_model(&app_handle, &ai_state, true)
-            .await
-            .inspect_err(|e| log::warn!("Relight: continuing without the subject model: {e}"))
-            .ok()
-            .flatten();
+    let subject_model = relight_subject_load(
+        crate::ai_processing::get_or_init_subject_model(&app_handle, &ai_state, true).await,
+    )?;
     // Faces, or a parse with skin, and a subject to give them normals in:
     // only then is the people-normal model worth loading (449 MB).
     let maybe_people = subject_model.is_some() && (!faces.is_empty() || parse.is_some());
@@ -4255,6 +4252,11 @@ pub async fn generate_relight_depth(
         }
     }
     Ok(result)
+}
+
+fn relight_subject_load<T>(load: anyhow::Result<Option<T>>) -> Result<Option<T>, CommandError> {
+    load.inspect_err(|e| log::warn!("Relight: aborting without the subject matte: {e:#}"))
+        .map_err(CommandError::chain)
 }
 
 /// The centre of the subject matte's opaque part, x/y normalized to the
@@ -5604,6 +5606,28 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn relight_subject_load_preserves_absence_and_propagates_errors() {
+        assert_eq!(relight_subject_load::<()>(Ok(None)), Ok(None));
+        for (error, code) in [
+            (
+                anyhow::Error::new(rawtonic_runtime::Cancelled::new("Stopped")),
+                ErrorCode::Cancelled,
+            ),
+            (
+                anyhow::Error::new(crate::ai_processing::DownloadFailed("offline".into())),
+                ErrorCode::DownloadFailed,
+            ),
+        ] {
+            assert_eq!(
+                relight_subject_load::<()>(Err(error.context("Subject")))
+                    .unwrap_err()
+                    .code,
+                code
+            );
+        }
+    }
 
     #[test]
     fn geometry_key_follows_the_development_and_geometry_only() {

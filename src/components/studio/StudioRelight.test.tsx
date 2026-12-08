@@ -70,6 +70,16 @@ it('stores depth once and preserves it through a recipe reload', async () => {
   expect(vi.mocked(invoke)).toHaveBeenCalledTimes(1);
   expect(useEditorStore.getState().adjustments.relightLights?.[0].color).toBe('#ff8800');
 });
+it('leaves depth unsaved and allows retry after a cancelled model download', async () => {
+  vi.mocked(invoke).mockRejectedValueOnce({ code: 'cancelled', message: 'Stopped' });
+  mount();
+  fireEvent.click(screen.getByRole('button', { name: 'Analyze depth' }));
+  await waitFor(() =>
+    expect((screen.getByRole('button', { name: 'Analyze depth' }) as HTMLButtonElement).disabled).toBe(false)
+  );
+  expect(useEditorStore.getState().adjustments.relightDepth).toBeUndefined();
+  expect(screen.queryByRole('alert')).toBeNull();
+});
 it('rejects analysis that finishes after switching photographs', async () => {
   let resolve!: (v: RelightDepth) => void;
   vi.mocked(invoke).mockReturnValue(

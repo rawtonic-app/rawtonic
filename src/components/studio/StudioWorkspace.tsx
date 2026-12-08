@@ -128,6 +128,7 @@ import {
   focusWorkspaceControl,
   revealLibraryTool,
   reselectForDevelop,
+  runToolKey,
   topEdgeDragsWindow
 } from './workspaceInteractions';
 import { appCommandEnabled, registerAppCommands, runAppCommand } from '../../utils/appCommands';
@@ -985,12 +986,15 @@ export default function StudioWorkspace(props: Props) {
       if (action && toolsRef.current.ready) {
         e.preventDefault();
         e.stopImmediatePropagation();
-        if (action === 'remove_objects') toggleRemoveObjects(toolsRef.current.selectTool);
-        else if (action === 'mask_subject' || action === 'mask_background') {
-          // As the new-layer grid: the automatic selections start at once.
-          openMaskingTools();
-          toolsRef.current.addLayer(action === 'mask_subject' ? 'subject' : 'background');
-        } else toolsRef.current.selectTool(action.slice('tool_'.length) as StudioTool);
+        // A held key must not toggle the tool over and over (G53).
+        runToolKey(action, e.repeat, (name) => {
+          if (name === 'remove_objects') toggleRemoveObjects(toolsRef.current.selectTool);
+          else if (name === 'mask_subject' || name === 'mask_background') {
+            // As the new-layer grid: the automatic selections start at once.
+            openMaskingTools();
+            toolsRef.current.addLayer(name === 'mask_subject' ? 'subject' : 'background');
+          } else toolsRef.current.selectTool(name.slice('tool_'.length) as StudioTool);
+        });
       }
     };
     // Document capture: after Quick Adjust (window capture), which defers

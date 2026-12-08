@@ -1001,8 +1001,10 @@
         "upgradeRequired": "Wymagane ulepszenie"
       },
       "createNewTitle": "Utwórz nową edycję generatywną",
+      "depthMaskFailed": "Nie udało się obliczyć maski głębi.",
       "downloadFailed": "Nie udało się pobrać modelu. Sprawdź połączenie z internetem i spróbuj ponownie.",
       "generatingDepthMap": "Obliczanie mapy głębi AI...",
+      "landscapeMaskFailed": "Nie udało się obliczyć maski krajobrazu.",
       "memoryWaitObject": "Za mało pamięci, aby teraz zaznaczyć obiekt. Zamknij inne aplikacje lub przełącz na widok pojedynczego zdjęcia; zostanie zaznaczony, gdy pamięć się zwolni.",
       "memoryWaitSky": "Za mało pamięci, aby teraz obliczyć maskę nieba. Zamknij inne aplikacje lub przełącz na widok pojedynczego zdjęcia; zostanie obliczona, gdy pamięć się zwolni.",
       "memoryWaitSubject": "Za mało pamięci, aby teraz obliczyć maskę obiektu. Zamknij inne aplikacje lub przełącz na widok pojedynczego zdjęcia; zostanie obliczona, gdy pamięć się zwolni.",
@@ -1012,7 +1014,10 @@
         "intensity": "Intensywność",
         "pressure": "Nacisk"
       },
-      "runtimeUnavailable": "Nie udało się załadować środowiska uruchomieniowego AI, więc narzędzia AI są niedostępne. Wszystko inne działa normalnie."
+      "peopleMaskFailed": "Nie udało się obliczyć maski osób.",
+      "runtimeUnavailable": "Nie udało się załadować środowiska uruchomieniowego AI, więc narzędzia AI są niedostępne. Wszystko inne działa normalnie.",
+      "skyMaskFailed": "Nie udało się obliczyć maski nieba.",
+      "subjectMaskFailed": "Nie udało się obliczyć maski obiektu."
     },
     "externalEdit": {
       "done": "Gotowe",
