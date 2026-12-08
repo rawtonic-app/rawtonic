@@ -14,10 +14,56 @@
  * children are fixed-positioned and keep their React state: only the host
  * element changes parent. Focus inside the host is kept across the move.
  *
- * While a dialog holds it, the host carries `data-over-dialog`: a dialog's
- * primary buttons sit in its bottom-right corner (the notices' own corner on
- * the page), so the notices move to the bottom-left (studio.css).
+ * While a dialog holds it, the host carries `data-over-dialog` and the
+ * custom property `--notices-clearance`: the distance from the window's
+ * bottom edge to the top of the dialog's footer (its primary buttons, in the
+ * notices' own bottom-right corner), so that the notices stand above the
+ * footer instead of covering it (studio.css). A notice then covers only the
+ * dialog's content, for the 3 to 8 s it shows.
  */
+const FOOTERS = 'footer, .studio-dialog-footer';
+const CLEARANCE = '--notices-clearance';
+/** Gap kept between a notice and the footer or the window's edge, in px. */
+const GAP = 8;
+let watching: ResizeObserver | null = null;
+let arrivals: MutationObserver | null = null;
+
+/** The footer of the dialog, the last one that has a box. */
+function footerOf(dialog: HTMLElement): HTMLElement | null {
+  const footers = Array.from(dialog.querySelectorAll<HTMLElement>(FOOTERS));
+  return footers.reverse().find((footer) => footer.getBoundingClientRect().height > 0) ?? null;
+}
+
+function clear(own: HTMLElement): void {
+  const footer = own.parentElement && own.parentElement !== document.body ? footerOf(own.parentElement) : null;
+  if (!footer) {
+    own.style.removeProperty(CLEARANCE);
+    return;
+  }
+  const top = footer.getBoundingClientRect().top;
+  own.style.setProperty(CLEARANCE, `${Math.max(16, Math.round(window.innerHeight - top + GAP))}px`);
+}
+
+/** Keeps the clearance current while the dialog or its footer changes size
+ * (maximized, a longer export plan). */
+function watch(own: HTMLElement): void {
+  watching?.disconnect();
+  watching = null;
+  // A notice arriving: the dialog may have drawn its footer since (no resize).
+  arrivals ??= new MutationObserver(() => {
+    clear(own);
+    watch(own);
+  });
+  arrivals.disconnect();
+  const dialog = own.parentElement;
+  if (dialog && dialog !== document.body) arrivals.observe(own, { childList: true, subtree: true });
+  if (!dialog || dialog === document.body || typeof ResizeObserver === 'undefined') return;
+  watching = new ResizeObserver(() => clear(own));
+  watching.observe(dialog);
+  const footer = footerOf(dialog);
+  if (footer) watching.observe(footer);
+}
+
 let host: HTMLElement | null = null;
 /** Modal dialogs in the order they were opened, the last one is on top. */
 let stack: HTMLDialogElement[] = [];
@@ -42,13 +88,15 @@ function place(): void {
   stack = stack.filter((dialog) => open.includes(dialog));
   for (const dialog of open) if (!stack.includes(dialog)) stack.push(dialog);
   const target: HTMLElement = stack[stack.length - 1] ?? document.body;
-  // The notices' CSS keeps clear of a dialog's buttons while one is open.
   own.toggleAttribute('data-over-dialog', target !== document.body);
-  if (own.parentElement === target) return;
-  const focused = document.activeElement;
-  const keep = focused instanceof HTMLElement && own.contains(focused) ? focused : null;
-  target.appendChild(own);
-  keep?.focus({ preventScroll: true });
+  if (own.parentElement !== target) {
+    const focused = document.activeElement;
+    const keep = focused instanceof HTMLElement && own.contains(focused) ? focused : null;
+    target.appendChild(own);
+    keep?.focus({ preventScroll: true });
+  }
+  clear(own);
+  watch(own);
 }
 
 /** The shared host element, created on first use. */
@@ -60,6 +108,7 @@ export function topLayerHost(): HTMLElement {
   // not there, also inside a flex dialog.
   host.style.display = 'contents';
   document.body.appendChild(host);
+  window.addEventListener('resize', () => host && clear(host));
   new MutationObserver((records) => {
     // A dialog opened or closed, or the dialog that held the host was removed.
     if (records.some((record) => record.type === 'attributes') || !host?.isConnected) place();

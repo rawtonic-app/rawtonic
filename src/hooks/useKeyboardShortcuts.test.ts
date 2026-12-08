@@ -113,43 +113,27 @@ it.each(['mergeModalState'] as const)('leaves keys to the open %s dialog', (moda
   });
 });
 
-it('opens the Activity panel with its key behind a native dialog, and no other command (TOPL2)', () => {
+it('keeps the Activity key held behind a dialog: dialogs own the keyboard (TOPL2 decision)', () => {
   const activity = vi.fn();
   const stop = registerAppCommands({ show_activity: { run: activity } });
   document.body.innerHTML = '<dialog open></dialog>';
-  const opened = !window.dispatchEvent(
-    new KeyboardEvent('keydown', {
-      code: 'KeyA',
-      key: 'a',
-      metaKey: true,
-      altKey: true,
-      bubbles: true,
-      cancelable: true
-    })
-  );
+  const activityKey = () =>
+    window.dispatchEvent(
+      new KeyboardEvent('keydown', {
+        code: 'KeyA',
+        key: 'a',
+        metaKey: true,
+        altKey: true,
+        bubbles: true,
+        cancelable: true
+      })
+    );
+  activityKey();
+  expect(activity).not.toHaveBeenCalled();
+  document.body.innerHTML = '';
+  activityKey();
   expect(activity).toHaveBeenCalledOnce();
-  expect(opened).toBe(true);
-  // Another key stays held behind the dialog.
-  const other = vi.fn();
-  const stopOther = registerAppCommands({ view_grid: { run: other } });
-  press('KeyG', 'g');
-  expect(other).not.toHaveBeenCalled();
-  // Not behind Preferences.
-  useUIStore.setState({ isSettingsOpen: true });
-  window.dispatchEvent(
-    new KeyboardEvent('keydown', {
-      code: 'KeyA',
-      key: 'a',
-      metaKey: true,
-      altKey: true,
-      bubbles: true,
-      cancelable: true
-    })
-  );
-  expect(activity).toHaveBeenCalledOnce();
-  useUIStore.setState({ isSettingsOpen: false });
   stop();
-  stopOther();
 });
 
 it('counts every dialog flag of the UI store as a dialog', () => {

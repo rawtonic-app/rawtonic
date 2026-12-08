@@ -125,27 +125,48 @@ it('a modal dialog that the host itself holds (release notes of the update notic
   expect(notes.parentElement).toBe(host);
 });
 
-it('marks the host while a dialog holds it, and the notices then keep to the bottom left, clear of its buttons (TOPL2)', async () => {
-  // The studio's own rules, as the notices render with them.
-  const style = document.createElement('style');
-  style.textContent = readFileSync('src/components/studio/studio.css', 'utf8') as string;
-  document.head.appendChild(style);
+/** A footer whose box is at `top` (jsdom lays nothing out). */
+function footerAt(dialog: HTMLElement, top: number): HTMLElement {
+  const footer = document.createElement('footer');
+  footer.getBoundingClientRect = () => ({ top, height: 40, bottom: top + 40 }) as DOMRect;
+  dialog.appendChild(footer);
+  return footer;
+}
+
+it('stands the notices above the dialog footer while a dialog is open, so they never cover its buttons (TOPL2)', async () => {
+  // The studio's rule reads the clearance the host publishes.
+  expect(readFileSync('src/components/studio/studio.css', 'utf8') as string).toMatch(
+    /\.top-layer-host\[data-over-dialog\] \.app-notices\s*\{\s*bottom: var\(--notices-clearance, 16px\);/
+  );
   render(<AppNotices />);
   const host = topLayerHost();
-  const column = () => document.querySelector('.app-notices') as HTMLElement;
-  // On the page: the bottom right, as before.
+  // On the page: no clearance, the corner as before.
   expect(host.hasAttribute('data-over-dialog')).toBe(false);
-  expect(getComputedStyle(column()).right).toBe('16px');
+  expect(host.style.getPropertyValue('--notices-clearance')).toBe('');
 
   const dialog = openDialog();
+  const footer = footerAt(dialog, 700);
   await waitFor(() => expect(host.parentElement).toBe(dialog));
   expect(host.hasAttribute('data-over-dialog')).toBe(true);
-  // A dialog's primary buttons sit at its bottom right: not there.
-  expect(getComputedStyle(column()).right).toBe('auto');
-  expect(getComputedStyle(column()).left).toBe('16px');
+  // The window is 768 px high: footer top 700 → 68 px below it, plus 8 px of gap.
+  expect(host.style.getPropertyValue('--notices-clearance')).toBe('76px');
+
+  // The footer moves (a longer plan): the next notice stands above its new place.
+  footer.getBoundingClientRect = () => ({ top: 600, height: 140, bottom: 740 }) as DOMRect;
+  await act(async () => {
+    toast.info('Moved', { autoClose: false });
+  });
+  await waitFor(() => expect(host.style.getPropertyValue('--notices-clearance')).toBe('176px'));
 
   act(() => dialog.close());
   await waitFor(() => expect(host.hasAttribute('data-over-dialog')).toBe(false));
-  expect(getComputedStyle(column()).right).toBe('16px');
-  style.remove();
+  expect(host.style.getPropertyValue('--notices-clearance')).toBe('');
+});
+
+it('keeps the corner clearance when the dialog has no footer', async () => {
+  render(<AppNotices />);
+  const host = topLayerHost();
+  const dialog = openDialog();
+  await waitFor(() => expect(host.parentElement).toBe(dialog));
+  expect(host.style.getPropertyValue('--notices-clearance')).toBe('');
 });

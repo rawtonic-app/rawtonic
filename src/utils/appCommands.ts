@@ -77,16 +77,3 @@ export function registeredAppCommands(): [string, AppCommand][] {
 
 /** The palette is a command chooser; its own modal does not hold commands. */
 export const COMMAND_DIALOG_SELECTOR = 'dialog[open], [aria-modal="true"]:not([data-command-palette])';
-
-/** Commands that stay available behind a native modal dialog (Export, …),
- * because what they open lives in the shared top-layer host that moves into
- * the dialog (topLayerHost.ts): the Activity panel, which a dialog's own
- * failures and a running export report to. Every other command stays held. */
-export const OVER_DIALOG_COMMANDS: ReadonlySet<string> = new Set(['show_activity']);
-
-/** Whether only native modal dialogs hold the commands: not Preferences, a
- * modal of the UI store (`otherModalOpen`) or another aria-modal overlay,
- * which the top-layer host does not move into. */
-export function heldOnlyByNativeDialogs(otherModalOpen: boolean): boolean {
-  return !otherModalOpen && !document.querySelector('[aria-modal="true"]:not(dialog)');
-}
