@@ -2447,8 +2447,10 @@ mod tests {
         let previous = serde_json::json!({"spots": spot});
         let settings = crate::app_settings::AppSettings::default();
         let pasted = |rotation: f64| {
-            let mut metadata = ImageMetadata::default();
-            metadata.adjustments = serde_json::json!({"rotation": rotation, "spots": spot});
+            let mut metadata = ImageMetadata {
+                adjustments: serde_json::json!({"rotation": rotation, "spots": spot}),
+                ..Default::default()
+            };
             carry_spots_after_paste(&previous, &mut metadata, &path, &settings);
             metadata.adjustments
         };
@@ -2461,8 +2463,10 @@ mod tests {
         // No change of geometry: the spots are exactly as they were.
         assert_eq!(pasted(0.0)["spots"], spot);
         // An original that cannot be read: nothing moves.
-        let mut missing = ImageMetadata::default();
-        missing.adjustments = serde_json::json!({"rotation": 20.0, "spots": spot});
+        let mut missing = ImageMetadata {
+            adjustments: serde_json::json!({"rotation": 20.0, "spots": spot}),
+            ..Default::default()
+        };
         carry_spots_after_paste(
             &previous,
             &mut missing,
