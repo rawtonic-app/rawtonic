@@ -55,18 +55,42 @@ describe('AI errors', () => {
   });
 
   it('shows one runtime toast for several failing tools, and none for a cancelled task', () => {
-    toastAiError(cancelled, 'AI Mask Failed: Task cancelled');
+    toastAiError(cancelled, i18n.t('editor.ai.skyMaskFailed'));
     expect(toast.error).not.toHaveBeenCalled();
-    toastAiError(runtimeError, `AI Sky Mask Failed: ${runtimeError.message}`);
-    toastAiError(runtimeError, `AI Foreground Mask Failed: ${runtimeError.message}`);
+    toastAiError(runtimeError, i18n.t('editor.ai.skyMaskFailed'));
+    toastAiError(runtimeError, i18n.t('editor.ai.subjectMaskFailed'));
     expect(toast.error).toHaveBeenCalledTimes(2);
     for (const [text, options] of toast.error.mock.calls) {
       expect(text).toMatch(/^The AI runtime could not be loaded/);
       // The same id: react-toastify keeps a single toast.
       expect(options).toEqual({ toastId: 'ai-runtime-unavailable', source: 'ai' });
     }
-    toastAiError('out of memory', 'AI Sky Mask Failed: out of memory');
-    expect(toast.error).toHaveBeenLastCalledWith('AI Sky Mask Failed: out of memory', { source: 'ai' });
+  });
+
+  it('shows an ordinary failure as the translated title with the technical text as detail', () => {
+    const raw = 'backend error while computing the sky mask';
+    toastAiError({ code: 'internal', message: raw }, i18n.t('editor.ai.skyMaskFailed'));
+    expect(toast.error).toHaveBeenCalledWith(i18n.t('editor.ai.skyMaskFailed'), {
+      source: 'ai',
+      detail: raw
+    });
+  });
+
+  it('translates every AI mask failure title (AIERR1): natural wording, not technical English', () => {
+    void i18n.changeLanguage('en');
+    for (const key of [
+      'editor.ai.subjectMaskFailed',
+      'editor.ai.depthMaskFailed',
+      'editor.ai.skyMaskFailed',
+      'editor.ai.peopleMaskFailed',
+      'editor.ai.landscapeMaskFailed'
+    ] as const) {
+      const value = i18n.t(key) as string;
+      expect(value, key).not.toBe(key);
+      // The old hard-coded titles carried a technical "Failed: <error>" prefix.
+      expect(value, key).not.toMatch(/^AI .*Mask Failed:/);
+      expect(value, key).not.toMatch(/^.*mask failed:/i);
+    }
   });
 
   it('shows a failed model download as our sentence with the technical text as detail (MODELDL1)', () => {

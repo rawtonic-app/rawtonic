@@ -953,8 +953,10 @@
         "upgradeRequired": "Cal actualitzar"
       },
       "createNewTitle": "Crear nova edició generativa",
+      "depthMaskFailed": "No s'ha pogut calcular la màscara de profunditat.",
       "downloadFailed": "No s’ha pogut baixar el model. Comprova la connexió a internet i torna-ho a provar.",
       "generatingDepthMap": "S'està calculant el mapa de profunditat d'IA...",
+      "landscapeMaskFailed": "No s'ha pogut calcular la màscara de paisatge.",
       "memoryWaitObject": "No hi ha prou memòria per seleccionar ara l’objecte. Tanca altres aplicacions o canvia a la vista d’una sola foto; se seleccionarà quan hi hagi memòria lliure.",
       "memoryWaitSky": "No hi ha prou memòria per calcular ara la màscara del cel. Tanca altres aplicacions o canvia a la vista d’una sola foto; es calcularà quan hi hagi memòria lliure.",
       "memoryWaitSubject": "No hi ha prou memòria per calcular ara la màscara del subjecte. Tanca altres aplicacions o canvia a la vista d’una sola foto; es calcularà quan hi hagi memòria lliure.",
@@ -964,7 +966,10 @@
         "intensity": "Intensitat",
         "pressure": "Pressió"
       },
-      "runtimeUnavailable": "No s'ha pogut carregar l'entorn d'execució d'IA, per tant les eines d'IA no estan disponibles. Tota la resta funciona amb normalitat."
+      "peopleMaskFailed": "No s'ha pogut calcular la màscara de persones.",
+      "runtimeUnavailable": "No s'ha pogut carregar l'entorn d'execució d'IA, per tant les eines d'IA no estan disponibles. Tota la resta funciona amb normalitat.",
+      "skyMaskFailed": "No s'ha pogut calcular la màscara del cel.",
+      "subjectMaskFailed": "No s'ha pogut calcular la màscara del subjecte."
     },
     "externalEdit": {
       "done": "Fet",

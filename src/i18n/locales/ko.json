@@ -891,8 +891,10 @@
         "upgradeRequired": "업그레이드 필요"
       },
       "createNewTitle": "새 생성형 편집 만들기",
+      "depthMaskFailed": "심도 마스크를 계산할 수 없습니다.",
       "downloadFailed": "모델을 다운로드할 수 없습니다. 인터넷 연결을 확인한 후 다시 시도하세요.",
       "generatingDepthMap": "AI 심도 맵 계산 중...",
+      "landscapeMaskFailed": "풍경 마스크를 계산할 수 없습니다.",
       "memoryWaitObject": "지금은 오브젝트를 선택할 메모리가 부족합니다. 다른 앱을 닫거나 단일 사진 보기로 전환하세요. 메모리가 확보되면 선택됩니다.",
       "memoryWaitSky": "지금은 하늘 마스크를 계산할 메모리가 부족합니다. 다른 앱을 닫거나 단일 사진 보기로 전환하세요. 메모리가 확보되면 계산됩니다.",
       "memoryWaitSubject": "지금은 피사체 마스크를 계산할 메모리가 부족합니다. 다른 앱을 닫거나 단일 사진 보기로 전환하세요. 메모리가 확보되면 계산됩니다.",
@@ -902,7 +904,10 @@
         "intensity": "강도",
         "pressure": "압력"
       },
-      "runtimeUnavailable": "AI 런타임을 불러올 수 없어 AI 도구를 사용할 수 없습니다. 다른 기능은 평소처럼 작동합니다."
+      "peopleMaskFailed": "인물 마스크를 계산할 수 없습니다.",
+      "runtimeUnavailable": "AI 런타임을 불러올 수 없어 AI 도구를 사용할 수 없습니다. 다른 기능은 평소처럼 작동합니다.",
+      "skyMaskFailed": "하늘 마스크를 계산할 수 없습니다.",
+      "subjectMaskFailed": "피사체 마스크를 계산할 수 없습니다."
     },
     "externalEdit": {
       "done": "완료",

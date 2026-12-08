@@ -891,8 +891,10 @@
         "upgradeRequired": "需要升级"
       },
       "createNewTitle": "创建新的生成式编辑",
+      "depthMaskFailed": "无法计算深度蒙版。",
       "downloadFailed": "无法下载模型。请检查网络连接后重试。",
       "generatingDepthMap": "正在计算 AI 深度图...",
+      "landscapeMaskFailed": "无法计算风景蒙版。",
       "memoryWaitObject": "当前内存不足，无法选择对象。请关闭其他应用或切换到单张照片视图；内存空闲后将自动选择。",
       "memoryWaitSky": "当前内存不足，无法计算天空蒙版。请关闭其他应用或切换到单张照片视图；内存空闲后将自动计算。",
       "memoryWaitSubject": "当前内存不足，无法计算主体蒙版。请关闭其他应用或切换到单张照片视图；内存空闲后将自动计算。",
@@ -902,7 +904,10 @@
         "intensity": "强度",
         "pressure": "压力"
       },
-      "runtimeUnavailable": "无法加载 AI 运行时，因此 AI 工具不可用。其他功能照常可用。"
+      "peopleMaskFailed": "无法计算人物蒙版。",
+      "runtimeUnavailable": "无法加载 AI 运行时，因此 AI 工具不可用。其他功能照常可用。",
+      "skyMaskFailed": "无法计算天空蒙版。",
+      "subjectMaskFailed": "无法计算主体的蒙版。"
     },
     "externalEdit": {
       "done": "完成",
