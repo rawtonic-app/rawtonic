@@ -3599,6 +3599,7 @@
         "colorSmoothnessAria": "Color noise smoothness",
         "denoising": "Denoising the RAW… The first time takes about half a minute.",
         "fullMemoryHint": "Full needs about {{need}} GB of memory for this photo, more than the {{free}} GB free now: the computer may slow down while it runs. Fast needs far less.",
+        "fullOnCpuHint": "Full runs on the processor on this computer: a 24 MP photo takes several minutes. Fast takes about a minute.",
         "lumaContrastAria": "Luminance noise contrast",
         "lumaDetailAria": "Luminance noise detail",
         "quality": "Quality",

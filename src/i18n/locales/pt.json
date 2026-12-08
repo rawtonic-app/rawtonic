@@ -3761,6 +3761,7 @@
         "colorSmoothnessAria": "Suavidade do ruído de cor",
         "denoising": "Removendo o ruído do RAW… Na primeira vez, leva cerca de meio minuto.",
         "fullMemoryHint": "Completa precisa de cerca de {{need}} GB de memória para esta foto, mais do que os {{free}} GB livres agora: o computador pode ficar lento durante o processamento. Rápida precisa de muito menos.",
+        "fullOnCpuHint": "Completa corre no processador deste computador: uma foto de 24 MP demora vários minutos. Rápida demora cerca de um minuto.",
         "lumaContrastAria": "Contraste do ruído de luminância",
         "lumaDetailAria": "Detalhe do ruído de luminância",
         "quality": "Qualidade",

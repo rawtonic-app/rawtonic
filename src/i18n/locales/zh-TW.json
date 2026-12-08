@@ -3494,6 +3494,7 @@
         "colorSmoothnessAria": "顏色雜訊平滑度",
         "denoising": "正在對 RAW 降噪… 首次約需半分鐘。",
         "fullMemoryHint": "完整品質處理這張相片約需 {{need}} GB 記憶體，超過目前可用的 {{free}} GB：處理期間電腦可能變慢。快速所需記憶體少得多。",
+        "fullOnCpuHint": "在這台電腦上，完整品質由處理器執行：24 MP 的相片需要幾分鐘。快速約需一分鐘。",
         "lumaContrastAria": "亮度雜訊對比",
         "lumaDetailAria": "亮度雜訊細節",
         "quality": "品質",

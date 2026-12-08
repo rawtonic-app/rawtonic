@@ -3761,6 +3761,7 @@
         "colorSmoothnessAria": "Lissage du bruit de couleur",
         "denoising": "Débruitage du RAW… La première fois prend environ une demi-minute.",
         "fullMemoryHint": "Complète nécessite environ {{need}} Go de mémoire pour cette photo, plus que les {{free}} Go libres actuellement : l'ordinateur peut ralentir pendant le traitement. Rapide en demande bien moins.",
+        "fullOnCpuHint": "Complète s'exécute sur le processeur de cet ordinateur : une photo de 24 MP prend plusieurs minutes. Rapide prend environ une minute.",
         "lumaContrastAria": "Contraste du bruit de luminance",
         "lumaDetailAria": "Détail du bruit de luminance",
         "quality": "Qualité",

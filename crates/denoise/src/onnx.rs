@@ -32,7 +32,10 @@ impl Onnx {
     /// MatchFilter (`ONNX_MODEL`).
     pub fn load(model: &Path) -> Result<Self> {
         Ok(Self {
-            model: Model::load(model, ModelKind::Denoise)?,
+            // Its CPU run takes minutes (515 s for 24 MP): a GPU not checked
+            // yet is checked first (6 s once), not when the app is idle,
+            // which comes only after that run (GPUCHK1).
+            model: Model::load_checking_now(model, ModelKind::Denoise)?,
             tile: TILE,
             halo: HALO,
             model_id: MODEL_ID,

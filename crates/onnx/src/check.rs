@@ -607,6 +607,51 @@ pub(crate) fn check(
     }
 }
 
+/// `check`, but once per model and device however many loads ask at the
+/// same time (Develop's decode and an export both loading AI Denoise's Full
+/// network before its first verdict): the later ones wait for the first
+/// check, then use its verdict instead of measuring again (GPUCHK1).
+pub(crate) fn check_once(
+    path: &Path,
+    kind: ModelKind,
+    device: &Arc<Device>,
+    file: Option<&PathBuf>,
+) -> Result<Session> {
+    let (_, key) = known(path, kind, device, file);
+    run_once(
+        &key,
+        || verdict(&key, file),
+        || check(path, kind, device, file),
+        || crate::session(path, kind, Some(device)),
+    )
+}
+
+/// The checks in flight, one gate per model and device.
+static GATES: LazyLock<Mutex<HashMap<String, Arc<Mutex<()>>>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+/// Runs `measure` unless a check of `key` that was running meanwhile left a
+/// verdict: `Faster` → `adopt` (its GPU session), else its outcome.
+fn run_once<T>(
+    key: &str,
+    lookup: impl Fn() -> Option<Verdict>,
+    measure: impl FnOnce() -> Result<T>,
+    adopt: impl FnOnce() -> Result<T>,
+) -> Result<T> {
+    let gate = GATES
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .entry(key.to_string())
+        .or_default()
+        .clone();
+    let _running = gate.lock().unwrap_or_else(|e| e.into_inner());
+    match lookup() {
+        Some(Verdict::Faster) => adopt(),
+        Some(other) => Err(outcome(other, key).unwrap_err()),
+        None => measure(),
+    }
+}
+
 /// A check queued to run when the app is idle.
 pub(crate) struct Job {
     path: PathBuf,
@@ -1169,6 +1214,48 @@ mod tests {
             speed_verdict(Duration::from_millis(20), first, warm),
             Verdict::Slower
         );
+    }
+
+    /// GPUCHK1: loads that ask for the same first check at once measure it
+    /// once; the others wait and use its verdict.
+    #[test]
+    fn concurrent_first_loads_measure_their_check_once() {
+        use std::sync::atomic::{AtomicU32, Ordering};
+        let verdict_now = Mutex::new(None);
+        let measured = AtomicU32::new(0);
+        let adopted = AtomicU32::new(0);
+        std::thread::scope(|scope| {
+            for _ in 0..4 {
+                scope.spawn(|| {
+                    let result = run_once(
+                        "gpuchk1-test-key",
+                        || *verdict_now.lock().unwrap(),
+                        || {
+                            measured.fetch_add(1, Ordering::SeqCst);
+                            std::thread::sleep(Duration::from_millis(50));
+                            *verdict_now.lock().unwrap() = Some(Verdict::Faster);
+                            Ok(())
+                        },
+                        || {
+                            adopted.fetch_add(1, Ordering::SeqCst);
+                            Ok(())
+                        },
+                    );
+                    assert!(result.is_ok());
+                });
+            }
+        });
+        assert_eq!(measured.load(Ordering::SeqCst), 1);
+        assert_eq!(adopted.load(Ordering::SeqCst), 3);
+        // A verdict that rejected the GPU is an error for the waiting loads.
+        *verdict_now.lock().unwrap() = Some(Verdict::Slower);
+        let waiting = run_once(
+            "gpuchk1-test-key",
+            || *verdict_now.lock().unwrap(),
+            || Ok(()),
+            || Ok(()),
+        );
+        assert!(waiting.is_err());
     }
 
     /// The app's first load of a model without a verdict uses the CPU and

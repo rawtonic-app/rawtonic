@@ -387,6 +387,15 @@ fn checks_for(settings: &Settings, forced: Option<Provider>) -> check::Checks {
     }
 }
 
+/// `checks` with the idle check brought forward to before the model's first
+/// use (`Model::load_checking_now`).
+fn now_for(checks: check::Checks) -> check::Checks {
+    match checks {
+        check::Checks::Idle => check::Checks::Now,
+        checks => checks,
+    }
+}
+
 /// The photographer works now (an edit renders): a GPU check running in
 /// the background stops, and queued ones wait until the app is idle again.
 /// Model loads and runs note themselves.
@@ -1404,6 +1413,49 @@ impl Model {
         run_options_for(self.plan)
     }
 
+    /// `load`, but a GPU not checked yet is checked before the model is
+    /// returned, as for the CLI and a forced provider, instead of when the
+    /// app is idle: for a network whose CPU run takes minutes (AI Denoise's
+    /// Full network: 515 s for 24 MP on a Ryzen 5 3600X against 12.5 s on
+    /// CUDA, whose check takes 6 s once; GPUCHK1), so its first run is
+    /// already on the GPU. A known verdict decides as in `load`, and the
+    /// provider candidates (integrated-GPU exception, GPU AI off, a forced
+    /// CPU) are the same.
+    pub fn load_checking_now(path: &Path, kind: ModelKind) -> Result<Self> {
+        let settings = settings();
+        let forced = forced_provider();
+        let providers = candidates(kind, &settings, forced);
+        let checks = now_for(checks_for(&settings, forced));
+        Self::load_checked(path, kind, &providers, &settings.plugin_dirs, checks)
+    }
+
+    /// Whether `load_checking_now` of `path` would run a GPU check first: a
+    /// candidate GPU offers a device whose verdict for `path` is not known
+    /// yet, and no earlier candidate has one that makes it the GPU. Loads
+    /// and queues nothing; the caller reserves the check's memory
+    /// (`memory_broker`) before the load.
+    pub fn gpu_check_pending(path: &Path, kind: ModelKind) -> bool {
+        if ensure_runtime().is_err() {
+            return false;
+        }
+        let settings = settings();
+        let checks_file = settings.checks_file.as_ref();
+        for provider in candidates(kind, &settings, forced_provider()) {
+            if provider == Provider::Cpu {
+                continue;
+            }
+            let Ok(device) = device(provider, &settings.plugin_dirs) else {
+                continue;
+            };
+            match check::known(path, kind, &device, checks_file).0 {
+                None => return true,
+                Some(check::Verdict::Faster) => return false,
+                Some(_) => {}
+            }
+        }
+        false
+    }
+
     /// `load` for a file of the model pack, the model known by its name.
     pub fn load_file(path: &Path) -> Result<Self> {
         let name = path
@@ -1442,10 +1494,7 @@ impl Model {
         providers: &[Provider],
         dirs: &[PathBuf],
     ) -> Result<Self> {
-        let checks = match checks_for(&settings(), forced_provider()) {
-            check::Checks::Idle => check::Checks::Now,
-            checks => checks,
-        };
+        let checks = now_for(checks_for(&settings(), forced_provider()));
         Self::load_checked(path, kind, providers, dirs, checks)
     }
 
@@ -1471,7 +1520,7 @@ impl Model {
         let (known, _) = check::known(path, kind, &device, file);
         let session = match check::plan(known, checks, true) {
             Plan::Use => session(path, kind, Some(&device)),
-            Plan::CheckNow => check::check(path, kind, &device, file),
+            Plan::CheckNow => check::check_once(path, kind, &device, file),
             Plan::Skip => Err(anyhow!("its check on this device did not pass")),
             Plan::Queue => {
                 check::queue(path, kind, &device, file);
@@ -1565,7 +1614,9 @@ impl Model {
                         Plan::Skip => {
                             return Err(check::outcome(known.unwrap(), &key).unwrap_err());
                         }
-                        Plan::CheckNow => check::check(path, kind, &device, checks_file.as_ref())?,
+                        Plan::CheckNow => {
+                            check::check_once(path, kind, &device, checks_file.as_ref())?
+                        }
                         // The first click does not wait for a measurement
                         // (gap G76): the CPU now, the check when idle.
                         // Queued once the CPU model is registered for its
@@ -1677,6 +1728,22 @@ impl Model {
 
 #[cfg(test)]
 mod tests {
+    /// GPUCHK1: the idle check is brought forward to before the first use;
+    /// the other modes stay as they are, and a model without a verdict then
+    /// checks first, with the CPU only after it.
+    #[test]
+    fn checking_now_turns_the_idle_check_into_a_check_before_use() {
+        use super::check::{Checks, Plan, plan};
+        assert_eq!(super::now_for(Checks::Idle), Checks::Now);
+        assert_eq!(super::now_for(Checks::Now), Checks::Now);
+        assert_eq!(super::now_for(Checks::Off), Checks::Off);
+        assert_eq!(plan(None, Checks::Idle, true), Plan::Queue);
+        assert_eq!(
+            plan(None, super::now_for(Checks::Idle), true),
+            Plan::CheckNow
+        );
+    }
+
     use super::*;
 
     fn settings(gpu: bool) -> Settings {

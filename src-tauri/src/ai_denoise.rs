@@ -484,9 +484,24 @@ async fn load(
     // Reserved as the Fast network's load is (`load_fast`, G74/AIMEM10):
     // once the file is there, by the policy alone, held to the end of the
     // load, ONNX Runtime's own start inside the grant (WINMEM1).
+    // A GPU not checked yet is checked inside the load, before the first
+    // run (GPUCHK1): the load reserves the check's memory too.
+    let cpu_only = rawtonic_onnx::models_run_on_cpu_only();
+    let check_first = !cpu_only && {
+        let path = models.join(file);
+        tokio::task::spawn_blocking(move || {
+            rawtonic_onnx::Model::gpu_check_pending(&path, rawtonic_onnx::ModelKind::Denoise)
+        })
+        .await
+        .unwrap_or(false)
+    };
     let _load_memory = crate::memory_broker::reserve_denoise_load(
-        crate::memory_broker::DenoiseLoad::Full,
-        rawtonic_onnx::models_run_on_cpu_only(),
+        if check_first {
+            crate::memory_broker::DenoiseLoad::FullChecked
+        } else {
+            crate::memory_broker::DenoiseLoad::Full
+        },
+        cpu_only,
         || crate::load_cancel::load_cancelled().then_some("cancelled"),
     )
     .await;
@@ -665,6 +680,19 @@ pub async fn ai_denoise_default_quality(app_handle: tauri::AppHandle) -> Result<
     })
     .await
     .map_err(|e| e.to_string())
+}
+
+/// Whether AI Denoise at Full quality runs on the processor on this computer
+/// (`matchfilter_on_cpu`): told beside the quality choice, since a 24 MP
+/// photo then takes minutes (515 s on a 6-core desktop; Fast about a
+/// minute). A GPU whose check has not run yet does not count as the
+/// processor: the first Full run checks it first (GPUCHK1).
+#[tauri::command]
+pub async fn ai_denoise_full_on_cpu(app_handle: tauri::AppHandle) -> Result<bool, String> {
+    let models = crate::ai_processing::models_dir(&app_handle).map_err(|e| e.to_string())?;
+    tokio::task::spawn_blocking(move || matchfilter_on_cpu(&models))
+        .await
+        .map_err(|e| e.to_string())
 }
 
 /// What AI Denoise at Full quality needs while it runs on a photo in

@@ -3922,6 +3922,7 @@
         "colorSmoothnessAria": "Wygładzenie szumu koloru",
         "denoising": "Odszumianie pliku RAW… Za pierwszym razem trwa to około pół minuty.",
         "fullMemoryHint": "Pełna potrzebuje dla tego zdjęcia około {{need}} GB pamięci, więcej niż wolne teraz {{free}} GB: komputer może zwolnić podczas pracy. Szybka potrzebuje znacznie mniej.",
+        "fullOnCpuHint": "Pełna działa na procesorze tego komputera: zdjęcie 24 MP zajmuje kilka minut. Szybka zajmuje około minuty.",
         "lumaContrastAria": "Kontrast szumu luminancji",
         "lumaDetailAria": "Szczegóły szumu luminancji",
         "quality": "Jakość",
