@@ -126,6 +126,7 @@ impl Lifecycle {
 
     /// The user used the masking tools: the idle time starts again.
     pub fn touch(&self) {
+        log::info!("MASKUN1 touch");
         self.touch_at(Instant::now());
     }
 
@@ -219,6 +220,18 @@ impl Lifecycle {
             && usage
                 .last_use
                 .is_some_and(|t| now.saturating_duration_since(t) >= idle)
+    }
+
+    /// DIAGNOSTIC (MASKUN1, to be removed): the idle state for the log.
+    fn snapshot(&self) -> String {
+        let usage = self.usage();
+        format!(
+            "tools_open={} busy={} uses={} idle_s={:?}",
+            usage.tools_open,
+            usage.busy,
+            usage.uses,
+            usage.last_use.map(|t| t.elapsed().as_secs())
+        )
     }
 
     /// Stops the idle time until the next use or load.
@@ -628,6 +641,7 @@ pub fn start(app: &tauri::AppHandle) {
                         .unwrap_or_default()
                 );
             }
+            log::info!("MASKUN1 idle check: {}", ai_state.lifecycle.snapshot());
             if ai_state.lifecycle.due_at(Instant::now()) {
                 if models_loaded(&ai_state) {
                     unload_and_notify(&idle_app, UnloadReason::Idle);
@@ -678,6 +692,7 @@ pub fn release_after_warm_up(
 /// pointed at or clicked): the models stay loaded `IDLE_UNLOAD` from now.
 #[tauri::command]
 pub fn note_ai_mask_use(ai_state: tauri::State<'_, AiState>) {
+    log::info!("MASKUN1 note_ai_mask_use");
     ai_state.lifecycle.touch();
 }
 
@@ -686,6 +701,7 @@ pub fn note_ai_mask_use(ai_state: tauri::State<'_, AiState>) {
 /// `IDLE_UNLOAD_TOOLS_CLOSED` are dropped (WINMEM1).
 #[tauri::command]
 pub fn note_ai_masking_tools(open: bool, ai_state: tauri::State<'_, AiState>) {
+    log::info!("MASKUN1 note_ai_masking_tools open={open} before: {}", ai_state.lifecycle.snapshot());
     ai_state.lifecycle.set_tools_open(open);
 }
 
