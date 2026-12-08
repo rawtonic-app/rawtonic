@@ -1278,7 +1278,7 @@ impl AloneWaits {
 struct Waited {
     /// Since it began to wait.
     photo: Duration,
-    /// Since it saw a run the photographer asked for hold its grant.
+    /// Since it saw an asked run hold its grant or answer under that grant.
     asked_held: Duration,
     /// Since nothing of its export is in flight.
     alone: Duration,
@@ -1297,7 +1297,7 @@ struct Waited {
 /// fits once that memory is back (`fits_after_photos`, G74/AISUB3).
 /// `asked_runs` counts a run held after its answer too: a photo that
 /// passes that hold (`Request::passes_answers`) and is short of room
-/// beside it waits the same `waits.asked` before it starts without its
+/// beside it waits `waits.asked` from the answer before it starts without its
 /// grant, as the hold still counts the frame with the mask (G74/OBJW4
 /// review r1: the photo had waited past `waits.other` for the run and
 /// would have started ungranted beside that frame at once).
@@ -1648,7 +1648,7 @@ fn admit_export_photo_with_subject(
     subject: Option<&dyn Fn() -> ExportSubjectRequest>,
     cancelled: impl Fn() -> bool,
 ) -> Option<ExportAdmission> {
-    use rawtonic_runtime::memory_budget::Reservation;
+    use rawtonic_runtime::memory_budget::{Held, Reservation};
     // The photographer started the export: a click only held after its
     // answer does not hold its photos back (G74/OBJW4).
     let request = request.passes_answers();
@@ -1665,8 +1665,9 @@ fn admit_export_photo_with_subject(
     let mut held_for_asked_room = false;
     // Since when the photo waits with nothing of its export in flight.
     let mut alone_since: Option<Instant> = None;
-    // Since when it sees a run the photographer asked for hold its grant.
+    // Since it saw an asked run hold its grant or answer under that grant.
     let mut asked_held_since: Option<Instant> = None;
+    let mut answered_holds: Vec<Held> = Vec::new();
     loop {
         if cancelled() {
             return None;
@@ -1892,12 +1893,19 @@ fn admit_export_photo_with_subject(
                 // Also one held after its answer: a photo short of room
                 // beside it does not start without its grant before
                 // `waits.asked` (`alone_starts_within`, OBJW4 review r1).
-                let asked_runs = broker.held().iter().any(|h| h.class == Class::Asked);
+                let mut held_now = broker.held();
+                let asked_runs = held_now.iter().any(|h| h.class == Class::Asked);
+                held_now.retain(|h| h.class == Class::Asked && h.answered);
                 if !asked_runs {
                     asked_held_since = None;
-                } else if asked_held_since.is_none() {
+                } else if asked_held_since.is_none()
+                    || held_now
+                        .iter()
+                        .any(|h| !answered_holds.iter().any(|previous| previous.id == h.id))
+                {
                     asked_held_since = Some(Instant::now());
                 }
+                answered_holds = held_now;
                 let need = broker
                     .corrected_need(&own)
                     .saturating_add(first_run_request.map_or(0, |first| first.need))
@@ -3687,6 +3695,38 @@ mod tests {
         .expect("alone, after the asked wait");
         // A lower bound only: a loaded machine may take longer.
         assert!(start.elapsed() >= TEST_WAITS.asked);
+        drop((photo, click));
+        assert!(broker.held().is_empty());
+    }
+
+    #[test]
+    fn a_waiting_export_photo_restarts_its_asked_wait_when_the_click_answers() {
+        let broker: &'static Broker = Box::leak(Box::new(Broker::new()));
+        let room: &'static AtomicU64 = Box::leak(Box::new(AtomicU64::new(1_000)));
+        let read = room_of(room);
+        let click = broker.hold(Class::Asked, "AI object selection", 500 * MB, read().app);
+        let answered_at = std::cell::Cell::new(None::<Instant>);
+        let polls = std::cell::Cell::new(0);
+        let photo = admit_export_photo_with(
+            broker,
+            &read,
+            Duration::from_millis(5),
+            TEST_WAITS,
+            &Arc::new(ExportRun::default()),
+            Request::new(Class::Export, "export of a photo", 1_108 * MB),
+            None,
+            || {
+                if polls.replace(polls.get() + 1) == 1 {
+                    // The old wait has elapsed, but the mask's frame still needs memory.
+                    std::thread::sleep(TEST_WAITS.asked);
+                    broker.settle(&click, 500 * MB, read().app);
+                    answered_at.set(Some(Instant::now()));
+                }
+                false
+            },
+        )
+        .expect("alone, after the answered hold's wait");
+        assert!(answered_at.get().unwrap().elapsed() >= TEST_WAITS.asked);
         drop((photo, click));
         assert!(broker.held().is_empty());
     }

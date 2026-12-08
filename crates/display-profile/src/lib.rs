@@ -315,8 +315,7 @@ pub struct WebviewThumbnails {
 /// display, so, where this model of the display holds, its conversion is
 /// the identity and the colours outside sRGB in the system's primaries are
 /// kept (MCM3 pre-transformed into untagged sRGB, which clipped them: WMCM3
-/// red and blue). Not modelled: a table-only system profile with usable
-/// CICP primaries, which Chromium reads first (treated as sRGB here). Measured
+/// red and blue). Measured
 /// only with static test images holding Develop's values in Microsoft Edge
 /// (WebView2's engine) on one laptop (WMCM4C, ten test patches): within ±0
 /// (PNG) / ±1 (JPEG) of Develop; the app's own thumbnails (cache, converted
@@ -384,11 +383,8 @@ fn same_transform(
 const WEBVIEW_D50_TOLERANCE: f64 = 0.04;
 
 /// The display Chromium on Windows converts images into for the monitor
-/// profile `icc`: its primaries (the matrix's colorants) with the sRGB tone
-/// curve; `None` for a profile without usable primaries (tables only),
-/// for which Chromium takes the display to be sRGB
-/// (`skia/ext/color_profile.cc`; a table-only profile with usable CICP
-/// primaries, which Chromium reads first, is not handled: notes MCM3).
+/// profile `icc`: its primaries with the sRGB tone curve. For a profile
+/// without usable primaries, `None` represents Chromium's sRGB fallback.
 pub fn webview_display(icc: &[u8]) -> Result<Option<ColorProfile>, ProfileError> {
     let system = rgb_profile(icc)?;
     let colorants = [
@@ -396,6 +392,9 @@ pub fn webview_display(icc: &[u8]) -> Result<Option<ColorProfile>, ProfileError>
         system.green_colorant,
         system.blue_colorant,
     ];
+    if colorants.iter().all(|c| *c == Default::default()) {
+        return Ok(webview_table_display(&system));
+    }
     // The colorants add up to the PCS white (D50) in a matrix profile.
     let white = colorants
         .iter()
@@ -415,6 +414,46 @@ pub fn webview_display(icc: &[u8]) -> Result<Option<ColorProfile>, ProfileError>
     display.blue_colorant = system.blue_colorant;
     display.cicp = None;
     Ok(Some(display))
+}
+
+/// With an A2B table in place of a matrix, Chromium can read the CICP
+/// primaries if the tag describes full-range RGB and a supported transfer
+/// (`skia/ext/cicp.cc`, Skia's H.273 transfer table). Windows then uses sRGB gamma.
+fn webview_table_display(system: &ColorProfile) -> Option<ColorProfile> {
+    use moxcms::{CicpColorPrimaries, MatrixCoefficients, TransferCharacteristics as Transfer};
+    let mut cicp = system.cicp?;
+    if (system.lut_a_to_b_perceptual.is_none()
+        && system.lut_a_to_b_colorimetric.is_none()
+        && system.lut_a_to_b_saturation.is_none())
+        || !cicp.full_range
+        || cicp.matrix_coefficients != MatrixCoefficients::Identity
+        || matches!(
+            cicp.transfer_characteristics,
+            Transfer::Reserved
+                | Transfer::Unspecified
+                | Transfer::Log100
+                | Transfer::Log100sqrt10
+                | Transfer::Bt1361
+        )
+    {
+        return None;
+    }
+    if cicp.color_primaries == CicpColorPrimaries::Xyz {
+        // XYZ's red and blue have y=0, so provide the unit XYZ axes directly.
+        let mut display = ColorProfile::new_srgb();
+        display.update_rgb_colorimetry_triplet(
+            moxcms::XyY::new(1. / 3., 1. / 3., 1.),
+            moxcms::Xyzd::new(1., 0., 0.),
+            moxcms::Xyzd::new(0., 1., 0.),
+            moxcms::Xyzd::new(0., 0., 1.),
+        );
+        return Some(display);
+    }
+    cicp.transfer_characteristics = Transfer::Srgb;
+    let mut display = ColorProfile::new_from_cicp(cicp);
+    // moxcms leaves the tag unset when it cannot construct the primaries.
+    display.cicp.take()?;
+    Some(display)
 }
 
 /// `icc` read as an RGB profile.
@@ -973,6 +1012,69 @@ mod tests {
                 "{offset}"
             );
         }
+    }
+
+    #[test]
+    fn webview_thumbnails_tag_a_cicp_only_monitor_with_its_primaries() {
+        use moxcms::{LutDataType, LutStore, LutType, LutWarehouse, Matrix3d};
+
+        let mut system = ColorProfile::new_display_p3();
+        system.red_colorant = Default::default();
+        system.green_colorant = Default::default();
+        system.blue_colorant = Default::default();
+        system.red_trc = None;
+        system.green_trc = None;
+        system.blue_trc = None;
+        // A minimal A2B table makes the profile readable by Chromium without
+        // matrix or TRC tags. Its gamut for the display comes from CICP.
+        system.lut_a_to_b_perceptual = Some(LutWarehouse::Lut(LutDataType {
+            num_input_channels: 3,
+            num_output_channels: 3,
+            num_clut_grid_points: 2,
+            matrix: Matrix3d::IDENTITY,
+            num_input_table_entries: 2,
+            num_output_table_entries: 2,
+            input_table: LutStore::Store16([0, u16::MAX].repeat(3)),
+            clut_table: LutStore::Store16(vec![0; 24]),
+            output_table: LutStore::Store16([0, u16::MAX].repeat(3)),
+            lut_type: LutType::Lut16,
+        }));
+        let mut cicp = moxcms::CicpProfile {
+            color_primaries: moxcms::CicpColorPrimaries::Smpte432,
+            transfer_characteristics: moxcms::TransferCharacteristics::Linear,
+            matrix_coefficients: moxcms::MatrixCoefficients::Identity,
+            full_range: true,
+        };
+        system.cicp = Some(cicp);
+        let icc = system.encode().unwrap();
+        let parsed = rgb_profile(&icc).unwrap();
+        assert!(parsed.lut_a_to_b_perceptual.is_some());
+        assert!(parsed.cicp.is_some());
+        let chosen = ColorProfile::new_adobe_rgb().encode().unwrap();
+        let thumbnails = managed_webview_thumbnails(&chosen, Some(&icc))
+            .unwrap()
+            .unwrap();
+        let tag = rgb_profile(&thumbnails.tag.expect("Display P3 tag")).unwrap();
+        let expected = rgb_profile(&ColorProfile::new_display_p3().encode().unwrap()).unwrap();
+        for (actual, expected) in [
+            (tag.red_colorant, expected.red_colorant),
+            (tag.green_colorant, expected.green_colorant),
+            (tag.blue_colorant, expected.blue_colorant),
+        ] {
+            assert!((actual.x - expected.x).abs() < 0.0005);
+            assert!((actual.y - expected.y).abs() < 0.0005);
+            assert!((actual.z - expected.z).abs() < 0.0005);
+        }
+        assert_eq!(tag.red_trc, expected.red_trc);
+        assert!(tag.cicp.is_none());
+
+        cicp.full_range = false;
+        system.cicp = Some(cicp);
+        assert!(
+            webview_display(&system.encode().unwrap())
+                .unwrap()
+                .is_none()
+        );
     }
 
     #[test]
