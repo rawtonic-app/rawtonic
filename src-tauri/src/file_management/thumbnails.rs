@@ -83,17 +83,13 @@ fn thumbnail_metadata(source: &Path, sidecar: &Path) -> Option<ImageMetadata> {
     let from_file: Option<ImageMetadata> = rawtonic_export::sidecars::read_sidecar_text(sidecar)
         .map(|content| serde_json::from_str(&content).ok())
         .unwrap_or(None);
-    // A library that only adds metadata (an empty colorLabel) to the same
+    // A library that differs only in metadata (a colorLabel) from the same
     // edit keeps the file's tile key, so cached tiles of offline originals
     // stay reachable.
     let same_edit = |a: &ImageMetadata, b: &ImageMetadata| {
         let strip = |m: &ImageMetadata| {
             let mut adjustments = m.adjustments.clone();
-            if let Some(map) = adjustments.as_object_mut()
-                && map
-                    .get("colorLabel")
-                    .is_some_and(|v| v.as_str() == Some(""))
-            {
+            if let Some(map) = adjustments.as_object_mut() {
                 map.remove("colorLabel");
             }
             adjustments
@@ -3788,6 +3784,15 @@ mod library_recipe_tile_tests {
         std::fs::write(&sidecar, serde_json::to_string(&old).unwrap()).unwrap();
         let tile = super::thumbnail_metadata(&source, &sidecar).unwrap();
         assert_eq!(tile.adjustments["exposure"], 1.5);
+        // Only the label differs: the sidecar's recipe (and tile key) stays.
+        let labelled = serde_json::json!({
+            "version": 1, "rating": 3, "tags": [],
+            "adjustments": { "exposure": 0.25, "colorLabel": "red" }
+        });
+        lib.save_editor_state(&asset.id, &labelled).unwrap();
+        let tile = super::thumbnail_metadata(&source, &sidecar).unwrap();
+        assert!(tile.adjustments.get("colorLabel").is_none());
+        assert_eq!(tile.adjustments["exposure"], 0.25);
     }
 }
 
