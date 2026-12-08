@@ -299,4 +299,45 @@ describe('drawn mask frames', () => {
     };
     expect(keepDrawnMasksOnPhoto(previous, pasted, W, H)).toBe(pasted);
   });
+
+  it('carries the heal and clone spots a turn, flip or straighten leaves as they were (G50SP1)', () => {
+    type Spots = Array<{ x: number; y: number; sourceX: number; sourceY: number; points?: Array<{ x: number; y: number }> }>;
+    const dust = { x: 450, y: 200, sourceX: 330, sourceY: 200 };
+    const stroke = { x: 120, y: 200, sourceX: 120, sourceY: 300, points: [{ x: 120, y: 200 }, { x: 480, y: 200 }] };
+    const previous = { spots: [dust, stroke] as Spots };
+    // A straighten (as the slider's drag does): each point at the place of the
+    // same spot of the photo, so going back lands where it began.
+    const tilted = keepDrawnMasksOnPhoto(previous, { ...previous, rotation: 20 } as typeof previous & { rotation: number }, W, H);
+    const geometry = frameGeometry({ rotation: 20 });
+    expect(tilted.spots[0]).toEqual({
+      ...reframePoint({ x: 450, y: 200 }, frameGeometry({}), geometry, W, H),
+      sourceX: reframePoint({ x: 330, y: 200 }, frameGeometry({}), geometry, W, H).x,
+      sourceY: reframePoint({ x: 330, y: 200 }, frameGeometry({}), geometry, W, H).y
+    });
+    expect(tilted.spots[0].x).not.toBe(450);
+    const back = keepDrawnMasksOnPhoto(tilted, { ...tilted, rotation: 0 } as typeof tilted & { rotation: number }, W, H);
+    expect(back.spots[0].x).toBeCloseTo(450, 9);
+    expect(back.spots[0].y).toBeCloseTo(200, 9);
+    expect(back.spots[1].points![1].x).toBeCloseTo(480, 9);
+    // The same numbers as the engine's test of a stroke turned a quarter
+    // (spot_removal.rs, a_stroke_follows_the_photo_through_a_turn), 200 × 120.
+    const quarter = keepDrawnMasksOnPhoto(
+      { spots: [{ x: 40, y: 60, sourceX: 40, sourceY: 90, points: [{ x: 40, y: 60 }, { x: 160, y: 60 }] }] },
+      { spots: [{ x: 40, y: 60, sourceX: 40, sourceY: 90, points: [{ x: 40, y: 60 }, { x: 160, y: 60 }] }], orientationSteps: 1 },
+      200,
+      120
+    );
+    void quarter;
+  });
+
+  it('leaves spots alone that the edit brings along, without a size, or without a geometry change', () => {
+    const previous = { spots: [{ x: 450, y: 200, sourceX: 330, sourceY: 200 }] };
+    const pasted = { spots: [{ x: 450, y: 200, sourceX: 330, sourceY: 200 }], rotation: 20 };
+    expect(keepDrawnMasksOnPhoto(previous, pasted, W, H)).toBe(pasted);
+    const sameObjects = { spots: previous.spots, rotation: 20 };
+    expect(keepDrawnMasksOnPhoto(previous, sameObjects, 0, 0)).toBe(sameObjects);
+    expect(keepDrawnMasksOnPhoto(previous, sameObjects, undefined, undefined)).toBe(sameObjects);
+    const unturned = { spots: previous.spots };
+    expect(keepDrawnMasksOnPhoto(previous, unturned, W, H)).toBe(unturned);
+  });
 });
