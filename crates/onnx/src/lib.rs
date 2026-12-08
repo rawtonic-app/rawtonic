@@ -592,11 +592,16 @@ fn first_gpu(
 /// the model would; loads and queues nothing.
 pub fn runs_on_gpu(path: &Path, kind: ModelKind) -> bool {
     let settings = settings();
-    let Some(device) = first_gpu(kind, &settings, forced_provider()) else {
-        return false;
-    };
-    let (known, _) = check::known(path, kind, &device, settings.checks_file.as_ref());
-    gpu_verdict_allows(known)
+    // Any candidate that was not rejected: the load skips a provider whose
+    // check failed and goes on to the next one (CUDA rejected, WebGPU fine).
+    candidates(kind, &settings, forced_provider())
+        .into_iter()
+        .filter(|&provider| provider != Provider::Cpu)
+        .filter_map(|provider| device(provider, &settings.plugin_dirs).ok())
+        .any(|device| {
+            let (known, _) = check::known(path, kind, &device, settings.checks_file.as_ref());
+            gpu_verdict_allows(known)
+        })
 }
 
 fn gpu_verdict_allows(known: Option<check::Verdict>) -> bool {
