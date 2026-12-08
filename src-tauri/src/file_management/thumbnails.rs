@@ -75,16 +75,33 @@ pub(crate) fn emit_thumbnail_cache_setup_error(app_handle: &AppHandle, path: &st
 /// orientation was recorded get it, so the render and its persistent cache
 /// key both change.
 fn thumbnail_metadata(source: &Path, sidecar: &Path) -> Option<ImageMetadata> {
-    let mut metadata: ImageMetadata =
-        if let Some(content) = rawtonic_export::sidecars::read_sidecar_text(sidecar) {
-            serde_json::from_str(&content).ok()?
-        } else {
-            if source.exists() {
-                return None;
+    // The library's recipe first, as Develop and export read it
+    // (`load_sidecar`): a sidecar write that was refused (read-only folder,
+    // denied ACL) leaves the file missing or older than the edit (G53).
+    let from_library: Option<ImageMetadata> = crate::session_bridge::read_editor_sidecar(sidecar)
+        .and_then(|state| serde_json::from_value(state).ok());
+    let from_file: Option<ImageMetadata> = rawtonic_export::sidecars::read_sidecar_text(sidecar)
+        .map(|content| serde_json::from_str(&content).ok())
+        .unwrap_or(None);
+    // A library that differs only in metadata (a colorLabel) from the same
+    // edit keeps the file's tile key, so cached tiles of offline originals
+    // stay reachable.
+    let same_edit = |a: &ImageMetadata, b: &ImageMetadata| {
+        let strip = |m: &ImageMetadata| {
+            let mut adjustments = m.adjustments.clone();
+            if let Some(map) = adjustments.as_object_mut() {
+                map.remove("colorLabel");
             }
-            crate::session_bridge::read_editor_sidecar(sidecar)
-                .and_then(|state| serde_json::from_value(state).ok())?
+            adjustments
         };
+        strip(a) == strip(b)
+    };
+    let mut metadata: ImageMetadata = match (from_library, from_file) {
+        (Some(library), Some(file)) if same_edit(&library, &file) => file,
+        (Some(library), _) => library,
+        (None, Some(file)) => file,
+        (None, None) => return None,
+    };
     let _ = rawtonic_export::exif_processing::resolve_unresolved_lens(
         &mut metadata.adjustments,
         source,
@@ -3815,6 +3832,50 @@ mod kept_sidecar_tests {
         });
         // Outside a job, the file as it is.
         assert!(super::thumbnail_metadata(&source, &sidecar).is_none());
+    }
+}
+
+#[cfg(test)]
+mod library_recipe_tile_tests {
+    /// G53: a sidecar write the folder refused leaves the sidecar missing or
+    /// older than the library's edit; the tile follows the library's recipe
+    /// (as Develop and export), not the old file or the unedited photograph.
+    #[test]
+    fn a_tile_follows_the_library_when_the_sidecar_is_missing_or_older() {
+        use rawtonic_catalog::{Library, Mode};
+        let temp = tempfile::tempdir().unwrap();
+        let lib = Library::create(&temp.path().join("Job"), "Job", Mode::Session).unwrap();
+        let source = lib.directory.join("Capture/A.ARW");
+        std::fs::write(&source, b"raw").unwrap();
+        let asset = lib.add_asset(&source).unwrap();
+        let sidecar = lib.directory.join("Capture/A.ARW.rrdata");
+        let state = |exposure: f64| {
+            serde_json::json!({
+                "version": 1, "rating": 3, "tags": [],
+                "adjustments": { "exposure": exposure }
+            })
+        };
+        lib.save_editor_state(&asset.id, &state(1.5)).unwrap();
+        // Missing sidecar: the edit shows, not None (the unedited photo).
+        let tile = super::thumbnail_metadata(&source, &sidecar).unwrap();
+        assert_eq!(tile.adjustments["exposure"], 1.5);
+        // An older sidecar: the library's recipe wins.
+        let old = crate::image_processing::ImageMetadata {
+            adjustments: serde_json::json!({ "exposure": 0.25 }),
+            ..Default::default()
+        };
+        std::fs::write(&sidecar, serde_json::to_string(&old).unwrap()).unwrap();
+        let tile = super::thumbnail_metadata(&source, &sidecar).unwrap();
+        assert_eq!(tile.adjustments["exposure"], 1.5);
+        // Only the label differs: the sidecar's recipe (and tile key) stays.
+        let labelled = serde_json::json!({
+            "version": 1, "rating": 3, "tags": [],
+            "adjustments": { "exposure": 0.25, "colorLabel": "red" }
+        });
+        lib.save_editor_state(&asset.id, &labelled).unwrap();
+        let tile = super::thumbnail_metadata(&source, &sidecar).unwrap();
+        assert!(tile.adjustments.get("colorLabel").is_none());
+        assert_eq!(tile.adjustments["exposure"], 0.25);
     }
 }
 
