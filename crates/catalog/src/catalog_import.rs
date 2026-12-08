@@ -186,7 +186,9 @@ pub struct Incoming {
     pub matched_by: Option<&'static str>,
     pub status: Status,
     /// For a changed photograph, what differs: "edit", "copies",
-    /// "copyFlags", "metadata", "captureTime", "eyes", "snapshots", "albums".
+    /// "copyFlags", "metadata", "captureTime", "eyes", "snapshots", "albums",
+    /// "provenance" (the other catalog marks it as holding generated
+    /// content, this one does not; Replace adds the mark, never removes it).
     pub changes: Vec<&'static str>,
     /// For a changed photograph, which catalog changed it since their last
     /// common state: the default is Replace only when the other alone did.
@@ -1043,8 +1045,19 @@ impl Library {
                     }
                 }
             }
+            // The mark of generated content is only ever added by an import,
+            // never dropped: it differs when the other catalog has it and
+            // this one does not. It cannot conflict (nothing here is lost),
+            // so it counts as the other catalog's change.
+            let marked_there = other.has_generated_provenance(&asset.id)?
+                && !self.has_generated_provenance(&target)?;
+            if marked_there {
+                changes.push("provenance");
+            }
             let side = if changes.is_empty() {
                 None
+            } else if changes == ["provenance"] {
+                Some(Side::There)
             } else {
                 let baseline = latest(
                     photo_baselines
@@ -1068,6 +1081,10 @@ impl Library {
                         };
                         let (mut there, mut here) = (false, false);
                         for part in &changes {
+                            if *part == "provenance" {
+                                there = true;
+                                continue;
+                            }
                             let then = baseline.get(*part);
                             let there_part =
                                 theirs_now.get(*part) != then && !(*part == "edit" && theirs_seen);

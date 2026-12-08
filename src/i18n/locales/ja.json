@@ -1648,6 +1648,7 @@
         "edit": "編集",
         "eyes": "目のチェック",
         "metadata": "メタデータ",
+        "provenance": "生成コンテンツの表示",
         "snapshots": "スナップショット",
         "stacks": "スタック"
       },

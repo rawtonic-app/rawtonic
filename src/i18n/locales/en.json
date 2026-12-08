@@ -1693,6 +1693,7 @@
         "edit": "edit",
         "eyes": "eye checks",
         "metadata": "metadata",
+        "provenance": "generated-content mark",
         "snapshots": "snapshots",
         "stacks": "stacks"
       },
