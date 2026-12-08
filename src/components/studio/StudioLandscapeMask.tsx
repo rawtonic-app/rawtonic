@@ -84,7 +84,15 @@ export default function StudioLandscapeMask({ sub, setParameters, onInteraction 
           </p>
           {/* The layer stays so this can be asked again (offline on first use);
               it is deleted like any layer. */}
-          <button type="button" className="studio-button" onClick={() => setAttempt((n) => n + 1)}>
+          <button
+            type="button"
+            className="studio-button"
+            onClick={() => setAttempt((n) => n + 1)}
+            onKeyDown={(event) => {
+              // Space otherwise reaches the global zoom shortcut.
+              if (event.key === ' ' || event.key === 'Enter') event.stopPropagation();
+            }}
+          >
             {t('studio.landscape.retry')}
           </button>
         </>

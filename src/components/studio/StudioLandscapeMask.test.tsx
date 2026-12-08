@@ -97,3 +97,18 @@ it('offers a Try again button after a failed detection that asks again without c
   expect(setParameters).not.toHaveBeenCalled();
   expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
 });
+
+it('keeps Space and Enter on the Try again button away from global shortcuts', async () => {
+  useEditorStore.setState({ selectedImage: { path: '/photo.raf' } as never });
+  vi.mocked(invoke).mockRejectedValueOnce({ code: 'internal', message: 'offline' });
+  const global = vi.fn();
+  window.addEventListener('keydown', global);
+  await act(async () => {
+    render(<StudioLandscapeMask sub={sub([])} setParameters={() => {}} onInteraction={() => {}} />);
+  });
+  const button = screen.getByRole('button', { name: 'Try again' });
+  fireEvent.keyDown(button, { key: ' ' });
+  fireEvent.keyDown(button, { key: 'Enter' });
+  window.removeEventListener('keydown', global);
+  expect(global).not.toHaveBeenCalled();
+});
