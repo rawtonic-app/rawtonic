@@ -6732,6 +6732,175 @@ mod preview_memory_tests {
 }
 
 #[cfg(test)]
+mod face_path_tests {
+    use super::*;
+
+    #[test]
+    #[ignore = "FACESH2 reproducer: requires a native GPU and currently fails"]
+    fn closed_mouth_teeth_preserves_fit_base_at_color_zero() {
+        let dims = (640, 480);
+        let source = Arc::new(DynamicImage::ImageRgb32F(image::Rgb32FImage::from_fn(
+            dims.0,
+            dims.1,
+            |x, y| {
+                let level = if (x / 7 + y / 9) % 2 == 0 { 0.25 } else { 0.75 };
+                image::Rgb([level; 3])
+            },
+        )));
+        let off = serde_json::json!({
+            "fringeVersion": 6, "colorNoiseReduction": 0, "lumaNoiseReduction": 0,
+            "lensDistortionEnabled": true, "lensDistortionAmount": 100,
+            "lensDistortionParams": {"k1": -0.075, "model": 0}
+        });
+        let mut on = off.clone();
+        on["faceRetouch"] = serde_json::json!({
+            "settings": {"teethBrightness": 100},
+            "faces": [{"crop": [1.0, 0.0, 20.0, 0.0, 1.0, 20.0],
+                       "size": 100, "eyeDistance": 80.0, "skin": ""}]
+        });
+        let dim = 256;
+        let scale = reduced_preview_scale(dims.0, dims.1, &off, dim).unwrap();
+        let build = |recipe: &serde_json::Value, input: Option<&image::Rgb32FImage>| {
+            build_reduced_preview_base(
+                &source, 1.0, dims, recipe, true, dim, scale, false, input, None,
+            )
+            .unwrap()
+            .image
+        };
+        let with_teeth = build(&on, None);
+        assert!(
+            with_teeth.as_rgb32f() == build(&off, None).as_rgb32f(),
+            "the uncorrected base path itself is unchanged"
+        );
+        let ctx = rawtonic_gpu::gpu_processing::GpuContext::headless().unwrap();
+        let effective_base = |recipe: &serde_json::Value| {
+            let adjustments = rawtonic_engine::image_processing::get_all_adjustments_from_json(
+                recipe, true, None,
+            );
+            let input = crate::color_noise_view::applies(&adjustments, recipe, true).then(|| {
+                rawtonic_gpu::gpu_processing::color_noise_view::reduced_render_input(
+                    &ctx,
+                    &source,
+                    recipe,
+                    &adjustments.global,
+                    reduced_base_dims(dims, scale),
+                    &|| false,
+                    &|f| f(),
+                    None,
+                )
+                .unwrap()
+                .unwrap()
+            });
+            build(recipe, input.as_ref())
+        };
+        let baseline = effective_base(&off);
+        let baseline = baseline.as_rgb32f().unwrap();
+        let edited = effective_base(&on);
+        let edited = edited.as_rgb32f().unwrap();
+        let outside_changed = baseline
+            .enumerate_pixels()
+            .filter(|(x, y, p)| *x >= 160 && *y >= 120 && edited.get_pixel(*x, *y) != *p)
+            .count();
+        assert_eq!(outside_changed, 0, "pixels far from the face changed");
+    }
+
+    #[test]
+    #[ignore = "FACESH1 reproducer: requires a native GPU and currently fails"]
+    fn export_color_noise_preserves_pixels_far_from_face() {
+        use base64::Engine as _;
+        use rawtonic_engine::output_color_space::OutputColorSpace;
+        use rawtonic_engine::recipe_versions::RecipeVersions;
+        use rawtonic_export::export_processing::{
+            RenderEnv, prepare_export_source, process_image_for_export_pipeline,
+        };
+        use rawtonic_gpu::gpu_processing::{GpuContext, GpuProcessorSlot, RenderOutputPrecision};
+
+        let source = Arc::new(DynamicImage::ImageRgb32F(image::Rgb32FImage::from_fn(
+            640,
+            480,
+            |x, y| {
+                let hash = (x.wrapping_mul(0x9e3779b9) ^ y.wrapping_mul(0x85ebca6b))
+                    .wrapping_mul(0xc2b2ae35);
+                let chroma = ((hash >> 24) as f32 / 255.0 - 0.5) * 0.07;
+                image::Rgb([0.32 + chroma, 0.23, 0.18 - chroma])
+            },
+        )));
+        let skin = image::GrayImage::from_pixel(100, 100, image::Luma([255]));
+        let mut png = std::io::Cursor::new(Vec::new());
+        DynamicImage::ImageLuma8(skin)
+            .write_to(&mut png, image::ImageFormat::Png)
+            .unwrap();
+        let skin = format!(
+            "data:image/png;base64,{}",
+            base64::engine::general_purpose::STANDARD.encode(png.into_inner())
+        );
+
+        let ctx = GpuContext::headless().unwrap();
+        let processor = GpuProcessorSlot::new(None);
+        let env = RenderEnv {
+            context: &ctx,
+            processor: &processor,
+            image_cache: &std::sync::Mutex::new(None),
+            tonemapper_override: &|_| None,
+            load_lut: &|_| None,
+            render_inputs: None,
+        };
+        let render = |recipe: &serde_json::Value| {
+            let path = "synthetic.dng";
+            let prepared = prepare_export_source(path, Arc::clone(&source), None, recipe).unwrap();
+            process_image_for_export_pipeline(
+                path,
+                prepared,
+                recipe,
+                &RecipeVersions::of(recipe, true),
+                &env,
+                true,
+                "FACESH1",
+                RenderOutputPrecision::SixteenBit,
+                OutputColorSpace::Srgb,
+            )
+            .unwrap()
+            .to_rgba16()
+        };
+        let mut off = serde_json::json!({
+            "colorNoiseVersion": 11, "colorNoiseReduction": 0, "lumaNoiseReduction": 0
+        });
+        let mut on = off.clone();
+        on["faceRetouch"] = serde_json::json!({
+            "settings": {"texture": -100, "evenSkin": 100},
+            "faces": [{"crop": [4.0, 0.0, 0.0, 0.0, 4.0, 0.0],
+                       "size": 100, "eyeDistance": 240.0, "skin": skin}]
+        });
+        type ExportPixels = image::ImageBuffer<image::Rgba<u16>, Vec<u16>>;
+        let count_far_changes = |off: &ExportPixels, on: &ExportPixels| {
+            off.enumerate_pixels()
+                .filter(|(x, y, p)| *x >= 520 && on.get_pixel(*x, *y) != *p)
+                .count()
+        };
+        let unfiltered = render(&off);
+        let retouched = render(&on);
+        assert!(
+            unfiltered
+                .enumerate_pixels()
+                .any(|(x, y, p)| { x < 400 && y < 400 && retouched.get_pixel(x, y) != p }),
+            "retouch must affect skin"
+        );
+        assert_eq!(
+            count_far_changes(&unfiltered, &retouched),
+            0,
+            "Color 0 control"
+        );
+        off["colorNoiseReduction"] = serde_json::json!(50);
+        on["colorNoiseReduction"] = serde_json::json!(50);
+        assert_eq!(
+            count_far_changes(&render(&off), &render(&on)),
+            0,
+            "Color 50: pixels far from the face changed"
+        );
+    }
+}
+
+#[cfg(test)]
 mod lateral_ca_sharing_tests {
     use super::*;
     use rawtonic_engine::lateral_ca;

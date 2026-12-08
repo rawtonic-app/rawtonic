@@ -822,6 +822,14 @@ through the export queue, snapshotted at the click like any queued export, to `N
 registers each render via `catalog::derived` and groups it with the original in `catalog::stacks` (the grid stack), then watches
 it, so a save in the other program refreshes its thumbnail).
 
+Face Retouch can currently switch the settled Fit base even when its masks change no pixels
+(FACESH2). `color_noise_view::applies` excludes active base retouch, but an enabled edge-fringe
+version can make the alternate input eligible with both noise sliders at zero. That input warps
+the full-resolution decode before downsampling. The ordinary Fit base downsamples before the
+warp and applies Face Retouch at that scale. Switching their order can change background detail
+independently of the face pass. The export has a separate coupling (FACESH1): colour noise
+reduction builds its image-wide measurement from the retouched render source.
+
 There are no crate-root re-exports: import from the owning module (`crate::app_state::AppState`,
 `crate::app_settings::load_settings`).
 
