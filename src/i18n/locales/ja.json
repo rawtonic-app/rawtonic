@@ -4152,7 +4152,8 @@
         "vegetation": "植物",
         "water": "水"
       },
-      "partsAria": "風景の要素"
+      "partsAria": "風景の要素",
+      "retry": "再試行"
     },
     "layers": {
       "bandWidth": "帯の幅",

@@ -4445,7 +4445,8 @@
         "vegetation": "Vegetación",
         "water": "Agua"
       },
-      "partsAria": "Partes del paisaje"
+      "partsAria": "Partes del paisaje",
+      "retry": "Reintentar"
     },
     "layers": {
       "bandWidth": "Anchura de banda",

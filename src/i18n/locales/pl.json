@@ -4619,7 +4619,8 @@
         "vegetation": "Roślinność",
         "water": "Woda"
       },
-      "partsAria": "Części krajobrazu"
+      "partsAria": "Części krajobrazu",
+      "retry": "Spróbuj ponownie"
     },
     "layers": {
       "bandWidth": "Szerokość pasa",

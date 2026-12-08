@@ -4152,7 +4152,8 @@
         "vegetation": "植被",
         "water": "水"
       },
-      "partsAria": "风景的组成部分"
+      "partsAria": "风景的组成部分",
+      "retry": "重试"
     },
     "layers": {
       "bandWidth": "条带宽度",
