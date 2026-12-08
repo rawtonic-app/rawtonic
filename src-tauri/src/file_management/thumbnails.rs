@@ -758,7 +758,9 @@ fn thumbnail_hash_with(
         {
             luts.push(path.to_string());
         }
-        if with_defaults {
+        if with_defaults
+            && (is_raw_file(&source_path) || !rawtonic_engine::develop_defaults::current().raw_only)
+        {
             let defaults = rawtonic_engine::develop_defaults::current();
             let levels = defaults
                 .global
