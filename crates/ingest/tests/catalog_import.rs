@@ -2171,6 +2171,12 @@ fn the_generated_content_mark_goes_with_a_virtual_copy_and_leaves_a_kept_stack_a
         .collect();
     assert_eq!(kinds[w.ids[0].as_str()], ["provenance", "stacks"]);
     assert_eq!(kinds[w.ids[1].as_str()], ["stacks"]);
+    // Keep current for both: two photographs kept, as the dialog listed.
+    let mut keep_all = options(NewPhotos::Reference);
+    keep_all.changed = Some(Choice::Keep);
+    let receipt = import(&w.main, &w.laptop.directory, &keep_all, &go(), |_| {}).unwrap();
+    assert_eq!((receipt.report.kept, receipt.report.stacks), (2, 0));
+    assert!(!w.main.has_generated_provenance(&w.ids[0]).unwrap());
     let mut keep_b = options(NewPhotos::Reference);
     keep_b.overrides.insert(w.ids[1].clone(), Choice::Keep);
     import(&w.main, &w.laptop.directory, &keep_b, &go(), |_| {}).unwrap();

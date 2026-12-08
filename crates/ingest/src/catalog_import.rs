@@ -335,7 +335,11 @@ pub fn import(
         .filter(|c| c.changes.contains(&"edit") || c.changes.contains(&"metadata"))
         .map(|c| c.incoming.clone())
         .collect();
-    let stack_kept = stack_only.len() - stack_replaced.len();
+    // Those that differ by the mark too are in `changed` and counted there.
+    let stack_kept = kept
+        .iter()
+        .filter(|p| !p.changes.contains(&"provenance"))
+        .count();
     if used.is_empty() && aside.is_empty() && stack_replaced.is_empty() {
         receipt.report.kept = changed.len() + stack_kept;
         return Ok(receipt);
