@@ -53,7 +53,24 @@ pub enum ErrorCode {
     /// offers the download again.
     DownloadFailed,
     /// This build has no tether helper executable.
+    #[serde(untagged, serialize_with = "serialize_tether_helper_unavailable")]
     TetherHelperUnavailable,
+}
+
+// The shared contract is a one-entry set so TypeScript can also use its key
+// as a literal type.
+fn serialize_tether_helper_unavailable<S: serde::Serializer>(
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    let codes: std::collections::BTreeMap<&str, ()> =
+        serde_json::from_str(include_str!("../../../src/contracts/tetherError.json"))
+            .map_err(serde::ser::Error::custom)?;
+    let code = codes
+        .first_key_value()
+        .filter(|_| codes.len() == 1)
+        .ok_or_else(|| serde::ser::Error::custom("expected one tether error code"))?
+        .0;
+    serializer.serialize_str(code)
 }
 
 /// A command's failure: its `code` and the `message` the user sees.
