@@ -2004,6 +2004,46 @@ describe('masking models loaded with Develop and dropped again', () => {
     useEditorStore.setState({ maskOverlayOutsideMaskTab: false });
   });
 
+  it('keeps the masking tools open on Color only while an Object prompt can be edited (MASKUN2)', () => {
+    invoke.mockResolvedValue(null);
+    useUIStore.setState({ activePanel: Panel.Masks });
+    decodedPhoto('/s/a.NEF');
+    useEditorStore.setState((s) => ({
+      maskOverlayOutsideMaskTab: true,
+      activeMaskContainerId: 'layer-ai-foreground',
+      activeMaskId: 'sub-ai-foreground',
+      adjustments: {
+        ...s.adjustments,
+        masks: [layer('ai-foreground', {}), layer('ai-subject', {})] as never
+      }
+    }));
+    const workspace = renderHook(({ develop }) => useAiModelLifecycle(develop), { initialProps: { develop: true } });
+    const reported = () => calls('note_ai_masking_tools').at(-1)?.[1];
+    const selectObject = () =>
+      useEditorStore.setState({ activeMaskContainerId: 'layer-ai-subject', activeMaskId: 'sub-ai-subject' });
+
+    try {
+      expect(reported()).toEqual({ open: false });
+      act(selectObject);
+      expect(reported()).toEqual({ open: true });
+      act(() => useEditorStore.setState({ activeMaskId: null }));
+      expect(reported()).toEqual({ open: false });
+      act(selectObject);
+      act(() => decodedPhoto('/s/b.NEF'));
+      expect(reported()).toEqual({ open: false });
+      act(() => decodedPhoto('/s/a.NEF'));
+      act(() => useEditorStore.setState((s) => ({
+        adjustments: { ...s.adjustments, masks: [layer('ai-subject', {})] as never }
+      })));
+      expect(reported()).toEqual({ open: true });
+      workspace.rerender({ develop: false });
+      expect(reported()).toEqual({ open: false });
+    } finally {
+      workspace.unmount();
+      useEditorStore.setState({ maskOverlayOutsideMaskTab: false, activeMaskContainerId: null, activeMaskId: null });
+    }
+  });
+
   it('reports masking use to the backend at most every half minute', () => {
     invoke.mockResolvedValue(null);
     const start = Date.now();
