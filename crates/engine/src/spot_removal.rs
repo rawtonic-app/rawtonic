@@ -150,6 +150,123 @@ pub(crate) fn to_base(adjustments: &Value, frame: (f64, f64), x: f64, y: f64) ->
     crate::image_processing::inverse_transform_point(x, y, frame.0, frame.1, adjustments)
 }
 
+/// Spots are stored in the mask frame, which moves with the photo's
+/// orientation steps, flips and straightening. When an edit changes those
+/// (`previous` → `next`: pasted, synced and preset settings, Capture One's
+/// geometry), the spots the edit left as they were are carried to where
+/// their spot of the photo is shown now, so a heal stays on its dust and
+/// does not patch clean content (as Lightroom's spots stay on the photo).
+/// Each point goes to base pixels in the old geometry and back to the mask
+/// frame in the new one, the way the render places it. Spots the edit
+/// brings along (not equal to one of `previous`) are in the frame of their
+/// own source and stay. `size` is the photo's own size (before
+/// orientation); without it nothing moves. The recipe format does not
+/// change: spots are still plain mask-frame coordinates, so recipes without
+/// a geometry change render as before. Returns whether any spot moved.
+pub fn keep_spots_on_photo(previous: &Value, next: &mut Value, size: Option<(f64, f64)>) -> bool {
+    let Some((width, height)) =
+        size.filter(|(w, h)| w.is_finite() && h.is_finite() && *w >= 1.0 && *h >= 1.0)
+    else {
+        return false;
+    };
+    if crate::mask_generation::SourceGeometry::from_adjustments(previous)
+        == crate::mask_generation::SourceGeometry::from_adjustments(next)
+    {
+        return false;
+    }
+    let (Some(before), true) = (
+        previous.get("spots").and_then(Value::as_array),
+        next.is_object(),
+    ) else {
+        return false;
+    };
+    let (w, h) = (width.round() as u32, height.round() as u32);
+    let from = mask_frame(previous, w, h);
+    let to = mask_frame(next, w, h);
+    let Some(list) = next.get("spots").and_then(Value::as_array).cloned() else {
+        return false;
+    };
+    let carry = |x: f64, y: f64| -> Option<(f64, f64)> {
+        let base = to_base(previous, from, x, y);
+        crate::red_eye::to_mask(next, to, base)
+    };
+    let mut moved = false;
+    let spots: Vec<Value> = list
+        .into_iter()
+        .map(|item| {
+            if !before.contains(&item) {
+                return item;
+            }
+            match carry_spot(&item, &carry) {
+                Some(mut carried) => {
+                    moved = true;
+                    // `apply_spots` measures the radius along the mask
+                    // frame's x axis: a transform that stretches the photo
+                    // (an aspect change) and a quarter turn put another
+                    // axis there, so the radius keeps its length in the
+                    // photo.
+                    if let Some(radius) =
+                        carried_radius((previous, from), (next, to), &item, &carried)
+                    {
+                        carried["radius"] = serde_json::json!(radius);
+                    }
+                    carried
+                }
+                None => item,
+            }
+        })
+        .collect();
+    if moved {
+        next["spots"] = Value::Array(spots);
+    }
+    moved
+}
+
+/// The radius `carried` needs for its disc to be as wide in the photo's
+/// pixels as `item`'s was; none when it already is (to a thousandth).
+fn carried_radius(
+    (previous, from): (&Value, (f64, f64)),
+    (next, to): (&Value, (f64, f64)),
+    item: &Value,
+    carried: &Value,
+) -> Option<f64> {
+    let num = |value: &Value, key: &str| value.get(key).and_then(Value::as_f64);
+    let (x, y, r) = (num(item, "x")?, num(item, "y")?, num(item, "radius")?);
+    let (nx, ny) = (num(carried, "x")?, num(carried, "y")?);
+    let width = |adjustments: &Value, frame, x: f64, y: f64, length: f64| {
+        let (cx, cy) = to_base(adjustments, frame, x, y);
+        let (ex, ey) = to_base(adjustments, frame, x + length, y);
+        (ex - cx).hypot(ey - cy)
+    };
+    let was = width(previous, from, x, y, r);
+    let unit = width(next, to, nx, ny, 1.0);
+    if !(was > 0.0 && unit > 1e-9 && r > 0.0) {
+        return None;
+    }
+    let radius = was / unit;
+    ((radius - r).abs() > 1e-3 * r && radius.is_finite()).then_some(radius)
+}
+
+/// One spot with every point moved by `carry` (none when a point cannot be).
+fn carry_spot(item: &Value, carry: &impl Fn(f64, f64) -> Option<(f64, f64)>) -> Option<Value> {
+    let mut out = item.clone();
+    let put = |value: &mut Value, kx: &str, ky: &str| -> Option<()> {
+        let (x, y) = (value.get(kx)?.as_f64()?, value.get(ky)?.as_f64()?);
+        let (x, y) = carry(x, y)?;
+        value[kx] = serde_json::json!(x);
+        value[ky] = serde_json::json!(y);
+        Some(())
+    };
+    put(&mut out, "x", "y")?;
+    put(&mut out, "sourceX", "sourceY")?;
+    if let Some(points) = out.get_mut("points").and_then(Value::as_array_mut) {
+        for point in points {
+            put(point, "x", "y")?;
+        }
+    }
+    Some(out)
+}
+
 /// Working space for healing: square root of the (linear) values, so the
 /// interpolated difference behaves perceptually and never goes negative.
 fn encode(v: f32) -> f32 {
@@ -1805,6 +1922,164 @@ mod tests {
         ]});
         let healed = apply_spots(&base, &turned).unwrap().to_rgb32f();
         assert!(mean_abs_deviation_from_clean(&healed) < 0.01);
+    }
+
+    /// Dust at (150, 60) of a 200 × 120 photo, off the rotation centre
+    /// (100, 60), and how far the base image is from clean around it.
+    fn offcentre_dust() -> DynamicImage {
+        DynamicImage::ImageRgb32F(Rgb32FImage::from_fn(200, 120, |x, y| {
+            let base = 0.1 + 0.3 * x as f32 / 200.0 + 0.1 * y as f32 / 120.0;
+            let d = ((x as f32 - 150.0).powi(2) + (y as f32 - 60.0).powi(2)).sqrt();
+            let k = if d < 6.0 { 0.4 } else { 1.0 };
+            image::Rgb([base * k, base * 0.9 * k, base * 0.8 * k])
+        }))
+    }
+
+    fn dust_left(healed: &Rgb32FImage) -> f32 {
+        let clean = |x: u32, y: u32| 0.1 + 0.3 * x as f32 / 200.0 + 0.1 * y as f32 / 120.0;
+        let mut sum = 0.0;
+        for y in 50..70 {
+            for x in 140..160 {
+                sum += (healed.get_pixel(x, y)[0] - clean(x, y)).abs();
+            }
+        }
+        sum / 400.0
+    }
+
+    fn dust_spot() -> Value {
+        serde_json::json!([
+            {"x": 150.0, "y": 60.0, "radius": 10.0, "sourceX": 110.0, "sourceY": 60.0}
+        ])
+    }
+
+    /// The dust left after `previous` became `next_geometry` and the photo's
+    /// own spots were carried (`keep_drawn_masks_on_photo`, as pasted or
+    /// synced settings and the editor do), and the same without carrying.
+    fn dust_after(next_geometry: Value, size: Option<(f64, f64)>) -> (f32, f32) {
+        let base = offcentre_dust();
+        let previous = serde_json::json!({"spots": dust_spot()});
+        let mut next = previous.clone();
+        for (key, value) in next_geometry.as_object().unwrap() {
+            next[key] = value.clone();
+        }
+        let uncarried = dust_left(&apply_spots(&base, &next).unwrap().to_rgb32f());
+        crate::mask_generation::keep_drawn_masks_on_photo(&previous, &mut next, size);
+        (
+            uncarried,
+            dust_left(&apply_spots(&base, &next).unwrap().to_rgb32f()),
+        )
+    }
+
+    #[test]
+    fn a_spot_stays_on_its_dust_when_the_photo_is_straightened() {
+        // BETA3a probe: without carrying, the 20° straighten left the dust
+        // (0.061) and healed clean content.
+        let (uncarried, carried) =
+            dust_after(serde_json::json!({"rotation": 20.0}), Some((200.0, 120.0)));
+        assert!(
+            uncarried > 0.03,
+            "the probe no longer fails without it: {uncarried}"
+        );
+        assert!(carried < 0.01, "{carried}");
+    }
+
+    #[test]
+    fn a_spot_stays_on_its_dust_when_the_photo_is_turned_or_flipped() {
+        let size = Some((200.0, 120.0));
+        for geometry in [
+            serde_json::json!({"orientationSteps": 1}),
+            serde_json::json!({"orientationSteps": 2}),
+            serde_json::json!({"orientationSteps": 3}),
+            serde_json::json!({"flipHorizontal": true}),
+            serde_json::json!({"flipVertical": true}),
+            serde_json::json!({"orientationSteps": 1, "flipHorizontal": true, "rotation": -7.5}),
+        ] {
+            let (uncarried, carried) = dust_after(geometry.clone(), size);
+            // The dust sits on the horizontal middle line: a vertical flip
+            // alone leaves it where it was.
+            if geometry["flipVertical"] != true {
+                assert!(uncarried > 0.03, "{geometry}: {uncarried}");
+            }
+            assert!(carried < 0.01, "{geometry}: {carried}");
+        }
+    }
+
+    #[test]
+    fn carrying_a_spot_is_undone_by_going_back_and_leaves_other_spots_alone() {
+        let size = Some((200.0, 120.0));
+        let start = serde_json::json!({"spots": dust_spot()});
+        let mut turned = start.clone();
+        turned["rotation"] = serde_json::json!(20.0);
+        turned["flipHorizontal"] = serde_json::json!(true);
+        assert!(keep_spots_on_photo(&start, &mut turned, size));
+        let mut back = turned.clone();
+        back["rotation"] = serde_json::json!(0.0);
+        back["flipHorizontal"] = serde_json::json!(false);
+        assert!(keep_spots_on_photo(&turned, &mut back, size));
+        let (a, b) = (&back["spots"][0], &start["spots"][0]);
+        for key in ["x", "y", "sourceX", "sourceY"] {
+            assert!(
+                (a[key].as_f64().unwrap() - b[key].as_f64().unwrap()).abs() < 0.02,
+                "{key}"
+            );
+        }
+        // A spot the edit brings along was not on this photo before: it
+        // stays; no geometry change or no size: nothing moves.
+        let mut pasted = serde_json::json!({"rotation": 20.0, "spots": [
+            {"x": 30.0, "y": 30.0, "radius": 5.0, "sourceX": 60.0, "sourceY": 30.0}
+        ]});
+        assert!(!keep_spots_on_photo(&start, &mut pasted, size));
+        let mut same = start.clone();
+        assert!(!keep_spots_on_photo(&start, &mut same, size) && same == start);
+        let mut sizeless = serde_json::json!({"rotation": 20.0, "spots": dust_spot()});
+        assert!(!keep_spots_on_photo(&start, &mut sizeless, None));
+    }
+
+    #[test]
+    fn a_turn_on_a_stretched_photo_keeps_the_spots_width_in_the_photo() {
+        // With Aspect the frame's x axis is stretched; after a quarter turn
+        // the photo's other axis is on it, so the radius must change for
+        // the heal to cover the same pixels.
+        let size = Some((200.0, 120.0));
+        let start = serde_json::json!({"transformAspect": 50.0, "spots": dust_spot()});
+        let mut turned = start.clone();
+        turned["orientationSteps"] = serde_json::json!(1);
+        assert!(keep_spots_on_photo(&start, &mut turned, size));
+        let reach = |recipe: &Value| {
+            let spot = &recipe["spots"][0];
+            let (x, y, r) = (
+                spot["x"].as_f64().unwrap(),
+                spot["y"].as_f64().unwrap(),
+                spot["radius"].as_f64().unwrap(),
+            );
+            let frame = mask_frame(recipe, 200, 120);
+            let (cx, cy) = to_base(recipe, frame, x, y);
+            let (ex, ey) = to_base(recipe, frame, x + r, y);
+            (ex - cx).hypot(ey - cy)
+        };
+        let (was, now) = (reach(&start), reach(&turned));
+        assert!((was - now).abs() < 0.01 * was, "{was} vs {now}");
+        assert!(
+            (turned["spots"][0]["radius"].as_f64().unwrap() - 10.0).abs() > 0.3,
+            "the radius did not need to change: {turned}"
+        );
+    }
+
+    #[test]
+    fn a_stroke_follows_the_photo_through_a_turn() {
+        let size = Some((200.0, 120.0));
+        let stroke = serde_json::json!([{"x": 40.0, "y": 60.0, "radius": 4.0, "sourceX": 40.0, "sourceY": 90.0,
+            "points": [{"x": 40.0, "y": 60.0}, {"x": 160.0, "y": 60.0}]}]);
+        let start = serde_json::json!({"spots": stroke});
+        let mut turned = start.clone();
+        turned["orientationSteps"] = serde_json::json!(1);
+        assert!(keep_spots_on_photo(&start, &mut turned, size));
+        // Turned a quarter the frame is 120 × 200: x 40 of the old frame is
+        // y 40 there, and the old y 60 is x 120 − 60.
+        let p = &turned["spots"][0]["points"];
+        let near = |v: &Value, want: f64| (v.as_f64().unwrap() - want).abs() < 0.02;
+        assert!(near(&p[0]["x"], 60.0) && near(&p[0]["y"], 40.0), "{p}");
+        assert!(near(&p[1]["x"], 60.0) && near(&p[1]["y"], 160.0), "{p}");
     }
 
     /// A smooth gradient with grain and a dark scratch along y = 60 from
