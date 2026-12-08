@@ -24,6 +24,7 @@ import { debouncedSetHistory, useEditorStore } from '../store/useEditorStore';
 import { aiMaskModeKey, type AiMaskModeKind, useProcessStore } from '../store/useProcessStore';
 import { useUIStore } from '../store/useUIStore';
 import { useEditorActions } from './useEditorActions';
+import { updateDraft } from '../utils/sliderDraft';
 import { Adjustments, INITIAL_MASK_ADJUSTMENTS, MaskContainer, Coord } from '../utils/adjustments';
 import { Mask, SubMask } from '../components/panel/right/Masks';
 import { Invokes, Panel } from '../components/ui/AppProperties';
@@ -630,7 +631,10 @@ function withoutComponent(recipe: Adjustments, subMaskId: string): Adjustments {
  * happened. Nothing changes when another photo is open by now. One path for
  * every AI mask kind. */
 function discardFailedMask(path: string, subMaskId: string) {
-  debouncedSetHistory.flush();
+  // A slider drag keeps its own step until it ends: writing it now would
+  // leave two undo steps for one drag. The step it holds loses the component
+  // instead, below.
+  if (!useEditorStore.getState().isSliderDragging) debouncedSetHistory.flush();
   const editor = useEditorStore.getState();
   if (editor.selectedImage?.path !== path) return;
   // A component that held a finished mask in the recipe or any undo step
@@ -646,6 +650,10 @@ function discardFailedMask(path: string, subMaskId: string) {
     );
   if (holdsMask(editor.adjustments) || editor.history.some(holdsMask)) return;
   editor.patchesSentToBackend.delete(subMaskId);
+  // A slider drag holds its own newer copy of the recipe until it commits:
+  // without this the next move (or the commit) would bring the component back.
+  updateDraft(path, (recipe) => withoutComponent(recipe, subMaskId));
+  debouncedSetHistory.amendHeld((recipe) => withoutComponent(recipe, subMaskId));
   editor.setEditor((state) => {
     if (state.selectedImage?.path !== path) return state;
     const adjustments = withoutComponent(state.adjustments, subMaskId);

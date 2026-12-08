@@ -48,7 +48,7 @@ import { useUIStore } from '../store/useUIStore';
 import { Panel } from '../components/ui/AppProperties';
 import { INITIAL_ADJUSTMENTS, INITIAL_MASK_ADJUSTMENTS } from '../utils/adjustments';
 import { updateAdjustments, useEditorActions } from './useEditorActions';
-import { registerSliderDraftRenderer } from '../utils/sliderDraft';
+import { flushSliderDraft, registerSliderDraftRenderer } from '../utils/sliderDraft';
 
 const layer = (type: string, parameters: Record<string, unknown>) => ({
   id: `layer-${type}`,
@@ -2244,6 +2244,52 @@ describe('a failed AI mask leaves no layer and no undo step (AIERR1)', () => {
     await act(async () => {});
     expect(useEditorStore.getState().adjustments.masks).toHaveLength(1);
     expect(useEditorStore.getState().history).toHaveLength(2);
+  });
+
+  it('stays gone when a slider drag was running while the mask failed (draft, next move, drag end)', async () => {
+    const { before } = open('ai-sky', 'sub-x');
+    let fail: (error: unknown) => void = () => {};
+    invoke.mockImplementation(
+      (command: string) =>
+        new Promise((_resolve, reject) => {
+          if (command === 'generate_ai_sky_mask') fail = reject;
+        })
+    );
+    renderHook(() => useAiMasking());
+    await waitFor(() => expect(invoke.mock.calls.some((c) => c[0] === 'generate_ai_sky_mask')).toBe(true));
+    const unregister = registerSliderDraftRenderer(() => true);
+    const move = (exposure: number) =>
+      act(() => {
+        useEditorStore.setState({ isSliderDragging: true });
+        updateAdjustments((prev) => ({ ...prev, exposure }));
+      });
+    // The drag's draft still holds the layer; the store has not committed it.
+    move(0.2);
+    expect(useEditorStore.getState().adjustments.exposure).not.toBe(0.2);
+    // An interim commit while the pointer is still down (every 250 ms).
+    act(() => flushSliderDraft());
+    expect(useEditorStore.getState().adjustments.exposure).toBe(0.2);
+    move(0.3);
+    await act(async () => fail({ code: 'internal', message: 'model exploded' }));
+    await waitFor(() => expect(toast.error).toHaveBeenCalledTimes(1));
+    move(0.5);
+    act(() => {
+      useEditorStore.setState({ isSliderDragging: false });
+      flushSliderDraft();
+    });
+    unregister();
+    const state = useEditorStore.getState();
+    expect(state.adjustments.masks ?? []).toHaveLength(0);
+    expect(state.adjustments.exposure).toBe(0.5);
+    // One step for the slider, none for the failed mask.
+    debouncedSetHistory.flush();
+    const after = useEditorStore.getState();
+    expect(after.history.every((step) => (step.masks ?? []).length === 0)).toBe(true);
+    expect(after.history).toHaveLength(2);
+    expect(after.history[0]).toEqual(before);
+    // One Undo undoes the whole drag.
+    act(() => useEditorStore.getState().undo());
+    expect(useEditorStore.getState().adjustments).toEqual(before);
   });
 
   it('keeps the layer and its step when the mask arrives', async () => {

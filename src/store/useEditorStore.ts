@@ -633,6 +633,14 @@ export const debouncedSetHistory = Object.assign(
       heldHistory = null;
       if (useEditorStore.getState().historyPending) useEditorStore.setState({ historyPending: false });
     },
+    /** Rewrites the step a slider drag holds until it ends (the drag's newest
+     * commit), without writing it: for a change that must reach the drag's
+     * step but not add another. False when no drag holds a step. */
+    amendHeld: (update: (adjustments: Adjustments) => Adjustments): boolean => {
+      if (!heldHistory) return false;
+      heldHistory = update(heldHistory);
+      return true;
+    },
     // Scope the synchronous adjustment update to the control receiving the keys.
     group: (control: Element, edit: () => void) => {
       const previous = editingControl;
