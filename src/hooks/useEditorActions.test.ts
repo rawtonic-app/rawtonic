@@ -579,23 +579,34 @@ describe('canvas edits (crop, straighten, drawn masks) in the history', () => {
   });
 });
 
-it('moves a saved built-in look to the current reading when black and white is turned on, in one undo step', () => {
+it('moves a saved built-in look that renders alike to the current reading before an edit, undone with it (LOOKGR2)', () => {
   vi.useFakeTimers();
   try {
-    // A saved edit whose look (lutVersion 2) brought the colour back.
+    // A saved edit whose look has lutVersion 2 and hides nothing.
+    const saved = { lutPath: '/res/Warm 200.cube', lutIsSceneReferred: true, lutVersion: 2 };
     act(() =>
       useEditorStore.setState((s) => ({
-        adjustments: { ...s.adjustments, lutPath: '/res/Warm 200.cube', lutIsSceneReferred: true, lutVersion: 2 }
+        adjustments: { ...s.adjustments, ...saved },
+        history: [{ ...s.adjustments, ...saved }],
+        historyIndex: 0
       }))
     );
-    act(() => updateAdjustments({ exposure: 0.5 }));
-    expect(useEditorStore.getState().adjustments.lutVersion).toBe(2);
-    vi.advanceTimersByTime(1000);
     act(() => updateAdjustments((prev) => ({ ...prev, blackAndWhite: true })));
     expect(useEditorStore.getState().adjustments).toMatchObject({ blackAndWhite: true, lutVersion: LUT_VERSION });
     vi.advanceTimersByTime(1000);
     act(() => useEditorStore.getState().undo());
     expect(useEditorStore.getState().adjustments).toMatchObject({ blackAndWhite: false, lutVersion: 2 });
+    // An update that changes nothing stays no step, nor moves the reading.
+    const before = useEditorStore.getState().adjustments;
+    act(() => updateAdjustments((prev) => prev));
+    expect(useEditorStore.getState().adjustments).toBe(before);
+    // A saved vignette the old reading hides keeps it, also when B&W is
+    // turned on (the known rest: choosing the look again moves it).
+    act(() =>
+      useEditorStore.setState((s) => ({ adjustments: { ...s.adjustments, vignetteAmount: -30, lutVersion: 3 } }))
+    );
+    act(() => updateAdjustments((prev) => ({ ...prev, blackAndWhite: true })));
+    expect(useEditorStore.getState().adjustments.lutVersion).toBe(3);
   } finally {
     vi.useRealTimers();
   }

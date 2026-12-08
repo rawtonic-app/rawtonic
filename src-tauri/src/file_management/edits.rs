@@ -1188,6 +1188,11 @@ fn pasted_into_with(
             map.entry(key.clone()).or_insert_with(|| value.clone());
         }
     }
+    // A built-in look of an older reading that renders alike in the current
+    // one moves to it before the paste, so black and white, grading or a
+    // vignette pasted onto it render as on the photograph they come from
+    // (each photograph by its own look; a pasted LUT choice brings its own).
+    rawtonic_engine::recipe_versions::promote_look_reading(&mut new_adjustments);
     let previous = new_adjustments.clone();
     // The style before replaces or removes: the photograph as it was without it.
     let reverted = style.map(|_| {
@@ -1314,17 +1319,6 @@ fn pasted_into_with(
             exif,
             lens_db,
             source_path,
-        );
-    }
-    // A built-in look of an older reading moves to the current one where the
-    // paste turns black and white on or sets grading or a vignette (each
-    // photograph by its own look; a pasted LUT choice keeps its reading).
-    // Taking a style back restores the photograph as it was.
-    if style.is_none_or(|op| !op.remove) {
-        rawtonic_engine::recipe_versions::move_look_reading(
-            &previous,
-            &mut new_adjustments,
-            Some(adjustments),
         );
     }
     if let (Some(op), Some(reverted)) = (style.filter(|op| !op.remove), reverted.as_ref()) {
@@ -2875,9 +2869,10 @@ mod tests {
     }
 
     /// LOOKGR2 (review r1 of LOOKGR1): a paste, preset or Edit all selected
-    /// write that turns black and white on or sets a vignette moves each
-    /// closed photograph's own built-in look of an older reading to the
-    /// current one; a pasted LUT choice keeps its reading.
+    /// write moves each closed photograph's own built-in look of an older
+    /// reading to the current one first where that renders alike, so black
+    /// and white or a vignette pasted onto it shows; a pasted LUT choice
+    /// keeps its reading; an old reading that hides something stays.
     #[test]
     fn a_paste_moves_each_photographs_old_look_to_the_current_reading() {
         use rawtonic_engine::lut::LUT_VERSION;
@@ -2929,11 +2924,18 @@ mod tests {
             "vignetteAmount": -30,
         });
         assert_eq!(paste(&old(3), look, None)["lutVersion"], 3);
-        // Other settings, and photographs without a built-in look, keep theirs.
+        // Any paste moves a look that renders alike (nothing changes on it).
         assert_eq!(
             paste(&old(2), serde_json::json!({"exposure": 1.0}), None)["lutVersion"],
-            2
+            LUT_VERSION
         );
+        // An old reading that hides a vignette keeps it, also under a pasted
+        // black and white (the known rest: choosing the look again moves it).
+        let mut hidden = old(3);
+        hidden["vignetteAmount"] = serde_json::json!(-30);
+        let bw = paste(&hidden, serde_json::json!({"blackAndWhite": true}), None);
+        assert_eq!(bw["lutVersion"], 3);
+        // Photographs without a built-in look keep theirs.
         let display =
             serde_json::json!({"lutPath": "/a.cube", "lutIsSceneReferred": false, "lutVersion": 2});
         assert_eq!(

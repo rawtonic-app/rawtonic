@@ -29,7 +29,7 @@ import {
   withVibranceVersion,
   withDiffractionVersion,
   withLutVersion,
-  withCurrentLookReading,
+  promoteLookReading,
   LUT_VERSION,
   withLumaNoiseVersion,
   withSharpenVersion,
@@ -580,7 +580,10 @@ export function pastedOpen(
       ? openedRecipe
       : null;
   const saved = opened ? (opened.saved as Adjustments | null) : current;
-  let base = saved && !(saved as { is_null?: boolean }).is_null ? saved : null;
+  // An old built-in look that renders alike in the current reading moves to
+  // it first, as the backend does with the others (`pasted_into_with`); a
+  // pasted LUT choice brings its own.
+  let base = saved && !(saved as { is_null?: boolean }).is_null ? promoteLookReading(saved) : null;
 
   // A style replaces the last applied one (`appliedStyle`): onto the photo
   // with that one taken back, as the backend applies it to the others.
@@ -1234,20 +1237,17 @@ function commitDraft(path: string, adjustments: Adjustments) {
   });
 }
 
-/** How an update moves a built-in look of an older reading
- * (`withCurrentLookReading`): `patch`, the settings a paste, preset or style
- * applies (one with its own LUT choice keeps that reading); `keep`, taking a
- * style back (the photograph as it was). */
-export type LookReadingUpdate = { patch?: Partial<Adjustments>; keep?: boolean };
-
 /** The editor's adjustment update outside React (history included). During a
  * slider drag the moves render as a draft and commit every COMMIT_INTERVAL_MS. */
-export function updateAdjustments(value: AdjustmentsUpdate, look: LookReadingUpdate = {}) {
-  // A built-in look of an older reading moves to the current one when the
-  // edit asks for what that reading hid (black and white, grading, vignette).
+export function updateAdjustments(value: AdjustmentsUpdate) {
+  // A built-in look of an older reading that renders alike in the current
+  // one moves to it before the edit (`promoteLookReading`), so black and
+  // white, grading or a vignette set now render as on a new edit. An edit
+  // that changes nothing stays no step.
   const apply = (prev: Adjustments) => {
-    const next = typeof value === 'function' ? value(prev) : { ...prev, ...value };
-    return look.keep ? next : withCurrentLookReading(prev, next, look.patch);
+    const base = promoteLookReading(prev);
+    const next = typeof value === 'function' ? value(base) : { ...base, ...value };
+    return next === base ? prev : next;
   };
   if (captured) {
     captured.adjustments = apply(captured.adjustments);
@@ -1428,10 +1428,7 @@ async function runAutoStraightenOnce(
 export function useEditorActions() {
   const setEditor = useEditorStore((s) => s.setEditor);
 
-  const setAdjustments = useCallback(
-    (value: AdjustmentsUpdate, look?: LookReadingUpdate) => updateAdjustments(value, look),
-    [setEditor]
-  );
+  const setAdjustments = useCallback((value: AdjustmentsUpdate) => updateAdjustments(value), [setEditor]);
 
   const handleRotate = useCallback(
     (degrees: number) => {
@@ -1893,9 +1890,7 @@ export function useEditorActions() {
               )
             : unresolved;
           debouncedSetHistory.flush();
-          // The backend's rule for the look's reading (`pasted_metadata`):
-          // a pasted LUT choice keeps its reading, a style taken back too.
-          setAdjustments(() => next, styleHere?.remove ? { keep: true } : { patch: adjustmentsToApply });
+          setAdjustments(() => next);
           // Its own step also during a drag (not one of its moves).
           flushSliderDraft();
           debouncedSetHistory.flush();
@@ -1910,7 +1905,10 @@ export function useEditorActions() {
         });
         // A preset's layers join the photo's own (`joinedLayers`).
         if (values.masks) values.masks = joinedLayers(adjustments.masks, values.masks);
-        setAdjustments({ ...adjustments, ...values }, { patch: adjustmentsToApply });
+        // Onto the recipe with its look's reading moved where that renders
+        // alike, as the backend writes the others; a preset's LUT choice
+        // brings its own reading.
+        setAdjustments((prev) => ({ ...prev, ...values }));
         // Its History entry now, so it is the open photograph's part of the
         // batch's undo step (not a later step of its own).
         debouncedSetHistory.flush();

@@ -419,9 +419,9 @@ describe('Edit all selected', () => {
     expect(sent).toHaveLength(1);
     expect(sent[0].blackAndWhite).toBe(true);
     for (const key of LUT_SELECTION_KEYS) expect(key in sent[0]).toBe(false);
-    // The same look picked again is a LUT choice: it goes whole.
-    edit({ blackAndWhite: false });
-    edit({ lutVersion: 2 });
+    // The same look picked again on an edit whose old reading hides a
+    // vignette is a LUT choice: it goes whole.
+    edit({ blackAndWhite: false, vignetteAmount: -30, lutVersion: 2 });
     edit({ lutVersion: LUT_VERSION });
     await act(async () => {
       vi.advanceTimersByTime(EDIT_ALL_SETTLE_MS + 10);
