@@ -2112,17 +2112,17 @@ pub(crate) fn source_preview_jpeg(path: &Path, size: u32) -> Option<Vec<u8>> {
 }
 
 /// `source_preview_image` of a RAW whose tile JPEG the file's structure
-/// gives (`preview_ranges::tile_jpeg`: the same JPEG, read without a
-/// mapping, from only its byte ranges, a card's file too), decoded by
-/// libjpeg-turbo at the smallest DCT scale (k/8) still covering a
-/// `size` × `size` tile, and turned upright. A full read decoded the
-/// whole JPEG first: on a card all of every file (notes:
-/// benchmark-results/impv1-2026-12-05). An ORF's maker-note JPEG is decoded
+/// gives (`preview_ranges::tile_preview`), or its small TIFF thumbnail
+/// on a DNG. The range reader works on cards without mapping the file.
+/// Libjpeg-turbo decodes JPEG tiles at the smallest DCT scale (k/8)
+/// that still covers a `size` × `size` tile. An ORF's maker-note JPEG is decoded
 /// and cut to the frame set in the camera as the full read does it, from
 /// the bytes before its sensor data alone (`preview_ranges::orf_head`:
 /// 1.6 of 18 MB, impv2-2026-12-06). `None` where the structure does not
 /// give it or the JPEG does not decode; the caller reads as before.
 fn import_tile_image(path: &Path, size: u32) -> Option<DynamicImage> {
+    use rawtonic_engine::preview_ranges::{TilePixels, tile_preview};
+
     if !is_raw_file(path) || !path.is_file() || is_cloud_placeholder(path) {
         return None;
     }
@@ -2132,8 +2132,14 @@ fn import_tile_image(path: &Path, size: u32) -> Option<DynamicImage> {
     if len == 0 || file.try_lock_shared().is_err() {
         return None;
     }
-    let (image, orientation) = match rawtonic_engine::preview_ranges::tile_jpeg(&file, len, size) {
-        Some(tile) => (decode_jpeg_covering(&tile.jpeg, size)?, tile.orientation),
+    let (image, orientation) = match tile_preview(&file, len, size) {
+        Some(tile) => {
+            let image = match tile.pixels {
+                TilePixels::Jpeg(jpeg) => decode_jpeg_covering(&jpeg, size)?,
+                TilePixels::Tiff(image) => image,
+            };
+            (image, tile.orientation)
+        }
         None => {
             let head = rawtonic_engine::preview_ranges::orf_head(&file, len)?;
             // rawler-free, but the slice parsers stay guarded as in the
@@ -5440,6 +5446,29 @@ mod source_preview_tests {
                 size,
                 path.file_name().unwrap().to_string_lossy()
             );
+        }
+    }
+
+    /// Compare the final tile bytes of two release test binaries on the same
+    /// fixture copies, including tiles produced by the full-read fallback.
+    #[test]
+    #[ignore = "needs INGEST_PREVIEW_DIR"]
+    fn hashes_import_tiles() {
+        use sha2::{Digest, Sha256};
+
+        let directory = std::env::var("INGEST_PREVIEW_DIR").expect("INGEST_PREVIEW_DIR");
+        let mut paths: Vec<_> = fs::read_dir(directory)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .filter(|path| crate::formats::is_supported_image_file(path))
+            .collect();
+        paths.sort();
+        for path in paths {
+            let name = path.file_name().unwrap().to_string_lossy();
+            let hash = source_preview_jpeg(&path, 320)
+                .map(|jpeg| format!("{:02x?}", &Sha256::digest(jpeg)[..]))
+                .unwrap_or_else(|| "missing".into());
+            println!("tile {name} {hash}");
         }
     }
 }

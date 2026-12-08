@@ -302,6 +302,25 @@ How to read it: measure on an idle machine (the script prints the load average) 
 
 [Fixture instructions](testing/README.md) describe `APP_FIXTURES`, GPU gating and golden comparisons. [Packaging](../packaging/README.md) records signing, Linux and tethering blockers. AI is optional; missing ONNX runtime produces an error, with an opt-in build path documented there.
 
+### Import scan and tile measurements
+
+Build the release tests with `cargo test -p rawtonic-app --release --lib --no-run`.
+Run the ignored `times_import_scan` test with `INGEST_MEASURE=scan` and
+`INGEST_PREVIEW_DIR` set to a folder of scratch copies under `DCIM`.
+`times_import_grid` uses the same folder for tiles. `hashes_import_tiles`
+compares the final JPEGs across builds, including fallbacks.
+
+IMPD8 compared `dff2ddf35` and `527467fc8` on a Mac mini with a USB APFS
+drive. Each of five runs per build started with zero resident file pages
+after eviction. The median scan of 54 mixed RAWs went from 34.9 to 24.8 ms.
+For 400 files it went from 225.9 to 141.5 ms. The two DNGs whose small TIFF
+thumbnails moved to the range reader went from 10.39 and 16.97 MB of
+resident file data to 0.26 MB each. The mean over all six DNGs went from
+10.74 to 6.27 MB, including one that still needed the RAW fallback. All 54
+final tile JPEGs matched by SHA-256. The timings cover Rust scan and tile
+generation on this USB setup. The detailed test report is in the
+maintainer notes at `docs/benchmark-results/impd8-2026-12-08/REPORT.md`.
+
 ### Releases
 
 `scripts/release.sh VERSION` makes a release up to a draft prerelease: bump PR, signed macOS DMGs, Linux AppImage, Windows installer, every smoke, notes and checksums. Steps, configuration and the scripted GUI smoke: [RELEASING.md](RELEASING.md).

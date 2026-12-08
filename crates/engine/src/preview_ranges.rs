@@ -18,6 +18,7 @@
 //! read within a few reads, or a container it does not know, is read
 //! through the mapping alone, as before.
 use crate::image_loader::{self, FileBytes};
+use image::{DynamicImage, ImageFormat, ImageReader};
 use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
@@ -91,12 +92,11 @@ pub fn read_ahead(file: &File, len: u64) -> ReadAhead {
     }
 }
 
-/// A RAW's embedded camera JPEG for a tile, read from the file without a
-/// mapping ([`tile_jpeg`]).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TileJpeg {
-    /// The JPEG's bytes as stored.
-    pub jpeg: Vec<u8>,
+/// A RAW's embedded camera preview for a tile, read without a mapping
+/// ([`tile_preview`]).
+#[derive(Debug)]
+pub struct TilePreview {
+    pub pixels: TilePixels,
     /// The orientation (1–8) to turn it by: the JPEG's own EXIF for a RAF,
     /// the file's first IFD for a TIFF-based RAW (`exif_orientation`).
     pub orientation: Option<u16>,
@@ -105,22 +105,31 @@ pub struct TileJpeg {
     pub bytes: u64,
 }
 
-/// The embedded JPEG a tile of `min_side` pixels on its short side is made
+#[derive(Debug)]
+pub enum TilePixels {
+    /// The JPEG's bytes as stored, for DCT-scaled decoding.
+    Jpeg(Vec<u8>),
+    /// The decoded first image of a DNG with no sufficiently large JPEG.
+    Tiff(DynamicImage),
+}
+
+/// The embedded preview a tile of `min_side` pixels on its short side is made
 /// from, chosen as the import dialog's preview of the mapped file chooses
 /// it (`file_management::quick_source_preview`): of a TIFF-based RAW the
 /// smallest JPEG (not lossless raw data) whose short side is at least half
 /// of `min_side`, else a RAF's JPEG, a Panasonic RW2's JPEG (the one its
 /// full read takes) or a CR3's PRVW preview when large enough, else its
-/// preview track's JPEG (`cr3_tile_ranges`). Reads only the file's head, the
-/// structure the parsers ask for and that JPEG, in a few reads through
+/// preview track's JPEG (`cr3_tile_ranges`). When a DNG has no qualifying
+/// JPEG, try its small TIFF first image. Reads only the file's head, the
+/// structure the parsers ask for and the preview pixels, in a few reads through
 /// `pread`, never a mapping: on a memory card a mapping read after the card
 /// is pulled kills the app (SIGBUS), so there the whole file was read
 /// before (33 MB of an X100V RAF for its 4.6 MB JPEG, notes:
 /// benchmark-results/impv1-2026-12-05 and impv2-2026-12-06). `None` for
 /// other containers (an ORF's maker-note JPEG: [`orf_head`]), a TIFF
-/// without a large enough JPEG, a structure needing more reads than the
+/// without a usable preview, a structure needing more reads than the
 /// probe allows, or a failed read: the caller reads the file as before.
-pub fn tile_jpeg(file: &File, len: u64, min_side: u32) -> Option<TileJpeg> {
+pub fn tile_preview(file: &File, len: u64, min_side: u32) -> Option<TilePreview> {
     let _guard = SequentialReadAheadOff::new(file);
     let probe = Probe::new(file, len);
     // A range within the file, at most `MAX_RANGE_BYTES` (a longer one is
@@ -153,18 +162,20 @@ pub fn tile_jpeg(file: &File, len: u64, min_side: u32) -> Option<TileJpeg> {
                 let jpeg = read((offset, length))?;
                 if large_enough(&jpeg) {
                     let orientation = image_loader::tiff_orientation(&probe).flatten();
-                    return Some((jpeg, orientation));
+                    return Some((TilePixels::Jpeg(jpeg), orientation));
                 }
             }
-            return None;
+            let image = small_dng_thumbnail(&probe)?;
+            let orientation = image_loader::tiff_orientation(&probe).flatten();
+            return Some((TilePixels::Tiff(image), orientation));
         }
         if let Some((offset, length)) = image_loader::raf_jpeg_range(&probe) {
             let jpeg = read((offset as u64, length as u64))?;
             let orientation = image_loader::exif_orientation(&jpeg);
-            return Some((jpeg, orientation));
+            return Some((TilePixels::Jpeg(jpeg), orientation));
         }
         if let Some((range, orientation)) = rw2_jpeg(&probe) {
-            return Some((read(range)?, orientation));
+            return Some((TilePixels::Jpeg(read(range)?), orientation));
         }
         let (ranges, orientation) = cr3_tile_ranges(&probe, min_side)?;
         // The first range that holds a JPEG (a preview track of an HDR
@@ -172,17 +183,33 @@ pub fn tile_jpeg(file: &File, len: u64, min_side: u32) -> Option<TileJpeg> {
         let jpeg = ranges
             .into_iter()
             .find_map(|range| read(range).filter(|jpeg| jpeg.starts_with(&[0xFF, 0xD8])))?;
-        Some((jpeg, orientation))
+        Some((TilePixels::Jpeg(jpeg), orientation))
     }))
     .ok()
     .flatten()
     .filter(|_| !probe.failed.get())?;
-    Some(TileJpeg {
-        jpeg: found.0,
+    Some(TilePreview {
+        pixels: found.0,
         orientation: found.1,
         reads: probe.reads.get(),
         bytes: probe.bytes.get(),
     })
+}
+
+/// Decode the same small TIFF first image as the full-read fallback.
+fn small_dng_thumbnail(probe: &Probe) -> Option<DynamicImage> {
+    let ifd = Ifd0::new(probe)?;
+    // DNGVersion is four BYTE values in IFD0.
+    matches!(ifd.entry(50706)?, (1, 4, _)).then_some(())?;
+    let reader = || {
+        ImageReader::with_format(
+            io::BufReader::new(ProbeReader { probe, at: 0 }),
+            ImageFormat::Tiff,
+        )
+    };
+    let (width, height) = reader().into_dimensions().ok()?;
+    (width.max(height) <= 1024).then_some(())?;
+    reader().decode().ok()
 }
 
 /// Reads through the probe what rawler's decoder parses of the file's
@@ -455,7 +482,7 @@ impl<'p, 'f> Ifd0<'p, 'f> {
 /// structure, maker note and the maker note's preview JPEG, which the full
 /// read's preview (`image_loader::orf_embedded_image`) reads from, in one
 /// read after the head, never a mapping (the card-safe read of
-/// [`tile_jpeg`]). `None` for other files, a head over
+/// [`tile_preview`]). `None` for other files, a head over
 /// `MAX_STRUCTURE_BYTES` or a failed read.
 pub fn orf_head(file: &File, len: u64) -> Option<FileHead> {
     let _guard = SequentialReadAheadOff::new(file);
@@ -869,13 +896,13 @@ mod tests {
         assert!(done.bytes < raw_len as u64);
     }
 
-    /// `tile_jpeg` of `bytes` written to a file.
-    fn tile_of(bytes: &[u8], min_side: u32) -> Option<TileJpeg> {
+    /// `tile_preview` of `bytes` written to a file.
+    fn tile_of(bytes: &[u8], min_side: u32) -> Option<TilePreview> {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("photo.raw");
         std::fs::write(&path, bytes).unwrap();
         let file = File::open(&path).unwrap();
-        tile_jpeg(&file, bytes.len() as u64, min_side)
+        tile_preview(&file, bytes.len() as u64, min_side)
     }
 
     /// A JPEG of `width` × `height` carrying EXIF `orientation`.
@@ -909,7 +936,7 @@ mod tests {
         assert_eq!(image_loader::exif_orientation(embedded), Some(6));
 
         let tile = tile_of(&raf, 320).unwrap();
-        assert_eq!(tile.jpeg, embedded);
+        assert!(matches!(tile.pixels, TilePixels::Jpeg(jpeg) if jpeg == embedded));
         assert_eq!(tile.orientation, Some(6));
         // The head, then the JPEG past it: two reads, not the 20 MB.
         assert_eq!(tile.reads, 2);
@@ -928,11 +955,51 @@ mod tests {
         assert_eq!(image_loader::exif_orientation(&tiff), Some(8));
 
         let tile = tile_of(&tiff, 96).unwrap();
-        assert_eq!(tile.jpeg, preview);
+        assert!(matches!(tile.pixels, TilePixels::Jpeg(jpeg) if jpeg == preview));
         assert_eq!(tile.orientation, Some(8));
         assert!(tile.bytes < raw_len as u64, "{} bytes read", tile.bytes);
         // 48 pixels are less than half of a 320 tile: left to the full read.
-        assert_eq!(tile_of(&tiff, 320), None);
+        assert!(tile_of(&tiff, 320).is_none());
+    }
+
+    #[test]
+    fn a_dng_tile_reads_its_small_tiff_thumbnail_without_the_raw_data() {
+        let strip_at = 1u32 << 20;
+        let entries = [
+            (254u16, 4u16, 1u32, 1u32), // NewSubfileType, reduced resolution.
+            (256, 4, 1, 2),             // ImageWidth.
+            (257, 4, 1, 2),             // ImageLength.
+            (258, 3, 3, 200),           // BitsPerSample array.
+            (259, 3, 1, 1),             // Uncompressed.
+            (262, 3, 1, 2),             // RGB.
+            (273, 4, 1, strip_at),
+            (274, 3, 1, 6),        // Orientation.
+            (277, 3, 1, 3),        // SamplesPerPixel.
+            (278, 4, 1, 2),        // RowsPerStrip.
+            (279, 4, 1, 12),       // StripByteCounts.
+            (50706, 1, 4, 0x0401), // DNGVersion.
+        ];
+        let mut dng = b"II*\0\x08\0\0\0".to_vec();
+        dng.extend((entries.len() as u16).to_le_bytes());
+        for (tag, kind, count, value) in entries {
+            dng.extend(tag.to_le_bytes());
+            dng.extend(kind.to_le_bytes());
+            dng.extend(count.to_le_bytes());
+            dng.extend(value.to_le_bytes());
+        }
+        dng.extend(0u32.to_le_bytes());
+        dng.resize(200, 0);
+        dng.extend([8, 0, 8, 0, 8, 0]);
+        dng.resize(strip_at as usize, 0);
+        dng.extend(0..12);
+        dng.resize(8 << 20, 5);
+
+        let expected = image::load_from_memory_with_format(&dng, ImageFormat::Tiff).unwrap();
+        let tile = tile_of(&dng, 320).unwrap();
+        assert!(matches!(tile.pixels, TilePixels::Tiff(image) if image == expected));
+        assert_eq!(tile.orientation, Some(6));
+        assert_eq!(tile.reads, 2);
+        assert_eq!(tile.bytes, ((HEAD_BLOCKS + 1) * BLOCK) as u64);
     }
 
     #[test]
@@ -940,8 +1007,8 @@ mod tests {
         let mut cr3 = vec![0, 0, 0, 24];
         cr3.extend(b"ftypcrx ");
         cr3.resize(1 << 20, 0);
-        assert_eq!(tile_of(&cr3, 320), None);
-        assert_eq!(tile_of(b"not a raw file", 320), None);
+        assert!(tile_of(&cr3, 320).is_none());
+        assert!(tile_of(b"not a raw file", 320).is_none());
     }
 
     #[test]
@@ -1190,21 +1257,25 @@ mod tests {
         let (track, prvw) = (jpeg(640, 480), jpeg(320, 240));
         let (cr3, _) = cr3_with_prvw(&track, 3 << 20, Some((&prvw, (320, 240))), 30 << 20);
         let tile = tile_of(&cr3, 320).unwrap();
-        assert_eq!(tile.jpeg, prvw);
+        assert!(matches!(tile.pixels, TilePixels::Jpeg(jpeg) if jpeg == prvw));
         // Everything within the head: one read of the 30 MB.
         assert_eq!((tile.reads, tile.bytes), (1, (HEAD_BLOCKS * BLOCK) as u64));
         // A PRVW of less than half the tile: the track's JPEG, read alone.
         let tile = tile_of(&cr3, 640).unwrap();
-        assert_eq!(tile.jpeg, track);
+        assert!(matches!(tile.pixels, TilePixels::Jpeg(jpeg) if jpeg == track));
         assert!(tile.bytes < 1 << 20, "{} bytes read", tile.bytes);
         // No PRVW at all: the track's JPEG.
         let (cr3, _) = cr3_with(&track, 3 << 20, 30 << 20);
-        assert_eq!(tile_of(&cr3, 320).unwrap().jpeg, track);
+        assert!(
+            matches!(tile_of(&cr3, 320).unwrap().pixels, TilePixels::Jpeg(jpeg) if jpeg == track)
+        );
         // A PRVW box whose JPEG would run past it: the track's JPEG.
         let (mut cr3, _) = cr3_with_prvw(&track, 3 << 20, Some((&prvw, (320, 240))), 30 << 20);
         let at = cr3.windows(4).position(|w| w == b"PRVW").unwrap();
         cr3[at + 16..at + 20].copy_from_slice(&(1u32 << 20).to_be_bytes());
-        assert_eq!(tile_of(&cr3, 320).unwrap().jpeg, track);
+        assert!(
+            matches!(tile_of(&cr3, 320).unwrap().pixels, TilePixels::Jpeg(jpeg) if jpeg == track)
+        );
     }
 
     /// A Panasonic RW2: "IIU\0", IFD0 with the orientation and the JPEG
@@ -1236,7 +1307,7 @@ mod tests {
         let preview = jpeg(320, 240);
         let rw2 = rw2_with(&preview, 400 << 10, 6, 20 << 20);
         let tile = tile_of(&rw2, 320).unwrap();
-        assert_eq!(tile.jpeg, preview);
+        assert!(matches!(tile.pixels, TilePixels::Jpeg(jpeg) if jpeg == preview));
         assert_eq!(tile.orientation, Some(6));
         // The head, then the JPEG past it: two reads, not the 20 MB.
         assert_eq!(tile.reads, 2);
@@ -1244,7 +1315,7 @@ mod tests {
         // A JPEG past the end of the file: left to the full read.
         let mut short = rw2_with(&preview, 400 << 10, 1, 20 << 20);
         short.truncate((400 << 10) + 100);
-        assert_eq!(tile_of(&short, 320), None);
+        assert!(tile_of(&short, 320).is_none());
     }
 
     /// `orf_head` of `bytes` written to a file.
