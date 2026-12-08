@@ -1,4 +1,4 @@
-import { LUT_SELECTION_KEYS } from './adjustments';
+import { LUT_SELECTION_KEYS, LUT_VERSION } from './adjustments';
 
 /**
  * The style last applied to a photograph, kept in its recipe so that the
@@ -102,9 +102,20 @@ function lutChoiceChanged(recipe: unknown, changes: StyleChange[] | undefined): 
   });
 }
 
-/** Whether `recipe` still holds the value `change` set (else the user changed it). */
+/** Whether `recipe` still holds the value `change` set (else the user
+ * changed it). A LUT reading only moved to the current one since
+ * (`promoteLookReading`, which renders alike) is no user change, so taking
+ * the style back still restores its LUT choice whole (LOOKGR2 review r2;
+ * engine `applied_style::reading_promoted`). */
 function stillHolds(recipe: unknown, change: StyleChange, path: string[]): boolean {
-  return holds(get(recipe, path), change.to);
+  if (holds(get(recipe, path), change.to)) return true;
+  return (
+    path.length === 1 &&
+    path[0] === 'lutVersion' &&
+    get(recipe, path) === LUT_VERSION &&
+    typeof change.to === 'number' &&
+    change.to < LUT_VERSION
+  );
 }
 
 export function appliedStyleOf(recipe: unknown): AppliedStyle | null {

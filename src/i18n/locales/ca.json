@@ -4446,7 +4446,8 @@
         "vegetation": "Vegetació",
         "water": "Aigua"
       },
-      "partsAria": "Parts del paisatge"
+      "partsAria": "Parts del paisatge",
+      "retry": "Torna-ho a provar"
     },
     "layers": {
       "bandWidth": "Amplada de banda",

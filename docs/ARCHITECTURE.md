@@ -713,6 +713,9 @@ colorimetric, clipped; None within one 8-bit code of the frame's encoding; unusa
 X11 `_ICC_PROFILE`). App glue `src-tauri/src/monitor_profile.rs`: looks the profile up again when a window moves, changes
 scale or gets the focus, the Preferences override (Windows) and status (`MonitorProfileSettings.tsx`). macOS needs none
 of it: the Display P3 layer is matched by ColorSync.
+On Windows, Library thumbnails use this crate's model of WebView2's monitor encoding only while a Preferences
+override is active. A system ICC with an A2B table and no matrix can supply its primaries through a full-range RGB
+CICP tag. The thumbnail tag combines those primaries with the sRGB curve used by WebView2 on Windows.
 
 #### `export`
 

@@ -59,6 +59,8 @@ import {
   effectiveGrainStructure,
   withGrainStructure,
   withNewGrainStructure,
+  promoteLookReading,
+  onlyLookReadingMoved,
   withGrainVersion,
   withLegacyGrainVersion,
   GRAIN_VERSION,
@@ -393,6 +395,46 @@ describe('RAW detail defaults', () => {
     // A new LUT whose reading is the new-edit default the diff left out.
     expect(withLutSelection({ lutPath: '/new.cube' }, { lutPath: '/new.cube', lutVersion: 2 }).lutVersion).toBe(2);
     expect(withLutSelection({ exposure: 1 }, primary)).toEqual({ exposure: 1 });
+  });
+
+  it('move a built-in look of an older reading to the current one only where it renders alike (LOOKGR2)', () => {
+    // A saved edit with a built-in look of lutVersion 2, nothing it hides.
+    const clean = {
+      ...INITIAL_ADJUSTMENTS,
+      lutPath: '/res/Warm 200.cube',
+      lutIsSceneReferred: true,
+      lutVersion: 2,
+      vignetteMidpoint: 30,
+      colorGrading: { ...INITIAL_ADJUSTMENTS.colorGrading, balance: 20 }
+    } as Adjustments;
+    const read = (change: Partial<Adjustments>) => promoteLookReading({ ...clean, ...change }).lutVersion;
+    expect(read({})).toBe(LUT_VERSION);
+    expect(read({ lutVersion: 3 })).toBe(LUT_VERSION);
+    expect(read({ lutVersion: undefined })).toBe(LUT_VERSION);
+    // A grading hue without saturation is neutral.
+    const hueOnly = { ...clean.colorGrading, midtones: { hue: 40, saturation: 0, luminance: 0 } };
+    expect(read({ colorGrading: hueOnly })).toBe(LUT_VERSION);
+    // Anything the old reading hides keeps it (choosing the look again moves it).
+    const grading = { ...clean.colorGrading, midtones: { hue: 40, saturation: 30, luminance: 0 } };
+    expect(read({ blackAndWhite: true })).toBe(2);
+    expect(read({ colorGrading: grading })).toBe(2);
+    expect(read({ vignetteAmount: -30 })).toBe(2);
+    const layer = { id: 'l1', adjustments: { colorGrading: grading } } as unknown as Adjustments['masks'][number];
+    expect(read({ masks: [layer] })).toBe(2);
+    // Display LUTs, no LUT, the current reading: nothing to move.
+    expect(read({ lutIsSceneReferred: false })).toBe(2);
+    expect(read({ lutPath: null })).toBe(2);
+    const current = { ...clean, lutVersion: LUT_VERSION };
+    expect(promoteLookReading(current)).toBe(current);
+    // Edit all selected: a moved reading is no LUT choice, in either direction.
+    const bw = { ...promoteLookReading(clean), blackAndWhite: true };
+    expect(onlyLookReadingMoved(clean, bw)).toBe(true);
+    expect(onlyLookReadingMoved(bw, clean)).toBe(true);
+    // The same look chosen again on an edit whose old reading hides something
+    // is one: it goes with its LUT.
+    const hidden = { ...clean, vignetteAmount: -30 };
+    expect(onlyLookReadingMoved(hidden, { ...hidden, lutVersion: LUT_VERSION })).toBe(false);
+    expect(onlyLookReadingMoved(clean, { ...bw, lutPath: '/res/Cool.cube' })).toBe(false);
   });
 
   it('keep the AI Denoise version a saved recipe rendered with', () => {

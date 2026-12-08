@@ -17,6 +17,7 @@ import { registerLibrarySwitchReset, registerRetryAfterAsking } from '../utils/q
 import {
   sameAdjustmentValue,
   withLutSelection,
+  onlyLookReadingMoved,
   LUT_SELECTION_KEYS,
   withBwVersion,
   withColourVersions,
@@ -400,8 +401,14 @@ export function useEditAllSelected(enabled: boolean, selection: string[]) {
       }
       // A LUT choice goes whole: its reading (which a new edit has already,
       // so the diff may leave it out) with its file, and a reading changed
-      // on its own only with the primary's LUT.
-      const changed = withLutSelection(changedCopyableKeys(previous.adjustments, state.adjustments), state.adjustments);
+      // on its own only with the primary's LUT. A reading moved with an edit
+      // of another setting (`promoteLookReading`, or that edit's undo) is no
+      // LUT choice: the others move their own looks by the same rule. A
+      // reading changed alone is a LUT chosen again (review r2 of LOOKGR2).
+      const diff = changedCopyableKeys(previous.adjustments, state.adjustments);
+      const withAnotherSetting = Object.keys(diff).some((key) => !key.startsWith('lut'));
+      if (withAnotherSetting && onlyLookReadingMoved(previous.adjustments, state.adjustments)) delete diff.lutVersion;
+      const changed = withLutSelection(diff, state.adjustments);
       // A setting the primary no longer has (As Shot over a custom white
       // balance) is taken away from the others too: `null` reaches them.
       for (const key of Object.keys(changed) as (keyof Adjustments)[]) {

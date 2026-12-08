@@ -155,17 +155,35 @@ pub fn revert(recipe: &mut Value) -> Vec<Vec<String>> {
     // A LUT choice goes back whole or not at all: once the user changed a
     // part of it (another LUT, the same one chosen again), the user's stays.
     let lut_key = |path: &[String]| path.len() == 1 && LUT_SELECTION.contains(&path[0].as_str());
+    let still_holds = |recipe: &Value, path: &[String], change: &Value| {
+        holds(get(recipe, path), change.get("to")) || reading_promoted(recipe, path, change)
+    };
     let lut_changed = changes
         .iter()
-        .any(|(path, change)| lut_key(path) && !holds(get(recipe, path), change.get("to")));
+        .any(|(path, change)| lut_key(path) && !still_holds(recipe, path, change));
     for (path, change) in changes {
-        if holds(get(recipe, &path), change.get("to")) && !(lut_changed && lut_key(&path)) {
+        if still_holds(recipe, &path, change) && !(lut_changed && lut_key(&path)) {
             set(recipe, &path, change.get("from"));
         } else {
             kept.push(path);
         }
     }
     kept
+}
+
+/// Whether the style's LUT reading at `path` was only moved to the current
+/// one since (`recipe_versions::promote_look_reading`, which renders alike):
+/// that is no user change, so taking the style back still restores the LUT
+/// choice whole (LOOKGR2 review r2).
+fn reading_promoted(recipe: &Value, path: &[String], change: &Value) -> bool {
+    let current = crate::lut::LUT_VERSION;
+    path.len() == 1
+        && path[0] == crate::lut::LUT_VERSION_KEY
+        && get(recipe, path).and_then(Value::as_u64) == Some(current)
+        && change
+            .get("to")
+            .and_then(Value::as_u64)
+            .is_some_and(|to| to < current)
 }
 
 /// Whether a style's `value` for the setting at `path` is a group of

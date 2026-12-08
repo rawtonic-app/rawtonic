@@ -4153,7 +4153,8 @@
         "vegetation": "식물",
         "water": "물"
       },
-      "partsAria": "풍경 요소"
+      "partsAria": "풍경 요소",
+      "retry": "다시 시도"
     },
     "layers": {
       "bandWidth": "띠 너비",

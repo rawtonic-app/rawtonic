@@ -4271,7 +4271,8 @@
         "vegetation": "Vegetation",
         "water": "Water"
       },
-      "partsAria": "Parts of the landscape"
+      "partsAria": "Parts of the landscape",
+      "retry": "Try again"
     },
     "layers": {
       "bandWidth": "Band width",

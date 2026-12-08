@@ -3,6 +3,7 @@ import { collectPresetAdjustments } from './usePresets';
 import {
   CLARITY_VERSION,
   LUMA_NOISE_VERSION,
+  MANUAL_CA_VERSION,
   SHARPEN_VERSION,
   initialAdjustmentsFor,
   withBwVersion,
@@ -10,6 +11,8 @@ import {
   withPresetVersions,
   type Adjustments
 } from '../utils/adjustments';
+
+import { expressPastedSettings } from '../utils/pastedVersions';
 
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn(() => Promise.resolve()) }));
 
@@ -137,6 +140,32 @@ describe('collectPresetAdjustments', () => {
     expect('bwVersion' in withBwVersion({ exposure: 1 } as Partial<Adjustments>)).toBe(false);
     // An undo to a recipe from before the key.
     expect(withBwVersion({ bwVersion: undefined } as Partial<Adjustments>).bwVersion).toBe(1);
+  });
+
+  it('takes the manual CA sampling along with manual CA values only (G20CA2)', () => {
+    // A tool preset leaves out what equals the new edit's own value, which
+    // would drop version 2 and let the applied sliders read as whole-pixel.
+    const now = { ...initialAdjustmentsFor(true), chromaticAberrationRedCyan: 20 } as Adjustments;
+    const saved = collectPresetAdjustments(now, initialAdjustmentsFor(true), options);
+    expect(saved).toEqual({ chromaticAberrationRedCyan: 20, manualCaVersion: MANUAL_CA_VERSION });
+    // Applied to another new edit it renders as it did on its source.
+    const applied = expressPastedSettings(saved, {
+      recipe: initialAdjustmentsFor(true),
+      isRaw: true,
+      isNew: true,
+      replaceLayers: false
+    });
+    expect(applied.manualCaVersion).toBe(MANUAL_CA_VERSION);
+    // A whole-pixel source keeps its sampling.
+    const old = { ...now, manualCaVersion: 1 } as Adjustments;
+    expect(collectPresetAdjustments(old, initialAdjustmentsFor(true), options).manualCaVersion).toBe(1);
+    // Other settings leave the sampling alone.
+    const other = { ...initialAdjustmentsFor(true), exposure: 0.5 } as Adjustments;
+    expect(collectPresetAdjustments(other, initialAdjustmentsFor(true), options)).toEqual({ exposure: 0.5 });
+    // A style keeps every key as before.
+    expect(
+      collectPresetAdjustments(now, initialAdjustmentsFor(true), { ...options, presetType: 'style' }).manualCaVersion
+    ).toBe(MANUAL_CA_VERSION);
   });
 
   it('takes the Clarity response along with Clarity only', () => {

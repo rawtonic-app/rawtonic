@@ -4446,7 +4446,8 @@
         "vegetation": "Végétation",
         "water": "Eau"
       },
-      "partsAria": "Éléments du paysage"
+      "partsAria": "Éléments du paysage",
+      "retry": "Réessayer"
     },
     "layers": {
       "bandWidth": "Largeur de bande",

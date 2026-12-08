@@ -1011,4 +1011,53 @@ mod tests {
             apart.len()
         );
     }
+
+    /// G20CA2: a default is the settings of a new edit, so its response keys
+    /// follow the new edit's current ones, the same for every photo-wide key
+    /// (manual CA, defringe, dehaze): an unedited RAW renders and exports as
+    /// the editor shows it after an update, and the editor's first save then
+    /// writes those versions. A default that names its own response (a tool
+    /// default carries it) keeps it, also the older one.
+    #[test]
+    fn a_default_without_a_response_key_follows_the_new_edit_and_one_with_it_keeps_it() {
+        let global = |value: Value| DevelopDefaults {
+            raw_only: false,
+            global: Some(DefaultSettings {
+                name: None,
+                settings: settings(value),
+            }),
+            cameras: vec![],
+        };
+        let applied = |value: Value| {
+            let mut recipe = json!({});
+            crate::image_processing::start_new_edit(&mut recipe, true);
+            apply_with(&global(value), &mut recipe, true, || None);
+            recipe
+        };
+        for (slider, key, current) in [
+            (
+                "chromaticAberrationRedCyan",
+                "manualCaVersion",
+                crate::image_processing::MANUAL_CA_VERSION,
+            ),
+            (
+                "defringePurpleAmount",
+                "defringeVersion",
+                crate::image_processing::DEFRINGE_VERSION,
+            ),
+            (
+                "dehaze",
+                "dehazeVersion",
+                crate::image_processing::DEHAZE_VERSION,
+            ),
+        ] {
+            assert!(current > 1, "{key} has an earlier response to keep");
+            assert_eq!(applied(json!({ slider: 20 }))[key], json!(current), "{key}");
+            assert_eq!(
+                applied(json!({ slider: 20, key: 1 }))[key],
+                json!(1),
+                "{key} named by the default"
+            );
+        }
+    }
 }

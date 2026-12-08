@@ -83,3 +83,32 @@ it('asks again when a part is ticked after the detection failed (offline on firs
   expect(screen.getByText('Choose the parts to select.')).toBeTruthy();
   expect(vi.mocked(invoke).mock.calls.length).toBe(calls + 1);
 });
+
+it('offers a Try again button after a failed detection that asks again without changing the parts', async () => {
+  useEditorStore.setState({ selectedImage: { path: '/photo.raf' } as never });
+  vi.mocked(invoke).mockRejectedValueOnce({ code: 'internal', message: 'offline' });
+  const setParameters = vi.fn();
+  await act(async () => {
+    render(<StudioLandscapeMask sub={sub([])} setParameters={setParameters} onInteraction={() => {}} />);
+  });
+  const calls = vi.mocked(invoke).mock.calls.length;
+  await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Try again' })));
+  expect(vi.mocked(invoke).mock.calls.length).toBe(calls + 1);
+  expect(setParameters).not.toHaveBeenCalled();
+  expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
+});
+
+it('keeps Space and Enter on the Try again button away from global shortcuts', async () => {
+  useEditorStore.setState({ selectedImage: { path: '/photo.raf' } as never });
+  vi.mocked(invoke).mockRejectedValueOnce({ code: 'internal', message: 'offline' });
+  const global = vi.fn();
+  window.addEventListener('keydown', global);
+  await act(async () => {
+    render(<StudioLandscapeMask sub={sub([])} setParameters={() => {}} onInteraction={() => {}} />);
+  });
+  const button = screen.getByRole('button', { name: 'Try again' });
+  fireEvent.keyDown(button, { key: ' ' });
+  fireEvent.keyDown(button, { key: 'Enter' });
+  window.removeEventListener('keydown', global);
+  expect(global).not.toHaveBeenCalled();
+});

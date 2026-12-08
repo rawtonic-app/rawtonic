@@ -58,3 +58,14 @@ export function reselectForDevelop(path: string) {
 export function topEdgeDragsWindow(osPlatform: string, isWindowFullScreen: boolean): boolean {
   return ['macos', 'windows', 'linux'].includes(osPlatform) && !isWindowFullScreen;
 }
+
+/**
+ * What a tool key (`tool_*`, `mask_*`, `remove_objects`) does. A held key
+ * repeats `keydown`: only its first press acts, the repeats do nothing
+ * instead of toggling the tool over and over (G53).
+ */
+export function runToolKey(action: string, repeat: boolean, run: (action: string) => void): boolean {
+  if (repeat) return false;
+  run(action);
+  return true;
+}

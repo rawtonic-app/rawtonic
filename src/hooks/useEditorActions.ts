@@ -29,6 +29,7 @@ import {
   withVibranceVersion,
   withDiffractionVersion,
   withLutVersion,
+  promoteLookReading,
   LUT_VERSION,
   withLumaNoiseVersion,
   withSharpenVersion,
@@ -585,6 +586,11 @@ export function pastedOpen(
   // with that one taken back, as the backend applies it to the others.
   const reverted = style && base ? revertStyle(base) : null;
   if (reverted) base = reverted.recipe;
+  // Then an old built-in look that renders alike in the current reading
+  // moves to it, as the backend does with the others (`pasted_into_with`)
+  // and the hover preview shows (`presetPreview`); a pasted LUT choice
+  // brings its own.
+  if (base) base = promoteLookReading(base);
   // In the responses of the recipe they go onto, after the style before is
   // taken back (as the backend writes the others): carried Whites, and the
   // version keys something the paste leaves renders with (pastedVersions.ts).
@@ -1221,8 +1227,16 @@ registerRecipeWriter(writeRecipeValues, replaceRecipes);
 
 // A drag's last moves commit as it ends, before the final render.
 useEditorStore.subscribe((state, previous) => {
-  if (previous.isSliderDragging && !state.isSliderDragging) flushSliderDraft();
+  if (previous.isSliderDragging && !state.isSliderDragging) {
+    flushSliderDraft();
+    dragStart = null;
+  }
 });
+
+/** The recipe a slider drag started from. The backend carries heal and clone
+ * spots from it to each move's geometry, so a drag ends where one jump to the
+ * final value would, not on the sum of its inexact drafts (G50SP2). */
+let dragStart: { path: string; recipe: Adjustments } | null = null;
 
 /** Commits a slider drag's draft (sliderDraft.ts) for `path`. */
 function commitDraft(path: string, adjustments: Adjustments) {
@@ -1233,34 +1247,114 @@ function commitDraft(path: string, adjustments: Adjustments) {
   });
 }
 
+/** The editor's own carry of heal and clone spots (`keepDrawnMasksOnPhoto`)
+ * cannot compute the lens and perspective warp, which decides where a spot
+ * stands and how wide it is in the photo. When an edit that turns, flips or
+ * straightens the photo carried spots, the backend carries them again with
+ * the engine's numbers (`keep_spots_on_photo`, as for a paste) and they
+ * replace the editor's, in the recipe and in its history step, unless the
+ * recipe has moved on since. */
+/** A paste onto the open photo is not refined afterwards: its lens settings
+ * resolve later and the batch's undo step holds the recipe as pasted, so a
+ * late replacement would disagree with both. Its spots keep the editor's
+ * carry (no warp), as before. */
+let spotRefinement = true;
+function withoutSpotRefinement(run: () => void) {
+  spotRefinement = false;
+  try {
+    run();
+  } finally {
+    spotRefinement = true;
+  }
+}
+
+function refineCarriedSpots(
+  path: string,
+  previous: Adjustments,
+  from: Adjustments,
+  requested: Adjustments,
+  carried: Adjustments,
+  width: number | undefined,
+  height: number | undefined
+) {
+  if (
+    !spotRefinement ||
+    !width ||
+    !height ||
+    carried === previous ||
+    carried.spots === requested.spots ||
+    !carried.spots?.length
+  )
+    return;
+  const approximate = JSON.stringify(carried.spots);
+  invoke<unknown[] | null>(Invokes.CarrySpotsForGeometry, { previous: from, next: requested, width, height })
+    .then((exact) => {
+      if (!exact || JSON.stringify(exact) === approximate) return;
+      // A slider drag's newest recipe is its draft, not yet the store's.
+      const draft = draftFor(path);
+      if (draft && JSON.stringify(draft.spots) === approximate) {
+        updateDraft(path, (recipe) => ({ ...recipe, spots: exact }) as Adjustments);
+      }
+      useEditorStore.getState().setEditor((state) => {
+        if (state.selectedImage?.path !== path || JSON.stringify(state.adjustments.spots) !== approximate) return state;
+        const fixed = { ...state.adjustments, spots: exact } as Adjustments;
+        const history = state.history.map((entry, index) =>
+          index === state.historyIndex && JSON.stringify(entry.spots) === approximate
+            ? { ...entry, spots: exact }
+            : entry
+        ) as Adjustments[];
+        if (state.historyPending) debouncedSetHistory(fixed);
+        return { adjustments: fixed, history };
+      });
+    })
+    .catch(() => {});
+}
+
 /** The editor's adjustment update outside React (history included). During a
  * slider drag the moves render as a draft and commit every COMMIT_INTERVAL_MS. */
 export function updateAdjustments(value: AdjustmentsUpdate) {
+  // A built-in look of an older reading that renders alike in the current
+  // one moves to it before the edit (`promoteLookReading`), so black and
+  // white, grading or a vignette set now render as on a new edit. An edit
+  // that changes nothing stays no step.
+  const apply = (prev: Adjustments) => {
+    const base = promoteLookReading(prev);
+    const next = typeof value === 'function' ? value(base) : { ...base, ...value };
+    return next === base ? prev : next;
+  };
   if (captured) {
-    const prev = captured.adjustments;
-    captured.adjustments = typeof value === 'function' ? value(prev) : { ...prev, ...value };
+    captured.adjustments = apply(captured.adjustments);
     return;
   }
   const current = useEditorStore.getState();
   const image = current.selectedImage;
   if (image?.isReady && current.isSliderDragging && !current.showOriginal && !current.previewOverride) {
     const prev = draftFor(image.path) ?? current.adjustments;
-    const next = keepDrawnMasksOnPhoto(
-      prev,
-      typeof value === 'function' ? value(prev) : { ...prev, ...value },
-      image.width,
-      image.height
-    );
+    if (dragStart?.path !== image.path) dragStart = { path: image.path, recipe: prev };
+    const requested = apply(prev);
+    const next = keepDrawnMasksOnPhoto(prev, requested, image.width, image.height);
+    refineCarriedSpots(image.path, prev, dragStart.recipe, requested, next, image.width, image.height);
     if (next === prev || renderDraft(image.path, next, commitDraft)) return;
   }
   flushSliderDraft();
+  dragStart = null;
   useEditorStore.getState().setEditor((state) => {
     if (!state.selectedImage?.isReady) return state;
     const prev = state.adjustments;
     // Drawn masks stay on the photo when this edit turns, flips or straightens it.
+    const requested = apply(prev);
     const newAdjustments = keepDrawnMasksOnPhoto(
       prev,
-      typeof value === 'function' ? value(prev) : { ...prev, ...value },
+      requested,
+      state.selectedImage.width,
+      state.selectedImage.height
+    );
+    refineCarriedSpots(
+      state.selectedImage.path,
+      prev,
+      prev,
+      requested,
+      newAdjustments,
       state.selectedImage.width,
       state.selectedImage.height
     );
@@ -1883,7 +1977,7 @@ export function useEditorActions() {
               )
             : unresolved;
           debouncedSetHistory.flush();
-          setAdjustments(() => next);
+          withoutSpotRefinement(() => setAdjustments(() => next));
           // Its own step also during a drag (not one of its moves).
           flushSliderDraft();
           debouncedSetHistory.flush();
@@ -1898,7 +1992,10 @@ export function useEditorActions() {
         });
         // A preset's layers join the photo's own (`joinedLayers`).
         if (values.masks) values.masks = joinedLayers(adjustments.masks, values.masks);
-        setAdjustments({ ...adjustments, ...values });
+        // Onto the recipe with its look's reading moved where that renders
+        // alike, as the backend writes the others; a preset's LUT choice
+        // brings its own reading.
+        withoutSpotRefinement(() => setAdjustments((prev) => ({ ...prev, ...values })));
         // Its History entry now, so it is the open photograph's part of the
         // batch's undo step (not a later step of its own).
         debouncedSetHistory.flush();

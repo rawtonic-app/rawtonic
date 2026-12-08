@@ -31,17 +31,19 @@ import { useMultiViewStore } from '../store/useMultiViewStore';
 import { useLibraryActions } from './useLibraryActions';
 import {
   INITIAL_ADJUSTMENTS,
+  LUT_VERSION,
   PasteMode,
   TONE_VERSION,
   newNegative,
   normalizeLoadedAdjustments,
-  whitesAmountV17
+  whitesAmountV17,
+  type Adjustments
 } from '../utils/adjustments';
 import { revertStyle, withStyleAmount } from '../utils/appliedStyle';
 import { useCopySettingsDialog } from '../components/studio/CopySettingsDialog';
 import { AppSettings, Invokes, Panel } from '../components/ui/AppProperties';
 import { cropModeBox } from '../utils/viewerDisplay';
-import { COMMIT_INTERVAL_MS, registerSliderDraftRenderer } from '../utils/sliderDraft';
+import { COMMIT_INTERVAL_MS, draftFor, flushSliderDraft, registerSliderDraftRenderer } from '../utils/sliderDraft';
 import { cropEditCancelled, cropGestureEnded, cropGestureStarted } from '../utils/cropGesture';
 
 import { PHOTO_WRITES_SETTLED } from '../utils/photoWrites';
@@ -574,6 +576,159 @@ describe('canvas edits (crop, straighten, drawn masks) in the history', () => {
     act(() => select('/first.dng'));
     act(() => updateAdjustments((prev) => prev));
     expect(useEditorStore.getState().historyPending).toBe(false);
+  });
+});
+
+describe('heal spots follow a turn of the editor with the engine numbers (G50SP2)', () => {
+  const spot = { x: 150, y: 60, radius: 10, sourceX: 110, sourceY: 60 };
+  const exact = [{ ...spot, x: 61, y: 151, radius: 12.5 }];
+  const withSpots = () => {
+    const adjustments = { ...INITIAL_ADJUSTMENTS, transformAspect: 50, spots: [spot] } as never;
+    useEditorStore.setState({ adjustments, history: [adjustments], historyIndex: 0 });
+  };
+
+  it('replaces the editor carry by the backend carry, in the recipe and its history step', async () => {
+    withSpots();
+    act(() => updateAdjustments({ orientationSteps: 1 }));
+    // Carried at once as the editor can (no warp), the engine's answer follows.
+    const carried = useEditorStore.getState().adjustments.spots;
+    expect(carried).not.toEqual([spot]);
+    act(() => debouncedSetHistory.flush());
+    await act(async () => {});
+    const call = vi.mocked(invoke).mock.calls.find(([command]) => command === Invokes.CarrySpotsForGeometry)!;
+    expect(call[1]).toMatchObject({ width: 4000, height: 3000, next: { orientationSteps: 1 } });
+    await finish(Invokes.CarrySpotsForGeometry, exact);
+    expect(useEditorStore.getState().adjustments.spots).toEqual(exact);
+    expect(useEditorStore.getState().history.at(-1)?.spots).toEqual(exact);
+    expect(useEditorStore.getState().history).toHaveLength(2);
+  });
+
+  it('corrects the draft of a straighten drag when the answer comes before its commit', async () => {
+    vi.useFakeTimers();
+    const unregister = registerSliderDraftRenderer(() => true);
+    withSpots();
+    useEditorStore.setState({ isSliderDragging: true });
+    act(() => updateAdjustments({ rotation: 5 }));
+    const draft = draftFor('/first.dng')!;
+    expect(draft.spots).not.toEqual([spot]);
+    await act(async () => {});
+    vi.useRealTimers();
+    await finish(Invokes.CarrySpotsForGeometry, exact);
+    expect(draftFor('/first.dng')?.spots).toEqual(exact);
+    useEditorStore.setState({ isSliderDragging: false });
+    act(() => flushSliderDraft());
+    expect(useEditorStore.getState().adjustments.spots).toEqual(exact);
+    unregister();
+  });
+
+  it('carries every move of a straighten drag from the recipe the drag started with', async () => {
+    vi.useFakeTimers();
+    const unregister = registerSliderDraftRenderer(() => true);
+    withSpots();
+    useEditorStore.setState({ isSliderDragging: true });
+    act(() => updateAdjustments({ rotation: 5 }));
+    act(() => updateAdjustments({ rotation: 10 }));
+    await act(async () => {});
+    vi.useRealTimers();
+    const calls = vi
+      .mocked(invoke)
+      .mock.calls.filter(([command]) => command === Invokes.CarrySpotsForGeometry)
+      .map(([, args]) => args as { previous: Adjustments; next: Adjustments });
+    expect(calls).toHaveLength(2);
+    // Both start from the pointer-down recipe (its own spots, no turn), so the
+    // drag ends where one jump to 10 degrees would, not on the first draft's
+    // inexact numbers.
+    for (const call of calls) {
+      expect(call.previous.spots).toEqual([spot]);
+      expect(call.previous.rotation).toBe(0);
+    }
+    expect(calls.map((call) => call.next.rotation)).toEqual([5, 10]);
+    const [, final] = pending.filter((request) => request.command === Invokes.CarrySpotsForGeometry);
+    final.settled = true;
+    await act(async () => final.resolve(exact));
+    expect(draftFor('/first.dng')?.spots).toEqual(exact);
+    useEditorStore.setState({ isSliderDragging: false });
+    act(() => flushSliderDraft());
+    expect(useEditorStore.getState().adjustments.spots).toEqual(exact);
+    unregister();
+  });
+
+  it('drops an answer once the recipe has moved on', async () => {
+    withSpots();
+    act(() => updateAdjustments({ orientationSteps: 1 }));
+    await act(async () => {});
+    act(() => updateAdjustments({ orientationSteps: 2 }));
+    const moved = useEditorStore.getState().adjustments.spots;
+    await finish(Invokes.CarrySpotsForGeometry, exact);
+    expect(useEditorStore.getState().adjustments.spots).toEqual(moved);
+  });
+});
+
+it('moves a saved built-in look that renders alike to the current reading before an edit, undone with it (LOOKGR2)', () => {
+  vi.useFakeTimers();
+  try {
+    // A saved edit whose look has lutVersion 2 and hides nothing.
+    const saved = { lutPath: '/res/Warm 200.cube', lutIsSceneReferred: true, lutVersion: 2 };
+    act(() =>
+      useEditorStore.setState((s) => ({
+        adjustments: { ...s.adjustments, ...saved },
+        history: [{ ...s.adjustments, ...saved }],
+        historyIndex: 0
+      }))
+    );
+    act(() => updateAdjustments((prev) => ({ ...prev, blackAndWhite: true })));
+    expect(useEditorStore.getState().adjustments).toMatchObject({ blackAndWhite: true, lutVersion: LUT_VERSION });
+    vi.advanceTimersByTime(1000);
+    act(() => useEditorStore.getState().undo());
+    expect(useEditorStore.getState().adjustments).toMatchObject({ blackAndWhite: false, lutVersion: 2 });
+    // An update that changes nothing stays no step, nor moves the reading.
+    const before = useEditorStore.getState().adjustments;
+    act(() => updateAdjustments((prev) => prev));
+    expect(useEditorStore.getState().adjustments).toBe(before);
+    // A saved vignette the old reading hides keeps it, also when B&W is
+    // turned on (the known rest: choosing the look again moves it).
+    act(() =>
+      useEditorStore.setState((s) => ({ adjustments: { ...s.adjustments, vignetteAmount: -30, lutVersion: 3 } }))
+    );
+    act(() => updateAdjustments((prev) => ({ ...prev, blackAndWhite: true })));
+    expect(useEditorStore.getState().adjustments.lutVersion).toBe(3);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+describe('a paste onto an open photograph whose built-in look has an older reading (LOOKGR2, review r1 of LOOKGR1)', () => {
+  const look = { lutPath: '/res/Warm 200.cube', lutIsSceneReferred: true, lutVersion: 3 };
+  const paste = async (copied: Partial<Adjustments>) => {
+    act(() =>
+      useEditorStore.setState((s) => ({
+        adjustments: { ...s.adjustments, ...look },
+        history: [{ ...s.adjustments, ...look }],
+        copiedAdjustments: copied as Adjustments,
+        copiedFrom: '/source.dng'
+      }))
+    );
+    const { result } = renderHook(useEditorActions);
+    act(() => result.current.handlePasteAdjustments(['/first.dng', '/second.dng']));
+    await act(async () => {});
+    const call = vi.mocked(invoke).mock.calls.find(([command]) => command === Invokes.ApplyAdjustmentsToPaths);
+    return {
+      open: useEditorStore.getState().adjustments,
+      sent: (call?.[1] as { adjustments: Partial<Adjustments> }).adjustments
+    };
+  };
+
+  it('keeps the reading of a pasted look, on the open photo as on the others', async () => {
+    const { open, sent } = await paste({ ...look, vignetteAmount: -30 });
+    expect(open).toMatchObject({ vignetteAmount: -30, lutVersion: 3 });
+    // The others get the look's own reading; the backend keeps it too.
+    expect(sent).toMatchObject({ lutVersion: 3 });
+  });
+
+  it('moves the open photo by its own look when black and white is pasted, as the backend does with the others', async () => {
+    const { open, sent } = await paste({ blackAndWhite: true });
+    expect(open).toMatchObject({ blackAndWhite: true, lutVersion: LUT_VERSION });
+    expect('lutVersion' in sent).toBe(false);
   });
 });
 

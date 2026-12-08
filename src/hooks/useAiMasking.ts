@@ -24,8 +24,9 @@ import { debouncedSetHistory, useEditorStore } from '../store/useEditorStore';
 import { aiMaskModeKey, type AiMaskModeKind, useProcessStore } from '../store/useProcessStore';
 import { useUIStore } from '../store/useUIStore';
 import { useEditorActions } from './useEditorActions';
+import { updateDraft } from '../utils/sliderDraft';
 import { Adjustments, INITIAL_MASK_ADJUSTMENTS, MaskContainer, Coord } from '../utils/adjustments';
-import { SubMask } from '../components/panel/right/Masks';
+import { Mask, SubMask } from '../components/panel/right/Masks';
 import { Invokes, Panel } from '../components/ui/AppProperties';
 import { GEOMETRY_KEYS, ORIENTATION_KEYS } from '../utils/geometryKeys';
 import type { ObjectPrompt } from '../utils/objectPrompts';
@@ -525,11 +526,17 @@ export function useAiModelLifecycle(develop: boolean) {
   }, [develop, masksPanelOpen, photoDecoded, photoPath]);
   // The backend keeps the models longer while the masking tools are open
   // (`ai_lifecycle::IDLE_UNLOAD_TOOLS_CLOSED` otherwise, WINMEM1).
-  // A selected layer keeps the Masks panel on the Detail, Color and Retouch
-  // tabs (their sliders act on the layer), but nothing there uses the models:
-  // those tabs count as closed (`maskOverlayOutsideMaskTab`, MASKUN1).
+  // The Masks panel stays open on Detail, Color and Retouch for layer sliders.
+  // Those tabs normally count as closed (MASKUN1), but ImageCanvas still
+  // accepts prompts for the active Object component there.
   const outsideMaskTab = useEditorStore((s) => s.maskOverlayOutsideMaskTab);
-  const maskingToolsOpen = develop && masksPanelOpen && !outsideMaskTab;
+  const objectPromptActive = useEditorStore(
+    (s) =>
+      s.adjustments.masks
+        ?.find((layer) => layer.id === s.activeMaskContainerId)
+        ?.subMasks.find((component) => component.id === s.activeMaskId)?.type === Mask.AiSubject
+  );
+  const maskingToolsOpen = develop && masksPanelOpen && (!outsideMaskTab || objectPromptActive);
   useEffect(() => {
     invoke(Invokes.NoteAiMaskingTools, { open: maskingToolsOpen }).catch((err) =>
       console.error('Failed to report the masking tools:', err)
@@ -624,7 +631,10 @@ function withoutComponent(recipe: Adjustments, subMaskId: string): Adjustments {
  * happened. Nothing changes when another photo is open by now. One path for
  * every AI mask kind. */
 function discardFailedMask(path: string, subMaskId: string) {
-  debouncedSetHistory.flush();
+  // A slider drag keeps its own step until it ends: writing it now would
+  // leave two undo steps for one drag. The step it holds loses the component
+  // instead, below.
+  if (!useEditorStore.getState().isSliderDragging) debouncedSetHistory.flush();
   const editor = useEditorStore.getState();
   if (editor.selectedImage?.path !== path) return;
   // A component that held a finished mask in the recipe or any undo step
@@ -640,6 +650,10 @@ function discardFailedMask(path: string, subMaskId: string) {
     );
   if (holdsMask(editor.adjustments) || editor.history.some(holdsMask)) return;
   editor.patchesSentToBackend.delete(subMaskId);
+  // A slider drag holds its own newer copy of the recipe until it commits:
+  // without this the next move (or the commit) would bring the component back.
+  updateDraft(path, (recipe) => withoutComponent(recipe, subMaskId));
+  debouncedSetHistory.amendHeld((recipe) => withoutComponent(recipe, subMaskId));
   editor.setEditor((state) => {
     if (state.selectedImage?.path !== path) return state;
     const adjustments = withoutComponent(state.adjustments, subMaskId);
