@@ -431,12 +431,50 @@ interface CarriedSpot {
   points?: Point[];
 }
 
+/** `spot` with its points moved from the photo shown in `from` to the one
+ * shown in `to` (the same spots of the photo). */
+function reframeSpot<S extends CarriedSpot>(
+  spot: S,
+  from: FrameGeometry,
+  to: FrameGeometry,
+  width: number,
+  height: number
+): S {
+  const move = (p: Point) => reframePoint(p, from, to, width, height);
+  const at = move({ x: spot.x, y: spot.y });
+  const source = move({ x: spot.sourceX, y: spot.sourceY });
+  return {
+    ...spot,
+    x: at.x,
+    y: at.y,
+    sourceX: source.x,
+    sourceY: source.y,
+    ...(spot.points ? { points: spot.points.map(move) } : {})
+  };
+}
+
+/** The spots of a photo shown in `from`, as they stand in the photo shown
+ * with straightening `to` (the native Crop preview shows the photo unrotated
+ * and turns it itself, so its renderer needs them in that frame). */
+export function spotsInGeometry<S extends CarriedSpot>(
+  spots: S[] | undefined,
+  from: Partial<FrameGeometry>,
+  to: Partial<FrameGeometry>,
+  width: number | undefined,
+  height: number | undefined
+): S[] | undefined {
+  const [a, b] = [frameGeometry(from), frameGeometry(to)];
+  if (!spots?.length || !width || !height || width < 1 || height < 1 || sameFrameGeometry(a, b)) return spots;
+  return spots.map((spot) => reframeSpot(spot, a, b, width, height));
+}
+
 /** Spots have no frame: they are plain mask-frame positions, so an edit that
  * turns, flips or straightens the photo carries those it left as they were
- * (the very same objects as before) to where their spot of the photo is
- * shown now. The engine's `keep_spots_on_photo` does this for pasted,
- * synced and preset settings. Needs the photo's size; without it (and with
- * nothing to carry) `next` stays. */
+ * (equal to one before; the photo's recipe is rebuilt on opening, so they
+ * need not be the same objects) to where their spot of the photo is shown
+ * now. The engine's `keep_spots_on_photo` does this for pasted, synced and
+ * preset settings. Needs the photo's size; without it (and with nothing to
+ * carry) `next` stays. */
 function carrySpots<S extends CarriedSpot>(
   previous: S[] | undefined,
   next: S[] | undefined,
@@ -446,22 +484,12 @@ function carrySpots<S extends CarriedSpot>(
   height: number | undefined
 ): S[] | undefined {
   if (!previous?.length || !next?.length || !width || !height || width < 1 || height < 1) return next;
-  const before = new Set<S>(previous);
+  const before = new Set<string>(previous.map((spot) => JSON.stringify(spot)));
   let changed = false;
   const carried = next.map((spot) => {
-    if (!before.has(spot)) return spot;
-    const move = (p: Point) => reframePoint(p, from, to, width, height);
-    const at = move({ x: spot.x, y: spot.y });
-    const source = move({ x: spot.sourceX, y: spot.sourceY });
+    if (!before.has(JSON.stringify(spot))) return spot;
     changed = true;
-    return {
-      ...spot,
-      x: at.x,
-      y: at.y,
-      sourceX: source.x,
-      sourceY: source.y,
-      ...(spot.points ? { points: spot.points.map(move) } : {})
-    };
+    return reframeSpot(spot, from, to, width, height);
   });
   return changed ? carried : next;
 }

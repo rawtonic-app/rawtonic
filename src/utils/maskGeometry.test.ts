@@ -10,7 +10,8 @@ import {
   shapeAsShown,
   shapeFrame,
   shownPixelToPhoto,
-  shownToPhoto
+  shownToPhoto,
+  spotsInGeometry
 } from './maskGeometry';
 
 const W = 600;
@@ -321,18 +322,31 @@ describe('drawn mask frames', () => {
     expect(back.spots[1].points![1].x).toBeCloseTo(480, 9);
     // The same numbers as the engine's test of a stroke turned a quarter
     // (spot_removal.rs, a_stroke_follows_the_photo_through_a_turn), 200 × 120.
-    const quarter = keepDrawnMasksOnPhoto(
-      { spots: [{ x: 40, y: 60, sourceX: 40, sourceY: 90, points: [{ x: 40, y: 60 }, { x: 160, y: 60 }] }] },
-      { spots: [{ x: 40, y: 60, sourceX: 40, sourceY: 90, points: [{ x: 40, y: 60 }, { x: 160, y: 60 }] }], orientationSteps: 1 },
-      200,
-      120
-    );
-    void quarter;
+    const drawn = { x: 40, y: 60, sourceX: 40, sourceY: 90, points: [{ x: 40, y: 60 }, { x: 160, y: 60 }] };
+    const quarter = keepDrawnMasksOnPhoto({ spots: [drawn] }, { spots: [drawn], orientationSteps: 1 }, 200, 120);
+    const [turned] = quarter.spots;
+    expect(turned.points![0].x).toBeCloseTo(60, 9);
+    expect(turned.points![0].y).toBeCloseTo(40, 9);
+    expect(turned.points![1].x).toBeCloseTo(60, 9);
+    expect(turned.points![1].y).toBeCloseTo(160, 9);
+    // A recipe rebuilt on opening holds equal spots, not the same objects.
+    const rebuilt = keepDrawnMasksOnPhoto({ spots: [drawn] }, { spots: [{ ...drawn }], orientationSteps: 1 }, 200, 120);
+    expect(rebuilt.spots[0].points![1].y).toBeCloseTo(160, 9);
+  });
+
+  it('shows the spots unrotated for the native Crop preview', () => {
+    const spot = { x: 450, y: 200, sourceX: 330, sourceY: 200 };
+    const tilted = { rotation: 20, spots: [spot] };
+    const [shown] = spotsInGeometry(tilted.spots, tilted, { ...tilted, rotation: 0 }, W, H)!;
+    const back = spotsInGeometry([shown], { rotation: 0 }, tilted, W, H)![0];
+    expect(back.x).toBeCloseTo(450, 9);
+    expect(shown.x).not.toBeCloseTo(450, 0);
+    expect(spotsInGeometry(tilted.spots, tilted, tilted, W, H)).toBe(tilted.spots);
   });
 
   it('leaves spots alone that the edit brings along, without a size, or without a geometry change', () => {
     const previous = { spots: [{ x: 450, y: 200, sourceX: 330, sourceY: 200 }] };
-    const pasted = { spots: [{ x: 450, y: 200, sourceX: 330, sourceY: 200 }], rotation: 20 };
+    const pasted = { spots: [{ x: 100, y: 100, sourceX: 330, sourceY: 200 }], rotation: 20 };
     expect(keepDrawnMasksOnPhoto(previous, pasted, W, H)).toBe(pasted);
     const sameObjects = { spots: previous.spots, rotation: 20 };
     expect(keepDrawnMasksOnPhoto(previous, sameObjects, 0, 0)).toBe(sameObjects);

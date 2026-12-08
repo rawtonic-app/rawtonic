@@ -198,8 +198,18 @@ pub fn keep_spots_on_photo(previous: &Value, next: &mut Value, size: Option<(f64
                 return item;
             }
             match carry_spot(&item, &carry) {
-                Some(carried) => {
+                Some(mut carried) => {
                     moved = true;
+                    // `apply_spots` measures the radius along the mask
+                    // frame's x axis: a transform that stretches the photo
+                    // (an aspect change) and a quarter turn put another
+                    // axis there, so the radius keeps its length in the
+                    // photo.
+                    if let Some(radius) =
+                        carried_radius((previous, from), (next, to), &item, &carried)
+                    {
+                        carried["radius"] = serde_json::json!(radius);
+                    }
                     carried
                 }
                 None => item,
@@ -210,6 +220,31 @@ pub fn keep_spots_on_photo(previous: &Value, next: &mut Value, size: Option<(f64
         next["spots"] = Value::Array(spots);
     }
     moved
+}
+
+/// The radius `carried` needs for its disc to be as wide in the photo's
+/// pixels as `item`'s was; none when it already is (to a thousandth).
+fn carried_radius(
+    (previous, from): (&Value, (f64, f64)),
+    (next, to): (&Value, (f64, f64)),
+    item: &Value,
+    carried: &Value,
+) -> Option<f64> {
+    let num = |value: &Value, key: &str| value.get(key).and_then(Value::as_f64);
+    let (x, y, r) = (num(item, "x")?, num(item, "y")?, num(item, "radius")?);
+    let (nx, ny) = (num(carried, "x")?, num(carried, "y")?);
+    let width = |adjustments: &Value, frame, x: f64, y: f64, length: f64| {
+        let (cx, cy) = to_base(adjustments, frame, x, y);
+        let (ex, ey) = to_base(adjustments, frame, x + length, y);
+        (ex - cx).hypot(ey - cy)
+    };
+    let was = width(previous, from, x, y, r);
+    let unit = width(next, to, nx, ny, 1.0);
+    if !(was > 0.0 && unit > 1e-9 && r > 0.0) {
+        return None;
+    }
+    let radius = was / unit;
+    ((radius - r).abs() > 1e-3 * r && radius.is_finite()).then_some(radius)
 }
 
 /// One spot with every point moved by `carry` (none when a point cannot be).
@@ -1998,6 +2033,36 @@ mod tests {
         assert!(!keep_spots_on_photo(&start, &mut same, size) && same == start);
         let mut sizeless = serde_json::json!({"rotation": 20.0, "spots": dust_spot()});
         assert!(!keep_spots_on_photo(&start, &mut sizeless, None));
+    }
+
+    #[test]
+    fn a_turn_on_a_stretched_photo_keeps_the_spots_width_in_the_photo() {
+        // With Aspect the frame's x axis is stretched; after a quarter turn
+        // the photo's other axis is on it, so the radius must change for
+        // the heal to cover the same pixels.
+        let size = Some((200.0, 120.0));
+        let start = serde_json::json!({"transformAspect": 50.0, "spots": dust_spot()});
+        let mut turned = start.clone();
+        turned["orientationSteps"] = serde_json::json!(1);
+        assert!(keep_spots_on_photo(&start, &mut turned, size));
+        let reach = |recipe: &Value| {
+            let spot = &recipe["spots"][0];
+            let (x, y, r) = (
+                spot["x"].as_f64().unwrap(),
+                spot["y"].as_f64().unwrap(),
+                spot["radius"].as_f64().unwrap(),
+            );
+            let frame = mask_frame(recipe, 200, 120);
+            let (cx, cy) = to_base(recipe, frame, x, y);
+            let (ex, ey) = to_base(recipe, frame, x + r, y);
+            (ex - cx).hypot(ey - cy)
+        };
+        let (was, now) = (reach(&start), reach(&turned));
+        assert!((was - now).abs() < 0.01 * was, "{was} vs {now}");
+        assert!(
+            (turned["spots"][0]["radius"].as_f64().unwrap() - 10.0).abs() > 0.3,
+            "the radius did not need to change: {turned}"
+        );
     }
 
     #[test]
