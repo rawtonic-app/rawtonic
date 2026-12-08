@@ -25,7 +25,7 @@ import { aiMaskModeKey, type AiMaskModeKind, useProcessStore } from '../store/us
 import { useUIStore } from '../store/useUIStore';
 import { useEditorActions } from './useEditorActions';
 import { Adjustments, INITIAL_MASK_ADJUSTMENTS, MaskContainer, Coord } from '../utils/adjustments';
-import { SubMask } from '../components/panel/right/Masks';
+import { Mask, SubMask } from '../components/panel/right/Masks';
 import { Invokes, Panel } from '../components/ui/AppProperties';
 import { GEOMETRY_KEYS, ORIENTATION_KEYS } from '../utils/geometryKeys';
 import type { ObjectPrompt } from '../utils/objectPrompts';
@@ -525,11 +525,17 @@ export function useAiModelLifecycle(develop: boolean) {
   }, [develop, masksPanelOpen, photoDecoded, photoPath]);
   // The backend keeps the models longer while the masking tools are open
   // (`ai_lifecycle::IDLE_UNLOAD_TOOLS_CLOSED` otherwise, WINMEM1).
-  // A selected layer keeps the Masks panel on the Detail, Color and Retouch
-  // tabs (their sliders act on the layer), but nothing there uses the models:
-  // those tabs count as closed (`maskOverlayOutsideMaskTab`, MASKUN1).
+  // The Masks panel stays open on Detail, Color and Retouch for layer sliders.
+  // Those tabs normally count as closed (MASKUN1), but ImageCanvas still
+  // accepts prompts for the active Object component there.
   const outsideMaskTab = useEditorStore((s) => s.maskOverlayOutsideMaskTab);
-  const maskingToolsOpen = develop && masksPanelOpen && !outsideMaskTab;
+  const objectPromptActive = useEditorStore(
+    (s) =>
+      s.adjustments.masks
+        ?.find((layer) => layer.id === s.activeMaskContainerId)
+        ?.subMasks.find((component) => component.id === s.activeMaskId)?.type === Mask.AiSubject
+  );
+  const maskingToolsOpen = develop && masksPanelOpen && (!outsideMaskTab || objectPromptActive);
   useEffect(() => {
     invoke(Invokes.NoteAiMaskingTools, { open: maskingToolsOpen }).catch((err) =>
       console.error('Failed to report the masking tools:', err)
