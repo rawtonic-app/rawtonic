@@ -30,12 +30,15 @@ const PACKED: (&str, &str) = ("raw_with_noise", "denoised_raw");
 
 impl Onnx {
     /// MatchFilter (`ONNX_MODEL`).
-    pub fn load(model: &Path) -> Result<Self> {
+    pub fn load(
+        model: &Path,
+        reservation: Option<rawtonic_onnx::CheckReservation>,
+    ) -> Result<Self> {
         Ok(Self {
             // Its CPU run takes minutes (515 s for 24 MP): a GPU not checked
             // yet is checked first (6 s once), not when the app is idle,
             // which comes only after that run (GPUCHK1).
-            model: Model::load_checking_now(model, ModelKind::Denoise)?,
+            model: Model::load_checking_now_reserved(model, ModelKind::Denoise, reservation)?,
             tile: TILE,
             halo: HALO,
             model_id: MODEL_ID,
@@ -77,11 +80,19 @@ impl Onnx {
 
 impl Backend for Onnx {
     fn run(&self, input: &[f32]) -> Result<Vec<f32>> {
+        self.run_observed(input, &|| {})
+    }
+
+    fn uses_cuda(&self) -> bool {
+        self.provider() == Provider::Cuda
+    }
+
+    fn run_observed(&self, input: &[f32], before_cpu: &dyn Fn()) -> Result<Vec<f32>> {
         let array = Array4::from_shape_vec((1, self.planes, self.tile, self.tile), input.to_vec())?;
         let (input_name, output_name) = self.names;
         // Watched: a GPU tile that hangs moves the model to the CPU instead
         // of stopping AI Denoise (gap G76).
-        self.model.run_watched(move |session| {
+        self.model.run_watched_observed(before_cpu, move |session| {
             let outputs =
                 session.run(ort::inputs![input_name => Tensor::from_array(array.clone())?])?;
             let out: Vec<f32> = outputs[output_name]

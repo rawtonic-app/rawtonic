@@ -92,6 +92,7 @@ pub fn run(
     backend: &dyn Backend,
     noise_scale: f32,
     progress: &(dyn Fn(usize, usize) + Sync),
+    before_cpu: &dyn Fn(),
 ) -> Result<Planes> {
     let (pw, ph) = (planes.width, planes.height);
     let (tile, halo) = (backend.tile(), backend.halo());
@@ -129,7 +130,7 @@ pub fn run(
                     }
                 }
             }
-            let result = backend.run(&input)?;
+            let result = backend.run_observed(&input, before_cpu)?;
             ensure!(
                 result.len() == 4 * tile * tile,
                 "network returned {} values",

@@ -81,6 +81,14 @@ pub const XTRANS_MODEL_ID: &str = "rawtonic-xtrans-denoise-l48-v1";
 pub trait Backend: Send + Sync {
     fn run(&self, input: &[f32]) -> Result<Vec<f32>>;
 
+    fn run_observed(&self, input: &[f32], _before_cpu: &dyn Fn()) -> Result<Vec<f32>> {
+        self.run(input)
+    }
+
+    fn uses_cuda(&self) -> bool {
+        false
+    }
+
     /// Part of the cache key for backends whose results differ from the
     /// CPU's in the last bits (a GPU), so a cached result is the one this
     /// backend computes; empty for the CPU and Core ML (keys unchanged).
@@ -225,7 +233,19 @@ impl MatchFilter {
 
     /// ONNX Runtime with the model at `model` (the runtime must be loaded).
     pub fn onnx(model: &Path, cache_dir: Option<PathBuf>) -> Result<Self> {
-        Ok(Self::new(Box::new(onnx::Onnx::load(model)?), cache_dir))
+        Self::onnx_reserved(model, cache_dir, None)
+    }
+
+    /// Loads the Full network with the caller's GPU check reservation.
+    pub fn onnx_reserved(
+        model: &Path,
+        cache_dir: Option<PathBuf>,
+        reservation: Option<rawtonic_onnx::CheckReservation>,
+    ) -> Result<Self> {
+        Ok(Self::new(
+            Box::new(onnx::Onnx::load(model, reservation)?),
+            cache_dir,
+        ))
     }
 
     /// AI Denoise's Fast network (`FAST_ONNX_MODEL`) on ONNX Runtime, on
@@ -274,6 +294,31 @@ impl MosaicDenoiser for MatchFilter {
         noise_scale: f32,
         progress: &(dyn Fn(usize, usize) + Sync),
     ) -> Result<Vec<f32>> {
+        self.denoise_observed(
+            mosaic,
+            width,
+            height,
+            pattern,
+            noise_scale,
+            progress,
+            &|| {},
+        )
+    }
+
+    fn uses_cuda(&self) -> bool {
+        self.backend.uses_cuda()
+    }
+
+    fn denoise_observed(
+        &self,
+        mosaic: &[f32],
+        width: usize,
+        height: usize,
+        pattern: [u8; 4],
+        noise_scale: f32,
+        progress: &(dyn Fn(usize, usize) + Sync),
+        before_cpu: &dyn Fn(),
+    ) -> Result<Vec<f32>> {
         ensure!(
             noise_scale.is_finite() && noise_scale > 0.0,
             "noise scale {noise_scale}"
@@ -302,6 +347,7 @@ impl MosaicDenoiser for MatchFilter {
                     self.backend.as_ref(),
                     noise_scale,
                     progress,
+                    before_cpu,
                 )?;
                 let mut out = tiles::unpack(&denoised, width, height, pattern);
                 round_to_cache(&mut out);

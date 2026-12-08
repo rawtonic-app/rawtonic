@@ -169,6 +169,8 @@ fn a_load_checking_now_is_on_the_gpu_at_its_first_load_when_the_gpu_is_faster() 
         .expect("the model");
     let kind = ModelKind::from_file_name(&path.file_name().unwrap().to_string_lossy()).unwrap();
     let file = std::env::temp_dir().join(format!("rawtonic-check-now-{}.tsv", std::process::id()));
+    // A rejected verdict sorts before "faster" in the saved file.
+    rawtonic_fs::atomic_write(&file, b"differs\tunrelated model\n").unwrap();
     rawtonic_onnx::configure(rawtonic_onnx::Settings {
         gpu: true,
         plugin_dirs: default_plugin_dirs(),
@@ -180,21 +182,24 @@ fn a_load_checking_now_is_on_the_gpu_at_its_first_load_when_the_gpu_is_faster() 
     let first = Model::load_checking_now(&path, kind).unwrap();
     let text =
         std::fs::read_to_string(&file).expect("the verdict is written before the load returns");
-    let verdict = text
+    let verdicts: Vec<_> = text
         .lines()
-        .next()
-        .unwrap()
-        .split('\t')
-        .next()
-        .unwrap()
-        .to_string();
-    println!("first load: {} (verdict {verdict})", first.provider());
-    assert_eq!(
-        first.provider() != Provider::Cpu,
-        verdict == "faster",
-        "a faster GPU runs the first load, else the CPU"
-    );
-    assert!(!Model::gpu_check_pending(&path, kind));
+        .filter_map(|line| line.split_once('\t'))
+        .collect();
+    assert!(verdicts.iter().any(|(_, key)| *key != "unrelated model"));
+    let provider = first.provider();
+    println!("first load: {provider} (verdicts {verdicts:?})");
+    if provider == Provider::Cpu {
+        assert!(verdicts.iter().all(|(verdict, _)| *verdict != "faster"));
+    } else {
+        let marker = format!(" | {provider} | ");
+        assert!(
+            verdicts
+                .iter()
+                .any(|(verdict, key)| { *verdict == "faster" && key.contains(&marker) }),
+            "the loaded provider must have passed its own check"
+        );
+    }
     let second = Model::load_checking_now(&path, kind).unwrap();
     assert_eq!(second.provider(), first.provider());
     std::fs::remove_file(&file).unwrap();
