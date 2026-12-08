@@ -1769,12 +1769,14 @@ mod tests {
             for (key, value) in change.as_object().unwrap() {
                 after[key] = value.clone();
             }
+            let before = after["lutVersion"].clone();
             let did = move_look_reading(&saved, &mut after, patch);
-            assert_eq!(
-                did,
-                after["lutVersion"] == crate::lut::LUT_VERSION,
-                "{change}"
-            );
+            let want = if did {
+                json!(crate::lut::LUT_VERSION)
+            } else {
+                before
+            };
+            assert_eq!(after["lutVersion"], want, "{change}");
             did
         };
         let grading =
