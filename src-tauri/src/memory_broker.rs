@@ -695,10 +695,10 @@ impl Network {
     /// What every run takes beyond its per-pixel part, first or not.
     fn every_run_bytes(self) -> u64 {
         match self {
-            // WINMEM1C measured 960–980 MB growth on CUDA for 24.3 MP,
-            // including Develop decode. The per-pixel parts count 972 MB
-            // there; keep 200 MB for provider/allocator variation.
-            // notes: benchmark-results/winmem1c-2026-12-07/REPORT.md
+            // The RTX 3080 measurements in docs/testing/GPU_MEMORY.md
+            // include Develop decode. Its per-pixel parts count 960 MB
+            // at 24 MP; keep 200 MB for provider/allocator variation.
+            // notes: benchmark-results/g74gpu-2026-12-08/REPORT.md
             Network::FullCuda => 200 * MB,
             Network::Full | Network::Fast => 0,
             Network::XTrans => AI_DENOISE_EVERY_RUN_XTRANS_BYTES,
@@ -1036,40 +1036,43 @@ const FULL_DENOISE_CHECK_BYTES: u64 = 4_000 * MB;
 const UNMEASURED_GPU_CHECK_BYTES: u64 = FULL_DENOISE_CHECK_BYTES;
 
 /// Separate labels keep measurements from one network out of another's estimate.
-fn check_memory(kind: rawtonic_onnx::ModelKind, file: &str) -> (&'static str, u64) {
-    match file {
-        rawtonic_denoise::ONNX_MODEL => ("AI Denoise GPU check (Full)", FULL_DENOISE_CHECK_BYTES),
+fn check_memory(kind: rawtonic_onnx::ModelKind, file: &str, class: Class, macos: bool) -> Request {
+    let measured = match file {
+        rawtonic_denoise::ONNX_MODEL => {
+            Some(("AI Denoise GPU check (Full)", FULL_DENOISE_CHECK_BYTES))
+        }
         rawtonic_denoise::FAST_ONNX_MODEL => {
-            ("AI Denoise GPU check (Fast)", FAST_DENOISE_CHECK_BYTES)
+            Some(("AI Denoise GPU check (Fast)", FAST_DENOISE_CHECK_BYTES))
         }
         rawtonic_denoise::XTRANS_ONNX_MODEL => {
-            ("AI Denoise GPU check (X-Trans)", XTRANS_DENOISE_CHECK_BYTES)
+            Some(("AI Denoise GPU check (X-Trans)", XTRANS_DENOISE_CHECK_BYTES))
         }
-        rawtonic_segment::SUBJECT_LOW_PEAK_FILENAME => {
-            ("subject GPU check (low peak)", UNMEASURED_GPU_CHECK_BYTES)
-        }
-        rawtonic_superres::CPU_ONNX_FILE => (
-            "super-resolution GPU check (CPU graph)",
-            UNMEASURED_GPU_CHECK_BYTES,
-        ),
-        rawtonic_superres::SINGLE_ONNX_FILE => (
-            "super-resolution GPU check (single graph)",
-            UNMEASURED_GPU_CHECK_BYTES,
-        ),
-        rawtonic_superres::GPU_ONNX_FILE => (
-            "super-resolution GPU check (FP16 graph)",
-            UNMEASURED_GPU_CHECK_BYTES,
-        ),
-        _ => (kind.name(), UNMEASURED_GPU_CHECK_BYTES),
+        _ => None,
+    };
+    if let Some((label, bytes)) = measured {
+        let request = Request::new(class, label, bytes);
+        return match (macos, class) {
+            (false, Class::Speculative) => request.only_when_it_fits().exclusive(),
+            (false, _) => request.only_when_it_fits(),
+            (true, _) => request,
+        };
     }
+    // Account for this work while it runs. Until measured, the estimate
+    // does not decide whether a model may be qualified for its GPU.
+    let label = match file {
+        rawtonic_segment::SUBJECT_LOW_PEAK_FILENAME => "subject GPU check (low peak)",
+        rawtonic_superres::CPU_ONNX_FILE => "super-resolution GPU check (CPU graph)",
+        rawtonic_superres::SINGLE_ONNX_FILE => "super-resolution GPU check (single graph)",
+        rawtonic_superres::GPU_ONNX_FILE => "super-resolution GPU check (FP16 graph)",
+        _ => kind.name(),
+    };
+    Request::new(class, label, UNMEASURED_GPU_CHECK_BYTES)
 }
 
-/// Idle checks go ahead only when they fit and yield to active work.
-fn idle_check_request(kind: rawtonic_onnx::ModelKind, file: &str) -> Request {
-    let (label, bytes) = check_memory(kind, file);
-    Request::new(Class::Speculative, label, bytes)
-        .only_when_it_fits()
-        .exclusive()
+fn hold_check_now(request: Request) -> rawtonic_onnx::CheckReservation {
+    let held = BROKER.hold_request(request, crate::memory_pressure::reading().app);
+    ensure_sampler();
+    Arc::new(held)
 }
 
 fn check_file<'a>(check: &rawtonic_onnx::IdleCheck<'a>) -> &'a str {
@@ -1086,9 +1089,17 @@ fn check_file<'a>(check: &rawtonic_onnx::IdleCheck<'a>) -> &'a str {
 fn hold_inline_check(
     check: &rawtonic_onnx::IdleCheck<'_>,
 ) -> Option<rawtonic_onnx::CheckReservation> {
-    let (label, bytes) = check_memory(check.kind, check_file(check));
+    let request = check_memory(
+        check.kind,
+        check_file(check),
+        Class::Asked,
+        cfg!(target_os = "macos"),
+    );
+    if !request.fits_only {
+        return Some(hold_check_now(request));
+    }
     reserve_blocking(
-        Request::new(Class::Asked, label, bytes).only_when_it_fits(),
+        request,
         || crate::load_cancel::load_cancelled().then_some("cancelled"),
         None,
         Some(Duration::from_secs(2)),
@@ -1103,7 +1114,7 @@ fn hold_inline_check(
 const IDLE_CHECK_WAIT: Duration = Duration::from_secs(60);
 
 /// `rawtonic_onnx::IdleCheckHold` for the app: an idle GPU check
-/// waits for its memory (`idle_check_request`), at most
+/// with a measured admission plan waits for its memory, at most
 /// `IDLE_CHECK_WAIT` before it is queued again behind the others, and holds
 /// it while it runs; the photographer's work stops it meanwhile (`stopped`)
 /// and, when it needs the room, while it runs (`stop`: it runs again when
@@ -1115,7 +1126,15 @@ fn hold_idle_check(
     stop: Arc<dyn Fn() + Send + Sync>,
 ) -> rawtonic_onnx::IdleCheckStart {
     use rawtonic_onnx::IdleCheckStart;
-    let request = idle_check_request(check.kind, check_file(check));
+    let request = check_memory(
+        check.kind,
+        check_file(check),
+        Class::Speculative,
+        cfg!(target_os = "macos"),
+    );
+    if !request.fits_only {
+        return IdleCheckStart::Now(Some(hold_check_now(request)));
+    }
     match reserve_blocking(
         request,
         || stopped().then_some("the photographer's work came first"),
@@ -4082,22 +4101,27 @@ mod tests {
                 XTRANS_DENOISE_CHECK_BYTES,
             ),
         ];
+        use rawtonic_onnx::ModelKind;
         let mut labels = std::collections::HashSet::new();
         for (file, bytes) in files {
-            let request = idle_check_request(rawtonic_onnx::ModelKind::Denoise, file);
+            let request = check_memory(ModelKind::Denoise, file, Class::Speculative, false);
             assert_eq!(request.need, bytes);
             assert!(labels.insert(request.label), "shared label for {file}");
             assert_eq!(request.class, Class::Speculative);
             assert!(request.fits_only && request.exclusive);
             assert_eq!(request.reserve, 0, "a click stops the check: no reserve");
+            let mac = check_memory(ModelKind::Denoise, file, Class::Speculative, true);
+            assert!(!mac.fits_only && !mac.exclusive);
         }
-        use rawtonic_onnx::ModelKind;
         for kind in ModelKind::ALL {
             if kind != ModelKind::Denoise {
-                let request = idle_check_request(kind, "");
-                assert!(labels.insert(request.label), "shared label for {kind:?}");
-                assert_eq!(request.need, UNMEASURED_GPU_CHECK_BYTES);
-                assert!(request.fits_only && request.exclusive);
+                let idle = check_memory(kind, "", Class::Speculative, false);
+                assert!(labels.insert(idle.label), "shared label for {kind:?}");
+                for class in [Class::Speculative, Class::Asked] {
+                    let request = check_memory(kind, "", class, false);
+                    assert_eq!(request.need, UNMEASURED_GPU_CHECK_BYTES);
+                    assert!(!request.fits_only && !request.exclusive);
+                }
             }
         }
         // Each figure covers what its check was measured to take.
