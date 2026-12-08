@@ -213,6 +213,7 @@ pub fn all_available_adjustments() -> HashSet<String> {
         "moirePattern",
         "fringeVersion",
         "defringeVersion",
+        "manualCaVersion",
         "bwVersion",
         "hslVersion",
         "colorGradingVersion",
@@ -234,7 +235,10 @@ pub fn all_available_adjustments() -> HashSet<String> {
 
 /// Copy/paste keys added later that belong to an existing key's tool:
 /// (key, the key whose choice it follows when settings are migrated).
-const TRAVELS_WITH: &[(&str, &str)] = &[("lutVersion", "lutPath")];
+const TRAVELS_WITH: &[(&str, &str)] = &[
+    ("lutVersion", "lutPath"),
+    ("manualCaVersion", "chromaticAberrationRedCyan"),
+];
 
 pub fn default_included_adjustments() -> HashSet<String> {
     let mut defaults = all_available_adjustments();

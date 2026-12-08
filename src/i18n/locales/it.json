@@ -5503,6 +5503,10 @@
           "ColorSpace": {
             "uncalibrated": "Non calibrato"
           },
+          "CustomRendered": {
+            "custom process": "Elaborazione personalizzata",
+            "normal process": "Elaborazione normale"
+          },
           "DigitalZoomRatio": {
             "unused": "Non utilizzato"
           },

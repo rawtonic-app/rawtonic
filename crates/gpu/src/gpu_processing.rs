@@ -4682,7 +4682,7 @@ struct FlareParams {
     _pad: [u32; 2],
 }
 
-const PREVIEW_PIPELINE_COUNT: usize = 1 << 38;
+const PREVIEW_PIPELINE_COUNT: usize = 1 << 39;
 /// The measured noise level above which the luminance noise reduction's
 /// edge-preserving pass fades in (shader.wgsl `LUMA_NR_EDGE_NOISE.x`).
 /// Exports of quieter photos, and of recipes without luminance noise
@@ -4713,7 +4713,8 @@ const LUMA_NR_EDGE_NOISE_START: f32 = 0.005;
 /// side level of tone version 25 34359738368, raised Shadows' smaller lift
 /// after lowered Exposure of tone version 26 68719476736, a built-in look
 /// before colour grading of LUT version 3 (black and white) or 4 (colour)
-/// 137438953472.
+/// 137438953472, manual chromatic aberration sampled between pixels
+/// 274877906944.
 const ALL_PREVIEW_FEATURES: usize = PREVIEW_PIPELINE_COUNT - 1;
 /// Contrast, Shadows, Whites or Blacks on the photo or a layer. With the
 /// relight bit, the costliest code for a cold NVIDIA driver cache to compile:
@@ -4881,6 +4882,12 @@ const SHADOWS_EXPOSURE_V26_FEATURE: usize = 68719476736;
 /// recipes that have one, so other recipes' pipelines keep the code they
 /// had.
 const SCENE_LOOK_FIRST_FEATURE: usize = 1 << 37;
+/// Manual chromatic aberration of `manualCaVersion` 2 (`CA_SUBPIXEL`,
+/// shader `apply_ca_correction`: red and blue read bilinearly), compiled
+/// only for recipes that move the sliders, so other recipes' pipelines keep
+/// the code they had (with the branch in every pipeline, Metal rounded a
+/// few pixels of photos without manual CA differently).
+const CA_SUBPIXEL_FEATURE: usize = 1 << 38;
 
 /// Slots per page of a [`VariantTable`]: features that differ only in the
 /// low bits (detail, noise reduction, tone, relight, sharpening responses)
@@ -4893,8 +4900,9 @@ const SCENE_LOOK_FIRST_FEATURE: usize = 1 << 37;
 /// to white (2^19) and vibrance version 3 (2^20) got one. Tone version
 /// 25's side level doubles the pages instead (2^16 empty `OnceLock`s), so
 /// every allocated page keeps its 2^20 slots (review r1 of SHBW1), and so
-/// do tone version 26's Shadows after lowered Exposure (2^17) and LUT
-/// versions 3 and 4's look before grading (2^18).
+/// do tone version 26's Shadows after lowered Exposure (2^17), LUT
+/// versions 3 and 4's look before grading (2^18) and manual CA version 2's
+/// sampling (2^19).
 const VARIANT_PAGE_BITS: u32 = 20;
 const VARIANT_PAGE_SLOTS: usize = 1 << VARIANT_PAGE_BITS;
 const VARIANT_PAGES: usize = PREVIEW_PIPELINE_COUNT / VARIANT_PAGE_SLOTS;
@@ -6227,11 +6235,11 @@ enum LargeBlur {
 /// scale of the sharpening radius, the chromatic aberration correction and
 /// the photo's base tone curve.
 #[derive(Clone, Copy, PartialEq, Eq)]
-struct DetailKey([u32; 103]);
+struct DetailKey([u32; 104]);
 
 impl DetailKey {
     fn of(global: &crate::image_processing::GlobalAdjustments) -> Self {
-        let mut key = [0u32; 103];
+        let mut key = [0u32; 104];
         // The mask view's cache holds the Masking factor, not colours.
         key[101] = u32::from(global.show_clipping == SHARPEN_VIEW_MASK);
         // Masking of sharpening response 7 reads the photo's base tone curve
@@ -6296,6 +6304,8 @@ impl DetailKey {
         // The luminance noise reduction's own noise level
         // (`lumaNoiseVersion` 3).
         key[102] = global.luma_nr_noise.to_bits();
+        // How manual CA samples the centre (`manualCaVersion`).
+        key[103] = global.ca_subpixel;
         Self(key)
     }
 
@@ -6485,6 +6495,16 @@ fn scene_look_first(adjustments: &AllAdjustments) -> bool {
     adjustments.global.has_lut == 1 && adjustments.global.lut_is_scene_referred == 2
 }
 
+/// Whether the manual chromatic aberration sliders move red or blue and
+/// sample between pixels (`manualCaVersion` 2; `ca_subpixel`), shader
+/// `CA_SUBPIXEL`.
+fn ca_subpixel(adjustments: &AllAdjustments) -> bool {
+    let global = &adjustments.global;
+    global.ca_subpixel != 0
+        && (global.chromatic_aberration_red_cyan.abs() > 0.000001
+            || global.chromatic_aberration_blue_yellow.abs() > 0.000001)
+}
+
 /// Whether the recipe raises Blacks or lowers Whites with tone version 25's
 /// side level beside strong edges, on the photo or a layer
 /// (`EDGE_LEVEL_V25`). Both read it only under the Camera Raw look (shader
@@ -6629,9 +6649,10 @@ fn dehaze_v3(adjustments: &AllAdjustments) -> bool {
 /// does), the path to white of render version 25 (2048: the base
 /// look's tone curve), raised Blacks' and lowered Whites' side level of
 /// tone version 25 (4096), raised Shadows' smaller lift after lowered
-/// Exposure of tone version 26 (8192) and a built-in look before colour
+/// Exposure of tone version 26 (8192), a built-in look before colour
 /// grading of LUT version 3 or 4 (16384: kept here so the general path of
-/// such recipes takes a feature pipeline with it).
+/// such recipes takes a feature pipeline with it) and manual chromatic
+/// aberration sampled between pixels (32768, likewise).
 fn tone_level(adjustments: &AllAdjustments) -> usize {
     usize::from(whites_v12(adjustments))
         | (usize::from(shadows_v13(adjustments)) << 1)
@@ -6648,10 +6669,11 @@ fn tone_level(adjustments: &AllAdjustments) -> usize {
         | (usize::from(edge_level_v25(adjustments)) << 12)
         | (usize::from(shadows_exposure_v26(adjustments)) << 13)
         | (usize::from(scene_look_first(adjustments)) << 14)
+        | (usize::from(ca_subpixel(adjustments)) << 15)
 }
 
 /// `tone_level`'s values (`Range2Pipelines`, `MIXER_FEATURE_SLOTS`).
-const TONE_LEVELS: usize = 32768;
+const TONE_LEVELS: usize = 65536;
 
 /// Whether lowered Whites of tone version 10 reads the small blur's mean log
 /// luminance (shader.wgsl whites_v10_offset), on the photo or a layer.
@@ -6991,6 +7013,11 @@ fn preview_features(adjustments: &AllAdjustments) -> usize {
         } else {
             0
         }
+        | if ca_subpixel(adjustments) {
+            CA_SUBPIXEL_FEATURE
+        } else {
+            0
+        }
         | if edge_level_v25(adjustments) {
             EDGE_LEVEL_V25_FEATURE
         } else {
@@ -7082,7 +7109,7 @@ fn sharpen_v8(adjustments: &AllAdjustments) -> bool {
 /// keeps the two caches apart), with response 8's code for its recipes.
 fn detail_slot_of(adjustments: &AllAdjustments) -> usize {
     if adjustments.global.show_clipping == SHARPEN_VIEW_MASK {
-        3 + usize::from(sharpen_v8(adjustments)) + detail_v12_offset(adjustments)
+        3 + usize::from(sharpen_v8(adjustments)) + detail_code_offset(adjustments)
     } else {
         detail_level(adjustments)
     }
@@ -7091,16 +7118,30 @@ fn detail_slot_of(adjustments: &AllAdjustments) -> usize {
 /// The detail pass's slot for a recipe's frames and exports
 /// (`GpuProcessor::detail_pipeline_slot`): its sharpening code
 /// (`sharpen_level`), with colour noise version 12's code in the slots from
-/// `DETAIL_V12_SLOT`.
+/// `DETAIL_V12_SLOT` and manual CA version 2's sampling from
+/// `DETAIL_CA_SLOT`.
 fn detail_level(adjustments: &AllAdjustments) -> usize {
-    sharpen_level(adjustments) + detail_v12_offset(adjustments)
+    sharpen_level(adjustments) + detail_code_offset(adjustments)
 }
 
 /// The first detail-pass slot with colour noise version 12's code
 /// (`COLOR_NR_V12`): slots 0–4 without it, 5–9 the same with it.
 const DETAIL_V12_SLOT: usize = 5;
+/// The first detail-pass slot with manual CA version 2's sampling of the
+/// centre (`CA_SUBPIXEL`): slots 0–9 without it, 10–19 the same with it.
+const DETAIL_CA_SLOT: usize = 2 * DETAIL_V12_SLOT;
 /// The detail pass's slot count.
-const DETAIL_SLOTS: usize = 2 * DETAIL_V12_SLOT;
+const DETAIL_SLOTS: usize = 2 * DETAIL_CA_SLOT;
+
+/// The slot offset of a recipe's colour noise and manual CA code.
+fn detail_code_offset(adjustments: &AllAdjustments) -> usize {
+    detail_v12_offset(adjustments)
+        + if ca_subpixel(adjustments) {
+            DETAIL_CA_SLOT
+        } else {
+            0
+        }
+}
 
 fn detail_v12_offset(adjustments: &AllAdjustments) -> usize {
     if color_nr_v12(adjustments) {
@@ -7292,7 +7333,7 @@ fn export_variant(
 /// `GpuProcessor::range2_pipelines`, one table per main output on the heap:
 /// inline, the tables of all outputs made `GpuProcessor` too large for a
 /// test thread's stack once the tone levels doubled to 32. The tone levels
-/// are a `Vec` of `TONE_LEVELS` entries (32768 since LUT version 3),
+/// are a `Vec` of `TONE_LEVELS` entries (65536 since manual CA version 2),
 /// each allocated on first use (`range2_tone_slots`): eagerly, every
 /// processor held 2,359,296 empty slots though a session uses a few.
 type Range2Pipelines = Vec<Range2OutputPipelines>;
@@ -8510,7 +8551,8 @@ fn compile_detail_pipeline(
     layout: &wgpu::PipelineLayout,
     slot: usize,
 ) -> Option<wgpu::ComputePipeline> {
-    let v12 = slot >= DETAIL_V12_SLOT;
+    let ca = slot >= DETAIL_CA_SLOT;
+    let v12 = slot % DETAIL_CA_SLOT >= DETAIL_V12_SLOT;
     let code = slot % DETAIL_V12_SLOT;
     let sharpen_v7 = code == 1 || code >= 3;
     let sharpen_v8 = code == 2 || code == 4;
@@ -8528,6 +8570,7 @@ fn compile_detail_pipeline(
                     ("SHARPEN_V8", if sharpen_v8 { 1.0 } else { 0.0 }),
                     ("SHARPEN_VIEW", if mask_view { 1.0 } else { 0.0 }),
                     ("COLOR_NR_V12", if v12 { 1.0 } else { 0.0 }),
+                    ("CA_SUBPIXEL", if ca { 1.0 } else { 0.0 }),
                 ],
                 ..Default::default()
             },
@@ -8929,6 +8972,7 @@ fn variant_constants(
         ("EDGE_LEVEL_V25", ((features >> 35) & 1) as f64),
         ("SHADOWS_EXPOSURE_V26", ((features >> 36) & 1) as f64),
         ("SCENE_LOOK_FIRST", ((features >> 37) & 1) as f64),
+        ("CA_SUBPIXEL", ((features >> 38) & 1) as f64),
     ];
     if deferred {
         constants.push(("DEFER_OUTPUT", 1.0));
@@ -11759,7 +11803,8 @@ impl GpuProcessor {
 
     /// Slot 0 plain, 1 with response 7's Masking, 2 with response 8, 3 the
     /// mask view (response 7's code), 4 the mask view with response 8's;
-    /// 5–9 the same with colour noise version 12's code (`DETAIL_V12_SLOT`).
+    /// 5–9 the same with colour noise version 12's code (`DETAIL_V12_SLOT`);
+    /// 10–19 the same with manual CA version 2's sampling (`DETAIL_CA_SLOT`).
     fn detail_pipeline_slot(&self, slot: usize) -> Option<&wgpu::ComputePipeline> {
         if self.detail_pipeline[slot].get().is_none() {
             self.detail_wanted[slot].set();
@@ -12382,6 +12427,7 @@ impl GpuProcessor {
                         ("EDGE_LEVEL_V25", on(tone & 4096 != 0)),
                         ("SHADOWS_EXPOSURE_V26", on(tone & 8192 != 0)),
                         ("SCENE_LOOK_FIRST", on(tone & 16384 != 0)),
+                        ("CA_SUBPIXEL", on(tone & 32768 != 0)),
                         ("HSL_V2", on(hsl)),
                         ("PRESENCE_V3", on(presence)),
                         ("DEHAZE_V2", on(dehaze)),

@@ -35,6 +35,8 @@ import RelightPatternPreview from './RelightPatternPreview';
 import RelightDirectionBall from './RelightDirectionBall';
 import AdjustmentControl from './AdjustmentControl';
 import { Invokes } from '../ui/AppProperties';
+import { isAiTaskCancelled, isDownloadFailed, notifyDownloadFailed } from '../../utils/aiErrors';
+import { errorMessage } from '../../shared/ipc/errors';
 
 // Double-click resets a light's slider to the value a new light starts with.
 const NEW_LIGHT = createRelightLight();
@@ -73,6 +75,9 @@ export default function StudioRelight({
   const [patternsOpen, setPatternsOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // The analysis failed because a model could not be downloaded: the tools'
+  // one sentence leads, the technical text stays below it (MODELDL1).
+  const [downloadFailed, setDownloadFailed] = useState(false);
   const [importError, setImportError] = useState<string | null>(null);
   const request = useRef(0);
   // A preset applied before the analysis knew the face: placed on it when
@@ -131,7 +136,14 @@ export default function StudioRelight({
         };
       });
     } catch (e) {
-      if (id === request.current) setError(errorText(e));
+      // A cancelled model download is no failure; a failed one says why in
+      // the tools' one sentence (the technical text stays in the log).
+      if (id === request.current && !isAiTaskCancelled(e)) {
+        setDownloadFailed(isDownloadFailed(e));
+        setError(errorMessage(e));
+        // Also in the Activity, with the technical text under Copy details.
+        if (isDownloadFailed(e)) notifyDownloadFailed(e);
+      }
     } finally {
       if (id === request.current) setBusy(false);
     }
@@ -470,7 +482,7 @@ export default function StudioRelight({
           )}
           {error !== null && (
             <p role="alert" className="studio-relight-help">
-              {t('studio.relight.error')}
+              {downloadFailed ? t('editor.ai.downloadFailed') : t('studio.relight.error')}
               {error && (
                 <>
                   <br />

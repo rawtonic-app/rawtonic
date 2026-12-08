@@ -505,7 +505,9 @@ pub async fn content_search_download(
             Some(&mut batch),
         )
         .await
-        .map_err(|e| format!("{e:#}"))?;
+        // Keeps its code: a failed download shows the tools' one sentence,
+        // a cancelled one nothing (MODELDL1).
+        .map_err(CommandError::chain)?;
     }
     start_content_index(directory, true, app_handle).await?;
     Ok(())

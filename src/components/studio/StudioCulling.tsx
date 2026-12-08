@@ -14,6 +14,7 @@ import { imageFlag } from '../../utils/culling';
 import { downloadSize } from '../../utils/contentSearch';
 import { downloadSearchModel, refreshContentStatus } from '../../hooks/useContentSearch';
 import { checkEyes } from '../../hooks/useEyeCheck';
+import { useEyesStore } from '../../store/useEyesStore';
 import { notify } from '../../activity/notify';
 import { errorMessage } from '../../shared/ipc/errors';
 import type { CullCriterion, ImageFile } from '../ui/AppProperties';
@@ -110,6 +111,9 @@ export function StudioCulling({ shown }: { shown?: ImageFile[] | null }) {
   );
   const contentOn = useSettingsStore((s) => !!s.appSettings?.contentSearch);
   const eyeCheck = useSettingsStore((s) => !!s.appSettings?.eyeCheck);
+  // Also while the check is on but its face models are missing (a failed or
+  // cancelled download): the button asks again.
+  const eyeModelsMissing = useEyesStore((s) => s.modelsMissing);
   const photos = useCullStore((s) => s.photos);
   const mark = useSessionBar((s) => s.mark);
   const openAutoStack = useAutoStackDialog((s) => s.open);
@@ -219,7 +223,7 @@ export function StudioCulling({ shown }: { shown?: ImageFile[] | null }) {
                   <Icon size={12} aria-hidden="true" />
                   <span>{name}</span>
                 </label>
-                {criterion === 'eyesClosed' && !eyeCheck ? (
+                {criterion === 'eyesClosed' && (!eyeCheck || eyeModelsMissing) ? (
                   <button type="button" className="studio-culling-eyes" onClick={() => void checkEyes(directory)}>
                     {t('studio.culling.checkEyes')}
                   </button>

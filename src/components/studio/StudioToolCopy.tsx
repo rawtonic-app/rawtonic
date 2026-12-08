@@ -63,6 +63,9 @@ export const COPIED_ALONG: Partial<Record<string, string[]>> = {
   // Defringe means what the recipe's fringe detector makes of it.
   defringePurpleAmount: ['defringeVersion'],
   defringeGreenAmount: ['defringeVersion'],
+  // Manual CA means what the recipe's sampling makes of it.
+  chromaticAberrationRedCyan: ['manualCaVersion'],
+  chromaticAberrationBlueYellow: ['manualCaVersion'],
   // The sharpening means what the recipe's sharpening response makes of it.
   sharpness: ['sharpenVersion'],
   sharpnessThreshold: ['sharpenVersion'],

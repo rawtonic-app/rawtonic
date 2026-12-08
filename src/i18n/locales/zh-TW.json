@@ -5146,6 +5146,10 @@
           "ColorSpace": {
             "uncalibrated": "未校準"
           },
+          "CustomRendered": {
+            "custom process": "自訂處理",
+            "normal process": "一般處理"
+          },
           "DigitalZoomRatio": {
             "unused": "未使用"
           },
