@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+// @ts-expect-error node:fs is untyped in the frontend tsconfig
 import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
 import { afterEach, beforeAll, expect, it, vi } from 'vitest';
 import { toast } from 'react-toastify';
 import AppNotices from './AppNotices';
@@ -128,7 +128,7 @@ it('a modal dialog that the host itself holds (release notes of the update notic
 it('marks the host while a dialog holds it, and the notices then keep to the bottom left, clear of its buttons (TOPL2)', async () => {
   // The studio's own rules, as the notices render with them.
   const style = document.createElement('style');
-  style.textContent = readFileSync(resolve(__dirname, '../studio/studio.css'), 'utf8');
+  style.textContent = readFileSync('src/components/studio/studio.css', 'utf8') as string;
   document.head.appendChild(style);
   render(<AppNotices />);
   const host = topLayerHost();
