@@ -407,5 +407,55 @@
         "lutIsSceneReferred"
       ]
     ]
+  },
+  {
+    "name": "a style's look only moved to the current reading since (LOOKGR2) goes back whole",
+    "recipe": {
+      "lutPath": "/looks/style.cube",
+      "lutIsSceneReferred": true,
+      "lutVersion": 4,
+      "exposure": 0.5,
+      "appliedStyle": {
+        "id": "s",
+        "amount": 100,
+        "changes": [
+          {
+            "path": [
+              "lutPath"
+            ],
+            "from": "/looks/own.cube",
+            "to": "/looks/style.cube"
+          },
+          {
+            "path": [
+              "lutIsSceneReferred"
+            ],
+            "from": true,
+            "to": true
+          },
+          {
+            "path": [
+              "lutVersion"
+            ],
+            "from": 2,
+            "to": 3
+          },
+          {
+            "path": [
+              "exposure"
+            ],
+            "from": 0,
+            "to": 0.5
+          }
+        ]
+      }
+    },
+    "reverted": {
+      "lutPath": "/looks/own.cube",
+      "lutIsSceneReferred": true,
+      "lutVersion": 2,
+      "exposure": 0
+    },
+    "kept": []
   }
 ]

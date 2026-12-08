@@ -401,11 +401,13 @@ export function useEditAllSelected(enabled: boolean, selection: string[]) {
       }
       // A LUT choice goes whole: its reading (which a new edit has already,
       // so the diff may leave it out) with its file, and a reading changed
-      // on its own only with the primary's LUT. A reading the edit moved
-      // its look to (black and white turned on, grading or vignette set:
-      // `withCurrentLookReading`) is no LUT choice and stays the primary's.
+      // on its own only with the primary's LUT. A reading moved with an edit
+      // of another setting (`promoteLookReading`, or that edit's undo) is no
+      // LUT choice: the others move their own looks by the same rule. A
+      // reading changed alone is a LUT chosen again (review r2 of LOOKGR2).
       const diff = changedCopyableKeys(previous.adjustments, state.adjustments);
-      if (onlyLookReadingMoved(previous.adjustments, state.adjustments)) delete diff.lutVersion;
+      const withAnotherSetting = Object.keys(diff).some((key) => !key.startsWith('lut'));
+      if (withAnotherSetting && onlyLookReadingMoved(previous.adjustments, state.adjustments)) delete diff.lutVersion;
       const changed = withLutSelection(diff, state.adjustments);
       // A setting the primary no longer has (As Shot over a custom white
       // balance) is taken away from the others too: `null` reaches them.

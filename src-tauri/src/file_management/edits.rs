@@ -1188,17 +1188,18 @@ fn pasted_into_with(
             map.entry(key.clone()).or_insert_with(|| value.clone());
         }
     }
-    // A built-in look of an older reading that renders alike in the current
-    // one moves to it before the paste, so black and white, grading or a
-    // vignette pasted onto it render as on the photograph they come from
-    // (each photograph by its own look; a pasted LUT choice brings its own).
-    rawtonic_engine::recipe_versions::promote_look_reading(&mut new_adjustments);
     let previous = new_adjustments.clone();
     // The style before replaces or removes: the photograph as it was without it.
     let reverted = style.map(|_| {
         applied_style::revert(&mut new_adjustments);
         new_adjustments.clone()
     });
+    // Then a built-in look of an older reading that renders alike in the
+    // current one moves to it, so black and white, grading or a vignette
+    // pasted onto it render as on the photograph they come from (each
+    // photograph by its own look; a pasted LUT choice brings its own; the
+    // editor's preview and paste do the same, `presetPreview`, `pastedOpen`).
+    rawtonic_engine::recipe_versions::promote_look_reading(&mut new_adjustments);
 
     // In this photograph's responses: Whites carried without a tone version
     // and Blacks mean the amount they render, and a version key stays the
@@ -2935,6 +2936,55 @@ mod tests {
         hidden["vignetteAmount"] = serde_json::json!(-30);
         let bw = paste(&hidden, serde_json::json!({"blackAndWhite": true}), None);
         assert_eq!(bw["lutVersion"], 3);
+        // A style replacing one whose vignette the old reading hid: the old
+        // style goes back first, then the look moves (review r2 of LOOKGR2:
+        // as the editor's hover preview shows it). Taking it back again
+        // restores the photograph's own reading.
+        let style = |remove: bool| StyleOp {
+            id: "s2".into(),
+            remove,
+        };
+        let mut styled = old(3);
+        let before = styled.clone();
+        styled["vignetteAmount"] = serde_json::json!(-40);
+        rawtonic_engine::applied_style::record(
+            &before,
+            &mut styled,
+            &serde_json::json!({"vignetteAmount": -40}),
+            "s1",
+            100.0,
+        );
+        let grading = serde_json::json!({"colorGrading": {"midtones": {"hue": 40, "saturation": 30, "luminance": 0}}});
+        let replaced = pasted_into(
+            styled.clone(),
+            &None,
+            "/nowhere/photo.CR3",
+            source,
+            &grading,
+            None,
+            Some(&style(false)),
+            None,
+            None,
+        )
+        .unwrap();
+        assert_eq!(replaced["vignetteAmount"], 0);
+        assert_eq!(replaced["lutVersion"], LUT_VERSION);
+        let removed = pasted_into(
+            replaced,
+            &None,
+            "/nowhere/photo.CR3",
+            source,
+            &serde_json::json!({}),
+            None,
+            Some(&style(true)),
+            None,
+            None,
+        )
+        .unwrap();
+        assert!(removed.get("colorGrading").is_none(), "{removed}");
+        // The photograph as it was before the second style, its look's
+        // reading moved (it renders alike: no grading, no vignette).
+        assert_eq!(removed["lutVersion"], LUT_VERSION);
         // Photographs without a built-in look keep theirs.
         let display =
             serde_json::json!({"lutPath": "/a.cube", "lutIsSceneReferred": false, "lutVersion": 2});

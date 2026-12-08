@@ -430,6 +430,20 @@ describe('Edit all selected', () => {
     expect(again).toMatchObject({ lutPath: '/res/Warm 200.cube', lutVersion: LUT_VERSION });
   });
 
+  it('sends the same look chosen again on a primary whose reading could move, whole (review r2 of LOOKGR2)', async () => {
+    // An old look that renders alike in the current reading, chosen again:
+    // only its reading changes, and that is a LUT choice for all.
+    const look = { lutPath: '/res/Warm 200.cube', lutIsSceneReferred: true, lutVersion: 3 };
+    useEditorStore.setState((state) => ({ adjustments: { ...state.adjustments, ...look } as Adjustments }));
+    renderHook(() => useEditAllSelected(true, selection));
+    edit({ lutVersion: LUT_VERSION });
+    await act(async () => {
+      vi.advanceTimersByTime(EDIT_ALL_SETTLE_MS + 10);
+    });
+    const sent = (pasted() as { adjustments: Partial<Adjustments> }[]).at(-1)!.adjustments;
+    expect(sent).toMatchObject({ lutPath: '/res/Warm 200.cube', lutVersion: LUT_VERSION });
+  });
+
   it("does not send the primary's look with the undo of an edit that moved its reading (review r1 of LOOKGR1)", async () => {
     const look = { lutPath: '/res/Warm 200.cube', lutIsSceneReferred: true, lutVersion: 3 };
     useEditorStore.setState((state) => ({ adjustments: { ...state.adjustments, ...look } as Adjustments }));

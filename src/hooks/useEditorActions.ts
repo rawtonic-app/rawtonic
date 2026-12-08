@@ -580,15 +580,17 @@ export function pastedOpen(
       ? openedRecipe
       : null;
   const saved = opened ? (opened.saved as Adjustments | null) : current;
-  // An old built-in look that renders alike in the current reading moves to
-  // it first, as the backend does with the others (`pasted_into_with`); a
-  // pasted LUT choice brings its own.
-  let base = saved && !(saved as { is_null?: boolean }).is_null ? promoteLookReading(saved) : null;
+  let base = saved && !(saved as { is_null?: boolean }).is_null ? saved : null;
 
   // A style replaces the last applied one (`appliedStyle`): onto the photo
   // with that one taken back, as the backend applies it to the others.
   const reverted = style && base ? revertStyle(base) : null;
   if (reverted) base = reverted.recipe;
+  // Then an old built-in look that renders alike in the current reading
+  // moves to it, as the backend does with the others (`pasted_into_with`)
+  // and the hover preview shows (`presetPreview`); a pasted LUT choice
+  // brings its own.
+  if (base) base = promoteLookReading(base);
   // In the responses of the recipe they go onto, after the style before is
   // taken back (as the backend writes the others): carried Whites, and the
   // version keys something the paste leaves renders with (pastedVersions.ts).
