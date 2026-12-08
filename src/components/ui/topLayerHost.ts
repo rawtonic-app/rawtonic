@@ -21,7 +21,8 @@
  * footer instead of covering it (studio.css). A notice then covers only the
  * dialog's content, for the 3 to 8 s it shows.
  */
-const FOOTERS = 'footer, .studio-dialog-footer';
+/** A dialog's button row: a `<footer>` or any `*-footer` class (studio-, session-dialog-footer). */
+const FOOTERS = 'footer, [class*="-footer"]';
 const CLEARANCE = '--notices-clearance';
 /** Gap kept between a notice and the footer or the window's edge, in px. */
 const GAP = 8;

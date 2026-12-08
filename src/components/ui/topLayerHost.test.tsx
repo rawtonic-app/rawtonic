@@ -163,6 +163,18 @@ it('stands the notices above the dialog footer while a dialog is open, so they n
   expect(host.style.getPropertyValue('--notices-clearance')).toBe('');
 });
 
+it('finds the button row of the session dialogs (Import) by its class too (TOPL2)', async () => {
+  render(<AppNotices />);
+  const host = topLayerHost();
+  const dialog = openDialog();
+  const row = document.createElement('div');
+  row.className = 'session-dialog-footer';
+  row.getBoundingClientRect = () => ({ top: 700, height: 40, bottom: 740 }) as DOMRect;
+  dialog.appendChild(row);
+  await waitFor(() => expect(host.parentElement).toBe(dialog));
+  expect(host.style.getPropertyValue('--notices-clearance')).toBe('76px');
+});
+
 it('keeps the corner clearance when the dialog has no footer', async () => {
   render(<AppNotices />);
   const host = topLayerHost();
