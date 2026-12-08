@@ -558,9 +558,46 @@ pub async fn sync_dust_spots(
     Ok(DustSync { batch, skipped })
 }
 
+/// The spots of `next` the editor's geometry edit (`previous` → `next`, a
+/// turn, flip or straightening) carries along with the photo, exactly as the
+/// engine carries them for a paste (`keep_spots_on_photo`): the editor's own
+/// carry cannot compute the lens and perspective warp, which decides where a
+/// heal stands and how wide it is in the photo. None: nothing moved.
+#[tauri::command]
+pub async fn carry_spots_for_geometry(
+    previous: Value,
+    next: Value,
+    width: f64,
+    height: f64,
+) -> Option<Value> {
+    carried_spots(&previous, next, (width, height))
+}
+
+fn carried_spots(previous: &Value, mut next: Value, size: (f64, f64)) -> Option<Value> {
+    keep_spots_on_photo(previous, &mut next, Some(size)).then(|| next["spots"].take())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The editor's geometry edit on a photo with a warp and a quarter turn
+    /// gets the engine's numbers, radius included (G50SP2).
+    #[test]
+    fn the_editors_geometry_edit_carries_spots_as_the_engine_does() {
+        let spot = serde_json::json!([{"x": 150.0, "y": 60.0, "radius": 10.0, "sourceX": 110.0, "sourceY": 60.0}]);
+        let previous = serde_json::json!({"transformAspect": 50.0, "spots": spot});
+        let mut next = previous.clone();
+        next["orientationSteps"] = serde_json::json!(1);
+        let size = (200.0, 120.0);
+        let carried = carried_spots(&previous, next.clone(), size).unwrap();
+        let mut expected = next.clone();
+        assert!(keep_spots_on_photo(&previous, &mut expected, Some(size)));
+        assert_eq!(carried, expected["spots"]);
+        assert!((carried[0]["radius"].as_f64().unwrap() - 10.0).abs() > 0.3);
+        // No geometry change: nothing to carry.
+        assert!(carried_spots(&previous, previous.clone(), size).is_none());
+    }
 
     #[test]
     fn synced_dust_starts_a_never_edited_photos_edit_as_other_batch_edits_do() {

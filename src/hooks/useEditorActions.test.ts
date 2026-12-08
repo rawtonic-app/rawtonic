@@ -43,7 +43,7 @@ import { revertStyle, withStyleAmount } from '../utils/appliedStyle';
 import { useCopySettingsDialog } from '../components/studio/CopySettingsDialog';
 import { AppSettings, Invokes, Panel } from '../components/ui/AppProperties';
 import { cropModeBox } from '../utils/viewerDisplay';
-import { COMMIT_INTERVAL_MS, registerSliderDraftRenderer } from '../utils/sliderDraft';
+import { COMMIT_INTERVAL_MS, draftFor, flushSliderDraft, registerSliderDraftRenderer } from '../utils/sliderDraft';
 import { cropEditCancelled, cropGestureEnded, cropGestureStarted } from '../utils/cropGesture';
 
 import { PHOTO_WRITES_SETTLED } from '../utils/photoWrites';
@@ -576,6 +576,91 @@ describe('canvas edits (crop, straighten, drawn masks) in the history', () => {
     act(() => select('/first.dng'));
     act(() => updateAdjustments((prev) => prev));
     expect(useEditorStore.getState().historyPending).toBe(false);
+  });
+});
+
+describe('heal spots follow a turn of the editor with the engine numbers (G50SP2)', () => {
+  const spot = { x: 150, y: 60, radius: 10, sourceX: 110, sourceY: 60 };
+  const exact = [{ ...spot, x: 61, y: 151, radius: 12.5 }];
+  const withSpots = () => {
+    const adjustments = { ...INITIAL_ADJUSTMENTS, transformAspect: 50, spots: [spot] } as never;
+    useEditorStore.setState({ adjustments, history: [adjustments], historyIndex: 0 });
+  };
+
+  it('replaces the editor carry by the backend carry, in the recipe and its history step', async () => {
+    withSpots();
+    act(() => updateAdjustments({ orientationSteps: 1 }));
+    // Carried at once as the editor can (no warp), the engine's answer follows.
+    const carried = useEditorStore.getState().adjustments.spots;
+    expect(carried).not.toEqual([spot]);
+    act(() => debouncedSetHistory.flush());
+    await act(async () => {});
+    const call = vi.mocked(invoke).mock.calls.find(([command]) => command === Invokes.CarrySpotsForGeometry)!;
+    expect(call[1]).toMatchObject({ width: 4000, height: 3000, next: { orientationSteps: 1 } });
+    await finish(Invokes.CarrySpotsForGeometry, exact);
+    expect(useEditorStore.getState().adjustments.spots).toEqual(exact);
+    expect(useEditorStore.getState().history.at(-1)?.spots).toEqual(exact);
+    expect(useEditorStore.getState().history).toHaveLength(2);
+  });
+
+  it('corrects the draft of a straighten drag when the answer comes before its commit', async () => {
+    vi.useFakeTimers();
+    const unregister = registerSliderDraftRenderer(() => true);
+    withSpots();
+    useEditorStore.setState({ isSliderDragging: true });
+    act(() => updateAdjustments({ rotation: 5 }));
+    const draft = draftFor('/first.dng')!;
+    expect(draft.spots).not.toEqual([spot]);
+    await act(async () => {});
+    vi.useRealTimers();
+    await finish(Invokes.CarrySpotsForGeometry, exact);
+    expect(draftFor('/first.dng')?.spots).toEqual(exact);
+    useEditorStore.setState({ isSliderDragging: false });
+    act(() => flushSliderDraft());
+    expect(useEditorStore.getState().adjustments.spots).toEqual(exact);
+    unregister();
+  });
+
+  it('carries every move of a straighten drag from the recipe the drag started with', async () => {
+    vi.useFakeTimers();
+    const unregister = registerSliderDraftRenderer(() => true);
+    withSpots();
+    useEditorStore.setState({ isSliderDragging: true });
+    act(() => updateAdjustments({ rotation: 5 }));
+    act(() => updateAdjustments({ rotation: 10 }));
+    await act(async () => {});
+    vi.useRealTimers();
+    const calls = vi
+      .mocked(invoke)
+      .mock.calls.filter(([command]) => command === Invokes.CarrySpotsForGeometry)
+      .map(([, args]) => args as { previous: Adjustments; next: Adjustments });
+    expect(calls).toHaveLength(2);
+    // Both start from the pointer-down recipe (its own spots, no turn), so the
+    // drag ends where one jump to 10 degrees would, not on the first draft's
+    // inexact numbers.
+    for (const call of calls) {
+      expect(call.previous.spots).toEqual([spot]);
+      expect(call.previous.rotation).toBe(0);
+    }
+    expect(calls.map((call) => call.next.rotation)).toEqual([5, 10]);
+    const [, final] = pending.filter((request) => request.command === Invokes.CarrySpotsForGeometry);
+    final.settled = true;
+    await act(async () => final.resolve(exact));
+    expect(draftFor('/first.dng')?.spots).toEqual(exact);
+    useEditorStore.setState({ isSliderDragging: false });
+    act(() => flushSliderDraft());
+    expect(useEditorStore.getState().adjustments.spots).toEqual(exact);
+    unregister();
+  });
+
+  it('drops an answer once the recipe has moved on', async () => {
+    withSpots();
+    act(() => updateAdjustments({ orientationSteps: 1 }));
+    await act(async () => {});
+    act(() => updateAdjustments({ orientationSteps: 2 }));
+    const moved = useEditorStore.getState().adjustments.spots;
+    await finish(Invokes.CarrySpotsForGeometry, exact);
+    expect(useEditorStore.getState().adjustments.spots).toEqual(moved);
   });
 });
 

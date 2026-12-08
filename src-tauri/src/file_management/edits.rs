@@ -952,7 +952,7 @@ pub async fn apply_adjustments_to_paths(
                     }
                     let bytes = fs::read(&source_path).ok()?;
                     let name = source_path.to_string_lossy();
-                    let size = decoded_photo_size(&bytes, &name, &source_path, &settings)?;
+                    let size = decoded_photo_size(&bytes, &name, path, &source_path, &settings)?;
                     let mut resolved = adjustments.clone();
                     crate::preset_converter::place_lightroom_geometry(
                         &mut resolved,
@@ -990,7 +990,13 @@ pub async fn apply_adjustments_to_paths(
                     lens_db.as_deref(),
                 )?;
                 if let Some(previous) = previous {
-                    carry_spots_after_paste(&previous, &mut metadata, source_path, &settings);
+                    carry_spots_after_paste(
+                        path,
+                        &previous,
+                        &mut metadata,
+                        source_path,
+                        &settings,
+                    )?;
                 }
                 Ok(metadata)
             },
@@ -1003,21 +1009,34 @@ pub async fn apply_adjustments_to_paths(
 }
 
 /// The photo's size from its decode (the full frame: a fast decode's size
-/// is scaled back).
+/// is scaled back). `variant_path` is the photo as the library names it (a
+/// virtual copy's path): the copy's own frame version decides what is
+/// decoded, as it does for its render.
 fn decoded_photo_size(
     bytes: &[u8],
     name: &str,
+    variant_path: &str,
     source_path: &Path,
     settings: &crate::app_settings::AppSettings,
 ) -> Option<(f64, f64)> {
-    let image =
-        crate::image_loader::load_base_image_from_bytes(bytes, name, true, settings, None).ok()?;
+    let variant = crate::image_loader::stored_decode_variant(variant_path);
+    let (image, _) = crate::image_loader::load_base_image_measured_for(
+        bytes,
+        name,
+        true,
+        settings,
+        None,
+        None,
+        None,
+        Some(variant),
+    )
+    .ok()?;
     let factor = if is_raw_file(source_path) {
         crate::raw_processing::get_fast_demosaic_scale_factor(
             bytes,
             image.width(),
             image.height(),
-            crate::image_loader::stored_decode_variant(name).frame,
+            variant.frame,
         )
     } else {
         1.0
@@ -1031,14 +1050,17 @@ fn decoded_photo_size(
 /// A paste, sync or preset that moves a photo's geometry carries its heal
 /// and clone spots with it (`keep_spots_on_photo`), which needs the photo's
 /// size: decoded only for a photo that has spots and whose geometry the
-/// paste changes. Without a readable original (an evicted placeholder) the
-/// spots stay as they were.
+/// paste changes. An evicted cloud original is not downloaded for it: the
+/// size its previews cached is used, and without one (or with an original
+/// that cannot be read) the photo is refused, so no spot is left where its
+/// dust no longer is.
 fn carry_spots_after_paste(
+    path: &str,
     previous: &Value,
     metadata: &mut ImageMetadata,
     source_path: &Path,
     settings: &crate::app_settings::AppSettings,
-) {
+) -> Result<(), String> {
     let has_spots = previous
         .get("spots")
         .and_then(Value::as_array)
@@ -1048,16 +1070,40 @@ fn carry_spots_after_paste(
             == rawtonic_engine::mask_generation::SourceGeometry::from_adjustments(
                 &metadata.adjustments,
             )
-        || crate::file_management::is_cloud_placeholder(source_path)
     {
-        return;
+        return Ok(());
     }
-    let Ok(bytes) = fs::read(source_path) else {
-        return;
+    let refusal = || {
+        cloud_or_unreadable_refusal(
+            path,
+            crate::file_management::is_cloud_placeholder(source_path),
+        )
     };
-    let name = source_path.to_string_lossy();
-    let size = decoded_photo_size(&bytes, &name, source_path, settings);
-    rawtonic_engine::spot_removal::keep_spots_on_photo(previous, &mut metadata.adjustments, size);
+    let size = if crate::file_management::is_cloud_placeholder(source_path) {
+        let is_copy = parse_virtual_path(path).0 != Path::new(path);
+        crate::preview_proxy::frame_size(source_path, settings, is_copy.then_some(previous))
+            .map(|(w, h)| (f64::from(w), f64::from(h)))
+    } else {
+        let bytes = fs::read(source_path).map_err(|_| refusal())?;
+        let name = source_path.to_string_lossy();
+        decoded_photo_size(&bytes, &name, path, source_path, settings)
+    };
+    let size = size.ok_or_else(refusal)?;
+    rawtonic_engine::spot_removal::keep_spots_on_photo(
+        previous,
+        &mut metadata.adjustments,
+        Some(size),
+    );
+    Ok(())
+}
+
+fn cloud_or_unreadable_refusal(path: &str, in_cloud: bool) -> String {
+    const WHAT: &str = "a turn, flip or straightening to a photo with heal spots";
+    if in_cloud {
+        cloud_refusal(path, WHAT)
+    } else {
+        format!("{path}: the original cannot be read, so its heal spots cannot follow {WHAT}")
+    }
 }
 
 /// Change only the frame's highlight, including for recipes with older keys
@@ -2436,50 +2482,104 @@ fn preloaded_source_matches_recipe(
 mod tests {
     use super::*;
     use rawtonic_engine::lens_recipe::{LENS_PROFILE_FOR, LENS_UNRESOLVED, lens_profile_stamp};
+    use std::path::PathBuf;
 
-    /// A paste or sync that straightens or turns a photo with a heal moves
-    /// the heal with the photo (G50SP1); without a readable original the
-    /// spots stay as they were.
-    #[test]
-    fn a_paste_that_moves_the_geometry_carries_the_photos_spots() {
-        let temp = tempfile::tempdir().unwrap();
-        let path = temp.path().join("dust.png");
+    fn dust_photo(dir: &Path) -> PathBuf {
+        let path = dir.join("dust.png");
         image::RgbImage::from_pixel(200, 120, image::Rgb([90, 90, 90]))
             .save(&path)
             .unwrap();
-        let spot = serde_json::json!([
+        path
+    }
+
+    fn dust_spot() -> Value {
+        serde_json::json!([
             {"x": 150.0, "y": 60.0, "radius": 10.0, "sourceX": 110.0, "sourceY": 60.0}
-        ]);
-        let previous = serde_json::json!({"spots": spot});
-        let settings = crate::app_settings::AppSettings::default();
-        let pasted = |rotation: f64| {
-            let mut metadata = ImageMetadata {
-                adjustments: serde_json::json!({"rotation": rotation, "spots": spot}),
-                ..Default::default()
-            };
-            carry_spots_after_paste(&previous, &mut metadata, &path, &settings);
-            metadata.adjustments
-        };
-        let moved = pasted(20.0);
-        let (x, y) = (
-            moved["spots"][0]["x"].as_f64().unwrap(),
-            moved["spots"][0]["y"].as_f64().unwrap(),
-        );
-        assert!((x - 150.0).abs() > 5.0 || (y - 60.0).abs() > 5.0, "{moved}");
-        // No change of geometry: the spots are exactly as they were.
-        assert_eq!(pasted(0.0)["spots"], spot);
-        // An original that cannot be read: nothing moves.
-        let mut missing = ImageMetadata {
-            adjustments: serde_json::json!({"rotation": 20.0, "spots": spot}),
+        ])
+    }
+
+    /// `carry_spots_after_paste` for a photo with the dust spot, pasted
+    /// `rotation` degrees of straightening.
+    fn pasted_spots(path: &str, source: &Path, rotation: f64) -> Result<Value, String> {
+        let previous = serde_json::json!({"spots": dust_spot()});
+        let mut metadata = ImageMetadata {
+            adjustments: serde_json::json!({"rotation": rotation, "spots": dust_spot()}),
             ..Default::default()
         };
         carry_spots_after_paste(
+            path,
             &previous,
-            &mut missing,
-            &temp.path().join("gone.png"),
-            &settings,
+            &mut metadata,
+            source,
+            &crate::app_settings::AppSettings::default(),
+        )?;
+        Ok(metadata.adjustments)
+    }
+
+    fn spot_moved(recipe: &Value) -> bool {
+        let (x, y) = (
+            recipe["spots"][0]["x"].as_f64().unwrap(),
+            recipe["spots"][0]["y"].as_f64().unwrap(),
         );
-        assert_eq!(missing.adjustments["spots"], spot);
+        (x - 150.0).abs() > 5.0 || (y - 60.0).abs() > 5.0
+    }
+
+    /// A paste or sync that straightens or turns a photo with a heal moves
+    /// the heal with the photo (G50SP1); a photo whose original cannot be
+    /// read is refused (G50SP2), never left with spots in the wrong place.
+    #[test]
+    fn a_paste_that_moves_the_geometry_carries_the_photos_spots() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = dust_photo(temp.path());
+        let name = path.to_string_lossy().to_string();
+        assert!(spot_moved(&pasted_spots(&name, &path, 20.0).unwrap()));
+        // No change of geometry: the spots are exactly as they were.
+        assert_eq!(
+            pasted_spots(&name, &path, 0.0).unwrap()["spots"],
+            dust_spot()
+        );
+        // An original that cannot be read: refused.
+        let gone = temp.path().join("gone.png");
+        let error = pasted_spots(&gone.to_string_lossy(), &gone, 20.0).unwrap_err();
+        assert!(error.contains("cannot be read"), "{error}");
+    }
+
+    /// An evicted original is not downloaded: the size its previews cached
+    /// carries the spots, and without one the photo is refused (G50SP2).
+    #[test]
+    fn an_evicted_original_carries_spots_by_its_cached_size_or_is_refused() {
+        // In a session, where the previews have their folder.
+        let (_temp, paths) = session_with_photos(1);
+        let name = paths[0].clone();
+        let (path, _) = parse_virtual_path(&name);
+        in_cloud(&name);
+        let error = pasted_spots(&name, &path, 20.0).unwrap_err();
+        assert!(error.contains("in the cloud"), "{error}");
+        // Nothing to carry without a geometry change: no refusal.
+        assert_eq!(
+            pasted_spots(&name, &path, 0.0).unwrap()["spots"],
+            dust_spot()
+        );
+        let settings = crate::app_settings::AppSettings::default();
+        let variant = crate::image_loader::stored_decode_variant(&name);
+        let frame = image::DynamicImage::ImageRgb32F(image::Rgb32FImage::from_pixel(
+            200,
+            120,
+            image::Rgb([0.2, 0.2, 0.2]),
+        ));
+        // A Standard preview alone names the frame's size too.
+        crate::preview_proxy::write(&path, &frame, 100, &settings, variant, None).unwrap();
+        assert!(spot_moved(&pasted_spots(&name, &path, 20.0).unwrap()));
+    }
+
+    /// A virtual copy is carried by its own path (its frame version decides
+    /// the decode), as the master is.
+    #[test]
+    fn a_paste_to_a_virtual_copy_carries_its_spots() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = dust_photo(temp.path());
+        let copy = format!("{}?vc=c0ffee", path.to_string_lossy());
+        assert!(spot_moved(&pasted_spots(&copy, &path, 20.0).unwrap()));
     }
 
     #[test]

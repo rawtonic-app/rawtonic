@@ -1414,6 +1414,27 @@ pub fn full_size(
     })
 }
 
+/// The full decode's size of `source` as a current preview header records
+/// it (a Standard preview as well as a 1:1 proxy: both name the size of the
+/// frame they were made from), read without the original.
+pub fn frame_size(
+    source: &Path,
+    settings: &AppSettings,
+    recipe: Option<&Value>,
+) -> Option<(u32, u32)> {
+    [ProxyKind::Full, ProxyKind::Standard]
+        .into_iter()
+        .find_map(|kind| {
+            preview_paths(source, kind, recipe).find_map(|path| {
+                let header = read_header(&path)?;
+                (header.full_width > 0
+                    && header.full_height > 0
+                    && header_is_current(&header, source, kind, settings, recipe))
+                .then_some((header.full_width, header.full_height))
+            })
+        })
+}
+
 /// Part of a 1:1 proxy: columns `col0..col0 + cols` of RGB rows `row0..`
 /// of the full-resolution frame `width` × `height`.
 pub struct ProxyRows {
