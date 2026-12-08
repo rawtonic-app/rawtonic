@@ -24,6 +24,7 @@ import { debouncedSetHistory, useEditorStore } from '../store/useEditorStore';
 import { aiMaskModeKey, type AiMaskModeKind, useProcessStore } from '../store/useProcessStore';
 import { useUIStore } from '../store/useUIStore';
 import { useEditorActions } from './useEditorActions';
+import { updateDraft } from '../utils/sliderDraft';
 import { Adjustments, INITIAL_MASK_ADJUSTMENTS, MaskContainer, Coord } from '../utils/adjustments';
 import { SubMask } from '../components/panel/right/Masks';
 import { Invokes, Panel } from '../components/ui/AppProperties';
@@ -640,6 +641,9 @@ function discardFailedMask(path: string, subMaskId: string) {
     );
   if (holdsMask(editor.adjustments) || editor.history.some(holdsMask)) return;
   editor.patchesSentToBackend.delete(subMaskId);
+  // A slider drag holds its own newer copy of the recipe until it commits:
+  // without this the next move (or the commit) would bring the component back.
+  updateDraft(path, (recipe) => withoutComponent(recipe, subMaskId));
   editor.setEditor((state) => {
     if (state.selectedImage?.path !== path) return state;
     const adjustments = withoutComponent(state.adjustments, subMaskId);
