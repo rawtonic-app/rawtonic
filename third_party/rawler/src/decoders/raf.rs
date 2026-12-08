@@ -806,9 +806,12 @@ mod rawtonic_tests {
   /// RAF is an `Err`, never a panic (SF14, follow-up of the review of
   /// PR #1465). Without the early return the dummy path reaches
   /// `rotate_image`, whose `PixU16::pixels()` guards initialization with
-  /// `debug_assert!`: a build with debug assertions panics there (the SF14
-  /// run logged 15 panics on the S2Pro export), while a release build would
-  /// read the uninitialized dummy image instead. The early return avoids
+  /// `debug_assert!`. The export run that reported SF14 logged 15 panics on
+  /// the S2Pro sample, so it was a build with debug assertions; with debug
+  /// assertions off the assert is compiled out, `pixels()` returns the empty
+  /// slice of the uninitialized image and `rotate_image` skips its sample
+  /// loops for `dummy`, so the caller silently gets a dummy frame in rotated
+  /// dimensions instead of its previous fallback. The early return avoids
   /// both.
   ///
   /// The rotated bodies are taken from the camera database rather than one
