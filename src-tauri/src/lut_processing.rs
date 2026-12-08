@@ -452,9 +452,10 @@ fn stamp(path: &str) -> FileStamp {
 pub fn file_stamp_bytes(path: &str) -> Option<Vec<u8>> {
     rawtonic_engine::lut::validate_lut_path(path).ok()?;
     let (modified, len) = stamp(path)?;
-    let nanos = modified
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_nanos());
+    let nanos: i128 = match modified.duration_since(std::time::UNIX_EPOCH) {
+        Ok(d) => d.as_nanos() as i128,
+        Err(before) => -(before.duration().as_nanos() as i128),
+    };
     let mut out = nanos.to_le_bytes().to_vec();
     out.extend_from_slice(&len.to_le_bytes());
     Some(out)
