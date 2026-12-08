@@ -1240,6 +1240,20 @@ function commitDraft(path: string, adjustments: Adjustments) {
  * the engine's numbers (`keep_spots_on_photo`, as for a paste) and they
  * replace the editor's, in the recipe and in its history step, unless the
  * recipe has moved on since. */
+/** A paste onto the open photo is not refined afterwards: its lens settings
+ * resolve later and the batch's undo step holds the recipe as pasted, so a
+ * late replacement would disagree with both. Its spots keep the editor's
+ * carry (no warp), as before. */
+let spotRefinement = true;
+function withoutSpotRefinement(run: () => void) {
+  spotRefinement = false;
+  try {
+    run();
+  } finally {
+    spotRefinement = true;
+  }
+}
+
 function refineCarriedSpots(
   path: string,
   previous: Adjustments,
@@ -1248,11 +1262,24 @@ function refineCarriedSpots(
   width: number | undefined,
   height: number | undefined
 ) {
-  if (!width || !height || carried === previous || carried.spots === requested.spots || !carried.spots?.length) return;
+  if (
+    !spotRefinement ||
+    !width ||
+    !height ||
+    carried === previous ||
+    carried.spots === requested.spots ||
+    !carried.spots?.length
+  )
+    return;
   const approximate = JSON.stringify(carried.spots);
   invoke<unknown[] | null>(Invokes.CarrySpotsForGeometry, { previous, next: requested, width, height })
     .then((exact) => {
       if (!exact || JSON.stringify(exact) === approximate) return;
+      // A slider drag's newest recipe is its draft, not yet the store's.
+      const draft = draftFor(path);
+      if (draft && JSON.stringify(draft.spots) === approximate) {
+        updateDraft(path, (recipe) => ({ ...recipe, spots: exact }) as Adjustments);
+      }
       useEditorStore.getState().setEditor((state) => {
         if (state.selectedImage?.path !== path || JSON.stringify(state.adjustments.spots) !== approximate) return state;
         const fixed = { ...state.adjustments, spots: exact } as Adjustments;
@@ -1924,7 +1951,7 @@ export function useEditorActions() {
               )
             : unresolved;
           debouncedSetHistory.flush();
-          setAdjustments(() => next);
+          withoutSpotRefinement(() => setAdjustments(() => next));
           // Its own step also during a drag (not one of its moves).
           flushSliderDraft();
           debouncedSetHistory.flush();
@@ -1939,7 +1966,7 @@ export function useEditorActions() {
         });
         // A preset's layers join the photo's own (`joinedLayers`).
         if (values.masks) values.masks = joinedLayers(adjustments.masks, values.masks);
-        setAdjustments({ ...adjustments, ...values });
+        withoutSpotRefinement(() => setAdjustments({ ...adjustments, ...values }));
         // Its History entry now, so it is the open photograph's part of the
         // batch's undo step (not a later step of its own).
         debouncedSetHistory.flush();

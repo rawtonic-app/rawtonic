@@ -41,7 +41,7 @@ import { revertStyle, withStyleAmount } from '../utils/appliedStyle';
 import { useCopySettingsDialog } from '../components/studio/CopySettingsDialog';
 import { AppSettings, Invokes, Panel } from '../components/ui/AppProperties';
 import { cropModeBox } from '../utils/viewerDisplay';
-import { COMMIT_INTERVAL_MS, registerSliderDraftRenderer } from '../utils/sliderDraft';
+import { COMMIT_INTERVAL_MS, draftFor, flushSliderDraft, registerSliderDraftRenderer } from '../utils/sliderDraft';
 import { cropEditCancelled, cropGestureEnded, cropGestureStarted } from '../utils/cropGesture';
 
 import { PHOTO_WRITES_SETTLED } from '../utils/photoWrites';
@@ -599,6 +599,24 @@ describe('heal spots follow a turn of the editor with the engine numbers (G50SP2
     expect(useEditorStore.getState().adjustments.spots).toEqual(exact);
     expect(useEditorStore.getState().history.at(-1)?.spots).toEqual(exact);
     expect(useEditorStore.getState().history).toHaveLength(2);
+  });
+
+  it('corrects the draft of a straighten drag when the answer comes before its commit', async () => {
+    vi.useFakeTimers();
+    const unregister = registerSliderDraftRenderer(() => true);
+    withSpots();
+    useEditorStore.setState({ isSliderDragging: true });
+    act(() => updateAdjustments({ rotation: 5 }));
+    const draft = draftFor('/first.dng')!;
+    expect(draft.spots).not.toEqual([spot]);
+    await act(async () => {});
+    vi.useRealTimers();
+    await finish(Invokes.CarrySpotsForGeometry, exact);
+    expect(draftFor('/first.dng')?.spots).toEqual(exact);
+    useEditorStore.setState({ isSliderDragging: false });
+    act(() => flushSliderDraft());
+    expect(useEditorStore.getState().adjustments.spots).toEqual(exact);
+    unregister();
   });
 
   it('drops an answer once the recipe has moved on', async () => {

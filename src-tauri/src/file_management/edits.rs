@@ -1081,7 +1081,7 @@ fn carry_spots_after_paste(
     };
     let size = if crate::file_management::is_cloud_placeholder(source_path) {
         let is_copy = parse_virtual_path(path).0 != Path::new(path);
-        crate::preview_proxy::full_size(source_path, settings, is_copy.then_some(previous))
+        crate::preview_proxy::frame_size(source_path, settings, is_copy.then_some(previous))
             .map(|(w, h)| (f64::from(w), f64::from(h)))
     } else {
         let bytes = fs::read(source_path).map_err(|_| refusal())?;
@@ -2561,7 +2561,8 @@ mod tests {
             120,
             image::Rgb([0.2, 0.2, 0.2]),
         ));
-        crate::preview_proxy::write_full(&path, &frame, &settings, variant, None).unwrap();
+        // A Standard preview alone names the frame's size too.
+        crate::preview_proxy::write(&path, &frame, 100, &settings, variant, None).unwrap();
         assert!(spot_moved(&pasted_spots(&name, &path, 20.0).unwrap()));
     }
 
