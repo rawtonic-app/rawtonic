@@ -3608,6 +3608,98 @@ mod tests {
         assert_eq!(by_name.get("B.TIF"), Some(&false));
     }
 
+    /// Times the import scan on the folder in `INGEST_PREVIEW_DIR` (use copies
+    /// on a card): `INGEST_MEASURE=scan` runs the command as the dialog does,
+    /// `parts` the per-file steps one after another (content sniff of the
+    /// file's first 32 bytes, size, medium, RAW test), each over all files.
+    /// Run it once per process on a cold card (unmount and mount between);
+    /// `cargo test -p rawtonic-app --release --lib times_import_scan --
+    /// --ignored --nocapture`.
+    #[test]
+    #[ignore = "needs INGEST_PREVIEW_DIR"]
+    fn times_import_scan() {
+        let directory = std::env::var("INGEST_PREVIEW_DIR").expect("INGEST_PREVIEW_DIR");
+        if std::env::var("INGEST_MEASURE").is_ok_and(|mode| mode == "scan") {
+            let started = std::time::Instant::now();
+            let scan =
+                tauri::async_runtime::block_on(session_ingest_scan(None, vec![directory], None))
+                    .unwrap();
+            println!(
+                "scan {} files in {:.1} ms",
+                scan.files.len(),
+                started.elapsed().as_secs_f64() * 1000.0
+            );
+            return;
+        }
+        let started = std::time::Instant::now();
+        let (files, _) = rawtonic_ingest::batch::expand_sources(
+            &[PathBuf::from(&directory)],
+            |path| crate::formats::is_supported_image_file(path),
+            SCAN_LIMIT,
+        );
+        println!(
+            "walk {} files in {:.1} ms",
+            files.len(),
+            started.elapsed().as_secs_f64() * 1000.0
+        );
+        let mut sniff: Vec<f64> = Vec::new();
+        for path in &files {
+            let started = std::time::Instant::now();
+            let _ = crate::formats::raster_content_type(path);
+            sniff.push(started.elapsed().as_secs_f64() * 1000.0);
+        }
+        let step = |name: &str, run: &dyn Fn(&Path)| {
+            let started = std::time::Instant::now();
+            for path in &files {
+                run(path);
+            }
+            println!(
+                "{name}: all {:.1} ms",
+                started.elapsed().as_secs_f64() * 1000.0
+            );
+        };
+        step("metadata", &|path| {
+            let _ = fs::metadata(path);
+        });
+        step("medium", &|path| {
+            let _ = rawtonic_ingest::batch::source_medium(path);
+        });
+        step("is_raw_file (sniff cached)", &|path| {
+            let _ = crate::formats::is_raw_file(path);
+        });
+        let mut by_extension: std::collections::BTreeMap<String, Vec<f64>> = Default::default();
+        for (path, ms) in files.iter().zip(&sniff) {
+            by_extension
+                .entry(
+                    path.extension()
+                        .map(|e| e.to_string_lossy().to_uppercase())
+                        .unwrap_or_default(),
+                )
+                .or_default()
+                .push(*ms);
+        }
+        for (extension, mut times) in by_extension {
+            times.sort_by(f64::total_cmp);
+            println!(
+                "sniff {extension}: {} files, median {:.2} ms, max {:.2} ms",
+                times.len(),
+                times[times.len() / 2],
+                times[times.len() - 1]
+            );
+        }
+        let total: f64 = sniff.iter().sum();
+        let mut sorted = sniff.clone();
+        sorted.sort_by(f64::total_cmp);
+        println!(
+            "sniff (first 32 bytes, cold): {} files, all {:.1} ms, median {:.2} ms, p90 {:.2} ms, max {:.2} ms",
+            sorted.len(),
+            total,
+            sorted.get(sorted.len() / 2).copied().unwrap_or(0.0),
+            sorted.get(sorted.len() * 9 / 10).copied().unwrap_or(0.0),
+            sorted.last().copied().unwrap_or(0.0)
+        );
+    }
+
     #[test]
     fn a_former_output_folder_holds_no_session_photographs() {
         use rawtonic_catalog::session_folders::FolderRole;
