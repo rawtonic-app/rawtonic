@@ -2,7 +2,7 @@ import '../../i18n';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, render, screen } from '@testing-library/react';
 import StudioBrowser from './StudioBrowser';
-import { ownsPanelShortcut, focusWorkspaceControl, topEdgeDragsWindow } from './workspaceInteractions';
+import { ownsPanelShortcut, focusWorkspaceControl, runToolKey, topEdgeDragsWindow } from './workspaceInteractions';
 import { type ImageFile } from '../ui/AppProperties';
 
 beforeEach(() =>
@@ -184,5 +184,16 @@ describe('grid keyboard reveal', () => {
     } finally {
       delete (HTMLElement.prototype as { clientHeight?: number }).clientHeight;
     }
+  });
+});
+
+describe('tool keys', () => {
+  it('act on the first press only: a held key does not toggle the tool again (G53)', () => {
+    const run = vi.fn();
+    expect(runToolKey('tool_spot', false, run)).toBe(true);
+    expect(runToolKey('tool_spot', true, run)).toBe(false);
+    expect(runToolKey('tool_spot', true, run)).toBe(false);
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(run).toHaveBeenCalledWith('tool_spot');
   });
 });

@@ -103,7 +103,10 @@ function signed(value: number, digits: number, language: string) {
 /** What changed between two sets of values, as Lightroom's history names a
  * step: one slider with its new value, else the tools that changed. */
 function describeValues(before: object, after: object, t: TFunction, language: string): string | null {
-  const keys = changedKeys(before, after);
+  const changed = changedKeys(before, after);
+  // A look's reading moved along with another edit (`withCurrentLookReading`)
+  // is no step of its own: the step is named by that edit.
+  const keys = changed.length > 1 ? changed.filter((key) => key !== 'lutVersion') : changed;
   if (!keys.length) return null;
   const value = (after as Record<string, unknown>)[keys[0]];
   if (keys.length === 1 && SLIDERS[keys[0]] && typeof value === 'number') {

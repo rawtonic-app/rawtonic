@@ -39,8 +39,12 @@ static SMALL_BASE: Mutex<Option<SmallBase>> = Mutex::new(None);
 
 /// `variant`'s keys over `recipe`'s (a tile changes only profile fields:
 /// `cameraProfile`, the look's `lut*` fields, `blackAndWhite`/`grayMixer`).
+/// An old built-in look's reading moves to the current one first where that
+/// renders alike, as applying the tile, preset or style does
+/// (`recipe_versions::promote_look_reading`).
 pub(crate) fn tile_recipe(recipe: &Value, variant: &Value) -> Value {
     let mut out = recipe.clone();
+    rawtonic_engine::recipe_versions::promote_look_reading(&mut out);
     if let (Some(out), Some(variant)) = (out.as_object_mut(), variant.as_object()) {
         for (key, value) in variant {
             if value.is_null() {

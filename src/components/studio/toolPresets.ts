@@ -7,6 +7,7 @@ import {
   withLumaNoiseVersion,
   withPresetVersions,
   withSharpenVersion,
+  promoteLookReading,
   type Adjustments
 } from '../../utils/adjustments';
 import { expressPastedSettings } from '../../utils/pastedVersions';
@@ -69,7 +70,11 @@ export function presetPreview(
   });
   // A preset's layers join the photo's own, as applying it does.
   if (values.masks) values.masks = joinedLayers((style ? style.base : current).masks, values.masks);
-  const previewed = (style ? withStyleValues(style.base, values) : { ...current, ...values }) as Adjustments;
+  // On the photo with its look's reading moved where that renders alike, as
+  // applying the preset does (`promoteLookReading`).
+  const previewed = (
+    style ? withStyleValues(promoteLookReading(style.base), values) : { ...promoteLookReading(current), ...values }
+  ) as Adjustments;
   return developmentSignature(previewed, isRaw) === developmentSignature(current, isRaw) ? previewed : null;
 }
 

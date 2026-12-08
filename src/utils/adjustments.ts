@@ -622,6 +622,49 @@ export const withNewGrainStructure = <T extends Partial<Adjustments>>(previous: 
   return grain;
 };
 
+/** Colour grading that changes the photo (engine `Grading::is_neutral`). */
+const gradesColour = (grading?: Partial<ColorGradingProps> | null): boolean =>
+  !!grading &&
+  (['shadows', 'midtones', 'highlights', 'global'] as const).some((wheel) => {
+    const value = grading[wheel] as HueSatLum | undefined;
+    return !!value && ((value.saturation ?? 0) > 0 || (value.luminance ?? 0) !== 0);
+  });
+
+/** Whether `recipe`'s built-in look has an older reading that renders it
+ * exactly as the current one (engine `recipe_versions::look_reading_promotable`):
+ * no black and white, colour grading neutral on the photo and every layer,
+ * no vignette. */
+export const lookReadingPromotable = (recipe: Partial<Adjustments>): boolean =>
+  !!recipe.lutPath &&
+  !!recipe.lutIsSceneReferred &&
+  (recipe.lutVersion ?? 1) < LUT_VERSION &&
+  !recipe.blackAndWhite &&
+  !gradesColour(recipe.colorGrading) &&
+  !(recipe.masks ?? []).some((layer) => gradesColour(layer.adjustments?.colorGrading)) &&
+  (recipe.vignetteAmount ?? 0) === 0;
+
+/** LOOKGR2: `recipe` with its built-in look moved to the current reading
+ * where that renders it alike (`lookReadingPromotable`), before an edit,
+ * paste, preset, style or preview applies to it, so black and white, grading
+ * and a vignette set afterwards render as on a new edit; the photograph never
+ * changes on its own. The backend applies the same rule to the photographs
+ * it writes (engine `recipe_versions::promote_look_reading`). */
+export const promoteLookReading = <T extends Partial<Adjustments>>(recipe: T): T =>
+  lookReadingPromotable(recipe) ? { ...recipe, lutVersion: LUT_VERSION } : recipe;
+
+/** Whether `a` and `b` differ in their LUT only by the reading
+ * `promoteLookReading` moves between them, in either direction (the edit
+ * after it, or its undo): no LUT choice of its own, so Edit all selected
+ * sends the edit and each other photograph moves its own look by the same
+ * rule, never the primary's look or reading. */
+export const onlyLookReadingMoved = (a: Partial<Adjustments>, b: Partial<Adjustments>): boolean => {
+  const moved = (from: Partial<Adjustments>, to: Partial<Adjustments>) =>
+    to.lutVersion === LUT_VERSION &&
+    LUT_SELECTION_KEYS.every((key) => key === 'lutVersion' || sameAdjustmentValue(to[key], from[key])) &&
+    lookReadingPromotable(from);
+  return moved(a, b) || moved(b, a);
+};
+
 /** The generated recipe keys (`RecipeKeys`) every `Adjustments` object holds
  * (`INITIAL_ADJUSTMENTS` sets them); the others stay optional, as saved. */
 type HeldRecipeKey =
@@ -2509,6 +2552,20 @@ export const layersUseDehaze = (adjustments: Partial<Adjustments>): boolean =>
 /** The Clarity and Dehaze responses and the Structure travel, each going along with its values. */
 export const withDetailVersions = <T extends Partial<Adjustments>>(picked: T, source?: Partial<Adjustments>) =>
   withDehazeVersion(withStructureVersion(withClarityVersion(picked, source), source), source);
+
+/** As `withBwVersion` for manual chromatic aberration: values saved without
+ * their sampling would read as whole-pixel wherever applied (a paste states
+ * version 1 for them, `withKeylessManualCa`), also when the source samples
+ * between pixels, so a tool preset ("only changed settings" leaves out the
+ * new edit's own version) states the source's, else 1. */
+export const withManualCaVersion = <T extends Partial<Adjustments>>(
+  picked: T,
+  source?: Partial<Adjustments>
+): T & Pick<Partial<Adjustments>, 'manualCaVersion'> => {
+  const moves = (picked.chromaticAberrationRedCyan ?? 0) !== 0 || (picked.chromaticAberrationBlueYellow ?? 0) !== 0;
+  if (!moves || picked.manualCaVersion != null) return picked;
+  return { ...picked, manualCaVersion: source?.manualCaVersion ?? 1 };
+};
 
 /** As `withSharpenVersion` for the black & white mix: wherever mix values
  * are copied (paste, tool copy, Edit all selected, presets) the mix response

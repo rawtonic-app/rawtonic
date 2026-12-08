@@ -29,6 +29,7 @@ import {
   withVibranceVersion,
   withDiffractionVersion,
   withLutVersion,
+  promoteLookReading,
   LUT_VERSION,
   withLumaNoiseVersion,
   withSharpenVersion,
@@ -585,6 +586,11 @@ export function pastedOpen(
   // with that one taken back, as the backend applies it to the others.
   const reverted = style && base ? revertStyle(base) : null;
   if (reverted) base = reverted.recipe;
+  // Then an old built-in look that renders alike in the current reading
+  // moves to it, as the backend does with the others (`pasted_into_with`)
+  // and the hover preview shows (`presetPreview`); a pasted LUT choice
+  // brings its own.
+  if (base) base = promoteLookReading(base);
   // In the responses of the recipe they go onto, after the style before is
   // taken back (as the backend writes the others): carried Whites, and the
   // version keys something the paste leaves renders with (pastedVersions.ts).
@@ -1298,16 +1304,24 @@ function refineCarriedSpots(
 /** The editor's adjustment update outside React (history included). During a
  * slider drag the moves render as a draft and commit every COMMIT_INTERVAL_MS. */
 export function updateAdjustments(value: AdjustmentsUpdate) {
+  // A built-in look of an older reading that renders alike in the current
+  // one moves to it before the edit (`promoteLookReading`), so black and
+  // white, grading or a vignette set now render as on a new edit. An edit
+  // that changes nothing stays no step.
+  const apply = (prev: Adjustments) => {
+    const base = promoteLookReading(prev);
+    const next = typeof value === 'function' ? value(base) : { ...base, ...value };
+    return next === base ? prev : next;
+  };
   if (captured) {
-    const prev = captured.adjustments;
-    captured.adjustments = typeof value === 'function' ? value(prev) : { ...prev, ...value };
+    captured.adjustments = apply(captured.adjustments);
     return;
   }
   const current = useEditorStore.getState();
   const image = current.selectedImage;
   if (image?.isReady && current.isSliderDragging && !current.showOriginal && !current.previewOverride) {
     const prev = draftFor(image.path) ?? current.adjustments;
-    const requested = typeof value === 'function' ? value(prev) : { ...prev, ...value };
+    const requested = apply(prev);
     const next = keepDrawnMasksOnPhoto(prev, requested, image.width, image.height);
     refineCarriedSpots(image.path, prev, requested, next, image.width, image.height);
     if (next === prev || renderDraft(image.path, next, commitDraft)) return;
@@ -1317,7 +1331,7 @@ export function updateAdjustments(value: AdjustmentsUpdate) {
     if (!state.selectedImage?.isReady) return state;
     const prev = state.adjustments;
     // Drawn masks stay on the photo when this edit turns, flips or straightens it.
-    const requested = typeof value === 'function' ? value(prev) : { ...prev, ...value };
+    const requested = apply(prev);
     const newAdjustments = keepDrawnMasksOnPhoto(
       prev,
       requested,
@@ -1966,7 +1980,10 @@ export function useEditorActions() {
         });
         // A preset's layers join the photo's own (`joinedLayers`).
         if (values.masks) values.masks = joinedLayers(adjustments.masks, values.masks);
-        withoutSpotRefinement(() => setAdjustments({ ...adjustments, ...values }));
+        // Onto the recipe with its look's reading moved where that renders
+        // alike, as the backend writes the others; a preset's LUT choice
+        // brings its own reading.
+        withoutSpotRefinement(() => setAdjustments((prev) => ({ ...prev, ...values })));
         // Its History entry now, so it is the open photograph's part of the
         // batch's undo step (not a later step of its own).
         debouncedSetHistory.flush();

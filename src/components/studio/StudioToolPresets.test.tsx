@@ -9,7 +9,7 @@ import { useSettingsStore } from '../../store/useSettingsStore';
 import { loadPresetLibrary, resetPresetLibrary, usePresetStore, type UserPreset } from '../../hooks/usePresets';
 import { debouncedSave, debouncedSetHistory } from '../../hooks/useEditorActions';
 import { resetBuiltinPresets } from '../../utils/builtinPresets';
-import { INITIAL_ADJUSTMENTS, type Adjustments } from '../../utils/adjustments';
+import { INITIAL_ADJUSTMENTS, LUT_VERSION, type Adjustments } from '../../utils/adjustments';
 import type { AppSettings, Preset } from '../ui/AppProperties';
 import type { ToolParams } from './StudioToolCopy';
 import { groupPresets } from './StudioPresets';
@@ -410,5 +410,20 @@ describe('AI preset previews', () => {
     };
     const previewed = presetPreview(base, { hsl: { reds: { hue: 5 } } } as never, true, { base, style: true });
     expect(previewed?.hsl).toMatchObject({ reds: { hue: 5 }, blues: { hue: 22 } });
+  });
+
+  it("previews a preset on the photo with its old look's reading moved where that renders alike, as applying it does (LOOKGR2)", () => {
+    const look = { lutPath: '/res/Warm 200.cube', lutIsSceneReferred: true, lutVersion: 3 };
+    const clean = { ...INITIAL_ADJUSTMENTS, ...look } as Adjustments;
+    expect(presetPreview(clean, { vignetteAmount: -40 }, true)).toMatchObject({
+      vignetteAmount: -40,
+      lutVersion: LUT_VERSION
+    });
+    // An old reading that hides a vignette keeps it.
+    const hidden = { ...clean, vignetteAmount: -20 } as Adjustments;
+    expect(presetPreview(hidden, { vignetteAmount: -40 }, true)?.lutVersion).toBe(3);
+    // A style shows on the photo without the style before: its look moves
+    // once that style's vignette is gone (review r2 of LOOKGR2).
+    expect(presetPreview(hidden, { exposure: 1 }, true, { base: clean, style: true })?.lutVersion).toBe(LUT_VERSION);
   });
 });

@@ -752,6 +752,59 @@ pub const BW_GREY_LUT_VERSION: u64 = 3;
 /// `lutVersion` 4).
 pub const COLOUR_LOOK_FIRST_LUT_VERSION: u64 = 4;
 
+/// Colour grading that changes the photo (`color_grading::Grading::is_neutral`
+/// on the recipe's wheels).
+fn grades_colour(grading: Option<&Value>) -> bool {
+    let Some(grading) = grading else {
+        return false;
+    };
+    ["shadows", "midtones", "highlights", "global"]
+        .iter()
+        .any(|wheel| {
+            let value = |key: &str| grading[*wheel][key].as_f64().unwrap_or(0.0);
+            value("saturation") > 0.0 || value("luminance") != 0.0
+        })
+}
+
+/// Whether `recipe`'s built-in look has an older reading that renders it
+/// exactly as the current one: no black and white (version 3 changed the
+/// look on B&W), colour grading neutral on the photo and every layer and no
+/// vignette (version 4 put the look before them). The built-in looks are
+/// tables over the unit domain, which versions 1 and 2 read alike.
+pub fn look_reading_promotable(recipe: &Value) -> bool {
+    let has_look = recipe["lutPath"]
+        .as_str()
+        .is_some_and(|path| !path.is_empty())
+        && recipe["lutIsSceneReferred"].as_bool().unwrap_or(false);
+    let layers_grade = recipe["masks"].as_array().is_some_and(|layers| {
+        layers
+            .iter()
+            .any(|layer| grades_colour(layer["adjustments"].get("colorGrading")))
+    });
+    has_look
+        && LutVersion::of(recipe).get() < crate::lut::LUT_VERSION
+        && !recipe["blackAndWhite"].as_bool().unwrap_or(false)
+        && !grades_colour(recipe.get("colorGrading"))
+        && !layers_grade
+        && recipe["vignetteAmount"].as_f64().unwrap_or(0.0) == 0.0
+}
+
+/// LOOKGR2: a recipe whose built-in look has an older reading moves to the
+/// current one (`lut::LUT_VERSION`) where that renders it alike
+/// ([`look_reading_promotable`]), before an edit, paste, preset, style or
+/// live change applies to it, so black and white, grading and a vignette
+/// set afterwards render as on a new edit; the photograph never changes on
+/// its own. A recipe whose old reading hides something keeps it (choosing
+/// the look again moves it). Returns whether it moved. The editor applies
+/// the same rule (`promoteLookReading`, src/utils/adjustments.ts).
+pub fn promote_look_reading(recipe: &mut Value) -> bool {
+    if !look_reading_promotable(recipe) {
+        return false;
+    }
+    recipe[crate::lut::LUT_VERSION_KEY] = Value::from(crate::lut::LUT_VERSION);
+    true
+}
+
 /// `grainVersion` (`image_processing::GRAIN_VERSION`): 1 when missing, never
 /// newer than this renderer knows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -1697,6 +1750,56 @@ mod tests {
     /// Only recipes of `lutVersion` 3 give a built-in look on a black and
     /// white photo the grey; recipes saved with 1, 2 or without the key keep
     /// the reading they were made with (and 2 keeps the .cube's own stage).
+    /// LOOKGR2: only a built-in look whose older reading renders like the
+    /// current one moves, so the photograph never changes on its own.
+    #[test]
+    fn a_look_moves_to_the_current_reading_only_where_it_renders_alike() {
+        let clean = json!({
+            "lutPath": "/res/Warm 200.cube", "lutIsSceneReferred": true, "lutVersion": 2,
+            "blackAndWhite": false, "vignetteAmount": 0, "vignetteMidpoint": 30,
+            "colorGrading": {"midtones": {"hue": 40, "saturation": 0, "luminance": 0}, "balance": 30},
+            "masks": [{"id": "l1", "adjustments": {"exposure": 1}}],
+        });
+        let promoted = |change: Value| {
+            let mut recipe = clean.clone();
+            for (key, value) in change.as_object().unwrap() {
+                recipe[key] = value.clone();
+            }
+            let before = recipe["lutVersion"].clone();
+            let did = promote_look_reading(&mut recipe);
+            let want = if did {
+                json!(crate::lut::LUT_VERSION)
+            } else {
+                before
+            };
+            assert_eq!(recipe["lutVersion"], want, "{change}");
+            did
+        };
+        let grading = json!({"midtones": {"hue": 40, "saturation": 30, "luminance": 0}});
+        // Neutral grading (hue without saturation, balance) and a vignette's
+        // shape without Amount render alike: it moves, also from 1 and 3.
+        assert!(promoted(json!({})));
+        assert!(promoted(json!({"lutVersion": 3})));
+        let mut keyless = clean.clone();
+        keyless.as_object_mut().unwrap().remove("lutVersion");
+        assert!(promote_look_reading(&mut keyless));
+        // Anything the old reading hides keeps it.
+        assert!(!promoted(json!({"blackAndWhite": true})));
+        assert!(!promoted(json!({"colorGrading": grading})));
+        assert!(!promoted(
+            json!({"colorGrading": {"global": {"luminance": -10}}})
+        ));
+        assert!(!promoted(json!({"vignetteAmount": -30})));
+        assert!(!promoted(
+            json!({"masks": [{"id": "l1", "adjustments": {"colorGrading": grading}}]})
+        ));
+        // Display LUTs, no LUT, the current reading: nothing to move.
+        assert!(!promoted(json!({"lutIsSceneReferred": false})));
+        assert!(!promoted(json!({"lutPath": null})));
+        assert!(!promoted(json!({"lutPath": ""})));
+        assert!(!promoted(json!({"lutVersion": crate::lut::LUT_VERSION})));
+    }
+
     #[test]
     fn only_lut_version_3_reads_the_grey() {
         let of = |recipe: Value| LutVersion::of(&recipe);

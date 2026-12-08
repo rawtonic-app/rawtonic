@@ -17,6 +17,7 @@ import {
   withGrainVersion,
   withLumaNoiseVersion,
   withLutVersion,
+  withManualCaVersion,
   withPortableWhites,
   withSharpenVersion
 } from '../utils/adjustments';
@@ -74,15 +75,18 @@ export function collectPresetAdjustments(
   }
   // A saved LUT keeps its reading, also the new-edit default a tool preset
   // leaves out above.
-  const versioned = withColourVersions(
-    withBwVersion(
-      withVibranceVersion(
-        withDetailVersions(
-          withGrainVersion(
-            withLumaNoiseVersion(
-              withWhiteBalanceVersions(
-                withSharpenVersion(
-                  withPortableWhites(withLutVersion(presetAdjustments, current), current, isRaw),
+  const versioned = withManualCaVersion(
+    withColourVersions(
+      withBwVersion(
+        withVibranceVersion(
+          withDetailVersions(
+            withGrainVersion(
+              withLumaNoiseVersion(
+                withWhiteBalanceVersions(
+                  withSharpenVersion(
+                    withPortableWhites(withLutVersion(presetAdjustments, current), current, isRaw),
+                    current
+                  ),
                   current
                 ),
                 current
