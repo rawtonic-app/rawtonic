@@ -2508,6 +2508,20 @@ export const layersUseDehaze = (adjustments: Partial<Adjustments>): boolean =>
 export const withDetailVersions = <T extends Partial<Adjustments>>(picked: T, source?: Partial<Adjustments>) =>
   withDehazeVersion(withStructureVersion(withClarityVersion(picked, source), source), source);
 
+/** As `withBwVersion` for manual chromatic aberration: values saved without
+ * their sampling would read as whole-pixel wherever applied (a paste states
+ * version 1 for them, `withKeylessManualCa`), also when the source samples
+ * between pixels, so a tool preset ("only changed settings" leaves out the
+ * new edit's own version) states the source's, else 1. */
+export const withManualCaVersion = <T extends Partial<Adjustments>>(
+  picked: T,
+  source?: Partial<Adjustments>
+): T & Pick<Partial<Adjustments>, 'manualCaVersion'> => {
+  const moves = (picked.chromaticAberrationRedCyan ?? 0) !== 0 || (picked.chromaticAberrationBlueYellow ?? 0) !== 0;
+  if (!moves || picked.manualCaVersion != null) return picked;
+  return { ...picked, manualCaVersion: source?.manualCaVersion ?? 1 };
+};
+
 /** As `withSharpenVersion` for the black & white mix: wherever mix values
  * are copied (paste, tool copy, Edit all selected, presets) the mix response
  * goes along explicitly — the source's, else 1 (a source or preset from
