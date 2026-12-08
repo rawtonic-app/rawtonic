@@ -31,11 +31,13 @@ import { useMultiViewStore } from '../store/useMultiViewStore';
 import { useLibraryActions } from './useLibraryActions';
 import {
   INITIAL_ADJUSTMENTS,
+  LUT_VERSION,
   PasteMode,
   TONE_VERSION,
   newNegative,
   normalizeLoadedAdjustments,
-  whitesAmountV17
+  whitesAmountV17,
+  type Adjustments
 } from '../utils/adjustments';
 import { revertStyle, withStyleAmount } from '../utils/appliedStyle';
 import { useCopySettingsDialog } from '../components/studio/CopySettingsDialog';
@@ -574,6 +576,74 @@ describe('canvas edits (crop, straighten, drawn masks) in the history', () => {
     act(() => select('/first.dng'));
     act(() => updateAdjustments((prev) => prev));
     expect(useEditorStore.getState().historyPending).toBe(false);
+  });
+});
+
+it('moves a saved built-in look that renders alike to the current reading before an edit, undone with it (LOOKGR2)', () => {
+  vi.useFakeTimers();
+  try {
+    // A saved edit whose look has lutVersion 2 and hides nothing.
+    const saved = { lutPath: '/res/Warm 200.cube', lutIsSceneReferred: true, lutVersion: 2 };
+    act(() =>
+      useEditorStore.setState((s) => ({
+        adjustments: { ...s.adjustments, ...saved },
+        history: [{ ...s.adjustments, ...saved }],
+        historyIndex: 0
+      }))
+    );
+    act(() => updateAdjustments((prev) => ({ ...prev, blackAndWhite: true })));
+    expect(useEditorStore.getState().adjustments).toMatchObject({ blackAndWhite: true, lutVersion: LUT_VERSION });
+    vi.advanceTimersByTime(1000);
+    act(() => useEditorStore.getState().undo());
+    expect(useEditorStore.getState().adjustments).toMatchObject({ blackAndWhite: false, lutVersion: 2 });
+    // An update that changes nothing stays no step, nor moves the reading.
+    const before = useEditorStore.getState().adjustments;
+    act(() => updateAdjustments((prev) => prev));
+    expect(useEditorStore.getState().adjustments).toBe(before);
+    // A saved vignette the old reading hides keeps it, also when B&W is
+    // turned on (the known rest: choosing the look again moves it).
+    act(() =>
+      useEditorStore.setState((s) => ({ adjustments: { ...s.adjustments, vignetteAmount: -30, lutVersion: 3 } }))
+    );
+    act(() => updateAdjustments((prev) => ({ ...prev, blackAndWhite: true })));
+    expect(useEditorStore.getState().adjustments.lutVersion).toBe(3);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+describe('a paste onto an open photograph whose built-in look has an older reading (LOOKGR2, review r1 of LOOKGR1)', () => {
+  const look = { lutPath: '/res/Warm 200.cube', lutIsSceneReferred: true, lutVersion: 3 };
+  const paste = async (copied: Partial<Adjustments>) => {
+    act(() =>
+      useEditorStore.setState((s) => ({
+        adjustments: { ...s.adjustments, ...look },
+        history: [{ ...s.adjustments, ...look }],
+        copiedAdjustments: copied as Adjustments,
+        copiedFrom: '/source.dng'
+      }))
+    );
+    const { result } = renderHook(useEditorActions);
+    act(() => result.current.handlePasteAdjustments(['/first.dng', '/second.dng']));
+    await act(async () => {});
+    const call = vi.mocked(invoke).mock.calls.find(([command]) => command === Invokes.ApplyAdjustmentsToPaths);
+    return {
+      open: useEditorStore.getState().adjustments,
+      sent: (call?.[1] as { adjustments: Partial<Adjustments> }).adjustments
+    };
+  };
+
+  it('keeps the reading of a pasted look, on the open photo as on the others', async () => {
+    const { open, sent } = await paste({ ...look, vignetteAmount: -30 });
+    expect(open).toMatchObject({ vignetteAmount: -30, lutVersion: 3 });
+    // The others get the look's own reading; the backend keeps it too.
+    expect(sent).toMatchObject({ lutVersion: 3 });
+  });
+
+  it('moves the open photo by its own look when black and white is pasted, as the backend does with the others', async () => {
+    const { open, sent } = await paste({ blackAndWhite: true });
+    expect(open).toMatchObject({ blackAndWhite: true, lutVersion: LUT_VERSION });
+    expect('lutVersion' in sent).toBe(false);
   });
 });
 

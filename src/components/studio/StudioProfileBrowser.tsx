@@ -9,7 +9,7 @@ import { useEditorStore } from '../../store/useEditorStore';
 import { useSettingsStore } from '../../store/useSettingsStore';
 import { useEditorActions } from '../../hooks/useEditorActions';
 import { loadBuiltinPresets, presetName, useBuiltinPresets } from '../../utils/builtinPresets';
-import { LUT_VERSION, type Adjustments } from '../../utils/adjustments';
+import { LUT_VERSION, promoteLookReading, type Adjustments } from '../../utils/adjustments';
 import AdjustmentControl from './AdjustmentControl';
 import { reportPerformance } from '../../hooks/usePerformanceDiagnostics';
 
@@ -75,7 +75,9 @@ export function tileKeys(
 
 /** The recipe with a tile's keys (the hover preview). */
 export function withVariant(adjustments: Adjustments, variant: Record<string, unknown>): Adjustments {
-  const out = { ...adjustments } as Record<string, unknown>;
+  // As applying the tile does: an old look's reading moves first where that
+  // renders alike (`promoteLookReading`; the tiles: `tile_recipe`).
+  const out = { ...promoteLookReading(adjustments) } as Record<string, unknown>;
   for (const [key, value] of Object.entries(variant)) {
     if (value === null && key === 'cameraProfile') delete out[key];
     else out[key] = value;

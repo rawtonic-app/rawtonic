@@ -26,6 +26,7 @@ import { loadBuiltinPresets, presetName, useBuiltinPresets } from '../../utils/b
 import {
   initialAdjustmentsFor,
   normalizeLoadedAdjustments,
+  promoteLookReading,
   withPresetVersions,
   type Adjustments
 } from '../../utils/adjustments';
@@ -432,7 +433,9 @@ export default function StudioPresets() {
     // A slider inside a group the photo has only partly (an HSL colour, a
     // grading range) blends from its default.
     const defaults = initialAdjustmentsFor(Boolean(selectedImage?.isRaw));
-    setAdjustments(() => withStyleAmount(current, base, values, value, defaults));
+    // On the photo without the style with its old look's reading moved where
+    // that renders alike, as applying the style does (`pastedOpen`).
+    setAdjustments(() => withStyleAmount(current, promoteLookReading(base), values, value, defaults));
   };
   const changeAmount = (value: number) => {
     if (!amount || amount.path !== selectedImage?.path) return;

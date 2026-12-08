@@ -2906,6 +2906,170 @@ fn a_built_in_look_comes_before_grading_and_vignetting_on_a_colour_photo_from_lu
     assert!(display_worst <= 1, "display off by {display_worst}");
 }
 
+/// LOOKGR2: a recipe whose built-in look the editor and the backend move to
+/// the current reading (`recipe_versions::promote_look_reading`) renders
+/// pixel for pixel as with its saved reading: plain, with a neutral grading
+/// (hue without saturation, balance), with a vignette's shape but no Amount
+/// and with a layer whose grading is neutral, saved without the key (1) and
+/// with 1, 2 and 3, against 4, at Amount 50 and 100 %.
+#[test]
+#[ignore = "requires a native GPU; a look moved to the current reading renders alike (LOOKGR2)"]
+fn a_look_moved_to_the_current_reading_renders_pixel_for_pixel_alike() {
+    use rawtonic_engine::recipe_versions::{look_reading_promotable, promote_look_reading};
+    let context = context();
+    let (width, height) = (256, 128);
+    let processor = GpuProcessor::new(context.clone(), width, height).unwrap();
+    let view = input(&context, width, height, 11);
+    let look = bw_test_look();
+    let coverage: Vec<f32> = (0..width * height)
+        .map(|i| if i % width < width / 2 { 1.0 } else { 0.0 })
+        .collect();
+    let mask = Arc::new(MaskBitmap::from_coverage(width, height, &coverage));
+    let neutral = json!({"midtones": {"hue": 40, "saturation": 0, "luminance": 0}, "balance": 30});
+    let conditions = [
+        ("plain", json!({})),
+        ("neutral grading", json!({"colorGrading": neutral})),
+        (
+            "vignette shape without Amount",
+            json!({"vignetteAmount": 0, "vignetteMidpoint": 20, "vignetteFeather": 80}),
+        ),
+        (
+            "layer with neutral grading",
+            json!({"masks": [local_mask("half", json!({"colorGrading": neutral, "exposure": 0.3}))]}),
+        ),
+    ];
+    let render = |recipe: &serde_json::Value| {
+        let adjustments = get_all_adjustments_from_json(recipe, true, Some(2));
+        let masks = if recipe.get("masks").is_some() {
+            vec![mask.clone()]
+        } else {
+            vec![]
+        };
+        let (pixels, ..) = processor
+            .run(
+                &view,
+                width,
+                height,
+                RenderRequest {
+                    adjustments,
+                    mask_bitmaps: &masks,
+                    lut: Some(look.clone()),
+                    roi: None,
+                },
+                false,
+                RenderOutputPrecision::SixteenBit,
+            )
+            .unwrap();
+        let RenderedPixels::U16(pixels) = pixels else {
+            unreachable!()
+        };
+        pixels
+    };
+    for (name, extra) in conditions {
+        for amount in [50, 100] {
+            let mut saved = json!({
+                "exposure": -0.5, "blackAndWhite": false, "lutPath": "/look.cube",
+                "lutIntensity": amount, "lutIsSceneReferred": true,
+            });
+            for (key, value) in extra.as_object().unwrap() {
+                saved[key] = value.clone();
+            }
+            for version in [None, Some(1), Some(2), Some(3)] {
+                let mut recipe = saved.clone();
+                if let Some(version) = version {
+                    recipe["lutVersion"] = json!(version);
+                }
+                assert!(look_reading_promotable(&recipe), "{name} {version:?}");
+                let mut moved = recipe.clone();
+                assert!(promote_look_reading(&mut moved));
+                assert_eq!(moved["lutVersion"], json!(crate::lut::LUT_VERSION));
+                assert!(
+                    render(&recipe) == render(&moved),
+                    "{name}, Amount {amount}, saved reading {version:?}: not pixel-identical"
+                );
+            }
+        }
+    }
+}
+
+/// A layer's colour grading follows a built-in look at Amount 100 % from
+/// `lutVersion` 4 inside its mask and leaves the pixels outside it alone;
+/// version 3 drops it (review r1 of LOOKGR1, should_fix taken into LOOKGR2).
+#[test]
+#[ignore = "requires a native GPU; a layer's grading under a built-in look (lutVersion 4)"]
+fn a_layers_grading_follows_a_built_in_look_inside_its_mask_from_lut_version_4() {
+    let context = context();
+    let (width, height) = (256, 128);
+    let processor = GpuProcessor::new(context.clone(), width, height).unwrap();
+    let view = input(&context, width, height, 11);
+    let look = bw_test_look();
+    let grading = json!({
+        "midtones": {"hue": 40, "saturation": 60, "luminance": 0},
+        "shadows": {"hue": 40, "saturation": 40, "luminance": 0},
+    });
+    // The left half is the layer's mask.
+    let inside = |x: u32| x < width / 2;
+    let coverage: Vec<f32> = (0..width * height)
+        .map(|i| if inside(i % width) { 1.0 } else { 0.0 })
+        .collect();
+    let mask = Arc::new(MaskBitmap::from_coverage(width, height, &coverage));
+    let render = |version: u64, layer: bool| {
+        let mut recipe = json!({
+            "exposure": -0.5, "lutPath": "/look.cube", "lutIntensity": 100,
+            "lutIsSceneReferred": true, "lutVersion": version,
+        });
+        if layer {
+            recipe["masks"] = json!([local_mask("half", json!({"colorGrading": grading}))]);
+        }
+        let adjustments = get_all_adjustments_from_json(&recipe, true, Some(2));
+        let masks = if layer { vec![mask.clone()] } else { vec![] };
+        let (pixels, ..) = processor
+            .run(
+                &view,
+                width,
+                height,
+                RenderRequest {
+                    adjustments,
+                    mask_bitmaps: &masks,
+                    lut: Some(look.clone()),
+                    roi: None,
+                },
+                false,
+                RenderOutputPrecision::SixteenBit,
+            )
+            .unwrap();
+        let RenderedPixels::U16(pixels) = pixels else {
+            unreachable!()
+        };
+        let channels = pixels.len() / (width * height) as usize;
+        pixels
+            .chunks(channels)
+            .map(|p| [0, 1, 2].map(|c| p[c] as f32 / 65535.0))
+            .collect::<Vec<[f32; 3]>>()
+    };
+    // Mean red-minus-blue inside the mask, worst difference outside it.
+    let compare = |a: &[[f32; 3]], b: &[[f32; 3]]| {
+        let (mut shift, mut count, mut outside) = (0.0f32, 0usize, 0.0f32);
+        for (i, (a, b)) in a.iter().zip(b).enumerate() {
+            if inside(i as u32 % width) {
+                shift += (a[0] - a[2]) - (b[0] - b[2]);
+                count += 1;
+            } else {
+                outside = (0..3).map(|c| (a[c] - b[c]).abs()).fold(outside, f32::max);
+            }
+        }
+        (shift / count as f32, outside)
+    };
+    let (v4_shift, v4_outside) = compare(&render(4, true), &render(4, false));
+    let (v3_shift, v3_outside) = compare(&render(3, true), &render(3, false));
+    eprintln!(
+        "layer grading under the look: v4 red-blue {v4_shift:.4} inside, worst {v4_outside} outside; v3 {v3_shift:.4}, {v3_outside}"
+    );
+    assert!(v4_shift > 0.005, "{v4_shift}");
+    assert!(v4_outside <= 2.0 / 65535.0, "{v4_outside}");
+    assert!(v3_shift.abs() <= 2.0 / 65535.0 && v3_outside <= 2.0 / 65535.0);
+}
+
 #[test]
 #[ignore = "requires a native GPU; camera profile matrix and HSV tables"]
 fn camera_profile_matrix_and_tables_act_on_the_gpu() {

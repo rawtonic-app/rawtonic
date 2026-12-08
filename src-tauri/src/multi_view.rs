@@ -4905,6 +4905,9 @@ fn with_live_patch(mut recipe: serde_json::Value, path: &str) -> serde_json::Val
         // defaults a first edit starts from (`recipe`) as the written paste
         // is, while it is a first edit as long as nothing is saved (Edit
         // all selected replaces the layers): `pasted_versions::express_pasted`.
+        // As the written paste: an old built-in look that renders alike in
+        // the current reading moves to it first (`pasted_into_with`).
+        rawtonic_engine::recipe_versions::promote_look_reading(&mut recipe);
         let mut patch = serde_json::Value::Object(patch.clone());
         let saved = saved_recipe_of(path);
         rawtonic_engine::pasted_versions::express_pasted(
