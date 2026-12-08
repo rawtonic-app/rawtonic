@@ -1227,8 +1227,16 @@ registerRecipeWriter(writeRecipeValues, replaceRecipes);
 
 // A drag's last moves commit as it ends, before the final render.
 useEditorStore.subscribe((state, previous) => {
-  if (previous.isSliderDragging && !state.isSliderDragging) flushSliderDraft();
+  if (previous.isSliderDragging && !state.isSliderDragging) {
+    flushSliderDraft();
+    dragStart = null;
+  }
 });
+
+/** The recipe a slider drag started from. The backend carries heal and clone
+ * spots from it to each move's geometry, so a drag ends where one jump to the
+ * final value would, not on the sum of its inexact drafts (G50SP2). */
+let dragStart: { path: string; recipe: Adjustments } | null = null;
 
 /** Commits a slider drag's draft (sliderDraft.ts) for `path`. */
 function commitDraft(path: string, adjustments: Adjustments) {
@@ -1263,6 +1271,7 @@ function withoutSpotRefinement(run: () => void) {
 function refineCarriedSpots(
   path: string,
   previous: Adjustments,
+  from: Adjustments,
   requested: Adjustments,
   carried: Adjustments,
   width: number | undefined,
@@ -1278,7 +1287,7 @@ function refineCarriedSpots(
   )
     return;
   const approximate = JSON.stringify(carried.spots);
-  invoke<unknown[] | null>(Invokes.CarrySpotsForGeometry, { previous, next: requested, width, height })
+  invoke<unknown[] | null>(Invokes.CarrySpotsForGeometry, { previous: from, next: requested, width, height })
     .then((exact) => {
       if (!exact || JSON.stringify(exact) === approximate) return;
       // A slider drag's newest recipe is its draft, not yet the store's.
@@ -1321,12 +1330,14 @@ export function updateAdjustments(value: AdjustmentsUpdate) {
   const image = current.selectedImage;
   if (image?.isReady && current.isSliderDragging && !current.showOriginal && !current.previewOverride) {
     const prev = draftFor(image.path) ?? current.adjustments;
+    if (dragStart?.path !== image.path) dragStart = { path: image.path, recipe: prev };
     const requested = apply(prev);
     const next = keepDrawnMasksOnPhoto(prev, requested, image.width, image.height);
-    refineCarriedSpots(image.path, prev, requested, next, image.width, image.height);
+    refineCarriedSpots(image.path, prev, dragStart.recipe, requested, next, image.width, image.height);
     if (next === prev || renderDraft(image.path, next, commitDraft)) return;
   }
   flushSliderDraft();
+  dragStart = null;
   useEditorStore.getState().setEditor((state) => {
     if (!state.selectedImage?.isReady) return state;
     const prev = state.adjustments;
@@ -1340,6 +1351,7 @@ export function updateAdjustments(value: AdjustmentsUpdate) {
     );
     refineCarriedSpots(
       state.selectedImage.path,
+      prev,
       prev,
       requested,
       newAdjustments,
