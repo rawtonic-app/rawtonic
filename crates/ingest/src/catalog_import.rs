@@ -265,7 +265,14 @@ pub fn import(
     // A photograph the same in both, only its stack changed there: Replace
     // brings the stack, any other choice leaves it (a stack is no virtual
     // copy).
-    let is_stack_only = |p: &Incoming| p.changes == ["stacks"];
+    // (Besides the stack, the generated-content mark may differ: the photograph
+    // is then also changed, but its choice stands for its stack like any.)
+    let is_stack_only = |p: &Incoming| {
+        p.changes.contains(&"stacks")
+            && p.changes
+                .iter()
+                .all(|c| matches!(*c, "stacks" | "provenance"))
+    };
     let stack_only: Vec<&Incoming> = photos
         .iter()
         .filter(|p| p.status == Status::Changed && is_stack_only(p))
@@ -276,7 +283,9 @@ pub fn import(
     let stack_replaced: HashSet<&str> = replaced.iter().map(|p| p.id.as_str()).collect();
     let changed: Vec<Changed> = photos
         .iter()
-        .filter(|p| p.status == Status::Changed && !is_stack_only(p))
+        .filter(|p| {
+            p.status == Status::Changed && (!is_stack_only(p) || p.changes.contains(&"provenance"))
+        })
         .map(|p| Changed {
             incoming: p.id.clone(),
             target: p.target.clone().expect("a changed photograph has one here"),
@@ -353,7 +362,23 @@ pub fn import(
                     .any(|c| c.incoming == *id && c.choice == Choice::VirtualCopy)
             })
             .collect();
-        let used: HashSet<&str> = used.iter().map(String::as_str).collect();
+        // A photograph that differs here only by the mark (and its stack)
+        // brings its stack only by its stack's own offer (`stack_replaced`):
+        // the mark alone never overrides another member's Keep current.
+        let marked_only: HashSet<&str> = changed
+            .iter()
+            .filter(|c| {
+                c.changes
+                    .iter()
+                    .all(|k| matches!(*k, "provenance" | "stacks"))
+            })
+            .map(|c| c.incoming.as_str())
+            .collect();
+        let used: HashSet<&str> = used
+            .iter()
+            .map(String::as_str)
+            .filter(|id| !marked_only.contains(id))
+            .collect();
         let all = Library::stacks_as_here(&source.snapshot, &here)?;
         let named = source.snapshot.stacks()?;
         // The ones to bring: those with an imported photograph or one whose

@@ -2130,3 +2130,63 @@ fn a_photograph_differing_only_by_the_generated_content_mark_is_offered_and_gets
     assert!(seen.photos.is_empty());
     assert_eq!(seen.unchanged, 2);
 }
+
+/// The mark's own offer takes nothing else with it: Import as virtual copy
+/// carries the mark too (the export of the asset stays marked), and in a
+/// stack changed there the mark never overrides another member's Keep
+/// current, while the default brings the stack and the mark together.
+#[test]
+fn the_generated_content_mark_goes_with_a_virtual_copy_and_leaves_a_kept_stack_alone() {
+    use rawtonic_catalog::stacks::Member;
+    let marker = "compositeWithTrainedAlgorithmicMedia";
+    // As a virtual copy.
+    let (_tmp, w) = world();
+    w.laptop
+        .mark_generated_provenance(&w.ids[0], marker)
+        .unwrap();
+    let mut copy = options(NewPhotos::Reference);
+    copy.overrides.insert(w.ids[0].clone(), Choice::VirtualCopy);
+    let receipt = import(&w.main, &w.laptop.directory, &copy, &go(), |_| {}).unwrap();
+    assert_eq!(receipt.report.virtual_copies, 1);
+    assert!(w.main.has_generated_provenance(&w.ids[0]).unwrap());
+
+    // In a stack: a marked only there, b unmarked, the stack made there.
+    let (_tmp, w) = world();
+    w.laptop
+        .mark_generated_provenance(&w.ids[0], marker)
+        .unwrap();
+    w.laptop
+        .group_stack(&[
+            Member::photo(w.ids[0].clone()),
+            Member::photo(w.ids[1].clone()),
+        ])
+        .unwrap();
+    let source = open_source(&w.main, &w.laptop.directory).unwrap();
+    let seen = review(&w.main, &source).unwrap();
+    drop(source);
+    let kinds: HashMap<&str, Vec<&str>> = seen
+        .photos
+        .iter()
+        .map(|p| (p.id.as_str(), p.changes.clone()))
+        .collect();
+    assert_eq!(kinds[w.ids[0].as_str()], ["provenance", "stacks"]);
+    assert_eq!(kinds[w.ids[1].as_str()], ["stacks"]);
+    let mut keep_b = options(NewPhotos::Reference);
+    keep_b.overrides.insert(w.ids[1].clone(), Choice::Keep);
+    import(&w.main, &w.laptop.directory, &keep_b, &go(), |_| {}).unwrap();
+    assert!(
+        w.main.stacks().unwrap().is_empty(),
+        "b's Keep current stands"
+    );
+    assert!(w.main.has_generated_provenance(&w.ids[0]).unwrap());
+    // Whole default: the stack comes too (a is marked now: only b is offered).
+    import(
+        &w.main,
+        &w.laptop.directory,
+        &options(NewPhotos::Reference),
+        &go(),
+        |_| {},
+    )
+    .unwrap();
+    assert_eq!(w.main.stacks().unwrap(), w.laptop.stacks().unwrap());
+}
