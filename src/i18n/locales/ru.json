@@ -61,7 +61,8 @@
         "search": "модель поиска",
         "sky": "модель неба",
         "subject": "модель объекта",
-        "superResolution": "модель суперразрешения"
+        "superResolution": "модель суперразрешения",
+        "superResolutionFast": "модель суперразрешения (быстрое качество)"
       }
     },
     "duplicates": {

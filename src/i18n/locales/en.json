@@ -53,7 +53,8 @@
         "search": "search model",
         "sky": "sky model",
         "subject": "subject model",
-        "superResolution": "Super Resolution model"
+        "superResolution": "Super Resolution model",
+        "superResolutionFast": "Super Resolution model (Fast)"
       }
     },
     "duplicates": {

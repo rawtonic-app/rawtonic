@@ -53,7 +53,8 @@
         "search": "Suchmodell",
         "sky": "Himmelsmodell",
         "subject": "Motivmodell",
-        "superResolution": "Super-Resolution-Modell"
+        "superResolution": "Super-Resolution-Modell",
+        "superResolutionFast": "Super-Resolution-Modell (Schnell)"
       }
     },
     "duplicates": {

@@ -57,7 +57,8 @@
         "search": "o modelo de pesquisa",
         "sky": "o modelo de céu",
         "subject": "o modelo de motivo",
-        "superResolution": "o modelo de super-resolução"
+        "superResolution": "o modelo de super-resolução",
+        "superResolutionFast": "o modelo rápido de super-resolução"
       }
     },
     "duplicates": {

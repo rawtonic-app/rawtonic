@@ -1030,10 +1030,12 @@ pub(crate) async fn reserve_denoise_load(
 /// included (the CLI's way).
 const FAST_DENOISE_CHECK_BYTES: u64 = 800 * MB;
 const XTRANS_DENOISE_CHECK_BYTES: u64 = 1_000 * MB;
-const FULL_DENOISE_CHECK_BYTES: u64 = 4_000 * MB;
+// AIMEMR10W: the Windows Full inline check peaked at 4,585 MB in one
+// forced WebGPU run (notes: benchmark-results/aimemr10w-2026-12-08/REPORT.md).
+const FULL_DENOISE_CHECK_BYTES: u64 = 4_600 * MB;
 
 /// A provisional reserve for checks without their own RSS measurements.
-const UNMEASURED_GPU_CHECK_BYTES: u64 = FULL_DENOISE_CHECK_BYTES;
+const UNMEASURED_GPU_CHECK_BYTES: u64 = 4_000 * MB;
 
 /// Separate labels keep measurements from one network out of another's estimate.
 fn check_memory(kind: rawtonic_onnx::ModelKind, file: &str, class: Class, macos: bool) -> Request {
@@ -1072,6 +1074,13 @@ fn check_memory(kind: rawtonic_onnx::ModelKind, file: &str, class: Class, macos:
 fn hold_check_now(request: Request) -> rawtonic_onnx::CheckReservation {
     let held = BROKER.hold_request(request, crate::memory_pressure::reading().app);
     ensure_sampler();
+    log::info!(
+        "memory broker: {} ({}) starts with a provisional hold (estimate {} MB); {}",
+        held.label(),
+        held.class().name(),
+        held.estimate() / MB,
+        crate::memory_pressure::memory_line()
+    );
     Arc::new(held)
 }
 
@@ -4867,7 +4876,7 @@ mod tests {
         assert_eq!(denoise_load_bytes(full, true, true), 0);
         // GPUCHK1: a first load that also checks the GPU reserves the check.
         let checked = DenoiseLoad::FullChecked;
-        assert_eq!(denoise_load_bytes(checked, false, false), 4_000 * MB);
+        assert_eq!(denoise_load_bytes(checked, false, false), 4_600 * MB);
         assert_eq!(denoise_load_bytes(checked, true, false), 0);
     }
 

@@ -57,7 +57,8 @@
         "search": "el model de cerca",
         "sky": "el model de cel",
         "subject": "el model de subjecte",
-        "superResolution": "el model de superresolució"
+        "superResolution": "el model de superresolució",
+        "superResolutionFast": "el model ràpid de superresolució"
       }
     },
     "duplicates": {
