@@ -16,6 +16,8 @@ pub struct GpuState {
     /// The processing context, created on first use
     /// (`gpu_processing::get_or_init_gpu_context`).
     context: Mutex<Option<GpuContext>>,
+    /// Outcome of the initial headless device selection, set under the context lock.
+    pub(crate) initial_context_start: std::sync::OnceLock<Result<(), String>>,
     /// The instance and adapter `context` was made from: the window's
     /// surface is created on them once the window exists
     /// (`gpu_processing::attach_display`).
@@ -49,6 +51,7 @@ impl Default for GpuState {
     fn default() -> Self {
         Self {
             context: Mutex::new(None),
+            initial_context_start: std::sync::OnceLock::new(),
             adapter: Mutex::new(None),
             processor: GpuProcessorSlot::new(None),
             export_processor: GpuProcessorSlot::background(None),
