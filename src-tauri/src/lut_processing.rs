@@ -447,6 +447,19 @@ fn stamp(path: &str) -> FileStamp {
     Some((meta.modified().ok()?, meta.len()))
 }
 
+/// The stamp [`LutCache`] compares, as bytes for a thumbnail key. `None` for
+/// a path that fails validation (never probed) or a file that cannot be read.
+pub fn file_stamp_bytes(path: &str) -> Option<Vec<u8>> {
+    rawtonic_engine::lut::validate_lut_path(path).ok()?;
+    let (modified, len) = stamp(path)?;
+    let nanos = modified
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    let mut out = nanos.to_le_bytes().to_vec();
+    out.extend_from_slice(&len.to_le_bytes());
+    Some(out)
+}
+
 /// Parsed LUTs by path, each with the file stamp it was read at: a file
 /// replaced since (a LUT removed and imported again under its name, a
 /// linked LUT edited) is read again, never served from the cache.

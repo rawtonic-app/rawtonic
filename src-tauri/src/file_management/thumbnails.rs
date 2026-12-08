@@ -702,6 +702,17 @@ fn thumbnail_hash_with(
     {
         hasher.update(b"\0lut-renders-when-missing-v1\0");
     }
+    // A LUT file replaced or edited in place gives a new tile: the key holds
+    // the stamp Develop and export read it by (`LutCache`). A LUT that is
+    // missing or unreadable adds nothing, so its key stays stable.
+    if let Some(stamp) = adjustments
+        .as_ref()
+        .and_then(|a| a[effects::LUT_PATH.into_name()].as_str())
+        .and_then(crate::lut_processing::file_stamp_bytes)
+    {
+        hasher.update(b"\0lut-file-stamp-v1\0");
+        hasher.update(&stamp);
+    }
     // PQ/HLG highlights clipped at diffuse white in every tile until
     // 2026-11-25 (renderVersion 20, rawtonic_engine::hdr_source): HEIF and
     // AVIF tiles are made again once.
@@ -4324,10 +4335,22 @@ mod source_preview_tests {
         }))
         .unwrap();
         let key = || super::thumbnail_hash_for_engine(path, &recipe, 1).unwrap();
-        // The key probes no file: the same with the LUT there or not.
+        // A missing LUT file keeps a stable key.
         let missing = key();
-        std::fs::write(&lut, b"LUT_3D_SIZE 2\n").unwrap();
         assert_eq!(missing, key());
+        std::fs::write(&lut, b"LUT_3D_SIZE 2\n").unwrap();
+        let first = key();
+        assert_ne!(missing, first);
+        assert_eq!(first, key());
+        // Edited in place (same size, new mtime) and replaced (new size).
+        let file = std::fs::OpenOptions::new().write(true).open(&lut).unwrap();
+        file.set_modified(std::time::SystemTime::now() + std::time::Duration::from_secs(5))
+            .unwrap();
+        drop(file);
+        let touched = key();
+        assert_ne!(first, touched);
+        std::fs::write(&lut, b"LUT_3D_SIZE 2\n# edited\n").unwrap();
+        assert_ne!(touched, key());
         // Tiles made before 2026-11-22 (black without their LUT) are made
         // again; an offline original still finds its older tile.
         let before = super::thumbnail_hash_before_refreshes(
