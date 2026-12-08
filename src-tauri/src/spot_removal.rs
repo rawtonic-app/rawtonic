@@ -564,7 +564,7 @@ pub async fn sync_dust_spots(
 /// carry cannot compute the lens and perspective warp, which decides where a
 /// heal stands and how wide it is in the photo. None: nothing moved.
 #[tauri::command]
-pub fn carry_spots_for_geometry(
+pub async fn carry_spots_for_geometry(
     previous: Value,
     next: Value,
     width: f64,
