@@ -1517,6 +1517,25 @@ fn replace(
             xmp_capture: None,
         });
     }
+    // The mark of generated content (an Edit With render) comes with their
+    // edit or metadata, never cleared by an import, so the export marking
+    // does not rest on the file's own XMP.
+    if changes.contains(&"edit") || changes.contains(&"metadata") {
+        let theirs: Option<String> = other
+            .conn
+            .query_row(
+                "SELECT source_type FROM assets WHERE id=? AND generated_provenance=1",
+                [incoming],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if let Some(source_type) = theirs {
+            tx.execute(
+                "UPDATE assets SET generated_provenance=1,source_type=? WHERE id=?",
+                rusqlite::params![source_type, target],
+            )?;
+        }
+    }
     // Their virtual copies (state, flag and snapshots); copies only here stay.
     let copies: Vec<(String, String, Option<String>, i8)> = other
         .conn

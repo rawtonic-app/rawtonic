@@ -197,6 +197,7 @@ pub async fn export_provenance_preview(
             &exif,
             &|| metadata.clone(),
             changes,
+            pinned.generated_source,
         );
         Ok(ProvenancePreview {
             manifest,
