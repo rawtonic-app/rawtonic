@@ -19,24 +19,34 @@ import { onCatalogChange } from '../utils/catalogWrites';
  * `flagTargetsInLibraryNow`.
  */
 interface FlagAvailabilityState {
-  /** The targets the answer belongs to (`questionOf`). */
-  question: string;
-  /** Whether the library holds every target of that question. */
-  held: boolean;
+  /** The answers by target set (`questionOf`). One per set: a late answer for
+   * another set must never stand in for this one. */
+  answers: Map<string, boolean>;
 }
 
-const useFlagAvailability = create<FlagAvailabilityState>(() => ({ question: '', held: true }));
+const useFlagAvailability = create<FlagAvailabilityState>(() => ({ answers: new Map() }));
+
+/** How many answers are kept: enough for the view on screen and the few
+ * before it, so a slow answer cannot evict a newer one. */
+const MAX_ANSWERS = 8;
 
 /** Names the target set an answer belongs to: an answer for other targets,
  * or none yet, is never used as theirs. */
 const questionOf = (directory: string | null | undefined, paths: string[]): string =>
   directory ? [directory, ...paths].join('\n') : '';
 
-/** Records an answer for the keys and the menu items to read. */
+/** Records an answer for the keys and the menu items, the newest kept last. */
 function remember(question: string, held: boolean): void {
-  const current = useFlagAvailability.getState();
-  if (current.question === question && current.held === held) return;
-  useFlagAvailability.setState({ question, held });
+  const { answers } = useFlagAvailability.getState();
+  if (answers.get(question) === held) return;
+  const kept = new Map(answers);
+  kept.delete(question);
+  kept.set(question, held);
+  for (const oldest of kept.keys()) {
+    if (kept.size <= MAX_ANSWERS) break;
+    kept.delete(oldest);
+  }
+  useFlagAvailability.setState({ answers: kept });
   // The menu bar re-reads what it shows after it changed.
   notifyAppCommandsChanged();
 }
@@ -70,11 +80,10 @@ function askLibrary(directory: string, paths: string[], question: string): Promi
   return lookup;
 }
 
-/** The answer for exactly these targets, and `true` while none has arrived
- * for them (the bar's buttons start enabled as well). */
+/** The recorded answer for exactly these targets, and `true` while none has
+ * arrived for them (the bar's buttons start enabled as well). */
 export function flagTargetsInLibrary(directory: string | null | undefined, paths: string[]): boolean {
-  const { question, held } = useFlagAvailability.getState();
-  return question === questionOf(directory, paths) ? held : true;
+  return useFlagAvailability.getState().answers.get(questionOf(directory, paths)) ?? true;
 }
 
 /** The answer for exactly these targets, waiting for a question still on its
@@ -85,15 +94,15 @@ export function flagTargetsInLibrary(directory: string | null | undefined, paths
 export async function flagTargetsInLibraryNow(directory: string | null | undefined, paths: string[]): Promise<boolean> {
   if (!directory || !paths.length) return true;
   const question = questionOf(directory, paths);
-  const { question: answered, held } = useFlagAvailability.getState();
-  return answered === question ? held : askLibrary(directory, paths, question);
+  const remembered = useFlagAvailability.getState().answers.get(question);
+  return remembered ?? askLibrary(directory, paths, question);
 }
 
-/** For tests: forget every answer and question (the store lives for the
- * module, as the session bar's does). */
+/** For tests: forget every answer and question (the answers live for the
+ * module, as the session bar's mark does). */
 export function forgetFlagAvailability(): void {
   lookups.clear();
-  useFlagAvailability.setState({ question: '', held: true });
+  useFlagAvailability.setState({ answers: new Map() });
 }
 
 /** Asks the open library whether it holds `paths` and keeps the answer fresh:
@@ -104,10 +113,7 @@ export function useFlagTargetsInLibrary(directory: string | null | undefined, pa
   const pathsRef = useRef(paths);
   pathsRef.current = paths;
   useEffect(() => {
-    if (!question || !directory) {
-      remember('', true);
-      return;
-    }
+    if (!question || !directory) return;
     const ask = () => {
       // A catalog change in the same render as a new target set: the effect
       // below asks for the new question, so only answer this one.
@@ -117,5 +123,5 @@ export function useFlagTargetsInLibrary(directory: string | null | undefined, pa
     ask();
     return onCatalogChange(ask);
   }, [question, directory]);
-  return useFlagAvailability((state) => (state.question === question ? state.held : true));
+  return useFlagAvailability((state) => state.answers.get(question) ?? true);
 }

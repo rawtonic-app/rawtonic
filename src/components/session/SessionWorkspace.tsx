@@ -1639,37 +1639,38 @@ export default function SessionWorkspace({ onNavigate, onSelectAlbum, nativeTitl
         ? [...only]
         : flagTargets(useUIStore.getState(), selectedImage?.path, useLibraryStore.getState().multiSelectedPaths);
       if (!session || paths.length === 0) return;
-      return catalogAction(
-        'flag',
-        async ({ resolvePaths }) => {
-          const resolved = resolvePaths(paths);
-          // The library keeps picks and rejects: a photograph it does not
-          // hold is never written, and a key pressed while the bar's answer
-          // is still on its way waits here for it instead of submitting a
-          // batch the library answers with "not registered in the open
-          // library" (FLAGOUT2, B6USEW12). The check sits inside the queued
-          // write, so rapid P/X/U stay in keyboard order; a refused batch
-          // changes nothing and leaves no undo step (catalogAction prunes one
-          // without changes).
-          if (!(await flagTargetsInLibraryNow(session.directory, resolved))) return [];
-          noteTool('culling');
-          const changed = await invokeInOrder<CullingChange[]>(Invokes.SessionSetFlag, {
-            directory: session.directory,
-            paths: resolved,
-            flag
-          });
-          if (useLibraryStore.getState().sessionDirectory === session.directory) {
-            showCullingChanges(changed);
-            void refresh().catch((e) =>
-              notify.error(t('session.toasts.flagsSavedRefreshFailed', { error: String(e) }))
-            );
-          }
-          return changed;
-        },
-        paths
-      ).catch((e) => {
-        notify.error(t('session.toasts.flagsFailed', { error: String(e) }));
-      });
+      return (async () => {
+        // The library keeps picks and rejects: a photograph it does not hold
+        // is never written, and a key pressed while the bar's answer is still
+        // on its way waits here for it instead of submitting a batch the
+        // library answers with "not registered in the open library"
+        // (FLAGOUT2, B6USEW12). A refused batch stops before catalogAction:
+        // it changes nothing, leaves no undo step and does not clear Redo.
+        if (!(await flagTargetsInLibraryNow(session.directory, paths))) return;
+        // Rapid P/X/U commands must reach SQLite in keyboard order. Apply only
+        // acknowledged changes, and never paint a previous session's response.
+        noteTool('culling');
+        await catalogAction(
+          'flag',
+          async ({ resolvePaths }) => {
+            const changed = await invokeInOrder<CullingChange[]>(Invokes.SessionSetFlag, {
+              directory: session.directory,
+              paths: resolvePaths(paths),
+              flag
+            });
+            if (useLibraryStore.getState().sessionDirectory === session.directory) {
+              showCullingChanges(changed);
+              void refresh().catch((e) =>
+                notify.error(t('session.toasts.flagsSavedRefreshFailed', { error: String(e) }))
+              );
+            }
+            return changed;
+          },
+          paths
+        ).catch((e) => {
+          notify.error(t('session.toasts.flagsFailed', { error: String(e) }));
+        });
+      })();
     },
     [session, refresh, t]
   );

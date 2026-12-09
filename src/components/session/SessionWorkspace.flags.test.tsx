@@ -118,6 +118,71 @@ describe('flag keys and menu items for photographs outside the open library', ()
     expect(useCatalogUndoStore.getState().past.length).toBe(steps);
   });
 
+  it('keeps the answer of another target set from standing in for a loose photo', async () => {
+    // Review round 2: the batch's answer can arrive after the loose photo's,
+    // and a single stored answer would then let the bar offer picks for a
+    // photograph the library does not hold.
+    const loose = '/elsewhere/loose.dng';
+    const batch = ['/jobs/Acme/Capture/a.dng', '/jobs/Acme/Capture/b.dng'];
+    const original = vi.mocked(invoke).getMockImplementation()!;
+    const answer = new Map<string, (inLibrary: boolean) => void>();
+    vi.mocked(invoke).mockImplementation((command, args) =>
+      command === 'session_has_assets'
+        ? new Promise<boolean>((resolve) => {
+            answer.set((args as { paths: string[] }).paths.join(','), resolve);
+          })
+        : original(command, args)
+    );
+    const user = await createSession();
+    const directory = useLibraryStore.getState().sessionDirectory;
+    const batchAnswer = renderHook(() => useFlagTargetsInLibrary(directory, batch));
+    await waitFor(() => expect(answer.size).toBe(1));
+    const looseAnswer = await showsInDevelop(loose);
+    await waitFor(() => expect(answer.size).toBe(2));
+    // The loose photo's answer first, the batch's behind it: the loose photo
+    // stays off, in the bar and in the Flag menu.
+    await act(async () => answer.get(loose)!(false));
+    await waitFor(() => expect(looseAnswer.result.current).toBe(false));
+    await act(async () => answer.get(batch.join(','))!(true));
+    expect(batchAnswer.result.current).toBe(true);
+    expect(looseAnswer.result.current).toBe(false);
+    expect(menuCommandEnabled('flag_pick')).toBe(false);
+    vi.mocked(invoke).mockClear();
+    await user.keyboard('p');
+    expect(invoke).not.toHaveBeenCalledWith('session_set_flag', expect.anything());
+    expect(notify.error).not.toHaveBeenCalled();
+  });
+
+  it('leaves Undo and Redo alone when a key is refused', async () => {
+    // Review round 2: a refused batch must not go through catalogAction —
+    // that clears the catalog Redo stack before the write is refused. The key
+    // still runs here (the bar's answer is not in yet), so the refusal
+    // happens in the write, not in the key's own gate.
+    const loose = '/elsewhere/loose.dng';
+    const original = vi.mocked(invoke).getMockImplementation()!;
+    let answer!: (inLibrary: boolean) => void;
+    vi.mocked(invoke).mockImplementation((command, args) =>
+      command === 'session_has_assets'
+        ? new Promise<boolean>((resolve) => {
+            answer = resolve;
+          })
+        : original(command, args)
+    );
+    const user = await createSession();
+    const canFlag = await showsInDevelop(loose);
+    const redo = { order: 7, action: 'rating' as const, changes: [], directory: '/jobs/Acme' };
+    act(() => useCatalogUndoStore.setState({ future: [redo] }));
+    const past = useCatalogUndoStore.getState().past;
+    await user.keyboard('p');
+    await act(async () => answer(false));
+    await waitFor(() => expect(canFlag.result.current).toBe(false));
+    await act(async () => {});
+    expect(invoke).not.toHaveBeenCalledWith('session_set_flag', expect.anything());
+    expect(notify.error).not.toHaveBeenCalled();
+    expect(useCatalogUndoStore.getState().future).toEqual([redo]);
+    expect(useCatalogUndoStore.getState().past).toEqual(past);
+  });
+
   it('still flags the library’s own photograph from the keys and the menu', async () => {
     const path = '/jobs/Acme/Capture/test.jpg';
     libraryHolds([path]);
