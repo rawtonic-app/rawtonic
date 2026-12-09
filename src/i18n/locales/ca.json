@@ -6376,6 +6376,7 @@
       "flags": {
         "clearSelected": "Treu la marca de les fotos seleccionades",
         "group": "Marca",
+        "notInLibrary": "Aquesta foto no és a la biblioteca, així que les marques no es poden desar. Afegeix-la primer a la biblioteca.",
         "pickSelected": "Tria les fotos seleccionades",
         "pickThis": "Tria aquesta foto",
         "rejectSelected": "Rebutja les fotos seleccionades",

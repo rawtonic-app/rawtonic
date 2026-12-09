@@ -1193,22 +1193,36 @@ export default function StudioWorkspace(props: Props) {
     const pick = one ? t('studio.workspace.flags.pickThis') : t('studio.workspace.flags.pickSelected');
     const reject = one ? t('studio.workspace.flags.rejectThis') : t('studio.workspace.flags.rejectSelected');
     const clear = t('studio.workspace.flags.clearSelected');
+    // Picks and rejects are kept in the library, so a photograph that is not
+    // in the open library can only look like it worked: it is off with a
+    // library open exactly as it already is without one (B6USEW12: with one
+    // open the clicks were offered and did nothing but raise an error).
+    const off = !sessionBar.mark || !!externalPhoto;
+    // A disabled button shows no tooltip of its own: the reason sits on the
+    // group beside it, as it does on a waiting row.
+    const why = externalPhoto ? t('studio.workspace.flags.notInLibrary') : undefined;
+    const label = (text: string, action: string) => (off && why ? why : withShortcut(text, hint(action)));
     return (
-      <div className="studio-flags" role="group" aria-label={t('studio.workspace.flags.group')}>
+      <div
+        className="studio-flags"
+        role="group"
+        aria-label={t('studio.workspace.flags.group')}
+        title={off ? why : undefined}
+      >
         <button
           aria-label={pick}
-          title={withShortcut(pick, hint('flag_pick'))}
+          title={label(pick, 'flag_pick')}
           aria-pressed={current === 1}
-          disabled={!sessionBar.mark}
+          disabled={off}
           onClick={() => void sessionBar.mark?.(current === 1 ? 0 : 1)}
         >
           <Flag size={13} fill={current === 1 ? 'currentColor' : 'none'} />
         </button>
         <button
           aria-label={reject}
-          title={withShortcut(reject, hint('flag_reject'))}
+          title={label(reject, 'flag_reject')}
           aria-pressed={current === -1}
-          disabled={!sessionBar.mark}
+          disabled={off}
           onClick={() => void sessionBar.mark?.(current === -1 ? 0 : -1)}
         >
           <X size={14} />
@@ -1216,8 +1230,8 @@ export default function StudioWorkspace(props: Props) {
         {current === undefined && (
           <button
             aria-label={clear}
-            title={withShortcut(clear, hint('flag_unflag'))}
-            disabled={!sessionBar.mark}
+            title={label(clear, 'flag_unflag')}
+            disabled={off}
             onClick={() => void sessionBar.mark?.(0)}
           >
             <FlagOff size={13} />

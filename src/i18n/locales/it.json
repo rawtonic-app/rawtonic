@@ -6376,6 +6376,7 @@
       "flags": {
         "clearSelected": "Rimuovi il contrassegno dalle foto selezionate",
         "group": "Contrassegno",
+        "notInLibrary": "Questa foto non è nella libreria, quindi i contrassegni non possono essere salvati. Aggiungila prima alla libreria.",
         "pickSelected": "Scegli le foto selezionate",
         "pickThis": "Scegli questa foto",
         "rejectSelected": "Scarta le foto selezionate",

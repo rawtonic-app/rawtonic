@@ -6600,6 +6600,7 @@
       "flags": {
         "clearSelected": "Usuń flagi z zaznaczonych zdjęć",
         "group": "Flaga",
+        "notInLibrary": "To zdjęcie nie jest w bibliotece, więc flag nie można zapisać. Najpierw dodaj je do biblioteki.",
         "pickSelected": "Wybierz zaznaczone zdjęcia",
         "pickThis": "Wybierz to zdjęcie",
         "rejectSelected": "Odrzuć zaznaczone zdjęcia",

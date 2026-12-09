@@ -5998,6 +5998,7 @@
       "flags": {
         "clearSelected": "選択した写真のフラグを解除",
         "group": "フラグ",
+        "notInLibrary": "この写真はライブラリにないため、フラグを保存できません。先にライブラリへ追加してください。",
         "pickSelected": "選択した写真を採用",
         "pickThis": "この写真を採用",
         "rejectSelected": "選択した写真を不採用",

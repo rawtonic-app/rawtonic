@@ -6376,6 +6376,7 @@
       "flags": {
         "clearSelected": "Remover a marcação das fotos selecionadas",
         "group": "Marcação",
+        "notInLibrary": "Esta foto não está na biblioteca, por isso as marcações não podem ser salvas. Adicione-a primeiro à biblioteca.",
         "pickSelected": "Escolher as fotos selecionadas",
         "pickThis": "Escolher esta foto",
         "rejectSelected": "Rejeitar as fotos selecionadas",
