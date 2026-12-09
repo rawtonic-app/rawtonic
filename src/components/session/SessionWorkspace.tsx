@@ -128,6 +128,7 @@ import {
 import './session.css';
 import { noteTool } from '../contribute/usageStats';
 import { flagTargets, viewerShown } from '../../utils/viewerMode';
+import { flagTargetsInLibrary, flagTargetsInLibraryNow } from '../../hooks/useFlagTargetsInLibrary';
 import {
   notifyAppCommandsChanged,
   COMMAND_DIALOG_SELECTOR,
@@ -1638,29 +1639,38 @@ export default function SessionWorkspace({ onNavigate, onSelectAlbum, nativeTitl
         ? [...only]
         : flagTargets(useUIStore.getState(), selectedImage?.path, useLibraryStore.getState().multiSelectedPaths);
       if (!session || paths.length === 0) return;
-      // Rapid P/X/U commands must reach SQLite in keyboard order. Apply only
-      // acknowledged changes, and never paint a previous session's response.
-      noteTool('culling');
-      return catalogAction(
-        'flag',
-        async ({ resolvePaths }) => {
-          const changed = await invokeInOrder<CullingChange[]>(Invokes.SessionSetFlag, {
-            directory: session.directory,
-            paths: resolvePaths(paths),
-            flag
-          });
-          if (useLibraryStore.getState().sessionDirectory === session.directory) {
-            showCullingChanges(changed);
-            void refresh().catch((e) =>
-              notify.error(t('session.toasts.flagsSavedRefreshFailed', { error: String(e) }))
-            );
-          }
-          return changed;
-        },
-        paths
-      ).catch((e) => {
-        notify.error(t('session.toasts.flagsFailed', { error: String(e) }));
-      });
+      return (async () => {
+        // The library keeps picks and rejects: a photograph it does not hold
+        // is never written, and a key pressed while the bar's answer is still
+        // on its way waits here for it instead of submitting a batch the
+        // library answers with "not registered in the open library"
+        // (FLAGOUT2, B6USEW12). A refused batch stops before catalogAction:
+        // it changes nothing, leaves no undo step and does not clear Redo.
+        if (!(await flagTargetsInLibraryNow(session.directory, paths))) return;
+        // Rapid P/X/U commands must reach SQLite in keyboard order. Apply only
+        // acknowledged changes, and never paint a previous session's response.
+        noteTool('culling');
+        await catalogAction(
+          'flag',
+          async ({ resolvePaths }) => {
+            const changed = await invokeInOrder<CullingChange[]>(Invokes.SessionSetFlag, {
+              directory: session.directory,
+              paths: resolvePaths(paths),
+              flag
+            });
+            if (useLibraryStore.getState().sessionDirectory === session.directory) {
+              showCullingChanges(changed);
+              void refresh().catch((e) =>
+                notify.error(t('session.toasts.flagsSavedRefreshFailed', { error: String(e) }))
+              );
+            }
+            return changed;
+          },
+          paths
+        ).catch((e) => {
+          notify.error(t('session.toasts.flagsFailed', { error: String(e) }));
+        });
+      })();
     },
     [session, refresh, t]
   );
@@ -1711,14 +1721,22 @@ export default function SessionWorkspace({ onNavigate, onSelectAlbum, nativeTitl
   useEffect(() => {
     const now = () => menuCommands.current;
     const flag = (value: number) => ({
-      enabled: () =>
-        now().flaggable &&
-        !document.querySelector(COMMAND_DIALOG_SELECTOR) &&
-        flagTargets(
+      enabled: () => {
+        const targets = flagTargets(
           useUIStore.getState(),
           useEditorStore.getState().selectedImage?.path,
           useLibraryStore.getState().multiSelectedPaths
-        ).length > 0,
+        );
+        return (
+          now().flaggable &&
+          !document.querySelector(COMMAND_DIALOG_SELECTOR) &&
+          targets.length > 0 &&
+          // The library keeps picks and rejects: as the bar's buttons, the
+          // keys and these items do nothing for photographs it does not hold
+          // (FLAGOUT2, B6USEW12).
+          flagTargetsInLibrary(useLibraryStore.getState().sessionDirectory, targets)
+        );
+      },
       run: () => now().flag(value)
     });
     return registerAppCommands({

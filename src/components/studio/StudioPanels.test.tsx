@@ -17,6 +17,7 @@ import { ContextMenuProvider } from '../../context/ContextMenuContext';
 import { useSessionBar } from '../session/sessionBar';
 import { showCullingChanges } from '../../utils/appUndo';
 import { CATALOG_CHANGED } from '../../utils/catalogEvents';
+import { forgetFlagAvailability } from '../../hooks/useFlagTargetsInLibrary';
 
 vi.mock('@tauri-apps/api/core', () => ({
   invoke: vi.fn().mockResolvedValue({ files: [] }),
@@ -42,7 +43,9 @@ beforeEach(() => {
   useSessionBar.setState({ mark: null });
   // The flag bar asks the open library whether it holds what the bar acts on
   // (session_has_assets); here that is the one photograph the fixture opens,
-  // and every other command answers as before.
+  // and every other command answers as before. The answer lives for the
+  // module (the flag controls share it), so no test keeps the last one's.
+  forgetFlagAvailability();
   held.clear();
   held.add('/qa/current.dng');
   vi.mocked(invoke).mockImplementation((command, args) =>
