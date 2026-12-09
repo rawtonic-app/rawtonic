@@ -147,6 +147,10 @@ pub struct NefDecoder<'a> {
 
 impl<'a> NefDecoder<'a> {
   pub fn new(file: &RawSource, tiff: GenericTiffReader, rawloader: &'a RawLoader) -> Result<NefDecoder<'a>> {
+    Self::from_reader(&mut file.reader(), tiff, rawloader)
+  }
+
+  fn from_reader(reader: &mut (impl std::io::Read + std::io::Seek), tiff: GenericTiffReader, rawloader: &'a RawLoader) -> Result<Self> {
     let raw = tiff
       .find_first_ifd_with_tag(TiffCommonTag::CFAPattern)
       .or_else(|| tiff.find_ifd_with_new_subfile_type(0))
@@ -158,7 +162,7 @@ impl<'a> NefDecoder<'a> {
     let camera = rawloader.check_supported_with_mode(tiff.root_ifd(), &mode);
 
     let makernote = if let Some(exif) = tiff.find_first_ifd_with_tag(ExifTag::MakerNotes) {
-      exif.parse_makernote(&mut file.reader(), OffsetMode::Absolute, &[]).map_err(RawlerError::from)
+      exif.parse_makernote(reader, OffsetMode::Absolute, &[]).map_err(RawlerError::from)
     } else {
       warn!("NEF makernote not found");
       Ok(None)
@@ -181,10 +185,32 @@ impl<'a> NefDecoder<'a> {
       camera,
     })
   }
+
+  /// The decoder's cropped dimensions without sample data. The same
+  /// dummy decode validates the strip against the original file length.
+  pub fn preview_sensor_long(reader: &mut (impl std::io::Read + std::io::Seek), size: usize) -> Result<u32> {
+    let tiff = GenericTiffReader::new(reader, 0, 0, None, &[])?;
+    let make = tiff
+      .get_entry(TiffCommonTag::Make)
+      .and_then(|entry| entry.value.as_string().map(|s| s.trim_end()));
+    if !matches!(make, Some("Nikon" | "NIKON CORPORATION")) || tiff.has_entry(crate::tags::DngTag::DNGVersion) {
+      return Err("Not a Nikon NEF".into());
+    }
+    let decoder = NefDecoder::from_reader(reader, tiff, crate::global_loader())?;
+    // A dummy decode only checks the strip length; it never reads samples.
+    let raw = decoder.raw_image_from(true, |offset, len| {
+      if offset.checked_add(len).is_none_or(|end| end > size as u64) {
+        return Err(std::io::Error::from(std::io::ErrorKind::UnexpectedEof).into());
+      }
+      Ok(PaddedBuf::new_ref(&[], len as usize))
+    })?;
+    let (w, h) = raw.crop_area.map_or((raw.width, raw.height), |area| (area.d.w, area.d.h));
+    Ok(u32::try_from(w.max(h)).unwrap_or(u32::MAX))
+  }
 }
 
-impl<'a> Decoder for NefDecoder<'a> {
-  fn raw_image(&self, file: &RawSource, _params: &RawDecodeParams, dummy: bool) -> Result<RawImage> {
+impl NefDecoder<'_> {
+  fn raw_image_from<'a>(&self, dummy: bool, read_strip: impl FnOnce(u64, u64) -> Result<PaddedBuf<'a>>) -> Result<RawImage> {
     let raw = self
       .tiff
       .find_first_ifd_with_tag(TiffCommonTag::CFAPattern)
@@ -212,19 +238,15 @@ impl<'a> Decoder for NefDecoder<'a> {
     // Because the strips has no holes between and are perfectly aligned, we can process the whole
     // chunk at once, instead of iterating over every strip.
     // It would be safer to process each strip offset, but it is not need for any known model so far.
-    let src = if rows_per_strip == height {
-      // Rawtonic patch (CRD2): no strip copy for a dummy decode.
-      file.subview_padded_for(offset as u64, size as u64, dummy)?
+    let strip_len = if rows_per_strip == height {
+      size as u64
     } else {
-      let full_size: u32 = match fetch_tiff_tag!(raw, TiffCommonTag::StripByteCounts) {
-        Value::Long(data) => data.iter().copied().sum(),
-        _ => {
-          return Err("StripByteCounts is not of type LONG".into());
-        }
-      };
-      // Rawtonic patch (CRD2): no strip copy for a dummy decode.
-      file.subview_padded_for(offset as u64, full_size as u64, dummy)?
+      match fetch_tiff_tag!(raw, TiffCommonTag::StripByteCounts) {
+        Value::Long(data) => u64::from(data.iter().copied().sum::<u32>()),
+        _ => return Err("StripByteCounts is not of type LONG".into()),
+      }
     };
+    let src = read_strip(offset as u64, strip_len)?;
 
     let coeffs = normalize_wb(self.get_wb()?);
     debug!("WB coeff: {:?}", coeffs);
@@ -314,6 +336,15 @@ impl<'a> Decoder for NefDecoder<'a> {
     }
 
     Ok(img)
+  }
+}
+
+impl Decoder for NefDecoder<'_> {
+  fn raw_image(&self, file: &RawSource, _params: &RawDecodeParams, dummy: bool) -> Result<RawImage> {
+    self.raw_image_from(dummy, |offset, len| {
+      // Rawtonic patch (CRD2): no strip copy for a dummy decode.
+      Ok(file.subview_padded_for(offset, len, dummy)?)
+    })
   }
 
   fn format_dump(&self) -> FormatDump {

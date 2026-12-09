@@ -1055,6 +1055,35 @@ impl RawLoader {
     &self.cameras
   }
 
+  /// Metadata for RAW containers whose headers can be parsed by seeking.
+  /// Keep the decoder's metadata interpretation, including maker notes.
+  pub fn read_header_metadata(&self, mut reader: impl std::io::Read + std::io::Seek) -> Result<RawMetadata> {
+    let mut magic = [0; 8];
+    reader.read_exact(&mut magic)?;
+    reader.rewind()?;
+    if &magic == b"FUJIFILM" {
+      return raf::RafDecoder::from_reader(&mut reader, self)?.header_metadata();
+    }
+    // Proprietary TIFF magic values used by Olympus and Panasonic.
+    if !matches!(&magic[..4], b"IIRO" | b"MMOR" | b"IIRS" | b"IIU\0") {
+      return Err("No supported RAW header".into());
+    }
+    let tiff = GenericTiffReader::new(&mut reader, 0, 0, None, &[])?;
+    if tiff.has_entry(DngTag::DNGVersion) {
+      return Err("DNG requires the regular metadata reader".into());
+    }
+    let make = tiff
+      .get_entry(TiffCommonTag::Make)
+      .and_then(|entry| entry.value.as_string().map(|s| s.trim_end()));
+    match make {
+      Some("OLYMPUS IMAGING CORP." | "OLYMPUS CORPORATION" | "OLYMPUS OPTICAL CO.,LTD" | "OM Digital Solutions") => {
+        orf::OrfDecoder::from_reader(&mut reader, tiff, self)?.header_metadata()
+      }
+      Some("Panasonic" | "LEICA" | "LEICA CAMERA AG") => rw2::Rw2Decoder::from_tiff(tiff, self)?.header_metadata(),
+      _ => Err("No supported RAW header".into()),
+    }
+  }
+
   /// Returns a decoder for a given buffer
   pub fn get_decoder<'b>(&'b self, rawfile: &RawSource) -> Result<Box<dyn Decoder + 'b>> {
     if mrw::is_mrw(rawfile) {

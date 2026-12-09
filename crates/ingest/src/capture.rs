@@ -657,6 +657,43 @@ fn bmff_metadata_within(
     len: u64,
     budget: u64,
 ) -> std::io::Result<Option<Capture>> {
+    Ok(bmff_pieces(file, len, budget, BmffRead::Capture)?
+        .and_then(|pieces| sparse_capture(&pieces)))
+}
+
+/// Canon container bytes needed by rawler for metadata and, optionally,
+/// its full-size JPEG. Unread sensor data remains zero in this buffer.
+/// Only use it for metadata, dummy decodes and the first JPEG track.
+pub fn canon_header(file: &mut (impl Read + Seek), len: u64, preview: bool) -> Option<Vec<u8>> {
+    file.rewind().ok()?;
+    let mut brand = [0; 12];
+    file.read_exact(&mut brand).ok()?;
+    if &brand[4..] != b"ftypcrx " {
+        return None;
+    }
+    let read = if preview {
+        BmffRead::Preview
+    } else {
+        BmffRead::Metadata
+    };
+    let pieces = bmff_pieces(file, len, BMFF_METADATA_LIMIT, read).ok()??;
+    sparse_file(&pieces)
+}
+
+type FilePieces = Vec<(u64, Vec<u8>)>;
+
+enum BmffRead {
+    Capture,
+    Metadata,
+    Preview,
+}
+
+fn bmff_pieces(
+    file: &mut (impl Read + Seek),
+    len: u64,
+    budget: u64,
+    read: BmffRead,
+) -> std::io::Result<Option<FilePieces>> {
     use rawler::formats::bmff::FileBox;
     file.seek(SeekFrom::Start(0))?;
     let parsed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -670,12 +707,14 @@ fn bmff_metadata_within(
             (filebox.moov.header.offset, filebox.moov.header.size),
             (filebox.mdat.header.offset, filebox.mdat.header.header_len),
         ];
-        ranges.extend(
-            filebox
-                .vendor
-                .iter()
-                .map(|b| (b.header.offset, b.header.size)),
-        );
+        ranges.extend(filebox.vendor.iter().map(|b| {
+            let size = if matches!(read, BmffRead::Capture) {
+                b.header.size
+            } else {
+                b.header.header_len
+            };
+            (b.header.offset, size)
+        }));
         ranges.extend(
             filebox
                 .cr3xpacket
@@ -692,6 +731,28 @@ fn bmff_metadata_within(
                 .filter_map(|trak| trak.mdia.minf.stbl.get_sample_offset(1))
                 .map(|(offset, size)| (offset as u64, size as u64)),
         );
+        if matches!(read, BmffRead::Preview) {
+            let stbl = &filebox
+                .moov
+                .traks
+                .first()
+                .ok_or_else(|| rawler::formats::bmff::BmffError::Parse("no preview track".into()))?
+                .mdia
+                .minf
+                .stbl;
+            let offset = *stbl
+                .co64
+                .as_ref()
+                .and_then(|box_| box_.entries.first())
+                .ok_or_else(|| {
+                    rawler::formats::bmff::BmffError::Parse("no preview offset".into())
+                })?;
+            let size =
+                *stbl.stsz.sample_sizes.first().ok_or_else(|| {
+                    rawler::formats::bmff::BmffError::Parse("no preview size".into())
+                })?;
+            ranges.push((offset, u64::from(size)));
+        }
         Ok::<_, rawler::formats::bmff::BmffError>(ranges)
     }));
     let ranges = match parsed {
@@ -708,7 +769,7 @@ fn bmff_metadata_within(
         }
         _ => return Ok(None),
     };
-    let ranges: Vec<(u64, u64)> = ranges
+    let ranges: Vec<_> = ranges
         .into_iter()
         .filter(|&(offset, size)| offset.checked_add(size).is_some_and(|end| end <= len))
         .collect();
@@ -734,7 +795,7 @@ fn bmff_metadata_within(
         file.read_exact(&mut bytes)?;
         pieces.push((offset, bytes));
     }
-    Ok(sparse_capture(&pieces))
+    Ok(Some(pieces))
 }
 
 /// What `path`'s EXIF says for the library's search (`rawtonic_catalog::
