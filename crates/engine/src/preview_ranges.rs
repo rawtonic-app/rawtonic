@@ -132,15 +132,6 @@ pub enum TilePixels {
 pub fn tile_preview(file: &File, len: u64, min_side: u32) -> Option<TilePreview> {
     let _guard = SequentialReadAheadOff::new(file);
     let probe = Probe::new(file, len);
-    // A range within the file, at most `MAX_RANGE_BYTES` (a longer one is
-    // a damaged length, no camera preview).
-    let read = |(offset, length): (u64, u64)| -> Option<Vec<u8>> {
-        let end = offset.checked_add(length)?;
-        (length > 0 && end <= len && length <= MAX_RANGE_BYTES).then_some(())?;
-        probe
-            .at(offset as usize, length as usize)
-            .map(Cow::into_owned)
-    };
     let found = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         if let Some(candidates) = image_loader::tiff_jpeg_candidate_ranges(&probe) {
             let within = |&(offset, length): &(u64, u64)| {
@@ -159,7 +150,7 @@ pub fn tile_preview(file: &File, len: u64, min_side: u32) -> Option<TilePreview>
                 if image_loader::lossless_jpeg_at(&probe, offset as usize, length as usize) {
                     continue;
                 }
-                let jpeg = read((offset, length))?;
+                let jpeg = probe.preview_jpeg((offset, length))?;
                 if large_enough(&jpeg) {
                     let orientation = image_loader::tiff_orientation(&probe).flatten();
                     return Some((TilePixels::Jpeg(jpeg), orientation));
@@ -170,19 +161,21 @@ pub fn tile_preview(file: &File, len: u64, min_side: u32) -> Option<TilePreview>
             return Some((TilePixels::Tiff(image), orientation));
         }
         if let Some((offset, length)) = image_loader::raf_jpeg_range(&probe) {
-            let jpeg = read((offset as u64, length as u64))?;
+            let jpeg = probe.preview_jpeg((offset as u64, length as u64))?;
             let orientation = image_loader::exif_orientation(&jpeg);
             return Some((TilePixels::Jpeg(jpeg), orientation));
         }
         if let Some((range, orientation)) = rw2_jpeg(&probe) {
-            return Some((TilePixels::Jpeg(read(range)?), orientation));
+            return Some((TilePixels::Jpeg(probe.preview_jpeg(range)?), orientation));
         }
         let (ranges, orientation) = cr3_tile_ranges(&probe, min_side)?;
         // The first range that holds a JPEG (a preview track of an HDR
         // photograph holds HEIF: left to the full read).
-        let jpeg = ranges
-            .into_iter()
-            .find_map(|range| read(range).filter(|jpeg| jpeg.starts_with(&[0xFF, 0xD8])))?;
+        let jpeg = ranges.into_iter().find_map(|range| {
+            probe
+                .preview_jpeg(range)
+                .filter(|jpeg| jpeg.starts_with(&[0xFF, 0xD8]))
+        })?;
         Some((TilePixels::Jpeg(jpeg), orientation))
     }))
     .ok()
@@ -194,6 +187,87 @@ pub fn tile_preview(file: &File, len: u64, min_side: u32) -> Option<TilePreview>
         reads: probe.reads.get(),
         bytes: probe.bytes.get(),
     })
+}
+
+/// The fitted import loupe's camera JPEG and the bytes read to obtain it.
+pub struct LoupePreview {
+    pub jpeg: Vec<u8>,
+    pub bytes: u64,
+}
+
+/// Read a viewable embedded JPEG without reading the full sensor payload. TIFF
+/// candidates use the same priority as the full read. For CR3 use the
+/// full-size preview track, not the smaller PRVW tile. ORF passthrough
+/// requires the complete maker note so the original framing can be checked.
+pub fn loupe_preview(file: &File, len: u64, min_long_side: u32) -> Option<LoupePreview> {
+    let _guard = SequentialReadAheadOff::new(file);
+    let probe = Probe::new(file, len);
+    let long_side = |jpeg: &[u8]| {
+        ImageReader::with_format(io::Cursor::new(jpeg), ImageFormat::Jpeg)
+            .into_dimensions()
+            .ok()
+            .map(|(w, h)| w.max(h))
+    };
+    let jpeg = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let (jpeg, orientation) =
+            if let Some((offset, length)) = image_loader::raf_jpeg_range(&probe) {
+                let jpeg = probe.preview_jpeg((offset as u64, length as u64))?;
+                let orientation = image_loader::exif_orientation(&jpeg);
+                (jpeg, orientation)
+            } else if let Some(candidates) = image_loader::tiff_jpeg_candidate_ranges(&probe) {
+                let jpeg = largest_tiff_preview(&probe, candidates)?;
+                (jpeg, image_loader::tiff_orientation(&probe).flatten())
+            } else if let Some((range, orientation)) = rw2_jpeg(&probe) {
+                (probe.preview_jpeg(range)?, orientation)
+            } else if image_loader::orf_preview_parts(&probe).is_some() {
+                let head = orf_header(&probe)?;
+                rawtonic_rawdecode::capture_info::maker_note_slice(&head)?;
+                let (jpeg, orientation) = image_loader::orf_embedded_jpeg(&head)?;
+                (jpeg.to_vec(), orientation)
+            } else {
+                let bmff = probe_cr3(&probe)?;
+                (
+                    probe.preview_jpeg(cr3_preview_track(&bmff)?)?,
+                    cr3_orientation(&bmff),
+                )
+            };
+        (long_side(&jpeg)? >= min_long_side).then_some(())?;
+        image_loader::orient_preview_jpeg(
+            jpeg,
+            orientation.filter(|o| (1..=8).contains(o)).unwrap_or(1),
+        )
+    }))
+    .ok()
+    .flatten()
+    .filter(|_| !probe.failed.get())?;
+    Some(LoupePreview {
+        jpeg,
+        bytes: probe.bytes.get(),
+    })
+}
+
+fn largest_tiff_preview(probe: &Probe, candidates: Vec<Range>) -> Option<Vec<u8>> {
+    for (offset, length) in candidates {
+        if length == 0 || offset.checked_add(length)? > probe.len {
+            continue;
+        }
+        if image_loader::lossless_jpeg_at(
+            probe,
+            usize::try_from(offset).ok()?,
+            usize::try_from(length).ok()?,
+        ) {
+            continue;
+        }
+        // An unreadable candidate could be the original's preferred preview.
+        let jpeg = probe.preview_jpeg((offset, length))?;
+        if ImageReader::with_format(io::Cursor::new(&jpeg), ImageFormat::Jpeg)
+            .into_dimensions()
+            .is_ok()
+        {
+            return Some(jpeg);
+        }
+    }
+    None
 }
 
 /// Decode the same small TIFF first image as the full-read fallback.
@@ -290,15 +364,9 @@ fn located(probe: &Probe) -> Option<Vec<(u64, u64)>> {
 /// track's first sample: `Cr3Decoder::read_ctmd`), found by rawler's own
 /// box parser reading through the probe.
 fn cr3_ranges(probe: &Probe) -> Option<Vec<(u64, u64)>> {
-    if probe.at(4, 8)?.as_ref() != b"ftypcrx " {
-        return None;
-    }
-    let bmff = rawler::formats::bmff::Bmff::new(ProbeReader { probe, at: 0 }).ok()?;
+    let bmff = probe_cr3(probe)?;
     let traks = &bmff.filebox.moov.traks;
-    let stbl = &traks.first()?.mdia.minf.stbl;
-    let offset = *stbl.co64.as_ref()?.entries.first()?;
-    let length = *stbl.stsz.sample_sizes.first()? as u64;
-    let mut ranges = vec![(offset, length)];
+    let mut ranges = vec![cr3_preview_track(&bmff)?];
     if let Some((offset, length)) = traks
         .iter()
         .find(|trak| trak.mdia.minf.stbl.stsd.ctmd.is_some())
@@ -307,6 +375,19 @@ fn cr3_ranges(probe: &Probe) -> Option<Vec<(u64, u64)>> {
         ranges.push((offset as u64, length as u64));
     }
     Some(ranges)
+}
+
+fn probe_cr3(probe: &Probe) -> Option<rawler::formats::bmff::Bmff> {
+    (probe.at(4, 8)?.as_ref() == b"ftypcrx ").then_some(())?;
+    rawler::formats::bmff::Bmff::new(ProbeReader { probe, at: 0 }).ok()
+}
+
+fn cr3_preview_track(bmff: &rawler::formats::bmff::Bmff) -> Option<Range> {
+    let stbl = &bmff.filebox.moov.traks.first()?.mdia.minf.stbl;
+    Some((
+        *stbl.co64.as_ref()?.entries.first()?,
+        u64::from(*stbl.stsz.sample_sizes.first()?),
+    ))
 }
 
 /// A byte range of a file: offset, length.
@@ -325,9 +406,21 @@ const CR3_PREVIEW_UUID: [u8; 16] = [
 /// TIFF-based RAW), then the preview track's full-size JPEG the full read
 /// takes (`cr3_ranges`). `None` for other files.
 fn cr3_tile_ranges(probe: &Probe, min_side: u32) -> Option<(Vec<Range>, Option<u16>)> {
-    let track = cr3_ranges(probe)?.into_iter().next()?;
-    let bmff = rawler::formats::bmff::Bmff::new(ProbeReader { probe, at: 0 }).ok()?;
-    let orientation = bmff.filebox.moov.cr3desc.as_ref().and_then(|desc| {
+    let bmff = probe_cr3(probe)?;
+    let track = cr3_preview_track(&bmff)?;
+    let orientation = cr3_orientation(&bmff);
+    let mut ranges = Vec::new();
+    if let Some((range, (width, height))) = cr3_prvw(probe)
+        && u32::from(width.min(height)) >= min_side / 2
+    {
+        ranges.push(range);
+    }
+    ranges.push(track);
+    Some((ranges, orientation))
+}
+
+fn cr3_orientation(bmff: &rawler::formats::bmff::Bmff) -> Option<u16> {
+    bmff.filebox.moov.cr3desc.as_ref().and_then(|desc| {
         use rawler::formats::tiff::reader::TiffReader;
         match &desc
             .cmt1
@@ -339,15 +432,7 @@ fn cr3_tile_ranges(probe: &Probe, min_side: u32) -> Option<(Vec<Range>, Option<u
             rawler::formats::tiff::Value::Short(values) => values.first().copied(),
             _ => None,
         }
-    });
-    let mut ranges = Vec::new();
-    if let Some((range, (width, height))) = cr3_prvw(probe)
-        && u32::from(width.min(height)) >= min_side / 2
-    {
-        ranges.push(range);
-    }
-    ranges.push(track);
-    Some((ranges, orientation))
+    })
 }
 
 /// A CR3's PRVW JPEG: where it lies and its size as the box states it,
@@ -488,18 +573,22 @@ pub fn orf_head(file: &File, len: u64) -> Option<FileHead> {
     let _guard = SequentialReadAheadOff::new(file);
     let probe = Probe::new(file, len);
     image_loader::orf_preview_parts(&probe)?;
-    let end = Ifd0::new(&probe)?
-        .values(0x0111)?
-        .into_iter()
-        .min()
-        .map(u64::from)
-        .filter(|&end| end > 8 && end <= len && end <= MAX_STRUCTURE_BYTES)?;
-    let bytes = probe.at(0, end as usize)?.into_owned();
+    let bytes = orf_header(&probe)?;
     (!probe.failed.get()).then(|| FileHead {
         bytes,
         reads: probe.reads.get(),
         read: probe.bytes.get(),
     })
+}
+
+fn orf_header(probe: &Probe) -> Option<Vec<u8>> {
+    let end = Ifd0::new(probe)?
+        .values(0x0111)?
+        .into_iter()
+        .min()
+        .map(u64::from)
+        .filter(|&end| end > 8 && end <= probe.len && end <= MAX_STRUCTURE_BYTES)?;
+    Some(probe.at(0, end as usize)?.into_owned())
 }
 
 /// The start of a file ([`orf_head`]) and the reads and bytes it took.
@@ -541,6 +630,14 @@ impl<'f> Probe<'f> {
         };
         probe.fetch(0, HEAD_BLOCKS as u64);
         probe
+    }
+
+    /// A bounded preview range within the file.
+    fn preview_jpeg(&self, (offset, length): Range) -> Option<Vec<u8>> {
+        let end = offset.checked_add(length)?;
+        (length > 0 && end <= self.len && length <= MAX_RANGE_BYTES).then_some(())?;
+        self.at(usize::try_from(offset).ok()?, length as usize)
+            .map(Cow::into_owned)
     }
 
     /// Reads blocks `first..first + count` (clipped to the file) with one
@@ -1366,6 +1463,56 @@ mod tests {
             orf_head_of(&rw2_with(&preview, 400 << 10, 1, 2 << 20)),
             None
         );
+    }
+
+    #[test]
+    fn loupe_reads_the_camera_jpeg_without_sensor_data() {
+        let jpeg = jpeg_with_orientation(1600, 1200, 6);
+        let mut raf = raf_with_jpeg(&jpeg);
+        raf.resize(20 << 20, 7);
+        let (tiff, _) = tiff_with(&jpeg, 1 << 20, 4 << 20, 6 << 20);
+        let prvw = self::jpeg(320, 240);
+        let (cr3, _) = cr3_with_prvw(&jpeg, 3 << 20, Some((&prvw, (320, 240))), 30 << 20);
+        let rw2 = rw2_with(&jpeg, 400 << 10, 6, 20 << 20);
+        let mut orf = orf_with_jpeg(&jpeg, b"OLYMPUS\0", 13, 1, None);
+        let strip = orf.len() as u32 + 1000;
+        orf[10..22].copy_from_slice(
+            &[
+                0x0111u16.to_le_bytes().as_slice(),
+                &4u16.to_le_bytes(),
+                &1u32.to_le_bytes(),
+                &strip.to_le_bytes(),
+            ]
+            .concat(),
+        );
+        orf.resize(16 << 20, 7);
+
+        let dir = tempfile::tempdir().unwrap();
+        for (extension, raw, orientation, same_as_full_read) in [
+            ("RAF", raf, 6, true),
+            ("DNG", tiff, 1, true),
+            ("CR3", cr3, 1, false),
+            ("RW2", rw2, 6, false),
+            ("ORF", orf, 1, true),
+        ] {
+            let path = dir.path().join(extension);
+            std::fs::write(&path, &raw).unwrap();
+            let file = File::open(&path).unwrap();
+            let len = file.metadata().unwrap().len();
+            let preview = loupe_preview(&file, len, 1280).unwrap();
+            println!("{extension}: {len} → {} bytes", preview.bytes);
+            assert!(preview.bytes < 1 << 20, "{extension}");
+            let expected = image_loader::orient_preview_jpeg(jpeg.clone(), orientation).unwrap();
+            assert_eq!(preview.jpeg, expected, "{extension}");
+            if same_as_full_read {
+                assert_eq!(
+                    preview.jpeg,
+                    image_loader::priority_embedded_jpeg(&raw).unwrap(),
+                    "{extension}"
+                );
+            }
+            assert!(loupe_preview(&file, len, 2000).is_none(), "{extension}");
+        }
     }
 
     #[test]

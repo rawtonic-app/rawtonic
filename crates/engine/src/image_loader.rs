@@ -1466,7 +1466,11 @@ pub fn priority_embedded_jpeg(bytes: &[u8]) -> Option<Vec<u8>> {
         })?;
         (jpeg, exif_orientation(bytes).unwrap_or(1))
     };
-    let mut jpeg = jpeg.to_vec();
+    orient_preview_jpeg(jpeg.to_vec(), orientation)
+}
+
+/// Set the displayed orientation while preserving the camera's JPEG pixels.
+pub(crate) fn orient_preview_jpeg(mut jpeg: Vec<u8>, orientation: u16) -> Option<Vec<u8>> {
     if exif_orientation(&jpeg) != Some(orientation) {
         // Add/replace only EXIF metadata. The camera's compressed JPEG pixels
         // stay intact and WebKit can apply orientation while decoding them.

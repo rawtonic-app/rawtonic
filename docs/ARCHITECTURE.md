@@ -321,6 +321,14 @@ and trashed with its RAW by `file_operations::associated_files`); every copy ing
 `catalog::ingest_jobs`: `tasks` + `ingest_items`, planned copies recorded before copying; app glue
 `session_ingest_jobs`/`_resume`/`_forget`).
 
+The import dialog's fitted loupe (`session_ingest_preview`) tries the camera JPEG through
+`rawtonic_engine::preview_ranges::loupe_preview`, using positional reads on removable
+media. It falls back to the existing source preview for files without a usable range.
+The separate capture-info and 100% preview requests have their own read paths. Use
+`measures_import_reads` with `INGEST_MEASURE=loupe` for the fitted image and capture
+info together, or `INGEST_MEASURE=fit` on Linux for the fitted image's read count
+alone, compared with the full-read path.
+
 `folder_add`: Folders › Add Folder… in a catalog (G39) — `plan_folder_add` reads the folder (subfolders optional) and
 lists the files to register, counting those already registered (at their place or as a copy of held content, so a scan
 cut at the limit still advances), refusing those inside another library's folder by owner, naming unreadable folders,

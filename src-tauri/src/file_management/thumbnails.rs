@@ -2123,15 +2123,7 @@ pub(crate) fn source_preview_jpeg(path: &Path, size: u32) -> Option<Vec<u8>> {
 fn import_tile_image(path: &Path, size: u32) -> Option<DynamicImage> {
     use rawtonic_engine::preview_ranges::{TilePixels, tile_preview};
 
-    if !is_raw_file(path) || !path.is_file() || is_cloud_placeholder(path) {
-        return None;
-    }
-    let file = fs::File::open(path).ok()?;
-    let len = file.metadata().ok().filter(|m| m.is_file())?.len();
-    // Refused like `read_file_mapped`: empty or locked files.
-    if len == 0 || file.try_lock_shared().is_err() {
-        return None;
-    }
+    let (file, len) = open_import_raw(path)?;
     let (image, orientation) = match tile_preview(&file, len, size) {
         Some(tile) => {
             let image = match tile.pixels {
@@ -2380,19 +2372,47 @@ fn source_preview_image(path: &Path, size: u32) -> Option<DynamicImage> {
     .flatten()
 }
 
-/// The import dialog's large view of a photograph that is not in the library
-/// yet: a RAW's largest embedded camera JPEG passed through as it is (no
-/// decode or re-encode; its orientation written into the copy's EXIF, which
-/// the webview applies), a JPEG file's own bytes, and for anything else (a
-/// RAW whose embedded previews are all small, CR3, TIFF, HEIC, PNG…) the
-/// largest available preview scaled to at most `max_size` pixels on its long
-/// side, as `source_preview_jpeg` makes it. Reads the file only.
+/// Open a local RAW for the bounded, read-only import preview probes.
+fn open_import_raw(path: &Path) -> Option<(fs::File, u64)> {
+    if !path.is_file() || is_cloud_placeholder(path) || !is_raw_file(path) {
+        return None;
+    }
+    let file = fs::File::open(path).ok()?;
+    let len = file.metadata().ok().filter(|m| m.is_file())?.len();
+    // Refused like `read_file_mapped`: empty or locked files.
+    if len == 0 || file.try_lock_shared().is_err() {
+        return None;
+    }
+    Some((file, len))
+}
+
+const MIN_VIEWABLE_PREVIEW_LONG_SIDE: u32 = 1280;
+
+/// The fitted import loupe prefers the camera JPEG read directly from its
+/// container. Small, unusable or unlocated previews take the full-read path.
+pub(crate) fn source_loupe_jpeg(path: &Path, max_size: u32) -> Option<Vec<u8>> {
+    open_import_raw(path)
+        .and_then(|(file, len)| {
+            rawtonic_engine::preview_ranges::loupe_preview(
+                &file,
+                len,
+                max_size.min(MIN_VIEWABLE_PREVIEW_LONG_SIDE),
+            )
+        })
+        .map(|preview| preview.jpeg)
+        .or_else(|| source_large_preview_jpeg(path, max_size))
+}
+
+/// Full-source large preview, also used by the face analysis. A RAW's
+/// viewable camera JPEG is passed through with orientation stored in EXIF.
+/// JPEG files are passed through as well. Other previews are decoded and
+/// scaled to at most `max_size` pixels on the long side. Reads the file only.
 pub(crate) fn source_large_preview_jpeg(path: &Path, max_size: u32) -> Option<Vec<u8>> {
     if !path.is_file() || is_cloud_placeholder(path) {
         return None;
     }
     // Below this an embedded JPEG is a thumbnail, not a viewable preview.
-    let viewable = max_size.min(1280);
+    let viewable = max_size.min(MIN_VIEWABLE_PREVIEW_LONG_SIDE);
     let passthrough = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         let bytes = read_import_source(path)?;
         let jpeg = if is_raw_file(path) {
@@ -5069,6 +5089,41 @@ mod source_preview_tests {
         assert!(source_preview_jpeg(&raw, 320).is_some());
     }
 
+    #[cfg(target_os = "linux")]
+    fn thread_bytes_read() -> u64 {
+        fs::read_to_string("/proc/thread-self/io")
+            .unwrap()
+            .lines()
+            .find_map(|line| line.strip_prefix("rchar: "))
+            .unwrap()
+            .parse()
+            .unwrap()
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn fitted_card_loupe_reads_only_the_preview_and_keeps_its_bytes() {
+        let directory = tempfile::tempdir().unwrap();
+        let card = directory.path().join("DCIM/100MSDCF");
+        fs::create_dir_all(&card).unwrap();
+        let path = card.join("DSC00001.DNG");
+        let mut raw = raw_with_embedded_jpeg(&jpeg_bytes(1800, 1200), 6);
+        raw.resize(20 << 20, 7);
+        fs::write(&path, &raw).unwrap();
+        assert!(read_import_into_memory(&path));
+
+        let before = thread_bytes_read();
+        let old = source_large_preview_jpeg(&path, 2560).unwrap();
+        let whole = thread_bytes_read() - before;
+        assert!(whole >= raw.len() as u64);
+        let before = thread_bytes_read();
+        let loupe = source_loupe_jpeg(&path, 2560).unwrap();
+        let ranges = thread_bytes_read() - before;
+        assert_eq!(loupe, old);
+        println!("DNG card preview read {whole} → {ranges} bytes");
+        assert!(ranges < 1 << 20, "loupe read {ranges} bytes");
+    }
+
     /// The import dialog's large view: a RAW's embedded camera JPEG at its
     /// full size (bigger than the grid's preview, upright), a JPEG file's own
     /// bytes, other images scaled to the requested size; sources only read.
@@ -5095,7 +5150,7 @@ mod source_preview_tests {
             .collect();
 
         let thumbnail = image::load_from_memory(&source_preview_jpeg(&raw, 320).unwrap()).unwrap();
-        let large_jpeg = source_large_preview_jpeg(&raw, 2560).expect("a large preview");
+        let large_jpeg = source_loupe_jpeg(&raw, 2560).expect("a large preview");
         let large = image::load_from_memory(&large_jpeg).unwrap();
         assert!(large.width().max(large.height()) > thumbnail.width().max(thumbnail.height()));
         assert_eq!((large.width(), large.height()), (2400, 1600));
@@ -5106,12 +5161,11 @@ mod source_preview_tests {
         );
 
         assert_eq!(
-            source_large_preview_jpeg(&photo, 2560).unwrap(),
+            source_loupe_jpeg(&photo, 2560).unwrap(),
             before[1].1,
             "a JPEG is shown as it is"
         );
-        let scaled =
-            image::load_from_memory(&source_large_preview_jpeg(&png, 2560).unwrap()).unwrap();
+        let scaled = image::load_from_memory(&source_loupe_jpeg(&png, 2560).unwrap()).unwrap();
         assert_eq!((scaled.width(), scaled.height()), (2560, 1707));
 
         // A RAW whose only embedded JPEG is a thumbnail falls back to the
@@ -5120,11 +5174,10 @@ mod source_preview_tests {
         fs::write(&small, raw_with_embedded_jpeg(&jpeg_bytes(400, 300), 1)).unwrap();
         let small_bytes = fs::read(&small).unwrap();
         let small_modified = fs::metadata(&small).unwrap().modified().unwrap();
-        let fallback =
-            image::load_from_memory(&source_large_preview_jpeg(&small, 2560).unwrap()).unwrap();
+        let fallback = image::load_from_memory(&source_loupe_jpeg(&small, 2560).unwrap()).unwrap();
         assert_eq!((fallback.width(), fallback.height()), (400, 300));
 
-        assert!(source_large_preview_jpeg(&directory.path().join("missing.ARW"), 2560).is_none());
+        assert!(source_loupe_jpeg(&directory.path().join("missing.ARW"), 2560).is_none());
         let mut all = before;
         all.push((small.as_path(), small_bytes, small_modified));
         untouched(directory.path(), &all);
@@ -5401,12 +5454,39 @@ mod source_preview_tests {
         );
     }
 
+    #[cfg(target_os = "linux")]
+    fn compare_fitted_import_reads(path: &Path) {
+        assert!(read_import_into_memory(path), "use copies in a DCIM folder");
+        let before = thread_bytes_read();
+        let old = source_large_preview_jpeg(path, 2560);
+        let whole = thread_bytes_read() - before;
+        let before = thread_bytes_read();
+        let fitted = source_loupe_jpeg(path, 2560);
+        let ranged = thread_bytes_read() - before;
+        let dimensions = |jpeg: &Option<Vec<u8>>| {
+            jpeg.as_ref().and_then(|jpeg| {
+                image::ImageReader::with_format(Cursor::new(jpeg), image::ImageFormat::Jpeg)
+                    .into_dimensions()
+                    .ok()
+            })
+        };
+        println!(
+            "{}: {whole} → {ranged} bytes, {:?} → {:?}, identical: {}",
+            path.extension().unwrap_or_default().to_string_lossy(),
+            dimensions(&old),
+            dimensions(&fitted),
+            old == fitted
+        );
+    }
+
     /// Each photograph in `INGEST_PREVIEW_DIR` (use copies; a `DCIM`
     /// folder counts as a card) read one after another as the import dialog
     /// reads it: `INGEST_MEASURE=tile` its grid tile (`source_preview_jpeg`
-    /// at 320), `loupe` a step of the large view (`source_large_preview_jpeg`
+    /// at 320), `loupe` a step of the large view (`source_loupe_jpeg`
     /// and `source_capture_info` at the same time, as `loadIngestPreview`
-    /// asks for both). Prints the time per file; the bytes read from the
+    /// asks for both). On Linux, `fit` compares the fitted image alone with
+    /// the original full read and counts bytes returned to the test thread.
+    /// The other modes print time per file; the bytes read from the
     /// disk are counted outside (page-cache residency after dropping the
     /// files' cache, notes: benchmark-results/impv2-2026-12-06).
     /// `cargo test -p rawtonic-app --lib measures_import_reads -- --ignored
@@ -5415,7 +5495,7 @@ mod source_preview_tests {
     #[ignore = "needs INGEST_PREVIEW_DIR"]
     fn measures_import_reads() {
         let directory = std::env::var("INGEST_PREVIEW_DIR").expect("INGEST_PREVIEW_DIR");
-        let loupe = std::env::var("INGEST_MEASURE").is_ok_and(|mode| mode == "loupe");
+        let mode = std::env::var("INGEST_MEASURE").unwrap_or_default();
         let mut files: Vec<_> = fs::read_dir(directory)
             .unwrap()
             .flatten()
@@ -5424,11 +5504,16 @@ mod source_preview_tests {
             .collect();
         files.sort();
         for path in files {
+            #[cfg(target_os = "linux")]
+            if mode == "fit" {
+                compare_fitted_import_reads(&path);
+                continue;
+            }
             let started = std::time::Instant::now();
-            let (size, info) = if loupe {
+            let (size, info) = if mode == "loupe" {
                 std::thread::scope(|scope| {
                     let info = scope.spawn(|| source_capture_info(&path));
-                    let jpeg = source_large_preview_jpeg(&path, 2560);
+                    let jpeg = source_loupe_jpeg(&path, 2560);
                     (
                         jpeg.map_or(0, |jpeg| jpeg.len()),
                         format!("{:?}", info.join().unwrap()),

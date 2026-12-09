@@ -1569,7 +1569,7 @@ pub async fn session_ingest_preview(
     let max_size = max_size.unwrap_or(2560).clamp(640, 8192);
     tauri::async_runtime::spawn_blocking(move || {
         tauri::ipc::Response::new(
-            crate::file_management::source_large_preview_jpeg(Path::new(&path), max_size)
+            crate::file_management::source_loupe_jpeg(Path::new(&path), max_size)
                 .unwrap_or_default(),
         )
     })
