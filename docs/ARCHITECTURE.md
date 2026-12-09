@@ -454,6 +454,10 @@ protected areas back) after spot removal. Ignored tests `crates/faces/tests/real
 `protects_painted_areas_of_real_photos` measures the protection brush the same way (measured invariants and open
 preview/performance limits: notes `benchmark-results/fp-protection-2026-10-27/REPORT.md`, G69).
 
+The face models can accept face-like objects such as plush toys. The current analysis also accepts detections without
+mesh landmarks when the parser finds enough face skin, which retains profiles. A stricter filter needs measured
+coverage of small, turned and partly obscured faces. See the FACEFP1 measurement in notes G69.
+
 
 #### `segment`
 
