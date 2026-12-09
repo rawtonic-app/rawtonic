@@ -128,6 +128,7 @@ import {
 import './session.css';
 import { noteTool } from '../contribute/usageStats';
 import { flagTargets, viewerShown } from '../../utils/viewerMode';
+import { flagTargetsInLibrary } from '../../hooks/useFlagTargetsInLibrary';
 import {
   notifyAppCommandsChanged,
   COMMAND_DIALOG_SELECTOR,
@@ -1711,14 +1712,22 @@ export default function SessionWorkspace({ onNavigate, onSelectAlbum, nativeTitl
   useEffect(() => {
     const now = () => menuCommands.current;
     const flag = (value: number) => ({
-      enabled: () =>
-        now().flaggable &&
-        !document.querySelector(COMMAND_DIALOG_SELECTOR) &&
-        flagTargets(
+      enabled: () => {
+        const targets = flagTargets(
           useUIStore.getState(),
           useEditorStore.getState().selectedImage?.path,
           useLibraryStore.getState().multiSelectedPaths
-        ).length > 0,
+        );
+        return (
+          now().flaggable &&
+          !document.querySelector(COMMAND_DIALOG_SELECTOR) &&
+          targets.length > 0 &&
+          // The library keeps picks and rejects: as the bar's buttons, the
+          // keys and these items do nothing for photographs it does not hold
+          // (FLAGOUT2, B6USEW12).
+          flagTargetsInLibrary(useLibraryStore.getState().sessionDirectory, targets)
+        );
+      },
       run: () => now().flag(value)
     });
     return registerAppCommands({

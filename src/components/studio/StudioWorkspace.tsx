@@ -67,7 +67,6 @@ import Editor from '../panel/Editor';
 import StudioExport from './StudioExport';
 import { ExportQueuePanel } from './StudioExportQueue';
 import { OPEN_EXPORT_QUEUE } from '../../utils/catalogEvents';
-import { onCatalogChange } from '../../utils/catalogWrites';
 import PreviewBuildStatus from './PreviewBuildStatus';
 import PreferencesDialog from './PreferencesDialog';
 import {
@@ -143,6 +142,7 @@ import { followPhotoFullScreen } from '../../utils/photoFullScreen';
 import { ProgressRing } from '../activity/ProgressRing';
 import { sourceFileName } from '../../entities/photo/photoRef';
 import { bracketKey } from '../../utils/bracketKeys';
+import { useFlagTargetsInLibrary } from '../../hooks/useFlagTargetsInLibrary';
 
 interface Props {
   files: ImageFile[];
@@ -555,42 +555,12 @@ export default function StudioWorkspace(props: Props) {
   // What the flag bar acts on: the photograph Develop or a viewer shows, else
   // the Library's selection (P, U and ⇧X flag the same targets).
   const flagTargets = develop || libraryViewer ? (selectedImage ? [selectedImage.path] : []) : multiSelectedPaths;
-  const flagTargetsRef = useRef(flagTargets);
-  flagTargetsRef.current = flagTargets;
-  // The library keeps picks and rejects, so the bar may offer them only for
+  // The library keeps picks and rejects, so the bar offers them only for
   // photographs it holds (B6USEW12: a photograph opened from a file offered
   // them and every click only raised "not registered in the open library").
-  // The question follows the targets, and a committed change in the library
-  // — an import registers the open photograph at its own path — asks again.
-  const [canFlag, setCanFlag] = useState(true);
-  const flagQuestion = sessionDirectory ? [sessionDirectory, ...flagTargets].join('\n') : '';
-  useEffect(() => {
-    if (!flagQuestion) {
-      setCanFlag(true);
-      return;
-    }
-    let active = true;
-    const ask = () => {
-      if (!flagTargetsRef.current.length) {
-        setCanFlag(true);
-        return;
-      }
-      void invoke<boolean>(Invokes.SessionHasAssets, {
-        directory: sessionDirectory,
-        paths: flagTargetsRef.current
-      })
-        .then((held) => {
-          if (active) setCanFlag(held !== false);
-        })
-        .catch(console.error);
-    };
-    ask();
-    const stop = onCatalogChange(ask);
-    return () => {
-      active = false;
-      stop();
-    };
-  }, [flagQuestion, sessionDirectory]);
+  // The keys and the Flag menu items ask the same question about the same
+  // targets (FLAGOUT2), so this one answer serves all three.
+  const canFlag = useFlagTargetsInLibrary(sessionDirectory, flagTargets);
   // The loupe and the full screen are views of the photograph, without
   // edit tools: Develop's crop, mask and picker states must not draw over
   // it or take its clicks (an edit already under way still completes). They
