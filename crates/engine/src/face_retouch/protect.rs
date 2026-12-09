@@ -15,7 +15,7 @@ use rayon::prelude::*;
 use serde::Deserialize;
 use serde_json::Value;
 
-use crate::spot_removal::{StrokePoint, coverage, to_base};
+use crate::spot_removal::{StrokePoint, coverage};
 
 /// One stroke of the protection brush (`faceRetouch.protect[]`).
 #[derive(Deserialize, Clone, Debug, PartialEq)]
@@ -80,31 +80,30 @@ pub(super) struct Protection {
 
 impl Protection {
     /// The protection `strokes` give the base `image` (before the retouch),
-    /// `frame` its mask-frame size; none when nothing is protected.
+    /// `map` places their points on that image.
     pub(super) fn new(
         image: &Rgb32FImage,
         strokes: &[ProtectStroke],
-        adjustments: &Value,
-        frame: (f64, f64),
+        map: &super::MapPoint<'_>,
     ) -> Option<Self> {
         let placed: Vec<Placed> = strokes
             .iter()
             .filter(|s| !s.points.is_empty() && s.radius > 0.0)
-            .map(|s| {
-                let path: Vec<(f64, f64)> = s
+            .filter_map(|s| {
+                let path: Vec<_> = s
                     .points
                     .iter()
-                    .map(|p| to_base(adjustments, frame, p.x, p.y))
-                    .collect();
+                    .map(|p| map(p.x, p.y))
+                    .collect::<Option<_>>()?;
                 // The radius as the geometry scales it at the first point.
                 let first = s.points[0];
-                let edge = to_base(adjustments, frame, first.x + s.radius, first.y);
-                Placed {
+                let edge = map(first.x + s.radius, first.y)?;
+                Some(Placed {
                     radius: (edge.0 - path[0].0).hypot(edge.1 - path[0].1),
                     path,
                     feather: (s.feather / 100.0).clamp(0.0, 1.0),
                     erase: s.erase,
-                }
+                })
             })
             .filter(|s| s.radius > 0.0)
             .collect();
