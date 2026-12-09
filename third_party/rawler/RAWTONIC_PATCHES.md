@@ -42,6 +42,11 @@ this list current.
 
 ## Decoder fixes
 
+- `src/decoders/raf.rs`: reject invalid SuperCCD crop and rotation dimensions
+  before allocating, and require only the source samples through the last
+  cropped column on the last cropped row. Geometry-only decodes still take
+  no samples. Synthetic tests cover both rotation layouts.
+
 - `src/decompressors/ljpeg/mod.rs`, `src/decompressors/ljpeg/decompressors.rs`,
   `src/pumps.rs`: lossless JPEG restart intervals (DRI/RSTn markers, ITU T.81
   H.1.2.1). The predictors restart at every interval and the bit pump

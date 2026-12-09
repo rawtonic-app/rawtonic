@@ -373,7 +373,7 @@ impl<'a> Decoder for RafDecoder<'a> {
         // none; `rotate_image` then gives the frame in rotated dimensions,
         // which callers reading colour and frame from the metadata need.
         let samples: &[u16] = if dummy { &[] } else { image.pixels() };
-        self.rotate_image(samples, &self.camera, width, height, dummy)?
+        Self::rotate_image(samples, &self.camera, width, height, dummy)?
       };
 
       camera.cfa = corrected_cfa;
@@ -575,49 +575,67 @@ impl<'a> RafDecoder<'a> {
     Ok(file.subview(jpeg_off, jpeg_len)?)
   }
 
-  fn rotate_image(&self, src: &[u16], camera: &Camera, width: usize, height: usize, dummy: bool) -> Result<PixU16> {
-    if let Some(active_area) = self.camera.active_area {
-      let x = active_area[0];
-      let y = active_area[1];
-      let cropwidth = width - active_area[2] - x;
-      let cropheight = height - active_area[3] - y; // TODO: bug, invalid order of crop index
+  // Rawtonic patch: validate SuperCCD rotation geometry before touching samples or allocating.
+  fn rotate_image(src: &[u16], camera: &Camera, width: usize, height: usize, dummy: bool) -> Result<PixU16> {
+    let [x, y, right, bottom] = camera
+      .active_area
+      .ok_or_else(|| RawlerError::DecoderFailed("no active_area for fuji_rotate".to_string()))?;
+    let invalid_crop = || RawlerError::DecoderFailed("RAF rotation active area leaves no pixels inside the source image".to_string());
+    let cropwidth = width
+      .checked_sub(right)
+      .and_then(|end| end.checked_sub(x))
+      .filter(|&size| size > 0)
+      .ok_or_else(invalid_crop)?;
+    let cropheight = height
+      .checked_sub(bottom)
+      .and_then(|end| end.checked_sub(y))
+      .filter(|&size| size > 0)
+      .ok_or_else(invalid_crop)?;
 
-      if camera.find_hint("fuji_rotation_alt") {
-        let rotatedwidth = cropheight + cropwidth / 2;
-        let rotatedheight = rotatedwidth - 1;
-
-        let mut out = alloc_image_plain!(rotatedwidth, rotatedheight, dummy);
-        if !dummy {
-          for row in 0..cropheight {
-            let inb = &src[(row + y) * width + x..];
-            for col in 0..cropwidth {
-              let out_row = rotatedwidth - (cropheight + 1 - row + (col >> 1));
-              let out_col = ((col + 1) >> 1) + row;
-              out[out_row * rotatedwidth + out_col] = inb[col];
-            }
-          }
-        }
-        Ok(out)
-      } else {
-        let rotatedwidth = cropwidth + cropheight / 2;
-        let rotatedheight = rotatedwidth - 1;
-
-        let mut out = alloc_image_plain!(rotatedwidth, rotatedheight, dummy);
-        if !dummy {
-          for row in 0..cropheight {
-            let inb = &src[(row + y) * width + x..];
-            for col in 0..cropwidth {
-              let out_row = cropwidth - 1 - col + (row >> 1);
-              let out_col = ((row + 1) >> 1) + col;
-              out[out_row * rotatedwidth + out_col] = inb[col];
-            }
-          }
-        }
-        Ok(out)
-      }
-    } else {
-      Err(RawlerError::DecoderFailed("no active_area for fuji_rotate".to_string()))
+    let alt = camera.find_hint("fuji_rotation_alt");
+    let (full, halved) = if alt { (cropheight, cropwidth) } else { (cropwidth, cropheight) };
+    // With an odd halved extent, the alternate mapping underflows in the first
+    // row, while the normal mapping writes past the output in the last row.
+    if !halved.is_multiple_of(2) {
+      return Err(RawlerError::DecoderFailed(
+        "RAF rotation requires an even cropped extent on the halved axis".to_string(),
+      ));
     }
+    let invalid_output = || RawlerError::DecoderFailed("RAF rotated dimensions exceed the image size limit".to_string());
+    let rotatedwidth = full.checked_add(halved / 2).ok_or_else(invalid_output)?;
+    let rotatedheight = rotatedwidth.checked_sub(1).ok_or_else(invalid_output)?;
+    // Match alloc_image_plain!'s limits, but return a decoder error for bad input.
+    if rotatedwidth > 50_000 || rotatedheight > 50_000 || rotatedwidth.checked_mul(rotatedheight).is_none_or(|size| size > 500_000_000) {
+      return Err(invalid_output());
+    }
+    if !dummy {
+      // Only require the samples through the last cropped column on the last
+      // cropped row. The unused right and bottom margins may be absent.
+      let last_row = height - bottom - 1;
+      let end = last_row.checked_mul(width).and_then(|offset| offset.checked_add(width - right));
+      if end.is_none_or(|end| end > src.len()) {
+        return Err(RawlerError::DecoderFailed(
+          "RAF rotation source buffer is too short for the active area".to_string(),
+        ));
+      }
+    }
+
+    let mut out = alloc_image_plain!(rotatedwidth, rotatedheight, dummy);
+    if !dummy {
+      for row in 0..cropheight {
+        let start = (row + y) * width + x;
+        let inb = &src[start..start + cropwidth];
+        for (col, &sample) in inb.iter().enumerate() {
+          let (out_row, out_col) = if alt {
+            (rotatedwidth - (cropheight + 1 - row + (col >> 1)), ((col + 1) >> 1) + row)
+          } else {
+            (cropwidth - 1 - col + (row >> 1), ((row + 1) >> 1) + col)
+          };
+          out[out_row * rotatedwidth + out_col] = sample;
+        }
+      }
+    }
+    Ok(out)
   }
 }
 
@@ -786,6 +804,65 @@ pub fn fuji_raw_rotate(img: &PixU16, dummy: bool) -> PixU16 {
 /// Rawtonic patch: camera entries taken from rawler 0.8.0 (RAWTONIC_PATCHES.md).
 #[cfg(test)]
 mod rawtonic_tests {
+  use super::{Camera, RafDecoder, RawlerError};
+
+  #[test]
+  fn fuji_rotation_rejects_invalid_geometry_and_short_buffers() {
+    for hint in ["fuji_rotation", "fuji_rotation_alt"] {
+      let camera = Camera {
+        active_area: Some([1, 1, 1, 1]),
+        hints: vec![hint.into()],
+        ..Camera::default()
+      };
+      for dummy in [false, true] {
+        for (width, height) in [(0, 4), (4, 0), (1, 4), (4, 1), (2, 4), (4, 2)] {
+          assert!(
+            matches!(
+              RafDecoder::rotate_image(&[], &camera, width, height, dummy),
+              Err(RawlerError::DecoderFailed(msg)) if msg.contains("active area")
+            ),
+            "{hint}: {width}x{height}, dummy={dummy}"
+          );
+        }
+        let odd = if hint == "fuji_rotation_alt" { (5, 4) } else { (4, 5) };
+        assert!(matches!(
+          RafDecoder::rotate_image(&[], &camera, odd.0, odd.1, dummy),
+          Err(RawlerError::DecoderFailed(msg)) if msg.contains("even cropped extent")
+        ));
+        assert!(matches!(
+          RafDecoder::rotate_image(&[], &camera, 50_002, 50_002, dummy),
+          Err(RawlerError::DecoderFailed(msg)) if msg.contains("image size limit")
+        ));
+        assert!(matches!(
+          RafDecoder::rotate_image(&[], &camera, 20_002, 20_002, dummy),
+          Err(RawlerError::DecoderFailed(msg)) if msg.contains("image size limit")
+        ));
+      }
+      assert!(matches!(
+        RafDecoder::rotate_image(&[0; 10], &camera, 4, 4, false),
+        Err(RawlerError::DecoderFailed(msg)) if msg.contains("source buffer is too short")
+      ));
+    }
+  }
+
+  #[test]
+  fn fuji_rotation_preserves_pixels_and_dummy_dimensions() {
+    let src: Vec<u16> = (0..11).collect();
+    for (hint, expected) in [("fuji_rotation", [0, 6, 10, 5, 9, 0]), ("fuji_rotation_alt", [5, 6, 0, 0, 9, 10])] {
+      let camera = Camera {
+        active_area: Some([1, 1, 1, 1]),
+        hints: vec![hint.into()],
+        ..Camera::default()
+      };
+      let full = RafDecoder::rotate_image(&src, &camera, 4, 4, false).unwrap();
+      assert_eq!((full.width, full.height), (3, 2));
+      assert_eq!(full.pixels(), &expected);
+      let dummy = RafDecoder::rotate_image(&[], &camera, 4, 4, true).unwrap();
+      assert_eq!((dummy.width, dummy.height), (3, 2));
+      assert!(!dummy.is_initialized());
+    }
+  }
+
   /// The four bodies whose compressed RAFs use their own active area, which
   /// `RafDecoder::raw_image` now selects.
   #[test]
