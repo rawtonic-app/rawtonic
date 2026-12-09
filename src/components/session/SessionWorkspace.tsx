@@ -128,7 +128,7 @@ import {
 import './session.css';
 import { noteTool } from '../contribute/usageStats';
 import { flagTargets, viewerShown } from '../../utils/viewerMode';
-import { flagTargetsInLibrary } from '../../hooks/useFlagTargetsInLibrary';
+import { flagTargetsInLibrary, flagTargetsInLibraryNow } from '../../hooks/useFlagTargetsInLibrary';
 import {
   notifyAppCommandsChanged,
   COMMAND_DIALOG_SELECTOR,
@@ -1639,15 +1639,23 @@ export default function SessionWorkspace({ onNavigate, onSelectAlbum, nativeTitl
         ? [...only]
         : flagTargets(useUIStore.getState(), selectedImage?.path, useLibraryStore.getState().multiSelectedPaths);
       if (!session || paths.length === 0) return;
-      // Rapid P/X/U commands must reach SQLite in keyboard order. Apply only
-      // acknowledged changes, and never paint a previous session's response.
-      noteTool('culling');
       return catalogAction(
         'flag',
         async ({ resolvePaths }) => {
+          const resolved = resolvePaths(paths);
+          // The library keeps picks and rejects: a photograph it does not
+          // hold is never written, and a key pressed while the bar's answer
+          // is still on its way waits here for it instead of submitting a
+          // batch the library answers with "not registered in the open
+          // library" (FLAGOUT2, B6USEW12). The check sits inside the queued
+          // write, so rapid P/X/U stay in keyboard order; a refused batch
+          // changes nothing and leaves no undo step (catalogAction prunes one
+          // without changes).
+          if (!(await flagTargetsInLibraryNow(session.directory, resolved))) return [];
+          noteTool('culling');
           const changed = await invokeInOrder<CullingChange[]>(Invokes.SessionSetFlag, {
             directory: session.directory,
-            paths: resolvePaths(paths),
+            paths: resolved,
             flag
           });
           if (useLibraryStore.getState().sessionDirectory === session.directory) {

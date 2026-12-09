@@ -9,6 +9,7 @@ import { useEditorStore } from '../../store/useEditorStore';
 import { useSettingsStore } from '../../store/useSettingsStore';
 import { useUIStore } from '../../store/useUIStore';
 import { useLibraryStore } from '../../store/useLibraryStore';
+import { forgetFlagAvailability } from '../../hooks/useFlagTargetsInLibrary';
 
 export const summary: SessionSummary = {
   directory: '/jobs/Acme',
@@ -50,6 +51,9 @@ export function setupSessionWorkspaceTest() {
   beforeEach(() => {
     cleanup();
     useEditorStore.setState({ selectedImage: null });
+    // The flag controls' answer to the open library lives for the module:
+    // no test starts with the previous one's answer.
+    forgetFlagAvailability();
     vi.clearAllMocks();
     localStorage.clear();
     useSettingsStore.setState({ appSettings: null });

@@ -377,21 +377,29 @@ it('preserves visible flags on failure and ignores acknowledgements from a previ
   const user = await createSession();
   const path = '/jobs/Acme/Capture/test.jpg';
   act(() => useLibraryStore.setState({ multiSelectedPaths: [path], imageFlags: { [path]: 1 } }));
-  vi.mocked(invoke).mockRejectedValueOnce(new Error('Disk unavailable'));
+  // The flag write fails; the question before it (the library's membership)
+  // answers as usual.
+  const original = vi.mocked(invoke).getMockImplementation()!;
+  vi.mocked(invoke).mockImplementation((command, args) =>
+    command === 'session_set_flag' ? Promise.reject(new Error('Disk unavailable')) : original(command, args)
+  );
   await user.keyboard('{Shift>}X{/Shift}');
   await waitFor(() => expect(toast.error).toHaveBeenCalledWith(expect.stringContaining('Disk unavailable')));
   expect(useLibraryStore.getState().imageFlags[path]).toBe(1);
   let finish!: (value: unknown) => void;
-  vi.mocked(invoke).mockImplementationOnce(
-    () =>
-      new Promise((resolve) => {
-        finish = resolve;
-      })
+  vi.mocked(invoke).mockImplementation((command, args) =>
+    command === 'session_set_flag'
+      ? new Promise((resolve) => {
+          finish = resolve;
+        })
+      : original(command, args)
   );
   await user.keyboard('{Shift>}X{/Shift}');
+  await waitFor(() => expect(finish).toBeTypeOf('function'));
   act(() => useLibraryStore.setState({ sessionDirectory: '/jobs/Another', imageFlags: {} }));
   await act(async () => finish([{ path, before: { kind: 'flag', value: 1 }, after: { kind: 'flag', value: -1 } }]));
   expect(useLibraryStore.getState().imageFlags).toEqual({});
+  vi.mocked(invoke).mockImplementation(original);
 });
 
 describe('restoring the last session', () => {

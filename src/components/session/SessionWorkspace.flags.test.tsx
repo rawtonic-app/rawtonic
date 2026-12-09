@@ -16,6 +16,7 @@ import { notify } from '../../activity/notify';
 import { menuCommandEnabled } from '../../hooks/useAppMenu';
 import { runAppCommand } from '../../utils/appCommands';
 import { useFlagTargetsInLibrary } from '../../hooks/useFlagTargetsInLibrary';
+import { useCatalogUndoStore } from '../../utils/appUndo';
 import type { SelectedImage } from '../ui/AppProperties';
 import '../../i18n';
 import { describe, expect, it, vi } from 'vitest';
@@ -86,6 +87,35 @@ describe('flag keys and menu items for photographs outside the open library', ()
     await user.keyboard('x');
     expect(invoke).not.toHaveBeenCalledWith('session_set_flag', expect.anything());
     expect(notify.error).not.toHaveBeenCalled();
+  });
+
+  it('waits for an answer still on its way instead of writing a refused batch', async () => {
+    const loose = '/elsewhere/loose.dng';
+    const original = vi.mocked(invoke).getMockImplementation()!;
+    let answer!: (inLibrary: boolean) => void;
+    vi.mocked(invoke).mockImplementation((command, args) =>
+      command === 'session_has_assets'
+        ? new Promise<boolean>((resolve) => {
+            answer = resolve;
+          })
+        : original(command, args)
+    );
+    const user = await createSession();
+    const canFlag = await showsInDevelop(loose);
+    const steps = useCatalogUndoStore.getState().past.length;
+    // P while the bar's question about the loose photograph is still open: the
+    // write waits for the answer instead of submitting a batch the library
+    // answers with "not registered in the open library".
+    await user.keyboard('p');
+    await act(async () => {});
+    expect(invoke).not.toHaveBeenCalledWith('session_set_flag', expect.anything());
+    await act(async () => answer(false));
+    await waitFor(() => expect(canFlag.result.current).toBe(false));
+    await act(async () => {});
+    expect(invoke).not.toHaveBeenCalledWith('session_set_flag', expect.anything());
+    expect(notify.error).not.toHaveBeenCalled();
+    // A refused batch changes nothing and leaves no undo step behind.
+    expect(useCatalogUndoStore.getState().past.length).toBe(steps);
   });
 
   it('still flags the library’s own photograph from the keys and the menu', async () => {
