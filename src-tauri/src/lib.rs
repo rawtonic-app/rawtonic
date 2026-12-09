@@ -1069,6 +1069,7 @@ fn start(args: Vec<String>) {
             session_bridge::session_ingest_resume,
             session_bridge::session_ingest_forget,
             session_bridge::session_set_flag,
+            session_bridge::session_has_asset,
             session_bridge::session_last_directory,
             session_bridge::session_all_text_metadata,
             session_bridge::session_set_text_metadata,

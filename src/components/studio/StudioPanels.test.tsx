@@ -39,6 +39,14 @@ beforeEach(() => {
   // The session bar is a module store: a test that opens a library must not
   // leave its flag writes behind for the next one.
   useSessionBar.setState({ mark: null });
+  // The Develop flag bar asks the open library whether it holds the open
+  // photograph (session_has_asset); here that is the one the fixture opens,
+  // and every other command answers as before.
+  vi.mocked(invoke).mockImplementation((command, args) =>
+    Promise.resolve(
+      command === 'session_has_asset' ? (args as { path: string }).path === '/qa/current.dng' : { files: [] }
+    )
+  );
   HTMLDialogElement.prototype.close = vi.fn();
   HTMLDialogElement.prototype.showModal = vi.fn();
   vi.stubGlobal(
@@ -413,14 +421,21 @@ it('shows a loose photo alone and highlighted, then restores the library on retu
   expect(screen.getByRole('listbox').textContent).toContain('a.dng');
 });
 
-it('keeps picks and rejects off for a loose photo while a library is open, and says why', () => {
-  // B6USEW12: with a library open the loose photo could be flagged, and the
-  // click only raised "not registered in the open library" — the library
-  // keeps picks and rejects, so the buttons are off as they are without one.
+it('keeps picks and rejects off for a photo the open library does not hold, and says why', async () => {
+  // B6USEW12: with a library open the photo could be flagged, and the click
+  // only raised "not registered in the open library" — the library keeps
+  // picks and rejects, so the buttons are off as they are without one.
   useLibraryStore.getState().setLibrary({ sessionDirectory: '/library' });
   act(() => useSessionBar.setState({ mark: async () => {} }));
-  const { container, rerender } = workspace([{ path: '/library/a.dng', is_raw: true } as ImageFile]);
+  // A photograph opened from its file, not the one the library holds.
+  const open = (path: string) =>
+    act(() =>
+      useEditorStore.getState().setEditor({ selectedImage: { ...useEditorStore.getState().selectedImage!, path } })
+    );
+  open('/library/a.dng');
+  const { container } = workspace([{ path: '/library/a.dng', is_raw: true } as ImageFile]);
   const button = (name: string) => screen.getByRole('button', { name }) as HTMLButtonElement;
+  await act(async () => {});
   const pick = button('Pick this photo');
   const reject = button('Reject this photo');
   expect(pick.disabled).toBe(true);
@@ -430,10 +445,13 @@ it('keeps picks and rejects off for a loose photo while a library is open, and s
   expect(container.querySelector('.studio-flags')?.getAttribute('title')).toBe(why);
   fireEvent.click(reject);
   expect(useLibraryStore.getState().imageFlags).toEqual({});
-  // The same photograph inside the library: the buttons come back.
-  rerender(workspaceElement([{ path: '/qa/current.dng', is_raw: true } as ImageFile]));
+  // A photograph the library holds keeps its buttons, also one it does not
+  // list right now (opened from another folder).
+  open('/qa/current.dng');
+  await act(async () => {});
   expect(button('Pick this photo').disabled).toBe(false);
   expect(button('Reject this photo').disabled).toBe(false);
+  expect(button('Reject this photo').getAttribute('title')).not.toBe(why);
 });
 
 it('never paints a flag that was not stored', () => {

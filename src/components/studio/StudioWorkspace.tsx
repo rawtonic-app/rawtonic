@@ -489,6 +489,29 @@ export default function StudioWorkspace(props: Props) {
       active = false;
     };
   }, [externalPhoto, selectedImage?.path, sessionDirectory]);
+  // Whether the open library holds the photograph shown: picks and rejects are
+  // kept there, so it is the library, not the folder listing, that decides
+  // whether the flag bar may offer them (B6USEW12). Anything but a clear no
+  // stays as it was, and without a library the bar is off anyway.
+  const [canFlag, setCanFlag] = useState(true);
+  useEffect(() => {
+    if (!sessionDirectory || !selectedImage?.path) {
+      setCanFlag(true);
+      return;
+    }
+    let active = true;
+    void invoke<boolean>(Invokes.SessionHasAsset, {
+      directory: sessionDirectory,
+      path: selectedImage.path
+    })
+      .then((held) => {
+        if (active) setCanFlag(held !== false);
+      })
+      .catch(console.error);
+    return () => {
+      active = false;
+    };
+  }, [sessionDirectory, selectedImage?.path]);
   const files = useMemo<ImageFile[]>(
     () =>
       externalPhoto && selectedImage
@@ -1193,14 +1216,14 @@ export default function StudioWorkspace(props: Props) {
     const pick = one ? t('studio.workspace.flags.pickThis') : t('studio.workspace.flags.pickSelected');
     const reject = one ? t('studio.workspace.flags.rejectThis') : t('studio.workspace.flags.rejectSelected');
     const clear = t('studio.workspace.flags.clearSelected');
-    // Picks and rejects are kept in the library, so a photograph that is not
-    // in the open library can only look like it worked: it is off with a
-    // library open exactly as it already is without one (B6USEW12: with one
-    // open the clicks were offered and did nothing but raise an error).
-    const off = !sessionBar.mark || !!externalPhoto;
+    // Picks and rejects are kept in the library, so a photograph it does not
+    // hold can only look like it worked: the bar is off with a library open
+    // exactly as it already is without one (B6USEW12: with one open the
+    // clicks were offered and did nothing but raise an error).
+    const off = !sessionBar.mark || !canFlag;
     // A disabled button shows no tooltip of its own: the reason sits on the
     // group beside it, as it does on a waiting row.
-    const why = externalPhoto ? t('studio.workspace.flags.notInLibrary') : undefined;
+    const why = canFlag ? undefined : t('studio.workspace.flags.notInLibrary');
     const label = (text: string, action: string) => (off && why ? why : withShortcut(text, hint(action)));
     return (
       <div
