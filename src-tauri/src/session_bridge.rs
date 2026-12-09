@@ -597,6 +597,46 @@ pub fn saved_in_library(error: &io::Error) -> Option<&io::Error> {
         .map(|unwritten| &unwritten.0)
 }
 
+/// The catalog owns the recipe, but another app can add fields to the
+/// file after it was indexed. Carry those fields into the next catalog
+/// commit before deriving the file again.
+fn keep_sidecar_extensions<'a>(
+    path: &Path,
+    bytes: &'a [u8],
+) -> io::Result<(Value, std::borrow::Cow<'a, [u8]>)> {
+    let mut state: Value = serde_json::from_slice(bytes).map_err(io_error)?;
+    let changed = !crate::file_management::is_cloud_placeholder(path)
+        && rawtonic_export::sidecars::read_sidecar_text(path)
+            .and_then(|text| serde_json::from_str(&text).ok())
+            .is_some_and(|disk| merge_sidecar_extensions(&disk, &mut state));
+    let bytes = if changed {
+        std::borrow::Cow::Owned(serde_json::to_vec_pretty(&state).map_err(io_error)?)
+    } else {
+        std::borrow::Cow::Borrowed(bytes)
+    };
+    Ok((state, bytes))
+}
+
+fn merge_sidecar_extensions(disk: &Value, state: &mut Value) -> bool {
+    let Some(map) = state.as_object_mut() else {
+        return false;
+    };
+    let mut changed = false;
+    for (key, value) in rawtonic_export::sidecars::unknown_sidecar_fields(disk) {
+        if map.get(key) != Some(value) {
+            map.insert(key.clone(), value.clone());
+            changed = true;
+        }
+    }
+    if let (Some(previous), Some(replacement)) =
+        (disk.get("adjustments"), map.get_mut("adjustments"))
+    {
+        changed |=
+            rawtonic_engine::image_processing::keep_adjustment_extensions(previous, replacement);
+    }
+    changed
+}
+
 /// Writes an editor sidecar: through the library that holds the photograph
 /// (committed first), then the sidecar beside it. An error after the
 /// library committed a photograph's own recipe is a
@@ -708,7 +748,7 @@ pub fn write_editor_sidecar(path: impl AsRef<Path>, bytes: impl AsRef<[u8]>) -> 
         && let Some(dir) = library_for(&source)
     {
         let lib = Library::open(&dir).map_err(io_error)?;
-        let state: Value = serde_json::from_slice(bytes).map_err(io_error)?;
+        let (state, bytes) = keep_sidecar_extensions(path, bytes)?;
         // An evicted original is not fingerprinted (macOS would download it):
         // only a photograph the library already has is saved for it.
         let asset = if crate::file_management::is_cloud_placeholder(&source) {
@@ -728,7 +768,7 @@ pub fn write_editor_sidecar(path: impl AsRef<Path>, bytes: impl AsRef<[u8]>) -> 
             .primary_version(&asset.id)
             .map_err(io_error)
             .map_err(derived_unwritten)?;
-        let bytes = with_library_snapshots(&lib, Some(&version), bytes, &state)
+        let bytes = with_library_snapshots(&lib, Some(&version), &bytes, &state)
             .map_err(derived_unwritten)?;
         // SQLite committed first. A failed derived write can be retried without losing edits.
         rawtonic_fs::atomic_write(path, &*bytes)
@@ -3065,9 +3105,12 @@ fn refresh_derived_sidecar(
     let current: Option<Value> = snapshot
         .as_deref()
         .and_then(|bytes| serde_json::from_slice(bytes).ok());
-    let Some(state) = state(current.as_ref()) else {
+    let Some(mut state) = state(current.as_ref()) else {
         return Ok(false);
     };
+    if let Some(current) = &current {
+        merge_sidecar_extensions(current, &mut state);
+    }
     if current.as_ref() != Some(&state) {
         let bytes = serde_json::to_vec_pretty(&state)?;
         rawtonic_fs::write_if_unchanged(sidecar, snapshot.as_deref(), &bytes)?;

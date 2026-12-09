@@ -56,9 +56,9 @@ pub(crate) fn load_sidecar_updating(
         return metadata;
     }
     if let Some(value) = crate::session_bridge::read_editor_sidecar(sidecar_path)
-        && let Ok(meta) = serde_json::from_value(value)
+        && value.is_object()
     {
-        return meta;
+        return rawtonic_export::sidecars::deserialize_editor_state(&value);
     }
     load_sidecar_file_updating(sidecar_path, update)
 }
@@ -105,7 +105,8 @@ fn load_sidecar_file_updating(
                 // The edit we read has been superseded. Return the current
                 // state and give any remaining repair another turn next load.
                 return crate::session_bridge::read_editor_sidecar(sidecar_path)
-                    .and_then(|value| serde_json::from_value(value).ok())
+                    .filter(serde_json::Value::is_object)
+                    .map(|value| rawtonic_export::sidecars::deserialize_editor_state(&value))
                     .unwrap_or_else(|| read_sidecar_file(sidecar_path, library.as_deref()).0);
             }
         }

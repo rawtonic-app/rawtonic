@@ -85,6 +85,9 @@ pub struct ImageMetadata {
         skip_serializing_if = "serde_json::Map::is_empty"
     )]
     pub snapshot_strings: serde_json::Map<String, Value>,
+    /// Fields owned by another editor or a newer version of this one.
+    #[serde(flatten)]
+    pub extra: serde_json::Map<String, Value>,
 }
 
 impl Default for ImageMetadata {
@@ -98,8 +101,48 @@ impl Default for ImageMetadata {
             exif_overrides: None,
             snapshots: Vec::new(),
             snapshot_strings: serde_json::Map::new(),
+            extra: serde_json::Map::new(),
         }
     }
+}
+
+/// Keep extension keys from the current recipe when replacing an edited
+/// recipe. A replacement that starts a new edit must keep its sparse form:
+/// adding a key would make the renderer interpret it as a legacy edit.
+pub fn keep_adjustment_extensions(previous: &Value, replacement: &mut Value) -> bool {
+    if is_new_recipe(replacement) {
+        return false;
+    }
+    let (Some(previous), Some(replacement)) = (previous.as_object(), replacement.as_object_mut())
+    else {
+        return false;
+    };
+    let mut changed = false;
+    for (key, value) in previous {
+        if replacement.get(key) != Some(value) && !owns_adjustment(key) {
+            replacement.insert(key.clone(), value.clone());
+            changed = true;
+        }
+    }
+    changed
+}
+
+fn owns_adjustment(key: &str) -> bool {
+    use rawtonic_recipe::ts::SECTIONS;
+    SECTIONS.iter().flat_map(|section| section.fields).any(|field| field.name() == key)
+        || crate::recipe_versions::PHOTO_VERSION_KEYS.iter().any(|field| field.key == key)
+        || crate::recipe_versions::PART_VERSION_KEYS.contains(&key)
+        // The recipe registry is still being migrated. These settings also
+        // belong to the editor, including fields it removes on reset or undo.
+        || matches!(
+            key,
+            "aiDenoise" | "aiDenoiseQuality" | "aiPatches" | "appliedStyle" | "baseCurve"
+                | "cameraProfile" | "colorLabel" | "curveMode" | "curves" | "developDefaults"
+                | "developDefaultsSettings" | "faceRetouch" | "frameSize" | "levels"
+                | "negative" | "parametricCurve" | "pointCurves" | "redEyes" | "regionCurve"
+                | "relightDepth" | "relightDepthAmount" | "relightLights" | "relightOriginalLight"
+                | "relightSkinReflections" | "sectionVisibility" | "showClipping" | "spots" | "toneMapper"
+        )
 }
 
 pub use rawtonic_recipe::geometry::Crop;

@@ -159,19 +159,20 @@ fn sidecar_fields_a_round_trip_changes_are_pinned() {
     let written = round_trip(
         "mistyped",
         &json!({"version": 1, "rating": 4, "tags": ["a", 1], "adjustments": {"exposure": 1},
+                "extension": {"flag": true},
                 "exif": {"ISO": 100, "Make": "Maker"}}),
     );
     assert_eq!(
         written,
         json!({"version": 1, "rating": 4, "tags": ["a"], "adjustments": {"exposure": 1},
+               "extension": {"flag": true},
                "exif": {"Make": "Maker"}})
     );
-    // Unknown top-level sidecar fields are dropped (serde ignores them).
-    // FINDING: so a sidecar written by a newer build loses its new fields.
+    // Standard metadata can still carry an extension from another editor.
     let written = round_trip(
         "unknown-field",
-        &json!({"version": 1, "rating": 1, "tags": [], "adjustments": {}, "futureField": 1}),
+        &json!({"version": 1, "rating": 0, "tags": null, "adjustments": null, "futureField": 1}),
     );
-    assert!(written.get("futureField").is_none());
-    assert_eq!(written["adjustments"], json!({}));
+    assert_eq!(written["futureField"], 1);
+    assert_eq!(written["adjustments"], Value::Null);
 }

@@ -222,12 +222,16 @@ impl Library {
                     .snapshots(&self.primary_version(&asset.id)?)?
                     .is_empty();
             if carries && let Some(mut state) = self.editor_state(&asset.id)? {
-                rawtonic_metadata::resources::localize(&mut state, &self.directory);
+                rawtonic_metadata::resources::visit_sidecar_recipes(&mut state, |recipe| {
+                    rawtonic_metadata::resources::localize(recipe, &self.directory);
+                });
                 fs::write(photo.sidecar_path(), serde_json::to_vec(&state)?)?;
             }
             for copy in self.copies(&asset.id)? {
                 if let Some(mut state) = self.copy_state(&asset.id, &copy)? {
-                    rawtonic_metadata::resources::localize(&mut state, &self.directory);
+                    rawtonic_metadata::resources::visit_sidecar_recipes(&mut state, |recipe| {
+                        rawtonic_metadata::resources::localize(recipe, &self.directory);
+                    });
                     fs::write(
                         photo.with_copy(Some(&copy)).sidecar_path(),
                         serde_json::to_vec(&state)?,

@@ -40,6 +40,35 @@ pub fn resolve(value: &mut Value, root: &Path) {
     });
 }
 
+/// An editor envelope can contain arbitrary extensions. Only its recipes
+/// and snapshots can own Rawtonic resource paths.
+pub fn visit_sidecar_recipes(state: &mut Value, mut visit: impl FnMut(&mut Value)) {
+    if let Some(map) = state.get_mut("adjustments").and_then(Value::as_object_mut) {
+        let mut known_resources = Value::Object(serde_json::Map::new());
+        for key in resources::FILE_KEYS
+            .map(|key| key.name())
+            .into_iter()
+            .chain([
+                "masks",
+                "aiPatches",
+                "appliedStyle",
+                "developDefaultsSettings",
+            ])
+        {
+            if let Some(value) = map.remove(key) {
+                known_resources[key] = value;
+            }
+        }
+        visit(&mut known_resources);
+        if let Value::Object(known_resources) = known_resources {
+            map.extend(known_resources);
+        }
+    }
+    if let Some(snapshots) = state.get_mut("snapshots") {
+        visit(snapshots);
+    }
+}
+
 /// Store resource paths relative again after an editor saves resolved paths.
 pub fn localize(value: &mut Value, root: &Path) {
     visit(value, &mut |path| {

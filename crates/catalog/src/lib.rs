@@ -1546,7 +1546,9 @@ impl Library {
         let mut stored = legacy.clone();
         // Snapshots are kept in their own table, not in every history step.
         snapshots::strip(&mut stored);
-        rawtonic_metadata::resources::localize(&mut stored, &self.directory);
+        rawtonic_metadata::resources::visit_sidecar_recipes(&mut stored, |recipe| {
+            rawtonic_metadata::resources::localize(recipe, &self.directory);
+        });
         let legacy = &stored;
         let payload = json!({"schema_version":1,"process_version":"rapidraw-1.6.4","adjustments":legacy.get("adjustments").cloned().unwrap_or(Value::Null),"editor_state":legacy,"layers":[]});
         if let Some(rating) = legacy.get("rating").and_then(Value::as_u64) {
@@ -1590,7 +1592,9 @@ impl Library {
             });
         let mut state = with_library_metadata(state, self.metadata(asset)?);
         if let Some(ref mut state) = state {
-            rawtonic_metadata::resources::resolve(state, &self.directory);
+            rawtonic_metadata::resources::visit_sidecar_recipes(state, |recipe| {
+                rawtonic_metadata::resources::resolve(recipe, &self.directory);
+            });
             if !snapshots.is_empty() {
                 snapshots::set_in_state(state, &snapshots)?;
             }
@@ -1637,7 +1641,9 @@ impl Library {
             let metadata: String = row.get(4)?;
             let mut state = with_library_metadata(state, serde_json::from_str(&metadata)?);
             if let Some(ref mut state) = state {
-                rawtonic_metadata::resources::resolve(state, &self.directory);
+                rawtonic_metadata::resources::visit_sidecar_recipes(state, |recipe| {
+                    rawtonic_metadata::resources::resolve(recipe, &self.directory);
+                });
             }
             visit(&path, state);
         }
@@ -2577,7 +2583,9 @@ impl Library {
         let carried = snapshots::in_state(state);
         let mut state = state.clone();
         snapshots::strip(&mut state);
-        rawtonic_metadata::resources::localize(&mut state, &self.directory);
+        rawtonic_metadata::resources::visit_sidecar_recipes(&mut state, |recipe| {
+            rawtonic_metadata::resources::localize(recipe, &self.directory);
+        });
         let text = serde_json::to_string(&state)?;
         ensure!(text.len() <= 64 * 1024 * 1024, "Recipe too large");
         let tx = rusqlite::Transaction::new_unchecked(&self.conn, TransactionBehavior::Immediate)?;
@@ -2621,7 +2629,9 @@ impl Library {
             return Ok(None);
         };
         let mut value = serde_json::from_str(&text)?;
-        rawtonic_metadata::resources::resolve(&mut value, &self.directory);
+        rawtonic_metadata::resources::visit_sidecar_recipes(&mut value, |recipe| {
+            rawtonic_metadata::resources::resolve(recipe, &self.directory);
+        });
         let snapshots = self.snapshots(&version)?;
         if !snapshots.is_empty() {
             snapshots::set_in_state(&mut value, &snapshots)?;
