@@ -221,20 +221,63 @@ impl Library {
                 || !self
                     .snapshots(&self.primary_version(&asset.id)?)?
                     .is_empty();
-            if carries && let Some(mut state) = self.editor_state(&asset.id)? {
-                rawtonic_metadata::resources::localize(&mut state, &self.directory);
-                fs::write(photo.sidecar_path(), serde_json::to_vec(&state)?)?;
+            if carries && let Some(state) = self.editor_state(&asset.id)? {
+                write_portable_sidecar(&photo.sidecar_path(), state, &self.directory)?;
             }
             for copy in self.copies(&asset.id)? {
-                if let Some(mut state) = self.copy_state(&asset.id, &copy)? {
-                    rawtonic_metadata::resources::localize(&mut state, &self.directory);
-                    fs::write(
-                        photo.with_copy(Some(&copy)).sidecar_path(),
-                        serde_json::to_vec(&state)?,
+                if let Some(state) = self.copy_state(&asset.id, &copy)? {
+                    write_portable_sidecar(
+                        &photo.with_copy(Some(&copy)).sidecar_path(),
+                        state,
+                        &self.directory,
                     )?;
                 }
             }
         }
         Ok(())
+    }
+}
+
+fn write_portable_sidecar(
+    path: &Path,
+    mut state: Value,
+    directory: &Path,
+) -> Result<(), CatalogError> {
+    let current = rawtonic_fs::read_optional(path)?;
+    if let Some(previous) = current
+        .as_deref()
+        .and_then(|bytes| serde_json::from_slice(bytes).ok())
+    {
+        rawtonic_metadata::sidecars::keep_editor_extensions(&previous, &mut state);
+    }
+    rawtonic_metadata::resources::visit_sidecar_recipes(&mut state, |recipe| {
+        rawtonic_metadata::resources::localize(recipe, directory);
+    });
+    ensure!(
+        rawtonic_fs::write_if_unchanged(path, current.as_deref(), &serde_json::to_vec(&state)?)?,
+        "Editor sidecar changed while publishing the copy"
+    );
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn portable_sidecar_keeps_extensions_in_the_copied_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let sidecar = dir.path().join("photo.jpg.rrdata");
+        let foreign = json!({"lutPath": "rawtonic-resource:resources/foreign.cube"});
+        let previous = json!({"adjustments": {"exposure": 1}, "otherEditor": foreign});
+        rawtonic_fs::atomic_write(&sidecar, serde_json::to_vec(&previous).unwrap()).unwrap();
+
+        let state = json!({"version": 1, "rating": 0, "adjustments": {"exposure": 2}});
+        write_portable_sidecar(&sidecar, state, dir.path()).unwrap();
+
+        let written: Value = serde_json::from_slice(&fs::read(&sidecar).unwrap()).unwrap();
+        assert_eq!(written["otherEditor"], foreign);
+        assert_eq!(written["adjustments"]["exposure"], 2);
     }
 }

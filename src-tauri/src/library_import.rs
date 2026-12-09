@@ -1101,26 +1101,23 @@ fn follow_sidecar(catalog: &Library, asset: &str, change: &RecipeChange) -> anyh
         Some(copy) => catalog.copy_state(asset, copy)?,
         None => catalog.editor_state(asset)?,
     };
-    let Some(state) = state else {
+    let Some(mut state) = state else {
         return Ok(true);
     };
-    let bytes = serde_json::to_vec_pretty(&state)?;
     let sidecar = photo.sidecar_path();
-    let written = match std::fs::read(&sidecar) {
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => publish_new(&sidecar, &bytes),
-        Err(e) => return Err(e.into()),
-        Ok(current) => {
-            let current: Value = serde_json::from_slice(&current).unwrap_or(Value::Null);
-            if edit_digest(current.get("adjustments")) != edit_digest(Some(&change.before)) {
-                return Ok(false);
-            }
-            rawtonic_fs::atomic_write(&sidecar, &bytes)
+    let current = rawtonic_fs::read_optional(&sidecar)?;
+    if let Some(current) = &current {
+        let previous: Value = serde_json::from_slice(current).unwrap_or(Value::Null);
+        if edit_digest(previous.get("adjustments")) != edit_digest(Some(&change.before)) {
+            return Ok(false);
         }
-    };
+        crate::session_bridge::merge_sidecar_extensions(&previous, &mut state);
+    }
+    let bytes = serde_json::to_vec_pretty(&state)?;
+    let written = rawtonic_fs::write_if_unchanged(&sidecar, current.as_deref(), &bytes);
     match written {
-        Ok(()) => Ok(true),
-        // Failed after the new bytes were in place (the folder's sync): the
-        // file holds the update, as an editor save would judge it.
+        Ok(written) => Ok(written),
+        // Failed after the new bytes were in place (the folder's sync).
         Err(_) if std::fs::read(&sidecar).is_ok_and(|now| now == bytes) => Ok(true),
         Err(e) => Err(e),
     }
@@ -7331,6 +7328,11 @@ ProcessVersion = "15.4" }}"#,
             let first = one_photo(&raw, exposure_in(editor, 0.5));
             import_into(&catalog, &first).unwrap();
             let asset = catalog.asset_at(&raw).unwrap().unwrap();
+            let sidecar_path = raw.with_file_name("a.RAF.rrdata");
+            let mut disk = catalog.editor_state(&asset.id).unwrap().unwrap();
+            let other_editor = json!({"settings": [true, null, "Grün"]});
+            disk["otherEditor"] = other_editor.clone();
+            rawtonic_fs::atomic_write(&sidecar_path, serde_json::to_vec(&disk).unwrap()).unwrap();
             let report =
                 import_into(&catalog, &one_photo(&raw, exposure_in(editor, -0.3))).unwrap();
             assert_eq!(
@@ -7349,6 +7351,7 @@ ProcessVersion = "15.4" }}"#,
                 serde_json::from_slice(&fs::read(raw.with_file_name("a.RAF.rrdata")).unwrap())
                     .unwrap();
             assert_eq!(sidecar["adjustments"]["exposure"], json!(-0.3), "{editor}");
+            assert_eq!(sidecar["otherEditor"], other_editor, "{editor}");
             // An edit here, settings there unchanged: kept, nothing to say.
             let mut state = catalog.editor_state(&asset.id).unwrap().unwrap();
             state["adjustments"]["exposure"] = json!(0.9);

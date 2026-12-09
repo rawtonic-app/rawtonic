@@ -121,6 +121,10 @@ fn write_editor_save(
         crate::exif_processing::load_sidecar_for_edit(&sidecar_path, &source_path);
 
     let mut final_adjustments = adjustments;
+    rawtonic_engine::image_processing::keep_adjustment_extensions(
+        &metadata.adjustments,
+        &mut final_adjustments,
+    );
     {
         let lens_db_guard = crate::lens_correction::global_lens_db();
         resolve_lens_params_in_adjustments(
@@ -1157,8 +1161,8 @@ fn pasted_metadata(
             shown_exif = crate::preview_proxy::cached_camera(source_path).1;
         }
     }
-    existing_metadata.adjustments = pasted_into_with(
-        std::mem::take(&mut existing_metadata.adjustments),
+    let mut pasted = pasted_into_with(
+        existing_metadata.adjustments.clone(),
         &shown_exif,
         path,
         source_path,
@@ -1169,6 +1173,11 @@ fn pasted_metadata(
         lens_db,
         in_cloud,
     )?;
+    rawtonic_engine::image_processing::keep_adjustment_extensions(
+        &existing_metadata.adjustments,
+        &mut pasted,
+    );
+    existing_metadata.adjustments = pasted;
     Ok(existing_metadata)
 }
 
@@ -1538,7 +1547,12 @@ pub async fn replace_recipes(
     let batch = recorded_batch(app_handle, paths, move |app_handle, paths| {
         edit_sidecars_recorded(paths, xmp_sync(app_handle), |path, _, sidecar_path| {
             let mut metadata = crate::exif_processing::load_sidecar(sidecar_path);
-            metadata.adjustments = by_path.get(path).ok_or("no recipe")?.clone();
+            let mut replacement = by_path.get(path).ok_or("no recipe")?.clone();
+            rawtonic_engine::image_processing::keep_adjustment_extensions(
+                &metadata.adjustments,
+                &mut replacement,
+            );
+            metadata.adjustments = replacement;
             Ok(metadata)
         })
     })
@@ -6191,6 +6205,50 @@ mod tests {
             .collect();
         out.push(("new-edit".into(), read("new-edit-recipe.raw.json")));
         out
+    }
+
+    #[test]
+    fn editor_save_keeps_sidecar_extensions() {
+        let dir = tempfile::tempdir().unwrap();
+        let lib = rawtonic_catalog::Library::create(
+            &dir.path().join("Session"),
+            "Codec",
+            rawtonic_catalog::Mode::Session,
+        )
+        .unwrap();
+        let foreign = serde_json::json!({
+            "lutPath": "rawtonic-resource:resources/another-editors-look.cube",
+            "values": [null, true, 18446744073709551615_u64, "Grün"]
+        });
+        for source in [
+            dir.path().join("photo.jpg"),
+            lib.directory.join("Capture/photo.jpg"),
+        ] {
+            fs::write(&source, b"synthetic original").unwrap();
+            let path = source.to_str().unwrap();
+            let (_, sidecar) = parse_virtual_path(path);
+            crate::session_bridge::write_editor_sidecar(
+                &sidecar,
+                br#"{"version":1,"rating":0,"adjustments":{"exposure":1,"crop":null}}"#,
+            )
+            .unwrap();
+            // Another editor has added fields since the library first saved it.
+            let mut state: Value = serde_json::from_slice(&fs::read(&sidecar).unwrap()).unwrap();
+            state["futureEnvelope"] = foreign.clone();
+            state["adjustments"]["futureAdjustment"] = foreign.clone();
+            rawtonic_fs::atomic_write(&sidecar, serde_json::to_vec(&state).unwrap()).unwrap();
+
+            write_editor_save(path, serde_json::json!({"exposure": 2}), Some(true)).unwrap();
+
+            let saved: Value = serde_json::from_slice(&fs::read(&sidecar).unwrap()).unwrap();
+            assert_eq!(saved["futureEnvelope"], foreign);
+            assert_eq!(saved["adjustments"]["futureAdjustment"], foreign);
+            assert_eq!(saved["adjustments"]["exposure"], 2);
+            assert!(saved["adjustments"].get("crop").is_none());
+            let loaded = crate::exif_processing::load_sidecar(&sidecar);
+            assert_eq!(loaded.extra["futureEnvelope"], foreign);
+            assert_eq!(loaded.adjustments["futureAdjustment"], foreign);
+        }
     }
 
     /// The app's load and save of a sidecar without an edit (`edit_sidecars`

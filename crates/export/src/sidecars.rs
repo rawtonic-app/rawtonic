@@ -326,10 +326,11 @@ fn read_sidecar_parsed(
 
     let mut value = serde_json::from_str::<serde_json::Value>(content).unwrap_or_default();
     if let Some(root) = library {
-        rawtonic_metadata::resources::resolve(&mut value, root);
+        rawtonic_metadata::resources::visit_sidecar_recipes(&mut value, |recipe| {
+            rawtonic_metadata::resources::resolve(recipe, root);
+        });
     }
-    let mut meta = <ImageMetadata as serde::Deserialize>::deserialize(&value)
-        .unwrap_or_else(|_| metadata_fields(&value));
+    let mut meta = deserialize_editor_state(&value);
     let mut healed = false;
 
     if let Some(ref mut exif_map) = meta.exif {
@@ -341,6 +342,12 @@ fn read_sidecar_parsed(
         }
     }
     (meta, healed, text)
+}
+
+/// Read even a partial editor state without losing its extensions.
+pub fn deserialize_editor_state(value: &serde_json::Value) -> ImageMetadata {
+    <ImageMetadata as serde::Deserialize>::deserialize(value)
+        .unwrap_or_else(|_| metadata_fields(value))
 }
 
 /// The metadata of a sidecar the typed reader does not take whole (one
@@ -390,6 +397,9 @@ fn metadata_fields(value: &serde_json::Value) -> ImageMetadata {
             .and_then(Value::as_object)
             .cloned()
             .unwrap_or_default(),
+        extra: rawtonic_metadata::sidecars::editor_extensions(value)
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect(),
     }
 }
 
