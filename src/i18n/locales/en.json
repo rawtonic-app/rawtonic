@@ -6152,6 +6152,8 @@
       "flags": {
         "clearSelected": "Clear flags of selected photos",
         "group": "Flag",
+        "notInLibrary": "This photo is not in the library, so picks and rejects cannot be saved. Add it to the library first.",
+        "notInLibrarySelection": "Some of these photos are not in the library, so picks and rejects cannot be saved. Add them to the library first.",
         "pickSelected": "Pick selected photos",
         "pickThis": "Pick this photo",
         "rejectSelected": "Reject selected photos",

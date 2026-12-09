@@ -5999,6 +5999,8 @@
       "flags": {
         "clearSelected": "선택한 사진의 플래그 해제",
         "group": "플래그",
+        "notInLibrary": "이 사진은 라이브러리에 없어 플래그를 저장할 수 없습니다. 먼저 라이브러리에 추가하세요.",
+        "notInLibrarySelection": "이 사진 중 일부가 라이브러리에 없어 플래그를 저장할 수 없습니다. 먼저 라이브러리에 추가하세요.",
         "pickSelected": "선택한 사진을 선택으로 표시",
         "pickThis": "이 사진 선택",
         "rejectSelected": "선택한 사진 거부",

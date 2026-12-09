@@ -67,6 +67,7 @@ import Editor from '../panel/Editor';
 import StudioExport from './StudioExport';
 import { ExportQueuePanel } from './StudioExportQueue';
 import { OPEN_EXPORT_QUEUE } from '../../utils/catalogEvents';
+import { onCatalogChange } from '../../utils/catalogWrites';
 import PreviewBuildStatus from './PreviewBuildStatus';
 import PreferencesDialog from './PreferencesDialog';
 import {
@@ -551,6 +552,45 @@ export default function StudioWorkspace(props: Props) {
     if (develop || selectedImage) return;
     if (libraryLoupe || isFullScreen) useUIStore.getState().setUI({ libraryLoupe: false, isFullScreen: false });
   }, [develop, selectedImage, libraryLoupe, isFullScreen]);
+  // What the flag bar acts on: the photograph Develop or a viewer shows, else
+  // the Library's selection (P, U and ⇧X flag the same targets).
+  const flagTargets = develop || libraryViewer ? (selectedImage ? [selectedImage.path] : []) : multiSelectedPaths;
+  const flagTargetsRef = useRef(flagTargets);
+  flagTargetsRef.current = flagTargets;
+  // The library keeps picks and rejects, so the bar may offer them only for
+  // photographs it holds (B6USEW12: a photograph opened from a file offered
+  // them and every click only raised "not registered in the open library").
+  // The question follows the targets, and a committed change in the library
+  // — an import registers the open photograph at its own path — asks again.
+  const [canFlag, setCanFlag] = useState(true);
+  const flagQuestion = sessionDirectory ? [sessionDirectory, ...flagTargets].join('\n') : '';
+  useEffect(() => {
+    if (!flagQuestion) {
+      setCanFlag(true);
+      return;
+    }
+    let active = true;
+    const ask = () => {
+      if (!flagTargetsRef.current.length) {
+        setCanFlag(true);
+        return;
+      }
+      void invoke<boolean>(Invokes.SessionHasAssets, {
+        directory: sessionDirectory,
+        paths: flagTargetsRef.current
+      })
+        .then((held) => {
+          if (active) setCanFlag(held !== false);
+        })
+        .catch(console.error);
+    };
+    ask();
+    const stop = onCatalogChange(ask);
+    return () => {
+      active = false;
+      stop();
+    };
+  }, [flagQuestion, sessionDirectory]);
   // The loupe and the full screen are views of the photograph, without
   // edit tools: Develop's crop, mask and picker states must not draw over
   // it or take its clicks (an edit already under way still completes). They
@@ -1187,28 +1227,46 @@ export default function StudioWorkspace(props: Props) {
       <AppOverflowMenu />
     </>
   );
-  // The open photograph's flag (`current`) or the selection's (none).
-  const flagButtons = (current?: number) => {
+  // The open photograph's flag (`current`) or the selection's (none); both act
+  // on `flagTargets`, which the bar above reads from the same place as the
+  // question it asks the library.
+  const flagButtons = (current: number | undefined) => {
     const one = current !== undefined;
     const pick = one ? t('studio.workspace.flags.pickThis') : t('studio.workspace.flags.pickSelected');
     const reject = one ? t('studio.workspace.flags.rejectThis') : t('studio.workspace.flags.rejectSelected');
     const clear = t('studio.workspace.flags.clearSelected');
+    // Picks and rejects are kept in the library, so a photograph (or a
+    // selection) it does not hold can only look like it worked: the bar is off
+    // with a library open exactly as it already is without one (B6USEW12: with
+    // one open the clicks were offered and did nothing but raise an error).
+    const off = !sessionBar.mark || !canFlag;
+    // A disabled button shows no tooltip of its own: the reason sits on the
+    // group beside it, as it does on a waiting row.
+    const why = canFlag
+      ? undefined
+      : t(one ? 'studio.workspace.flags.notInLibrary' : 'studio.workspace.flags.notInLibrarySelection');
+    const label = (text: string, action: string) => (off && why ? why : withShortcut(text, hint(action)));
     return (
-      <div className="studio-flags" role="group" aria-label={t('studio.workspace.flags.group')}>
+      <div
+        className="studio-flags"
+        role="group"
+        aria-label={t('studio.workspace.flags.group')}
+        title={off ? why : undefined}
+      >
         <button
           aria-label={pick}
-          title={withShortcut(pick, hint('flag_pick'))}
+          title={label(pick, 'flag_pick')}
           aria-pressed={current === 1}
-          disabled={!sessionBar.mark}
+          disabled={off}
           onClick={() => void sessionBar.mark?.(current === 1 ? 0 : 1)}
         >
           <Flag size={13} fill={current === 1 ? 'currentColor' : 'none'} />
         </button>
         <button
           aria-label={reject}
-          title={withShortcut(reject, hint('flag_reject'))}
+          title={label(reject, 'flag_reject')}
           aria-pressed={current === -1}
-          disabled={!sessionBar.mark}
+          disabled={off}
           onClick={() => void sessionBar.mark?.(current === -1 ? 0 : -1)}
         >
           <X size={14} />
@@ -1216,8 +1274,8 @@ export default function StudioWorkspace(props: Props) {
         {current === undefined && (
           <button
             aria-label={clear}
-            title={withShortcut(clear, hint('flag_unflag'))}
-            disabled={!sessionBar.mark}
+            title={label(clear, 'flag_unflag')}
+            disabled={off}
             onClick={() => void sessionBar.mark?.(0)}
           >
             <FlagOff size={13} />
@@ -1896,7 +1954,7 @@ export default function StudioWorkspace(props: Props) {
                         n: multiSelectedPaths.length.toLocaleString()
                       })}`}
                   </span>
-                  {multiSelectedPaths.length > 0 && flagButtons()}
+                  {multiSelectedPaths.length > 0 && flagButtons(undefined)}
                   <div className="studio-spacer" />
                   <label title={t('studio.workspace.grid.thumbnailSize')}>
                     <Grid2X2 size={12} />

@@ -94,6 +94,7 @@ export enum Invokes {
   SessionMissedMergedDuplicates = 'session_missed_merged_duplicates',
   SessionWritePendingXmp = 'session_write_pending_xmp',
   SessionSetFlag = 'session_set_flag',
+  SessionHasAssets = 'session_has_assets',
   SessionOpen = 'session_open',
   SessionCreate = 'session_create',
   SessionIngestScan = 'session_ingest_scan',

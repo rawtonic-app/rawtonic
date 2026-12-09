@@ -2057,6 +2057,28 @@ pub async fn session_set_flag(
     .map_err(|e| e.to_string())?
 }
 
+/// Whether the open library holds every photograph `paths` names (a virtual
+/// copy counts as its photograph): the library keeps picks and rejects, so the
+/// flag bar offers them only where this says yes (B6USEW12: for a photograph
+/// opened from a file it offered them and every click only raised "not
+/// registered in the open library"). Answers on the first path it does not
+/// hold, so a large selection costs no more than one query.
+#[tauri::command]
+pub async fn session_has_assets(directory: String, paths: Vec<String>) -> Result<bool, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let lib = Library::open(Path::new(&directory)).map_err(|e| e.to_string())?;
+        for path in paths {
+            let source = crate::file_management::parse_virtual_path(&path).0;
+            if lib.asset_at(&source).map_err(|e| e.to_string())?.is_none() {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 pub(crate) fn write_flag_values(
     directory: &str,
     values: Vec<(String, i8)>,
@@ -4737,6 +4759,41 @@ mod tests {
         assert_eq!(lib.summary().unwrap().xmp_pending, 1);
         assert_eq!(fs::read_to_string(xmp_path).unwrap(), external);
         assert_eq!(fs::read(source).unwrap(), b"original");
+    }
+
+    /// The flag bar reads this before it offers Pick and Reject: only the
+    /// photographs the library holds (a copy as its photograph) can be
+    /// flagged, and the bar asks about everything it would act on (B6USEW12).
+    #[tokio::test]
+    async fn only_photographs_the_library_holds_can_be_flagged() {
+        let temp = tempfile::tempdir().unwrap();
+        let lib = Library::create(temp.path(), "Culling", Mode::Session).unwrap();
+        let source = lib.directory.join("Capture/chart.arw");
+        let elsewhere = lib.directory.join("Capture/other.arw");
+        let outside = temp.path().join("outside.arw");
+        for file in [&source, &elsewhere, &outside] {
+            fs::write(file, b"original").unwrap();
+        }
+        let asset = lib.add_asset(&source).unwrap();
+        lib.save_copy_state(&asset.id, "abc123", &serde_json::json!({"rating": 0}))
+            .unwrap();
+        let directory = lib.directory.to_string_lossy().into_owned();
+        let has = |paths: Vec<String>| {
+            let directory = directory.clone();
+            async move { session_has_assets(directory, paths).await.unwrap() }
+        };
+        let path = source.to_string_lossy().into_owned();
+        let copy = format!("{path}?vc=abc123");
+        let unrelated = elsewhere.to_string_lossy().into_owned();
+        let away = outside.to_string_lossy().into_owned();
+        assert!(has(vec![path.clone()]).await);
+        assert!(has(vec![copy.clone()]).await);
+        assert!(has(vec![path.clone(), copy]).await);
+        assert!(!has(vec![unrelated.clone()]).await);
+        assert!(!has(vec![away]).await);
+        assert!(!has(vec![format!("{unrelated}?vc=abc123")]).await);
+        // One the library does not hold decides the whole selection.
+        assert!(!has(vec![path, unrelated]).await);
     }
 
     #[tokio::test]

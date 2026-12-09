@@ -5999,6 +5999,8 @@
       "flags": {
         "clearSelected": "清除所选照片的旗标",
         "group": "旗标",
+        "notInLibrary": "此照片不在图库中，无法保存旗标。请先将其添加到图库。",
+        "notInLibrarySelection": "这些照片中有一些不在图库中，无法保存旗标。请先将它们添加到图库。",
         "pickSelected": "留用所选照片",
         "pickThis": "留用此照片",
         "rejectSelected": "排除所选照片",
