@@ -57,7 +57,23 @@ pub struct Rw2Decoder<'a> {
 }
 
 impl<'a> Rw2Decoder<'a> {
+  pub(super) fn header_metadata(&self) -> Result<RawMetadata> {
+    let mut exif = Exif::new(self.tiff.root_ifd())?;
+    if exif.iso_speed.unwrap_or(0) == 0 && exif.iso_speed_ratings.unwrap_or(0) == 0 && exif.recommended_exposure_index.unwrap_or(0) == 0 {
+      // Use ISO from PanasonicRaw IFD
+      if let Some(iso) = self.tiff.get_entry(PanasonicTag::ISO) {
+        exif.iso_speed_ratings = Some(iso.force_u16(0));
+      }
+    }
+    let mdata = RawMetadata::new_with_lens(&self.camera, exif, self.get_lens_description()?.cloned());
+    Ok(mdata)
+  }
+
   pub fn new(_file: &RawSource, tiff: GenericTiffReader, rawloader: &'a RawLoader) -> Result<Rw2Decoder<'a>> {
+    Self::from_tiff(tiff, rawloader)
+  }
+
+  pub(super) fn from_tiff(tiff: GenericTiffReader, rawloader: &'a RawLoader) -> Result<Self> {
     let raw = {
       let data = tiff.find_ifds_with_tag(TiffCommonTag::PanaOffsets);
       if !data.is_empty() {
@@ -229,15 +245,7 @@ impl<'a> Decoder for Rw2Decoder<'a> {
   }
 
   fn raw_metadata(&self, _file: &RawSource, _params: &RawDecodeParams) -> Result<RawMetadata> {
-    let mut exif = Exif::new(self.tiff.root_ifd())?;
-    if exif.iso_speed.unwrap_or(0) == 0 && exif.iso_speed_ratings.unwrap_or(0) == 0 && exif.recommended_exposure_index.unwrap_or(0) == 0 {
-      // Use ISO from PanasonicRaw IFD
-      if let Some(iso) = self.tiff.get_entry(PanasonicTag::ISO) {
-        exif.iso_speed_ratings = Some(iso.force_u16(0));
-      }
-    }
-    let mdata = RawMetadata::new_with_lens(&self.camera, exif, self.get_lens_description()?.cloned());
-    Ok(mdata)
+    self.header_metadata()
   }
 
   fn format_hint(&self) -> FormatHint {

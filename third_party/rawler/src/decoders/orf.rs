@@ -118,11 +118,21 @@ pub fn parse_makernote<R: Read + Seek>(reader: &mut R, exif_ifd: &IFD) -> Result
 }
 
 impl<'a> OrfDecoder<'a> {
+  pub(super) fn header_metadata(&self) -> Result<RawMetadata> {
+    let exif = Exif::new(self.tiff.root_ifd())?;
+    let mdata = RawMetadata::new_with_lens(&self.camera, exif, self.get_lens_description()?.cloned());
+    Ok(mdata)
+  }
+
   pub fn new(file: &RawSource, tiff: GenericTiffReader, rawloader: &'a RawLoader) -> Result<OrfDecoder<'a>> {
+    Self::from_reader(&mut file.reader(), tiff, rawloader)
+  }
+
+  pub(super) fn from_reader(reader: &mut (impl Read + Seek), tiff: GenericTiffReader, rawloader: &'a RawLoader) -> Result<Self> {
     let camera = rawloader.check_supported(tiff.root_ifd())?;
 
     let makernote = if let Some(exif) = tiff.find_first_ifd_with_tag(ExifTag::MakerNotes) {
-      parse_makernote(&mut file.reader(), exif)?
+      parse_makernote(reader, exif)?
     } else {
       log::warn!("ORF makernote not found");
       None
@@ -239,9 +249,7 @@ impl<'a> Decoder for OrfDecoder<'a> {
   }
 
   fn raw_metadata(&self, _file: &RawSource, __params: &RawDecodeParams) -> Result<RawMetadata> {
-    let exif = Exif::new(self.tiff.root_ifd())?;
-    let mdata = RawMetadata::new_with_lens(&self.camera, exif, self.get_lens_description()?.cloned());
-    Ok(mdata)
+    self.header_metadata()
   }
 
   fn format_hint(&self) -> FormatHint {

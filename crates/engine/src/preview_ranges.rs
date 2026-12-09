@@ -56,6 +56,55 @@ pub struct ReadAhead {
     pub bytes: u64,
 }
 
+/// Run a bounded positional parser on an open file without mapping it.
+pub fn probe_file<T>(
+    file: &File,
+    len: u64,
+    parse: impl FnOnce(&dyn FileBytes, ProbeReader<'_, '_>) -> Option<T>,
+) -> Option<T> {
+    let _guard = SequentialReadAheadOff::new(file);
+    let probe = Probe::new(file, len);
+    parse(
+        &probe,
+        ProbeReader {
+            probe: &probe,
+            at: 0,
+        },
+    )
+    .filter(|_| !probe.failed.get())
+}
+
+/// Try the same TIFF JPEG the full-size view passes through for a NEF.
+/// Leave a smaller preview and any alternative decoder image to the
+/// existing full-source path.
+pub fn nef_full_size_preview(
+    file: &File,
+    len: u64,
+    is_full_size: impl FnOnce(u32, u32) -> bool,
+) -> Option<Vec<u8>> {
+    let size = usize::try_from(len).ok().filter(|&size| size <= 1 << 30)?;
+    let _guard = SequentialReadAheadOff::new(file);
+    let probe = Probe::new(file, len);
+    let sensor_long = rawler::decoders::nef::NefDecoder::preview_sensor_long(
+        &mut ProbeReader {
+            probe: &probe,
+            at: 0,
+        },
+        size,
+    )
+    .ok()?;
+    let candidates = image_loader::tiff_jpeg_candidate_ranges(&probe)?;
+    let jpeg = largest_tiff_preview(&probe, candidates)?;
+    let (width, height) = ImageReader::with_format(io::Cursor::new(&jpeg), ImageFormat::Jpeg)
+        .into_dimensions()
+        .ok()?;
+    let orientation = image_loader::tiff_orientation(&probe)?;
+    if probe.failed.get() || !is_full_size(width.max(height), sensor_long) {
+        return None;
+    }
+    image_loader::orient_preview_jpeg(jpeg, orientation.unwrap_or(1))
+}
+
 /// Reads the byte ranges `file`'s embedded preview and its camera crop are
 /// read from (the JPEG, Canon's timed metadata, the structure rawler's
 /// decoder parses) into the system's cache, in a few large reads, ahead of
@@ -755,7 +804,7 @@ impl FileBytes for Probe<'_> {
 }
 
 /// The probe as a reader, for rawler's box and TIFF parsers.
-struct ProbeReader<'p, 'f> {
+pub struct ProbeReader<'p, 'f> {
     probe: &'p Probe<'f>,
     at: u64,
 }

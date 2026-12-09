@@ -4,8 +4,8 @@ use byteorder::ReadBytesExt;
 use image::DynamicImage;
 use std::collections::BTreeMap;
 use std::io::Cursor;
-use std::io::Seek;
 use std::io::SeekFrom;
+use std::io::{Read, Seek};
 use std::mem::size_of;
 
 use crate::CFA;
@@ -77,9 +77,8 @@ const RAF_TAG_VIRTUAL_RAF_DATA: u16 = 0xfaaa;
 /// Parse a proprietary RAF data structure and return a virtual IFD.
 /// Unfortunately, Fujifilm forgot to add a type field to these
 /// tags, so we need to match by tag.
-pub fn parse_raf_format(file: &RawSource, offset: u32) -> Result<IFD> {
+fn parse_raf_format(stream: &mut (impl Read + Seek), offset: u32) -> Result<IFD> {
   let mut entries = BTreeMap::new();
-  let stream = &mut file.reader();
   stream.seek(SeekFrom::Start(offset as u64))?;
   let num = stream.read_u32::<BigEndian>()?; // Directory entries in this IFD
   if num > 4000 {
@@ -143,13 +142,12 @@ pub fn parse_raf_format(file: &RawSource, offset: u32) -> Result<IFD> {
 
 /// RAF format contains multiple TIFF and TIFF-like structures.
 /// This creates a IFD with all other IFDs found collected as SubIFDs.
-fn parse_raf(file: &RawSource) -> Result<IFD> {
+fn parse_raf(stream: &mut (impl Read + Seek)) -> Result<IFD> {
   const RAF_TIFF1_PTR_OFFSET: u64 = 84;
   const RAF_TIFF2_PTR_OFFSET: u64 = 100;
   const RAF_TAGS_PTR_OFFSET: u64 = 92;
   //const RAF_BLOCK_PTR_OFFSET2: u64 = 120; TODO: ?!?
   log::debug!("parse RAF");
-  let stream = &mut file.reader();
   stream.seek(SeekFrom::Start(RAF_TIFF1_PTR_OFFSET))?;
   let offset = stream.read_u32::<BigEndian>()?;
 
@@ -197,7 +195,7 @@ fn parse_raf(file: &RawSource) -> Result<IFD> {
   // And we maybe have a RAF data block, try to parse it.
   stream.seek(SeekFrom::Start(RAF_TAGS_PTR_OFFSET))?;
   let raf_offset = stream.read_u32::<BigEndian>()?;
-  match parse_raf_format(file, raf_offset) {
+  match parse_raf_format(stream, raf_offset) {
     Ok(val) => {
       //val.dump::<RafTags>(10).iter().for_each(|line| eprintln!("RAFTAGS: {}", line));
       main.sub.insert(RAF_TAG_VIRTUAL_RAF_DATA, vec![val]);
@@ -211,14 +209,35 @@ fn parse_raf(file: &RawSource) -> Result<IFD> {
 }
 
 impl<'a> RafDecoder<'a> {
+  pub(super) fn header_metadata(&self) -> Result<RawMetadata> {
+    let mut exif = Exif::new(&self.ifd)?;
+    // Fuji RAF has all EXIF tags we need and there is no LensID or something
+    // we can lookup. So this is an exception, we just pass the information.
+    // TODO: better imeplement LensData::from_exif()?
+    if let Some(ifd) = self.ifd.get_sub_ifd(TiffCommonTag::ExifIFDPointer) {
+      exif.lens_make = ifd.get_entry(ExifTag::LensMake).and_then(|entry| entry.as_string().cloned());
+      exif.lens_model = ifd.get_entry(ExifTag::LensModel).and_then(|entry| entry.as_string().cloned());
+      exif.lens_spec = ifd.get_entry(ExifTag::LensSpecification).and_then(|entry| match &entry.value {
+        Value::Rational(data) => Some([data[0], data[1], data[2], data[3]]),
+        _ => None,
+      });
+    }
+    let mdata = RawMetadata::new(&self.camera, exif);
+    Ok(mdata)
+  }
+
   pub fn new(file: &RawSource, rawloader: &'a RawLoader) -> Result<RafDecoder<'a>> {
-    let ifd = parse_raf(file)?;
+    Self::from_reader(&mut file.reader(), rawloader)
+  }
+
+  pub(super) fn from_reader(reader: &mut (impl Read + Seek), rawloader: &'a RawLoader) -> Result<Self> {
+    let ifd = parse_raf(reader)?;
     let camera = rawloader.check_supported(&ifd)?;
     // Rawtonic patch (from rawler 0.8.0): compressed RAFs of some bodies
     // (X-T2, X-Pro2, X-E3, X-T20) have a different active area.
     let camera_compressed = rawloader.check_supported_with_mode(&ifd, "compressed").ok();
     let makernotes = if let Some(exif) = ifd.find_first_ifd_with_tag(ExifTag::MakerNotes) {
-      exif.parse_makernote(&mut file.reader(), OffsetMode::Absolute, &[])?
+      exif.parse_makernote(reader, OffsetMode::Absolute, &[])?
     } else {
       None
     }
@@ -419,20 +438,7 @@ impl<'a> Decoder for RafDecoder<'a> {
   }
 
   fn raw_metadata(&self, _file: &RawSource, _params: &RawDecodeParams) -> Result<RawMetadata> {
-    let mut exif = Exif::new(&self.ifd)?;
-    // Fuji RAF has all EXIF tags we need and there is no LensID or something
-    // we can lookup. So this is an exception, we just pass the information.
-    // TODO: better imeplement LensData::from_exif()?
-    if let Some(ifd) = self.ifd.get_sub_ifd(TiffCommonTag::ExifIFDPointer) {
-      exif.lens_make = ifd.get_entry(ExifTag::LensMake).and_then(|entry| entry.as_string().cloned());
-      exif.lens_model = ifd.get_entry(ExifTag::LensModel).and_then(|entry| entry.as_string().cloned());
-      exif.lens_spec = ifd.get_entry(ExifTag::LensSpecification).and_then(|entry| match &entry.value {
-        Value::Rational(data) => Some([data[0], data[1], data[2], data[3]]),
-        _ => None,
-      });
-    }
-    let mdata = RawMetadata::new(&self.camera, exif);
-    Ok(mdata)
+    self.header_metadata()
   }
 
   fn xpacket(&self, file: &RawSource, _params: &RawDecodeParams) -> Result<Option<Vec<u8>>> {

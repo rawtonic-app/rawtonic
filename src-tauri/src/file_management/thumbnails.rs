@@ -2471,6 +2471,36 @@ pub(crate) fn source_full_size_jpeg(
     path: &Path,
     render: &dyn Fn(&[u8]) -> Option<DynamicImage>,
 ) -> Option<(Vec<u8>, FullSizeSource)> {
+    let embedded = std::panic::catch_unwind(|| {
+        let ext = path.extension()?;
+        let nef = ext.eq_ignore_ascii_case("nef");
+        if !nef && !ext.eq_ignore_ascii_case("cr3") {
+            return None;
+        }
+        let (mut file, len) = open_import_raw(path)?;
+        if nef {
+            return rawtonic_engine::preview_ranges::nef_full_size_preview(
+                &file,
+                len,
+                |jpeg, sensor| embedded_is_full_size(jpeg, Some(sensor)),
+            );
+        }
+        rawtonic_engine::file_io::set_read_ahead(&file, false);
+        let header = rawtonic_ingest::capture::canon_header(&mut file, len, true)?;
+        let header: image_loader::SharedBytes = Arc::new(header);
+        full_size_embedded(&header)
+    })
+    .ok()
+    .flatten();
+    embedded
+        .map(|jpeg| (jpeg, FullSizeSource::Embedded))
+        .or_else(|| source_full_size_jpeg_whole(path, render))
+}
+
+fn source_full_size_jpeg_whole(
+    path: &Path,
+    render: &dyn Fn(&[u8]) -> Option<DynamicImage>,
+) -> Option<(Vec<u8>, FullSizeSource)> {
     if !path.is_file() || is_cloud_placeholder(path) {
         return None;
     }
@@ -2484,35 +2514,8 @@ pub(crate) fn source_full_size_jpeg(
             let image = quick_source_preview(&file, path, u32::MAX)?;
             return Some((encode_full_size(&image)?, FullSizeSource::File));
         }
-        let source = rawler::rawsource::RawSource::new_from_shared(file.clone());
-        let params = rawler::decoders::RawDecodeParams::default();
-        let decoder = rawler::get_decoder(&source).ok();
-        // The sensor's size and orientation, from the RAW's header only.
-        let raw = decoder
-            .as_ref()
-            .and_then(|decoder| decoder.raw_image(&source, &params, true).ok());
-        let sensor_long = raw.as_ref().map(|raw| {
-            let (w, h) = raw
-                .crop_area
-                .map_or((raw.width, raw.height), |area| (area.d.w, area.d.h));
-            u32::try_from(w.max(h)).unwrap_or(u32::MAX)
-        });
-        if let Some(jpeg) = image_loader::priority_embedded_jpeg(bytes)
-            && let Ok((w, h)) =
-                image::ImageReader::with_format(Cursor::new(&jpeg), image::ImageFormat::Jpeg)
-                    .into_dimensions()
-            && embedded_is_full_size(w.max(h), sensor_long)
-        {
+        if let Some(jpeg) = full_size_embedded(&file) {
             return Some((jpeg, FullSizeSource::Embedded));
-        }
-        // A full-size JPEG the file format keeps apart (CR3's first track):
-        // decoded, turned upright as the RAW and encoded again.
-        if let (Some(decoder), Some(raw)) = (&decoder, &raw)
-            && let Ok(Some(image)) = decoder.full_image(&source, &params)
-            && embedded_is_full_size(image.width().max(image.height()), sensor_long)
-        {
-            let image = rawtonic_rawdecode::orientation::apply_orientation(image, raw.orientation);
-            return Some((encode_full_size(&image)?, FullSizeSource::Embedded));
         }
         // The render reads all of the file: from a network share, ahead of
         // the mapping's page faults (`file_io::prefetch`). A card's file is
@@ -2539,6 +2542,41 @@ pub(crate) fn source_full_size_jpeg(
     }))
     .ok()
     .flatten()
+}
+
+fn full_size_embedded(file: &image_loader::SharedBytes) -> Option<Vec<u8>> {
+    let bytes: &[u8] = (**file).as_ref();
+    let source = rawler::rawsource::RawSource::new_from_shared(file.clone());
+    let params = rawler::decoders::RawDecodeParams::default();
+    let decoder = rawler::get_decoder(&source).ok();
+    // The sensor's size and orientation, from the RAW's header only.
+    let raw = decoder
+        .as_ref()
+        .and_then(|decoder| decoder.raw_image(&source, &params, true).ok());
+    let sensor_long = raw.as_ref().map(|raw| {
+        let (w, h) = raw
+            .crop_area
+            .map_or((raw.width, raw.height), |area| (area.d.w, area.d.h));
+        u32::try_from(w.max(h)).unwrap_or(u32::MAX)
+    });
+    if let Some(jpeg) = image_loader::priority_embedded_jpeg(bytes)
+        && let Ok((w, h)) =
+            image::ImageReader::with_format(Cursor::new(&jpeg), image::ImageFormat::Jpeg)
+                .into_dimensions()
+        && embedded_is_full_size(w.max(h), sensor_long)
+    {
+        return Some(jpeg);
+    }
+    // A full-size JPEG the file format keeps apart (CR3's first track):
+    // decoded, turned upright as the RAW and encoded again.
+    if let (Some(decoder), Some(raw)) = (&decoder, &raw)
+        && let Ok(Some(image)) = decoder.full_image(&source, &params)
+        && embedded_is_full_size(image.width().max(image.height()), sensor_long)
+    {
+        let image = rawtonic_rawdecode::orientation::apply_orientation(image, raw.orientation);
+        return encode_full_size(&image);
+    }
+    None
 }
 
 /// The width and height of a photograph from its file (read in place), if
@@ -2620,6 +2658,27 @@ pub struct SourceCaptureInfo {
 }
 
 pub(crate) fn source_capture_info(path: &Path) -> SourceCaptureInfo {
+    let exif = std::panic::catch_unwind(|| {
+        let (mut file, len) = open_import_raw(path)?;
+        rawtonic_export::exif_processing::import_header_exif(&file, len).or_else(|| {
+            rawtonic_engine::file_io::set_read_ahead(&file, false);
+            let header = rawtonic_ingest::capture::canon_header(&mut file, len, false)?;
+            let exif = crate::exif_processing::read_exif_data_from_shared(
+                &path.to_string_lossy(),
+                Arc::new(header),
+            );
+            (!exif.is_empty()).then_some(exif)
+        })
+    })
+    .ok()
+    .flatten();
+    exif.map_or_else(
+        || source_capture_info_whole(path),
+        format_source_capture_info,
+    )
+}
+
+fn source_capture_info_whole(path: &Path) -> SourceCaptureInfo {
     if !path.is_file() || is_cloud_placeholder(path) {
         return SourceCaptureInfo::default();
     }
@@ -2627,42 +2686,48 @@ pub(crate) fn source_capture_info(path: &Path) -> SourceCaptureInfo {
         let file = read_import_source(path)?.into_shared();
         let exif =
             crate::exif_processing::read_exif_data_from_shared(&path.to_string_lossy(), file);
-        let field = |keys: &[&str]| {
-            keys.iter()
-                .filter_map(|key| exif.get(*key))
-                .map(|value| value.trim().trim_matches('"').trim().to_string())
-                .find(|value| !value.is_empty() && value != "0")
-        };
-        let number = |value: String| {
-            value
-                .split(|c: char| !(c.is_ascii_digit() || c == '.'))
-                .find(|part| !part.is_empty())
-                .and_then(|part| part.parse::<f64>().ok())
-                .filter(|v| *v > 0.0)
-        };
-        let trim = |v: f64| {
-            let text = format!("{:.1}", v);
-            text.trim_end_matches(".0").to_string()
-        };
-        Some(SourceCaptureInfo {
-            iso: field(&["PhotographicSensitivity", "ISOSpeed", "ISOSpeedRatings"])
-                .and_then(number)
-                .map(|v| format!("ISO {}", v.round())),
-            exposure: field(&["ExposureTime"]).map(|value| {
-                let value = value.trim_end_matches(" s").trim_end_matches("s").trim();
-                format!("{value} s")
-            }),
-            aperture: field(&["FNumber", "ApertureValue"])
-                .and_then(number)
-                .map(|v| format!("f/{}", trim(v))),
-            focal_length: field(&["FocalLength"])
-                .and_then(number)
-                .map(|v| format!("{} mm", trim(v))),
-        })
+        Some(format_source_capture_info(exif))
     }))
     .ok()
     .flatten()
     .unwrap_or_default()
+}
+
+fn format_source_capture_info(
+    exif: std::collections::HashMap<String, String>,
+) -> SourceCaptureInfo {
+    let field = |keys: &[&str]| {
+        keys.iter()
+            .filter_map(|key| exif.get(*key))
+            .map(|value| value.trim().trim_matches('"').trim().to_string())
+            .find(|value| !value.is_empty() && value != "0")
+    };
+    let number = |value: String| {
+        value
+            .split(|c: char| !(c.is_ascii_digit() || c == '.'))
+            .find(|part| !part.is_empty())
+            .and_then(|part| part.parse::<f64>().ok())
+            .filter(|v| *v > 0.0)
+    };
+    let trim = |v: f64| {
+        let text = format!("{:.1}", v);
+        text.trim_end_matches(".0").to_string()
+    };
+    SourceCaptureInfo {
+        iso: field(&["PhotographicSensitivity", "ISOSpeed", "ISOSpeedRatings"])
+            .and_then(number)
+            .map(|v| format!("ISO {}", v.round())),
+        exposure: field(&["ExposureTime"]).map(|value| {
+            let value = value.trim_end_matches(" s").trim_end_matches("s").trim();
+            format!("{value} s")
+        }),
+        aperture: field(&["FNumber", "ApertureValue"])
+            .and_then(number)
+            .map(|v| format!("f/{}", trim(v))),
+        focal_length: field(&["FocalLength"])
+            .and_then(number)
+            .map(|v| format!("{} mm", trim(v))),
+    }
 }
 
 /// `source_preview_jpeg`'s previews that need no develop.
@@ -5183,6 +5248,45 @@ mod source_preview_tests {
         untouched(directory.path(), &all);
     }
 
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn capture_info_reads_a_late_ifd_without_reading_sensor_data() {
+        let directory = tempfile::tempdir().unwrap();
+        let card = directory.path().join("DCIM");
+        fs::create_dir(&card).unwrap();
+        let path = card.join("photo.DNG");
+        let late_ifd = 20u32 << 20;
+        let mut tiff = b"II*\0".to_vec();
+        tiff.extend(8u32.to_le_bytes());
+        tiff.extend(1u16.to_le_bytes());
+        tiff.extend(0x8769u16.to_le_bytes()); // ExifIFDPointer
+        tiff.extend(4u16.to_le_bytes()); // LONG
+        tiff.extend(1u32.to_le_bytes());
+        tiff.extend(late_ifd.to_le_bytes());
+        tiff.extend(0u32.to_le_bytes());
+        tiff.resize(late_ifd as usize, 0);
+        tiff.extend(1u16.to_le_bytes());
+        tiff.extend(0x8827u16.to_le_bytes()); // PhotographicSensitivity
+        tiff.extend(3u16.to_le_bytes()); // SHORT
+        tiff.extend(1u32.to_le_bytes());
+        tiff.extend(800u32.to_le_bytes());
+        tiff.extend(0u32.to_le_bytes());
+        fs::write(&path, &tiff).unwrap();
+        let modified = fs::metadata(&path).unwrap().modified().unwrap();
+        assert!(read_import_into_memory(&path));
+        let before = thread_bytes_read();
+        let old = source_capture_info_whole(&path);
+        let whole = thread_bytes_read() - before;
+        let before = thread_bytes_read();
+        let ranged = source_capture_info(&path);
+        let read = thread_bytes_read() - before;
+        assert_eq!(old.iso.as_deref(), Some("ISO 800"));
+        assert_eq!(ranged, old);
+        assert!(whole >= tiff.len() as u64);
+        assert!(read < whole / 10, "read {read} of {whole} bytes");
+        untouched(&card, &[(&path, tiff, modified)]);
+    }
+
     #[test]
     fn capture_info_reads_iso_shutter_aperture_and_focal_length() {
         use little_exif::{
@@ -5479,6 +5583,40 @@ mod source_preview_tests {
         );
     }
 
+    #[cfg(target_os = "linux")]
+    fn compare_capture_and_full_reads(path: &Path) {
+        assert!(read_import_into_memory(path), "use copies in a DCIM folder");
+        let before = thread_bytes_read();
+        let stamp = rawtonic_ingest::capture::capture_stamp(path);
+        let sort_bytes = thread_bytes_read() - before;
+        let before = thread_bytes_read();
+        let old_info = source_capture_info_whole(path);
+        let old_info_bytes = thread_bytes_read() - before;
+        let before = thread_bytes_read();
+        let info = source_capture_info(path);
+        let info_bytes = thread_bytes_read() - before;
+        assert_eq!(old_info, info);
+        // A sentinel proves whether the request reaches the sensor renderer.
+        // It does not measure decode or compare the real rendered JPEG.
+        let render = |bytes: &[u8]| {
+            assert_eq!(bytes.len() as u64, fs::metadata(path).unwrap().len());
+            Some(DynamicImage::new_rgb8(16, 16))
+        };
+        let before = thread_bytes_read();
+        let old_full = source_full_size_jpeg_whole(path, &render).expect("full-read 100% image");
+        let old_full_bytes = thread_bytes_read() - before;
+        let before = thread_bytes_read();
+        let full = source_full_size_jpeg(path, &render).expect("new 100% image");
+        let full_bytes = thread_bytes_read() - before;
+        assert_eq!(old_full, full);
+        println!(
+            "{}: date {sort_bytes}, present {}, info {old_info_bytes} → {info_bytes}, full {old_full_bytes} → {full_bytes} {:?}",
+            path.extension().unwrap_or_default().to_string_lossy(),
+            stamp.is_some(),
+            full.1,
+        );
+    }
+
     /// Each photograph in `INGEST_PREVIEW_DIR` (use copies; a `DCIM`
     /// folder counts as a card) read one after another as the import dialog
     /// reads it: `INGEST_MEASURE=tile` its grid tile (`source_preview_jpeg`
@@ -5486,6 +5624,8 @@ mod source_preview_tests {
     /// and `source_capture_info` at the same time, as `loadIngestPreview`
     /// asks for both). On Linux, `fit` compares the fitted image alone with
     /// the original full read and counts bytes returned to the test thread.
+    /// `capture-full` counts the date, the loupe metadata and the request
+    /// for 100% pixels, comparing the two changed paths with the full read.
     /// The other modes print time per file; the bytes read from the
     /// disk are counted outside (page-cache residency after dropping the
     /// files' cache, notes: benchmark-results/impv2-2026-12-06).
@@ -5507,6 +5647,11 @@ mod source_preview_tests {
             #[cfg(target_os = "linux")]
             if mode == "fit" {
                 compare_fitted_import_reads(&path);
+                continue;
+            }
+            #[cfg(target_os = "linux")]
+            if mode == "capture-full" {
+                compare_capture_and_full_reads(&path);
                 continue;
             }
             let started = std::time::Instant::now();

@@ -517,14 +517,21 @@ pub fn read_exif(file_bytes: &[u8]) -> Option<Exif> {
 /// zeroed allocation is not touched, so only those pages of a mapped file
 /// are read. None when `data` is no TIFF.
 fn tiff_structure(data: &[u8]) -> Option<Vec<u8>> {
+    tiff_structure_from(data, data.len())
+}
+
+fn tiff_structure_from<B: rawtonic_engine::image_loader::FileBytes + ?Sized>(
+    data: &B,
+    size: usize,
+) -> Option<Vec<u8>> {
     const PAGE: usize = 4096;
-    let le = match data.get(..4)? {
+    let le = match data.at(0, 4)?.as_ref() {
         [0x49, 0x49, 0x2A, 0x00] => true,
         [0x4D, 0x4D, 0x00, 0x2A] => false,
         _ => return None,
     };
     let u16_at = |o: usize| -> Option<usize> {
-        let b: [u8; 2] = data.get(o..o.checked_add(2)?)?.try_into().ok()?;
+        let b: [u8; 2] = data.at(o, 2)?.as_ref().try_into().ok()?;
         Some(if le {
             u16::from_le_bytes(b)
         } else {
@@ -532,15 +539,15 @@ fn tiff_structure(data: &[u8]) -> Option<Vec<u8>> {
         } as usize)
     };
     let u32_at = |o: usize| -> Option<usize> {
-        let b: [u8; 4] = data.get(o..o.checked_add(4)?)?.try_into().ok()?;
+        let b: [u8; 4] = data.at(o, 4)?.as_ref().try_into().ok()?;
         Some(if le {
             u32::from_le_bytes(b)
         } else {
             u32::from_be_bytes(b)
         } as usize)
     };
-    let mut out = vec![0u8; data.len()];
-    let mut copied = vec![false; data.len().div_ceil(PAGE)];
+    let mut out = vec![0u8; size];
+    let mut copied = vec![false; size.div_ceil(PAGE)];
     // Page visits and IFD entries left before giving up on the prepass.
     let budget = std::cell::Cell::new(4 * copied.len() + (1 << 20));
     let spend = |units: usize| -> Option<()> {
@@ -552,8 +559,8 @@ fn tiff_structure(data: &[u8]) -> Option<Vec<u8>> {
     // the end of the file); None when the budget is spent.
     let mut copy = |start: usize, len: usize, clamp: bool| -> Option<bool> {
         let end = match start.checked_add(len) {
-            Some(end) if end <= data.len() => end,
-            _ if clamp && start < data.len() => data.len(),
+            Some(end) if end <= size => end,
+            _ if clamp && start < size => size,
             _ => return Some(false),
         };
         let first = start / PAGE;
@@ -563,8 +570,8 @@ fn tiff_structure(data: &[u8]) -> Option<Vec<u8>> {
             if !*done {
                 *done = true;
                 let page = first + page;
-                let range = page * PAGE..((page + 1) * PAGE).min(data.len());
-                out[range.clone()].copy_from_slice(&data[range]);
+                let range = page * PAGE..((page + 1) * PAGE).min(size);
+                out[range.clone()].copy_from_slice(&data.at(range.start, range.len())?);
             }
         }
         Some(true)
@@ -629,7 +636,7 @@ fn tiff_structure(data: &[u8]) -> Option<Vec<u8>> {
                 _ => None,
             };
             let pointer = match typ {
-                1 if cnt > 0 => data.get(at).map(|b| usize::from(*b)),
+                1 if cnt > 0 => data.at(at, 1).map(|b| usize::from(b[0])),
                 3 if cnt > 0 => u16_at(at),
                 4 if cnt > 0 => u32_at(at),
                 _ => None,
@@ -730,9 +737,16 @@ fn extract_metadata_with(
     file_bytes: &[u8],
     raw_metadata: &dyn Fn() -> Option<RawMetadata>,
 ) -> Option<HashMap<String, String>> {
+    extract_metadata_from_exif(read_exif(file_bytes), raw_metadata)
+}
+
+fn extract_metadata_from_exif(
+    exif: Option<Exif>,
+    raw_metadata: &dyn Fn() -> Option<RawMetadata>,
+) -> Option<HashMap<String, String>> {
     let mut map = HashMap::new();
 
-    if let Some(exif_obj) = read_exif(file_bytes) {
+    if let Some(exif_obj) = exif {
         for field in exif_obj.fields() {
             match field.tag {
                 exif::Tag::ExposureTime => {
@@ -2438,6 +2452,22 @@ pub fn get_rrexif_path(image_path: &Path) -> PathBuf {
     let mut filename = image_path.file_name().unwrap_or_default().to_os_string();
     filename.push(".rrexif");
     image_path.with_file_name(filename)
+}
+
+/// The EXIF map for the import loupe, read from the TIFF directories or
+/// the RAW decoder's proprietary headers. Lens enrichment of standard
+/// TIFF/EXIF does not affect the exposure fields this caller shows.
+pub fn import_header_exif(file: &std::fs::File, len: u64) -> Option<HashMap<String, String>> {
+    // The reader reserves an address space as large as the TIFF.
+    let size = usize::try_from(len).ok().filter(|&size| size <= 1 << 30)?;
+    rawtonic_engine::preview_ranges::probe_file(file, len, |probe, reader| {
+        if let Some(structure) = tiff_structure_from(probe, size) {
+            let exif = exif::Reader::new().read_raw(structure).ok()?;
+            return extract_metadata_from_exif(Some(exif), &|| None);
+        }
+        let metadata = rawler::global_loader().read_header_metadata(reader).ok()?;
+        extract_metadata_from_exif(None, &|| Some(metadata.clone()))
+    })
 }
 
 pub fn read_exif_data_from_bytes(path: &str, file_bytes: &[u8]) -> HashMap<String, String> {
