@@ -6377,6 +6377,7 @@
         "clearSelected": "Quitar la marca de las fotos seleccionadas",
         "group": "Marca",
         "notInLibrary": "Esta foto no está en la biblioteca, así que las marcas no se pueden guardar. Añádela primero a la biblioteca.",
+        "notInLibrarySelection": "Algunas de estas fotos no están en la biblioteca, así que las marcas no se pueden guardar. Añádelas primero a la biblioteca.",
         "pickSelected": "Elegir las fotos seleccionadas",
         "pickThis": "Elegir esta foto",
         "rejectSelected": "Rechazar las fotos seleccionadas",

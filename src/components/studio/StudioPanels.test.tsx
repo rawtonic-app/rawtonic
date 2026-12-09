@@ -16,6 +16,7 @@ import { PEEK_HOLD_MS, PEEK_LEAVE_MS } from './useEdgePeek';
 import { ContextMenuProvider } from '../../context/ContextMenuContext';
 import { useSessionBar } from '../session/sessionBar';
 import { showCullingChanges } from '../../utils/appUndo';
+import { CATALOG_CHANGED } from '../../utils/catalogEvents';
 
 vi.mock('@tauri-apps/api/core', () => ({
   invoke: vi.fn().mockResolvedValue({ files: [] }),
@@ -39,12 +40,16 @@ beforeEach(() => {
   // The session bar is a module store: a test that opens a library must not
   // leave its flag writes behind for the next one.
   useSessionBar.setState({ mark: null });
-  // The Develop flag bar asks the open library whether it holds the open
-  // photograph (session_has_asset); here that is the one the fixture opens,
+  // The flag bar asks the open library whether it holds what the bar acts on
+  // (session_has_assets); here that is the one photograph the fixture opens,
   // and every other command answers as before.
+  held.clear();
+  held.add('/qa/current.dng');
   vi.mocked(invoke).mockImplementation((command, args) =>
     Promise.resolve(
-      command === 'session_has_asset' ? (args as { path: string }).path === '/qa/current.dng' : { files: [] }
+      command === 'session_has_assets'
+        ? (args as { paths: string[] }).paths.every((path) => held.has(path))
+        : { files: [] }
     )
   );
   HTMLDialogElement.prototype.close = vi.fn();
@@ -81,6 +86,8 @@ afterEach(() => {
 });
 
 const noop = () => {};
+/** The photographs the open library holds in these tests (`session_has_assets`). */
+const held = new Set<string>();
 const workspaceElement = (files: ImageFile[] = []) => (
   <StudioWorkspace
     files={files}
@@ -452,6 +459,56 @@ it('keeps picks and rejects off for a photo the open library does not hold, and 
   expect(button('Pick this photo').disabled).toBe(false);
   expect(button('Reject this photo').disabled).toBe(false);
   expect(button('Reject this photo').getAttribute('title')).not.toBe(why);
+});
+
+it('asks the library again after an import registers the open photograph', async () => {
+  // An import registers the photograph at its own path and keeps it open: the
+  // bar must not stay off for it (B6USEW12 review).
+  useLibraryStore.getState().setLibrary({ sessionDirectory: '/library' });
+  act(() => useSessionBar.setState({ mark: async () => {} }));
+  act(() =>
+    useEditorStore
+      .getState()
+      .setEditor({ selectedImage: { ...useEditorStore.getState().selectedImage!, path: '/library/a.dng' } })
+  );
+  workspace([]);
+  await act(async () => {});
+  expect((screen.getByRole('button', { name: 'Pick this photo' }) as HTMLButtonElement).disabled).toBe(true);
+  held.add('/library/a.dng');
+  act(() => {
+    window.dispatchEvent(new Event(CATALOG_CHANGED));
+  });
+  await act(async () => {});
+  expect((screen.getByRole('button', { name: 'Pick this photo' }) as HTMLButtonElement).disabled).toBe(false);
+});
+
+it("follows the Library's selection, not the photograph the grid last opened", async () => {
+  // The grid's bar acts on the selection: a registered selection keeps its
+  // buttons although an unregistered photograph was opened in Develop, and
+  // the other way round (B6USEW12 review).
+  useLibraryStore.getState().setLibrary({ sessionDirectory: '/library' });
+  act(() => useSessionBar.setState({ mark: async () => {} }));
+  act(() =>
+    useEditorStore
+      .getState()
+      .setEditor({ selectedImage: { ...useEditorStore.getState().selectedImage!, path: '/library/a.dng' } })
+  );
+  act(() => useUIStore.setState({ activeView: 'library', libraryLoupe: false, isFullScreen: false }));
+  act(() => useLibraryStore.setState({ multiSelectedPaths: ['/qa/current.dng'] }));
+  const { container } = workspace([
+    { path: '/qa/current.dng', is_raw: true } as ImageFile,
+    { path: '/library/a.dng', is_raw: true } as ImageFile
+  ]);
+  await act(async () => {});
+  const pick = () => screen.getByRole('button', { name: 'Pick selected photos' }) as HTMLButtonElement;
+  expect(pick().disabled).toBe(false);
+  act(() => useLibraryStore.setState({ multiSelectedPaths: ['/library/a.dng'] }));
+  await act(async () => {});
+  expect(pick().disabled).toBe(true);
+  const why =
+    'Some of these photos are not in the library, so picks and rejects cannot be saved. Add them to the library first.';
+  expect(pick().getAttribute('title')).toBe(why);
+  expect(container.querySelector('.studio-flags')?.getAttribute('title')).toBe(why);
 });
 
 it('never paints a flag that was not stored', () => {
