@@ -907,7 +907,13 @@ mod rawtonic_tests {
         .raw_image(&file, &params, false)
         .unwrap_or_else(|err| panic!("full decode of {} {}: {err}", key.0, key.1));
       assert_eq!((dummy.width, dummy.height), (full.width, full.height), "{} {}", key.0, key.1);
-      assert_ne!((dummy.width, dummy.height), (width as usize, height as usize), "{} {}: not rotated", key.0, key.1);
+      assert_ne!(
+        (dummy.width, dummy.height),
+        (width as usize, height as usize),
+        "{} {}: not rotated",
+        key.0,
+        key.1
+      );
       assert_eq!(format!("{:?}", dummy.wb_coeffs), format!("{:?}", full.wb_coeffs), "{} {}", key.0, key.1);
       assert_eq!(dummy.active_area, full.active_area, "{} {}", key.0, key.1);
       assert_eq!(dummy.crop_area, full.crop_area, "{} {}", key.0, key.1);
