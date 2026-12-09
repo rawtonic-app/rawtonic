@@ -64,9 +64,7 @@ const showsInDevelop = async (path: string) => {
   act(() => useLibraryStore.setState({ multiSelectedPaths: [] }));
   act(() => useEditorStore.setState({ selectedImage: { path, isReady: true } as SelectedImage }));
   act(() => useUIStore.setState({ activeView: 'editor', libraryLoupe: false, isFullScreen: false }));
-  const canFlag = renderHook(() =>
-    useFlagTargetsInLibrary(useLibraryStore.getState().sessionDirectory, [path])
-  );
+  const canFlag = renderHook(() => useFlagTargetsInLibrary(useLibraryStore.getState().sessionDirectory, [path]));
   await waitFor(() => expect(invoke).toHaveBeenCalledWith('session_has_assets', expect.anything()));
   return canFlag;
 };
