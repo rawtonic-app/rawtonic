@@ -1368,7 +1368,7 @@ mod tests {
         assert_eq!(
             serde_json::to_value(error).unwrap(),
             json!({
-                "code": "tether_helper_unavailable",
+                "code": ErrorCode::TetherHelperUnavailable,
                 "message": "Tethering is not available in this build (no tether helper)."
             })
         );

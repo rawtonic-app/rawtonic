@@ -1,3 +1,4 @@
+import { TETHER_HELPER_UNAVAILABLE } from '../../shared/ipc/errors';
 import '../../i18n';
 import i18n from 'i18next';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
@@ -88,7 +89,7 @@ it('translates the missing tether helper error while leaving other errors intact
     const base = invoke.getMockImplementation()!;
     invoke.mockImplementation((command: string, args?: unknown) =>
       command === 'tether_cameras'
-        ? Promise.reject({ code: 'tether_helper_unavailable', message: 'Untranslated fallback' })
+        ? Promise.reject({ code: TETHER_HELPER_UNAVAILABLE, message: 'Untranslated fallback' })
         : base(command, args)
     );
     render(<Harness />);

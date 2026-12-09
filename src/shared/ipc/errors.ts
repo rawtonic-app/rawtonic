@@ -1,3 +1,5 @@
+import tetherError from '../../contracts/tetherError.json';
+
 /**
  * Errors of Tauri commands. A converted command rejects with
  * `{ code, message }` (`src-tauri/src/ipc/error.rs`); the others still
@@ -24,7 +26,9 @@ export type ErrorCode =
   | 'render_failed'
   | 'exports_pending'
   | 'download_failed'
-  | 'tether_helper_unavailable';
+  | keyof typeof tetherError;
+
+export const TETHER_HELPER_UNAVAILABLE = Object.keys(tetherError)[0] as keyof typeof tetherError;
 
 export interface CommandError {
   code: ErrorCode;

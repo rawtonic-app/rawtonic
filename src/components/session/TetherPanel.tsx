@@ -23,7 +23,7 @@ import './tether.css';
 import { noteTool } from '../contribute/usageStats';
 import { useSettingsStore } from '../../store/useSettingsStore';
 import { useUIStore } from '../../store/useUIStore';
-import { errorCode, errorMessage } from '../../shared/ipc/errors';
+import { errorCode, errorMessage, TETHER_HELPER_UNAVAILABLE } from '../../shared/ipc/errors';
 import { shortcutHint } from '../../utils/keyboardUtils';
 
 /** Mirrors `rawtonic_tether::protocol::CameraInfo`. */
@@ -178,7 +178,7 @@ export default function TetherPanel({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>('');
   const displayedError =
-    errorCode(error) === 'tether_helper_unavailable' ? t('session.tether.helperUnavailable') : errorMessage(error);
+    errorCode(error) === TETHER_HELPER_UNAVAILABLE ? t('session.tether.helperUnavailable') : errorMessage(error);
   // The camera went away; the backend connects it again when it is back.
   const [waiting, setWaiting] = useState(false);
   const [template, setTemplate] = useState(remembered.template);
