@@ -33,7 +33,7 @@
 </p>
 
 > [!WARNING]
-> **Rawtonic is a beta.** It is meant for everyday work, without losing work or getting wrong pictures, but features are still missing and you will run into bugs; the ones we know of are listed under [Status and known limitations](#status-and-known-limitations). Keep your originals backed up, as with any new software. Rawtonic never changes your RAW files: edits live beside them, in a library database and XMP sidecars.
+> **Rawtonic is a beta.** With it the alpha series ends and Rawtonic is meant for everyday work, but features are still missing and you will run into bugs; the ones we know of are listed under [Status and known limitations](#status-and-known-limitations). Keep your originals backed up, as with any new software. Rawtonic never changes your RAW files: edits live beside them, in a library database and XMP sidecars.
 
 ## About
 
