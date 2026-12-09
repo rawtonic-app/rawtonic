@@ -1119,7 +1119,7 @@ fn follow_sidecar(catalog: &Library, asset: &str, change: &RecipeChange) -> anyh
         Ok(written) => Ok(written),
         // Failed after the new bytes were in place (the folder's sync).
         Err(_) if std::fs::read(&sidecar).is_ok_and(|now| now == bytes) => Ok(true),
-        Err(e) => Err(e.into()),
+        Err(e) => Err(e),
     }
 }
 
