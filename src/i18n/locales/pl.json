@@ -61,7 +61,8 @@
         "search": "model wyszukiwania",
         "sky": "model nieba",
         "subject": "model tematu",
-        "superResolution": "model superrozdzielczości"
+        "superResolution": "model superrozdzielczości",
+        "superResolutionFast": "model superrozdzielczości (Szybka)"
       }
     },
     "duplicates": {

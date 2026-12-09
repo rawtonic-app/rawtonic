@@ -57,7 +57,8 @@
         "search": "modèle de recherche",
         "sky": "modèle de ciel",
         "subject": "modèle de sujet",
-        "superResolution": "modèle de super-résolution"
+        "superResolution": "modèle de super-résolution",
+        "superResolutionFast": "modèle rapide de super-résolution"
       }
     },
     "duplicates": {

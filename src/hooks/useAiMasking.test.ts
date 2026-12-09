@@ -1484,6 +1484,35 @@ describe('Subject computed ahead when the masking tools open', () => {
     act(() => useUIStore.setState({ activePanel: Panel.Adjustments }));
   });
 
+  it.each([
+    ['cancelled', 'The download was cancelled', 'info'],
+    ['download_failed', 'Server unavailable', 'error']
+  ] as const)('logs an object model download with code %s at the right level', async (code, message, level) => {
+    const info = vi.spyOn(console, 'info').mockImplementation(() => {});
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const failure = { code, message };
+    invoke.mockImplementation((command: string) =>
+      command === 'precompute_ai_subject_mask' ? Promise.reject(failure) : Promise.resolve('ready')
+    );
+    photo('/s/a.NEF');
+    useEditorStore.setState((state) => ({
+      isSpotToolActive: true,
+      spotSettings: { ...state.spotSettings, mode: 'remove', detectObjects: true }
+    }));
+    try {
+      renderHook(() => useAiMasking());
+      if (level === 'info') {
+        await waitFor(() => expect(info).toHaveBeenCalledWith('AI subject mask precompute cancelled:', message));
+        expect(error).not.toHaveBeenCalledWith('Failed to precompute AI subject mask:', failure);
+      } else {
+        await waitFor(() => expect(error).toHaveBeenCalledWith('Failed to precompute AI subject mask:', failure));
+      }
+    } finally {
+      cleanup();
+      useEditorStore.setState({ isSpotToolActive: false });
+    }
+  });
+
   it('reports when the open masking tools are waiting for a photo', () => {
     const info = vi.spyOn(console, 'info').mockImplementation(() => {});
     useUIStore.setState({ activePanel: Panel.Masks });

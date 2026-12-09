@@ -49,7 +49,8 @@
         "search": "検索モデル",
         "sky": "空モデル",
         "subject": "被写体モデル",
-        "superResolution": "超解像モデル"
+        "superResolution": "超解像モデル",
+        "superResolutionFast": "超解像モデル（高速）"
       }
     },
     "duplicates": {

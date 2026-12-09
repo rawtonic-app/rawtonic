@@ -1441,6 +1441,10 @@ export function useAiMasking() {
         path: selectedImage.path,
         background
       }).catch((err) => {
+        if (isAiTaskCancelled(err)) {
+          console.info('AI subject mask precompute cancelled:', errorMessage(err));
+          return;
+        }
         console.error('Failed to precompute AI subject mask:', err);
         noteBackgroundAiError(err);
       });

@@ -104,6 +104,7 @@ type ModelId =
   | 'sky'
   | 'subject'
   | 'superResolution'
+  | 'superResolutionFast'
   | 'search'
   | 'relight';
 
@@ -118,6 +119,7 @@ const MODEL_NAMES: Record<string, ModelId | undefined> = {
   'Sky Model': 'sky',
   'Subject Model': 'subject',
   'Super Resolution Model': 'superResolution',
+  'Super Resolution Fast Model': 'superResolutionFast',
   'Super Resolution CPU Model': 'superResolution',
   'Super Resolution GPU Model': 'superResolution',
   'Search model': 'search',
