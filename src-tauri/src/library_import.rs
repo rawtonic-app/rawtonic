@@ -7329,8 +7329,7 @@ ProcessVersion = "15.4" }}"#,
             import_into(&catalog, &first).unwrap();
             let asset = catalog.asset_at(&raw).unwrap().unwrap();
             let sidecar_path = raw.with_file_name("a.RAF.rrdata");
-            let mut disk: Value =
-                serde_json::from_slice(&fs::read(&sidecar_path).unwrap()).unwrap();
+            let mut disk = catalog.editor_state(&asset.id).unwrap().unwrap();
             let other_editor = json!({"settings": [true, null, "Grün"]});
             disk["otherEditor"] = other_editor.clone();
             rawtonic_fs::atomic_write(&sidecar_path, serde_json::to_vec(&disk).unwrap()).unwrap();
