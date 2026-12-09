@@ -6236,7 +6236,7 @@ mod tests {
             let mut state: Value = serde_json::from_slice(&fs::read(&sidecar).unwrap()).unwrap();
             state["futureEnvelope"] = foreign.clone();
             state["adjustments"]["futureAdjustment"] = foreign.clone();
-            rawtonic_fs::atomic_write(&sidecar, &serde_json::to_vec(&state).unwrap()).unwrap();
+            rawtonic_fs::atomic_write(&sidecar, serde_json::to_vec(&state).unwrap()).unwrap();
 
             write_editor_save(path, serde_json::json!({"exposure": 2}), Some(true)).unwrap();
 
