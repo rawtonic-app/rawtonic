@@ -326,3 +326,41 @@ mod tests {
         assert!(sidecars.ambiguous_packet(&raw).is_none());
     }
 }
+
+/// Fields outside the editor envelope. The permissive reader and the
+/// catalog adapter must exclude the same keys as the typed reader.
+pub fn editor_extensions(
+    value: &serde_json::Value,
+) -> impl Iterator<Item = (&String, &serde_json::Value)> {
+    value.as_object().into_iter().flatten().filter(|(key, _)| {
+        !matches!(
+            key.as_str(),
+            "version"
+                | "rating"
+                | "adjustments"
+                | "tags"
+                | "exif"
+                | "exifOverrides"
+                | "snapshots"
+                | "snapshotStrings"
+        )
+    })
+}
+
+/// Carry extension fields from the file being rewritten into the replacement.
+pub fn keep_editor_extensions(
+    previous: &serde_json::Value,
+    replacement: &mut serde_json::Value,
+) -> bool {
+    let Some(map) = replacement.as_object_mut() else {
+        return false;
+    };
+    let mut changed = false;
+    for (key, value) in editor_extensions(previous) {
+        if map.get(key) != Some(value) {
+            map.insert(key.clone(), value.clone());
+            changed = true;
+        }
+    }
+    changed
+}

@@ -617,19 +617,10 @@ fn keep_sidecar_extensions<'a>(
     Ok((state, bytes))
 }
 
-fn merge_sidecar_extensions(disk: &Value, state: &mut Value) -> bool {
-    let Some(map) = state.as_object_mut() else {
-        return false;
-    };
-    let mut changed = false;
-    for (key, value) in rawtonic_export::sidecars::unknown_sidecar_fields(disk) {
-        if map.get(key) != Some(value) {
-            map.insert(key.clone(), value.clone());
-            changed = true;
-        }
-    }
+pub(crate) fn merge_sidecar_extensions(disk: &Value, state: &mut Value) -> bool {
+    let mut changed = rawtonic_metadata::sidecars::keep_editor_extensions(disk, state);
     if let (Some(previous), Some(replacement)) =
-        (disk.get("adjustments"), map.get_mut("adjustments"))
+        (disk.get("adjustments"), state.get_mut("adjustments"))
     {
         changed |=
             rawtonic_engine::image_processing::keep_adjustment_extensions(previous, replacement);

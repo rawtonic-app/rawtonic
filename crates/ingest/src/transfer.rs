@@ -374,13 +374,15 @@ pub fn copy_library(
             owner,
             current: true,
         };
-        resources::visit(
-            &mut value,
-            &mut |resource| match copier.rewrite_sidecar(resource, used) {
-                Ok(next) => *resource = next,
-                Err(e) => error = Some(e),
-            },
-        );
+        resources::visit_sidecar_recipes(&mut value, |recipe| {
+            resources::visit(
+                recipe,
+                &mut |resource| match copier.rewrite_sidecar(resource, used) {
+                    Ok(next) => *resource = next,
+                    Err(e) => error = Some(e),
+                },
+            );
+        });
         if let Some(e) = error {
             return Err(e.into());
         }

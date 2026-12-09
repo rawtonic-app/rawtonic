@@ -397,30 +397,10 @@ fn metadata_fields(value: &serde_json::Value) -> ImageMetadata {
             .and_then(Value::as_object)
             .cloned()
             .unwrap_or_default(),
-        extra: unknown_sidecar_fields(value)
+        extra: rawtonic_metadata::sidecars::editor_extensions(value)
             .map(|(k, v)| (k.clone(), v.clone()))
             .collect(),
     }
-}
-
-/// Fields outside the editor envelope. The permissive reader and the
-/// catalog adapter must exclude the same keys as the typed reader.
-pub fn unknown_sidecar_fields(
-    value: &serde_json::Value,
-) -> impl Iterator<Item = (&String, &serde_json::Value)> {
-    value.as_object().into_iter().flatten().filter(|(key, _)| {
-        !matches!(
-            key.as_str(),
-            "version"
-                | "rating"
-                | "adjustments"
-                | "tags"
-                | "exif"
-                | "exifOverrides"
-                | "snapshots"
-                | "snapshotStrings"
-        )
-    })
 }
 
 /// The export queue's items: (index, photo path, how often its source has
