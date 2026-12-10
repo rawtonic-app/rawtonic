@@ -458,7 +458,7 @@ describe('Group reset', () => {
       </ContextMenuProvider>
     );
     openGroups();
-    const name = screen.getByText('Exposure', { selector: '.studio-tool-name' });
+    const name = screen.getByText('Dynamic range', { selector: '.studio-tool-name' });
     expect(name.getAttribute('title')).toBe('Alt/Option-click to open only this tool');
     fireEvent.contextMenu(name);
     fireEvent.click(screen.getByText('Reset group'));
@@ -537,17 +537,17 @@ describe('Group reset', () => {
     setEdit({ toneVersion: 20, exposure: 0.5, shadows: 30, masks: [layerOf({ shadows: 61, whites: 40 })] });
     mount();
     openGroups();
-    fireEvent.click(screen.getByRole('button', { name: 'Reset Exposure' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Reset Dynamic range' }));
     // Version 23's pixel anchor changes raised Shadows, which no slider
     // value re-expresses: the layer keeps rendering as under version 20.
     expect(adjustments().toneVersion).toBe(20);
-    expect(adjustments().exposure).toBe(0);
+    expect(adjustments().exposure).toBe(0.5);
     expect(adjustments().shadows).toBe(0);
     expect(adjustments().masks[0].adjustments.shadows).toBe(61);
     expect(adjustments().masks[0].adjustments.whites).toBe(40);
   });
 
-  it("the photo's Exposure reset takes a new edit's tone version and keeps its layers' raised Whites", () => {
+  it("the photo's Dynamic range reset takes a new edit's tone version and keeps its layers' raised Whites", () => {
     const layerOf = (adjustments: Record<string, number>) => ({
       ...structuredClone(INITIAL_MASK_CONTAINER),
       id: 'l',
@@ -558,9 +558,9 @@ describe('Group reset', () => {
     setEdit({ toneVersion: 20, exposure: 0.5, shadows: 30, masks: [layerOf({ whites: 40, shadows: -20 })] });
     mount();
     openGroups();
-    fireEvent.click(screen.getByRole('button', { name: 'Reset Exposure' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Reset Dynamic range' }));
     expect(adjustments().toneVersion).toBe(TONE_VERSION);
-    expect(adjustments().exposure).toBe(0);
+    expect(adjustments().exposure).toBe(0.5);
     expect(adjustments().shadows).toBe(0);
     // Whites travel alike in 20 and later; lowered Shadows are unchanged.
     expect(adjustments().masks[0].adjustments.whites).toBe(40);
@@ -589,7 +589,7 @@ describe('Group reset', () => {
     expect(adjustments().toneVersion).toBe(20);
   });
 
-  it("the photo's Exposure reset keeps an older tone version its layers' Shadows render with", () => {
+  it("the photo's Dynamic range reset keeps an older tone version its layers' Shadows render with", () => {
     const layer = {
       ...structuredClone(INITIAL_MASK_CONTAINER),
       id: 'l',
@@ -600,13 +600,13 @@ describe('Group reset', () => {
     setEdit({ toneVersion: 19, exposure: 0.5, masks: [layer] });
     mount();
     openGroups();
-    fireEvent.click(screen.getByRole('button', { name: 'Reset Exposure' }));
-    expect(adjustments().exposure).toBe(0);
+    fireEvent.click(screen.getByRole('button', { name: 'Reset Dynamic range' }));
+    expect(adjustments().exposure).toBe(0.5);
     expect(adjustments().toneVersion).toBe(19);
     expect(adjustments().masks[0].adjustments.shadows).toBe(60);
     // Without a layer that uses a tone slider it takes a new edit's.
     setEdit({ toneVersion: 19, exposure: 0.5, masks: [] });
-    fireEvent.click(screen.getByRole('button', { name: 'Reset Exposure' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Reset Dynamic range' }));
     expect(adjustments().toneVersion).toBe(TONE_VERSION);
   });
 

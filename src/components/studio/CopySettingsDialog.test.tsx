@@ -103,15 +103,13 @@ it('copies exactly the chosen tools and layers and remembers the choice', async 
   expect(clarity.closest('fieldset')?.querySelector('legend')?.textContent).toContain('Light');
   expect(screen.getByText(/copy this photo.s processing versions/i)).toBeTruthy();
   // Remembered: the group holding exposure; layers were not chosen.
-  expect((screen.getByRole('checkbox', { name: /Exposure & base characteristics/ }) as HTMLInputElement).checked).toBe(
-    true
-  );
+  expect((screen.getByRole('checkbox', { name: /^Exposure(?:•)?$/ }) as HTMLInputElement).checked).toBe(true);
   expect(
     (screen.getByRole('checkbox', { name: 'Sky AI selections are detected on each photo' }) as HTMLInputElement).checked
   ).toBe(false);
   // Capture One's "adjusted tools": those this photo changed, all layers.
   fireEvent.click(screen.getByRole('button', { name: 'Changed' }));
-  expect((screen.getByRole('checkbox', { name: /^Tone(?:•)?$/ }) as HTMLInputElement).checked).toBe(true);
+  expect((screen.getByRole('checkbox', { name: /^Dynamic range/ }) as HTMLInputElement).checked).toBe(false);
   expect((screen.getByRole('checkbox', { name: /^Grain/ }) as HTMLInputElement).checked).toBe(false);
   fireEvent.click(screen.getByRole('checkbox', { name: 'Dodge' }));
   fireEvent.click(screen.getByRole('button', { name: 'Copy' }));
@@ -157,7 +155,8 @@ it("syncs the open photo's chosen settings to the other selected photographs", a
       paste: expect.objectContaining({ source: '/s/A.ARW', replaceLayers: false })
     }
   ]);
-  expect('contrast' in applied()[0].adjustments).toBe(false);
+  expect(applied()[0].adjustments.contrast).toBe(20);
+  expect('shadows' in applied()[0].adjustments).toBe(false);
   // Option: the choice of last time, without the picker.
   await act(() => result.current.handleSyncSettings({ quick: true }));
   expect(screen.queryByRole('dialog')).toBeNull();

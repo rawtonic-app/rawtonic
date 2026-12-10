@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Highlights, Shadows, Whites and Blacks now have their own Dynamic range section next to Exposure. You can copy and sync them as a group.
+
 ## 0.1.0-beta.1 — 2026-12-09
 
 The first beta. With it the alpha series ends: Rawtonic is now meant for everyday work, without losing work or getting wrong pictures, and the gaps we know of are listed below under Known gaps. New since alpha.27: healing and cloning spots stay on their dust when you straighten, turn or flip a photo afterwards, built-in looks work with black and white, colour grading and vignetting, a synced film roll can be levelled frame by frame in one step, the import list loads faster, and AI model downloads can be cancelled and explain a failure in plain words. Before the first AI Denoise at Full quality, a graphics card that was never checked is now checked first, instead of the run starting on the processor. Saved edits render as before on our test set (see Changes to existing edits).
