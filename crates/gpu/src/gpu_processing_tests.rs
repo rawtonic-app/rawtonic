@@ -1099,6 +1099,125 @@ fn tone_version_27_shadows_lift_a_dark_area_up_to_its_edge() {
 }
 
 #[test]
+fn shadows_version_28_compiles_only_for_its_recipes() {
+    let adjustments =
+        |profile: serde_json::Value| get_all_adjustments_from_json(&profile, true, Some(1));
+    let features =
+        |profile: serde_json::Value| preview_features(&adjustments(profile)) & SHADOWS_V28_FEATURE;
+    for edit in [
+        json!({"shadows": 30, "toneVersion": 28}),
+        json!({"shadows": 100, "blacks": 30, "exposure": -0.3, "toneVersion": 28}),
+    ] {
+        assert_eq!(features(edit.clone()), SHADOWS_V28_FEATURE, "{edit}");
+        assert_eq!(
+            tone_level(&adjustments(edit.clone())) & 131072,
+            131072,
+            "{edit}"
+        );
+    }
+    let mut layer = local_profile(json!({"shadows": 30}));
+    layer["toneVersion"] = json!(28);
+    assert_eq!(features(layer), SHADOWS_V28_FEATURE);
+    for edit in [
+        json!({"shadows": 30, "toneVersion": 27}),
+        json!({"shadows": -30, "toneVersion": 28}),
+        json!({"blacks": 30, "whites": -20, "contrast": 20, "toneVersion": 28}),
+        json!({"toneVersion": 28}),
+    ] {
+        assert_eq!(features(edit.clone()), 0, "{edit}");
+        assert_eq!(tone_level(&adjustments(edit.clone())) & 131072, 0, "{edit}");
+    }
+}
+
+#[test]
+#[ignore = "requires a native GPU; tone version 28 lifts deep shadows further above +50 without double-counting Blacks +, removes the near-clip edge band, and adapts to median luminance"]
+fn tone_version_28_shadows_lift_deep_shadows_and_keep_edges_clean() {
+    let context = context();
+    let (width, height) = (960u32, 640u32);
+    let processor = GpuProcessor::for_exports(context.clone(), width, height).unwrap();
+    let scene = |level: &dyn Fn(u32, u32) -> f32| {
+        let levels: Vec<f32> = (0..height)
+            .flat_map(|y| (0..width).map(move |x| (x, y)))
+            .map(|(x, y)| level(x, y))
+            .collect();
+        grey_texture(&context, width, height, &levels)
+    };
+    let render_with = |view: &wgpu::TextureView, edit: serde_json::Value| {
+        render_raw_look(&processor, view, (width, height), &edit, (3, 2.0))
+    };
+    let columns = |pixels: &[[u16; 3]]| -> Vec<f64> {
+        let rows = height / 4..height * 3 / 4;
+        (0..width)
+            .map(|x| {
+                rows.clone()
+                    .map(|y| srgb_code_to_linear(pixels[(y * width + x) as usize][1]))
+                    .sum::<f64>()
+                    / rows.len() as f64
+            })
+            .collect()
+    };
+    let mean = |columns: &[f64]| columns.iter().sum::<f64>() / columns.len() as f64;
+
+    // Deep-shadow flat field below the black point: Shadows +100 lifts
+    // substantially more than version 27, while Shadows 0 / -60 stay identical
+    // and Shadows +100 + Blacks +30 does not double-count the extra toe lift.
+    let deep = scene(&|_, _| 0.003);
+    for shadows in [0, -60] {
+        assert!(
+            render_with(&deep, json!({"shadows": shadows, "toneVersion": 28}))
+                == render_with(&deep, json!({"shadows": shadows, "toneVersion": 27})),
+            "Shadows {shadows}: not as version 27"
+        );
+    }
+    let luma_of = |edit: serde_json::Value| mean(&columns(&render_with(&deep, edit)));
+    let v27_100 = luma_of(json!({"shadows": 100, "toneVersion": 27}));
+    let v28_100 = luma_of(json!({"shadows": 100, "toneVersion": 28}));
+    assert!(
+        v28_100 > v27_100 * 1.4,
+        "deep shadow lift at +100: v27 {v27_100:.5}, v28 {v28_100:.5}"
+    );
+    let v27_shbl = luma_of(json!({"shadows": 100, "blacks": 30, "toneVersion": 27}));
+    let v28_shbl = luma_of(json!({"shadows": 100, "blacks": 30, "toneVersion": 28}));
+    // With Blacks +30 the toe is already covered by Blacks' toe, so v28 stays
+    // near v27 rather than piling extra toe lift on top.
+    assert!(
+        (v28_shbl / v27_shbl - 1.0).abs() < 0.25,
+        "Shadows +100 Blacks +30 should not double-count toe: v27 {v27_shbl:.5}, v28 {v28_shbl:.5}"
+    );
+
+    // Dark figure beside light near the clip (0.85, above version 27's
+    // LIGHT_TO = -1 EV): version 27 kept a strong dark band there, version 28
+    // removes it.
+    let edge = 384u32;
+    let near_clip = scene(&|x, y| {
+        if x < edge {
+            0.003 * if (x / 2 + y / 2) % 2 == 0 { 1.15 } else { 0.85 }
+        } else {
+            0.85
+        }
+    });
+    let band_of = |version: u64| {
+        let cols = columns(&render_with(
+            &near_clip,
+            json!({"shadows": 100, "toneVersion": version}),
+        ));
+        let inside = mean(&cols[edge as usize / 4..edge as usize / 2]);
+        let darkest = cols[edge as usize - 30..edge as usize - 3]
+            .iter()
+            .copied()
+            .fold(f64::INFINITY, f64::min);
+        (inside - darkest) / inside
+    };
+    let old_band = band_of(27);
+    let new_band = band_of(28);
+    eprintln!("near-clip dark band at +100: v27 {old_band:.4}, v28 {new_band:.4}");
+    assert!(
+        old_band > 0.10 && new_band < 0.03,
+        "near-clip dark band: v27 {old_band:.4}, v28 {new_band:.4}"
+    );
+}
+
+#[test]
 fn highlights_version_24_compiles_only_for_its_recipes() {
     // Version 24 changes the Camera Raw look's lowered Highlights only.
     let adjustments = |profile: serde_json::Value| {
@@ -1293,18 +1412,19 @@ fn variant_table_directories_stay_small() {
     let used = table.directory_bytes();
     // Three directories touched (the first two variants share one), each a
     // list of `VARIANT_DIRECTORY_SLOTS` pages: 2^9 at 2^38 variants, 2^10
-    // since manual CA version 2's bit (24 KB).
+    // since manual CA version 2's bit (24 KB), 2^11 since tone version 28's
+    // bit (48 KB).
     let directory = VARIANT_DIRECTORY_SLOTS
         * std::mem::size_of::<std::sync::OnceLock<Box<[std::sync::OnceLock<wgpu::ComputePipeline>]>>>(
         );
-    assert!(directory <= 24 << 10, "one directory {directory} B");
+    assert!(directory <= 48 << 10, "one directory {directory} B");
     assert!(
         used <= fresh + 3 * directory,
         "used table directory {used} B"
     );
-    // Twelve such tables in a processor stay near 1 MB of directories (a
-    // flat directory took 6 MB each).
-    assert!(12 * used < 5 << 18, "12 tables: {} B", 12 * used);
+    // Twelve such tables in a processor stay near 2 MB of directories (a
+    // flat directory took 6 MB each at 2^38).
+    assert!(12 * used < 9 << 18, "12 tables: {} B", 12 * used);
 }
 
 /// `features` without the tone-version-5 bit, which every keyless recipe of
@@ -19243,7 +19363,12 @@ fn tone_version_20_stage_is_version_13s_but_for_the_gain() {
     // Version 23's anchor and version 26's Exposure scale follow version
     // 20's gain, each behind its own bit.
     let v20_gain = concat!(
-        "var gain = shadows_v20_gain(level_luma * exposure_gain, tonal_level * exposure_gain, safe_pixel_luma, sh, bl, fade);\n",
+        "var gain: f32;\n",
+        "        if (SHADOWS_V28 && sh > 0.0 && adjustments.global.tone_version > 27.5) {\n",
+        "            gain = shadows_v28_gain(level_luma * exposure_gain, tonal_level * exposure_gain, safe_pixel_luma, sh, bl, fade);\n",
+        "        } else {\n",
+        "            gain = shadows_v20_gain(level_luma * exposure_gain, tonal_level * exposure_gain, safe_pixel_luma, sh, bl, fade);\n",
+        "        }\n",
         "        // Apart from the line above, so pipelines without ANCHOR_V23\n",
         "        // compile the code they always had.\n",
         "        if (ANCHOR_V23 && adjustments.global.tone_version > 22.5) {\n",
@@ -19442,6 +19567,14 @@ fn tone_version_27_shadows_drag_render_time() {
     // costs) make the blurs, the level fields and the tiles' pass each time.
     eprintln!("without kept intermediates:");
     shadows_render_time(26, ReadbackShader::Display);
+}
+
+#[test]
+#[ignore = "requires a native GPU; raised Shadows of tone version 28 against version 27: wall-clock time of a preview render with its readback per drag step"]
+fn tone_version_28_shadows_drag_render_time() {
+    shadows_drag_render_time(27);
+    eprintln!("without kept intermediates:");
+    shadows_render_time(27, ReadbackShader::Display);
 }
 
 /// Wall-clock time of a raised-Shadows preview render and its readback per
@@ -22956,6 +23089,61 @@ fn clarity_version_4_windows_match_whole_renders() {
                 .any(|(_, window)| window.x % step != 0 || window.y % step != 0),
             "{profile}: some window starts inside a block (margin {margin}, step {step})"
         );
+        for roi in [
+            None,
+            Some(Roi {
+                x: 1001,
+                y: 1500,
+                width: 2003,
+                height: 701,
+            }),
+        ] {
+            let render = |context: &GpuContext| {
+                chunk_test_render(
+                    context,
+                    &source,
+                    &profile,
+                    true,
+                    RenderOutputPrecision::SixteenBit,
+                    roi,
+                )
+                .unwrap()
+            };
+            let (whole, windowed) = (render(&context), render(&limited));
+            assert!(
+                whole.as_bytes() == windowed.as_bytes(),
+                "{profile} roi={roi:?}: the windowed render differs"
+            );
+        }
+    }
+}
+
+/// Tone version 28's raised Shadows matches whole renders byte for byte from
+/// windows over the texture limit.
+#[test]
+#[ignore = "requires a native GPU; tone version 28's raised Shadows over the texture limit from windows"]
+fn tone_version_28_windows_match_whole_renders() {
+    let context = context();
+    let (width, height) = (3100, 2290);
+    let source = chunk_test_source(width, height);
+    let limit = 2900;
+    let limited = limited_context(&context, limit);
+    for profile in [
+        json!({"shadows":100,"toneVersion":28,"testTonemapperMode":3}),
+        json!({"shadows":100,"blacks":30,"exposure":-1.0,"toneVersion":28,"testTonemapperMode":3}),
+    ] {
+        let mut adjustments = get_all_adjustments_from_json(&profile, true, Some(2));
+        adjustments.uniforms.global.tonemapper_mode = 3;
+        assert!(shadows_v28(&adjustments.uniforms), "{profile}");
+        let margin = render_window_margin(&adjustments.uniforms, width, height);
+        let whole_photo = Roi {
+            x: 0,
+            y: 0,
+            width,
+            height,
+        };
+        let windows = plan_render_windows(width, height, whole_photo, limit, margin).unwrap();
+        assert!(windows.len() >= 2, "{profile}: {} windows", windows.len());
         for roi in [
             None,
             Some(Roi {

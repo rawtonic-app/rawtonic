@@ -4682,7 +4682,7 @@ struct FlareParams {
     _pad: [u32; 2],
 }
 
-const PREVIEW_PIPELINE_COUNT: usize = 1 << 40;
+const PREVIEW_PIPELINE_COUNT: usize = 1 << 41;
 /// The measured noise level above which the luminance noise reduction's
 /// edge-preserving pass fades in (shader.wgsl `LUMA_NR_EDGE_NOISE.x`).
 /// Exports of quieter photos, and of recipes without luminance noise
@@ -4715,7 +4715,8 @@ const LUMA_NR_EDGE_NOISE_START: f32 = 0.005;
 /// before colour grading of LUT version 3 (black and white) or 4 (colour)
 /// 137438953472, manual chromatic aberration sampled between pixels
 /// 274877906944, raised Shadows' region level of tone version 27
-/// 549755813888.
+/// 549755813888, raised Shadows' deep lift and median-key gain of tone
+/// version 28 1099511627776.
 const ALL_PREVIEW_FEATURES: usize = PREVIEW_PIPELINE_COUNT - 1;
 /// Contrast, Shadows, Whites or Blacks on the photo or a layer. With the
 /// relight bit, the costliest code for a cold NVIDIA driver cache to compile:
@@ -4895,6 +4896,11 @@ const CA_SUBPIXEL_FEATURE: usize = 1 << 38;
 /// version that raise Shadows, so older recipes' pipelines keep the code
 /// they had.
 const SHADOWS_V27_FEATURE: usize = 1 << 39;
+/// Raised Shadows' deep lift and median-key gain of tone version 28
+/// (`SHADOWS_V28`, shader `shadows_v28_gain`), compiled only for recipes of
+/// that version that raise Shadows, so older recipes' pipelines keep the
+/// code they had.
+const SHADOWS_V28_FEATURE: usize = 1 << 40;
 
 /// Slots per page of a [`VariantTable`]: features that differ only in the
 /// low bits (detail, noise reduction, tone, relight, sharpening responses)
@@ -6506,6 +6512,14 @@ fn shadows_v27(adjustments: &AllAdjustments) -> bool {
         && shadows_v20(adjustments)
 }
 
+/// Whether the recipe raises Shadows with tone version 28's deep lift,
+/// median-key adaptation and unbounded dark-area level, on the photo or a
+/// layer (`SHADOWS_V28`).
+fn shadows_v28(adjustments: &AllAdjustments) -> bool {
+    ToneVersion::from_uniform(adjustments.global.tone_version).shadows_deep()
+        && shadows_v20(adjustments)
+}
+
 /// Whether a built-in look comes before colour grading and vignetting
 /// (black and white from `lutVersion` 3, colour from 4; the engine sets
 /// `lut_is_scene_referred` 2 for it, `lut_scene_uniform`), shader
@@ -6671,8 +6685,9 @@ fn dehaze_v3(adjustments: &AllAdjustments) -> bool {
 /// Exposure of tone version 26 (8192), a built-in look before colour
 /// grading of LUT version 3 or 4 (16384: kept here so the general path of
 /// such recipes takes a feature pipeline with it), manual chromatic
-/// aberration sampled between pixels (32768, likewise) and raised Shadows'
-/// region level of tone version 27 (65536).
+/// aberration sampled between pixels (32768, likewise), raised Shadows'
+/// region level of tone version 27 (65536) and raised Shadows' deep lift
+/// and median-key gain of tone version 28 (131072).
 fn tone_level(adjustments: &AllAdjustments) -> usize {
     usize::from(whites_v12(adjustments))
         | (usize::from(shadows_v13(adjustments)) << 1)
@@ -6691,10 +6706,11 @@ fn tone_level(adjustments: &AllAdjustments) -> usize {
         | (usize::from(scene_look_first(adjustments)) << 14)
         | (usize::from(ca_subpixel(adjustments)) << 15)
         | (usize::from(shadows_v27(adjustments)) << 16)
+        | (usize::from(shadows_v28(adjustments)) << 17)
 }
 
 /// `tone_level`'s values (`Range2Pipelines`, `MIXER_FEATURE_SLOTS`).
-const TONE_LEVELS: usize = 131072;
+const TONE_LEVELS: usize = 262144;
 
 /// Whether lowered Whites of tone version 10 reads the small blur's mean log
 /// luminance (shader.wgsl whites_v10_offset), on the photo or a layer.
@@ -7041,6 +7057,11 @@ fn preview_features(adjustments: &AllAdjustments) -> usize {
         }
         | if shadows_v27(adjustments) {
             SHADOWS_V27_FEATURE
+        } else {
+            0
+        }
+        | if shadows_v28(adjustments) {
+            SHADOWS_V28_FEATURE
         } else {
             0
         }
@@ -9000,6 +9021,7 @@ fn variant_constants(
         ("SCENE_LOOK_FIRST", ((features >> 37) & 1) as f64),
         ("CA_SUBPIXEL", ((features >> 38) & 1) as f64),
         ("SHADOWS_V27", ((features >> 39) & 1) as f64),
+        ("SHADOWS_V28", ((features >> 40) & 1) as f64),
     ];
     if deferred {
         constants.push(("DEFER_OUTPUT", 1.0));
@@ -12456,6 +12478,7 @@ impl GpuProcessor {
                         ("SCENE_LOOK_FIRST", on(tone & 16384 != 0)),
                         ("CA_SUBPIXEL", on(tone & 32768 != 0)),
                         ("SHADOWS_V27", on(tone & 65536 != 0)),
+                        ("SHADOWS_V28", on(tone & 131072 != 0)),
                         ("HSL_V2", on(hsl)),
                         ("PRESENCE_V3", on(presence)),
                         ("DEHAZE_V2", on(dehaze)),
@@ -13756,8 +13779,10 @@ impl GpuProcessor {
                         | (u32::from(adjustments.global.is_raw_image != 1) << 2)
                         | (u32::from(tonal_log) << 3)
                         // The tonal blur's alpha holds tone version 27's
-                        // raised Shadows level instead.
-                        | (u32::from(shadows_region.is_some()) << 4),
+                        // raised Shadows level instead (bit 5: version 28's
+                        // unbounded dark-area form).
+                        | (u32::from(shadows_region.is_some()) << 4)
+                        | (u32::from(shadows_region.is_some() && shadows_v28(adjustments)) << 5),
                 ];
                 let mut cache = blur_cache.lock().unwrap_or_else(|e| e.into_inner());
                 if cache.input.as_ref() != Some(input_texture_view) {
@@ -14021,6 +14046,7 @@ impl GpuProcessor {
                             &blur_target,
                             small,
                             &output_view,
+                            shadows_v28(adjustments),
                         );
                     }
                     Some(output_view)

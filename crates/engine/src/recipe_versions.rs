@@ -308,6 +308,11 @@ pub const SHADOWS_EXPOSURE_TONE_VERSION: u64 = 26;
 /// is lifted up to its edge and the dark band beside that edge is much
 /// weaker (`toneVersion` 27).
 pub const SHADOWS_REGION_TONE_VERSION: u64 = 27;
+/// The tone-slider response from which raised Shadows lifts deep shadows
+/// further above +50, adapts to the frame's median luminance, softens its
+/// mid-shadow reach and cut, and lifts dark areas up to their edge without
+/// version 27's step or near-clip bounds (`toneVersion` 28).
+pub const SHADOWS_DEEP_TONE_VERSION: u64 = 28;
 
 /// `toneVersion` (`image_processing::TONE_VERSION`): 1 when missing, never
 /// newer than this renderer knows.
@@ -406,6 +411,12 @@ impl ToneVersion {
     /// Raised Shadows reads its level from the pixel's region.
     pub fn shadows_region(self) -> bool {
         self.0 >= SHADOWS_REGION_TONE_VERSION
+    }
+
+    /// Raised Shadows uses tone version 28's deep-shadow lift, median-key
+    /// adaptation and unbounded dark-area level.
+    pub fn shadows_deep(self) -> bool {
+        self.0 >= SHADOWS_DEEP_TONE_VERSION
     }
 
     /// The Whites amount (recipe units) the renderer applies for the slider

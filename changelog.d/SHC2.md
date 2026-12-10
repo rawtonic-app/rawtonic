@@ -1,0 +1,2 @@
+### Improvements
+- **Raised Shadows lifts deep shadows closer to Camera Raw, keeps more depth in hair and faces, and drops the dark band beside clipped light.** New edits (tone version 28) add deep-shadow lift above Shadows +50 without double-counting raised Blacks, adapt to the frame's median brightness, soften the midtone flattening, and lift dark areas cleanly up to their edge even beside light near the clip. Saved edits keep rendering as before.

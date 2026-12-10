@@ -89,4 +89,9 @@ describe('toneVersionAfterReset', () => {
     expect(toneVersionAfterReset([layer({ shadows: 50 })], 26, 27)).toBe(26);
     expect(toneVersionAfterReset([layer({ shadows: -50, blacks: 30 })], 26, 27)).toBe(27);
   });
+  it("keeps the photo's version where a layer raises Shadows across version 28", () => {
+    // Version 28 changes raised Shadows' deep lift, median adaptation and edge bound.
+    expect(toneVersionAfterReset([layer({ shadows: 50 })], 27, 28)).toBe(27);
+    expect(toneVersionAfterReset([layer({ shadows: -50, blacks: 30 })], 27, 28)).toBe(28);
+  });
 });
