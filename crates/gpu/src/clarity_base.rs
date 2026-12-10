@@ -249,6 +249,7 @@ pub(super) struct ShadowsPass {
 ///   edges) and lowers `MAJORITY_FROM..MAJORITY_TO` to `0.21..0.35` so
 ///   dark areas (`>= 24 px` wide) lift cleanly up to their edges while thin
 ///   dark detail (`<= 12 px`, twigs/text) keeps `from_fine`.
+///
 /// Replaced in the text rather than switched by a uniform so version 27
 /// compiles `shadows_level.wgsl` unchanged and stays byte for byte
 /// (notes: G02, benchmark-results/shc2-2026-12-10).
