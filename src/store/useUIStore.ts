@@ -247,6 +247,7 @@ export interface UIState {
   setPanelSwitcherPlacement: (region: PanelRegion, placement: SwitcherPlacement) => void;
 
   activePanel: Panel | null;
+  arrangingDevelop: boolean;
   renderedPanel: Panel | null;
   slideDirection: number;
   collapsibleSectionsState: CollapsibleSectionsState;
@@ -364,6 +365,7 @@ export const useUIStore = create<UIState>((set, get) => ({
     })),
 
   activePanel: Panel.Adjustments,
+  arrangingDevelop: false,
   renderedPanel: Panel.Adjustments,
   slideDirection: 1,
   collapsibleSectionsState: { basic: true, color: false, curves: true, details: false, effects: false },

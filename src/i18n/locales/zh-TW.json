@@ -3432,11 +3432,16 @@
         "toggle": "顯示/隱藏{{name}}"
       },
       "layout": {
+        "arrange": "重新排列滑桿…",
+        "arrangeHint": "拖曳把手或使用箭頭按鈕移動區塊和滑桿。",
         "collapseAll": "摺疊所有工具",
+        "done": "完成",
         "expandAll": "展開所有工具",
+        "menu": "工具面板選單",
         "moveDown": "下移",
         "moveUp": "上移",
         "oneOpen": "獨顯模式",
+        "restoreAll": "還原預設順序",
         "restoreOrder": "還原預設順序",
         "restoreOrderMenu": "還原預設工具順序",
         "restoreOrderTitle": "將工具恢復為原始順序"

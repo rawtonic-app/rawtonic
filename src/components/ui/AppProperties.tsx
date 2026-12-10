@@ -835,6 +835,7 @@ export interface ContextMenuCustomProps {
 export interface ToolLayout {
   open?: Record<string, boolean>;
   order?: Record<string, string[]>;
+  sliderOrder?: Record<string, string[]>;
   /** Columns that keep one tool open at a time (opening one closes the others). */
   solo?: Record<string, boolean>;
 }

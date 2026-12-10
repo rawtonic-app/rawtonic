@@ -3537,11 +3537,16 @@
         "toggle": "{{name}} ein-/ausblenden"
       },
       "layout": {
+        "arrange": "Regler anordnen…",
+        "arrangeHint": "Abschnitte und Regler an den Griffen ziehen oder mit den Pfeiltasten verschieben.",
         "collapseAll": "Alle Werkzeuge zuklappen",
+        "done": "Fertig",
         "expandAll": "Alle Werkzeuge aufklappen",
+        "menu": "Menü der Werkzeugleiste",
         "moveDown": "Nach unten",
         "moveUp": "Nach oben",
         "oneOpen": "Solomodus",
+        "restoreAll": "Standardreihenfolge wiederherstellen",
         "restoreOrder": "Standardreihenfolge wiederherstellen",
         "restoreOrderMenu": "Standardreihenfolge der Werkzeuge wiederherstellen",
         "restoreOrderTitle": "Werkzeuge wieder in ihre ursprüngliche Reihenfolge bringen"
