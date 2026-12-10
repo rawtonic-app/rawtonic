@@ -165,8 +165,13 @@ fn shadows_level(@builtin(global_invocation_id) id: vec3<u32>) {
         }
     }
     let from_fine = fine_level + read_fields(p, fine_level).x;
+    // Read twice: the first reading is near the mean level of the pixel's
+    // side, so the second one's offsets are small and ψ takes them in full.
+    // One reading falls short of that mean by about 0.15 EV for a pixel 1 EV
+    // below it, which followed each pixel's noise in lifted deep shadows.
     let own = read_fields(p, own_level);
-    let from_own = own_level + own.x;
+    let first = own_level + own.x;
+    let from_own = first + read_fields(p, first).x;
     let majority = smoothstep(MAJORITY_FROM, MAJORITY_TO, own.y);
     let level = from_fine - majority * max(from_fine - from_own, 0.0);
     let plain = fine + log2(max(exp2(level) - params.floor, 0.0001)) - larger;
