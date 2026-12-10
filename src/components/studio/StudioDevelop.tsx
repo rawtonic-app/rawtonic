@@ -17,6 +17,7 @@ import {
   Eye,
   Sparkles,
   GripVertical,
+  Ellipsis,
   Crosshair,
   ScanFace
 } from 'lucide-react';
@@ -103,7 +104,16 @@ import StudioToolCopy, { type ToolParams } from './StudioToolCopy';
 import StudioToolPresets from './StudioToolPresets';
 import { PRESET_TOOLS } from './toolPresets';
 import { resetGroup } from './groupReset';
-import { ToolColumn, useToolMenu, useToolOpen, useToolOpenOnly } from './toolLayout';
+import {
+  restoreDevelopOrder,
+  ToolColumn,
+  useToolArrangement,
+  useToolMenu,
+  useToolOpen,
+  useToolOpenOnly
+} from './toolLayout';
+import { ToolOrderButtons } from './ToolOrderButtons';
+import { hasToolSliderOrder, ToolSliderContent, ToolSliderOrder, ToolSliderScope } from './ToolSliderOrder';
 import StudioHistory from './StudioHistory';
 import StudioSnapshots from './StudioSnapshots';
 import { StudioBlackAndWhite, StudioCalibration, StudioColorGrading } from './StudioColorTools';
@@ -159,6 +169,8 @@ export function ToolGroup({
 }) {
   const { t } = useTranslation();
   const name = label ?? title;
+  const { arranging, section, develop: developColumn } = useToolArrangement();
+  const [arrangeOpen, setArrangeOpen] = useState(title === 'Exposure');
   const [isOpen, setOpen] = useToolOpen(title, open);
   useEffect(() => {
     if (expand && !isOpen) setOpen(true);
@@ -166,9 +178,9 @@ export function ToolGroup({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [expand]);
   useEffect(() => {
-    onOpenChange?.(isOpen);
+    onOpenChange?.(isOpen && !arranging);
     return () => onOpenChange?.(false);
-  }, [isOpen, onOpenChange]);
+  }, [arranging, isOpen, onOpenChange]);
   const menu = useToolMenu();
   const openOnly = useToolOpenOnly();
   // The photo's tools reset to the user's develop defaults for it.
@@ -183,6 +195,34 @@ export function ToolGroup({
   const hold = useToolBeforeHold(name, before ? onReset : undefined, resetNamed);
   const showMenu = (e: React.MouseEvent | React.KeyboardEvent) =>
     menu?.(e, resetNamed, copy ? toolDefaultItems(name, copy) : undefined);
+  if (arranging && section) {
+    const hasSliders = hasToolSliderOrder(children);
+    return (
+      <section className="studio-arrange-section" aria-label={name}>
+        <div className="studio-arrange-row">
+          {hasSliders ? (
+            <button
+              type="button"
+              className="studio-arrange-expand"
+              aria-expanded={arrangeOpen}
+              onClick={() => setArrangeOpen(!arrangeOpen)}
+            >
+              <ChevronDown size={14} />
+              {name}
+            </button>
+          ) : (
+            <span>{name}</span>
+          )}
+          <ToolOrderButtons {...section} label={name} />
+        </div>
+        {hasSliders && arrangeOpen && (
+          <ToolSliderScope.Provider value={title}>
+            <ToolSliderOrder>{children}</ToolSliderOrder>
+          </ToolSliderScope.Provider>
+        )}
+      </section>
+    );
+  }
   return (
     <details
       className={`studio-tool-group ${toggle && !toggle.enabled ? 'is-off' : ''}`}
@@ -230,7 +270,7 @@ export function ToolGroup({
             }}
           />
         )}
-        {menu && (
+        {menu && !arranging && !developColumn && (
           // Tools in a column move by dragging their header.
           <GripVertical className="studio-tool-grip" size={11} aria-hidden />
         )}
@@ -265,7 +305,11 @@ export function ToolGroup({
         )}
       </summary>
       <div className="studio-tool-body">
-        <PerfProfiler id={`tool:${title}`}>{children}</PerfProfiler>
+        <PerfProfiler id={`tool:${title}`}>
+          <ToolSliderScope.Provider value={developColumn ? title : null}>
+            <ToolSliderOrder>{children}</ToolSliderOrder>
+          </ToolSliderScope.Provider>
+        </PerfProfiler>
       </div>
     </details>
   );
@@ -1141,6 +1185,24 @@ export default function StudioDevelop() {
   const { setAdjustments, handleAutoAdjustments, handleAutoWhiteBalance } = useEditorActions();
   const activePanel = useUIStore((s) => s.activePanel);
   const [tab, setTab] = useState('all');
+  const arranging = useUIStore((s) => s.arrangingDevelop);
+  const setUI = useUIStore((s) => s.setUI);
+  useEffect(() => () => setUI({ arrangingDevelop: false }), [setUI]);
+  const arrangeMenu = useRef<HTMLDetailsElement>(null);
+  const arrangeTrigger = useRef<HTMLElement>(null);
+  const arrangeDone = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!arranging) return;
+    arrangeDone.current?.focus();
+    const onEscape = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented) return;
+      event.preventDefault();
+      setUI({ arrangingDevelop: false });
+      requestAnimationFrame(() => arrangeTrigger.current?.focus());
+    };
+    window.addEventListener('keydown', onEscape, true);
+    return () => window.removeEventListener('keydown', onEscape, true);
+  }, [arranging, setUI]);
   useEffect(() => {
     if (activePanel === Panel.Crop) setTab('geometry');
     // Capture One keeps Layers on top of the Adjustments tab: selecting a
@@ -1415,10 +1477,10 @@ export default function StudioDevelop() {
     </div>
   );
   const relativeWhiteBalance = (keyed: boolean) => (
-    <>
+    <ToolSliderOrder group="relativeWhiteBalance">
       {control(t('adjustments.color.temperature'), 'temperature', -100, 100, 1, 'temperature', keyed)}
       {control(t('adjustments.color.tint'), 'tint', -100, 100, 1, 'tint', keyed)}
-    </>
+    </ToolSliderOrder>
   );
   // A refinement under its amount (Lightroom's Detail, Contrast,
   // Smoothness): 0–100 with its own default, idle while the amount is 0.
@@ -1520,21 +1582,23 @@ export default function StudioDevelop() {
       }
     >
       {selectedImage?.isRaw && !layer ? (
-        <StudioWhiteBalance
-          values={adjustments}
-          imagePath={selectedImage.path}
-          disabled={!panelsReady}
-          onChange={change}
-          onAuto={() => void handleAutoWhiteBalance()}
-          onInteraction={onInteraction}
-          picker={wbPicker}
-          fallback={
-            <>
-              {relativePickerRow}
-              {relativeWhiteBalance(true)}
-            </>
-          }
-        />
+        <ToolSliderContent>
+          <StudioWhiteBalance
+            values={adjustments}
+            imagePath={selectedImage.path}
+            disabled={!panelsReady}
+            onChange={change}
+            onAuto={() => void handleAutoWhiteBalance()}
+            onInteraction={onInteraction}
+            picker={wbPicker}
+            fallback={
+              <>
+                {relativePickerRow}
+                {relativeWhiteBalance(true)}
+              </>
+            }
+          />
+        </ToolSliderContent>
       ) : (
         <>
           {relativePickerRow}
@@ -1549,7 +1613,7 @@ export default function StudioDevelop() {
   );
 
   return (
-    <div className="studio-develop">
+    <div className="studio-develop" data-arranging={arranging || undefined}>
       <PerfProfiler id="histogram">
         <StudioHistogram />
       </PerfProfiler>
@@ -1559,36 +1623,74 @@ export default function StudioDevelop() {
           <StudioSamplePoints />
         </PerfProfiler>
       )}
-      <nav className="studio-tool-tabs" aria-label={t('studio.develop.tabs.aria')}>
-        {[
-          ['all', t('studio.develop.tabs.adjust'), t('studio.develop.tabs.adjustTitle'), SlidersHorizontal],
-          ['color', t('studio.develop.tabs.color'), t('studio.develop.tabs.color'), Palette],
-          ['detail', t('studio.develop.tabs.detail'), t('studio.develop.tabs.detail'), Focus],
-          ['geometry', t('studio.develop.tabs.crop'), t('studio.develop.tabs.cropTitle'), Crop],
-          ['retouch', t('studio.develop.tabs.retouch'), t('studio.develop.tabs.retouch'), ScanFace],
-          ['layers', t('studio.develop.tabs.layers'), t('studio.develop.tabs.layersTitle'), Layers]
-        ].map(([id, label, title, Icon]) => {
-          const ToolIcon = Icon as typeof Focus;
-          return (
+      <div className="studio-develop-header">
+        <nav className="studio-tool-tabs" aria-label={t('studio.develop.tabs.aria')}>
+          {[
+            ['all', t('studio.develop.tabs.adjust'), t('studio.develop.tabs.adjustTitle'), SlidersHorizontal],
+            ['color', t('studio.develop.tabs.color'), t('studio.develop.tabs.color'), Palette],
+            ['detail', t('studio.develop.tabs.detail'), t('studio.develop.tabs.detail'), Focus],
+            ['geometry', t('studio.develop.tabs.crop'), t('studio.develop.tabs.cropTitle'), Crop],
+            ['retouch', t('studio.develop.tabs.retouch'), t('studio.develop.tabs.retouch'), ScanFace],
+            ['layers', t('studio.develop.tabs.layers'), t('studio.develop.tabs.layersTitle'), Layers]
+          ].map(([id, label, title, Icon]) => {
+            const ToolIcon = Icon as typeof Focus;
+            return (
+              <button
+                key={id as string}
+                title={title as string}
+                aria-label={title as string}
+                aria-pressed={tab === id}
+                // The Layers tab starts Subject on the press, not the release.
+                onPointerDown={id === 'layers' && !arranging ? () => openMaskingTools() : undefined}
+                onClick={(event) => {
+                  if (id === 'layers' && event.detail === 0 && !arranging) openMaskingTools();
+                  if (arranging) setTab(id as string);
+                  else selectTab(id as string);
+                }}
+              >
+                <ToolIcon size={16} />
+                <span>{label as string}</span>
+              </button>
+            );
+          })}
+        </nav>
+        <details ref={arrangeMenu} className="studio-arrange-menu" hidden={arranging}>
+          <summary ref={arrangeTrigger} aria-label={t('studio.develop.layout.menu')}>
+            <Ellipsis size={16} />
+          </summary>
+          <button
+            type="button"
+            disabled={!appSettings}
+            onClick={() => {
+              if (arrangeMenu.current) arrangeMenu.current.open = false;
+              setUI({ arrangingDevelop: true });
+            }}
+          >
+            {t('studio.develop.layout.arrange')}
+          </button>
+        </details>
+      </div>
+      {arranging && (
+        <div className="studio-arrange-banner">
+          <p role="status">{t('studio.develop.layout.arrangeHint')}</p>
+          <div>
+            <button type="button" onClick={restoreDevelopOrder}>
+              {t('studio.develop.layout.restoreAll')}
+            </button>
             <button
-              key={id as string}
-              title={title as string}
-              aria-label={title as string}
-              aria-pressed={tab === id}
-              // The Layers tab starts Subject on the press, not the release.
-              onPointerDown={id === 'layers' ? () => openMaskingTools() : undefined}
-              onClick={(event) => {
-                if (id === 'layers' && event.detail === 0) openMaskingTools();
-                selectTab(id as string);
+              type="button"
+              ref={arrangeDone}
+              onClick={() => {
+                setUI({ arrangingDevelop: false });
+                requestAnimationFrame(() => arrangeTrigger.current?.focus());
               }}
             >
-              <ToolIcon size={16} />
-              <span>{label as string}</span>
+              {t('studio.develop.layout.done')}
             </button>
-          );
-        })}
-      </nav>
-      {selectedImage && (layer || adjustments.masks.length > 0 || tab === 'layers') && (
+          </div>
+        </div>
+      )}
+      {!arranging && selectedImage && (layer || adjustments.masks.length > 0 || tab === 'layers') && (
         <div className="studio-target">
           <Layers size={13} aria-hidden />
           <span role="status" title={layer?.name}>
@@ -1601,8 +1703,8 @@ export default function StudioDevelop() {
           )}
         </div>
       )}
-      <div className="studio-tools-scroll" inert={Boolean(selectedImage && !selectedImage.isReady)}>
-        {selectedImage && !layer && inTab('all', 'detail') && (
+      <div className="studio-tools-scroll" inert={!arranging && Boolean(selectedImage && !selectedImage.isReady)}>
+        {!arranging && selectedImage && !layer && inTab('all', 'detail') && (
           <div className="studio-effects-master">
             <EyeToggle
               on={values.sectionVisibility?.effects !== false}
@@ -1630,7 +1732,8 @@ export default function StudioDevelop() {
           </div>
         )}
         {!selectedImage && <p className="studio-help">{t('studio.develop.noPhoto')}</p>}
-        {selectedImage &&
+        {!arranging &&
+          selectedImage &&
           // Sections without their own eye in a tool header (inherited
           // master switches); the others show their state in the header.
           (
@@ -1661,7 +1764,7 @@ export default function StudioDevelop() {
               </div>
             ))}
         {layer && tab === 'retouch' && <p className="studio-help">{t('studio.develop.target.photoOnly')}</p>}
-        <ToolColumn key={tab} scope={`develop:${tab}`}>
+        <ToolColumn key={tab} scope={`develop:${tab}`} arrangeable>
           {(tab === 'layers' || tab === 'all') && (
             <ToolGroup
               key="layers"
@@ -1861,7 +1964,9 @@ export default function StudioDevelop() {
                 change({ negative: undefined });
               }}
             >
-              <StudioNegative disabled={!panelsReady} onInteraction={onInteraction} />
+              <ToolSliderContent>
+                <StudioNegative disabled={!panelsReady} onInteraction={onInteraction} />
+              </ToolSliderContent>
             </ToolGroup>
           )}
           {!layer && whiteBalanceGroup}
@@ -2034,16 +2139,18 @@ export default function StudioDevelop() {
                 }
               />
               {!layer && (
-                <RegionCurveControls
-                  targeted={targetToggle('regionCurve', t('studio.develop.targeted.regionCurve'))}
-                  value={{
-                    ...INITIAL_REGION_CURVE,
-                    ...(values.regionCurve as RegionCurve | undefined)
-                  }}
-                  disabled={!panelsReady}
-                  onInteraction={onInteraction}
-                  onChange={(regionCurve) => change({ regionCurve })}
-                />
+                <ToolSliderContent>
+                  <RegionCurveControls
+                    targeted={targetToggle('regionCurve', t('studio.develop.targeted.regionCurve'))}
+                    value={{
+                      ...INITIAL_REGION_CURVE,
+                      ...(values.regionCurve as RegionCurve | undefined)
+                    }}
+                    disabled={!panelsReady}
+                    onInteraction={onInteraction}
+                    onChange={(regionCurve) => change({ regionCurve })}
+                  />
+                </ToolSliderContent>
               )}
             </ToolGroup>
           )}
@@ -2365,7 +2472,7 @@ export default function StudioDevelop() {
               {control(t('adjustments.details.luminance'), 'lumaNoiseReduction', 0)}
               {/* Lightroom's refinements, photo-wide (layers have amounts). */}
               {!layer && (
-                <div className="studio-subcontrols">
+                <ToolSliderOrder className="studio-subcontrols" group="lumaNoise">
                   {refinement(
                     t('studio.develop.sliders.detail'),
                     'lumaNoiseDetail',
@@ -2380,11 +2487,11 @@ export default function StudioDevelop() {
                     t('studio.develop.noise.lumaContrastAria'),
                     !values.lumaNoiseReduction
                   )}
-                </div>
+                </ToolSliderOrder>
               )}
               {control(t('adjustments.details.color'), 'colorNoiseReduction', 0)}
               {!layer && (
-                <div className="studio-subcontrols">
+                <ToolSliderOrder className="studio-subcontrols" group="colorNoise">
                   {refinement(
                     t('studio.develop.sliders.detail'),
                     'colorNoiseDetail',
@@ -2399,7 +2506,7 @@ export default function StudioDevelop() {
                     t('studio.develop.noise.colorSmoothnessAria'),
                     !values.colorNoiseReduction
                   )}
-                </div>
+                </ToolSliderOrder>
               )}
             </ToolGroup>
           )}
@@ -2673,8 +2780,8 @@ export default function StudioDevelop() {
       {/* Snapshots and History stay in reach in every tab, under the tools
           that scroll (Lightroom keeps them in Develop's left column; the UT
           use test found them folded at the end of a long tab). */}
-      <div className="studio-develop-dock" inert={Boolean(selectedImage && !selectedImage.isReady)}>
-        <ToolColumn scope="develop:dock">
+      <div className="studio-develop-dock" inert={!arranging && Boolean(selectedImage && !selectedImage.isReady)}>
+        <ToolColumn scope="develop:dock" arrangeable>
           <StudioSnapshots key="snapshots" />
           <StudioHistory key="history" />
         </ToolColumn>

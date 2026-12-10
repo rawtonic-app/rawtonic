@@ -422,33 +422,34 @@ export default function NamingEditor({
           >
             {text.map((part, slot) => (
               <NamingDropSlot key={`slot-${slot}`} index={slot} last={slot === text.length - 1}>
-                <input
-                  ref={(node) => {
-                    texts.current[slot] = node;
-                  }}
-                  className="naming-text"
-                  aria-label={t('naming.textAt', { n: slot + 1 })}
-                  value={part}
-                  size={Math.max(1, part.length)}
-                  spellCheck={false}
-                  autoCapitalize="off"
-                  autoCorrect="off"
-                  onChange={(e) => {
-                    const next = [...text];
-                    const typed = e.target.value;
-                    // Replacing the separator before the counter with plain text
-                    // ("Wedding" over "_") keeps it: Wedding_0001, not Wedding0001.
-                    // Deleting the kept separator afterwards is the user's choice.
-                    const kept = keepCounterSeparator(part, typed, tokens[slot]);
-                    next[slot] = kept;
-                    onChange(joinSegments(next, tokens));
-                    remember(slot, e.target);
-                    if (kept !== typed) focusText(slot, typed.length);
-                  }}
-                  onSelect={(e) => remember(slot, e.currentTarget)}
-                  onFocus={(e) => remember(slot, e.currentTarget)}
-                  onKeyDown={textKeys(slot)}
-                />
+                <span className="naming-text-size" data-text={part}>
+                  <input
+                    ref={(node) => {
+                      texts.current[slot] = node;
+                    }}
+                    className="naming-text"
+                    aria-label={t('naming.textAt', { n: slot + 1 })}
+                    value={part}
+                    spellCheck={false}
+                    autoCapitalize="off"
+                    autoCorrect="off"
+                    onChange={(e) => {
+                      const next = [...text];
+                      const typed = e.target.value;
+                      // Replacing the separator before the counter with plain text
+                      // ("Wedding" over "_") keeps it: Wedding_0001, not Wedding0001.
+                      // Deleting the kept separator afterwards is the user's choice.
+                      const kept = keepCounterSeparator(part, typed, tokens[slot]);
+                      next[slot] = kept;
+                      onChange(joinSegments(next, tokens));
+                      remember(slot, e.target);
+                      if (kept !== typed) focusText(slot, typed.length);
+                    }}
+                    onSelect={(e) => remember(slot, e.currentTarget)}
+                    onFocus={(e) => remember(slot, e.currentTarget)}
+                    onKeyDown={textKeys(slot)}
+                  />
+                </span>
                 {slot < tokens.length && (
                   <span className={`naming-chip${validNamingTemplate(tokens[slot], mode, kind) ? '' : ' is-invalid'}`}>
                     <NamingDragButton

@@ -14,6 +14,7 @@ import {
   setFilmBasePicking
 } from '../../utils/negative';
 import AdjustmentControl from './AdjustmentControl';
+import { ToolSliderOrder } from './ToolSliderOrder';
 
 const CHANNELS = ['red', 'green', 'blue'] as const;
 
@@ -142,7 +143,7 @@ export default function StudioNegative({
     blue: t('studio.develop.negative.balanceBlue')
   };
   return (
-    <>
+    <ToolSliderOrder>
       <label className="studio-inline">
         <span>{t('studio.develop.negative.type')}</span>
         <select
@@ -198,6 +199,7 @@ export default function StudioNegative({
       )}
       {analysisStatus}
       <AdjustmentControl
+        key="exposure"
         label={t('studio.develop.negative.printExposure')}
         value={negative.exposure}
         min={-3}
@@ -209,6 +211,7 @@ export default function StudioNegative({
         onInteraction={onInteraction}
       />
       <AdjustmentControl
+        key="grade"
         label={t('studio.develop.negative.printGrade')}
         value={negative.grade}
         min={-100}
@@ -219,28 +222,30 @@ export default function StudioNegative({
         onChange={(grade) => update({ grade })}
         onInteraction={onInteraction}
       />
-      <div className="studio-subheading">{t('studio.develop.negative.densityBalance')}</div>
-      {CHANNELS.map((channel, index) => (
-        <AdjustmentControl
-          key={channel}
-          label={balanceLabel[channel]}
-          value={negative.balance[index]}
-          min={-100}
-          max={100}
-          step={1}
-          defaultValue={0}
-          disabled={disabled}
-          onChange={(value) =>
-            setAdjustments((prev) => {
-              if (!prev.negative) return prev;
-              const balance = [...prev.negative.balance] as [number, number, number];
-              balance[index] = value;
-              return { ...prev, negative: { ...prev.negative, balance } };
-            })
-          }
-          onInteraction={onInteraction}
-        />
-      ))}
-    </>
+      <ToolSliderOrder group="densityBalance">
+        <div className="studio-subheading">{t('studio.develop.negative.densityBalance')}</div>
+        {CHANNELS.map((channel, index) => (
+          <AdjustmentControl
+            key={channel}
+            label={balanceLabel[channel]}
+            value={negative.balance[index]}
+            min={-100}
+            max={100}
+            step={1}
+            defaultValue={0}
+            disabled={disabled}
+            onChange={(value) =>
+              setAdjustments((prev) => {
+                if (!prev.negative) return prev;
+                const balance = [...prev.negative.balance] as [number, number, number];
+                balance[index] = value;
+                return { ...prev, negative: { ...prev.negative, balance } };
+              })
+            }
+            onInteraction={onInteraction}
+          />
+        ))}
+      </ToolSliderOrder>
+    </ToolSliderOrder>
   );
 }

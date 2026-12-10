@@ -3432,11 +3432,16 @@
         "toggle": "{{name}} 표시 전환"
       },
       "layout": {
+        "arrange": "슬라이더 순서 변경…",
+        "arrangeHint": "핸들을 끌거나 화살표 버튼을 사용하여 섹션과 슬라이더를 이동하세요.",
         "collapseAll": "모든 도구 접기",
+        "done": "완료",
         "expandAll": "모든 도구 펼치기",
+        "menu": "도구 패널 메뉴",
         "moveDown": "아래로 이동",
         "moveUp": "위로 이동",
         "oneOpen": "솔로 모드",
+        "restoreAll": "기본 순서 복원",
         "restoreOrder": "기본 순서 복원",
         "restoreOrderMenu": "기본 도구 순서 복원",
         "restoreOrderTitle": "도구를 원래 순서로 되돌립니다"

@@ -2,6 +2,7 @@ import { useTranslation } from 'react-i18next';
 import { DEFRINGE_VERSION, type Adjustments, type RegionCurve } from '../../utils/adjustments';
 import AdjustmentControl from './AdjustmentControl';
 import { ToolGroup } from './StudioDevelop';
+import { ToolSliderOrder } from './ToolSliderOrder';
 import type { ToolParams } from './StudioToolCopy';
 
 interface ToolProps {
@@ -23,6 +24,7 @@ export function StudioDefringe({ values, disabled, change, onInteraction, copy }
   const v = (key: string, fallback: number) => (values[key] as number | undefined) ?? fallback;
   const slider = (label: string, key: string, fallback: number, min: number, max: number) => (
     <AdjustmentControl
+      key={key}
       label={label}
       value={v(key, fallback)}
       min={min}
@@ -99,7 +101,7 @@ export function RegionCurveControls({
     />
   );
   return (
-    <>
+    <ToolSliderOrder group="curveRegions">
       <div className="studio-subheading">
         {t('studio.tone.regionCurve.region')}
         {targeted}
@@ -109,6 +111,6 @@ export function RegionCurveControls({
       {slider('darks')}
       {slider('shadows')}
       {/* The split points are handles under the curve (PointCurve). */}
-    </>
+    </ToolSliderOrder>
   );
 }

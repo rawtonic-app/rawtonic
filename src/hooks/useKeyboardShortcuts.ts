@@ -1592,7 +1592,7 @@ export const useKeyboardShortcuts = ({
         }
         return;
       }
-      if (shortcutsHeld(state)) return;
+      if (state.ui.arrangingDevelop || shortcutsHeld(state)) return;
 
       // A select's arrows, Enter and type-to-find belong to it, as a text
       // field's keys do; a slider keeps only the keys that move it.

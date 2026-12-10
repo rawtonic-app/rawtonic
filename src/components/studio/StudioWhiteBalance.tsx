@@ -5,6 +5,7 @@ import { useTranslation } from 'react-i18next';
 import { settingsSavesSettled, useSettingsStore } from '../../store/useSettingsStore';
 import { KELVIN_KEYS } from './sliderFeel';
 import AdjustmentControl from './AdjustmentControl';
+import { ToolSliderOrder } from './ToolSliderOrder';
 
 export interface WhiteBalanceValues {
   whiteBalance?: WhiteBalanceMode;
@@ -95,7 +96,7 @@ export default function StudioWhiteBalance({
     });
 
   return (
-    <>
+    <ToolSliderOrder group="kelvinWhiteBalance">
       <div className="studio-inline">
         <label>
           <span>{t('studio.whiteBalance.short')}</span>
@@ -140,6 +141,7 @@ export default function StudioWhiteBalance({
         {picker}
       </div>
       <AdjustmentControl
+        key="temperature"
         label={t('studio.whiteBalance.temp')}
         ariaLabel={t('studio.whiteBalance.aria.temperature')}
         unit="K"
@@ -158,6 +160,7 @@ export default function StudioWhiteBalance({
         onInteraction={onInteraction}
       />
       <AdjustmentControl
+        key="tint"
         label={t('studio.whiteBalance.tint')}
         ariaLabel={t('studio.whiteBalance.aria.tint')}
         value={shown.tint}
@@ -172,6 +175,6 @@ export default function StudioWhiteBalance({
         onChange={(tint) => custom({ temperature: shown.temperature, tint })}
         onInteraction={onInteraction}
       />
-    </>
+    </ToolSliderOrder>
   );
 }

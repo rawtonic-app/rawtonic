@@ -3699,11 +3699,16 @@
         "toggle": "Mostrar/ocultar {{name}}"
       },
       "layout": {
+        "arrange": "Organizar controles deslizantes…",
+        "arrangeHint": "Arraste as alças ou use as setas para mover seções e controles deslizantes.",
         "collapseAll": "Recolher todas as ferramentas",
+        "done": "Concluído",
         "expandAll": "Expandir todas as ferramentas",
+        "menu": "Menu do painel de ferramentas",
         "moveDown": "Mover para baixo",
         "moveUp": "Mover para cima",
         "oneOpen": "Modo Solo",
+        "restoreAll": "Restaurar a ordem padrão",
         "restoreOrder": "Restaurar ordem padrão",
         "restoreOrderMenu": "Restaurar a ordem padrão das ferramentas",
         "restoreOrderTitle": "Colocar as ferramentas de volta na ordem original"

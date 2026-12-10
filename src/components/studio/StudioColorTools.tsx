@@ -22,6 +22,7 @@ import AdjustmentControl from './AdjustmentControl';
 import StudioColorWheel from './StudioColorWheel';
 import StudioLuminanceArc, { THREE_WAY_ASPECT, THREE_WAY_DISC } from './StudioLuminanceArc';
 import { ToolGroup } from './StudioDevelop';
+import { ToolSliderOrder } from './ToolSliderOrder';
 import type { ToolParams } from './StudioToolCopy';
 
 type Values = Pick<Adjustments, 'colorGrading' | 'sectionVisibility'> &
@@ -282,6 +283,7 @@ export function StudioColorGrading({
             <span className="studio-grading-3way-name">{label}</span>
           </div>
           <AdjustmentControl
+            key="hue"
             label={t('adjustments.color.hue')}
             ariaLabel={t('studio.color.grading.hueAria', { range: label })}
             value={wheel.hue}
@@ -294,6 +296,7 @@ export function StudioColorGrading({
             onChange={(hue) => setWheel({ ...wheel, hue })}
           />
           <AdjustmentControl
+            key="saturation"
             label={t('adjustments.color.saturation')}
             ariaLabel={t('studio.color.grading.saturationAria', {
               range: label
@@ -307,6 +310,7 @@ export function StudioColorGrading({
             onChange={(saturation) => setWheel({ ...wheel, saturation })}
           />
           <AdjustmentControl
+            key="luminance"
             label={t('adjustments.color.luminance')}
             ariaLabel={t('studio.color.grading.luminanceAria', {
               range: label
@@ -321,6 +325,7 @@ export function StudioColorGrading({
       )}
       <div className="studio-subheading">{t('studio.color.grading.ranges')}</div>
       <AdjustmentControl
+        key="blending"
         label={t('adjustments.color.grading.blending')}
         value={grading.blending}
         min={0}
@@ -332,6 +337,7 @@ export function StudioColorGrading({
         onChange={(blending) => change({ colorGrading: { ...grading, blending } })}
       />
       <AdjustmentControl
+        key="balance"
         label={t('adjustments.color.grading.balance')}
         value={grading.balance}
         disabled={disabled}
@@ -628,7 +634,12 @@ export function StudioCalibration({
     >
       {slider(t('adjustments.color.calibration.shadows'), 'shadowsTint', t('studio.color.calibration.shadowsTintAria'))}
       {PRIMARIES.map(([key, swatch]) => (
-        <div key={key} className="studio-mixer-row" style={{ '--swatch': swatch } as React.CSSProperties}>
+        <ToolSliderOrder
+          key={key}
+          group={key}
+          className="studio-mixer-row"
+          style={{ '--swatch': swatch } as React.CSSProperties}
+        >
           <div className="studio-subheading">{t(`studio.color.calibration.primaries.${key}`)}</div>
           {slider(t('adjustments.color.hue'), `${key}Hue`, t(`studio.color.calibration.hueAria.${key}`))}
           {slider(
@@ -636,7 +647,7 @@ export function StudioCalibration({
             `${key}Saturation`,
             t(`studio.color.calibration.saturationAria.${key}`)
           )}
-        </div>
+        </ToolSliderOrder>
       ))}
     </ToolGroup>
   );

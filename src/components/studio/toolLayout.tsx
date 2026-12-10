@@ -16,15 +16,19 @@ import {
 import { ArrowDown, ArrowUp, ChevronsDownUp, ChevronsUpDown, RotateCcw } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useSettingsStore } from '../../store/useSettingsStore';
+import { useUIStore } from '../../store/useUIStore';
 import { useEditorStore } from '../../store/useEditorStore';
 import { useContextMenu } from '../../context/ContextMenuContext';
 import { OPTION_SEPARATOR, type Option, type ToolLayout } from '../ui/AppProperties';
+import { moveInOrder, orderDropTarget, ToolOrderButtons } from './ToolOrderButtons';
 import { createDragGhost } from './dragGhost';
 
 /** The tool column a tool group belongs to ("library", "develop:color", …);
  * open state and order are remembered per column. */
 const ToolColumnContext = createContext<{
   scope: string;
+  arranging?: boolean;
+  develop?: boolean;
   /** `extra`: the tool's own entries after its reset (its develop defaults). */
   menu?(e: React.MouseEvent | React.KeyboardEvent, resetThis?: () => void, extra?: Option[]): void;
   /** One tool open at a time in this column. */
@@ -68,10 +72,28 @@ const ToolSlotContent = memo(
 /** Pointer travel before a press on a tool header becomes a drag. */
 const DRAG_THRESHOLD = 5;
 
-function saveLayout(update: (layout: ToolLayout) => ToolLayout) {
+export function saveLayout(update: (layout: ToolLayout) => ToolLayout) {
   const { appSettings, handleSettingsChange } = useSettingsStore.getState();
   if (!appSettings) return;
   void handleSettingsChange({ ...appSettings, toolLayout: update(appSettings.toolLayout ?? {}) });
+}
+
+const SectionOrderContext = createContext<Omit<React.ComponentProps<typeof ToolOrderButtons>, 'label'> | null>(null);
+
+export function useToolArrangement() {
+  return {
+    arranging: useContext(ToolColumnContext).arranging ?? false,
+    develop: useContext(ToolColumnContext).develop ?? false,
+    section: useContext(SectionOrderContext)
+  };
+}
+
+export function restoreDevelopOrder() {
+  saveLayout((layout) => ({
+    ...layout,
+    order: Object.fromEntries(Object.entries(layout.order ?? {}).filter(([scope]) => !scope.startsWith('develop:'))),
+    sliderOrder: {}
+  }));
 }
 
 /** Whether a tool is open: the remembered state of this column, else
@@ -150,8 +172,20 @@ const toolId = (child: ReactElement) => String(child.key).replace(/^\.\$/, '');
 /** A column of tool groups (keyed children) the user can reorder by dragging
  * a tool header or from its context menu, as in Capture One's tool tabs.
  * Open state and order are saved in the app settings per `scope`. */
-export function ToolColumn({ scope, className, children }: { scope: string; className?: string; children: ReactNode }) {
+export function ToolColumn({
+  scope,
+  className,
+  children,
+  arrangeable = false
+}: {
+  scope: string;
+  className?: string;
+  children: ReactNode;
+  arrangeable?: boolean;
+}) {
   const { t } = useTranslation();
+  const develop = arrangeable;
+  const arranging = useUIStore((state) => arrangeable && state.arrangingDevelop);
   const items = Children.toArray(children).filter(isValidElement) as ReactElement[];
   const byId = new Map(items.map((child) => [toolId(child), child]));
   const stored = useSettingsStore((s) => s.appSettings?.toolLayout?.order?.[scope]);
@@ -174,6 +208,10 @@ export function ToolColumn({ scope, className, children }: { scope: string; clas
     const next = order.filter((other) => other !== id);
     next.splice(Math.max(0, Math.min(to, next.length)), 0, id);
     saveOrder(next);
+  };
+  const moveSection = (id: string, index: number) => {
+    const next = moveInOrder(order, id, index);
+    if (next !== order) saveOrder(next);
   };
   const solo = useSettingsStore((s) => !!s.appSettings?.toolLayout?.solo?.[scope]);
   const columnTitles = () =>
@@ -218,19 +256,23 @@ export function ToolColumn({ scope, className, children }: { scope: string; clas
           ]
         : []),
       ...extra,
-      {
-        label: t('studio.develop.layout.moveUp'),
-        icon: ArrowUp,
-        disabled: at <= 0,
-        onClick: () => move(id, at - 1)
-      },
-      {
-        label: t('studio.develop.layout.moveDown'),
-        icon: ArrowDown,
-        disabled: at >= order.length - 1,
-        onClick: () => move(id, at + 1)
-      },
-      { type: OPTION_SEPARATOR },
+      ...(!develop
+        ? [
+            {
+              label: t('studio.develop.layout.moveUp'),
+              icon: ArrowUp,
+              disabled: at <= 0,
+              onClick: () => move(id, at - 1)
+            },
+            {
+              label: t('studio.develop.layout.moveDown'),
+              icon: ArrowDown,
+              disabled: at >= order.length - 1,
+              onClick: () => move(id, at + 1)
+            },
+            { type: OPTION_SEPARATOR }
+          ]
+        : []),
       {
         label: t('studio.develop.layout.expandAll'),
         icon: ChevronsUpDown,
@@ -246,13 +288,17 @@ export function ToolColumn({ scope, className, children }: { scope: string; clas
         checked: solo,
         onClick: () => setSolo(!solo, title)
       },
-      { type: OPTION_SEPARATOR },
-      {
-        label: t('studio.develop.layout.restoreOrderMenu'),
-        icon: RotateCcw,
-        disabled: !stored,
-        onClick: () => saveOrder(null)
-      }
+      ...(!develop
+        ? [
+            { type: OPTION_SEPARATOR },
+            {
+              label: t('studio.develop.layout.restoreOrderMenu'),
+              icon: RotateCcw,
+              disabled: !stored,
+              onClick: () => saveOrder(null)
+            }
+          ]
+        : [])
     ];
     showContextMenu(keyboard ? rect.left : e.clientX, keyboard ? rect.bottom : e.clientY, options, {
       focusFirst: keyboard
@@ -331,12 +377,14 @@ export function ToolColumn({ scope, className, children }: { scope: string; clas
   const context = useMemo(
     () => ({
       scope,
+      arranging,
+      develop,
       menu: (e: React.MouseEvent | React.KeyboardEvent, resetThis?: () => void, extra?: Option[]) =>
         menuRef.current(e, resetThis, extra),
       solo,
       openOnly: (title: string) => openOnlyRef.current(title)
     }),
-    [scope, solo]
+    [scope, solo, arranging, develop]
   );
   return (
     <ToolColumnContext.Provider value={context}>
@@ -344,18 +392,27 @@ export function ToolColumn({ scope, className, children }: { scope: string; clas
         ref={ref}
         className={`studio-tool-column ${className ?? ''} ${drag ? 'is-sorting' : ''}`}
         data-tool-column={scope}
-        onPointerDown={onPointerDown}
+        onPointerDown={develop ? undefined : onPointerDown}
         onPointerDownCapture={(e) => {
           const id = slotOf(e.target as Element)?.dataset.toolSlot;
           if (id) pressedSlot = `${scope}/${id}`;
         }}
       >
-        {shown.map((id) => (
-          <div key={id} data-tool-slot={id} className={`studio-tool-slot ${drag?.id === id ? 'is-dragged' : ''}`}>
-            <ToolSlotContent frozen={frozen(id)}>{byId.get(id)}</ToolSlotContent>
+        {shown.map((id, index) => (
+          <div
+            key={id}
+            data-tool-slot={id}
+            className={`studio-tool-slot ${drag?.id === id ? 'is-dragged' : ''}`}
+            {...(arranging ? orderDropTarget(scope, index, moveSection) : {})}
+          >
+            <SectionOrderContext.Provider
+              value={arranging ? { list: scope, id, index, order, move: moveSection } : null}
+            >
+              <ToolSlotContent frozen={!arranging && frozen(id)}>{byId.get(id)}</ToolSlotContent>
+            </SectionOrderContext.Provider>
           </div>
         ))}
-        {stored && (
+        {!develop && stored && (
           <button
             type="button"
             className="studio-text-button studio-tool-order-reset"

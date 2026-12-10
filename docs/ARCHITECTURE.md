@@ -829,6 +829,11 @@ under the store's write lock, written with the same atomic helper and format as 
 workers; the frontend sends its saves in order (`src/store/libraryFiles.ts`) and quitting waits for them. Its
 `README.md` has the lock policy (`state::lock::lock_recover`) and the lock order.
 
+Develop tool and slider order lives in the app settings under `toolLayout`. Section order is per tab.
+Slider order follows the stable tool title and optional control group, so the same tool can use the
+same order for a photo and a layer. Give each sortable `AdjustmentControl` a stable key and use
+`ToolSliderOrder` for grouped controls inside a compound tool. Keep keys independent of translations.
+
 ADR 0009 moves AI/tether only when a consumer outside the app needs them, by its move-don't-rewrite method and
 byte-identical-export gate.
 

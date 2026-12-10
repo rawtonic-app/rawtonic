@@ -3699,11 +3699,16 @@
         "toggle": "Afficher/masquer {{name}}"
       },
       "layout": {
+        "arrange": "Réorganiser les curseurs…",
+        "arrangeHint": "Déplacez les sections et les curseurs avec les poignées ou les flèches.",
         "collapseAll": "Réduire tous les outils",
+        "done": "Terminé",
         "expandAll": "Développer tous les outils",
+        "menu": "Menu du panneau d’outils",
         "moveDown": "Descendre",
         "moveUp": "Monter",
         "oneOpen": "Mode Solo",
+        "restoreAll": "Rétablir l’ordre par défaut",
         "restoreOrder": "Rétablir l'ordre par défaut",
         "restoreOrderMenu": "Rétablir l'ordre par défaut des outils",
         "restoreOrderTitle": "Remettre les outils dans leur ordre d'origine"

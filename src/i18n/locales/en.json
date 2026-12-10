@@ -3537,11 +3537,16 @@
         "toggle": "Toggle {{name}}"
       },
       "layout": {
+        "arrange": "Arrange sliders…",
+        "arrangeHint": "Drag the handles or use the arrows to move sections and sliders.",
         "collapseAll": "Collapse All Tools",
+        "done": "Done",
         "expandAll": "Expand All Tools",
+        "menu": "Tool panel menu",
         "moveDown": "Move Down",
         "moveUp": "Move Up",
         "oneOpen": "Solo Mode",
+        "restoreAll": "Restore default order",
         "restoreOrder": "Restore default tool order",
         "restoreOrderMenu": "Restore Default Tool Order",
         "restoreOrderTitle": "Put the tools back in their original order"
