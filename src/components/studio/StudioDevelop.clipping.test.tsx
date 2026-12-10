@@ -17,10 +17,12 @@ setupDevelopTest();
 
 // A track 112 px wide: 100 px of thumb travel (12 px thumb), its centre at y = 10.
 const box = { left: -1.5, top: 0, width: 112, height: 20 } as DOMRect;
-// The Light tool's sliders (Color grading has its own Highlights and Shadows).
+// Color grading has its own Highlights and Shadows.
+const dynamicRange = () => document.querySelector<HTMLElement>('[data-tool-title="Dynamic range"]')!;
 const slider = (name: string) => {
-  const light = screen.getByRole('slider', { name: 'Exposure' }).closest('details') ?? document.body;
-  const element = within(light as HTMLElement).getByRole('slider', { name }) as HTMLInputElement;
+  const element = (name === 'Exposure' ? screen : within(dynamicRange())).getByRole('slider', {
+    name
+  }) as HTMLInputElement;
   vi.spyOn(element, 'getBoundingClientRect').mockReturnValue(box);
   element.setPointerCapture = vi.fn();
   return element;
@@ -108,8 +110,7 @@ describe('Option-drag clipping view on the tone sliders (CLP1)', () => {
   it('ends the view when a held label is let go without a scrub', () => {
     mount();
     openGroups();
-    const light = screen.getByRole('slider', { name: 'Exposure' }).closest('details') as HTMLElement;
-    const label = within(light).getByText('Whites');
+    const label = within(dynamicRange()).getByText('Whites');
     label.setPointerCapture = vi.fn();
     // Pressed and held still (no scrub yet), Option pressed, then the mouse let go first.
     fireEvent.pointerDown(label, { button: 0, clientX: 10, pointerId: 7 });
@@ -126,8 +127,7 @@ describe('Option-drag clipping view on the tone sliders (CLP1)', () => {
     useEditorStore.setState((state) => ({ adjustments: { ...state.adjustments, whites: 30 } }));
     mount();
     openGroups();
-    const light = screen.getByRole('slider', { name: 'Exposure' }).closest('details') as HTMLElement;
-    const label = within(light).getByText('Whites');
+    const label = within(dynamicRange()).getByText('Whites');
     label.setPointerCapture = vi.fn();
     const row = label.closest('.adjustment-control')!;
     fireEvent.pointerDown(label, { button: 0, clientX: 10, pointerId: 9 });
