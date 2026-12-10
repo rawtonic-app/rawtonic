@@ -182,7 +182,7 @@ describe('recorded behaviour worth a second look', () => {
       for (const name of ['null', 'empty', 'frame-only', 'lens-profile-only']) {
         // A Reset recipe keeps its own frame (version 3); the others take the newest.
         const sourceFrameVersion = name === 'frame-only' ? 3 : SOURCE_FRAME_VERSION;
-        expect(saved(`raw.${name}`)).toMatchObject({ renderVersion: 26, sourceFrameVersion, toneVersion: 27 });
+        expect(saved(`raw.${name}`)).toMatchObject({ renderVersion: 26, sourceFrameVersion, toneVersion: 28 });
       }
     }
   );

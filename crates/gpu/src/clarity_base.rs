@@ -227,14 +227,83 @@ pub(super) struct ClarityBasePasses {
     shadows: Arc<frame_supersession::LazyPass<Result<ShadowsPass, String>>>,
 }
 
-/// Raised Shadows' level of tone version 27 (`shaders/shadows_level.wgsl`).
+/// Raised Shadows' level of tone version 27 (`shaders/shadows_level.wgsl`)
+/// and version 28 (`shadows_level_v28_source`, without version 27's step
+/// and near-clip bounds).
 pub(super) struct ShadowsPass {
     bgl: wgpu::BindGroupLayout,
     pipeline: wgpu::ComputePipeline,
+    pipeline_v28: wgpu::ComputePipeline,
     params: wgpu::Buffer,
     /// The level fields' reduction in its histogram form
     /// (`histogram_levels_source`), on `LevelPasses::reduce_bgl`.
     reduce: wgpu::ComputePipeline,
+}
+
+/// `shaders/shadows_level.wgsl` for tone version 28:
+/// - drops version 27's `STEP_FROM..STEP_TO` and `LIGHT_FROM..LIGHT_TO`
+///   bounds on the dark-area level so dark areas lift cleanly up to their
+///   edge even beside light near the clip;
+/// - reads `majority` at the denoised own level `from_own` instead of noisy
+///   `own_level` (so high-ISO noise does not drop `majority` beside bright
+///   edges) and lowers `MAJORITY_FROM..MAJORITY_TO` to `0.21..0.35` so
+///   dark areas (`>= 24 px` wide) lift cleanly up to their edges while thin
+///   dark detail (`<= 12 px`, twigs/text) keeps `from_fine`.
+///
+/// Replaced in the text rather than switched by a uniform so version 27
+/// compiles `shadows_level.wgsl` unchanged and stays byte for byte
+/// (notes: G02, benchmark-results/shc2-2026-12-10).
+fn shadows_level_v28_source() -> Result<String, String> {
+    const CHANGES: [(&str, &str); 2] = [
+        (
+            "const MAJORITY_FROM: f32 = 0.3;\nconst MAJORITY_TO: f32 = 0.5;\n",
+            "const MAJORITY_FROM: f32 = 0.21;\nconst MAJORITY_TO: f32 = 0.35;\n",
+        ),
+        (
+            concat!(
+                "    let majority = smoothstep(MAJORITY_FROM, MAJORITY_TO, share_below(own_level + MARGIN));\n",
+                "    // The fine level moves up freely and down (a larger lift) only where a\n",
+                "    // good share of the surroundings is as dark as it: inside thin dark\n",
+                "    // detail on a light ground the fine level lies above the detail's own\n",
+                "    // pixels, which are then the only surroundings near it, and following\n",
+                "    // them would lift the detail's middle more than its border (review r1:\n",
+                "    // the rim inside a 12 px bar 1.07 → 1.16 L*). The share is taken at the\n",
+                "    // fine level, not the pixel's own: at the own level it follows the\n",
+                "    // pixel's noise (a 1.6 L* turn in a dark ground at ISO 6400).\n",
+                "    let moved = offsets(fine_level);\n",
+                "    let lowering = smoothstep(MAJORITY_FROM, MAJORITY_TO, share_below(fine_level + MARGIN));\n",
+                "    let from_fine = fine_level + max(moved, 0.0) + lowering * min(moved, 0.0);\n",
+                "    // The pixel's own level is read twice: the first reading is nearer the\n",
+                "    // mean level of the pixel's side, so the second follows the pixel's\n",
+                "    // noise less.\n",
+                "    let first = own_level + offsets(own_level);\n",
+                "    let from_own = first + offsets(first);\n",
+                "    let step = light_step(own_level);\n",
+                "    let strong = smoothstep(STEP_FROM, STEP_TO, step)\n",
+                "        * (1.0 - smoothstep(LIGHT_FROM, LIGHT_TO, own_level + step));\n",
+                "    let level = from_fine - majority * strong * max(from_fine - from_own, 0.0);\n",
+            ),
+            concat!(
+                "    let moved = offsets(fine_level);\n",
+                "    let lowering = smoothstep(0.3, 0.5, share_below(fine_level + MARGIN));\n",
+                "    let from_fine = fine_level + max(moved, 0.0) + lowering * min(moved, 0.0);\n",
+                "    let first = own_level + offsets(own_level);\n",
+                "    let from_own = first + offsets(first);\n",
+                "    let majority = smoothstep(MAJORITY_FROM, MAJORITY_TO, share_below(from_own + MARGIN));\n",
+                "    let level = from_fine - majority * max(from_fine - from_own, 0.0);\n",
+            ),
+        ),
+    ];
+    let mut source = include_str!("shaders/shadows_level.wgsl").to_owned();
+    for (from, to) in CHANGES {
+        if source.matches(from).count() != 1 {
+            return Err(format!(
+                "shadows_level.wgsl: expected tone version 27 text once: {from}"
+            ));
+        }
+        source = source.replacen(from, to, 1);
+    }
+    Ok(source)
 }
 
 /// `shaders/clarity_levels.wgsl` in its histogram form (`LevelShape::
@@ -274,6 +343,11 @@ impl ShadowsPass {
             device,
             "Shadows Level Shader",
             include_str!("shaders/shadows_level.wgsl"),
+        )?;
+        let module_v28 = create_shader(
+            device,
+            "Shadows Level V28 Shader",
+            &shadows_level_v28_source()?,
         )?;
         let reduce_module = create_shader(
             device,
@@ -325,9 +399,22 @@ impl ShadowsPass {
             },
             CompileWeight::Tiny,
         )?;
+        let pipeline_v28 = create_compute_pipeline(
+            device,
+            &wgpu::ComputePipelineDescriptor {
+                label: Some("Shadows Level V28"),
+                layout: Some(&layout),
+                module: &module_v28,
+                entry_point: Some("shadows_level"),
+                compilation_options: Default::default(),
+                cache: None,
+            },
+            CompileWeight::Tiny,
+        )?;
         Ok(Self {
             bgl,
             pipeline,
+            pipeline_v28,
             reduce,
             params: device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("Shadows Level Params"),
@@ -356,6 +443,7 @@ impl ShadowsPass {
         tonal: &wgpu::TextureView,
         small: &wgpu::TextureView,
         output: &wgpu::TextureView,
+        unbounded: bool,
     ) {
         let params = Params {
             tile_x: tile.0,
@@ -385,7 +473,11 @@ impl ShadowsPass {
         let mut encoder = device.create_command_encoder(&Default::default());
         {
             let mut pass = encoder.begin_compute_pass(&Default::default());
-            pass.set_pipeline(&self.pipeline);
+            pass.set_pipeline(if unbounded {
+                &self.pipeline_v28
+            } else {
+                &self.pipeline
+            });
             pass.set_bind_group(0, &bind_group, &[]);
             pass.dispatch_workgroups(size.0.div_ceil(16), size.1.div_ceil(16), 1);
         }
@@ -1075,6 +1167,18 @@ mod tests {
         let differing = base.lines().filter(|line| !form.contains(line)).count();
         assert_eq!(differing, 2);
         assert_eq!(form.lines().count(), base.lines().count() + 1);
+    }
+
+    #[test]
+    fn shadows_level_v28_drops_bounds() {
+        let form = shadows_level_v28_source().unwrap();
+        assert!(form.contains("const MAJORITY_FROM: f32 = 0.21;"));
+        assert!(form.contains("const MAJORITY_TO: f32 = 0.35;"));
+        assert!(form.contains("share_below(from_own + MARGIN)"));
+        assert!(
+            form.contains("let level = from_fine - majority * max(from_fine - from_own, 0.0);")
+        );
+        assert!(!form.contains("let strong ="));
     }
 
     /// No texture of the field (version 4's or the level fields) is larger

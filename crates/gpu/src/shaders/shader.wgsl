@@ -100,6 +100,10 @@ override SHADOWS_EXPOSURE_V26: bool = false;
 // only for recipes of that version that raise Shadows
 // (gpu_processing.rs `SHADOWS_V27_FEATURE`).
 override SHADOWS_V27: bool = false;
+// Tone version 28's raised Shadows gain (`shadows_v28_gain`), compiled
+// only for recipes of that version that raise Shadows
+// (gpu_processing.rs `SHADOWS_V28_FEATURE`).
+override SHADOWS_V28: bool = false;
 // Colour mixer response 2 or 3 (`apply_hsl_panel_v2`, `apply_hsl_panel_v3`)
 // with a slider moved, for the same reason (gpu_processing.rs
 // `HSL_V2_FEATURE`).
@@ -3252,6 +3256,181 @@ fn shadows_v20_gain(level: f32, tonal: f32, pixel: f32, sh: f32, bl: f32, fade: 
     return max(own * exp2(min(max(at_pixel, bound) - at_level, 0.0)), at_shadows_0);
 }
 
+// Tone version 28 (notes: G02, benchmark-results/shc2-2026-12-10): brings
+// raised Shadows closer to Camera Raw in the deepest tones and across the
+// shadows while keeping the dark-area level unbounded beside light near the
+// clip (`clarity_base.rs` `shadows_level_v28_source`). Four linked changes
+// in one isolated gain path (compiled only where `SHADOWS_V28` is set, so
+// older recipes compile and render byte-identically):
+// - Deep-shadow toe lift above +50 (`CR_TOE_SHADOWS_V28_EXTRA`, quadratic
+//   from +50 to +100), combined as `max(blacks_toe, extra)` with Blacks + so
+//   raised Blacks does not double-count it (and raising either slider stays
+//   monotonic).
+// - Softer mid-shadow reach above +50 (`CR_SHADOWS_V28_REACH`) and gentler
+//   midtone cut (`SH_V28_MID_CUT = 0.32` vs 0.40), reducing the +4..5 L*
+//   over-lift in L* 10–40 and preserving coarse contrast across shadowed
+//   hair and faces.
+// - Frame-median luminance adaptation (`CR_SHADOWS_V28_MED_RAISE` with
+//   clamped `image_key_median` offset `cr_med_offset`) sharing key weight
+//   with `CR_SHADOWS_V28_KEY_RAISE`, and smooth non-zero key/range/median
+//   adaptation down into the toe (`u = -1..-0.5`) instead of version 1–27's
+//   zero cliff at the black point.
+const CR_MED0: f32 = 3.8;
+const CR_MED_LOW: f32 = 2.0;
+const CR_MED_HIGH: f32 = 1.0;
+const SH_V28_MID_CUT: f32 = 0.32;
+const CR_SHADOWS_V28_REACH = array<f32, 14>(0.0, 0.0, 0.08, 0.165, 0.29, 0.50, 0.48, 0.27, 0.185, 0.105, 0.031, 0.012, 0.0, 0.0);
+const CR_SHADOWS_V28_KEY_RAISE = array<f32, 17>(0.02, 0.02, 0.08, 0.17, 0.19, 0.20, 0.22, 0.24, 0.20, 0.20, 0.17, 0.14, 0.08, 0.08, 0.03, 0.0, 0.0);
+const CR_SHADOWS_V28_MED_RAISE = array<f32, 17>(0.06, 0.07, 0.08, 0.09, 0.09, 0.09, 0.09, 0.09, 0.08, 0.07, 0.06, 0.04, 0.02, 0.01, 0.0, 0.0, 0.0);
+const CR_SHADOWS_V28_RANGE_RAISE = array<f32, 17>(0.04, 0.06, 0.12, 0.20, 0.16, 0.12, 0.11, 0.09, 0.10, 0.07, 0.04, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+const CR_TOE_SHADOWS_V28_EXTRA = array<f32, 13>(0.85, 0.72, 0.48, 0.20, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+
+fn cr_med_offset() -> f32 {
+    let m = adjustments.global.image_key_median;
+    if (m <= 0.0) {
+        return 0.0;
+    }
+    let km = log2(max(m, 1e-6)) + adjustments.global.baseline_exposure - log2(CAMERA_RAW_BLACK_NEUTRAL);
+    return clamp(km - CR_MED0, -CR_MED_LOW, CR_MED_HIGH);
+}
+
+fn cr_shadows_v28_reach(i: u32, f: f32, shadows: f32) -> f32 {
+    let r = (shadows - 0.5) * 2.0;
+    return mix(CR_SHADOWS_V28_REACH[i], CR_SHADOWS_V28_REACH[i + 1u], f) * r * r;
+}
+
+fn cr_toe_shadows_v28_extra(p: vec2<f32>, shadows: f32) -> f32 {
+    if (shadows <= 0.5) {
+        return 0.0;
+    }
+    let r = (shadows - 0.5) * 2.0;
+    let i = u32(p.x);
+    return mix(CR_TOE_SHADOWS_V28_EXTRA[i], CR_TOE_SHADOWS_V28_EXTRA[i + 1u], p.y) * r * r;
+}
+
+fn cr_wide_v28(p: vec2<f32>, table: u32) -> f32 {
+    let i = u32(p.x);
+    if (table == 0u) {
+        return mix(CR_SHADOWS_V28_KEY_RAISE[i], CR_SHADOWS_V28_KEY_RAISE[i + 1u], p.y);
+    }
+    if (table == 1u) {
+        return mix(CR_SHADOWS_V28_RANGE_RAISE[i], CR_SHADOWS_V28_RANGE_RAISE[i + 1u], p.y);
+    }
+    return mix(CR_SHADOWS_V28_MED_RAISE[i], CR_SHADOWS_V28_MED_RAISE[i + 1u], p.y);
+}
+
+fn camera_raw_shadows_blacks_gain_v28_unordered(level_luma: f32, sh: f32, bl: f32) -> f32 {
+    let shadows = clamp(sh * 1.2, 0.0, 1.0);
+    let blacks = clamp(bl * 0.4, -1.0, 1.0);
+    let ls = camera_raw_level_slope(level_luma);
+    let g = cr_grid(ls.x);
+    let i = u32(g.x);
+    var delta = 0.0;
+    var raise = mix(CR_SHADOWS_RAISE[i], CR_SHADOWS_RAISE[i + 1u], g.y) * pow(shadows, CR_SHADOWS_RAISE_EXPONENT);
+    if (shadows > 0.5) {
+        raise += cr_shadows_v28_reach(i, g.y, shadows);
+    }
+    if (blacks > 0.0) {
+        raise += mix(CR_BLACKS_RAISE[i], CR_BLACKS_RAISE[i + 1u], g.y) * pow(blacks, CR_BLACKS_RAISE_EXPONENT);
+    } else if (blacks < 0.0) {
+        delta += mix(CR_BLACKS_LOWER[i], CR_BLACKS_LOWER[i + 1u], g.y) * pow(-blacks, CR_BLACKS_LOWER_EXPONENT);
+    }
+    let slope = max(ls.y, 0.3);
+    let p = cr_toe_position(level_luma);
+    var tb = 0.0;
+    if (blacks > 0.0) {
+        tb = cr_toe_blacks(p, blacks);
+    }
+    var toe = cr_toe_shadows(p, shadows) + max(tb, cr_toe_shadows_v28_extra(p, shadows));
+    let fade = 1.0 - max(-blacks, 0.0);
+    toe *= fade * fade * fade;
+    var lift = cr_with_toe(raise / slope, toe);
+    let q = cr_wide_position(level_luma);
+    let key = cr_key_offset();
+    let adapted = cr_wide_v28(q, 0u) * pow(shadows, CR_KEY_RAISE_EXPONENT) * key.x
+        + cr_wide_v28(q, 1u) * pow(shadows, CR_RANGE_RAISE_EXPONENT) * key.y
+        + cr_wide_v28(q, 2u) * pow(shadows, CR_KEY_RAISE_EXPONENT) * cr_med_offset()
+        + cr_two_point(cr_wide(q, 5u), cr_wide(q, 6u), shadows);
+    lift = max(lift + adapted, CR_ADAPT_KEEP * lift);
+    return exp2(lift + delta / slope);
+}
+
+fn camera_raw_shadows_blacks_gain_v28(level_luma: f32, sh: f32, bl: f32) -> f32 {
+    var levels = array<f32, 3>(level_luma, 0.0, 0.0);
+    var rises = array<f32, 3>(0.0, 0.0, 0.0);
+    var n = 1u;
+    let bottom = cr_toe_bottom_level();
+    if (bottom > 0.0 && level_luma > bottom) {
+        if (bl < 0.0) {
+            levels[1] = bottom;
+            rises[1] = 0.0;
+            levels[2] = cr_toe_top_level();
+            rises[2] = CR_ORDER_RISE_TOE;
+            n = 3u;
+        }
+        if (bl > 0.0) {
+            levels[1] = camera_raw_black() * CR_TOE_LAST_SEGMENT / exp2(adjustments.global.baseline_exposure);
+            rises[1] = CR_ORDER_RISE_TOE;
+            levels[2] = cr_curve_level(CR_RAISE_PEAK_DISPLAY);
+            rises[2] = CR_ORDER_RISE_TOE;
+            n = 3u;
+        }
+    }
+    var gain = 0.0;
+    for (var k = 0u; k < n; k = k + 1u) {
+        let g = camera_raw_shadows_blacks_gain_v28_unordered(levels[k], sh, bl);
+        if (k == 0u) {
+            gain = g;
+        } else {
+            gain = max(gain, cr_order_gain(level_luma, levels[k], g, rises[k]));
+        }
+    }
+    return gain;
+}
+
+fn shadows_v28_mid_gain(level_luma: f32, sh: f32, bl: f32, fade: f32) -> f32 {
+    let gain = camera_raw_shadows_blacks_gain_v28(level_luma, sh, bl);
+    var blacks_log = 0.0;
+    if (bl != 0.0) {
+        blacks_log = log2(max(camera_raw_shadows_blacks_gain(level_luma, 0.0, bl), 1e-9));
+    }
+    let shadows_log = log2(max(gain, 1e-9)) - blacks_log;
+    if (shadows_log <= 0.0) {
+        return gain;
+    }
+    let display = camera_raw_level_slope(level_luma).x;
+    let cut = SH_V28_MID_CUT * smoothstep(SH_V13_MID_FROM, SH_V13_MID_TO, display) * fade;
+    return exp2(blacks_log + shadows_log * (1.0 - cut));
+}
+
+fn shadows_v28_gain(level: f32, tonal: f32, pixel: f32, sh: f32, bl: f32, fade: f32) -> f32 {
+    let gain = shadows_v28_mid_gain(level, sh, bl, fade);
+    var blacks_level = 0.0;
+    var blacks_tonal = 0.0;
+    var blacks_pixel = 0.0;
+    var at_shadows_0 = 0.0;
+    if (bl != 0.0) {
+        blacks_level = log2(max(camera_raw_shadows_blacks_gain(level, 0.0, bl), 1e-9));
+        at_shadows_0 = camera_raw_shadows_blacks_gain(tonal, 0.0, bl);
+        blacks_tonal = log2(max(at_shadows_0, 1e-9));
+        blacks_pixel = log2(max(camera_raw_shadows_blacks_gain(pixel, 0.0, bl), 1e-9));
+    }
+    let own = gain * exp2(blacks_tonal - blacks_level);
+    if (pixel <= level) {
+        return max(own, at_shadows_0);
+    }
+    let at_level = log2(max(gain, 1e-9)) - blacks_level;
+    let above = log2(pixel / max(cr_curve_level(SH_V20_FROM), 1e-6));
+    let q = clamp(above + SH_V20_SOFT, 0.0, 2.0 * SH_V20_SOFT);
+    let rise = select(q * q / (4.0 * SH_V20_SOFT), above, above >= SH_V20_SOFT);
+    let bound = min(at_level - (1.0 - SH_V20_KEEP) * rise, log2(max(cr_curve_level(SH_V20_TO), 1e-6) / pixel) - blacks_tonal);
+    if (bound >= at_level) {
+        return max(own, at_shadows_0);
+    }
+    let at_pixel = log2(max(shadows_v28_mid_gain(pixel, sh, bl, fade), 1e-9)) - blacks_pixel;
+    return max(own * exp2(min(max(at_pixel, bound) - at_level, 0.0)), at_shadows_0);
+}
+
 // Tone version 23 (notes: G02, G05, benchmark-results/hsb1-2026-11-24):
 // raised Shadows' gain gets a per-pixel anchor term. Version 20's gain is
 // read at smooth levels, so it lifts a dark pixel by its surroundings' lift
@@ -4309,7 +4488,12 @@ fn apply_tonal_adjustments_v20(
         }
         // Version 13: no texture boost (the level stays version 6's wide
         // one), and less lift in the midtones (shadows_v13_gain).
-        var gain = shadows_v20_gain(level_luma * exposure_gain, tonal_level * exposure_gain, safe_pixel_luma, sh, bl, fade);
+        var gain: f32;
+        if (SHADOWS_V28 && sh > 0.0 && adjustments.global.tone_version > 27.5) {
+            gain = shadows_v28_gain(level_luma * exposure_gain, tonal_level * exposure_gain, safe_pixel_luma, sh, bl, fade);
+        } else {
+            gain = shadows_v20_gain(level_luma * exposure_gain, tonal_level * exposure_gain, safe_pixel_luma, sh, bl, fade);
+        }
         // Apart from the line above, so pipelines without ANCHOR_V23
         // compile the code they always had.
         if (ANCHOR_V23 && adjustments.global.tone_version > 22.5) {

@@ -2530,7 +2530,11 @@ fn black_bands(lab: &LabImage) -> Vec<([f64; 2], f64)> {
 /// (8-24 px band 0.43 → 0.51 L*; 0.62 at Shadows 0), so the reference's
 /// ratio fell from 0.18 to 0.15, while the dark bands' own chroma and
 /// luminance bands stayed within 0.5 % (0.2 % band: chroma 0.404 → 0.405,
-/// luminance 1.079 → 1.080).
+/// luminance 1.079 → 1.080). Tone version 28 (SHC2) raised the 2.0 % band's
+/// ratio (3.29 → 3.76) through its luminance band alone (8-24 px luminance
+/// 1.355 → 1.192 L* while chroma stayed 0.652 → 0.660 L* and a* stayed
+/// −3.11): without version 27's step bound the 2.0 % band follows the
+/// finer `from_own` level.
 const BLACK_KNOWN: &[(&str, &str, usize, &str, f64)] = &[
     ("BLKB1", "defaults", 0, "chroma band", 3.12),
     ("BLKB1", "defaults", 1, "chroma band", 1.71),
@@ -2540,7 +2544,7 @@ const BLACK_KNOWN: &[(&str, &str, usize, &str, f64)] = &[
     ("BLKB1", "shadows +100 / blacks +30", 0, "chroma band", 2.51),
     ("BLKB1", "shadows +100 / blacks +30", 2, "chroma band", 1.78),
     ("BLKB1", "shadows +100 / blacks +30", 3, "a*", 3.11),
-    ("BLKB1", "shadows +100 / blacks +30", 3, "chroma band", 3.29),
+    ("BLKB1", "shadows +100 / blacks +30", 3, "chroma band", 3.76),
 ];
 
 /// Lifted high-ISO blacks stay neutral and grain-like (BLKB1, VAUD2 F5):

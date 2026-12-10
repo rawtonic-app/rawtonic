@@ -8677,9 +8677,17 @@ pub const TONE_VERSION_KEY: &str = "toneVersion";
 /// figure against a light ground falls to a quarter (2.4 → 0.6 L* at +100 on
 /// the reported photo), and tones near each other keep more of their
 /// contrast (notes: benchmark-results/shc1-2026-12-10).
+/// 28 (2026-12-10) brings raised Shadows closer to Camera Raw in the deepest
+/// tones and across the shadows: adds a deep-shadow toe lift above +50 (taken
+/// as the union with Blacks' toe so Blacks + does not double-count it),
+/// softens the mid-shadow reach and midtone cut above +50, adapts to the
+/// frame's median luminance alongside p90 and range (also below the black
+/// point), and drops version 27's step and near-clip bounds on the dark-area
+/// level so dark subjects lift cleanly up to their edge even beside light
+/// near the clip (notes: benchmark-results/shc2-2026-12-10).
 /// New edits record it; recipes without the key keep version 1, the
 /// response they were made with.
-pub const TONE_VERSION: u64 = 27;
+pub const TONE_VERSION: u64 = 28;
 
 /// Whites up to tone version 16: the slider value is the amount.
 pub fn whites_amount_v1(value: f64) -> f64 {

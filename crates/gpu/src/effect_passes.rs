@@ -1050,7 +1050,7 @@ mod tests {
         for layer_sums in [false, true] {
             for base in [0, TERMS_FEATURES] {
                 let own = module(base, layer_sums);
-                for bit in (0..40).map(|bit| 1usize << bit) {
+                for bit in (0..41).map(|bit| 1usize << bit) {
                     if bit & TERMS_FEATURES == 0 {
                         let other = module(base | bit, layer_sums);
                         assert!(
