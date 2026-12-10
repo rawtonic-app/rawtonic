@@ -1996,14 +1996,35 @@ export default function StudioDevelop() {
               copy={photoOnly([
                 ['exposure', t('studio.develop.sliders.exposure')],
                 ['contrast', t('studio.develop.sliders.contrast')],
+                ['brightness', t('studio.develop.sliders.brightness')]
+              ])}
+              onReset={() => reset(['exposure', 'contrast', 'brightness'])}
+            >
+              {control(t('studio.develop.sliders.exposure'), 'exposure', -5, 5, 0.01)}
+              {control(t('studio.develop.sliders.contrast'), 'contrast')}
+              {control(
+                t('studio.develop.sliders.brightness'),
+                'brightness',
+                BRIGHTNESS_CONTROL.min,
+                BRIGHTNESS_CONTROL.max,
+                BRIGHTNESS_CONTROL.step
+              )}
+            </ToolGroup>
+          )}
+          {inTab('all', 'layers') && (
+            <ToolGroup
+              key="dynamicRange"
+              title="Dynamic range"
+              label={t('studio.develop.groups.dynamicRange')}
+              toggle={toolSwitch('basic')}
+              copy={photoOnly([
                 ['highlights', t('studio.develop.sliders.highlights')],
                 ['shadows', t('studio.develop.sliders.shadows')],
                 ['whites', t('studio.develop.sliders.whites')],
-                ['blacks', t('studio.develop.sliders.blacks')],
-                ['brightness', t('studio.develop.sliders.brightness')]
+                ['blacks', t('studio.develop.sliders.blacks')]
               ])}
               onReset={() => {
-                const keys = ['exposure', 'contrast', 'brightness', 'highlights', 'shadows', 'whites', 'blacks'];
+                const keys = ['highlights', 'shadows', 'whites', 'blacks'];
                 if (layer) return reset(keys);
                 // The photo's tone-slider response goes back to a new edit's,
                 // unless its layers render with the photo's own
@@ -2027,19 +2048,10 @@ export default function StudioDevelop() {
                 });
               }}
             >
-              {control(t('studio.develop.sliders.exposure'), 'exposure', -5, 5, 0.01)}
-              {control(t('studio.develop.sliders.contrast'), 'contrast')}
               {control(t('studio.develop.sliders.highlights'), 'highlights')}
               {control(t('studio.develop.sliders.shadows'), 'shadows')}
               {control(t('studio.develop.sliders.whites'), 'whites')}
               {control(t('studio.develop.sliders.blacks'), 'blacks')}
-              {control(
-                t('studio.develop.sliders.brightness'),
-                'brightness',
-                BRIGHTNESS_CONTROL.min,
-                BRIGHTNESS_CONTROL.max,
-                BRIGHTNESS_CONTROL.step
-              )}
             </ToolGroup>
           )}
           {/* For a layer Exposure comes first (dodge and burn, Lightroom's

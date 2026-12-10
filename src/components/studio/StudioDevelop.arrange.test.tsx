@@ -22,8 +22,8 @@ function arrange() {
   fireEvent.click(screen.getByRole('button', { name: 'Arrange sliders…' }));
 }
 
-function exposureSliders() {
-  return [...document.querySelectorAll('[data-tool-title="Exposure"] input[type="range"]')].map((el) =>
+function sliders(title: string) {
+  return [...document.querySelectorAll(`[data-tool-title="${title}"] input[type="range"]`)].map((el) =>
     el.getAttribute('aria-label')
   );
 }
@@ -83,33 +83,72 @@ describe('Develop arrangement', () => {
     expect(saved.toolLayout?.order?.['develop:all']).toBeTruthy();
 
     view.unmount();
-    // A removed key is ignored and an unknown-to-the-preference key is inserted
-    // after its standard predecessor.
+    useSettingsStore.setState({ appSettings: saved });
+    mount();
+    expect(sliders('Exposure')).toEqual(['Contrast', 'Exposure', 'Brightness']);
+    arrange();
+    fireEvent.click(screen.getByRole('button', { name: 'Restore default order' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Done' }));
+    expect(sliders('Exposure')).toEqual(['Exposure', 'Contrast', 'Brightness']);
+    expect(sliders('Dynamic range')).toEqual(['Highlights', 'Shadows', 'Whites', 'Blacks']);
+    await act(settingsSavesSettled);
+  });
+
+  it('splits the old Exposure order when loading a saved layout and keeps the new orders independent', async () => {
+    const exposureScope = JSON.stringify(['Exposure', null]);
+    const dynamicScope = JSON.stringify(['Dynamic range', null]);
     useSettingsStore.setState({
       appSettings: {
-        ...saved,
+        lastRootPath: null,
         toolLayout: {
-          ...saved.toolLayout,
+          order: { 'develop:all': ['presence', 'exposure', 'effects'] },
           sliderOrder: {
-            [sliderScope]: ['old', 'contrast', 'exposure', 'highlights', 'shadows', 'blacks', 'brightness']
+            [exposureScope]: ['old', 'blacks', 'contrast', 'shadows', 'brightness', 'highlights', 'shadows', 'exposure']
           }
         }
       }
     });
-    mount();
-    expect(exposureSliders()).toEqual([
-      'Contrast',
-      'Exposure',
-      'Highlights',
-      'Shadows',
-      'Whites',
-      'Blacks',
-      'Brightness'
-    ]);
+    const { container } = mount();
+    const exposure = container.querySelector('[data-tool-slot="exposure"]')!;
+    const dynamic = container.querySelector('[data-tool-slot="dynamicRange"]') as HTMLElement;
+    expect(
+      exposure.parentElement!.querySelector('[data-tool-slot="presence"]')!.compareDocumentPosition(exposure) &
+        Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy();
+    expect(exposure.nextElementSibling).toBe(dynamic);
+    expect(sliders('Exposure')).toEqual(['Contrast', 'Brightness', 'Exposure']);
+    expect(sliders('Dynamic range')).toEqual(['Blacks', 'Shadows', 'Whites', 'Highlights']);
+
     arrange();
-    fireEvent.click(screen.getByRole('button', { name: 'Restore default order' }));
+    fireEvent.click(within(dynamic).getByRole('button', { name: 'Dynamic range' }));
+    fireEvent.click(within(dynamic).getByRole('button', { name: 'Move Up: Highlights' }));
     fireEvent.click(screen.getByRole('button', { name: 'Done' }));
-    expect(exposureSliders().slice(0, 2)).toEqual(['Exposure', 'Contrast']);
+    expect(useSettingsStore.getState().appSettings?.toolLayout?.sliderOrder?.[dynamicScope]).toEqual([
+      'blacks',
+      'shadows',
+      'highlights',
+      'whites'
+    ]);
+    expect(sliders('Exposure')).toEqual(['Contrast', 'Brightness', 'Exposure']);
+    expect(sliders('Dynamic range')).toEqual(['Blacks', 'Shadows', 'Highlights', 'Whites']);
     await act(settingsSavesSettled);
+  });
+
+  it('inherits the old collapsed state and remembers later changes to each section separately', async () => {
+    useSettingsStore.setState({
+      appSettings: { lastRootPath: null, toolLayout: { open: { 'develop:all/Exposure': false } } }
+    });
+    const { container, unmount } = mount();
+    const exposure = container.querySelector<HTMLDetailsElement>('[data-tool-title="Exposure"]')!;
+    const dynamic = container.querySelector<HTMLDetailsElement>('[data-tool-title="Dynamic range"]')!;
+    expect(exposure.open).toBe(false);
+    expect(dynamic.open).toBe(false);
+    exposure.open = true;
+    fireEvent(exposure, new Event('toggle'));
+    await act(settingsSavesSettled);
+    unmount();
+    const reloaded = mount().container;
+    expect(reloaded.querySelector('[data-tool-title="Exposure"]')?.hasAttribute('open')).toBe(true);
+    expect(reloaded.querySelector('[data-tool-title="Dynamic range"]')?.hasAttribute('open')).toBe(false);
   });
 });

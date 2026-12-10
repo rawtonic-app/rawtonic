@@ -101,7 +101,10 @@ export function restoreDevelopOrder() {
 export function useToolOpen(title: string, defaultOpen: boolean) {
   const { scope, solo, openOnly } = useContext(ToolColumnContext);
   const key = `${scope}/${title}`;
-  const stored = useSettingsStore((s) => s.appSettings?.toolLayout?.open?.[key]);
+  const stored = useSettingsStore((s) => {
+    const open = s.appSettings?.toolLayout?.open;
+    return open?.[key] ?? (!solo && title === 'Dynamic range' ? open?.[`${scope}/Exposure`] : undefined);
+  });
   // Without settings (not loaded yet) the choice still holds for this view.
   const [local, setLocal] = useState<boolean | null>(null);
   // With one tool open at a time, a tool never opened or closed starts closed
@@ -110,7 +113,14 @@ export function useToolOpen(title: string, defaultOpen: boolean) {
   const setOpen = (next: boolean) => {
     setLocal(next);
     if (next && solo && openOnly) openOnly(title);
-    else saveLayout((layout) => ({ ...layout, open: { ...layout.open, [key]: next } }));
+    else
+      saveLayout((layout) => {
+        const open = { ...layout.open };
+        const dynamicRange = `${scope}/Dynamic range`;
+        if (!solo && title === 'Exposure' && scope.startsWith('develop:') && open[dynamicRange] === undefined)
+          open[dynamicRange] = open[key] ?? defaultOpen;
+        return { ...layout, open: { ...open, [key]: next } };
+      });
   };
   return [open, setOpen] as const;
 }
