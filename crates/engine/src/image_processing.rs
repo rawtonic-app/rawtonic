@@ -8666,9 +8666,17 @@ pub const TONE_VERSION_KEY: &str = "toneVersion";
 /// lift at one display level falls with negative Exposure (90 photo-gate
 /// photos at Exposure −1, held-out half: Shadows +100 median dE00 8.0 → 3.1;
 /// notes: benchmark-results/shrc-2026-12-06).
+/// 27 (2026-12-10) reads raised Shadows' level from the region a pixel
+/// belongs to: the fine level moved by its surroundings' clipped offsets
+/// from it (level fields, blur sigma 30 px per 1080 px of the short side,
+/// offsets fading out across steps of more than about 2 EV), and on the dark
+/// side of a strong edge inside a dark area that area's own level. One gain
+/// lifts a whole area, so hair, faces and fabric keep their depth, and the
+/// dark band beside the edge of a dark figure against a light ground is gone
+/// (notes: benchmark-results/shc1-2026-12-10).
 /// New edits record it; recipes without the key keep version 1, the
 /// response they were made with.
-pub const TONE_VERSION: u64 = 26;
+pub const TONE_VERSION: u64 = 27;
 
 /// Whites up to tone version 16: the slider value is the amount.
 pub fn whites_amount_v1(value: f64) -> f64 {

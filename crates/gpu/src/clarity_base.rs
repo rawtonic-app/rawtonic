@@ -62,6 +62,11 @@ pub(super) struct LevelShape {
     pub floor: f32,
     /// The blur's radius over the large blur's.
     pub reach: u32,
+    /// The reference levels: the first (EV), the distance between them and
+    /// their number.
+    pub level_lo: f32,
+    pub level_step: f32,
+    pub levels: u32,
 }
 
 /// Clarity version 5's ψ and reach: offsets beyond ±0.5 EV count as 0.5,
@@ -77,7 +82,39 @@ pub(super) const CLARITY_LEVEL_SHAPE: LevelShape = LevelShape {
     edge: 1.2,
     floor: 0.004,
     reach: 3,
+    level_lo: LEVEL_LO,
+    level_step: LEVEL_STEP,
+    levels: LEVELS,
 };
+
+/// Raised Shadows' level fields of tone version 27 (`shaders/
+/// shadows_level.wgsl`): offsets count in full up to about ±1 EV and fade out
+/// across steps of more than about 2 EV, so the fields hold the mean level
+/// of each pixel's own region; blurred with `shadows_level_radius` (σ 30 ×
+/// short side / 1080 px; `reach` is not used). Levels in log2(Y + 2^−11),
+/// every half EV from −11 to +4: ψ is 2 EV wide, and the readers take out
+/// what a flat surrounding gives each level, so the wider spacing swings
+/// nothing. With Clarity's floor (2^−8) a photo raised by a few EV of
+/// Exposure would have its shadows below the floor, where a strong edge
+/// counts as none. Chosen on the evidence photo of SHC1 among Gaussian and
+/// ψ levels of σ 4–60 px and ψ edges of 1.5–2.5 EV: the dark band beside the
+/// figure's edge 2.37 → 0.00 L* at +100, no lift of the light side beyond
+/// 0.6 L* (notes: benchmark-results/shc1-2026-12-10).
+pub(super) const SHADOWS_LEVEL_SHAPE: LevelShape = LevelShape {
+    clip: 4.0,
+    edge: 2.0,
+    floor: 0.000_488_281_25,
+    reach: 1,
+    level_lo: -11.0,
+    level_step: 0.5,
+    levels: 31,
+};
+
+/// The radius of the blur of raised Shadows' level fields (pixels; its sigma
+/// is half of it) at `scale` (short side / 1080).
+pub(super) fn shadows_level_radius(scale: f32) -> u32 {
+    (60.0 * scale).ceil().max(1.0) as u32
+}
 
 /// Reference levels (log2(Y + floor) of the input, EV): from `LEVEL_LO`
 /// every `LEVEL_STEP` (`LEVELS` of them, up to +4 EV); pixels outside take
@@ -92,6 +129,7 @@ const LEVELS: u32 = 49;
 // clarity_levels.wgsl accumulates the levels in a private array of
 // MAX_LEVELS (64).
 const _: () = assert!(LEVELS >= 2 && LEVELS <= 64);
+const _: () = assert!(SHADOWS_LEVEL_SHAPE.levels >= 2 && SHADOWS_LEVEL_SHAPE.levels <= 64);
 
 #[repr(C)]
 #[derive(Debug, Copy, Clone, Default, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
@@ -175,6 +213,123 @@ pub(super) struct ClarityBasePasses {
     /// them (review r1).
     /// A frame may give way while they compile (`LazyPass`, G24/EDA4).
     levels: Arc<frame_supersession::LazyPass<Result<LevelPasses, String>>>,
+    /// Compiled at the first render of raised Shadows of tone version 27.
+    shadows: Arc<frame_supersession::LazyPass<Result<ShadowsPass, String>>>,
+}
+
+/// Raised Shadows' level of tone version 27 (`shaders/shadows_level.wgsl`).
+pub(super) struct ShadowsPass {
+    bgl: wgpu::BindGroupLayout,
+    pipeline: wgpu::ComputePipeline,
+    params: wgpu::Buffer,
+}
+
+impl ShadowsPass {
+    fn new(device: &wgpu::Device) -> Result<Self, String> {
+        let module = create_shader(
+            device,
+            "Shadows Level Shader",
+            include_str!("shaders/shadows_level.wgsl"),
+        )?;
+        let bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("Shadows Level BGL"),
+            entries: &[
+                texture_entry(0),
+                UNIFORM_ENTRY,
+                texture_entry(3),
+                storage_entry(4, wgpu::TextureFormat::Rgba16Float),
+                array_texture_entry(6),
+                texture_entry(7),
+            ],
+        });
+        let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("Shadows Level"),
+            bind_group_layouts: &[Some(&bgl)],
+            immediate_size: 0,
+        });
+        let pipeline = create_compute_pipeline(
+            device,
+            &wgpu::ComputePipelineDescriptor {
+                label: Some("Shadows Level"),
+                layout: Some(&layout),
+                module: &module,
+                entry_point: Some("shadows_level"),
+                compilation_options: Default::default(),
+                cache: None,
+            },
+            CompileWeight::Tiny,
+        )?;
+        Ok(Self {
+            bgl,
+            pipeline,
+            params: device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("Shadows Level Params"),
+                size: std::mem::size_of::<Params>() as u64,
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            }),
+        })
+    }
+
+    /// Fills `output` (a tile's tonal blur, `size` texels from photo pixel
+    /// `tile`) with `tonal`'s colour and, in alpha, raised Shadows' level of
+    /// tone version 27 (`shaders/shadows_level.wgsl`): read from `field`
+    /// (level fields of `SHADOWS_LEVEL_SHAPE` over `input`, the field's
+    /// window) at the level `tonal` and `small` (the tile's tonal and small
+    /// blurs with their mean log luminance) give, and at the pixel's own.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn level(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        field: &Field,
+        input: &wgpu::TextureView,
+        tile: (u32, u32),
+        size: (u32, u32),
+        tonal: &wgpu::TextureView,
+        small: &wgpu::TextureView,
+        output: &wgpu::TextureView,
+    ) {
+        let params = Params {
+            tile_x: tile.0,
+            tile_y: tile.1,
+            ..field.params
+        };
+        queue.write_buffer(&self.params, 0, bytemuck::bytes_of(&params));
+        let view = |binding, view| wgpu::BindGroupEntry {
+            binding,
+            resource: wgpu::BindingResource::TextureView(view),
+        };
+        let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("Shadows Level BG"),
+            layout: &self.bgl,
+            entries: &[
+                view(0, input),
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: self.params.as_entire_binding(),
+                },
+                view(3, tonal),
+                view(4, output),
+                view(6, &field.view),
+                view(7, small),
+            ],
+        });
+        let mut encoder = device.create_command_encoder(&Default::default());
+        {
+            let mut pass = encoder.begin_compute_pass(&Default::default());
+            pass.set_pipeline(&self.pipeline);
+            pass.set_bind_group(0, &bind_group, &[]);
+            pass.dispatch_workgroups(size.0.div_ceil(16), size.1.div_ceil(16), 1);
+        }
+        gpu_submit::submit(
+            device,
+            queue,
+            "shadows level tile",
+            u64::from(size.0) * u64::from(size.1),
+            Some(encoder.finish()),
+        );
+    }
 }
 
 /// The level fields' pipelines (`shaders/clarity_levels.wgsl`).
@@ -388,6 +543,7 @@ impl ClarityBasePasses {
         };
         Ok(Self {
             levels: Arc::default(),
+            shadows: Arc::default(),
             reduce: pipeline("Clarity Base Reduce", &field_bgl, "reduce_log")?,
             blur_h: pipeline("Clarity Base Blur H", &field_bgl, "blur_horizontal")?,
             blur_v: pipeline("Clarity Base Blur V", &field_bgl, "blur_vertical")?,
@@ -446,9 +602,9 @@ impl ClarityBasePasses {
             pad: u32::from(step > 1),
             clip: levels.map_or(0.0, |l| l.clip),
             edge: levels.map_or(0.0, |l| l.edge),
-            level_lo: if levels.is_some() { LEVEL_LO } else { 0.0 },
-            level_step: if levels.is_some() { LEVEL_STEP } else { 0.0 },
-            levels: if levels.is_some() { LEVELS } else { 0 },
+            level_lo: levels.map_or(0.0, |l| l.level_lo),
+            level_step: levels.map_or(0.0, |l| l.level_step),
+            levels: levels.map_or(0, |l| l.levels),
             floor: levels.map_or(0.0, |l| l.floor),
             ..Default::default()
         }
@@ -667,6 +823,18 @@ impl ClarityBasePasses {
             u64::from(size.0) * u64::from(size.1),
             Some(encoder.finish()),
         );
+    }
+
+    /// Raised Shadows' level pass of tone version 27, compiled at its first
+    /// use.
+    pub(super) fn shadows_pass(&self, device: &Arc<wgpu::Device>) -> Result<&ShadowsPass, String> {
+        let device = Arc::clone(device);
+        self.shadows
+            .get_or_make(move || {
+                super::gpu_scoped(&device, || ShadowsPass::new(&device)).and_then(|pass| pass)
+            })?
+            .as_ref()
+            .map_err(Clone::clone)
     }
 
     /// The level fields of `input` (`shaders/clarity_levels.wgsl`): one

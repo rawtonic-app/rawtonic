@@ -84,4 +84,9 @@ describe('toneVersionAfterReset', () => {
     expect(toneVersionAfterReset([layer({ shadows: 50 })], 25, 26)).toBe(25);
     expect(toneVersionAfterReset([layer({ shadows: -50, blacks: 30 })], 25, 26)).toBe(26);
   });
+  it("keeps the photo's version where a layer raises Shadows across version 27", () => {
+    // Version 27 reads raised Shadows' level from the pixel's region.
+    expect(toneVersionAfterReset([layer({ shadows: 50 })], 26, 27)).toBe(26);
+    expect(toneVersionAfterReset([layer({ shadows: -50, blacks: 30 })], 26, 27)).toBe(27);
+  });
 });

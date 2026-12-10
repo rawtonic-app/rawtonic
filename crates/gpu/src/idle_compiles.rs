@@ -264,6 +264,10 @@ pub(super) fn basic_features(features: usize, adjustments: &AllAdjustments) -> u
             SHADOWS_EXPOSURE_V26_FEATURE,
         )
         | bit(
+            tone.shadows_light_gaps() && tone.shadows_region(),
+            SHADOWS_V27_FEATURE,
+        )
+        | bit(
             ClarityVersion::from_uniform(g.clarity_version).get() >= 3
                 || StructureVersion::from_uniform(g.structure_version).edge_aware(),
             PRESENCE_V3_FEATURE,
@@ -298,6 +302,7 @@ pub(super) const BASIC_FEATURES: usize = TONE_PREVIEW_FEATURE
     | HIGHLIGHTS_V24_FEATURE
     | EDGE_LEVEL_V25_FEATURE
     | SHADOWS_EXPOSURE_V26_FEATURE
+    | SHADOWS_V27_FEATURE
     | PRESENCE_V3_FEATURE
     | DEHAZE_V3_FEATURE
     | DEHAZE_V2_FEATURE
@@ -1464,7 +1469,9 @@ mod tests {
     /// vibrance version 3 with its code, `VIBRANCE_V3_FEATURE`; since tone
     /// version 25 with raised Blacks' and lowered Whites' side level,
     /// `EDGE_LEVEL_V25_FEATURE`; since tone version 26 with raised Shadows'
-    /// smaller lift after lowered Exposure, `SHADOWS_EXPOSURE_V26_FEATURE`).
+    /// smaller lift after lowered Exposure, `SHADOWS_EXPOSURE_V26_FEATURE`;
+    /// since tone version 27 with raised Shadows' region level,
+    /// `SHADOWS_V27_FEATURE`).
     #[test]
     fn the_start_plans_what_a_new_raw_edit_plans() {
         // The plan with one main pass (display variants without the effect
@@ -1488,7 +1495,8 @@ mod tests {
             | HIGHLIGHTS_V24_FEATURE
             | VIBRANCE_V3_FEATURE
             | EDGE_LEVEL_V25_FEATURE
-            | SHADOWS_EXPOSURE_V26_FEATURE;
+            | SHADOWS_EXPOSURE_V26_FEATURE
+            | SHADOWS_V27_FEATURE;
         assert_eq!(plan, vec![basic | GLOW_FEATURE, basic, features]);
         // Response 8's detail-cache pass, with colour noise version 12's code.
         assert_eq!(sharpen_level(&at_start), 2);
@@ -1518,6 +1526,7 @@ mod tests {
             | VIBRANCE_V3_FEATURE
             | EDGE_LEVEL_V25_FEATURE
             | SHADOWS_EXPOSURE_V26_FEATURE
+            | SHADOWS_V27_FEATURE
             | GLOW_FEATURE
             | HALATION_FEATURE;
         assert_eq!(
@@ -1570,6 +1579,7 @@ mod tests {
             | HIGHLIGHTS_V24_FEATURE
             | EDGE_LEVEL_V25_FEATURE
             | SHADOWS_EXPOSURE_V26_FEATURE
+            | SHADOWS_V27_FEATURE
             | PRESENCE_V3_FEATURE
             | DEHAZE_V3_FEATURE
             | VIBRANCE_V2_FEATURE

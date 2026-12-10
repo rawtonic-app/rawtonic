@@ -908,6 +908,176 @@ fn tone_version_26_lifts_raised_shadows_less_after_lowered_exposure() {
 }
 
 #[test]
+fn shadows_version_27_compiles_only_for_its_recipes() {
+    let adjustments =
+        |profile: serde_json::Value| get_all_adjustments_from_json(&profile, true, Some(1));
+    let features =
+        |profile: serde_json::Value| preview_features(&adjustments(profile)) & SHADOWS_V27_FEATURE;
+    for edit in [
+        json!({"shadows": 30, "toneVersion": 27}),
+        json!({"shadows": 100, "blacks": 30, "exposure": -0.3, "toneVersion": 27}),
+    ] {
+        assert_eq!(features(edit.clone()), SHADOWS_V27_FEATURE, "{edit}");
+        assert_eq!(
+            tone_level(&adjustments(edit.clone())) & 65536,
+            65536,
+            "{edit}"
+        );
+    }
+    let mut layer = local_profile(json!({"shadows": 30}));
+    layer["toneVersion"] = json!(27);
+    assert_eq!(features(layer), SHADOWS_V27_FEATURE);
+    // Version 26's recipes, lowered Shadows, other sliders and the key alone
+    // keep the shader without it: saved edits compile the code they had.
+    for edit in [
+        json!({"shadows": 30, "toneVersion": 26}),
+        json!({"shadows": -30, "toneVersion": 27}),
+        json!({"blacks": 30, "whites": -20, "contrast": 20, "toneVersion": 27}),
+        json!({"toneVersion": 27}),
+    ] {
+        assert_eq!(features(edit.clone()), 0, "{edit}");
+        assert_eq!(tone_level(&adjustments(edit.clone())) & 65536, 0, "{edit}");
+    }
+}
+
+#[test]
+#[ignore = "requires a native GPU; tone version 27 lifts a region by one gain and leaves no dark band beside a strong edge"]
+fn tone_version_27_shadows_lift_a_region_by_one_gain() {
+    let context = context();
+    // 640 px short side: the level fields' blur has sigma 18 px, version
+    // 19's small blur 2.5 px.
+    let (width, height) = (960u32, 640u32);
+    let processor = GpuProcessor::for_exports(context.clone(), width, height).unwrap();
+    let scene = |level: &dyn Fn(u32, u32) -> f32| {
+        let levels: Vec<f32> = (0..height)
+            .flat_map(|y| (0..width).map(move |x| (x, y)))
+            .map(|(x, y)| level(x, y))
+            .collect();
+        grey_texture(&context, width, height, &levels)
+    };
+    let render = |view: &wgpu::TextureView, version: u64, shadows: i32| {
+        render_raw_look(
+            &processor,
+            view,
+            (width, height),
+            &json!({"shadows": shadows, "toneVersion": version}),
+            (3, 2.0),
+        )
+    };
+    // Mean linear luminance of each column over the middle rows.
+    let columns = |pixels: &[[u16; 3]]| -> Vec<f64> {
+        let rows = height / 4..height * 3 / 4;
+        (0..width)
+            .map(|x| {
+                rows.clone()
+                    .map(|y| srgb_code_to_linear(pixels[(y * width + x) as usize][1]))
+                    .sum::<f64>()
+                    / rows.len() as f64
+            })
+            .collect()
+    };
+    let mean = |columns: &[f64]| columns.iter().sum::<f64>() / columns.len() as f64;
+
+    // Flat areas keep version 26's level: the same render to rounding.
+    for level in [0.003f32, 0.02, 0.1] {
+        let view = scene(&|_, _| level);
+        let (old, new) = (render(&view, 26, 100), render(&view, 27, 100));
+        let worst = old
+            .iter()
+            .zip(&new)
+            .flat_map(|(a, b)| (0..3).map(move |c| a[c].abs_diff(b[c])))
+            .max()
+            .unwrap();
+        assert!(
+            worst <= 2,
+            "flat {level}: {worst} codes from version 26 at +100"
+        );
+    }
+
+    // A dark figure with fine texture against a light ground, the edge at
+    // column 384.
+    let edge = 384u32;
+    let figure = scene(&|x, y| {
+        if x < edge {
+            0.004 * if (x / 2 + y / 2) % 2 == 0 { 1.15 } else { 0.85 }
+        } else {
+            0.6
+        }
+    });
+    // Shadows 0 and lowered Shadows render as version 26.
+    for shadows in [0, -60] {
+        assert!(
+            render(&figure, 27, shadows) == render(&figure, 26, shadows),
+            "Shadows {shadows}: not as version 26"
+        );
+    }
+    // The dark band beside the edge: how far the dark side's columns 3 to
+    // 30 px from the edge fall below its columns far from it.
+    let band = |version: u64| {
+        let columns = columns(&render(&figure, version, 100));
+        let inside = mean(&columns[150..250]);
+        let lowest = columns[(edge - 30) as usize..(edge - 3) as usize]
+            .iter()
+            .copied()
+            .fold(f64::INFINITY, f64::min);
+        let ground = mean(&columns[600..700]);
+        let lit = columns[(edge + 3) as usize..(edge + 40) as usize]
+            .iter()
+            .copied()
+            .fold(0.0, f64::max);
+        (1.0 - lowest / inside, lit / ground - 1.0, inside)
+    };
+    let (old_band, old_lit, old_inside) = band(26);
+    let (new_band, new_lit, new_inside) = band(27);
+    eprintln!(
+        "dark band beside the edge at +100: version 26 {old_band:.4} (lit side {old_lit:+.4}, inside {old_inside:.5}), version 27 {new_band:.4} (lit side {new_lit:+.4}, inside {new_inside:.5})"
+    );
+    assert!(
+        old_band > 0.1,
+        "version 26 draws no dark band on this scene: {old_band}"
+    );
+    assert!(
+        new_band < 0.02,
+        "version 27 leaves a dark band beside the edge: {new_band}"
+    );
+    assert!(
+        new_lit < 0.01,
+        "version 27 lifts the light side beside the edge: {new_lit}"
+    );
+    // Far from the edge the figure is lifted as before.
+    assert!(
+        (new_inside / old_inside - 1.0).abs() < 0.02,
+        "inside the figure: {new_inside} against version 26's {old_inside}"
+    );
+
+    // Structure wider than version 19's blur inside a shadow area (stripes
+    // 16 px wide, 1 EV apart): one gain lifts both, so more of their
+    // contrast is left than under version 26, and never more than at
+    // Shadows 0.
+    let stripes = scene(&|x, _| if (x / 16) % 2 == 0 { 0.008 } else { 0.016 });
+    let contrast = |version: u64, shadows: i32| {
+        let columns = columns(&render(&stripes, version, shadows));
+        // Stripe centres in the middle of the frame.
+        let dark: Vec<f64> = (10..20)
+            .map(|k| mean(&columns[k * 32 + 6..k * 32 + 10]))
+            .collect();
+        let light: Vec<f64> = (10..20)
+            .map(|k| mean(&columns[k * 32 + 22..k * 32 + 26]))
+            .collect();
+        (mean(&light) / mean(&dark)).log2()
+    };
+    let (at_0, old, new) = (contrast(27, 0), contrast(26, 100), contrast(27, 100));
+    eprintln!(
+        "16 px stripes 1 EV apart, display contrast in EV: Shadows 0 {at_0:.3}, +100 version 26 {old:.3}, version 27 {new:.3}"
+    );
+    assert!(
+        new > old + 0.15,
+        "version 27 keeps {new} EV of {at_0}, version 26 {old}"
+    );
+    assert!(new <= at_0 + 0.01, "more contrast than at Shadows 0: {new}");
+}
+
+#[test]
 fn highlights_version_24_compiles_only_for_its_recipes() {
     // Version 24 changes the Camera Raw look's lowered Highlights only.
     let adjustments = |profile: serde_json::Value| {
@@ -19235,6 +19405,15 @@ fn tone_version_19_shadows_drag_render_time() {
 #[ignore = "requires a native GPU; raised Shadows of tone version 20 against version 19: wall-clock time of a preview render with its readback per drag step"]
 fn tone_version_20_shadows_drag_render_time() {
     shadows_drag_render_time(19);
+}
+
+#[test]
+#[ignore = "requires a native GPU; raised Shadows of tone version 27 against version 26: wall-clock time of a preview render with its readback per drag step"]
+fn tone_version_27_shadows_drag_render_time() {
+    // The level fields and the tiles' level pass are made once for the
+    // input (the first steps of each block are not timed); a drag step
+    // reads the level from the tonal blur alone.
+    shadows_drag_render_time(26);
 }
 
 /// Wall-clock time of a raised-Shadows preview render and its readback per
