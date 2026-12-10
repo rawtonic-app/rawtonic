@@ -45,7 +45,7 @@ const texts = () => within(field()).getAllByRole('textbox') as HTMLInputElement[
 it('shows tokens as chips with editable free text between them', () => {
   render(<Editor initial="Shoot_{date}-{seq:3}.x" />);
   expect(chipNames()).toEqual(['Date', 'Counter']);
-  // A chip that a narrow column shortens carries its full name (and token) as a tooltip.
+  // The chip tooltip includes the underlying token code.
   const dateChip = within(field())
     .getAllByRole('button')
     .find((b) => b.classList.contains('naming-chip-label'));
@@ -57,6 +57,24 @@ it('shows tokens as chips with editable free text between them', () => {
 });
 
 const openTokens = () => fireEvent.click(screen.getByRole('button', { name: 'Add a naming token' }));
+
+it('keeps the full typed name before an imported counter and lets typing continue after it', async () => {
+  render(<Editor initial="" mode="ingest" />);
+  const name = 'Project_Niggi_Näggi';
+  fireEvent.change(texts()[0], { target: { value: name } });
+  openTokens();
+  const picker = screen.getByRole('dialog', { name: 'Add a naming token' });
+  const search = within(picker).getByRole('searchbox');
+  fireEvent.change(search, { target: { value: 'seq:auto' } });
+  const counter = within(picker).getByRole('button', { name: 'Counter' });
+  expect(within(counter).getByText('{seq:auto}')).toBeTruthy();
+  fireEvent.keyDown(counter, { key: 'Enter' });
+  expect(texts().map((input) => input.value)).toEqual([name, '']);
+  fireEvent.mouseDown(field());
+  await waitFor(() => expect(document.activeElement).toBe(texts()[1]));
+  fireEvent.change(texts()[1], { target: { value: '_edit' } });
+  expect(current).toBe(`${name}{seq:auto}_edit`);
+});
 
 it.each([
   { top: 100, bottom: 220, above: false },
