@@ -136,7 +136,7 @@ describe('Develop arrangement', () => {
 
   it('inherits the old collapsed state and remembers later changes to each section separately', async () => {
     useSettingsStore.setState({
-      appSettings: { toolLayout: { open: { 'develop:all/Exposure': false } } }
+      appSettings: { lastRootPath: null, toolLayout: { open: { 'develop:all/Exposure': false } } }
     });
     const { container, unmount } = mount();
     const exposure = container.querySelector<HTMLDetailsElement>('[data-tool-title="Exposure"]')!;
