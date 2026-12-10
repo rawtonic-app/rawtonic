@@ -3699,11 +3699,16 @@
         "toggle": "Mostra/amaga {{name}}"
       },
       "layout": {
+        "arrange": "Ordena els controls…",
+        "arrangeHint": "Arrossega les nanses o fes servir les fletxes per moure seccions i controls.",
         "collapseAll": "Plega totes les eines",
+        "done": "Fet",
         "expandAll": "Desplega totes les eines",
+        "menu": "Menú del tauler d’eines",
         "moveDown": "Baixa",
         "moveUp": "Puja",
         "oneOpen": "Mode Solo",
+        "restoreAll": "Restaura l’ordre predeterminat",
         "restoreOrder": "Restaura l'ordre predeterminat",
         "restoreOrderMenu": "Restaura l'ordre predeterminat de les eines",
         "restoreOrderTitle": "Torna les eines a l'ordre original"

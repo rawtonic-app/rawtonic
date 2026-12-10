@@ -228,6 +228,7 @@ export default function StudioLensCorrection() {
     unavailable = false
   ) => (
     <AdjustmentControl
+      key={key}
       label={label}
       value={adjustments[key] ?? 100}
       min={0}
@@ -377,6 +378,7 @@ export default function StudioLensCorrection() {
       {amount(t('studio.lens.vignetting'), 'lensVignetteAmount', cameraMode && !camera?.vignetting)}
       {amount(t('studio.lens.chromaticShort'), 'lensTcaAmount', cameraMode)}
       <AdjustmentControl
+        key="lensManualVignetteAmount"
         label={t('studio.lens.manualVignetting')}
         value={adjustments.lensManualVignetteAmount ?? 0}
         min={-100}
@@ -389,6 +391,7 @@ export default function StudioLensCorrection() {
         onInteraction={(active) => setEditor({ isSliderDragging: active })}
       />
       <AdjustmentControl
+        key="lensManualVignetteMidpoint"
         label={t('studio.lens.manualVignettingMidpoint')}
         value={adjustments.lensManualVignetteMidpoint ?? 50}
         min={0}

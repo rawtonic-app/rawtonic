@@ -16,6 +16,7 @@ import {
 } from '../../utils/colorRanges';
 import { oklchCss } from '../../utils/oklab';
 import AdjustmentControl from './AdjustmentControl';
+import { ToolSliderOrder } from './ToolSliderOrder';
 import StudioColorRangeWheel from './StudioColorRangeWheel';
 import StudioColorTarget from './StudioColorTarget';
 import { ToolGroup } from './StudioDevelop';
@@ -231,24 +232,24 @@ export default function StudioColorEditor({ values, layerId, disabled, change, o
     />
   );
   const shape = active && (
-    <>
+    <ToolSliderOrder group="shape">
       <div className="studio-subheading">{t('studio.color.editor.range')}</div>
       {slider(hue, 'hueRange', 5, 90, 25)}
       {slider(saturation, 'chromaRange', 0, 100, 70)}
       {slider(lightness, 'lightnessRange', 0, 100, 100)}
       {slider(t('studio.color.editor.smoothness'), 'smoothness', 0, 100, 50)}
-    </>
+    </ToolSliderOrder>
   );
   const uniformity = active && (
-    <>
+    <ToolSliderOrder group="uniformity">
       <div className="studio-subheading">{t('studio.color.editor.uniformity')}</div>
       {slider(hue, 'hueUniformity', 0, 100, 0)}
       {slider(saturation, 'saturationUniformity', 0, 100, 0)}
       {slider(lightness, 'lightnessUniformity', 0, 100, 0)}
-    </>
+    </ToolSliderOrder>
   );
   const shifts = active && (
-    <>
+    <ToolSliderOrder group="shifts">
       {slider(hue, 'hueShift', -100, 100, 0)}
       {slider(saturation, 'saturation', -100, 100, 0)}
       {slider(lightness, 'lightnessShift', -100, 100, 0)}
@@ -259,7 +260,7 @@ export default function StudioColorEditor({ values, layerId, disabled, change, o
         disabled={disabled}
         apply={(next) => change({ colorRanges: next })}
       />
-    </>
+    </ToolSliderOrder>
   );
   // Samples a target colour only (to use in this or another photo).
   const sampleTarget = (

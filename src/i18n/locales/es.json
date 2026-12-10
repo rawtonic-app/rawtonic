@@ -3699,11 +3699,16 @@
         "toggle": "Mostrar/ocultar {{name}}"
       },
       "layout": {
+        "arrange": "Ordenar deslizadores…",
+        "arrangeHint": "Arrastra los tiradores o usa las flechas para mover secciones y deslizadores.",
         "collapseAll": "Contraer todas las herramientas",
+        "done": "Listo",
         "expandAll": "Expandir todas las herramientas",
+        "menu": "Menú del panel de herramientas",
         "moveDown": "Bajar",
         "moveUp": "Subir",
         "oneOpen": "Modo Solo",
+        "restoreAll": "Restaurar el orden predeterminado",
         "restoreOrder": "Restaurar orden predeterminado",
         "restoreOrderMenu": "Restaurar el orden predeterminado de herramientas",
         "restoreOrderTitle": "Devolver las herramientas a su orden original"

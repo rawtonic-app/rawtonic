@@ -938,7 +938,8 @@ export default function StudioWorkspace(props: Props) {
   const developRef = useRef(develop);
   developRef.current = develop;
   // Not over the photograph shown alone: the view offers no edit tools.
-  const quickAdjust = useQuickAdjust(develop && !isFullScreen);
+  const arrangingDevelop = useUIStore((s) => s.arrangingDevelop);
+  const quickAdjust = useQuickAdjust(develop && !isFullScreen && !arrangingDevelop);
   useBrushMemory();
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {

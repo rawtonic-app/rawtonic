@@ -3699,11 +3699,16 @@
         "toggle": "Mostra/nascondi {{name}}"
       },
       "layout": {
+        "arrange": "Riordina i cursori…",
+        "arrangeHint": "Trascina le maniglie o usa le frecce per spostare sezioni e cursori.",
         "collapseAll": "Comprimi tutti gli strumenti",
+        "done": "Fine",
         "expandAll": "Espandi tutti gli strumenti",
+        "menu": "Menu del pannello strumenti",
         "moveDown": "Sposta giù",
         "moveUp": "Sposta su",
         "oneOpen": "Modalità Solo",
+        "restoreAll": "Ripristina l’ordine predefinito",
         "restoreOrder": "Ripristina l'ordine predefinito",
         "restoreOrderMenu": "Ripristina l'ordine predefinito degli strumenti",
         "restoreOrderTitle": "Riporta gli strumenti nell'ordine originale"

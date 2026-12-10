@@ -3860,11 +3860,16 @@
         "toggle": "Pokaż/ukryj: {{name}}"
       },
       "layout": {
+        "arrange": "Zmień kolejność suwaków…",
+        "arrangeHint": "Przeciągaj uchwyty lub używaj strzałek, aby przenosić sekcje i suwaki.",
         "collapseAll": "Zwiń wszystkie narzędzia",
+        "done": "Gotowe",
         "expandAll": "Rozwiń wszystkie narzędzia",
+        "menu": "Menu panelu narzędzi",
         "moveDown": "Przesuń w dół",
         "moveUp": "Przesuń w górę",
         "oneOpen": "Tryb solo",
+        "restoreAll": "Przywróć domyślną kolejność",
         "restoreOrder": "Przywróć domyślną kolejność",
         "restoreOrderMenu": "Przywróć domyślną kolejność narzędzi",
         "restoreOrderTitle": "Przywróć narzędziom pierwotną kolejność"
