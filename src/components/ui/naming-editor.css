@@ -165,7 +165,7 @@
   width: 120px;
 }
 
-/* The format field: free text inputs and token chips in one line. */
+/* Free text and chips wrap inside the format field. */
 .naming-field {
   display: flex;
   flex-wrap: wrap;
@@ -189,26 +189,44 @@
 }
 .naming-field .naming-drop-slot {
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 2px;
   padding-left: 0;
+  max-width: 100%;
+}
+.naming-text-size {
+  display: grid;
+  min-width: 24px;
+  max-width: 100%;
+  font-family: ui-monospace, monospace;
+}
+/* Measure the actual text, including characters wider than the input's `size`
+   unit. A segment wider than the field scrolls inside its single-line input. */
+.naming-text-size::before {
+  content: attr(data-text);
+  grid-area: 1 / 1;
+  min-width: 0;
+  visibility: hidden;
+  white-space: pre;
+  padding-inline: 2px;
 }
 .naming-editor .naming-field input.naming-text {
-  width: auto;
-  min-width: 24px;
+  grid-area: 1 / 1;
   min-height: 24px;
   padding: 2px 1px;
   border: 0;
   background: transparent;
-  font-family: ui-monospace, monospace;
 }
 .naming-editor .naming-field input.naming-text:focus-visible {
   outline: none;
 }
 .naming-chip {
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 1px;
+  max-width: 100%;
   border-radius: 12px;
   background: var(--app-bg-tertiary, var(--studio-accent-tint));
   border: 1px solid var(--naming-line);
@@ -228,8 +246,13 @@
   width: auto;
 }
 .naming-editor .naming-chip .naming-chip-option {
+  max-width: 100%;
   font-size: 11px;
   color: var(--app-text-secondary, var(--studio-accent));
+}
+.naming-editor .naming-chip .naming-chip-label {
+  max-width: 100%;
+  overflow-wrap: anywhere;
 }
 .naming-editor .naming-chip .naming-chip-remove {
   padding: 1px 4px;
@@ -270,12 +293,11 @@
 /* The last free text fills the rest of the field: a click anywhere in it
    types there, also in an empty field or one holding only tokens. */
 .naming-field .naming-drop-slot.is-last {
-  flex: 1 1 40px;
+  flex: 1 1 auto;
   min-width: 40px;
 }
-.naming-editor .naming-field .naming-drop-slot.is-last input.naming-text {
+.naming-field .naming-drop-slot.is-last .naming-text-size {
   flex: 1 1 auto;
-  width: 100%;
 }
 .naming-preset-row,
 .naming-field-row {
@@ -291,6 +313,10 @@
   flex: 1 1 auto;
   min-width: 0;
 }
+.naming-field-row {
+  /* The picker can use the full row width, even in a narrow settings panel. */
+  position: relative;
+}
 .naming-editor .naming-icon-button {
   flex: 0 0 auto;
   width: 30px;
@@ -302,7 +328,6 @@
 .naming-picker {
   /* Keep the popup anchor as tall as the wrapped field. */
   align-self: stretch;
-  position: relative;
   flex: 0 0 auto;
 }
 .naming-editor .naming-add-token {
@@ -316,16 +341,19 @@
   position: absolute;
   right: 0;
   z-index: 60;
-  display: grid;
-  /* Search, hint, then the list, which scrolls inside the popover. */
-  grid-template-rows: auto auto minmax(0, 1fr);
+  display: flex;
+  flex-direction: column;
   gap: 6px;
-  width: 290px;
+  width: min(290px, 100%);
   padding: 8px;
   border: 1px solid var(--naming-line);
   border-radius: 6px;
   background: var(--app-bg-secondary, var(--studio-shade-inset));
   box-shadow: 0 12px 40px #0009;
+}
+.naming-popover > .naming-search,
+.naming-popover-hint {
+  flex: none;
 }
 .naming-popover-hint {
   margin: 0;
@@ -336,28 +364,31 @@
 .naming-popover-list {
   overflow-y: auto;
   min-height: 0;
-  display: grid;
-  gap: 8px;
+  padding-right: 6px;
 }
 .naming-popover-empty {
   color: var(--app-text-secondary, var(--studio-accent));
   padding: 6px 2px;
 }
 .naming-popover .naming-group {
-  display: grid;
-  gap: 1px;
   margin: 0;
 }
+.naming-popover .naming-group + .naming-group {
+  margin-top: 8px;
+}
 .naming-group-title {
+  display: block;
   font-size: 11px;
   color: var(--app-text-secondary, var(--studio-accent));
   padding: 2px 4px;
 }
 .naming-editor .naming-popover .naming-token-item {
-  display: flex;
-  justify-content: space-between;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: baseline;
   gap: 8px;
+  width: 100%;
+  overflow-wrap: anywhere;
   min-height: 26px;
   padding: 3px 6px;
   border: 0;
@@ -378,30 +409,4 @@
   padding: 8px;
   border: 1px solid var(--naming-line);
   border-radius: 4px;
-}
-/* A chip never makes the field wider than its column: long option names
-   (the counter's "Auto (fits the batch)") shorten instead. */
-.naming-field .naming-drop-slot {
-  max-width: 100%;
-  min-width: 0;
-}
-.naming-chip {
-  max-width: 100%;
-  min-width: 0;
-}
-.naming-editor .naming-chip .naming-chip-option {
-  max-width: 9em;
-  text-overflow: ellipsis;
-}
-.naming-popover-list {
-  padding-right: 6px;
-}
-
-/* A long token name ("Original filename + extension") stays on one line in a narrow
-   column: it ends in an ellipsis, its title has the whole name. */
-.naming-editor .naming-chip .naming-chip-label {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
