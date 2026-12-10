@@ -48,11 +48,7 @@ struct LevelParams {
     levels: u32,
     // Added to the linear luminance before its log (0: plain log2).
     floor: f32,
-    // 1: a pixel adds exp(−x² / (2 · edge²)) to each level instead of ψ, so
-    // the fields hold the surroundings' histogram over the levels (raised
-    // Shadows of tone version 27, shadows_level.wgsl, which applies its own
-    // ψ when it reads them).
-    histogram: u32,
+    _pad3: u32,
     _pad4: u32,
 }
 
@@ -84,9 +80,6 @@ fn log_luma(c: vec3<f32>) -> f32 {
 // argument bounded: some drivers build it from exponentials).
 fn level_offset(x: f32) -> f32 {
     let t = x / params.edge;
-    if (params.histogram != 0u) {
-        return exp(-0.5 * t * t);
-    }
     return params.clip * tanh(clamp(x / params.clip, -9.0, 9.0)) * exp(-0.5 * t * t);
 }
 
@@ -103,8 +96,7 @@ fn block_span(index: u32, blocks: u32, origin: u32, lo: i32, hi: i32) -> vec2<i3
 
 // Each block's (and edge column's and row's) mean of ψ(L − g_k), one layer
 // per level; pixels beyond the window repeat its edge. A level more than
-// four `edge`s from a pixel gets nothing from it (ψ < 3.4e-4 · clip there;
-// the histogram's Gaussian is 3.4e-4 there).
+// four `edge`s from a pixel gets nothing from it (ψ < 3.4e-4 · clip there).
 @compute @workgroup_size(8, 8, 1)
 fn reduce_levels(@builtin(global_invocation_id) id: vec3<u32>) {
     if (id.x >= params.blocks_x + 2u * params.pad || id.y >= params.blocks_y + 2u * params.pad) {
@@ -120,14 +112,7 @@ fn reduce_levels(@builtin(global_invocation_id) id: vec3<u32>) {
     for (var dy = 0; dy < ys.y; dy = dy + 1) {
         for (var dx = 0; dx < xs.y; dx = dx + 1) {
             let p = clamp(vec2<i32>(xs.x + dx, ys.x + dy), lo, hi);
-            let own = log_luma(sample_range(textureLoad(source, p - lo, 0).rgb));
-            // A histogram counts every pixel: one beyond the levels counts
-            // at the nearest.
-            let l = select(
-                own,
-                clamp(own, params.level_lo, params.level_lo + f32(last) * params.level_step),
-                params.histogram != 0u,
-            );
+            let l = log_luma(sample_range(textureLoad(source, p - lo, 0).rgb));
             let k0 = clamp(i32(ceil((l - reach - params.level_lo) / params.level_step)), 0, last);
             let k1 = clamp(i32(floor((l + reach - params.level_lo) / params.level_step)), 0, last);
             for (var k = k0; k <= k1; k = k + 1) {

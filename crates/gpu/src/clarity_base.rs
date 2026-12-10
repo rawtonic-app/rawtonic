@@ -165,7 +165,9 @@ struct Params {
     level_step: f32,
     levels: u32,
     floor: f32,
-    /// 1: the fields hold a histogram (`LevelShape::histogram`).
+    /// 1: the fields hold a histogram (`LevelShape::histogram`): they are
+    /// reduced by the histogram form's pipeline (`histogram_levels_source`;
+    /// clarity_levels.wgsl itself does not read this word).
     histogram: u32,
     _pad2: u32,
 }
@@ -230,14 +232,70 @@ pub(super) struct ShadowsPass {
     bgl: wgpu::BindGroupLayout,
     pipeline: wgpu::ComputePipeline,
     params: wgpu::Buffer,
+    /// The level fields' reduction in its histogram form
+    /// (`histogram_levels_source`), on `LevelPasses::reduce_bgl`.
+    reduce: wgpu::ComputePipeline,
+}
+
+/// `shaders/clarity_levels.wgsl` in its histogram form (`LevelShape::
+/// histogram`): each pixel adds its Gaussian to the levels without ψ's clip,
+/// and a pixel beyond the levels counts at the nearest. The two lines are
+/// replaced in the text rather than switched by a uniform: Clarity's and
+/// Dehaze's fields compile the file as it is, so their renders stay byte for
+/// byte (with a branch on a uniform in `level_offset` 89 of the photo gate's
+/// 90 Clarity and Dehaze renders moved by a code).
+fn histogram_levels_source() -> Result<String, String> {
+    const CHANGES: [(&str, &str); 2] = [
+        (
+            "    return params.clip * tanh(clamp(x / params.clip, -9.0, 9.0)) * exp(-0.5 * t * t);\n",
+            "    return exp(-0.5 * t * t);\n",
+        ),
+        (
+            "            let l = log_luma(sample_range(textureLoad(source, p - lo, 0).rgb));\n",
+            "            let own = log_luma(sample_range(textureLoad(source, p - lo, 0).rgb));\n            \
+             let l = clamp(own, params.level_lo, params.level_lo + f32(last) * params.level_step);\n",
+        ),
+    ];
+    let mut source = include_str!("shaders/clarity_levels.wgsl").to_owned();
+    for (from, to) in CHANGES {
+        if source.matches(from).count() != 1 {
+            return Err(format!(
+                "clarity_levels.wgsl: the line of the histogram form is not there once: {from}"
+            ));
+        }
+        source = source.replacen(from, to, 1);
+    }
+    Ok(source)
 }
 
 impl ShadowsPass {
-    fn new(device: &wgpu::Device) -> Result<Self, String> {
+    fn new(device: &wgpu::Device, reduce_bgl: &wgpu::BindGroupLayout) -> Result<Self, String> {
         let module = create_shader(
             device,
             "Shadows Level Shader",
             include_str!("shaders/shadows_level.wgsl"),
+        )?;
+        let reduce_module = create_shader(
+            device,
+            "Shadows Levels Histogram Shader",
+            &histogram_levels_source()?,
+        )?;
+        let reduce_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("Shadows Levels Reduce"),
+            bind_group_layouts: &[Some(reduce_bgl)],
+            immediate_size: 0,
+        });
+        let reduce = create_compute_pipeline(
+            device,
+            &wgpu::ComputePipelineDescriptor {
+                label: Some("Shadows Levels Reduce"),
+                layout: Some(&reduce_layout),
+                module: &reduce_module,
+                entry_point: Some("reduce_levels"),
+                compilation_options: Default::default(),
+                cache: None,
+            },
+            CompileWeight::Tiny,
         )?;
         let bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("Shadows Level BGL"),
@@ -270,6 +328,7 @@ impl ShadowsPass {
         Ok(Self {
             bgl,
             pipeline,
+            reduce,
             params: device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("Shadows Level Params"),
                 size: std::mem::size_of::<Params>() as u64,
@@ -837,10 +896,12 @@ impl ClarityBasePasses {
     /// Raised Shadows' level pass of tone version 27, compiled at its first
     /// use.
     pub(super) fn shadows_pass(&self, device: &Arc<wgpu::Device>) -> Result<&ShadowsPass, String> {
+        let reduce_bgl = self.level_passes(device)?.reduce_bgl.clone();
         let device = Arc::clone(device);
         self.shadows
             .get_or_make(move || {
-                super::gpu_scoped(&device, || ShadowsPass::new(&device)).and_then(|pass| pass)
+                super::gpu_scoped(&device, || ShadowsPass::new(&device, &reduce_bgl))
+                    .and_then(|pass| pass)
             })?
             .as_ref()
             .map_err(Clone::clone)
@@ -858,6 +919,12 @@ impl ClarityBasePasses {
         radius: u32,
     ) -> Result<Field, String> {
         let lp = self.level_passes(device)?;
+        // The histogram form has its own reduction; the blurs are shared.
+        let reduce_pipeline = if params.histogram != 0 {
+            &self.shadows_pass(device)?.reduce
+        } else {
+            &lp.reduce
+        };
         let layers = params.levels;
         let texture = |label, width: u32, height: u32| {
             device
@@ -942,7 +1009,12 @@ impl ClarityBasePasses {
         // The reduction reads every input pixel once (each thread a block,
         // all levels); each blur pass 2 × radius + 1 blocks per block and
         // level.
-        run(&lp.reduce, reduce, (px, py, 1), "clarity levels blocks");
+        run(
+            reduce_pipeline,
+            reduce,
+            (px, py, 1),
+            "clarity levels blocks",
+        );
         let blur = |source: &wgpu::TextureView, target: &wgpu::TextureView| {
             device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("Clarity Levels Blur BG"),
@@ -990,6 +1062,20 @@ impl ClarityBasePasses {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The histogram form finds both of its lines in clarity_levels.wgsl
+    /// (an edit of that file must not drop it silently) and leaves the rest
+    /// of the text as it is.
+    #[test]
+    fn histogram_form_replaces_its_two_lines() {
+        let base = include_str!("shaders/clarity_levels.wgsl");
+        let form = histogram_levels_source().unwrap();
+        assert!(form.contains("    return exp(-0.5 * t * t);\n"));
+        assert!(form.contains("let l = clamp(own, params.level_lo,"));
+        let differing = base.lines().filter(|line| !form.contains(line)).count();
+        assert_eq!(differing, 2);
+        assert_eq!(form.lines().count(), base.lines().count() + 1);
+    }
 
     /// No texture of the field (version 4's or the level fields) is larger
     /// than the input window it is made from (which fits the GPU), panoramas
