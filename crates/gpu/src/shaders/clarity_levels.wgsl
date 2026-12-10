@@ -48,7 +48,11 @@ struct LevelParams {
     levels: u32,
     // Added to the linear luminance before its log (0: plain log2).
     floor: f32,
-    _pad3: u32,
+    // 1: a pixel adds exp(−x² / (2 · edge²)) to each level instead of ψ, so
+    // the fields hold the surroundings' histogram over the levels (raised
+    // Shadows of tone version 27, shadows_level.wgsl, which applies its own
+    // ψ when it reads them).
+    histogram: u32,
     _pad4: u32,
 }
 
@@ -80,6 +84,9 @@ fn log_luma(c: vec3<f32>) -> f32 {
 // argument bounded: some drivers build it from exponentials).
 fn level_offset(x: f32) -> f32 {
     let t = x / params.edge;
+    if (params.histogram != 0u) {
+        return exp(-0.5 * t * t);
+    }
     return params.clip * tanh(clamp(x / params.clip, -9.0, 9.0)) * exp(-0.5 * t * t);
 }
 
@@ -112,7 +119,14 @@ fn reduce_levels(@builtin(global_invocation_id) id: vec3<u32>) {
     for (var dy = 0; dy < ys.y; dy = dy + 1) {
         for (var dx = 0; dx < xs.y; dx = dx + 1) {
             let p = clamp(vec2<i32>(xs.x + dx, ys.x + dy), lo, hi);
-            let l = log_luma(sample_range(textureLoad(source, p - lo, 0).rgb));
+            let own = log_luma(sample_range(textureLoad(source, p - lo, 0).rgb));
+            // A histogram counts every pixel: one beyond the levels counts
+            // at the nearest.
+            let l = select(
+                own,
+                clamp(own, params.level_lo, params.level_lo + f32(last) * params.level_step),
+                params.histogram != 0u,
+            );
             let k0 = clamp(i32(ceil((l - reach - params.level_lo) / params.level_step)), 0, last);
             let k1 = clamp(i32(floor((l + reach - params.level_lo) / params.level_step)), 0, last);
             for (var k = k0; k <= k1; k = k + 1) {

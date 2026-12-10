@@ -52,9 +52,13 @@ pub(super) fn level_block_step(radius: u32) -> u32 {
 }
 
 /// ψ, the clipped offset each pixel adds to a level field:
-/// `clip · tanh(x / clip) · exp(−x² / (2 · edge²))` (EV).
+/// `clip · tanh(x / clip) · exp(−x² / (2 · edge²))` (EV). With `histogram`
+/// a pixel adds `exp(−x² / (2 · edge²))` instead (`clip` is not used): the
+/// fields then hold the surroundings' histogram over the reference levels,
+/// and the reader applies a ψ of its own.
 #[derive(Debug, Copy, Clone, PartialEq)]
 pub(super) struct LevelShape {
+    pub histogram: bool,
     pub clip: f32,
     pub edge: f32,
     /// Added to the linear luminance before its log: levels darker than
@@ -78,6 +82,7 @@ pub(super) struct LevelShape {
 /// and scales, all within the rim and halo limits (notes:
 /// benchmark-results/clrim1-2026-11-29).
 pub(super) const CLARITY_LEVEL_SHAPE: LevelShape = LevelShape {
+    histogram: false,
     clip: 0.5,
     edge: 1.2,
     floor: 0.004,
@@ -88,26 +93,27 @@ pub(super) const CLARITY_LEVEL_SHAPE: LevelShape = LevelShape {
 };
 
 /// Raised Shadows' level fields of tone version 27 (`shaders/
-/// shadows_level.wgsl`): offsets count in full up to about ±1 EV and fade out
-/// across steps of more than about 2 EV, so the fields hold the mean level
-/// of each pixel's own region; blurred with `shadows_level_radius` (σ 30 ×
-/// short side / 1080 px; `reach` is not used). Levels in log2(Y + 2^−11),
-/// every half EV from −11 to +4: ψ is 2 EV wide, and the readers take out
-/// what a flat surrounding gives each level, so the wider spacing swings
-/// nothing. With Clarity's floor (2^−8) a photo raised by a few EV of
-/// Exposure would have its shadows below the floor, where a strong edge
-/// counts as none. Chosen on the evidence photo of SHC1 among Gaussian and
-/// ψ levels of σ 4–60 px and ψ edges of 1.5–2.5 EV: the dark band beside the
-/// figure's edge 2.37 → 0.00 L* at +100, no lift of the light side beyond
-/// 0.6 L* (notes: benchmark-results/shc1-2026-12-10).
+/// shadows_level.wgsl`): the histogram of each pixel's surroundings over
+/// levels a quarter EV apart, each pixel a Gaussian of sigma a quarter EV
+/// (their sum over the levels is constant to 1e-8, so the histogram has no
+/// ripple between levels), blurred with `shadows_level_radius` (σ 30 ×
+/// short side / 1080 px; `reach` is not used). The reader takes from it both
+/// the surroundings' offsets from a level and the share of them darker than
+/// a level, which fields of one fixed ψ cannot give: a ψ narrow enough to
+/// stop at a 3 EV step counts too few of a dark area's pixels to tell its
+/// border from thin dark detail (notes: benchmark-results/shc1-2026-12-10).
+/// Levels in log2(Y + 2^−11), from −11 to +4 EV: with Clarity's floor
+/// (2^−8) the deep shadows of a photo raised by a few EV of Exposure would
+/// lie below the floor, where a strong edge counts as none.
 pub(super) const SHADOWS_LEVEL_SHAPE: LevelShape = LevelShape {
-    clip: 4.0,
-    edge: 2.0,
+    histogram: true,
+    clip: 0.0,
+    edge: 0.25,
     floor: 0.000_488_281_25,
     reach: 1,
     level_lo: -11.0,
-    level_step: 0.5,
-    levels: 31,
+    level_step: 0.25,
+    levels: 61,
 };
 
 /// The radius of the blur of raised Shadows' level fields (pixels; its sigma
@@ -159,7 +165,9 @@ struct Params {
     level_step: f32,
     levels: u32,
     floor: f32,
-    _pad2: [u32; 2],
+    /// 1: the fields hold a histogram (`LevelShape::histogram`).
+    histogram: u32,
+    _pad2: u32,
 }
 
 impl Params {
@@ -606,6 +614,7 @@ impl ClarityBasePasses {
             level_step: levels.map_or(0.0, |l| l.level_step),
             levels: levels.map_or(0, |l| l.levels),
             floor: levels.map_or(0.0, |l| l.floor),
+            histogram: levels.map_or(0, |l| u32::from(l.histogram)),
             ..Default::default()
         }
     }

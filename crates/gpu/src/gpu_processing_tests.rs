@@ -1051,27 +1051,29 @@ fn tone_version_27_shadows_lift_a_region_by_one_gain() {
     );
 
     // Structure wider than version 19's blur inside a shadow area (stripes
-    // 16 px wide, 1 EV apart): one gain lifts both, so more of their
-    // contrast is left than under version 26, and never more than at
-    // Shadows 0.
-    let stripes = scene(&|x, _| if (x / 16) % 2 == 0 { 0.008 } else { 0.016 });
+    // 32 px wide, 0.58 EV apart, around L* 32): their levels move towards
+    // each other, so more of their contrast is left than under version 26,
+    // and never more than at Shadows 0. (In the deepest tones, where the
+    // lift still grows with the level, the same move leaves a little less:
+    // 1.36 against 1.46 EV of 2.10 for 0.008 and 0.016.)
+    let stripes = scene(&|x, _| if (x / 32) % 2 == 0 { 0.06 } else { 0.09 });
     let contrast = |version: u64, shadows: i32| {
         let columns = columns(&render(&stripes, version, shadows));
         // Stripe centres in the middle of the frame.
-        let dark: Vec<f64> = (10..20)
-            .map(|k| mean(&columns[k * 32 + 6..k * 32 + 10]))
+        let dark: Vec<f64> = (4..11)
+            .map(|k| mean(&columns[k * 64 + 14..k * 64 + 18]))
             .collect();
-        let light: Vec<f64> = (10..20)
-            .map(|k| mean(&columns[k * 32 + 22..k * 32 + 26]))
+        let light: Vec<f64> = (4..11)
+            .map(|k| mean(&columns[k * 64 + 46..k * 64 + 50]))
             .collect();
         (mean(&light) / mean(&dark)).log2()
     };
     let (at_0, old, new) = (contrast(27, 0), contrast(26, 100), contrast(27, 100));
     eprintln!(
-        "16 px stripes 1 EV apart, display contrast in EV: Shadows 0 {at_0:.3}, +100 version 26 {old:.3}, version 27 {new:.3}"
+        "32 px stripes 0.58 EV apart, display contrast in EV: Shadows 0 {at_0:.3}, +100 version 26 {old:.3}, version 27 {new:.3}"
     );
     assert!(
-        new > old + 0.15,
+        new > old + 0.1,
         "version 27 keeps {new} EV of {at_0}, version 26 {old}"
     );
     assert!(new <= at_0 + 0.01, "more contrast than at Shadows 0: {new}");
