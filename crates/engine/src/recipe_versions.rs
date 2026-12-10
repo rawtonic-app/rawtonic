@@ -303,9 +303,9 @@ pub const EDGE_LEVEL_TONE_VERSION: u64 = 25;
 /// The tone-slider response from which raised Shadows lifts less after
 /// lowered Exposure, as Camera Raw's does (`toneVersion` 26).
 pub const SHADOWS_EXPOSURE_TONE_VERSION: u64 = 26;
-/// The tone-slider response from which raised Shadows reads its level from
-/// the region a pixel belongs to, so an area is lifted by one gain and no
-/// dark band is left beside strong edges (`toneVersion` 27).
+/// The tone-slider response from which raised Shadows reads its level with
+/// the pixel's surroundings in view, so a dark area is lifted up to its edge
+/// and no dark band is left beside strong edges (`toneVersion` 27).
 pub const SHADOWS_REGION_TONE_VERSION: u64 = 27;
 
 /// `toneVersion` (`image_processing::TONE_VERSION`): 1 when missing, never

@@ -103,7 +103,8 @@ fn block_span(index: u32, blocks: u32, origin: u32, lo: i32, hi: i32) -> vec2<i3
 
 // Each block's (and edge column's and row's) mean of ψ(L − g_k), one layer
 // per level; pixels beyond the window repeat its edge. A level more than
-// four `edge`s from a pixel gets nothing from it (ψ < 3.4e-4 · clip there).
+// four `edge`s from a pixel gets nothing from it (ψ < 3.4e-4 · clip there;
+// the histogram's Gaussian is 3.4e-4 there).
 @compute @workgroup_size(8, 8, 1)
 fn reduce_levels(@builtin(global_invocation_id) id: vec3<u32>) {
     if (id.x >= params.blocks_x + 2u * params.pad || id.y >= params.blocks_y + 2u * params.pad) {

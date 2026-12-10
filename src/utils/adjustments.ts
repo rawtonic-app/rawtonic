@@ -1686,8 +1686,8 @@ export const EDGE_LEVEL_TONE_VERSION = 25;
  * crates/engine/src/recipe_versions.rs). */
 export const SHADOWS_EXPOSURE_TONE_VERSION = 26;
 
-/** The tone-slider response from which raised Shadows reads its level from
- * the region a pixel belongs to (`SHADOWS_REGION_TONE_VERSION` in
+/** The tone-slider response from which raised Shadows reads its level with
+ * the pixel's surroundings in view (`SHADOWS_REGION_TONE_VERSION` in
  * crates/engine/src/recipe_versions.rs). */
 export const SHADOWS_REGION_TONE_VERSION = 27;
 

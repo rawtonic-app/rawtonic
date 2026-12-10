@@ -941,8 +941,8 @@ fn shadows_version_27_compiles_only_for_its_recipes() {
 }
 
 #[test]
-#[ignore = "requires a native GPU; tone version 27 lifts a region by one gain and leaves no dark band beside a strong edge"]
-fn tone_version_27_shadows_lift_a_region_by_one_gain() {
+#[ignore = "requires a native GPU; tone version 27 leaves no dark band beside a strong edge and keeps more contrast between near tones"]
+fn tone_version_27_shadows_lift_a_dark_area_up_to_its_edge() {
     let context = context();
     // 640 px short side: the level fields' blur has sigma 18 px, version
     // 19's small blur 2.5 px.

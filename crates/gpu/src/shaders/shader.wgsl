@@ -3101,21 +3101,23 @@ fn shadows_v19_level(coords: vec2<u32>) -> f32 {
 }
 
 // Tone version 27 (notes: G02, benchmark-results/shc1-2026-12-10): raised
-// Shadows' wide level is the level of the region the pixel belongs to.
-// Version 19's level follows everything wider than its blur (sigma 4 px per
-// 1080 px), so the lift flattened it: hair, a face and the folds of dark
-// fabric lost their depth, and the dark side of a strong edge, where the
-// blur takes in the light side, was lifted less, a dark band along the edge
-// of a dark figure against a light ground (2.4 L* at +100 on the evidence
-// photo, 0.0 now; coarse contrast of the hair 0.34 → 0.88 of Shadows 0's).
-// A pass per blur tile (shadows_level.wgsl, clarity_base.rs) moves version
-// 19's level by its surroundings' clipped offsets from it (level fields,
-// sigma 30 px per 1080 px, fading out across steps of more than about 2 EV)
-// and bounds it by the same reading at the pixel's own level where the
-// pixel's side is a fair share of its surroundings; it leaves the result in
-// the tonal blur's alpha in place of the mean log luminance, stored against
-// the log luminance of the blur's colour as that is. Flat areas keep
-// version 19's level; the gain read at the level is version 20's to 26's.
+// Shadows' level beside the edge of a dark area is the area's, and tones
+// near each other move towards one gain. Version 19's level (a blur of
+// sigma 4 px per 1080 px) takes in the light side beside a strong edge, so
+// the dark side's pixels near the edge were lifted less: a dark band along
+// the edge of a dark figure against a light ground (2.4 L* at +100 on the
+// evidence photo, 0.2 now; 19.3 → 0.0 with Exposure +2), and it follows
+// everything wider than its blur, which flattened hair and faces (coarse
+// contrast of the hair 0.34 → 0.60 of Shadows 0's). A pass per blur tile
+// (shadows_level.wgsl, clarity_base.rs) reads the histogram of the pixel's
+// surroundings (sigma 30 px per 1080 px): it moves version 19's level by
+// the surroundings' offsets from it (up to about half an EV, none across
+// steps of more than about 2 EV) and, where a fair share of the
+// surroundings is as dark as the pixel, bounds it by the same reading at
+// the pixel's own level. The result lies in the tonal blur's alpha in place
+// of the mean log luminance, stored against the log luminance of the blur's
+// colour as that is. Flat areas keep version 19's level; the gain read at
+// the level is version 20's to 26's.
 fn shadows_v27_level(coords: vec2<u32>) -> f32 {
     let t = textureLoad(tonal_blur_texture, coords, 0);
     return exp2(t.a + blur_log_luma(t.rgb));
