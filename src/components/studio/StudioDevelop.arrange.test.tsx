@@ -134,6 +134,27 @@ describe('Develop arrangement', () => {
     await act(settingsSavesSettled);
   });
 
+  it('keeps the inherited Dynamic range order when Exposure is reordered first', async () => {
+    const exposureScope = JSON.stringify(['Exposure', null]);
+    useSettingsStore.setState({
+      appSettings: {
+        lastRootPath: null,
+        toolLayout: { sliderOrder: { [exposureScope]: ['exposure', 'blacks', 'contrast', 'shadows'] } }
+      }
+    });
+    const view = mount();
+    const inherited = ['Highlights', 'Blacks', 'Shadows', 'Whites'];
+    expect(sliders('Dynamic range')).toEqual(inherited);
+    arrange();
+    fireEvent.click(screen.getByRole('button', { name: 'Move Up: Contrast' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Done' }));
+    expect(sliders('Exposure')).toEqual(['Contrast', 'Exposure', 'Brightness']);
+    await act(settingsSavesSettled);
+    view.unmount();
+    mount();
+    expect(sliders('Dynamic range')).toEqual(inherited);
+  });
+
   it('inherits the old collapsed state and remembers later changes to each section separately', async () => {
     useSettingsStore.setState({
       appSettings: { lastRootPath: null, toolLayout: { open: { 'develop:all/Exposure': false } } }

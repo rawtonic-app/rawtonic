@@ -834,7 +834,11 @@ Slider order follows the stable tool title and optional control group, so the sa
 same order for a photo and a layer. Give each sortable `AdjustmentControl` a stable key and use
 `ToolSliderOrder` for grouped controls inside a compound tool. Keep keys independent of translations.
 Dynamic range follows Exposure by default and reads the old Exposure slider order as a fallback.
-Its own saved order takes precedence. Both sections use the existing basic visibility switch.
+The first Exposure reorder snapshots that fallback before changing it. Dynamic range's own saved
+order takes precedence. Both sections use the existing basic visibility switch.
+Copy and Sync Settings retain the saved adjustment keys within each group. A partly selected group
+is indeterminate until the user changes it, so moving a slider between groups cannot silently
+add it to the remembered selection.
 
 ADR 0009 moves AI/tether only when a consumer outside the app needs them, by its move-don't-rewrite method and
 byte-identical-export gate.

@@ -53,17 +53,11 @@ export const useCopySettingsDialog = create<PickerState>((set) => ({
 
 const SECTIONS = [...new Set(SETTINGS_GROUPS.map((group) => group.section))];
 
-/** The groups `keys` choose: any of a group's keys chosen chooses it. */
-export function chosenGroups(keys: string[]): Set<string> {
-  const chosen = new Set(keys);
-  return new Set(SETTINGS_GROUPS.filter((group) => group.keys.some((key) => chosen.has(key))).map((g) => g.label));
-}
+const GROUP_KEYS = SETTINGS_GROUPS.flatMap((group) => group.keys);
 
-/** The keys of the chosen groups, `masks` when layers are chosen, the
- * processing versions (and their mark) when they are. */
-export function keysOf(groups: Set<string>, withLayers: boolean, withResponses = false): string[] {
-  const keys = SETTINGS_GROUPS.filter((group) => groups.has(group.label)).flatMap((group) => group.keys);
-  return [...keys, ...(withLayers ? ['masks'] : []), ...(withResponses ? [...RESPONSE_KEYS, RESPONSES_CHOSEN] : [])];
+function selectionState(keys: string[], selected: Set<string>) {
+  const checked = keys.every((key) => selected.has(key));
+  return { checked, partial: !checked && keys.some((key) => selected.has(key)) };
 }
 
 const layerName = (layer: MaskContainer, index: number) => layer.name?.trim() || `#${index + 1}`;
@@ -98,7 +92,10 @@ function CopySettingsDialog({ request }: { request: PickerRequest }) {
       new Set(SETTINGS_GROUPS.filter((g) => groupModified(g, source.adjustments, source.isRaw)).map((g) => g.label)),
     [source]
   );
-  const [groups, setGroups] = useState<Set<string>>(() => chosenGroups(request.remembered));
+  const [selectedKeys, setSelectedKeys] = useState(() => {
+    const remembered = new Set(request.remembered);
+    return new Set(GROUP_KEYS.filter((key) => remembered.has(key)));
+  });
   const [layerIds, setLayerIds] = useState<Set<string>>(() => new Set(request.rememberedLayers));
   // Off unless chosen last time (Lightroom's Process Version).
   const [responses, setResponses] = useState(() => request.remembered.includes(RESPONSES_CHOSEN));
@@ -108,16 +105,25 @@ function CopySettingsDialog({ request }: { request: PickerRequest }) {
     else next.delete(value);
     return next;
   };
-  const sectionGroups = (section: string) => SETTINGS_GROUPS.filter((group) => group.section === section);
+  const selectKeys = (keys: string[], on: boolean) => {
+    setSelectedKeys((selected) => {
+      const next = new Set(selected);
+      keys.forEach((key) => (on ? next.add(key) : next.delete(key)));
+      return next;
+    });
+  };
   const choose = () => {
-    request.onChoose({ keys: keysOf(groups, layerIds.size > 0, responses), layerIds: [...layerIds] });
+    const keys = [...selectedKeys];
+    if (layerIds.size > 0) keys.push('masks');
+    if (responses) keys.push(...RESPONSE_KEYS, RESPONSES_CHOSEN);
+    request.onChoose({ keys, layerIds: [...layerIds] });
     close();
   };
   const title =
     request.mode === 'copy'
       ? t('studio.copySettings.copyTitle')
       : t('studio.copySettings.syncTitle', { n: request.targets.length });
-  const nothing = groups.size === 0 && layerIds.size === 0 && !responses;
+  const nothing = selectedKeys.size === 0 && layerIds.size === 0 && !responses;
   const keys = (e: KeyboardEvent) => {
     e.stopPropagation();
     if (e.key === 'Escape') close();
@@ -157,7 +163,7 @@ function CopySettingsDialog({ request }: { request: PickerRequest }) {
             type="button"
             className="studio-button"
             onClick={() => {
-              setGroups(new Set(SETTINGS_GROUPS.map((g) => g.label)));
+              setSelectedKeys(new Set(GROUP_KEYS));
               setLayerIds(new Set(layers.map((layer) => layer.id)));
             }}
           >
@@ -166,7 +172,7 @@ function CopySettingsDialog({ request }: { request: PickerRequest }) {
           <button
             type="button"
             className="studio-button"
-            onClick={() => (setGroups(new Set()), setLayerIds(new Set()), setResponses(false))}
+            onClick={() => (setSelectedKeys(new Set()), setLayerIds(new Set()), setResponses(false))}
           >
             {t('studio.copySettings.none')}
           </button>
@@ -175,7 +181,7 @@ function CopySettingsDialog({ request }: { request: PickerRequest }) {
             className="studio-button"
             title={t('studio.copySettings.modifiedTitle')}
             onClick={() => {
-              setGroups(new Set(modified));
+              setSelectedKeys(new Set(SETTINGS_GROUPS.filter((g) => modified.has(g.label)).flatMap((g) => g.keys)));
               setLayerIds(new Set(layers.map((layer) => layer.id)));
             }}
           >
@@ -184,40 +190,45 @@ function CopySettingsDialog({ request }: { request: PickerRequest }) {
         </div>
         <div className="studio-copy-settings-groups">
           {SECTIONS.map((section) => {
-            const inSection = sectionGroups(section);
-            const on = inSection.filter((group) => groups.has(group.label)).length;
+            const inSection = SETTINGS_GROUPS.filter((group) => group.section === section);
+            const sectionKeys = inSection.flatMap((group) => group.keys);
+            const state = selectionState(sectionKeys, selectedKeys);
             return (
               <fieldset key={section}>
                 <legend>
                   <label>
                     <input
                       type="checkbox"
-                      checked={on === inSection.length}
+                      checked={state.checked}
                       ref={(input) => {
-                        if (input) input.indeterminate = on > 0 && on < inSection.length;
+                        if (input) input.indeterminate = state.partial;
                       }}
-                      onChange={(e) =>
-                        setGroups(inSection.reduce((set, group) => toggle(set, group.label, e.target.checked), groups))
-                      }
+                      onChange={(e) => selectKeys(sectionKeys, e.target.checked)}
                     />
                     {t(`studio.copySettings.sections.${section}` as ParseKeys)}
                   </label>
                 </legend>
-                {inSection.map((group: SettingsGroup) => (
-                  <label key={group.label} className={modified.has(group.label) ? 'is-modified' : undefined}>
-                    <input
-                      type="checkbox"
-                      checked={groups.has(group.label)}
-                      onChange={(e) => setGroups(toggle(groups, group.label, e.target.checked))}
-                    />
-                    {t(group.label as ParseKeys)}
-                    {modified.has(group.label) && (
-                      <span className="studio-copy-settings-mark" title={t('studio.copySettings.changed')}>
-                        •
-                      </span>
-                    )}
-                  </label>
-                ))}
+                {inSection.map((group: SettingsGroup) => {
+                  const state = selectionState(group.keys, selectedKeys);
+                  return (
+                    <label key={group.label} className={modified.has(group.label) ? 'is-modified' : undefined}>
+                      <input
+                        type="checkbox"
+                        checked={state.checked}
+                        ref={(input) => {
+                          if (input) input.indeterminate = state.partial;
+                        }}
+                        onChange={(e) => selectKeys(group.keys, e.target.checked)}
+                      />
+                      {t(group.label as ParseKeys)}
+                      {modified.has(group.label) && (
+                        <span className="studio-copy-settings-mark" title={t('studio.copySettings.changed')}>
+                          •
+                        </span>
+                      )}
+                    </label>
+                  );
+                })}
               </fieldset>
             );
           })}

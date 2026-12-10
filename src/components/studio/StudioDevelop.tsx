@@ -2026,15 +2026,13 @@ export default function StudioDevelop() {
               onReset={() => {
                 const keys = ['highlights', 'shadows', 'whites', 'blacks'];
                 if (layer) return reset(keys);
-                // The photo's tone-slider response goes back to a new edit's,
-                // unless its layers render with the photo's own
-                // (`toneVersionAfterReset`); their Whites and Shadows keep the
-                // amount they render, and so do the defaults reset to.
+                // Keep a shared tone response when a slider outside this
+                // section still renders with it, including on layers.
                 const fresh = (photoDefaults.toneVersion ?? 1) as number;
                 if (!selectedImage?.isReady) return;
                 setAdjustments((prev) => {
                   const from = prev.toneVersion ?? 1;
-                  const to = toneVersionAfterReset(prev.masks, from, fresh);
+                  const to = toneVersionAfterReset(prev.masks, from, fresh, prev);
                   const reset = Object.fromEntries(keys.map((key) => [key, structuredClone(photoDefaults[key])]));
                   for (const slider of ['whites', 'shadows'] as const)
                     if (typeof reset[slider] === 'number')
