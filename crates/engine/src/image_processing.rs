@@ -8672,8 +8672,9 @@ pub const TONE_VERSION_KEY: &str = "toneVersion";
 /// about half an EV, none across steps of more than about 2 EV), and inside
 /// a dark area not above the same reading at the pixel's own level. A dark
 /// area is lifted up to its edge, so the dark band beside the edge of a dark
-/// figure against a light ground is gone, and tones near each other keep
-/// more of their contrast (notes: benchmark-results/shc1-2026-12-10).
+/// figure against a light ground falls to a tenth (2.4 → 0.2 L* at +100 on
+/// the reported photo), and tones near each other keep more of their
+/// contrast (notes: benchmark-results/shc1-2026-12-10).
 /// New edits record it; recipes without the key keep version 1, the
 /// response they were made with.
 pub const TONE_VERSION: u64 = 27;

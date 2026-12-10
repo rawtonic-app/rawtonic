@@ -797,6 +797,3 @@ HLH1	exposure +2, highlights -100, whites -50	clipped highlights / blur 3.125	ri
 HLH1	exposure +2, highlights -100, whites -50	clipped highlights / blur 3.125	rim	bottom background 784-984 left edge	1.4938
 HLH1	exposure +2, highlights -100, whites -50	clipped highlights / blur 3.125	rim	bottom background 784-984 right edge	1.4974
 HLH1	exposure +2, highlights -100, whites -50	clipped highlights / blur 3.125	rim	bottom background 1384-1620 left edge	1.5374
-# SHC1 (tone version 27): 497 ARTG1-SH cells pass and were dropped; these two went 0.979 -> 1.113 (limit 1), the lift inside a 12 px dark bar on a light wall, as version 26 draws it (notes: benchmark-results/shc1-2026-12-10)
-SHC1	shadows +100	LED red / cyan wall / blur 1	rim	bottom bar/block 100-112 left edge	1.1130
-SHC1	highlights -100, shadows +100	LED red / cyan wall / blur 1	rim	bottom bar/block 100-112 left edge	1.1150

@@ -15248,6 +15248,16 @@ fn render_window_margin(adjustments: &AllAdjustments, width: u32, height: u32) -
         (large_radius, 0)
     };
     let blur = TILE_OVERLAP + large_radius + field;
+    // Tone version 27's raised Shadows reads level fields of its own blur
+    // (`clarity_base::shadows_level_radius`, wider than the large blur) with
+    // their blocks, and the pixel's own level two pixels around it.
+    let shadows = if shadows_v27(adjustments) {
+        let radius = clarity_base::shadows_level_radius(blur_scale);
+        TILE_OVERLAP + radius + 2 * clarity_base::level_block_step(radius) + 2
+    } else {
+        0
+    };
+    let blur = blur.max(shadows);
     // Full-resolution renders have detail scale 0 (1), previews less.
     let detail = global.detail_scale.max(1.0);
     let highlights = (7.5 * shader_scale).round().max(2.0) as u32;

@@ -941,7 +941,7 @@ fn shadows_version_27_compiles_only_for_its_recipes() {
 }
 
 #[test]
-#[ignore = "requires a native GPU; tone version 27 leaves no dark band beside a strong edge and keeps more contrast between near tones"]
+#[ignore = "requires a native GPU; tone version 27 leaves under 2 % of a dark band beside a strong edge and keeps more contrast between near tones"]
 fn tone_version_27_shadows_lift_a_dark_area_up_to_its_edge() {
     let context = context();
     // 640 px short side: the level fields' blur has sigma 18 px, version
@@ -19416,12 +19416,21 @@ fn tone_version_27_shadows_drag_render_time() {
     // input (the first steps of each block are not timed); a drag step
     // reads the level from the tonal blur alone.
     shadows_drag_render_time(26);
+    // Renders that keep no intermediates (the scopes' render of the proxy
+    // during a zoomed drag, thumbnails; and what the first step of a drag
+    // costs) make the blurs, the level fields and the tiles' pass each time.
+    eprintln!("without kept intermediates:");
+    shadows_render_time(26, ReadbackShader::Display);
 }
 
 /// Wall-clock time of a raised-Shadows preview render and its readback per
 /// drag step (not GPU time alone), tone version `base` against `base + 1`,
 /// interleaved in blocks.
 fn shadows_drag_render_time(base: u64) {
+    shadows_render_time(base, ReadbackShader::Preview);
+}
+
+fn shadows_render_time(base: u64, shader: ReadbackShader) {
     let context = context();
     let (width, height) = (2560u32, 1707u32);
     // One compile at a time on AMD's Windows Vulkan driver and nothing
@@ -19450,7 +19459,7 @@ fn shadows_drag_render_time(base: u64) {
                 *adjustments,
                 &[],
                 RenderOutputPrecision::EightBit,
-                ReadbackShader::Preview,
+                shader,
             );
             if step >= 2 && block >= 2 {
                 times[(version - base) as usize].push(start.elapsed().as_secs_f64() * 1000.0);
@@ -22926,6 +22935,69 @@ fn clarity_version_4_windows_match_whole_renders() {
                 .any(|(_, window)| window.x % step != 0 || window.y % step != 0),
             "{profile}: some window starts inside a block (margin {margin}, step {step})"
         );
+        for roi in [
+            None,
+            Some(Roi {
+                x: 1001,
+                y: 1500,
+                width: 2003,
+                height: 701,
+            }),
+        ] {
+            let render = |context: &GpuContext| {
+                chunk_test_render(
+                    context,
+                    &source,
+                    &profile,
+                    true,
+                    RenderOutputPrecision::SixteenBit,
+                    roi,
+                )
+                .unwrap()
+            };
+            let (whole, windowed) = (render(&context), render(&limited));
+            assert!(
+                whole.as_bytes() == windowed.as_bytes(),
+                "{profile} roi={roi:?}: the windowed render differs"
+            );
+        }
+    }
+}
+
+/// Tone version 27's raised Shadows reads level fields blurred over 60 ×
+/// short side / 1080 pixels, further than the large blur: windows carry that
+/// reach (`render_window_margin`) and render byte for byte the whole render,
+/// with the photo's tones and darkened by Exposure (more of it in Shadows'
+/// range).
+#[test]
+#[ignore = "requires a native GPU; tone version 27's raised Shadows over the texture limit from windows"]
+fn tone_version_27_windows_match_whole_renders() {
+    let context = context();
+    let (width, height) = (3100, 2290);
+    let source = chunk_test_source(width, height);
+    let limit = 2900;
+    let limited = limited_context(&context, limit);
+    for profile in [
+        json!({"shadows":100,"toneVersion":27,"testTonemapperMode":3}),
+        json!({"shadows":70,"exposure":-2.0,"toneVersion":27,"testTonemapperMode":3}),
+    ] {
+        let mut adjustments = get_all_adjustments_from_json(&profile, true, Some(2));
+        adjustments.uniforms.global.tonemapper_mode = 3;
+        assert!(shadows_v27(&adjustments.uniforms), "{profile}");
+        let margin = render_window_margin(&adjustments.uniforms, width, height);
+        let radius = clarity_base::shadows_level_radius(height as f32 / 1080.0);
+        assert!(
+            margin >= TILE_OVERLAP + radius + 2 * clarity_base::level_block_step(radius),
+            "{profile}: margin {margin} for a radius of {radius}"
+        );
+        let whole_photo = Roi {
+            x: 0,
+            y: 0,
+            width,
+            height,
+        };
+        let windows = plan_render_windows(width, height, whole_photo, limit, margin).unwrap();
+        assert!(windows.len() >= 2, "{profile}: {} windows", windows.len());
         for roi in [
             None,
             Some(Roi {

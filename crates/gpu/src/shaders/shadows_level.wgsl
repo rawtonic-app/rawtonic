@@ -29,8 +29,11 @@
 //   part of a dark area, and the level is not above the reading at the
 //   pixel's own level (5 × 5 binomial): the fine level of a pixel beside the
 //   area's edge holds the light side, its own level does not, so the dark
-//   band is gone. Thin dark detail on a light ground (a small share) keeps
-//   the fine level's reading and is not lifted as a shadow area would be.
+//   band falls to a tenth (2.4 → 0.2 L* on the evidence photo). Thin dark
+//   detail on a light ground (a small share) keeps the fine level's reading
+//   and is not lifted as a shadow area would be; for the same reason D
+//   lowers the fine level only where that share, taken at the fine level,
+//   is large (see `shadows_level`).
 //   Fields of one ψ cannot give this share: a ψ narrow enough for the first
 //   point counts the area's pixels an EV below a pixel in the foot of the
 //   edge against it.
@@ -214,13 +217,23 @@ fn shadows_level(@builtin(global_invocation_id) id: vec3<u32>) {
         }
     }
     gather(p);
-    let from_fine = fine_level + offsets(fine_level);
+    let majority = smoothstep(MAJORITY_FROM, MAJORITY_TO, share_below(own_level + MARGIN));
+    // The fine level moves up freely and down (a larger lift) only where a
+    // good share of the surroundings is as dark as it: inside thin dark
+    // detail on a light ground the fine level lies above the detail's own
+    // pixels, which are then the only surroundings near it, and following
+    // them would lift the detail's middle more than its border (review r1:
+    // the rim inside a 12 px bar 1.07 → 1.16 L*). The share is taken at the
+    // fine level, not the pixel's own: at the own level it follows the
+    // pixel's noise (a 1.6 L* turn in a dark ground at ISO 6400).
+    let moved = offsets(fine_level);
+    let lowering = smoothstep(MAJORITY_FROM, MAJORITY_TO, share_below(fine_level + MARGIN));
+    let from_fine = fine_level + max(moved, 0.0) + lowering * min(moved, 0.0);
     // The pixel's own level is read twice: the first reading is nearer the
     // mean level of the pixel's side, so the second follows the pixel's
     // noise less.
     let first = own_level + offsets(own_level);
     let from_own = first + offsets(first);
-    let majority = smoothstep(MAJORITY_FROM, MAJORITY_TO, share_below(own_level + MARGIN));
     let level = from_fine - majority * max(from_fine - from_own, 0.0);
     let plain = fine + log2(max(exp2(level) - params.floor, 0.0001)) - larger;
     textureStore(tile_out, id.xy, vec4<f32>(tonal.rgb, plain - log2(luma(sample_range(tonal.rgb)))));
