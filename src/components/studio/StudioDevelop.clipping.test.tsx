@@ -20,9 +20,8 @@ const box = { left: -1.5, top: 0, width: 112, height: 20 } as DOMRect;
 // Color grading has its own Highlights and Shadows.
 const dynamicRange = () => document.querySelector<HTMLElement>('[data-tool-title="Dynamic range"]')!;
 const slider = (name: string) => {
-  const element = (name === 'Exposure' ? screen : within(dynamicRange())).getByRole('slider', {
-    name
-  }) as HTMLInputElement;
+  const group = ['Highlights', 'Shadows', 'Whites', 'Blacks'].includes(name) ? within(dynamicRange()) : screen;
+  const element = group.getByRole('slider', { name }) as HTMLInputElement;
   vi.spyOn(element, 'getBoundingClientRect').mockReturnValue(box);
   element.setPointerCapture = vi.fn();
   return element;
