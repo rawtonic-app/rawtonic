@@ -81,7 +81,7 @@ beforeEach(() => {
     appSettings: {
       copyPasteSettings: {
         mode: PasteMode.Merge,
-        includedAdjustments: ['exposure'],
+        includedAdjustments: ['exposure', 'contrast', 'brightness'],
         knownAdjustments: []
       }
     } as unknown as AppSettings,
@@ -163,7 +163,43 @@ it("syncs the open photo's chosen settings to the other selected photographs", a
   expect(applied()).toHaveLength(2);
 });
 
+it('syncs only the remembered Tone settings from before the Exposure split', async () => {
+  const remembered = ['contrast', 'brightness', 'highlights', 'shadows', 'whites', 'blacks'];
+  const appSettings = useSettingsStore.getState().appSettings!;
+  useSettingsStore.setState({
+    appSettings: {
+      ...appSettings,
+      copyPasteSettings: { ...appSettings.copyPasteSettings!, includedAdjustments: remembered }
+    }
+  });
+  useLibraryStore.setState({ multiSelectedPaths: ['/s/A.ARW', '/s/B.ARW'] });
+  render(<CopySettingsDialogHost />);
+  const { result } = renderHook(useEditorActions);
+  await act(() => result.current.handleSyncSettings());
+  expect((screen.getByRole('checkbox', { name: /^Exposure(?:•)?$/ }) as HTMLInputElement).indeterminate).toBe(true);
+  fireEvent.click(screen.getByRole('button', { name: 'Sync (1)' }));
+  await act(async () => {});
+  expect(applied()[0].adjustments).toMatchObject({ contrast: 20, brightness: 0, shadows: 0 });
+  expect(applied()[0].adjustments).not.toHaveProperty('exposure');
+  expect([...useSettingsStore.getState().appSettings!.copyPasteSettings!.includedAdjustments].sort()).toEqual(
+    [...remembered].sort()
+  );
+
+  await act(() => result.current.handleSyncSettings());
+  fireEvent.click(screen.getByRole('checkbox', { name: /^Exposure(?:•)?$/ }));
+  fireEvent.click(screen.getByRole('button', { name: 'Sync (1)' }));
+  await act(async () => {});
+  expect(applied()[1].adjustments).toMatchObject({ exposure: 1, contrast: 20 });
+});
+
 it("pastes the previous photograph's settings, as last chosen", async () => {
+  const appSettings = useSettingsStore.getState().appSettings!;
+  useSettingsStore.setState({
+    appSettings: {
+      ...appSettings,
+      copyPasteSettings: { ...appSettings.copyPasteSettings!, includedAdjustments: ['exposure'] }
+    }
+  });
   const { result } = renderHook(useEditorActions);
   // A.ARW open, then B.ARW: A is the previous one.
   act(() => useEditorStore.setState({ selectedImage: photo('/s/B.ARW') as never }));

@@ -13,6 +13,10 @@ import AdjustmentControl from './AdjustmentControl';
 import { moveInOrder, orderDropTarget, ToolOrderButtons } from './ToolOrderButtons';
 import { keepAbsentTools, mergeToolOrder, saveLayout, useToolArrangement } from './toolLayout';
 
+const EXPOSURE_SCOPE = JSON.stringify(['Exposure', null]);
+const DYNAMIC_RANGE_SCOPE = JSON.stringify(['Dynamic range', null]);
+const DYNAMIC_RANGE_SLIDERS = new Set(['highlights', 'shadows', 'whites', 'blacks']);
+
 /** Stable tool id, shared by the same tool in the photo and layer tabs. */
 export const ToolSliderScope = createContext<string | null>(null);
 
@@ -66,7 +70,7 @@ export function ToolSliderOrder({
     const orders = s.appSettings?.toolLayout?.sliderOrder;
     // Merge only the controls in this section. The old Exposure order also
     // supplied Dynamic range until the user first reorders that section.
-    return orders?.[scope] ?? (tool === 'Dynamic range' && !group ? orders?.['["Exposure",null]'] : undefined);
+    return orders?.[scope] ?? (scope === DYNAMIC_RANGE_SCOPE ? orders?.[EXPOSURE_SCOPE] : undefined);
   });
   const display = (content: ReactNode) =>
     className ? (
@@ -84,13 +88,14 @@ export function ToolSliderOrder({
   const move = (id: string, index: number) => {
     const next = moveInOrder(order, id, index);
     if (next === order) return;
-    saveLayout((layout) => ({
-      ...layout,
-      sliderOrder: {
-        ...layout.sliderOrder,
-        [scope]: keepAbsentTools(next, layout.sliderOrder?.[scope])
-      }
-    }));
+    saveLayout((layout) => {
+      const orders = { ...layout.sliderOrder };
+      const oldExposure = orders[EXPOSURE_SCOPE];
+      if (scope === EXPOSURE_SCOPE && oldExposure && orders[DYNAMIC_RANGE_SCOPE] === undefined)
+        orders[DYNAMIC_RANGE_SCOPE] = oldExposure.filter((key) => DYNAMIC_RANGE_SLIDERS.has(key));
+      orders[scope] = keepAbsentTools(next, orders[scope]);
+      return { ...layout, sliderOrder: orders };
+    });
   };
   let index = 0;
   return display(

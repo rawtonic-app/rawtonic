@@ -116,6 +116,7 @@ export function useToolOpen(title: string, defaultOpen: boolean) {
     else
       saveLayout((layout) => {
         const open = { ...layout.open };
+        // Save the inherited state once, before the first Exposure toggle changes it.
         const dynamicRange = `${scope}/Dynamic range`;
         if (!solo && title === 'Exposure' && scope.startsWith('develop:') && open[dynamicRange] === undefined)
           open[dynamicRange] = open[key] ?? defaultOpen;

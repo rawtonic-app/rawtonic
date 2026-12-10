@@ -243,8 +243,8 @@ const KEYS: VersionKey[] = [
   }
 ];
 
-/** The tone version a reset of the photo's tone group leaves the photo
- * with: a new edit's `to`, unless a layer uses a tone slider whose response
+/** The tone version a Dynamic range reset leaves the photo with: a new
+ * edit's `to`, unless photo Contrast, photo Clarity or a layer uses a response that
  * differs between the two (versions 20 and 21 differ only in Shadows' travel,
  * which `layersInToneVersion` re-expresses exactly; version 22 changes
  * lowered Whites, version 23 raised Shadows and lowered Highlights,
@@ -252,18 +252,26 @@ const KEYS: VersionKey[] = [
  * Whites, version 26 raised Shadows after lowered Exposure and version 27
  * raised Shadows' level, which no value re-expresses): then the layers keep
  * rendering as they did under the photo's own version `from`. */
-export function toneVersionAfterReset(masks: { adjustments?: object }[], from: number, to: number): number {
+export function toneVersionAfterReset(
+  masks: { adjustments?: object }[],
+  from: number,
+  to: number,
+  photo?: Pick<Adjustments, 'contrast' | 'clarity'>
+): number {
   if (from === to) return to;
+  const across = (version: number) => Math.min(from, to) < version && Math.max(from, to) >= version;
+  const contrastChanges = across(15); // The Camera Raw base look's Contrast curve.
+  const clarityChanges = across(6); // Precision of the local base Clarity reads.
+  if ((contrastChanges && moved(photo?.contrast)) || (clarityChanges && moved(photo?.clarity))) return from;
   const layerUses = (used: (slider: string, value: number) => boolean) =>
     masks.some((mask) => {
       const values = mask?.adjustments as Record<string, unknown> | undefined;
-      return ['shadows', 'highlights', 'whites', 'blacks', 'clarity'].some(
+      return ['shadows', 'highlights', 'whites', 'blacks', 'clarity', 'contrast'].some(
         (slider) =>
           typeof values?.[slider] === 'number' && values[slider] !== 0 && used(slider, values[slider] as number)
       );
     });
   if (Math.min(from, to) >= 20) {
-    const across = (version: number) => Math.min(from, to) < version && Math.max(from, to) >= version;
     const changed = (slider: string, value: number) =>
       (across(WHITES_EDGE_CAP_TONE_VERSION) && slider === 'whites' && value < 0) ||
       (across(PIXEL_ANCHOR_TONE_VERSION) &&
@@ -274,7 +282,7 @@ export function toneVersionAfterReset(masks: { adjustments?: object }[], from: n
       (across(SHADOWS_REGION_TONE_VERSION) && slider === 'shadows' && value > 0);
     return layerUses(changed) ? from : to;
   }
-  return layerUses(() => true) ? from : to;
+  return layerUses((slider) => slider !== 'contrast' || contrastChanges) ? from : to;
 }
 
 /** `value` of `slider` (Whites or Shadows) at tone version `from` as the

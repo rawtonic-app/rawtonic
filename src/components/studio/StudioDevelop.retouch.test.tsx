@@ -526,6 +526,15 @@ describe('Group reset', () => {
     expect(historyStepName(step(), i18n.t.bind(i18n))).toBe('Reset Exposure');
   });
 
+  it('keeps the saved Contrast response when resetting Dynamic range', () => {
+    useEditorStore.setState((state) => ({ selectedImage: { ...state.selectedImage!, isRaw: true } }));
+    setEdit({ toneVersion: 14, contrast: 35, shadows: 30, masks: [] });
+    mount();
+    openGroups();
+    fireEvent.click(screen.getByRole('button', { name: 'Reset Dynamic range' }));
+    expect(adjustments()).toMatchObject({ toneVersion: 14, contrast: 35, shadows: 0 });
+  });
+
   it("the photo's Exposure reset keeps the tone version a layer's raised Shadows render with", () => {
     const layerOf = (adjustments: Record<string, number>) => ({
       ...structuredClone(INITIAL_MASK_CONTAINER),
