@@ -3068,14 +3068,16 @@ export const ADJUSTMENT_GROUPS: Record<string, AdjustmentGroup[]> = {
   basic: [
     { label: 'modals.copyPaste.groups.negative', keys: ['negative'] },
     {
-      label: 'modals.copyPaste.groups.exposureToneMapper',
-      keys: [BasicAdjustment.Exposure, 'toneMapper', 'baseCurve', 'cameraProfile']
+      label: 'studio.develop.groups.baseCharacteristics',
+      keys: ['toneMapper', 'baseCurve', 'cameraProfile']
+    },
+    {
+      label: 'studio.develop.groups.exposure',
+      keys: [BasicAdjustment.Exposure, BasicAdjustment.Contrast, BasicAdjustment.Brightness]
     },
     {
       label: 'modals.copyPaste.groups.tone',
       keys: [
-        BasicAdjustment.Brightness,
-        BasicAdjustment.Contrast,
         BasicAdjustment.Highlights,
         BasicAdjustment.Shadows,
         BasicAdjustment.Whites,

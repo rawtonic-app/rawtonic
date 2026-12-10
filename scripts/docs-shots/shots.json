@@ -10,6 +10,8 @@
         {"op": "tab", "tab": "adjust"},
         {"op": "tool", "tool": "Exposure"},
         {"op": "type", "name_key": "studio.adjustment.value", "var_keys": {"name": "studio.develop.sliders.exposure"}, "text": "0.25", "enter": true},
+        {"op": "tool", "tool": "Dynamic range"},
+        {"op": "click", "selector": "details[data-tool-title=\"Exposure\"] > summary"},
         {"op": "type", "name_key": "studio.adjustment.value", "var_keys": {"name": "studio.develop.sliders.highlights"}, "text": "-35", "enter": true},
         {"op": "type", "name_key": "studio.adjustment.value", "var_keys": {"name": "studio.develop.sliders.shadows"}, "text": "20", "enter": true}
       ],
@@ -85,7 +87,9 @@
       "photo": "Kitten.CR2",
       "steps": [
         {"op": "tab", "tab": "adjust"},
-        {"op": "tool", "tool": "Exposure"}
+        {"op": "tool", "tool": "Exposure"},
+        {"op": "tool", "tool": "Dynamic range"},
+        {"op": "click", "selector": "details[data-tool-title=\"Exposure\"] > summary"}
       ],
       "settle_ms": 3000
     },
@@ -97,9 +101,10 @@
         {"op": "tool", "tool": "Exposure"},
         {"op": "type", "name_key": "studio.adjustment.value", "var_keys": {"name": "studio.develop.sliders.exposure"}, "text": "0.35", "enter": true},
         {"op": "sleep", "ms": 600},
+        {"op": "tool", "tool": "Dynamic range"},
         {"op": "type", "name_key": "studio.adjustment.value", "var_keys": {"name": "studio.develop.sliders.shadows"}, "text": "18", "enter": true},
         {"op": "sleep", "ms": 600},
-        {"op": "click", "selector": "details[data-tool-title=\"Exposure\"] > summary"},
+        {"op": "click", "selector": "details[data-tool-title=\"Dynamic range\"] > summary"},
         {"op": "click", "selector": "details[data-tool-title=\"History\"] > summary"},
         {"op": "sleep", "ms": 600},
         {"op": "click", "selector": "details[data-tool-title=\"Snapshots\"] > summary"}

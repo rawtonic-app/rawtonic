@@ -950,8 +950,9 @@ describe('per-tool copy and apply (Capture One)', () => {
     expect(useEditorStore.getState().toolClipboard).toMatchObject({
       tool: 'Exposure',
       source: '/qa/photo.dng',
-      values: { exposure: 1.2, contrast: 15, highlights: 0 }
+      values: { exposure: 1.2, contrast: 15, brightness: 0 }
     });
+    expect(useEditorStore.getState().toolClipboard?.values).not.toHaveProperty('highlights');
     fireEvent.click(screen.getByRole('button', { name: 'Copy and apply Exposure' }));
     const dialog = screen.getByRole('dialog', { name: 'Copy and apply Exposure' });
     fireEvent.click(screen.getByRole('checkbox', { name: 'Contrast' }));

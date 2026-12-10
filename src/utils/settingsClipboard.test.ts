@@ -29,13 +29,14 @@ const layer = (id: string, type = 'linear', parameters: Record<string, unknown> 
     subMasks: [{ id: `${id}-c`, type, visible: true, invert: false, opacity: 100, mode: 'additive', parameters }]
   }) as MaskContainer;
 const recipe = (patch: Partial<Adjustments>): Adjustments => ({ ...structuredClone(INITIAL_ADJUSTMENTS), ...patch });
-const group = (label: string) => SETTINGS_GROUPS.find((g) => g.label === `modals.copyPaste.groups.${label}`)!;
+const group = (label: string) => SETTINGS_GROUPS.find((g) => g.label.endsWith(`.groups.${label}`))!;
 
 describe('settings clipboard', () => {
   it('takes the chosen groups and layers only', () => {
-    const source = recipe({ exposure: 1, contrast: 20, masks: [layer('sky'), layer('dodge')] });
+    const source = recipe({ exposure: 1, contrast: 20, shadows: 30, masks: [layer('sky'), layer('dodge')] });
     const chosen = chosenSettings(source, [...group('tone').keys, 'masks'], ['sky'], true);
-    expect(chosen.contrast).toBe(20);
+    expect(chosen.shadows).toBe(30);
+    expect('contrast' in chosen).toBe(false);
     expect('exposure' in chosen).toBe(false);
     expect(chosen.masks?.map((l) => l.id)).toEqual(['sky']);
     expect(chosenSettings(source, group('tone').keys, [], true).masks).toBeUndefined();
@@ -88,7 +89,7 @@ describe('settings clipboard', () => {
     const source = recipe({ toneVersion: 2, sharpenVersion: 2, contrast: 20 } as Partial<Adjustments>);
     delete (source as Partial<Adjustments>).defringeVersion;
     // Not chosen: none, also with the tools that use them.
-    const plain = chosenSettings(source, [...group('tone').keys, ...group('sharpness').keys], [], true);
+    const plain = chosenSettings(source, [...group('exposure').keys, ...group('sharpness').keys], [], true);
     for (const key of RESPONSE_KEYS) expect(key in plain).toBe(false);
     expect(plain.contrast).toBe(20);
     // Chosen: every one, a missing one as null (it travels as missing).
@@ -147,7 +148,8 @@ describe('settings clipboard', () => {
 
   it('finds the groups a photograph changed', () => {
     const source = recipe({ contrast: 20 });
-    expect(groupModified(group('tone'), source, true)).toBe(true);
+    expect(groupModified(group('exposure'), source, true)).toBe(true);
+    expect(groupModified(group('tone'), source, true)).toBe(false);
     expect(groupModified(group('vignette'), source, true)).toBe(false);
     // A neutral Luminance curve (a point added and deleted) is no change.
     const neutral = [

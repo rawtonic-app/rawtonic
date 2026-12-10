@@ -62,7 +62,12 @@ export function ToolSliderOrder({
   const tool = useContext(ToolSliderScope);
   const { arranging } = useToolArrangement();
   const scope = JSON.stringify([tool, group ?? null]);
-  const stored = useSettingsStore((s) => s.appSettings?.toolLayout?.sliderOrder?.[scope]);
+  const stored = useSettingsStore((s) => {
+    const orders = s.appSettings?.toolLayout?.sliderOrder;
+    // Merge only the controls in this section. The old Exposure order also
+    // supplied Dynamic range until the user first reorders that section.
+    return orders?.[scope] ?? (tool === 'Dynamic range' && !group ? orders?.['["Exposure",null]'] : undefined);
+  });
   const display = (content: ReactNode) =>
     className ? (
       <div className={className} style={style}>
