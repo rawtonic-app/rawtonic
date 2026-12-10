@@ -146,7 +146,9 @@ fn limit(row: &str, chart: &str, metric: &str) -> f64 {
 /// Clarity + Dehaze cells, Dehaze's halo with Clarity's coarse contrast on
 /// top (re-recorded by CLRIM1, notes: benchmark-results/clrim1-2026-11-29);
 /// the `ARTG1-…` ids are the gate's own first findings (notes:
-/// benchmark-results/artg1-2026-11-28).
+/// benchmark-results/artg1-2026-11-28). Tone version 27 (SHC1, 2026-12-10)
+/// dropped 175 of raised Shadows' 682 `ARTG1-SH` cells and added none
+/// (notes: benchmark-results/shc1-2026-12-10).
 const KNOWN_FILE: &str = include_str!("../tests/data/artefact_gate_known.tsv");
 /// The same for `custom_white_balance_is_smooth_at_low_kelvin`, the chart
 /// column holding the camera model.
@@ -2522,17 +2524,23 @@ fn black_bands(lab: &LabImage) -> Vec<([f64; 2], f64)> {
 /// the green shift of the 2 % band comes from the render (25
 /// shows it too), and the chroma band stays above 1.3 times the
 /// reference's in most bands (BLKB1 follow-up, notes:
-/// parity-gaps/BLKB1-lifted-black-colour.md).
+/// parity-gaps/BLKB1-lifted-black-colour.md). Tone version 27 (SHC1) raised
+/// the three chroma bands of the Shadows row (2.08, 1.49, 2.77 before)
+/// through the reference band alone: it keeps more of its luminance grain
+/// (8-24 px band 0.43 → 0.51 L*; 0.62 at Shadows 0), so the reference's
+/// ratio fell from 0.18 to 0.15, while the dark bands' own chroma and
+/// luminance bands stayed within 0.5 % (0.2 % band: chroma 0.404 → 0.405,
+/// luminance 1.079 → 1.080).
 const BLACK_KNOWN: &[(&str, &str, usize, &str, f64)] = &[
     ("BLKB1", "defaults", 0, "chroma band", 3.12),
     ("BLKB1", "defaults", 1, "chroma band", 1.71),
     ("BLKB1", "defaults", 2, "chroma band", 1.84),
     ("BLKB1", "defaults", 3, "a*", 1.56),
     ("BLKB1", "defaults", 3, "chroma band", 2.39),
-    ("BLKB1", "shadows +100 / blacks +30", 0, "chroma band", 2.08),
-    ("BLKB1", "shadows +100 / blacks +30", 2, "chroma band", 1.49),
+    ("BLKB1", "shadows +100 / blacks +30", 0, "chroma band", 2.51),
+    ("BLKB1", "shadows +100 / blacks +30", 2, "chroma band", 1.78),
     ("BLKB1", "shadows +100 / blacks +30", 3, "a*", 3.11),
-    ("BLKB1", "shadows +100 / blacks +30", 3, "chroma band", 2.77),
+    ("BLKB1", "shadows +100 / blacks +30", 3, "chroma band", 3.29),
 ];
 
 /// Lifted high-ISO blacks stay neutral and grain-like (BLKB1, VAUD2 F5):

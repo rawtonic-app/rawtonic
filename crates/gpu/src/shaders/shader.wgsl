@@ -96,6 +96,10 @@ override EDGE_LEVEL_V25: bool = false;
 // (`shadows_v26_exposure`), for recipes of that version that raise Shadows
 // and lower Exposure (gpu_processing.rs `SHADOWS_EXPOSURE_V26_FEATURE`).
 override SHADOWS_EXPOSURE_V26: bool = false;
+// Tone version 27's raised Shadows level (`shadows_v27_level`), compiled
+// only for recipes of that version that raise Shadows
+// (gpu_processing.rs `SHADOWS_V27_FEATURE`).
+override SHADOWS_V27: bool = false;
 // Colour mixer response 2 or 3 (`apply_hsl_panel_v2`, `apply_hsl_panel_v3`)
 // with a slider moved, for the same reason (gpu_processing.rs
 // `HSL_V2_FEATURE`).
@@ -3094,6 +3098,31 @@ fn shadows_v19_level(coords: vec2<u32>) -> f32 {
     let d = t.a + blur_log_luma(t.rgb) - wide;
     let q = clamp(d + SH_V19_SOFT, 0.0, 2.0 * SH_V19_SOFT);
     return exp2(wide + select(q * q / (4.0 * SH_V19_SOFT), d, d >= SH_V19_SOFT));
+}
+
+// Tone version 27 (notes: G02, benchmark-results/shc1-2026-12-10): raised
+// Shadows' level beside the edge of a dark area is the area's, and tones
+// near each other move towards one gain. Version 19's level (a blur of
+// sigma 4 px per 1080 px) takes in the light side beside a strong edge, so
+// the dark side's pixels near the edge were lifted less: a dark band along
+// the edge of a dark figure against a light ground (2.4 L* at +100 on the
+// evidence photo, 0.6 now; 19.3 → 4.9 with Exposure +2), and it follows
+// everything wider than its blur, which flattened hair and faces (coarse
+// contrast of the hair 0.34 → 0.52 of Shadows 0's). A pass per blur tile
+// (shadows_level.wgsl, clarity_base.rs) reads the histogram of the pixel's
+// surroundings (sigma 30 px per 1080 px): it moves version 19's level by
+// the surroundings' offsets from it (up to about half an EV, none across
+// steps of more than about 2 EV) and, where a fair share of the
+// surroundings is as dark as the pixel and the light beside it lies far
+// above it and below the clip (where Camera Raw lifts a dark area up to its
+// edge too), bounds it by the same reading at the pixel's own level. The
+// result lies in the tonal blur's alpha in place of the mean log luminance,
+// stored against the log luminance of the blur's colour as that is. Flat
+// areas keep version 19's level; the gain read at the level is version
+// 20's to 26's.
+fn shadows_v27_level(coords: vec2<u32>) -> f32 {
+    let t = textureLoad(tonal_blur_texture, coords, 0);
+    return exp2(t.a + blur_log_luma(t.rgb));
 }
 
 // Tone version 20 (notes: G02, benchmark-results/shg1-2026-11-18 and
@@ -13359,6 +13388,11 @@ fn main(
         // SHADOWS_V19 compile the code they always had.
         if (SHADOWS_V19 && t_shadows > 0.0 && adjustments.global.tone_version > 18.5) {
             wide_luma = shadows_v19_level(id.xy);
+        }
+        // Apart from the lines above, so pipelines without SHADOWS_V27
+        // compile the code they always had.
+        if (SHADOWS_V27 && t_shadows > 0.0 && adjustments.global.tone_version > 26.5) {
+            wide_luma = shadows_v27_level(id.xy);
         }
         var whites_offset = 0.0;
         if (t_whites < 0.0 && adjustments.global.tone_version > 9.5 && base_look_is_camera_raw()) {

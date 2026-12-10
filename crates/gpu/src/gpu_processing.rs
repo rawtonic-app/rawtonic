@@ -4682,7 +4682,7 @@ struct FlareParams {
     _pad: [u32; 2],
 }
 
-const PREVIEW_PIPELINE_COUNT: usize = 1 << 39;
+const PREVIEW_PIPELINE_COUNT: usize = 1 << 40;
 /// The measured noise level above which the luminance noise reduction's
 /// edge-preserving pass fades in (shader.wgsl `LUMA_NR_EDGE_NOISE.x`).
 /// Exports of quieter photos, and of recipes without luminance noise
@@ -4714,7 +4714,8 @@ const LUMA_NR_EDGE_NOISE_START: f32 = 0.005;
 /// after lowered Exposure of tone version 26 68719476736, a built-in look
 /// before colour grading of LUT version 3 (black and white) or 4 (colour)
 /// 137438953472, manual chromatic aberration sampled between pixels
-/// 274877906944.
+/// 274877906944, raised Shadows' region level of tone version 27
+/// 549755813888.
 const ALL_PREVIEW_FEATURES: usize = PREVIEW_PIPELINE_COUNT - 1;
 /// Contrast, Shadows, Whites or Blacks on the photo or a layer. With the
 /// relight bit, the costliest code for a cold NVIDIA driver cache to compile:
@@ -4888,6 +4889,12 @@ const SCENE_LOOK_FIRST_FEATURE: usize = 1 << 37;
 /// the code they had (with the branch in every pipeline, Metal rounded a
 /// few pixels of photos without manual CA differently).
 const CA_SUBPIXEL_FEATURE: usize = 1 << 38;
+/// Raised Shadows' region level of tone version 27 (`SHADOWS_V27`, shader
+/// `shadows_v27_level`: the level `clarity_base`'s `shadows_level` pass
+/// leaves in the tonal blur's alpha), compiled only for recipes of that
+/// version that raise Shadows, so older recipes' pipelines keep the code
+/// they had.
+const SHADOWS_V27_FEATURE: usize = 1 << 39;
 
 /// Slots per page of a [`VariantTable`]: features that differ only in the
 /// low bits (detail, noise reduction, tone, relight, sharpening responses)
@@ -4901,8 +4908,8 @@ const CA_SUBPIXEL_FEATURE: usize = 1 << 38;
 /// 25's side level doubles the pages instead (2^16 empty `OnceLock`s), so
 /// every allocated page keeps its 2^20 slots (review r1 of SHBW1), and so
 /// do tone version 26's Shadows after lowered Exposure (2^17), LUT
-/// versions 3 and 4's look before grading (2^18) and manual CA version 2's
-/// sampling (2^19).
+/// versions 3 and 4's look before grading (2^18), manual CA version 2's
+/// sampling (2^19) and tone version 27's Shadows level (2^20).
 const VARIANT_PAGE_BITS: u32 = 20;
 const VARIANT_PAGE_SLOTS: usize = 1 << VARIANT_PAGE_BITS;
 const VARIANT_PAGES: usize = PREVIEW_PIPELINE_COUNT / VARIANT_PAGE_SLOTS;
@@ -6174,6 +6181,9 @@ struct BlurCache {
     clarity_field: Option<clarity_base::Field>,
     /// Tone version 25's side level gate of `input` (`edge_gate`).
     edge_gate: Option<edge_gate::Field>,
+    /// Tone version 27's level fields of `input` for raised Shadows
+    /// (`clarity_base::SHADOWS_LEVEL_SHAPE`).
+    shadows_field: Option<clarity_base::Field>,
     tiles: std::collections::VecDeque<BlurTile>,
     bytes: usize,
 }
@@ -6487,6 +6497,15 @@ fn shadows_exposure_v26(adjustments: &AllAdjustments) -> bool {
         && (adjustments.global.exposure < 0.0 || masks().any(|m| m.exposure < 0.0))
 }
 
+/// Whether the recipe raises Shadows with tone version 27's region level,
+/// on the photo or a layer (`SHADOWS_V27`): its tonal blur then carries that
+/// level in place of its mean log luminance (`run_blur`, `clarity_base`'s
+/// `shadows_level`).
+fn shadows_v27(adjustments: &AllAdjustments) -> bool {
+    ToneVersion::from_uniform(adjustments.global.tone_version).shadows_region()
+        && shadows_v20(adjustments)
+}
+
 /// Whether a built-in look comes before colour grading and vignetting
 /// (black and white from `lutVersion` 3, colour from 4; the engine sets
 /// `lut_is_scene_referred` 2 for it, `lut_scene_uniform`), shader
@@ -6651,8 +6670,9 @@ fn dehaze_v3(adjustments: &AllAdjustments) -> bool {
 /// tone version 25 (4096), raised Shadows' smaller lift after lowered
 /// Exposure of tone version 26 (8192), a built-in look before colour
 /// grading of LUT version 3 or 4 (16384: kept here so the general path of
-/// such recipes takes a feature pipeline with it) and manual chromatic
-/// aberration sampled between pixels (32768, likewise).
+/// such recipes takes a feature pipeline with it), manual chromatic
+/// aberration sampled between pixels (32768, likewise) and raised Shadows'
+/// region level of tone version 27 (65536).
 fn tone_level(adjustments: &AllAdjustments) -> usize {
     usize::from(whites_v12(adjustments))
         | (usize::from(shadows_v13(adjustments)) << 1)
@@ -6670,10 +6690,11 @@ fn tone_level(adjustments: &AllAdjustments) -> usize {
         | (usize::from(shadows_exposure_v26(adjustments)) << 13)
         | (usize::from(scene_look_first(adjustments)) << 14)
         | (usize::from(ca_subpixel(adjustments)) << 15)
+        | (usize::from(shadows_v27(adjustments)) << 16)
 }
 
 /// `tone_level`'s values (`Range2Pipelines`, `MIXER_FEATURE_SLOTS`).
-const TONE_LEVELS: usize = 65536;
+const TONE_LEVELS: usize = 131072;
 
 /// Whether lowered Whites of tone version 10 reads the small blur's mean log
 /// luminance (shader.wgsl whites_v10_offset), on the photo or a layer.
@@ -7018,6 +7039,11 @@ fn preview_features(adjustments: &AllAdjustments) -> usize {
         } else {
             0
         }
+        | if shadows_v27(adjustments) {
+            SHADOWS_V27_FEATURE
+        } else {
+            0
+        }
         | if edge_level_v25(adjustments) {
             EDGE_LEVEL_V25_FEATURE
         } else {
@@ -7333,7 +7359,7 @@ fn export_variant(
 /// `GpuProcessor::range2_pipelines`, one table per main output on the heap:
 /// inline, the tables of all outputs made `GpuProcessor` too large for a
 /// test thread's stack once the tone levels doubled to 32. The tone levels
-/// are a `Vec` of `TONE_LEVELS` entries (65536 since manual CA version 2),
+/// are a `Vec` of `TONE_LEVELS` entries (131072 since tone version 27),
 /// each allocated on first use (`range2_tone_slots`): eagerly, every
 /// processor held 2,359,296 empty slots though a session uses a few.
 type Range2Pipelines = Vec<Range2OutputPipelines>;
@@ -8973,6 +8999,7 @@ fn variant_constants(
         ("SHADOWS_EXPOSURE_V26", ((features >> 36) & 1) as f64),
         ("SCENE_LOOK_FIRST", ((features >> 37) & 1) as f64),
         ("CA_SUBPIXEL", ((features >> 38) & 1) as f64),
+        ("SHADOWS_V27", ((features >> 39) & 1) as f64),
     ];
     if deferred {
         constants.push(("DEFER_OUTPUT", 1.0));
@@ -12428,6 +12455,7 @@ impl GpuProcessor {
                         ("SHADOWS_EXPOSURE_V26", on(tone & 8192 != 0)),
                         ("SCENE_LOOK_FIRST", on(tone & 16384 != 0)),
                         ("CA_SUBPIXEL", on(tone & 32768 != 0)),
+                        ("SHADOWS_V27", on(tone & 65536 != 0)),
                         ("HSL_V2", on(hsl)),
                         ("PRESENCE_V3", on(presence)),
                         ("DEHAZE_V2", on(dehaze)),
@@ -13564,6 +13592,58 @@ impl GpuProcessor {
         } else {
             None
         };
+        // Tone version 27's raised Shadows reads its level from level fields
+        // of the input (`clarity_base`'s `SHADOWS_LEVEL_SHAPE`), made once
+        // for the input and kept with the blurs; a pass per tile leaves the
+        // level in the tonal blur's alpha (`run_blur`).
+        let shadows_region =
+            if shadows_v27(adjustments) && blur_requirements[1] && blur_requirements[2] {
+                let compile_device = Arc::clone(device);
+                let passes = self.clarity_base.get_or_make(move || {
+                    gpu_scoped(&compile_device, || {
+                        clarity_base::ClarityBasePasses::new(&compile_device)
+                    })
+                    .and_then(|passes| passes)
+                })?;
+                let passes = passes.as_ref().map_err(Clone::clone)?;
+                let pass = passes.shadows_pass(device)?;
+                let radius = clarity_base::shadows_level_radius(scale);
+                let srgb_input = adjustments.global.is_raw_image != 1;
+                let shape = Some(clarity_base::SHADOWS_LEVEL_SHAPE);
+                let mut cache = blur_cache.lock().unwrap_or_else(|e| e.into_inner());
+                if cache.input.as_ref() != Some(input_texture_view) {
+                    *cache = BlurCache {
+                        input: Some(input_texture_view.clone()),
+                        ..Default::default()
+                    };
+                }
+                let field = match &cache.shadows_field {
+                    Some(field)
+                        if !force_full_preparation
+                            && clarity_base::ClarityBasePasses::matches(
+                                field, window, radius, srgb_input, shape,
+                            ) =>
+                    {
+                        field.clone()
+                    }
+                    _ => passes.field(
+                        device,
+                        queue,
+                        input_texture_view,
+                        window,
+                        radius,
+                        srgb_input,
+                        shape,
+                    )?,
+                };
+                cache.shadows_field = Some(field.clone());
+                Some((pass, field))
+            } else {
+                None
+            };
+        // The tonal blur before that pass replaces its alpha, as large as a
+        // tile's input region.
+        let mut tonal_target: Option<wgpu::TextureView> = None;
         let wanted_large = match (&clarity_field, large_colour, clarity_levels.is_some()) {
             (None, _, _) => LargeBlur::Full,
             (Some(_), false, false) => LargeBlur::Field,
@@ -13674,7 +13754,10 @@ impl GpuProcessor {
                     u32::from(log_alpha)
                         | (u32::from(relative_log) << 1)
                         | (u32::from(adjustments.global.is_raw_image != 1) << 2)
-                        | (u32::from(tonal_log) << 3),
+                        | (u32::from(tonal_log) << 3)
+                        // The tonal blur's alpha holds tone version 27's
+                        // raised Shadows level instead.
+                        | (u32::from(shadows_region.is_some()) << 4),
                 ];
                 let mut cache = blur_cache.lock().unwrap_or_else(|e| e.into_inner());
                 if cache.input.as_ref() != Some(input_texture_view) {
@@ -13726,6 +13809,7 @@ impl GpuProcessor {
                     });
                     let output_view = output_view.clone();
                     let field = clarity_field.as_ref().filter(|_| large);
+                    let region = shadows_region.as_ref().filter(|_| index == 1);
                     if large {
                         tile.large = wanted_large;
                     }
@@ -13756,6 +13840,30 @@ impl GpuProcessor {
                                 device
                                     .create_texture(&wgpu::TextureDescriptor {
                                         label: Some("Large blur colour"),
+                                        size: wgpu::Extent3d {
+                                            width: (tile_size + 2 * TILE_OVERLAP).min(width),
+                                            height: (tile_size + 2 * TILE_OVERLAP).min(height),
+                                            depth_or_array_layers: 1,
+                                        },
+                                        mip_level_count: 1,
+                                        sample_count: 1,
+                                        dimension: wgpu::TextureDimension::D2,
+                                        format: wgpu::TextureFormat::Rgba16Float,
+                                        usage: wgpu::TextureUsages::TEXTURE_BINDING
+                                            | wgpu::TextureUsages::STORAGE_BINDING,
+                                        view_formats: &[],
+                                    })
+                                    .create_view(&Default::default())
+                            })
+                            .clone()
+                    } else if region.is_some() {
+                        // Tone version 27 with raised Shadows: the tonal
+                        // blur first, then the level joins its colour.
+                        tonal_target
+                            .get_or_insert_with(|| {
+                                device
+                                    .create_texture(&wgpu::TextureDescriptor {
+                                        label: Some("Tonal blur before the Shadows level"),
                                         size: wgpu::Extent3d {
                                             width: (tile_size + 2 * TILE_OVERLAP).min(width),
                                             height: (tile_size + 2 * TILE_OVERLAP).min(height),
@@ -13902,12 +14010,27 @@ impl GpuProcessor {
                     if field.is_some() {
                         upsample(Some(&blur_target));
                     }
+                    if let (Some((pass, field)), Some(small)) = (region, tile.views[2].as_ref()) {
+                        pass.level(
+                            device,
+                            queue,
+                            field,
+                            input_texture_view,
+                            (input_x_start, input_y_start),
+                            (input_width, input_height),
+                            &blur_target,
+                            small,
+                            &output_view,
+                        );
+                    }
                     Some(output_view)
                 };
 
                 let sharpness_blur = run_blur(0, 1.0);
-                let tonal_blur = run_blur(1, 3.5);
+                // The small blur before the tonal one: tone version 27's
+                // raised Shadows level reads it (`shadows_region`).
                 let clarity_blur = run_blur(2, 8.0);
+                let tonal_blur = run_blur(1, 3.5);
                 let structure_blur = run_blur(3, 40.0);
                 let nr_blur = run_blur(4, 2.0);
                 // Display frames cache the detail stage with the blurs if all
@@ -15125,6 +15248,16 @@ fn render_window_margin(adjustments: &AllAdjustments, width: u32, height: u32) -
         (large_radius, 0)
     };
     let blur = TILE_OVERLAP + large_radius + field;
+    // Tone version 27's raised Shadows reads level fields of its own blur
+    // (`clarity_base::shadows_level_radius`, wider than the large blur) with
+    // their blocks, and the pixel's own level two pixels around it.
+    let shadows = if shadows_v27(adjustments) {
+        let radius = clarity_base::shadows_level_radius(blur_scale);
+        TILE_OVERLAP + radius + 2 * clarity_base::level_block_step(radius) + 2
+    } else {
+        0
+    };
+    let blur = blur.max(shadows);
     // Full-resolution renders have detail scale 0 (1), previews less.
     let detail = global.detail_scale.max(1.0);
     let highlights = (7.5 * shader_scale).round().max(2.0) as u32;

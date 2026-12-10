@@ -1618,7 +1618,7 @@ export const KEYLESS_EDIT_COLOR_NOISE_VERSION = 11;
 export const MULTISCALE_COLOR_NOISE_VERSION = 2;
 
 /** The tone-slider response new edits start with (notes: reference/highlight-recovery-gfx.md). */
-export const TONE_VERSION = 26;
+export const TONE_VERSION = 27;
 
 /** The tone-slider response from which raised Whites move at the reference
  * editors' pace (`whites_amount_v17` in crates/engine/src/image_processing.rs). */
@@ -1685,6 +1685,11 @@ export const EDGE_LEVEL_TONE_VERSION = 25;
  * lowered Exposure (`SHADOWS_EXPOSURE_TONE_VERSION` in
  * crates/engine/src/recipe_versions.rs). */
 export const SHADOWS_EXPOSURE_TONE_VERSION = 26;
+
+/** The tone-slider response from which raised Shadows reads its level with
+ * the pixel's surroundings in view (`SHADOWS_REGION_TONE_VERSION` in
+ * crates/engine/src/recipe_versions.rs). */
+export const SHADOWS_REGION_TONE_VERSION = 27;
 
 const SHADOWS_V21_KNOTS: [number, number, number][] = [
   [0, 0, 1.61],

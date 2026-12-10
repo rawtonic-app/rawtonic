@@ -369,7 +369,9 @@ mod tests {
         for job in [IdleJob::Display(5238847), IdleJob::LayerSums(7327807)] {
             assert_eq!(IdleJob::parse(&job.arg()), Some(job));
         }
-        for bad in ["display", "display:x", "other:1", "display:999999999999"] {
+        // No variant has the number of variants itself.
+        let beyond = format!("display:{PREVIEW_PIPELINE_COUNT}");
+        for bad in ["display", "display:x", "other:1", beyond.as_str()] {
             assert_eq!(IdleJob::parse(bad), None, "{bad}");
         }
     }

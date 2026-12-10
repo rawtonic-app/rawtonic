@@ -8666,9 +8666,20 @@ pub const TONE_VERSION_KEY: &str = "toneVersion";
 /// lift at one display level falls with negative Exposure (90 photo-gate
 /// photos at Exposure −1, held-out half: Shadows +100 median dE00 8.0 → 3.1;
 /// notes: benchmark-results/shrc-2026-12-06).
+/// 27 (2026-12-10) reads raised Shadows' level with the pixel's surroundings
+/// in view (their histogram, blur sigma 30 px per 1080 px of the short
+/// side): the fine level moved by the surroundings' offsets from it (up to
+/// about half an EV, none across steps of more than about 2 EV), and inside
+/// a dark area not above the same reading at the pixel's own level, where
+/// Camera Raw lifts the area up to its edge too (beside light 4 to 5.5 EV
+/// above the pixel and below the clip; user decision 2026-12-10: Camera
+/// Raw's rendering counts). There the dark band beside the edge of a dark
+/// figure against a light ground falls to a quarter (2.4 → 0.6 L* at +100 on
+/// the reported photo), and tones near each other keep more of their
+/// contrast (notes: benchmark-results/shc1-2026-12-10).
 /// New edits record it; recipes without the key keep version 1, the
 /// response they were made with.
-pub const TONE_VERSION: u64 = 26;
+pub const TONE_VERSION: u64 = 27;
 
 /// Whites up to tone version 16: the slider value is the amount.
 pub fn whites_amount_v1(value: f64) -> f64 {

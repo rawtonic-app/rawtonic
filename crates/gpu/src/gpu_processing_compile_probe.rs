@@ -51,6 +51,7 @@ fn pipeline_compilation_probe() {
                     == HIGHLIGHTS_V14_FEATURE | ANCHOR_V23_FEATURE)
             && (f & EDGE_LEVEL_V25_FEATURE == 0 || f & TONE_PREVIEW_FEATURE != 0)
             && (f & SHADOWS_EXPOSURE_V26_FEATURE == 0 || f & SHADOWS_V20_FEATURE != 0)
+            && (f & SHADOWS_V27_FEATURE == 0 || f & SHADOWS_V20_FEATURE != 0)
     }) {
         let start = Instant::now();
         create_preview_pipeline(

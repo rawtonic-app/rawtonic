@@ -908,6 +908,197 @@ fn tone_version_26_lifts_raised_shadows_less_after_lowered_exposure() {
 }
 
 #[test]
+fn shadows_version_27_compiles_only_for_its_recipes() {
+    let adjustments =
+        |profile: serde_json::Value| get_all_adjustments_from_json(&profile, true, Some(1));
+    let features =
+        |profile: serde_json::Value| preview_features(&adjustments(profile)) & SHADOWS_V27_FEATURE;
+    for edit in [
+        json!({"shadows": 30, "toneVersion": 27}),
+        json!({"shadows": 100, "blacks": 30, "exposure": -0.3, "toneVersion": 27}),
+    ] {
+        assert_eq!(features(edit.clone()), SHADOWS_V27_FEATURE, "{edit}");
+        assert_eq!(
+            tone_level(&adjustments(edit.clone())) & 65536,
+            65536,
+            "{edit}"
+        );
+    }
+    let mut layer = local_profile(json!({"shadows": 30}));
+    layer["toneVersion"] = json!(27);
+    assert_eq!(features(layer), SHADOWS_V27_FEATURE);
+    // Version 26's recipes, lowered Shadows, other sliders and the key alone
+    // keep the shader without it: saved edits compile the code they had.
+    for edit in [
+        json!({"shadows": 30, "toneVersion": 26}),
+        json!({"shadows": -30, "toneVersion": 27}),
+        json!({"blacks": 30, "whites": -20, "contrast": 20, "toneVersion": 27}),
+        json!({"toneVersion": 27}),
+    ] {
+        assert_eq!(features(edit.clone()), 0, "{edit}");
+        assert_eq!(tone_level(&adjustments(edit.clone())) & 65536, 0, "{edit}");
+    }
+}
+
+#[test]
+#[ignore = "requires a native GPU; tone version 27 leaves under 2 % of a dark band beside an edge of more than 5 EV and keeps more contrast between near tones"]
+fn tone_version_27_shadows_lift_a_dark_area_up_to_its_edge() {
+    let context = context();
+    // 640 px short side: the level fields' blur has sigma 18 px, version
+    // 19's small blur 2.5 px.
+    let (width, height) = (960u32, 640u32);
+    let processor = GpuProcessor::for_exports(context.clone(), width, height).unwrap();
+    let scene = |level: &dyn Fn(u32, u32) -> f32| {
+        let levels: Vec<f32> = (0..height)
+            .flat_map(|y| (0..width).map(move |x| (x, y)))
+            .map(|(x, y)| level(x, y))
+            .collect();
+        grey_texture(&context, width, height, &levels)
+    };
+    let render = |view: &wgpu::TextureView, version: u64, shadows: i32| {
+        render_raw_look(
+            &processor,
+            view,
+            (width, height),
+            &json!({"shadows": shadows, "toneVersion": version}),
+            (3, 2.0),
+        )
+    };
+    // Mean linear luminance of each column over the middle rows.
+    let columns = |pixels: &[[u16; 3]]| -> Vec<f64> {
+        let rows = height / 4..height * 3 / 4;
+        (0..width)
+            .map(|x| {
+                rows.clone()
+                    .map(|y| srgb_code_to_linear(pixels[(y * width + x) as usize][1]))
+                    .sum::<f64>()
+                    / rows.len() as f64
+            })
+            .collect()
+    };
+    let mean = |columns: &[f64]| columns.iter().sum::<f64>() / columns.len() as f64;
+
+    // Flat areas keep version 26's level: the same render to rounding.
+    for level in [0.003f32, 0.02, 0.1] {
+        let view = scene(&|_, _| level);
+        let (old, new) = (render(&view, 26, 100), render(&view, 27, 100));
+        let worst = old
+            .iter()
+            .zip(&new)
+            .flat_map(|(a, b)| (0..3).map(move |c| a[c].abs_diff(b[c])))
+            .max()
+            .unwrap();
+        assert!(
+            worst <= 2,
+            "flat {level}: {worst} codes from version 26 at +100"
+        );
+    }
+
+    // A dark figure with fine texture against a light ground, the edge at
+    // column 384: 5.7 EV below a ground two and a half stops under the clip.
+    let edge = 384u32;
+    let figure_on = |dark: f32, ground: f32| {
+        scene(&|x, y| {
+            if x < edge {
+                dark * if (x / 2 + y / 2) % 2 == 0 { 1.15 } else { 0.85 }
+            } else {
+                ground
+            }
+        })
+    };
+    let figure = figure_on(0.003, 0.18);
+    // Shadows 0 and lowered Shadows render as version 26.
+    for shadows in [0, -60] {
+        assert!(
+            render(&figure, 27, shadows) == render(&figure, 26, shadows),
+            "Shadows {shadows}: not as version 26"
+        );
+    }
+    // The dark band beside the edge: how far the dark side's columns 3 to
+    // 30 px from the edge fall below its columns far from it.
+    let band_of = |figure: &wgpu::TextureView, version: u64| {
+        let columns = columns(&render(figure, version, 100));
+        let inside = mean(&columns[150..250]);
+        let lowest = columns[(edge - 30) as usize..(edge - 3) as usize]
+            .iter()
+            .copied()
+            .fold(f64::INFINITY, f64::min);
+        let ground = mean(&columns[600..700]);
+        let lit = columns[(edge + 3) as usize..(edge + 40) as usize]
+            .iter()
+            .copied()
+            .fold(0.0, f64::max);
+        (1.0 - lowest / inside, lit / ground - 1.0, inside)
+    };
+    let (old_band, old_lit, old_inside) = band_of(&figure, 26);
+    let (new_band, new_lit, new_inside) = band_of(&figure, 27);
+    eprintln!(
+        "dark band beside the edge at +100: version 26 {old_band:.4} (lit side {old_lit:+.4}, inside {old_inside:.5}), version 27 {new_band:.4} (lit side {new_lit:+.4}, inside {new_inside:.5})"
+    );
+    assert!(
+        old_band > 0.1,
+        "version 26 draws no dark band on this scene: {old_band}"
+    );
+    assert!(
+        new_band < 0.02,
+        "version 27 leaves a dark band beside the edge: {new_band}"
+    );
+    assert!(
+        new_lit < 0.01,
+        "version 27 lifts the light side beside the edge: {new_lit}"
+    );
+    // Far from the edge the figure is lifted as before.
+    assert!(
+        (new_inside / old_inside - 1.0).abs() < 0.02,
+        "inside the figure: {new_inside} against version 26's {old_inside}"
+    );
+    // Where Camera Raw keeps the dark side darker most of the band stays
+    // (the levels' move towards one gain takes some of it): beside a step of
+    // 3 EV, and beside light near the clip.
+    for (name, dark, ground) in [
+        ("a 3 EV step", 0.02f32, 0.16f32),
+        ("near-clip light", 0.004, 0.7),
+    ] {
+        let other = figure_on(dark, ground);
+        let (old, new) = (band_of(&other, 26).0, band_of(&other, 27).0);
+        eprintln!("dark band beside {name}: version 26 {old:.4}, version 27 {new:.4}");
+        assert!(old > 0.02, "{name}: version 26 draws no band: {old}");
+        assert!(
+            new > 0.6 * old && new < 1.1 * old,
+            "{name}: version 27's band {new} against version 26's {old}"
+        );
+    }
+
+    // Structure wider than version 19's blur inside a shadow area (stripes
+    // 32 px wide, 0.58 EV apart, around L* 32): their levels move towards
+    // each other, so more of their contrast is left than under version 26,
+    // and never more than at Shadows 0. (In the deepest tones, where the
+    // lift still grows with the level, the same move leaves a little less:
+    // 1.36 against 1.46 EV of 2.10 for 0.008 and 0.016.)
+    let stripes = scene(&|x, _| if (x / 32) % 2 == 0 { 0.06 } else { 0.09 });
+    let contrast = |version: u64, shadows: i32| {
+        let columns = columns(&render(&stripes, version, shadows));
+        // Stripe centres in the middle of the frame.
+        let dark: Vec<f64> = (4..11)
+            .map(|k| mean(&columns[k * 64 + 14..k * 64 + 18]))
+            .collect();
+        let light: Vec<f64> = (4..11)
+            .map(|k| mean(&columns[k * 64 + 46..k * 64 + 50]))
+            .collect();
+        (mean(&light) / mean(&dark)).log2()
+    };
+    let (at_0, old, new) = (contrast(27, 0), contrast(26, 100), contrast(27, 100));
+    eprintln!(
+        "32 px stripes 0.58 EV apart, display contrast in EV: Shadows 0 {at_0:.3}, +100 version 26 {old:.3}, version 27 {new:.3}"
+    );
+    assert!(
+        new > old + 0.1,
+        "version 27 keeps {new} EV of {at_0}, version 26 {old}"
+    );
+    assert!(new <= at_0 + 0.01, "more contrast than at Shadows 0: {new}");
+}
+
+#[test]
 fn highlights_version_24_compiles_only_for_its_recipes() {
     // Version 24 changes the Camera Raw look's lowered Highlights only.
     let adjustments = |profile: serde_json::Value| {
@@ -1084,10 +1275,12 @@ fn variant_table_directories_stay_small() {
     // A flat directory of every page took 6 MB a table at 2^38 variants,
     // 75 MB for a processor's 12 tables (VARSZ1). Two levels of about the
     // square root of the page count each: a fresh table holds only the top
-    // level, and each directory touched adds one second-level list.
+    // level, and each directory touched adds one second-level list. The top
+    // level doubles every second feature bit: 2^9 directories at 2^39
+    // variants (12 KB), 2^10 since tone version 27's bit (24 KB).
     let table = variant_table::<std::sync::OnceLock<wgpu::ComputePipeline>>();
     let fresh = table.directory_bytes();
-    assert!(fresh <= 16 << 10, "fresh table directory {fresh} B");
+    assert!(fresh <= 24 << 10, "fresh table directory {fresh} B");
     assert!(table.pages().next().is_none());
     for features in [
         RAW_DEFAULT_PREVIEW_FEATURES,
@@ -19237,10 +19430,28 @@ fn tone_version_20_shadows_drag_render_time() {
     shadows_drag_render_time(19);
 }
 
+#[test]
+#[ignore = "requires a native GPU; raised Shadows of tone version 27 against version 26: wall-clock time of a preview render with its readback per drag step"]
+fn tone_version_27_shadows_drag_render_time() {
+    // The level fields and the tiles' level pass are made once for the
+    // input (the first steps of each block are not timed); a drag step
+    // reads the level from the tonal blur alone.
+    shadows_drag_render_time(26);
+    // Renders that keep no intermediates (the scopes' render of the proxy
+    // during a zoomed drag, thumbnails; and what the first step of a drag
+    // costs) make the blurs, the level fields and the tiles' pass each time.
+    eprintln!("without kept intermediates:");
+    shadows_render_time(26, ReadbackShader::Display);
+}
+
 /// Wall-clock time of a raised-Shadows preview render and its readback per
 /// drag step (not GPU time alone), tone version `base` against `base + 1`,
 /// interleaved in blocks.
 fn shadows_drag_render_time(base: u64) {
+    shadows_render_time(base, ReadbackShader::Preview);
+}
+
+fn shadows_render_time(base: u64, shader: ReadbackShader) {
     let context = context();
     let (width, height) = (2560u32, 1707u32);
     // One compile at a time on AMD's Windows Vulkan driver and nothing
@@ -19269,7 +19480,7 @@ fn shadows_drag_render_time(base: u64) {
                 *adjustments,
                 &[],
                 RenderOutputPrecision::EightBit,
-                ReadbackShader::Preview,
+                shader,
             );
             if step >= 2 && block >= 2 {
                 times[(version - base) as usize].push(start.elapsed().as_secs_f64() * 1000.0);
@@ -22745,6 +22956,69 @@ fn clarity_version_4_windows_match_whole_renders() {
                 .any(|(_, window)| window.x % step != 0 || window.y % step != 0),
             "{profile}: some window starts inside a block (margin {margin}, step {step})"
         );
+        for roi in [
+            None,
+            Some(Roi {
+                x: 1001,
+                y: 1500,
+                width: 2003,
+                height: 701,
+            }),
+        ] {
+            let render = |context: &GpuContext| {
+                chunk_test_render(
+                    context,
+                    &source,
+                    &profile,
+                    true,
+                    RenderOutputPrecision::SixteenBit,
+                    roi,
+                )
+                .unwrap()
+            };
+            let (whole, windowed) = (render(&context), render(&limited));
+            assert!(
+                whole.as_bytes() == windowed.as_bytes(),
+                "{profile} roi={roi:?}: the windowed render differs"
+            );
+        }
+    }
+}
+
+/// Tone version 27's raised Shadows reads level fields blurred over 60 ×
+/// short side / 1080 pixels, further than the large blur: windows carry that
+/// reach (`render_window_margin`) and render byte for byte the whole render,
+/// with the photo's tones and darkened by Exposure (more of it in Shadows'
+/// range).
+#[test]
+#[ignore = "requires a native GPU; tone version 27's raised Shadows over the texture limit from windows"]
+fn tone_version_27_windows_match_whole_renders() {
+    let context = context();
+    let (width, height) = (3100, 2290);
+    let source = chunk_test_source(width, height);
+    let limit = 2900;
+    let limited = limited_context(&context, limit);
+    for profile in [
+        json!({"shadows":100,"toneVersion":27,"testTonemapperMode":3}),
+        json!({"shadows":70,"exposure":-2.0,"toneVersion":27,"testTonemapperMode":3}),
+    ] {
+        let mut adjustments = get_all_adjustments_from_json(&profile, true, Some(2));
+        adjustments.uniforms.global.tonemapper_mode = 3;
+        assert!(shadows_v27(&adjustments.uniforms), "{profile}");
+        let margin = render_window_margin(&adjustments.uniforms, width, height);
+        let radius = clarity_base::shadows_level_radius(height as f32 / 1080.0);
+        assert!(
+            margin >= TILE_OVERLAP + radius + 2 * clarity_base::level_block_step(radius),
+            "{profile}: margin {margin} for a radius of {radius}"
+        );
+        let whole_photo = Roi {
+            x: 0,
+            y: 0,
+            width,
+            height,
+        };
+        let windows = plan_render_windows(width, height, whole_photo, limit, margin).unwrap();
+        assert!(windows.len() >= 2, "{profile}: {} windows", windows.len());
         for roi in [
             None,
             Some(Roi {
