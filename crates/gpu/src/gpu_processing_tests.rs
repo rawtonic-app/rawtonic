@@ -1256,10 +1256,12 @@ fn variant_table_directories_stay_small() {
     // A flat directory of every page took 6 MB a table at 2^38 variants,
     // 75 MB for a processor's 12 tables (VARSZ1). Two levels of about the
     // square root of the page count each: a fresh table holds only the top
-    // level, and each directory touched adds one second-level list.
+    // level, and each directory touched adds one second-level list. The top
+    // level doubles every second feature bit: 2^9 directories at 2^39
+    // variants (12 KB), 2^10 since tone version 27's bit (24 KB).
     let table = variant_table::<std::sync::OnceLock<wgpu::ComputePipeline>>();
     let fresh = table.directory_bytes();
-    assert!(fresh <= 16 << 10, "fresh table directory {fresh} B");
+    assert!(fresh <= 24 << 10, "fresh table directory {fresh} B");
     assert!(table.pages().next().is_none());
     for features in [
         RAW_DEFAULT_PREVIEW_FEATURES,
