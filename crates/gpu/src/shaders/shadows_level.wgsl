@@ -29,7 +29,7 @@
 //   part of a dark area, and the level is not above the reading at the
 //   pixel's own level (5 × 5 binomial): the fine level of a pixel beside the
 //   area's edge holds the light side, its own level does not, so the dark
-//   band falls to a tenth (2.4 → 0.2 L* on the evidence photo). Thin dark
+//   band falls to a quarter (2.4 → 0.6 L* on the evidence photo). Thin dark
 //   detail on a light ground (a small share) keeps the fine level's reading
 //   and is not lifted as a shadow area would be; for the same reason D
 //   lowers the fine level only where that share, taken at the fine level,
@@ -37,6 +37,23 @@
 //   Fields of one ψ cannot give this share: a ψ narrow enough for the first
 //   point counts the area's pixels an EV below a pixel in the foot of the
 //   edge against it.
+//
+// The dark area's own level bounds the result only where Camera Raw lifts a
+// dark area up to its edge too (user decision 2026-12-10: where the
+// references differ, Camera Raw's rendering counts; the photo gate's frozen
+// Camera Raw references decide):
+//
+// - beside light far above the pixel (`light_step`, STEP_FROM … STEP_TO EV):
+//   on the evidence photo (a black sweater about 5 EV below a lit wall)
+//   Camera Raw at Shadows +100 leaves no band. Beside steps of about 3 EV
+//   (timber beams in a white wall, shade on sunlit pavement, asphalt beside a
+//   road marking) it keeps the dark side darker, as the fine level does:
+//   without this condition 41 places on 11 of the gate's 90 photos moved 5
+//   to 11 dE00 away from Camera Raw.
+// - and not beside light near the clip (LIGHT_FROM … LIGHT_TO): there
+//   Camera Raw keeps a darker rim (a wall beside a blown window, +7 dE00
+//   over 443 px without this condition; notes: benchmark-results/
+//   shh1-2026-11-30 found the same for window panes and twigs against sky).
 //
 // Levels are log2(Y + floor): the floor (2^−11) keeps the noise of the
 // deepest tones from counting as structure and bounds the reference levels.
@@ -90,6 +107,17 @@ const R_CLIP: f32 = 0.5;
 const MARGIN: f32 = 0.5;
 const MAJORITY_FROM: f32 = 0.3;
 const MAJORITY_TO: f32 = 0.5;
+// The dark area's level bounds the result only beside light that lies this
+// far above the pixel (EV, fully from STEP_TO): with 5 … 6.5 the evidence
+// photo's band is back (2.5 L*); 4 … 5.5 keeps the photo gate's 3 EV steps
+// within its budgets (lower values not tried).
+const STEP_FROM: f32 = 4.0;
+const STEP_TO: f32 = 5.5;
+// ... and only where that light lies below these levels (log2 of the linear
+// luminance, the bound fully off from LIGHT_TO, half the clip): beside light
+// near the clip the fine level stays.
+const LIGHT_FROM: f32 = -2.0;
+const LIGHT_TO: f32 = -1.0;
 // clarity_levels.wgsl MAX_LEVELS.
 const MAX_LEVELS: u32 = 64u;
 
@@ -179,6 +207,20 @@ fn share_below(l: f32) -> f32 {
     return s;
 }
 
+// How far above the level `l` the light lies that raises a blur's level
+// there (EV): the mean offset of the surroundings lighter than `l`, each
+// counted by its offset, as it adds to a blur's mean log luminance.
+fn light_step(l: f32) -> f32 {
+    var first = 0.0;
+    var second = 0.0;
+    for (var k = 0; k < i32(params.levels); k = k + 1) {
+        let x = max(params.level_lo + f32(k) * params.level_step - l, 0.0);
+        first += hist[k] * x;
+        second += hist[k] * x * x;
+    }
+    return second / max(first, 0.000001);
+}
+
 // A blur's mean log2 luminance: alpha holds it against the log luminance of
 // the blur's colour (blur.wgsl flag bit 2).
 fn mean_log(s: vec4<f32>) -> f32 {
@@ -234,7 +276,10 @@ fn shadows_level(@builtin(global_invocation_id) id: vec3<u32>) {
     // noise less.
     let first = own_level + offsets(own_level);
     let from_own = first + offsets(first);
-    let level = from_fine - majority * max(from_fine - from_own, 0.0);
+    let step = light_step(own_level);
+    let strong = smoothstep(STEP_FROM, STEP_TO, step)
+        * (1.0 - smoothstep(LIGHT_FROM, LIGHT_TO, own_level + step));
+    let level = from_fine - majority * strong * max(from_fine - from_own, 0.0);
     let plain = fine + log2(max(exp2(level) - params.floor, 0.0001)) - larger;
     textureStore(tile_out, id.xy, vec4<f32>(tonal.rgb, plain - log2(luma(sample_range(tonal.rgb)))));
 }

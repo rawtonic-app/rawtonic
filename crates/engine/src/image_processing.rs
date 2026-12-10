@@ -8670,9 +8670,11 @@ pub const TONE_VERSION_KEY: &str = "toneVersion";
 /// in view (their histogram, blur sigma 30 px per 1080 px of the short
 /// side): the fine level moved by the surroundings' offsets from it (up to
 /// about half an EV, none across steps of more than about 2 EV), and inside
-/// a dark area not above the same reading at the pixel's own level. A dark
-/// area is lifted up to its edge, so the dark band beside the edge of a dark
-/// figure against a light ground falls to a tenth (2.4 → 0.2 L* at +100 on
+/// a dark area not above the same reading at the pixel's own level, where
+/// Camera Raw lifts the area up to its edge too (beside light 4 to 5.5 EV
+/// above the pixel and below the clip; user decision 2026-12-10: Camera
+/// Raw's rendering counts). There the dark band beside the edge of a dark
+/// figure against a light ground falls to a quarter (2.4 → 0.6 L* at +100 on
 /// the reported photo), and tones near each other keep more of their
 /// contrast (notes: benchmark-results/shc1-2026-12-10).
 /// New edits record it; recipes without the key keep version 1, the

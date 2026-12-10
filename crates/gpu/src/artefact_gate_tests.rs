@@ -147,7 +147,7 @@ fn limit(row: &str, chart: &str, metric: &str) -> f64 {
 /// top (re-recorded by CLRIM1, notes: benchmark-results/clrim1-2026-11-29);
 /// the `ARTG1-…` ids are the gate's own first findings (notes:
 /// benchmark-results/artg1-2026-11-28). Tone version 27 (SHC1, 2026-12-10)
-/// dropped 497 of raised Shadows' 681 `ARTG1-SH` cells and added none
+/// dropped 175 of raised Shadows' 682 `ARTG1-SH` cells and added none
 /// (notes: benchmark-results/shc1-2026-12-10).
 const KNOWN_FILE: &str = include_str!("../tests/data/artefact_gate_known.tsv");
 /// The same for `custom_white_balance_is_smooth_at_low_kelvin`, the chart

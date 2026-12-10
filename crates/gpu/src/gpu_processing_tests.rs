@@ -941,7 +941,7 @@ fn shadows_version_27_compiles_only_for_its_recipes() {
 }
 
 #[test]
-#[ignore = "requires a native GPU; tone version 27 leaves under 2 % of a dark band beside a strong edge and keeps more contrast between near tones"]
+#[ignore = "requires a native GPU; tone version 27 leaves under 2 % of a dark band beside an edge of more than 5 EV and keeps more contrast between near tones"]
 fn tone_version_27_shadows_lift_a_dark_area_up_to_its_edge() {
     let context = context();
     // 640 px short side: the level fields' blur has sigma 18 px, version
@@ -995,15 +995,18 @@ fn tone_version_27_shadows_lift_a_dark_area_up_to_its_edge() {
     }
 
     // A dark figure with fine texture against a light ground, the edge at
-    // column 384.
+    // column 384: 5.7 EV below a ground two and a half stops under the clip.
     let edge = 384u32;
-    let figure = scene(&|x, y| {
-        if x < edge {
-            0.004 * if (x / 2 + y / 2) % 2 == 0 { 1.15 } else { 0.85 }
-        } else {
-            0.6
-        }
-    });
+    let figure_on = |dark: f32, ground: f32| {
+        scene(&|x, y| {
+            if x < edge {
+                dark * if (x / 2 + y / 2) % 2 == 0 { 1.15 } else { 0.85 }
+            } else {
+                ground
+            }
+        })
+    };
+    let figure = figure_on(0.003, 0.18);
     // Shadows 0 and lowered Shadows render as version 26.
     for shadows in [0, -60] {
         assert!(
@@ -1013,8 +1016,8 @@ fn tone_version_27_shadows_lift_a_dark_area_up_to_its_edge() {
     }
     // The dark band beside the edge: how far the dark side's columns 3 to
     // 30 px from the edge fall below its columns far from it.
-    let band = |version: u64| {
-        let columns = columns(&render(&figure, version, 100));
+    let band_of = |figure: &wgpu::TextureView, version: u64| {
+        let columns = columns(&render(figure, version, 100));
         let inside = mean(&columns[150..250]);
         let lowest = columns[(edge - 30) as usize..(edge - 3) as usize]
             .iter()
@@ -1027,8 +1030,8 @@ fn tone_version_27_shadows_lift_a_dark_area_up_to_its_edge() {
             .fold(0.0, f64::max);
         (1.0 - lowest / inside, lit / ground - 1.0, inside)
     };
-    let (old_band, old_lit, old_inside) = band(26);
-    let (new_band, new_lit, new_inside) = band(27);
+    let (old_band, old_lit, old_inside) = band_of(&figure, 26);
+    let (new_band, new_lit, new_inside) = band_of(&figure, 27);
     eprintln!(
         "dark band beside the edge at +100: version 26 {old_band:.4} (lit side {old_lit:+.4}, inside {old_inside:.5}), version 27 {new_band:.4} (lit side {new_lit:+.4}, inside {new_inside:.5})"
     );
@@ -1049,6 +1052,22 @@ fn tone_version_27_shadows_lift_a_dark_area_up_to_its_edge() {
         (new_inside / old_inside - 1.0).abs() < 0.02,
         "inside the figure: {new_inside} against version 26's {old_inside}"
     );
+    // Where Camera Raw keeps the dark side darker most of the band stays
+    // (the levels' move towards one gain takes some of it): beside a step of
+    // 3 EV, and beside light near the clip.
+    for (name, dark, ground) in [
+        ("a 3 EV step", 0.02f32, 0.16f32),
+        ("near-clip light", 0.004, 0.7),
+    ] {
+        let other = figure_on(dark, ground);
+        let (old, new) = (band_of(&other, 26).0, band_of(&other, 27).0);
+        eprintln!("dark band beside {name}: version 26 {old:.4}, version 27 {new:.4}");
+        assert!(old > 0.02, "{name}: version 26 draws no band: {old}");
+        assert!(
+            new > 0.6 * old && new < 1.1 * old,
+            "{name}: version 27's band {new} against version 26's {old}"
+        );
+    }
 
     // Structure wider than version 19's blur inside a shadow area (stripes
     // 32 px wide, 0.58 EV apart, around L* 32): their levels move towards
