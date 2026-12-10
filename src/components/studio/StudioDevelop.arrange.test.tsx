@@ -67,16 +67,17 @@ describe('Develop arrangement', () => {
   it('saves the slider and section order, applies loaded settings and restores defaults', async () => {
     const view = mount();
     arrange();
-    const section = screen.getByRole('region', { name: 'Exposure', exact: true });
+    const section = screen.getByRole('region', { name: 'Exposure' });
     fireEvent.click(within(section).getAllByRole('button', { name: 'Move Down: Exposure' })[1]);
     const previousSlot = section.parentElement!.previousElementSibling;
     fireEvent.click(within(section).getAllByRole('button', { name: 'Move Up: Exposure' })[0]);
     expect(section.parentElement!.nextElementSibling).toBe(previousSlot);
     await act(settingsSavesSettled);
-    const saved = vi
+    const savedArgs = vi
       .mocked(invoke)
       .mock.calls.filter(([name]) => name === Invokes.SaveSettings)
-      .at(-1)?.[1]?.settings as AppSettings;
+      .at(-1)?.[1] as { settings: AppSettings };
+    const saved = savedArgs.settings;
     const sliderScope = JSON.stringify(['Exposure', null]);
     expect(saved.toolLayout?.sliderOrder?.[sliderScope]?.slice(0, 2)).toEqual(['contrast', 'exposure']);
     expect(saved.toolLayout?.order?.['develop:all']).toBeTruthy();
