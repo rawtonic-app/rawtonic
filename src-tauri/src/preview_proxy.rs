@@ -3239,6 +3239,49 @@ pub(crate) mod tests {
         fs::write(&path, out).unwrap();
     }
 
+    /// Develop asks for a never-edited RAW's lens default beside the load,
+    /// possibly before anything registered its offline facts: the answer is
+    /// still the default its export renders from those facts (review round
+    /// 1 of the G71 Develop lens default), never "none".
+    #[test]
+    fn a_disconnected_never_edited_raw_gets_its_lens_default_before_it_opens() {
+        let dir = tempfile::tempdir().unwrap();
+        let photo = session_with_photo(dir.path(), b"raw bytes");
+        let settings = AppSettings::default();
+        write(&photo, &gradient(80, 60), 40, &settings, NEW_EDIT, None).unwrap();
+        let params = crate::lens_correction::LensDistortionParams::polynomial(
+            0.01,
+            -0.02,
+            0.0,
+            [-0.3, 0.0, 0.0],
+        );
+        rewrite_facts(&photo, ProxyKind::Standard, |facts| {
+            facts.camera_lens = None;
+            facts.lensfun_default = Some(("Canon".into(), "Lens".into(), params.clone()));
+        });
+        let key = photo.to_string_lossy().into_owned();
+        let away = dir.path().join("away.ORF");
+        fs::rename(&photo, &away).unwrap();
+        source_facts::forget(&key);
+        let develop = crate::embedded_lens::lens_profile(&key, None, None, None, true).unwrap();
+        let mut exported = serde_json::Value::Null;
+        crate::embedded_lens::apply_default_checked(&mut exported, &photo, true).unwrap();
+        assert_eq!(exported["lensCorrectionMode"], "auto");
+        let lensfun = develop.settings.expect("the lensfun default");
+        for key in [
+            "lensCorrectionMode",
+            "lensMaker",
+            "lensModel",
+            "lensDistortionParams",
+        ] {
+            assert_eq!(lensfun.get(key), exported.get(key), "{key}");
+        }
+        // The Lens tool's camera-data query is unchanged: none offline.
+        assert!(crate::embedded_lens::lens_profile(&key, None, None, None, false).is_none());
+        fs::rename(&away, &photo).unwrap();
+        prepare_offline(&photo);
+    }
+
     #[test]
     fn an_older_full_preview_does_not_drop_the_newer_base_look() {
         let dir = tempfile::tempdir().unwrap();
