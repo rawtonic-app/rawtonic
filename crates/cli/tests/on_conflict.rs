@@ -91,3 +91,41 @@ fn skip_needs_no_render_and_no_choice_writes_over_a_foreign_file() {
     names.sort();
     assert_eq!(names, ["photo.CR3", "photo.jpg"]);
 }
+
+#[test]
+fn a_forced_calibration_blend_is_never_recorded_as_an_export() {
+    // The export records do not know `--calibration-weight`: with records or
+    // replace-if-changed, a forced render could be skipped as unchanged or
+    // later stand in for a normal export. Refused before anything is read.
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("photo.CR3");
+    fs::write(&source, b"not a photo").unwrap();
+    let out = dir.path().join("photo.tif");
+    let records = dir.path().join("records.sqlite");
+    let (source, out_str, records_str) = (
+        source.to_str().unwrap(),
+        out.to_str().unwrap(),
+        records.to_str().unwrap(),
+    );
+    for extra in [
+        &["--export-records", records_str][..],
+        &["--on-conflict", "replace-if-changed"][..],
+    ] {
+        for forced in [
+            ["--calibration-weight", "0"],
+            ["--calibration-temperature", "3000"],
+        ] {
+            let mut args = vec!["export", source, "--output", out_str];
+            args.extend_from_slice(&forced);
+            args.extend_from_slice(extra);
+            let run = rawtonic(&args);
+            assert!(!run.status.success(), "{args:?} was accepted");
+            assert!(
+                String::from_utf8_lossy(&run.stderr).contains("cannot be used with"),
+                "{}",
+                String::from_utf8_lossy(&run.stderr)
+            );
+        }
+    }
+    assert!(!records.exists() && !out.exists());
+}

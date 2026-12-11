@@ -1375,33 +1375,45 @@ fn decode(path: &std::path::Path, repeats: u32, fast: bool) -> Result<()> {
 }
 /// `rawtonic calibration FILE`: what the colour matrix blend is made of.
 fn calibration(path: &Path) -> Result<()> {
-    use rawtonic_rawdecode::color_calibration::{
-        calibration_blend, calibration_temperature, white_balance_temperature,
-    };
-    let bytes = std::fs::read(path).with_context(|| path.display().to_string())?;
-    let (colour, forward_matrix) =
-        rawtonic_rawdecode::raw_processing::image_color_details(&bytes, None)
-            .context("no camera colour for this file (not a three-colour RAW?)")?;
-    let calibrations: serde_json::Map<String, serde_json::Value> = colour
-        .calibrations
-        .iter()
-        .map(|(illuminant, matrix)| (format!("{illuminant:?}"), serde_json::json!(matrix)))
-        .collect();
-    let blend = calibration_blend(&colour.calibrations, colour.wb);
-    let as_shot = white_balance_temperature(&colour.calibrations, None, colour.wb);
-    print(serde_json::json!({
-        "path": path,
+    use rawtonic_rawdecode::color_calibration::{calibration_blend, calibration_temperature};
+    let name = path
+        .to_str()
+        .with_context(|| format!("not a UTF-8 path: {}", path.display()))?;
+    anyhow::ensure!(path.is_file(), "no such file: {name}");
+    let (colour, forward_matrix) = rawtonic_engine::camera_profile::image_colour_details(name)
+        .context("no camera colour for this file (not a three-colour RAW?)")?;
+    // The app's As Shot readout (with the body's own calibration).
+    let as_shot = rawtonic_engine::camera_profile::as_shot_white_balance(name);
+    let mut out = serde_json::json!({
+        "path": name,
         "wb": &colour.wb[..3],
         "forward_matrix": forward_matrix,
-        "calibrations": calibrations,
-        "blend_temperature": calibration_temperature(&colour.calibrations, colour.wb),
-        "blend": blend.map(|b| serde_json::json!({
-            "low": format!("{:?}", b.low), "high": format!("{:?}", b.high), "low_weight": b.low_weight,
-        })),
         "as_shot_temperature": as_shot.map(|(t, _)| t),
         "as_shot_tint": as_shot.map(|(_, tint)| tint),
         "camera_to_srgb": colour.camera_to_srgb,
-    }))
+    });
+    if forward_matrix {
+        // The decode has already blended the DNG's forward matrices into one
+        // render transform; its calibration pair is not kept.
+        out["note"] =
+            "DNG forward matrices: the calibration pair and weight are not exposed".into();
+    } else {
+        let calibrations: serde_json::Map<String, serde_json::Value> = colour
+            .calibrations
+            .iter()
+            .map(|(illuminant, matrix)| (format!("{illuminant:?}"), serde_json::json!(matrix)))
+            .collect();
+        out["calibrations"] = calibrations.into();
+        out["blend_temperature"] =
+            serde_json::json!(calibration_temperature(&colour.calibrations, colour.wb));
+        out["blend"] = serde_json::json!(calibration_blend(&colour.calibrations, colour.wb).map(
+            |b| serde_json::json!({
+                "low": format!("{:?}", b.low), "high": format!("{:?}", b.high),
+                "low_weight": b.low_weight,
+            })
+        ));
+    }
+    print(out)
 }
 
 fn export(args: ExportArgs) -> Result<()> {
@@ -1459,6 +1471,17 @@ fn export(args: ExportArgs) -> Result<()> {
             (None, None) => None,
         };
         if let Some(forced) = forced {
+            // The export records do not know the override: a forced render
+            // must never stand in for (or be skipped as) a normal export.
+            anyhow::ensure!(
+                export_records.is_none()
+                    && !matches!(
+                        on_conflict,
+                        rawtonic_export::existing_files::ExistingFiles::ReplaceIfChanged
+                    ),
+                "--calibration-weight/--calibration-temperature cannot be used with \
+                 --export-records or --on-conflict replace-if-changed"
+            );
             anyhow::ensure!(
                 set_calibration_override(forced),
                 "calibration override already set"
