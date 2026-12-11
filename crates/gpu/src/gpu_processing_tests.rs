@@ -15189,7 +15189,10 @@ fn camera_raw_white_tail_keeps_the_top_evs_graded() {
     let row = (height / 2 * width) as usize;
     // Away from the image borders (the blurs clamp there).
     let columns = 16..(width as usize - 16);
-    for exposure in [0.0, 2.5] {
+    // At Exposure 0 only: raised Exposure rolls off into the white point
+    // (`cr_white_shoulder`) at every tone version instead
+    // (`raised_exposure_rolls_off_into_the_white_point`).
+    for exposure in [0.0] {
         let render = |version: u64| {
             let recipe = json!({ "exposure": exposure, "toneVersion": version });
             render_raw_look(&processor, &view, (width, height), &recipe, (3, 2.0))
@@ -15246,6 +15249,100 @@ fn camera_raw_white_tail_keeps_the_top_evs_graded() {
             "exposure {exposure}: red clipped at the old clip"
         );
     }
+}
+
+#[test]
+#[ignore = "requires a native GPU; raised Exposure's white point (TONEW1)"]
+fn raised_exposure_rolls_off_into_the_white_point() {
+    let context = context();
+    let (width, height) = (1024u32, 4u32);
+    let processor = GpuProcessor::new(context.clone(), width, height).unwrap();
+    // Grey scene luminance from 2^-6 to 2^2, evenly in EV.
+    let (low_ev, span_ev) = (-6.0f32, 8.0f32);
+    let levels: Vec<f32> = (0..height)
+        .flat_map(|_| 0..width)
+        .map(|x| (2.0f32).powf(low_ev + span_ev * x as f32 / (width - 1) as f32))
+        .collect();
+    let view = grey_texture(&context, width, height, &levels);
+    let row = (height / 2 * width) as usize;
+    let columns = 16..(width as usize - 16);
+    let render = |exposure: f64, peak: f32| -> Vec<[u16; 3]> {
+        let mut adjustments = raw_look_adjustments(&json!({ "exposure": exposure }), (3, 2.0));
+        adjustments.global.image_peak = peak;
+        let (pixels, ..) = processor
+            .run(
+                &view,
+                width,
+                height,
+                RenderRequest {
+                    adjustments,
+                    mask_bitmaps: &[],
+                    lut: None,
+                    roi: None,
+                },
+                false,
+                RenderOutputPrecision::SixteenBit,
+            )
+            .unwrap();
+        let RenderedPixels::U16(pixels) = pixels else {
+            unreachable!()
+        };
+        pixels
+            .chunks(4)
+            .map(|p| [p[0], p[1], p[2]])
+            .collect::<Vec<_>>()[row..row + width as usize]
+            .to_vec()
+    };
+    let ev = |code: u16| srgb_code_to_linear(code).max(1e-6).log2();
+    // Exposure across 0 does not jump: +0.02 EV moves no tone by more than
+    // a few hundredths of an EV (the shoulder fades in over 0.5 EV).
+    let (at_zero, nudged) = (render(0.0, 1.0), render(0.02, 1.0));
+    for x in columns.clone() {
+        let (a, b) = (at_zero[x][1], nudged[x][1]);
+        if a > 1000 && a < 65000 {
+            let step = ev(b) - ev(a);
+            assert!(
+                (-0.005..0.05).contains(&step),
+                "column {x}: Exposure 0 → +0.02 moved {step:+.3} EV ({a} → {b})"
+            );
+        }
+    }
+    // At +2 the tones stay in order, and a frame whose brightest area is
+    // darker (a lower white point) renders its highlights brighter, its
+    // tones below the knee as before.
+    let (bright, dim) = (render(2.0, 1.0), render(2.0, 0.1));
+    let mut brighter = 0;
+    for x in columns.clone().skip(1) {
+        for (frame, name) in [(&bright, "bright"), (&dim, "dim")] {
+            assert!(
+                u32::from(frame[x][1]) + 2 >= u32::from(frame[x - 1][1]),
+                "{name}: falls at column {x}: {} → {}",
+                frame[x - 1][1],
+                frame[x][1]
+            );
+        }
+        assert!(
+            u32::from(dim[x][1]) + 2 >= u32::from(bright[x][1]),
+            "column {x}: a lower white point darkened {} → {}",
+            bright[x][1],
+            dim[x][1]
+        );
+        if u32::from(dim[x][1]) > u32::from(bright[x][1]) + 500 {
+            brighter += 1;
+        }
+    }
+    assert!(
+        brighter > 20,
+        "the white point did not follow the peak ({brighter} columns)"
+    );
+    let shadows = columns.start..columns.start + 200;
+    assert_eq!(
+        bright[shadows.clone()],
+        dim[shadows],
+        "tones below the knee moved"
+    );
+    // The default render keeps its own roll-off, whatever the peak.
+    assert_eq!(at_zero, render(0.0, 0.1), "Exposure 0 read the peak");
 }
 
 /// An opaque grey `Rgba16Float` texture of scene luminances, row by row.

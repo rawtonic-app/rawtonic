@@ -468,7 +468,10 @@ struct GlobalAdjustments {
     // 1: the manual CA sliders sample red and blue bilinearly (manualCaVersion 2);
     // 0: at the shifted position rounded to a whole pixel.
     ca_subpixel: u32,
-    _pad_luma_nr1: u32,
+    // The decode's brightest area (image_peak.rs: largest mean ProPhoto
+    // luminance on a grid about 64 cells across, linear, before exposure
+    // and baseline); 0 = unknown (cr_white_point).
+    image_peak: f32,
     bw_toning_lut: array<vec4<f32>, 32>,
 }
 
@@ -11340,6 +11343,53 @@ fn path_to_white(ramped: vec3<f32>, toned: vec3<f32>, hi: f32, lo: f32, hi_t: f3
     return vec3<f32>(toned.r, lo_t + raised * (hi_t - lo_t), toned.b);
 }
 
+// Raised Exposure's white point (notes: benchmark-results/
+// tonep1-2026-12-11, probes a and b; G02). Camera Raw does not push a
+// raised frame's highlights into one roll-off: it bends the largest and
+// smallest ProPhoto channel, before its curve, from a knee into a white
+// point W* that its curve then acts on unchanged (WEDGE2: |ΔEV| 0.0005).
+// WEDGE2 measured W* = max(1, min(2^(BaselineExposure + Exposure) /
+// min(AsShotNeutral), 2 x M)), M the frame's brightest area at that
+// Exposure; this approximation drops the As Shot term (with it a
+// raw-clipped sky kept a tint, photo gate c082) and takes M from our decode
+// (image_peak.rs). In our units (0.41 EV above Camera Raw's, CAMB1) the
+// knee is 0.40 and the floor 1.4. Photo gate at Exposure +2 (TONEW1):
+// val 902 windows closer to Camera Raw against 29 further, chk 342 against
+// 155 (two photos render brighter than Camera Raw); partial clipping
+// where Camera Raw has none falls on most photos but rises on a few.|ΔEV| 0.0005). In our units
+// (0.41 EV above Camera Raw's, CAMB1) the knee is 0.40 and the floor 1.4.
+// On the 90 photo-gate photos at Exposure +2 this rendered 894 windows
+// closer to Camera Raw against 25 further and cut visible colour clipping
+// by 91 % (TONEP1 a3, `w3_k40_ws`). At Exposure 0 the default roll-off
+// stays; the shoulder fades in over the first CR_WHITE_FADE_EV so that
+// dragging Exposure across 0 does not jump.
+const CR_WHITE_KNEE: f32 = 0.40;
+const CR_WHITE_FLOOR: f32 = 1.4;
+const CR_WHITE_FADE_EV: f32 = 0.5;
+
+// W* of the recipe's Exposure in ramped units, at least the floor. An
+// unknown peak (0) leaves the sensor's white, 2^(baseline + Exposure).
+fn cr_white_point() -> f32 {
+    let white = exp2(adjustments.global.baseline_exposure + adjustments.global.exposure);
+    let peak = adjustments.global.image_peak;
+    let area = select(1.0, min(2.0 * peak, 1.0), peak > 0.0);
+    return max(white * area, CR_WHITE_FLOOR);
+}
+
+// The shoulder: identity below the knee, then a rational bend with slope 1
+// at the knee that reaches 1 at `white` and stays there.
+fn cr_white_shoulder(x: f32, white: f32) -> f32 {
+    if (x <= CR_WHITE_KNEE) {
+        return x;
+    }
+    if (x >= white) {
+        return 1.0;
+    }
+    let a = (white - CR_WHITE_KNEE) / (1.0 - CR_WHITE_KNEE);
+    let t = (x - CR_WHITE_KNEE) / (white - CR_WHITE_KNEE);
+    return CR_WHITE_KNEE + (1.0 - CR_WHITE_KNEE) * a * t / (1.0 + (a - 1.0) * t);
+}
+
 fn camera_raw_tonemap(scene: vec3<f32>) -> vec3<f32> {
     let p = max(srgb_to_prophoto(scene), vec3<f32>(0.0));
     var ramped = vec3<f32>(camera_raw_black_ramp(p.r), camera_raw_black_ramp(p.g), camera_raw_black_ramp(p.b));
@@ -11364,7 +11414,7 @@ fn camera_raw_tonemap(scene: vec3<f32>) -> vec3<f32> {
     let hi = max(ramped.r, max(ramped.g, ramped.b));
     let lo = min(ramped.r, min(ramped.g, ramped.b));
     let roll = adjustments.global.profile_curve[15].w > 1.5 && hi > CR_ROLLOFF_KNEE;
-    let hi_t = camera_raw_curve(select(hi, cr_rolloff(hi), roll));
+    var hi_t = camera_raw_curve(select(hi, cr_rolloff(hi), roll));
     var lo_t = camera_raw_curve(lo);
     if (roll) {
         let scaled = camera_raw_curve(lo * cr_rolloff(hi) / hi);
@@ -11381,6 +11431,13 @@ fn camera_raw_tonemap(scene: vec3<f32>) -> vec3<f32> {
             let closed = clamp(1.0 - (1.0 - cr_rolloff(hi)) / room, 0.0, 1.0);
             lo_t = mix(lo_t, hi_t, closed);
         }
+    }
+    // Raised Exposure: the white point's shoulder instead (above).
+    let raised = clamp(adjustments.global.exposure / CR_WHITE_FADE_EV, 0.0, 1.0);
+    if (raised > 0.0) {
+        let white = cr_white_point();
+        hi_t = mix(hi_t, camera_raw_curve(cr_white_shoulder(hi, white)), raised);
+        lo_t = mix(lo_t, camera_raw_curve(cr_white_shoulder(lo, white)), raised);
     }
     var toned = vec3<f32>(hi_t);
     if (hi > lo) {

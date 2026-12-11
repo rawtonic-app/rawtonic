@@ -580,6 +580,9 @@ pub struct DecodeMeasures {
     pub image_key: Option<crate::image_key::ImageKey>,
     /// Airlight level (airlight.rs) for lowered Dehaze version 3.
     pub airlight: Option<f32>,
+    /// Brightest area (image_peak.rs) for the white point of raised
+    /// Exposure.
+    pub image_peak: Option<f32>,
 }
 
 impl DecodeMeasures {
@@ -588,20 +591,26 @@ impl DecodeMeasures {
     pub fn of(image: &DynamicImage) -> Self {
         #[cfg(feature = "performance-profiling")]
         let _stage = crate::performance::PerformanceStage::new("decode_measures");
-        let (((noise_level, airlight), block_noise_level), image_key) = rayon::join(
+        let (((noise_level, airlight), block_noise_level), (image_key, image_peak)) = rayon::join(
             || {
                 rayon::join(
                     || crate::airlight::with_noise_level(image),
                     || crate::noise_level::measure_blocks(image),
                 )
             },
-            || crate::image_key::measure(image),
+            || {
+                rayon::join(
+                    || crate::image_key::measure(image),
+                    || crate::image_peak::measure(image),
+                )
+            },
         );
         Self {
             noise_level,
             block_noise_level,
             image_key,
             airlight,
+            image_peak,
         }
     }
 
@@ -622,6 +631,10 @@ impl DecodeMeasures {
         if let Some(level) = self.airlight {
             crate::airlight::record(path, level);
             log::info!("Airlight for '{path}': {level:.5}");
+        }
+        if let Some(peak) = self.image_peak {
+            crate::image_peak::record(path, peak);
+            log::info!("Image peak for '{path}': {peak:.5}");
         }
     }
 }

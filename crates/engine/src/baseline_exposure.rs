@@ -207,18 +207,20 @@ pub fn apply_base_look(
     });
     crate::hdr_source::apply(global, path);
     let registered = || crate::source_facts::registered(path);
-    let (noise_level, block_noise_level, image_key, airlight) = match measures {
+    let (noise_level, block_noise_level, image_key, airlight, image_peak) = match measures {
         Some(measures) => (
             measures.noise_level,
             measures.block_noise_level,
             measures.image_key,
             measures.airlight,
+            measures.image_peak,
         ),
         None => (
             crate::noise_level::for_path(path),
             crate::noise_level::blocks_for_path(path),
             crate::image_key::for_path(path),
             crate::airlight::for_path(path),
+            crate::image_peak::for_path(path),
         ),
     };
     // Luminance noise version 3 sets its filter by the flattest blocks'
@@ -238,6 +240,9 @@ pub fn apply_base_look(
     global.image_key_median = median;
     global.airlight = airlight
         .or_else(|| registered().and_then(|facts| facts.airlight))
+        .unwrap_or(0.0);
+    global.image_peak = image_peak
+        .or_else(|| registered().and_then(|facts| facts.image_peak))
         .unwrap_or(0.0);
 }
 
@@ -1075,11 +1080,13 @@ mod tests {
         let path = "/nonexistent/measures-test.NEF";
         crate::noise_level::record(path, 0.03);
         crate::image_key::record(path, [0.2, 0.7, 0.4]);
+        crate::image_peak::record(path, 1.5);
         let own = crate::image_loader::DecodeMeasures {
             noise_level: Some(0.01),
             block_noise_level: Some(0.008),
             image_key: Some([0.1, 0.6, 0.3]),
             airlight: Some(0.4),
+            image_peak: Some(0.9),
         };
         let mut global = GlobalAdjustments::default();
         super::apply_base_look(&mut global, path, Some(&own), None);
@@ -1088,9 +1095,10 @@ mod tests {
                 global.noise_level,
                 global.image_key_low,
                 global.image_key,
-                global.image_key_median
+                global.image_key_median,
+                global.image_peak
             ),
-            (0.01, 0.1, 0.6, 0.3)
+            (0.01, 0.1, 0.6, 0.3, 0.9)
         );
         // Without a decode (a preview): the last full decode's.
         let mut global = GlobalAdjustments::default();
@@ -1100,9 +1108,10 @@ mod tests {
                 global.noise_level,
                 global.image_key_low,
                 global.image_key,
-                global.image_key_median
+                global.image_key_median,
+                global.image_peak
             ),
-            (0.03, 0.2, 0.7, 0.4)
+            (0.03, 0.2, 0.7, 0.4, 1.5)
         );
     }
 

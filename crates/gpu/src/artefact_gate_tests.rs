@@ -1334,6 +1334,9 @@ struct GateChart {
     hash: u64,
     key: Option<[f32; 3]>,
     airlight: Option<f32>,
+    /// Its brightest area (`image_peak::measure`), the white point of
+    /// raised Exposure.
+    peak: Option<f32>,
     /// The step layout (`Kind::Steps`).
     segments: &'static [(u32, u32)],
     /// The decode's noise measurement (`noise_level::measure`), which RAW
@@ -1348,6 +1351,7 @@ struct GateChart {
 /// airlight, noise levels) and its edge-fringe twin.
 fn gate_chart(name: String, kind: Kind, image: DynamicImage, hash: u64) -> GateChart {
     let key = rawtonic_rawdecode::image_key::measure(&image);
+    let peak = rawtonic_rawdecode::image_peak::measure(&image);
     let airlight = rawtonic_rawdecode::airlight::measure(&image);
     // The near-clipped flats have no flat noise the estimator can
     // measure: their level is 0, as `apply_base_look` sets it then;
@@ -1376,6 +1380,7 @@ fn gate_chart(name: String, kind: Kind, image: DynamicImage, hash: u64) -> GateC
         hash,
         key,
         airlight,
+        peak,
         noise,
         block_noise,
         segments: &STEPS,
@@ -1811,6 +1816,7 @@ fn render_lab(
     adjustments.global.image_key_low = low;
     adjustments.global.image_key_median = median;
     adjustments.global.airlight = chart.airlight.unwrap_or(0.0);
+    adjustments.global.image_peak = chart.peak.unwrap_or(0.0);
     adjustments
         .global
         .set_noise_levels(chart.noise, chart.block_noise);
@@ -2793,6 +2799,7 @@ fn artefact_gate() {
                 hash: chart.hash ^ 0xC1EA_0000,
                 key: chart.key,
                 airlight: chart.airlight,
+                peak: chart.peak,
                 noise: chart.noise,
                 block_noise: chart.block_noise,
                 segments: chart.segments,
@@ -2841,6 +2848,7 @@ fn artefact_gate() {
                     hash: chart.hash ^ 0x5CE0_0000,
                     key: chart.key,
                     airlight: chart.airlight,
+                    peak: chart.peak,
                     noise: chart.noise,
                     block_noise: chart.block_noise,
                     segments: chart.segments,

@@ -21,6 +21,7 @@ pub mod gpu_util;
 pub mod highlight_reconstruction;
 pub mod hot_pixels;
 pub mod image_key;
+pub mod image_peak;
 #[cfg(test)]
 mod measures_reference;
 pub mod mosaic_denoise;
