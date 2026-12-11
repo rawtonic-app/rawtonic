@@ -200,12 +200,10 @@ pub fn apply_base_look(
     let path = rawtonic_metadata::photo_ref::source_of(path);
     // The file facts of the look, camera profile and diffraction read the
     // file at most once between them (`with_source_kept`).
-    // The As Shot multipliers set the white point of raised Exposure.
-    let as_shot = crate::capture_info::with_source_kept(path, || {
+    crate::capture_info::with_source_kept(path, || {
         base_look(path).apply(global);
         crate::camera_profile::apply(global, path, library);
         crate::diffraction::apply(global, path);
-        crate::camera_profile::image_colour(path, None).map(|colour| colour.wb)
     });
     crate::hdr_source::apply(global, path);
     let registered = || crate::source_facts::registered(path);
@@ -243,17 +241,9 @@ pub fn apply_base_look(
     global.airlight = airlight
         .or_else(|| registered().and_then(|facts| facts.airlight))
         .unwrap_or(0.0);
-    // Offline: the multipliers of its facts.
-    let wb = as_shot.or_else(|| {
-        registered().and_then(|facts| {
-            let colour = facts.colour.as_ref()?;
-            Some(colour.wb.map(|m| m.unwrap_or(f32::NAN)))
-        })
-    });
-    global.white_scale = crate::image_peak::white_scale(
-        image_peak.or_else(|| registered().and_then(|facts| facts.image_peak)),
-        wb,
-    );
+    global.image_peak = image_peak
+        .or_else(|| registered().and_then(|facts| facts.image_peak))
+        .unwrap_or(0.0);
 }
 
 /// The DNG BaselineExposure that gives a linear DNG made from `path` (a
@@ -1090,13 +1080,13 @@ mod tests {
         let path = "/nonexistent/measures-test.NEF";
         crate::noise_level::record(path, 0.03);
         crate::image_key::record(path, [0.2, 0.7, 0.4]);
-        crate::image_peak::record(path, 0.4);
+        crate::image_peak::record(path, 1.5);
         let own = crate::image_loader::DecodeMeasures {
             noise_level: Some(0.01),
             block_noise_level: Some(0.008),
             image_key: Some([0.1, 0.6, 0.3]),
             airlight: Some(0.4),
-            image_peak: Some(0.3),
+            image_peak: Some(0.9),
         };
         let mut global = GlobalAdjustments::default();
         super::apply_base_look(&mut global, path, Some(&own), None);
@@ -1106,9 +1096,9 @@ mod tests {
                 global.image_key_low,
                 global.image_key,
                 global.image_key_median,
-                global.white_scale
+                global.image_peak
             ),
-            (0.01, 0.1, 0.6, 0.3, 0.6)
+            (0.01, 0.1, 0.6, 0.3, 0.9)
         );
         // Without a decode (a preview): the last full decode's.
         let mut global = GlobalAdjustments::default();
@@ -1119,9 +1109,9 @@ mod tests {
                 global.image_key_low,
                 global.image_key,
                 global.image_key_median,
-                global.white_scale
+                global.image_peak
             ),
-            (0.03, 0.2, 0.7, 0.4, 0.8)
+            (0.03, 0.2, 0.7, 0.4, 1.5)
         );
     }
 

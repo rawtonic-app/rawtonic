@@ -158,10 +158,7 @@ fn render_lstar(
     adjustments.global.image_key_low = low;
     adjustments.global.image_key_median = median;
     adjustments.global.airlight = rawtonic_rawdecode::airlight::measure(image).unwrap_or(0.0);
-    adjustments.global.white_scale = rawtonic_rawdecode::image_peak::white_scale(
-        rawtonic_rawdecode::image_peak::measure(image),
-        None,
-    );
+    adjustments.global.image_peak = rawtonic_rawdecode::image_peak::measure(image).unwrap_or(0.0);
     let output = process_and_get_dynamic_image_inner(
         context,
         slot,

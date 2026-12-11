@@ -5056,11 +5056,11 @@ pub struct GlobalAdjustments {
     /// at their sub-pixel position (`manualCaVersion` 2,
     /// `ManualCaVersion::subpixel`); 0 rounds it to a whole pixel.
     pub ca_subpixel: u32,
-    /// The white point of raised Exposure over 2^(baseline + Exposure)
-    /// (`image_peak::white_scale`: the sensor's white after the As Shot
-    /// balance, capped at twice the brightest area; shader
-    /// `cr_white_point`); 0 = unknown, counted as 1.
-    pub white_scale: f32,
+    /// The decode's brightest area (image_peak.rs: largest mean ProPhoto
+    /// luminance on a grid about 64 cells across, linear, before exposure
+    /// and baseline); 0 = unknown. Sets the white point of raised Exposure
+    /// (shader `cr_white_point`).
+    pub image_peak: f32,
     /// B&W Toning as Oklab (dL, da, db) shifts by the grey's Oklab L at
     /// i / (BW_TONING_LUT_SIZE − 1), added after the curves.
     pub bw_toning_lut: [[f32; 4]; crate::bw_toning::BW_TONING_LUT_SIZE],
@@ -6238,7 +6238,7 @@ fn get_global_adjustments_resolved(
         luma_nr_noise: 0.0,
         luma_noise_blocks: u32::from(versions.luma_noise.block_level()),
         ca_subpixel: u32::from(versions.manual_ca.subpixel()),
-        white_scale: 0.0,
+        image_peak: 0.0,
         bw_toning_lut: [[0.0; 4]; crate::bw_toning::BW_TONING_LUT_SIZE],
         relight_surface: [
             (js_adjustments["relightDepthAmount"]

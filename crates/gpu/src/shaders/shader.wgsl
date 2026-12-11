@@ -468,10 +468,10 @@ struct GlobalAdjustments {
     // 1: the manual CA sliders sample red and blue bilinearly (manualCaVersion 2);
     // 0: at the shifted position rounded to a whole pixel.
     ca_subpixel: u32,
-    // The white point of raised Exposure over 2^(baseline + Exposure)
-    // (image_peak.rs `white_scale`); 0 = unknown, counted as 1
-    // (cr_white_point).
-    white_scale: f32,
+    // The decode's brightest area (image_peak.rs: largest mean ProPhoto
+    // luminance on a grid about 64 cells across, linear, before exposure
+    // and baseline); 0 = unknown (cr_white_point).
+    image_peak: f32,
     bw_toning_lut: array<vec4<f32>, 32>,
 }
 
@@ -11347,8 +11347,8 @@ fn path_to_white(ramped: vec3<f32>, toned: vec3<f32>, hi: f32, lo: f32, hi_t: f3
 // tonep1-2026-12-11, probes a and b; G02). Camera Raw does not push a
 // raised frame's highlights into one roll-off: it bends the largest and
 // smallest ProPhoto channel, before its curve, from a knee into a white
-// point W* = max(1, min(2^(BaselineExposure + Exposure) / min(AsShotNeutral),
-// 2 x M)), M the frame's brightest area at that Exposure (image_peak.rs). Its curve then
+// point W* = max(1, min(2^(BaselineExposure + Exposure), 2 x M)), M the
+// frame's brightest area at that Exposure (image_peak.rs). Its curve then
 // acts on the result unchanged (WEDGE2: |ΔEV| 0.0005). In our units
 // (0.41 EV above Camera Raw's, CAMB1) the knee is 0.40 and the floor 1.4.
 // On the 90 photo-gate photos at Exposure +2 this rendered 894 windows
@@ -11360,12 +11360,13 @@ const CR_WHITE_KNEE: f32 = 0.40;
 const CR_WHITE_FLOOR: f32 = 1.4;
 const CR_WHITE_FADE_EV: f32 = 0.5;
 
-// W* of the recipe's Exposure in ramped units, at least the floor:
-// 2^(baseline + Exposure) scaled by `white_scale` (unknown = 1).
+// W* of the recipe's Exposure in ramped units, at least the floor. An
+// unknown peak (0) leaves the sensor's white, 2^(baseline + Exposure).
 fn cr_white_point() -> f32 {
     let white = exp2(adjustments.global.baseline_exposure + adjustments.global.exposure);
-    let scale = adjustments.global.white_scale;
-    return max(white * select(1.0, scale, scale > 0.0), CR_WHITE_FLOOR);
+    let peak = adjustments.global.image_peak;
+    let area = select(1.0, min(2.0 * peak, 1.0), peak > 0.0);
+    return max(white * area, CR_WHITE_FLOOR);
 }
 
 // The shoulder: identity below the knee, then a rational bend with slope 1

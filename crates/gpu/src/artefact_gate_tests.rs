@@ -1816,7 +1816,7 @@ fn render_lab(
     adjustments.global.image_key_low = low;
     adjustments.global.image_key_median = median;
     adjustments.global.airlight = chart.airlight.unwrap_or(0.0);
-    adjustments.global.white_scale = rawtonic_rawdecode::image_peak::white_scale(chart.peak, None);
+    adjustments.global.image_peak = chart.peak.unwrap_or(0.0);
     adjustments
         .global
         .set_noise_levels(chart.noise, chart.block_noise);
