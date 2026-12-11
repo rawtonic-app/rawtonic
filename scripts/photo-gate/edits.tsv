@@ -2,7 +2,11 @@
 # c140/exph is not here (PGATE2, 2026-11-30): Camera Raw 18.7's Exposure +2 / Highlights -100 render of c140 is almost black (max 3406 of 65535, the
 # other 7 edits reach 64000-65535), so every change reported a moon spot against it. Camera Raw 18.7 is not installed on the gate's host (the
 # Mac mini has 19.0), so no replacement was made; a new reference must come from 18.7 and be added here with its SHA-256.
-id	edit	ref_sha256	recipe_overrides
+# MESS1 (2026-12-11): rows with a fifth column are single sliders (exp+2, hl-100, sh+100, bl+30, cl+50, dh+50, tx+50) of
+# later Camera Raw batches, measured from that batch's default (cr_base, bases.tsv): val from TONEC1 crref 19.0 (exp+2,
+# hl-100), SHRR 18.7 (sh+100), CLDHR 19.0 (cl+50, dh+50), MESS1 19.0 (bl+30, tx+50); chk (VAUD2 combos, Camera Raw 19.0)
+# singles from MESS1 19.0. c140/hl-100 is not here: TONEC1's reference is almost black (max 766 of 65535), as c140/exph.
+id	edit	ref_sha256	recipe_overrides	cr_base
 c000	def	af39b348110775ed4a3aa794438e37f0bbe3e1d206cb6ed2ccc8193258e7293c	{}
 c000	exph	13cdf4b87be3b82f7d67a07743b22bd574ae0786d2b0df732063fec582c3ca2e	{"exposure": 2.0, "highlights": -100}
 c000	shbl	70aa26c73001c4876148610a842ece2c5e5603c960b1e1eea5fcbf940694f19b	{"blacks": 30, "shadows": 100}
@@ -976,3 +980,1172 @@ hc_dslra850_raw_so	def	1ec77bc42c3221f64a970ed686f3c80fac5b902576bdf6dbb21aacbbc
 hc_eos5dmar_08.can	def	11ccc58480af8470b76fde784c8e429b5fb24fff125c3f79fcec7cd5c56bcd7c	{}
 hc_z50_dsc_04	def	b2a71c115442365452df6bbcc5ef35916a8ff575891ce61ed035022dfdd7822f	{}
 hv_a7r4_1468	def	36fb1b39d7f67e7cc557983a934f2ad54b2444518cc205743d90ed8a9caa6cdf	{}
+r1204	def	7700761bc8458435daa1ec4266889ca0eec0aff96cc1fa6227ebc60e4a6e5241	{}
+r1204	exph	4a6dabc28b72954ead00618ff729021337cbd8c81c01d4061feaa68e6a70ff71	{"exposure": 2.0, "highlights": -100}
+r1204	shbl	c5cf5c08746680b64109f63af4bec5b4377c9f33d8794f2972c83fcb0bb454f3	{"blacks": 30, "shadows": 100}
+r1204	cldh	a9bbeab5e74689e6f33cbbaa17d3a58d826d3b27517c3cb574d16533d24a7844	{"clarity": 50, "dehaze": 50}
+r1204	txsh	8368198e1c4bb92094c024c70dfa6cdc17dfb082aa12bd7c69bc58d10ee6797f	{"sharpness": 80, "structure": 50}
+r1204	wbw	881fde9b9258a8f3b28c8de9e068b54ac31cb57c0ef1292ebf7b7dd82cf7f2a8	{"wbTemperature": 7400.0, "wbTint": -6.0, "whiteBalance": "custom"}
+r1204	wbc	9ef7132991c2849c91023f52bc42dd93e7a296a7218cc66171daa47ac068486c	{"wbTemperature": 3400.0, "wbTint": -6.0, "whiteBalance": "custom"}
+r1204	vib	168482322d2a146717e9af80c48e663a451afc68a3ef69cff6d97680c73a0ea9	{"vibrance": 60}
+r1342	def	5080fbf43e6480c1699226b79ef058dd2f0345a5afc8878cf6e1e0777dd1298e	{}
+r1342	exph	d25da56055cb7d38f1999bbba0f5e784bfad51e307322c41b6c081f60069525b	{"exposure": 2.0, "highlights": -100}
+r1342	shbl	013e44cd1d21813739507dd33e1af5602d568565bd61a6a6bdfd82dac53c9012	{"blacks": 30, "shadows": 100}
+r1342	cldh	3e769cb8cfc09b67ca374bec900de1567449da0e2ae15f50920eb7ab0727c0f5	{"clarity": 50, "dehaze": 50}
+r1342	txsh	c5c0867ad5c9cfb8ebe242b6d4fbc801ff8f578c8fc254107bd949235165151c	{"sharpness": 80, "structure": 50}
+r1342	wbw	191f0a1eae74f1c8a548da281027013b1330f1ffe3a4cb8809d13c681066b071	{"wbTemperature": 6100.0, "wbTint": 11.0, "whiteBalance": "custom"}
+r1342	wbc	39d3716a97ece6c3859cc5171a70a66ffc776399c357f05a7b569c2a755c2dc7	{"wbTemperature": 2100.0, "wbTint": 11.0, "whiteBalance": "custom"}
+r1342	vib	8f960a15b297d44be259f8a440c1e0baca1bc7449b776e2fe62d137150c9de19	{"vibrance": 60}
+r1358	def	15377e18e97314237a02ae74bbaa74248fff39b85cb38bd9749b8ab68a552a01	{}
+r1358	exph	06263ba0f1f6a9372e7c8b081817a7838e234dc46acb5d8a5fc519c23b7e61db	{"exposure": 2.0, "highlights": -100}
+r1358	shbl	3a04e4b35319c11ff73e2ea6c23f66a5c83fb7ca195f121a3eeea4eac80a0499	{"blacks": 30, "shadows": 100}
+r1358	cldh	619451394044488f51fd1adaf599cac4f1e67271b7a648b868c47629c4e157a4	{"clarity": 50, "dehaze": 50}
+r1358	txsh	30e3addd05db601eed03bc71ea0c806dcd1ffcb6dc54f47dce05913c6b2826b6	{"sharpness": 80, "structure": 50}
+r1358	wbw	f4438285a3862218f10aef77ce8698e227737d779534eb47980103ca1a8b2d89	{"wbTemperature": 4900.0, "wbTint": 23.0, "whiteBalance": "custom"}
+r1358	wbc	ecc6705e397d50a1d19148f764fa0520c1b342d411905ad0701d15e7aae8c822	{"wbTemperature": 2000.0, "wbTint": 23.0, "whiteBalance": "custom"}
+r1358	vib	c241a51e82b62601573a30ee68f802a340b9e02966e8c2150aa0106c34aa4d50	{"vibrance": 60}
+r1564	def	5cae9bb3de77ad9ff4c070821a0ca79aa5754d3a700ee1bfdb3df0a1df376294	{}
+r1564	exph	f7ab95204ee3bcee593d6bfcaa4cd75f351a5ad1467ba36e8c726d1c5ebb717c	{"exposure": 2.0, "highlights": -100}
+r1564	shbl	c53c9f1ba39c1ad0395d0ee60a603fa2ec6ae26960136ac4a6fab35539573e03	{"blacks": 30, "shadows": 100}
+r1564	cldh	78608f8fa5ce3a928aef7c2e89491482bd4a6c628b6a784e75bdc9b544799ba7	{"clarity": 50, "dehaze": 50}
+r1564	txsh	5ae1af5d62663711210a1aea6eb22c930bab418cf54fa1cd0076871eec3fa67b	{"sharpness": 80, "structure": 50}
+r1564	wbw	82f5ca6042bcd323ef27d7e2314d19324829485d7511316f822f489489ae2848	{"wbTemperature": 6950.0, "wbTint": 29.0, "whiteBalance": "custom"}
+r1564	wbc	c6371e85f9d958a1d9dc0a56c33556329567e414b4e40786ac3a314f4d9269c7	{"wbTemperature": 2950.0, "wbTint": 29.0, "whiteBalance": "custom"}
+r1564	vib	a9b24889316acdcdb9db2ab99315356fd83f895b85cb98f67c72f26de3d76c09	{"vibrance": 60}
+r1639	def	320d19bd92c148b7b6a29993c2b89a886fea2d6a21c1fb048c8ad174e0fd4524	{}
+r1639	exph	86723a642cc177d23081a5e8f7f8d6d22d9a9a94708ef4e7dd4f89a1ab67ab1a	{"exposure": 2.0, "highlights": -100}
+r1639	shbl	a076a7077dfe1fd0b33c3109e26ee6ec9a1bdbd3f8e93b5396dae5c589ab7ab8	{"blacks": 30, "shadows": 100}
+r1639	cldh	c7de1d670f14705e75a5a98663d06b1bf68615b46010c717b9c71768b6d2d9c0	{"clarity": 50, "dehaze": 50}
+r1639	txsh	e89ccb4ca4a81459d351db95dd3f06d982f095a5ae72e0ba7373f7caf631502a	{"sharpness": 80, "structure": 50}
+r1639	wbw	1829fccf41f070266fcab78dd408df89f8d111ef123bf88276b38cc960963252	{"wbTemperature": 7600.0, "wbTint": 15.0, "whiteBalance": "custom"}
+r1639	wbc	74501d0adc23963575433319bbc9659448a830c0619fd9d150f0b24ee78b6557	{"wbTemperature": 3600.0, "wbTint": 15.0, "whiteBalance": "custom"}
+r1639	vib	bad669515aebd8dac09f975e4493e18e32f2b4fbf4c55f7d6c0dbcd5e9868380	{"vibrance": 60}
+r1850	def	f358d422e9b7539926a914d010ddd8cf704c50a6a24a25409b6e8fbbda76a2df	{}
+r1850	exph	b420aa3318894bfd2358f5cd8c3be0b22fe3f892d42afd0fef42028dee58ebc7	{"exposure": 2.0, "highlights": -100}
+r1850	shbl	693cf58628f209addce36dc69a9c3c120e57c68820aa4fb65a0e31a97e4c6ad0	{"blacks": 30, "shadows": 100}
+r1850	cldh	6b030da534a17b3a3370593cfed369b96e9d2a84bab1b5a487084133e1615c9a	{"clarity": 50, "dehaze": 50}
+r1850	txsh	b089d86b9ef512b2545b836cd090595f42741d28480d2173313b62d947cff9ef	{"sharpness": 80, "structure": 50}
+r1850	wbw	d183bec9bd64d9855f37da41cdb4c14d3b862089a44c85eff75bb45ede1a9ae6	{"wbTemperature": 7550.0, "wbTint": 4.0, "whiteBalance": "custom"}
+r1850	wbc	302a64f03c9723cb0334f89a5db341dd1f1a1e0673a0d4984800d9c43f89bb9c	{"wbTemperature": 3550.0, "wbTint": 4.0, "whiteBalance": "custom"}
+r1850	vib	f7211e45528da52dc53df2d0022fd1b70c54605cddc8458f326830875b92ab08	{"vibrance": 60}
+r2128	def	ea1abab98a28cda051a2ad02c0a5c208528e58c74836a91558bfbe469b34c408	{}
+r2128	exph	30ece49b1a9220f68809c44b06a329252c251f2c4eae49354c24dd3fcaca56d5	{"exposure": 2.0, "highlights": -100}
+r2128	shbl	de02991a791b56c6407adcecffe4d46712ba1e9bf31dac50dc093f8fb4f1deba	{"blacks": 30, "shadows": 100}
+r2128	cldh	34d80edf389a9ab09d7b8475a66e5b9af52d6760ebd33684c57e8395394a4015	{"clarity": 50, "dehaze": 50}
+r2128	txsh	74fdb85076f06ca16827629c8ca27e72f74857e22bbd343df9a84d74f780007b	{"sharpness": 80, "structure": 50}
+r2128	wbw	eb25b0be6dc96b2c26f14ddc08348325bb7dac76cbac15299ca5cb045dafe979	{"wbTemperature": 9350.0, "wbTint": -1.0, "whiteBalance": "custom"}
+r2128	wbc	960dbf273f180b5dc3e40d4f853e9e5d392064f012624e8362818b73321f7dac	{"wbTemperature": 5350.0, "wbTint": -1.0, "whiteBalance": "custom"}
+r2128	vib	72e42295e613edf017ce83b6119491453ea880b4fa7a772b697d55730c8b2a63	{"vibrance": 60}
+r2206	def	b7c22f02b52bac97844dfea5ce4069b90d8ce23fe6baed94e6a4f62963f12a33	{}
+r2206	exph	e635865eb6df5f882ac71044b4552a4710696938e597734a05e09303c8d4b8aa	{"exposure": 2.0, "highlights": -100}
+r2206	shbl	d15a48e8f90ff9b0968008072438e69a3f7786c48f367fea78fc0db9b4927bce	{"blacks": 30, "shadows": 100}
+r2206	cldh	83f162e86b61cedad895a6ef8faf756d3fb709d7a456685b106429c37946f5e3	{"clarity": 50, "dehaze": 50}
+r2206	txsh	c73ab9ddb5d71326672b4efd9715af282e4fe7a8cca705bbeb88e515519917c2	{"sharpness": 80, "structure": 50}
+r2206	wbw	11f2964c5ddc5eb22125db294a5b11dae613f5d3863a789d0bb62e86a0d355b7	{"wbTemperature": 7150.0, "wbTint": 6.0, "whiteBalance": "custom"}
+r2206	wbc	b679a236da61ce1782db1a87950cdd56e502a79385191789d7936a193af85144	{"wbTemperature": 3150.0, "wbTint": 6.0, "whiteBalance": "custom"}
+r2206	vib	968c7239278b711b15b836568371b97cd8204fecb3fdcd981b53b51a605f2144	{"vibrance": 60}
+r2317	def	f34194a3149bc3a6c2921fb104048ec3308b6cd447bdca64d990c0cdc2d04ead	{}
+r2317	exph	68e531317924205e6c2ed8f3859f1ebc28e71be17b2b69015a86868f99d2b04a	{"exposure": 2.0, "highlights": -100}
+r2317	shbl	081f07442160bf1fab5dd171493ba49bc0ef382d43a1bcaa6208b20cd746ebfa	{"blacks": 30, "shadows": 100}
+r2317	cldh	0956449b86f4aab04879837c638e90559f2bb95fe47f9d13b995d2835b57f73c	{"clarity": 50, "dehaze": 50}
+r2317	txsh	b63dee5dd83a89080a60eddb3f5e70116d06a35cd331dc6b0516bbf5b915c7a0	{"sharpness": 80, "structure": 50}
+r2317	wbw	0681033f25e4bad8dc940742409b2b08efda084fb1076d23e57c1c187a2eb655	{"wbTemperature": 6700.0, "wbTint": -10.0, "whiteBalance": "custom"}
+r2317	wbc	98915c5f0eff78bf4d8f44023cc86bfae12bfb34bb0114e33f70809d795559fd	{"wbTemperature": 2700.0, "wbTint": -10.0, "whiteBalance": "custom"}
+r2317	vib	7c6b849ece0ad758a213513b12327e25bb1978dfdce0185125f2e39f47d75c3f	{"vibrance": 60}
+r2401	def	4829b54db07dcfe5074b008e93288c08c6a5f5f11cc43c49eafdbf7f9d091377	{}
+r2401	exph	ec7407047bc5acb0d5b26479c7c0761b6ba351a147ee67441f2d49bbbe41a7c2	{"exposure": 2.0, "highlights": -100}
+r2401	shbl	e64d722d71a7750d195cd5b645eebd2f43f2a8ef6eb523bcba81e3706bb7a1d7	{"blacks": 30, "shadows": 100}
+r2401	cldh	52188bf04804a2b911c714fc29583618bf8a97f16d4f09711d419aa7fe4a1c7b	{"clarity": 50, "dehaze": 50}
+r2401	txsh	1e9e91f038f30b22739bffe36df90bdde46de02ae5af1b1a8be9724b5f77df2c	{"sharpness": 80, "structure": 50}
+r2401	wbw	824bb17a5980d36d82c65fec9065b353be61765e68fc41f80c3a484b07dc6fdd	{"wbTemperature": 7550.0, "wbTint": 11.0, "whiteBalance": "custom"}
+r2401	wbc	ae680c8ad1b2c4af9c9f20b348de5d349dfa950c7363d390dc4bbb5b2bd1ffa2	{"wbTemperature": 3550.0, "wbTint": 11.0, "whiteBalance": "custom"}
+r2401	vib	3e862982fe31adc17de37e236a04b4ac0017bd2df1a3e5a316bfebf16dc4f8fd	{"vibrance": 60}
+r2457	def	d199fbeb372fcb832b76298fde24c34567f6fcbdde84eb3ee0ad4d315819854e	{}
+r2457	exph	5b0c6e916520b1527b85cea81deecb8025c72c4114cfdd69a4c2d6f623bd18de	{"exposure": 2.0, "highlights": -100}
+r2457	shbl	b4ac346fd56582bc873d13cc13c8dc8266dc56bec703d62dd45f666385cc75f1	{"blacks": 30, "shadows": 100}
+r2457	cldh	ee38da3fa56911c3645a6ba51366d034f8159621f6b02268f327d407c848f4d8	{"clarity": 50, "dehaze": 50}
+r2457	txsh	9a857d945feb67258643c8e782ed387bf5801354145c3fb57082684e335b38bd	{"sharpness": 80, "structure": 50}
+r2457	wbw	bd239bc16b15d762886a8e3e100688c6ae566ec0bcaab3f6768363eeeea18369	{"wbTemperature": 7900.0, "wbTint": 72.0, "whiteBalance": "custom"}
+r2457	wbc	b2c8b18e0fb10cbc258ec7135518fdafe7649dac1341372fa99f835553954827	{"wbTemperature": 3900.0, "wbTint": 72.0, "whiteBalance": "custom"}
+r2457	vib	491ad2795270581a0328a3a275529e6e5825f9de26c73b3c3b103d2069a19a44	{"vibrance": 60}
+r2851	def	a2b02c6985a9b5501e6706b16d982fa3190aa86045dfc4b5e25566ca3fd461cb	{}
+r2851	exph	e3a37df3390b016cb0002ecdc258775654e67bcec8bc473f972b5fbfc7465ab7	{"exposure": 2.0, "highlights": -100}
+r2851	shbl	b52073febe0ded212a836a50fbe8eca5e25be244c30e707c3ccbe88dc1962e38	{"blacks": 30, "shadows": 100}
+r2851	cldh	c18ca44e6cdb6a8beb2e4d204768f39d2413ba5a4c1dcbc97e64b70e5664c731	{"clarity": 50, "dehaze": 50}
+r2851	txsh	50cce8c1f0cf14542311b41db49028f14509d8c1a649606e98b752814bfb29c8	{"sharpness": 80, "structure": 50}
+r2851	wbw	1ed5d1fa0ba2b701dfbf349d9f163169c72ac5ea1debf170d8ea7771fa42698e	{"wbTemperature": 7500.0, "wbTint": 10.0, "whiteBalance": "custom"}
+r2851	wbc	84a6d1fd88b34c7890463764ba91d116b0a5adb8b60d916f001b4b1eb3d60231	{"wbTemperature": 3500.0, "wbTint": 10.0, "whiteBalance": "custom"}
+r2851	vib	96fe1f1395bbae66b65920231e51f67334091196946d9dd855c82a76a2565c94	{"vibrance": 60}
+r2979	def	fc9282f67c898d6c2235bb90be959fff30b5b5d8aeb9aed0aa5def980d4c3001	{}
+r2979	exph	954cbeb7b7aa05e955ab1ad89c58c1e5be85c1c643ee34ae60f08d2118d50545	{"exposure": 2.0, "highlights": -100}
+r2979	shbl	a1d8716f596b8bb8576700252ca553099ff180e10d1c537f511422d2244e8b69	{"blacks": 30, "shadows": 100}
+r2979	cldh	fda7c28085883e8ec9d3bd821d3d3a8e16fa30c85a9a606d8f54b2cd3cbcb71a	{"clarity": 50, "dehaze": 50}
+r2979	txsh	a7a86e91458c1c2a60c28f6f1e31d9ed7c3c56a348bb2e0afaf88f5752f34ce1	{"sharpness": 80, "structure": 50}
+r2979	wbw	0b76c30bd2da0225c0ed433feb1ced5b5cab53ee3fba708b2f644120636e56fd	{"wbTemperature": 6750.0, "wbTint": 19.0, "whiteBalance": "custom"}
+r2979	wbc	f11041ac1c73d658df5acc73cdf61f2a1d09c7a6e3d7a47d0af48a7d130f674f	{"wbTemperature": 2750.0, "wbTint": 19.0, "whiteBalance": "custom"}
+r2979	vib	95059101280c11f7ebde874d95f1a7389a0fbe6c44dbf3d4528b3fe25d50a139	{"vibrance": 60}
+r3204	def	77bc04eb81d9223260e62ad9391a568c32c97aba21832e9e34936e6ce4667118	{}
+r3204	exph	50d4d0917bb39b7d80708986df1f77eb79873f133522ba60c2d7c34863d37e0f	{"exposure": 2.0, "highlights": -100}
+r3204	shbl	ba5bee6071d3fae04504a7c5bb8aab8282edc7a1198b6844c5d4f25ede42101f	{"blacks": 30, "shadows": 100}
+r3204	cldh	5a98a2f5bf04645099a21499a59f5db3ce15e61291ff3b1b300e24fcae983f27	{"clarity": 50, "dehaze": 50}
+r3204	txsh	111924e579931f97ca2329d1cc4b2d91b1ce9c0fb184fcd8103af8c8a5dbefe0	{"sharpness": 80, "structure": 50}
+r3204	wbw	a0c5209128c6e840556cd2f3a254ba50f05c1361911209199ca6bc5671013d89	{"wbTemperature": 7450.0, "wbTint": 26.0, "whiteBalance": "custom"}
+r3204	wbc	6c95b83088cca6e703570cc254add271e39a658215928324a6c6bf86ce80554f	{"wbTemperature": 3450.0, "wbTint": 26.0, "whiteBalance": "custom"}
+r3204	vib	0ccee3970264b085e1fdb8cc0b74efcbb47fe743065c8e8719620713abec805f	{"vibrance": 60}
+r3296	def	16dbab83aa8ba4a47e5a5ed5938d57acbd62b5f222667462bcfdf7f72efebb2a	{}
+r3296	exph	aa5d5b8769f79a123f41717810074348dc67441501e02589c6982da3850cbbf8	{"exposure": 2.0, "highlights": -100}
+r3296	shbl	a0bd016d8a51ad6481811758ffacef23a1b1f187bb6f4c65cdd15ff8e3f3dbf4	{"blacks": 30, "shadows": 100}
+r3296	cldh	2f619f8d53827b5a09115736a98510397b1039df48b453975c3825f541d620ca	{"clarity": 50, "dehaze": 50}
+r3296	txsh	89e4cc36fc4e028e60ca5ac5c1849273548ab0325b148d6018c54830e3531999	{"sharpness": 80, "structure": 50}
+r3296	wbw	40af44f9ee5a9eccee4aa8da9e13d5a654ff48d2f04772b23d793c88fef5823d	{"wbTemperature": 5900.0, "wbTint": 29.0, "whiteBalance": "custom"}
+r3296	wbc	1839a9353b1f0208023c42e552d868042a30b1cc025e096297417eee0f80f041	{"wbTemperature": 2000.0, "wbTint": 29.0, "whiteBalance": "custom"}
+r3296	vib	68677a9ff4e48926dd14f3eac7f7f88c605d8c2f990699d73373edf0ecb841fe	{"vibrance": 60}
+r3381	def	c65b284fed7fdc54a25cd1ac1110ef9b4b97b8a8009a361ed3b83ce9b5070b9e	{}
+r3381	exph	4797a4ca05f5bd0e226cb73b3268a2ee924aaa9eb8518f00ffa36aa4f038f89f	{"exposure": 2.0, "highlights": -100}
+r3381	shbl	3125cc4f16b932911ae46e017b62c4704d84513a6b334c90e78eefe85b8657b3	{"blacks": 30, "shadows": 100}
+r3381	cldh	569b9ca3d04876a212eb982c75ccef501272b3a9795b487242d6f3b03d50e861	{"clarity": 50, "dehaze": 50}
+r3381	txsh	b143dd80d2efec24ff6d678a524404c54b17d25627c5e990c196559fe2975a9a	{"sharpness": 80, "structure": 50}
+r3381	wbw	0e39778d1c60f10480dc5f66132d000906ab2f1685ed89af4d93db80a71205e1	{"wbTemperature": 7950.0, "wbTint": 5.0, "whiteBalance": "custom"}
+r3381	wbc	9b89adb3a653443bda83b6245210581ffadf83d861235c2a6843597c83942ec5	{"wbTemperature": 3950.0, "wbTint": 5.0, "whiteBalance": "custom"}
+r3381	vib	ff6e28ab03e73efbb71d1adc4a61e4906169c314f07c5e6459812b71db2423da	{"vibrance": 60}
+r3478	def	037d5da6259246fb4fda5aca7b7ae8874867a3fbf3ab21b1258450fd6a917b68	{}
+r3478	exph	808cba351876c0caa7714dfe00398b8216940dbbdc04e870b91651e8c64e88cb	{"exposure": 2.0, "highlights": -100}
+r3478	shbl	b91c0bd4967f674bb13a6faef66fee03f91a36e7d3e7f2921a9cfa8ddc475412	{"blacks": 30, "shadows": 100}
+r3478	cldh	0d890947a61b258c54ac3e8cef204365cf5da1e2f2efe29de0aeada63d25431c	{"clarity": 50, "dehaze": 50}
+r3478	txsh	f36ff6e1778699675de673052cffc59b44e849d7bdef1c7e5c18b0c04c44d660	{"sharpness": 80, "structure": 50}
+r3478	wbw	1acc459225f854d7bfe7d17f6543fc2eb8092a0da299c584ca562279a4866a71	{"wbTemperature": 8800.0, "wbTint": 35.0, "whiteBalance": "custom"}
+r3478	wbc	90abdbcd11a13b1fa2fcb4d1c4287e47252c3b0e6173ea81930d01d04090f670	{"wbTemperature": 4800.0, "wbTint": 35.0, "whiteBalance": "custom"}
+r3478	vib	d166d2f4925126e82a9741f8c8978ca5c4438a47b214b7b9b57216adea00df3d	{"vibrance": 60}
+r3874	def	55c71c555b8bd6ef3b163c2020ef76762c09b708a357bf043c1290e24add1486	{}
+r3874	exph	f14b178afd444f712f9ff29998fce37928ac7f5c2f69481730a2f9ea69178a98	{"exposure": 2.0, "highlights": -100}
+r3874	shbl	c2dcb9e24ba5234e8401f18adfa5af8488266613478d0ed0b4ec98664c911424	{"blacks": 30, "shadows": 100}
+r3874	cldh	650317a0165ad0c1fd28fa4d8c1f2b8e57d19666408e0eb488c64aec8d892cba	{"clarity": 50, "dehaze": 50}
+r3874	txsh	8e6db2fa3744e7e94a821c74f4ef30de309806533b48e0ab7590a9ef56d53b1c	{"sharpness": 80, "structure": 50}
+r3874	wbw	dfa0d029493f5faa43ae7dfcc18d5d28c179b2e91bd620473e5f9f9261780586	{"wbTemperature": 7850.0, "wbTint": 7.0, "whiteBalance": "custom"}
+r3874	wbc	b1c311a5ba6647a465c5caa8fd4b3ef1fecf451b51a705b43086fe019bc32820	{"wbTemperature": 3850.0, "wbTint": 7.0, "whiteBalance": "custom"}
+r3874	vib	c9630c638eecbba34ae09d116b25a79ca288e6fef3d697dc5ed7f8f9947a5564	{"vibrance": 60}
+r3900	def	b6b75faddf910ddfbf0a2cf38c7abc19506242d54efab87174565141833f4dfe	{}
+r3900	exph	aa439e0544270650b024d5e3d0dc998961025856381c8f325f182efb7c493b0a	{"exposure": 2.0, "highlights": -100}
+r3900	shbl	1f7a748b591ce4ad88a09e301069c3deefe04bb989b05522485c1a54c791d783	{"blacks": 30, "shadows": 100}
+r3900	cldh	be657c4fcdd686e71d43af65e9bbd1df21e2512163bc7710b0312a3e1a1d6ea6	{"clarity": 50, "dehaze": 50}
+r3900	txsh	f13360bb8c87acec7002ac886d4e2d17308b354c603f257a498fa0d4110f0fc0	{"sharpness": 80, "structure": 50}
+r3900	wbw	d33866edd7a9759944eb5839d067914027d60744e4b48da973a49ee4e89770a8	{"wbTemperature": 7800.0, "wbTint": 16.0, "whiteBalance": "custom"}
+r3900	wbc	107ea06643f677aabfbd31c388b3a77bff34b98ca41f7895bb78a7f7398844e3	{"wbTemperature": 3800.0, "wbTint": 16.0, "whiteBalance": "custom"}
+r3900	vib	9d8f76b37d320b0dd6eb0ca59d28ea4747d028e764946dd7261c1e69d468514b	{"vibrance": 60}
+r4099	def	35f3846dbeb7c4190eef27526bd5e0ea29e62349067f6796953b708f65c16029	{}
+r4099	exph	06a2651a79ace47d2aa783ff8dec657c02eb615bfacfb3106e9aeb578562a232	{"exposure": 2.0, "highlights": -100}
+r4099	shbl	a606a842f539298b794ec38fd565827989fcb946e8a415667b7f34d3a45ac043	{"blacks": 30, "shadows": 100}
+r4099	cldh	c78bba568d7b4ccd9b21d1ac2f48cec2b8be6e56d5f89108d1dde580aafe7cb4	{"clarity": 50, "dehaze": 50}
+r4099	txsh	06bab9e138d3e24720e5608b9828fa86badfc999c6410a30436c6d3e56d20e31	{"sharpness": 80, "structure": 50}
+r4099	wbw	6371da01f4b58b33a0a50454cf956abce1e5f735a8281919794a7e4c583e4662	{"wbTemperature": 7550.0, "wbTint": 63.0, "whiteBalance": "custom"}
+r4099	wbc	11daab2daeaff88f8be0a5aae7441b364a7158145c3ec6d0de7ade7d7e200dc6	{"wbTemperature": 3550.0, "wbTint": 63.0, "whiteBalance": "custom"}
+r4099	vib	7deb9b4591af4b58462549addff7d0c9f660daae4fc8dc9ac90b36fcd506b12e	{"vibrance": 60}
+r4220	def	3a79749e81975be2b2cd150d29dd3e8d3a90d0b545e5844e83831c709194f2c7	{}
+r4220	exph	3d9a1bb71036bea63db6490bd838da2f0cb90710fc3f50bbfb5c983179c9b1ea	{"exposure": 2.0, "highlights": -100}
+r4220	shbl	156fccf7d100f0bf0d0a65d9030162126707cd7fda9eab5b543f9b726f4a3874	{"blacks": 30, "shadows": 100}
+r4220	cldh	924467b2a41afd2016611c866c8b4230c86fb687d69ea6f628c6b0204549ae0c	{"clarity": 50, "dehaze": 50}
+r4220	txsh	ea17325e57109d12877547c38aa660c6f8758f344f64b994ab2d42864e2270cf	{"sharpness": 80, "structure": 50}
+r4220	wbw	382534afb76ff27211edd7618125634cf4a99da403a57b0657f7722679b73f79	{"wbTemperature": 6450.0, "wbTint": -19.0, "whiteBalance": "custom"}
+r4220	wbc	300aa9a47af3e5353a9b5d58d60e68c50739e896ac63ef897f81a564515d66d9	{"wbTemperature": 2450.0, "wbTint": -19.0, "whiteBalance": "custom"}
+r4220	vib	a22ae2b3e8dd71c5b0aca879cc8a9bf1bb8c921e4c18cb5fd2f01f12ab5eb560	{"vibrance": 60}
+r4354	def	e490589147b0d13a4abe2283e76b8540b4fdeb98c5ef470348040ccf78bb7a51	{}
+r4354	exph	ec59c3f6e36a5f8c6b8c774cd65701a2f78407435562b497840aaa906ff1850e	{"exposure": 2.0, "highlights": -100}
+r4354	shbl	38e1b09cd57aaa0012f674aeaee6cf95a9098c73abb340362e0f54df263996c4	{"blacks": 30, "shadows": 100}
+r4354	cldh	1ad4d55855fee7de1a3e4dc976087e4cc3d881d4262d8c70bc94c350734ab98d	{"clarity": 50, "dehaze": 50}
+r4354	txsh	0b8685bb3d89144d844a4f0b6ec72b36d0ec8989bcf675cc31753577bc30021d	{"sharpness": 80, "structure": 50}
+r4354	wbw	7f312004865f84e5eb62f1e4719df0a0cc6f8fd5b584fbc349d1618830e58ebb	{"wbTemperature": 5900.0, "wbTint": 6.0, "whiteBalance": "custom"}
+r4354	wbc	4d86512bf1c61f52883bbb402226370210141bf23df760fb408be199cdbf235e	{"wbTemperature": 2000.0, "wbTint": 6.0, "whiteBalance": "custom"}
+r4354	vib	db3fe980c9f24d86ebc189892c9bba1a717b3dba6e26deb74565c0458a564e35	{"vibrance": 60}
+r5140	def	48e0e2d75d46a045198178696713d67f3d98342a792c0dcf0fcdc59a0fc4829a	{}
+r5140	exph	113200a3d2d397e766b05a2f8a980e7660e02eec88e0116bad3a3cd8b0f647ef	{"exposure": 2.0, "highlights": -100}
+r5140	shbl	33514bda998ceec6fb0959d36147e24e4d40c60e03af1fe711955af349d96bf4	{"blacks": 30, "shadows": 100}
+r5140	cldh	5011b9ecf7d3999ce0a930170271aa5e88f6d606ec5d863b29b099f568c9e943	{"clarity": 50, "dehaze": 50}
+r5140	txsh	2cbfe8d57f66d640d20dd332bbc3740efd37500a2189d7c25f01955feb05c5dd	{"sharpness": 80, "structure": 50}
+r5140	wbw	9fe26e1950860e524437966a870fa361c1d263ae8976cbae1f88796038cc23d5	{"wbTemperature": 7200.0, "wbTint": 14.0, "whiteBalance": "custom"}
+r5140	wbc	558a56d8240a86929bc0d5fc9b6e2b2b1d8aacd6d7351662010f2880cce6a015	{"wbTemperature": 3200.0, "wbTint": 14.0, "whiteBalance": "custom"}
+r5140	vib	960a8b9a507bf327038201b11141fbbc63a6b83ea7822d981495fa27a5cfa00c	{"vibrance": 60}
+r5222	def	161c0c6365cbaccc735e5dd053a474cea6b9728f53ecdeeb850a5fae74feb8ff	{}
+r5222	exph	7e654841dcf38ac65737aa9ab6476176fcf2ef5a0d3b56ef587968b2f70bde33	{"exposure": 2.0, "highlights": -100}
+r5222	shbl	1309f0d906537625bb906198f3808a1f98b240a6c2c1cb52fb958040ca59e248	{"blacks": 30, "shadows": 100}
+r5222	cldh	eb1e346039168b077994b8e45bd68545a1916e04d170b091750595f1509a21c6	{"clarity": 50, "dehaze": 50}
+r5222	txsh	23161f3f1cd2b63e5eb104eb702fc75907ec71262801884530117018ce3ae24a	{"sharpness": 80, "structure": 50}
+r5222	wbw	b79ce482c16e6f6fd8652ea55793d7fea412886a793833d3fed1b9d2386d2a94	{"wbTemperature": 6650.0, "wbTint": 3.0, "whiteBalance": "custom"}
+r5222	wbc	46e5cc10bc05587ceae72f6d80214a93e15951fc7f0579c22c33ec6d32d1cd19	{"wbTemperature": 2650.0, "wbTint": 3.0, "whiteBalance": "custom"}
+r5222	vib	15dcc6991bd8139130f97e9eb7cf8eb889b2865de5351dcdc418ea0f155caf94	{"vibrance": 60}
+r5495	def	dbae8b7777939dbb71834340c42f092b35719d40d35756294976c05b8fafdc88	{}
+r5495	exph	1adc25f2b0d23a783ce57ded63390bbb44a3ab07bb921190e8e7c26ac586b7c0	{"exposure": 2.0, "highlights": -100}
+r5495	shbl	24f0851dc4d287cd505cf494559f971957522dbf040d05bffa4fcbcb285abf69	{"blacks": 30, "shadows": 100}
+r5495	cldh	d91c7fe8474c88fe1e35196ac1fbb5cc27e1a8e478c94d70e939b13a23d2d20c	{"clarity": 50, "dehaze": 50}
+r5495	txsh	5b6d4ba6da2306dfed00de790843a18e744cddd92b4b60aacd551d2588153e8e	{"sharpness": 80, "structure": 50}
+r5495	wbw	ef70525d0c4b92897be001baeee89df2ed07864b62d8f5524060738bee31b4eb	{"wbTemperature": 7650.0, "wbTint": -2.0, "whiteBalance": "custom"}
+r5495	wbc	6945248c986a9aabdf8df08d6044f63f97368cee3389d0ddaeb9b3b0cbfbf18d	{"wbTemperature": 3650.0, "wbTint": -2.0, "whiteBalance": "custom"}
+r5495	vib	3c8bb6ec6cfd91e29d1c118007d1c3042ef179229d0b4868c0ace07ecc484f0e	{"vibrance": 60}
+r6261	def	e353d80f7e115285bb9daa75ea5f415488b1db2edd0b416751774de6d2dd20ee	{}
+r6261	exph	d58647511ddb21975acfa5a0700aa0655b7f8529960b8fc2d24633ae68017b46	{"exposure": 2.0, "highlights": -100}
+r6261	shbl	1c277f4e579cdfb5956f36eedffff86526e538bf59918797c8b63945d010ff5c	{"blacks": 30, "shadows": 100}
+r6261	cldh	3d6f850e274280300d8e1a84962eb6f3dbc893e33b5dc04021ae863b72ce8040	{"clarity": 50, "dehaze": 50}
+r6261	txsh	52f97f63a0b11cced7f945f14ae8352962b916a5b50ecd1e0b9c5f39c2c88039	{"sharpness": 80, "structure": 50}
+r6261	wbw	6aff388b1fad035fb06135cdd9b4be7d9233f6b7d8280b18501b5fae6b5f333d	{"wbTemperature": 6600.0, "wbTint": -17.0, "whiteBalance": "custom"}
+r6261	wbc	f9eecece6a6a038dd9535cf99128f77e2fae00bf26b2069358312481e6f9b3dc	{"wbTemperature": 2600.0, "wbTint": -17.0, "whiteBalance": "custom"}
+r6261	vib	e0530b81b5eb70f471f6edcfec3d9a1f398120e5850c38f0b58640026fcd35b2	{"vibrance": 60}
+r6457	def	3a4a88bbd41d855e4f6644ccb236f4aa2921b14d081234b9f25b581d21db31e1	{}
+r6457	exph	0350a77726e658f112b3e423fe26746c1cc3f48b2672ca983c0a39d112abcf3d	{"exposure": 2.0, "highlights": -100}
+r6457	shbl	5668b9bc84a9eab044490ab6dbed1584cd90e2571678db66384962d5050f3632	{"blacks": 30, "shadows": 100}
+r6457	cldh	7921be8035789fbee492aea8a759f457b86c7de3ed725f59e628eab71fdc0ab0	{"clarity": 50, "dehaze": 50}
+r6457	txsh	daeab9918ea83bd54d7759e1851fdd8d0843016c85c8a7e5d346f60e55609fdb	{"sharpness": 80, "structure": 50}
+r6457	wbw	5499e1b9b9d51509361b549b035acd0c82460a2014fcf9e33a6f59e3345dc598	{"wbTemperature": 5900.0, "wbTint": -3.0, "whiteBalance": "custom"}
+r6457	wbc	0296d094c0a648ff9d991138450691f51431162b9c656558c5e8d0ca49ef4dda	{"wbTemperature": 2000.0, "wbTint": -3.0, "whiteBalance": "custom"}
+r6457	vib	c50fc67597faa084cc202effe72a70be86b42b80735e5ed53c1cf350df784cd9	{"vibrance": 60}
+r6697	def	85afad707e7534e2d102d24661a4b6a3f46b839f56cc60c23efdea8f32e3b96b	{}
+r6697	exph	bcf48220133cbe227cbb958791bd4b84a330e4877237255e84b8bc7a38d678e2	{"exposure": 2.0, "highlights": -100}
+r6697	shbl	de791c57c5b0d3c8c79d1004ac1cdcdcfcfac68fa92fca0486f3302edc2587ea	{"blacks": 30, "shadows": 100}
+r6697	cldh	769f4371669cd6363d7383c752a9866b12b5efce14aca57965b1983ce803c3e0	{"clarity": 50, "dehaze": 50}
+r6697	txsh	ba70ea68cc2aacd23c24e645005c1150b5641ada695647529d1123d19003637c	{"sharpness": 80, "structure": 50}
+r6697	wbw	469470df46b540cb6332458de140f1af463f66ed35a9e12062c63d444a1a0908	{"wbTemperature": 5400.0, "wbTint": 1.0, "whiteBalance": "custom"}
+r6697	wbc	0b1a024bd493aa5d4dc23321e5ef2061a043c2b42e21dcd8ae7760d87f319906	{"wbTemperature": 2000.0, "wbTint": 1.0, "whiteBalance": "custom"}
+r6697	vib	64241858063b40ea1bd958eae228aef3974cce92227376d58fd4c6563d46c47b	{"vibrance": 60}
+r7104	def	126ca86e43f9e1b8db2b99d0be20f2a4829f31cac4e46345278b0bbcce1af77f	{}
+r7104	exph	c963509c34a3b18bc9cc2b1fefdd1e05e76441575498792aa34535e44b017481	{"exposure": 2.0, "highlights": -100}
+r7104	shbl	841ca0c37253f507888adaf9bbeaae73d932c1bc2415298d9d86e7f11dec32e0	{"blacks": 30, "shadows": 100}
+r7104	cldh	7a24c7ab95846900cdd8a084610f47f585536859b9a5ddd9f159e81921ddf3be	{"clarity": 50, "dehaze": 50}
+r7104	txsh	734d4e07012cd7003f0b67012a300fb3a398fbfe84f856d8d88764eb8f00b2d8	{"sharpness": 80, "structure": 50}
+r7104	wbw	675c693c0d8845129615f237b78bd3dfba3811676b7b6f028e0bd12326dc4b7b	{"wbTemperature": 6650.0, "wbTint": -17.0, "whiteBalance": "custom"}
+r7104	wbc	b89df0261a1716155a73ce5105cfefbeb0fb4dc6bf61afb11ae5201d9e81186a	{"wbTemperature": 2650.0, "wbTint": -17.0, "whiteBalance": "custom"}
+r7104	vib	83b6fface85aaee90a8f38b256418cb30b145f7ba8e24f07e50e55ab174e8e62	{"vibrance": 60}
+r753	def	2deade10093829a892437bbead1476d94dc2afc08240ceb38850b6f1952e6bfd	{}
+r753	exph	55f4fcad70d80668c05cb735b2d85fa5108e8baece1620c393ff0960148549c8	{"exposure": 2.0, "highlights": -100}
+r753	shbl	cc1333966c919fddb73a61bd60365490555e377b5239394a0fbafc7093b11215	{"blacks": 30, "shadows": 100}
+r753	cldh	6eac4cad9b04875aaa40dfe93017e31399fb268f55d6c57623866a7bf1dc958a	{"clarity": 50, "dehaze": 50}
+r753	txsh	1e4c439d4a0d5adf2f6475b04d5dda0d6ca531d4c772f12900fc51ba8afb7b1f	{"sharpness": 80, "structure": 50}
+r753	wbw	a33940eaadcbd88023d9bf6730bcb7cf0605568cd795a12afb86a99e4cf62701	{"wbTemperature": 4500.0, "wbTint": -10.0, "whiteBalance": "custom"}
+r753	wbc	f8107035d896ff8d247fdee8410da2c1a176549dc409d2eeaab2bd90b5ce91ea	{"wbTemperature": 2000.0, "wbTint": -10.0, "whiteBalance": "custom"}
+r753	vib	307845b691e1e388e1476955d7a80f08664c478e50bfeeb719292b43f2f5fc23	{"vibrance": 60}
+r7725	def	9b0f9037bde6c87e0d8a1b0197eb841ece86733e9d3b640b48040023c71dff01	{}
+r7725	exph	a4e4dbd01f6206e54b9b41aaa9045b74904aa95b276f753e34fde7273a1d6711	{"exposure": 2.0, "highlights": -100}
+r7725	shbl	bc7df2f9961caba27eaf4c79b6da8de255d17d1d413853ab4b881ae0c5790153	{"blacks": 30, "shadows": 100}
+r7725	cldh	fce1efdbfe607b075275f648853209708dce5652bb0a85cd9715f89a8a8422e4	{"clarity": 50, "dehaze": 50}
+r7725	txsh	26d44b3b935bf3504ff35c7d3edbd93d6a1f9851607609da2e7f6244dd5b1cce	{"sharpness": 80, "structure": 50}
+r7725	wbw	3b4ab91dfd1644a933cff48e849ffdac16b90a1bbc012a0e3bba2091d63d54bd	{"wbTemperature": 6500.0, "wbTint": 13.0, "whiteBalance": "custom"}
+r7725	wbc	ee00120813709786293f34875420fd0c00c8b0aadd9c7393ef0bb27e4e56ff15	{"wbTemperature": 2500.0, "wbTint": 13.0, "whiteBalance": "custom"}
+r7725	vib	8bb3236e180a1267fd62ec87fa35c3f6d798afbd36b269ffdcc08f812719636e	{"vibrance": 60}
+r7827	def	3a701bf0fdc639375ef825d6d688c835c621c2d397f8cd2d8cfc2beacdf7464b	{}
+r7827	exph	e32845de32974e7ccf26f898d72c30e5e450d4ed48facd19cbefa44977e45da1	{"exposure": 2.0, "highlights": -100}
+r7827	shbl	505a6ba20cbef73e95f653edc007437e983f0d82dea6be5fed2eaf4f897006fe	{"blacks": 30, "shadows": 100}
+r7827	cldh	0af776df159bbc97a1f16bd6b65340ec86e22a4a6f404bcea4062360b6a6ad54	{"clarity": 50, "dehaze": 50}
+r7827	txsh	a9b93c7a43d78c01eaa5e83203385dbf61f85f122de2ce3ea567ea9c5a6a7d25	{"sharpness": 80, "structure": 50}
+r7827	wbw	a3d01976b9c6231bbfa88ee83b729709d88f7e82c1bb42b3d87bd766ccfee979	{"wbTemperature": 8000.0, "wbTint": 5.0, "whiteBalance": "custom"}
+r7827	wbc	5028bcd32db68c1472e1d210592c7a3076c2903f297c4b086b79c988619897be	{"wbTemperature": 4000.0, "wbTint": 5.0, "whiteBalance": "custom"}
+r7827	vib	0380cabc3785b0ef0f06ef1d9b4380e851c1ba64039f9f573d7d7105da440eea	{"vibrance": 60}
+r8070	def	ed123850a482babf441157ab39b42946f28118fdd2d976ca975ce197cb114e66	{}
+r8070	exph	78328ae0ec120fe125435028ac24e0e24bc713d7edefbc12b14127b2db6c3e06	{"exposure": 2.0, "highlights": -100}
+r8070	shbl	31510043b11599a72f12b6ef83eabdf81c849cc3c791601005162758795f263b	{"blacks": 30, "shadows": 100}
+r8070	cldh	c6cce638d81049ef39b96009e8d13f4747ff559d7172730b956bd666eaa96ad2	{"clarity": 50, "dehaze": 50}
+r8070	txsh	b6de18b691373541b566ba581a0e959a79627523f9ef04c6921a4c8fb1eb7bdb	{"sharpness": 80, "structure": 50}
+r8070	wbw	e0cc219b124fe222d76d3915e8900f21bab2b4edb13dd51ca0e029aeeefbce89	{"wbTemperature": 7600.0, "wbTint": 8.0, "whiteBalance": "custom"}
+r8070	wbc	49132d435df2385867af514cba30e17756b598112e8eda013849937c151a7a23	{"wbTemperature": 3600.0, "wbTint": 8.0, "whiteBalance": "custom"}
+r8070	vib	0312faea90c71294e809d6789fbe03b9cf829c29486586b6c594601a12f6291a	{"vibrance": 60}
+r8090	def	6cd2394464514c2a2e106c58bccbc0a0bd3319ea3224a9409e697c2361b918a5	{}
+r8090	exph	c5763b0bb5c9a80083e0a1bb18bad3a78606ade6a092c2f631c71f3015af186c	{"exposure": 2.0, "highlights": -100}
+r8090	shbl	5ccbf7a2400f949580c9968f2f0e996fe6924f1bc43bdbd115a8ec7af15368c0	{"blacks": 30, "shadows": 100}
+r8090	cldh	b8d91b02ecf29e75721468805c35d3ad9b58c5b908a9e49ad006f15d4996a4a5	{"clarity": 50, "dehaze": 50}
+r8090	txsh	27f66c907aa93e569521b9f5724d2f2d4e2c5a2a36b26ce0abb4049f21154afb	{"sharpness": 80, "structure": 50}
+r8090	wbw	dc8d7be9da34455f23e25025eadbde21d503eba0755f1ebd90c9cc7b736af76b	{"wbTemperature": 7000.0, "wbTint": 16.0, "whiteBalance": "custom"}
+r8090	wbc	10ad42e5c11430ef6263c9186bf57c1e7197f93d16693307962cd95e8d4b8226	{"wbTemperature": 3000.0, "wbTint": 16.0, "whiteBalance": "custom"}
+r8090	vib	4b587dbd81052760b88a9d74436d9eb301d8453bf3d974b2322fda50448b610d	{"vibrance": 60}
+r924	def	425ad60a02e4077967900944e194086df32b5a62ae3743e1253c3fe192b94c95	{}
+r924	exph	c68ca2304172ae48cf8fbff31187f2bd3986eebe514eac0918f44c1a744b09a3	{"exposure": 2.0, "highlights": -100}
+r924	shbl	88ce1305a3c8138598ea5ee9596ba747ed4852b7d52850b2fd8542fd239086e9	{"blacks": 30, "shadows": 100}
+r924	cldh	d553fca6f5d87caa850c455877f7529304ee97255d55868245193e20723b7b5d	{"clarity": 50, "dehaze": 50}
+r924	txsh	ac4733e25001fb045f407ff59123e112e4964e0fe7fb9f49261488d30781da69	{"sharpness": 80, "structure": 50}
+r924	wbw	70afccd3aa3d9fe77b611244f6e97d69e98362fa3dceee0c59712228de2e389c	{"wbTemperature": 7150.0, "wbTint": 15.0, "whiteBalance": "custom"}
+r924	wbc	aa7f6103c035199c5057fb31e96f34c7bf4c76c37bb062f21a0136ed6212133e	{"wbTemperature": 3150.0, "wbTint": 15.0, "whiteBalance": "custom"}
+r924	vib	0ac2b737c6a90f9d5cbb6e9dc9adb51ba67de62f126e8d43884b17c30582c1b0	{"vibrance": 60}
+r970	def	467e84f72c46f65a985fd948aef5a326fffdc4a15290f1ea7be0dc45433bd830	{}
+r970	exph	ff6f852dca44b471b348c57306501b7ff7150fbdcea75848d1465613408f75da	{"exposure": 2.0, "highlights": -100}
+r970	shbl	77bf2bc6d2b1088ef89f421f2667a3fcad49941c9257b61db0966fe0acd4cacc	{"blacks": 30, "shadows": 100}
+r970	cldh	6c54340c8daa45cc04101cc4d57c35b6f34a36a4e40e936918c2b3afd99317cd	{"clarity": 50, "dehaze": 50}
+r970	txsh	73fb88675465f4b0293c3baae4e20fc942935202669f43c97c2d326e332587be	{"sharpness": 80, "structure": 50}
+r970	wbw	16b842c4f0d50e766e0f6fe7146c40eed8adba9d6837c07dbbca1673fbae1ef6	{"wbTemperature": 5400.0, "wbTint": 3.0, "whiteBalance": "custom"}
+r970	wbc	4784e2876a20758af6d08dfc75d41566e07c53a0b4e85c5071290097f221c323	{"wbTemperature": 2000.0, "wbTint": 3.0, "whiteBalance": "custom"}
+r970	vib	761d7fb63716aed8ca31fba4dd58b331d3933087cf50a177920436082b712f25	{"vibrance": 60}
+c000	exp+2	121517ea64965dd8469a975610cc62bf61020d9aecea842182eb132cc0aa1266	{"exposure": 2.0}	def_crref
+c000	hl-100	25efb3072a359e04c642bec8d4e28dd552c74282b95ca64b7698ce2dbdf4a5f2	{"highlights": -100}	def_crref
+c000	sh+100	caceb1c8b578beed2e656845eaac6d5f1b4977a107f58a6b86ab1a05f28a4816	{"shadows": 100}	def_shrr
+c000	cl+50	590ccfd1ef3d0a905f196f1fde001f60817394b0daa718a439448ad05c166eb3	{"clarity": 50}	def_cldhr
+c000	dh+50	f71a1d021f04874b2d427be78c2e315e86cc7ceb1c5ca96d034ee50596ca0fda	{"dehaze": 50}	def_cldhr
+c000	bl+30	155fc12bc3e2fa7aa693241de8361b4cdaa7e901367eed0435bbcc4096f1e452	{"blacks": 30}	def_mess1
+c000	tx+50	82e2658e4c5fea8dc24231d633a972733e19f03ba94cbc31844049b7398cfcfe	{"structure": 50}	def_mess1
+c007	exp+2	04285c4bfd06b143402ef95afd0da4eef4ba3acef98f90d1ffb4952f583edd0b	{"exposure": 2.0}	def_crref
+c007	hl-100	f7dadb4e6a31c3140c8c92496de01336a2d7b8b744de178b9e62acbc723cc9ef	{"highlights": -100}	def_crref
+c007	sh+100	19f082b50e43e28479d26e3eac576ca411ed522b4a379a37ebb90ba274a85946	{"shadows": 100}	def_shrr
+c007	cl+50	4dc3c4f736f6648483c4f5290172469052fa6a47ff6f2c4fa2ce6d10aee43f2e	{"clarity": 50}	def_cldhr
+c007	dh+50	79256d57929fa902736bb93c0e55b0abb3a41dafdaac6ee74fc0a40a90a4b0f2	{"dehaze": 50}	def_cldhr
+c007	bl+30	c9be934839241fb78a2d0888ab122219c5627fce2a943cff841fea1d01a03fec	{"blacks": 30}	def_mess1
+c007	tx+50	617a13e43625ffa27359ca9634f45ec1c499f5ba69212ec8467914e5d33239fe	{"structure": 50}	def_mess1
+c016	exp+2	bc377ef4e86b287207e2a61ff7df931f2cec283406bb3f8d82b17eccbd939f99	{"exposure": 2.0}	def_crref
+c016	hl-100	af3aea6f1f63638311b4785dc3892c80c62ab2821bbcbb84801986da3b4fdf83	{"highlights": -100}	def_crref
+c016	sh+100	e23392ea5e8ccb7c8292695158290748cdac273a67ee1903cc20d8ceb5baa90e	{"shadows": 100}	def_shrr
+c016	cl+50	860cbf41f4df4246af9ec0e5275da9140c1cdf8ce490b297bb8816a5607edd70	{"clarity": 50}	def_cldhr
+c016	dh+50	24460f60d2a77a57c636ae22cd91833a425e9b97ede5af47f6b945b23dfc4f5b	{"dehaze": 50}	def_cldhr
+c016	bl+30	ba51719d916af96af63c6d26a11972fb4112140c2fa11961ce7711a6504fc087	{"blacks": 30}	def_mess1
+c016	tx+50	48b5afbd2cb0eb790b74c390f2c2a9c35137cb72dc0f300ad2a6837493b68d76	{"structure": 50}	def_mess1
+c017	exp+2	3b8af8a730138e67d529f242cb534c590d4f6e657a2dc460bbca0f09c230d6a3	{"exposure": 2.0}	def_crref
+c017	hl-100	3521b0649fc89714006e71f2749318cf9995307b5fdf6d6e94c0eaddfd934339	{"highlights": -100}	def_crref
+c017	sh+100	5d1d14ec38d0873d26b99f59815d2fd132c3a3a44d880d098c832a13dd0163db	{"shadows": 100}	def_shrr
+c017	cl+50	7a4018c7f150697007fb3693fd25a98788933659a0bf1ec449ba9ccf2ac5c03c	{"clarity": 50}	def_cldhr
+c017	dh+50	4c62d93010571216db74ca3d98d43c43d7e3150cb4bafa43983aa6ad9c75225b	{"dehaze": 50}	def_cldhr
+c017	bl+30	ca857157a2d362714343d41368a12744949686fb4b1064a93c26a1ddd1a0c915	{"blacks": 30}	def_mess1
+c017	tx+50	e8acea9f50252edccbf9dae0566c84e8b6f3880a5f0342da7967a8892983b041	{"structure": 50}	def_mess1
+c021	exp+2	468f515e86ef6bbee7920ae074c93c8cbd48573febe739b5a06d0054cf6bfa22	{"exposure": 2.0}	def_crref
+c021	hl-100	91bd10f39105b2f064c0cd74dc20c688216b241334acf4b130a982bf4d3dad26	{"highlights": -100}	def_crref
+c021	sh+100	99a42bada0c75fe37bcfe62434482726fde1cc49879932f71a6bd45c56b42834	{"shadows": 100}	def_shrr
+c021	cl+50	69aa96080aa1f4975cc5928ea7222b78f1993a26380ce04d8dc7b0c992ada2a2	{"clarity": 50}	def_cldhr
+c021	dh+50	ed041f68ae7d32f8549a274b7df974408e3571841b411b53d0ef18eab54591f8	{"dehaze": 50}	def_cldhr
+c021	bl+30	8f20d644dbf7231427433c791da321a3a4d356a01a2f847ec335c43c6c0a667d	{"blacks": 30}	def_mess1
+c021	tx+50	2abe50ab8653225f5a63b432fd69cf76d8256961901e58985d70d385643234cd	{"structure": 50}	def_mess1
+c022	exp+2	dbc758c84d41d25284090c93e5fd7c8cf13f0bb2a7ff2c4fcba2acb9f71b909c	{"exposure": 2.0}	def_crref
+c022	hl-100	9f8534e703b533ad73b1a642636e2afc30028153e736f8204b60ddb9e854a43d	{"highlights": -100}	def_crref
+c022	sh+100	13049ce8487be0d36b5b60628f2c5011f8bad6a6455beb471cf97e10cef419b7	{"shadows": 100}	def_shrr
+c022	cl+50	281487ac412d2fc18c28497966b85788ab238be543b0405ec8ca8bc3e34de39d	{"clarity": 50}	def_cldhr
+c022	dh+50	12b34090c6f14d5c80ee1897e728110f28636be1f3331c3223de67723b6014d5	{"dehaze": 50}	def_cldhr
+c022	bl+30	ca2a980a67dda85cd26473cb6f805d777bec90fed006f18f24c72c790850c49a	{"blacks": 30}	def_mess1
+c022	tx+50	89d0e4d088bb4542b50bb8c5f5f5a4937b1cfb6be7f3b19b23991f9e5e2d5b24	{"structure": 50}	def_mess1
+c024	exp+2	4e50b40170acd1172bee3ab009d8289c2a84e9e70e7a027aa40ea20dca82d73f	{"exposure": 2.0}	def_crref
+c024	hl-100	adbf695bdc4112fc5c3485e1d8f8ab70a0c77739446fde2de0b305392dd01ed9	{"highlights": -100}	def_crref
+c024	sh+100	cacec1a6219e611095b15b2ada8bedb8c19a6403a3454c1f914f13a6d148e038	{"shadows": 100}	def_shrr
+c024	cl+50	c40d74718cf03a6b1e66663651c985206a1be2b5513df831a90cfb02cb745103	{"clarity": 50}	def_cldhr
+c024	dh+50	75139b399ab4c6c84bcfb9a720de70888202cb10371975df24e5894e8c60bf2b	{"dehaze": 50}	def_cldhr
+c024	bl+30	303dd727a12482459f6b146bd62fd3956769c14071b4cca1e8054b4b985998d4	{"blacks": 30}	def_mess1
+c024	tx+50	da9353518bbfaebd3662b04bdcfd6e33a0ffe771e5625432941e884ee35658e7	{"structure": 50}	def_mess1
+c026	exp+2	54596c8bb53bd02c17304eaf97a09792ec16ac8472e1b6687b8e495624ab1551	{"exposure": 2.0}	def_crref
+c026	hl-100	6063829d994c4ab2fab4081436300714a4fe9b81a65772aa9dd35807c33725f3	{"highlights": -100}	def_crref
+c026	sh+100	0dcd40db08dda24cbb2aa9a9e12cef6ffb95b98af238fe6bfa5cb31e4801ec34	{"shadows": 100}	def_shrr
+c026	cl+50	bd3d6972d9b9064be26079e9f5efbc278223e994b88380d0babde95912c7bbbf	{"clarity": 50}	def_cldhr
+c026	dh+50	662c349133370c6a7754324d4b384c1dc9317b832bc392e3dc31f24dae7071d2	{"dehaze": 50}	def_cldhr
+c026	bl+30	c5b707707cb3241cba683356f32e19241b141168e96552d39168efdf5e1ef140	{"blacks": 30}	def_mess1
+c026	tx+50	74eb4df847c4c10b9e24796e19b11f8c901edba1d1c61273b056e76b5d5f6d4a	{"structure": 50}	def_mess1
+c032	exp+2	4efd567b95b9613238b632abbba109470c9a7fae15ef4a85ffbb5640c4e259d0	{"exposure": 2.0}	def_crref
+c032	hl-100	912ee9298b4924e264d3eb753daab26128a2dc3f24e763292674a244b111ef0e	{"highlights": -100}	def_crref
+c032	sh+100	a990748891f95386983e04607916b1b3c801b3f373c48fbe11f60a109a8a2016	{"shadows": 100}	def_shrr
+c032	cl+50	6f930cb5c10308ed92b165c1c59e3aa18b3e4daa390b6b0fff13368afc07ab0b	{"clarity": 50}	def_cldhr
+c032	dh+50	c48c8101e43b03ce059ec0bdc7e75dbc2ea7418547da02318bb1b709ede0b0c6	{"dehaze": 50}	def_cldhr
+c032	bl+30	239ba287ca22dd0bd48ba6036524da4330e2179b0f56c65b1b8e02d23cfb2255	{"blacks": 30}	def_mess1
+c032	tx+50	b5d7a8c9250dac143fcb7ebd3e9c2803be1bf320ac2ce8e34e787e742d66278e	{"structure": 50}	def_mess1
+c038	exp+2	cc7ebaf762447715678056a100b996347e9d9b783bb441d3ab8e859a7783fee8	{"exposure": 2.0}	def_crref
+c038	hl-100	d0f8f2ef74465a0f296e4bd42775faec4807839b0abfa446ed642aeeefd66042	{"highlights": -100}	def_crref
+c038	sh+100	7a79800ecd568aa7ec343396b0f0fa96007472f4b38f10695754d9a48490b162	{"shadows": 100}	def_shrr
+c038	cl+50	9695bd883a04ed920f018460e1161752f62761cfc3d085b1d748dd93450c8a46	{"clarity": 50}	def_cldhr
+c038	dh+50	a3c437362b0ece10796b24be23b61b4061f8a74882ae577c8526a75a773bbf2e	{"dehaze": 50}	def_cldhr
+c038	bl+30	dac505ad3b048d80fbd53da7e11d44c29c7a7b1ee2cb5b615623b65928feb6b1	{"blacks": 30}	def_mess1
+c038	tx+50	80d84de28f670d5c5127aa47de23b84ed1e9a967cb8c903f1d2703b6b5c98af8	{"structure": 50}	def_mess1
+c043	exp+2	0565d5317587853a7318bfb9e1473708f0855b4d17946fd7c60457a9e77bf5d8	{"exposure": 2.0}	def_crref
+c043	hl-100	cc09aebb9dc87b67aab6cebf0b7104d039a981a1de7e1501840297dbdc82e110	{"highlights": -100}	def_crref
+c043	sh+100	88a50a998534851453ae568b88875d482c421ea4c9f3f77db8c27251435e1555	{"shadows": 100}	def_shrr
+c043	cl+50	30cc286cd9d4359c89b52515cca877e0ac91addf5c1eadb6a8e07464d3a70b56	{"clarity": 50}	def_cldhr
+c043	dh+50	a7b6c9f8e23f9d49f34244a9834490d4970ff66961b12db08d78a382787cb13d	{"dehaze": 50}	def_cldhr
+c043	bl+30	3147454ca70119b61db5ae7ebac1dabf25458115c8d781e76e2aea2fef1b8021	{"blacks": 30}	def_mess1
+c043	tx+50	2aca6788f157b3d1cc7a3f6842a2b5916359a6e3c0e2b72295a8cd72aae5a90a	{"structure": 50}	def_mess1
+c045	exp+2	bfb8a2abd4b72b40c0c8c03d86bb5c0b12082a86952f8f40416e96ce1f9a101b	{"exposure": 2.0}	def_crref
+c045	hl-100	d6f013fb17a6c4ae289edf229f5d895df23852c7cf3468dd91adccee823c128d	{"highlights": -100}	def_crref
+c045	sh+100	c13b50ba7e0df6a92489fb87ef62dc5a2deb69b903df5ef2c0d757d9d532f548	{"shadows": 100}	def_shrr
+c045	cl+50	26e422659522959bf513dbda417e6ab2237fefc4f3894949cceafe192f9e8113	{"clarity": 50}	def_cldhr
+c045	dh+50	d3682ad3b552aa171dd9b2e56e06ae7b1bfa19a60b0507cd86ca522bcbe3c53f	{"dehaze": 50}	def_cldhr
+c045	bl+30	16807e421deb008eff4abb5a46455819cf0e9e6bb98426124f2850127d59eb6d	{"blacks": 30}	def_mess1
+c045	tx+50	c935dd16809f53e946bb590e1e0f1fb80c35b9375d9fa6bb3328e412c1804f1a	{"structure": 50}	def_mess1
+c054	exp+2	af2bcaec8cb48f4f04bd4ab4a9251584a3105cfbffc420e8f8cb880ab0c71893	{"exposure": 2.0}	def_crref
+c054	hl-100	aca643e99709539198766f48aa769bbe6c196e90a67bbba868cf0b9551dc41af	{"highlights": -100}	def_crref
+c054	sh+100	4998d0e842fa0964fbebd66dd56da009d55f2d510e80965d5a011fba48d5a963	{"shadows": 100}	def_shrr
+c054	cl+50	a34028ec3e24a5ff0fac6c56ae2c78659a0f9d5dfe766b34dd8e5f8c69d41d06	{"clarity": 50}	def_cldhr
+c054	dh+50	ec0a73d22ee7826553fb138fc47fd16221e7a5abfeff81cf2b54d1f9a0131515	{"dehaze": 50}	def_cldhr
+c054	bl+30	246858e8d5a003a06d36e66e049ef038045b5c4aa9496c19ecb5720ac9da5cf7	{"blacks": 30}	def_mess1
+c054	tx+50	86ec93c697ba903597844459887ff33d0f1c8de5218546e4712f70e1ec9ff4ad	{"structure": 50}	def_mess1
+c056	exp+2	20d8a115a19e6f44bf83d40e38fa90af2a2cd0be7e4407a614e12a1e71504ca4	{"exposure": 2.0}	def_crref
+c056	hl-100	37ecb963288d89fbb46c747356526661780d7cf56a15190df5e290b499ea7a80	{"highlights": -100}	def_crref
+c056	sh+100	70122e59dd30faae5deaa250f93678aad0904307a336ed3a6eb4fe336a1a63f5	{"shadows": 100}	def_shrr
+c056	cl+50	045e8930d375f996492b37ce00ec5fb1bed8fd7535f9bdd9414f92e3865cc71f	{"clarity": 50}	def_cldhr
+c056	dh+50	ae09ccaa27bacf95ab9c3da6c1912cb2c07eb61df90f78d8351184170b5ea2eb	{"dehaze": 50}	def_cldhr
+c056	bl+30	fb21142feb1a676a0b7a8282d2697aaccfca059e1714234e6a87bdbbccd58f4b	{"blacks": 30}	def_mess1
+c056	tx+50	fe1d0ef1acf42d39ded374defb8d486ad201aa41d1693657993ec336ea2c96b1	{"structure": 50}	def_mess1
+c082	exp+2	55edf5ace630f401758299694546fd3ba61b01c9931760f47c7b87bceed02286	{"exposure": 2.0}	def_crref
+c082	hl-100	ad8e2835f6cbad9f356d7d71f62f054b5150784a924b14cac72818ce84b670db	{"highlights": -100}	def_crref
+c082	sh+100	07b714788f29327395b5325ff58e20fd4dc832d677adaa4d0468734a59fccd1e	{"shadows": 100}	def_shrr
+c082	cl+50	62d88b020205e1babb1c4f00ff5199416e4e8cc4c500915e370aeb34a4bb25e9	{"clarity": 50}	def_cldhr
+c082	dh+50	724f067bd6318777c5dbdf07b242c24eadb1869285dc60dc960d3664cd0ac3dc	{"dehaze": 50}	def_cldhr
+c082	bl+30	acbafa415a1364f6151a4efd809093c872f68a8ab246e6a88ba6b2c28bcc7890	{"blacks": 30}	def_mess1
+c082	tx+50	85a1ae02ad02d6c7705718f67978c8a6813da51a2fb71176f14a05c3a818faa1	{"structure": 50}	def_mess1
+c084	exp+2	4f5eeb2baa4305427ae09256b18ddb3043e43c7ee112d7ab4fcf2866ac60ee82	{"exposure": 2.0}	def_crref
+c084	hl-100	fb1cb73dfb440d639e8d4d28b0f02409e6d4ada7acaccdf5cd3a868cd1153b86	{"highlights": -100}	def_crref
+c084	sh+100	9999d9f28757556294369c188d18076973ddc6f0a517aa6c9fb930b055b4aa61	{"shadows": 100}	def_shrr
+c084	cl+50	692c027b48f3c687c0301bc41158264a546ca60a935d1b7811d0c0f8f8be3f43	{"clarity": 50}	def_cldhr
+c084	dh+50	a7ff48294e8b77d4574b834faec6af75d361e41c5aac20f26a22c2ac001dc75c	{"dehaze": 50}	def_cldhr
+c084	bl+30	6d28aba1611e6d0be669242df64bb442dff00a25b3846fb20143a6b84cf3d598	{"blacks": 30}	def_mess1
+c084	tx+50	34d1afb1ed405a84ff12708d54576940135e836a451bc0192216cdb9242b897c	{"structure": 50}	def_mess1
+c090	exp+2	a919a3d19c4dd5101724a69f7bf81175dcfdf635fe0e1fad0c8eecf0a7887c79	{"exposure": 2.0}	def_crref
+c090	hl-100	1e898b773e5f93906b8555ef9caf2bbdeec973dc091f32fd4e371c6caca6b60f	{"highlights": -100}	def_crref
+c090	sh+100	51900b52b79ab670fe9b776cd844424471890b096017ee7818442e3f1e3b145b	{"shadows": 100}	def_shrr
+c090	cl+50	586e8ef6e52324b2adf338c0e4fe91c4a87bae8fcde8d3c5551b8ae7ee69aec9	{"clarity": 50}	def_cldhr
+c090	dh+50	c032f15d123534ee85be7e2011b0daea09f4523cda21c1d6a1bb4046be7baeb0	{"dehaze": 50}	def_cldhr
+c090	bl+30	70bc764d9f27716f2a4d2b6d014aa5827e91c2064818240f74ff1335780011f9	{"blacks": 30}	def_mess1
+c090	tx+50	ce2c4940263b61cb446c35f8cde0ef9ff11885dfb70f935da125627af46fd257	{"structure": 50}	def_mess1
+c091	exp+2	f835c7767a71dc22c07cf3e5549fb6336ba16ad6e89a4f7110594ece890b99fc	{"exposure": 2.0}	def_crref
+c091	hl-100	8204fd214c3777e6f41e1e4c4ab23fecd9b9dfe23cb8f2b21119c2e3db160ae7	{"highlights": -100}	def_crref
+c091	sh+100	e1333f6aac2d444b60fc5fd5527aa2cc21df02df4be5984a8d53199a5dfe6da8	{"shadows": 100}	def_shrr
+c091	cl+50	4bea865d21060a9eb5458835dc97b1e65d19fa3abc64d9c596c3b975f3924194	{"clarity": 50}	def_cldhr
+c091	dh+50	94a0cf55a4b113185cedffba6f2610a9ae29050350cbdacb852d80fa8db15cdf	{"dehaze": 50}	def_cldhr
+c091	bl+30	cf076eaaf4173dd9b4e047ab4510bd570b3a27c73215bbdd0676fd4cc64300aa	{"blacks": 30}	def_mess1
+c091	tx+50	5ec13052b9f20bde72986168da1324fe6702d8117fe7fb3f48a385f8ed18f138	{"structure": 50}	def_mess1
+c097	exp+2	5f967b0336e7b6ef0d6fbdea32fa3e612e661e1ec28ce5172e7f59b54d4c5fae	{"exposure": 2.0}	def_crref
+c097	hl-100	15ad225c509c053676274ae52d1ce7d654745cbeece9fd487a421dec02def720	{"highlights": -100}	def_crref
+c097	sh+100	eb32a91ccf73844349a923adbd08681eadcb6948e22d0837f51302e9d3b14db1	{"shadows": 100}	def_shrr
+c097	cl+50	f1ca8c5c1ba8dfdaff5b06344efa6a8b8873e896aae35e27d8cbb721ec18c1d1	{"clarity": 50}	def_cldhr
+c097	dh+50	b9629305b7883367391065d0a20b3dc2a1276a76ce18b1b81252d0f44a220660	{"dehaze": 50}	def_cldhr
+c097	bl+30	89f88634a748a6d409f9a75a5929e44ad15a8a48d2da8c8a7fd03fd28e0b8b8f	{"blacks": 30}	def_mess1
+c097	tx+50	39dda264e626817394e18ce276003efba2607ae81297c26f0e73bb9c880628b2	{"structure": 50}	def_mess1
+c107	exp+2	6f10c55cff4fb823fb63ff6d47feb1fd95aa35461891a6ec4af62b24154df484	{"exposure": 2.0}	def_crref
+c107	hl-100	13d56f5c51ea3d67c86bdc13558367b140d76771e1b89fbe177f5d03abe329df	{"highlights": -100}	def_crref
+c107	sh+100	e419636b1a4f7188a2ca04a6851ec31c4c86f236ee51d12ecaffe1684f682544	{"shadows": 100}	def_shrr
+c107	cl+50	1d74bbc398fe69b32f5b05af7c271530af86f4b1649a607a3a972e7d7e4bc94d	{"clarity": 50}	def_cldhr
+c107	dh+50	4eebde2126452a1a7b66eceb0fb8cb4a926cd5859cc68d4079bd24daf21924a8	{"dehaze": 50}	def_cldhr
+c107	bl+30	16a940c8debb2d2abdd97eb3aa59e8142a6c397e660e839e7bd20bc46ea29d12	{"blacks": 30}	def_mess1
+c107	tx+50	bfccde8ac3766af605cd5537e20e6fe5d35ea92247b8653b203a986ef039c6e9	{"structure": 50}	def_mess1
+c108	exp+2	6b8856e95d5e4e7b16880270a10be10c44ae482d886d11d7ba56a50dd640c897	{"exposure": 2.0}	def_crref
+c108	hl-100	f54acadbea982559584c37320b89dcad319c711e8c86c5721232f3c2c691af83	{"highlights": -100}	def_crref
+c108	sh+100	610a53f7a2c24b70c91117d08f721d36fd517fd98083a438fa7afee5d671ed81	{"shadows": 100}	def_shrr
+c108	cl+50	5e5f9dcefc2eaaff561c4129d548cc2fe6efbcc6b3d35b2d08d1036a04ef57be	{"clarity": 50}	def_cldhr
+c108	dh+50	d512529d06a65c5d5a54d48ad390102ee4d97540331e22a4a2b446ef0fbbd72f	{"dehaze": 50}	def_cldhr
+c108	bl+30	544c86547e85d04f8ad453348b46b92f72aab6c3f16758f2ab86b3b654a9eea7	{"blacks": 30}	def_mess1
+c108	tx+50	77d091967e1bd241e8bb3c39b232ae38aa58046ca80b89001ecc634136201244	{"structure": 50}	def_mess1
+c109	exp+2	35328aea43e5c1e0bbf59a8a51e7cde8db18943900d7384bcfb084cc8eaae0f1	{"exposure": 2.0}	def_crref
+c109	hl-100	1b939ecbb710612548bb3d202e6f2051beb9518e53f2d8dc644636b122130462	{"highlights": -100}	def_crref
+c109	sh+100	3dc89ba643df0ab255895e565fdfc0f2d144838d0c0409ab75840bb59adabcde	{"shadows": 100}	def_shrr
+c109	cl+50	d67190b6aca013a0c015229a4fdbdb347f3a6d82f7bc03419a0cb9f1aea45047	{"clarity": 50}	def_cldhr
+c109	dh+50	7f41005f983f32af7709127a8dc57a894ed65d337de98492bbf3275d6cf52a32	{"dehaze": 50}	def_cldhr
+c109	bl+30	a2ebdbe677c810421eaca47e25bd5735305adbe648a95c1bc407d78da81b07a8	{"blacks": 30}	def_mess1
+c109	tx+50	78a92fa5359aae8251cf4d241898cf8ff36e2938d62a488d44de9b82063bfdb3	{"structure": 50}	def_mess1
+c118	exp+2	ccac6cd700e424cfa9acef09c248cb1930abd711654fb4f559a193f1cc36b032	{"exposure": 2.0}	def_crref
+c118	hl-100	62390e50e27bd6abab39f9b7d81d7bc60e98f01b32f901aa328d8e628922baeb	{"highlights": -100}	def_crref
+c118	sh+100	e471c5f5897ac0ff0cffa8982acdbc635a97908b7ebe874272ff73e62224cd4d	{"shadows": 100}	def_shrr
+c118	cl+50	c0fe9f6b76e058ce7434421b748941f765a05c97075257d72080ac3c28e1b645	{"clarity": 50}	def_cldhr
+c118	dh+50	799495b968d8d3c38b08403cf5cd5f8dfef8e14427dc165dd8d0f843496ee43a	{"dehaze": 50}	def_cldhr
+c118	bl+30	b713dfef3e3471b771e20efcb496669f9b61c4e9e0d338faa04347dc703d8d6d	{"blacks": 30}	def_mess1
+c118	tx+50	a3186be0cff5a07e0bef07a33f8e2930342d6d959a7457480d82a139efd881f9	{"structure": 50}	def_mess1
+c140	exp+2	f42e9e394ffd445450e08edd762092f3bad5ee72d944ed86026ae0d208e81823	{"exposure": 2.0}	def_crref
+c140	sh+100	8e7115d234f85d042a84b12e76916e2c808d3372ea3328b0c70fd51a81c3183b	{"shadows": 100}	def_shrr
+c140	cl+50	cf9fe6598f553073e54803d929a33f9a968655e15f8298013e903af37418c070	{"clarity": 50}	def_cldhr
+c140	dh+50	0bf859c2c626918b9a4685889ddb76d63abdaefa70bc775b330aad7d07b58bdf	{"dehaze": 50}	def_cldhr
+c140	bl+30	4591a5489194f183daedb03e79887c64d420f960e8a88455bc2f38feab839e13	{"blacks": 30}	def_mess1
+c140	tx+50	fa7f457e97702c1352242c206ff1da0009528609686e18a6e1fd75e1a242dfb9	{"structure": 50}	def_mess1
+c141	exp+2	8c429a4af0a18c470259284722c43b071c031791d86092c6f890ad475a1c0e1c	{"exposure": 2.0}	def_crref
+c141	hl-100	7618e16264b84a970f7bc9e89e7c50e37bf59747fce4c36a7b312b5dced5dec2	{"highlights": -100}	def_crref
+c141	sh+100	af259cdc8e767d7916853eac17d282113b942a63f637d36013c4452d98fd37ae	{"shadows": 100}	def_shrr
+c141	cl+50	f658c82e3257c597a95804d84bc8305c8fa0eb9acce17e3ac9b9527f3006da9c	{"clarity": 50}	def_cldhr
+c141	dh+50	f034bdb6dc1c7df326a772a73d9a38629057eadf04a0739b9b916929ee357a0a	{"dehaze": 50}	def_cldhr
+c141	bl+30	e7e10aacaa422c326630d8e0a915f1b8377cc929b839d8e962dbb72cea371eb7	{"blacks": 30}	def_mess1
+c141	tx+50	3d67694b7931a3b062274c6051fccc69885a8c81684efad73a8de8ef40444f6f	{"structure": 50}	def_mess1
+c148	exp+2	65a2b9ffc53b64c6008122857883878bd3ded87983d7de7f7322f188a7c7a384	{"exposure": 2.0}	def_crref
+c148	hl-100	efc45ac8e446f6eaba96943fd1cdcefe4018974b6fc533bc4ad6b078cf761c96	{"highlights": -100}	def_crref
+c148	sh+100	8e553be9b9c3aa992b38d22760136a1ad59c08653d316fe7716c77429acf218d	{"shadows": 100}	def_shrr
+c148	cl+50	dac11673c9f263a90e3fe5cb4b80cb05b7daf2feca8d75b154aef4a3851d1812	{"clarity": 50}	def_cldhr
+c148	dh+50	8bf2ff3f10bba0f3e48916eab9fcb5f1c790a4c0814098339211ea45f1a76428	{"dehaze": 50}	def_cldhr
+c148	bl+30	9a36c6b6abbfac174e3cd0e92fda6786ea403852220102280052de92b856ebf9	{"blacks": 30}	def_mess1
+c148	tx+50	ea7682dbb18a8566216f83a8f1aea6da8f8f8d95dba6d58d14b2c2c9d72a4dd4	{"structure": 50}	def_mess1
+c152	exp+2	0dc871fa57a220f784a34aec7cb4c221b631963988e4369efbf4a72f9cf2583b	{"exposure": 2.0}	def_crref
+c152	hl-100	f168ce750fe2ba31d6b23b932a44aac987c359a2fe8890e6492dd63fb5c3db56	{"highlights": -100}	def_crref
+c152	sh+100	e23f17a4313f35543d254d108d3eb1117d947219591897f9a57133fb9797e8e1	{"shadows": 100}	def_shrr
+c152	cl+50	802f7b98f49d4c28d15cb7018555c28f4589d1ef202f0c58b6f7bcd687d9ebfb	{"clarity": 50}	def_cldhr
+c152	dh+50	bd6966d545f3ffcc20bfd29048fab0013b7636c3bbafa950dcf4a7131c4ac359	{"dehaze": 50}	def_cldhr
+c152	bl+30	e1d2c6ec9c36c9ef9edb26afa5d71ca550d0bca7951a40b22e2f24432809b075	{"blacks": 30}	def_mess1
+c152	tx+50	e4d1f56b00fdf1937b7ca5dd295f8b9303eb195467458b9c76c534d0ad95df5d	{"structure": 50}	def_mess1
+c162	exp+2	7d20b052de0ca142d2b0dd17cf674b770d99ad968ace83208d2b511575fa19b3	{"exposure": 2.0}	def_crref
+c162	hl-100	4e6dbc52fd27876ae6c5c0c61424c373d9ab449d1ad1c15883a07c2ef44f04fd	{"highlights": -100}	def_crref
+c162	sh+100	45568fe8e8a7588d1e3941a9fa40cc3d44ec1934f24ab1c05555e8512f36d022	{"shadows": 100}	def_shrr
+c162	cl+50	287000523cbbf940b6e7a04e40ec4fc9d22cc04ebdca6bbeeb5cba8ccfbc3a54	{"clarity": 50}	def_cldhr
+c162	dh+50	6798bd0b43d5238b698d43bdfdd7fa72bb38861717a612bed148eb085e130ec3	{"dehaze": 50}	def_cldhr
+c162	bl+30	4f804610b6fb9203ba9e765ac36e99453f67bb411ec11c68f49bec133b363136	{"blacks": 30}	def_mess1
+c162	tx+50	4ba5f4a5d8f56f76bd06e1122de6c542d64afc9d0c7a7dfd9e7b32d4f355c96d	{"structure": 50}	def_mess1
+c170	exp+2	ec24790e890253b95d8cf09546d23a4ea0e55cb2117d2eac9b2804fdef6f1c5f	{"exposure": 2.0}	def_crref
+c170	hl-100	4443d20bb3ea69742c1f53f15ef400145a29eed2ea02ee08f3a7a5df212caa40	{"highlights": -100}	def_crref
+c170	sh+100	bd4c163566d9fd991a50f77c078918d57b1ff4217a0329ac2e1c4cba2bc3babb	{"shadows": 100}	def_shrr
+c170	cl+50	fa84dad42eaa18c2cde8d765790c4a65b8731ec014d2137c730527880bd8a82b	{"clarity": 50}	def_cldhr
+c170	dh+50	b70758d538040580c7d75cf65188489ae9fff733dfdad9c1357cf110fb3c53e7	{"dehaze": 50}	def_cldhr
+c170	bl+30	8ac1e260570c62e8c49df25284901db4d75ac71d9314a1b2dd6ea98aa4410cbf	{"blacks": 30}	def_mess1
+c170	tx+50	836a123ba59ad7b0d355ee93344294555db027cc3766d30282f3644a5ddb2b47	{"structure": 50}	def_mess1
+c176	exp+2	b45f36b28755bc8af02549dacf8aa719f8070db3de8382c44c1eed674f24e740	{"exposure": 2.0}	def_crref
+c176	hl-100	0e2ee5e086533fc45cea5be9e4ffccf457fbb8951797a42effa3d6b4892f7689	{"highlights": -100}	def_crref
+c176	sh+100	e28f378598999314d87393a509ad79845c753df50f2bfbd33b6d743ab716fec3	{"shadows": 100}	def_shrr
+c176	cl+50	841547c863149c25a85ea7b6f6abd5461a130c477f989833d3c1cd69a9ad10c8	{"clarity": 50}	def_cldhr
+c176	dh+50	d086d1c5ae97774332f53401529445f12a214096062b3a4f5e464b2f1aea48bc	{"dehaze": 50}	def_cldhr
+c176	bl+30	532ce738240a295d7356ebb038f8baaa56115b774233def7793a0032b85671ae	{"blacks": 30}	def_mess1
+c176	tx+50	efca23715f8e053d309b77076652ee638cb761c666a669b3539540a43ad7d26e	{"structure": 50}	def_mess1
+c180	exp+2	2cc9636ca7f0fb0f15bd956e770cd2db496b0bc09f57e54c54478b2bd3a5e3b8	{"exposure": 2.0}	def_crref
+c180	hl-100	fae453c30b841220e74ba82c80c4d07bc5ee9ade0fca8941946d289863b365f8	{"highlights": -100}	def_crref
+c180	sh+100	d41c0c18e70c39efc0ba2ecd9540a3f62c259a7fffd4e7b9434c039f2bf053a5	{"shadows": 100}	def_shrr
+c180	cl+50	82afcfe3a1a2a68bfd2441846174d75e24553c9d28c049b37c9f2d4364c652c5	{"clarity": 50}	def_cldhr
+c180	dh+50	00b033b5a90070a88ba305f5b28f5de831b53315af7cf6d708ebb436a91142ea	{"dehaze": 50}	def_cldhr
+c180	bl+30	4e618faa4e7ab0fb420c4ac027757bcf94e99a5071d4cfcc5e4c50b9de90198d	{"blacks": 30}	def_mess1
+c180	tx+50	3acfa7e89a940dde1260d881b291dde96a8eb68694945890711f79c960f17187	{"structure": 50}	def_mess1
+c186	exp+2	588309a1c3b9d0c41fe6cb11b5b3da450d1d497b1a0e7b52e9633f87b0173f07	{"exposure": 2.0}	def_crref
+c186	hl-100	87846ade3967ebd7ec316f145b059b9bae82214406cfaa64b34eb72200a485cd	{"highlights": -100}	def_crref
+c186	sh+100	6dc3ca3f98ebef73c24c0d0ab6a8497ccfa6cc95c459be233dc693d79335a707	{"shadows": 100}	def_shrr
+c186	cl+50	cfbaeeeb39fb01dde1a0e414758d24753779d0cd8f626f5422187a76676975f9	{"clarity": 50}	def_cldhr
+c186	dh+50	054d7b74b517ecdf58158d5a55a12308f23310fdc474204fd7275289b9fad845	{"dehaze": 50}	def_cldhr
+c186	bl+30	93af3fbc6279a5d7d665663d6f68e134d524477ad70857e0d5f266977147abcd	{"blacks": 30}	def_mess1
+c186	tx+50	df7323746bd9ed3a3fafe226066dd2214d3fdbaf7930f3114b8992aaaa9a0690	{"structure": 50}	def_mess1
+c192	exp+2	2c5b09b61f3f285ff55e56bce19550d4a22c83b69f2ac8e4a8c04511aa3011f2	{"exposure": 2.0}	def_crref
+c192	hl-100	a09e8028c34a95e450978942452f4b89b3f8e3c77d678a0711d81b1bee3cdcef	{"highlights": -100}	def_crref
+c192	sh+100	d8a390f441c34fda8accff22646667d3db8a7cbf5053c252edaed4a0721e5006	{"shadows": 100}	def_shrr
+c192	cl+50	68a820dd026777c59c835398fdbedfec87112d7510648dbc5234a08564d757d9	{"clarity": 50}	def_cldhr
+c192	dh+50	eef8adf4e490e0b97482dbf98b578f6e173cce2aa6314db2f66adce664b9db74	{"dehaze": 50}	def_cldhr
+c192	bl+30	e519b1b0aa24529c7ef09f8b794c958efecc07b7ed76eb90f2fa37fcfd84bd78	{"blacks": 30}	def_mess1
+c192	tx+50	eeb4ea10f215af1dd4d47db82bfa28880fca3db989d605b9d2bbe34e5511696a	{"structure": 50}	def_mess1
+c193	exp+2	78ce3251dd7ae663e8505d8b9265f212871ea6d30f4975fced7b6057a6c85d9b	{"exposure": 2.0}	def_crref
+c193	hl-100	04e31f13d8a2dd69ca4a58ec1b90ae004e9ea36eeda90887e3d72e0e18f61cbe	{"highlights": -100}	def_crref
+c193	sh+100	954de9f1d633f82d18d1094d9094e8003c81bf6b2bc8425517ed99ecf4fe3d08	{"shadows": 100}	def_shrr
+c193	cl+50	c5084072621c4a373273c6d7f5656ab7242763af0df961072c64c6013b9db559	{"clarity": 50}	def_cldhr
+c193	dh+50	4ff6d9dd4f6f3e9bd4ca7c2c5990abcdd4da1c80a4463e626a6c21c47fe99a1b	{"dehaze": 50}	def_cldhr
+c193	bl+30	ab7fabef8c2d0388d08541835cead08194ee740b23388ccd0216a6e0cc7902ca	{"blacks": 30}	def_mess1
+c193	tx+50	36ac849b2a4148e715a340c340eb9c1998f6bcfb503f235de89f291eaf9b8b12	{"structure": 50}	def_mess1
+c195	exp+2	0125a31e4d188efbb720f59a3ba2d633662526403a62a5ba4d9c5b20870b394d	{"exposure": 2.0}	def_crref
+c195	hl-100	4f6cebded4ae377e851102c24bf661ff50d7775546b80e30f57fe50797e2830d	{"highlights": -100}	def_crref
+c195	sh+100	606a097f70e3cd96bc74f8410f40b3241fcf993211d1e501fe7cba6958cb00c9	{"shadows": 100}	def_shrr
+c195	cl+50	a0d9fa46c24fd1f230de231ea3ea77bfce3ec51ee7681edd0f52d297c3d7032b	{"clarity": 50}	def_cldhr
+c195	dh+50	3cc981c49ea5b1600328793f312c91a3b5d7e054bd9072da646d53a7556b52e1	{"dehaze": 50}	def_cldhr
+c195	bl+30	b2db740d040b137d06702708d7e21e6d46bfa880ce6aac553d7cc16c8a07d523	{"blacks": 30}	def_mess1
+c195	tx+50	3e46a23961803418f506ef3a05e5e497b47b81bff6e7dab3c598b8f56f956480	{"structure": 50}	def_mess1
+c200	exp+2	2fb9947bfd6bbb2e0fc923b2118ac2abe33b1944d4f71da4e9750eeb7d0b9cb0	{"exposure": 2.0}	def_crref
+c200	hl-100	8413f4c8382730a67244284338d53743bd09265253efbe5dae71553037c6081a	{"highlights": -100}	def_crref
+c200	sh+100	54202e8154cb9b98e376f91636f6431960a12c2ff8a87640f840b2c83bfb2368	{"shadows": 100}	def_shrr
+c200	cl+50	6ff5e5464cbf569beb357c1d55ea6bec64ea83a6b5713679277f50a231a81f2d	{"clarity": 50}	def_cldhr
+c200	dh+50	7f7029d5713daf45f55128aff5714a8cf725b8a97ce1485b50389fd3440c3a65	{"dehaze": 50}	def_cldhr
+c200	bl+30	36b1c82c73ebe1e5bad704d01cb104b665d7c08d10d0b54d47bb236c514bd2ad	{"blacks": 30}	def_mess1
+c200	tx+50	1164447355b63f89754975d07f1366a74db27b6f89a5c729a97b9c2d45f0e934	{"structure": 50}	def_mess1
+c202	exp+2	9b45e89de9a416937f4687e18aea334c56b8bbd4732b78583bcc0471d8faa736	{"exposure": 2.0}	def_crref
+c202	hl-100	631f0cf4539fee15f9c78f4452513b5117a2bbfcc6621e88763b862abfb25ccc	{"highlights": -100}	def_crref
+c202	sh+100	e292e8e2a75206b9972e77ba82c03babe0f220a4f0e0ac2e10eaae34102d842e	{"shadows": 100}	def_shrr
+c202	cl+50	a3e1a1c9d08246f21f43869324edadf2e5e8d297fa8a4f627c9e3ae2469a1f74	{"clarity": 50}	def_cldhr
+c202	dh+50	4f7705464a08b54b18bd6deb22121c00cb4ad8f5e39748f87a3a0887a10a240b	{"dehaze": 50}	def_cldhr
+c202	bl+30	7ae585d3bc7385c75722bf4ce916558198e3ec6044125964c7c275f7d1c21130	{"blacks": 30}	def_mess1
+c202	tx+50	940da232d3d6b6a4ade8935ee34cc8e0b143bf2f8c80616279aaf7b003f70ba6	{"structure": 50}	def_mess1
+c203	exp+2	5da30b21eb92204c26516516b4262d181a9b04257805a87b3d5bcc2096a7e586	{"exposure": 2.0}	def_crref
+c203	hl-100	96181f775938eb7aae1e0430d1eb6d3e72df01ddcb3344585a84b9410ce0a6f2	{"highlights": -100}	def_crref
+c203	sh+100	8c1f00007c69c02479638c7bdf7523b692eab39561a6e25480ee2ecca228e017	{"shadows": 100}	def_shrr
+c203	cl+50	7eb62f549492ef68a5db17f303f4f53e0737499afeb7cae816e68037a9900865	{"clarity": 50}	def_cldhr
+c203	dh+50	32d190d3ec871a7e42e686fd5fe5acc9b5d8eacc13a0d7a82ee55a3d89a4ef65	{"dehaze": 50}	def_cldhr
+c203	bl+30	e09882318e468161ab49600bb28af94713148f40d0ca3d986b0b327f241924e8	{"blacks": 30}	def_mess1
+c203	tx+50	dd8ea63795cf6843887a17cce17412188a37c9a7f20d335036c3a8670f3da863	{"structure": 50}	def_mess1
+c206	exp+2	745725d8afbb9432c5e0abf66504f5d7ab6591aeb5252299cf57f7ed89c29800	{"exposure": 2.0}	def_crref
+c206	hl-100	322039836d50636878895e1990738d64bf2e662d11bbd3d8d3e18f3408b7c6a0	{"highlights": -100}	def_crref
+c206	sh+100	2c16f9ff14409c4a7b2ef7c068a2390360b5d22512c47c2a8f9dd97a867168cf	{"shadows": 100}	def_shrr
+c206	cl+50	2007a35c6e2633d287e0ec6c4ccea883f6883ad0d3504a32fd0ba66c6984204c	{"clarity": 50}	def_cldhr
+c206	dh+50	fb5d0bada7f5b4a1f8b89589cd47d2c990edc3518b186a14742a1ea6cca3f1a8	{"dehaze": 50}	def_cldhr
+c206	bl+30	443736f1f37c426b76ee6527f69207e2be6c1d6e957c6839c37320457ec5636b	{"blacks": 30}	def_mess1
+c206	tx+50	b0c3759e1149d1cd7b202bc4365d54a87819feaa9dae07f2641d42791a96acc1	{"structure": 50}	def_mess1
+c210	exp+2	1194b2640f7291a0e738d2fc143bfbc56038838b62c19f70761c3fb82c062b2b	{"exposure": 2.0}	def_crref
+c210	hl-100	cd3c384d7dab8b48548b0f2bf0f4d242c1bd1443cc8d41832a472a3ddc82c38f	{"highlights": -100}	def_crref
+c210	sh+100	242f1fa8a34c32efb21bf05d40e5d64fe52526cf18ea9f6269b0191f6a47cd1e	{"shadows": 100}	def_shrr
+c210	cl+50	f119eb4fc3f952928eff578c6a5fa5c84ca4f03aceacd49d00e6a304f7a0bcea	{"clarity": 50}	def_cldhr
+c210	dh+50	2e0e0bccd58bdc2a635a6b16180d9e3306b2dfd4391e1a46fac5c8ed5313f87b	{"dehaze": 50}	def_cldhr
+c210	bl+30	f65a70f43d75faad88ed057f376bf440166c410f8c10cd519a827d334f778755	{"blacks": 30}	def_mess1
+c210	tx+50	05b2be4ed71cfa3fc60d466a8dcec7bdc4304fc013f7b4395ca5a0e303c67a2d	{"structure": 50}	def_mess1
+c211	exp+2	249457d5026f04b3950a0b2f2d063da7df0870b886723814be4076d457116b68	{"exposure": 2.0}	def_crref
+c211	hl-100	aa854b67efd8d317ec3cb2dcb27cf6559447df8a42aca8efbf9445bc15d2b09a	{"highlights": -100}	def_crref
+c211	sh+100	e685758b36f82ad37a6ef562332204eceedc4b72ce66b0c989e02dfd60b1eefd	{"shadows": 100}	def_shrr
+c211	cl+50	c4dd4e9897d27c6e36a75f476989e1afae9c8fe421cecf2e21c19b826c4d5abd	{"clarity": 50}	def_cldhr
+c211	dh+50	5eac6752bef94ef82663aabdf998fcb8c1afe3309335359ed1b5cb8fa787916b	{"dehaze": 50}	def_cldhr
+c211	bl+30	5ae3a2227eefef29d20a695e5c5d91da5bdef282a6559768dd916e7a3aeb064e	{"blacks": 30}	def_mess1
+c211	tx+50	123ff4001c59a566e1fa66bf4cd77649f395b19393637e1c58ed0cab312a75ab	{"structure": 50}	def_mess1
+c217	exp+2	af6861a49778346b218f3aa437ad83fa57ef8692dc9a5c7d09196bf6cf3d2380	{"exposure": 2.0}	def_crref
+c217	hl-100	c8d0842fe7b2eadbd4a8406668e0e676ae8e85386f831249d652c2f49bbe295b	{"highlights": -100}	def_crref
+c217	sh+100	87eea27a80966d1254ced10be0e4e64ca38b7f8b9da22578589cbbda2afeb293	{"shadows": 100}	def_shrr
+c217	cl+50	3458829689df29975f965bcf43a6779c504e631a96d1b6f996ce7d0758436787	{"clarity": 50}	def_cldhr
+c217	dh+50	10c9c60f0d03ce026ae54ad5ce627f1d23854f5145fe4205c881057cd471fe90	{"dehaze": 50}	def_cldhr
+c217	bl+30	990d508c5523a59091fe35916982410de24523e4045cce0ce4774f825d0144ff	{"blacks": 30}	def_mess1
+c217	tx+50	00989883f0b5fcb9e830fe2e4406c4360d3ebf12bc142a3534eab1ce3061dfc5	{"structure": 50}	def_mess1
+c239	exp+2	4f7104d5d0dbf2afe4802d22e68bed4bea78f6b69cc2b270ea4f83c7a5ba2849	{"exposure": 2.0}	def_crref
+c239	hl-100	b67b48eee4480d52865744b16d7a50558d1473e314eacea3e68819afa65daaa7	{"highlights": -100}	def_crref
+c239	sh+100	b0f33270e76b940150af2c92059c0904dbe7653b897f608cb62da94442d18bc6	{"shadows": 100}	def_shrr
+c239	cl+50	ecb0c4208d183d170d6fe3004eefc9d164d6f83ff21cea4342d88b7dc9e0f65d	{"clarity": 50}	def_cldhr
+c239	dh+50	99b47e5cb2f915fc8aa1ce75cb065f268c3689a4dfb546e67cc6713c12437550	{"dehaze": 50}	def_cldhr
+c239	bl+30	fda72083d7795af6cc7ee92489165fd676badd7848e563296e5d5421faa2aa1d	{"blacks": 30}	def_mess1
+c239	tx+50	4675e6f0cc53a0a81ed94eae0174c0909c70f967b0bcb7aa59162345f1e88ea0	{"structure": 50}	def_mess1
+c242	exp+2	a0a5bc19b15fa5b2c64c5c1a3766351b8e70474779d993db6a903f1901d0f5fe	{"exposure": 2.0}	def_crref
+c242	hl-100	41c099d61ee20dd24e35d3294881e07f5798e3169e1812bb40c4ea23ca217800	{"highlights": -100}	def_crref
+c242	sh+100	d097bfb8217ce182bc8e2b6f2603205e34bb2bf1383e34221a4fccabd7c740dd	{"shadows": 100}	def_shrr
+c242	cl+50	c79c9c2aa8f178f29a7bb868e9d956e9f679be337e2bcc4844b28ac7147888fc	{"clarity": 50}	def_cldhr
+c242	dh+50	6300f9d484a1832299d77404a66a6d2b745f1fcff44c651e4e40c0f35de610ac	{"dehaze": 50}	def_cldhr
+c242	bl+30	d739abcc8a362e6e351fe1e9a89c7a732459c51682ddff10d69af1674a1664e0	{"blacks": 30}	def_mess1
+c242	tx+50	f026dc5dd5349c0c39707227607840db20d80b4814a66e84a37eae33034dbe2f	{"structure": 50}	def_mess1
+c245	exp+2	f17fff62ad04491059e386f2f5daed0e87589e96d7f5fef8f6f0ceff7ac055c9	{"exposure": 2.0}	def_crref
+c245	hl-100	a231dc9ec4dc3a356c1bb83a159c9e4c4caef3e78204774405d817f05842ba1f	{"highlights": -100}	def_crref
+c245	sh+100	dff5006e1bab14cf9e31cf532555e8344dea73dd711a03dbcdc28d629668fb92	{"shadows": 100}	def_shrr
+c245	cl+50	2acc1eba6a75ab25a7aaec50bc0dd190e8a4df3417a32a5f9defbad00b4b748e	{"clarity": 50}	def_cldhr
+c245	dh+50	092582b2dc4c4f39ffbd1c56581fdaae2fba02a5b1a986f207cad4e13d12a5ac	{"dehaze": 50}	def_cldhr
+c245	bl+30	ac6a1c291713f01ec76b6491401747ba67a25690201721cd422930ffcd3f0ba8	{"blacks": 30}	def_mess1
+c245	tx+50	80913fd0df733987f4168c28063dd2cf5151b3247620a0f3da5b5c306b4225cf	{"structure": 50}	def_mess1
+c248	exp+2	5b57e6ff1155157cd7844862803792cfec7b4fac17e484e26602494578e377dc	{"exposure": 2.0}	def_crref
+c248	hl-100	a85240a26e69a2c2a0f1a758326a442781b3940bff6b2e19515bb86945ab2cd2	{"highlights": -100}	def_crref
+c248	sh+100	b708120d755a5c5a1d0617362e91ccb3f8010eb1075f60e83979a75645137ae5	{"shadows": 100}	def_shrr
+c248	cl+50	25a10e548f075e8f7a36b2ee48b81ef74f2969c9f5028dc4694dc7cc9c38f6ab	{"clarity": 50}	def_cldhr
+c248	dh+50	ebcfbd9078b8025566d3d5debf660de8e30849715fcdbad30d4eec4bd87b8ebb	{"dehaze": 50}	def_cldhr
+c248	bl+30	ce0586270e6c49268952275512ca3fcc4cf51aa1ec05b5c79997d71b895deecb	{"blacks": 30}	def_mess1
+c248	tx+50	cd998f2b7dff675d5e714f2a4aef21afb7ad1b0a2cb995f7a784c285ed7fe21a	{"structure": 50}	def_mess1
+c253	exp+2	c752fbb76a7d6a6ba162e9247aed7f985b62c608253a60b461bba1050f8bb659	{"exposure": 2.0}	def_crref
+c253	hl-100	6d2d16a1b62efb6168b9fbe8797cdb99479adb962b88bceb7ba3096f23ae029f	{"highlights": -100}	def_crref
+c253	sh+100	e97cce4e4d66d80bd7922a0ba9e56786d3377e183992441951921cbf5fb19ee7	{"shadows": 100}	def_shrr
+c253	cl+50	294c6022a9961a237cf66ccb8f60d0c4abbb6733865603eb20e15c2f4e8aa405	{"clarity": 50}	def_cldhr
+c253	dh+50	db7a59a857ddc7a8cee2ac549c656d557a0b239e6c7c35582aa09e27f95e2b65	{"dehaze": 50}	def_cldhr
+c253	bl+30	1966ff0fab70571d94d2279bf81335fd1a39783a01edc33e91978516f9a2f84b	{"blacks": 30}	def_mess1
+c253	tx+50	d404e866d79c93014fd19e2cfc24fb3a956782fe9394f44c7fd505dec62757ea	{"structure": 50}	def_mess1
+c262	exp+2	40b97fe385e96ccb14ed94d4f876409d347e49d88fa584c4cf81cc9d426ccebd	{"exposure": 2.0}	def_crref
+c262	hl-100	73b8dd048374f57af47b387776055ba4697d782f3554ab22c842eb4acf66d431	{"highlights": -100}	def_crref
+c262	sh+100	f00b24a0739ee644fcf75562da9e38d6f25e63bf33320404453fff9b2cc6f1a5	{"shadows": 100}	def_shrr
+c262	cl+50	767580f96ec4eef96a42fa5f3213a07236b5b4a7a6dfa3d8c76b91a5394ae427	{"clarity": 50}	def_cldhr
+c262	dh+50	9789ad46d459a6a6534e43334bb3b6cc2ef4688127fcb3797d7ddcad3f00cb9d	{"dehaze": 50}	def_cldhr
+c262	bl+30	34ca523b7e4cfb1af1e2669523c264f09514c2292a5d6327e1c703a2d305b83a	{"blacks": 30}	def_mess1
+c262	tx+50	37884b77c6d2fe5eeed1fc9f2dabe2f424256d7910578740b37b590caa158f3b	{"structure": 50}	def_mess1
+c269	exp+2	89132cd4832965150ff04af1816f9efaae221eb8286f272d2399af6b358bf640	{"exposure": 2.0}	def_crref
+c269	hl-100	562769777630674203319a069234c24dda7c82c4e06ad7f5faf21fdf94651c41	{"highlights": -100}	def_crref
+c269	sh+100	a2f9849aab2aeca2131b4ddb17787a366f8e0119c687bad2cebbfdef91103a7f	{"shadows": 100}	def_shrr
+c269	cl+50	87ec04914b78bad11d368b8fe6fc93548c42049c2c2a7092254d959c21511ffb	{"clarity": 50}	def_cldhr
+c269	dh+50	c3aedc67618084f17fca34b7cbc5f0f17d07a3780428080779bf0fe18e2bc2a7	{"dehaze": 50}	def_cldhr
+c269	bl+30	8b2330d4426d6a9eecb4f0f95d0fb1e29172d6b9f59f8761b68acb4e68a92a0c	{"blacks": 30}	def_mess1
+c269	tx+50	0072b2f99ac02098b81ea3327313f9101e59c4f5b5bf5f2cad91e1a370c11ac4	{"structure": 50}	def_mess1
+c287	exp+2	e445ee58b33d80b763cb5ac76d98af4a2cfc3aca94a1f718846279a5e57f6908	{"exposure": 2.0}	def_crref
+c287	hl-100	b35403a793bc26712962ced103fb8d76c3743eedd275f00ad155e5c8bc7d661c	{"highlights": -100}	def_crref
+c287	sh+100	9bb221b527406527dea326f9469bb8080f2897fb09306202ae8d9ffac3163c05	{"shadows": 100}	def_shrr
+c287	cl+50	c8f6e31fdd356c944a1719af74c7ebfcd9d6f468de2ce56a0db1bed41e734c1d	{"clarity": 50}	def_cldhr
+c287	dh+50	2853b99594bed4747d4ff1b253db4ac0b8f74df05e03cba972d91d1b62305030	{"dehaze": 50}	def_cldhr
+c287	bl+30	7635c091a95197ea469d77c83d7c32c28fe68b4e535211e7bf8ae80eed7e90c5	{"blacks": 30}	def_mess1
+c287	tx+50	585171f20b19078f8ed9f585966c4dfb399e9fd87fec9a4b486d2dbe6141f4f9	{"structure": 50}	def_mess1
+c292	exp+2	98017eaa9dc905e6a510b54f935c7eccd473c4af69e606c72df5842de7d01f52	{"exposure": 2.0}	def_crref
+c292	hl-100	1bd10d9b2927849d392e1298fe8dec228ca082001aba6a2d7fe17c677535afdb	{"highlights": -100}	def_crref
+c292	sh+100	93a29f33cf75f8aac37d6d52536f755ef489bc90b0f48d9a15641c8ee26f9cd6	{"shadows": 100}	def_shrr
+c292	cl+50	dfb60356e953f19e147db26fac5c76cbd0a8ea5f0d87fdb2a62515d580614a40	{"clarity": 50}	def_cldhr
+c292	dh+50	5d7075503a04985ab4db86021cf5345258101c56c8bf840268916aa808eb4445	{"dehaze": 50}	def_cldhr
+c292	bl+30	cb49e37fc09ccea3f4e675afa1e3a4348203a862d7344b7dcb0ddeff560b5bbe	{"blacks": 30}	def_mess1
+c292	tx+50	a74e21e677fdb28cec83f9423e90d22b566f6ea7b63bd28218d78359c230f364	{"structure": 50}	def_mess1
+c293	exp+2	050767122bb2ef01b01d11f82985f239a9611364fb169cf40d86367902617e59	{"exposure": 2.0}	def_crref
+c293	hl-100	6bd8e2ed8cbe92ba77077f15dd74b3866765f0c70b1ddfee10798c7398ef8fd3	{"highlights": -100}	def_crref
+c293	sh+100	d561956f08e612ab169e0d6532bf84ba759cbf7c8c2f4b7dad568cc2da4f0793	{"shadows": 100}	def_shrr
+c293	cl+50	9dd8936c01584d6f2883a71d575d7c219ca00ef44f6bd9c8da1eb0c590dbccfe	{"clarity": 50}	def_cldhr
+c293	dh+50	5aea1614093a7e84dd383c47cd9a3df4fe9e7cf209154dc0126e60af5a1d21f7	{"dehaze": 50}	def_cldhr
+c293	bl+30	238a6100fa397ad2df8d72fd51cc7d746950bb70d1fb8caa24a4e27705b9b572	{"blacks": 30}	def_mess1
+c293	tx+50	20e626980deac6ae4bd153cd227495d9c5d23020f6bdd71b465241ebe2389b03	{"structure": 50}	def_mess1
+c305	exp+2	dec88b52108b9131d0df707fd71ed7e979575ccd8d674e974caae6cfb9998ff6	{"exposure": 2.0}	def_crref
+c305	hl-100	13f370775b4f45b80400bf970ca867854b31ddcd64b8297a593e39fce4ae4bb4	{"highlights": -100}	def_crref
+c305	sh+100	dc8dbea2c503871630ef91adb1517e6957577a8253c9e46f181ef46355eab048	{"shadows": 100}	def_shrr
+c305	cl+50	5d9137a99eedf93800234314db85c7c3adec458004549a3625e0810942f6ed1c	{"clarity": 50}	def_cldhr
+c305	dh+50	a80311e7f97996fd6b7723448c081451c63fb80ecfdc3e13eb4cff32c2872234	{"dehaze": 50}	def_cldhr
+c305	bl+30	d71cfddb8688ef37d42bb21cd2e8f83150094de516566a9f03e68f834035018e	{"blacks": 30}	def_mess1
+c305	tx+50	ce01802d9d34d757cf7bb3f3366de249f74d260460b9407c25d82e6039ddca7d	{"structure": 50}	def_mess1
+c313	exp+2	89ecfe40b021328e4bb8c9955af7352be7fa3caa64fe85485d38b4262dca0116	{"exposure": 2.0}	def_crref
+c313	hl-100	86c9f5af3d80f82898fc63c4c6283e03612c249187b1d89ac7e78b0a6ea2a6f0	{"highlights": -100}	def_crref
+c313	sh+100	031b42e2cd41752428c8e6896f2f325d7b427e83e1d7fe809a306f115548747b	{"shadows": 100}	def_shrr
+c313	cl+50	3c9ad16858f3923ac134db64ef50298c94a235a40a562de214bc35ed9ca5da16	{"clarity": 50}	def_cldhr
+c313	dh+50	0df61108934538b42470ed2ce2b55ebfbe0a0179f664e03ff3fccb2752aa4d8b	{"dehaze": 50}	def_cldhr
+c313	bl+30	74e500aad35b378fb30ec6a73f625b4922b38a9eff0dc7abfbd5b40a6305e790	{"blacks": 30}	def_mess1
+c313	tx+50	1a452a2dc4b55617541e83883988e57208ffbabd25d9f56139cc060da144959d	{"structure": 50}	def_mess1
+c318	exp+2	3ec432f3cdc23ca5a36b4ad1389ec2b32c356d8bdce3c3d2e02d2d1832a0123f	{"exposure": 2.0}	def_crref
+c318	hl-100	57bd72da77bdadf0739b0dc9c4b0a174ab4dac0057228978128c384f0ce5c16e	{"highlights": -100}	def_crref
+c318	sh+100	99488724dc43452c7fe8dc99e297ad3403c101645a2aa069c8dfa14c179d4ef9	{"shadows": 100}	def_shrr
+c318	cl+50	a8a10a94994f16a7d1a2ffa6f8cf02a3ff44937ff5c797c2092cfbc225c6e77f	{"clarity": 50}	def_cldhr
+c318	dh+50	4247e9e095f63fe2cdb9ed214ddc62e8eaade52946492c2aca9e253ea6f2f863	{"dehaze": 50}	def_cldhr
+c318	bl+30	df2cdb827782c499f85f7ccb7a579049e760c6ff2fda431fe6afa2924f64d759	{"blacks": 30}	def_mess1
+c318	tx+50	336c7ee071be425b3c071f450b740798260d0669ee0592511f794dfe03597e20	{"structure": 50}	def_mess1
+c346	exp+2	3bf4887a45ae8849efa52c4f777717445856ab28ec93ffd3cba190307b859318	{"exposure": 2.0}	def_crref
+c346	hl-100	aed71385819e5e6a0f2aee826a810ed4cd84069ce6d6df3d617e3a15e99d5022	{"highlights": -100}	def_crref
+c346	sh+100	cb38f6684f86c64f81cdf8b21fef20abbbc2346f26af4d469c1fc227ad833ac3	{"shadows": 100}	def_shrr
+c346	cl+50	8a4ca73d5965fb3469be37186a492a40fb057ceffe3aa2111d05ddfa9630164f	{"clarity": 50}	def_cldhr
+c346	dh+50	eb13a55b7e64aef11600a5144a1f7b330c6001f65a97c3b5eee282d24d80f26e	{"dehaze": 50}	def_cldhr
+c346	bl+30	62729c05fbc33c7dd053e024a7147847c473ef7934ce301bcd2af9e422fb02bc	{"blacks": 30}	def_mess1
+c346	tx+50	42fe2b75d5274e3996492d750a82e713b25e0b5d0e56139af89b7994e4cdf081	{"structure": 50}	def_mess1
+c352	exp+2	eb7aab14aee3c05fb08960939211903e4e293474fb33e53088da0be1e759564b	{"exposure": 2.0}	def_crref
+c352	hl-100	e3646dfbb3b5bc46785528c292b288352f7f91290f8d2e08fd836f6f1f52ba50	{"highlights": -100}	def_crref
+c352	sh+100	1d564496889bf8ca024d8196085964fd39f1a4f7c4a8165c924af1d7cf456367	{"shadows": 100}	def_shrr
+c352	cl+50	09ad8aa19071ea906418bf8f730c7529654fb8cd528839c61c6f2da71289552d	{"clarity": 50}	def_cldhr
+c352	dh+50	7ca796937a2b9c1ebf5fa244ecc6fdaa1916b0508445e83b10a1e634ac4b4b4a	{"dehaze": 50}	def_cldhr
+c352	bl+30	c58cc8a67f913afc09f236514ce42e58f147be0b458b9471d135dc867146db2c	{"blacks": 30}	def_mess1
+c352	tx+50	0a6e771e2d0ad555d1e7425529a8f63c3e6f78e719d17f1f3adfe722b671500e	{"structure": 50}	def_mess1
+c359	exp+2	23693c99fa8a6c12583cd82ffd8a32bf54d2b130014ef211b025bf9500e12226	{"exposure": 2.0}	def_crref
+c359	hl-100	ce94697063e620d5c00f297cc396f349483feb7c151f66eb072fed426437fdb6	{"highlights": -100}	def_crref
+c359	sh+100	c428a374bd53079ebd514f6e76882b9b114226af50a69bb977def6871552022f	{"shadows": 100}	def_shrr
+c359	cl+50	33054cd69f51c1eb89c52dbf16b51685451d67b2e77619032ec94d2da02c2dd2	{"clarity": 50}	def_cldhr
+c359	dh+50	125b73566600554a151f1084281103abf23df962139933d4b7a5b424caba6533	{"dehaze": 50}	def_cldhr
+c359	bl+30	803629972b013cee33715e2e446d068eb2a8a258c54b11dbb4b0738441728aad	{"blacks": 30}	def_mess1
+c359	tx+50	e52df78e5a6c39947dacff70705319fc9d2ac306a15d4bad9c7f176166eaeae1	{"structure": 50}	def_mess1
+c362	exp+2	39738ebb122cebf778abc8884186d83312730c1cd49ee9199564b12c15c7bec8	{"exposure": 2.0}	def_crref
+c362	hl-100	475f718ceb6bb3428325c5d97c6ad84b1d9867a79da5e7461fac9e6f8b5c71f3	{"highlights": -100}	def_crref
+c362	sh+100	9298ee76afdc605ab0d7f9b72fc01b88c0bfde150f23257a53b6e7a73218f2bd	{"shadows": 100}	def_shrr
+c362	cl+50	e3545da6bc9d3d67d650136aa5023ad2ee72e49933d26361ce51bc539b40672a	{"clarity": 50}	def_cldhr
+c362	dh+50	79defbe9f389e044565d9b8d7b3bf026b5fda5509dd49ce27f811a1106e7685b	{"dehaze": 50}	def_cldhr
+c362	bl+30	c791ec93a80fb983d8a3ccffe84de4c46c9860b701adaecd6f93583f31858af6	{"blacks": 30}	def_mess1
+c362	tx+50	011a1c9dcf2aa35b7ef3d49ff1acb14bd0d13ec1aef441cbaa87f7b1ce9ab685	{"structure": 50}	def_mess1
+c369	exp+2	56751f8724893b480d39ce0ad9c2a63a13830dc309cec3ee65b111530eeb85ce	{"exposure": 2.0}	def_crref
+c369	hl-100	669e85fd44a5ee1654f4f867a27037cae68b82775b1107c6bbf629e110de1ff7	{"highlights": -100}	def_crref
+c369	sh+100	0ad1ae107179f9c1f2042176006b3d74bd6cdd83ac9470d103368edbd230fbd6	{"shadows": 100}	def_shrr
+c369	cl+50	24a34d14e8c2fc1c47a1452fffbb405d99a4e63ef23b2478356ba4e40a76cb58	{"clarity": 50}	def_cldhr
+c369	dh+50	788b38c0b00b3b5d79cbc75b591ac8d11e08c2886868dff58734907577b5d00c	{"dehaze": 50}	def_cldhr
+c369	bl+30	4b0763f0df20848e3e19d6972d08abb7aa018a1199346538bae6896683ef8783	{"blacks": 30}	def_mess1
+c369	tx+50	0391f7d04c8b89c60c7598995c3eb3039f87d09b00223c8dedd82c9eb99723b7	{"structure": 50}	def_mess1
+c377	exp+2	dd387020aa72cff8e7fe9be35abf204da4d5b46ac219cc8590cf95b7128c85cf	{"exposure": 2.0}	def_crref
+c377	hl-100	2db420960060c6288ce1aa8eab79ea7051c8dbee628d674bfe0540ac5f815103	{"highlights": -100}	def_crref
+c377	sh+100	086458a06f0544534e9ce6c79f4843a2524e5d9d2cc0d4bb7aa475de321ae6d3	{"shadows": 100}	def_shrr
+c377	cl+50	0479282e4d7cf488956ff8daf780c3f12c92117fd6d5327e748c994b2c3aa70b	{"clarity": 50}	def_cldhr
+c377	dh+50	c0f845f84a2af42fb793357e9987cbfdd6f501d7c914d160b546b432a3699ad7	{"dehaze": 50}	def_cldhr
+c377	bl+30	c02c9b7c440e8249bd91ae631a9013b5e01442ef185ed4bee961099d3e79d545	{"blacks": 30}	def_mess1
+c377	tx+50	e09db6cf490add55e5529d3bc7dba3aedaa38f0aed459af7a59dc9b7330b4ac9	{"structure": 50}	def_mess1
+dz_10	exp+2	10fa857afc4694b5d4a8517adbe5e3da685a69e574e610a964d81c7d062a3b9a	{"exposure": 2.0}	def_crref
+dz_10	hl-100	3cdf6cfbf915ba66259bc58fd5f0df2a2c63fba66c42eeda7f99c90083893917	{"highlights": -100}	def_crref
+dz_10	sh+100	e4c2d9ef4087c4af0f15b2a2dbcb4c5acc1e94e97824334f2538f1f868043c70	{"shadows": 100}	def_shrr
+dz_10	cl+50	732eaa38f4d31b55c81fa379a40faf5874531336111876fbf76032ba146e30b6	{"clarity": 50}	def_cldhr
+dz_10	dh+50	d84f264f3233350367c65ba7d3af4e2a22aad389e422feb83fbc36763188fcb1	{"dehaze": 50}	def_cldhr
+dz_10	bl+30	20f7f5da1f85be2806f4350eb9fccb0943a76875594acb6a30067d0a304f54e7	{"blacks": 30}	def_mess1
+dz_10	tx+50	89715c4d9ae3dafcd2029f76f3fc0047330de3dc275135cf9e4b1082e04b7765	{"structure": 50}	def_mess1
+dz_14	exp+2	8afaafaf0d02fd7ed6e20ca650f1a8a473965ee8e6d1d002efcd34f2b2d84ba4	{"exposure": 2.0}	def_crref
+dz_14	hl-100	056a4a5aa444aa34bf32f06ae540adb3e27a2e62e8f44799e1df6ea6ace674d2	{"highlights": -100}	def_crref
+dz_14	sh+100	e4f01a1507f62f13d7a53c8c74f97c9814f82cbb7f03829202c14e8f031f1ba8	{"shadows": 100}	def_shrr
+dz_14	cl+50	4777ae533bd64ed6cb4fcba5255e40bbae7eca563946d93d57f73df3a4d726ff	{"clarity": 50}	def_cldhr
+dz_14	dh+50	a66e99e54eae3125d99721cfaa17e11ef7bcf4036a01be96fde6147f583580a9	{"dehaze": 50}	def_cldhr
+dz_14	bl+30	153343585aeda3d65597c27652bb7442f16a8bd957a57a2a6fe6eb7e22a65fe1	{"blacks": 30}	def_mess1
+dz_14	tx+50	d34ac918c84ea76b5420bd691d73119277a6b52b6838355ef925b9836a535d15	{"structure": 50}	def_mess1
+dz_19	exp+2	dc32d641a545bb547ab17fae47e8405eb9f1f5a903b23e91d252f4860ae765c6	{"exposure": 2.0}	def_crref
+dz_19	hl-100	9907aaf6109f52401ef44a2812e98065a232b9caa534a4a26757871e0b5781a5	{"highlights": -100}	def_crref
+dz_19	sh+100	26c34183e9d30d8564816d77aa631cf644e1b6d0ef1d3ea1fc8a11d287384cea	{"shadows": 100}	def_shrr
+dz_19	cl+50	eb1e813e714ef7761d141999d711f321f66d031c0a1a7a8834cb28b41b08196a	{"clarity": 50}	def_cldhr
+dz_19	dh+50	8982538636c3ee58a974bb117c8d874f00e2a529ba194077368c4154c355d58d	{"dehaze": 50}	def_cldhr
+dz_19	bl+30	ebdcafefa69fb9b65f85bcbbeb395512556394b893bfe0c88965bdd2add9fc07	{"blacks": 30}	def_mess1
+dz_19	tx+50	c99c6b333cd46c65d6a9e06f725f00824e3f14b3f4255e9e051c298ae14b2314	{"structure": 50}	def_mess1
+dz_34	exp+2	8b999a74be76c1a7d1b3a0d0646830bb7dbada9bbc76c45033c94f2c8ef6cfa1	{"exposure": 2.0}	def_crref
+dz_34	hl-100	39a4ec5541cd78d37a7e081058f2fb417dcebee84f7d4a41591825d00199af9d	{"highlights": -100}	def_crref
+dz_34	sh+100	41c9ee3e3083c3e4fa998abf048843ee5c7c883ebef7ce4e8d746c5eb3c0045f	{"shadows": 100}	def_shrr
+dz_34	cl+50	e8dcb9cd2193a16987520481094d43a09983866cec99a0c815facc98d52a760e	{"clarity": 50}	def_cldhr
+dz_34	dh+50	8f3defadaa30a1c2d0cc8c89bcd1e413da0aafa005dc8947a51e1f57e1eabb05	{"dehaze": 50}	def_cldhr
+dz_34	bl+30	5a28e927acbe6809be71fd7494780ff510da292c837b34cd111f6a933615e1c6	{"blacks": 30}	def_mess1
+dz_34	tx+50	332df98eb0971d324cd82f236f54682df351cbf8bea6047dba1cba85fc631128	{"structure": 50}	def_mess1
+dz_38	exp+2	150599693fc9d448a640f128c26f5957f57cf5775c090f1f84876c6035fbbb8e	{"exposure": 2.0}	def_crref
+dz_38	hl-100	300503583746f4d8b69d0a2ae208db8bd6668643b317929e2e5f06c3cb5b57bc	{"highlights": -100}	def_crref
+dz_38	sh+100	fbab542085940f3e993fdc2202bbdaada0423420cc91eec3774d88c1257c445b	{"shadows": 100}	def_shrr
+dz_38	cl+50	0b03b2d385c942f7830f24e53fa9983e5bcc1b2a3a62c053ce3954fc76b4a859	{"clarity": 50}	def_cldhr
+dz_38	dh+50	5ac60de1dddcdf7c29cb3d172258e8cdfd6f623377f6f9f8ee4c502c15436e64	{"dehaze": 50}	def_cldhr
+dz_38	bl+30	badc3ac942dfeff4e6a5613be74b9377fd30cbbd0c283e14abff30eea621dd91	{"blacks": 30}	def_mess1
+dz_38	tx+50	9367fa51065ada1d0487944e83d50af8fb2f4fa7f1a446e6c30cdeea05c25de7	{"structure": 50}	def_mess1
+ffv_a200	exp+2	8bec955e6aeb28ce050a184593181c74722c11e607a6365f3f4aaaddd6c71fba	{"exposure": 2.0}	def_crref
+ffv_a200	hl-100	8eace0565c1494cab7665af4442db5f683d27762f9ceea3c0ce4fc2045fb4244	{"highlights": -100}	def_crref
+ffv_a200	sh+100	600b867e3772465e7d706c44c3018fa554c9863a6245cd2725f0f6162787e1ba	{"shadows": 100}	def_shrr
+ffv_a200	cl+50	917a443a6cf770489e1a8841473e46212e4920e121317283dc9afd0e7ec67cfd	{"clarity": 50}	def_cldhr
+ffv_a200	dh+50	fd965c93c8a8b7a63c0b5cc795f5fe8f1f136d630e1583e5515758b800fde9bf	{"dehaze": 50}	def_cldhr
+ffv_a200	bl+30	3929fed725c1240045fa529e4165973add671121d704829205af8c382cef6748	{"blacks": 30}	def_mess1
+ffv_a200	tx+50	09c486a4199b02fc5a1c9550a5b8e9d41c7dc12051d02713105b604121a94d13	{"structure": 50}	def_mess1
+ffv_dlux	exp+2	719456940ed75f7cde8b4e18a1a1b78e943fa8f80e673da21fa24894ce5b1491	{"exposure": 2.0}	def_crref
+ffv_dlux	hl-100	b0f84788abdfb738ef5cf440b6f974fbbe9f456e9331c74897498f5e0fe76513	{"highlights": -100}	def_crref
+ffv_dlux	sh+100	f9a7c85257972dd88208d19d5dbf811ff9b221baba79930901452856d765063e	{"shadows": 100}	def_shrr
+ffv_dlux	cl+50	ebb0d2f0483951d1e4e17dbe70bb9f28fb760ebd1c3dff7d1e69e4b4f8bbeeb6	{"clarity": 50}	def_cldhr
+ffv_dlux	dh+50	2517b68825352279c25d1027ffbcb51ebfc3986675d584ebe909975cc5592f0f	{"dehaze": 50}	def_cldhr
+ffv_dlux	bl+30	3d1c0bc7dda2d9aa62985e0a5f626b7723f2c60efbe5eba9eec9ad175a38068b	{"blacks": 30}	def_mess1
+ffv_dlux	tx+50	ce8cb451eb682049c7aa8c24f5064ffee239d81fbe4a272d3769fdf404749e6a	{"structure": 50}	def_mess1
+ffv_z6	exp+2	9bf7b1e504febead7bce18983c8349ba68c907f30db03ff2e6327fa98e71bde1	{"exposure": 2.0}	def_crref
+ffv_z6	hl-100	a31692ef58fba717a1e53b6fab3d90eb2f5ad50eff3ea7d37849a920fd994e5a	{"highlights": -100}	def_crref
+ffv_z6	sh+100	c938e6125f17489c42359bb39932012a8260d43e0ded001190e24777daf08f10	{"shadows": 100}	def_shrr
+ffv_z6	cl+50	1e9722cf10abdf37c5a73309d6598ce68e72063b3220876c7f27a28cbde80eef	{"clarity": 50}	def_cldhr
+ffv_z6	dh+50	2f3a5225b33808b1f6947cf2c35590b7911fdb5eb8106e20eefd47891285621c	{"dehaze": 50}	def_cldhr
+ffv_z6	bl+30	82f0871ef7d94e9a8986e8627ec40e72047b09606edc81914d29522a4408a0a8	{"blacks": 30}	def_mess1
+ffv_z6	tx+50	e4846ce0e13d4e6a9422bdcf95820827e84b54420fa55151cdf7be8e3187c26d	{"structure": 50}	def_mess1
+g5_06	exp+2	48188136930d76c3cda5cb0f984a5d0bbdea94ea18ce4e00af83cc4c5c5d83b4	{"exposure": 2.0}	def_crref
+g5_06	hl-100	94cf928bed4593e5712ecbb9ea8c6732f3dede66b0c8e4585f88c5b1e0cd892f	{"highlights": -100}	def_crref
+g5_06	sh+100	38d523c1c9a49cfc6d4b3113ace7984bff43f0515bfe7e697ad411c77301e54b	{"shadows": 100}	def_shrr
+g5_06	cl+50	3bd53601967cba3354002bf3dc719275fcb6f18e05a87753b4634d9356e34496	{"clarity": 50}	def_cldhr
+g5_06	dh+50	e976cbfe6c47101135d03f99bc334d8876022cc99615c61509e9b4bba1b889d7	{"dehaze": 50}	def_cldhr
+g5_06	bl+30	0d9621cc9274563fb71467ee080afd3da2f24fd6ecd663cbfd1775100da6c591	{"blacks": 30}	def_mess1
+g5_06	tx+50	8ff733b3aca9c38c2c879d51389b7bdf407061351fc75e6b7ab7d162aa47bc5c	{"structure": 50}	def_mess1
+g5_23	exp+2	a7f368caecef59b5c0f4f9120c5450f37322ac601cb43fef0d9a374d45f634aa	{"exposure": 2.0}	def_crref
+g5_23	hl-100	2d24ef2f6ef50e4a6e7134effa5797dcd4da9d71067c8f71aa079c5ff3e9288d	{"highlights": -100}	def_crref
+g5_23	sh+100	a7898f04bff147c40dec48b51793f766bcd2e0ed64a38cdd55e3765baa8c4aa4	{"shadows": 100}	def_shrr
+g5_23	cl+50	58e28e1ae199987d5cdb0ea8f1b274e386903b59e9134070dfee2fa6d3c63635	{"clarity": 50}	def_cldhr
+g5_23	dh+50	3b917694cfb2c1c4a372331034fa61de1ea7eded80a2e10bce7657f97ac34c72	{"dehaze": 50}	def_cldhr
+g5_23	bl+30	37059564880d6b6e829619f25d623f5e7fac667d1dbe2d0da08766407ad74301	{"blacks": 30}	def_mess1
+g5_23	tx+50	bd1e59b39d70897f73e995100a5e2ae61cdd105ec0b553ff02f250fd759334b7	{"structure": 50}	def_mess1
+g5_29	exp+2	268afdb3bdbdfa5152b5e08c8ddf9273439e8fd56868ff5c13e0f42734b682ac	{"exposure": 2.0}	def_crref
+g5_29	hl-100	a838b70ce01f9912372230377904257432444769f1d9188ec83a85a77f5a17cd	{"highlights": -100}	def_crref
+g5_29	sh+100	d17c9b17ab6deb1cd35def3adfc7473489f04d98cdbd3933964235c548243bee	{"shadows": 100}	def_shrr
+g5_29	cl+50	cf43b3383796ee8eb466bf9d0d68011429f4ef0cf45b137eb2f462855851063b	{"clarity": 50}	def_cldhr
+g5_29	dh+50	00e06780fec1f89beb1de7b65e5e8e924a6112fea7038db8248cde43d6720d18	{"dehaze": 50}	def_cldhr
+g5_29	bl+30	c4d072689d665b1d8c7cae8b730523f9928f8bf603ffd383422f7ed7ac3647f0	{"blacks": 30}	def_mess1
+g5_29	tx+50	52fce9f26f2b9d9c51ff13c286c6174a1ccb05c89937824a59f5d783df555a19	{"structure": 50}	def_mess1
+h2_bulb1266	exp+2	25ea72635b05122fcef63aeabc2e03dae22764d007ba52412d8f75996613abcf	{"exposure": 2.0}	def_crref
+h2_bulb1266	hl-100	48c2a2f7cdc27bcaf1c81324da0a022980aa3bac0f6e2e807fb3ea3b1121464f	{"highlights": -100}	def_crref
+h2_bulb1266	sh+100	d1ea0c45b116fd7b87fd4dcf80475c3aeca0efc2972b3e2271bd937fb6da0d1d	{"shadows": 100}	def_shrr
+h2_bulb1266	cl+50	2a8aa215128439cd30a7616bc16edd99c82c692ba2becc28ca364a10a73983d2	{"clarity": 50}	def_cldhr
+h2_bulb1266	dh+50	22d78e2a61afd01c7200ab68df36d7c18b659347abfee2adaa99f7de5cf99ff6	{"dehaze": 50}	def_cldhr
+h2_bulb1266	bl+30	9e2aac34aa6f3cb169b258403af03f903b8570e2af75473d05cbc3f2e86d49c5	{"blacks": 30}	def_mess1
+h2_bulb1266	tx+50	be9851d8a237ba65da7e737c82e7369e0933c0b4d980848f7b47aa442438b261	{"structure": 50}	def_mess1
+h2_int242	exp+2	d47993a0bae8c96e45e07d9d3fb1e29eee0421896f3f5f4ada116fdbb94ed4c8	{"exposure": 2.0}	def_crref
+h2_int242	hl-100	9b93dd3566d638e76173991ec01178665a9e3e779ee9dc2db156af7ab3be2e1f	{"highlights": -100}	def_crref
+h2_int242	sh+100	4c9791a654b35a49508355fd9b37508d33d6f225d4fcb3bf32376b28d2324278	{"shadows": 100}	def_shrr
+h2_int242	cl+50	de0c516d345db7f3cda2c04e8e7c186e3885f99f71df8b79fa0475fe52aa96cd	{"clarity": 50}	def_cldhr
+h2_int242	dh+50	a278091d89a26bedb1b070a21a5773f4d37f7024169a2e6bab64ef6361de4d13	{"dehaze": 50}	def_cldhr
+h2_int242	bl+30	4c0d57f635d8344f1f7b78c5bd3863062e8bd1110006a199d6c818f6f2ebaea0	{"blacks": 30}	def_mess1
+h2_int242	tx+50	51dbafbfa837c717d2ac3b9b8977693b0f5ab6660fb6a4467ab6e7f3c8147240	{"structure": 50}	def_mess1
+h2_lx100	exp+2	d5d89d696f04a4ffb3a80b0413619e4b6c926390e1cae48c956be88f77cadf0e	{"exposure": 2.0}	def_crref
+h2_lx100	hl-100	5ae2ce2e2e1cb53fc10273baee1f9f4aec2a71e53b6297bf20b5d9ec85f687a2	{"highlights": -100}	def_crref
+h2_lx100	sh+100	172e594927924901e6f34481caef14e6d852e0e262e1f2a1af39b44eab7561f9	{"shadows": 100}	def_shrr
+h2_lx100	cl+50	7d52d54574f035e3e49220ab12aabcf4fc36e280137d73a91a1e354bc4d1154a	{"clarity": 50}	def_cldhr
+h2_lx100	dh+50	a300462848cb2216d2951cf8a36230a420b69f9de7d5be6864828a91c82f7e11	{"dehaze": 50}	def_cldhr
+h2_lx100	bl+30	bc57d4c045d71fb467009956a8ff6d102a2d14b4005910ef3c574309778c0e13	{"blacks": 30}	def_mess1
+h2_lx100	tx+50	e2543384eeb65480e6dc457f53b807a3f138b7b763d62e0499f2c6f94ccc3de2	{"structure": 50}	def_mess1
+h2_nex5n	exp+2	a9929c4d4cc968467fa955e84a55bfa6f92b8abd65af608d01baac952b793eb2	{"exposure": 2.0}	def_crref
+h2_nex5n	hl-100	5d20128e4c4cade42c031c1e9793fdaf150c401173fea13c8aaa89ad395c6264	{"highlights": -100}	def_crref
+h2_nex5n	sh+100	f44339e9af721bcf67905952653266ffa83a0caa400c5c0782ecadb7265b087f	{"shadows": 100}	def_shrr
+h2_nex5n	cl+50	c39243490f78a20b81cd10e593d27a9637ace213c723f7d00466e07e8edb2321	{"clarity": 50}	def_cldhr
+h2_nex5n	dh+50	cc235bb1897f1b4df740c6fad080e0ad99e0ab8face1dc178b1ff3fe4688264c	{"dehaze": 50}	def_cldhr
+h2_nex5n	bl+30	f3e71ab32e48897b77d12125b88bb0673ef576266da84679569afe0916481a2c	{"blacks": 30}	def_mess1
+h2_nex5n	tx+50	1f9fb5b980d06a5b40d58463309c28cc18bd092bbfcf30794c109b55a31d951d	{"structure": 50}	def_mess1
+h2_office208	exp+2	af764e1915b45bee25a036f0fc2d43c64723c021226168efb108c7a0d533214a	{"exposure": 2.0}	def_crref
+h2_office208	hl-100	0848f4920773e8e79d56c5def40576bf342d7d2e0cb4e7ea440e74b02220a9cb	{"highlights": -100}	def_crref
+h2_office208	sh+100	3a4c3293cebe296a8299696afc1de7cce11557323634a690f24dee52822be1f0	{"shadows": 100}	def_shrr
+h2_office208	cl+50	3d219366306427208e42d7b56879032fdf823337a986640f8d867bca9b77bea2	{"clarity": 50}	def_cldhr
+h2_office208	dh+50	4216c3acae3973155c905d71215eb6e03c25b4909b27c04c8c907336c6545fcb	{"dehaze": 50}	def_cldhr
+h2_office208	bl+30	ae9f3147ae04abc90f6b502af226434e79606c787dd6a6738f5ddba1a9d806cc	{"blacks": 30}	def_mess1
+h2_office208	tx+50	ac462fa944fdc05c8208990f07775c91a52ad13214d9357956c10fc8a447acce	{"structure": 50}	def_mess1
+h2_r100	exp+2	b7f052c9963673e2ff633a56ecf2d2f46f756edd4c95951cdffb422671afe3c0	{"exposure": 2.0}	def_crref
+h2_r100	hl-100	14733529301c7df3aa08e14b3a47abfa22d334540ac9a0b1625cf9d18d513c3e	{"highlights": -100}	def_crref
+h2_r100	sh+100	079dfde98ce47c21eec5f116f1374c35ba8a643b7b7991a3d17fecada6151ded	{"shadows": 100}	def_shrr
+h2_r100	cl+50	473093de6ec70719d10a2c6920cd4acd78923729d8ffa3650066bc21caa37671	{"clarity": 50}	def_cldhr
+h2_r100	dh+50	487aaaa1a504790a25036d67b5af0aa5f3c6dcda4790cf1a3989b89d66c412f3	{"dehaze": 50}	def_cldhr
+h2_r100	bl+30	18d92ff23f6ac92d2486c9178fac355a6bb0f43cef537f68dcda2ac0c153ce66	{"blacks": 30}	def_mess1
+h2_r100	tx+50	8dc982fab66dd86cc7f86edf274b4cec3a1f0fab5c46c2b1af5d8beb4c172fb0	{"structure": 50}	def_mess1
+h2_xmas630	exp+2	312ec8d194e6269184f5b781b67cb608c4604affb2a2ee14e99e233399044e69	{"exposure": 2.0}	def_crref
+h2_xmas630	hl-100	037fcdcd343da8afbe47f74734c09f39bef3657bf26ea4d175f3e8e5289d6b93	{"highlights": -100}	def_crref
+h2_xmas630	sh+100	cd4d457ad1e9140f04b53c7db50f74964a28f847c497c4b34691c752a17ef8fc	{"shadows": 100}	def_shrr
+h2_xmas630	cl+50	0eb6d9dcf97362ee26ede0ab10aa65e64140fe43e479a3b331b4cc3c5ca7c7ad	{"clarity": 50}	def_cldhr
+h2_xmas630	dh+50	4f501df4cd5b531dc614ed70ca2b0a80fd158d6ba1b676412767219f04dbf414	{"dehaze": 50}	def_cldhr
+h2_xmas630	bl+30	c2a365885f9f62c2b6c8ebe3fa777ea20b966e42a4c3d79805ba703d9198491c	{"blacks": 30}	def_mess1
+h2_xmas630	tx+50	ce6ef515f0488a8da2ec22ebb774241c8bec97dec803e9757c86cd3327551059	{"structure": 50}	def_mess1
+hc_d3_sunset	exp+2	7858fe2cdf029f1794b8226c1232b01a8226466ba9bea3f32190b8e661a87c76	{"exposure": 2.0}	def_crref
+hc_d3_sunset	hl-100	290cb0106bcf0d14efc2d3c40a1db5c4dc0302aafe420e8151b6a1b98144def4	{"highlights": -100}	def_crref
+hc_d3_sunset	sh+100	36da87ff7ca946ed2d860b153be2d9a1a346ff22be3a9cd93fc0807b3667987b	{"shadows": 100}	def_shrr
+hc_d3_sunset	cl+50	c93540398f27874b6ac92d2d0d51711ac624b69c69481703c2f7b21657178fc5	{"clarity": 50}	def_cldhr
+hc_d3_sunset	dh+50	460f96d8d00a46f3e6677778ed6045b0d1621d0e1acd7a8295ec3dd4a4f56019	{"dehaze": 50}	def_cldhr
+hc_d3_sunset	bl+30	837356f391940cd0acda6ebe69f3b50ce0a2f6a186ba0b767de60b87a2f37115	{"blacks": 30}	def_mess1
+hc_d3_sunset	tx+50	607387980d616ebfff52909bf5c248b993d8a57f2cd7a09063d0eadd29cebfae	{"structure": 50}	def_mess1
+hi02	exp+2	c4065717dd3dcdc5a9d11ea0580698dcbdf5ab42de0ccdac4eeed0ed022b90d8	{"exposure": 2.0}	def_crref
+hi02	hl-100	113f9b5964a7bed11fa2db5b48513dca99c1541eed254555479ec0240eb42844	{"highlights": -100}	def_crref
+hi02	sh+100	0d1b8b3e954cdb8a9c8b7bb35e8d0071851ffd0a01d12480b498721caae4c70a	{"shadows": 100}	def_shrr
+hi02	cl+50	97247e62ec779027569f2905f0b7cefb3a7bcf04063e46562b0622800ba3fb51	{"clarity": 50}	def_cldhr
+hi02	dh+50	06f2a0e28223be09a2adf2b21978ee90229609819e23ba08a00cffaf6c8c755a	{"dehaze": 50}	def_cldhr
+hi02	bl+30	c829cb1df5c3a59c633160e8e30b17e2967139e875052baaf4ca7b94e98307ec	{"blacks": 30}	def_mess1
+hi02	tx+50	db387e315438dd3567e08079e590c3cf82327bdd8c6024cf00bfcc209051c045	{"structure": 50}	def_mess1
+hi11	exp+2	a683b1e8b6e81077fcf7d5dd5f22caf317c152b6ae0f954d3dc6c513c5be4b56	{"exposure": 2.0}	def_crref
+hi11	hl-100	3bdfcdc0e95b43b3b00645d7a3e24e1662eec2ad50f4e08349b6c2d406b7fcd6	{"highlights": -100}	def_crref
+hi11	sh+100	98bea6a612765a5e8bfce0139b1b23ca5369439543ebf4d6c8418bf91efd8701	{"shadows": 100}	def_shrr
+hi11	cl+50	46ae6235f46652936f9c755e9de0d9ccac408bfb86e550246e8f62a2b5060540	{"clarity": 50}	def_cldhr
+hi11	dh+50	d1c70334af993fe5ef8914a612a63b2bf4780e1d2039cfede59f08c7342d874b	{"dehaze": 50}	def_cldhr
+hi11	bl+30	0398ad590dcc555e755cb8b6e4707b4d2881487182f86d9cec6de47941d0ed33	{"blacks": 30}	def_mess1
+hi11	tx+50	003edf9796abe07589fce1c945f84e944e1ab5a65443dd4fd95711c1a50f93a7	{"structure": 50}	def_mess1
+hi13	exp+2	6d9ef55801bbd0a67e47e6e43dd1d4c447801bb1ad53272faec44dbebe343673	{"exposure": 2.0}	def_crref
+hi13	hl-100	c5e8f7c828866bb162d68ba87dc17ddc7b8b7b2dbe751a9d1c115af237fd5099	{"highlights": -100}	def_crref
+hi13	sh+100	7df5ef6f39b59ac61e25df06b12911e7777b8d0e3047290ad9f70c7495acfdfe	{"shadows": 100}	def_shrr
+hi13	cl+50	8e656e1b00898b9addddefb3df6f2d99a8cc6fd27b26ed75ac8e1a24c8113eb7	{"clarity": 50}	def_cldhr
+hi13	dh+50	c40c54e87b07370c7cee516401d39acac4624a3584b689d3de062025ea94f3a2	{"dehaze": 50}	def_cldhr
+hi13	bl+30	796eacdd6234d5e1be9d637daeaaf37e3e6e95c6dd3aebe4baa3dfbf8268674a	{"blacks": 30}	def_mess1
+hi13	tx+50	809b0b61aa32e019ea8432a52f28e3b79fe38d8e68195ff9f3019e2f3e903ffd	{"structure": 50}	def_mess1
+hi28	exp+2	839d0d70d84901ff32ba932456d985eef2441b927bf17c08c434df7cb54368b9	{"exposure": 2.0}	def_crref
+hi28	hl-100	7faa76466fbaccab694c14ab1b1c951e114c4469082af8343d88ded91aafa83c	{"highlights": -100}	def_crref
+hi28	sh+100	9493e5598fe89fa5571b85fd89dee0bdadcd42999b7f56e18909476bb0ad754f	{"shadows": 100}	def_shrr
+hi28	cl+50	7f5beac2f1ee9b7d293ae8ab21c701bdc64185470d3e831fa20b527e07b7cb90	{"clarity": 50}	def_cldhr
+hi28	dh+50	90020d8bc569e14f5546d8dc16e59deaac1b61e0fd645a73831fa23d418e94e2	{"dehaze": 50}	def_cldhr
+hi28	bl+30	7880d9df04d807091372d97a505805522aaf908a2a16def91fdb806a8b2469af	{"blacks": 30}	def_mess1
+hi28	tx+50	1085781c928469573379c9f3dac25352d134837f9a36fa1e58c86563770c41ca	{"structure": 50}	def_mess1
+hi37	exp+2	2f33e9e105fc25c966d1176dfc980fc7efb4039af2645a06758f86d2869f0fd4	{"exposure": 2.0}	def_crref
+hi37	hl-100	b4aefdbcce54354be9ccc15f7414dfa47034ae2658672766e85f07401c1a6ad1	{"highlights": -100}	def_crref
+hi37	sh+100	021e9b84c06ddef4cac422ef9f30933aa3f8ab2ed56e4e1b57ae37c7f09ac462	{"shadows": 100}	def_shrr
+hi37	cl+50	d1a14fe8647461ecde85e9382a0dd033986242b6bbd5afec47da08434fe0a148	{"clarity": 50}	def_cldhr
+hi37	dh+50	20e482a4887ceb804de0fb28adfa1a9284b077ccffa8247d254f259a6b68fc0b	{"dehaze": 50}	def_cldhr
+hi37	bl+30	32c076d88dbae13054a53a0093fdc01c89c34e45a8a95ae51484490f0b311225	{"blacks": 30}	def_mess1
+hi37	tx+50	cfa4ac3eedcd8dc68333aefa06358439660ba29ffefc859d22a3ea58a1e994cc	{"structure": 50}	def_mess1
+ph02	exp+2	e2682712b215f16b6f8ee994bb72d1737adc060eb4a24c3c3e0ac8b678b16afc	{"exposure": 2.0}	def_crref
+ph02	hl-100	583bb342fa6248148bb2d10701eedab234a3da7ed85f2b9536c0dcf7252db2bf	{"highlights": -100}	def_crref
+ph02	sh+100	f00ab36b92af274e79789dc52e13ac0c6174dcf1d86de98bd8a4b5e39a5f1b6d	{"shadows": 100}	def_shrr
+ph02	cl+50	3dc3631e486d44dfce965b13ef742133f83ae803541fed6a666f7fd61a9cda67	{"clarity": 50}	def_cldhr
+ph02	dh+50	b3a7d05ed098fa1482591f0da14a2bfd308e78e8a2aa669340cb036005bc8248	{"dehaze": 50}	def_cldhr
+ph02	bl+30	16cac73d12637b31b0f88d2336cb7af573d42be413d2ab8c55be218f415d4c27	{"blacks": 30}	def_mess1
+ph02	tx+50	eff1f91263766bb29bceccaddc0072effc58c1f30f5fa59eb3fcab4a8a2b3cc7	{"structure": 50}	def_mess1
+ph05	exp+2	33dcf33b17dcc1047ac66f0baaafb0388a679ac7b40f13a53b9075234690e209	{"exposure": 2.0}	def_crref
+ph05	hl-100	7932d1f44650a4f830229eecdbf64549eb2e636ce68ab36f2fdcda23c2033926	{"highlights": -100}	def_crref
+ph05	sh+100	c018e6696fac08a371ec175c6be1852515a2a2653e76b29e5037f757f03994f8	{"shadows": 100}	def_shrr
+ph05	cl+50	5a97fe7aab8ad73445665259c6e87894cc2a03efa1f2a044aececaf75ac42f85	{"clarity": 50}	def_cldhr
+ph05	dh+50	194467ab90d05c399ac378dd11e1e89b458c048f5f59db12805fff401323f8d4	{"dehaze": 50}	def_cldhr
+ph05	bl+30	debf21642d92732f01dc3438ecca1fe831933bf2c640c0c8348769fd441c77e9	{"blacks": 30}	def_mess1
+ph05	tx+50	9c159f171a5556d1346a01c99b7cfad111d7357eb7329903735fef38cca3ddfb	{"structure": 50}	def_mess1
+ph23	exp+2	aa08fb6d57b9cd3b10b4f06fa91b27e8f6387854d8a4cfa3dbf4c1aeb50edbb3	{"exposure": 2.0}	def_crref
+ph23	hl-100	e7be7d02c78f67ec4179a07319b10c237ddff93bd3047a79ffcd3e77c8c9eac3	{"highlights": -100}	def_crref
+ph23	sh+100	7e4e88b4bd9189e05e4c4fca50da972df0dff516ddba21a9c6602f88f94591de	{"shadows": 100}	def_shrr
+ph23	cl+50	bc92cf7b7648213ed7899defeabb33259f16b5c725000fc6884098175e29b321	{"clarity": 50}	def_cldhr
+ph23	dh+50	b2f962e6a61334a5e784b8a3131f0366b1b41e31a2da3e72b8c04f894b2a9a9a	{"dehaze": 50}	def_cldhr
+ph23	bl+30	b55cc92e0470947378d3482c79fc43749c3c9b6e2bec1bf54f818fca6e0cb8cc	{"blacks": 30}	def_mess1
+ph23	tx+50	241d3fb490843ecaf17fa4f41f06051b6504f84cd89e03467691e8a03606a8f0	{"structure": 50}	def_mess1
+ph40	exp+2	bbf3bd6e01f51d030b8a554324321257f509cbc49d2cddcdcacb4f514bf8d628	{"exposure": 2.0}	def_crref
+ph40	hl-100	a03d1ad18046c5545addd935c3885dfb3cefe08e5a13c5ff0e8fe8411ae0cdc8	{"highlights": -100}	def_crref
+ph40	sh+100	9c5e662cda4e9eb86cfd1c3084270fbad37cf9167d8ded15367c83d8b970cb90	{"shadows": 100}	def_shrr
+ph40	cl+50	0dc5af0f30d2c550f1bb2d7e5512d4d01238ce376f44347e457bd2f0ca2eaebc	{"clarity": 50}	def_cldhr
+ph40	dh+50	bebd3deae2c67f8fe633cbe51b820b96c18516c5a044eb7386398e66e4121ea9	{"dehaze": 50}	def_cldhr
+ph40	bl+30	895171589d8358e03bb7aa875a125cdf6a585bc7ea6f715d7412b46703576d23	{"blacks": 30}	def_mess1
+ph40	tx+50	2d88b7b557354d6347e9bd82803406782ff206112dd5f35468b7151a863fdc55	{"structure": 50}	def_mess1
+ph52	exp+2	48631c056fae8b23c634f5386bc6754b7c9860ccc50c988f968ea3f7e3e4e073	{"exposure": 2.0}	def_crref
+ph52	hl-100	093cb49b6dbea3ed685c8cb932b848826409bd5d55ce8eee392523c92d54723d	{"highlights": -100}	def_crref
+ph52	sh+100	c477fab6a691d79ede936545bcf286e183e318cb987b353a6c6157fa468ce1ae	{"shadows": 100}	def_shrr
+ph52	cl+50	14f4f36085692ae1f0112087bf5448a92b017fb95e6cdd95093e2aa3f16f11c8	{"clarity": 50}	def_cldhr
+ph52	dh+50	0c49b350e32ad85f1cf302f68c50c9b1bb23772e384882c7c39995f597ff1217	{"dehaze": 50}	def_cldhr
+ph52	bl+30	55fc808c324f5d3499104f46926d8e6767d61c89b0c1a9a72b708407c63ca9b8	{"blacks": 30}	def_mess1
+ph52	tx+50	e0b488daeba2f21a0ba23c060a10f1348977514e23d17417f5fd45760bc70290	{"structure": 50}	def_mess1
+r1204	exp+2	dd45e57c7307c5e6463603eedbbe47787e13e464bf97218e84053f8075204542	{"exposure": 2.0}	def_mess1
+r1204	hl-100	e6ddcf3c2c676acaf7e427c2b55824d4f546e0d87663e7ea6c85e4c41f09d01c	{"highlights": -100}	def_mess1
+r1204	sh+100	4796eda7bc5119a65ef53b64d8c295166d80fec8276f6023f5dc2670ad5d22a2	{"shadows": 100}	def_mess1
+r1204	bl+30	07abe10737bfd8eaf35bcfc3dd6b36f046e48ac00c02aea62ba3168e0cedbe74	{"blacks": 30}	def_mess1
+r1204	cl+50	aad86a234b878ffcf321ea7b80dba105c7f6a870732a916ca2b0919b11f81d41	{"clarity": 50}	def_mess1
+r1204	dh+50	62d85599fcbd4d73300754ba5a84af9fc87bed0183045a7809a4cd3c12fbabf1	{"dehaze": 50}	def_mess1
+r1204	tx+50	b6148104af449740d988594059b77ef14dac112ffb5693da43fceb0152585225	{"structure": 50}	def_mess1
+r1342	exp+2	5b9fdcafe96063fd2cabfec01600640e03e63d8422e93c27ca2ca7c241174459	{"exposure": 2.0}	def_mess1
+r1342	hl-100	f9d17f59cdd2f1cd70451570ebc0932ae3b90a0a24ba0c3d264763cda30b7ee4	{"highlights": -100}	def_mess1
+r1342	sh+100	89e435a51e27e98b3db175bfb4a76b01d25dc82d439412fa5f027d2191a1e7ef	{"shadows": 100}	def_mess1
+r1342	bl+30	e8ff57b755396609348d791499018349a4d67cd83af10ca2c9206e547442d957	{"blacks": 30}	def_mess1
+r1342	cl+50	6f2153d921e69ef70e8cb8e95151d8b833c747ba458324b724f8d82d049b22f1	{"clarity": 50}	def_mess1
+r1342	dh+50	27a98312d22838721020511f2b191040243cf26d90162ea9acae6697fece06db	{"dehaze": 50}	def_mess1
+r1342	tx+50	48d341a7b101511f295cb9f0f995003262f2351dc87e0ea6beaace02d754a9ce	{"structure": 50}	def_mess1
+r1358	exp+2	6b0a96add0f41bbedc457dfdcd5ee105fc58578518dec5700f3ed6d495c26bcf	{"exposure": 2.0}	def_mess1
+r1358	hl-100	094dd0417e6e00d9f42a835f876a25c27bec946237424606ffba486d5f6a8f41	{"highlights": -100}	def_mess1
+r1358	sh+100	3b1d695a75574a49368e1b0aadb3495af47ea9034a9a851213c962ae15ee9ddd	{"shadows": 100}	def_mess1
+r1358	bl+30	5435115a1961818ae26179d15cf563dd31ac68e8a7c4a136dea6d9f35616bc17	{"blacks": 30}	def_mess1
+r1358	cl+50	8f19ec1efacc89cb92761d1ad3fe90be90b4b3751aa9cfb6ff70d80e6520a40d	{"clarity": 50}	def_mess1
+r1358	dh+50	b987708f8f0c7224f3b474b3703d76c0ab27e0a82bbe21b8273dff77e0a8598c	{"dehaze": 50}	def_mess1
+r1358	tx+50	8b56c40f8ffadac9250c562aa2a73a6c44bd2f93ebda3efbb941d62d3a7d3a34	{"structure": 50}	def_mess1
+r1564	exp+2	be9211ad468426c1026e32cbc4b27e35ea7f257b6c873c43ec1146974b91d793	{"exposure": 2.0}	def_mess1
+r1564	hl-100	490406ccb63b0a1353da35be2fc431ea101a986e3b8ece07f8ae921427d7b81b	{"highlights": -100}	def_mess1
+r1564	sh+100	af693d5c2c9a4fe3dff2991af022a2a64e607014563e7b5ea1898bfa6a3b6e56	{"shadows": 100}	def_mess1
+r1564	bl+30	d8f2a568dd46c05fad1e76c76a03130781b1fd11b4a0cc593925b0bdaef491b8	{"blacks": 30}	def_mess1
+r1564	cl+50	19fdde43b7fe23c398ad2f0a41ef7192258558682d8fefa7ccbe279a834522b8	{"clarity": 50}	def_mess1
+r1564	dh+50	33eab87d6e2ed3484bf4067640b588a271cfe0507624bdec57b5c19f5fef6aa4	{"dehaze": 50}	def_mess1
+r1564	tx+50	94d6abc4d9dfe365ef836bcb035721f8bcd07dfc03e33fc3c18d719c7f6161f8	{"structure": 50}	def_mess1
+r1639	exp+2	faf2488c1993e10dc8ab44fe7117722345a3063d75b2da2df02308e094806e66	{"exposure": 2.0}	def_mess1
+r1639	hl-100	285f3fe4e88a1e909397e1f88879022efb249470184415a87e9fb86ed32fc4cb	{"highlights": -100}	def_mess1
+r1639	sh+100	6c06abc9346ab13f0d3e84dedb52e530c10345dde79e159b1488137e018ad019	{"shadows": 100}	def_mess1
+r1639	bl+30	6832e92297bec75495f6042dcc4027bd036dc9847dfc8ea0827a95086e1c4192	{"blacks": 30}	def_mess1
+r1639	cl+50	e59f8499ada4463ead580df3b73eff55f588873c7aea9bdd658fcea3ef535edf	{"clarity": 50}	def_mess1
+r1639	dh+50	f954bc9c13880efaa2a145fec5abb1ff321b5680e01d315877e8a338c64553fd	{"dehaze": 50}	def_mess1
+r1639	tx+50	782fbc73bcfbaa5ef91400efcffd346fd277bd9341339ee9087b07d4cd6a955f	{"structure": 50}	def_mess1
+r1850	exp+2	918d992ecd87ca525ccca754b58f0aa556fb46239e1d43686c1523f83bdf720b	{"exposure": 2.0}	def_mess1
+r1850	hl-100	f63f48393ceb1cc8b13989171b8f67b9c412b40a36f2b52dbd1202a755fd5329	{"highlights": -100}	def_mess1
+r1850	sh+100	c2f5f7722c77f01b5c443ba967d80d237595ed51e4b0fd0f53f0304b901bc4d6	{"shadows": 100}	def_mess1
+r1850	bl+30	d5e54903b35de95a32a8b38c19e873558bb16adbf38d5a226a6170c12283e9fc	{"blacks": 30}	def_mess1
+r1850	cl+50	2b825058cde90812d3ce2a21bd54f9604704f9d0f806b227972ef0215fbafa7e	{"clarity": 50}	def_mess1
+r1850	dh+50	e1016ec2a64ae5a9bfb6a372a9f9c13228a19fc057b1bc748e4f9ce31b5f31ae	{"dehaze": 50}	def_mess1
+r1850	tx+50	a359f362930c08905afbb4f1a72fa4b8e30585fc66a2b2d339d141980f137c43	{"structure": 50}	def_mess1
+r2128	exp+2	416fd56a627eef19815f69112c6eadf7fbd351df0ab4f13c0a5e66ef19504e80	{"exposure": 2.0}	def_mess1
+r2128	hl-100	c5e2f1409a82ed34bb2932921cd8bf93b4fbd4444e202ea79c0ee5e53e62b8ec	{"highlights": -100}	def_mess1
+r2128	sh+100	800407f4d4d059a0992b8a4b2fc6183a4fbab68ac9b65ad88bad640d0ccfa6bf	{"shadows": 100}	def_mess1
+r2128	bl+30	f04ae1d4a667ff213103b6507e64a1be965cecb5391818d734a2a8e0f8664d70	{"blacks": 30}	def_mess1
+r2128	cl+50	c968d8e3e2770825c7e1a688644632d4a2b82b59f822037a0e172750c15df0ae	{"clarity": 50}	def_mess1
+r2128	dh+50	6faf00e2d6c4d550262c3c2eb46cf1426591d2965966b39ed477c9bcc2761474	{"dehaze": 50}	def_mess1
+r2128	tx+50	5f768b0999405f7bb1ff2cc4ead3d6eea36fd2d0a7633247a46c91914bedfb50	{"structure": 50}	def_mess1
+r2206	exp+2	40de59d278f65e6fc73feddf5f18819893c748284e25dabb27e624adbc53c3a1	{"exposure": 2.0}	def_mess1
+r2206	hl-100	db89b89dfb123c86d9fbfad67ca80a34788803619e91ac8c1f3638e93331a374	{"highlights": -100}	def_mess1
+r2206	sh+100	e54d19f59f101bc6f23a7cb559beef6311b6067a51d6c8ddf1ed99b085085227	{"shadows": 100}	def_mess1
+r2206	bl+30	0c29103971b0b1028dfdce553503ac9f1907042b1045331ae6a369926b9ac94d	{"blacks": 30}	def_mess1
+r2206	cl+50	4aba8194d78b34d10b322060526011ed0882f4d1c17d94001bdedd715317063c	{"clarity": 50}	def_mess1
+r2206	dh+50	298b84e2bbae9342d3bb192c8fdab45a6709fe7654dc115c2b7e2ef2643c4e44	{"dehaze": 50}	def_mess1
+r2206	tx+50	83d07938c68e03738bff9fa20b41fdd33af75629f14484d929eacdf1fd3da7a5	{"structure": 50}	def_mess1
+r2317	exp+2	d3917ea63d8a32fdf81328514970c16e79f8e392d8002502cf5b6182b2ca3b72	{"exposure": 2.0}	def_mess1
+r2317	hl-100	de99fdf61594c08929e5a6becde2062fd6762fe2c57b76e0044bf191c77d068c	{"highlights": -100}	def_mess1
+r2317	sh+100	3e90d53b19150d5dc694428d2cb3eebc6c0e10ecb32d282cdd5672a6d11dba21	{"shadows": 100}	def_mess1
+r2317	bl+30	9fd9613ef886908a2a75ee2762b9bc2083beb03895edc727377fb245d1b699f2	{"blacks": 30}	def_mess1
+r2317	cl+50	29352f82659dbb90f1933c16b0f28b54796221c47eac8f73506c935455b60e1d	{"clarity": 50}	def_mess1
+r2317	dh+50	bb3ab0724e75373f86df3ced0e6fa2850c22ac127150c6db10f3de875788a8f2	{"dehaze": 50}	def_mess1
+r2317	tx+50	da98b6b12dbbae1a4096e3f14f0f50ac0a4781f569f35967ca3567b4e298db12	{"structure": 50}	def_mess1
+r2401	exp+2	19f9ae99e35652025233c4afc5e9716ca915aa30cd401b26fa66840a19fa3660	{"exposure": 2.0}	def_mess1
+r2401	hl-100	f791fffa6ecff1f06b6ec084504f48777aa1f4ca541ba391490e1754dffbf37f	{"highlights": -100}	def_mess1
+r2401	sh+100	a06bf675a2ec850603a95b454131d33d8c75042d487c554be868d9f254fa0a47	{"shadows": 100}	def_mess1
+r2401	bl+30	3fc963f590db3a6025696e3f0b03e27d73ba1848a1d0871560821a16d1e4e491	{"blacks": 30}	def_mess1
+r2401	cl+50	71550ae9090e3d829ced409027ce029eaf775aa8361f5b96048cf48f704e4262	{"clarity": 50}	def_mess1
+r2401	dh+50	ea42a716531dce5260e5504ba46c74a5e8fd6f0e786b14345316f2525e870270	{"dehaze": 50}	def_mess1
+r2401	tx+50	a7f8b4dc84b5244e2c034ffa6bbf3339da3f79e86e3a82330453ab384ebc8c41	{"structure": 50}	def_mess1
+r2457	exp+2	248effd018bb3ccfb66fccb80565435eef87d397c668465f80a84909eebec914	{"exposure": 2.0}	def_mess1
+r2457	hl-100	c92c0589cd67f58d790579515bf4ef914686dd83ead18826200b2c11663bda73	{"highlights": -100}	def_mess1
+r2457	sh+100	36dcbf54da3446c46ec9d8c09093db33427c27ea8362ae4d6aebd00aab81e440	{"shadows": 100}	def_mess1
+r2457	bl+30	b43c6210a276b82b9b6c61c78a53cca5c95c4a1ea4fedc013ca38124c7885092	{"blacks": 30}	def_mess1
+r2457	cl+50	71adf11e76fb12cc14828c7da9faa84b32667625fd4c42ec57dc515a70ca187f	{"clarity": 50}	def_mess1
+r2457	dh+50	7c580b96a0e7428e3fff5e254ccd89453b88577bd16d08a3297fe4e332bebc5a	{"dehaze": 50}	def_mess1
+r2457	tx+50	43d81f29865d566d3d1c6eb41015ef0d88948dcccc71eb545947d88fd650df42	{"structure": 50}	def_mess1
+r2851	exp+2	a9bd8d41ea76095a6765371a3272654cb2c94ed7cc94450f8b8353e6ce770d12	{"exposure": 2.0}	def_mess1
+r2851	hl-100	5adc50ae335ff827fec52160fd560eb73181032c343b4fffc0fe92539ade4101	{"highlights": -100}	def_mess1
+r2851	sh+100	299ba67f0e71872004ffdd1d5876fea00bd1657eadb51713b8934067654ffad5	{"shadows": 100}	def_mess1
+r2851	bl+30	11ef3f16ae20564a7d3fcfdc7c4c6cc3400991924b5c3471b17fcfbc13a43d41	{"blacks": 30}	def_mess1
+r2851	cl+50	94c6e0e55cab754b886426cade8cdd0ec065c5497e06edacc6f3b833cee78cf9	{"clarity": 50}	def_mess1
+r2851	dh+50	c0c2ce41049b6a5442c7d16363d4dee866c0999e449e7daea3e8f923fa0cc648	{"dehaze": 50}	def_mess1
+r2851	tx+50	d900cd8036a0442fcafc56193c61641958d316c231946f2013255ef72642adf9	{"structure": 50}	def_mess1
+r2979	exp+2	3ae55842bbf8ba0b82e53401ec7918248f808283b91b21128efca63f0b7307c2	{"exposure": 2.0}	def_mess1
+r2979	hl-100	392e5f15caa26adf7346bee104221ee8c77a04433fe4036775013ef22a34eb03	{"highlights": -100}	def_mess1
+r2979	sh+100	c68022e688ea028eccb8f76875a90948660db7bb0e5bc86f663b7e6bc32d6630	{"shadows": 100}	def_mess1
+r2979	bl+30	d9d42f440a59064021dda511dcda4b4cf26d54fd46abbff43d503dd4b943da55	{"blacks": 30}	def_mess1
+r2979	cl+50	1385a59a6b6507e6468e6ea5a817e937e415597d9473fb532420e6576f84c1bf	{"clarity": 50}	def_mess1
+r2979	dh+50	7c40762cacec10617d0208923f67303e16cebdd5cf08fb5bbe3f4032f67a99e9	{"dehaze": 50}	def_mess1
+r2979	tx+50	22a80e6cff1f9a638a14054eaafcc33fc8fe435f735d1d57aa8e7be20bcfd2ed	{"structure": 50}	def_mess1
+r3204	exp+2	24f20ab2926ea9ff04d20c061644ad5bdade8e4f91e766fe3fb14efafa60c592	{"exposure": 2.0}	def_mess1
+r3204	hl-100	ef47e108b510236b72261220070a0a3bcba97c103cecfd0b0a297b57dc62952a	{"highlights": -100}	def_mess1
+r3204	sh+100	55c59022b262884c18e3f3a5e16c47a1ddef27112bd94e0041274968ee940082	{"shadows": 100}	def_mess1
+r3204	bl+30	a49b8571391a9fea60239992c2f27fd4828cfecb9d7fb0718bf1a1fdf22037b8	{"blacks": 30}	def_mess1
+r3204	cl+50	0c11bc4dc9857256f093d05d2a450627caf905795bea39908b333b16d55bb29d	{"clarity": 50}	def_mess1
+r3204	dh+50	007d0248e13da4e66a6206f8e94051d8df8434cb3b9b23e4a0b8c6b0f158ae90	{"dehaze": 50}	def_mess1
+r3204	tx+50	08312746f98bda58d41f2f75e5f066f7177ffffa616a1666c95008edffd39088	{"structure": 50}	def_mess1
+r3296	exp+2	d74d14152c8c619026112506dcb1aa673afd071421c0efbfd1960ef939e4bb15	{"exposure": 2.0}	def_mess1
+r3296	hl-100	9582bd33e5bfca8b963e266cc5aa93ae6e5673332b9cf0800f43865633044759	{"highlights": -100}	def_mess1
+r3296	sh+100	91fcbcced796e5775c7d93beaa6e36b09b1c52fb8d4e965622ee634016871ab0	{"shadows": 100}	def_mess1
+r3296	bl+30	52f603274e309cd70e6ce43ea38de9734c0db6b397dea39904663b5accff9ae6	{"blacks": 30}	def_mess1
+r3296	cl+50	8afa39bf7f32a6b9e9ee2646dea9e01dafc32ae5a1ddc999bfe48b5c303c0fa4	{"clarity": 50}	def_mess1
+r3296	dh+50	8b26762f3b4e880475abb6c2e5bf30a5c98ad6ffd4b7f77a0e2d57aa7bd18c6a	{"dehaze": 50}	def_mess1
+r3296	tx+50	091fad1f9d386264a93a4678b915c8e58f08f7658808a5fc78384bb37658bc2c	{"structure": 50}	def_mess1
+r3381	exp+2	0e2762a860895af27d90059112372f228e10afa2baa5cac55247ef52f7951715	{"exposure": 2.0}	def_mess1
+r3381	hl-100	3e4126afb661c377a4a0cb5ea5e58a90f7381d76e978031537f9b65cc9949eab	{"highlights": -100}	def_mess1
+r3381	sh+100	6a1490959c622b77f5447235a49f7e437c68db71b9e9cf4b634fe8180fcc591d	{"shadows": 100}	def_mess1
+r3381	bl+30	947b295afb95f81ddca24befd29b3d15ac3b463f043f0ec068518fda6152c999	{"blacks": 30}	def_mess1
+r3381	cl+50	5a8d4215c8ac0b9d3a341a903c09460668e072eed720c5cf35a56468726a466f	{"clarity": 50}	def_mess1
+r3381	dh+50	f68aaa3fd32c054ee82aad2345b0e6a5791132edb9e5ede2abdadbabe18983c2	{"dehaze": 50}	def_mess1
+r3381	tx+50	139b3ddc054462909b5f5cefcd912ff985e6b0dbdca8d10cafb6c57563300a74	{"structure": 50}	def_mess1
+r3478	exp+2	deb4316ca6538fd57ba92f0a4ae5f474bca2710e3f46d718ff23def8502137f7	{"exposure": 2.0}	def_mess1
+r3478	hl-100	b2b80256de5c41989c018181c2051e5d36c9ada6dc93a118d422540fa48b3bfd	{"highlights": -100}	def_mess1
+r3478	sh+100	51f5b55726137a901d64ac91cba7bd2dc8977297408b467d4ca80d758c00a72a	{"shadows": 100}	def_mess1
+r3478	bl+30	9971f116f9fe1bb18eb223b83a016e7a8c5648788a938b20e2dd375d52385d0f	{"blacks": 30}	def_mess1
+r3478	cl+50	e5327432815cbec2430f265af78cb12db94cad49b88ecc3475392be1e2934da6	{"clarity": 50}	def_mess1
+r3478	dh+50	2f8fac64ecc97ee3b56e407104524e5574342b326c82c86b59c15dca53c5070e	{"dehaze": 50}	def_mess1
+r3478	tx+50	655bba4273ddc8766a5ab89ce0bcc0c709f0227d4d3f3c8fe641c83f9171e993	{"structure": 50}	def_mess1
+r3874	exp+2	9ed7c9129bbf50dbfce684182ce7b0c7978d5ad2400b625937322fea82bb058a	{"exposure": 2.0}	def_mess1
+r3874	hl-100	815fd3c81e6631de7d95c88e67a8fe86712bb1afa2a7b08ba0ccd9c558d1929b	{"highlights": -100}	def_mess1
+r3874	sh+100	57d15c4f08c4a5e1c7504a02ef7ffa0768be3685661a38898df4228a885321c5	{"shadows": 100}	def_mess1
+r3874	bl+30	df1b633841ae6eb12c539e162a32e20e23dcd508fd2bbf33cf4c074fc9310e18	{"blacks": 30}	def_mess1
+r3874	cl+50	b78dee00e805fec990c720a6cce71f31836b38759f69890b14640d2f1f685ab2	{"clarity": 50}	def_mess1
+r3874	dh+50	c1a16adcbb9075b1d15d203ffa456f287788042f044322bd595ffcb751c3f10b	{"dehaze": 50}	def_mess1
+r3874	tx+50	030d2c69daae203746b17bbbc9076ef741db50e9a6f6bfeffa632d4b472b0330	{"structure": 50}	def_mess1
+r3900	exp+2	bce1a481908f1bc09a63de74bd7ed9332474b68d4ec26729ebbac7e426ca2a9d	{"exposure": 2.0}	def_mess1
+r3900	hl-100	157f731e105086d5b33067c7854bda5f1456763a75fdd3dfa651b7802c7276a3	{"highlights": -100}	def_mess1
+r3900	sh+100	33932542e6a39dc4e8a494b2f97771c74bbbaccd92f2d83badf1bb254b1ba8bd	{"shadows": 100}	def_mess1
+r3900	bl+30	f4ebc216b78fae911e9646152ac76253a128547bc7d848c30378a2b406aad635	{"blacks": 30}	def_mess1
+r3900	cl+50	a208b6a47de7c58e004c426633bd0a5503a70f359f27169391d3fd4d0f16d069	{"clarity": 50}	def_mess1
+r3900	dh+50	6a95cc0e51db389cfdba4ae1054adb2a0b794ef46acdbe6d068d63d7d5adbf75	{"dehaze": 50}	def_mess1
+r3900	tx+50	335b4f1e650100c98c9637975061806b52f1a7d653deb7eddbe184f5789d1c1f	{"structure": 50}	def_mess1
+r4099	exp+2	c193139a66ba95bac2df642d547bd4a89d44dbf4307ab548a503ab0a0e4138ab	{"exposure": 2.0}	def_mess1
+r4099	hl-100	367679940d40dec216c9f8080f0d8b0a117e1bc1f3efe68d2f8c6bb5f751a05d	{"highlights": -100}	def_mess1
+r4099	sh+100	0ecd3e081af898c0883ec612bc28891cae6c8bac8981ffec9e99bff73f285229	{"shadows": 100}	def_mess1
+r4099	bl+30	a30a2541c8d83c7594689505ae21672fc69dc2a8221d5d8bb9d7b09388ef4dfe	{"blacks": 30}	def_mess1
+r4099	cl+50	168aac66a9e7c4177e1322aeb4f2ea236f6d4d6d1ba17fd78af9590dee2420b9	{"clarity": 50}	def_mess1
+r4099	dh+50	f2a96f46a6684e750370acbfbd19a770bb866363edab6c2aa299ec693a1bd7fc	{"dehaze": 50}	def_mess1
+r4099	tx+50	0a8fc773df2da28b614a710ea599c27e1b6eaea11c274de86fb51fbe5b0ee911	{"structure": 50}	def_mess1
+r4220	exp+2	e244f6b69e1f672be3c62786f603b3db995bb556621c0d72036fb77e546b4100	{"exposure": 2.0}	def_mess1
+r4220	hl-100	b3522947b9b4273e91ad178a9507a573b6828db95944801dfacdb280a5f410eb	{"highlights": -100}	def_mess1
+r4220	sh+100	2aea9878c64b3c05bc78b61759a3c8dd737ff44ea8604c266f3d06713e5ade67	{"shadows": 100}	def_mess1
+r4220	bl+30	8e8be18c05ac2710b4bb6b58e36c5e0425941204bec70ac8797f83b3dfb4b74e	{"blacks": 30}	def_mess1
+r4220	cl+50	a84df4baf81fffd495827b0ccf6cb5d614eb08ee16ec001c29502879bf38fa0a	{"clarity": 50}	def_mess1
+r4220	dh+50	e07c7642594c1c9255710b91982ac4f5536f936f8fe96575c9e64754cfcf6c02	{"dehaze": 50}	def_mess1
+r4220	tx+50	87080f66ae734512448d2915aa74ae8204300ae51b685ef38cfd4328620f700b	{"structure": 50}	def_mess1
+r4354	exp+2	9bc14c122e408cc3273ecc6068c9639366112f03f015e9470245ed00fa99154c	{"exposure": 2.0}	def_mess1
+r4354	hl-100	703c445efbbc5ddafcbf32ed55383789262cbeea4f36548d2765947545d0ba04	{"highlights": -100}	def_mess1
+r4354	sh+100	1685ab6ecc729ce85c94c6300c59dda352e3b0de140ca141bb1f7324a1b90f5c	{"shadows": 100}	def_mess1
+r4354	bl+30	5ad22a83bb1733eedf88f6a9d0f771ee2d81968c2b2e5b5fcf8c0a183805e998	{"blacks": 30}	def_mess1
+r4354	cl+50	272dea6e511df12084fa19f578034edd661243facfa0ce127078c1a10305374e	{"clarity": 50}	def_mess1
+r4354	dh+50	290951292707b8febff790ca948c5b3af6144b5e1f8beb8497f3d45c7fd53a40	{"dehaze": 50}	def_mess1
+r4354	tx+50	a399bb0b748569969b1e0d571bf63b9b554dc40b9f97ef192a4f0f317045f074	{"structure": 50}	def_mess1
+r5140	exp+2	85a8fd5d76156a59bdc2a66af65bd9762f82d7f36a61544b3b5cd490362ca7ea	{"exposure": 2.0}	def_mess1
+r5140	hl-100	1a10452d03b2dd87b64eac26ec39b4c041f8882f94aa3846bbe5ea3e09fef69f	{"highlights": -100}	def_mess1
+r5140	sh+100	707240d2778a47ae234842d0b9847447d0370034be9beb6922e619780acc65d6	{"shadows": 100}	def_mess1
+r5140	bl+30	dcf53b43bdf9e2e75dc331bfc0f92b24dcaaa622deb37f3c33b54ac300d7853a	{"blacks": 30}	def_mess1
+r5140	cl+50	5e3ea7e1f0f0f4079f6eb7a2969ba737174138be2a384c2823215cfb121e42df	{"clarity": 50}	def_mess1
+r5140	dh+50	251f426724deec3a31faceea0cda6d3991c43fb523da2c0fe8537949f9a2c84a	{"dehaze": 50}	def_mess1
+r5140	tx+50	57826e8a7015aebb6c1a606c4cf77ac1c467765ef1db8553ff34d5429166fadc	{"structure": 50}	def_mess1
+r5222	exp+2	d51c2bcdb0ba57daa296159137c60353f1357d16cb8530c0a56f7f8e683b4ead	{"exposure": 2.0}	def_mess1
+r5222	hl-100	0fe4a1f0195e76221750ea4eda0058ff847ad0e97cb6c7786b4ae45ddd86143d	{"highlights": -100}	def_mess1
+r5222	sh+100	f018861c967f375eba2ba03512c56fb1c6be04094f7404b4dc4a38cf81a20066	{"shadows": 100}	def_mess1
+r5222	bl+30	d3a8086df1d4e6a82fbb3f2571c08f7da3a6c8d922882b3b83be770903b2bee3	{"blacks": 30}	def_mess1
+r5222	cl+50	da8684e437179e331ad440c13b917645d56c24525ca074e1270ff3a926796e8b	{"clarity": 50}	def_mess1
+r5222	dh+50	fe4cb89759f1343ec92fd83e7ecc83e5c9b0d4fc62a1d8b8c797fbf0c8cd8ff2	{"dehaze": 50}	def_mess1
+r5222	tx+50	76d5863eefa105a2f2d5370dc6512c16c5d18a1d4011d7543a3d4a785faf8e61	{"structure": 50}	def_mess1
+r5495	exp+2	50f36fea461b40e134b866f69c7dbca7a2affd6ffd584d3b6d9b2e3e26ca8291	{"exposure": 2.0}	def_mess1
+r5495	hl-100	62f707b18caa6f8ec24b9ca410a0cce5ce65d9640b2c33d132013963bc444ad5	{"highlights": -100}	def_mess1
+r5495	sh+100	91052fc61cd12d7ca7fcbda130b1c55016a981be3e22706b09e5d4262da692a2	{"shadows": 100}	def_mess1
+r5495	bl+30	7312977e5a0e2a143f267c31c398fa57ac0a6facee9192ea6f7a047a0649b38b	{"blacks": 30}	def_mess1
+r5495	cl+50	67d22ef2ab1225fe46db6f894ff9507987710439d93e2e9d8c4915c73e685f96	{"clarity": 50}	def_mess1
+r5495	dh+50	13b0c6386b0885a98ac46a0d2ace087200735837f228d0a0c768aa64376e6d5a	{"dehaze": 50}	def_mess1
+r5495	tx+50	a23cd85d75146a55d434ac2fb0d87e009717473dd3c04f8026b101a555ec6625	{"structure": 50}	def_mess1
+r6261	exp+2	b5976f6fc2af7fa05f605c5bf55822184b21a08801fd00c654b49000d044dca5	{"exposure": 2.0}	def_mess1
+r6261	hl-100	d8a86e96d8d31ba5b8525bd5d04ed6a992cb39589190630c7a218e8e40530d18	{"highlights": -100}	def_mess1
+r6261	sh+100	e089e056790dce157959764b86af90fdc6b93cc64be2e3658ad1ad0a3ea4d314	{"shadows": 100}	def_mess1
+r6261	bl+30	f77bf5d9ebf47afd6357b69735feef0c08120777ab004bebeda1bc72f02e526d	{"blacks": 30}	def_mess1
+r6261	cl+50	d7859fc32fbfc24ac1304e3fa3f3fe7c15c1824bb3e83214a50ddb9fbcf22709	{"clarity": 50}	def_mess1
+r6261	dh+50	ab5cf2698a445c1ab6c3a23c01aa0b03f5bb2c51b43f8cd90d7e7de4d2898480	{"dehaze": 50}	def_mess1
+r6261	tx+50	f654f398e7b6bb710a18d33bc692aa061feefb15e1caa4dca208d9314e2ade01	{"structure": 50}	def_mess1
+r6457	exp+2	16378a4adc01ff83a5858d02737fc1d591d268d123006526967d829d948f3dcb	{"exposure": 2.0}	def_mess1
+r6457	hl-100	e8ac81eefa1acd8a5678d305979190ad3191147da7b74b6e7c548519e0c7f03e	{"highlights": -100}	def_mess1
+r6457	sh+100	874e47e6b8ac2c091fedb2004aaa4afe0c8a6746c36087d38ff054c0870483be	{"shadows": 100}	def_mess1
+r6457	bl+30	186343f6a2cccbd40f06b96cc1bfea1992c200090ca23362d39ed7f407ef3ce9	{"blacks": 30}	def_mess1
+r6457	cl+50	47da1c0fd0e3d56eceacf18e38920127e243c0120a4867d7de5f3343447ac294	{"clarity": 50}	def_mess1
+r6457	dh+50	51f9f35b6c341190261baa7cd6dbb0eb6ffb7bd3f98d6de949ebc3a7eb53874c	{"dehaze": 50}	def_mess1
+r6457	tx+50	92d958f65e946d60f45c06190182d38fc2cd2925983123f0910aa724c97611a2	{"structure": 50}	def_mess1
+r6697	exp+2	0ae770340af9f6246c884e95d2e3633ad719c4a52995124caf1333457a5128d5	{"exposure": 2.0}	def_mess1
+r6697	hl-100	63ec705fe099b443dd41d1fa2a14140341fcc56c9e5621b5b5b9e028fd54bbc0	{"highlights": -100}	def_mess1
+r6697	sh+100	546b09609197da247d72c3c6f1ff019e6edf7f1acc4790fb2430f6c907e42214	{"shadows": 100}	def_mess1
+r6697	bl+30	21f80c46c2180e9d7e0db455308b25a8ac7d8a1988d8530f584d8612b8f9b516	{"blacks": 30}	def_mess1
+r6697	cl+50	f3157acf9b38f90faee05258a841b729b184952f2675de1b3ea3f8f6bba6439f	{"clarity": 50}	def_mess1
+r6697	dh+50	c4f929dbb5a054d0d2c56eab154ec703486355a16821560d5d139b8fe8b88b77	{"dehaze": 50}	def_mess1
+r6697	tx+50	4f986045b3eadc76dfc606ad965a9eaa5da514141df0bfc7979d55077bbc0c03	{"structure": 50}	def_mess1
+r7104	exp+2	d255254358fa73e0f1a2586a39362f44a09026cc44f43489ee1f8dadb244e386	{"exposure": 2.0}	def_mess1
+r7104	hl-100	691cdc8d544798e50c15ef97976de526b44be7486f5927d70ccae57a2bccdbc5	{"highlights": -100}	def_mess1
+r7104	sh+100	3c00e1f4425ee43448dfd18c35a8b9a202a2f959e1a2b1cb6ce607f461fe4648	{"shadows": 100}	def_mess1
+r7104	bl+30	f57e45266a3667d46d9fe7a0b8a13e09363e47fae4a8b7c4fe8ab40b016461df	{"blacks": 30}	def_mess1
+r7104	cl+50	01cd35730b6c034b12216a45268b6490c237e8db4bf15e5fc645f7dbffce3f2e	{"clarity": 50}	def_mess1
+r7104	dh+50	70d340bc49bdee2fbc3be2b024735d8142fee90280536288cee02718ca9000ce	{"dehaze": 50}	def_mess1
+r7104	tx+50	4bc1ee0aa81fbe40a8f79d625656420de4f993f3d057c5d40f5d18fc8494bbaf	{"structure": 50}	def_mess1
+r753	exp+2	56bc8f9266420c87111b0573c905ab857e2079317c51c92b1794dabc4815c5eb	{"exposure": 2.0}	def_mess1
+r753	hl-100	e1d2592048e8fa3a15766aa7ad17acbceb4d976f23afe566458de4c3d67d01ec	{"highlights": -100}	def_mess1
+r753	sh+100	9af373dd4c4b2f51660369395da62f57ed97f259060f9161cca3fdd6f49a0697	{"shadows": 100}	def_mess1
+r753	bl+30	33aaa702153adcc49f05bb9d678c32a742f1db683a2cf324964cae35dca0fe4c	{"blacks": 30}	def_mess1
+r753	cl+50	831be641c1110088f4683e0ede92e1aa481e2ac28721fa34d86e05519d56d64d	{"clarity": 50}	def_mess1
+r753	dh+50	fa65ee98e8118dc26b47efc4c9823cd4c6e12a6b20472434f514970f59cf19ad	{"dehaze": 50}	def_mess1
+r753	tx+50	1bb09ad0449aaeb264104b3eb36f3da3e9db6fd2f4b13bb4f0b41a21c96aec08	{"structure": 50}	def_mess1
+r7725	exp+2	23a497262a8be473c6c93b36f02e0212b1a723110a0ecf3490d30f086c81d7da	{"exposure": 2.0}	def_mess1
+r7725	hl-100	403f1a10048fd907fb366f526aa3731ce9d8f428969c199a4dcf288a984564b8	{"highlights": -100}	def_mess1
+r7725	sh+100	b477726bbfccaed6e4c237e3b1af94d44a86212ba6efdd9a3c8920566a7cfea0	{"shadows": 100}	def_mess1
+r7725	bl+30	76ba9942f1e7abd63371ed947bc88507d73b1dba84ba2f3faa45c9ea84c39878	{"blacks": 30}	def_mess1
+r7725	cl+50	b339a002fd9d8a1e1863fae3e916b7019efaa6b3e46562a4a73caf0ce9662598	{"clarity": 50}	def_mess1
+r7725	dh+50	898f6181c6743e77ff94ab6b9141bcaf3bc89f0ae4c6edcd65910326667f41d0	{"dehaze": 50}	def_mess1
+r7725	tx+50	01e0939d2110327b1d6554e38f18fb8686949f90902f04cf6fb1389cdf63ee40	{"structure": 50}	def_mess1
+r7827	exp+2	0ca83116e632795806825ee839b06a1818ff0ab0bbf9b6e5949db986047215bc	{"exposure": 2.0}	def_mess1
+r7827	hl-100	1f3151fe9e31f0de8ae7d195755817d5e508cea036509ad21433cd30e9809706	{"highlights": -100}	def_mess1
+r7827	sh+100	d768d978a4c354ba5570b33c8de435d2f5ffe5e13eb9ee07544aad049d0f1cb8	{"shadows": 100}	def_mess1
+r7827	bl+30	e15b0b066df48e98aeeae485d6c400ee96db7edcf723bb6d8a810b4a7a16da25	{"blacks": 30}	def_mess1
+r7827	cl+50	01cba1a0737ed8059a5e0aae47b77e15f831ce8b863708f4c66f69daa6f9623d	{"clarity": 50}	def_mess1
+r7827	dh+50	aaee2422d1950088a6e025404cf3df3e3b05134ecf92be098f19a249b5edc4c8	{"dehaze": 50}	def_mess1
+r7827	tx+50	7bfebf4690d487db64170d7e896847ff8a50a83ba1dc4b6efcf851cea7477f72	{"structure": 50}	def_mess1
+r8070	exp+2	58e6a16fc4aa7c2c7242e8450c7336e85dff48a26215611e75cdfb9519b5a148	{"exposure": 2.0}	def_mess1
+r8070	hl-100	1dbd33e82dc75b7a5c14fffe4f2636e48de07a64cbaec6e58384909aff7ef5fc	{"highlights": -100}	def_mess1
+r8070	sh+100	272b3fac8200415c81a5b7a6e43c5ac7ea9ca42ba90ed8597e0b92f7fe4575f6	{"shadows": 100}	def_mess1
+r8070	bl+30	9bc185ed4fc903e00df1759432b169b210a04de4e2d437fe0ca081e1c9eca840	{"blacks": 30}	def_mess1
+r8070	cl+50	8ead413534f1386441ed177a373e5d320b8034544e060f9f79b1df9779580658	{"clarity": 50}	def_mess1
+r8070	dh+50	d1e03203be9739211929fc3b5cce28b765328e2e77887fd0fa769862add01d2a	{"dehaze": 50}	def_mess1
+r8070	tx+50	2b8d2ced4bcf5e9ac6c26149e71c192827ae374c660a42e45548ae4ffa450836	{"structure": 50}	def_mess1
+r8090	exp+2	df2f6c48af5d5a3d070a45fa8d4615b8550db5bca9b75004bace88dbee483747	{"exposure": 2.0}	def_mess1
+r8090	hl-100	6bbca9004f74b79cfd1d6d3970f3efb01925a4e7506b02c4501537e1d2e9a123	{"highlights": -100}	def_mess1
+r8090	sh+100	4c04405c0bdd78e668ae4cbf8fe5111841cd98b8331cc518bc18a07ec18c604f	{"shadows": 100}	def_mess1
+r8090	bl+30	655d321740a380b49084cc7bd9aadbfaf481ef6fc75fbe27614b3a66bfb572e1	{"blacks": 30}	def_mess1
+r8090	cl+50	f64b2b5704a355b79646e2cbf862447d756d7ba775a656f0327e69cf30276e3a	{"clarity": 50}	def_mess1
+r8090	dh+50	069dcc1b8a61136696ae78c784ae25ab7937e69d636eef620d3f09773ea21574	{"dehaze": 50}	def_mess1
+r8090	tx+50	c51ef47c7cdafcf66bbd3e5ce415392299da75aeef20acbd21ce583003ce2426	{"structure": 50}	def_mess1
+r924	exp+2	274ecf09075bf89ecc62841d2caca65cd8b3ab3b2bfe5463dacb6524168df22e	{"exposure": 2.0}	def_mess1
+r924	hl-100	24408fdf89d429d3812b9f3392ee93ebd87d93e94b73f5bbc72a7d3b5741c081	{"highlights": -100}	def_mess1
+r924	sh+100	fe48932d541946e0bea6edb18efed046d1a2a061ae6662d3e6cb6a503ebb9ceb	{"shadows": 100}	def_mess1
+r924	bl+30	946ae0521f9810ac1daad1c4d3fdc11ca5d9299a6b09652858b76ecb2aca3830	{"blacks": 30}	def_mess1
+r924	cl+50	187cc85cd6cc49a760249d24cb47ebaf25280fd8a040da0622cd8f5e4b3df25e	{"clarity": 50}	def_mess1
+r924	dh+50	60211d00542ba74f820f4eddbe0a1f75430f3be07a30f1c83dbd42c499edc699	{"dehaze": 50}	def_mess1
+r924	tx+50	ebed10c03d162bac22fa5614639bb563cda97ab8297e5f16a0ac126a394b7bb5	{"structure": 50}	def_mess1
+r970	exp+2	632c64c82f498b4612c6cb7c546e757e8d2a74b5eaf7e6e60570a0fbb2fb142f	{"exposure": 2.0}	def_mess1
+r970	hl-100	d4ba3c2bbdd9a0a2cf854827da7fad8507c2f6863f5ebcd60aaf7144245cde9e	{"highlights": -100}	def_mess1
+r970	sh+100	10c2cca43313abf67afd5ac22a888f3de9bc0faa1382be21d70ac38c06819ce3	{"shadows": 100}	def_mess1
+r970	bl+30	6d8f0845a74dddb5bf97770bbc3b41f9ca137000e71851fad9818ac56c27d415	{"blacks": 30}	def_mess1
+r970	cl+50	a180888060f8b5553e20ea2af09d27cb369df1b09ce013a5ba692a13b256e6cb	{"clarity": 50}	def_mess1
+r970	dh+50	46c5964edb5310026ff4899c0c8b44c4ea9f1a06640b7579afe33da90031a3db	{"dehaze": 50}	def_mess1
+r970	tx+50	c1ab88ce43a8a053325d7967db03db0050f6ab5707a427d65dad19504d65edbb	{"structure": 50}	def_mess1

@@ -1,6 +1,7 @@
 import { expect, it } from 'vitest';
 import {
   AUTO_CA_VERSION,
+  CAMERA_CA_VERSION,
   CAMERA_GEOMETRY_VERSION,
   FRINGE_VERSION,
   INITIAL_ADJUSTMENTS,
@@ -8,7 +9,7 @@ import {
   SOURCE_FRAME_VERSION,
   type Adjustments
 } from './adjustments';
-import { newSaved, savedSourceFrame, withNeverEditedDefaults } from './neverEdited';
+import { cameraLensRequest, newSaved, savedSourceFrame, withNeverEditedDefaults } from './neverEdited';
 
 it('gives a never-edited RAW its defaults but keeps versions its recipe states', async () => {
   const camera = async () => ({ params: { k1: 0.1 } as unknown as Adjustments['lensDistortionParams'] });
@@ -64,4 +65,44 @@ it('counts a Library Reset read from a library (its colour label written in) as 
   expect(newSaved({ colorLabel: '' })).toBe(true);
   expect(newSaved({ colorLabel: 'Red', sourceFrameVersion: 0 })).toBe(true);
   expect(newSaved({ colorLabel: '', exposure: 0.5 } as Partial<Adjustments>)).toBe(false);
+});
+
+it('starts a never-edited RAW without camera data on the lensfun default its export uses', async () => {
+  // As get_camera_lens_profile answers a never-edited request
+  // (`embedded_lens::never_edited_lens`, an EOS R CR3 with an exactly named
+  // lens): the export default's settings with their stamp.
+  const params = { k1: 0.01, model: 0 } as unknown as Adjustments['lensDistortionParams'];
+  const lensfun = {
+    lensCorrectionMode: 'auto',
+    lensMaker: 'Canon',
+    lensModel: 'Canon RF 24-105mm F4L IS USM',
+    lensDistortionParams: params,
+    lensProfileFor: '["auto","Canon","Canon RF 24-105mm F4L IS USM",{"k1":0.01}]'
+  } as Partial<Adjustments>;
+  const opened = await withNeverEditedDefaults({ ...INITIAL_ADJUSTMENTS }, null, true, async () => ({
+    params,
+    settings: lensfun
+  }));
+  expect(opened).toMatchObject(lensfun);
+  // Not the camera's data: no camera versions.
+  expect(opened.cameraCaVersion).toBe(INITIAL_ADJUSTMENTS.cameraCaVersion);
+  expect(opened.cameraGeometryVersion).toBe(INITIAL_ADJUSTMENTS.cameraGeometryVersion);
+  // The request asks for it; the Lens tool's own camera-data query does not.
+  expect(cameraLensRequest('/job/IMG_1.CR3', null)).toMatchObject({ neverEdited: true });
+});
+
+it('takes the camera versions the export default read, not the ones it asked for', async () => {
+  // A disconnected RAF whose previews hold geometry 10 (review round 2).
+  const params = { k1: 0.01 } as unknown as Adjustments['lensDistortionParams'];
+  const settings = {
+    lensCorrectionMode: 'camera',
+    lensDistortionParams: params,
+    cameraCaVersion: CAMERA_CA_VERSION,
+    cameraGeometryVersion: 10
+  } as Partial<Adjustments>;
+  const opened = await withNeverEditedDefaults({ ...INITIAL_ADJUSTMENTS }, null, true, async () => ({
+    params,
+    settings
+  }));
+  expect(opened).toMatchObject(settings);
 });

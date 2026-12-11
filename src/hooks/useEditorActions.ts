@@ -735,6 +735,27 @@ async function resolvePastedLens(path: string, pastedStep: Adjustments) {
   if (historyPending && shown !== adjustments) debouncedSetHistory(shown);
 }
 
+/** The open RAW `path` just reset to `reset` (its History step): the lens
+ * default a never-edited RAW opens and exports with (the camera's data or
+ * its lensfun profile), read for the recipe the reset saved, as opening it
+ * does (useImageLoader), put into that step. Only while that step is still
+ * the recipe shown: an Undo or edit made meanwhile is left alone. */
+async function withResetLensDefault(path: string, reset: Adjustments) {
+  const saved = await invoke<ImageMetadata>(Invokes.LoadMetadata, { path })
+    .then((meta) => meta?.adjustments ?? null)
+    .catch(() => undefined);
+  if (saved === undefined) return;
+  const withLens = await withNeverEditedDefaults({ ...reset }, saved, true, () =>
+    invoke<CameraLens>(Invokes.GetCameraLensProfile, cameraLensRequest(path, saved)).catch(() => null)
+  );
+  const { adjustments, history } = useEditorStore.getState();
+  if (!isCurrentEditorImage(path) || adjustments !== reset || sameAdjustmentValue(withLens, reset)) return;
+  useEditorStore.setState({
+    history: history.map((step) => (step === reset ? withLens : step)),
+    adjustments: withLens
+  });
+}
+
 /** The settings a copy, sync or Previous takes from: the open photograph's
  * (its size known) or `path`'s saved recipe. */
 async function settingsSource(from: string): Promise<(SettingsSource & { width?: number; height?: number }) | null> {
@@ -1763,6 +1784,7 @@ export function useEditorActions() {
             debouncedSetHistory.flush();
             pushHistory(resetData, openOrder);
             setEditor({ adjustments: resetData });
+            if (selectedImage.isRaw) void withResetLensDefault(selectedImage.path, resetData);
           }
         })
         .catch((err) => notify.error(`Failed to reset adjustments: ${err}`));

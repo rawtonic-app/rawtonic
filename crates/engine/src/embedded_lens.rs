@@ -2190,16 +2190,8 @@ fn apply_default_with(
     // against the camera's CA data (`lateral_ca::applies`, `competes`);
     // a saved partial recipe the one it was pinned at.
     crate::lateral_ca::apply_never_edited_default(adjustments, new, is_raw);
-    let path = source.to_string_lossy();
     let facts = if bytes.is_none() {
-        crate::source_facts::registered(&path).filter(|_| {
-            if crate::lens_recipe::readable(source) {
-                crate::source_facts::forget(&path);
-                false
-            } else {
-                true
-            }
-        })
+        usable_facts(source)
     } else {
         None
     };
@@ -2214,6 +2206,94 @@ fn apply_default_with(
     let (ca, geometry) = never_edited_versions(adjustments, new, current);
     // The frame it develops (stamped above for a new recipe).
     let requested = crate::source_frame::requested(adjustments);
+    let Some(lens) = default_lens(
+        source,
+        facts.as_deref(),
+        bytes,
+        ca,
+        geometry,
+        requested,
+        new_edit,
+    )?
+    else {
+        return Ok(());
+    };
+    if adjustments.is_null() {
+        *adjustments = serde_json::json!({});
+    }
+    for (key, value) in lens.settings(ca, geometry) {
+        adjustments[key] = value;
+    }
+    Ok(())
+}
+
+/// The lens correction a RAW whose recipe has no lens mode starts with
+/// (`apply_default_checked`): the camera's own data, else a lensfun profile.
+enum DefaultLens {
+    Camera(LensDistortionParams),
+    Lensfun(String, String, LensDistortionParams),
+}
+
+impl DefaultLens {
+    /// Its recipe settings, in the order a recipe gets them: the camera's
+    /// data with the CA and geometry versions (`ca`, `geometry`) they were
+    /// read with, a lensfun profile with its lens.
+    fn settings(self, ca: u64, geometry: u64) -> Vec<(&'static str, serde_json::Value)> {
+        match self {
+            Self::Camera(params) => vec![
+                (lens::CORRECTION_MODE.name(), serde_json::json!(CAMERA_MODE)),
+                (
+                    lens::DISTORTION_PARAMS.name(),
+                    serde_json::to_value(params).unwrap_or_default(),
+                ),
+                (CA_VERSION_KEY, serde_json::json!(ca)),
+                // The geometry the parameters were read with (0: the data
+                // from before the key, as a recipe without it reads them,
+                // `params_for_recipe`), whatever the new edit named.
+                (GEOMETRY_VERSION_KEY, serde_json::json!(geometry)),
+            ],
+            Self::Lensfun(maker, model, params) => vec![
+                (lens::CORRECTION_MODE.name(), serde_json::json!("auto")),
+                (lens::MAKER.name(), serde_json::json!(maker)),
+                (lens::MODEL.name(), serde_json::json!(model)),
+                (
+                    lens::DISTORTION_PARAMS.name(),
+                    serde_json::to_value(params).unwrap_or_default(),
+                ),
+            ],
+        }
+    }
+}
+
+/// The facts registered for `source` while it could not be read; none (and
+/// forgotten) once the file reads again.
+fn usable_facts(source: &Path) -> Option<std::sync::Arc<crate::source_facts::SourceFacts>> {
+    let path = source.to_string_lossy();
+    crate::source_facts::registered(&path).filter(|_| {
+        if crate::lens_recipe::readable(source) {
+            crate::source_facts::forget(&path);
+            false
+        } else {
+            true
+        }
+    })
+}
+
+/// The lens correction a recipe without a lens mode gets
+/// (`apply_default_checked`) at camera versions `ca` and `geometry` for the
+/// frame version `requested`: from `facts` (the original disconnected),
+/// `bytes` (owned source bytes) or the file. A saved edit (`new_edit`
+/// false) whose camera data the facts do not hold is an error.
+fn default_lens(
+    source: &Path,
+    facts: Option<&crate::source_facts::SourceFacts>,
+    bytes: Option<&RawSource>,
+    ca: u64,
+    geometry: u64,
+    requested: u32,
+    new_edit: bool,
+) -> Result<Option<DefaultLens>, String> {
+    let path = source.to_string_lossy();
     let params = if let Some(facts) = facts {
         let frame = facts
             .frames
@@ -2222,56 +2302,85 @@ fn apply_default_with(
             .map_or(requested, |frames| {
                 crate::source_frame::effective_with(frames, &path, requested)
             });
-        if !new_edit && !cached_params_known(&facts, source, ca, geometry, frame) {
+        if !new_edit && !cached_params_known(facts, source, ca, geometry, frame) {
             return Err(format!(
                 "{}: the saved camera lens correction for geometry {geometry}, frame {frame} is unavailable offline. Reconnect the original to render this edit.",
                 source.display()
             ));
         }
-        cached_params(&facts, source, ca, geometry, frame)
+        cached_params(facts, source, ca, geometry, frame)
     } else if let Some(raw) = bytes {
         let frame = rawtonic_rawdecode::source_frame::effective(raw, requested);
         read_source(source, raw, ca, geometry, frame)
             .as_ref()
             .and_then(to_params)
     } else {
-        file_params_for_version(source, ca, geometry, recipe_frame(source, adjustments))
+        file_params_for_version(
+            source,
+            ca,
+            geometry,
+            crate::source_frame::effective(&path, requested),
+        )
     };
     if let Some(params) = params {
-        if adjustments.is_null() {
-            *adjustments = serde_json::json!({});
-        }
-        adjustments[lens::CORRECTION_MODE.name()] = serde_json::json!(CAMERA_MODE);
-        adjustments[lens::DISTORTION_PARAMS.name()] =
-            serde_json::to_value(params).unwrap_or_default();
-        adjustments[CA_VERSION_KEY] = serde_json::json!(ca);
-        // The geometry the parameters were read with (0: the data from
-        // before the key, as a recipe without it reads them,
-        // `params_for_recipe`), whatever the new edit named.
-        adjustments[GEOMETRY_VERSION_KEY] = serde_json::json!(geometry);
-        return Ok(());
+        return Ok(Some(DefaultLens::Camera(params)));
     }
     // rawler's embedded lens readers can panic on unsupported variants;
     // preserve the file path's guarded behavior for the in-memory import path.
-    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+    Ok(std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         bytes.map_or_else(
             || lensfun_default(source),
             |raw| lensfun_from_source(source, raw, false),
         )
     }))
     .ok()
-    .flatten();
-    let Some((maker, model, params)) = result else {
-        return Ok(());
-    };
-    if adjustments.is_null() {
-        *adjustments = serde_json::json!({});
+    .flatten()
+    .map(|(maker, model, params)| DefaultLens::Lensfun(maker, model, params)))
+}
+
+/// The lens settings a RAW never edited at frame version `requested` and
+/// camera versions `ca`, `geometry` starts with (`apply_default_checked`,
+/// the same decision and settings, also from the facts of a disconnected
+/// original, whose geometry is at most the one those facts know, as a new
+/// recipe's): the camera's data with the versions read, or its lensfun
+/// default with the `lensProfileFor` it was resolved for, so an edit made
+/// from it keeps the lens instead of detecting it again on save. None
+/// without either.
+fn never_edited_lens(
+    source: &Path,
+    requested: u32,
+    ca: u64,
+    geometry: u64,
+) -> Option<serde_json::Map<String, serde_json::Value>> {
+    let facts = usable_facts(source);
+    let geometry = facts.as_ref().map_or(geometry, |facts| {
+        geometry.min(known_geometry_version(source, facts.version))
+    });
+    let lens = default_lens(
+        source,
+        facts.as_deref(),
+        None,
+        ca,
+        geometry,
+        requested,
+        true,
+    )
+    .ok()??;
+    let lensfun = matches!(lens, DefaultLens::Lensfun(..));
+    let mut settings: serde_json::Map<String, serde_json::Value> = lens
+        .settings(ca, geometry)
+        .into_iter()
+        .map(|(key, value)| (key.to_string(), value))
+        .collect();
+    if lensfun {
+        let stamp =
+            crate::lens_recipe::lens_profile_stamp(&serde_json::Value::Object(settings.clone()));
+        settings.insert(
+            crate::lens_recipe::LENS_PROFILE_FOR.to_string(),
+            serde_json::json!(stamp),
+        );
     }
-    adjustments[lens::CORRECTION_MODE.name()] = serde_json::json!("auto");
-    adjustments[lens::MAKER.name()] = serde_json::json!(maker);
-    adjustments[lens::MODEL.name()] = serde_json::json!(model);
-    adjustments[lens::DISTORTION_PARAMS.name()] = serde_json::to_value(params).unwrap_or_default();
-    Ok(())
+    Some(settings)
 }
 
 /// One 4-byte box of an ISO base media file (CR3): (type, body start, end).
@@ -2992,6 +3101,55 @@ pub struct CameraLensProfile {
     pub maker: &'static str,
     pub params: LensDistortionParams,
     pub vignetting: bool,
+    /// Asked for a never-edited RAW: the lens settings its export default
+    /// writes (`never_edited_lens`: the camera's data with the versions
+    /// read, or a lensfun profile with its lens and `lensProfileFor`),
+    /// `params` theirs.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub settings: Option<serde_json::Map<String, serde_json::Value>>,
+}
+
+impl CameraLensProfile {
+    /// The camera's lens data of `source` for frame version `requested` at
+    /// camera versions `ca` and `geometry` (the newest when absent, never
+    /// newer than this build knows). With `never_edited` (the editor's
+    /// recipe of a never-edited RAW) the lens default its export starts
+    /// with, by the export's own decision (`never_edited_lens`, also from
+    /// the facts of a disconnected original), as `settings`; `maker` and
+    /// `vignetting`, which only the Lens tool shows, are then empty.
+    pub fn read(
+        source: &Path,
+        requested: Option<u32>,
+        ca: Option<u64>,
+        geometry: Option<u64>,
+        never_edited: bool,
+    ) -> Option<Self> {
+        let requested = requested.unwrap_or(crate::source_frame::VERSION);
+        let ca = ca.unwrap_or(CA_VERSION).min(CA_VERSION);
+        let geometry = geometry.unwrap_or(GEOMETRY_VERSION).min(GEOMETRY_VERSION);
+        if never_edited {
+            let settings = never_edited_lens(source, requested, ca, geometry)?;
+            let params = settings
+                .get(lens::DISTORTION_PARAMS.name())
+                .cloned()
+                .and_then(|p| serde_json::from_value(p).ok())?;
+            return Some(Self {
+                maker: "",
+                params,
+                vignetting: false,
+                settings: Some(settings),
+            });
+        }
+        let frame = crate::source_frame::effective(&source.to_string_lossy(), requested);
+        read_version(source, ca, geometry, frame).and_then(|data| {
+            Some(Self {
+                maker: data.maker,
+                vignetting: data.vignetting.is_some(),
+                params: to_params(&data)?,
+                settings: None,
+            })
+        })
+    }
 }
 
 #[cfg(test)]
@@ -4696,6 +4854,113 @@ mod tests {
         bytes.extend(ifd(entry(0x4015, 7, lens_data.len() as u32, data_at)));
         bytes.extend(lens_data);
         bytes
+    }
+
+    /// A never-edited RAW without camera lens data whose default is a
+    /// lensfun profile (an EOS R CR3 with an exactly named lens): the
+    /// editor's start (`CameraLensProfile::read` for a never-edited recipe,
+    /// `get_camera_lens_profile`) carries the very lens settings its export
+    /// default writes (`apply_default_checked`), so Develop's preview is the
+    /// export (GATELENS1 review). The Lens tool's camera-data query stays
+    /// without them.
+    #[test]
+    fn develop_starts_with_the_lensfun_default_of_the_export() {
+        let path = "/offline/volume/Job/Capture/never_edited_lensfun_IMG_1.CR3";
+        let params = LensDistortionParams::polynomial(0.01, -0.02, 0.003, [-0.3, 0.1, -0.02]);
+        crate::source_facts::register(
+            path,
+            crate::source_facts::SourceFacts {
+                version: crate::source_facts::VERSION,
+                lensfun_default: Some((
+                    "Canon".to_string(),
+                    "Canon RF 24-105mm F4L IS USM".to_string(),
+                    params.clone(),
+                )),
+                ..Default::default()
+            },
+        );
+        let source = Path::new(path);
+        let mut exported = serde_json::Value::Null;
+        apply_default_checked(&mut exported, source, true).unwrap();
+        assert_eq!(exported[lens::CORRECTION_MODE.name()], "auto");
+
+        let develop = CameraLensProfile::read(source, None, None, None, true).unwrap();
+        let settings = develop.settings.expect("the lensfun default");
+        assert_eq!(develop.params, params);
+        for key in [
+            lens::CORRECTION_MODE.name(),
+            lens::MAKER.name(),
+            lens::MODEL.name(),
+            lens::DISTORTION_PARAMS.name(),
+        ] {
+            assert_eq!(settings.get(key), exported.get(key), "{key}");
+        }
+        // Resolved for exactly that choice: an edit's save keeps the lens.
+        assert_eq!(
+            settings[crate::lens_recipe::LENS_PROFILE_FOR],
+            serde_json::json!(crate::lens_recipe::lens_profile_stamp(&exported))
+        );
+        assert_eq!(settings.len(), 5);
+        assert!(CameraLensProfile::read(source, None, None, None, false).is_none());
+        crate::source_facts::forget(path);
+    }
+
+    /// Facts of a disconnected original with camera lens data: Develop
+    /// starts with the camera's data and versions, as its export, never the
+    /// lensfun profile beside it (review round 1: offline it had none). A
+    /// RAF whose preview facts hold geometry 10 starts at 10, not at the
+    /// newest geometry it asked for (review round 2), as its export.
+    #[test]
+    fn develop_starts_offline_with_the_cameras_data_of_the_export() {
+        let params = LensDistortionParams::polynomial(0.01, 0.0, 0.0, [0.0; 3]);
+        let lensfun = LensDistortionParams::polynomial(0.02, 0.0, 0.0, [0.0; 3]);
+        for (path, version, geometry) in [
+            (
+                "/offline/volume/Job/Capture/never_edited_camera_IMG_2.CR3",
+                crate::source_facts::VERSION,
+                GEOMETRY_VERSION,
+            ),
+            // Facts version 22 carry geometry 10; 11 reads RAFs anew.
+            (
+                "/offline/volume/Job/Capture/never_edited_camera_DSCF3.RAF",
+                22,
+                10,
+            ),
+        ] {
+            crate::source_facts::register(
+                path,
+                crate::source_facts::SourceFacts {
+                    version,
+                    camera_lens: Some(params.clone()),
+                    lensfun_default: Some(("Canon".into(), "Lens".into(), lensfun.clone())),
+                    ..Default::default()
+                },
+            );
+            let mut exported = serde_json::Value::Null;
+            apply_default_checked(&mut exported, Path::new(path), true).unwrap();
+            assert_eq!(exported[lens::CORRECTION_MODE.name()], CAMERA_MODE);
+            assert_eq!(exported[GEOMETRY_VERSION_KEY], geometry);
+            // As the editor asks for a new recipe: the newest versions.
+            let develop = CameraLensProfile::read(
+                Path::new(path),
+                None,
+                Some(CA_VERSION),
+                Some(GEOMETRY_VERSION),
+                true,
+            )
+            .unwrap();
+            let settings = develop.settings.unwrap();
+            for key in [
+                lens::CORRECTION_MODE.name(),
+                lens::DISTORTION_PARAMS.name(),
+                CA_VERSION_KEY,
+                GEOMETRY_VERSION_KEY,
+            ] {
+                assert_eq!(settings.get(key), exported.get(key), "{path} {key}");
+            }
+            assert_eq!(settings.len(), 4);
+            crate::source_facts::forget(path);
+        }
     }
 
     #[test]

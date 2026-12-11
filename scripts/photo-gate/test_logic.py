@@ -227,6 +227,129 @@ class FrozenSet(unittest.TestCase):
         want = {f"{e['id']}/{e['edit']}" for e in edits if photos[e["id"]]["split"] == "val"}
         self.assertEqual(want, set(base["renders"]))
 
+    def test_check_split_baseline_covers_the_check_split(self):
+        p = logic.baseline_path("chk")
+        if not p.exists():
+            self.skipTest("no check-split baseline yet")
+        photos, edits = logic.load_set()
+        want = {f"{e['id']}/{e['edit']}" for e in edits if photos[e["id"]]["split"] == "chk"}
+        self.assertEqual(want, set(json.loads(p.read_text())["renders"]))
+
+    def test_check_split_shares_no_camera_with_val_or_holdouts(self):
+        """The fit guard's photos are of other camera models (one per model over the whole set)."""
+        photos, _ = logic.load_set()
+        chk = [p for p in photos.values() if p["split"] == "chk"]
+        self.assertGreaterEqual(len(chk), 30)
+        others = {p["camera"] for p in photos.values() if p["split"] != "chk"}
+        self.assertFalse(others & {p["camera"] for p in chk})
+
+    def test_an_edit_names_a_known_camera_raw_base(self):
+        photos = {"a": photo("a")}
+        edits = [{"id": "a", "edit": "def", "ref_sha256": "0" * 64},
+                 {"id": "a", "edit": "sh+100", "ref_sha256": "0" * 64, "cr_base": "def_x"}]
+        self.assertTrue(any("not in bases.tsv" in p for p in logic.check_set(photos, edits, bases=[])))
+        self.assertEqual([], [p for p in logic.check_set(photos, edits, bases=[{"id": "a", "name": "def_x"}])
+                              if "bases" in p or "base reference" in p])
+
+    def test_every_single_slider_edit_has_its_batch_default(self):
+        photos, edits = logic.load_set()
+        bases = {(b["id"], b["name"]) for b in logic.load_bases()}
+        for e in edits:
+            if e["cr_base"] != "def":
+                self.assertIn((e["id"], e["cr_base"]), bases)
+
+
+class Mess1Rules(unittest.TestCase):
+    """MESS1: clipping by kind, Halo90 and the portrait family."""
+
+    def setUp(self):
+        self.photos = {f"p{i}": photo(f"p{i}", key=("low", "mid", "high")[i % 3]) for i in range(12)}
+        self.ids = sorted(self.photos)
+
+    def gate(self, res, base):
+        return logic.decide(self.photos, self.ids, res, base)
+
+    def full(self, edit="sh+100", **kw):
+        return {(i, edit): summ(**kw) for i in self.ids}
+
+    def test_partial_clipping_growth_fails_even_when_the_total_stays(self):
+        """A shift from white to a colour cast keeps the total clipping (old rule) but grows the partial kind."""
+        base = self.full(clipn_more=1.0, clipp_more=0.0)
+        res = self.full(clipn_more=1.0, clipp_more=0.0)
+        res[("p0", "sh+100")] = summ(clipn_more=0.0, clipp_more=1.0)
+        v, f, _, _ = self.gate(res, base)
+        self.assertEqual(v, logic.FAIL)
+        self.assertIn("partial", f[0])
+
+    def test_clipping_kinds_within_budget_pass(self):
+        base = self.full(clipn_more=1.0, clipp_more=0.2)
+        res = self.full(clipn_more=1.4, clipp_more=0.6)
+        self.assertEqual(self.gate(res, base)[0], logic.PASS)
+
+    def test_a_baseline_without_the_new_fields_is_not_judged(self):
+        res = self.full(clipp_more=5.0, halo=3.0, halo_cr=1.0)
+        self.assertEqual(self.gate(res, self.full())[0], logic.PASS)
+
+    def test_halo_growth_above_camera_raw_fails(self):
+        base = self.full(halo=1.0, halo_cr=1.2)
+        res = self.full(halo=1.0, halo_cr=1.2)
+        res[("p3", "sh+100")] = summ(halo=1.8, halo_cr=1.2)
+        v, f, _, _ = self.gate(res, base)
+        self.assertEqual(v, logic.FAIL)
+        self.assertIn("Halo90", f[0])
+
+    def test_halo_growth_below_camera_raws_passes(self):
+        base = self.full(halo=0.5, halo_cr=2.0)
+        res = self.full(halo=0.5, halo_cr=2.0)
+        res[("p3", "sh+100")] = summ(halo=1.4, halo_cr=2.0)
+        self.assertEqual(self.gate(res, base)[0], logic.PASS)
+
+    def test_median_halo_drift_fails_the_edit(self):
+        base = self.full(halo=1.0, halo_cr=1.0)
+        res = self.full(halo=1.3, halo_cr=1.0)
+        v, f, _, _ = self.gate(res, base)
+        self.assertEqual(v, logic.FAIL)
+        self.assertTrue(any(x.startswith("edit sh+100: median Halo90") for x in f))
+
+    def test_halo_closing_on_camera_raws_passes(self):
+        # Clarity: our band weaker than Camera Raw's; reaching it exactly is a gain, not a median drift
+        base = self.full(halo=0.5, halo_cr=2.0)
+        res = self.full(halo=2.0, halo_cr=2.0)
+        self.assertEqual(self.gate(res, base)[0], logic.PASS)
+
+    def test_halo_median_counts_each_photos_excess_above_camera_raw(self):
+        # half the photos stay well below Camera Raw, half climb above it: the median of the floored excess grows
+        base = {k: summ(halo=1.5 if i % 2 else 2.01, halo_cr=2.0) for i, k in enumerate(self.full())}
+        res = {k: summ(halo=1.5 if i % 2 else 2.4, halo_cr=2.0) for i, k in enumerate(self.full())}
+        v, f, _, _ = self.gate(res, base)
+        self.assertEqual(v, logic.FAIL)
+        self.assertTrue(any(x.startswith("edit sh+100: median Halo90") for x in f))
+
+    def test_a_run_with_a_baseline_but_no_comparisons_fails(self):
+        res = self.full()
+        v, f, _, _ = logic.decide(self.photos, self.ids, res, {}, compared=True)
+        self.assertEqual(v, logic.FAIL)
+        self.assertTrue(any("have no baseline" in x for x in f))
+
+    def test_portrait_blessed_but_not_measured_fails(self):
+        import portrait
+        m = {"band": 0.6, "sleeve": 7.0, "face": 45.0, "hair": 1.5, "head": 3.0, "chest": 3.0}
+        base = {"shc1/sh+100": {"ours": m, "cr": m}, "shc1/def": {"ours": m, "cr": m}}
+        f = portrait.decide({"shc1/def": {"ours": m, "cr": m}}, base)[0]
+        self.assertEqual(len(f), 1)
+        self.assertIn("shc1/sh+100", f[0])
+
+    def test_portrait_band_and_coarse_contrast(self):
+        import portrait
+        m = {"band": 0.6, "sleeve": 7.0, "face": 45.0, "hair": 1.5, "head": 3.0, "chest": 3.0}
+        cr = {"band": 0.0, "sleeve": 18.8, "face": 44.4, "hair": 2.9, "head": 4.2, "chest": 4.2}
+        base = {"shc1/sh+100": {"ours": m, "cr": cr}}
+        self.assertEqual(portrait.decide({"shc1/sh+100": {"ours": dict(m), "cr": cr}}, base)[0], [])
+        worse = dict(m, band=1.0, hair=1.2, sleeve=4.0)
+        f = portrait.decide({"shc1/sh+100": {"ours": worse, "cr": cr}}, base)[0]
+        self.assertEqual(len(f), 3)
+        self.assertTrue(any("band" in x for x in f) and any("hair" in x for x in f) and any("sleeve" in x for x in f))
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=1)
