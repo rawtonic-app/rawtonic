@@ -1736,7 +1736,7 @@ export function useEditorActions() {
         pathsToReset,
         openOrder
       )
-        .then((failed) => {
+        .then(async (failed) => {
           const reset = pathsToReset.filter((path) => !failed.includes(path));
           reset.forEach((path) => unsavedRecipes.delete(path));
           if (
@@ -1756,9 +1756,26 @@ export function useEditorActions() {
               useEditorStore.getState().adjustments
             );
             // Back to the camera's crop of its frame (src/utils/cameraCrop.ts).
-            const resetData = selectedImage.isRaw
+            const cropped = selectedImage.isRaw
               ? withCameraCrop(kept, selectedImage.cameraCrops, selectedImage.width, selectedImage.height)
               : kept;
+            // And to the lens default a never-edited RAW opens and exports
+            // with (the camera's data or its lensfun profile), read for the
+            // recipe the reset saved, as opening it does (useImageLoader).
+            const { path } = selectedImage;
+            const resetData = selectedImage.isRaw
+              ? await invoke<ImageMetadata>(Invokes.LoadMetadata, { path })
+                  .then((meta) =>
+                    withNeverEditedDefaults(cropped, meta?.adjustments ?? null, true, () =>
+                      invoke<CameraLens>(
+                        Invokes.GetCameraLensProfile,
+                        cameraLensRequest(path, meta?.adjustments ?? null)
+                      ).catch(() => null)
+                    )
+                  )
+                  .catch(() => cropped)
+              : cropped;
+            if (!isCurrentEditorImage(path)) return;
             // One undoable step, as in Capture One and Lightroom.
             debouncedSetHistory.flush();
             pushHistory(resetData, openOrder);
