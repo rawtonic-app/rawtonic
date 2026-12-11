@@ -317,6 +317,28 @@ class Mess1Rules(unittest.TestCase):
         res = self.full(halo=2.0, halo_cr=2.0)
         self.assertEqual(self.gate(res, base)[0], logic.PASS)
 
+    def test_halo_median_counts_each_photos_excess_above_camera_raw(self):
+        # half the photos stay well below Camera Raw, half climb above it: the median of the floored excess grows
+        base = {k: summ(halo=1.5 if i % 2 else 2.01, halo_cr=2.0) for i, k in enumerate(self.full())}
+        res = {k: summ(halo=1.5 if i % 2 else 2.4, halo_cr=2.0) for i, k in enumerate(self.full())}
+        v, f, _, _ = self.gate(res, base)
+        self.assertEqual(v, logic.FAIL)
+        self.assertTrue(any(x.startswith("edit sh+100: median Halo90") for x in f))
+
+    def test_a_run_with_a_baseline_but_no_comparisons_fails(self):
+        res = self.full()
+        v, f, _, _ = logic.decide(self.photos, self.ids, res, {}, compared=True)
+        self.assertEqual(v, logic.FAIL)
+        self.assertTrue(any("have no baseline" in x for x in f))
+
+    def test_portrait_blessed_but_not_measured_fails(self):
+        import portrait
+        m = {"band": 0.6, "sleeve": 7.0, "face": 45.0, "hair": 1.5, "head": 3.0, "chest": 3.0}
+        base = {"shc1/sh+100": {"ours": m, "cr": m}, "shc1/def": {"ours": m, "cr": m}}
+        f = portrait.decide({"shc1/def": {"ours": m, "cr": m}}, base)[0]
+        self.assertEqual(len(f), 1)
+        self.assertIn("shc1/sh+100", f[0])
+
     def test_portrait_band_and_coarse_contrast(self):
         import portrait
         m = {"band": 0.6, "sleeve": 7.0, "face": 45.0, "hair": 1.5, "head": 3.0, "chest": 3.0}

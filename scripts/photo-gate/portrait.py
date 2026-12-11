@@ -111,7 +111,13 @@ def references_missing(refs):
     bad = []
     if not (Path(refs) / MANIFEST).exists():
         return [f"portrait manifest {MANIFEST} missing (copy refs/portrait/ from the Mac mini's reference folder)"]
-    for pid, p in load(refs).items():
+    manifest = load(refs)
+    if not manifest:
+        return [f"portrait manifest {MANIFEST} lists no portrait"]
+    for pid, p in manifest.items():
+        if not p["raw_sha256"] or not p["edits"]:
+            bad.append(f"portrait {pid}: manifest lacks its raw row or its edits")
+            continue
         d = refs / "refs" / "portrait" / pid
         raw = next(iter(sorted(d.glob("raw.*"))), None)
         if raw is None:
@@ -184,6 +190,10 @@ def decide(now, base):
         if now:
             notes.append("portrait family: no blessed numbers yet (bless to start judging it)")
         return failures, notes
+    # a blessed edit that was not measured (incomplete manifest, render error) must not drop the check silently
+    for k in sorted(set(base) - set(now)):
+        failures.append(f"portrait {k}: blessed but not measured (manifest refs/portrait/portrait.tsv incomplete, "
+                        f"or its render failed)")
     for k, r in sorted(now.items()):
         b = base.get(k)
         if b is None:

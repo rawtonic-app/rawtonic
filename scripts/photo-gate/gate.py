@@ -763,8 +763,9 @@ def main():
     if a.holdout:
         verdict, failures, warnings, notes = holdout_verdict(photos, ids, results, baseline, a.release, split, commit)
     else:
-        verdict, failures, warnings, notes = logic.decide(photos, ids, results, base, partial=partial)
-        pf, pn = portrait.decide(pres, pbase)
+        verdict, failures, warnings, notes = logic.decide(photos, ids, results, base, partial=partial,
+                                                          compared=base_dir is not None and not own)
+        pf, pn = portrait.decide(pres, pbase if with_portrait else None)   # a partial run skips the portrait
         failures += pf
         notes += pn
         if pf and verdict != logic.FAIL:

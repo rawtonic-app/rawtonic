@@ -175,8 +175,9 @@ def median(v):
     return v[n // 2] if n % 2 else 0.5 * (v[n // 2 - 1] + v[n // 2])
 
 
-def decide(photos, ids, results, base, partial=False):
-    """Verdict of a validation run.
+def decide(photos, ids, results, base, partial=False, compared=False):
+    """Verdict of a validation run. compared: the run had a baseline to compare against, so every photo x edit
+    needs its baseline numbers (an empty `base` then means none were found, not that there is no baseline).
 
     results / base: {(id, edit): summary} where a summary holds at least `clip_pp`, optional `effect`
     and, in results, `worse_windows` (windows whose dE00 grew: dicts with kind, y, x, base, new,
@@ -189,7 +190,7 @@ def decide(photos, ids, results, base, partial=False):
         if r.get("error"):
             failures.append(f"{k[0]}/{k[1]}: {r['error']}")
     missing = [k for k in results if k not in base]
-    if missing and base:
+    if missing and (base or compared):
         failures.append(f"{len(missing)} photo x edits have no baseline (bless the set first): {sorted(missing)[:5]}")
     for name, members in sorted(strata(photos, ids).items()) if not partial else []:
         n = sum(1 for m in members if m in scored)
@@ -270,10 +271,10 @@ def decide(photos, ids, results, base, partial=False):
     for edit in sorted({k[1] for k in results if k[1] != "def"}):
         ks = [k for k in results if k[1] == edit and k in base and halo_excess(results[k]) is not None
               and halo_excess(base[k]) is not None and not results[k].get("error")]
-        # only a halo above Camera Raw's counts: a weaker band than Camera Raw's (Clarity) closing on it is a gain,
-        # and a missing effect is the effect rule's (median of max(0, x) = max(0, median of x))
-        hn, ho = median([halo_excess(results[k]) for k in ks]), median([halo_excess(base[k]) for k in ks])
-        hn, ho = (None if hn is None else max(0.0, hn)), (None if ho is None else max(0.0, ho))
+        # only a halo above Camera Raw's counts, per photo: a weaker band than Camera Raw's (Clarity) closing on it
+        # is a gain, and a missing effect is the effect rule's
+        hn = median([max(0.0, halo_excess(results[k])) for k in ks])
+        ho = median([max(0.0, halo_excess(base[k])) for k in ks])
         if hn is not None and ho is not None and hn - ho > HALO_MEDIAN_GROWTH:
             failures.append(f"edit {edit}: median Halo90 excess over Camera Raw {ho:+.2f} -> {hn:+.2f} L* "
                             f"(+{hn - ho:.2f} > {HALO_MEDIAN_GROWTH})")
