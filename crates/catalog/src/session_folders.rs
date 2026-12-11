@@ -332,16 +332,9 @@ impl Library {
             )
     }
 
-    /// `in_output_folder` for a path that is already canonical (as
-    /// `set_session_folder` reads the folder it is given): compared with
-    /// where the Output folders really are, so a link cannot lead past one.
-    /// Every folder the session had as Output counts, the current one too.
-    fn path_in_output_folder(&self, path: &Path) -> bool {
-        self.output_folder_holding(path).is_some()
-    }
-
-    /// The Output folder `path` is in or holds (as `path_in_output_folder`
-    /// compares them), where an Output folder exists: the one to name.
+    /// The Output folder holding an already canonical path, as used when
+    /// validating a new folder setting. Resolve links in the Output paths
+    /// so a link cannot lead past the check.
     fn output_folder_holding(&self, path: &Path) -> Option<PathBuf> {
         self.canonical_output_paths()
             .find(|folder| path.starts_with(folder))
