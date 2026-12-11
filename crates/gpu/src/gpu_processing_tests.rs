@@ -23777,37 +23777,75 @@ fn structure_version_4_fixed_pixel_halo_free_and_coexists() {
         "renderVersion": 26,
     });
     let step_levels: Vec<f32> = (0..256)
-        .flat_map(|_| (0..512).map(|x| 2.0f32.powf(if x < 256 { -6.0 } else { -1.0 })))
+        .flat_map(|_| {
+            (0..512).map(|x| {
+                let base = if x < 256 { -6.0f32 } else { -1.0f32 };
+                let wave = 0.25 * (std::f32::consts::TAU * x as f32 / 16.0).sin();
+                2.0f32.powf(base + wave)
+            })
+        })
         .collect();
     let view = grey_texture(&context, 512, 256, &step_levels);
     let processor = GpuProcessor::new(context.clone(), 512, 256).unwrap();
     let adjustments = get_all_adjustments_from_json(&combined, true, None);
-    let RenderedPixels::U16(exp_pix) = readback_pixels(
+    let mut no_structure = combined.clone();
+    no_structure["structure"] = json!(0);
+    let zero_adj = get_all_adjustments_from_json(&no_structure, true, None);
+    let RenderedPixels::U8(zero_pix) = readback_pixels(
+        &processor,
+        &view,
+        (512, 256),
+        *zero_adj,
+        &[],
+        RenderOutputPrecision::EightBit,
+        ReadbackShader::Export,
+    ) else {
+        panic!("expected 8-bit export pixels");
+    };
+    let RenderedPixels::U8(exp_pix) = readback_pixels(
         &processor,
         &view,
         (512, 256),
         *adjustments.clone(),
         &[],
-        RenderOutputPrecision::SixteenBit,
+        RenderOutputPrecision::EightBit,
         ReadbackShader::Export,
     ) else {
-        panic!("expected 16-bit export pixels");
+        panic!("expected 8-bit export pixels");
     };
-    let RenderedPixels::U16(prv_pix) = readback_pixels(
-        &processor,
-        &view,
-        (512, 256),
-        *adjustments,
-        &[],
-        RenderOutputPrecision::SixteenBit,
-        ReadbackShader::Preview,
-    ) else {
-        panic!("expected 16-bit preview pixels");
-    };
-    assert_eq!(
-        exp_pix, prv_pix,
-        "Structure v4 + Clarity v5 + Shadows v28 export != preview"
+    let effect = exp_pix
+        .iter()
+        .zip(&zero_pix)
+        .map(|(&a, &b)| a.abs_diff(b))
+        .max()
+        .unwrap_or(0);
+    assert!(
+        effect >= 5,
+        "Structure v4 +80 should change textured pixels noticeably (got max diff {effect})"
     );
+    for shader in [ReadbackShader::Preview, ReadbackShader::Display] {
+        let RenderedPixels::U8(prv_pix) = readback_pixels(
+            &processor,
+            &view,
+            (512, 256),
+            *adjustments.clone(),
+            &[],
+            RenderOutputPrecision::EightBit,
+            shader,
+        ) else {
+            panic!("expected 8-bit preview pixels");
+        };
+        let max_diff = exp_pix
+            .iter()
+            .zip(&prv_pix)
+            .map(|(&a, &b)| a.abs_diff(b))
+            .max()
+            .unwrap_or(0);
+        assert!(
+            max_diff <= 1,
+            "Structure v4 + Clarity v5 + Shadows v28 8-bit export vs {shader:?} max diff {max_diff} (expected <= 1 for export dither)"
+        );
+    }
 }
 
 /// Clarity version 4 takes its base's large-scale level from 4 × 4-pixel

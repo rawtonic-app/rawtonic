@@ -1,2 +1,2 @@
 ### Highlights
-- **Texture now keeps a consistent detail scale across image resolutions and avoids strong-edge halos.** New edits use a fixed-pixel, edge-aware two-scale detail filter so fine and medium texture respond the same on 12 MP and 60 MP photos, without dark rims beside high-contrast edges or black clipping on small dark details. Saved edits keep rendering as before.
+- **Texture now uses a fixed-pixel detail scale and suppresses wide halos at high-contrast edges.** New edits use a fixed-pixel, edge-aware two-scale detail filter so fine and medium texture keep a consistent scale across image resolutions and high-contrast edges no longer show wide dark rims. Existing edits keep their saved rendering.
