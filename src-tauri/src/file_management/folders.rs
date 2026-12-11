@@ -172,9 +172,10 @@ pub(super) fn session_root_exclusion(root: &Path) -> impl Fn(&Path) -> bool + '_
     let is_session_root = root
         .join(rawtonic_catalog::layout::SESSION_MANIFEST)
         .is_file();
-    let library = is_session_root
+    let output_excluded = is_session_root
         .then(|| rawtonic_catalog::Library::open(root).ok())
-        .flatten();
+        .flatten()
+        .map(|library| library.output_exclusion());
     move |path| {
         if !is_session_root {
             return false;
@@ -188,10 +189,9 @@ pub(super) fn session_root_exclusion(root: &Path) -> impl Fn(&Path) -> bool + '_
         };
         // Internal directory names are also filtered in sessionFolders.ts; Trash
         // and Output remain visible there as separate sources.
-        library
+        output_excluded
             .as_ref()
-            .is_some_and(|lib| lib.in_output_folder(path))
-            || (library.is_none() && first == "Output")
+            .map_or_else(|| first == "Output", |excluded| excluded(path))
             || matches!(
                 first.to_str(),
                 Some("Trash" | "masks" | "previews" | "smart-previews")
@@ -377,6 +377,7 @@ pub async fn get_pinned_folder_trees(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rawtonic_fs::Canonical;
     use std::fs;
 
     #[test]
@@ -386,7 +387,7 @@ mod tests {
         // Canonical, as the app opens sessions: on macOS the temp folder is
         // reached through the `/var` link, and `set_session_folder` stores
         // the folder it is given by its real path.
-        let session = temp.path().canonicalize().unwrap().join("Job");
+        let session = temp.path().canonical().unwrap().join("Job");
         let mut library = Library::create(&session, "Job", Mode::Session).unwrap();
         let output = session.join("Export/Web");
         fs::create_dir_all(&output).unwrap();
@@ -428,6 +429,45 @@ mod tests {
             4
         );
         assert_eq!(listed(&session), 4);
+    }
+
+    #[test]
+    fn session_root_remains_browsable_when_catalog_is_missing() {
+        use rawtonic_catalog::{Library, Mode, session_folders::FolderRole};
+        let temp = tempfile::tempdir().unwrap();
+        let session = temp.path().canonical().unwrap().join("Job");
+        let mut library = Library::create(&session, "Job", Mode::Session).unwrap();
+        let custom = session.join("Delivery/Web");
+        fs::create_dir_all(&custom).unwrap();
+        library
+            .set_session_folder(FolderRole::Output, &custom)
+            .unwrap();
+        drop(library);
+        fs::rename(
+            session.join("session.sqlite"),
+            temp.path().join("session.sqlite"),
+        )
+        .unwrap();
+        assert!(Library::open(&session).is_err());
+        let capture = session.join("Capture/portrait.dng");
+        let delivery = custom.join("portrait.jpg");
+        let default_output = session.join("Output/proof.jpg");
+        for file in [&capture, &delivery, &default_output] {
+            fs::write(file, "").unwrap();
+        }
+
+        let tree =
+            get_folder_tree_sync(session.to_string_lossy().into_owned(), vec![], false).unwrap();
+        assert_eq!(tree.image_count, 2);
+        assert!(tree.children.iter().any(|child| child.name == "Delivery"));
+        let excluded = session_root_exclusion(&session);
+        let listed: HashSet<_> = rawtonic_export::sidecars::sources_with_copies(&session)
+            .into_iter()
+            .map(|(image, _)| image)
+            .filter(|image| !excluded(image))
+            .collect();
+        assert_eq!(listed, HashSet::from([capture, delivery]));
+        assert!(!session.join("session.sqlite").exists());
     }
 
     #[test]
