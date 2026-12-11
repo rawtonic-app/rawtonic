@@ -22,7 +22,7 @@ Per photo x edit (CIEDE2000 on CIELAB D65):
   dL_bands             signed mean L* difference per 10-L* band of Camera Raw
   chg_*                (edits only) the same windows, classes and summary on the change measure: dE00 between
                        Lab(ours edit) - Lab(ours default) + Lab(Camera Raw default) and Lab(Camera Raw edit),
-                       so a base-image error of our default render does not hide or fake the edit's effect
+                       so a base-image error of our default render is not charged to the edit
                        (GATED1; notes: benchmark-results/c162d-2026-12-11). A pixel counts as reference
                        clipped where either Camera Raw render (edit or default) is; where either edit render
                        touches the sRGB boundary the absolute dE00 is kept (`change_de`).
@@ -442,11 +442,12 @@ def spots(ref, new_w, base_w, valid, change=None):
     new_lab, base_lab = to_lab(new_w), to_lab(base_w)
     d = grew(de2000(new_lab, ref.lab), de2000(base_lab, ref.lab))
     if change is not None:
-        # as worse_windows: an edit's pixel moved only by the smaller of its change-measure and absolute move
+        # as worse_windows: an edit's pixel got worse (better) only by the smaller move of the two measures when
+        # both got worse (better); where they disagree it did not move
         ref_def, new_def_lab, base_def_lab = change
         dc = grew(change_de(new_lab, new_w, new_def_lab, ref, ref_def),
                   change_de(base_lab, base_w, base_def_lab, ref, ref_def))
-        d = np.where(d >= 0, np.minimum(d, dc), np.maximum(d, dc))
+        d = np.where((d > 0) & (dc > 0), np.minimum(d, dc), np.where((d < 0) & (dc < 0), np.maximum(d, dc), 0))
         clipped = clipped | ref_def.ref_clipped
     d = np.where(valid, d, 0)
     out = []

@@ -126,6 +126,24 @@ class ChangeMeasure(unittest.TestCase):
         self.assertTrue(measure.worse_windows(base, base_only, 2.0, prefix="chg_") == [])
         self.assertTrue(all(w["measure"] == "change" for w in measure.worse_windows(base, both, 2.0, prefix="chg_")))
 
+    def spots(self, ours_def, base_edit, new_edit, cr_def, cr_edit):
+        ref, ref_def = measure.Reference(_grey(cr_edit)), measure.Reference(_grey(cr_def))
+        valid = np.ones(ref.lab.shape[:2], bool)
+        def_lab = measure.to_lab(measure.f32(_grey(ours_def)))
+        return measure.spots(ref, measure.f32(_grey(new_edit)), measure.f32(_grey(base_edit)), valid,
+                             (ref_def, def_lab, def_lab))
+
+    def test_an_edit_spot_needs_both_measures_to_agree(self):
+        # review r1: absolute better (0.50 -> 0.60 = Camera Raw's edit) but change worse (dark default): no spot
+        s = self.spots(0.25, 0.50, 0.60, 0.40, 0.60)
+        self.assertEqual([x for x in s if x["kind"] == "worse"], [])
+        # the other disagreement: change better, absolute worse
+        s = self.spots(0.25, 0.60, 0.50, 0.40, 0.60)
+        self.assertEqual([x for x in s if x["kind"] == "worse"], [])
+        # both worse: a spot
+        s = self.spots(0.40, 0.60, 0.80, 0.40, 0.60)
+        self.assertTrue([x for x in s if x["kind"] == "worse"])
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=1)
