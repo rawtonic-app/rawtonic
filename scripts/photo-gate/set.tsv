@@ -1,5 +1,7 @@
 # PGATE1 photo-gate set (frozen 2026-11-29). Source RAWs: raw.pixls.us (CC0-1.0), fetched by SHA-256.
 # split: val = scored by every gate run; holdN = holdout batch N, scored once at a release (holdout-log.tsv), then retired.
+# split chk (MESS1, 2026-12-11): the fit guard. VAUD2 photos (Camera Raw 19.0, audit only, never fitted) of camera models in no
+# other split, 12 per key band by sha1("mess1:"+id); scored with --split chk only for a final candidate (check-log.tsv).
 id	split	camera	raw_path	raw_sha256	ref_source	ref_w	ref_h	cr_lstar_p90	key	tags
 c000	val	leica/dlux4	Leica/D-LUX 4/L1010119.RWL	71e55de649611a0e4cdedf53793ec177f5c093c5258a2922e1581f021211bc59	vaud1	1200	801	85.6	high	backlit,dark,foliage
 c007	val	fujifilm/x100t	Fujifilm/X100T/DSCF0442.RAF	a12bb7fa3585b636b7fa487d767ba0ba1ae10fe6aaa74db4147dc0ec2b180a0a	vaud1	1200	800	81.5	mid	bright,xtrans
@@ -201,3 +203,39 @@ hc_dslra850_raw_so	hold3	sony/dslra850	Sony/DSLR-A850/RAW_SONY_A850.ARW	b33cba6c
 hc_eos5dmar_08.can	hold3	canon/eos5dmarkii	Canon/EOS 5D Mark II/08.canon.raw.cr2	12b3ad6aed9fbcd19ba3bfffcd0769aa5a041d610205eee840bf4b2c420dffae	bcolh1	900	600	81.1	mid	-
 hc_z50_dsc_04	hold3	nikon/z50	Nikon/Z 50/DSC_0441.NEF	b25081cf9adcd51fec020b6d227ff094bc0327cbd26d76bad7e1dee3fb4c034a	bcolh1	900	600	93.3	high	-
 hv_a7r4_1468	hold3	sony/ilce7rm4a	Sony/ILCE-7RM4A/uncompressed_14_bit.ARW	f0f597b984e3c307715d4b40937f47f0657fa3abcd629826da67a7421a226935	bcolh1	900	600	87.7	high	-
+r1204	chk	samsung/ex1	Samsung/EX1/SAM_5548.SRW	a084890fd9d7995ceb746c18ecf5be48c95baf14286d5c0c480cc3daa25f3e37	vaud2	1200	900	89.7	high	-
+r1342	chk	nikon/1j5	Nikon/1 J5/20151027-10431071-NIKON_1_J5.nef	56efc4f426fa489383a967102c6d30fa9d6b198ca0484c4725c91f0b0d47c063	vaud2	1200	800	72.2	mid	-
+r1358	chk	canon/powershots100	Canon/PowerShot S100/CRW_1369.DNG	b299ea73df723cb13f9c4816f4301f6cd33d14e0193526469b3c50f413644f6c	vaud2	901	1200	66.5	low	-
+r1564	chk	microsoft/lumia950xldualsim	Microsoft/Lumia 950 XL Dual SIM/Microsoft_-_Lumia_950XL.dng	b941427cea25c3e3b6136f143adfc514fede9854e5ab3f84a8ebacc95c4f1731	vaud2	1200	900	46.1	low	-
+r1639	chk	hasselblad/h5d50c	Hasselblad/H5D-50c/20151114_CCSG_on_Hasselblad_H5D50c-0017.fff	1aad9319fcbab81b851a74c3eeaa2a07fc5013bf2c4e272fd31d6419b6b9adb0	vaud2	1200	899	78.6	mid	-
+r1850	chk	panasonic/dmcgm5	Panasonic/DMC-GM5/P1080762.RW2	17d185986af3944a670b61cb79c4fb85b83686aa1f61b13f6f5d3994baefb2cf	vaud2	1200	901	56.0	low	-
+r2128	chk	canon/powershotsx30is	Canon/PowerShot SX30 IS/CRW_0763.DNG	b81ee66a4f9e37b7c72214ebbb9cbbcb6b5af081a6af51e81e7277e2c04f5d4f	vaud2	1200	900	78.0	mid	-
+r2206	chk	google/pixel2xl	Google/Pixel 2 XL/IMG_20180109_080629.dng	5541093a369f0487fef92bcd1f5fef1be6e4e3cec2aa4d52ad38d2211f3309d7	vaud2	1200	899	89.1	high	-
+r2317	chk	leica/mtyp240	Leica/M (Typ 240)/ADG_RPUsubmit_compressed_L1006373.DNG	bf35a4da121f853cb644253b69515b441748f95fcbd6fdea2de025a76e6c24cd	vaud2	1200	802	77.0	mid	-
+r2401	chk	pentax/645d	Pentax/645D/645D2839.DNG	7cfa4a6b3fc459157b0be94effaf98136027b1182dac7da0f91e29987ab6ae6c	vaud2	1200	899	78.9	mid	-
+r2457	chk	huawei/pralx1	HUAWEI/PRA-LX1/IMG_20180330_171432.dng	2fca99ebc7e9ae7a79e86d4706ae2c6b6aab8063693c44aa6a89cb447feab429	vaud2	1200	899	80.7	mid	-
+r2851	chk	hasselblad/h3d	Hasselblad/H3D/A9391120.3FR	34fdb93cb215e4f419ae0f7252c57b881fa381003124b4f9c143d27741f211b3	vaud2	1200	900	82.1	high	-
+r2979	chk	fujifilm/gfx50r	Fujifilm/GFX 50R/2019-01-24-14-03-03_DSCF1317_c9ab436f1532b532976eec431f0e4db7e9f2b8e2.raf	35109fc20a849026c43c47674902431ef5a2d54b09b616995263dc75df17912f	vaud2	1200	900	71.5	mid	-
+r3204	chk	leica/q2	Leica/Q2/L1000750.DNG	a71f98405e9e9c1e4ac0f2d2e6c52d65daae3234fc0a9f6eed2a84ee4ce794ad	vaud2	1200	801	68.6	low	-
+r3296	chk	canon/powershotsx220hs	Canon/PowerShot SX220 HS/CRW_7733.DNG	a4363d0ad891327d5a48ac0a1f09dd28e7fbbba6e48cb48079c35a6bdbdace7a	vaud2	1200	900	83.7	high	-
+r3381	chk	nikon/coolpixp1000	Nikon/COOLPIX P1000/DSCN1113.NRW	1d9470ee083f914e51aa0be782161b432f27f87dbef551a59ec435f5dbc289dd	vaud2	1200	900	51.9	low	-
+r3478	chk	sony/ilce7rm4	Sony/ILCE-7RM4/DSC00395.ARW	04918dfe85dc1da51f875d22030f39776e99ffa2af3d210b83659933234688fa	vaud2	1200	800	98.3	high	-
+r3874	chk	hasselblad/x1dii50c	Hasselblad/X1D II 50C/x1d-II-sample-02.fff	8c2451b3478fb529b4e9bd51ed3267999ce26eb1fcb5c3b93c3ae7bc56267794	vaud2	1200	899	82.1	high	-
+r3900	chk	phaseone/iq4150mp	Phase One/IQ4 150MP/IQ4_150MP_L_14.iiq	c8c94e41b39416ef2535280e1022d040fb9a60bd4fba804cc3db36cc7082b855	vaud2	1200	900	98.0	high	-
+r4099	chk	huawei/anelx1	HUAWEI/ANE-LX1/IMG_20200920_112515.dng	0efb67add448d20a82912e465f98e2be9ddb7cae87485e4905ef1cd2a9aa3ce6	vaud2	1200	899	93.8	high	-
+r4220	chk	phaseone/h25	Phase One/H 25/H25_Outdoor_.IIQ	672a1bf9c2b9b43484f0549ce23a6bf8963efd4338cbc08592a2694c8a463eb6	vaud2	1200	901	72.2	mid	-
+r4354	chk	blackmagic/blackmagicpocketcinemacamera4k	Blackmagic/Blackmagic Pocket Cinema Camera 4k/4k_DCI_uncompressed.dng	a5c06d82b458da23965a04ab53277369e3cb01ee1dfc4130cda56f8f21dee9f7	vaud2	1200	633	99.6	high	-
+r5140	chk	hasselblad/l2d20c	Hasselblad/L2D-20c/DJI_0023.DNG	dbe98cb202f884ff11e0144899613b26d33cf9cddd9f1a62226f4352397f18e4	vaud2	1200	899	91.6	high	-
+r5222	chk	canon/canonpowershotelph180	Canon/Canon PowerShot ELPH 180/CRW_0334.DNG	4c7d64cae816ac6b4cbbea506e6af47ed9b8f23044be8a21075fe339b0332225	vaud2	1200	900	78.9	mid	-
+r5495	chk	nikon/coolpixp7700	Nikon/Coolpix P7700/2021-01-09-112815.NRW	559aaf6616e092b363e72bb36422c4d1c024da3c0d4ba582126fa16d42e96cb8	vaud2	1200	900	91.6	high	-
+r6261	chk	samsung/galaxys22ulra	Samsung/Galaxy S22 Ulra/20221225_114402.dng	53e7f83a94c965495ba32d3ea6021ef08ed02244ce64d111d1329bbd01fd5581	vaud2	1200	900	51.0	low	-
+r6457	chk	canon/eoskissf	Canon/EOS Kiss F/IMG_7072.CR2	12402b46f3cfaa66a671c7b6524c741dd17d6a2add3bc6cc41dcaf1570b0e722	vaud2	1200	800	31.8	low	-
+r6697	chk	samsung/galaxys23	Samsung/Galaxy S23/20230414_115131.dng	1c04574f32b5a139922f075291c52018b89d9981ee155a16958a231c1fdbb067	vaud2	1200	900	65.3	low	-
+r7104	chk	samsung/galaxys23ultra	Samsung/Galaxy S23 Ultra/20231214_130645.dng	e53a7b2afd6f2e298ca9343c2e7411f321e4329ae0132c4f615aa22b72d09986	vaud2	1200	900	48.8	low	-
+r753	chk	leica/m9	Leica/M9/L1049390.DNG	d1d162fce62210b8951c862189a6098329b5163b7f7492dc397c6e53bba04239	vaud2	1200	798	75.2	mid	-
+r7725	chk	panasonic/dcs1rm2	Panasonic/DC-S1RM2/P1000454.RW2	0fde3176fd98214f64d5d472162d47f7146267c29f39eb8f3dd2351bc60158d0	vaud2	799	1200	29.7	low	-
+r7827	chk	sony/ilce1m2	SONY/ILCE-1M2/A1_07626_uncompressed_full_frame.ARW	7def3c8d80537f79af199052c6e13d86750203122dcb94888ada65291dabb793	vaud2	1200	800	65.4	low	-
+r8070	chk	minolta/alphasweetdigital	KONICA MINOLTA/ALPHA SWEET DIGITAL/PICT1038.MRW	cad52fa1585f374ad7710d353295a7b8e3d9e148ad441d67d492010ef32dc5a5	vaud2	1200	798	80.0	mid	-
+r8090	chk	fujifilm/gfx100rf	FUJIFILM/GFX100RF/DSCF0075.RAF	dad07d5635a5ad6ffd169657a333de7258a87ab18689945540832e28bff85586	vaud2	1200	900	80.1	mid	-
+r924	chk	nikon/d300	Nikon/D300/MMC_2821.NEF	8b989f53c96995f7014ddd16124530cf6d8f3341ea9570d6312d9da1eb0a117a	vaud2	1200	797	95.0	high	-
+r970	chk	blackmagic/ursa4k	Blackmagic/URSA 4K/Blackmagic URSA_1_1999-12-31_2153_C0003_000001.dng	851f4d470d9bf18ef5429f40a257e2ce07a73c9329dfc0ee7e522c2f6a93d5bb	vaud2	1200	648	50.3	low	-

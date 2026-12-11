@@ -145,5 +145,32 @@ class ChangeMeasure(unittest.TestCase):
         self.assertTrue([x for x in s if x["kind"] == "worse"])
 
 
+@unittest.skipIf(measure is None, "needs numpy and OpenCV (the gate's venv)")
+class Mess1Measures(unittest.TestCase):
+    """MESS1: Halo90 sees a band an edit draws beside an edge, not an even lift; clipping kinds."""
+
+    def test_halo90_band_beside_an_edge(self):
+        yy, xx = np.mgrid[0:H, 0:W].astype(np.float32)
+        # vertical edges every 200 px: dark (L* ~ 20) and light (L* ~ 70) stripes
+        dark = ((xx // 200) % 2 == 0)
+        L_def = np.where(dark, 20.0, 70.0).astype(np.float32)
+        valid = np.ones((H, W), bool)
+        prof = measure.edge_profiles(L_def, valid, measure.halo_seed("t"))
+        even = np.where(dark, 10.0, 2.0).astype(np.float32)     # an even lift of each side
+        self.assertLess(measure.halo90(prof, L_def, even), 0.5)
+        dist = np.minimum(xx % 200, 200 - xx % 200)            # px to the nearest edge
+        band = even - np.where(dark & (dist < 12), 6.0, 0.0)   # the lift drops in a 12 px band beside each edge
+        self.assertGreater(measure.halo90(prof, L_def, band), 3.0)
+
+    def test_clip_kinds(self):
+        rgb = np.array([[[1.0, 1.0, 1.0], [1.0, 0.5, 0.2], [1.0, 1.0, 0.3], [0.9, 0.9, 0.9]]], np.float32)
+        n, p = measure.clip_kinds(rgb)
+        self.assertEqual(n.tolist(), [[True, False, False, False]])
+        self.assertEqual(p.tolist(), [[False, True, True, False]])
+        ref = measure.Reference(np.rint(rgb * 65535).astype(np.uint16))
+        self.assertEqual(ref.clip_n.tolist(), n.tolist())
+        self.assertEqual(ref.clip_p.tolist(), p.tolist())
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=1)
