@@ -247,7 +247,7 @@ def _metrics_cached(rdir, pid, reg_key, edits, refs, reg):
                 summ[e].get("render_sha256") == sha256_file(rdir / pid / f"{e}.png")
                 and summ[e].get("ref_sha256") == sha256_file(refs / "refs" / pid / f"{e}.png") for e in edits):
             d = np.load(cache)
-            wins = {e: {k: d[f"{e}__{k}"] for k in ("all", "hi", "sh", "refclip")} for e in summ}
+            wins = {e: {k.split("__", 1)[1]: d[k] for k in d.files if k.split("__", 1)[0] == e} for e in summ}
             return summ, wins
     mx, my, valid = measure.maps(reg)
     crs = {e: measure.Reference(measure.load16(refs / "refs" / pid / f"{e}.png")) for e in edits}
@@ -270,7 +270,7 @@ def _metrics_cached(rdir, pid, reg_key, edits, refs, reg):
 
 def registration(rdir, pid, refs):
     import measure
-    p = rdir / pid / f"registration-v{measure.METRIC_VERSION}.json"
+    p = rdir / pid / f"registration-v{measure.REG_VERSION}.json"
     inputs = [sha256_file(rdir / pid / "def.png"), sha256_file(refs / "refs" / pid / "def.png")]
     if p.exists():
         reg = json.loads(p.read_text())
@@ -314,39 +314,63 @@ def measure_photo(job):
         bmx, bmy, _ = measure.maps(base_reg)
         nmx, nmy, _ = measure.maps(reg)
         win, ys, xs = measure.window_grid(base_reg["ref"][1], base_reg["ref"][0])
+        def_unchanged = nsum["def"]["render_sha256"] == bsum["def"]["render_sha256"]
+        ref_def = measure.Reference(measure.load16(refs / "refs" / pid / "def.png"))
+        def_labs = None
         for e in edits:
             s = dict(nsum[e])
             s["unchanged"] = s["render_sha256"] == bsum[e]["render_sha256"]
-            ww = measure.worse_windows(bwin[e], nwin[e])
+            # the neutral render is judged absolutely, every edit on the change measure (its change from our
+            # default against Camera Raw's change from its default, GATED1); the absolute windows of an edit
+            # are kept as information
+            prefix = "" if e == "def" else "chg_"
+            ww = measure.worse_windows(bwin[e], nwin[e], prefix=prefix)
             for w in ww:
                 w["py"], w["px"] = ys[w["y"]], xs[w["x"]]
             s["worse_windows"] = ww
-            s["better_windows"] = measure.better_windows(bwin[e], nwin[e])
+            s["better_windows"] = measure.better_windows(bwin[e], nwin[e], prefix=prefix)
+            if prefix:
+                aw = [w for w in measure.worse_windows(bwin[e], nwin[e], limit=logic.WINDOW_REGRESSION)
+                      if not w["ref_clipped"]]
+                for w in aw:
+                    w["py"], w["px"] = ys[w["y"]], xs[w["x"]]
+                s["abs_worse_windows"] = aw[:20]
+                s["abs_worse_count"] = len(aw)
             if moved:
                 s["geometry_moved"] = shift
             elif shift is None:
                 s["geometry_unchecked"] = structured
             s.update(_unregistered(reg))
             out["results"][e] = s
-            if s["unchanged"]:
+            if s["unchanged"] and (def_unchanged or not prefix):
                 continue
-            ref = measure.Reference(measure.load16(refs / "refs" / pid / f"{e}.png"))
+            ref = ref_def if e == "def" else measure.Reference(measure.load16(refs / "refs" / pid / f"{e}.png"))
             cr = measure.f32(ref.rgb16)
             nw = measure.warp(measure.load16(new_dir / pid / f"{e}.png"), nmx, nmy)
             bw = measure.warp(measure.load16(base_dir / pid / f"{e}.png"), bmx, bmy)
             _, _, valid = measure.maps(reg)
-            sp = measure.spots(ref, nw, bw, valid)
+            change = None
+            if prefix:
+                if def_labs is None:
+                    def_labs = (measure.to_lab(measure.warp(measure.load16(new_dir / pid / "def.png"), nmx, nmy)),
+                                measure.to_lab(measure.warp(measure.load16(base_dir / pid / "def.png"), bmx, bmy)))
+                change = (ref_def, *def_labs)
+                s["abs_worse_spots"] = sum(1 for x in measure.spots(ref, nw, bw, valid)
+                                           if x["kind"] == "worse" and x["area"] >= logic.SPOT_FAIL_PX
+                                           and not x["ref_clipped"])
+            sp = measure.spots(ref, nw, bw, valid, change)
             # every worse spot is judged; better ones are counted and the largest 20 listed
             s["spots"] = [x for x in sp if x["kind"] == "worse"] + [x for x in sp if x["kind"] == "better"][:20]
             s["better_spots"] = sum(x["kind"] == "better" for x in sp)
             shots = [(w, w["py"], w["px"], win, f"{w['kind']}_{w['y']}_{w['x']}", w["new"], w["base"])
-                     for w in ww if w["new"] - w["base"] > logic.WINDOW_REGRESSION][:3]
+                     for w in ww if logic.grew(w) > logic.WINDOW_REGRESSION][:3]
             shots += [(sp, sp["py"] + sp["h"] // 2 - win // 2, sp["px"] + sp["w"] // 2 - win // 2, win,
                        f"spot_{sp['py']}_{sp['px']}", None, None)
                       for sp in s["spots"] if sp["kind"] == "worse"][:2]
             for item, y0, x0, size, tag, vn, vb in shots:
                 name = f"{pid}_{e}_{tag}.png"
-                labels = ([f"this change {vn:.1f}", f"baseline {vb:.1f}"] if vn is not None
+                tag = " (change measure)" if prefix else ""
+                labels = ([f"this change {vn:.1f}{tag}", f"baseline {vb:.1f}"] if vn is not None
                           else [f"this change (spot {item['area']} px, +{item['peak']:.0f})", "baseline"])
                 strip = measure.crop_strip([nw, bw, cr], labels + ["Camera Raw"], max(0, y0), max(0, x0), size)
                 cv2.imwrite(str(Path(crops_dir) / name), strip)
@@ -383,14 +407,15 @@ def write_report(path, head, verdict, failures, warnings, notes, results, base, 
     rows = []
     for k, r in results.items():
         for w in r.get("worse_windows", []):
-            rows.append((w["new"] - w["base"], k, w))
+            rows.append((L.grew(w), k, w))
     rows.sort(key=lambda t: -t[0])
-    lines += ["", "## Worst windows (this change minus baseline, dE00)", "",
+    lines += ["", "## Worst windows (this change minus baseline, dE00; edits on the change measure)", "",
               "| Δ | photo / edit | kind | window (row, col px) | baseline | now | ref. clipped | crop |",
               "|---|---|---|---|---|---|---|---|"]
     for d, k, w in rows[:40]:
         crop = f"[crop](crops/{w['crop']})" if w.get("crop") else ""
-        lines.append(f"| +{d:.2f} | {k[0]} / {k[1]} | {w['kind']} | {w.get('py')}, {w.get('px')} | {w['base']:.2f} | "
+        kind = w["kind"] + (" (change)" if w.get("measure") == "change" else "")
+        lines.append(f"| +{d:.2f} | {k[0]} / {k[1]} | {kind} | {w.get('py')}, {w.get('px')} | {w['base']:.2f} | "
                      f"{w['new']:.2f} | {'yes' if w['ref_clipped'] else ''} | {crop} |")
     sp = [(k, x) for k, r in results.items() for x in r.get("spots", [])]
     lines += ["", "## Spots (connected areas >= 25 px whose dE00 to Camera Raw, smoothed 1.5 px, moved >= 5 from the baseline's)", "",
@@ -401,8 +426,11 @@ def write_report(path, head, verdict, failures, warnings, notes, results, base, 
         lines.append(f"| {x['kind']} | {k[0]} / {k[1]} | {x['area']} | {x['peak']:.1f} | {x['py']}, {x['px']} | "
                      f"{'yes' if x['ref_clipped'] else ''} | {crop} |")
     lines += ["", "## Per edit (medians over the photos; baseline → now)", "",
-              "| edit | photos | changed | median dE00 | worst window | highlights | shadows | clip pp | parity | effect |",
-              "|---|---|---|---|---|---|---|---|---|---|"]
+              "Change measure (edits are judged on it): dE00 between our edit's change from our default render, put on "
+              "Camera Raw's default, and Camera Raw's edit. Absolute: our edit against Camera Raw's edit.", "",
+              "| edit | photos | changed | change median | change worst window | median dE00 | worst window | "
+              "highlights | shadows | clip pp | parity | effect |",
+              "|---|---|---|---|---|---|---|---|---|---|---|---|"]
     for edit in sorted({k[1] for k in results}, key=lambda e: (e != "def", e)):
         ks = [k for k in results if k[1] == edit and not results[k].get("error")]
 
@@ -414,9 +442,24 @@ def write_report(path, head, verdict, failures, warnings, notes, results, base, 
         par_n = sum(L.parity(results[k]) for k in ks)
         par_b = sum(L.parity(base[k]) for k in ks if k in base)
         changed = sum(not results[k].get("unchanged") for k in ks)
-        lines.append(f"| {edit} | {len(ks)} | {changed} | {pair('median')} | {pair('worst_window')} | {pair('mean_hi')} | "
+        chg = (f"{pair('chg_median')} | {pair('chg_worst_window')}" if edit != "def" else "– | –")
+        lines.append(f"| {edit} | {len(ks)} | {changed} | {chg} | {pair('median')} | {pair('worst_window')} | {pair('mean_hi')} | "
                      f"{pair('mean_sh')} | {pair('clip_pp')} | {par_b if base else ''}{' → ' if base else ''}{par_n} | "
                      f"{pair('effect', 3) if edit != 'def' else ''} |")
+    absw = [(w["new"] - w["base"], k, w) for k, r in results.items() for w in r.get("abs_worse_windows", [])]
+    absw.sort(key=lambda t: -t[0])
+    n_abs = sum(r.get("abs_worse_count", 0) for r in results.values())
+    n_abs_spots = sum(r.get("abs_worse_spots", 0) for r in results.values())
+    lines += ["", "## Absolute measure of edits (information, not judged)", "",
+              "The gate before GATED1 judged edits on these numbers: our edit against Camera Raw's edit, so a "
+              "base-image error of our default render counts too.", "",
+              f"Windows more than {L.WINDOW_REGRESSION} dE00 further from Camera Raw than in the baseline (not reference "
+              f"clipped): {n_abs} in {sum(1 for r in results.values() if r.get('abs_worse_count'))} photo x edits; "
+              f"spots >= {L.SPOT_FAIL_PX} px: {n_abs_spots}.", "",
+              "| Δ | photo / edit | kind | window (row, col px) | baseline | now |", "|---|---|---|---|---|---|"]
+    for d, k, w in absw[:20]:
+        lines.append(f"| +{d:.2f} | {k[0]} / {k[1]} | {w['kind']} | {w.get('py')}, {w.get('px')} | {w['base']:.2f} | "
+                     f"{w['new']:.2f} |")
     lines += ["", "## Signed L* difference to Camera Raw per 10-L* band (median over the photos, now)", "",
               "| edit | " + " | ".join(f"{10 * b}–{10 * b + 10}" for b in range(10)) + " |", "|---" * 11 + "|"]
     for edit in sorted({k[1] for k in results}, key=lambda e: (e != "def", e)):
@@ -664,12 +707,12 @@ def holdout_verdict(photos, ids, results, baseline, release, split, commit):
 
 def bless(refs, rdir, commit, cli_sha, results):
     keep = ("median", "p95", "mean_hi", "mean_sh", "worst_window", "clip_pp", "refclip_pct", "effect", "effect_err",
-            "render_sha256")
+            "chg_median", "chg_p95", "chg_worst_window", "render_sha256")
     data = {"commit": commit, "cli_sha256": cli_sha, "hardware": hardware(),
             "set_sha256": sha256_file(logic.SET_TSV), "edits_sha256": sha256_file(logic.EDITS_TSV),
             "date": dt.date.today().isoformat(),
             "renders": {f"{k[0]}/{k[1]}": {f: (round(r[f], 4) if isinstance(r.get(f), float) else r.get(f))
-                                           for f in keep} for k, r in sorted(results.items())}}
+                                           for f in keep if f in r} for k, r in sorted(results.items())}}
     tmp = logic.BASELINE.with_suffix(".part")
     tmp.write_text(json.dumps(data, indent=1, sort_keys=True) + "\n")
     os.replace(tmp, logic.BASELINE)

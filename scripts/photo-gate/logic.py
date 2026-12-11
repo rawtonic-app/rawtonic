@@ -8,6 +8,15 @@ gate (notes: reference/rawmakase-testing-2026-11-29.md), our own numbers: a wind
 only: a photo x edit fails where it clips MORE than Camera Raw (pixels clipped in ours and not in Camera Raw's);
 clipping less where Camera Raw clips is a note (a change that brings an out-of-gamut orange back inside sRGB
 is not a regression, PGTRI1 2026-11-29).
+
+The neutral render (`def`) is judged on its absolute distance to Camera Raw. Every slider edit is judged on its
+effect (GATED1, 2026-12-11): a window, spot or photo median of an edit counts as worse only where it got worse
+on the change measure (our edit's change from our default render against Camera Raw's change from its default)
+AND on the absolute measure. A per-camera base-image error alone (absolute worse, effect right: C162D) does not
+turn an edit red, nor does a changed default render under an edit that compresses tones (change measure worse,
+photo unchanged or closer: SONYWB1, SHC2). The measurement marks those windows `measure: change`; the absolute
+windows of edits are reported as information. Clipping and the effect ratio are judged as before (an edit's
+extra clipping is a defect whatever the default render does). Budgets: notes benchmark-results/gated1-2026-12-11.
 """
 import csv
 import json
@@ -19,13 +28,15 @@ EDITS_TSV = HERE / "edits.tsv"
 BASELINE = HERE / "baseline.json"
 HOLDOUT_LOG = HERE / "holdout-log.tsv"
 
-# Regression budgets (the gate fails beyond them).
+# Regression budgets (the gate fails beyond them); for edits on the change measure, for `def` absolute.
 WINDOW_REGRESSION = 2.0      # dE00 a window (all pixels, highlights or shadows) may get worse
 CLIP_REGRESSION_PP = 0.5     # percentage points of extra clipping (we clip, Camera Raw does not) a photo x edit may gain
 EFFECT_MIN = 0.8             # an edit must keep this share of Camera Raw's effect (median over the photos)
 EFFECT_RATCHET = 0.05        # an edit already below EFFECT_MIN may not lose more than this
 SPOT_FAIL_PX = 100           # a connected area (reference px) this large moving >= 5 dE00 further from Camera Raw fails
 SPOT_WARN_PX = 25            # from this size it is listed (measure.SPOT_MIN_PX)
+MEDIAN_REGRESSION = 1.0      # dE00 an edit's photo median may get worse on both the change and the absolute measure
+                             # (a broad drift no window shows: TONEC1 v29's c193 +1.7/+1.9; accepted changes <= 0.52)
 MIN_STRATUM = 3              # fewer scored photos in a stratum = inconclusive = fail
 # Parity budgets (reported, not gated): RAWmakase's "matches Camera Raw" bar.
 PARITY_MEDIAN = 2.0
@@ -137,24 +148,34 @@ def decide(photos, ids, results, base, partial=False):
         b = base[k]
         groups = {}
         for w in r.get("worse_windows", []):
-            if w["new"] - w["base"] > WINDOW_REGRESSION:
+            if grew(w) > WINDOW_REGRESSION:
                 groups.setdefault((w["kind"], bool(w.get("ref_clipped"))), []).append(w)
         for (kind, clipped), ws in sorted(groups.items()):
-            w = max(ws, key=lambda x: x["new"] - x["base"])
-            msg = (f"{k[0]}/{k[1]}: {len(ws)} {KIND[kind]} window{'s' if len(ws) > 1 else ''} more than "
-                   f"{WINDOW_REGRESSION} dE00 further from Camera Raw, worst ({w.get('py', w['y'])},{w.get('px', w['x'])}) "
-                   f"{w['base']:.2f} -> {w['new']:.2f} (+{w['new'] - w['base']:.2f})")
+            w = max(ws, key=grew)
+            chg = w.get("measure") == "change"
+            msg = (f"{k[0]}/{k[1]}: {len(ws)} {KIND[kind]}{' change-measure' if chg else ''} "
+                   f"window{'s' if len(ws) > 1 else ''} more than {WINDOW_REGRESSION} dE00 further from Camera Raw"
+                   f"{' on both measures' if chg else ''}, worst ({w.get('py', w['y'])},{w.get('px', w['x'])}) "
+                   f"{w['base']:.2f} -> {w['new']:.2f} (+{grew(w):.2f}"
+                   + (" counted: the smaller of the change and absolute growth" if chg else "") + ")")
             soft = clipped or r.get("unregistered") is not None
             (warnings if soft else failures).append(msg + (" [reference clipped]" if clipped else "") + _unreg(r))
         for sp in r.get("spots", []):
             if sp["kind"] != "worse" or sp["area"] < SPOT_WARN_PX:
                 continue
             msg = (f"{k[0]}/{k[1]} spot of {sp['area']} px at ({sp['py']},{sp['px']}) up to +{sp['peak']:.1f} dE00 "
-                   "further from Camera Raw")
+                   "further from Camera Raw" + ("'s change (change measure)" if k[1] != "def" else ""))
             if sp["area"] >= SPOT_FAIL_PX and not sp["ref_clipped"] and r.get("unregistered") is None:
                 failures.append(msg)
             else:
                 warnings.append(msg + (" [reference clipped]" if sp["ref_clipped"] else "") + _unreg(r))
+        if k[1] != "def" and r.get("chg_median") is not None and b.get("chg_median") is not None:
+            dm, da = r["chg_median"] - b["chg_median"], r["median"] - b["median"]
+            if min(dm, da) > MEDIAN_REGRESSION:
+                msg = (f"{k[0]}/{k[1]}: median {b['chg_median']:.2f} -> {r['chg_median']:.2f} dE00 on the change measure "
+                       f"(+{dm:.2f}), {b['median']:.2f} -> {r['median']:.2f} absolute (+{da:.2f}): more than "
+                       f"{MEDIAN_REGRESSION} further from Camera Raw on both")
+                (warnings if r.get("unregistered") is not None else failures).append(msg + _unreg(r))
         dc = clip_more(r) - clip_more(b)
         if dc > CLIP_REGRESSION_PP:
             msg = (f"{k[0]}/{k[1]} clips where Camera Raw does not: {clip_more(b):.2f} -> {clip_more(r):.2f} pp "
@@ -190,6 +211,12 @@ def decide(photos, ids, results, base, partial=False):
     else:
         verdict = PASS
     return verdict, failures, warnings, notes
+
+
+def grew(w):
+    """How much a worse window counts: for an edit the smaller of its growth on the change and the absolute
+    measure (`measure.worse_windows`), else its growth."""
+    return w.get("grew", w["new"] - w["base"])
 
 
 def clip_more(s):

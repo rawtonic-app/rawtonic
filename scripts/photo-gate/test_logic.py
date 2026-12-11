@@ -71,6 +71,36 @@ class Decide(unittest.TestCase):
             self.assertEqual((v, f), (logic.PASS, []))
             self.assertEqual(len(w), 0 if s[0]["kind"] == "better" else 1)
 
+    def test_edit_window_on_the_change_measure_is_named(self):
+        res = self.full("exph")
+        w = dict(window(3.0, 5.5), measure="change", grew=2.2)
+        res[("p0", "exph")] = summ(worse=[w])
+        v, f, _, _ = self.run_gate(res, self.full("exph"))
+        self.assertEqual(v, logic.FAIL)
+        self.assertIn("p0/exph: 1 whole change-measure window", f[0])
+
+    def test_edit_window_counts_by_the_smaller_growth(self):
+        # change measure +2.5, absolute only +1.9 (SHC2's h2_office208): not a regression
+        res = self.full("exph")
+        res[("p0", "exph")] = summ(worse=[dict(window(2.0, 4.5), measure="change", grew=1.9)])
+        self.assertEqual(self.run_gate(res, self.full("exph"))[:2], (logic.PASS, []))
+
+    def test_edit_median_drift_fails_only_when_both_measures_drift(self):
+        base = self.full("exph", chg_median=1.0)
+        res = self.full("exph", chg_median=1.0)
+        res[("p1", "exph")] = summ(chg_median=2.2, median=2.2)          # TONEC1 v29's c193: broad drift
+        v, f, _, _ = self.run_gate(res, base)
+        self.assertEqual(v, logic.FAIL)
+        self.assertIn("p1/exph: median", f[0])
+        for chg, ab in ((2.2, 1.5), (1.5, 2.2), (0.5, 4.0)):            # one measure only: base image or compression
+            res[("p1", "exph")] = summ(chg_median=chg, median=ab)
+            self.assertEqual(self.run_gate(res, base)[:2], (logic.PASS, []), (chg, ab))
+
+    def test_default_render_has_no_median_budget(self):
+        res = self.full()
+        res[("p1", "def")] = summ(median=3.0)
+        self.assertEqual(self.run_gate(res, self.full())[0], logic.PASS)
+
     def test_unregistered_photo_only_warns(self):
         res = self.full()
         spot = {"kind": "worse", "area": 900, "py": 1, "px": 2, "peak": 50.0, "ref_clipped": False}

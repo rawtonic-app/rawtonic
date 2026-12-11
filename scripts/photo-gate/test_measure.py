@@ -84,5 +84,66 @@ class GeometryShift(unittest.TestCase):
         self.assertEqual(measure.geometry_shift(a, a[:-1])[0], float("inf"))
 
 
+def _grey(v, h=160, w=240):
+    """A flat sRGB grey (0..1) as 16-bit, with a little texture so no channel sits exactly at the boundary."""
+    y = np.full((h, w), v, np.float32) + 0.002 * np.sin(np.arange(w, dtype=np.float32))[None, :]
+    return _frame(y)
+
+
+@unittest.skipIf(measure is None, "numpy / OpenCV not installed")
+class ChangeMeasure(unittest.TestCase):
+    """GATED1: edits are judged on their effect, the default render on its absolute distance."""
+
+    def windows(self, ours_def, ours_edit, cr_def, cr_edit):
+        ref, ref_def = measure.Reference(_grey(cr_edit)), measure.Reference(_grey(cr_def))
+        valid = np.ones(ref.lab.shape[:2], bool)
+        od = measure.f32(_grey(ours_def))
+        _, _, def_lab = measure.measure(ref_def, od, valid)
+        s, w, _ = measure.measure(ref, measure.f32(_grey(ours_edit)), valid, ref_def, def_lab)
+        return s, w
+
+    def test_a_base_offset_does_not_count_against_a_right_edit(self):
+        # our default 0.08 darker than Camera Raw's, the edit lifts both by the same Lab change
+        cr_def, cr_edit = 0.40, 0.60
+        ours_def = 0.32
+        lab = lambda v: measure.to_lab(measure.f32(_grey(v)))[0, 0, 0]
+        target = lab(ours_def) + lab(cr_edit) - lab(cr_def)
+        ours_edit = min(np.linspace(0.3, 0.7, 4001), key=lambda v: abs(lab(v) - target))
+        s, _ = self.windows(ours_def, ours_edit, cr_def, cr_edit)
+        self.assertGreater(s["worst_window"], 3.0)        # absolute: the base offset
+        self.assertLess(s["chg_worst_window"], 0.2)       # change: the edit does what Camera Raw's does
+
+    def test_clipped_white_keeps_the_absolute_distance(self):
+        # both edits reach white: the default render's offset is gone, nothing to charge to the edit
+        s, _ = self.windows(0.30, 1.0, 0.45, 1.0)
+        self.assertLess(s["chg_worst_window"], 0.2)
+
+    def test_an_edit_window_is_worse_only_when_both_measures_are(self):
+        _, base = self.windows(0.40, 0.60, 0.40, 0.60)
+        _, both = self.windows(0.40, 0.70, 0.40, 0.60)            # same default, edit overshoots: both worse
+        _, base_only = self.windows(0.32, 0.60, 0.40, 0.60)       # absolute right, change looks too strong
+        self.assertTrue(measure.worse_windows(base, both, 2.0, prefix="chg_"))
+        self.assertTrue(measure.worse_windows(base, base_only, 2.0, prefix="chg_") == [])
+        self.assertTrue(all(w["measure"] == "change" for w in measure.worse_windows(base, both, 2.0, prefix="chg_")))
+
+    def spots(self, ours_def, base_edit, new_edit, cr_def, cr_edit):
+        ref, ref_def = measure.Reference(_grey(cr_edit)), measure.Reference(_grey(cr_def))
+        valid = np.ones(ref.lab.shape[:2], bool)
+        def_lab = measure.to_lab(measure.f32(_grey(ours_def)))
+        return measure.spots(ref, measure.f32(_grey(new_edit)), measure.f32(_grey(base_edit)), valid,
+                             (ref_def, def_lab, def_lab))
+
+    def test_an_edit_spot_needs_both_measures_to_agree(self):
+        # review r1: absolute better (0.50 -> 0.60 = Camera Raw's edit) but change worse (dark default): no spot
+        s = self.spots(0.25, 0.50, 0.60, 0.40, 0.60)
+        self.assertEqual([x for x in s if x["kind"] == "worse"], [])
+        # the other disagreement: change better, absolute worse
+        s = self.spots(0.25, 0.60, 0.50, 0.40, 0.60)
+        self.assertEqual([x for x in s if x["kind"] == "worse"], [])
+        # both worse: a spot
+        s = self.spots(0.40, 0.60, 0.80, 0.40, 0.60)
+        self.assertTrue([x for x in s if x["kind"] == "worse"])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=1)
