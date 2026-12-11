@@ -38,6 +38,8 @@ mod preview_tests;
 pub mod camera_cover;
 #[path = "clarity_base.rs"]
 mod clarity_base;
+#[path = "clarity_lower.rs"]
+mod clarity_lower;
 #[path = "color_noise_view.rs"]
 pub mod color_noise_view;
 #[path = "edge_gate.rs"]
@@ -4682,7 +4684,7 @@ struct FlareParams {
     _pad: [u32; 2],
 }
 
-const PREVIEW_PIPELINE_COUNT: usize = 1 << 42;
+const PREVIEW_PIPELINE_COUNT: usize = 1 << 43;
 /// The measured noise level above which the luminance noise reduction's
 /// edge-preserving pass fades in (shader.wgsl `LUMA_NR_EDGE_NOISE.x`).
 /// Exports of quieter photos, and of recipes without luminance noise
@@ -4717,7 +4719,8 @@ const LUMA_NR_EDGE_NOISE_START: f32 = 0.005;
 /// 274877906944, raised Shadows' region level of tone version 27
 /// 549755813888, raised Shadows' deep lift and median-key gain of tone
 /// version 28 1099511627776, fixed-in-pixels two-scale Texture of structure
-/// version 4 2199023255552.
+/// version 4 2199023255552, lowered Clarity of clarity version 5
+/// 4398046511104.
 const ALL_PREVIEW_FEATURES: usize = PREVIEW_PIPELINE_COUNT - 1;
 /// Contrast, Shadows, Whites or Blacks on the photo or a layer. With the
 /// relight bit, the costliest code for a cold NVIDIA driver cache to compile:
@@ -4906,6 +4909,10 @@ const SHADOWS_V28_FEATURE: usize = 1 << 40;
 /// only for recipes of that version with Structure moved so older recipes keep
 /// their bits.
 const STRUCTURE_V4_FEATURE: usize = 1 << 41;
+/// Lowered Clarity of clarity version 5 (`CLARITY_LOWER`, shader
+/// `clarity_lower_gain`), compiled only for recipes that lower Clarity so
+/// other recipes keep their bits.
+const CLARITY_LOWER_FEATURE: usize = 1 << 42;
 
 /// Slots per page of a [`VariantTable`]: features that differ only in the
 /// low bits (detail, noise reduction, tone, relight, sharpening responses)
@@ -5221,6 +5228,10 @@ pub struct GpuProcessor {
     /// Tone version 25's side level gate (`edge_gate`), compiled at its
     /// first use like `clarity_base`.
     edge_gate: Arc<frame_supersession::LazyPass<Result<edge_gate::EdgeGatePasses, String>>>,
+    /// Lowered Clarity's fields (`clarity_lower`), compiled at their first
+    /// use like `clarity_base`.
+    clarity_lower:
+        Arc<frame_supersession::LazyPass<Result<clarity_lower::ClarityLowerPasses, String>>>,
 
     flare_bgl_0: wgpu::BindGroupLayout,
     flare_bgl_1: wgpu::BindGroupLayout,
@@ -5266,6 +5277,10 @@ pub struct GpuProcessor {
     /// `range2_pipelines` with Structure version 4 (`STRUCTURE_V4`), kept in a
     /// sparse table so `MixerFeaturePipelines` does not double in size.
     structure_v4_general_pipelines:
+        VariantTable<std::sync::OnceLock<Option<wgpu::ComputePipeline>>>,
+    /// `range2_pipelines` with lowered Clarity (`CLARITY_LOWER`), with or
+    /// without Structure version 4 (`clarity_lower_slot`).
+    clarity_lower_general_pipelines:
         VariantTable<std::sync::OnceLock<Option<wgpu::ComputePipeline>>>,
     /// The global curve table in `curve_luts_buffer`'s first slot.
     curve_table_loaded: Mutex<Option<Arc<Vec<[f32; 4]>>>>,
@@ -6205,6 +6220,8 @@ struct BlurCache {
     /// Structure version 4's medium-scale level fields of `input`
     /// (`clarity_base::TEXTURE_LEVEL_SHAPE`).
     texture_field: Option<clarity_base::Field>,
+    /// Lowered Clarity's fields of `input` (`clarity_lower`).
+    clarity_lower_field: Option<clarity_lower::Field>,
     tiles: std::collections::VecDeque<BlurTile>,
     bytes: usize,
 }
@@ -6675,6 +6692,19 @@ fn structure_v4(adjustments: &AllAdjustments) -> bool {
         && (g.structure != 0.0 || masks().any(|m| m.structure != 0.0))
 }
 
+/// Whether the recipe lowers Clarity of clarity version 5, on the photo or a
+/// layer (`CLARITY_LOWER`).
+fn clarity_lower(adjustments: &AllAdjustments) -> bool {
+    let g = &adjustments.global;
+    ClarityVersion::from_uniform(g.clarity_version).level_field()
+        && (g.clarity < 0.0
+            || adjustments
+                .mask_adjustments
+                .iter()
+                .take(adjustments.mask_count as usize)
+                .any(|m| m.clarity < 0.0))
+}
+
 /// Whether the recipe lowers Dehaze with dehaze version 2's response, on the
 /// photo or a layer (`DEHAZE_V2`).
 fn dehaze_v2(adjustments: &AllAdjustments) -> bool {
@@ -7114,6 +7144,11 @@ fn preview_features(adjustments: &AllAdjustments) -> usize {
         } else {
             0
         }
+        | if clarity_lower(adjustments) {
+            CLARITY_LOWER_FEATURE
+        } else {
+            0
+        }
         | if dehaze_v2 { DEHAZE_V2_FEATURE } else { 0 }
         | if glow { GLOW_FEATURE } else { 0 }
         | if halation { HALATION_FEATURE } else { 0 }
@@ -7265,6 +7300,7 @@ fn needs_feature_pipeline(adjustments: &AllAdjustments) -> bool {
         || hsl_v2(adjustments)
         || presence_v3(adjustments)
         || structure_v4(adjustments)
+        || clarity_lower(adjustments)
         || dehaze_v2(adjustments)
         || dehaze_v3(adjustments)
 }
@@ -7516,6 +7552,13 @@ fn mixer_feature_slot(
         * 2
         + usize::from(dehaze3)
 }
+
+/// The slot in `GpuProcessor::clarity_lower_general_pipelines` of a
+/// `mixer_feature_slot`, with or without Structure version 4.
+fn clarity_lower_slot(mixer_slot: usize, structure_v4: bool) -> usize {
+    mixer_slot * 2 + usize::from(structure_v4)
+}
+const _: () = assert!(MIXER_FEATURE_SLOTS * 2 <= PREVIEW_PIPELINE_COUNT);
 
 /// Per mask layer: the curve data its table was built from, and whether the
 /// table passed the tolerance check. Rebuilt only when that layer changes.
@@ -9067,6 +9110,7 @@ fn variant_constants(
         ("SHADOWS_V27", ((features >> 39) & 1) as f64),
         ("SHADOWS_V28", ((features >> 40) & 1) as f64),
         ("STRUCTURE_V4", ((features >> 41) & 1) as f64),
+        ("CLARITY_LOWER", ((features >> 42) & 1) as f64),
     ];
     if deferred {
         constants.push(("DEFER_OUTPUT", 1.0));
@@ -9155,6 +9199,8 @@ const ANALYTICS_OUTPUT_BINDING: u32 = 28;
 /// shader.wgsl's `edge_gate_texture` (`edge_gate`).
 const EDGE_GATE_BINDING: u32 = 42;
 const TEXTURE_LEVELS_BINDING: u32 = 43;
+/// shader.wgsl's `clarity_lower_texture` (`clarity_lower`).
+const CLARITY_LOWER_BINDING: u32 = 44;
 
 fn storage_entry(binding: u32, read_only: bool) -> wgpu::BindGroupLayoutEntry {
     wgpu::BindGroupLayoutEntry {
@@ -9458,7 +9504,7 @@ impl GpuProcessor {
             },
             count: None,
         });
-        for binding in [22, 23, EDGE_GATE_BINDING] {
+        for binding in [22, 23, EDGE_GATE_BINDING, CLARITY_LOWER_BINDING] {
             bind_group_layout_entries.push(wgpu::BindGroupLayoutEntry {
                 binding,
                 visibility: wgpu::ShaderStages::COMPUTE,
@@ -10215,6 +10261,7 @@ impl GpuProcessor {
             blur_params_buffer,
             clarity_base: Arc::default(),
             edge_gate: Arc::default(),
+            clarity_lower: Arc::default(),
             flare_bgl_0,
             flare_bgl_1,
             flare_threshold_pipeline,
@@ -10240,6 +10287,7 @@ impl GpuProcessor {
                 .collect(),
             mixer_feature_pipelines: MixerFeaturePipelines::new(),
             structure_v4_general_pipelines: variant_table(),
+            clarity_lower_general_pipelines: variant_table(),
             curve_table_loaded: Mutex::new(None),
             detail_bgl,
             detail_layout,
@@ -11709,9 +11757,28 @@ impl GpuProcessor {
             let hsl = hsl_v2(adjustments);
             let presence = presence_v3(adjustments);
             let structure_v4 = structure_v4(adjustments);
+            let clarity_lower = clarity_lower(adjustments);
             let dehaze = dehaze_v2(adjustments);
             let dehaze3 = dehaze_v3(adjustments);
-            let slot = if structure_v4 {
+            let slot = if clarity_lower {
+                &self.clarity_lower_general_pipelines[clarity_lower_slot(
+                    mixer_feature_slot(
+                        0,
+                        vibrance_level(adjustments),
+                        tone_level(adjustments),
+                        sharpen_level(adjustments),
+                        relight_range_level(adjustments),
+                        long,
+                        profile,
+                        edge,
+                        hsl,
+                        presence,
+                        dehaze,
+                        dehaze3,
+                    ),
+                    structure_v4,
+                )]
+            } else if structure_v4 {
                 &self.structure_v4_general_pipelines[mixer_feature_slot(
                     0,
                     vibrance_level(adjustments),
@@ -12508,10 +12575,29 @@ impl GpuProcessor {
         let hsl = hsl_v2(adjustments);
         let presence = presence_v3(adjustments);
         let structure_v4 = structure_v4(adjustments);
+        let clarity_lower = clarity_lower(adjustments);
         let dehaze = dehaze_v2(adjustments);
         let dehaze3 = dehaze_v3(adjustments);
         let on = |enabled: bool| if enabled { 1.0 } else { 0.0 };
-        let slot = if structure_v4 {
+        let slot = if clarity_lower {
+            &self.clarity_lower_general_pipelines[clarity_lower_slot(
+                mixer_feature_slot(
+                    output.index(),
+                    vibrance,
+                    tone,
+                    sharpen,
+                    level,
+                    long,
+                    profile,
+                    edge,
+                    hsl,
+                    presence,
+                    dehaze,
+                    dehaze3,
+                ),
+                structure_v4,
+            )]
+        } else if structure_v4 {
             &self.structure_v4_general_pipelines[mixer_feature_slot(
                 output.index(),
                 vibrance,
@@ -12582,6 +12668,7 @@ impl GpuProcessor {
                         ("HSL_V2", on(hsl)),
                         ("PRESENCE_V3", on(presence)),
                         ("STRUCTURE_V4", on(structure_v4)),
+                        ("CLARITY_LOWER", on(clarity_lower)),
                         ("DEHAZE_V2", on(dehaze)),
                         ("DEHAZE_V3", on(dehaze3)),
                     ],
@@ -13816,6 +13903,39 @@ impl GpuProcessor {
         } else {
             None
         };
+        // Lowered Clarity's fields (`clarity_lower`), made once for the
+        // input and read directly in `main` (`clarity_lower_gain`).
+        let clarity_lower_field = if clarity_lower(adjustments) {
+            let compile_device = Arc::clone(device);
+            let passes = self.clarity_lower.get_or_make(move || {
+                gpu_scoped(&compile_device, || {
+                    clarity_lower::ClarityLowerPasses::new(&compile_device)
+                })
+                .and_then(|passes| passes)
+            })?;
+            let passes = passes.as_ref().map_err(Clone::clone)?;
+            let long = width.max(height);
+            let srgb_input = adjustments.global.is_raw_image != 1;
+            let mut cache = blur_cache.lock().unwrap_or_else(|e| e.into_inner());
+            if cache.input.as_ref() != Some(input_texture_view) {
+                *cache = BlurCache {
+                    input: Some(input_texture_view.clone()),
+                    ..Default::default()
+                };
+            }
+            let field = match &cache.clarity_lower_field {
+                Some(field)
+                    if !force_full_preparation && field.matches(window, long, srgb_input) =>
+                {
+                    field.clone()
+                }
+                _ => passes.field(device, queue, input_texture_view, window, long, srgb_input),
+            };
+            cache.clarity_lower_field = Some(field.clone());
+            Some(field)
+        } else {
+            None
+        };
         // The tonal blur before that pass replaces its alpha, as large as a
         // tile's input region.
         let mut tonal_target: Option<wgpu::TextureView> = None;
@@ -14393,6 +14513,14 @@ impl GpuProcessor {
                         texture_field
                             .as_ref()
                             .map_or(&self.dummy_level_array_view, clarity_base::Field::view),
+                    ),
+                });
+                bind_group_entries.push(wgpu::BindGroupEntry {
+                    binding: CLARITY_LOWER_BINDING,
+                    resource: wgpu::BindingResource::TextureView(
+                        clarity_lower_field
+                            .as_ref()
+                            .map_or(&self.dummy_blur_view, clarity_lower::Field::view),
                     ),
                 });
                 let use_flare = adjustments.global.flare_amount > 0.0;
@@ -15458,6 +15586,13 @@ fn render_window_margin(adjustments: &AllAdjustments, width: u32, height: u32) -
         0
     };
     let blur = blur.max(texture);
+    // Lowered Clarity reads its fields (`clarity_lower::reach_px`).
+    let clarity_lower = if clarity_lower(adjustments) {
+        TILE_OVERLAP + clarity_lower::reach_px(width.max(height))
+    } else {
+        0
+    };
+    let blur = blur.max(clarity_lower);
     // Full-resolution renders have detail scale 0 (1), previews less.
     let detail = global.detail_scale.max(1.0);
     let highlights = (7.5 * shader_scale).round().max(2.0) as u32;

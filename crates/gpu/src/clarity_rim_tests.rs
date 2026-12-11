@@ -23,7 +23,9 @@
 //! Clarity 0's where Clarity smooths) at ±50 and ±100, and the wide
 //! block's rim (a structure wider than the base's rings: Clarity's ordinary
 //! halo) within version 4's. Version 4 failed by up to 16 L* (rims) and
-//! 2.3 × (edge-band variance against the flat's change).
+//! 2.3 × (edge-band variance against the flat's change). Lowered Clarity
+//! (`clarity_lower`, CLDM1) flattens the medium scale by design, so its
+//! rims are held to CLDM1's measured values instead (see `cap`).
 //!
 //! Run: `cargo test -p rawtonic-gpu -- --ignored clarity_rim`;
 //! `CLARITY_RIM_OUT=<file>` writes the measurement as JSON to a new file,
@@ -410,12 +412,31 @@ fn clarity_rim() {
                         // and never more than 1.2 × where Clarity smooths.
                         let mottle = b.mottle / b.mottle_reference * b.flat_gain;
                         let blotch = b.mottle_block / b.mottle_block_reference * b.flat_gain_block;
-                        let bad = if wide {
+                        let mottled = mottle > 1.2 * b.flat_gain.max(1.0)
+                            || (blotch.is_finite() && blotch > 1.2 * b.flat_gain_block.max(1.0));
+                        let bad = if amount < 0 {
+                            // Lowered Clarity (`clarity_lower`) flattens the
+                            // medium scale (2.5 % of the long edge) the way
+                            // Camera Raw's does, so a structure that wide
+                            // darkens towards its edges by design: its photos'
+                            // Halo90 stays below Camera Raw's in the median
+                            // (CLDM1, notes: benchmark-results/
+                            // cldm1-2026-12-11). Camera Raw's own rims on this
+                            // chart are not measured; until they are, the
+                            // rims may not grow beyond CLDM1's (largest at the
+                            // wide block: 2.7 / 5.3 L* on the dark ground,
+                            // 5.6 / 9.4 on the moderate one at −50 / −100).
+                            let cap = match (ground < 0.01, amount <= -100) {
+                                (true, false) => 3.0,
+                                (true, true) => 5.8,
+                                (false, false) => 6.1,
+                                (false, true) => 10.3,
+                            };
+                            b.rim > cap || (!wide && mottled)
+                        } else if wide {
                             b.rim > version_4_halo[s] + 0.05
                         } else {
-                            b.rim > 1.0
-                                || mottle > 1.2 * b.flat_gain.max(1.0)
-                                || (blotch.is_finite() && blotch > 1.2 * b.flat_gain_block.max(1.0))
+                            b.rim > 1.0 || mottled
                         };
                         if bad {
                             failures.push(format!(

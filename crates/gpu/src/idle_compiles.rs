@@ -281,6 +281,10 @@ pub(super) fn basic_features(features: usize, adjustments: &AllAdjustments) -> u
             StructureVersion::from_uniform(g.structure_version).multi_scale(),
             STRUCTURE_V4_FEATURE,
         )
+        | bit(
+            ClarityVersion::from_uniform(g.clarity_version).level_field(),
+            CLARITY_LOWER_FEATURE,
+        )
         | bit(dehaze.airlight(), DEHAZE_V3_FEATURE)
         | bit(dehaze.veil() && !dehaze.airlight(), DEHAZE_V2_FEATURE)
         | bit(
@@ -315,6 +319,7 @@ pub(super) const BASIC_FEATURES: usize = TONE_PREVIEW_FEATURE
     | SHADOWS_V28_FEATURE
     | PRESENCE_V3_FEATURE
     | STRUCTURE_V4_FEATURE
+    | CLARITY_LOWER_FEATURE
     | DEHAZE_V3_FEATURE
     | DEHAZE_V2_FEATURE
     | VIBRANCE_V2_FEATURE
@@ -1509,7 +1514,8 @@ mod tests {
             | SHADOWS_EXPOSURE_V26_FEATURE
             | SHADOWS_V27_FEATURE
             | SHADOWS_V28_FEATURE
-            | STRUCTURE_V4_FEATURE;
+            | STRUCTURE_V4_FEATURE
+            | CLARITY_LOWER_FEATURE;
         assert_eq!(plan, vec![basic | GLOW_FEATURE, basic, features]);
         // Response 8's detail-cache pass, with colour noise version 12's code.
         assert_eq!(sharpen_level(&at_start), 2);
@@ -1542,6 +1548,7 @@ mod tests {
             | SHADOWS_V27_FEATURE
             | SHADOWS_V28_FEATURE
             | STRUCTURE_V4_FEATURE
+            | CLARITY_LOWER_FEATURE
             | GLOW_FEATURE
             | HALATION_FEATURE;
         assert_eq!(
@@ -1598,6 +1605,7 @@ mod tests {
             | SHADOWS_V28_FEATURE
             | PRESENCE_V3_FEATURE
             | STRUCTURE_V4_FEATURE
+            | CLARITY_LOWER_FEATURE
             | DEHAZE_V3_FEATURE
             | VIBRANCE_V2_FEATURE
             | VIBRANCE_V3_FEATURE

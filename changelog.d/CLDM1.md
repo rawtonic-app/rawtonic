@@ -1,0 +1,2 @@
+### Highlights
+- **Lowering Clarity now softens like Camera Raw.** Clarity below 0 flattens medium-scale contrast and lets bright areas glow softly into their surroundings, instead of barely changing the photo. On 44 held-out test photos its change at −100 comes twice as close to Camera Raw's (median 0.60 → 0.35 dE00) and reaches 80 % of its strength (before 6 %). Edits saved with Clarity below 0 look different from before.

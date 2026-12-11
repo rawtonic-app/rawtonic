@@ -1618,6 +1618,9 @@ fn grid() -> Vec<(String, Value)> {
             rows.push((format!("{slider} {amount:+}"), json!({ slider: amount })));
         }
     }
+    // Lowered Clarity's own operator (`clarity_lower`) at a gentle setting
+    // too (CLDM1).
+    rows.push(("clarity -25".to_string(), json!({ "clarity": -25 })));
     for (slider, amounts) in [
         ("sharpness", [70, 100]),
         ("lumaNoiseReduction", [50, 100]),

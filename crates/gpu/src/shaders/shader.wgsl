@@ -116,6 +116,10 @@ override PRESENCE_V3: bool = false;
 // use it so older recipes keep their bits (gpu_processing.rs
 // `STRUCTURE_V4_FEATURE`).
 override STRUCTURE_V4: bool = false;
+// Lowered Clarity of `clarityVersion` 5 (`clarity_lower_gain`), compiled only
+// for recipes that lower Clarity so other recipes keep their bits
+// (gpu_processing.rs `CLARITY_LOWER_FEATURE`).
+override CLARITY_LOWER: bool = false;
 // Lowered Dehaze of `dehazeVersion` 2 (`apply_dehaze_lower_v2`), for the
 // same reason (gpu_processing.rs `DEHAZE_V2_FEATURE`).
 override DEHAZE_V2: bool = false;
@@ -579,6 +583,10 @@ struct AllAdjustments {
 // Structure version 4's medium-scale level fields (`clarity_base::TEXTURE_LEVEL_SHAPE`,
 // σ 17 px in source pixels; 1×1×1 placeholder when inactive).
 @group(0) @binding(43) var texture_levels_texture: texture_2d_array<f32>;
+// Lowered Clarity's fields per block of the input (clarity_lower.wgsl): rows
+// of the guided filters' coefficients, then as many rows of the glow
+// (`clarity_lower_gain`; a placeholder when Clarity is not lowered).
+@group(0) @binding(44) var clarity_lower_texture: texture_2d<f32>;
 @group(0) @binding(18) var relight_depth_texture: texture_2d<f32>;
 @group(0) @binding(19) var relight_camera_texture: texture_2d<f32>;
 @group(0) @binding(20) var relight_scene_texture: texture_2d<f32>;
@@ -7278,6 +7286,104 @@ fn apply_band_contrast_log_v5(
     return mix(color_linear, color_linear * exp2(band * amount), noise_floor);
 }
 
+// Lowered Clarity of `clarityVersion` 5 (`CLARITY_LOWER`; notes:
+// benchmark-results/cldz1-2026-12-11 CLM-AT, cldm1-2026-12-11). A gain in EV
+// on the scene-linear colour after Exposure, of three terms on the pixel's
+// log luminance e and its fields (clarity_lower.wgsl, `clarity_lower_texture`):
+//   the fine band   −a₁ · h · 2 tanh((e − B₁) / 2)   (B₁: guided filter, 0.8 %)
+//   the coarse band −a₂ · h · 2 tanh((B₁ − B₂) / 2)  (B₂: guided filter, 2.5 %)
+//   the glow        log2 G(2^e) − G(e), faded in above L* 4–20 (G: 1 % Gaussian)
+// with amounts by the pixel's display lightness L* (the default tone curve of
+// its level): a_i = 1 − exp(−max(L* − 12, 0) / τ_i), and h = 1 − 0.7 ·
+// smoothstep(88, 99, L*) keeping small near-white areas bright. Strengths per
+// term at −50 and −100, quadratic through 0 between them; fitted on half of
+// the photo gate's val photos against Camera Raw, measured on the other half.
+const CLARITY_LOWER_TAU: vec2<f32> = vec2<f32>(45.0, 30.0);
+const CLARITY_LOWER_FROM: f32 = 12.0;
+const CLARITY_LOWER_K50: vec3<f32> = vec3<f32>(0.679435, 0.259682, 0.142419);
+const CLARITY_LOWER_K100: vec3<f32> = vec3<f32>(1.131539, 0.426822, 0.194691);
+const CLARITY_LOWER_E: vec2<f32> = vec2<f32>(-16.0, 4.0);
+
+// Block side of `clarity_lower_texture` for a photo whose long edge is `long`
+// pixels: the largest power of two up to a quarter of the finer filter's
+// radius (0.8 % of the long edge), at most 16 (clarity_lower.rs `block_step`).
+fn clarity_lower_step(long: u32) -> u32 {
+    let radius = max(u32(round(0.008 * f32(long))), 1u);
+    let quarter = max(radius / 4u, 1u);
+    return min(1u << firstLeadingBit(quarter), 16u);
+}
+
+// The log2 luminance the fields are made of (clarity_lower.wgsl `level_of`).
+fn clarity_lower_level(c: vec3<f32>, is_raw: u32) -> f32 {
+    var lin = clamp(c, vec3(-65504.0), vec3(65504.0));
+    if (is_raw == 0u) {
+        let s = max(lin, vec3<f32>(0.0));
+        lin = select(pow((s + 0.055) / 1.055, vec3<f32>(2.4)), s / 12.92, s <= vec3<f32>(0.04045));
+    }
+    let y = dot(lin, vec3<f32>(0.2126, 0.7152, 0.0722));
+    return clamp(log2(max(y, exp2(CLARITY_LOWER_E.x))), CLARITY_LOWER_E.x, CLARITY_LOWER_E.y);
+}
+
+// The fields at photo pixel `p`, bilinear between block centres: x the
+// coefficients (A₁, B₁, A₂, B₂), y.x the glow.
+fn clarity_lower_fields(p: vec2<i32>, step: u32) -> array<vec4<f32>, 2> {
+    let f = f32(step);
+    let origin = vec2<f32>(
+        f32(adjustments.source_window.x / step),
+        f32(adjustments.source_window.y / step)
+    );
+    let u = (vec2<f32>(p) + vec2<f32>(0.5)) / f - vec2<f32>(0.5) - origin;
+    let b = floor(u);
+    let t = u - b;
+    let dims = vec2<i32>(textureDimensions(clarity_lower_texture));
+    let rows = dims.y / 2;
+    let last = vec2<i32>(dims.x, rows) - vec2<i32>(1);
+    let b0 = clamp(vec2<i32>(b), vec2<i32>(0), last);
+    let b1 = clamp(vec2<i32>(b) + vec2<i32>(1), vec2<i32>(0), last);
+    var out: array<vec4<f32>, 2>;
+    for (var k = 0; k < 2; k = k + 1) {
+        let down = vec2<i32>(0, k * rows);
+        let v00 = textureLoad(clarity_lower_texture, b0 + down, 0);
+        let v10 = textureLoad(clarity_lower_texture, vec2<i32>(b1.x, b0.y) + down, 0);
+        let v01 = textureLoad(clarity_lower_texture, vec2<i32>(b0.x, b1.y) + down, 0);
+        let v11 = textureLoad(clarity_lower_texture, b1 + down, 0);
+        out[k] = mix(mix(v00, v10, t.x), mix(v01, v11, t.x), t.y);
+    }
+    return out;
+}
+
+// The display L* the default tone curve gives a neutral scene level (EV,
+// the curve's input; white at 0).
+fn clarity_lower_lightness(level: f32) -> f32 {
+    let position = clamp((level - DEFAULT_TONE_CURVE_START_EV) * 4.0, 0.0, 48.0);
+    let i = min(u32(floor(position)), 47u);
+    let display = mix(DEFAULT_TONE_CURVE[i], DEFAULT_TONE_CURVE[i + 1u], position - f32(i));
+    return lstar_of_luma(exp2(display));
+}
+
+// The gain (EV) lowered Clarity `amount` (renderer value, below 0) gives the
+// pixel `p` of colour `rgb` (scene-linear, after Exposure).
+fn clarity_lower_gain(rgb: vec3<f32>, p: vec2<i32>, amount: f32, is_raw: u32) -> f32 {
+    let long = max(adjustments.source_window.z, adjustments.source_window.w);
+    let fields = clarity_lower_fields(p, clarity_lower_step(long));
+    let e = clarity_lower_level(load_input(p).rgb, is_raw);
+    let base1 = fields[0].x * e + fields[0].y;
+    let base2 = fields[0].z * e + fields[0].w;
+    let level = log2(max(get_luma(rgb), 1e-9)) + adjustments.global.baseline_exposure;
+    let l = clarity_lower_lightness(level);
+    let a = vec2<f32>(1.0) - exp(-vec2<f32>(max(l - CLARITY_LOWER_FROM, 0.0)) / CLARITY_LOWER_TAU);
+    let keep = 1.0 - 0.7 * smoothstep(88.0, 99.0, l);
+    let fine = -a.x * keep * 2.0 * tanh(clamp((e - base1) * 0.5, -9.0, 9.0));
+    let coarse = -a.y * keep * 2.0 * tanh(clamp((base1 - base2) * 0.5, -9.0, 9.0));
+    let glow = fields[1].x * smoothstep(4.0, 20.0, l);
+    // Slider / 100 (the renderer value is slider / 125); a layer on top of
+    // the photo's own may go beyond −100, up to −150.
+    let u = clamp(-amount * 1.25, 0.0, 1.5);
+    let k = (4.0 * CLARITY_LOWER_K50 - CLARITY_LOWER_K100) * u
+        + (2.0 * CLARITY_LOWER_K100 - 4.0 * CLARITY_LOWER_K50) * (u * u);
+    return k.x * fine + k.y * coarse + k.z * glow;
+}
+
 // Structure version 3 (`PRESENCE_V3`, `structure3_base`): the fine band in
 // log luminance against the small blur at the pixel and on a ring of eight
 // points around it (1.5 small-blur sigmas out), each weighted
@@ -13611,8 +13717,13 @@ fn main(
             band_amount(t_structure, STRUCTURE_GAIN_RAISE, STRUCTURE_GAIN_LOWER), is_raw, exposure_gain);
     }
     if (PRESENCE_V3 && adjustments.global.clarity_version >= 5u) {
+        // Lowered Clarity acts after Exposure instead (`clarity_lower_gain`).
+        var clarity5 = t_clarity;
+        if (CLARITY_LOWER) {
+            clarity5 = max(t_clarity, 0.0);
+        }
         locally_contrasted_rgb = apply_band_contrast_log_v5(locally_contrasted_rgb,
-            vec2<i32>(id.xy), band_amount(t_clarity, CLARITY5_GAIN_RAISE, CLARITY5_GAIN_LOWER), exposure_gain);
+            vec2<i32>(id.xy), band_amount(clarity5, CLARITY5_GAIN_RAISE, CLARITY5_GAIN_LOWER), exposure_gain);
     } else if (PRESENCE_V3 && adjustments.global.clarity_version >= 3u) {
         locally_contrasted_rgb = apply_band_contrast_log_v3(locally_contrasted_rgb, vec2<i32>(id.xy), scale,
             band_amount(t_clarity, CLARITY3_GAIN_RAISE, CLARITY2_GAIN_LOWER), exposure_gain);
@@ -13662,6 +13773,9 @@ fn main(
         }
         let protection = 1.0 - smoothstep(0.7, 1.8, perceptual_luma);
         processed_rgb += flare_color * t_flare * protection;
+    }
+    if (CLARITY_LOWER && t_clarity < 0.0 && adjustments.global.clarity_version >= 5u) {
+        processed_rgb *= exp2(clarity_lower_gain(processed_rgb, absolute_coord_i, t_clarity, is_raw));
     }
 
     var composite_rgb_linear = apply_dehaze(processed_rgb, structure_blurred, is_raw, t_dehaze);
