@@ -1053,7 +1053,8 @@ mod tests {
     let (gains, white) = ycbcr_camera_rgb_scale([1.0, 1.0, 9.0, f32::NAN], BLACK, WHITE).expect("usable levels");
     assert_eq!(white, u16::MAX);
     // Past the cap the blue channel is scaled down: neighbouring codes may merge,
-    // but every sample still develops to its value within half an output code.
+    // but every sample up to the white level still develops to its value within
+    // half an output code.
     assert!(gains[2] < 1.0 && gains[0] > 1.0, "{gains:?}");
     let samples: Vec<u16> = (BLACK - 4..BLACK + 64).chain([5000, WHITE - 1, WHITE]).collect();
     let mut data: Vec<u16> = samples.iter().flat_map(|&v| [v; 3]).collect();
@@ -1072,6 +1073,11 @@ mod tests {
     }
     // The white level itself lands on the 16-bit maximum in the channels scaled up.
     assert_eq!(data[data.len() - 3], u16::MAX);
+    // Above the white level those channels saturate: such samples read as clipped.
+    let mut above = vec![WHITE + 1, WHITE + 1, WHITE + 1, 30000, 30000, 30000];
+    unbalance_rgb(&mut above, gains, BLACK);
+    assert_eq!([above[0], above[1], above[3], above[4]], [u16::MAX; 4]);
+    assert!(above[2] < above[5] && above[5] < u16::MAX, "{above:?}");
   }
 
   #[test]
