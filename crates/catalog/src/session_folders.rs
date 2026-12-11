@@ -302,18 +302,34 @@ impl Library {
     /// setting under the session folder. Nothing else is ever answered by a
     /// name.
     pub fn in_output_folder(&self, path: &Path) -> bool {
-        if self.manifest.mode != Mode::Session {
-            return false;
-        }
+        self.output_paths().any(|folder| path.starts_with(folder))
+    }
+
+    /// Resolve Output paths once for callers checking many paths in one scan.
+    pub fn output_exclusion(&self) -> impl Fn(&Path) -> bool + use<> {
+        let folders: Vec<_> = self.output_paths().collect();
+        move |path| folders.iter().any(|folder| path.starts_with(folder))
+    }
+
+    fn output_paths(&self) -> impl Iterator<Item = PathBuf> + '_ {
+        let session = self.manifest.mode == Mode::Session;
         let current = self.folder_path(FolderRole::Output);
         // The folders as they are stored; beside them where the current one
         // really is, when the session folder is reached through a link (a
         // scan lists files under the path it walks, and leaves a folder only
         // when it is given that very path).
-        let walked = current.is_dir().then(|| current.canonical().ok()).flatten();
-        path.starts_with(&current)
-            || walked.as_ref().is_some_and(|real| path.starts_with(real))
-            || self.path_in_output_folder(path)
+        let walked = (session && current.is_dir())
+            .then(|| current.canonical().ok())
+            .flatten();
+        [session.then_some(current), walked]
+            .into_iter()
+            .flatten()
+            .chain(
+                session
+                    .then(|| self.canonical_output_paths())
+                    .into_iter()
+                    .flatten(),
+            )
     }
 
     /// `in_output_folder` for a path that is already canonical (as
@@ -327,12 +343,16 @@ impl Library {
     /// The Output folder `path` is in or holds (as `path_in_output_folder`
     /// compares them), where an Output folder exists: the one to name.
     fn output_folder_holding(&self, path: &Path) -> Option<PathBuf> {
+        self.canonical_output_paths()
+            .find(|folder| path.starts_with(folder))
+    }
+
+    fn canonical_output_paths(&self) -> impl Iterator<Item = PathBuf> + '_ {
         let current = self.manifest.folder_setting(FolderRole::Output);
-        let mut settings: Vec<&str> = vec![FolderRole::Output.default_setting(), current];
-        settings.extend(self.manifest.output_folders.iter().map(String::as_str));
-        settings.retain(|setting| !setting.is_empty());
-        settings
+        [FolderRole::Output.default_setting(), current]
             .into_iter()
+            .chain(self.manifest.output_folders.iter().map(String::as_str))
+            .filter(|setting| !setting.is_empty())
             .map(|setting| {
                 let folder = if is_absolute_setting(setting) {
                     PathBuf::from(setting)
@@ -341,7 +361,6 @@ impl Library {
                 };
                 folder.canonical().unwrap_or(folder)
             })
-            .find(|folder| path.starts_with(folder))
     }
 
     /// Whether `path` is in one of the session's folders outside the
