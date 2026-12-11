@@ -383,7 +383,10 @@ mod tests {
     fn nested_configured_output_is_excluded_only_from_session_root() {
         use rawtonic_catalog::{Library, Mode, session_folders::FolderRole};
         let temp = tempfile::tempdir().unwrap();
-        let session = temp.path().join("Job");
+        // Canonical, as the app opens sessions: on macOS the temp folder is
+        // reached through the `/var` link, and `set_session_folder` stores
+        // the folder it is given by its real path.
+        let session = temp.path().canonicalize().unwrap().join("Job");
         let mut library = Library::create(&session, "Job", Mode::Session).unwrap();
         let output = session.join("Export/Web");
         fs::create_dir_all(&output).unwrap();
