@@ -899,9 +899,13 @@ fn copy_rggb_tile(strip: &mut [u16], width: usize, x: usize, tile: &[u16], tile_
 /// for the same body's Bayer files (rawler used unity, so an ILCE-9M3 file
 /// read 3304 K / tint -192 where Camera Raw reads 5300 K / +17). Every
 /// channel is scaled by `gain / wb[c]`, `gain` the largest multiplier, and the
-/// white level by `gain`, so no channel loses precision; `gain` is capped so
-/// the white level stays in 16 bits. `None` if a level or multiplier is
-/// unusable.
+/// white level by `gain`, so no gain is below 1 and no code up to the white
+/// level merges with its neighbour. `gain` is capped so the white level stays
+/// in 16 bits (about 4.2 at the 14-bit levels, against as-shot multipliers of
+/// 1.2 to 3.2 in the files checked); past the cap the channels with the
+/// largest multipliers are scaled down and lose that part of their
+/// precision. Samples so far above the white level that they exceed 16 bits
+/// after scaling saturate there. `None` if a level or multiplier is unusable.
 fn ycbcr_camera_rgb_scale(wb: [f32; 4], black: u16, white: u16) -> Option<([f32; 3], u16)> {
   let wb = [wb[0], wb[1], wb[2]];
   if white <= black || wb.iter().any(|m| !m.is_finite() || *m <= 0.0) {
@@ -1048,9 +1052,26 @@ mod tests {
   fn ycbcr_white_level_stays_in_sixteen_bits() {
     let (gains, white) = ycbcr_camera_rgb_scale([1.0, 1.0, 9.0, f32::NAN], BLACK, WHITE).expect("usable levels");
     assert_eq!(white, u16::MAX);
-    let mut data = vec![WHITE; 3];
+    // Past the cap the blue channel is scaled down: neighbouring codes may merge,
+    // but every sample still develops to its value within half an output code.
+    assert!(gains[2] < 1.0 && gains[0] > 1.0, "{gains:?}");
+    let samples: Vec<u16> = (BLACK - 4..BLACK + 64).chain([5000, WHITE - 1, WHITE]).collect();
+    let mut data: Vec<u16> = samples.iter().flat_map(|&v| [v; 3]).collect();
     unbalance_rgb(&mut data, gains, BLACK);
-    assert_eq!(data[0], u16::MAX);
+    let range = (white - BLACK) as f32;
+    let multipliers = [1.0, 1.0, 9.0];
+    for (pixel, &original) in data.chunks_exact(3).zip(&samples) {
+      for c in 0..3 {
+        let developed = (pixel[c] as f32 - BLACK as f32) / range * multipliers[c];
+        let expected = (original as f32 - BLACK as f32) / (WHITE - BLACK) as f32;
+        assert!(
+          (developed - expected).abs() <= (0.5 / gains[c] + 0.01) / (WHITE - BLACK) as f32,
+          "{original} channel {c}: {developed} != {expected}"
+        );
+      }
+    }
+    // The white level itself lands on the 16-bit maximum in the channels scaled up.
+    assert_eq!(data[data.len() - 3], u16::MAX);
   }
 
   #[test]
