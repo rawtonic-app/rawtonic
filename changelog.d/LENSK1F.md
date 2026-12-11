@@ -1,0 +1,2 @@
+### Fixes
+- **Canon PowerShot raws keep the camera's framing when their lens is corrected by default.** At the wide end of strongly distorting lenses (G5 X, G7 X, G3 X) the corrected photo showed up to 9 % more of the scene than the camera and Camera Raw, from the far edges of the sensor. It now keeps the uncorrected photo's scale at the centre and crops only what the correction needs, as the camera's own correction does. COOLPIX framing is unchanged.

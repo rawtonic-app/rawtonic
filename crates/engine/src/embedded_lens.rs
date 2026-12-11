@@ -3057,6 +3057,7 @@ fn lensfun_from_source(
     let distance = exif.subject_distance.and_then(rational);
     // DNG conversions of EOS R files carry no lens data; Camera Raw renders
     // them like the CR3s.
+    let mut built_in = false;
     let lens = if any_lens {
         let lens_name = exif
             .lens_model
@@ -3081,6 +3082,7 @@ fn lensfun_from_source(
     } else if camera_raw_corrects_compact(&metadata.make, &extension, raw.buf()) {
         // Camera Raw corrects these compacts by default with Adobe's own
         // profiles; lensfun's fixed lens for the camera's mount stands in.
+        built_in = builtin_correction_framing(&metadata.make);
         crate::lens_correction::find_lens_by_camera_mount(&db, &metadata.make, &metadata.model)?
     } else {
         return None;
@@ -3101,8 +3103,29 @@ fn lensfun_from_source(
     let crop =
         crate::lens_correction::body_crop_factor(&db, &metadata.make, &metadata.model, frame_crop);
     let params = lens.get_distortion_params(focal, aperture, distance, crop)?;
+    let params = if built_in {
+        params.keeping_centre_scale()
+    } else {
+        params
+    };
     let (maker, model) = crate::lens_correction::lens_result(&db, lens);
     Some((maker, model, params))
+}
+
+/// Whether a compact's lensfun default (`camera_raw_corrects_compact`)
+/// stands in for a correction built into the camera, and so takes the
+/// camera's framing: the corrected photo keeps the uncorrected one's scale
+/// at its centre and fills the frame from there
+/// (`LensDistortionParams::keeping_centre_scale`), not the widest crop the
+/// corrected photo fills. Camera Raw corrects PowerShot CR2s with built-in
+/// profiles framed so: centre scale 1.000–1.005 of the uncorrected photo on
+/// the G5 X, G7 X, G9 X and SX60 HS, where the widest fill showed up to 9 %
+/// more field (strong barrel at the wide end; the G3 X likewise 8 % in the
+/// 2026-12-11 blind test). COOLPIX get Adobe profiles there, framed to the
+/// widest fill like ours (P7000: centre scale 0.968 against our 0.970).
+/// notes: benchmark-results/lensk1f-2026-12-12.
+fn builtin_correction_framing(make: &str) -> bool {
+    make.to_ascii_lowercase().contains("canon")
 }
 
 /// What the Lens tool shows for a photo's camera data.
