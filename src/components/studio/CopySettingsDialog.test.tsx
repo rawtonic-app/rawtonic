@@ -348,7 +348,8 @@ it('remembers the previous photograph across a closed editor', () => {
 it("Previous takes a never-edited RAW's settings as the editor showed them", async () => {
   vi.mocked(invoke).mockImplementation(async (name: string) => {
     if (name === Invokes.LoadMetadata) return { adjustments: null };
-    if (name === Invokes.GetCameraLensProfile) return { params: { k1: 0.2 } };
+    if (name === Invokes.GetCameraLensProfile)
+      return { settings: { lensCorrectionMode: 'camera', lensDistortionParams: { k1: 0.2 } } };
     return undefined;
   });
   useSettingsStore.setState({
@@ -452,7 +453,12 @@ it("pastes onto the open photo's saved recipe while it is not edited, as loading
   const own = structuredClone(INITIAL_ADJUSTMENTS);
   rememberOpenedRecipe('/s/F.ARW', {
     saved: null,
-    camera: { params: { k1: 0.1 } as never },
+    camera: {
+      settings: {
+        lensCorrectionMode: 'camera',
+        lensDistortionParams: { k1: 0.1 } as unknown as Adjustments['lensDistortionParams']
+      }
+    },
     width: 6000,
     height: 4000,
     shown: own

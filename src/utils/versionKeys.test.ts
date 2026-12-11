@@ -15,7 +15,7 @@ import {
   initialAdjustmentsFor,
   type Adjustments
 } from './adjustments';
-import { applyNeverEditedDefaults, savedCameraVersions, savedSourceFrame } from './neverEdited';
+import { applyNeverEditedDefaults, cameraLensRequest, savedCameraVersions, savedSourceFrame } from './neverEdited';
 
 type Entry = { key: string; current: number; newEdit: 'all' | 'raw' | 'withSwitch'; keylessEdit: number };
 const photo = versionKeys.photo as Entry[];
@@ -45,7 +45,17 @@ describe('version keys', () => {
 
   it("a batch edit's saved recipe without the keys opens with the pinned lens passes", () => {
     const saved = { exposure: 0.5 };
-    const camera = { params: {} as Adjustments['lensDistortionParams'] };
+    // As get_camera_lens_profile answers the request for it
+    // (`cameraLensRequest`, which asks at the pinned camera versions
+    // `savedCameraVersions` gives below): the export default's settings.
+    const camera = {
+      settings: {
+        lensCorrectionMode: 'camera',
+        lensDistortionParams: {} as Adjustments['lensDistortionParams'],
+        cameraCaVersion: entry('cameraCaVersion').keylessEdit,
+        cameraGeometryVersion: entry('cameraGeometryVersion').keylessEdit
+      } as Partial<Adjustments>
+    };
     const recipe = applyNeverEditedDefaults({ exposure: 0.5 } as Adjustments, saved, true, camera);
     expect(recipe.fringeVersion).toBe(entry('fringeVersion').keylessEdit);
     expect(recipe.autoCaVersion).toBe(entry('autoCaVersion').keylessEdit);
@@ -59,6 +69,14 @@ describe('version keys', () => {
       geometryVersion: entry('cameraGeometryVersion').current
     });
     expect(savedCameraVersions({ exposure: 0.5, cameraCaVersion: 0, cameraGeometryVersion: 10 })).toEqual({
+      caVersion: entry('cameraCaVersion').keylessEdit,
+      geometryVersion: entry('cameraGeometryVersion').keylessEdit
+    });
+    // The request Develop sends opens this recipe's lens data exactly at the
+    // pinned versions (get_camera_lens_profile's caVersion/geometryVersion),
+    // never the current ones: else opening a batch edit's RAW would read the
+    // wrong camera versions while this test's mock still answered with the pins.
+    expect(cameraLensRequest('/job/IMG_1.CR3', { exposure: 0.5 })).toMatchObject({
       caVersion: entry('cameraCaVersion').keylessEdit,
       geometryVersion: entry('cameraGeometryVersion').keylessEdit
     });
