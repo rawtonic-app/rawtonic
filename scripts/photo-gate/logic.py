@@ -25,8 +25,17 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 SET_TSV = HERE / "set.tsv"
 EDITS_TSV = HERE / "edits.tsv"
+BASES_TSV = HERE / "bases.tsv"
 BASELINE = HERE / "baseline.json"
 HOLDOUT_LOG = HERE / "holdout-log.tsv"
+CHECK_LOG = HERE / "check-log.tsv"
+# Splits a gate run scores with its own blessed baseline: `val` (every run) and the check split `chk` (MESS1 fit
+# guard: photos no study fits on, scored with `--split chk` once for a final candidate, logged in check-log.tsv).
+GATED_SPLITS = ("val", "chk")
+
+
+def baseline_path(split):
+    return BASELINE if split == "val" else HERE / f"baseline-{split}.json"
 
 # Regression budgets (the gate fails beyond them); for edits on the change measure, for `def` absolute.
 WINDOW_REGRESSION = 2.0      # dE00 a window (all pixels, highlights or shadows) may get worse
@@ -38,6 +47,13 @@ SPOT_WARN_PX = 25            # from this size it is listed (measure.SPOT_MIN_PX)
 MEDIAN_REGRESSION = 1.0      # dE00 an edit's photo median may get worse on both the change and the absolute measure
                              # (a broad drift no window shows: TONEC1 v29's c193 +1.7/+1.9; accepted changes <= 0.52)
 MIN_STRATUM = 3              # fewer scored photos in a stratum = inconclusive = fail
+# MESS1 (2026-12-11), notes benchmark-results/mess1-2026-12-11:
+CLIP_KIND_PP = 0.5           # percentage points a photo x edit's neutral or partial highlight clipping where Camera Raw
+                             # has not that kind may grow (each kind on its own: a shift from white to a colour cast
+                             # keeps the total)
+HALO_GROWTH = 0.5            # L* a photo x edit's Halo90 may grow where it ends above Camera Raw's Halo90 + HALO_SLACK
+HALO_SLACK = 0.25
+HALO_MEDIAN_GROWTH = 0.15    # L* an edit's median Halo90 excess over Camera Raw (over the photos) may grow
 
 NEW_EDIT_RECIPE = Path("crates/engine/tests/fixtures/new-edit-recipe.raw.json")
 # The recipe key whose absence marks a never-edited photo (`lensCorrectionMode`, src/utils/neverEdited.ts).
@@ -84,11 +100,19 @@ def load_set():
     edits = []
     for r in read_tsv(EDITS_TSV):
         r["recipe"] = json.loads(r.pop("recipe_overrides"))
+        # the Camera Raw default the edit's change is measured from: `def`, or a default render of the edit's own
+        # reference batch (bases.tsv), so an edit is never measured against another Camera Raw version's default
+        r["cr_base"] = r.get("cr_base") or "def"
         edits.append(r)
     return photos, edits
 
 
-def check_set(photos, edits):
+def load_bases():
+    """Camera Raw default renders other than `def` that edits are measured from: list of {id, name, ref_sha256}."""
+    return read_tsv(BASES_TSV) if BASES_TSV.exists() else []
+
+
+def check_set(photos, edits, bases=None):
     """Integrity rules of the frozen set; a list of problems (empty = fine)."""
     problems = []
     cams = {}
@@ -111,6 +135,13 @@ def check_set(photos, edits):
     for p in photos.values():
         if (p["id"], "def") not in keys:
             problems.append(f"{p['id']}: no default edit (effects and registration need it)")
+    bases = {(b["id"], b["name"]) for b in (load_bases() if bases is None else bases)}
+    for b in bases:
+        if b[1] in {e["edit"] for e in edits if e["id"] == b[0]} or b[1] == "def":
+            problems.append(f"{b}: a base reference may not share an edit's name")
+    for e in edits:
+        if e.get("cr_base", "def") != "def" and (e["id"], e["cr_base"]) not in bases:
+            problems.append(f"{(e['id'], e['edit'])}: Camera Raw base {e['cr_base']} not in bases.tsv")
     for split in sorted({p["split"] for p in photos.values()}):
         ids = [i for i, p in photos.items() if p["split"] == split]
         for name, members in strata(photos, ids).items():
@@ -206,6 +237,16 @@ def decide(photos, ids, results, base, partial=False):
         dl = clip_less(r) - clip_less(b)
         if dl > CLIP_REGRESSION_PP:
             less.append((dl, f"{k[0]}/{k[1]} {clip_less(b):.2f} -> {clip_less(r):.2f} pp"))
+        for f, what in (("clipp_more", "partial (one or two channels: a colour cast) highlight clipping where Camera "
+                                       "Raw has none of that kind"),
+                        ("clipn_more", "neutral (white) highlight clipping where Camera Raw has none of that kind")):
+            if r.get(f) is not None and b.get(f) is not None and r[f] - b[f] > CLIP_KIND_PP:
+                msg = f"{k[0]}/{k[1]} {what}: {b[f]:.2f} -> {r[f]:.2f} pp (+{r[f] - b[f]:.2f})"
+                (warnings if r.get("unregistered") is not None else failures).append(msg + _unreg(r))
+        if halo_worse(r, b):
+            msg = (f"{k[0]}/{k[1]} Halo90 {b['halo']:.2f} -> {r['halo']:.2f} L* (Camera Raw {r['halo_cr']:.2f}): a band "
+                   f"along edges grew by more than {HALO_GROWTH} L* above Camera Raw's")
+            (warnings if r.get("unregistered") is not None else failures).append(msg + _unreg(r))
         if r.get("geometry_moved"):
             warnings.append(f"{k[0]}/{k[1]} geometry moved by {r['geometry_moved']:.2f} px against the baseline")
         if r.get("geometry_unchecked") is not None and k[0] not in unchecked:
@@ -226,6 +267,16 @@ def decide(photos, ids, results, base, partial=False):
             failures.append(f"edit {edit}: effect ratio {mo:.3f} -> {mn:.3f} (< {EFFECT_MIN})")
         elif mn < EFFECT_MIN:
             notes.append(f"edit {edit}: effect ratio {mn:.3f} below {EFFECT_MIN} as in the baseline ({mo:.3f}; known)")
+    for edit in sorted({k[1] for k in results if k[1] != "def"}):
+        ks = [k for k in results if k[1] == edit and k in base and halo_excess(results[k]) is not None
+              and halo_excess(base[k]) is not None and not results[k].get("error")]
+        # only a halo above Camera Raw's counts: a weaker band than Camera Raw's (Clarity) closing on it is a gain,
+        # and a missing effect is the effect rule's (median of max(0, x) = max(0, median of x))
+        hn, ho = median([halo_excess(results[k]) for k in ks]), median([halo_excess(base[k]) for k in ks])
+        hn, ho = (None if hn is None else max(0.0, hn)), (None if ho is None else max(0.0, ho))
+        if hn is not None and ho is not None and hn - ho > HALO_MEDIAN_GROWTH:
+            failures.append(f"edit {edit}: median Halo90 excess over Camera Raw {ho:+.2f} -> {hn:+.2f} L* "
+                            f"(+{hn - ho:.2f} > {HALO_MEDIAN_GROWTH})")
     if failures:
         verdict = FAIL
     elif partial:
@@ -239,6 +290,21 @@ def grew(w):
     """How much a worse window counts: for an edit the smaller of its growth on the change and the absolute
     measure (`measure.worse_windows`), else its growth."""
     return w.get("grew", w["new"] - w["base"])
+
+
+def halo_excess(s):
+    """Our Halo90 minus Camera Raw's for one photo x edit (L*), or None."""
+    if s.get("halo") is None or s.get("halo_cr") is None:
+        return None
+    return s["halo"] - s["halo_cr"]
+
+
+def halo_worse(r, b):
+    """A photo x edit's Halo90 grew by more than HALO_GROWTH against the baseline and now lies more than HALO_SLACK
+    above Camera Raw's (a halo Camera Raw draws too is not ours to remove)."""
+    if r.get("halo") is None or b.get("halo") is None or r.get("halo_cr") is None:
+        return False
+    return r["halo"] - b["halo"] > HALO_GROWTH and r["halo"] > r["halo_cr"] + HALO_SLACK
 
 
 def clip_more(s):

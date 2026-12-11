@@ -26,12 +26,23 @@ Per photo x edit (CIEDE2000 on CIELAB D65):
                        (GATED1; notes: benchmark-results/c162d-2026-12-11). A pixel counts as reference
                        clipped where either Camera Raw render (edit or default) is; where either edit render
                        touches the sRGB boundary the absolute dE00 is kept (`change_de`).
+  clipn_*, clipp_*     (MESS1) highlight clipping split by kind, percent of the registered pixels: neutral = all
+                       three channels >= CLIP_HI (white), partial = one or two (a colour shift); `_ours`/`_cr` the
+                       shares of each image, `clipn_more` ours neutral where Camera Raw is not, `clipp_more` ours
+                       partial where Camera Raw is not (Camera Raw white or unclipped there)
+  halo, halo_cr        (MESS1, edits only) Halo90 (LOCAL1/HALO1/FOSSCMP1): at the strongest edges of Camera Raw's
+                       default render, the 90th percentile over both edge sides of |dL*(4-8 px) - dL*(16-24 px)| on
+                       locally flat sides, dL* = the edit's L* change from its default render (ours: our two renders;
+                       Camera Raw: its two); a band or halo the edit draws along edges. Pixels of the reference grid
+                       (1200/900 px).
 """
+import zlib
+
 import cv2
 import numpy as np
 
 REG_VERSION = 2      # registration: two affine starts and a quality score
-METRIC_VERSION = 3   # 3: change-measure windows of the edits (GATED1)
+METRIC_VERSION = 4   # 3: change-measure windows of the edits (GATED1); 4: clipping split and Halo90 (MESS1)
 REG_QUALITY_MIN = 0.5
 HI_L, SH_L = 90.0, 10.0
 CLASS_SHARE = 0.10
@@ -300,12 +311,78 @@ class Reference:
         self.lab = to_lab(f32(cr16))
         edge = (cr16 >= REF_EDGE_HI) | (cr16 <= REF_EDGE_LO)
         self.ref_clipped = edge.any(-1) & ~edge.all(-1)
-        self.clip_hi = (cr16 >= round(CLIP_HI * 65535)).any(-1)
+        hi = cr16 >= round(CLIP_HI * 65535)
+        self.clip_hi = hi.any(-1)
         self.clip_lo = (cr16 <= round(CLIP_LO * 65535)).all(-1)
+        self.clip_n = hi.all(-1)
+        self.clip_p = self.clip_hi & ~self.clip_n
 
 
 def clip_masks(rgb):
     return (rgb >= CLIP_HI).any(-1), (rgb <= CLIP_LO).all(-1)
+
+
+def clip_kinds(rgb):
+    """Highlight clipping by kind: neutral (every channel clipped: white) and partial (one or two channels: the
+    colour shifts towards the clipped channels)."""
+    hi = rgb >= CLIP_HI
+    n = hi.all(-1)
+    return n, hi.any(-1) & ~n
+
+
+HALO_NEAR, HALO_FAR = (4, 5, 6, 7, 8), (16, 18, 20, 22, 24)
+HALO_EDGE_PCT, HALO_SAMPLES, HALO_FLAT_L, HALO_MIN = 95, 3000, 6.0, 50
+
+
+def edge_profiles(L_def, valid, seed):
+    """Edge pixels of a default render's L* (top 5 % of the gradient of L* blurred 1 px, 30 px from the border,
+    at most HALO_SAMPLES drawn with `seed`) with their unit normals (LOCAL1's `edge_profiles`)."""
+    Lb = cv2.GaussianBlur(L_def.astype(np.float32), (0, 0), 1.0)
+    gx = cv2.Sobel(Lb, cv2.CV_32F, 1, 0, ksize=3) / 8
+    gy = cv2.Sobel(Lb, cv2.CV_32F, 0, 1, ksize=3) / 8
+    mag = np.hypot(gx, gy)
+    h, w = L_def.shape
+    inner = np.zeros_like(valid)
+    inner[30:h - 30, 30:w - 30] = True
+    m = valid & inner
+    if m.sum() < 100:
+        return None
+    ys, xs = np.nonzero(m & (mag >= np.percentile(mag[m], HALO_EDGE_PCT)) & (mag > 0))
+    rng = np.random.default_rng(seed)
+    if ys.size > HALO_SAMPLES:
+        k = rng.choice(ys.size, HALO_SAMPLES, replace=False)
+        ys, xs = ys[k], xs[k]
+    nx, ny = gx[ys, xs] / mag[ys, xs], gy[ys, xs] / mag[ys, xs]
+    return ys.astype(np.float32), xs.astype(np.float32), nx, ny
+
+
+def _along(img, prof, ds):
+    ys, xs, nx, ny = prof
+    out = []
+    for d in ds:
+        mx = (xs + d * nx).astype(np.float32)[None]
+        my = (ys + d * ny).astype(np.float32)[None]
+        out.append(cv2.remap(img.astype(np.float32), mx, my, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REFLECT)[0])
+    return np.mean(out, 0)
+
+
+def halo90(prof, L_def, dL):
+    """Halo90 (LOCAL1/HALO1/FOSSCMP1): p90 over both sides of every edge of |dL near (4-8 px) - dL far (16-24 px)|,
+    only on sides that are flat in the default render (|L* near - L* far| < 6): a band the edit draws beside an
+    edge. None with fewer than HALO_MIN flat sides."""
+    if prof is None:
+        return None
+    vals = []
+    for sgn in (1, -1):
+        near, far = [sgn * d for d in HALO_NEAR], [sgn * d for d in HALO_FAR]
+        flat = np.abs(_along(L_def, prof, near) - _along(L_def, prof, far)) < HALO_FLAT_L
+        vals.append(np.abs(_along(dL, prof, near) - _along(dL, prof, far))[flat])
+    v = np.concatenate(vals)
+    return float(np.percentile(v, 90)) if v.size >= HALO_MIN else None
+
+
+def halo_seed(pid):
+    return zlib.crc32(pid.encode())
 
 
 def _windows(de, valid, ref_clipped, ref_L):
@@ -357,11 +434,12 @@ def change_de(lab, ours_w, ours_def_lab, ref, ref_def):
     return np.where(at_edge, de2000(lab, ref.lab), de_c)
 
 
-def measure(ref, ours_w, valid, ref_def=None, ours_def_lab=None):
+def measure(ref, ours_w, valid, ref_def=None, ours_def_lab=None, halo_prof=None):
     """Summary and window arrays of one registered render (float sRGB on the reference grid) vs Camera Raw.
     With Camera Raw's and our default render (an edit), also the change measure: windows `chg_all`,
     `chg_hi`, `chg_sh`, `chg_refclip` and summary fields `chg_median`, `chg_p95`, `chg_worst_window`,
-    `chg_mean_hi`, `chg_mean_sh`."""
+    `chg_mean_hi`, `chg_mean_sh`; with `halo_prof` (edge_profiles of Camera Raw's default) also Halo90 of both
+    edits (`halo`, `halo_cr`)."""
     lab = to_lab(ours_w)
     de = de2000(lab, ref.lab)
     s, out = _windows(de, valid, ref.ref_clipped, ref.lab[..., 0])
@@ -374,6 +452,9 @@ def measure(ref, ours_w, valid, ref_def=None, ours_def_lab=None):
         "refclip_pct": pct(ref.ref_clipped),
     })
     s["clip_pp"] = s["clip_hi_more"] + s["clip_hi_less"] + s["clip_lo_more"] + s["clip_lo_less"]
+    o_n, o_p = clip_kinds(ours_w)
+    s.update({"clipn_ours": pct(o_n), "clipp_ours": pct(o_p), "clipn_cr": pct(ref.clip_n), "clipp_cr": pct(ref.clip_p),
+              "clipn_more": pct(o_n & ~ref.clip_n), "clipp_more": pct(o_p & ~ref.clip_p)})
     bands = []
     dl = lab[..., 0] - ref.lab[..., 0]
     for b in range(10):
@@ -396,6 +477,10 @@ def measure(ref, ours_w, valid, ref_def=None, ours_def_lab=None):
             s["chg_" + k] = cs[k]
         for k, v in cw.items():
             out["chg_" + k] = v
+        if halo_prof is not None:
+            Ld = ref_def.lab[..., 0]
+            s["halo"] = halo90(halo_prof, Ld, lab[..., 0] - ours_def_lab[..., 0])
+            s["halo_cr"] = halo90(halo_prof, Ld, ref.lab[..., 0] - Ld)
     return s, out, lab
 
 

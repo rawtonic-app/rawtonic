@@ -17,6 +17,7 @@ import urllib.request
 from pathlib import Path
 
 import logic
+import portrait
 
 REPO = logic.HERE.parent.parent
 RAW_BASE = "https://raw.pixls.us/data/"
@@ -190,7 +191,8 @@ def render_all(refs, cli, src, photos, edits, rdir, on_photo_done):
     for e in edits:
         by_photo.setdefault(e["id"], []).append(e)
     t0 = time.time()
-    done = 0
+    done = reused = 0
+    twins = same_cli_sets(refs, rdir)
     for pid in sorted(by_photo):
         p = photos[pid]
         for e in by_photo[pid]:
@@ -208,6 +210,9 @@ def render_all(refs, cli, src, photos, edits, rdir, on_photo_done):
                 errors[(pid, e["edit"])] = f"{out} exists with other inputs (render set corrupted; move it away)"
                 continue
             out.parent.mkdir(parents=True, exist_ok=True)
+            if reuse_render(twins, pid, e["edit"], key, out, max(p["ref_w"], p["ref_h"])):
+                reused += 1
+                continue
             rp = work / f"{pid}.{e['edit']}.recipe.json"
             rp.write_text(recipe_text)
             tif = work / f"{pid}.{e['edit']}.tif"
@@ -227,16 +232,63 @@ def render_all(refs, cli, src, photos, edits, rdir, on_photo_done):
             done += 1
         if not any(k[0] == pid for k in errors):
             on_photo_done(pid)
-    if done:
-        log(f"rendered {done} photo x edits in {time.time() - t0:.0f} s")
+    if done or reused:
+        log(f"rendered {done} photo x edits in {time.time() - t0:.0f} s; reused {reused} identical renders of the same CLI")
     return errors
+
+
+def same_cli_sets(refs, rdir):
+    """Other render sets made by the same CLI binary (about.json): a render there with the same inputs key is the
+    same export (a set's folder also hashes set.tsv/edits.tsv, so adding a photo or an edit names a new folder)."""
+    try:
+        cli = json.loads((rdir / "about.json").read_text())["cli_sha256"]
+    except (OSError, ValueError, KeyError):
+        return []
+    out = []
+    for d in (refs / "renders").iterdir():
+        if d == rdir or not d.is_dir():
+            continue
+        try:
+            if json.loads((d / "about.json").read_text()).get("cli_sha256") == cli:
+                out.append(d)
+        except (OSError, ValueError):
+            continue
+    return out
+
+
+def png_size(path):
+    """(width, height) from a PNG's header."""
+    with open(path, "rb") as f:
+        head = f.read(24)
+    return int.from_bytes(head[16:20], "big"), int.from_bytes(head[20:24], "big")
+
+
+def reuse_render(twins, pid, edit, key, out, long_edge):
+    """Hard-link a render with the same inputs key from a render set of the same CLI, reduced to the same long
+    edge (the key does not hold the reference size); True when linked."""
+    for d in twins:
+        src, src_key = d / pid / f"{edit}.png", d / pid / f"{edit}.inputs"
+        try:
+            if src_key.read_text() != key or max(png_size(src)) != long_edge:
+                continue
+            os.link(src, out)
+        except OSError:
+            continue
+        out.with_suffix(".inputs").write_text(key)
+        return True
+    return False
 
 
 # ---------------------------------------------------------------- measuring one photo (worker process)
 
-def _metrics_cached(rdir, pid, reg_key, edits, refs, reg):
+def ref_png(refs, pid, name):
+    return refs / "refs" / pid / f"{name}.png"
+
+
+def _metrics_cached(rdir, pid, reg_key, edits, refs, reg, bases):
     """Window arrays and summaries of every edit of one rendered photo under registration `reg`; the cache is
-    used only while every render and reference it was made from is unchanged."""
+    used only while every render and reference it was made from is unchanged. bases: edit -> the Camera Raw
+    default render its change is measured from (`def`, or a default of the edit's own reference batch)."""
     import numpy as np
     import measure
     cache = rdir / pid / f"metrics-v{measure.METRIC_VERSION}-{reg_key}.npz"
@@ -245,12 +297,15 @@ def _metrics_cached(rdir, pid, reg_key, edits, refs, reg):
         summ = json.loads(meta.read_text())
         if set(summ) == set(edits) and all(
                 summ[e].get("render_sha256") == sha256_file(rdir / pid / f"{e}.png")
-                and summ[e].get("ref_sha256") == sha256_file(refs / "refs" / pid / f"{e}.png") for e in edits):
+                and summ[e].get("ref_sha256") == sha256_file(ref_png(refs, pid, e))
+                and summ[e].get("base_sha256", "") == ("" if e == "def" else sha256_file(ref_png(refs, pid, bases[e])))
+                for e in edits):
             d = np.load(cache)
             wins = {e: {k.split("__", 1)[1]: d[k] for k in d.files if k.split("__", 1)[0] == e} for e in summ}
             return summ, wins
     mx, my, valid = measure.maps(reg)
-    crs = {e: measure.Reference(measure.load16(refs / "refs" / pid / f"{e}.png")) for e in edits}
+    names = set(edits) | {bases[e] for e in edits}
+    crs = {e: measure.Reference(measure.load16(ref_png(refs, pid, e))) for e in names}
     summ, wins = {}, {}
     def_lab = None
     for e in ["def"] + [x for x in edits if x != "def"]:
@@ -258,9 +313,12 @@ def _metrics_cached(rdir, pid, reg_key, edits, refs, reg):
         if e == "def":
             s, w, def_lab = measure.measure(crs[e], ours, valid)
         else:
-            s, w, _ = measure.measure(crs[e], ours, valid, crs["def"], def_lab)
+            b = crs[bases[e]]
+            prof = measure.edge_profiles(b.lab[..., 0], valid, measure.halo_seed(pid))
+            s, w, _ = measure.measure(crs[e], ours, valid, b, def_lab, prof)
+            s["base_sha256"] = sha256_file(ref_png(refs, pid, bases[e]))
         s["render_sha256"] = sha256_file(rdir / pid / f"{e}.png")
-        s["ref_sha256"] = sha256_file(refs / "refs" / pid / f"{e}.png")
+        s["ref_sha256"] = sha256_file(ref_png(refs, pid, e))
         summ[e], wins[e] = s, w
     np.savez_compressed(cache.with_suffix(".part.npz"), **{f"{e}__{k}": v for e, w in wins.items() for k, v in w.items()})
     os.replace(cache.with_suffix(".part.npz"), cache)
@@ -286,20 +344,26 @@ def measure_photo(job):
     """One photo: new renders vs the references, on the baseline's registration; crops of its worst windows."""
     import cv2
     import measure
-    pid, edits, refs, new_dir, base_dir, crops_dir, own = job
+    pid, edits, bases, refs, new_dir, base_dir, crops_dir, own = job
     refs, new_dir = Path(refs), Path(new_dir)
     base_dir = Path(base_dir) if base_dir else None
     out = {"id": pid, "results": {}, "base": {}, "crops": []}
     try:
+        # a baseline from before an edit was added has no render of it: the edits it has are compared as usual,
+        # the new ones are measured without a baseline (decide() fails an ordinary run on them, a bless records them)
+        if base_dir is not None and not own and not (base_dir / pid / "def.png").exists():
+            own = True
         if base_dir is None or own:
             new_reg = registration(new_dir, pid, refs)
-            summ, wins = _metrics_cached(new_dir, pid, "own", edits, refs, new_reg)
+            summ, wins = _metrics_cached(new_dir, pid, "own", edits, refs, new_reg, bases)
             out["results"] = {e: dict(s, worse_windows=[], **_unregistered(new_reg)) for e, s in summ.items()}
             return out
+        known = [e for e in edits if (base_dir / pid / f"{e}.png").exists()]
         base_reg = registration(base_dir, pid, refs)
-        bsum, bwin = _metrics_cached(base_dir, pid, "own", edits, refs, base_reg)
+        bsum, bwin = _metrics_cached(base_dir, pid, "own", known, refs, base_reg, bases)
         out["base"] = bsum
-        same = all(sha256_file(new_dir / pid / f"{e}.png") == bsum[e]["render_sha256"] for e in edits)
+        same = len(known) == len(edits) and all(
+            sha256_file(new_dir / pid / f"{e}.png") == bsum[e]["render_sha256"] for e in edits)
         if same:
             out["results"] = {e: dict(s, worse_windows=[], unchanged=True, **_unregistered(base_reg))
                               for e, s in bsum.items()}
@@ -310,7 +374,7 @@ def measure_photo(job):
         use_own = moved
         reg = registration(new_dir, pid, refs) if use_own else base_reg
         key = "own" if use_own else "base-" + bsum["def"]["render_sha256"][:12]
-        nsum, nwin = _metrics_cached(new_dir, pid, key, edits, refs, reg)
+        nsum, nwin = _metrics_cached(new_dir, pid, key, edits, refs, reg, bases)
         bmx, bmy, _ = measure.maps(base_reg)
         nmx, nmy, _ = measure.maps(reg)
         win, ys, xs = measure.window_grid(base_reg["ref"][1], base_reg["ref"][0])
@@ -319,6 +383,9 @@ def measure_photo(job):
         def_labs = None
         for e in edits:
             s = dict(nsum[e])
+            if e not in bsum:   # no baseline render of this edit: nothing to compare against
+                out["results"][e] = dict(s, worse_windows=[], **_unregistered(reg))
+                continue
             s["unchanged"] = s["render_sha256"] == bsum[e]["render_sha256"]
             # the neutral render is judged absolutely, every edit on the change measure (its change from our
             # default against Camera Raw's change from its default, GATED1); the absolute windows of an edit
@@ -354,7 +421,9 @@ def measure_photo(job):
                 if def_labs is None:
                     def_labs = (measure.to_lab(measure.warp(measure.load16(new_dir / pid / "def.png"), nmx, nmy)),
                                 measure.to_lab(measure.warp(measure.load16(base_dir / pid / "def.png"), bmx, bmy)))
-                change = (ref_def, *def_labs)
+                base_ref = ref_def if bases[e] == "def" else measure.Reference(
+                    measure.load16(ref_png(refs, pid, bases[e])))
+                change = (base_ref, *def_labs)
                 s["abs_worse_spots"] = sum(1 for x in measure.spots(ref, nw, bw, valid)
                                            if x["kind"] == "worse" and x["area"] >= logic.SPOT_FAIL_PX
                                            and not x["ref_clipped"])
@@ -394,7 +463,7 @@ def fmt(v, n=2):
     return "–" if v is None or v != v else f"{v:.{n}f}"
 
 
-def write_report(path, head, verdict, failures, warnings, notes, results, base, photos, ids):
+def write_report(path, head, verdict, failures, warnings, notes, results, base, photos, ids, extra=()):
     import logic as L
     lines = [f"# Photo gate: {verdict}", ""]
     lines += [f"- {k}: {v}" for k, v in head.items()]
@@ -446,6 +515,38 @@ def write_report(path, head, verdict, failures, warnings, notes, results, base, 
         lines.append(f"| {edit} | {len(ks)} | {changed} | {chg} | {pair('median')} | {pair('worst_window')} | {pair('mean_hi')} | "
                      f"{pair('mean_sh')} | {pair('clip_pp')} | {par_b if base else ''}{' → ' if base else ''}{par_n} | "
                      f"{pair('effect', 3) if edit != 'def' else ''} |")
+    lines += ["", "## Highlight clipping by kind (MESS1; medians over the photos, percent of pixels, baseline → now)", "",
+              "Neutral: all three channels clipped (white). Partial: one or two (the colour shifts). \"more\": ours of "
+              "that kind where Camera Raw is not of that kind; photos: how many have more than "
+              f"{L.CLIP_KIND_PP} pp of it.", "",
+              "| edit | neutral ours | neutral CR | partial ours | partial CR | neutral more | partial more | "
+              "photos neutral more | photos partial more |", "|---|---|---|---|---|---|---|---|---|"]
+    for edit in sorted({k[1] for k in results if "clipn_ours" in results[k]}, key=lambda e: (e != "def", e)):
+        ks = [k for k in results if k[1] == edit and "clipn_ours" in results[k]]
+
+        def mc(f, src=results):
+            return L.median([src[k][f] for k in ks if k in src and src[k].get(f) is not None])
+
+        def pc(f):
+            return f"{fmt(mc(f, base), 2)} → {fmt(mc(f), 2)}" if base and any(f in base.get(k, {}) for k in ks) \
+                else fmt(mc(f), 2)
+        nn = sum(results[k]["clipn_more"] > L.CLIP_KIND_PP for k in ks)
+        np_ = sum(results[k]["clipp_more"] > L.CLIP_KIND_PP for k in ks)
+        lines.append(f"| {edit} | {pc('clipn_ours')} | {fmt(mc('clipn_cr'))} | {pc('clipp_ours')} | {fmt(mc('clipp_cr'))} | "
+                     f"{pc('clipn_more')} | {pc('clipp_more')} | {nn} | {np_} |")
+    lines += ["", "## Halo90 (MESS1; L* band along strong edges, medians over the photos)", "",
+              "Ours: our edit's L* change from our default; Camera Raw: its own. Excess = ours - Camera Raw. Photos above: "
+              f"ours more than {L.HALO_SLACK} L* above Camera Raw's.", "",
+              "| edit | photos | Halo90 ours | Halo90 CR | excess (baseline → now) | photos above |", "|---|---|---|---|---|---|"]
+    for edit in sorted({k[1] for k in results if results[k].get("halo") is not None}):
+        ks = [k for k in results if k[1] == edit and L.halo_excess(results[k]) is not None]
+        ex_b = L.median([L.halo_excess(base[k]) for k in ks if k in base and L.halo_excess(base[k]) is not None])
+        above = sum(results[k]["halo"] > results[k]["halo_cr"] + L.HALO_SLACK for k in ks)
+        lines.append(f"| {edit} | {len(ks)} | {fmt(L.median([results[k]['halo'] for k in ks]))} | "
+                     f"{fmt(L.median([results[k]['halo_cr'] for k in ks]))} | "
+                     f"{(fmt(ex_b) + ' → ') if ex_b is not None else ''}{fmt(L.median([L.halo_excess(results[k]) for k in ks]))} | "
+                     f"{above} |")
+    lines += list(extra)
     absw = [(w["new"] - w["base"], k, w) for k, r in results.items() for w in r.get("abs_worse_windows", [])]
     absw.sort(key=lambda t: -t[0])
     n_abs = sum(r.get("abs_worse_count", 0) for r in results.values())
@@ -499,6 +600,9 @@ def main():
     ap.add_argument("--against-cli", help="the CLI of --against (else it is built there)")
     ap.add_argument("--jobs", type=int, default=2, help="measurement processes (rendering is one process)")
     ap.add_argument("--check-set", action="store_true", help="only check the frozen set's integrity")
+    ap.add_argument("--split", default="val", choices=logic.GATED_SPLITS,
+                    help="the split to score: val (default) or the check split chk (MESS1 fit guard: only for a final "
+                         "candidate, never while choosing parameters; logged in check-log.tsv)")
     a = ap.parse_args()
     photos, edits = logic.load_set()
     problems = logic.check_set(photos, edits)
@@ -519,7 +623,7 @@ def main():
         if split is None:
             sys.exit("photo-gate: every holdout batch is used; freeze a new batch first")
     else:
-        split = "val"
+        split = a.split
     ids = sorted(i for i, p in photos.items() if p["split"] == split)
     partial = False
     if a.photos:
@@ -529,21 +633,32 @@ def main():
             sys.exit(f"photo-gate: not in the {split} set: {sorted(unknown)}")
         ids, partial = sorted(want), True
     run_edits = [e for e in edits if e["id"] in ids]
-    bad = verify_refs(refs, run_edits)
+    used_bases = {(e["id"], e["cr_base"]) for e in run_edits if e["cr_base"] != "def"}
+    bad = verify_refs(refs, run_edits + [dict(b, edit=b["name"]) for b in logic.load_bases()
+                                         if (b["id"], b["name"]) in used_bases])
     if bad:
         print("photo-gate: FAIL: references incomplete:\n  " + "\n  ".join(bad[:20]))
         return logic.EXIT[logic.FAIL]
+    with_portrait = split == "val" and not partial and not a.holdout and not a.against and not a.rebuild_baseline
+    if with_portrait:
+        bad = portrait.references_missing(refs)
+        if bad:
+            print("photo-gate: FAIL: portrait references incomplete:\n  " + "\n  ".join(bad[:20]))
+            return logic.EXIT[logic.FAIL]
     bad = fetch_raws(refs, [photos[i] for i in ids])
     if bad:
         print("photo-gate: FAIL: source RAWs missing:\n  " + "\n  ".join(bad))
         return logic.EXIT[logic.FAIL]
-    baseline = json.loads(logic.BASELINE.read_text()) if logic.BASELINE.exists() else None
+    baseline_p = logic.baseline_path(split)
+    baseline = json.loads(baseline_p.read_text()) if baseline_p.exists() and not a.holdout else None
+    if a.holdout:
+        baseline = json.loads(logic.BASELINE.read_text()) if logic.BASELINE.exists() else None
     src = Path(a.src).resolve() if a.src else REPO
     commit = git("rev-parse", "HEAD", cwd=src)
     dirty = bool(git("status", "--porcelain", "--untracked-files=no", cwd=src))
     if a.rebuild_baseline:
         if not baseline:
-            sys.exit("photo-gate: no baseline.json to rebuild")
+            sys.exit(f"photo-gate: no {baseline_p.name} to rebuild")
         if (baseline.get("set_sha256"), baseline.get("edits_sha256")) != (sha256_file(logic.SET_TSV),
                                                                            sha256_file(logic.EDITS_TSV)):
             sys.exit("photo-gate: set.tsv/edits.tsv differ from the ones the baseline was blessed with; "
@@ -596,15 +711,16 @@ def main():
         f"{', uncommitted changes' if dirty else ''}); baseline {baseline['commit'][:10] if baseline else 'none'}")
     t0 = time.time()
     outs = {}
-    edits_of = {}
+    edits_of, bases_of = {}, {}
     for e in run_edits:
         edits_of.setdefault(e["id"], []).append(e["edit"])
+        bases_of.setdefault(e["id"], {})[e["edit"]] = e["cr_base"]
     own = a.holdout or a.rebuild_baseline or base_dir is None
     with cf.ProcessPoolExecutor(max_workers=max(1, a.jobs)) as pool:
         futs = {}
 
         def submit(pid):
-            futs[pid] = pool.submit(measure_photo, (pid, edits_of[pid], str(refs), str(rdir),
+            futs[pid] = pool.submit(measure_photo, (pid, edits_of[pid], bases_of[pid], str(refs), str(rdir),
                                                     str(base_dir) if base_dir else None, str(run / "crops"), own))
         errors = render_all(refs, cli, src, photos, run_edits, rdir, submit)
         for pid, f in futs.items():
@@ -639,18 +755,29 @@ def main():
         log(f"baseline {commit[:12]} rendered here; {len(mism)} of {len(results)} renders differ from the "
             "blessing host's (other GPU or driver rounding; windows compare against these renders)")
         return 0
+    pres, pbase = {}, (baseline or {}).get("portrait")
+    if with_portrait:
+        pres, perr = portrait.run(refs, cli, src, rdir)
+        for k, err in sorted(perr.items()):
+            results[(f"portrait:{k.split('/')[0]}", k.split("/")[1])] = {"error": err}
     if a.holdout:
         verdict, failures, warnings, notes = holdout_verdict(photos, ids, results, baseline, a.release, split, commit)
     else:
         verdict, failures, warnings, notes = logic.decide(photos, ids, results, base, partial=partial)
+        pf, pn = portrait.decide(pres, pbase)
+        failures += pf
+        notes += pn
+        if pf and verdict != logic.FAIL:
+            verdict = logic.FAIL
         if baseline is None or a.bless:
             verdict = logic.PARTIAL if not a.bless else verdict
             notes.append("no baseline compared: absolute numbers only" if not a.bless else "blessed as the new baseline")
-    write_report(run / "report.md", head, verdict, failures, warnings, notes, results, base, photos, ids)
+    write_report(run / "report.md", head, verdict, failures, warnings, notes, results, base, photos, ids,
+                 portrait.report_lines(pres, pbase) if pres else [])
     (run / "metrics.json").write_text(json.dumps({"head": head, "verdict": verdict,
                                                   "results": {f"{k[0]}/{k[1]}": v for k, v in results.items()}}))
     if a.bless and not any(r.get("error") for r in results.values()):
-        bless(refs, rdir, commit, cli_sha, results)
+        bless(refs, rdir, commit, cli_sha, results, baseline_p, pres)
         log(f"against the previous baseline this run was {verdict}; say in the PR what moved (report below)")
         verdict, shown = logic.PASS, "BLESSED"
     elif a.bless:
@@ -665,6 +792,9 @@ def main():
     if not a.bless and not a.holdout and base and head["renders changed"] and verdict == logic.PASS:
         log("renders changed: once the change is final, bless it (scripts/photo-gate.sh --bless on the clean "
             "branch) and commit scripts/photo-gate/baseline.json with it")
+    if split == "chk" and not partial:
+        check_log(commit, baseline, shown or verdict, failures, results)   # BLESSED only once the baseline is written
+        log("chk run logged in scripts/photo-gate/check-log.tsv: commit it with the branch")
     log(f"{shown or verdict}: {len(failures)} failures, {len(warnings)} warnings; report {run / 'report.md'}")
     prune(refs, rdir, base_dir)
     return logic.EXIT[verdict]
@@ -705,20 +835,38 @@ def holdout_verdict(photos, ids, results, baseline, release, split, commit):
     return verdict, failures, warnings, notes
 
 
-def bless(refs, rdir, commit, cli_sha, results):
+def check_log(commit, baseline, verdict, failures, results):
+    """One line per scored chk run (MESS1 fit guard): who looked at the check split, when, and what it said."""
+    new = not logic.CHECK_LOG.exists()
+    meds = []
+    for edit in sorted({k[1] for k in results if k[1] != "def"}):
+        m = logic.median([r["chg_median"] for k, r in results.items() if k[1] == edit and r.get("chg_median") is not None])
+        meds.append(f"{edit}={fmt(m)}")
+    dm = logic.median([r["median"] for k, r in results.items() if k[1] == "def" and r.get("median") is not None])
+    with logic.CHECK_LOG.open("a") as f:
+        if new:
+            f.write("date\tcommit\tbaseline\tverdict\tfailures\tdef_median\tchange_medians\n")
+        f.write(f"{dt.date.today()}\t{commit}\t{(baseline or {}).get('commit', 'none')}\t{verdict}\t{len(failures)}\t"
+                f"{fmt(dm)}\t{' '.join(meds)}\n")
+
+
+def bless(refs, rdir, commit, cli_sha, results, path, portrait_results=None):
     keep = ("median", "p95", "mean_hi", "mean_sh", "worst_window", "clip_pp", "refclip_pct", "effect", "effect_err",
-            "chg_median", "chg_p95", "chg_worst_window", "render_sha256")
+            "chg_median", "chg_p95", "chg_worst_window", "render_sha256",
+            "clipn_ours", "clipp_ours", "clipn_cr", "clipp_cr", "clipn_more", "clipp_more", "halo", "halo_cr")
     data = {"commit": commit, "cli_sha256": cli_sha, "hardware": hardware(),
             "set_sha256": sha256_file(logic.SET_TSV), "edits_sha256": sha256_file(logic.EDITS_TSV),
             "date": dt.date.today().isoformat(),
             "renders": {f"{k[0]}/{k[1]}": {f: (round(r[f], 4) if isinstance(r.get(f), float) else r.get(f))
                                            for f in keep if f in r} for k, r in sorted(results.items())}}
-    tmp = logic.BASELINE.with_suffix(".part")
+    if portrait_results:
+        data["portrait"] = portrait_results
+    tmp = path.with_suffix(".part")
     tmp.write_text(json.dumps(data, indent=1, sort_keys=True) + "\n")
-    os.replace(tmp, logic.BASELINE)
+    os.replace(tmp, path)
     (refs / "baselines").mkdir(exist_ok=True)
     (refs / "baselines" / f"{commit}.json").write_text(json.dumps({"renders": rdir.name}))
-    log(f"blessed {commit[:12]}: commit scripts/photo-gate/baseline.json")
+    log(f"blessed {commit[:12]}: commit scripts/photo-gate/{path.name}")
 
 
 def hardware():
