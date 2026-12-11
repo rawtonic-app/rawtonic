@@ -548,27 +548,44 @@ it('an undone batch step on a photograph opened after it goes under its current 
   await finish(Invokes.ReplaceRecipes, { changes: [{ path: '/first.dng', before: null, after: { exposure: -2 } }] });
 });
 
+/** The lensfun default `get_camera_lens_profile` answers for a never-edited
+ * EOS R CR3 without camera data (`embedded_lens::never_edited_lens`). */
+const RESET_LENSFUN = {
+  lensCorrectionMode: 'auto',
+  lensMaker: 'Canon',
+  lensModel: 'Canon RF 24-105mm F4L IS USM',
+  lensDistortionParams: { k1: 0.01 },
+  lensProfileFor: 'stamp'
+};
+
 it('makes Reset one undoable step for the open photograph', async () => {
   const { result } = renderHook(useEditorActions);
   act(() => result.current.handleResetAdjustments(['/first.dng']));
   await finish(Invokes.ResetAdjustmentsForPaths, { changes: [] });
+  expect(useEditorStore.getState().adjustments.exposure).toBe(0);
   // The reset recipe has no lens mode: it gets the never-edited lens
   // default, here a lensfun profile (an EOS R CR3 without camera data),
-  // as opening it and its export do (G71, review round 1).
+  // as opening it and its export do (G71, review round 1), in its step.
   await finish(Invokes.LoadMetadata, { adjustments: { sourceFrameVersion: 0 } });
-  const lensfun = {
-    lensCorrectionMode: 'auto',
-    lensMaker: 'Canon',
-    lensModel: 'Canon RF 24-105mm F4L IS USM',
-    lensDistortionParams: { k1: 0.01 },
-    lensProfileFor: 'stamp'
-  };
-  await finish(Invokes.GetCameraLensProfile, { params: { k1: 0.01 }, lensfun });
-  expect(pending.find((request) => request.command === Invokes.GetCameraLensProfile)).toBeDefined();
-  expect(useEditorStore.getState().adjustments).toMatchObject({ exposure: 0, ...lensfun });
+  await finish(Invokes.GetCameraLensProfile, { params: { k1: 0.01 }, settings: RESET_LENSFUN });
+  expect(useEditorStore.getState().adjustments).toMatchObject({ exposure: 0, ...RESET_LENSFUN });
   expect(useEditorStore.getState().history).toHaveLength(2);
+  expect(useEditorStore.getState().history[1]).toBe(useEditorStore.getState().adjustments);
   act(() => useEditorStore.getState().undo());
   expect(useEditorStore.getState().adjustments.exposure).toBe(-2);
+});
+
+it('leaves an Undo made while Reset reads its lens default alone', async () => {
+  const { result } = renderHook(useEditorActions);
+  act(() => result.current.handleResetAdjustments(['/first.dng']));
+  await finish(Invokes.ResetAdjustmentsForPaths, { changes: [] });
+  act(() => useEditorStore.getState().undo());
+  expect(useEditorStore.getState().adjustments.exposure).toBe(-2);
+  // The late lens default does not publish the reset over it (review round 2).
+  await finish(Invokes.LoadMetadata, { adjustments: { sourceFrameVersion: 0 } });
+  await finish(Invokes.GetCameraLensProfile, { params: { k1: 0.01 }, settings: RESET_LENSFUN });
+  expect(useEditorStore.getState().adjustments.exposure).toBe(-2);
+  expect(useEditorStore.getState().adjustments.lensCorrectionMode).not.toBe('auto');
 });
 
 describe('canvas edits (crop, straighten, drawn masks) in the history', () => {

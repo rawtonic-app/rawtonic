@@ -735,6 +735,27 @@ async function resolvePastedLens(path: string, pastedStep: Adjustments) {
   if (historyPending && shown !== adjustments) debouncedSetHistory(shown);
 }
 
+/** The open RAW `path` just reset to `reset` (its History step): the lens
+ * default a never-edited RAW opens and exports with (the camera's data or
+ * its lensfun profile), read for the recipe the reset saved, as opening it
+ * does (useImageLoader), put into that step. Only while that step is still
+ * the recipe shown: an Undo or edit made meanwhile is left alone. */
+async function withResetLensDefault(path: string, reset: Adjustments) {
+  const saved = await invoke<ImageMetadata>(Invokes.LoadMetadata, { path })
+    .then((meta) => meta?.adjustments ?? null)
+    .catch(() => undefined);
+  if (saved === undefined) return;
+  const withLens = await withNeverEditedDefaults({ ...reset }, saved, true, () =>
+    invoke<CameraLens>(Invokes.GetCameraLensProfile, cameraLensRequest(path, saved)).catch(() => null)
+  );
+  const { adjustments, history } = useEditorStore.getState();
+  if (!isCurrentEditorImage(path) || adjustments !== reset || sameAdjustmentValue(withLens, reset)) return;
+  useEditorStore.setState({
+    history: history.map((step) => (step === reset ? withLens : step)),
+    adjustments: withLens
+  });
+}
+
 /** The settings a copy, sync or Previous takes from: the open photograph's
  * (its size known) or `path`'s saved recipe. */
 async function settingsSource(from: string): Promise<(SettingsSource & { width?: number; height?: number }) | null> {
@@ -1736,7 +1757,7 @@ export function useEditorActions() {
         pathsToReset,
         openOrder
       )
-        .then(async (failed) => {
+        .then((failed) => {
           const reset = pathsToReset.filter((path) => !failed.includes(path));
           reset.forEach((path) => unsavedRecipes.delete(path));
           if (
@@ -1756,30 +1777,14 @@ export function useEditorActions() {
               useEditorStore.getState().adjustments
             );
             // Back to the camera's crop of its frame (src/utils/cameraCrop.ts).
-            const cropped = selectedImage.isRaw
+            const resetData = selectedImage.isRaw
               ? withCameraCrop(kept, selectedImage.cameraCrops, selectedImage.width, selectedImage.height)
               : kept;
-            // And to the lens default a never-edited RAW opens and exports
-            // with (the camera's data or its lensfun profile), read for the
-            // recipe the reset saved, as opening it does (useImageLoader).
-            const { path } = selectedImage;
-            const resetData = selectedImage.isRaw
-              ? await invoke<ImageMetadata>(Invokes.LoadMetadata, { path })
-                  .then((meta) =>
-                    withNeverEditedDefaults(cropped, meta?.adjustments ?? null, true, () =>
-                      invoke<CameraLens>(
-                        Invokes.GetCameraLensProfile,
-                        cameraLensRequest(path, meta?.adjustments ?? null)
-                      ).catch(() => null)
-                    )
-                  )
-                  .catch(() => cropped)
-              : cropped;
-            if (!isCurrentEditorImage(path)) return;
             // One undoable step, as in Capture One and Lightroom.
             debouncedSetHistory.flush();
             pushHistory(resetData, openOrder);
             setEditor({ adjustments: resetData });
+            if (selectedImage.isRaw) void withResetLensDefault(selectedImage.path, resetData);
           }
         })
         .catch((err) => notify.error(`Failed to reset adjustments: ${err}`));

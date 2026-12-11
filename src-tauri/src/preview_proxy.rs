@@ -3267,7 +3267,7 @@ pub(crate) mod tests {
         let mut exported = serde_json::Value::Null;
         crate::embedded_lens::apply_default_checked(&mut exported, &photo, true).unwrap();
         assert_eq!(exported["lensCorrectionMode"], "auto");
-        let lensfun = develop.lensfun.expect("the lensfun default");
+        let lensfun = develop.settings.expect("the lensfun default");
         for key in [
             "lensCorrectionMode",
             "lensMaker",
