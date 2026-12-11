@@ -267,16 +267,36 @@ pub(crate) fn compute_thumbnail_cache_hash(
     path_str: &str,
     adjustments_bytes: &[u8],
 ) -> Option<String> {
-    thumbnail_hash_for_engine(
+    let key = thumbnail_hash_for_engine(
         path_str,
         adjustments_bytes,
         crate::preview_proxy::ENGINE_VERSION,
-    )
+    )?;
+    // Only saved RAW presets without a mode used to skip the lens default.
+    // Keep the pre-fix key available to the offline fallback.
+    if preset_tile(path_str, adjustments_bytes) {
+        let mut hasher = blake3::Hasher::new();
+        hasher.update(key.as_bytes());
+        hasher.update(b"\0preset-lens-default-v1");
+        return Some(hasher.finalize().to_hex().to_string());
+    }
+    Some(key)
+}
+
+fn preset_tile(path_str: &str, adjustments_bytes: &[u8]) -> bool {
+    is_raw_file(&parse_virtual_path(path_str).0)
+        && serde_json::from_slice(adjustments_bytes)
+            .is_ok_and(|recipe| saved_without_lens_mode(&recipe))
+}
+
+fn saved_without_lens_mode(recipe: &serde_json::Value) -> bool {
+    !crate::image_processing::is_new_recipe(recipe)
+        && recipe.get(lens::CORRECTION_MODE.name()).is_none()
 }
 
 std::thread_local! {
     /// The `source_facts` version a never-edited tile's key names, while
-    /// `thumbnail_hash_before_facts` computes the previous one's key.
+    /// looking up an older tile or developing from an offline preview.
     static KEY_FACTS_VERSION: std::cell::Cell<u32> =
         const { std::cell::Cell::new(rawtonic_engine::source_facts::VERSION) };
 }
@@ -293,10 +313,22 @@ fn thumbnail_hash_before_facts(
 ) -> Option<String> {
     let previous = rawtonic_engine::source_facts::VERSION.checked_sub(1)?;
     let now = thumbnail_hash_for_engine(path_str, adjustments_bytes, engine)?;
-    KEY_FACTS_VERSION.with(|v| v.set(previous));
-    let before = thumbnail_hash_for_engine(path_str, adjustments_bytes, engine);
-    KEY_FACTS_VERSION.with(|v| v.set(rawtonic_engine::source_facts::VERSION));
-    before.filter(|before| *before != now)
+    thumbnail_hash_for_facts(path_str, adjustments_bytes, engine, previous)
+        .filter(|before| *before != now)
+}
+
+fn thumbnail_hash_for_facts(
+    path_str: &str,
+    adjustments_bytes: &[u8],
+    engine: u32,
+    version: u32,
+) -> Option<String> {
+    KEY_FACTS_VERSION.with(|v| {
+        let previous = v.replace(version);
+        let hash = thumbnail_hash_for_engine(path_str, adjustments_bytes, engine);
+        v.set(previous);
+        hash
+    })
 }
 
 fn thumbnail_hash_for_engine(
@@ -1523,6 +1555,42 @@ fn develop_thumbnail_with_source(
     )
 }
 
+fn tile_recipe(
+    source_path: &Path,
+    is_raw: bool,
+    has_proxy: bool,
+    adjustments: &serde_json::Value,
+) -> Option<serde_json::Value> {
+    // A Library preset can be a saved edit without a lens mode. Use the
+    // export's lens default with the edit's pinned versions, even without a proxy.
+    if is_raw && saved_without_lens_mode(adjustments) {
+        let mut recipe = adjustments.clone();
+        let _ = rawtonic_export::exif_processing::prepare_recipe_lens(&mut recipe, source_path);
+        return Some(recipe);
+    }
+    // Without a recipe, a proxy or user defaults, keep the embedded JPEG path.
+    if crate::image_processing::is_new_recipe(adjustments)
+        && (!adjustments.is_null()
+            || (is_raw && has_proxy)
+            || (rawtonic_engine::develop_defaults::follows_defaults(adjustments)
+                && rawtonic_engine::develop_defaults::for_path(source_path).is_some()))
+    {
+        let mut recipe = if adjustments.is_null() {
+            serde_json::json!({})
+        } else {
+            adjustments.clone()
+        };
+        let _ = rawtonic_export::normalize::normalize(
+            &mut recipe,
+            &rawtonic_export::normalize::RecipeSource::file(source_path),
+            rawtonic_export::normalize::Bitmaps::None,
+            rawtonic_export::normalize::Defaults::NewEdit(crate::camera_crop::apply_default),
+        );
+        return Some(recipe);
+    }
+    None
+}
+
 #[allow(clippy::too_many_arguments)]
 fn develop_thumbnail_with_options(
     path_str: &str,
@@ -1573,40 +1641,14 @@ fn develop_thumbnail_with_options(
         && !use_ai_denoise)
         .then(|| stored_proxy(&source_path, &adjustments, &settings))
         .flatten();
-    let (metadata, adjustments) = match (&proxy, metadata) {
-        // A new recipe renders as its export does: none (with a proxy to
-        // develop or develop defaults to apply; without either the camera's
-        // JPEG or a plain decode below), or a Reset's.
-        (proxy, metadata)
-            if crate::image_processing::is_new_recipe(&adjustments)
-                && ((is_raw && (proxy.is_some() || !adjustments.is_null()))
-                    // With the user's develop defaults, not the camera's JPEG
-                    // (a JPEG or TIFF too when they are not for RAWs only).
-                    || (rawtonic_engine::develop_defaults::follows_defaults(&adjustments)
-                        && rawtonic_engine::develop_defaults::for_path(&source_path).is_some())
-                    // A rendered photo's Reset recipe develops at the newest
-                    // render version as its export does: PQ/HLG highlights
-                    // roll off (rawtonic_engine::hdr_source), colours beyond
-                    // the output space clip at their hue (renderVersion 21).
-                    || (!is_raw && !adjustments.is_null())) =>
-        {
-            let mut recipe = if adjustments.is_null() {
-                serde_json::json!({})
-            } else {
-                adjustments.clone()
-            };
-            let _ = rawtonic_export::normalize::normalize(
-                &mut recipe,
-                &rawtonic_export::normalize::RecipeSource::file(&source_path),
-                rawtonic_export::normalize::Bitmaps::None,
-                rawtonic_export::normalize::Defaults::NewEdit(crate::camera_crop::apply_default),
-            );
+    let (metadata, adjustments) =
+        if let Some(recipe) = tile_recipe(&source_path, is_raw, proxy.is_some(), &adjustments) {
             let mut meta = metadata.unwrap_or_default();
             meta.adjustments = recipe.clone();
             (Some(meta), recipe)
-        }
-        (_, metadata) => (metadata, adjustments),
-    };
+        } else {
+            (metadata, adjustments)
+        };
     // The open photograph's render input (`color_noise_view`: the export's
     // warp, edge-fringe pass and colour noise reduction at full resolution,
     // reduced): its thumbnail renders from it at Color 0 in place of the
@@ -2881,11 +2923,14 @@ fn preferred_thumbnail_hash<'a>(
 /// The keys a tile of `path_str` may have been cached under, newest
 /// first: before renderVersion 25's path to white, before colorNoiseVersion 12, before renderVersion 22's base colour, before renderVersion 21's source gamut, before the PQ/HLG roll-off, before ORF maker-note previews, before camera identities, with its display copy renewed (the lookup cannot tell), while its proxy still clamped, then before any.
 fn older_tile_keys(path_str: &str, adjustments_bytes: &[u8]) -> Vec<String> {
-    older_tile_keys_of_engine(
-        path_str,
-        adjustments_bytes,
-        crate::preview_proxy::ENGINE_VERSION,
-    )
+    let engine = crate::preview_proxy::ENGINE_VERSION;
+    let mut keys = older_tile_keys_of_engine(path_str, adjustments_bytes, engine);
+    if preset_tile(path_str, adjustments_bytes)
+        && let Some(key) = thumbnail_hash_for_engine(path_str, adjustments_bytes, engine)
+    {
+        keys.insert(0, key);
+    }
+    keys
 }
 
 /// The keys a tile of `path_str` may have been cached under by the previous
@@ -3202,6 +3247,30 @@ impl ThumbnailCacheEntry {
         };
 
         let cache_hash = compute_thumbnail_cache_hash(path_str, &adjustments_bytes)?;
+        let recipe: serde_json::Value =
+            serde_json::from_slice(&adjustments_bytes).unwrap_or_default();
+        // A Standard preview made before the lens defaults changed can
+        // still develop a tile offline. Even on a cold cache, never publish
+        // those pixels under the key used when the original returns.
+        let cache_hash = if is_raw_file(&source_path)
+            && recipe.get(lens::CORRECTION_MODE.name()).is_none()
+            && !thumbnail_files_exist(thumb_cache_dir, &cache_hash)
+            && let Some(version) = crate::preview_proxy::offline_standard_facts_version(
+                &source_path,
+                settings,
+                &recipe,
+            )
+            && version != rawtonic_engine::source_facts::VERSION
+        {
+            thumbnail_hash_for_facts(
+                path_str,
+                &adjustments_bytes,
+                crate::preview_proxy::ENGINE_VERSION,
+                version,
+            )?
+        } else {
+            cache_hash
+        };
         let cache_hash =
             frame_tile_while_offline(thumb_cache_dir, &source_path, cache_hash, || {
                 thumbnail_hash_before_pixel_aspect(
@@ -3213,7 +3282,7 @@ impl ThumbnailCacheEntry {
         let cache_hash = keep_tile_of_unavailable_original(
             thumb_cache_dir,
             &source_path,
-            &serde_json::from_slice(&adjustments_bytes).unwrap_or_default(),
+            &recipe,
             cache_hash,
             || older_tile_keys(path_str, &adjustments_bytes),
         );
@@ -6112,7 +6181,8 @@ mod thumbnail_queue_tests {
     }
 
     /// A new RAW recipe's thumbnail (none, or a Reset's) is made again since
-    /// it renders with the new edit's tool responses; a saved edit's stays.
+    /// it renders with the new edit's tool responses. A saved preset without
+    /// a lens mode is renewed for its lens default.
     #[test]
     fn raw_thumbnail_cache_renders_new_recipes_again() {
         let directory = tempfile::tempdir().unwrap();
@@ -6154,10 +6224,11 @@ mod thumbnail_queue_tests {
             );
         }
         let saved = br#"{"exposure":1}"#.as_slice();
-        assert_eq!(
+        assert_ne!(
             compute_thumbnail_cache_hash(path_str, saved).unwrap(),
             previous_hash(saved)
         );
+        assert!(older_tile_keys(path_str, saved).contains(&previous_hash(saved)));
     }
 
     #[test]
@@ -6338,6 +6409,79 @@ mod thumbnail_queue_tests {
         queue.replace(names(&["b"]));
         assert_eq!(queue.take(Decode), None);
         assert!(queue.has(Lookup));
+    }
+}
+
+#[cfg(test)]
+mod lens_tile_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn lens_tile_preset_uses_export_default() {
+        use rawtonic_engine::{lens_correction::LensDistortionParams, source_facts};
+        let temp = tempfile::tempdir().unwrap();
+        let source = temp.path().join("offline.CR3");
+        let path = source.to_str().unwrap();
+        source_facts::register(
+            path,
+            source_facts::SourceFacts {
+                version: source_facts::VERSION,
+                lensfun_default: Some((
+                    "Maker".into(),
+                    "Lens".into(),
+                    LensDistortionParams::ptlens(0.01, -0.02, 0.0, [0.0; 3]),
+                )),
+                ..Default::default()
+            },
+        );
+        let preset = json!({"exposure":0.5});
+        let mut export = preset.clone();
+        rawtonic_export::exif_processing::prepare_recipe_lens(&mut export, &source).unwrap();
+        let tile = tile_recipe(&source, true, true, &preset).unwrap_or(preset);
+        source_facts::forget(path);
+        assert_eq!(export["lensCorrectionMode"], "auto");
+        assert_eq!(tile, export);
+        assert!(
+            tile_recipe(&source, true, true, &json!({"lensCorrectionMode":"manual"})).is_none()
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn lens_tile_offline_preview_is_renewed_on_reconnect() {
+        use std::os::unix::fs::PermissionsExt;
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
+        std::fs::write(dir.join("session.json"), "{}").unwrap();
+        std::fs::write(dir.join("session.sqlite"), "").unwrap();
+        let source = dir.join("Capture/photo.CR2");
+        std::fs::create_dir_all(source.parent().unwrap()).unwrap();
+        std::fs::write(&source, b"raw").unwrap();
+        crate::preview_proxy::tests::cache_camera_crop_in_facts(
+            &source,
+            vec![0; 4],
+            rawtonic_engine::source_facts::VERSION - 1,
+        );
+        let path = source.to_str().unwrap();
+        let settings = AppSettings::default();
+        let lookup = || ThumbnailCacheEntry::lookup(path, dir, &settings, |_, _| {}).unwrap();
+        let online = lookup().developed_hash;
+        let old =
+            thumbnail_hash_before_facts(path, b"", crate::preview_proxy::ENGINE_VERSION).unwrap();
+        std::fs::set_permissions(&source, std::fs::Permissions::from_mode(0o000)).unwrap();
+        if std::fs::File::open(&source).is_ok() {
+            return;
+        }
+        let offline = lookup().developed_hash;
+        for size in ["small", "medium"] {
+            std::fs::write(dir.join(format!("{offline}_{size}.jpg")), b"tile").unwrap();
+        }
+        assert_eq!(lookup().developed_hash, offline);
+        std::fs::set_permissions(&source, std::fs::Permissions::from_mode(0o644)).unwrap();
+        assert_eq!(lookup().developed_hash, online);
+        assert_eq!(offline, old);
+        assert_ne!(offline, online);
     }
 }
 
@@ -6573,8 +6717,8 @@ mod face_retouch_thumbnail_tests {
             orf_tile_while_offline(&cache, &orf, new.clone(), || Some(before.clone())),
             new
         );
-        // An edited ORF and other RAWs keep their keys.
-        let edited = br#"{"exposure":0.5}"#;
+        // An edited ORF with a saved lens mode and other RAWs keep their keys.
+        let edited = br#"{"exposure":0.5,"lensCorrectionMode":"manual"}"#;
         assert_eq!(
             compute_thumbnail_cache_hash(path, edited),
             thumbnail_hash_before_orf_preview(path, edited, crate::preview_proxy::ENGINE_VERSION)

@@ -1732,6 +1732,25 @@ fn read_preview_payload(
     Some((header, bytes))
 }
 
+/// Facts that would supply an offline tile, following the same preview
+/// order and validity checks as `read_kind`. Headers predating facts use 0.
+pub(crate) fn offline_standard_facts_version(
+    source: &Path,
+    settings: &AppSettings,
+    recipe: &Value,
+) -> Option<u32> {
+    let kind = ProxyKind::Standard;
+    preview_paths(source, kind, Some(recipe)).find_map(|path| {
+        let header = read_header(&path)?;
+        if source_available(source)
+            || !header_is_current(&header, source, kind, settings, Some(recipe))
+        {
+            return None;
+        }
+        Some(header.facts.map_or(0, |facts| facts.version))
+    })
+}
+
 /// Whether the Standard proxy's header passes the same source/engine checks
 /// as `read`, without loading/decompressing its pixels.
 pub(crate) fn standard_header_is_current(
