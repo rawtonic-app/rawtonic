@@ -35,6 +35,9 @@ it('hides a catalog’s preview folders too', () => {
   expect(isInternalSessionFolder('/c/Main', 'previews', '/c/Main')).toBe(true);
   expect(isInternalSessionFolder('/c/Main', 'smart-previews', '/c/Main')).toBe(true);
   expect(isInternalSessionFolder('/c/Main', 'Capture', '/c/Main')).toBe(false);
+  // These are separate sources, not internal folders hidden from the tree.
+  expect(isInternalSessionFolder('/c/Main', 'Trash', '/c/Main')).toBe(false);
+  expect(isInternalSessionFolder('/c/Main', 'Output', '/c/Main')).toBe(false);
 });
 
 it('reads a folder refused for being (in) an Output folder, and says it in the user’s language', () => {
