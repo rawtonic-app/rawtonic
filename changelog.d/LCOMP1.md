@@ -1,0 +1,2 @@
+### Fixes
+- **More compact cameras get their lens corrected by default.** Raws from Nikon COOLPIX cameras and from Canon PowerShot compacts since 2013 (such as the G3 X, G5 X, G7 X and G9 X) now start with the Lensfun profile of their built-in lens, where Lensfun has one, as Camera Raw corrects them by default. Before, only five PowerShot models got it, so a G3 X at its widest setting showed the dark rounded corners of the lens's image circle. Photos you already edited keep their lens settings.

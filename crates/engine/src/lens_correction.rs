@@ -1172,14 +1172,25 @@ pub fn find_lens_by_camera_mount<'a>(
     Some(lens)
 }
 
-/// The Lensfun mounts of the camera (maker and model as in EXIF).
+/// The Lensfun mounts of the camera (maker and model as in EXIF, or as
+/// rawler cleans them). Lensfun names some cameras only with the maker in
+/// front ("Canon PowerShot G3 X", English name "PowerShot G3 X (3:2)"),
+/// where rawler's model is "PowerShot G3 X": that spelling is tried when the
+/// model's own finds none, as `camera_crop_factor` does.
 pub(crate) fn camera_mounts<'a>(db: &'a LensDatabase, maker: &str, model: &str) -> Vec<&'a str> {
-    db.cameras
-        .iter()
-        .filter(|c| any_name_matches(&c.maker, maker) && any_name_matches(&c.model, model))
-        .map(|c| c.mount.trim())
-        .filter(|m| !m.is_empty())
-        .collect()
+    let mounts = |model: &str| -> Vec<&'a str> {
+        db.cameras
+            .iter()
+            .filter(|c| any_name_matches(&c.maker, maker) && any_name_matches(&c.model, model))
+            .map(|c| c.mount.trim())
+            .filter(|m| !m.is_empty())
+            .collect()
+    };
+    let own = mounts(model.trim());
+    if !own.is_empty() {
+        return own;
+    }
+    mounts(&format!("{} {}", maker.trim(), model.trim()))
 }
 
 pub fn lens_result(db: &LensDatabase, lens: &Lens) -> (String, String) {
@@ -1519,6 +1530,18 @@ pub fn find_lens_by_display_name<'a>(
         if let (Some((name, lens)), None) = (matches.next(), matches.next()) {
             return Some((name.clone(), *lens));
         }
+    }
+    // The database's own name of the lens (Lensfun's "Canon PowerShot G3 X
+    // & compatibles", shown as "PowerShot G3 X & compatibles"): a recipe
+    // written outside the app may name it so, and it named no lens at all
+    // before, so the photo exported without the correction asked for.
+    let mut by_database_name = named.iter().filter(|(_, lens)| {
+        lens.model
+            .iter()
+            .any(|m| m.lang.is_none() && m.value.trim() == model.trim())
+    });
+    if let (Some((name, lens)), None) = (by_database_name.next(), by_database_name.next()) {
+        return Some((name.clone(), *lens));
     }
     let key = |name: &str| name.trim().to_lowercase();
     let wanted = key(model);
@@ -2024,6 +2047,43 @@ mod tests {
                 row[1]
             );
         }
+    }
+
+    /// Lensfun names the G3 X only "Canon PowerShot G3 X" (and "PowerShot
+    /// G3 X (3:2)" in English), rawler "PowerShot G3 X": its mount, and so
+    /// its fixed lens, were not found (LCOMP1). A recipe naming that lens by
+    /// its database name rendered without it.
+    #[test]
+    fn maker_prefixed_cameras_and_database_lens_names_resolve() {
+        let db = embedded_lens_db();
+        for model in ["PowerShot G3 X", "Canon PowerShot G3 X"] {
+            assert_eq!(
+                camera_mounts(&db, "Canon", model),
+                vec!["canonG3X"],
+                "{model}"
+            );
+        }
+        assert_eq!(
+            camera_mounts(&db, "Canon", "PowerShot S120"),
+            vec!["canonS120"]
+        );
+        let fixed = find_lens_by_camera_mount(&db, "Canon", "PowerShot G3 X").unwrap();
+        let (maker, display) = lens_result(&db, fixed);
+        assert_eq!(
+            (maker.as_str(), display.as_str()),
+            ("Canon", "PowerShot G3 X & compatibles")
+        );
+        for name in [
+            "PowerShot G3 X & compatibles",
+            "Canon PowerShot G3 X & compatibles",
+        ] {
+            let (shown, lens) = find_lens_by_display_name(&db, "Canon", name).unwrap();
+            assert_eq!(shown, display, "{name}");
+            assert!(std::ptr::eq(lens, fixed), "{name}");
+        }
+        // A translated name many lenses share names none of them.
+        assert!(find_lens_by_display_name(&db, "Canon", "fixed lens").is_none());
+        assert!(find_lens_by_display_name(&db, "Canon", "Canon PowerShot G99").is_none());
     }
 
     #[test]

@@ -49,8 +49,9 @@ def gate_recipe(src):
     as the app saves a never-edited photo, so the export gives it the lens correction a never-edited RAW's
     export, import and thumbnails get (`exif_processing::prepare_recipe_lens` →
     `embedded_lens::apply_default_checked`: the camera's own lens data, else a Lensfun profile only for a
-    Canon EOS R CR3/DNG whose EXIF lens name matches one Lensfun lens exactly, or for a listed Canon fixed-lens
-    compact's CR2/CR3 via its camera mount; `embedded_lens::lensfun_default`). The Develop editor differs on that
+    Canon EOS R CR3/DNG whose EXIF lens name matches one Lensfun lens exactly, or for the fixed lens of a
+    compact Camera Raw corrects by default (Nikon COOLPIX, PowerShot CR2s from lens-data layout 3 on) via its
+    camera mount; `embedded_lens::lensfun_default`). The Develop editor differs on that
     Lensfun fallback: it reads only the camera's data (`get_camera_lens_profile`), so those photos show no
     correction there (GATELENS1, a gap of the editor, not of the gate). With the fixture's `"manual"` mode and
     no lens data the gate rendered without any lens correction while Camera Raw's references correct

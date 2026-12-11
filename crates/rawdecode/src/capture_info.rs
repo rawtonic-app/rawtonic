@@ -48,6 +48,7 @@ const EXIF_COLOR_SPACE: u16 = 0xa001;
 const EXIF_PIXEL_X_DIMENSION: u16 = 0xa002;
 const EXIF_PIXEL_Y_DIMENSION: u16 = 0xa003;
 const CANON_ASPECT_INFO: u16 = 0x009a;
+const CANON_VIGNETTING_CORR: u16 = 0x4015;
 const EXIF_INTEROP_POINTER: u16 = 0xa005;
 const INTEROP_INDEX: u16 = 0x0001;
 const DNG_PREVIEW_COLOR_SPACE: u16 = 50970;
@@ -691,6 +692,26 @@ fn canon_aspect_size(data: &[u8]) -> Option<Option<(u32, u32)>> {
     };
     // 1 = 1:1, 2 = 4:3, 7 = 16:9, 8 = 4:5 (0 = 3:2; 12, 13 = APS-H, APS-C).
     Some((matches!(ratio, 1 | 2 | 7 | 8) && width > 0 && height > 0).then_some((width, height)))
+}
+
+/// The layout version of a CR2's lens-correction data (Canon maker-note tag
+/// 0x4015, PowerShot models; exiftool's VignettingCorrVersion): the first
+/// byte, the second being 0x80. One file per model on raw.pixls.us
+/// (2026-12-11): 1 G11, G12, S95, S100, G1 X; 2 G15, S110, SX50 HS; 3 G16,
+/// S120, G1 X Mark II; 4 G3 X, G5 X, G7 X, G9 X, SX60 HS; 5 G7 X Mark II,
+/// G9 X Mark II, G1 X Mark III. None for other files, and for EOS bodies,
+/// whose 0x4015 data start with a zero byte.
+pub fn canon_lens_data_version(data: &[u8]) -> Option<u8> {
+    // CR2: "II*\0" and "CR" at 8; a plain IFD, offsets from the header.
+    if data.get(8..10) != Some(b"CR") {
+        return None;
+    }
+    let note_at = maker_note_slice(data)?.as_ptr() as usize - data.as_ptr() as usize;
+    let note = SliceIfd::new(data, note_at, data.get(..2)? == b"II");
+    match note.bytes(CANON_VIGNETTING_CORR)? {
+        [version, 0x80, ..] if *version > 0 => Some(*version),
+        _ => None,
+    }
 }
 
 /// Minimal TIFF directory over a byte slice with offsets relative to the

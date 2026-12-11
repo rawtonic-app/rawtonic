@@ -61,7 +61,10 @@ use crate::lens_correction::LensDistortionParams;
 /// framed inside the recorded frame) and `camera_crop` of a RAF's aspect
 /// ratio set in the camera (RawImageAspectRatio).
 /// 24: `block_noise_level` (luminance noise version 3).
-pub const VERSION: u32 = 24;
+/// 25: `lensfun_default` for the compacts Camera Raw corrects by default
+/// (Nikon COOLPIX, PowerShots by their lens-data layout) instead of a list
+/// of five PowerShots.
+pub const VERSION: u32 = 25;
 
 /// The facts version from which `camera_crop` knows a RAF's aspect ratio.
 pub const RAF_CROP_VERSION: u32 = 23;

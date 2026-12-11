@@ -2787,25 +2787,45 @@ fn exif_lens_model_reader(reader: &mut (impl std::io::BufRead + Seek)) -> Option
     }
 }
 
-/// Fixed-lens compacts whose lensfun profile brings them closer to Camera
-/// Raw's default rendering (one corpus file each, 2026-10-06: S120 dE 3.62
-/// → 1.13, G9 X Mark II 1.82 → 1.03, G1 X Mark III 1.09 → 0.61, G1 X Mark II
-/// 2.10 → 1.84, G16 0.91 → 0.83). Enabling every PowerShot/Coolpix made 13
-/// others worse (G11 0.95 → 13.4, S110 1.05 → 5.6: lensfun data differs or
-/// Camera Raw does not correct them), so the list stays explicit.
-const LENSFUN_DEFAULT_COMPACTS: &[&str] = &[
-    "PowerShot S120",
-    "PowerShot G9 X Mark II",
-    "PowerShot G1 X Mark III",
-    "PowerShot G1 X Mark II",
-    "PowerShot G16",
-];
+/// The first layout of a PowerShot's lens-correction data
+/// (`capture_info::canon_lens_data_version`) whose cameras Camera Raw
+/// corrects by default: layout 3 came with the S120, G16 and G1 X Mark II
+/// (2013), and every CR2 compact since writes 3 or later.
+const CANON_CORRECTED_LENS_DATA: u8 = 3;
 
-fn is_fixed_lens_compact(make: &str, model: &str) -> bool {
-    make.to_ascii_lowercase().contains("canon")
-        && LENSFUN_DEFAULT_COMPACTS
-            .iter()
-            .any(|m| model.trim_start_matches("Canon ").eq_ignore_ascii_case(m))
+/// Whether Camera Raw corrects this kind of fixed-lens compact by default
+/// although its file carries no correction data we read, so the fixed lens's
+/// lensfun profile stands in (notes: parity-gaps/G71, LCOMP1 2026-12-11):
+/// - Nikon: every COOLPIX, with an Adobe profile (probe of one file per
+///   model, notes: benchmark-results/camera-raw-lens-defaults-2026-10-07).
+/// - Canon: the PowerShots with built-in profiles, which no setting names;
+///   the camera's own data layout marks them. Every lensfun gain measured
+///   against Camera Raw is a layout 3–5 camera (2026-10-06/07: S120,
+///   G16, G1 X Mark II, G9 X Mark II, G1 X Mark III; blind test 2026-12-11:
+///   the G3 X, layout 4, framed 8 % tighter by Camera Raw); the cameras it
+///   made worse (G11 layout 1, S110 layout 2) were measured with the
+///   lensfun strength bug of that time and are left as they were.
+///
+/// Fixed lens: the camera's lensfun mount holds exactly one lens
+/// (`find_lens_by_camera_mount`), so interchangeable-lens bodies of either
+/// maker never take this path.
+fn camera_raw_corrects_compact(make: &str, extension: &str, data: &[u8]) -> bool {
+    let make = make.to_ascii_lowercase();
+    if make.contains("nikon") {
+        matches!(extension, "nef" | "nrw")
+    } else if make.contains("canon") {
+        extension == "cr2"
+            && crate::capture_info::canon_lens_data_version(data)
+                .is_some_and(|version| version >= CANON_CORRECTED_LENS_DATA)
+    } else {
+        false
+    }
+}
+
+/// The file formats whose never-edited photos may take a lensfun profile
+/// by default (`lensfun_from_source`).
+fn lensfun_default_format(extension: &str) -> bool {
+    matches!(extension, "cr3" | "cr2" | "dng" | "nef" | "nrw")
 }
 
 /// Canon's mirrorless bodies: "EOS R", "EOS RP", "EOS R5", "EOS R6m2",
@@ -2822,7 +2842,9 @@ fn is_canon_eos_r(make: &str, model: &str) -> bool {
     rest.is_empty() || rest.starts_with('P') || rest.starts_with(|c: char| c.is_ascii_digit())
 }
 
-/// The lensfun profile for a Canon EOS R file: (maker, model, parameters).
+/// The lensfun profile a never-edited photo takes by default — a Canon EOS
+/// R file's lens, or a compact's fixed lens (`camera_raw_corrects_compact`):
+/// (maker, model, parameters).
 pub fn lensfun_default(source: &Path) -> Option<(String, String, LensDistortionParams)> {
     type Cache = std::sync::Mutex<
         std::collections::HashMap<
@@ -2882,7 +2904,7 @@ fn lensfun_uncached(
     any_lens: bool,
 ) -> Option<(String, String, LensDistortionParams)> {
     let extension = source.extension()?.to_str()?.to_ascii_lowercase();
-    if !any_lens && !matches!(extension.as_str(), "cr3" | "cr2" | "dng") {
+    if !any_lens && !lensfun_default_format(&extension) {
         return None;
     }
     crate::lens_correction::global_lens_db()?;
@@ -2896,7 +2918,7 @@ fn lensfun_from_source(
     any_lens: bool,
 ) -> Option<(String, String, LensDistortionParams)> {
     let extension = source.extension()?.to_str()?.to_ascii_lowercase();
-    if !any_lens && !matches!(extension.as_str(), "cr3" | "cr2" | "dng") {
+    if !any_lens && !lensfun_default_format(&extension) {
         return None;
     }
     let db = crate::lens_correction::global_lens_db()?;
@@ -2932,7 +2954,7 @@ fn lensfun_from_source(
             .clone()
             .or_else(|| exif_lens_model_reader(&mut raw.reader()))?;
         crate::lens_correction::find_lens_exact(&db, "Canon", &lens_name)?
-    } else if extension != "dng" && is_fixed_lens_compact(&metadata.make, &metadata.model) {
+    } else if camera_raw_corrects_compact(&metadata.make, &extension, raw.buf()) {
         // Camera Raw corrects these compacts by default with Adobe's own
         // profiles; lensfun's fixed lens for the camera's mount stands in.
         crate::lens_correction::find_lens_by_camera_mount(&db, &metadata.make, &metadata.model)?
@@ -4648,15 +4670,74 @@ mod tests {
         );
     }
 
+    /// A CR2 header whose Canon maker note holds tag 0x4015 starting with
+    /// `lens_data` (IFD0 → Exif IFD → MakerNote → Canon IFD).
+    fn cr2_with_lens_data(lens_data: &[u8]) -> Vec<u8> {
+        let entry = |tag: u16, typ: u16, count: u32, value: u32| {
+            let mut e = tag.to_le_bytes().to_vec();
+            e.extend(typ.to_le_bytes());
+            e.extend(count.to_le_bytes());
+            e.extend(value.to_le_bytes());
+            e
+        };
+        let ifd = |e: Vec<u8>| [&1u16.to_le_bytes()[..], &e, &0u32.to_le_bytes()].concat();
+        let (exif_at, note_at) = (34u32, 52u32);
+        let data_at = note_at + 18;
+        let note_len = 18 + lens_data.len() as u32;
+        let mut bytes = b"II*\0".to_vec();
+        bytes.extend(16u32.to_le_bytes());
+        bytes.extend(b"CR\x02\0\0\0\0\0");
+        bytes.extend(ifd(entry(0x8769, 4, 1, exif_at)));
+        bytes.extend(ifd(entry(0x927c, 7, note_len, note_at)));
+        bytes.extend(ifd(entry(0x4015, 7, lens_data.len() as u32, data_at)));
+        bytes.extend(lens_data);
+        bytes
+    }
+
     #[test]
-    fn lensfun_defaults_only_for_measured_compacts() {
-        assert!(super::is_fixed_lens_compact("Canon", "PowerShot S120"));
-        assert!(super::is_fixed_lens_compact(
-            "Canon",
-            "Canon PowerShot G9 X Mark II"
+    fn compacts_take_lensfun_as_camera_raw_corrects_them() {
+        let layout = |version: u8| cr2_with_lens_data(&[version, 0x80, 0xec, 0x03, 0, 0, 0, 0]);
+        // Canon: PowerShots from the lens-data layout of the S120 / G16 on
+        // (G3 X: 4), not the G11's (1) or the S110's (2); EOS bodies' data
+        // start with a zero byte.
+        for version in [3, 4, 5] {
+            assert!(super::camera_raw_corrects_compact(
+                "Canon",
+                "cr2",
+                &layout(version)
+            ));
+        }
+        for version in [1, 2] {
+            assert!(!super::camera_raw_corrects_compact(
+                "Canon",
+                "cr2",
+                &layout(version)
+            ));
+        }
+        let eos = cr2_with_lens_data(&[0, 0x40, 0xdc, 0x05, 0, 0, 0, 0]);
+        assert!(!super::camera_raw_corrects_compact("Canon", "cr2", &eos));
+        assert!(!super::camera_raw_corrects_compact(
+            "Canon", "cr2", b"II*\0"
         ));
-        assert!(!super::is_fixed_lens_compact("Canon", "PowerShot G11"));
-        assert!(!super::is_fixed_lens_compact("Nikon", "Coolpix A"));
+        // A DNG or CR3 of a compact carries its own data or none we read
+        // this way.
+        assert!(!super::camera_raw_corrects_compact(
+            "Canon",
+            "dng",
+            &layout(4)
+        ));
+        // Nikon: every COOLPIX NEF/NRW (the fixed-lens lookup then rules
+        // out interchangeable-lens bodies); other makers never.
+        assert!(super::camera_raw_corrects_compact("NIKON", "nrw", &[]));
+        assert!(super::camera_raw_corrects_compact(
+            "NIKON CORPORATION",
+            "nef",
+            &[]
+        ));
+        assert!(!super::camera_raw_corrects_compact("NIKON", "dng", &[]));
+        assert!(!super::camera_raw_corrects_compact("OLYMPUS", "orf", &[]));
+        assert!(super::lensfun_default_format("nrw"));
+        assert!(!super::lensfun_default_format("orf"));
     }
 }
 
