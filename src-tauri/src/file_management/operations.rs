@@ -464,7 +464,8 @@ fn plan_move(
         .map(|(file, target)| {
             rawtonic_fileops::Step::moving(file, target).map_err(|e| format!("{e:#}"))
         })
-        .collect::<Result<_, _>>()?;
+        .collect::<Result<Vec<_>, _>>()?;
+    rawtonic_fileops::validate_move(&steps).map_err(|e| format!("{e:#}"))?;
     let folder = dest_path.file_name().unwrap_or_default().to_string_lossy();
     let label = if images.len() == 1 {
         format!("Move 1 photo to {folder}")
