@@ -2255,13 +2255,16 @@ fn apply_default_with(
     // preserve the file path's guarded behavior for the in-memory import path.
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         bytes.map_or_else(
-            || lensfun_default(source),
+            || lensfun_default_scoped(source),
             |raw| lensfun_from_source(source, raw, false),
         )
     }))
     .ok()
     .flatten();
-    let Some((maker, model, params)) = result else {
+    // A saved edit without a lens mode keeps the compacts it exported with
+    // (`KEYLESS_EDIT_COMPACTS`).
+    let Some(((maker, model, params), _)) = result.filter(|(_, new_only)| new_edit || !new_only)
+    else {
         return Ok(());
     };
     if adjustments.is_null() {
@@ -2793,18 +2796,21 @@ fn exif_lens_model_reader(reader: &mut (impl std::io::BufRead + Seek)) -> Option
 /// (2013), and every CR2 compact since writes 3 or later.
 const CANON_CORRECTED_LENS_DATA: u8 = 3;
 
-/// Whether Camera Raw corrects this kind of fixed-lens compact by default
-/// although its file carries no correction data we read, so the fixed lens's
-/// lensfun profile stands in (notes: parity-gaps/G71, LCOMP1 2026-12-11):
-/// - Nikon: every COOLPIX, with an Adobe profile (probe of one file per
-///   model, notes: benchmark-results/camera-raw-lens-defaults-2026-10-07).
-/// - Canon: the PowerShots with built-in profiles, which no setting names;
-///   the camera's own data layout marks them. Every lensfun gain measured
-///   against Camera Raw is a layout 3–5 camera (2026-10-06/07: S120,
-///   G16, G1 X Mark II, G9 X Mark II, G1 X Mark III; blind test 2026-12-11:
-///   the G3 X, layout 4, framed 8 % tighter by Camera Raw); the cameras it
-///   made worse (G11 layout 1, S110 layout 2) were measured with the
-///   lensfun strength bug of that time and are left as they were.
+/// Whether a new edit of this fixed-lens compact, whose file carries no
+/// correction data we read, takes its fixed lens's lensfun profile (notes:
+/// parity-gaps/G71, benchmark-results/lcomp1-2026-12-11). What it rests on:
+/// - Nikon: Camera Raw applied an Adobe profile by default to all seven
+///   COOLPIX models probed (one file each, notes:
+///   benchmark-results/camera-raw-lens-defaults-2026-10-07); taken here as
+///   the rule for every COOLPIX with a lensfun profile.
+/// - Canon: Camera Raw corrects some PowerShots with built-in profiles that
+///   no setting names. Every PowerShot where lensfun was measured closer to
+///   Camera Raw has lens-data layout 3–5 (2026-10-06/07: S120, G16, G1 X
+///   Mark II, G9 X Mark II, G1 X Mark III; the G3 X, layout 4, which Camera
+///   Raw framed 8 % tighter in the 2026-12-11 blind test); the two it made
+///   worse, G11 (layout 1) and S110 (layout 2), stay uncorrected (that
+///   measurement predates the lensfun strength fix of 2026-10-07). Newer
+///   layouts are assumed to follow layout 3–5, unmeasured per model.
 ///
 /// Fixed lens: the camera's lensfun mount holds exactly one lens
 /// (`find_lens_by_camera_mount`), so interchangeable-lens bodies of either
@@ -2821,6 +2827,29 @@ fn camera_raw_corrects_compact(make: &str, extension: &str, data: &[u8]) -> bool
         false
     }
 }
+
+/// The compacts that took their fixed lens's lensfun profile by default
+/// before `camera_raw_corrects_compact` (2026-10-06 to LCOMP1): a saved edit
+/// without a lens mode (a Library preset or pasted settings on a
+/// never-edited photo) keeps exactly what it exported with, as the other
+/// tools' `KEYLESS_EDIT_VERSION`s keep theirs.
+const KEYLESS_EDIT_COMPACTS: &[&str] = &[
+    "PowerShot S120",
+    "PowerShot G9 X Mark II",
+    "PowerShot G1 X Mark III",
+    "PowerShot G1 X Mark II",
+    "PowerShot G16",
+];
+
+fn keyless_edit_compact(make: &str, model: &str) -> bool {
+    make.to_ascii_lowercase().contains("canon")
+        && KEYLESS_EDIT_COMPACTS
+            .iter()
+            .any(|m| model.trim_start_matches("Canon ").eq_ignore_ascii_case(m))
+}
+
+/// A lensfun default (`lensfun_default`): maker, model and parameters.
+pub type LensfunChoice = (String, String, LensDistortionParams);
 
 /// The file formats whose never-edited photos may take a lensfun profile
 /// by default (`lensfun_from_source`).
@@ -2845,15 +2874,29 @@ fn is_canon_eos_r(make: &str, model: &str) -> bool {
 /// The lensfun profile a never-edited photo takes by default — a Canon EOS
 /// R file's lens, or a compact's fixed lens (`camera_raw_corrects_compact`):
 /// (maker, model, parameters).
-pub fn lensfun_default(source: &Path) -> Option<(String, String, LensDistortionParams)> {
+pub fn lensfun_default(source: &Path) -> Option<LensfunChoice> {
+    lensfun_default_scoped(source).map(|(choice, _)| choice)
+}
+
+/// Whether `lensfun_default` holds for new edits only: a compact
+/// `camera_raw_corrects_compact` covers that `KEYLESS_EDIT_COMPACTS` did
+/// not, so a saved edit without a lens mode takes none.
+pub fn lensfun_default_new_only(source: &Path) -> bool {
+    lensfun_default_scoped(source).is_some_and(|(_, new_only)| new_only)
+}
+
+fn lensfun_default_scoped(source: &Path) -> Option<(LensfunChoice, bool)> {
     type Cache = std::sync::Mutex<
         std::collections::HashMap<
             (std::path::PathBuf, std::time::SystemTime),
-            Option<(String, String, LensDistortionParams)>,
+            Option<(LensfunChoice, bool)>,
         >,
     >;
     if let Some(facts) = crate::source_facts::registered(&source.to_string_lossy()) {
-        return facts.lensfun_default.clone();
+        return facts
+            .lensfun_default
+            .clone()
+            .map(|choice| (choice, facts.lensfun_default_new_only));
     }
     static CACHE: std::sync::OnceLock<Cache> = std::sync::OnceLock::new();
     let key = std::fs::metadata(source)
@@ -2889,20 +2932,20 @@ pub fn lensfun_default(source: &Path) -> Option<(String, String, LensDistortionP
 /// photographer asked for (a Lightroom import with profile corrections on)
 /// where the default (`lensfun_default`, camera data) has none. Not cached:
 /// read once per import.
-pub fn lensfun_for_photo(source: &Path) -> Option<(String, String, LensDistortionParams)> {
+pub fn lensfun_for_photo(source: &Path) -> Option<LensfunChoice> {
     std::panic::catch_unwind(|| lensfun_uncached(source, true))
         .ok()
         .flatten()
+        .map(|(choice, _)| choice)
 }
 
-fn lensfun_default_uncached(source: &Path) -> Option<(String, String, LensDistortionParams)> {
+fn lensfun_default_uncached(source: &Path) -> Option<(LensfunChoice, bool)> {
     lensfun_uncached(source, false)
 }
 
-fn lensfun_uncached(
-    source: &Path,
-    any_lens: bool,
-) -> Option<(String, String, LensDistortionParams)> {
+/// The lensfun choice and whether it holds for new edits only
+/// (`lensfun_default_new_only`).
+fn lensfun_uncached(source: &Path, any_lens: bool) -> Option<(LensfunChoice, bool)> {
     let extension = source.extension()?.to_str()?.to_ascii_lowercase();
     if !any_lens && !lensfun_default_format(&extension) {
         return None;
@@ -2916,7 +2959,7 @@ fn lensfun_from_source(
     source: &Path,
     raw: &RawSource,
     any_lens: bool,
-) -> Option<(String, String, LensDistortionParams)> {
+) -> Option<(LensfunChoice, bool)> {
     let extension = source.extension()?.to_str()?.to_ascii_lowercase();
     if !any_lens && !lensfun_default_format(&extension) {
         return None;
@@ -2933,6 +2976,7 @@ fn lensfun_from_source(
     let distance = exif.subject_distance.and_then(rational);
     // DNG conversions of EOS R files carry no lens data; Camera Raw renders
     // them like the CR3s.
+    let mut new_only = false;
     let lens = if any_lens {
         let lens_name = exif
             .lens_model
@@ -2957,6 +3001,7 @@ fn lensfun_from_source(
     } else if camera_raw_corrects_compact(&metadata.make, &extension, raw.buf()) {
         // Camera Raw corrects these compacts by default with Adobe's own
         // profiles; lensfun's fixed lens for the camera's mount stands in.
+        new_only = !keyless_edit_compact(&metadata.make, &metadata.model);
         crate::lens_correction::find_lens_by_camera_mount(&db, &metadata.make, &metadata.model)?
     } else {
         return None;
@@ -2978,7 +3023,7 @@ fn lensfun_from_source(
         crate::lens_correction::body_crop_factor(&db, &metadata.make, &metadata.model, frame_crop);
     let params = lens.get_distortion_params(focal, aperture, distance, crop)?;
     let (maker, model) = crate::lens_correction::lens_result(&db, lens);
-    Some((maker, model, params))
+    Some(((maker, model, params), new_only))
 }
 
 /// What the Lens tool shows for a photo's camera data.
@@ -4692,6 +4737,55 @@ mod tests {
         bytes.extend(ifd(entry(0x4015, 7, lens_data.len() as u32, data_at)));
         bytes.extend(lens_data);
         bytes
+    }
+
+    /// A Library preset or pasted settings on a never-edited G3 X saved a
+    /// recipe without a lens mode before LCOMP1: it keeps exporting without
+    /// the lensfun default, while a new edit takes it; a compact the old
+    /// list covered keeps it in both.
+    #[test]
+    fn saved_edits_without_a_lens_mode_keep_the_compacts_they_exported_with() {
+        use crate::source_facts::{SourceFacts, VERSION, forget, register};
+        let source = Path::new("/offline/volume/Job/Capture/IMG_5395.CR2");
+        let path = source.to_string_lossy();
+        let params = LensDistortionParams::ptlens(0.02, -0.09, -0.03, [0.0; 3]);
+        let choice = (
+            "Canon".to_string(),
+            "PowerShot G3 X & compatibles".to_string(),
+            params.clone(),
+        );
+        for new_only in [true, false] {
+            register(
+                &path,
+                SourceFacts {
+                    version: VERSION,
+                    lensfun_default: Some(choice.clone()),
+                    lensfun_default_new_only: new_only,
+                    ..Default::default()
+                },
+            );
+            assert_eq!(lensfun_default(source), Some(choice.clone()));
+            assert_eq!(lensfun_default_new_only(source), new_only);
+            let mut never = serde_json::Value::Null;
+            apply_default_checked(&mut never, source, true).unwrap();
+            assert_eq!(never[lens::CORRECTION_MODE.name()], "auto");
+            assert_eq!(never[lens::MODEL.name()], choice.1);
+            let mut saved = serde_json::json!({"exposure": 0.5});
+            apply_default_checked(&mut saved, source, false).unwrap();
+            assert_eq!(
+                saved.get(lens::CORRECTION_MODE.name()).is_some(),
+                !new_only,
+                "new_only {new_only}: {saved}"
+            );
+            forget(&path);
+        }
+        assert!(keyless_edit_compact("Canon", "PowerShot S120"));
+        assert!(keyless_edit_compact(
+            "Canon",
+            "Canon PowerShot G9 X Mark II"
+        ));
+        assert!(!keyless_edit_compact("Canon", "PowerShot G3 X"));
+        assert!(!keyless_edit_compact("Nikon", "Coolpix P330"));
     }
 
     #[test]
