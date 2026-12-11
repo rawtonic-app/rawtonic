@@ -25,6 +25,20 @@ def window(base, new, kind="all", ref_clipped=False):
     return {"kind": kind, "y": 1, "x": 2, "base": base, "new": new, "ref_clipped": ref_clipped}
 
 
+class GateRecipe(unittest.TestCase):
+    def test_renders_as_a_never_edited_photo(self):
+        """No lens mode, so the export applies the camera's lens correction as for a new RAW (CAMB1); every
+        other key is the editor's new-edit recipe."""
+        repo = logic.HERE.parent.parent
+        fixture = json.loads((repo / logic.NEW_EDIT_RECIPE).read_text())
+        rec = logic.gate_recipe(repo)
+        self.assertNotIn(logic.LENS_MODE_KEY, rec)
+        fixture.pop(logic.LENS_MODE_KEY, None)
+        self.assertEqual(fixture, rec)
+        for edit in logic.load_set()[1]:
+            self.assertNotIn(logic.LENS_MODE_KEY, edit["recipe"])
+
+
 class Decide(unittest.TestCase):
     def setUp(self):
         self.photos = {f"p{i}": photo(f"p{i}", key=("low", "mid", "high")[i % 3]) for i in range(12)}
