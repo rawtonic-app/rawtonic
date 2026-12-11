@@ -556,9 +556,9 @@ mod tests {
             max_sampled_textures_per_shader_stage: textures,
             ..wgpu::Limits::default()
         };
-        let refused = too_few_textures(&with(16)).expect("16 < 21");
+        let refused = too_few_textures(&with(16)).expect("16 < 22");
         assert!(refused.contains("offers 16 textures"), "{refused}");
-        assert!(refused.contains("needs 21"), "{refused}");
+        assert!(refused.contains("needs 22"), "{refused}");
         assert_eq!(too_few_textures(&with(PROCESSING_SAMPLED_TEXTURES)), None);
         assert_eq!(too_few_textures(&with(32)), None, "Mesa's and NVIDIA's GL");
         // Linux with Vulkan left out after a crash: OpenGL is all there is.

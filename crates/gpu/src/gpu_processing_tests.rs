@@ -1396,10 +1396,11 @@ fn variant_table_directories_stay_small() {
     // square root of the page count each: a fresh table holds only the top
     // level, and each directory touched adds one second-level list. The top
     // level doubles every second feature bit: 2^9 directories at 2^39
-    // variants (12 KB), 2^10 since tone version 27's bit (24 KB).
+    // variants (12 KB), 2^10 since tone version 27's bit (24 KB), 2^11 since
+    // structure version 4's bit (48 KB).
     let table = variant_table::<std::sync::OnceLock<wgpu::ComputePipeline>>();
     let fresh = table.directory_bytes();
-    assert!(fresh <= 24 << 10, "fresh table directory {fresh} B");
+    assert!(fresh <= 48 << 10, "fresh table directory {fresh} B");
     assert!(table.pages().next().is_none());
     for features in [
         RAW_DEFAULT_PREVIEW_FEATURES,
@@ -1422,9 +1423,9 @@ fn variant_table_directories_stay_small() {
         used <= fresh + 3 * directory,
         "used table directory {used} B"
     );
-    // Twelve such tables in a processor stay near 2 MB of directories (a
+    // Twelve such tables in a processor stay near 2.25 MB of directories (a
     // flat directory took 6 MB each at 2^38).
-    assert!(12 * used < 9 << 18, "12 tables: {} B", 12 * used);
+    assert!(12 * used <= 9 << 18, "12 tables: {} B", 12 * used);
 }
 
 /// `features` without the tone-version-5 bit, which every keyless recipe of
