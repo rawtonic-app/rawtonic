@@ -1338,7 +1338,7 @@ pub const GEOMETRY_VERSION: u64 = 12;
 
 /// The camera geometry version from which a recipe without a lens mode
 /// takes the lensfun default of `camera_raw_corrects_compact`.
-const COMPACT_LENSFUN_GEOMETRY: u64 = 12;
+pub const COMPACT_LENSFUN_GEOMETRY: u64 = 12;
 
 /// The camera geometry version that reads the barrel knots of Fujifilm's
 /// older layout on the sensor's radius (`fuji_sensor_reading`).
@@ -1895,9 +1895,9 @@ const GEOMETRY_FACTS: [u32; GEOMETRY_VERSION as usize] =
 /// RWL, RAF), 6 Sony's again, 7 Fujifilm's again, 8 Nikon's again, 9
 /// Fujifilm's again (crop modes), 10 Fujifilm's again (knots past the
 /// frame's corner on normal frames), 11 Fujifilm's again (the older
-/// layout's barrel knots on the sensor's radius), 12 the compacts' lensfun
-/// default (CR2, NEF, NRW: `lensfun_default`, whose facts from before
-/// version 25 hold the earlier choice).
+/// layout's barrel knots on the sensor's radius), 12 none (it reads no
+/// camera data differently: facts from before it still answer camera-mode
+/// recipes of 12; offline, their `lensfun_default` is the earlier rule's).
 const GEOMETRY_FORMATS: [&[&str]; GEOMETRY_VERSION as usize] = [
     &["arw", "dng"],
     &["nef", "nrw"],
@@ -1910,7 +1910,7 @@ const GEOMETRY_FORMATS: [&[&str]; GEOMETRY_VERSION as usize] = [
     &["raf"],
     &["raf"],
     &["raf"],
-    &["cr2", "nef", "nrw"],
+    &[],
 ];
 
 /// The camera geometry version facts of `facts_version` carry.
@@ -3278,8 +3278,9 @@ mod tests {
         // 11 and 12 facts Fujifilm's, a NEF's version 8 to 16 facts Nikon's
         // optical centre, a RAF's version 13 to 18 facts Fujifilm's crop
         // modes, a RAF's version 19 facts its knots on normal frames, a
-        // RAF's version 20 to 22 facts its framing inside, a CR2's, NEF's or
-        // NRW's version 24 facts the compacts' lensfun default; an ORF's hold.
+        // RAF's version 20 to 22 facts its framing inside; an ORF's hold, and
+        // every format's version 23 and 24 facts answer 12, which reads no
+        // camera data differently.
         assert_eq!(known_geometry_version(Path::new("a.nef"), 7), 1);
         assert_eq!(known_geometry_version(Path::new("a.NRW"), 7), 1);
         assert_eq!(known_geometry_version(Path::new("a.arw"), 7), 5);
@@ -3288,7 +3289,7 @@ mod tests {
         assert_eq!(known_geometry_version(Path::new("a.arw"), 12), 12);
         assert_eq!(known_geometry_version(Path::new("a.nef"), 8), 7);
         assert_eq!(known_geometry_version(Path::new("a.nef"), 16), 7);
-        assert_eq!(known_geometry_version(Path::new("a.nef"), 17), 11);
+        assert_eq!(known_geometry_version(Path::new("a.nef"), 17), 12);
         assert_eq!(known_geometry_version(Path::new("a.CR3"), 8), 2);
         assert_eq!(known_geometry_version(Path::new("a.cr3"), 9), 12);
         assert_eq!(known_geometry_version(Path::new("a.srw"), 9), 3);
@@ -3306,8 +3307,8 @@ mod tests {
         assert_eq!(known_geometry_version(Path::new("a.rw2"), 12), 12);
         assert_eq!(known_geometry_version(Path::new("a.rwl"), 11), 12);
         assert_eq!(known_geometry_version(Path::new("a.orf"), 6), 12);
-        assert_eq!(known_geometry_version(Path::new("a.cr2"), 24), 11);
-        assert_eq!(known_geometry_version(Path::new("a.NRW"), 24), 11);
+        assert_eq!(known_geometry_version(Path::new("a.cr2"), 24), 12);
+        assert_eq!(known_geometry_version(Path::new("a.NRW"), 24), 12);
         assert_eq!(known_geometry_version(Path::new("a.cr2"), 25), 12);
         assert_eq!(known_geometry_version(Path::new("a.nef"), 25), 12);
     }
