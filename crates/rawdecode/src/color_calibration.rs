@@ -930,7 +930,7 @@ mod tests {
         let d55_white = [0.95682, 1.0, 0.92149];
         let mut matrices = sony();
         let wb = wb_for_white(&D65, d55_white);
-        let (_, temperature) = interpolated_matrix(&matrices, wb).unwrap();
+        let (_, temperature) = interpolated_matrix(&matrices, wb, None).unwrap();
         assert!((5200.0..5900.0).contains(&temperature), "{temperature}");
         select_color_matrix(&mut matrices, wb);
         assert_eq!(matrices.len(), 1);
@@ -953,7 +953,7 @@ mod tests {
             HashMap::from([(Illuminant::D55, d55.to_vec()), (Illuminant::A, a.to_vec())]);
         // As-shot neutral 0.4990 1 0.5342.
         let wb = [1.0 / 0.4990234, 1.0, 1.0 / 0.5341797, f32::NAN];
-        let (_, temperature) = interpolated_matrix(&matrices, wb).unwrap();
+        let (_, temperature) = interpolated_matrix(&matrices, wb, None).unwrap();
         assert!((2750.0..3050.0).contains(&temperature), "{temperature}");
         let balanced = unconverged_white_balance(&matrices, wb).unwrap();
         // The derived neutral is bluer than the as-shot one.
@@ -977,9 +977,9 @@ mod tests {
         // A ×250 D65 matrix and the A matrix blend like the unscaled pair.
         let flat_scaled: Vec<f32> = D65.iter().map(|v| v * 250.0).collect();
         let wb = wb_for_white(&D65, [0.95682, 1.0, 0.92149]);
-        let plain = interpolated_matrix(&sony(), wb).unwrap().1;
+        let plain = interpolated_matrix(&sony(), wb, None).unwrap().1;
         let big = HashMap::from([(Illuminant::A, A.to_vec()), (Illuminant::D65, flat_scaled)]);
-        let scaled_t = interpolated_matrix(&big, wb).unwrap().1;
+        let scaled_t = interpolated_matrix(&big, wb, None).unwrap().1;
         assert!((plain - scaled_t).abs() < 1.0, "{plain} {scaled_t}");
     }
 
