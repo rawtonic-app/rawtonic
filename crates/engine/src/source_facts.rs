@@ -63,8 +63,9 @@ use crate::lens_correction::LensDistortionParams;
 /// 24: `block_noise_level` (luminance noise version 3).
 /// 25: `lensfun_default` for the compacts Camera Raw corrects by default
 /// (Nikon COOLPIX, PowerShots by their lens-data layout) instead of a list
-/// of five PowerShots, with `lensfun_default_new_only` for those saved
-/// edits without a lens mode do not take.
+/// of five PowerShots (camera geometry version 12), with
+/// `lensfun_default_new_only` for those recipes of older geometry versions
+/// do not take.
 pub const VERSION: u32 = 25;
 
 /// The facts version from which `camera_crop` knows a RAF's aspect ratio.
@@ -133,8 +134,8 @@ pub struct SourceFacts {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lensfun_default: Option<(String, String, LensDistortionParams)>,
     /// `embedded_lens::lensfun_default_new_only`: `lensfun_default` holds
-    /// for new edits only (version 25 on; older facts were made with the
-    /// rule saved edits keep).
+    /// from camera geometry version 12 on only (version 25 on; older facts
+    /// were made with the earlier rule).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub lensfun_default_new_only: bool,
     /// `source_frame::frames`: which frame versions frame the RAW alike
