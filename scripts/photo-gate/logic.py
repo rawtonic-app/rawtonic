@@ -52,12 +52,14 @@ def gate_recipe(src):
     Canon EOS R CR3/DNG whose EXIF lens name matches one Lensfun lens exactly, or for a listed Canon fixed-lens
     compact's CR2/CR3 via its camera mount; `embedded_lens::lensfun_default`). The Develop editor differs on that
     Lensfun fallback: it reads only the camera's data (`get_camera_lens_profile`), so those photos show no
-    correction there (GATELENS1, a gap of the editor, not of the gate). With the fixture's `"manual"` mode and no lens data the gate rendered
-    without any lens correction while Camera Raw's references correct vignetting: corners up to −1.4 EV
-    (CAMB1, notes benchmark-results/camb1-2026-12-11)."""
+    correction there (GATELENS1, a gap of the editor, not of the gate). With the fixture's `"manual"` mode and
+    no lens data the gate rendered without any lens correction while Camera Raw's references correct
+    vignetting: corners up to −1.4 EV (CAMB1, notes benchmark-results/camb1-2026-12-11)."""
     rec = json.loads((Path(src) / NEW_EDIT_RECIPE).read_text())
     rec.pop(LENS_MODE_KEY, None)
     return rec
+
+
 # Parity budgets (reported, not gated): RAWmakase's "matches Camera Raw" bar.
 PARITY_MEDIAN = 2.0
 PARITY_REGION = 5.0
