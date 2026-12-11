@@ -2909,7 +2909,13 @@ const CANON_CORRECTED_LENS_DATA: u8 = 3;
 /// - Nikon: Camera Raw applied an Adobe profile by default to all seven
 ///   COOLPIX models probed (one file each, notes:
 ///   benchmark-results/camera-raw-lens-defaults-2026-10-07); taken here as
-///   the rule for every COOLPIX with a lensfun profile.
+///   the rule for every COOLPIX with a lensfun profile, except shots whose
+///   Auto distortion control was Off
+///   (`capture_info::nikon_auto_distortion_control`): the camera's own JPEG
+///   is uncorrected then, and lensfun did not come closer to Camera Raw on
+///   any of them (2026-12-11, edge residual at 1600 px: P7800, which Camera
+///   Raw leaves uncorrected, 0.17 → 10.9 px with lensfun; COOLPIX A 6.2 →
+///   5.2; P340 1.4 → 1.6; notes: benchmark-results/lcomp1g-2026-12-11).
 /// - Canon: Camera Raw corrects some PowerShots with built-in profiles that
 ///   no setting names. Every PowerShot where lensfun was measured closer to
 ///   Camera Raw has lens-data layout 3–5 (2026-10-06/07: S120, G16, G1 X
@@ -2926,6 +2932,7 @@ fn camera_raw_corrects_compact(make: &str, extension: &str, data: &[u8]) -> bool
     let make = make.to_ascii_lowercase();
     if make.contains("nikon") {
         matches!(extension, "nef" | "nrw")
+            && crate::capture_info::nikon_auto_distortion_control(data) != Some(false)
     } else if make.contains("canon") {
         extension == "cr2"
             && crate::capture_info::canon_lens_data_version(data)
@@ -4856,6 +4863,35 @@ mod tests {
         bytes
     }
 
+    /// A little-endian NEF header whose Exif maker note is a "Nikon\0" note
+    /// (big-endian) holding DistortInfo (0x002b) = `info`.
+    fn nef_with_distort_info(info: &[u8; 16]) -> Vec<u8> {
+        let mut note = b"Nikon\0\x02\x10\0\0MM\0\x2a".to_vec();
+        note.extend(8u32.to_be_bytes());
+        note.extend(1u16.to_be_bytes());
+        note.extend(0x002bu16.to_be_bytes());
+        note.extend(7u16.to_be_bytes());
+        note.extend(16u32.to_be_bytes());
+        note.extend(26u32.to_be_bytes());
+        note.extend(0u32.to_be_bytes());
+        note.extend(info);
+        let entry = |tag: u16, typ: u16, count: u32, value: u32| {
+            let mut e = tag.to_le_bytes().to_vec();
+            e.extend(typ.to_le_bytes());
+            e.extend(count.to_le_bytes());
+            e.extend(value.to_le_bytes());
+            e
+        };
+        let ifd = |e: Vec<u8>| [&1u16.to_le_bytes()[..], &e, &0u32.to_le_bytes()].concat();
+        // IFD0 at 8, Exif IFD at 26, maker note at 44.
+        let mut bytes = b"II*\0".to_vec();
+        bytes.extend(8u32.to_le_bytes());
+        bytes.extend(ifd(entry(0x8769, 4, 1, 26)));
+        bytes.extend(ifd(entry(0x927c, 7, note.len() as u32, 44)));
+        bytes.extend(note);
+        bytes
+    }
+
     /// A never-edited RAW without camera lens data whose default is a
     /// lensfun profile (an EOS R CR3 with an exactly named lens): the
     /// editor's start (`CameraLensProfile::read` for a never-edited recipe,
@@ -5003,6 +5039,14 @@ mod tests {
             "nef",
             &[]
         ));
+        // ... unless the shot's Auto distortion control was Off (P7800, A).
+        let adc = |setting: u8| {
+            nef_with_distort_info(&[
+                b'0', b'1', b'0', b'0', setting, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+            ])
+        };
+        assert!(!super::camera_raw_corrects_compact("NIKON", "nrw", &adc(0)));
+        assert!(super::camera_raw_corrects_compact("NIKON", "nrw", &adc(1)));
         assert!(!super::camera_raw_corrects_compact("NIKON", "dng", &[]));
         assert!(!super::camera_raw_corrects_compact("OLYMPUS", "orf", &[]));
         assert!(super::lensfun_default_format("nrw"));
