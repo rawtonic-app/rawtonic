@@ -377,6 +377,7 @@ pub async fn get_pinned_folder_trees(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rawtonic_fs::Canonical;
     use std::fs;
 
     #[test]
@@ -386,7 +387,7 @@ mod tests {
         // Canonical, as the app opens sessions: on macOS the temp folder is
         // reached through the `/var` link, and `set_session_folder` stores
         // the folder it is given by its real path.
-        let session = temp.path().canonicalize().unwrap().join("Job");
+        let session = temp.path().canonical().unwrap().join("Job");
         let mut library = Library::create(&session, "Job", Mode::Session).unwrap();
         let output = session.join("Export/Web");
         fs::create_dir_all(&output).unwrap();
@@ -434,7 +435,7 @@ mod tests {
     fn session_root_remains_browsable_when_catalog_is_missing() {
         use rawtonic_catalog::{Library, Mode, session_folders::FolderRole};
         let temp = tempfile::tempdir().unwrap();
-        let session = temp.path().canonicalize().unwrap().join("Job");
+        let session = temp.path().canonical().unwrap().join("Job");
         let mut library = Library::create(&session, "Job", Mode::Session).unwrap();
         let custom = session.join("Delivery/Web");
         fs::create_dir_all(&custom).unwrap();
