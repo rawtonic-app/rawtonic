@@ -8351,9 +8351,11 @@ pub const STRUCTURE_VERSION_KEY: &str = "structureVersion";
 /// lowering; task ATF9, notes: benchmark-results/atf9-clarity-texture-halo-2026-11-09).
 /// 4 (2026-12-11) uses a fixed-in-pixels two-scale edge-aware band-pass
 /// (fine 7 × 7 σ 1.23 px + medium σ 17 px level fields, evaluated at the
-/// post-detail luminance with floor 2^−11) matching Camera Raw's Texture
-/// frequency response across image sizes while keeping strong edges free of
-/// halos and avoiding black-clipping on small dark spots (task TEX1, notes:
+/// post-detail luminance with floor 2^−11): a fixed pixel scale across image
+/// sizes and closer to Camera Raw's Texture frequency response, not equal to
+/// it (4 px probe, +100: detail gain 1.48× vs Camera Raw 1.71×; −100: 0.59×
+/// vs 0.39×); strong edges stay free of wide halos, a 2 EV edge keeps a
+/// small rim, and small dark spots do not clip to black (task TEX1, notes:
 /// benchmark-results/tex1-2026-12-11). Its amounts follow version 2's travel
 /// directly (`structure_amount_v4`). Recipes without the key keep version 1.
 pub const STRUCTURE_VERSION: u64 = 4;

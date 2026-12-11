@@ -908,8 +908,9 @@ export interface Adjustments extends Omit<RecipeKeys, HeldRecipeKey>, Required<P
    * Raw's Texture (version 1's ±50 already went beyond Camera Raw's ±100);
    * 3 = that travel, the fine band against an edge-aware base (no dark rims
    * beside bright edges); 4 = fixed-in-pixels two-scale edge-aware high-pass
-   * (fine 7 × 7 + medium σ 17 px level fields) matching Camera Raw's Texture
-   * frequency response across image sizes; 1 or missing on recipes that used
+   * (fine 7 × 7 + medium σ 17 px level fields), a fixed pixel scale across image
+   * sizes and closer to Camera Raw's Texture frequency response (not equal:
+   * measured 4 px detail gain at +100 1.48× vs 1.71×, at −100 0.59× vs 0.39×); 1 or missing on recipes that used
    * Structure before it = the slider value is the amount. Photo-wide (layers
    * follow it). */
   structureVersion?: number;
