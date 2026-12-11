@@ -1,3 +1,4 @@
 date	commit	baseline	verdict	failures	def_median	change_medians
 2026-12-11	d4fcd99eac7130b6f323ac197826967ae20384e1	none	BLESSED	0	1.92	bl+30=0.67 cl+50=1.34 cldh=3.98 dh+50=3.18 exp+2=2.12 exph=4.41 hl-100=1.66 sh+100=2.24 shbl=2.22 tx+50=0.54 txsh=0.67 vib=1.56 wbc=5.03 wbw=2.30
 2026-12-11	c1df37f29666c1507c0596105abaa19bf35e882f	d4fcd99eac7130b6f323ac197826967ae20384e1	PASS	0	1.92	bl+30=0.67 cl+50=1.34 cldh=3.98 dh+50=3.18 exp+2=2.12 exph=4.41 hl-100=1.66 sh+100=2.24 shbl=2.22 tx+50=0.54 txsh=0.67 vib=1.56 wbc=5.03 wbw=2.30
+2026-12-11	a50bcd6d5045c9addd3efbc84eab44ea29c74978	d4fcd99eac7130b6f323ac197826967ae20384e1	BLESSED	0	1.92	bl+30=0.67 cl+50=1.34 cldh=3.98 dh+50=3.18 exp+2=2.12 exph=4.41 hl-100=1.66 sh+100=2.24 shbl=2.22 tx+50=0.54 txsh=0.67 vib=1.56 wbc=5.03 wbw=2.30

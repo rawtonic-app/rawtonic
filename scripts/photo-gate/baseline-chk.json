@@ -1,6 +1,6 @@
 {
- "cli_sha256": "4de92800b4720e1b22b48f19653ba7c788a1f627e0387c9bf9c066df00d1db75",
- "commit": "d4fcd99eac7130b6f323ac197826967ae20384e1",
+ "cli_sha256": "fa0c456b8eb1986707bfba802d2038ae1ca4097d3df4126777b83e863297ea9d",
+ "commit": "a50bcd6d5045c9addd3efbc84eab44ea29c74978",
  "date": "2026-12-11",
  "edits_sha256": "8e31e137daf805ca3ccdde0831c3636157840a6453455b1d67715beda42d166e",
  "hardware": "Apple M4 Pro, Darwin 27.0.0",
