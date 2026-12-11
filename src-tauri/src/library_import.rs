@@ -1548,10 +1548,7 @@ fn source_digest_of(
 /// count as they render: in another lens mode not at all, without a lens
 /// mode a key at or below its pin as none
 /// (`embedded_lens::never_edited_versions`), so an import made before the
-/// keys were written (VKEY1) matches the same import made since. Geometry
-/// 12 reads no camera data differently from 11; it only gives some compacts
-/// a lensfun default (`embedded_lens::COMPACT_LENSFUN_GEOMETRY`), not the
-/// photographer's setting, so it counts as the pin too.
+/// keys were written (VKEY1) matches the same import made since.
 fn edit_digest(adjustments: Option<&Value>) -> String {
     let mut edit = adjustments
         .filter(|a| is_edit(a))
@@ -1569,7 +1566,7 @@ fn edit_digest(adjustments: Option<&Value>) -> String {
                 (camera::CA_VERSION_KEY, camera::KEYLESS_EDIT_CA_VERSION),
                 (
                     camera::GEOMETRY_VERSION_KEY,
-                    camera::COMPACT_LENSFUN_GEOMETRY.max(camera::KEYLESS_EDIT_GEOMETRY_VERSION),
+                    camera::KEYLESS_EDIT_GEOMETRY_VERSION,
                 ),
             ] {
                 let read_as_pin = map
@@ -3492,19 +3489,10 @@ mod tests {
             reimport(None, Some(&before), "s", Some(&now)),
             Reimport::Same
         );
-        // An import made at geometry 11 (before LCOMP1) is the same edit as
-        // one made at 12: 12 only adds the compacts' lensfun default.
-        let mut at_eleven = now.clone();
-        at_eleven["cameraGeometryVersion"] = json!(11);
-        assert_eq!(now["cameraGeometryVersion"], json!(12));
-        assert_eq!(
-            reimport(None, Some(&at_eleven), "s", Some(&now)),
-            Reimport::Same
-        );
-        // A newer camera version than those is another edit.
+        // A newer camera version than the pin is another edit.
         let mut newer = now.clone();
         newer["cameraGeometryVersion"] =
-            json!(rawtonic_engine::embedded_lens::COMPACT_LENSFUN_GEOMETRY + 1);
+            json!(rawtonic_engine::embedded_lens::KEYLESS_EDIT_GEOMETRY_VERSION + 1);
         assert_ne!(edit_digest(Some(&newer)), edit_digest(Some(&now)));
         // Another lens mode (manual, a Lensfun profile) ignores them.
         for mode in ["manual", "auto"] {

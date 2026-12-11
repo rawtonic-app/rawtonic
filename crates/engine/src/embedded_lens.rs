@@ -1327,18 +1327,10 @@ pub const GEOMETRY_VERSION_KEY: &str = lens::CAMERA_GEOMETRY_VERSION.name();
 /// where the knots reach past the frame's corner (`fuji_knots_on_readout`);
 /// 11 (2026-11-19) reads the older layout's barrel knots on the sensor's
 /// radius and, on the bodies that do so, frames them inside the recorded
-/// frame (`fuji_sensor_reading`); 12 (2026-12-11) gives a compact without
-/// data of its own its fixed lens's lensfun profile where Camera Raw
-/// corrects such compacts (`camera_raw_corrects_compact`, LCOMP1); recipes
-/// of 11 and older without a lens mode keep the five PowerShots of
-/// `KEYLESS_EDIT_COMPACTS`.
+/// frame (`fuji_sensor_reading`).
 /// Recipes without the key
 /// keep their parameters; saving them again fills in the same as before.
-pub const GEOMETRY_VERSION: u64 = 12;
-
-/// The camera geometry version from which a recipe without a lens mode
-/// takes the lensfun default of `camera_raw_corrects_compact`.
-pub const COMPACT_LENSFUN_GEOMETRY: u64 = 12;
+pub const GEOMETRY_VERSION: u64 = 11;
 
 /// The camera geometry version that reads the barrel knots of Fujifilm's
 /// older layout on the sensor's radius (`fuji_sensor_reading`).
@@ -1885,8 +1877,7 @@ pub fn current_geometry_version(source: &Path) -> u64 {
 
 /// The `source_facts` versions from which `camera_lens` is read at camera
 /// geometry version 1, 2, … (older versions in `camera_lens_geometry`).
-const GEOMETRY_FACTS: [u32; GEOMETRY_VERSION as usize] =
-    [7, 8, 9, 10, 11, 12, 13, 17, 19, 20, 23, 25];
+const GEOMETRY_FACTS: [u32; GEOMETRY_VERSION as usize] = [7, 8, 9, 10, 11, 12, 13, 17, 19, 20, 23];
 
 /// The file formats (extensions) whose data camera geometry version 1, 2, …
 /// reads differently from the version before: 1 Sony's (ARW, and Adobe DNG
@@ -1895,9 +1886,7 @@ const GEOMETRY_FACTS: [u32; GEOMETRY_VERSION as usize] =
 /// RWL, RAF), 6 Sony's again, 7 Fujifilm's again, 8 Nikon's again, 9
 /// Fujifilm's again (crop modes), 10 Fujifilm's again (knots past the
 /// frame's corner on normal frames), 11 Fujifilm's again (the older
-/// layout's barrel knots on the sensor's radius), 12 none (it reads no
-/// camera data differently: facts from before it still answer camera-mode
-/// recipes of 12; offline, their `lensfun_default` is the earlier rule's).
+/// layout's barrel knots on the sensor's radius).
 const GEOMETRY_FORMATS: [&[&str]; GEOMETRY_VERSION as usize] = [
     &["arw", "dng"],
     &["nef", "nrw"],
@@ -1910,7 +1899,6 @@ const GEOMETRY_FORMATS: [&[&str]; GEOMETRY_VERSION as usize] = [
     &["raf"],
     &["raf"],
     &["raf"],
-    &[],
 ];
 
 /// The camera geometry version facts of `facts_version` carry.
@@ -2267,19 +2255,13 @@ fn apply_default_with(
     // preserve the file path's guarded behavior for the in-memory import path.
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         bytes.map_or_else(
-            || lensfun_default_scoped(source),
+            || lensfun_default(source),
             |raw| lensfun_from_source(source, raw, false),
         )
     }))
     .ok()
     .flatten();
-    // A recipe of geometry 11 or older without a lens mode (a Library preset
-    // or paste saved before it) keeps the compacts it exported with
-    // (`KEYLESS_EDIT_COMPACTS`); new edits and batch edits since stamp 12
-    // (`image_processing::start_new_edit`).
-    let Some(((maker, model, params), _)) =
-        result.filter(|(_, new_only)| geometry >= COMPACT_LENSFUN_GEOMETRY || !new_only)
-    else {
+    let Some((maker, model, params)) = result else {
         return Ok(());
     };
     if adjustments.is_null() {
@@ -2811,9 +2793,10 @@ fn exif_lens_model_reader(reader: &mut (impl std::io::BufRead + Seek)) -> Option
 /// (2013), and every CR2 compact since writes 3 or later.
 const CANON_CORRECTED_LENS_DATA: u8 = 3;
 
-/// Whether a new edit of this fixed-lens compact, whose file carries no
-/// correction data we read, takes its fixed lens's lensfun profile (notes:
-/// parity-gaps/G71, benchmark-results/lcomp1-2026-12-11). What it rests on:
+/// Whether a never-edited photo of this fixed-lens compact, whose file
+/// carries no correction data we read, takes its fixed lens's lensfun
+/// profile (notes: parity-gaps/G71, benchmark-results/lcomp1-2026-12-11).
+/// What it rests on:
 /// - Nikon: Camera Raw applied an Adobe profile by default to all seven
 ///   COOLPIX models probed (one file each, notes:
 ///   benchmark-results/camera-raw-lens-defaults-2026-10-07); taken here as
@@ -2843,29 +2826,6 @@ fn camera_raw_corrects_compact(make: &str, extension: &str, data: &[u8]) -> bool
     }
 }
 
-/// The compacts that took their fixed lens's lensfun profile by default
-/// before `camera_raw_corrects_compact` (2026-10-06 to LCOMP1): a recipe
-/// without a lens mode of camera geometry 11 or older (a Library preset or
-/// pasted settings on a never-edited photo, saved before
-/// `COMPACT_LENSFUN_GEOMETRY`) keeps exactly what it exported with.
-const KEYLESS_EDIT_COMPACTS: &[&str] = &[
-    "PowerShot S120",
-    "PowerShot G9 X Mark II",
-    "PowerShot G1 X Mark III",
-    "PowerShot G1 X Mark II",
-    "PowerShot G16",
-];
-
-fn keyless_edit_compact(make: &str, model: &str) -> bool {
-    make.to_ascii_lowercase().contains("canon")
-        && KEYLESS_EDIT_COMPACTS
-            .iter()
-            .any(|m| model.trim_start_matches("Canon ").eq_ignore_ascii_case(m))
-}
-
-/// A lensfun default (`lensfun_default`): maker, model and parameters.
-pub type LensfunChoice = (String, String, LensDistortionParams);
-
 /// The file formats whose never-edited photos may take a lensfun profile
 /// by default (`lensfun_from_source`).
 fn lensfun_default_format(extension: &str) -> bool {
@@ -2889,30 +2849,15 @@ fn is_canon_eos_r(make: &str, model: &str) -> bool {
 /// The lensfun profile a never-edited photo takes by default — a Canon EOS
 /// R file's lens, or a compact's fixed lens (`camera_raw_corrects_compact`):
 /// (maker, model, parameters).
-pub fn lensfun_default(source: &Path) -> Option<LensfunChoice> {
-    lensfun_default_scoped(source).map(|(choice, _)| choice)
-}
-
-/// Whether `lensfun_default` holds only from `COMPACT_LENSFUN_GEOMETRY` on:
-/// a compact `camera_raw_corrects_compact` covers that
-/// `KEYLESS_EDIT_COMPACTS` did not, so a recipe without a lens mode of an
-/// older geometry takes none.
-pub fn lensfun_default_new_only(source: &Path) -> bool {
-    lensfun_default_scoped(source).is_some_and(|(_, new_only)| new_only)
-}
-
-fn lensfun_default_scoped(source: &Path) -> Option<(LensfunChoice, bool)> {
+pub fn lensfun_default(source: &Path) -> Option<(String, String, LensDistortionParams)> {
     type Cache = std::sync::Mutex<
         std::collections::HashMap<
             (std::path::PathBuf, std::time::SystemTime),
-            Option<(LensfunChoice, bool)>,
+            Option<(String, String, LensDistortionParams)>,
         >,
     >;
     if let Some(facts) = crate::source_facts::registered(&source.to_string_lossy()) {
-        return facts
-            .lensfun_default
-            .clone()
-            .map(|choice| (choice, facts.lensfun_default_new_only));
+        return facts.lensfun_default.clone();
     }
     static CACHE: std::sync::OnceLock<Cache> = std::sync::OnceLock::new();
     let key = std::fs::metadata(source)
@@ -2948,20 +2893,20 @@ fn lensfun_default_scoped(source: &Path) -> Option<(LensfunChoice, bool)> {
 /// photographer asked for (a Lightroom import with profile corrections on)
 /// where the default (`lensfun_default`, camera data) has none. Not cached:
 /// read once per import.
-pub fn lensfun_for_photo(source: &Path) -> Option<LensfunChoice> {
+pub fn lensfun_for_photo(source: &Path) -> Option<(String, String, LensDistortionParams)> {
     std::panic::catch_unwind(|| lensfun_uncached(source, true))
         .ok()
         .flatten()
-        .map(|(choice, _)| choice)
 }
 
-fn lensfun_default_uncached(source: &Path) -> Option<(LensfunChoice, bool)> {
+fn lensfun_default_uncached(source: &Path) -> Option<(String, String, LensDistortionParams)> {
     lensfun_uncached(source, false)
 }
 
-/// The lensfun choice and whether it holds for new edits only
-/// (`lensfun_default_new_only`).
-fn lensfun_uncached(source: &Path, any_lens: bool) -> Option<(LensfunChoice, bool)> {
+fn lensfun_uncached(
+    source: &Path,
+    any_lens: bool,
+) -> Option<(String, String, LensDistortionParams)> {
     let extension = source.extension()?.to_str()?.to_ascii_lowercase();
     if !any_lens && !lensfun_default_format(&extension) {
         return None;
@@ -2975,7 +2920,7 @@ fn lensfun_from_source(
     source: &Path,
     raw: &RawSource,
     any_lens: bool,
-) -> Option<(LensfunChoice, bool)> {
+) -> Option<(String, String, LensDistortionParams)> {
     let extension = source.extension()?.to_str()?.to_ascii_lowercase();
     if !any_lens && !lensfun_default_format(&extension) {
         return None;
@@ -2992,7 +2937,6 @@ fn lensfun_from_source(
     let distance = exif.subject_distance.and_then(rational);
     // DNG conversions of EOS R files carry no lens data; Camera Raw renders
     // them like the CR3s.
-    let mut new_only = false;
     let lens = if any_lens {
         let lens_name = exif
             .lens_model
@@ -3017,7 +2961,6 @@ fn lensfun_from_source(
     } else if camera_raw_corrects_compact(&metadata.make, &extension, raw.buf()) {
         // Camera Raw corrects these compacts by default with Adobe's own
         // profiles; lensfun's fixed lens for the camera's mount stands in.
-        new_only = !keyless_edit_compact(&metadata.make, &metadata.model);
         crate::lens_correction::find_lens_by_camera_mount(&db, &metadata.make, &metadata.model)?
     } else {
         return None;
@@ -3039,7 +2982,7 @@ fn lensfun_from_source(
         crate::lens_correction::body_crop_factor(&db, &metadata.make, &metadata.model, frame_crop);
     let params = lens.get_distortion_params(focal, aperture, distance, crop)?;
     let (maker, model) = crate::lens_correction::lens_result(&db, lens);
-    Some(((maker, model, params), new_only))
+    Some((maker, model, params))
 }
 
 /// What the Lens tool shows for a photo's camera data.
@@ -3278,22 +3221,20 @@ mod tests {
         // 11 and 12 facts Fujifilm's, a NEF's version 8 to 16 facts Nikon's
         // optical centre, a RAF's version 13 to 18 facts Fujifilm's crop
         // modes, a RAF's version 19 facts its knots on normal frames, a
-        // RAF's version 20 to 22 facts its framing inside; an ORF's hold, and
-        // every format's version 23 and 24 facts answer 12, which reads no
-        // camera data differently.
+        // RAF's version 20 to 22 facts its framing inside; an ORF's hold.
         assert_eq!(known_geometry_version(Path::new("a.nef"), 7), 1);
         assert_eq!(known_geometry_version(Path::new("a.NRW"), 7), 1);
         assert_eq!(known_geometry_version(Path::new("a.arw"), 7), 5);
         assert_eq!(known_geometry_version(Path::new("a.arw"), 11), 5);
         assert_eq!(known_geometry_version(Path::new("a.DNG"), 11), 5);
-        assert_eq!(known_geometry_version(Path::new("a.arw"), 12), 12);
+        assert_eq!(known_geometry_version(Path::new("a.arw"), 12), 11);
         assert_eq!(known_geometry_version(Path::new("a.nef"), 8), 7);
         assert_eq!(known_geometry_version(Path::new("a.nef"), 16), 7);
-        assert_eq!(known_geometry_version(Path::new("a.nef"), 17), 12);
+        assert_eq!(known_geometry_version(Path::new("a.nef"), 17), 11);
         assert_eq!(known_geometry_version(Path::new("a.CR3"), 8), 2);
-        assert_eq!(known_geometry_version(Path::new("a.cr3"), 9), 12);
+        assert_eq!(known_geometry_version(Path::new("a.cr3"), 9), 11);
         assert_eq!(known_geometry_version(Path::new("a.srw"), 9), 3);
-        assert_eq!(known_geometry_version(Path::new("a.SRW"), 10), 12);
+        assert_eq!(known_geometry_version(Path::new("a.SRW"), 10), 11);
         assert_eq!(known_geometry_version(Path::new("a.RW2"), 10), 4);
         assert_eq!(known_geometry_version(Path::new("a.raf"), 10), 4);
         assert_eq!(known_geometry_version(Path::new("a.RAF"), 11), 6);
@@ -3303,14 +3244,10 @@ mod tests {
         assert_eq!(known_geometry_version(Path::new("a.raf"), 19), 9);
         assert_eq!(known_geometry_version(Path::new("a.raf"), 20), 10);
         assert_eq!(known_geometry_version(Path::new("a.raf"), 22), 10);
-        assert_eq!(known_geometry_version(Path::new("a.raf"), 23), 12);
-        assert_eq!(known_geometry_version(Path::new("a.rw2"), 12), 12);
-        assert_eq!(known_geometry_version(Path::new("a.rwl"), 11), 12);
-        assert_eq!(known_geometry_version(Path::new("a.orf"), 6), 12);
-        assert_eq!(known_geometry_version(Path::new("a.cr2"), 24), 12);
-        assert_eq!(known_geometry_version(Path::new("a.NRW"), 24), 12);
-        assert_eq!(known_geometry_version(Path::new("a.cr2"), 25), 12);
-        assert_eq!(known_geometry_version(Path::new("a.nef"), 25), 12);
+        assert_eq!(known_geometry_version(Path::new("a.raf"), 23), 11);
+        assert_eq!(known_geometry_version(Path::new("a.rw2"), 12), 11);
+        assert_eq!(known_geometry_version(Path::new("a.rwl"), 11), 11);
+        assert_eq!(known_geometry_version(Path::new("a.orf"), 6), 11);
     }
 
     #[test]
@@ -4759,78 +4696,6 @@ mod tests {
         bytes.extend(ifd(entry(0x4015, 7, lens_data.len() as u32, data_at)));
         bytes.extend(lens_data);
         bytes
-    }
-
-    /// A Library preset or pasted settings on a never-edited G3 X saved a
-    /// recipe without a lens mode before LCOMP1 (camera geometry 11 or no
-    /// key): it keeps exporting without the lensfun default. A new edit
-    /// takes it, and so does a batch edit made since, which starts from the
-    /// new edit (`start_new_edit` stamps geometry 12): an exposure-only
-    /// preset on a fresh G3 X keeps the correction. A compact the old list
-    /// covered keeps it in every case.
-    #[test]
-    fn saved_edits_without_a_lens_mode_keep_the_compacts_they_exported_with() {
-        use crate::source_facts::{SourceFacts, VERSION, forget, register};
-        let source = Path::new("/offline/volume/Job/Capture/IMG_5395.CR2");
-        let path = source.to_string_lossy();
-        let params = LensDistortionParams::ptlens(0.02, -0.09, -0.03, [0.0; 3]);
-        let choice = (
-            "Canon".to_string(),
-            "PowerShot G3 X & compatibles".to_string(),
-            params.clone(),
-        );
-        for new_only in [true, false] {
-            register(
-                &path,
-                SourceFacts {
-                    version: VERSION,
-                    lensfun_default: Some(choice.clone()),
-                    lensfun_default_new_only: new_only,
-                    ..Default::default()
-                },
-            );
-            assert_eq!(lensfun_default(source), Some(choice.clone()));
-            assert_eq!(lensfun_default_new_only(source), new_only);
-            let mut never = serde_json::Value::Null;
-            apply_default_checked(&mut never, source, true).unwrap();
-            assert_eq!(never[lens::CORRECTION_MODE.name()], "auto");
-            assert_eq!(never[lens::MODEL.name()], choice.1);
-            for old in [
-                serde_json::json!({"exposure": 0.5}),
-                serde_json::json!({"exposure": 0.5, GEOMETRY_VERSION_KEY: 11}),
-            ] {
-                let mut saved = old.clone();
-                apply_default_checked(&mut saved, source, false).unwrap();
-                assert_eq!(
-                    saved.get(lens::CORRECTION_MODE.name()).is_some(),
-                    !new_only,
-                    "new_only {new_only}: {saved}"
-                );
-            }
-            // A preset with exposure only on a fresh photo, saved since.
-            let mut fresh = serde_json::Value::Null;
-            crate::image_processing::start_new_edit(&mut fresh, true);
-            assert_eq!(fresh[GEOMETRY_VERSION_KEY], json_geometry());
-            fresh["exposure"] = serde_json::json!(0.5);
-            apply_default_checked(&mut fresh, source, false).unwrap();
-            assert_eq!(fresh[lens::CORRECTION_MODE.name()], "auto", "{fresh}");
-            assert_eq!(
-                fresh[lens::DISTORTION_PARAMS.name()],
-                serde_json::json!(params)
-            );
-            forget(&path);
-        }
-        fn json_geometry() -> serde_json::Value {
-            serde_json::json!(COMPACT_LENSFUN_GEOMETRY)
-        }
-        assert_eq!(GEOMETRY_VERSION, COMPACT_LENSFUN_GEOMETRY);
-        assert!(keyless_edit_compact("Canon", "PowerShot S120"));
-        assert!(keyless_edit_compact(
-            "Canon",
-            "Canon PowerShot G9 X Mark II"
-        ));
-        assert!(!keyless_edit_compact("Canon", "PowerShot G3 X"));
-        assert!(!keyless_edit_compact("Nikon", "Coolpix P330"));
     }
 
     #[test]
