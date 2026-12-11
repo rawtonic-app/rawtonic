@@ -823,3 +823,24 @@ writes DNG only for merges), and the RAF orientation turn for S2Pro/GX680
   strips and the float packed decoder, for which no file is known; taking
   it would replace `decode_strips` (conflicts with RWH1) for no measured
   gain.
+
+## Sony YCbCr raws keep the as-shot white balance (2026-12-11, SYCC1, G01)
+
+- `src/decoders/arw.rs` (`ycbcr_camera_rgb_scale`, `unbalance_rgb`): Sony's
+  three-colour YCbCr raws (compression 7 with SamplesPerPixel 3: the M and
+  S raw sizes and some crop modes of ILCE-9M3, ILCE-7M4, ILCE-7RM5,
+  ILCE-7CR, ...) hold RGB the camera already balanced with its as-shot
+  multipliers. Upstream set the white balance to unity for them, so the
+  colour matrices were blended for the wrong light and the As Shot readout
+  was wrong (ILCE-9M3 photo-gate photo c203: 3304 K / tint -192, Camera
+  Raw 5300 K / +17). The decoder now divides the SR2 multipliers out of
+  the samples (above black) and keeps them as the as-shot white balance;
+  the largest multiplier scales all channels and the white level, so no
+  channel loses precision. Evidence: on a raw.pixls.us ILCE-7M4 and
+  ILCE-7RM5 pair of the same scene, the YCbCr file's channel ratios are
+  the Bayer file's times the multipliers (within 20 %, against a factor
+  of 2.5 without them); LibRaw's unit-multiplier output of c203 equals
+  our samples divided by them (channel means within 1 %). Unit tests
+  `ycbcr_raw_becomes_camera_rgb_under_the_as_shot_multipliers`,
+  `ycbcr_white_level_stays_in_sixteen_bits`,
+  `ycbcr_without_usable_levels_or_multipliers_is_left_alone`.
