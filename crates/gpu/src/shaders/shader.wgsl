@@ -11347,9 +11347,16 @@ fn path_to_white(ramped: vec3<f32>, toned: vec3<f32>, hi: f32, lo: f32, hi_t: f3
 // tonep1-2026-12-11, probes a and b; G02). Camera Raw does not push a
 // raised frame's highlights into one roll-off: it bends the largest and
 // smallest ProPhoto channel, before its curve, from a knee into a white
-// point W* = max(1, min(2^(BaselineExposure + Exposure), 2 x M)), M the
-// frame's brightest area at that Exposure (image_peak.rs). Its curve then
-// acts on the result unchanged (WEDGE2: |ΔEV| 0.0005). In our units
+// point W* that its curve then acts on unchanged (WEDGE2: |ΔEV| 0.0005).
+// WEDGE2 measured W* = max(1, min(2^(BaselineExposure + Exposure) /
+// min(AsShotNeutral), 2 x M)), M the frame's brightest area at that
+// Exposure; this approximation drops the As Shot term (with it a
+// raw-clipped sky kept a tint, photo gate c082) and takes M from our decode
+// (image_peak.rs). In our units (0.41 EV above Camera Raw's, CAMB1) the
+// knee is 0.40 and the floor 1.4. Photo gate at Exposure +2 (TONEW1):
+// val 902 windows closer to Camera Raw against 29 further, chk 342 against
+// 155 (two photos render brighter than Camera Raw); partial clipping
+// where Camera Raw has none falls on most photos but rises on a few.|ΔEV| 0.0005). In our units
 // (0.41 EV above Camera Raw's, CAMB1) the knee is 0.40 and the floor 1.4.
 // On the 90 photo-gate photos at Exposure +2 this rendered 894 windows
 // closer to Camera Raw against 25 further and cut visible colour clipping

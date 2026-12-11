@@ -4,13 +4,14 @@
 //! Camera Raw rolls the highlights of a raised Exposure off into a white
 //! point W* that follows the frame's brightest area, not its brightest
 //! pixel: on our own test DNGs (notes: benchmark-results/tonep1-2026-12-11,
-//! probe b, WEDGE2) W* = max(1, min(2^(BaselineExposure + Exposure),
-//! 2 x M)), where M is the largest mean of ProPhoto luminance over cells of
+//! probe b, WEDGE2) W* = max(1, min(2^(BaselineExposure + Exposure) /
+//! min(AsShotNeutral), 2 x M)), where M is the largest mean of ProPhoto luminance over cells of
 //! a grid about 64 cells across the long edge. A 48 px square in a 3000 px
 //! frame moved it fully, a 24 px square or 1 % of the frame scattered in
 //! 4 px squares not at all, and a saturated blue at white (ProPhoto Y ≈ 0)
 //! hardly: it is luminance on a coarse grid, not a channel maximum or a
-//! percentile.
+//! percentile. The shader (`cr_white_point`) uses it without the As Shot
+//! term, an approximation.
 //!
 //! Measured once on the full-resolution decode (scene-linear, before
 //! exposure and the baseline, like `image_key`), from the same grid of
