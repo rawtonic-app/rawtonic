@@ -7299,10 +7299,12 @@ fn apply_band_contrast_log_v5(
 // term at −50 and −100, quadratic through 0 between them; fitted on half of
 // the photo gate's val photos against Camera Raw, measured on the other half.
 // Known gap (G06): the edge band (Halo90) stays below Camera Raw's in the
-// median, but on a few photos with lit edges on dark ground it ends up to
-// 0.55 L* above it (1 of 89 val photos at −50, 4 at −100; median excess
-// 0.00), as CLDZ1's ceiling did; building with it was the user's decision
-// (2026-12-11, notes: benchmark-results/cldm1-2026-12-11).
+// median (median excess over it 0.00), but it ends above Camera Raw's on 14
+// of 89 val photos at −50 and 10 at −100, and more than the photo gate's
+// 0.25 L* above it on 1 and 4 of them (at most 0.56 L* on val, 0.99 L* on
+// the 36 chk photos at −100), on lit edges against dark ground, as CLDZ1's
+// ceiling did; building with it was the user's decision (2026-12-11, notes:
+// benchmark-results/cldm1-2026-12-11).
 const CLARITY_LOWER_TAU: vec2<f32> = vec2<f32>(45.0, 30.0);
 const CLARITY_LOWER_FROM: f32 = 12.0;
 const CLARITY_LOWER_K50: vec3<f32> = vec3<f32>(0.679435, 0.259682, 0.142419);
