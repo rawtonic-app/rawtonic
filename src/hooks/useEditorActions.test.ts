@@ -83,6 +83,13 @@ const finish = async (command: string, value: unknown) => {
   request.settled = true;
   await act(async () => request.resolve(value));
 };
+/** Reset's write, then the open photo's saved recipe and lens default
+ * (none here), which it reads after the write. */
+const finishReset = async () => {
+  await finish(Invokes.ResetAdjustmentsForPaths, { changes: [] });
+  await finish(Invokes.LoadMetadata, { adjustments: null });
+  await finish(Invokes.GetCameraLensProfile, null);
+};
 
 beforeEach(() => {
   pending = [];
@@ -374,6 +381,11 @@ it.each([
   const { result } = renderHook(useEditorActions);
   act(() => result.current.handleResetAdjustments(['/first.dng', '/other.dng']));
   await act(async () => {});
+  // The open photo, when reset: its saved recipe and lens default.
+  if (exposure === 0) {
+    await finish(Invokes.LoadMetadata, { adjustments: null });
+    await finish(Invokes.GetCameraLensProfile, null);
+  }
   // The write queue's failure, under the activity centre's Needs attention:
   // the photograph not saved and why.
   const failure = useActivityStore.getState().entries.find((entry) => entry.id === 'write:not-saved');
@@ -540,7 +552,20 @@ it('makes Reset one undoable step for the open photograph', async () => {
   const { result } = renderHook(useEditorActions);
   act(() => result.current.handleResetAdjustments(['/first.dng']));
   await finish(Invokes.ResetAdjustmentsForPaths, { changes: [] });
-  expect(useEditorStore.getState().adjustments.exposure).toBe(0);
+  // The reset recipe has no lens mode: it gets the never-edited lens
+  // default, here a lensfun profile (an EOS R CR3 without camera data),
+  // as opening it and its export do (G71, review round 1).
+  await finish(Invokes.LoadMetadata, { adjustments: { sourceFrameVersion: 0 } });
+  const lensfun = {
+    lensCorrectionMode: 'auto',
+    lensMaker: 'Canon',
+    lensModel: 'Canon RF 24-105mm F4L IS USM',
+    lensDistortionParams: { k1: 0.01 },
+    lensProfileFor: 'stamp'
+  };
+  await finish(Invokes.GetCameraLensProfile, { params: { k1: 0.01 }, lensfun });
+  expect(pending.find((request) => request.command === Invokes.GetCameraLensProfile)).toBeDefined();
+  expect(useEditorStore.getState().adjustments).toMatchObject({ exposure: 0, ...lensfun });
   expect(useEditorStore.getState().history).toHaveLength(2);
   act(() => useEditorStore.getState().undo());
   expect(useEditorStore.getState().adjustments.exposure).toBe(-2);
@@ -736,7 +761,7 @@ it('keeps the edit made just before Reset as its own undo step', async () => {
   const { result } = renderHook(useEditorActions);
   act(() => result.current.setAdjustments({ exposure: 1 }));
   act(() => result.current.handleResetAdjustments(['/first.dng']));
-  await finish(Invokes.ResetAdjustmentsForPaths, { changes: [] });
+  await finishReset();
   expect(useEditorStore.getState().history.map((r) => r.exposure)).toEqual([-2, 1, 0]);
   act(() => useEditorStore.getState().undo());
   expect(useEditorStore.getState().adjustments.exposure).toBe(1);
@@ -1615,7 +1640,7 @@ describe('the frame of the RAW (ADR 0020, "new photos only")', () => {
     open(version);
     const { result } = renderHook(useEditorActions);
     act(() => result.current.handleResetAdjustments(['/first.dng']));
-    await finish(Invokes.ResetAdjustmentsForPaths, { changes: [] });
+    await finishReset();
     expect(useEditorStore.getState().adjustments.exposure).not.toBe(-2);
     expect(frame()).toBe(version);
     // Undo goes back to the edit, in the same frame.
