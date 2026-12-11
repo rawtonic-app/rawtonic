@@ -167,11 +167,14 @@ fn excluded_for_counts(root: &Path, counted: bool) -> HashSet<PathBuf> {
 }
 
 /// When browsing the session root, omit the app's internal directories and
-/// keep Trash as a separate source. This is the same scope as the folder badge.
+/// keep Trash and Output as separate sources. This is the same scope as the folder badge.
 pub(super) fn session_root_exclusion(root: &Path) -> impl Fn(&Path) -> bool + '_ {
     let is_session_root = root
         .join(rawtonic_catalog::layout::SESSION_MANIFEST)
         .is_file();
+    let library = is_session_root
+        .then(|| rawtonic_catalog::Library::open(root).ok())
+        .flatten();
     move |path| {
         if !is_session_root {
             return false;
@@ -183,11 +186,17 @@ pub(super) fn session_root_exclusion(root: &Path) -> impl Fn(&Path) -> bool + '_
         let Some(first) = parts.next() else {
             return false;
         };
-        // The internal directory names also filtered in sessionFolders.ts.
-        matches!(
-            first.to_str(),
-            Some("Trash" | "masks" | "previews" | "smart-previews")
-        ) || first.to_string_lossy().starts_with('.')
+        // Internal directory names are also filtered in sessionFolders.ts; Trash
+        // and Output remain visible there as separate sources.
+        library
+            .as_ref()
+            .is_some_and(|lib| lib.in_output_folder(path))
+            || (library.is_none() && first == "Output")
+            || matches!(
+                first.to_str(),
+                Some("Trash" | "masks" | "previews" | "smart-previews")
+            )
+            || first.to_string_lossy().starts_with('.')
             || parts.any(|part| part.to_string_lossy().starts_with('.'))
     }
 }
@@ -240,11 +249,29 @@ pub(crate) fn get_folder_tree_sync(
             .map_err(|e| e.to_string())?;
 
     let excluded = session_root_exclusion(root_path);
-    let children_sum: usize = children
-        .iter()
-        .filter(|child| !excluded(Path::new(&child.path)))
-        .map(|child| child.image_count)
-        .sum();
+    // An Output folder may be nested below a visible folder. Count files at
+    // the root with the same predicate as the grid, without hiding that folder.
+    let total_count = if root_path
+        .join(rawtonic_catalog::layout::SESSION_MANIFEST)
+        .is_file()
+    {
+        WalkDir::new(root_path)
+            .into_iter()
+            .filter_entry(|entry| !excluded(entry.path()))
+            .filter_map(Result::ok)
+            .filter(|entry| {
+                entry.file_type().is_file()
+                    && crate::formats::is_supported_image_file(entry.path())
+                    && !removed.contains(entry.path())
+            })
+            .count()
+    } else {
+        own_count
+            + children
+                .iter()
+                .map(|child| child.image_count)
+                .sum::<usize>()
+    };
     let has_subdirs = children.iter().any(|c| c.is_dir);
 
     let name = match root_path.file_name() {
@@ -264,7 +291,7 @@ pub(crate) fn get_folder_tree_sync(
         path: path.clone(),
         children,
         is_dir: true,
-        image_count: own_count + children_sum,
+        image_count: total_count,
         direct_image_count: own_count,
         has_subdirs,
         modified,
@@ -353,13 +380,70 @@ mod tests {
     use std::fs;
 
     #[test]
+    fn nested_configured_output_is_excluded_only_from_session_root() {
+        use rawtonic_catalog::{Library, Mode, session_folders::FolderRole};
+        let temp = tempfile::tempdir().unwrap();
+        // Canonical, as the app opens sessions: on macOS the temp folder is
+        // reached through the `/var` link, and `set_session_folder` stores
+        // the folder it is given by its real path.
+        let session = temp.path().canonicalize().unwrap().join("Job");
+        let mut library = Library::create(&session, "Job", Mode::Session).unwrap();
+        let output = session.join("Export/Web");
+        fs::create_dir_all(&output).unwrap();
+        library
+            .set_session_folder(FolderRole::Output, &output)
+            .unwrap();
+        for name in ["a.dng", "b.dng", "c.dng", "d.dng"] {
+            fs::write(session.join("Capture").join(name), "").unwrap();
+        }
+        for name in ["a.jpg", "b.jpg"] {
+            fs::write(output.join(name), "").unwrap();
+        }
+        let other = session.join("Export/Other");
+        fs::create_dir_all(&other).unwrap();
+        fs::write(other.join("extra.jpg"), "").unwrap();
+        let path = |p: &Path| p.to_string_lossy().into_owned();
+        let tree = get_folder_tree_sync(path(&session), vec![], false).unwrap();
+        assert_eq!(tree.image_count, 5);
+        assert_eq!(
+            get_folder_tree_sync(path(&output), vec![], false)
+                .unwrap()
+                .image_count,
+            2
+        );
+        let listed = |root: &Path| {
+            let excluded = session_root_exclusion(root);
+            rawtonic_export::sidecars::sources_with_copies(root)
+                .into_iter()
+                .filter(|(image, _)| !excluded(image))
+                .count()
+        };
+        assert_eq!(listed(&session), 5);
+        assert_eq!(listed(&output), 2);
+        fs::remove_file(other.join("extra.jpg")).unwrap();
+        assert_eq!(
+            get_folder_tree_sync(path(&session), vec![], false)
+                .unwrap()
+                .image_count,
+            4
+        );
+        assert_eq!(listed(&session), 4);
+    }
+
+    #[test]
     fn session_folders_are_counted_even_when_counts_are_off() {
         let temp = tempfile::tempdir().unwrap();
         let session = temp.path().join("Job");
         fs::create_dir_all(session.join("Capture")).unwrap();
         fs::write(session.join("session.json"), "{}").unwrap();
         fs::write(session.join("session.sqlite"), "").unwrap();
-        fs::write(session.join("Capture/a.dng"), "").unwrap();
+        for name in ["a.dng", "b.dng", "c.dng", "d.dng"] {
+            fs::write(session.join("Capture").join(name), "").unwrap();
+        }
+        fs::create_dir_all(session.join("Output")).unwrap();
+        for name in ["a.jpg", "b.jpg"] {
+            fs::write(session.join("Output").join(name), "").unwrap();
+        }
         fs::create_dir_all(session.join("Trash/Capture")).unwrap();
         fs::write(session.join("Trash/Capture/trashed.dng"), "").unwrap();
         fs::create_dir_all(session.join("masks")).unwrap();
@@ -368,6 +452,7 @@ mod tests {
         assert!(!excluded(&session.join("Capture/a.dng")));
         assert!(excluded(&session.join("masks/brush.png")));
         assert!(excluded(&session.join("Trash/Capture/trashed.dng")));
+        assert!(excluded(&session.join("Output/a.jpg")));
         assert!(excluded(&session.join("Capture/.hidden/a.jpg")));
         assert!(!session_root_exclusion(&session.join("Trash"))(
             &session.join("Trash/Capture/trashed.dng")
@@ -379,12 +464,28 @@ mod tests {
         let path = |p: &Path| p.to_string_lossy().into_owned();
         let tree = get_folder_tree_sync(path(&session), vec![path(&session)], false).unwrap();
         let capture = tree.children.iter().find(|c| c.name == "Capture").unwrap();
-        assert_eq!(capture.image_count, 1);
-        assert_eq!(capture.direct_image_count, 1);
-        assert_eq!(tree.image_count, 1);
+        assert_eq!(capture.image_count, 4);
+        assert_eq!(capture.direct_image_count, 4);
+        assert_eq!(tree.image_count, 4);
         assert_eq!(tree.direct_image_count, 0);
         let trash = tree.children.iter().find(|c| c.name == "Trash").unwrap();
         assert_eq!(trash.image_count, 1);
+        let output = session.join("Output");
+        let listed = |root: &Path| {
+            let excluded = session_root_exclusion(root);
+            rawtonic_export::sidecars::sources_with_copies(root)
+                .into_iter()
+                .filter(|(image, _)| !excluded(image))
+                .count()
+        };
+        assert_eq!(listed(&session), 4);
+        assert_eq!(listed(&output), 2);
+        assert_eq!(
+            get_folder_tree_sync(path(&output), vec![], false)
+                .unwrap()
+                .image_count,
+            2
+        );
 
         let plain_tree = get_folder_tree_sync(path(&plain), vec![path(&plain)], false).unwrap();
         assert_eq!(

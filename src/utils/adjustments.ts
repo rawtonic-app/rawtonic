@@ -907,8 +907,12 @@ export interface Adjustments extends Omit<RecipeKeys, HeldRecipeKey>, Required<P
    * `STRUCTURE_VERSION`): 2 = the slider's strength per unit follows Camera
    * Raw's Texture (version 1's ±50 already went beyond Camera Raw's ±100);
    * 3 = that travel, the fine band against an edge-aware base (no dark rims
-   * beside bright edges); 1 or missing on recipes that used Structure before it = the slider value
-   * is the amount. Photo-wide (layers follow it). */
+   * beside bright edges); 4 = fixed-in-pixels two-scale edge-aware high-pass
+   * (fine 7 × 7 + medium σ 17 px level fields), a fixed pixel scale across image
+   * sizes and closer to Camera Raw's Texture frequency response (not equal:
+   * measured 4 px detail gain at +100 1.48× vs 1.71×, at −100 0.59× vs 0.39×); 1 or missing on recipes that used
+   * Structure before it = the slider value is the amount. Photo-wide (layers
+   * follow it). */
   structureVersion?: number;
   /** Dehaze response (crates/engine/src/image_processing.rs
    * `DEHAZE_VERSION`): 6 = as 5, and where Clarity (version 5) and Dehaze
@@ -1895,8 +1899,8 @@ export const TINT_VERSION = 2;
 /** The Vibrance response new edits start with (notes: parity-gaps/G06-presence.md). */
 export const VIBRANCE_VERSION = 3;
 /** The Structure response new edits start with (notes: benchmark-results/atf7-slider-travel-2026-11-08,
- * benchmark-results/atf9-clarity-texture-halo-2026-11-09). */
-export const STRUCTURE_VERSION = 3;
+ * benchmark-results/atf9-clarity-texture-halo-2026-11-09, benchmark-results/tex1-2026-12-11). */
+export const STRUCTURE_VERSION = 4;
 /** The Dehaze response new edits start with (notes: benchmark-results/atf1-dehaze-negative-2026-11-10,
  * benchmark-results/dhz3-dehaze-airlight-2026-11-12, benchmark-results/dhh1-2026-11-29,
  * benchmark-results/dhcast1-2026-11-30, benchmark-results/dhz3-2026-11-30, benchmark-results/cldh3-2026-12-06). */

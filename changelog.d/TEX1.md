@@ -1,0 +1,2 @@
+### Highlights
+- **Texture now works at a fixed pixel scale and is closer to Camera Raw's Texture.** New edits use a fixed-pixel, edge-aware two-scale detail filter, so fine and medium texture keep a consistent scale across image resolutions, and strong edges show fewer wide dark rims (a small rim remains at ordinary 2 EV edges). Its frequency response is closer to Camera Raw's but not equal. Existing edits keep their saved rendering.

@@ -123,7 +123,7 @@ const CASES: &[Case] = &[
     Case {
         key: "structureVersion",
         slider: "structure",
-        pairs: &[(2, 1), (3, 1), (3, 2), (1, 3)],
+        pairs: &[(2, 1), (3, 1), (3, 2), (1, 3), (4, 1), (4, 3), (1, 4)],
         values: SIGNED,
         exact: &[(2, 1)],
     },
