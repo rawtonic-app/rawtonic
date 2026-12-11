@@ -8349,14 +8349,22 @@ pub const STRUCTURE_VERSION_KEY: &str = "structureVersion";
 /// shader), so a strong edge no longer pulls the base of its other side
 /// (dark rims beside bright edges when raising, a lifted dark side when
 /// lowering; task ATF9, notes: benchmark-results/atf9-clarity-texture-halo-2026-11-09).
-/// Its amounts are version 2's × `STRUCTURE3_RAISE` / `STRUCTURE3_LOWER`,
-/// which keeps Camera Raw's travel. Recipes without the key keep version 1.
-pub const STRUCTURE_VERSION: u64 = 3;
+/// 4 (2026-12-11) uses a fixed-in-pixels two-scale edge-aware band-pass
+/// (fine 7 × 7 σ 1.23 px + medium σ 17 px level fields, evaluated at the
+/// post-detail luminance with floor 2^−11) matching Camera Raw's Texture
+/// frequency response across image sizes while keeping strong edges free of
+/// halos and avoiding black-clipping on small dark spots (task TEX1, notes:
+/// benchmark-results/tex1-2026-12-11). Its amounts follow version 2's travel
+/// directly (`structure_amount_v4`). Recipes without the key keep version 1.
+pub const STRUCTURE_VERSION: u64 = 4;
 /// The Structure version from which the slider follows Camera Raw's travel.
 pub const STRUCTURE_TRAVEL_VERSION: u64 = 2;
 /// The Structure version whose fine band is measured against an edge-aware
 /// base (shader `apply_structure_v3`).
 pub const STRUCTURE_EDGE_AWARE_VERSION: u64 = 3;
+/// The Structure version whose band is a fixed-in-pixels two-scale level-field
+/// high-pass (shader `apply_structure_v4`).
+pub const STRUCTURE_MULTI_SCALE_VERSION: u64 = 4;
 /// Structure version 3's amount per unit of version 2's, raising and
 /// lowering: the edge-aware base takes less out of strong edges, so the
 /// same fine-detail gain as Camera Raw's Texture needs more amount (median
@@ -9681,6 +9689,22 @@ mod structure_version_tests {
         assert_eq!(structure_amount_v3(0.0), 0.0);
         let prepared = get_all_adjustments_from_json(&with_layer(50.0, Some(2)), true, None);
         assert_eq!(prepared.global.structure_version, 2);
+    }
+
+    #[test]
+    fn version_four_uses_version_two_travel_on_the_photo_and_its_layers() {
+        for value in [-100.0, -50.0, -1.0, 0.0, 1.0, 50.0, 100.0] {
+            let amount = structure_amount_v2(value);
+            let (global, layer) = amounts(with_layer(value, Some(4)));
+            assert_eq!(
+                global.to_bits(),
+                (amount as f32 / SCALES.structure).to_bits(),
+                "{value}"
+            );
+            assert_eq!(layer.to_bits(), global.to_bits());
+            let prepared = get_all_adjustments_from_json(&with_layer(value, Some(4)), true, None);
+            assert_eq!(prepared.global.structure_version, 4);
+        }
     }
 }
 

@@ -171,9 +171,9 @@ pub fn unsupported_adapter(info: &wgpu::AdapterInfo) -> Option<&'static str> {
 }
 
 /// The most sampled textures per shader stage the processing layouts bind
-/// (the main pass with the effect passes, Develop and export alike; 17
+/// (the main pass with the effect passes, Develop and export alike; 18
 /// without them; `GpuProcessor` checks its own against the device).
-pub const PROCESSING_SAMPLED_TEXTURES: u32 = 21;
+pub const PROCESSING_SAMPLED_TEXTURES: u32 = 22;
 
 /// Why the adapter's limits cannot run the processing pipeline, if they
 /// cannot: fewer sampled textures per shader stage than the processing
