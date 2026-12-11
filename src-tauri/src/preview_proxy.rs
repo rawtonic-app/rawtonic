@@ -150,7 +150,9 @@ const READ_VERSIONS: [u32; 3] = [1, 2, 3];
 /// 66: a colour whose response bends over just below the white level, and
 /// falls behind the other colours there, counts as clipped from the bend
 /// (WB2000 magenta sun) (2026-11-29).
-pub const ENGINE_VERSION: u32 = 66;
+/// 67: Sony YCbCr raws (M and S raw sizes) are camera RGB under their as-shot
+/// multipliers instead of balanced RGB under unity (2026-12-11).
+pub const ENGINE_VERSION: u32 = 67;
 /// What a reduced copy (a Standard proxy, a thumbnail's source) keeps of the
 /// photograph's colours. 1: colours beyond sRGB (the working space's negative
 /// channels) survive the reduction, as the export develops them (2026-11-21;

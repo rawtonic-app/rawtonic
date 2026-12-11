@@ -121,7 +121,7 @@ impl<'a> Decoder for ArwDecoder<'a> {
     let src = file.subview_until_eof(offset as u64)?;
     let mut cpp = 1;
 
-    let image = match compression {
+    let mut image = match compression {
       1 => {
         if self.camera.model == "DSC-R1" {
           decode_14be_unpacked(src, width, height, dummy)?
@@ -199,6 +199,27 @@ impl<'a> Decoder for ArwDecoder<'a> {
       other => other,
     });
 
+    // Rawtonic patch (SYCC1): the YCbCr raws hold white-balanced RGB; turn
+    // them back into camera RGB so the SR2 multipliers stay the as-shot
+    // white balance. Without levels or multipliers the data stay balanced
+    // and the white balance is unity, as before.
+    let mut wb = params.wb;
+    if cpp == 3 {
+      let black_yuv = black.map(|black| black[0].saturating_mul(2));
+      match black_yuv
+        .zip(white)
+        .and_then(|(black, white)| ycbcr_camera_rgb_scale(wb, black, white).map(|scale| (black, scale)))
+      {
+        Some((black, (gains, scaled_white))) => {
+          if !dummy {
+            unbalance_rgb(&mut image.data, gains, black);
+          }
+          white = Some(scaled_white);
+        }
+        None => wb = [1.0, 1.0, 1.0, f32::NAN],
+      }
+    }
+
     let blacklevel = black.map(|black| match cpp {
       1 => BlackLevel::new(&black, self.camera.cfa.width, self.camera.cfa.height, cpp),
       // For YUV data, the blacklevel needs to be multiplicated by 2
@@ -214,12 +235,7 @@ impl<'a> Decoder for ArwDecoder<'a> {
       _ => return Err(RawlerError::DecoderFailed(format!("ARW: {} samples per pixel", cpp))),
     };
 
-    let mut img = RawImage::new(self.camera.clone(), image, cpp, params.wb, photometric, blacklevel, whitelevel, dummy)?;
-
-    if cpp == 3 {
-      // For debayer images, we assume WB coeffs already applied
-      img.wb_coeffs = [1.0, 1.0, 1.0, f32::NAN];
-    }
+    let mut img = RawImage::new(self.camera.clone(), image, cpp, wb, photometric, blacklevel, whitelevel, dummy)?;
 
     if let Some(raw_image_size) = self.get_raw_image_size(raw)? {
       log::debug!("Found SONYRAWIMAGESIZE tag, using as active_area");
@@ -874,6 +890,46 @@ fn copy_rggb_tile(strip: &mut [u16], width: usize, x: usize, tile: &[u16], tile_
   }
 }
 
+/// Rawtonic patch (SYCC1): per-channel gains and the new white level that
+/// turn the white-balanced RGB of a Sony YCbCr raw (the M and S raw sizes and
+/// some crop modes of recent bodies: ILCE-9M3, ILCE-7M4, ILCE-7RM5,
+/// ILCE-7CR, ...) back into camera RGB. The camera applies its as-shot
+/// multipliers before the YCbCr encoding and still stores them in the SR2
+/// data; dividing them out lets them work as the as-shot white balance, as
+/// for the same body's Bayer files (rawler used unity, so an ILCE-9M3 file
+/// read 3304 K / tint -192 where Camera Raw reads 5300 K / +17). Every
+/// channel is scaled by `gain / wb[c]`, `gain` the largest multiplier, and the
+/// white level by `gain`, so no gain is below 1 and no code up to the white
+/// level merges with its neighbour. `gain` is capped so the white level stays
+/// in 16 bits (about 4.2 at the 14-bit levels, against as-shot multipliers of
+/// 1.2 to 3.2 in the files checked); past the cap the channels with the
+/// largest multipliers are scaled down and lose that part of their
+/// precision. Samples so far above the white level that they exceed 16 bits
+/// after scaling saturate there. `None` if a level or multiplier is unusable.
+fn ycbcr_camera_rgb_scale(wb: [f32; 4], black: u16, white: u16) -> Option<([f32; 3], u16)> {
+  let wb = [wb[0], wb[1], wb[2]];
+  if white <= black || wb.iter().any(|m| !m.is_finite() || *m <= 0.0) {
+    return None;
+  }
+  let range = (white - black) as f32;
+  let headroom = (u16::MAX - black) as f32 / range;
+  let gain = wb.iter().copied().fold(0.0f32, f32::max).min(headroom);
+  let scaled_white = (black as f32 + range * gain).round().min(u16::MAX as f32) as u16;
+  Some((wb.map(|m| gain / m), scaled_white))
+}
+
+/// Rawtonic patch (SYCC1): applies `ycbcr_camera_rgb_scale`'s gains to
+/// three-colour samples above `black`.
+fn unbalance_rgb(data: &mut [u16], gains: [f32; 3], black: u16) {
+  use rayon::prelude::*;
+  let black = black as f32;
+  data.par_chunks_exact_mut(3).for_each(|pixel| {
+    for (value, gain) in pixel.iter_mut().zip(gains) {
+      *value = (black + (*value as f32 - black) * gain).round().clamp(0.0, u16::MAX as f32) as u16;
+    }
+  });
+}
+
 fn normalize_wb(raw_wb: [f32; 4]) -> [f32; 4] {
   debug!("ARW raw wb: {:?}", raw_wb);
   // We never have more then RGB colors so far (no RGBE etc.)
@@ -955,4 +1011,79 @@ pub enum SR2SubIFD {
   BlackLevel1 = 0x7300,
   BlackLevel2 = 0x7310,
   WhiteLevel = 0x787f,
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  /// Rawtonic (SYCC1): ILCE-9M3 YCbCr raw levels and SR2 as-shot multipliers
+  /// (2191 / 1024 / 1724, normalised as `normalize_wb` does).
+  const WB: [f32; 4] = [2191.0 / 1024.0, 1.0, 1724.0 / 1024.0, f32::NAN];
+  const BLACK: u16 = 1024;
+  const WHITE: u16 = 16383;
+
+  #[test]
+  fn ycbcr_raw_becomes_camera_rgb_under_the_as_shot_multipliers() {
+    let (gains, white) = ycbcr_camera_rgb_scale(WB, BLACK, WHITE).expect("usable levels");
+    // Balanced grey, a balanced colour, black, a clipped white and a sample below black.
+    let balanced: [[u16; 3]; 5] = [[5000, 5000, 5000], [9000, 4000, 2500], [BLACK; 3], [WHITE; 3], [1000, 1010, 1020]];
+    let mut data: Vec<u16> = balanced.iter().flatten().copied().collect();
+    unbalance_rgb(&mut data, gains, BLACK);
+    let range = (white - BLACK) as f32;
+    for (pixel, original) in data.chunks_exact(3).zip(balanced) {
+      for c in 0..3 {
+        // What the develop pipeline sees: (value - black) / (white - black) times the as-shot multiplier.
+        let developed = (pixel[c] as f32 - BLACK as f32) / range * WB[c];
+        let expected = (original[c] as f32 - BLACK as f32) / (WHITE - BLACK) as f32;
+        assert!((developed - expected).abs() < 1e-4, "{original:?} channel {c}: {developed} != {expected}");
+      }
+    }
+    // Camera RGB: grey is no longer equal in every channel, it follows 1 / multiplier.
+    let grey = &data[..3];
+    let ratio = |c: usize| (grey[c] - BLACK) as f32 / (grey[1] - BLACK) as f32;
+    assert!((ratio(0) - 1.0 / WB[0]).abs() < 1e-3 && (ratio(2) - 1.0 / WB[2]).abs() < 1e-3, "{grey:?}");
+    // No channel is scaled down: the largest multiplier's channel keeps its codes.
+    assert!(gains.iter().all(|gain| *gain >= 1.0), "{gains:?}");
+    assert_eq!(data[3], 9000);
+  }
+
+  #[test]
+  fn ycbcr_white_level_stays_in_sixteen_bits() {
+    let (gains, white) = ycbcr_camera_rgb_scale([1.0, 1.0, 9.0, f32::NAN], BLACK, WHITE).expect("usable levels");
+    assert_eq!(white, u16::MAX);
+    // Past the cap the blue channel is scaled down: neighbouring codes may merge,
+    // but every sample up to the white level still develops to its value within
+    // half an output code.
+    assert!(gains[2] < 1.0 && gains[0] > 1.0, "{gains:?}");
+    let samples: Vec<u16> = (BLACK - 4..BLACK + 64).chain([5000, WHITE - 1, WHITE]).collect();
+    let mut data: Vec<u16> = samples.iter().flat_map(|&v| [v; 3]).collect();
+    unbalance_rgb(&mut data, gains, BLACK);
+    let range = (white - BLACK) as f32;
+    let multipliers = [1.0, 1.0, 9.0];
+    for (pixel, &original) in data.chunks_exact(3).zip(&samples) {
+      for c in 0..3 {
+        let developed = (pixel[c] as f32 - BLACK as f32) / range * multipliers[c];
+        let expected = (original as f32 - BLACK as f32) / (WHITE - BLACK) as f32;
+        assert!(
+          (developed - expected).abs() <= (0.5 / gains[c] + 0.01) / (WHITE - BLACK) as f32,
+          "{original} channel {c}: {developed} != {expected}"
+        );
+      }
+    }
+    // The white level itself lands on the 16-bit maximum in the channels scaled up.
+    assert_eq!(data[data.len() - 3], u16::MAX);
+    // Above the white level those channels saturate: such samples read as clipped.
+    let mut above = vec![WHITE + 1, WHITE + 1, WHITE + 1, 30000, 30000, 30000];
+    unbalance_rgb(&mut above, gains, BLACK);
+    assert_eq!([above[0], above[1], above[3], above[4]], [u16::MAX; 4]);
+    assert!(above[2] < above[5] && above[5] < u16::MAX, "{above:?}");
+  }
+
+  #[test]
+  fn ycbcr_without_usable_levels_or_multipliers_is_left_alone() {
+    assert!(ycbcr_camera_rgb_scale([1.0, 1.0, f32::NAN, f32::NAN], BLACK, WHITE).is_none());
+    assert!(ycbcr_camera_rgb_scale([0.0, 1.0, 1.5, f32::NAN], BLACK, WHITE).is_none());
+    assert!(ycbcr_camera_rgb_scale(WB, WHITE, BLACK).is_none());
+  }
 }
