@@ -113,6 +113,43 @@ fn low_temperature_weight(temperature: f64, low: f64, high: f64) -> f64 {
     }
 }
 
+/// Experiment hook for colour studies (CLI `export --calibration-weight` /
+/// `--calibration-temperature`, never the app or a recipe): forces how the
+/// two calibrations blend for rendering (colour matrix, DNG forward
+/// matrices and camera calibrations, camera-profile matrices and tables).
+/// Kelvin ↔ multiplier conversions keep the DNG rule, so a white balance
+/// set in Kelvin stays the same white.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum CalibrationOverride {
+    /// Weight of the lower-temperature calibration (outside 0–1
+    /// extrapolates).
+    LowWeight(f64),
+    /// Blend as for a white balance of this temperature (K).
+    Temperature(f64),
+}
+
+static CALIBRATION_OVERRIDE: std::sync::OnceLock<CalibrationOverride> = std::sync::OnceLock::new();
+
+/// Sets the process-wide `CalibrationOverride` once; false when one was set.
+pub fn set_calibration_override(value: CalibrationOverride) -> bool {
+    CALIBRATION_OVERRIDE.set(value).is_ok()
+}
+
+/// The rendering weight of the lower-temperature calibration for a white
+/// balance of `temperature`: the DNG rule unless `forced` says otherwise.
+fn rendering_weight(
+    temperature: f64,
+    low: f64,
+    high: f64,
+    forced: Option<CalibrationOverride>,
+) -> f64 {
+    match forced {
+        None => low_temperature_weight(temperature, low, high),
+        Some(CalibrationOverride::LowWeight(weight)) => weight,
+        Some(CalibrationOverride::Temperature(t)) => low_temperature_weight(t, low, high),
+    }
+}
+
 /// Matrix, temperature and — when the search did not converge — the xy of
 /// the white it settled on.
 type WhiteSolution = (Matrix3, f64, Option<(f64, f64)>);
@@ -210,7 +247,12 @@ pub fn calibration_weight(
     );
     let (_, temperature, _) =
         interpolate_xyz_to_camera((low.0, &low_matrix), (high.0, &high_matrix), neutral)?;
-    Some(low_temperature_weight(temperature, low.0, high.0))
+    Some(rendering_weight(
+        temperature,
+        low.0,
+        high.0,
+        CALIBRATION_OVERRIDE.get().copied(),
+    ))
 }
 
 /// Replaces a camera's calibration matrices by the single matrix for its
@@ -220,7 +262,9 @@ pub fn select_color_matrix(
     color_matrix: &mut HashMap<Illuminant, FlatColorMatrix>,
     wb_coeffs: [f32; 4],
 ) {
-    if let Some((matrix, temperature)) = interpolated_matrix(color_matrix, wb_coeffs) {
+    if let Some((matrix, temperature)) =
+        interpolated_matrix(color_matrix, wb_coeffs, CALIBRATION_OVERRIDE.get().copied())
+    {
         log::info!("Colour matrix interpolated for {temperature:.0} K");
         color_matrix.clear();
         color_matrix.insert(
@@ -259,18 +303,40 @@ pub fn calibration_blend(
     Some(CalibrationBlend {
         low: low.1,
         high: high.1,
-        low_weight: low_temperature_weight(temperature, low.0, high.0),
+        low_weight: rendering_weight(
+            temperature,
+            low.0,
+            high.0,
+            CALIBRATION_OVERRIDE.get().copied(),
+        ),
     })
+}
+
+/// The white-balance temperature the DNG search finds for these
+/// calibrations and multipliers (the one the matrices blend for).
+pub fn calibration_temperature(
+    color_matrix: &HashMap<Illuminant, FlatColorMatrix>,
+    wb_coeffs: [f32; 4],
+) -> Option<f64> {
+    interpolated_matrix(color_matrix, wb_coeffs, None).map(|(_, temperature)| temperature)
 }
 
 fn interpolated_matrix(
     color_matrix: &HashMap<Illuminant, FlatColorMatrix>,
     wb_coeffs: [f32; 4],
+    forced: Option<CalibrationOverride>,
 ) -> Option<(Matrix3, f64)> {
     let (calibrations, neutral) = calibrations_and_neutral(color_matrix, wb_coeffs)?;
     let (low, high) = (calibrations.first()?, calibrations.last()?);
-    interpolate_xyz_to_camera((low.0, &low.2), (high.0, &high.2), neutral)
-        .map(|(matrix, temperature, _)| (matrix, temperature))
+    let (matrix, temperature, _) =
+        interpolate_xyz_to_camera((low.0, &low.2), (high.0, &high.2), neutral)?;
+    match forced {
+        None => Some((matrix, temperature)),
+        Some(_) => {
+            let weight = rendering_weight(temperature, low.0, high.0, forced);
+            Some((blend(&low.2, &high.2, weight), temperature))
+        }
+    }
 }
 
 /// The white balance Camera Raw renders when the DNG SDK's search for the
@@ -770,6 +836,38 @@ mod tests {
             (camera[1] / camera[2]) as f32,
             f32::NAN,
         ]
+    }
+
+    #[test]
+    fn forced_calibration_blend_replaces_only_the_weight() {
+        // Daylight-ish balance: the DNG rule blends both matrices.
+        let wb = wb_for_white(&D65, [0.9642, 1.0, 0.8249]);
+        let (rule, t) = interpolated_matrix(&sony(), wb, None).unwrap();
+        assert!((2850.0..6500.0).contains(&t), "{t}");
+        let close = |a: &Matrix3, b: &Matrix3| {
+            a.iter()
+                .flatten()
+                .zip(b.iter().flatten())
+                .all(|(x, y)| (x - y).abs() < 1e-9)
+        };
+        // Forcing the temperature the search found changes nothing.
+        let (same, _) =
+            interpolated_matrix(&sony(), wb, Some(CalibrationOverride::Temperature(t))).unwrap();
+        assert!(close(&same, &rule));
+        // Weight 1 is the A matrix, 0 the D65 one, whatever the balance.
+        let a = normalize_color_matrix(matrix3(&A.to_vec()).unwrap());
+        let d65 = normalize_color_matrix(matrix3(&D65.to_vec()).unwrap());
+        let (low, t_low) =
+            interpolated_matrix(&sony(), wb, Some(CalibrationOverride::LowWeight(1.0))).unwrap();
+        assert!(close(&low, &a));
+        assert_eq!(t_low, t, "the reported temperature stays the search's");
+        let (high, _) =
+            interpolated_matrix(&sony(), wb, Some(CalibrationOverride::LowWeight(0.0))).unwrap();
+        assert!(close(&high, &d65));
+        let (warm, _) =
+            interpolated_matrix(&sony(), wb, Some(CalibrationOverride::Temperature(2000.0)))
+                .unwrap();
+        assert!(close(&warm, &a));
     }
 
     #[test]

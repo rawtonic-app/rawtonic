@@ -210,6 +210,10 @@ enum Command {
     /// lens, raw data and development hashes), keyed by file content, or
     /// compare with a baseline (--check) after a decoder change. Reads only.
     Fingerprint(fingerprint::FingerprintArgs),
+    /// Colour studies: the camera's calibration matrices (XYZ → camera),
+    /// the as-shot white balance with its temperature and tint, and how the
+    /// matrices blend for it (DNG rule). Reads only.
+    Calibration { path: PathBuf },
 }
 #[derive(clap::Args)]
 struct AiBenchArgs {
@@ -403,6 +407,21 @@ struct ExportArgs {
     /// free memory.
     #[arg(long, value_parser = clap::value_parser!(u16).range(1..))]
     jobs: Option<u16>,
+    /// Colour studies only (not in recipes or the app): blend the camera's
+    /// two calibrations with this weight of the lower-temperature one
+    /// (usually Standard Light A) instead of the DNG rule's weight for the
+    /// white balance; outside 0–1 extrapolates. A white balance set in
+    /// Kelvin keeps its white.
+    #[arg(
+        long,
+        allow_hyphen_values = true,
+        conflicts_with = "calibration_temperature"
+    )]
+    calibration_weight: Option<f64>,
+    /// Colour studies only: blend the calibrations as for a white balance of
+    /// this temperature (K), whatever the photo's white balance.
+    #[arg(long)]
+    calibration_temperature: Option<f64>,
 }
 
 fn parse_color_space(
@@ -1089,6 +1108,7 @@ fn run() -> Result<()> {
         Command::Merge(args) => merge(args),
         Command::AiBench(args) => ai_bench(args),
         Command::Fingerprint(args) => fingerprint::run(args),
+        Command::Calibration { path } => calibration(&path),
     }
 }
 fn ai_bench(args: AiBenchArgs) -> Result<()> {
@@ -1353,6 +1373,37 @@ fn decode(path: &std::path::Path, repeats: u32, fast: bool) -> Result<()> {
         "measures": "rawdecode only: file bytes in memory to oriented linear RGB (CPU demosaic, system allocator); excludes file read, GPU develop, encoding and the app's mimalloc tuning",
     }))
 }
+/// `rawtonic calibration FILE`: what the colour matrix blend is made of.
+fn calibration(path: &Path) -> Result<()> {
+    use rawtonic_rawdecode::color_calibration::{
+        calibration_blend, calibration_temperature, white_balance_temperature,
+    };
+    let bytes = std::fs::read(path).with_context(|| path.display().to_string())?;
+    let (colour, forward_matrix) =
+        rawtonic_rawdecode::raw_processing::image_color_details(&bytes, None)
+            .context("no camera colour for this file (not a three-colour RAW?)")?;
+    let calibrations: serde_json::Map<String, serde_json::Value> = colour
+        .calibrations
+        .iter()
+        .map(|(illuminant, matrix)| (format!("{illuminant:?}"), serde_json::json!(matrix)))
+        .collect();
+    let blend = calibration_blend(&colour.calibrations, colour.wb);
+    let as_shot = white_balance_temperature(&colour.calibrations, None, colour.wb);
+    print(serde_json::json!({
+        "path": path,
+        "wb": &colour.wb[..3],
+        "forward_matrix": forward_matrix,
+        "calibrations": calibrations,
+        "blend_temperature": calibration_temperature(&colour.calibrations, colour.wb),
+        "blend": blend.map(|b| serde_json::json!({
+            "low": format!("{:?}", b.low), "high": format!("{:?}", b.high), "low_weight": b.low_weight,
+        })),
+        "as_shot_temperature": as_shot.map(|(t, _)| t),
+        "as_shot_tint": as_shot.map(|(_, tint)| tint),
+        "camera_to_srgb": colour.camera_to_srgb,
+    }))
+}
+
 fn export(args: ExportArgs) -> Result<()> {
     use rawtonic_export::export_processing::{
         ExportSettings, TiffBitDepth, relative_export_dir_for_preserved_folders,
@@ -1383,7 +1434,37 @@ fn export(args: ExportArgs) -> Result<()> {
         negative,
         render_inputs,
         jobs: max_jobs,
+        calibration_weight,
+        calibration_temperature,
     } = args;
+    {
+        use rawtonic_rawdecode::color_calibration::{
+            CalibrationOverride, set_calibration_override,
+        };
+        let forced = match (calibration_weight, calibration_temperature) {
+            (Some(w), _) => {
+                anyhow::ensure!(
+                    (-2.0..=3.0).contains(&w),
+                    "--calibration-weight must lie between -2 and 3"
+                );
+                Some(CalibrationOverride::LowWeight(w))
+            }
+            (None, Some(t)) => {
+                anyhow::ensure!(
+                    (1000.0..=50_000.0).contains(&t),
+                    "--calibration-temperature must lie between 1000 and 50000 K"
+                );
+                Some(CalibrationOverride::Temperature(t))
+            }
+            (None, None) => None,
+        };
+        if let Some(forced) = forced {
+            anyhow::ensure!(
+                set_calibration_override(forced),
+                "calibration override already set"
+            );
+        }
+    }
     if let Some(path) = &render_inputs {
         anyhow::ensure!(
             source.is_file(),
