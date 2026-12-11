@@ -1998,7 +1998,32 @@ fn stored_path(path: &Path) -> PathBuf {
     path.to_path_buf()
 }
 
+/// Preflight the complete move, including companions. Execution and redo
+/// repeat validation because the destination can change after preview.
+pub fn validate_move(steps: &[Step]) -> Result<(), FileOpsError> {
+    Ok(validate(steps)?)
+}
+
+// Ask the destination itself, including on systems with per-directory
+// case sensitivity. Never claim a planned name just to test its spelling.
+fn ignores_case(folder: &Path) -> io::Result<bool> {
+    let probe = rawtonic_fs::temp::file_for(&folder.join("case"))?;
+    let name = probe.path().file_name().unwrap().to_ascii_uppercase();
+    let alias = probe.path().with_file_name(name);
+    match fs::symlink_metadata(&alias) {
+        Ok(_) => Ok(same_file(probe.path(), &alias)),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(e),
+    }
+}
+
 fn validate(steps: &[Step]) -> Result<()> {
+    validate_with(steps, ignores_case)
+}
+
+fn validate_with(steps: &[Step], probe: impl Fn(&Path) -> io::Result<bool>) -> Result<()> {
+    let mut spellings = BTreeMap::new();
+    let mut sensitive = HashSet::new();
     let mut sources = HashSet::new();
     let mut targets = HashSet::new();
     let mut vacated = HashSet::new();
@@ -2030,6 +2055,29 @@ fn validate(steps: &[Step]) -> Result<()> {
                 "Two files would be named {}",
                 path.display()
             );
+            // Only probe when a second spelling is actually planned. A
+            // missing destination directory inherits its parent's policy.
+            if let (Some(parent), Some(name)) = (path.parent(), path.file_name()) {
+                let key = (parent, name.to_string_lossy().to_lowercase());
+                if let Some(first) = spellings.insert(key, path)
+                    && !sensitive.contains(parent)
+                {
+                    let folder = parent
+                        .ancestors()
+                        .find(|p| p.is_dir())
+                        .context("Cannot find the destination folder")?;
+                    ensure!(
+                        !probe(folder).with_context(|| format!(
+                            "Cannot check file names in {}",
+                            folder.display()
+                        ))?,
+                        "{} and {} would have the same name in this folder, which ignores letter case",
+                        first.display(),
+                        path.display()
+                    );
+                    sensitive.insert(parent);
+                }
+            }
             ensure!(path != step.from, "{} would not move", path.display());
             ensure!(
                 !path.starts_with(&step.from),
@@ -3015,6 +3063,50 @@ pub(crate) mod crash {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn move_checks_new_photo_and_sidecar_names_in_the_destination() {
+        for (second, conflict) in [("a.dng", "A.dng"), ("a.nef", "A.xmp")] {
+            let d = tempfile::tempdir().unwrap();
+            let root = d.path().canonical().unwrap();
+            let dest = root.join("out");
+            fs::create_dir(&dest).unwrap();
+            let mut steps = Vec::new();
+            for (folder, names) in [("one", ["A.dng", "A.xmp"]), ("two", [second, "a.xmp"])] {
+                let source = root.join(folder);
+                fs::create_dir(&source).unwrap();
+                for name in names {
+                    let file = source.join(name);
+                    fs::write(&file, name).unwrap();
+                    steps.push(Step::moving(file, dest.join(name)).unwrap());
+                }
+            }
+            let err = validate_with(&steps, |dir| {
+                assert_eq!(dir, dest);
+                Ok(true)
+            })
+            .unwrap_err()
+            .to_string();
+            assert!(err.contains(conflict) && err.contains("same name"), "{err}");
+            validate_with(&steps, |_| Ok(false)).unwrap();
+
+            // Also exercise the real probe, independently checking the
+            // filesystem using a known entry in this very directory.
+            let result = validate_move(&steps);
+            assert_eq!(fs::read_dir(&dest).unwrap().count(), 0);
+            fs::write(dest.join("A.xmp"), b"existing").unwrap();
+            let insensitive = dest.join("a.xmp").exists();
+            assert_eq!(result.is_err(), insensitive);
+            let incoming = validate_move(&steps[2..]);
+            if insensitive {
+                assert!(incoming.unwrap_err().to_string().contains("already exists"));
+            } else {
+                incoming.unwrap();
+            }
+            assert_eq!(fs::read(dest.join("A.xmp")).unwrap(), b"existing");
+            assert!(steps.iter().all(|s| s.from.exists()));
+        }
+    }
 
     #[test]
     fn trash_refuses_another_registered_hard_link_and_names_it() {
