@@ -4,8 +4,8 @@
 //! Camera Raw rolls the highlights of a raised Exposure off into a white
 //! point W* that follows the frame's brightest area, not its brightest
 //! pixel: on our own test DNGs (notes: benchmark-results/tonep1-2026-12-11,
-//! probe b, WEDGE2) W* = max(1, min(2^(BaselineExposure + Exposure),
-//! 2 x M)), where M is the largest mean of ProPhoto luminance over cells of
+//! probe b, WEDGE2) W* = max(1, min(2^(BaselineExposure + Exposure) /
+//! min(AsShotNeutral), 2 x M)), where M is the largest mean of ProPhoto luminance over cells of
 //! a grid about 64 cells across the long edge. A 48 px square in a 3000 px
 //! frame moved it fully, a 24 px square or 1 % of the frame scattered in
 //! 4 px squares not at all, and a saturated blue at white (ProPhoto Y ≈ 0)
@@ -106,9 +106,45 @@ pub fn measure(image: &DynamicImage) -> Option<f32> {
     (peak > 0.0).then_some(peak as f32)
 }
 
+/// W* of raised Exposure over 2^(BaselineExposure + Exposure): the
+/// sensor's white after the As Shot balance (largest over smallest
+/// multiplier, Camera Raw's 1/min(AsShotNeutral), WEDGE2), capped at twice
+/// the brightest area `peak`. Unknown multipliers count as 1, an unknown
+/// peak caps nothing.
+pub fn white_scale(peak: Option<f32>, wb: Option<[f32; 4]>) -> f32 {
+    let usable = |m: &f32| m.is_finite() && *m > 0.0;
+    let range = wb
+        .and_then(|wb| {
+            let (lo, hi) = wb[..3]
+                .iter()
+                .filter(|m| usable(m))
+                .fold((f32::MAX, 0.0f32), |(lo, hi), &m| (lo.min(m), hi.max(m)));
+            (hi > 0.0).then(|| hi / lo)
+        })
+        .filter(|range| range.is_finite())
+        .unwrap_or(1.0)
+        .max(1.0);
+    match peak.filter(usable) {
+        Some(peak) => range.min(2.0 * peak),
+        None => range,
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::measure;
+    use super::{measure, white_scale};
+
+    /// The sensor's white after the balance, capped at twice the peak.
+    #[test]
+    fn white_scale_is_the_balanced_white_capped_by_the_peak() {
+        let wb = Some([2.0, 1.0, 1.5, f32::NAN]);
+        assert_eq!(white_scale(Some(3.0), wb), 2.0);
+        assert_eq!(white_scale(Some(0.4), wb), 0.8);
+        assert_eq!(white_scale(None, wb), 2.0);
+        assert_eq!(white_scale(Some(3.0), None), 1.0);
+        assert_eq!(white_scale(Some(0.25), None), 0.5);
+        assert_eq!(white_scale(None, Some([0.0, f32::NAN, 0.0, 0.0])), 1.0);
+    }
     use image::{DynamicImage, Rgb32FImage};
 
     fn frame(width: u32, height: u32, square: u32, value: [f32; 3]) -> DynamicImage {

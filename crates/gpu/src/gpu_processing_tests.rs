@@ -15266,9 +15266,9 @@ fn raised_exposure_rolls_off_into_the_white_point() {
     let view = grey_texture(&context, width, height, &levels);
     let row = (height / 2 * width) as usize;
     let columns = 16..(width as usize - 16);
-    let render = |exposure: f64, peak: f32| -> Vec<[u16; 3]> {
+    let render = |exposure: f64, scale: f32| -> Vec<[u16; 3]> {
         let mut adjustments = raw_look_adjustments(&json!({ "exposure": exposure }), (3, 2.0));
-        adjustments.global.image_peak = peak;
+        adjustments.global.white_scale = scale;
         let (pixels, ..) = processor
             .run(
                 &view,
@@ -15310,7 +15310,7 @@ fn raised_exposure_rolls_off_into_the_white_point() {
     // At +2 the tones stay in order, and a frame whose brightest area is
     // darker (a lower white point) renders its highlights brighter, its
     // tones below the knee as before.
-    let (bright, dim) = (render(2.0, 1.0), render(2.0, 0.1));
+    let (bright, dim) = (render(2.0, 1.0), render(2.0, 0.2));
     let mut brighter = 0;
     for x in columns.clone().skip(1) {
         for (frame, name) in [(&bright, "bright"), (&dim, "dim")] {
@@ -15342,7 +15342,7 @@ fn raised_exposure_rolls_off_into_the_white_point() {
         "tones below the knee moved"
     );
     // The default render keeps its own roll-off, whatever the peak.
-    assert_eq!(at_zero, render(0.0, 0.1), "Exposure 0 read the peak");
+    assert_eq!(at_zero, render(0.0, 0.2), "Exposure 0 read the white point");
 }
 
 /// An opaque grey `Rgba16Float` texture of scene luminances, row by row.

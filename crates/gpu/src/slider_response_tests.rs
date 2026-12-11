@@ -504,7 +504,7 @@ fn render_srgb(
     adjustments.global.image_key_low = low;
     adjustments.global.image_key_median = median;
     adjustments.global.airlight = airlight.unwrap_or(0.0);
-    adjustments.global.image_peak = peak.unwrap_or(0.0);
+    adjustments.global.white_scale = rawtonic_rawdecode::image_peak::white_scale(peak, None);
     let output = process_and_get_dynamic_image_inner(
         context,
         slot,
