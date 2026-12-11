@@ -8354,8 +8354,9 @@ pub const STRUCTURE_VERSION_KEY: &str = "structureVersion";
 /// post-detail luminance with floor 2^−11): a fixed pixel scale across image
 /// sizes and closer to Camera Raw's Texture frequency response, not equal to
 /// it (4 px probe, +100: detail gain 1.48× vs Camera Raw 1.71×; −100: 0.59×
-/// vs 0.39×); strong edges stay free of wide halos, a 2 EV edge keeps a
-/// small rim, and small dark spots do not clip to black (task TEX1, notes:
+/// vs 0.39×); halos at strong edges are weaker, not gone (probe at +100: a
+/// 5 EV edge keeps a +0.02 EV halo, a 2 EV edge about 0.09 EV), and small
+/// dark spots do not clip to black (task TEX1, notes:
 /// benchmark-results/tex1-2026-12-11). Its amounts follow version 2's travel
 /// directly (`structure_amount_v4`). Recipes without the key keep version 1.
 pub const STRUCTURE_VERSION: u64 = 4;
