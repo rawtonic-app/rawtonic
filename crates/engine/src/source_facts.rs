@@ -61,7 +61,8 @@ use crate::lens_correction::LensDistortionParams;
 /// framed inside the recorded frame) and `camera_crop` of a RAF's aspect
 /// ratio set in the camera (RawImageAspectRatio).
 /// 24: `block_noise_level` (luminance noise version 3).
-pub const VERSION: u32 = 24;
+/// 25: `image_peak` (the white point of raised Exposure).
+pub const VERSION: u32 = 25;
 
 /// The facts version from which `camera_crop` knows a RAF's aspect ratio.
 pub const RAF_CROP_VERSION: u32 = 23;
@@ -99,6 +100,9 @@ pub struct SourceFacts {
     /// `airlight::for_path` (measured on the decode; version 22 on).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub airlight: Option<f32>,
+    /// `image_peak::for_path` (measured on the decode; version 25 on).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image_peak: Option<f32>,
     /// `diffraction` Airy σ in pixels.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub diffraction_sigma: Option<f32>,
@@ -339,6 +343,7 @@ pub fn collect(path: &str) -> SourceFacts {
             found.set_image_key(Some(key));
         }
         found.airlight = crate::airlight::for_path(path).or(found.airlight);
+        found.image_peak = crate::image_peak::for_path(path).or(found.image_peak);
         return found;
     }
     let source = std::path::Path::new(path);
@@ -380,6 +385,7 @@ pub fn collect(path: &str) -> SourceFacts {
         image_key: None,
         image_key_median: None,
         airlight: crate::airlight::for_path(path),
+        image_peak: crate::image_peak::for_path(path),
         diffraction_sigma: diffraction.current,
         diffraction_v2_differs: diffraction.v2 != diffraction.current,
         diffraction_sigma_v2: diffraction
@@ -551,6 +557,7 @@ mod tests {
             image_key: Some([0.01, 0.21]),
             image_key_median: Some(0.05),
             airlight: Some(0.3),
+            image_peak: Some(0.8),
             diffraction_sigma: None,
             diffraction_v1_differs: false,
             diffraction_sigma_v1: None,

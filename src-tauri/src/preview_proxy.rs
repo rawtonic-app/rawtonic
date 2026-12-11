@@ -285,6 +285,7 @@ fn measures_of(facts: Option<&SourceFacts>) -> Option<DecodeMeasures> {
         block_noise_level: facts.block_noise_level,
         image_key: facts.measured_image_key(),
         airlight: facts.airlight,
+        image_peak: facts.image_peak,
     })
 }
 
@@ -1221,6 +1222,7 @@ impl SourceData {
             facts.block_noise_level = measures.block_noise_level;
             facts.set_image_key(measures.image_key);
             facts.airlight = measures.airlight;
+            facts.image_peak = measures.image_peak;
         }
         SourceData {
             facts: Some(facts),
@@ -4282,6 +4284,7 @@ pub(crate) mod tests {
             block_noise_level: Some(0.008),
             image_key: Some([0.1, 0.6, 0.3]),
             airlight: Some(0.4),
+            image_peak: Some(0.9),
         };
         write(
             &photo,

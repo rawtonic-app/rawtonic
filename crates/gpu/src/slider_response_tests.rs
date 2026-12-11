@@ -428,8 +428,14 @@ impl Lab {
     }
 }
 
-/// A chart, its upload hash, its measured image key and airlight.
-type Chart = (DynamicImage, u64, Option<[f32; 3]>, Option<f32>);
+/// A chart, its upload hash, its measured image key, airlight and peak.
+type Chart = (
+    DynamicImage,
+    u64,
+    Option<[f32; 3]>,
+    Option<f32>,
+    Option<f32>,
+);
 
 /// The four charts, each with its upload hash and measured image key.
 struct Charts {
@@ -441,7 +447,8 @@ impl Charts {
         let keyed = |image: DynamicImage, hash: u64| {
             let key = rawtonic_rawdecode::image_key::measure(&image);
             let airlight = rawtonic_rawdecode::airlight::measure(&image);
-            (image, hash, key, airlight)
+            let peak = rawtonic_rawdecode::image_peak::measure(&image);
+            (image, hash, key, airlight, peak)
         };
         Charts {
             images: [
@@ -481,7 +488,7 @@ fn render_with_masks(
 fn render_srgb(
     context: &GpuContext,
     slot: &GpuProcessorSlot,
-    (image, hash, key, airlight): &Chart,
+    (image, hash, key, airlight, peak): &Chart,
     recipe: &Value,
     camera_raw: bool,
     masks: &[Arc<MaskBitmap>],
@@ -497,6 +504,7 @@ fn render_srgb(
     adjustments.global.image_key_low = low;
     adjustments.global.image_key_median = median;
     adjustments.global.airlight = airlight.unwrap_or(0.0);
+    adjustments.global.image_peak = peak.unwrap_or(0.0);
     let output = process_and_get_dynamic_image_inner(
         context,
         slot,
