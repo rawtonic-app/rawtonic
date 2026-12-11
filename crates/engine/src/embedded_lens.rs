@@ -2911,11 +2911,15 @@ const CANON_CORRECTED_LENS_DATA: u8 = 3;
 ///   benchmark-results/camera-raw-lens-defaults-2026-10-07); taken here as
 ///   the rule for every COOLPIX with a lensfun profile, except shots whose
 ///   Auto distortion control was Off
-///   (`capture_info::nikon_auto_distortion_control`): the camera's own JPEG
-///   is uncorrected then, and lensfun did not come closer to Camera Raw on
-///   any of them (2026-12-11, edge residual at 1600 px: P7800, which Camera
-///   Raw leaves uncorrected, 0.17 → 10.9 px with lensfun; COOLPIX A 6.2 →
-///   5.2; P340 1.4 → 1.6; notes: benchmark-results/lcomp1g-2026-12-11).
+///   (`capture_info::nikon_auto_distortion_control`). The camera's own JPEG
+///   is uncorrected then, and so is Camera Raw's rendering of models it has
+///   no profile for; lensfun's gain on the others was small (2026-12-11,
+///   edge residual at 1600 px uncorrected → lensfun: P7800, which Camera
+///   Raw leaves uncorrected, 0.17 → 10.9 px; COOLPIX A 6.2 → 5.2, its
+///   corners still 1.4 EV darker than Camera Raw's either way; P340 1.4 →
+///   1.6; notes: benchmark-results/lcomp1g-2026-12-11). The setting wins
+///   because one large miss outweighs a 1 px gain, and it follows the
+///   photographer's choice in the camera.
 /// - Canon: Camera Raw corrects some PowerShots with built-in profiles that
 ///   no setting names. Every PowerShot where lensfun was measured closer to
 ///   Camera Raw has lens-data layout 3–5 (2026-10-06/07: S120, G16, G1 X
