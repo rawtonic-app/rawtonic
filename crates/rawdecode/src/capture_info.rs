@@ -44,10 +44,12 @@ const SONY_DISTORTION_SETTING: u16 = 0x2013;
 const SONY_LENS_TYPE: u16 = 0xb027;
 const NIKON_ISO_INFO: u16 = 0x0025;
 const NIKON_COLOR_SPACE: u16 = 0x001e;
+const NIKON_DISTORT_INFO: u16 = 0x002b;
 const EXIF_COLOR_SPACE: u16 = 0xa001;
 const EXIF_PIXEL_X_DIMENSION: u16 = 0xa002;
 const EXIF_PIXEL_Y_DIMENSION: u16 = 0xa003;
 const CANON_ASPECT_INFO: u16 = 0x009a;
+const CANON_VIGNETTING_CORR: u16 = 0x4015;
 const EXIF_INTEROP_POINTER: u16 = 0xa005;
 const INTEROP_INDEX: u16 = 0x0001;
 const DNG_PREVIEW_COLOR_SPACE: u16 = 50970;
@@ -497,6 +499,30 @@ fn nikon_adobe_rgb(note: &[u8]) -> Option<bool> {
     }
 }
 
+/// Whether a Nikon camera's Auto distortion control was on for the shot
+/// (maker-note DistortInfo 0x002b: the version "0100", then the setting,
+/// 0 = Off, 1 = On, 2 = On (underwater)), read from a NEF / NRW file's
+/// bytes. COOLPIX compacts with the setting record it (A, P330, P340, P7700,
+/// P7800, A1000, B700, P950, P1000 on raw.pixls.us, 2026-12-11); older ones
+/// (P6000, P7000, P7100) and other files give None.
+pub fn nikon_auto_distortion_control(data: &[u8]) -> Option<bool> {
+    let note = maker_note_slice(data)?;
+    if !note.starts_with(b"Nikon\0") {
+        return None;
+    }
+    let tiff = note.get(10..)?;
+    let little = match tiff.get(..2)? {
+        b"II" => true,
+        b"MM" => false,
+        _ => return None,
+    };
+    let ifd_at = SliceIfd::new(tiff, 0, little).u32(4)? as usize;
+    match SliceIfd::new(tiff, ifd_at, little).bytes(NIKON_DISTORT_INFO)? {
+        [b'0', b'1', _, _, setting, ..] => Some(*setting != 0),
+        _ => None,
+    }
+}
+
 /// The EXIF MakerNote bytes of a TIFF-based file (also ORF and RW2 with
 /// their own magic numbers): header, IFD0, Exif IFD, tag 0x927c.
 fn maker_note_bytes(path: &str) -> Option<Vec<u8>> {
@@ -691,6 +717,26 @@ fn canon_aspect_size(data: &[u8]) -> Option<Option<(u32, u32)>> {
     };
     // 1 = 1:1, 2 = 4:3, 7 = 16:9, 8 = 4:5 (0 = 3:2; 12, 13 = APS-H, APS-C).
     Some((matches!(ratio, 1 | 2 | 7 | 8) && width > 0 && height > 0).then_some((width, height)))
+}
+
+/// The layout version of a CR2's lens-correction data (Canon maker-note tag
+/// 0x4015, PowerShot models; exiftool's VignettingCorrVersion): the first
+/// byte, the second being 0x80. One file per model on raw.pixls.us
+/// (2026-12-11): 1 G11, G12, S95, S100, G1 X; 2 G15, S110, SX50 HS; 3 G16,
+/// S120, G1 X Mark II; 4 G3 X, G5 X, G7 X, G9 X, SX60 HS; 5 G7 X Mark II,
+/// G9 X Mark II, G1 X Mark III. None for other files, and for EOS bodies,
+/// whose 0x4015 data start with a zero byte.
+pub fn canon_lens_data_version(data: &[u8]) -> Option<u8> {
+    // CR2: "II*\0" and "CR" at 8; a plain IFD, offsets from the header.
+    if data.get(8..10) != Some(b"CR") {
+        return None;
+    }
+    let note_at = maker_note_slice(data)?.as_ptr() as usize - data.as_ptr() as usize;
+    let note = SliceIfd::new(data, note_at, data.get(..2)? == b"II");
+    match note.bytes(CANON_VIGNETTING_CORR)? {
+        [version, 0x80, ..] if *version > 0 => Some(*version),
+        _ => None,
+    }
 }
 
 /// Minimal TIFF directory over a byte slice with offsets relative to the
@@ -2065,5 +2111,73 @@ mod phase_one_orientation_tests {
         assert_eq!(phase_one_orientation(&iiq(3)), Some(3));
         assert_eq!(phase_one_orientation(&iiq(0)), None);
         assert_eq!(phase_one_orientation(b"II*\0\0\0\0\0MMMM"), None);
+    }
+}
+
+#[cfg(test)]
+mod nikon_distortion_tests {
+    use super::nikon_auto_distortion_control;
+
+    /// A little-endian NEF header whose Exif maker note is a "Nikon\0" note
+    /// (big-endian, type 3) holding DistortInfo (0x002b) = `info`.
+    fn nef_with_distort_info(info: &[u8; 16]) -> Vec<u8> {
+        let mut note = b"Nikon\0\x02\x10\0\0MM\0\x2a".to_vec();
+        note.extend(8u32.to_be_bytes());
+        note.extend(1u16.to_be_bytes());
+        note.extend(0x002bu16.to_be_bytes());
+        note.extend(7u16.to_be_bytes());
+        note.extend(16u32.to_be_bytes());
+        note.extend(26u32.to_be_bytes());
+        note.extend(0u32.to_be_bytes());
+        note.extend(info);
+        let entry = |tag: u16, typ: u16, count: u32, value: u32| {
+            [
+                &tag.to_le_bytes()[..],
+                &typ.to_le_bytes(),
+                &count.to_le_bytes(),
+                &value.to_le_bytes(),
+            ]
+            .concat()
+        };
+        // IFD0 at 8 (18 bytes), Exif IFD at 26 (18 bytes), maker note at 44.
+        let mut data = b"II*\0".to_vec();
+        data.extend(8u32.to_le_bytes());
+        data.extend(1u16.to_le_bytes());
+        data.extend(entry(0x8769, 4, 1, 26));
+        data.extend(0u32.to_le_bytes());
+        data.extend(1u16.to_le_bytes());
+        data.extend(entry(0x927c, 7, note.len() as u32, 44));
+        data.extend(0u32.to_le_bytes());
+        data.extend(note);
+        data
+    }
+
+    #[test]
+    fn reads_nikons_auto_distortion_control() {
+        let info = |setting: u8| {
+            let mut info = [0u8; 16];
+            info[..4].copy_from_slice(b"0100");
+            info[4] = setting;
+            info
+        };
+        // COOLPIX P7800 / A: Off; P330: On; underwater: 2.
+        assert_eq!(
+            nikon_auto_distortion_control(&nef_with_distort_info(&info(0))),
+            Some(false)
+        );
+        assert_eq!(
+            nikon_auto_distortion_control(&nef_with_distort_info(&info(1))),
+            Some(true)
+        );
+        assert_eq!(
+            nikon_auto_distortion_control(&nef_with_distort_info(&info(2))),
+            Some(true)
+        );
+        // Unknown version, no maker note.
+        assert_eq!(
+            nikon_auto_distortion_control(&nef_with_distort_info(&[0xff; 16])),
+            None
+        );
+        assert_eq!(nikon_auto_distortion_control(b"II*\0\x08\0\0\0"), None);
     }
 }

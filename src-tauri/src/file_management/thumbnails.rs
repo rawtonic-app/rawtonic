@@ -274,6 +274,31 @@ pub(crate) fn compute_thumbnail_cache_hash(
     )
 }
 
+std::thread_local! {
+    /// The `source_facts` version a never-edited tile's key names, while
+    /// `thumbnail_hash_before_facts` computes the previous one's key.
+    static KEY_FACTS_VERSION: std::cell::Cell<u32> =
+        const { std::cell::Cell::new(rawtonic_engine::source_facts::VERSION) };
+}
+
+/// The key a never-edited RAW's tile (no lens mode) was cached under by the
+/// previous `source_facts::VERSION` (LCOMP1 raised it to 25 for the
+/// compacts' lensfun default): its current form otherwise, so a tile whose
+/// original is unavailable is found after an upgrade. `None` where the key
+/// does not name the facts version.
+fn thumbnail_hash_before_facts(
+    path_str: &str,
+    adjustments_bytes: &[u8],
+    engine: u32,
+) -> Option<String> {
+    let previous = rawtonic_engine::source_facts::VERSION.checked_sub(1)?;
+    let now = thumbnail_hash_for_engine(path_str, adjustments_bytes, engine)?;
+    KEY_FACTS_VERSION.with(|v| v.set(previous));
+    let before = thumbnail_hash_for_engine(path_str, adjustments_bytes, engine);
+    KEY_FACTS_VERSION.with(|v| v.set(rawtonic_engine::source_facts::VERSION));
+    before.filter(|before| *before != now)
+}
+
 fn thumbnail_hash_for_engine(
     path_str: &str,
     adjustments_bytes: &[u8],
@@ -968,7 +993,7 @@ fn thumbnail_hash_with(
             hasher.update(
                 format!(
                     "\0never-edited-defaults-{}-{}",
-                    rawtonic_engine::source_facts::VERSION,
+                    KEY_FACTS_VERSION.with(std::cell::Cell::get),
                     render_version
                 )
                 .as_bytes(),
@@ -2895,6 +2920,7 @@ fn older_tile_keys_of_engine(path_str: &str, adjustments_bytes: &[u8], engine: u
         thumbnail_hash_with_display_copy_renewed(path_str, adjustments_bytes, engine),
         thumbnail_hash_with_display_copy_held(path_str, adjustments_bytes, engine),
         thumbnail_hash_before_refreshes(path_str, adjustments_bytes, engine),
+        thumbnail_hash_before_facts(path_str, adjustments_bytes, engine),
     ]
     .into_iter()
     .flatten()
@@ -4210,6 +4236,34 @@ mod share_lookup_tests {
         let lens_set = br#"{"renderVersion":24,"exposure":1,"lensCorrectionMode":"auto"}"#;
         assert_eq!(
             super::thumbnail_hash_before_path_to_white(&path, lens_set, engine),
+            None
+        );
+    }
+
+    /// A never-edited RAW's tile key names the source facts version
+    /// (LCOMP1 raised it to 25): while the original is unavailable, the tile
+    /// cached by the previous version is found (an exposure-only preset,
+    /// no lens mode); a recipe with a lens mode keeps its one key.
+    #[test]
+    fn a_never_edited_tile_of_the_previous_facts_version_is_found() {
+        let temp = tempfile::tempdir().unwrap();
+        let raw = temp.path().join("IMG_5395.CR2");
+        std::fs::write(&raw, b"not read for the key").unwrap();
+        let path = raw.to_string_lossy().into_owned();
+        let engine = crate::preview_proxy::ENGINE_VERSION;
+        let preset = br#"{"exposure":0.5}"#;
+        let new = super::compute_thumbnail_cache_hash(&path, preset).unwrap();
+        let before = super::thumbnail_hash_before_facts(&path, preset, engine).unwrap();
+        assert_ne!(new, before);
+        assert!(super::older_tile_keys(&path, preset).contains(&before));
+        // Back to the current version afterwards.
+        assert_eq!(
+            super::compute_thumbnail_cache_hash(&path, preset).unwrap(),
+            new
+        );
+        let lens_set = br#"{"exposure":0.5,"lensCorrectionMode":"manual"}"#;
+        assert_eq!(
+            super::thumbnail_hash_before_facts(&path, lens_set, engine),
             None
         );
     }
