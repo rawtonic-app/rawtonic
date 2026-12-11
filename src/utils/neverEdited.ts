@@ -16,8 +16,15 @@ import {
 import { withCameraCrop, type CameraCrops } from './cameraCrop';
 import { followsDefaults, withDevelopDefaults, type ResolvedDefaults } from './developDefaults';
 
-/** The camera's own lens data for a photograph (`get_camera_lens_profile`). */
-export type CameraLens = { params: Adjustments['lensDistortionParams'] } | null;
+/** The camera's own lens data for a photograph (`get_camera_lens_profile`);
+ * asked for a never-edited RAW (`cameraLensRequest`) without camera data, the
+ * lensfun default its export starts with: the recipe settings
+ * `embedded_lens::apply_default_checked` writes, with their `lensProfileFor`
+ * (`never_edited_lensfun_settings`). */
+export type CameraLens = {
+  params: Adjustments['lensDistortionParams'];
+  lensfun?: Partial<Adjustments>;
+} | null;
 
 /** Whether a saved recipe is one of a photograph never edited (none, or one
  * without a lens mode at all: a batch paste or Auto filled it). */
@@ -42,7 +49,12 @@ export function applyNeverEditedDefaults(
   const isNew = newSaved(saved);
   recipe.fringeVersion ??= isNew ? FRINGE_VERSION : KEYLESS_EDIT_FRINGE_VERSION;
   recipe.autoCaVersion ??= isNew ? AUTO_CA_VERSION : KEYLESS_EDIT_AUTO_CA_VERSION;
-  if (camera?.params) {
+  if (camera?.lensfun) {
+    // No camera data, a lensfun profile instead (an EOS R CR3 with an
+    // exactly named lens, a listed compact): the export's settings as they
+    // are, resolved for that lens, so an edit keeps it.
+    Object.assign(recipe, camera.lensfun);
+  } else if (camera?.params) {
     recipe.lensCorrectionMode = 'camera';
     recipe.lensDistortionParams = camera.params;
     // With the camera's data the CA and geometry versions it was read with
@@ -72,11 +84,13 @@ export const savedCameraVersions = (saved: unknown): { caVersion: number; geomet
 
 /** The arguments of `get_camera_lens_profile` for a never-edited RAW's saved
  * recipe `saved` at `path`: the frame it develops (`frame`, by default
- * `savedSourceFrame`) and the camera versions it reads (`savedCameraVersions`). */
+ * `savedSourceFrame`), the camera versions it reads (`savedCameraVersions`)
+ * and, without camera data, its lensfun default (`neverEdited`). */
 export const cameraLensRequest = (path: string, saved: unknown, frame: number = savedSourceFrame(saved)) => ({
   path,
   frame,
-  ...savedCameraVersions(saved)
+  ...savedCameraVersions(saved),
+  neverEdited: true
 });
 
 /** `applyNeverEditedDefaults` asking for the camera's lens data only when it
