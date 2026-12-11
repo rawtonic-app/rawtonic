@@ -38,6 +38,22 @@ SPOT_WARN_PX = 25            # from this size it is listed (measure.SPOT_MIN_PX)
 MEDIAN_REGRESSION = 1.0      # dE00 an edit's photo median may get worse on both the change and the absolute measure
                              # (a broad drift no window shows: TONEC1 v29's c193 +1.7/+1.9; accepted changes <= 0.52)
 MIN_STRATUM = 3              # fewer scored photos in a stratum = inconclusive = fail
+
+NEW_EDIT_RECIPE = Path("crates/engine/tests/fixtures/new-edit-recipe.raw.json")
+# The recipe key whose absence marks a never-edited photo (`lensCorrectionMode`, src/utils/neverEdited.ts).
+LENS_MODE_KEY = "lensCorrectionMode"
+
+
+def gate_recipe(src):
+    """The base recipe of every render of the checkout `src`: the editor's new-edit recipe without a lens mode,
+    as the app saves a never-edited photo, so the export gives it the camera's lens correction exactly as the
+    app gives a new RAW (`exif_processing::prepare_recipe_lens` → `embedded_lens::apply_default_checked`; the
+    same call fills the lens data an edit of a new photo starts from). With the fixture's `"manual"` mode and no
+    lens data the gate rendered without any lens correction while Camera Raw's references correct vignetting:
+    corners up to −1.4 EV (CAMB1, notes benchmark-results/camb1-2026-12-11)."""
+    rec = json.loads((Path(src) / NEW_EDIT_RECIPE).read_text())
+    rec.pop(LENS_MODE_KEY, None)
+    return rec
 # Parity budgets (reported, not gated): RAWmakase's "matches Camera Raw" bar.
 PARITY_MEDIAN = 2.0
 PARITY_REGION = 5.0

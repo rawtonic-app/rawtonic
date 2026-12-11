@@ -156,11 +156,11 @@ def snapshot_cli(exe, refs):
 
 def render_set(refs, cli_sha, src):
     """The folder of one render set, named by everything an export of the set reads: the CLI binary, the
-    checkout's Lensfun data and new-edit recipe, and the frozen set (photos, edits). A blessed set is never
-    written again; any changed input renders into a new folder."""
+    checkout's Lensfun data and base recipe (`logic.gate_recipe`), and the frozen set (photos, edits). A blessed
+    set is never written again; any changed input renders into a new folder."""
     h = hashlib.sha256()
     for part in (cli_sha, tree_sha256(src / "src-tauri/lensfun_db"),
-                 sha256_file(src / "crates/engine/tests/fixtures/new-edit-recipe.raw.json"),
+                 hashlib.sha256(json.dumps(logic.gate_recipe(src), sort_keys=True).encode()).hexdigest(),
                  sha256_file(logic.SET_TSV), sha256_file(logic.EDITS_TSV)):
         h.update(part.encode() + b"\n")
     return refs / "renders" / h.hexdigest()[:16]
@@ -180,7 +180,7 @@ def render_all(refs, cli, src, photos, edits, rdir, on_photo_done):
     """Render every photo x edit missing in rdir (16-bit PNG at the reference's size); calls
     on_photo_done(photo id) once all of a photo's edits are there. Returns {key: error}."""
     import measure
-    base = json.loads((src / "crates/engine/tests/fixtures/new-edit-recipe.raw.json").read_text())
+    base = logic.gate_recipe(src)
     lensfun = src / "src-tauri/lensfun_db"
     lensfun_sha = tree_sha256(lensfun)
     work = refs / "work"
