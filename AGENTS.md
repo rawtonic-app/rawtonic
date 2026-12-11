@@ -91,7 +91,7 @@ Two halves, mid-migration (ADR 0001). **Before changing a crate, read its part o
 
 **Frontend (`src/`)** — React 19 + zustand stores (`src/store/`) + Tailwind 4, i18next. `src/components/studio/` is the original Rawtonic Library/Develop workspace; `components/panel`, `modals` etc. are inherited RapidRAW UI (the Develop canvas `panel/Editor.tsx`, Preferences, the context-menu dialogs); the studio's tools dialog now holds only Export. Tauri command names are collected in the `Invokes` enum in `src/components/ui/AppProperties.tsx` (including session and library commands); most backend interaction lives in `src/hooks/` (`useImageLoader`, `useImageProcessing`, `useThumbnails`, `useTauriListeners`, …).
 
-Session root browsing and its folder count share `session_root_exclusion` in `src-tauri/src/file_management/folders.rs`; configured and former Output folders are identified by `Library::in_output_folder`, including nested folders.
+Session root browsing and its folder count share `session_root_exclusion` in `src-tauri/src/file_management/folders.rs`. Resolve the configured and former Output paths once per scan with `Library::output_exclusion`, which shares its matching rule with `Library::in_output_folder`. If the library cannot open, browsing still works and uses the default Output exclusion.
 
 **Session layout on disk:** `session.json`, `session.sqlite` (WAL), `Capture/`, `Selects/`, `Output/`, `Trash/`, `masks/`, `.cache/`. Asset paths are relative so closed sessions can be moved. Catalog SQLite connections are never shared across threads; catalog work runs in blocking workers for IPC.
 
