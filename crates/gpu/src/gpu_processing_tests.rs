@@ -1130,6 +1130,141 @@ fn shadows_version_28_compiles_only_for_its_recipes() {
 }
 
 #[test]
+fn lowered_clarity_compiles_only_for_its_recipes() {
+    let features = |profile: serde_json::Value| {
+        preview_features(&get_all_adjustments_from_json(&profile, true, Some(1)))
+            & CLARITY_LOWER_FEATURE
+    };
+    for edit in [
+        json!({"clarity": -10, "clarityVersion": 5}),
+        json!({"clarity": -100, "clarityVersion": 5, "dehaze": 30}),
+    ] {
+        assert_eq!(features(edit.clone()), CLARITY_LOWER_FEATURE, "{edit}");
+    }
+    let mut layer = local_profile(json!({"clarity": -40}));
+    layer["clarityVersion"] = json!(5);
+    assert_eq!(features(layer), CLARITY_LOWER_FEATURE);
+    let mut raised = local_profile(json!({"clarity": 40}));
+    raised["clarityVersion"] = json!(5);
+    for edit in [
+        json!({"clarity": 50, "clarityVersion": 5}),
+        json!({"clarity": -50, "clarityVersion": 4}),
+        json!({"structure": -50, "clarityVersion": 5}),
+        json!({"clarityVersion": 5}),
+        raised,
+    ] {
+        assert_eq!(features(edit.clone()), 0, "{edit}");
+    }
+}
+
+/// A photo for lowered Clarity: a flat grey left third, and on the right a
+/// log-luminance sine of ±1 EV around the same grey with a period of 3 % of
+/// the long edge (the medium scale Clarity works at).
+fn clarity_lower_source(width: u32, height: u32) -> DynamicImage {
+    DynamicImage::ImageRgb32F(ImageBuffer::from_fn(width, height, |x, y| {
+        let v = if x < width / 3 {
+            0.18
+        } else {
+            let period = 0.03 * width.max(height) as f32;
+            let phase = std::f32::consts::TAU * (x as f32 / period) + 0.3 * y as f32 / period;
+            0.18 * phase.sin().exp2()
+        };
+        image::Rgb([v, v, v])
+    }))
+}
+
+#[test]
+#[ignore = "requires a native GPU"]
+fn lowered_clarity_flattens_the_medium_scale_and_keeps_flat_areas() {
+    let context = context();
+    let (width, height) = (1200u32, 800u32);
+    let source = clarity_lower_source(width, height);
+    let render = |clarity: i32| {
+        chunk_test_render(
+            &context,
+            &source,
+            &json!({"clarity": clarity, "clarityVersion": 5}),
+            false,
+            RenderOutputPrecision::SixteenBit,
+            None,
+        )
+        .unwrap()
+        .into_rgb16()
+    };
+    let (neutral, half, full) = (render(0), render(-50), render(-100));
+    let level = |img: &image::ImageBuffer<image::Rgb<u16>, Vec<u16>>, x: u32, y: u32| {
+        img.get_pixel(x, y)[1] as f64
+    };
+    // Code spread of a row inside the sine, away from its border.
+    let amplitude = |img: &image::ImageBuffer<image::Rgb<u16>, Vec<u16>>| {
+        let row: Vec<f64> = (600..1100).map(|x| level(img, x, 400)).collect();
+        let mean = row.iter().sum::<f64>() / row.len() as f64;
+        (row.iter().map(|v| (v - mean).powi(2)).sum::<f64>() / row.len() as f64).sqrt()
+    };
+    let (a0, a50, a100) = (amplitude(&neutral), amplitude(&half), amplitude(&full));
+    println!("sine amplitude neutral {a0:.0}, -50 {a50:.0}, -100 {a100:.0}");
+    assert!(
+        a50 < 0.92 * a0,
+        "Clarity -50 lowers the medium scale: {a50} vs {a0}"
+    );
+    assert!(
+        a100 < 0.95 * a50,
+        "Clarity -100 lowers it further: {a100} vs {a50}"
+    );
+    // The flat grey, more than the coarser filter's and the glow's reach
+    // from the sine, keeps its code.
+    for (x, y) in [(40, 40), (200, 400), (250, 700)] {
+        for img in [&half, &full] {
+            let d = (level(img, x, y) - level(&neutral, x, y)).abs();
+            assert!(d <= 2.0, "flat grey at ({x},{y}) moved {d} codes");
+        }
+    }
+}
+
+#[test]
+#[ignore = "requires a native GPU"]
+fn lowered_clarity_reads_the_same_fields_in_previews_and_tiles() {
+    // The fields are relative to the long edge, so a render at half size
+    // flattens the sine as much as the full one (preview and export alike).
+    let context = context();
+    let render = |source: &DynamicImage, profile: serde_json::Value| {
+        chunk_test_render(
+            &context,
+            source,
+            &profile,
+            false,
+            RenderOutputPrecision::SixteenBit,
+            None,
+        )
+        .unwrap()
+        .into_rgb16()
+    };
+    let spread =
+        |img: &image::ImageBuffer<image::Rgb<u16>, Vec<u16>>, y: u32, xs: std::ops::Range<u32>| {
+            let row: Vec<f64> = xs.map(|x| img.get_pixel(x, y)[1] as f64).collect();
+            let mean = row.iter().sum::<f64>() / row.len() as f64;
+            (row.iter().map(|v| (v - mean).powi(2)).sum::<f64>() / row.len() as f64).sqrt()
+        };
+    let lowered = json!({"clarity": -100, "clarityVersion": 5});
+    let big = clarity_lower_source(2400, 1600);
+    let small = clarity_lower_source(1200, 800);
+    let ratio_big = spread(&render(&big, lowered.clone()), 800, 1200..2200)
+        / spread(&render(&big, json!({"clarityVersion": 5})), 800, 1200..2200);
+    let ratio_small = spread(&render(&small, lowered.clone()), 400, 600..1100)
+        / spread(
+            &render(&small, json!({"clarityVersion": 5})),
+            400,
+            600..1100,
+        );
+    println!("sine kept: 2400 px {ratio_big:.3}, 1200 px {ratio_small:.3}");
+    assert!(ratio_big < 0.85 && ratio_small < 0.85);
+    assert!(
+        (ratio_big - ratio_small).abs() < 0.05,
+        "the same share at both sizes: {ratio_big} vs {ratio_small}"
+    );
+}
+
+#[test]
 #[ignore = "requires a native GPU; tone version 28 lifts deep shadows further above +50 without double-counting Blacks +, removes the near-clip edge band, and adapts to median luminance"]
 fn tone_version_28_shadows_lift_deep_shadows_and_keep_edges_clean() {
     let context = context();
@@ -1414,18 +1549,18 @@ fn variant_table_directories_stay_small() {
     // Three directories touched (the first two variants share one), each a
     // list of `VARIANT_DIRECTORY_SLOTS` pages: 2^9 at 2^38 variants, 2^10
     // since manual CA version 2's bit (24 KB), 2^11 since tone version 28's
-    // bit (48 KB).
+    // bit (48 KB), 2^12 since lowered Clarity's bit (96 KB).
     let directory = VARIANT_DIRECTORY_SLOTS
         * std::mem::size_of::<std::sync::OnceLock<Box<[std::sync::OnceLock<wgpu::ComputePipeline>]>>>(
         );
-    assert!(directory <= 48 << 10, "one directory {directory} B");
+    assert!(directory <= 96 << 10, "one directory {directory} B");
     assert!(
         used <= fresh + 3 * directory,
         "used table directory {used} B"
     );
-    // Twelve such tables in a processor stay near 2.25 MB of directories (a
+    // Twelve such tables in a processor stay near 4 MB of directories (a
     // flat directory took 6 MB each at 2^38).
-    assert!(12 * used <= 9 << 18, "12 tables: {} B", 12 * used);
+    assert!(12 * used <= 4 << 20, "12 tables: {} B", 12 * used);
 }
 
 /// `features` without the tone-version-5 bit, which every keyless recipe of
@@ -23508,7 +23643,9 @@ fn clarity_version_2_joins_tiles_exactly() {
             .unwrap()
             .into_rgb16()
         };
-        let at_seam = render(&photo(6000, 0), rows(0));
+        // Both photos as tall, so operators sized by the long edge (lowered
+        // Clarity) get the same radii in both.
+        let at_seam = render(&photo(7024, 0), rows(0));
         let inside = render(&photo(7024, 1024), rows(1024));
         let diff = at_seam
             .as_raw()

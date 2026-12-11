@@ -53,6 +53,7 @@ fn pipeline_compilation_probe() {
             && (f & SHADOWS_EXPOSURE_V26_FEATURE == 0 || f & SHADOWS_V20_FEATURE != 0)
             && (f & SHADOWS_V27_FEATURE == 0 || f & SHADOWS_V20_FEATURE != 0)
             && (f & SHADOWS_V28_FEATURE == 0 || f & SHADOWS_V27_FEATURE != 0)
+            && (f & CLARITY_LOWER_FEATURE == 0 || f & PRESENCE_V3_FEATURE != 0)
     }) {
         let start = Instant::now();
         create_preview_pipeline(
