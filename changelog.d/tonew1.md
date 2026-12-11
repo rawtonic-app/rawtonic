@@ -1,3 +1,3 @@
-### Fixes
+### Changes
 
-- Raised Exposure rolls bright areas off into a white point set by the photo's brightest area, as Camera Raw does: bright skies and lamps keep their colour and gradation instead of clipping to a hard edge. Edits with raised Exposure may look slightly different.
+- Raised Exposure now rolls bright areas off towards a white point set by the photo's brightest area, closer to Camera Raw on most photos; a few bright scenes render lighter than before. Edits with raised Exposure may look slightly different.
