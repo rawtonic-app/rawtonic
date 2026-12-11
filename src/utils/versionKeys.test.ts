@@ -45,7 +45,17 @@ describe('version keys', () => {
 
   it("a batch edit's saved recipe without the keys opens with the pinned lens passes", () => {
     const saved = { exposure: 0.5 };
-    const camera = { params: {} as Adjustments['lensDistortionParams'] };
+    // As get_camera_lens_profile answers the request for it
+    // (`cameraLensRequest`, which asks at the pinned camera versions
+    // `savedCameraVersions` gives below): the export default's settings.
+    const camera = {
+      settings: {
+        lensCorrectionMode: 'camera',
+        lensDistortionParams: {} as Adjustments['lensDistortionParams'],
+        cameraCaVersion: entry('cameraCaVersion').keylessEdit,
+        cameraGeometryVersion: entry('cameraGeometryVersion').keylessEdit
+      } as Partial<Adjustments>
+    };
     const recipe = applyNeverEditedDefaults({ exposure: 0.5 } as Adjustments, saved, true, camera);
     expect(recipe.fringeVersion).toBe(entry('fringeVersion').keylessEdit);
     expect(recipe.autoCaVersion).toBe(entry('autoCaVersion').keylessEdit);

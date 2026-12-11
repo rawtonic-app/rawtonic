@@ -391,9 +391,12 @@ it('starts a never-edited RAW with the camera lens data, but not an edited one',
     if (command === Invokes.ApplyAdjustments) return Promise.resolve(new ArrayBuffer(0));
     if (command === Invokes.GetCameraLensProfile)
       return Promise.resolve({
-        maker: 'Fujifilm',
-        vignetting: true,
-        params: { k1: -0.02, k2: 0.05, k3: -0.04, model: 1 }
+        settings: {
+          lensCorrectionMode: 'camera',
+          lensDistortionParams: { k1: -0.02, k2: 0.05, k3: -0.04, model: 1 },
+          cameraCaVersion: CAMERA_CA_VERSION,
+          cameraGeometryVersion: CAMERA_GEOMETRY_VERSION
+        }
       });
     if (command === Invokes.LoadImageProxy) return Promise.resolve(null);
     return new Promise((resolve, reject) =>
