@@ -15,7 +15,7 @@ import {
   initialAdjustmentsFor,
   type Adjustments
 } from './adjustments';
-import { applyNeverEditedDefaults, savedCameraVersions, savedSourceFrame } from './neverEdited';
+import { applyNeverEditedDefaults, cameraLensRequest, savedCameraVersions, savedSourceFrame } from './neverEdited';
 
 type Entry = { key: string; current: number; newEdit: 'all' | 'raw' | 'withSwitch'; keylessEdit: number };
 const photo = versionKeys.photo as Entry[];
@@ -69,6 +69,14 @@ describe('version keys', () => {
       geometryVersion: entry('cameraGeometryVersion').current
     });
     expect(savedCameraVersions({ exposure: 0.5, cameraCaVersion: 0, cameraGeometryVersion: 10 })).toEqual({
+      caVersion: entry('cameraCaVersion').keylessEdit,
+      geometryVersion: entry('cameraGeometryVersion').keylessEdit
+    });
+    // The request Develop sends opens this recipe's lens data exactly at the
+    // pinned versions (get_camera_lens_profile's caVersion/geometryVersion),
+    // never the current ones: else opening a batch edit's RAW would read the
+    // wrong camera versions while this test's mock still answered with the pins.
+    expect(cameraLensRequest('/job/IMG_1.CR3', { exposure: 0.5 })).toMatchObject({
       caVersion: entry('cameraCaVersion').keylessEdit,
       geometryVersion: entry('cameraGeometryVersion').keylessEdit
     });
