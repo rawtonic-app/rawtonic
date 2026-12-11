@@ -20,11 +20,18 @@ Per photo x edit (CIEDE2000 on CIELAB D65):
                        along the same direction: sum(dOurs . dCR) / sum(|dCR|^2) over pixels where Camera Raw
                        changes by >= 2; effect_err = mean |dOurs - dCR| / mean |dCR|
   dL_bands             signed mean L* difference per 10-L* band of Camera Raw
+  chg_*                (edits only) the same windows, classes and summary on the change measure: dE00 between
+                       Lab(ours edit) - Lab(ours default) + Lab(Camera Raw default) and Lab(Camera Raw edit),
+                       so a base-image error of our default render does not hide or fake the edit's effect
+                       (GATED1; notes: benchmark-results/c162d-2026-12-11). A pixel counts as reference
+                       clipped where either Camera Raw render (edit or default) is; where either edit render
+                       touches the sRGB boundary the absolute dE00 is kept (`change_de`).
 """
 import cv2
 import numpy as np
 
-METRIC_VERSION = 2   # 2: registration with two affine starts and a quality score
+REG_VERSION = 2      # registration: two affine starts and a quality score
+METRIC_VERSION = 3   # 3: change-measure windows of the edits (GATED1)
 REG_QUALITY_MIN = 0.5
 HI_L, SH_L = 90.0, 10.0
 CLASS_SHARE = 0.10
@@ -301,41 +308,71 @@ def clip_masks(rgb):
     return (rgb >= CLIP_HI).any(-1), (rgb <= CLIP_LO).all(-1)
 
 
-def measure(ref, ours_w, valid, ref_def=None, ours_def_lab=None):
-    """Summary and window arrays of one registered render (float sRGB on the reference grid) vs Camera Raw."""
-    lab = to_lab(ours_w)
-    de = de2000(lab, ref.lab)
+def _windows(de, valid, ref_clipped, ref_L):
+    """Window arrays of a dE00 map: whole windows (mean over pixels that are not reference clipped, or over
+    all valid pixels where at least REFCLIP_SHARE of them are, which marks the window), highlight and
+    shadow windows (Camera Raw L* classes), and the summary numbers drawn from them."""
     h, w = de.shape
     win, ys, xs = window_grid(h, w)
     area = win * win
     v = valid.astype(np.float32)
-    good = valid & ~ref.ref_clipped
+    good = valid & ~ref_clipped
     m_all, n_valid = window_means(de, v, win, ys, xs)
     m_good, n_good = window_means(de, good.astype(np.float32), win, ys, xs)
-    _, n_rc = window_means(de, (valid & ref.ref_clipped).astype(np.float32), win, ys, xs)
+    _, n_rc = window_means(de, (valid & ref_clipped).astype(np.float32), win, ys, xs)
     ok = n_valid >= VALID_SHARE * area
     refclip = ok & (n_rc >= REFCLIP_SHARE * np.maximum(n_valid, 1))
     w_all = np.where(ok, np.where(refclip, m_all, m_good), np.nan)
     out = {"all": w_all.astype(np.float32), "refclip": refclip}
-    for kind, cls in (("hi", ref.lab[..., 0] >= HI_L), ("sh", ref.lab[..., 0] <= SH_L)):
+    for kind, cls in (("hi", ref_L >= HI_L), ("sh", ref_L <= SH_L)):
         mk = (valid & cls).astype(np.float32)
         mm, nn = window_means(de, mk, win, ys, xs)
         out[kind] = np.where(ok & (nn >= max(64, CLASS_SHARE * area)), mm, np.nan).astype(np.float32)
     dv = de[valid]
-    o_hi, o_lo = clip_masks(ours_w)
-    nv = max(1, int(valid.sum()))
-    pct = lambda m: 100.0 * float((m & valid).sum()) / nv
+    unclipped = np.where(refclip, np.nan, w_all)
     s = {
         "median": float(np.median(dv)) if dv.size else float("nan"),
         "p95": float(np.percentile(dv, 95)) if dv.size else float("nan"),
-        "mean_hi": _mean(de, valid & (ref.lab[..., 0] >= HI_L)),
-        "mean_sh": _mean(de, valid & (ref.lab[..., 0] <= SH_L)),
-        "worst_window": float(np.nanmax(np.where(refclip, np.nan, w_all))) if np.isfinite(np.where(refclip, np.nan, w_all)).any() else float("nan"),
+        "mean_hi": _mean(de, valid & (ref_L >= HI_L)),
+        "mean_sh": _mean(de, valid & (ref_L <= SH_L)),
+        "worst_window": float(np.nanmax(unclipped)) if np.isfinite(unclipped).any() else float("nan"),
+        "windows": int(ok.sum()), "window_px": int(win),
+    }
+    return s, out
+
+
+def change_lab(lab, ours_def_lab, ref_def):
+    """Our edit's change from our default render, put on Camera Raw's default render (the change measure)."""
+    return lab - ours_def_lab + ref_def.lab
+
+
+def change_de(lab, ours_w, ours_def_lab, ref, ref_def):
+    """dE00 map of the change measure. Where our edit or Camera Raw's touches the sRGB boundary (a channel at
+    white or every channel at black) the absolute distance is kept: clipping erases the default render's offset
+    (both editors' clipped white is the same white), so carrying our default's error over would charge a
+    base-image error to the edit there (SONYWB1's c203 Exposure +2 highlights)."""
+    o_hi, o_lo = clip_masks(ours_w)
+    at_edge = o_hi | o_lo | ref.clip_hi | ref.clip_lo
+    de_c = de2000(change_lab(lab, ours_def_lab, ref_def), ref.lab)
+    return np.where(at_edge, de2000(lab, ref.lab), de_c)
+
+
+def measure(ref, ours_w, valid, ref_def=None, ours_def_lab=None):
+    """Summary and window arrays of one registered render (float sRGB on the reference grid) vs Camera Raw.
+    With Camera Raw's and our default render (an edit), also the change measure: windows `chg_all`,
+    `chg_hi`, `chg_sh`, `chg_refclip` and summary fields `chg_median`, `chg_p95`, `chg_worst_window`,
+    `chg_mean_hi`, `chg_mean_sh`."""
+    lab = to_lab(ours_w)
+    de = de2000(lab, ref.lab)
+    s, out = _windows(de, valid, ref.ref_clipped, ref.lab[..., 0])
+    o_hi, o_lo = clip_masks(ours_w)
+    nv = max(1, int(valid.sum()))
+    pct = lambda m: 100.0 * float((m & valid).sum()) / nv
+    s.update({
         "clip_hi_more": pct(o_hi & ~ref.clip_hi), "clip_hi_less": pct(~o_hi & ref.clip_hi),
         "clip_lo_more": pct(o_lo & ~ref.clip_lo), "clip_lo_less": pct(~o_lo & ref.clip_lo),
         "refclip_pct": pct(ref.ref_clipped),
-        "windows": int(ok.sum()), "window_px": int(win),
-    }
+    })
     s["clip_pp"] = s["clip_hi_more"] + s["clip_hi_less"] + s["clip_lo_more"] + s["clip_lo_less"]
     bands = []
     dl = lab[..., 0] - ref.lab[..., 0]
@@ -353,6 +390,12 @@ def measure(ref, ours_w, valid, ref_def=None, ours_def_lab=None):
             c, o = dc[m].astype(np.float64), do[m].astype(np.float64)
             s["effect"] = float((o * c).sum() / (c * c).sum())
             s["effect_err"] = float(np.linalg.norm(o - c, axis=-1).mean() / np.linalg.norm(c, axis=-1).mean())
+        de_c = change_de(lab, ours_w, ours_def_lab, ref, ref_def)
+        cs, cw = _windows(de_c, valid, ref.ref_clipped | ref_def.ref_clipped, ref.lab[..., 0])
+        for k in ("median", "p95", "worst_window", "mean_hi", "mean_sh"):
+            s["chg_" + k] = cs[k]
+        for k, v in cw.items():
+            out["chg_" + k] = v
     return s, out, lab
 
 
@@ -360,16 +403,24 @@ def _mean(x, m):
     return float(x[m].mean()) if m.sum() >= 64 else None
 
 
-def worse_windows(base_w, new_w, limit=0.5):
-    """Every window whose dE00 grew by more than `limit`, worst first (the verdict judges all of them)."""
+def worse_windows(base_w, new_w, limit=0.5, prefix=""):
+    """Every window whose dE00 grew by more than `limit`, worst first (the verdict judges all of them).
+    prefix "" compares the absolute windows. prefix "chg_" judges an edit (`measure` "change"): a window counts
+    by the smaller of its growth on the change measure and on the absolute measure, so it is worse only where the
+    slider's effect AND the photo moved away from Camera Raw. The change measure alone would also charge an
+    unchanged edit for a changed default render where the edit compresses tones or colours (Shadows lift,
+    Exposure into the highlights: carrying the full default offset over is then wrong; GATED1 measured it on
+    SONYWB1's c203 and SHC2's h2_office208); the absolute measure alone charges an edit for its base image."""
     out = []
     for kind in ("all", "hi", "sh"):
-        d = new_w[kind] - base_w[kind]
+        d = new_w[prefix + kind] - base_w[prefix + kind]
+        if prefix:
+            d = np.minimum(d, new_w[kind] - base_w[kind])
         ys, xs = np.where(np.isfinite(d) & (d > limit))
         for y, x in zip(ys, xs):
-            out.append({"kind": kind, "y": int(y), "x": int(x), "base": float(base_w[kind][y, x]),
-                        "new": float(new_w[kind][y, x]),
-                        "ref_clipped": bool(new_w["refclip"][y, x] or base_w["refclip"][y, x])})
+            out.append({"kind": kind, "measure": "change" if prefix else "absolute", "y": int(y), "x": int(x),
+                        "base": float(base_w[prefix + kind][y, x]), "new": float(new_w[prefix + kind][y, x]),
+                        "ref_clipped": bool(new_w[prefix + "refclip"][y, x] or base_w[prefix + "refclip"][y, x])})
     out.sort(key=lambda w: w["base"] - w["new"])
     return out
 
@@ -377,13 +428,25 @@ def worse_windows(base_w, new_w, limit=0.5):
 SPOT_DE, SPOT_MIN_PX, SPOT_SIGMA = 5.0, 25, 1.5
 
 
-def spots(ref, new_w, base_w, valid):
+def spots(ref, new_w, base_w, valid, change=None):
     """Connected areas (>= SPOT_MIN_PX reference pixels) where this change moved >= SPOT_DE dE00 (smoothed) further from
-    (worse) or closer to (better) Camera Raw than the baseline: small local artefacts a window mean hides."""
-    # on dE00 maps smoothed by a Gaussian of 1.5 px: coherent areas count, single-pixel texture and noise
-    # differences (a local-contrast change moves foliage both ways) do not
-    d = (cv2.GaussianBlur(de2000(to_lab(new_w), ref.lab), (0, 0), SPOT_SIGMA)
-         - cv2.GaussianBlur(de2000(to_lab(base_w), ref.lab), (0, 0), SPOT_SIGMA))
+    (worse) or closer to (better) Camera Raw than the baseline: small local artefacts a window mean hides.
+    change = (Camera Raw's default Reference, our new default's Lab, the baseline default's Lab): judge an edit on
+    the change measure (each render's change from its own default, put on Camera Raw's default)."""
+    clipped = ref.ref_clipped
+    def grew(de_new, de_base):
+        # on dE00 maps smoothed by a Gaussian of 1.5 px: coherent areas count, single-pixel texture and noise
+        # differences (a local-contrast change moves foliage both ways) do not
+        return cv2.GaussianBlur(de_new, (0, 0), SPOT_SIGMA) - cv2.GaussianBlur(de_base, (0, 0), SPOT_SIGMA)
+    new_lab, base_lab = to_lab(new_w), to_lab(base_w)
+    d = grew(de2000(new_lab, ref.lab), de2000(base_lab, ref.lab))
+    if change is not None:
+        # as worse_windows: an edit's pixel moved only by the smaller of its change-measure and absolute move
+        ref_def, new_def_lab, base_def_lab = change
+        dc = grew(change_de(new_lab, new_w, new_def_lab, ref, ref_def),
+                  change_de(base_lab, base_w, base_def_lab, ref, ref_def))
+        d = np.where(d >= 0, np.minimum(d, dc), np.maximum(d, dc))
+        clipped = clipped | ref_def.ref_clipped
     d = np.where(valid, d, 0)
     out = []
     for sign, kind in ((1, "worse"), (-1, "better")):
@@ -392,13 +455,13 @@ def spots(ref, new_w, base_w, valid):
             m = lab == i
             out.append({"kind": kind, "area": int(st[i, 4]), "py": int(st[i, 1]), "px": int(st[i, 0]),
                         "h": int(st[i, 3]), "w": int(st[i, 2]), "peak": float(sign * d[m].max()),
-                        "ref_clipped": bool(ref.ref_clipped[m].mean() > 0.5)})
+                        "ref_clipped": bool(clipped[m].mean() > 0.5)})
     out.sort(key=lambda x: -x["area"])
     return out
 
 
-def better_windows(base_w, new_w, limit=2.0):
-    d = new_w["all"] - base_w["all"]
+def better_windows(base_w, new_w, limit=2.0, prefix=""):
+    d = new_w[prefix + "all"] - base_w[prefix + "all"]
     return int((np.isfinite(d) & (d < -limit)).sum())
 
 
