@@ -1091,7 +1091,9 @@ impl StructureVersion {
     /// The Structure amount (recipe units) the renderer applies for the
     /// slider value `value` (`image_processing::structure_amount`).
     pub fn amount(self, value: f64) -> f64 {
-        if self.0 >= ip::STRUCTURE_EDGE_AWARE_VERSION {
+        if self.0 >= ip::STRUCTURE_MULTI_SCALE_VERSION {
+            ip::structure_amount_v2(value)
+        } else if self.0 >= ip::STRUCTURE_EDGE_AWARE_VERSION {
             ip::structure_amount_v3(value)
         } else if self.0 >= ip::STRUCTURE_TRAVEL_VERSION {
             ip::structure_amount_v2(value)
@@ -1110,9 +1112,15 @@ impl StructureVersion {
         self.0 as u32
     }
 
-    /// Structure's fine band is measured against an edge-aware base.
+    /// Structure's fine band is measured against an edge-aware base (version 3+).
     pub fn edge_aware(self) -> bool {
         self.0 >= ip::STRUCTURE_EDGE_AWARE_VERSION
+    }
+
+    /// Structure's band is the fixed-in-pixels two-scale level-field high-pass
+    /// (version 4+, shader `apply_structure_v4`).
+    pub fn multi_scale(self) -> bool {
+        self.0 >= ip::STRUCTURE_MULTI_SCALE_VERSION
     }
 }
 

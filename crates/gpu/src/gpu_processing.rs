@@ -4682,7 +4682,7 @@ struct FlareParams {
     _pad: [u32; 2],
 }
 
-const PREVIEW_PIPELINE_COUNT: usize = 1 << 41;
+const PREVIEW_PIPELINE_COUNT: usize = 1 << 42;
 /// The measured noise level above which the luminance noise reduction's
 /// edge-preserving pass fades in (shader.wgsl `LUMA_NR_EDGE_NOISE.x`).
 /// Exports of quieter photos, and of recipes without luminance noise
@@ -4716,7 +4716,8 @@ const LUMA_NR_EDGE_NOISE_START: f32 = 0.005;
 /// 137438953472, manual chromatic aberration sampled between pixels
 /// 274877906944, raised Shadows' region level of tone version 27
 /// 549755813888, raised Shadows' deep lift and median-key gain of tone
-/// version 28 1099511627776.
+/// version 28 1099511627776, fixed-in-pixels two-scale Texture of structure
+/// version 4 2199023255552.
 const ALL_PREVIEW_FEATURES: usize = PREVIEW_PIPELINE_COUNT - 1;
 /// Contrast, Shadows, Whites or Blacks on the photo or a layer. With the
 /// relight bit, the costliest code for a cold NVIDIA driver cache to compile:
@@ -4901,6 +4902,10 @@ const SHADOWS_V27_FEATURE: usize = 1 << 39;
 /// that version that raise Shadows, so older recipes' pipelines keep the
 /// code they had.
 const SHADOWS_V28_FEATURE: usize = 1 << 40;
+/// Structure version 4 (`STRUCTURE_V4`, shader `apply_structure_v4`), compiled
+/// only for recipes of that version with Structure moved so older recipes keep
+/// their bits.
+const STRUCTURE_V4_FEATURE: usize = 1 << 41;
 
 /// Slots per page of a [`VariantTable`]: features that differ only in the
 /// low bits (detail, noise reduction, tone, relight, sharpening responses)
@@ -5258,6 +5263,10 @@ pub struct GpuProcessor {
     range2_pipelines: Range2Pipelines,
     /// `range2_pipelines` with colour mixer response 2 or 3 (`HSL_V2`).
     mixer_feature_pipelines: MixerFeaturePipelines,
+    /// `range2_pipelines` with Structure version 4 (`STRUCTURE_V4`), kept in a
+    /// sparse table so `MixerFeaturePipelines` does not double in size.
+    structure_v4_general_pipelines:
+        VariantTable<std::sync::OnceLock<Option<wgpu::ComputePipeline>>>,
     /// The global curve table in `curve_luts_buffer`'s first slot.
     curve_table_loaded: Mutex<Option<Arc<Vec<[f32; 4]>>>>,
     detail_bgl: wgpu::BindGroupLayout,
@@ -5334,6 +5343,9 @@ pub struct GpuProcessor {
     /// The camera-profile tables currently in `curve_luts_buffer` (key).
     camera_profile_loaded: Mutex<Option<u32>>,
     dummy_blur_view: wgpu::TextureView,
+    /// 1 × 1 × 1 R32Float D2Array placeholder for `texture_levels_texture`
+    /// when Structure version 4 is inactive.
+    dummy_level_array_view: wgpu::TextureView,
     empty_mask_view: wgpu::TextureView,
     mask_cache: Mutex<Option<MaskTextureCache>>,
     layer_sums_pipeline: wgpu::ComputePipeline,
@@ -6190,6 +6202,9 @@ struct BlurCache {
     /// Tone version 27's level fields of `input` for raised Shadows
     /// (`clarity_base::SHADOWS_LEVEL_SHAPE`).
     shadows_field: Option<clarity_base::Field>,
+    /// Structure version 4's medium-scale level fields of `input`
+    /// (`clarity_base::TEXTURE_LEVEL_SHAPE`).
+    texture_field: Option<clarity_base::Field>,
     tiles: std::collections::VecDeque<BlurTile>,
     bytes: usize,
 }
@@ -6628,7 +6643,8 @@ fn shadows_v20(adjustments: &AllAdjustments) -> bool {
 }
 
 /// Whether the recipe uses Clarity version 3 or Structure version 3, on the
-/// photo or a layer (`PRESENCE_V3`).
+/// photo or a layer (`PRESENCE_V3`). Structure version 4 uses its own bit
+/// (`STRUCTURE_V4_FEATURE`).
 fn presence_v3(adjustments: &AllAdjustments) -> bool {
     let g = &adjustments.global;
     let masks = || {
@@ -6637,10 +6653,26 @@ fn presence_v3(adjustments: &AllAdjustments) -> bool {
             .iter()
             .take(adjustments.mask_count as usize)
     };
+    let structure_ver = StructureVersion::from_uniform(g.structure_version);
     (ClarityVersion::from_uniform(g.clarity_version).get() >= 3
         && (g.clarity != 0.0 || masks().any(|m| m.clarity != 0.0)))
-        || (StructureVersion::from_uniform(g.structure_version).edge_aware()
+        || (structure_ver.edge_aware()
+            && !structure_ver.multi_scale()
             && (g.structure != 0.0 || masks().any(|m| m.structure != 0.0)))
+}
+
+/// Whether the recipe uses Structure version 4, on the photo or a layer
+/// (`STRUCTURE_V4`).
+fn structure_v4(adjustments: &AllAdjustments) -> bool {
+    let g = &adjustments.global;
+    let masks = || {
+        adjustments
+            .mask_adjustments
+            .iter()
+            .take(adjustments.mask_count as usize)
+    };
+    StructureVersion::from_uniform(g.structure_version).multi_scale()
+        && (g.structure != 0.0 || masks().any(|m| m.structure != 0.0))
 }
 
 /// Whether the recipe lowers Dehaze with dehaze version 2's response, on the
@@ -6755,7 +6787,9 @@ fn small_blur_reach(adjustments: &AllAdjustments, scale: f32) -> u32 {
     };
     let clarity = ClarityVersion::from_uniform(g.clarity_version).get() >= 3
         && (g.clarity != 0.0 || masks().any(|m| m.clarity != 0.0));
-    let structure = StructureVersion::from_uniform(g.structure_version).edge_aware()
+    let structure_ver = StructureVersion::from_uniform(g.structure_version);
+    let structure = structure_ver.edge_aware()
+        && !structure_ver.multi_scale()
         && (g.structure != 0.0 || masks().any(|m| m.structure != 0.0));
     let clarity_reach = if clarity {
         (16.0 * scale).clamp(1.0, 60.0).round() as u32
@@ -6870,6 +6904,9 @@ fn required_blurs(adjustments: &AllAdjustments) -> [bool; 5] {
     // Lowered Whites of tone version 25 reads the tonal blur's slope
     // (shader.wgsl edge_v25_side).
     let edge_v25 = ToneVersion::from_uniform(g.tone_version).edge_level();
+    // Structure version 4 reads its own level fields + fine kernel instead of
+    // the small blur (`clarity_blur_texture`).
+    let structure_small_blur = !StructureVersion::from_uniform(g.structure_version).multi_scale();
     let mut required = [
         g.sharpness != 0.0 || g.color_noise_reduction != 0.0 || luma_nr,
         g.sharpness != 0.0
@@ -6878,7 +6915,7 @@ fn required_blurs(adjustments: &AllAdjustments) -> [bool; 5] {
             || g.color_noise_reduction != 0.0
             || luma_nr
             || (edge_v25 && g.whites < 0.0),
-        g.structure != 0.0
+        (structure_small_blur && g.structure != 0.0)
             || g.centré != 0.0
             || g.halation_amount > 0.0
             || (clarity_v2 && g.clarity != 0.0)
@@ -6899,7 +6936,7 @@ fn required_blurs(adjustments: &AllAdjustments) -> [bool; 5] {
             || m.blacks != 0.0
             || m.color_noise_reduction != 0.0
             || (edge_v25 && m.whites < 0.0);
-        required[2] |= m.structure != 0.0
+        required[2] |= (structure_small_blur && m.structure != 0.0)
             || m.halation_amount > 0.0
             || (clarity_v2 && m.clarity != 0.0)
             || (shadows_v6 && m.shadows > 0.0)
@@ -7072,6 +7109,11 @@ fn preview_features(adjustments: &AllAdjustments) -> usize {
         }
         | if hsl_v2 { HSL_V2_FEATURE } else { 0 }
         | if presence_v3 { PRESENCE_V3_FEATURE } else { 0 }
+        | if structure_v4(adjustments) {
+            STRUCTURE_V4_FEATURE
+        } else {
+            0
+        }
         | if dehaze_v2 { DEHAZE_V2_FEATURE } else { 0 }
         | if glow { GLOW_FEATURE } else { 0 }
         | if halation { HALATION_FEATURE } else { 0 }
@@ -7222,6 +7264,7 @@ fn needs_feature_pipeline(adjustments: &AllAdjustments) -> bool {
         || vibrance_v2(adjustments)
         || hsl_v2(adjustments)
         || presence_v3(adjustments)
+        || structure_v4(adjustments)
         || dehaze_v2(adjustments)
         || dehaze_v3(adjustments)
 }
@@ -7440,6 +7483,7 @@ impl std::ops::Index<usize> for MixerFeaturePipelines {
 /// The slots of `MixerFeaturePipelines`, one per index of `Range2Pipelines`.
 const MIXER_FEATURE_SLOTS: usize =
     MAIN_OUTPUTS * 3 * TONE_LEVELS * 3 * 4 * 2 * 2 * 2 * 2 * 2 * 2 * 2;
+const _: () = assert!(MIXER_FEATURE_SLOTS <= PREVIEW_PIPELINE_COUNT);
 
 /// The slot in `MixerFeaturePipelines` of a `Range2Pipelines` index.
 #[allow(clippy::too_many_arguments)]
@@ -9022,6 +9066,7 @@ fn variant_constants(
         ("CA_SUBPIXEL", ((features >> 38) & 1) as f64),
         ("SHADOWS_V27", ((features >> 39) & 1) as f64),
         ("SHADOWS_V28", ((features >> 40) & 1) as f64),
+        ("STRUCTURE_V4", ((features >> 41) & 1) as f64),
     ];
     if deferred {
         constants.push(("DEFER_OUTPUT", 1.0));
@@ -9109,6 +9154,7 @@ const ANALYTICS_OUTPUT_BINDING: u32 = 28;
 
 /// shader.wgsl's `edge_gate_texture` (`edge_gate`).
 const EDGE_GATE_BINDING: u32 = 42;
+const TEXTURE_LEVELS_BINDING: u32 = 43;
 
 fn storage_entry(binding: u32, read_only: bool) -> wgpu::BindGroupLayoutEntry {
     wgpu::BindGroupLayoutEntry {
@@ -9424,6 +9470,16 @@ impl GpuProcessor {
                 count: None,
             });
         }
+        bind_group_layout_entries.push(wgpu::BindGroupLayoutEntry {
+            binding: TEXTURE_LEVELS_BINDING,
+            visibility: wgpu::ShaderStages::COMPUTE,
+            ty: wgpu::BindingType::Texture {
+                sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                view_dimension: wgpu::TextureViewDimension::D2Array,
+                multisampled: false,
+            },
+            count: None,
+        });
 
         bind_group_layout_entries.push(wgpu::BindGroupLayoutEntry {
             binding: 9 + MAX_MASK_BINDINGS,
@@ -10043,6 +10099,16 @@ impl GpuProcessor {
         };
         let dummy_blur_texture = device.create_texture(&dummy_texture_desc);
         let dummy_blur_view = dummy_blur_texture.create_view(&Default::default());
+        let dummy_level_array_texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("Dummy level array"),
+            format: wgpu::TextureFormat::R32Float,
+            ..dummy_texture_desc
+        });
+        let dummy_level_array_view =
+            dummy_level_array_texture.create_view(&wgpu::TextureViewDescriptor {
+                dimension: Some(wgpu::TextureViewDimension::D2Array),
+                ..Default::default()
+            });
         // `analytics_output` of renders without analytics: 1 x 1, which `main`
         // leaves alone (8-bit and high-precision layouts).
         let no_analytics_output = [
@@ -10173,6 +10239,7 @@ impl GpuProcessor {
                 })
                 .collect(),
             mixer_feature_pipelines: MixerFeaturePipelines::new(),
+            structure_v4_general_pipelines: variant_table(),
             curve_table_loaded: Mutex::new(None),
             detail_bgl,
             detail_layout,
@@ -10222,6 +10289,7 @@ impl GpuProcessor {
             luminance_lut_cache: Mutex::new(vec![None; MAX_MASKS + 1]),
             camera_profile_loaded: Mutex::new(None),
             dummy_blur_view,
+            dummy_level_array_view,
             empty_mask_view,
             mask_cache: Mutex::new(None),
             layer_sums_pipeline,
@@ -11640,9 +11708,25 @@ impl GpuProcessor {
             let long = adjustments.global.region_curve_active[1] != 0;
             let hsl = hsl_v2(adjustments);
             let presence = presence_v3(adjustments);
+            let structure_v4 = structure_v4(adjustments);
             let dehaze = dehaze_v2(adjustments);
             let dehaze3 = dehaze_v3(adjustments);
-            let slot = if hsl || presence || dehaze || dehaze3 {
+            let slot = if structure_v4 {
+                &self.structure_v4_general_pipelines[mixer_feature_slot(
+                    0,
+                    vibrance_level(adjustments),
+                    tone_level(adjustments),
+                    sharpen_level(adjustments),
+                    relight_range_level(adjustments),
+                    long,
+                    profile,
+                    edge,
+                    hsl,
+                    presence,
+                    dehaze,
+                    dehaze3,
+                )]
+            } else if hsl || presence || dehaze || dehaze3 {
                 &self.mixer_feature_pipelines[mixer_feature_slot(
                     0,
                     vibrance_level(adjustments),
@@ -12423,10 +12507,26 @@ impl GpuProcessor {
         let vibrance = vibrance_level(adjustments);
         let hsl = hsl_v2(adjustments);
         let presence = presence_v3(adjustments);
+        let structure_v4 = structure_v4(adjustments);
         let dehaze = dehaze_v2(adjustments);
         let dehaze3 = dehaze_v3(adjustments);
         let on = |enabled: bool| if enabled { 1.0 } else { 0.0 };
-        let slot = if hsl || presence || dehaze || dehaze3 {
+        let slot = if structure_v4 {
+            &self.structure_v4_general_pipelines[mixer_feature_slot(
+                output.index(),
+                vibrance,
+                tone,
+                sharpen,
+                level,
+                long,
+                profile,
+                edge,
+                hsl,
+                presence,
+                dehaze,
+                dehaze3,
+            )]
+        } else if hsl || presence || dehaze || dehaze3 {
             &self.mixer_feature_pipelines[mixer_feature_slot(
                 output.index(),
                 vibrance,
@@ -12481,6 +12581,7 @@ impl GpuProcessor {
                         ("SHADOWS_V28", on(tone & 131072 != 0)),
                         ("HSL_V2", on(hsl)),
                         ("PRESENCE_V3", on(presence)),
+                        ("STRUCTURE_V4", on(structure_v4)),
                         ("DEHAZE_V2", on(dehaze)),
                         ("DEHAZE_V3", on(dehaze3)),
                     ],
@@ -13664,6 +13765,57 @@ impl GpuProcessor {
             } else {
                 None
             };
+        // Structure version 4's medium-scale level fields (fixed σ = 17 px in
+        // source pixels, scaled by `detail_scale` on previews), made once for
+        // the input and read directly in `main` (`apply_structure_v4`).
+        let texture_field = if structure_v4(adjustments) {
+            let compile_device = Arc::clone(device);
+            let passes = self.clarity_base.get_or_make(move || {
+                gpu_scoped(&compile_device, || {
+                    clarity_base::ClarityBasePasses::new(&compile_device)
+                })
+                .and_then(|passes| passes)
+            })?;
+            let passes = passes.as_ref().map_err(Clone::clone)?;
+            let detail_scale = if adjustments.global.detail_scale > 0.0 {
+                adjustments.global.detail_scale
+            } else {
+                1.0
+            };
+            let radius = clarity_base::texture_level_radius(detail_scale);
+            let srgb_input = adjustments.global.is_raw_image != 1;
+            let shape = Some(clarity_base::TEXTURE_LEVEL_SHAPE);
+            let mut cache = blur_cache.lock().unwrap_or_else(|e| e.into_inner());
+            if cache.input.as_ref() != Some(input_texture_view) {
+                *cache = BlurCache {
+                    input: Some(input_texture_view.clone()),
+                    ..Default::default()
+                };
+            }
+            let field = match &cache.texture_field {
+                Some(field)
+                    if !force_full_preparation
+                        && clarity_base::ClarityBasePasses::matches(
+                            field, window, radius, srgb_input, shape,
+                        ) =>
+                {
+                    field.clone()
+                }
+                _ => passes.field(
+                    device,
+                    queue,
+                    input_texture_view,
+                    window,
+                    radius,
+                    srgb_input,
+                    shape,
+                )?,
+            };
+            cache.texture_field = Some(field.clone());
+            Some(field)
+        } else {
+            None
+        };
         // The tonal blur before that pass replaces its alpha, as large as a
         // tile's input region.
         let mut tonal_target: Option<wgpu::TextureView> = None;
@@ -14233,6 +14385,14 @@ impl GpuProcessor {
                         edge_gate
                             .as_ref()
                             .map_or(&self.dummy_blur_view, edge_gate::Field::view),
+                    ),
+                });
+                bind_group_entries.push(wgpu::BindGroupEntry {
+                    binding: TEXTURE_LEVELS_BINDING,
+                    resource: wgpu::BindingResource::TextureView(
+                        texture_field
+                            .as_ref()
+                            .map_or(&self.dummy_level_array_view, clarity_base::Field::view),
                     ),
                 });
                 let use_flare = adjustments.global.flare_amount > 0.0;
@@ -15284,6 +15444,20 @@ fn render_window_margin(adjustments: &AllAdjustments, width: u32, height: u32) -
         0
     };
     let blur = blur.max(shadows);
+    // Structure version 4 reads its level fields (radius + 2 blocks) and a
+    // 7 × 7 fine kernel (3 px).
+    let texture = if structure_v4(adjustments) {
+        let ds = if global.detail_scale > 0.0 {
+            global.detail_scale
+        } else {
+            1.0
+        };
+        let radius = clarity_base::texture_level_radius(ds);
+        TILE_OVERLAP + radius + 2 * clarity_base::texture_block_step(radius) + 3
+    } else {
+        0
+    };
+    let blur = blur.max(texture);
     // Full-resolution renders have detail scale 0 (1), previews less.
     let detail = global.detail_scale.max(1.0);
     let highlights = (7.5 * shader_scale).round().max(2.0) as u32;

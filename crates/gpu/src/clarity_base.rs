@@ -66,6 +66,9 @@ pub(super) struct LevelShape {
     pub floor: f32,
     /// The blur's radius over the large blur's.
     pub reach: u32,
+    /// Factor on `radius` when picking `level_block_step` (1: sigma >= 4
+    /// blocks; 2: sigma >= 2 blocks, 4x less memory for smooth fields).
+    pub block_scale: u32,
     /// The reference levels: the first (EV), the distance between them and
     /// their number.
     pub level_lo: f32,
@@ -87,6 +90,7 @@ pub(super) const CLARITY_LEVEL_SHAPE: LevelShape = LevelShape {
     edge: 1.2,
     floor: 0.004,
     reach: 3,
+    block_scale: 1,
     level_lo: LEVEL_LO,
     level_step: LEVEL_STEP,
     levels: LEVELS,
@@ -111,10 +115,41 @@ pub(super) const SHADOWS_LEVEL_SHAPE: LevelShape = LevelShape {
     edge: 0.25,
     floor: 0.000_488_281_25,
     reach: 1,
+    block_scale: 1,
     level_lo: -11.0,
     level_step: 0.25,
     levels: 61,
 };
+
+/// Structure version 4's medium-scale level fields (fixed σ = 17 px in
+/// source pixels, radius 34): offsets softly clipped at 1.5 EV and fading
+/// over 1.2 EV steps so 2 EV and stronger edges stay within the rim budget
+/// while real-photo texture up to ~1 EV keeps full contrast. Levels in
+/// log2(Y + 2^−11), −11 to +4 EV every 0.5 EV (31 layers). `block_scale: 2`
+/// picks 8 × 8 blocks at full resolution (σ = 2.125 blocks, ~46 MB at 24 MP).
+pub(super) const TEXTURE_LEVEL_SHAPE: LevelShape = LevelShape {
+    histogram: false,
+    clip: 1.5,
+    edge: 1.2,
+    floor: 0.000_488_281_25,
+    reach: 1,
+    block_scale: 2,
+    level_lo: -11.0,
+    level_step: 0.5,
+    levels: 31,
+};
+
+/// Radius of Structure version 4's medium-scale level fields (render pixels;
+/// σ = radius / 2 = 17 px at full resolution, scaled by `detail_scale` on
+/// reduced previews so Texture stays fixed in source photo pixels).
+pub(super) fn texture_level_radius(detail_scale: f32) -> u32 {
+    (34.0 * detail_scale + 0.5).floor().max(1.0) as u32
+}
+
+/// Block side of Structure version 4's level fields at `radius`.
+pub(super) fn texture_block_step(radius: u32) -> u32 {
+    level_block_step(radius * TEXTURE_LEVEL_SHAPE.block_scale)
+}
 
 /// The radius of the blur of raised Shadows' level fields (pixels; its sigma
 /// is half of it) at `scale` (short side / 1080).
@@ -136,6 +171,7 @@ const LEVELS: u32 = 49;
 // MAX_LEVELS (64).
 const _: () = assert!(LEVELS >= 2 && LEVELS <= 64);
 const _: () = assert!(SHADOWS_LEVEL_SHAPE.levels >= 2 && SHADOWS_LEVEL_SHAPE.levels <= 64);
+const _: () = assert!(TEXTURE_LEVEL_SHAPE.levels >= 2 && TEXTURE_LEVEL_SHAPE.levels <= 64);
 
 #[repr(C)]
 #[derive(Debug, Copy, Clone, Default, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
@@ -189,6 +225,12 @@ pub(super) struct Field {
     view: wgpu::TextureView,
     params: Params,
     pixel_radius: u32,
+}
+
+impl Field {
+    pub(super) fn view(&self) -> &wgpu::TextureView {
+        &self.view
+    }
 }
 
 /// The weight of the block `i` blocks from a block's centre (`i` = 0 up to
@@ -734,8 +776,8 @@ impl ClarityBasePasses {
     /// (photo pixels) and the large blur's `radius`: version 4's mean log
     /// luminance, or with `levels` the level fields of that ψ.
     fn field_params(window: Roi, radius: u32, srgb: bool, levels: Option<LevelShape>) -> Params {
-        let step = if levels.is_some() {
-            level_block_step(radius)
+        let step = if let Some(l) = levels {
+            level_block_step(radius * l.block_scale)
         } else {
             block_step(radius)
         };
@@ -1206,8 +1248,13 @@ mod tests {
                 let radius = (40.0f32 * width.min(height) as f32 / 1080.0)
                     .ceil()
                     .max(1.0) as u32;
-                for levels in [None, Some(CLARITY_LEVEL_SHAPE)] {
-                    let params = ClarityBasePasses::field_params(window, radius, false, levels);
+                for levels in [None, Some(CLARITY_LEVEL_SHAPE), Some(TEXTURE_LEVEL_SHAPE)] {
+                    let r = if levels == Some(TEXTURE_LEVEL_SHAPE) {
+                        texture_level_radius(1.0)
+                    } else {
+                        radius
+                    };
+                    let params = ClarityBasePasses::field_params(window, r, false, levels);
                     let (px, py) = params.block_texture_size();
                     assert!(
                         px <= width.max(3) && py <= height.max(3),
@@ -1215,7 +1262,7 @@ mod tests {
                         params.step
                     );
                     assert_eq!(params.pad, u32::from(params.step > 1));
-                    assert_eq!(params.levels, if levels.is_some() { LEVELS } else { 0 });
+                    assert_eq!(params.levels, levels.map_or(0, |l| l.levels));
                 }
             }
         }

@@ -1396,10 +1396,11 @@ fn variant_table_directories_stay_small() {
     // square root of the page count each: a fresh table holds only the top
     // level, and each directory touched adds one second-level list. The top
     // level doubles every second feature bit: 2^9 directories at 2^39
-    // variants (12 KB), 2^10 since tone version 27's bit (24 KB).
+    // variants (12 KB), 2^10 since tone version 27's bit (24 KB), 2^11 since
+    // structure version 4's bit (48 KB).
     let table = variant_table::<std::sync::OnceLock<wgpu::ComputePipeline>>();
     let fresh = table.directory_bytes();
-    assert!(fresh <= 24 << 10, "fresh table directory {fresh} B");
+    assert!(fresh <= 48 << 10, "fresh table directory {fresh} B");
     assert!(table.pages().next().is_none());
     for features in [
         RAW_DEFAULT_PREVIEW_FEATURES,
@@ -1422,9 +1423,9 @@ fn variant_table_directories_stay_small() {
         used <= fresh + 3 * directory,
         "used table directory {used} B"
     );
-    // Twelve such tables in a processor stay near 2 MB of directories (a
+    // Twelve such tables in a processor stay near 2.25 MB of directories (a
     // flat directory took 6 MB each at 2^38).
-    assert!(12 * used < 9 << 18, "12 tables: {} B", 12 * used);
+    assert!(12 * used <= 9 << 18, "12 tables: {} B", 12 * used);
 }
 
 /// `features` without the tone-version-5 bit, which every keyless recipe of
@@ -1660,11 +1661,13 @@ fn preview_features_preserve_global_and_local_effects() {
         }
     }
     // Clarity or Structure of version 3 compile its code, on the photo or a
-    // layer; their earlier versions and the version key alone do not.
+    // layer; their earlier versions, Structure version 4 and the version key
+    // alone do not set `PRESENCE_V3_FEATURE`.
     for (profile, on) in [
         (json!({"clarity": 40, "clarityVersion": 3}), true),
         (json!({"clarity": -40, "clarityVersion": 3}), true),
         (json!({"structure": 40, "structureVersion": 3}), true),
+        (json!({"structure": 40, "structureVersion": 4}), false),
         (local_profile(json!({"clarity": 40})), false),
         (json!({"clarity": 40, "clarityVersion": 2}), false),
         (json!({"structure": 40, "structureVersion": 2}), false),
@@ -1677,6 +1680,38 @@ fn preview_features_preserve_global_and_local_effects() {
             "{profile}"
         );
     }
+    // Structure version 4 compiles its own code (`STRUCTURE_V4_FEATURE`), on
+    // the photo or a layer; earlier versions and the version key alone do not.
+    for (profile, on) in [
+        (json!({"structure": 40, "structureVersion": 4}), true),
+        (json!({"structure": -40, "structureVersion": 4}), true),
+        (json!({"structure": 40, "structureVersion": 3}), false),
+        (json!({"structureVersion": 4}), false),
+    ] {
+        let adjustments = get_all_adjustments_from_json(&profile, true, Some(1));
+        assert_eq!(
+            no_tone_v5(preview_features(&adjustments)) & STRUCTURE_V4_FEATURE != 0,
+            on,
+            "{profile}"
+        );
+        assert_eq!(
+            needs_feature_pipeline(&adjustments),
+            on || profile["structureVersion"] == 3,
+            "{profile}"
+        );
+    }
+    let mut s4_layer = local_profile(json!({"structure": 40}));
+    s4_layer["structureVersion"] = json!(4);
+    let s4_adj = get_all_adjustments_from_json(&s4_layer, true, Some(1));
+    assert_ne!(
+        no_tone_v5(preview_features(&s4_adj)) & STRUCTURE_V4_FEATURE,
+        0
+    );
+    assert_eq!(
+        no_tone_v5(preview_features(&s4_adj)) & PRESENCE_V3_FEATURE,
+        0
+    );
+    assert!(needs_feature_pipeline(&s4_adj));
     let mut layer = local_profile(json!({"clarity": 40}));
     layer["clarityVersion"] = json!(3);
     let adjustments = get_all_adjustments_from_json(&layer, true, Some(1));
@@ -23173,6 +23208,50 @@ fn tone_version_28_windows_match_whole_renders() {
     }
 }
 
+/// Structure version 4 matches whole renders byte for byte from windows over
+/// the texture limit (both RAW and sRGB inputs).
+#[test]
+#[ignore = "requires a native GPU; Structure version 4 over the texture limit from windows"]
+fn structure_version_4_windows_match_whole_renders() {
+    let context = context();
+    let (width, height) = (3100, 2290);
+    let source = chunk_test_source(width, height);
+    let limit = 2900;
+    let limited = limited_context(&context, limit);
+    for (is_raw, profile) in [
+        (true, json!({"structure": 100, "structureVersion": 4})),
+        (false, json!({"structure": -80, "structureVersion": 4})),
+    ] {
+        let adjustments = get_all_adjustments_from_json(&profile, is_raw, Some(2));
+        assert!(structure_v4(&adjustments.uniforms), "{profile}");
+        let margin = render_window_margin(&adjustments.uniforms, width, height);
+        let whole_photo = Roi {
+            x: 0,
+            y: 0,
+            width,
+            height,
+        };
+        let windows = plan_render_windows(width, height, whole_photo, limit, margin).unwrap();
+        assert!(windows.len() >= 2, "{profile}: {} windows", windows.len());
+        let render = |context: &GpuContext| {
+            chunk_test_render(
+                context,
+                &source,
+                &profile,
+                is_raw,
+                RenderOutputPrecision::SixteenBit,
+                None,
+            )
+            .unwrap()
+        };
+        let (whole, windowed) = (render(&context), render(&limited));
+        assert!(
+            whole.as_bytes() == windowed.as_bytes(),
+            "{profile} is_raw={is_raw}: the windowed render differs"
+        );
+    }
+}
+
 /// Tone version 27's raised Shadows reads level fields blurred over 60 ×
 /// short side / 1080 pixels, further than the large blur: windows carry that
 /// reach (`render_window_margin`) and render byte for byte the whole render,
@@ -23390,6 +23469,9 @@ fn clarity_version_2_joins_tiles_exactly() {
         (3, json!({"clarity": 80, "clarityVersion": 3})),
         (1, json!({"structure": 80, "structureVersion": 3})),
         (3, json!({"structure": 80, "structureVersion": 3})),
+        // Structure version 4's level fields and 7 × 7 fine kernel.
+        (1, json!({"structure": 80, "structureVersion": 4})),
+        (3, json!({"structure": 80, "structureVersion": 4})),
         // Version 4's block field, also with Dehaze reading the colour.
         (1, json!({"clarity": 80, "clarityVersion": 4})),
         (3, json!({"clarity": 80, "clarityVersion": 4})),
@@ -23576,6 +23658,194 @@ fn presence_version_3_cuts_rims_at_strong_edges() {
         .max()
         .unwrap();
     assert!(diff <= 1, "lowered Clarity renders as version 2: {diff}");
+}
+
+/// Structure version 4 (TEX1): fixed-in-pixels two-scale level-field high-pass.
+/// Checks: (a) key alone is bit-identical to neutral; (b) strong 5 EV edge
+/// keeps dark-side rim tiny at both +100 and −100 while changing texture on
+/// both sides; (c) identical gain on a fixed-pixel 16 px sine across image
+/// widths; (d) display and export pipelines match, and combining Structure v4
+/// with Clarity v5 and raised Shadows v28 renders without clobbering their
+/// blurs.
+#[test]
+#[ignore = "requires a native GPU; Structure version 4 equivalence and invariance"]
+fn structure_version_4_fixed_pixel_halo_free_and_coexists() {
+    let context = context();
+    let grey = |ev: f32| {
+        let v = 2.0f32.powf(ev);
+        image::Rgb([v, v, v])
+    };
+    // 1. Fixed-in-pixels size invariance on a 16 px sine wave at 512 vs 1024 px wide.
+    let sine_amp = |w: u32, h: u32, structure: f64| -> f64 {
+        let src = DynamicImage::ImageRgb32F(ImageBuffer::from_fn(w, h, |x, _| {
+            let phase = std::f32::consts::TAU * (x as f32 + 0.5) / 16.0;
+            grey(-2.4 + 0.25 * phase.sin())
+        }));
+        let out = chunk_test_render(
+            &context,
+            &src,
+            &json!({"structure": structure, "structureVersion": 4, "renderVersion": 26}),
+            false,
+            RenderOutputPrecision::SixteenBit,
+            None,
+        )
+        .unwrap()
+        .into_rgb16();
+        let (mut sum_s, mut sum_c, mut n) = (0.0f64, 0.0f64, 0usize);
+        for y in h / 4..3 * h / 4 {
+            for x in w / 4..3 * w / 4 {
+                let p = out.get_pixel(x, y)[0] as f64 / 65535.0;
+                let ph = std::f64::consts::TAU * (x as f64 + 0.5) / 16.0;
+                sum_s += p * ph.sin();
+                sum_c += p * ph.cos();
+                n += 1;
+            }
+        }
+        2.0 * (sum_s * sum_s + sum_c * sum_c).sqrt() / n as f64
+    };
+    let base_small = sine_amp(512, 256, 0.0);
+    let base_large = sine_amp(1024, 512, 0.0);
+    for s in [100.0, -100.0] {
+        let g_small = sine_amp(512, 256, s) / base_small;
+        let g_large = sine_amp(1024, 512, s) / base_large;
+        assert!(
+            (g_small - g_large).abs() < 0.02,
+            "Structure v4 {s}: size-dependent gain {g_small:.4} vs {g_large:.4}"
+        );
+    }
+
+    // 2. Neutrality, 5 EV edge cleanliness, display == export, and combined tools.
+    let step = DynamicImage::ImageRgb32F(ImageBuffer::from_fn(512, 256, |x, _| {
+        grey(if x < 256 { -6.0 } else { -1.0 })
+    }));
+    let neutral = chunk_test_render(
+        &context,
+        &step,
+        &json!({"renderVersion": 26}),
+        false,
+        RenderOutputPrecision::SixteenBit,
+        None,
+    )
+    .unwrap()
+    .into_rgb16();
+    let v4_zero = chunk_test_render(
+        &context,
+        &step,
+        &json!({"structureVersion": 4, "renderVersion": 26}),
+        false,
+        RenderOutputPrecision::SixteenBit,
+        None,
+    )
+    .unwrap()
+    .into_rgb16();
+    assert_eq!(
+        neutral.as_raw(),
+        v4_zero.as_raw(),
+        "structureVersion 4 at 0 changed pixels"
+    );
+
+    // Dark side of a 5 EV step stays nearly flat (no dark rim) at ±100.
+    for s in [100, -100] {
+        let out = chunk_test_render(
+            &context,
+            &step,
+            &json!({"structure": s, "structureVersion": 4, "renderVersion": 26}),
+            false,
+            RenderOutputPrecision::SixteenBit,
+            None,
+        )
+        .unwrap()
+        .into_rgb16();
+        let far = out.get_pixel(64, 128)[0] as i32;
+        let max_dev = (200..253)
+            .map(|x| (out.get_pixel(x, 128)[0] as i32 - far).abs())
+            .max()
+            .unwrap();
+        assert!(
+            max_dev < 400,
+            "Structure v4 {s}: dark-side 5 EV edge halo {max_dev} 16-bit codes (far {far})"
+        );
+    }
+
+    let combined = json!({
+        "structure": 80,
+        "structureVersion": 4,
+        "clarity": 40,
+        "clarityVersion": 5,
+        "shadows": 60,
+        "toneVersion": 28,
+        "renderVersion": 26,
+    });
+    let step_levels: Vec<f32> = (0..256)
+        .flat_map(|_| {
+            (0..512).map(|x| {
+                let base = if x < 256 { -6.0f32 } else { -1.0f32 };
+                let wave = 0.25 * (std::f32::consts::TAU * x as f32 / 16.0).sin();
+                2.0f32.powf(base + wave)
+            })
+        })
+        .collect();
+    let view = grey_texture(&context, 512, 256, &step_levels);
+    let processor = GpuProcessor::new(context.clone(), 512, 256).unwrap();
+    let adjustments = get_all_adjustments_from_json(&combined, true, None);
+    let mut no_structure = combined.clone();
+    no_structure["structure"] = json!(0);
+    let zero_adj = get_all_adjustments_from_json(&no_structure, true, None);
+    let RenderedPixels::U8(zero_pix) = readback_pixels(
+        &processor,
+        &view,
+        (512, 256),
+        *zero_adj,
+        &[],
+        RenderOutputPrecision::EightBit,
+        ReadbackShader::Export,
+    ) else {
+        panic!("expected 8-bit export pixels");
+    };
+    let RenderedPixels::U8(exp_pix) = readback_pixels(
+        &processor,
+        &view,
+        (512, 256),
+        *adjustments.clone(),
+        &[],
+        RenderOutputPrecision::EightBit,
+        ReadbackShader::Export,
+    ) else {
+        panic!("expected 8-bit export pixels");
+    };
+    let effect = exp_pix
+        .iter()
+        .zip(&zero_pix)
+        .map(|(&a, &b)| a.abs_diff(b))
+        .max()
+        .unwrap_or(0);
+    assert!(
+        effect >= 5,
+        "Structure v4 +80 should change textured pixels noticeably (got max diff {effect})"
+    );
+    for shader in [ReadbackShader::Preview, ReadbackShader::Display] {
+        let RenderedPixels::U8(prv_pix) = readback_pixels(
+            &processor,
+            &view,
+            (512, 256),
+            *adjustments.clone(),
+            &[],
+            RenderOutputPrecision::EightBit,
+            shader,
+        ) else {
+            panic!("expected 8-bit preview pixels");
+        };
+        let max_diff = exp_pix
+            .iter()
+            .zip(&prv_pix)
+            .map(|(&a, &b)| a.abs_diff(b))
+            .max()
+            .unwrap_or(0);
+        assert!(
+            max_diff <= 1,
+            "Structure v4 + Clarity v5 + Shadows v28 8-bit export vs {shader:?} max diff {max_diff} (expected <= 1 for export dither)"
+        );
+    }
 }
 
 /// Clarity version 4 takes its base's large-scale level from 4 × 4-pixel

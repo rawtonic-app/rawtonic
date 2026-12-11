@@ -112,6 +112,10 @@ override HSL_V2: bool = false;
 // `apply_structure_v3`), for the same reason (gpu_processing.rs
 // `PRESENCE_V3_FEATURE`).
 override PRESENCE_V3: bool = false;
+// Structure version 4 (`apply_structure_v4`), compiled only for recipes that
+// use it so older recipes keep their bits (gpu_processing.rs
+// `STRUCTURE_V4_FEATURE`).
+override STRUCTURE_V4: bool = false;
 // Lowered Dehaze of `dehazeVersion` 2 (`apply_dehaze_lower_v2`), for the
 // same reason (gpu_processing.rs `DEHAZE_V2_FEATURE`).
 override DEHAZE_V2: bool = false;
@@ -439,7 +443,8 @@ struct GlobalAdjustments {
     // The recipe's Vibrance (`vibranceVersion`): 1 apply_creative_color's
     // HSV-weighted mix, 2 apply_vibrance_v2.
     vibrance_version: u32,
-    // The recipe's Structure (`structureVersion`): 3 the fine band against
+    // The recipe's Structure (`structureVersion`): 4 fixed-in-pixels two-scale
+    // level-field high-pass (`apply_structure_v4`), 3 the fine band against
     // structure3_base (`apply_structure_v3`), older ones against the plain
     // small blur.
     structure_version: u32,
@@ -571,6 +576,9 @@ struct AllAdjustments {
 // edge_gate.wgsl): 1 where it stays shut, 0 where it may open (also the
 // placeholder bound when no gate was made).
 @group(0) @binding(42) var edge_gate_texture: texture_2d<f32>;
+// Structure version 4's medium-scale level fields (`clarity_base::TEXTURE_LEVEL_SHAPE`,
+// σ 17 px in source pixels; 1×1×1 placeholder when inactive).
+@group(0) @binding(43) var texture_levels_texture: texture_2d_array<f32>;
 @group(0) @binding(18) var relight_depth_texture: texture_2d<f32>;
 @group(0) @binding(19) var relight_camera_texture: texture_2d<f32>;
 @group(0) @binding(20) var relight_scene_texture: texture_2d<f32>;
@@ -7320,6 +7328,130 @@ fn apply_structure_v3(
     return mix(color_linear, color_linear * exp2(band * amount), noise_floor);
 }
 
+// Structure version 4 (`STRUCTURE_V4`, `apply_structure_v4`): fixed-in-pixels
+// two-scale edge-aware high-pass (fine σ 1.23 px + medium σ 17 px level
+// fields from `texture_levels_texture`), evaluated at the post-detail pixel
+// luminance so luminance noise reduction is not undone and dark high-ISO
+// photos keep full range (floor 2^−11, noise floor scaled by baseline
+// exposure). Notes: benchmark-results/tex1-2026-12-11.
+const TEX_V4_FLOOR: f32 = 0.00048828125;
+const TEX_V4_CLIP: f32 = 1.5;
+const TEX_V4_EDGE: f32 = 1.2;
+const TEX_V4_LEVEL_LO: f32 = -11.0;
+const TEX_V4_LEVEL_STEP: f32 = 0.5;
+const TEX_V4_LEVELS: u32 = 31u;
+const TEX_V4_SIGMA1: f32 = 1.23;
+const TEX_V4_W1: f32 = 0.11;
+const TEX_V4_W2: f32 = 0.62;
+// Amounts map structure_amount_v2(±100)/SCALES.structure (+29.5/125 = +0.236
+// and −41.0/125 = −0.328) to the calibrated raising / lowering factors
+// (+1.15 / −1.00).
+const STRUCTURE4_GAIN_RAISE: f32 = 1.15 / 0.236;
+const STRUCTURE4_GAIN_LOWER: f32 = 1.00 / 0.328;
+
+fn tex_v4_psi(x: f32) -> f32 {
+    let t = x / TEX_V4_EDGE;
+    return TEX_V4_CLIP * tanh(clamp(x / TEX_V4_CLIP, -9.0, 9.0)) * exp(-0.5 * t * t);
+}
+
+fn tex_v4_input_log_luma(c: vec3<f32>, is_raw: u32) -> f32 {
+    var lin = clamp(c, vec3<f32>(-65504.0), vec3<f32>(65504.0));
+    if (is_raw != 1u) {
+        let s = max(lin, vec3<f32>(0.0));
+        lin = select(pow((s + 0.055) / 1.055, vec3<f32>(2.4)), s / 12.92, s <= vec3<f32>(0.04045));
+    }
+    return log2(max(get_luma(lin), 0.0001) + TEX_V4_FLOOR);
+}
+
+fn tex_v4_block_step(radius: u32) -> u32 {
+    let q = (radius * 2u) / 8u;
+    if (q <= 1u) { return 1u; }
+    if (q <= 3u) { return 2u; }
+    if (q <= 7u) { return 4u; }
+    if (q <= 15u) { return 8u; }
+    return 16u;
+}
+
+fn tex_v4_level_at(p: vec2<i32>, k: i32, step: u32) -> f32 {
+    let f = f32(step);
+    let origin = vec2<f32>(
+        f32(adjustments.source_window.x / step),
+        f32(adjustments.source_window.y / step)
+    );
+    let u = (vec2<f32>(p) + vec2<f32>(0.5)) / f - vec2<f32>(0.5) - origin;
+    let b = floor(u);
+    let t = u - b;
+    let last = vec2<i32>(textureDimensions(texture_levels_texture)) - vec2<i32>(1);
+    let b0 = clamp(vec2<i32>(b), vec2<i32>(0), last);
+    let b1 = clamp(vec2<i32>(b) + vec2<i32>(1), vec2<i32>(0), last);
+    let v00 = textureLoad(texture_levels_texture, b0, k, 0).r;
+    let v10 = textureLoad(texture_levels_texture, vec2<i32>(b1.x, b0.y), k, 0).r;
+    let v01 = textureLoad(texture_levels_texture, vec2<i32>(b0.x, b1.y), k, 0).r;
+    let v11 = textureLoad(texture_levels_texture, b1, k, 0).r;
+    return mix(mix(v00, v10, t.x), mix(v01, v11, t.x), t.y);
+}
+
+fn apply_structure_v4(
+    color_linear: vec3<f32>,
+    abs_coord: vec2<i32>,
+    amount: f32,
+    is_raw: u32,
+    exposure_gain: f32
+) -> vec3<f32> {
+    if (amount == 0.0) {
+        return color_linear;
+    }
+    let luma = max(get_luma(color_linear), 0.0001);
+    let l_post = log2(luma + TEX_V4_FLOOR);
+    let detail_scale = select(1.0, adjustments.global.detail_scale, adjustments.global.detail_scale > 0.0);
+
+    // Medium scale (σ = 17 px in source pixels) from the cached level fields.
+    let r2 = u32(max(floor(34.0 * detail_scale + 0.5), 1.0));
+    let step = tex_v4_block_step(r2);
+    let tf = clamp((l_post - TEX_V4_LEVEL_LO) / TEX_V4_LEVEL_STEP, 0.0, f32(TEX_V4_LEVELS - 1u));
+    let k0 = min(i32(floor(tf)), i32(TEX_V4_LEVELS) - 2);
+    let w_lvl = tf - f32(k0);
+    let g0 = TEX_V4_LEVEL_LO + f32(k0) * TEX_V4_LEVEL_STEP;
+    let g1 = g0 + TEX_V4_LEVEL_STEP;
+    let d2 = -mix(
+        tex_v4_level_at(abs_coord, k0, step) - tex_v4_psi(l_post - g0),
+        tex_v4_level_at(abs_coord, k0 + 1, step) - tex_v4_psi(l_post - g1),
+        w_lvl
+    );
+
+    // Fine scale (σ = 1.23 px in source pixels), exact ψ over the 7 × 7
+    // neighbourhood of the input, skipping the centre tap (whose ψ(0) = 0)
+    // so removed sensor noise at the centre pixel is not put back.
+    var d1 = 0.0;
+    let sigma1 = TEX_V4_SIGMA1 * detail_scale;
+    if (sigma1 >= 0.25) {
+        let reach = min(i32(ceil(2.5 * sigma1)), 3);
+        let inv2s2 = 0.5 / (sigma1 * sigma1);
+        let win_lo = vec2<i32>(adjustments.source_window.xy);
+        let win_hi = win_lo + vec2<i32>(textureDimensions(input_texture)) - vec2<i32>(1);
+        var sum = 0.0;
+        var wsum = 1.0;
+        for (var dy = -reach; dy <= reach; dy = dy + 1) {
+            for (var dx = -reach; dx <= reach; dx = dx + 1) {
+                if (dx == 0 && dy == 0) {
+                    continue;
+                }
+                let r2_px = f32(dx * dx + dy * dy);
+                let w = exp(-r2_px * inv2s2);
+                wsum += w;
+                let q = clamp(abs_coord + vec2<i32>(dx, dy), win_lo, win_hi);
+                let lq = tex_v4_input_log_luma(load_input(q).rgb, is_raw);
+                sum += w * tex_v4_psi(lq - l_post);
+            }
+        }
+        d1 = -(sum / wsum);
+    }
+
+    let band = 2.0 * tanh((TEX_V4_W1 * d1 + TEX_V4_W2 * d2) * 0.5);
+    let noise_floor = smoothstep(0.0, 0.004, luma * exposure_gain * exp2(adjustments.global.baseline_exposure));
+    return mix(color_linear, color_linear * exp2(band * amount), noise_floor);
+}
+
 fn sharpen_perc(c: vec3<f32>, is_raw: u32) -> f32 {
     let y = max(get_luma(c), 0.0);
     if (is_raw == 1u) { return sqrt(y); }
@@ -13468,9 +13600,12 @@ fn main(
     // Structure works on fine detail (the small blur), Clarity on the medium
     // scale (the large blur), as in Capture One and Lightroom.
     let exposure_gain = exp2(t_exposure);
-    if (PRESENCE_V3 && adjustments.global.structure_version >= 3u) {
+    if (PRESENCE_V3 && adjustments.global.structure_version == 3u) {
         locally_contrasted_rgb = apply_structure_v3(locally_contrasted_rgb, vec2<i32>(id.xy), scale,
             band_amount(t_structure, STRUCTURE_GAIN_RAISE, STRUCTURE_GAIN_LOWER), exposure_gain);
+    } else if (STRUCTURE_V4 && adjustments.global.structure_version >= 4u) {
+        locally_contrasted_rgb = apply_structure_v4(locally_contrasted_rgb, absolute_coord_i,
+            band_amount(t_structure, STRUCTURE4_GAIN_RAISE, STRUCTURE4_GAIN_LOWER), is_raw, exposure_gain);
     } else {
         locally_contrasted_rgb = apply_band_contrast(locally_contrasted_rgb, clarity_blurred,
             band_amount(t_structure, STRUCTURE_GAIN_RAISE, STRUCTURE_GAIN_LOWER), is_raw, exposure_gain);
