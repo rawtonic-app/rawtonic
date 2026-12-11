@@ -73,11 +73,17 @@ class Decide(unittest.TestCase):
 
     def test_edit_window_on_the_change_measure_is_named(self):
         res = self.full("exph")
-        w = dict(window(3.0, 5.5), measure="change")
+        w = dict(window(3.0, 5.5), measure="change", grew=2.2)
         res[("p0", "exph")] = summ(worse=[w])
         v, f, _, _ = self.run_gate(res, self.full("exph"))
         self.assertEqual(v, logic.FAIL)
         self.assertIn("p0/exph: 1 whole change-measure window", f[0])
+
+    def test_edit_window_counts_by_the_smaller_growth(self):
+        # change measure +2.5, absolute only +1.9 (SHC2's h2_office208): not a regression
+        res = self.full("exph")
+        res[("p0", "exph")] = summ(worse=[dict(window(2.0, 4.5), measure="change", grew=1.9)])
+        self.assertEqual(self.run_gate(res, self.full("exph"))[:2], (logic.PASS, []))
 
     def test_edit_median_drift_fails_only_when_both_measures_drift(self):
         base = self.full("exph", chg_median=1.0)

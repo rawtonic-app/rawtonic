@@ -148,14 +148,16 @@ def decide(photos, ids, results, base, partial=False):
         b = base[k]
         groups = {}
         for w in r.get("worse_windows", []):
-            if w["new"] - w["base"] > WINDOW_REGRESSION:
+            if grew(w) > WINDOW_REGRESSION:
                 groups.setdefault((w["kind"], bool(w.get("ref_clipped"))), []).append(w)
         for (kind, clipped), ws in sorted(groups.items()):
-            w = max(ws, key=lambda x: x["new"] - x["base"])
-            chg = " change-measure" if w.get("measure") == "change" else ""
-            msg = (f"{k[0]}/{k[1]}: {len(ws)} {KIND[kind]}{chg} window{'s' if len(ws) > 1 else ''} more than "
-                   f"{WINDOW_REGRESSION} dE00 further from Camera Raw, worst ({w.get('py', w['y'])},{w.get('px', w['x'])}) "
-                   f"{w['base']:.2f} -> {w['new']:.2f} (+{w['new'] - w['base']:.2f})")
+            w = max(ws, key=grew)
+            chg = w.get("measure") == "change"
+            msg = (f"{k[0]}/{k[1]}: {len(ws)} {KIND[kind]}{' change-measure' if chg else ''} "
+                   f"window{'s' if len(ws) > 1 else ''} more than {WINDOW_REGRESSION} dE00 further from Camera Raw"
+                   f"{' on both measures' if chg else ''}, worst ({w.get('py', w['y'])},{w.get('px', w['x'])}) "
+                   f"{w['base']:.2f} -> {w['new']:.2f} (+{grew(w):.2f}"
+                   + (" counted: the smaller of the change and absolute growth" if chg else "") + ")")
             soft = clipped or r.get("unregistered") is not None
             (warnings if soft else failures).append(msg + (" [reference clipped]" if clipped else "") + _unreg(r))
         for sp in r.get("spots", []):
@@ -209,6 +211,12 @@ def decide(photos, ids, results, base, partial=False):
     else:
         verdict = PASS
     return verdict, failures, warnings, notes
+
+
+def grew(w):
+    """How much a worse window counts: for an edit the smaller of its growth on the change and the absolute
+    measure (`measure.worse_windows`), else its growth."""
+    return w.get("grew", w["new"] - w["base"])
 
 
 def clip_more(s):

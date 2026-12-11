@@ -363,7 +363,7 @@ def measure_photo(job):
             s["spots"] = [x for x in sp if x["kind"] == "worse"] + [x for x in sp if x["kind"] == "better"][:20]
             s["better_spots"] = sum(x["kind"] == "better" for x in sp)
             shots = [(w, w["py"], w["px"], win, f"{w['kind']}_{w['y']}_{w['x']}", w["new"], w["base"])
-                     for w in ww if w["new"] - w["base"] > logic.WINDOW_REGRESSION][:3]
+                     for w in ww if logic.grew(w) > logic.WINDOW_REGRESSION][:3]
             shots += [(sp, sp["py"] + sp["h"] // 2 - win // 2, sp["px"] + sp["w"] // 2 - win // 2, win,
                        f"spot_{sp['py']}_{sp['px']}", None, None)
                       for sp in s["spots"] if sp["kind"] == "worse"][:2]
@@ -407,7 +407,7 @@ def write_report(path, head, verdict, failures, warnings, notes, results, base, 
     rows = []
     for k, r in results.items():
         for w in r.get("worse_windows", []):
-            rows.append((w["new"] - w["base"], k, w))
+            rows.append((L.grew(w), k, w))
     rows.sort(key=lambda t: -t[0])
     lines += ["", "## Worst windows (this change minus baseline, dE00; edits on the change measure)", "",
               "| Δ | photo / edit | kind | window (row, col px) | baseline | now | ref. clipped | crop |",

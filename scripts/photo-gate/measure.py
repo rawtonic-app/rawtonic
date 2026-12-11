@@ -404,7 +404,7 @@ def _mean(x, m):
 
 
 def worse_windows(base_w, new_w, limit=0.5, prefix=""):
-    """Every window whose dE00 grew by more than `limit`, worst first (the verdict judges all of them).
+    """Every window whose dE00 grew by more than `limit` (`grew`), worst first (the verdict judges all of them).
     prefix "" compares the absolute windows. prefix "chg_" judges an edit (`measure` "change"): a window counts
     by the smaller of its growth on the change measure and on the absolute measure, so it is worse only where the
     slider's effect AND the photo moved away from Camera Raw. The change measure alone would also charge an
@@ -420,8 +420,9 @@ def worse_windows(base_w, new_w, limit=0.5, prefix=""):
         for y, x in zip(ys, xs):
             out.append({"kind": kind, "measure": "change" if prefix else "absolute", "y": int(y), "x": int(x),
                         "base": float(base_w[prefix + kind][y, x]), "new": float(new_w[prefix + kind][y, x]),
+                        "grew": float(d[y, x]),
                         "ref_clipped": bool(new_w[prefix + "refclip"][y, x] or base_w[prefix + "refclip"][y, x])})
-    out.sort(key=lambda w: w["base"] - w["new"])
+    out.sort(key=lambda w: -w["grew"])
     return out
 
 
