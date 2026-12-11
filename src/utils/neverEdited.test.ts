@@ -12,7 +12,16 @@ import {
 import { cameraLensRequest, newSaved, savedSourceFrame, withNeverEditedDefaults } from './neverEdited';
 
 it('gives a never-edited RAW its defaults but keeps versions its recipe states', async () => {
-  const camera = async () => ({ params: { k1: 0.1 } as unknown as Adjustments['lensDistortionParams'] });
+  // As get_camera_lens_profile answers a never-edited request
+  // (`embedded_lens::never_edited_lens`): the export default's settings.
+  const camera = async () => ({
+    settings: {
+      lensCorrectionMode: 'camera',
+      lensDistortionParams: { k1: 0.1 } as unknown as Adjustments['lensDistortionParams'],
+      cameraCaVersion: CAMERA_CA_VERSION,
+      cameraGeometryVersion: CAMERA_GEOMETRY_VERSION
+    } as Partial<Adjustments>
+  });
   const fresh = await withNeverEditedDefaults({ ...INITIAL_ADJUSTMENTS }, null, true, camera);
   expect([fresh.fringeVersion, fresh.autoCaVersion, fresh.lensCorrectionMode]).toEqual([
     FRINGE_VERSION,
@@ -80,7 +89,6 @@ it('starts a never-edited RAW without camera data on the lensfun default its exp
     lensProfileFor: '["auto","Canon","Canon RF 24-105mm F4L IS USM",{"k1":0.01}]'
   } as Partial<Adjustments>;
   const opened = await withNeverEditedDefaults({ ...INITIAL_ADJUSTMENTS }, null, true, async () => ({
-    params,
     settings: lensfun
   }));
   expect(opened).toMatchObject(lensfun);
@@ -101,7 +109,6 @@ it('takes the camera versions the export default read, not the ones it asked for
     cameraGeometryVersion: 10
   } as Partial<Adjustments>;
   const opened = await withNeverEditedDefaults({ ...INITIAL_ADJUSTMENTS }, null, true, async () => ({
-    params,
     settings
   }));
   expect(opened).toMatchObject(settings);

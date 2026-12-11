@@ -21,11 +21,10 @@ import { followsDefaults, withDevelopDefaults, type ResolvedDefaults } from './d
  * export starts with: the recipe settings
  * `embedded_lens::apply_default_checked` writes (the camera's data with the
  * versions read, or a lensfun profile with its `lensProfileFor`;
- * `never_edited_lens`). */
-export type CameraLens = {
-  params: Adjustments['lensDistortionParams'];
-  settings?: Partial<Adjustments>;
-} | null;
+ * `never_edited_lens`) as its `settings`, the only shape the command
+ * answers that request with (`CameraLensProfile::read`: none at all
+ * without either). */
+export type CameraLens = { settings: Partial<Adjustments> } | null;
 
 /** Whether a saved recipe is one of a photograph never edited (none, or one
  * without a lens mode at all: a batch paste or Auto filled it). */
@@ -50,20 +49,12 @@ export function applyNeverEditedDefaults(
   const isNew = newSaved(saved);
   recipe.fringeVersion ??= isNew ? FRINGE_VERSION : KEYLESS_EDIT_FRINGE_VERSION;
   recipe.autoCaVersion ??= isNew ? AUTO_CA_VERSION : KEYLESS_EDIT_AUTO_CA_VERSION;
-  if (camera?.settings) {
+  if (camera) {
     // The export default's own settings as they are: the camera's data at
     // the versions it read (offline at most those its previews hold), or a
     // lensfun profile (an EOS R CR3 with an exactly named lens, a listed
     // compact) resolved for that lens, so an edit keeps it.
     Object.assign(recipe, camera.settings);
-  } else if (camera?.params) {
-    recipe.lensCorrectionMode = 'camera';
-    recipe.lensDistortionParams = camera.params;
-    // With the camera's data the CA and geometry versions it was read with
-    // (`savedCameraVersions`), as embedded_lens.rs.
-    const versions = savedCameraVersions(saved);
-    recipe.cameraCaVersion = versions.caVersion;
-    recipe.cameraGeometryVersion = versions.geometryVersion;
   }
   return recipe;
 }
