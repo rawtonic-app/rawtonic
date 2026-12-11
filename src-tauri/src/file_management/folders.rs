@@ -167,7 +167,7 @@ fn excluded_for_counts(root: &Path, counted: bool) -> HashSet<PathBuf> {
 }
 
 /// When browsing the session root, omit the app's internal directories and
-/// keep Trash as a separate source. This is the same scope as the folder badge.
+/// keep Trash and Output as separate sources. This is the same scope as the folder badge.
 pub(super) fn session_root_exclusion(root: &Path) -> impl Fn(&Path) -> bool + '_ {
     let is_session_root = root
         .join(rawtonic_catalog::layout::SESSION_MANIFEST)
@@ -183,10 +183,11 @@ pub(super) fn session_root_exclusion(root: &Path) -> impl Fn(&Path) -> bool + '_
         let Some(first) = parts.next() else {
             return false;
         };
-        // The internal directory names also filtered in sessionFolders.ts.
+        // Internal directory names are also filtered in sessionFolders.ts; Trash
+        // and Output remain visible there as separate sources.
         matches!(
             first.to_str(),
-            Some("Trash" | "masks" | "previews" | "smart-previews")
+            Some("Trash" | "Output" | "masks" | "previews" | "smart-previews")
         ) || first.to_string_lossy().starts_with('.')
             || parts.any(|part| part.to_string_lossy().starts_with('.'))
     }
@@ -359,7 +360,13 @@ mod tests {
         fs::create_dir_all(session.join("Capture")).unwrap();
         fs::write(session.join("session.json"), "{}").unwrap();
         fs::write(session.join("session.sqlite"), "").unwrap();
-        fs::write(session.join("Capture/a.dng"), "").unwrap();
+        for name in ["a.dng", "b.dng", "c.dng", "d.dng"] {
+            fs::write(session.join("Capture").join(name), "").unwrap();
+        }
+        fs::create_dir_all(session.join("Output")).unwrap();
+        for name in ["a.jpg", "b.jpg"] {
+            fs::write(session.join("Output").join(name), "").unwrap();
+        }
         fs::create_dir_all(session.join("Trash/Capture")).unwrap();
         fs::write(session.join("Trash/Capture/trashed.dng"), "").unwrap();
         fs::create_dir_all(session.join("masks")).unwrap();
@@ -368,6 +375,7 @@ mod tests {
         assert!(!excluded(&session.join("Capture/a.dng")));
         assert!(excluded(&session.join("masks/brush.png")));
         assert!(excluded(&session.join("Trash/Capture/trashed.dng")));
+        assert!(excluded(&session.join("Output/a.jpg")));
         assert!(excluded(&session.join("Capture/.hidden/a.jpg")));
         assert!(!session_root_exclusion(&session.join("Trash"))(
             &session.join("Trash/Capture/trashed.dng")
@@ -379,12 +387,28 @@ mod tests {
         let path = |p: &Path| p.to_string_lossy().into_owned();
         let tree = get_folder_tree_sync(path(&session), vec![path(&session)], false).unwrap();
         let capture = tree.children.iter().find(|c| c.name == "Capture").unwrap();
-        assert_eq!(capture.image_count, 1);
-        assert_eq!(capture.direct_image_count, 1);
-        assert_eq!(tree.image_count, 1);
+        assert_eq!(capture.image_count, 4);
+        assert_eq!(capture.direct_image_count, 4);
+        assert_eq!(tree.image_count, 4);
         assert_eq!(tree.direct_image_count, 0);
         let trash = tree.children.iter().find(|c| c.name == "Trash").unwrap();
         assert_eq!(trash.image_count, 1);
+        let output = session.join("Output");
+        let listed = |root: &Path| {
+            let excluded = session_root_exclusion(root);
+            rawtonic_export::sidecars::sources_with_copies(root)
+                .into_iter()
+                .filter(|(image, _)| !excluded(image))
+                .count()
+        };
+        assert_eq!(listed(&session), 4);
+        assert_eq!(listed(&output), 2);
+        assert_eq!(
+            get_folder_tree_sync(path(&output), vec![], false)
+                .unwrap()
+                .image_count,
+            2
+        );
 
         let plain_tree = get_folder_tree_sync(path(&plain), vec![path(&plain)], false).unwrap();
         assert_eq!(
