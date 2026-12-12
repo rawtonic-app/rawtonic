@@ -1260,8 +1260,11 @@ mod tests {
         // pixel at the block step 1 = 470.8 MiB, more than the blur cache's
         // whole budget (256 MiB, `gpu_processing::BLUR_CACHE_BYTES`).
         assert_eq!(TEXTURE_LEVEL_SHAPE.levels, 31);
-        assert_eq!(field_texture_bytes((2304, 1728), 31), 493_682_688);
-        assert!(493_682_688 > 256 << 20);
+        let frame = field_texture_bytes((2304, 1728), 31);
+        assert_eq!(frame, 493_682_688);
+        // `gpu_processing::BLUR_CACHE_BYTES`.
+        let budget = 256 * 1024 * 1024;
+        assert!(frame > budget, "{frame} is not above {budget}");
         // A block step twice as coarse holds a quarter of it (1, 2, 4, 8 at
         // the radii the whole-frame fields of the app's previews are made at).
         assert_eq!(field_texture_bytes((1152, 864), 31), 123_420_672);
