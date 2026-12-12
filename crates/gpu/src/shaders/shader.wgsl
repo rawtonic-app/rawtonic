@@ -7290,7 +7290,7 @@ fn apply_band_contrast_log_v5(
 // benchmark-results/cldz1-2026-12-11 CLM-AT, cldm1-2026-12-11). A gain in EV
 // on the scene-linear colour after Exposure, of three terms on the pixel's
 // log luminance e and its fields (clarity_lower.wgsl, `clarity_lower_texture`):
-//   the fine band   −a₁ · h · 2 tanh((e − B₁) / 2)   (B₁: guided filter, 0.8 %)
+//   the fine band   −a₁ · h · 2 tanh((e − B₁) / 2)   (B₁: guided filter, 1.2 %)
 //   the coarse band −a₂ · h · 2 tanh((B₁ − B₂) / 2)  (B₂: guided filter, 2.5 %)
 //   the glow        log2 G(2^e) − G(e), faded in above L* 4–20 (G: 1 % Gaussian)
 // with amounts by the pixel's display lightness L* (the default tone curve of
@@ -7307,16 +7307,16 @@ fn apply_band_contrast_log_v5(
 // benchmark-results/cldm1-2026-12-11).
 const CLARITY_LOWER_TAU: vec2<f32> = vec2<f32>(45.0, 30.0);
 const CLARITY_LOWER_FROM: f32 = 12.0;
-const CLARITY_LOWER_K50: vec3<f32> = vec3<f32>(0.679435, 0.259682, 0.142419);
-const CLARITY_LOWER_K100: vec3<f32> = vec3<f32>(1.131539, 0.426822, 0.194691);
+const CLARITY_LOWER_K50: vec3<f32> = vec3<f32>(0.645463, 0.259682, 0.142419);
+const CLARITY_LOWER_K100: vec3<f32> = vec3<f32>(1.074962, 0.426822, 0.194691);
 const CLARITY_LOWER_E: vec2<f32> = vec2<f32>(-16.0, 4.0);
 
 // Block side of `clarity_lower_texture` for a photo whose long edge is `long`
-// pixels: the largest power of two up to a quarter of the finer filter's
-// radius (0.8 % of the long edge), at most 16 (clarity_lower.rs `block_step`).
+// pixels: the largest power of two up to a quarter of the block
+// grid span (0.8 % of the long edge), at most 16 (clarity_lower.rs `block_step`).
 fn clarity_lower_step(long: u32) -> u32 {
-    let radius = max(u32(round(0.008 * f32(long))), 1u);
-    let quarter = max(radius / 4u, 1u);
+    let span = max(u32(round(0.008 * f32(long))), 1u);
+    let quarter = max(span / 4u, 1u);
     return min(1u << firstLeadingBit(quarter), 16u);
 }
 
