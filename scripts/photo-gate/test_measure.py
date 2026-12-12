@@ -2,7 +2,6 @@
 skipped without them, so `scripts/check.sh` on a host without the venv still runs test_logic.py).
 Run: <refs>/.venv/bin/python scripts/photo-gate/test_measure.py"""
 import json
-import json
 import sys
 import unittest
 from pathlib import Path
