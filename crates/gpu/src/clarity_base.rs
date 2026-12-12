@@ -218,19 +218,37 @@ impl Params {
     }
 }
 
-/// One input's block field, the parameters it was made with and the large
-/// blur's radius in pixels.
+/// One input's block field, the parameters it was made with, the large
+/// blur's radius in pixels and the GPU bytes its texture holds.
 #[derive(Clone)]
 pub(super) struct Field {
     view: wgpu::TextureView,
     params: Params,
     pixel_radius: u32,
+    bytes: usize,
 }
 
 impl Field {
     pub(super) fn view(&self) -> &wgpu::TextureView {
         &self.view
     }
+
+    /// The GPU bytes of the field's texture: one R32Float texel per block and
+    /// level. The blur cache counts them against its budget
+    /// (`gpu_processing::BlurCache::field_bytes`), so the fields kept with
+    /// the blurs are not memory the budget never sees (TEXMEM1: a level field
+    /// of the app's largest preview reached 471 MiB, more than the whole
+    /// budget, where the base field of one block per pixel is 4 bytes of it).
+    pub(super) fn bytes(&self) -> usize {
+        self.bytes
+    }
+}
+
+/// The GPU bytes of a field texture of `blocks` × `layers` R32Float texels
+/// (the frame's field at the block step 1 is `window` × `levels` texels, one
+/// layer per reference level).
+pub(super) fn field_texture_bytes(blocks: (u32, u32), levels: u32) -> usize {
+    blocks.0 as usize * blocks.1 as usize * levels as usize * 4
 }
 
 /// The weight of the block `i` blocks from a block's centre (`i` = 0 up to
@@ -944,6 +962,7 @@ impl ClarityBasePasses {
             view: field,
             params,
             pixel_radius: radius,
+            bytes: field_texture_bytes((bx, by), 1),
         })
     }
 
@@ -1084,9 +1103,14 @@ impl ClarityBasePasses {
         };
         let (bx, by) = (params.blocks_x, params.blocks_y);
         let (px, py) = params.block_texture_size();
+        // Blocks, rows and field are three textures: a pass reads one and
+        // writes another, as everywhere else in the renderer. Writing the
+        // vertical pass' field into the blocks texture it read first is not a
+        // way to hold one less of them: it moved an export by up to 3253 of
+        // 65535 codes on 0.24 % of its pixels, twice the same SHA (TEXMEM1).
+        // At the one-pixel block step each of the three is as large as the
+        // frame (471 MiB on the app's largest preview of a 100 MP photo).
         let blocks = texture("Clarity Levels Blocks", px, py);
-        let across = texture("Clarity Levels Across", bx, py);
-        let field = texture("Clarity Levels Field", bx, by);
         let buffer = gpu_util::create_buffer_init(
             device,
             &wgpu::util::BufferInitDescriptor {
@@ -1149,6 +1173,8 @@ impl ClarityBasePasses {
             (px, py, 1),
             "clarity levels blocks",
         );
+        let across = texture("Clarity Levels Across", bx, py);
+        let field = texture("Clarity Levels Field", bx, by);
         let blur = |source: &wgpu::TextureView, target: &wgpu::TextureView| {
             device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("Clarity Levels Blur BG"),
@@ -1189,6 +1215,7 @@ impl ClarityBasePasses {
             view: field,
             params,
             pixel_radius: radius,
+            bytes: field_texture_bytes((bx, by), layers),
         })
     }
 }
@@ -1221,6 +1248,31 @@ mod tests {
             form.contains("let level = from_fine - majority * max(from_fine - from_own, 0.0);")
         );
         assert!(!form.contains("let strong ="));
+    }
+
+    /// The blur cache's budget counts the fields by these bytes (TEXMEM1): a
+    /// level field of the app's largest preview of a 100 MP photo, made on
+    /// one-pixel blocks, is larger than the whole budget (`BLUR_CACHE_BYTES`,
+    /// 256 MiB), which is what the field of PR #1503 was not accounted for.
+    #[test]
+    fn field_bytes_are_the_texture_size() {
+        // The app's largest preview: 31 levels of one R32Float texel per
+        // pixel at the block step 1 = 470.8 MiB, more than the blur cache's
+        // whole budget (256 MiB, `gpu_processing::BLUR_CACHE_BYTES`).
+        assert_eq!(TEXTURE_LEVEL_SHAPE.levels, 31);
+        let frame = field_texture_bytes((2304, 1728), 31);
+        assert_eq!(frame, 493_682_688);
+        // `gpu_processing::BLUR_CACHE_BYTES`.
+        let budget = 256 * 1024 * 1024;
+        assert!(frame > budget, "{frame} is not above {budget}");
+        // A block step twice as coarse holds a quarter of it (1, 2, 4, 8 at
+        // the radii the whole-frame fields of the app's previews are made at).
+        assert_eq!(field_texture_bytes((1152, 864), 31), 123_420_672);
+        assert_eq!(field_texture_bytes((576, 432), 31), 30_855_168);
+        assert_eq!(field_texture_bytes((288, 216), 31), 7_713_792);
+        // Version 4's base field: one texel per block, one layer (15.2 MiB
+        // where the level field of the same frame is 470.8 MiB).
+        assert_eq!(field_texture_bytes((2304, 1728), 1), 15_925_248);
     }
 
     /// No texture of the field (version 4's or the level fields) is larger

@@ -68,17 +68,25 @@ struct Params {
     _pad: [u32; 3],
 }
 
-/// One input's gate and the parameters it was made with.
+/// One input's gate, the parameters it was made with and the GPU bytes its
+/// texture holds.
 #[derive(Clone)]
 pub(super) struct Field {
     view: wgpu::TextureView,
     params: Params,
+    bytes: usize,
 }
 
 impl Field {
     /// The gate texture: 1 where the side level stays shut, else 0.
     pub(super) fn view(&self) -> &wgpu::TextureView {
         &self.view
+    }
+
+    /// The GPU bytes of the gate texture (R32Float). The blur cache counts
+    /// them against its budget (`BlurCache::field_bytes`).
+    pub(super) fn bytes(&self) -> usize {
+        self.bytes
     }
 
     /// Whether it was made for an input of `size` and this reach.
@@ -262,7 +270,11 @@ impl EdgeGatePasses {
         );
         #[cfg(test)]
         MADE.with(|made| made.set(made.get() + 1));
-        Field { view: gate, params }
+        Field {
+            view: gate,
+            params,
+            bytes: bx as usize * by as usize * 4,
+        }
     }
 }
 
