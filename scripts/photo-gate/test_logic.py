@@ -6,6 +6,35 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import logic  # noqa: E402
+import series  # noqa: E402
+
+
+class Series(unittest.TestCase):
+    def test_zero_control_is_exact(self):
+        series.verify_own("x", b"abc", b"abc")
+        with self.assertRaisesRegex(ValueError, "changed rendered bytes"):
+            series.verify_own("x", b"abc", b"abd")
+
+    def test_ratchet_per_pair_and_statistic(self):
+        base = {"a/top": [1.1, 2.5], "b/left": [0.1, 0.3]}
+        self.assertEqual(series.decide(base, base), ([], 2))
+        better = {"a/top": [1, 2], "b/left": [0, 0]}
+        self.assertEqual(series.decide(better, base), ([], 0))
+        worse = {"a/top": [1, 2.51], "b/left": [0.11, 0.2]}
+        failures, misses = series.decide(worse, base)
+        self.assertEqual(misses, 1)
+        self.assertEqual(len(failures), 2)
+        with self.assertRaises(ValueError):
+            series.decide({"a/top": [1, 2]}, base)
+
+    def test_step_per_direction(self):
+        base = {"a/+1": [2, 2], "a/+0.3": [1.2, 1.2],
+                "a/-1": [0.5, 0.5], "a/-0.3": [0.5, 0.5]}
+        self.assertEqual(series.decide(base, base), ([], 1))
+        failures, misses = series.decide(base | {"a/+1": [1.9, 2]}, base)
+        self.assertEqual(misses, 2)
+        self.assertEqual(len(failures), 1)
+        self.assertIn("+0.3/step", failures[0])
 
 
 def photo(pid, key="mid", tags=(), split="val", camera=None):
