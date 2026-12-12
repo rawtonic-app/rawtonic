@@ -206,6 +206,13 @@ class Decide(unittest.TestCase):
         self.assertEqual(self.run_gate(self.full(), base)[0], logic.FAIL)
 
 
+# Edits in edits.tsv whose baseline renders are not blessed yet (CLDGATE1: the references and rows came from a host
+# without the gate's renders). `gate.py` fails every compared run on them ("bless the set first") until the next
+# `--bless` (and `--split chk --bless`) on the gate's host; that commit empties this set, and the two coverage
+# tests below then demand the full baseline again.
+UNBLESSED_EDITS: set[str] = set()
+
+
 class FrozenSet(unittest.TestCase):
     def test_set_is_consistent(self):
         photos, edits = logic.load_set()
@@ -224,7 +231,7 @@ class FrozenSet(unittest.TestCase):
             self.skipTest("no baseline yet")
         photos, edits = logic.load_set()
         base = json.loads(logic.BASELINE.read_text())
-        want = {f"{e['id']}/{e['edit']}" for e in edits if photos[e["id"]]["split"] == "val"}
+        want = {f"{e['id']}/{e['edit']}" for e in edits if photos[e["id"]]["split"] == "val" and e["edit"] not in UNBLESSED_EDITS}
         self.assertEqual(want, set(base["renders"]))
 
     def test_check_split_baseline_covers_the_check_split(self):
@@ -232,7 +239,7 @@ class FrozenSet(unittest.TestCase):
         if not p.exists():
             self.skipTest("no check-split baseline yet")
         photos, edits = logic.load_set()
-        want = {f"{e['id']}/{e['edit']}" for e in edits if photos[e["id"]]["split"] == "chk"}
+        want = {f"{e['id']}/{e['edit']}" for e in edits if photos[e["id"]]["split"] == "chk" and e["edit"] not in UNBLESSED_EDITS}
         self.assertEqual(want, set(json.loads(p.read_text())["renders"]))
 
     def test_check_split_shares_no_camera_with_val_or_holdouts(self):
