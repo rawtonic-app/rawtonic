@@ -1012,6 +1012,19 @@ fn made_for_exactly(header: &Header, source: &Path, kind: ProxyKind, recipe: &Va
         == wanted_variant(&header_frames(header, source, kind), source, recipe)
 }
 
+/// Whether the preview with `header` of the RAW `source` keeps an image key
+/// without the image spread (its facts predate version 27) that `recipe`
+/// renders by (`exposure_highlights::in_recipe`). A preview without any
+/// measured key (a tiny or black frame) has no spread to wait for.
+fn lacks_image_spread(header: &Header, source: &Path, recipe: &Value) -> bool {
+    header
+        .facts
+        .as_ref()
+        .is_some_and(|facts| facts.image_key.is_some() && facts.image_spread.is_none())
+        && crate::formats::is_raw_file(source)
+        && rawtonic_engine::exposure_highlights::in_recipe(recipe)
+}
+
 /// Check the original and decoder preferences of the selected proxy.
 /// Offline the requested recipe decides which frame fits, even if the
 /// master has since been edited in another frame.
@@ -1056,6 +1069,14 @@ fn header_is_current(
             &master,
             true,
         );
+    }
+    // A preview from before the image spread (facts version 27) does not
+    // stand for a recipe that lowers Highlights under raised Exposure: its
+    // render would keep the whole pull while Develop and the export, from
+    // the decode, pull by the photo's share. The decode it falls back to
+    // renews the preview with the spread.
+    if recipe.is_some_and(|recipe| lacks_image_spread(header, source, recipe)) {
+        return false;
     }
     let master = master_recipe(source);
     let source_str = source.to_string_lossy();
@@ -4298,6 +4319,60 @@ pub(crate) mod tests {
         );
         assert_eq!(read(&other, &settings).unwrap().full_width, 8);
         assert!(read(&moved, &settings).is_some(), "kept where it was");
+    }
+
+    /// EXHL4 review r1: a preview from before the image spread does not
+    /// stand for a recipe that lowers Highlights under raised Exposure while
+    /// the RAW can be read (Compare and the browser would render the whole
+    /// pull, Develop and the export the photo's share); for every other
+    /// recipe, and once it keeps the spread, it does.
+    #[test]
+    fn a_preview_without_the_image_spread_does_not_stand_for_lowered_highlights_under_raised_exposure()
+     {
+        let dir = tempfile::tempdir().unwrap();
+        let photo = session_with_photo(dir.path(), b"raw bytes");
+        let settings = AppSettings::default();
+        // A saved edit, so the recipes below ask for the master's decode.
+        let metadata =
+            serde_json::json!({ "version": 1, "rating": 0, "adjustments": {"contrast": 5} });
+        fs::write(photo.with_file_name("A.ORF.rrdata"), metadata.to_string()).unwrap();
+        let variant = crate::image_loader::stored_decode_variant(&photo.to_string_lossy());
+        let measures = |image_spread| DecodeMeasures {
+            noise_level: Some(0.01),
+            block_noise_level: Some(0.008),
+            image_key: Some([0.1, 0.6, 0.3]),
+            airlight: Some(0.4),
+            image_spread,
+        };
+        let pair = serde_json::json!({"exposure": 1.0, "highlights": -40});
+        let on_layers = serde_json::json!({"exposure": 1.0,
+            "masks": [{"adjustments": {"highlights": -20}}]});
+        let single = [
+            serde_json::json!({"exposure": 1.0}),
+            serde_json::json!({"highlights": -40}),
+            serde_json::json!({"exposure": -1.0, "highlights": -40}),
+        ];
+        let current = |recipe: &Value| standard_header_is_current(&photo, &settings, recipe);
+        let image = gradient(80, 60);
+        write(&photo, &image, 40, &settings, variant, Some(measures(None))).unwrap();
+        assert!(single.iter().all(current));
+        assert!(!current(&pair) && !current(&on_layers));
+        let spread = Some([0.05, 0.5, 0.7]);
+        write(
+            &photo,
+            &image,
+            40,
+            &settings,
+            variant,
+            Some(measures(spread)),
+        )
+        .unwrap();
+        assert!(single.iter().all(current));
+        assert!(current(&pair) && current(&on_layers));
+        // A preview of a frame without any measured key has no spread to
+        // wait for: it stands as before.
+        write(&photo, &image, 40, &settings, variant, None).unwrap();
+        assert!(current(&pair));
     }
 
     /// A preview keeps the measures of the decode it was made from, not the

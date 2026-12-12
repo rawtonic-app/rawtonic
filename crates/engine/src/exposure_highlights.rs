@@ -63,6 +63,26 @@ pub fn strength(key: ImageKey, spread: ImageSpread, baseline_ev: f32) -> f32 {
 // highlight roll-off (−0.25 EV rendered is the curve's white, 0 EV), so the
 // decode's own percentiles tell the rows apart (EXHL4: 59 of the 64 photos
 // fall into the row the study gave them, the other five lie on a border).
+/// Whether `recipe` (a recipe's adjustments) raises Exposure and lowers
+/// Highlights, each on the photo or on a layer: the recipes the rule can
+/// change (the renderer decides per pixel, gpu `exposure_highlights`). Read
+/// from the recipe alone, for what is kept by recipe (previews, thumbnails).
+pub fn in_recipe(recipe: &serde_json::Value) -> bool {
+    let layers = || {
+        recipe["masks"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|mask| &mask["adjustments"])
+    };
+    let any = |slider: &str, moved: fn(f64) -> bool| {
+        std::iter::once(recipe)
+            .chain(layers())
+            .any(|adjustments| adjustments[slider].as_f64().is_some_and(moved))
+    };
+    any("exposure", |value| value > 0.0) && any("highlights", |value| value < 0.0)
+}
+
 const DARK_MEDIAN: f32 = -4.32;
 const BRIGHT_MEDIAN: f32 = -1.48;
 const UPPER_MID_MEDIAN: f32 = -2.46;
@@ -111,6 +131,29 @@ mod tests {
         assert_eq!(of(-4.0, -1.2, -0.5, -0.2), UNCHANGED);
         // A night scene with small lights: under 15 % of it over −3 EV.
         assert_eq!(of(-8.0, -4.2, -3.4, -1.0), UNCHANGED);
+    }
+
+    #[test]
+    fn a_recipe_has_the_pair_on_the_photo_or_on_layers() {
+        use serde_json::json;
+        let layer = |adjustments: serde_json::Value| json!({"adjustments": adjustments});
+        for recipe in [
+            json!({"exposure": 0.3, "highlights": -10}),
+            json!({"exposure": 0.3, "masks": [layer(json!({"highlights": -10}))]}),
+            json!({"masks": [layer(json!({"exposure": 1.0})), layer(json!({"highlights": -5}))]}),
+        ] {
+            assert!(in_recipe(&recipe), "{recipe}");
+        }
+        for recipe in [
+            json!({}),
+            json!(null),
+            json!({"exposure": 0.3}),
+            json!({"highlights": -10}),
+            json!({"exposure": -0.3, "highlights": -10}),
+            json!({"exposure": 0.3, "highlights": 10, "masks": [layer(json!({"shadows": 20}))]}),
+        ] {
+            assert!(!in_recipe(&recipe), "{recipe}");
+        }
     }
 
     #[test]

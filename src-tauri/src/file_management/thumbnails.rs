@@ -1011,6 +1011,16 @@ fn thumbnail_hash_with(
         {
             hasher.update(b"\0face-retouch-on-reduced-base-v1\0");
         }
+        // Lowered Highlights under raised Exposure pull by the photo's share
+        // and stay under white since 2026-12-12 (EXHL4, tone version 28
+        // changed in place): tiles of such edits are made again once.
+        if refreshed
+            && adjustments
+                .as_ref()
+                .is_some_and(rawtonic_engine::exposure_highlights::in_recipe)
+        {
+            hasher.update(b"\0highlights-under-exposure-v1\0");
+        }
         // A never-edited RAW renders with the defaults of its time
         // (`embedded_lens::apply_default`: lens profile, render version).
         if adjustments
@@ -6942,6 +6952,26 @@ mod face_retouch_thumbnail_tests {
             thumbnail_hash_before_refreshes(path, &bytes, crate::preview_proxy::ENGINE_VERSION),
             "a stale proxy holds the key of every recipe of its variant until it is renewed"
         );
+        // EXHL4 review r1: lowered Highlights under raised Exposure render
+        // differently since 2026-12-12, so a tile of such an edit is made
+        // again; the tile of either slider alone keeps its key.
+        let key = |recipe: serde_json::Value| {
+            let bytes = serde_json::to_vec(&recipe).unwrap();
+            (
+                compute_thumbnail_cache_hash(path, &bytes),
+                thumbnail_hash_before_refreshes(path, &bytes, crate::preview_proxy::ENGINE_VERSION),
+            )
+        };
+        let (now, before) =
+            key(json!({"lensCorrectionMode": "manual", "exposure": 1.0, "highlights": -40}));
+        assert_ne!(now, before, "the pair's tile is made again");
+        for single in [
+            json!({"lensCorrectionMode": "manual", "exposure": 1.0}),
+            json!({"lensCorrectionMode": "manual", "highlights": -40}),
+        ] {
+            let (now, before) = key(single.clone());
+            assert_eq!(now, before, "{single}");
+        }
     }
 
     /// A session with a master (cross-bilateral colour noise filter) and a

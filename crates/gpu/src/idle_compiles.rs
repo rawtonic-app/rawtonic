@@ -285,7 +285,10 @@ pub(super) fn basic_features(features: usize, adjustments: &AllAdjustments) -> u
             ClarityVersion::from_uniform(g.clarity_version).level_field(),
             CLARITY_LOWER_FEATURE,
         )
-        | bit(exposure_highlights_photo(g), EXPOSURE_HIGHLIGHTS_FEATURE)
+        // Only with both sliders moved that way, not for every edit of such
+        // a photo: under a compile limit this variant also exports, and a
+        // recipe with either slider alone keeps the bytes it had.
+        | bit(exposure_highlights(adjustments), EXPOSURE_HIGHLIGHTS_FEATURE)
         | bit(dehaze.airlight(), DEHAZE_V3_FEATURE)
         | bit(dehaze.veil() && !dehaze.airlight(), DEHAZE_V2_FEATURE)
         | bit(

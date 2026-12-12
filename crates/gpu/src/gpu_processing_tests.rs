@@ -1202,16 +1202,26 @@ fn lowered_highlights_under_raised_exposure_compile_only_for_their_recipes() {
         preview_features(&adjusted(&pair, 0.5, 1)) & EXPOSURE_HIGHLIGHTS_FEATURE,
         0
     );
-    // The Basic panel's variant of such a photograph holds it whatever the
-    // sliders say, so a drag across 0 compiles nothing.
-    let basic = |share: f32| {
-        idle_compiles::basic_features(0, &adjusted(&current(json!({})), share, 3))
-            & EXPOSURE_HIGHLIGHTS_FEATURE
+    // The Basic panel's variant (which also exports under a compile limit)
+    // holds it for the same recipes only: an edit with either slider alone
+    // exports with the variant it had (EXHL4 review r1).
+    let basic = |profile: &serde_json::Value, share: f32| {
+        idle_compiles::basic_features(0, &adjusted(profile, share, 3)) & EXPOSURE_HIGHLIGHTS_FEATURE
     };
-    assert_eq!(
-        (basic(0.5), basic(1.0), basic(0.0)),
-        (EXPOSURE_HIGHLIGHTS_FEATURE, 0, 0)
-    );
+    assert_eq!(basic(&pair, 0.5), EXPOSURE_HIGHLIGHTS_FEATURE);
+    for (edit, share) in [
+        (pair.clone(), 1.0),
+        (current(json!({})), 0.5),
+        (current(json!({"exposure": 1.0})), 0.5),
+        (current(json!({"highlights": -40})), 0.5),
+    ] {
+        assert_eq!(basic(&edit, share), 0, "{edit} at {share}");
+        assert_eq!(
+            export_display_features(&adjusted(&edit, share, 3)) & EXPOSURE_HIGHLIGHTS_FEATURE,
+            0,
+            "{edit} at {share}"
+        );
+    }
 }
 
 /// A photo for lowered Clarity: a flat grey left third, and on the right a
@@ -1589,10 +1599,11 @@ fn variant_table_directories_stay_small() {
     // level, and each directory touched adds one second-level list. The top
     // level doubles every second feature bit: 2^9 directories at 2^39
     // variants (12 KB), 2^10 since tone version 27's bit (24 KB), 2^11 since
-    // structure version 4's bit (48 KB).
+    // structure version 4's bit (48 KB), 2^12 since the bit of lowered
+    // Highlights under raised Exposure (96 KB).
     let table = variant_table::<std::sync::OnceLock<wgpu::ComputePipeline>>();
     let fresh = table.directory_bytes();
-    assert!(fresh <= 48 << 10, "fresh table directory {fresh} B");
+    assert!(fresh <= 96 << 10, "fresh table directory {fresh} B");
     assert!(table.pages().next().is_none());
     for features in [
         RAW_DEFAULT_PREVIEW_FEATURES,
@@ -1615,9 +1626,12 @@ fn variant_table_directories_stay_small() {
         used <= fresh + 3 * directory,
         "used table directory {used} B"
     );
-    // Twelve such tables in a processor stay near 4 MB of directories (a
-    // flat directory took 6 MB each at 2^38).
-    assert!(12 * used <= 4 << 20, "12 tables: {} B", 12 * used);
+    // Thirteen such tables in a processor (the general pipelines of lowered
+    // Highlights under raised Exposure are one more) stay near 5 MB of
+    // directories with three directories touched in each (a flat directory
+    // took 6 MB each at 2^38); fresh they hold 1.2 MB together.
+    assert!(13 * used <= 5 << 20, "13 tables: {} B", 13 * used);
+    assert!(13 * fresh <= 5 << 18, "13 fresh tables: {} B", 13 * fresh);
 }
 
 /// `features` without the tone-version-5 bit, which every keyless recipe of
