@@ -386,19 +386,22 @@ def measure_photo(job):
             if creg is not None:
                 reg, key = creg, f"chain{measure.CHAIN_VERSION}-" + bsum["def"]["render_sha256"][:12]
             else:
-                reg, key = registration(new_dir, pid, refs), "own-on-" + bsum["def"]["render_sha256"][:12]
+                reg, key = registration(new_dir, pid, refs), "own"
         bmx, bmy, bvalid = measure.maps(base_reg)
         nmx, nmy, nvalid = measure.maps(reg)
         valid = nvalid & bvalid   # where both renders were registered (without a move both masks are the same)
+        nsum, nwin = _metrics_cached(new_dir, pid, key, edits, refs, reg, bases)
+        standalone = None
         if moved:
-            # both renders measured on the reference pixels both cover: a reframed render that covers less of the
-            # frame would otherwise lose pixels from its border windows and summaries and read as worse there
-            nsum, nwin = _metrics_cached(new_dir, pid, key, edits, refs, reg, bases, mask=bvalid)
+            # the comparison measures both renders on the reference pixels both cover: a reframed render that covers
+            # less (or more) of the frame would otherwise lose (or gain) border pixels in its windows and summaries
+            # and read as worse there. The render's own numbers (its whole coverage) are what a bless records.
+            standalone = nsum
+            nsum, nwin = _metrics_cached(new_dir, pid, f"{key}-shared-" + bsum["def"]["render_sha256"][:12], edits,
+                                         refs, reg, bases, mask=bvalid)
             bsum, bwin = _metrics_cached(base_dir, pid, "shared", known, refs, base_reg, bases, mask=nvalid,
                                          store=False)
             out["base"] = bsum
-        else:
-            nsum, nwin = _metrics_cached(new_dir, pid, key, edits, refs, reg, bases)
         win, ys, xs = measure.window_grid(base_reg["ref"][1], base_reg["ref"][0])
         def_unchanged = nsum["def"]["render_sha256"] == bsum["def"]["render_sha256"]
         ref_def = measure.Reference(measure.load16(refs / "refs" / pid / "def.png"))
@@ -428,6 +431,7 @@ def measure_photo(job):
             if moved:
                 s["geometry_moved"] = shift
                 s["geometry_chain"] = chain
+                s["standalone"] = {f: v for f, v in standalone[e].items() if f in BLESS_FIELDS}
             elif shift is None:
                 s["geometry_unchecked"] = structured
             s.update(_unregistered(reg))
@@ -873,15 +877,20 @@ def check_log(commit, baseline, verdict, failures, results):
                 f"{fmt(dm)}\t{' '.join(meds)}\n")
 
 
+BLESS_FIELDS = ("median", "p95", "mean_hi", "mean_sh", "worst_window", "clip_pp", "refclip_pct", "effect",
+                "effect_err", "chg_median", "chg_p95", "chg_worst_window", "render_sha256",
+                "clipn_ours", "clipp_ours", "clipn_cr", "clipp_cr", "clipn_more", "clipp_more", "halo", "halo_cr")
+
+
 def bless(refs, rdir, commit, cli_sha, results, path, portrait_results=None):
-    keep = ("median", "p95", "mean_hi", "mean_sh", "worst_window", "clip_pp", "refclip_pct", "effect", "effect_err",
-            "chg_median", "chg_p95", "chg_worst_window", "render_sha256",
-            "clipn_ours", "clipp_ours", "clipn_cr", "clipp_cr", "clipn_more", "clipp_more", "halo", "halo_cr")
+    # a geometry-moved render was compared on the pixels it shares with the old baseline; the baseline records its
+    # own numbers over its whole coverage (`standalone`), as every other render's
     data = {"commit": commit, "cli_sha256": cli_sha, "hardware": hardware(),
             "set_sha256": sha256_file(logic.SET_TSV), "edits_sha256": sha256_file(logic.EDITS_TSV),
             "date": dt.date.today().isoformat(),
-            "renders": {f"{k[0]}/{k[1]}": {f: (round(r[f], 4) if isinstance(r.get(f), float) else r.get(f))
-                                           for f in keep if f in r} for k, r in sorted(results.items())}}
+            "renders": {f"{k[0]}/{k[1]}": {f: (round(v[f], 4) if isinstance(v.get(f), float) else v.get(f))
+                                           for f in BLESS_FIELDS if f in v}
+                        for k, r in sorted(results.items()) for v in [r.get("standalone", r)]}}
     if portrait_results:
         data["portrait"] = portrait_results
     tmp = path.with_suffix(".part")

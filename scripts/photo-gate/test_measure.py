@@ -1,6 +1,8 @@
 """Tests of the photo gate's geometry check on synthetic frames (needs numpy and OpenCV, the gate's venv;
 skipped without them, so `scripts/check.sh` on a host without the venv still runs test_logic.py).
 Run: <refs>/.venv/bin/python scripts/photo-gate/test_measure.py"""
+import json
+import json
 import sys
 import unittest
 from pathlib import Path
@@ -222,20 +224,22 @@ class ChainRegistration(unittest.TestCase):
         cls.cr = _view(cls.scene, k=-0.04, k2=0.08)   # Camera Raw's own, wavy lens correction
         cls.old = _view(cls.scene, wide=1.09, k=0.015, gamma=1.08)   # baseline: wider than Camera Raw, barrel
 
-    def gate(self, new, old=None):
+    def gate(self, new, old=None, folder=None):
         """measure_photo on a one-photo set (default render only) against the baseline render (`old`, default the
-        class's), and the verdict."""
+        class's), and the verdict; in `folder` (kept, so its caches are reused) or a temporary one."""
         import tempfile
+        with tempfile.TemporaryDirectory() as t:
+            return self._gate(Path(folder or t), new, old)
+
+    def _gate(self, t, new, old):
         import gate
         import logic
-        with tempfile.TemporaryDirectory() as t:
-            t = Path(t)
-            for d, im in (("refs/p", self.cr), ("base/p", self.old if old is None else old), ("new/p", new)):
-                (t / d).mkdir(parents=True)
-                measure.save16(t / d / "def.png", im)
-            (t / "crops").mkdir()
-            o = gate.measure_photo(("p", ["def"], {"def": "def"}, str(t), str(t / "new"), str(t / "base"),
-                                    str(t / "crops"), False))
+        for d, im in (("refs/p", self.cr), ("base/p", self.old if old is None else old), ("new/p", new)):
+            (t / d).mkdir(parents=True, exist_ok=True)
+            measure.save16(t / d / "def.png", im)
+        (t / "crops").mkdir(exist_ok=True)
+        o = gate.measure_photo(("p", ["def"], {"def": "def"}, str(t), str(t / "new"), str(t / "base"),
+                                str(t / "crops"), False))
         self.assertNotIn("error", o)
         r = o["results"]["def"]
         verdict, failures, warnings, _ = logic.decide({}, ["p"], {("p", "def"): r}, {("p", "def"): o["base"]["def"]},
@@ -291,6 +295,32 @@ class ChainRegistration(unittest.TestCase):
         r, failures, _ = self.gate(np.rint(new).astype(np.uint16), old=old)
         self.assertTrue(r["geometry_chain"]["used"], r["geometry_chain"])
         self.assertEqual(failures, [])
+
+    def test_a_moved_render_keeps_its_own_numbers_for_a_bless_and_caches_them_apart(self):
+        # the comparison uses the pixels both renders cover; a bless records the render's own numbers, and the two
+        # measurements never share a cache entry (a rerun from the caches gives the same result)
+        # here the lens correction widens the frame: the new render covers the border the baseline did not
+        import tempfile
+        import gate
+        new = _view(self.scene, k=0.015, gamma=1.08, patch=(200, 40, 50))
+        yy, xx = np.mgrid[0:VH, 0:VW].astype(np.float32)
+        cx, cy = (VW - 1) / 2, (VH - 1) / 2
+        old = np.rint(cv2.remap(new.astype(np.float32), cx + (xx - cx) / 1.09, cy + (yy - cy) / 1.09,
+                                cv2.INTER_LINEAR)).astype(np.uint16)
+        with tempfile.TemporaryDirectory() as t:
+            t = Path(t)
+            first = self.gate(new, old=old, folder=t)
+            again = self.gate(new, old=old, folder=t)
+            caches = sorted(x.name for x in (t / "new/p").glob("metrics-*.json"))
+            r = first[0]
+            self.assertEqual(len(caches), 2, caches)
+            self.assertEqual((again[0]["median"], again[0]["standalone"]["median"], again[1]),
+                             (r["median"], r["standalone"]["median"], first[1]))
+            self.assertNotEqual(r["standalone"]["median"], r["median"])
+            gate.bless(t, t / "new", "c0", "cli", {("p", "def"): r}, t / "baseline.json")
+            stored = json.loads((t / "baseline.json").read_text())["renders"]["p/def"]
+        self.assertEqual(stored["median"], round(r["standalone"]["median"], 4))
+        self.assertNotIn("standalone", stored)
 
     def test_a_poor_composed_registration_falls_back(self):
         keep = measure.REG_QUALITY_MIN

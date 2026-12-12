@@ -606,7 +606,7 @@ def geometry_shift(a16, b16, inside=None):
 # then lands on the same Camera Raw pixels as its baseline, instead of a fresh registration to Camera Raw whose
 # border fit differs from the baseline's and reads as edge spots (LENSK1F: 12 failures within 60 px of the border).
 GEOM_MOVED_PX = 0.5
-CHAIN_VERSION = 1
+CHAIN_VERSION = 2   # 2: metrics of a moved render split into its own and the shared-pixel comparison
 CHAIN_MIN_PX = 1.0         # the similarity must move a frame corner by at least this much (see chain_registration)
 CHAIN_MAX_RESIDUAL = GEOM_MOVED_PX
 CHAIN_MIN_INLIERS = 50
