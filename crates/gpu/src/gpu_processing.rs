@@ -6222,6 +6222,14 @@ struct BlurCache {
     texture_field: Option<clarity_base::Field>,
     /// Lowered Clarity's fields of `input` (`clarity_lower`).
     clarity_lower_field: Option<clarity_lower::Field>,
+    /// The GPU bytes of the fields the last frame read (`render_window`):
+    /// what `tile_budget` is measured against. A field the recipe does not
+    /// read stays in the cache — dropping it would rebuild it for the next
+    /// frame that reads it, a before/after comparison on a 100 MP photo
+    /// (TEXMEM1, review r2) — and takes no room from the tiles (review r1:
+    /// a Texture reset left its 471 MiB field and every following frame
+    /// rebuilt its blur tiles).
+    field_bytes: usize,
     tiles: std::collections::VecDeque<BlurTile>,
     bytes: usize,
 }
@@ -6230,6 +6238,20 @@ struct BlurCache {
 /// stage, the app's largest preview (2304 x 1728, two tiles) needs 177 MB
 /// and a four-tile 2200 x 2100 frame 231 MB (192 MB before 2026-10-07).
 const BLUR_CACHE_BYTES: usize = 256 * 1024 * 1024;
+
+impl BlurCache {
+    /// What the tiles may take beside the fields the frame read. A field is
+    /// made once per input and read by every tile, so it takes its room in
+    /// `BLUR_CACHE_BYTES` and the tiles only get what is left: before, a level
+    /// field was memory the budget never saw, and a tile was kept beside it as
+    /// if it were not there (TEXMEM1: Structure version 4's field of the app's
+    /// largest preview reached 471 MiB, more than the whole budget, beside up
+    /// to 177 MB of tiles). A field larger than the whole budget leaves none:
+    /// it is the frame's working set, a tile can be rebuilt.
+    fn tile_budget(&self) -> usize {
+        BLUR_CACHE_BYTES.saturating_sub(self.field_bytes)
+    }
+}
 
 /// Bytes the blur cache needs to keep every tile of a `width` x `height`
 /// display frame with `blurs` blur levels and the detail stage (Rgba16Float
@@ -13565,19 +13587,6 @@ impl GpuProcessor {
             gpu_submit::submit(device, queue, "flare", 0, Some(encoder.finish()));
         }
 
-        // Display frames cache the detail stage with the blurs when every tile
-        // of the frame fits the cache budget together.
-        let detail_fits = display_cache_bytes(
-            width,
-            height,
-            tile_size,
-            TILE_OVERLAP,
-            blur_requirements
-                .iter()
-                .filter(|&&required| required)
-                .count(),
-        ) <= BLUR_CACHE_BYTES;
-
         let output_len = if output_to_display {
             0
         } else {
@@ -13949,6 +13958,43 @@ impl GpuProcessor {
         // The large blur's colour before the field joins it (version 4 with
         // Dehaze or Glow), as large as a tile's input region.
         let mut large_colour_target: Option<wgpu::TextureView> = None;
+        // Only the fields this recipe reads take the tiles' room: a field the
+        // frame does not read stays in the cache (a reset or a before/after
+        // comparison keeps it for the frame that reads it again, TEXMEM1
+        // review r2) and does not push the tiles out (review r1). See
+        // `BlurCache::field_bytes`.
+        let field_bytes = {
+            let block =
+                |field: Option<&clarity_base::Field>| field.map_or(0, clarity_base::Field::bytes);
+            block(clarity_field.as_ref())
+                + block(shadows_region.as_ref().map(|(_, field)| field))
+                + block(texture_field.as_ref())
+                + edge_gate.as_ref().map_or(0, edge_gate::Field::bytes)
+                + clarity_lower_field
+                    .as_ref()
+                    .map_or(0, clarity_lower::Field::bytes)
+        };
+        blur_cache
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .field_bytes = field_bytes;
+        // Display frames cache the detail stage with the blurs when every tile
+        // of the frame fits the cache budget together, the fields' room taken
+        // off first: a tile cached beside a field the budget never saw was
+        // memory above it (TEXMEM1).
+        let detail_fits = display_cache_bytes(
+            width,
+            height,
+            tile_size,
+            TILE_OVERLAP,
+            blur_requirements
+                .iter()
+                .filter(|&&required| required)
+                .count(),
+        ) <= blur_cache
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .tile_budget();
         for tile_y in start_tile_y..end_tile_y {
             for tile_x in start_tile_x..end_tile_x {
                 let x_start_unclamped = tile_x * tile_size;
@@ -14356,9 +14402,9 @@ impl GpuProcessor {
                             } else {
                                 detail_bytes
                             }
-                            <= BLUR_CACHE_BYTES)
-                        .then(|| self.detail_pipeline_slot(detail_slot_of(adjustments)))
-                        .flatten()
+                            <= cache.tile_budget())
+                    .then(|| self.detail_pipeline_slot(detail_slot_of(adjustments)))
+                    .flatten()
                 });
                 let mut build_detail = false;
                 let detail_view = match (detail_pipeline, tile.detail.take()) {
@@ -14399,13 +14445,17 @@ impl GpuProcessor {
                         Some(view)
                     }
                 };
-                while cache.bytes + tile.bytes > BLUR_CACHE_BYTES {
+                // The fields take their room first (`tile_budget`): a tile
+                // kept beside them was drawn from memory the budget counts
+                // (TEXMEM1).
+                let budget = cache.tile_budget();
+                while cache.bytes + tile.bytes > budget {
                     let Some(oldest) = cache.tiles.pop_back() else {
                         break;
                     };
                     cache.bytes -= oldest.bytes;
                 }
-                if retain_intermediates && tile.bytes > 0 && tile.bytes <= BLUR_CACHE_BYTES {
+                if retain_intermediates && tile.bytes > 0 && tile.bytes <= budget {
                     cache.bytes += tile.bytes;
                     cache.tiles.push_front(tile);
                 }

@@ -34872,3 +34872,199 @@ fn path_to_white_adds_little_to_display_variants() {
         assert!(with > without && with - without < 200, "{without} → {with}");
     }
 }
+
+/// TEXMEM1: Structure version 4's level fields count toward the blur cache's
+/// budget (`BlurCache::field_bytes`), so a tile is only kept beside them with
+/// the room they leave (`tile_budget`). The field of the app's largest
+/// preview (2304 x 1728) of a 100 MP photo at `detail_scale` 0.20 is made on
+/// one-pixel blocks and is larger than the whole budget (471 MiB), which is
+/// the one case where the cache's total stays above it: no tile is kept there
+/// (before, up to 177 MB of tiles were kept on top of it).
+///
+/// Prints the frames' cost beside the accounted bytes (the display path's
+/// frame time is the number a field's room trades against).
+#[test]
+#[ignore = "requires a native GPU; the Texture level field's room in the blur cache"]
+fn texture_level_field_counts_toward_the_blur_cache_budget() {
+    let context = context();
+    let (width, height) = (2304, 1728);
+    let processor = GpuProcessor::new(context.clone(), width, height).unwrap();
+    for (name, structure, detail_scale, detail) in [
+        ("texture_ds020", 100.0_f32, 0.20_f32, false),
+        ("texture_ds024", 100.0, 0.2424, false),
+        ("texture_ds050", 100.0, 0.50, false),
+        ("texture_ds100", 100.0, 1.0, false),
+        ("plain_ds020", 0.0, 0.20, false),
+        ("texture_nr_ds020", 100.0, 0.20, true),
+        ("texture_nr_ds100", 100.0, 1.0, true),
+        ("plain_nr_ds020", 0.0, 0.20, true),
+    ] {
+        let mut profile = json!({"structure": structure, "structureVersion": 4});
+        profile["exposure"] = json!(0.0);
+        if detail {
+            // The app's RAW detail defaults plus luminance noise reduction:
+            // the blurs and the detail stage are wanted beside the field.
+            profile["sharpness"] = json!(40);
+            profile["colorNoiseReduction"] = json!(25);
+            profile["lumaNoiseReduction"] = json!(15);
+        }
+        // A fresh input frees the field of the previous photo.
+        let view = input(&context, width, height, 17);
+        let mut times = Vec::new();
+        for frame in 0..10 {
+            let mut profile = profile.clone();
+            profile["exposure"] = json!(0.01 * (frame % 2) as f64);
+            times.push(display_frame_ms(
+                &processor,
+                &context,
+                &view,
+                &profile,
+                (width, height),
+                detail_scale,
+            ));
+        }
+        let cache = processor.blur_cache.lock().unwrap();
+        let median = |mut values: Vec<f64>| {
+            values.sort_by(f64::total_cmp);
+            values[values.len() / 2]
+        };
+        println!(
+            "{}",
+            json!({
+                "probe": "texture_level_field_memory",
+                "case": name,
+                "detail_scale": detail_scale,
+                "cache_bytes": cache.bytes,
+                "field_bytes": cache.field_bytes,
+                "tile_budget": cache.tile_budget(),
+                "tiles": cache.tiles.len(),
+                "tiles_with_detail": cache.tiles.iter().filter(|t| t.detail.is_some()).count(),
+                "texture_field": cache.texture_field.is_some(),
+                "frame_ms_median": median(times.clone()),
+                "frame_ms_first": times[0],
+            })
+        );
+        // The fields' room comes off the tiles' budget; the cache's total only
+        // stays above it where one field alone is larger than all of it.
+        let (fields, tiles) = (cache.field_bytes, cache.bytes);
+        assert!(
+            tiles <= cache.tile_budget(),
+            "{name}: {tiles} tile bytes above the {}-byte budget",
+            cache.tile_budget()
+        );
+        assert!(
+            fields + tiles <= BLUR_CACHE_BYTES || fields > BLUR_CACHE_BYTES,
+            "{name}: {fields} field bytes plus {tiles} tile bytes above the budget"
+        );
+        assert_eq!(
+            cache.texture_field.is_some(),
+            structure != 0.0,
+            "{name}: the level field is made for exactly the recipes that use Texture"
+        );
+        // The field's size is the block grid's: one R32Float texel per block
+        // and reference level (31 of them for Texture).
+        let levels = 31;
+        let expected = match name {
+            // The knife edge: the radius falls to 7 px, `texture_block_step`
+            // picks 1, and the field is as large as the frame (471 MiB).
+            "texture_ds020" | "texture_nr_ds020" => 2304 * 1728 * levels * 4,
+            // Radius 8 px: block step 2, a quarter of the field.
+            "texture_ds024" => 1152 * 864 * levels * 4,
+            // Radius 17 px: block step 4.
+            "texture_ds050" => 576 * 432 * levels * 4,
+            // Radius 34 px (full resolution): block step 8.
+            "texture_ds100" | "texture_nr_ds100" => 288 * 216 * levels * 4,
+            _ => 0,
+        };
+        assert_eq!(fields, expected, "{name}: the field's accounted bytes");
+        if expected > BLUR_CACHE_BYTES {
+            assert_eq!(
+                (tiles, cache.tiles.len()),
+                (0, 0),
+                "{name}: no tile is kept beside a field larger than the budget"
+            );
+        }
+        if structure == 0.0 && detail {
+            assert!(
+                tiles > 0,
+                "{name}: without a field the tiles keep their budget"
+            );
+        }
+    }
+
+    // Texture reset to 0 on the same input: the field takes no room from the
+    // tiles any more (review r1) and stays for the frame that reads it again
+    // (a before/after comparison; rebuilding it would cost a 100 MP photo's
+    // field pass, review r2).
+    let view = input(&context, width, height, 17);
+    let mut recipe = json!({"structure": 100.0, "structureVersion": 4, "exposure": 0.0,
+        "sharpness": 40, "colorNoiseReduction": 25, "lumaNoiseReduction": 15});
+    let _ = display_frame_ms(&processor, &context, &view, &recipe, (width, height), 0.20);
+    assert!(
+        processor.blur_cache.lock().unwrap().texture_field.is_some(),
+        "Texture 100 made no field"
+    );
+    recipe["structure"] = json!(0.0);
+    let _ = display_frame_ms(&processor, &context, &view, &recipe, (width, height), 0.20);
+    let cache = processor.blur_cache.lock().unwrap();
+    assert_eq!(
+        cache.field_bytes, 0,
+        "the field of the reset Texture still takes the tiles' room"
+    );
+    assert!(
+        cache.texture_field.is_some(),
+        "the reset dropped the field the next Texture frame reads"
+    );
+    assert!(
+        cache.bytes > 0 && cache.bytes <= cache.tile_budget(),
+        "the tiles keep no budget after a Texture reset ({} of {})",
+        cache.bytes,
+        cache.tile_budget()
+    );
+    drop(cache);
+    // The field comes back with the frame that reads it: the same input, the
+    // same window, so it is reused, not rebuilt.
+    recipe["structure"] = json!(100.0);
+    let _ = display_frame_ms(&processor, &context, &view, &recipe, (width, height), 0.20);
+    let cache = processor.blur_cache.lock().unwrap();
+    assert_eq!(
+        cache.field_bytes,
+        2304 * 1728 * 31 * 4,
+        "the Texture frame reads the field it kept"
+    );
+}
+
+/// One display frame of `view` with `recipe` and its wall time in ms.
+fn display_frame_ms(
+    processor: &GpuProcessor,
+    context: &GpuContext,
+    view: &wgpu::TextureView,
+    recipe: &serde_json::Value,
+    (width, height): (u32, u32),
+    detail_scale: f32,
+) -> f64 {
+    let mut adjustments = get_all_adjustments_from_json(recipe, true, Some(2));
+    adjustments.global.detail_scale = detail_scale;
+    prepare_preview_pipeline(processor, preview_features(&adjustments));
+    let start = Instant::now();
+    processor
+        .run(
+            view,
+            width,
+            height,
+            RenderRequest {
+                adjustments: adjustments.clone(),
+                mask_bitmaps: &[],
+                lut: None,
+                roi: None,
+            },
+            true,
+            RenderOutputPrecision::EightBit,
+        )
+        .unwrap();
+    context
+        .device
+        .poll(wgpu::PollType::wait_indefinitely())
+        .unwrap();
+    start.elapsed().as_secs_f64() * 1000.0
+}
