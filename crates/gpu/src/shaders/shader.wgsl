@@ -7297,14 +7297,18 @@ fn apply_band_contrast_log_v5(
 // its level): a_i = 1 − exp(−max(L* − 12, 0) / τ_i), and h = 1 − 0.7 ·
 // smoothstep(88, 99, L*) keeping small near-white areas bright. Strengths per
 // term at −50 and −100, quadratic through 0 between them; fitted on half of
-// the photo gate's val photos against Camera Raw, measured on the other half.
+// the photo gate's val photos against Camera Raw, measured on the other half;
+// the fine band's radius went from 0.8 % to 1.2 % (strength × 0.95) to halve
+// the rims it left on medium grounds (notes: benchmark-results/
+// cldfb1-2026-12-12).
 // Known gap (G06): the edge band (Halo90) stays below Camera Raw's in the
-// median (median excess over it 0.00), but it ends above Camera Raw's on 14
-// of 89 val photos at −50 and 10 at −100, and more than the photo gate's
-// 0.25 L* above it on 1 and 4 of them (at most 0.56 L* on val, 0.99 L* on
-// the 36 chk photos at −100), on lit edges against dark ground, as CLDZ1's
-// ceiling did; building with it was the user's decision (2026-12-11, notes:
-// benchmark-results/cldm1-2026-12-11).
+// median, but it ends above Camera Raw's on 5 of 89 val photos at −50 and 6
+// at −100, and more than the photo gate's 0.25 L* above it on 1 and 2 of
+// them (at most 0.44 L*; none of the 36 chk photos), on lit edges against
+// dark ground. Against the 0.8 % band the change sits about 0.02 dE00
+// further from Camera Raw's in the median; fewer halos were the user's
+// choice (2026-12-11 rule: the better result wins on Camera Raw's weak
+// points; notes: benchmark-results/cldm1-2026-12-11, cldfb1-2026-12-12).
 const CLARITY_LOWER_TAU: vec2<f32> = vec2<f32>(45.0, 30.0);
 const CLARITY_LOWER_FROM: f32 = 12.0;
 const CLARITY_LOWER_K50: vec3<f32> = vec3<f32>(0.645463, 0.259682, 0.142419);
