@@ -908,6 +908,81 @@ fn tone_version_26_lifts_raised_shadows_less_after_lowered_exposure() {
 }
 
 #[test]
+#[ignore = "requires a native GPU; lowered Highlights read the image key after the Exposure slider"]
+fn exposure_matched_bracket_renders_like_its_brighter_frame() {
+    // Two frames of one scene 1 EV apart, the darker matched with Exposure
+    // +1: their decodes and measured image keys differ by that EV, the scene
+    // after the slider is the same. Camera Raw lowers Highlights alike on
+    // both (notes: benchmark-results/crser1-2026-12-12,
+    // scenepost1-2026-12-12); with the key read before the slider the
+    // effects differed by 5 L* (Exposure 0) and 14 L* (Exposure +2) here.
+    let context = context();
+    let (width, height) = (256u32, 64u32);
+    // Scene levels over 9 EV up to about a quarter of white (half in the
+    // brighter frame), with a darker band every 8 rows.
+    let scene: Vec<f32> = (0..height)
+        .flat_map(|y| {
+            (0..width).map(move |x| {
+                let ramp = 0.0005 * 2f32.powf(x as f32 / 255.0 * 9.0);
+                if y % 16 < 8 { ramp } else { ramp * 0.6 }
+            })
+        })
+        .collect();
+    let brighter: Vec<f32> = scene.iter().map(|v| v * 2.0).collect();
+    let processor = GpuProcessor::for_exports(context.clone(), width, height).unwrap();
+    let dark_view = grey_texture(&context, width, height, &scene);
+    let bright_view = grey_texture(&context, width, height, &brighter);
+    // A night frame's levels (`NIGHT_KEY`): every rule adapts there.
+    let levels = |scale: f64| NIGHT_KEY.map(|v| v * scale);
+    let lightness = |view: &wgpu::TextureView, recipe: serde_json::Value| -> Vec<f64> {
+        render_raw_look(&processor, view, (width, height), &recipe, (3, 2.0))
+            .iter()
+            .map(|p| 116.0 * srgb_code_to_linear(p[1]).max(0.0).cbrt() - 16.0)
+            .collect()
+    };
+    // The edit's effect (L* over the same frame without it) on each frame,
+    // as CRSER1 measures Camera Raw: content and the slider's own tone drop
+    // out, what is left is how differently the edit acts.
+    let effect = |view: &wgpu::TextureView, edit: &serde_json::Value, scale: f64, exposure: f64| {
+        let mut on = with_image_key(edit, levels(scale));
+        on["exposure"] = json!(exposure);
+        let mut off = with_image_key(&json!({"toneVersion": 28}), levels(scale));
+        off["exposure"] = json!(exposure);
+        let (on, off) = (lightness(view, on), lightness(view, off));
+        on.iter()
+            .zip(&off)
+            .map(|(a, b)| a - b)
+            .collect::<Vec<f64>>()
+    };
+    for (edit, exposure) in [
+        (json!({"highlights": -100, "toneVersion": 28}), 0.0),
+        (json!({"highlights": -100, "toneVersion": 28}), 2.0),
+        (json!({"highlights": -50, "toneVersion": 28}), 1.0),
+    ] {
+        let dark = effect(&dark_view, &edit, 1.0, exposure + 1.0);
+        let bright = effect(&bright_view, &edit, 2.0, exposure);
+        let differ = dark
+            .iter()
+            .zip(&bright)
+            .map(|(a, b)| (a - b).abs())
+            .sum::<f64>()
+            / dark.len() as f64;
+        let size = bright.iter().map(|v| v.abs()).sum::<f64>() / bright.len() as f64;
+        eprintln!(
+            "{edit} at Exposure {exposure}: effect {size:.2} L*, matched frames differ by {differ:.3} L*"
+        );
+        assert!(
+            size > 1.0,
+            "{edit} at Exposure {exposure}: no effect to compare ({size:.2} L*)"
+        );
+        assert!(
+            differ < 0.15 * size,
+            "{edit} at Exposure {exposure}: matched frames differ by {differ:.2} L* (effect {size:.2} L*)"
+        );
+    }
+}
+
+#[test]
 fn shadows_version_27_compiles_only_for_its_recipes() {
     let adjustments =
         |profile: serde_json::Value| get_all_adjustments_from_json(&profile, true, Some(1));
