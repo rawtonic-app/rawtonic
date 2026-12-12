@@ -1103,14 +1103,13 @@ impl ClarityBasePasses {
         };
         let (bx, by) = (params.blocks_x, params.blocks_y);
         let (px, py) = params.block_texture_size();
-        // Two textures, not three: the vertical pass writes the field into the
-        // blocks texture the first pass read (the passes are ordered and the
-        // submission boundary carries the barrier), so the build holds one
-        // field-sized texture beside the rows. With a one-pixel block step each
-        // of them is as large as the whole frame — 471 MiB on the app's largest
-        // preview of a 100 MP photo, where three of them peaked at 1.4 GiB
-        // (TEXMEM1). Version 4's base field, one texel per block, keeps its own
-        // target (15.2 MiB for that frame).
+        // Blocks, rows and field are three textures: a pass reads one and
+        // writes another, as everywhere else in the renderer. Writing the
+        // vertical pass' field into the blocks texture it read first is not a
+        // way to hold one less of them: it moved an export by up to 3253 of
+        // 65535 codes on 0.24 % of its pixels, twice the same SHA (TEXMEM1).
+        // At the one-pixel block step each of the three is as large as the
+        // frame (471 MiB on the app's largest preview of a 100 MP photo).
         let blocks = texture("Clarity Levels Blocks", px, py);
         let buffer = gpu_util::create_buffer_init(
             device,
@@ -1175,6 +1174,7 @@ impl ClarityBasePasses {
             "clarity levels blocks",
         );
         let across = texture("Clarity Levels Across", bx, py);
+        let field = texture("Clarity Levels Field", bx, by);
         let blur = |source: &wgpu::TextureView, target: &wgpu::TextureView| {
             device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("Clarity Levels Blur BG"),
@@ -1205,19 +1205,17 @@ impl ClarityBasePasses {
             (bx, py, layers),
             "clarity levels blur",
         );
-        // The blocks were read once; the field lands in their texture (its
-        // blocks, and only those, are read from it afterwards).
         run(
             &lp.blur_v,
-            blur(&across, &blocks),
+            blur(&across, &field),
             (bx, by, layers),
             "clarity levels blur",
         );
         Ok(Field {
-            view: blocks,
+            view: field,
             params,
             pixel_radius: radius,
-            bytes: field_texture_bytes((px, py), layers),
+            bytes: field_texture_bytes((bx, by), layers),
         })
     }
 }

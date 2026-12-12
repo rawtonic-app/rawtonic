@@ -34826,21 +34826,19 @@ fn texture_level_field_counts_toward_the_blur_cache_budget() {
             structure != 0.0,
             "{name}: the level field is made for exactly the recipes that use Texture"
         );
-        // The field's texture is the block grid's: one R32Float texel per block
-        // and reference level (31 of them for Texture), plus the edge column
-        // and row a block step above 1 carries (a block step of 1 has none, so
-        // the knife edge is exactly the frame).
+        // The field's size is the block grid's: one R32Float texel per block
+        // and reference level (31 of them for Texture).
         let levels = 31;
         let expected = match name {
             // The knife edge: the radius falls to 7 px, `texture_block_step`
             // picks 1, and the field is as large as the frame (471 MiB).
             "texture_ds020" | "texture_nr_ds020" => 2304 * 1728 * levels * 4,
             // Radius 8 px: block step 2, a quarter of the field.
-            "texture_ds024" => 1154 * 866 * levels * 4,
+            "texture_ds024" => 1152 * 864 * levels * 4,
             // Radius 17 px: block step 4.
-            "texture_ds050" => 578 * 434 * levels * 4,
+            "texture_ds050" => 576 * 432 * levels * 4,
             // Radius 34 px (full resolution): block step 8.
-            "texture_ds100" | "texture_nr_ds100" => 290 * 218 * levels * 4,
+            "texture_ds100" | "texture_nr_ds100" => 288 * 216 * levels * 4,
             _ => 0,
         };
         assert_eq!(fields, expected, "{name}: the field's accounted bytes");
