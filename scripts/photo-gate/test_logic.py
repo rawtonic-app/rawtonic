@@ -210,7 +210,7 @@ class Decide(unittest.TestCase):
 # without the gate's renders). `gate.py` fails every compared run on them ("bless the set first") until the next
 # `--bless` (and `--split chk --bless`) on the gate's host; that commit empties this set, and the two coverage
 # tests below then demand the full baseline again.
-UNBLESSED_EDITS = {"cl-50", "cl-100"}
+UNBLESSED_EDITS: set[str] = set()
 
 
 class FrozenSet(unittest.TestCase):
