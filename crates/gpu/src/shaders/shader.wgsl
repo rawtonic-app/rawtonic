@@ -7290,33 +7290,40 @@ fn apply_band_contrast_log_v5(
 // benchmark-results/cldz1-2026-12-11 CLM-AT, cldm1-2026-12-11). A gain in EV
 // on the scene-linear colour after Exposure, of three terms on the pixel's
 // log luminance e and its fields (clarity_lower.wgsl, `clarity_lower_texture`):
-//   the fine band   −a₁ · h · 2 tanh((e − B₁) / 2)   (B₁: guided filter, 0.8 %)
+//   the fine band   −a₁ · h · 2 tanh((e − B₁) / 2)   (B₁: guided filter, 1.2 %)
 //   the coarse band −a₂ · h · 2 tanh((B₁ − B₂) / 2)  (B₂: guided filter, 2.5 %)
 //   the glow        log2 G(2^e) − G(e), faded in above L* 4–20 (G: 1 % Gaussian)
 // with amounts by the pixel's display lightness L* (the default tone curve of
 // its level): a_i = 1 − exp(−max(L* − 12, 0) / τ_i), and h = 1 − 0.7 ·
 // smoothstep(88, 99, L*) keeping small near-white areas bright. Strengths per
 // term at −50 and −100, quadratic through 0 between them; fitted on half of
-// the photo gate's val photos against Camera Raw, measured on the other half.
+// the photo gate's val photos against Camera Raw, measured on the other half;
+// the fine band's radius went from 0.8 % to 1.2 % (strength × 0.95) to halve
+// the rims it left on medium grounds (notes: benchmark-results/
+// cldfb1-2026-12-12).
 // Known gap (G06): the edge band (Halo90) stays below Camera Raw's in the
-// median (median excess over it 0.00), but it ends above Camera Raw's on 14
-// of 89 val photos at −50 and 10 at −100, and more than the photo gate's
-// 0.25 L* above it on 1 and 4 of them (at most 0.56 L* on val, 0.99 L* on
-// the 36 chk photos at −100), on lit edges against dark ground, as CLDZ1's
-// ceiling did; building with it was the user's decision (2026-12-11, notes:
-// benchmark-results/cldm1-2026-12-11).
+// median, but it ends above Camera Raw's on 5 of 89 val photos at −50 and 6
+// at −100, and more than the photo gate's 0.25 L* above it on 1 and 2 of
+// them (at most 0.44 L*; none of the 36 chk photos), on lit edges against
+// dark ground. The trade: against the 0.8 % band the change sits further
+// from Camera Raw's (val −100 median 0.35 → 0.37 dE00, 55 of 89 photos
+// worse, mean +0.015) and a sine probe's flattening moves away from Camera
+// Raw's (rms 0.074 → 0.084), which missed CLDFB1's stop rule; shipping it for
+// fewer halos was the coordinator's decision (2026-12-12) under the user's
+// rule that the better result wins on Camera Raw's weak points such as halos
+// (2026-12-11; notes: benchmark-results/cldm1-2026-12-11, cldfb1-2026-12-12).
 const CLARITY_LOWER_TAU: vec2<f32> = vec2<f32>(45.0, 30.0);
 const CLARITY_LOWER_FROM: f32 = 12.0;
-const CLARITY_LOWER_K50: vec3<f32> = vec3<f32>(0.679435, 0.259682, 0.142419);
-const CLARITY_LOWER_K100: vec3<f32> = vec3<f32>(1.131539, 0.426822, 0.194691);
+const CLARITY_LOWER_K50: vec3<f32> = vec3<f32>(0.645463, 0.259682, 0.142419);
+const CLARITY_LOWER_K100: vec3<f32> = vec3<f32>(1.074962, 0.426822, 0.194691);
 const CLARITY_LOWER_E: vec2<f32> = vec2<f32>(-16.0, 4.0);
 
 // Block side of `clarity_lower_texture` for a photo whose long edge is `long`
-// pixels: the largest power of two up to a quarter of the finer filter's
-// radius (0.8 % of the long edge), at most 16 (clarity_lower.rs `block_step`).
+// pixels: the largest power of two up to a quarter of the block
+// grid span (0.8 % of the long edge), at most 16 (clarity_lower.rs `block_step`).
 fn clarity_lower_step(long: u32) -> u32 {
-    let radius = max(u32(round(0.008 * f32(long))), 1u);
-    let quarter = max(radius / 4u, 1u);
+    let span = max(u32(round(0.008 * f32(long))), 1u);
+    let quarter = max(span / 4u, 1u);
     return min(1u << firstLeadingBit(quarter), 16u);
 }
 

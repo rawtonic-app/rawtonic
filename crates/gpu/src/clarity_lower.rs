@@ -3,7 +3,7 @@
 //!
 //! Lowering Clarity flattens the medium scales of each pixel's log
 //! luminance against two edge-preserving bases (self-guided filters with box
-//! radii 0.8 % and 2.5 % of the long edge, ε 4 EV²) and lets bright areas
+//! radii 1.2 % and 2.5 % of the long edge, ε 4 EV²) and lets bright areas
 //! glow into darker ones as a blur in linear light does (Camera Raw's
 //! lowered Clarity spreads light that way). The amounts follow the pixel's
 //! display lightness, so deep shadows and near-white areas keep their
@@ -20,8 +20,16 @@ use super::{CompileWeight, Roi, create_compute_pipeline, create_shader};
 use rawtonic_rawdecode::{gpu_submit, gpu_util};
 use std::sync::Arc;
 
-/// Box radius of the finer guided filter (share of the long edge).
-pub(super) const RADIUS1: f32 = 0.008;
+/// Box radius of the finer guided filter (share of the long edge). At 0.8 %
+/// the band's edge sat where Halo90 samples (4–24 px beside an edge) and
+/// rimmed medium grounds 1.3 times deeper than Camera Raw; 1.2 % spreads the
+/// same flattening over more pixels (notes: benchmark-results/
+/// cldrim1-2026-12-12, cldfb1-2026-12-12).
+pub(super) const RADIUS1: f32 = 0.012;
+/// The block grid follows 0.8 % of the long edge (`block_step`), finer than
+/// a quarter of `RADIUS1`, so the fields keep the resolution they were
+/// fitted with.
+const GRID_SPAN: f32 = 0.008;
 /// Box radius of the coarser guided filter (share of the long edge).
 pub(super) const RADIUS2: f32 = 0.025;
 /// Sigma of the glow's Gaussian (share of the long edge).
@@ -30,17 +38,17 @@ pub(super) const GLOW_SIGMA: f32 = 0.01;
 /// edges.
 pub(super) const EPS: f32 = 4.0;
 
-/// The finer filter's box radius in pixels for a photo whose long edge is
-/// `long` pixels (shader.wgsl `clarity_lower_step` computes the same).
-fn radius1_px(long: u32) -> u32 {
-    ((RADIUS1 * long as f32).round() as u32).max(1)
+/// `GRID_SPAN` in pixels for a photo whose long edge is `long` pixels
+/// (shader.wgsl `clarity_lower_step` computes the same).
+fn grid_span_px(long: u32) -> u32 {
+    ((GRID_SPAN * long as f32).round() as u32).max(1)
 }
 
-/// Block side (pixels): the largest power of two up to a quarter of the
-/// finer filter's radius, at most 16, so that radius spans at least four
+/// Block side (pixels): the largest power of two up to a quarter of
+/// `GRID_SPAN`, at most 16, so the finer filter's radius spans at least six
 /// blocks (shader.wgsl `clarity_lower_step`).
 pub(super) fn block_step(long: u32) -> u32 {
-    let quarter = (radius1_px(long) / 4).max(1);
+    let quarter = (grid_span_px(long) / 4).max(1);
     (1u32 << (31 - quarter.leading_zeros())).min(16)
 }
 
@@ -332,16 +340,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn blocks_keep_the_finer_radius_at_four_or_more() {
+    fn blocks_keep_the_finer_radius_at_six_or_more() {
         for long in [
             64, 500, 1200, 1600, 2560, 6000, 8256, 11_648, 20_000, 40_000,
         ] {
             let step = block_step(long);
             assert!(step.is_power_of_two() && step <= 16, "{long}: {step}");
-            let r1 = radius1_px(long);
+            let r1 = (RADIUS1 * long as f32).round() as u32;
             if step > 1 && step < 16 {
-                assert!(r1 / step >= 4, "{long}: radius {r1} px, step {step}");
-                assert!(r1 / step < 8 + 1, "{long}: radius {r1} px, step {step}");
+                assert!(r1 / step >= 6, "{long}: radius {r1} px, step {step}");
+                assert!(r1 / step < 14, "{long}: radius {r1} px, step {step}");
             }
         }
         assert_eq!(block_step(1200), 2);

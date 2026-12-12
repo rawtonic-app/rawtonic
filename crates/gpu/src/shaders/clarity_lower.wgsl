@@ -1,6 +1,6 @@
 // Lowered Clarity's fields (clarity_lower.rs, shader.wgsl
 // `clarity_lower_gain`): two self-guided filters of the input's log
-// luminance e (box radii 0.8 % and 2.5 % of the long edge, ε 4 EV²) and the
+// luminance e (box radii 1.2 % and 2.5 % of the long edge, ε 4 EV²) and the
 // light a 1 % Gaussian spreads in linear light over the same blur of e (the
 // "glow"), on blocks of `step` × `step` pixels anchored at the photo's
 // origin. Guided filters as He and Sun's fast form: the box means and the
