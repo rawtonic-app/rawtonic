@@ -121,6 +121,7 @@ fn params(window: Roi, long: u32, srgb: bool) -> Params {
 pub(super) struct Field {
     view: wgpu::TextureView,
     params: Params,
+    bytes: usize,
 }
 
 impl Field {
@@ -128,6 +129,12 @@ impl Field {
     /// as many of the glow.
     pub(super) fn view(&self) -> &wgpu::TextureView {
         &self.view
+    }
+
+    /// The GPU bytes of the fields' texture (Rgba32Float). The blur cache
+    /// counts them against its budget (`BlurCache::field_bytes`).
+    pub(super) fn bytes(&self) -> usize {
+        self.bytes
     }
 
     /// Whether they were made for this window of a photo with long edge
@@ -331,6 +338,7 @@ impl ClarityLowerPasses {
         Field {
             view: fields,
             params,
+            bytes: bx as usize * 2 * by as usize * 16,
         }
     }
 }
